@@ -27,12 +27,55 @@ pub struct Before<'a> {
     pub moves: &'a [(f64, f64, f64)],
 }
 
+/// Where a tile is: its size in pixels, the transform from surface points to its pixels and the surface-point area it covers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TileFrame {
+    pub w: u32,
+    pub h: u32,
+    pub view: Affine,
+    pub area: kurbo::Rect,
+}
+
+/// Tile `tile` of `list`: its size in pixels, the transform from surface points to its pixels and the surface-point area it
+/// covers, or `None` outside the surface or when no item reaches it (the blank rule; under forced colours every tile paints).
+/// Both the CPU and the GPU painter ask here, so the blank rule cannot differ between them.
+pub fn tile_frame(list: &DisplayList, tile: Tile, opts: &PaintOptions) -> Option<TileFrame> {
+    let scale = if tile.scale.is_finite() && tile.scale > 0.0 {
+        tile.scale
+    } else {
+        return None;
+    };
+    let (sw, sh) = list.tiled(scale);
+    let (x0, y0) = (tile.col.checked_mul(TILE)?, tile.row.checked_mul(TILE)?);
+    if x0 >= sw || y0 >= sh {
+        return None;
+    }
+    let (w, h) = ((sw - x0).min(TILE), (sh - y0).min(TILE));
+    // Whole device pixels from the surface's origin, so the tiles meet without a seam.
+    let view =
+        Affine::translate((-f64::from(x0), -f64::from(y0))) * Affine::scale(f64::from(scale));
+    let area =
+        view.inverse()
+            .transform_rect_bbox(kurbo::Rect::new(0.0, 0.0, f64::from(w), f64::from(h)));
+    // Under forced colours the paper is the system's, which the slot's own colour may not be: every tile is painted.
+    if opts.forced.is_none() && !list.meets(area, opts.read_paper.is_some()) {
+        return None;
+    }
+    Some(TileFrame { w, h, view, area })
+}
+
 /// Paints `tile` of `list` into `buf` (resized to fit, row-major RGBA) and returns its size in pixels: [`TILE`] a side, less
-/// at the surface's right and bottom edges, so the tiles together are the surface's [`DisplayList::pixels`]. The pixels
+/// at the surface's right and bottom edges, so the tiles together are the surface's [`DisplayList::tiled`]. The pixels
 /// are premultiplied, which is straight alpha on an opaque surface (alpha is 255 everywhere); a transparent surface's are
 /// made straight here. `None`, with `buf` untouched, for a tile outside the surface or one no item reaches (but under forced
 /// colours, which paint the paper too).
-pub fn paint_tile(list: &DisplayList, media: &dyn Media, tile: Tile, opts: &PaintOptions, buf: &mut Vec<u8>) -> Option<(u32, u32)> {
+pub fn paint_tile(
+    list: &DisplayList,
+    media: &dyn Media,
+    tile: Tile,
+    opts: &PaintOptions,
+    buf: &mut Vec<u8>,
+) -> Option<(u32, u32)> {
     repaint_tile(list, media, tile, opts, None, buf, &mut Vec::new()).map(|(w, h, _)| (w, h))
 }
 
@@ -40,21 +83,17 @@ pub fn paint_tile(list: &DisplayList, media: &dyn Media, tile: Tile, opts: &Pain
 /// keep their pixels, rows that only moved content covers are copied from where they were in the tile, and the other rows
 /// are painted in bands, each with the whole tile's transform and the items that reach it. Painted and kept rows are a whole
 /// paint's bytes; a copied row is within 1 of them. `scratch` takes a band's raster. → the size and the pixels painted.
-pub fn repaint_tile(list: &DisplayList, media: &dyn Media, tile: Tile, opts: &PaintOptions, before: Option<Before>, buf: &mut Vec<u8>, scratch: &mut Vec<u8>) -> Option<(u32, u32, u32)> {
-    let scale = if tile.scale.is_finite() && tile.scale > 0.0 { tile.scale } else { return None };
-    let (sw, sh) = list.pixels(scale);
-    let (x0, y0) = (tile.col.checked_mul(TILE)?, tile.row.checked_mul(TILE)?);
-    if x0 >= sw || y0 >= sh {
-        return None;
-    }
-    let (w, h) = ((sw - x0).min(TILE), (sh - y0).min(TILE));
-    // Whole device pixels from the surface's origin, so the tiles meet without a seam.
-    let view = Affine::translate((-f64::from(x0), -f64::from(y0))) * Affine::scale(f64::from(scale));
-    let area = view.inverse().transform_rect_bbox(kurbo::Rect::new(0.0, 0.0, f64::from(w), f64::from(h)));
-    // Under forced colours the paper is the system's, which the slot's own colour may not be: every tile is painted.
-    if opts.forced.is_none() && !list.meets(area, opts.read_paper.is_some()) {
-        return None;
-    }
+pub fn repaint_tile(
+    list: &DisplayList,
+    media: &dyn Media,
+    tile: Tile,
+    opts: &PaintOptions,
+    before: Option<Before>,
+    buf: &mut Vec<u8>,
+    scratch: &mut Vec<u8>,
+) -> Option<(u32, u32, u32)> {
+    let TileFrame { w, h, view, area } = tile_frame(list, tile, opts)?;
+    let (scale, y0) = (tile.scale, tile.row * TILE);
     let (row_bytes, s) = (w as usize * 4, f64::from(scale));
     let mut paint = vec![true; h as usize];
     match before {
@@ -64,20 +103,33 @@ pub fn repaint_tile(list: &DisplayList, media: &dyn Media, tile: Tile, opts: &Pa
             paint.fill(false);
             // Rows a damage rect meets, with a device pixel's margin for antialiasing (tiles.mjs `untouched` spares the rest).
             let m = 1.0 / s;
-            for r in b.damage.iter().filter(|r| r.x0 - m < area.x1 && r.x1 + m > area.x0) {
-                let (top, end) = (((r.y0 - m) * s).floor() - f64::from(y0), ((r.y1 + m) * s).ceil() - f64::from(y0));
-                paint[top.clamp(0.0, f64::from(h)) as usize..end.clamp(0.0, f64::from(h)) as usize].fill(true);
+            for r in b
+                .damage
+                .iter()
+                .filter(|r| r.x0 - m < area.x1 && r.x1 + m > area.x0)
+            {
+                let (top, end) = (
+                    ((r.y0 - m) * s).floor() - f64::from(y0),
+                    ((r.y1 + m) * s).ceil() - f64::from(y0),
+                );
+                paint[top.clamp(0.0, f64::from(h)) as usize..end.clamp(0.0, f64::from(h)) as usize]
+                    .fill(true);
             }
             // A damaged row whose content only moved a whole number of rows, from a row of this tile wholly inside the band: a
             // copied pixel is within 1 of a fresh paint's (vello_cpu's f32 device coordinates round a few edge pixels of a
             // moved glyph the other way in any case).
             for &(a, z, rows) in b.moves {
-                let (k, lo, hi) = (rows as i64, a as i64 - i64::from(y0), z as i64 - i64::from(y0));
+                let (k, lo, hi) = (
+                    rows as i64,
+                    a as i64 - i64::from(y0),
+                    z as i64 - i64::from(y0),
+                );
                 for t in 0..h as usize {
                     let src = t as i64 - k;
                     if paint[t] && src >= lo.max(0) && src < hi.min(i64::from(h)) {
                         let src = src as usize * row_bytes;
-                        buf[t * row_bytes..(t + 1) * row_bytes].copy_from_slice(&b.pixels[src..src + row_bytes]);
+                        buf[t * row_bytes..(t + 1) * row_bytes]
+                            .copy_from_slice(&b.pixels[src..src + row_bytes]);
                         paint[t] = false;
                     }
                 }
@@ -96,7 +148,14 @@ pub fn repaint_tile(list: &DisplayList, media: &dyn Media, tile: Tile, opts: &Pa
         // pixel, so its edges keep the fraction of a pixel the whole paint gives them, and its cost follows its height.
         let band_view = Affine::translate((0.0, -f64::from(p0))) * view;
         let mut ctx: RenderContext = context_pool::CONTEXTS.take(w as u16, rows as u16);
-        paint_list(&mut ctx, list, media, band_view, opts, kurbo::Rect::new(0.0, 0.0, f64::from(w), f64::from(rows)));
+        paint_list(
+            &mut ctx,
+            list,
+            media,
+            band_view,
+            opts,
+            kurbo::Rect::new(0.0, 0.0, f64::from(w), f64::from(rows)),
+        );
         ctx.flush();
         let whole = p0 == 0 && p1 == h;
         let out = if whole { &mut *buf } else { &mut *scratch };

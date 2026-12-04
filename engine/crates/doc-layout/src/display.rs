@@ -24,12 +24,21 @@ mod paint;
 mod scene;
 
 pub(crate) use glyphs::author_order;
-pub use glyphs::{CHECK_BOX_INSET, check_box, text_color, upright_in_vertical};
+pub use glyphs::{
+    CHECK_BOX_INSET, SUGGEST_FILL, SUGGEST_FILL_ALPHA, SUGGEST_LINE, SUGGEST_STRIKE, check_box,
+    text_color, upright_in_vertical,
+};
 pub use lines::{mark_text_width, section_break_label};
 pub(crate) use objects::inline_rect;
-pub use options::{BalloonMode, ChangeBar, CommentDisplay, DeleteMark, DisplayOptions, FormattingMarks, InsertMark, MarkupOptions};
-pub use page::{CHANGE_BAR, SIMPLE_BAR, ItemDisplay, MOVE_COLOR, object_display, page_display, page_layers, revision_color};
+pub use options::{
+    BalloonMode, BoxDraws, BoxMark, BoxMarkKind, BoxPlaced, BoxSet, ChangeBar, CommentDisplay,
+    DeleteMark, DisplayOptions, FormattingMarks, InsertMark, MarkupOptions, WithBoxes,
+};
+pub use page::{
+    CHANGE_BAR, ItemDisplay, MOVE_COLOR, SIMPLE_BAR, object_display, page_display, page_layers,
+    revision_color,
+};
 pub use paint::paint_for;
 pub use scene::{RenderOptions, background_at, page_list, render_area, render_items, render_page};
 // The display list's types live in the scene crate since P6 (docs/plans/engine/viewport-design.md section 3).
-pub use ew_scene::{DisplayList, Draw, Layer, PaintOptions, Paint, Rendered, Stroke, seg_path};
+pub use ew_scene::{DisplayList, Draw, Layer, Paint, PaintOptions, Rendered, Stroke, seg_path};

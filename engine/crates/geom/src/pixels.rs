@@ -29,7 +29,12 @@ pub fn decode_fits(w: u32, h: u32, budget: u64) -> bool {
 /// premultiplied copy, so the peak is the larger of `native + 4` and `8` bytes a pixel.
 pub fn decode_peak_fits(w: u32, h: u32, native: u64, budget: u64) -> bool {
     let per_pixel = native.saturating_add(4).max(8);
-    w > 0 && h > 0 && (w as u64).checked_mul(h as u64).and_then(|p| p.checked_mul(per_pixel)).is_some_and(|b| b <= budget)
+    w > 0
+        && h > 0
+        && (w as u64)
+            .checked_mul(h as u64)
+            .and_then(|p| p.checked_mul(per_pixel))
+            .is_some_and(|b| b <= budget)
 }
 
 /// `w`×`h` shrunk (aspect kept, each side at least 1) until it holds at most `max_pixels`.
@@ -42,7 +47,10 @@ pub fn fit_pixels(w: u32, h: u32, max_pixels: u64) -> (u32, u32) {
     }
     let f = (max_pixels as f64 / area as f64).sqrt();
     let nh = ((h as f64 * f) as u64).clamp(1, h as u64);
-    let nw = ((w as f64 * f) as u64).clamp(1, w as u64).min(max_pixels / nh).max(1);
+    let nw = ((w as f64 * f) as u64)
+        .clamp(1, w as u64)
+        .min(max_pixels / nh)
+        .max(1);
     let nh = nh.min(max_pixels / nw).max(1);
     (nw as u32, nh as u32)
 }
@@ -58,7 +66,10 @@ mod tests {
         assert!(!rgba_fits(16, 8, 511));
         assert!(!rgba_fits(0, 8, 512), "empty is not a picture");
         assert!(decode_fits(16, 8, 1024));
-        assert!(!decode_fits(16, 8, 1023), "decode + conversion hold two buffers");
+        assert!(
+            !decode_fits(16, 8, 1023),
+            "decode + conversion hold two buffers"
+        );
         assert!(!decode_fits(0, 8, u64::MAX));
     }
 
@@ -67,11 +78,20 @@ mod tests {
     #[test]
     fn wide_decoder_buffers_are_charged_at_their_size() {
         assert!(decode_peak_fits(16, 8, 4, 1024), "RGBA8: two RGBA8 buffers");
-        assert!(decode_peak_fits(16, 8, 1, 1024), "grey: the premultiplied copy is the peak");
+        assert!(
+            decode_peak_fits(16, 8, 1, 1024),
+            "grey: the premultiplied copy is the peak"
+        );
         assert!(!decode_peak_fits(16, 8, 8, 1024), "RGBA16 needs 1536 bytes");
         assert!(decode_peak_fits(16, 8, 8, 1536));
-        assert!(!decode_peak_fits(16, 8, 16, 2559), "RGBA32F: 20 bytes a pixel");
-        assert!(!decode_peak_fits(u32::MAX, u32::MAX, u64::MAX, u64::MAX), "overflow is refused");
+        assert!(
+            !decode_peak_fits(16, 8, 16, 2559),
+            "RGBA32F: 20 bytes a pixel"
+        );
+        assert!(
+            !decode_peak_fits(u32::MAX, u32::MAX, u64::MAX, u64::MAX),
+            "overflow is refused"
+        );
     }
 
     #[test]

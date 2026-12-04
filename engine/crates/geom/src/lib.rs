@@ -4,7 +4,14 @@
 //! twentieths of a point (twips) for most lengths, half-points for font sizes, eighths of a point
 //! for borders and English Metric Units (EMU, 914 400 per inch) for drawings. The conversions live
 //! here so every crate agrees on them.
-#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unimplemented,
+    clippy::todo,
+    clippy::unreachable
+)]
 
 use serde::{Deserialize, Serialize};
 
@@ -13,7 +20,10 @@ pub mod picture;
 mod region;
 pub use region::Region;
 mod pixels;
-pub use pixels::{MAX_DECODED_BYTES, MAX_RASTER_PIXELS, decode_fits, decode_peak_fits, fit_pixels, rgba_bytes, rgba_fits};
+pub use pixels::{
+    MAX_DECODED_BYTES, MAX_RASTER_PIXELS, decode_fits, decode_peak_fits, fit_pixels, rgba_bytes,
+    rgba_fits,
+};
 
 /// Points per inch.
 pub const PT_PER_IN: f32 = 72.0;
@@ -97,7 +107,11 @@ impl Unit {
     pub fn number(self, pt: f32, decimal: char) -> String {
         let v = finite(pt) / self.pt_per_unit();
         let s = format!("{v:.2}");
-        let s = if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.') } else { &s };
+        let s = if s.contains('.') {
+            s.trim_end_matches('0').trim_end_matches('.')
+        } else {
+            &s
+        };
         let s = if s == "-0" { "0" } else { s };
         s.replace('.', &decimal.to_string())
     }
@@ -111,7 +125,9 @@ pub fn parse_measure(s: &str, default: Unit) -> Option<f32> {
     if t.is_empty() {
         return None;
     }
-    let split = t.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-' || c == '+' || c == ',')).unwrap_or(t.len());
+    let split = t
+        .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-' || c == '+' || c == ','))
+        .unwrap_or(t.len());
     let (num, unit) = t.split_at(split);
     let v: f32 = num.replace(',', ".").parse().ok()?;
     if !v.is_finite() {
@@ -159,7 +175,12 @@ pub struct Rect {
 
 impl Rect {
     pub fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
-        Rect { x: finite(x), y: finite(y), w: finite(w).max(0.0), h: finite(h).max(0.0) }
+        Rect {
+            x: finite(x),
+            y: finite(y),
+            w: finite(w).max(0.0),
+            h: finite(h).max(0.0),
+        }
     }
     pub fn right(&self) -> f32 {
         self.x + self.w
@@ -176,7 +197,12 @@ impl Rect {
     pub fn union(&self, o: &Rect) -> Rect {
         let x = self.x.min(o.x);
         let y = self.y.min(o.y);
-        Rect::new(x, y, self.right().max(o.right()) - x, self.bottom().max(o.bottom()) - y)
+        Rect::new(
+            x,
+            y,
+            self.right().max(o.right()) - x,
+            self.bottom().max(o.bottom()) - y,
+        )
     }
     pub fn inset(&self, l: f32, t: f32, r: f32, b: f32) -> Rect {
         Rect::new(self.x + l, self.y + t, self.w - l - r, self.h - t - b)
@@ -210,7 +236,11 @@ pub struct Spin {
 impl Spin {
     /// A spin with its angle normalised to `0..360`.
     pub fn new(deg: f32, flip_h: bool, flip_v: bool) -> Spin {
-        Spin { deg: normalize_degrees(deg), flip_h, flip_v }
+        Spin {
+            deg: normalize_degrees(deg),
+            flip_h,
+            flip_v,
+        }
     }
 
     /// No rotation and no mirroring.
@@ -270,7 +300,11 @@ impl Spin {
         // outer = R(θo)·Fo, self = R(θs)·Fs; Fo·R(θ) = R(±θ)·Fo (one mirror reverses the turn).
         let one_mirror = outer.flip_h != outer.flip_v;
         let inner = if one_mirror { -self.deg } else { self.deg };
-        Spin::new(outer.deg + inner, outer.flip_h != self.flip_h, outer.flip_v != self.flip_v)
+        Spin::new(
+            outer.deg + inner,
+            outer.flip_h != self.flip_h,
+            outer.flip_v != self.flip_v,
+        )
     }
 }
 
@@ -294,14 +328,20 @@ pub const PAPER_SIZES: &[(&str, f32, f32)] = &[
 pub fn paper_name(w: f32, h: f32) -> Option<&'static str> {
     PAPER_SIZES
         .iter()
-        .find(|(_, pw, ph)| ((pw - w).abs() < 0.5 && (ph - h).abs() < 0.5) || ((pw - h).abs() < 0.5 && (ph - w).abs() < 0.5))
+        .find(|(_, pw, ph)| {
+            ((pw - w).abs() < 0.5 && (ph - h).abs() < 0.5)
+                || ((pw - h).abs() < 0.5 && (ph - w).abs() < 0.5)
+        })
         .map(|(n, _, _)| *n)
 }
 
 /// The standard paper size named `name` (case-insensitive), as (name, width, height) in points.
 pub fn paper_by_name(name: &str) -> Option<(&'static str, f32, f32)> {
     let name = name.trim();
-    PAPER_SIZES.iter().find(|(n, _, _)| n.eq_ignore_ascii_case(name)).copied()
+    PAPER_SIZES
+        .iter()
+        .find(|(n, _, _)| n.eq_ignore_ascii_case(name))
+        .copied()
 }
 
 /// How a page is placed on other paper when printing with "Scale to paper size" (#2108).
@@ -323,18 +363,34 @@ pub struct PaperFit {
 /// page as it is (scale 1 on paper of its own size).
 pub fn fit_to_paper(page_w: f32, page_h: f32, paper_w: f32, paper_h: f32) -> PaperFit {
     let ok = |v: f32| v.is_finite() && v >= 1.0;
-    let as_is = PaperFit { paper_w: page_w, paper_h: page_h, k: 1.0, dx: 0.0, dy: 0.0 };
+    let as_is = PaperFit {
+        paper_w: page_w,
+        paper_h: page_h,
+        k: 1.0,
+        dx: 0.0,
+        dy: 0.0,
+    };
     if !(ok(page_w) && ok(page_h) && ok(paper_w) && ok(paper_h)) {
         return as_is;
     }
     let (short, long) = (paper_w.min(paper_h), paper_w.max(paper_h));
-    let (pw, ph) = if page_w > page_h { (long, short) } else { (short, long) };
+    let (pw, ph) = if page_w > page_h {
+        (long, short)
+    } else {
+        (short, long)
+    };
     let k = (pw / page_w).min(ph / page_h);
     let (dx, dy) = ((pw - page_w * k) / 2.0, (ph - page_h * k) / 2.0);
     if !(k.is_finite() && k > 0.0 && dx.is_finite() && dy.is_finite()) {
         return as_is;
     }
-    PaperFit { paper_w: pw, paper_h: ph, k, dx, dy }
+    PaperFit {
+        paper_w: pw,
+        paper_h: ph,
+        k,
+        dx,
+        dy,
+    }
 }
 
 #[cfg(test)]
@@ -407,7 +463,11 @@ mod tests {
         // scale by 1, so a finite input in points stays finite.
         let big = parse_measure("1000000000000000000000000000000 in", Unit::Points).unwrap();
         assert!(big.is_finite() && big > 0.0);
-        assert!(parse_measure(&format!("{e38} pt"), Unit::Inches).unwrap().is_finite());
+        assert!(
+            parse_measure(&format!("{e38} pt"), Unit::Inches)
+                .unwrap()
+                .is_finite()
+        );
     }
 
     #[test]
@@ -439,7 +499,10 @@ mod tests {
         assert_eq!(paper_name(792.0, 612.0), Some("Letter"));
         assert_eq!(paper_name(100.0, 100.0), None);
         assert_eq!(paper_by_name(" a4 ").map(|p| p.0), Some("A4"));
-        assert_eq!(paper_by_name("Legal").map(|p| (p.1, p.2)), Some((612.0, 1008.0)));
+        assert_eq!(
+            paper_by_name("Legal").map(|p| (p.1, p.2)),
+            Some((612.0, 1008.0))
+        );
         assert_eq!(paper_by_name("Quarto"), None);
     }
 
@@ -453,8 +516,14 @@ mod tests {
         assert!(close(f.k, 595.28 / 612.0) && close(f.dx, 0.0));
         assert!(close(f.dy, (841.89 - 792.0 * f.k) / 2.0) && f.dy > 0.0);
         // A4 on Legal: the width decides; A5 on A4 is enlarged.
-        assert!(close(fit_to_paper(595.28, 841.89, 612.0, 1008.0).k, 612.0 / 595.28));
-        assert!(close(fit_to_paper(419.53, 595.28, 595.28, 841.89).k, 595.28 / 419.53));
+        assert!(close(
+            fit_to_paper(595.28, 841.89, 612.0, 1008.0).k,
+            612.0 / 595.28
+        ));
+        assert!(close(
+            fit_to_paper(419.53, 595.28, 595.28, 841.89).k,
+            595.28 / 419.53
+        ));
         // A landscape page gets landscape paper whichever way the paper is given.
         let l = fit_to_paper(792.0, 612.0, 595.28, 841.89);
         assert!(close(l.paper_w, 841.89) && close(l.paper_h, 595.28));
@@ -463,9 +532,12 @@ mod tests {
         let same = fit_to_paper(612.0, 792.0, 612.0, 792.0);
         assert!(close(same.k, 1.0) && close(same.dx, 0.0) && close(same.dy, 0.0));
         // Hostile sizes never produce NaN or infinite scales.
-        for (a, b, c, d) in
-            [(f32::NAN, 792.0, 595.0, 842.0), (612.0, 0.0, 595.0, 842.0), (612.0, 792.0, f32::INFINITY, 842.0), (612.0, 792.0, -5.0, 842.0)]
-        {
+        for (a, b, c, d) in [
+            (f32::NAN, 792.0, 595.0, 842.0),
+            (612.0, 0.0, 595.0, 842.0),
+            (612.0, 792.0, f32::INFINITY, 842.0),
+            (612.0, 792.0, -5.0, 842.0),
+        ] {
             let f = fit_to_paper(a, b, c, d);
             assert_eq!((f.k, f.dx, f.dy), (1.0, 0.0, 0.0));
         }

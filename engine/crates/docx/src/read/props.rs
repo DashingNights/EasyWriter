@@ -4,13 +4,15 @@ use std::collections::HashMap;
 
 use ew_doc::para::cap_alt;
 use ew_doc::props::{
-    Align, Border, BorderStyle, Borders, CellProps, CharProps, CombineBrackets, EastAsianLayout, HeightRule, Highlight, LineSpacing, NumRef,
-    ParaProps, Rgb, RowProps, TabAlign, TabLeader, TabStop, TableFloat, TableLook, TableProps, TextColor, TextDirection, Underline, VAlign, VMerge,
-    VertAlign,
+    Align, Border, BorderStyle, Borders, CellProps, CharProps, CombineBrackets, EastAsianLayout,
+    HeightRule, Highlight, LineSpacing, NumRef, ParaProps, Rgb, RowProps, TabAlign, TabLeader,
+    TabStop, TableFloat, TableLook, TableProps, TextColor, TextDirection, Underline, VAlign,
+    VMerge, VertAlign,
 };
 use ew_doc::section::{
-    Columns, DocGrid, DocGridType, LineNumberRestart, LineNumbering, MAX_CHAR_SPACE, MAX_GRID_PITCH, NotePos, NoteProps, NoteRestart, NumFormat,
-    PageVAlign, SectionProps, SectionStart,
+    Columns, DocGrid, DocGridType, LineNumberRestart, LineNumbering, MAX_CHAR_SPACE,
+    MAX_GRID_PITCH, NotePos, NoteProps, NoteRestart, NumFormat, PageVAlign, SectionProps,
+    SectionStart,
 };
 
 use super::drawing_color::adjust_lum;
@@ -20,10 +22,21 @@ use crate::units::{int, line_multiple, measure, on_off, tw, u32_of};
 /// points (clamped), names kept as OOXML writes them. EasyWriter: an attribute the element leaves out is `base`'s, the frame
 /// of the paragraph's style, since Word takes a paragraph's own frame over its style's one attribute at a time (the Word
 /// fixture's `<w:framePr w:wrap="around"/>` on a paragraph in a style framed 144 pt wide at the right, Word page 140).
-pub(crate) fn text_frame(k: &El, base: Option<&ew_doc::props::TextFrame>) -> ew_doc::props::TextFrame {
-    let len = |name: &str| tw(k, name).filter(|v| v.is_finite()).map(|v| v.clamp(-1584.0, 1584.0));
+pub(crate) fn text_frame(
+    k: &El,
+    base: Option<&ew_doc::props::TextFrame>,
+) -> ew_doc::props::TextFrame {
+    let len = |name: &str| {
+        tw(k, name)
+            .filter(|v| v.is_finite())
+            .map(|v| v.clamp(-1584.0, 1584.0))
+    };
     let word = |name: &str, allowed: &[&str], default: &str, base: Option<&String>| {
-        k.attr(name).filter(|v| allowed.contains(v)).map(str::to_string).or_else(|| base.cloned()).unwrap_or_else(|| default.to_string())
+        k.attr(name)
+            .filter(|v| allowed.contains(v))
+            .map(str::to_string)
+            .or_else(|| base.cloned())
+            .unwrap_or_else(|| default.to_string())
     };
     let align = |name: &str, allowed: &[&str], base: Option<&Option<String>>| match k.attr(name) {
         Some(v) => allowed.contains(&v).then(|| v.to_string()),
@@ -31,20 +44,61 @@ pub(crate) fn text_frame(k: &El, base: Option<&ew_doc::props::TextFrame>) -> ew_
     };
     let set = |name: &str| k.attr(name).is_some();
     ew_doc::props::TextFrame {
-        w: if set("w:w") { len("w:w").filter(|v| *v >= 0.0) } else { base.and_then(|b| b.w) },
-        h: if set("w:h") { len("w:h").map(f32::abs) } else { base.and_then(|b| b.h) },
-        h_exact: if set("w:hRule") { k.attr("w:hRule") == Some("exact") } else { base.is_some_and(|b| b.h_exact) },
+        w: if set("w:w") {
+            len("w:w").filter(|v| *v >= 0.0)
+        } else {
+            base.and_then(|b| b.w)
+        },
+        h: if set("w:h") {
+            len("w:h").map(f32::abs)
+        } else {
+            base.and_then(|b| b.h)
+        },
+        h_exact: if set("w:hRule") {
+            k.attr("w:hRule") == Some("exact")
+        } else {
+            base.is_some_and(|b| b.h_exact)
+        },
         x: len("w:x").or(base.map(|b| b.x)).unwrap_or(0.0),
         y: len("w:y").or(base.map(|b| b.y)).unwrap_or(0.0),
-        x_align: align("w:xAlign", &["left", "center", "right", "inside", "outside"], base.map(|b| &b.x_align)),
-        y_align: align("w:yAlign", &["top", "center", "bottom", "inside", "outside"], base.map(|b| &b.y_align)),
-        h_anchor: word("w:hAnchor", &["text", "margin", "page"], "page", base.map(|b| &b.h_anchor)),
+        x_align: align(
+            "w:xAlign",
+            &["left", "center", "right", "inside", "outside"],
+            base.map(|b| &b.x_align),
+        ),
+        y_align: align(
+            "w:yAlign",
+            &["top", "center", "bottom", "inside", "outside"],
+            base.map(|b| &b.y_align),
+        ),
+        h_anchor: word(
+            "w:hAnchor",
+            &["text", "margin", "page"],
+            "page",
+            base.map(|b| &b.h_anchor),
+        ),
         // EasyWriter engine-fidelity-4: Word places a frame without `w:vAnchor` from the margin (the Word fixture's Word 408:
         // `w:y="1441"` puts "Frame 5" 72 pt below the top margin, where `w:vAnchor="page"` puts "Frame 4" 72 pt from the top).
-        v_anchor: word("w:vAnchor", &["text", "margin", "page"], "margin", base.map(|b| &b.v_anchor)),
-        wrap: word("w:wrap", &["around", "auto", "notBeside", "none", "tight", "through"], "auto", base.map(|b| &b.wrap)),
-        h_space: len("w:hSpace").map(|v| v.max(0.0)).or(base.map(|b| b.h_space)).unwrap_or(0.0),
-        v_space: len("w:vSpace").map(|v| v.max(0.0)).or(base.map(|b| b.v_space)).unwrap_or(0.0),
+        v_anchor: word(
+            "w:vAnchor",
+            &["text", "margin", "page"],
+            "margin",
+            base.map(|b| &b.v_anchor),
+        ),
+        wrap: word(
+            "w:wrap",
+            &["around", "auto", "notBeside", "none", "tight", "through"],
+            "auto",
+            base.map(|b| &b.wrap),
+        ),
+        h_space: len("w:hSpace")
+            .map(|v| v.max(0.0))
+            .or(base.map(|b| b.h_space))
+            .unwrap_or(0.0),
+        v_space: len("w:vSpace")
+            .map(|v| v.max(0.0))
+            .or(base.map(|b| b.v_space))
+            .unwrap_or(0.0),
     }
 }
 use crate::xml::El;
@@ -94,14 +148,18 @@ const BIDI_THEME_FALLBACK_FONT: &str = "Times New Roman";
 /// (`ku-Arab`), else the language's usual script. Languages not listed are taken as Latin.
 pub(crate) fn lang_script(tag: &str) -> &'static str {
     const SCRIPTS: &[&str] = &[
-        "Arab", "Armn", "Beng", "Cans", "Cher", "Cyrl", "Deva", "Ethi", "Geor", "Grek", "Gujr", "Guru", "Hang", "Hans", "Hant", "Hebr", "Jpan",
-        "Khmr", "Knda", "Laoo", "Latn", "Mlym", "Mong", "Mymr", "Orya", "Sinh", "Syrc", "Taml", "Telu", "Tfng", "Thaa", "Thai", "Tibt", "Uigh",
-        "Viet", "Yiii",
+        "Arab", "Armn", "Beng", "Cans", "Cher", "Cyrl", "Deva", "Ethi", "Geor", "Grek", "Gujr",
+        "Guru", "Hang", "Hans", "Hant", "Hebr", "Jpan", "Khmr", "Knda", "Laoo", "Latn", "Mlym",
+        "Mong", "Mymr", "Orya", "Sinh", "Syrc", "Taml", "Telu", "Tfng", "Thaa", "Thai", "Tibt",
+        "Uigh", "Viet", "Yiii",
     ];
     let mut parts = tag.split(['-', '_']).filter(|p| !p.is_empty());
     let lang = parts.next().unwrap_or_default().to_ascii_lowercase();
     let rest: Vec<&str> = parts.take(8).collect();
-    if let Some(s) = rest.iter().find_map(|p| SCRIPTS.iter().find(|s| s.eq_ignore_ascii_case(p))) {
+    if let Some(s) = rest
+        .iter()
+        .find_map(|p| SCRIPTS.iter().find(|s| s.eq_ignore_ascii_case(p)))
+    {
         return s;
     }
     match lang.as_str() {
@@ -137,7 +195,12 @@ pub(crate) fn lang_script(tag: &str) -> &'static str {
         "el" => "Grek",
         "ja" => "Jpan",
         "ko" => "Hang",
-        "zh" if rest.iter().any(|p| ["tw", "hk", "mo"].iter().any(|r| r.eq_ignore_ascii_case(p))) => "Hant",
+        "zh" if rest
+            .iter()
+            .any(|p| ["tw", "hk", "mo"].iter().any(|r| r.eq_ignore_ascii_case(p))) =>
+        {
+            "Hant"
+        }
         "zh" => "Hans",
         _ => "Latn",
     }
@@ -146,11 +209,21 @@ pub(crate) fn lang_script(tag: &str) -> &'static str {
 /// The list a level-only `numPr` refers to: the nearest numbering in style `style`'s based-on chain
 /// (its own included) that names a list. `None` when no style in the chain has one.
 pub(crate) fn chain_list(sheet: &ew_doc::styles::StyleSheet, style: &str) -> Option<u32> {
-    sheet.chain(style).iter().rev().filter_map(|s| s.para.numbering).map(|n| n.num).find(|n| *n != LEVEL_ONLY)
+    sheet
+        .chain(style)
+        .iter()
+        .rev()
+        .filter_map(|s| s.para.numbering)
+        .map(|n| n.num)
+        .find(|n| *n != LEVEL_ONLY)
 }
 
 /// Resolve level-only numbering in `p` against its style chain (`style` when it has none).
-pub(crate) fn resolve_level_only(sheet: &ew_doc::styles::StyleSheet, p: &mut ParaProps, style: &str) {
+pub(crate) fn resolve_level_only(
+    sheet: &ew_doc::styles::StyleSheet,
+    p: &mut ParaProps,
+    style: &str,
+) {
     if let Some(n) = p.numbering.as_mut().filter(|n| n.num == LEVEL_ONLY) {
         match chain_list(sheet, p.style.as_deref().unwrap_or(style)) {
             Some(num) => n.num = num,
@@ -161,12 +234,19 @@ pub(crate) fn resolve_level_only(sheet: &ew_doc::styles::StyleSheet, p: &mut Par
 
 impl PropCtx {
     pub fn style_id(&self, id: &str) -> String {
-        self.alias.get(id).cloned().unwrap_or_else(|| id.to_string())
+        self.alias
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| id.to_string())
     }
 
     fn theme_font(&self, t: &str) -> Option<String> {
         let major = t.starts_with("major");
-        let latin = if major { &self.major_font } else { &self.minor_font };
+        let latin = if major {
+            &self.major_font
+        } else {
+            &self.minor_font
+        };
         if t.ends_with("Bidi") {
             return Some(self.bidi_theme_font(major));
         }
@@ -178,12 +258,19 @@ impl PropCtx {
     /// for Hans, which Word draws its zh-CN text in). `None` leaves the font to inherit.
     fn ea_theme_font(&self, t: &str) -> Option<String> {
         let major = t.starts_with("major");
-        let (ea, scripts) = if major { (&self.major_ea, &self.major_scripts) } else { (&self.minor_ea, &self.minor_scripts) };
+        let (ea, scripts) = if major {
+            (&self.major_ea, &self.major_scripts)
+        } else {
+            (&self.minor_ea, &self.minor_scripts)
+        };
         if !ea.is_empty() {
             return Some(ea.clone());
         }
         let script = self.ea_script?;
-        scripts.iter().find(|(s, _)| s == script).map(|(_, f)| f.clone())
+        scripts
+            .iter()
+            .find(|(s, _)| s == script)
+            .map(|(_, f)| f.clone())
     }
 
     /// The font a `majorBidi`/`minorBidi` theme slot names. Measured in Word for Mac: the theme's
@@ -191,12 +278,26 @@ impl PropCtx {
     /// language), else the theme's `a:cs`, else Times New Roman; with no bidi language there,
     /// Times New Roman whatever the theme says. The run's own `w:lang` plays no part.
     fn bidi_theme_font(&self, major: bool) -> String {
-        let (latin, cs, scripts) =
-            if major { (&self.major_font, &self.major_cs, &self.major_scripts) } else { (&self.minor_font, &self.minor_cs, &self.minor_scripts) };
+        let (latin, cs, scripts) = if major {
+            (&self.major_font, &self.major_cs, &self.major_scripts)
+        } else {
+            (&self.minor_font, &self.minor_cs, &self.minor_scripts)
+        };
         let named = |f: &String| (!f.is_empty()).then(|| f.clone());
-        let Some(script) = self.bidi_script else { return BIDI_THEME_FALLBACK_FONT.to_string() };
-        let by_script = if script == "Latn" { named(latin) } else { scripts.iter().find(|(s, _)| s == script).and_then(|(_, f)| named(f)) };
-        by_script.or_else(|| named(cs)).unwrap_or_else(|| BIDI_THEME_FALLBACK_FONT.to_string())
+        let Some(script) = self.bidi_script else {
+            return BIDI_THEME_FALLBACK_FONT.to_string();
+        };
+        let by_script = if script == "Latn" {
+            named(latin)
+        } else {
+            scripts
+                .iter()
+                .find(|(s, _)| s == script)
+                .and_then(|(_, f)| named(f))
+        };
+        by_script
+            .or_else(|| named(cs))
+            .unwrap_or_else(|| BIDI_THEME_FALLBACK_FONT.to_string())
     }
 
     /// The theme colour `e` names in `attr` (`w:themeColor`, `w:themeFill`), through the colour
@@ -224,7 +325,11 @@ impl PropCtx {
             _ => return None,
         };
         let mut c = *self.theme_colors.get(slot)?;
-        let byte = |a: &str| e.attr(a).and_then(|v| u8::from_str_radix(v.trim(), 16).ok()).map(|v| f64::from(v) / 255.0);
+        let byte = |a: &str| {
+            e.attr(a)
+                .and_then(|v| u8::from_str_radix(v.trim(), 16).ok())
+                .map(|v| f64::from(v) / 255.0)
+        };
         if let Some(t) = byte(tint) {
             c = adjust_lum(c, |l| l * t + (1.0 - t));
         }
@@ -253,7 +358,12 @@ impl PropCtx {
         let mut c = CharProps::default();
         for k in e.els() {
             match k.name.as_str() {
-                "w:rStyle" => c.style = k.attr("w:val").filter(|v| !v.is_empty()).map(|v| self.style_id(v)),
+                "w:rStyle" => {
+                    c.style = k
+                        .attr("w:val")
+                        .filter(|v| !v.is_empty())
+                        .map(|v| self.style_id(v))
+                }
                 "w:rFonts" => {
                     // A theme font supersedes the fixed font beside it (`w:asciiTheme` over
                     // `w:ascii`, `w:hAnsiTheme` over `w:hAnsi`).
@@ -263,17 +373,28 @@ impl PropCtx {
                     // `font_cs`: `w:hint` only picks between them for ambiguous characters, never for
                     // Latin letters. A Normal style with only `w:eastAsia`/`w:cs` keeps the
                     // `docDefaults` font, and so does a hinted run, as in Word.
-                    c.font = themed("w:asciiTheme").or_else(|| named("w:ascii")).or_else(|| themed("w:hAnsiTheme")).or_else(|| named("w:hAnsi"));
+                    c.font = themed("w:asciiTheme")
+                        .or_else(|| named("w:ascii"))
+                        .or_else(|| themed("w:hAnsiTheme"))
+                        .or_else(|| named("w:hAnsi"));
                     // The complex-script font (Persian, Arabic, Hebrew text). EasyWriter: a `w:cstheme` font supersedes
                     // `w:cs` as the other theme fonts do theirs, through `bidi_theme_font` (the Word fixture's `minorBidi`,
                     // with `w:themeFontLang/@w:bidi` ar-SA, draws its Arabic and Hebrew text and labels in Arial).
-                    c.font_cs = themed("w:cstheme").or_else(|| k.attr("w:cs").filter(|f| !f.is_empty() && f.len() < 256).map(str::to_string));
+                    c.font_cs = themed("w:cstheme").or_else(|| {
+                        k.attr("w:cs")
+                            .filter(|f| !f.is_empty() && f.len() < 256)
+                            .map(str::to_string)
+                    });
                     // The East Asian font (Chinese, Japanese, Korean text). EasyWriter: a `w:eastAsiaTheme` font
                     // supersedes `w:eastAsia`, as the other theme fonts do theirs.
                     c.font_ea = k
                         .attr("w:eastAsiaTheme")
                         .and_then(|t| self.ea_theme_font(t))
-                        .or_else(|| k.attr("w:eastAsia").filter(|f| !f.is_empty() && f.len() < 256).map(str::to_string));
+                        .or_else(|| {
+                            k.attr("w:eastAsia")
+                                .filter(|f| !f.is_empty() && f.len() < 256)
+                                .map(str::to_string)
+                        });
                 }
                 "w:b" => c.bold = Some(on_off(k)),
                 "w:bCs" => c.bold_cs = Some(on_off(k)),
@@ -294,7 +415,10 @@ impl PropCtx {
                 "w:specVanish" => c.spec_vanish = Some(on_off(k)),
                 "w:rtl" => c.rtl = Some(on_off(k)),
                 "w:color" => {
-                    c.color = match (self.theme_color(k, "w:themeColor", "w:themeTint", "w:themeShade"), k.attr("w:val")) {
+                    c.color = match (
+                        self.theme_color(k, "w:themeColor", "w:themeTint", "w:themeShade"),
+                        k.attr("w:val"),
+                    ) {
                         (Some(t), _) => Some(TextColor::Rgb(t)),
                         (None, Some(v)) if v.eq_ignore_ascii_case("auto") => Some(TextColor::Auto),
                         (None, Some(v)) => Rgb::parse(v).map(TextColor::Rgb),
@@ -302,24 +426,59 @@ impl PropCtx {
                     }
                 }
                 "w:spacing" => c.spacing = tw(k, "w:val").map(|v| v.clamp(-1584.0, 1584.0)),
-                "w:w" => c.scale = k.attr("w:val").and_then(|v| measure(v.trim_end_matches('%'), 1.0)).map(|v| v.clamp(1.0, 600.0)),
-                "w:kern" => c.kern = k.attr("w:val").and_then(|v| measure(v, 2.0)).map(|v| v.clamp(0.0, 1638.0)),
+                "w:w" => {
+                    c.scale = k
+                        .attr("w:val")
+                        .and_then(|v| measure(v.trim_end_matches('%'), 1.0))
+                        .map(|v| v.clamp(1.0, 600.0))
+                }
+                "w:kern" => {
+                    c.kern = k
+                        .attr("w:val")
+                        .and_then(|v| measure(v, 2.0))
+                        .map(|v| v.clamp(0.0, 1638.0))
+                }
                 // EasyWriter: emphasis marks were dropped on reading.
-                "w:em" => c.em = Some(ew_doc::props::EmphasisMark::from_ooxml(k.attr("w:val").unwrap_or("none"))),
-                "w:position" => c.position = k.attr("w:val").and_then(|v| measure(v, 2.0)).map(|v| v.clamp(-1584.0, 1584.0)),
-                "w:sz" => c.size = k.attr("w:val").and_then(|v| measure(v, 2.0)).filter(|v| *v > 0.0).map(|v| v.clamp(1.0, 1638.0)),
-                "w:szCs" => c.size_cs = k.attr("w:val").and_then(|v| measure(v, 2.0)).filter(|v| *v > 0.0).map(|v| v.clamp(1.0, 1638.0)),
+                "w:em" => {
+                    c.em = Some(ew_doc::props::EmphasisMark::from_ooxml(
+                        k.attr("w:val").unwrap_or("none"),
+                    ))
+                }
+                "w:position" => {
+                    c.position = k
+                        .attr("w:val")
+                        .and_then(|v| measure(v, 2.0))
+                        .map(|v| v.clamp(-1584.0, 1584.0))
+                }
+                "w:sz" => {
+                    c.size = k
+                        .attr("w:val")
+                        .and_then(|v| measure(v, 2.0))
+                        .filter(|v| *v > 0.0)
+                        .map(|v| v.clamp(1.0, 1638.0))
+                }
+                "w:szCs" => {
+                    c.size_cs = k
+                        .attr("w:val")
+                        .and_then(|v| measure(v, 2.0))
+                        .filter(|v| *v > 0.0)
+                        .map(|v| v.clamp(1.0, 1638.0))
+                }
                 "w:highlight" => c.highlight = k.attr("w:val").map(Highlight::from_ooxml),
                 "w:u" => {
                     // w:val has no default in the schema: without it Word draws no underline
                     c.underline = k.attr("w:val").map(Underline::from_ooxml);
-                    c.underline_color =
-                        self.theme_color(k, "w:themeColor", "w:themeTint", "w:themeShade").or_else(|| k.attr("w:color").and_then(Rgb::parse));
+                    c.underline_color = self
+                        .theme_color(k, "w:themeColor", "w:themeTint", "w:themeShade")
+                        .or_else(|| k.attr("w:color").and_then(Rgb::parse));
                 }
                 "w:bdr" => c.border = Some(border(k)),
                 "w:shd" => c.shading = self.shd_fill(k),
                 "w:fitText" => {
-                    c.fit_text = tw(k, "w:val").map(|width| ew_doc::props::FitText { width, id: k.attr("w:id").and_then(|v| v.trim().parse().ok()) })
+                    c.fit_text = tw(k, "w:val").map(|width| ew_doc::props::FitText {
+                        width,
+                        id: k.attr("w:id").and_then(|v| v.trim().parse().ok()),
+                    })
                 }
                 "w:vertAlign" => {
                     c.vert_align = k.attr("w:val").map(|v| match v {
@@ -333,12 +492,30 @@ impl PropCtx {
                     c.east_asian_layout = (l != EastAsianLayout::default()).then_some(l);
                 }
                 "w:lang" => {
-                    c.lang = k.attr("w:val").map(str::trim).filter(|v| !v.is_empty() && v.len() < 64).map(str::to_string);
-                    c.lang_bidi = k.attr("w:bidi").map(str::trim).filter(|v| !v.is_empty() && v.len() < 64).map(str::to_string);
-                    c.lang_ea = k.attr("w:eastAsia").map(str::trim).filter(|v| !v.is_empty() && v.len() < 64).map(str::to_string);
+                    c.lang = k
+                        .attr("w:val")
+                        .map(str::trim)
+                        .filter(|v| !v.is_empty() && v.len() < 64)
+                        .map(str::to_string);
+                    c.lang_bidi = k
+                        .attr("w:bidi")
+                        .map(str::trim)
+                        .filter(|v| !v.is_empty() && v.len() < 64)
+                        .map(str::to_string);
+                    c.lang_ea = k
+                        .attr("w:eastAsia")
+                        .map(str::trim)
+                        .filter(|v| !v.is_empty() && v.len() < 64)
+                        .map(str::to_string);
                 }
-                "w14:ligatures" => c.ligatures = k.attr("w14:val").and_then(ew_doc::props::Ligatures::from_ooxml),
-                "w14:numForm" | "w14:numSpacing" | "w14:stylisticSets" | "w14:cntxtAlts" => typography(k, &mut c),
+                "w14:ligatures" => {
+                    c.ligatures = k
+                        .attr("w14:val")
+                        .and_then(ew_doc::props::Ligatures::from_ooxml)
+                }
+                "w14:numForm" | "w14:numSpacing" | "w14:stylisticSets" | "w14:cntxtAlts" => {
+                    typography(k, &mut c)
+                }
                 n if n.starts_with("w14:") => {
                     let fx = c.text_effects.get_or_insert_with(Default::default);
                     super::wordart::read(k, &self.theme, fx);
@@ -359,7 +536,12 @@ impl PropCtx {
         let mut mark = CharProps::default();
         for k in e.els() {
             match k.name.as_str() {
-                "w:pStyle" => p.style = k.attr("w:val").filter(|v| !v.is_empty()).map(|v| self.style_id(v)),
+                "w:pStyle" => {
+                    p.style = k
+                        .attr("w:val")
+                        .filter(|v| !v.is_empty())
+                        .map(|v| self.style_id(v))
+                }
                 "w:keepNext" => p.keep_next = Some(on_off(k)),
                 "w:keepLines" => p.keep_lines = Some(on_off(k)),
                 "w:pageBreakBefore" => p.page_break_before = Some(on_off(k)),
@@ -378,10 +560,13 @@ impl PropCtx {
                 "w:snapToGrid" => p.snap_to_grid = Some(on_off(k)),
                 "w:framePr" => {
                     if let Some(kind @ ("drop" | "margin")) = k.attr("w:dropCap") {
-                        p.drop_cap = Some(k.attr("w:lines").and_then(u32_of).unwrap_or(3).clamp(1, 10) as u8);
+                        p.drop_cap = Some(
+                            k.attr("w:lines").and_then(u32_of).unwrap_or(3).clamp(1, 10) as u8,
+                        );
                         p.drop_cap_margin = (kind == "margin").then_some(true);
-                        p.drop_cap_distance =
-                            tw(k, "w:hSpace").filter(|d| d.is_finite() && *d > 0.0).map(|d| d.min(ew_doc::resolve::MAX_DROP_CAP_DISTANCE));
+                        p.drop_cap_distance = tw(k, "w:hSpace")
+                            .filter(|d| d.is_finite() && *d > 0.0)
+                            .map(|d| d.min(ew_doc::resolve::MAX_DROP_CAP_DISTANCE));
                     } else {
                         p.frame = Some(text_frame(k, None));
                     }
@@ -395,14 +580,20 @@ impl PropCtx {
                         // A level without a list: the list comes from the based-on style, as in
                         // a Heading 3 that only says "level 3" of Heading 2's list. Resolved once
                         // the styles are read (`resolve_list_levels`).
-                        (None, Some(_)) => p.numbering = Some(NumRef { num: LEVEL_ONLY, level }),
+                        (None, Some(_)) => {
+                            p.numbering = Some(NumRef {
+                                num: LEVEL_ONLY,
+                                level,
+                            })
+                        }
                         (None, None) => {}
                     }
                 }
                 "w:pBdr" => p.borders = Some(borders(k)),
                 "w:shd" => p.shading = self.shd_fill(k),
                 "w:tabs" => {
-                    let tabs: Vec<TabStop> = k.children("w:tab").take(64).filter_map(tab_stop).collect();
+                    let tabs: Vec<TabStop> =
+                        k.children("w:tab").take(64).filter_map(tab_stop).collect();
                     p.tabs = Some(tabs);
                 }
                 "w:spacing" => {
@@ -413,7 +604,10 @@ impl PropCtx {
                         p.space_after = Some(v.max(0.0));
                     }
                     // HTML-style automatic spacing; "0" switches an inherited one off.
-                    let auto = |name| k.attr(name).map(|v| matches!(v.trim(), "1" | "true" | "on"));
+                    let auto = |name| {
+                        k.attr(name)
+                            .map(|v| matches!(v.trim(), "1" | "true" | "on"))
+                    };
                     if let Some(a) = auto("w:beforeAutospacing") {
                         p.space_before_auto = Some(a);
                     }
@@ -427,7 +621,8 @@ impl PropCtx {
                             "exact" => measure(line, 20.0).map(|v| LineSpacing::Exactly(v.abs())),
                             "atleast" => measure(line, 20.0).map(|v| LineSpacing::AtLeast(v.abs())),
                             // Strict OOXML writes the height with a unit (`13.90pt`, #2329).
-                            _ => line_multiple(line).map(|v| LineSpacing::Multiple(v.abs().clamp(0.06, 132.0))),
+                            _ => line_multiple(line)
+                                .map(|v| LineSpacing::Multiple(v.abs().clamp(0.06, 132.0))),
                         };
                     }
                 }
@@ -444,7 +639,11 @@ impl PropCtx {
                         p.indent_first = Some(v);
                     }
                     // Character units (hundredths of a character), which win when non-zero.
-                    let chars = |a: &str| k.attr(a).and_then(int).map(|v| v.clamp(-158_400, 158_400) as f32 / 100.0);
+                    let chars = |a: &str| {
+                        k.attr(a)
+                            .and_then(int)
+                            .map(|v| v.clamp(-158_400, 158_400) as f32 / 100.0)
+                    };
                     if let Some(v) = chars("w:leftChars").or_else(|| chars("w:startChars")) {
                         p.indent_left_chars = Some(v);
                     }
@@ -459,7 +658,9 @@ impl PropCtx {
                 }
                 "w:jc" => p.align = k.attr("w:val").map(align),
                 "w15:collapsed" => p.collapsed = Some(on_off(k)),
-                "w:outlineLvl" => p.outline_level = k.attr("w:val").and_then(u32_of).map(|v| v.min(9) as u8),
+                "w:outlineLvl" => {
+                    p.outline_level = k.attr("w:val").and_then(u32_of).map(|v| v.min(9) as u8)
+                }
                 "w:rPr" => mark = self.rpr(k),
                 _ => {}
             }
@@ -488,7 +689,11 @@ fn tab_stop(t: &El) -> Option<TabStop> {
         "clear" => TabAlign::Clear,
         _ => TabAlign::Left,
     };
-    Some(TabStop { pos, align, leader: tab_leader(t.attr("w:leader").unwrap_or("none")) })
+    Some(TabStop {
+        pos,
+        align,
+        leader: tab_leader(t.attr("w:leader").unwrap_or("none")),
+    })
 }
 
 /// A tab stop's or positional tab's `w:leader` (`ST_TabTlc`, `ST_PTabLeader`).
@@ -519,14 +724,29 @@ pub fn border(e: &El) -> Border {
     let style = BorderStyle::from_ooxml(e.attr("w:val").unwrap_or("single"));
     // EasyWriter: an art border's `w:sz` is in points, 1 to 31 (the Word fixture's 16 draws 16 pt pictures).
     let width = if style.is_art() {
-        e.attr("w:sz").and_then(|v| measure(v, 1.0)).unwrap_or(1.0).clamp(1.0, 31.0)
+        e.attr("w:sz")
+            .and_then(|v| measure(v, 1.0))
+            .unwrap_or(1.0)
+            .clamp(1.0, 31.0)
     } else {
-        e.attr("w:sz").and_then(|v| measure(v, 8.0)).unwrap_or(0.5).clamp(0.0, 12.0)
+        e.attr("w:sz")
+            .and_then(|v| measure(v, 8.0))
+            .unwrap_or(0.5)
+            .clamp(0.0, 12.0)
     };
     let color = e.attr("w:color").and_then(Rgb::parse);
     // EasyWriter: Word keeps the distance in 5 bits, so 40 pt acts as 8 and 63 as 31 (wp/border-widths' Word probe).
-    let space = e.attr("w:space").and_then(|v| measure(v, 1.0)).filter(|v| v.is_finite()).map_or(0.0, |v| (v.max(0.0).round() as u32 % 32) as f32);
-    Border { style, width, color, space }
+    let space = e
+        .attr("w:space")
+        .and_then(|v| measure(v, 1.0))
+        .filter(|v| v.is_finite())
+        .map_or(0.0, |v| (v.max(0.0).round() as u32 % 32) as f32);
+    Border {
+        style,
+        width,
+        color,
+        space,
+    }
 }
 
 /// `w:pBdr`, `w:tblBorders`, `w:tcBorders`, `w:pgBorders`.
@@ -558,10 +778,10 @@ pub fn margins(e: &El) -> [f32; 4] {
     std::array::from_fn(|i| sides[i].unwrap_or(CELL_MARGINS[i]))
 }
 
-/// EasyWriter engine-fixes-layout: what a side a table's `w:tblCellMar` leaves out reads as, its style's side, else Word's
-/// default. The writer leaves out the sides equal to it, so a file's partial margins stay partial.
+/// EasyWriter engine-fixes-layout: what a side a table's `w:tblCellMar` leaves out reads as, what its style gives as Word reads
+/// it (`StyleSheet::table_cell_margins`). The writer leaves out the sides equal to it, so a file's partial margins stay partial.
 pub(crate) fn margin_fill(styles: &ew_doc::styles::StyleSheet, t: &TableProps) -> [f32; 4] {
-    t.style.as_deref().and_then(|id| styles.table_style(id)).and_then(|s| s.parts.cell_margins).unwrap_or(CELL_MARGINS)
+    styles.table_cell_margins(t.style.as_deref())
 }
 
 /// `t`'s cell margins from the `w:tblCellMar` in `pr` (a `w:tblPr` or `w:tblPrEx`), the sides it leaves out from `fill`.
@@ -573,8 +793,19 @@ pub(crate) fn fill_margins(t: &mut TableProps, pr: &El, fill: [f32; 4]) {
 }
 
 pub(crate) fn margin_sides(e: &El) -> [Option<f32>; 4] {
-    let get = |names: &[&str]| names.iter().find_map(|n| e.child(n)).and_then(|c| tw(c, "w:w")).map(|v| v.clamp(0.0, 1584.0));
-    [get(&["w:top"]), get(&["w:left", "w:start"]), get(&["w:bottom"]), get(&["w:right", "w:end"])]
+    let get = |names: &[&str]| {
+        names
+            .iter()
+            .find_map(|n| e.child(n))
+            .and_then(|c| tw(c, "w:w"))
+            .map(|v| v.clamp(0.0, 1584.0))
+    };
+    [
+        get(&["w:top"]),
+        get(&["w:left", "w:start"]),
+        get(&["w:bottom"]),
+        get(&["w:right", "w:end"]),
+    ]
 }
 
 impl PropCtx {
@@ -582,15 +813,24 @@ impl PropCtx {
         let mut t = TableProps::default();
         for k in e.els() {
             match k.name.as_str() {
-                "w:tblStyle" => t.style = k.attr("w:val").filter(|v| !v.is_empty()).map(|v| self.style_id(v)),
+                "w:tblStyle" => {
+                    t.style = k
+                        .attr("w:val")
+                        .filter(|v| !v.is_empty())
+                        .map(|v| self.style_id(v))
+                }
                 "w:tblW" => {
                     let ty = k.attr("w:type").unwrap_or("dxa");
                     let w = k.attr("w:w").unwrap_or("0");
                     match ty {
                         "pct" => {
-                            t.width_pct = if let Some(p) = w.strip_suffix('%') { measure(p, 1.0) } else { measure(w, 50.0) }
-                                .map(|v| v.clamp(0.0, 1000.0))
-                                .filter(|v| *v > 0.0)
+                            t.width_pct = if let Some(p) = w.strip_suffix('%') {
+                                measure(p, 1.0)
+                            } else {
+                                measure(w, 50.0)
+                            }
+                            .map(|v| v.clamp(0.0, 1000.0))
+                            .filter(|v| *v > 0.0)
                         }
                         "auto" | "nil" => {}
                         _ => t.width = measure(w, 20.0).filter(|v| *v > 0.0),
@@ -623,7 +863,7 @@ impl PropCtx {
 pub fn look(e: &El) -> TableLook {
     let mut l = TableLook::default();
     if let Some(v) = e.attr("w:val") {
-        let bits = u32::from_str_radix(v.trim(), 16).unwrap_or(0x04A0);
+        let bits = u32::from_str_radix(v.trim(), 16).unwrap_or(0x04a0);
         l.header_row = bits & 0x0020 != 0;
         l.total_row = bits & 0x0040 != 0;
         l.first_column = bits & 0x0080 != 0;
@@ -680,14 +920,19 @@ pub fn trpr(e: &El) -> RowProps {
 /// `w:wBefore`/`w:wAfter` in points: only a width in twips (`dxa`) is kept.
 fn gap_width(k: &El) -> Option<f32> {
     match k.attr("w:type") {
-        None | Some("dxa") => tw(k, "w:w").filter(|v| *v >= 0.0).map(|v| v.min(crate::units::MAX_LEN_PT)),
+        None | Some("dxa") => tw(k, "w:w")
+            .filter(|v| *v >= 0.0)
+            .map(|v| v.min(crate::units::MAX_LEN_PT)),
         _ => None,
     }
 }
 
 /// `w:tcPr`; returns the props and whether the cell is a legacy `hMerge` continuation.
 pub fn tcpr(pc: &PropCtx, e: &El) -> (CellProps, bool) {
-    let mut c = CellProps { span: 1, ..Default::default() };
+    let mut c = CellProps {
+        span: 1,
+        ..Default::default()
+    };
     let mut hcont = false;
     for k in e.els() {
         match k.name.as_str() {
@@ -695,15 +940,25 @@ pub fn tcpr(pc: &PropCtx, e: &El) -> (CellProps, bool) {
                 None | Some("dxa") => c.width = tw(k, "w:w").filter(|v| *v > 0.0),
                 Some("pct") => {
                     let w = k.attr("w:w").unwrap_or("0");
-                    c.width_pct = if let Some(p) = w.strip_suffix('%') { measure(p, 1.0) } else { measure(w, 50.0) }
-                        .map(|v| v.clamp(0.0, 100.0))
-                        .filter(|v| *v > 0.0);
+                    c.width_pct = if let Some(p) = w.strip_suffix('%') {
+                        measure(p, 1.0)
+                    } else {
+                        measure(w, 50.0)
+                    }
+                    .map(|v| v.clamp(0.0, 100.0))
+                    .filter(|v| *v > 0.0);
                 }
                 _ => {}
             },
             "w:gridSpan" => c.span = k.attr("w:val").and_then(u32_of).unwrap_or(1).clamp(1, 63),
             "w:hMerge" => hcont = k.attr("w:val") != Some("restart"),
-            "w:vMerge" => c.vmerge = if k.attr("w:val") == Some("restart") { VMerge::Restart } else { VMerge::Continue },
+            "w:vMerge" => {
+                c.vmerge = if k.attr("w:val") == Some("restart") {
+                    VMerge::Restart
+                } else {
+                    VMerge::Continue
+                }
+            }
             "w:tcBorders" => c.borders = Some(borders(k)),
             "w:shd" => c.shading = pc.shd_fill(k),
             "w:noWrap" => c.no_wrap = on_off(k),
@@ -778,7 +1033,12 @@ pub fn sectpr(e: &El) -> (SectionProps, Vec<HfRef>) {
                 };
             }
             "w:pgMar" => {
-                let m = |n: &str, d: f32| tw(k, n).map(f32::abs).unwrap_or(d).min(s.page_w.max(s.page_h));
+                let m = |n: &str, d: f32| {
+                    tw(k, n)
+                        .map(f32::abs)
+                        .unwrap_or(d)
+                        .min(s.page_w.max(s.page_h))
+                };
                 s.margin_top = m("w:top", s.margin_top);
                 s.margin_bottom = m("w:bottom", s.margin_bottom);
                 s.margin_left = m("w:left", s.margin_left);
@@ -788,17 +1048,29 @@ pub fn sectpr(e: &El) -> (SectionProps, Vec<HfRef>) {
                 s.gutter = m("w:gutter", s.gutter);
             }
             "w:cols" => {
-                let mut c = Columns { count: k.attr("w:num").and_then(u32_of).unwrap_or(1).clamp(1, 45), ..Columns::default() };
+                let mut c = Columns {
+                    count: k.attr("w:num").and_then(u32_of).unwrap_or(1).clamp(1, 45),
+                    ..Columns::default()
+                };
                 if let Some(sp) = tw(k, "w:space") {
                     c.space = sp.max(0.0);
                 }
-                c.separator = k.attr("w:sep").is_some_and(|v| !matches!(v, "0" | "false" | "off"));
-                let equal = k.attr("w:equalWidth").is_none_or(|v| !matches!(v, "0" | "false" | "off"));
+                c.separator = k
+                    .attr("w:sep")
+                    .is_some_and(|v| !matches!(v, "0" | "false" | "off"));
+                let equal = k
+                    .attr("w:equalWidth")
+                    .is_none_or(|v| !matches!(v, "0" | "false" | "off"));
                 if !equal {
                     c.widths = k
                         .children("w:col")
                         .take(45)
-                        .map(|col| (tw(col, "w:w").unwrap_or(0.0).max(0.0), tw(col, "w:space").unwrap_or(0.0).max(0.0)))
+                        .map(|col| {
+                            (
+                                tw(col, "w:w").unwrap_or(0.0).max(0.0),
+                                tw(col, "w:space").unwrap_or(0.0).max(0.0),
+                            )
+                        })
                         .collect();
                     if !c.widths.is_empty() {
                         c.count = c.widths.len() as u32;
@@ -812,7 +1084,8 @@ pub fn sectpr(e: &El) -> (SectionProps, Vec<HfRef>) {
             "w:titlePg" => s.title_page = on_off(k),
             "w:bidi" => s.rtl = on_off(k),
             "w:textDirection" => {
-                s.text_direction = ew_doc::props::TextDirection::from_ooxml(k.attr("w:val").unwrap_or(""));
+                s.text_direction =
+                    ew_doc::props::TextDirection::from_ooxml(k.attr("w:val").unwrap_or(""));
                 s.text_direction_set = k.attr("w:val") == Some("lrTb");
             }
             "w:pgNumType" => {
@@ -820,7 +1093,8 @@ pub fn sectpr(e: &El) -> (SectionProps, Vec<HfRef>) {
                 if let Some(f) = k.attr("w:fmt") {
                     s.page_num_format = NumFormat::from_ooxml(f);
                 }
-                s.page_num_set = s.page_num_start.is_none() && s.page_num_format == NumFormat::Decimal;
+                s.page_num_set =
+                    s.page_num_start.is_none() && s.page_num_format == NumFormat::Decimal;
             }
             "w:lnNumType" => {
                 let mut l = LineNumbering::default();
@@ -884,16 +1158,30 @@ pub fn sectpr(e: &El) -> (SectionProps, Vec<HfRef>) {
 pub fn note_pr(e: &El, fmt: bool) -> NoteProps {
     NoteProps {
         pos: e.child_val("w:pos").and_then(NotePos::from_ooxml),
-        num_fmt: if fmt { e.child_val("w:numFmt").map(NumFormat::from_ooxml) } else { None },
-        num_start: e.child_val("w:numStart").and_then(int).map(|v| v.clamp(1, ew_doc::section::MAX_NOTE_START as i64) as u32),
-        num_restart: e.child_val("w:numRestart").and_then(NoteRestart::from_ooxml),
+        num_fmt: if fmt {
+            e.child_val("w:numFmt").map(NumFormat::from_ooxml)
+        } else {
+            None
+        },
+        num_start: e
+            .child_val("w:numStart")
+            .and_then(int)
+            .map(|v| v.clamp(1, ew_doc::section::MAX_NOTE_START as i64) as u32),
+        num_restart: e
+            .child_val("w:numRestart")
+            .and_then(NoteRestart::from_ooxml),
     }
 }
 
 /// `w:tblpPr`: a floating table's anchors, offsets or alignments and distances from text.
 fn table_float(e: &El) -> TableFloat {
     use ew_doc::para::{Anchor, FloatAlign};
-    let pt = |n: &str| e.attr(n).and_then(|v| measure(v, 20.0)).map(|v| v.clamp(-31_680.0, 31_680.0)).unwrap_or(0.0);
+    let pt = |n: &str| {
+        e.attr(n)
+            .and_then(|v| measure(v, 20.0))
+            .map(|v| v.clamp(-31_680.0, 31_680.0))
+            .unwrap_or(0.0)
+    };
     let dist = |n: &str| pt(n).clamp(0.0, 1584.0);
     let rel = |n: &str, text: Anchor| match e.attr(n) {
         Some("page") => Anchor::Page,
@@ -908,7 +1196,12 @@ fn table_float(e: &El) -> TableFloat {
         y: pt("w:tblpY"),
         h_align: align("w:tblpXSpec"),
         v_align: align("w:tblpYSpec"),
-        dist: [dist("w:leftFromText"), dist("w:topFromText"), dist("w:rightFromText"), dist("w:bottomFromText")],
+        dist: [
+            dist("w:leftFromText"),
+            dist("w:topFromText"),
+            dist("w:rightFromText"),
+            dist("w:bottomFromText"),
+        ],
         overlap: true,
     }
 }
@@ -930,7 +1223,12 @@ fn typography(k: &El, c: &mut CharProps) {
                 .and_then(|v| v.trim().parse::<u8>().ok())
                 .filter(|n| *n <= MAX_STYLISTIC_SET);
         }
-        _ => c.contextual_alternates = Some(k.attr("w14:val").is_none_or(|v| !matches!(v, "0" | "false" | "off"))),
+        _ => {
+            c.contextual_alternates = Some(
+                k.attr("w14:val")
+                    .is_none_or(|v| !matches!(v, "0" | "false" | "off")),
+            )
+        }
     }
 }
 
@@ -943,9 +1241,14 @@ fn east_asian_layout(e: &El) -> EastAsianLayout {
         })
     };
     EastAsianLayout {
-        id: e.attr("w:id").and_then(int).and_then(|v| i32::try_from(v).ok()),
+        id: e
+            .attr("w:id")
+            .and_then(int)
+            .and_then(|v| i32::try_from(v).ok()),
         combine: flag("w:combine"),
-        combine_brackets: e.attr("w:combineBrackets").and_then(|v| CombineBrackets::from_ooxml(v.trim())),
+        combine_brackets: e
+            .attr("w:combineBrackets")
+            .and_then(|v| CombineBrackets::from_ooxml(v.trim())),
         vert: flag("w:vert"),
         vert_compress: flag("w:vertCompress"),
     }
@@ -957,6 +1260,9 @@ mod margin_tests {
     #[test]
     fn margins_left_out_are_words_defaults() {
         let x = br#"<w:tblCellMar xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:bottom w:w="31680" w:type="dxa"/></w:tblCellMar>"#;
-        assert_eq!(super::margins(&crate::xml::parse(x).unwrap()), [0.0, 5.4, 1584.0, 5.4]);
+        assert_eq!(
+            super::margins(&crate::xml::parse(x).unwrap()),
+            [0.0, 5.4, 1584.0, 5.4]
+        );
     }
 }

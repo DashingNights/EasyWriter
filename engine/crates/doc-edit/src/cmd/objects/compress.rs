@@ -18,12 +18,24 @@ pub(super) fn compress(s: &mut Session, v: &Value) -> CmdResult {
     // The original form: the longest side capped at `maxPixels`.
     if let Some(max) = p::u64(v, "maxPixels") {
         let max = max.clamp(32, 20000) as u32;
-        return adjust(s, Change::Resample, move |img| Ok(if img.width().max(img.height()) > max { img.resize(max, max, image::imageops::FilterType::Lanczos3) } else { img }));
+        return adjust(s, Change::Resample, move |img| {
+            Ok(if img.width().max(img.height()) > max {
+                img.resize(max, max, image::imageops::FilterType::Lanczos3)
+            } else {
+                img
+            })
+        });
     }
-    let ppi = p::f32(v, "ppi").filter(|v| *v >= 1.0).map(|v| v.min(2400.0));
+    let ppi = p::f32(v, "ppi")
+        .filter(|v| *v >= 1.0)
+        .map(|v| v.min(2400.0));
     let bake = p::bool(v, "deleteCropped").unwrap_or(false);
     let targets: Vec<_> = if p::bool(v, "all").unwrap_or(false) {
-        all_objects(s).into_iter().filter(|(_, o)| matches!(o, InlineObject::Image { .. })).take(MAX_PICTURES).collect()
+        all_objects(s)
+            .into_iter()
+            .filter(|(_, o)| matches!(o, InlineObject::Image { .. }))
+            .take(MAX_PICTURES)
+            .collect()
     } else {
         match selected(s) {
             Some(t @ (_, InlineObject::Image { .. })) => vec![t],
@@ -32,13 +44,17 @@ pub(super) fn compress(s: &mut Session, v: &Value) -> CmdResult {
     };
     let mut done = 0;
     for (pos, o) in targets {
-        let InlineObject::Image { w, crop, .. } = &o else { continue };
+        let InlineObject::Image { w, crop, .. } = &o else {
+            continue;
+        };
         let w = *w;
         // Delete cropped areas: the part the crop shows, when no side is cropped outward (a negative crop).
         let cut = bake && crop.iter().all(|c| *c >= 0.0) && crop.iter().any(|c| *c > 0.0);
         // A picture that cannot be decoded is left alone.
         let change = if cut { Change::Cut } else { Change::Resample };
-        if let Ok(Some(_)) = edit_pixels(&mut *s, &pos, None, change, |bytes, img, crop| Ok(compressed(bytes, img, crop, w, ppi, cut)?)) {
+        if let Ok(Some(_)) = edit_pixels(&mut *s, &pos, None, change, |bytes, img, crop| {
+            compressed(bytes, img, crop, w, ppi, cut)
+        }) {
             done += 1;
         }
     }
@@ -47,12 +63,24 @@ pub(super) fn compress(s: &mut Session, v: &Value) -> CmdResult {
 
 /// Source `img` (stored as `bytes`, cropped by `crop`, drawn `w` points wide) at `ppi` and with its cropped areas deleted
 /// when `cut`; None when nothing would change or it would not get smaller.
-fn compressed(bytes: &[u8], img: image::DynamicImage, crop: [f32; 4], w: f32, ppi: Option<f32>, cut: bool) -> Result<Option<Drawn>, CmdError> {
+fn compressed(
+    bytes: &[u8],
+    img: image::DynamicImage,
+    crop: [f32; 4],
+    w: f32,
+    ppi: Option<f32>,
+    cut: bool,
+) -> Result<Option<Drawn>, CmdError> {
     let (iw, ih) = (img.width(), img.height());
     let (img, crop) = if cut {
-        let px = |f: f32, len: u32| ((f.clamp(0.0, 1.0) * len as f32).round() as u32).min(len.saturating_sub(1));
+        let px = |f: f32, len: u32| {
+            ((f.clamp(0.0, 1.0) * len as f32).round() as u32).min(len.saturating_sub(1))
+        };
         let (x0, y0) = (px(crop[0], iw), px(crop[1], ih));
-        let (x1, y1) = ((iw - px(crop[2], iw)).max(x0 + 1), (ih - px(crop[3], ih)).max(y0 + 1));
+        let (x1, y1) = (
+            (iw - px(crop[2], iw)).max(x0 + 1),
+            (ih - px(crop[3], ih)).max(y0 + 1),
+        );
         (img.crop_imm(x0, y0, x1 - x0, y1 - y0), [0.0; 4])
     } else {
         (img, crop)
@@ -74,7 +102,8 @@ fn compressed(bytes: &[u8], img: image::DynamicImage, crop: [f32; 4], w: f32, pp
         png(&img)?
     } else {
         let rgb = img.to_rgb8();
-        ew_geom::picture::jpeg(&rgb, rgb.width(), rgb.height(), JPEG_QUALITY).map_err(|e| CmdError::Failed(e.to_string()))?
+        ew_geom::picture::jpeg(&rgb, rgb.width(), rgb.height(), JPEG_QUALITY)
+            .map_err(|e| CmdError::Failed(e.to_string()))?
     };
     if !cut && out.len() >= bytes.len() {
         return Ok(None);

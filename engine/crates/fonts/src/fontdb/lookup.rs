@@ -1,4 +1,4 @@
-use super::face::{FALLBACK_FAMILY, FontBytes, FontFace, OUTLINE_CACHE_MAX};
+use super::face::{FALLBACK_FAMILY, FontBytes, FontFace, OUTLINE_CACHE_MAX, Source};
 #[cfg(not(target_arch = "wasm32"))]
 use super::fallback_data::read_fallback_file;
 #[cfg(not(target_arch = "wasm32"))]
@@ -10,32 +10,28 @@ impl FontDb {
     /// Resolve a family + style to a face, falling back to the closest style of the family, then to
     /// Source Sans 3 Regular. `family` is a typographic family ("Roboto") or a face's legacy family
     /// name ("Roboto Light", whose styles are Light and Light Italic). Installed system fonts are
-    /// found by name whatever ran before. An exact full or PostScript name selects its face.
+    /// found by name whatever ran before: the installed families the name names load whole first.
+    /// An exact full or PostScript name selects its face.
     pub fn face(&self, family: &str, style: &str) -> Arc<FontFace> {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.materialise(family);
         if let Some(f) = self.find(family, style) {
             return f;
         }
-        // Look again even when this load added nothing: another thread may have just loaded it.
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.load_cataloged(family);
-            if let Some(f) = self.find(family, style) {
-                return f;
-            }
-        }
         // A localized family name (宋体 → SimSun).
-        if let Some(en) = self.english_family(family).filter(|en| !en.eq_ignore_ascii_case(family)) {
+        if let Some(en) = self
+            .english_family(family)
+            .filter(|en| !en.eq_ignore_ascii_case(family))
+        {
+            #[cfg(not(target_arch = "wasm32"))]
+            self.materialise(&en);
             if let Some(f) = self.find(&en, style) {
                 return f;
             }
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                self.load_cataloged(&en);
-                if let Some(f) = self.find(&en, style) {
-                    return f;
-                }
-            }
         }
+        // The fallback family whole too: an installed style of it beside the built-in ones is found whatever loaded first.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.materialise(FALLBACK_FAMILY);
         self.find(FALLBACK_FAMILY, style)
             .or_else(|| self.find(FALLBACK_FAMILY, "Regular"))
             .or_else(|| self.read_faces().first().cloned())
@@ -52,12 +48,17 @@ impl FontDb {
         if let Some(f) = self.find(family, "Regular") {
             return Some(f);
         }
-        let english = self.english_family(family).filter(|en| !en.eq_ignore_ascii_case(family));
+        let english = self
+            .english_family(family)
+            .filter(|en| !en.eq_ignore_ascii_case(family));
         if let Some(f) = english.as_deref().and_then(|en| self.find(en, "Regular")) {
             return Some(f);
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(f) = self.unshared_face(family).or_else(|| english.as_deref().and_then(|en| self.unshared_face(en))) {
+        if let Some(f) = self
+            .unshared_face(family)
+            .or_else(|| english.as_deref().and_then(|en| self.unshared_face(en)))
+        {
             return Some(f);
         }
         None
@@ -69,25 +70,47 @@ impl FontDb {
     fn unshared_face(&self, family: &str) -> Option<Arc<FontFace>> {
         let (path, fam, style) = {
             let cat = self.read_catalog();
-            let mut cands: Vec<&CatalogEntry> = cat.iter().filter(|c| c.family.eq_ignore_ascii_case(family)).collect();
+            let mut cands: Vec<&CatalogEntry> = cat
+                .iter()
+                .filter(|c| c.family.eq_ignore_ascii_case(family))
+                .collect();
             if cands.is_empty() {
-                cands = cat.iter().filter(|c| c.legacy.eq_ignore_ascii_case(family)).collect();
+                cands = cat
+                    .iter()
+                    .filter(|c| c.legacy.eq_ignore_ascii_case(family))
+                    .collect();
             }
             let score = |c: &CatalogEntry| {
-                if matches!(norm(&c.style).as_str(), "regular" | "normal" | "book" | "roman") {
+                if matches!(
+                    norm(&c.style).as_str(),
+                    "regular" | "normal" | "book" | "roman"
+                ) {
                     -1.0
                 } else {
-                    (style_weight(&c.style) - 400.0).abs() + if style_italic(&c.style) { 1000.0 } else { 0.0 }
+                    (style_weight(&c.style) - 400.0).abs()
+                        + if style_italic(&c.style) { 1000.0 } else { 0.0 }
                 }
             };
-            let best = cands.into_iter().min_by(|a, b| score(a).total_cmp(&score(b)))?;
+            let best = cands
+                .into_iter()
+                .min_by(|a, b| score(a).total_cmp(&score(b)))?;
             (best.path.clone(), best.family.clone(), best.style.clone())
         };
         let data = Arc::new(read_fallback_file(&path)?);
         let found = enumerate_faces(&data, MAX_FILE_FACES)
             .into_iter()
-            .find(|f| f.family.eq_ignore_ascii_case(&fam) && f.style.eq_ignore_ascii_case(&style))?;
-        let mut face = make_face(FontBytes::Owned(data), found.index, found.family, found.style, found.legacy, found.coords)?;
+            .find(|f| {
+                f.family.eq_ignore_ascii_case(&fam) && f.style.eq_ignore_ascii_case(&style)
+            })?;
+        let mut face = make_face(
+            FontBytes::Owned(data),
+            Source::Installed,
+            found.index,
+            found.family,
+            found.style,
+            found.legacy,
+            found.coords,
+        )?;
         face.local_names = found.local;
         Some(Arc::new(face))
     }
@@ -109,6 +132,18 @@ impl FontDb {
         total
     }
 
+    /// Installed font files read from disk so far: (files read to index their coverage, files whose faces are loaded).
+    #[doc(hidden)]
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn font_files_read(&self) -> (usize, usize) {
+        let index = self
+            .coverage
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let indexed = index.files.iter().filter(|f| f.ranges.is_some()).count();
+        (indexed, index.loaded.len())
+    }
+
     /// Is `family` available (loaded, or installed on the system)? English and localized family
     /// names and exact full or PostScript face names count.
     pub fn has_family(&self, family: &str) -> bool {
@@ -121,8 +156,12 @@ impl FontDb {
         if self.read_catalog().iter().any(|c| {
             c.family.eq_ignore_ascii_case(family)
                 || c.legacy.eq_ignore_ascii_case(family)
-                || c.full_name.as_ref().is_some_and(|n| n.eq_ignore_ascii_case(family))
-                || c.postscript.as_ref().is_some_and(|n| n.eq_ignore_ascii_case(family))
+                || c.full_name
+                    .as_ref()
+                    .is_some_and(|n| n.eq_ignore_ascii_case(family))
+                || c.postscript
+                    .as_ref()
+                    .is_some_and(|n| n.eq_ignore_ascii_case(family))
         }) {
             return true;
         }
@@ -132,18 +171,29 @@ impl FontDb {
     /// Is a face named `family` (typographic, legacy, full or PostScript, or a family name in any of the name table's
     /// languages: 等线 for DengXian) loaded?
     pub fn is_loaded(&self, family: &str) -> bool {
-        self.read_faces().iter().any(|f| f.named(family) || f.local_names.iter().any(|l| l.name.eq_ignore_ascii_case(family)))
+        self.read_faces().iter().any(|f| {
+            f.named(family)
+                || f.local_names
+                    .iter()
+                    .any(|l| l.name.eq_ignore_ascii_case(family))
+        })
     }
 
     /// A variable font's axes: (tag, name, min, default, max), empty for static fonts.
     pub fn axes(&self, family: &str, style: &str) -> Vec<(String, String, f32, f32, f32)> {
         let face = self.face(family, base_style(style));
-        let Some(f) = face.skrifa() else { return vec![] };
+        let Some(f) = face.skrifa() else {
+            return vec![];
+        };
         f.axes()
             .iter()
             .map(|a| {
                 let tag = String::from_utf8_lossy(&a.tag().to_be_bytes()).to_string();
-                let name = f.localized_strings(a.name_id()).english_or_first().map(|s| s.to_string()).unwrap_or_else(|| tag.clone());
+                let name = f
+                    .localized_strings(a.name_id())
+                    .english_or_first()
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| tag.clone());
                 (tag, name, a.min_value(), a.default_value(), a.max_value())
             })
             .collect()
@@ -170,10 +220,21 @@ impl FontDb {
                 None => coords.push((tag, v)),
             }
         }
-        let mut f = make_face(base.bytes.clone(), base.index, base.family.clone(), style.to_string(), base.legacy_family.clone(), coords)?;
+        let mut f = make_face(
+            base.bytes.clone(),
+            base.source,
+            base.index,
+            base.family.clone(),
+            style.to_string(),
+            base.legacy_family.clone(),
+            coords,
+        )?;
         f.local_names = base.local_names.clone();
         let f = Arc::new(f);
-        self.faces.write().unwrap_or_else(std::sync::PoisonError::into_inner).push(f.clone());
+        self.faces
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(f.clone());
         Some(f)
     }
 
@@ -188,46 +249,84 @@ impl FontDb {
             return self.instance(family, style);
         }
         let faces = self.read_faces();
-        let mut cands: Vec<&Arc<FontFace>> = faces.iter().filter(|f| f.family.eq_ignore_ascii_case(family)).collect();
+        let mut cands: Vec<&Arc<FontFace>> = faces
+            .iter()
+            .filter(|f| f.family.eq_ignore_ascii_case(family))
+            .collect();
         if cands.is_empty() {
             // A legacy family name: choose among the faces it names (bold and italic as usual).
-            cands = faces.iter().filter(|f| f.legacy_family.eq_ignore_ascii_case(family)).collect();
+            cands = faces
+                .iter()
+                .filter(|f| f.legacy_family.eq_ignore_ascii_case(family))
+                .collect();
         }
         if cands.is_empty() {
             // Exact full names keep precedence over PostScript aliases; either selects one face.
-            return faces
-                .iter()
-                .find(|f| f.full_name.as_ref().is_some_and(|n| n.eq_ignore_ascii_case(family)))
-                .or_else(|| faces.iter().find(|f| f.postscript.as_ref().is_some_and(|n| n.eq_ignore_ascii_case(family))))
-                .cloned();
+            let named = |name: fn(&FontFace) -> Option<&String>| {
+                faces
+                    .iter()
+                    .filter(|f| name(f).is_some_and(|n| n.eq_ignore_ascii_case(family)))
+                    .min_by_key(|f| tie_key(f))
+                    .cloned()
+            };
+            return named(|f| f.full_name.as_ref()).or_else(|| named(|f| f.postscript.as_ref()));
         }
-        let ns = norm(style);
-        if let Some(f) = cands.iter().find(|f| norm(&f.style) == ns) {
-            return Some((*f).clone());
-        }
-        let (tw, ti) = (style_weight(style), style_italic(style));
-        cands
-            .iter()
-            .min_by(|a, b| {
-                let sa = (a.weight - tw).abs() + if a.italic != ti { 1000.0 } else { 0.0 };
-                let sb = (b.weight - tw).abs() + if b.italic != ti { 1000.0 } else { 0.0 };
-                sa.total_cmp(&sb)
-            })
-            .map(|f| (*f).clone())
+        closest_style(&cands, style).cloned()
     }
 
     /// Glyph outline in font units, y-down (flipped), cached per (face, glyph).
     pub fn outline(&self, face: &FontFace, gid: u32) -> Arc<BezPath> {
         let key = (face.id, gid);
-        if let Some(p) = self.outlines.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&key) {
+        if let Some(p) = self
+            .outlines
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&key)
+        {
             return p.clone();
         }
         let p = Arc::new(face.glyph_outline(gid));
-        let mut cache = self.outlines.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut cache = self
+            .outlines
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if cache.len() >= OUTLINE_CACHE_MAX {
             cache.clear();
         }
         cache.insert(key, p.clone());
         p
     }
+}
+
+/// The face of `faces` (one family's) for `style`: the one with that style name, else the nearest weight, a slant apart
+/// counting more than any weight, ties to the least [`tie_key`]. Faces made at run time as variable font instances (a style
+/// with `{`) are left out, so the answer never depends on which instances a lookup made.
+pub(crate) fn closest_style<'a>(
+    faces: &[&'a Arc<FontFace>],
+    style: &str,
+) -> Option<&'a Arc<FontFace>> {
+    let named = norm(style);
+    let (weight, italic) = (style_weight(style), style_italic(style));
+    let distance =
+        |f: &FontFace| (f.weight - weight).abs() + if f.italic != italic { 1000.0 } else { 0.0 };
+    faces
+        .iter()
+        .copied()
+        .filter(|f| !f.style.contains('{'))
+        .min_by(|a, b| {
+            (norm(&a.style) != named)
+                .cmp(&(norm(&b.style) != named))
+                .then(distance(a).total_cmp(&distance(b)))
+                .then_with(|| tie_key(a).cmp(&tie_key(b)))
+        })
+}
+
+/// The order a tie between faces breaks in: built-in faces first, then by family and style in lower case. No answer may
+/// depend on a face's position in the database (docs/plans/engine/font-resolution.md, "Structure" 1).
+fn tie_key(f: &FontFace) -> (bool, String, String) {
+    (
+        f.source != Source::BuiltIn,
+        f.family.to_lowercase(),
+        f.style.to_lowercase(),
+    )
 }

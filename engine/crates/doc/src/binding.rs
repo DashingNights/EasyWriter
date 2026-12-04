@@ -16,13 +16,21 @@ pub const CORE_STORE: &str = "{6C3C8BC8-F283-45AE-878A-BAB7291924A1}";
 const CORE_PREFIXES: &str = "xmlns:ns0='http://purl.org/dc/elements/1.1/' xmlns:ns1='http://schemas.openxmlformats.org/package/2006/metadata/core-properties' ";
 
 /// The core properties a control can be bound to: the element's name in the part and its namespace prefix in Word's xpath.
-pub const BOUND_PROPERTIES: [(&str, &str); 6] =
-    [("title", "ns0"), ("subject", "ns0"), ("creator", "ns0"), ("keywords", "ns1"), ("description", "ns0"), ("category", "ns1")];
+pub const BOUND_PROPERTIES: [(&str, &str); 6] = [
+    ("title", "ns0"),
+    ("subject", "ns0"),
+    ("creator", "ns0"),
+    ("keywords", "ns1"),
+    ("description", "ns0"),
+    ("category", "ns1"),
+];
 
 /// The `w:dataBinding` element Word writes for core property `name` → its XML; `None` for a property that cannot be bound.
 pub fn binding_xml(name: &str) -> Option<String> {
     let (el, ns) = BOUND_PROPERTIES.iter().find(|(el, _)| *el == name)?;
-    Some(format!(r#"<w:dataBinding w:prefixMappings="{CORE_PREFIXES}" w:xpath="/ns1:coreProperties[1]/{ns}:{el}[1]" w:storeItemID="{CORE_STORE}"/>"#))
+    Some(format!(
+        r#"<w:dataBinding w:prefixMappings="{CORE_PREFIXES}" w:xpath="/ns1:coreProperties[1]/{ns}:{el}[1]" w:storeItemID="{CORE_STORE}"/>"#
+    ))
 }
 
 /// The value of attribute `name` in element XML `x` (either quote; `&apos;` and `&quot;` read back).
@@ -31,25 +39,40 @@ fn attr<'a>(x: &'a str, name: &str) -> Option<std::borrow::Cow<'a, str>> {
     let q = x.get(i..)?.chars().next()?;
     let rest = x.get(i + 1..)?;
     let v = rest.get(..rest.find(q)?)?;
-    Some(if v.contains('&') { v.replace("&apos;", "'").replace("&quot;", "\"").replace("&amp;", "&").into() } else { v.into() })
+    Some(if v.contains('&') {
+        v.replace("&apos;", "'")
+            .replace("&quot;", "\"")
+            .replace("&amp;", "&")
+            .into()
+    } else {
+        v.into()
+    })
 }
 
 impl ContentControl {
     /// The core property this control is bound to (its `w:dataBinding` into the core properties part), by element name.
     pub fn bound_property(&self) -> Option<&'static str> {
-        let x = self.extra.iter().find(|x| x.starts_with("<w:dataBinding"))?;
+        let x = self
+            .extra
+            .iter()
+            .find(|x| x.starts_with("<w:dataBinding"))?;
         if !attr(x, "w:storeItemID").is_some_and(|id| id.eq_ignore_ascii_case(CORE_STORE)) {
             return None;
         }
         let xpath = attr(x, "w:xpath")?;
         let last = xpath.rsplit('/').next()?;
         let local = last.split('[').next()?.rsplit(':').next()?;
-        BOUND_PROPERTIES.iter().map(|(el, _)| *el).find(|el| *el == local)
+        BOUND_PROPERTIES
+            .iter()
+            .map(|(el, _)| *el)
+            .find(|el| *el == local)
     }
 
     /// Binds the control to core property `name` as Word does, replacing a binding it had → whether `name` can be bound.
     pub fn bind_property(&mut self, name: &str) -> bool {
-        let Some(x) = binding_xml(name) else { return false };
+        let Some(x) = binding_xml(name) else {
+            return false;
+        };
         self.extra.retain(|e| !e.starts_with("<w:dataBinding"));
         self.extra.insert(0, x);
         true
@@ -94,12 +117,17 @@ impl Document {
     /// Every bound control in every story, with the property it is bound to and the text it shows (empty while it shows its
     /// placeholder).
     pub fn bound_controls(&self) -> Vec<(ControlRange, &'static str, String)> {
-        let stories = std::iter::once(StoryRef::Body).chain(self.parts.keys().map(|k| StoryRef::Part(*k)));
+        let stories =
+            std::iter::once(StoryRef::Body).chain(self.parts.keys().map(|k| StoryRef::Part(*k)));
         let mut out = Vec::new();
         for story in stories {
             for r in self.control_ranges(story) {
                 if let Some(name) = r.control.bound_property() {
-                    let text = if r.control.showing_placeholder { String::new() } else { self.control_text(&r) };
+                    let text = if r.control.showing_placeholder {
+                        String::new()
+                    } else {
+                        self.control_text(&r)
+                    };
                     out.push((r, name, text));
                 }
             }
@@ -136,9 +164,19 @@ impl Document {
         }
         let mut stale: Vec<(ControlRange, String)> = bound
             .into_iter()
-            .filter_map(|(r, name, text)| self.core_value(name).filter(|v| *v != text).map(|v| (r, v.to_string())))
+            .filter_map(|(r, name, text)| {
+                self.core_value(name)
+                    .filter(|v| *v != text)
+                    .map(|v| (r, v.to_string()))
+            })
             .collect();
-        stale.sort_by(|a, b| (b.0.start.story, &b.0.start.path, b.0.start.off).cmp(&(a.0.start.story, &a.0.start.path, a.0.start.off)));
+        stale.sort_by(|a, b| {
+            (b.0.start.story, &b.0.start.path, b.0.start.off).cmp(&(
+                a.0.start.story,
+                &a.0.start.path,
+                a.0.start.off,
+            ))
+        });
         stale
     }
 }
@@ -158,7 +196,11 @@ mod tests {
         c.extra = vec![r#"<w:dataBinding w:xpath="/ns1:coreProperties[1]/ns0:title[1]" w:storeItemID="{6c3c8bc8-f283-45ae-878a-bab7291924a1}" w:prefixMappings="xmlns:ns0=&apos;http://purl.org/dc/elements/1.1/&apos;"/>"#.into()];
         assert_eq!(c.bound_property(), Some("title"));
         c.extra = vec![r#"<w:dataBinding w:xpath="/root[1]/title[1]" w:storeItemID="{00000000-0000-0000-0000-000000000000}"/>"#.into()];
-        assert_eq!(c.bound_property(), None, "a custom XML part is not the document's properties");
+        assert_eq!(
+            c.bound_property(),
+            None,
+            "a custom XML part is not the document's properties"
+        );
         assert!(!c.bind_property("company"));
     }
 }

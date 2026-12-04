@@ -1,7 +1,9 @@
 use super::{
-    Anchor, Arc, CharProps, El, Float, FloatAlign, InlineObject, MAX_STORY_DEPTH, MAX_VML_GROUP_DEPTH, Paragraph, PartKind, Picture, Reader, Rels, Rgb,
-    ShapeExtra, ShapeKind, StoryCtx, TextColor, TextWarp, Wrap, int, measure, para_block, vml_color, vml_fill, vml_fraction, vml_preset_kind,
+    Anchor, CharProps, El, Float, FloatAlign, InlineObject, MAX_STORY_DEPTH, MAX_VML_GROUP_DEPTH,
+    Paragraph, PartKind, Picture, Reader, Rels, Rgb, ShapeKind, StoryCtx, TextColor, TextWarp,
+    Wrap, int, measure, para_block, vml_color, vml_fill, vml_fraction, vml_preset_kind,
 };
+use ew_doc::shape::{Legacy, LegacyExtra};
 
 #[derive(Clone, Copy)]
 struct VmlGroupSpace {
@@ -14,22 +16,40 @@ impl Reader<'_> {
     /// Every legacy VML drawing in one `w:pict`, in document order: a `w:pict` may hold any
     /// number of shapes (ECMA-376 Part 4, VML), and each one is its own object. A `v:group`
     /// becomes an [`InlineObject::Group`].
-    pub(super) fn read_vml_all(&mut self, sc: &mut StoryCtx, pict: &El, rels: &Rels) -> Vec<InlineObject> {
+    pub(super) fn read_vml_all(
+        &mut self,
+        sc: &mut StoryCtx,
+        pict: &El,
+        rels: &Rels,
+    ) -> Vec<InlineObject> {
         let mut out = Vec::new();
-        for e in pict.els().filter(|e| e.name.starts_with("v:") && e.local() != "shapetype") {
+        for e in pict
+            .els()
+            .filter(|e| e.name.starts_with("v:") && e.local() != "shapetype")
+        {
             if out.len() >= ew_doc::para::MAX_GROUP_CHILDREN {
                 break;
             }
             if sc.in_hf
                 && !self.watermark_shapes
-                && let Some(wm) = vml_watermark(e).or_else(|| if sc.in_table == 0 { self.picture_watermark(e, rels) } else { None })
+                && let Some(wm) = vml_watermark(e).or_else(|| {
+                    if sc.in_table == 0 {
+                        self.picture_watermark(e, rels)
+                    } else {
+                        None
+                    }
+                })
             {
                 // The document's watermark (the first one found); drawn on every page, not as
                 // a shape, so it is not one of the objects this picture contributes.
                 self.doc.settings.watermark.get_or_insert(wm);
                 continue;
             }
-            let o = if e.local() == "group" { self.read_vml_group(sc, pict, e, rels) } else { self.read_vml_shape(sc, pict, e, rels, None) };
+            let o = if e.local() == "group" {
+                self.read_vml_group(sc, pict, e, rels)
+            } else {
+                self.read_vml_shape(sc, pict, e, rels, None)
+            };
             out.extend(o);
         }
         out
@@ -39,22 +59,44 @@ impl Reader<'_> {
     /// `WordPictureWatermark...` holding a `v:imagedata`, its box the shape's `style` width and height, washed out when the
     /// image data has Word's `gain` and `blacklevel`.
     fn picture_watermark(&mut self, shape: &El, rels: &Rels) -> Option<ew_doc::Watermark> {
-        if !shape.attr("id").is_some_and(|id| id.starts_with("WordPictureWatermark")) {
+        if !shape
+            .attr("id")
+            .is_some_and(|id| id.starts_with("WordPictureWatermark"))
+        {
             return None;
         }
         let img = shape.find("v:imagedata")?;
         let media = img.attr("r:id").and_then(|i| self.media_for(rels, i))?;
         let style = shape.attr("style").unwrap_or("");
-        let len = |k: &str| vml_style(style, k).and_then(|v| measure(v, 1.0)).filter(|v| v.is_finite() && *v > 0.0).map(|v| v.min(4000.0));
+        let len = |k: &str| {
+            vml_style(style, k)
+                .and_then(|v| measure(v, 1.0))
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .map(|v| v.min(4000.0))
+        };
         let size = [len("width")?, len("height")?];
         let washout = img.attr("gain").is_some() && img.attr("blacklevel").is_some();
-        let picture = ew_doc::WatermarkPicture { media, size, washout, scale: None };
-        Some(ew_doc::Watermark { text: String::new(), picture: Some(picture), ..Default::default() })
+        let picture = ew_doc::WatermarkPicture {
+            media,
+            size,
+            washout,
+            scale: None,
+        };
+        Some(ew_doc::Watermark {
+            text: String::new(),
+            picture: Some(picture),
+            ..Default::default()
+        })
     }
 
     /// The first VML drawing in `pict`, for the places that show a single one: an OLE object's
     /// picture and a `mc:Fallback` preview.
-    pub(super) fn read_vml(&mut self, sc: &mut StoryCtx, pict: &El, rels: &Rels) -> Option<InlineObject> {
+    pub(super) fn read_vml(
+        &mut self,
+        sc: &mut StoryCtx,
+        pict: &El,
+        rels: &Rels,
+    ) -> Option<InlineObject> {
         self.read_vml_all(sc, pict, rels).into_iter().next()
     }
 
@@ -62,20 +104,52 @@ impl Reader<'_> {
     /// `coordorigin` give it, nested groups flattened into it as [`Self::group_members`] does for
     /// DrawingML. `None` when it has no member we can show. `pict` is the picture the group sits
     /// in, where a member's `v:shapetype` is written.
-    fn read_vml_group(&mut self, sc: &mut StoryCtx, pict: &El, grp: &El, rels: &Rels) -> Option<InlineObject> {
+    fn read_vml_group(
+        &mut self,
+        sc: &mut StoryCtx,
+        pict: &El,
+        grp: &El,
+        rels: &Rels,
+    ) -> Option<InlineObject> {
         let style = grp.attr("style").unwrap_or("");
-        let len = |k: &str| vml_style(style, k).and_then(|v| measure(v, 1.0)).unwrap_or(0.0).clamp(0.0, crate::units::MAX_LEN_PT);
+        let len = |k: &str| {
+            vml_style(style, k)
+                .and_then(|v| measure(v, 1.0))
+                .unwrap_or(0.0)
+                .clamp(0.0, crate::units::MAX_LEN_PT)
+        };
         let (w, h) = (len("width"), len("height"));
         let float = vml_float(grp, style, sc.in_hf);
         // The members' space; without a usable `coordsize` it is the group's own box.
-        let (ch_w, ch_h) = vml_coordpair(grp, "coordsize").filter(|(cw, ch)| *cw > 0.0 && *ch > 0.0).unwrap_or((w.max(1.0), h.max(1.0)));
+        let (ch_w, ch_h) = vml_coordpair(grp, "coordsize")
+            .filter(|(cw, ch)| *cw > 0.0 && *ch > 0.0)
+            .unwrap_or((w.max(1.0), h.max(1.0)));
         let (cx, cy) = vml_coordpair(grp, "coordorigin").unwrap_or((0.0, 0.0));
         let mut children = Vec::new();
-        self.vml_group_members(sc, pict, grp, rels, VmlGroupSpace { origin: (-cx, -cy), scale: (1.0, 1.0), depth: 0 }, &mut children);
+        self.vml_group_members(
+            sc,
+            pict,
+            grp,
+            rels,
+            VmlGroupSpace {
+                origin: (-cx, -cy),
+                scale: (1.0, 1.0),
+                depth: 0,
+            },
+            &mut children,
+        );
         if children.is_empty() {
             return None;
         }
-        Some(InlineObject::Group { w, h, float, ch_w, ch_h, children, canvas: None })
+        Some(InlineObject::Group {
+            w,
+            h,
+            float,
+            ch_w,
+            ch_h,
+            children,
+            canvas: None,
+        })
     }
 
     /// The members of VML group `g` into `out`, mapped into the outermost group's space by `t`
@@ -102,21 +176,45 @@ impl Reader<'_> {
                 continue;
             }
             let style = e.attr("style").unwrap_or("");
-            let num = |k: &str| vml_style(style, k).and_then(|v| measure(v, 1.0)).map_or(0.0, ew_geom::finite);
+            let num = |k: &str| {
+                vml_style(style, k)
+                    .and_then(|v| measure(v, 1.0))
+                    .map_or(0.0, ew_geom::finite)
+            };
             let ((ox, oy), (ew, eh)) = ((num("left"), num("top")), (num("width"), num("height")));
             if e.local() == "group" {
                 if space.depth >= MAX_VML_GROUP_DEPTH {
                     continue;
                 }
                 // Its members' space maps onto its own box.
-                let (cw, ch) = vml_coordpair(e, "coordsize").filter(|(cw, ch)| *cw > 0.0 && *ch > 0.0).unwrap_or((ew.max(1.0), eh.max(1.0)));
+                let (cw, ch) = vml_coordpair(e, "coordsize")
+                    .filter(|(cw, ch)| *cw > 0.0 && *ch > 0.0)
+                    .unwrap_or((ew.max(1.0), eh.max(1.0)));
                 let (cox, coy) = vml_coordpair(e, "coordorigin").unwrap_or((0.0, 0.0));
                 let (kx, ky) = (ew / cw, eh / ch);
-                let nt = (x0 + (ox - cox * kx) * sx, y0 + (oy - coy * ky) * sy, sx * kx, sy * ky);
-                self.vml_group_members(sc, pict, e, rels, VmlGroupSpace { origin: (nt.0, nt.1), scale: (nt.2, nt.3), depth: space.depth + 1 }, out);
+                let nt = (
+                    x0 + (ox - cox * kx) * sx,
+                    y0 + (oy - coy * ky) * sy,
+                    sx * kx,
+                    sy * ky,
+                );
+                self.vml_group_members(
+                    sc,
+                    pict,
+                    e,
+                    rels,
+                    VmlGroupSpace {
+                        origin: (nt.0, nt.1),
+                        scale: (nt.2, nt.3),
+                        depth: space.depth + 1,
+                    },
+                    out,
+                );
                 continue;
             }
-            let Some(mut obj) = self.read_vml_shape(sc, pict, e, rels, Some((sx, sy))) else { continue };
+            let Some(mut obj) = self.read_vml_shape(sc, pict, e, rels, Some((sx, sy))) else {
+                continue;
+            };
             // A member is placed by `x`/`y`, so a line's own offset comes off the member itself.
             let (dx, dy) = match obj.float_mut() {
                 Some(f) => {
@@ -126,7 +224,11 @@ impl Reader<'_> {
                 }
                 None => (0.0, 0.0),
             };
-            out.push(ew_doc::para::GroupChild { x: fit(x0 + (ox + dx) * sx, -max), y: fit(y0 + (oy + dy) * sy, -max), obj });
+            out.push(ew_doc::para::GroupChild {
+                x: fit(x0 + (ox + dx) * sx, -max),
+                y: fit(y0 + (oy + dy) * sy, -max),
+                obj,
+            });
         }
     }
 
@@ -134,15 +236,34 @@ impl Reader<'_> {
     /// `pict` is the picture it sits in, where its `v:shapetype` is written -- for a group's
     /// member too, since Word writes each shapetype once, beside the group rather than inside
     /// it. `grp` scales a member from its group's space, and leaves placing it to the caller.
-    fn read_vml_shape(&mut self, sc: &mut StoryCtx, pict: &El, shape: &El, rels: &Rels, grp: Option<(f32, f32)>) -> Option<InlineObject> {
+    fn read_vml_shape(
+        &mut self,
+        sc: &mut StoryCtx,
+        pict: &El,
+        shape: &El,
+        rels: &Rels,
+        grp: Option<(f32, f32)>,
+    ) -> Option<InlineObject> {
         let style = shape.attr("style").unwrap_or("");
-        let len = |k: &str| vml_style(style, k).and_then(|v| measure(v, 1.0)).unwrap_or(0.0).clamp(0.0, crate::units::MAX_LEN_PT);
+        let len = |k: &str| {
+            vml_style(style, k)
+                .and_then(|v| measure(v, 1.0))
+                .unwrap_or(0.0)
+                .clamp(0.0, crate::units::MAX_LEN_PT)
+        };
         let (sx, sy) = grp.unwrap_or((1.0, 1.0));
-        let (mut w, mut h) = ((len("width") * sx).min(crate::units::MAX_LEN_PT), (len("height") * sy).min(crate::units::MAX_LEN_PT));
+        let (mut w, mut h) = (
+            (len("width") * sx).min(crate::units::MAX_LEN_PT),
+            (len("height") * sy).min(crate::units::MAX_LEN_PT),
+        );
         // A member of a group never floats: the group does, and places it.
         let mut float = match grp {
             Some(_) => {
-                let mut f = Float { hidden: vml_style(style, "visibility").is_some_and(|v| v.eq_ignore_ascii_case("hidden")), ..Float::default() };
+                let mut f = Float {
+                    hidden: vml_style(style, "visibility")
+                        .is_some_and(|v| v.eq_ignore_ascii_case("hidden")),
+                    ..Float::default()
+                };
                 f.set_spin(vml_spin(style));
                 f
             }
@@ -152,34 +273,67 @@ impl Reader<'_> {
             let id = img.attr("r:id").or_else(|| img.attr("r:pict"));
             // EasyWriter engine-fidelity-4: a picture linked to a file keeps the link (`r:href`, or an external `r:id` when
             // only the link is kept, Word's INCLUDEPICTURE \d) beside its stored data, if any.
-            float.link = img.attr("r:href").or(id).and_then(|i| Self::link_for(rels, i));
+            float.link = img
+                .attr("r:href")
+                .or(id)
+                .and_then(|i| Self::link_for(rels, i));
             let media = match id.and_then(|i| self.media_for(rels, i)) {
                 Some(m) => m,
                 None if float.link.is_some() => String::new(),
                 None => return None,
             };
-            let alt = shape.attr("alt").or_else(|| img.attr("o:title")).unwrap_or("").to_string();
-            return Some(Picture { media, w, h, alt, float, ..Default::default() }.build());
+            let alt = shape
+                .attr("alt")
+                .or_else(|| img.attr("o:title"))
+                .unwrap_or("")
+                .to_string();
+            return Some(
+                Picture {
+                    media,
+                    w,
+                    h,
+                    alt,
+                    float,
+                    ..Default::default()
+                }
+                .build(),
+            );
         }
         // The shapetype the shape is drawn from (its `type`, ECMA-376 Part 4 VML), when written in
         // the same picture: what the shape leaves out, it takes from there.
         let type_id = shape.attr("type").map(|t| t.trim().trim_start_matches('#'));
-        let shapetype = type_id.and_then(|id| pict.els().find(|e| e.name == "v:shapetype" && e.attr("id") == Some(id)));
-        let attr = |name: &str| shape.attr(name).or_else(|| shapetype.and_then(|t| t.attr(name)));
+        let shapetype = type_id.and_then(|id| {
+            pict.els()
+                .find(|e| e.name == "v:shapetype" && e.attr("id") == Some(id))
+        });
+        let attr = |name: &str| {
+            shape
+                .attr(name)
+                .or_else(|| shapetype.and_then(|t| t.attr(name)))
+        };
         let on = |name: &str| {
             attr(name).is_none_or(|v| {
                 let t = v.trim();
                 !t.eq_ignore_ascii_case("f") && !t.eq_ignore_ascii_case("false") && t != "0"
             })
         };
-        let stroke = on("stroked").then(|| attr("strokecolor").map_or(Some(Rgb::BLACK), vml_color)).flatten();
-        let stroke_width = attr("strokeweight").and_then(|v| measure(v, 1.0)).unwrap_or(0.75).clamp(0.0, 100.0);
+        let stroke = on("stroked")
+            .then(|| attr("strokecolor").map_or(Some(Rgb::BLACK), vml_color))
+            .flatten();
+        let stroke_width = attr("strokeweight")
+            .and_then(|v| measure(v, 1.0))
+            .unwrap_or(0.75)
+            .clamp(0.0, 100.0);
         let fill = vml_fill(shape, shapetype);
         let effects = vml_shadow(shape);
         let endcap = shape
             .child("v:stroke")
             .and_then(|s| s.attr("endcap"))
-            .or_else(|| shapetype.and_then(|t| t.child("v:stroke")).and_then(|s| s.attr("endcap")));
+            .or_else(|| {
+                shapetype
+                    .and_then(|t| t.child("v:stroke"))
+                    .and_then(|s| s.attr("endcap"))
+            });
         let cap = match endcap {
             Some("square") => ew_doc::connector::LineCap::Square,
             Some("round") => ew_doc::connector::LineCap::Round,
@@ -191,7 +345,10 @@ impl Reader<'_> {
             "roundrect" => Some(ShapeKind::RoundedRectangle),
             "oval" => Some(ShapeKind::Ellipse),
             // A preset, unless the shape's own path replaces its shapetype's geometry.
-            "shape" if shape.attr("path").is_none() && shape.child("v:path").and_then(|p| p.attr("v")).is_none() => {
+            "shape"
+                if shape.attr("path").is_none()
+                    && shape.child("v:path").and_then(|p| p.attr("v")).is_none() =>
+            {
                 vml_spt(shape, shapetype, type_id).and_then(vml_preset_kind)
             }
             _ => None,
@@ -201,8 +358,13 @@ impl Reader<'_> {
         // shape's `fillcolor`; the box itself has neither fill nor outline, as the letters are the art.
         if shape.local() == "shape"
             && let Some(tp) = shape.child("v:textpath")
-            && !tp.attr("on").is_some_and(|v| matches!(v, "f" | "false" | "0"))
-            && let Some(text) = tp.attr("string").map(|t| t.chars().take(200).collect::<String>()).filter(|t| !t.trim().is_empty())
+            && !tp
+                .attr("on")
+                .is_some_and(|v| matches!(v, "f" | "false" | "0"))
+            && let Some(text) = tp
+                .attr("string")
+                .map(|t| t.chars().take(200).collect::<String>())
+                .filter(|t| !t.trim().is_empty())
             && sc.story_depth < MAX_STORY_DEPTH
         {
             let font = tp
@@ -223,24 +385,26 @@ impl Reader<'_> {
                 color: attr("fillcolor").and_then(vml_color).map(TextColor::Rgb),
                 ..CharProps::default()
             };
-            let id = self.doc.add_part(PartKind::TextBox, vec![para_block(Paragraph::with_text(&text, props))]);
+            let id = self.doc.add_part(
+                PartKind::TextBox,
+                vec![para_block(Paragraph::with_text(&text, props))],
+            );
             if let Some(part) = self.doc.parts.get_mut(&id) {
                 part.body.anchor = ew_doc::props::VAlign::Center;
                 part.body.inset = Some([0; 4]);
             }
-            return Some(InlineObject::Shape {
-                kind: ShapeKind::TextBox,
-                w,
-                h,
-                fill: None,
-                stroke: None,
-                stroke_width,
-                float,
-                story: Some(id),
-                freeform: None,
-                effects: Default::default(),
-                extra: ShapeExtra { warp, ..ShapeExtra::default() },
-            });
+            return Some(
+                Legacy {
+                    kind: ShapeKind::TextBox,
+                    stroke_width,
+                    extra: LegacyExtra {
+                        warp,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }
+                .into_object(w, h, float, Some(id)),
+            );
         }
         if let Some((tb, t)) = vml_textbox(shape, 0)
             && sc.story_depth < MAX_STORY_DEPTH
@@ -251,18 +415,30 @@ impl Reader<'_> {
                 // out keeping Word's default; a bare number is in EMUs, VML's base unit.
                 // `o:insetmode="auto"` leaves them to the application.
                 let mut inset = ew_doc::TEXT_BOX_INSET;
-                let custom = tb.attr("o:insetmode").is_none_or(|m| !m.eq_ignore_ascii_case("auto"));
-                for (slot, v) in inset.iter_mut().zip(tb.attr("inset").filter(|_| custom).unwrap_or("").split(',')) {
+                let custom = tb
+                    .attr("o:insetmode")
+                    .is_none_or(|m| !m.eq_ignore_ascii_case("auto"));
+                for (slot, v) in inset
+                    .iter_mut()
+                    .zip(tb.attr("inset").filter(|_| custom).unwrap_or("").split(','))
+                {
                     if let Some(pt) = measure(v, 12_700.0) {
-                        *slot = (pt.max(0.0) * 12_700.0).round().min(ew_doc::MAX_TEXT_BOX_INSET as f32) as u32;
+                        *slot = (pt.max(0.0) * 12_700.0)
+                            .round()
+                            .min(ew_doc::MAX_TEXT_BOX_INSET as f32)
+                            as u32;
                     }
                 }
                 part.body.inset = (inset != ew_doc::TEXT_BOX_INSET).then_some(inset);
                 // Resize shape to fit text (DrawingML's `a:spAutoFit`).
-                let fit = vml_style(tb.attr("style").unwrap_or(""), "mso-fit-shape-to-text").or_else(|| vml_style(style, "mso-fit-shape-to-text"));
-                part.body.auto_fit = fit.is_some_and(|v| v.eq_ignore_ascii_case("t") || v.eq_ignore_ascii_case("true"));
+                let fit = vml_style(tb.attr("style").unwrap_or(""), "mso-fit-shape-to-text")
+                    .or_else(|| vml_style(style, "mso-fit-shape-to-text"));
+                part.body.auto_fit = fit
+                    .is_some_and(|v| v.eq_ignore_ascii_case("t") || v.eq_ignore_ascii_case("true"));
                 // Where the text sits between the box's top and bottom (DrawingML's `anchor`).
-                if let Some(a) = vml_style(tb.attr("style").unwrap_or(""), "v-text-anchor").or_else(|| vml_style(style, "v-text-anchor")) {
+                if let Some(a) = vml_style(tb.attr("style").unwrap_or(""), "v-text-anchor")
+                    .or_else(|| vml_style(style, "v-text-anchor"))
+                {
                     let al = a.trim().to_ascii_lowercase();
                     part.body.anchor = if al.starts_with("middle") || al == "center" {
                         ew_doc::props::VAlign::Center
@@ -275,29 +451,45 @@ impl Reader<'_> {
             }
             let story = Some(id);
             // Text in a preset shape keeps the shape around it; otherwise it is a text box.
-            let kind = kind.filter(|k| *k != ShapeKind::Rectangle && !k.is_open()).unwrap_or(ShapeKind::TextBox);
-            return Some(InlineObject::Shape {
-                kind,
-                w,
-                h,
-                fill,
-                stroke,
-                stroke_width,
-                float,
-                story,
-                freeform: None,
-                effects,
-                extra: ShapeExtra { cap, ..Default::default() },
-            });
+            let kind = kind
+                .filter(|k| *k != ShapeKind::Rectangle && !k.is_open())
+                .unwrap_or(ShapeKind::TextBox);
+            return Some(
+                Legacy {
+                    kind,
+                    fill,
+                    stroke,
+                    stroke_width,
+                    effects,
+                    extra: LegacyExtra {
+                        cap,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }
+                .into_object(w, h, float, story),
+            );
         }
         // A freeform: its `path`, in its `coordsize` space; a `v:fill` with no opacity
         // or `nf` in the path leaves it unfilled. Not WordArt (`v:textpath`).
         if shape.local() == "shape"
             && shape.child("v:textpath").is_none()
             && let Some(path) = shape.attr("path")
-            && let Some(vp) = crate::read::freeform::vml_path(path, shape.attr("coordsize"), shape.attr("coordorigin"), w, h)
+            && let Some(vp) = crate::read::freeform::vml_path(
+                path,
+                shape.attr("coordsize"),
+                shape.attr("coordorigin"),
+                w,
+                h,
+            )
         {
-            let opacity = |el: &str| shape.child(el).and_then(|e| e.attr("opacity")).and_then(vml_opacity).unwrap_or(1.0);
+            let opacity = |el: &str| {
+                shape
+                    .child(el)
+                    .and_then(|e| e.attr("opacity"))
+                    .and_then(vml_opacity)
+                    .unwrap_or(1.0)
+            };
             let fill = fill.filter(|_| !vp.no_fill && opacity("v:fill") > 0.0);
             let stroke = stroke.filter(|_| !vp.no_stroke);
             if stroke.is_none() && fill.is_none() {
@@ -305,25 +497,35 @@ impl Reader<'_> {
             }
             let mut f = vp.freeform;
             f.alpha = opacity("v:stroke");
-            return Some(InlineObject::Shape {
-                kind: ShapeKind::Freeform,
-                w,
-                h,
-                fill,
-                stroke,
-                stroke_width,
-                float,
-                story: None,
-                freeform: Some(Arc::new(f)),
-                effects,
-                extra: ShapeExtra { cap, ..Default::default() },
-            });
+            return Some(
+                Legacy {
+                    kind: ShapeKind::Freeform,
+                    fill,
+                    stroke,
+                    stroke_width,
+                    freeform: Some(f),
+                    effects,
+                    extra: LegacyExtra {
+                        cap,
+                        ..Default::default()
+                    },
+                }
+                .into_object(w, h, float, None),
+            );
         }
         let kind = kind?;
-        let mut extra = ShapeExtra { cap, ..Default::default() };
+        let mut extra = LegacyExtra {
+            cap,
+            ..Default::default()
+        };
         if kind == ShapeKind::Line {
             // Arrowheads (`v:stroke` startarrow / endarrow): any but `none` is drawn.
-            let arrow = |name: &str| shape.child("v:stroke").and_then(|s| s.attr(name)).is_some_and(|v| v != "none");
+            let arrow = |name: &str| {
+                shape
+                    .child("v:stroke")
+                    .and_then(|s| s.attr(name))
+                    .is_some_and(|v| v != "none")
+            };
             extra.arrow_start = arrow("startarrow");
             extra.arrow_end = arrow("endarrow");
         }
@@ -333,12 +535,19 @@ impl Reader<'_> {
             let pt = |name: &str| -> (f32, f32) {
                 let v = shape.attr(name).unwrap_or("0,0");
                 let (x, y) = v.split_once(',').unwrap_or((v, "0"));
-                let m = |s: &str| measure(s, 1.0).map_or(0.0, ew_geom::finite).clamp(-crate::units::MAX_LEN_PT, crate::units::MAX_LEN_PT);
+                let m = |s: &str| {
+                    measure(s, 1.0)
+                        .map_or(0.0, ew_geom::finite)
+                        .clamp(-crate::units::MAX_LEN_PT, crate::units::MAX_LEN_PT)
+                };
                 (m(x), m(y))
             };
             let ((x0, y0), (x1, y1)) = (pt("from"), pt("to"));
             let max = crate::units::MAX_LEN_PT;
-            (w, h) = (((x1 - x0).abs() * sx).min(max), ((y1 - y0).abs() * sy).min(max));
+            (w, h) = (
+                ((x1 - x0).abs() * sx).min(max),
+                ((y1 - y0).abs() * sy).min(max),
+            );
             float.x = (float.x + x0.min(x1)).clamp(-max, max);
             float.y = (float.y + y0.min(y1)).clamp(-max, max);
             // Drawn top-left to bottom-right; flipped for the other directions.
@@ -348,24 +557,28 @@ impl Reader<'_> {
         if stroke.is_none() && (fill.is_none() || kind == ShapeKind::Line) {
             return None;
         }
-        Some(InlineObject::Shape {
-            kind,
-            w,
-            h,
-            fill: fill.filter(|_| kind != ShapeKind::Line),
-            stroke,
-            stroke_width,
-            float,
-            story: None,
-            freeform: None,
-            effects,
-            extra,
-        })
+        Some(
+            Legacy {
+                kind,
+                fill: fill.filter(|_| kind != ShapeKind::Line),
+                stroke,
+                stroke_width,
+                effects,
+                extra,
+                ..Default::default()
+            }
+            .into_object(w, h, float, None),
+        )
     }
 
     /// An OLE object (`w:object`, ECMA-376 §17.3.3.19): shown as its picture (VML, or a DrawingML
     /// picture in `w:drawing`), and kept whole so saving writes the object back.
-    pub(super) fn read_object(&mut self, sc: &mut StoryCtx, obj: &El, rels: &Rels) -> Option<InlineObject> {
+    pub(super) fn read_object(
+        &mut self,
+        sc: &mut StoryCtx,
+        obj: &El,
+        rels: &Rels,
+    ) -> Option<InlineObject> {
         let mut o = match self.read_vml(sc, obj, rels) {
             Some(o) => o,
             None => {
@@ -383,8 +596,15 @@ impl Reader<'_> {
     /// an `o:signatureline` (the suggested signer, title, e-mail and instructions). Shown as its
     /// picture, and kept whole like an OLE object so saving writes the signature line back,
     /// still signable in Word, not a plain picture. `None` for any other `w:pict`.
-    pub(super) fn read_signature_line(&mut self, sc: &mut StoryCtx, pict: &El, rels: &Rels) -> Option<InlineObject> {
-        let mut drawings = pict.els().filter(|e| e.name.starts_with("v:") && e.local() != "shapetype");
+    pub(super) fn read_signature_line(
+        &mut self,
+        sc: &mut StoryCtx,
+        pict: &El,
+        rels: &Rels,
+    ) -> Option<InlineObject> {
+        let mut drawings = pict
+            .els()
+            .filter(|e| e.name.starts_with("v:") && e.local() != "shapetype");
         let shape = drawings.next().filter(|s| s.name == "v:shape")?;
         if drawings.next().is_some() || shape.child("o:signatureline").is_none() {
             return None;
@@ -476,7 +696,11 @@ fn vml_textbox(e: &El, depth: usize) -> Option<(&El, &El)> {
 }
 
 fn vml_style<'a>(style: &'a str, key: &str) -> Option<&'a str> {
-    style.rsplit(';').filter_map(|d| d.split_once(':')).find(|(k, _)| k.trim().eq_ignore_ascii_case(key)).map(|(_, v)| v.trim())
+    style
+        .rsplit(';')
+        .filter_map(|d| d.split_once(':'))
+        .find(|(k, _)| k.trim().eq_ignore_ascii_case(key))
+        .map(|(_, v)| v.trim())
 }
 
 /// A `v:textpath` style value with one pair of surrounding quotes removed and the writer's CSS
@@ -486,7 +710,11 @@ fn vml_style<'a>(style: &'a str, key: &str) -> Option<&'a str> {
 /// lone trailing `\` none of CSS would accept stays literal.
 fn css_string(v: &str) -> String {
     let v = v.trim();
-    let v = ['"', '\''].into_iter().find_map(|q| v.strip_prefix(q)?.strip_suffix(q)).unwrap_or(v).trim();
+    let v = ['"', '\'']
+        .into_iter()
+        .find_map(|q| v.strip_prefix(q)?.strip_suffix(q))
+        .unwrap_or(v)
+        .trim();
     let mut out = String::with_capacity(v.len());
     let mut chars = v.chars();
     while let Some(c) = chars.next() {
@@ -533,7 +761,10 @@ fn vml_float(shape: &El, style: &str, in_hf: bool) -> Float {
     let hidden = get("visibility").is_some_and(|v| v.eq_ignore_ascii_case("hidden"));
     if !get("position").is_some_and(|p| p.eq_ignore_ascii_case("absolute")) {
         // Inline: only the turn (an OLE object turned in EasyWriter is saved so, #319).
-        let mut f = Float { hidden, ..Float::default() };
+        let mut f = Float {
+            hidden,
+            ..Float::default()
+        };
         f.set_spin(vml_spin(style));
         return f;
     }
@@ -546,11 +777,16 @@ fn vml_float(shape: &El, style: &str, in_hf: bool) -> Float {
         t if t.eq_ignore_ascii_case("square") => Wrap::Square,
         t if t.eq_ignore_ascii_case("tight") => Wrap::Tight,
         t if t.eq_ignore_ascii_case("through") => Wrap::Through,
-        t if t.eq_ignore_ascii_case("topAndBottom") || t.eq_ignore_ascii_case("top-and-bottom") => Wrap::TopAndBottom,
+        t if t.eq_ignore_ascii_case("topAndBottom") || t.eq_ignore_ascii_case("top-and-bottom") => {
+            Wrap::TopAndBottom
+        }
         _ if behind => Wrap::BehindText,
         _ => Wrap::InFrontOfText,
     };
-    let wrap_text = wrap_el.and_then(|w| w.attr("side")).and_then(ew_doc::para::WrapText::from_ooxml).unwrap_or_default();
+    let wrap_text = wrap_el
+        .and_then(|w| w.attr("side"))
+        .and_then(ew_doc::para::WrapText::from_ooxml)
+        .unwrap_or_default();
     let h_rel_str = get("mso-position-horizontal-relative").unwrap_or("text");
     let h_rel = match h_rel_str {
         s if s.eq_ignore_ascii_case("page") => Anchor::Page,
@@ -573,7 +809,12 @@ fn vml_float(shape: &El, style: &str, in_hf: bool) -> Float {
         s if s.eq_ignore_ascii_case("outer-margin-area") => Anchor::OutsideMargin,
         _ => Anchor::Paragraph,
     };
-    let dist = |k: &str| get(k).and_then(|v| measure(v, 1.0)).unwrap_or(0.0).clamp(0.0, 1584.0);
+    let dist = |k: &str| {
+        get(k)
+            .and_then(|v| measure(v, 1.0))
+            .unwrap_or(0.0)
+            .clamp(0.0, 1584.0)
+    };
     let mut f = Float {
         wrap,
         wrap_text,
@@ -603,12 +844,17 @@ fn vml_float(shape: &El, style: &str, in_hf: bool) -> Float {
 /// placed absolutely and centred both ways; other header WordArt (a logo or a title) is None.
 fn vml_watermark(shape: &El) -> Option<ew_doc::Watermark> {
     let tp = shape.child("v:textpath")?;
-    if tp.attr("on").is_some_and(|v| matches!(v, "f" | "false" | "0")) {
+    if tp
+        .attr("on")
+        .is_some_and(|v| matches!(v, "f" | "false" | "0"))
+    {
         return None;
     }
     let style = shape.attr("style").unwrap_or("");
     let centred = |k: &str| vml_style(style, k).is_some_and(|v| v.eq_ignore_ascii_case("center"));
-    let word = shape.attr("id").is_some_and(|id| id.starts_with("PowerPlusWaterMarkObject"));
+    let word = shape
+        .attr("id")
+        .is_some_and(|id| id.starts_with("PowerPlusWaterMarkObject"));
     let placed = vml_style(style, "position").is_some_and(|p| p.eq_ignore_ascii_case("absolute"))
         && centred("mso-position-horizontal")
         && centred("mso-position-vertical");
@@ -626,12 +872,32 @@ fn vml_watermark(shape: &El) -> Option<ew_doc::Watermark> {
         .map(|f| css_string(f).chars().take(100).collect::<String>())
         .filter(|f| !f.is_empty())
         .unwrap_or(default.font);
-    let color = shape.attr("fillcolor").and_then(vml_color).unwrap_or(default.color);
-    let opacity = shape.child("v:fill").and_then(|f| f.attr("opacity")).and_then(vml_opacity).unwrap_or(1.0);
+    let color = shape
+        .attr("fillcolor")
+        .and_then(vml_color)
+        .unwrap_or(default.color);
+    let opacity = shape
+        .child("v:fill")
+        .and_then(|f| f.attr("opacity"))
+        .and_then(vml_opacity)
+        .unwrap_or(1.0);
     // The box the text is stretched to (`fitshape`).
-    let len = |k: &str| vml_style(style, k).and_then(|v| measure(v, 1.0)).filter(|v| v.is_finite() && *v > 0.0).map(|v| v.min(4000.0));
+    let len = |k: &str| {
+        vml_style(style, k)
+            .and_then(|v| measure(v, 1.0))
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .map(|v| v.min(4000.0))
+    };
     let size = len("width").zip(len("height")).map(|(w, h)| [w, h]);
-    Some(ew_doc::Watermark { text, font, color, diagonal: vml_spin(style).deg != 0.0, semitransparent: opacity < 1.0, size, ..Default::default() })
+    Some(ew_doc::Watermark {
+        text,
+        font,
+        color,
+        diagonal: vml_spin(style).deg != 0.0,
+        semitransparent: opacity < 1.0,
+        size,
+        ..Default::default()
+    })
 }
 
 /// EasyWriter: whether every header the main part `root` refers to holds Word's watermark (see [`vml_watermark`]). Word
@@ -651,16 +917,33 @@ pub(crate) fn watermark_everywhere(pkg: &crate::package::Package, rels: &Rels, r
     }
     fn holds(e: &El, depth: usize, in_tbl: bool) -> bool {
         // EasyWriter engine-gaps-rest: Word's picture watermark counts too, outside tables (one in a cell is the cell's).
-        let picture = |c: &El| !in_tbl && c.attr("id").is_some_and(|id| id.starts_with("WordPictureWatermark")) && c.find("v:imagedata").is_some();
-        e.els().any(|c| (c.name == "v:shape" && (vml_watermark(c).is_some() || picture(c))) || (depth < 64 && holds(c, depth + 1, in_tbl || c.name == "w:tbl")))
+        let picture = |c: &El| {
+            !in_tbl
+                && c.attr("id")
+                    .is_some_and(|id| id.starts_with("WordPictureWatermark"))
+                && c.find("v:imagedata").is_some()
+        };
+        e.els().any(|c| {
+            (c.name == "v:shape" && (vml_watermark(c).is_some() || picture(c)))
+                || (depth < 64 && holds(c, depth + 1, in_tbl || c.name == "w:tbl"))
+        })
     }
     let mut ids = Vec::new();
     refs(root, &mut ids, 0);
     ids.sort_unstable();
     ids.dedup();
     ids.into_iter()
-        .filter_map(|id| rels.by_id(id).filter(|r| !r.external).map(|r| r.target.clone()))
-        .all(|path| pkg.xml(&path).ok().flatten().is_none_or(|x| holds(&x, 0, false)))
+        .filter_map(|id| {
+            rels.by_id(id)
+                .filter(|r| !r.external)
+                .map(|r| r.target.clone())
+        })
+        .all(|path| {
+            pkg.xml(&path)
+                .ok()
+                .flatten()
+                .is_none_or(|x| holds(&x, 0, false))
+        })
 }
 
 /// A `v:shadow` that is on, as the plain offset shadow the engine draws (ECMA-376 Part 4, VML). A missing part of `offset` is VML's
@@ -669,15 +952,30 @@ pub(crate) fn watermark_everywhere(pkg: &crate::package::Package, rels: &Rels, r
 fn vml_shadow(shape: &El) -> ew_doc::effects::ShapeEffects {
     use ew_doc::effects::{Shadow, ShapeEffects};
     let mut fx = ShapeEffects::default();
-    let Some(el) = shape.child("v:shadow") else { return fx };
-    if !el.attr("on").is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "t" | "true" | "1")) {
+    let Some(el) = shape.child("v:shadow") else {
+        return fx;
+    };
+    if !el
+        .attr("on")
+        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "t" | "true" | "1"))
+    {
         return fx;
     }
     let mut parts = el.attr("offset").unwrap_or("").split(',');
-    let mut part = || parts.next().map(str::trim).filter(|p| !p.is_empty()).and_then(|p| measure(p, 1.0)).unwrap_or(2.0);
+    let mut part = || {
+        parts
+            .next()
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .and_then(|p| measure(p, 1.0))
+            .unwrap_or(2.0)
+    };
     let (dx, dy) = (part(), part());
     let shadow = Shadow {
-        color: el.attr("color").and_then(vml_color).unwrap_or(Rgb(128, 128, 128)),
+        color: el
+            .attr("color")
+            .and_then(vml_color)
+            .unwrap_or(Rgb(128, 128, 128)),
         transparency: (1.0 - el.attr("opacity").and_then(vml_opacity).unwrap_or(1.0)) * 100.0,
         blur: 0.0,
         distance: dx.hypot(dy),

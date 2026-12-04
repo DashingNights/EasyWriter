@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const { claudeArgs, codexArgs, newestIn, parseClaude, parseCodex, signInOf } = require('../src/assistant/cli.js');
+const {
+  agyAgentDoc, agyArgs, agyMcpConfig, claudeArgs, codexArgs, newestIn, parseAgy, parseAgyModels,
+  parseClaude, parseCodex, resolveAgyModel, signInOf,
+} = require('../src/assistant/cli.js');
 
 const link = { command: 'C:\\App\\EasyWriter.exe', args: ['C:\\App\\bin\\easywriter-agent.js', '--pipe=\\\\.\\pipe\\easywriter-abc'] };
 const parse = (fn, lines) => {
@@ -260,5 +263,152 @@ test('find on a Mac: PATH first, then the installers\' folders, then the app cop
     assert.match(find('codex', js, mac('', 'x64')), /x86_64-apple-darwin[\\/]bin[\\/]codex$/);
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+const AGY_MODELS_OUT = [
+  'gemini-4-neon-high\tGemini 4 Neon (High)',
+  'gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)',
+  'gemini-4-neon-medium\tGemini 4 Neon (Medium)',
+  'gemini-4-neon-low\tGemini 4 Neon (Low)',
+  'gemini-4-carbon-medium\tGemini 4 Carbon (Medium)',
+  'gemini-4-carbon-low\tGemini 4 Carbon (Low)',
+  'gemini-pro-orchestrator-neon\tOrchestrator (Neon)',
+  'gemini-pro-orchestrator\tOrchestrator (Carbon)',
+  'gemini-4-fixed\tGemini 4 Fixed',
+].join('\n');
+
+test('parseAgyModels and resolveAgyModel: filters orchestrators, groups effort variants, preserves fixed-effort models, avoids slug/effort conflicts', () => {
+  const parsed = parseAgyModels(AGY_MODELS_OUT);
+  assert.deepEqual(parsed.models, [
+    ['gemini-4-neon', 'Gemini 4 Neon'],
+    ['gemini-4-carbon', 'Gemini 4 Carbon'],
+    ['gemini-4-fixed', 'Gemini 4 Fixed'],
+  ]);
+  assert.deepEqual(parsed.efforts, ['low', 'medium', 'high', 'xhigh']);
+  assert.deepEqual(parsed.modelEfforts['gemini-4-neon'], ['low', 'medium', 'high', 'xhigh']);
+  assert.deepEqual(parsed.modelEfforts['gemini-4-carbon'], ['low', 'medium']);
+  assert.deepEqual(parsed.modelEfforts['gemini-4-fixed'], []);
+  assert.equal(parsed.modelEfforts['gemini-pro-orchestrator-neon'], undefined);
+  assert.deepEqual(resolveAgyModel('', 'high', parsed.modelSlugs, parsed.modelEfforts), { modelArg: '', effortArg: 'high' });
+  assert.deepEqual(resolveAgyModel('gemini-4-neon', 'xhigh', parsed.modelSlugs, parsed.modelEfforts), { modelArg: 'gemini-4-neon-xhigh', effortArg: '' });
+  assert.deepEqual(resolveAgyModel('gemini-4-carbon', 'xhigh', parsed.modelSlugs, parsed.modelEfforts), { modelArg: 'gemini-4-carbon-medium', effortArg: '' });
+  assert.deepEqual(resolveAgyModel('gemini-4-neon', '', parsed.modelSlugs, parsed.modelEfforts), { modelArg: 'gemini-4-neon-medium', effortArg: '' });
+  assert.deepEqual(resolveAgyModel('gemini-4-fixed', 'high', parsed.modelSlugs, parsed.modelEfforts), { modelArg: 'gemini-4-fixed', effortArg: '' });
+  assert.deepEqual(resolveAgyModel('gemini-pro-orchestrator-neon', 'high', parsed.modelSlugs, parsed.modelEfforts), { modelArg: '', effortArg: 'high' });
+});
+
+test('agyArgs, agyAgentDoc, agyMcpConfig, and signInOf: clean-room agent, stream-json, scoped permissions, no model/effort conflict', () => {
+  const parsed = parseAgyModels(AGY_MODELS_OUT);
+  const a = agyArgs({ model: 'gemini-4-neon', effort: 'xhigh', resume: 'c-1', search: false, modelSlugs: parsed.modelSlugs, modelEfforts: parsed.modelEfforts });
+  assert.equal(after(a, '--input-format'), 'stream-json');
+  assert.equal(after(a, '--output-format'), 'stream-json');
+  assert.equal(after(a, '--agent'), 'easywriter');
+  assert.ok(a.includes('--disable-slash-commands'));
+  assert.equal(after(a, '--model'), 'gemini-4-neon-xhigh');
+  assert.ok(!a.includes('--effort'));
+  assert.equal(after(a, '--conversation'), 'c-1');
+  const s = JSON.parse(after(a, '--settings'));
+  assert.equal(s.toolPermission, 'request-review');
+  assert.equal(s.allowNonWorkspaceAccess, false);
+  assert.deepEqual(s.permissions.allow, ['mcp(easywriter/*)']);
+  assert.ok(s.permissions.deny.includes('command(*)') && s.permissions.deny.includes('read_url(*)'));
+  const withSearch = JSON.parse(after(agyArgs({ model: '', effort: 'low', resume: '', search: true }), '--settings'));
+  assert.ok(withSearch.permissions.allow.includes('read_url(*)') && !withSearch.permissions.deny.includes('read_url(*)'));
+  const agentNoSearch = agyAgentDoc({ system: 'Follow human writing.', search: false });
+  assert.ok(agentNoSearch.includes('name: easywriter') && agentNoSearch.includes('commandExecutionPolicy: off'));
+  assert.ok(agentNoSearch.includes('  - read_file') && !agentNoSearch.includes('search_web'));
+  assert.ok(agentNoSearch.includes('Follow human writing.'));
+  const agentSearch = agyAgentDoc({ system: 'Sys', search: true });
+  assert.ok(agentSearch.includes('  - search_web'));
+  assert.deepEqual(agyMcpConfig(link, 'k-1').mcpServers.easywriter, {
+    command: link.command, args: link.args, env: { ELECTRON_RUN_AS_NODE: '1', EASYWRITER_ASSISTANT: 'k-1' },
+  });
+  assert.deepEqual(signInOf('agy', { code: 0, out: AGY_MODELS_OUT }), { signedIn: true, account: '3 models' });
+  assert.equal(signInOf('agy', { code: 1, out: '', err: 'authentication required' }).signedIn, false);
+});
+
+const AGY_TURN = [
+  '{"event":"init","conversation_id":"conv-1","init":{"model":"gemini-4-carbon-low","cwd":"C:\\\\tmp","tools":["call_mcp_tool"]}}',
+  '{"event":"step_update","step_update":{"conversation_id":"conv-1","step_index":0,"state":"DONE","step_type":"user_input"}}',
+  '{"event":"step_update","step_update":{"conversation_id":"conv-1","step_index":1,"state":"DONE","step_type":"tool","tool_name":"read_file","tool_info":{"name":"read_file","parameters":{"Path":"C:\\\\mcp\\\\easywriter\\\\ui_state.json"},"output":"98 bytes"}}}',
+  '{"event":"step_update","step_update":{"conversation_id":"conv-1","step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"call_mcp_tool","tool_info":{"name":"call_mcp_tool","parameters":{"ServerName":"easywriter","ToolName":"ui_state","Arguments":{}}}}}',
+  '{"event":"step_update","step_update":{"conversation_id":"conv-1","step_index":2,"state":"DONE","step_type":"tool","tool_name":"call_mcp_tool","tool_info":{"name":"call_mcp_tool","parameters":{"ServerName":"easywriter","ToolName":"ui_state","Arguments":{}},"output":"{\\"view\\":\\"editor\\"}"}}}',
+  '{"event":"step_update","step_update":{"conversation_id":"conv-1","step_index":3,"state":"ACTIVE","step_type":"agent_response","text_delta":"rea"}}',
+  '{"event":"step_update","step_update":{"conversation_id":"conv-1","step_index":3,"state":"DONE","step_type":"agent_response","text_delta":"dy"}}',
+  '{"event":"result","result":{"conversation_id":"conv-1","status":"SUCCESS","response":"ready","usage":{"input_tokens":1000,"cache_read_tokens":500,"output_tokens":12}}}',
+];
+
+test('parseAgy: skips internal read_file, emits MCP tool start/end, text deltas, done with conversation id and usage, and signed_out errors', () => {
+  const { st, events } = parse(parseAgy, AGY_TURN);
+  assert.equal(st.session, 'conv-1');
+  assert.deepEqual(events, [
+    { type: 'tool_start', id: '2', name: 'ui_state', args: {} },
+    { type: 'tool_end', id: '2', name: 'ui_state', ok: true, result: '{"view":"editor"}' },
+    { type: 'delta', text: 'rea' },
+    { type: 'delta', text: 'dy' },
+    { type: 'done', session: 'conv-1', usage: { prompt: 1500, completion: 12 } },
+  ]);
+  const { events: errEvents } = parse(parseAgy, [
+    '{"event":"result","result":{"conversation_id":"","status":"ERROR","response":"","error":"authentication required"}}',
+  ]);
+  assert.equal(errEvents[0].type, 'error');
+  assert.equal(errEvents[0].code, 'signed_out');
+});
+
+test('hidden per-provider profiles: persists settings and cached exe path across provider switches, clears legacy orchestrators', () => {
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const { find } = require('../src/assistant/cli.js');
+  const { normalizeAssistant, patchAssistant, setResolvedPath, switchProvider } = require('../src/assistant/profiles.js');
+
+  // Migrates flat legacy fields and strips any saved orchestrator model from agy.
+  let a = normalizeAssistant({
+    provider: 'codex',
+    codexModel: 'gpt-6-luna',
+    codexEffort: 'high',
+    googleKey: 'g-key-1',
+    googleModel: 'gemini-3.8-pro',
+    thinking: 'high',
+    agyModel: 'gemini-pro-orchestrator-neon',
+    agyEffort: 'high',
+  });
+  assert.equal(a.codexModel, 'gpt-6-luna');
+  assert.equal(a.codexEffort, 'high');
+  assert.equal(a.agyModel, '');
+  assert.equal(a.agyEffort, '');
+
+  // Cache resolved executable path for codex, switch to claude and configure it, then switch back to codex.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ew-cache-'));
+  const fakeCodex = path.join(dir, 'codex.exe');
+  fs.writeFileSync(fakeCodex, '');
+  try {
+    a = setResolvedPath(a, 'codex', fakeCodex);
+    assert.equal(a.profiles.codex.resolvedPath, fakeCodex);
+    assert.equal(find('codex', '', { platform: 'win32', arch: 'x64', home: dir, PATH: '' }, a.profiles.codex.resolvedPath), fakeCodex);
+
+    a = switchProvider(a, 'claude');
+    a = patchAssistant(a, { claudeModel: 'sonnet', claudeEffort: 'medium' });
+    a = switchProvider(a, 'codex');
+    assert.equal(a.codexModel, 'gpt-6-luna');
+    assert.equal(a.codexEffort, 'high');
+    assert.equal(a.profiles.codex.resolvedPath, fakeCodex);
+
+    // Switching back to claude retains claude's settings.
+    a = switchProvider(a, 'claude');
+    assert.equal(a.claudeModel, 'sonnet');
+    assert.equal(a.claudeEffort, 'medium');
+
+    // Switching between API providers keeps each API provider's thinking and model.
+    a = switchProvider(a, 'google');
+    a = patchAssistant(a, { googleModel: 'gemini-3.8-pro', thinking: 'high' });
+    a = switchProvider(a, 'deepseek');
+    a = patchAssistant(a, { deepseekModel: 'deepseek-flash', thinking: 'low' });
+    a = switchProvider(a, 'google');
+    assert.equal(a.googleModel, 'gemini-3.8-pro');
+    assert.equal(a.thinking, 'high');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

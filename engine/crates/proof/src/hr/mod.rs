@@ -25,11 +25,17 @@ const NAMES: &[&str] = &["hr_HR", "hr-HR", "hr"];
 /// [`install_dictionary`], or an empty one when none is available (Croatian spelling is off
 /// then; see [`has_dictionary`]).
 pub fn dictionary() -> Arc<AffixDict> {
-    if let Some(d) = DICT.read().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
+    if let Some(d) = DICT
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+    {
         return d.clone();
     }
     let loaded = Arc::new(load_installed());
-    let mut slot = DICT.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut slot = DICT
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     // Another thread (or an install) may have filled it meanwhile: that one wins.
     slot.get_or_insert(loaded).clone()
 }
@@ -41,24 +47,30 @@ fn load_installed() -> AffixDict {
         return AffixDict::default();
     };
 
-    crate::hunspell::note_load(NAMES[0], &dic, crate::hunspell::load(&aff, &dic)).unwrap_or_else(|e| {
-        log::warn!("Croatian spelling: {e}");
-        AffixDict::default()
-    })
+    crate::hunspell::note_load(NAMES[0], &dic, crate::hunspell::load(&aff, &dic)).unwrap_or_else(
+        |e| {
+            log::warn!("Croatian spelling: {e}");
+            AffixDict::default()
+        },
+    )
 }
 
 /// Use this Croatian dictionary from now on (Hunspell `.aff` and `.dic` text, decoded to
 /// UTF-8), for example one the user picked. On error the current dictionary stays.
 pub fn install_dictionary(aff: &str, dic: &str) -> Result<(), String> {
     let d = AffixDict::from_hunspell(aff, dic, &[])?;
-    *DICT.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(d));
+    *DICT
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(d));
     Ok(())
 }
 
 /// Forget the loaded dictionary, so the next check looks for an installed one again (after
 /// [`crate::hunspell::set_dictionary_dir`] or a dictionary was installed).
 pub fn reload_dictionary() {
-    *DICT.write().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    *DICT
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
 }
 
 /// The `.dic` file of the Hunspell `hr_HR` dictionary found in the dictionaries folder or the
@@ -105,7 +117,10 @@ fn check(d: &AffixDict, word: &str, opts: &crate::Options) -> bool {
     let w = word.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'' && c != '’');
     let w = w.trim_matches(['\'', '’']);
     let n = w.chars().count();
-    if n <= 1 || (opts.ignore_numbers && w.chars().any(|c| c.is_ascii_digit())) || !w.chars().any(char::is_alphabetic) {
+    if n <= 1
+        || (opts.ignore_numbers && w.chars().any(|c| c.is_ascii_digit()))
+        || !w.chars().any(char::is_alphabetic)
+    {
         return true;
     }
     if opts.ignore_uppercase && w.chars().all(|c| !c.is_lowercase()) && n <= 6 {
@@ -142,7 +157,20 @@ mod tests {
     #[test]
     fn correct_words_and_affixes() {
         test_dict::install();
-        for w in ["kuća", "kuće", "računalo", "čovjek", "riječ", "dijete", "Hrvatska", "čokolada", "škola", "škole", "HRT", "2026"] {
+        for w in [
+            "kuća",
+            "kuće",
+            "računalo",
+            "čovjek",
+            "riječ",
+            "dijete",
+            "Hrvatska",
+            "čokolada",
+            "škola",
+            "škole",
+            "HRT",
+            "2026",
+        ] {
             assert!(is_correct(w), "{w}");
         }
     }
@@ -167,14 +195,26 @@ mod tests {
         test_dict::install();
         let lang = crate::ProofLang::Hr;
         let defaults = crate::Options::default();
-        let check_caps = crate::Options { ignore_uppercase: false, ..defaults };
-        let check_digits = crate::Options { ignore_numbers: false, ..defaults };
-        assert!(crate::is_correct_in_with("ŠKOLLA", lang, &defaults), "short capitals are acronyms by default");
+        let check_caps = crate::Options {
+            ignore_uppercase: false,
+            ..defaults
+        };
+        let check_digits = crate::Options {
+            ignore_numbers: false,
+            ..defaults
+        };
+        assert!(
+            crate::is_correct_in_with("ŠKOLLA", lang, &defaults),
+            "short capitals are acronyms by default"
+        );
         assert!(!crate::is_correct_in_with("ŠKOLLA", lang, &check_caps));
         assert!(crate::is_correct_in_with("ŠKOLA", lang, &check_caps));
         assert!(crate::is_correct_in_with("školla2", lang, &defaults));
         assert!(!crate::is_correct_in_with("školla2", lang, &check_digits));
-        assert!(crate::is_correct_in_with("2026", lang, &check_digits), "numbers alone stay correct");
+        assert!(
+            crate::is_correct_in_with("2026", lang, &check_digits),
+            "numbers alone stay correct"
+        );
         assert!(is_correct("ŠKOLLA"), "direct checks keep the defaults");
     }
 }

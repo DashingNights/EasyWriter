@@ -23,10 +23,12 @@ use ew_doc::styles::StyleSheet;
 /// one usual language.
 fn script_lang(c: char) -> Option<&'static str> {
     match u32::from(c) {
-        0x0590..=0x05FF | 0xFB1D..=0xFB4F => Some("he-IL"),
-        0x0600..=0x06FF | 0x0750..=0x077F | 0x0870..=0x08FF | 0xFB50..=0xFDFF | 0xFE70..=0xFEFF => Some("ar-SA"),
-        0x0700..=0x074F => Some("syr-SY"),
-        0x0780..=0x07BF => Some("dv-MV"),
+        0x0590..=0x05ff | 0xfb1d..=0xfb4f => Some("he-IL"),
+        0x0600..=0x06ff | 0x0750..=0x077f | 0x0870..=0x08ff | 0xfb50..=0xfdff | 0xfe70..=0xfeff => {
+            Some("ar-SA")
+        }
+        0x0700..=0x074f => Some("syr-SY"),
+        0x0780..=0x07bf => Some("dv-MV"),
         _ => None,
     }
 }
@@ -38,19 +40,32 @@ fn text_lang(text: &str) -> Option<&'static str> {
 
 /// A language tag of a right-to-left language (`he-IL`, `yi`, `fa-IR`, `ar-EG`…)?
 fn is_rtl_lang(tag: &str) -> bool {
-    let primary = tag.split(['-', '_']).next().unwrap_or("").to_ascii_lowercase();
-    matches!(primary.as_str(), "he" | "iw" | "yi" | "ar" | "fa" | "ur" | "ps" | "sd" | "ug" | "ckb" | "syr" | "dv" | "ku")
+    let primary = tag
+        .split(['-', '_'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(
+        primary.as_str(),
+        "he" | "iw" | "yi" | "ar" | "fa" | "ur" | "ps" | "sd" | "ug" | "ckb" | "syr" | "dv" | "ku"
+    )
 }
 
 /// Does a paragraph of style `para_style` inherit a bidi language from the document defaults or
 /// its style chain? (Resolved once per paragraph.)
 pub(super) fn para_inherits_lang_bidi(styles: &StyleSheet, para_style: Option<&str>) -> bool {
-    styles.para_style_props(para_style.unwrap_or("Normal")).1.lang_bidi.is_some()
+    styles
+        .para_style_props(para_style.unwrap_or("Normal"))
+        .1
+        .lang_bidi
+        .is_some()
 }
 
 /// Does `c`'s character style chain give it a bidi language?
 pub(super) fn char_style_has_lang_bidi(styles: &StyleSheet, c: &CharProps) -> bool {
-    c.style.as_deref().is_some_and(|s| styles.chain(s).iter().any(|st| st.chr.lang_bidi.is_some()))
+    c.style
+        .as_deref()
+        .is_some_and(|s| styles.chain(s).iter().any(|st| st.chr.lang_bidi.is_some()))
 }
 
 /// Add `rtl` and, when given, the bidi language `lang` to `c` where it doesn't say them.
@@ -75,7 +90,11 @@ pub(super) fn direction_spans<'a>(
     if !ew_doc::bidi::has_rtl(text) {
         return runs.map(|(r, p)| (r, Cow::Borrowed(p))).collect();
     }
-    let level = if rtl_para { unicode_bidi::Level::rtl() } else { unicode_bidi::Level::ltr() };
+    let level = if rtl_para {
+        unicode_bidi::Level::rtl()
+    } else {
+        unicode_bidi::Level::ltr()
+    };
     let info = unicode_bidi::ParagraphBidiInfo::new(text, Some(level));
     let odd = |at: usize| info.levels.get(at).is_some_and(|l| l.is_rtl());
     let para_lang = text_lang(text);
@@ -94,7 +113,12 @@ pub(super) fn direction_spans<'a>(
                 None
             } else {
                 let own = props.lang.clone().filter(|l| is_rtl_lang(l));
-                own.or_else(|| text.get(r.clone()).and_then(text_lang).or(para_lang).map(str::to_string))
+                own.or_else(|| {
+                    text.get(r.clone())
+                        .and_then(text_lang)
+                        .or(para_lang)
+                        .map(str::to_string)
+                })
             };
             let mut p = props.clone();
             direct(&mut p, lang.as_ref());
@@ -132,7 +156,12 @@ mod tests {
     fn hostile_ranges_never_panic() {
         let p = CharProps::default();
         let text = "עברית EasyWriter";
-        let runs = vec![(0..3, &p), (3..1000, &p), (usize::MAX - 1..usize::MAX, &p), (2..text.len(), &p)];
+        let runs = vec![
+            (0..3, &p),
+            (3..1000, &p),
+            (usize::MAX - 1..usize::MAX, &p),
+            (2..text.len(), &p),
+        ];
         let out = direction_spans(text, true, runs.into_iter(), |_| false);
         assert_eq!(out.len(), 5, "bad ranges pass through unsplit: {out:?}");
     }
@@ -143,6 +172,12 @@ mod tests {
         assert_eq!(text_lang("سلام"), Some("ar-SA"));
         assert_eq!(text_lang("ܫܠܡܐ"), Some("syr-SY"));
         assert_eq!(text_lang(". ,"), None);
-        assert!(is_rtl_lang("he-IL") && is_rtl_lang("yi") && is_rtl_lang("FA_ir") && !is_rtl_lang("en-US") && !is_rtl_lang(""));
+        assert!(
+            is_rtl_lang("he-IL")
+                && is_rtl_lang("yi")
+                && is_rtl_lang("FA_ir")
+                && !is_rtl_lang("en-US")
+                && !is_rtl_lang("")
+        );
     }
 }

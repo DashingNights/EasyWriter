@@ -27,8 +27,10 @@ fn attrs_of(e: &BytesStart<'_>) -> Attrs {
     let mut v = Vec::new();
     for a in e.attributes().with_checks(false).flatten().take(128) {
         let k = String::from_utf8_lossy(a.key.as_ref()).into_owned();
-        let val =
-            a.normalized_value(XmlVersion::Explicit1_0).map(|c| c.into_owned()).unwrap_or_else(|_| String::from_utf8_lossy(&a.value).into_owned());
+        let val = a
+            .normalized_value(XmlVersion::Explicit1_0)
+            .map(|c| c.into_owned())
+            .unwrap_or_else(|_| String::from_utf8_lossy(&a.value).into_owned());
         v.push((k, val));
     }
     v
@@ -59,14 +61,21 @@ pub(super) fn events(xml: &[u8], mut f: impl FnMut(Ev)) {
     loop {
         buf.clear();
         match r.read_event_into(&mut buf) {
-            Ok(Event::Start(e)) => f(Ev::Start(String::from_utf8_lossy(e.name().as_ref()).into_owned(), attrs_of(&e))),
+            Ok(Event::Start(e)) => f(Ev::Start(
+                String::from_utf8_lossy(e.name().as_ref()).into_owned(),
+                attrs_of(&e),
+            )),
             Ok(Event::Empty(e)) => {
                 let n = String::from_utf8_lossy(e.name().as_ref()).into_owned();
                 f(Ev::Start(n.clone(), attrs_of(&e)));
                 f(Ev::End(n));
             }
-            Ok(Event::End(e)) => f(Ev::End(String::from_utf8_lossy(e.name().as_ref()).into_owned())),
-            Ok(Event::Text(t)) => f(Ev::Text(t.decode().map(|c| c.into_owned()).unwrap_or_default())),
+            Ok(Event::End(e)) => f(Ev::End(
+                String::from_utf8_lossy(e.name().as_ref()).into_owned(),
+            )),
+            Ok(Event::Text(t)) => f(Ev::Text(
+                t.decode().map(|c| c.into_owned()).unwrap_or_default(),
+            )),
             Ok(Event::CData(t)) => f(Ev::Text(String::from_utf8_lossy(&t).into_owned())),
             Ok(Event::GeneralRef(r)) => {
                 let name = String::from_utf8_lossy(&r).into_owned();
@@ -76,7 +85,12 @@ pub(super) fn events(xml: &[u8], mut f: impl FnMut(Ev)) {
                     "gt" => ">".to_string(),
                     "quot" => "\"".to_string(),
                     "apos" => "'".to_string(),
-                    _ => r.resolve_char_ref().ok().flatten().map(|c| c.to_string()).unwrap_or_default(),
+                    _ => r
+                        .resolve_char_ref()
+                        .ok()
+                        .flatten()
+                        .map(|c| c.to_string())
+                        .unwrap_or_default(),
                 };
                 f(Ev::Text(s));
             }

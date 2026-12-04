@@ -39,18 +39,15 @@ pub enum Placed {
         /// EasyWriter: the shape the picture is cropped to (see [`ew_doc::para::Float::crop_shape`]).
         shape: Option<std::sync::Arc<ew_doc::para::CropShape>>,
     },
+    /// A shape drawn at `rect`'s size, turned about the rect's centre by `spin`.
     Shape {
         rect: Rect,
-        kind: ew_doc::para::ShapeKind,
-        fill: Option<ew_doc::fill::Fill>,
-        stroke: Option<Rgb>,
-        stroke_width: f32,
-        /// A freeform's paths (ink strokes among them).
-        freeform: Option<Arc<ew_doc::freeform::Freeform>>,
-        effects: ew_doc::effects::ShapeEffects,
+        shape: Arc<ew_doc::shape::Shape>,
+        /// The object's own opacity, over the shape and the lines of its text box.
+        opacity: f32,
+        /// The text box story whose lines it draws with.
+        text_box: Option<u32>,
         spin: Spin,
-        /// Arrowheads and text warp (see [`ew_doc::connector::ShapeExtra`]).
-        extra: ew_doc::connector::ShapeExtra,
         /// The floating object it draws (a Drawing Canvas's members: the canvas's), for leaving
         /// exactly one object out of a page (see [`crate::display::DisplayOptions::hide_object`]).
         object: Option<ew_doc::Pos>,
@@ -161,14 +158,36 @@ impl Placed {
 
     /// The page area of turned lines (`None` for anything else).
     pub fn turned_bounds(&self) -> Option<Rect> {
-        let Placed::Lines { para, l0, l1, x, y, turn, .. } = self else { return None };
+        let Placed::Lines {
+            para,
+            l0,
+            l1,
+            x,
+            y,
+            turn,
+            ..
+        } = self
+        else {
+            return None;
+        };
         if !turn.is_turned() {
             return None;
         }
         let first = para.lines.get(*l0)?;
         let last = para.lines.get(l1.checked_sub(1)?)?;
-        let len = para.lines.get(*l0..*l1).unwrap_or(&[]).iter().map(|l| l.right).fold(0.0f32, f32::max);
-        Some(turn_rect(*turn, *x, *y, Rect::new(0.0, 0.0, len, last.top + last.height - first.top)))
+        let len = para
+            .lines
+            .get(*l0..*l1)
+            .unwrap_or(&[])
+            .iter()
+            .map(|l| l.right)
+            .fold(0.0f32, f32::max);
+        Some(turn_rect(
+            *turn,
+            *x,
+            *y,
+            Rect::new(0.0, 0.0, len, last.top + last.height - first.top),
+        ))
     }
 
     /// Move an item laid out in a turned frame (a table cell's text running `turn`) onto the
@@ -179,7 +198,12 @@ impl Placed {
             return;
         }
         match self {
-            Placed::Lines { x: lx, y: ly, turn: t, .. } => {
+            Placed::Lines {
+                x: lx,
+                y: ly,
+                turn: t,
+                ..
+            } => {
                 (*lx, *ly) = turn_point(turn, x, y, *lx, *ly);
                 // Turned text inside turned text keeps its own direction (no 180° text).
                 if !t.is_turned() {
@@ -233,8 +257,12 @@ pub fn unturn_point(turn: TextDirection, x: f32, y: f32, px: f32, py: f32) -> (f
 /// The page rectangle a frame rectangle covers (see [`turn_point`]).
 pub fn turn_rect(turn: TextDirection, x: f32, y: f32, r: Rect) -> Rect {
     match turn {
-        TextDirection::Horizontal | TextDirection::Asian270 => Rect::new(x + r.x, y + r.y, r.w, r.h),
-        TextDirection::Down | TextDirection::Rotate90 => Rect::new(x - r.y - r.h, y + r.x, r.h, r.w),
+        TextDirection::Horizontal | TextDirection::Asian270 => {
+            Rect::new(x + r.x, y + r.y, r.w, r.h)
+        }
+        TextDirection::Down | TextDirection::Rotate90 => {
+            Rect::new(x - r.y - r.h, y + r.x, r.h, r.w)
+        }
         TextDirection::Up => Rect::new(x + r.y, y - r.x - r.w, r.h, r.w),
     }
 }

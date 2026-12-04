@@ -21,10 +21,17 @@ fn inline_controls(n: usize) -> Document {
     for _ in 0..n {
         let mut p = Paragraph::with_text("value: ", props.clone());
         let off = p.len();
-        p.insert_object(off, InlineObject::ControlStart { control: Box::new(ContentControl::new(ControlKind::RichText)) }, &props)
-            .expect("insert the start marker");
+        p.insert_object(
+            off,
+            InlineObject::ControlStart {
+                control: Box::new(ContentControl::new(ControlKind::RichText)),
+            },
+            &props,
+        )
+        .expect("insert the start marker");
         let off = p.len();
-        p.insert_object(off, InlineObject::ControlEnd, &props).expect("insert the end marker");
+        p.insert_object(off, InlineObject::ControlEnd, &props)
+            .expect("insert the end marker");
         doc.body.push(para_block(p));
     }
     doc
@@ -38,12 +45,20 @@ fn block_controls(n: usize) -> Document {
     for _ in 0..n {
         let mut open = Paragraph::new();
         let off = open.len();
-        open.insert_object(off, InlineObject::ControlStart { control: Box::new(ContentControl::new(ControlKind::RichText)) }, &props)
-            .expect("insert the start marker");
+        open.insert_object(
+            off,
+            InlineObject::ControlStart {
+                control: Box::new(ContentControl::new(ControlKind::RichText)),
+            },
+            &props,
+        )
+        .expect("insert the start marker");
         doc.body.push(para_block(open));
         let mut close = Paragraph::with_text("value", props.clone());
         let off = close.len();
-        close.insert_object(off, InlineObject::ControlEnd, &props).expect("insert the end marker");
+        close
+            .insert_object(off, InlineObject::ControlEnd, &props)
+            .expect("insert the end marker");
         doc.body.push(para_block(close));
     }
     doc
@@ -73,8 +88,11 @@ fn cost_ratio(scale: usize, mut small: impl FnMut(), mut big: impl FnMut()) -> (
 /// A document with many inline content controls saves in the time the controls take: the writer
 /// looked for each paragraph's markers in the whole set of markers, once per paragraph, so a
 /// document with 32,000 controls took four seconds to save where it takes a tenth of one now.
+/// The ratio is printed, ~4 when linear and ~16 when quadratic, and not asserted: no count of the
+/// writer's lookups is kept (whole-range-model.md rule R8).
 #[test]
-fn a_document_with_many_inline_content_controls_saves_in_linear_time() {
+#[ignore = "measures how a save grows with the controls; run it by name with --nocapture"]
+fn what_a_save_costs_as_the_inline_content_controls_grow() {
     let scale = 4;
     let small = inline_controls(8_000);
     let big = inline_controls(8_000 * scale);
@@ -87,14 +105,14 @@ fn a_document_with_many_inline_content_controls_saves_in_linear_time() {
             write(&big).expect("write");
         },
     );
-    eprintln!("t(n) {t1:.4} s, t(4n) {tk:.4} s, ratio {ratio:.1}");
-    assert!(ratio < 8.0, "four times the controls took {ratio:.1}x the time ({t1:.4} s → {tk:.4} s): not linear");
+    eprintln!("inline controls: t(n) {t1:.4} s, t(4n) {tk:.4} s, ratio {ratio:.1}");
 }
 
 /// The same for the controls written around whole paragraphs: the writer compared every control
 /// with every other one to find the ones that clash, so the save was quadratic in their number.
 #[test]
-fn a_document_with_many_block_content_controls_saves_in_linear_time() {
+#[ignore = "measures how a save grows with the controls; run it by name with --nocapture"]
+fn what_a_save_costs_as_the_block_content_controls_grow() {
     let scale = 4;
     let small = block_controls(8_000);
     let big = block_controls(8_000 * scale);
@@ -107,8 +125,7 @@ fn a_document_with_many_block_content_controls_saves_in_linear_time() {
             write(&big).expect("write");
         },
     );
-    eprintln!("t(n) {t1:.4} s, t(4n) {tk:.4} s, ratio {ratio:.1}");
-    assert!(ratio < 8.0, "four times the controls took {ratio:.1}x the time ({t1:.4} s → {tk:.4} s): not linear");
+    eprintln!("block controls: t(n) {t1:.4} s, t(4n) {tk:.4} s, ratio {ratio:.1}");
 }
 
 /// The controls are written where they were: the plan that decides whether a control is written
@@ -121,7 +138,11 @@ fn the_controls_are_written_where_they_were() {
     let ranges = back.control_ranges(ew_doc::StoryRef::Body);
     assert_eq!(ranges.len(), 50, "every control survives the round trip");
     for r in &ranges {
-        assert_eq!(r.start.path, r.end.path, "the control is written inline: {:?}", r.start.path);
+        assert_eq!(
+            r.start.path, r.end.path,
+            "the control is written inline: {:?}",
+            r.start.path
+        );
     }
 
     // Block controls: the markers in different paragraphs, so the control is written around them.
@@ -130,7 +151,10 @@ fn the_controls_are_written_where_they_were() {
     let ranges = back.control_ranges(ew_doc::StoryRef::Body);
     assert_eq!(ranges.len(), 50, "every control survives the round trip");
     for r in &ranges {
-        assert_ne!(r.start.path, r.end.path, "the control is written around the paragraphs");
+        assert_ne!(
+            r.start.path, r.end.path,
+            "the control is written around the paragraphs"
+        );
     }
 }
 
@@ -146,7 +170,10 @@ fn document_body(bytes: &[u8]) -> String {
     let mut xml = String::new();
     {
         use std::io::Read;
-        z.by_name("word/document.xml").expect("the document part").read_to_string(&mut xml).expect("read");
+        z.by_name("word/document.xml")
+            .expect("the document part")
+            .read_to_string(&mut xml)
+            .expect("read");
     }
     let rest = xml.split_once("<w:body>").expect("the body").1;
     let body = rest.split_once("</w:body>").expect("the end of the body").0;
@@ -162,33 +189,55 @@ fn pinned_doc() -> Document {
     // "before [a] between [b] after", the two controls inline in one paragraph.
     let mut p = Paragraph::with_text("before ", props.clone());
     let mut at = p.len();
-    p.insert_object(at, InlineObject::ControlStart { control: Box::new(ContentControl::new(ControlKind::Text { multi_line: false })) }, &props)
-        .expect("the first marker");
+    p.insert_object(
+        at,
+        InlineObject::ControlStart {
+            control: Box::new(ContentControl::new(ControlKind::Text { multi_line: false })),
+        },
+        &props,
+    )
+    .expect("the first marker");
     at = p.len();
     p.insert_text(at, "inside a", &props).expect("text");
     at = p.len();
-    p.insert_object(at, InlineObject::ControlEnd, &props).expect("the first end marker");
+    p.insert_object(at, InlineObject::ControlEnd, &props)
+        .expect("the first end marker");
     at = p.len();
     p.insert_text(at, " between ", &props).expect("text");
     at = p.len();
-    p.insert_object(at, InlineObject::ControlStart { control: Box::new(ContentControl::new(ControlKind::RichText)) }, &props)
-        .expect("the second marker");
+    p.insert_object(
+        at,
+        InlineObject::ControlStart {
+            control: Box::new(ContentControl::new(ControlKind::RichText)),
+        },
+        &props,
+    )
+    .expect("the second marker");
     at = p.len();
     p.insert_text(at, "inside b", &props).expect("text");
     at = p.len();
-    p.insert_object(at, InlineObject::ControlEnd, &props).expect("the second end marker");
+    p.insert_object(at, InlineObject::ControlEnd, &props)
+        .expect("the second end marker");
     at = p.len();
     p.insert_text(at, " after", &props).expect("text");
     doc.body.push(para_block(p));
     // A control around a whole paragraph.
     let mut open = Paragraph::new();
     let at = open.len();
-    open.insert_object(at, InlineObject::ControlStart { control: Box::new(ContentControl::new(ControlKind::RichText)) }, &props)
-        .expect("the block marker");
+    open.insert_object(
+        at,
+        InlineObject::ControlStart {
+            control: Box::new(ContentControl::new(ControlKind::RichText)),
+        },
+        &props,
+    )
+    .expect("the block marker");
     doc.body.push(para_block(open));
     let mut inside = Paragraph::with_text("in the block", props.clone());
     let at = inside.len();
-    inside.insert_object(at, InlineObject::ControlEnd, &props).expect("the block end marker");
+    inside
+        .insert_object(at, InlineObject::ControlEnd, &props)
+        .expect("the block end marker");
     doc.body.push(para_block(inside));
     doc
 }

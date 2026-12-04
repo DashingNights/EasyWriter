@@ -30,7 +30,9 @@ const MAX_ARGS: usize = 16;
 /// Parse an `EQ \o` field code; `None` for any other field (or EQ switch).
 pub fn parse_overstrike(instr: &str) -> Option<Overstrike> {
     let t = instr.trim_start();
-    let name_end = t.find(|c: char| c.is_whitespace() || c == '\\').unwrap_or(t.len());
+    let name_end = t
+        .find(|c: char| c.is_whitespace() || c == '\\')
+        .unwrap_or(t.len());
     if !t.get(..name_end)?.eq_ignore_ascii_case("eq") {
         return None;
     }
@@ -119,7 +121,10 @@ fn arg_text(s: &str) -> String {
                 Some(_) => {
                     while it.next_if(char::is_ascii_alphabetic).is_some() {}
                     while it.next_if(|n| *n == ' ').is_some() {}
-                    while it.next_if(|n| n.is_ascii_digit() || *n == '-' || *n == '.').is_some() {}
+                    while it
+                        .next_if(|n| n.is_ascii_digit() || *n == '-' || *n == '.')
+                        .is_some()
+                    {}
                 }
                 None => {}
             },
@@ -152,7 +157,12 @@ pub enum EncloseShape {
 }
 
 impl EncloseShape {
-    pub const ALL: [EncloseShape; 4] = [EncloseShape::Circle, EncloseShape::Square, EncloseShape::Triangle, EncloseShape::Diamond];
+    pub const ALL: [EncloseShape; 4] = [
+        EncloseShape::Circle,
+        EncloseShape::Square,
+        EncloseShape::Triangle,
+        EncloseShape::Diamond,
+    ];
 
     /// The symbol in the field code.
     pub fn symbol(self) -> char {
@@ -188,7 +198,9 @@ impl EncloseShape {
         }
     }
     pub fn parse(s: &str) -> Option<EncloseShape> {
-        EncloseShape::ALL.into_iter().find(|k| k.name().eq_ignore_ascii_case(s.trim()))
+        EncloseShape::ALL
+            .into_iter()
+            .find(|k| k.name().eq_ignore_ascii_case(s.trim()))
     }
 }
 
@@ -232,7 +244,9 @@ impl Enclosure {
     /// enclosure symbol and the other non-empty text.
     pub fn parse(instr: &str) -> Option<Enclosure> {
         let o = parse_overstrike(instr)?;
-        let [a, b] = o.args.as_slice() else { return None };
+        let [a, b] = o.args.as_slice() else {
+            return None;
+        };
         let (shape, text) = match (EncloseShape::from_symbol(a), EncloseShape::from_symbol(b)) {
             (Some(s), _) => (s, b),
             (None, Some(s)) => (s, a),
@@ -243,8 +257,16 @@ impl Enclosure {
         }
         let close = instr.rfind(')')?;
         let tail = instr.get(close + 1..).unwrap_or("").trim();
-        let style = if tail.eq_ignore_ascii_case(ENLARGE) { EncloseStyle::Enlarge } else { EncloseStyle::Shrink };
-        Some(Enclosure { shape, style, text: text.clone() })
+        let style = if tail.eq_ignore_ascii_case(ENLARGE) {
+            EncloseStyle::Enlarge
+        } else {
+            EncloseStyle::Shrink
+        };
+        Some(Enclosure {
+            shape,
+            style,
+            text: text.clone(),
+        })
     }
 
     /// The field code in the model (with the style marker; see [`Enclosure::word_instr`]).
@@ -257,7 +279,11 @@ impl Enclosure {
 
     /// The field code as Word writes it: `eq \o\ac(○,字)`.
     pub fn word_instr(&self) -> String {
-        format!("eq \\o\\ac({},{})", self.shape.symbol(), escape_arg(&self.text))
+        format!(
+            "eq \\o\\ac({},{})",
+            self.shape.symbol(),
+            escape_arg(&self.text)
+        )
     }
 }
 
@@ -283,7 +309,10 @@ pub fn is_full_width(c: char) -> bool {
 pub fn fits_enclosure(text: &str) -> bool {
     let n = text.chars().count();
     let wide = text.chars().filter(|c| is_full_width(*c)).count();
-    !text.chars().any(|c| c.is_control() || c == crate::para::OBJ) && (n == 1 || (n == 2 && wide == 0))
+    !text
+        .chars()
+        .any(|c| c.is_control() || c == crate::para::OBJ)
+        && (n == 1 || (n == 2 && wide == 0))
 }
 
 /// EasyWriter engine-gaps-rest: Home › Asian Layout › Combine Characters as Word stores it, an EQ field with no result:
@@ -320,50 +349,96 @@ impl Combined {
     /// The character scaling (percent) that fits rows of this text at `size` into one character of `text_size`: 66 for three
     /// characters a row at half the size, as Word writes; never wider than the glyphs' own.
     pub fn scale(&self, size: f32, text_size: f32) -> f32 {
-        let n = self.top.chars().count().max(self.bottom.chars().count()).max(1) as f32;
-        (text_size / (n * size.max(0.5)) * 100.0).floor().clamp(1.0, 100.0)
+        let n = self
+            .top
+            .chars()
+            .count()
+            .max(self.bottom.chars().count())
+            .max(1) as f32;
+        (text_size / (n * size.max(0.5)) * 100.0)
+            .floor()
+            .clamp(1.0, 100.0)
     }
 
     /// The field code, as Word writes it.
     pub fn instr(&self) -> String {
-        let n = |v: f32| if v.fract() == 0.0 { format!("{v:.0}") } else { format!("{v}") };
-        format!(r"eq \o(\s\up {}({}),\s\do {}({}))", n(self.up), escape_arg(&self.top), n(self.down), escape_arg(&self.bottom))
+        let n = |v: f32| {
+            if v.fract() == 0.0 {
+                format!("{v:.0}")
+            } else {
+                format!("{v}")
+            }
+        };
+        format!(
+            r"eq \o(\s\up {}({}),\s\do {}({}))",
+            n(self.up),
+            escape_arg(&self.top),
+            n(self.down),
+            escape_arg(&self.bottom)
+        )
     }
 
     /// The byte range of each row's text in [`Self::instr`]: where a writer puts the runs that carry the rows' size.
     pub fn row_spans(&self) -> [std::ops::Range<usize>; 2] {
         let code = self.instr();
         let first = code.find(r"(\s").map_or(0, |i| i + 1);
-        let a = code.get(first..).and_then(|s| s.find('(')).map_or(0, |i| first + i + 1);
+        let a = code
+            .get(first..)
+            .and_then(|s| s.find('('))
+            .map_or(0, |i| first + i + 1);
         let a_end = a + escape_arg(&self.top).len();
-        let b = code.get(a_end..).and_then(|s| s.find('(')).map_or(a_end, |i| a_end + i + 1);
+        let b = code
+            .get(a_end..)
+            .and_then(|s| s.find('('))
+            .map_or(a_end, |i| a_end + i + 1);
         [a..a_end, b..b + escape_arg(&self.bottom).len()]
     }
 
     /// Reads Word's form; `None` for any other code.
     pub fn parse(instr: &str) -> Option<Combined> {
         let t = instr.trim();
-        let rest = t.get(..2).filter(|k| k.eq_ignore_ascii_case("eq")).and(t.get(2..))?.trim_start();
+        let rest = t
+            .get(..2)
+            .filter(|k| k.eq_ignore_ascii_case("eq"))
+            .and(t.get(2..))?
+            .trim_start();
         let rest = strip_switch(rest, "o")?.trim_start().strip_prefix('(')?;
         let (up, top, rest) = shifted(rest, "up")?;
         let rest = rest.trim_start().strip_prefix([',', ';'])?;
         let (down, bottom, rest) = shifted(rest, "do")?;
-        rest.trim_start().strip_prefix(')')?.trim().is_empty().then_some(Combined { top, bottom, up, down })
+        rest.trim_start()
+            .strip_prefix(')')?
+            .trim()
+            .is_empty()
+            .then_some(Combined {
+                top,
+                bottom,
+                up,
+                down,
+            })
     }
 }
 
 /// `s` after the switch `\name` (letters compared without case).
 fn strip_switch<'a>(s: &'a str, name: &str) -> Option<&'a str> {
     let r = s.strip_prefix('\\')?;
-    r.get(..name.len()).filter(|k| k.eq_ignore_ascii_case(name)).and(r.get(name.len()..))
+    r.get(..name.len())
+        .filter(|k| k.eq_ignore_ascii_case(name))
+        .and(r.get(name.len()..))
 }
 
 /// `\s\up N(text)` (or `\do`) at the start of `s` → (N, the text, what follows).
 fn shifted<'a>(s: &'a str, dir: &str) -> Option<(f32, String, &'a str)> {
     let r = strip_switch(s.trim_start(), "s")?.trim_start();
     let r = strip_switch(r, dir)?.trim_start();
-    let num_end = r.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-')).unwrap_or(r.len());
-    let n: f32 = r.get(..num_end)?.parse().ok().filter(|v: &f32| v.is_finite())?;
+    let num_end = r
+        .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))
+        .unwrap_or(r.len());
+    let n: f32 = r
+        .get(..num_end)?
+        .parse()
+        .ok()
+        .filter(|v: &f32| v.is_finite())?;
     let r = r.get(num_end..)?.trim_start().strip_prefix('(')?;
     let mut text = String::new();
     let mut it = r.char_indices();
@@ -386,35 +461,70 @@ mod tests {
     #[test]
     fn combine_characters_reads_and_writes_word_form() {
         let c = Combined::parse(r"eq \o(\s\up 6(ABC),\s\do 2(DEF))").unwrap();
-        assert_eq!(c, Combined { top: "ABC".into(), bottom: "DEF".into(), up: 6.0, down: 2.0 });
+        assert_eq!(
+            c,
+            Combined {
+                top: "ABC".into(),
+                bottom: "DEF".into(),
+                up: 6.0,
+                down: 2.0
+            }
+        );
         assert_eq!(Combined::of("ABCDEFGH", 6.0), c);
         assert_eq!(c.instr(), r"eq \o(\s\up 6(ABC),\s\do 2(DEF))");
         assert_eq!(c.scale(6.0, 12.0), 66.0);
         let odd = Combined::of("a,(bc", 5.0);
         assert_eq!((odd.top.as_str(), odd.bottom.as_str()), ("a,(", "bc"));
-        assert_eq!(Combined::parse(&odd.instr()), Some(Combined { up: 5.0, down: 1.5, ..odd.clone() }));
+        assert_eq!(
+            Combined::parse(&odd.instr()),
+            Some(Combined {
+                up: 5.0,
+                down: 1.5,
+                ..odd.clone()
+            })
+        );
         let [a, b] = odd.row_spans();
         assert_eq!((&odd.instr()[a], &odd.instr()[b]), (r"a\,\(", "bc"));
-        assert_eq!(Combined::parse(r"eq \o\ac(○,字)"), None, "an enclosure is not combined");
+        assert_eq!(
+            Combined::parse(r"eq \o\ac(○,字)"),
+            None,
+            "an enclosure is not combined"
+        );
         assert_eq!(Combined::parse("PAGE"), None);
     }
 
     #[test]
     fn parses_word_enclosures_and_general_overstrike() {
         let e = Enclosure::parse(" eq \\o\\ac(○,字)").unwrap();
-        assert_eq!((e.shape, e.style, e.text.as_str()), (EncloseShape::Circle, EncloseStyle::Shrink, "字"));
+        assert_eq!(
+            (e.shape, e.style, e.text.as_str()),
+            (EncloseShape::Circle, EncloseStyle::Shrink, "字")
+        );
         // Nested switches flatten to their text; the list separator may be `;`.
         let e = Enclosure::parse("EQ \\o\\ac(□;\\s\\up 1(12))").unwrap();
         assert_eq!((e.shape, e.text.as_str()), (EncloseShape::Square, "12"));
-        let e = Enclosure { shape: EncloseShape::Diamond, style: EncloseStyle::Enlarge, text: "a,".into() };
+        let e = Enclosure {
+            shape: EncloseShape::Diamond,
+            style: EncloseStyle::Enlarge,
+            text: "a,".into(),
+        };
         assert_eq!(Enclosure::parse(&e.instr()), Some(e.clone()));
         assert_eq!(e.word_instr(), "eq \\o\\ac(◇,a\\,)");
         let o = parse_overstrike("eq \\o \\al(=,/)").unwrap();
-        assert_eq!((o.align, o.args), (OAlign::Left, vec!["=".to_string(), "/".to_string()]));
+        assert_eq!(
+            (o.align, o.args),
+            (OAlign::Left, vec!["=".to_string(), "/".to_string()])
+        );
         assert!(parse_overstrike("eq \\f(1,2)").is_none());
         assert!(parse_overstrike("PAGE").is_none());
         assert!(parse_overstrike("eq \\o(unclosed").is_none());
         assert!(Enclosure::parse("eq \\o(a,b)").is_none());
-        assert!(fits_enclosure("字") && fits_enclosure("12") && !fits_enclosure("字字") && !fits_enclosure("123") && !fits_enclosure(""));
+        assert!(
+            fits_enclosure("字")
+                && fits_enclosure("12")
+                && !fits_enclosure("字字")
+                && !fits_enclosure("123")
+                && !fits_enclosure("")
+        );
     }
 }

@@ -14,20 +14,37 @@ pub(super) const TOC_GALLERY: &str = "Table of Contents";
 /// Manual Table: a heading and Word's four typed entries (levels 1, 2, 3 and 1 again, page numbers 1 to 4) at the right margin
 /// with a dot leader, in a Table of Contents control so Remove Table of Contents and the gallery find it.
 pub(super) fn manual_toc(s: &mut Session, v: &Value) -> CmdResult {
-    let title = p::str(v, "title").unwrap_or("Table of Contents").to_string();
+    let title = p::str(v, "title")
+        .unwrap_or("Table of Contents")
+        .to_string();
     let lead = leader(p::str(v, "tabLeader").unwrap_or("dot"));
     let at = delete_selection(s)?;
     if at.story != StoryRef::Body || at.path.depth() > 0 {
-        return Err(CmdError::Failed("a table of contents goes in the main text".into()));
+        return Err(CmdError::Failed(
+            "a table of contents goes in the main text".into(),
+        ));
     }
     let width = crate::cmd::page::sect(s).text_width();
     let entry = |level: u8, page: u8| {
-        let mut p = Paragraph::with_text(&format!("Type chapter title (level {level})\t{page}"), CharProps::default()).styled(&format!("TOC{level}"));
-        p.props.tabs = Some(vec![TabStop { pos: width, align: TabAlign::Right, leader: lead }]);
+        let mut p = Paragraph::with_text(
+            &format!("Type chapter title (level {level})\t{page}"),
+            CharProps::default(),
+        )
+        .styled(&format!("TOC{level}"));
+        p.props.tabs = Some(vec![TabStop {
+            pos: width,
+            align: TabAlign::Right,
+            leader: lead,
+        }]);
         Block::Para(p)
     };
-    let blocks =
-        [Block::Para(Paragraph::with_text(&title, CharProps::default()).styled("TOCHeading")), entry(1, 1), entry(2, 2), entry(3, 3), entry(1, 4)];
+    let blocks = [
+        Block::Para(Paragraph::with_text(&title, CharProps::default()).styled("TOCHeading")),
+        entry(1, 1),
+        entry(2, 2),
+        entry(3, 3),
+        entry(1, 4),
+    ];
     let i = if s.doc.para_at(&at).is_some_and(|p| p.is_empty()) {
         let i = at.path.last();
         s.doc.remove_block(StoryRef::Body, &at.path)?;
@@ -41,10 +58,30 @@ pub(super) fn manual_toc(s: &mut Session, v: &Value) -> CmdResult {
     for (k, b) in blocks.into_iter().enumerate() {
         s.doc.insert_block(StoryRef::Body, &Path::top(i + k), b)?;
     }
-    let ctl = ContentControl::new(ControlKind::Gallery { list: false, gallery: TOC_GALLERY.into(), category: String::new(), unique: true });
-    let first = Pos { story: StoryRef::Body, path: Path::top(i), off: 0 };
-    crate::cmd::controls::insert_block(s, ctl, &first, &Pos { path: Path::top(i + n - 1), ..first.clone() })?;
-    s.sel = crate::Selection::caret(Pos { path: Path::top(i + 1), ..first });
+    let ctl = ContentControl::new(ControlKind::Gallery {
+        list: false,
+        gallery: TOC_GALLERY.into(),
+        category: String::new(),
+        unique: true,
+    });
+    let first = Pos {
+        story: StoryRef::Body,
+        path: Path::top(i),
+        off: 0,
+    };
+    crate::cmd::controls::insert_block(
+        s,
+        ctl,
+        &first,
+        &Pos {
+            path: Path::top(i + n - 1),
+            ..first.clone()
+        },
+    )?;
+    s.sel = crate::Selection::caret(Pos {
+        path: Path::top(i + 1),
+        ..first
+    });
     sel_result(s)
 }
 
@@ -65,14 +102,20 @@ pub(super) fn remove_manual(s: &mut Session, (a, b): (usize, usize)) -> Result<(
     for i in (a..=b).rev() {
         let path = Path::top(i);
         match s.doc.para_mut(StoryRef::Body, &path) {
-            Ok(p) if p.section.is_some() => *p = Paragraph { section: p.section.take(), ..Paragraph::new() },
+            Ok(p) if p.section.is_some() => {
+                *p = Paragraph {
+                    section: p.section.take(),
+                    ..Paragraph::new()
+                }
+            }
             _ => {
                 s.doc.remove_block(StoryRef::Body, &path)?;
             }
         }
     }
     if s.doc.body.is_empty() {
-        s.doc.insert_block(StoryRef::Body, &Path::top(0), Block::Para(Paragraph::new()))?;
+        s.doc
+            .insert_block(StoryRef::Body, &Path::top(0), Block::Para(Paragraph::new()))?;
     }
     s.clamp_selection();
     Ok(())
@@ -107,9 +150,15 @@ mod tests {
         s.run("caret.docStart", &json!({})).unwrap();
         s.run("references.manualToc", &json!({})).unwrap();
         let text = s.doc.plain_text(StoryRef::Body);
-        assert!(text.contains("Table of Contents") && text.contains("Type chapter title (level 3)\t3"), "{text:?}");
+        assert!(
+            text.contains("Table of Contents") && text.contains("Type chapter title (level 3)\t3"),
+            "{text:?}"
+        );
         assert!(manual_range(&s, true).is_some());
-        assert!(s.why_disabled("references.removeToc").is_none(), "Remove Table of Contents takes a manual table");
+        assert!(
+            s.why_disabled("references.removeToc").is_none(),
+            "Remove Table of Contents takes a manual table"
+        );
         s.run("references.removeToc", &json!({})).unwrap();
         assert!(manual_range(&s, true).is_none());
         assert_eq!(s.doc.plain_text(StoryRef::Body).trim(), "Body text");

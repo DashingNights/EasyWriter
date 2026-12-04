@@ -12,7 +12,9 @@ pub fn autocorrect(s: &mut Session) -> Result<(), CmdError> {
 pub fn autocorrect_word(s: &mut Session, on_enter: bool) -> Result<(), CmdError> {
     // Typing in a code block stays literal, and a forum post takes StarterKit's Markdown rules, not Word's AutoCorrect
     // (docs/plans/engine/stage3-forum.md section 3, B2).
-    if crate::cmd::container::in_code(s) || s.doc.settings.profile.as_deref() == Some(ew_doc::post::PROFILE) {
+    if crate::cmd::container::in_code(s)
+        || s.doc.settings.profile.as_deref() == Some(ew_doc::post::PROFILE)
+    {
         return Ok(());
     }
     if !s.prefs.autocorrect.enabled {
@@ -22,26 +24,45 @@ pub fn autocorrect_word(s: &mut Session, on_enter: bool) -> Result<(), CmdError>
     let outside = emphasis_autoformat(s, on_enter)?;
     let ac = s.prefs.autocorrect.clone();
     let mut f = s.sel.focus.clone();
-    let Some(text) = s.doc.para_at(&f).map(|p| p.text.clone()) else { return Ok(()) };
-    let Some(before) = text.get(..f.off) else { return Ok(()) };
-    let Some(last) = before.chars().next_back() else { return Ok(()) };
+    let Some(text) = s.doc.para_at(&f).map(|p| p.text.clone()) else {
+        return Ok(());
+    };
+    let Some(before) = text.get(..f.off) else {
+        return Ok(());
+    };
+    let Some(last) = before.chars().next_back() else {
+        return Ok(());
+    };
     if !(on_enter || last == ' ' || ",.;:!?".contains(last)) {
         return Ok(());
     }
     let trigger = if on_enter { 0 } else { last.len_utf8() };
-    let Some(body) = before.get(..before.len() - trigger) else { return Ok(()) };
+    let Some(body) = before.get(..before.len() - trigger) else {
+        return Ok(());
+    };
     // The word starts after the last white-space character, whatever its width (a no-break
     // space is two bytes and an ideographic space is three).
-    let mut start = body.char_indices().rev().find(|(_, c)| c.is_whitespace()).map(|(i, c)| i + c.len_utf8()).unwrap_or(0);
-    let Some(mut word) = body.get(start..).map(str::to_string) else { return Ok(()) };
+    let mut start = body
+        .char_indices()
+        .rev()
+        .find(|(_, c)| c.is_whitespace())
+        .map(|(i, c)| i + c.len_utf8())
+        .unwrap_or(0);
+    let Some(mut word) = body.get(start..).map(str::to_string) else {
+        return Ok(());
+    };
     if word.is_empty() {
         return Ok(());
     }
     // The opening mark of a `*bold*` or `_italic_` span is not part of the word, so the first
     // word of a span of several words is corrected as it is typed ("*teh end*" → "*the end*").
-    let mark = word.chars().next().filter(|c| ac.bold_italic && (*c == '*' || *c == '_'));
+    let mark = word
+        .chars()
+        .next()
+        .filter(|c| ac.bold_italic && (*c == '*' || *c == '_'));
     let mut opened = false;
-    if let Some(rest) = mark.and_then(|m| word.get(1..).filter(|r| !r.is_empty() && !r.contains(m))) {
+    if let Some(rest) = mark.and_then(|m| word.get(1..).filter(|r| !r.is_empty() && !r.contains(m)))
+    {
         start += 1;
         word = rest.to_string();
         opened = true;
@@ -50,7 +71,10 @@ pub fn autocorrect_word(s: &mut Session, on_enter: bool) -> Result<(), CmdError>
     // (#835) and the case mapping (#1923). Text with no language at all is in the editing
     // language (a Polish interface writes Polish), else English.
     let lang: Option<String> = s.doc.para_at(&f).and_then(|p| {
-        let rc = s.doc.styles.resolve_char(p.props.style.as_deref(), p.props_of_char(start));
+        let rc = s
+            .doc
+            .styles
+            .resolve_char(p.props.style.as_deref(), p.props_of_char(start));
         rc.lang.clone()
     });
     let lang = lang.or_else(|| s.editing_lang.clone());
@@ -58,7 +82,12 @@ pub fn autocorrect_word(s: &mut Session, on_enter: bool) -> Result<(), CmdError>
     // TWo INitial CApitals and cAPS LOCK come first, so "TEh" is still a replacement's typo.
     if let Some((at, reps)) = case_fix(&ac, &word, turkic) {
         let para = s.doc.para_mut(f.story, &f.path)?;
-        let letters = word.get(at..).unwrap_or("").chars().take(reps.len()).collect::<String>();
+        let letters = word
+            .get(at..)
+            .unwrap_or("")
+            .chars()
+            .take(reps.len())
+            .collect::<String>();
         let mut end = start + at + letters.len();
         for (c, rep) in letters.chars().rev().zip(reps.iter().rev()) {
             let from = end.saturating_sub(c.len_utf8());
@@ -84,18 +113,40 @@ pub fn autocorrect_word(s: &mut Session, on_enter: bool) -> Result<(), CmdError>
         let fixed: String = reps.concat();
         f.off = (f.off + fixed.len()).saturating_sub(letters.len());
         s.sel = Selection::caret(f.clone());
-        word = format!("{}{fixed}{}", word.get(..at).unwrap_or(""), word.get(at + letters.len()..).unwrap_or(""));
+        word = format!(
+            "{}{fixed}{}",
+            word.get(..at).unwrap_or(""),
+            word.get(at + letters.len()..).unwrap_or("")
+        );
     }
     // A whole-word replacement, else "wait..." → "wait…". Proofing decides what is English the
     // same way (#835); every English (en-GB, en-CA…) counts (#1281).
-    let english = s.doc.para_at(&f).is_none_or(|_| ew_proof::ProofLang::from_tag(lang.as_deref()).is_english());
-    let found = if ac.replace_text { ac.replacement_in(&word, english) } else { None };
+    let english = s
+        .doc
+        .para_at(&f)
+        .is_none_or(|_| ew_proof::ProofLang::from_tag(lang.as_deref()).is_english());
+    let found = if ac.replace_text {
+        ac.replacement_in(&word, english)
+    } else {
+        None
+    };
     let (from, rep) = match found {
         Some(r) => (start, Some(r)),
-        None if ac.replace_text && word.len() > 3 && word.ends_with("...") => (start + word.len() - 3, Some("…".to_string())),
-        None if ac.replace_text => match SMILEYS.iter().find(|m| word.len() > m.len() && word.ends_with(**m)) {
+        None if ac.replace_text && word.len() > 3 && word.ends_with("...") => {
+            (start + word.len() - 3, Some("…".to_string()))
+        }
+        None if ac.replace_text => match SMILEYS
+            .iter()
+            .find(|m| word.len() > m.len() && word.ends_with(**m))
+        {
             // "ok:)" → "ok☺": only the smiley at the end of the word is replaced.
-            Some(m) => (start + word.len() - m.len(), AUTOCORRECT.iter().find(|(a, _)| a == m).map(|(_, b)| b.to_string())),
+            Some(m) => (
+                start + word.len() - m.len(),
+                AUTOCORRECT
+                    .iter()
+                    .find(|(a, _)| a == m)
+                    .map(|(_, b)| b.to_string()),
+            ),
             None => (start, None),
         },
         None => (start, None),
@@ -110,29 +161,59 @@ pub fn autocorrect_word(s: &mut Session, on_enter: bool) -> Result<(), CmdError>
         para.delete(from, end)?;
         para.insert_text(from, &rep, &props)?;
         caret = (f.off + rep.len()).saturating_sub(end - from);
-        s.sel = Selection::caret(Pos { off: caret, ..f.clone() });
+        s.sel = Selection::caret(Pos {
+            off: caret,
+            ..f.clone()
+        });
     }
     let end = caret.saturating_sub(trigger);
-    let Some(word) = s.doc.para_at(&f).and_then(|p| p.text.get(start..end)).map(str::to_string) else { return Ok(()) };
+    let Some(word) = s
+        .doc
+        .para_at(&f)
+        .and_then(|p| p.text.get(start..end))
+        .map(str::to_string)
+    else {
+        return Ok(());
+    };
     let at = |off: usize| Pos { off, ..f.clone() };
     // 1st, 22nd, 103rd → superscript suffix.
     if let Some(n) = ordinal_suffix(&word).filter(|_| ac.ordinals) {
-        s.doc.format_range(&at(end - n), &at(end), &|c| c.vert_align = Some(ew_doc::props::VertAlign::Superscript))?;
+        s.doc.format_range(&at(end - n), &at(end), &|c| {
+            c.vert_align = Some(ew_doc::props::VertAlign::Superscript)
+        })?;
         return Ok(());
     }
     // Web addresses become links (trailing punctuation stays outside).
     let lower = word.to_ascii_lowercase();
-    if ac.links && (lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("www.")) && word.len() > 8 {
+    if ac.links
+        && (lower.starts_with("http://")
+            || lower.starts_with("https://")
+            || lower.starts_with("www."))
+        && word.len() > 8
+    {
         let url = word.trim_end_matches(|c: char| ".,;:!?)]\"'”’".contains(c));
-        let href = if lower.starts_with("www.") { format!("http://{url}") } else { url.to_string() };
+        let href = if lower.starts_with("www.") {
+            format!("http://{url}")
+        } else {
+            url.to_string()
+        };
         let url_end = start + url.len();
+        // A slide's text (a document with level styles) keeps the link and has no Word character style to give it.
+        let styled = s.doc.settings.level_styles.is_empty();
         s.doc.format_range(&at(start), &at(url_end), &|c| {
             c.link = Some(href.clone());
-            c.style = Some("Hyperlink".into());
+            if styled {
+                c.style = Some("Hyperlink".into());
+            }
         })?;
         // Typing after the link isn't part of it (but keeps the text's other formatting, or
         // the formatting outside a `*bold*` or `_italic_` span).
-        let mut after = outside.unwrap_or_else(|| s.doc.para_at(&f).map(|p| p.props_of_char(start).clone()).unwrap_or_default());
+        let mut after = outside.unwrap_or_else(|| {
+            s.doc
+                .para_at(&f)
+                .map(|p| p.props_of_char(start).clone())
+                .unwrap_or_default()
+        });
         after.link = None;
         after.style = None;
         s.pending = Some(after);
@@ -141,7 +222,12 @@ pub fn autocorrect_word(s: &mut Session, on_enter: bool) -> Result<(), CmdError>
     // A sentence starts before the opening mark, as for the word without it.
     let before_word = text.get(..start - usize::from(opened)).unwrap_or("");
     // The first word in a table cell follows its own option; other sentences the sentence one.
-    let sentence_on = if before_word.trim().is_empty() && s.doc.cell_of(f.story, &f.path).is_some() { ac.cap_cells } else { ac.cap_sentences };
+    let sentence_on = if before_word.trim().is_empty() && s.doc.cell_of(f.story, &f.path).is_some()
+    {
+        ac.cap_cells
+    } else {
+        ac.cap_sentences
+    };
     let exceptions = ac.exception_list();
     // A replacement of several words ("brb" → "be right back") is capitalised by its first.
     let first = word.split_whitespace().next().unwrap_or("");
@@ -152,13 +238,26 @@ pub fn autocorrect_word(s: &mut Session, on_enter: bool) -> Result<(), CmdError>
     } else {
         last
     };
-    let mut sentence = sentence_on && starts_sentence(before_word, &exceptions) && should_capitalize(first, next);
-    let prev = if sentence { prev_token(before_word) } else { String::new() };
+    let mut sentence =
+        sentence_on && starts_sentence(before_word, &exceptions) && should_capitalize(first, next);
+    let prev = if sentence {
+        prev_token(before_word)
+    } else {
+        String::new()
+    };
     // Typing the word again after backspacing an automatic capital: the user doesn't want it
     // (Word's "Automatically add words to list"); an exception, so no capital this time either.
     if sentence
         && !prev.is_empty()
-        && s.autocap.take_if(|c| c.backspaced && c.story == f.story && c.path == f.path && c.start == start && c.prev == prev).is_some()
+        && s.autocap
+            .take_if(|c| {
+                c.backspaced
+                    && c.story == f.story
+                    && c.path == f.path
+                    && c.start == start
+                    && c.prev == prev
+            })
+            .is_some()
         && ac.auto_add_first_letter
     {
         s.prefs.autocorrect.add_exception(prev.clone());
@@ -178,7 +277,15 @@ pub fn autocorrect_word(s: &mut Session, on_enter: bool) -> Result<(), CmdError>
                 match s.autocap.as_mut().filter(|c| c.depth == u64::MAX) {
                     Some(c) => c.prev = prev,
                     None => {
-                        s.autocap = Some(AutoCap { depth: u64::MAX, story: f.story, path: f.path, start, prev, two_caps: None, backspaced: false })
+                        s.autocap = Some(AutoCap {
+                            depth: u64::MAX,
+                            story: f.story,
+                            path: f.path,
+                            start,
+                            prev,
+                            two_caps: None,
+                            backspaced: false,
+                        })
                     }
                 }
             }
@@ -190,12 +297,18 @@ pub fn autocorrect_word(s: &mut Session, on_enter: bool) -> Result<(), CmdError>
 /// The lowercase token before a word that starts a sentence ("there." in "there. world"), as
 /// [`starts_sentence`] reads it; empty at the start of a paragraph.
 fn prev_token(before: &str) -> String {
-    let t = before.trim_end().trim_end_matches(|c: char| "\"'”’)]".contains(c));
+    let t = before
+        .trim_end()
+        .trim_end_matches(|c: char| "\"'”’)]".contains(c));
     // Only full stops: Word's exception was observed with "there." (`there?` isn't added).
     if !t.ends_with('.') {
         return String::new();
     }
-    t.rsplit(char::is_whitespace).next().unwrap_or("").trim_start_matches(|c: char| "\"'“‘([".contains(c)).to_lowercase()
+    t.rsplit(char::is_whitespace)
+        .next()
+        .unwrap_or("")
+        .trim_start_matches(|c: char| "\"'“‘([".contains(c))
+        .to_lowercase()
 }
 
 /// Turkish, Azerbaijani (and Crimean Tatar) map `i`/`İ` and `ı`/`I` as pairs (#1923).
@@ -203,9 +316,13 @@ pub(crate) fn is_turkic(lang: Option<&str>) -> bool {
     if ew_proof::ProofLang::from_tag(lang) == ew_proof::ProofLang::Tr {
         return true; // tr, tur, any region, same normalisation as proofing
     }
-    let Some(tag) = lang.map(str::trim) else { return false };
+    let Some(tag) = lang.map(str::trim) else {
+        return false;
+    };
     let primary = tag.split(['-', '_']).next().unwrap_or("");
-    ["az", "aze", "crh"].iter().any(|c| primary.eq_ignore_ascii_case(c))
+    ["az", "aze", "crh"]
+        .iter()
+        .any(|c| primary.eq_ignore_ascii_case(c))
 }
 
 /// A letter in capitals: `i` → `İ` in Turkic languages, otherwise the Unicode default.
@@ -227,10 +344,14 @@ pub(crate) fn lower_char(c: char, turkic: bool) -> String {
 }
 
 /// Built-in words that keep their two initial capitals (plurals of two-letter abbreviations).
-pub const INITIAL_CAPS_EXCEPTIONS: &[&str] = &["CDs", "IDs", "PCs", "TVs", "DJs", "GBs", "KBs", "MBs", "TBs", "VMs"];
+pub const INITIAL_CAPS_EXCEPTIONS: &[&str] = &[
+    "CDs", "IDs", "PCs", "TVs", "DJs", "GBs", "KBs", "MBs", "TBs", "VMs",
+];
 
 /// Words with a lowercase first letter and the rest in capitals that aren't cAPS LOCK slips.
-const CAPS_LOCK_EXCEPTIONS: &[&str] = &["iOS", "mRNA", "tRNA", "rRNA", "cDNA", "eSIM", "eSATA", "iSCSI", "vCPU"];
+const CAPS_LOCK_EXCEPTIONS: &[&str] = &[
+    "iOS", "mRNA", "tRNA", "rRNA", "cDNA", "eSIM", "eSATA", "iSCSI", "vCPU",
+];
 
 /// The capitalisation fix for a finished word: TWo INitial CApitals ("WOrd" → "Word") or cAPS
 /// LOCK ("wORD" → "Word"). Returns the byte offset of the word's letters and each letter's
@@ -241,9 +362,15 @@ fn case_fix(caps: &AutoCorrectPrefs, word: &str, turkic: bool) -> Option<(usize,
     }
     let at = word.find(char::is_alphabetic)?;
     let rest = word.get(at..)?;
-    let letters = rest.get(..rest.find(|c: char| !c.is_alphabetic()).unwrap_or(rest.len()))?;
+    let letters = rest.get(
+        ..rest
+            .find(|c: char| !c.is_alphabetic())
+            .unwrap_or(rest.len()),
+    )?;
     let tail = rest.get(letters.len()..)?;
-    if !word.get(..at)?.chars().all(|c| "\"'“‘([".contains(c)) || !tail.chars().all(|c| "\"'”’)]".contains(c)) {
+    if !word.get(..at)?.chars().all(|c| "\"'“‘([".contains(c))
+        || !tail.chars().all(|c| "\"'”’)]".contains(c))
+    {
         return None;
     }
     let cs: Vec<char> = letters.chars().collect();
@@ -260,11 +387,28 @@ fn case_fix(caps: &AutoCorrectPrefs, word: &str, turkic: bool) -> Option<(usize,
         && !INITIAL_CAPS_EXCEPTIONS.contains(&letters)
         && !caps.initial_caps_exceptions.iter().any(|e| e == letters)
     {
-        return Some((at, std::iter::once(one(a)).chain(std::iter::once(lower(b))).chain(more.iter().map(|&c| one(c))).collect()));
+        return Some((
+            at,
+            std::iter::once(one(a))
+                .chain(std::iter::once(lower(b)))
+                .chain(more.iter().map(|&c| one(c)))
+                .collect(),
+        ));
     }
-    if caps.caps_lock && a.is_lowercase() && b.is_uppercase() && more.iter().all(|c| c.is_uppercase()) && !CAPS_LOCK_EXCEPTIONS.contains(&letters) {
+    if caps.caps_lock
+        && a.is_lowercase()
+        && b.is_uppercase()
+        && more.iter().all(|c| c.is_uppercase())
+        && !CAPS_LOCK_EXCEPTIONS.contains(&letters)
+    {
         let up = upper_char(a, turkic);
-        return Some((at, std::iter::once(up).chain(std::iter::once(lower(b))).chain(more.iter().map(|&c| lower(c))).collect()));
+        return Some((
+            at,
+            std::iter::once(up)
+                .chain(std::iter::once(lower(b)))
+                .chain(more.iter().map(|&c| lower(c)))
+                .collect(),
+        ));
     }
     None
 }
@@ -273,8 +417,13 @@ fn case_fix(caps: &AutoCorrectPrefs, word: &str, turkic: bool) -> Option<(usize,
 /// [`autocorrect_word`]): the two marks are removed and the text between them is made bold or
 /// italic, for plain and complex-script text. Returns the closing mark's formatting, which is
 /// the formatting outside the span, when anything changed.
-pub fn emphasis_autoformat(s: &mut Session, on_enter: bool) -> Result<Option<ew_doc::props::CharProps>, CmdError> {
-    let Some((open, close, bold)) = emphasis_at_caret(s, on_enter) else { return Ok(None) };
+pub fn emphasis_autoformat(
+    s: &mut Session,
+    on_enter: bool,
+) -> Result<Option<ew_doc::props::CharProps>, CmdError> {
+    let Some((open, close, bold)) = emphasis_at_caret(s, on_enter) else {
+        return Ok(None);
+    };
     let f = s.sel.focus.clone();
     let para = s.doc.para_mut(f.story, &f.path)?;
     let outside = para.props_of_char(close).clone();
@@ -289,7 +438,10 @@ pub fn emphasis_autoformat(s: &mut Session, on_enter: bool) -> Result<Option<ew_
             c.italic_cs = Some(true);
         }
     })?;
-    s.sel = Selection::caret(Pos { off: f.off.saturating_sub(2), ..f });
+    s.sel = Selection::caret(Pos {
+        off: f.off.saturating_sub(2),
+        ..f
+    });
     Ok(Some(outside))
 }
 
@@ -320,13 +472,20 @@ fn emphasis_at_caret(s: &Session, on_enter: bool) -> Option<(usize, usize, bool)
         Some(c) if c == ' ' || ",.;:!?".contains(c) => c.len_utf8(),
         _ => return None,
     };
-    let span = before.get(..before.len() - trigger).and_then(emphasis_span)?;
+    let span = before
+        .get(..before.len() - trigger)
+        .and_then(emphasis_span)?;
     let tracked = |(open, close, _): &(usize, usize, bool)| {
         !s.doc.settings.track_changes
             || para
                 .run_ranges()
                 .filter(|(r, _)| r.start <= *close && r.end > *open)
-                .all(|(_, p)| p.del.is_none() && p.ins.and_then(|i| s.doc.revisions.get(i as usize)).is_some_and(|rv| rv.author == s.author))
+                .all(|(_, p)| {
+                    p.del.is_none()
+                        && p.ins
+                            .and_then(|i| s.doc.revisions.get(&i))
+                            .is_some_and(|rv| rv.author == s.author)
+                })
     };
     Some(span).filter(tracked)
 }
@@ -338,7 +497,10 @@ fn emphasis_at_caret(s: &Session, on_enter: bool) -> Option<(usize, usize, bool)
 /// and `*?!*` stay as typed. Text holding an object (a picture, field or content control) is left
 /// alone.
 fn emphasis_span(text: &str) -> Option<(usize, usize, bool)> {
-    let mark = text.chars().next_back().filter(|c| *c == '*' || *c == '_')?;
+    let mark = text
+        .chars()
+        .next_back()
+        .filter(|c| *c == '*' || *c == '_')?;
     let close = text.len() - 1;
     let open = text.get(..close)?.rfind(mark)?;
     let inner = text.get(open + 1..close)?;
@@ -350,7 +512,11 @@ fn emphasis_span(text: &str) -> Option<(usize, usize, bool)> {
     {
         return None;
     }
-    let starts_word = text.get(..open)?.chars().next_back().is_none_or(|c| c.is_whitespace() || "([{\"'“‘".contains(c));
+    let starts_word = text
+        .get(..open)?
+        .chars()
+        .next_back()
+        .is_none_or(|c| c.is_whitespace() || "([{\"'“‘".contains(c));
     starts_word.then_some((open, close, mark == '*'))
 }
 
@@ -374,12 +540,20 @@ fn ordinal_suffix(word: &str) -> Option<usize> {
 
 /// Abbreviations whose full stop doesn't end a sentence.
 pub(super) const NOT_SENTENCE_END: &[&str] = &[
-    "e.g.", "i.e.", "etc.", "vs.", "cf.", "mr.", "mrs.", "ms.", "dr.", "st.", "no.", "approx.", "fig.", "p.", "pp.", "jr.", "sr.", "ca.", "inc.",
-    "ltd.", "co.", "vol.", "a.m.", "p.m.",
+    "e.g.", "i.e.", "etc.", "vs.", "cf.", "mr.", "mrs.", "ms.", "dr.", "st.", "no.", "approx.",
+    "fig.", "p.", "pp.", "jr.", "sr.", "ca.", "inc.", "ltd.", "co.", "vol.", "a.m.", "p.m.",
 ];
 
 /// Names of days, capitalised as you type (Capitalize names of days).
-const DAYS: [&str; 7] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+const DAYS: [&str; 7] = [
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+];
 
 /// Does a word typed after `before` (the paragraph text up to the word) begin a sentence?
 /// `exceptions` are the lowercase abbreviations whose full stop doesn't end one.
@@ -395,7 +569,11 @@ fn starts_sentence(before: &str, exceptions: &[String]) -> bool {
     if !t.ends_with(['.', '!', '?']) || t.ends_with("..") || t.ends_with('…') {
         return false;
     }
-    let prev = t.rsplit(char::is_whitespace).next().unwrap_or(t).trim_start_matches(|c: char| "\"'“‘([".contains(c));
+    let prev = t
+        .rsplit(char::is_whitespace)
+        .next()
+        .unwrap_or(t)
+        .trim_start_matches(|c: char| "\"'“‘([".contains(c));
     let lower = prev.to_lowercase();
     // "J." (an initial) or a known abbreviation.
     let initial = prev.chars().count() == 2 && prev.chars().next().is_some_and(char::is_uppercase);
@@ -412,7 +590,9 @@ fn should_capitalize(word: &str, next: char) -> bool {
         return true;
     }
     word.chars().next().is_some_and(char::is_lowercase)
-        && word.chars().all(|c| c.is_alphabetic() || "'’-.".contains(c))
+        && word
+            .chars()
+            .all(|c| c.is_alphabetic() || "'’-.".contains(c))
         && !word.chars().any(char::is_uppercase)
         && !word.trim_end_matches('.').contains('.')
 }

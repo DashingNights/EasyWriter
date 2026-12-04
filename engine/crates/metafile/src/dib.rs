@@ -1,14 +1,15 @@
 //! Device-independent bitmaps. BITMAPINFOHEADER DIBs at 1/4/8/16/24/32 bpp with BI_RGB or BI_BITFIELDS
 //! decode to RGBA8 rows, top-down. Compressed (RLE, JPEG, PNG) and V4/V5-only features are not decoded.
 
-use crate::{MAX_PIXELS, bytes::Bytes};
+use crate::MAX_PIXELS;
+use crate::bytes::Bytes;
 
 const BI_RGB: u32 = 0;
 const BI_BITFIELDS: u32 = 3;
 /// Most palette entries a DIB can carry (the colour table never exceeds 2^8).
 const MAX_PALETTE: usize = 256;
-const ROP_SRCAND: u32 = 0x0088_00C6;
-const ROP_SRCPAINT: u32 = 0x00EE_0086;
+const ROP_SRCAND: u32 = 0x0088_00c6;
+const ROP_SRCPAINT: u32 = 0x00ee_0086;
 const ROP_SRCINVERT: u32 = 0x0066_0046;
 
 /// A decoded picture, rows top-down.
@@ -31,7 +32,13 @@ pub(crate) enum Blend {
 impl Blend {
     /// Whether the decoder must keep the 32-bit alpha byte of each pixel.
     pub fn per_pixel(self) -> bool {
-        matches!(self, Blend::Alpha { per_pixel: true, .. })
+        matches!(
+            self,
+            Blend::Alpha {
+                per_pixel: true,
+                ..
+            }
+        )
     }
 }
 
@@ -53,17 +60,26 @@ impl Header {
         let bpp = info.u16(14)? as usize;
         let comp = info.u32(16)?;
         let clr_used = info.u32(32)? as usize;
-        if size < 40 || w <= 0 || h == 0 || !matches!(bpp, 1 | 4 | 8 | 16 | 24 | 32) || !matches!(comp, BI_RGB | BI_BITFIELDS) {
+        if size < 40
+            || w <= 0
+            || h == 0
+            || !matches!(bpp, 1 | 4 | 8 | 16 | 24 | 32)
+            || !matches!(comp, BI_RGB | BI_BITFIELDS)
+        {
             return None;
         }
         let masks = if comp == BI_BITFIELDS {
             [info.u32(40)?, info.u32(44)?, info.u32(48)?]
         } else if bpp == 16 {
-            [0x7C00, 0x03E0, 0x001F]
+            [0x7c00, 0x03e0, 0x001f]
         } else {
-            [0xFF_0000, 0xFF00, 0xFF]
+            [0xff_0000, 0xff00, 0xff]
         };
-        let masks_len = if comp == BI_BITFIELDS && size == 40 { 12 } else { 0 };
+        let masks_len = if comp == BI_BITFIELDS && size == 40 {
+            12
+        } else {
+            0
+        };
         let pal_off = size.checked_add(masks_len)?;
         // Indexed formats take 2^bpp entries when clrUsed is 0. Deeper formats carry only the
         // entries clrUsed names (WMF DIBs can have them), still capped.
@@ -72,7 +88,15 @@ impl Header {
             (true, n) => n.min(1usize << bpp),
             (false, n) => n.min(MAX_PALETTE),
         };
-        Some(Header { w: w as usize, h: h.unsigned_abs() as usize, top_down: h < 0, bpp, masks, pal_off, pal_n })
+        Some(Header {
+            w: w as usize,
+            h: h.unsigned_abs() as usize,
+            top_down: h < 0,
+            bpp,
+            masks,
+            pal_off,
+            pal_n,
+        })
     }
 }
 
@@ -88,7 +112,13 @@ pub(crate) fn info_len(dib: Bytes) -> Option<usize> {
 /// 32-bit alpha byte is kept only when `keep_alpha` is set (per-pixel alpha blends); otherwise pixels
 /// are opaque. Only the clipped rows and columns are decoded, so the work and the memory follow the
 /// crop, not the whole bitmap; the whole bitmap is still validated (size cap, palette, bits length).
-pub(crate) fn decode_clip(info: Bytes, bits: Bytes, keep_alpha: bool, src: [i64; 4], dst: [f64; 4]) -> Option<(Rgba, [f64; 4])> {
+pub(crate) fn decode_clip(
+    info: Bytes,
+    bits: Bytes,
+    keep_alpha: bool,
+    src: [i64; 4],
+    dst: [f64; 4],
+) -> Option<(Rgba, [f64; 4])> {
     let hd = Header::read(info)?;
     let pixels = hd.w.checked_mul(hd.h)?;
     if pixels == 0 || pixels > MAX_PIXELS {
@@ -116,7 +146,14 @@ thread_local! {
     static DECODED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn pixel(data: &[u8], row: usize, x: usize, hd: &Header, pal: &[u8], keep_alpha: bool) -> Option<[u8; 4]> {
+fn pixel(
+    data: &[u8],
+    row: usize,
+    x: usize,
+    hd: &Header,
+    pal: &[u8],
+    keep_alpha: bool,
+) -> Option<[u8; 4]> {
     #[cfg(test)]
     DECODED.with(|d| d.set(d.get() + 1));
     let [m_r, m_g, m_b] = hd.masks;
@@ -127,7 +164,14 @@ fn pixel(data: &[u8], row: usize, x: usize, hd: &Header, pal: &[u8], keep_alpha:
         }
         4 => {
             let b = *data.get(row + x / 2)?;
-            palette(pal, usize::from(if x.is_multiple_of(2) { b >> 4 } else { b & 0x0F }))
+            palette(
+                pal,
+                usize::from(if x.is_multiple_of(2) {
+                    b >> 4
+                } else {
+                    b & 0x0f
+                }),
+            )
         }
         8 => palette(pal, usize::from(*data.get(row + x)?)),
         24 => {
@@ -151,7 +195,9 @@ fn pixel(data: &[u8], row: usize, x: usize, hd: &Header, pal: &[u8], keep_alpha:
 
 /// Palette entries are BGRX quads; an index past the table reads as black rather than failing the image.
 fn palette(pal: &[u8], i: usize) -> [u8; 3] {
-    pal.get(i * 4..i * 4 + 4).and_then(|c| <[u8; 4]>::try_from(c).ok()).map_or([0, 0, 0], |c| [c[2], c[1], c[0]])
+    pal.get(i * 4..i * 4 + 4)
+        .and_then(|c| <[u8; 4]>::try_from(c).ok())
+        .map_or([0, 0, 0], |c| [c[2], c[1], c[0]])
 }
 
 /// Extracts one channel from a masked pixel value and scales it to 8 bits.
@@ -179,19 +225,46 @@ struct Clip {
 /// whole bitmap. Clipping shrinks the destination by the same ratio and shifts it by the clipped-off part,
 /// so the rest of the image keeps its place. A negative destination extent is kept (the caller mirrors).
 /// `None` when nothing of the bitmap is covered.
-fn clip_rect(w: usize, h: usize, bottom_up: bool, src: [i64; 4], dst: [f64; 4]) -> Option<(Clip, [f64; 4])> {
+fn clip_rect(
+    w: usize,
+    h: usize,
+    bottom_up: bool,
+    src: [i64; 4],
+    dst: [f64; 4],
+) -> Option<(Clip, [f64; 4])> {
     let (iw, ih) = (w as i64, h as i64);
-    let [sx, sy, sw, sh] = if src[2] > 0 && src[3] > 0 { src } else { [0, 0, iw, ih] };
+    let [sx, sy, sw, sh] = if src[2] > 0 && src[3] > 0 {
+        src
+    } else {
+        [0, 0, iw, ih]
+    };
     // The request's top row in top-down order.
-    let top = if bottom_up { ih.saturating_sub(sy).saturating_sub(sh) } else { sy };
+    let top = if bottom_up {
+        ih.saturating_sub(sy).saturating_sub(sh)
+    } else {
+        sy
+    };
     let (x0, x1) = (sx.max(0), sx.saturating_add(sw).min(iw));
     let (r0, r1) = (top.max(0), top.saturating_add(sh).min(ih));
     if x1 <= x0 || r1 <= r0 {
         return None;
     }
     let (kx, ky) = (dst[2] / sw as f64, dst[3] / sh as f64);
-    let out = [dst[0] + (x0 - sx) as f64 * kx, dst[1] + (r0 - top) as f64 * ky, (x1 - x0) as f64 * kx, (r1 - r0) as f64 * ky];
-    Some((Clip { x0: x0 as usize, x1: x1 as usize, r0: r0 as usize, r1: r1 as usize }, out))
+    let out = [
+        dst[0] + (x0 - sx) as f64 * kx,
+        dst[1] + (r0 - top) as f64 * ky,
+        (x1 - x0) as f64 * kx,
+        (r1 - r0) as f64 * ky,
+    ];
+    Some((
+        Clip {
+            x0: x0 as usize,
+            x1: x1 as usize,
+            r0: r0 as usize,
+            r1: r1 as usize,
+        },
+        out,
+    ))
 }
 
 /// Applies a blend to decoded pixels before they are drawn. The picture has no destination pixels, so
@@ -204,7 +277,10 @@ pub(crate) fn prepare(img: &mut Rgba, blend: Blend) {
         Blend::Rop(ROP_SRCAND) => clear_where(img, [255, 255, 255]),
         Blend::Rop(ROP_SRCPAINT | ROP_SRCINVERT) => clear_where(img, [0, 0, 0]),
         Blend::Rop(_) => {}
-        Blend::Alpha { constant, per_pixel } => {
+        Blend::Alpha {
+            constant,
+            per_pixel,
+        } => {
             for p in img.px.as_chunks_mut::<4>().0 {
                 if per_pixel {
                     unpremultiply(p);
@@ -264,8 +340,11 @@ pub(crate) fn flip(img: &mut Rgba, horizontal: bool, vertical: bool) {
 
 /// Swaps the `len` bytes at `a` with those at `b` (`a < b`); does nothing when either is out of range.
 fn swap_rows(px: &mut [u8], a: usize, b: usize, len: usize) {
-    let Some((head, tail)) = px.split_at_mut_checked(b) else { return };
-    if let (Some(top), Some(bottom)) = (head.get_mut(a..a.saturating_add(len)), tail.get_mut(..len)) {
+    let Some((head, tail)) = px.split_at_mut_checked(b) else {
+        return;
+    };
+    if let (Some(top), Some(bottom)) = (head.get_mut(a..a.saturating_add(len)), tail.get_mut(..len))
+    {
         top.swap_with_slice(bottom);
     }
 }
@@ -294,20 +373,42 @@ mod tests {
                 px.get_mut(o..o + 4)?.copy_from_slice(&p);
             }
         }
-        Some(Rgba { w: hd.w, h: hd.h, px })
+        Some(Rgba {
+            w: hd.w,
+            h: hd.h,
+            px,
+        })
     }
 
-    fn clip_blit_whole(img: &Rgba, bottom_up: bool, src: [i64; 4], dst: [f64; 4]) -> Option<(Rgba, [f64; 4])> {
+    fn clip_blit_whole(
+        img: &Rgba,
+        bottom_up: bool,
+        src: [i64; 4],
+        dst: [f64; 4],
+    ) -> Option<(Rgba, [f64; 4])> {
         let (iw, ih) = (img.w as i64, img.h as i64);
-        let [sx, sy, sw, sh] = if src[2] > 0 && src[3] > 0 { src } else { [0, 0, iw, ih] };
-        let top = if bottom_up { ih.saturating_sub(sy).saturating_sub(sh) } else { sy };
+        let [sx, sy, sw, sh] = if src[2] > 0 && src[3] > 0 {
+            src
+        } else {
+            [0, 0, iw, ih]
+        };
+        let top = if bottom_up {
+            ih.saturating_sub(sy).saturating_sub(sh)
+        } else {
+            sy
+        };
         let (x0, x1) = (sx.max(0), sx.saturating_add(sw).min(iw));
         let (r0, r1) = (top.max(0), top.saturating_add(sh).min(ih));
         if x1 <= x0 || r1 <= r0 {
             return None;
         }
         let (kx, ky) = (dst[2] / sw as f64, dst[3] / sh as f64);
-        let out = [dst[0] + (x0 - sx) as f64 * kx, dst[1] + (r0 - top) as f64 * ky, (x1 - x0) as f64 * kx, (r1 - r0) as f64 * ky];
+        let out = [
+            dst[0] + (x0 - sx) as f64 * kx,
+            dst[1] + (r0 - top) as f64 * ky,
+            (x1 - x0) as f64 * kx,
+            (r1 - r0) as f64 * ky,
+        ];
         let (x0, x1, r0, r1) = (x0 as usize, x1 as usize, r0 as usize, r1 as usize);
         let (ow, oh) = (x1 - x0, r1 - r0);
         let mut px = Vec::with_capacity(ow * oh * 4);
@@ -339,13 +440,15 @@ mod tests {
             }
         }
         let stride = (w * bpp).div_ceil(32) * 4;
-        let bits = (0..stride * h.unsigned_abs() as usize).map(|_| rnd() as u8).collect();
+        let bits = (0..stride * h.unsigned_abs() as usize)
+            .map(|_| rnd() as u8)
+            .collect();
         (info, bits)
     }
 
     #[test]
     fn decode_clip_matches_decode_then_clip_blit() {
-        let mut seed = 0x2545_F491_4F6C_DD1Du64;
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
         let mut cases = 0;
         for bpp in [1, 4, 8, 16, 24, 32] {
             for h in [5, -5, 1, -1] {
@@ -355,18 +458,39 @@ mod tests {
                     // Source x/y from outside the bitmap on both sides; sizes include zero and negative.
                     for sx in [-9, -2, 0, 3, 6, 8, 20] {
                         for sy in [-9, -2, 0, 2, 4, 5, 20] {
-                            for (sw, sh) in [(0, 0), (-3, 4), (4, -2), (1, 1), (3, 2), (7, 5), (30, 30), (2, 9)] {
+                            for (sw, sh) in [
+                                (0, 0),
+                                (-3, 4),
+                                (4, -2),
+                                (1, 1),
+                                (3, 2),
+                                (7, 5),
+                                (30, 30),
+                                (2, 9),
+                            ] {
                                 let src = [sx, sy, sw, sh];
                                 let dst = [10.0, 20.0, 70.0, 50.0];
-                                let old = decode_whole(Bytes(&info), Bytes(&bits), keep_alpha).and_then(|img| clip_blit_whole(&img, h > 0, src, dst));
-                                let new = decode_clip(Bytes(&info), Bytes(&bits), keep_alpha, src, dst);
+                                let old = decode_whole(Bytes(&info), Bytes(&bits), keep_alpha)
+                                    .and_then(|img| clip_blit_whole(&img, h > 0, src, dst));
+                                let new =
+                                    decode_clip(Bytes(&info), Bytes(&bits), keep_alpha, src, dst);
                                 match (old, new) {
                                     (None, None) => {}
                                     (Some((a, ad)), Some((b, bd))) => {
-                                        assert_eq!((a.w, a.h, &a.px), (b.w, b.h, &b.px), "{bpp} bpp h={h} {src:?}");
-                                        assert_eq!(ad.map(f64::to_bits), bd.map(f64::to_bits), "{bpp} bpp h={h} {src:?}");
+                                        assert_eq!(
+                                            (a.w, a.h, &a.px),
+                                            (b.w, b.h, &b.px),
+                                            "{bpp} bpp h={h} {src:?}"
+                                        );
+                                        assert_eq!(
+                                            ad.map(f64::to_bits),
+                                            bd.map(f64::to_bits),
+                                            "{bpp} bpp h={h} {src:?}"
+                                        );
                                     }
-                                    _ => panic!("old and new disagree on None: {bpp} bpp h={h} {src:?}"),
+                                    _ => panic!(
+                                        "old and new disagree on None: {bpp} bpp h={h} {src:?}"
+                                    ),
                                 }
                                 cases += 1;
                             }
@@ -384,7 +508,16 @@ mod tests {
         let (info, bits) = make_dib(7, 5, 24, &mut seed);
         let short = &bits[..bits.len() - 1];
         // A short bits buffer fails the whole image even when the crop lies in the rows that exist.
-        assert!(decode_clip(Bytes(&info), Bytes(short), false, [0, 0, 1, 1], [0.0, 0.0, 1.0, 1.0]).is_none());
+        assert!(
+            decode_clip(
+                Bytes(&info),
+                Bytes(short),
+                false,
+                [0, 0, 1, 1],
+                [0.0, 0.0, 1.0, 1.0]
+            )
+            .is_none()
+        );
         assert!(decode_whole(Bytes(&info), Bytes(short), false).is_none());
     }
 
@@ -393,7 +526,14 @@ mod tests {
         let mut seed = 99;
         let (info, bits) = make_dib(400, -300, 24, &mut seed);
         DECODED.with(|d| d.set(0));
-        let (img, _) = decode_clip(Bytes(&info), Bytes(&bits), false, [10, 20, 8, 4], [0.0, 0.0, 8.0, 4.0]).unwrap();
+        let (img, _) = decode_clip(
+            Bytes(&info),
+            Bytes(&bits),
+            false,
+            [10, 20, 8, 4],
+            [0.0, 0.0, 8.0, 4.0],
+        )
+        .unwrap();
         assert_eq!((img.w, img.h), (8, 4));
         assert_eq!(DECODED.with(|d| d.get()), 8 * 4);
         // The whole-bitmap path decodes all 400 x 300.

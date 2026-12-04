@@ -1,9 +1,16 @@
 use super::float::{Float, Wrap, cap_alt};
 use super::inline_kinds::{NoteKind, PTabAlign, PTabBase, RubyAlign, ShapeKind};
 use super::{CharProps, Deserialize, Serialize};
+use crate::effects::ShapeEffects;
+use crate::fill::Fill;
+use crate::freeform::Freeform;
+use crate::props::Rgb;
+use crate::shape::{Geometry, Legacy, LegacyExtra, Lines, Shape};
 use crate::tagged::{reread, variant};
+use serde::de::value::MapAccessDeserializer;
 use serde::de::{self, Deserializer, MapAccess, Visitor};
 use std::fmt;
+use std::sync::Arc;
 
 /// An inline object anchored at a U+FFFC in the paragraph text.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -40,27 +47,24 @@ pub enum InlineObject {
         float: Float,
         graphic: std::sync::Arc<crate::graphic::Graphic>,
     },
+    /// A drawn shape, line or text box: its look is the one shape model, drawn at `w` × `h`.
     Shape {
-        kind: ShapeKind,
         w: f32,
         h: f32,
-        fill: Option<crate::fill::Fill>,
-        stroke: Option<crate::props::Rgb>,
-        #[serde(default)]
-        stroke_width: f32,
         #[serde(default)]
         float: Float,
+        /// The object's own opacity, 0 to 1, over its whole drawing and its text.
+        #[serde(skip_serializing_if = "is_opaque")]
+        opacity: f32,
         /// Text box content: `Document::parts` id.
         #[serde(default)]
         story: Option<u32>,
-        /// A freeform's geometry (`ShapeKind::Freeform`): its paths, or an ink stroke.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        freeform: Option<std::sync::Arc<crate::freeform::Freeform>>,
-        /// Shadow, glow and soft edges.
-        #[serde(default, skip_serializing_if = "crate::effects::ShapeEffects::is_empty")]
-        effects: crate::effects::ShapeEffects,
-        /// Drawing id, text warp, connector ends and arrowheads.
-        #[serde(default, skip_serializing_if = "crate::connector::ShapeExtra::is_empty")]
+        shape: std::sync::Arc<crate::shape::Shape>,
+        /// Drawing id, text warp, connector ends and the text box flag.
+        #[serde(
+            default,
+            skip_serializing_if = "crate::connector::ShapeExtra::is_empty"
+        )]
         extra: crate::connector::ShapeExtra,
     },
     /// Pictures, shapes and text boxes grouped into one object (Layout › Arrange › Group): it
@@ -254,7 +258,9 @@ impl<'de> Visitor<'de> for ObjVisitor {
     }
 
     fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<InlineObject, M::Error> {
-        let first = map.next_key::<String>()?.ok_or_else(|| de::Error::missing_field("type"))?;
+        let first = map
+            .next_key::<String>()?
+            .ok_or_else(|| de::Error::missing_field("type"))?;
         if first != "type" {
             return reread(first, map, "type");
         }
@@ -276,19 +282,7 @@ impl<'de> Visitor<'de> for ObjVisitor {
                 "float": float = Float::default(),
                 "graphic": graphic,
             })),
-            "shape" => Ok(variant!(map, InlineObject::Shape {
-                "kind": kind,
-                "w": w,
-                "h": h,
-                "fill": fill,
-                "stroke": stroke,
-                "stroke_width": stroke_width = 0.0,
-                "float": float = Float::default(),
-                "story": story = None,
-                "freeform": freeform = None,
-                "effects": effects = Default::default(),
-                "extra": extra = Default::default(),
-            })),
+            "shape" => ShapeKeys::deserialize(MapAccessDeserializer::new(map))?.object(),
             "group" => Ok(variant!(map, InlineObject::Group {
                 "w": w,
                 "h": h,
@@ -371,6 +365,79 @@ impl<'de> Visitor<'de> for ObjVisitor {
     }
 }
 
+fn is_opaque(opacity: &f32) -> bool {
+    *opacity == 1.0
+}
+
+/// A shape object's keys after its tag: `shape`, or in the old forms the look keys [`Shape::from_legacy`] reads, and the
+/// object's `opacity`. Beside `shape` the old keys are ignored.
+#[derive(Deserialize)]
+struct ShapeKeys {
+    w: f32,
+    h: f32,
+    #[serde(default)]
+    float: Float,
+    #[serde(default)]
+    story: Option<u32>,
+    #[serde(default)]
+    opacity: Option<f32>,
+    #[serde(default)]
+    shape: Option<Arc<Shape>>,
+    #[serde(default)]
+    kind: Option<ShapeKind>,
+    #[serde(default)]
+    fill: Option<Fill>,
+    #[serde(default)]
+    stroke: Option<Rgb>,
+    #[serde(default)]
+    stroke_width: f32,
+    #[serde(default)]
+    freeform: Option<Freeform>,
+    #[serde(default)]
+    effects: ShapeEffects,
+    #[serde(default)]
+    extra: LegacyExtra,
+}
+
+impl ShapeKeys {
+    fn object<E: de::Error>(self) -> Result<InlineObject, E> {
+        let opacity = opacity_of(self.opacity);
+        let Some(shape) = self.shape else {
+            let legacy = Legacy {
+                kind: self.kind.ok_or_else(|| E::missing_field("kind"))?,
+                fill: self.fill,
+                stroke: self.stroke,
+                stroke_width: self.stroke_width,
+                freeform: self.freeform,
+                effects: self.effects,
+                extra: self.extra,
+            };
+            let mut o = legacy.into_object(self.w, self.h, self.float, self.story);
+            if let InlineObject::Shape { opacity: a, .. } = &mut o {
+                *a = opacity;
+            }
+            return Ok(o);
+        };
+        Ok(InlineObject::Shape {
+            w: self.w,
+            h: self.h,
+            float: self.float,
+            opacity,
+            story: self.story,
+            shape,
+            extra: self.extra.into_kept(),
+        })
+    }
+}
+
+/// A read opacity held to 0 to 1; none, or one that is no number, is 1.
+fn opacity_of(v: Option<f32>) -> f32 {
+    match v {
+        Some(v) if v.is_finite() => v.clamp(0.0, 1.0),
+        _ => 1.0,
+    }
+}
+
 /// One member of an [`InlineObject::Group`]: a picture or shape (its own `w`, `h` and story), at
 /// `x`, `y` in the group's coordinate space. Its `float` is unused.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -397,7 +464,13 @@ pub struct CanvasStyle {
 impl InlineObject {
     /// A picture, chart or diagram, shape, text box or group: something drawn with a frame, sized and wrapped.
     pub fn is_drawing(&self) -> bool {
-        matches!(self, InlineObject::Image { .. } | InlineObject::Graphic { .. } | InlineObject::Shape { .. } | InlineObject::Group { .. })
+        matches!(
+            self,
+            InlineObject::Image { .. }
+                | InlineObject::Graphic { .. }
+                | InlineObject::Shape { .. }
+                | InlineObject::Group { .. }
+        )
     }
     /// A drawing's size and placement.
     pub fn frame(&self) -> Option<(f32, f32, &Float)> {
@@ -416,6 +489,20 @@ impl InlineObject {
             InlineObject::Graphic { float, .. }
             | InlineObject::Shape { float, .. }
             | InlineObject::Group { float, .. } => Some(float),
+            _ => None,
+        }
+    }
+    /// The character formatting an object holds apart from its run's (the ruby text's), which can name tracked-change records.
+    pub fn own_props(&self) -> Option<&CharProps> {
+        match self {
+            InlineObject::Ruby { props, .. } => Some(props),
+            _ => None,
+        }
+    }
+    /// [`InlineObject::own_props`], to change.
+    pub fn own_props_mut(&mut self) -> Option<&mut CharProps> {
+        match self {
+            InlineObject::Ruby { props, .. } => Some(props),
             _ => None,
         }
     }
@@ -438,7 +525,13 @@ impl InlineObject {
             *h = nh;
             (float.rel_w, float.rel_h) = (None, None);
         }
-        if let InlineObject::Group { ch_w, ch_h, canvas: Some(_), .. } = self {
+        if let InlineObject::Group {
+            ch_w,
+            ch_h,
+            canvas: Some(_),
+            ..
+        } = self
+        {
             *ch_w = nw;
             *ch_h = nh;
         }
@@ -461,11 +554,30 @@ impl InlineObject {
             _ => None,
         }
     }
+    /// A shape's kind as the editor names it: `TextBox` for a text box, else the nearest kind its geometry draws as.
+    pub fn shape_kind(&self) -> Option<ShapeKind> {
+        match self {
+            InlineObject::Shape { extra, .. } if extra.text_box => Some(ShapeKind::TextBox),
+            InlineObject::Shape { shape, .. } => Some(shape.geometry.kind()),
+            _ => None,
+        }
+    }
+    /// A shape's own opacity, 0 to 1; 1 for anything else.
+    pub fn opacity(&self) -> f32 {
+        match self {
+            InlineObject::Shape { opacity, .. } => *opacity,
+            _ => 1.0,
+        }
+    }
     /// The text box stories this object shows: a text box's, or its group members'.
     pub fn text_boxes(&self) -> Vec<u32> {
         match self {
-            InlineObject::Shape { story: Some(id), .. } => vec![*id],
-            InlineObject::Group { children, .. } => children.iter().filter_map(|c| c.obj.text_box()).collect(),
+            InlineObject::Shape {
+                story: Some(id), ..
+            } => vec![*id],
+            InlineObject::Group { children, .. } => {
+                children.iter().filter_map(|c| c.obj.text_box()).collect()
+            }
             _ => Vec::new(),
         }
     }
@@ -486,7 +598,15 @@ impl InlineObject {
     /// A group's members placed in a `w` × `h` box at (`x`, `y`): each member's rectangle
     /// (x, y, w, h) and the member. Empty for anything else.
     pub fn group_rects(&self, x: f32, y: f32, w: f32, h: f32) -> Vec<([f32; 4], &InlineObject)> {
-        let InlineObject::Group { ch_w, ch_h, children, .. } = self else { return Vec::new() };
+        let InlineObject::Group {
+            ch_w,
+            ch_h,
+            children,
+            ..
+        } = self
+        else {
+            return Vec::new();
+        };
         let fin = |v: f32| if v.is_finite() { v } else { 0.0 };
         let sx = if fin(*ch_w) > 0.0 { fin(w) / ch_w } else { 1.0 };
         let sy = if fin(*ch_h) > 0.0 { fin(h) / ch_h } else { 1.0 };
@@ -495,7 +615,12 @@ impl InlineObject {
             .take(MAX_GROUP_CHILDREN)
             .filter_map(|c| {
                 let (cw, chh, _) = c.obj.frame()?;
-                let r = [x + fin(c.x) * sx, y + fin(c.y) * sy, (fin(cw) * sx).clamp(0.0, 4000.0), (fin(chh) * sy).clamp(0.0, 4000.0)];
+                let r = [
+                    x + fin(c.x) * sx,
+                    y + fin(c.y) * sy,
+                    (fin(cw) * sx).clamp(0.0, 4000.0),
+                    (fin(chh) * sy).clamp(0.0, 4000.0),
+                ];
                 (!matches!(c.obj, InlineObject::Group { .. })).then_some((r, &c.obj))
             })
             .collect()
@@ -504,7 +629,9 @@ impl InlineObject {
     /// the `w:ffData` it keeps; `None` for anything else.
     pub fn legacy_form(&self) -> Option<crate::legacy_form::LegacyForm> {
         match self {
-            InlineObject::Field { form, .. } if !form.is_empty() => crate::legacy_form::LegacyForm::parse(form),
+            InlineObject::Field { form, .. } if !form.is_empty() => {
+                crate::legacy_form::LegacyForm::parse(form)
+            }
             _ => None,
         }
     }
@@ -528,7 +655,9 @@ impl InlineObject {
     pub fn alt_text(&self) -> &str {
         match self {
             InlineObject::Image { alt, .. } | InlineObject::Graphic { alt, .. } => alt,
-            InlineObject::Shape { float, .. } | InlineObject::Group { float, .. } => &float.alt.text,
+            InlineObject::Shape { float, .. } | InlineObject::Group { float, .. } => {
+                &float.alt.text
+            }
             _ => "",
         }
     }
@@ -537,7 +666,9 @@ impl InlineObject {
         let text = cap_alt(text);
         match self {
             InlineObject::Image { alt, .. } | InlineObject::Graphic { alt, .. } => *alt = text,
-            InlineObject::Shape { float, .. } | InlineObject::Group { float, .. } => float.alt.text = text,
+            InlineObject::Shape { float, .. } | InlineObject::Group { float, .. } => {
+                float.alt.text = text
+            }
             _ => return false,
         }
         true
@@ -547,12 +678,16 @@ impl InlineObject {
         self.frame().is_some_and(|(_, _, f)| f.alt.decorative)
     }
     pub fn is_floating(&self) -> bool {
-        self.frame().is_some_and(|(_, _, float)| float.wrap != Wrap::Inline)
+        self.frame()
+            .is_some_and(|(_, _, float)| float.wrap != Wrap::Inline)
     }
-    /// The geometry of an ink stroke (a freeform shape drawn with a pen), if this is one.
-    pub fn ink(&self) -> Option<&crate::freeform::Freeform> {
+    /// The points of an ink stroke (a shape drawn with a pen, or a file's ink), if this is one.
+    pub fn ink(&self) -> Option<&Lines> {
         match self {
-            InlineObject::Shape { freeform: Some(f), .. } if f.is_ink() => Some(f),
+            InlineObject::Shape { shape, .. } => match &shape.geometry {
+                Geometry::Lines(l) if l.ink.is_some() => Some(l),
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -560,8 +695,16 @@ impl InlineObject {
     /// `w:continuationSeparator` run elements): a short line, or with `continuation` one across
     /// the column. Kept as the run element itself.
     pub fn note_separator(continuation: bool) -> InlineObject {
-        let el = if continuation { "w:continuationSeparator" } else { "w:separator" };
-        InlineObject::Opaque { format: "docx".into(), xml: format!("<w:r><{el}/></w:r>"), text: String::new() }
+        let el = if continuation {
+            "w:continuationSeparator"
+        } else {
+            "w:separator"
+        };
+        InlineObject::Opaque {
+            format: "docx".into(),
+            xml: format!("<w:r><{el}/></w:r>"),
+            text: String::new(),
+        }
     }
     /// For a [`InlineObject::note_separator`]: whether it is the continuation separator.
     pub fn as_note_separator(&self) -> Option<bool> {

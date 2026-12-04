@@ -4,11 +4,23 @@
 //! Shaping here is style-agnostic: [`shape`] turns a string in one face into glyph ids, clusters
 //! and advances in font units. `wordcraft-compose` applies sizes, tracking, scaling and
 //! justification on top.
-#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unimplemented,
+    clippy::todo,
+    clippy::unreachable
+)]
 #![forbid(unsafe_code)]
 
+mod candidates;
+pub mod catalogue;
 pub mod color;
 mod fontdb;
+// The native fallback over the installed fonts (docs/plans/engine/font-resolution.md); the web falls back within its font scope.
+#[cfg(not(target_arch = "wasm32"))]
+mod installed_fallback;
 pub mod math;
 mod script;
 // System CJK faces for a native UI; the web app draws its own UI (viewport-design.md section 9.2).
@@ -17,9 +29,11 @@ mod ui_fallback;
 pub mod word;
 
 pub use fontdb::{
-    FALLBACK_FAMILY, FALLBACK_USE, FONT_FILE_EXTS, FaceRef, FontDb, FontFace, FontFormat, Installed, LocalName, MAX_FONT_FILE_BYTES, MissingFamily, UserFont, UserFontError,
-    base_style, bundled, decode_font_file, drop_font_scope, enter_font_scope, font_scope_grew, font_scope_names, is_font_file_name, name_language_matches, set_script_fonts, sniff,
-    system_font_dirs, track_families,
+    FALLBACK_FAMILY, FALLBACK_USE, FONT_FILE_EXTS, FaceRef, FontDb, FontFace, FontFormat,
+    Installed, LocalName, MAX_FONT_FILE_BYTES, MissingFamily, Source, UserFont, UserFontError,
+    base_style, bundled, decode_font_file, drop_font_scope, enter_font_scope, font_scope_count,
+    font_scope_grew, font_scope_names, is_font_file_name, name_language_matches, set_script_fonts,
+    sniff, system_font_dirs, track_families,
 };
 pub use harfrust::Feature;
 use harfrust::{Direction, ShapeOptions, ShapePlan, ShapePlanKey, Shaper, Tag, UnicodeBuffer};
@@ -28,7 +42,10 @@ pub use script::{fallback_rank, is_emoji, needs_layout_tables, script_fallbacks}
 use skrifa::MetadataProvider;
 use skrifa::instance::Size;
 #[cfg(not(target_arch = "wasm32"))]
-pub use ui_fallback::{SystemUiFont, is_cjk, system_cjk_ui_font, system_cjk_ui_font_for, system_hant_ui_font, ui_needs_system_cjk, ui_uncovered_cjk};
+pub use ui_fallback::{
+    SystemUiFont, is_cjk, system_cjk_ui_font, system_cjk_ui_font_for, system_hant_ui_font,
+    ui_needs_system_cjk, ui_uncovered_cjk,
+};
 
 /// A font from the optional craft-fonts build input (https://github.com/storytold/craft-fonts;
 /// empty unless built with `CRAFT_FONTS_DIR`, see `build.rs`).
@@ -76,7 +93,9 @@ pub fn korean_fonts() -> impl Iterator<Item = &'static CraftFont> {
 
 /// The craft-fonts Georgian (`"Geor"`) Regular face for the interface. Empty without craft-fonts.
 pub fn georgian_fonts() -> impl Iterator<Item = &'static CraftFont> {
-    CRAFT_FONTS.iter().filter(|f| f.scripts.contains(&"Geor") && f.style == "Regular")
+    CRAFT_FONTS
+        .iter()
+        .filter(|f| f.scripts.contains(&"Geor") && f.style == "Regular")
 }
 
 /// The CJK interface faces, Regular styles only (the UI fakes no bold), with the Japanese UI,
@@ -126,7 +145,11 @@ pub fn feature(tag: &str) -> Option<Feature> {
     if b.len() != 4 {
         return None;
     }
-    Some(Feature::new(Tag::new(&[b[0], b[1], b[2], b[3]]), on as u32, ..))
+    Some(Feature::new(
+        Tag::new(&[b[0], b[1], b[2], b[3]]),
+        on as u32,
+        ..,
+    ))
 }
 
 /// An OpenType feature with a value (`ssty` = 2 for second-level script glyphs).
@@ -173,13 +196,20 @@ fn direction_runs(text: &str) -> Vec<(std::ops::Range<usize>, bool)> {
 /// Caps) while keeping clusters pointing into the original string. Glyphs come in logical
 /// order: right-to-left runs are shaped right to left, then their clusters put back in text
 /// order (each cluster's glyphs keep the shaper's order); line layout reorders them visually.
-pub fn shape(face: &FontFace, text: &str, features: &[Feature], map: impl Fn(char) -> char) -> Vec<ShapedGlyph> {
+pub fn shape(
+    face: &FontFace,
+    text: &str,
+    features: &[Feature],
+    map: impl Fn(char) -> char,
+) -> Vec<ShapedGlyph> {
     if !text.chars().any(is_rtl) {
         return shape_dir(face, text, features, &map, false);
     }
     let mut out = Vec::with_capacity(text.len());
     for (r, rtl) in direction_runs(text) {
-        let Some(sub) = text.get(r.clone()) else { continue };
+        let Some(sub) = text.get(r.clone()) else {
+            continue;
+        };
         let mut g = shape_run(face, sub, features, &map, rtl);
         for x in &mut g {
             x.cluster += r.start;
@@ -193,7 +223,13 @@ pub fn shape(face: &FontFace, text: &str, features: &[Feature], map: impl Fn(cha
 /// odd embedding level). Right-to-left runs get Arabic joining, mirrored brackets and right-to-left
 /// mark positioning. Glyphs come back in logical order like [`shape`]: clusters in text order,
 /// each cluster's glyphs in the shaper's (visual) order.
-pub fn shape_run(face: &FontFace, text: &str, features: &[Feature], map: impl Fn(char) -> char, rtl: bool) -> Vec<ShapedGlyph> {
+pub fn shape_run(
+    face: &FontFace,
+    text: &str,
+    features: &[Feature],
+    map: impl Fn(char) -> char,
+    rtl: bool,
+) -> Vec<ShapedGlyph> {
     let g = shape_dir(face, text, features, &map, rtl);
     if !rtl {
         return g;
@@ -210,23 +246,42 @@ pub fn shape_run(face: &FontFace, text: &str, features: &[Feature], map: impl Fn
     groups.into_iter().flatten().collect()
 }
 
-fn shape_dir(face: &FontFace, text: &str, features: &[Feature], map: &impl Fn(char) -> char, rtl: bool) -> Vec<ShapedGlyph> {
+fn shape_dir(
+    face: &FontFace,
+    text: &str,
+    features: &[Feature],
+    map: &impl Fn(char) -> char,
+    rtl: bool,
+) -> Vec<ShapedGlyph> {
     let mut out = Vec::with_capacity(text.len());
     let shaped = face.hb().map(|hb| {
-        let shaper = face.shaper.shaper(&hb).instance(face.instance.as_ref()).build();
+        let shaper = face
+            .shaper
+            .shaper(&hb)
+            .instance(face.instance.as_ref())
+            .build();
         // One script per shaping call: the shaper picks its script engine (Myanmar, Khmer,
         // Indic, USE reordering…) from the run's script, so "Hi မြန်မာ" in one face must not be
         // shaped as Latin. Runs come in text order; right-to-left callers regroup by cluster.
         for r in script::script_runs(text) {
-            let Some(sub) = text.get(r.clone()) else { continue };
+            let Some(sub) = text.get(r.clone()) else {
+                continue;
+            };
             let mut buf = UnicodeBuffer::new();
             for (i, c) in sub.char_indices() {
                 buf.add(map(c), (r.start + i) as u32);
             }
             buf.guess_segment_properties();
-            buf.set_direction(if rtl { Direction::RightToLeft } else { Direction::LeftToRight });
+            buf.set_direction(if rtl {
+                Direction::RightToLeft
+            } else {
+                Direction::LeftToRight
+            });
             let plan = shape_plan(face, &shaper, &buf, features);
-            let gb = shaper.shape(buf, ShapeOptions::new().plan(plan.as_deref()).features(features));
+            let gb = shaper.shape(
+                buf,
+                ShapeOptions::new().plan(plan.as_deref()).features(features),
+            );
             for (info, pos) in gb.glyph_infos().iter().zip(gb.glyph_positions()) {
                 out.push(ShapedGlyph {
                     gid: info.glyph_id,
@@ -246,7 +301,13 @@ fn shape_dir(face: &FontFace, text: &str, features: &[Feature], map: &impl Fn(ch
         for (i, c) in text.char_indices() {
             let g = cmap.map(map(c)).unwrap_or_default();
             let adv = gm.advance_width(g).unwrap_or(face.upem as f32 * 0.5);
-            out.push(ShapedGlyph { gid: g.to_u32(), cluster: i, x_advance: adv.round() as i32, x_offset: 0, y_offset: 0 });
+            out.push(ShapedGlyph {
+                gid: g.to_u32(),
+                cluster: i,
+                x_advance: adv.round() as i32,
+                x_offset: 0,
+                y_offset: 0,
+            });
         }
     }
     out
@@ -271,7 +332,12 @@ struct PlanFace {
 impl PlanFace {
     fn of(face: &FontFace) -> PlanFace {
         let data = face.data();
-        PlanFace { id: face.id(), data: data.as_ptr() as usize, len: data.len(), index: face.index() }
+        PlanFace {
+            id: face.id(),
+            data: data.as_ptr() as usize,
+            len: data.len(),
+            index: face.index(),
+        }
     }
 }
 
@@ -285,7 +351,12 @@ thread_local! {
 /// oldest dropped past [`MAX_SHAPE_PLANS`]). A kept plan is used only for the same face and when
 /// harfrust's own [`ShapePlanKey::matches`] accepts it (script, direction, language, the face's
 /// variation instance and the features). `None` leaves making it to the shaper.
-fn shape_plan(face: &FontFace, shaper: &Shaper, buf: &UnicodeBuffer, features: &[Feature]) -> Option<std::rc::Rc<ShapePlan>> {
+fn shape_plan(
+    face: &FontFace,
+    shaper: &Shaper,
+    buf: &UnicodeBuffer,
+    features: &[Feature],
+) -> Option<std::rc::Rc<ShapePlan>> {
     // The buffer's script is unset when it reads as unknown: the guess never sets that.
     let script = Some(buf.script()).filter(|s| *s != harfrust::script::UNKNOWN);
     let language = buf.language();
@@ -293,14 +364,23 @@ fn shape_plan(face: &FontFace, shaper: &Shaper, buf: &UnicodeBuffer, features: &
     if direction == Direction::Invalid {
         return None;
     }
-    let key = ShapePlanKey::new(script, direction).language(language.as_ref()).instance(face.instance.as_ref()).features(features);
+    let key = ShapePlanKey::new(script, direction)
+        .language(language.as_ref())
+        .instance(face.instance.as_ref())
+        .features(features);
     let of = PlanFace::of(face);
     SHAPE_PLANS.with(|cell| {
         let mut plans = cell.try_borrow_mut().ok()?;
         if let Some((_, plan)) = plans.iter().find(|(f, plan)| *f == of && key.matches(plan)) {
             return Some(plan.clone());
         }
-        let plan = std::rc::Rc::new(ShapePlan::new(shaper, direction, script, language.as_ref(), features));
+        let plan = std::rc::Rc::new(ShapePlan::new(
+            shaper,
+            direction,
+            script,
+            language.as_ref(),
+            features,
+        ));
         if plans.len() >= MAX_SHAPE_PLANS {
             plans.remove(0);
         }
@@ -317,7 +397,11 @@ fn kept_shape_plans() -> usize {
 
 /// Glyph id of the first of `chars` the face has (0 = .notdef).
 pub fn first_glyph(face: &FontFace, chars: &[char]) -> u32 {
-    chars.iter().map(|c| face.glyph_for(*c)).find(|g| *g != 0).unwrap_or(0)
+    chars
+        .iter()
+        .map(|c| face.glyph_for(*c))
+        .find(|g| *g != 0)
+        .unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -329,7 +413,12 @@ mod tests {
     fn is_rtl_matches_the_bidi_class() {
         use unicode_bidi::BidiClass::{AL, R};
         for c in (0..=0x10ffff).filter_map(char::from_u32) {
-            assert_eq!(is_rtl(c), matches!(unicode_bidi::bidi_class(c), R | AL), "{:04x}", c as u32);
+            assert_eq!(
+                is_rtl(c),
+                matches!(unicode_bidi::bidi_class(c), R | AL),
+                "{:04x}",
+                c as u32
+            );
         }
     }
 
@@ -357,35 +446,82 @@ mod tests {
         let face = FontDb::global().face(DEFAULT_FAMILY, "Regular");
         let g = shape(&face, "Hello", &[], |c| c);
         assert_eq!(g.len(), 5);
-        assert_eq!(g.iter().map(|g| g.cluster).collect::<Vec<_>>(), vec![0, 1, 2, 3, 4]);
+        assert_eq!(
+            g.iter().map(|g| g.cluster).collect::<Vec<_>>(),
+            vec![0, 1, 2, 3, 4]
+        );
         assert!(g.iter().all(|g| g.x_advance > 0 && g.gid != 0));
     }
 
     /// Shaping with a plan kept from an earlier run gives what the shaper's own plan gives.
     #[test]
     fn kept_shape_plans_shape_as_fresh_ones() {
-        let fresh = |face: &FontFace, text: &str, features: &[Feature], rtl: bool| -> Vec<(u32, u32, i32, i32, i32)> {
-            let Some(hb) = face.hb() else { return Vec::new() };
-            let shaper = face.shaper.shaper(&hb).instance(face.instance.as_ref()).build();
+        let fresh = |face: &FontFace,
+                     text: &str,
+                     features: &[Feature],
+                     rtl: bool|
+         -> Vec<(u32, u32, i32, i32, i32)> {
+            let Some(hb) = face.hb() else {
+                return Vec::new();
+            };
+            let shaper = face
+                .shaper
+                .shaper(&hb)
+                .instance(face.instance.as_ref())
+                .build();
             let mut buf = UnicodeBuffer::new();
             buf.push_str(text);
             buf.guess_segment_properties();
-            buf.set_direction(if rtl { Direction::RightToLeft } else { Direction::LeftToRight });
+            buf.set_direction(if rtl {
+                Direction::RightToLeft
+            } else {
+                Direction::LeftToRight
+            });
             let gb = shaper.shape(buf, ShapeOptions::new().features(features));
-            gb.glyph_infos().iter().zip(gb.glyph_positions()).map(|(i, p)| (i.glyph_id, i.cluster, p.x_advance, p.x_offset, p.y_offset)).collect()
+            gb.glyph_infos()
+                .iter()
+                .zip(gb.glyph_positions())
+                .map(|(i, p)| (i.glyph_id, i.cluster, p.x_advance, p.x_offset, p.y_offset))
+                .collect()
         };
-        let kept = |face: &FontFace, text: &str, features: &[Feature], rtl: bool| -> Vec<(u32, u32, i32, i32, i32)> {
-            shape_dir(face, text, features, &|c| c, rtl).iter().map(|g| (g.gid, g.cluster as u32, g.x_advance, g.x_offset, g.y_offset)).collect()
+        let kept = |face: &FontFace,
+                    text: &str,
+                    features: &[Feature],
+                    rtl: bool|
+         -> Vec<(u32, u32, i32, i32, i32)> {
+            shape_dir(face, text, features, &|c| c, rtl)
+                .iter()
+                .map(|g| (g.gid, g.cluster as u32, g.x_advance, g.x_offset, g.y_offset))
+                .collect()
         };
         let db = FontDb::global();
-        let faces = [db.face(DEFAULT_FAMILY, "Regular"), db.face(DEFAULT_FAMILY, "Italic"), db.face("Source Sans 3", "Regular")];
-        let features =
-            [vec![], vec![feature("-liga").unwrap()], vec![feature_value(b"kern", 0)], vec![feature("smcp").unwrap(), feature("-kern").unwrap()]];
+        let faces = [
+            db.face(DEFAULT_FAMILY, "Regular"),
+            db.face(DEFAULT_FAMILY, "Italic"),
+            db.face("Source Sans 3", "Regular"),
+        ];
+        let features = [
+            vec![],
+            vec![feature("-liga").unwrap()],
+            vec![feature_value(b"kern", 0)],
+            vec![feature("smcp").unwrap(), feature("-kern").unwrap()],
+        ];
         for _ in 0..2 {
             for face in &faces {
                 for f in &features {
-                    for (text, rtl) in [("office affine", false), ("12, 34.", false), ("AVATAR Wolf", false), ("abc", true), ("", false)] {
-                        assert_eq!(kept(face, text, f, rtl), fresh(face, text, f, rtl), "{} {text:?} {f:?} {rtl}", face.family);
+                    for (text, rtl) in [
+                        ("office affine", false),
+                        ("12, 34.", false),
+                        ("AVATAR Wolf", false),
+                        ("abc", true),
+                        ("", false),
+                    ] {
+                        assert_eq!(
+                            kept(face, text, f, rtl),
+                            fresh(face, text, f, rtl),
+                            "{} {text:?} {f:?} {rtl}",
+                            face.family
+                        );
                     }
                 }
             }
@@ -398,21 +534,42 @@ mod tests {
     fn kept_shape_plans_are_bounded() {
         let face = FontDb::global().face(DEFAULT_FAMILY, "Regular");
         let fresh = |features: &[Feature], rtl: bool| -> Vec<(u32, i32)> {
-            let Some(hb) = face.hb() else { return Vec::new() };
-            let shaper = face.shaper.shaper(&hb).instance(face.instance.as_ref()).build();
+            let Some(hb) = face.hb() else {
+                return Vec::new();
+            };
+            let shaper = face
+                .shaper
+                .shaper(&hb)
+                .instance(face.instance.as_ref())
+                .build();
             let mut buf = UnicodeBuffer::new();
             buf.push_str("office");
             buf.guess_segment_properties();
-            buf.set_direction(if rtl { Direction::RightToLeft } else { Direction::LeftToRight });
+            buf.set_direction(if rtl {
+                Direction::RightToLeft
+            } else {
+                Direction::LeftToRight
+            });
             let gb = shaper.shape(buf, ShapeOptions::new().features(features));
-            gb.glyph_infos().iter().zip(gb.glyph_positions()).map(|(i, p)| (i.glyph_id, p.x_advance)).collect()
+            gb.glyph_infos()
+                .iter()
+                .zip(gb.glyph_positions())
+                .map(|(i, p)| (i.glyph_id, p.x_advance))
+                .collect()
         };
         for n in 0..3 * MAX_SHAPE_PLANS as u32 {
             let features = [feature_value(b"kern", n % 2), feature_value(b"liga", n)];
             let rtl = n % 3 == 0;
-            let kept: Vec<(u32, i32)> = shape_dir(&face, "office", &features, &|c| c, rtl).iter().map(|g| (g.gid, g.x_advance)).collect();
+            let kept: Vec<(u32, i32)> = shape_dir(&face, "office", &features, &|c| c, rtl)
+                .iter()
+                .map(|g| (g.gid, g.x_advance))
+                .collect();
             assert_eq!(kept, fresh(&features, rtl), "{n}");
-            assert!(kept_shape_plans() <= MAX_SHAPE_PLANS, "{}", kept_shape_plans());
+            assert!(
+                kept_shape_plans() <= MAX_SHAPE_PLANS,
+                "{}",
+                kept_shape_plans()
+            );
         }
         assert_eq!(kept_shape_plans(), MAX_SHAPE_PLANS);
     }
@@ -437,26 +594,41 @@ mod tests {
     #[test]
     fn variable_font_named_instances_are_styles() {
         // Uses a variable system font when one is installed (macOS ships several).
-        let Some(data) =
-            ["/System/Library/Fonts/Supplemental/Skia.ttf", "/System/Library/Fonts/NewYork.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"]
-                .iter()
-                .find_map(|p| std::fs::read(p).ok())
-        else {
+        let Some(data) = [
+            "/System/Library/Fonts/Supplemental/Skia.ttf",
+            "/System/Library/Fonts/NewYork.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        ]
+        .iter()
+        .find_map(|p| std::fs::read(p).ok()) else {
             return;
         };
         let db = FontDb::global();
         db.add_font(data.clone());
         let Some(fam) = skrifa::FontRef::new(&data).ok().and_then(|f| {
-            (f.named_instances().len() > 1)
-                .then(|| f.localized_strings(skrifa::string::StringId::FAMILY_NAME).english_or_first().map(|s| s.to_string()))?
+            (f.named_instances().len() > 1).then(|| {
+                f.localized_strings(skrifa::string::StringId::FAMILY_NAME)
+                    .english_or_first()
+                    .map(|s| s.to_string())
+            })?
         }) else {
             return;
         };
         let styles = db.styles(&fam);
         assert!(styles.len() > 1, "{styles:?}");
-        let faces: Vec<_> = styles.iter().map(|s| db.face(&fam, s)).filter(|f| f.is_variable()).collect();
-        let light = faces.iter().min_by(|a, b| a.weight.total_cmp(&b.weight)).unwrap();
-        let heavy = faces.iter().max_by(|a, b| a.weight.total_cmp(&b.weight)).unwrap();
+        let faces: Vec<_> = styles
+            .iter()
+            .map(|s| db.face(&fam, s))
+            .filter(|f| f.is_variable())
+            .collect();
+        let light = faces
+            .iter()
+            .min_by(|a, b| a.weight.total_cmp(&b.weight))
+            .unwrap();
+        let heavy = faces
+            .iter()
+            .max_by(|a, b| a.weight.total_cmp(&b.weight))
+            .unwrap();
         assert!(heavy.weight > light.weight, "{light:?} {heavy:?}");
         let ink = |f: &FontFace| {
             let g = shape(f, "H", &[], |c| c);
@@ -469,10 +641,18 @@ mod tests {
         let wght = axes.iter().find(|a| a.0 == "wght").expect("a weight axis");
         let mid = (wght.2 + wght.4) / 2.0;
         let custom = db.face(&fam, &format!("{} {{wght:{mid}}}", light.style));
-        assert!(custom.is_variable() && custom.coords.iter().any(|(t, v)| t == b"wght" && *v == mid));
-        assert!(!db.styles(&fam).iter().any(|s| s.contains('{')), "instances aren't listed");
+        assert!(
+            custom.is_variable() && custom.coords.iter().any(|(t, v)| t == b"wght" && *v == mid)
+        );
+        assert!(
+            !db.styles(&fam).iter().any(|s| s.contains('{')),
+            "instances aren't listed"
+        );
         let static_face = db.face(DEFAULT_FAMILY, "Regular {wght:700}");
-        assert_eq!(static_face.style, "Regular", "static fonts ignore axis settings");
+        assert_eq!(
+            static_face.style, "Regular",
+            "static fonts ignore axis settings"
+        );
     }
 
     #[test]
@@ -494,7 +674,10 @@ mod tests {
         }
         let fonts = japanese_document_fonts();
         assert!(!fonts.is_empty(), "craft-fonts has Japanese fonts");
-        assert!(fonts[0].family.contains("Mincho"), "documents fall back to a Mincho first");
+        assert!(
+            fonts[0].family.contains("Mincho"),
+            "documents fall back to a Mincho first"
+        );
         assert_eq!(japanese_ui_fonts(false)[0].family, "BIZ UDPGothic");
         assert_eq!(japanese_ui_fonts(true)[0].style, "Bold");
         let db = FontDb::with_font_dirs(Vec::new());
@@ -503,14 +686,31 @@ mod tests {
             // Inspect the embedded face directly so this cannot pass through an OS fallback.
             let font = skrifa::FontRef::new(cf.bytes).unwrap();
             for ch in "日本語縦書き横書きルビ、。「」".chars() {
-                assert_ne!(font.charmap().map(ch).unwrap_or_default(), skrifa::GlyphId::NOTDEF, "{} lacks {ch}", cf.family);
+                assert_ne!(
+                    font.charmap().map(ch).unwrap_or_default(),
+                    skrifa::GlyphId::NOTDEF,
+                    "{} lacks {ch}",
+                    cf.family
+                );
             }
             let face = db.face(cf.family, cf.style);
             assert_eq!(face.family, cf.family);
             let horizontal = shape(&face, "「」、。", &[], |c| c);
-            let vertical = shape(&face, "「」、。", &[feature("vert").unwrap(), feature("vrt2").unwrap()], |c| c);
+            let vertical = shape(
+                &face,
+                "「」、。",
+                &[feature("vert").unwrap(), feature("vrt2").unwrap()],
+                |c| c,
+            );
             assert_eq!(horizontal.len(), vertical.len());
-            assert!(horizontal.iter().zip(&vertical).any(|(h, v)| h.gid != v.gid), "{} has vertical forms", cf.family);
+            assert!(
+                horizontal
+                    .iter()
+                    .zip(&vertical)
+                    .any(|(h, v)| h.gid != v.gid),
+                "{} has vertical forms",
+                cf.family
+            );
         }
         // Japanese in a Latin face falls back to a craft-fonts Mincho, without system fonts.
         let latin = db.face(DEFAULT_FAMILY, "Regular");
@@ -525,20 +725,27 @@ mod tests {
         let latin = db.face(DEFAULT_FAMILY, "Regular");
         if CRAFT_FONTS.is_empty() {
             // No bundled CJK font and no system fallback: nothing can draw the run.
-            assert!(db.fallback_for_run(&['分', '类'], latin.id(), false, false).is_none());
+            assert!(
+                db.fallback_for_run(&['分', '类'], latin.id(), false, false)
+                    .is_none()
+            );
             return;
         }
         // JIS-covered ideographs alone would fall back to a Mincho and simplified-only ones to the
         // SC sans: the run-level pick must cover every character in one face, or a run mixes
         // serif and sans glyphs (the per-character fallback still applies when it returns None).
         let run: Vec<char> = "分类监督学习".chars().collect();
-        let f = db.fallback_for_run(&run, latin.id(), false, false).expect("a CJK face covers the run");
+        let f = db
+            .fallback_for_run(&run, latin.id(), false, false)
+            .expect("a CJK face covers the run");
         for c in &run {
             assert!(f.covers(*c), "{f:?} covers {c}");
         }
         // Pure Japanese still gets the document serif (Mincho first).
         let jp: Vec<char> = "日本語".chars().collect();
-        let f2 = db.fallback_for_run(&jp, latin.id(), false, false).expect("a CJK face");
+        let f2 = db
+            .fallback_for_run(&jp, latin.id(), false, false)
+            .expect("a CJK face");
         assert!(f2.family.contains("Mincho"), "{f2:?}");
     }
 
@@ -553,7 +760,9 @@ mod tests {
         db.set_system_fallback(false);
         let latin = db.face(DEFAULT_FAMILY, "Regular");
         for c in "مرحبا پچژگ۱۲۳".chars().filter(|c| !c.is_whitespace()) {
-            let fb = db.fallback_for(c, latin.id()).unwrap_or_else(|| panic!("no fallback for {c}"));
+            let fb = db
+                .fallback_for(c, latin.id())
+                .unwrap_or_else(|| panic!("no fallback for {c}"));
             assert_eq!(fb.family, arabic.family, "{c}");
         }
     }
@@ -568,7 +777,10 @@ mod tests {
         if CRAFT_FONTS.is_empty() {
             assert!(japanese_fonts().next().is_none() && japanese_document_fonts().is_empty());
             let latin = db.face(DEFAULT_FAMILY, "Regular");
-            assert!(db.fallback_for('語', latin.id()).is_none(), "no bundled Japanese font");
+            assert!(
+                db.fallback_for('語', latin.id()).is_none(),
+                "no bundled Japanese font"
+            );
         }
     }
 }

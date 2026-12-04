@@ -54,12 +54,16 @@ pub(super) fn apply_style(
     page_break_after: &mut bool,
 ) {
     for decl in css.split(';').take(64) {
-        let Some((k, v)) = decl.split_once(':') else { continue };
+        let Some((k, v)) = decl.split_once(':') else {
+            continue;
+        };
         let k = k.trim().to_ascii_lowercase();
         let v = strip_important(v);
         let lv = v.to_ascii_lowercase();
         match k.as_str() {
-            "font-weight" => f.bold = lv.starts_with("bold") || lv.parse::<u32>().is_ok_and(|w| w >= 600),
+            "font-weight" => {
+                f.bold = lv.starts_with("bold") || lv.parse::<u32>().is_ok_and(|w| w >= 600)
+            }
             "font-style" => f.italic = lv == "italic" || lv == "oblique",
             "text-decoration" | "text-decoration-line" => {
                 if lv.contains("none") {
@@ -89,10 +93,21 @@ pub(super) fn apply_style(
                 }
             }
             "font-family" => {
-                let fam = v.split(',').next().unwrap_or("").trim().trim_matches(['"', '\'']).to_string();
+                let fam = v
+                    .split(',')
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .trim_matches(['"', '\''])
+                    .to_string();
                 if model::is_mono(&fam) || fam.eq_ignore_ascii_case("monospace") {
                     f.code = true;
-                } else if !fam.is_empty() && !matches!(fam.to_ascii_lowercase().as_str(), "serif" | "sans-serif" | "inherit" | "initial") {
+                } else if !fam.is_empty()
+                    && !matches!(
+                        fam.to_ascii_lowercase().as_str(),
+                        "serif" | "sans-serif" | "inherit" | "initial"
+                    )
+                {
                     f.font = model::kept_font(&fam).or(f.font.take());
                 }
             }
@@ -111,7 +126,9 @@ pub(super) fn apply_style(
             }
             "white-space" => *preserve = lv.starts_with("pre"),
             "page-break-before" | "break-before" => *page_break = lv == "always" || lv == "page",
-            "page-break-after" | "break-after" => *page_break_after = lv == "always" || lv == "page",
+            "page-break-after" | "break-after" => {
+                *page_break_after = lv == "always" || lv == "page"
+            }
             _ => {}
         }
     }

@@ -209,7 +209,13 @@ pub struct TableFloat {
 impl TableFloat {
     /// The distances from text, finite and clamped (left, top, right, bottom).
     pub fn dist_from_text(&self) -> [f32; 4] {
-        self.dist.map(|v| if v.is_finite() { v.clamp(0.0, 1584.0) } else { 0.0 })
+        self.dist.map(|v| {
+            if v.is_finite() {
+                v.clamp(0.0, 1584.0)
+            } else {
+                0.0
+            }
+        })
     }
 }
 
@@ -226,7 +232,14 @@ pub struct TableLook {
 
 impl Default for TableLook {
     fn default() -> Self {
-        TableLook { header_row: true, total_row: false, banded_rows: true, first_column: true, last_column: false, banded_columns: false }
+        TableLook {
+            header_row: true,
+            total_row: false,
+            banded_rows: true,
+            first_column: true,
+            last_column: false,
+            banded_columns: false,
+        }
     }
 }
 
@@ -329,6 +342,8 @@ impl CellProps {
         if let Some(margins) = self.margins {
             return margins;
         }
-        self.partial_margins.map_or(defaults, |sides| std::array::from_fn(|i| sides[i].unwrap_or(defaults[i])))
+        self.partial_margins.map_or(defaults, |sides| {
+            std::array::from_fn(|i| sides[i].unwrap_or(defaults[i]))
+        })
     }
 }

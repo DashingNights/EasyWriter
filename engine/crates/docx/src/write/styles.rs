@@ -1,11 +1,20 @@
-use super::{Document, Level, LevelSuffix, ParaProps, Style, StyleKind, TablePart, VAlign, W, props, xml};
+use super::{
+    Document, Level, LevelSuffix, ParaProps, Style, StyleKind, TablePart, VAlign, W, props, xml,
+};
 
 /// Built-in names Word keeps in lower case in styles.xml.
 fn file_style_name(name: &str) -> String {
-    if let Some((f, _)) = crate::read::LOWER_NAMES.iter().find(|(_, ui)| ui.eq_ignore_ascii_case(name)) {
+    if let Some((f, _)) = crate::read::LOWER_NAMES
+        .iter()
+        .find(|(_, ui)| ui.eq_ignore_ascii_case(name))
+    {
         return (*f).to_string();
     }
-    for (pre, f) in [("Heading ", "heading "), ("TOC ", "toc "), ("Index ", "index ")] {
+    for (pre, f) in [
+        ("Heading ", "heading "),
+        ("TOC ", "toc "),
+        ("Index ", "index "),
+    ] {
         if let Some(d) = name.strip_prefix(pre)
             && d.len() == 1
             && d.chars().all(|c| c.is_ascii_digit())
@@ -48,7 +57,12 @@ pub(super) fn styles_xml(doc: &Document) -> Vec<u8> {
         w.raw(latent);
     }
     // Kinds whose default style the file named (`w:default`); the English ids stand in otherwise.
-    let flagged: Vec<StyleKind> = s.styles.iter().filter(|st| st.default).map(|st| st.kind).collect();
+    let flagged: Vec<StyleKind> = s
+        .styles
+        .iter()
+        .filter(|st| st.default)
+        .map(|st| st.kind)
+        .collect();
     for st in &s.styles {
         style_xml(&mut w, st, &flagged);
     }
@@ -79,7 +93,10 @@ fn style_xml(w: &mut W, st: &Style, flagged: &[StyleKind]) {
         a.push(("w:customStyle", "1"));
     }
     w.open("w:style", &a);
-    w.val("w:name", &file_style_name(if st.name.is_empty() { &st.id } else { &st.name }));
+    w.val(
+        "w:name",
+        &file_style_name(if st.name.is_empty() { &st.id } else { &st.name }),
+    );
     if let Some(a) = &st.aliases {
         w.val("w:aliases", a);
     }
@@ -118,13 +135,25 @@ fn style_xml(w: &mut W, st: &Style, flagged: &[StyleKind]) {
         w.close("w:rPr");
     }
     if let Some(t) = &st.table {
-        if t.borders.is_some() || t.cell_margins.is_some() || t.band_size.is_some() || t.col_band_size.is_some() {
+        if t.borders.is_some()
+            || t.cell_margins.is_some()
+            || t.indent.is_some()
+            || t.band_size.is_some()
+            || t.col_band_size.is_some()
+        {
             w.open("w:tblPr", &[]);
             if let Some(n) = t.band_size {
                 w.val("w:tblStyleRowBandSize", &n.min(1000).to_string());
             }
             if let Some(n) = t.col_band_size {
                 w.val("w:tblStyleColBandSize", &n.min(1000).to_string());
+            }
+            // After the band sizes and before the borders (ECMA-376 CT_TblPrBase), as Word writes Normal Table's.
+            if let Some(i) = t.indent {
+                w.empty(
+                    "w:tblInd",
+                    &[("w:w", &crate::units::twips(i)), ("w:type", "dxa")],
+                );
             }
             if let Some(b) = &t.borders {
                 props::borders(w, "w:tblBorders", b, Some("w:insideH"), &[]);
@@ -139,11 +168,15 @@ fn style_xml(w: &mut W, st: &Style, flagged: &[StyleKind]) {
         // is the style's own (above).
         for part in TablePart::ALL {
             let f = t.part(part);
-            let ppr = ParaProps { align: f.align, ..ParaProps::default() };
+            let ppr = ParaProps {
+                align: f.align,
+                ..ParaProps::default()
+            };
             let has_rpr = props::has_rpr(&f.chr);
             // The whole table's borders are its table borders (`w:tblPr` above).
             let borders = f.borders.filter(|_| part != TablePart::WholeTable);
-            let has_tc = f.fill.is_some() || borders.is_some() || f.v_align.is_some() || f.margins.is_some();
+            let has_tc =
+                f.fill.is_some() || borders.is_some() || f.v_align.is_some() || f.margins.is_some();
             if !has_rpr && !has_tc && f.align.is_none() {
                 continue;
             }
@@ -164,7 +197,14 @@ fn style_xml(w: &mut W, st: &Style, flagged: &[StyleKind]) {
                     props::borders(w, "w:tcBorders", &bs, Some("w:insideH"), &[]);
                 }
                 if let Some(c) = f.fill {
-                    w.empty("w:shd", &[("w:val", "clear"), ("w:color", "auto"), ("w:fill", &c.hex())]);
+                    w.empty(
+                        "w:shd",
+                        &[
+                            ("w:val", "clear"),
+                            ("w:color", "auto"),
+                            ("w:fill", &c.hex()),
+                        ],
+                    );
                 }
                 if let Some(m) = &f.margins {
                     props::margins(w, "w:tcMar", m);
@@ -200,8 +240,15 @@ pub(super) fn numbering_xml(doc: &Document) -> Vec<u8> {
         if let Some(n) = a.nsid.as_deref().filter(|n| nsids.insert(n)) {
             w.val("w:nsid", n);
         }
-        let derived = if a.levels.len() > 1 { "multilevel" } else { "singleLevel" };
-        w.val("w:multiLevelType", a.multi_level_type.as_deref().unwrap_or(derived));
+        let derived = if a.levels.len() > 1 {
+            "multilevel"
+        } else {
+            "singleLevel"
+        };
+        w.val(
+            "w:multiLevelType",
+            a.multi_level_type.as_deref().unwrap_or(derived),
+        );
         if let Some(t) = &a.tmpl {
             w.val("w:tmpl", t);
         }
@@ -217,8 +264,16 @@ pub(super) fn numbering_xml(doc: &Document) -> Vec<u8> {
         w.open("w:num", &[("w:numId", &n.id.to_string())]);
         w.val("w:abstractNumId", &n.abstract_id.to_string());
         for lvl in 0..9u8 {
-            let start = n.start_overrides.iter().find(|(l, _)| (*l).min(8) == lvl).map(|(_, s)| *s);
-            let level = n.level_overrides.iter().find(|(l, _)| (*l).min(8) == lvl).map(|(_, l)| l);
+            let start = n
+                .start_overrides
+                .iter()
+                .find(|(l, _)| (*l).min(8) == lvl)
+                .map(|(_, s)| *s);
+            let level = n
+                .level_overrides
+                .iter()
+                .find(|(l, _)| (*l).min(8) == lvl)
+                .map(|(_, l)| l);
             if start.is_none() && level.is_none() {
                 continue;
             }
@@ -263,14 +318,32 @@ fn write_level(w: &mut W, i: usize, l: &Level) {
     w.open("w:pPr", &[]);
     if let Some(t) = l.tab.filter(|t| t.is_finite()) {
         w.open("w:tabs", &[]);
-        w.empty("w:tab", &[("w:val", "num"), ("w:pos", &crate::units::twips(t.clamp(-1584.0, 1584.0)))]);
+        w.empty(
+            "w:tab",
+            &[
+                ("w:val", "num"),
+                ("w:pos", &crate::units::twips(t.clamp(-1584.0, 1584.0))),
+            ],
+        );
         w.close("w:tabs");
     }
     let ind = crate::units::twips(l.indent);
     if l.hanging >= 0.0 {
-        w.empty("w:ind", &[("w:left", &ind), ("w:hanging", &crate::units::twips(l.hanging))]);
+        w.empty(
+            "w:ind",
+            &[
+                ("w:left", &ind),
+                ("w:hanging", &crate::units::twips(l.hanging)),
+            ],
+        );
     } else {
-        w.empty("w:ind", &[("w:left", &ind), ("w:firstLine", &crate::units::twips(-l.hanging))]);
+        w.empty(
+            "w:ind",
+            &[
+                ("w:left", &ind),
+                ("w:firstLine", &crate::units::twips(-l.hanging)),
+            ],
+        );
     }
     w.close("w:pPr");
     props::rpr(w, &l.chr);

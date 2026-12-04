@@ -8,9 +8,11 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::para::{InlineObject, Run};
-use crate::props::{CharProps, ParaProps};
-use crate::{Block, Blocks, DocError, Document, Paragraph, Part, PartKind, Path, Pos, Result, para_block};
+use crate::props::{CharProps, ParaProps, PropChange};
 use crate::table::MAX_TABLE_DEPTH;
+use crate::{
+    Block, Blocks, DocError, Document, Paragraph, Part, PartKind, Path, Pos, Result, para_block,
+};
 
 /// A copied piece of a document: blocks, where the first and last paragraphs may be partial.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
@@ -37,7 +39,12 @@ impl Fragment {
     pub fn has_equation(&self) -> bool {
         let mut found = false;
         for b in &self.blocks {
-            each_para(b, 0, &mut |p| found |= p.objects.iter().any(|o| matches!(o, InlineObject::Equation { .. })));
+            each_para(b, 0, &mut |p| {
+                found |= p
+                    .objects
+                    .iter()
+                    .any(|o| matches!(o, InlineObject::Equation { .. }))
+            });
         }
         found
     }
@@ -54,7 +61,9 @@ impl Fragment {
                 }
                 // The paragraph's only visible character, so its first object.
                 match p.objects.first() {
-                    Some(InlineObject::Equation { linear, display, .. }) => found = Some((linear.as_str(), *display)),
+                    Some(InlineObject::Equation {
+                        linear, display, ..
+                    }) => found = Some((linear.as_str(), *display)),
                     _ => return None,
                 }
             }
@@ -69,10 +78,13 @@ impl Fragment {
     /// Add `piece` at the end, followed by a paragraph mark unless it already ends with one: how
     /// Word's Spike collects what it cuts. The piece's text box stories get ids after this
     /// fragment's, so pieces copied from different documents (or after an id was freed and reused)
-    /// never share one.
-    pub fn append_piece(&mut self, mut piece: Fragment) {
-        let Some(last) = piece.blocks.last() else { return };
-        let ends_with_mark = piece.blocks.len() >= 2 && matches!(last, Block::Para(p) if p.is_empty());
+    /// never share one. In a live co-editing session they come from the session's `id_source` instead.
+    pub fn append_piece(&mut self, mut piece: Fragment, id_source: &crate::IdSource) {
+        let Some(last) = piece.blocks.last() else {
+            return;
+        };
+        let ends_with_mark =
+            piece.blocks.len() >= 2 && matches!(last, Block::Para(p) if p.is_empty());
         if !ends_with_mark {
             let mut mark = Paragraph::new();
             if let Block::Para(p) = last {
@@ -80,8 +92,23 @@ impl Fragment {
             }
             piece.blocks.push(Block::Para(mark));
         }
-        let next = self.parts.keys().next_back().map_or(1, |k| k.saturating_add(1));
-        let ids: BTreeMap<u32, u32> = piece.parts.keys().zip(next..=u32::MAX).map(|(old, new)| (*old, new)).collect();
+        let mut counted = self
+            .parts
+            .keys()
+            .next_back()
+            .map_or(1, |k| k.saturating_add(1))..=u32::MAX;
+        let ids: BTreeMap<u32, u32> = piece
+            .parts
+            .keys()
+            .map_while(|old| {
+                Some((
+                    *old,
+                    id_source
+                        .take_free(|k| self.parts.contains_key(&k))
+                        .or_else(|| counted.next())?,
+                ))
+            })
+            .collect();
         let renumber = |b: &mut Block| {
             each_para_mut(b, 0, &mut |p| {
                 let mut changed = false;
@@ -106,16 +133,164 @@ impl Fragment {
             }
         }
         // The empty paragraph after the last mark is where the next piece starts.
-        if self.blocks.len() >= 2 && matches!(self.blocks.last(), Some(Block::Para(p)) if p.is_empty()) {
+        if self.blocks.len() >= 2
+            && matches!(self.blocks.last(), Some(Block::Para(p)) if p.is_empty())
+        {
             self.blocks.pop();
         }
         self.blocks.append(&mut piece.blocks);
     }
+    /// Renames the tracked-change keys the fragment's text names, in its blocks and in the text box stories it carries: `f` gives
+    /// the key a record has now, or `None` for a record that is gone, and the name comes out of the text while the text stays
+    /// (collab design 2.1, "Revisions": no text names a record its document lacks). A fragment with nothing to rename is left
+    /// as it is, its blocks still shared with their source, which a paste of many text boxes counts on.
+    pub fn remap_records(&mut self, f: &dyn Fn(u32) -> Option<u32>) {
+        let mut renamed = false;
+        let mut check = |key: u32| renamed |= f(key) != Some(key);
+        self.blocks
+            .iter()
+            .for_each(|b| each_record_key(b, &mut check));
+        self.parts
+            .values()
+            .flat_map(|p| &p.blocks)
+            .for_each(|b| each_record_key(b, &mut check));
+        if !renamed {
+            return;
+        }
+        self.blocks.iter_mut().for_each(|b| remap_block(b, f));
+        for part in self.parts.values_mut() {
+            part.blocks
+                .iter_mut()
+                .for_each(|b| remap_block(Arc::make_mut(b), f));
+        }
+    }
     pub fn from_text(s: &str) -> Fragment {
         let lines: Vec<&str> = s.split('\n').collect();
         Fragment {
-            blocks: lines.iter().map(|l| Block::Para(Paragraph::with_text(l.trim_end_matches('\r'), CharProps::default()))).collect(),
+            blocks: lines
+                .iter()
+                .map(|l| {
+                    Block::Para(Paragraph::with_text(
+                        l.trim_end_matches('\r'),
+                        CharProps::default(),
+                    ))
+                })
+                .collect(),
             ..Default::default()
+        }
+    }
+}
+
+/// Every tracked-change key the text of `b`, or of a block inside it, names. No recursion: a pasted fragment may be deep. Lists
+/// the same places as `remap_block`.
+fn each_record_key(b: &Block, f: &mut dyn FnMut(u32)) {
+    fn change<T>(c: &Option<Box<PropChange<T>>>, f: &mut dyn FnMut(u32)) {
+        c.iter().for_each(|c| f(c.rev));
+    }
+    let mut todo = vec![b];
+    while let Some(b) = todo.pop() {
+        match b {
+            Block::Para(p) => {
+                for run in &p.runs {
+                    [run.props.ins, run.props.del]
+                        .into_iter()
+                        .flatten()
+                        .for_each(&mut *f);
+                    change(&run.props.fmt_change, f);
+                }
+                [p.mark.ins, p.mark.del]
+                    .into_iter()
+                    .flatten()
+                    .for_each(&mut *f);
+                change(&p.mark.fmt_change, f);
+                for props in p.objects.iter().filter_map(|o| o.own_props()) {
+                    [props.ins, props.del]
+                        .into_iter()
+                        .flatten()
+                        .for_each(&mut *f);
+                    change(&props.fmt_change, f);
+                }
+                change(&p.props.fmt_change, f);
+                p.props.num_change.iter().for_each(|c| f(c.rev));
+                p.section
+                    .iter()
+                    .for_each(|section| change(&section.fmt_change, f));
+            }
+            Block::Table(t) => {
+                change(&t.props.fmt_change, f);
+                for row in &t.rows {
+                    change(&row.props.fmt_change, f);
+                    row.cells
+                        .iter()
+                        .for_each(|cell| change(&cell.props.fmt_change, f));
+                }
+            }
+            Block::Container(_) => {}
+        }
+        todo.extend(
+            b.lists()
+                .into_iter()
+                .flat_map(|(_, _, list)| list.iter().map(|x| &**x)),
+        );
+    }
+}
+
+/// [`Fragment::remap_records`] for one block and the blocks inside it, with no recursion.
+fn remap_block(b: &mut Block, f: &dyn Fn(u32) -> Option<u32>) {
+    let mut todo = vec![b];
+    while let Some(b) = todo.pop() {
+        match b {
+            Block::Para(p) => remap_para(p, f),
+            Block::Table(t) => {
+                remap_change(&mut t.props.fmt_change, f);
+                for row in &mut t.rows {
+                    remap_change(&mut row.props.fmt_change, f);
+                    row.cells
+                        .iter_mut()
+                        .for_each(|cell| remap_change(&mut cell.props.fmt_change, f));
+                }
+            }
+            Block::Container(_) => {}
+        }
+        for list in b.lists_mut() {
+            todo.extend(list.iter_mut().map(Arc::make_mut));
+        }
+    }
+}
+
+fn remap_para(p: &mut Paragraph, f: &dyn Fn(u32) -> Option<u32>) {
+    let key = |k: &mut Option<u32>| *k = k.and_then(f);
+    for run in &mut p.runs {
+        key(&mut run.props.ins);
+        key(&mut run.props.del);
+        remap_change(&mut run.props.fmt_change, f);
+    }
+    key(&mut p.mark.ins);
+    key(&mut p.mark.del);
+    remap_change(&mut p.mark.fmt_change, f);
+    for props in p.objects.iter_mut().filter_map(|o| o.own_props_mut()) {
+        key(&mut props.ins);
+        key(&mut props.del);
+        remap_change(&mut props.fmt_change, f);
+    }
+    remap_change(&mut p.props.fmt_change, f);
+    if let Some(change) = p.props.num_change.as_mut() {
+        match f(change.rev) {
+            Some(rev) => change.rev = rev,
+            None => p.props.num_change = None,
+        }
+    }
+    if let Some(section) = p.section.as_deref_mut() {
+        remap_change(&mut section.fmt_change, f);
+    }
+}
+
+/// A tracked formatting change at its record's new key, or dropped when the record is gone.
+fn remap_change<T>(change: &mut Option<Box<PropChange<T>>>, f: &dyn Fn(u32) -> Option<u32>) {
+    if let Some(c) = change.as_mut() {
+        match f(c.rev) {
+            Some(rev) => c.rev = rev,
+            None => *change = None,
         }
     }
 }
@@ -123,18 +298,25 @@ impl Fragment {
 /// Whether block `b`, in a block list the paragraph walk reaches at `depth`, has cells the walk
 /// skips ([`crate::PARA_WALK_DEPTH`]). Bounded by that depth.
 fn deeper_than_walk(b: &Block, depth: usize) -> bool {
-    b.lists()
-        .iter()
-        .any(|(_, _, list)| depth + 1 > crate::PARA_WALK_DEPTH || list.iter().any(|x| deeper_than_walk(x, depth + 1)))
+    b.lists().iter().any(|(_, _, list)| {
+        depth + 1 > crate::PARA_WALK_DEPTH || list.iter().any(|x| deeper_than_walk(x, depth + 1))
+    })
 }
 
 fn order(a: &Pos, b: &Pos) -> (Pos, Pos) {
-    if a <= b { (a.clone(), b.clone()) } else { (b.clone(), a.clone()) }
+    if a <= b {
+        (a.clone(), b.clone())
+    } else {
+        (b.clone(), a.clone())
+    }
 }
 
 /// The blocks in `b`'s cells or regions, in document order.
 fn cell_blocks(b: &Block) -> impl DoubleEndedIterator<Item = &Block> {
-    b.lists().into_iter().flat_map(|(_, _, list)| list.iter()).map(|b| &**b)
+    b.lists()
+        .into_iter()
+        .flat_map(|(_, _, list)| list.iter())
+        .map(|b| &**b)
 }
 
 /// How many levels deep `b` nests, itself included: 1 when its cells or regions hold no table or
@@ -227,7 +409,13 @@ struct BoxBudget {
 
 impl BoxBudget {
     fn new() -> BoxBudget {
-        BoxBudget { stories: MAX_PASTED_BOXES, bytes: MAX_PASTED_BOX_BYTES, active: Vec::new(), costs: BTreeMap::new(), skipped: 0 }
+        BoxBudget {
+            stories: MAX_PASTED_BOXES,
+            bytes: MAX_PASTED_BOX_BYTES,
+            active: Vec::new(),
+            costs: BTreeMap::new(),
+            skipped: 0,
+        }
     }
 }
 
@@ -239,9 +427,19 @@ fn block_cost(b: &Block) -> (usize, bool) {
             .runs
             .len()
             .saturating_mul(std::mem::size_of::<Run>())
-            .saturating_add(p.objects.len().saturating_mul(std::mem::size_of::<InlineObject>()));
-        let objects = p.objects.iter().fold(0usize, |n, o| n.saturating_add(object_cost(o)));
-        cost = cost.saturating_add(p.text.len()).saturating_add(items).saturating_add(objects);
+            .saturating_add(
+                p.objects
+                    .len()
+                    .saturating_mul(std::mem::size_of::<InlineObject>()),
+            );
+        let objects = p
+            .objects
+            .iter()
+            .fold(0usize, |n, o| n.saturating_add(object_cost(o)));
+        cost = cost
+            .saturating_add(p.text.len())
+            .saturating_add(items)
+            .saturating_add(objects);
         boxes |= box_ids(p).next().is_some();
     });
     (cost, boxes)
@@ -256,32 +454,77 @@ fn object_cost(o: &InlineObject) -> usize {
     let mut todo = vec![o];
     while let Some(o) = todo.pop() {
         let add = match o {
-            InlineObject::Image { media, alt, float: f, .. } => media.len().saturating_add(alt.len()).saturating_add(float(f)),
+            InlineObject::Image {
+                media,
+                alt,
+                float: f,
+                ..
+            } => media
+                .len()
+                .saturating_add(alt.len())
+                .saturating_add(float(f)),
             InlineObject::Graphic { alt, float: f, .. } => alt.len().saturating_add(float(f)),
-            InlineObject::Shape { float: f, extra, .. } => {
+            InlineObject::Shape {
+                float: f, extra, ..
+            } => {
                 let warp = extra.warp.as_ref().map_or(0, |w| {
-                    let adj = w.adj.iter().map(|(name, _)| std::mem::size_of::<(String, i64)>().saturating_add(name.len()));
+                    let adj = w.adj.iter().map(|(name, _)| {
+                        std::mem::size_of::<(String, i64)>().saturating_add(name.len())
+                    });
                     adj.fold(w.preset.len(), usize::saturating_add)
                 });
                 float(f).saturating_add(warp)
             }
-            InlineObject::Group { float: f, children, .. } => {
+            InlineObject::Group {
+                float: f, children, ..
+            } => {
                 todo.extend(children.iter().map(|c| &c.obj));
-                children.len().saturating_mul(std::mem::size_of::<crate::para::GroupChild>()).saturating_add(float(f))
+                children
+                    .len()
+                    .saturating_mul(std::mem::size_of::<crate::para::GroupChild>())
+                    .saturating_add(float(f))
             }
-            InlineObject::Field { instr, result, form, .. } => instr.len().saturating_add(result.len()).saturating_add(form.len()),
+            InlineObject::Field {
+                instr,
+                result,
+                form,
+                ..
+            } => instr
+                .len()
+                .saturating_add(result.len())
+                .saturating_add(form.len()),
             InlineObject::FieldStart { instr, .. } => instr.len(),
-            InlineObject::ControlStart { control } => std::mem::size_of::<crate::control::ContentControl>().saturating_add(serialized_len(control)),
+            InlineObject::ControlStart { control } => {
+                std::mem::size_of::<crate::control::ContentControl>()
+                    .saturating_add(serialized_len(control))
+            }
             InlineObject::NoteRef { custom, .. } => custom.len(),
             InlineObject::BookmarkStart { name } | InlineObject::BookmarkEnd { name } => name.len(),
-            InlineObject::PermStart { group, editor, .. } => group.len().saturating_add(editor.len()),
-            InlineObject::Equation { linear, math, .. } => linear.len().saturating_add(math.heap_bytes()),
-            InlineObject::Ruby { base, ruby, lang, props, .. } => {
-                [base.len(), ruby.len(), lang.len(), std::mem::size_of::<CharProps>(), serialized_len(props)]
-                    .into_iter()
-                    .fold(0, usize::saturating_add)
+            InlineObject::PermStart { group, editor, .. } => {
+                group.len().saturating_add(editor.len())
             }
-            InlineObject::Opaque { format, xml, text } => format.len().saturating_add(xml.len()).saturating_add(text.len()),
+            InlineObject::Equation { linear, math, .. } => {
+                linear.len().saturating_add(math.heap_bytes())
+            }
+            InlineObject::Ruby {
+                base,
+                ruby,
+                lang,
+                props,
+                ..
+            } => [
+                base.len(),
+                ruby.len(),
+                lang.len(),
+                std::mem::size_of::<CharProps>(),
+                serialized_len(props),
+            ]
+            .into_iter()
+            .fold(0, usize::saturating_add),
+            InlineObject::Opaque { format, xml, text } => format
+                .len()
+                .saturating_add(xml.len())
+                .saturating_add(text.len()),
             InlineObject::FieldEnd
             | InlineObject::ControlEnd
             | InlineObject::CommentStart { .. }
@@ -331,7 +574,12 @@ pub(crate) fn each_para<'a>(b: &'a Block, _depth: usize, f: &mut dyn FnMut(&'a P
 fn holds_control(b: &Block) -> bool {
     let mut found = false;
     each_para(b, 0, &mut |p| {
-        found |= p.objects.iter().any(|o| matches!(o, InlineObject::ControlStart { .. } | InlineObject::ControlEnd));
+        found |= p.objects.iter().any(|o| {
+            matches!(
+                o,
+                InlineObject::ControlStart { .. } | InlineObject::ControlEnd
+            )
+        });
     });
     found
 }
@@ -359,8 +607,13 @@ pub(crate) fn each_para_mut(b: &mut Block, _depth: usize, f: &mut dyn FnMut(&mut
 fn uses_style(b: &Block, id: &str, depth: usize) -> bool {
     let is = |s: &Option<String>| s.as_deref() == Some(id);
     match b {
-        Block::Para(p) => is(&p.props.style) || is(&p.mark.style) || p.runs.iter().any(|r| is(&r.props.style)),
-        _ if depth < 16 => b.lists().iter().any(|(_, _, list)| list.iter().any(|cb| uses_style(cb, id, depth + 1))),
+        Block::Para(p) => {
+            is(&p.props.style) || is(&p.mark.style) || p.runs.iter().any(|r| is(&r.props.style))
+        }
+        _ if depth < 16 => b
+            .lists()
+            .iter()
+            .any(|(_, _, list)| list.iter().any(|cb| uses_style(cb, id, depth + 1))),
         _ => false,
     }
 }
@@ -411,6 +664,18 @@ fn box_ids(p: &Paragraph) -> impl Iterator<Item = u32> + '_ {
 }
 
 impl Document {
+    /// Whether any story (the body, a header, a footer, a note or a text box) holds a tracked change, stopping at the first
+    /// block that does. A document with no tracked-change record has none, so its text is walked only when it keeps one.
+    pub fn has_tracked_change(&self) -> bool {
+        let holds = |b: &Arc<Block>| {
+            let mut found = false;
+            each_record_key(b, &mut |_| found = true);
+            found
+        };
+        !self.revisions.is_empty()
+            && (self.body.iter().any(holds)
+                || self.parts.values().any(|p| p.blocks.iter().any(holds)))
+    }
     /// Convert notes between footnotes and endnotes: footnotes (`foot`) become endnotes and
     /// endnotes (`end`) footnotes, both at once to swap them. Each note's kind changes, as do its
     /// reference marks wherever they are (the body, text boxes, the note's own mark) and the
@@ -421,7 +686,9 @@ impl Document {
         let flips: std::collections::HashSet<u32> = self
             .parts
             .iter()
-            .filter(|(_, p)| (foot && p.kind == PartKind::Footnote) || (end && p.kind == PartKind::Endnote))
+            .filter(|(_, p)| {
+                (foot && p.kind == PartKind::Footnote) || (end && p.kind == PartKind::Endnote)
+            })
             .map(|(id, _)| *id)
             .collect();
         if flips.is_empty() {
@@ -437,7 +704,11 @@ impl Document {
             };
             *s = Some(to.to_string());
         };
-        let refers = |p: &Paragraph| p.objects.iter().any(|o| matches!(o, InlineObject::NoteRef { id, .. } if flips.contains(id)));
+        let refers = |p: &Paragraph| {
+            p.objects
+                .iter()
+                .any(|o| matches!(o, InlineObject::NoteRef { id, .. } if flips.contains(id)))
+        };
         // In a paragraph: flip the converted notes' marks and their runs' reference style; in a
         // converted note's own story also the paragraph style.
         let convert = |p: &mut Paragraph, in_note: bool| {
@@ -450,7 +721,11 @@ impl Document {
                 if let InlineObject::NoteRef { kind, id, .. } = o
                     && flips.contains(id)
                 {
-                    *kind = if *kind == NoteKind::Footnote { NoteKind::Endnote } else { NoteKind::Footnote };
+                    *kind = if *kind == NoteKind::Footnote {
+                        NoteKind::Endnote
+                    } else {
+                        NoteKind::Footnote
+                    };
                     at.extend(offs.get(k).copied());
                 }
             }
@@ -481,7 +756,11 @@ impl Document {
         for (id, part) in self.parts.iter_mut() {
             let own = flips.contains(id);
             if own {
-                part.kind = if part.kind == PartKind::Footnote { PartKind::Endnote } else { PartKind::Footnote };
+                part.kind = if part.kind == PartKind::Footnote {
+                    PartKind::Endnote
+                } else {
+                    PartKind::Footnote
+                };
             }
             for b in part.blocks.iter_mut() {
                 if own || touches(b) {
@@ -496,8 +775,9 @@ impl Document {
     /// (`None`: the default style), in every story, tables included. Returns how many paragraphs
     /// changed. (Tables' own table styles are retargeted by the engine's table style deletion.)
     pub fn restyle(&mut self, from: &str, to: Option<String>) -> usize {
-        let stories: Vec<crate::StoryRef> =
-            std::iter::once(crate::StoryRef::Body).chain(self.parts.keys().map(|k| crate::StoryRef::Part(*k))).collect();
+        let stories: Vec<crate::StoryRef> = std::iter::once(crate::StoryRef::Body)
+            .chain(self.parts.keys().map(|k| crate::StoryRef::Part(*k)))
+            .collect();
         let mut n = 0;
         for s in stories {
             let Ok(bl) = self.story_mut(s) else { continue };
@@ -515,14 +795,25 @@ impl Document {
     pub fn insert_text(&mut self, pos: &Pos, s: &str, props: &CharProps) -> Result<Pos> {
         let p = self.para_mut(pos.story, &pos.path)?;
         let n = p.insert_text(pos.off, s, props)?;
-        Ok(Pos { off: pos.off + n, ..pos.clone() })
+        Ok(Pos {
+            off: pos.off + n,
+            ..pos.clone()
+        })
     }
 
     /// Insert an inline object at `pos`; returns the position after it.
-    pub fn insert_object(&mut self, pos: &Pos, obj: InlineObject, props: &CharProps) -> Result<Pos> {
+    pub fn insert_object(
+        &mut self,
+        pos: &Pos,
+        obj: InlineObject,
+        props: &CharProps,
+    ) -> Result<Pos> {
         let p = self.para_mut(pos.story, &pos.path)?;
         p.insert_object(pos.off, obj, props)?;
-        Ok(Pos { off: pos.off + crate::para::OBJ.len_utf8(), ..pos.clone() })
+        Ok(Pos {
+            off: pos.off + crate::para::OBJ.len_utf8(),
+            ..pos.clone()
+        })
     }
 
     /// Split the paragraph at `pos`; returns the start of the new (second) paragraph.
@@ -531,14 +822,27 @@ impl Document {
         let tail = self.para_mut(pos.story, &pos.path)?.split_off(pos.off)?;
         let bl = self.container_mut(pos.story, &pos.path)?;
         bl.insert((i + 1).min(bl.len()), para_block(tail));
-        Ok(Pos { story: pos.story, path: pos.path.with_last(i + 1), off: 0 })
+        Ok(Pos {
+            story: pos.story,
+            path: pos.path.with_last(i + 1),
+            off: 0,
+        })
     }
 
     /// Insert a block before the block at `path` (same container). A table that would nest
     /// deeper than [`MAX_TABLE_DEPTH`] is refused.
-    pub fn insert_block(&mut self, story: crate::StoryRef, path: &Path, block: Block) -> Result<()> {
-        if block.as_para().is_none() && path.depth().saturating_add(table_height(&block)) > MAX_TABLE_DEPTH {
-            return Err(DocError::Invalid(format!("tables can't nest more than {MAX_TABLE_DEPTH} deep")));
+    pub fn insert_block(
+        &mut self,
+        story: crate::StoryRef,
+        path: &Path,
+        block: Block,
+    ) -> Result<()> {
+        if block.as_para().is_none()
+            && path.depth().saturating_add(table_height(&block)) > MAX_TABLE_DEPTH
+        {
+            return Err(DocError::Invalid(format!(
+                "tables can't nest more than {MAX_TABLE_DEPTH} deep"
+            )));
         }
         let i = path.last();
         let bl = self.container_mut(story, path)?;
@@ -604,9 +908,15 @@ impl Document {
         if !kept.is_sorted() {
             kept.sort();
         }
-        let kept_in = |path: &Path| -> Vec<usize> { kept.iter().filter(|(p, _)| p == path).map(|(_, o)| *o).collect() };
+        let kept_in = |path: &Path| -> Vec<usize> {
+            kept.iter()
+                .filter(|(p, _)| p == path)
+                .map(|(_, o)| *o)
+                .collect()
+        };
         if a.path == b.path {
-            self.para_mut(a.story, &a.path)?.delete_except(a.off, b.off, &kept_in(&a.path))?;
+            self.para_mut(a.story, &a.path)?
+                .delete_except(a.off, b.off, &kept_in(&a.path))?;
             return Ok(a);
         }
         if a.path.parent() == b.path.parent() {
@@ -616,18 +926,25 @@ impl Document {
             let mut moved: Vec<(InlineObject, CharProps)> = Vec::new();
             // `kept` is sorted: one walk of each paragraph's objects and runs (#3614).
             for group in kept.chunk_by(|x, y| x.0 == y.0) {
-                let Some((path, _)) = group.first() else { continue };
+                let Some((path, _)) = group.first() else {
+                    continue;
+                };
                 if *path == a.path || *path == b.path {
                     continue;
                 }
-                let Some(p) = self.para(a.story, path) else { continue };
+                let Some(p) = self.para(a.story, path) else {
+                    continue;
+                };
                 let mut runs = p.run_ranges().peekable();
                 for (off, o) in p.objects_with_offsets() {
                     if group.binary_search_by_key(&off, |(_, k)| *k).is_err() {
                         continue;
                     }
                     while runs.next_if(|(r, _)| r.end <= off).is_some() {}
-                    let props = runs.peek().filter(|(r, _)| r.contains(&off)).map_or(&p.mark, |(_, c)| *c);
+                    let props = runs
+                        .peek()
+                        .filter(|(r, _)| r.contains(&off))
+                        .map_or(&p.mark, |(_, c)| *c);
                     moved.push((o.clone(), props.clone()));
                 }
             }
@@ -670,7 +987,10 @@ impl Document {
             pa.props = keep_props;
             let before = std::mem::replace(&mut pa.section, sect);
             // Only when a break went: finding the section walks the body and copies its break's paragraph (engine-keys).
-            if a.story == crate::StoryRef::Body && a.path.0.len() == 1 && (before.is_some() || !between.is_empty()) {
+            if a.story == crate::StoryRef::Body
+                && a.path.0.len() == 1
+                && (before.is_some() || !between.is_empty())
+            {
                 // Nearest first, as "link to previous" resolved them before the delete.
                 let following = self.section_mut(a.path.last());
                 for s in between.iter().rev().chain(before.iter()) {
@@ -682,25 +1002,38 @@ impl Document {
         // Different containers (range enters or leaves a table): clear text in every paragraph
         // inside, then remove the tables it covers whole (below).
         // Whether `b` is at its paragraph's end, before that paragraph is trimmed.
-        let b_at_end = self.para(b.story, &b.path).is_some_and(|p| p.len() == b.off);
+        let b_at_end = self
+            .para(b.story, &b.path)
+            .is_some_and(|p| p.len() == b.off);
         let paths = self.paths_between(&a, &b);
         for p in paths.iter().rev() {
             let (from, to) = {
-                let Some(para) = self.para(a.story, p) else { continue };
+                let Some(para) = self.para(a.story, p) else {
+                    continue;
+                };
                 let from = if *p == a.path { a.off } else { 0 };
                 let to = if *p == b.path { b.off } else { para.len() };
                 (from, to)
             };
-            self.para_mut(a.story, p)?.delete_except(from, to, &kept_in(p))?;
+            self.para_mut(a.story, p)?
+                .delete_except(from, to, &kept_in(p))?;
         }
         self.trim_regions(&a, &mut b)?;
         // Tables the range covers whole, in the innermost container holding both ends, go (#1198,
         // #1844): those strictly between the ends, the one `a` is in when it starts at that
         // table's very start, and the one `b` is in when it ends at that table's very end. A range
         // that is one table and nothing else only empties it (Word's Delete keeps the table).
-        let common = a.path.0.iter().zip(&b.path.0).take_while(|(x, y)| x == y).count();
+        let common = a
+            .path
+            .0
+            .iter()
+            .zip(&b.path.0)
+            .take_while(|(x, y)| x == y)
+            .count();
         let level = common - common % 3;
-        let (Some(&ia), Some(&ib)) = (a.path.0.get(level), b.path.0.get(level)) else { return Ok(a) };
+        let (Some(&ia), Some(&ib)) = (a.path.0.get(level), b.path.0.get(level)) else {
+            return Ok(a);
+        };
         let (ia, ib) = (ia as usize, ib as usize);
         if ia >= ib {
             return Ok(a);
@@ -715,13 +1048,26 @@ impl Document {
         let paths = self.para_paths(a.story);
         let inside = |i: usize| -> Vec<&Path> {
             let pre = block_path(i);
-            paths.iter().filter(|q| q.0.len() > pre.0.len() && q.0.starts_with(&pre.0)).collect()
+            paths
+                .iter()
+                .filter(|q| q.0.len() > pre.0.len() && q.0.starts_with(&pre.0))
+                .collect()
         };
         // A table with cells deeper than the paragraph walk goes has paragraphs `inside` never
         // lists, so where it starts or ends isn't known: it is never taken as covered.
-        let walked = |i: usize| self.container(a.story, &block_path(i)).and_then(|bl| bl.get(i)).is_some_and(|b| !deeper_than_walk(b, level / 3));
-        let a_covers = a.path.0.len() > level + 1 && a.off == 0 && walked(ia) && inside(ia).first() == Some(&&a.path);
-        let b_covers = b.path.0.len() > level + 1 && walked(ib) && inside(ib).last() == Some(&&b.path) && b_at_end;
+        let walked = |i: usize| {
+            self.container(a.story, &block_path(i))
+                .and_then(|bl| bl.get(i))
+                .is_some_and(|b| !deeper_than_walk(b, level / 3))
+        };
+        let a_covers = a.path.0.len() > level + 1
+            && a.off == 0
+            && walked(ia)
+            && inside(ia).first() == Some(&&a.path);
+        let b_covers = b.path.0.len() > level + 1
+            && walked(ib)
+            && inside(ib).last() == Some(&&b.path)
+            && b_at_end;
         let first = if a_covers { ia } else { ia + 1 };
         let last = if b_covers { ib } else { ib - 1 };
         let mut removed = 0;
@@ -742,11 +1088,27 @@ impl Document {
             }
         }
         // The paragraphs left between the ends join, as in a range within one container.
-        let at = if a_covers { Pos { story: a.story, path: block_path(ia), off: 0 } } else { a.clone() };
-        let end = if b_covers {
-            Pos { story: a.story, path: block_path((ib + 1).saturating_sub(removed)), off: 0 }
+        let at = if a_covers {
+            Pos {
+                story: a.story,
+                path: block_path(ia),
+                off: 0,
+            }
         } else {
-            Pos { story: a.story, path: block_path(ib.saturating_sub(removed)), off: 0 }
+            a.clone()
+        };
+        let end = if b_covers {
+            Pos {
+                story: a.story,
+                path: block_path((ib + 1).saturating_sub(removed)),
+                off: 0,
+            }
+        } else {
+            Pos {
+                story: a.story,
+                path: block_path(ib.saturating_sub(removed)),
+                off: 0,
+            }
         };
         let paras = |p: &Pos| p.path.0.len() == level + 1 && self.para(p.story, &p.path).is_some();
         if paras(&at) && paras(&end) && at.path <= end.path {
@@ -761,7 +1123,13 @@ impl Document {
     /// A range that leaves a container trims the regions at its ends: the blocks after `a`'s and before `b`'s go, so a
     /// drag from a paragraph into a quote's third line leaves no blank lines in the quote. Rewrites `b`'s index.
     fn trim_regions(&mut self, a: &Pos, b: &mut Pos) -> Result<()> {
-        let common = a.path.0.iter().zip(&b.path.0).take_while(|(x, y)| x == y).count();
+        let common = a
+            .path
+            .0
+            .iter()
+            .zip(&b.path.0)
+            .take_while(|(x, y)| x == y)
+            .count();
         let level = common - common % 3;
         let mut pa = a.path.clone();
         self.trim_end(a.story, &mut pa, level, false)?;
@@ -773,13 +1141,23 @@ impl Document {
 
     /// Trims the container regions the block at `path` is in, innermost outward and only below the shared level `level`:
     /// `before` drains the blocks in front of it and rewrites its index to 0, else the blocks after it go.
-    fn trim_end(&mut self, story: crate::StoryRef, path: &mut Path, level: usize, before: bool) -> Result<()> {
+    fn trim_end(
+        &mut self,
+        story: crate::StoryRef,
+        path: &mut Path,
+        level: usize,
+        before: bool,
+    ) -> Result<()> {
         let mut at = path.0.len().saturating_sub(1);
         while at > level && at >= 2 {
             // A container's cell list is the owner block's path, its region and cell 0.
             let owner_len = at - 2;
             let owner = Path(path.0[..owner_len].to_vec());
-            if self.block(story, &owner).and_then(Block::as_container).is_none() {
+            if self
+                .block(story, &owner)
+                .and_then(Block::as_container)
+                .is_none()
+            {
                 break;
             }
             let index = path.0[at] as usize;
@@ -787,7 +1165,11 @@ impl Document {
             if index >= bl.len() {
                 break;
             }
-            let doomed = if before { 0..index } else { index + 1..bl.len() };
+            let doomed = if before {
+                0..index
+            } else {
+                index + 1..bl.len()
+            };
             // A control marker whose other end is outside the range survives: leave the region alone.
             if bl[doomed.clone()].iter().any(|b| holds_control(b)) {
                 break;
@@ -824,6 +1206,8 @@ impl Document {
                 if para.mark.link.take().is_some() {
                     para.mark.style = style.filter(|s| s != "Hyperlink");
                 }
+                // An empty paragraph lays out from its mark alone, and `format` above left its counter as it was.
+                para.touch();
             }
         }
         Ok(())
@@ -842,7 +1226,12 @@ impl Document {
     }
 
     /// Apply `f` to the paragraph properties of every paragraph `a..b` covers ([`Self::para_paths_in`]).
-    pub fn format_paragraphs(&mut self, a: &Pos, b: &Pos, f: &dyn Fn(&mut ParaProps)) -> Result<()> {
+    pub fn format_paragraphs(
+        &mut self,
+        a: &Pos,
+        b: &Pos,
+        f: &dyn Fn(&mut ParaProps),
+    ) -> Result<()> {
         for p in self.para_paths_in(a, b) {
             let para = self.para_mut(a.story, &p)?;
             f(&mut para.props);
@@ -867,7 +1256,13 @@ impl Document {
 
     /// A copy of rows `rows` of the table at `tp`, with the cells of each that reach into grid
     /// columns `cols` (see [`crate::Table::slice`]), as a fragment holding that table.
-    pub fn copy_table_cells(&self, story: crate::StoryRef, tp: &Path, rows: (usize, usize), cols: (usize, usize)) -> Option<Fragment> {
+    pub fn copy_table_cells(
+        &self,
+        story: crate::StoryRef,
+        tp: &Path,
+        rows: (usize, usize),
+        cols: (usize, usize),
+    ) -> Option<Fragment> {
         let t = self.table(story, tp)?.slice(rows, cols);
         if t.rows.is_empty() {
             return None;
@@ -900,7 +1295,10 @@ impl Document {
                 return None;
             }
             let tp = Path(pre.to_vec());
-            if self.block(a.story, &tp).is_some_and(|b| b.as_para().is_none()) {
+            if self
+                .block(a.story, &tp)
+                .is_some_and(|b| b.as_para().is_none())
+            {
                 let paths = paths.get_or_insert_with(|| self.para_paths(a.story));
                 let mut inside = paths.iter().filter(|p| p.0.starts_with(pre));
                 if let Some(first) = inside.next() {
@@ -934,7 +1332,9 @@ impl Document {
             if out.contains_key(&id) {
                 continue;
             }
-            let Some(part) = self.parts.get(&id).filter(|p| p.kind == PartKind::TextBox) else { continue };
+            let Some(part) = self.parts.get(&id).filter(|p| p.kind == PartKind::TextBox) else {
+                continue;
+            };
             for b in &part.blocks {
                 each_para(b, 0, &mut |p| todo.extend(box_ids(p)));
             }
@@ -950,7 +1350,9 @@ impl Document {
             return out;
         }
         if a.path.parent() == b.path.parent() {
-            let Some(bl) = self.container(a.story, &a.path) else { return out };
+            let Some(bl) = self.container(a.story, &a.path) else {
+                return out;
+            };
             for i in a.path.last()..=b.path.last() {
                 let Some(blk) = bl.get(i) else { break };
                 match &**blk {
@@ -960,7 +1362,9 @@ impl Document {
                         let from = if i == a.path.last() { a.off } else { 0 };
                         let _ = p.delete(to.min(p.len()), p.len());
                         let _ = p.delete(0, from.min(p.len()));
-                        if i == b.path.last() && to < self.para(a.story, &b.path).map(Paragraph::len).unwrap_or(0) {
+                        if i == b.path.last()
+                            && to < self.para(a.story, &b.path).map(Paragraph::len).unwrap_or(0)
+                        {
                             p.section = None;
                         }
                         out.push(Block::Para(p));
@@ -994,7 +1398,13 @@ impl Document {
     /// Give every text box in `blocks` a new story of its own, copied from `parts` (or, for a
     /// fragment without them, from this document's text box of that id). A box whose story can't
     /// be found keeps no story rather than showing an unrelated one.
-    fn adopt_text_boxes(&mut self, blocks: &mut [Block], parts: &BTreeMap<u32, Part>, depth: usize, budget: &mut BoxBudget) {
+    fn adopt_text_boxes(
+        &mut self,
+        blocks: &mut [Block],
+        parts: &BTreeMap<u32, Part>,
+        depth: usize,
+        budget: &mut BoxBudget,
+    ) {
         let mut any = false;
         for b in blocks.iter() {
             each_para(b, 0, &mut |p| any |= box_ids(p).next().is_some());
@@ -1024,7 +1434,13 @@ impl Document {
     /// text boxes are shared with the source (copy-on-write), the others copied. A box showing a
     /// story it is inside, or whose story the paste's budget can't hold, gets none (CWE-400);
     /// only that box: a later box with a smaller story is still copied while the budget lasts.
-    fn adopt_text_box(&mut self, old: u32, parts: &BTreeMap<u32, Part>, depth: usize, budget: &mut BoxBudget) -> Option<u32> {
+    fn adopt_text_box(
+        &mut self,
+        old: u32,
+        parts: &BTreeMap<u32, Part>,
+        depth: usize,
+        budget: &mut BoxBudget,
+    ) -> Option<u32> {
         if depth >= MAX_BOX_DEPTH || budget.active.contains(&old) {
             return None;
         }
@@ -1032,12 +1448,17 @@ impl Document {
             budget.skipped = budget.skipped.saturating_add(1);
             return None;
         }
-        let src = parts.get(&old).or_else(|| self.parts.get(&old).filter(|p| p.kind == PartKind::TextBox))?;
+        let src = parts
+            .get(&old)
+            .or_else(|| self.parts.get(&old).filter(|p| p.kind == PartKind::TextBox))?;
         // Charge what the copy really allocates before making any of it: the block slots, and the
         // blocks holding text boxes (deep-copied below). The rest are shared `Arc`s, however many
         // boxes show them, so they cost nothing more. Worked out once per paste.
         let cost = *budget.costs.entry(old).or_insert_with(|| {
-            let slots = src.blocks.len().saturating_mul(std::mem::size_of::<Arc<Block>>());
+            let slots = src
+                .blocks
+                .len()
+                .saturating_mul(std::mem::size_of::<Arc<Block>>());
             src.blocks.iter().fold(slots, |a, b| match block_cost(b) {
                 (c, true) => a.saturating_add(c),
                 (_, false) => a,
@@ -1051,7 +1472,10 @@ impl Document {
         budget.stories -= 1;
         let src_blocks = src.blocks.clone();
         // The copy keeps its text direction and alignment, not its link (a copy stands alone).
-        let body = crate::TextBody { next: None, ..src.body };
+        let body = crate::TextBody {
+            next: None,
+            ..src.body
+        };
         budget.active.push(old);
         let mut blocks: Blocks = Vec::with_capacity(src_blocks.len());
         for b in src_blocks {
@@ -1075,10 +1499,14 @@ impl Document {
 
     /// Insert a fragment at `pos`; returns the position after the pasted content.
     pub fn insert_fragment(&mut self, pos: &Pos, frag: &Fragment) -> Result<Pos> {
+        // The text names the tracked-change records of the document it was copied in. One this document lacks (an undo or a
+        // reject took it away since) names nothing here: the text stays, no longer a change.
+        let mut frag = frag.clone();
+        frag.remap_records(&|key| self.revisions.contains_key(&key).then_some(key));
         // Tables that would nest deeper than the limit here become their paragraphs (#1596).
         let room = MAX_TABLE_DEPTH.saturating_sub(pos.path.depth());
         let mut blocks = Vec::with_capacity(frag.blocks.len());
-        for b in frag.blocks.iter().cloned() {
+        for b in std::mem::take(&mut frag.blocks) {
             fit_tables(b, room, &mut blocks);
         }
         if blocks.is_empty() {
@@ -1113,7 +1541,10 @@ impl Document {
             target.append(tail);
             target.props = keep;
             target.section = sect;
-            return Ok(Pos { off: pos.off + added, ..pos.clone() });
+            return Ok(Pos {
+                off: pos.off + added,
+                ..pos.clone()
+            });
         }
         // Multi-block: split, merge first into left part, last into right part.
         let after = self.split_paragraph(pos)?;
@@ -1149,13 +1580,25 @@ impl Document {
                 let sect = tail.section.clone();
                 r.append(tail);
                 r.section = sect;
-                Ok(Pos { story: pos.story, path: right, off })
+                Ok(Pos {
+                    story: pos.story,
+                    path: right,
+                    off,
+                })
             }
             Some(t @ (Block::Table(_) | Block::Container(_))) => {
                 self.insert_block(pos.story, &right, t)?;
-                Ok(Pos { story: pos.story, path: right.with_last(idx + 1), off: 0 })
+                Ok(Pos {
+                    story: pos.story,
+                    path: right.with_last(idx + 1),
+                    off: 0,
+                })
             }
-            None => Ok(Pos { story: pos.story, path: right, off: 0 }),
+            None => Ok(Pos {
+                story: pos.story,
+                path: right,
+                off: 0,
+            }),
         }
     }
 

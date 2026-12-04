@@ -306,7 +306,7 @@ export function CanvasThreadCard({ session, thread, active }) {
   };
   return (
     <div data-canvas-comment={thread.id} data-done={thread.resolved || undefined} data-active={active || undefined} tabIndex={-1} onMouseDown={activate}
-      className={`flex flex-col gap-2 rounded-md border bg-card p-2 text-[13px] text-card-foreground shadow-sm outline-none ${
+      className={`flex flex-col gap-2 rounded-island border bg-card p-2 text-[13px] text-card-foreground shadow-sm outline-none ${
         active ? 'border-ring' : ''} ${thread.resolved ? 'opacity-60' : ''}`}>
       {collapsed ? (
         <div className="flex items-center gap-1.5">
@@ -372,7 +372,7 @@ function Balloon({ session, b }) {
   const label = BALLOON_KIND[b.kind] ?? b.kind;
   return (
     <div data-canvas-balloon={b.kind} tabIndex={-1} onMouseDown={() => b.at && session.select(b.at, b.at)}
-      className="flex flex-col rounded-md border border-dashed bg-card px-2 py-1 text-[12px] text-card-foreground shadow-sm"
+      className="flex flex-col rounded-island border border-dashed bg-card px-2 py-1 text-[12px] text-card-foreground shadow-sm"
       style={{ borderLeft: `3px solid ${colorFor(b.author)}` }}>
       <span className="flex gap-1">
         <span className="truncate font-medium">{b.author || 'Author'}</span>
@@ -454,7 +454,7 @@ export function PageCards({ session: id, page, k, placement }) {
     .sort((a, b) => a.place.y - b.place.y);
   if (!threads.length) return null;
   return (
-    <Island data-canvas-comments={page} style={{ position: 'absolute', left: (placement.w + GAP_PT) * k, top: 0, width: CARD_W, pointerEvents: 'auto' }}>
+    <Island data-canvas-comments={page} className="z-cards" style={{ position: 'absolute', left: (placement.w + GAP_PT) * k, top: 0, width: CARD_W, pointerEvents: 'auto' }}>
       <CardsColumn session={session} threads={threads} k={k} mode={mode} active={activeComment()} />
     </Island>
   );

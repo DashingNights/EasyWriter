@@ -18,16 +18,37 @@ pub struct Grid {
 impl Grid {
     /// The grid of section `s` of `doc` (its default font size from the Normal style).
     pub fn of(doc: &Document, s: &ew_doc::SectionProps) -> Grid {
-        let Some(line) = s.grid_line_pitch() else { return Grid::default() };
-        let size = doc.styles.resolve_char(Some("Normal"), &CharProps::default()).size;
-        let font_size = if size.is_finite() { size.clamp(1.0, 1584.0) } else { 10.5 };
+        let Some(line) = s.grid_line_pitch() else {
+            return Grid::default();
+        };
+        let size = doc
+            .styles
+            .resolve_char(Some("Normal"), &CharProps::default())
+            .size;
+        let font_size = if size.is_finite() {
+            size.clamp(1.0, 1584.0)
+        } else {
+            10.5
+        };
         let chars = s.grid_char_pitch(font_size);
-        let snap_all = s.doc_grid.is_some_and(|g| g.kind == ew_doc::section::DocGridType::SnapToChars);
-        Grid { line: Some(line), chars, font_size, snap_all }
+        let snap_all = s
+            .doc_grid
+            .is_some_and(|g| g.kind == ew_doc::section::DocGridType::SnapToChars);
+        Grid {
+            line: Some(line),
+            chars,
+            font_size,
+            snap_all,
+        }
     }
     /// A cache key for paragraph layouts.
     pub fn key(&self) -> (u32, u32, u32, bool) {
-        (self.line.map_or(0, f32::to_bits), self.chars.map_or(0, f32::to_bits), self.font_size.to_bits(), self.snap_all)
+        (
+            self.line.map_or(0, f32::to_bits),
+            self.chars.map_or(0, f32::to_bits),
+            self.font_size.to_bits(),
+            self.snap_all,
+        )
     }
     /// `h` rounded up to whole line pitches (unchanged without a line grid).
     pub fn snap_height(&self, h: f32) -> f32 {
@@ -57,7 +78,9 @@ pub(super) fn snap_chars(b: &mut Builder, text: &str, grid: &Grid) {
         if !matches!(c.kind, ClKind::Text | ClKind::Space) || c.adv <= 0.0 {
             continue;
         }
-        let Some(ch) = text.get(c.start..).and_then(|t| t.chars().next()) else { continue };
+        let Some(ch) = text.get(c.start..).and_then(|t| t.chars().next()) else {
+            continue;
+        };
         let east_asian = is_east_asian(ch);
         // EasyWriter engine-fidelity-5: under a lines-and-characters grid every other character, spaces too, takes the
         // pitch's difference from the default size as extra spacing after it, more or less (probe chargrid-15: 2.0 pt more
@@ -72,10 +95,20 @@ pub(super) fn snap_chars(b: &mut Builder, text: &str, grid: &Grid) {
             continue;
         }
         let size = b.styles.get(c.style as usize).map_or(base, |st| st.size);
-        let cells = if east_asian { (size / base).round() } else { (c.adv / pitch - 0.01).ceil() }.clamp(1.0, 64.0);
+        let cells = if east_asian {
+            (size / base).round()
+        } else {
+            (c.adv / pitch - 0.01).ceil()
+        }
+        .clamp(1.0, 64.0);
         let adv = cells * pitch;
         let shift = (adv - c.adv) / 2.0;
-        for g in b.glyphs.get_mut(c.g0 as usize..c.g1 as usize).into_iter().flatten() {
+        for g in b
+            .glyphs
+            .get_mut(c.g0 as usize..c.g1 as usize)
+            .into_iter()
+            .flatten()
+        {
             g.dx += shift;
         }
         c.adv = adv;
@@ -118,8 +151,16 @@ pub(super) fn auto_space(b: &mut Builder, text: &str, de: bool, dn: bool) -> Vec
         if let Some((pk, pc, psize)) = prev
             && let Some(side) = crate::kinsoku::auto_space(pc, first, de, dn)
         {
-            let asian = if side == crate::kinsoku::AsianSide::Left { psize } else { size };
-            let gap = if asian.is_finite() { (asian / 4.0).clamp(0.0, 400.0) } else { 0.0 };
+            let asian = if side == crate::kinsoku::AsianSide::Left {
+                psize
+            } else {
+                size
+            };
+            let gap = if asian.is_finite() {
+                (asian / 4.0).clamp(0.0, 400.0)
+            } else {
+                0.0
+            };
             if let Some(pc) = b.clusters.get_mut(pk) {
                 pc.adv += gap;
                 out.push((pk, gap));
@@ -151,7 +192,11 @@ pub struct Exclusion {
 impl Exclusion {
     /// Whether this area keeps text out of the row, including exact top contact for tables.
     pub(super) fn intersects_row(&self, top: f32, h: f32, table_h: f32, lo: f32, hi: f32) -> bool {
-        let reaches = if self.table { self.top <= top + table_h } else { self.top < top + h };
+        let reaches = if self.table {
+            self.top <= top + table_h
+        } else {
+            self.top < top + h
+        };
         self.bottom > top && reaches && self.right > lo && self.left < hi
     }
 }
@@ -159,5 +204,6 @@ impl Exclusion {
 /// Text Word sets in the East Asian font: CJK ideographs, kana, bopomofo, CJK punctuation and
 /// fullwidth forms, and Hangul.
 pub(super) fn east_asian(c: char) -> bool {
-    crate::kinsoku::is_east_asian(c) || matches!(u32::from(c), 0x1100..=0x11FF | 0x3130..=0x318F | 0xAC00..=0xD7AF)
+    crate::kinsoku::is_east_asian(c)
+        || matches!(u32::from(c), 0x1100..=0x11FF | 0x3130..=0x318F | 0xAC00..=0xD7AF)
 }

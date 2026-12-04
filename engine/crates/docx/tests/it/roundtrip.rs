@@ -2,17 +2,25 @@
 
 use std::sync::Arc;
 use ew_doc::fill::Fill;
+use ew_doc::shape::{LegacyExtra, top_paint};
 
 use ew_doc::numbering::ListKind;
 use ew_doc::para::{Anchor, Float, FloatAlign, NoteKind, ShapeKind, Wrap};
 use ew_doc::props::{
-    Align, Border, BorderStyle, Borders, CharProps, HeightRule, Highlight, LineSpacing, NumRef, ParaProps, Rgb, RowProps, TabAlign, TabLeader,
-    TabStop, TableLook, TextColor, TextDirection, Underline, VAlign, VMerge, VertAlign,
+    Align, Border, BorderStyle, Borders, CharProps, HeightRule, Highlight, LineSpacing, NumRef,
+    ParaProps, Rgb, RowProps, TabAlign, TabLeader, TabStop, TableLook, TextColor, TextDirection,
+    Underline, VAlign, VMerge, VertAlign,
 };
-use ew_doc::section::{Columns, DocGrid, DocGridType, LineNumberRestart, LineNumbering, NumFormat, PageVAlign, SectionProps, SectionStart};
+use ew_doc::section::{
+    Columns, DocGrid, DocGridType, LineNumberRestart, LineNumbering, NumFormat, PageVAlign,
+    SectionProps, SectionStart,
+};
 use ew_doc::styles::{Style, StyleKind};
 use ew_doc::table::{Cell, Table};
-use ew_doc::{Block, Blocks, Comment, Document, InlineObject, Paragraph, PartKind, Revision, RevisionKind, Source, Watermark, para_block};
+use ew_doc::{
+    Block, Blocks, Comment, Document, InlineObject, Paragraph, PartKind, Revision, RevisionKind,
+    Source, Watermark, para_block,
+};
 
 fn rt(doc: &Document) -> Document {
     let bytes = ew_docx::write(doc).expect("write");
@@ -40,7 +48,14 @@ fn unstacked(mut doc: Document) -> Document {
 
 fn part_text(doc: &Document, id: Option<u32>) -> String {
     id.and_then(|i| doc.parts.get(&i))
-        .map(|p| p.blocks.iter().filter_map(|b| b.as_para()).map(|p| p.plain_text()).collect::<Vec<_>>().join("\n"))
+        .map(|p| {
+            p.blocks
+                .iter()
+                .filter_map(|b| b.as_para())
+                .map(|p| p.plain_text())
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
         .unwrap_or_default()
 }
 
@@ -61,7 +76,9 @@ fn para_runs(runs: &[(&str, CharProps)]) -> Paragraph {
 }
 
 fn tiny_png() -> Vec<u8> {
-    let img = image::RgbaImage::from_fn(3, 2, |x, y| image::Rgba([x as u8 * 80, y as u8 * 120, 200, 255]));
+    let img = image::RgbaImage::from_fn(3, 2, |x, y| {
+        image::Rgba([x as u8 * 80, y as u8 * 120, 200, 255])
+    });
     let mut out = std::io::Cursor::new(Vec::new());
     img.write_to(&mut out, image::ImageFormat::Png).unwrap();
     out.into_inner()
@@ -81,10 +98,15 @@ fn every_char_prop_round_trips() {
         underline_color: Some(Rgb(1, 2, 3)),
         strike: Some(true),
         double_strike: Some(false),
-        color: Some(TextColor::Rgb(Rgb(0xAA, 0x10, 0x20))),
+        color: Some(TextColor::Rgb(Rgb(0xaa, 0x10, 0x20))),
         highlight: Some(Highlight::Turquoise),
-        shading: Some(Rgb(0xEE, 0xEE, 0x00)),
-        border: Some(Border { style: BorderStyle::Double, width: 1.5, color: Some(Rgb(0xC0, 0, 0)), space: 2.0 }),
+        shading: Some(Rgb(0xee, 0xee, 0x00)),
+        border: Some(Border {
+            style: BorderStyle::Double,
+            width: 1.5,
+            color: Some(Rgb(0xc0, 0, 0)),
+            space: 2.0,
+        }),
         vert_align: Some(VertAlign::Superscript),
         caps: Some(true),
         small_caps: Some(false),
@@ -95,12 +117,19 @@ fn every_char_prop_round_trips() {
         position: Some(3.0),
         kern: Some(8.0),
         em: Some(ew_doc::props::EmphasisMark::Dot),
-        ligatures: Some(ew_doc::props::Ligatures { standard: true, historical: true, ..Default::default() }),
+        ligatures: Some(ew_doc::props::Ligatures {
+            standard: true,
+            historical: true,
+            ..Default::default()
+        }),
         num_form: Some(ew_doc::props::NumForm::OldStyle),
         num_spacing: Some(ew_doc::props::NumSpacing::Tabular),
         stylistic_set: Some(3),
         contextual_alternates: Some(false),
-        fit_text: Some(ew_doc::props::FitText { width: 72.0, id: Some(7) }),
+        fit_text: Some(ew_doc::props::FitText {
+            width: 72.0,
+            id: Some(7),
+        }),
         outline: Some(true),
         shadow: Some(true),
         emboss: Some(false),
@@ -109,12 +138,24 @@ fn every_char_prop_round_trips() {
         text_effects: Some(Box::new(ew_doc::wordart::TextEffects {
             fill: Some(ew_doc::wordart::TextFill::Gradient {
                 stops: vec![
-                    ew_doc::wordart::GradStop { pos: 0.0, color: Rgb(0x15, 0x60, 0x82), transparency: 0.0 },
-                    ew_doc::wordart::GradStop { pos: 100.0, color: Rgb(0xE9, 0x71, 0x32), transparency: 25.0 },
+                    ew_doc::wordart::GradStop {
+                        pos: 0.0,
+                        color: Rgb(0x15, 0x60, 0x82),
+                        transparency: 0.0,
+                    },
+                    ew_doc::wordart::GradStop {
+                        pos: 100.0,
+                        color: Rgb(0xe9, 0x71, 0x32),
+                        transparency: 25.0,
+                    },
                 ],
                 angle: 90.0,
             }),
-            outline: Some(ew_doc::wordart::TextOutline { color: Some(Rgb(0x0E, 0x28, 0x41)), width: 1.5, transparency: 0.0 }),
+            outline: Some(ew_doc::wordart::TextOutline {
+                color: Some(Rgb(0x0e, 0x28, 0x41)),
+                width: 1.5,
+                transparency: 0.0,
+            }),
             shadow: Some(ew_doc::effects::Shadow {
                 color: Rgb::BLACK,
                 transparency: 60.0,
@@ -123,7 +164,11 @@ fn every_char_prop_round_trips() {
                 angle: 45.0,
                 rot_with_shape: false,
             }),
-            glow: Some(ew_doc::effects::Glow { color: Rgb(0x0F, 0x9E, 0xD5), size: 5.0, transparency: 40.0 }),
+            glow: Some(ew_doc::effects::Glow {
+                color: Rgb(0x0f, 0x9e, 0xd5),
+                size: 5.0,
+                transparency: 40.0,
+            }),
             reflection: Some(ew_doc::wordart::Reflection::default()),
         })),
         lang: Some("fr-FR".into()),
@@ -149,9 +194,17 @@ fn every_char_prop_round_trips() {
         del: None,
         fmt_change: None,
     };
-    let auto =
-        CharProps { color: Some(TextColor::Auto), highlight: Some(Highlight::None), vert_align: Some(VertAlign::Subscript), ..Default::default() };
-    let d = doc_with(vec![para_runs(&[("plain ", CharProps::default()), ("everything", all.clone()), (" auto", auto.clone())])]);
+    let auto = CharProps {
+        color: Some(TextColor::Auto),
+        highlight: Some(Highlight::None),
+        vert_align: Some(VertAlign::Subscript),
+        ..Default::default()
+    };
+    let d = doc_with(vec![para_runs(&[
+        ("plain ", CharProps::default()),
+        ("everything", all.clone()),
+        (" auto", auto.clone()),
+    ])]);
     let r = rt(&d);
     let p = paras(&r)[0];
     assert_eq!(p.text, "plain everything auto");
@@ -163,7 +216,12 @@ fn every_char_prop_round_trips() {
 
 #[test]
 fn every_para_prop_round_trips() {
-    let b = Border { style: BorderStyle::Double, width: 0.75, color: Some(Rgb(9, 8, 7)), space: 4.0 };
+    let b = Border {
+        style: BorderStyle::Double,
+        width: 0.75,
+        color: Some(Rgb(9, 8, 7)),
+        space: 4.0,
+    };
     let pp = ParaProps {
         style: Some("Heading1".into()),
         align: Some(Align::Justify),
@@ -188,14 +246,41 @@ fn every_para_prop_round_trips() {
         collapsed: Some(true),
         numbering: Some(NumRef { num: 0, level: 0 }),
         tabs: Some(vec![
-            TabStop { pos: 72.0, align: TabAlign::Center, leader: TabLeader::Dot },
-            TabStop { pos: 144.0, align: TabAlign::Right, leader: TabLeader::None },
-            TabStop { pos: 200.0, align: TabAlign::Decimal, leader: TabLeader::Underscore },
-            TabStop { pos: 216.0, align: TabAlign::Clear, leader: TabLeader::None },
-            TabStop { pos: 250.0, align: TabAlign::Bar, leader: TabLeader::MiddleDot },
+            TabStop {
+                pos: 72.0,
+                align: TabAlign::Center,
+                leader: TabLeader::Dot,
+            },
+            TabStop {
+                pos: 144.0,
+                align: TabAlign::Right,
+                leader: TabLeader::None,
+            },
+            TabStop {
+                pos: 200.0,
+                align: TabAlign::Decimal,
+                leader: TabLeader::Underscore,
+            },
+            TabStop {
+                pos: 216.0,
+                align: TabAlign::Clear,
+                leader: TabLeader::None,
+            },
+            TabStop {
+                pos: 250.0,
+                align: TabAlign::Bar,
+                leader: TabLeader::MiddleDot,
+            },
         ]),
-        shading: Some(Rgb(0xDD, 0xEE, 0xFF)),
-        borders: Some(Borders { top: Some(b), left: Some(Border::single(0.5)), bottom: Some(b), right: None, between: Some(b), inside_v: None }),
+        shading: Some(Rgb(0xdd, 0xee, 0xff)),
+        borders: Some(Borders {
+            top: Some(b),
+            left: Some(Border::single(0.5)),
+            bottom: Some(b),
+            right: None,
+            between: Some(b),
+            inside_v: None,
+        }),
         suppress_hyphens: Some(true),
         suppress_line_numbers: Some(true),
         bidi: Some(false),
@@ -228,15 +313,36 @@ fn every_para_prop_round_trips() {
         snap_to_grid: Some(false),
     };
     let variants = [
-        ParaProps { line_spacing: Some(LineSpacing::AtLeast(14.0)), indent_first: Some(24.0), align: Some(Align::Center), ..Default::default() },
-        ParaProps { line_spacing: Some(LineSpacing::Exactly(20.0)), align: Some(Align::Right), ..Default::default() },
-        ParaProps { align: Some(Align::Distribute), ..Default::default() },
-        ParaProps { kinsoku: Some(true), word_wrap: Some(true), auto_space_dn: Some(false), ..Default::default() },
+        ParaProps {
+            line_spacing: Some(LineSpacing::AtLeast(14.0)),
+            indent_first: Some(24.0),
+            align: Some(Align::Center),
+            ..Default::default()
+        },
+        ParaProps {
+            line_spacing: Some(LineSpacing::Exactly(20.0)),
+            align: Some(Align::Right),
+            ..Default::default()
+        },
+        ParaProps {
+            align: Some(Align::Distribute),
+            ..Default::default()
+        },
+        ParaProps {
+            kinsoku: Some(true),
+            word_wrap: Some(true),
+            auto_space_dn: Some(false),
+            ..Default::default()
+        },
         ParaProps::default(),
     ];
     let mut ps = vec![Paragraph::with_text("main", CharProps::default())];
     ps[0].props = pp.clone();
-    ps[0].mark = CharProps { bold: Some(true), size: Some(14.0), ..Default::default() };
+    ps[0].mark = CharProps {
+        bold: Some(true),
+        size: Some(14.0),
+        ..Default::default()
+    };
     for v in &variants {
         let mut p = Paragraph::with_text("v", CharProps::default());
         p.props = v.clone();
@@ -245,7 +351,14 @@ fn every_para_prop_round_trips() {
     let r = rt(&doc_with(ps));
     let got = paras(&r);
     assert_eq!(got[0].props, pp);
-    assert_eq!(got[0].mark, CharProps { bold: Some(true), size: Some(14.0), ..Default::default() });
+    assert_eq!(
+        got[0].mark,
+        CharProps {
+            bold: Some(true),
+            size: Some(14.0),
+            ..Default::default()
+        }
+    );
     for (i, v) in variants.iter().enumerate() {
         assert_eq!(&got[i + 1].props, v, "variant {i}");
     }
@@ -262,8 +375,16 @@ fn styles_and_lists_round_trip() {
         based_on: Some("Normal".into()),
         next: Some("Normal".into()),
         linked: Some("MyStyleChar".into()),
-        para: ParaProps { space_after: Some(3.0), align: Some(Align::Center), ..Default::default() },
-        chr: CharProps { italic: Some(true), color: Some(TextColor::Rgb(Rgb(1, 2, 3))), ..Default::default() },
+        para: ParaProps {
+            space_after: Some(3.0),
+            align: Some(Align::Center),
+            ..Default::default()
+        },
+        chr: CharProps {
+            italic: Some(true),
+            color: Some(TextColor::Rgb(Rgb(1, 2, 3))),
+            ..Default::default()
+        },
         priority: Some(5),
         quick: true,
         hidden: false,
@@ -278,7 +399,10 @@ fn styles_and_lists_round_trip() {
         name: "My Style Char".into(),
         kind: StyleKind::Character,
         linked: Some("MyStyle".into()),
-        chr: CharProps { italic: Some(true), ..Default::default() },
+        chr: CharProps {
+            italic: Some(true),
+            ..Default::default()
+        },
         hidden: true,
         ..Default::default()
     });
@@ -291,7 +415,10 @@ fn styles_and_lists_round_trip() {
     let mut ps = Vec::new();
     for (i, num) in [bullets, nums, nums, outline].iter().enumerate() {
         let mut p = Paragraph::with_text(&format!("item {i}"), CharProps::default());
-        p.props.numbering = Some(NumRef { num: *num, level: (i % 2) as u8 });
+        p.props.numbering = Some(NumRef {
+            num: *num,
+            level: (i % 2) as u8,
+        });
         p.props.style = Some("MyStyle".into());
         ps.push(p);
     }
@@ -304,7 +431,13 @@ fn styles_and_lists_round_trip() {
         assert_eq!(r.styles.get(&s.id), Some(s), "style {}", s.id);
     }
     assert_eq!(r.styles.styles.len(), d.styles.styles.len());
-    assert_eq!(paras(&r)[1].props.numbering, Some(NumRef { num: nums, level: 1 }));
+    assert_eq!(
+        paras(&r)[1].props.numbering,
+        Some(NumRef {
+            num: nums,
+            level: 1
+        })
+    );
 }
 
 #[test]
@@ -316,30 +449,59 @@ fn tables_with_merges_round_trip() {
     t.props.borders = Some(Borders::all(Border::single(0.5)));
     t.props.cell_margins = Some([1.0, 5.4, 1.0, 5.4]);
     t.props.fixed = true;
-    t.props.look = TableLook { header_row: true, total_row: true, banded_rows: false, first_column: false, last_column: true, banded_columns: true };
+    t.props.look = TableLook {
+        header_row: true,
+        total_row: true,
+        banded_rows: false,
+        first_column: false,
+        last_column: true,
+        banded_columns: true,
+    };
     t.props.shading = Some(Rgb(1, 1, 1));
     t.props.caption = Some("Sales".into());
-    t.rows[0].props = RowProps { height: Some(20.0), height_rule: HeightRule::Exact, header: true, cant_split: true, ..Default::default() };
-    t.rows[1].props = RowProps { height: Some(15.0), height_rule: HeightRule::AtLeast, ..Default::default() };
+    t.rows[0].props = RowProps {
+        height: Some(20.0),
+        height_rule: HeightRule::Exact,
+        header: true,
+        cant_split: true,
+        ..Default::default()
+    };
+    t.rows[1].props = RowProps {
+        height: Some(15.0),
+        height_rule: HeightRule::AtLeast,
+        ..Default::default()
+    };
     t.merge(0, 0, 0, 1); // horizontal
     t.merge(1, 2, 2, 2); // vertical
     {
         let c = &mut t.rows[1].cells[0];
-        c.props.shading = Some(Rgb(0xFF, 0, 0));
+        c.props.shading = Some(Rgb(0xff, 0, 0));
         c.props.valign = Some(VAlign::Bottom);
         c.props.text_direction = TextDirection::Up;
         c.props.no_wrap = true;
         c.props.margins = Some([2.0, 3.0, 4.0, 5.0]);
         c.props.width = None;
         c.props.width_pct = Some(40.0);
-        c.props.borders = Some(Borders::box_(Border { style: BorderStyle::Dashed, width: 1.0, color: Some(Rgb(0, 0, 255)), space: 0.0 }));
-        c.blocks = vec![para_block(Paragraph::with_text("red", CharProps::default()))];
+        c.props.borders = Some(Borders::box_(Border {
+            style: BorderStyle::Dashed,
+            width: 1.0,
+            color: Some(Rgb(0, 0, 255)),
+            space: 0.0,
+        }));
+        c.blocks = vec![para_block(Paragraph::with_text(
+            "red",
+            CharProps::default(),
+        ))];
     }
     // Nested table in a cell (followed by the required paragraph).
     let inner = Table::new(1, 2, 100.0);
     t.rows[2].cells[0].blocks = vec![Arc::new(Block::Table(inner)), para_block(Paragraph::new())];
     let mut d = Document::new();
-    d.body = vec![para_block(Paragraph::with_text("before", CharProps::default())), Arc::new(Block::Table(t.clone())), para_block(Paragraph::new())];
+    d.body = vec![
+        para_block(Paragraph::with_text("before", CharProps::default())),
+        Arc::new(Block::Table(t.clone())),
+        para_block(Paragraph::new()),
+    ];
     let r = rt(&d);
     let got = r.body[1].as_table().expect("table");
     assert_eq!(got.props, t.props);
@@ -364,14 +526,33 @@ fn sections_headers_footers_round_trip() {
         let mut p = Paragraph::with_text("Page ", CharProps::default());
         p.insert_object(
             5,
-            InlineObject::Field { instr: instr.into(), result: "1".into(), locked: false, dirty: false, code: false, form: String::new() },
+            InlineObject::Field {
+                instr: instr.into(),
+                result: "1".into(),
+                locked: false,
+                dirty: false,
+                code: false,
+                form: String::new(),
+            },
             &CharProps::default(),
         )
         .unwrap();
         p
     };
-    let h1 = d.add_part(PartKind::Header, vec![para_block(Paragraph::with_text("Header one", CharProps::default()))]);
-    let hf = d.add_part(PartKind::Header, vec![para_block(Paragraph::with_text("First page header", CharProps::default()))]);
+    let h1 = d.add_part(
+        PartKind::Header,
+        vec![para_block(Paragraph::with_text(
+            "Header one",
+            CharProps::default(),
+        ))],
+    );
+    let hf = d.add_part(
+        PartKind::Header,
+        vec![para_block(Paragraph::with_text(
+            "First page header",
+            CharProps::default(),
+        ))],
+    );
     let f1 = d.add_part(PartKind::Footer, vec![para_block(page("PAGE"))]);
     let f2 = d.add_part(PartKind::Footer, vec![para_block(page("NUMPAGES"))]);
     let mut s1 = SectionProps {
@@ -380,46 +561,103 @@ fn sections_headers_footers_round_trip() {
         page_num_format: NumFormat::UpperRoman,
         valign: PageVAlign::Center,
         page_borders: Some(Borders::box_(Border::single(1.0))),
-        line_numbers: Some(LineNumbering { count_by: 5, start: 1, distance: 18.0, restart: LineNumberRestart::Section }),
+        line_numbers: Some(LineNumbering {
+            count_by: 5,
+            start: 1,
+            distance: 18.0,
+            restart: LineNumberRestart::Section,
+        }),
         gutter: 18.0,
         // #391: a line and character grid (Word writes `w:docGrid` even without a grid).
-        doc_grid: Some(DocGrid { kind: DocGridType::LinesAndChars, line_pitch: 17.5, char_space: -1843 }),
+        doc_grid: Some(DocGrid {
+            kind: DocGridType::LinesAndChars,
+            line_pitch: 17.5,
+            char_space: -1843,
+        }),
         ..Default::default()
     };
     s1.headers.default = Some(h1);
     s1.headers.first = Some(hf);
     s1.footers.default = Some(f1);
-    let mut s2 = SectionProps { start: SectionStart::OddPage, rtl: true, doc_grid: Some(DocGrid::default()), ..Default::default() };
+    let mut s2 = SectionProps {
+        start: SectionStart::OddPage,
+        rtl: true,
+        doc_grid: Some(DocGrid::default()),
+        ..Default::default()
+    };
     s2.set_landscape(true);
-    s2.columns = Columns { count: 2, space: 24.0, separator: true, widths: Vec::new() };
+    s2.columns = Columns {
+        count: 2,
+        space: 24.0,
+        separator: true,
+        widths: Vec::new(),
+    };
     s2.footers.default = Some(f2);
     s2.headers.default = Some(h1);
     let mut p1 = Paragraph::with_text("Section one", CharProps::default());
     p1.section = Some(Box::new(s1.clone()));
-    let mut s3 = SectionProps { start: SectionStart::Continuous, ..Default::default() };
-    s3.columns = Columns { count: 2, space: 10.0, separator: false, widths: vec![(200.0, 20.0), (248.0, 0.0)] };
+    let mut s3 = SectionProps {
+        start: SectionStart::Continuous,
+        ..Default::default()
+    };
+    s3.columns = Columns {
+        count: 2,
+        space: 10.0,
+        separator: false,
+        widths: vec![(200.0, 20.0), (248.0, 0.0)],
+    };
     let mut p2 = Paragraph::with_text("Section two", CharProps::default());
     p2.section = Some(Box::new(s2.clone()));
-    d.body = vec![para_block(p1), para_block(p2), para_block(Paragraph::with_text("Last", CharProps::default()))];
+    d.body = vec![
+        para_block(p1),
+        para_block(p2),
+        para_block(Paragraph::with_text("Last", CharProps::default())),
+    ];
     d.last_section = s3.clone();
     let r = rt(&d);
     let secs = r.sections();
     assert_eq!(secs.len(), 3);
-    let strip = |s: &SectionProps| SectionProps { headers: Default::default(), footers: Default::default(), ..s.clone() };
+    let strip = |s: &SectionProps| SectionProps {
+        headers: Default::default(),
+        footers: Default::default(),
+        ..s.clone()
+    };
     assert_eq!(strip(secs[0].1), strip(&s1));
     assert_eq!(strip(secs[1].1), strip(&s2));
     assert_eq!(strip(secs[2].1), strip(&s3));
     assert!(secs[1].1.landscape);
     assert_eq!(part_text(&r, secs[0].1.headers.default), "Header one");
     assert_eq!(part_text(&r, secs[0].1.headers.first), "First page header");
-    assert_eq!(secs[0].1.headers.default, secs[1].1.headers.default, "shared header part stays shared");
-    let fp = r.parts.get(&secs[0].1.footers.default.unwrap()).unwrap().blocks[0].as_para().unwrap();
+    assert_eq!(
+        secs[0].1.headers.default, secs[1].1.headers.default,
+        "shared header part stays shared"
+    );
+    let fp = r
+        .parts
+        .get(&secs[0].1.footers.default.unwrap())
+        .unwrap()
+        .blocks[0]
+        .as_para()
+        .unwrap();
     assert_eq!(
         fp.objects,
-        vec![InlineObject::Field { instr: "PAGE".into(), result: "1".into(), locked: false, dirty: false, code: false, form: String::new() }]
+        vec![InlineObject::Field {
+            instr: "PAGE".into(),
+            result: "1".into(),
+            locked: false,
+            dirty: false,
+            code: false,
+            form: String::new()
+        }]
     );
     assert_eq!(part_text(&r, secs[1].1.footers.default), "Page 1");
-    assert_eq!(r.parts.get(&secs[0].1.headers.default.unwrap()).unwrap().kind, PartKind::Header);
+    assert_eq!(
+        r.parts
+            .get(&secs[0].1.headers.default.unwrap())
+            .unwrap()
+            .kind,
+        PartKind::Header
+    );
 }
 
 #[test]
@@ -433,21 +671,34 @@ fn images_round_trip() {
         h: 48.0,
         alt: "A tiny picture".into(),
         // Room for a shadow: kept through save and load.
-        float: Float { effect: [12.0, 12.0, 27.0, 27.0], ..Default::default() },
+        float: Float {
+            effect: [12.0, 12.0, 27.0, 27.0],
+            ..Default::default()
+        },
         crop: [0.1, 0.0, 0.25, 0.05],
         ole: None,
         ..Default::default()
-    }.build();
+    }
+    .build();
     let floating = ew_doc::para::Picture {
         media: key.clone(),
         w: 100.0,
         h: 50.0,
         alt: String::new(),
-        float: Float { wrap: Wrap::Square, h_rel: Anchor::Page, v_rel: Anchor::Margin, x: 36.0, y: 12.5, dist: 9.0, ..Default::default() },
+        float: Float {
+            wrap: Wrap::Square,
+            h_rel: Anchor::Page,
+            v_rel: Anchor::Margin,
+            x: 36.0,
+            y: 12.5,
+            dist: 9.0,
+            ..Default::default()
+        },
         crop: [0.0; 4],
         ole: None,
         ..Default::default()
-    }.build();
+    }
+    .build();
     let aligned = ew_doc::para::Picture {
         media: key.clone(),
         w: 20.0,
@@ -467,25 +718,45 @@ fn images_round_trip() {
         crop: [0.0; 4],
         ole: None,
         ..Default::default()
-    }.build();
+    }
+    .build();
     let mut floats = vec![floating.clone(), aligned];
-    for wrap in [Wrap::Tight, Wrap::Through, Wrap::TopAndBottom, Wrap::BehindText, Wrap::InFrontOfText] {
-        floats.push(ew_doc::para::Picture {
-            media: key.clone(),
-            w: 10.0,
-            h: 10.0,
-            alt: String::new(),
-            float: Float { wrap, h_rel: Anchor::Column, v_rel: Anchor::Paragraph, x: 0.0, y: 0.0, dist: 0.0, ..Default::default() },
-            crop: [0.0; 4],
-            ole: None,
-            ..Default::default()
-        }.build());
+    for wrap in [
+        Wrap::Tight,
+        Wrap::Through,
+        Wrap::TopAndBottom,
+        Wrap::BehindText,
+        Wrap::InFrontOfText,
+    ] {
+        floats.push(
+            ew_doc::para::Picture {
+                media: key.clone(),
+                w: 10.0,
+                h: 10.0,
+                alt: String::new(),
+                float: Float {
+                    wrap,
+                    h_rel: Anchor::Column,
+                    v_rel: Anchor::Paragraph,
+                    x: 0.0,
+                    y: 0.0,
+                    dist: 0.0,
+                    ..Default::default()
+                },
+                crop: [0.0; 4],
+                ole: None,
+                ..Default::default()
+            }
+            .build(),
+        );
     }
     let mut p = Paragraph::with_text("pic: ", CharProps::default());
-    p.insert_object(5, inline.clone(), &CharProps::default()).unwrap();
+    p.insert_object(5, inline.clone(), &CharProps::default())
+        .unwrap();
     for f in &floats {
         let end = p.len();
-        p.insert_object(end, f.clone(), &CharProps::default()).unwrap();
+        p.insert_object(end, f.clone(), &CharProps::default())
+            .unwrap();
     }
     d.body = vec![para_block(p)];
     let r = unstacked(rt(&d));
@@ -493,7 +764,10 @@ fn images_round_trip() {
     let mut expect = vec![inline];
     expect.extend(floats);
     assert_eq!(got.objects, expect);
-    assert_eq!(r.media.get(&key).map(|b| b.as_slice()), Some(png.as_slice()));
+    assert_eq!(
+        r.media.get(&key).map(|b| b.as_slice()),
+        Some(png.as_slice())
+    );
     assert_eq!(r.media.len(), 1);
 }
 
@@ -501,31 +775,80 @@ fn images_round_trip() {
 /// (`a:ln` with the sketch extension, `a:effectLst`, `a:scene3d`, `a:sp3d`).
 #[test]
 fn picture_outline_and_effects_round_trip() {
-    use ew_doc::effects::{Bevel, BevelKind, Glow, Reflection, Rotation3d, Shadow, ShapeEffects};
+    use ew_doc::effects::{
+        Bevel, BevelKind, Glow, Reflection, Rotation3d, Shadow, ShapeEffects,
+    };
     use ew_doc::line_dash::{LineDash, Outline, Sketch};
     let mut d = Document::new();
     let key = d.add_media(tiny_png(), "png");
     let fx = ShapeEffects {
-        shadow: Some(Shadow { color: Rgb(0x10, 0x20, 0x30), transparency: 60.0, blur: 4.0, distance: 3.0, angle: 45.0, rot_with_shape: false }),
-        glow: Some(Glow { color: Rgb(0x15, 0x60, 0x82), size: 8.0, transparency: 60.0 }),
+        shadow: Some(Shadow {
+            color: Rgb(0x10, 0x20, 0x30),
+            transparency: 60.0,
+            blur: 4.0,
+            distance: 3.0,
+            angle: 45.0,
+            rot_with_shape: false,
+        }),
+        glow: Some(Glow {
+            color: Rgb(0x15, 0x60, 0x82),
+            size: 8.0,
+            transparency: 60.0,
+        }),
         soft_edge: Some(2.5),
-        inner_shadow: Some(Shadow { color: Rgb::BLACK, transparency: 50.0, blur: 5.0, distance: 4.0, angle: 225.0, rot_with_shape: true }),
-        reflection: Some(Reflection { size: 55.0, distance: 4.0, transparency: 50.0, blur: 0.5 }),
-        bevel: Some(Bevel { kind: BevelKind::SoftRound, width: 6.0, height: 3.0 }),
+        inner_shadow: Some(Shadow {
+            color: Rgb::BLACK,
+            transparency: 50.0,
+            blur: 5.0,
+            distance: 4.0,
+            angle: 225.0,
+            rot_with_shape: true,
+        }),
+        reflection: Some(Reflection {
+            size: 55.0,
+            distance: 4.0,
+            transparency: 50.0,
+            blur: 0.5,
+        }),
+        bevel: Some(Bevel {
+            kind: BevelKind::SoftRound,
+            width: 6.0,
+            height: 3.0,
+        }),
         rotation: Some(Rotation3d::from_camera("isometricLeftDown", None, None)),
     };
-    let outline = Outline { color: Rgb(0xC0, 0, 0), width: 3.0, dash: LineDash::DashDot, sketch: Sketch::Scribble };
-    let pic = |outline: Option<Outline>, fx: ShapeEffects| ew_doc::para::Picture {
-        media: key.clone(),
-        w: 72.0,
-        h: 48.0,
-        alt: String::new(),
-        float: Float { outline, fx, ..Default::default() },
-        crop: [0.0; 4],
-        ole: None,
+    let outline = Outline {
+        color: Rgb(0xc0, 0, 0),
+        width: 3.0,
+        dash: LineDash::DashDot,
+        sketch: Sketch::Scribble,
+    };
+    let pic = |outline: Option<Outline>, fx: ShapeEffects| {
+        ew_doc::para::Picture {
+            media: key.clone(),
+            w: 72.0,
+            h: 48.0,
+            alt: String::new(),
+            float: Float {
+                outline,
+                fx,
+                ..Default::default()
+            },
+            crop: [0.0; 4],
+            ole: None,
+            ..Default::default()
+        }
+        .build()
+    };
+    let turned = ShapeEffects {
+        rotation: Some(Rotation3d {
+            x: 20.0,
+            y: 10.0,
+            z: 5.0,
+            fov: 60.0,
+        }),
         ..Default::default()
-    }.build();
-    let turned = ShapeEffects { rotation: Some(Rotation3d { x: 20.0, y: 10.0, z: 5.0, fov: 60.0 }), ..Default::default() };
+    };
     let mut p = Paragraph::with_text("pic", CharProps::default());
     for o in [pic(Some(outline.clone()), fx), pic(None, turned)] {
         let end = p.len();
@@ -534,30 +857,80 @@ fn picture_outline_and_effects_round_trip() {
     d.body = vec![para_block(p)];
     let bytes = ew_docx::write(&d).unwrap();
     let xml = document_xml(&bytes);
-    for want in ["<a:prstDash val=\"dashDot\"/>", "ask:lineSketchScribble", "<a:innerShdw", "<a:reflection", "<a:camera prst=\"isometricLeftDown\"/>", "prst=\"softRound\""] {
+    for want in [
+        "<a:prstDash val=\"dashDot\"/>",
+        "ask:lineSketchScribble",
+        "<a:innerShdw",
+        "<a:reflection",
+        "<a:camera prst=\"isometricLeftDown\"/>",
+        "prst=\"softRound\"",
+    ] {
         assert!(xml.contains(want), "{want} missing");
     }
     let r = ew_docx::read(&bytes).unwrap();
-    let got: Vec<_> = paras(&r)[0].objects.iter().filter_map(|o| o.frame().map(|(_, _, f)| (f.outline.clone(), f.fx))).collect();
+    let got: Vec<_> = paras(&r)[0]
+        .objects
+        .iter()
+        .filter_map(|o| o.frame().map(|(_, _, f)| (f.outline.clone(), f.fx)))
+        .collect();
     assert_eq!(got[0].0, Some(outline));
     let (a, b) = (got[0].1, fx.sanitized());
-    assert_eq!((a.shadow, a.glow, a.soft_edge, a.bevel, a.rotation), (b.shadow, b.glow, b.soft_edge, b.bevel, b.rotation));
+    assert_eq!(
+        (a.shadow, a.glow, a.soft_edge, a.bevel, a.rotation),
+        (b.shadow, b.glow, b.soft_edge, b.bevel, b.rotation)
+    );
     // An inner shadow keeps no rotate-with-shape flag; the rest of it comes back.
-    assert_eq!(a.inner_shadow.map(|s| (s.blur, s.distance, s.angle, s.transparency)), Some((5.0, 4.0, 225.0, 50.0)));
+    assert_eq!(
+        a.inner_shadow
+            .map(|s| (s.blur, s.distance, s.angle, s.transparency)),
+        Some((5.0, 4.0, 225.0, 50.0))
+    );
     assert_eq!(a.reflection, b.reflection);
     let t = got[1].1.rotation.unwrap();
-    assert!((t.x - 20.0).abs() < 0.05 && (t.y - 10.0).abs() < 0.05 && (t.z - 5.0).abs() < 0.05 && (t.fov - 60.0).abs() < 0.05, "{t:?}");
+    assert!(
+        (t.x - 20.0).abs() < 0.05
+            && (t.y - 10.0).abs() < 0.05
+            && (t.z - 5.0).abs() < 0.05
+            && (t.fov - 60.0).abs() < 0.05,
+        "{t:?}"
+    );
     assert!(got[1].0.is_none());
 }
 
 #[test]
 fn hyperlinks_and_bookmarks_round_trip() {
-    let ext = CharProps { link: Some("https://example.com/a?b=1&c=2".into()), underline: Some(Underline::Single), ..Default::default() };
-    let int = CharProps { link: Some("#target".into()), ..Default::default() };
-    let mut p = para_runs(&[("see ", CharProps::default()), ("example", ext.clone()), (" and ", CharProps::default()), ("here", int.clone())]);
-    p.insert_object(0, InlineObject::BookmarkStart { name: "target".into() }, &CharProps::default()).unwrap();
+    let ext = CharProps {
+        link: Some("https://example.com/a?b=1&c=2".into()),
+        underline: Some(Underline::Single),
+        ..Default::default()
+    };
+    let int = CharProps {
+        link: Some("#target".into()),
+        ..Default::default()
+    };
+    let mut p = para_runs(&[
+        ("see ", CharProps::default()),
+        ("example", ext.clone()),
+        (" and ", CharProps::default()),
+        ("here", int.clone()),
+    ]);
+    p.insert_object(
+        0,
+        InlineObject::BookmarkStart {
+            name: "target".into(),
+        },
+        &CharProps::default(),
+    )
+    .unwrap();
     let end = p.len();
-    p.insert_object(end, InlineObject::BookmarkEnd { name: "target".into() }, &CharProps::default()).unwrap();
+    p.insert_object(
+        end,
+        InlineObject::BookmarkEnd {
+            name: "target".into(),
+        },
+        &CharProps::default(),
+    )
+    .unwrap();
     let d = doc_with(vec![p.clone()]);
     let r = rt(&d);
     let got = paras(&r)[0];
@@ -571,8 +944,20 @@ fn hyperlinks_and_bookmarks_round_trip() {
 #[test]
 fn comments_round_trip() {
     let mut d = Document::new();
-    let c0 = d.add_part(PartKind::Comment, vec![para_block(Paragraph::with_text("Please check this.", CharProps::default()))]);
-    let c1 = d.add_part(PartKind::Comment, vec![para_block(Paragraph::with_text("Done.", CharProps::default()))]);
+    let c0 = d.add_part(
+        PartKind::Comment,
+        vec![para_block(Paragraph::with_text(
+            "Please check this.",
+            CharProps::default(),
+        ))],
+    );
+    let c1 = d.add_part(
+        PartKind::Comment,
+        vec![para_block(Paragraph::with_text(
+            "Done.",
+            CharProps::default(),
+        ))],
+    );
     d.comments.insert(
         0,
         Comment {
@@ -598,16 +983,29 @@ fn comments_round_trip() {
         },
     );
     let mut p = Paragraph::with_text("commented text", CharProps::default());
-    p.insert_object(0, InlineObject::CommentStart { id: 0 }, &CharProps::default()).unwrap();
+    p.insert_object(
+        0,
+        InlineObject::CommentStart { id: 0 },
+        &CharProps::default(),
+    )
+    .unwrap();
     let end = p.len();
-    p.insert_object(end, InlineObject::CommentEnd { id: 0 }, &CharProps::default()).unwrap();
+    p.insert_object(
+        end,
+        InlineObject::CommentEnd { id: 0 },
+        &CharProps::default(),
+    )
+    .unwrap();
     d.body = vec![para_block(p.clone())];
     let r = rt(&d);
     assert_eq!(paras(&r)[0].objects, p.objects);
     assert_eq!(r.comments.len(), 2);
     for (id, c) in &d.comments {
         let g = r.comments.get(id).expect("comment");
-        assert_eq!((&g.author, &g.initials, &g.date, g.parent, g.resolved), (&c.author, &c.initials, &c.date, c.parent, c.resolved));
+        assert_eq!(
+            (&g.author, &g.initials, &g.date, g.parent, g.resolved),
+            (&c.author, &c.initials, &c.date, c.parent, c.resolved)
+        );
         assert_eq!(part_text(&r, Some(g.part)), part_text(&d, Some(c.part)));
         assert_eq!(r.parts.get(&g.part).unwrap().kind, PartKind::Comment);
     }
@@ -620,15 +1018,30 @@ fn table_style_formatting_round_trips() {
     use ew_doc::styles::TableStyleParts;
     let mut d = doc_with(vec![Paragraph::with_text("x", CharProps::default())]);
     let parts = TableStyleParts {
-        borders: Some(Borders { top: Some(Border::single(1.0)), ..Default::default() }),
-        fill: Some(Rgb(0xDD, 0xEB, 0xF7)),
+        borders: Some(Borders {
+            top: Some(Border::single(1.0)),
+            ..Default::default()
+        }),
+        fill: Some(Rgb(0xdd, 0xeb, 0xf7)),
         cell_margins: Some([1.0, 14.4, 0.0, 14.4]),
-        header_chr: CharProps { italic: Some(true), ..Default::default() },
-        header_fill: Some(Rgb(0xFF, 0xFF, 0)),
+        header_chr: CharProps {
+            italic: Some(true),
+            ..Default::default()
+        },
+        header_fill: Some(Rgb(0xff, 0xff, 0)),
         header_borders: Some(Borders::all(Border::single(1.5))),
-        band_fill: Some(Rgb(0xF2, 0xF2, 0xF2)),
-        band_chr: CharProps { bold: Some(true), color: Some(TextColor::Rgb(Rgb(0, 0x70, 0xC0))), ..Default::default() },
-        band_borders: Some(Borders::box_(Border { style: BorderStyle::None, width: 0.0, color: None, space: 0.0 })),
+        band_fill: Some(Rgb(0xf2, 0xf2, 0xf2)),
+        band_chr: CharProps {
+            bold: Some(true),
+            color: Some(TextColor::Rgb(Rgb(0, 0x70, 0xc0))),
+            ..Default::default()
+        },
+        band_borders: Some(Borders::box_(Border {
+            style: BorderStyle::None,
+            width: 0.0,
+            color: None,
+            space: 0.0,
+        })),
         band_size: Some(3),
         ..Default::default()
     };
@@ -637,8 +1050,16 @@ fn table_style_formatting_round_trips() {
         name: "Whole".into(),
         kind: StyleKind::Table,
         based_on: Some("TableGrid".into()),
-        para: ParaProps { align: Some(Align::Center), space_after: Some(0.0), ..Default::default() },
-        chr: CharProps { bold: Some(true), color: Some(TextColor::Rgb(Rgb(0xC0, 0, 0))), ..Default::default() },
+        para: ParaProps {
+            align: Some(Align::Center),
+            space_after: Some(0.0),
+            ..Default::default()
+        },
+        chr: CharProps {
+            bold: Some(true),
+            color: Some(TextColor::Rgb(Rgb(0xc0, 0, 0))),
+            ..Default::default()
+        },
         table: Some(parts.clone()),
         ..Default::default()
     });
@@ -647,7 +1068,10 @@ fn table_style_formatting_round_trips() {
     assert_eq!(got.based_on.as_deref(), Some("TableGrid"));
     assert_eq!(got.para.align, Some(Align::Center));
     assert_eq!(got.para.space_after, Some(0.0));
-    assert_eq!((got.chr.bold, got.chr.color), (Some(true), Some(TextColor::Rgb(Rgb(0xC0, 0, 0)))));
+    assert_eq!(
+        (got.chr.bold, got.chr.color),
+        (Some(true), Some(TextColor::Rgb(Rgb(0xc0, 0, 0))))
+    );
     assert_eq!(got.table.as_ref(), Some(&parts));
 }
 
@@ -657,7 +1081,13 @@ fn table_style_formatting_round_trips() {
 fn every_table_style_part_round_trips() {
     use ew_doc::styles::{PartFormat, TablePart};
     let mut d = doc_with(vec![Paragraph::with_text("x", CharProps::default())]);
-    let mut st = Style { id: "Parts".into(), name: "Parts".into(), kind: StyleKind::Table, based_on: Some("TableGrid".into()), ..Default::default() };
+    let mut st = Style {
+        id: "Parts".into(),
+        name: "Parts".into(),
+        kind: StyleKind::Table,
+        based_on: Some("TableGrid".into()),
+        ..Default::default()
+    };
     let aligns = [Align::Left, Align::Center, Align::Right];
     let valigns = [VAlign::Top, VAlign::Center, VAlign::Bottom];
     for (i, part) in TablePart::ALL.into_iter().enumerate() {
@@ -672,11 +1102,21 @@ fn every_table_style_part_round_trips() {
                 color: Some(TextColor::Rgb(Rgb(n, 0x20, 0x40))),
                 ..Default::default()
             },
-            fill: Some(Rgb(0x10 + n, 0x80, 0xF0 - n)),
+            fill: Some(Rgb(0x10 + n, 0x80, 0xf0 - n)),
             borders: Some(Borders {
-                top: Some(Border { style: BorderStyle::Double, width: 1.5, color: Some(Rgb(n, 0, 0)), space: 0.0 }),
+                top: Some(Border {
+                    style: BorderStyle::Double,
+                    width: 1.5,
+                    color: Some(Rgb(n, 0, 0)),
+                    space: 0.0,
+                }),
                 bottom: Some(Border::single(0.5 + i as f32 / 4.0)),
-                left: Some(Border { style: BorderStyle::None, width: 0.0, color: None, space: 0.0 }),
+                left: Some(Border {
+                    style: BorderStyle::None,
+                    width: 0.0,
+                    color: None,
+                    space: 0.0,
+                }),
                 inside_v: (i % 2 == 1).then(|| Border::single(0.25)),
                 ..Default::default()
             }),
@@ -690,7 +1130,12 @@ fn every_table_style_part_round_trips() {
     let r = rt(&d);
     let got = r.styles.get("Parts").unwrap();
     for part in TablePart::ALL {
-        assert_eq!(got.table_part(part), st.table_part(part), "{}", part.ooxml());
+        assert_eq!(
+            got.table_part(part),
+            st.table_part(part),
+            "{}",
+            part.ooxml()
+        );
     }
     assert_eq!(got.table, st.table);
 }
@@ -698,8 +1143,20 @@ fn every_table_style_part_round_trips() {
 #[test]
 fn notes_round_trip() {
     let mut d = Document::new();
-    let f = d.add_part(PartKind::Footnote, vec![para_block(Paragraph::with_text("A footnote.", CharProps::default()))]);
-    let f2 = d.add_part(PartKind::Footnote, vec![para_block(Paragraph::with_text("Custom.", CharProps::default()))]);
+    let f = d.add_part(
+        PartKind::Footnote,
+        vec![para_block(Paragraph::with_text(
+            "A footnote.",
+            CharProps::default(),
+        ))],
+    );
+    let f2 = d.add_part(
+        PartKind::Footnote,
+        vec![para_block(Paragraph::with_text(
+            "Custom.",
+            CharProps::default(),
+        ))],
+    );
     let e = d.add_part(
         PartKind::Endnote,
         vec![
@@ -708,11 +1165,41 @@ fn notes_round_trip() {
         ],
     );
     let mut p = Paragraph::with_text("Text", CharProps::default());
-    let sup = CharProps { vert_align: Some(VertAlign::Superscript), ..Default::default() };
-    p.insert_object(4, InlineObject::NoteRef { kind: NoteKind::Footnote, id: f, custom: String::new() }, &sup).unwrap();
-    p.insert_object(1, InlineObject::NoteRef { kind: NoteKind::Endnote, id: e, custom: String::new() }, &sup).unwrap();
+    let sup = CharProps {
+        vert_align: Some(VertAlign::Superscript),
+        ..Default::default()
+    };
+    p.insert_object(
+        4,
+        InlineObject::NoteRef {
+            kind: NoteKind::Footnote,
+            id: f,
+            custom: String::new(),
+        },
+        &sup,
+    )
+    .unwrap();
+    p.insert_object(
+        1,
+        InlineObject::NoteRef {
+            kind: NoteKind::Endnote,
+            id: e,
+            custom: String::new(),
+        },
+        &sup,
+    )
+    .unwrap();
     let end = p.len();
-    p.insert_object(end, InlineObject::NoteRef { kind: NoteKind::Footnote, id: f2, custom: "*".into() }, &sup).unwrap();
+    p.insert_object(
+        end,
+        InlineObject::NoteRef {
+            kind: NoteKind::Footnote,
+            id: f2,
+            custom: "*".into(),
+        },
+        &sup,
+    )
+    .unwrap();
     d.settings.footnote_format = NumFormat::LowerLetter;
     d.settings.endnote_format = NumFormat::UpperRoman;
     d.body = vec![para_block(p.clone())];
@@ -724,14 +1211,20 @@ fn notes_round_trip() {
         .objects
         .iter()
         .map(|o| match o {
-            InlineObject::NoteRef { kind, id, custom } => (*kind, part_text(&r, Some(*id)), custom.clone()),
+            InlineObject::NoteRef { kind, id, custom } => {
+                (*kind, part_text(&r, Some(*id)), custom.clone())
+            }
             o => panic!("unexpected {o:?}"),
         })
         .collect();
     assert_eq!(
         notes,
         vec![
-            (NoteKind::Endnote, "An endnote.\nSecond para.".into(), String::new()),
+            (
+                NoteKind::Endnote,
+                "An endnote.\nSecond para.".into(),
+                String::new()
+            ),
             (NoteKind::Footnote, "A footnote.".into(), String::new()),
             (NoteKind::Footnote, "Custom.".into(), "*".into()),
         ]
@@ -747,21 +1240,42 @@ fn note_options_round_trip_per_section() {
     use ew_doc::section::{NotePos, NoteProps, NoteRestart};
     let mut d = Document::new();
     d.settings.footnote_format = NumFormat::UpperLetter;
-    d.settings.footnote_pr =
-        NoteProps { pos: Some(NotePos::BeneathText), num_start: Some(4), num_restart: Some(NoteRestart::EachPage), ..Default::default() };
-    d.settings.endnote_pr = NoteProps { pos: Some(NotePos::SectEnd), ..Default::default() };
+    d.settings.footnote_pr = NoteProps {
+        pos: Some(NotePos::BeneathText),
+        num_start: Some(4),
+        num_restart: Some(NoteRestart::EachPage),
+        ..Default::default()
+    };
+    d.settings.endnote_pr = NoteProps {
+        pos: Some(NotePos::SectEnd),
+        ..Default::default()
+    };
     let mut first = Paragraph::with_text("Section one", CharProps::default());
-    let own = NoteProps { num_fmt: Some(NumFormat::LowerRoman), num_start: Some(7), num_restart: Some(NoteRestart::EachSect), ..Default::default() };
+    let own = NoteProps {
+        num_fmt: Some(NumFormat::LowerRoman),
+        num_start: Some(7),
+        num_restart: Some(NoteRestart::EachSect),
+        ..Default::default()
+    };
     first.section = Some(Box::new(SectionProps {
         footnote_pr: own,
-        endnote_pr: NoteProps { num_fmt: Some(NumFormat::Decimal), ..Default::default() },
+        endnote_pr: NoteProps {
+            num_fmt: Some(NumFormat::Decimal),
+            ..Default::default()
+        },
         ..Default::default()
     }));
-    d.body = vec![para_block(first), para_block(Paragraph::with_text("Section two", CharProps::default()))];
+    d.body = vec![
+        para_block(first),
+        para_block(Paragraph::with_text("Section two", CharProps::default())),
+    ];
     let bytes = ew_docx::write(&d).unwrap();
     let r = ew_docx::read(&bytes).unwrap();
     assert_eq!(r.settings.footnote_format, NumFormat::UpperLetter);
-    assert_eq!((r.settings.footnote_pr, r.settings.endnote_pr), (d.settings.footnote_pr, d.settings.endnote_pr));
+    assert_eq!(
+        (r.settings.footnote_pr, r.settings.endnote_pr),
+        (d.settings.footnote_pr, d.settings.endnote_pr)
+    );
     let sections = r.sections();
     assert_eq!(sections[0].1.footnote_pr, own);
     assert_eq!(sections[0].1.endnote_pr.num_fmt, Some(NumFormat::Decimal));
@@ -773,8 +1287,9 @@ fn note_options_round_trip_per_section() {
     std::io::Read::read_to_string(&mut z.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
     let at = |s: &str| xml.find(s).unwrap_or_else(|| panic!("{s} missing"));
     assert!(
-        at("<w:footnotePr><w:numFmt w:val=\"lowerRoman\"/><w:numStart w:val=\"7\"/><w:numRestart w:val=\"eachSect\"/></w:footnotePr>")
-            < at("<w:type")
+        at(
+            "<w:footnotePr><w:numFmt w:val=\"lowerRoman\"/><w:numStart w:val=\"7\"/><w:numRestart w:val=\"eachSect\"/></w:footnotePr>"
+        ) < at("<w:type")
     );
 }
 
@@ -786,22 +1301,46 @@ fn note_never_references_itself() {
     let mut d = Document::new();
     let f = d.add_part(PartKind::Footnote, Vec::new());
     let mut note = Paragraph::with_text(" The note.", CharProps::default());
-    note.insert_object(0, InlineObject::NoteRef { kind: NoteKind::Footnote, id: f, custom: String::new() }, &CharProps::default()).unwrap();
+    note.insert_object(
+        0,
+        InlineObject::NoteRef {
+            kind: NoteKind::Footnote,
+            id: f,
+            custom: String::new(),
+        },
+        &CharProps::default(),
+    )
+    .unwrap();
     d.parts.get_mut(&f).unwrap().blocks = vec![para_block(note)];
     let mut p = Paragraph::with_text("Text", CharProps::default());
-    p.insert_object(4, InlineObject::NoteRef { kind: NoteKind::Footnote, id: f, custom: String::new() }, &CharProps::default()).unwrap();
+    p.insert_object(
+        4,
+        InlineObject::NoteRef {
+            kind: NoteKind::Footnote,
+            id: f,
+            custom: String::new(),
+        },
+        &CharProps::default(),
+    )
+    .unwrap();
     d.body = vec![para_block(p)];
 
     let bytes = ew_docx::write(&d).expect("write");
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
     let mut xml = String::new();
-    std::io::Read::read_to_string(&mut zip.by_name("word/footnotes.xml").unwrap(), &mut xml).unwrap();
-    assert!(!xml.contains("<w:footnoteReference"), "a footnote cites itself: {xml}");
+    std::io::Read::read_to_string(&mut zip.by_name("word/footnotes.xml").unwrap(), &mut xml)
+        .unwrap();
+    assert!(
+        !xml.contains("<w:footnoteReference"),
+        "a footnote cites itself: {xml}"
+    );
     assert_eq!(xml.matches("<w:footnoteRef/>").count(), 1, "{xml}");
 
     let r = ew_docx::read(&bytes).expect("read");
     let got = paras(&r)[0];
-    let Some(InlineObject::NoteRef { id, .. }) = got.objects.first() else { panic!("{:?}", got.objects) };
+    let Some(InlineObject::NoteRef { id, .. }) = got.objects.first() else {
+        panic!("{:?}", got.objects)
+    };
     assert_eq!(part_text(&r, Some(*id)).trim(), "The note.");
 }
 
@@ -814,20 +1353,56 @@ fn custom_note_mark_stays_in_the_note() {
     let e = d.add_part(PartKind::Endnote, Vec::new());
     for (id, kind) in [(f, NoteKind::Footnote), (e, NoteKind::Endnote)] {
         let mut note = Paragraph::with_text(" The note.", CharProps::default());
-        note.insert_object(0, InlineObject::NoteRef { kind, id, custom: "*".into() }, &CharProps::default()).unwrap();
+        note.insert_object(
+            0,
+            InlineObject::NoteRef {
+                kind,
+                id,
+                custom: "*".into(),
+            },
+            &CharProps::default(),
+        )
+        .unwrap();
         d.parts.get_mut(&id).unwrap().blocks = vec![para_block(note)];
     }
     let mut p = Paragraph::with_text("Text", CharProps::default());
-    p.insert_object(4, InlineObject::NoteRef { kind: NoteKind::Footnote, id: f, custom: "*".into() }, &CharProps::default()).unwrap();
+    p.insert_object(
+        4,
+        InlineObject::NoteRef {
+            kind: NoteKind::Footnote,
+            id: f,
+            custom: "*".into(),
+        },
+        &CharProps::default(),
+    )
+    .unwrap();
     let end = p.len();
-    p.insert_object(end, InlineObject::NoteRef { kind: NoteKind::Endnote, id: e, custom: "*".into() }, &CharProps::default()).unwrap();
+    p.insert_object(
+        end,
+        InlineObject::NoteRef {
+            kind: NoteKind::Endnote,
+            id: e,
+            custom: "*".into(),
+        },
+        &CharProps::default(),
+    )
+    .unwrap();
     d.body = vec![para_block(p)];
 
     let bytes = ew_docx::write(&d).expect("write");
-    for (file, mark) in [("word/footnotes.xml", "<w:footnoteRef/>"), ("word/endnotes.xml", "<w:endnoteRef/>")] {
+    for (file, mark) in [
+        ("word/footnotes.xml", "<w:footnoteRef/>"),
+        ("word/endnotes.xml", "<w:endnoteRef/>"),
+    ] {
         let xml = part_xml(&bytes, file);
-        assert!(!xml.contains(mark), "{file}: the custom mark became an automatic number: {xml}");
-        assert!(xml.contains(r#"<w:t xml:space="preserve">*</w:t>"#), "{file}: {xml}");
+        assert!(
+            !xml.contains(mark),
+            "{file}: the custom mark became an automatic number: {xml}"
+        );
+        assert!(
+            xml.contains(r#"<w:t xml:space="preserve">*</w:t>"#),
+            "{file}: {xml}"
+        );
     }
 }
 
@@ -839,22 +1414,58 @@ fn word_note_mark_round_trips_once() {
     let mut d = Document::new();
     let f = d.add_part(PartKind::Footnote, Vec::new());
     let e = d.add_part(PartKind::Endnote, Vec::new());
-    for (id, kind, style) in [(f, NoteKind::Footnote, "FootnoteReference"), (e, NoteKind::Endnote, "EndnoteReference")] {
-        let mut note =
-            Paragraph::with_text(" The note.", CharProps::default()).styled(if kind == NoteKind::Footnote { "FootnoteText" } else { "EndnoteText" });
+    for (id, kind, style) in [
+        (f, NoteKind::Footnote, "FootnoteReference"),
+        (e, NoteKind::Endnote, "EndnoteReference"),
+    ] {
+        let mut note = Paragraph::with_text(" The note.", CharProps::default()).styled(
+            if kind == NoteKind::Footnote {
+                "FootnoteText"
+            } else {
+                "EndnoteText"
+            },
+        );
         note.insert_object(
             0,
-            InlineObject::NoteRef { kind, id, custom: String::new() },
-            &CharProps { style: Some(style.into()), ..Default::default() },
+            InlineObject::NoteRef {
+                kind,
+                id,
+                custom: String::new(),
+            },
+            &CharProps {
+                style: Some(style.into()),
+                ..Default::default()
+            },
         )
         .unwrap();
         // A second paragraph: the mark is not repeated there.
-        d.parts.get_mut(&id).unwrap().blocks = vec![para_block(note), para_block(Paragraph::with_text("More.", CharProps::default()))];
+        d.parts.get_mut(&id).unwrap().blocks = vec![
+            para_block(note),
+            para_block(Paragraph::with_text("More.", CharProps::default())),
+        ];
     }
     let mut p = Paragraph::with_text("Text", CharProps::default());
-    p.insert_object(4, InlineObject::NoteRef { kind: NoteKind::Footnote, id: f, custom: String::new() }, &CharProps::default()).unwrap();
+    p.insert_object(
+        4,
+        InlineObject::NoteRef {
+            kind: NoteKind::Footnote,
+            id: f,
+            custom: String::new(),
+        },
+        &CharProps::default(),
+    )
+    .unwrap();
     let end = p.len();
-    p.insert_object(end, InlineObject::NoteRef { kind: NoteKind::Endnote, id: e, custom: String::new() }, &CharProps::default()).unwrap();
+    p.insert_object(
+        end,
+        InlineObject::NoteRef {
+            kind: NoteKind::Endnote,
+            id: e,
+            custom: String::new(),
+        },
+        &CharProps::default(),
+    )
+    .unwrap();
     d.body = vec![para_block(p)];
 
     let mut doc = d;
@@ -862,26 +1473,55 @@ fn word_note_mark_round_trips_once() {
         let bytes = ew_docx::write(&doc).expect("write");
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
         for (file, mark, reference, style) in [
-            ("word/footnotes.xml", "<w:footnoteRef/>", "<w:footnoteReference", "FootnoteReference"),
-            ("word/endnotes.xml", "<w:endnoteRef/>", "<w:endnoteReference", "EndnoteReference"),
+            (
+                "word/footnotes.xml",
+                "<w:footnoteRef/>",
+                "<w:footnoteReference",
+                "FootnoteReference",
+            ),
+            (
+                "word/endnotes.xml",
+                "<w:endnoteRef/>",
+                "<w:endnoteReference",
+                "EndnoteReference",
+            ),
         ] {
             let mut xml = String::new();
             std::io::Read::read_to_string(&mut zip.by_name(file).unwrap(), &mut xml).unwrap();
             assert_eq!(xml.matches(mark).count(), 1, "pass {pass}: {xml}");
-            assert!(!xml.contains(reference), "pass {pass}: a note cites itself: {xml}");
-            assert!(xml.contains(&format!(r#"<w:rStyle w:val="{style}"/></w:rPr>{mark}"#)), "pass {pass}: {xml}");
+            assert!(
+                !xml.contains(reference),
+                "pass {pass}: a note cites itself: {xml}"
+            );
+            assert!(
+                xml.contains(&format!(r#"<w:rStyle w:val="{style}"/></w:rPr>{mark}"#)),
+                "pass {pass}: {xml}"
+            );
         }
         let r = ew_docx::read(&bytes).expect("read");
         let body = paras(&r)[0];
         assert_eq!(body.objects.len(), 2, "pass {pass}");
         for o in &body.objects {
-            let InlineObject::NoteRef { kind, id, .. } = o else { panic!("{o:?}") };
+            let InlineObject::NoteRef { kind, id, .. } = o else {
+                panic!("{o:?}")
+            };
             let blocks = &r.parts.get(id).unwrap().blocks;
             assert_eq!(blocks.len(), 2, "pass {pass}");
             let first = blocks[0].as_para().unwrap();
-            assert_eq!(first.objects, vec![InlineObject::NoteRef { kind: *kind, id: *id, custom: String::new() }], "pass {pass}");
+            assert_eq!(
+                first.objects,
+                vec![InlineObject::NoteRef {
+                    kind: *kind,
+                    id: *id,
+                    custom: String::new()
+                }],
+                "pass {pass}"
+            );
             assert_eq!(first.plain_text(), " The note.");
-            assert!(blocks[1].as_para().unwrap().objects.is_empty(), "pass {pass}");
+            assert!(
+                blocks[1].as_para().unwrap().objects.is_empty(),
+                "pass {pass}"
+            );
         }
         doc = r;
     }
@@ -892,7 +1532,10 @@ fn word_note_mark_round_trips_once() {
 /// or Word shows them as plain text with no Update Table.
 #[test]
 fn toc_field_wraps_its_entries() {
-    for entries in [&[("Intro\t1", "TOC1")][..], &[("Intro\t1", "TOC1"), ("Detail\t2", "TOC2")][..]] {
+    for entries in [
+        &[("Intro\t1", "TOC1")][..],
+        &[("Intro\t1", "TOC1"), ("Detail\t2", "TOC2")][..],
+    ] {
         let mut head = Paragraph::with_text("Contents", CharProps::default()).styled("TOCHeading");
         let end = head.len();
         head.insert_object(
@@ -909,34 +1552,70 @@ fn toc_field_wraps_its_entries() {
         )
         .unwrap();
         let mut blocks = vec![head];
-        blocks.extend(entries.iter().map(|(t, st)| Paragraph::with_text(t, CharProps::default()).styled(st)));
+        blocks.extend(
+            entries
+                .iter()
+                .map(|(t, st)| Paragraph::with_text(t, CharProps::default()).styled(st)),
+        );
         blocks.push(Paragraph::with_text("Body", CharProps::default()));
         let d = doc_with(blocks);
 
         let bytes = ew_docx::write(&d).expect("write");
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
         let mut xml = String::new();
-        std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
+        std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml)
+            .unwrap();
         let sdt = xml.find("<w:sdt>").expect("TOC content control");
-        assert!(xml.contains(r#"<w:docPartGallery w:val="Table of Contents"/>"#), "{xml}");
-        let (begin, fend) = (xml.find(r#"fldCharType="begin""#).unwrap(), xml.find(r#"fldCharType="end""#).unwrap());
-        let last_entry = xml.find(entries.last().unwrap().0.split('\t').next().unwrap()).unwrap();
-        assert!(sdt < xml.find("Contents").unwrap() && xml.find("</w:sdt>").unwrap() < xml.find(">Body<").unwrap(), "{xml}");
         assert!(
-            begin < xml.find("Intro").unwrap() && fend > last_entry && fend < xml.find("</w:sdt>").unwrap(),
+            xml.contains(r#"<w:docPartGallery w:val="Table of Contents"/>"#),
+            "{xml}"
+        );
+        let (begin, fend) = (
+            xml.find(r#"fldCharType="begin""#).unwrap(),
+            xml.find(r#"fldCharType="end""#).unwrap(),
+        );
+        let last_entry = xml
+            .find(entries.last().unwrap().0.split('\t').next().unwrap())
+            .unwrap();
+        assert!(
+            sdt < xml.find("Contents").unwrap()
+                && xml.find("</w:sdt>").unwrap() < xml.find(">Body<").unwrap(),
+            "{xml}"
+        );
+        assert!(
+            begin < xml.find("Intro").unwrap()
+                && fend > last_entry
+                && fend < xml.find("</w:sdt>").unwrap(),
             "field must span the entries: {xml}"
         );
         // Word starts the field in the first entry; started in the heading, LibreOffice splits the heading.
         let heading_end = xml[..xml.find("Intro").unwrap()].rfind("</w:p>").unwrap();
-        assert!(begin > heading_end, "field must start in the first entry, not the heading: {xml}");
+        assert!(
+            begin > heading_end,
+            "field must start in the first entry, not the heading: {xml}"
+        );
 
         // EasyWriter reads its own TOC back unchanged.
         let r = ew_docx::read(&bytes).expect("read");
         let ps = paras(&r);
-        let expected: Vec<_> = std::iter::once("Contents").chain(entries.iter().map(|(t, _)| *t)).chain(std::iter::once("Body")).collect();
-        assert_eq!(ps.iter().map(|p| p.plain_text()).collect::<Vec<_>>(), expected);
-        assert!(matches!(ps[0].objects.first(), Some(InlineObject::Field { instr, .. }) if instr.starts_with("TOC")), "{:?}", ps[0].objects);
-        assert!(ps[1].objects.is_empty(), "the field goes back on the heading: {:?}", ps[1].objects);
+        let expected: Vec<_> = std::iter::once("Contents")
+            .chain(entries.iter().map(|(t, _)| *t))
+            .chain(std::iter::once("Body"))
+            .collect();
+        assert_eq!(
+            ps.iter().map(|p| p.plain_text()).collect::<Vec<_>>(),
+            expected
+        );
+        assert!(
+            matches!(ps[0].objects.first(), Some(InlineObject::Field { instr, .. }) if instr.starts_with("TOC")),
+            "{:?}",
+            ps[0].objects
+        );
+        assert!(
+            ps[1].objects.is_empty(),
+            "the field goes back on the heading: {:?}",
+            ps[1].objects
+        );
         assert_eq!(ps[1].props.style.as_deref(), Some("TOC1"));
     }
 }
@@ -946,7 +1625,13 @@ fn toc_field_wraps_its_entries() {
 #[test]
 fn cell_text_direction_round_trips() {
     let mut t = Table::new(1, 5, 300.0);
-    let dirs = [TextDirection::Horizontal, TextDirection::Down, TextDirection::Rotate90, TextDirection::Up, TextDirection::Asian270];
+    let dirs = [
+        TextDirection::Horizontal,
+        TextDirection::Down,
+        TextDirection::Rotate90,
+        TextDirection::Up,
+        TextDirection::Asian270,
+    ];
     for (c, dir) in t.rows[0].cells.iter_mut().zip(dirs) {
         c.props.text_direction = dir;
     }
@@ -955,14 +1640,23 @@ fn cell_text_direction_round_trips() {
     let bytes = ew_docx::write(&d).expect("write");
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
     let mut xml = String::new();
-    std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
+    std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml)
+        .unwrap();
     assert!(xml.contains(r#"<w:textDirection w:val="tbRlV"/>"#), "{xml}");
     assert!(xml.contains(r#"<w:textDirection w:val="tbRl"/>"#), "{xml}");
     assert!(xml.contains(r#"<w:textDirection w:val="btLr"/>"#), "{xml}");
     assert!(xml.contains(r#"<w:textDirection w:val="lrTbV"/>"#), "{xml}");
-    assert_eq!(xml.matches("w:textDirection").count(), 4, "horizontal cells write nothing: {xml}");
+    assert_eq!(
+        xml.matches("w:textDirection").count(),
+        4,
+        "horizontal cells write nothing: {xml}"
+    );
     let r = ew_docx::read(&bytes).expect("read");
-    let got: Vec<TextDirection> = r.body[0].as_table().expect("table").rows[0].cells.iter().map(|c| c.props.text_direction).collect();
+    let got: Vec<TextDirection> = r.body[0].as_table().expect("table").rows[0]
+        .cells
+        .iter()
+        .map(|c| c.props.text_direction)
+        .collect();
     assert_eq!(got, dirs);
 }
 
@@ -972,20 +1666,15 @@ fn cell_text_direction_round_trips() {
 fn toc_field_skips_nested_stories() {
     let mut d = Document::new();
     let text_box = |d: &mut Document, text: &str| {
-        let story = d.add_part(PartKind::TextBox, vec![para_block(Paragraph::with_text(text, CharProps::default()))]);
-        InlineObject::Shape {
+        let story = d.add_part(
+            PartKind::TextBox,
+            vec![para_block(Paragraph::with_text(text, CharProps::default()))],
+        );
+        ew_doc::shape::Legacy {
             kind: ShapeKind::TextBox,
-            w: 72.0,
-            h: 36.0,
-            fill: None,
-            stroke: None,
-            stroke_width: 0.0,
-            float: Float::default(),
-            story: Some(story),
-            freeform: None,
-            effects: Default::default(),
-            extra: Default::default(),
+            ..Default::default()
         }
+        .into_object(72.0, 36.0, Float::default(), Some(story))
     };
     let mut head = Paragraph::with_text("Contents", CharProps::default()).styled("TOCHeading");
     let end = head.len();
@@ -1003,43 +1692,100 @@ fn toc_field_skips_nested_stories() {
     )
     .unwrap();
     let end = head.len();
-    head.insert_object(end, text_box(&mut d, "Heading box"), &CharProps::default()).unwrap();
+    head.insert_object(end, text_box(&mut d, "Heading box"), &CharProps::default())
+        .unwrap();
     let mut last = Paragraph::with_text("Detail\t2", CharProps::default()).styled("TOC1");
     let end = last.len();
-    last.insert_object(end, text_box(&mut d, "Boxed"), &CharProps::default()).unwrap();
-    d.body = vec![para_block(head), para_block(last), para_block(Paragraph::with_text("Body", CharProps::default()))];
+    last.insert_object(end, text_box(&mut d, "Boxed"), &CharProps::default())
+        .unwrap();
+    d.body = vec![
+        para_block(head),
+        para_block(last),
+        para_block(Paragraph::with_text("Body", CharProps::default())),
+    ];
 
     let bytes = ew_docx::write(&d).expect("write");
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
     let mut xml = String::new();
-    std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
-    let boxes: Vec<(usize, usize)> = xml.match_indices("<w:txbxContent>").map(|(a, _)| (a, a + xml[a..].find("</w:txbxContent>").unwrap())).collect();
+    std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml)
+        .unwrap();
+    let boxes: Vec<(usize, usize)> = xml
+        .match_indices("<w:txbxContent>")
+        .map(|(a, _)| (a, a + xml[a..].find("</w:txbxContent>").unwrap()))
+        .collect();
     assert_eq!(boxes.len(), 2, "{xml}");
     let in_box = |i: usize| boxes.iter().any(|(a, b)| (*a..*b).contains(&i));
     for kind in ["begin", "separate", "end"] {
-        let at: Vec<usize> = xml.match_indices(&format!(r#"fldCharType="{kind}""#)).map(|(i, _)| i).collect();
+        let at: Vec<usize> = xml
+            .match_indices(&format!(r#"fldCharType="{kind}""#))
+            .map(|(i, _)| i)
+            .collect();
         assert_eq!(at.len(), 1, "{kind}: {xml}");
-        assert!(!in_box(at[0]), "field {kind} written inside a text box: {xml}");
+        assert!(
+            !in_box(at[0]),
+            "field {kind} written inside a text box: {xml}"
+        );
     }
-    let (begin, end) = (xml.find(r#"fldCharType="begin""#).unwrap(), xml.find(r#"fldCharType="end""#).unwrap());
-    assert!(begin > boxes[0].1 && end > boxes[1].1 && end < xml.find("</w:sdt>").unwrap(), "{xml}");
+    let (begin, end) = (
+        xml.find(r#"fldCharType="begin""#).unwrap(),
+        xml.find(r#"fldCharType="end""#).unwrap(),
+    );
+    assert!(
+        begin > boxes[0].1 && end > boxes[1].1 && end < xml.find("</w:sdt>").unwrap(),
+        "{xml}"
+    );
 }
 
 #[test]
 fn tracked_changes_round_trip() {
     let mut d = Document::new();
-    d.revisions.push(Revision { kind: RevisionKind::Insert, author: "Alice".into(), date: "2026-05-01T10:00:00Z".into(), move_name: None, tag: None });
-    d.revisions.push(Revision { kind: RevisionKind::Delete, author: "Bob".into(), date: "2026-05-02T10:00:00Z".into(), move_name: None, tag: None });
+    d.add_revision(Revision {
+        kind: RevisionKind::Insert,
+        author: "Alice".into(),
+        date: "2026-05-01T10:00:00Z".into(),
+        move_name: None,
+        tag: None,
+    });
+    d.add_revision(Revision {
+        kind: RevisionKind::Delete,
+        author: "Bob".into(),
+        date: "2026-05-02T10:00:00Z".into(),
+        move_name: None,
+        tag: None,
+    });
     d.settings.track_changes = true;
-    let ins = CharProps { ins: Some(0), ..Default::default() };
-    let del = CharProps { del: Some(1), bold: Some(true), ..Default::default() };
-    let both = CharProps { ins: Some(0), del: Some(1), ..Default::default() };
-    let p = para_runs(&[("kept ", CharProps::default()), ("added\t", ins.clone()), ("removed", del.clone()), ("gone", both.clone())]);
+    let ins = CharProps {
+        ins: Some(0),
+        ..Default::default()
+    };
+    let del = CharProps {
+        del: Some(1),
+        bold: Some(true),
+        ..Default::default()
+    };
+    let both = CharProps {
+        ins: Some(0),
+        del: Some(1),
+        ..Default::default()
+    };
+    let p = para_runs(&[
+        ("kept ", CharProps::default()),
+        ("added\t", ins.clone()),
+        ("removed", del.clone()),
+        ("gone", both.clone()),
+    ]);
     let mut p = p;
     let end = p.len();
     p.insert_object(
         end,
-        InlineObject::Field { instr: "DATE".into(), result: "today".into(), locked: false, dirty: false, code: false, form: String::new() },
+        InlineObject::Field {
+            instr: "DATE".into(),
+            result: "today".into(),
+            locked: false,
+            dirty: false,
+            code: false,
+            form: String::new(),
+        },
         &del,
     )
     .unwrap();
@@ -1058,38 +1804,77 @@ fn tracked_paragraph_marks_round_trip() {
     // Issue #229: an inserted / deleted paragraph mark is `w:ins` / `w:del` in the mark's
     // `w:rPr` (ECMA-376 §17.13.5.16, §17.13.5.15), alone or with mark formatting.
     let mut d = Document::new();
-    d.revisions.push(Revision { kind: RevisionKind::Insert, author: "Alice".into(), date: "2026-05-01T10:00:00Z".into(), move_name: None, tag: None });
-    d.revisions.push(Revision { kind: RevisionKind::Delete, author: "Bob".into(), date: "2026-05-02T10:00:00Z".into(), move_name: None, tag: None });
+    d.add_revision(Revision {
+        kind: RevisionKind::Insert,
+        author: "Alice".into(),
+        date: "2026-05-01T10:00:00Z".into(),
+        move_name: None,
+        tag: None,
+    });
+    d.add_revision(Revision {
+        kind: RevisionKind::Delete,
+        author: "Bob".into(),
+        date: "2026-05-02T10:00:00Z".into(),
+        move_name: None,
+        tag: None,
+    });
     let mut split = Paragraph::with_text("Owned ALPHA ", CharProps::default());
     split.mark.ins = Some(0);
     let mut joined = Paragraph::with_text("Owned BETA", CharProps::default());
-    joined.mark = CharProps { bold: Some(true), del: Some(1), ..Default::default() };
+    joined.mark = CharProps {
+        bold: Some(true),
+        del: Some(1),
+        ..Default::default()
+    };
     let last = Paragraph::with_text("plain", CharProps::default());
     d.body = vec![para_block(split), para_block(joined), para_block(last)];
     let bytes = ew_docx::write(&d).expect("write");
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
     let mut xml = String::new();
-    std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
+    std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml)
+        .unwrap();
     assert!(xml.contains(r#"<w:rPr><w:ins w:id="#), "{xml}");
     assert!(xml.contains(r#"<w:rPr><w:del w:id="#), "{xml}");
     let r = ew_docx::read(&bytes).expect("read");
     let got = paras(&r);
     assert_eq!(got.len(), 3);
-    let rev = |i: Option<u32>| i.and_then(|i| r.revisions.get(i as usize)).map(|v| (v.kind, v.author.as_str(), v.date.as_str()));
-    assert_eq!(rev(got[0].mark.ins), Some((RevisionKind::Insert, "Alice", "2026-05-01T10:00:00Z")));
+    let rev = |i: Option<u32>| {
+        i.and_then(|i| r.revisions.get(&i))
+            .map(|v| (v.kind, v.author.as_str(), v.date.as_str()))
+    };
+    assert_eq!(
+        rev(got[0].mark.ins),
+        Some((RevisionKind::Insert, "Alice", "2026-05-01T10:00:00Z"))
+    );
     assert_eq!(got[0].mark.del, None);
-    assert_eq!(rev(got[1].mark.del), Some((RevisionKind::Delete, "Bob", "2026-05-02T10:00:00Z")));
+    assert_eq!(
+        rev(got[1].mark.del),
+        Some((RevisionKind::Delete, "Bob", "2026-05-02T10:00:00Z"))
+    );
     assert_eq!(got[1].mark.bold, Some(true));
     assert_eq!(got[1].mark.ins, None);
     assert_eq!((got[2].mark.ins, got[2].mark.del), (None, None));
-    assert_eq!(got.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(), ["Owned ALPHA ", "Owned BETA", "plain"]);
+    assert_eq!(
+        got.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(),
+        ["Owned ALPHA ", "Owned BETA", "plain"]
+    );
 }
 
 #[test]
 fn fields_and_special_chars_round_trip() {
-    let mut p = Paragraph::with_text("a\tb\nc\u{000C}d\u{000E}e\u{2011}f\u{00AD}g  spaced  ", CharProps::default());
+    let mut p = Paragraph::with_text(
+        "a\tb\nc\u{000C}d\u{000E}e\u{2011}f\u{00AD}g  spaced  ",
+        CharProps::default(),
+    );
     let fields = [
-        InlineObject::Field { instr: "PAGE".into(), result: "4".into(), locked: false, dirty: false, code: false, form: String::new() },
+        InlineObject::Field {
+            instr: "PAGE".into(),
+            result: "4".into(),
+            locked: false,
+            dirty: false,
+            code: false,
+            form: String::new(),
+        },
         InlineObject::Field {
             instr: "DATE \\@ \"M/d/yyyy\"".into(),
             result: "1/2/2026".into(),
@@ -1098,11 +1883,26 @@ fn fields_and_special_chars_round_trip() {
             code: false,
             form: String::new(),
         },
-        InlineObject::Field { instr: "NUMPAGES".into(), result: String::new(), locked: false, dirty: false, code: false, form: String::new() },
+        InlineObject::Field {
+            instr: "NUMPAGES".into(),
+            result: String::new(),
+            locked: false,
+            dirty: false,
+            code: false,
+            form: String::new(),
+        },
     ];
     for f in &fields {
         let end = p.len();
-        p.insert_object(end, f.clone(), &CharProps { bold: Some(true), ..Default::default() }).unwrap();
+        p.insert_object(
+            end,
+            f.clone(),
+            &CharProps {
+                bold: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
     }
     let r = rt(&doc_with(vec![p.clone()]));
     let got = paras(&r)[0];
@@ -1115,7 +1915,8 @@ fn fields_and_special_chars_round_trip() {
 fn document_xml(bytes: &[u8]) -> String {
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
     let mut xml = String::new();
-    std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
+    std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml)
+        .unwrap();
     xml
 }
 
@@ -1129,7 +1930,14 @@ fn field_dirty_flag_round_trips() {
         let end = p.len();
         p.insert_object(
             end,
-            InlineObject::Field { instr: instr.into(), result: "7".into(), locked: false, dirty: false, code: false, form: String::new() },
+            InlineObject::Field {
+                instr: instr.into(),
+                result: "7".into(),
+                locked: false,
+                dirty: false,
+                code: false,
+                form: String::new(),
+            },
             &CharProps::default(),
         )
         .unwrap();
@@ -1137,12 +1945,31 @@ fn field_dirty_flag_round_trips() {
     let bytes = ew_docx::write(&doc_with(vec![p])).expect("write");
     // Another producer marks the first field's begin as dirty.
     let xml = document_xml(&bytes);
-    let marked = xml.replacen(r#"<w:fldChar w:fldCharType="begin"/>"#, r#"<w:fldChar w:fldCharType="begin" w:dirty="true"/>"#, 1);
-    assert_ne!(&marked, &xml, "the written begin marker must be bare: {xml}");
-    let r = ew_docx::read(&replace_part(&bytes, "word/document.xml", marked.as_bytes())).expect("read");
+    let marked = xml.replacen(
+        r#"<w:fldChar w:fldCharType="begin"/>"#,
+        r#"<w:fldChar w:fldCharType="begin" w:dirty="true"/>"#,
+        1,
+    );
+    assert_ne!(
+        &marked, &xml,
+        "the written begin marker must be bare: {xml}"
+    );
+    let r = ew_docx::read(&replace_part(
+        &bytes,
+        "word/document.xml",
+        marked.as_bytes(),
+    ))
+    .expect("read");
     let out = document_xml(&ew_docx::write(&r).expect("write"));
-    assert_eq!(out.matches("w:dirty").count(), 1, "the dirty field keeps its flag, the other gains none: {out}");
-    assert!(out.contains(r#"<w:fldChar w:fldCharType="begin" w:dirty="true"/>"#), "{out}");
+    assert_eq!(
+        out.matches("w:dirty").count(),
+        1,
+        "the dirty field keeps its flag, the other gains none: {out}"
+    );
+    assert!(
+        out.contains(r#"<w:fldChar w:fldCharType="begin" w:dirty="true"/>"#),
+        "{out}"
+    );
 }
 
 /// #877: a TOC imported as a range field keeps `w:dirty` through a round trip — the flag sits on
@@ -1150,67 +1977,133 @@ fn field_dirty_flag_round_trips() {
 #[test]
 fn range_toc_dirty_flag_round_trips() {
     let mut toc = Paragraph::new();
-    toc.insert_object(0, InlineObject::FieldStart { instr: r#"TOC \o "1-3" \h \z \u"#.into(), locked: false, dirty: false }, &CharProps::default())
+    toc.insert_object(
+        0,
+        InlineObject::FieldStart {
+            instr: r#"TOC \o "1-3" \h \z \u"#.into(),
+            locked: false,
+            dirty: false,
+        },
+        &CharProps::default(),
+    )
+    .unwrap();
+    let end = toc.len();
+    toc.insert_text(
+        end,
+        "Placeholder: update fields (F9).",
+        &CharProps::default(),
+    )
+    .unwrap();
+    let end = toc.len();
+    toc.insert_object(end, InlineObject::FieldEnd, &CharProps::default())
         .unwrap();
-    let end = toc.len();
-    toc.insert_text(end, "Placeholder: update fields (F9).", &CharProps::default()).unwrap();
-    let end = toc.len();
-    toc.insert_object(end, InlineObject::FieldEnd, &CharProps::default()).unwrap();
     let mut blocks = vec![toc];
-    for (t, style) in [("Alpha", Some("Heading1")), ("Body text.", None), ("Beta", Some("Heading2")), ("Gamma", Some("Heading1"))] {
+    for (t, style) in [
+        ("Alpha", Some("Heading1")),
+        ("Body text.", None),
+        ("Beta", Some("Heading2")),
+        ("Gamma", Some("Heading1")),
+    ] {
         let mut h = Paragraph::with_text(t, CharProps::default());
         h.props.style = style.map(str::to_string);
         blocks.push(h);
     }
     let bytes = ew_docx::write(&doc_with(blocks)).expect("write");
     let xml = document_xml(&bytes);
-    let marked = xml.replacen(r#"<w:fldChar w:fldCharType="begin"/>"#, r#"<w:fldChar w:fldCharType="begin" w:dirty="true"/>"#, 1);
-    assert_ne!(&marked, &xml, "the written begin marker must be bare: {xml}");
+    let marked = xml.replacen(
+        r#"<w:fldChar w:fldCharType="begin"/>"#,
+        r#"<w:fldChar w:fldCharType="begin" w:dirty="true"/>"#,
+        1,
+    );
+    assert_ne!(
+        &marked, &xml,
+        "the written begin marker must be bare: {xml}"
+    );
     let marked = replace_part(&bytes, "word/document.xml", marked.as_bytes());
     let r = ew_docx::read(&marked).expect("read");
     // Still the imported shape: a range field holding the placeholder as ordinary content.
-    assert!(matches!(paras(&r)[0].objects.first(), Some(InlineObject::FieldStart { .. })), "{:?}", paras(&r)[0].objects);
-    assert!(paras(&r)[0].objects.last().is_some_and(|o| matches!(o, InlineObject::FieldEnd)));
-    assert_eq!(paras(&r)[0].plain_text(), "Placeholder: update fields (F9).");
+    assert!(
+        matches!(
+            paras(&r)[0].objects.first(),
+            Some(InlineObject::FieldStart { .. })
+        ),
+        "{:?}",
+        paras(&r)[0].objects
+    );
+    assert!(
+        paras(&r)[0]
+            .objects
+            .last()
+            .is_some_and(|o| matches!(o, InlineObject::FieldEnd))
+    );
+    assert_eq!(
+        paras(&r)[0].plain_text(),
+        "Placeholder: update fields (F9)."
+    );
     let out = document_xml(&ew_docx::write(&r).expect("write"));
-    assert_eq!(out.matches("w:dirty").count(), 1, "the TOC keeps its flag: {out}");
-    let (begin, placeholder) = (out.find("fldCharType=\"begin\"").unwrap(), out.find("Placeholder").unwrap());
-    let (separate, end) = (out.find("fldCharType=\"separate\"").unwrap(), out.find("fldCharType=\"end\"").unwrap());
-    assert!(begin < separate && separate < placeholder && placeholder < end, "the placeholder stays the field's result: {out}");
+    assert_eq!(
+        out.matches("w:dirty").count(),
+        1,
+        "the TOC keeps its flag: {out}"
+    );
+    let (begin, placeholder) = (
+        out.find("fldCharType=\"begin\"").unwrap(),
+        out.find("Placeholder").unwrap(),
+    );
+    let (separate, end) = (
+        out.find("fldCharType=\"separate\"").unwrap(),
+        out.find("fldCharType=\"end\"").unwrap(),
+    );
+    assert!(
+        begin < separate && separate < placeholder && placeholder < end,
+        "the placeholder stays the field's result: {out}"
+    );
 }
 
 #[test]
 fn shapes_textboxes_equations_dropcaps_round_trip() {
     let mut d = Document::new();
-    let story =
-        d.add_part(PartKind::TextBox, vec![para_block(Paragraph::with_text("Inside the box", CharProps { bold: Some(true), ..Default::default() }))]);
-    let tb = InlineObject::Shape {
+    let story = d.add_part(
+        PartKind::TextBox,
+        vec![para_block(Paragraph::with_text(
+            "Inside the box",
+            CharProps {
+                bold: Some(true),
+                ..Default::default()
+            },
+        ))],
+    );
+    let tb = ew_doc::shape::Legacy {
         kind: ShapeKind::TextBox,
-        w: 144.0,
-        h: 72.0,
         fill: Some(Fill::solid(Rgb(255, 255, 200))),
         stroke: Some(Rgb(0, 0, 0)),
         stroke_width: 1.0,
-        float: Float { wrap: Wrap::Square, h_rel: Anchor::Margin, v_rel: Anchor::Paragraph, x: 10.0, y: 20.0, dist: 0.0, ..Default::default() },
-        story: Some(story),
-        freeform: None,
-        effects: Default::default(),
-        extra: Default::default(),
-    };
-    let star = InlineObject::Shape {
+        ..Default::default()
+    }
+    .into_object(
+        144.0,
+        72.0,
+        Float {
+            wrap: Wrap::Square,
+            h_rel: Anchor::Margin,
+            v_rel: Anchor::Paragraph,
+            x: 10.0,
+            y: 20.0,
+            dist: 0.0,
+            ..Default::default()
+        },
+        Some(story),
+    );
+    let star = ew_doc::shape::Legacy {
         kind: ShapeKind::Star,
-        w: 20.0,
-        h: 20.0,
-        fill: None,
-        stroke: None,
-        stroke_width: 0.0,
-        float: Float::default(),
-        story: None,
-        freeform: None,
-        effects: Default::default(),
-        extra: Default::default(),
+        ..Default::default()
+    }
+    .into_object(20.0, 20.0, Float::default(), None);
+    let eq = InlineObject::Equation {
+        linear: "x=(-b±√(b^2-4ac))/2a".into(),
+        display: false,
+        math: Default::default(),
     };
-    let eq = InlineObject::Equation { linear: "x=(-b±√(b^2-4ac))/2a".into(), display: false, math: Default::default() };
     let mut p = Paragraph::with_text("shapes ", CharProps::default());
     for o in [tb, star.clone(), eq.clone()] {
         let end = p.len();
@@ -1224,10 +2117,32 @@ fn shapes_textboxes_equations_dropcaps_round_trip() {
     let got = paras(&r);
     assert_eq!(got[0].objects.len(), 3);
     match &got[0].objects[0] {
-        InlineObject::Shape { kind, w, h, fill, stroke, stroke_width, float, story, .. } => {
+        o @ InlineObject::Shape {
+            w,
+            h,
+            shape,
+            float,
+            story,
+            ..
+        } => {
+            let stroke = top_paint(&shape.stroke.paints).map(Fill::main_color);
             assert_eq!(
-                (*kind, *w, *h, fill.clone(), *stroke, *stroke_width),
-                (ShapeKind::TextBox, 144.0, 72.0, Some(Fill::solid(Rgb(255, 255, 200))), Some(Rgb(0, 0, 0)), 1.0)
+                (
+                    o.shape_kind(),
+                    *w,
+                    *h,
+                    top_paint(&shape.fills).cloned(),
+                    stroke,
+                    shape.stroke.width as f32
+                ),
+                (
+                    Some(ShapeKind::TextBox),
+                    144.0,
+                    72.0,
+                    Some(Fill::solid(Rgb(255, 255, 200))),
+                    Some(Rgb(0, 0, 0)),
+                    1.0
+                )
             );
             assert_eq!(float.wrap, Wrap::Square);
             assert_eq!(part_text(&r, *story), "Inside the box");
@@ -1236,10 +2151,18 @@ fn shapes_textboxes_equations_dropcaps_round_trip() {
     }
     assert_eq!(got[0].objects[1], star);
     match &got[0].objects[2] {
-        InlineObject::Equation { linear, display, math } => {
+        InlineObject::Equation {
+            linear,
+            display,
+            math,
+        } => {
             assert_eq!(linear, "x=(-b±√(b^2-4ac))/2a");
             assert!(!display);
-            assert_eq!(math.nodes, ew_doc::math::parse_linear(linear), "structure is written as OMML and read back");
+            assert_eq!(
+                math.nodes,
+                ew_doc::math::parse_linear(linear),
+                "structure is written as OMML and read back"
+            );
         }
         o => panic!("{o:?}"),
     }
@@ -1255,18 +2178,27 @@ fn groups_round_trip() {
     use ew_doc::para::GroupChild;
     let mut d = Document::new();
     let key = d.add_media(tiny_png(), "png");
-    let story = d.add_part(PartKind::TextBox, vec![para_block(Paragraph::with_text("In the group", CharProps::default()))]);
-    let pic = ew_doc::para::Picture { media: key, w: 60.0, h: 40.0, alt: "A picture".into(), float: Float::default(), crop: [0.0; 4], ole: None, ..Default::default() }.build();
-    let oval = InlineObject::Shape {
-        kind: ShapeKind::Ellipse,
-        w: 50.0,
-        h: 30.0,
-        fill: Some(Fill::solid(Rgb(200, 0, 0))),
-        stroke: None,
-        stroke_width: 0.0,
+    let story = d.add_part(
+        PartKind::TextBox,
+        vec![para_block(Paragraph::with_text(
+            "In the group",
+            CharProps::default(),
+        ))],
+    );
+    let pic = ew_doc::para::Picture {
+        media: key,
+        w: 60.0,
+        h: 40.0,
+        alt: "A picture".into(),
         float: Float::default(),
-        story: None,
-        freeform: None,
+        crop: [0.0; 4],
+        ole: None,
+        ..Default::default()
+    }
+    .build();
+    let oval = ew_doc::shape::Legacy {
+        kind: ShapeKind::Ellipse,
+        fill: Some(Fill::solid(Rgb(200, 0, 0))),
         // A member's shape effects (#275) come back too.
         effects: ew_doc::effects::ShapeEffects {
             shadow: Some(ew_doc::effects::Shadow {
@@ -1281,22 +2213,26 @@ fn groups_round_trip() {
             soft_edge: Some(2.5),
             ..Default::default()
         },
-        extra: Default::default(),
-    };
-    let tb = InlineObject::Shape {
+        ..Default::default()
+    }
+    .into_object(50.0, 30.0, Float::default(), None);
+    let tb = ew_doc::shape::Legacy {
         kind: ShapeKind::TextBox,
-        w: 100.0,
-        h: 40.0,
         fill: Some(Fill::solid(Rgb(255, 255, 255))),
         stroke: Some(Rgb(0, 0, 0)),
         stroke_width: 0.75,
-        float: Float::default(),
-        story: Some(story),
-        freeform: None,
-        effects: Default::default(),
-        extra: Default::default(),
+        ..Default::default()
+    }
+    .into_object(100.0, 40.0, Float::default(), Some(story));
+    let float = Float {
+        wrap: Wrap::Square,
+        h_rel: Anchor::Column,
+        v_rel: Anchor::Paragraph,
+        x: 20.0,
+        y: 10.0,
+        dist: 9.0,
+        ..Default::default()
     };
-    let float = Float { wrap: Wrap::Square, h_rel: Anchor::Column, v_rel: Anchor::Paragraph, x: 20.0, y: 10.0, dist: 9.0, ..Default::default() };
     let group = InlineObject::Group {
         w: 240.0,
         h: 120.0,
@@ -1304,9 +2240,21 @@ fn groups_round_trip() {
         ch_w: 200.0,
         ch_h: 100.0,
         children: vec![
-            GroupChild { x: 0.0, y: 0.0, obj: pic },
-            GroupChild { x: 150.0, y: 10.0, obj: oval.clone() },
-            GroupChild { x: 50.0, y: 60.0, obj: tb },
+            GroupChild {
+                x: 0.0,
+                y: 0.0,
+                obj: pic,
+            },
+            GroupChild {
+                x: 150.0,
+                y: 10.0,
+                obj: oval.clone(),
+            },
+            GroupChild {
+                x: 50.0,
+                y: 60.0,
+                obj: tb,
+            },
         ],
         canvas: None,
     };
@@ -1316,21 +2264,43 @@ fn groups_round_trip() {
     d.body = vec![para_block(p)];
     let r = unstacked(rt(&d));
     let got = paras(&r);
-    let InlineObject::Group { w, h, float: f, ch_w, ch_h, children, .. } = &got[0].objects[0] else { panic!("{:?}", got[0].objects) };
+    let InlineObject::Group {
+        w,
+        h,
+        float: f,
+        ch_w,
+        ch_h,
+        children,
+        ..
+    } = &got[0].objects[0]
+    else {
+        panic!("{:?}", got[0].objects)
+    };
     assert_eq!((*w, *h, *ch_w, *ch_h), (240.0, 120.0, 200.0, 100.0));
     assert_eq!(*f, float);
-    assert_eq!(children.iter().map(|c| (c.x, c.y)).collect::<Vec<_>>(), [(0.0, 0.0), (150.0, 10.0), (50.0, 60.0)]);
+    assert_eq!(
+        children.iter().map(|c| (c.x, c.y)).collect::<Vec<_>>(),
+        [(0.0, 0.0), (150.0, 10.0), (50.0, 60.0)]
+    );
     match &children[0].obj {
-        InlineObject::Image { media, w, h, alt, .. } => {
+        InlineObject::Image {
+            media, w, h, alt, ..
+        } => {
             assert_eq!((*w, *h, alt.as_str()), (60.0, 40.0, "A picture"));
-            assert_eq!(r.media.get(media.as_str()).map(|m| m.as_slice()), Some(tiny_png().as_slice()));
+            assert_eq!(
+                r.media.get(media.as_str()).map(|m| m.as_slice()),
+                Some(tiny_png().as_slice())
+            );
         }
         o => panic!("{o:?}"),
     }
     assert_eq!(children[1].obj, oval);
     match &children[2].obj {
-        InlineObject::Shape { kind, w, h, story, .. } => {
-            assert_eq!((*kind, *w, *h), (ShapeKind::TextBox, 100.0, 40.0));
+        o @ InlineObject::Shape { w, h, story, .. } => {
+            assert_eq!(
+                (o.shape_kind(), *w, *h),
+                (Some(ShapeKind::TextBox), 100.0, 40.0)
+            );
             assert_eq!(part_text(&r, *story), "In the group");
         }
         o => panic!("{o:?}"),
@@ -1344,22 +2314,30 @@ fn drawing_canvas_round_trips() {
     use ew_doc::para::{CanvasStyle, GroupChild};
     let mut d = Document::new();
     let key = d.add_media(tiny_png(), "png");
-    let pic = ew_doc::para::Picture { media: key, w: 60.0, h: 40.0, alt: "In the canvas".into(), float: Float::default(), crop: [0.0; 4], ole: None, ..Default::default() }.build();
-    let star = InlineObject::Shape {
+    let pic = ew_doc::para::Picture {
+        media: key,
+        w: 60.0,
+        h: 40.0,
+        alt: "In the canvas".into(),
+        float: Float::default(),
+        crop: [0.0; 4],
+        ole: None,
+        ..Default::default()
+    }
+    .build();
+    let star = ew_doc::shape::Legacy {
         kind: ShapeKind::Star,
-        w: 72.0,
-        h: 72.0,
-        fill: Some(Fill::solid(Rgb(0xE0, 0xA0, 0x20))),
+        fill: Some(Fill::solid(Rgb(0xe0, 0xa0, 0x20))),
         stroke: Some(Rgb(0x40, 0x40, 0x40)),
         stroke_width: 1.0,
-        float: Float::default(),
-        story: None,
-        effects: Default::default(),
-        freeform: None,
-        extra: Default::default(),
-    };
+        ..Default::default()
+    }
+    .into_object(72.0, 72.0, Float::default(), None);
     let style = CanvasStyle {
-        fill: Some(Fill::Solid { color: Rgb(0xF0, 0xF4, 0xFF), transparency: 25.0 }),
+        fill: Some(Fill::Solid {
+            color: Rgb(0xf0, 0xf4, 0xff),
+            transparency: 25.0,
+        }),
         stroke: Some(Rgb(0x20, 0x40, 0x80)),
         stroke_width: 1.5,
     };
@@ -1369,7 +2347,18 @@ fn drawing_canvas_round_trips() {
         float: Float::default(),
         ch_w: 432.0,
         ch_h: 216.0,
-        children: vec![GroupChild { x: 12.0, y: 18.0, obj: pic }, GroupChild { x: 300.0, y: 100.0, obj: star.clone() }],
+        children: vec![
+            GroupChild {
+                x: 12.0,
+                y: 18.0,
+                obj: pic,
+            },
+            GroupChild {
+                x: 300.0,
+                y: 100.0,
+                obj: star.clone(),
+            },
+        ],
         canvas: Some(style.clone()),
     };
     let mut p = Paragraph::with_text("drawn ", CharProps::default());
@@ -1379,15 +2368,38 @@ fn drawing_canvas_round_trips() {
     let bytes = ew_docx::write(&d).unwrap();
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
     let mut xml = String::new();
-    std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
-    assert!(xml.contains("wordprocessingCanvas") && xml.contains("<wpc:wpc>") && xml.contains("<wpc:bg>") && xml.contains("<wpc:whole>"), "{xml}");
+    std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml)
+        .unwrap();
+    assert!(
+        xml.contains("wordprocessingCanvas")
+            && xml.contains("<wpc:wpc>")
+            && xml.contains("<wpc:bg>")
+            && xml.contains("<wpc:whole>"),
+        "{xml}"
+    );
     let r = ew_docx::read(&bytes).unwrap();
     let got = paras(&r);
-    let InlineObject::Group { w, h, ch_w, ch_h, children, canvas, .. } = &got[0].objects[0] else { panic!("{:?}", got[0].objects) };
+    let InlineObject::Group {
+        w,
+        h,
+        ch_w,
+        ch_h,
+        children,
+        canvas,
+        ..
+    } = &got[0].objects[0]
+    else {
+        panic!("{:?}", got[0].objects)
+    };
     assert_eq!((*w, *h, *ch_w, *ch_h), (432.0, 216.0, 432.0, 216.0));
     assert_eq!(*canvas, Some(style));
-    assert_eq!(children.iter().map(|c| (c.x, c.y)).collect::<Vec<_>>(), [(12.0, 18.0), (300.0, 100.0)]);
-    assert!(matches!(&children[0].obj, InlineObject::Image { w, h, alt, .. } if (*w, *h, alt.as_str()) == (60.0, 40.0, "In the canvas")));
+    assert_eq!(
+        children.iter().map(|c| (c.x, c.y)).collect::<Vec<_>>(),
+        [(12.0, 18.0), (300.0, 100.0)]
+    );
+    assert!(
+        matches!(&children[0].obj, InlineObject::Image { w, h, alt, .. } if (*w, *h, alt.as_str()) == (60.0, 40.0, "In the canvas"))
+    );
     assert_eq!(children[1].obj, star);
 }
 
@@ -1397,37 +2409,60 @@ fn drawing_canvas_round_trips() {
 #[test]
 fn rotated_drawing_canvas_round_trips() {
     use ew_doc::para::{CanvasStyle, GroupChild};
-    let member = InlineObject::Shape {
+    let member = ew_doc::shape::Legacy {
         kind: ShapeKind::Rectangle,
-        w: 60.0,
-        h: 40.0,
         fill: Some(Fill::solid(Rgb(1, 2, 3))),
-        stroke: None,
-        stroke_width: 0.0,
-        float: Float { rot: 15.0, ..Default::default() },
-        story: None,
-        effects: Default::default(),
-        freeform: None,
-        extra: Default::default(),
-    };
+        ..Default::default()
+    }
+    .into_object(
+        60.0,
+        40.0,
+        Float {
+            rot: 15.0,
+            ..Default::default()
+        },
+        None,
+    );
     let canvas = |float: Float| InlineObject::Group {
         w: 200.0,
         h: 100.0,
         float,
         ch_w: 200.0,
         ch_h: 100.0,
-        children: vec![GroupChild { x: 10.0, y: 20.0, obj: member.clone() }],
-        canvas: Some(CanvasStyle { fill: Some(Fill::solid(Rgb(0xF0, 0xF4, 0xFF))), stroke: None, stroke_width: 0.0 }),
+        children: vec![GroupChild {
+            x: 10.0,
+            y: 20.0,
+            obj: member.clone(),
+        }],
+        canvas: Some(CanvasStyle {
+            fill: Some(Fill::solid(Rgb(0xf0, 0xf4, 0xff))),
+            stroke: None,
+            stroke_width: 0.0,
+        }),
     };
-    let square = Float { wrap: Wrap::Square, ..Default::default() };
+    let square = Float {
+        wrap: Wrap::Square,
+        ..Default::default()
+    };
     let mut p = Paragraph::with_text("c", CharProps::default());
-    p.insert_object(1, canvas(Float { rot: 30.0, flip_h: true, ..square.clone() }), &CharProps::default()).unwrap();
+    p.insert_object(
+        1,
+        canvas(Float {
+            rot: 30.0,
+            flip_h: true,
+            ..square.clone()
+        }),
+        &CharProps::default(),
+    )
+    .unwrap();
     let end = p.len();
-    p.insert_object(end, canvas(square), &CharProps::default()).unwrap();
+    p.insert_object(end, canvas(square), &CharProps::default())
+        .unwrap();
     let bytes = ew_docx::write(&doc_with(vec![p])).expect("write");
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
     let mut xml = String::new();
-    std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
+    std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml)
+        .unwrap();
     assert!(
         xml.contains(r#"<wpc:extLst><a:ext uri="urn:easywriter:canvas-xfrm"><a:xfrm rot="1800000" flipH="1"/></a:ext></wpc:extLst></wpc:wpc>"#),
         "{xml}"
@@ -1435,14 +2470,28 @@ fn rotated_drawing_canvas_round_trips() {
     assert_eq!(xml.matches("<wpc:extLst>").count(), 1, "{xml}");
     let r = ew_docx::read(&bytes).expect("read");
     let got = &paras(&r)[0].objects;
-    let spins: Vec<(f32, bool, bool)> = got.iter().map(|o| o.frame().unwrap().2).map(|f| (f.rot, f.flip_h, f.flip_v)).collect();
+    let spins: Vec<(f32, bool, bool)> = got
+        .iter()
+        .map(|o| o.frame().unwrap().2)
+        .map(|f| (f.rot, f.flip_h, f.flip_v))
+        .collect();
     assert_eq!(spins, [(30.0, true, false), (0.0, false, false)]);
     // A file written before the rename (engine-rename) names the extension as EasyWriter did: it keeps its turn too.
-    let old = replace_part(&bytes, "word/document.xml", xml.replace("urn:easywriter:canvas-xfrm", "urn:wordcraft:canvas-xfrm").as_bytes());
+    let old = replace_part(
+        &bytes,
+        "word/document.xml",
+        xml.replace("urn:easywriter:canvas-xfrm", "urn:wordcraft:canvas-xfrm")
+            .as_bytes(),
+    );
     let o = ew_docx::read(&old).expect("read the old name");
     let f = paras(&o)[0].objects[0].frame().unwrap().2;
     assert_eq!((f.rot, f.flip_h), (30.0, true));
-    let InlineObject::Group { children, canvas, .. } = &got[0] else { panic!("{got:?}") };
+    let InlineObject::Group {
+        children, canvas, ..
+    } = &got[0]
+    else {
+        panic!("{got:?}")
+    };
     assert!(canvas.is_some());
     assert_eq!(children.len(), 1);
     assert_eq!(children[0].obj.frame().unwrap().2.rot, 15.0);
@@ -1462,9 +2511,16 @@ fn table_contextual_spacing_compatibility_flag_round_trips() {
                 let bytes = ew_docx::write(&d).unwrap();
                 let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
                 let mut xml = String::new();
-                std::io::Read::read_to_string(&mut zip.by_name("word/settings.xml").unwrap(), &mut xml).unwrap();
+                std::io::Read::read_to_string(
+                    &mut zip.by_name("word/settings.xml").unwrap(),
+                    &mut xml,
+                )
+                .unwrap();
                 // CT_Compat requires the boolean option before compatSetting.
-                assert!(xml.find("<w:allowSpaceOfSameStyleInTable").unwrap() < xml.find("<w:compatSetting").unwrap());
+                assert!(
+                    xml.find("<w:allowSpaceOfSameStyleInTable").unwrap()
+                        < xml.find("<w:compatSetting").unwrap()
+                );
             }
         }
     }
@@ -1474,7 +2530,10 @@ fn table_contextual_spacing_compatibility_flag_round_trips() {
 fn compatibility_mode_round_trips() {
     // New documents are Word 2013+ documents; an older file keeps its mode, so saving it doesn't
     // change how Word lays it out.
-    assert_eq!(rt(&Document::new()).settings.compat_mode, ew_doc::COMPAT_MODE_CURRENT);
+    assert_eq!(
+        rt(&Document::new()).settings.compat_mode,
+        ew_doc::COMPAT_MODE_CURRENT
+    );
     for mode in [11, 12, 14, 15] {
         let mut d = Document::new();
         d.settings.compat_mode = mode;
@@ -1495,23 +2554,63 @@ fn attached_template_and_link_styles_round_trip() {
     let bytes = ew_docx::write(&d).expect("write");
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
     let mut xml = String::new();
-    std::io::Read::read_to_string(&mut zip.by_name("word/settings.xml").unwrap(), &mut xml).unwrap();
-    let at = |tag: &str| xml.find(tag).unwrap_or_else(|| panic!("{tag} missing: {xml}"));
+    std::io::Read::read_to_string(&mut zip.by_name("word/settings.xml").unwrap(), &mut xml)
+        .unwrap();
+    let at = |tag: &str| {
+        xml.find(tag)
+            .unwrap_or_else(|| panic!("{tag} missing: {xml}"))
+    };
     assert!(at("<w:mirrorMargins") < at("<w:attachedTemplate"));
     assert!(at("<w:attachedTemplate") < at("<w:linkStyles"));
     assert!(at("<w:linkStyles") < at("<w:trackRevisions"));
     let mut rels = String::new();
-    std::io::Read::read_to_string(&mut zip.by_name("word/_rels/settings.xml.rels").unwrap(), &mut rels).unwrap();
-    assert!(rels.contains("relationships/attachedTemplate") && rels.contains("TargetMode=\"External\""), "{rels}");
+    std::io::Read::read_to_string(
+        &mut zip.by_name("word/_rels/settings.xml.rels").unwrap(),
+        &mut rels,
+    )
+    .unwrap();
+    assert!(
+        rels.contains("relationships/attachedTemplate") && rels.contains("TargetMode=\"External\""),
+        "{rels}"
+    );
 
     let r = ew_docx::read(&bytes).expect("read");
-    assert_eq!(r.settings.attached_template.as_deref(), Some("file:///C:/Templates/Report & Co.dotx"));
+    assert_eq!(
+        r.settings.attached_template.as_deref(),
+        Some("file:///C:/Templates/Report & Co.dotx")
+    );
     assert!(r.settings.link_styles);
 
     // Detached: neither element nor relationship is written.
     let plain = rt(&Document::new());
     assert_eq!(plain.settings.attached_template, None);
     assert!(!plain.settings.link_styles);
+}
+
+/// A template in Super's store means nothing to Word: the .docx names no attached template and
+/// does not ask Word to update the styles (Word would update them from Normal).
+#[test]
+fn a_store_template_is_left_out_of_the_docx() {
+    let mut d = Document::new();
+    d.settings.attached_template =
+        Some("super:template/0c9e6a52-7d1e-4f0e-9c55-5b1c2f6d8a10".into());
+    d.settings.link_styles = true;
+    let bytes = ew_docx::write(&d).expect("write");
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+    let mut xml = String::new();
+    std::io::Read::read_to_string(&mut zip.by_name("word/settings.xml").unwrap(), &mut xml)
+        .unwrap();
+    assert!(!xml.contains("w:attachedTemplate"), "{xml}");
+    assert!(!xml.contains("w:linkStyles"), "{xml}");
+    let mut rels = String::new();
+    if let Ok(mut part) = zip.by_name("word/_rels/settings.xml.rels") {
+        std::io::Read::read_to_string(&mut part, &mut rels).unwrap();
+    }
+    assert!(!rels.contains("attachedTemplate"), "{rels}");
+    assert!(!rels.contains("super:template"), "{rels}");
+    let r = ew_docx::read(&bytes).expect("read");
+    assert_eq!(r.settings.attached_template, None);
+    assert!(!r.settings.link_styles);
 }
 
 /// #995: the zoom a document was saved at (`w:zoom`), One Page (`fullPage`) included, is read
@@ -1521,19 +2620,36 @@ fn zoom_round_trips() {
     let settings = |bytes: &[u8]| {
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
         let mut xml = String::new();
-        std::io::Read::read_to_string(&mut zip.by_name("word/settings.xml").unwrap(), &mut xml).unwrap();
+        std::io::Read::read_to_string(&mut zip.by_name("word/settings.xml").unwrap(), &mut xml)
+            .unwrap();
         xml
     };
     let plain = ew_docx::write(&Document::new()).unwrap();
     let xml = settings(&plain);
     assert!(xml.contains(r#"<w:zoom w:percent="100"/>"#), "{xml}");
     for (zoom, written) in [
-        (r#"<w:zoom w:val="fullPage" w:percent="62"/>"#, r#"<w:zoom w:val="fullPage" w:percent="62"/>"#),
-        (r#"<w:zoom w:percent="75%"/>"#, r#"<w:zoom w:percent="75"/>"#),
-        (r#"<w:zoom w:val="bestFit" w:percent="99999"/>"#, r#"<w:zoom w:val="bestFit" w:percent="500"/>"#),
-        (r#"<w:zoom w:val="sideways" w:percent="80"/>"#, r#"<w:zoom w:percent="80"/>"#),
+        (
+            r#"<w:zoom w:val="fullPage" w:percent="62"/>"#,
+            r#"<w:zoom w:val="fullPage" w:percent="62"/>"#,
+        ),
+        (
+            r#"<w:zoom w:percent="75%"/>"#,
+            r#"<w:zoom w:percent="75"/>"#,
+        ),
+        (
+            r#"<w:zoom w:val="bestFit" w:percent="99999"/>"#,
+            r#"<w:zoom w:val="bestFit" w:percent="500"/>"#,
+        ),
+        (
+            r#"<w:zoom w:val="sideways" w:percent="80"/>"#,
+            r#"<w:zoom w:percent="80"/>"#,
+        ),
     ] {
-        let file = replace_part(&plain, "word/settings.xml", xml.replace(r#"<w:zoom w:percent="100"/>"#, zoom).as_bytes());
+        let file = replace_part(
+            &plain,
+            "word/settings.xml",
+            xml.replace(r#"<w:zoom w:percent="100"/>"#, zoom).as_bytes(),
+        );
         let back = settings(&ew_docx::write(&ew_docx::read(&file).unwrap()).unwrap());
         assert!(back.contains(written), "{zoom}: {back}");
     }
@@ -1559,7 +2675,13 @@ fn settings_core_theme_round_trip() {
     d.settings.protection = Some("readOnly".into());
     d.settings.grid_h = 5.5;
     d.settings.grid_v = 18.0;
-    d.settings.grid_show = Some(ew_doc::GridShow { use_margins: false, x: 36.0, y: 54.0, every_h: 2, every_v: 0 });
+    d.settings.grid_show = Some(ew_doc::GridShow {
+        use_margins: false,
+        x: 36.0,
+        y: 54.0,
+        every_h: 2,
+        every_v: 0,
+    });
     d.settings.math = Some(ew_doc::math::MathProps {
         brk_bin: ew_doc::math::BrkBin::Repeat,
         brk_bin_sub: ew_doc::math::BrkBinSub::PlusMinus,
@@ -1595,7 +2717,11 @@ fn part_xml(bytes: &[u8], name: &str) -> String {
 
 /// Header parts in the document, by id.
 fn header_ids(doc: &Document) -> Vec<u32> {
-    doc.parts.iter().filter(|(_, p)| p.kind == PartKind::Header).map(|(id, _)| *id).collect()
+    doc.parts
+        .iter()
+        .filter(|(_, p)| p.kind == PartKind::Header)
+        .map(|(id, _)| *id)
+        .collect()
 }
 
 /// #1290: a watermark round-trips through Word's VML text shape: text, font, colour, diagonal and
@@ -1614,7 +2740,11 @@ fn watermark_roundtrips() {
             ..Default::default()
         },
         // A box of its own (not Word's default for the page) is kept.
-        Watermark { text: "COPY".into(), size: Some([300.0, 80.0]), ..Default::default() },
+        Watermark {
+            text: "COPY".into(),
+            size: Some([300.0, 80.0]),
+            ..Default::default()
+        },
     ] {
         let mut d = doc_with(vec![Paragraph::with_text("Body", CharProps::default())]);
         d.settings.watermark = Some(wm.clone());
@@ -1630,10 +2760,26 @@ fn watermark_roundtrips() {
 /// the style's closing quote.
 #[test]
 fn watermark_font_roundtrips_through_the_textpath_style() {
-    for font in ["Georgia", "Bob's Serif", "A;Named:Font", "Quote\"Inside", "Ends with \\", "All \"of\" ;it: 'here\\", "'Serif'", "Trailing'"] {
+    for font in [
+        "Georgia",
+        "Bob's Serif",
+        "A;Named:Font",
+        "Quote\"Inside",
+        "Ends with \\",
+        "All \"of\" ;it: 'here\\",
+        "'Serif'",
+        "Trailing'",
+    ] {
         let mut d = doc_with(vec![Paragraph::with_text("Body", CharProps::default())]);
-        d.settings.watermark = Some(Watermark { font: font.into(), ..Default::default() });
-        assert_eq!(rt(&d).settings.watermark.map(|w| w.font), Some(font.into()), "{font:?}");
+        d.settings.watermark = Some(Watermark {
+            font: font.into(),
+            ..Default::default()
+        });
+        assert_eq!(
+            rt(&d).settings.watermark.map(|w| w.font),
+            Some(font.into()),
+            "{font:?}"
+        );
     }
 }
 
@@ -1643,12 +2789,25 @@ fn watermark_font_roundtrips_through_the_textpath_style() {
 #[test]
 fn watermark_font_name_writes_wellformed_css() {
     let mut d = doc_with(vec![Paragraph::with_text("Body", CharProps::default())]);
-    d.settings.watermark = Some(Watermark { font: "Ends with \\ and \n\"quoted\"".into(), ..Default::default() });
+    d.settings.watermark = Some(Watermark {
+        font: "Ends with \\ and \n\"quoted\"".into(),
+        ..Default::default()
+    });
     let bytes = ew_docx::write(&d).unwrap();
     let hdr = part_xml(&bytes, "word/header1.xml");
-    let style = hdr.split("v:textpath style=\"").nth(1).and_then(|s| s.split('"').next()).unwrap_or_default();
-    assert!(!style.contains('\n'), "control characters are dropped: {style}");
-    assert!(style.contains(r#"font-family:&quot;Ends with \5c  and \22 quoted\22 &quot;;"#), "CSS escapes: {style}");
+    let style = hdr
+        .split("v:textpath style=\"")
+        .nth(1)
+        .and_then(|s| s.split('"').next())
+        .unwrap_or_default();
+    assert!(
+        !style.contains('\n'),
+        "control characters are dropped: {style}"
+    );
+    assert!(
+        style.contains(r#"font-family:&quot;Ends with \5c  and \22 quoted\22 &quot;;"#),
+        "CSS escapes: {style}"
+    );
 }
 
 /// #1290: a document without headers gains one default header holding only the watermark (an
@@ -1660,10 +2819,16 @@ fn watermark_without_header_gains_one() {
     let bytes = ew_docx::write(&d).unwrap();
     let hdr = part_xml(&bytes, "word/header1.xml");
     assert_eq!(hdr.matches("<v:shape ").count(), 1);
-    assert!(hdr.contains(r#"id="PowerPlusWaterMarkObject1""#) && hdr.contains("rotation:315") && hdr.contains(r#"<v:fill opacity=".5"/>"#));
+    assert!(
+        hdr.contains(r#"id="PowerPlusWaterMarkObject1""#)
+            && hdr.contains("rotation:315")
+            && hdr.contains(r#"<v:fill opacity=".5"/>"#)
+    );
     // The text sits between the top and bottom edges: on one line Word gives it no height.
     assert!(hdr.contains(r#"path="m0,0l21600,0m0,21600l21600,21600e""#));
-    assert!(part_xml(&bytes, "word/document.xml").contains(r#"<w:headerReference w:type="default""#));
+    assert!(
+        part_xml(&bytes, "word/document.xml").contains(r#"<w:headerReference w:type="default""#)
+    );
     let r = ew_docx::read(&bytes).unwrap();
     assert_eq!(r.settings.watermark, d.settings.watermark);
     let ids = header_ids(&r);
@@ -1672,7 +2837,10 @@ fn watermark_without_header_gains_one() {
     let blocks = &r.parts[&ids[0]].blocks;
     assert_eq!(blocks.len(), 1);
     let p = blocks[0].as_para().unwrap();
-    assert!(p.text.is_empty() && p.objects.is_empty(), "the shape leaves nothing behind: {p:?}");
+    assert!(
+        p.text.is_empty() && p.objects.is_empty(),
+        "the shape leaves nothing behind: {p:?}"
+    );
     // Second generation: stable.
     let r2 = rt(&r);
     assert_eq!(r2.settings.watermark, d.settings.watermark);
@@ -1685,9 +2853,27 @@ fn watermark_without_header_gains_one() {
 #[test]
 fn watermark_joins_existing_headers() {
     let mut d = doc_with(vec![Paragraph::with_text("Body", CharProps::default())]);
-    let h = d.add_part(PartKind::Header, vec![para_block(Paragraph::with_text("Head", CharProps::default()))]);
-    let hf = d.add_part(PartKind::Header, vec![para_block(Paragraph::with_text("First", CharProps::default()))]);
-    let f = d.add_part(PartKind::Footer, vec![para_block(Paragraph::with_text("Foot", CharProps::default()))]);
+    let h = d.add_part(
+        PartKind::Header,
+        vec![para_block(Paragraph::with_text(
+            "Head",
+            CharProps::default(),
+        ))],
+    );
+    let hf = d.add_part(
+        PartKind::Header,
+        vec![para_block(Paragraph::with_text(
+            "First",
+            CharProps::default(),
+        ))],
+    );
+    let f = d.add_part(
+        PartKind::Footer,
+        vec![para_block(Paragraph::with_text(
+            "Foot",
+            CharProps::default(),
+        ))],
+    );
     d.last_section.headers.default = Some(h);
     d.last_section.headers.first = Some(hf);
     d.last_section.title_page = true;
@@ -1695,7 +2881,11 @@ fn watermark_joins_existing_headers() {
     d.settings.watermark = Some(Watermark::default());
     let bytes = ew_docx::write(&d).unwrap();
     for name in ["word/header1.xml", "word/header2.xml"] {
-        assert_eq!(part_xml(&bytes, name).matches("<v:shape ").count(), 1, "{name}");
+        assert_eq!(
+            part_xml(&bytes, name).matches("<v:shape ").count(),
+            1,
+            "{name}"
+        );
     }
     assert!(!part_xml(&bytes, "word/footer1.xml").contains("v:shape"));
     let r = ew_docx::read(&bytes).unwrap();
@@ -1714,22 +2904,39 @@ fn watermark_joins_existing_headers() {
 #[test]
 fn watermark_header_respects_linking() {
     let mut d = Document::new();
-    let h = d.add_part(PartKind::Header, vec![para_block(Paragraph::with_text("Head", CharProps::default()))]);
+    let h = d.add_part(
+        PartKind::Header,
+        vec![para_block(Paragraph::with_text(
+            "Head",
+            CharProps::default(),
+        ))],
+    );
     let mut s1 = SectionProps::default();
     s1.headers.default = Some(h);
     s1.title_page = true;
     let mut p1 = Paragraph::with_text("One", CharProps::default());
     p1.section = Some(Box::new(s1));
-    d.body = vec![para_block(p1), para_block(Paragraph::with_text("Two", CharProps::default()))];
+    d.body = vec![
+        para_block(p1),
+        para_block(Paragraph::with_text("Two", CharProps::default())),
+    ];
     d.last_section.title_page = true;
     d.settings.watermark = Some(Watermark::default());
     let r = rt(&d);
     assert_eq!(r.settings.watermark, d.settings.watermark);
     let secs = r.sections();
     assert_eq!(part_text(&r, secs[0].1.headers.default), "Head");
-    let first = secs[0].1.headers.first.expect("a first-page header for the watermark");
+    let first = secs[0]
+        .1
+        .headers
+        .first
+        .expect("a first-page header for the watermark");
     assert_eq!(part_text(&r, Some(first)), "");
-    assert_eq!(secs[1].1.headers, Default::default(), "the second section still links to the first");
+    assert_eq!(
+        secs[1].1.headers,
+        Default::default(),
+        "the second section still links to the first"
+    );
     assert_eq!(header_ids(&r).len(), 2);
 }
 
@@ -1741,7 +2948,11 @@ fn watermark_in_table_only_header() {
     let t = Table::new(1, 2, 400.0);
     let h = d.add_part(PartKind::Header, vec![Arc::new(Block::Table(t))]);
     d.last_section.headers.default = Some(h);
-    let blocks = |d: &Document| d.parts[&d.last_section.headers.default.unwrap()].blocks.len();
+    let blocks = |d: &Document| {
+        d.parts[&d.last_section.headers.default.unwrap()]
+            .blocks
+            .len()
+    };
     let plain = blocks(&rt(&d));
     d.settings.watermark = Some(Watermark::default());
     let r = rt(&d);
@@ -1754,12 +2965,21 @@ fn watermark_in_table_only_header() {
 #[test]
 fn watermark_even_pages_header() {
     let mut d = Document::new();
-    let h = d.add_part(PartKind::Header, vec![para_block(Paragraph::with_text("Head", CharProps::default()))]);
+    let h = d.add_part(
+        PartKind::Header,
+        vec![para_block(Paragraph::with_text(
+            "Head",
+            CharProps::default(),
+        ))],
+    );
     let mut s1 = SectionProps::default();
     s1.headers.default = Some(h);
     let mut p1 = Paragraph::with_text("One", CharProps::default());
     p1.section = Some(Box::new(s1));
-    d.body = vec![para_block(p1), para_block(Paragraph::with_text("Two", CharProps::default()))];
+    d.body = vec![
+        para_block(p1),
+        para_block(Paragraph::with_text("Two", CharProps::default())),
+    ];
     d.settings.even_odd_headers = true;
     d.settings.watermark = Some(Watermark::default());
     let r = rt(&d);
@@ -1774,7 +2994,10 @@ fn watermark_even_pages_header() {
 #[test]
 fn blank_watermark_writes_nothing() {
     let mut d = doc_with(vec![Paragraph::with_text("Body", CharProps::default())]);
-    d.settings.watermark = Some(Watermark { text: "  ".into(), ..Watermark::default() });
+    d.settings.watermark = Some(Watermark {
+        text: "  ".into(),
+        ..Watermark::default()
+    });
     let r = rt(&d);
     assert_eq!(r.settings.watermark, None);
     assert!(header_ids(&r).is_empty());
@@ -1786,31 +3009,109 @@ fn kitchen_sink() -> Document {
     let png = tiny_png();
     let key = d.add_media(png, "png");
     let num = d.numbering_mut().add_list(ListKind::Numbered);
-    let h = d.add_part(PartKind::Header, vec![para_block(Paragraph::with_text("Head", CharProps::default()))]);
-    let f = d.add_part(PartKind::Footnote, vec![para_block(Paragraph::with_text("Note", CharProps::default()))]);
-    let c = d.add_part(PartKind::Comment, vec![para_block(Paragraph::with_text("Comment", CharProps::default()))]);
-    d.comments.insert(3, Comment { author: "X".into(), part: c, ..Default::default() });
-    d.revisions.push(Revision { kind: RevisionKind::Insert, author: "A".into(), date: String::new(), move_name: None, tag: None });
+    let h = d.add_part(
+        PartKind::Header,
+        vec![para_block(Paragraph::with_text(
+            "Head",
+            CharProps::default(),
+        ))],
+    );
+    let f = d.add_part(
+        PartKind::Footnote,
+        vec![para_block(Paragraph::with_text(
+            "Note",
+            CharProps::default(),
+        ))],
+    );
+    let c = d.add_part(
+        PartKind::Comment,
+        vec![para_block(Paragraph::with_text(
+            "Comment",
+            CharProps::default(),
+        ))],
+    );
+    d.comments.insert(
+        3,
+        Comment {
+            author: "X".into(),
+            part: c,
+            ..Default::default()
+        },
+    );
+    d.add_revision(Revision {
+        kind: RevisionKind::Insert,
+        author: "A".into(),
+        date: String::new(),
+        move_name: None,
+        tag: None,
+    });
     d.last_section.headers.default = Some(h);
     let mut blocks: Blocks = Vec::new();
     let mut p = para_runs(&[
         ("Hello ", CharProps::default()),
-        ("bold", CharProps { bold: Some(true), ..Default::default() }),
-        (" link", CharProps { link: Some("https://x.org".into()), ..Default::default() }),
+        (
+            "bold",
+            CharProps {
+                bold: Some(true),
+                ..Default::default()
+            },
+        ),
+        (
+            " link",
+            CharProps {
+                link: Some("https://x.org".into()),
+                ..Default::default()
+            },
+        ),
     ]);
-    p.insert_object(0, InlineObject::CommentStart { id: 3 }, &CharProps::default()).unwrap();
+    p.insert_object(
+        0,
+        InlineObject::CommentStart { id: 3 },
+        &CharProps::default(),
+    )
+    .unwrap();
     let end = p.len();
-    p.insert_object(end, InlineObject::CommentEnd { id: 3 }, &CharProps::default()).unwrap();
+    p.insert_object(
+        end,
+        InlineObject::CommentEnd { id: 3 },
+        &CharProps::default(),
+    )
+    .unwrap();
     let at = p.text.find("bold").unwrap();
-    p.insert_object(at, InlineObject::NoteRef { kind: NoteKind::Footnote, id: f, custom: String::new() }, &CharProps::default()).unwrap();
+    p.insert_object(
+        at,
+        InlineObject::NoteRef {
+            kind: NoteKind::Footnote,
+            id: f,
+            custom: String::new(),
+        },
+        &CharProps::default(),
+    )
+    .unwrap();
     blocks.push(para_block(p));
-    let mut li = Paragraph::with_text("listed", CharProps { ins: Some(0), ..Default::default() });
+    let mut li = Paragraph::with_text(
+        "listed",
+        CharProps {
+            ins: Some(0),
+            ..Default::default()
+        },
+    );
     li.props.numbering = Some(NumRef { num, level: 0 });
     blocks.push(para_block(li));
     let mut img = Paragraph::new();
     img.insert_object(
         0,
-        ew_doc::para::Picture { media: key, w: 30.0, h: 20.0, alt: "pic".into(), float: Float::default(), crop: [0.0; 4], ole: None, ..Default::default() }.build(),
+        ew_doc::para::Picture {
+            media: key,
+            w: 30.0,
+            h: 20.0,
+            alt: "pic".into(),
+            float: Float::default(),
+            crop: [0.0; 4],
+            ole: None,
+            ..Default::default()
+        }
+        .build(),
         &CharProps::default(),
     )
     .unwrap();
@@ -1862,7 +3163,9 @@ fn flat_opc_round_trip_equals_docx() {
     let d = kitchen_sink();
     let xml = ew_docx::write_flat(&d).expect("write flat");
     let text = std::str::from_utf8(&xml).expect("utf-8");
-    assert!(text.starts_with("<?xml") && text.contains("<?mso-application progid=\"Word.Document\"?>"));
+    assert!(
+        text.starts_with("<?xml") && text.contains("<?mso-application progid=\"Word.Document\"?>")
+    );
     assert!(text.contains("pkg:name=\"/word/document.xml\"") && text.contains("<pkg:binaryData>"));
     assert_eq!(ew_docx::sniff_xml(&xml), ew_docx::XmlKind::FlatOpc);
     let back = ew_docx::read_xml(&xml).expect("read flat");
@@ -1884,18 +3187,35 @@ fn hostile_model_values_still_write() {
     let mut d = Document::new();
     let mut p = Paragraph::with_text(
         "x\u{1}\u{FFFE}y<&>\"'",
-        CharProps { size: Some(f32::NAN), spacing: Some(f32::INFINITY), font: Some("A\"B<".into()), ..Default::default() },
+        CharProps {
+            size: Some(f32::NAN),
+            spacing: Some(f32::INFINITY),
+            font: Some("A\"B<".into()),
+            ..Default::default()
+        },
     );
     p.props.indent_left = Some(f32::NEG_INFINITY);
     p.props.line_spacing = Some(LineSpacing::Multiple(f32::NAN));
     p.insert_object(
         0,
-        InlineObject::Opaque { format: "docx".into(), xml: "<w:r><w:t>raw</w:t></w:r>".into(), text: "raw".into() },
+        InlineObject::Opaque {
+            format: "docx".into(),
+            xml: "<w:r><w:t>raw</w:t></w:r>".into(),
+            text: "raw".into(),
+        },
         &CharProps::default(),
     )
     .unwrap();
-    p.insert_object(0, InlineObject::Opaque { format: "docx".into(), xml: "<broken".into(), text: "fallback".into() }, &CharProps::default())
-        .unwrap();
+    p.insert_object(
+        0,
+        InlineObject::Opaque {
+            format: "docx".into(),
+            xml: "<broken".into(),
+            text: "fallback".into(),
+        },
+        &CharProps::default(),
+    )
+    .unwrap();
     p.insert_object(
         0,
         ew_doc::para::Picture {
@@ -1907,14 +3227,30 @@ fn hostile_model_values_still_write() {
             crop: [f32::NAN; 4],
             ole: None,
             ..Default::default()
-        }.build(),
+        }
+        .build(),
         &CharProps::default(),
     )
     .unwrap();
-    p.insert_object(0, InlineObject::CommentEnd { id: 99 }, &CharProps::default()).unwrap();
-    p.insert_object(0, InlineObject::NoteRef { kind: NoteKind::Endnote, id: 12345, custom: String::new() }, &CharProps::default()).unwrap();
+    p.insert_object(
+        0,
+        InlineObject::CommentEnd { id: 99 },
+        &CharProps::default(),
+    )
+    .unwrap();
+    p.insert_object(
+        0,
+        InlineObject::NoteRef {
+            kind: NoteKind::Endnote,
+            id: 12345,
+            custom: String::new(),
+        },
+        &CharProps::default(),
+    )
+    .unwrap();
     d.body = vec![para_block(p)];
-    d.media.insert("weird name/../x".into(), Arc::new(b"GIF89a....".to_vec()));
+    d.media
+        .insert("weird name/../x".into(), Arc::new(b"GIF89a....".to_vec()));
     d.media.insert("".into(), Arc::new(vec![0, 1, 2]));
     let bytes = ew_docx::write(&d).unwrap();
     let r = ew_docx::read(&bytes).unwrap();
@@ -1942,29 +3278,34 @@ fn ensure_empty_and_table_end_document_is_valid() {
 fn self_showing_text_box_saves_bounded() {
     // Crafted: a box whose 30 shapes all show that same box. Unbounded, saving would nest it.
     let mut d = Document::from_text("Body");
-    let id = d.add_part(PartKind::TextBox, vec![para_block(Paragraph::with_text("Box", CharProps::default()))]);
-    let shape = || InlineObject::Shape {
-        kind: ShapeKind::TextBox,
-        w: 40.0,
-        h: 20.0,
-        fill: None,
-        stroke: None,
-        stroke_width: 0.0,
-        float: Float::default(),
-        story: Some(id),
-        freeform: None,
-        effects: Default::default(),
-        extra: Default::default(),
+    let id = d.add_part(
+        PartKind::TextBox,
+        vec![para_block(Paragraph::with_text(
+            "Box",
+            CharProps::default(),
+        ))],
+    );
+    let shape = || {
+        ew_doc::shape::Legacy {
+            kind: ShapeKind::TextBox,
+            ..Default::default()
+        }
+        .into_object(40.0, 20.0, Float::default(), Some(id))
     };
     for _ in 0..30 {
         d.insert_object(
-            &ew_doc::Pos { story: ew_doc::StoryRef::Part(id), path: ew_doc::Path::top(0), off: 0 },
+            &ew_doc::Pos {
+                story: ew_doc::StoryRef::Part(id),
+                path: ew_doc::Path::top(0),
+                off: 0,
+            },
             shape(),
             &CharProps::default(),
         )
         .unwrap();
     }
-    d.insert_object(&ew_doc::Pos::body(0, 0), shape(), &CharProps::default()).unwrap();
+    d.insert_object(&ew_doc::Pos::body(0, 0), shape(), &CharProps::default())
+        .unwrap();
     let bytes = ew_docx::write(&d).unwrap();
     assert!(bytes.len() < 200_000, "{} bytes", bytes.len());
     // It still opens, with the box's text.
@@ -1974,8 +3315,12 @@ fn self_showing_text_box_saves_bounded() {
 
 #[test]
 fn char_border_written_between_u_and_shd() {
-    let c =
-        CharProps { border: Some(Border::single(0.5)), underline: Some(Underline::Single), shading: Some(Rgb(0xFF, 0xFF, 0)), ..Default::default() };
+    let c = CharProps {
+        border: Some(Border::single(0.5)),
+        underline: Some(Underline::Single),
+        shading: Some(Rgb(0xff, 0xff, 0)),
+        ..Default::default()
+    };
     let bytes = ew_docx::write(&doc_with(vec![para_runs(&[("x", c)])])).unwrap();
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
     let mut xml = String::new();
@@ -1983,7 +3328,10 @@ fn char_border_written_between_u_and_shd() {
     let bdr = r#"<w:bdr w:val="single" w:sz="4" w:space="0" w:color="auto"/>"#;
     assert_eq!(xml.matches(bdr).count(), 1, "{xml}");
     let at = xml.find(bdr).unwrap();
-    assert!(xml.find("<w:u ").unwrap() < at && at < xml.find("<w:shd ").unwrap(), "{xml}");
+    assert!(
+        xml.find("<w:u ").unwrap() < at && at < xml.find("<w:shd ").unwrap(),
+        "{xml}"
+    );
 }
 
 #[test]
@@ -2004,12 +3352,32 @@ fn floating_tables_round_trip() {
     };
     t.props.float = Some(f);
     let mut page = Table::new(1, 1, 100.0);
-    let centred =
-        TableFloat { h_rel: Anchor::Page, v_rel: Anchor::Margin, h_align: Some(FloatAlign::Center), y: 36.0, overlap: true, ..Default::default() };
+    let centred = TableFloat {
+        h_rel: Anchor::Page,
+        v_rel: Anchor::Margin,
+        h_align: Some(FloatAlign::Center),
+        y: 36.0,
+        overlap: true,
+        ..Default::default()
+    };
     page.props.float = Some(centred);
-    d.body = vec![Arc::new(Block::Table(t)), Arc::new(Block::Table(page)), para_block(Paragraph::with_text("after", CharProps::default()))];
+    d.body = vec![
+        Arc::new(Block::Table(t)),
+        Arc::new(Block::Table(page)),
+        para_block(Paragraph::with_text("after", CharProps::default())),
+    ];
     let back = ew_docx::read(&ew_docx::write(&d).unwrap()).unwrap();
-    let floats: Vec<_> = back.body.iter().filter_map(|b| if let Block::Table(t) = &**b { t.props.float } else { None }).collect();
+    let floats: Vec<_> = back
+        .body
+        .iter()
+        .filter_map(|b| {
+            if let Block::Table(t) = &**b {
+                t.props.float
+            } else {
+                None
+            }
+        })
+        .collect();
     assert_eq!(floats, [f, centred]);
 }
 
@@ -2020,7 +3388,13 @@ fn list_level_overrides_round_trip() {
     let mut d = Document::new();
     let num = d.numbering_mut().add_list(ListKind::Numbered);
     let restart = d.numbering_mut().restart(num).unwrap();
-    let own = Level { format: NumFormat::DecimalZero, text: "%1.%2".into(), indent: 26.5, hanging: 26.5, ..Level::default() };
+    let own = Level {
+        format: NumFormat::DecimalZero,
+        text: "%1.%2".into(),
+        indent: 26.5,
+        hanging: 26.5,
+        ..Level::default()
+    };
     if let Some(n) = d.numbering_mut().nums.iter_mut().find(|n| n.id == restart) {
         n.level_overrides = vec![(1, own.clone())];
     }
@@ -2028,9 +3402,15 @@ fn list_level_overrides_round_trip() {
     let n = back.numbering.num(restart).unwrap();
     assert_eq!(n.level_overrides.len(), 1);
     let (lvl, got) = &n.level_overrides[0];
-    assert_eq!((*lvl, got.format, got.text.as_str(), got.indent, got.hanging), (1, NumFormat::DecimalZero, "%1.%2", 26.5, 26.5));
+    assert_eq!(
+        (*lvl, got.format, got.text.as_str(), got.indent, got.hanging),
+        (1, NumFormat::DecimalZero, "%1.%2", 26.5, 26.5)
+    );
     // The start overrides that `restart` wrote survive beside it.
-    assert_eq!(n.start_overrides, d.numbering.num(restart).unwrap().start_overrides);
+    assert_eq!(
+        n.start_overrides,
+        d.numbering.num(restart).unwrap().start_overrides
+    );
     let mut c = Counters::default();
     assert_eq!(c.next_label(&back.numbering, restart, 0).unwrap().0, "1.");
     assert_eq!(c.next_label(&back.numbering, restart, 1).unwrap().0, "1.01");
@@ -2042,31 +3422,59 @@ fn list_level_overrides_round_trip() {
 #[test]
 fn ink_and_freeforms_round_trip_as_custom_geometry() {
     use ew_doc::freeform::{FreePath, Freeform, InkTool};
-    let shape = |fill: Option<Rgb>, stroke_width, wrap, f: Freeform| InlineObject::Shape {
-        kind: ShapeKind::Freeform,
-        w: f.w,
-        h: f.h,
-        fill: fill.map(Fill::solid),
-        stroke: Some(Rgb(0xC0, 0, 0)),
-        stroke_width,
-        float: Float { wrap, h_rel: Anchor::Column, v_rel: Anchor::Paragraph, x: 30.0, y: 12.0, ..Default::default() },
-        story: None,
-        freeform: Some(Arc::new(f)),
-        effects: Default::default(),
-        extra: Default::default(),
+    let shape = |fill: Option<Rgb>, stroke_width, wrap, f: Freeform| {
+        let (w, h) = (f.w, f.h);
+        let float = Float {
+            wrap,
+            h_rel: Anchor::Column,
+            v_rel: Anchor::Paragraph,
+            x: 30.0,
+            y: 12.0,
+            ..Default::default()
+        };
+        ew_doc::shape::Legacy {
+            kind: ShapeKind::Freeform,
+            fill: fill.map(Fill::solid),
+            stroke: Some(Rgb(0xc0, 0, 0)),
+            stroke_width,
+            freeform: Some(f),
+            ..Default::default()
+        }
+        .into_object(w, h, float, None)
     };
     // The pen stroke was the seventh drawn: Ink Replay's order comes back too.
     let pen = shape(
         None,
         2.0,
         Wrap::InFrontOfText,
-        Freeform { order: Some(7), ..Freeform::ink(InkTool::Pen, 60.0, 20.0, vec![[1.0, 1.0], [30.0, 19.0], [59.0, 4.0]]) },
+        Freeform {
+            order: Some(7),
+            ..Freeform::ink(
+                InkTool::Pen,
+                60.0,
+                20.0,
+                vec![[1.0, 1.0], [30.0, 19.0], [59.0, 4.0]],
+            )
+        },
     );
-    let marker = shape(None, 12.0, Wrap::BehindText, Freeform::ink(InkTool::Highlighter, 80.0, 12.0, vec![[6.0, 6.0], [74.0, 6.0]]));
+    let marker = shape(
+        None,
+        12.0,
+        Wrap::BehindText,
+        Freeform::ink(
+            InkTool::Highlighter,
+            80.0,
+            12.0,
+            vec![[6.0, 6.0], [74.0, 6.0]],
+        ),
+    );
     let triangle = Freeform {
         w: 40.0,
         h: 40.0,
-        paths: vec![FreePath { pts: vec![[0.0, 40.0], [20.0, 0.0], [40.0, 40.0]], closed: true }],
+        paths: vec![FreePath {
+            pts: vec![[0.0, 40.0], [20.0, 0.0], [40.0, 40.0]],
+            closed: true,
+        }],
         ..Default::default()
     };
     let tri = shape(Some(Rgb(0, 0x80, 0)), 1.0, Wrap::Square, triangle);
@@ -2081,14 +3489,35 @@ fn ink_and_freeforms_round_trip_as_custom_geometry() {
     std::io::Read::read_to_string(&mut z.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
     assert_eq!(xml.matches("<a:custGeom>").count(), 3, "{xml}");
     assert!(xml.contains(r#"<a:path w="762000" h="254000" fill="none"><a:moveTo><a:pt x="12700" y="12700"/></a:moveTo><a:lnTo>"#), "{xml}");
-    assert!(xml.contains(r#"<a:alpha val="50000"/>"#) && xml.contains(r#"cap="rnd""#), "{xml}");
+    assert!(
+        xml.contains(r#"<a:alpha val="50000"/>"#) && xml.contains(r#"cap="rnd""#),
+        "{xml}"
+    );
     let r = unstacked(rt(&d));
     let objs = &paras(&r)[0].objects;
     assert_eq!(objs.len(), 3);
     // Written in reverse (each inserted at the start): the triangle, the highlighter, the pen.
-    assert_eq!(objs[0], tri, "a filled closed freeform comes back as it was");
-    let InlineObject::Shape { freeform: Some(m), float, stroke_width, .. } = &objs[1] else { panic!("{:?}", objs[1]) };
-    assert_eq!((m.ink, m.alpha, float.wrap, *stroke_width), (Some(InkTool::Highlighter), 0.5, Wrap::BehindText, 12.0));
+    assert_eq!(
+        objs[0], tri,
+        "a filled closed freeform comes back as it was"
+    );
+    let InlineObject::Shape { shape, float, .. } = &objs[1] else {
+        panic!("{:?}", objs[1])
+    };
+    let tool = objs[1].ink().and_then(|l| l.ink).map(|i| i.tool);
+    let paint = top_paint(&shape.stroke.paints);
+    assert_eq!(
+        (tool, paint, float.wrap, shape.stroke.width),
+        (
+            Some(InkTool::Highlighter),
+            Some(&Fill::Solid {
+                color: Rgb(0xc0, 0, 0),
+                transparency: 50.0
+            }),
+            Wrap::BehindText,
+            12.0
+        )
+    );
     assert_eq!(objs[2], pen, "the pen stroke comes back point for point");
 }
 
@@ -2098,42 +3527,51 @@ fn ink_and_freeforms_round_trip_as_custom_geometry() {
 fn shape_effects_round_trip() {
     use ew_doc::effects::{Glow, Shadow, ShapeEffects};
     let effects = ShapeEffects {
-        shadow: Some(Shadow { color: Rgb(0x20, 0x30, 0x40), transparency: 60.0, blur: 4.0, distance: 3.0, angle: 135.0, rot_with_shape: false }),
-        glow: Some(Glow { color: Rgb(0xC0, 0x50, 0x10), size: 8.0, transparency: 40.0 }),
+        shadow: Some(Shadow {
+            color: Rgb(0x20, 0x30, 0x40),
+            transparency: 60.0,
+            blur: 4.0,
+            distance: 3.0,
+            angle: 135.0,
+            rot_with_shape: false,
+        }),
+        glow: Some(Glow {
+            color: Rgb(0xc0, 0x50, 0x10),
+            size: 8.0,
+            transparency: 40.0,
+        }),
         soft_edge: Some(2.5),
         ..Default::default()
     };
-    let shape = InlineObject::Shape {
+    let shape = ew_doc::shape::Legacy {
         kind: ShapeKind::RoundedRectangle,
-        w: 100.0,
-        h: 50.0,
         fill: Some(Fill::solid(Rgb(0x15, 0x60, 0x82))),
-        stroke: None,
-        stroke_width: 0.0,
-        float: Float::default(),
-        story: None,
-        freeform: None,
         effects,
-        extra: Default::default(),
-    };
+        ..Default::default()
+    }
+    .into_object(100.0, 50.0, Float::default(), None);
     let mut p = Paragraph::with_text("x", CharProps::default());
     p.insert_object(1, shape, &CharProps::default()).unwrap();
     let bytes = ew_docx::write(&doc_with(vec![p])).expect("write");
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
     let mut xml = String::new();
-    std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
+    std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml)
+        .unwrap();
     assert!(
         xml.contains(
             r#"<a:outerShdw blurRad="50800" dist="38100" dir="8100000" algn="tr" rotWithShape="0"><a:srgbClr val="203040"><a:alpha val="40000"/>"#
         ),
         "{xml}"
     );
-    assert!(xml.contains(r#"<a:glow rad="101600"><a:srgbClr val="C05010"><a:alpha val="60000"/>"#), "{xml}");
+    assert!(
+        xml.contains(r#"<a:glow rad="101600"><a:srgbClr val="C05010"><a:alpha val="60000"/>"#),
+        "{xml}"
+    );
     assert!(xml.contains(r#"<a:softEdge rad="31750"/>"#), "{xml}");
     let r = ew_docx::read(&bytes).expect("read");
     match paras(&r)[0].objects.first() {
-        Some(InlineObject::Shape { effects: got, float, .. }) => {
-            assert_eq!(*got, effects);
+        Some(InlineObject::Shape { shape, float, .. }) => {
+            assert_eq!(shape.effects, effects);
             assert_eq!(float.effect_extent(), effects.extent());
         }
         o => panic!("{o:?}"),
@@ -2145,19 +3583,40 @@ fn equation_manual_breaks_round_trip() {
     use ew_doc::math::{MNode, MRun, Math};
     let nodes = vec![
         MNode::Run(MRun::new("a=b")),
-        MNode::Run(MRun { brk: Some(1), ..MRun::new("+c") }),
-        MNode::Run(MRun { brk: Some(0), ..MRun::new("+d") }),
+        MNode::Run(MRun {
+            brk: Some(1),
+            ..MRun::new("+c")
+        }),
+        MNode::Run(MRun {
+            brk: Some(0),
+            ..MRun::new("+d")
+        }),
     ];
     let mut d = Document::new();
-    let math = Math { nodes: nodes.clone(), ..Default::default() };
+    let math = Math {
+        nodes: nodes.clone(),
+        ..Default::default()
+    };
     let mut p = Paragraph::with_text("", CharProps::default());
-    p.insert_object(0, InlineObject::Equation { linear: "a=b+c+d".into(), display: true, math }, &CharProps::default()).unwrap();
+    p.insert_object(
+        0,
+        InlineObject::Equation {
+            linear: "a=b+c+d".into(),
+            display: true,
+            math,
+        },
+        &CharProps::default(),
+    )
+    .unwrap();
     d.body = vec![para_block(p)];
     let r = rt(&d);
-    let got = paras(&r).iter().flat_map(|p| p.objects.iter()).find_map(|o| match o {
-        InlineObject::Equation { math, .. } => Some(math.nodes.clone()),
-        _ => None,
-    });
+    let got = paras(&r)
+        .iter()
+        .flat_map(|p| p.objects.iter())
+        .find_map(|o| match o {
+            InlineObject::Equation { math, .. } => Some(math.nodes.clone()),
+            _ => None,
+        });
     assert_eq!(got, Some(nodes));
     // Word's own settings round-trip; a document without them gets none.
     assert_eq!(r.settings.math, None);
@@ -2175,34 +3634,64 @@ fn rotation_and_flips_round_trip() {
         w: 100.0,
         h: 50.0,
         alt: String::new(),
-        float: Float { rot: 30.0, effect: [6.0; 4], ..Default::default() },
+        float: Float {
+            rot: 30.0,
+            effect: [6.0; 4],
+            ..Default::default()
+        },
         crop: [0.0; 4],
         ole: None,
         ..Default::default()
-    }.build();
-    let shape = |kind, float| InlineObject::Shape {
-        kind,
-        w: 80.0,
-        h: 40.0,
-        fill: Some(Fill::solid(Rgb(1, 2, 3))),
-        stroke: None,
-        stroke_width: 0.0,
-        float,
-        story: None,
-        freeform: None,
-        effects: Default::default(),
-        extra: Default::default(),
+    }
+    .build();
+    let shape = |kind, float| {
+        ew_doc::shape::Legacy {
+            kind,
+            fill: Some(Fill::solid(Rgb(1, 2, 3))),
+            ..Default::default()
+        }
+        .into_object(80.0, 40.0, float, None)
     };
-    let square = Float { wrap: Wrap::Square, ..Default::default() };
-    let tri = shape(ShapeKind::Triangle, Float { rot: 90.0, flip_h: true, ..square.clone() });
-    let flipped = shape(ShapeKind::Rectangle, Float { rot: 315.5, flip_v: true, ..square.clone() });
+    let square = Float {
+        wrap: Wrap::Square,
+        ..Default::default()
+    };
+    let tri = shape(
+        ShapeKind::Triangle,
+        Float {
+            rot: 90.0,
+            flip_h: true,
+            ..square.clone()
+        },
+    );
+    let flipped = shape(
+        ShapeKind::Rectangle,
+        Float {
+            rot: 315.5,
+            flip_v: true,
+            ..square.clone()
+        },
+    );
     let group = InlineObject::Group {
         w: 120.0,
         h: 60.0,
-        float: Float { rot: 45.0, ..square },
+        float: Float {
+            rot: 45.0,
+            ..square
+        },
         ch_w: 120.0,
         ch_h: 60.0,
-        children: vec![ew_doc::para::GroupChild { x: 0.0, y: 0.0, obj: shape(ShapeKind::Ellipse, Float { rot: 10.0, ..Default::default() }) }],
+        children: vec![ew_doc::para::GroupChild {
+            x: 0.0,
+            y: 0.0,
+            obj: shape(
+                ShapeKind::Ellipse,
+                Float {
+                    rot: 10.0,
+                    ..Default::default()
+                },
+            ),
+        }],
         canvas: None,
     };
     let mut p = Paragraph::with_text("turned ", CharProps::default());
@@ -2214,21 +3703,51 @@ fn rotation_and_flips_round_trip() {
     let bytes = ew_docx::write(&d).expect("write");
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
     let mut xml = String::new();
-    std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
+    std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml)
+        .unwrap();
     assert!(xml.contains(r#"<a:xfrm rot="1800000">"#), "{xml}");
     assert!(xml.contains(r#"<a:xfrm rot="5400000" flipH="1">"#), "{xml}");
-    assert!(xml.contains(r#"<a:xfrm rot="18930000" flipV="1">"#), "{xml}");
+    assert!(
+        xml.contains(r#"<a:xfrm rot="18930000" flipV="1">"#),
+        "{xml}"
+    );
     // The 100 × 50 picture turned 30° covers 111.6 × 93.3: 5.8 and 21.7 pt more on each side,
     // plus its 6 pt of effects room.
-    assert!(xml.contains(r#"<wp:effectExtent l="149876" t="351163" r="149876" b="351163"/>"#), "{xml}");
+    assert!(
+        xml.contains(r#"<wp:effectExtent l="149876" t="351163" r="149876" b="351163"/>"#),
+        "{xml}"
+    );
     let r = ew_docx::read(&bytes).expect("read");
     let got = &paras(&r)[0].objects;
-    let spins: Vec<(f32, bool, bool)> = got.iter().map(|o| o.frame().unwrap().2).map(|f| (f.rot, f.flip_h, f.flip_v)).collect();
-    assert_eq!(spins, [(30.0, false, false), (90.0, true, false), (315.5, false, true), (45.0, false, false)]);
+    let spins: Vec<(f32, bool, bool)> = got
+        .iter()
+        .map(|o| o.frame().unwrap().2)
+        .map(|f| (f.rot, f.flip_h, f.flip_v))
+        .collect();
+    assert_eq!(
+        spins,
+        [
+            (30.0, false, false),
+            (90.0, true, false),
+            (315.5, false, true),
+            (45.0, false, false)
+        ]
+    );
     let effect = got[0].frame().unwrap().2.effect;
     assert!(effect.iter().all(|e| (e - 6.0).abs() < 0.01), "{effect:?}");
-    assert!(got[1].frame().unwrap().2.effect.iter().all(|e| e.abs() < 0.01), "no effects room appears");
-    let InlineObject::Group { children, .. } = &got[3] else { panic!("{got:?}") };
+    assert!(
+        got[1]
+            .frame()
+            .unwrap()
+            .2
+            .effect
+            .iter()
+            .all(|e| e.abs() < 0.01),
+        "no effects room appears"
+    );
+    let InlineObject::Group { children, .. } = &got[3] else {
+        panic!("{got:?}")
+    };
     assert_eq!(children[0].obj.frame().unwrap().2.rot, 10.0);
 }
 
@@ -2237,28 +3756,51 @@ fn rotation_and_flips_round_trip() {
 #[test]
 fn rotated_group_and_shadow_rotation_round_trip() {
     use ew_doc::effects::{Shadow, ShapeEffects};
-    let member = |rot_with_shape: bool| InlineObject::Shape {
-        kind: ShapeKind::Rectangle,
-        w: 60.0,
-        h: 40.0,
-        fill: Some(Fill::solid(Rgb(1, 2, 3))),
-        stroke: None,
-        stroke_width: 0.0,
-        float: Float { rot: 20.0, ..Default::default() },
-        story: None,
-        freeform: None,
-        effects: ShapeEffects { shadow: Some(Shadow { rot_with_shape, ..Default::default() }), ..Default::default() },
-        extra: Default::default(),
+    let member = |rot_with_shape: bool| {
+        ew_doc::shape::Legacy {
+            kind: ShapeKind::Rectangle,
+            fill: Some(Fill::solid(Rgb(1, 2, 3))),
+            effects: ShapeEffects {
+                shadow: Some(Shadow {
+                    rot_with_shape,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+        .into_object(
+            60.0,
+            40.0,
+            Float {
+                rot: 20.0,
+                ..Default::default()
+            },
+            None,
+        )
     };
     let group = InlineObject::Group {
         w: 120.0,
         h: 40.0,
-        float: Float { wrap: Wrap::Square, rot: 135.0, flip_h: true, ..Default::default() },
+        float: Float {
+            wrap: Wrap::Square,
+            rot: 135.0,
+            flip_h: true,
+            ..Default::default()
+        },
         ch_w: 120.0,
         ch_h: 40.0,
         children: vec![
-            ew_doc::para::GroupChild { x: 0.0, y: 0.0, obj: member(true) },
-            ew_doc::para::GroupChild { x: 60.0, y: 0.0, obj: member(false) },
+            ew_doc::para::GroupChild {
+                x: 0.0,
+                y: 0.0,
+                obj: member(true),
+            },
+            ew_doc::para::GroupChild {
+                x: 60.0,
+                y: 0.0,
+                obj: member(false),
+            },
         ],
         canvas: None,
     };
@@ -2267,16 +3809,33 @@ fn rotated_group_and_shadow_rotation_round_trip() {
     let bytes = ew_docx::write(&doc_with(vec![p])).expect("write");
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
     let mut xml = String::new();
-    std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
-    assert!(xml.contains(r#"<wpg:grpSpPr><a:xfrm rot="8100000" flipH="1">"#), "{xml}");
-    assert!(xml.contains(r#"rotWithShape="1""#) && xml.contains(r#"rotWithShape="0""#), "{xml}");
+    std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml)
+        .unwrap();
+    assert!(
+        xml.contains(r#"<wpg:grpSpPr><a:xfrm rot="8100000" flipH="1">"#),
+        "{xml}"
+    );
+    assert!(
+        xml.contains(r#"rotWithShape="1""#) && xml.contains(r#"rotWithShape="0""#),
+        "{xml}"
+    );
     let r = ew_docx::read(&bytes).expect("read");
-    let Some(InlineObject::Group { float, children, .. }) = paras(&r)[0].objects.first() else { panic!("{:?}", paras(&r)[0].objects) };
-    assert_eq!((float.rot, float.flip_h, float.flip_v), (135.0, true, false));
+    let Some(InlineObject::Group {
+        float, children, ..
+    }) = paras(&r)[0].objects.first()
+    else {
+        panic!("{:?}", paras(&r)[0].objects)
+    };
+    assert_eq!(
+        (float.rot, float.flip_h, float.flip_v),
+        (135.0, true, false)
+    );
     let got: Vec<(f32, Option<bool>)> = children
         .iter()
         .map(|c| match &c.obj {
-            InlineObject::Shape { float, effects, .. } => (float.rot, effects.shadow.map(|s| s.rot_with_shape)),
+            InlineObject::Shape { float, shape, .. } => {
+                (float.rot, shape.effects.shadow.map(|s| s.rot_with_shape))
+            }
             o => panic!("{o:?}"),
         })
         .collect();
@@ -2358,49 +3917,115 @@ fn assert_bibliography_parts(bytes: &[u8]) {
     let mut rels_xml = String::new();
     std::io::Read::read_to_string(&mut zip.by_name("_rels/.rels").unwrap(), &mut rels_xml).unwrap();
     assert!(rels_xml.contains("relationships/customXml"), "{rels_xml}");
-    assert!(rels_xml.contains("Target=\"customXml/item1.xml\""), "{rels_xml}");
+    assert!(
+        rels_xml.contains("Target=\"customXml/item1.xml\""),
+        "{rels_xml}"
+    );
 
     let mut ct_xml = String::new();
-    std::io::Read::read_to_string(&mut zip.by_name("[Content_Types].xml").unwrap(), &mut ct_xml).unwrap();
-    assert!(ct_xml.contains("PartName=\"/customXml/item1.xml\""), "{ct_xml}");
-    assert!(ct_xml.contains("PartName=\"/customXml/itemProps1.xml\""), "{ct_xml}");
+    std::io::Read::read_to_string(
+        &mut zip.by_name("[Content_Types].xml").unwrap(),
+        &mut ct_xml,
+    )
+    .unwrap();
+    assert!(
+        ct_xml.contains("PartName=\"/customXml/item1.xml\""),
+        "{ct_xml}"
+    );
+    assert!(
+        ct_xml.contains("PartName=\"/customXml/itemProps1.xml\""),
+        "{ct_xml}"
+    );
 
     let mut item_xml = String::new();
-    std::io::Read::read_to_string(&mut zip.by_name("customXml/item1.xml").unwrap(), &mut item_xml).unwrap();
+    std::io::Read::read_to_string(
+        &mut zip.by_name("customXml/item1.xml").unwrap(),
+        &mut item_xml,
+    )
+    .unwrap();
     assert_bibliography_types(&item_xml);
     assert_bibliography_people(&item_xml);
     assert_bibliography_details(&item_xml);
 }
 
 fn assert_bibliography_types(item_xml: &str) {
-    assert!(item_xml.contains("SelectedStyle=\"\\APA.XSL\""), "{item_xml}");
+    assert!(
+        item_xml.contains("SelectedStyle=\"\\APA.XSL\""),
+        "{item_xml}"
+    );
     assert!(item_xml.contains("StyleName=\"APA\""), "{item_xml}");
-    assert!(item_xml.contains("<b:SourceType>Book</b:SourceType>"), "{item_xml}");
-    assert!(item_xml.contains("<b:SourceType>JournalArticle</b:SourceType>"), "{item_xml}");
-    assert!(item_xml.contains("<b:SourceType>InternetSite</b:SourceType>"), "{item_xml}");
-    assert!(item_xml.contains("<b:SourceType>BookSection</b:SourceType>"), "{item_xml}");
-    assert!(item_xml.contains("<b:SourceType>Misc</b:SourceType>"), "{item_xml}");
+    assert!(
+        item_xml.contains("<b:SourceType>Book</b:SourceType>"),
+        "{item_xml}"
+    );
+    assert!(
+        item_xml.contains("<b:SourceType>JournalArticle</b:SourceType>"),
+        "{item_xml}"
+    );
+    assert!(
+        item_xml.contains("<b:SourceType>InternetSite</b:SourceType>"),
+        "{item_xml}"
+    );
+    assert!(
+        item_xml.contains("<b:SourceType>BookSection</b:SourceType>"),
+        "{item_xml}"
+    );
+    assert!(
+        item_xml.contains("<b:SourceType>Misc</b:SourceType>"),
+        "{item_xml}"
+    );
 }
 
 fn assert_bibliography_people(item_xml: &str) {
-    assert!(item_xml.contains("<b:Author><b:Author><b:NameList><b:Person>"), "{item_xml}");
-    assert!(item_xml.contains("<b:Last>Rivera</b:Last><b:First>Alex</b:First>"), "{item_xml}");
-    assert!(item_xml.contains("<b:Last>Smith</b:Last><b:First>John</b:First><b:Middle>David</b:Middle>"), "{item_xml}");
+    assert!(
+        item_xml.contains("<b:Author><b:Author><b:NameList><b:Person>"),
+        "{item_xml}"
+    );
+    assert!(
+        item_xml.contains("<b:Last>Rivera</b:Last><b:First>Alex</b:First>"),
+        "{item_xml}"
+    );
+    assert!(
+        item_xml
+            .contains("<b:Last>Smith</b:Last><b:First>John</b:First><b:Middle>David</b:Middle>"),
+        "{item_xml}"
+    );
     assert!(item_xml.contains("<b:Last>Solo</b:Last>"), "{item_xml}");
     assert!(item_xml.contains("<b:Editor>"), "{item_xml}");
-    assert!(item_xml.contains("<b:Last>Johnson</b:Last><b:First>Robert</b:First>"), "{item_xml}");
+    assert!(
+        item_xml.contains("<b:Last>Johnson</b:Last><b:First>Robert</b:First>"),
+        "{item_xml}"
+    );
 }
 
 fn assert_bibliography_details(item_xml: &str) {
-    assert!(item_xml.contains("<b:Edition>2nd</b:Edition>"), "{item_xml}");
+    assert!(
+        item_xml.contains("<b:Edition>2nd</b:Edition>"),
+        "{item_xml}"
+    );
     assert!(item_xml.contains("<b:Month>10</b:Month>"), "{item_xml}");
     assert!(item_xml.contains("<b:Day>15</b:Day>"), "{item_xml}");
     assert!(item_xml.contains("<b:Issue>4</b:Issue>"), "{item_xml}");
-    assert!(item_xml.contains("<b:DOI>10.1000/182</b:DOI>"), "{item_xml}");
-    assert!(item_xml.contains("<b:YearAccessed>2024</b:YearAccessed>"), "{item_xml}");
-    assert!(item_xml.contains("<b:MonthAccessed>05</b:MonthAccessed>"), "{item_xml}");
-    assert!(item_xml.contains("<b:DayAccessed>15</b:DayAccessed>"), "{item_xml}");
-    assert!(item_xml.contains("<b:Accessed>2024-05-15</b:Accessed>"), "{item_xml}");
+    assert!(
+        item_xml.contains("<b:DOI>10.1000/182</b:DOI>"),
+        "{item_xml}"
+    );
+    assert!(
+        item_xml.contains("<b:YearAccessed>2024</b:YearAccessed>"),
+        "{item_xml}"
+    );
+    assert!(
+        item_xml.contains("<b:MonthAccessed>05</b:MonthAccessed>"),
+        "{item_xml}"
+    );
+    assert!(
+        item_xml.contains("<b:DayAccessed>15</b:DayAccessed>"),
+        "{item_xml}"
+    );
+    assert!(
+        item_xml.contains("<b:Accessed>2024-05-15</b:Accessed>"),
+        "{item_xml}"
+    );
 }
 
 fn assert_bibliography_sources_round_trip(bytes: &[u8]) {
@@ -2469,26 +4094,36 @@ fn assert_bibliography_source_4(source: &Source) {
 fn wrap_polygons_round_trip() {
     use ew_doc::wrap::{WrapPolygon, shape_outline};
     let mut d = Document::new();
-    let shape = |kind, float| InlineObject::Shape {
-        kind,
-        w: 80.0,
-        h: 40.0,
-        fill: Some(Fill::solid(Rgb(1, 2, 3))),
-        stroke: None,
-        stroke_width: 0.0,
-        float,
-        story: None,
-        effects: Default::default(),
-        freeform: None,
-        extra: Default::default(),
+    let shape = |kind, float| {
+        ew_doc::shape::Legacy {
+            kind,
+            fill: Some(Fill::solid(Rgb(1, 2, 3))),
+            ..Default::default()
+        }
+        .into_object(80.0, 40.0, float, None)
     };
     // A hand-edited polygon, including points outside the frame.
-    let poly = WrapPolygon::new(true, [(-300, 0), (21_600, 1200), (18_000, 21_900), (0, 21_600)]).map(Arc::new);
-    let edited = Float { wrap: Wrap::Tight, v_rel: Anchor::Paragraph, wrap_polygon: poly.clone(), ..Default::default() };
+    let poly = WrapPolygon::new(
+        true,
+        [(-300, 0), (21_600, 1200), (18_000, 21_900), (0, 21_600)],
+    )
+    .map(Arc::new);
+    let edited = Float {
+        wrap: Wrap::Tight,
+        v_rel: Anchor::Paragraph,
+        wrap_polygon: poly.clone(),
+        ..Default::default()
+    };
     // None: Through wrapping needs one, so the ellipse's own outline is written.
-    let derived = Float { wrap: Wrap::Through, ..Default::default() };
+    let derived = Float {
+        wrap: Wrap::Through,
+        ..Default::default()
+    };
     let mut p = Paragraph::with_text("wrapped ", CharProps::default());
-    for o in [shape(ShapeKind::Rectangle, edited.clone()), shape(ShapeKind::Ellipse, derived)] {
+    for o in [
+        shape(ShapeKind::Rectangle, edited.clone()),
+        shape(ShapeKind::Ellipse, derived),
+    ] {
         let end = p.len();
         p.insert_object(end, o, &CharProps::default()).unwrap();
     }
@@ -2496,14 +4131,25 @@ fn wrap_polygons_round_trip() {
     let bytes = ew_docx::write(&d).expect("write");
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
     let mut xml = String::new();
-    std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
+    std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml)
+        .unwrap();
     assert!(xml.contains(r#"<wp:wrapPolygon edited="1"><wp:start x="-300" y="0"/><wp:lineTo x="21600" y="1200"/>"#), "{xml}");
-    assert!(xml.contains(r#"<wp:lineTo x="-300" y="0"/></wp:wrapPolygon>"#), "closed: {xml}");
+    assert!(
+        xml.contains(r#"<wp:lineTo x="-300" y="0"/></wp:wrapPolygon>"#),
+        "closed: {xml}"
+    );
     let r = unstacked(ew_docx::read(&bytes).expect("read"));
     let got = paras(&r)[0];
-    let floats: Vec<Float> = got.objects.iter().filter_map(|o| o.frame().map(|(_, _, f)| f.clone())).collect();
+    let floats: Vec<Float> = got
+        .objects
+        .iter()
+        .filter_map(|o| o.frame().map(|(_, _, f)| f.clone()))
+        .collect();
     assert_eq!(floats[0], edited);
-    let ellipse = WrapPolygon::from_unit(false, &shape_outline(ShapeKind::Ellipse, 80.0, 40.0, None).unwrap());
+    let ellipse = WrapPolygon::from_unit(
+        false,
+        &shape_outline(ShapeKind::Ellipse, 80.0, 40.0, None).unwrap(),
+    );
     assert_eq!(floats[1].wrap, Wrap::Through);
     assert_eq!(floats[1].wrap_polygon.as_deref(), ellipse.as_ref());
 }
@@ -2522,12 +4168,26 @@ fn enclosed_characters_round_trip_in_words_structure() {
         (EncloseShape::Diamond, EncloseStyle::Enlarge, None),
     ];
     for (shape, style, size) in cases {
-        let e = Enclosure { shape, style, text: "字".into() };
+        let e = Enclosure {
+            shape,
+            style,
+            text: "字".into(),
+        };
         let off = p.len();
         p.insert_object(
             off,
-            InlineObject::Field { instr: e.instr(), result: "字".into(), locked: false, dirty: false, code: false, form: String::new() },
-            &CharProps { size, ..Default::default() },
+            InlineObject::Field {
+                instr: e.instr(),
+                result: "字".into(),
+                locked: false,
+                dirty: false,
+                code: false,
+                form: String::new(),
+            },
+            &CharProps {
+                size,
+                ..Default::default()
+            },
         )
         .unwrap();
     }
@@ -2536,17 +4196,36 @@ fn enclosed_characters_round_trip_in_words_structure() {
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes.clone())).unwrap();
     let mut xml = String::new();
     std::io::Read::read_to_string(&mut z.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
-    assert!(xml.contains(r#"<w:instrText xml:space="preserve"> eq \o\ac(○</w:instrText>"#), "{xml}");
-    assert!(!xml.contains("separate") && !xml.contains("enlarge"), "{xml}");
+    assert!(
+        xml.contains(r#"<w:instrText xml:space="preserve"> eq \o\ac(○</w:instrText>"#),
+        "{xml}"
+    );
+    assert!(
+        !xml.contains("separate") && !xml.contains("enlarge"),
+        "{xml}"
+    );
     // Shrink text at 11 pt: the character at 7.5 pt (half-points 15), raised.
     assert!(xml.contains(r#"<w:sz w:val="15"/>"#), "{xml}");
     let back = ew_docx::read(&bytes).unwrap();
     let got: Vec<Enclosure> = paras(&back)[0]
         .objects
         .iter()
-        .filter_map(|o| if let InlineObject::Field { instr, result, .. } = o { Enclosure::parse(instr).filter(|_| result == "字") } else { None })
+        .filter_map(|o| {
+            if let InlineObject::Field { instr, result, .. } = o {
+                Enclosure::parse(instr).filter(|_| result == "字")
+            } else {
+                None
+            }
+        })
         .collect();
-    let want: Vec<Enclosure> = cases.iter().map(|(shape, style, _)| Enclosure { shape: *shape, style: *style, text: "字".into() }).collect();
+    let want: Vec<Enclosure> = cases
+        .iter()
+        .map(|(shape, style, _)| Enclosure {
+            shape: *shape,
+            style: *style,
+            text: "字".into(),
+        })
+        .collect();
     assert_eq!(got, want);
 }
 
@@ -2554,7 +4233,10 @@ fn enclosed_characters_round_trip_in_words_structure() {
 fn ruby_phonetic_guide_round_trips_as_w_ruby() {
     use ew_doc::para::RubyAlign;
     let mut p = Paragraph::with_text("Read  daily.", CharProps::default());
-    let bold = CharProps { bold: Some(true), ..Default::default() };
+    let bold = CharProps {
+        bold: Some(true),
+        ..Default::default()
+    };
     let ruby = InlineObject::Ruby {
         base: "漢字".into(),
         ruby: "かんじ".into(),
@@ -2563,14 +4245,18 @@ fn ruby_phonetic_guide_round_trips_as_w_ruby() {
         raise: 10.0,
         base_size: 11.0,
         lang: "ja-JP".into(),
-        props: Box::new(CharProps { font: Some("Noto Sans CJK JP".into()), ..Default::default() }),
+        props: Box::new(CharProps {
+            font: Some("Noto Sans CJK JP".into()),
+            ..Default::default()
+        }),
     };
     p.insert_object(5, ruby.clone(), &bold).unwrap();
     let d = doc_with(vec![p]);
     let bytes = ew_docx::write(&d).expect("write");
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
     let mut xml = String::new();
-    std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
+    std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml)
+        .unwrap();
     for part in [
         r#"<w:rubyAlign w:val="distributeSpace"/><w:hps w:val="11"/><w:hpsRaise w:val="20"/><w:hpsBaseText w:val="22"/><w:lid w:val="ja-JP"/>"#,
         "<w:rt><w:r>",
@@ -2593,31 +4279,41 @@ fn ruby_phonetic_guide_round_trips_as_w_ruby() {
 fn wrap_text_sides_round_trip() {
     use ew_doc::para::WrapText;
     let mut d = Document::new();
-    let shape = |float| InlineObject::Shape {
-        kind: ShapeKind::Rectangle,
-        w: 80.0,
-        h: 40.0,
-        fill: Some(Fill::solid(Rgb(1, 2, 3))),
-        stroke: None,
-        stroke_width: 0.0,
-        float,
-        story: None,
-        effects: Default::default(),
-        freeform: None,
-        extra: Default::default(),
+    let shape = |float| {
+        ew_doc::shape::Legacy {
+            kind: ShapeKind::Rectangle,
+            fill: Some(Fill::solid(Rgb(1, 2, 3))),
+            ..Default::default()
+        }
+        .into_object(80.0, 40.0, float, None)
     };
-    let sides =
-        [(Wrap::Square, WrapText::Left), (Wrap::Tight, WrapText::Right), (Wrap::Through, WrapText::Largest), (Wrap::Square, WrapText::BothSides)];
+    let sides = [
+        (Wrap::Square, WrapText::Left),
+        (Wrap::Tight, WrapText::Right),
+        (Wrap::Through, WrapText::Largest),
+        (Wrap::Square, WrapText::BothSides),
+    ];
     let mut p = Paragraph::with_text("wrapped ", CharProps::default());
     for (wrap, side) in sides {
         let end = p.len();
-        p.insert_object(end, shape(Float { wrap, wrap_text: side, v_rel: Anchor::Paragraph, ..Default::default() }), &CharProps::default()).unwrap();
+        p.insert_object(
+            end,
+            shape(Float {
+                wrap,
+                wrap_text: side,
+                v_rel: Anchor::Paragraph,
+                ..Default::default()
+            }),
+            &CharProps::default(),
+        )
+        .unwrap();
     }
     d.body = vec![para_block(p)];
     let bytes = ew_docx::write(&d).expect("write");
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
     let mut xml = String::new();
-    std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
+    std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml)
+        .unwrap();
     for tag in [
         r#"<wp:wrapSquare wrapText="left"/>"#,
         r#"<wp:wrapTight wrapText="right">"#,
@@ -2627,7 +4323,11 @@ fn wrap_text_sides_round_trip() {
         assert!(xml.contains(tag), "{tag}: {xml}");
     }
     let r = ew_docx::read(&bytes).expect("read");
-    let got: Vec<_> = paras(&r)[0].objects.iter().filter_map(|o| o.frame().map(|(_, _, f)| (f.wrap, f.wrap_text))).collect();
+    let got: Vec<_> = paras(&r)[0]
+        .objects
+        .iter()
+        .filter_map(|o| o.frame().map(|(_, _, f)| (f.wrap, f.wrap_text)))
+        .collect();
     assert_eq!(got, sides);
     // A value outside the schema is no side (read as both sides).
     assert_eq!(WrapText::from_ooxml("middle"), None);
@@ -2643,32 +4343,60 @@ fn alt_text_title_and_decorative_round_trip_for_every_object() {
         w: 100.0,
         h: 50.0,
         alt: "A kiln at dusk".into(),
-        float: Float { alt: AltText { title: "Kiln".into(), ..Default::default() }, ..Default::default() },
+        float: Float {
+            alt: AltText {
+                title: "Kiln".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
         ..Default::default()
     }
     .build();
-    let shape = |alt: AltText| InlineObject::Shape {
-        kind: ShapeKind::Ellipse,
-        w: 80.0,
-        h: 40.0,
-        fill: Some(Fill::solid(Rgb(1, 2, 3))),
-        stroke: None,
-        stroke_width: 0.0,
-        float: Float { alt, ..Default::default() },
-        story: None,
-        effects: Default::default(),
-        freeform: None,
-        extra: Default::default(),
+    let shape = |alt: AltText| {
+        ew_doc::shape::Legacy {
+            kind: ShapeKind::Ellipse,
+            fill: Some(Fill::solid(Rgb(1, 2, 3))),
+            ..Default::default()
+        }
+        .into_object(
+            80.0,
+            40.0,
+            Float {
+                alt,
+                ..Default::default()
+            },
+            None,
+        )
     };
-    let described = shape(AltText { text: "Process flow & \"steps\"".into(), ..Default::default() });
-    let decorative = shape(AltText { decorative: true, ..Default::default() });
+    let described = shape(AltText {
+        text: "Process flow & \"steps\"".into(),
+        ..Default::default()
+    });
+    let decorative = shape(AltText {
+        decorative: true,
+        ..Default::default()
+    });
     let group = InlineObject::Group {
         w: 120.0,
         h: 60.0,
-        float: Float { alt: AltText { text: "Two circles".into(), ..Default::default() }, ..Default::default() },
+        float: Float {
+            alt: AltText {
+                text: "Two circles".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
         ch_w: 120.0,
         ch_h: 60.0,
-        children: vec![ew_doc::para::GroupChild { x: 0.0, y: 0.0, obj: shape(AltText { text: "Left circle".into(), ..Default::default() }) }],
+        children: vec![ew_doc::para::GroupChild {
+            x: 0.0,
+            y: 0.0,
+            obj: shape(AltText {
+                text: "Left circle".into(),
+                ..Default::default()
+            }),
+        }],
         canvas: None,
     };
     let mut p = Paragraph::with_text("objects ", CharProps::default());
@@ -2683,7 +4411,8 @@ fn alt_text_title_and_decorative_round_trip_for_every_object() {
     let bytes = ew_docx::write(&d).expect("write");
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
     let mut xml = String::new();
-    std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
+    std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml)
+        .unwrap();
     assert!(xml.contains(r#"{C183D7F6-B498-43B3-948B-1728B52AA6E4}"><adec:decorative xmlns:adec="http://schemas.microsoft.com/office/drawing/2017/decorative" val="1"/>"#), "{xml}");
     assert!(
         xml.contains(r#"<w:tblLook "#) && xml.contains(r#"<w:tblCaption w:val="Prices"/><w:tblDescription w:val="Prices by year"/></w:tblPr>"#),
@@ -2691,8 +4420,16 @@ fn alt_text_title_and_decorative_round_trip_for_every_object() {
     );
     let r = ew_docx::read(&bytes).expect("read");
     let objs = &paras(&r)[0].objects;
-    let alts: Vec<_> =
-        objs.iter().map(|o| (o.alt_text().to_string(), o.frame().map(|f| f.2.alt.title.clone()).unwrap_or_default(), o.is_decorative())).collect();
+    let alts: Vec<_> = objs
+        .iter()
+        .map(|o| {
+            (
+                o.alt_text().to_string(),
+                o.frame().map(|f| f.2.alt.title.clone()).unwrap_or_default(),
+                o.is_decorative(),
+            )
+        })
+        .collect();
     assert_eq!(
         alts,
         [
@@ -2702,10 +4439,22 @@ fn alt_text_title_and_decorative_round_trip_for_every_object() {
             ("Two circles".into(), String::new(), false),
         ]
     );
-    let InlineObject::Group { children, .. } = &objs[3] else { panic!("{objs:?}") };
+    let InlineObject::Group { children, .. } = &objs[3] else {
+        panic!("{objs:?}")
+    };
     assert_eq!(children[0].obj.alt_text(), "Left circle");
-    let Some(Block::Table(t)) = r.body.iter().map(|b| &**b).find(|b| matches!(b, Block::Table(_))) else { panic!() };
-    assert_eq!((t.props.caption.as_deref(), t.props.description.as_deref()), (Some("Prices"), Some("Prices by year")));
+    let Some(Block::Table(t)) = r
+        .body
+        .iter()
+        .map(|b| &**b)
+        .find(|b| matches!(b, Block::Table(_)))
+    else {
+        panic!()
+    };
+    assert_eq!(
+        (t.props.caption.as_deref(), t.props.description.as_deref()),
+        (Some("Prices"), Some("Prices by year"))
+    );
 }
 
 /// WordArt's warp (`a:prstTxWarp` with its adjust value) and connectors glued to shapes
@@ -2713,33 +4462,73 @@ fn alt_text_title_and_decorative_round_trip_for_every_object() {
 /// loses its drawing id, and hostile values are reduced.
 #[test]
 fn warps_and_glued_connectors_round_trip() {
-    use ew_doc::connector::{ConnEnd, ShapeExtra};
+    use ew_doc::connector::ConnEnd;
     use ew_doc::wordart::TextWarp;
     let mut d = Document::new();
-    let story = d.add_part(PartKind::TextBox, vec![para_block(Paragraph::with_text("Bent", CharProps::default()))]);
-    let float = |x: f32| Float { wrap: Wrap::InFrontOfText, h_rel: Anchor::Column, v_rel: Anchor::Paragraph, x, y: 10.0, ..Default::default() };
-    let shape = |kind, story, extra| InlineObject::Shape {
-        kind,
-        w: 72.0,
-        h: 36.0,
-        fill: None,
-        stroke: Some(Rgb(0, 0, 0)),
-        stroke_width: 1.0,
-        float: float(0.0),
-        story,
-        freeform: None,
-        effects: Default::default(),
-        extra,
+    let story = d.add_part(
+        PartKind::TextBox,
+        vec![para_block(Paragraph::with_text(
+            "Bent",
+            CharProps::default(),
+        ))],
+    );
+    let float = |x: f32| Float {
+        wrap: Wrap::InFrontOfText,
+        h_rel: Anchor::Column,
+        v_rel: Anchor::Paragraph,
+        x,
+        y: 10.0,
+        ..Default::default()
+    };
+    let shape = |kind, story, extra| {
+        ew_doc::shape::Legacy {
+            kind,
+            stroke: Some(Rgb(0, 0, 0)),
+            stroke_width: 1.0,
+            extra,
+            ..Default::default()
+        }
+        .into_object(72.0, 36.0, float(0.0), story)
     };
     let mut warp = TextWarp::new("textArchUp").unwrap();
     warp.set_adj("adj", 9_000_000);
-    let art = shape(ShapeKind::TextBox, Some(story), ShapeExtra { id: 5, warp: Some(warp), ..Default::default() });
-    let target = shape(ShapeKind::Ellipse, None, ShapeExtra { id: 7, ..Default::default() });
-    let lonely = shape(ShapeKind::Rectangle, None, ShapeExtra { id: 9, ..Default::default() });
-    let link = ShapeExtra { start: Some(ConnEnd { id: 5, site: 3 }), end: Some(ConnEnd { id: 7, site: 2 }), arrow_end: true, ..Default::default() };
+    let art = shape(
+        ShapeKind::TextBox,
+        Some(story),
+        LegacyExtra {
+            id: 5,
+            warp: Some(warp),
+            ..Default::default()
+        },
+    );
+    let target = shape(
+        ShapeKind::Ellipse,
+        None,
+        LegacyExtra {
+            id: 7,
+            ..Default::default()
+        },
+    );
+    let lonely = shape(
+        ShapeKind::Rectangle,
+        None,
+        LegacyExtra {
+            id: 9,
+            ..Default::default()
+        },
+    );
+    let link = LegacyExtra {
+        start: Some(ConnEnd { id: 5, site: 3 }),
+        end: Some(ConnEnd { id: 7, site: 2 }),
+        arrow_end: true,
+        ..Default::default()
+    };
     let mut conn = shape(ShapeKind::ElbowConnector, None, link);
     if let InlineObject::Shape { float: f, .. } = &mut conn {
-        *f = Float { flip_v: true, ..float(80.0) };
+        *f = Float {
+            flip_v: true,
+            ..float(80.0)
+        };
     }
     let mut p = Paragraph::with_text("", CharProps::default());
     for o in [art.clone(), conn.clone(), target.clone(), lonely] {
@@ -2756,7 +4545,9 @@ fn warps_and_glued_connectors_round_trip() {
     };
     assert_eq!(extra(&got[0]), extra(&art));
     assert_eq!(extra(&got[1]), extra(&conn));
-    assert!(matches!(&got[1], InlineObject::Shape { kind: ShapeKind::ElbowConnector, float, .. } if float.flip_v));
+    assert!(
+        matches!(&got[1], o @ InlineObject::Shape { float, .. } if float.flip_v && o.shape_kind() == Some(ShapeKind::ElbowConnector))
+    );
     assert_eq!(extra(&got[2]), extra(&target));
     assert_eq!(extra(&got[3]).id, 0, "nothing is glued to it");
 
@@ -2764,15 +4555,29 @@ fn warps_and_glued_connectors_round_trip() {
     let xml = ew_docx::write(&r).unwrap();
     let mut pkg = zip::ZipArchive::new(std::io::Cursor::new(xml)).unwrap();
     let mut doc_xml = String::new();
-    std::io::Read::read_to_string(&mut pkg.by_name("word/document.xml").unwrap(), &mut doc_xml).unwrap();
+    std::io::Read::read_to_string(&mut pkg.by_name("word/document.xml").unwrap(), &mut doc_xml)
+        .unwrap();
     let doc_xml = doc_xml
         .replace("prst=\"textArchUp\"", "prst=\"textNotAWarp\"")
-        .replace("a:stCxn id=\"5\" idx=\"3\"", "a:stCxn id=\"404\" idx=\"99999999999\"");
-    let bytes = replace_part(&ew_docx::write(&r).unwrap(), "word/document.xml", doc_xml.as_bytes());
+        .replace(
+            "a:stCxn id=\"5\" idx=\"3\"",
+            "a:stCxn id=\"404\" idx=\"99999999999\"",
+        );
+    let bytes = replace_part(
+        &ew_docx::write(&r).unwrap(),
+        "word/document.xml",
+        doc_xml.as_bytes(),
+    );
     let h = ew_docx::read(&bytes).unwrap();
     let got = &paras(&h)[0].objects;
     assert_eq!(extra(&got[0]).warp, None);
-    assert_eq!(extra(&got[1]).start, Some(ConnEnd { id: 404, site: ew_doc::connector::MAX_SITE }));
+    assert_eq!(
+        extra(&got[1]).start,
+        Some(ConnEnd {
+            id: 404,
+            site: ew_doc::connector::MAX_SITE
+        })
+    );
 }
 
 /// `zip` with part `name` replaced by `data`.
@@ -2782,7 +4587,8 @@ fn replace_part(zip_bytes: &[u8], name: &str, data: &[u8]) -> Vec<u8> {
     for i in 0..src.len() {
         let mut f = src.by_index(i).unwrap();
         let n = f.name().to_string();
-        out.start_file(n.as_str(), zip::write::SimpleFileOptions::default()).unwrap();
+        out.start_file(n.as_str(), zip::write::SimpleFileOptions::default())
+            .unwrap();
         if n == name {
             std::io::Write::write_all(&mut out, data).unwrap();
         } else {
@@ -2801,13 +4607,23 @@ fn page_background_picture_round_trips() {
         .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
         .unwrap();
     let mut d = Document::new();
-    d.settings.page_color = Some(Rgb(0xFF, 0xFF, 0xCC));
+    d.settings.page_color = Some(Rgb(0xff, 0xff, 0xcc));
     d.media.insert("paper.png".into(), Arc::new(png.clone()));
-    d.settings.page_picture = Some(ew_doc::PagePicture { media: "paper.png".into(), fill_type: "tile".into(), title: "Paper".into() });
+    d.settings.page_picture = Some(ew_doc::PagePicture {
+        media: "paper.png".into(),
+        fill_type: "tile".into(),
+        title: "Paper".into(),
+    });
     let r = rt(&d);
     let pic = r.settings.page_picture.as_ref().expect("picture kept");
-    assert_eq!((pic.fill_type.as_str(), pic.title.as_str()), ("tile", "Paper"));
-    assert_eq!(r.media.get(&pic.media).map(|b| b.as_slice()), Some(png.as_slice()));
+    assert_eq!(
+        (pic.fill_type.as_str(), pic.title.as_str()),
+        ("tile", "Paper")
+    );
+    assert_eq!(
+        r.media.get(&pic.media).map(|b| b.as_slice()),
+        Some(png.as_slice())
+    );
     assert_eq!(r.settings.page_color, d.settings.page_color);
     // Saved again, it is still there.
     assert!(rt(&r).settings.page_picture.is_some());
@@ -2819,7 +4635,10 @@ fn page_background_picture_round_trips() {
 /// letter keeps its own font.
 #[test]
 fn drop_cap_options_round_trip() {
-    let body = CharProps { font: Some("Liberation Serif".into()), ..Default::default() };
+    let body = CharProps {
+        font: Some("Liberation Serif".into()),
+        ..Default::default()
+    };
     let mut dropped = Paragraph::with_text("Once upon a time", body.clone());
     dropped.props.drop_cap = Some(2);
     dropped.props.drop_cap_distance = Some(6.0);
@@ -2832,22 +4651,44 @@ fn drop_cap_options_round_trip() {
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
     let mut xml = String::new();
     std::io::Read::read_to_string(&mut z.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
-    assert!(xml.contains(r#"w:dropCap="drop" w:lines="2" w:hSpace="120""#), "{xml}");
+    assert!(
+        xml.contains(r#"w:dropCap="drop" w:lines="2" w:hSpace="120""#),
+        "{xml}"
+    );
     assert!(xml.contains(r#"w:dropCap="margin" w:lines="4""#), "{xml}");
-    assert!(xml.contains(r#"w:ascii="Liberation Mono""#), "the letter's font on its run: {xml}");
+    assert!(
+        xml.contains(r#"w:ascii="Liberation Mono""#),
+        "the letter's font on its run: {xml}"
+    );
     let r = ew_docx::read(&bytes).expect("read");
     let got = paras(&r);
     assert_eq!(got.len(), 2, "each letter merges back into its paragraph");
     let (a, b) = (&got[0], &got[1]);
     assert_eq!(a.plain_text(), "Once upon a time");
     assert_eq!(
-        (a.props.drop_cap, a.props.drop_cap_margin, a.props.drop_cap_distance, a.props.drop_cap_font.as_deref()),
+        (
+            a.props.drop_cap,
+            a.props.drop_cap_margin,
+            a.props.drop_cap_distance,
+            a.props.drop_cap_font.as_deref()
+        ),
         (Some(2), None, Some(6.0), Some("Liberation Mono"))
     );
-    assert!(a.runs.iter().all(|r| r.props.font.as_deref() == Some("Liberation Serif")), "the letter keeps the text's font: {:?}", a.runs);
+    assert!(
+        a.runs
+            .iter()
+            .all(|r| r.props.font.as_deref() == Some("Liberation Serif")),
+        "the letter keeps the text's font: {:?}",
+        a.runs
+    );
     assert_eq!(b.plain_text(), "In the margin");
     assert_eq!(
-        (b.props.drop_cap, b.props.drop_cap_margin, b.props.drop_cap_distance, b.props.drop_cap_font.as_deref()),
+        (
+            b.props.drop_cap,
+            b.props.drop_cap_margin,
+            b.props.drop_cap_distance,
+            b.props.drop_cap_font.as_deref()
+        ),
         (Some(4), Some(true), None, None)
     );
 }
@@ -2864,12 +4705,37 @@ fn form_field_shading_off_round_trips() {
 #[test]
 fn a_container_keeps_its_indent_through_a_table() {
     use ew_doc::{Container, ContainerRole};
-    let mut quote = Container::new(ContainerRole::Quote, vec![para_block(Paragraph::with_text("quoted", CharProps::default()))]);
+    let mut quote = Container::new(
+        ContainerRole::Quote,
+        vec![para_block(Paragraph::with_text(
+            "quoted",
+            CharProps::default(),
+        ))],
+    );
     quote.indent = 18.0;
-    let plain = Container::new(ContainerRole::Quote, vec![para_block(Paragraph::with_text("no indent", CharProps::default()))]);
+    let plain = Container::new(
+        ContainerRole::Quote,
+        vec![para_block(Paragraph::with_text(
+            "no indent",
+            CharProps::default(),
+        ))],
+    );
     let mut d = Document::new();
-    d.body = vec![Arc::new(Block::Container(quote)), para_block(Paragraph::new()), Arc::new(Block::Container(plain))];
+    d.body = vec![
+        Arc::new(Block::Container(quote)),
+        para_block(Paragraph::new()),
+        Arc::new(Block::Container(plain)),
+    ];
     let back = rt(&d);
-    let got: Vec<f32> = back.body.iter().filter_map(|b| b.as_container()).map(|c| c.indent).collect();
-    assert_eq!(got, [18.0, 0.0], "a container's indent is its table's indent, written and read back");
+    let got: Vec<f32> = back
+        .body
+        .iter()
+        .filter_map(|b| b.as_container())
+        .map(|c| c.indent)
+        .collect();
+    assert_eq!(
+        got,
+        [18.0, 0.0],
+        "a container's indent is its table's indent, written and read back"
+    );
 }

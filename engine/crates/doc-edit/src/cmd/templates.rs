@@ -32,7 +32,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .params(r#"{} → {"template": path|null, "linkStyles": bool} (from the ribbon, the app shows the dialog)"#)
         .pure(),
         CommandSpec::new("tools.attachTemplate", "Attach Template", LOC, attach)
-            .params(r#"{"path": string, "linkStyles"?: bool, "update"?: bool (update the styles from it now), "data"?: base64 (the template's bytes, for "update")}"#),
+            .params(r#"{"path": string (a file, or a saved template "super:template/<uuid>"), "linkStyles"?: bool, "update"?: bool (update the styles from it now), "data"?: base64 (the template's bytes, for "update"; a saved template's engine form)}"#),
         CommandSpec::new("tools.detachTemplate", "Detach Template", LOC, |s, _| {
             s.doc.settings.attached_template = None;
             s.doc.settings.link_styles = false;
@@ -44,12 +44,12 @@ pub fn specs() -> Vec<CommandSpec> {
         })
         .params(r#"{"value"?: bool (default: toggle)}"#),
         CommandSpec::new("tools.updateStyles", "Update Styles from Template", LOC, update_styles)
-            .params(r#"{"path"?: string (default: the attached template), "data"?: base64 (the file's bytes; `path` then only names it)} → {"added", "replaced"}"#),
+            .params(r#"{"path"?: string (default: the attached template), "data"?: base64 (the file's bytes; `path` then only names it; required for a saved template "super:template/<uuid>", as its engine form)} → {"added", "replaced"} (a template the document already matches changes nothing)"#),
         CommandSpec::new("styles.organizer", "Organizer", "View › Templates › Organizer", organizer)
-            .params(r#"{"path"?: string, "data"?: base64} → {"document": [style], "file"?: {"path", "styles": [style]}}"#)
+            .params(r#"{"path"?: string, "data"?: base64 (required for a saved template "super:template/<uuid>")} → {"document": [style], "file"?: {"path", "styles": [style]}}"#)
             .pure(),
         CommandSpec::new("styles.copyFrom", "Copy Styles", "View › Templates › Organizer", copy_from)
-            .params(r#"{"path": string, "data"?: base64, "styles": [name or id]} → {"added", "replaced", "skipped"}"#),
+            .params(r#"{"path": string, "data"?: base64 (required for a saved template "super:template/<uuid>"), "styles": [name or id]} → {"added", "replaced", "skipped"}"#),
         CommandSpec::new("styles.rename", "Rename Style", "View › Templates › Organizer", rename)
             .params(r#"{"style": string (name or id; custom styles only), "name": string}"#),
     ]
@@ -89,13 +89,18 @@ fn attach(s: &mut Session, v: &Value) -> CmdResult {
 /// Copy every style of the template (and its document defaults) into the document, replacing
 /// styles of the same name.
 fn update_styles(s: &mut Session, v: &Value) -> CmdResult {
-    let attached = s.doc.settings.attached_template.clone();
-    let path = p::str(v, "path").map(str::to_string).or(attached).ok_or_else(|| CmdError::Params("no template is attached; give `path`".into()))?;
-    let base = s.path.clone();
-    let src = load_other(&path, p::str(v, "data"), base.as_deref())?;
+    let src = named_template(s, v)?;
     let report = apply_template_styles(&mut s.doc, &src);
     touch_all(s);
     Ok(report)
+}
+
+/// The template `v` names: `path` (default: the attached template), read from `data` when given.
+pub(crate) fn named_template(s: &Session, v: &Value) -> Result<Document, CmdError> {
+    let path = p::str(v, "path")
+        .or(s.doc.settings.attached_template.as_deref())
+        .ok_or_else(|| CmdError::Params("no template is attached; give `path`".into()))?;
+    load_other(path, p::str(v, "data"), s.path.as_deref())
 }
 
 /// What [`update_styles`] does to a document: all of `src`'s styles and its defaults.
@@ -112,7 +117,10 @@ fn organizer(s: &mut Session, v: &Value) -> CmdResult {
         let base = s.path.clone();
         let other = load_other(path, p::str(v, "data"), base.as_deref())?;
         if let Some(o) = out.as_object_mut() {
-            o.insert("file".into(), json!({"path": path, "styles": style_list(&other)}));
+            o.insert(
+                "file".into(),
+                json!({"path": path, "styles": style_list(&other)}),
+            );
         }
     }
     Ok(out)
@@ -142,7 +150,11 @@ fn copy_from(s: &mut Session, v: &Value) -> CmdResult {
     let names: Vec<&str> = match v.get("styles") {
         Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).take(MAX_COPY).collect(),
         Some(Value::String(one)) => vec![one.as_str()],
-        _ => return Err(CmdError::Params("`styles` (list of style names) is required".into())),
+        _ => {
+            return Err(CmdError::Params(
+                "`styles` (list of style names) is required".into(),
+            ));
+        }
     };
     if names.is_empty() {
         return Err(CmdError::Params("`styles` is empty".into()));
@@ -151,7 +163,10 @@ fn copy_from(s: &mut Session, v: &Value) -> CmdResult {
     let src = load_other(path, p::str(v, "data"), base.as_deref())?;
     let mut ids = Vec::new();
     for n in names {
-        let st = src.styles.find(n).ok_or_else(|| CmdError::Params(format!("`{path}` has no style `{n}`")))?;
+        let st = src
+            .styles
+            .find(n)
+            .ok_or_else(|| CmdError::Params(format!("`{path}` has no style `{n}`")))?;
         ids.push(st.id.clone());
     }
     let report = copy_styles(&mut s.doc, &src, &ids);
@@ -163,14 +178,31 @@ fn rename(s: &mut Session, v: &Value) -> CmdResult {
     let which = p::req_str(v, "style")?;
     let name = p::req_str(v, "name")?.trim().to_string();
     if name.is_empty() || name.chars().count() > MAX_NAME {
-        return Err(CmdError::Params(format!("a style name has 1 to {MAX_NAME} characters")));
+        return Err(CmdError::Params(format!(
+            "a style name has 1 to {MAX_NAME} characters"
+        )));
     }
-    let st = s.doc.styles.find(which).cloned().ok_or_else(|| CmdError::Params(format!("no style `{which}`")))?;
+    let st = s
+        .doc
+        .styles
+        .find(which)
+        .cloned()
+        .ok_or_else(|| CmdError::Params(format!("no style `{which}`")))?;
     if st.builtin {
-        return Err(CmdError::Failed(format!("`{}` is a built-in style and can't be renamed", st.name)));
+        return Err(CmdError::Failed(format!(
+            "`{}` is a built-in style and can't be renamed",
+            st.name
+        )));
     }
-    if s.doc.styles.styles.iter().any(|o| o.id != st.id && o.name.eq_ignore_ascii_case(&name)) {
-        return Err(CmdError::Failed(format!("a style named `{name}` already exists")));
+    if s.doc
+        .styles
+        .styles
+        .iter()
+        .any(|o| o.id != st.id && o.name.eq_ignore_ascii_case(&name))
+    {
+        return Err(CmdError::Failed(format!(
+            "a style named `{name}` already exists"
+        )));
     }
     if let Some(x) = s.doc.styles_mut().get_mut(&st.id) {
         x.name = name.clone();
@@ -180,24 +212,44 @@ fn rename(s: &mut Session, v: &Value) -> CmdResult {
 }
 
 /// Read another document or template: from `data` (base64 bytes, `name` gives the format) or
-/// from the file `name` names (a path or `file:` URL; relative to `base`'s folder).
+/// from the file `name` names (a path or `file:` URL; relative to `base`'s folder). A template in
+/// Super's store (`super:template/<uuid>`) is only ever `data`, in the engine's form.
 fn load_other(name: &str, data: Option<&str>, base: Option<&Path>) -> Result<Document, CmdError> {
     if name.len() > MAX_PATH {
         return Err(CmdError::Params("`path` is too long".into()));
+    }
+    if ew_docx::is_store_template(name) {
+        let d = data.ok_or_else(|| {
+            CmdError::Params(format!(
+                "`{name}` is a saved template: give its content as `data`"
+            ))
+        })?;
+        let bytes =
+            super::insert::base64_decode(d).ok_or_else(|| CmdError::Params("bad base64".into()))?;
+        let mut doc = crate::io::open_bytes("template.json", &bytes).map_err(CmdError::Failed)?;
+        doc.upgrade().map_err(CmdError::Failed)?;
+        return Ok(doc);
     }
     // With the bytes given nothing is read, so the name only gives the format: no path is
     // resolved, and a document on a share (or a `\\?\` path) can still use a relative name.
     let file = match data {
         Some(_) => PathBuf::from(name),
-        None => local_path(name, base).ok_or_else(|| CmdError::Failed(format!("`{name}` is not a local file")))?,
+        None => local_path(name, base)
+            .ok_or_else(|| CmdError::Failed(format!("`{name}` is not a local file")))?,
     };
-    let ext = file.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let ext = file
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
     if matches!(ext.as_str(), "" | "txt" | "text") {
-        return Err(CmdError::Params(format!("`{name}` is not a document or template with styles")));
+        return Err(CmdError::Params(format!(
+            "`{name}` is not a document or template with styles"
+        )));
     }
     match data {
         Some(d) => {
-            let bytes = super::insert::base64_decode(d).ok_or_else(|| CmdError::Params("bad base64".into()))?;
+            let bytes = super::insert::base64_decode(d)
+                .ok_or_else(|| CmdError::Params("bad base64".into()))?;
             crate::io::open_bytes(name, &bytes).map_err(CmdError::Failed)
         }
         None => crate::io::open_path(&file).map_err(CmdError::Failed),
@@ -214,13 +266,22 @@ pub fn local_path(target: &str, base: Option<&Path>) -> Option<PathBuf> {
         let rest = match rest.strip_prefix("//") {
             // `file:///x` and `file://localhost/x` are local; `file://host/share/x` names another machine.
             Some(r) if r.starts_with('/') => r.to_string(),
-            Some(r) if r.len() >= 10 && r.get(..10).is_some_and(|h| h.eq_ignore_ascii_case("localhost/")) => r.get(9..)?.to_string(),
+            Some(r)
+                if r.len() >= 10
+                    && r.get(..10)
+                        .is_some_and(|h| h.eq_ignore_ascii_case("localhost/")) =>
+            {
+                r.get(9..)?.to_string()
+            }
             Some(_) => return None,
             None => rest,
         };
         // `file:///C:/x` → `C:/x`.
         let b = rest.as_bytes();
-        if b.first() == Some(&b'/') && b.get(1).is_some_and(u8::is_ascii_alphabetic) && b.get(2) == Some(&b':') {
+        if b.first() == Some(&b'/')
+            && b.get(1).is_some_and(u8::is_ascii_alphabetic)
+            && b.get(2) == Some(&b':')
+        {
             rest.get(1..)?.to_string()
         } else {
             rest
@@ -259,7 +320,9 @@ pub(crate) fn is_network_path(p: &str) -> bool {
             (c, Some(b'?' | b'.')) => sep(c),
             _ => false,
         };
-    let drive = b.get(4).is_some_and(u8::is_ascii_alphabetic) && b.get(5) == Some(&b':') && (b.len() == 6 || sep(b.get(6)));
+    let drive = b.get(4).is_some_and(u8::is_ascii_alphabetic)
+        && b.get(5) == Some(&b':')
+        && (b.len() == 6 || sep(b.get(6)));
     if prefix {
         return !drive;
     }
@@ -268,7 +331,8 @@ pub(crate) fn is_network_path(p: &str) -> bool {
 
 fn is_windows_absolute(p: &str) -> bool {
     let b = p.as_bytes();
-    p.starts_with("\\\\") || (b.first().is_some_and(u8::is_ascii_alphabetic) && b.get(1) == Some(&b':'))
+    p.starts_with("\\\\")
+        || (b.first().is_some_and(u8::is_ascii_alphabetic) && b.get(1) == Some(&b':'))
 }
 
 fn percent_decode(s: &str) -> String {
@@ -299,7 +363,13 @@ fn percent_decode(s: &str) -> String {
 /// Returns `{"added": [name], "replaced": [name], "skipped": [name]}`.
 pub fn copy_styles(doc: &mut Document, src: &Document, ids: &[String]) -> Value {
     let sheet = &src.styles;
-    let same_name = |doc: &Document, st: &Style| doc.styles.styles.iter().find(|d| d.name.eq_ignore_ascii_case(&st.name)).map(|d| d.id.clone());
+    let same_name = |doc: &Document, st: &Style| {
+        doc.styles
+            .styles
+            .iter()
+            .find(|d| d.name.eq_ignore_ascii_case(&st.name))
+            .map(|d| d.id.clone())
+    };
     // What to copy: the asked-for styles, their linked halves, and missing bases.
     let mut want: Vec<String> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
@@ -314,7 +384,9 @@ pub fn copy_styles(doc: &mut Document, src: &Document, ids: &[String]) -> Value 
         let Some(st) = sheet.get(&id) else { continue };
         want.push(id.clone());
         if let Some(l) = st.linked.as_deref()
-            && sheet.get(l).is_some_and(|x| x.linked.as_deref() == Some(st.id.as_str()))
+            && sheet
+                .get(l)
+                .is_some_and(|x| x.linked.as_deref() == Some(st.id.as_str()))
         {
             queue.push(l.to_string());
         }
@@ -325,9 +397,9 @@ pub fn copy_styles(doc: &mut Document, src: &Document, ids: &[String]) -> Value 
             queue.push(b.to_string());
         }
     }
-    // Ids in the document, in `src` order.
+    // Ids in the document, in `src` order, with the list the document's style numbered with.
     let mut map: HashMap<String, String> = HashMap::new();
-    let mut order: Vec<(String, String)> = Vec::new();
+    let mut order: Vec<(String, String, Option<u32>)> = Vec::new();
     let (mut added, mut replaced, mut skipped) = (Vec::new(), Vec::new(), Vec::new());
     let want: HashSet<String> = want.into_iter().collect();
     for st in sheet.styles.iter().filter(|st| want.contains(&st.id)) {
@@ -342,27 +414,54 @@ pub fn copy_styles(doc: &mut Document, src: &Document, ids: &[String]) -> Value 
             }
             None => {
                 added.push(st.name.clone());
-                if doc.styles.get(&st.id).is_none() { st.id.clone() } else { doc.styles.new_id(&st.name) }
+                if doc.styles.get(&st.id).is_none() {
+                    st.id.clone()
+                } else {
+                    doc.styles.new_id(&st.name)
+                }
             }
         };
-        let builtin = doc.styles.get(&target).is_some_and(|d| d.builtin) || st.builtin;
-        doc.styles_mut().upsert(Style { id: target.clone(), builtin, ..st.clone() });
+        let old = doc.styles.get(&target);
+        let builtin = old.is_some_and(|d| d.builtin) || st.builtin;
+        let old_list = old
+            .and_then(|d| d.para.numbering)
+            .map(|n| n.num)
+            .filter(|n| *n != 0);
+        doc.styles_mut().upsert(Style {
+            id: target.clone(),
+            builtin,
+            ..st.clone()
+        });
         map.insert(st.id.clone(), target.clone());
-        order.push((st.id.clone(), target));
+        order.push((st.id.clone(), target, old_list));
     }
-    // References to `src` ids → the document's ids (copied styles, or same-named ones).
+    // References to `src` ids → the document's ids (copied styles, or same-named ones). A
+    // reference to a style `src` lacks names nothing there and is kept as it is.
+    let kept = |r: &str| sheet.get(r).is_none().then(|| r.to_string());
     let resolve = |doc: &Document, map: &HashMap<String, String>, r: &str| -> Option<String> {
-        map.get(r).cloned().or_else(|| sheet.get(r).and_then(|st| same_name(doc, st)))
+        map.get(r).cloned().or_else(|| match sheet.get(r) {
+            Some(st) => same_name(doc, st),
+            None => Some(r.to_string()),
+        })
     };
     let mut nums: HashMap<u32, u32> = HashMap::new();
-    for (src_id, target) in order {
-        let Some(st) = sheet.get(&src_id) else { continue };
-        let based_on = st.based_on.as_deref().and_then(|r| resolve(doc, &map, r)).filter(|b| *b != target);
+    for (src_id, target, old_list) in order {
+        let Some(st) = sheet.get(&src_id) else {
+            continue;
+        };
+        let based_on = st
+            .based_on
+            .as_deref()
+            .and_then(|r| resolve(doc, &map, r))
+            .filter(|b| *b != target);
         let next = st.next.as_deref().and_then(|r| resolve(doc, &map, r));
-        let linked = st.linked.as_deref().and_then(|r| map.get(r).cloned());
+        let linked = st
+            .linked
+            .as_deref()
+            .and_then(|r| map.get(r).cloned().or_else(|| kept(r)));
         let numbering = st.para.numbering.map(|mut n| {
             if n.num != 0 {
-                n.num = import_num(doc, src, n.num, &map, &mut nums).unwrap_or(0);
+                n.num = import_num(doc, src, n.num, &map, &mut nums, old_list).unwrap_or(0);
             }
             n
         });
@@ -370,27 +469,85 @@ pub fn copy_styles(doc: &mut Document, src: &Document, ids: &[String]) -> Value 
             d.based_on = based_on;
             d.next = next;
             d.linked = linked;
-            d.para.numbering = numbering.filter(|n| n.num != 0 || st.para.numbering.is_some_and(|o| o.num == 0));
+            d.para.numbering =
+                numbering.filter(|n| n.num != 0 || st.para.numbering.is_some_and(|o| o.num == 0));
         }
     }
     json!({"added": added, "replaced": replaced, "skipped": skipped})
 }
 
 /// Copy list `num` of `src` (and its abstract list) into `doc` under new ids; memoised in `done`.
-fn import_num(doc: &mut Document, src: &Document, num: u32, map: &HashMap<String, String>, done: &mut HashMap<u32, u32>) -> Option<u32> {
+/// `old_list`, the list the document's style numbered with, is kept instead when it is the same
+/// list (equal levels and overrides), so copying a style twice adds no second list.
+fn import_num(
+    doc: &mut Document,
+    src: &Document,
+    num: u32,
+    map: &HashMap<String, String>,
+    done: &mut HashMap<u32, u32>,
+    old_list: Option<u32>,
+) -> Option<u32> {
     if let Some(n) = done.get(&num) {
         return Some(*n);
     }
     let n = src.numbering.nums.iter().find(|n| n.id == num)?;
-    let abs = src.numbering.abstracts.iter().find(|a| a.id == n.abstract_id)?;
-    let new_abs = doc.numbering.abstracts.iter().map(|a| a.id).max().map_or(Some(0), |m| m.checked_add(1))?;
-    let new_num = doc.numbering.nums.iter().map(|n| n.id).max().map_or(Some(1), |m| m.checked_add(1))?;
+    let abs = src
+        .numbering
+        .abstracts
+        .iter()
+        .find(|a| a.id == n.abstract_id)?;
     let mut levels = abs.levels.clone();
     for l in &mut levels {
-        l.style = l.style.as_deref().and_then(|s| map.get(s).cloned().or_else(|| doc.styles.get(s).map(|x| x.id.clone())));
+        l.style = l.style.as_deref().and_then(|s| {
+            map.get(s).cloned().or_else(|| {
+                (doc.styles.get(s).is_some() || src.styles.get(s).is_none()).then(|| s.to_string())
+            })
+        });
     }
-    doc.numbering_mut().abstracts.push(AbstractNum { id: new_abs, name: abs.name.clone(), levels, ..Default::default() });
-    doc.numbering_mut().nums.push(Num { id: new_num, abstract_id: new_abs, ..n.clone() });
+    let same = old_list.filter(|id| {
+        let numbering = &doc.numbering;
+        numbering
+            .nums
+            .iter()
+            .find(|d| d.id == *id)
+            .is_some_and(|d| {
+                d.start_overrides == n.start_overrides
+                    && d.level_overrides == n.level_overrides
+                    && numbering
+                        .abstracts
+                        .iter()
+                        .any(|a| a.id == d.abstract_id && a.levels == levels)
+            })
+    });
+    if let Some(id) = same {
+        done.insert(num, id);
+        return Some(id);
+    }
+    let new_abs = doc
+        .numbering
+        .abstracts
+        .iter()
+        .map(|a| a.id)
+        .max()
+        .map_or(Some(0), |m| m.checked_add(1))?;
+    let new_num = doc
+        .numbering
+        .nums
+        .iter()
+        .map(|n| n.id)
+        .max()
+        .map_or(Some(1), |m| m.checked_add(1))?;
+    doc.numbering_mut().abstracts.push(AbstractNum {
+        id: new_abs,
+        name: abs.name.clone(),
+        levels,
+        ..Default::default()
+    });
+    doc.numbering_mut().nums.push(Num {
+        id: new_num,
+        abstract_id: new_abs,
+        ..n.clone()
+    });
     done.insert(num, new_num);
     Some(new_num)
 }
@@ -420,7 +577,10 @@ mod tests {
             name: "Callout".into(),
             kind: StyleKind::Paragraph,
             based_on: Some("Box".into()),
-            chr: CharProps { italic: Some(true), ..Default::default() },
+            chr: CharProps {
+                italic: Some(true),
+                ..Default::default()
+            },
             ..Default::default()
         });
         let num = t.numbering_mut().add_list(ListKind::Numbered);
@@ -428,14 +588,20 @@ mod tests {
             id: "Steps".into(),
             name: "Steps".into(),
             kind: StyleKind::Paragraph,
-            para: ew_doc::props::ParaProps { numbering: Some(NumRef { num, level: 0 }), ..Default::default() },
+            para: ew_doc::props::ParaProps {
+                numbering: Some(NumRef { num, level: 0 }),
+                ..Default::default()
+            },
             ..Default::default()
         });
         t
     }
 
     fn save(name: &str, doc: &Document) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("easywriter-templates-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "easywriter-templates-{name}-{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("Report.dotx");
@@ -447,20 +613,44 @@ mod tests {
     fn update_styles_from_template_is_one_undo_step() {
         let path = save("update", &template());
         let mut s = Session::new(Document::new());
-        s.run("tools.attachTemplate", &json!({"path": path.to_string_lossy()})).unwrap();
-        assert_eq!(s.doc.settings.attached_template.as_deref(), Some(path.to_string_lossy().as_ref()));
+        s.run(
+            "tools.attachTemplate",
+            &json!({"path": path.to_string_lossy()}),
+        )
+        .unwrap();
+        assert_eq!(
+            s.doc.settings.attached_template.as_deref(),
+            Some(path.to_string_lossy().as_ref())
+        );
         let before = s.doc.styles.clone();
         let r = s.run("tools.updateStyles", &json!({})).unwrap();
-        assert!(r["replaced"].as_array().unwrap().iter().any(|n| n == "heading 1" || n == "Heading 1"), "{r}");
+        assert!(
+            r["replaced"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|n| n == "heading 1" || n == "Heading 1"),
+            "{r}"
+        );
         assert_eq!(s.doc.styles.get("Heading1").unwrap().chr.size, Some(31.0));
         let callout = s.doc.styles.get("Callout").unwrap();
-        assert_eq!(callout.based_on.as_deref(), Some("Box"), "the missing base came along");
+        assert_eq!(
+            callout.based_on.as_deref(),
+            Some("Box"),
+            "the missing base came along"
+        );
         let steps = s.doc.styles.get("Steps").unwrap().para.numbering.unwrap();
-        assert!(s.doc.numbering.nums.iter().any(|n| n.id == steps.num), "the style's list was copied");
+        assert!(
+            s.doc.numbering.nums.iter().any(|n| n.id == steps.num),
+            "the style's list was copied"
+        );
         s.run("edit.undo", &json!({})).unwrap();
         assert_eq!(s.doc.styles, before);
         // A missing template is an error, not a crash, and changes nothing.
-        let err = s.run("tools.updateStyles", &json!({"path": "/nonexistent/x.dotx"}));
+        let err = s.run(
+            "tools.updateStyles",
+            &json!({"path": "/nonexistent/x.dotx"}),
+        );
         assert!(err.is_err());
         assert_eq!(s.doc.styles, before);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
@@ -472,14 +662,43 @@ mod tests {
         let p = path.to_string_lossy().to_string();
         let mut s = Session::new(Document::new());
         let listed = s.run("styles.organizer", &json!({"path": p})).unwrap();
-        assert!(listed["file"]["styles"].as_array().unwrap().iter().any(|x| x["name"] == "Callout"));
-        let r = s.run("styles.copyFrom", &json!({"path": p, "styles": ["Callout"]})).unwrap();
+        assert!(
+            listed["file"]["styles"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|x| x["name"] == "Callout")
+        );
+        let r = s
+            .run(
+                "styles.copyFrom",
+                &json!({"path": p, "styles": ["Callout"]}),
+            )
+            .unwrap();
         assert_eq!(r["added"], json!(["Box", "Callout"]));
         assert_eq!(s.doc.styles.get("Callout").unwrap().chr.italic, Some(true));
-        s.run("styles.rename", &json!({"style": "Callout", "name": "Aside"})).unwrap();
-        assert_eq!(s.doc.styles.find("Aside").map(|x| x.id.as_str()), Some("Callout"));
-        assert!(s.run("styles.rename", &json!({"style": "Normal", "name": "Plain"})).is_err(), "built-in styles keep their names");
-        assert!(s.run("styles.rename", &json!({"style": "Aside", "name": "Box"})).is_err(), "names stay unique");
+        s.run(
+            "styles.rename",
+            &json!({"style": "Callout", "name": "Aside"}),
+        )
+        .unwrap();
+        assert_eq!(
+            s.doc.styles.find("Aside").map(|x| x.id.as_str()),
+            Some("Callout")
+        );
+        assert!(
+            s.run(
+                "styles.rename",
+                &json!({"style": "Normal", "name": "Plain"})
+            )
+            .is_err(),
+            "built-in styles keep their names"
+        );
+        assert!(
+            s.run("styles.rename", &json!({"style": "Aside", "name": "Box"}))
+                .is_err(),
+            "names stay unique"
+        );
         s.run("edit.undo", &json!({})).unwrap();
         assert!(s.doc.styles.find("Callout").is_some());
         s.run("edit.undo", &json!({})).unwrap();
@@ -498,10 +717,19 @@ mod tests {
         let doc_path = path.with_file_name("Letter.docx");
         crate::io::save_path(&doc_path, &d).unwrap();
         let mut s = Session::new(Document::new());
-        s.run("file.open", &json!({"path": doc_path.to_string_lossy()})).unwrap();
-        assert_eq!(s.doc.settings.attached_template.as_deref(), Some("Report.dotx"), "the reference is kept");
+        s.run("file.open", &json!({"path": doc_path.to_string_lossy()}))
+            .unwrap();
+        assert_eq!(
+            s.doc.settings.attached_template.as_deref(),
+            Some("Report.dotx"),
+            "the reference is kept"
+        );
         assert!(s.doc.settings.link_styles);
-        assert_ne!(s.doc.styles.get("Heading1").unwrap().chr.size, Some(31.0), "the template's styles were not read");
+        assert_ne!(
+            s.doc.styles.get("Heading1").unwrap().chr.size,
+            Some(31.0),
+            "the template's styles were not read"
+        );
         assert!(s.doc.styles.get("Callout").is_none());
         assert!(!s.dirty);
         // The user's explicit update reads it (relative to the document's folder).
@@ -519,27 +747,219 @@ mod tests {
         for doc_path in ["//fileserver/share/Letter.docx", "//?/C:/docs/Letter.docx"] {
             let mut s = Session::new(Document::new());
             s.path = Some(PathBuf::from(doc_path));
-            s.run("tools.attachTemplate", &json!({"path": "Report.dotx", "data": data, "update": true})).unwrap();
-            assert_eq!(s.doc.styles.get("Heading1").unwrap().chr.size, Some(31.0), "{doc_path}");
-            s.run("tools.updateStyles", &json!({"path": "Report.dotx", "data": data})).unwrap();
-            let listed = s.run("styles.organizer", &json!({"path": "Report.dotx", "data": data})).unwrap();
-            assert!(listed["file"]["styles"].as_array().unwrap().iter().any(|x| x["name"] == "Callout"), "{doc_path}");
-            s.run("styles.copyFrom", &json!({"path": "Report.dotx", "data": data, "styles": ["Callout"]})).unwrap();
+            s.run(
+                "tools.attachTemplate",
+                &json!({"path": "Report.dotx", "data": data, "update": true}),
+            )
+            .unwrap();
+            assert_eq!(
+                s.doc.styles.get("Heading1").unwrap().chr.size,
+                Some(31.0),
+                "{doc_path}"
+            );
+            s.run(
+                "tools.updateStyles",
+                &json!({"path": "Report.dotx", "data": data}),
+            )
+            .unwrap();
+            let listed = s
+                .run(
+                    "styles.organizer",
+                    &json!({"path": "Report.dotx", "data": data}),
+                )
+                .unwrap();
+            assert!(
+                listed["file"]["styles"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|x| x["name"] == "Callout"),
+                "{doc_path}"
+            );
+            s.run(
+                "styles.copyFrom",
+                &json!({"path": "Report.dotx", "data": data, "styles": ["Callout"]}),
+            )
+            .unwrap();
             assert!(s.doc.styles.get("Callout").is_some(), "{doc_path}");
         }
         let mut s = Session::new(Document::new());
         s.path = Some(PathBuf::from("//fileserver/share/Letter.docx"));
-        let err = s.run("tools.updateStyles", &json!({"path": "Report.dotx"})).unwrap_err().to_string();
+        let err = s
+            .run("tools.updateStyles", &json!({"path": "Report.dotx"}))
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("not a local file"), "{err}");
+    }
+
+    const STORE_ID: &str = "super:template/6f1c2a8e-3b4d-4c5e-9f60-718293a4b5c6";
+
+    /// `doc` in the engine's form, as the app hands a saved template over.
+    fn engine_form(doc: &Document) -> String {
+        crate::cmd::insert::base64_encode(&serde_json::to_vec(doc).expect("the engine form"))
+    }
+
+    /// A saved template comes as its engine form under its store id: it attaches, updates and
+    /// lists from those bytes alone, and without them it is refused before any path is looked at
+    /// (a document on a share would refuse a path as not local).
+    #[test]
+    fn a_saved_template_works_from_its_data_alone() {
+        let data = engine_form(&template());
+        let mut s = Session::new(Document::new());
+        s.path = Some(PathBuf::from("//fileserver/share/Letter.docx"));
+        let r = s
+            .run(
+                "tools.attachTemplate",
+                &json!({"path": STORE_ID, "data": data, "update": true}),
+            )
+            .unwrap();
+        assert_eq!(r["template"], STORE_ID, "{r}");
+        assert_eq!(s.doc.styles.get("Heading1").unwrap().chr.size, Some(31.0));
+        assert_eq!(
+            s.run("tools.templates", &json!({})).unwrap()["template"],
+            STORE_ID
+        );
+        let listed = s
+            .run("styles.organizer", &json!({"path": STORE_ID, "data": data}))
+            .unwrap();
+        assert!(
+            listed["file"]["styles"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|x| x["name"] == "Callout")
+        );
+        let before = s.doc.clone();
+        for (id, params) in [
+            ("tools.updateStyles", json!({})),
+            ("styles.organizer", json!({"path": STORE_ID})),
+            (
+                "styles.copyFrom",
+                json!({"path": STORE_ID, "styles": ["Callout"]}),
+            ),
+        ] {
+            let err = s.run(id, &params).unwrap_err();
+            assert!(matches!(err, CmdError::Params(_)), "{id}: {err}");
+        }
+        assert!(s.doc.same_content(&before));
+    }
+
+    /// Updating from a template the document already matches is no edit: the document stays as
+    /// the first update left it, with no undo step and no second copy of a list, and Copy Styles
+    /// of a style the document already numbers alike adds no list. A list that differs is not
+    /// taken over: the style gets the template's.
+    #[test]
+    fn an_update_from_a_template_the_document_matches_changes_nothing() {
+        let data = engine_form(&template());
+        let mut s = Session::new(Document::new());
+        s.run(
+            "tools.attachTemplate",
+            &json!({"path": STORE_ID, "data": data, "update": true}),
+        )
+        .unwrap();
+        let (after, steps, lists) = (s.doc.clone(), s.undo_depth(), s.doc.numbering.nums.len());
+        s.run("tools.updateStyles", &json!({"data": data})).unwrap();
+        assert!(
+            s.doc.same_content(&after),
+            "the second update changes nothing"
+        );
+        assert_eq!(s.undo_depth(), steps, "and makes no undo step");
+        s.run(
+            "styles.copyFrom",
+            &json!({"path": STORE_ID, "data": data, "styles": ["Steps"]}),
+        )
+        .unwrap();
+        assert_eq!(s.doc.numbering.nums.len(), lists, "Steps keeps its list");
+        assert!(s.doc.same_content(&after));
+
+        // A document made from the template is a copy of its form: even its first update is no
+        // edit, though the template's styles and a level of its list name styles it does not hold.
+        let mut t = template();
+        if let Some(level) = t.numbering_mut().abstracts[0].levels.first_mut() {
+            level.style = Some("Missing".into());
+        }
+        let own = engine_form(&t);
+        let mut s = Session::new(t);
+        let (before, steps) = (s.doc.clone(), s.undo_depth());
+        s.run(
+            "tools.updateStyles",
+            &json!({"path": STORE_ID, "data": own}),
+        )
+        .unwrap();
+        assert!(
+            s.doc.same_content(&before),
+            "the first update changes nothing"
+        );
+        assert_eq!(s.undo_depth(), steps);
+
+        let mut d = Document::new();
+        let bullets = d.numbering_mut().add_list(ListKind::Bullet);
+        d.styles_mut().upsert(Style {
+            id: "Steps".into(),
+            name: "Steps".into(),
+            kind: StyleKind::Paragraph,
+            para: ew_doc::props::ParaProps {
+                numbering: Some(NumRef {
+                    num: bullets,
+                    level: 0,
+                }),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let mut s = Session::new(d);
+        s.run(
+            "tools.updateStyles",
+            &json!({"path": STORE_ID, "data": data}),
+        )
+        .unwrap();
+        let steps = s
+            .doc
+            .styles
+            .get("Steps")
+            .unwrap()
+            .para
+            .numbering
+            .unwrap()
+            .num;
+        assert_ne!(
+            steps, bullets,
+            "a bulleted list is not the template's numbered one"
+        );
+        let levels = |doc: &Document, num: u32| {
+            let n = doc.numbering.nums.iter().find(|n| n.id == num).unwrap();
+            let a = doc
+                .numbering
+                .abstracts
+                .iter()
+                .find(|a| a.id == n.abstract_id)
+                .unwrap();
+            a.levels.clone()
+        };
+        let t = template();
+        let t_steps = t.styles.get("Steps").unwrap().para.numbering.unwrap().num;
+        assert_eq!(levels(&s.doc, steps), levels(&t, t_steps));
     }
 
     #[test]
     fn template_references_become_local_paths() {
-        assert_eq!(local_path("file:///C:/Users/A%20B/T.dotx", None), Some(PathBuf::from("C:/Users/A B/T.dotx")));
-        assert_eq!(local_path("file:///home/a/T.dotx", None), Some(PathBuf::from("/home/a/T.dotx")));
+        assert_eq!(
+            local_path("file:///C:/Users/A%20B/T.dotx", None),
+            Some(PathBuf::from("C:/Users/A B/T.dotx"))
+        );
+        assert_eq!(
+            local_path("file:///home/a/T.dotx", None),
+            Some(PathBuf::from("/home/a/T.dotx"))
+        );
         assert_eq!(local_path("https://example.com/T.dotx", None), None);
-        assert_eq!(local_path("T.dotx", Some(Path::new("/docs/Letter.docx"))), Some(PathBuf::from("/docs/T.dotx")));
-        assert_eq!(local_path("file://localhost/home/a/T.dotx", None), Some(PathBuf::from("/home/a/T.dotx")));
+        assert_eq!(
+            local_path("T.dotx", Some(Path::new("/docs/Letter.docx"))),
+            Some(PathBuf::from("/docs/T.dotx"))
+        );
+        assert_eq!(
+            local_path("file://localhost/home/a/T.dotx", None),
+            Some(PathBuf::from("/home/a/T.dotx"))
+        );
         // A hostile document must not send us to another machine (NTLM credential leak over SMB on Windows).
         for remote in [
             "\\\\evil.example\\share\\T.dotx",
@@ -555,26 +975,54 @@ mod tests {
             "\\??\\GLOBALROOT\\Device\\Mup\\evil.example\\share\\T.dotx",
             "\\\\.\\UNC\\evil.example\\share\\T.dotx",
         ] {
-            assert_eq!(local_path(remote, Some(Path::new("/docs/Letter.docx"))), None, "{remote}");
+            assert_eq!(
+                local_path(remote, Some(Path::new("/docs/Letter.docx"))),
+                None,
+                "{remote}"
+            );
             assert_eq!(local_path(remote, None), None, "{remote} without a folder");
         }
         // A relative reference from a document whose folder is on another machine (#3698).
-        assert_eq!(local_path("T.dotx", Some(Path::new("//evil.example/share/Letter.docx"))), None);
-        assert_eq!(local_path("file:T.dotx", Some(Path::new("//evil.example/share/Letter.docx"))), None);
+        assert_eq!(
+            local_path(
+                "T.dotx",
+                Some(Path::new("//evil.example/share/Letter.docx"))
+            ),
+            None
+        );
+        assert_eq!(
+            local_path(
+                "file:T.dotx",
+                Some(Path::new("//evil.example/share/Letter.docx"))
+            ),
+            None
+        );
         // A drive in the NT namespace is local.
         assert!(!is_network_path("\\??\\C:\\Templates\\T.dotx"));
         assert!(!is_network_path("\\??\\C:"));
         assert!(is_network_path("\\??\\C:evil"));
         // Verbatim and device paths with a drive are local; with `UNC` or anything else they aren't.
-        for local in ["\\\\?\\C:\\Templates\\T.dotx", "\\\\.\\C:\\Templates\\T.dotx", "//?/C:/Templates/T.dotx", "\\\\?\\C:"] {
+        for local in [
+            "\\\\?\\C:\\Templates\\T.dotx",
+            "\\\\.\\C:\\Templates\\T.dotx",
+            "//?/C:/Templates/T.dotx",
+            "\\\\?\\C:",
+        ] {
             assert!(!is_network_path(local), "{local}");
         }
-        for remote in
-            ["\\\\?\\UNC\\host\\share\\T.dotx", "//./UNC/host/share/T.dotx", "\\\\host\\share\\T.dotx", "\\\\?\\C:evil", "\\\\.\\PhysicalDrive0"]
-        {
+        for remote in [
+            "\\\\?\\UNC\\host\\share\\T.dotx",
+            "//./UNC/host/share/T.dotx",
+            "\\\\host\\share\\T.dotx",
+            "\\\\?\\C:evil",
+            "\\\\.\\PhysicalDrive0",
+        ] {
             assert!(is_network_path(remote), "{remote}");
         }
-        assert_eq!(local_path("T.dotx", Some(Path::new("//?/C:/docs/Letter.docx"))), Some(PathBuf::from("//?/C:/docs/T.dotx")));
+        assert_eq!(
+            local_path("T.dotx", Some(Path::new("//?/C:/docs/Letter.docx"))),
+            Some(PathBuf::from("//?/C:/docs/T.dotx"))
+        );
         assert_eq!(percent_decode("100%"), "100%");
         assert_eq!(percent_decode("%zz%4"), "%zz%4");
     }

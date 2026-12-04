@@ -52,6 +52,9 @@ export function cleanConnector(c) {
     labels[slot] = {
       html: l.html, t: num(l.t) ? fit(l.t, 0, 1) : t, dx: num(l.dx) ? l.dx : 0, dy: num(l.dy) ? l.dy : 0,
       size: num(l.size) && l.size > 0 ? l.size : 14, bold: l.bold === true,
+      ...(Number.isInteger(l.weight) && l.weight >= 100 && l.weight <= 900 && l.weight % 100 === 0 && { weight: l.weight }),
+      ...(l.italic === true && { italic: true }),
+      ...(typeof l.font === 'string' && /^[^"'`;{}<>\\]{1,100}$/.test(l.font) && l.font.trim() && { font: l.font }),
       // none: the theme's text colour as drawn (whiteboard.js). A stored white counts as none: before 2026-10-26 this function wrote
       // '#ffffff' into every label left without a colour, so on a light board agents' labels drew white on white (the user asked
       // for them to follow the theme). On a dark surface the ink drawn is white anyway.

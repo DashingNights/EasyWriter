@@ -23,7 +23,8 @@ pub struct Sources {
 
 /// The bibliography namespace Word's own `Sources.xml` files may carry instead of OOXML's (the
 /// VBA `Source.XML` format, `schemas.microsoft.com/office/word/2004/10/bibliography`).
-const WORD_2004_BIBLIOGRAPHY: &str = "http://schemas.microsoft.com/office/word/2004/10/bibliography";
+const WORD_2004_BIBLIOGRAPHY: &str =
+    "http://schemas.microsoft.com/office/word/2004/10/bibliography";
 
 /// Read a Word bibliography sources file — Word's `Sources.xml`, or any `b:Sources` document in
 /// one of the bibliography namespaces (ECMA-376's, or Word's own 2004/10) — into [`Sources`].
@@ -55,13 +56,25 @@ pub(crate) fn parse(root: &El, seen: &mut Seen, room: usize) -> Sources {
         .map(|(_, v)| v.trim())
         .filter(|name| !name.is_empty())
         .map(|name| name.chars().take(MAX_STYLE_NAME).collect());
-    let child_text = |el: &El, local: &str| el.els().find(|e| e.local() == local).map(|e| e.text()).unwrap_or_default();
+    let child_text = |el: &El, local: &str| {
+        el.els()
+            .find(|e| e.local() == local)
+            .map(|e| e.text())
+            .unwrap_or_default()
+    };
     let parse_persons = |parent: &El| -> String {
         let mut names = Vec::new();
         let person_els: Vec<&El> = {
-            let in_lists: Vec<&El> =
-                parent.els().filter(|e| e.local() == "NameList").flat_map(|n| n.els().filter(|e| e.local() == "Person")).collect();
-            if in_lists.is_empty() { parent.els().filter(|e| e.local() == "Person").collect() } else { in_lists }
+            let in_lists: Vec<&El> = parent
+                .els()
+                .filter(|e| e.local() == "NameList")
+                .flat_map(|n| n.els().filter(|e| e.local() == "Person"))
+                .collect();
+            if in_lists.is_empty() {
+                parent.els().filter(|e| e.local() == "Person").collect()
+            } else {
+                in_lists
+            }
         };
         for name_el in person_els {
             let last = child_text(name_el, "Last");
@@ -81,7 +94,10 @@ pub(crate) fn parse(root: &El, seen: &mut Seen, room: usize) -> Sources {
         names.join("; ")
     };
 
-    let mut out = Sources { sources: Vec::new(), style };
+    let mut out = Sources {
+        sources: Vec::new(),
+        style,
+    };
     for src_el in root.els().filter(|e| e.local() == "Source") {
         if out.sources.len() >= room {
             log::warn!("docx: more than {MAX_SOURCES} bibliography sources; the rest are dropped");
@@ -92,13 +108,30 @@ pub(crate) fn parse(root: &El, seen: &mut Seen, room: usize) -> Sources {
         let kind = crate::write::from_source_type(&raw_kind);
         let (author, editor) = match src_el.els().find(|e| e.local() == "Author") {
             Some(a) => {
-                let auth = a.els().find(|e| e.local() == "Author").map(parse_persons).filter(|s| !s.is_empty()).unwrap_or_else(|| parse_persons(a));
-                let ed = a.els().find(|e| e.local() == "Editor").map(parse_persons).unwrap_or_default();
+                let auth = a
+                    .els()
+                    .find(|e| e.local() == "Author")
+                    .map(parse_persons)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| parse_persons(a));
+                let ed = a
+                    .els()
+                    .find(|e| e.local() == "Editor")
+                    .map(parse_persons)
+                    .unwrap_or_default();
                 (auth, ed)
             }
             None => (String::new(), String::new()),
         };
-        let editor = if editor.is_empty() { src_el.els().find(|e| e.local() == "Editor").map(parse_persons).unwrap_or_default() } else { editor };
+        let editor = if editor.is_empty() {
+            src_el
+                .els()
+                .find(|e| e.local() == "Editor")
+                .map(parse_persons)
+                .unwrap_or_default()
+        } else {
+            editor
+        };
         let title = child_text(src_el, "Title");
         let year = child_text(src_el, "Year");
         let month = child_text(src_el, "Month");
@@ -136,7 +169,14 @@ pub(crate) fn parse(root: &El, seen: &mut Seen, room: usize) -> Sources {
             continue;
         }
         let fresh = if tag.is_empty() {
-            seen.untagged.insert((title.clone(), if author.is_empty() { editor.clone() } else { author.clone() }))
+            seen.untagged.insert((
+                title.clone(),
+                if author.is_empty() {
+                    editor.clone()
+                } else {
+                    author.clone()
+                },
+            ))
         } else {
             seen.tags.insert(tag.clone())
         };
@@ -232,7 +272,11 @@ mod tests {
     #[test]
     fn a_word_sources_file_reads_into_sources() {
         let f = read_sources(WORD_SOURCES.as_bytes()).unwrap();
-        assert_eq!(f.style.as_deref(), Some("MLA"), "the citation style comes from StyleName");
+        assert_eq!(
+            f.style.as_deref(),
+            Some("MLA"),
+            "the citation style comes from StyleName"
+        );
         assert_eq!(
             f.sources.len(),
             3,
@@ -242,27 +286,58 @@ mod tests {
         let book = &f.sources[0];
         assert_eq!((book.tag.as_str(), book.kind.as_str()), ("Riv21", "book"));
         assert_eq!(book.author, "Rivera, Alex; Chen, Mei L.");
-        assert_eq!(book.title, "Shared Spaces", "the first source of a repeated tag wins");
         assert_eq!(
-            (book.title.as_str(), book.year.as_str(), book.city.as_str(), book.publisher.as_str()),
+            book.title, "Shared Spaces",
+            "the first source of a repeated tag wins"
+        );
+        assert_eq!(
+            (
+                book.title.as_str(),
+                book.year.as_str(),
+                book.city.as_str(),
+                book.publisher.as_str()
+            ),
             ("Shared Spaces", "2021", "Portland", "Harbor Books")
         );
         let web = &f.sources[1];
         assert_eq!(web.kind, "website");
         assert_eq!(web.author, "Okafor, Ada");
-        assert_eq!(web.accessed, "2024-May-17", "assemble the accessed date from its parts");
-        assert_eq!(web.doi, "10.1234/x", "StandardNumber stands in for a missing DOI");
+        assert_eq!(
+            web.accessed, "2024-May-17",
+            "assemble the accessed date from its parts"
+        );
+        assert_eq!(
+            web.doi, "10.1234/x",
+            "StandardNumber stands in for a missing DOI"
+        );
         let notes = &f.sources[2];
-        assert_eq!((notes.kind.as_str(), notes.journal.as_str(), notes.volume.as_str()), ("article", "Field Notes", "4"));
+        assert_eq!(
+            (
+                notes.kind.as_str(),
+                notes.journal.as_str(),
+                notes.volume.as_str()
+            ),
+            ("article", "Field Notes", "4")
+        );
     }
 
     /// Anything whose root isn't `b:Sources` is refused, not read as an empty bibliography.
     #[test]
     fn a_file_that_is_not_b_sources_is_an_error() {
         assert!(read_sources(b"<html><body>hi</body></html>").is_err());
-        assert!(matches!(read_sources(b"not xml at all"), Err(DocxError::Xml(_))));
-        assert!(read_sources(b"<Sources><Source><Tag>A</Tag></Source></Sources>").is_err(), "no namespace");
-        assert!(read_sources(br#"<o:Sources xmlns:o="urn:example:other"><o:Source/></o:Sources>"#).is_err(), "an unrelated namespace");
+        assert!(matches!(
+            read_sources(b"not xml at all"),
+            Err(DocxError::Xml(_))
+        ));
+        assert!(
+            read_sources(b"<Sources><Source><Tag>A</Tag></Source></Sources>").is_err(),
+            "no namespace"
+        );
+        assert!(
+            read_sources(br#"<o:Sources xmlns:o="urn:example:other"><o:Source/></o:Sources>"#)
+                .is_err(),
+            "an unrelated namespace"
+        );
     }
 
     /// Word's own 2004/10 bibliography namespace (`Sources.xml` written by scripts and older

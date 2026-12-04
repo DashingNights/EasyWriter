@@ -7,8 +7,9 @@
 
 use super::{SCALE, cost_ratio};
 use crate::{
-    Block, CharProps, DocLayout, Document, HeaderSet, HeightRule, InlineObject, LayoutCache, LayoutOptions, Page, ParaLayout, Paragraph, Path,
-    Placed, SectionProps, SectionStart, StoryRef, display, layout, para, work,
+    Block, CharProps, DocLayout, Document, HeaderSet, HeightRule, InlineObject, LayoutCache,
+    LayoutOptions, Page, ParaLayout, Paragraph, Path, Placed, SectionProps, SectionStart, StoryRef,
+    display, layout, para, work,
 };
 use ew_doc::para::Run;
 use ew_doc::props::Rgb;
@@ -24,24 +25,44 @@ const MAX_STEP_RATIO: f64 = 1.5 * SCALE as f64;
 
 /// Asserts `f` takes about [`SCALE`] times the steps ([`crate::work`]) on `make(SCALE * n)` as on
 /// `make(n)`, not [`SCALE`]² times. Making the inputs isn't counted.
-pub(crate) fn assert_linear_steps<T>(what: &str, n: usize, make: impl Fn(usize) -> T, f: impl Fn(&T)) {
+pub(crate) fn assert_linear_steps<T>(
+    what: &str,
+    n: usize,
+    make: impl Fn(usize) -> T,
+    f: impl Fn(&T),
+) {
     let (small, big) = (make(n), make(SCALE * n));
     let (s, b) = (work::count(|| f(&small)), work::count(|| f(&big)));
     let ratio = b as f64 / s.max(1) as f64;
     eprintln!("{what}: {s} steps for n, {b} for {SCALE}n, ratio {ratio:.1}");
-    assert!(s > 0, "{what}: no steps counted, so the walk this test watches no longer counts them (crate::work)");
-    assert!(ratio <= MAX_STEP_RATIO, "{what}: {SCALE}x the input took {ratio:.1}x the steps ({s} → {b}): not linear");
+    assert!(
+        s > 0,
+        "{what}: no steps counted, so the walk this test watches no longer counts them (crate::work)"
+    );
+    assert!(
+        ratio <= MAX_STEP_RATIO,
+        "{what}: {SCALE}x the input took {ratio:.1}x the steps ({s} → {b}): not linear"
+    );
 }
 
 /// [`assert_linear_steps`] for laying out `doc(n)`.
-fn assert_layout_linear(what: &str, n: usize, doc: impl Fn(usize) -> Document, opts: &LayoutOptions) {
+fn assert_layout_linear(
+    what: &str,
+    n: usize,
+    doc: impl Fn(usize) -> Document,
+    opts: &LayoutOptions,
+) {
     assert_linear_steps(what, n, doc, |d| drop(std::hint::black_box(lay(d, opts))));
 }
 
 /// The first laid-out body paragraph on page 0.
 fn first_para(l: &DocLayout) -> Option<&ParaLayout> {
     l.pages.first()?.items.iter().find_map(|it| match it {
-        Placed::Lines { para, story: StoryRef::Body, .. } => Some(para.as_ref()),
+        Placed::Lines {
+            para,
+            story: StoryRef::Body,
+            ..
+        } => Some(para.as_ref()),
         _ => None,
     })
 }
@@ -52,7 +73,15 @@ fn proof_text_walks_the_runs_once() {
     // One run per character, every other one deleted.
     let para = |n: usize| {
         let mut p = Paragraph::with_text(&"a".repeat(n), CharProps::default());
-        p.runs = (0..n).map(|i| Run { len: 1, props: CharProps { del: (i % 2 == 1).then_some(0), ..Default::default() } }).collect();
+        p.runs = (0..n)
+            .map(|i| Run {
+                len: 1,
+                props: CharProps {
+                    del: (i % 2 == 1).then_some(0),
+                    ..Default::default()
+                },
+            })
+            .collect();
         p
     };
     assert_eq!(para::proof_text(&para(5)), "a\u{1}a\u{1}a");
@@ -61,7 +90,8 @@ fn proof_text_walks_the_runs_once() {
     // 8x the runs, and the new one about 8x; a limit of 24x stays far from both, and a ratio over
     // it is measured again, twice, before the test fails, so a busy spell can't fail it alone.
     let (small, big) = (para(50_000), para(SCALE * 50_000));
-    let proof_8 = |p: &Paragraph| (0..8).for_each(|_| drop(std::hint::black_box(para::proof_text(p))));
+    let proof_8 =
+        |p: &Paragraph| (0..8).for_each(|_| drop(std::hint::black_box(para::proof_text(p))));
     let mut ratios = Vec::new();
     for _ in 0..3 {
         let (t1, tk, ratio) = cost_ratio(SCALE, || proof_8(&small), || proof_8(&big));
@@ -79,8 +109,14 @@ fn bidi_hidden(n: usize) -> Document {
     let head = "سلام ";
     let mut d = Document::from_text(&format!("{head}{} world", "x".repeat(n)));
     let at = Pos::body(0, 0);
-    d.format_paragraphs(&at, &at, &|p| p.bidi = Some(true)).unwrap();
-    d.format_range(&Pos::body(0, head.len()), &Pos::body(0, head.len() + n), &|c| c.hidden = Some(true)).unwrap();
+    d.format_paragraphs(&at, &at, &|p| p.bidi = Some(true))
+        .unwrap();
+    d.format_range(
+        &Pos::body(0, head.len()),
+        &Pos::body(0, head.len() + n),
+        &|c| c.hidden = Some(true),
+    )
+    .unwrap();
     d
 }
 
@@ -88,12 +124,19 @@ fn bidi_hidden(n: usize) -> Document {
 /// offset from the line's first cluster.
 #[test]
 fn bidi_clicks_and_caret_steps_take_linear_time() {
-    let opts = LayoutOptions { show_hidden: false, ..Default::default() };
+    let opts = LayoutOptions {
+        show_hidden: false,
+        ..Default::default()
+    };
     let laid = |n: usize| lay(&bidi_hidden(n), &opts);
-    let Some(pb) = first_para(&laid(SCALE * 5000)).map(|p| p.lines.len()) else { panic!("no paragraph") };
+    let Some(pb) = first_para(&laid(SCALE * 5000)).map(|p| p.lines.len()) else {
+        panic!("no paragraph")
+    };
     assert_eq!(pb, 1, "the hidden letters stay on one line");
     assert_linear_steps("bidi hit test", 5000, laid, |l| {
-        let Some(p) = first_para(l) else { panic!("no paragraph") };
+        let Some(p) = first_para(l) else {
+            panic!("no paragraph")
+        };
         std::hint::black_box(p.off_at_x(0, 1.0));
         std::hint::black_box(l.visual_step(&Pos::body(0, 0), true, 0));
     });
@@ -103,18 +146,39 @@ fn bidi_clicks_and_caret_steps_take_linear_time() {
 /// and left-to-right lines alike.
 #[test]
 fn line_carets_match_x_of() {
-    let docs = [bidi_hidden(20), Document::from_text("Plain left-to-right text, long enough to wrap. ".repeat(6).as_str()), {
-        let mut d = Document::from_text("سلام world 123 دنیا (مرحبا) end");
-        let at = Pos::body(0, 0);
-        d.format_paragraphs(&at, &at, &|p| p.bidi = Some(true)).unwrap();
-        d
-    }];
+    let docs = [
+        bidi_hidden(20),
+        Document::from_text(
+            "Plain left-to-right text, long enough to wrap. "
+                .repeat(6)
+                .as_str(),
+        ),
+        {
+            let mut d = Document::from_text("سلام world 123 دنیا (مرحبا) end");
+            let at = Pos::body(0, 0);
+            d.format_paragraphs(&at, &at, &|p| p.bidi = Some(true))
+                .unwrap();
+            d
+        },
+    ];
     for d in &docs {
         for show_hidden in [false, true] {
-            let l = lay(d, &LayoutOptions { show_hidden, ..Default::default() });
-            let Some(p) = first_para(&l) else { panic!("no paragraph") };
+            let l = lay(
+                d,
+                &LayoutOptions {
+                    show_hidden,
+                    ..Default::default()
+                },
+            );
+            let Some(p) = first_para(&l) else {
+                panic!("no paragraph")
+            };
             for li in 0..p.lines.len() {
-                let want: Vec<_> = p.line_offsets(li).into_iter().map(|off| (off, p.x_of(li, off))).collect();
+                let want: Vec<_> = p
+                    .line_offsets(li)
+                    .into_iter()
+                    .map(|off| (off, p.x_of(li, off)))
+                    .collect();
                 assert!(!want.is_empty());
                 assert_eq!(p.line_carets(li), want, "line {li}");
             }
@@ -137,7 +201,8 @@ fn autofit_tables_with_a_spanning_cell_in_every_row_lay_out_in_linear_time() {
             row.props.w_after = Some(10.0);
         }
         let mut d = Document::from_text("x");
-        d.insert_block(StoryRef::Body, &Path::top(0), Block::Table(t)).unwrap();
+        d.insert_block(StoryRef::Body, &Path::top(0), Block::Table(t))
+            .unwrap();
         d
     };
     assert_layout_linear("spanning cells", 2000, doc, &LayoutOptions::default());
@@ -149,18 +214,49 @@ fn autofit_tables_with_a_spanning_cell_in_every_row_lay_out_in_linear_time() {
 fn sections(n: usize, inherit: bool) -> Document {
     use ew_doc::PartKind::{Footer, Header};
     let mut d = Document::from_text(&"\n".repeat(n.saturating_sub(1)));
-    let mut part = |k| d.add_part(k, vec![ew_doc::para_block(Paragraph::with_text("Head", CharProps::default()))]);
-    let ids = [part(Header), part(Header), part(Header), part(Footer), part(Footer), part(Footer)];
+    let mut part = |k| {
+        d.add_part(
+            k,
+            vec![ew_doc::para_block(Paragraph::with_text(
+                "Head",
+                CharProps::default(),
+            ))],
+        )
+    };
+    let ids = [
+        part(Header),
+        part(Header),
+        part(Header),
+        part(Footer),
+        part(Footer),
+        part(Footer),
+    ];
     let named = SectionProps {
         start: SectionStart::Continuous,
         title_page: true,
-        headers: HeaderSet { default: Some(ids[0]), first: Some(ids[1]), even: Some(ids[2]) },
-        footers: HeaderSet { default: Some(ids[3]), first: Some(ids[4]), even: Some(ids[5]) },
+        headers: HeaderSet {
+            default: Some(ids[0]),
+            first: Some(ids[1]),
+            even: Some(ids[2]),
+        },
+        footers: HeaderSet {
+            default: Some(ids[3]),
+            first: Some(ids[4]),
+            even: Some(ids[5]),
+        },
         ..Default::default()
     };
-    let linked = SectionProps { headers: HeaderSet::default(), footers: HeaderSet::default(), ..named.clone() };
+    let linked = SectionProps {
+        headers: HeaderSet::default(),
+        footers: HeaderSet::default(),
+        ..named.clone()
+    };
     for i in 0..n.saturating_sub(1) {
-        let s = if i == 0 || !inherit { named.clone() } else { linked.clone() };
+        let s = if i == 0 || !inherit {
+            named.clone()
+        } else {
+            linked.clone()
+        };
         d.para_mut(StoryRef::Body, &Path::top(i)).unwrap().section = Some(Box::new(s));
     }
     d.last_section = if inherit { linked } else { named };
@@ -173,18 +269,32 @@ fn sections(n: usize, inherit: bool) -> Document {
 #[test]
 fn headers_inherited_through_many_sections_lay_out_in_linear_time() {
     let l = lay(&sections(200, true), &LayoutOptions::default());
-    assert!(l.pages.iter().all(|p| !p.header.is_empty() && !p.footer.is_empty()), "the header and footer are inherited");
+    assert!(
+        l.pages
+            .iter()
+            .all(|p| !p.header.is_empty() && !p.footer.is_empty()),
+        "the header and footer are inherited"
+    );
     let opts = LayoutOptions::default();
     assert_layout_linear("inherited headers", 1000, |n| sections(n, true), &opts);
-    let steps = |inherit: bool| work::count(|| drop(std::hint::black_box(lay(&sections(1000, inherit), &opts))));
+    let steps = |inherit: bool| {
+        work::count(|| drop(std::hint::black_box(lay(&sections(1000, inherit), &opts))))
+    };
     let (named, inherited) = (steps(false), steps(true));
-    assert!(inherited <= 2 * named, "1000 inheriting sections took {inherited} steps, named ones {named}");
+    assert!(
+        inherited <= 2 * named,
+        "1000 inheriting sections took {inherited} steps, named ones {named}"
+    );
 }
 
 /// A header of `n` short paragraphs.
 fn tall_header(n: usize) -> (Document, u32) {
     let mut d = Document::from_text("Body");
-    let paras = (0..n).map(|i| ew_doc::para_block(Paragraph::with_text(&format!("h{i}"), CharProps::default()))).collect();
+    let paras = (0..n)
+        .map(|i| {
+            ew_doc::para_block(Paragraph::with_text(&format!("h{i}"), CharProps::default()))
+        })
+        .collect();
     let id = d.add_part(ew_doc::PartKind::Header, paras);
     d.last_section.headers.default = Some(id);
     (d, id)
@@ -197,12 +307,20 @@ fn selecting_a_long_header_takes_linear_time() {
     let laid = |n: usize| {
         let (d, id) = tall_header(n);
         let l = lay(&d, &LayoutOptions::default());
-        let ends = (Pos::new(StoryRef::Part(id), Path::top(0), 0), Pos::new(StoryRef::Part(id), Path::top(n - 1), 2));
+        let ends = (
+            Pos::new(StoryRef::Part(id), Path::top(0), 0),
+            Pos::new(StoryRef::Part(id), Path::top(n - 1), 2),
+        );
         (d, l, ends)
     };
     let (d, l, (a, b)) = laid(SCALE * 300);
-    assert!(l.selection_rects(&d, &a, &b, 0).len() >= SCALE * 300, "a rectangle per paragraph");
-    assert_linear_steps("header selection", 300, laid, |(d, l, (a, b))| drop(std::hint::black_box(l.selection_rects(d, a, b, 0))));
+    assert!(
+        l.selection_rects(&d, &a, &b, 0).len() >= SCALE * 300,
+        "a rectangle per paragraph"
+    );
+    assert_linear_steps("header selection", 300, laid, |(d, l, (a, b))| {
+        drop(std::hint::black_box(l.selection_rects(d, a, b, 0)))
+    });
 }
 
 /// An endnote of `n` paragraphs, a few lines each, continued over many pages.
@@ -210,11 +328,21 @@ fn long_endnote(n: usize) -> (Document, u32) {
     let mut d = Document::from_text("Body");
     // One huge letter to a paragraph, one line high enough for a page, so the pages are as many as
     // the paragraphs and each paragraph costs next to nothing.
-    let huge = CharProps { size: Some(400.0), ..Default::default() };
-    let paras = (0..n).map(|_| ew_doc::para_block(Paragraph::with_text("n", huge.clone()))).collect();
+    let huge = CharProps {
+        size: Some(400.0),
+        ..Default::default()
+    };
+    let paras = (0..n)
+        .map(|_| ew_doc::para_block(Paragraph::with_text("n", huge.clone())))
+        .collect();
     let id = d.add_part(ew_doc::PartKind::Endnote, paras);
-    let r = InlineObject::NoteRef { kind: ew_doc::para::NoteKind::Endnote, id, custom: String::new() };
-    d.insert_object(&Pos::body(0, 4), r, &Default::default()).unwrap();
+    let r = InlineObject::NoteRef {
+        kind: ew_doc::para::NoteKind::Endnote,
+        id,
+        custom: String::new(),
+    };
+    d.insert_object(&Pos::body(0, 4), r, &Default::default())
+        .unwrap();
     (d, id)
 }
 
@@ -225,13 +353,25 @@ fn selecting_a_long_endnote_takes_linear_time() {
     let laid = |n: usize| {
         let (d, id) = long_endnote(n);
         let l = lay(&d, &LayoutOptions::default());
-        let ends = (Pos::new(StoryRef::Part(id), Path::top(0), 0), Pos::new(StoryRef::Part(id), Path::top(n - 1), 2));
+        let ends = (
+            Pos::new(StoryRef::Part(id), Path::top(0), 0),
+            Pos::new(StoryRef::Part(id), Path::top(n - 1), 2),
+        );
         (d, l, ends)
     };
     let (d, l, (a, b)) = laid(SCALE * 20);
-    assert!(l.pages.len() >= SCALE * 20 / 2, "the endnote runs over many pages: {}", l.pages.len());
-    assert!(l.selection_rects(&d, &a, &b, 0).len() >= SCALE * 20, "a rectangle per paragraph");
-    assert_linear_steps("endnote selection", 20, laid, |(d, l, (a, b))| drop(std::hint::black_box(l.selection_rects(d, a, b, 0))));
+    assert!(
+        l.pages.len() >= SCALE * 20 / 2,
+        "the endnote runs over many pages: {}",
+        l.pages.len()
+    );
+    assert!(
+        l.selection_rects(&d, &a, &b, 0).len() >= SCALE * 20,
+        "a rectangle per paragraph"
+    );
+    assert_linear_steps("endnote selection", 20, laid, |(d, l, (a, b))| {
+        drop(std::hint::black_box(l.selection_rects(d, a, b, 0)))
+    });
 }
 
 /// A table of `n` rows of 60 cells, each row exactly half a point high, so every cell clips its
@@ -243,7 +383,8 @@ fn clipped_table(n: usize) -> Document {
         row.props.height_rule = HeightRule::Exact;
     }
     let mut d = Document::from_text("x");
-    d.insert_block(StoryRef::Body, &Path::top(0), Block::Table(t)).unwrap();
+    d.insert_block(StoryRef::Body, &Path::top(0), Block::Table(t))
+        .unwrap();
     d
 }
 
@@ -256,10 +397,24 @@ fn drawing_many_clipped_cells_takes_linear_time() {
         (d, l)
     };
     let opts = display::DisplayOptions::default();
-    let draw = |(d, l): &(Document, DocLayout)| l.pages.first().map(|p| display::page_display(d, p, &opts)).unwrap_or_default();
-    let clips = draw(&laid(SCALE * 16)).iter().filter(|i| matches!(i, display::Draw::Clip { .. })).count();
-    assert_eq!(clips, SCALE * 16 * 60, "every cell's line is clipped, all on the first page");
-    assert_linear_steps("clipped cells", 16, laid, |dl| drop(std::hint::black_box(draw(dl))));
+    let draw = |(d, l): &(Document, DocLayout)| {
+        l.pages
+            .first()
+            .map(|p| display::page_display(d, p, &opts))
+            .unwrap_or_default()
+    };
+    let clips = draw(&laid(SCALE * 16))
+        .iter()
+        .filter(|i| matches!(i, display::Draw::Clip { .. }))
+        .count();
+    assert_eq!(
+        clips,
+        SCALE * 16 * 60,
+        "every cell's line is clipped, all on the first page"
+    );
+    assert_linear_steps("clipped cells", 16, laid, |dl| {
+        drop(std::hint::black_box(draw(dl)))
+    });
 }
 
 /// `n` words, each inserted by its own author, at a size that fits them all on the first page.
@@ -267,11 +422,26 @@ fn tracked_words(n: usize) -> Document {
     let mut d = Document::from_text("x");
     let p = Paragraph {
         text: "word ".repeat(n),
-        runs: (0..n).map(|i| Run { len: 5, props: CharProps { ins: u32::try_from(i).ok(), size: Some(1.0), ..Default::default() } }).collect(),
+        runs: (0..n)
+            .map(|i| Run {
+                len: 5,
+                props: CharProps {
+                    ins: u32::try_from(i).ok(),
+                    size: Some(1.0),
+                    ..Default::default()
+                },
+            })
+            .collect(),
         ..Paragraph::with_text("", CharProps::default())
     };
     d.body = vec![ew_doc::para_block(p)];
-    d.revisions = (0..n).map(|i| ew_doc::Revision::new(ew_doc::RevisionKind::Insert, format!("Author {i}"), "")).collect();
+    for i in 0..n {
+        d.add_revision(ew_doc::Revision::new(
+            ew_doc::RevisionKind::Insert,
+            format!("Author {i}"),
+            "",
+        ));
+    }
     d
 }
 
@@ -284,10 +454,20 @@ fn drawing_tracked_changes_by_many_authors_takes_linear_time() {
         (d, l)
     };
     assert_eq!(laid(SCALE * 1000).1.pages.len(), 1);
-    let opts = display::DisplayOptions { markup: true, ..Default::default() };
-    let draw = |(d, l): &(Document, DocLayout)| l.pages.first().map(|p| display::page_display(d, p, &opts)).unwrap_or_default();
+    let opts = display::DisplayOptions {
+        markup: true,
+        ..Default::default()
+    };
+    let draw = |(d, l): &(Document, DocLayout)| {
+        l.pages
+            .first()
+            .map(|p| display::page_display(d, p, &opts))
+            .unwrap_or_default()
+    };
     // Every run is drawn in its author's colour, so the authors are ranked at least once.
-    assert_linear_steps("tracked runs", 1000, laid, |dl| drop(std::hint::black_box(draw(dl))));
+    assert_linear_steps("tracked runs", 1000, laid, |dl| {
+        drop(std::hint::black_box(draw(dl)))
+    });
 }
 
 /// Each author keeps the colour of their first revision's place among the authors.
@@ -295,14 +475,23 @@ fn drawing_tracked_changes_by_many_authors_takes_linear_time() {
 fn tracked_changes_colour_by_author_in_order_of_appearance() {
     let mut d = tracked_words(3);
     // Words 0 and 2 by Ana, word 1 by Ben: Ana first, Ben second.
-    for (r, a) in d.revisions.iter_mut().zip(["Ana", "Ben", "Ana"]) {
+    for (r, a) in d.revisions.values_mut().zip(["Ana", "Ben", "Ana"]) {
         r.author = a.into();
     }
     let l = lay(&d, &LayoutOptions::default());
-    let opts = display::DisplayOptions { markup: true, ..Default::default() };
+    let opts = display::DisplayOptions {
+        markup: true,
+        ..Default::default()
+    };
     let colours: Vec<_> = display::page_display(&d, &l.pages[0], &opts)
         .into_iter()
-        .filter_map(|i| if let display::Draw::Glyphs { color, .. } = i { Some(color) } else { None })
+        .filter_map(|i| {
+            if let display::Draw::Glyphs { color, .. } = i {
+                Some(color)
+            } else {
+                None
+            }
+        })
         .collect();
     let (ana, ben) = (display::revision_color(0), display::revision_color(1));
     assert_ne!(ana, ben);
@@ -315,16 +504,38 @@ fn balloons_for_many_authors_lay_out_in_linear_time() {
     let doc = |n: usize| {
         let mut d = Document::from_text(&"word ".repeat(n));
         for i in (0..n).rev() {
-            let part = d.add_part(ew_doc::PartKind::Comment, vec![ew_doc::para_block(Paragraph::with_text("c", CharProps::default()))]);
+            let part = d.add_part(
+                ew_doc::PartKind::Comment,
+                vec![ew_doc::para_block(Paragraph::with_text(
+                    "c",
+                    CharProps::default(),
+                ))],
+            );
             let id = u32::try_from(i).unwrap();
-            d.comments.insert(id, ew_doc::Comment { author: format!("Author {i}"), part, ..Default::default() });
+            d.comments.insert(
+                id,
+                ew_doc::Comment {
+                    author: format!("Author {i}"),
+                    part,
+                    ..Default::default()
+                },
+            );
             let p = CharProps::default();
-            d.insert_object(&Pos::body(0, 5 * i + 4), InlineObject::CommentEnd { id }, &p).unwrap();
-            d.insert_object(&Pos::body(0, 5 * i), InlineObject::CommentStart { id }, &p).unwrap();
+            d.insert_object(
+                &Pos::body(0, 5 * i + 4),
+                InlineObject::CommentEnd { id },
+                &p,
+            )
+            .unwrap();
+            d.insert_object(&Pos::body(0, 5 * i), InlineObject::CommentStart { id }, &p)
+                .unwrap();
         }
         d
     };
-    let opts = LayoutOptions { comment_balloons: true, ..Default::default() };
+    let opts = LayoutOptions {
+        comment_balloons: true,
+        ..Default::default()
+    };
     assert_layout_linear("comment balloons", 120, doc, &opts);
 }
 
@@ -333,15 +544,31 @@ fn tracked_paras(n: usize) -> Document {
     let mut d = Document::from_text("x");
     d.body = (0..n)
         .map(|i| {
-            let run = Run { len: 1, props: CharProps { ins: u32::try_from(i).ok(), size: Some(1.0), ..Default::default() } };
-            let mut p = Paragraph { runs: vec![run], ..Paragraph::with_text("w", CharProps::default()) };
+            let run = Run {
+                len: 1,
+                props: CharProps {
+                    ins: u32::try_from(i).ok(),
+                    size: Some(1.0),
+                    ..Default::default()
+                },
+            };
+            let mut p = Paragraph {
+                runs: vec![run],
+                ..Paragraph::with_text("w", CharProps::default())
+            };
             p.mark.size = Some(1.0);
             p.props.space_before = Some(0.0);
             p.props.space_after = Some(0.0);
             ew_doc::para_block(p)
         })
         .collect();
-    d.revisions = (0..n).map(|i| ew_doc::Revision::new(ew_doc::RevisionKind::Insert, format!("Author {i}"), "")).collect();
+    for i in 0..n {
+        d.add_revision(ew_doc::Revision::new(
+            ew_doc::RevisionKind::Insert,
+            format!("Author {i}"),
+            "",
+        ));
+    }
     d
 }
 
@@ -364,8 +591,13 @@ fn drawing_items_one_by_one_ranks_the_authors_once() {
         (d, l)
     };
     assert_eq!(laid(SCALE * 40).1.pages.len(), 1);
-    let opts = display::DisplayOptions { markup: true, ..Default::default() };
-    assert_linear_steps("items drawn one by one", 40, laid, |dl| draw_items(dl, &opts));
+    let opts = display::DisplayOptions {
+        markup: true,
+        ..Default::default()
+    };
+    assert_linear_steps("items drawn one by one", 40, laid, |dl| {
+        draw_items(dl, &opts)
+    });
 }
 
 /// #3866: the same for the clipped cells, which each item's `page_display` collected again
@@ -378,7 +610,9 @@ fn drawing_items_one_by_one_collects_the_clipped_cells_once() {
         (d, l)
     };
     let opts = display::DisplayOptions::default();
-    assert_linear_steps("clipped cells, items one by one", 16, laid, |dl| draw_items(dl, &opts));
+    assert_linear_steps("clipped cells, items one by one", 16, laid, |dl| {
+        draw_items(dl, &opts)
+    });
 }
 
 /// #3866: a comment's balloon is in its author's colour, authors numbered in order of appearance.
@@ -386,14 +620,35 @@ fn drawing_items_one_by_one_collects_the_clipped_cells_once() {
 fn balloons_are_in_their_authors_colours() {
     let mut d = Document::from_text("one two three");
     for (i, a) in ["Ana", "Ben", "Ana"].into_iter().enumerate() {
-        let part = d.add_part(ew_doc::PartKind::Comment, vec![ew_doc::para_block(Paragraph::with_text("c", CharProps::default()))]);
+        let part = d.add_part(
+            ew_doc::PartKind::Comment,
+            vec![ew_doc::para_block(Paragraph::with_text(
+                "c",
+                CharProps::default(),
+            ))],
+        );
         let id = u32::try_from(i).unwrap();
-        d.comments.insert(id, ew_doc::Comment { author: a.into(), part, ..Default::default() });
+        d.comments.insert(
+            id,
+            ew_doc::Comment {
+                author: a.into(),
+                part,
+                ..Default::default()
+            },
+        );
         let p = CharProps::default();
-        d.insert_object(&Pos::body(0, 0), InlineObject::CommentEnd { id }, &p).unwrap();
-        d.insert_object(&Pos::body(0, 0), InlineObject::CommentStart { id }, &p).unwrap();
+        d.insert_object(&Pos::body(0, 0), InlineObject::CommentEnd { id }, &p)
+            .unwrap();
+        d.insert_object(&Pos::body(0, 0), InlineObject::CommentStart { id }, &p)
+            .unwrap();
     }
-    let l = lay(&d, &LayoutOptions { comment_balloons: true, ..Default::default() });
+    let l = lay(
+        &d,
+        &LayoutOptions {
+            comment_balloons: true,
+            ..Default::default()
+        },
+    );
     // Each card's stripe is a 3 pt wide fill in the author's colour; the cards run down the page.
     let mut stripes: Vec<_> = l.pages[0]
         .items
@@ -406,7 +661,10 @@ fn balloons_are_in_their_authors_colours() {
     stripes.sort_by(|a, b| a.0.total_cmp(&b.0));
     let (ana, ben) = (display::revision_color(0), display::revision_color(1));
     assert_ne!(ana, ben);
-    assert_eq!(stripes.iter().map(|s| s.1).collect::<Vec<_>>(), [ana, ben, ana]);
+    assert_eq!(
+        stripes.iter().map(|s| s.1).collect::<Vec<_>>(),
+        [ana, ben, ana]
+    );
 }
 
 /// A page with tracked changes by several authors in its body and header, and exact-height
@@ -414,7 +672,13 @@ fn balloons_are_in_their_authors_colours() {
 fn mixed_page() -> (Document, DocLayout) {
     let mut d = tracked_paras(6);
     let mut hp = Paragraph::with_text("head", CharProps::default());
-    hp.runs = vec![Run { len: 4, props: CharProps { ins: Some(2), ..Default::default() } }];
+    hp.runs = vec![Run {
+        len: 4,
+        props: CharProps {
+            ins: Some(2),
+            ..Default::default()
+        },
+    }];
     let id = d.add_part(ew_doc::PartKind::Header, vec![ew_doc::para_block(hp)]);
     d.last_section.headers.default = Some(id);
     let exact = |rows, cols| {
@@ -427,22 +691,45 @@ fn mixed_page() -> (Document, DocLayout) {
     };
     // A cell with text in it holds a nested table.
     let mut outer = exact(2, 2);
-    outer.rows[0].cells[0].blocks.push(std::sync::Arc::new(Block::Table(exact(2, 2))));
-    d.insert_block(StoryRef::Body, &Path::top(1), Block::Table(outer)).unwrap();
-    d.insert_block(StoryRef::Body, &Path::top(0), Block::Table(exact(2, 3))).unwrap();
+    outer.rows[0].cells[0]
+        .blocks
+        .push(std::sync::Arc::new(Block::Table(exact(2, 2))));
+    d.insert_block(StoryRef::Body, &Path::top(1), Block::Table(outer))
+        .unwrap();
+    d.insert_block(StoryRef::Body, &Path::top(0), Block::Table(exact(2, 3)))
+        .unwrap();
     let l = lay(&d, &LayoutOptions::default());
     (d, l)
 }
 
 /// What drawing `it` on a page of just it (and every clipped cell, for a line) gave before the
 /// page's authors and clipped cells were shared: a `page_display` of its own.
-fn drawn_alone(d: &Document, page: &Page, it: &Placed, opts: &display::DisplayOptions) -> Vec<display::Draw> {
+fn drawn_alone(
+    d: &Document,
+    page: &Page,
+    it: &Placed,
+    opts: &display::DisplayOptions,
+) -> Vec<display::Draw> {
     let mut items = vec![it.clone()];
     if matches!(it, Placed::Lines { .. }) {
-        let cells = page.header.iter().chain(&page.footer).chain(&page.items).filter(|c| matches!(c, Placed::Cell { clip: true, .. }));
+        let cells = page
+            .header
+            .iter()
+            .chain(&page.footer)
+            .chain(&page.items)
+            .filter(|c| matches!(c, Placed::Cell { clip: true, .. }));
         items.extend(cells.cloned());
     }
-    let one = Page { w: page.w, h: page.h, section: page.section, number: page.number, items, body: page.body, ids: page.ids.clone(), ..Default::default() };
+    let one = Page {
+        w: page.w,
+        h: page.h,
+        section: page.section,
+        number: page.number,
+        items,
+        body: page.body,
+        ids: page.ids.clone(),
+        ..Default::default()
+    };
     display::page_display(d, &one, opts)
 }
 
@@ -452,21 +739,46 @@ fn drawn_alone(d: &Document, page: &Page, it: &Placed, opts: &display::DisplayOp
 fn drawing_items_one_by_one_matches_a_page_display_of_each() {
     let (d, l) = mixed_page();
     let page = &l.pages[0];
-    let clipped = page.items.iter().filter(|c| matches!(c, Placed::Cell { clip: true, .. })).count();
-    assert!(clipped >= 8, "clipped cells, nested ones among them: {clipped}");
+    let clipped = page
+        .items
+        .iter()
+        .filter(|c| matches!(c, Placed::Cell { clip: true, .. }))
+        .count();
+    assert!(
+        clipped >= 8,
+        "clipped cells, nested ones among them: {clipped}"
+    );
     assert!(!page.header.is_empty(), "a header on the page");
     for markup in [true, false] {
-        let opts = display::DisplayOptions { markup, ..Default::default() };
+        let opts = display::DisplayOptions {
+            markup,
+            ..Default::default()
+        };
         let shown = display::ItemDisplay::new(&d, page);
         let (mut clips, mut coloured) = (0, 0);
         for it in page.header.iter().chain(&page.footer).chain(&page.items) {
             let (got, want) = (shown.draws(it, &opts), drawn_alone(&d, page, it, &opts));
-            assert_eq!(format!("{got:?}"), format!("{want:?}"), "markup {markup}: {it:?}");
-            clips += got.iter().filter(|x| matches!(x, display::Draw::Clip { .. })).count();
-            coloured += got.iter().filter(|x| matches!(x, display::Draw::Glyphs { color, .. } if *color != Rgb(0, 0, 0))).count();
+            assert_eq!(
+                format!("{got:?}"),
+                format!("{want:?}"),
+                "markup {markup}: {it:?}"
+            );
+            clips += got
+                .iter()
+                .filter(|x| matches!(x, display::Draw::Clip { .. }))
+                .count();
+            coloured += got
+                .iter()
+                .filter(
+                    |x| matches!(x, display::Draw::Glyphs { color, .. } if *color != Rgb(0, 0, 0)),
+                )
+                .count();
         }
         assert!(clips > 0, "some lines are clipped");
-        assert!(!markup || coloured > 0, "some tracked text is in an author's colour");
+        assert!(
+            !markup || coloured > 0,
+            "some tracked text is in an author's colour"
+        );
     }
 }
 
@@ -476,20 +788,41 @@ fn drawing_items_one_by_one_matches_a_page_display_of_each() {
 fn selecting_a_header_on_the_hinted_page_does_not_walk_every_page() {
     let laid = |n: usize| {
         let mut d = Document::from_text("n");
-        let huge = CharProps { size: Some(400.0), ..Default::default() };
-        d.body = (0..n).map(|_| ew_doc::para_block(Paragraph::with_text("n", huge.clone()))).collect();
-        let id = d.add_part(ew_doc::PartKind::Header, vec![ew_doc::para_block(Paragraph::with_text("head", CharProps::default()))]);
+        let huge = CharProps {
+            size: Some(400.0),
+            ..Default::default()
+        };
+        d.body = (0..n)
+            .map(|_| ew_doc::para_block(Paragraph::with_text("n", huge.clone())))
+            .collect();
+        let id = d.add_part(
+            ew_doc::PartKind::Header,
+            vec![ew_doc::para_block(Paragraph::with_text(
+                "head",
+                CharProps::default(),
+            ))],
+        );
         d.last_section.headers.default = Some(id);
         let l = lay(&d, &LayoutOptions::default());
-        let ends = (Pos::new(StoryRef::Part(id), Path::top(0), 0), Pos::new(StoryRef::Part(id), Path::top(0), 2));
+        let ends = (
+            Pos::new(StoryRef::Part(id), Path::top(0), 0),
+            Pos::new(StoryRef::Part(id), Path::top(0), 2),
+        );
         (d, l, ends)
     };
     let steps = |n: usize| {
         let (d, l, (a, b)) = laid(n);
-        assert!(l.pages.len() >= n, "a page to each paragraph: {}", l.pages.len());
+        assert!(
+            l.pages.len() >= n,
+            "a page to each paragraph: {}",
+            l.pages.len()
+        );
         work::count(|| drop(std::hint::black_box(l.selection_rects(&d, &a, &b, 0))))
     };
     let (small, big) = (steps(20), steps(160));
     eprintln!("hinted header: {small} steps for 20 pages, {big} for 160");
-    assert!(small > 0 && big <= small + 8, "the pages aren't walked: {small} → {big}");
+    assert!(
+        small > 0 && big <= small + 8,
+        "the pages aren't walked: {small} → {big}"
+    );
 }

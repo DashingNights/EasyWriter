@@ -16,7 +16,8 @@ import { FONT_SIZES, TEXT_COLORS, HIGHLIGHTS, FONTS } from '../../extensions.js'
 import { keyLabel, withKey } from '../keybinds.js';
 import { motion, MOTION } from '../motion.js';
 import { applyPalette, changeSettings, confirmDialog, PALETTE, runSetup, saveSettings } from '../actions.js';
-import { ASSISTANT_DEFAULTS, saveAssistant } from '../assistant/assistant.js';
+import { ASSISTANT_DEFAULTS, cliEfforts, saveAssistant } from '../assistant/assistant.js';
+import { normalizeAssistant, patchAssistant, switchProvider } from '../../assistant/profiles.js';
 import { PROVIDER_SEARCH } from '../../assistant/search.js';
 import QWEN_MODELS from '../../assistant/qwen-models.json';
 import { ADVANCED, NUMBERS } from '../../assistant/advanced.js';
@@ -366,11 +367,12 @@ function DictationSection({ value: d, onChange }) {
 // settings.assistant.permission (the executor's policy for the assistant, SPEC §8 Policy) and its line under the select.
 export const PERMISSIONS = [['standard', 'Standard'], ['ask', 'Ask first'], ['readonly', 'Read only'], ['all', 'Allow all']];
 // settings.assistant.provider (2026-10-08); 'none' turns the assistant off (no chat button, no shortcut).
-export const PROVIDERS = [['none', 'None'], ['codex', 'ChatGPT (Codex)'], ['claude', 'Claude (Claude Code)'], ['deepseek', 'DeepSeek'], ['google', 'Google AI (Gemini)'], ['qwen', 'Qwen Cloud']];
-// Claude Code and Codex (SPEC §7i Coding CLIs): the user's installed CLI with its own sign-in; its path, model and effort fields.
+export const PROVIDERS = [['none', 'None'], ['codex', 'ChatGPT (Codex)'], ['claude', 'Claude (Claude Code)'], ['agy', 'Google AI (Antigravity)'], ['deepseek', 'DeepSeek'], ['google', 'Google (Gemini API)'], ['qwen', 'Qwen Cloud']];
+// Claude Code, Codex, and Antigravity (SPEC §7i Coding CLIs): the user's installed CLI with its own sign-in; its path, model and effort fields.
 export const CLI = {
   claude: { path: 'claudePath', model: 'claudeModel', effort: 'claudeEffort', label: 'Claude (Claude Code)' },
   codex: { path: 'codexPath', model: 'codexModel', effort: 'codexEffort', label: 'ChatGPT (Codex)' },
+  agy: { path: 'agyPath', model: 'agyModel', effort: 'agyEffort', label: 'Google AI (Antigravity)' },
 };
 const OTHER = 'other'; // the model menu's "Another model" entry
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -389,6 +391,16 @@ function CliSetup({ value: a, edit, status, recheck }) {
     setOther(false);
   }, [a.provider]);
   const model = other ? OTHER : a[f.model];
+  const agyOrchestrator = a.provider === 'agy' && /orchestrator/i.test(a[f.model] || '');
+  const efforts = cliEfforts(c, a[f.model]);
+  const fixedEffort = !!a[f.model] && !!c?.modelEfforts && Object.hasOwn(c.modelEfforts, a[f.model]) && efforts.length === 0;
+  const pickCliModel = (v) => {
+    setOther(v === OTHER);
+    if (v === OTHER) return;
+    const nextEfforts = cliEfforts(c, v);
+    const keepEffort = !a[f.effort] || nextEfforts.includes(a[f.effort]);
+    edit({ [f.model]: v, ...(keepEffort ? {} : { [f.effort]: '' }) });
+  };
   const runTest = () => {
     setTest({ running: true });
     window.api.assistant.cliTest({ provider: a.provider, [f.path]: pathValue(a[f.path]), [f.model]: a[f.model].trim(), [f.effort]: a[f.effort] })
@@ -422,14 +434,15 @@ function CliSetup({ value: a, edit, status, recheck }) {
       <div className="flex items-center gap-2">
         <Label className="w-16 text-muted-foreground">Model</Label>
         <Pick label={`${f.label} model`} value={model} className="w-48"
-          onChange={(v) => { setOther(v === OTHER); if (v !== OTHER) edit({ [f.model]: v }); }}
+          onChange={pickCliModel}
           options={[['', 'Default'], ...models, ...own, [OTHER, 'Another model']]} />
         {other && <Input aria-label="Model id" className="h-8 w-60" spellCheck={false} placeholder="Model id" value={a[f.model]} onChange={(e) => edit({ [f.model]: e.target.value })} />}
       </div>
+      {agyOrchestrator && <span className="text-xs text-destructive">Orchestrator models are disabled in EasyWriter. Pick another model.</span>}
       <div className="flex items-center gap-2">
         <Label className="w-16 text-muted-foreground">Effort</Label>
-        <Pick label={`${f.label} effort`} value={a[f.effort]} className="w-48" onChange={(v) => edit({ [f.effort]: v })}
-          options={[['', 'Default'], ...(c?.efforts ?? []).map((e) => [e, cap(e)])]} />
+        <Pick label={`${f.label} effort`} value={fixedEffort ? '' : a[f.effort]} className="w-48" onChange={(v) => edit({ [f.effort]: v })}
+          options={fixedEffort ? [['', 'Fixed by model']] : [['', 'Default'], ...efforts.map((e) => [e, cap(e)])]} />
       </div>
       <div className="flex items-center gap-2" data-cli-test>
         <Button type="button" size="sm" variant="outline" disabled={c?.state !== 'ready' || test?.running} onClick={runTest}>Test</Button>
@@ -441,7 +454,7 @@ function CliSetup({ value: a, edit, status, recheck }) {
 // Each provider's key and model fields, where its key comes from, its name. Qwen Cloud's model is picked in the chat panel.
 export const PROVIDER = {
   qwen: { key: 'qwenKey', model: 'qwenModel', from: 'From home.qwencloud.com', label: 'Qwen Cloud' },
-  google: { key: 'googleKey', model: 'googleModel', from: 'From aistudio.google.com', model0: 'gemini-3.8-flash', label: 'Google AI' },
+  google: { key: 'googleKey', model: 'googleModel', from: 'From aistudio.google.com', model0: 'gemini-3.8-flash', label: 'Google (Gemini API)' },
   deepseek: { key: 'deepseekKey', model: 'deepseekModel', from: 'From platform.deepseek.com', model0: 'deepseek-flash', label: 'DeepSeek' },
 };
 export const providerOf = (a) => (a.provider === 'none' || Object.hasOwn(PROVIDER, a.provider) || Object.hasOwn(CLI, a.provider) ? a.provider : 'qwen');
@@ -550,26 +563,50 @@ function qwenFields(a) {
 }
 
 /** assistant.status for `a`'s provider with its key or program and model (null while main answers; nothing for None), and
- * recheck() to ask a CLI again (Check again). */
+ * recheck() to ask a CLI or API key again (Check again). For API providers, also auto-validates the key via checkKey. */
 export function useAssistantStatus(a) {
   const [status, setStatus] = useState(null);
+  const [keyCheck, setKeyCheck] = useState(null);
   const provider = providerOf(a);
   const f = CLI[provider];
-  const [keyField, modelField] = f ? [f.path, f.model] : [PROVIDER[provider]?.key, PROVIDER[provider]?.model];
+  const p = PROVIDER[provider];
+  const [keyField, modelField] = f ? [f.path, f.model] : [p?.key, p?.model];
   const [fresh, setFresh] = useState(0);
+  const keyVal = keyField ? (f ? pathValue(a[keyField]) : String(a[keyField] ?? '').trim()) : '';
+  const modelVal = modelField ? String(a[modelField] ?? '').trim() : '';
   useEffect(() => {
-    if (!keyField) return undefined; // None: nothing to check
+    if (!keyField) {
+      setStatus(null);
+      setKeyCheck(null);
+      return undefined;
+    }
     let live = true;
     setStatus(null);
-    window.api.assistant.status({ provider, [keyField]: f ? pathValue(a[keyField]) : a[keyField].trim(), [modelField]: a[modelField].trim(), fresh: fresh > 0 })
+    window.api.assistant.status({ provider, [keyField]: keyVal, [modelField]: modelVal, fresh: fresh > 0 })
       .then((st) => live && setStatus(st), () => live && setStatus(null));
-    return () => { live = false; };
-  }, [a.provider, a[keyField], a[modelField], fresh]);
-  return [status, () => setFresh((n) => n + 1)];
+    if (!p) {
+      setKeyCheck(null);
+      return () => { live = false; };
+    }
+    if (!keyVal) {
+      setKeyCheck(null);
+      return () => { live = false; };
+    }
+    setKeyCheck({ checking: true });
+    const timer = setTimeout(() => {
+      window.api.assistant.checkKey({ provider, key: keyVal, fresh: fresh > 0 })
+        .then((res) => live && setKeyCheck(res), (e) => live && setKeyCheck({ ok: false, message: e.message }));
+    }, fresh > 0 ? 0 : 350);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [provider, keyField, keyVal, modelVal, fresh]);
+  return [status, () => setFresh((n) => n + 1), keyCheck];
 }
 
-/** A provider's own fields (Settings > Assistant and the setup): a CLI's setup, or the API key and model and where they go. */
-export function ProviderFields({ value: a, edit, status, recheck }) {
+/** A provider's own fields (Settings > Assistant and the setup): a CLI's setup, or the API key and model. */
+export function ProviderFields({ value: a, edit, status, recheck, keyCheck }) {
   const provider = providerOf(a);
   const p = PROVIDER[provider];
   if (CLI[provider]) return <CliSetup value={a} edit={edit} status={status} recheck={recheck} />;
@@ -589,6 +626,20 @@ export function ProviderFields({ value: a, edit, status, recheck }) {
           className="flex items-center gap-1 text-xs text-muted-foreground underline hover:text-foreground"><ExternalLink className="size-3" />Free Tier page</a>
       )}
     </div>
+    {a[p.key].trim() && keyCheck && (
+      <div className="flex items-center gap-2 pl-[4.5rem] text-xs" data-key-validation>
+        {keyCheck.checking ? (
+          <span className="text-muted-foreground">Validating key...</span>
+        ) : keyCheck.ok ? (
+          <span className="text-muted-foreground">Key verified.</span>
+        ) : (
+          <>
+            <span className="text-destructive">{keyCheck.message}</span>
+            <Button type="button" size="xs" variant="outline" onClick={recheck}>Check again</Button>
+          </>
+        )}
+      </div>
+    )}
     {provider === 'qwen' ? <QwenModels value={a} edit={edit} /> : (
       <div className="flex items-center gap-2">
         <Label htmlFor="set-asst-model" className="w-16 text-muted-foreground">Model</Label>
@@ -599,31 +650,68 @@ export function ProviderFields({ value: a, edit, status, recheck }) {
   </>;
 }
 
-/** settings.assistant `a` as saved (Settings' Save and the setup): the provider a known one, keys and paths trimmed, an empty
- * model back to its default. */
-export const assistantFields = (a) => ({
-  ...a, provider: providerOf(a), ...qwenFields(a),
-  googleKey: a.googleKey.trim(), googleModel: a.googleModel.trim() || 'gemini-3.8-flash',
-  deepseekKey: a.deepseekKey.trim(), deepseekModel: a.deepseekModel.trim() || 'deepseek-flash',
-  claudePath: pathValue(a.claudePath), claudeModel: a.claudeModel.trim(),
-  codexPath: pathValue(a.codexPath), codexModel: a.codexModel.trim(),
-});
+/** settings.assistant `a` as saved (Settings' Save and the setup): normalized profiles, the provider a known one, keys and paths
+ * trimmed, an empty model back to its default. */
+export const assistantFields = (a) => {
+  const norm = normalizeAssistant({ ...ASSISTANT_DEFAULTS, ...a, provider: providerOf(a) });
+  return {
+    ...norm,
+    ...qwenFields(norm),
+    googleKey: norm.googleKey.trim(), googleModel: norm.googleModel.trim() || 'gemini-3.8-flash',
+    deepseekKey: norm.deepseekKey.trim(), deepseekModel: norm.deepseekModel.trim() || 'deepseek-flash',
+    claudePath: pathValue(norm.claudePath), claudeModel: norm.claudeModel.trim(),
+    codexPath: pathValue(norm.codexPath), codexModel: norm.codexModel.trim(),
+    agyPath: pathValue(norm.agyPath), agyModel: norm.agyModel.trim(),
+  };
+};
 
-/** Settings > Assistant (SPEC §7i): the provider, its API key or CLI and model with the status, the permission mode and on-screen
- * controls, the picture after each change, resetting the chat panel's place. `value` is the dialog's copy of settings.assistant. */
+/** Settings > Assistant (SPEC §7i): the provider, its profiles, API key or CLI and model with auto-validation, permissions, and
+ * writing guide. Provider and profile switches and edits persist across switches. `value` is the dialog's copy of settings.assistant. */
 function AssistantSection({ value: a, onChange }) {
-  const edit = (patch) => onChange((v) => ({ ...v, ...patch }));
+  const saveTimer = useRef(null);
+  const latestRef = useRef(a);
+  latestRef.current = a;
+  useEffect(() => () => {
+    if (saveTimer.current) {
+      clearTimeout(saveTimer.current);
+      saveAssistant(assistantFields(latestRef.current));
+    }
+  }, []);
+  const persistNow = (next) => {
+    if (saveTimer.current) {
+      clearTimeout(saveTimer.current);
+      saveTimer.current = null;
+    }
+    saveAssistant(assistantFields(next));
+  };
+  const edit = (patch) => {
+    const next = patchAssistant(latestRef.current, patch);
+    latestRef.current = next;
+    onChange(next);
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => {
+      saveTimer.current = null;
+      saveAssistant(assistantFields(latestRef.current));
+    }, 350);
+  };
+  const replace = (next) => {
+    const norm = normalizeAssistant(next);
+    latestRef.current = norm;
+    onChange(norm);
+    persistNow(norm);
+  };
+  const pickProvider = (v) => replace(switchProvider(latestRef.current, v));
   const provider = providerOf(a);
   const p = PROVIDER[provider] ?? {};
   const f = CLI[provider];
-  const [status, recheck] = useAssistantStatus(a);
+  const [status, recheck, keyCheck] = useAssistantStatus(a);
   const resetPanel = () => {
     edit({ panel: null });
     saveAssistant({ panel: null });
   };
   // Saved at once: the executor reads them at the assistant's next call. Cancel puts them back (AT_ONCE).
   const savePermission = (patch) => {
-    edit(patch);
+    onChange((v) => patchAssistant(v, patch));
     saveAssistant(patch);
   };
   // data-agent-deny: the assistant never changes its own settings (assistant-coverage §5).
@@ -631,22 +719,28 @@ function AssistantSection({ value: a, onChange }) {
     <div className={FIELDS} data-agent-deny>
       <Label className="self-start pt-2 text-muted-foreground">Provider</Label>
       <div className="grid gap-1.5" data-assistant-provider>
-        <Pick label="Assistant provider" value={provider} onChange={(v) => edit({ provider: v })} options={PROVIDERS} className="w-48" />
+        <Pick label="Assistant provider" value={provider} onChange={pickProvider} options={PROVIDERS} className="w-48" />
         <span className="max-w-[36rem] text-xs text-muted-foreground">The assistant is off. The chat button and its key are hidden.</span>
       </div>
     </div>
   );
+  const apiStatusText = !status ? 'Checking...'
+    : !status.ready ? `Add your ${p.label} API key above`
+      : keyCheck?.checking ? `Validating ${p.label} key...`
+        : keyCheck && !keyCheck.ok ? keyCheck.message
+          : `Using ${status.providerLabel}, ${status.model?.label === 'Default' ? 'its default model' : status.model?.label}`;
   return (
     <div className={FIELDS} data-agent-deny>
       <Label className="self-start pt-2 text-muted-foreground">Provider</Label>
       <div className="grid gap-1.5" data-assistant-provider>
-        <Pick label="Assistant provider" value={provider} onChange={(v) => edit({ provider: v })} options={PROVIDERS} className="w-48" />
-        <ProviderFields value={a} edit={edit} status={status} recheck={recheck} />
+        <Pick label="Assistant provider" value={provider} onChange={pickProvider} options={PROVIDERS} className="w-48" />
+        <ProviderFields value={a} edit={edit} status={status} recheck={recheck} keyCheck={keyCheck} />
       </div>
       <Label className="text-muted-foreground">Status</Label>
       <div className="flex items-center gap-2" data-assistant-status>
-        {!status ? 'Checking...' : status.ready ? `Using ${status.providerLabel}, ${status.model?.label === 'Default' ? 'its default model' : status.model?.label}`
-          : f ? (status.state === 'not_found' ? `${f.label} is not installed` : `${f.label} is not signed in`) : `Add your ${p.label} API key above`}
+        {f ? (!status ? 'Checking...' : status.ready ? `Using ${status.providerLabel}, ${status.model?.label === 'Default' ? 'its default model' : status.model?.label}`
+          : status.state === 'not_found' ? `${f.label} is not installed` : `${f.label} is not signed in`)
+          : <span className={!f && status?.ready && keyCheck && !keyCheck.ok ? 'text-destructive' : undefined}>{apiStatusText}</span>}
       </div>
       <Label className="self-start pt-2 text-muted-foreground">Permissions</Label>
       <div className="grid gap-1.5" data-assistant-permission>
@@ -660,6 +754,7 @@ function AssistantSection({ value: a, onChange }) {
             <Label htmlFor="set-asst-auto">Auto-approve assistant edits</Label>
             <span className="max-w-[36rem] text-xs text-muted-foreground">
               When this is off, edits from the assistant and MCP clients wait in the draft as suggestions until you accept or reject them.
+              When it is on, MCP clients also delete without asking.
             </span>
           </div>
         </div>
@@ -685,7 +780,7 @@ function AssistantSection({ value: a, onChange }) {
         <div className="grid gap-0.5">
           <Label htmlFor="set-asst-guide">Follow the human writing guide</Label>
           <span className="max-w-[36rem] text-xs text-muted-foreground">
-            Sends EasyWriter's writing guide with every message, on every provider. It adds about 2,000 tokens to each request.
+            Sends EasyWriter's writing guide with every message, on every provider. It adds about 5,000 tokens to each request.
           </span>
         </div>
       </div>
@@ -724,14 +819,35 @@ function ProviderSearch({ value: a, provider, save }) {
 // The section nav: one entry per <Section> in the dialog, in the same order ([id, nav label, icon]).
 const AGENT_PORT = 47823; // settings.agent.port when unset (main's src/agent-server.js PORT)
 
-/** Settings > MCP (SPEC §8 Agents): the switch, the port, and how to connect an MCP client, by URL or by the stdio
- * config main reports (agent.status: the app's own executable runs bin/easywriter-agent.js as Node), shown while the switch is on. The
+function mcpInstallPrompt({ url, stdio }) {
+  const parts = [
+    'Install the EasyWriter MCP server (`easywriter`) in your active MCP configuration so you can read and edit my EasyWriter drafts and boards.',
+    '',
+    'Connection details:',
+    '- Server name: easywriter',
+    `- Streamable HTTP URL: ${url}`,
+  ];
+  if (stdio) {
+    parts.push('- Stdio JSON config (preferred when your client supports local stdio servers):', stdio);
+  }
+  parts.push(
+    '',
+    'Add this server to the MCP config for your harness (for example `.mcp.json`, `mcp_config.json`, `claude_desktop_config.json`, `config.toml` under `[mcp_servers.easywriter]`, or your CLI `mcp add` command), keeping any existing servers intact, then confirm once connected.',
+  );
+  return parts.join('\n');
+}
+
+/** Settings > MCP (SPEC §8 Agents): the switch, the port, and how to connect an MCP client, by URL, by the stdio
+ * config main reports, or by copying a cross-provider install prompt, shown while the switch is on. The
  * URL follows the port field; the status is the saved settings' own. */
 function AgentsSection({ enabled, setEnabled, port, setPort }) {
   const [st, setSt] = useState(null);
+  const [showServer, setShowServer] = useState(false);
+  const [showPrompt, setShowPrompt] = useState(false);
   useEffect(() => { window.api.agent.status().then(setSt, () => {}); }, []);
   const url = `http://127.0.0.1:${port}/mcp`;
   const stdio = st?.stdio && JSON.stringify({ mcpServers: { easywriter: st.stdio } }, null, 2);
+  const prompt = mcpInstallPrompt({ url, stdio });
   const unsaved = st && (enabled !== st.on || (enabled && Number(port) !== st.port));
   const state = !st ? 'Checking...' : !st.on ? 'Off' : st.url ? `Listening on port ${st.port}` : st.error ?? 'Starting...';
   return (
@@ -742,7 +858,7 @@ function AgentsSection({ enabled, setEnabled, port, setPort }) {
           <Label htmlFor="set-agents">Allow MCP clients</Label>
           <span className="max-w-[36rem] text-xs text-muted-foreground">
             Lets MCP clients work in this app. Any program on this computer can connect while this is on. Their edits to drafts
-            wait as suggestions unless Auto-approve assistant edits is on in Settings &gt; Assistant. Other deletes ask you every time.
+            wait as suggestions and their deletes ask you, unless Auto-approve assistant edits is on in Settings &gt; Assistant.
           </span>
         </div>
       </div>
@@ -760,15 +876,31 @@ function AgentsSection({ enabled, setEnabled, port, setPort }) {
           </div>
           <span className="text-xs text-muted-foreground">For clients that connect to a URL (Streamable HTTP).</span>
         </div>
-        <Label className="self-start pt-2 text-muted-foreground">Stdio config</Label>
+        <Label className="self-start pt-2 text-muted-foreground">MCP Server</Label>
         <div className="grid gap-1.5">
-          <pre className="max-h-48 max-w-[36rem] overflow-auto rounded-md border bg-muted/40 p-2 font-mono text-xs select-text" data-agent-stdio>
-            {stdio ?? (st ? 'Move EasyWriter to Applications to use this. Its path changes until then.' : 'Checking...')}
-          </pre>
           <div className="flex items-center gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => setShowServer((v) => !v)}>{showServer ? 'Hide' : 'View'}</Button>
             <Button type="button" variant="outline" size="sm" disabled={!stdio} onClick={() => copy(stdio)}>Copy</Button>
-            <span className="text-xs text-muted-foreground">For clients that start the server themselves. Paste it into their MCP config.</span>
           </div>
+          {showServer && (
+            <pre className="max-h-48 max-w-[36rem] overflow-auto rounded-md border bg-muted/40 p-2 font-mono text-xs select-text" data-agent-stdio>
+              {stdio ?? (st ? 'Move EasyWriter to Applications to use this. Its path changes until then.' : 'Checking...')}
+            </pre>
+          )}
+          <span className="text-xs text-muted-foreground">For clients that start the server themselves. Paste it into their MCP config.</span>
+        </div>
+        <Label className="self-start pt-2 text-muted-foreground">Install prompt</Label>
+        <div className="grid gap-1.5">
+          <div className="flex items-center gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => setShowPrompt((v) => !v)}>{showPrompt ? 'Hide' : 'View'}</Button>
+            <Button type="button" variant="outline" size="sm" onClick={() => copy(prompt)}>Copy</Button>
+          </div>
+          {showPrompt && (
+            <pre className="max-h-48 max-w-[36rem] overflow-auto rounded-md border bg-muted/40 p-2 font-mono text-xs whitespace-pre-wrap select-text" data-agent-prompt>
+              {prompt}
+            </pre>
+          )}
+          <span className="text-xs text-muted-foreground">Simply paste the install prompt into AI chat to install MCP with agent.</span>
         </div>
       </div>}
     </div>
@@ -918,7 +1050,7 @@ export function SettingsDialog({ settings: s, section, onClose }) {
   const [baseSize, setBaseSize] = useState(sizeValue(s.baseSize));
   const [historyLimit, setHistoryLimit] = useState(String(s.historyLimit));
   const [dictation, setDictation] = useState(() => ({ ...DICTATION_DEFAULTS, ...s.dictation }));
-  const [assistant, setAssistant] = useState(() => ({ ...ASSISTANT_DEFAULTS, ...s.assistant }));
+  const [assistant, setAssistant] = useState(() => normalizeAssistant({ ...ASSISTANT_DEFAULTS, ...s.assistant }));
   const [agents, setAgents] = useState(!!s.agent?.enabled);
   const [agentPort, setAgentPort] = useState(String(s.agent?.port ?? AGENT_PORT));
   const [idleOpacity, setIdleOpacity] = useState(s.browserIdleOpacity ?? 70);

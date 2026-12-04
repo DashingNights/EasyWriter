@@ -1,8 +1,10 @@
 use super::text::GlyphPaint;
 use super::{
-    Draw, Exporter, Fill, FillRule, LineCap, LineJoin, LineStyle, PathBuilder, Rect, Rgb, ShapeKind, Size, Stroke, StrokeDash, Surface, Transform,
-    append_path, fill, grown, krilla, norm, ok, paint_fill, pdf_line_cap, rect_path, rgb, shape_effects, shape_path, vector_picture,
+    Draw, Exporter, Fill, FillRule, LineCap, LineJoin, LineStyle, PathBuilder, Rect, Rgb,
+    ShapeKind, Size, Stroke, StrokeDash, Surface, Transform, append_path, fill, grown, krilla,
+    norm, ok, paint_fill, pdf_line_cap, rect_path, rgb, shape_effects, shape_path, vector_picture,
 };
+use crate::paint::pdf_line_join;
 
 impl Exporter<'_> {
     /// Paint one display item on the PDF surface in its current point-coordinate system.
@@ -16,15 +18,45 @@ impl Exporter<'_> {
                     self.draw(s, d);
                 }
             }
-            Draw::Glyphs { face, size, glyphs, color, alpha, synth_bold, synth_italic, text, link, ranges, x_scale, .. } => {
-                let paint = GlyphPaint { color: *color, alpha: *alpha, bold: *synth_bold, italic: *synth_italic };
-                match glyphs.first().map(|g| g.1).filter(|_| x_scale.is_finite() && *x_scale > 0.0 && (x_scale - 1.0).abs() > 1e-4) {
+            Draw::Glyphs {
+                face,
+                size,
+                glyphs,
+                color,
+                alpha,
+                synth_bold,
+                synth_italic,
+                text,
+                link,
+                ranges,
+                x_scale,
+                ..
+            } => {
+                let paint = GlyphPaint {
+                    color: *color,
+                    alpha: *alpha,
+                    bold: *synth_bold,
+                    italic: *synth_italic,
+                };
+                match glyphs.first().map(|g| g.1).filter(|_| {
+                    x_scale.is_finite() && *x_scale > 0.0 && (x_scale - 1.0).abs() > 1e-4
+                }) {
                     // Scaled letters (`w:w`): drawn stretched across from the run's start, their
                     // positions brought back so the stretch puts each where the layout has it.
                     Some(x0) => {
                         let k = *x_scale;
-                        let moved: Vec<(u32, f32, f32)> = glyphs.iter().map(|&(g, x, y)| (g, x0 + (x - x0) / k, y)).collect();
-                        s.push_transform(&Transform::from_row(k, 0.0, 0.0, 1.0, x0 * (1.0 - k), 0.0));
+                        let moved: Vec<(u32, f32, f32)> = glyphs
+                            .iter()
+                            .map(|&(g, x, y)| (g, x0 + (x - x0) / k, y))
+                            .collect();
+                        s.push_transform(&Transform::from_row(
+                            k,
+                            0.0,
+                            0.0,
+                            1.0,
+                            x0 * (1.0 - k),
+                            0.0,
+                        ));
                         self.glyphs(s, face, *size, &moved, paint, (text, ranges));
                         s.pop();
                     }
@@ -34,7 +66,9 @@ impl Exporter<'_> {
                     self.link_rect(face, *size, glyphs, l);
                 }
             }
-            Draw::Fill { rect, color, alpha, .. } => {
+            Draw::Fill {
+                rect, color, alpha, ..
+            } => {
                 if let Some(p) = rect_path(rect) {
                     s.set_stroke(None);
                     s.set_fill(Some(fill(*color, *alpha)));
@@ -42,9 +76,32 @@ impl Exporter<'_> {
                     s.set_fill(None);
                 }
             }
-            Draw::Line { x0, y0, x1, y1, width, color, stroke, alpha, .. } => self.line(s, (*x0, *y0, *x1, *y1), *width, *color, *stroke, *alpha),
-            Draw::Image { rect, media, crop, alpha, .. } => self.picture(s, rect, media, crop, *alpha),
-            Draw::Path { segs, fill: f, stroke, stroke_width, dash, cap } => {
+            Draw::Line {
+                x0,
+                y0,
+                x1,
+                y1,
+                width,
+                color,
+                stroke,
+                alpha,
+                ..
+            } => self.line(s, (*x0, *y0, *x1, *y1), *width, *color, *stroke, *alpha),
+            Draw::Image {
+                rect,
+                media,
+                crop,
+                alpha,
+                ..
+            } => self.picture(s, rect, media, crop, *alpha),
+            Draw::Path {
+                segs,
+                fill: f,
+                stroke,
+                stroke_width,
+                dash,
+                cap,
+            } => {
                 let mut pb = PathBuilder::new();
                 append_path(&mut pb, &ew_scene::seg_path(segs));
                 let Some(p) = pb.finish() else { return };
@@ -52,9 +109,18 @@ impl Exporter<'_> {
                 s.set_stroke(stroke.map(|c| Stroke {
                     paint: rgb::Color::new(c.0, c.1, c.2).into(),
                     // Width 0 (or none) is a hairline.
-                    width: if stroke_width.is_finite() && *stroke_width > 0.0 { stroke_width.clamp(0.25, 200.0) } else { 0.75 },
-                    dash: (!dash.is_empty()).then(|| StrokeDash { array: dash.clone(), offset: 0.0 }),
+                    width: if stroke_width.is_finite() && *stroke_width > 0.0 {
+                        stroke_width.clamp(0.25, 200.0)
+                    } else {
+                        0.75
+                    },
+                    dash: (!dash.is_empty()).then(|| StrokeDash {
+                        array: dash.clone(),
+                        offset: 0.0,
+                    }),
                     line_cap: pdf_line_cap(*cap),
+                    line_join: LineJoin::Round,
+                    miter_limit: 4.0,
                     ..Default::default()
                 }));
                 if f.is_some() || stroke.is_some() {
@@ -63,7 +129,12 @@ impl Exporter<'_> {
                 s.set_fill(None);
                 s.set_stroke(None);
             }
-            Draw::Ink { pts, color, width, alpha } => {
+            Draw::Ink {
+                pts,
+                color,
+                width,
+                alpha,
+            } => {
                 let mut pb = PathBuilder::new();
                 let mut used = 0usize;
                 let mut last = (0.0, 0.0);
@@ -84,7 +155,11 @@ impl Exporter<'_> {
                 s.set_fill(None);
                 s.set_stroke(Some(Stroke {
                     paint: rgb::Color::new(color.0, color.1, color.2).into(),
-                    width: if width.is_finite() { width.clamp(0.25, 200.0) } else { 1.0 },
+                    width: if width.is_finite() {
+                        width.clamp(0.25, 200.0)
+                    } else {
+                        1.0
+                    },
                     opacity: norm(*alpha),
                     line_cap: LineCap::Round,
                     line_join: LineJoin::Round,
@@ -93,12 +168,43 @@ impl Exporter<'_> {
                 s.draw_path(&p);
                 s.set_stroke(None);
             }
-            Draw::Shape { rect, kind, fill: f, stroke, stroke_width, effects, corner, dash, cap } => {
-                let Some(p) = shape_path(*kind, rect, *corner) else { return };
+            Draw::Shape {
+                rect,
+                kind,
+                fill: f,
+                stroke,
+                stroke_width,
+                effects,
+                corner,
+                dash,
+                cap,
+                join,
+                miter,
+                outline_reach,
+            } => {
+                let Some(p) = shape_path(*kind, rect, *corner) else {
+                    return;
+                };
                 let can_fill = *kind != ShapeKind::Line;
                 let fx = effects.sanitized();
-                if !fx.is_empty() && (f.is_some() && can_fill || stroke.is_some()) {
-                    shape_effects(s, (*kind, *corner), rect, &fx, (f.is_some() && can_fill, stroke.is_some(), *stroke_width));
+                let width = if stroke_width.is_finite() {
+                    stroke_width.clamp(0.25, 200.0)
+                } else {
+                    0.75
+                };
+                let reach = match (outline_reach, stroke) {
+                    (Some(reach), _) => Some(*reach),
+                    (None, Some(_)) => Some(width / 2.0),
+                    (None, None) => None,
+                };
+                if !fx.is_empty() && (f.is_some() && can_fill || reach.is_some()) {
+                    shape_effects(
+                        s,
+                        (*kind, *corner),
+                        rect,
+                        &fx,
+                        (f.is_some() && can_fill, reach.unwrap_or(0.0)),
+                    );
                 }
                 // Soft edges: the fill fades out toward the outline (which fades with it).
                 if let (Some(rad), Some(c), true) = (fx.soft_edge, f.as_ref(), can_fill) {
@@ -116,9 +222,18 @@ impl Exporter<'_> {
                 s.set_fill(f.as_ref().filter(|_| can_fill).map(paint_fill));
                 s.set_stroke(stroke.map(|c| Stroke {
                     paint: rgb::Color::new(c.0, c.1, c.2).into(),
-                    width: if stroke_width.is_finite() { stroke_width.clamp(0.25, 200.0) } else { 0.75 },
-                    dash: (!dash.is_empty()).then(|| StrokeDash { array: dash.clone(), offset: 0.0 }),
+                    width,
+                    dash: (!dash.is_empty()).then(|| StrokeDash {
+                        array: dash.clone(),
+                        offset: 0.0,
+                    }),
                     line_cap: pdf_line_cap(*cap),
+                    line_join: pdf_line_join(*join),
+                    miter_limit: if miter.is_finite() {
+                        miter.clamp(1.0, 100.0)
+                    } else {
+                        4.0
+                    },
                     ..Default::default()
                 }));
                 if f.is_some() && can_fill || stroke.is_some() {
@@ -127,7 +242,13 @@ impl Exporter<'_> {
                 s.set_fill(None);
                 s.set_stroke(None);
             }
-            Draw::Art { path, fx, color, alpha, .. } => {
+            Draw::Art {
+                path,
+                fx,
+                color,
+                alpha,
+                ..
+            } => {
                 for l in ew_scene::art::art_layers(path, fx, *color, *alpha) {
                     let mut pb = PathBuilder::new();
                     append_path(&mut pb, &l.path);
@@ -146,7 +267,11 @@ impl Exporter<'_> {
                         }
                         None => {
                             s.set_stroke(None);
-                            s.set_fill(Some(Fill { paint, opacity, rule: FillRule::NonZero }));
+                            s.set_fill(Some(Fill {
+                                paint,
+                                opacity,
+                                rule: FillRule::NonZero,
+                            }));
                         }
                     }
                     s.draw_path(&p);
@@ -184,7 +309,12 @@ impl Exporter<'_> {
                 }
                 s.pop();
             }
-            Draw::Rotated { cx, cy, spin, items } => {
+            Draw::Rotated {
+                cx,
+                cy,
+                spin,
+                items,
+            } => {
                 if !ok(*cx) || !ok(*cy) {
                     return;
                 }
@@ -198,11 +328,23 @@ impl Exporter<'_> {
         }
     }
 
-    fn line(&mut self, s: &mut Surface, (x0, y0, x1, y1): (f32, f32, f32, f32), width: f32, c: Rgb, style: LineStyle, alpha: f32) {
+    fn line(
+        &mut self,
+        s: &mut Surface,
+        (x0, y0, x1, y1): (f32, f32, f32, f32),
+        width: f32,
+        c: Rgb,
+        style: LineStyle,
+        alpha: f32,
+    ) {
         if ![x0, y0, x1, y1].iter().all(|v| ok(*v)) {
             return;
         }
-        let w = if width.is_finite() { width.clamp(0.1, 100.0) } else { 0.5 };
+        let w = if width.is_finite() {
+            width.clamp(0.1, 100.0)
+        } else {
+            0.5
+        };
         let paint: krilla::paint::Paint = rgb::Color::new(c.0, c.1, c.2).into();
         let stroke = |width: f32, dash: Option<StrokeDash>, cap: LineCap| Stroke {
             paint: paint.clone(),
@@ -226,9 +368,23 @@ impl Exporter<'_> {
                 s.set_stroke(Some(stroke(w, None, LineCap::Butt)));
                 seg(s, 0.0, 0.0);
             }
-            LineStyle::Dotted | LineStyle::Dashed | LineStyle::BorderDotted | LineStyle::BorderDashed | LineStyle::BorderDotDash => {
-                let array = style.dashes().unwrap_or(&[]).iter().map(|k| k * w).collect();
-                s.set_stroke(Some(stroke(w, Some(StrokeDash { array, offset: 0.0 }), LineCap::Butt)));
+            LineStyle::Dotted
+            | LineStyle::Dashed
+            | LineStyle::BorderDotted
+            | LineStyle::BorderDashed
+            | LineStyle::BorderDotDash
+            | LineStyle::ScreenDashed => {
+                let array = style
+                    .dashes()
+                    .unwrap_or(&[])
+                    .iter()
+                    .map(|k| k * w)
+                    .collect();
+                s.set_stroke(Some(stroke(
+                    w,
+                    Some(StrokeDash { array, offset: 0.0 }),
+                    LineCap::Butt,
+                )));
                 seg(s, 0.0, 0.0);
             }
             LineStyle::Double => {
@@ -286,7 +442,13 @@ impl Exporter<'_> {
 
     /// The page's picture or texture fill: tiled at 96 dpi for a `tile` fill (when that is a sane
     /// number of tiles), else stretched over the page.
-    pub(super) fn page_picture(&mut self, s: &mut Surface, pic: &ew_doc::PagePicture, w: f32, h: f32) {
+    pub(super) fn page_picture(
+        &mut self,
+        s: &mut Surface,
+        pic: &ew_doc::PagePicture,
+        w: f32,
+        h: f32,
+    ) {
         const MAX_TILES: f32 = 4096.0;
         if !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0) {
             return;
@@ -313,7 +475,14 @@ impl Exporter<'_> {
         self.picture(s, &Rect::new(0.0, 0.0, w, h), &pic.media, &[0.0; 4], 1.0);
     }
 
-    pub(super) fn picture(&mut self, s: &mut Surface, rect: &Rect, media: &str, crop: &[f32; 4], alpha: f32) {
+    pub(super) fn picture(
+        &mut self,
+        s: &mut Surface,
+        rect: &Rect,
+        media: &str,
+        crop: &[f32; 4],
+        alpha: f32,
+    ) {
         let Some(clip) = rect_path(rect) else { return };
         if let Some(v) = self.vector(media) {
             vector_picture(self, s, &v, rect, crop, &clip, alpha);
@@ -321,25 +490,39 @@ impl Exporter<'_> {
         }
         // A transparency setting is the picture's opacity, so a JPEG stays as it is unless other colour settings change it.
         let live = self.adjust.unwrap_or_default();
-        let alpha = alpha * if live.alpha.is_finite() { live.alpha.clamp(0.0, 1.0) } else { 1.0 };
+        let alpha = alpha
+            * if live.alpha.is_finite() {
+                live.alpha.clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
         let pixels = ew_doc::adjust::Live { alpha: 1.0, ..live };
-        let img = if pixels.is_empty() { self.image(media) } else { self.adjusted_image(media, pixels) };
+        let img = if pixels.is_empty() {
+            self.image(media)
+        } else {
+            self.adjusted_image(media, pixels)
+        };
         let Some(img) = img else {
             s.set_stroke(None);
-            s.set_fill(Some(fill(Rgb(0xD0, 0xD0, 0xD0), 1.0)));
+            s.set_fill(Some(fill(Rgb(0xd0, 0xd0, 0xd0), 1.0)));
             s.draw_path(&clip);
             s.set_fill(None);
             return;
         };
         let [cl, ct, vis_w, vis_h] = ew_metafile::crop_window(*crop).map(|v| v as f32);
         let (fw, fh) = (rect.w / vis_w, rect.h / vis_h);
-        let Some(size) = Size::from_wh(fw.max(0.01), fh.max(0.01)) else { return };
+        let Some(size) = Size::from_wh(fw.max(0.01), fh.max(0.01)) else {
+            return;
+        };
         let fade = alpha < 0.999;
         if fade {
             s.push_opacity(norm(alpha));
         }
         s.push_clip_path(&clip, &FillRule::NonZero);
-        s.push_transform(&Transform::from_translate(rect.x - cl * fw, rect.y - ct * fh));
+        s.push_transform(&Transform::from_translate(
+            rect.x - cl * fw,
+            rect.y - ct * fh,
+        ));
         s.draw_image(img, size);
         s.pop();
         s.pop();

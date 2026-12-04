@@ -25,7 +25,10 @@ fn a_no_op_command_is_not_an_ime_state_change() {
     let mut s = s();
     run(&mut s, "text.insert", json!({"text": "x"}));
     run(&mut s, "caret.docStart", json!({}));
-    assert!(s.pending.is_none(), "caret movement dropped any pending formatting");
+    assert!(
+        s.pending.is_none(),
+        "caret movement dropped any pending formatting"
+    );
     s.take_pending_ime_application_change();
     let revision = s.ime_state_revision().expect("an IME revision");
     let rev = s.rev();
@@ -35,10 +38,23 @@ fn a_no_op_command_is_not_an_ime_state_change() {
     run(&mut s, "text.backspace", json!({}));
 
     let outcome = s.ime_edit_outcome();
-    assert!(!outcome.classified, "the handler leaves this no-op unclassified: {outcome:?}");
-    assert!(!outcome.content_changed && !outcome.state_changed, "{outcome:?}");
-    assert!(!s.take_pending_ime_application_change(), "a no-op is not an application change");
-    assert_eq!(s.ime_state_revision(), Some(revision), "the settled IME revision did not move");
+    assert!(
+        !outcome.classified,
+        "the handler leaves this no-op unclassified: {outcome:?}"
+    );
+    assert!(
+        !outcome.content_changed && !outcome.state_changed,
+        "{outcome:?}"
+    );
+    assert!(
+        !s.take_pending_ime_application_change(),
+        "a no-op is not an application change"
+    );
+    assert_eq!(
+        s.ime_state_revision(),
+        Some(revision),
+        "the settled IME revision did not move"
+    );
     assert_eq!((s.undo_depth(), s.dirty, s.rev()), (depth, dirty, rev));
 }
 
@@ -57,9 +73,19 @@ fn a_same_text_set_text_advances_the_body_epoch_without_an_application_change() 
 
     run(&mut s, "document.setText", json!({"text": "Same body"}));
 
-    assert!(s.ime_body_epoch() > epoch, "the body is replaced again under the same document id");
-    assert_eq!(s.document_id(), document_id, "the document id itself is unchanged");
-    assert!(!s.take_pending_ime_application_change(), "an identical setText is not an application change");
+    assert!(
+        s.ime_body_epoch() > epoch,
+        "the body is replaced again under the same document id"
+    );
+    assert_eq!(
+        s.document_id(),
+        document_id,
+        "the document id itself is unchanged"
+    );
+    assert!(
+        !s.take_pending_ime_application_change(),
+        "an identical setText is not an application change"
+    );
     assert_eq!((s.undo_depth(), s.rev()), (depth, rev));
 }
 
@@ -80,9 +106,17 @@ fn tab_between_an_ime_replacement_and_its_commit_keeps_the_steps_apart() {
     let depth = s.undo_depth();
     run(&mut s, "text.insert", json!({"text": "c"}));
     assert_eq!(text(&s), "ac");
-    assert_eq!(s.undo_depth(), depth, "the commit joins the deletion's step");
+    assert_eq!(
+        s.undo_depth(),
+        depth,
+        "the commit joins the deletion's step"
+    );
     run(&mut s, "edit.undo", json!({}));
-    assert_eq!(text(&s), "ab", "one Undo restores the deletion and its commit");
+    assert_eq!(
+        text(&s),
+        "ab",
+        "one Undo restores the deletion and its commit"
+    );
 
     // Tab consumes the promise: the commit no longer joins the deletion.
     let mut s = self::s();
@@ -92,11 +126,18 @@ fn tab_between_an_ime_replacement_and_its_commit_keeps_the_steps_apart() {
     let depth = s.undo_depth();
     run(&mut s, "text.tab", json!({}));
     let outcome = s.ime_edit_outcome();
-    assert!(!outcome.classified, "Tab is not an IME replacement receipt: {outcome:?}");
+    assert!(
+        !outcome.classified,
+        "Tab is not an IME replacement receipt: {outcome:?}"
+    );
     assert_eq!(s.undo_depth(), depth + 1, "Tab owns its Undo step");
     run(&mut s, "text.insert", json!({"text": "c"}));
     assert_eq!(text(&s), "a\tc");
-    assert_eq!(s.undo_depth(), depth + 2, "the commit after Tab starts its own Undo step");
+    assert_eq!(
+        s.undo_depth(),
+        depth + 2,
+        "the commit after Tab starts its own Undo step"
+    );
     run(&mut s, "edit.undo", json!({}));
     assert_eq!(text(&s), "a\t", "Undo takes back only the commit");
     run(&mut s, "edit.undo", json!({}));
@@ -116,7 +157,11 @@ fn tab_between_an_ime_replacement_and_its_commit_keeps_the_steps_apart() {
     s.sel = promised_selection;
     run(&mut s, "text.insert", json!({"text": "c"}));
     assert_eq!(text(&s), "ac\t");
-    assert_eq!(s.undo_depth(), depth + 1, "returning to the old selection cannot reuse the consumed promise");
+    assert_eq!(
+        s.undo_depth(),
+        depth + 1,
+        "returning to the old selection cannot reuse the consumed promise"
+    );
     run(&mut s, "edit.undo", json!({}));
     assert_eq!(text(&s), "a\t", "only the new insert is undone");
 }

@@ -1,14 +1,25 @@
 use super::{
-    ChangeAttrs, CharProps, InlineObject, Paragraph, PartRels, Piece, PropChange, RevisionKind, W, Writer, open_change, ppr_inner, rpr, rpr_inner, rt,
+    ChangeAttrs, CharProps, InlineObject, Paragraph, PartRels, Piece, PropChange, RevisionKind, W,
+    Writer, open_change, ppr_inner, rpr, rpr_inner, rt,
 };
 
 impl Writer<'_> {
-    pub(super) fn para(&mut self, w: &mut W, p: &Paragraph, rels: &mut PartRels, top: bool, depth: usize) {
+    pub(super) fn para(
+        &mut self,
+        w: &mut W,
+        p: &Paragraph,
+        rels: &mut PartRels,
+        top: bool,
+        depth: usize,
+    ) {
         // Which content control markers are written inline (set by `blocks`).
         let inline = std::mem::take(&mut self.inline_controls);
         // A drop cap is a separate framed paragraph holding the first character.
         if let Some(lines) = p.props.drop_cap.filter(|l| *l > 0)
-            && let Some(first) = p.text.chars().next().filter(|c| !matches!(*c, ew_doc::para::OBJ | '\t' | '\n' | '\u{c}' | '\u{e}'))
+            && let Some(first) =
+                p.text.chars().next().filter(|c| {
+                    !matches!(*c, ew_doc::para::OBJ | '\t' | '\n' | '\u{c}' | '\u{e}')
+                })
             && p.text.len() > first.len_utf8()
         {
             let mut head = p.clone();
@@ -16,7 +27,12 @@ impl Writer<'_> {
             if let Some(mut tail) = tail {
                 head.props.drop_cap = Some(lines);
                 // The letter's own font goes on its run (`w:rFonts`).
-                if let Some(f) = p.props.drop_cap_font.as_ref().filter(|f| !f.trim().is_empty()) {
+                if let Some(f) = p
+                    .props
+                    .drop_cap_font
+                    .as_ref()
+                    .filter(|f| !f.trim().is_empty())
+                {
                     for r in &mut head.runs {
                         r.props.font = Some(f.clone());
                     }
@@ -25,7 +41,10 @@ impl Writer<'_> {
                 self.para_inner(w, &head, rels, false, depth, true);
                 tail.props.drop_cap = None;
                 tail.section = p.section.clone();
-                self.inline_controls = inline.iter().filter_map(|o| o.checked_sub(first.len_utf8())).collect();
+                self.inline_controls = inline
+                    .iter()
+                    .filter_map(|o| o.checked_sub(first.len_utf8()))
+                    .collect();
                 self.para_inner(w, &tail, rels, top, depth, false);
                 return;
             }
@@ -41,7 +60,10 @@ impl Writer<'_> {
             if date.is_empty() {
                 w.empty(tag, &[("w:id", &id), ("w:author", &author)]);
             } else {
-                w.empty(tag, &[("w:id", &id), ("w:author", &author), ("w:date", &date)]);
+                w.empty(
+                    tag,
+                    &[("w:id", &id), ("w:author", &author), ("w:date", &date)],
+                );
             }
         }
         rpr_inner(w, mark);
@@ -51,7 +73,15 @@ impl Writer<'_> {
         w.close("w:rPr");
     }
 
-    fn para_inner(&mut self, w: &mut W, p: &Paragraph, rels: &mut PartRels, top: bool, depth: usize, framed: bool) {
+    fn para_inner(
+        &mut self,
+        w: &mut W,
+        p: &Paragraph,
+        rels: &mut PartRels,
+        top: bool,
+        depth: usize,
+        framed: bool,
+    ) {
         let para_id = self.take_para_id(p);
         match &para_id {
             Some(id) => w.open("w:p", &[("w14:paraId", id), ("w14:textId", "77777777")]),
@@ -65,10 +95,18 @@ impl Writer<'_> {
         // A tracked paragraph mark: `w:ins` / `w:del` first in the mark's `w:rPr` (CT_ParaRPr).
         let mark_revs: Vec<(u32, &str)> = [(p.mark.ins, "w:ins"), (p.mark.del, "w:del")]
             .into_iter()
-            .filter_map(|(idx, tag)| idx.filter(|i| self.rev_kind(Some(*i)).is_some_and(|k| k != RevisionKind::Format)).map(|i| (i, tag)))
+            .filter_map(|(idx, tag)| {
+                idx.filter(|i| {
+                    self.rev_kind(Some(*i))
+                        .is_some_and(|k| k != RevisionKind::Format)
+                })
+                .map(|i| (i, tag))
+            })
             .map(|(i, tag)| (i, self.rev_tag(i, tag)))
             .collect();
-        let has_mark = crate::write::props::has_rpr(&p.mark) || !mark_revs.is_empty() || p.mark.fmt_change.is_some();
+        let has_mark = crate::write::props::has_rpr(&p.mark)
+            || !mark_revs.is_empty()
+            || p.mark.fmt_change.is_some();
         if !pp.is_empty() || has_mark || section.is_some() {
             w.open("w:pPr", &[]);
             let num_change = pp.num_change.as_ref().map(|c| {
@@ -147,7 +185,9 @@ impl Writer<'_> {
             let props: &CharProps = props;
             let range = range.clone();
             let base = range.start;
-            let Some(text) = p.text.get(range) else { continue };
+            let Some(text) = p.text.get(range) else {
+                continue;
+            };
             let sym_font = props.sym_font.as_deref().filter(|f| !f.trim().is_empty());
             let mut buf = String::new();
             for (ci, c) in text.char_indices() {
@@ -169,7 +209,9 @@ impl Writer<'_> {
                     }
                     // `w:char` is a two-byte code (ST_ShortHexNumber) from U+0020, as the reader
                     // takes it; anything else stays text.
-                    c if (0x20..=0xFFFF).contains(&u32::from(c)) => sym_font.map(|f| Piece::Sym(f, c)),
+                    c if (0x20..=0xffff).contains(&u32::from(c)) => {
+                        sym_font.map(|f| Piece::Sym(f, c))
+                    }
                     _ => None,
                 };
                 match special {
@@ -190,18 +232,26 @@ impl Writer<'_> {
         let mut open_link: Option<String> = None;
         let mut i = 0;
         while i < pieces.len() {
-            let Some((piece, props)) = pieces.get(i) else { break };
+            let Some((piece, props)) = pieces.get(i) else {
+                break;
+            };
             let props: &CharProps = props;
             // Content control boundaries: written inline when the plan says so (else they are
             // written around the paragraph, or were left without a partner). A hyperlink never
             // crosses one.
-            if let Piece::Obj(o @ (InlineObject::ControlStart { .. } | InlineObject::ControlEnd), off) = piece {
+            if let Piece::Obj(
+                o @ (InlineObject::ControlStart { .. } | InlineObject::ControlEnd),
+                off,
+            ) = piece
+            {
                 if inline.binary_search(off).is_ok() {
                     if open_link.take().is_some() {
                         w.close("w:hyperlink");
                     }
                     match o {
-                        InlineObject::ControlStart { control } => crate::write::sdt::open(w, control),
+                        InlineObject::ControlStart { control } => {
+                            crate::write::sdt::open(w, control)
+                        }
                         _ => crate::write::sdt::close(w),
                     }
                 }
@@ -233,7 +283,9 @@ impl Writer<'_> {
                     // Gather simple pieces sharing these props into one run.
                     let mut j = i;
                     while let Some((pc, pr)) = pieces.get(j) {
-                        if matches!(pc, Piece::Obj(..)) || !(std::ptr::eq(*pr, props) || *pr == props) {
+                        if matches!(pc, Piece::Obj(..))
+                            || !(std::ptr::eq(*pr, props) || *pr == props)
+                        {
                             break;
                         }
                         j += 1;
@@ -246,14 +298,26 @@ impl Writer<'_> {
                     self.rpr(w, props);
                     for (pc, _) in pieces.get(i..j).unwrap_or(&[]) {
                         match pc {
-                            Piece::Text(t) if !t.is_empty() => w.leaf(if del { "w:delText" } else { "w:t" }, &[("xml:space", "preserve")], t),
+                            Piece::Text(t) if !t.is_empty() => w.leaf(
+                                if del { "w:delText" } else { "w:t" },
+                                &[("xml:space", "preserve")],
+                                t,
+                            ),
                             Piece::Tab => w.empty("w:tab", &[]),
                             Piece::Br(None) => w.empty("w:br", &[]),
-                            Piece::Br(Some("textWrapping")) => w.empty("w:br", &[("w:type", "textWrapping"), ("w:clear", "all")]),
+                            Piece::Br(Some("textWrapping")) => {
+                                w.empty("w:br", &[("w:type", "textWrapping"), ("w:clear", "all")])
+                            }
                             Piece::Br(Some(t)) => w.empty("w:br", &[("w:type", t)]),
                             Piece::NbHyphen => w.empty("w:noBreakHyphen", &[]),
                             Piece::SoftHyphen => w.empty("w:softHyphen", &[]),
-                            Piece::Sym(font, c) => w.empty("w:sym", &[("w:font", font), ("w:char", &format!("{:04X}", u32::from(*c)))]),
+                            Piece::Sym(font, c) => w.empty(
+                                "w:sym",
+                                &[
+                                    ("w:font", font),
+                                    ("w:char", &format!("{:04X}", u32::from(*c))),
+                                ],
+                            ),
                             _ => {}
                         }
                     }
@@ -269,12 +333,14 @@ impl Writer<'_> {
     }
 
     fn rev_kind(&self, idx: Option<u32>) -> Option<RevisionKind> {
-        idx.and_then(|i| self.doc.revisions.get(i as usize)).map(|r| r.kind)
+        idx.and_then(|i| self.doc.revisions.get(&i)).map(|r| r.kind)
     }
 
     /// Deleted text goes in `w:delText`; text moved away stays in `w:t` (§17.13.5.22).
     pub(super) fn is_del(&self, props: &CharProps) -> bool {
-        props.del.is_some() && self.rev_kind(props.del) != Some(RevisionKind::Format) && self.doc.move_name(props.del).is_none()
+        props.del.is_some()
+            && self.rev_kind(props.del) != Some(RevisionKind::Format)
+            && self.doc.move_name(props.del).is_none()
     }
 
     /// `w:ins` / `w:del`, or `w:moveTo` / `w:moveFrom` when revision `idx` is one end of a move.
@@ -288,10 +354,15 @@ impl Writer<'_> {
 
     pub(super) fn rev_attrs(&mut self, idx: u32) -> (String, String, String) {
         self.next_rev_id += 1;
-        let r = self.doc.revisions.get(idx as usize);
-        let author = crate::write::annotation_author(self.doc, r.map_or("", |r| r.author.as_str())).to_string();
+        let r = self.doc.revisions.get(&idx);
+        let author = crate::write::annotation_author(self.doc, r.map_or("", |r| r.author.as_str()))
+            .to_string();
         // Remove date and time (§17.15.1.69): tracked changes are saved without `w:date`.
-        let date = if self.doc.settings.remove_date_time { String::new() } else { r.map(|r| r.date.clone()).unwrap_or_default() };
+        let date = if self.doc.settings.remove_date_time {
+            String::new()
+        } else {
+            r.map(|r| r.date.clone()).unwrap_or_default()
+        };
         (self.next_rev_id.to_string(), author, date)
     }
 
@@ -307,7 +378,9 @@ impl Writer<'_> {
 
     /// A run's `w:rPr`, with its tracked formatting change last (§17.13.5.31).
     pub(super) fn rpr(&mut self, w: &mut W, c: &CharProps) {
-        let Some(ch) = c.fmt_change.as_deref() else { return rpr(w, c) };
+        let Some(ch) = c.fmt_change.as_deref() else {
+            return rpr(w, c);
+        };
         w.open("w:rPr", &[]);
         rpr_inner(w, c);
         self.rpr_change(w, ch);
@@ -334,7 +407,10 @@ impl Writer<'_> {
             if date.is_empty() {
                 w.open(tag, &[("w:id", &id), ("w:author", &author)]);
             } else {
-                w.open(tag, &[("w:id", &id), ("w:author", &author), ("w:date", &date)]);
+                w.open(
+                    tag,
+                    &[("w:id", &id), ("w:author", &author), ("w:date", &date)],
+                );
             }
         }
     }

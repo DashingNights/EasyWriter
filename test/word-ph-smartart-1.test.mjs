@@ -84,7 +84,7 @@ test('a diagram, its mirror, a look and a reset on the engine', { skip: !fs.exis
   assert.ok(diagram(e).spec.items.every((it) => it.look === undefined));
 
   // Bad params are refused and change nothing.
-  for (const bad of [{ fill: 'red' }, { shape: 'cloud' }, { items: [9] }]) {
+  for (const bad of [{ fill: 'red' }, { shape: 'not-a-shape' }, { items: [9] }]) {
     const r = exec(e, 'smartArt.look', bad);
     assert.equal(r.ok, false, JSON.stringify(bad));
   }

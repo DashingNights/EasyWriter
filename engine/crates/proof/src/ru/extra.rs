@@ -17,9 +17,18 @@ struct Extra {
 fn extra() -> &'static Extra {
     static E: OnceLock<Extra> = OnceLock::new();
     E.get_or_init(|| {
-        let mut e = Extra { words: HashSet::new(), names: HashSet::new() };
-        for line in EXTRA_RU.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
-            let (base, class) = line.split_once('\t').map_or((line, ""), |(b, c)| (b.trim(), c.trim()));
+        let mut e = Extra {
+            words: HashSet::new(),
+            names: HashSet::new(),
+        };
+        for line in EXTRA_RU
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        {
+            let (base, class) = line
+                .split_once('\t')
+                .map_or((line, ""), |(b, c)| (b.trim(), c.trim()));
             let name = base.chars().next().is_some_and(char::is_uppercase);
             let set = if name { &mut e.names } else { &mut e.words };
             for f in forms(base, class) {
@@ -34,7 +43,8 @@ fn extra() -> &'static Extra {
 pub(super) fn contains(w: &str) -> bool {
     let e = extra();
     let lower = w.to_lowercase();
-    e.words.contains(&lower) || (w.chars().next().is_some_and(char::is_uppercase) && e.names.contains(&lower))
+    e.words.contains(&lower)
+        || (w.chars().next().is_some_and(char::is_uppercase) && e.names.contains(&lower))
 }
 
 fn is_velar(c: char) -> bool {
@@ -47,7 +57,11 @@ fn is_hushing(c: char) -> bool {
 
 /// The forms of `base` declined as `class` (see the supplement file's header).
 fn forms(base: &str, class: &str) -> Vec<String> {
-    let with = |stem: &str, ends: &[&str]| ends.iter().map(|e| format!("{stem}{e}")).collect::<Vec<_>>();
+    let with = |stem: &str, ends: &[&str]| {
+        ends.iter()
+            .map(|e| format!("{stem}{e}"))
+            .collect::<Vec<_>>()
+    };
     let last = |s: &str| s.chars().last().unwrap_or(' ');
     if let Some(list) = class.strip_prefix('=') {
         let mut v: Vec<String> = list.split_whitespace().map(str::to_string).collect();
@@ -57,33 +71,63 @@ fn forms(base: &str, class: &str) -> Vec<String> {
     match class {
         "m" => {
             let c = last(base);
-            let plural = if is_velar(c) || is_hushing(c) { "и" } else { "ы" };
+            let plural = if is_velar(c) || is_hushing(c) {
+                "и"
+            } else {
+                "ы"
+            };
             let gen_pl = if is_hushing(c) { "ей" } else { "ов" };
-            let mut v = with(base, &["", "а", "у", "ом", "е", plural, gen_pl, "ам", "ами", "ах"]);
+            let mut v = with(
+                base,
+                &["", "а", "у", "ом", "е", plural, gen_pl, "ам", "ами", "ах"],
+            );
             if is_hushing(c) || c == 'ц' {
                 v.push(format!("{base}ем"));
             }
             v
         }
         "f" => {
-            let Some(stem) = base.strip_suffix('а') else { return vec![base.to_string()] };
+            let Some(stem) = base.strip_suffix('а') else {
+                return vec![base.to_string()];
+            };
             let c = last(stem);
-            let plural = if is_velar(c) || is_hushing(c) { "и" } else { "ы" };
-            let mut v = with(stem, &["а", plural, "е", "у", "ой", "ою", "", "ам", "ами", "ах"]);
+            let plural = if is_velar(c) || is_hushing(c) {
+                "и"
+            } else {
+                "ы"
+            };
+            let mut v = with(
+                stem,
+                &["а", plural, "е", "у", "ой", "ою", "", "ам", "ами", "ах"],
+            );
             if is_hushing(c) || c == 'ц' {
                 v.extend(with(stem, &["ей", "ею"]));
             }
             v
         }
-        "fia" => {
-            base.strip_suffix("ия").map_or_else(|| vec![base.to_string()], |s| with(s, &["ия", "ии", "ию", "ией", "иею", "ий", "иям", "иями", "иях"]))
-        }
-        "fs" => base.strip_suffix('ь').map_or_else(|| vec![base.to_string()], |s| with(s, &["ь", "и", "ью", "ей", "ям", "ями", "ях"])),
-        "no" => base.strip_suffix('о').map_or_else(|| vec![base.to_string()], |s| with(s, &["о", "а", "у", "ом", "е", "", "ам", "ами", "ах"])),
+        "fia" => base.strip_suffix("ия").map_or_else(
+            || vec![base.to_string()],
+            |s| {
+                with(
+                    s,
+                    &["ия", "ии", "ию", "ией", "иею", "ий", "иям", "иями", "иях"],
+                )
+            },
+        ),
+        "fs" => base.strip_suffix('ь').map_or_else(
+            || vec![base.to_string()],
+            |s| with(s, &["ь", "и", "ью", "ей", "ям", "ями", "ях"]),
+        ),
+        "no" => base.strip_suffix('о').map_or_else(
+            || vec![base.to_string()],
+            |s| with(s, &["о", "а", "у", "ом", "е", "", "ам", "ами", "ах"]),
+        ),
         "ovat" => {
             // Verbs in -овать (`колеровать`, `администрировать`): the conjugation, the past, the
             // imperative and the participles.
-            let Some(stem) = base.strip_suffix("овать") else { return vec![base.to_string()] };
+            let Some(stem) = base.strip_suffix("овать") else {
+                return vec![base.to_string()];
+            };
             let mut v = with(
                 stem,
                 &[
@@ -116,10 +160,21 @@ fn forms(base: &str, class: &str) -> Vec<String> {
                     "овавшись",
                 ],
             );
-            for participle in ["уемый", "ованный", "ующий", "овавший", "ующийся", "овавшийся"] {
+            for participle in [
+                "уемый",
+                "ованный",
+                "ующий",
+                "овавший",
+                "ующийся",
+                "овавшийся",
+            ] {
                 let adj = format!("{stem}{participle}");
                 if let Some(reflexive) = adj.strip_suffix("ся") {
-                    v.extend(forms(reflexive, "adj").into_iter().map(|f| format!("{f}ся")));
+                    v.extend(
+                        forms(reflexive, "adj")
+                            .into_iter()
+                            .map(|f| format!("{f}ся")),
+                    );
                 } else {
                     v.extend(forms(&adj, "adj"));
                 }
@@ -128,23 +183,42 @@ fn forms(base: &str, class: &str) -> Vec<String> {
             v.extend(with(stem, &["ована", "овано", "ованы"]));
             v
         }
-        "nie" => {
-            base.strip_suffix("ие").map_or_else(|| vec![base.to_string()], |s| with(s, &["ие", "ия", "ию", "ием", "ии", "ий", "иям", "иями", "иях"]))
-        }
+        "nie" => base.strip_suffix("ие").map_or_else(
+            || vec![base.to_string()],
+            |s| {
+                with(
+                    s,
+                    &["ие", "ия", "ию", "ием", "ии", "ий", "иям", "иями", "иях"],
+                )
+            },
+        ),
         "adj" => {
             if let Some(stem) = base.strip_suffix("ый").or_else(|| base.strip_suffix("ой")) {
-                let mut v = with(stem, &["ого", "ому", "ым", "ом", "ая", "ой", "ую", "ое", "ые", "ых", "ыми"]);
+                let mut v = with(
+                    stem,
+                    &[
+                        "ого", "ому", "ым", "ом", "ая", "ой", "ую", "ое", "ые", "ых", "ыми",
+                    ],
+                );
                 v.push(base.to_string());
                 return v;
             }
-            let Some(stem) = base.strip_suffix("ий") else { return vec![base.to_string()] };
+            let Some(stem) = base.strip_suffix("ий") else {
+                return vec![base.to_string()];
+            };
             let c = last(stem);
             let ends: &[&str] = if is_velar(c) {
-                &["ий", "ого", "ому", "им", "ом", "ая", "ой", "ую", "ое", "ие", "их", "ими"]
+                &[
+                    "ий", "ого", "ому", "им", "ом", "ая", "ой", "ую", "ое", "ие", "их", "ими",
+                ]
             } else if is_hushing(c) {
-                &["ий", "его", "ему", "им", "ем", "ая", "ей", "ую", "ее", "ие", "их", "ими"]
+                &[
+                    "ий", "его", "ему", "им", "ем", "ая", "ей", "ую", "ее", "ие", "их", "ими",
+                ]
             } else {
-                &["ий", "его", "ему", "им", "ем", "яя", "ей", "юю", "ее", "ие", "их", "ими"]
+                &[
+                    "ий", "его", "ему", "им", "ем", "яя", "ей", "юю", "ее", "ие", "их", "ими",
+                ]
             };
             with(stem, ends)
         }

@@ -4,17 +4,29 @@ use crate::Session;
 #[test]
 fn citations_and_bibliography() {
     let mut s = Session::new(ew_doc::Document::new());
-    s.run("text.insert", &json!({"text": "Studios matter "})).unwrap();
+    s.run("text.insert", &json!({"text": "Studios matter "}))
+        .unwrap();
     s.run("references.citation", &json!({"source": {"author": "Rivera, Alex; Chen, Mei", "title": "Shared Spaces", "year": "2021", "publisher": "Harbor Books", "city": "Portland"}})).unwrap();
-    assert!(s.doc.plain_text(StoryRef::Body).contains("(Rivera & Chen, 2021)"), "{}", s.doc.plain_text(StoryRef::Body));
+    assert!(
+        s.doc
+            .plain_text(StoryRef::Body)
+            .contains("(Rivera & Chen, 2021)"),
+        "{}",
+        s.doc.plain_text(StoryRef::Body)
+    );
     s.run("text.newParagraph", &json!({})).unwrap();
     s.run("references.bibliography", &json!({})).unwrap();
     let t = s.doc.plain_text(StoryRef::Body);
-    assert!(t.contains("Rivera, A., & Chen, M. (2021). Shared Spaces. Harbor Books."), "{t}");
-    s.run("references.citationStyle", &json!({"style": "MLA"})).unwrap();
+    assert!(
+        t.contains("Rivera, A., & Chen, M. (2021). Shared Spaces. Harbor Books."),
+        "{t}"
+    );
+    s.run("references.citationStyle", &json!({"style": "MLA"}))
+        .unwrap();
     let t = s.doc.plain_text(StoryRef::Body);
     assert!(t.contains("(Rivera and Chen)"), "{t}");
-    s.run("references.citationStyle", &json!({"style": "IEEE"})).unwrap();
+    s.run("references.citationStyle", &json!({"style": "IEEE"}))
+        .unwrap();
     assert!(s.doc.plain_text(StoryRef::Body).contains("[1]"));
 }
 
@@ -28,7 +40,11 @@ fn update_fields_adds_the_entry_style_only_with_a_list() {
     assert!(s.doc.styles.get(ENTRY_STYLE).is_none());
     s.run("caret.docEnd", &json!({})).unwrap();
     s.run("text.newParagraph", &json!({})).unwrap();
-    s.run("references.citation", &json!({"source": {"author": "Rivera, Alex", "title": "Shared Spaces", "year": "2021"}})).unwrap();
+    s.run(
+        "references.citation",
+        &json!({"source": {"author": "Rivera, Alex", "title": "Shared Spaces", "year": "2021"}}),
+    )
+    .unwrap();
     s.run("text.newParagraph", &json!({})).unwrap();
     s.run("references.bibliography", &json!({})).unwrap();
     assert!(s.doc.styles.get(ENTRY_STYLE).is_some());
@@ -37,7 +53,8 @@ fn update_fields_adds_the_entry_style_only_with_a_list() {
 #[test]
 fn bibliography_round_trip_docx() {
     let mut s = Session::new(ew_doc::Document::new());
-    s.run("text.insert", &json!({"text": "Studios matter "})).unwrap();
+    s.run("text.insert", &json!({"text": "Studios matter "}))
+        .unwrap();
     s.run(
         "references.citation",
         &json!({
@@ -64,7 +81,12 @@ fn bibliography_round_trip_docx() {
     // Serialize to DOCX and back — sources must survive.
     let bytes = ew_docx::write(&s.doc).expect("docx write");
     let doc = ew_docx::read(&bytes).expect("docx read");
-    assert_eq!(doc.sources.len(), 1, "round-tripped sources: {:?}", doc.sources);
+    assert_eq!(
+        doc.sources.len(),
+        1,
+        "round-tripped sources: {:?}",
+        doc.sources
+    );
     assert_eq!(doc.sources[0].author, "Rivera, Alex; Chen, Mei");
     assert_eq!(doc.sources[0].title, "Shared Spaces");
     assert_eq!(doc.sources[0].editor, "Johnson, Robert");
@@ -77,17 +99,32 @@ fn bibliography_round_trip_docx() {
 
     // Round-tripped document in a new session works with citation styles.
     let mut s2 = Session::new(doc);
-    s2.run("references.citationStyle", &json!({"style": "Harvard (Anglia)"})).unwrap();
+    s2.run(
+        "references.citationStyle",
+        &json!({"style": "Harvard (Anglia)"}),
+    )
+    .unwrap();
     let t = s2.doc.plain_text(StoryRef::Body);
     assert!(t.contains("(Rivera and Chen, 2021)"), "{t}");
-    assert!(t.contains("Rivera, A. and Chen, M., 2021. Shared Spaces. Portland: Harbor Books."), "{t}");
+    assert!(
+        t.contains("Rivera, A. and Chen, M., 2021. Shared Spaces. Portland: Harbor Books."),
+        "{t}"
+    );
 }
 
 #[test]
 fn citation_style_survives_docx_save_and_reopen() {
     let mut s = Session::new(ew_doc::Document::new());
-    s.run("references.citation", &json!({"source": {"author": "Rivera, Alex", "title": "Shared Spaces", "year": "2021"}})).unwrap();
-    s.run("references.citationStyle", &json!({"style": "Harvard (Anglia)"})).unwrap();
+    s.run(
+        "references.citation",
+        &json!({"source": {"author": "Rivera, Alex", "title": "Shared Spaces", "year": "2021"}}),
+    )
+    .unwrap();
+    s.run(
+        "references.citationStyle",
+        &json!({"style": "Harvard (Anglia)"}),
+    )
+    .unwrap();
     let bytes = ew_docx::write(&s.doc).expect("docx write");
     let doc = ew_docx::read(&bytes).expect("docx read");
     assert_eq!(doc.settings.bib_style.as_deref(), Some("Harvard (Anglia)"));
@@ -101,7 +138,9 @@ fn citation_style_survives_docx_save_and_reopen() {
 
 #[test]
 fn index_and_figures() {
-    let mut s = Session::new(ew_doc::Document::from_text("Kilns are hot.\nPresses are heavy.\nMore kilns."));
+    let mut s = Session::new(ew_doc::Document::from_text(
+        "Kilns are hot.\nPresses are heavy.\nMore kilns.",
+    ));
     s.run("select.text", &json!({"text": "Kilns"})).unwrap();
     s.run("references.markEntry", &json!({})).unwrap();
     s.run("select.text", &json!({"text": "Presses"})).unwrap();
@@ -112,18 +151,44 @@ fn index_and_figures() {
     let t = s.doc.plain_text(StoryRef::Body);
     assert!(t.contains("Kilns, 1") && t.contains("Presses, 1"), "{t}");
     s.run("caret.docStart", &json!({})).unwrap();
-    s.run("references.caption", &json!({"label": "Figure", "text": "The kiln"})).unwrap();
+    s.run(
+        "references.caption",
+        &json!({"label": "Figure", "text": "The kiln"}),
+    )
+    .unwrap();
     s.run("caret.docEnd", &json!({})).unwrap();
     s.run("references.tableOfFigures", &json!({})).unwrap();
-    assert!(s.doc.plain_text(StoryRef::Body).contains("Figure 1: The kiln\t1"));
-    let list = s.run("insert.crossReference", &json!({"to": "figure"})).unwrap();
+    assert!(
+        s.doc
+            .plain_text(StoryRef::Body)
+            .contains("Figure 1: The kiln\t1")
+    );
+    let list = s
+        .run("insert.crossReference", &json!({"to": "figure"}))
+        .unwrap();
     assert_eq!(list.as_array().unwrap().len(), 1);
-    s.run("insert.crossReference", &json!({"to": "figure", "target": "Figure 1", "show": "number"})).unwrap();
+    s.run(
+        "insert.crossReference",
+        &json!({"to": "figure", "target": "Figure 1", "show": "number"}),
+    )
+    .unwrap();
     assert!(s.doc.plain_text(StoryRef::Body).contains("Figure 1"));
     // The number-only reference marks just "Figure 1" of the caption.
-    let (name, _) = s.doc.bookmarks().into_iter().find(|(n, _)| n.starts_with("_Ref")).unwrap();
-    assert_eq!(crate::cmd::references::bookmark_text(&s.doc, &name).as_deref(), Some("Figure 1"));
-    assert!(fields(&s).contains(&(format!("REF {name} \\h"), "Figure 1".to_string())), "{:?}", fields(&s));
+    let (name, _) = s
+        .doc
+        .bookmarks()
+        .into_iter()
+        .find(|(n, _)| n.starts_with("_Ref"))
+        .unwrap();
+    assert_eq!(
+        crate::cmd::references::bookmark_text(&s.doc, &name).as_deref(),
+        Some("Figure 1")
+    );
+    assert!(
+        fields(&s).contains(&(format!("REF {name} \\h"), "Figure 1".to_string())),
+        "{:?}",
+        fields(&s)
+    );
 }
 
 /// #2940: a caption with a label of the person's own (Insert Caption › New Label) is a
@@ -132,16 +197,42 @@ fn index_and_figures() {
 fn cross_reference_to_a_custom_caption_label() {
     let mut s = Session::new(ew_doc::Document::from_text("Rock\nSee "));
     s.run("select.text", &json!({"text": "Rock"})).unwrap();
-    s.run("references.caption", &json!({"label": "Plate", "text": "A rock"})).unwrap();
+    s.run(
+        "references.caption",
+        &json!({"label": "Plate", "text": "A rock"}),
+    )
+    .unwrap();
     assert_eq!(caption_labels(&s), vec!["Plate".to_string()]);
-    let list = s.run("insert.crossReference", &json!({"to": "label:Plate"})).unwrap();
+    let list = s
+        .run("insert.crossReference", &json!({"to": "label:Plate"}))
+        .unwrap();
     assert_eq!(list, json!(["Plate 1: A rock"]));
-    assert!(ref_targets(&s, "label:Figure").is_empty(), "only that label's captions");
-    assert!(ref_targets(&s, "label:").is_empty() && ref_targets(&s, "label:Pla").is_empty(), "the whole label");
+    assert!(
+        ref_targets(&s, "label:Figure").is_empty(),
+        "only that label's captions"
+    );
+    assert!(
+        ref_targets(&s, "label:").is_empty() && ref_targets(&s, "label:Pla").is_empty(),
+        "the whole label"
+    );
     s.run("caret.docEnd", &json!({})).unwrap();
-    s.run("insert.crossReference", &json!({"to": "label:Plate", "target": "Plate 1", "show": "number"})).unwrap();
-    assert!(s.doc.plain_text(StoryRef::Body).ends_with("See Plate 1"), "{}", s.doc.plain_text(StoryRef::Body));
-    assert!(fields(&s).iter().any(|(i, r)| i.starts_with("REF _Ref") && r == "Plate 1"), "{:?}", fields(&s));
+    s.run(
+        "insert.crossReference",
+        &json!({"to": "label:Plate", "target": "Plate 1", "show": "number"}),
+    )
+    .unwrap();
+    assert!(
+        s.doc.plain_text(StoryRef::Body).ends_with("See Plate 1"),
+        "{}",
+        s.doc.plain_text(StoryRef::Body)
+    );
+    assert!(
+        fields(&s)
+            .iter()
+            .any(|(i, r)| i.starts_with("REF _Ref") && r == "Plate 1"),
+        "{:?}",
+        fields(&s)
+    );
 }
 
 /// #2940: the label comes from the caption's structure (the text before its `SEQ` number), so
@@ -149,17 +240,35 @@ fn cross_reference_to_a_custom_caption_label() {
 #[test]
 fn caption_labels_do_not_need_a_digit() {
     let mut s = Session::new(ew_doc::Document::from_text("Rock\nGem\nSand\nSee "));
-    for (text, label, format) in [("Rock", "Plate", "ALPHABETIC"), ("Gem", "Photo Plate", "ROMAN"), ("Sand", "Chart", "ARABIC")] {
+    for (text, label, format) in [
+        ("Rock", "Plate", "ALPHABETIC"),
+        ("Gem", "Photo Plate", "ROMAN"),
+        ("Sand", "Chart", "ARABIC"),
+    ] {
         s.run("select.text", &json!({"text": text})).unwrap();
-        s.run("references.caption", &json!({"label": label, "text": text, "format": format})).unwrap();
+        s.run(
+            "references.caption",
+            &json!({"label": label, "text": text, "format": format}),
+        )
+        .unwrap();
     }
     assert_eq!(caption_labels(&s), ["Plate", "Photo Plate", "Chart"]);
     assert_eq!(ref_targets(&s, "label:Plate").len(), 1);
     assert_eq!(ref_targets(&s, "label:Photo Plate").len(), 1);
     assert_eq!(ref_targets(&s, "label:Chart").len(), 1);
     s.run("caret.docEnd", &json!({})).unwrap();
-    s.run("insert.crossReference", &json!({"to": "label:Photo Plate", "target": "Photo Plate I", "show": "number"})).unwrap();
-    assert!(s.doc.plain_text(StoryRef::Body).ends_with("See Photo Plate I"), "{}", s.doc.plain_text(StoryRef::Body));
+    s.run(
+        "insert.crossReference",
+        &json!({"to": "label:Photo Plate", "target": "Photo Plate I", "show": "number"}),
+    )
+    .unwrap();
+    assert!(
+        s.doc
+            .plain_text(StoryRef::Body)
+            .ends_with("See Photo Plate I"),
+        "{}",
+        s.doc.plain_text(StoryRef::Body)
+    );
 }
 
 /// The entries of every generated list, in order, with their last tab stop's leader.
@@ -169,7 +278,16 @@ fn list_entries(s: &Session) -> Vec<(String, Option<TabLeader>)> {
         .iter()
         .filter_map(|b| b.as_para())
         .filter(|p| p.props.style.as_deref() == Some(ENTRY_STYLE))
-        .map(|p| (p.plain_text(), p.props.tabs.as_ref().and_then(|t| t.last()).map(|t| t.leader)))
+        .map(|p| {
+            (
+                p.plain_text(),
+                p.props
+                    .tabs
+                    .as_ref()
+                    .and_then(|t| t.last())
+                    .map(|t| t.leader),
+            )
+        })
         .collect()
 }
 
@@ -177,29 +295,62 @@ fn list_entries(s: &Session) -> Vec<(String, Option<TabLeader>)> {
 /// and a list of tables; each keeps its own label and leader when updated.
 #[test]
 fn table_of_figures_for_each_caption_label() {
-    let mut s = Session::new(ew_doc::Document::from_text("Kiln\nPress\nRock\nTablet\n"));
-    for (text, label) in [("Kiln", "Figure"), ("Press", "Table"), ("Rock", "Photo Plate"), ("Tablet", "Figure")] {
+    let mut s = Session::new(ew_doc::Document::from_text(
+        "Kiln\nPress\nRock\nTablet\n",
+    ));
+    for (text, label) in [
+        ("Kiln", "Figure"),
+        ("Press", "Table"),
+        ("Rock", "Photo Plate"),
+        ("Tablet", "Figure"),
+    ] {
         s.run("select.text", &json!({"text": text})).unwrap();
-        s.run("references.caption", &json!({"label": label, "text": text})).unwrap();
+        s.run("references.caption", &json!({"label": label, "text": text}))
+            .unwrap();
     }
     s.run("caret.docEnd", &json!({})).unwrap();
-    s.run("references.tableOfFigures", &json!({"label": "Table", "tabLeader": "hyphen"})).unwrap();
-    assert_eq!(list_entries(&s), [("Table 1: Press\t1".to_string(), Some(TabLeader::Hyphen))]);
+    s.run(
+        "references.tableOfFigures",
+        &json!({"label": "Table", "tabLeader": "hyphen"}),
+    )
+    .unwrap();
+    assert_eq!(
+        list_entries(&s),
+        [("Table 1: Press\t1".to_string(), Some(TabLeader::Hyphen))]
+    );
     s.run("caret.docEnd", &json!({})).unwrap();
     s.run("text.newParagraph", &json!({})).unwrap();
-    s.run("references.tableOfFigures", &json!({"label": "Photo Plate"})).unwrap();
+    s.run(
+        "references.tableOfFigures",
+        &json!({"label": "Photo Plate"}),
+    )
+    .unwrap();
     s.run("caret.docEnd", &json!({})).unwrap();
     s.run("text.newParagraph", &json!({})).unwrap();
     s.run("references.tableOfFigures", &json!({})).unwrap();
-    let instrs: Vec<String> = fields(&s).into_iter().map(|(i, _)| i).filter(|i| i.starts_with("TOC")).collect();
-    assert_eq!(instrs, [r#"TOC \c "Table""#, r#"TOC \c "Photo_Plate""#, r#"TOC \c "Figure""#]);
+    let instrs: Vec<String> = fields(&s)
+        .into_iter()
+        .map(|(i, _)| i)
+        .filter(|i| i.starts_with("TOC"))
+        .collect();
+    assert_eq!(
+        instrs,
+        [
+            r#"TOC \c "Table""#,
+            r#"TOC \c "Photo_Plate""#,
+            r#"TOC \c "Figure""#
+        ]
+    );
     let want = [
         ("Table 1: Press\t1", TabLeader::Hyphen),
         ("Photo Plate 1: Rock\t1", TabLeader::Dot),
         ("Figure 1: Kiln\t1", TabLeader::Dot),
         ("Figure 2: Tablet\t1", TabLeader::Dot),
     ];
-    let want: Vec<(String, Option<TabLeader>)> = want.iter().map(|(t, l)| (t.to_string(), Some(*l))).collect();
+    let want: Vec<(String, Option<TabLeader>)> = want
+        .iter()
+        .map(|(t, l)| (t.to_string(), Some(*l)))
+        .collect();
     assert_eq!(list_entries(&s), want);
     // Update Table rebuilds each list with its own label and keeps the leader.
     s.run("references.updateFigures", &json!({})).unwrap();
@@ -215,23 +366,51 @@ fn table_of_figures_for_each_caption_label() {
 #[test]
 fn table_of_figures_options() {
     assert_eq!(figures_instr(&json!({})), r#"TOC \c "Figure""#);
-    assert_eq!(figures_instr(&json!({"label": "Table", "includeLabel": false})), r#"TOC \a "Table""#);
-    assert_eq!(figures_instr(&json!({"pageNumbers": false})), r#"TOC \c "Figure" \n"#);
-    assert_eq!(figures_instr(&json!({"rightAlign": false})), r#"TOC \c "Figure" \p " ""#);
-    assert_eq!(figures_instr(&json!({"label": "\"\\ "})), r#"TOC \c "Figure""#, "an empty label is Figure");
+    assert_eq!(
+        figures_instr(&json!({"label": "Table", "includeLabel": false})),
+        r#"TOC \a "Table""#
+    );
+    assert_eq!(
+        figures_instr(&json!({"pageNumbers": false})),
+        r#"TOC \c "Figure" \n"#
+    );
+    assert_eq!(
+        figures_instr(&json!({"rightAlign": false})),
+        r#"TOC \c "Figure" \p " ""#
+    );
+    assert_eq!(
+        figures_instr(&json!({"label": "\"\\ "})),
+        r#"TOC \c "Figure""#,
+        "an empty label is Figure"
+    );
     for (params, entry) in [
         (json!({"includeLabel": false}), "The kiln\t1"),
         (json!({"pageNumbers": false}), "Figure 1: The kiln"),
-        (json!({"rightAlign": false, "includeLabel": false}), "The kiln 1"),
+        (
+            json!({"rightAlign": false, "includeLabel": false}),
+            "The kiln 1",
+        ),
     ] {
         let mut s = Session::new(ew_doc::Document::from_text("Kiln\n"));
         s.run("select.text", &json!({"text": "Kiln"})).unwrap();
-        s.run("references.caption", &json!({"label": "Figure", "text": "The kiln"})).unwrap();
+        s.run(
+            "references.caption",
+            &json!({"label": "Figure", "text": "The kiln"}),
+        )
+        .unwrap();
         s.run("caret.docEnd", &json!({})).unwrap();
         s.run("references.tableOfFigures", &params).unwrap();
         let entries = list_entries(&s);
-        assert_eq!(entries.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>(), [entry], "{params}");
-        assert_eq!(entries.first().and_then(|(_, l)| *l).is_some(), entry.contains('\t'), "a tab stop only for a tab");
+        assert_eq!(
+            entries.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>(),
+            [entry],
+            "{params}"
+        );
+        assert_eq!(
+            entries.first().and_then(|(_, l)| *l).is_some(),
+            entry.contains('\t'),
+            "a tab stop only for a tab"
+        );
     }
 }
 
@@ -240,7 +419,9 @@ fn table_of_figures_options() {
 /// with another's is not.
 #[test]
 fn table_of_figures_from_word_and_typed_captions() {
-    let mut d = ew_doc::Document::from_text("Figure 1: Typed\nFigures 2: Not a figure\nFigure 3 \u{2014} Dashed\nfigure 4: Lower\nList");
+    let mut d = ew_doc::Document::from_text(
+        "Figure 1: Typed\nFigures 2: Not a figure\nFigure 3 \u{2014} Dashed\nfigure 4: Lower\nList",
+    );
     for path in d.para_paths(StoryRef::Body).into_iter().take(4) {
         d.para_mut(StoryRef::Body, &path).unwrap().props.style = Some("Caption".into());
     }
@@ -256,45 +437,75 @@ fn table_of_figures_from_word_and_typed_captions() {
         code: false,
         form: String::new(),
     };
-    s.doc.insert_object(&at, field, &CharProps::default()).unwrap();
+    s.doc
+        .insert_object(&at, field, &CharProps::default())
+        .unwrap();
     s.run("references.updateFigures", &json!({})).unwrap();
     let entries: Vec<String> = list_entries(&s).into_iter().map(|(t, _)| t).collect();
     assert_eq!(entries, ["Typed\t1", "Dashed\t1", "Lower\t1"]);
 }
 
-/// #3013 review: the leader asked for lands on the new list even when a list above it is out
+/// The leader asked for lands on the new list even when a list above it is out
 /// of date and gains entries (moving the new one down) while every list is rebuilt.
 #[test]
 fn table_of_figures_leader_survives_a_stale_list_above() {
     let mut s = Session::new(ew_doc::Document::from_text("Kiln\nPress\nRock\n"));
     for (text, label) in [("Kiln", "Figure"), ("Press", "Table")] {
         s.run("select.text", &json!({"text": text})).unwrap();
-        s.run("references.caption", &json!({"label": label, "text": text})).unwrap();
+        s.run("references.caption", &json!({"label": label, "text": text}))
+            .unwrap();
     }
     s.run("caret.docEnd", &json!({})).unwrap();
     s.run("references.tableOfFigures", &json!({})).unwrap();
     s.run("select.text", &json!({"text": "Rock"})).unwrap();
-    s.run("references.caption", &json!({"label": "Figure", "text": "Rock"})).unwrap();
-    assert_eq!(list_entries(&s).len(), 1, "the list of figures is out of date");
+    s.run(
+        "references.caption",
+        &json!({"label": "Figure", "text": "Rock"}),
+    )
+    .unwrap();
+    assert_eq!(
+        list_entries(&s).len(),
+        1,
+        "the list of figures is out of date"
+    );
     s.run("caret.docEnd", &json!({})).unwrap();
     s.run("text.newParagraph", &json!({})).unwrap();
-    s.run("references.tableOfFigures", &json!({"label": "Table", "tabLeader": "hyphen"})).unwrap();
-    let want = [("Figure 1: Kiln\t1", TabLeader::Dot), ("Figure 2: Rock\t1", TabLeader::Dot), ("Table 1: Press\t1", TabLeader::Hyphen)];
-    let want: Vec<(String, Option<TabLeader>)> = want.iter().map(|(t, l)| (t.to_string(), Some(*l))).collect();
+    s.run(
+        "references.tableOfFigures",
+        &json!({"label": "Table", "tabLeader": "hyphen"}),
+    )
+    .unwrap();
+    let want = [
+        ("Figure 1: Kiln\t1", TabLeader::Dot),
+        ("Figure 2: Rock\t1", TabLeader::Dot),
+        ("Table 1: Press\t1", TabLeader::Hyphen),
+    ];
+    let want: Vec<(String, Option<TabLeader>)> = want
+        .iter()
+        .map(|(t, l)| (t.to_string(), Some(*l)))
+        .collect();
     assert_eq!(list_entries(&s), want);
 }
 
-/// #3013 review: a table of figures from Word whose saved list sits in the field's result (one
+/// A table of figures from Word whose saved list sits in the field's result (one
 /// paragraph) is replaced by the rebuilt entries, not listed twice, and keeps its leader.
 #[test]
 fn table_of_figures_from_word_replaces_its_saved_list() {
     let mut s = Session::new(ew_doc::Document::from_text("Kiln\nList"));
     s.run("select.text", &json!({"text": "Kiln"})).unwrap();
-    s.run("references.caption", &json!({"label": "Figure", "text": "Kiln"})).unwrap();
+    s.run(
+        "references.caption",
+        &json!({"label": "Figure", "text": "Kiln"}),
+    )
+    .unwrap();
     let last = s.doc.body.len() - 1;
     let p = s.doc.para_mut(StoryRef::Body, &Path::top(last)).unwrap();
     p.props.style = Some("TableofFigures".into());
-    p.props.tabs = Some(vec![TabStop { pos: 400.0, align: TabAlign::Right, leader: TabLeader::Hyphen }]);
+    p.props.tabs = Some(vec![TabStop {
+        pos: 400.0,
+        align: TabAlign::Right,
+        leader: TabLeader::Hyphen,
+    }]);
     let end = p.len();
     p.delete(0, end).unwrap();
     let field = InlineObject::Field {
@@ -310,11 +521,14 @@ fn table_of_figures_from_word_replaces_its_saved_list() {
         s.run("references.updateFigures", &json!({})).unwrap();
         let text = s.doc.plain_text(StoryRef::Body);
         assert_eq!(text.matches("Figure 1: Kiln\t1").count(), 1, "{text:?}");
-        assert_eq!(list_entries(&s), [("Figure 1: Kiln\t1".to_string(), Some(TabLeader::Hyphen))]);
+        assert_eq!(
+            list_entries(&s),
+            [("Figure 1: Kiln\t1".to_string(), Some(TabLeader::Hyphen))]
+        );
     }
 }
 
-/// #3013 review: `\c` picks captions by their SEQ identifier, as Word does, not by the text
+/// `\c` picks captions by their SEQ identifier, as Word does, not by the text
 /// before the number (`STYLEREF`, " Specimen ", `SEQ Figure` is a figure).
 #[test]
 fn table_of_figures_goes_by_the_seq_identifier() {
@@ -329,20 +543,37 @@ fn table_of_figures_goes_by_the_seq_identifier() {
     };
     let plain = CharProps::default();
     let mut imported = Paragraph::new().styled("Caption");
-    imported.insert_object(0, field("STYLEREF 1 \\s"), &plain).unwrap();
-    imported.insert_text(imported.len(), " Specimen ", &plain).unwrap();
-    imported.insert_object(imported.len(), field("SEQ Figure \\* ARABIC"), &plain).unwrap();
-    imported.insert_text(imported.len(), ": A rock", &plain).unwrap();
-    s.doc.insert_block(StoryRef::Body, &Path::top(1), Block::Para(imported)).unwrap();
+    imported
+        .insert_object(0, field("STYLEREF 1 \\s"), &plain)
+        .unwrap();
+    imported
+        .insert_text(imported.len(), " Specimen ", &plain)
+        .unwrap();
+    imported
+        .insert_object(imported.len(), field("SEQ Figure \\* ARABIC"), &plain)
+        .unwrap();
+    imported
+        .insert_text(imported.len(), ": A rock", &plain)
+        .unwrap();
+    s.doc
+        .insert_block(StoryRef::Body, &Path::top(1), Block::Para(imported))
+        .unwrap();
     for (label, listed) in [("Figure", true), ("Specimen", false)] {
         let mut s = Session::new(s.doc.clone());
         s.run("caret.docEnd", &json!({})).unwrap();
         s.run("text.newParagraph", &json!({})).unwrap();
-        s.run("references.tableOfFigures", &json!({"label": label, "includeLabel": false})).unwrap();
+        s.run(
+            "references.tableOfFigures",
+            &json!({"label": label, "includeLabel": false}),
+        )
+        .unwrap();
         let entries: Vec<String> = list_entries(&s).into_iter().map(|(t, _)| t).collect();
         assert_eq!(entries.len(), usize::from(listed), "{label}: {entries:?}");
         if listed {
-            assert_eq!(entries.first().map(|t| t.split('\t').next()), Some(Some("A rock")));
+            assert_eq!(
+                entries.first().map(|t| t.split('\t').next()),
+                Some(Some("A rock"))
+            );
         }
     }
 }
@@ -363,44 +594,80 @@ fn caption_label_after_a_chapter_number_field() {
     let plain = CharProps::default();
     // STYLEREF, " Specimen ", SEQ Figure, ": A rock"
     let mut imported = Paragraph::new().styled("Caption");
-    imported.insert_object(0, field("STYLEREF 1 \\s"), &plain).unwrap();
-    imported.insert_text(imported.len(), " Specimen ", &plain).unwrap();
-    imported.insert_object(imported.len(), field("SEQ Figure \\* ARABIC"), &plain).unwrap();
-    imported.insert_text(imported.len(), ": A rock", &plain).unwrap();
-    s.doc.insert_block(StoryRef::Body, &Path::top(1), Block::Para(imported)).unwrap();
+    imported
+        .insert_object(0, field("STYLEREF 1 \\s"), &plain)
+        .unwrap();
+    imported
+        .insert_text(imported.len(), " Specimen ", &plain)
+        .unwrap();
+    imported
+        .insert_object(imported.len(), field("SEQ Figure \\* ARABIC"), &plain)
+        .unwrap();
+    imported
+        .insert_text(imported.len(), ": A rock", &plain)
+        .unwrap();
+    s.doc
+        .insert_block(StoryRef::Body, &Path::top(1), Block::Para(imported))
+        .unwrap();
     // A generated caption with a chapter number: label, STYLEREF, separator, SEQ.
     s.run("select.text", &json!({"text": "Rock"})).unwrap();
-    s.run("references.caption", &json!({"label": "Plate", "chapter": 1, "separator": "-"})).unwrap();
+    s.run(
+        "references.caption",
+        &json!({"label": "Plate", "chapter": 1, "separator": "-"}),
+    )
+    .unwrap();
     // No label text at all: the SEQ identifier names it, after the chapter number's separator.
     let mut bare = Paragraph::new().styled("Caption");
-    bare.insert_object(0, field("STYLEREF 1 \\s"), &plain).unwrap();
+    bare.insert_object(0, field("STYLEREF 1 \\s"), &plain)
+        .unwrap();
     bare.insert_text(bare.len(), "-", &plain).unwrap();
-    bare.insert_object(bare.len(), field("SEQ Photo_Plate"), &plain).unwrap();
+    bare.insert_object(bare.len(), field("SEQ Photo_Plate"), &plain)
+        .unwrap();
     let end = s.doc.body.len();
-    s.doc.insert_block(StoryRef::Body, &Path::top(end), Block::Para(bare)).unwrap();
+    s.doc
+        .insert_block(StoryRef::Body, &Path::top(end), Block::Para(bare))
+        .unwrap();
     let labels = caption_labels(&s);
     assert!(labels.contains(&"Specimen".to_string()), "{labels:?}");
     assert!(labels.contains(&"Plate".to_string()), "{labels:?}");
     assert!(labels.contains(&"Photo Plate".to_string()), "{labels:?}");
-    assert!(!labels.iter().any(|l| l == "-" || l.is_empty() || l == "Figure"), "{labels:?}");
+    assert!(
+        !labels
+            .iter()
+            .any(|l| l == "-" || l.is_empty() || l == "Figure"),
+        "{labels:?}"
+    );
 }
 
 /// #661: References › Table of Authorities › Update Table picks up citations marked after the table.
 #[test]
 fn table_of_authorities_updates() {
-    let mut s = Session::new(ew_doc::Document::from_text("Smith v. Jones held it.\nDoe v. Roe agreed."));
-    s.run("select.text", &json!({"text": "Smith v. Jones"})).unwrap();
+    let mut s = Session::new(ew_doc::Document::from_text(
+        "Smith v. Jones held it.\nDoe v. Roe agreed.",
+    ));
+    s.run("select.text", &json!({"text": "Smith v. Jones"}))
+        .unwrap();
     s.run("references.markCitation", &json!({})).unwrap();
     s.run("caret.docEnd", &json!({})).unwrap();
     s.run("text.newParagraph", &json!({})).unwrap();
+    // Update Table is off until there is a table to update.
+    assert!(s.why_disabled("references.updateAuthorities").is_some());
     s.run("references.tableOfAuthorities", &json!({})).unwrap();
+    assert_eq!(s.why_disabled("references.updateAuthorities"), None);
     let t = s.doc.plain_text(StoryRef::Body);
-    assert!(t.contains("Smith v. Jones") && !t.contains("Doe v. Roe, "), "{t}");
-    s.run("select.text", &json!({"text": "Doe v. Roe"})).unwrap();
+    assert!(
+        t.contains("Smith v. Jones") && !t.contains("Doe v. Roe, "),
+        "{t}"
+    );
+    s.run("select.text", &json!({"text": "Doe v. Roe"}))
+        .unwrap();
     s.run("references.markCitation", &json!({})).unwrap();
     s.run("references.updateAuthorities", &json!({})).unwrap();
     let after = s.doc.plain_text(StoryRef::Body);
-    assert!(after.matches("Doe v. Roe").count() > t.matches("Doe v. Roe").count(), "{after}");
+    assert!(
+        after.matches("Doe v. Roe").count() > t.matches("Doe v. Roe").count(),
+        "{after}"
+    );
 }
 
 /// Field instructions and results in the body, in order.
@@ -420,26 +687,47 @@ fn fields(s: &Session) -> Vec<(String, String)> {
 fn cross_references_point_at_real_bookmarks() {
     let mut s = Session::new(ew_doc::Document::from_text("Kilns\nSee here."));
     s.run("caret.docStart", &json!({})).unwrap();
-    s.run("styles.apply", &json!({"style": "Heading 1"})).unwrap();
+    s.run("styles.apply", &json!({"style": "Heading 1"}))
+        .unwrap();
     s.run("caret.docEnd", &json!({})).unwrap();
-    s.run("insert.crossReference", &json!({"to": "heading", "target": "Kilns"})).unwrap();
+    s.run(
+        "insert.crossReference",
+        &json!({"to": "heading", "target": "Kilns"}),
+    )
+    .unwrap();
     // The heading gets a hidden bookmark, and the REF field names it (not a literal `_Ref`).
     let marks = s.doc.bookmarks();
     assert_eq!(marks.len(), 1, "{marks:?}");
     let name = marks[0].0.clone();
     assert!(name.starts_with("_Ref") && name.len() > 4, "{name}");
     assert_eq!(marks[0].1.path, s.doc.para_paths(StoryRef::Body)[0]);
-    assert_eq!(fields(&s), vec![(format!("REF {name} \\h"), "Kilns".to_string())]);
+    assert_eq!(
+        fields(&s),
+        vec![(format!("REF {name} \\h"), "Kilns".to_string())]
+    );
     // A second reference to the same heading reuses the bookmark.
-    s.run("insert.crossReference", &json!({"to": "heading", "target": "Kilns", "show": "page"})).unwrap();
+    s.run(
+        "insert.crossReference",
+        &json!({"to": "heading", "target": "Kilns", "show": "page"}),
+    )
+    .unwrap();
     assert_eq!(s.doc.bookmarks().len(), 1);
-    assert_eq!(fields(&s)[1], (format!("PAGEREF {name} \\h"), "1".to_string()));
+    assert_eq!(
+        fields(&s)[1],
+        (format!("PAGEREF {name} \\h"), "1".to_string())
+    );
     // Update Field follows the heading's new text.
     s.run("select.text", &json!({"text": "ilns"})).unwrap();
     s.run("text.insert", &json!({"text": "ILNS"})).unwrap();
     s.run("references.updateFields", &json!({})).unwrap();
     assert_eq!(fields(&s)[0].1, "KILNS");
-    assert!(s.doc.plain_text(StoryRef::Body).ends_with("See here.KILNS1"), "{}", s.doc.plain_text(StoryRef::Body));
+    assert!(
+        s.doc
+            .plain_text(StoryRef::Body)
+            .ends_with("See here.KILNS1"),
+        "{}",
+        s.doc.plain_text(StoryRef::Body)
+    );
 }
 
 #[test]
@@ -448,21 +736,40 @@ fn cross_reference_to_a_bookmark_shows_its_text() {
     s.run("select.text", &json!({"text": "Kilns"})).unwrap();
     s.run("insert.bookmark", &json!({"name": "Spot"})).unwrap();
     s.run("caret.docEnd", &json!({})).unwrap();
-    s.run("insert.crossReference", &json!({"to": "bookmark", "target": "Spot"})).unwrap();
-    assert_eq!(s.doc.bookmarks().len(), 1, "no extra bookmark for a named one");
-    assert_eq!(fields(&s), vec![("REF Spot \\h".to_string(), "Kilns".to_string())]);
+    s.run(
+        "insert.crossReference",
+        &json!({"to": "bookmark", "target": "Spot"}),
+    )
+    .unwrap();
+    assert_eq!(
+        s.doc.bookmarks().len(),
+        1,
+        "no extra bookmark for a named one"
+    );
+    assert_eq!(
+        fields(&s),
+        vec![("REF Spot \\h".to_string(), "Kilns".to_string())]
+    );
 }
 
 #[test]
 fn cross_reference_inside_its_own_target_paragraph() {
     let mut s = Session::new(ew_doc::Document::from_text("Kilns"));
-    s.run("styles.apply", &json!({"style": "Heading 1"})).unwrap();
+    s.run("styles.apply", &json!({"style": "Heading 1"}))
+        .unwrap();
     s.run("caret.docEnd", &json!({})).unwrap();
-    s.run("insert.crossReference", &json!({"to": "heading", "target": "Kilns"})).unwrap();
+    s.run(
+        "insert.crossReference",
+        &json!({"to": "heading", "target": "Kilns"}),
+    )
+    .unwrap();
     assert_eq!(s.doc.plain_text(StoryRef::Body), "KilnsKilns");
     // The field sits after the bookmark, so it doesn't mark itself.
     let name = s.doc.bookmarks()[0].0.clone();
-    assert_eq!(crate::cmd::references::bookmark_text(&s.doc, &name).as_deref(), Some("Kilns"));
+    assert_eq!(
+        crate::cmd::references::bookmark_text(&s.doc, &name).as_deref(),
+        Some("Kilns")
+    );
 }
 
 fn src_of(author: &str, year: &str) -> Value {
@@ -472,18 +779,28 @@ fn src_of(author: &str, year: &str) -> Value {
 #[test]
 fn editing_author_and_year_keeps_the_tag_and_updates_the_citation_text() {
     let mut s = Session::new(ew_doc::Document::new());
-    s.run("references.sources", &json!({"add": src_of("Smith, Ann", "2020")})).unwrap();
+    s.run(
+        "references.sources",
+        &json!({"add": src_of("Smith, Ann", "2020")}),
+    )
+    .unwrap();
     assert_eq!(s.doc.sources[0].tag, "Smi20");
-    s.run("references.citation", &json!({"tag": "Smi20"})).unwrap();
+    s.run("references.citation", &json!({"tag": "Smi20"}))
+        .unwrap();
     // What the Edit Source dialog sends: the unchanged tag with the new author and year.
     let mut edited = src_of("Jones, Bo", "2021");
     edited["tag"] = json!("Smi20");
-    s.run("references.sources", &json!({"add": edited})).unwrap();
+    s.run("references.sources", &json!({"add": edited}))
+        .unwrap();
     assert_eq!(s.doc.sources.len(), 1);
     assert_eq!(s.doc.sources[0].tag, "Smi20");
     let f = fields(&s);
     assert_eq!(f[0].0, "CITATION Smi20");
-    assert!(f[0].1.contains("Jones") && f[0].1.contains("2021"), "{:?}", f[0].1);
+    assert!(
+        f[0].1.contains("Jones") && f[0].1.contains("2021"),
+        "{:?}",
+        f[0].1
+    );
 }
 
 #[test]
@@ -500,10 +817,16 @@ fn a_new_sources_tag_is_three_letters_and_two_year_digits() {
         ("Ünal, Ece", "7"),
         ("O'Neil", "20x5"),
     ] {
-        s.run("references.sources", &json!({"add": src_of(a, y)})).unwrap();
+        s.run("references.sources", &json!({"add": src_of(a, y)}))
+            .unwrap();
     }
     let tags: Vec<_> = s.doc.sources.iter().map(|x| x.tag.as_str()).collect();
-    assert_eq!(tags, ["Kim00", "Kim001", "Kim002", "Lee19", "Li99", "Src", "Src1", "Üna7", "ONe05"]);
+    assert_eq!(
+        tags,
+        [
+            "Kim00", "Kim001", "Kim002", "Lee19", "Li99", "Src", "Src1", "Üna7", "ONe05"
+        ]
+    );
     let mut s = Session::new(ew_doc::Document::new());
     let mut a = src_of("Lee", "2019");
     a["tag"] = json!("MyTag");
@@ -512,8 +835,7 @@ fn a_new_sources_tag_is_three_letters_and_two_year_digits() {
 }
 
 fn two_sources(s: &mut Session, a_title: &str) {
-    let a =
-        json!({"tag": "A", "author": "Rivera, Alex; Chen, Mei", "title": a_title, "year": "2021", "publisher": "Harbor Books", "city": "Portland"});
+    let a = json!({"tag": "A", "author": "Rivera, Alex; Chen, Mei", "title": a_title, "year": "2021", "publisher": "Harbor Books", "city": "Portland"});
     let b = json!({"tag": "B", "author": "Okafor, Ngozi", "title": "Kilns and Clay", "year": "2019", "journal": "Studio Quarterly", "volume": "4", "pages": "10-20"});
     s.run("references.sources", &json!({"add": a})).unwrap();
     s.run("references.sources", &json!({"add": b})).unwrap();
@@ -523,7 +845,8 @@ fn two_sources(s: &mut Session, a_title: &str) {
 fn author_date_styles_cite_and_list() {
     let mut s = Session::new(ew_doc::Document::new());
     two_sources(&mut s, "Shared Spaces");
-    s.run("references.citation", &json!({"tag": "A", "pages": "12"})).unwrap();
+    s.run("references.citation", &json!({"tag": "A", "pages": "12"}))
+        .unwrap();
     s.run("references.citation", &json!({"tag": "B"})).unwrap();
     s.run("text.newParagraph", &json!({})).unwrap();
     s.run("references.bibliography", &json!({})).unwrap();
@@ -545,12 +868,21 @@ fn author_date_styles_cite_and_list() {
         ),
     ];
     for (style, cites, list) in cases {
-        s.run("references.citationStyle", &json!({"style": style})).unwrap();
+        s.run("references.citationStyle", &json!({"style": style}))
+            .unwrap();
         let t = s.doc.plain_text(StoryRef::Body);
         assert!(t.starts_with(cites) && t.contains(list), "{style}: {t}");
     }
-    assert!(s.run("references.citationStyle", &json!({"style": "Vancouver"})).unwrap_err().to_string().contains("Turabian"));
-    assert_eq!(s.bib_style, "Turabian", "an unknown style keeps the current one");
+    assert!(
+        s.run("references.citationStyle", &json!({"style": "Vancouver"}))
+            .unwrap_err()
+            .to_string()
+            .contains("Turabian")
+    );
+    assert_eq!(
+        s.bib_style, "Turabian",
+        "an unknown style keeps the current one"
+    );
 }
 
 /// #2640: Manage Sources › Import reads a Word bibliography file (`b:Sources`: Word's own
@@ -581,27 +913,65 @@ fn import_sources_reads_a_word_bibliography_file() {
     let path = path.to_string_lossy().to_string();
 
     let mut s = Session::new(ew_doc::Document::new());
-    s.run("references.sources", &json!({"import": path})).unwrap();
-    assert_eq!(s.doc.sources.len(), 2, "the source with no content is dropped");
+    s.run("references.sources", &json!({"import": path}))
+        .unwrap();
+    assert_eq!(
+        s.doc.sources.len(),
+        2,
+        "the source with no content is dropped"
+    );
     assert_eq!(s.doc.sources[0].tag, "Riv21");
-    assert_eq!((s.doc.sources[0].author.as_str(), s.doc.sources[0].title.as_str()), ("Rivera, Alex", "Shared Spaces"));
-    assert_eq!((s.doc.sources[1].tag.as_str(), s.doc.sources[1].kind.as_str()), ("Oka19", "article"), "an untagged source gets a tag like a new one");
+    assert_eq!(
+        (
+            s.doc.sources[0].author.as_str(),
+            s.doc.sources[0].title.as_str()
+        ),
+        ("Rivera, Alex", "Shared Spaces")
+    );
+    assert_eq!(
+        (
+            s.doc.sources[1].tag.as_str(),
+            s.doc.sources[1].kind.as_str()
+        ),
+        ("Oka19", "article"),
+        "an untagged source gets a tag like a new one"
+    );
     assert!(s.dirty, "the document is marked edited");
 
     // The import is one undo step, and importing again adds nothing.
     s.run("edit.undo", &json!({})).unwrap();
-    assert!(s.doc.sources.is_empty(), "one undo takes the whole import back");
-    s.run("references.sources", &json!({"import": path})).unwrap();
+    assert!(
+        s.doc.sources.is_empty(),
+        "one undo takes the whole import back"
+    );
+    s.run("references.sources", &json!({"import": path}))
+        .unwrap();
     s.doc.sources[0].title = "Shared Spaces, revised".into();
-    s.run("references.sources", &json!({"import": path})).unwrap();
-    assert_eq!(s.doc.sources.len(), 2, "a tag already here is not added again");
-    assert_eq!(s.doc.sources[0].title, "Shared Spaces, revised", "an import never overwrites an edited source");
-    assert_eq!(s.doc.sources[1].tag, "Oka19", "the untagged source keeps the tag it was given");
+    s.run("references.sources", &json!({"import": path}))
+        .unwrap();
+    assert_eq!(
+        s.doc.sources.len(),
+        2,
+        "a tag already here is not added again"
+    );
+    assert_eq!(
+        s.doc.sources[0].title, "Shared Spaces, revised",
+        "an import never overwrites an edited source"
+    );
+    assert_eq!(
+        s.doc.sources[1].tag, "Oka19",
+        "the untagged source keeps the tag it was given"
+    );
 
     // Anything that isn't b:Sources is refused.
     let bad = dir.join("not-sources.xml");
     std::fs::write(&bad, "<html><body>no</body></html>").unwrap();
-    let e = s.run("references.sources", &json!({"import": bad.to_string_lossy()})).unwrap_err();
+    let e = s
+        .run(
+            "references.sources",
+            &json!({"import": bad.to_string_lossy()}),
+        )
+        .unwrap_err();
     assert!(e.to_string().contains("not a Word document"), "{e}");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -627,11 +997,17 @@ fn an_import_tags_each_untagged_source_once() {
     .unwrap();
     let path = path.to_string_lossy().to_string();
     let mut s = Session::new(ew_doc::Document::new());
-    s.run("references.sources", &json!({"import": path})).unwrap();
+    s.run("references.sources", &json!({"import": path}))
+        .unwrap();
     let tags: Vec<_> = s.doc.sources.iter().map(|x| x.tag.as_str()).collect();
     assert_eq!(tags, ["Riv21", "Riv211", "Src"], "{tags:?}");
-    s.run("references.sources", &json!({"import": path})).unwrap();
-    assert_eq!(s.doc.sources.len(), 3, "the tags are here and the untagged one matches by title");
+    s.run("references.sources", &json!({"import": path}))
+        .unwrap();
+    assert_eq!(
+        s.doc.sources.len(),
+        3,
+        "the tags are here and the untagged one matches by title"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -639,9 +1015,14 @@ fn an_import_tags_each_untagged_source_once() {
 fn numbered_styles_count_in_order_of_first_citation() {
     let mut s = Session::new(ew_doc::Document::new());
     two_sources(&mut s, "Shared Spaces");
-    s.run("references.citationStyle", &json!({"style": "ISO 690 (numerical)"})).unwrap();
+    s.run(
+        "references.citationStyle",
+        &json!({"style": "ISO 690 (numerical)"}),
+    )
+    .unwrap();
     s.run("text.insert", &json!({"text": "Later "})).unwrap();
-    s.run("references.citation", &json!({"tag": "A", "pages": "12"})).unwrap();
+    s.run("references.citation", &json!({"tag": "A", "pages": "12"}))
+        .unwrap();
     assert_eq!(fields(&s)[0].1, "(1, p. 12)");
     // Citing B earlier in the text makes it number 1 and renumbers A.
     s.run("caret.docStart", &json!({})).unwrap();
@@ -667,12 +1048,14 @@ fn numbered_styles_count_in_order_of_first_citation() {
         ),
         (
             "IEEE",
-            "[1]Later [2]",
+            // Word's IEEE keeps the pages: "[1, p. 12]" (test/fixtures/word/refs/citations.json).
+            "[1]Later [2, p. 12]",
             "[1] N. Okafor, “Kilns and Clay,” Studio Quarterly, 4, 10-20, 2019.\n[2] A. Rivera, M. Chen, “Shared Spaces,” Portland: Harbor Books, 2021.",
         ),
     ];
     for (style, cites, list) in cases {
-        s.run("references.citationStyle", &json!({"style": style})).unwrap();
+        s.run("references.citationStyle", &json!({"style": style}))
+            .unwrap();
         let t = s.doc.plain_text(StoryRef::Body);
         assert!(t.starts_with(cites) && t.contains(list), "{style}: {t}");
     }
@@ -683,21 +1066,42 @@ fn gost_numbers_follow_its_name_or_title_sort() {
     let mut s = Session::new(ew_doc::Document::new());
     two_sources(&mut s, "Atlas of Studios");
     s.run("references.citation", &json!({"tag": "A"})).unwrap();
-    s.run("references.citation", &json!({"tag": "B", "pages": "15"})).unwrap();
+    s.run("references.citation", &json!({"tag": "B", "pages": "15"}))
+        .unwrap();
     s.run("text.newParagraph", &json!({})).unwrap();
     s.run("references.bibliography", &json!({})).unwrap();
     let okafor = "Okafor N. Kilns and Clay // Studio Quarterly. – 2019. – Vol. 4. – P. 10-20.";
     let rivera = "Rivera A., Chen M. Atlas of Studios. – Portland : Harbor Books, 2021.";
     // Word's style and style-sheet names pick the same styles.
-    s.run("references.citationStyle", &json!({"style": "\\GostName.XSL"})).unwrap();
+    s.run(
+        "references.citationStyle",
+        &json!({"style": "\\GostName.XSL"}),
+    )
+    .unwrap();
     assert_eq!(s.bib_style, "GOST (name sort)");
     let t = s.doc.plain_text(StoryRef::Body);
-    assert!(t.starts_with("[2][1, p. 15]") && t.contains(&format!("1. {okafor}\n2. {rivera}")), "{t}");
-    s.run("references.citationStyle", &json!({"style": "GOST - Title Sort"})).unwrap();
+    assert!(
+        t.starts_with("[2][1, p. 15]") && t.contains(&format!("1. {okafor}\n2. {rivera}")),
+        "{t}"
+    );
+    s.run(
+        "references.citationStyle",
+        &json!({"style": "GOST - Title Sort"}),
+    )
+    .unwrap();
     let t = s.doc.plain_text(StoryRef::Body);
-    assert!(t.starts_with("[1][2, p. 15]") && t.contains(&format!("1. {rivera}\n2. {okafor}")), "{t}");
-    assert_eq!(find_style("ISO 690 - Numerical Reference").map(|x| x.name), Some("ISO 690 (numerical)"));
-    assert_eq!(find_style("Harvard - Anglia 2008").map(|x| x.name), Some("Harvard (Anglia)"));
+    assert!(
+        t.starts_with("[1][2, p. 15]") && t.contains(&format!("1. {rivera}\n2. {okafor}")),
+        "{t}"
+    );
+    assert_eq!(
+        find_style("ISO 690 - Numerical Reference").map(|x| x.name),
+        Some("ISO 690 (numerical)")
+    );
+    assert_eq!(
+        find_style("Harvard - Anglia 2008").map(|x| x.name),
+        Some("Harvard (Anglia)")
+    );
     assert!(find_style("").is_none() && find_style("Vancouver").is_none());
 }
 
@@ -707,51 +1111,80 @@ fn gost_numbers_follow_its_name_or_title_sort() {
 fn citations_query_lists_sources_cited_tags_and_style() {
     let mut s = Session::new(ew_doc::Document::from_text("Text"));
     s.run("references.sources", &json!({"add": {"kind": "book", "author": "Smith, Ann", "title": "On Things", "year": "2026"}})).unwrap();
-    s.run("references.sources", &json!({"add": {"kind": "book", "author": "Jones, Bo", "title": "Others", "year": "2025"}})).unwrap();
+    s.run(
+        "references.sources",
+        &json!({"add": {"kind": "book", "author": "Jones, Bo", "title": "Others", "year": "2025"}}),
+    )
+    .unwrap();
     let tags: Vec<String> = s.doc.sources.iter().map(|x| x.tag.clone()).collect();
     s.run("caret.docEnd", &json!({})).unwrap();
-    s.run("references.citation", &json!({"tag": tags[1]})).unwrap();
-    s.run("references.citationStyle", &json!({"style": "MLA"})).unwrap();
+    s.run("references.citation", &json!({"tag": tags[1]}))
+        .unwrap();
+    s.run("references.citationStyle", &json!({"style": "MLA"}))
+        .unwrap();
     let rev = s.rev();
     let v = s.run("references.citations", &json!({})).unwrap();
     assert_eq!(s.rev(), rev, "a query");
     assert_eq!(v["style"], "MLA");
     assert_eq!(v["sources"].as_array().unwrap().len(), 2);
     assert_eq!(v["cited"], json!([tags[1]]));
-    let state = s.registry.get("references.citationStyle").and_then(|c| c.state).unwrap();
+    let state = s
+        .registry
+        .get("references.citationStyle")
+        .and_then(|c| c.state)
+        .unwrap();
     assert_eq!(state(&s).1, json!("MLA"));
 }
 
 /// Update Citations and Bibliography leaves a table of authorities that is out of date as it is.
 #[test]
 fn update_citations_touches_only_citations_and_bibliographies() {
-    let mut s = Session::new(ew_doc::Document::from_text("Smith v. Jones held it.\nDoe v. Roe agreed."));
-    s.run("select.text", &json!({"text": "Smith v. Jones"})).unwrap();
+    let mut s = Session::new(ew_doc::Document::from_text(
+        "Smith v. Jones held it.\nDoe v. Roe agreed.",
+    ));
+    s.run("select.text", &json!({"text": "Smith v. Jones"}))
+        .unwrap();
     s.run("references.markCitation", &json!({})).unwrap();
     s.run("caret.docEnd", &json!({})).unwrap();
     s.run("text.newParagraph", &json!({})).unwrap();
     s.run("references.tableOfAuthorities", &json!({})).unwrap();
     s.run("text.newParagraph", &json!({})).unwrap();
-    s.run("references.citation", &json!({"source": src_of("Smith, Ann", "2020")})).unwrap();
+    s.run(
+        "references.citation",
+        &json!({"source": src_of("Smith, Ann", "2020")}),
+    )
+    .unwrap();
     s.run("text.newParagraph", &json!({})).unwrap();
     s.run("references.bibliography", &json!({})).unwrap();
-    s.run("select.text", &json!({"text": "Doe v. Roe"})).unwrap();
+    s.run("select.text", &json!({"text": "Doe v. Roe"}))
+        .unwrap();
     s.run("references.markCitation", &json!({})).unwrap();
     // An edit to the source behind the citation, written straight into the document.
     s.doc.sources[0].author = "Lee, Bo".into();
     s.doc.sources[0].year = "2021".into();
-    let toa = s.doc.plain_text(StoryRef::Body).matches("Doe v. Roe").count();
+    let toa = s
+        .doc
+        .plain_text(StoryRef::Body)
+        .matches("Doe v. Roe")
+        .count();
     s.run("references.updateCitations", &json!({})).unwrap();
     let t = s.doc.plain_text(StoryRef::Body);
     assert_eq!(t.matches("Doe v. Roe").count(), toa, "{t}");
-    assert!(t.contains("(Lee, 2021)") && t.contains("Lee, B. (2021)"), "{t}");
+    assert!(
+        t.contains("(Lee, 2021)") && t.contains("Lee, B. (2021)"),
+        "{t}"
+    );
 }
 
 /// Add New Placeholder: a source with only its tag cites as the tag.
 #[test]
 fn a_placeholder_cites_as_its_name() {
     let mut s = Session::new(ew_doc::Document::new());
-    s.run("references.citation", &json!({"source": {"tag": "Placeholder1", "kind": "book"}})).unwrap();
+    s.run(
+        "references.citation",
+        &json!({"source": {"tag": "Placeholder1", "kind": "book"}}),
+    )
+    .unwrap();
     assert_eq!(fields(&s)[0].1, "(Placeholder1)");
 }
 
@@ -760,25 +1193,104 @@ fn a_placeholder_cites_as_its_name() {
 /// Mark Citation with its short citation, category and Mark All; the Table of Authorities by category, with passim (gap G47).
 #[test]
 fn mark_citation_and_toa_categories() {
-    let mut s = Session::new(Document::from_text("See Smith v. Jones, 1 U.S. 1 here. Later Smith again. And Smith.\nA statute 42 U.S.C. 1983."));
+    let mut s = Session::new(Document::from_text(
+        "See Smith v. Jones, 1 U.S. 1 here. Later Smith again. And Smith.\nA statute 42 U.S.C. 1983.",
+    ));
     s.run("caret.docStart", &json!({})).unwrap();
-    s.run("edit.find", &json!({"text": "Smith v. Jones, 1 U.S. 1"})).unwrap();
-    let r = s.run("references.markCitation", &json!({"short": "Smith", "category": 1, "all": true})).unwrap();
+    s.run("edit.find", &json!({"text": "Smith v. Jones, 1 U.S. 1"}))
+        .unwrap();
+    let r = s
+        .run(
+            "references.markCitation",
+            &json!({"short": "Smith", "category": 1, "all": true}),
+        )
+        .unwrap();
     assert_eq!(r["marked"], json!(3), "the long one and two later Smiths");
-    s.run("edit.find", &json!({"text": "42 U.S.C. 1983"})).unwrap();
-    s.run("references.markCitation", &json!({"category": 2})).unwrap();
-    let codes: Vec<String> = s.doc.body.iter().filter_map(|b| b.as_para()).flat_map(|p| &p.objects)
-        .filter_map(|o| match o { InlineObject::Field { instr, .. } => Some(instr.clone()), _ => None }).collect();
-    assert!(codes.iter().any(|c| c.starts_with("TA \\l \"Smith v. Jones, 1 U.S. 1\" \\s \"Smith\" \\c 1")), "{codes:?}");
-    assert_eq!(codes.iter().filter(|c| c.as_str() == "TA \\s \"Smith\"").count(), 2);
+    s.run("edit.find", &json!({"text": "42 U.S.C. 1983"}))
+        .unwrap();
+    s.run("references.markCitation", &json!({"category": 2}))
+        .unwrap();
+    let codes: Vec<String> = s
+        .doc
+        .body
+        .iter()
+        .filter_map(|b| b.as_para())
+        .flat_map(|p| &p.objects)
+        .filter_map(|o| match o {
+            InlineObject::Field { instr, .. } => Some(instr.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        codes
+            .iter()
+            .any(|c| c.starts_with("TA \\l \"Smith v. Jones, 1 U.S. 1\" \\s \"Smith\" \\c 1")),
+        "{codes:?}"
+    );
+    assert_eq!(
+        codes
+            .iter()
+            .filter(|c| c.as_str() == "TA \\s \"Smith\"")
+            .count(),
+        2
+    );
     s.run("caret.docEnd", &json!({})).unwrap();
     s.run("text.newParagraph", &json!({})).unwrap();
-    s.run("references.tableOfAuthorities", &json!({"category": "all", "passim": true, "tabLeader": "dot"})).unwrap();
+    s.run(
+        "references.tableOfAuthorities",
+        &json!({"category": "all", "passim": true, "tabLeader": "dot"}),
+    )
+    .unwrap();
     let text = s.doc.plain_text(StoryRef::Body);
-    assert!(text.contains("Cases") && text.contains("Statutes"), "a list under each category's name: {text:?}");
+    assert!(
+        text.contains("Cases") && text.contains("Statutes"),
+        "a list under each category's name: {text:?}"
+    );
     let cases = text.find("Cases").unwrap();
     let statutes = text.find("Statutes").unwrap();
     assert!(cases < statutes, "in category order");
     let between = &text[cases..statutes];
-    assert!(between.contains("Smith v. Jones") && !between.contains("42 U.S.C."), "the short marks count as the long one, in its category");
+    assert!(
+        between.contains("Smith v. Jones") && !between.contains("42 U.S.C."),
+        "the short marks count as the long one, in its category"
+    );
+}
+
+/// A table of figures at the start of the document goes above its first paragraph. Word
+/// (COM, a copy of test/fixtures/word/headings.docx with one caption, `TablesOfFigures.Add` and
+/// `Indexes.Add` at the start): the list's own paragraphs come first, and the paragraph that was
+/// first follows; no empty paragraph comes before the list.
+#[test]
+fn a_table_of_figures_at_the_start_of_the_document_leaves_no_empty_paragraph_before_it() {
+    let mut s = Session::new(ew_doc::Document::from_text("Alpha section\nA picture"));
+    s.run("caret.docEnd", &json!({})).unwrap();
+    s.run(
+        "references.caption",
+        &json!({"label": "Figure", "text": "The kiln"}),
+    )
+    .unwrap();
+    s.run("caret.docStart", &json!({})).unwrap();
+    s.run("references.tableOfFigures", &json!({})).unwrap();
+    let first = s
+        .doc
+        .body
+        .first()
+        .and_then(|b| b.as_para())
+        .expect("a first paragraph");
+    assert!(
+        first
+            .objects
+            .iter()
+            .any(|o| matches!(o, ew_doc::para::InlineObject::Field { .. })),
+        "the list's field starts the document, with no empty paragraph before it"
+    );
+    let text = s.doc.plain_text(StoryRef::Body);
+    let (list, heading) = (
+        text.find("Figure 1: The kiln\t1"),
+        text.find("Alpha section"),
+    );
+    assert!(
+        list.is_some() && heading.is_some() && list < heading,
+        "the list is above the first paragraph: {text:?}"
+    );
 }

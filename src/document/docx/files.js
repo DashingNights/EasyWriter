@@ -14,6 +14,7 @@ import { isCanvas, kindOf } from '../../engine/model/form.mjs';
 import { domDocOf } from '../../engine/model/read.mjs';
 import { wordSettings } from '../word/settings.mjs';
 import { endOpening, failOpening, painted, startOpening, stepOpening } from '../../app/components/OpenProgress.jsx';
+import { promptOpenPassword } from '../wp/backstage/EncryptPasswordDialog.jsx';
 import { showPage } from '../../app/views.js';
 import { boardPicture } from '../../export.js';
 import { exportDocx, fetchMedia } from './export.mjs';
@@ -128,6 +129,23 @@ export async function saveDocx(name, session = null) {
   return path;
 }
 
+/** Saves the canvas engine session as an encrypted .docx file through the system Save dialog → the path or null. */
+export async function saveEncryptedDocx(name, session, password) {
+  if (!session) {
+    toast('Open a Document to save it as an encrypted Word file.', true);
+    return null;
+  }
+  const bytes = await session.saveEncrypted('docx', password);
+  const path = await window.api.word.saveFile({
+    name: `${(name || 'Document').replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'Document'}.docx`,
+    data: base64(bytes),
+    filters: [{ name: 'Word Document', extensions: ['docx'] }],
+    as: 'base64',
+  });
+  if (path) toast('Saved as an encrypted Word document.');
+  return path;
+}
+
 /** Word file `name` (`bytes`) in the engine's form, read in the engine's helper worker → its bytes (the engine's save('engine')
  * form), or null for a template the engine cannot read, which opens in the DOM editor as before. Throws why it cannot open, or
  * `signal`'s reason once it aborts: the read cannot stop part way, so its result is dropped (closing the helper would also end a
@@ -154,16 +172,45 @@ export async function openWordFile(name, source) {
   const card = startOpening(name, { stage: 'Reading the file', cancel: () => ctl.abort() });
   let read = null;
   let engine = null;
+  let bytes = null;
   try {
-    const bytes = source instanceof Blob ? new Uint8Array(await source.arrayBuffer()) : source;
+    bytes = source instanceof Blob ? new Uint8Array(await source.arrayBuffer()) : source;
     if (ctl.signal.aborted) throw ctl.signal.reason;
     stepOpening(card, { stage: 'Reading the document' });
-    if (wordSettings(getState().settings).canvasEngine) engine = await engineRead(name, bytes, ctl.signal);
+    engine = await engineRead(name, bytes, ctl.signal);
     if (!engine) read = await readWordFile(name, bytes, { settings: getState().settings, signal: ctl.signal });
   } catch (e) {
-    if (ctl.signal.aborted) endOpening(card);
-    else failOpening(name, e.message);
-    return null;
+    if (ctl.signal.aborted) {
+      endOpening(card);
+      return null;
+    }
+    if (e.message === 'This Word file is password protected.' && bytes) {
+      let errMsg = '';
+      while (true) {
+        const pw = await promptOpenPassword(name, errMsg);
+        if (pw === undefined) {
+          failOpening(name, e.message);
+          return null;
+        }
+        if (pw === null) {
+          endOpening(card);
+          return null;
+        }
+        try {
+          engine = await engineHost().helper().call('engineFormWithPassword', [bytes, kindOf(name), pw]);
+          break;
+        } catch (err) {
+          if (/password|incorrect/i.test(err?.message ?? '')) errMsg = 'The password is incorrect.';
+          else {
+            failOpening(name, err?.message || String(err));
+            return null;
+          }
+        }
+      }
+    } else {
+      failOpening(name, e.message);
+      return null;
+    }
   }
   // Cancelled while the reader ran on the page (no worker could start), which cannot stop part way.
   if (ctl.signal.aborted) {

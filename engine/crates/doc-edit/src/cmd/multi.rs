@@ -22,9 +22,9 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use serde_json::{Value, json};
 use ew_doc::edit::Fragment;
 use ew_doc::{PartKind, Pos, StoryRef};
-use serde_json::{Value, json};
 
 use super::{parse_pos, pos_json, sel_result};
 use crate::{CmdError, CmdResult, CommandSpec, Multi, Selection, Session, p};
@@ -69,8 +69,16 @@ pub fn specs() -> Vec<CommandSpec> {
 /// `edit.findInPlaces`.
 fn places(s: &Session) -> Value {
     let selected = !s.sel.is_collapsed() || !s.other_ranges().is_empty();
-    let stories = STORY_PLACES.iter().filter(|(_, kinds)| !stories_of(s, kinds).is_empty()).map(|(name, _)| *name);
-    let all: Vec<&str> = selected.then_some("selection").into_iter().chain(["main"]).chain(stories).collect();
+    let stories = STORY_PLACES
+        .iter()
+        .filter(|(_, kinds)| !stories_of(s, kinds).is_empty())
+        .map(|(name, _)| *name);
+    let all: Vec<&str> = selected
+        .then_some("selection")
+        .into_iter()
+        .chain(["main"])
+        .chain(stories)
+        .collect();
     json!({"places": all})
 }
 
@@ -81,7 +89,12 @@ fn stories_of(s: &Session, kinds: &[PartKind]) -> Vec<StoryRef> {
     if kinds == [PartKind::TextBox] {
         return s.doc.counted_stories().into_iter().filter(is).collect();
     }
-    s.doc.parts.keys().map(|id| StoryRef::Part(*id)).filter(is).collect()
+    s.doc
+        .parts
+        .keys()
+        .map(|id| StoryRef::Part(*id))
+        .filter(is)
+        .collect()
 }
 
 /// Find In: `edit.advancedFind` with `in` (edit.rs, once it has read the search options) → {count, matches (the first 200),
@@ -102,7 +115,12 @@ pub(crate) fn find_in(s: &mut Session, v: &Value) -> CmdResult {
         }
         "selection" => {
             // Every range, in document order and apart from one another (`set` joins any that overlap).
-            let ranges: Vec<(Pos, Pos)> = s.multi_ranges().unwrap_or_else(|| vec![s.sel.ordered()]).into_iter().filter(|(a, b)| a != b).collect();
+            let ranges: Vec<(Pos, Pos)> = s
+                .multi_ranges()
+                .unwrap_or_else(|| vec![s.sel.ordered()])
+                .into_iter()
+                .filter(|(a, b)| a != b)
+                .collect();
             let Some(story) = ranges.first().map(|(a, _)| a.story) else {
                 return Err(CmdError::Params("`in: selection` needs a selection".into()));
             };
@@ -129,7 +147,11 @@ pub(crate) fn find_in(s: &mut Session, v: &Value) -> CmdResult {
             (first, n)
         }
     };
-    let matches: Vec<Value> = found.iter().take(200).map(|(a, b)| json!({"start": pos_json(a), "end": pos_json(b)})).collect();
+    let matches: Vec<Value> = found
+        .iter()
+        .take(200)
+        .map(|(a, b)| json!({"start": pos_json(a), "end": pos_json(b)}))
+        .collect();
     let mut out = json!({"count": count, "matches": matches, "highlight": s.find.highlight});
     if let Some(StoryRef::Part(part)) = found.first().map(|(a, _)| a.story)
         && let Some((&id, c)) = s.doc.comments.iter().find(|(_, c)| c.part == part)
@@ -137,14 +159,25 @@ pub(crate) fn find_in(s: &mut Session, v: &Value) -> CmdResult {
         // The thread's first comment: a reply's card is its thread's.
         let (mut top, mut parent) = (id, c.parent);
         for _ in 0..s.doc.comments.len() {
-            let Some(up) = parent.filter(|p| s.doc.comments.contains_key(p)) else { break };
+            let Some(up) = parent.filter(|p| s.doc.comments.contains_key(p)) else {
+                break;
+            };
             (top, parent) = (up, s.doc.comments.get(&up).and_then(|c| c.parent));
         }
         out["comment"] = json!(top);
         out["inComment"] = json!(id);
     }
     if p::bool(v, "select") == Some(true) && !found.is_empty() {
-        set(s, found.iter().map(|(a, b)| Selection { anchor: a.clone(), focus: b.clone() }).collect());
+        set(
+            s,
+            found
+                .iter()
+                .map(|(a, b)| Selection {
+                    anchor: a.clone(),
+                    focus: b.clone(),
+                })
+                .collect(),
+        );
     }
     s.find.current = 0;
     s.find.results = found;
@@ -153,15 +186,26 @@ pub(crate) fn find_in(s: &mut Session, v: &Value) -> CmdResult {
 
 /// Runs a command with the ranges of a multiple selection in mind (called by `Session::run` for every command), then
 /// through the column block's dispatch (column.rs), which a multiple selection never meets: making either moves the selection.
-pub(crate) fn dispatch(s: &mut Session, id: &str, mutates: bool, run: fn(&mut Session, &Value) -> CmdResult, v: &Value) -> CmdResult {
+pub(crate) fn dispatch(
+    s: &mut Session,
+    id: &str,
+    mutates: bool,
+    run: fn(&mut Session, &Value) -> CmdResult,
+    v: &Value,
+) -> CmdResult {
     let column = super::column::dispatch;
     // Ranges the selection has moved away from are gone.
     if s.multi.as_ref().is_some_and(|m| m.sel != s.sel) {
         s.multi = None;
     }
-    let Some(m) = s.multi.clone() else { return column(s, id, mutates, run, v) };
+    let Some(m) = s.multi.clone() else {
+        return column(s, id, mutates, run, v);
+    };
     // A gesture that adds a range goes on (a Ctrl+drag, the sentence of a Ctrl+click): the active range moves, the others stay.
-    if p::bool(v, "keep") == Some(true) && id != "select.add" && (id.starts_with("select.") || id.starts_with("caret.")) {
+    if p::bool(v, "keep") == Some(true)
+        && id != "select.add"
+        && (id.starts_with("select.") || id.starts_with("caret."))
+    {
         let r = column(s, id, mutates, run, v)?;
         if s.sel == m.sel {
             s.multi = Some(m);
@@ -195,8 +239,14 @@ pub(crate) fn dispatch(s: &mut Session, id: &str, mutates: bool, run: fn(&mut Se
 /// back or repeat a step on them. Commands under those prefixes that move text (a paragraph up, a sort) or put a field in
 /// act on the active range alone.
 fn every_range(id: &str) -> bool {
-    matches!(id, "edit.undo" | "edit.redo" | "edit.undoTo" | "edit.repeat")
-        || (id.starts_with("format.") && !matches!(id, "format.enclose" | "format.combineCharacters" | "format.phonetic"))
+    matches!(
+        id,
+        "edit.undo" | "edit.redo" | "edit.undoTo" | "edit.repeat"
+    ) || (id.starts_with("format.")
+        && !matches!(
+            id,
+            "format.enclose" | "format.combineCharacters" | "format.phonetic"
+        ))
         || (id.starts_with("para.") && !matches!(id, "para.moveUp" | "para.moveDown" | "para.sort"))
 }
 
@@ -216,7 +266,11 @@ fn keep(s: &mut Session, mut others: Vec<Selection>) {
         let (x, y) = r.ordered();
         x.story == a.story && !(x < b && a < y) && !(r.is_collapsed() && a == b && x == a)
     });
-    s.multi = (!others.is_empty()).then(|| Multi { sel: s.sel.clone(), others: Arc::new(others), id: NEXT_ID.fetch_add(1, Ordering::Relaxed) });
+    s.multi = (!others.is_empty()).then(|| Multi {
+        sel: s.sel.clone(),
+        others: Arc::new(others),
+        id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+    });
 }
 
 /// `list` with overlapping ranges joined, in the order given when none overlap (the order selected, which Copy keeps), else
@@ -224,22 +278,34 @@ fn keep(s: &mut Session, mut others: Vec<Selection>) {
 fn disjoint(list: Vec<Selection>) -> Vec<Selection> {
     let mut spans: Vec<(Pos, Pos)> = list.iter().map(Selection::ordered).collect();
     spans.sort();
-    if spans.windows(2).all(|w| matches!(w, [(_, b), (x, _)] if b <= x)) {
+    if spans
+        .windows(2)
+        .all(|w| matches!(w, [(_, b), (x, _)] if b <= x))
+    {
         return list;
     }
     let mut out: Vec<Selection> = Vec::with_capacity(spans.len());
     for (x, y) in spans {
         match out.last_mut() {
             Some(last) if x < last.focus => last.focus = last.focus.clone().max(y),
-            _ => out.push(Selection { anchor: x, focus: y }),
+            _ => out.push(Selection {
+                anchor: x,
+                focus: y,
+            }),
         }
     }
     out
 }
 
 fn range_of(v: &Value) -> Result<(Pos, Pos), CmdError> {
-    let a = v.get("anchor").and_then(parse_pos).ok_or_else(|| CmdError::Params("bad `anchor`".into()))?;
-    let b = v.get("focus").and_then(parse_pos).ok_or_else(|| CmdError::Params("bad `focus`".into()))?;
+    let a = v
+        .get("anchor")
+        .and_then(parse_pos)
+        .ok_or_else(|| CmdError::Params("bad `anchor`".into()))?;
+    let b = v
+        .get("focus")
+        .and_then(parse_pos)
+        .ok_or_else(|| CmdError::Params("bad `focus`".into()))?;
     Ok((a, b))
 }
 
@@ -251,21 +317,32 @@ fn add(s: &mut Session, v: &Value) -> CmdResult {
     if !s.sel.is_collapsed() {
         others.push(s.sel.clone());
     }
-    s.sel = Selection { anchor: s.doc.clamp(&a), focus: s.doc.clamp(&b) };
+    s.sel = Selection {
+        anchor: s.doc.clamp(&a),
+        focus: s.doc.clamp(&b),
+    };
     keep(s, others);
     Ok(count(s))
 }
 
 /// `select.ranges`: the host's ranges (the registry's x.selection.multi).
 fn ranges(s: &mut Session, v: &Value) -> CmdResult {
-    let list = v.get("ranges").and_then(Value::as_array).ok_or_else(|| CmdError::Params("`ranges` must be an array".into()))?;
+    let list = v
+        .get("ranges")
+        .and_then(Value::as_array)
+        .ok_or_else(|| CmdError::Params("`ranges` must be an array".into()))?;
     if list.is_empty() || list.len() > MAX_RANGES {
-        return Err(CmdError::Params(format!("`ranges` holds 1 to {MAX_RANGES} ranges")));
+        return Err(CmdError::Params(format!(
+            "`ranges` holds 1 to {MAX_RANGES} ranges"
+        )));
     }
     let mut out = Vec::with_capacity(list.len());
     for r in list {
         let (a, b) = range_of(r)?;
-        out.push(Selection { anchor: s.doc.clamp(&a), focus: s.doc.clamp(&b) });
+        out.push(Selection {
+            anchor: s.doc.clamp(&a),
+            focus: s.doc.clamp(&b),
+        });
     }
     set(s, out);
     Ok(count(s))
@@ -277,8 +354,12 @@ fn count(s: &Session) -> Value {
 }
 
 fn list(s: &Session) -> Value {
-    let all: Vec<Value> =
-        s.other_ranges().iter().chain([&s.sel]).map(|r| json!({"anchor": pos_json(&r.anchor), "focus": pos_json(&r.focus)})).collect();
+    let all: Vec<Value> = s
+        .other_ranges()
+        .iter()
+        .chain([&s.sel])
+        .map(|r| json!({"anchor": pos_json(&r.anchor), "focus": pos_json(&r.focus)}))
+        .collect();
     json!({"ranges": all})
 }
 
@@ -290,10 +371,19 @@ fn select_style(s: &mut Session, v: &Value) -> CmdResult {
     let story = StoryRef::Body;
     let mut found = Vec::new();
     for path in s.doc.para_paths(story) {
-        let Some(para) = s.doc.para(story, &path) else { continue };
-        let at = |off| Pos { story, path: path.clone(), off };
+        let Some(para) = s.doc.para(story, &path) else {
+            continue;
+        };
+        let at = |off| Pos {
+            story,
+            path: path.clone(),
+            off,
+        };
         if para.props.style.as_deref().unwrap_or("Normal") == id {
-            found.push(Selection { anchor: at(0), focus: at(para.len()) });
+            found.push(Selection {
+                anchor: at(0),
+                focus: at(para.len()),
+            });
             continue;
         }
         let mut open = None;
@@ -301,14 +391,20 @@ fn select_style(s: &mut Session, v: &Value) -> CmdResult {
             match (c.style.as_deref() == Some(id), open) {
                 (true, None) => open = Some(r.start),
                 (false, Some(start)) => {
-                    found.push(Selection { anchor: at(start), focus: at(r.start) });
+                    found.push(Selection {
+                        anchor: at(start),
+                        focus: at(r.start),
+                    });
                     open = None;
                 }
                 _ => {}
             }
         }
         if let Some(start) = open {
-            found.push(Selection { anchor: at(start), focus: at(para.len()) });
+            found.push(Selection {
+                anchor: at(start),
+                focus: at(para.len()),
+            });
         }
     }
     let n = found.len();
@@ -320,7 +416,13 @@ fn select_style(s: &mut Session, v: &Value) -> CmdResult {
 
 /// Copy and Cut: every range in the order selected, a paragraph mark between them.
 fn copy(s: &mut Session) -> CmdResult {
-    let pieces: Vec<(Pos, Pos)> = s.other_ranges().iter().chain([&s.sel]).map(Selection::ordered).filter(|(a, b)| a != b).collect();
+    let pieces: Vec<(Pos, Pos)> = s
+        .other_ranges()
+        .iter()
+        .chain([&s.sel])
+        .map(Selection::ordered)
+        .filter(|(a, b)| a != b)
+        .collect();
     let mut frag = Fragment::default();
     for (a, b) in &pieces {
         let f = s.doc.copy_range(a, b);
@@ -343,7 +445,10 @@ fn delete(s: &mut Session) -> Result<(), CmdError> {
     s.multi = None;
     let mut at = s.sel.ordered().0;
     for (a, b) in ranges.into_iter().rev().filter(|(a, b)| a != b) {
-        s.sel = Selection { anchor: a, focus: b };
+        s.sel = Selection {
+            anchor: a,
+            focus: b,
+        };
         at = super::delete_selection(s)?;
     }
     s.sel = Selection::caret(at);
@@ -354,6 +459,10 @@ fn delete(s: &mut Session) -> Result<(), CmdError> {
 
 /// A command that reads the selection itself (Change Case, Clear All Formatting): once per range, then the ranges are
 /// selected again.
+#[expect(
+    clippy::expect_used,
+    reason = "the session's own selection is in the list, so each_range cannot empty it"
+)]
 fn each(s: &mut Session, run: Run, v: &Value, m: Multi) -> CmdResult {
     let mut all: Vec<Selection> = m.others.iter().cloned().chain([s.sel.clone()]).collect();
     s.multi = None;
@@ -372,7 +481,13 @@ fn each(s: &mut Session, run: Run, v: &Value, m: Multi) -> CmdResult {
 /// the byte length of its range's last paragraph (a case change: ſ to S, İ to i̇) moves every position of `ranges` and `more`
 /// at or after the range's end there, which keeps each range, its own end included, on its text. The selection is left as the
 /// last run left it.
-pub(crate) fn each_range(s: &mut Session, run: Run, v: &Value, ranges: &mut [Selection], more: &mut [Pos]) -> Result<(), CmdError> {
+pub(crate) fn each_range(
+    s: &mut Session,
+    run: Run,
+    v: &Value,
+    ranges: &mut [Selection],
+    more: &mut [Pos],
+) -> Result<(), CmdError> {
     let mut order: Vec<usize> = (0..ranges.len()).collect();
     order.sort_by(|&i, &j| ranges[j].ordered().cmp(&ranges[i].ordered()));
     for i in order {
@@ -382,11 +497,18 @@ pub(crate) fn each_range(s: &mut Session, run: Run, v: &Value, ranges: &mut [Sel
         }
         let len = |s: &Session| s.doc.para_at(&b).map_or(0, |p| p.len());
         let before = len(s);
-        s.sel = Selection { anchor: a, focus: b.clone() };
+        s.sel = Selection {
+            anchor: a,
+            focus: b.clone(),
+        };
         run(s, v)?;
         let after = len(s);
         if after != before {
-            for p in ranges.iter_mut().flat_map(|r| [&mut r.anchor, &mut r.focus]).chain(more.iter_mut()) {
+            for p in ranges
+                .iter_mut()
+                .flat_map(|r| [&mut r.anchor, &mut r.focus])
+                .chain(more.iter_mut())
+            {
                 if p.story == b.story && p.path == b.path && p.off >= b.off {
                     p.off = (p.off + after).saturating_sub(before);
                 }
@@ -398,9 +520,9 @@ pub(crate) fn each_range(s: &mut Session, run: Run, v: &Value, ranges: &mut [Sel
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{Value, json};
     use ew_doc::props::Align;
     use ew_doc::{Pos, StoryRef};
-    use serde_json::{Value, json};
 
     use crate::Session;
 
@@ -427,22 +549,38 @@ mod tests {
 
     /// Selects block `b`'s `from..to`, then adds each of `more` as another range.
     fn pick(s: &mut Session, b: usize, from: usize, to: usize, more: &[(usize, usize, usize)]) {
-        run(s, "select.range", json!({"anchor": at(b, from), "focus": at(b, to)}));
+        run(
+            s,
+            "select.range",
+            json!({"anchor": at(b, from), "focus": at(b, to)}),
+        );
         for (b, from, to) in more {
-            run(s, "select.add", json!({"anchor": at(*b, *from), "focus": at(*b, *to)}));
+            run(
+                s,
+                "select.add",
+                json!({"anchor": at(*b, *from), "focus": at(*b, *to)}),
+            );
         }
     }
 
     fn texts(s: &Session) -> Vec<String> {
-        s.doc.plain_text(StoryRef::Body).split('\n').map(str::to_string).collect()
+        s.doc
+            .plain_text(StoryRef::Body)
+            .split('\n')
+            .map(str::to_string)
+            .collect()
     }
 
     fn bold(s: &Session, b: usize, off: usize) -> bool {
-        s.doc.para_at(&Pos::body(b, off)).is_some_and(|p| p.props_of_char(off).bold == Some(true))
+        s.doc
+            .para_at(&Pos::body(b, off))
+            .is_some_and(|p| p.props_of_char(off).bold == Some(true))
     }
 
     fn count(s: &mut Session) -> usize {
-        run(s, "select.list", json!({}))["ranges"].as_array().map_or(0, Vec::len)
+        run(s, "select.list", json!({}))["ranges"]
+            .as_array()
+            .map_or(0, Vec::len)
     }
 
     #[test]
@@ -451,10 +589,16 @@ mod tests {
         pick(&mut s, 0, 0, 5, &[(0, 11, 16)]); // alpha, gamma
         assert_eq!(count(&mut s), 2);
         run(&mut s, "format.bold", json!({}));
-        assert!(bold(&s, 0, 1) && bold(&s, 0, 12) && !bold(&s, 0, 7), "alpha and gamma bold, beta not");
+        assert!(
+            bold(&s, 0, 1) && bold(&s, 0, 12) && !bold(&s, 0, 7),
+            "alpha and gamma bold, beta not"
+        );
         assert_eq!(count(&mut s), 2, "formatting keeps both ranges");
         run(&mut s, "edit.undo", json!({}));
-        assert!(!bold(&s, 0, 1) && !bold(&s, 0, 12), "one Undo takes both back");
+        assert!(
+            !bold(&s, 0, 1) && !bold(&s, 0, 12),
+            "one Undo takes both back"
+        );
         assert_eq!(count(&mut s), 2, "Undo brings both ranges back");
         run(&mut s, "edit.redo", json!({}));
         assert!(bold(&s, 0, 1) && bold(&s, 0, 12));
@@ -468,9 +612,15 @@ mod tests {
         run(&mut s, "format.bold", json!({}));
         pick(&mut s, 0, 11, 16, &[(0, 0, 5)]); // the bold range is the active one
         run(&mut s, "format.bold", json!({}));
-        assert!(bold(&s, 0, 1) && bold(&s, 0, 12), "Bold over a bold and a plain range bolds both");
+        assert!(
+            bold(&s, 0, 1) && bold(&s, 0, 12),
+            "Bold over a bold and a plain range bolds both"
+        );
         run(&mut s, "format.bold", json!({}));
-        assert!(!bold(&s, 0, 1) && !bold(&s, 0, 12), "and again takes it off both");
+        assert!(
+            !bold(&s, 0, 1) && !bold(&s, 0, 12),
+            "and again takes it off both"
+        );
     }
 
     #[test]
@@ -479,7 +629,10 @@ mod tests {
         pick(&mut s, 0, 0, 2, &[(2, 1, 3)]);
         run(&mut s, "para.alignCenter", json!({}));
         let align = |s: &Session, b| s.doc.para_at(&Pos::body(b, 0)).and_then(|p| p.props.align);
-        assert_eq!((align(&s, 0), align(&s, 1), align(&s, 2)), (Some(Align::Center), None, Some(Align::Center)));
+        assert_eq!(
+            (align(&s, 0), align(&s, 1), align(&s, 2)),
+            (Some(Align::Center), None, Some(Align::Center))
+        );
     }
 
     #[test]
@@ -487,7 +640,11 @@ mod tests {
         let mut s = session(&["alpha beta gamma delta"]);
         pick(&mut s, 0, 11, 16, &[(0, 0, 5)]); // gamma first, then alpha
         let r = run(&mut s, "edit.copy", json!({}));
-        assert_eq!(r["text"].as_str().map(|t| t.replace("\r\n", "\n")), Some("gamma\nalpha".into()), "a paragraph mark between pieces");
+        assert_eq!(
+            r["text"].as_str().map(|t| t.replace("\r\n", "\n")),
+            Some("gamma\nalpha".into()),
+            "a paragraph mark between pieces"
+        );
         run(&mut s, "edit.cut", json!({}));
         assert_eq!(texts(&s), [" beta  delta"]);
         assert_eq!(count(&mut s), 1);
@@ -499,11 +656,19 @@ mod tests {
         pick(&mut s, 0, 0, 6, &[(0, 11, 17)]);
         run(&mut s, "text.delete", json!({}));
         assert_eq!(texts(&s), ["beta delta"]);
-        assert_eq!(s.sel.focus, Pos::body(0, 0), "the caret where the first range was");
+        assert_eq!(
+            s.sel.focus,
+            Pos::body(0, 0),
+            "the caret where the first range was"
+        );
         run(&mut s, "edit.undo", json!({}));
         assert_eq!(count(&mut s), 2);
         run(&mut s, "text.insert", json!({"text": "X"}));
-        assert_eq!(texts(&s), ["alpha beta Xdelta"], "typing replaces the active range alone");
+        assert_eq!(
+            texts(&s),
+            ["alpha beta Xdelta"],
+            "typing replaces the active range alone"
+        );
         assert_eq!(count(&mut s), 1, "and the others are deselected");
     }
 
@@ -511,9 +676,17 @@ mod tests {
     fn moving_the_caret_drops_the_other_ranges_and_a_gesture_keeps_them() {
         let mut s = session(&["One two. Three four. Five six."]);
         pick(&mut s, 0, 0, 3, &[]);
-        run(&mut s, "select.add", json!({"anchor": at(0, 15), "focus": at(0, 15)}));
+        run(
+            &mut s,
+            "select.add",
+            json!({"anchor": at(0, 15), "focus": at(0, 15)}),
+        );
         run(&mut s, "select.sentence", json!({"keep": true}));
-        assert_eq!(count(&mut s), 2, "Ctrl+click: the sentence joins the first range");
+        assert_eq!(
+            count(&mut s),
+            2,
+            "Ctrl+click: the sentence joins the first range"
+        );
         assert_eq!(s.selected_text().replace("\r\n", "\n"), "One\nThree four. ");
         run(&mut s, "caret.right", json!({}));
         assert_eq!(count(&mut s), 1);
@@ -526,14 +699,30 @@ mod tests {
         run(&mut s, "format.italic", json!({}));
         run(&mut s, "caret.docStart", json!({}));
         let r = run(&mut s, "select.similar", json!({}));
-        assert_eq!((r["ranges"].as_u64(), count(&mut s)), (Some(3), 3), "each italic stretch");
+        assert_eq!(
+            (r["ranges"].as_u64(), count(&mut s)),
+            (Some(3), 3),
+            "each italic stretch"
+        );
         run(&mut s, "caret.docStart", json!({}));
-        let r = run(&mut s, "edit.advancedFind", json!({"text": "a", "select": true}));
-        assert_eq!((r["count"].as_u64(), count(&mut s)), (Some(6), 6), "Find In selects every match");
+        let r = run(
+            &mut s,
+            "edit.advancedFind",
+            json!({"text": "a", "select": true}),
+        );
+        assert_eq!(
+            (r["count"].as_u64(), count(&mut s)),
+            (Some(6), 6),
+            "Find In selects every match"
+        );
         run(&mut s, "caret.docStart", json!({}));
         run(&mut s, "para.style", json!({"style": "Heading1"}));
         let r = run(&mut s, "select.style", json!({"style": "Normal"}));
-        assert_eq!((r["count"].as_u64(), count(&mut s)), (Some(1), 1), "one Normal paragraph left");
+        assert_eq!(
+            (r["count"].as_u64(), count(&mut s)),
+            (Some(1), 1),
+            "one Normal paragraph left"
+        );
         let r = run(&mut s, "select.style", json!({"style": "Heading1"}));
         assert_eq!(r["count"].as_u64(), Some(1));
     }
@@ -562,7 +751,10 @@ mod tests {
         let mut s = session(&["İSTANBUL VE EV"]);
         pick(&mut s, 0, 0, 9, &[(0, 13, 15)]); // İSTANBUL, EV
         run(&mut s, "format.changeCase", json!({"mode": "lower"}));
-        assert_eq!(s.selected_text().replace("\r\n", "\n"), "i\u{307}stanbul\nev");
+        assert_eq!(
+            s.selected_text().replace("\r\n", "\n"),
+            "i\u{307}stanbul\nev"
+        );
     }
 
     #[test]
@@ -573,8 +765,22 @@ mod tests {
         pick(&mut s, 0, 1, 2, &[(2, 1, 2)]);
         run(&mut s, "styles.apply", json!({"style": "Heading 1"}));
         let p = |s: &Session, b| s.doc.para_at(&Pos::body(b, 0)).cloned().unwrap();
-        assert_eq!((p(&s, 0).props.style, p(&s, 1).props.style, p(&s, 2).props.style), (Some("Heading1".into()), None, Some("Heading1".into())));
-        assert_eq!((p(&s, 0).props_of_char(1).size, p(&s, 2).props_of_char(1).size), (None, None), "direct size cleared in both");
+        assert_eq!(
+            (
+                p(&s, 0).props.style,
+                p(&s, 1).props.style,
+                p(&s, 2).props.style
+            ),
+            (Some("Heading1".into()), None, Some("Heading1".into()))
+        );
+        assert_eq!(
+            (
+                p(&s, 0).props_of_char(1).size,
+                p(&s, 2).props_of_char(1).size
+            ),
+            (None, None),
+            "direct size cleared in both"
+        );
         assert_eq!(count(&mut s), 2);
     }
 
@@ -586,7 +792,14 @@ mod tests {
     /// as `every_range` decides) or move them with the text.
     #[test]
     fn every_command_that_keeps_the_ranges_keeps_them_on_their_text() {
-        let base = session(&["Alpha beta gamma.", "Delta epsilon.", "Zeta eta theta.", "Iota kappa lambda."]).doc.clone();
+        let base = session(&[
+            "Alpha beta gamma.",
+            "Delta epsilon.",
+            "Zeta eta theta.",
+            "Iota kappa lambda.",
+        ])
+        .doc
+        .clone();
         let range = |(b0, o0): (usize, usize), (b1, o1): (usize, usize)| json!({"anchor": at(b0, o0), "focus": at(b1, o1)});
         // beta; epsilon. to Zeta (two paragraphs); kappa, the active one.
         let ranges = json!({"ranges": [range((0, 6), (0, 10)), range((1, 6), (2, 4)), range((3, 5), (3, 10))]});
@@ -605,15 +818,22 @@ mod tests {
             json!({"by": 1}),
         ];
         let texts = |s: &Session| -> Vec<String> {
-            s.other_ranges().iter().chain([&s.sel]).map(|r| {
-                let (a, b) = r.ordered();
-                s.doc.copy_range(&a, &b).plain_text().to_lowercase()
-            }).collect()
+            s.other_ranges()
+                .iter()
+                .chain([&s.sel])
+                .map(|r| {
+                    let (a, b) = r.ordered();
+                    s.doc.copy_range(&a, &b).plain_text().to_lowercase()
+                })
+                .collect()
         };
         let (mut kept, mut moved) = (0, Vec::new());
         for spec in crate::cmd::registry().all() {
             // These reach outside the session (files), as in hostile_params_never_panic.
-            if spec.id.starts_with("file.") || spec.id == "insert.picture" || spec.id == "insert.textFromFile" {
+            if spec.id.starts_with("file.")
+                || spec.id == "insert.picture"
+                || spec.id == "insert.textFromFile"
+            {
                 continue;
             }
             for v in &args {
@@ -632,8 +852,15 @@ mod tests {
                 }
             }
         }
-        assert!(moved.is_empty(), "commands that kept the ranges but moved text under them:\n{}", moved.join("\n"));
-        assert!(kept > 500, "only {kept} command and argument pairs kept the ranges: the test no longer reaches the commands it checks");
+        assert!(
+            moved.is_empty(),
+            "commands that kept the ranges but moved text under them:\n{}",
+            moved.join("\n")
+        );
+        assert!(
+            kept > 500,
+            "only {kept} command and argument pairs kept the ranges: the test no longer reaches the commands it checks"
+        );
     }
 
     #[test]
@@ -641,19 +868,35 @@ mod tests {
         // The column block's rows go through the same walk (`each_range`): ſ (2 bytes) upper-cases to S (1 byte).
         // An x leads each paragraph, so AutoCorrect's capital (the first paragraph's) falls outside the block.
         let mut s = session(&["xſab", "xſab"]);
-        let c = run(&mut s, "select.column", json!({"anchor": at(0, 1), "focus": at(1, 4)}));
+        let c = run(
+            &mut s,
+            "select.column",
+            json!({"anchor": at(0, 1), "focus": at(1, 4)}),
+        );
         assert_eq!(c["rows"], json!(["ſa", "ſa"]));
         let r = run(&mut s, "format.changeCase", json!({"mode": "upper"}));
         assert_eq!(texts(&s), ["XSAb", "xSAb"]);
-        assert_eq!(r["rows"], json!(["SA", "SA"]), "each row still holds the two letters it held");
+        assert_eq!(
+            r["rows"],
+            json!(["SA", "SA"]),
+            "each row still holds the two letters it held"
+        );
     }
 
     #[test]
     fn find_in_the_selection_searches_every_range() {
         let mut s = session(&["one cat", "two cat", "three cat"]);
         pick(&mut s, 0, 0, 7, &[(2, 0, 9)]); // the first and last paragraphs
-        let r = run(&mut s, "edit.advancedFind", json!({"text": "cat", "in": "selection", "select": true}));
-        assert_eq!(r["count"].as_u64(), Some(2), "a match in each range, none in the paragraph between");
+        let r = run(
+            &mut s,
+            "edit.advancedFind",
+            json!({"text": "cat", "in": "selection", "select": true}),
+        );
+        assert_eq!(
+            r["count"].as_u64(),
+            Some(2),
+            "a match in each range, none in the paragraph between"
+        );
         assert_eq!(s.selected_text().replace("\r\n", "\n"), "cat\ncat");
     }
 
@@ -663,44 +906,115 @@ mod tests {
         run(&mut s, "insert.header", json!({"text": "cat and cat"}));
         run(&mut s, "caret.docStart", json!({}));
         let places = run(&mut s, "edit.findInPlaces", json!({}));
-        assert_eq!(places["places"], json!(["main", "headers"]), "no selection, and the one kind of story the document holds");
-        let r = run(&mut s, "edit.advancedFind", json!({"text": "cat", "in": "headers", "select": true}));
+        assert_eq!(
+            places["places"],
+            json!(["main", "headers"]),
+            "no selection, and the one kind of story the document holds"
+        );
+        let r = run(
+            &mut s,
+            "edit.advancedFind",
+            json!({"text": "cat", "in": "headers", "select": true}),
+        );
         assert_eq!(r["count"].as_u64(), Some(2));
-        assert!(s.in_header_footer(), "the matches are selected in the header");
+        assert!(
+            s.in_header_footer(),
+            "the matches are selected in the header"
+        );
         assert_eq!(s.selected_text().replace("\r\n", "\n"), "cat\ncat");
-        assert!(s.run("edit.advancedFind", &json!({"text": "cat", "in": "footnotes"})).is_ok_and(|r| r["count"] == 0), "a kind the document lacks finds nothing");
-        assert!(s.run("edit.advancedFind", &json!({"text": "cat", "in": "margins"})).is_err());
+        assert!(
+            s.run(
+                "edit.advancedFind",
+                &json!({"text": "cat", "in": "footnotes"})
+            )
+            .is_ok_and(|r| r["count"] == 0),
+            "a kind the document lacks finds nothing"
+        );
+        assert!(
+            s.run(
+                "edit.advancedFind",
+                &json!({"text": "cat", "in": "margins"})
+            )
+            .is_err()
+        );
     }
 
     #[test]
     fn find_in_text_boxes_searches_the_main_document_s_only() {
         let mut s = session(&["cat in the body"]);
         run(&mut s, "insert.header", json!({"text": "Head"}));
-        run(&mut s, "insert.textBox", json!({"text": "a cat in the header's box"}));
+        run(
+            &mut s,
+            "insert.textBox",
+            json!({"text": "a cat in the header's box"}),
+        );
         run(&mut s, "caret.set", json!({"pos": at(0, 0)}));
-        run(&mut s, "insert.textBox", json!({"text": "a cat in the body's box"}));
+        run(
+            &mut s,
+            "insert.textBox",
+            json!({"text": "a cat in the body's box"}),
+        );
         run(&mut s, "caret.docStart", json!({}));
-        let r = run(&mut s, "edit.advancedFind", json!({"text": "cat", "in": "textBoxes", "select": true}));
-        assert_eq!(r["count"].as_u64(), Some(1), "Word's Text Boxes in Main Document: the header's box is not one");
-        let StoryRef::Part(part) = s.sel.focus.story else { panic!("the match is selected in a text box") };
-        assert_eq!(s.doc.plain_text(StoryRef::Part(part)), "a cat in the body's box");
+        let r = run(
+            &mut s,
+            "edit.advancedFind",
+            json!({"text": "cat", "in": "textBoxes", "select": true}),
+        );
+        assert_eq!(
+            r["count"].as_u64(),
+            Some(1),
+            "Word's Text Boxes in Main Document: the header's box is not one"
+        );
+        let StoryRef::Part(part) = s.sel.focus.story else {
+            panic!("the match is selected in a text box")
+        };
+        assert_eq!(
+            s.doc.plain_text(StoryRef::Part(part)),
+            "a cat in the body's box"
+        );
     }
 
     #[test]
     fn find_in_comments_names_the_comment_holding_the_matches() {
         let mut s = session(&["cat in the body"]);
         run(&mut s, "select.all", json!({}));
-        let top = run(&mut s, "review.newComment", json!({"text": "no match here"}))["id"].clone();
-        let reply = run(&mut s, "review.reply", json!({"id": top, "text": "a cat and a cat"}))["id"].clone();
-        let r = run(&mut s, "edit.advancedFind", json!({"text": "cat", "in": "comments", "select": true}));
-        assert_eq!((r["count"].as_u64(), &r["comment"], &r["inComment"]), (Some(2), &top, &reply), "the thread's card, and the reply that holds the matches");
-        assert_eq!(s.selected_text().replace("\r\n", "\n"), "cat\ncat", "Word selects the matches in the comment");
+        let top = run(
+            &mut s,
+            "review.newComment",
+            json!({"text": "no match here"}),
+        )["id"]
+            .clone();
+        let reply = run(
+            &mut s,
+            "review.reply",
+            json!({"id": top, "text": "a cat and a cat"}),
+        )["id"]
+            .clone();
+        let r = run(
+            &mut s,
+            "edit.advancedFind",
+            json!({"text": "cat", "in": "comments", "select": true}),
+        );
+        assert_eq!(
+            (r["count"].as_u64(), &r["comment"], &r["inComment"]),
+            (Some(2), &top, &reply),
+            "the thread's card, and the reply that holds the matches"
+        );
+        assert_eq!(
+            s.selected_text().replace("\r\n", "\n"),
+            "cat\ncat",
+            "Word selects the matches in the comment"
+        );
     }
 
     #[test]
     fn overlapping_ranges_join() {
         let mut s = session(&["alpha beta gamma"]);
-        run(&mut s, "select.ranges", json!({"ranges": [{"anchor": at(0, 0), "focus": at(0, 7)}, {"anchor": at(0, 5), "focus": at(0, 10)}, {"anchor": at(0, 11), "focus": at(0, 16)}]}));
+        run(
+            &mut s,
+            "select.ranges",
+            json!({"ranges": [{"anchor": at(0, 0), "focus": at(0, 7)}, {"anchor": at(0, 5), "focus": at(0, 10)}, {"anchor": at(0, 11), "focus": at(0, 16)}]}),
+        );
         assert_eq!(count(&mut s), 2);
         run(&mut s, "text.delete", json!({}));
         assert_eq!(texts(&s), [" "]);

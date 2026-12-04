@@ -12,7 +12,11 @@ pub struct ProofRun {
 
 impl ProofRun {
     pub(super) fn of(range: std::ops::Range<usize>, rc: &ResolvedChar) -> ProofRun {
-        ProofRun { range, lang: ew_proof::ProofLang::from_tag(rc.lang.as_deref()), skip: rc.no_proof || rc.hidden || rc.link.is_some() }
+        ProofRun {
+            range,
+            lang: ew_proof::ProofLang::from_tag(rc.lang.as_deref()),
+            skip: rc.no_proof || rc.hidden || rc.link.is_some(),
+        }
     }
 }
 
@@ -20,13 +24,18 @@ impl ProofRun {
 /// formatting ([`CellText::chr`]) for a paragraph in a table, as layout resolves it.
 pub fn proof_runs(doc: &Document, p: &Paragraph, table: Option<&CharProps>) -> Vec<ProofRun> {
     let style = p.props.style.as_deref();
-    p.run_ranges().map(|(r, c)| ProofRun::of(r, &doc.styles.resolve_char_in(style, table, c))).collect()
+    p.run_ranges()
+        .map(|(r, c)| ProofRun::of(r, &doc.styles.resolve_char_in(style, table, c)))
+        .collect()
 }
 
 /// The language of the run holding byte `off` (English past the last run).
 pub(super) fn lang_at(runs: &[ProofRun], off: usize) -> ew_proof::ProofLang {
     let k = runs.partition_point(|r| r.range.end <= off);
-    runs.get(k).filter(|r| r.range.start <= off).map(|r| r.lang).unwrap_or_default()
+    runs.get(k)
+        .filter(|r| r.range.start <= off)
+        .map(|r| r.lang)
+        .unwrap_or_default()
 }
 
 /// Spelling and grammar issues in a paragraph, in order: each word in its run's language
@@ -45,14 +54,24 @@ pub fn paragraph_issues(
         return Vec::new();
     }
     let text = proof_text(p);
-    let spans: Vec<(std::ops::Range<usize>, ew_proof::ProofLang)> = runs.iter().map(|r| (r.range.clone(), r.lang)).collect();
-    let skip = |a: usize, b: usize| runs.iter().any(|r| r.skip && r.range.start < b && a < r.range.end);
-    ew_proof::check_text_with(&text, &spans, spelling, grammar, list_item).into_iter().filter(|i| !skip(i.start, i.end)).collect()
+    let spans: Vec<(std::ops::Range<usize>, ew_proof::ProofLang)> =
+        runs.iter().map(|r| (r.range.clone(), r.lang)).collect();
+    let skip = |a: usize, b: usize| {
+        runs.iter()
+            .any(|r| r.skip && r.range.start < b && a < r.range.end)
+    };
+    ew_proof::check_text_with(&text, &spans, spelling, grammar, list_item)
+        .into_iter()
+        .filter(|i| !skip(i.start, i.end))
+        .collect()
 }
 
 /// Whether the paragraph is a list item: its own numbering, or its style's, names a list (not 0).
 pub fn is_list_item(doc: &Document, p: &Paragraph) -> bool {
-    p.props.numbering.or_else(|| doc.styles.resolve_para(&p.props).numbering).is_some_and(|n| n.num != 0)
+    p.props
+        .numbering
+        .or_else(|| doc.styles.resolve_para(&p.props).numbering)
+        .is_some_and(|n| n.num != 0)
 }
 
 /// Spelling and grammar issues as squiggles (start, end, is grammar), less spelling issues overlapping `typing`.

@@ -1,8 +1,15 @@
 use super::object::ink_name;
 use super::{
-    AltText, Anchor, Fill, Float, GradientFlip, GradientKind, InlineObject, PartRels, PathShape, Rgb, ShapeEffects, ShapeKind, W, Wrap, Writer, emu,
-    n, rt,
+    AltText, Anchor, Fill, Float, GradientFlip, GradientKind, InlineObject, PartRels, PathShape,
+    Rgb, ShapeEffects, W, Wrap, Writer, emu, n, rt,
 };
+use ew_doc::fill::PictureFill;
+use ew_doc::freeform::FreePath;
+use ew_doc::shape::{
+    Corners, Geometry, InkMark, Join, LineEnd, Shape, Stroke, Sweep, top_paint,
+};
+use ew_shape::kurbo::{PathEl, Point, QuadBez};
+use ew_shape::{Outline, PartFill};
 
 pub(super) struct DrawingInfo<'a> {
     pub float: &'a Float,
@@ -14,8 +21,26 @@ pub(super) struct DrawingInfo<'a> {
 
 impl Writer<'_> {
     /// A picture's `pic:pic` (the image in `media/{file}`), at `off` in its group (or 0, 0).
-    pub(super) fn pic(&mut self, w: &mut W, o: &InlineObject, file: &str, off: (f32, f32), rels: &mut PartRels) {
-        let InlineObject::Image { media, w: iw, h: ih, alt, crop, float, .. } = o else { return };
+    pub(super) fn pic(
+        &mut self,
+        w: &mut W,
+        o: &InlineObject,
+        file: &str,
+        off: (f32, f32),
+        rels: &mut PartRels,
+    ) {
+        let InlineObject::Image {
+            media,
+            w: iw,
+            h: ih,
+            alt,
+            crop,
+            float,
+            ..
+        } = o
+        else {
+            return;
+        };
         // EasyWriter engine-fidelity-4: a picture linked to a file keeps the link (`r:link`, an external relationship) and,
         // when it has one, its stored data (`r:embed`); linked only, it has no data and no file name.
         let rid = (!file.is_empty()).then(|| rels.add(rt::IMAGE, &format!("media/{file}"), false));
@@ -27,7 +52,10 @@ impl Writer<'_> {
         w.open("pic:nvPicPr", &[]);
         nv_props(w, "pic:cNvPr", "0", file, alt, &float.alt, float.hidden);
         w.open("pic:cNvPicPr", &[]);
-        w.empty("a:picLocks", &[("noChangeAspect", "1"), ("noChangeArrowheads", "1")]);
+        w.empty(
+            "a:picLocks",
+            &[("noChangeAspect", "1"), ("noChangeArrowheads", "1")],
+        );
         w.close("pic:cNvPicPr");
         w.close("pic:nvPicPr");
         w.open("pic:blipFill", &[]);
@@ -40,25 +68,59 @@ impl Writer<'_> {
             Some(rels.add(rel, &format!("media/{file}"), false))
         };
         let svg = rid.is_some() && file.to_ascii_lowercase().ends_with(".svg");
-        let fallback = if svg { part(float.fallback(), rt::IMAGE) } else { None };
-        let layer = if float.adjust().in_pixels() { part(float.layer(), super::picture_look::HDPHOTO) } else { None };
+        let fallback = if svg {
+            part(float.fallback(), rt::IMAGE)
+        } else {
+            None
+        };
+        let layer = if float.adjust().in_pixels() {
+            part(float.layer(), super::picture_look::HDPHOTO)
+        } else {
+            None
+        };
         // EasyWriter engine-pictures-3: the picture Word showed over an HD Photo original, when the picture shows a later change
         // drawn on it, so a reload draws the next change from it.
-        let copy = float.word_copy().filter(|c| layer.is_some() && *media != c.media).and_then(|c| Some((part(Some(&c.media), rt::IMAGE)?, &c.adjust)));
-        let shown = self.doc.media.get(media.as_str()).map_or(&[][..], |b| b.as_slice());
+        let copy = float
+            .word_copy()
+            .filter(|c| layer.is_some() && *media != c.media)
+            .and_then(|c| Some((part(Some(&c.media), rt::IMAGE)?, &c.adjust)));
+        let shown = self
+            .doc
+            .media
+            .get(media.as_str())
+            .map_or(&[][..], |b| b.as_slice());
         let (main, svg_rid) = match (svg, fallback) {
             (true, Some(png)) => (Some(png), rid.clone()),
             // No PNG copy (the SVG could not be drawn): a blip with no picture, as a reader without SVG must not get the SVG.
             (true, None) => (None, rid.clone()),
             _ => (rid.clone(), None),
         };
-        let blip: Vec<(&str, &str)> = [("r:embed", main.as_deref()), ("r:link", link.as_deref())].into_iter().filter_map(|(k, v)| Some((k, v?))).collect();
+        let blip: Vec<(&str, &str)> = [("r:embed", main.as_deref()), ("r:link", link.as_deref())]
+            .into_iter()
+            .filter_map(|(k, v)| Some((k, v?)))
+            .collect();
         let copy = copy.as_ref().map(|(rid, a)| (rid.as_str(), *a, shown));
-        super::picture_look::blip(w, &blip, float.adjust(), layer.as_deref(), svg_rid.as_deref(), copy);
+        super::picture_look::blip(
+            w,
+            &blip,
+            float.adjust(),
+            layer.as_deref(),
+            svg_rid.as_deref(),
+            copy,
+        );
         if crop.iter().any(|c| *c != 0.0) {
             // EasyWriter: negative crops (blank space beside the picture) are written back too.
-            let c = |v: f32| n((ew_geom::finite(v).clamp(-10.0, 1.0) * 100_000.0).round() as i64);
-            w.empty("a:srcRect", &[("l", &c(crop[0])), ("t", &c(crop[1])), ("r", &c(crop[2])), ("b", &c(crop[3]))]);
+            let c =
+                |v: f32| n((ew_geom::finite(v).clamp(-10.0, 1.0) * 100_000.0).round() as i64);
+            w.empty(
+                "a:srcRect",
+                &[
+                    ("l", &c(crop[0])),
+                    ("t", &c(crop[1])),
+                    ("r", &c(crop[2])),
+                    ("b", &c(crop[3])),
+                ],
+            );
         }
         w.open("a:stretch", &[]);
         w.empty("a:fillRect", &[]);
@@ -72,7 +134,10 @@ impl Writer<'_> {
                 w.open("a:prstGeom", &[("prst", s.preset.as_str())]);
                 w.open("a:avLst", &[]);
                 for (n, v) in &s.adj {
-                    w.empty("a:gd", &[("name", n.as_str()), ("fmla", &format!("val {v}"))]);
+                    w.empty(
+                        "a:gd",
+                        &[("name", n.as_str()), ("fmla", &format!("val {v}"))],
+                    );
                 }
                 w.close("a:avLst");
             }
@@ -88,15 +153,44 @@ impl Writer<'_> {
         w.close("pic:pic");
     }
 
-    /// A shape's or text box's `wps:wsp`, at `off` in its group (or 0, 0). In a group it carries
-    /// its own `wps:cNvPr` with drawing id `id`.
-    pub(super) fn wsp(&mut self, w: &mut W, o: &InlineObject, id: Option<&str>, off: (f32, f32), rels: &mut PartRels, depth: usize) {
-        let InlineObject::Shape { kind, w: sw, h: sh, fill, stroke, stroke_width, story, effects, float, freeform, extra } = o else { return };
-        let geom = freeform.as_deref().filter(|_| *kind == ShapeKind::Freeform);
+    /// A shape's or text box's `wps:wsp` with drawing id `id`, at `off` in its group, where it carries its own
+    /// `wps:cNvPr`; `off` is None for a shape that is a drawing of its own (its `wp:docPr` holds the id). A shape its
+    /// DrawingML does not give back goes into the stash under that id as well.
+    pub(super) fn wsp(
+        &mut self,
+        w: &mut W,
+        o: &InlineObject,
+        id: &str,
+        off: Option<(f32, f32)>,
+        rels: &mut PartRels,
+        depth: usize,
+    ) {
+        let InlineObject::Shape {
+            w: sw,
+            h: sh,
+            story,
+            float,
+            opacity,
+            shape,
+            extra,
+        } = o
+        else {
+            return;
+        };
+        let kind = shape.geometry.kind();
+        let ink = ink_of(shape);
         w.open("wps:wsp", &[]);
-        if let Some(id) = id {
-            let name = shape_name(*kind, freeform.as_deref(), id);
-            nv_props(w, "wps:cNvPr", id, &name, &float.alt.text, &float.alt, float.hidden);
+        if off.is_some() {
+            let name = shape_name(ink, id);
+            nv_props(
+                w,
+                "wps:cNvPr",
+                id,
+                &name,
+                &float.alt.text,
+                &float.alt,
+                float.hidden,
+            );
         }
         if kind.is_connector() {
             // A connector's glued ends (ECMA-376 §20.1.2.2.8 `cNvCxnSpPr`).
@@ -105,116 +199,46 @@ impl Writer<'_> {
                 w.open("wps:cNvCnPr", &[]);
                 for (tag, e) in ends {
                     if let Some(e) = e {
-                        w.empty(tag, &[("id", &e.id.to_string()), ("idx", &e.site.to_string())]);
+                        w.empty(
+                            tag,
+                            &[("id", &e.id.to_string()), ("idx", &e.site.to_string())],
+                        );
                     }
                 }
                 w.close("wps:cNvCnPr");
             } else {
                 w.empty("wps:cNvCnPr", &[]);
             }
-        } else if *kind == ShapeKind::TextBox {
+        } else if extra.text_box {
             w.empty("wps:cNvSpPr", &[("txBox", "1")]);
         } else {
             w.empty("wps:cNvSpPr", &[]);
         }
         w.open("wps:spPr", &[]);
-        xfrm(w, off, *sw, *sh, float.spin());
-        let prst = match kind {
-            ShapeKind::Rectangle | ShapeKind::TextBox | ShapeKind::Freeform => "rect",
-            ShapeKind::RoundedRectangle => "roundRect",
-            ShapeKind::Ellipse => "ellipse",
-            ShapeKind::FlowchartOr => "flowChartOr",
-            ShapeKind::Triangle => "triangle",
-            ShapeKind::RightTriangle => "rtTriangle",
-            ShapeKind::Diamond => "diamond",
-            ShapeKind::Line => "line",
-            ShapeKind::StraightConnector => "straightConnector1",
-            ShapeKind::ElbowConnector => "bentConnector3",
-            ShapeKind::CurvedConnector => "curvedConnector3",
-            ShapeKind::Arrow => "rightArrow",
-            ShapeKind::ArrowLeft => "leftArrow",
-            ShapeKind::ArrowUp => "upArrow",
-            ShapeKind::ArrowDown => "downArrow",
-            ShapeKind::Star => "star5",
-            ShapeKind::Heart => "heart",
-        };
-        let preset = extra.preset.as_ref().filter(|_| freeform.is_some());
-        match geom {
-            // EasyWriter: a preset drawn from its definition goes back as the preset with its adjust values.
-            _ if let Some((name, adj)) = preset => {
-                w.open("a:prstGeom", &[("prst", name.as_str())]);
-                w.open("a:avLst", &[]);
-                for (n, v) in adj {
-                    w.empty("a:gd", &[("name", n.as_str()), ("fmla", &format!("val {v}"))]);
-                }
-                w.close("a:avLst");
-                w.close("a:prstGeom");
-            }
-            Some(f) => cust_geom(w, f, *sw, *sh),
-            None => {
-                w.open("a:prstGeom", &[("prst", prst)]);
-                match extra.corner.filter(|_| *kind == ShapeKind::RoundedRectangle) {
-                    Some(c) => {
-                        w.open("a:avLst", &[]);
-                        let fmla = format!("val {}", c.min(ew_doc::connector::MAX_CORNER));
-                        w.empty("a:gd", &[("name", "adj"), ("fmla", &fmla)]);
-                        w.close("a:avLst");
-                    }
-                    None => w.empty("a:avLst", &[]),
-                }
-                w.close("a:prstGeom");
-            }
-        }
-        let alpha = geom.map_or(1.0, |f| f.alpha);
-        let ink = geom.is_some_and(|f| f.is_ink());
-        self.shape_fill(w, fill.as_ref().filter(|_| !ink && !kind.is_open()), rels);
-        match stroke {
-            Some(c) => {
-                let width = emu(stroke_width.clamp(0.0, 100.0));
-                let cap = if ink { "rnd" } else { extra.cap.ooxml() };
-                let ln: &[(&str, &str)] = if ink || !extra.cap.is_flat() { &[("w", width.as_str()), ("cap", cap)] } else { &[("w", width.as_str())] };
-                w.open("a:ln", ln);
-                // An outline gradient read from a file, while the outline keeps its colour (#1500); a patterned outline
-                // (Shape Outline › Pattern) whose foreground is the outline's colour.
-                let grad = extra.outline_fill.as_ref().filter(|f| !ink && f.main_color() == *c);
-                if grad.is_some() {
-                    write_fill(w, grad);
-                } else {
-                    w.open("a:solidFill", &[]);
-                    if alpha < 1.0 {
-                        w.open("a:srgbClr", &[("val", &c.hex())]);
-                        w.empty("a:alpha", &[("val", &n((alpha.clamp(0.0, 1.0) * 100_000.0).round() as i64))]);
-                        w.close("a:srgbClr");
-                    } else {
-                        w.empty("a:srgbClr", &[("val", &c.hex())]);
-                    }
-                    w.close("a:solidFill");
-                }
-                line_dash(w, &extra.dash);
-                if ink {
-                    w.empty("a:round", &[]);
-                }
-                arrow_ends(w, extra);
-                w.close("a:ln");
-            }
-            None => {
-                let cap = extra.cap.ooxml();
-                let ln: &[(&str, &str)] = if extra.cap.is_flat() { &[] } else { &[("cap", cap)] };
-                w.open("a:ln", ln);
-                w.empty("a:noFill", &[]);
-                line_dash(w, &extra.dash);
-                w.close("a:ln");
-            }
-        }
-        effect_list(w, effects);
+        xfrm(w, off.unwrap_or_default(), *sw, *sh, float.spin());
+        look(w, shape, *opacity, [*sw, *sh], &mut |w, fill, opacity| {
+            self.shape_fill(w, fill, opacity, rels)
+        });
         w.close("wps:spPr");
+        if !crate::drawingml::states(shape, *opacity, [*sw, *sh]) {
+            self.stash_shape(id, shape, *opacity);
+        }
         // Its text, within the same bounds layout shows boxes inside boxes with. A box linked
         // from another (Create Link) shows the rest of that box's text: it names the chain and
         // its place in it instead.
-        let part = (*story).and_then(|id| self.doc.parts.get(&id).filter(|p| p.kind == ew_doc::PartKind::TextBox).map(|p| (id, p)));
+        let part = (*story).and_then(|id| {
+            self.doc
+                .parts
+                .get(&id)
+                .filter(|p| p.kind == ew_doc::PartKind::TextBox)
+                .map(|p| (id, p))
+        });
         let link = part.and_then(|(id, _)| self.txbx_links.get(&id).copied());
         if let Some((n, seq)) = link.filter(|(_, seq)| *seq > 0) {
-            w.empty("wps:linkedTxbx", &[("id", &n.to_string()), ("seq", &seq.to_string())]);
+            w.empty(
+                "wps:linkedTxbx",
+                &[("id", &n.to_string()), ("seq", &seq.to_string())],
+            );
         } else if let Some((id, part)) = part
             && self.boxes.enter(id)
         {
@@ -243,7 +267,9 @@ impl Writer<'_> {
             attrs.push(("anchor", ew_doc::props::anchor_ooxml(body.anchor)));
         }
         // Internal margins, when the box has its own.
-        let inset = body.inset.map(|i| i.map(|v| v.min(ew_doc::MAX_TEXT_BOX_INSET).to_string()));
+        let inset = body
+            .inset
+            .map(|i| i.map(|v| v.min(ew_doc::MAX_TEXT_BOX_INSET).to_string()));
         if let Some(inset) = &inset {
             for (n, v) in ["lIns", "tIns", "rIns", "bIns"].into_iter().zip(inset) {
                 attrs.push((n, v));
@@ -252,7 +278,14 @@ impl Writer<'_> {
         // EasyWriter: the attributes the file had, before the model's. With a text body the model owns direction,
         // anchor and insets (it may have changed them) and writes them when they differ from the defaults; the file's own
         // copy of a default stays when the model left that default as it was.
-        let defaults = [("vert", "horz"), ("anchor", "t"), ("lIns", "91440"), ("tIns", "45720"), ("rIns", "91440"), ("bIns", "45720")];
+        let defaults = [
+            ("vert", "horz"),
+            ("anchor", "t"),
+            ("lIns", "91440"),
+            ("tIns", "45720"),
+            ("rIns", "91440"),
+            ("bIns", "45720"),
+        ];
         let owned_default = |k: &str, v: &str| match defaults.iter().find(|(d, _)| *d == k) {
             Some((_, dv)) => part.is_none() || v == *dv,
             None => true,
@@ -281,7 +314,12 @@ impl Writer<'_> {
     }
 
     /// A `w:drawing` holding `graphic` (an `a:graphic`) in a frame of the object's size and place.
-    pub(super) fn graphic_frame(&mut self, w: &mut W, info: DrawingInfo<'_>, graphic: &crate::xml::El) {
+    pub(super) fn graphic_frame(
+        &mut self,
+        w: &mut W,
+        info: DrawingInfo<'_>,
+        graphic: &crate::xml::El,
+    ) {
         let float = info.float;
         w.open("w:drawing", &[]);
         self.drawing_open(w, info);
@@ -292,17 +330,42 @@ impl Writer<'_> {
     }
 
     pub(super) fn drawing_open(&mut self, w: &mut W, info: DrawingInfo<'_>) {
-        let DrawingInfo { float, size: (iw, ih), docpr, name, alt } = info;
+        let DrawingInfo {
+            float,
+            size: (iw, ih),
+            docpr,
+            name,
+            alt,
+        } = info;
         let (cx, cy) = (emu(iw.max(0.0)), emu(ih.max(0.0)));
         if float.wrap == Wrap::Inline {
-            w.open("wp:inline", &[("distT", "0"), ("distB", "0"), ("distL", "0"), ("distR", "0")]);
+            w.open(
+                "wp:inline",
+                &[
+                    ("distT", "0"),
+                    ("distB", "0"),
+                    ("distL", "0"),
+                    ("distR", "0"),
+                ],
+            );
         } else {
             let d = emu(float.dist.clamp(0.0, 1584.0));
-            let (dt, db) = (emu(float.dist_top.clamp(0.0, 1584.0)), emu(float.dist_bottom.clamp(0.0, 1584.0)));
+            let (dt, db) = (
+                emu(float.dist_top.clamp(0.0, 1584.0)),
+                emu(float.dist_bottom.clamp(0.0, 1584.0)),
+            );
             // The stacking order read from the file is kept; objects without one stack in
             // document order above it.
-            self.z = if float.z > 0 { float.z } else { self.z.saturating_add(1) };
-            let behind = if float.wrap == Wrap::BehindText { "1" } else { "0" };
+            self.z = if float.z > 0 {
+                float.z
+            } else {
+                self.z.saturating_add(1)
+            };
+            let behind = if float.wrap == Wrap::BehindText {
+                "1"
+            } else {
+                "0"
+            };
             w.open(
                 "wp:anchor",
                 &[
@@ -333,9 +396,10 @@ impl Writer<'_> {
                 (_, true) => "column",
                 (_, false) => "paragraph",
             };
-            for (tag, horiz, a, rf, off) in
-                [("wp:positionH", true, float.h_align, float.h_rel, float.x), ("wp:positionV", false, float.v_align, float.v_rel, float.y)]
-            {
+            for (tag, horiz, a, rf, off) in [
+                ("wp:positionH", true, float.h_align, float.h_rel, float.x),
+                ("wp:positionV", false, float.v_align, float.v_rel, float.y),
+            ] {
                 w.open(tag, &[("relativeFrom", rel(rf, horiz))]);
                 match a {
                     Some(a) => w.leaf("wp:align", &[], a.ooxml(horiz)),
@@ -349,12 +413,19 @@ impl Writer<'_> {
         let (px, py) = float.spin_pad(iw, ih);
         let [el, et, er, eb] = float.effect_extent();
         let [el, et, er, eb] = [el + px, et + py, er + px, eb + py].map(emu);
-        w.empty("wp:effectExtent", &[("l", &el), ("t", &et), ("r", &er), ("b", &eb)]);
+        w.empty(
+            "wp:effectExtent",
+            &[("l", &el), ("t", &et), ("r", &er), ("b", &eb)],
+        );
         match float.wrap {
             Wrap::Inline => {}
             Wrap::Square => w.empty("wp:wrapSquare", &[("wrapText", float.wrap_text.ooxml())]),
             Wrap::Tight | Wrap::Through => {
-                let tag = if float.wrap == Wrap::Tight { "wp:wrapTight" } else { "wp:wrapThrough" };
+                let tag = if float.wrap == Wrap::Tight {
+                    "wp:wrapTight"
+                } else {
+                    "wp:wrapThrough"
+                };
                 w.open(tag, &[("wrapText", float.wrap_text.ooxml())]);
                 // The object's own polygon, or its rectangle (the schema requires one).
                 let s = ew_doc::wrap::WRAP_SPACE;
@@ -362,10 +433,16 @@ impl Writer<'_> {
                     Some(p) if p.points.len() >= 3 => (p.edited, p.points.clone()),
                     _ => (false, vec![[0, 0], [0, s], [s, s], [s, 0]]),
                 };
-                w.open("wp:wrapPolygon", &[("edited", if edited { "1" } else { "0" })]);
+                w.open(
+                    "wp:wrapPolygon",
+                    &[("edited", if edited { "1" } else { "0" })],
+                );
                 // Closed: back to the start.
                 for (i, [x, y]) in pts.iter().chain(pts.first()).enumerate() {
-                    w.empty(if i == 0 { "wp:start" } else { "wp:lineTo" }, &[("x", &x.to_string()), ("y", &y.to_string())]);
+                    w.empty(
+                        if i == 0 { "wp:start" } else { "wp:lineTo" },
+                        &[("x", &x.to_string()), ("y", &y.to_string())],
+                    );
                 }
                 w.close("wp:wrapPolygon");
                 w.close(tag);
@@ -396,7 +473,10 @@ pub(super) fn drawing_close(w: &mut W, float: &Float) {
         Anchor::OutsideMargin => "outsideMargin",
         _ => "margin",
     };
-    for (tag, pct, rel) in [("wp14:sizeRelH", "wp14:pctWidth", float.rel_w), ("wp14:sizeRelV", "wp14:pctHeight", float.rel_h)] {
+    for (tag, pct, rel) in [
+        ("wp14:sizeRelH", "wp14:pctWidth", float.rel_w),
+        ("wp14:sizeRelV", "wp14:pctHeight", float.rel_h),
+    ] {
         if let Some((a, f)) = rel {
             w.open(tag, &[("relativeFrom", area(a))]);
             w.leaf(pct, &[], &((f * 100_000.0).round() as i64).to_string());
@@ -408,20 +488,183 @@ pub(super) fn drawing_close(w: &mut W, float: &Float) {
 
 /// A shape's `cNvPr`/`docPr` name: ink is "Ink <pen> <id>" (and "#<order>" when its drawing
 /// order is known), which reading looks for.
-pub(super) fn shape_name(kind: ShapeKind, freeform: Option<&ew_doc::freeform::Freeform>, id: &str) -> String {
-    let f = freeform.filter(|_| kind == ShapeKind::Freeform);
-    match (f.and_then(|f| f.ink), f.and_then(|f| f.order)) {
+pub(super) fn shape_name(ink: Option<InkMark>, id: &str) -> String {
+    match ink {
         // The drawing order rides along for Ink Replay: `Ink Pen 3 #12`.
-        (Some(tool), Some(n)) => format!("Ink {} {id} #{n}", ink_name(tool)),
-        (Some(tool), None) => format!("Ink {} {id}", ink_name(tool)),
-        (None, _) => format!("Shape {id}"),
+        Some(InkMark {
+            tool,
+            order: Some(n),
+        }) => format!("Ink {} {id} #{n}", ink_name(tool)),
+        Some(InkMark { tool, order: None }) => format!("Ink {} {id}", ink_name(tool)),
+        None => format!("Shape {id}"),
     }
 }
 
-/// A freeform's geometry as DrawingML custom geometry (`a:custGeom`): each path in EMUs of its
-/// own coordinate space (the shape's size when it has none), from `a:moveTo` along `a:lnTo`.
-fn cust_geom(w: &mut W, f: &ew_doc::freeform::Freeform, sw: f32, sh: f32) {
-    let (pw, ph) = (if f.w > 0.0 { f.w } else { sw.max(0.0) }, if f.h > 0.0 { f.h } else { sh.max(0.0) });
+/// The ink mark of a shape drawn with a pen or read as ink.
+pub(super) fn ink_of(shape: &Shape) -> Option<InkMark> {
+    match &shape.geometry {
+        Geometry::Lines(l) => l.ink,
+        _ => None,
+    }
+}
+
+/// A shape's look inside its `spPr`, after `a:xfrm`: its geometry at its own size `sw` × `sh` points, its topmost fill
+/// through `fill` (none on ink or an open outline), its line and its effects. An object `opacity` below 1 multiplies the
+/// alpha of each paint written, `fill`'s included.
+pub(crate) fn look(
+    w: &mut W,
+    shape: &Shape,
+    opacity: f32,
+    [sw, sh]: [f32; 2],
+    fill: &mut dyn FnMut(&mut W, Option<&Fill>, f32),
+) {
+    geometry(w, shape, sw, sh);
+    let ink = ink_of(shape).is_some();
+    let open = shape.geometry.kind().is_open();
+    fill(
+        w,
+        top_paint(&shape.fills).filter(|_| !ink && !open),
+        opacity,
+    );
+    line(w, &shape.stroke, ink, opacity);
+    effect_list(w, &shape.effects);
+}
+
+/// A shape's outline (`a:ln`): its topmost paint, or `a:noFill`, with its width, cap, dash, join and ends. Ink's ends
+/// are round while it has a paint.
+fn line(w: &mut W, stroke: &Stroke, ink: bool, opacity: f32) {
+    let top = top_paint(&stroke.paints);
+    let cap = if ink {
+        top.map(|_| "rnd")
+    } else {
+        (!stroke.cap.is_flat()).then(|| stroke.cap.ooxml())
+    };
+    let width = emu((stroke.width as f32).clamp(0.0, 100.0));
+    let mut ln: Vec<(&str, &str)> = Vec::new();
+    if top.is_some() || stroke.width > 0.0 {
+        ln.push(("w", &width));
+    }
+    ln.extend(cap.map(|cap| ("cap", cap)));
+    w.open("a:ln", &ln);
+    match top {
+        Some(p) => paint(w, Some(p), opacity),
+        None => w.empty("a:noFill", &[]),
+    }
+    line_dash(w, &stroke.dash);
+    join(w, stroke);
+    arrow_ends(w, stroke);
+    w.close("a:ln");
+}
+
+/// A line's join (`a:round`, `a:bevel`, or `a:miter` with its limit in thousandths of a percent of the line's width,
+/// ECMA-376 Part 1 §20.1.8.52).
+fn join(w: &mut W, stroke: &Stroke) {
+    match stroke.join {
+        Join::Round => w.empty("a:round", &[]),
+        Join::Bevel => w.empty("a:bevel", &[]),
+        Join::Miter => {
+            let lim = (f64::from(stroke.miter) * 100_000.0)
+                .round()
+                .clamp(0.0, f64::from(i32::MAX)) as i64;
+            w.empty("a:miter", &[("lim", &n(lim))]);
+        }
+    }
+}
+
+/// A shape's geometry at its own size `sw` × `sh` points. By name where DrawingML has one for the figure: a preset with
+/// no corners of its own, a polygon or star that is a preset's figure, a plain or evenly rounded rectangle, a whole
+/// ellipse. Otherwise as custom geometry: chains of points as they are, a network as the file's own `a:custGeom` while
+/// reading it gives the network back, and any other figure as its outline, corners rounded.
+pub(crate) fn geometry(w: &mut W, shape: &Shape, sw: f32, sh: f32) {
+    let corners = &shape.corners;
+    let plain = *corners == Corners::default();
+    let even = corners.each.is_none() && corners.smoothing == 0.0;
+    let named = match &shape.geometry {
+        Geometry::Preset(p) if plain && ew_shape::is_preset(p.name.as_str()) => Some(p.clone()),
+        Geometry::Polygon { .. } | Geometry::Star { .. } if plain => {
+            ew_shape::as_preset(&shape.geometry)
+        }
+        _ => None,
+    };
+    if let Some(p) = named {
+        return prst_geom(w, p.name.as_str(), &p.adjust);
+    }
+    let source = match &shape.geometry {
+        Geometry::Network(n) if plain => n
+            .source
+            .as_deref()
+            .and_then(|s| crate::drawingml::source_back(s, n, [sw, sh])),
+        _ => None,
+    };
+    if let Some(el) = source {
+        return w.raw(&el.to_xml());
+    }
+    match &shape.geometry {
+        Geometry::Rect if even && corners.radius <= 0.0 => prst_geom(w, "rect", &[]),
+        Geometry::Rect if even => {
+            let side = ew_geom::finite(sw).min(ew_geom::finite(sh)).max(0.0);
+            let adj = if side > 0.0 {
+                (f64::from(corners.radius) / f64::from(side) * 100_000.0).round() as i64
+            } else {
+                0
+            };
+            let adj = adj.clamp(0, i64::from(ew_doc::connector::MAX_CORNER));
+            prst_geom(w, "roundRect", &[("adj".to_string(), adj)])
+        }
+        Geometry::Ellipse(s) if *s == Sweep::WHOLE => prst_geom(w, "ellipse", &[]),
+        Geometry::Lines(l) if plain => path_geom(w, l.size, &l.paths, l.ink.is_some(), sw, sh),
+        _ => outline_geom(w, &ew_shape::outline(shape, sw, sh), sw, sh),
+    }
+}
+
+/// An outline as custom geometry in its own `sw` × `sh` points: one `a:path` per part holding its subpaths, its curves
+/// as `a:cubicBezTo`, `fill="none"` on a part with no fill and `stroke="0"` on one with no outline. A part with no
+/// segment is left out.
+fn outline_geom(w: &mut W, outline: &Outline, sw: f32, sh: f32) {
+    let size = [("w", emu(sw.max(0.0))), ("h", emu(sh.max(0.0)))];
+    cust_geom_open(w);
+    for part in outline.parts.iter().filter(|p| p.path.elements().len() > 1) {
+        let mut attrs: Vec<(&str, &str)> = size.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        if part.fill == PartFill::None {
+            attrs.push(("fill", "none"));
+        }
+        if !part.stroked {
+            attrs.push(("stroke", "0"));
+        }
+        w.open("a:path", &attrs);
+        let mut at = Point::ZERO;
+        for el in part.path.elements() {
+            match *el {
+                PathEl::MoveTo(p) => path_points(w, "a:moveTo", &[p]),
+                PathEl::LineTo(p) => path_points(w, "a:lnTo", &[p]),
+                PathEl::QuadTo(q, p) => {
+                    let c = QuadBez::new(at, q, p).raise();
+                    path_points(w, "a:cubicBezTo", &[c.p1, c.p2, c.p3]);
+                }
+                PathEl::CurveTo(a, b, p) => path_points(w, "a:cubicBezTo", &[a, b, p]),
+                PathEl::ClosePath => w.empty("a:close", &[]),
+            }
+            if let Some(end) = el.end_point() {
+                at = end;
+            }
+        }
+        w.close("a:path");
+    }
+    cust_geom_close(w);
+}
+
+/// A path command `tag` holding `pts` (points) in EMUs.
+fn path_points(w: &mut W, tag: &str, pts: &[Point]) {
+    w.open(tag, &[]);
+    for p in pts {
+        w.empty("a:pt", &[("x", &emu(p.x as f32)), ("y", &emu(p.y as f32))]);
+    }
+    w.close(tag);
+}
+
+/// Opens custom geometry (`a:custGeom`) up to its path list, with no guides, handles or sites and the whole shape as its
+/// text rectangle.
+fn cust_geom_open(w: &mut W) {
     w.open("a:custGeom", &[]);
     w.empty("a:avLst", &[]);
     w.empty("a:gdLst", &[]);
@@ -429,19 +672,63 @@ fn cust_geom(w: &mut W, f: &ew_doc::freeform::Freeform, sw: f32, sh: f32) {
     w.empty("a:cxnLst", &[]);
     w.empty("a:rect", &[("l", "0"), ("t", "0"), ("r", "r"), ("b", "b")]);
     w.open("a:pathLst", &[]);
+}
+
+fn cust_geom_close(w: &mut W) {
+    w.close("a:pathLst");
+    w.close("a:custGeom");
+}
+
+/// A preset geometry (`a:prstGeom`) with its adjust values.
+fn prst_geom(w: &mut W, name: &str, adjust: &[(String, i64)]) {
+    w.open("a:prstGeom", &[("prst", name)]);
+    if adjust.is_empty() {
+        w.empty("a:avLst", &[]);
+    } else {
+        w.open("a:avLst", &[]);
+        for (guide, v) in adjust {
+            w.empty(
+                "a:gd",
+                &[("name", guide.as_str()), ("fmla", &format!("val {v}"))],
+            );
+        }
+        w.close("a:avLst");
+    }
+    w.close("a:prstGeom");
+}
+
+/// A freeform's geometry as DrawingML custom geometry (`a:custGeom`): each path in EMUs of its
+/// own coordinate space (the shape's size when it has none), from `a:moveTo` along `a:lnTo`.
+pub fn cust_geom(w: &mut W, f: &ew_doc::freeform::Freeform, sw: f32, sh: f32) {
+    path_geom(w, [f.w, f.h], &f.paths, f.is_ink(), sw, sh)
+}
+
+/// Chains of points as DrawingML custom geometry (`a:custGeom`): each path in EMUs of the space `size` (the shape's
+/// `sw` × `sh` where it has none), from `a:moveTo` along `a:lnTo`. Ink and open paths are not filled.
+fn path_geom(w: &mut W, size: [f32; 2], paths: &[FreePath], ink: bool, sw: f32, sh: f32) {
+    let (pw, ph) = (
+        if size[0] > 0.0 { size[0] } else { sw.max(0.0) },
+        if size[1] > 0.0 { size[1] } else { sh.max(0.0) },
+    );
+    cust_geom_open(w);
     let pt = |w: &mut W, tag: &str, [x, y]: [f32; 2]| {
         w.open(tag, &[]);
         w.empty("a:pt", &[("x", &emu(x)), ("y", &emu(y))]);
         w.close(tag);
     };
-    for p in f.paths.iter().take(ew_doc::freeform::MAX_PATHS) {
+    for p in paths.iter().take(ew_doc::freeform::MAX_PATHS) {
         let mut attrs = vec![("w", emu(pw)), ("h", emu(ph))];
-        if !p.closed || f.is_ink() {
+        if !p.closed || ink {
             attrs.push(("fill", "none".to_string()));
         }
         let attrs: Vec<(&str, &str)> = attrs.iter().map(|(k, v)| (*k, v.as_str())).collect();
         w.open("a:path", &attrs);
-        for (i, xy) in p.pts.iter().take(ew_doc::freeform::MAX_POINTS).enumerate() {
+        for (i, xy) in p
+            .pts
+            .iter()
+            .take(ew_doc::freeform::MAX_POINTS)
+            .enumerate()
+        {
             pt(w, if i == 0 { "a:moveTo" } else { "a:lnTo" }, *xy);
         }
         // A tap: a zero-length line, so it shows as a dot.
@@ -453,12 +740,11 @@ fn cust_geom(w: &mut W, f: &ew_doc::freeform::Freeform, sw: f32, sh: f32) {
         }
         w.close("a:path");
     }
-    w.close("a:pathLst");
-    w.close("a:custGeom");
+    cust_geom_close(w);
 }
 
 /// Explicit DrawingML outline dashes, before joins and arrowheads.
-pub(super) fn line_dash(w: &mut W, dash: &ew_doc::line_dash::LineDash) {
+pub fn line_dash(w: &mut W, dash: &ew_doc::line_dash::LineDash) {
     use ew_doc::line_dash::{LineDash, MAX_DASH_STOPS};
     if dash.is_solid() {
         return;
@@ -481,11 +767,11 @@ pub(super) fn line_dash(w: &mut W, dash: &ew_doc::line_dash::LineDash) {
 
 /// A shape's `a:effectLst` (ECMA-376 Part 1 §20.1.8.26), children in schema order.
 /// A line's arrowheads (`a:headEnd`, `a:tailEnd`, ECMA-376 §20.1.8.38 / §20.1.8.57).
-fn arrow_ends(w: &mut W, extra: &ew_doc::connector::ShapeExtra) {
-    if extra.arrow_start {
+fn arrow_ends(w: &mut W, stroke: &Stroke) {
+    if stroke.start == LineEnd::Arrow {
         w.empty("a:headEnd", &[("type", "triangle")]);
     }
-    if extra.arrow_end {
+    if stroke.end == LineEnd::Arrow {
         w.empty("a:tailEnd", &[("type", "triangle")]);
     }
 }
@@ -505,9 +791,14 @@ fn text_warp(w: &mut W, warp: &ew_doc::wordart::TextWarp) {
     w.close("a:prstTxWarp");
 }
 
-pub(super) fn effect_list(w: &mut W, effects: &ShapeEffects) {
+pub fn effect_list(w: &mut W, effects: &ShapeEffects) {
     let fx = effects.sanitized();
-    if fx.shadow.is_none() && fx.glow.is_none() && fx.soft_edge.is_none() && fx.inner_shadow.is_none() && fx.reflection.is_none() {
+    if fx.shadow.is_none()
+        && fx.glow.is_none()
+        && fx.soft_edge.is_none()
+        && fx.inner_shadow.is_none()
+        && fx.reflection.is_none()
+    {
         return;
     }
     let color = |w: &mut W, c: Rgb, transparency: f32| {
@@ -525,7 +816,14 @@ pub(super) fn effect_list(w: &mut W, effects: &ShapeEffects) {
     // EasyWriter engine-gaps-pictures: an inner shadow (after the glow, in the schema's order).
     if let Some(s) = fx.inner_shadow {
         let dir = n((s.angle * 60_000.0).round() as i64);
-        w.open("a:innerShdw", &[("blurRad", &emu(s.blur)), ("dist", &emu(s.distance)), ("dir", &dir)]);
+        w.open(
+            "a:innerShdw",
+            &[
+                ("blurRad", &emu(s.blur)),
+                ("dist", &emu(s.distance)),
+                ("dir", &dir),
+            ],
+        );
         color(w, s.color, s.transparency);
         w.close("a:innerShdw");
     }
@@ -583,22 +881,38 @@ pub(super) fn effect_list(w: &mut W, effects: &ShapeEffects) {
 }
 
 fn xfrm(w: &mut W, (x, y): (f32, f32), cw: f32, ch: f32, spin: ew_geom::Spin) {
-    w.open("a:xfrm", &spin_attrs(spin).iter().map(|(k, v)| (*k, v.as_str())).collect::<Vec<_>>());
+    w.open(
+        "a:xfrm",
+        &spin_attrs(spin)
+            .iter()
+            .map(|(k, v)| (*k, v.as_str()))
+            .collect::<Vec<_>>(),
+    );
     w.empty("a:off", &[("x", &emu(x)), ("y", &emu(y))]);
-    w.empty("a:ext", &[("cx", &emu(cw.max(0.0))), ("cy", &emu(ch.max(0.0)))]);
+    w.empty(
+        "a:ext",
+        &[("cx", &emu(cw.max(0.0))), ("cy", &emu(ch.max(0.0)))],
+    );
     w.close("a:xfrm");
 }
 
 /// An `a:xfrm` holding only a rotation and flips.
 pub(super) fn xfrm_spin_only(w: &mut W, spin: ew_geom::Spin) {
-    w.empty("a:xfrm", &spin_attrs(spin).iter().map(|(k, v)| (*k, v.as_str())).collect::<Vec<_>>());
+    w.empty(
+        "a:xfrm",
+        &spin_attrs(spin)
+            .iter()
+            .map(|(k, v)| (*k, v.as_str()))
+            .collect::<Vec<_>>(),
+    );
 }
 
 /// The `a:xfrm` attributes of a rotation and flips (ECMA-376 §20.1.7.6: `rot` in 60000ths of a
 /// degree, clockwise), none for an unturned object.
 pub(in super::super) fn spin_attrs(spin: ew_geom::Spin) -> Vec<(&'static str, String)> {
     let mut a = Vec::new();
-    let rot = (ew_geom::normalize_degrees(spin.deg) as f64 * 60_000.0).round() as i64 % 21_600_000;
+    let rot =
+        (ew_geom::normalize_degrees(spin.deg) as f64 * 60_000.0).round() as i64 % 21_600_000;
     if rot != 0 {
         a.push(("rot", rot.to_string()));
     }
@@ -615,7 +929,15 @@ pub(in super::super) fn spin_attrs(spin: ew_geom::Spin) -> Vec<(&'static str, St
 /// `CT_NonVisualDrawingProps`) with its alt text `descr`, its title, and the decorative mark as
 /// the `adec:decorative` extension ([MS-ODRAWXML]). A description that is only the title (read
 /// from a file with no description) is not written twice.
-pub(in super::super) fn nv_props(w: &mut W, tag: &str, id: &str, name: &str, descr: &str, alt: &AltText, hidden: bool) {
+pub(in super::super) fn nv_props(
+    w: &mut W,
+    tag: &str,
+    id: &str,
+    name: &str,
+    descr: &str,
+    alt: &AltText,
+    hidden: bool,
+) {
     let mut attrs = vec![("id", id), ("name", name)];
     if descr != alt.title || descr.is_empty() {
         attrs.push(("descr", descr));
@@ -633,7 +955,10 @@ pub(in super::super) fn nv_props(w: &mut W, tag: &str, id: &str, name: &str, des
     w.open(tag, &attrs);
     w.open("a:extLst", &[]);
     w.open("a:ext", &[("uri", crate::xml::DECORATIVE_EXT)]);
-    w.empty("adec:decorative", &[("xmlns:adec", crate::xml::DECORATIVE_NS), ("val", "1")]);
+    w.empty(
+        "adec:decorative",
+        &[("xmlns:adec", crate::xml::DECORATIVE_NS), ("val", "1")],
+    );
     w.close("a:ext");
     w.close("a:extLst");
     w.close(tag);
@@ -641,39 +966,107 @@ pub(in super::super) fn nv_props(w: &mut W, tag: &str, id: &str, name: &str, des
 
 impl Writer<'_> {
     /// EasyWriter engine-gaps-shapes: [`write_fill`] with a picture or texture fill's picture added to the part's
-    /// relationships (`a:blipFill`); a picture the document lacks writes no fill.
-    pub(super) fn shape_fill(&mut self, w: &mut W, f: Option<&Fill>, rels: &mut PartRels) {
-        let Some(Fill::Picture(p)) = f.and_then(Fill::sanitized) else { return write_fill(w, f) };
-        let Some(file) = self.media_files.get(&p.media).filter(|_| self.doc.media.contains_key(&p.media)) else { return write_fill(w, None) };
+    /// relationships (`a:blipFill`); a picture the document lacks writes no fill. `opacity` multiplies the paint's alpha.
+    pub(super) fn shape_fill(
+        &mut self,
+        w: &mut W,
+        f: Option<&Fill>,
+        opacity: f32,
+        rels: &mut PartRels,
+    ) {
+        let Some(Fill::Picture(p)) = f.and_then(Fill::sanitized) else {
+            return paint(w, f, opacity);
+        };
+        let Some(file) = self
+            .media_files
+            .get(&p.media)
+            .filter(|_| self.doc.media.contains_key(&p.media))
+        else {
+            return write_fill(w, None);
+        };
         let rid = rels.add(rt::IMAGE, &format!("media/{file}"), false);
         self.used_media.insert(p.media.clone());
-        let attrs: &[(&str, &str)] = if p.rot_with_shape { &[("dpi", "0"), ("rotWithShape", "1")] } else { &[("dpi", "0")] };
-        w.open("a:blipFill", attrs);
-        if p.transparency > 0.0 {
-            w.open("a:blip", &[("r:embed", &rid)]);
-            w.empty("a:alphaModFix", &[("amt", &n(((100.0 - p.transparency) * 1000.0).round() as i64))]);
-            w.close("a:blip");
-        } else {
-            w.empty("a:blip", &[("r:embed", &rid)]);
-        }
-        w.empty("a:srcRect", &[]);
-        if p.tile {
-            w.empty("a:tile", &[("tx", "0"), ("ty", "0"), ("sx", "100000"), ("sy", "100000"), ("flip", "none"), ("algn", "tl")]);
-        } else {
-            w.open("a:stretch", &[]);
-            w.empty("a:fillRect", &[]);
-            w.close("a:stretch");
-        }
-        w.close("a:blipFill");
+        blip_fill(w, &rid, &p, opacity);
     }
+
+    /// Keeps `shape`, at `opacity`, in the stash under drawing id `id`, each picture it names by the part it is written
+    /// to (`word/media/…`, written as a part whether its drawing names it or not).
+    fn stash_shape(&mut self, id: &str, shape: &Shape, opacity: f32) {
+        let mut kept = shape.clone();
+        kept.media_mut(&mut |key| {
+            if let Some(file) = self
+                .media_files
+                .get(key.as_str())
+                .filter(|_| self.doc.media.contains_key(key.as_str()))
+            {
+                self.used_media.insert(key.clone());
+                *key = format!("{}{file}", crate::stash::MEDIA);
+            }
+        });
+        self.stash_shapes.push((id.to_string(), kept, opacity));
+    }
+}
+
+/// A picture or texture fill (`a:blipFill`) of the picture relationship `rid`, its alpha multiplied by `opacity`.
+pub(crate) fn blip_fill(w: &mut W, rid: &str, p: &PictureFill, opacity: f32) {
+    let attrs: &[(&str, &str)] = if p.rot_with_shape {
+        &[("dpi", "0"), ("rotWithShape", "1")]
+    } else {
+        &[("dpi", "0")]
+    };
+    w.open("a:blipFill", attrs);
+    let transparency = faded(p.transparency, opacity);
+    if transparency > 0.0 {
+        w.open("a:blip", &[("r:embed", rid)]);
+        w.empty(
+            "a:alphaModFix",
+            &[("amt", &n(((100.0 - transparency) * 1000.0).round() as i64))],
+        );
+        w.close("a:blip");
+    } else {
+        w.empty("a:blip", &[("r:embed", rid)]);
+    }
+    w.empty("a:srcRect", &[]);
+    if p.tile {
+        w.empty(
+            "a:tile",
+            &[
+                ("tx", "0"),
+                ("ty", "0"),
+                ("sx", "100000"),
+                ("sy", "100000"),
+                ("flip", "none"),
+                ("algn", "tl"),
+            ],
+        );
+    } else {
+        w.open("a:stretch", &[]);
+        w.empty("a:fillRect", &[]);
+        w.close("a:stretch");
+    }
+    w.close("a:blipFill");
+}
+
+/// A transparency in percent with an object `opacity` (0 to 1) laid over it.
+fn faded(transparency: f32, opacity: f32) -> f32 {
+    if opacity >= 1.0 {
+        return transparency;
+    }
+    100.0 - (100.0 - transparency) * opacity.max(0.0)
 }
 
 /// A shape's fill: `a:solidFill` (with `a:alpha` when transparent), `a:gradFill` with everything
 /// read from the file, `a:pattFill`, or `a:noFill` (also for a picture fill, which needs the part's relationships:
 /// [`Writer::shape_fill`]).
-pub(super) fn write_fill(w: &mut W, f: Option<&Fill>) {
+pub fn write_fill(w: &mut W, f: Option<&Fill>) {
+    paint(w, f, 1.0);
+}
+
+/// [`write_fill`] with each colour's alpha multiplied by `opacity`.
+pub(crate) fn paint(w: &mut W, f: Option<&Fill>, opacity: f32) {
     let pct = |v: f32| n((v * 1000.0).round() as i64);
     let color = |w: &mut W, c: Rgb, transparency: f32| {
+        let transparency = faded(transparency, opacity);
         if transparency > 0.0 {
             w.open("a:srgbClr", &[("val", &c.hex())]);
             w.empty("a:alpha", &[("val", &pct(100.0 - transparency))]);
@@ -682,26 +1075,40 @@ pub(super) fn write_fill(w: &mut W, f: Option<&Fill>) {
             w.empty("a:srgbClr", &[("val", &c.hex())]);
         }
     };
-    let rect = |r: [f32; 4]| [("l", pct(r[0])), ("t", pct(r[1])), ("r", pct(r[2])), ("b", pct(r[3]))];
+    let rect = |r: [f32; 4]| {
+        [
+            ("l", pct(r[0])),
+            ("t", pct(r[1])),
+            ("r", pct(r[2])),
+            ("b", pct(r[3])),
+        ]
+    };
     match f.and_then(Fill::sanitized) {
         None | Some(Fill::Picture(_)) => w.empty("a:noFill", &[]),
         Some(Fill::Pattern(p)) => {
             w.open("a:pattFill", &[("prst", p.preset.as_str())]);
             for (tag, c) in [("a:fgClr", p.fg), ("a:bgClr", p.bg)] {
                 w.open(tag, &[]);
-                w.empty("a:srgbClr", &[("val", &c.hex())]);
+                color(w, c, 0.0);
                 w.close(tag);
             }
             w.close("a:pattFill");
         }
-        Some(Fill::Solid { color: c, transparency }) => {
+        Some(Fill::Solid {
+            color: c,
+            transparency,
+        }) => {
             w.open("a:solidFill", &[]);
             color(w, c, transparency);
             w.close("a:solidFill");
         }
         Some(Fill::Gradient(g)) => {
             // `rotWithShape` and `scaled` are written only when set: an absent one reads back off.
-            let mut attrs = if g.rot_with_shape { vec![("rotWithShape", "1")] } else { vec![] };
+            let mut attrs = if g.rot_with_shape {
+                vec![("rotWithShape", "1")]
+            } else {
+                vec![]
+            };
             match g.flip {
                 GradientFlip::None => {}
                 GradientFlip::X => attrs.insert(0, ("flip", "x")),
@@ -719,7 +1126,11 @@ pub(super) fn write_fill(w: &mut W, f: Option<&Fill>) {
             match g.kind {
                 GradientKind::Linear { angle, scaled } => {
                     let ang = n((angle * 60_000.0).round() as i64);
-                    let attrs: &[(&str, &str)] = if scaled { &[("ang", &ang), ("scaled", "1")] } else { &[("ang", &ang)] };
+                    let attrs: &[(&str, &str)] = if scaled {
+                        &[("ang", &ang), ("scaled", "1")]
+                    } else {
+                        &[("ang", &ang)]
+                    };
                     w.empty("a:lin", attrs)
                 }
                 GradientKind::Path { shape, focus } => {
@@ -730,13 +1141,19 @@ pub(super) fn write_fill(w: &mut W, f: Option<&Fill>) {
                     };
                     w.open("a:path", &[("path", path)]);
                     let r = rect(focus);
-                    w.empty("a:fillToRect", &r.iter().map(|(k, v)| (*k, v.as_str())).collect::<Vec<_>>());
+                    w.empty(
+                        "a:fillToRect",
+                        &r.iter().map(|(k, v)| (*k, v.as_str())).collect::<Vec<_>>(),
+                    );
                     w.close("a:path");
                 }
             }
             if let Some(t) = g.tile {
                 let r = rect(t);
-                w.empty("a:tileRect", &r.iter().map(|(k, v)| (*k, v.as_str())).collect::<Vec<_>>());
+                w.empty(
+                    "a:tileRect",
+                    &r.iter().map(|(k, v)| (*k, v.as_str())).collect::<Vec<_>>(),
+                );
             }
             w.close("a:gradFill");
         }

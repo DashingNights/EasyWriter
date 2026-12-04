@@ -1,12 +1,18 @@
-use super::select::{edit_float, min_size, movable_story, obj_size, select_object, selected, with_float, with_obj};
-use super::{CmdError, CmdResult, Float, InlineObject, Pos, Selection, Session, StoryRef, Value, Wrap, json, p};
+use super::select::{
+    edit_float, min_size, movable_story, obj_size, select_object, selected, with_float, with_obj,
+};
+use super::{
+    CmdError, CmdResult, Float, InlineObject, Pos, Selection, Session, StoryRef, Value, Wrap, json,
+    p,
+};
 
 /// Largest object offset or move, points.
 pub(super) const MAX_OFFSET: f32 = 4000.0;
 
 /// Resize and/or move the selected object (dragging its frame or handles).
 pub(super) fn bounds(s: &mut Session, v: &Value) -> CmdResult {
-    let (pos, obj) = selected(s).ok_or_else(|| CmdError::Disabled("no picture or shape selected".into()))?;
+    let (pos, obj) =
+        selected(s).ok_or_else(|| CmdError::Disabled("no picture or shape selected".into()))?;
     let to = match (p::f32(v, "x"), p::f32(v, "y")) {
         (Some(x), Some(y)) => Some((x, y)),
         (None, None) => None,
@@ -34,18 +40,30 @@ pub(super) fn bounds(s: &mut Session, v: &Value) -> CmdResult {
         (None, None) => pos,
     };
     select_object(s, &pos);
-    let o = s.doc.para_at(&pos).and_then(|p| p.object_at(pos.off)).cloned();
-    Ok(json!({"object": serde_json::to_value(o).unwrap_or(Value::Null), "pos": crate::cmd::pos_json(&pos)}))
+    let o = s
+        .doc
+        .para_at(&pos)
+        .and_then(|p| p.object_at(pos.off))
+        .cloned();
+    Ok(
+        json!({"object": serde_json::to_value(o).unwrap_or(Value::Null), "pos": crate::cmd::pos_json(&pos)}),
+    )
 }
 
 /// The text position in `v`'s `to`, for an In Line with Text `obj` (a floating one is placed by
 /// `x`/`y`); None without one.
 fn text_target(v: &Value, obj: &InlineObject) -> Result<Option<Pos>, CmdError> {
-    let Some(to) = v.get("to").filter(|t| !t.is_null()) else { return Ok(None) };
+    let Some(to) = v.get("to").filter(|t| !t.is_null()) else {
+        return Ok(None);
+    };
     if obj.is_floating() {
-        return Err(CmdError::Params("`to` places an In Line with Text object; move a floating one by `x` and `y`".into()));
+        return Err(CmdError::Params(
+            "`to` places an In Line with Text object; move a floating one by `x` and `y`".into(),
+        ));
     }
-    crate::cmd::parse_pos(to).map(Some).ok_or_else(|| CmdError::Params("bad `to`".into()))
+    crate::cmd::parse_pos(to)
+        .map(Some)
+        .ok_or_else(|| CmdError::Params("bad `to`".into()))
 }
 
 /// The text position `to` an In Line with Text object at `pos` can land at: in the object's own
@@ -53,10 +71,14 @@ fn text_target(v: &Value, obj: &InlineObject) -> Result<Option<Pos>, CmdError> {
 /// character).
 fn landing(s: &Session, pos: &Pos, to: &Pos) -> Result<Pos, CmdError> {
     if pos.path.depth() > 0 || !movable_story(s, pos.story) {
-        return Err(CmdError::Disabled("only objects in the body text, headers and footers can be moved".into()));
+        return Err(CmdError::Disabled(
+            "only objects in the body text, headers and footers can be moved".into(),
+        ));
     }
     if to.story != pos.story || s.doc.para_at(to).is_none() {
-        return Err(CmdError::Params("`to` must be a position in the object's own text".into()));
+        return Err(CmdError::Params(
+            "`to` must be a position in the object's own text".into(),
+        ));
     }
     Ok(s.doc.clamp(to))
 }
@@ -72,10 +94,22 @@ fn move_in_text(s: &mut Session, pos: Pos, to: &Pos) -> Result<Pos, CmdError> {
     if same_para && (to.off == pos.off || to.off == pos.off + len) {
         return Ok(pos);
     }
-    let para = s.doc.para_at(&pos).ok_or_else(|| CmdError::Failed("object vanished".into()))?;
-    let obj = para.object_at(pos.off).cloned().ok_or_else(|| CmdError::Failed("object vanished".into()))?;
+    let para = s
+        .doc
+        .para_at(&pos)
+        .ok_or_else(|| CmdError::Failed("object vanished".into()))?;
+    let obj = para
+        .object_at(pos.off)
+        .cloned()
+        .ok_or_else(|| CmdError::Failed("object vanished".into()))?;
     let props = para.props_of_char(pos.off).clone();
-    s.doc.delete_range(&pos, &Pos { off: pos.off + len, ..pos.clone() })?;
+    s.doc.delete_range(
+        &pos,
+        &Pos {
+            off: pos.off + len,
+            ..pos.clone()
+        },
+    )?;
     let mut at = to;
     if same_para && at.off > pos.off {
         at.off = at.off.saturating_sub(len);
@@ -89,9 +123,13 @@ fn move_in_text(s: &mut Session, pos: Pos, to: &Pos) -> Result<Pos, CmdError> {
 /// (x, y), or for an In Line with Text object put it at the text position `to`, leaving the
 /// original in place and the clipboard alone. The copy is selected.
 pub(super) fn copy_to(s: &mut Session, v: &Value) -> CmdResult {
-    let (pos, obj) = selected(s).ok_or_else(|| CmdError::Disabled("no picture or shape selected".into()))?;
+    let (pos, obj) =
+        selected(s).ok_or_else(|| CmdError::Disabled("no picture or shape selected".into()))?;
     let len = ew_doc::para::OBJ.len_utf8();
-    let end = Pos { off: pos.off + len, ..pos.clone() };
+    let end = Pos {
+        off: pos.off + len,
+        ..pos.clone()
+    };
     if let Some(to) = text_target(v, &obj)? {
         if p::f32(v, "x").is_some() || p::f32(v, "y").is_some() {
             return Err(CmdError::Params("`to` or `x`/`y`, not both".into()));
@@ -103,8 +141,14 @@ pub(super) fn copy_to(s: &mut Session, v: &Value) -> CmdResult {
         // The copy starts where it was pasted.
         let copy = s.doc.clamp(&at);
         select_object(s, &copy);
-        let o = s.doc.para_at(&copy).and_then(|p| p.object_at(copy.off)).cloned();
-        return Ok(json!({"object": serde_json::to_value(o).unwrap_or(Value::Null), "pos": crate::cmd::pos_json(&copy)}));
+        let o = s
+            .doc
+            .para_at(&copy)
+            .and_then(|p| p.object_at(copy.off))
+            .cloned();
+        return Ok(
+            json!({"object": serde_json::to_value(o).unwrap_or(Value::Null), "pos": crate::cmd::pos_json(&copy)}),
+        );
     }
     if p::f32(v, "x").is_none() || p::f32(v, "y").is_none() {
         return Err(CmdError::Params("`x` and `y` are required".into()));
@@ -114,7 +158,13 @@ pub(super) fn copy_to(s: &mut Session, v: &Value) -> CmdResult {
     crate::cmd::paste::insert(s, frag)?;
     s.touch(); // lay out the copy before moving it
     // The copy sits right after the original; select it and move it like a drag would.
-    s.sel = Selection { anchor: end.clone(), focus: Pos { off: end.off + len, ..end } };
+    s.sel = Selection {
+        anchor: end.clone(),
+        focus: Pos {
+            off: end.off + len,
+            ..end
+        },
+    };
     bounds(s, v)
 }
 
@@ -133,15 +183,29 @@ pub(super) fn copy_to(s: &mut Session, v: &Value) -> CmdResult {
 /// really stays on the page asked for: the later passes see the pagination as it now is. A
 /// same-page move (a resize, a nudge) places once, and a drop that still won't stay keeps its
 /// last place rather than failing.
-pub(super) fn move_object(s: &mut Session, pos: Pos, page: Option<u64>, x: f32, y: f32, (w, h): (f32, f32)) -> Result<Pos, CmdError> {
-    let cur = s.layout().object(&pos, s.page_hint).ok_or_else(|| CmdError::Failed("the object isn't laid out".into()))?.page;
+pub(super) fn move_object(
+    s: &mut Session,
+    pos: Pos,
+    page: Option<u64>,
+    x: f32,
+    y: f32,
+    (w, h): (f32, f32),
+) -> Result<Pos, CmdError> {
+    let cur = s
+        .layout()
+        .object(&pos, s.page_hint)
+        .ok_or_else(|| CmdError::Failed("the object isn't laid out".into()))?
+        .page;
     let target = page.map_or(cur, |n| usize::try_from(n).unwrap_or(usize::MAX));
     let tries = if target == cur { 1 } else { 3 };
     let mut at = pos;
     for _ in 0..tries {
         at = move_object_once(s, &at, target, x, y, (w, h))?;
         s.touch();
-        if s.layout().object(&at, target).is_some_and(|hit| hit.page == target) {
+        if s.layout()
+            .object(&at, target)
+            .is_some_and(|hit| hit.page == target)
+        {
             break;
         }
     }
@@ -150,35 +214,70 @@ pub(super) fn move_object(s: &mut Session, pos: Pos, page: Option<u64>, x: f32, 
 
 /// [`move_object`]'s one placement: move the object's character to the anchor under (x, y) on
 /// `page` and offset it from there.
-fn move_object_once(s: &mut Session, pos: &Pos, page: usize, x: f32, y: f32, (w, h): (f32, f32)) -> Result<Pos, CmdError> {
+fn move_object_once(
+    s: &mut Session,
+    pos: &Pos,
+    page: usize,
+    x: f32,
+    y: f32,
+    (w, h): (f32, f32),
+) -> Result<Pos, CmdError> {
     use ew_doc::para::Anchor;
     if pos.path.depth() > 0 || !movable_story(s, pos.story) {
-        return Err(CmdError::Disabled("only objects in the body text, headers and footers can be moved".into()));
+        return Err(CmdError::Disabled(
+            "only objects in the body text, headers and footers can be moved".into(),
+        ));
     }
     let story = pos.story;
     let layout = s.layout();
-    let pg = layout.pages.get(page).ok_or_else(|| CmdError::Params(format!("no page {page}")))?;
+    let pg = layout
+        .pages
+        .get(page)
+        .ok_or_else(|| CmdError::Params(format!("no page {page}")))?;
     // Keep a corner of it on the page.
     let x = x.max(12.0 - w).min(pg.w - 12.0);
     let y = y.max(12.0 - h).min(pg.h.min(MAX_OFFSET) - 12.0);
     // The paragraph under the middle of its top edge: in the column it mostly lands in.
     let (anchor, on_page) = match anchor_paragraph(&s.doc, &layout, page, (x + w / 2.0, y), story) {
-        Some(path) => (Pos { story, path, off: 0 }, false),
-        None => (nearest_line(&layout, page, y, story).ok_or_else(|| CmdError::Params("no text on that page to anchor to".into()))?, true),
+        Some(path) => (
+            Pos {
+                story,
+                path,
+                off: 0,
+            },
+            false,
+        ),
+        None => (
+            nearest_line(&layout, page, y, story)
+                .ok_or_else(|| CmdError::Params("no text on that page to anchor to".into()))?,
+            true,
+        ),
     };
     // Move its character to the anchor (unless it's already in that paragraph).
     let at = if anchor.story == pos.story && anchor.path == pos.path && !on_page {
         pos.clone()
     } else {
-        let obj = s.doc.para_at(pos).and_then(|p| p.object_at(pos.off)).cloned().ok_or_else(|| CmdError::Failed("object vanished".into()))?;
+        let obj = s
+            .doc
+            .para_at(pos)
+            .and_then(|p| p.object_at(pos.off))
+            .cloned()
+            .ok_or_else(|| CmdError::Failed("object vanished".into()))?;
         let len = ew_doc::para::OBJ.len_utf8();
-        s.doc.delete_range(pos, &Pos { off: pos.off + len, ..pos.clone() })?;
+        s.doc.delete_range(
+            pos,
+            &Pos {
+                off: pos.off + len,
+                ..pos.clone()
+            },
+        )?;
         let mut at = anchor;
         if at.story == pos.story && at.path == pos.path && at.off > pos.off {
             at.off = at.off.saturating_sub(len);
         }
         let at = s.doc.clamp(&at);
-        s.doc.insert_object(&at, obj, &ew_doc::CharProps::default())?;
+        s.doc
+            .insert_object(&at, obj, &ew_doc::CharProps::default())?;
         at
     };
     // First on the page where it was dropped, so the text wraps around it as it will in the end.
@@ -198,7 +297,10 @@ fn move_object_once(s: &mut Session, pos: &Pos, page: usize, x: f32, y: f32, (w,
     }
     // Then offsets from its paragraph, as laid out with the object there.
     s.touch();
-    let hit = s.layout().object(&at, page).ok_or_else(|| CmdError::Failed("the object isn't laid out".into()))?;
+    let hit = s
+        .layout()
+        .object(&at, page)
+        .ok_or_else(|| CmdError::Failed("the object isn't laid out".into()))?;
     // EasyWriter engine-fidelity-3: Word 2013's layout starts a paragraph on the next page when a wrapped object placed from
     // it runs past the bottom margin, taking the object along (`float_past_bottom` in the layout's flow.rs). A drop that would
     // make its paragraph jump that way stays where it was dropped, placed on the page (#3169); any other drop moves with its
@@ -219,17 +321,33 @@ fn move_object_once(s: &mut Session, pos: &Pos, page: usize, x: f32, y: f32, (w,
 /// Whether the object `hit`, placed from its paragraph, would make that paragraph start the next page: the layout's
 /// `float_past_bottom` condition (compatibility mode 15, text wrapping round it, its foot past the bottom of the page's text,
 /// and text above its paragraph on the page).
-fn jumps_to_next_page(s: &mut Session, hit: &ew_doc_layout::hit::ObjectHit, page: usize) -> bool {
-    if s.doc.settings.compat_mode < 15 || matches!(hit.wrap, Wrap::BehindText | Wrap::InFrontOfText | Wrap::Inline) {
+fn jumps_to_next_page(
+    s: &mut Session,
+    hit: &ew_doc_layout::hit::ObjectHit,
+    page: usize,
+) -> bool {
+    if s.doc.settings.compat_mode < 15
+        || matches!(
+            hit.wrap,
+            Wrap::BehindText | Wrap::InFrontOfText | Wrap::Inline
+        )
+    {
         return false;
     }
     let layout = s.layout();
-    let Some(pg) = layout.pages.get(page) else { return false };
+    let Some(pg) = layout.pages.get(page) else {
+        return false;
+    };
     // As the page's items name it (by id).
     let block = hit.path.0.first().and_then(|b| pg.ids.id(*b as usize));
     // The page's first body text: the anchor paragraph starting there has nothing above it.
     let first = pg.items.iter().find_map(|it| match it {
-        ew_doc_layout::Placed::Lines { story: StoryRef::Body, path, l0, .. } => Some((path.0.first().copied(), *l0 == 0 && path.depth() == 0)),
+        ew_doc_layout::Placed::Lines {
+            story: StoryRef::Body,
+            path,
+            l0,
+            ..
+        } => Some((path.0.first().copied(), *l0 == 0 && path.depth() == 0)),
         _ => None,
     });
     let starts_page = first.is_some_and(|(b, whole)| b == block && whole);
@@ -240,12 +358,18 @@ fn jumps_to_next_page(s: &mut Session, hit: &ew_doc_layout::hit::ObjectHit, page
 /// column / paragraph that keeps it where it is, so it can be moved by an offset.
 pub(super) fn unalign(s: &mut Session) -> Result<(), CmdError> {
     use ew_doc::para::Anchor;
-    let (pos, obj) = selected(s).ok_or_else(|| CmdError::Disabled("no picture or shape selected".into()))?;
-    let Some((_, _, float)) = obj.frame() else { return Ok(()) };
+    let (pos, obj) =
+        selected(s).ok_or_else(|| CmdError::Disabled("no picture or shape selected".into()))?;
+    let Some((_, _, float)) = obj.frame() else {
+        return Ok(());
+    };
     if float.h_align.is_none() && float.v_align.is_none() {
         return Ok(());
     }
-    let hit = s.layout().object(&pos, s.page_hint).ok_or_else(|| CmdError::Failed("the object isn't laid out".into()))?;
+    let hit = s
+        .layout()
+        .object(&pos, s.page_hint)
+        .ok_or_else(|| CmdError::Failed("the object isn't laid out".into()))?;
     let (ox, oy) = (hit.rect.x - hit.origin.x, hit.rect.y - hit.origin.y);
     edit_float(s, &pos, |f| {
         if f.h_align.is_some() {
@@ -267,23 +391,47 @@ pub(super) fn unalign(s: &mut Session) -> Result<(), CmdError> {
 /// being fixed on the page ("Fix Position on Page").
 pub fn moves_with_text(f: &Float) -> bool {
     use ew_doc::para::Anchor;
-    !matches!(f.v_rel, Anchor::Page | Anchor::Margin | Anchor::TopMargin | Anchor::BottomMargin | Anchor::InsideMargin | Anchor::OutsideMargin)
+    !matches!(
+        f.v_rel,
+        Anchor::Page
+            | Anchor::Margin
+            | Anchor::TopMargin
+            | Anchor::BottomMargin
+            | Anchor::InsideMargin
+            | Anchor::OutsideMargin
+    )
 }
 
 /// Arrange › Wrap Text › Move with Text / Fix Position on Page: anchor the selected floating
 /// object's vertical position to its paragraph or to the page, keeping it where it is now.
 pub(super) fn move_with_text(s: &mut Session, with_text: bool) -> CmdResult {
     use ew_doc::para::Anchor;
-    let (pos, obj) = selected(s).ok_or_else(|| CmdError::Disabled("no picture or shape selected".into()))?;
-    let Some((_, _, float)) = obj.frame() else { return Err(CmdError::Disabled("select a floating picture or shape first".into())) };
+    let (pos, obj) =
+        selected(s).ok_or_else(|| CmdError::Disabled("no picture or shape selected".into()))?;
+    let Some((_, _, float)) = obj.frame() else {
+        return Err(CmdError::Disabled(
+            "select a floating picture or shape first".into(),
+        ));
+    };
     if moves_with_text(float) == with_text {
         return Ok(json!({"object": serde_json::to_value(&obj).unwrap_or(Value::Null)}));
     }
-    let hit = s.layout().object(&pos, s.page_hint).ok_or_else(|| CmdError::Failed("the object isn't laid out".into()))?;
+    let hit = s
+        .layout()
+        .object(&pos, s.page_hint)
+        .ok_or_else(|| CmdError::Failed("the object isn't laid out".into()))?;
     // Paragraph offsets start at the paragraph's top (the hit's origin), page offsets at the page's.
-    let y = if with_text { hit.rect.y - hit.origin.y } else { hit.rect.y };
+    let y = if with_text {
+        hit.rect.y - hit.origin.y
+    } else {
+        hit.rect.y
+    };
     let o = edit_float(s, &pos, |f| {
-        f.v_rel = if with_text { Anchor::Paragraph } else { Anchor::Page };
+        f.v_rel = if with_text {
+            Anchor::Paragraph
+        } else {
+            Anchor::Page
+        };
         f.v_align = None;
         f.y = y.clamp(-MAX_OFFSET, MAX_OFFSET);
     })?;
@@ -313,39 +461,82 @@ pub(crate) fn anchor_paragraph(
     // Top-level text on the page: (path, left, top, starts the paragraph).
     let pieces: Vec<(&ew_doc::Path, f32, f32, bool)> = items
         .filter_map(|it| match it {
-            ew_doc_layout::Placed::Lines { story: s, path, l0, x, y: top, .. } if *s == story && path.depth() == 0 => {
-                Some((path, *x, *top, *l0 == 0))
-            }
+            ew_doc_layout::Placed::Lines {
+                story: s,
+                path,
+                l0,
+                x,
+                y: top,
+                ..
+            } if *s == story && path.depth() == 0 => Some((path, *x, *top, *l0 == 0)),
             _ => None,
         })
         .collect();
-    let starts: Vec<(&ew_doc::Path, f32)> = pieces.iter().filter(|p| p.3).map(|p| (p.0, p.2)).collect();
+    let starts: Vec<(&ew_doc::Path, f32)> =
+        pieces.iter().filter(|p| p.3).map(|p| (p.0, p.2)).collect();
     // The page's columns (left, right), from its section's column geometry (headers and footers
     // span the text area); the column under `x` is the rightmost one starting at or left of it.
     let boxes = match story {
-        StoryRef::Body => doc.sections().get(pg.section).map(|(_, sp)| sp.column_boxes()).unwrap_or_default(),
+        StoryRef::Body => doc
+            .sections()
+            .get(pg.section)
+            .map(|(_, sp)| sp.column_boxes())
+            .unwrap_or_default(),
         StoryRef::Part(_) => Vec::new(),
     };
-    let mut cols: Vec<(f32, f32)> =
-        boxes.iter().map(|(cx, w)| (pg.body.x + cx, pg.body.x + cx + w)).filter(|c| c.0.is_finite() && c.1.is_finite()).collect();
+    let mut cols: Vec<(f32, f32)> = boxes
+        .iter()
+        .map(|(cx, w)| (pg.body.x + cx, pg.body.x + cx + w))
+        .filter(|c| c.0.is_finite() && c.1.is_finite())
+        .collect();
     cols.sort_by(|a, b| a.0.total_cmp(&b.0));
     let col_of = |px: f32| cols.iter().rposition(|c| c.0 <= px + 0.5).unwrap_or(0);
     let col = col_of(x);
-    let in_col: Vec<(&ew_doc::Path, f32)> = pieces.iter().filter(|p| p.3 && col_of(p.1) == col).map(|p| (p.0, p.2)).collect();
-    let pick = |v: &[(&ew_doc::Path, f32)]| v.iter().rev().find(|(_, top)| *top <= y + 0.5).or(v.first()).map(|(p, _)| (*p).clone());
-    pick(&in_col).or_else(|| pick(&starts)).and_then(|p| pg.ids.doc_path(story, &p))
+    let in_col: Vec<(&ew_doc::Path, f32)> = pieces
+        .iter()
+        .filter(|p| p.3 && col_of(p.1) == col)
+        .map(|p| (p.0, p.2))
+        .collect();
+    let pick = |v: &[(&ew_doc::Path, f32)]| {
+        v.iter()
+            .rev()
+            .find(|(_, top)| *top <= y + 0.5)
+            .or(v.first())
+            .map(|(p, _)| (*p).clone())
+    };
+    pick(&in_col)
+        .or_else(|| pick(&starts))
+        .and_then(|p| pg.ids.doc_path(story, &p))
 }
 
 /// The start of the top-level line of `story` on `page` nearest to `y`.
-pub(crate) fn nearest_line(layout: &ew_doc_layout::DocLayout, page: usize, y: f32, story: StoryRef) -> Option<Pos> {
+pub(crate) fn nearest_line(
+    layout: &ew_doc_layout::DocLayout,
+    page: usize,
+    y: f32,
+    story: StoryRef,
+) -> Option<Pos> {
     let pg = layout.pages.get(page)?;
     let lines = ew_doc_layout::hit::page_lines(pg, story);
-    let best = lines.iter().filter(|l| l.path.depth() == 0).min_by(|a, b| {
-        let d = |l: &ew_doc_layout::hit::LineHit| if y < l.top { l.top - y } else { (y - l.bottom).max(0.0) };
-        d(a).total_cmp(&d(b))
-    })?;
+    let best = lines
+        .iter()
+        .filter(|l| l.path.depth() == 0)
+        .min_by(|a, b| {
+            let d = |l: &ew_doc_layout::hit::LineHit| {
+                if y < l.top {
+                    l.top - y
+                } else {
+                    (y - l.bottom).max(0.0)
+                }
+            };
+            d(a).total_cmp(&d(b))
+        })?;
     let off = best.para.lines.get(best.li)?.start;
-    Some(Pos { story, path: pg.ids.doc_path(story, best.path)?, off })
+    Some(Pos {
+        story,
+        path: pg.ids.doc_path(story, best.path)?,
+        off,
+    })
 }
 
 /// The selected object's placement (a copy: the state readers only read it).
@@ -353,7 +544,17 @@ fn float_of(s: &Session) -> Option<Float> {
     selected(s).and_then(|(_, o)| o.frame().map(|(_, _, f)| f.clone()))
 }
 
-const PRESETS: [&str; 9] = ["topLeft", "topCenter", "topRight", "middleLeft", "middleCenter", "middleRight", "bottomLeft", "bottomCenter", "bottomRight"];
+const PRESETS: [&str; 9] = [
+    "topLeft",
+    "topCenter",
+    "topRight",
+    "middleLeft",
+    "middleCenter",
+    "middleRight",
+    "bottomLeft",
+    "bottomCenter",
+    "bottomRight",
+];
 
 /// The Position gallery's preset `f` shows (aligned to the margins on both axes with Square wrapping), if any.
 fn preset_of(f: &Float) -> Option<&'static str> {
@@ -376,7 +577,10 @@ fn position(s: &mut Session, v: &Value) -> CmdResult {
     use ew_doc::para::{Anchor, FloatAlign};
     let (x, y) = (p::f32(v, "x"), p::f32(v, "y"));
     let preset = p::str(v, "preset").unwrap_or("middleCenter");
-    let i = PRESETS.iter().position(|p| *p == preset).ok_or_else(|| CmdError::Params(format!("unknown preset `{preset}`")))?;
+    let i = PRESETS
+        .iter()
+        .position(|p| *p == preset)
+        .ok_or_else(|| CmdError::Params(format!("unknown preset `{preset}`")))?;
     let al = [FloatAlign::Start, FloatAlign::Center, FloatAlign::End];
     with_float(s, |f| {
         // The gallery's items are "... with Square Text Wrapping": a preset sets Square whatever the wrap was.
@@ -435,7 +639,9 @@ pub(super) fn z_ops(zs: &[u32], k: usize, op: &str) -> Vec<(usize, u32)> {
     }
     let mut order: Vec<usize> = (0..z.len()).collect();
     order.sort_by_key(|&i| (z[i], i));
-    let Some(at) = order.iter().position(|&i| i == k) else { return Vec::new() };
+    let Some(at) = order.iter().position(|&i| i == k) else {
+        return Vec::new();
+    };
     let last = order.len() - 1;
     match op {
         "forward" if at < last => z.swap(k, order[at + 1]),
@@ -446,14 +652,21 @@ pub(super) fn z_ops(zs: &[u32], k: usize, op: &str) -> Vec<(usize, u32)> {
                 z[k] = z[order[0]] - 1;
             } else {
                 // At the floor: this one becomes 1 and the others follow in their order.
-                for (n, i) in std::iter::once(k).chain(order.iter().copied().filter(|&i| i != k)).enumerate() {
+                for (n, i) in std::iter::once(k)
+                    .chain(order.iter().copied().filter(|&i| i != k))
+                    .enumerate()
+                {
                     z[i] = n as u32 + 1;
                 }
             }
         }
         _ => {}
     }
-    z.iter().enumerate().filter(|(i, v)| zs[*i] != **v).map(|(i, v)| (i, *v)).collect()
+    z.iter()
+        .enumerate()
+        .filter(|(i, v)| zs[*i] != **v)
+        .map(|(i, v)| (i, *v))
+        .collect()
 }
 
 /// Bring Forward, Send Backward, Bring to Front and Send to Back: the selected floating object's stacking order (`Float::z`,
@@ -463,23 +676,45 @@ fn order(s: &mut Session, v: &Value) -> CmdResult {
     if !matches!(op, "forward" | "backward" | "front" | "back") {
         return Err(CmdError::Params(format!("unknown op `{op}`")));
     }
-    let (pos, _) = selected(s).ok_or_else(|| CmdError::Disabled("no picture or shape selected".into()))?;
+    let (pos, _) =
+        selected(s).ok_or_else(|| CmdError::Disabled("no picture or shape selected".into()))?;
     let mut peers = Vec::new();
     for path in s.doc.para_paths(pos.story) {
-        let Some(p) = s.doc.para(pos.story, &path) else { continue };
+        let Some(p) = s.doc.para(pos.story, &path) else {
+            continue;
+        };
         for off in p.object_offsets() {
-            if let Some((_, _, f)) = p.object_at(off).filter(|o| o.is_drawing() && o.is_floating()).and_then(InlineObject::frame) {
-                peers.push((Pos { story: pos.story, path: path.clone(), off }, f.z));
+            if let Some((_, _, f)) = p
+                .object_at(off)
+                .filter(|o| o.is_drawing() && o.is_floating())
+                .and_then(InlineObject::frame)
+            {
+                peers.push((
+                    Pos {
+                        story: pos.story,
+                        path: path.clone(),
+                        off,
+                    },
+                    f.z,
+                ));
             }
         }
     }
-    let k = peers.iter().position(|(p, _)| *p == pos).ok_or_else(|| CmdError::Disabled("select a floating picture or shape first".into()))?;
+    let k = peers
+        .iter()
+        .position(|(p, _)| *p == pos)
+        .ok_or_else(|| CmdError::Disabled("select a floating picture or shape first".into()))?;
     let zs: Vec<u32> = peers.iter().map(|p| p.1).collect();
     for (i, z) in z_ops(&zs, k, op) {
         edit_float(s, &peers[i].0, |f| f.z = z)?;
     }
     select_object(s, &pos);
-    let z = s.doc.para_at(&pos).and_then(|p| p.object_at(pos.off)).and_then(|o| o.frame().map(|(_, _, f)| f.z)).unwrap_or(0);
+    let z = s
+        .doc
+        .para_at(&pos)
+        .and_then(|p| p.object_at(pos.off))
+        .and_then(|o| o.frame().map(|(_, _, f)| f.z))
+        .unwrap_or(0);
     Ok(json!({"z": z}))
 }
 

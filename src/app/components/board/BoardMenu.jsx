@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  BringToFront, ClipboardPaste, Copy, CopyPlus, Eye, EyeOff, FlipHorizontal2, FlipVertical2, Group, Lock, LockOpen, PackagePlus, Scissors, SendToBack, Shapes,
-  Slash, Trash2, Ungroup,
+  BringToFront, ClipboardPaste, Copy, CopyPlus, Eye, EyeOff, FlipHorizontal2, FlipVertical2, Group, ImageDown, Lock, LockOpen, PackagePlus, Scissors, SendToBack,
+  Shapes, Slash, Spline, Trash2, Ungroup,
 } from 'lucide-react';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { boardMenu, itemCopied } from '../../../whiteboard.js';
+import { Board, boardMenu, copyPicture, itemCopied } from '../../../whiteboard.js';
 import { fixedKey, keyLabel } from '../../keybinds.js';
 import { can, GATES } from '../../gates.mjs';
 import { commandOf, ctxOf, run } from '../../../tooling/registry.js';
@@ -78,6 +78,14 @@ export function BoardMenu() {
       {item('Duplicate', CopyPlus, keyLabel('board.duplicate'), 'board.items.duplicate')}
       {item('Delete', Trash2, keyLabel('board.delete'), 'board.items.remove')}
       <DropdownMenuSeparator />
+      {board instanceof Board && (
+        <>
+          {/* The selection, else the whole board, with no background (whiteboard.js copyPicture). */}
+          <DropdownMenuItem onSelect={() => copyPicture(board, 'svg')}><Spline />Copy as SVG<DropdownMenuShortcut>{keyLabel('board.copySvg')}</DropdownMenuShortcut></DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => copyPicture(board, 'png')}><ImageDown />Copy as PNG</DropdownMenuItem>
+          <DropdownMenuSeparator />
+        </>
+      )}
       {item('Bring to front', BringToFront, keyLabel('board.front'), 'board.items.arrange.front')}
       {item('Send to back', SendToBack, keyLabel('board.back'), 'board.items.arrange.back')}
       <DropdownMenuSeparator />

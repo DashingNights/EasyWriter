@@ -29,7 +29,9 @@ const SETTINGS_KEYS = ['threads', 'folders', 'draftFolders', 'draftOrder', 'draf
 const MARKER = '.easywriter'; // a repository holding it is an EasyWriter backup; any other non-empty one is refused
 const MARKER_BODY = Buffer.from('{"app":"EasyWriter","format":1}\n');
 const MIN_SECONDS = 30;
-const CHUNK = 8 * 1024 * 1024; // inline content per tree request; a bigger file (or a picture) goes up as a blob of its own
+// Inline content per tree request; a bigger file (or a picture) goes up as a blob of its own. 8 MB requests got HTTP 500 "Server
+// Error" from GitHub now and then (2026-11-30): GitHub gives up on a request that takes too long to process.
+const CHUNK = 1024 * 1024;
 const ROUND = 32 * 1024 * 1024; // new pictures per commit when there are more: a long backup that stops keeps what it sent
 const DEFAULTS = { enabled: false, repo: '', intervalSec: 300, onClose: 'ask' }; // onClose: ask | push | skip
 
@@ -135,11 +137,44 @@ async function logout() {
 // ---------------------------------------------------------------------------------------------
 // REST API
 
+// What a request does, named in its error: [method, path pattern, step].
+const STEPS = [
+  ['POST', /\/git\/blobs$/, 'uploading a file'], ['GET', /\/git\/blobs\//, 'downloading a file'],
+  ['POST', /\/git\/trees$/, 'creating the file list'], ['GET', /\/git\/trees\//, 'reading the file list'],
+  ['POST', /\/git\/commits$/, 'creating the commit'], ['GET', /\/git\/commits\//, 'reading the last commit'],
+  ['PATCH', /\/git\/refs\//, 'moving the branch'], ['GET', /\/git\/ref\//, 'reading the branch'],
+  ['PUT', /\/contents\//, 'starting the backup'], ['', /\/releases/, 'uploading a large picture'], ['GET', /^\/repos\/[^/]+\/[^/]+$/, 'reading the repository'],
+];
+const stepOf = (method, url) => STEPS.find(([m, re]) => (!m || m === method) && re.test(url.replace(/^https:\/\/[^/]+/, '').split('?')[0]))?.[2];
+
+/** Waits before each retry of a request that failed on GitHub's side or on the way there (5xx, rate limits, the network). */
+const retry = { waits: [2000, 8000, 30000] };
+const passing = (status, msg) => status >= 500 || status === 429 || (status === 403 && /rate limit/i.test(msg ?? ''));
+
 /** A GitHub API call (`url` under API, or a whole URL) → its JSON (raw: the body's bytes). A Buffer `body` goes up as it is.
- * `size`: the bytes a download brings, for its time limit. A failure throws with the HTTP status as `status`. */
-async function gh(method, url, body, { raw = false, token = null, accept = null, size = 0 } = {}) {
+ * `size`: the bytes a download brings, for its time limit. A server error, a rate limit or a dropped connection is tried again
+ * (retry.waits, or GitHub's retry-after up to a minute); every request here is safe to repeat (blobs, trees and refs are the
+ * same again; a repeated commit leaves an unused one). A failure throws with the HTTP status as `status` and the step in its
+ * message. */
+async function gh(method, url, body, opts = {}) {
+  for (let n = 0; ; n++) {
+    try {
+      return await ghOnce(method, url, body, opts);
+    } catch (e) {
+      const again = e.status ? passing(e.status, e.message) : e.name !== 'TimeoutError' && !e.loggedOut && !e.refused;
+      if (!again || n >= retry.waits.length) {
+        const step = stepOf(method, url);
+        if (step && !e.loggedOut) e.message = `${e.message} (${step})`;
+        throw e;
+      }
+      await delay(e.wait ?? retry.waits[n]);
+    }
+  }
+}
+
+async function ghOnce(method, url, body, { raw = false, token = null, accept = null, size = 0 } = {}) {
   token ??= (await getAuth())?.token;
-  if (!token) throw new Error('Not logged in to GitHub.');
+  if (!token) throw Object.assign(new Error('Not logged in to GitHub.'), { loggedOut: true });
   const bytes = Buffer.isBuffer(body);
   const res = await net.fetch(url.startsWith('https:') ? url : API + url, {
     method,
@@ -156,11 +191,12 @@ async function gh(method, url, body, { raw = false, token = null, accept = null,
   if (res.status === 401) {
     await setAuth(null);
     setStatus({});
-    throw new Error('The GitHub login has expired. Log in again in Settings.');
+    throw Object.assign(new Error('The GitHub login has expired. Log in again in Settings.'), { loggedOut: true });
   }
   if (!res.ok) {
     const msg = (await res.json().catch(() => null))?.message;
-    throw Object.assign(new Error(`GitHub: ${msg || `HTTP ${res.status}`}`), { status: res.status });
+    const after = Number(res.headers?.get?.('retry-after'));
+    throw Object.assign(new Error(`GitHub: ${msg || `HTTP ${res.status}`}`), { status: res.status, ...(after > 0 && { wait: Math.min(after, 60) * 1000 }) });
   }
   return raw ? Buffer.from(await res.arrayBuffer()) : res.json();
 }
@@ -671,4 +707,4 @@ function register(handle, h) {
   handle('github.start', () => { sync().catch(() => {}); }); // the renderer has started: pull what changed while the app was closed
 }
 
-module.exports = { register, configure, touch, closeCheck, beforeClose, plan, push, blobSha, gh, DEFAULTS, SETTINGS_KEYS };
+module.exports = { register, configure, touch, closeCheck, beforeClose, plan, push, blobSha, gh, retry, DEFAULTS, SETTINGS_KEYS };

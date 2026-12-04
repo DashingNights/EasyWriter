@@ -78,6 +78,7 @@ function Pages({ eng, client, second = false }) {
   const view = useStore((s) => s.word?.view ?? 'print');
   const word = useStore((s) => wordSettings(s.settings ?? {}));
   const readN = useStore((s) => s.word?.readScreen?.n ?? 1);
+  const cover = useStore((s) => s.word?.ribbonCover ?? 0);
   // A post's page is one card in a column at the app's zoom, whatever Word's view settings say: it has no pages to arrange.
   const post = useStore((s) => isPost(s.draft, s.settings));
   const theme = useStore((s) => s.settings?.theme);
@@ -89,7 +90,7 @@ function Pages({ eng, client, second = false }) {
   const now = useRef(null);
   const more = eng.settled === false;
   now.current = { pages, arr, view, word, readN, first: move?.first ?? 0, cols: multi ? move.grid.cols : word.onePageRow ? 1 : 0, rows: multi ? move.grid.rows : 1,
-    zoom: pct / 100, paper, more, post };
+    zoom: pct / 100, paper, more, post, cover };
   const asked = useRef(1); // the zoom this host last gave the camera: any other came from the user (Ctrl+wheel)
   const changed = useRef([]); // page → the layout version that last changed it, so its frames are read again
   const place = useRef(null);
@@ -213,7 +214,7 @@ function Pages({ eng, client, second = false }) {
       const count = side ? side.cols : read ? read.count : 1;
       const from = side ? screenStart(n.first, count, n.pages.length) : read ? (n.readN - 1) * count : 0;
       const key = { z, w: size.w, h: n.arr === 'column' || n.arr === 'thumbs' ? 0 : size.h, arr: n.arr, cols: n.cols, from, count,
-        pages: n.pages, paper: n.paper, more: n.more };
+        pages: n.pages, paper: n.paper, more: n.more, cover: n.cover };
       if (last && Object.keys(key).every((k) => key[k] === last[k])) return;
       last = key;
       setPer(count);
@@ -221,13 +222,15 @@ function Pages({ eng, client, second = false }) {
         : read ? screenRow(n.pages, { first: from, count, zoom: 1, view: size, top: READ_BAR, session: client.id })
           : n.arr === 'thumbs' ? below(placePages(n.pages, z, size.w, 0, client.id), SIDE_BAR / kOf(z))
             : placePages(n.pages, z, size.w, key.cols, client.id);
+      const padded = !n.post && n.cover > 0 && (n.arr === 'column' || n.arr === 'multi' || n.arr === 'thumbs')
+        ? { ...extent, h: extent.h + n.cover / kOf(z) } : extent;
       for (const p of placements) {
         p.paper = key.paper ?? undefined;
         p.version = changed.current[p.surface] ?? 0;
       }
       keep(placements);
       // While the engine lays out the pages after these (engine-open), the scroll range ends in a band that says so.
-      given = { extent, more: key.more && (n.arr === 'column' || n.arr === 'multi') && 'Laying out the rest of the document' };
+      given = { extent: padded, more: key.more && (n.arr === 'column' || n.arr === 'multi') && 'Laying out the rest of the document' };
       vp.setPlacements(placements, given);
       sendWindow.current?.();
     };
@@ -244,7 +247,7 @@ function Pages({ eng, client, second = false }) {
     } else {
       place.current();
     }
-  }, [vp, pct, arr, move?.grid?.cols, move?.grid?.rows, move?.first, readN, word, pages, paper, more]);
+  }, [vp, pct, arr, move?.grid?.cols, move?.grid?.rows, move?.first, readN, word, pages, paper, more, cover]);
 
   // Read Mode's "Screen n of m": the screens these pages make, kept in the store for the status bar and the Reader's turns.
   const screens = arr === 'read' ? Math.max(1, Math.ceil(pages.length / per)) : 0;
@@ -426,7 +429,7 @@ function PageArea() {
   };
   const pane = { host, slotStyle: post ? postSlot(light) : flat ? FLAT : SLOT, frames: framesOf, 'data-canvas-pages': '', 'data-flat-pages': flat ? '' : undefined,
     'aria-busy': !client || eng?.settled === false, className: 'pointer-events-auto z-[5]',
-    style: { position: 'absolute', inset: 0, background: flat ? 'var(--canvas-paper, #ffffff)' : focusView ? '#1a1a1a' : 'var(--pg-bg)', overflow: screen ? 'hidden' : 'auto' } };
+    style: { position: 'absolute', inset: 0, background: flat ? 'var(--canvas-paper, #ffffff)' : focusView ? '#1a1a1a' : post ? 'var(--pg-bg)' : 'var(--page-area)', overflow: screen ? 'hidden' : 'auto' } };
   return (
     <div ref={box} data-split-box="" style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column' }}>
       <div key="main" style={{ position: 'relative', order: 2, flex: '1 1 0', minHeight: 0 }}>

@@ -18,11 +18,15 @@ impl Session {
     /// keeps the words in memory and never fails the command (#40), as does a file outside the
     /// automation roots in force: it is read, then replaced beside itself (#3737).
     pub(crate) fn persist_user_dictionary(&self, removed: &[String]) {
-        let Some(path) = self.user_dict_path.as_deref() else { return };
+        let Some(path) = self.user_dict_path.as_deref() else {
+            return;
+        };
         let name = path.to_string_lossy();
         if let Err(e) = crate::file_access::check_read(&name)
             .and_then(|()| crate::file_access::check_write(&name))
-            .and_then(|()| ew_proof::save_user_dictionary(path, removed).map_err(|e| e.to_string()))
+            .and_then(|()| {
+                ew_proof::save_user_dictionary(path, removed).map_err(|e| e.to_string())
+            })
         {
             log::warn!("custom dictionary: save failed: {e}");
         }
@@ -95,6 +99,11 @@ impl Session {
             file_name,
             user_dict_path: None,
             dirty,
+            live: false,
+            id_source: Default::default(),
+            ids_needed: 0,
+            read_only: None,
+            repair_due: false,
             clipboard: None,
             pending_move,
             clipboard_text: String::new(),
@@ -104,7 +113,8 @@ impl Session {
             goal_x,
             page_hint,
             registry,
-            author: "EasyWriter User".into(),
+            author: crate::cmd::file::DEFAULT_AUTHOR.into(),
+            auto_captions: Vec::new(),
             initials: String::new(),
             painter: None,
             status: String::new(),
@@ -177,6 +187,7 @@ impl Session {
             order: vec![document_id],
             untitled_count: 1,
             track_as: None,
+            in_step: false,
         }
     }
 }

@@ -1,7 +1,8 @@
 use super::header_footer::hf_part;
 use super::{
-    Align, Block, CharProps, CmdError, CmdResult, InlineObject, Paragraph, Rgb, Selection, Session, StoryRef, TabAlign, TabStop, TextColor, Value,
-    delete_selection, json, p, para_block, sel_result, type_text,
+    Align, Block, CharProps, CmdError, CmdResult, InlineObject, Paragraph, Rgb, Selection, Session,
+    StoryRef, TabAlign, TabStop, TextColor, Value, delete_selection, json, p, para_block,
+    sel_result, type_text,
 };
 
 pub(super) fn page_number(s: &mut Session, v: &Value) -> CmdResult {
@@ -12,7 +13,14 @@ pub(super) fn page_number(s: &mut Session, v: &Value) -> CmdResult {
         _ => Align::Center,
     };
     let x_of_y = p::str(v, "format").is_some_and(|f| f.contains("of"));
-    let field = InlineObject::Field { instr: "PAGE".into(), result: "1".into(), locked: false, dirty: false, code: false, form: String::new() };
+    let field = InlineObject::Field {
+        instr: "PAGE".into(),
+        result: "1".into(),
+        locked: false,
+        dirty: false,
+        code: false,
+        form: String::new(),
+    };
     if position == "current" {
         let props = s.typing_props();
         let at = delete_selection(s)?;
@@ -27,20 +35,42 @@ pub(super) fn page_number(s: &mut Session, v: &Value) -> CmdResult {
     let id = hf_part(s, header);
     let mut para = Paragraph::new().styled(if header { "Header" } else { "Footer" });
     para.props.align = Some(align);
-    para.props.tabs = Some(vec![TabStop { pos: 0.0, align: TabAlign::Clear, leader: Default::default() }]);
+    para.props.tabs = Some(vec![TabStop {
+        pos: 0.0,
+        align: TabAlign::Clear,
+        leader: Default::default(),
+    }]);
     if x_of_y {
         para.insert_text(0, "Page  of ", &CharProps::default())?;
-        para.insert_object(5, field, &CharProps { bold: Some(true), ..Default::default() })?;
+        para.insert_object(
+            5,
+            field,
+            &CharProps {
+                bold: Some(true),
+                ..Default::default()
+            },
+        )?;
         let end = para.len();
         para.insert_object(
             end,
-            InlineObject::Field { instr: "NUMPAGES".into(), result: "1".into(), locked: false, dirty: false, code: false, form: String::new() },
-            &CharProps { bold: Some(true), ..Default::default() },
+            InlineObject::Field {
+                instr: "NUMPAGES".into(),
+                result: "1".into(),
+                locked: false,
+                dirty: false,
+                code: false,
+                form: String::new(),
+            },
+            &CharProps {
+                bold: Some(true),
+                ..Default::default()
+            },
         )?;
     } else {
         para.insert_object(0, field, &CharProps::default())?;
     }
-    s.doc.set_story(StoryRef::Part(id), vec![para_block(para)])?;
+    s.doc
+        .set_story(StoryRef::Part(id), vec![para_block(para)])?;
     Ok(json!({"story": id}))
 }
 
@@ -54,28 +84,26 @@ fn margin_number(s: &mut Session, left: bool) -> CmdResult {
     let mut para = Paragraph::new();
     para.props.align = Some(Align::Center);
     para.insert_object(0, super::header_footer::page_field(), &CharProps::default())?;
-    let story = s.doc.try_add_part(ew_doc::PartKind::TextBox, vec![para_block(para)])?;
+    let story = s
+        .doc
+        .try_add_part(ew_doc::PartKind::TextBox, vec![para_block(para)])?;
     let float = Float {
         wrap: Wrap::InFrontOfText,
-        h_rel: if left { Anchor::LeftMargin } else { Anchor::RightMargin },
+        h_rel: if left {
+            Anchor::LeftMargin
+        } else {
+            Anchor::RightMargin
+        },
         h_align: Some(FloatAlign::Center),
         v_rel: Anchor::Page,
         v_align: Some(FloatAlign::Center),
         ..Default::default()
     };
-    let obj = InlineObject::Shape {
+    let obj = ew_doc::shape::Legacy {
         kind: ShapeKind::TextBox,
-        w: 36.0,
-        h: 28.0,
-        fill: None,
-        stroke: None,
-        stroke_width: 0.0,
-        float,
-        story: Some(story),
-        freeform: None,
-        effects: Default::default(),
-        extra: Default::default(),
-    };
+        ..Default::default()
+    }
+    .into_object(36.0, 28.0, float, Some(story));
     let at = s.doc.start_of(StoryRef::Part(id));
     s.doc.insert_object(&at, obj, &CharProps::default())?;
     Ok(json!({"story": id, "box": story}))
@@ -83,37 +111,62 @@ fn margin_number(s: &mut Session, left: bool) -> CmdResult {
 
 /// Whether `o` is a margin page number [`margin_number`] puts in: a text box holding nothing but a PAGE field.
 fn is_margin_number(s: &Session, o: &InlineObject) -> bool {
-    let InlineObject::Shape { kind: ew_doc::para::ShapeKind::TextBox, story: Some(b), .. } = o else { return false };
+    let InlineObject::Shape {
+        story: Some(b),
+        extra,
+        ..
+    } = o
+    else {
+        return false;
+    };
+    if !extra.text_box {
+        return false;
+    }
     s.doc.parts.get(b).is_some_and(|p| {
         p.blocks.len() == 1
             && p.blocks[0].as_para().is_some_and(|q| {
                 q.text.chars().all(|c| c == ew_doc::para::OBJ)
-                    && q.objects.len() == 1
-                    && q.objects.iter().all(|x| matches!(x, InlineObject::Field { instr, .. } if instr.trim() == "PAGE"))
+                && q.objects.len() == 1
+                && q.objects.iter().all(
+                    |x| matches!(x, InlineObject::Field { instr, .. } if instr.trim() == "PAGE"),
+                )
             })
     })
 }
 
 /// Takes the margin page numbers out of header `id` → whether it held any (Remove Page Numbers takes them too).
 pub(crate) fn remove_margin_numbers(s: &mut Session, id: u32) -> Result<bool, CmdError> {
-    let Some(part) = s.doc.parts.get(&id) else { return Ok(false) };
+    let Some(part) = s.doc.parts.get(&id) else {
+        return Ok(false);
+    };
     let mut hits = Vec::new();
     for (bi, b) in part.blocks.iter().enumerate() {
         if let Some(p) = b.as_para() {
-            hits.extend(p.objects_with_offsets().filter(|(_, o)| is_margin_number(s, o)).map(|(off, _)| (bi, off)));
+            hits.extend(
+                p.objects_with_offsets()
+                    .filter(|(_, o)| is_margin_number(s, o))
+                    .map(|(off, _)| (bi, off)),
+            );
         }
     }
     let any = !hits.is_empty();
     let w = ew_doc::para::OBJ.len_utf8();
     for (bi, off) in hits.into_iter().rev() {
-        s.doc.para_mut(StoryRef::Part(id), &ew_doc::Path::top(bi))?.delete(off, off + w)?;
+        s.doc
+            .para_mut(StoryRef::Part(id), &ew_doc::Path::top(bi))?
+            .delete(off, off + w)?;
     }
     Ok(any)
 }
 
 /// Whether header `id` holds a margin page number.
 pub(crate) fn has_margin_numbers(s: &Session, id: u32) -> bool {
-    s.doc.parts.get(&id).is_some_and(|p| p.blocks.iter().filter_map(|b| b.as_para()).any(|q| q.objects.iter().any(|o| is_margin_number(s, o))))
+    s.doc.parts.get(&id).is_some_and(|p| {
+        p.blocks
+            .iter()
+            .filter_map(|b| b.as_para())
+            .any(|q| q.objects.iter().any(|o| is_margin_number(s, o)))
+    })
 }
 
 pub(super) fn date_time(s: &mut Session, v: &Value) -> CmdResult {
@@ -124,7 +177,14 @@ pub(super) fn date_time(s: &mut Session, v: &Value) -> CmdResult {
         let at = delete_selection(s)?;
         let end = s.doc.insert_object(
             &at,
-            InlineObject::Field { instr: format!("DATE \\@ \"{fmt}\""), result: text, locked: false, dirty: false, code: false, form: String::new() },
+            InlineObject::Field {
+                instr: format!("DATE \\@ \"{fmt}\""),
+                result: text,
+                locked: false,
+                dirty: false,
+                code: false,
+                form: String::new(),
+            },
             &props,
         )?;
         s.sel = Selection::caret(end);
@@ -143,23 +203,66 @@ pub fn format_date(fmt: &str) -> String {
     let hh: u32 = iso.get(11..13).and_then(|x| x.parse().ok()).unwrap_or(0);
     let mm: u32 = iso.get(14..16).and_then(|x| x.parse().ok()).unwrap_or(0);
     let ss: u32 = iso.get(17..19).and_then(|x| x.parse().ok()).unwrap_or(0);
-    format_date_parts(fmt, y, m, d, (hh, mm, ss), (crate::cmd::now_unix() / 86_400) as i64)
+    format_date_parts(
+        fmt,
+        y,
+        m,
+        d,
+        (hh, mm, ss),
+        (crate::cmd::now_unix() / 86_400) as i64,
+    )
 }
 
 /// Format a date and time with a Word picture; `days_since` (days since 1970-01-01) gives the weekday.
-pub fn format_date_parts(fmt: &str, y: i64, m: usize, d: u32, (hh, mm, ss): (u32, u32, u32), days_since: i64) -> String {
-    const MONTHS: [&str; 12] =
-        ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-    const DAYS: [&str; 7] = ["Thursday", "Friday", "Saturday", "Sunday", "Monday", "Tuesday", "Wednesday"];
-    let month = MONTHS.get(m.saturating_sub(1)).copied().unwrap_or("January");
-    let day = DAYS.get(days_since.rem_euclid(7) as usize).copied().unwrap_or("Monday");
+pub fn format_date_parts(
+    fmt: &str,
+    y: i64,
+    m: usize,
+    d: u32,
+    (hh, mm, ss): (u32, u32, u32),
+    days_since: i64,
+) -> String {
+    const MONTHS: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    const DAYS: [&str; 7] = [
+        "Thursday",
+        "Friday",
+        "Saturday",
+        "Sunday",
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+    ];
+    let month = MONTHS
+        .get(m.saturating_sub(1))
+        .copied()
+        .unwrap_or("January");
+    let day = DAYS
+        .get(days_since.rem_euclid(7) as usize)
+        .copied()
+        .unwrap_or("Monday");
     let mut out = String::new();
     let chars: Vec<char> = fmt.chars().collect();
     let mut i = 0;
     while i < chars.len() {
         let c = chars.get(i).copied().unwrap_or(' ');
         // `am/pm` (any case) is one token: AM or PM.
-        if chars.get(i..i + 5).is_some_and(|w| w.iter().collect::<String>().eq_ignore_ascii_case("am/pm")) {
+        if chars
+            .get(i..i + 5)
+            .is_some_and(|w| w.iter().collect::<String>().eq_ignore_ascii_case("am/pm"))
+        {
             out.push_str(if hh < 12 { "AM" } else { "PM" });
             i += 5;
             continue;
@@ -181,8 +284,13 @@ pub fn format_date_parts(fmt: &str, y: i64, m: usize, d: u32, (hh, mm, ss): (u32
             ('d' | 'D', 1) => out.push_str(&d.to_string()),
             ('H', 2..) => out.push_str(&format!("{hh:02}")),
             ('H', _) => out.push_str(&hh.to_string()),
-            ('h', 2..) => out.push_str(&format!("{:02}", if hh.is_multiple_of(12) { 12 } else { hh % 12 })),
-            ('h', _) => out.push_str(&(if hh.is_multiple_of(12) { 12 } else { hh % 12 }).to_string()),
+            ('h', 2..) => out.push_str(&format!(
+                "{:02}",
+                if hh.is_multiple_of(12) { 12 } else { hh % 12 }
+            )),
+            ('h', _) => {
+                out.push_str(&(if hh.is_multiple_of(12) { 12 } else { hh % 12 }).to_string())
+            }
             ('m', 2..) => out.push_str(&format!("{mm:02}")),
             ('m', _) => out.push_str(&mm.to_string()),
             ('s', 2..) => out.push_str(&format!("{ss:02}")),
@@ -225,7 +333,7 @@ pub(super) fn symbol(s: &mut Session, v: &Value) -> CmdResult {
     for ch in c.chars() {
         let mut props = base.clone();
         let private_use = ('\u{F020}'..='\u{F0FF}').contains(&ch);
-        if u32::from(ch) <= 0xFFFF && (font_is_symbol || private_use) {
+        if u32::from(ch) <= 0xffff && (font_is_symbol || private_use) {
             props.sym_font = Some(font.to_string());
         } else {
             props.font = Some(font.to_string());
@@ -250,8 +358,18 @@ pub(super) fn field(s: &mut Session, v: &Value) -> CmdResult {
     let result = p::str(v, "result").unwrap_or("").to_string();
     let props = s.typing_props();
     let at = delete_selection(s)?;
-    let end =
-        s.doc.insert_object(&at, InlineObject::Field { instr, result, locked: false, dirty: false, code: false, form: String::new() }, &props)?;
+    let end = s.doc.insert_object(
+        &at,
+        InlineObject::Field {
+            instr,
+            result,
+            locked: false,
+            dirty: false,
+            code: false,
+            form: String::new(),
+        },
+        &props,
+    )?;
     s.sel = Selection::caret(end);
     let _ = crate::cmd::references::update_fields(s);
     sel_result(s)
@@ -263,31 +381,56 @@ pub(super) fn cover_page(s: &mut Session, v: &Value) -> CmdResult {
         remove_cover_page(s, &Value::Null)?;
     }
     let title = p::str(v, "title").unwrap_or("Document Title").to_string();
-    let subtitle = p::str(v, "subtitle").unwrap_or("Document subtitle").to_string();
+    let subtitle = p::str(v, "subtitle")
+        .unwrap_or("Document subtitle")
+        .to_string();
     let author = p::str(v, "author").unwrap_or(&s.author).to_string();
     let accent = Rgb(0x15, 0x60, 0x82);
     let mut blocks = Vec::new();
     for _ in 0..8 {
         blocks.push(Block::Para(Paragraph::new()));
     }
-    let mut t =
-        Paragraph::with_text(&title, CharProps { size: Some(44.0), color: Some(TextColor::Rgb(accent)), ..Default::default() }).styled("Title");
+    let mut t = Paragraph::with_text(
+        &title,
+        CharProps {
+            size: Some(44.0),
+            color: Some(TextColor::Rgb(accent)),
+            ..Default::default()
+        },
+    )
+    .styled("Title");
     t.props.borders = Some(ew_doc::props::Borders {
-        bottom: Some(ew_doc::props::Border { style: ew_doc::props::BorderStyle::Single, width: 2.0, color: Some(accent), space: 6.0 }),
+        bottom: Some(ew_doc::props::Border {
+            style: ew_doc::props::BorderStyle::Single,
+            width: 2.0,
+            color: Some(accent),
+            space: 6.0,
+        }),
         ..Default::default()
     });
     blocks.push(Block::Para(t));
-    blocks.push(Block::Para(Paragraph::with_text(&subtitle, CharProps::default()).styled("Subtitle")));
+    blocks.push(Block::Para(
+        Paragraph::with_text(&subtitle, CharProps::default()).styled("Subtitle"),
+    ));
     for _ in 0..14 {
         blocks.push(Block::Para(Paragraph::new()));
     }
-    blocks
-        .push(Block::Para(Paragraph::with_text(&author, CharProps { bold: Some(true), color: Some(TextColor::Rgb(accent)), ..Default::default() })));
+    blocks.push(Block::Para(Paragraph::with_text(
+        &author,
+        CharProps {
+            bold: Some(true),
+            color: Some(TextColor::Rgb(accent)),
+            ..Default::default()
+        },
+    )));
     let mut date = Paragraph::with_text(&format_date("MMMM d, yyyy"), CharProps::default());
     date.insert_text(date.len(), "\u{000C}", &CharProps::default())?;
     blocks.push(Block::Para(date));
     let n = blocks.len();
-    let frag = ew_doc::edit::Fragment { blocks, ..Default::default() };
+    let frag = ew_doc::edit::Fragment {
+        blocks,
+        ..Default::default()
+    };
     let start = s.doc.start_of(StoryRef::Body);
     let at = s.doc.split_paragraph(&start)?;
     let _ = at;
@@ -299,7 +442,11 @@ pub(super) fn cover_page(s: &mut Session, v: &Value) -> CmdResult {
         category: "Built-In".into(),
         unique: true,
     });
-    let last = ew_doc::Pos { story: StoryRef::Body, path: ew_doc::Path::top(n.saturating_sub(1)), off: 0 };
+    let last = ew_doc::Pos {
+        story: StoryRef::Body,
+        path: ew_doc::Path::top(n.saturating_sub(1)),
+        off: 0,
+    };
     crate::cmd::controls::insert_block(s, ctl, &start, &last)?;
     s.sel = Selection::caret(s.doc.start_of(StoryRef::Body));
     sel_result(s)
@@ -319,18 +466,28 @@ pub(super) fn cover_range(s: &Session) -> Option<(usize, usize)> {
 /// Insert › Cover Page › Remove Current Cover Page (gap G5): the cover page's blocks go, control and all. A paragraph there
 /// that ends a section stays, emptied, so the break is kept.
 pub(super) fn remove_cover_page(s: &mut Session, _: &Value) -> CmdResult {
-    let (a, b) = cover_range(s).ok_or_else(|| CmdError::Disabled("this document has no cover page".into()))?;
+    let (a, b) = cover_range(s)
+        .ok_or_else(|| CmdError::Disabled("this document has no cover page".into()))?;
     for i in (a..=b).rev() {
         let path = ew_doc::Path::top(i);
         match s.doc.para_mut(StoryRef::Body, &path) {
-            Ok(p) if p.section.is_some() => *p = Paragraph { section: p.section.take(), ..Paragraph::new() },
+            Ok(p) if p.section.is_some() => {
+                *p = Paragraph {
+                    section: p.section.take(),
+                    ..Paragraph::new()
+                }
+            }
             _ => {
                 s.doc.remove_block(StoryRef::Body, &path)?;
             }
         }
     }
     if s.doc.body.is_empty() {
-        s.doc.insert_block(StoryRef::Body, &ew_doc::Path::top(0), Block::Para(Paragraph::new()))?;
+        s.doc.insert_block(
+            StoryRef::Body,
+            &ew_doc::Path::top(0),
+            Block::Para(Paragraph::new()),
+        )?;
     }
     s.sel = Selection::caret(s.doc.start_of(StoryRef::Body));
     sel_result(s)
@@ -339,10 +496,16 @@ pub(super) fn remove_cover_page(s: &mut Session, _: &Value) -> CmdResult {
 /// Why Insert › Drop Cap is off at the caret, as in Word: in a table cell, in an empty paragraph
 /// and in one that starts with a space.
 pub(super) fn drop_cap_off(s: &Session) -> Option<&'static str> {
-    if s.doc.cell_of(s.sel.focus.story, &s.sel.focus.path).is_some() {
+    if s.doc
+        .cell_of(s.sel.focus.story, &s.sel.focus.path)
+        .is_some()
+    {
         return Some("drop caps can't go in a table");
     }
-    let first = s.doc.para_at(&s.sel.focus).and_then(|p| p.text.chars().next());
+    let first = s
+        .doc
+        .para_at(&s.sel.focus)
+        .and_then(|p| p.text.chars().next());
     match first {
         None => Some("the paragraph is empty"),
         Some(c) if c.is_whitespace() => Some("the paragraph starts with a space"),
@@ -354,13 +517,21 @@ pub(super) fn drop_cap_off(s: &Session) -> Option<&'static str> {
 /// the margin, `lines` tall, `distance` points from the text, in `font` (unset: the text's).
 /// None takes all of it away, the letter's font with it.
 pub(super) fn drop_cap(s: &mut Session, v: &Value) -> CmdResult {
-    let lines = v.get("lines").and_then(Value::as_f64).filter(|l| l.is_finite());
+    let lines = v
+        .get("lines")
+        .and_then(Value::as_f64)
+        .filter(|l| l.is_finite());
     let none = p::str(v, "position") == Some("none") || lines == Some(0.0);
     let margin = p::str(v, "position") == Some("margin");
     let lines = lines.map_or(3.0, |l| l.round().clamp(1.0, 10.0)) as u8;
-    let distance = p::f32(v, "distance").map_or(0.0, |d| d.clamp(0.0, ew_doc::resolve::MAX_DROP_CAP_DISTANCE));
+    let distance = p::f32(v, "distance").map_or(0.0, |d| {
+        d.clamp(0.0, ew_doc::resolve::MAX_DROP_CAP_DISTANCE)
+    });
     // A family name, not a paragraph of text.
-    let font = p::str(v, "font").map(str::trim).filter(|f| !f.is_empty()).map(|f| f.chars().take(64).collect::<String>());
+    let font = p::str(v, "font")
+        .map(str::trim)
+        .filter(|f| !f.is_empty())
+        .map(|f| f.chars().take(64).collect::<String>());
     crate::cmd::para::fmt(s, &|p| {
         p.drop_cap = (!none).then_some(lines);
         p.drop_cap_margin = (!none && margin).then_some(true);
@@ -389,7 +560,11 @@ pub fn drop_cap_state(s: &Session) -> DropCapState {
     let props = para.map(|p| p.props.clone()).unwrap_or_default();
     let rp = s.doc.styles.resolve_para(&props);
     let first = para.map(|p| p.props_at(0).clone()).unwrap_or_default();
-    let text_font = s.doc.styles.resolve_char_in(props.style.as_deref(), None, &first).font;
+    let text_font = s
+        .doc
+        .styles
+        .resolve_char_in(props.style.as_deref(), None, &first)
+        .font;
     DropCapState {
         position: match (rp.drop_cap, rp.drop_cap_margin) {
             (0, _) => "none",
@@ -397,7 +572,11 @@ pub fn drop_cap_state(s: &Session) -> DropCapState {
             _ => "dropped",
         },
         lines: if rp.drop_cap == 0 { 3 } else { rp.drop_cap },
-        distance: if rp.drop_cap == 0 { 0.0 } else { rp.drop_cap_distance },
+        distance: if rp.drop_cap == 0 {
+            0.0
+        } else {
+            rp.drop_cap_distance
+        },
         font: rp.drop_cap_font.filter(|_| rp.drop_cap > 0),
         text_font,
     }

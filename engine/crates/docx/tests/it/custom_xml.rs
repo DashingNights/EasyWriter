@@ -5,15 +5,20 @@ use ew_doc::{Path, StoryRef};
 
 const REL_NS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
 const RT: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/";
-const DATA: &str =
-    "<?xml version=\"1.0\"?><c:customer xmlns:c=\"urn:original:customer\"><c:name>Atlas Studios</c:name><c:ref>CASE-17</c:ref></c:customer>";
+const DATA: &str = "<?xml version=\"1.0\"?><c:customer xmlns:c=\"urn:original:customer\"><c:name>Atlas Studios</c:name><c:ref>CASE-17</c:ref></c:customer>";
 const PROPS: &str = r#"<ds:datastoreItem xmlns:ds="http://schemas.openxmlformats.org/officeDocument/2006/customXml" ds:itemID="{22222222-2222-2222-2222-222222222222}"><ds:schemaRefs><ds:schemaRef ds:uri="urn:original:customer"/></ds:schemaRefs></ds:datastoreItem>"#;
 
 fn rels(rows: &[(&str, &str, &str, bool)]) -> String {
     let mut out = format!(r#"<Relationships xmlns="{REL_NS}">"#);
     for (id, kind, target, external) in rows {
-        let mode = if *external { r#" TargetMode="External""# } else { "" };
-        out.push_str(&format!(r#"<Relationship Id="{id}" Type="{RT}{kind}" Target="{target}"{mode}/>"#));
+        let mode = if *external {
+            r#" TargetMode="External""#
+        } else {
+            ""
+        };
+        out.push_str(&format!(
+            r#"<Relationship Id="{id}" Type="{RT}{kind}" Target="{target}"{mode}/>"#
+        ));
     }
     out + "</Relationships>"
 }
@@ -23,12 +28,21 @@ fn fixture() -> BTreeMap<String, Vec<u8>> {
     let types = r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/customXml/itemProps1.xml" ContentType="application/vnd.openxmlformats-officedocument.customXmlProperties+xml"/></Types>"#;
     [
         ("[Content_Types].xml", types.to_string()),
-        ("_rels/.rels", rels(&[("office", "officeDocument", "word/document.xml", false)])),
+        (
+            "_rels/.rels",
+            rels(&[("office", "officeDocument", "word/document.xml", false)]),
+        ),
         ("word/document.xml", doc.to_string()),
-        ("word/_rels/document.xml.rels", rels(&[("data", "customXml", "../customXml/item1.xml", false)])),
+        (
+            "word/_rels/document.xml.rels",
+            rels(&[("data", "customXml", "../customXml/item1.xml", false)]),
+        ),
         ("customXml/item1.xml", DATA.to_string()),
         ("customXml/itemProps1.xml", PROPS.to_string()),
-        ("customXml/_rels/item1.xml.rels", rels(&[("properties", "customXmlProps", "itemProps1.xml", false)])),
+        (
+            "customXml/_rels/item1.xml.rels",
+            rels(&[("properties", "customXmlProps", "itemProps1.xml", false)]),
+        ),
     ]
     .into_iter()
     .map(|(p, s)| (p.into(), s.into_bytes()))
@@ -38,7 +52,8 @@ fn fixture() -> BTreeMap<String, Vec<u8>> {
 fn zip(parts: &BTreeMap<String, Vec<u8>>) -> Vec<u8> {
     let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for (name, bytes) in parts {
-        z.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        z.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
         z.write_all(bytes).unwrap();
     }
     z.finish().unwrap().into_inner()
@@ -64,7 +79,10 @@ fn text(parts: &BTreeMap<String, Vec<u8>>, name: &str) -> String {
 fn edited_cycles(input: &BTreeMap<String, Vec<u8>>, check: impl Fn(&BTreeMap<String, Vec<u8>>)) {
     let mut doc = ew_docx::read(&zip(input)).unwrap();
     for _ in 0..2 {
-        doc.para_mut(StoryRef::Body, &Path::top(0)).unwrap().insert_text(0, "Unrelated edit. ", &Default::default()).unwrap();
+        doc.para_mut(StoryRef::Body, &Path::top(0))
+            .unwrap()
+            .insert_text(0, "Unrelated edit. ", &Default::default())
+            .unwrap();
         let bytes = ew_docx::write(&doc).unwrap();
         check(&unzip(&bytes));
         doc = ew_docx::read(&bytes).unwrap();
@@ -75,15 +93,29 @@ fn edited_cycles(input: &BTreeMap<String, Vec<u8>>, check: impl Fn(&BTreeMap<Str
 fn bound_store_bytes_properties_and_relationships_survive_two_edited_saves() {
     edited_cycles(&fixture(), |p| {
         let document = text(p, "word/document.xml");
-        assert!(document.contains("<w:dataBinding"), "the control keeps its store binding");
+        assert!(
+            document.contains("<w:dataBinding"),
+            "the control keeps its store binding"
+        );
         assert!(document.contains(r#"w:storeItemID="{22222222-2222-2222-2222-222222222222}""#));
         assert!(document.contains(r#"w:xpath="/c:customer/c:name""#));
-        assert_eq!(p.get("customXml/item1.xml").map(Vec::as_slice), Some(DATA.as_bytes()));
-        assert_eq!(p.get("customXml/itemProps1.xml").map(Vec::as_slice), Some(PROPS.as_bytes()));
-        assert!(text(p, "word/_rels/document.xml.rels").contains(r#"Target="../customXml/item1.xml""#));
+        assert_eq!(
+            p.get("customXml/item1.xml").map(Vec::as_slice),
+            Some(DATA.as_bytes())
+        );
+        assert_eq!(
+            p.get("customXml/itemProps1.xml").map(Vec::as_slice),
+            Some(PROPS.as_bytes())
+        );
+        assert!(
+            text(p, "word/_rels/document.xml.rels").contains(r#"Target="../customXml/item1.xml""#)
+        );
         assert!(text(p, "customXml/_rels/item1.xml.rels").contains(r#"Id="properties""#));
         assert!(text(p, "customXml/_rels/item1.xml.rels").contains(r#"Target="itemProps1.xml""#));
-        assert!(text(p, "[Content_Types].xml").contains("application/vnd.openxmlformats-officedocument.customXmlProperties+xml"));
+        assert!(
+            text(p, "[Content_Types].xml")
+                .contains("application/vnd.openxmlformats-officedocument.customXmlProperties+xml")
+        );
     });
 }
 
@@ -92,25 +124,51 @@ fn package_and_document_roots_share_parts_and_keep_multiple_stores() {
     let mut p = fixture();
     p.insert(
         "_rels/.rels".into(),
-        rels(&[("office", "officeDocument", "word/document.xml", false), ("data", "customXml", "customXml/item1.xml", false)]).into_bytes(),
+        rels(&[
+            ("office", "officeDocument", "word/document.xml", false),
+            ("data", "customXml", "customXml/item1.xml", false),
+        ])
+        .into_bytes(),
     );
     p.insert(
         "word/_rels/document.xml.rels".into(),
-        rels(&[("one", "customXml", "../customXml/item1.xml", false), ("two", "customXml", "../customXml/other.xml", false)]).into_bytes(),
+        rels(&[
+            ("one", "customXml", "../customXml/item1.xml", false),
+            ("two", "customXml", "../customXml/other.xml", false),
+        ])
+        .into_bytes(),
     );
-    p.insert("customXml/other.xml".into(), b"<other>Independent store</other>".to_vec());
-    p.insert("customXml/_rels/other.xml.rels".into(), rels(&[("shared", "customXmlProps", "itemProps1.xml", false)]).into_bytes());
+    p.insert(
+        "customXml/other.xml".into(),
+        b"<other>Independent store</other>".to_vec(),
+    );
+    p.insert(
+        "customXml/_rels/other.xml.rels".into(),
+        rels(&[("shared", "customXmlProps", "itemProps1.xml", false)]).into_bytes(),
+    );
     // A cycle must not cause repeated parts, and an external schema stays external.
     p.insert(
         "customXml/_rels/itemProps1.xml.rels".into(),
-        rels(&[("cycle", "customXml", "item1.xml", false), ("schema", "schema", "https://example.invalid/schema", true)]).into_bytes(),
+        rels(&[
+            ("cycle", "customXml", "item1.xml", false),
+            ("schema", "schema", "https://example.invalid/schema", true),
+        ])
+        .into_bytes(),
     );
     edited_cycles(&p, |out| {
-        assert_eq!(out.get("customXml/item1.xml").map(Vec::as_slice), Some(DATA.as_bytes()));
+        assert_eq!(
+            out.get("customXml/item1.xml").map(Vec::as_slice),
+            Some(DATA.as_bytes())
+        );
         assert_eq!(out.get("customXml/other.xml"), p.get("customXml/other.xml"));
         assert!(text(out, "_rels/.rels").contains(r#"Target="customXml/item1.xml""#));
-        assert!(text(out, "word/_rels/document.xml.rels").contains(r#"Target="../customXml/other.xml""#));
-        assert!(text(out, "customXml/_rels/itemProps1.xml.rels").contains(r#"TargetMode="External""#));
+        assert!(
+            text(out, "word/_rels/document.xml.rels")
+                .contains(r#"Target="../customXml/other.xml""#)
+        );
+        assert!(
+            text(out, "customXml/_rels/itemProps1.xml.rels").contains(r#"TargetMode="External""#)
+        );
         assert!(text(out, "customXml/_rels/other.xml.rels").contains(r#"Target="itemProps1.xml""#));
     });
 }
@@ -122,14 +180,25 @@ fn absent_and_external_stores_are_not_fetched_or_written() {
         "word/_rels/document.xml.rels".into(),
         rels(&[
             ("missing", "customXml", "../customXml/missing.xml", false),
-            ("external", "customXml", "https://example.invalid/store.xml", true),
+            (
+                "external",
+                "customXml",
+                "https://example.invalid/store.xml",
+                true,
+            ),
             ("valid", "customXml", "../customXml/item1.xml", false),
         ])
         .into_bytes(),
     );
-    p.insert("customXml/_rels/item1.xml.rels".into(), rels(&[("missing", "customXmlProps", "missing.xml", false)]).into_bytes());
+    p.insert(
+        "customXml/_rels/item1.xml.rels".into(),
+        rels(&[("missing", "customXmlProps", "missing.xml", false)]).into_bytes(),
+    );
     edited_cycles(&p, |out| {
-        assert_eq!(out.get("customXml/item1.xml").map(Vec::as_slice), Some(DATA.as_bytes()));
+        assert_eq!(
+            out.get("customXml/item1.xml").map(Vec::as_slice),
+            Some(DATA.as_bytes())
+        );
         let roots = text(out, "word/_rels/document.xml.rels");
         assert!(!roots.contains("missing.xml"));
         assert!(!roots.contains("example.invalid"));
@@ -140,40 +209,67 @@ fn absent_and_external_stores_are_not_fetched_or_written() {
 #[test]
 fn custom_stores_do_not_shadow_reserved_bibliography_names() {
     let mut doc = ew_docx::read(&zip(&fixture())).unwrap();
-    doc.sources.push(ew_doc::Source { tag: "OriginalSource".into(), title: "Original synthetic reference".into(), ..Default::default() });
+    doc.sources.push(ew_doc::Source {
+        tag: "OriginalSource".into(),
+        title: "Original synthetic reference".into(),
+        ..Default::default()
+    });
     let out = unzip(&ew_docx::write(&doc).unwrap());
-    assert_eq!(out.get("customXml/item1_2.xml").map(Vec::as_slice), Some(DATA.as_bytes()));
-    assert_eq!(out.get("customXml/itemProps1_2.xml").map(Vec::as_slice), Some(PROPS.as_bytes()));
-    assert!(text(&out, "word/_rels/document.xml.rels").contains(r#"Target="../customXml/item1_2.xml""#));
-    assert!(text(&out, "customXml/_rels/item1_2.xml.rels").contains(r#"Target="itemProps1_2.xml""#));
+    assert_eq!(
+        out.get("customXml/item1_2.xml").map(Vec::as_slice),
+        Some(DATA.as_bytes())
+    );
+    assert_eq!(
+        out.get("customXml/itemProps1_2.xml").map(Vec::as_slice),
+        Some(PROPS.as_bytes())
+    );
+    assert!(
+        text(&out, "word/_rels/document.xml.rels").contains(r#"Target="../customXml/item1_2.xml""#)
+    );
+    assert!(
+        text(&out, "customXml/_rels/item1_2.xml.rels").contains(r#"Target="itemProps1_2.xml""#)
+    );
 }
 
 #[test]
 fn opaque_non_utf8_data_and_strict_relationship_types_are_preserved() {
     let mut p = fixture();
     let data: Vec<u8> =
-        "<?xml version=\"1.0\" encoding=\"UTF-16\"?><customer>Atlas Studios</customer>".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        "<?xml version=\"1.0\" encoding=\"UTF-16\"?><customer>Atlas Studios</customer>"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
     let mut bytes = vec![0xff, 0xfe];
     bytes.extend(data);
     p.insert("customXml/item1.xml".into(), bytes.clone());
-    let strict =
-        rels(&[("strict", "customXml", "../customXml/item1.xml", false)]).replace(RT, "http://purl.oclc.org/ooxml/officeDocument/relationships/");
+    let strict = rels(&[("strict", "customXml", "../customXml/item1.xml", false)]).replace(
+        RT,
+        "http://purl.oclc.org/ooxml/officeDocument/relationships/",
+    );
     p.insert("word/_rels/document.xml.rels".into(), strict.into_bytes());
     edited_cycles(&p, |out| {
         assert_eq!(out.get("customXml/item1.xml"), Some(&bytes));
-        assert!(text(out, "word/_rels/document.xml.rels").contains("http://purl.oclc.org/ooxml/officeDocument/relationships/customXml"));
+        assert!(
+            text(out, "word/_rels/document.xml.rels")
+                .contains("http://purl.oclc.org/ooxml/officeDocument/relationships/customXml")
+        );
     });
 }
 
 #[test]
 fn reserved_part_targets_are_renamed_instead_of_shadowing_or_looping() {
     let mut p = fixture();
-    p.insert("word/_rels/document.xml.rels".into(), rels(&[("hostile", "customXml", "../docProps/foreign.xml", false)]).into_bytes());
+    p.insert(
+        "word/_rels/document.xml.rels".into(),
+        rels(&[("hostile", "customXml", "../docProps/foreign.xml", false)]).into_bytes(),
+    );
     p.insert("docProps/foreign.xml".into(), DATA.as_bytes().to_vec());
     edited_cycles(&p, |out| {
         assert!(out.values().any(|b| b == DATA.as_bytes()));
         assert!(!out.contains_key("docProps/foreign.xml"));
-        assert!(text(out, "word/_rels/document.xml.rels").contains(r#"Target="embeddings/part.xml""#));
+        assert!(
+            text(out, "word/_rels/document.xml.rels").contains(r#"Target="embeddings/part.xml""#)
+        );
         assert!(text(out, "docProps/core.xml").contains("coreProperties"));
     });
 }

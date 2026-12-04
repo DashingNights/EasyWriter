@@ -62,7 +62,7 @@ export const DOCUMENT = {
 /** Every known format by id: the core page, the Document and the Whiteboard, then each integration's, tagged with its integration. */
 /** Whether Documents open on the canvas engine by default: the one source of settings.word.canvasEngine's default. View > Canvas
  * engine stores one user's choice over it. Off until the user's hand checks pass (docs/plans/engine/stage3.md section 1). */
-export const DOCUMENTS_ON_ENGINE = false;
+export const DOCUMENTS_ON_ENGINE = true;
 
 /** Whether a new draft may be a Whiteboard: off until the board is usable here (docs/plans/board/design.md; the review of
  * bd-format). A board draft already saved still opens either way (FORMATS keeps it); settings.boardEngine turns new ones on for

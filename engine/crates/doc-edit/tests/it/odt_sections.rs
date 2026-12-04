@@ -34,8 +34,13 @@ fn odt() -> Vec<u8> {
         </office:text></office:body></office:document-content>"#
     );
     let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    let o = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-    for (name, data) in [("mimetype", "application/vnd.oasis.opendocument.text"), ("content.xml", &content), ("styles.xml", &styles)] {
+    let o =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (name, data) in [
+        ("mimetype", "application/vnd.oasis.opendocument.text"),
+        ("content.xml", &content),
+        ("styles.xml", &styles),
+    ] {
         z.start_file(name, o).unwrap();
         z.write_all(data.as_bytes()).unwrap();
     }
@@ -45,7 +50,10 @@ fn odt() -> Vec<u8> {
 fn document_xml(docx: &[u8]) -> String {
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(docx)).unwrap();
     let mut xml = String::new();
-    zip.by_name("word/document.xml").unwrap().read_to_string(&mut xml).unwrap();
+    zip.by_name("word/document.xml")
+        .unwrap()
+        .read_to_string(&mut xml)
+        .unwrap();
     xml
 }
 
@@ -54,18 +62,44 @@ fn odt_sections_convert_to_one_docx_section_each() {
     let doc = io::open_bytes("sections.odt", &odt()).unwrap();
     assert_eq!(doc.sections().len(), 4);
     let xml = document_xml(&io::save_bytes("sections.docx", &doc).unwrap());
-    let secs: Vec<&str> = xml.split("<w:sectPr").skip(1).map(|s| s.split("</w:sectPr>").next().unwrap_or("")).collect();
+    let secs: Vec<&str> = xml
+        .split("<w:sectPr")
+        .skip(1)
+        .map(|s| s.split("</w:sectPr>").next().unwrap_or(""))
+        .collect();
     assert_eq!(secs.len(), 4, "{xml}");
-    let orient: Vec<bool> = secs.iter().map(|s| s.contains(r#"w:orient="landscape""#)).collect();
+    let orient: Vec<bool> = secs
+        .iter()
+        .map(|s| s.contains(r#"w:orient="landscape""#))
+        .collect();
     assert_eq!(orient, [false, true, true, false]);
     // A4 both ways.
-    assert!(secs[0].contains(r#"w:w="11906""#) && secs[0].contains(r#"w:h="16838""#), "{}", secs[0]);
-    assert!(secs[1].contains(r#"w:w="16838""#) && secs[1].contains(r#"w:h="11906""#), "{}", secs[1]);
+    assert!(
+        secs[0].contains(r#"w:w="11906""#) && secs[0].contains(r#"w:h="16838""#),
+        "{}",
+        secs[0]
+    );
+    assert!(
+        secs[1].contains(r#"w:w="16838""#) && secs[1].contains(r#"w:h="11906""#),
+        "{}",
+        secs[1]
+    );
     // Section 3: continuous, two columns with a line between; the others one column.
-    assert!(secs[2].contains(r#"<w:type w:val="continuous""#), "{}", secs[2]);
-    assert!(secs[2].contains(r#"w:num="2""#) && secs[2].contains(r#"w:sep="1""#), "{}", secs[2]);
+    assert!(
+        secs[2].contains(r#"<w:type w:val="continuous""#),
+        "{}",
+        secs[2]
+    );
+    assert!(
+        secs[2].contains(r#"w:num="2""#) && secs[2].contains(r#"w:sep="1""#),
+        "{}",
+        secs[2]
+    );
     for s in [secs[0], secs[1], secs[3]] {
-        assert!(!s.contains(r#"w:num="2""#) && !s.contains("continuous"), "{s}");
+        assert!(
+            !s.contains(r#"w:num="2""#) && !s.contains("continuous"),
+            "{s}"
+        );
     }
     // Numbering restarts at 1 in sections 2 and 4 only.
     let restarts: Vec<bool> = secs.iter().map(|s| s.contains(r#"w:start="1""#)).collect();

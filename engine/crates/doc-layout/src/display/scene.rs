@@ -15,11 +15,22 @@ const MAX_BACKGROUND_PIXELS: u64 = 64 * 1024 * 1024;
 pub fn page_list(doc: &Document, page: &Page, opts: &DisplayOptions) -> DisplayList {
     let mut layers = Vec::new();
     // EasyWriter engine-gaps-shapes: a gradient or pattern page fill under any page picture.
-    if let Some(fill) = doc.settings.page_fill.as_ref().and_then(|f| page_fill(f, page)) {
-        layers.push(Layer { backdrop: true, ..Layer::of(vec![fill]) });
+    if let Some(fill) = doc
+        .settings
+        .page_fill
+        .as_ref()
+        .and_then(|f| page_fill(f, page))
+    {
+        layers.push(Layer {
+            backdrop: true,
+            ..Layer::of(vec![fill])
+        });
     }
     if let Some(p) = page_picture(doc, page) {
-        layers.push(Layer { backdrop: true, ..Layer::of(vec![p]) });
+        layers.push(Layer {
+            backdrop: true,
+            ..Layer::of(vec![p])
+        });
     }
     if let Some(r) = rule_lines(doc, page) {
         layers.push(Layer::of(vec![r]));
@@ -28,9 +39,17 @@ pub fn page_list(doc: &Document, page: &Page, opts: &DisplayOptions) -> DisplayL
         layers.push(Layer::of(vec![w]));
     }
     for (opacity, items) in page_layers(doc, page, opts) {
-        layers.push(Layer { opacity, ..Layer::of(items) });
+        layers.push(Layer {
+            opacity,
+            ..Layer::of(items)
+        });
     }
-    DisplayList::new(page.w, page.h, Some(doc.settings.page_color.unwrap_or(Rgb::WHITE)), layers)
+    DisplayList::new(
+        page.w,
+        page.h,
+        Some(doc.settings.page_color.unwrap_or(Rgb::WHITE)),
+        layers,
+    )
 }
 
 /// EasyWriter engine-gaps-shapes: a gradient or pattern page fill (Design › Page Color › Fill Effects) over the whole page,
@@ -42,7 +61,12 @@ fn page_fill(fill: &ew_doc::fill::Fill, page: &Page) -> Option<Draw> {
     }
     let paint = super::paint_for(fill, ew_geom::Rect::new(0.0, 0.0, w, h))?;
     let path = kurbo::Rect::new(0.0, 0.0, f64::from(w), f64::from(h)).to_path(0.1);
-    Some(Draw::Vector(Box::new(VectorPath { path, rule: FillRule::NonZero, fill: Some(paint), pen: None })))
+    Some(Draw::Vector(Box::new(VectorPath {
+        path,
+        rule: FillRule::NonZero,
+        fill: Some(paint),
+        pen: None,
+    })))
 }
 
 /// The page's picture or texture fill (Design › Page Color › Fill Effects) behind the content: tiled at its natural size
@@ -51,7 +75,9 @@ fn page_picture(doc: &Document, page: &Page) -> Option<Draw> {
     let pic = doc.settings.page_picture.as_ref()?;
     let bytes = doc.media.get(&pic.media)?;
     let (nw, nh) = match ew_scene::image_size(bytes) {
-        Some((w, h)) if w > 0 && h > 0 && (w as u64) * (h as u64) <= MAX_BACKGROUND_PIXELS => (w as f64, h as f64),
+        Some((w, h)) if w > 0 && h > 0 && (w as u64) * (h as u64) <= MAX_BACKGROUND_PIXELS => {
+            (w as f64, h as f64)
+        }
         _ => return None,
     };
     let (w, h) = (page.w, page.h.min(1e6));
@@ -59,10 +85,23 @@ fn page_picture(doc: &Document, page: &Page) -> Option<Draw> {
         return None;
     }
     let tile = pic.fill_type.eq_ignore_ascii_case("tile");
-    let rect = if tile { [0.0, 0.0, (0.75 * nw) as f32, (0.75 * nh) as f32] } else { [0.0, 0.0, w, h] };
+    let rect = if tile {
+        [0.0, 0.0, (0.75 * nw) as f32, (0.75 * nh) as f32]
+    } else {
+        [0.0, 0.0, w, h]
+    };
     let path = kurbo::Rect::new(0.0, 0.0, f64::from(w), f64::from(h)).to_path(0.1);
-    let fill = Some(Paint::Image { media: pic.media.clone(), rect, repeat: tile });
-    Some(Draw::Vector(Box::new(VectorPath { path, rule: FillRule::NonZero, fill, pen: None })))
+    let fill = Some(Paint::Image {
+        media: pic.media.clone(),
+        rect,
+        repeat: tile,
+    });
+    Some(Draw::Vector(Box::new(VectorPath {
+        path,
+        rule: FillRule::NonZero,
+        fill,
+        pen: None,
+    })))
 }
 
 /// Draw › Format Background's rule or grid lines: one hairline every spacing down the text area (the whole page with Apply to
@@ -72,8 +111,17 @@ fn rule_lines(doc: &Document, page: &Page) -> Option<Draw> {
     let gap = f64::from(rule.spacing()?);
     let pw = (page.w - page.markup.max(0.0)).max(1.0);
     let b = page.body;
-    let (x0, y0, w, h) = if rule.full || !(b.w > 0.0 && b.h > 0.0) { (0.0, 0.0, pw, page.h.min(1e5)) } else { (b.x, b.y, b.w, b.h) };
-    let (x0, y0, x1, y1) = (f64::from(x0), f64::from(y0), f64::from(x0 + w), f64::from(y0 + h));
+    let (x0, y0, w, h) = if rule.full || !(b.w > 0.0 && b.h > 0.0) {
+        (0.0, 0.0, pw, page.h.min(1e5))
+    } else {
+        (b.x, b.y, b.w, b.h)
+    };
+    let (x0, y0, x1, y1) = (
+        f64::from(x0),
+        f64::from(y0),
+        f64::from(x0 + w),
+        f64::from(y0 + h),
+    );
     if !(gap >= 1.0 && x1 > x0 && y1 > y0) {
         return None;
     }
@@ -93,7 +141,12 @@ fn rule_lines(doc: &Document, page: &Page) -> Option<Draw> {
         }
     }
     let pen = Some(ew_scene::Pen::solid(ew_doc::PageRule::COLOR, 0.75));
-    Some(Draw::Vector(Box::new(VectorPath { path, rule: FillRule::NonZero, fill: None, pen })))
+    Some(Draw::Vector(Box::new(VectorPath {
+        path,
+        rule: FillRule::NonZero,
+        fill: None,
+        pen,
+    })))
 }
 
 /// The watermark: its text stretched over its box (Word's `v:textpath fitshape`), its advance across the box, its em down
@@ -117,10 +170,17 @@ fn watermark(doc: &Document, page: &Page) -> Option<Draw> {
     let k = size / upem;
     let stretch = bw / (raw_w * size);
     let descent = (ew_fonts::word::line_metrics(&face).1 / upem).clamp(0.0, 1.0);
-    let angle = if wm.diagonal { -std::f64::consts::FRAC_PI_4 } else { 0.0 };
+    let angle = if wm.diagonal {
+        -std::f64::consts::FRAC_PI_4
+    } else {
+        0.0
+    };
     let b = page.body;
-    let (cx, cy) =
-        if b.w > 0.0 && b.h > 0.0 { (f64::from(b.x + b.w / 2.0), f64::from(b.y + b.h / 2.0)) } else { (pw / 2.0, page.h.min(2000.0) as f64 / 2.0) };
+    let (cx, cy) = if b.w > 0.0 && b.h > 0.0 {
+        (f64::from(b.x + b.w / 2.0), f64::from(b.y + b.h / 2.0))
+    } else {
+        (pw / 2.0, page.h.min(2000.0) as f64 / 2.0)
+    };
     let transform = Affine::translate((cx, cy))
         * Affine::rotate(angle)
         * Affine::translate((-bw / 2.0, bh / 2.0 - descent * bh))
@@ -145,7 +205,13 @@ fn watermark(doc: &Document, page: &Page) -> Option<Draw> {
         text_bg: None,
         x_scale: 1.0,
     };
-    Some(Draw::Group(Box::new(Group { transform, ..Group::of(vec![run]) })))
+    Some(Draw::Group(
+        Group {
+            transform,
+            ..Group::of(vec![run])
+        }
+        .into(),
+    ))
 }
 
 /// EasyWriter engine-gaps-rest: a picture watermark, its box centred on the margins of the document page, washed out (Word's
@@ -157,9 +223,20 @@ fn picture_watermark(p: &ew_doc::WatermarkPicture, page: &Page) -> Option<Draw> 
     }
     let pw = (page.w - page.markup.max(0.0)).max(1.0);
     let b = page.body;
-    let (cx, cy) = if b.w > 0.0 && b.h > 0.0 { (b.x + b.w / 2.0, b.y + b.h / 2.0) } else { (pw / 2.0, page.h / 2.0) };
+    let (cx, cy) = if b.w > 0.0 && b.h > 0.0 {
+        (b.x + b.w / 2.0, b.y + b.h / 2.0)
+    } else {
+        (pw / 2.0, page.h / 2.0)
+    };
     let rect = Rect::new(cx - w / 2.0, cy - h / 2.0, w, h);
-    Some(Draw::Image { rect, media: p.media.clone(), crop: [0.0; 4], alpha: if p.washout { 0.3 } else { 1.0 }, alt: String::new(), decorative: true })
+    Some(Draw::Image {
+        rect,
+        media: p.media.clone(),
+        crop: [0.0; 4],
+        alpha: if p.washout { 0.3 } else { 1.0 },
+        alt: String::new(),
+        decorative: true,
+    })
 }
 
 /// How a page is drawn on screen: which items it has, and how they are painted.
@@ -172,7 +249,12 @@ pub struct RenderOptions {
 impl RenderOptions {
     /// The on-screen colour of the paper under `doc`'s pages.
     pub fn paper_of(&self, doc: &Document) -> Rgb {
-        self.paint.ink(self.paint.read_paper.or(doc.settings.page_color).unwrap_or(Rgb::WHITE))
+        self.paint.ink(
+            self.paint
+                .read_paper
+                .or(doc.settings.page_color)
+                .unwrap_or(Rgb::WHITE),
+        )
     }
 }
 
@@ -182,16 +264,39 @@ fn media(doc: &Document) -> &dyn Media {
 
 /// `page` painted whole at `scale` pixels a point.
 pub fn render_page(doc: &Document, page: &Page, scale: f32, opts: &RenderOptions) -> Rendered {
-    ew_scene::render_list(&page_list(doc, page, &opts.display), media(doc), scale, &opts.paint)
+    ew_scene::render_list(
+        &page_list(doc, page, &opts.display),
+        media(doc),
+        scale,
+        &opts.paint,
+    )
 }
 
 /// The page `area` (points) at `scale` pixels a point: previews and thumbnails.
-pub fn render_area(doc: &Document, page: &Page, area: ew_geom::Rect, scale: f32, opts: &RenderOptions) -> Rendered {
-    ew_scene::render_list_area(&page_list(doc, page, &opts.display), media(doc), area, scale, &opts.paint)
+pub fn render_area(
+    doc: &Document,
+    page: &Page,
+    area: ew_geom::Rect,
+    scale: f32,
+    opts: &RenderOptions,
+) -> Rendered {
+    ew_scene::render_list_area(
+        &page_list(doc, page, &opts.display),
+        media(doc),
+        area,
+        scale,
+        &opts.paint,
+    )
 }
 
 /// `items` alone over the page `area`, with `doc`'s pictures: a dragged object's preview.
-pub fn render_items(doc: &Document, items: &[Draw], area: ew_geom::Rect, scale: f32, opts: &RenderOptions) -> Rendered {
+pub fn render_items(
+    doc: &Document,
+    items: &[Draw],
+    area: ew_geom::Rect,
+    scale: f32,
+    opts: &RenderOptions,
+) -> Rendered {
     ew_scene::render_items(items, media(doc), area, scale, &opts.paint)
 }
 

@@ -6,8 +6,8 @@
 //! DOCX import builds it from OMML and keeps the source XML so a saved file carries the equation
 //! exactly as Word wrote it.
 
-use serde::de::{self, Deserializer, MapAccess, Visitor};
 use serde::de::value::MapAccessDeserializer;
+use serde::de::{self, Deserializer, MapAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -55,7 +55,9 @@ impl Math {
         while let Some(node) = todo.pop() {
             n = n.saturating_add(std::mem::size_of::<MNode>());
             if let MNode::Run(r) = node {
-                n = n.saturating_add(r.text.len()).saturating_add(r.font.as_ref().map_or(0, String::len));
+                n = n
+                    .saturating_add(r.text.len())
+                    .saturating_add(r.font.as_ref().map_or(0, String::len));
             }
             each_arg(node, &mut |a| {
                 n = n.saturating_add(std::mem::size_of::<Arg>());
@@ -221,10 +223,17 @@ pub struct MRun {
 
 impl MRun {
     pub fn new(text: impl Into<String>) -> MRun {
-        MRun { text: text.into(), ..Default::default() }
+        MRun {
+            text: text.into(),
+            ..Default::default()
+        }
     }
     pub fn plain(text: impl Into<String>) -> MRun {
-        MRun { text: text.into(), sty: Some(MSty::Plain), ..Default::default() }
+        MRun {
+            text: text.into(),
+            sty: Some(MSty::Plain),
+            ..Default::default()
+        }
     }
 }
 
@@ -435,7 +444,9 @@ impl<'de> Visitor<'de> for NodeVisitor {
     }
 
     fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<MNode, M::Error> {
-        let first = map.next_key::<String>()?.ok_or_else(|| de::Error::missing_field("t"))?;
+        let first = map
+            .next_key::<String>()?
+            .ok_or_else(|| de::Error::missing_field("t"))?;
         if first != "t" {
             return reread(first, map, "t");
         }
@@ -531,7 +542,8 @@ fn yes() -> bool {
 
 /// A row holds an equation-number mark (`#`) in a top-level run.
 pub fn has_number_mark(row: &[MNode]) -> bool {
-    row.iter().any(|n| matches!(n, MNode::Run(r) if !r.lit && !r.nor && r.text.contains('#')))
+    row.iter()
+        .any(|n| matches!(n, MNode::Run(r) if !r.lit && !r.nor && r.text.contains('#')))
 }
 
 /// Integral signs (their limits default to sub/sup positions).
@@ -541,7 +553,11 @@ pub fn is_integral(c: char) -> bool {
 
 /// Characters that take n-ary operator form in the linear format.
 pub fn is_nary_char(c: char) -> bool {
-    is_integral(c) || matches!(c, '∑' | '∏' | '∐' | '⋃' | '⋂' | '⋁' | '⋀' | '⨁' | '⨂' | '⨀' | '⨄' | '⨆')
+    is_integral(c)
+        || matches!(
+            c,
+            '∑' | '∏' | '∐' | '⋃' | '⋂' | '⋁' | '⋀' | '⨁' | '⨂' | '⨀' | '⨄' | '⨆'
+        )
 }
 
 /// Mathematical alphanumeric for `c` in a style and alphabet (Unicode block U+1D400).
@@ -550,19 +566,23 @@ pub fn math_alnum(c: char, bold: bool, italic: bool, scr: MScr) -> char {
     let upper = c.is_ascii_uppercase();
     let lower = c.is_ascii_lowercase();
     if upper || lower {
-        let k = if upper { c as u32 - 'A' as u32 } else { c as u32 - 'a' as u32 };
+        let k = if upper {
+            c as u32 - 'A' as u32
+        } else {
+            c as u32 - 'a' as u32
+        };
         // Letters that live in the Letterlike Symbols block.
         let hole = |table: &[(char, char)]| table.iter().find(|(f, _)| *f == c).map(|(_, t)| *t);
         let (base_u, base_l) = match (scr, bold, italic) {
             (MScr::Roman, false, false) => return c,
-            (MScr::Roman, true, false) => (0x1D400, 0x1D41A),
+            (MScr::Roman, true, false) => (0x1d400, 0x1d41a),
             (MScr::Roman, false, true) => {
                 if c == 'h' {
                     return '\u{210E}';
                 }
-                (0x1D434, 0x1D44E)
+                (0x1d434, 0x1d44e)
             }
-            (MScr::Roman, true, true) => (0x1D468, 0x1D482),
+            (MScr::Roman, true, true) => (0x1d468, 0x1d482),
             (MScr::Script, false, _) => {
                 if let Some(t) = hole(&[
                     ('B', 'ℬ'),
@@ -579,54 +599,63 @@ pub fn math_alnum(c: char, bold: bool, italic: bool, scr: MScr) -> char {
                 ]) {
                     return t;
                 }
-                (0x1D49C, 0x1D4B6)
+                (0x1d49c, 0x1d4b6)
             }
-            (MScr::Script, true, _) => (0x1D4D0, 0x1D4EA),
+            (MScr::Script, true, _) => (0x1d4d0, 0x1d4ea),
             (MScr::Fraktur, false, _) => {
-                if let Some(t) = hole(&[('C', 'ℭ'), ('H', 'ℌ'), ('I', 'ℑ'), ('R', 'ℜ'), ('Z', 'ℨ')]) {
+                if let Some(t) = hole(&[('C', 'ℭ'), ('H', 'ℌ'), ('I', 'ℑ'), ('R', 'ℜ'), ('Z', 'ℨ')])
+                {
                     return t;
                 }
-                (0x1D504, 0x1D51E)
+                (0x1d504, 0x1d51e)
             }
-            (MScr::Fraktur, true, _) => (0x1D56C, 0x1D586),
+            (MScr::Fraktur, true, _) => (0x1d56c, 0x1d586),
             (MScr::DoubleStruck, _, _) => {
-                if let Some(t) = hole(&[('C', 'ℂ'), ('H', 'ℍ'), ('N', 'ℕ'), ('P', 'ℙ'), ('Q', 'ℚ'), ('R', 'ℝ'), ('Z', 'ℤ')]) {
+                if let Some(t) = hole(&[
+                    ('C', 'ℂ'),
+                    ('H', 'ℍ'),
+                    ('N', 'ℕ'),
+                    ('P', 'ℙ'),
+                    ('Q', 'ℚ'),
+                    ('R', 'ℝ'),
+                    ('Z', 'ℤ'),
+                ]) {
                     return t;
                 }
-                (0x1D538, 0x1D552)
+                (0x1d538, 0x1d552)
             }
-            (MScr::SansSerif, false, false) => (0x1D5A0, 0x1D5BA),
-            (MScr::SansSerif, true, false) => (0x1D5D4, 0x1D5EE),
-            (MScr::SansSerif, false, true) => (0x1D608, 0x1D622),
-            (MScr::SansSerif, true, true) => (0x1D63C, 0x1D656),
-            (MScr::Monospace, _, _) => (0x1D670, 0x1D68A),
+            (MScr::SansSerif, false, false) => (0x1d5a0, 0x1d5ba),
+            (MScr::SansSerif, true, false) => (0x1d5d4, 0x1d5ee),
+            (MScr::SansSerif, false, true) => (0x1d608, 0x1d622),
+            (MScr::SansSerif, true, true) => (0x1d63c, 0x1d656),
+            (MScr::Monospace, _, _) => (0x1d670, 0x1d68a),
         };
         return off(if upper { base_u } else { base_l }, k);
     }
     if c.is_ascii_digit() {
         let k = c as u32 - '0' as u32;
         return match (scr, bold) {
-            (MScr::Roman, true) => off(0x1D7CE, k),
-            (MScr::DoubleStruck, _) => off(0x1D7D8, k),
-            (MScr::SansSerif, false) => off(0x1D7E2, k),
-            (MScr::SansSerif, true) => off(0x1D7EC, k),
-            (MScr::Monospace, _) => off(0x1D7F6, k),
+            (MScr::Roman, true) => off(0x1d7ce, k),
+            (MScr::DoubleStruck, _) => off(0x1d7d8, k),
+            (MScr::SansSerif, false) => off(0x1d7e2, k),
+            (MScr::SansSerif, true) => off(0x1d7ec, k),
+            (MScr::Monospace, _) => off(0x1d7f6, k),
             _ => c,
         };
     }
     // Greek (roman alphabet only).
     if scr == MScr::Roman && (bold || italic) {
         let (cap, small) = match (bold, italic) {
-            (true, false) => (0x1D6A8, 0x1D6C2),
-            (false, true) => (0x1D6E2, 0x1D6FC),
-            _ => (0x1D71C, 0x1D736),
+            (true, false) => (0x1d6a8, 0x1d6c2),
+            (false, true) => (0x1d6e2, 0x1d6fc),
+            _ => (0x1d71c, 0x1d736),
         };
         let u = c as u32;
-        if (0x391..=0x3A9).contains(&u) && u != 0x3A2 {
+        if (0x391..=0x3a9).contains(&u) && u != 0x3a2 {
             return off(cap, u - 0x391);
         }
-        if (0x3B1..=0x3C9).contains(&u) {
-            return off(small, u - 0x3B1);
+        if (0x3b1..=0x3c9).contains(&u) {
+            return off(small, u - 0x3b1);
         }
         let extra = match c {
             '∂' => Some(25),
@@ -664,9 +693,18 @@ fn lin_arg(a: &[MNode], s: &mut String, depth: usize) {
     for (i, n) in a.iter().enumerate() {
         lin_node(n, s, depth + 1);
         // A bare script or limit ends at a space: a letter, digit or period after it is its own item.
-        if matches!(n, MNode::Script { kind, .. } if *kind != ScriptKind::Pre) || matches!(n, MNode::Lim { .. }) {
-            let ends_bare = s.chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '.');
-            if ends_bare && a.get(i + 1).and_then(first_lin_char).is_some_and(|c| c.is_alphanumeric() || c == '.') {
+        if matches!(n, MNode::Script { kind, .. } if *kind != ScriptKind::Pre)
+            || matches!(n, MNode::Lim { .. })
+        {
+            let ends_bare = s
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_alphanumeric() || c == '.');
+            if ends_bare
+                && a.get(i + 1)
+                    .and_then(first_lin_char)
+                    .is_some_and(|c| c.is_alphanumeric() || c == '.')
+            {
                 s.push(' ');
             }
         }
@@ -678,7 +716,9 @@ fn first_lin_char(n: &MNode) -> Option<char> {
     match n {
         MNode::Run(r) => r.text.chars().next(),
         MNode::Func { name, .. } => name.first().and_then(first_lin_char),
-        MNode::Script { kind, base, .. } if *kind != ScriptKind::Pre => base.first().and_then(first_lin_char),
+        MNode::Script { kind, base, .. } if *kind != ScriptKind::Pre => {
+            base.first().and_then(first_lin_char)
+        }
         MNode::Lim { e, .. } => e.first().and_then(first_lin_char),
         MNode::Frac { num, .. } => num.first().and_then(first_lin_char),
         _ => None,
@@ -716,9 +756,12 @@ fn lin_script(a: &[MNode], s: &mut String, depth: usize) {
     if let [MNode::Run(r)] = a
         && r.text.chars().nth(1).is_some()
     {
-        let upright_name = r.sty == Some(MSty::Plain) && crate::math_linear::FUNCTION_NAMES.contains(&r.text.as_str());
-        let number = r.text.starts_with(|c: char| c.is_ascii_digit()) && r.text.chars().all(|c| c.is_alphanumeric() || c == '.');
-        let word = r.text.starts_with(char::is_alphabetic) && r.text.chars().all(char::is_alphanumeric);
+        let upright_name = r.sty == Some(MSty::Plain)
+            && crate::math_linear::FUNCTION_NAMES.contains(&r.text.as_str());
+        let number = r.text.starts_with(|c: char| c.is_ascii_digit())
+            && r.text.chars().all(|c| c.is_alphanumeric() || c == '.');
+        let word =
+            r.text.starts_with(char::is_alphabetic) && r.text.chars().all(char::is_alphanumeric);
         let upright_other = r.sty == Some(MSty::Plain) && !upright_name;
         if upright_other || (!number && !word) {
             s.push('(');
@@ -743,7 +786,12 @@ fn lin_node(n: &MNode, s: &mut String, depth: usize) {
             });
             lin_operand(den, s, depth);
         }
-        MNode::Script { kind, base, sub, sup } => {
+        MNode::Script {
+            kind,
+            base,
+            sub,
+            sup,
+        } => {
             if *kind == ScriptKind::Pre {
                 s.push('_');
                 lin_script(sub, s, depth);
@@ -775,7 +823,15 @@ fn lin_node(n: &MNode, s: &mut String, depth: usize) {
                 s.push(')');
             }
         }
-        MNode::Nary { chr, sub_hide, sup_hide, sub, sup, e, .. } => {
+        MNode::Nary {
+            chr,
+            sub_hide,
+            sup_hide,
+            sub,
+            sup,
+            e,
+            ..
+        } => {
             s.push(*chr);
             if !sub_hide && !sub.is_empty() {
                 s.push('_');
@@ -788,7 +844,9 @@ fn lin_node(n: &MNode, s: &mut String, depth: usize) {
             s.push('▒');
             lin_operand(e, s, depth);
         }
-        MNode::Delim { beg, end, elems, .. } => {
+        MNode::Delim {
+            beg, end, elems, ..
+        } => {
             // A standard pair writes as itself; anything else uses explicit `├X … Y┤`.
             let pair = matches!((beg, end), (Some(b), Some(e)) if crate::math_linear::closer(*b) == Some(*e));
             let invisible = beg.is_none() && end.is_none();
@@ -846,7 +904,9 @@ fn lin_node(n: &MNode, s: &mut String, depth: usize) {
             lin_operand(e, s, depth);
         }
         // A numbered equation (`E=mc^2#(1)`) is written as its one row.
-        MNode::EqArr { rows } if rows.len() == 1 && rows.first().is_some_and(|r| has_number_mark(r)) => {
+        MNode::EqArr { rows }
+            if rows.len() == 1 && rows.first().is_some_and(|r| has_number_mark(r)) =>
+        {
             if let Some(r) = rows.first() {
                 lin_arg(r, s, depth);
             }
@@ -911,19 +971,23 @@ pub enum MClass {
 /// The spacing class of a character in an equation.
 pub fn math_class(c: char) -> MClass {
     match c {
-        '+' | '−' | '-' | '±' | '∓' | '×' | '÷' | '·' | '∙' | '∗' | '*' | '∘' | '⊕' | '⊖' | '⊗' | '⊘' | '⊙' | '⊚' | '⊛' | '∪' | '∩' | '∧' | '∨'
-        | '∖' | '⋅' | '⋆' | '⊎' | '⊓' | '⊔' | '⋄' | '⊞' | '⊟' | '⊠' | '⊡' | '⋉' | '⋊' | '⋋' | '⋌' | '⋎' | '⋏' | '⋒' | '⋓' | '∔' | '∸' | '≀' | '⨿'
-        | '⊼' | '⊻' | '⊽' => MClass::Bin,
-        '=' | '<' | '>' | '≤' | '≥' | '≠' | '≈' | '≡' | '≢' | '∼' | '≃' | '≅' | '≐' | '∝' | '≪' | '≫' | '≺' | '≻' | '≼' | '≽' | '⊂' | '⊃' | '⊆'
-        | '⊇' | '⊄' | '⊅' | '⊈' | '⊉' | '⊊' | '⊋' | '∈' | '∉' | '∋' | '∌' | '⊥' | '∥' | '∦' | '∣' | '∤' | '≔' | '≕' | '≝' | '≜' | '≞' | '≟' | '→'
-        | '←' | '↔' | '⇒' | '⇐' | '⇔' | '↦' | '⟼' | '⟶' | '⟵' | '⟷' | '⟹' | '⟸' | '⟺' | '↑' | '↓' | '↕' | '⇑' | '⇓' | '⇕' | '↗' | '↘' | '↙' | '↖'
-        | '⊢' | '⊣' | '⊨' | '⊩' | '⊪' | '⊬' | '⊭' | '⊮' | '⊯' | '≲' | '≳' | '≍' | '⊏' | '⊐' | '⊑' | '⊒' | '⋢' | '⋣' | '≶' | '≷' | '≮' | '≯' | '≰'
-        | '≱' | '≦' | '≧' | '⩽' | '⩾' | ':' | '∶' | '∷' | '∺' | '∻' | '≗' | '≙' | '≚' | '≑' | '≒' | '≓' | '≖' | '⇌' | '⇋' | '⇄' | '⇆' | '⇇' | '⇉'
-        | '⇈' | '⇊' | '↪' | '↩' | '↼' | '↽' | '⇀' | '⇁' | '↿' | '↾' | '⇃' | '⇂' | '↶' | '↷' | '↺' | '↻' | '⊸' | '↜' | '↝' | '↞' | '↠' | '↢' | '↣'
-        | '↫' | '↬' | '↭' | '⇚' | '⇛' | '↰' | '↱' | '⇝' | '≁' | '≄' | '≉' | '≇' | '≭' | '≨' | '≩' | '⊀' | '⊁' | '⋠' | '⋡' | '⋦' | '⋧' | '⋨' | '⋩'
-        | '⋪' | '⋫' | '⋬' | '⋭' | '⋈' | '∴' | '∵' | '≏' | '≎' | '⋘' | '⋙' | '⊲' | '⊳' | '⊴' | '⊵' | '⋐' | '⋑' => {
-            MClass::Rel
-        }
+        '+' | '−' | '-' | '±' | '∓' | '×' | '÷' | '·' | '∙' | '∗' | '*' | '∘' | '⊕' | '⊖' | '⊗'
+        | '⊘' | '⊙' | '⊚' | '⊛' | '∪' | '∩' | '∧' | '∨' | '∖' | '⋅' | '⋆' | '⊎' | '⊓' | '⊔'
+        | '⋄' | '⊞' | '⊟' | '⊠' | '⊡' | '⋉' | '⋊' | '⋋' | '⋌' | '⋎' | '⋏' | '⋒' | '⋓' | '∔'
+        | '∸' | '≀' | '⨿' | '⊼' | '⊻' | '⊽' => MClass::Bin,
+        '=' | '<' | '>' | '≤' | '≥' | '≠' | '≈' | '≡' | '≢' | '∼' | '≃' | '≅' | '≐' | '∝' | '≪'
+        | '≫' | '≺' | '≻' | '≼' | '≽' | '⊂' | '⊃' | '⊆' | '⊇' | '⊄' | '⊅' | '⊈' | '⊉' | '⊊'
+        | '⊋' | '∈' | '∉' | '∋' | '∌' | '⊥' | '∥' | '∦' | '∣' | '∤' | '≔' | '≕' | '≝' | '≜'
+        | '≞' | '≟' | '→' | '←' | '↔' | '⇒' | '⇐' | '⇔' | '↦' | '⟼' | '⟶' | '⟵' | '⟷' | '⟹'
+        | '⟸' | '⟺' | '↑' | '↓' | '↕' | '⇑' | '⇓' | '⇕' | '↗' | '↘' | '↙' | '↖' | '⊢' | '⊣'
+        | '⊨' | '⊩' | '⊪' | '⊬' | '⊭' | '⊮' | '⊯' | '≲' | '≳' | '≍' | '⊏' | '⊐' | '⊑' | '⊒'
+        | '⋢' | '⋣' | '≶' | '≷' | '≮' | '≯' | '≰' | '≱' | '≦' | '≧' | '⩽' | '⩾' | ':' | '∶'
+        | '∷' | '∺' | '∻' | '≗' | '≙' | '≚' | '≑' | '≒' | '≓' | '≖' | '⇌' | '⇋' | '⇄' | '⇆'
+        | '⇇' | '⇉' | '⇈' | '⇊' | '↪' | '↩' | '↼' | '↽' | '⇀' | '⇁' | '↿' | '↾' | '⇃' | '⇂'
+        | '↶' | '↷' | '↺' | '↻' | '⊸' | '↜' | '↝' | '↞' | '↠' | '↢' | '↣' | '↫' | '↬' | '↭'
+        | '⇚' | '⇛' | '↰' | '↱' | '⇝' | '≁' | '≄' | '≉' | '≇' | '≭' | '≨' | '≩' | '⊀' | '⊁'
+        | '⋠' | '⋡' | '⋦' | '⋧' | '⋨' | '⋩' | '⋪' | '⋫' | '⋬' | '⋭' | '⋈' | '∴' | '∵' | '≏'
+        | '≎' | '⋘' | '⋙' | '⊲' | '⊳' | '⊴' | '⊵' | '⋐' | '⋑' => MClass::Rel,
         '(' | '[' | '{' | '⟨' | '⌈' | '⌊' | '⟦' | '〈' => MClass::Open,
         ')' | ']' | '}' | '⟩' | '⌉' | '⌋' | '⟧' | '〉' | '!' => MClass::Close,
         ',' | ';' => MClass::Punct,
@@ -1039,23 +1103,54 @@ mod tests {
         let n = parse_linear("x=(-b±√(b^2-4ac))/2a");
         assert_eq!(n.len(), 2, "{n:#?}");
         assert_eq!(n[0], run("x="));
-        let MNode::Frac { num, den, .. } = &n[1] else { panic!("{n:#?}") };
+        let MNode::Frac { num, den, .. } = &n[1] else {
+            panic!("{n:#?}")
+        };
         assert_eq!(den, &vec![run("2a")]);
-        assert!(num.iter().any(|m| matches!(m, MNode::Rad { .. })), "{num:#?}");
-        let MNode::Rad { e, .. } = num.iter().find(|m| matches!(m, MNode::Rad { .. })).unwrap() else { panic!() };
-        assert!(matches!(e.first(), Some(MNode::Script { kind: ScriptKind::Sup, .. })), "{e:#?}");
+        assert!(
+            num.iter().any(|m| matches!(m, MNode::Rad { .. })),
+            "{num:#?}"
+        );
+        let MNode::Rad { e, .. } = num.iter().find(|m| matches!(m, MNode::Rad { .. })).unwrap()
+        else {
+            panic!()
+        };
+        assert!(
+            matches!(
+                e.first(),
+                Some(MNode::Script {
+                    kind: ScriptKind::Sup,
+                    ..
+                })
+            ),
+            "{e:#?}"
+        );
     }
 
     #[test]
     fn scripts_and_nary() {
         let n = parse_linear("∑_(i=1)^n▒i^2");
-        let MNode::Nary { chr, sub, sup, e, .. } = &n[0] else { panic!("{n:#?}") };
+        let MNode::Nary {
+            chr, sub, sup, e, ..
+        } = &n[0]
+        else {
+            panic!("{n:#?}")
+        };
         assert_eq!(*chr, '∑');
         assert_eq!(sub, &vec![run("i=1")]);
         assert_eq!(sup, &vec![run("n")]);
         assert!(matches!(e.first(), Some(MNode::Script { .. })));
         let n = parse_linear("x_i^2");
-        assert!(matches!(&n[0], MNode::Script { kind: ScriptKind::SubSup, .. }), "{n:#?}");
+        assert!(
+            matches!(
+                &n[0],
+                MNode::Script {
+                    kind: ScriptKind::SubSup,
+                    ..
+                }
+            ),
+            "{n:#?}"
+        );
     }
 
     #[test]
@@ -1063,7 +1158,9 @@ mod tests {
         let n = parse_linear("sin x");
         assert!(matches!(&n[0], MNode::Func { .. }), "{n:#?}");
         let n = parse_linear("■(a&b@c&d)");
-        let MNode::Matrix { rows, .. } = &n[0] else { panic!("{n:#?}") };
+        let MNode::Matrix { rows, .. } = &n[0] else {
+            panic!("{n:#?}")
+        };
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].len(), 2);
     }
@@ -1108,7 +1205,12 @@ mod tests {
 
     /// Run `f` on a thread with a stack far below the 8 MB of a main thread (#1456).
     fn on_small_stack(f: impl FnOnce() + Send + 'static) {
-        std::thread::Builder::new().stack_size(512 * 1024).spawn(f).unwrap().join().unwrap();
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(f)
+            .unwrap()
+            .join()
+            .unwrap();
     }
 
     #[test]
@@ -1117,12 +1219,27 @@ mod tests {
             let cases: Vec<(&str, Arg)> = vec![
                 ("x^1^1…", parse_linear(&format!("x{}", "^1".repeat(9999)))),
                 ("a/a/a…", parse_linear(&format!("a{}", "/a".repeat(9999)))),
-                ("accents", parse_linear(&format!("x{}", "\u{302}".repeat(9999)))),
+                (
+                    "accents",
+                    parse_linear(&format!("x{}", "\u{302}".repeat(9999))),
+                ),
                 ("limits", parse_linear(&format!("x{}", "┬a".repeat(9000)))),
-                ("(a b)^1^1…", parse_linear(&format!("(a b){}", "^1".repeat(9000)))),
-                ("latex x^1^1…", crate::math_latex::parse_latex(&format!("x{}", "^1".repeat(9999)))),
-                ("latex \\sum…", crate::math_latex::parse_latex(&"\\sum".repeat(5000))),
-                ("latex \\sin x^1…", crate::math_latex::parse_latex(&format!("\\sin x{}", "^1".repeat(9000)))),
+                (
+                    "(a b)^1^1…",
+                    parse_linear(&format!("(a b){}", "^1".repeat(9000))),
+                ),
+                (
+                    "latex x^1^1…",
+                    crate::math_latex::parse_latex(&format!("x{}", "^1".repeat(9999))),
+                ),
+                (
+                    "latex \\sum…",
+                    crate::math_latex::parse_latex(&"\\sum".repeat(5000)),
+                ),
+                (
+                    "latex \\sin x^1…",
+                    crate::math_latex::parse_latex(&format!("\\sin x{}", "^1".repeat(9000))),
+                ),
             ];
             for (name, n) in cases {
                 assert!(!n.is_empty(), "{name}");
@@ -1144,43 +1261,83 @@ mod tests {
         let n = parse_linear(&format!("x{}", "^1".repeat(10)));
         assert_eq!(depth_of(&n), 11, "{n:#?}");
         let n = crate::math_latex::parse_latex(r"\sum_{i}\sum_{j}a_{ij}");
-        assert!(matches!(&n[0], MNode::Nary { e, .. } if matches!(e.first(), Some(MNode::Nary { .. }))), "{n:#?}");
+        assert!(
+            matches!(&n[0], MNode::Nary { e, .. } if matches!(e.first(), Some(MNode::Nary { .. }))),
+            "{n:#?}"
+        );
     }
 
     //T2
     #[test]
     fn latex_text_escapes_what_latex_reads_as_markup() {
-        for text in ["a}b\\c", "{x}", "50% of #1", "a_b&c$d~e^f", "\\", "\\alpha", "\\{"] {
-            let n = vec![MNode::Run(MRun { text: text.into(), nor: true, sty: Some(MSty::Plain), ..Default::default() })];
+        for text in [
+            "a}b\\c",
+            "{x}",
+            "50% of #1",
+            "a_b&c$d~e^f",
+            "\\",
+            "\\alpha",
+            "\\{",
+        ] {
+            let n = vec![MNode::Run(MRun {
+                text: text.into(),
+                nor: true,
+                sty: Some(MSty::Plain),
+                ..Default::default()
+            })];
             let tex = crate::math_latex::to_latex(&n);
             assert_eq!(crate::math_latex::parse_latex(&tex), n, "{text:?} → {tex}");
         }
         let n = vec![MNode::Run(MRun::new("a\\b"))];
-        assert_eq!(crate::math_latex::parse_latex(&crate::math_latex::to_latex(&n)), n);
+        assert_eq!(
+            crate::math_latex::parse_latex(&crate::math_latex::to_latex(&n)),
+            n
+        );
     }
 
     //T3
     #[test]
     fn latex_runs_merge_inside_every_structure() {
         use crate::math_latex::parse_latex;
-        for (tex, lin) in [(r"\overline{ab}", "¯(ab)"), (r"\underline{ab}", "▁(ab)"), (r"\boxed{ab}", "▭(ab)"), (r"\phantom{ab}", "⟡(ab)")] {
+        for (tex, lin) in [
+            (r"\overline{ab}", "¯(ab)"),
+            (r"\underline{ab}", "▁(ab)"),
+            (r"\boxed{ab}", "▭(ab)"),
+            (r"\phantom{ab}", "⟡(ab)"),
+        ] {
             assert_eq!(parse_latex(tex), parse_linear(lin), "{tex}");
         }
         let n = parse_latex(r"\begin{matrix}a b&c d\\e f&g\end{matrix}");
-        let MNode::Matrix { rows, .. } = &n[0] else { panic!("{n:#?}") };
+        let MNode::Matrix { rows, .. } = &n[0] else {
+            panic!("{n:#?}")
+        };
         assert!(rows.iter().flatten().all(|c| c.len() == 1), "{rows:#?}");
         let n = parse_latex(r"\hat{ab}\underbrace{ab}\underset{ab}{cd}");
         let runs = |a: &Arg| a.iter().filter(|n| matches!(n, MNode::Run(_))).count();
-        assert!(matches!(&n[0], MNode::Acc { e, .. } if runs(e) == 1), "{n:#?}");
-        assert!(matches!(&n[1], MNode::GroupChr { e, .. } if runs(e) == 1), "{n:#?}");
-        assert!(matches!(&n[2], MNode::Lim { e, lim, .. } if runs(e) == 1 && runs(lim) == 1), "{n:#?}");
+        assert!(
+            matches!(&n[0], MNode::Acc { e, .. } if runs(e) == 1),
+            "{n:#?}"
+        );
+        assert!(
+            matches!(&n[1], MNode::GroupChr { e, .. } if runs(e) == 1),
+            "{n:#?}"
+        );
+        assert!(
+            matches!(&n[2], MNode::Lim { e, lim, .. } if runs(e) == 1 && runs(lim) == 1),
+            "{n:#?}"
+        );
     }
 
     #[test]
     fn multi_letter_scripts_round_trip() {
         // Word for Mac 16.113.4 (#1609): a script is the whole run up to a space or operator, and Word's
         // Linear format shows it bare (`V_dd`); the parenthesised form reads back identically.
-        let script = |kind, sub: &str, sup: &str| MNode::Script { kind, base: vec![run("V")], sub: parse_linear(sub), sup: parse_linear(sup) };
+        let script = |kind, sub: &str, sup: &str| MNode::Script {
+            kind,
+            base: vec![run("V")],
+            sub: parse_linear(sub),
+            sup: parse_linear(sup),
+        };
         for n in [
             vec![script(ScriptKind::Sub, "dd", "")],
             vec![script(ScriptKind::Sup, "", "ab")],
@@ -1195,12 +1352,19 @@ mod tests {
                 sup: vec![run("n")],
                 e: vec![run("x")],
             }],
-            vec![MNode::Lim { upper: false, e: vec![run("⟶")], lim: vec![run("yields")] }],
+            vec![MNode::Lim {
+                upper: false,
+                e: vec![run("⟶")],
+                lim: vec![run("yields")],
+            }],
         ] {
             assert_eq!(parse_linear(&to_linear(&n)), n, "{}", to_linear(&n));
         }
         // Numbers and single letters stay bare.
-        assert_eq!(to_linear(&[script(ScriptKind::SubSup, "10", "2.5")]), "V_10^2.5");
+        assert_eq!(
+            to_linear(&[script(ScriptKind::SubSup, "10", "2.5")]),
+            "V_10^2.5"
+        );
         assert_eq!(to_linear(&[script(ScriptKind::Sub, "d", "")]), "V_d");
         assert_eq!(to_linear(&[script(ScriptKind::Sub, "dd", "")]), "V_dd");
         assert_eq!(to_linear(&[script(ScriptKind::Sup, "", "ab")]), "V^ab");
@@ -1209,18 +1373,43 @@ mod tests {
     #[test]
     fn multi_letter_script_operands_follow_word() {
         // #1609, Word for Mac 16.113.4: `V_dd` and `V_(dd)` build up the same; `dd` is all subscript.
-        let sub_dd = MNode::Script { kind: ScriptKind::Sub, base: vec![run("V")], sub: vec![run("dd")], sup: vec![] };
+        let sub_dd = MNode::Script {
+            kind: ScriptKind::Sub,
+            base: vec![run("V")],
+            sub: vec![run("dd")],
+            sup: vec![],
+        };
         assert_eq!(parse_linear("V_dd"), vec![sub_dd.clone()]);
         assert_eq!(parse_linear("V_(dd)"), vec![sub_dd]);
-        let sup_ab = MNode::Script { kind: ScriptKind::Sup, base: vec![run("x")], sub: vec![], sup: vec![run("ab")] };
+        let sup_ab = MNode::Script {
+            kind: ScriptKind::Sup,
+            base: vec![run("x")],
+            sub: vec![],
+            sup: vec![run("ab")],
+        };
         assert_eq!(parse_linear("x^ab"), vec![sup_ab.clone()]);
         assert_eq!(parse_linear("x^(ab)"), vec![sup_ab]);
         // Delimiters still end the operand.
-        let both = MNode::Script { kind: ScriptKind::SubSup, base: vec![run("x")], sub: vec![run("i")], sup: vec![run("2")] };
+        let both = MNode::Script {
+            kind: ScriptKind::SubSup,
+            base: vec![run("x")],
+            sub: vec![run("i")],
+            sup: vec![run("2")],
+        };
         assert_eq!(parse_linear("x_i^2"), vec![both]);
-        let a_i = MNode::Script { kind: ScriptKind::Sub, base: vec![run("a")], sub: vec![run("i")], sup: vec![] };
+        let a_i = MNode::Script {
+            kind: ScriptKind::Sub,
+            base: vec![run("a")],
+            sub: vec![run("i")],
+            sup: vec![],
+        };
         assert_eq!(parse_linear("a_i b"), vec![a_i, run("b")]);
-        let both2 = MNode::Script { kind: ScriptKind::SubSup, base: vec![run("x")], sub: vec![run("ij")], sup: vec![run("kl")] };
+        let both2 = MNode::Script {
+            kind: ScriptKind::SubSup,
+            base: vec![run("x")],
+            sub: vec![run("ij")],
+            sup: vec![run("kl")],
+        };
         assert_eq!(parse_linear("x_ij^kl"), vec![both2]);
         // Round trip is Word's bare form.
         assert_eq!(to_linear(&parse_linear("V_(dd)")), "V_dd");
@@ -1228,14 +1417,28 @@ mod tests {
 
     #[test]
     fn a_bare_script_does_not_absorb_what_follows() {
-        // #1609 review: `x_i` then `y` must not read back as x with subscript `iy`.
-        let sc =
-            |kind, base: &str, sub: &str, sup: &str| MNode::Script { kind, base: vec![run(base)], sub: parse_linear(sub), sup: parse_linear(sup) };
-        let sin_x = MNode::Func { name: vec![MNode::Run(MRun::plain("sin"))], e: vec![run("x")] };
-        let lim = MNode::Lim { upper: false, e: vec![run("a")], lim: vec![run("n")] };
+        // `x_i` then `y` must not read back as x with subscript `iy`.
+        let sc = |kind, base: &str, sub: &str, sup: &str| MNode::Script {
+            kind,
+            base: vec![run(base)],
+            sub: parse_linear(sub),
+            sup: parse_linear(sup),
+        };
+        let sin_x = MNode::Func {
+            name: vec![MNode::Run(MRun::plain("sin"))],
+            e: vec![run("x")],
+        };
+        let lim = MNode::Lim {
+            upper: false,
+            e: vec![run("a")],
+            lim: vec![run("n")],
+        };
         for n in [
             vec![sc(ScriptKind::Sub, "x", "i", ""), run("y")],
-            vec![sc(ScriptKind::Sub, "a", "i", ""), sc(ScriptKind::Sub, "b", "j", "")],
+            vec![
+                sc(ScriptKind::Sub, "a", "i", ""),
+                sc(ScriptKind::Sub, "b", "j", ""),
+            ],
             vec![sc(ScriptKind::Sup, "x", "", "2"), run("y")],
             vec![sc(ScriptKind::Sup, "x", "", "2"), run("3")],
             vec![sc(ScriptKind::Sub, "x", "i", ""), sin_x],
@@ -1246,27 +1449,50 @@ mod tests {
             let lin = to_linear(&n);
             assert_eq!(parse_linear(&lin), n, "{lin}");
         }
-        assert_eq!(to_linear(&[sc(ScriptKind::Sub, "x", "i", ""), run("y")]), "x_i y");
+        assert_eq!(
+            to_linear(&[sc(ScriptKind::Sub, "x", "i", ""), run("y")]),
+            "x_i y"
+        );
         // Nothing extra when the script already ends in a bracket or a symbol follows.
-        assert_eq!(to_linear(&[sc(ScriptKind::Sub, "x", "i", ""), run("+")]), "x_i+");
+        assert_eq!(
+            to_linear(&[sc(ScriptKind::Sub, "x", "i", ""), run("+")]),
+            "x_i+"
+        );
     }
 
     #[test]
     fn a_function_name_in_a_script_stays_upright() {
         // Word for Mac (#1609): `x_max` and `x_(max)` both give an upright function name.
-        let up = vec![MNode::Script { kind: ScriptKind::Sub, base: vec![run("x")], sub: vec![MNode::Run(MRun::plain("max"))], sup: vec![] }];
+        let up = vec![MNode::Script {
+            kind: ScriptKind::Sub,
+            base: vec![run("x")],
+            sub: vec![MNode::Run(MRun::plain("max"))],
+            sup: vec![],
+        }];
         assert_eq!(parse_linear("x_max"), up);
         assert_eq!(parse_linear("x_(max)"), up);
         assert_eq!(parse_linear(&to_linear(&up)), up, "{}", to_linear(&up));
         // Other upright text is not a function name: it keeps its parentheses.
-        let other = vec![MNode::Script { kind: ScriptKind::Sub, base: vec![run("x")], sub: vec![MNode::Run(MRun::plain("ab"))], sup: vec![] }];
+        let other = vec![MNode::Script {
+            kind: ScriptKind::Sub,
+            base: vec![run("x")],
+            sub: vec![MNode::Run(MRun::plain("ab"))],
+            sup: vec![],
+        }];
         assert_eq!(to_linear(&other), "x_(ab)");
     }
 
     #[test]
     fn digits_then_letters_continue_a_script() {
         // Word for Mac (#1609): a script runs to a space or operator, so `x_2a` is subscript "2a".
-        let sub = |t: &str| vec![MNode::Script { kind: ScriptKind::Sub, base: vec![run("x")], sub: vec![run(t)], sup: vec![] }];
+        let sub = |t: &str| {
+            vec![MNode::Script {
+                kind: ScriptKind::Sub,
+                base: vec![run("x")],
+                sub: vec![run(t)],
+                sup: vec![],
+            }]
+        };
         assert_eq!(parse_linear("x_2a"), sub("2a"));
         assert_eq!(parse_linear("x_a2"), sub("a2"));
         assert_eq!(parse_linear("x_αβ"), sub("αβ"));
@@ -1278,7 +1504,10 @@ mod tests {
 
     #[test]
     fn hostile_linear_never_panics() {
-        for s in ["", "/", "^", "_", "√", "∑", "((((", "))))", "■(", "█(@@&&", "a/", "/b", "^^^__", "√(&)", "∫_^▒", "lim_", "sin"] {
+        for s in [
+            "", "/", "^", "_", "√", "∑", "((((", "))))", "■(", "█(@@&&", "a/", "/b", "^^^__",
+            "√(&)", "∫_^▒", "lim_", "sin",
+        ] {
             let _ = to_linear(&parse_linear(s));
         }
         let deep = "(".repeat(5000) + &")".repeat(5000);
@@ -1294,12 +1523,25 @@ mod tests {
         // loaded runner would fail it; a regression shows as a slow test.)
         for _ in 0..5 {
             let e = parse_linear(&"x".repeat(30_000));
-            assert!(matches!(e.as_slice(), [MNode::Run(r)] if r.text.len() == 20_000), "{:?}", e.len());
+            assert!(
+                matches!(e.as_slice(), [MNode::Run(r)] if r.text.len() == 20_000),
+                "{:?}",
+                e.len()
+            );
         }
         // Function names are still found at the start of a run, and only as whole runs.
-        assert!(matches!(parse_linear("sin x").as_slice(), [MNode::Func { .. }]));
-        assert!(matches!(parse_linear("arcsin x").as_slice(), [MNode::Func { .. }]));
+        assert!(matches!(
+            parse_linear("sin x").as_slice(),
+            [MNode::Func { .. }]
+        ));
+        assert!(matches!(
+            parse_linear("arcsin x").as_slice(),
+            [MNode::Func { .. }]
+        ));
         assert!(matches!(parse_linear("sinx").as_slice(), [MNode::Run(_)]));
-        assert!(matches!(parse_linear("arcsinhx").as_slice(), [MNode::Run(_)]));
+        assert!(matches!(
+            parse_linear("arcsinhx").as_slice(),
+            [MNode::Run(_)]
+        ));
     }
 }

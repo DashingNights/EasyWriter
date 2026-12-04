@@ -96,7 +96,7 @@ export default {
         registerCards('suggestions', suggestionCards);
       }
       const on = word.print.markup !== false;
-      if (on !== printMarkup && !editor.isDestroyed) {
+      if (editor && on !== printMarkup && !editor.isDestroyed) {
         printMarkup = on;
         editor.view.dispatch(editor.state.tr.setMeta('wordPrintMarkup', on));
       }

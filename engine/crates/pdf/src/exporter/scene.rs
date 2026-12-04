@@ -1,10 +1,18 @@
 //! The scene crate's general primitives in a PDF: vector paths with fill rules and pens, groups (transform, clip, blend
-//! mode, opacity), picture and pattern fills, and whole display lists. A PDF has no blur, so a group with effects (a picture's
-//! shadow, glow, reflection, soft edges, inner shadow or bevel) goes in as its picture, as the screen paints it.
+//! mode, opacity, isolation), picture and pattern fills, and whole display lists. A PDF has no blur, so a group with
+//! effects (a picture's shadow, glow, reflection, soft edges, inner shadow or bevel) goes in as its picture, as the
+//! screen paints it.
 
-use ew_scene::{Blend, Cap, DisplayList, Draw, Effect, FillRule as Rule, Group, Join, Paint, VectorPath};
+use ew_scene::{
+    Blend, Cap, DisplayList, Draw, Effect, FillRule as Rule, Group, Isolation, Join, Paint,
+    VectorPath,
+};
 
-use super::{Exporter, Fill, FillRule, LineCap, LineJoin, PathBuilder, Rect, Size, Stroke, StrokeDash, Surface, Transform, append_path, fill, krilla, norm, paint_fill};
+use super::{
+    Exporter, Fill, FillRule, LineCap, LineJoin, PathBuilder, Rect, Rgb, Size, Stroke, StrokeDash,
+    Surface, Transform, append_path, fill, krilla, norm, paint_fill,
+};
+use crate::PlacedSurface;
 
 /// Pixels a point a group with effects is embedded at: 216 pixels an inch, about as Word embeds a picture with effects.
 const EFFECTS_PX: f32 = 3.0;
@@ -54,7 +62,10 @@ impl Exporter<'_> {
                 s.pop();
             }
             Some(f) => {
-                s.set_fill(Some(Fill { rule: rule(v.rule), ..paint_fill(f) }));
+                s.set_fill(Some(Fill {
+                    rule: rule(v.rule),
+                    ..paint_fill(f)
+                }));
                 s.draw_path(&p);
             }
             None => {}
@@ -64,8 +75,16 @@ impl Exporter<'_> {
             let Fill { paint, opacity, .. } = paint_fill(&pen.paint);
             s.set_stroke(Some(Stroke {
                 paint,
-                width: if pen.width.is_finite() && pen.width > 0.0 { pen.width.min(2000.0) } else { 0.75 },
-                miter_limit: if pen.miter.is_finite() { pen.miter.clamp(1.0, 100.0) } else { 4.0 },
+                width: if pen.width.is_finite() && pen.width > 0.0 {
+                    pen.width.min(2000.0)
+                } else {
+                    0.75
+                },
+                miter_limit: if pen.miter.is_finite() {
+                    pen.miter.clamp(1.0, 100.0)
+                } else {
+                    4.0
+                },
                 line_cap: match pen.cap {
                     Cap::Butt => LineCap::Butt,
                     Cap::Round => LineCap::Round,
@@ -77,8 +96,13 @@ impl Exporter<'_> {
                     Join::Bevel => LineJoin::Bevel,
                 },
                 opacity,
-                dash: (!pen.dash.is_empty() && pen.dash.iter().all(|d| d.is_finite() && *d >= 0.0) && pen.dash.iter().sum::<f32>() > 0.0)
-                    .then(|| StrokeDash { array: pen.dash.clone(), offset: pen.dash_offset }),
+                dash: (!pen.dash.is_empty()
+                    && pen.dash.iter().all(|d| d.is_finite() && *d >= 0.0)
+                    && pen.dash.iter().sum::<f32>() > 0.0)
+                    .then(|| StrokeDash {
+                        array: pen.dash.clone(),
+                        offset: pen.dash_offset,
+                    }),
             }));
             s.draw_path(&p);
             s.set_stroke(None);
@@ -97,7 +121,12 @@ impl Exporter<'_> {
             return;
         }
         let (cols, rows) = if repeat {
-            let span = |lo: f64, hi: f64, at: f32, step: f32| (((lo - f64::from(at)) / f64::from(step)).floor(), ((hi - f64::from(at)) / f64::from(step)).ceil());
+            let span = |lo: f64, hi: f64, at: f32, step: f32| {
+                (
+                    ((lo - f64::from(at)) / f64::from(step)).floor(),
+                    ((hi - f64::from(at)) / f64::from(step)).ceil(),
+                )
+            };
             (span(area.x0, area.x1, x, w), span(area.y0, area.y1, y, h))
         } else {
             ((0.0, 1.0), (0.0, 1.0))
@@ -112,9 +141,13 @@ impl Exporter<'_> {
             while c < cols.1 {
                 let (cx, cy) = (x + w * c as f32, y + h * r as f32);
                 match p {
-                    Paint::Image { media, .. } => self.picture(s, &Rect::new(cx, cy, w, h), media, &[0.0; 4], 1.0),
+                    Paint::Image { media, .. } => {
+                        self.picture(s, &Rect::new(cx, cy, w, h), media, &[0.0; 4], 1.0)
+                    }
                     Paint::Pattern { items, .. } => {
-                        let Some(cell) = super::rect_path(&Rect::new(cx, cy, w, h)) else { return };
+                        let Some(cell) = super::rect_path(&Rect::new(cx, cy, w, h)) else {
+                            return;
+                        };
                         s.push_clip_path(&cell, &FillRule::NonZero);
                         s.push_transform(&Transform::from_translate(cx - x, cy - y));
                         for it in items {
@@ -133,7 +166,11 @@ impl Exporter<'_> {
 
     pub(super) fn group(&mut self, s: &mut Surface, g: &Group) {
         let c = g.transform.as_coeffs().map(|v| v as f32);
-        if !c.iter().all(|v| v.is_finite()) || g.opacity.is_nan() || g.opacity <= 0.0 {
+        if !c.iter().all(|v| v.is_finite())
+            || g.opacity.is_nan()
+            || g.opacity <= 0.0
+            || (g.effects_only && g.effects.is_empty())
+        {
             return;
         }
         // EasyWriter engine-pictures-2: a picture's colour settings alone go on its own pixels, at its own resolution, so a
@@ -162,8 +199,12 @@ impl Exporter<'_> {
             s.push_blend_mode(blend(g.blend));
             pushed += 1;
         }
+        // An opacity under 1 already makes an isolated group.
         if g.opacity < 1.0 {
             s.push_opacity(norm(g.opacity));
+            pushed += 1;
+        } else if g.drawn_isolation() == Isolation::Isolated {
+            s.push_isolated();
             pushed += 1;
         }
         let outer = self.adjust;
@@ -181,7 +222,9 @@ impl Exporter<'_> {
     fn raster_only(&mut self, items: &[Draw]) -> bool {
         items.iter().all(|d| match d {
             Draw::Image { media, .. } => self.vector(media).is_none(),
-            Draw::Clip { items, .. } | Draw::Rotated { items, .. } | Draw::Figure { draws: items, .. } => self.raster_only(items),
+            Draw::Clip { items, .. }
+            | Draw::Rotated { items, .. }
+            | Draw::Figure { draws: items, .. } => self.raster_only(items),
             Draw::Group(g) => g.effects.is_empty() && self.raster_only(&g.items),
             _ => false,
         })
@@ -190,23 +233,58 @@ impl Exporter<'_> {
     /// EasyWriter engine-gaps-pictures: group `g` with its effects as the screen paints it, embedded as a picture at
     /// [`EFFECTS_PX`] pixels a point.
     fn group_picture(&mut self, s: &mut Surface, g: &Group) {
-        let Some((img, area)) = ew_scene::render_group(g, self.media, EFFECTS_PX, &Default::default()) else { return };
-        let Some(size) = Size::from_wh(area.w, area.h) else { return };
+        let Some((img, area)) =
+            ew_scene::render_group(g, self.media, EFFECTS_PX, &Default::default())
+        else {
+            return;
+        };
+        let Some(size) = Size::from_wh(area.w, area.h) else {
+            return;
+        };
         let image = krilla::image::Image::from_rgba8(img.to_straight(), img.width, img.height);
         s.push_transform(&Transform::from_translate(area.x, area.y));
         s.draw_image(image, size);
         s.pop();
     }
 
-    /// A whole display list: its paper, then each layer, a faded or blended one as one group.
-    pub(crate) fn list(&mut self, s: &mut Surface, list: &DisplayList) {
-        if let Some(paper) = list.paper
-            && let Some(p) = super::rect_path(&Rect::new(0.0, 0.0, list.w, list.h))
-        {
+    /// `area` filled with `color`.
+    pub(crate) fn paper(&mut self, s: &mut Surface, area: &Rect, color: Rgb) {
+        if let Some(p) = super::rect_path(area) {
             s.set_stroke(None);
-            s.set_fill(Some(fill(paper, 1.0)));
+            s.set_fill(Some(fill(color, 1.0)));
             s.draw_path(&p);
             s.set_fill(None);
+        }
+    }
+
+    /// A surface placed on a page: its paper, then its list from its rect's top left, both clipped to the rect.
+    pub(crate) fn placed(&mut self, s: &mut Surface, placed: &PlacedSurface) {
+        let r = placed.rect;
+        let rect = Rect::new(
+            r.x0 as f32,
+            r.y0 as f32,
+            r.width() as f32,
+            r.height() as f32,
+        );
+        let Some(clip) = super::rect_path(&rect) else {
+            return;
+        };
+        s.push_clip_path(&clip, &FillRule::NonZero);
+        if let Some(color) = placed.paper {
+            self.paper(s, &rect, color);
+        }
+        if let Some(list) = &placed.list {
+            s.push_transform(&Transform::from_translate(rect.x, rect.y));
+            self.list(s, list);
+            s.pop();
+        }
+        s.pop();
+    }
+
+    /// A whole display list: its paper, then each layer, a faded or blended one as one group.
+    pub(crate) fn list(&mut self, s: &mut Surface, list: &DisplayList) {
+        if let Some(paper) = list.paper {
+            self.paper(s, &Rect::new(0.0, 0.0, list.w, list.h), paper);
         }
         for layer in list.layers() {
             let mut pushed = 0;

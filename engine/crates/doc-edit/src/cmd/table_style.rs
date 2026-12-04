@@ -5,9 +5,13 @@
 use std::sync::Arc;
 
 use serde_json::{Value, json};
-use ew_doc::props::{Align, Border, BorderStyle, Borders, ParaProps, Rgb, TextColor, Underline, VAlign};
-use ew_doc::styles::{PartFormat, Style, StyleKind, TablePart, TableStyleParts, TableStyleProps};
 use ew_doc::Block;
+use ew_doc::props::{
+    Align, Border, BorderStyle, Borders, ParaProps, Rgb, TextColor, Underline, VAlign,
+};
+use ew_doc::styles::{
+    PartFormat, Style, StyleKind, TablePart, TableStyleParts, TableStyleProps,
+};
 
 use crate::{CmdError, CmdResult, CommandSpec, Session, p};
 
@@ -41,7 +45,10 @@ pub const PARTS: [(&str, TablePart); 23] = [
 
 /// The part a param name means.
 pub fn part_named(name: &str) -> Option<TablePart> {
-    PARTS.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, p)| *p)
+    PARTS
+        .iter()
+        .find(|(n, _)| n.eq_ignore_ascii_case(name))
+        .map(|(_, p)| *p)
 }
 
 /// The formatting params both commands share; each part takes the same Part object.
@@ -59,11 +66,29 @@ macro_rules! style_params {
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new("table.newStyle", "New Table Style", "Table Design › Table Styles", new_style).params(style_params!(r#""name": string"#)),
-        CommandSpec::new("table.modifyStyle", "Modify Table Style", "Table Design › Table Styles", modify_style)
-            .params(style_params!(r#""style"?: string (default: the current table's), "name"?: string"#)),
-        CommandSpec::new("table.deleteStyle", "Delete Table Style", "Table Design › Table Styles", delete_style)
-            .params(r#"{"style"?: string (default: the current table's)}"#),
+        CommandSpec::new(
+            "table.newStyle",
+            "New Table Style",
+            "Table Design › Table Styles",
+            new_style,
+        )
+        .params(style_params!(r#""name": string"#)),
+        CommandSpec::new(
+            "table.modifyStyle",
+            "Modify Table Style",
+            "Table Design › Table Styles",
+            modify_style,
+        )
+        .params(style_params!(
+            r#""style"?: string (default: the current table's), "name"?: string"#
+        )),
+        CommandSpec::new(
+            "table.deleteStyle",
+            "Delete Table Style",
+            "Table Design › Table Styles",
+            delete_style,
+        )
+        .params(r#"{"style"?: string (default: the current table's)}"#),
     ]
 }
 
@@ -72,7 +97,10 @@ pub fn table_style_id(s: &Session, name: &str) -> Option<String> {
     let st = &s.doc.styles.styles;
     st.iter()
         .find(|x| x.kind == StyleKind::Table && x.id == name)
-        .or_else(|| st.iter().find(|x| x.kind == StyleKind::Table && x.name.eq_ignore_ascii_case(name)))
+        .or_else(|| {
+            st.iter()
+                .find(|x| x.kind == StyleKind::Table && x.name.eq_ignore_ascii_case(name))
+        })
         .map(|x| x.id.clone())
 }
 
@@ -89,17 +117,34 @@ fn build_new(s: &Session, v: &Value) -> Result<Style, CmdError> {
         return Err(CmdError::Params("name is empty".into()));
     }
     if s.doc.styles.find(&name).is_some() {
-        return Err(CmdError::Failed(format!("a style named `{name}` already exists")));
+        return Err(CmdError::Failed(format!(
+            "a style named `{name}` already exists"
+        )));
     }
     let based_on = match p::str(v, "basedOn") {
-        Some(b) => Some(table_style_id(s, b).ok_or_else(|| CmdError::Params(format!("no table style `{b}`")))?),
+        Some(b) => Some(
+            table_style_id(s, b)
+                .ok_or_else(|| CmdError::Params(format!("no table style `{b}`")))?,
+        ),
         None => table_style_id(s, "TableGrid").or_else(|| table_style_id(s, "TableNormal")),
     };
     let id = s.doc.styles.new_id(&name);
-    let mut st = Style { id, name, kind: StyleKind::Table, based_on, priority: Some(99), ..Default::default() };
+    let mut st = Style {
+        id,
+        name,
+        kind: StyleKind::Table,
+        based_on,
+        priority: Some(99),
+        ..Default::default()
+    };
     // Bands of one row and one column unless the style it's based on sets them: Word, like us,
     // reads a style with no band size as having no bands (#3415).
-    let base = st.based_on.as_deref().and_then(|b| s.doc.styles.table_style(b)).map(|t| t.parts).unwrap_or_default();
+    let base = st
+        .based_on
+        .as_deref()
+        .and_then(|b| s.doc.styles.table_style(b))
+        .map(|t| t.parts)
+        .unwrap_or_default();
     if base.band_size.is_none() || base.col_band_size.is_none() {
         let parts = st.table.get_or_insert_with(TableStyleParts::default);
         parts.band_size = base.band_size.is_none().then_some(1);
@@ -123,8 +168,11 @@ fn new_style(s: &mut Session, v: &Value) -> CmdResult {
 /// The table style `v` names (`style`), else the current table's.
 fn target(s: &Session, v: &Value) -> Result<String, CmdError> {
     match p::str(v, "style") {
-        Some(n) => table_style_id(s, n).ok_or_else(|| CmdError::Params(format!("no table style `{n}`"))),
-        None => current_table_style(s).ok_or_else(|| CmdError::Disabled("the cursor isn't in a table with a style".into())),
+        Some(n) => {
+            table_style_id(s, n).ok_or_else(|| CmdError::Params(format!("no table style `{n}`")))
+        }
+        None => current_table_style(s)
+            .ok_or_else(|| CmdError::Disabled("the cursor isn't in a table with a style".into())),
     }
 }
 
@@ -143,19 +191,27 @@ fn modify_style(s: &mut Session, v: &Value) -> CmdResult {
 /// styles: `style` names an id no style has) is added first under that id, as Word adds a built-in style before modifying it;
 /// the params then give its whole definition.
 fn build_modified(s: &Session, v: &Value) -> Result<Style, CmdError> {
-    if let Some(id) = p::str(v, "style").filter(|n| table_style_id(s, n).is_none() && s.doc.styles.get(n).is_none()) {
+    if let Some(id) = p::str(v, "style")
+        .filter(|n| table_style_id(s, n).is_none() && s.doc.styles.get(n).is_none())
+    {
         return build_built_in(s, id, v);
     }
     let id = target(s, v)?;
-    let rename = p::str(v, "name").map(str::trim).filter(|n| !n.is_empty()).map(str::to_string);
+    let rename = p::str(v, "name")
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .map(str::to_string);
     if let Some(n) = &rename
         && s.doc.styles.find(n).is_some_and(|x| x.id != id)
     {
-        return Err(CmdError::Failed(format!("a style named `{n}` already exists")));
+        return Err(CmdError::Failed(format!(
+            "a style named `{n}` already exists"
+        )));
     }
     let based_on = match p::str(v, "basedOn") {
         Some(b) => {
-            let b = table_style_id(s, b).ok_or_else(|| CmdError::Params(format!("no table style `{b}`")))?;
+            let b = table_style_id(s, b)
+                .ok_or_else(|| CmdError::Params(format!("no table style `{b}`")))?;
             // A style can't be based on itself or on a style based on it.
             if s.doc.styles.chain(&b).iter().any(|x| x.id == id) {
                 return Err(CmdError::Params("a style can't be based on itself".into()));
@@ -164,7 +220,12 @@ fn build_modified(s: &Session, v: &Value) -> Result<Style, CmdError> {
         }
         None => None,
     };
-    let mut st = s.doc.styles.get(&id).cloned().ok_or_else(|| CmdError::Params("no such style".into()))?;
+    let mut st = s
+        .doc
+        .styles
+        .get(&id)
+        .cloned()
+        .ok_or_else(|| CmdError::Params("no such style".into()))?;
     if let Some(n) = rename {
         st.name = n;
     }
@@ -181,15 +242,31 @@ fn build_built_in(s: &Session, id: &str, v: &Value) -> Result<Style, CmdError> {
     if id.trim().is_empty() || id.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err(CmdError::Params(format!("no table style `{id}`")));
     }
-    let name = p::str(v, "name").map(str::trim).filter(|n| !n.is_empty()).unwrap_or(id).to_string();
+    let name = p::str(v, "name")
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .unwrap_or(id)
+        .to_string();
     if s.doc.styles.find(&name).is_some_and(|x| x.id != id) {
-        return Err(CmdError::Failed(format!("a style named `{name}` already exists")));
+        return Err(CmdError::Failed(format!(
+            "a style named `{name}` already exists"
+        )));
     }
     let based_on = match p::str(v, "basedOn") {
-        Some(b) => Some(table_style_id(s, b).ok_or_else(|| CmdError::Params(format!("no table style `{b}`")))?),
+        Some(b) => Some(
+            table_style_id(s, b)
+                .ok_or_else(|| CmdError::Params(format!("no table style `{b}`")))?,
+        ),
         None => table_style_id(s, "TableNormal"),
     };
-    let mut st = Style { id: id.to_string(), name, kind: StyleKind::Table, based_on, priority: Some(99), ..Default::default() };
+    let mut st = Style {
+        id: id.to_string(),
+        name,
+        kind: StyleKind::Table,
+        based_on,
+        priority: Some(99),
+        ..Default::default()
+    };
     edit(&mut st, v)?;
     Ok(st)
 }
@@ -240,15 +317,32 @@ fn delete_style(s: &mut Session, v: &Value) -> CmdResult {
 /// [`delete_style`].
 pub fn delete(s: &mut Session, id: &str) -> CmdResult {
     let id = id.to_string();
-    let st = s.doc.styles.get(&id).cloned().ok_or_else(|| CmdError::Params("no such style".into()))?;
+    let st = s
+        .doc
+        .styles
+        .get(&id)
+        .cloned()
+        .ok_or_else(|| CmdError::Params("no such style".into()))?;
     if st.kind != StyleKind::Table {
-        return Err(CmdError::Params(format!("`{}` isn't a table style", st.name)));
+        return Err(CmdError::Params(format!(
+            "`{}` isn't a table style",
+            st.name
+        )));
     }
     if is_builtin_table_style(&st) {
-        return Err(CmdError::Failed(format!("`{}` is a built-in table style and can't be deleted", st.name)));
+        return Err(CmdError::Failed(format!(
+            "`{}` is a built-in table style and can't be deleted",
+            st.name
+        )));
     }
     let mut rebased = Vec::new();
-    for child in s.doc.styles_mut().styles.iter_mut().filter(|c| c.based_on.as_deref() == Some(id.as_str())) {
+    for child in s
+        .doc
+        .styles_mut()
+        .styles
+        .iter_mut()
+        .filter(|c| c.based_on.as_deref() == Some(id.as_str()))
+    {
         let mut para = st.para.clone();
         para.overlay(&child.para);
         child.para = para;
@@ -281,7 +375,9 @@ pub fn delete(s: &mut Session, id: &str) -> CmdResult {
 pub fn is_builtin_table_style(st: &Style) -> bool {
     const IDS: [&str; 2] = ["TableGrid", "TableNormal"];
     const NAMES: [&str; 3] = ["Table Grid", "Normal Table", "Table Normal"];
-    st.builtin || IDS.iter().any(|x| st.id.eq_ignore_ascii_case(x)) || NAMES.iter().any(|x| st.name.eq_ignore_ascii_case(x))
+    st.builtin
+        || IDS.iter().any(|x| st.id.eq_ignore_ascii_case(x))
+        || NAMES.iter().any(|x| st.name.eq_ignore_ascii_case(x))
 }
 
 /// Tables nest at most this deep for restyling.
@@ -294,7 +390,10 @@ fn uses_style(b: &Block, id: &str, depth: usize) -> bool {
         Block::Table(t) => t.props.style.as_deref() == Some(id),
         Block::Container(c) => c.style.as_deref() == Some(id),
     };
-    own || (depth < MAX_DEPTH && b.lists().iter().any(|(_, _, list)| list.iter().any(|cb| uses_style(cb, id, depth + 1))))
+    own || (depth < MAX_DEPTH
+        && b.lists()
+            .iter()
+            .any(|(_, _, list)| list.iter().any(|cb| uses_style(cb, id, depth + 1))))
 }
 
 /// Give every table and container in `blocks` that uses style `from` style `to`; the number restyled.
@@ -335,7 +434,9 @@ fn restyle(blocks: &mut [Arc<Block>], from: &str, to: Option<&str>, depth: usize
 
 /// Apply style `id` to the table at the caret, if any.
 fn apply(s: &mut Session, id: &str) -> Result<(), CmdError> {
-    let Some((tp, _, _)) = s.doc.cell_of(s.sel.focus.story, &s.sel.focus.path) else { return Ok(()) };
+    let Some((tp, _, _)) = s.doc.cell_of(s.sel.focus.story, &s.sel.focus.path) else {
+        return Ok(());
+    };
     s.doc.table_mut(s.sel.focus.story, &tp)?.props.style = Some(id.to_string());
     super::table::touch_cells(s, &tp)
 }
@@ -352,11 +453,14 @@ fn edit(st: &mut Style, v: &Value) -> Result<(), CmdError> {
             // Part fields at the top level only mean something with `part`; without it they'd be
             // silently dropped.
             if let Some(k) = PART_FIELDS.iter().find(|k| v.get(**k).is_some()) {
-                return Err(CmdError::Params(format!("`{k}` is a part field: give `part`, or put it in a part (`wholeTable`, `headerRow`…)")));
+                return Err(CmdError::Params(format!(
+                    "`{k}` is a part field: give `part`, or put it in a part (`wholeTable`, `headerRow`…)"
+                )));
             }
         }
         Some(Value::String(n)) => {
-            let part = part_named(n).ok_or_else(|| CmdError::Params(format!("no table style part `{n}`")))?;
+            let part = part_named(n)
+                .ok_or_else(|| CmdError::Params(format!("no table style part `{n}`")))?;
             edit_part(st, part, v)?;
         }
         Some(_) => return Err(CmdError::Params("`part` is a part name".into())),
@@ -365,8 +469,10 @@ fn edit(st: &mut Style, v: &Value) -> Result<(), CmdError> {
         None => {}
         Some(Value::Array(list)) => {
             for r in list.iter().take(64) {
-                let n = p::str(r, "part").ok_or_else(|| CmdError::Params("each of `parts` names its `part`".into()))?;
-                let part = part_named(n).ok_or_else(|| CmdError::Params(format!("no table style part `{n}`")))?;
+                let n = p::str(r, "part")
+                    .ok_or_else(|| CmdError::Params("each of `parts` names its `part`".into()))?;
+                let part = part_named(n)
+                    .ok_or_else(|| CmdError::Params(format!("no table style part `{n}`")))?;
                 edit_part(st, part, r)?;
             }
         }
@@ -378,7 +484,8 @@ fn edit(st: &mut Style, v: &Value) -> Result<(), CmdError> {
         st.table = (parts != TableStyleParts::default()).then_some(parts);
     }
     if let Some(pp) = v.get("para") {
-        let pp: ParaProps = serde_json::from_value(pp.clone()).map_err(|e| CmdError::Params(format!("para: {e}")))?;
+        let pp: ParaProps = serde_json::from_value(pp.clone())
+            .map_err(|e| CmdError::Params(format!("para: {e}")))?;
         st.para.overlay(&pp);
         st.para.style = None;
         st.para.numbering = None;
@@ -387,8 +494,21 @@ fn edit(st: &mut Style, v: &Value) -> Result<(), CmdError> {
 }
 
 /// The fields of a Part object.
-const PART_FIELDS: [&str; 13] =
-    ["fill", "font", "size", "bold", "italic", "underline", "color", "align", "vAlign", "cellAlign", "borders", "borderColor", "borderWidth"];
+const PART_FIELDS: [&str; 13] = [
+    "fill",
+    "font",
+    "size",
+    "bold",
+    "italic",
+    "underline",
+    "color",
+    "align",
+    "vAlign",
+    "cellAlign",
+    "borders",
+    "borderColor",
+    "borderWidth",
+];
 
 /// Apply one part's params `r` to part `part` of `st`.
 fn edit_part(st: &mut Style, part: TablePart, r: &Value) -> Result<(), CmdError> {
@@ -402,13 +522,20 @@ fn edit_part(st: &mut Style, part: TablePart, r: &Value) -> Result<(), CmdError>
 fn color_param(r: &Value, k: &str) -> Result<Option<Rgb>, CmdError> {
     match r.get(k) {
         None | Some(Value::Null) => Ok(None),
-        Some(Value::String(h)) => Rgb::parse(h).map(Some).ok_or_else(|| CmdError::Params(format!("`{k}`: bad colour `{h}`"))),
+        Some(Value::String(h)) => Rgb::parse(h)
+            .map(Some)
+            .ok_or_else(|| CmdError::Params(format!("`{k}`: bad colour `{h}`"))),
         Some(_) => Err(CmdError::Params(format!("`{k}` is \"RRGGBB\" or null"))),
     }
 }
 
 /// An explicit "no border" edge (`w:val="nil"`), which hides what a lower part draws.
-const NO_LINE: Border = Border { style: BorderStyle::None, width: 0.0, color: None, space: 0.0 };
+const NO_LINE: Border = Border {
+    style: BorderStyle::None,
+    width: 0.0,
+    color: None,
+    space: 0.0,
+};
 
 /// The border styles by param name.
 const LINE_STYLES: [(&str, BorderStyle); 9] = [
@@ -447,7 +574,9 @@ pub fn set_edges(b: &mut Borders, edges: &str, line: Border) -> Result<(), CmdEr
 /// One `Edges` object of the `borders` param.
 fn edges_param(e: &Value, b: &mut Borders) -> Result<(), CmdError> {
     if !e.is_object() {
-        return Err(CmdError::Params("`borders` is true, false, null or {\"edges\", \"style\", \"width\", \"color\"}".into()));
+        return Err(CmdError::Params(
+            "`borders` is true, false, null or {\"edges\", \"style\", \"width\", \"color\"}".into(),
+        ));
     }
     let style = match e.get("style") {
         None => BorderStyle::Single,
@@ -459,7 +588,16 @@ fn edges_param(e: &Value, b: &mut Borders) -> Result<(), CmdError> {
         Some(_) => return Err(CmdError::Params("border `style` is a name".into())),
     };
     let width = p::f32(e, "width").unwrap_or(0.5).clamp(0.25, 6.0);
-    let line = if style == BorderStyle::None { NO_LINE } else { Border { style, width, color: color_param(e, "color")?, space: 0.0 } };
+    let line = if style == BorderStyle::None {
+        NO_LINE
+    } else {
+        Border {
+            style,
+            width,
+            color: color_param(e, "color")?,
+            space: 0.0,
+        }
+    };
     let edges = match e.get("edges") {
         None => "all",
         Some(Value::String(n)) => n.as_str(),
@@ -524,12 +662,25 @@ fn region(r: &Value, f: &mut PartFormat) -> Result<(), CmdError> {
     }
     match r.get("underline") {
         None => {}
-        Some(Value::Bool(b)) => chr.underline = Some(if *b { Underline::Single } else { Underline::None }),
+        Some(Value::Bool(b)) => {
+            chr.underline = Some(if *b {
+                Underline::Single
+            } else {
+                Underline::None
+            })
+        }
         Some(Value::Null) => chr.underline = None,
         Some(u @ Value::String(_)) => {
-            chr.underline = Some(serde_json::from_value(u.clone()).map_err(|_| CmdError::Params(format!("unknown underline {u}")))?);
+            chr.underline = Some(
+                serde_json::from_value(u.clone())
+                    .map_err(|_| CmdError::Params(format!("unknown underline {u}")))?,
+            );
         }
-        Some(_) => return Err(CmdError::Params("`underline` is a bool or a style name".into())),
+        Some(_) => {
+            return Err(CmdError::Params(
+                "`underline` is a bool or a style name".into(),
+            ));
+        }
     }
     if let Some(sz) = p::f32(r, "size") {
         chr.size = Some(sz.clamp(1.0, 1638.0));
@@ -539,7 +690,11 @@ fn region(r: &Value, f: &mut PartFormat) -> Result<(), CmdError> {
         None => {}
         // Null or empty: the part's font is inherited again.
         Some(Value::Null) => chr.font = None,
-        Some(Value::String(n)) => chr.font = Some(n.trim()).filter(|n| !n.is_empty()).map(|n| n.chars().take(256).collect()),
+        Some(Value::String(n)) => {
+            chr.font = Some(n.trim())
+                .filter(|n| !n.is_empty())
+                .map(|n| n.chars().take(256).collect())
+        }
         Some(_) => return Err(CmdError::Params("`font` is a name or null".into())),
     }
     let name = |k: &str| -> Result<Option<Option<&str>>, CmdError> {
@@ -551,10 +706,17 @@ fn region(r: &Value, f: &mut PartFormat) -> Result<(), CmdError> {
         }
     };
     if let Some(a) = name("align")? {
-        f.align = a.map(|n| h_align(n).ok_or_else(|| CmdError::Params(format!("unknown alignment `{n}`")))).transpose()?;
+        f.align = a
+            .map(|n| h_align(n).ok_or_else(|| CmdError::Params(format!("unknown alignment `{n}`"))))
+            .transpose()?;
     }
     if let Some(a) = name("vAlign")? {
-        f.v_align = a.map(|n| v_align(n).ok_or_else(|| CmdError::Params(format!("unknown vertical alignment `{n}`")))).transpose()?;
+        f.v_align = a
+            .map(|n| {
+                v_align(n)
+                    .ok_or_else(|| CmdError::Params(format!("unknown vertical alignment `{n}`")))
+            })
+            .transpose()?;
     }
     if let Some(a) = name("cellAlign")? {
         match a {
@@ -571,7 +733,12 @@ fn region(r: &Value, f: &mut PartFormat) -> Result<(), CmdError> {
     match r.get("borders") {
         Some(Value::Bool(true)) => {
             let width = p::f32(r, "borderWidth").unwrap_or(0.5).clamp(0.25, 6.0);
-            f.borders = Some(Borders::all(Border { style: BorderStyle::Single, width, color: color_param(r, "borderColor")?, space: 0.0 }));
+            f.borders = Some(Borders::all(Border {
+                style: BorderStyle::Single,
+                width,
+                color: color_param(r, "borderColor")?,
+                space: 0.0,
+            }));
         }
         Some(Value::Bool(false)) => f.borders = Some(Borders::all(NO_LINE)),
         Some(Value::Null) => f.borders = None,

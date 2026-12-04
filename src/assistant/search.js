@@ -8,7 +8,7 @@
 // grounding (ai.google.dev/gemini-api/docs/openai, read 2026-11-01), so neither has one here.
 
 /** The providers with a search of their own, by settings.assistant.provider id → the name the Settings help uses. */
-const PROVIDER_SEARCH = { claude: 'Claude Code', codex: 'Codex', qwen: 'Qwen Cloud' };
+const PROVIDER_SEARCH = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity', qwen: 'Qwen Cloud' };
 
 /** Whether settings.assistant `a` turns on its provider's own search. */
 const providerSearch = (a) => a?.providerSearch === true && Object.hasOwn(PROVIDER_SEARCH, a.provider);

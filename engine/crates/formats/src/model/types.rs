@@ -59,12 +59,20 @@ pub(crate) enum Dropped {
 impl Dropped {
     fn message(self) -> String {
         match self {
-            Dropped::Font => format!("import: font names longer than {MAX_FONT_NAME} bytes are dropped; that text keeps the surrounding font"),
-            Dropped::Link => format!("import: links longer than {MAX_LINK} bytes are dropped; their text is kept"),
+            Dropped::Font => format!(
+                "import: font names longer than {MAX_FONT_NAME} bytes are dropped; that text keeps the surrounding font"
+            ),
+            Dropped::Link => format!(
+                "import: links longer than {MAX_LINK} bytes are dropped; their text is kept"
+            ),
             Dropped::RunStrings => {
-                format!("import: the document's runs carry more than {MAX_RUN_STRINGS} bytes of links and font names; later runs lose them")
+                format!(
+                    "import: the document's runs carry more than {MAX_RUN_STRINGS} bytes of links and font names; later runs lose them"
+                )
             }
-            Dropped::StyleName => format!("import: style names longer than {MAX_FONT_NAME} bytes are cut short"),
+            Dropped::StyleName => {
+                format!("import: style names longer than {MAX_FONT_NAME} bytes are cut short")
+            }
         }
     }
 }
@@ -180,10 +188,23 @@ fn ruby_default_size(base_size: f32) -> f32 {
 /// The ruby a format without its own ruby markup gets: a [`InlineObject::Ruby`] over `base` with
 /// the Phonetic Guide's defaults (centred, half the base size, raised clear of the base text).
 pub fn ruby_object(base: String, ruby: String, base_size: f32) -> InlineObject {
-    let base_size = if base_size.is_finite() { base_size.clamp(1.0, 1584.0) } else { RUBY_BASE_SIZE };
+    let base_size = if base_size.is_finite() {
+        base_size.clamp(1.0, 1584.0)
+    } else {
+        RUBY_BASE_SIZE
+    };
     let size = ruby_default_size(base_size);
     let raise = ruby_raise(0.0, base_size, size).clamp(0.0, 1584.0);
-    InlineObject::Ruby { base, ruby, align: RubyAlign::default(), size, raise, base_size, lang: String::new(), props: Default::default() }
+    InlineObject::Ruby {
+        base,
+        ruby,
+        align: RubyAlign::default(),
+        size,
+        raise,
+        base_size,
+        lang: String::new(),
+        props: Default::default(),
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -248,7 +269,10 @@ pub struct Para {
 
 impl Para {
     pub fn new(kind: Kind) -> Para {
-        Para { kind, ..Default::default() }
+        Para {
+            kind,
+            ..Default::default()
+        }
     }
     /// Append text, merging with the previous span when the formatting matches.
     pub fn push_text(&mut self, s: &str, f: &Fmt) {
@@ -269,7 +293,9 @@ impl Para {
         let mut s = String::new();
         for i in &self.inlines {
             match i {
-                Inline::Text(t, _) | Inline::Equation { linear: t, .. } | Inline::Ruby { base: t, .. } => s.push_str(t),
+                Inline::Text(t, _)
+                | Inline::Equation { linear: t, .. }
+                | Inline::Ruby { base: t, .. } => s.push_str(t),
                 Inline::Image(_) | Inline::Anchor(_) | Inline::Figure(_) => {}
             }
         }
@@ -282,7 +308,9 @@ impl Para {
         for i in &self.inlines {
             match i {
                 Inline::Text(t, f) => match f.font.as_deref() {
-                    Some(font) if ew_doc::symbol_fonts::is_symbol_font(font) => s.push_str(&ew_doc::symbol_fonts::map_text(font, t)),
+                    Some(font) if ew_doc::symbol_fonts::is_symbol_font(font) => {
+                        s.push_str(&ew_doc::symbol_fonts::map_text(font, t))
+                    }
                     _ => s.push_str(t),
                 },
                 Inline::Equation { linear: t, .. } | Inline::Ruby { base: t, .. } => s.push_str(t),
@@ -292,7 +320,9 @@ impl Para {
         s
     }
     pub fn is_empty(&self) -> bool {
-        self.inlines.iter().all(|i| matches!(i, Inline::Text(t, _) if t.is_empty()))
+        self.inlines
+            .iter()
+            .all(|i| matches!(i, Inline::Text(t, _) if t.is_empty()))
     }
 
     /// Remove whitespace at the very start and end of the paragraph's text.
@@ -306,7 +336,13 @@ impl Para {
     pub fn trim_with(&mut self, start: &[char], end: &[char]) {
         // The leading spans that trim to nothing go in one `drain`: removing them one at a time
         // shifted the rest each time, quadratic in a run of separately formatted line breaks.
-        let k = self.inlines.iter().take_while(|i| matches!(i, Inline::Text(t, _) if t.trim_start_matches(start).is_empty())).count();
+        let k = self
+            .inlines
+            .iter()
+            .take_while(
+                |i| matches!(i, Inline::Text(t, _) if t.trim_start_matches(start).is_empty()),
+            )
+            .count();
         self.inlines.drain(..k);
         if let Some(Inline::Text(t, _)) = self.inlines.first_mut() {
             let cut = t.len() - t.trim_start_matches(start).len();
@@ -341,7 +377,16 @@ pub struct Cell {
 
 impl Default for Cell {
     fn default() -> Self {
-        Cell { blocks: Vec::new(), colspan: 1, rowspan: 1, covered: false, header: false, shading: None, borders: None, valign: None }
+        Cell {
+            blocks: Vec::new(),
+            colspan: 1,
+            rowspan: 1,
+            covered: false,
+            header: false,
+            shading: None,
+            borders: None,
+            valign: None,
+        }
     }
 }
 
@@ -352,7 +397,13 @@ impl Cell {
         for b in &self.blocks {
             match b {
                 FBlock::Para(p) => v.push(p.text()),
-                FBlock::Table(t) => v.push(t.rows.iter().flat_map(|r| r.iter().map(Cell::text)).collect::<Vec<_>>().join(" ")),
+                FBlock::Table(t) => v.push(
+                    t.rows
+                        .iter()
+                        .flat_map(|r| r.iter().map(Cell::text))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                ),
             }
         }
         v.join("\n")
@@ -370,7 +421,15 @@ pub struct FTable {
 
 impl FTable {
     pub fn cols(&self) -> usize {
-        self.rows.iter().map(|r| r.iter().map(|c| c.colspan.clamp(1, 63) as usize).sum::<usize>()).max().unwrap_or(0)
+        self.rows
+            .iter()
+            .map(|r| {
+                r.iter()
+                    .map(|c| c.colspan.clamp(1, 63) as usize)
+                    .sum::<usize>()
+            })
+            .max()
+            .unwrap_or(0)
     }
     /// After an importer that gives `rowspan` but no placeholder cells (HTML): insert covered
     /// cells into the rows below each spanning cell.
@@ -386,14 +445,20 @@ impl FTable {
             let mut g = 0usize;
             let mut ci = 0usize;
             while let Some(c) = self.rows.get(r).and_then(|row| row.get(ci)) {
-                let (span, rs, covered) = (c.colspan.clamp(1, 63) as usize, c.rowspan.clamp(1, 1000) as usize, c.covered);
+                let (span, rs, covered) = (
+                    c.colspan.clamp(1, 63) as usize,
+                    c.rowspan.clamp(1, 1000) as usize,
+                    c.covered,
+                );
                 if rs > 1 && !covered {
                     for k in 1..rs {
                         work += 1;
                         if work > MAX_COVERED_WORK {
                             return;
                         }
-                        let Some(row) = self.rows.get_mut(r + k) else { break };
+                        let Some(row) = self.rows.get_mut(r + k) else {
+                            break;
+                        };
                         // Find the index in that row at grid column `g`.
                         let mut x = 0usize;
                         let mut at = row.len();
@@ -405,7 +470,14 @@ impl FTable {
                             x += cc.colspan.clamp(1, 63) as usize;
                         }
                         if row.len() < 64 {
-                            row.insert(at, Cell { colspan: span as u32, covered: true, ..Default::default() });
+                            row.insert(
+                                at,
+                                Cell {
+                                    colspan: span as u32,
+                                    covered: true,
+                                    ..Default::default()
+                                },
+                            );
                         }
                     }
                 }
@@ -477,5 +549,9 @@ pub fn ruby_as_text(inlines: &[Inline]) -> std::borrow::Cow<'_, [Inline]> {
 
 /// Text with characters the model reserves (U+FFFC) and stray controls removed.
 pub fn clean_text(s: &str) -> String {
-    s.chars().filter(|c| *c != OBJ && (!c.is_control() || matches!(c, '\t' | '\n' | '\u{000C}' | '\u{000E}'))).collect()
+    s.chars()
+        .filter(|c| {
+            *c != OBJ && (!c.is_control() || matches!(c, '\t' | '\n' | '\u{000C}' | '\u{000E}'))
+        })
+        .collect()
 }

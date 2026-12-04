@@ -23,7 +23,8 @@ const { register, registerModule, setMenuView } = await import('../src/tooling/r
 const { setState } = await import('../src/app/store.js');
 
 // A Document is open in the editor, so the Document profile grants the Word commands.
-setState({ editor: {}, view: { type: 'editor' }, draft: { format: 'document' }, settings: {} });
+const DOC = { format: 'document' };
+setState({ editor: {}, view: { type: 'editor' }, draft: DOC, settings: {}, engineRefused: DOC });
 register('word-search-test', {
   'frame.qat.undo': { run: () => 'word undo' },
   'layout.pageSetup.margins.narrowMargins': { run: () => {} },

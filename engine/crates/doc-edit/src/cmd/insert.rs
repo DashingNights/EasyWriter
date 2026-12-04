@@ -18,8 +18,8 @@ mod objects;
 pub(crate) use header_footer::saved_copy;
 use header_footer::{create_hf, edit_hf, header_footer, new_empty_headers, strip_headers};
 pub use items::{DropCapState, drop_cap_state, format_date, format_date_parts};
-pub(crate) use items::{has_margin_numbers, remove_margin_numbers};
 use items::{cover_page, date_time, drop_cap, drop_cap_off, field, page_number, symbol};
+pub(crate) use items::{has_margin_numbers, remove_margin_numbers};
 use links::{bookmark, delete_bookmark, link, link_targets};
 pub use links::{bookmark_name_ok, bookmark_range, bookmark_span};
 pub use objects::{base64_decode, base64_encode};
@@ -28,10 +28,9 @@ pub(crate) use objects::{image_ext, picture};
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new("insert.pageBreak", "Page Break", "Insert › Pages", |s, _| {
-            type_text(s, "\u{000C}")?;
-            sel_result(s)
-        }),
+        // Word's Insert › Page Break is its Ctrl+Enter.
+        CommandSpec::new("insert.pageBreak", "Page Break", "Insert › Pages", |s, _| super::text::page_break(s))
+            .when(super::table::page_break_off),
         CommandSpec::new("insert.blankPage", "Blank Page", "Insert › Pages", |s, _| {
             type_text(s, "\u{000C}")?;
             let at = s.sel.focus.clone();
@@ -149,10 +148,24 @@ pub fn specs() -> Vec<CommandSpec> {
                 }
             }
             sel_result(s)
+        })
+        // Every section's headers go, so a header in any of them is one to remove (tool search lists the row then).
+        .when(|s| {
+            let any = s
+                .doc
+                .sections()
+                .iter()
+                .any(|(_, x)| x.headers.default.or(x.headers.first).or(x.headers.even).is_some());
+            (!any).then_some("there is no header to remove")
         }),
         CommandSpec::new("insert.removeFooter", "Remove Footer", "Insert › Header & Footer › Footer", |s, _| {
             s.doc.last_section.footers = Default::default();
             sel_result(s)
+        })
+        // The last section's footers go, so only one there is a footer to remove.
+        .when(|s| {
+            let f = &s.doc.last_section.footers;
+            f.default.or(f.first).or(f.even).is_none().then_some("there is no footer to remove")
         }),
         CommandSpec::new("insert.dateTime", "Date & Time", "Insert › Text", date_time).params(r#"{"format"?: "M/d/yyyy", "update"?: bool}"#),
         CommandSpec::new("insert.symbol", "Symbol", "Insert › Symbols", symbol).params(r#"{"char": string, "font"?: family (the symbol's own font)}"#),

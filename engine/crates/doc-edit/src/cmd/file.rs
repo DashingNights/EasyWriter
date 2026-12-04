@@ -14,11 +14,20 @@ pub const FORMAT_FLAT_OPC: &str = "flatopc";
 
 pub const MAX_AUTHOR_CHARS: usize = 255;
 
+/// The name of a session the app has not named: Word's own fallback for an unknown author. The engine names no product, and the
+/// app gives each session the person's name when it opens (`file.setAuthor`).
+pub const DEFAULT_AUTHOR: &str = "Author";
+
 /// The user name as it is stored: trimmed, stripped of control characters (they can't go into
 /// the saved XML) and cut to [`MAX_AUTHOR_CHARS`]; a blank name is refused so revisions always
 /// carry an author.
 pub fn normalize_author(name: &str) -> Result<String, CmdError> {
-    let name: String = name.trim().chars().filter(|c| !c.is_control()).take(MAX_AUTHOR_CHARS).collect();
+    let name: String = name
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_AUTHOR_CHARS)
+        .collect();
     let name = name.trim_end();
     if name.is_empty() {
         return Err(CmdError::Params("`name` must not be blank".into()));
@@ -32,6 +41,11 @@ pub fn normalize_author(name: &str) -> Result<String, CmdError> {
 pub(crate) fn set_author(s: &mut Session, v: &Value) -> CmdResult {
     super::protect::check_user_name(s)?;
     s.author = normalize_author(p::req_str(v, "name")?)?;
+    // Like Word, a new document's author property is the user. A blank document has no creator and no created date until the app
+    // names its session, and the app saves through the host, which never runs `stamp_save`, so the first name is the credit.
+    if s.doc.core.creator.is_empty() && s.doc.core.created.is_empty() {
+        s.doc.core.creator = s.author.clone();
+    }
     let mut r = sel_result(s)?;
     if let Some(o) = r.as_object_mut() {
         o.insert("name".into(), json!(s.author));
@@ -45,10 +59,14 @@ fn rename(s: &mut Session, v: &Value) -> CmdResult {
     if name.is_empty()
         || name.chars().count() > 200
         || name.ends_with(['.', ' '])
-        || name.chars().any(|c| c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+        || name.chars().any(|c| {
+            c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+        })
         || matches!(name, "." | "..")
     {
-        return Err(CmdError::Params("Enter a valid document name (up to 200 characters, without path separators).".into()));
+        return Err(CmdError::Params(
+            "Enter a valid document name (up to 200 characters, without path separators).".into(),
+        ));
     }
     if let Some(path) = &s.path {
         let mut destination = path.with_file_name(name);
@@ -60,9 +78,15 @@ fn rename(s: &mut Session, v: &Value) -> CmdResult {
             let ext = ext.to_string_lossy();
             // Split at the name's own last dot rather than counting bytes back from its end: a
             // name whose characters are more than one byte each ("résumé.docm") would be cut
-            // inside one of them, and slicing there panics (#3128 review).
-            let given = name.rsplit_once('.').is_some_and(|(stem, suffix)| !stem.is_empty() && suffix.eq_ignore_ascii_case(ext.as_ref()));
-            destination.set_file_name(if given { name.to_string() } else { format!("{name}.{ext}") });
+            // inside one of them, and slicing there panics.
+            let given = name.rsplit_once('.').is_some_and(|(stem, suffix)| {
+                !stem.is_empty() && suffix.eq_ignore_ascii_case(ext.as_ref())
+            });
+            destination.set_file_name(if given {
+                name.to_string()
+            } else {
+                format!("{name}.{ext}")
+            });
         }
         if destination != *path {
             #[cfg(not(target_arch = "wasm32"))]
@@ -226,13 +250,15 @@ fn privacy(s: &Session) -> Value {
 /// Open a new document beside the open ones and make it active: a blank one in the saved
 /// proofing language, or the requested template.
 fn new(s: &mut Session, v: &Value) -> CmdResult {
-    let doc = match p::str(v, "template").unwrap_or("blank") {
+    let mut doc = match p::str(v, "template").unwrap_or("blank") {
         "sample" => crate::sample::sample_document(),
         "letter" => crate::sample::letter(),
         "resume" => crate::sample::resume(),
         "report" => crate::sample::report(),
         _ => normal_document(s),
     };
+    // Like Word, a new document's author is the user.
+    doc.core.creator = s.author.clone();
     s.add_document(doc);
     sel_result(s)
 }
@@ -241,7 +267,12 @@ fn new(s: &mut Session, v: &Value) -> CmdResult {
 /// language (the templates' text is English).
 pub(crate) fn normal_document(s: &Session) -> Document {
     let mut d = s.blank_document();
-    if let Some(lang) = s.prefs.default_language.as_ref().or(s.editing_lang.as_ref()) {
+    if let Some(lang) = s
+        .prefs
+        .default_language
+        .as_ref()
+        .or(s.editing_lang.as_ref())
+    {
         d.styles_mut().default_chr.lang = Some(lang.clone());
     }
     d
@@ -265,22 +296,33 @@ fn open(s: &mut Session, v: &Value) -> CmdResult {
     }
     let password = p::str(v, "password");
     let (mut doc, encrypted) = if let Some(data) = p::str(v, "data") {
-        let bytes = super::insert::base64_decode(data).ok_or_else(|| CmdError::Params("bad base64".into()))?;
+        let bytes = super::insert::base64_decode(data)
+            .ok_or_else(|| CmdError::Params("bad base64".into()))?;
         // An empty file (File Explorer's New › Microsoft Word Document makes one) opens as a new
         // blank document that saves back to it (#1384).
         if bytes.is_empty() {
             (normal_document(s), false)
         } else {
-            crate::io::open_bytes_in(path, &bytes, password, &s.region()).map_err(CmdError::Failed)?
+            crate::io::open_bytes_in(path, &bytes, password, &s.region())
+                .map_err(CmdError::Failed)?
         }
     } else if crate::io::is_empty_file(std::path::Path::new(path)) {
         (normal_document(s), false)
     } else {
-        crate::io::open_path_in(std::path::Path::new(path), password, &s.region()).map_err(CmdError::Failed)?
+        crate::io::open_path_in(std::path::Path::new(path), password, &s.region())
+            .map_err(CmdError::Failed)?
     };
     // Plain text and Markdown carry no language: they are in the editing language.
-    let ext = std::path::Path::new(path).extension().and_then(std::ffi::OsStr::to_str).unwrap_or("").to_ascii_lowercase();
-    if let Some(lang) = s.prefs.default_language.as_ref().or(s.editing_lang.as_ref())
+    let ext = std::path::Path::new(path)
+        .extension()
+        .and_then(std::ffi::OsStr::to_str)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if let Some(lang) = s
+        .prefs
+        .default_language
+        .as_ref()
+        .or(s.editing_lang.as_ref())
         && matches!(ext.as_str(), "txt" | "text" | "md" | "markdown")
     {
         doc.styles_mut().default_chr.lang = Some(lang.clone());
@@ -288,7 +330,10 @@ fn open(s: &mut Session, v: &Value) -> CmdResult {
     match s.used_because() {
         None => s.set_document(doc),
         Some(why) => {
-            log::info!("file.open: opened beside document {}, not in its place: {why}", s.document_id());
+            log::info!(
+                "file.open: opened beside document {}, not in its place: {why}",
+                s.document_id()
+            );
             s.add_opened_document(doc);
         }
     }
@@ -309,7 +354,9 @@ fn open(s: &mut Session, v: &Value) -> CmdResult {
 fn close_document(s: &mut Session, v: &Value) -> CmdResult {
     let id = match v.get("id").filter(|x| !x.is_null()) {
         None => s.document_id(),
-        Some(x) => x.as_u64().ok_or_else(|| CmdError::Params("`id` must be an open document's id".into()))?,
+        Some(x) => x
+            .as_u64()
+            .ok_or_else(|| CmdError::Params("`id` must be an open document's id".into()))?,
     };
     if !s.is_open(id) {
         return Err(CmdError::Params(format!("no open document has id {id}")));
@@ -332,7 +379,11 @@ fn encrypt(s: &mut Session, v: &Value) -> CmdResult {
             ew_docx::check_password(pw).map_err(|e| CmdError::Params(e.to_string()))?;
             Some(crate::io::Password::new(pw))
         }
-        _ => return Err(CmdError::Params("`password` must be a string, or null to remove the password".into())),
+        _ => {
+            return Err(CmdError::Params(
+                "`password` must be a string, or null to remove the password".into(),
+            ));
+        }
     };
     if password != s.password {
         if password.is_some() {
@@ -346,7 +397,10 @@ fn encrypt(s: &mut Session, v: &Value) -> CmdResult {
 }
 
 fn save(s: &mut Session, v: &Value) -> CmdResult {
-    let path = match p::str(v, "path").map(std::path::PathBuf::from).or_else(|| s.path.clone()) {
+    let path = match p::str(v, "path")
+        .map(std::path::PathBuf::from)
+        .or_else(|| s.path.clone())
+    {
         Some(p) => p,
         None => {
             s.push_ui_request(json!({"open": "saveAs"}));
@@ -355,46 +409,73 @@ fn save(s: &mut Session, v: &Value) -> CmdResult {
     };
     if let Some(pw) = v.get("password").filter(|pw| !pw.is_null()) {
         let Some(pw) = pw.as_str().filter(|pw| !pw.is_empty()) else {
-            return Err(CmdError::Params("`password` must be a non-empty string (file.encrypt removes a password)".into()));
+            return Err(CmdError::Params(
+                "`password` must be a non-empty string (file.encrypt removes a password)".into(),
+            ));
         };
         if !crate::io::can_encrypt(&path.to_string_lossy()) {
-            return Err(CmdError::Params("only Word documents (.docx, .docm, .dotx, .dotm) can be saved with a password".into()));
+            return Err(CmdError::Params(
+                "only Word documents (.docx, .docm, .dotx, .dotm) can be saved with a password"
+                    .into(),
+            ));
         }
         ew_docx::check_password(pw).map_err(|e| CmdError::Params(e.to_string()))?;
         #[cfg(not(target_arch = "wasm32"))]
         s.clear_recovery_before_password()?;
         s.password = Some(crate::io::Password::new(pw));
     }
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
     let mut opts = export_options(s, v);
     match v.get("format").filter(|f| !f.is_null()) {
         None => {
             // Saving over a Word 2003 XML file (one opened as such, say) keeps its format.
             opts.word2003 = ext == "xml" && is_word_2003_file(&path);
         }
-        Some(f) if matches!(f.as_str(), Some(FORMAT_WORD_2003 | FORMAT_FLAT_OPC)) && ext == "xml" => {}
+        Some(f)
+            if matches!(f.as_str(), Some(FORMAT_WORD_2003 | FORMAT_FLAT_OPC)) && ext == "xml" => {}
         Some(_) => {
-            return Err(CmdError::Params(format!("`format` is \"{FORMAT_WORD_2003}\" or \"{FORMAT_FLAT_OPC}\", and only for an .xml file")));
+            return Err(CmdError::Params(format!(
+                "`format` is \"{FORMAT_WORD_2003}\" or \"{FORMAT_FLAT_OPC}\", and only for an .xml file"
+            )));
         }
     }
     // Undone below if the write fails: a failed save (no permission, disk full, a bad path)
     // must not leave the document's own save stamps — zoom, modified/created, author, revision —
     // changed, or a later save would persist them for a write that never actually happened.
-    let before_stamp =
-        (s.doc.settings.zoom, s.doc.core.last_modified_by.clone(), s.doc.core.created.clone(), s.doc.core.modified.clone(), s.doc.core.revision);
+    let before_stamp = (
+        s.doc.settings.zoom,
+        s.doc.core.last_modified_by.clone(),
+        s.doc.core.created.clone(),
+        s.doc.core.modified.clone(),
+        s.doc.core.revision,
+    );
     s.stamp_save();
     let password = s.password.as_ref().map(crate::io::Password::as_str);
     // A header/footer just made and left empty isn't saved (#960).
     let copy = super::insert::saved_copy(s);
-    if let Err(e) = crate::io::save_path_with(&path, copy.as_ref().unwrap_or(&s.doc), password, &opts) {
-        (s.doc.settings.zoom, s.doc.core.last_modified_by, s.doc.core.created, s.doc.core.modified, s.doc.core.revision) = before_stamp;
+    if let Err(e) =
+        crate::io::save_path_with(&path, copy.as_ref().unwrap_or(&s.doc), password, &opts)
+    {
+        (
+            s.doc.settings.zoom,
+            s.doc.core.last_modified_by,
+            s.doc.core.created,
+            s.doc.core.modified,
+            s.doc.core.revision,
+        ) = before_stamp;
         return Err(CmdError::Failed(e));
     }
     let encrypted = password.is_some() && crate::io::can_encrypt(&path.to_string_lossy());
     // A save in a format that doesn't keep everything (plain text, Markdown, a page image) is a
     // copy, except over the document's own file: a note.txt opened and saved is saved (#2376).
     let own_file = s.path.as_deref() == Some(path.as_path());
-    if own_file || ["docx", "docm", "dotx", "dotm", "odt", "rtf", "json", "xml"].contains(&ext.as_str()) {
+    if own_file
+        || ["docx", "docm", "dotx", "dotm", "odt", "rtf", "json", "xml"].contains(&ext.as_str())
+    {
         s.path = Some(path.clone());
         s.dirty = false;
         s.relayout();
@@ -406,7 +487,9 @@ fn save(s: &mut Session, v: &Value) -> CmdResult {
 #[cfg(not(target_arch = "wasm32"))]
 fn is_word_2003_file(path: &std::path::Path) -> bool {
     // The root element and its namespaces come first.
-    let Ok(head) = crate::io::read_file_head(&path.to_string_lossy(), 64 * 1024) else { return false };
+    let Ok(head) = crate::io::read_file_head(&path.to_string_lossy(), 64 * 1024) else {
+        return false;
+    };
     ew_docx::sniff_xml(&head) == ew_docx::XmlKind::WordMl2003
 }
 
@@ -425,7 +508,7 @@ fn save_as(s: &mut Session, v: &Value) -> CmdResult {
 
 /// How a copy is written: Print Markup from the command's `markup`, else the File › Print
 /// setting (`file.printMarkup`); comments as Track Changes Options show them; digits as the
-/// Numeral setting shows them on screen.
+/// Numeral setting shows them on screen; backgrounds as File › Options sets them for printing.
 pub fn export_options(s: &Session, v: &Value) -> crate::io::ExportOptions {
     let markup = p::bool(v, "markup").unwrap_or(s.prefs.print_markup);
     crate::io::ExportOptions {
@@ -433,6 +516,7 @@ pub fn export_options(s: &Session, v: &Value) -> crate::io::ExportOptions {
         comments: markup && s.prefs.markup.comments,
         word2003: p::str(v, "format") == Some(FORMAT_WORD_2003),
         numeral: s.view.numeral.resolve(crate::session::system_locale()),
+        backgrounds: s.prefs.print_backgrounds,
     }
 }
 
@@ -445,7 +529,10 @@ fn export_png(s: &mut Session, v: &Value) -> CmdResult {
     let page = p::u64(v, "page").unwrap_or(1).max(1) as usize - 1;
     let scale = p::f32(v, "scale").unwrap_or(2.0).clamp(0.1, 8.0);
     let l = s.export_layout_with(export_options(s, v).markup);
-    let pg = l.pages.get(page).ok_or_else(|| CmdError::Params(format!("no page {}", page + 1)))?;
+    let pg = l
+        .pages
+        .get(page)
+        .ok_or_else(|| CmdError::Params(format!("no page {}", page + 1)))?;
     // A page image is the printed page: headers and footers at full strength. Dimming them is
     // the on-screen cue while editing the body, not part of the page.
     let mut opts = ew_doc_layout::display::RenderOptions::default();
@@ -474,7 +561,9 @@ fn properties(s: &mut Session, v: &Value) -> CmdResult {
     set(&mut c.category, "category");
     if let Some(custom) = v.get("custom") {
         let Some(m) = custom.as_object() else {
-            return Err(CmdError::Params("`custom` must be an object of name → string or null".into()));
+            return Err(CmdError::Params(
+                "`custom` must be an object of name → string or null".into(),
+            ));
         };
         // Removals first: a case-only rename sends the old spelling as null and the new one
         // with its value, and `set_custom_prop` matches names case-insensitively, so setting
@@ -491,11 +580,17 @@ fn properties(s: &mut Session, v: &Value) -> CmdResult {
                 Value::Null => {}
                 Value::String(x) if x.len() <= MAX_CUSTOM_VALUE => {
                     if name.trim().is_empty() || name.chars().count() > MAX_CUSTOM_NAME {
-                        return Err(CmdError::Params(format!("custom property names are 1–{MAX_CUSTOM_NAME} characters")));
+                        return Err(CmdError::Params(format!(
+                            "custom property names are 1–{MAX_CUSTOM_NAME} characters"
+                        )));
                     }
                     s.doc.set_custom_prop(name, x);
                 }
-                _ => return Err(CmdError::Params(format!("custom property `{name}` must be a string (≤ {MAX_CUSTOM_VALUE} bytes) or null"))),
+                _ => {
+                    return Err(CmdError::Params(format!(
+                        "custom property `{name}` must be a string (≤ {MAX_CUSTOM_VALUE} bytes) or null"
+                    )));
+                }
             }
         }
     }
@@ -503,7 +598,10 @@ fn properties(s: &mut Session, v: &Value) -> CmdResult {
     crate::cmd::controls::sync_bindings(s, false)?;
     let mut out = serde_json::to_value(&s.doc.core).unwrap_or(Value::Null);
     if let Some(o) = out.as_object_mut() {
-        o.insert("custom".into(), serde_json::to_value(&s.doc.custom_props).unwrap_or(Value::Null));
+        o.insert(
+            "custom".into(),
+            serde_json::to_value(&s.doc.custom_props).unwrap_or(Value::Null),
+        );
     }
     Ok(out)
 }
@@ -548,7 +646,8 @@ fn inspect(s: &mut Session, v: &Value) -> CmdResult {
         match &**b {
             Block::Para(p) => {
                 let style = p.props.style.clone().unwrap_or_else(|| "Normal".into());
-                let mut o = json!({"index": i, "type": "paragraph", "style": style, "len": p.len()});
+                let mut o =
+                    json!({"index": i, "type": "paragraph", "style": style, "len": p.len()});
                 if with_text {
                     o["text"] = json!(p.plain_text());
                 }
@@ -582,7 +681,13 @@ fn inspect(s: &mut Session, v: &Value) -> CmdResult {
                     .map(|r| {
                         r.cells
                             .iter()
-                            .map(|c| c.blocks.iter().filter_map(|b| b.as_para().map(|p| p.plain_text())).collect::<Vec<_>>().join("\n"))
+                            .map(|c| {
+                                c.blocks
+                                    .iter()
+                                    .filter_map(|b| b.as_para().map(|p| p.plain_text()))
+                                    .collect::<Vec<_>>()
+                                    .join("\n")
+                            })
                             .collect()
                     })
                     .collect();
@@ -619,24 +724,75 @@ fn inspect(s: &mut Session, v: &Value) -> CmdResult {
 }
 
 fn paragraph(s: &mut Session, v: &Value) -> CmdResult {
-    let path: Vec<u32> = serde_json::from_value(v.get("path").cloned().unwrap_or(json!([0]))).map_err(|e| CmdError::Params(e.to_string()))?;
+    let path: Vec<u32> = serde_json::from_value(v.get("path").cloned().unwrap_or(json!([0])))
+        .map_err(|e| CmdError::Params(e.to_string()))?;
     let story = super::story_param(s, v);
-    let p = s.doc.para(story, &ew_doc::Path(path)).ok_or_else(|| CmdError::Params("no paragraph there".into()))?;
+    let p = s
+        .doc
+        .para(story, &ew_doc::Path(path))
+        .ok_or_else(|| CmdError::Params("no paragraph there".into()))?;
     let resolved = s.doc.styles.resolve_para(&p.props);
     Ok(json!({"paragraph": p, "resolved": resolved}))
 }
 
+/// How far a line's bottom may sit below the caret's top and still count as above it, in points (the caret starts a hair below its
+/// line's top, and two lines that touch are two).
+const LINE_SLACK: f32 = 2.0;
+
+/// The caret's line on its page (1 for the first line of the story's text there) and its column (1 for the first character of its
+/// line), as Word's status bar shows Line Number and Column. A line is one row of text on the page: lines that overlap
+/// vertically (the cells of one table row) are one. A column counts characters, not bytes, and an object takes one.
+fn caret_line_and_column(
+    s: &Session,
+    layout: &ew_doc_layout::DocLayout,
+    caret: &ew_doc_layout::hit::Caret,
+) -> Option<(usize, usize)> {
+    let page = layout.pages.get(caret.page)?;
+    let mut above: Vec<(f32, f32)> = ew_doc_layout::hit::page_lines(page, s.sel.focus.story)
+        .iter()
+        .filter(|line| line.bottom <= caret.top + LINE_SLACK)
+        .map(|line| (line.top, line.bottom))
+        .collect();
+    above.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut rows = 0;
+    let mut bottom = f32::NEG_INFINITY;
+    for (top, line_bottom) in above {
+        if top < bottom - 1.0 {
+            bottom = bottom.max(line_bottom);
+        } else {
+            rows += 1;
+            bottom = line_bottom;
+        }
+    }
+    let focus = &s.sel.focus;
+    let (start, _) = layout.line_bounds(focus, s.page_hint)?;
+    let text = &s.doc.para_at(focus)?.text;
+    let column = text
+        .get(start.off..focus.off)
+        .map_or(0, |run| run.chars().count());
+    Some((rows + 1, column + 1))
+}
+
 fn layout_summary(s: &mut Session, _: &Value) -> CmdResult {
     let l = s.layout();
+    let sections = s.doc.sections();
     let pages: Vec<Value> = l
         .pages
         .iter()
         .map(|p| {
             let lines: usize = p.items.iter().map(|it| if let ew_doc_layout::Placed::Lines { l0, l1, .. } = it { l1 - l0 } else { 0 }).sum();
             let first = p.ids.block(p.first_block);
-            json!({"number": p.number, "w": p.w, "h": p.h, "section": p.section, "lines": lines, "firstBlock": first, "header": p.header_story, "footer": p.footer_story})
+            // The number as the page's section writes it (roman, letters): Word's Formatted Page Number.
+            let label = sections.get(p.section).map_or_else(|| p.number.to_string(), |(_, sect)| sect.page_num_format.format(p.number));
+            json!({"number": p.number, "label": label, "w": p.w, "h": p.h, "section": p.section, "lines": lines, "firstBlock": first, "header": p.header_story, "footer": p.footer_story})
         })
         .collect();
-    let caret = l.caret_on(&s.sel.focus, s.page_hint).map(|c| json!({"page": c.page, "x": c.x, "y": c.top, "h": c.height}));
+    let caret = l.caret_on(&s.sel.focus, s.page_hint).map(|c| {
+        let (line, column) = caret_line_and_column(s, &l, &c).unzip();
+        json!({"page": c.page, "x": c.x, "y": c.top, "h": c.height, "line": line, "column": column})
+    });
     Ok(json!({"pages": pages, "caret": caret, "ms": l.ms}))
 }
+
+#[cfg(test)]
+mod layout_tests;

@@ -1,5 +1,6 @@
 mod bidi;
 mod bidi_runs;
+mod canvas_pair;
 mod cell_margin_inheritance;
 mod char_units;
 mod citations;
@@ -28,8 +29,12 @@ mod section_page_number_type;
 mod section_text_direction;
 mod section_valign;
 mod settings_merge;
+mod shape_map;
+mod stash_name;
 mod text_boxes;
 mod toc_ranges;
 mod vml_shapes;
+#[cfg(feature = "super-fixtures")]
+mod word_saved;
 mod word_xml;
 mod wordml2003_write;

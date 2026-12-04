@@ -1,7 +1,7 @@
 use super::cells::{cell, with_cells, with_table};
 use super::{
-    Align, Border, BorderStyle, Borders, CmdError, CmdResult, HeightRule, Path, Pos, Rgb, Selection, Session, Table, TextDirection, VAlign, Value,
-    json, p, sel_result,
+    Align, Border, BorderStyle, Borders, CmdError, CmdResult, HeightRule, Path, Pos, Rgb,
+    Selection, Session, Table, TextDirection, VAlign, Value, json, p, sel_result,
 };
 
 /// Table Layout › AutoFit: Contents sizes the columns to their text, Window spreads them across
@@ -14,9 +14,21 @@ pub(super) fn autofit(s: &mut Session, v: &Value) -> CmdResult {
     match mode {
         "fixed" => with_table(s, |t| t.props.fixed = true),
         "contents" => {
-            let t = s.doc.table(story, &tp).ok_or_else(|| CmdError::Disabled("the cursor isn't in a table".into()))?;
-            let avail = (tw - t.props.indent.filter(|i| i.is_finite()).unwrap_or(0.0).max(0.0)).max(72.0);
-            let widths = ew_doc_layout::autofit_widths(&ew_doc_layout::measure_table_columns(&s.doc, t), avail);
+            let t = s
+                .doc
+                .table(story, &tp)
+                .ok_or_else(|| CmdError::Disabled("the cursor isn't in a table".into()))?;
+            let avail = (tw
+                - t.props
+                    .indent
+                    .filter(|i| i.is_finite())
+                    .unwrap_or(0.0)
+                    .max(0.0))
+            .max(72.0);
+            let widths = ew_doc_layout::autofit_widths(
+                &ew_doc_layout::measure_table_columns(&s.doc, t),
+                avail,
+            );
             with_table(s, |t| {
                 t.props.fixed = false;
                 t.props.width = None;
@@ -44,7 +56,11 @@ pub(crate) fn sync_cell_widths(t: &mut Table) {
         let mut g = row.first_grid();
         for c in &mut row.cells {
             let span = c.span();
-            let w: f32 = grid.get(g..g.saturating_add(span).min(grid.len())).unwrap_or(&[]).iter().sum();
+            let w: f32 = grid
+                .get(g..g.saturating_add(span).min(grid.len()))
+                .unwrap_or(&[])
+                .iter()
+                .sum();
             if w > 0.0 {
                 c.props.width = Some(w);
             }
@@ -87,6 +103,10 @@ fn set_column_width(t: &mut Table, r: usize, c: usize, w: f32) {
 /// Table Properties: table, row, column and cell settings in one undoable step. Row, column and
 /// cell settings apply to the caret's; `rows` and `columns` set any row and grid column by index (the dialog's Previous and Next
 /// Row), and the Cell tab's settings apply to every selected cell. Without any setting it returns the current values.
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "one block per dialog setting, kept in the dialog's order"
+)]
 pub(super) fn properties(s: &mut Session, v: &Value) -> CmdResult {
     let (tp, r, c) = cell(s)?;
     let picked = super::cells::selected_cells(s);
@@ -109,14 +129,31 @@ pub(super) fn properties(s: &mut Session, v: &Value) -> CmdResult {
         "valign",
     ];
     if !keys.iter().any(|k| v.get(*k).is_some()) {
-        let t = s.doc.table(s.sel.focus.story, &tp).cloned().unwrap_or_default();
+        let t = s
+            .doc
+            .table(s.sel.focus.story, &tp)
+            .cloned()
+            .unwrap_or_default();
         let mut out = serde_json::to_value(&t.props).unwrap_or(Value::Null);
         let row = t.rows.get(r);
         let cl = row.and_then(|x| x.cells.get(c));
         if let Some(o) = out.as_object_mut() {
-            o.insert("row".into(), row.map(|x| serde_json::to_value(&x.props).unwrap_or(Value::Null)).unwrap_or(Value::Null));
-            o.insert("columnWidth".into(), t.grid.get(t.grid_col(r, c)).map_or(Value::Null, |w| json!(w)));
-            o.insert("cell".into(), cl.map(|x| serde_json::to_value(&x.props).unwrap_or(Value::Null)).unwrap_or(Value::Null));
+            o.insert(
+                "row".into(),
+                row.map(|x| serde_json::to_value(&x.props).unwrap_or(Value::Null))
+                    .unwrap_or(Value::Null),
+            );
+            o.insert(
+                "columnWidth".into(),
+                t.grid
+                    .get(t.grid_col(r, c))
+                    .map_or(Value::Null, |w| json!(w)),
+            );
+            o.insert(
+                "cell".into(),
+                cl.map(|x| serde_json::to_value(&x.props).unwrap_or(Value::Null))
+                    .unwrap_or(Value::Null),
+            );
         }
         return Ok(out);
     }
@@ -138,13 +175,21 @@ pub(super) fn properties(s: &mut Session, v: &Value) -> CmdResult {
         Some("top") => Some(VAlign::Top),
         Some("center") => Some(VAlign::Center),
         Some("bottom") => Some(VAlign::Bottom),
-        Some(x) => return Err(CmdError::Params(format!("unknown vertical alignment `{x}`"))),
+        Some(x) => {
+            return Err(CmdError::Params(format!(
+                "unknown vertical alignment `{x}`"
+            )));
+        }
     };
     // `null` clears a preferred size (automatic); a number sets it.
     let size = |k: &str, lo: f32, hi: f32| -> Option<Option<f32>> {
         match v.get(k)? {
             Value::Null => Some(None),
-            x => x.as_f64().map(|f| f as f32).filter(|f| f.is_finite()).map(|f| Some(f.clamp(lo, hi))),
+            x => x
+                .as_f64()
+                .map(|f| f as f32)
+                .filter(|f| f.is_finite())
+                .map(|f| Some(f.clamp(lo, hi))),
         }
     };
     let width = size("width", 6.0, 1584.0);
@@ -162,17 +207,36 @@ pub(super) fn properties(s: &mut Session, v: &Value) -> CmdResult {
         None => None,
         Some(Value::Null) => Some(None),
         Some(m) => {
-            let n = |k: &str| m.get(k).and_then(Value::as_f64).filter(|x| x.is_finite()).map(|x| (x as f32).clamp(0.0, 144.0));
-            Some(Some([n("top").unwrap_or(0.0), n("left").unwrap_or(5.4), n("bottom").unwrap_or(0.0), n("right").unwrap_or(5.4)]))
+            let n = |k: &str| {
+                m.get(k)
+                    .and_then(Value::as_f64)
+                    .filter(|x| x.is_finite())
+                    .map(|x| (x as f32).clamp(0.0, 144.0))
+            };
+            Some(Some([
+                n("top").unwrap_or(0.0),
+                n("left").unwrap_or(5.4),
+                n("bottom").unwrap_or(0.0),
+                n("right").unwrap_or(5.4),
+            ]))
         }
     };
-    let rows: Vec<RowSet> = v.get("rows").and_then(Value::as_array).map(|a| a.iter().filter_map(RowSet::of).collect()).unwrap_or_default();
+    let rows: Vec<RowSet> = v
+        .get("rows")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(RowSet::of).collect())
+        .unwrap_or_default();
     let columns: Vec<(usize, f32)> = v
         .get("columns")
         .and_then(Value::as_array)
         .map(|a| {
             a.iter()
-                .filter_map(|x| Some((p::u64(x, "index")? as usize, p::f32(x, "width")?.clamp(6.0, 1584.0))))
+                .filter_map(|x| {
+                    Some((
+                        p::u64(x, "index")? as usize,
+                        p::f32(x, "width")?.clamp(6.0, 1584.0),
+                    ))
+                })
                 .collect()
         })
         .unwrap_or_default();
@@ -230,7 +294,11 @@ pub(super) fn properties(s: &mut Session, v: &Value) -> CmdResult {
         if let Some(row) = t.rows.get_mut(r) {
             if let Some(h) = row_height {
                 row.props.height = h;
-                row.props.height_rule = if h.is_some() { rule.unwrap_or(HeightRule::AtLeast) } else { HeightRule::Auto };
+                row.props.height_rule = if h.is_some() {
+                    rule.unwrap_or(HeightRule::AtLeast)
+                } else {
+                    HeightRule::Auto
+                };
             } else if let Some(rule) = rule
                 && row.props.height.is_some()
             {
@@ -266,8 +334,16 @@ pub(crate) fn text_direction(s: &mut Session, v: &Value) -> CmdResult {
         Some("asian270" | "lrTbV") => TextDirection::Asian270,
         Some(x) => return Err(CmdError::Params(format!("unknown text direction `{x}`"))),
         None => {
-            let t = s.doc.table(s.sel.focus.story, &tp).ok_or_else(|| CmdError::Disabled("the cursor isn't in a table".into()))?;
-            t.rows.get(r).and_then(|row| row.cells.get(c)).map(|cl| cl.props.text_direction).unwrap_or_default().next()
+            let t = s
+                .doc
+                .table(s.sel.focus.story, &tp)
+                .ok_or_else(|| CmdError::Disabled("the cursor isn't in a table".into()))?;
+            t.rows
+                .get(r)
+                .and_then(|row| row.cells.get(c))
+                .map(|cl| cl.props.text_direction)
+                .unwrap_or_default()
+                .next()
         }
     };
     with_cells(s, |cl| cl.props.text_direction = dir)
@@ -276,7 +352,12 @@ pub(crate) fn text_direction(s: &mut Session, v: &Value) -> CmdResult {
 /// Bump the revision of every paragraph in a table (table style changes alter their layout).
 pub(crate) fn touch_cells(s: &mut Session, tp: &Path) -> Result<(), CmdError> {
     let story = s.sel.focus.story;
-    let paths: Vec<Path> = s.doc.para_paths(story).into_iter().filter(|p| p.0.len() > tp.0.len() && p.0.starts_with(&tp.0)).collect();
+    let paths: Vec<Path> = s
+        .doc
+        .para_paths(story)
+        .into_iter()
+        .filter(|p| p.0.len() > tp.0.len() && p.0.starts_with(&tp.0))
+        .collect();
     for p in paths {
         s.doc.para_mut(story, &p)?.touch();
     }
@@ -286,14 +367,27 @@ pub(crate) fn touch_cells(s: &mut Session, tp: &Path) -> Result<(), CmdError> {
 pub(super) fn fix_caret(s: &mut Session, tp: &Path, r: usize, c: usize) -> CmdResult {
     let story = s.sel.focus.story;
     let Some(t) = s.doc.table(story, tp) else {
-        s.sel = Selection::caret(s.doc.clamp(&Pos { story, path: tp.clone(), off: 0 }));
+        s.sel = Selection::caret(s.doc.clamp(&Pos {
+            story,
+            path: tp.clone(),
+            off: 0,
+        }));
         return sel_result(s);
     };
     let r = r.min(t.rows.len().saturating_sub(1));
-    let c = c.min(t.rows.get(r).map(|x| x.cells.len().saturating_sub(1)).unwrap_or(0));
+    let c = c.min(
+        t.rows
+            .get(r)
+            .map(|x| x.cells.len().saturating_sub(1))
+            .unwrap_or(0),
+    );
     let mut path = tp.0.clone();
     path.extend([r as u32, c as u32, 0]);
-    s.sel = Selection::caret(Pos { story, path: Path(path), off: 0 });
+    s.sel = Selection::caret(Pos {
+        story,
+        path: Path(path),
+        off: 0,
+    });
     sel_result(s)
 }
 
@@ -311,20 +405,33 @@ impl RowSet {
         let height = match x.get("height") {
             None => None,
             Some(Value::Null) => Some(None),
-            Some(h) => h.as_f64().filter(|f| f.is_finite()).map(|f| Some((f as f32).clamp(1.0, 1584.0))),
+            Some(h) => h
+                .as_f64()
+                .filter(|f| f.is_finite())
+                .map(|f| Some((f as f32).clamp(1.0, 1584.0))),
         };
         let rule = match p::str(x, "heightRule") {
             Some("exact") => Some(HeightRule::Exact),
             Some("atLeast") => Some(HeightRule::AtLeast),
             _ => None,
         };
-        Some(RowSet { index: p::u64(x, "index")? as usize, height, rule, allow_break: p::bool(x, "allowBreak"), header: p::bool(x, "headerRow") })
+        Some(RowSet {
+            index: p::u64(x, "index")? as usize,
+            height,
+            rule,
+            allow_break: p::bool(x, "allowBreak"),
+            header: p::bool(x, "headerRow"),
+        })
     }
 
     fn apply(&self, row: &mut ew_doc::props::RowProps) {
         if let Some(h) = self.height {
             row.height = h;
-            row.height_rule = if h.is_some() { self.rule.unwrap_or(HeightRule::AtLeast) } else { HeightRule::Auto };
+            row.height_rule = if h.is_some() {
+                self.rule.unwrap_or(HeightRule::AtLeast)
+            } else {
+                HeightRule::Auto
+            };
         } else if let Some(rule) = self.rule
             && row.height.is_some()
         {
@@ -343,8 +450,18 @@ pub(super) fn borders(s: &mut Session, v: &Value) -> CmdResult {
     let kind = p::str(v, "kind").unwrap_or("all");
     let w = p::f32(v, "width").unwrap_or(0.5).clamp(0.25, 6.0);
     let color = p::str(v, "color").and_then(Rgb::parse);
-    let b = Border { style: BorderStyle::Single, width: w, color, space: 0.0 };
-    let none = Border { style: BorderStyle::None, width: 0.0, color: None, space: 0.0 };
+    let b = Border {
+        style: BorderStyle::Single,
+        width: w,
+        color,
+        space: 0.0,
+    };
+    let none = Border {
+        style: BorderStyle::None,
+        width: 0.0,
+        color: None,
+        space: 0.0,
+    };
     with_table(s, |t| {
         let mut cur = t.props.borders.unwrap_or_default();
         match kind {

@@ -38,7 +38,10 @@ pub use suggest::suggest;
 /// disk (it then has no file of its own to report from [`installed_path`], even if a matching
 /// file also happens to exist): one lock, so a reload and an install can't interleave their two
 /// fields into an inconsistent combination.
-static DICT: RwLock<DictState> = RwLock::new(DictState { dict: None, in_memory: false });
+static DICT: RwLock<DictState> = RwLock::new(DictState {
+    dict: None,
+    in_memory: false,
+});
 
 struct DictState {
     dict: Option<Arc<AffixDict>>,
@@ -52,11 +55,18 @@ const NAMES: &[&str] = &["ru_RU", "ru-RU", "ru"];
 /// [`install_dictionary`], or an empty one when none is available (Russian spelling is off then;
 /// see [`has_dictionary`]).
 pub fn dictionary() -> Arc<AffixDict> {
-    if let Some(d) = DICT.read().unwrap_or_else(std::sync::PoisonError::into_inner).dict.as_ref() {
+    if let Some(d) = DICT
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .dict
+        .as_ref()
+    {
         return d.clone();
     }
     let loaded = Arc::new(load_installed());
-    let mut slot = DICT.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut slot = DICT
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     // Another thread (or an install) may have filled it meanwhile: that one wins.
     slot.dict.get_or_insert(loaded).clone()
 }
@@ -67,17 +77,21 @@ fn load_installed() -> AffixDict {
         log::info!("Russian spelling: no Hunspell ru_RU dictionary installed");
         return AffixDict::default();
     };
-    crate::hunspell::note_load(NAMES[0], &dic, crate::hunspell::load(&aff, &dic)).unwrap_or_else(|e| {
-        log::warn!("Russian spelling: {e}");
-        AffixDict::default()
-    })
+    crate::hunspell::note_load(NAMES[0], &dic, crate::hunspell::load(&aff, &dic)).unwrap_or_else(
+        |e| {
+            log::warn!("Russian spelling: {e}");
+            AffixDict::default()
+        },
+    )
 }
 
 /// Use this Russian dictionary from now on (Hunspell `.aff` and `.dic` text, decoded to UTF-8),
 /// for example one the user picked. On error the current dictionary stays.
 pub fn install_dictionary(aff: &str, dic: &str) -> Result<(), String> {
     let d = AffixDict::from_hunspell(aff, dic, &[])?;
-    let mut slot = DICT.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut slot = DICT
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     slot.dict = Some(Arc::new(d));
     slot.in_memory = true;
     Ok(())
@@ -86,7 +100,9 @@ pub fn install_dictionary(aff: &str, dic: &str) -> Result<(), String> {
 /// Forget the loaded dictionary, so the next check looks for an installed one again (after
 /// [`crate::hunspell::set_dictionary_dir`] or a dictionary was installed).
 pub fn reload_dictionary() {
-    let mut slot = DICT.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut slot = DICT
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     slot.dict = None;
     slot.in_memory = false;
 }
@@ -96,7 +112,11 @@ pub fn reload_dictionary() {
 /// none. A dictionary given with [`install_dictionary`] has no file and isn't reported, even if a
 /// matching file also happens to exist.
 pub fn installed_path() -> Option<std::path::PathBuf> {
-    if DICT.read().unwrap_or_else(std::sync::PoisonError::into_inner).in_memory {
+    if DICT
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .in_memory
+    {
         return None;
     }
     crate::hunspell::find(NAMES).map(|(_, dic)| dic)
@@ -146,11 +166,15 @@ pub fn is_correct_with(d: &AffixDict, word: &str) -> bool {
     }
     // Camel case (`ВКонтакте`, `МирКрасок`): a brand or an identifier, not a dictionary word.
     let cs: Vec<char> = w.chars().collect();
-    if cs.windows(2).any(|p| matches!(p, [a, b] if a.is_lowercase() && b.is_uppercase())) {
+    if cs
+        .windows(2)
+        .any(|p| matches!(p, [a, b] if a.is_lowercase() && b.is_uppercase()))
+    {
         return true;
     }
     // An abbreviation with lower-case letters or an ending (`ГИПа`, `ПДн`, `ИСПДн`).
-    if n <= 10 && cs.iter().take(2).all(|c| c.is_uppercase()) && cs.iter().any(|c| c.is_lowercase()) {
+    if n <= 10 && cs.iter().take(2).all(|c| c.is_uppercase()) && cs.iter().any(|c| c.is_lowercase())
+    {
         return true;
     }
     // Another script, or a mix of scripts (`iPhone`, `SMS-ка`): not this dictionary's to judge.
@@ -248,14 +272,14 @@ const WORD_PREFIXES: &[&str] = &[
 
 /// Prefixes that make a verb perfective (`с-генерировать`, `от-модерировать`, `пере-загрузить`).
 const VERB_PREFIXES: &[&str] = &[
-    "с", "со", "за", "по", "про", "на", "вы", "от", "ото", "пере", "под", "подо", "при", "раз", "рас", "из", "ис", "у", "о", "об", "обо", "до",
-    "недо", "пред", "в", "во", "вз", "вс",
+    "с", "со", "за", "по", "про", "на", "вы", "от", "ото", "пере", "под", "подо", "при", "раз",
+    "рас", "из", "ис", "у", "о", "об", "обо", "до", "недо", "пред", "в", "во", "вз", "вс",
 ];
 
 /// Endings of verb forms (infinitive, present, past, reflexive).
 const VERB_ENDINGS: &[&str] = &[
-    "ть", "ться", "ти", "чь", "ю", "ешь", "ет", "ем", "ете", "ют", "ишь", "ит", "им", "ите", "ят", "ал", "ала", "ало", "али", "ил", "ила", "ило",
-    "или", "ся", "сь",
+    "ть", "ться", "ти", "чь", "ю", "ешь", "ет", "ем", "ете", "ют", "ишь", "ит", "им", "ите", "ят",
+    "ал", "ала", "ало", "али", "ил", "ила", "ило", "или", "ся", "сь",
 ];
 
 /// A word written solid from known parts: `не` with an adjective, participle or verbal noun
@@ -275,18 +299,28 @@ fn solid_compound(d: &AffixDict, w: &str) -> bool {
         return true;
     }
     // A productive prefix (`ультрастойкий`, `экопакет`, `микроцемент`) on a known word.
-    if WORD_PREFIXES.iter().any(|p| lower.strip_prefix(p).is_some_and(|rest| rest.chars().count() >= 4 && known(d, rest))) {
+    if WORD_PREFIXES.iter().any(|p| {
+        lower
+            .strip_prefix(p)
+            .is_some_and(|rest| rest.chars().count() >= 4 && known(d, rest))
+    }) {
         return true;
     }
     // A verb with a perfective prefix (`сгенерировать`, `отмодерировали`) whose unprefixed form is
     // known.
     if VERB_PREFIXES.iter().any(|p| {
-        lower.strip_prefix(p).is_some_and(|rest| rest.chars().count() >= 5 && VERB_ENDINGS.iter().any(|e| rest.ends_with(e)) && known(d, rest))
+        lower.strip_prefix(p).is_some_and(|rest| {
+            rest.chars().count() >= 5
+                && VERB_ENDINGS.iter().any(|e| rest.ends_with(e))
+                && known(d, rest)
+        })
     }) {
         return true;
     }
     (4..=n.saturating_sub(4)).any(|i| {
-        let (Some(left), Some(right)) = (chars.get(..i), chars.get(i..)) else { return false };
+        let (Some(left), Some(right)) = (chars.get(..i), chars.get(i..)) else {
+            return false;
+        };
         if !matches!(left.last(), Some('о' | 'е')) {
             return false;
         }
@@ -299,8 +333,13 @@ fn solid_compound(d: &AffixDict, w: &str) -> bool {
 /// Is `part`, ending in a linking vowel, a known word's stem (`северо` → `север`, `сине` →
 /// `синий`, `газо` → `газ`)?
 fn linking_stem(d: &AffixDict, part: &str) -> bool {
-    let Some(stem) = part.strip_suffix(['о', 'е', 'О', 'Е']) else { return false };
-    stem.chars().count() >= 2 && ["", "ый", "ий", "ой", "ь"].iter().any(|end| known(d, &format!("{stem}{end}")))
+    let Some(stem) = part.strip_suffix(['о', 'е', 'О', 'Е']) else {
+        return false;
+    };
+    stem.chars().count() >= 2
+        && ["", "ый", "ий", "ой", "ь"]
+            .iter()
+            .any(|end| known(d, &format!("{stem}{end}")))
 }
 
 /// Is one word in the dictionary or the user dictionary, with `ё` optional?
@@ -314,17 +353,28 @@ fn known(d: &AffixDict, w: &str) -> bool {
         return true;
     }
     // …and `е` where the dictionary has `ё` (one or two of them: `Черемушки`, `еще`).
-    let e_positions: Vec<usize> = without.char_indices().filter(|(_, c)| matches!(c, 'е' | 'Е')).map(|(i, _)| i).collect();
+    let e_positions: Vec<usize> = without
+        .char_indices()
+        .filter(|(_, c)| matches!(c, 'е' | 'Е'))
+        .map(|(i, _)| i)
+        .collect();
     if e_positions.is_empty() || e_positions.len() > 4 {
         return false;
     }
     let swap = |s: &str, i: usize| -> Option<String> {
         let c = s.get(i..)?.chars().next()?;
         let yo = if c == 'Е' { "Ё" } else { "ё" };
-        Some(format!("{}{}{}", s.get(..i)?, yo, s.get(i + c.len_utf8()..)?))
+        Some(format!(
+            "{}{}{}",
+            s.get(..i)?,
+            yo,
+            s.get(i + c.len_utf8()..)?
+        ))
     };
     for (k, &i) in e_positions.iter().enumerate() {
-        let Some(one) = swap(&without, i) else { continue };
+        let Some(one) = swap(&without, i) else {
+            continue;
+        };
         if d.check(&one) {
             return true;
         }
@@ -348,7 +398,11 @@ fn hyphenated(d: &AffixDict, w: &str) -> bool {
     let lower = w.to_lowercase();
     let lp: Vec<&str> = lower.split('-').collect();
     // `кто-то`, `где-нибудь`, `всё-таки`: a word and its particles.
-    let first_particle = lp.iter().skip(1).position(|p| PARTICLES.contains(p)).map(|i| i + 1);
+    let first_particle = lp
+        .iter()
+        .skip(1)
+        .position(|p| PARTICLES.contains(p))
+        .map(|i| i + 1);
     if let Some(k) = first_particle
         && lp.iter().skip(k).all(|p| PARTICLES.contains(p))
     {
@@ -357,11 +411,15 @@ fn hyphenated(d: &AffixDict, w: &str) -> bool {
     }
     match lp.as_slice() {
         // `кое-кто`, `кой-какой`.
-        [prefix, rest] if PRONOUN_PREFIXES.contains(prefix) => return parts.get(1).is_some_and(|r| known(d, r)),
+        [prefix, rest] if PRONOUN_PREFIXES.contains(prefix) => {
+            return parts.get(1).is_some_and(|r| known(d, r));
+        }
         // `по-русски` (from `русский`), `по-новому`, `по-моему`.
         ["по", rest] => {
             let Some(r) = parts.get(1) else { return false };
-            return known(d, r) || ((rest.ends_with("ски") || rest.ends_with("цки") || rest.ends_with("ьи")) && known(d, &format!("{r}й")));
+            return known(d, r)
+                || ((rest.ends_with("ски") || rest.ends_with("цки") || rest.ends_with("ьи"))
+                    && known(d, &format!("{r}й")));
         }
         _ => {}
     }
@@ -369,7 +427,9 @@ fn hyphenated(d: &AffixDict, w: &str) -> bool {
     let last = parts.len() - 1;
     parts.iter().enumerate().all(|(i, p)| {
         // An abbreviation part (`ИИ-консультант`, `SMS-рассылка`) or a known word.
-        if known(d, p) || (p.chars().all(|c| !c.is_lowercase()) && p.chars().count() <= ABBREVIATION_LETTERS) {
+        if known(d, p)
+            || (p.chars().all(|c| !c.is_lowercase()) && p.chars().count() <= ABBREVIATION_LETTERS)
+        {
             return true;
         }
         // A first part with a linking vowel: the stem (`северо` → `север`) or its adjective

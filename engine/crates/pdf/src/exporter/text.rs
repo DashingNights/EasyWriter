@@ -1,6 +1,7 @@
 use super::{
-    Exporter, FaceRef, Fill, FillRule, GlyphId, KrillaGlyph, Point, Rgb, Stroke, Surface, Transform, baseline, cluster_ends, fill, glyph_outlines,
-    left_to_right, norm, ok, paint_of, rgb, split_clusters, visual_order,
+    Exporter, FaceRef, Fill, FillRule, GlyphId, KrillaGlyph, Point, Rgb, Stroke, Surface,
+    Transform, baseline, cluster_ends, fill, glyph_outlines, left_to_right, norm, ok, paint_of,
+    rgb, split_clusters, visual_order,
 };
 
 /// How a run of glyphs is painted: its colour, opacity and synthetic bold and italic.
@@ -16,7 +17,12 @@ impl Exporter<'_> {
     /// Unicode text for each glyph: (text, per-glyph byte range). Glyphs and the run's text are
     /// aligned through the font's reverse character map (ligatures take several characters,
     /// extra glyphs share their cluster's text).
-    fn map_text(&mut self, face: &FaceRef, glyphs: &[(u32, f32, f32)], text: &str) -> (String, Vec<std::ops::Range<usize>>) {
+    fn map_text(
+        &mut self,
+        face: &FaceRef,
+        glyphs: &[(u32, f32, f32)],
+        text: &str,
+    ) -> (String, Vec<std::ops::Range<usize>>) {
         let cmap = self.cmap(face);
         let rev = |g: u32| cmap.get(&g).copied();
         if text.is_empty() {
@@ -87,7 +93,12 @@ impl Exporter<'_> {
         style: GlyphPaint,
         (text, known): (&str, &[std::ops::Range<usize>]),
     ) {
-        let GlyphPaint { color, alpha, bold, italic } = style;
+        let GlyphPaint {
+            color,
+            alpha,
+            bold,
+            italic,
+        } = style;
         if !size.is_finite() || size <= 0.0 || size > 5000.0 {
             return;
         }
@@ -99,13 +110,24 @@ impl Exporter<'_> {
         }
         let font = self.font(face);
         if font.is_none() && !self.outlines(face) {
-            log::warn!("PDF: font {} {} could not be embedded", face.family, face.style);
+            log::warn!(
+                "PDF: font {} {} could not be embedded",
+                face.family,
+                face.style
+            );
             return;
         }
         // Layout's glyph → text mapping when it has one (right-to-left text, contextual forms and
         // ligatures can't be guessed back from the font's cmap), else a guess.
-        let valid = known.len() == glyphs.len() && known.iter().all(|r| r.start < r.end && text.get(r.clone()).is_some());
-        let (txt, ranges) = if valid { (text.to_string(), known.to_vec()) } else { self.map_text(face, glyphs, text) };
+        let valid = known.len() == glyphs.len()
+            && known
+                .iter()
+                .all(|r| r.start < r.end && text.get(r.clone()).is_some());
+        let (txt, ranges) = if valid {
+            (text.to_string(), known.to_vec())
+        } else {
+            self.map_text(face, glyphs, text)
+        };
         let upem = face.upem.max(1.0) as f32;
         // Right-to-left text is written left to right as it appears (see `left_to_right`); glyphs
         // already in that order are written as they are.
@@ -115,20 +137,30 @@ impl Exporter<'_> {
             let parts = split_clusters(&txt, glyphs, &ranges, &self.cmap(face));
             (visual_order(&txt, glyphs, &ranges, &parts), parts)
         };
-        let placed: Vec<(u32, f32, f32, std::ops::Range<usize>)> =
-            order.iter().filter_map(|&i| Some((glyphs.get(i).copied()?, ranges.get(i).cloned()?))).map(|((g, x, y), r)| (g, x, y, r)).collect();
+        let placed: Vec<(u32, f32, f32, std::ops::Range<usize>)> = order
+            .iter()
+            .filter_map(|&i| Some((glyphs.get(i).copied()?, ranges.get(i).cloned()?)))
+            .map(|((g, x, y), r)| (g, x, y, r))
+            .collect();
         // A glyph id past the face's last glyph makes krilla reject the whole face, and the export then draws every page's text
         // in it as outlines (a 160 MB PDF without selectable text). Layout hands one over when an object's text (a field result)
         // mixes faces: shape_atomic merges its pieces into one cluster in the first piece's face, so Chinese characters of a
         // field set in Aptos arrive with the fallback face's ids. The page draws nothing for such a glyph, and so does the PDF.
         let count = self.glyph_count(face);
         let placed: Vec<_> = if placed.iter().any(|p| p.0 >= count) {
-            log::warn!("PDF: {:?} has glyphs {} {} lacks; they are left out", text, face.family, face.style);
+            log::warn!(
+                "PDF: {:?} has glyphs {} {} lacks; they are left out",
+                text,
+                face.family,
+                face.style
+            );
             placed.into_iter().filter(|p| p.0 < count).collect()
         } else {
             placed
         };
-        let Some(&(_, x0, y0, _)) = placed.first() else { return };
+        let Some(&(_, x0, y0, _)) = placed.first() else {
+            return;
+        };
         let kg: Vec<KrillaGlyph> = placed
             .iter()
             .enumerate()
@@ -137,7 +169,15 @@ impl Exporter<'_> {
                     Some((_, nx, _, _)) => (nx - x) / size,
                     None => face.advance(*g) as f32 / upem,
                 };
-                KrillaGlyph::new(GlyphId::new(*g), adv, 0.0, (y0 - y) / size, 0.0, r.clone(), None)
+                KrillaGlyph::new(
+                    GlyphId::new(*g),
+                    adv,
+                    0.0,
+                    (y0 - y) / size,
+                    0.0,
+                    r.clone(),
+                    None,
+                )
             })
             .collect();
         let pushed = italic;
@@ -148,7 +188,12 @@ impl Exporter<'_> {
         }
         s.set_fill(Some(fill(color, alpha)));
         s.set_stroke(if bold {
-            Some(Stroke { paint: rgb::Color::new(color.0, color.1, color.2).into(), width: size * 0.03, opacity: norm(alpha), ..Default::default() })
+            Some(Stroke {
+                paint: rgb::Color::new(color.0, color.1, color.2).into(),
+                width: size * 0.03,
+                opacity: norm(alpha),
+                ..Default::default()
+            })
         } else {
             None
         });
@@ -169,8 +214,16 @@ impl Exporter<'_> {
         }
     }
 
-    pub(super) fn link_rect(&mut self, face: &FaceRef, size: f32, glyphs: &[(u32, f32, f32)], link: &str) {
-        let (Some(first), Some(last)) = (glyphs.first(), glyphs.last()) else { return };
+    pub(super) fn link_rect(
+        &mut self,
+        face: &FaceRef,
+        size: f32,
+        glyphs: &[(u32, f32, f32)],
+        link: &str,
+    ) {
+        let (Some(first), Some(last)) = (glyphs.first(), glyphs.last()) else {
+            return;
+        };
         let adv = face.advance(last.0) as f32 * size / face.upem.max(1.0) as f32;
         let (x0, x1) = (first.1.min(last.1), first.1.max(last.1) + adv);
         let (y0, y1) = (first.2 - size * 0.85, first.2 + size * 0.25);
@@ -193,11 +246,28 @@ impl Exporter<'_> {
 
     /// Draws a metafile text run as PDF text (outlines when the font cannot be embedded). `tf` maps
     /// the run's own space (see [`PlacedItem::Text`]) to the page.
-    pub(crate) fn vector_text(&mut self, s: &mut Surface, t: &ew_metafile::Text, tf: kurbo::Affine) {
+    pub(crate) fn vector_text(
+        &mut self,
+        s: &mut Surface,
+        t: &ew_metafile::Text,
+        tf: kurbo::Affine,
+    ) {
         let face = ew_fonts::word::resolve(&t.font, t.bold, t.italic).face;
         let shaped = ew_fonts::shape(&face, &t.text, &[], |c| c);
-        let glyphs: Vec<_> = shaped.iter().map(|g| (g.cluster, f64::from(g.x_advance), f64::from(g.x_offset), f64::from(g.y_offset))).collect();
-        let Some(lay) = t.layout(face.upem, face.ascent, face.descent, &glyphs) else { return };
+        let glyphs: Vec<_> = shaped
+            .iter()
+            .map(|g| {
+                (
+                    g.cluster,
+                    f64::from(g.x_advance),
+                    f64::from(g.x_offset),
+                    f64::from(g.y_offset),
+                )
+            })
+            .collect();
+        let Some(lay) = t.layout(face.upem, face.ascent, face.descent, &glyphs) else {
+            return;
+        };
         let font = self.font(&face);
         if font.is_none() && !self.outlines(&face) {
             return;
@@ -210,11 +280,18 @@ impl Exporter<'_> {
         let (paint, opacity) = paint_of(t.color);
         s.push_transform(&Transform::from_row(c[0], c[1], c[2], c[3], c[4], c[5]));
         s.set_stroke(None);
-        s.set_fill(Some(Fill { paint: paint.into(), opacity, rule: FillRule::NonZero }));
+        s.set_fill(Some(Fill {
+            paint: paint.into(),
+            opacity,
+            rule: FillRule::NonZero,
+        }));
         match font {
             Some(font) => {
                 let upem = face.upem.max(1.0) as f32;
-                let ends = cluster_ends(&shaped.iter().map(|g| g.cluster).collect::<Vec<_>>(), t.text.len());
+                let ends = cluster_ends(
+                    &shaped.iter().map(|g| g.cluster).collect::<Vec<_>>(),
+                    t.text.len(),
+                );
                 let kg: Vec<KrillaGlyph> = shaped
                     .iter()
                     .enumerate()
@@ -226,15 +303,29 @@ impl Exporter<'_> {
                             Some(n) => ((n.0 - x) / lay.em) as f32,
                             None => g.x_advance as f32 / upem,
                         };
-                        let dy = lay.glyphs.get(i).map_or(0.0, |p| ((lay.baseline - p.1) / lay.em) as f32);
+                        let dy = lay
+                            .glyphs
+                            .get(i)
+                            .map_or(0.0, |p| ((lay.baseline - p.1) / lay.em) as f32);
                         KrillaGlyph::new(GlyphId::new(g.gid), adv, 0.0, dy, 0.0, start..end, None)
                     })
                     .collect();
                 let x0 = lay.glyphs.first().map_or(0.0, |p| p.0) as f32;
-                s.draw_glyphs(Point::from_xy(x0, lay.baseline as f32), &kg, font, &t.text, em, false);
+                s.draw_glyphs(
+                    Point::from_xy(x0, lay.baseline as f32),
+                    &kg,
+                    font,
+                    &t.text,
+                    em,
+                    false,
+                );
             }
             None => {
-                let pen: Vec<(u32, f32, f32)> = shaped.iter().zip(&lay.glyphs).map(|(g, (x, y))| (g.gid, *x as f32, *y as f32)).collect();
+                let pen: Vec<(u32, f32, f32)> = shaped
+                    .iter()
+                    .zip(&lay.glyphs)
+                    .map(|(g, (x, y))| (g.gid, *x as f32, *y as f32))
+                    .collect();
                 if let Some(path) = glyph_outlines(&face, em, &pen) {
                     s.draw_path(&path);
                 }

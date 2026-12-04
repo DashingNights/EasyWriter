@@ -202,7 +202,10 @@ impl PageGeom {
     fn section(&self) -> ew_doc::SectionProps {
         let mut s = ew_doc::SectionProps::default();
         // Twips to points, ignoring nonsense (zero, negative, or beyond Word's 22").
-        let pt = |v: Option<i32>, lo: f32, hi: f32| v.map(|t| t as f32 / 20.0).filter(|v| v.is_finite() && (lo..=hi).contains(v));
+        let pt = |v: Option<i32>, lo: f32, hi: f32| {
+            v.map(|t| t as f32 / 20.0)
+                .filter(|v| v.is_finite() && (lo..=hi).contains(v))
+        };
         if let Some(w) = pt(self.w, 72.0, 1584.0) {
             s.page_w = w;
         }
@@ -267,7 +270,11 @@ impl SecFmt {
             footer: p.footer.or(doc.footer),
             // A section that gives its own page size or orientation has its own orientation;
             // the document's `\landscape` only applies to sections that give neither.
-            landscape: if p.w.is_some() || p.h.is_some() || p.landscape { p.landscape } else { doc.landscape },
+            landscape: if p.w.is_some() || p.h.is_some() || p.landscape {
+                p.landscape
+            } else {
+                doc.landscape
+            },
         };
         let mut s = page.section();
         s.start = self.start;

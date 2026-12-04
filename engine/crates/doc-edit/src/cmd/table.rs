@@ -3,8 +3,12 @@
 use super::table_formula::parse_number;
 use serde_json::{Value, json};
 use ew_doc::collate::{SortKey, sort_key};
-use ew_doc::props::{Align, Border, BorderStyle, Borders, HeightRule, Rgb, TextDirection, VAlign};
-use ew_doc::{Block, Document, InlineObject, Paragraph, Path, Pos, RevisionKind, StoryRef, Table, para_block};
+use ew_doc::props::{
+    Align, Border, BorderStyle, Borders, HeightRule, Rgb, TextDirection, VAlign,
+};
+use ew_doc::{
+    Block, Document, InlineObject, Paragraph, Path, Pos, RevisionKind, StoryRef, Table, para_block,
+};
 
 use super::sel_result;
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
@@ -34,13 +38,19 @@ pub(crate) use layout::{sync_cell_widths, text_direction, touch_cells};
 pub(crate) use select::{extend_selection, grow_select_all, select_cell_first, select_range};
 use select::{select_cells, select_column};
 pub use structure::split_targets;
-pub(super) use structure::{col, row};
-pub(crate) use structure::{page_break_in_cell, page_break_off};
+pub(super) use structure::{col, delete_table_at, row, selected_table};
 use structure::{del_col, del_row, del_table, merge, split, split_table};
-pub(super) use structure::{delete_table_at, selected_table};
+pub(crate) use structure::{page_break_in_cell, page_break_off};
 
 fn in_table(s: &Session) -> Option<&'static str> {
-    if s.doc.cell_of(s.sel.focus.story, &s.sel.focus.path).is_some() { None } else { Some("the cursor isn't in a table") }
+    if s.doc
+        .cell_of(s.sel.focus.story, &s.sel.focus.path)
+        .is_some()
+    {
+        None
+    } else {
+        Some("the cursor isn't in a table")
+    }
 }
 
 pub fn specs() -> Vec<CommandSpec> {

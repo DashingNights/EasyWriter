@@ -1,28 +1,59 @@
 use super::format::fmt;
-use super::{CmdError, CmdResult, LineSpacing, ListKind, NumRef, ParaProps, Session, Style, StyleKind, Value, json, p, sel_result};
+use super::{
+    CmdError, CmdResult, LineSpacing, ListKind, NumRef, ParaProps, Session, Style, StyleKind,
+    Value, json, p, sel_result,
+};
+use crate::cmd::levels::Mark;
 
 /// Toggle lists using effective paragraph numbering; an explicit off request removes numbering.
 pub(super) fn list(s: &mut Session, v: &Value, default: ListKind) -> CmdResult {
-    let kind = p::str(v, "kind").and_then(ListKind::parse).unwrap_or(default);
+    let mark = match default {
+        ListKind::Bullet => Some(Mark::Bullet),
+        ListKind::Numbered => Some(Mark::Number),
+        _ => None,
+    };
+    if let Some(mark) = mark
+        && crate::cmd::levels::list(s, v, mark)?
+    {
+        return sel_result(s);
+    }
+    let kind = p::str(v, "kind")
+        .and_then(ListKind::parse)
+        .unwrap_or(default);
     let off = p::bool(v, "off").unwrap_or(false);
     let a = s.sel.ordered().0;
     // Toggle: if every selected paragraph already has this kind of list, remove it.
     let current: Vec<Option<NumRef>> = crate::cmd::selected_paths(s)
         .iter()
-        .map(|p| s.doc.para(a.story, p).and_then(|x| s.doc.styles.resolve_para(&x.props).numbering).filter(|n| n.num != 0))
+        .map(|p| {
+            s.doc
+                .para(a.story, p)
+                .and_then(|x| s.doc.styles.resolve_para(&x.props).numbering)
+                .filter(|n| n.num != 0)
+        })
         .collect();
     let same_kind = |n: &NumRef| {
         s.doc.numbering.level(n.num, n.level).is_some_and(|l| {
             let want = ew_doc::numbering::levels_for(kind);
             want.get(usize::from(n.level)).is_some_and(|w| {
-                (w.format == ew_doc::section::NumFormat::Bullet) == (l.format == ew_doc::section::NumFormat::Bullet)
+                (w.format == ew_doc::section::NumFormat::Bullet)
+                    == (l.format == ew_doc::section::NumFormat::Bullet)
                     && (p::str(v, "kind").is_none() || w.text == l.text)
             })
         })
     };
-    let remove = off || (!current.is_empty() && current.iter().all(|n| n.as_ref().is_some_and(same_kind)));
+    let remove =
+        off || (!current.is_empty() && current.iter().all(|n| n.as_ref().is_some_and(same_kind)));
     if remove {
-        let keep_list_style = s.doc.styles.resolve_para(&ParaProps { style: Some("ListParagraph".into()), ..Default::default() }).numbering.is_some();
+        let keep_list_style = s
+            .doc
+            .styles
+            .resolve_para(&ParaProps {
+                style: Some("ListParagraph".into()),
+                ..Default::default()
+            })
+            .numbering
+            .is_some();
         return fmt(s, &|p| {
             p.numbering = Some(NumRef { num: 0, level: 0 });
             p.indent_left = None;
@@ -51,7 +82,11 @@ pub(super) fn list(s: &mut Session, v: &Value, default: ListKind) -> CmdResult {
         },
     };
     fmt(s, &|p| {
-        let level = p.numbering.filter(|n| n.num != 0).map(|n| n.level).unwrap_or(0);
+        let level = p
+            .numbering
+            .filter(|n| n.num != 0)
+            .map(|n| n.level)
+            .unwrap_or(0);
         p.numbering = Some(NumRef { num, level });
         p.indent_left = None;
         p.indent_first = None;
@@ -65,17 +100,37 @@ pub(super) fn list(s: &mut Session, v: &Value, default: ListKind) -> CmdResult {
 
 pub(super) fn restart_numbering(s: &mut Session, _: &Value) -> CmdResult {
     let f = s.sel.focus.clone();
-    let Some(n) = s.doc.para_at(&f).and_then(|p| p.props.numbering).filter(|n| n.num != 0) else {
+    if crate::cmd::levels::restart(s, &f, None)? {
+        return sel_result(s);
+    }
+    let Some(n) = s
+        .doc
+        .para_at(&f)
+        .and_then(|p| p.props.numbering)
+        .filter(|n| n.num != 0)
+    else {
         return Err(CmdError::Failed("not in a numbered list".into()));
     };
-    let new = s.doc.numbering_mut().restart(n.num).ok_or_else(|| CmdError::Failed("bad list".into()))?;
+    let new = s
+        .doc
+        .numbering_mut()
+        .restart(n.num)
+        .ok_or_else(|| CmdError::Failed("bad list".into()))?;
     // This paragraph and the following ones of the same list use the new instance.
-    let paths: Vec<_> = s.doc.para_paths(f.story).into_iter().filter(|p| *p >= f.path).collect();
+    let paths: Vec<_> = s
+        .doc
+        .para_paths(f.story)
+        .into_iter()
+        .filter(|p| *p >= f.path)
+        .collect();
     for path in paths {
         let para = s.doc.para_mut(f.story, &path)?;
         match para.props.numbering {
             Some(x) if x.num == n.num => {
-                para.props.numbering = Some(NumRef { num: new, level: x.level });
+                para.props.numbering = Some(NumRef {
+                    num: new,
+                    level: x.level,
+                });
                 para.touch();
             }
             _ => {
@@ -92,10 +147,20 @@ pub(super) fn restart_numbering(s: &mut Session, _: &Value) -> CmdResult {
 /// bulleted), as Word's does after a Restart at 1 or a list started apart. The paragraphs keep their levels.
 pub(super) fn continue_numbering(s: &mut Session, _: &Value) -> CmdResult {
     let f = s.sel.focus.clone();
-    let Some(n) = s.doc.para_at(&f).and_then(|p| p.props.numbering).filter(|n| n.num != 0) else {
+    let Some(n) = s
+        .doc
+        .para_at(&f)
+        .and_then(|p| p.props.numbering)
+        .filter(|n| n.num != 0)
+    else {
         return Err(CmdError::Failed("not in a list".into()));
     };
-    let bullet = |r: &NumRef| s.doc.numbering.level(r.num, r.level).is_some_and(|l| matches!(l.format, ew_doc::section::NumFormat::Bullet));
+    let bullet = |r: &NumRef| {
+        s.doc
+            .numbering
+            .level(r.num, r.level)
+            .is_some_and(|l| matches!(l.format, ew_doc::section::NumFormat::Bullet))
+    };
     let kind = bullet(&n);
     let paths = s.doc.para_paths(f.story);
     let prev = paths
@@ -109,7 +174,10 @@ pub(super) fn continue_numbering(s: &mut Session, _: &Value) -> CmdResult {
         let para = s.doc.para_mut(f.story, &path)?;
         match para.props.numbering {
             Some(x) if x.num == n.num => {
-                para.props.numbering = Some(NumRef { num: prev.num, level: x.level });
+                para.props.numbering = Some(NumRef {
+                    num: prev.num,
+                    level: x.level,
+                });
                 para.touch();
             }
             _ => {
@@ -126,16 +194,20 @@ pub(super) fn continue_numbering(s: &mut Session, _: &Value) -> CmdResult {
 /// its paragraph half), sorted as recommended (priority, then name) or alphabetically.
 pub fn manage_list(s: &Session, alphabetical: bool) -> Value {
     let sheet = &s.doc.styles;
-    let links_back = |a: &Style, b: &str| sheet.get(b).is_some_and(|x| x.linked.as_deref() == Some(a.id.as_str()));
+    let links_back = |a: &Style, b: &str| {
+        sheet
+            .get(b)
+            .is_some_and(|x| x.linked.as_deref() == Some(a.id.as_str()))
+    };
     let mut list: Vec<&Style> = sheet
         .styles
         .iter()
         .filter(|st| match st.kind {
             StyleKind::Numbering => false,
             // The character half of a linked pair is listed as the linked style.
-            StyleKind::Character => {
-                !st.linked.as_deref().is_some_and(|l| sheet.get(l).is_some_and(|x| x.kind == StyleKind::Paragraph) && links_back(st, l))
-            }
+            StyleKind::Character => !st.linked.as_deref().is_some_and(|l| {
+                sheet.get(l).is_some_and(|x| x.kind == StyleKind::Paragraph) && links_back(st, l)
+            }),
             _ => true,
         })
         .collect();
@@ -188,7 +260,12 @@ fn own_format(st: &Style) -> Value {
     if let Some(x) = c.size {
         f.insert("size".into(), json!(x));
     }
-    for (k, v) in [("bold", c.bold), ("italic", c.italic), ("caps", c.caps), ("smallCaps", c.small_caps)] {
+    for (k, v) in [
+        ("bold", c.bold),
+        ("italic", c.italic),
+        ("caps", c.caps),
+        ("smallCaps", c.small_caps),
+    ] {
         if let Some(b) = v {
             f.insert(k.into(), json!(b));
         }
@@ -234,15 +311,28 @@ pub struct ListButtons {
 /// Numbering (a numbered one); Multilevel is on too when the list numbers its levels together:
 /// some level's label shows another level's number (`1.1.`) or uses legal numbering.
 pub fn list_buttons(doc: &ew_doc::Document, numbering: Option<NumRef>) -> ListButtons {
-    let Some(n) = numbering.filter(|n| n.num != 0) else { return ListButtons::default() };
-    let Some(level) = doc.numbering.level(n.num, n.level) else { return ListButtons::default() };
+    let Some(n) = numbering.filter(|n| n.num != 0) else {
+        return ListButtons::default();
+    };
+    let Some(level) = doc.numbering.level(n.num, n.level) else {
+        return ListButtons::default();
+    };
     let bullets = level.format == ew_doc::section::NumFormat::Bullet;
     let joined = |i: u8| {
         doc.numbering.level(n.num, i).is_some_and(|l| {
             let own = u32::from(i) + 1;
-            l.legal || l.text.split('%').skip(1).filter_map(|t| t.chars().next()?.to_digit(10)).any(|k| k != own)
+            l.legal
+                || l.text
+                    .split('%')
+                    .skip(1)
+                    .filter_map(|t| t.chars().next()?.to_digit(10))
+                    .any(|k| k != own)
         })
     };
     let multilevel = (0..9u8).any(joined);
-    ListButtons { bullets, numbering: !bullets, multilevel }
+    ListButtons {
+        bullets,
+        numbering: !bullets,
+        multilevel,
+    }
 }

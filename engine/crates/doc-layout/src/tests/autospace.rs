@@ -13,7 +13,17 @@ fn lay(doc: &Document) -> DocLayout {
 }
 
 fn first_para(l: &DocLayout) -> Arc<ParaLayout> {
-    l.pages[0].items.iter().find_map(|it| if let Placed::Lines { para, .. } = it { Some(para.clone()) } else { None }).unwrap()
+    l.pages[0]
+        .items
+        .iter()
+        .find_map(|it| {
+            if let Placed::Lines { para, .. } = it {
+                Some(para.clone())
+            } else {
+                None
+            }
+        })
+        .unwrap()
 }
 
 fn para0(d: &mut Document) -> &mut Paragraph {
@@ -29,13 +39,22 @@ fn gaps(d: &Document) -> Vec<f32> {
     p.props.auto_space_dn = Some(false);
     let (on, off) = (first_para(&lay(d)), first_para(&lay(&off)));
     assert_eq!(on.clusters.len(), off.clusters.len());
-    on.clusters.iter().zip(&off.clusters).map(|(a, b)| ((a.adv - b.adv) * 100.0).round() / 100.0).collect()
+    on.clusters
+        .iter()
+        .zip(&off.clusters)
+        .map(|(a, b)| ((a.adv - b.adv) * 100.0).round() / 100.0)
+        .collect()
 }
 
 /// The default font size of `d`'s first paragraph, a quarter of it.
 fn quarter(d: &Document) -> f32 {
     let pl = first_para(&lay(d));
-    let size = pl.clusters.first().and_then(|c| pl.styles.get(c.style as usize)).unwrap().size;
+    let size = pl
+        .clusters
+        .first()
+        .and_then(|c| pl.styles.get(c.style as usize))
+        .unwrap()
+        .size;
     (size / 4.0 * 100.0).round() / 100.0
 }
 
@@ -67,7 +86,9 @@ fn the_space_crosses_runs_and_takes_the_asian_size() {
 
 #[test]
 fn spaces_punctuation_hangul_and_latin_alone_get_nothing() {
-    for text in ["例 a", "5 例", "5、", "、8", "abc 123", "漢한", "한A", "漢%", "（A）"] {
+    for text in [
+        "例 a", "5 例", "5、", "、8", "abc 123", "漢한", "한A", "漢%", "（A）",
+    ] {
         let d = Document::from_text(text);
         assert!(gaps(&d).iter().all(|g| *g == 0.0), "{text}: {:?}", gaps(&d));
     }
@@ -76,12 +97,24 @@ fn spaces_punctuation_hangul_and_latin_alone_get_nothing() {
 #[test]
 fn a_field_result_is_classed_by_the_text_it_shows() {
     let mut d = Document::from_text("漢漢");
-    let field =
-        InlineObject::Field { instr: "MERGEFIELD n".into(), result: "12".into(), locked: false, dirty: false, code: false, form: String::new() };
-    para0(&mut d).insert_object(3, field, &CharProps::default()).unwrap();
+    let field = InlineObject::Field {
+        instr: "MERGEFIELD n".into(),
+        result: "12".into(),
+        locked: false,
+        dirty: false,
+        code: false,
+        form: String::new(),
+    };
+    para0(&mut d)
+        .insert_object(3, field, &CharProps::default())
+        .unwrap();
     let pl = first_para(&lay(&d));
     let at = pl.clusters.iter().position(|c| c.start == 3).unwrap();
-    assert!(pl.shown.iter().any(|s| s.0 == at && s.1 == "12"), "the field shows its result: {:?}", pl.shown);
+    assert!(
+        pl.shown.iter().any(|s| s.0 == at && s.1 == "12"),
+        "the field shows its result: {:?}",
+        pl.shown
+    );
     let q = quarter(&d);
     assert_eq!(pl.clusters[at].kind, ClKind::Text);
     // 漢|1 and 2|漢: the field's first and last characters, not the object it stands for.
@@ -92,14 +125,21 @@ fn a_field_result_is_classed_by_the_text_it_shows() {
 fn a_character_grid_the_paragraph_snaps_to_turns_it_off() {
     let with = |kind: DocGridType, snap: bool| {
         let mut d = Document::from_text("法院94年");
-        d.last_section.doc_grid = Some(DocGrid { kind, line_pitch: 18.0, char_space: 0 });
+        d.last_section.doc_grid = Some(DocGrid {
+            kind,
+            line_pitch: 18.0,
+            char_space: 0,
+        });
         para0(&mut d).props.snap_to_grid = Some(snap);
         d
     };
     let d = with(DocGridType::LinesAndChars, true);
     assert!(gaps(&d).iter().all(|g| *g == 0.0), "{:?}", gaps(&d));
     // A line grid alone, or a paragraph that doesn't snap, keeps it.
-    for d in [with(DocGridType::Lines, true), with(DocGridType::LinesAndChars, false)] {
+    for d in [
+        with(DocGridType::Lines, true),
+        with(DocGridType::LinesAndChars, false),
+    ] {
         let q = quarter(&d);
         assert_eq!(gaps(&d), [0.0, q, 0.0, q, 0.0]);
     }
@@ -111,7 +151,11 @@ fn the_space_takes_no_room_at_the_end_of_a_justified_line() {
     let mut d = Document::from_text(text);
     let pl = first_para(&lay(&d));
     let line = &pl.lines[0];
-    let k = pl.clusters.iter().position(|c| c.start == text.find('1').unwrap()).unwrap();
+    let k = pl
+        .clusters
+        .iter()
+        .position(|c| c.start == text.find('1').unwrap())
+        .unwrap();
     let gap = gaps(&d)[k];
     assert!(gap > 0.0);
     let plain = pl.clusters[k].adv - gap;
@@ -126,5 +170,9 @@ fn the_space_takes_no_room_at_the_end_of_a_justified_line() {
     assert!(pl.lines.len() > 1);
     assert_eq!(line.c1 - 1, k, "the 1 ends the first line");
     let end = line.xs[k - line.c0] + plain;
-    assert!((end - line.right).abs() < 0.01, "the 1 ends at {end}, the line at {}", line.right);
+    assert!(
+        (end - line.right).abs() < 0.01,
+        "the 1 ends at {end}, the line at {}",
+        line.right
+    );
 }

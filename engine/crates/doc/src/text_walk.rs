@@ -5,7 +5,9 @@ use super::{InlineObject, Numbering, numbering, para, section, styles};
 
 /// Words in `s` (tokens separated by whitespace that contain at least one alphanumeric char).
 pub fn count_words(s: &str) -> usize {
-    s.split(|c: char| c.is_whitespace() || c == para::OBJ).filter(|w| w.chars().any(char::is_alphanumeric)).count()
+    s.split(|c: char| c.is_whitespace() || c == para::OBJ)
+        .filter(|w| w.chars().any(char::is_alphanumeric))
+        .count()
 }
 
 /// How deep in nested tables [`Document::para_paths`] goes: cells below this are skipped.
@@ -14,8 +16,14 @@ pub(crate) const PARA_WALK_DEPTH: usize = 16;
 /// The note and text box stories an object shows, for `Document::reachable`.
 pub(crate) fn notes_and_boxes(o: &InlineObject) -> Vec<(u32, &'static [PartKind])> {
     match o {
-        InlineObject::NoteRef { id, .. } => vec![(*id, &[PartKind::Footnote, PartKind::Endnote][..])],
-        o => o.text_boxes().into_iter().map(|id| (id, &[PartKind::TextBox][..])).collect(),
+        InlineObject::NoteRef { id, .. } => {
+            vec![(*id, &[PartKind::Footnote, PartKind::Endnote][..])]
+        }
+        o => o
+            .text_boxes()
+            .into_iter()
+            .map(|id| (id, &[PartKind::TextBox][..]))
+            .collect(),
     }
 }
 
@@ -42,7 +50,13 @@ pub(crate) fn walk(bl: &Blocks, prefix: &mut Vec<u32>, out: &mut Vec<Path>, dept
 }
 
 /// [`walk`] for the paragraphs from path `a` to `b` inclusive, skipping the blocks outside.
-pub(crate) fn walk_between(bl: &Blocks, prefix: &mut Vec<u32>, out: &mut Vec<Path>, depth: usize, (a, b): (&[u32], &[u32])) {
+pub(crate) fn walk_between(
+    bl: &Blocks,
+    prefix: &mut Vec<u32>,
+    out: &mut Vec<Path>,
+    depth: usize,
+    (a, b): (&[u32], &[u32]),
+) {
     use std::cmp::Ordering::{Greater, Less};
     if depth > PARA_WALK_DEPTH {
         return;
@@ -143,10 +157,17 @@ pub(crate) fn story_word_count_of(
     for b in bl {
         match &**b {
             Block::Para(p) => {
-                let n = p.props.numbering.or_else(|| styles.resolve_para(&p.props).numbering).filter(|n| n.num != 0);
+                let n = p
+                    .props
+                    .numbering
+                    .or_else(|| styles.resolve_para(&p.props).numbering)
+                    .filter(|n| n.num != 0);
                 if let Some(n) = n
                     && let Some((label, def)) = counters.next_label(numbering, n.num, n.level)
-                    && !matches!(def.format, section::NumFormat::Bullet | section::NumFormat::None)
+                    && !matches!(
+                        def.format,
+                        section::NumFormat::Bullet | section::NumFormat::None
+                    )
                 {
                     total = total.saturating_add(count_words(&label));
                 }
@@ -154,7 +175,13 @@ pub(crate) fn story_word_count_of(
             }
             _ => {
                 for (_, _, list) in b.lists() {
-                    total = total.saturating_add(story_word_count_of(list, numbering, styles, counters, depth + 1));
+                    total = total.saturating_add(story_word_count_of(
+                        list,
+                        numbering,
+                        styles,
+                        counters,
+                        depth + 1,
+                    ));
                 }
             }
         }

@@ -84,7 +84,7 @@ export const defs = [
       // A canvas draft (stage2b.md decision 7): its text from the engine with canvas: true, never its engine form; doc_get reads
       // it in full.
       if (open && (ctx.engine || isCanvas(ctx.state.draft))) return canvasDraft(ctx, ctx.state.draft, ctx.engine);
-      const loaded = open ? { ...ctx.state.draft, doc: ctx.editor.getJSON() } : await ctx.api.drafts.load(a.draftId);
+      const loaded = open ? (ctx.editor ? { ...ctx.state.draft, doc: ctx.editor.getJSON() } : ctx.state.draft) : await ctx.api.drafts.load(a.draftId);
       if (!loaded) fail('not_found', `The draft ${a.draftId} could not be loaded`);
       if (isCanvas(loaded)) return canvasDraft(ctx, loaded, null);
       // A whiteboard: no doc (it has none), and its media as each key with its size, never the bytes.
@@ -97,7 +97,7 @@ export const defs = [
       // A draft not opened since the merge still holds whiteboards on disk: shown as the canvases it opens as (§6b Converted whiteboards).
       const doc = open ? loaded.doc : migrateBoards(loaded.doc, pageOf(loaded, ctx.state.settings).width);
       // A suggestion record as {id, kind}, its old blocks left out.
-      const draft = { ...loaded, doc: brief(doc), suggestions: open ? pendingCount(ctx.editor.state.doc) : countOf(doc) };
+      const draft = { ...loaded, doc: brief(doc), suggestions: open && ctx.editor ? pendingCount(ctx.editor.state.doc) : countOf(doc) };
       const out = bare('draft', a.images ? draft : ctx.lib.stripImages(draft), ctx.state.settings);
       return open ? { draft: out, rev: ctx.state.rev } : { draft: out };
     },

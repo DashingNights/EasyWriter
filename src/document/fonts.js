@@ -1,11 +1,11 @@
 // The Font list of a Document (docs/plans/document.md Ribbon): the curated list (office.mjs FONTS), then the families installed
-// on this machine from window.queryLocalFonts(). main grants the local-fonts permission, so the query needs no user gesture:
-// actions.js start() runs it once in the background when the app is idle (the user, 2026-10-26: no lag spike when the list
-// first opens), and the result is cached. Where it fails (no permission, another browser) the curated list is the whole list.
+// on this machine from window.queryLocalFonts() with the fonts the app ships in their own right (Inter), in one sorted run. main
+// grants the local-fonts permission, so the query needs no user gesture: actions.js start() runs it once as the app starts, beside
+// the rest of the start (the user, 2026-11-30; on 2026-10-26: no lag spike when the list first opens), and the result is cached. Where it fails (no permission, another browser) the curated list is the whole list.
 // The same query gives each installed face's file (FontData.blob()), from which fonts/metrics.mjs reads Word's line heights.
 // The open fonts that stand in for missing ones (fonts/provider.mjs) join document.fonts here, when this module loads.
 import { FONTS } from '../office.mjs';
-import { entryOf, faceOf, fetchFamily, fontEvents, fontLabel as labelOf, install, loadFamily, standsFor } from './fonts/provider.mjs';
+import { CATALOGUE, entryOf, faceOf, fetchFamily, fontEvents, fontLabel as labelOf, install, loadFamily, standsFor } from './fonts/provider.mjs';
 
 let faces = null; // the installed faces (FontData), from one query
 let names = null; // their family and full names (Calibri Light is the full name of a Calibri face), once the query is in; null
@@ -32,16 +32,18 @@ const query = () => (faces ??= Promise.resolve().then(() => window.queryLocalFon
   return all;
 }, () => []));
 
-/** The font families to offer: the curated ones first, then the installed ones not among them. */
+const OWN = CATALOGUE.filter((e) => e.own).map((e) => e.family);
+
+/** The font families to offer: the curated ones first, then the installed ones and the app's own (Inter) not among them. */
 export function listFonts() {
   installed ??= query()
-    .then((fonts) => [...new Set(fonts.map((f) => f.family))].filter((f) => !FONTS.includes(f)).sort((a, b) => a.localeCompare(b)))
+    .then((fonts) => [...new Set([...OWN, ...fonts.map((f) => f.family)])].filter((f) => !FONTS.includes(f)).sort((a, b) => a.localeCompare(b)))
     .then((more) => (ready = [...FONTS, ...more]));
   return installed;
 }
 
 /** The whole list when it is loaded, else the curated list (a Font box mounting after the startup query starts complete). */
-export const fontsNow = () => ready ?? FONTS;
+export const fontsNow = () => ready ?? [...FONTS, ...OWN];
 
 /** Whether the installed fonts are known: the query has succeeded. */
 export const fontsKnown = () => names != null;

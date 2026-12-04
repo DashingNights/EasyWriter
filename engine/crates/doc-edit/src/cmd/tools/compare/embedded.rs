@@ -16,8 +16,16 @@ use ew_docx::{EMBEDDED_PARTS, EmbeddedManifest};
 pub(in crate::cmd::tools) fn slots(o: &mut InlineObject) -> Vec<&mut Embedded> {
     match o {
         InlineObject::Image { ole: Some(e), .. } => vec![Arc::make_mut(e)],
-        InlineObject::Graphic { graphic, .. } if graphic.source.is_some() => Arc::make_mut(graphic).source.as_mut().map(Arc::make_mut).into_iter().collect(),
-        InlineObject::Group { children, .. } => children.iter_mut().flat_map(|c| slots(&mut c.obj)).collect(),
+        InlineObject::Graphic { graphic, .. } if graphic.source.is_some() => Arc::make_mut(graphic)
+            .source
+            .as_mut()
+            .map(Arc::make_mut)
+            .into_iter()
+            .collect(),
+        InlineObject::Group { children, .. } => children
+            .iter_mut()
+            .flat_map(|c| slots(&mut c.obj))
+            .collect(),
         _ => Vec::new(),
     }
 }
@@ -37,10 +45,25 @@ pub(in crate::cmd::tools) struct Parts {
 }
 
 impl Parts {
-    pub(in crate::cmd::tools) fn new(orig: &Document, rev: BTreeMap<String, Arc<Vec<u8>>>) -> Parts {
-        let manifest = |d: &BTreeMap<String, Arc<Vec<u8>>>| d.get(EMBEDDED_PARTS).map(|m| EmbeddedManifest::parse(m)).unwrap_or_default();
+    pub(in crate::cmd::tools) fn new(
+        orig: &Document,
+        rev: BTreeMap<String, Arc<Vec<u8>>>,
+    ) -> Parts {
+        let manifest = |d: &BTreeMap<String, Arc<Vec<u8>>>| {
+            d.get(EMBEDDED_PARTS)
+                .map(|m| EmbeddedManifest::parse(m))
+                .unwrap_or_default()
+        };
         let rev_manifest = manifest(&rev);
-        Parts { manifest: manifest(&orig.passthrough), rev, rev_manifest, names: BTreeMap::new(), used: BTreeSet::new(), todo: Vec::new(), changed: false }
+        Parts {
+            manifest: manifest(&orig.passthrough),
+            rev,
+            rev_manifest,
+            names: BTreeMap::new(),
+            used: BTreeSet::new(),
+            todo: Vec::new(),
+            changed: false,
+        }
     }
 
     /// `e`'s targets made the original's names for them.
@@ -56,7 +79,11 @@ impl Parts {
         if let Some(n) = self.names.get(name) {
             return n.clone();
         }
-        let taken = |n: &str| orig.passthrough.contains_key(n) || self.manifest.parts.contains_key(n) || self.used.contains(n);
+        let taken = |n: &str| {
+            orig.passthrough.contains_key(n)
+                || self.manifest.parts.contains_key(n)
+                || self.used.contains(n)
+        };
         let new = if !taken(name) {
             name.to_string()
         } else if self.shared(orig, name) {
@@ -64,8 +91,16 @@ impl Parts {
             return name.into();
         } else {
             let file = name.rfind('/').map_or(0, |i| i + 1);
-            let (stem, ext) = name.rfind('.').filter(|i| *i > file).map_or((name, ""), |i| (name.get(..i).unwrap_or(name), name.get(i..).unwrap_or("")));
-            (2u32..).map(|n| format!("{stem}_{n}{ext}")).find(|n| !taken(n)).unwrap_or_default()
+            let (stem, ext) = name
+                .rfind('.')
+                .filter(|i| *i > file)
+                .map_or((name, ""), |i| {
+                    (name.get(..i).unwrap_or(name), name.get(i..).unwrap_or(""))
+                });
+            (2u32..)
+                .map(|n| format!("{stem}_{n}{ext}"))
+                .find(|n| !taken(n))
+                .unwrap_or_default()
         };
         self.used.insert(new.clone());
         self.names.insert(name.into(), new.clone());
@@ -81,13 +116,27 @@ impl Parts {
             if !seen.insert(n.clone()) {
                 continue;
             }
-            let (Some(a), Some(b)) = (self.manifest.parts.get(&n), self.rev_manifest.parts.get(&n)) else { return false };
+            let (Some(a), Some(b)) = (self.manifest.parts.get(&n), self.rev_manifest.parts.get(&n))
+            else {
+                return false;
+            };
             let same_rels = a.rels.len() == b.rels.len()
-                && a.rels.iter().zip(&b.rels).all(|(x, y)| (&x.id, &x.kind, &x.target, x.external) == (&y.id, &y.kind, &y.target, y.external));
-            if orig.passthrough.get(&n) != self.rev.get(&n) || a.content_type != b.content_type || !same_rels {
+                && a.rels.iter().zip(&b.rels).all(|(x, y)| {
+                    (&x.id, &x.kind, &x.target, x.external)
+                        == (&y.id, &y.kind, &y.target, y.external)
+                });
+            if orig.passthrough.get(&n) != self.rev.get(&n)
+                || a.content_type != b.content_type
+                || !same_rels
+            {
                 return false;
             }
-            todo.extend(b.rels.iter().filter(|r| !r.external).map(|r| r.target.clone()));
+            todo.extend(
+                b.rels
+                    .iter()
+                    .filter(|r| !r.external)
+                    .map(|r| r.target.clone()),
+            );
         }
         true
     }
@@ -95,7 +144,12 @@ impl Parts {
     /// The parts named so far copied into the original, each with its relationships pointing at the original's names.
     fn copy(&mut self, orig: &mut Document) {
         while let Some(name) = self.todo.pop() {
-            let (Some(bytes), Some(part)) = (self.rev.get(&name).cloned(), self.rev_manifest.parts.get(&name).cloned()) else { continue };
+            let (Some(bytes), Some(part)) = (
+                self.rev.get(&name).cloned(),
+                self.rev_manifest.parts.get(&name).cloned(),
+            ) else {
+                continue;
+            };
             let mut part = part;
             for r in part.rels.iter_mut().filter(|r| !r.external) {
                 r.target = self.name(orig, &r.target);
@@ -110,7 +164,8 @@ impl Parts {
     /// The original's manifest written back, when parts came over.
     pub(in crate::cmd::tools) fn finish(self, orig: &mut Document) {
         if self.changed {
-            orig.passthrough.insert(EMBEDDED_PARTS.into(), Arc::new(self.manifest.to_bytes()));
+            orig.passthrough
+                .insert(EMBEDDED_PARTS.into(), Arc::new(self.manifest.to_bytes()));
         }
     }
 }

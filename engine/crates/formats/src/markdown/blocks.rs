@@ -1,5 +1,7 @@
 use super::inlines::parse_inlines;
-use super::{Align, Arc, Cell, Document, FBlock, FTable, Fmt, HashMap, Kind, ListInfo, Para, model};
+use super::{
+    Align, Arc, Cell, Document, FBlock, FTable, Fmt, HashMap, Kind, ListInfo, Para, model,
+};
 
 /// Nesting limit for block containers (quotes, list items) and inline links.
 pub(super) const MAX_NEST: usize = 32;
@@ -26,7 +28,10 @@ pub type Refs = HashMap<String, Arc<str>>;
 /// A label as CommonMark compares them: case-folded, and any run of white space one space
 /// (§4.7, "matches"). `[FOO bar]` and `[foo   BAR]` are the same label.
 pub(super) fn ref_label(raw: &str) -> String {
-    raw.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+    raw.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
 }
 
 /// A link reference definition on its own line: `[label]: destination "optional title"`. The
@@ -84,8 +89,12 @@ fn link_definition(line: &str) -> Option<(String, String)> {
         return None;
     }
     let title = after.trim();
-    let titled =
-        title.is_empty() || (title.len() >= 2 && matches!((title.chars().next()?, title.chars().last()?), ('"', '"') | ('\'', '\'') | ('(', ')')));
+    let titled = title.is_empty()
+        || (title.len() >= 2
+            && matches!(
+                (title.chars().next()?, title.chars().last()?),
+                ('"', '"') | ('\'', '\'') | ('(', ')')
+            ));
     titled.then_some((label, dest))
 }
 
@@ -113,7 +122,9 @@ fn take_definitions(lines: &mut Vec<String>) -> Refs {
         match open {
             Some((c, n)) => {
                 // A closing fence holds nothing but its own run of fence characters.
-                if marker.is_some_and(|(fc, fl)| fc == c && fl >= n) && t.trim_start_matches(c).trim().is_empty() {
+                if marker.is_some_and(|(fc, fl)| fc == c && fl >= n)
+                    && t.trim_start_matches(c).trim().is_empty()
+                {
                     open = None;
                     starts_block = true;
                 }
@@ -141,14 +152,20 @@ fn take_definitions(lines: &mut Vec<String>) -> Refs {
 /// Parse Markdown text into the flow model.
 pub fn parse(text: &str) -> model::Flow {
     let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
-    let mut lines: Vec<String> = text.split('\n').map(|l| expand_tabs(l.trim_end_matches('\r'))).collect();
+    let mut lines: Vec<String> = text
+        .split('\n')
+        .map(|l| expand_tabs(l.trim_end_matches('\r')))
+        .collect();
     let refs = take_definitions(&mut lines);
     let mut blocks = parse_blocks(&lines, 0, 0, &refs);
     // A leading "Title" from front matter isn't supported; a first-level heading stays a heading.
     if blocks.is_empty() {
         blocks.push(FBlock::Para(Para::default()));
     }
-    model::Flow { blocks, meta: Default::default() }
+    model::Flow {
+        blocks,
+        meta: Default::default(),
+    }
 }
 
 /// Leading tabs → spaces (tab stops of 4); the rest of the line is kept.
@@ -254,7 +271,15 @@ struct Marker {
 fn list_marker(t: &str) -> Option<Marker> {
     let first = t.chars().next()?;
     let (m, len) = if matches!(first, '-' | '+' | '*') {
-        (Marker { ordered: false, ch: first, len: 1, start: 1 }, 1)
+        (
+            Marker {
+                ordered: false,
+                ch: first,
+                len: 1,
+                start: 1,
+            },
+            1,
+        )
     } else {
         let digits = t.chars().take_while(char::is_ascii_digit).count();
         if !(1..=9).contains(&digits) {
@@ -265,10 +290,22 @@ fn list_marker(t: &str) -> Option<Marker> {
             return None;
         }
         let start = t.get(..digits)?.parse::<u32>().unwrap_or(1);
-        (Marker { ordered: true, ch: d, len: digits + 1, start }, digits + 1)
+        (
+            Marker {
+                ordered: true,
+                ch: d,
+                len: digits + 1,
+                start,
+            },
+            digits + 1,
+        )
     };
     let rest = t.get(len..)?;
-    if rest.is_empty() || rest.starts_with([' ', '\t']) { Some(m) } else { None }
+    if rest.is_empty() || rest.starts_with([' ', '\t']) {
+        Some(m)
+    } else {
+        None
+    }
 }
 
 fn split_row(l: &str) -> Vec<String> {
@@ -340,7 +377,9 @@ fn interrupts(l: &str) -> bool {
         || fence(t).is_some()
         || t.starts_with('>')
         || t.starts_with("<!--")
-        || list_marker(t).is_some_and(|m| (!m.ordered || m.start == 1) && !is_blank(t.get(m.len..).unwrap_or("")))
+        || list_marker(t).is_some_and(|m| {
+            (!m.ordered || m.start == 1) && !is_blank(t.get(m.len..).unwrap_or(""))
+        })
 }
 
 fn flush_para(lines: &mut Vec<String>, out: &mut Vec<FBlock>, depth: usize, refs: &Refs) {
@@ -353,7 +392,10 @@ fn flush_para(lines: &mut Vec<String>, out: &mut Vec<FBlock>, depth: usize, refs
     if inlines.is_empty() {
         return;
     }
-    let p = Para { inlines, ..Default::default() };
+    let p = Para {
+        inlines,
+        ..Default::default()
+    };
     out.push(FBlock::Para(p));
 }
 
@@ -441,7 +483,10 @@ fn parse_blocks(lines: &[String], depth: usize, level: u8, refs: &Refs) -> Vec<F
             while let Some(l) = lines.get(i) {
                 i += 1;
                 let lt = l.trim_start_matches([' ', '\t']);
-                if indent(l) < 4 && fence(lt).is_some_and(|(c, n)| c == fc && n >= fl) && lt.trim_start_matches(fc).trim().is_empty() {
+                if indent(l) < 4
+                    && fence(lt).is_some_and(|(c, n)| c == fc && n >= fl)
+                    && lt.trim_start_matches(fc).trim().is_empty()
+                {
                     break;
                 }
                 out.push(code_para(strip_indent(l, ind)));
@@ -471,10 +516,23 @@ fn parse_blocks(lines: &[String], depth: usize, level: u8, refs: &Refs) -> Vec<F
             if head.len() == aligns.len() {
                 let mut table = FTable::default();
                 let cell = |s: &str, header: bool, a: Option<Align>| {
-                    let p = Para { align: a, inlines: parse_inlines(s, &Fmt::default(), depth, refs), ..Default::default() };
-                    Cell { blocks: vec![FBlock::Para(p)], header, ..Default::default() }
+                    let p = Para {
+                        align: a,
+                        inlines: parse_inlines(s, &Fmt::default(), depth, refs),
+                        ..Default::default()
+                    };
+                    Cell {
+                        blocks: vec![FBlock::Para(p)],
+                        header,
+                        ..Default::default()
+                    }
                 };
-                table.rows.push(head.iter().zip(&aligns).map(|(s, a)| cell(s, true, *a)).collect());
+                table.rows.push(
+                    head.iter()
+                        .zip(&aligns)
+                        .map(|(s, a)| cell(s, true, *a))
+                        .collect(),
+                );
                 i += 2;
                 while let Some(l) = lines.get(i) {
                     if is_blank(l) || !l.contains('|') || interrupts(l) {
@@ -482,7 +540,13 @@ fn parse_blocks(lines: &[String], depth: usize, level: u8, refs: &Refs) -> Vec<F
                     }
                     let mut cells = split_row(l);
                     cells.resize(aligns.len(), String::new());
-                    table.rows.push(cells.iter().zip(&aligns).map(|(s, a)| cell(s, false, *a)).collect());
+                    table.rows.push(
+                        cells
+                            .iter()
+                            .zip(&aligns)
+                            .map(|(s, a)| cell(s, false, *a))
+                            .collect(),
+                    );
                     i += 1;
                 }
                 out.push(FBlock::Table(table));
@@ -490,7 +554,8 @@ fn parse_blocks(lines: &[String], depth: usize, level: u8, refs: &Refs) -> Vec<F
             }
         }
         if let Some(m) = list_marker(t)
-            && (para.is_empty() || ((!m.ordered || m.start == 1) && !is_blank(t.get(m.len..).unwrap_or(""))))
+            && (para.is_empty()
+                || ((!m.ordered || m.start == 1) && !is_blank(t.get(m.len..).unwrap_or(""))))
         {
             flush_para(&mut para, &mut out, depth, refs);
             i = parse_list(lines, i, depth, level, &mut out, refs);
@@ -521,14 +586,24 @@ fn parse_indented_code(lines: &[String], i: &mut usize, out: &mut Vec<FBlock>) {
     out.extend(code.into_iter().map(code_para));
 }
 
-fn parse_quote(lines: &[String], i: &mut usize, depth: usize, level: u8, refs: &Refs, out: &mut Vec<FBlock>) {
+fn parse_quote(
+    lines: &[String],
+    i: &mut usize,
+    depth: usize,
+    level: u8,
+    refs: &Refs,
+    out: &mut Vec<FBlock>,
+) {
     let mut inner = Vec::new();
     while let Some(line) = lines.get(*i) {
         let trimmed = line.trim_start_matches([' ', '\t']);
         if indent(line) < 4 && trimmed.starts_with('>') {
             let content = &trimmed[1..];
             inner.push(content.strip_prefix(' ').unwrap_or(content).to_string());
-        } else if !is_blank(line) && !interrupts(line) && inner.last().is_some_and(|line| !is_blank(line)) {
+        } else if !is_blank(line)
+            && !interrupts(line)
+            && inner.last().is_some_and(|line| !is_blank(line))
+        {
             inner.push(line.clone());
         } else {
             break;
@@ -579,8 +654,20 @@ fn marker_space(ind: usize, marker_len: usize, after: &str) -> (usize, usize) {
 }
 
 /// Parse a list starting at `lines[i]`; returns the index after it.
-fn parse_list(lines: &[String], mut i: usize, depth: usize, level: u8, out: &mut Vec<FBlock>, refs: &Refs) -> usize {
-    let Some(first) = lines.get(i).and_then(|l| list_marker(l.trim_start_matches([' ', '\t']))) else { return i + 1 };
+fn parse_list(
+    lines: &[String],
+    mut i: usize,
+    depth: usize,
+    level: u8,
+    out: &mut Vec<FBlock>,
+    refs: &Refs,
+) -> usize {
+    let Some(first) = lines
+        .get(i)
+        .and_then(|l| list_marker(l.trim_start_matches([' ', '\t'])))
+    else {
+        return i + 1;
+    };
     while let Some(line) = lines.get(i) {
         let ind = indent(line);
         if ind >= 4 {
@@ -599,8 +686,16 @@ fn parse_list(lines: &[String], mut i: usize, depth: usize, level: u8, out: &mut
         } else {
             (0, 0)
         };
-        let content_indent = if is_blank(after) { ind + m.len + 1 } else { ind + m.len + spaces };
-        let item0 = if is_blank(after) { String::new() } else { after.get(skip.min(after.len())..).unwrap_or("").to_string() };
+        let content_indent = if is_blank(after) {
+            ind + m.len + 1
+        } else {
+            ind + m.len + spaces
+        };
+        let item0 = if is_blank(after) {
+            String::new()
+        } else {
+            after.get(skip.min(after.len())..).unwrap_or("").to_string()
+        };
         let mut item: Vec<String> = vec![item0];
         i += 1;
         while let Some(l) = lines.get(i) {
@@ -608,7 +703,10 @@ fn parse_list(lines: &[String], mut i: usize, depth: usize, level: u8, out: &mut
                 item.push(String::new());
             } else if indent(l) >= content_indent {
                 item.push(strip_indent(l, content_indent).to_string());
-            } else if item.last().is_some_and(|x| !is_blank(x)) && !interrupts(l) && list_marker(l.trim_start_matches([' ', '\t'])).is_none() {
+            } else if item.last().is_some_and(|x| !is_blank(x))
+                && !interrupts(l)
+                && list_marker(l.trim_start_matches([' ', '\t'])).is_none()
+            {
                 // Lazy continuation of the item's paragraph.
                 item.push(l.trim_start_matches([' ', '\t']).to_string());
             } else {
@@ -620,7 +718,11 @@ fn parse_list(lines: &[String], mut i: usize, depth: usize, level: u8, out: &mut
         while item.len() > 1 && item.last().is_some_and(String::is_empty) {
             item.pop();
         }
-        let li = ListInfo { ordered: first.ordered, level: level.min(8), start: first.start };
+        let li = ListInfo {
+            ordered: first.ordered,
+            level: level.min(8),
+            start: first.start,
+        };
         let inner = if depth >= MAX_NEST {
             let mut p = Para::default();
             p.push_text(&item.join(" "), &Fmt::default());
@@ -630,7 +732,10 @@ fn parse_list(lines: &[String], mut i: usize, depth: usize, level: u8, out: &mut
         };
         let mut placed = false;
         if inner.is_empty() {
-            out.push(FBlock::Para(Para { list: Some(li), ..Default::default() }));
+            out.push(FBlock::Para(Para {
+                list: Some(li),
+                ..Default::default()
+            }));
             placed = true;
         }
         for b in inner {
@@ -654,7 +759,10 @@ fn parse_list(lines: &[String], mut i: usize, depth: usize, level: u8, out: &mut
                 FBlock::Para(p) => {
                     if !placed {
                         // The item starts with a nested list: give it an empty first line.
-                        out.push(FBlock::Para(Para { list: Some(li), ..Default::default() }));
+                        out.push(FBlock::Para(Para {
+                            list: Some(li),
+                            ..Default::default()
+                        }));
                         placed = true;
                     }
                     out.push(FBlock::Para(p));
@@ -668,7 +776,9 @@ fn parse_list(lines: &[String], mut i: usize, depth: usize, level: u8, out: &mut
         // Blank lines between items.
         while lines.get(i).is_some_and(|l| is_blank(l)) {
             let next_is_item = lines.get(i + 1).is_some_and(|l| {
-                indent(l) < 4 && list_marker(l.trim_start_matches([' ', '\t'])).is_some_and(|m| m.ordered == first.ordered && m.ch == first.ch)
+                indent(l) < 4
+                    && list_marker(l.trim_start_matches([' ', '\t']))
+                        .is_some_and(|m| m.ordered == first.ordered && m.ch == first.ch)
             });
             if !next_is_item {
                 return i;

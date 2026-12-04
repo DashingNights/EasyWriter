@@ -3,9 +3,16 @@ use super::{Piece, body_texts, text_doc};
 use std::io::{Cursor, Seek, SeekFrom, Write};
 
 fn summary(cp: u16, values: &[(u32, u32, Vec<u8>)]) -> Vec<u8> {
-    let mut props = vec![(1, [2u32.to_le_bytes().as_slice(), &cp.to_le_bytes(), &[0, 0]].concat())];
+    let mut props = vec![(
+        1,
+        [2u32.to_le_bytes().as_slice(), &cp.to_le_bytes(), &[0, 0]].concat(),
+    )];
     for (id, kind, bytes) in values {
-        let size = if *kind == 31 { bytes.len() / 2 } else { bytes.len() } as u32;
+        let size = if *kind == 31 {
+            bytes.len() / 2
+        } else {
+            bytes.len()
+        } as u32;
         let mut value = [kind.to_le_bytes().as_slice(), &size.to_le_bytes(), bytes].concat();
         while !value.len().is_multiple_of(4) {
             value.push(0);
@@ -25,16 +32,28 @@ fn summary(cp: u16, values: &[(u32, u32, Vec<u8>)]) -> Vec<u8> {
     let mut header = vec![0; 48];
     header[..2].copy_from_slice(&[0xfe, 0xff]);
     header[24..28].copy_from_slice(&1u32.to_le_bytes());
-    header[28..44].copy_from_slice(&[0xe0, 0x85, 0x9f, 0xf2, 0xf9, 0x4f, 0x68, 0x10, 0xab, 0x91, 0x08, 0, 0x2b, 0x27, 0xb3, 0xd9]);
+    header[28..44].copy_from_slice(&[
+        0xe0, 0x85, 0x9f, 0xf2, 0xf9, 0x4f, 0x68, 0x10, 0xab, 0x91, 0x08, 0, 0x2b, 0x27, 0xb3, 0xd9,
+    ]);
     header[44..48].copy_from_slice(&48u32.to_le_bytes());
     header.extend(section);
     header
 }
 
 fn open_with_metadata(bytes: &[u8], template: bool) -> ew_doc::Document {
-    let file = text_doc(&[Piece { compressed: false, text: "Body stays readable\r".into() }], &[], 0);
+    let file = text_doc(
+        &[Piece {
+            compressed: false,
+            text: "Body stays readable\r".into(),
+        }],
+        &[],
+        0,
+    );
     let mut cfb = cfb::CompoundFile::open(Cursor::new(file)).unwrap();
-    cfb.create_stream("/\u{5}SummaryInformation").unwrap().write_all(bytes).unwrap();
+    cfb.create_stream("/\u{5}SummaryInformation")
+        .unwrap()
+        .write_all(bytes)
+        .unwrap();
     if template {
         let mut stream = cfb.open_stream("/WordDocument").unwrap();
         stream.seek(SeekFrom::Start(0x0a)).unwrap();
@@ -73,12 +92,39 @@ fn doc_and_dot_import_summary_text_properties() {
 
 #[test]
 fn summary_handles_codepages_and_utf16_length_units() {
-    let wide: Vec<u8> = "Unicode ä 文 😀\0".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let wide: Vec<u8> = "Unicode ä 文 😀\0"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
     for kind in [30, 31] {
-        assert_eq!(open_with_metadata(&summary(1200, &[(2, kind, wide.clone())]), false).core.title, "Unicode ä 文 😀");
+        assert_eq!(
+            open_with_metadata(&summary(1200, &[(2, kind, wide.clone())]), false)
+                .core
+                .title,
+            "Unicode ä 文 😀"
+        );
     }
-    assert_eq!(open_with_metadata(&summary(65001, &[(2, 30, "UTF-8 ä\0".as_bytes().to_vec())]), false).core.title, "UTF-8 ä");
-    assert_eq!(open_with_metadata(&summary(1251, &[(2, 30, vec![0xcf, 0xf0, 0xe8, 0xe2, 0xe5, 0xf2, 0])]), false).core.title, "Привет");
+    assert_eq!(
+        open_with_metadata(
+            &summary(65001, &[(2, 30, "UTF-8 ä\0".as_bytes().to_vec())]),
+            false
+        )
+        .core
+        .title,
+        "UTF-8 ä"
+    );
+    assert_eq!(
+        open_with_metadata(
+            &summary(
+                1251,
+                &[(2, 30, vec![0xcf, 0xf0, 0xe8, 0xe2, 0xe5, 0xf2, 0])]
+            ),
+            false
+        )
+        .core
+        .title,
+        "Привет"
+    );
 }
 
 #[test]
@@ -87,14 +133,28 @@ fn malformed_or_oversized_summary_does_not_break_doc_open() {
     for n in [0, 2, 24, 44, 47, 55, valid.len() - 5] {
         assert!(open_with_metadata(&valid[..n], false).core.title.is_empty());
     }
-    for (at, value) in [(44, u32::MAX), (48, u32::MAX), (52, u32::MAX), (68, 4), (84, u32::MAX)] {
+    for (at, value) in [
+        (44, u32::MAX),
+        (48, u32::MAX),
+        (52, u32::MAX),
+        (68, 4),
+        (84, u32::MAX),
+    ] {
         let mut bad = valid.clone();
         bad[at..at + 4].copy_from_slice(&value.to_le_bytes());
-        assert!(open_with_metadata(&bad, false).core.title.is_empty(), "offset {at}");
+        assert!(
+            open_with_metadata(&bad, false).core.title.is_empty(),
+            "offset {at}"
+        );
     }
     let huge = summary(1252, &[(2, 30, vec![b'x'; (64 << 10) + 1])]);
     assert!(open_with_metadata(&huge, false).core.title.is_empty());
-    assert!(open_with_metadata(&vec![0; (2 << 20) + 1], false).core.title.is_empty());
+    assert!(
+        open_with_metadata(&vec![0; (2 << 20) + 1], false)
+            .core
+            .title
+            .is_empty()
+    );
 }
 
 fn custom_summary(props: &[(u32, Vec<u8>)], num_property_sets: u32) -> Vec<u8> {
@@ -112,7 +172,9 @@ fn custom_summary(props: &[(u32, Vec<u8>)], num_property_sets: u32) -> Vec<u8> {
     header[..2].copy_from_slice(&[0xfe, 0xff]);
     header[24..28].copy_from_slice(&num_property_sets.to_le_bytes());
     // First property set FMTID and offset
-    header[28..44].copy_from_slice(&[0xe0, 0x85, 0x9f, 0xf2, 0xf9, 0x4f, 0x68, 0x10, 0xab, 0x91, 0x08, 0, 0x2b, 0x27, 0xb3, 0xd9]);
+    header[28..44].copy_from_slice(&[
+        0xe0, 0x85, 0x9f, 0xf2, 0xf9, 0x4f, 0x68, 0x10, 0xab, 0x91, 0x08, 0, 0x2b, 0x27, 0xb3, 0xd9,
+    ]);
     let first_offset = header.len() as u32;
     header[44..48].copy_from_slice(&first_offset.to_le_bytes());
     if num_property_sets > 1 {
@@ -127,7 +189,12 @@ fn custom_summary(props: &[(u32, Vec<u8>)], num_property_sets: u32) -> Vec<u8> {
 
 #[test]
 fn summary_defaults_codepage_and_accepts_vti4_and_num_property_sets() {
-    let title_prop = [30u32.to_le_bytes().as_slice(), &7u32.to_le_bytes(), b"Default\0"].concat();
+    let title_prop = [
+        30u32.to_le_bytes().as_slice(),
+        &7u32.to_le_bytes(),
+        b"Default\0",
+    ]
+    .concat();
     // 1. Missing PID_CODEPAGE (property 1) should default to 1252 per MS-OLEPS.
     let no_cp = custom_summary(&[(2, title_prop.clone())], 1);
     assert_eq!(open_with_metadata(&no_cp, false).core.title, "Default");
@@ -146,9 +213,14 @@ fn summary_defaults_codepage_and_accepts_vti4_and_num_property_sets() {
 fn summary_parses_filetime_created_and_modified_dates() {
     // 2024-03-15T12:30:45Z = 133549794450000000 in 100ns since 1601-01-01
     let ft_val: u64 = 133_549_794_450_000_000;
-    let ft_low = (ft_val & 0xFFFFFFFF) as u32;
+    let ft_low = (ft_val & 0xffffffff) as u32;
     let ft_high = (ft_val >> 32) as u32;
-    let filetime_bytes = [64u32.to_le_bytes().as_slice(), &ft_low.to_le_bytes(), &ft_high.to_le_bytes()].concat();
+    let filetime_bytes = [
+        64u32.to_le_bytes().as_slice(),
+        &ft_low.to_le_bytes(),
+        &ft_high.to_le_bytes(),
+    ]
+    .concat();
 
     let stream = custom_summary(
         &[

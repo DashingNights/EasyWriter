@@ -1,0 +1,24 @@
+[package]
+name = "ew-chart"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Super's own charts: the layout and drawing of each kind in the app's theme, over the chart model ew-doc holds (docs/plans/sheets/briefs/sh-chart-core.md, docs/plans/charts/one-model.md)"
+
+[lints]
+workspace = true
+
+[features]
+super-fixtures = []
+
+[dependencies]
+ew-scene = { workspace = true }   # Draw, DisplayList
+ew-fonts = { workspace = true }   # Inter: resolve, shape, line metrics
+ew-doc = { workspace = true }     # the chart model (ew_doc::chart), props::Rgb and the number formats (ew_doc::numfmt)
+kurbo = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+ew-pdf = { workspace = true }   # a chart's display list makes a PDF page through export_lists, as a printed sheet's does

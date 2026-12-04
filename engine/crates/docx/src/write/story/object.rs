@@ -1,10 +1,21 @@
-use super::drawing::{DrawingInfo, drawing_close, shape_name, spin_attrs, write_fill, xfrm_spin_only};
+use super::drawing::{
+    DrawingInfo, drawing_close, ink_of, shape_name, spin_attrs, write_fill, xfrm_spin_only,
+};
 use super::field::{FieldData, field_run};
 use super::section::comment_reference_style;
-use super::{CharProps, Fill, InlineObject, NoteKind, PartRels, TextColor, W, Wrap, Writer, emu, n, rpr};
+use super::{
+    CharProps, Fill, InlineObject, NoteKind, PartRels, TextColor, W, Wrap, Writer, emu, n, rpr,
+};
 
 impl Writer<'_> {
-    pub(super) fn object(&mut self, w: &mut W, o: &InlineObject, props: &CharProps, rels: &mut PartRels, depth: usize) {
+    pub(super) fn object(
+        &mut self,
+        w: &mut W,
+        o: &InlineObject,
+        props: &CharProps,
+        rels: &mut PartRels,
+        depth: usize,
+    ) {
         match o {
             // Written by `para_content` (inline) or `blocks` (around paragraphs).
             InlineObject::ControlStart { .. } | InlineObject::ControlEnd => {}
@@ -45,7 +56,11 @@ impl Writer<'_> {
                     w.close("w:r");
                 }
             }
-            InlineObject::Equation { linear, display, math } => {
+            InlineObject::Equation {
+                linear,
+                display,
+                math,
+            } => {
                 // Automatic equation numbers become text: Word numbers nothing by itself.
                 let color = match props.color {
                     Some(TextColor::Rgb(c)) => Some(c),
@@ -56,17 +71,38 @@ impl Writer<'_> {
                     None => crate::write::math::write_equation(w, linear, *display, math, color),
                 }
             }
-            InlineObject::Field { instr, result, locked, dirty, form, .. } => {
-                self.field(w, FieldData { instr, result, locked: *locked, dirty: *dirty, form }, props)
-            }
-            InlineObject::FieldStart { instr, locked, dirty } => {
+            InlineObject::Field {
+                instr,
+                result,
+                locked,
+                dirty,
+                form,
+                ..
+            } => self.field(
+                w,
+                FieldData {
+                    instr,
+                    result,
+                    locked: *locked,
+                    dirty: *dirty,
+                    form,
+                },
+                props,
+            ),
+            InlineObject::FieldStart {
+                instr,
+                locked,
+                dirty,
+            } => {
                 self.rev_open(w, props);
                 self.field_start(w, instr, *locked, *dirty, "", props);
                 self.rev_close(w, props);
             }
             InlineObject::FieldEnd => {
                 self.rev_open(w, props);
-                field_run(w, props, &|w| w.empty("w:fldChar", &[("w:fldCharType", "end")]));
+                field_run(w, props, &|w| {
+                    w.empty("w:fldChar", &[("w:fldCharType", "end")])
+                });
                 self.rev_close(w, props);
             }
             InlineObject::NoteRef { kind, id, custom } => {
@@ -101,7 +137,11 @@ impl Writer<'_> {
                 self.rev_open(w, props);
                 w.open("w:r", &[]);
                 self.rpr(w, &p);
-                let tag = if foot { "w:footnoteReference" } else { "w:endnoteReference" };
+                let tag = if foot {
+                    "w:footnoteReference"
+                } else {
+                    "w:endnoteReference"
+                };
                 if custom.is_empty() {
                     w.empty(tag, &[("w:id", &nid)]);
                 } else {
@@ -117,13 +157,30 @@ impl Writer<'_> {
             InlineObject::Image { .. } => self.write_image(w, o, props, rels, depth),
             InlineObject::Shape { .. } => self.write_shape(w, o, props, rels, depth),
             InlineObject::Group { .. } => self.write_group(w, o, props, rels, depth),
-            InlineObject::Ruby { base, ruby, align, size, raise, base_size, lang, props: ruby_props } => {
+            InlineObject::Ruby {
+                base,
+                ruby,
+                align,
+                size,
+                raise,
+                base_size,
+                lang,
+                props: ruby_props,
+            } => {
                 // ECMA-376 §17.3.3.25: a run holding w:ruby (properties, ruby text, base text).
-                let t = if self.is_del(props) { "w:delText" } else { "w:t" };
+                let t = if self.is_del(props) {
+                    "w:delText"
+                } else {
+                    "w:t"
+                };
                 let fin = |v: f32, d: f32| if v.is_finite() { v } else { d };
                 let hps = |v: f32, min: f32| n(ew_geom::to_half_points(v.clamp(min, 1584.0)));
                 let size = fin(*size, 5.0).clamp(1.0, 1584.0);
-                let base_size = if base_size.is_finite() && *base_size > 0.0 { *base_size } else { props.size.unwrap_or(10.5) };
+                let base_size = if base_size.is_finite() && *base_size > 0.0 {
+                    *base_size
+                } else {
+                    props.size.unwrap_or(10.5)
+                };
                 self.rev_open(w, props);
                 w.open("w:r", &[]);
                 rpr(w, props);
@@ -149,13 +206,21 @@ impl Writer<'_> {
                 w.close("w:r");
                 self.rev_close(w, props);
             }
-            InlineObject::PositionalTab { align, relative_to, leader } => {
+            InlineObject::PositionalTab {
+                align,
+                relative_to,
+                leader,
+            } => {
                 self.rev_open(w, props);
                 w.open("w:r", &[]);
                 self.rpr(w, props);
                 w.empty(
                     "w:ptab",
-                    &[("w:relativeTo", relative_to.ooxml()), ("w:alignment", align.ooxml()), ("w:leader", crate::write::props::tab_leader(*leader))],
+                    &[
+                        ("w:relativeTo", relative_to.ooxml()),
+                        ("w:alignment", align.ooxml()),
+                        ("w:leader", crate::write::props::tab_leader(*leader)),
+                    ],
                 );
                 w.close("w:r");
                 self.rev_close(w, props);
@@ -175,19 +240,45 @@ impl Writer<'_> {
         }
     }
 
-    fn write_graphic(&mut self, w: &mut W, o: &InlineObject, props: &CharProps, rels: &mut PartRels, _depth: usize) {
-        let InlineObject::Graphic { w: gw, h: gh, alt, float, graphic } = o else { return };
+    fn write_graphic(
+        &mut self,
+        w: &mut W,
+        o: &InlineObject,
+        props: &CharProps,
+        rels: &mut PartRels,
+        _depth: usize,
+    ) {
+        let InlineObject::Graphic {
+            w: gw,
+            h: gh,
+            alt,
+            float,
+            graphic,
+        } = o
+        else {
+            return;
+        };
         let ink = graphic.kind == ew_doc::graphic::GraphicKind::Ink;
-        let root = match (graphic.chart.as_deref(), graphic.smart_art.as_deref(), graphic.source.as_deref()) {
+        let root = match (
+            graphic.chart.as_deref(),
+            graphic.smart_art.as_deref(),
+            graphic.source.as_deref(),
+        ) {
             (Some(spec), _, _) => crate::xml::parse(self.chart_graphic(spec, rels).as_bytes()).ok(),
-            (None, Some(spec), _) => crate::xml::parse(self.smart_art_graphic(spec, *gw, *gh, rels).as_bytes()).ok(),
+            (None, Some(spec), _) => {
+                crate::xml::parse(self.smart_art_graphic(spec, *gw, *gh, rels).as_bytes()).ok()
+            }
             // Ink in a group member's form (no drawing of its own) can't stand alone: left
             // out before its parts are queued, so no orphan part or relationship is written.
             (None, None, Some(src)) if ink && !standalone_ink(src) => {
-                log::warn!("docx: group-member ink outside its group can't be written; it is left out");
+                log::warn!(
+                    "docx: group-member ink outside its group can't be written; it is left out"
+                );
                 None
             }
-            (None, None, Some(src)) => self.embedded_tree(src, rels, ink.then_some((*gw, *gh, float, alt.as_str()))),
+            (None, None, Some(src)) => {
+                self.embedded_tree(src, rels, ink.then_some((*gw, *gh, float, alt.as_str())))
+            }
             (None, None, None) => None,
         };
         let Some(mut root) = root else { return };
@@ -204,7 +295,11 @@ impl Writer<'_> {
             return;
         }
         // A chart's picture gets the chart's current frame too; ink's VML preview is resized in place.
-        let picture = if ink { None } else { fallback.and_then(|e| e.find("a:graphic")) };
+        let picture = if ink {
+            None
+        } else {
+            fallback.and_then(|e| e.find("a:graphic"))
+        };
         self.rev_open(w, props);
         w.open("w:r", &[]);
         self.rpr(w, props);
@@ -212,7 +307,11 @@ impl Writer<'_> {
             w.raw(&root.to_xml());
         } else {
             if fallback.is_some() {
-                let requires = if ink { "wpi" } else { choice.and_then(|c| c.attr("Requires")).unwrap_or_default() };
+                let requires = if ink {
+                    "wpi"
+                } else {
+                    choice.and_then(|c| c.attr("Requires")).unwrap_or_default()
+                };
                 w.open("mc:AlternateContent", &[]);
                 w.open("mc:Choice", &[("Requires", requires)]);
             }
@@ -223,7 +322,17 @@ impl Writer<'_> {
                 ew_doc::graphic::GraphicKind::Ink => format!("Ink {docpr}"),
             };
             let z = self.z;
-            self.graphic_frame(w, DrawingInfo { float, size: (*gw, *gh), docpr: &docpr, name: &name, alt }, native.unwrap_or(&root));
+            self.graphic_frame(
+                w,
+                DrawingInfo {
+                    float,
+                    size: (*gw, *gh),
+                    docpr: &docpr,
+                    name: &name,
+                    alt,
+                },
+                native.unwrap_or(&root),
+            );
             if let Some(fallback) = fallback {
                 w.close("mc:Choice");
                 match picture {
@@ -231,7 +340,17 @@ impl Writer<'_> {
                         // Both branches are one object: same id and stacking order.
                         self.z = z;
                         w.open("mc:Fallback", &[]);
-                        self.graphic_frame(w, DrawingInfo { float, size: (*gw, *gh), docpr: &docpr, name: &name, alt }, picture);
+                        self.graphic_frame(
+                            w,
+                            DrawingInfo {
+                                float,
+                                size: (*gw, *gh),
+                                docpr: &docpr,
+                                name: &name,
+                                alt,
+                            },
+                            picture,
+                        );
                         w.close("mc:Fallback");
                     }
                     None => w.raw(&fallback.to_xml()),
@@ -243,8 +362,26 @@ impl Writer<'_> {
         self.rev_close(w, props);
     }
 
-    fn write_image(&mut self, w: &mut W, o: &InlineObject, props: &CharProps, rels: &mut PartRels, _depth: usize) {
-        let InlineObject::Image { media, w: iw, h: ih, alt, float, ole, .. } = o else { return };
+    fn write_image(
+        &mut self,
+        w: &mut W,
+        o: &InlineObject,
+        props: &CharProps,
+        rels: &mut PartRels,
+        _depth: usize,
+    ) {
+        let InlineObject::Image {
+            media,
+            w: iw,
+            h: ih,
+            alt,
+            float,
+            ole,
+            ..
+        } = o
+        else {
+            return;
+        };
         // An OLE object read from a file: the object itself, at its current size.
         if let Some(src) = ole.as_deref()
             && let Some(obj) = self.embedded_xml(src, rels, Some((*iw, *ih, float, alt.as_str())))
@@ -258,17 +395,39 @@ impl Writer<'_> {
             return;
         }
         // A picture linked only to a file (engine-fidelity-4) has no data to name.
-        let Some(file) = self.media_files.get(media.as_str()).cloned().or_else(|| float.link.as_ref().map(|_| String::new())) else { return };
+        let Some(file) = self
+            .media_files
+            .get(media.as_str())
+            .cloned()
+            .or_else(|| float.link.as_ref().map(|_| String::new()))
+        else {
+            return;
+        };
         self.rev_open(w, props);
         w.open("w:r", &[]);
         self.rpr(w, props);
         w.open("w:drawing", &[]);
         let docpr = self.next_docpr();
         let name = format!("Picture {docpr}");
-        self.drawing_open(w, DrawingInfo { float, size: (*iw, *ih), docpr: &docpr, name: &name, alt });
+        self.drawing_open(
+            w,
+            DrawingInfo {
+                float,
+                size: (*iw, *ih),
+                docpr: &docpr,
+                name: &name,
+                alt,
+            },
+        );
         w.empty("wp:cNvGraphicFramePr", &[]);
         w.open("a:graphic", &[]);
-        w.open("a:graphicData", &[("uri", "http://schemas.openxmlformats.org/drawingml/2006/picture")]);
+        w.open(
+            "a:graphicData",
+            &[(
+                "uri",
+                "http://schemas.openxmlformats.org/drawingml/2006/picture",
+            )],
+        );
         self.pic(w, o, &file, (0.0, 0.0), rels);
         w.close("a:graphicData");
         w.close("a:graphic");
@@ -278,32 +437,66 @@ impl Writer<'_> {
         self.rev_close(w, props);
     }
 
-    fn write_shape(&mut self, w: &mut W, o: &InlineObject, props: &CharProps, rels: &mut PartRels, depth: usize) {
-        let InlineObject::Shape { kind, w: sw, h: sh, float, effects, freeform, extra, .. } = o else { return };
+    fn write_shape(
+        &mut self,
+        w: &mut W,
+        o: &InlineObject,
+        props: &CharProps,
+        rels: &mut PartRels,
+        depth: usize,
+    ) {
+        let InlineObject::Shape {
+            w: sw,
+            h: sh,
+            float,
+            shape,
+            extra,
+            ..
+        } = o
+        else {
+            return;
+        };
         self.rev_open(w, props);
         w.open("w:r", &[]);
         self.rpr(w, props);
         w.open("w:drawing", &[]);
         let docpr = self.shape_docpr(extra.id);
         // Ink is told apart by its name (and its pen), which reading looks for.
-        let name = shape_name(*kind, freeform.as_deref(), &docpr);
+        let name = shape_name(ink_of(shape), &docpr);
         // The effect extent leaves room for the shadow and glow.
         let mut float = float.clone();
-        for (e, fx) in float.effect.iter_mut().zip(effects.extent()) {
+        for (e, fx) in float.effect.iter_mut().zip(shape.effects.extent()) {
             *e = ew_geom::finite(*e).max(fx);
         }
         // Tight and Through wrapping need a polygon: the shape's outline unless it has one.
         if matches!(float.wrap, Wrap::Tight | Wrap::Through) && float.wrap_polygon.is_none() {
-            float.wrap_polygon = ew_doc::wrap::shape_outline(*kind, *sw, *sh, extra.corner)
+            let geometry = &shape.geometry;
+            let corner = geometry.round_rect_corner();
+            float.wrap_polygon = ew_doc::wrap::shape_outline(geometry.kind(), *sw, *sh, corner)
                 .and_then(|pts| ew_doc::wrap::WrapPolygon::from_unit(false, &pts))
                 .map(std::sync::Arc::new);
         }
         let float = &float;
-        self.drawing_open(w, DrawingInfo { float, size: (*sw, *sh), docpr: &docpr, name: &name, alt: o.alt_text() });
+        self.drawing_open(
+            w,
+            DrawingInfo {
+                float,
+                size: (*sw, *sh),
+                docpr: &docpr,
+                name: &name,
+                alt: o.alt_text(),
+            },
+        );
         w.empty("wp:cNvGraphicFramePr", &[]);
         w.open("a:graphic", &[]);
-        w.open("a:graphicData", &[("uri", "http://schemas.microsoft.com/office/word/2010/wordprocessingShape")]);
-        self.wsp(w, o, None, (0.0, 0.0), rels, depth);
+        w.open(
+            "a:graphicData",
+            &[(
+                "uri",
+                "http://schemas.microsoft.com/office/word/2010/wordprocessingShape",
+            )],
+        );
+        self.wsp(w, o, &docpr, None, rels, depth);
         w.close("a:graphicData");
         w.close("a:graphic");
         drawing_close(w, float);
@@ -312,25 +505,61 @@ impl Writer<'_> {
         self.rev_close(w, props);
     }
 
-    fn write_group(&mut self, w: &mut W, o: &InlineObject, props: &CharProps, rels: &mut PartRels, depth: usize) {
-        let InlineObject::Group { w: gw, h: gh, float, ch_w, ch_h, children, canvas } = o else { return };
+    fn write_group(
+        &mut self,
+        w: &mut W,
+        o: &InlineObject,
+        props: &CharProps,
+        rels: &mut PartRels,
+        depth: usize,
+    ) {
+        let InlineObject::Group {
+            w: gw,
+            h: gh,
+            float,
+            ch_w,
+            ch_h,
+            children,
+            canvas,
+        } = o
+        else {
+            return;
+        };
         self.rev_open(w, props);
         w.open("w:r", &[]);
         self.rpr(w, props);
         w.open("w:drawing", &[]);
         let docpr = self.next_docpr();
-        let name = format!("{} {docpr}", if canvas.is_some() { "Canvas" } else { "Group" });
-        self.drawing_open(w, DrawingInfo { float, size: (*gw, *gh), docpr: &docpr, name: &name, alt: o.alt_text() });
+        let name = format!(
+            "{} {docpr}",
+            if canvas.is_some() { "Canvas" } else { "Group" }
+        );
+        self.drawing_open(
+            w,
+            DrawingInfo {
+                float,
+                size: (*gw, *gh),
+                docpr: &docpr,
+                name: &name,
+                alt: o.alt_text(),
+            },
+        );
         w.empty("wp:cNvGraphicFramePr", &[]);
         w.open("a:graphic", &[]);
         let outer = match canvas {
             Some(c) => {
                 // A Drawing Canvas: its background (`wpc:bg`) and outline (`wpc:whole`), then
                 // its members, at offsets in the canvas's own (unscaled) space.
-                w.open("a:graphicData", &[("uri", "http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas")]);
+                w.open(
+                    "a:graphicData",
+                    &[(
+                        "uri",
+                        "http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas",
+                    )],
+                );
                 w.open("wpc:wpc", &[]);
                 w.open("wpc:bg", &[]);
-                self.shape_fill(w, c.fill.as_ref(), rels);
+                self.shape_fill(w, c.fill.as_ref(), 1.0, rels);
                 w.close("wpc:bg");
                 w.open("wpc:whole", &[]);
                 match c.stroke {
@@ -343,17 +572,35 @@ impl Writer<'_> {
                 "wpc:wpc"
             }
             None => {
-                w.open("a:graphicData", &[("uri", "http://schemas.microsoft.com/office/word/2010/wordprocessingGroup")]);
+                w.open(
+                    "a:graphicData",
+                    &[(
+                        "uri",
+                        "http://schemas.microsoft.com/office/word/2010/wordprocessingGroup",
+                    )],
+                );
                 // ECMA-376 §20.1.7.6 (`a:xfrm` of a group): the members' space `a:chOff`/`a:chExt`
                 // maps onto the group's `a:off`/`a:ext`.
                 w.open("wpg:wgp", &[]);
                 w.empty("wpg:cNvGrpSpPr", &[]);
                 w.open("wpg:grpSpPr", &[]);
-                w.open("a:xfrm", &spin_attrs(float.spin()).iter().map(|(k, v)| (*k, v.as_str())).collect::<Vec<_>>());
+                w.open(
+                    "a:xfrm",
+                    &spin_attrs(float.spin())
+                        .iter()
+                        .map(|(k, v)| (*k, v.as_str()))
+                        .collect::<Vec<_>>(),
+                );
                 w.empty("a:off", &[("x", "0"), ("y", "0")]);
-                w.empty("a:ext", &[("cx", &emu(gw.max(0.0))), ("cy", &emu(gh.max(0.0)))]);
+                w.empty(
+                    "a:ext",
+                    &[("cx", &emu(gw.max(0.0))), ("cy", &emu(gh.max(0.0)))],
+                );
                 w.empty("a:chOff", &[("x", "0"), ("y", "0")]);
-                w.empty("a:chExt", &[("cx", &emu(ch_w.max(0.0))), ("cy", &emu(ch_h.max(0.0)))]);
+                w.empty(
+                    "a:chExt",
+                    &[("cx", &emu(ch_w.max(0.0))), ("cy", &emu(ch_h.max(0.0)))],
+                );
                 w.close("a:xfrm");
                 w.close("wpg:grpSpPr");
                 "wpg:wgp"
@@ -369,10 +616,16 @@ impl Writer<'_> {
                 }
                 InlineObject::Shape { extra, .. } => {
                     let id = self.shape_docpr(extra.id);
-                    self.wsp(w, &c.obj, Some(&id), at, rels, depth);
+                    self.wsp(w, &c.obj, &id, Some(at), rels, depth);
                 }
                 // Native ink kept from the file, with its fallback, at the member's place.
-                InlineObject::Graphic { w: iw, h: ih, float, graphic, .. } if graphic.kind == ew_doc::graphic::GraphicKind::Ink => {
+                InlineObject::Graphic {
+                    w: iw,
+                    h: ih,
+                    float,
+                    graphic,
+                    ..
+                } if graphic.kind == ew_doc::graphic::GraphicKind::Ink => {
                     if let Some(src) = graphic.source.as_deref()
                         && let Some(mut root) = self.embedded_tree(src, rels, None)
                     {
@@ -417,7 +670,10 @@ fn standalone_ink(src: &ew_doc::graphic::Embedded) -> bool {
     match crate::xml::parse(src.xml.as_bytes()) {
         Ok(root) => match root.name.as_str() {
             "a:graphic" | "w:contentPart" => true,
-            "mc:AlternateContent" => root.child("mc:Choice").and_then(|c| c.child("w:drawing")).is_some_and(|d| d.find("a:graphic").is_some()),
+            "mc:AlternateContent" => root
+                .child("mc:Choice")
+                .and_then(|c| c.child("w:drawing"))
+                .is_some_and(|d| d.find("a:graphic").is_some()),
             _ => false,
         },
         Err(_) => false,
@@ -430,16 +686,22 @@ mod standalone_ink_tests {
     use ew_doc::graphic::Embedded;
 
     fn emb(xml: &str) -> Embedded {
-        Embedded { xml: xml.into(), ..Default::default() }
+        Embedded {
+            xml: xml.into(),
+            ..Default::default()
+        }
     }
 
     /// Review: an alternate whose choice has a drawing but no `a:graphic` is not writable as ink.
     #[test]
     fn alternate_content_needs_a_graphic() {
         let ns = r#"xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main""#;
-        let with =
-            format!("<mc:AlternateContent {ns}><mc:Choice Requires=\"w14\"><w:drawing><a:graphic/></w:drawing></mc:Choice></mc:AlternateContent>");
-        let without = format!("<mc:AlternateContent {ns}><mc:Choice Requires=\"w14\"><w:drawing/></mc:Choice></mc:AlternateContent>");
+        let with = format!(
+            "<mc:AlternateContent {ns}><mc:Choice Requires=\"w14\"><w:drawing><a:graphic/></w:drawing></mc:Choice></mc:AlternateContent>"
+        );
+        let without = format!(
+            "<mc:AlternateContent {ns}><mc:Choice Requires=\"w14\"><w:drawing/></mc:Choice></mc:AlternateContent>"
+        );
         assert!(standalone_ink(&emb(&with)));
         assert!(!standalone_ink(&emb(&without)));
     }

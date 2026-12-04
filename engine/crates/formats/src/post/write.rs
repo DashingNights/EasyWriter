@@ -8,9 +8,11 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use ew_doc::para::OBJ;
-use ew_doc::post;
 use ew_doc::props::{Underline, VMerge};
-use ew_doc::{Align, Block, Cell, CharProps, Container, ContainerRole, Document, InlineObject, Paragraph, Row, Rgb, Table, TextColor};
+use ew_doc::{
+    Align, Block, Cell, CharProps, Container, ContainerRole, Document, InlineObject, Paragraph,
+    Rgb, Row, Table, TextColor, post,
+};
 
 /// The base text's size at 100 % when the style sheet gives none (12 points, `ew_doc::post`'s `BASE_PT`).
 const BASE_PT: f32 = 12.0;
@@ -19,11 +21,16 @@ const MEDIA_W: f32 = 300.0;
 /// The blocks the reader leaves an empty paragraph after, so typing can go on past them.
 const TYPING_ROOM_AFTER: [&str; 4] = ["blockquote", "codeBlock", "box", "table"];
 
-const HEX: [char; 16] = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'];
+const HEX: [char; 16] = [
+    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
+];
 
 /// Write `doc` as a post: `{"doc": <the post node>, "pending": <the revisions still waiting>}`.
 pub fn write(doc: &Document) -> String {
-    let c = Ctx { doc, avail: avail(doc) };
+    let c = Ctx {
+        doc,
+        avail: avail(doc),
+    };
     let mut out = String::with_capacity(1024 + doc.body.len() * 64);
     out.push_str("{\"doc\":{\"type\":\"doc\",\"content\":[");
     blocks(&c, &mut out, &doc.body);
@@ -71,11 +78,11 @@ fn blocks(c: &Ctx, out: &mut String, blocks: &[Arc<Block>]) {
         {
             continue;
         }
-        if let Block::Para(p) = &**block {
-            if let Some(nr) = p.props.numbering {
-                numbered(c, out, p, nr, &mut open);
-                continue;
-            }
+        if let Block::Para(p) = &**block
+            && let Some(nr) = p.props.numbering
+        {
+            numbered(c, out, p, nr, &mut open);
+            continue;
         }
         // The reader marks a list item's later blocks with its level's indent: a paragraph as its style, a container or a
         // table as the table indent. A block whose indent names an open item's level joins it; any other is the block after
@@ -170,7 +177,13 @@ fn is_blank(block: &Block) -> bool {
 }
 
 /// A numbered paragraph: a new item of the list its instance names, opening or closing lists around it.
-fn numbered(c: &Ctx, out: &mut String, p: &Paragraph, nr: ew_doc::props::NumRef, open: &mut Vec<OpenList>) {
+fn numbered(
+    c: &Ctx,
+    out: &mut String,
+    p: &Paragraph,
+    nr: ew_doc::props::NumRef,
+    open: &mut Vec<OpenList>,
+) {
     let at = match open.iter().position(|l| l.num == nr.num) {
         Some(at) => at,
         None => {
@@ -191,7 +204,11 @@ fn numbered(c: &Ctx, out: &mut String, p: &Paragraph, nr: ew_doc::props::NumRef,
     }
     let mut lead = String::new();
     paragraph(c, &mut lead, p);
-    open[at].items.push(Item { lead, rest: String::new(), after: "paragraph" });
+    open[at].items.push(Item {
+        lead,
+        rest: String::new(),
+        after: "paragraph",
+    });
 }
 
 fn open_list(doc: &Document, num: u32) -> OpenList {
@@ -199,7 +216,9 @@ fn open_list(doc: &Document, num: u32) -> OpenList {
     OpenList {
         num,
         ordered: n.is_some_and(|n| n.abstract_id != post::BULLET_ABSTRACT),
-        start: n.and_then(|n| n.start_overrides.first()).map_or(1, |(_, start)| *start),
+        start: n
+            .and_then(|n| n.start_overrides.first())
+            .map_or(1, |(_, start)| *start),
         items: Vec::new(),
     }
 }
@@ -211,7 +230,11 @@ fn close_list(out: &mut String, open: &mut [OpenList], list: OpenList) {
     }
     let mut node = String::new();
     node.push_str("{\"type\":");
-    node.push_str(if list.ordered { "\"orderedList\"" } else { "\"bulletList\"" });
+    node.push_str(if list.ordered {
+        "\"orderedList\""
+    } else {
+        "\"bulletList\""
+    });
     if list.ordered && list.start != 1 {
         let _ = write!(node, ",\"attrs\":{{\"start\":{}}}", list.start);
     }
@@ -248,12 +271,24 @@ fn paragraph(c: &Ctx, out: &mut String, p: &Paragraph) {
     let mut obj = 0;
     let mut buf = String::new();
     for (range, props) in p.run_ranges() {
-        let Some(text) = p.text.get(range) else { continue };
+        let Some(text) = p.text.get(range) else {
+            continue;
+        };
         let deleted = props.del.is_some();
         for ch in text.chars() {
             match ch {
                 OBJ => {
-                    text_node(out, p, style, base, &std::mem::take(&mut buf), props, &mut open, &mut wrote, &mut any);
+                    text_node(
+                        out,
+                        p,
+                        style,
+                        base,
+                        &std::mem::take(&mut buf),
+                        props,
+                        &mut open,
+                        &mut wrote,
+                        &mut any,
+                    );
                     if !deleted && let Some(o) = p.objects.get(obj) {
                         if open {
                             out.push_str("]},");
@@ -266,7 +301,17 @@ fn paragraph(c: &Ctx, out: &mut String, p: &Paragraph) {
                     obj += 1;
                 }
                 '\n' => {
-                    text_node(out, p, style, base, &std::mem::take(&mut buf), props, &mut open, &mut wrote, &mut any);
+                    text_node(
+                        out,
+                        p,
+                        style,
+                        base,
+                        &std::mem::take(&mut buf),
+                        props,
+                        &mut open,
+                        &mut wrote,
+                        &mut any,
+                    );
                     if !open {
                         para_head(out, p, style);
                         out.push_str(",\"content\":[");
@@ -283,7 +328,17 @@ fn paragraph(c: &Ctx, out: &mut String, p: &Paragraph) {
                 _ => {}
             }
         }
-        text_node(out, p, style, base, &std::mem::take(&mut buf), props, &mut open, &mut wrote, &mut any);
+        text_node(
+            out,
+            p,
+            style,
+            base,
+            &std::mem::take(&mut buf),
+            props,
+            &mut open,
+            &mut wrote,
+            &mut any,
+        );
     }
     if open {
         out.push_str("]},");
@@ -352,7 +407,9 @@ fn title(c: &Ctx, out: &mut String, blocks: &[Arc<Block>]) {
         let Block::Para(p) = &**block else { continue };
         let base = base_size(c.doc, p.props.style.as_deref());
         for (range, props) in p.run_ranges() {
-            let Some(text) = p.text.get(range) else { continue };
+            let Some(text) = p.text.get(range) else {
+                continue;
+            };
             if props.del.is_some() {
                 continue;
             }
@@ -421,7 +478,10 @@ fn marks(out: &mut String, props: &CharProps, base: f32) {
     if let Some(size) = props.size {
         let pct = snap(size, base);
         if pct != 100 {
-            let _ = write!(m, "{{\"type\":\"fontSize\",\"attrs\":{{\"size\":\"{pct}\"}}}},");
+            let _ = write!(
+                m,
+                "{{\"type\":\"fontSize\",\"attrs\":{{\"size\":\"{pct}\"}}}},"
+            );
         }
     }
     if let Some(TextColor::Rgb(c)) = props.color {
@@ -460,8 +520,12 @@ fn simple(m: &mut String, name: &str) {
 /// height hints the reader sizes them from (`nw`, `nh`, `ch`), so a canvas draft reopened without the DOM editor keeps the size
 /// it was saved at instead of falling back to 16:9.
 fn object(c: &Ctx, out: &mut String, o: &InlineObject) {
-    let Some((w, h, float)) = o.frame() else { return };
-    let Some(b) = float.r#box.as_ref() else { return };
+    let Some((w, h, float)) = o.frame() else {
+        return;
+    };
+    let Some(b) = float.r#box.as_ref() else {
+        return;
+    };
     let kind = match b.kind.as_str() {
         kind @ ("canvas" | "planChart" | "media") => kind,
         _ => return,
@@ -518,7 +582,7 @@ fn member<'a>(data: &'a str, key: &str) -> Option<&'a str> {
         while b.get(j).is_some_and(u8::is_ascii_whitespace) {
             j += 1;
         }
-        let vend = skip_value(b, j + usize::from(b.get(j) == Some(&b':'))) ?;
+        let vend = skip_value(b, j + usize::from(b.get(j) == Some(&b':')))?;
         if &body[i + 1..kend - 1] == key {
             return Some(body[j + usize::from(b.get(j) == Some(&b':'))..vend].trim());
         }
@@ -558,7 +622,10 @@ fn copy_members(out: &mut String, data: &str, key: &str) {
 /// An object's body, between its braces.
 fn body(data: &str) -> &str {
     let data = data.trim();
-    data.strip_prefix('{').and_then(|d| d.strip_suffix('}')).unwrap_or("").trim()
+    data.strip_prefix('{')
+        .and_then(|d| d.strip_suffix('}'))
+        .unwrap_or("")
+        .trim()
 }
 
 /// The end of the JSON string starting at `i`.
@@ -672,7 +739,7 @@ fn container(c: &Ctx, out: &mut String, ct: &Container) {
 }
 
 fn table(c: &Ctx, out: &mut String, t: &Table) {
-    let starts: Vec<Vec<usize>> = t.rows.iter().map(|r| cell_starts(r)).collect();
+    let starts: Vec<Vec<usize>> = t.rows.iter().map(cell_starts).collect();
     out.push_str("{\"type\":\"table\",\"content\":[");
     for (ri, row) in t.rows.iter().enumerate() {
         out.push_str("{\"type\":\"tableRow\",\"content\":[");
@@ -682,8 +749,12 @@ fn table(c: &Ctx, out: &mut String, t: &Table) {
             let span = cell.props.span.max(1);
             // A vertical merge's continuation cells are the cell above's rowspan, not cells of their own.
             if cell.props.vmerge != VMerge::Continue {
-                let rowspan = if cell.props.vmerge == VMerge::Restart { 1 + continues_below(&starts, &t.rows, ri, col) } else { 1 };
-                cell_node(c, out, cell, row, t, col, span, rowspan);
+                let rowspan = if cell.props.vmerge == VMerge::Restart {
+                    1 + continues_below(&starts, &t.rows, ri, col)
+                } else {
+                    1
+                };
+                cell_node(c, out, cell, t, col, span, rowspan);
                 cells += 1;
             }
             col += span as usize;
@@ -699,10 +770,25 @@ fn table(c: &Ctx, out: &mut String, t: &Table) {
     out.push_str("]},");
 }
 
-fn cell_node(c: &Ctx, out: &mut String, cell: &Cell, row: &Row, t: &Table, col: usize, span: u32, rowspan: u32) {
-    let head = cell.blocks.iter().any(|b| b.as_para().is_some_and(|p| p.props.style.as_deref() == Some(post::TABLE_HEAD)));
+fn cell_node(
+    c: &Ctx,
+    out: &mut String,
+    cell: &Cell,
+    t: &Table,
+    col: usize,
+    span: u32,
+    rowspan: u32,
+) {
+    let head = cell.blocks.iter().any(|b| {
+        b.as_para()
+            .is_some_and(|p| p.props.style.as_deref() == Some(post::TABLE_HEAD))
+    });
     out.push_str("{\"type\":");
-    out.push_str(if head { "\"tableHeader\"" } else { "\"tableCell\"" });
+    out.push_str(if head {
+        "\"tableHeader\""
+    } else {
+        "\"tableCell\""
+    });
     let mut attrs = String::new();
     if span > 1 {
         let _ = write!(attrs, "\"colspan\":{span},");
@@ -713,7 +799,16 @@ fn cell_node(c: &Ctx, out: &mut String, cell: &Cell, row: &Row, t: &Table, col: 
     // The forum keeps one width per column, and only for the cells the post gave one: a cell across several columns takes the
     // grid's columns it spans.
     if let Some(w) = cell.props.width {
-        let widths: Vec<f32> = if span == 1 { vec![w] } else { t.grid.iter().skip(col).take(span as usize).copied().collect() };
+        let widths: Vec<f32> = if span == 1 {
+            vec![w]
+        } else {
+            t.grid
+                .iter()
+                .skip(col)
+                .take(span as usize)
+                .copied()
+                .collect()
+        };
         attrs.push_str("\"colwidth\":[");
         for (i, w) in widths.iter().enumerate() {
             if i > 0 {
@@ -750,9 +845,14 @@ fn cell_starts(row: &Row) -> Vec<usize> {
 /// How many rows below `at` continue the vertical merge starting at column `col`.
 fn continues_below(starts: &[Vec<usize>], rows: &[Row], at: usize, col: usize) -> u32 {
     let mut n = 0;
-    for r in at + 1..rows.len() {
+    for (r, row) in rows.iter().enumerate().skip(at + 1) {
         let Some(cols) = starts.get(r) else { break };
-        let hit = rows[r].cells.iter().zip(cols).find(|(_, s)| **s == col).map(|(cell, _)| cell);
+        let hit = row
+            .cells
+            .iter()
+            .zip(cols)
+            .find(|(_, s)| **s == col)
+            .map(|(cell, _)| cell);
         match hit {
             Some(cell) if cell.props.vmerge == VMerge::Continue => n += 1,
             _ => break,
@@ -781,16 +881,21 @@ fn live(p: &Paragraph) -> bool {
     if p.runs.is_empty() {
         return p.mark.del.is_none();
     }
-    p.run_ranges().any(|(r, c)| c.del.is_none() && !r.is_empty())
+    p.run_ranges()
+        .any(|(r, c)| c.del.is_none() && !r.is_empty())
 }
 
 /// A code block's paragraphs as its lines: one line more for every paragraph after the first, and a line break inside one
 /// is a line of its own.
 fn code_line(block: &Arc<Block>) -> String {
-    let Block::Para(p) = &**block else { return String::new() };
+    let Block::Para(p) = &**block else {
+        return String::new();
+    };
     let mut out = String::new();
     for (range, props) in p.run_ranges() {
-        if props.del.is_none() && let Some(text) = p.text.get(range) {
+        if props.del.is_none()
+            && let Some(text) = p.text.get(range)
+        {
             out.extend(text.chars().filter(|c| *c != OBJ));
         }
     }
@@ -798,7 +903,10 @@ fn code_line(block: &Arc<Block>) -> String {
 }
 
 fn heading_level(style: &str) -> Option<u8> {
-    post::HEADINGS.iter().position(|s| *s == style).and_then(|i| u8::try_from(i + 1).ok())
+    post::HEADINGS
+        .iter()
+        .position(|s| *s == style)
+        .and_then(|i| u8::try_from(i + 1).ok())
 }
 
 fn align_name(a: Align) -> &'static str {
@@ -826,7 +934,10 @@ fn snap(size: f32, base: f32) -> u16 {
 
 /// The colour key nearest `c`, as the dark palette holds it: an exact colour keeps its own key.
 fn colour_key(c: Rgb) -> &'static str {
-    post::COLORS.iter().min_by_key(|(_, dark, _)| distance(*dark, c)).map_or("soft", |(key, _, _)| *key)
+    post::COLORS
+        .iter()
+        .min_by_key(|(_, dark, _)| distance(*dark, c))
+        .map_or("soft", |(key, _, _)| *key)
 }
 
 /// The highlight key whose blend is nearest `shade`: an exact blend keeps its own key.
@@ -878,4 +989,3 @@ fn number(out: &mut String, v: f32) {
         let _ = write!(out, "{r}");
     }
 }
-

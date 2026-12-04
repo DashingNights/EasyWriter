@@ -1,4 +1,6 @@
-use super::{Blocks, Deserialize, Document, Serialize};
+use std::collections::BTreeMap;
+
+use super::{Blocks, Deserialize, Document, IdSource, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
@@ -51,15 +53,84 @@ pub struct Revision {
 
 impl Revision {
     pub fn new(kind: RevisionKind, author: impl Into<String>, date: impl Into<String>) -> Revision {
-        Revision { kind, author: author.into(), date: date.into(), move_name: None, tag: None }
+        Revision {
+            kind,
+            author: author.into(),
+            date: date.into(),
+            move_name: None,
+            tag: None,
+        }
     }
 }
 
 impl Document {
     /// The move name of revision `idx`, when it is one end of a move.
     pub fn move_name(&self, idx: Option<u32>) -> Option<&str> {
-        idx.and_then(|i| self.revisions.get(i as usize)).and_then(|r| r.move_name.as_deref())
+        idx.and_then(|i| self.revisions.get(&i))
+            .and_then(|r| r.move_name.as_deref())
     }
+}
+
+/// Adds `r` to `revisions` under a key no record there has and returns it: the next number `id_source` gives when it is live, else
+/// one past the largest key (0 for the first). The one place a record is added: [`Document::add_revision`] is this on the
+/// document's own records, and a command that builds its records apart from the document (Compare, formatting changes) calls
+/// it on the map it builds.
+pub fn add_revision_to(
+    revisions: &mut BTreeMap<u32, Revision>,
+    id_source: &IdSource,
+    r: Revision,
+) -> u32 {
+    let key = id_source
+        .take_free(|n| revisions.contains_key(&n))
+        .or_else(|| {
+            super::free_id(
+                revisions.keys().next_back().copied(),
+                revisions.keys().copied(),
+                0,
+            )
+        })
+        .unwrap_or(u32::MAX);
+    revisions.insert(key, r);
+    key
+}
+
+/// Reads `revisions` as a map, or as the list schema 17 and older wrote (a record's key is its position).
+pub(crate) fn read_revisions<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<BTreeMap<u32, Revision>, D::Error> {
+    struct Records;
+    impl<'de> serde::de::Visitor<'de> for Records {
+        type Value = BTreeMap<u32, Revision>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a map of tracked-change records, or a list of them")
+        }
+
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut map: A,
+        ) -> Result<Self::Value, A::Error> {
+            let mut out = BTreeMap::new();
+            while let Some((key, record)) = map.next_entry::<u32, Revision>()? {
+                out.insert(key, record);
+            }
+            Ok(out)
+        }
+
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            mut seq: A,
+        ) -> Result<Self::Value, A::Error> {
+            let mut out = BTreeMap::new();
+            while let Some(record) = seq.next_element::<Revision>()? {
+                let key = u32::try_from(out.len())
+                    .map_err(|_| serde::de::Error::custom("too many tracked-change records"))?;
+                out.insert(key, record);
+            }
+            Ok(out)
+        }
+    }
+    d.deserialize_any(Records)
 }
 
 /// A building block (Insert › Quick Parts, AutoText…) kept in the document's glossary

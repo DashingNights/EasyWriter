@@ -4,6 +4,12 @@ use std::io::Write;
 
 use ew_doc::fill::Fill;
 use ew_doc::para::{Anchor, FloatAlign, NoteKind, ShapeKind, Wrap};
+use ew_doc::shape::{Geometry, LineEnd, Preset, PresetName, Shape, top_paint};
+
+/// A shape's outline colour: the main colour of its topmost outline paint.
+fn stroke_of(shape: &Shape) -> Option<Rgb> {
+    top_paint(&shape.stroke.paints).map(Fill::main_color)
+}
 use ew_doc::props::{Align, Border, BorderStyle, Rgb, TextColor, Underline, VMerge};
 use ew_doc::{Block, Document, InlineObject, Paragraph, RevisionKind};
 
@@ -14,16 +20,23 @@ const ROOT_RELS: &str = r#"<?xml version="1.0" encoding="UTF-8"?><Relationships 
 pub fn zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut zw = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     for (name, bytes) in entries {
-        zw.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+        zw.start_file(*name, zip::write::SimpleFileOptions::default())
+            .unwrap();
         zw.write_all(bytes).unwrap();
     }
     zw.finish().unwrap().into_inner()
 }
 
 fn rels(list: &[(&str, &str, &str)]) -> String {
-    let mut s = String::from(r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#);
+    let mut s = String::from(
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+    );
     for (id, ty, target) in list {
-        let ext = if target.starts_with("http") { r#" TargetMode="External""# } else { "" };
+        let ext = if target.starts_with("http") {
+            r#" TargetMode="External""#
+        } else {
+            ""
+        };
         s.push_str(&format!(
             r#"<Relationship Id="{id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{ty}" Target="{target}"{ext}/>"#
         ));
@@ -34,10 +47,15 @@ fn rels(list: &[(&str, &str, &str)]) -> String {
 
 /// A package with `body` as the document body and extra (path, content) parts.
 fn docx(body: &str, doc_rels: &[(&str, &str, &str)], extra: &[(&str, &str)]) -> Vec<u8> {
-    let doc = format!(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document {W_NS}><w:body>{body}</w:body></w:document>"#);
+    let doc = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document {W_NS}><w:body>{body}</w:body></w:document>"#
+    );
     let r = rels(doc_rels);
-    let mut entries: Vec<(&str, &[u8])> =
-        vec![("_rels/.rels", ROOT_RELS.as_bytes()), ("word/document.xml", doc.as_bytes()), ("word/_rels/document.xml.rels", r.as_bytes())];
+    let mut entries: Vec<(&str, &[u8])> = vec![
+        ("_rels/.rels", ROOT_RELS.as_bytes()),
+        ("word/document.xml", doc.as_bytes()),
+        ("word/_rels/document.xml.rels", r.as_bytes()),
+    ];
     for (p, c) in extra {
         entries.push((p, c.as_bytes()));
     }
@@ -75,7 +93,15 @@ fn repeated_style_ids_use_last() {
         assert_eq!(style.chr.small_caps, None);
         assert_eq!(style.para.space_before, Some(6.0));
         assert_eq!(style.para.space_after, None);
-        assert_eq!(document.styles.styles.iter().filter(|style| style.id == "Repeated").count(), 1);
+        assert_eq!(
+            document
+                .styles
+                .styles
+                .iter()
+                .filter(|style| style.id == "Repeated")
+                .count(),
+            1
+        );
         if round < 2 {
             document = ew_docx::read(&ew_docx::write(&document).unwrap()).unwrap();
         }
@@ -89,10 +115,22 @@ fn paragraph_default_presence_survives_repeated_saves() {
     for (defaults, present, after) in [
         ("", false, None),
         ("<w:docDefaults/>", false, None),
-        ("<w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val=\"22\"/></w:rPr></w:rPrDefault></w:docDefaults>", false, None),
+        (
+            "<w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val=\"22\"/></w:rPr></w:rPrDefault></w:docDefaults>",
+            false,
+            None,
+        ),
         ("<w:docDefaults><w:pPrDefault/></w:docDefaults>", true, None),
-        ("<w:docDefaults><w:pPrDefault><w:pPr/></w:pPrDefault></w:docDefaults>", true, None),
-        ("<w:docDefaults><w:pPrDefault><w:pPr><w:spacing w:after=\"160\"/></w:pPr></w:pPrDefault></w:docDefaults>", true, Some(8.0)),
+        (
+            "<w:docDefaults><w:pPrDefault><w:pPr/></w:pPrDefault></w:docDefaults>",
+            true,
+            None,
+        ),
+        (
+            "<w:docDefaults><w:pPrDefault><w:pPr><w:spacing w:after=\"160\"/></w:pPr></w:pPrDefault></w:docDefaults>",
+            true,
+            Some(8.0),
+        ),
     ] {
         let styles = format!(
             r#"<w:styles {W_NS}>{defaults}<w:style w:type="paragraph" w:styleId="Normal" w:default="1"><w:name w:val="Normal"/></w:style></w:styles>"#
@@ -109,7 +147,13 @@ fn paragraph_default_presence_survives_repeated_saves() {
             assert_eq!(xml.contains("<w:pPrDefault>"), present, "{defaults}");
             d = ew_docx::read(&bytes).unwrap();
             assert_eq!(d.styles.default_para.space_after, after);
-            assert_eq!(paras(&d).iter().map(|p| p.text.as_str()).collect::<Vec<_>>(), ["First", "Second"]);
+            assert_eq!(
+                paras(&d)
+                    .iter()
+                    .map(|p| p.text.as_str())
+                    .collect::<Vec<_>>(),
+                ["First", "Second"]
+            );
         }
     }
 }
@@ -124,8 +168,11 @@ fn zero_frame_keeps_normal_flow() {
             r#"<w:styles {W_NS}><w:docDefaults><w:pPrDefault><w:pPr>{frame}<w:spacing w:after="160"/></w:pPr></w:pPrDefault></w:docDefaults>
             <w:style w:type="paragraph" w:styleId="Framed"><w:name w:val="Framed"/><w:pPr>{sized}</w:pPr></w:style></w:styles>"#
         );
-        let header = format!(r#"<w:hdr {W_NS}><w:p><w:r><w:t>Header alpha</w:t></w:r></w:p><w:p><w:r><w:t>Header beta</w:t></w:r></w:p></w:hdr>"#);
-        let footer = format!(r#"<w:ftr {W_NS}><w:p><w:r><w:t>Footer delta</w:t></w:r></w:p></w:ftr>"#);
+        let header = format!(
+            r#"<w:hdr {W_NS}><w:p><w:r><w:t>Header alpha</w:t></w:r></w:p><w:p><w:r><w:t>Header beta</w:t></w:r></w:p></w:hdr>"#
+        );
+        let footer =
+            format!(r#"<w:ftr {W_NS}><w:p><w:r><w:t>Footer delta</w:t></w:r></w:p></w:ftr>"#);
         let body = format!(
             r#"<w:p><w:r><w:t>Body one</w:t></w:r></w:p>
             <w:p><w:pPr>{sized}</w:pPr><w:r><w:t>Direct frame</w:t></w:r></w:p>
@@ -135,25 +182,50 @@ fn zero_frame_keeps_normal_flow() {
         );
         let mut document = ew_docx::read(&docx(
             &body,
-            &[("styles", "styles", "styles.xml"), ("header", "header", "header1.xml"), ("footer", "footer", "footer1.xml")],
-            &[("word/styles.xml", &styles), ("word/header1.xml", &header), ("word/footer1.xml", &footer)],
+            &[
+                ("styles", "styles", "styles.xml"),
+                ("header", "header", "header1.xml"),
+                ("footer", "footer", "footer1.xml"),
+            ],
+            &[
+                ("word/styles.xml", &styles),
+                ("word/header1.xml", &header),
+                ("word/footer1.xml", &footer),
+            ],
         ))
         .unwrap();
         for pass in 0..=ROUND_TRIPS {
             let body = paras(&document);
             let resolved = document.styles.resolve_para(&body[0].props);
-            assert!(resolved.frame.is_none(), "document defaults never create a frame");
+            assert!(
+                resolved.frame.is_none(),
+                "document defaults never create a frame"
+            );
             assert!(document.styles.default_para.frame.is_none());
             let reset = body[3].props.frame.as_ref().unwrap();
-            assert_eq!((reset.w, reset.h), (Some(0.0), Some(0.0)), "the direct reset survives saving");
+            assert_eq!(
+                (reset.w, reset.h),
+                (Some(0.0), Some(0.0)),
+                "the direct reset survives saving"
+            );
             assert_eq!(resolved.space_after, 8.0);
             assert!(document.styles.resolve_para(&body[1].props).frame.is_some());
             assert!(document.styles.resolve_para(&body[2].props).frame.is_some());
             assert!(document.styles.resolve_para(&body[3].props).frame.is_none());
-            for id in [document.last_section.headers.default, document.last_section.footers.default] {
+            for id in [
+                document.last_section.headers.default,
+                document.last_section.footers.default,
+            ] {
                 for block in &document.parts.get(&id.unwrap()).unwrap().blocks {
                     let paragraph = block.as_para().unwrap();
-                    assert!(document.styles.resolve_para(&paragraph.props).frame.is_none(), "defaults do not frame headers or footers");
+                    assert!(
+                        document
+                            .styles
+                            .resolve_para(&paragraph.props)
+                            .frame
+                            .is_none(),
+                        "defaults do not frame headers or footers"
+                    );
                 }
             }
             if pass == ROUND_TRIPS {
@@ -166,28 +238,48 @@ fn zero_frame_keeps_normal_flow() {
 
 #[test]
 fn frame_zero_side_is_automatic() {
-    for (attrs, width, height) in
-        [(r#"w:w="0" w:h="1200""#, None, Some(60.0)), (r#"w:w="2400" w:h="0" w:hRule="exact""#, Some(120.0), None), ("", None, None)]
-    {
-        let document = read_body(&format!(r#"<w:p><w:pPr><w:framePr {attrs}/></w:pPr><w:r><w:t>Original automatic frame</w:t></w:r></w:p>"#));
+    for (attrs, width, height) in [
+        (r#"w:w="0" w:h="1200""#, None, Some(60.0)),
+        (r#"w:w="2400" w:h="0" w:hRule="exact""#, Some(120.0), None),
+        ("", None, None),
+    ] {
+        let document = read_body(&format!(
+            r#"<w:p><w:pPr><w:framePr {attrs}/></w:pPr><w:r><w:t>Original automatic frame</w:t></w:r></w:p>"#
+        ));
         let paragraph = paras(&document)[0];
-        let frame = document.styles.resolve_para(&paragraph.props).frame.unwrap();
+        let frame = document
+            .styles
+            .resolve_para(&paragraph.props)
+            .frame
+            .unwrap();
         assert_eq!((frame.w, frame.h), (width, height));
     }
 }
 
 #[test]
 fn omitted_paragraph_defaults_can_be_edited() {
-    let styles =
-        format!(r#"<w:styles {W_NS}><w:style w:type="paragraph" w:styleId="Normal" w:default="1"><w:name w:val="Normal"/></w:style></w:styles>"#);
-    let mut d = ew_docx::read(&docx("<w:p/>", &[("rId1", "styles", "styles.xml")], &[("word/styles.xml", &styles)])).unwrap();
+    let styles = format!(
+        r#"<w:styles {W_NS}><w:style w:type="paragraph" w:styleId="Normal" w:default="1"><w:name w:val="Normal"/></w:style></w:styles>"#
+    );
+    let mut d = ew_docx::read(&docx(
+        "<w:p/>",
+        &[("rId1", "styles", "styles.xml")],
+        &[("word/styles.xml", &styles)],
+    ))
+    .unwrap();
     assert!(!d.styles.default_para_present);
     d.styles_mut().default_para.space_after = Some(12.0);
     let again = ew_docx::read(&ew_docx::write(&d).unwrap()).unwrap();
     assert!(again.styles.default_para_present);
     assert_eq!(again.styles.default_para.space_after, Some(12.0));
     let new = Document::new();
-    assert_eq!(ew_docx::read(&ew_docx::write(&new).unwrap()).unwrap().styles.default_para, new.styles.default_para);
+    assert_eq!(
+        ew_docx::read(&ew_docx::write(&new).unwrap())
+            .unwrap()
+            .styles
+            .default_para,
+        new.styles.default_para
+    );
 }
 
 fn paras(d: &Document) -> Vec<&Paragraph> {
@@ -205,14 +297,21 @@ fn ref_links_keep_cached_results() {
     let again = ew_docx::read(&ew_docx::write(&d).unwrap()).unwrap();
     for doc in [&d, &again] {
         let p = paras(doc);
-        for (index, instr, cached, locked) in
-            [(0, r"REF destination \h", "Cached simple", true), (1, r"REF destination \w \h", "Cached complex", false)]
-        {
-            assert!(matches!(&p[index].objects[0], InlineObject::Field { instr: actual, result, locked: lock, .. }
-                if actual == instr && result == cached && *lock == locked));
+        for (index, instr, cached, locked) in [
+            (0, r"REF destination \h", "Cached simple", true),
+            (1, r"REF destination \w \h", "Cached complex", false),
+        ] {
+            assert!(
+                matches!(&p[index].objects[0], InlineObject::Field { instr: actual, result, locked: lock, .. }
+                if actual == instr && result == cached && *lock == locked)
+            );
         }
         assert_eq!(p[0].props_of_char(0).bold, Some(true));
-        assert!(doc.bookmarks().iter().any(|(name, _)| name == "destination"));
+        assert!(
+            doc.bookmarks()
+                .iter()
+                .any(|(name, _)| name == "destination")
+        );
     }
 }
 
@@ -274,7 +373,14 @@ fn toc_complex_field_spanning_paragraphs() {
     let p = paras(&d);
     assert_eq!(p.len(), 5);
     assert_eq!(p[0].text, "\u{FFFC}Intro\t\u{FFFC}");
-    assert_eq!(p[0].objects[0], InlineObject::FieldStart { instr: r#"TOC \o "1-3" \h \z \u"#.into(), locked: false, dirty: false });
+    assert_eq!(
+        p[0].objects[0],
+        InlineObject::FieldStart {
+            instr: r#"TOC \o "1-3" \h \z \u"#.into(),
+            locked: false,
+            dirty: false
+        }
+    );
     assert_eq!(
         p[0].objects[1],
         InlineObject::Field {
@@ -291,11 +397,28 @@ fn toc_complex_field_spanning_paragraphs() {
     assert_eq!(p[1].text, "Body\t2");
     assert_eq!(p[1].props_of_char(0).link.as_deref(), Some("#_Toc2"));
     assert_eq!(p[2].objects, vec![InlineObject::FieldEnd]);
-    assert_eq!(p[3].objects, vec![InlineObject::BookmarkStart { name: "_Toc1".into() }, InlineObject::BookmarkEnd { name: "_Toc1".into() }]);
+    assert_eq!(
+        p[3].objects,
+        vec![
+            InlineObject::BookmarkStart {
+                name: "_Toc1".into()
+            },
+            InlineObject::BookmarkEnd {
+                name: "_Toc1".into()
+            }
+        ]
+    );
     assert_eq!(p[4].plain_text(), "Page 7");
     assert_eq!(
         p[4].objects[0],
-        InlineObject::Field { instr: "PAGE".into(), result: "7".into(), locked: false, dirty: false, code: false, form: String::new() }
+        InlineObject::Field {
+            instr: "PAGE".into(),
+            result: "7".into(),
+            locked: false,
+            dirty: false,
+            code: false,
+            form: String::new()
+        }
     );
     // And it writes back out and reads the same.
     let again = ew_docx::read(&ew_docx::write(&d).unwrap()).unwrap();
@@ -318,15 +441,40 @@ fn hyperlink_runs_and_wrappers() {
     let d = ew_docx::read(&bytes).unwrap();
     let p = paras(&d);
     // The content control around "C" is kept (zero-width markers in the text).
-    assert_eq!(p[0].plain_text(), "siteXABC\u{F04A}\u{2011}\u{AD}\n\u{C}\u{E} e&T");
-    assert!(matches!(p[0].objects.first(), Some(InlineObject::ControlStart { .. })));
-    assert_eq!(p[0].props_of_char(0).link.as_deref(), Some("https://example.org/"));
+    assert_eq!(
+        p[0].plain_text(),
+        "siteXABC\u{F04A}\u{2011}\u{AD}\n\u{C}\u{E} e&T"
+    );
+    assert!(matches!(
+        p[0].objects.first(),
+        Some(InlineObject::ControlStart { .. })
+    ));
+    assert_eq!(
+        p[0].props_of_char(0).link.as_deref(),
+        Some("https://example.org/")
+    );
     assert_eq!(p[0].props_of_char(0).style.as_deref(), Some("Hyperlink"));
-    assert_eq!(p[0].props_of_char(4).link.as_deref(), Some("https://example.org/#frag"));
+    assert_eq!(
+        p[0].props_of_char(4).link.as_deref(),
+        Some("https://example.org/#frag")
+    );
     let sym_off = p[0].text.find('\u{F04A}').unwrap();
-    assert_eq!(p[0].props_of_char(sym_off).sym_font.as_deref(), Some("Wingdings"), "the symbol keeps its own font");
+    assert_eq!(
+        p[0].props_of_char(sym_off).sym_font.as_deref(),
+        Some("Wingdings"),
+        "the symbol keeps its own font"
+    );
     let t = p[0].props_of_char(p[0].text.len() - 1);
-    assert_eq!((t.bold, t.italic, t.caps, t.strike, t.color), (Some(false), Some(false), Some(false), Some(true), Some(TextColor::Auto)));
+    assert_eq!(
+        (t.bold, t.italic, t.caps, t.strike, t.color),
+        (
+            Some(false),
+            Some(false),
+            Some(false),
+            Some(true),
+            Some(TextColor::Auto)
+        )
+    );
     assert_eq!(p[1].plain_text(), "in block sdt");
 }
 
@@ -347,7 +495,10 @@ fn symbol_font_text_reads_as_unicode_and_round_trips_unchanged() {
     assert_eq!(p[0].plain_text(), "Done \u{F0FC}J\u{F061}\u{F061}");
     // …read (copied, exported as text) as the symbols shown.
     assert_eq!(p[0].shown_text(), "Done \u{2713}\u{263A}\u{3B1}\u{2714}");
-    assert_eq!(d.shown_text(ew_doc::StoryRef::Body), "Done \u{2713}\u{263A}\u{3B1}\u{2714}");
+    assert_eq!(
+        d.shown_text(ew_doc::StoryRef::Body),
+        "Done \u{2713}\u{263A}\u{3B1}\u{2714}"
+    );
     // A round trip keeps the original characters and fonts.
     let again = ew_docx::read(&ew_docx::write(&d).unwrap()).unwrap();
     let q = paras(&again);
@@ -359,7 +510,9 @@ fn symbol_font_text_reads_as_unicode_and_round_trips_unchanged() {
 fn sym_elements(bytes: &[u8]) -> Vec<String> {
     let parts = unzip(bytes);
     let xml = String::from_utf8_lossy(parts.get("word/document.xml").unwrap()).to_string();
-    xml.match_indices("<w:sym ").map(|(i, _)| xml[i..].split("/>").next().unwrap().to_string() + "/>").collect()
+    xml.match_indices("<w:sym ")
+        .map(|(i, _)| xml[i..].split("/>").next().unwrap().to_string() + "/>")
+        .collect()
 }
 
 #[test]
@@ -369,15 +522,31 @@ fn a_sym_character_keeps_its_symbol_font_when_the_text_font_changes() {
     let body = r#"<w:p><w:r><w:t>a</w:t></w:r><w:r><w:sym w:font="Wingdings" w:char="F0FC"/></w:r><w:r><w:t>b</w:t></w:r></w:p>"#;
     let mut d = ew_docx::read(&docx(body, &[], &[])).unwrap();
     let len = paras(&d)[0].text.len();
-    d.format_range(&ew_doc::Pos::body(0, 0), &ew_doc::Pos::body(0, len), &|c| c.font = Some("Times New Roman".into())).unwrap();
+    d.format_range(
+        &ew_doc::Pos::body(0, 0),
+        &ew_doc::Pos::body(0, len),
+        &|c| c.font = Some("Times New Roman".into()),
+    )
+    .unwrap();
     let p = paras(&d)[0];
-    assert_eq!(p.plain_text(), "a\u{F0FC}b", "the stored character is unchanged");
-    assert_eq!(p.props_of_char(1).font.as_deref(), Some("Times New Roman"), "the run font did change");
+    assert_eq!(
+        p.plain_text(),
+        "a\u{F0FC}b",
+        "the stored character is unchanged"
+    );
+    assert_eq!(
+        p.props_of_char(1).font.as_deref(),
+        Some("Times New Roman"),
+        "the run font did change"
+    );
     assert_eq!(p.shown_text(), "a\u{2713}b");
     assert_eq!(d.shown_text(ew_doc::StoryRef::Body), "a\u{2713}b");
     // Written back as a `w:sym` in its symbol font, so Word shows the symbol too.
     let bytes = ew_docx::write(&d).unwrap();
-    assert_eq!(sym_elements(&bytes), vec![r#"<w:sym w:font="Wingdings" w:char="F0FC"/>"#.to_string()]);
+    assert_eq!(
+        sym_elements(&bytes),
+        vec![r#"<w:sym w:font="Wingdings" w:char="F0FC"/>"#.to_string()]
+    );
     let again = ew_docx::read(&bytes).unwrap();
     let q = paras(&again)[0];
     assert_eq!(q.plain_text(), "a\u{F0FC}b");
@@ -392,22 +561,40 @@ fn a_sym_character_round_trips_as_w_sym() {
     let bytes = ew_docx::write(&d).unwrap();
     assert_eq!(
         sym_elements(&bytes),
-        vec![r#"<w:sym w:font="Wingdings" w:char="F0FC"/>"#.to_string(), r#"<w:sym w:font="Symbol" w:char="F061"/>"#.to_string()]
+        vec![
+            r#"<w:sym w:font="Wingdings" w:char="F0FC"/>"#.to_string(),
+            r#"<w:sym w:font="Symbol" w:char="F061"/>"#.to_string()
+        ]
     );
     let again = ew_docx::read(&bytes).unwrap();
     assert_eq!(paras(&again)[0].shown_text(), "Done \u{2713}\u{3B1}");
-    assert_eq!(sym_elements(&ew_docx::write(&again).unwrap()), sym_elements(&bytes));
+    assert_eq!(
+        sym_elements(&ew_docx::write(&again).unwrap()),
+        sym_elements(&bytes)
+    );
 }
 
 #[test]
 fn hostile_sym_fonts_never_panic() {
     // Built in the model (an XML file couldn't even hold some of these names).
     let huge = "W".repeat(100_000);
-    for font in ["", " ", "\u{1}", huge.as_str(), "Wingdings\u{FFFF}", "<&\"'>"] {
+    for font in [
+        "",
+        " ",
+        "\u{1}",
+        huge.as_str(),
+        "Wingdings\u{FFFF}",
+        "<&\"'>",
+    ] {
         let mut d = Document::from_text("a\u{F0FC}\u{1}\u{1F600}b");
         let len = paras(&d)[0].text.len();
         let f = font.to_string();
-        d.format_range(&ew_doc::Pos::body(0, 0), &ew_doc::Pos::body(0, len), &|c| c.sym_font = Some(f.clone())).unwrap();
+        d.format_range(
+            &ew_doc::Pos::body(0, 0),
+            &ew_doc::Pos::body(0, len),
+            &|c| c.sym_font = Some(f.clone()),
+        )
+        .unwrap();
         let _ = d.shown_text(ew_doc::StoryRef::Body);
         let bytes = ew_docx::write(&d).unwrap();
         let _ = ew_docx::read(&bytes).unwrap();
@@ -418,8 +605,16 @@ fn hostile_sym_fonts_never_panic() {
 fn only_printable_characters_are_written_as_w_sym() {
     // `w:sym` holds a character code from U+0020 (the reader drops lower ones), like `w:t`.
     let mut d = Document::from_text("a\u{7}");
-    d.format_range(&ew_doc::Pos::body(0, 0), &ew_doc::Pos::body(0, 2), &|c| c.sym_font = Some("Wingdings".into())).unwrap();
-    assert_eq!(sym_elements(&ew_docx::write(&d).unwrap()), vec![r#"<w:sym w:font="Wingdings" w:char="0061"/>"#.to_string()]);
+    d.format_range(
+        &ew_doc::Pos::body(0, 0),
+        &ew_doc::Pos::body(0, 2),
+        &|c| c.sym_font = Some("Wingdings".into()),
+    )
+    .unwrap();
+    assert_eq!(
+        sym_elements(&ew_docx::write(&d).unwrap()),
+        vec![r#"<w:sym w:font="Wingdings" w:char="0061"/>"#.to_string()]
+    );
 }
 
 #[test]
@@ -430,7 +625,10 @@ fn pcl6_symbol_roundtrip() {
     for doc in [&d, &again] {
         let p = paras(doc)[0];
         assert_eq!(p.text, "\u{F0B3}");
-        assert_eq!(p.props_of_char(0).sym_font.as_deref(), Some("Symbol (PCL6)"));
+        assert_eq!(
+            p.props_of_char(0).sym_font.as_deref(),
+            Some("Symbol (PCL6)")
+        );
         assert_eq!(p.shown_text(), "≥");
     }
 }
@@ -460,8 +658,13 @@ fn alternate_content_choice_and_fallback() {
     let d = read_body(body);
     let p = paras(&d);
     match &p[0].objects[0] {
-        InlineObject::Shape { kind, w, h, float, story, .. } => {
-            assert_eq!((*kind, *w, *h), (ShapeKind::TextBox, 72.0, 36.0));
+        o @ InlineObject::Shape {
+            w, h, float, story, ..
+        } => {
+            assert_eq!(
+                (o.shape_kind(), *w, *h),
+                (Some(ShapeKind::TextBox), 72.0, 36.0)
+            );
             assert_eq!(float.wrap, Wrap::Square);
             assert_eq!(float.x, 10.0);
             assert_eq!(float.dist, 1.0);
@@ -485,20 +688,38 @@ fn table_look_bitmask_and_legacy_merges() {
 <w:tbl><w:tblPr><w:tblLook w:firstRow="0" w:lastRow="1" w:firstColumn="1" w:lastColumn="0" w:noHBand="1" w:noVBand="0"/></w:tblPr><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl>
 <w:p/>"#;
     let d = read_body(body);
-    let Block::Table(t) = &*d.body[0] else { panic!() };
+    let Block::Table(t) = &*d.body[0] else {
+        panic!()
+    };
     assert_eq!(t.props.width_pct, Some(100.0));
     assert_eq!(t.props.align, Some(Align::Center));
     let l = t.props.look;
-    assert!(l.header_row && l.first_column && l.banded_rows && !l.banded_columns && !l.total_row && !l.last_column);
+    assert!(
+        l.header_row
+            && l.first_column
+            && l.banded_rows
+            && !l.banded_columns
+            && !l.total_row
+            && !l.last_column
+    );
     assert_eq!(t.rows[0].cells.len(), 2);
     assert_eq!(t.rows[0].cells[0].span(), 2);
     assert_eq!(t.rows[0].cells[1].props.vmerge, VMerge::Restart);
     assert_eq!(t.rows[1].cells[1].props.vmerge, VMerge::Continue);
     assert_eq!(t.rows[1].props.height, Some(20.0));
     assert_eq!(t.grid, vec![100.0, 100.0, 100.0]);
-    let Block::Table(t2) = &*d.body[1] else { panic!() };
+    let Block::Table(t2) = &*d.body[1] else {
+        panic!()
+    };
     let l = t2.props.look;
-    assert!(!l.header_row && l.total_row && l.first_column && !l.last_column && !l.banded_rows && l.banded_columns);
+    assert!(
+        !l.header_row
+            && l.total_row
+            && l.first_column
+            && !l.last_column
+            && !l.banded_rows
+            && l.banded_columns
+    );
 }
 
 #[test]
@@ -570,21 +791,28 @@ fn assert_imported_styles(d: &Document) {
     assert!(h.builtin && h.quick);
     assert_eq!(h.chr.font.as_deref(), Some("Major Face"));
     assert!(d.styles.get("Normal").is_some());
-    assert_eq!(d.styles.get("Fancy").unwrap().based_on, None, "self-reference dropped");
+    assert_eq!(
+        d.styles.get("Fancy").unwrap().based_on,
+        None,
+        "self-reference dropped"
+    );
     assert!(!d.styles.get("Fancy").unwrap().builtin);
     assert_eq!(d.styles.default_chr.font.as_deref(), Some("Minor Face"));
     assert_eq!(d.styles.default_chr.size, Some(11.0));
     let g = d.styles.get("Grid").unwrap().table.as_ref().unwrap();
-    assert_eq!(g.header_fill, Some(ew_doc::Rgb(0x44, 0x72, 0xC4)));
+    assert_eq!(g.header_fill, Some(ew_doc::Rgb(0x44, 0x72, 0xc4)));
     assert_eq!(g.header_chr.bold, Some(true));
-    assert_eq!(d.settings.theme_colors[4], ew_doc::Rgb(0x44, 0x72, 0xC4));
+    assert_eq!(d.settings.theme_colors[4], ew_doc::Rgb(0x44, 0x72, 0xc4));
     assert_eq!(d.settings.major_font, "Major Face");
 }
 
 fn assert_imported_numbering_and_settings(d: &Document) {
     // Numbering.
     let lv = d.numbering.level(2, 0).unwrap();
-    assert_eq!((lv.start, lv.text.as_str(), lv.indent, lv.hanging, lv.align), (3, "%1)", 36.0, 18.0, Align::Right));
+    assert_eq!(
+        (lv.start, lv.text.as_str(), lv.indent, lv.hanging, lv.align),
+        (3, "%1)", 36.0, 18.0, Align::Right)
+    );
     let lv1 = d.numbering.level(2, 1).unwrap();
     assert_eq!(lv1.chr.font.as_deref(), Some("Courier New"));
     assert_eq!(lv1.suffix, ew_doc::numbering::LevelSuffix::Space);
@@ -592,29 +820,63 @@ fn assert_imported_numbering_and_settings(d: &Document) {
     // Settings.
     assert!(d.settings.track_changes && d.settings.even_odd_headers);
     assert_eq!(d.settings.default_tab, 35.4);
-    assert_eq!(d.settings.footnote_format, ew_doc::section::NumFormat::LowerRoman);
+    assert_eq!(
+        d.settings.footnote_format,
+        ew_doc::section::NumFormat::LowerRoman
+    );
     // A hostile start is clamped, an unknown position left out.
     let fp = d.settings.footnote_pr;
-    assert_eq!((fp.pos, fp.num_start, fp.num_restart), (None, Some(1), Some(ew_doc::section::NoteRestart::EachPage)));
+    assert_eq!(
+        (fp.pos, fp.num_start, fp.num_restart),
+        (
+            None,
+            Some(1),
+            Some(ew_doc::section::NoteRestart::EachPage)
+        )
+    );
 }
 
 fn assert_imported_body_and_metadata(d: &Document) {
     // Body.
     let p = paras(d);
     assert_eq!(p[0].props.style.as_deref(), Some("1"));
-    assert_eq!(p[0].props.numbering, Some(ew_doc::props::NumRef { num: 2, level: 1 }));
+    assert_eq!(
+        p[0].props.numbering,
+        Some(ew_doc::props::NumRef { num: 2, level: 1 })
+    );
     assert_eq!(p[0].props_of_char(4).font.as_deref(), Some("Major Face"));
     match &p[0].objects[..] {
-        [InlineObject::CommentStart { id: 5 }, InlineObject::NoteRef { kind: NoteKind::Footnote, id, .. }, InlineObject::CommentEnd { id: 5 }] => {
+        [
+            InlineObject::CommentStart { id: 5 },
+            InlineObject::NoteRef {
+                kind: NoteKind::Footnote,
+                id,
+                ..
+            },
+            InlineObject::CommentEnd { id: 5 },
+        ] => {
             let note = d.parts.get(id).unwrap().blocks[0].as_para().unwrap();
             assert_eq!(note.text, format!("{} Note text", ew_doc::para::OBJ));
-            assert_eq!(note.objects, vec![InlineObject::NoteRef { kind: NoteKind::Footnote, id: *id, custom: String::new() }]);
+            assert_eq!(
+                note.objects,
+                vec![InlineObject::NoteRef {
+                    kind: NoteKind::Footnote,
+                    id: *id,
+                    custom: String::new()
+                }]
+            );
         }
         o => panic!("{o:?}"),
     }
     let c = d.comments.get(&5).unwrap();
     assert_eq!((c.author.as_str(), c.initials.as_str()), ("Zed", "Z"));
-    assert_eq!(d.parts.get(&c.part).unwrap().blocks[0].as_para().unwrap().text, "Look");
+    assert_eq!(
+        d.parts.get(&c.part).unwrap().blocks[0]
+            .as_para()
+            .unwrap()
+            .text,
+        "Look"
+    );
     assert_eq!(p[1].props.style.as_deref(), Some("Normal"));
     assert_eq!(p[1].text, "newold");
     assert_eq!(d.revisions.len(), 2);
@@ -626,7 +888,10 @@ fn assert_imported_body_and_metadata(d: &Document) {
     assert_eq!((s.page_w, s.page_h), (841.9, 595.3));
     assert!(!s.title_page);
     let hid = s.headers.default.unwrap();
-    assert_eq!(d.parts.get(&hid).unwrap().blocks[0].as_para().unwrap().text, "H");
+    assert_eq!(
+        d.parts.get(&hid).unwrap().blocks[0].as_para().unwrap().text,
+        "H"
+    );
     assert_eq!(d.core.title, "Doc Title");
     assert_eq!(d.core.revision, 3);
 }
@@ -641,27 +906,45 @@ fn table_style_whole_table_shading_and_margins() {
  <w:style w:type="table" w:styleId="Whole"><w:name w:val="Whole"/><w:basedOn w:val="Base"/><w:rPr><w:b/></w:rPr><w:tblStylePr w:type="wholeTable"><w:pPr><w:jc w:val="center"/></w:pPr><w:rPr><w:color w:val="1F4E79"/></w:rPr><w:tcPr><w:shd w:val="clear" w:color="auto" w:fill="DDEBF7"/></w:tcPr></w:tblStylePr><w:tblStylePr w:type="bogus"/><w:tblStylePr/></w:style>
 </w:styles>"#
     );
-    let bytes = docx("<w:p/>", &[("rId1", "styles", "styles.xml")], &[("word/styles.xml", &styles)]);
+    let bytes = docx(
+        "<w:p/>",
+        &[("rId1", "styles", "styles.xml")],
+        &[("word/styles.xml", &styles)],
+    );
     let d = ew_docx::read(&bytes).unwrap();
     let base = d.styles.get("Base").unwrap();
     let parts = base.table.as_ref().unwrap();
-    assert_eq!(parts.fill, Some(ew_doc::Rgb(0xEE, 0xEE, 0xEE)));
+    assert_eq!(parts.fill, Some(ew_doc::Rgb(0xee, 0xee, 0xee)));
     assert_eq!(parts.cell_margins, Some([1.0, 14.4, 0.0, 14.4]));
     let whole = d.styles.get("Whole").unwrap();
     assert_eq!(whole.para.align, Some(Align::Center));
     assert_eq!(whole.chr.bold, Some(true));
-    assert_eq!(whole.chr.color, Some(TextColor::Rgb(ew_doc::Rgb(0x1F, 0x4E, 0x79))));
-    assert_eq!(whole.table.as_ref().unwrap().fill, Some(ew_doc::Rgb(0xDD, 0xEB, 0xF7)));
+    assert_eq!(
+        whole.chr.color,
+        Some(TextColor::Rgb(ew_doc::Rgb(0x1f, 0x4e, 0x79)))
+    );
+    assert_eq!(
+        whole.table.as_ref().unwrap().fill,
+        Some(ew_doc::Rgb(0xdd, 0xeb, 0xf7))
+    );
     assert_eq!(whole.table.as_ref().unwrap().cell_margins, None);
     let merged = d.styles.table_style("Whole").unwrap();
     assert_eq!(merged.para.space_after, Some(0.0), "from Base");
     assert_eq!(merged.para.align, Some(Align::Center));
-    assert_eq!(merged.parts.fill, Some(ew_doc::Rgb(0xDD, 0xEB, 0xF7)));
-    assert_eq!(merged.parts.cell_margins, Some([1.0, 14.4, 0.0, 14.4]), "from Base");
+    assert_eq!(merged.parts.fill, Some(ew_doc::Rgb(0xdd, 0xeb, 0xf7)));
+    assert_eq!(
+        merged.parts.cell_margins,
+        Some([1.0, 14.4, 0.0, 14.4]),
+        "from Base"
+    );
 }
 
 fn gallery_ids(styles: &str) -> Vec<String> {
-    let bytes = docx("<w:p/>", &[("rId1", "styles", "styles.xml")], &[("word/styles.xml", styles)]);
+    let bytes = docx(
+        "<w:p/>",
+        &[("rId1", "styles", "styles.xml")],
+        &[("word/styles.xml", styles)],
+    );
     let d = ew_docx::read(&bytes).unwrap();
     d.styles.gallery().iter().map(|s| s.id.clone()).collect()
 }
@@ -678,7 +961,14 @@ fn styles_without_qformat_get_the_default_gallery() {
 </w:styles>"#
     );
     let ids = gallery_ids(&styles);
-    for id in ["Normal", "NoSpacing", "Heading1", "Heading2", "Title", "Subtitle"] {
+    for id in [
+        "Normal",
+        "NoSpacing",
+        "Heading1",
+        "Heading2",
+        "Title",
+        "Subtitle",
+    ] {
         assert!(ids.iter().any(|i| i == id), "{id} in {ids:?}");
     }
 }
@@ -695,7 +985,10 @@ fn custom_style_named_like_a_quick_builtin_is_not_quick() {
     );
     let ids = gallery_ids(&styles);
     assert!(ids.iter().any(|i| i == "Normal"), "{ids:?}");
-    assert!(!ids.iter().any(|i| i == "MyTitle" || i == "Title"), "{ids:?}");
+    assert!(
+        !ids.iter().any(|i| i == "MyTitle" || i == "Title"),
+        "{ids:?}"
+    );
 }
 
 /// A file that uses `w:qFormat` (Word's own) keeps exactly the gallery it says.
@@ -731,17 +1024,35 @@ fn note_marks_reference_their_own_note() {
         note("footnote", "footnoteRef", "Footnote", 1, "First."),
         note("footnote", "footnoteRef", "Footnote", 3, "Third."),
     );
-    let endnotes = format!(r#"<w:endnotes {W_NS}>{}{}</w:endnotes>"#, sep("endnote"), note("endnote", "endnoteRef", "Endnote", 1, "End."));
+    let endnotes = format!(
+        r#"<w:endnotes {W_NS}>{}{}</w:endnotes>"#,
+        sep("endnote"),
+        note("endnote", "endnoteRef", "Endnote", 1, "End.")
+    );
     // A mark outside a note (here in the body) refers to nothing.
     let body = r#"<w:p><w:r><w:footnoteRef/><w:t>A</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r><w:r><w:footnoteReference w:id="2"/></w:r><w:r><w:footnoteReference w:id="3"/></w:r><w:r><w:endnoteReference w:id="1"/></w:r></w:p>"#;
     let bytes = docx(
         body,
-        &[("rId1", "footnotes", "footnotes.xml"), ("rId2", "endnotes", "endnotes.xml")],
-        &[("word/footnotes.xml", &footnotes), ("word/endnotes.xml", &endnotes)],
+        &[
+            ("rId1", "footnotes", "footnotes.xml"),
+            ("rId2", "endnotes", "endnotes.xml"),
+        ],
+        &[
+            ("word/footnotes.xml", &footnotes),
+            ("word/endnotes.xml", &endnotes),
+        ],
     );
     let d = ew_docx::read(&bytes).unwrap();
     let p = paras(&d)[0];
-    assert_eq!(p.text.chars().filter(|c| *c == ew_doc::para::OBJ).count(), 4, "{:?}", p.objects);
+    assert_eq!(
+        p.text
+            .chars()
+            .filter(|c| *c == ew_doc::para::OBJ)
+            .count(),
+        4,
+        "{:?}",
+        p.objects
+    );
     let refs: Vec<(NoteKind, u32)> = p
         .objects
         .iter()
@@ -753,9 +1064,21 @@ fn note_marks_reference_their_own_note() {
     let first_para = |id: u32| d.parts.get(&id).unwrap().blocks[0].as_para().unwrap();
     for (kind, id) in [refs[0], refs[2], refs[3]] {
         let n = first_para(id);
-        assert_eq!(n.objects, vec![InlineObject::NoteRef { kind, id, custom: String::new() }], "note {id}");
+        assert_eq!(
+            n.objects,
+            vec![InlineObject::NoteRef {
+                kind,
+                id,
+                custom: String::new()
+            }],
+            "note {id}"
+        );
         assert!(n.text.starts_with(ew_doc::para::OBJ), "{:?}", n.text);
-        let style = if kind == NoteKind::Footnote { "FootnoteReference" } else { "EndnoteReference" };
+        let style = if kind == NoteKind::Footnote {
+            "FootnoteReference"
+        } else {
+            "EndnoteReference"
+        };
         assert_eq!(n.props_of_char(0).style.as_deref(), Some(style));
     }
     assert_eq!(first_para(refs[0].1).plain_text(), " First.");
@@ -774,10 +1097,18 @@ fn empty_tbl_borders_elements_leave_sides_unset() {
         r#"<w:styles {W_NS}><w:style w:type="table" w:styleId="TS"><w:name w:val="TS"/><w:tblPr><w:tblBorders><w:top w:val="single" w:sz="2" w:color="000000"/><w:left w:val="single" w:sz="2" w:color="000000"/><w:bottom w:val="single" w:sz="2" w:color="000000"/><w:right w:val="single" w:sz="2" w:color="000000"/><w:insideH w:val="single" w:sz="2" w:color="000000"/><w:insideV w:val="single" w:sz="2" w:color="000000"/></w:tblBorders></w:tblPr></w:style></w:styles>"#
     );
     let body = r#"<w:tbl><w:tblPr><w:tblStyle w:val="TS"/><w:tblBorders></w:tblBorders></w:tblPr><w:tblGrid><w:gridCol w:w="4000"/><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcBorders></w:tcBorders></w:tcPr><w:p/></w:tc><w:tc><w:tcPr><w:tcBorders></w:tcBorders></w:tcPr><w:p/></w:tc></w:tr></w:tbl>"#;
-    let d = ew_docx::read(&docx(body, &[("rId1", "styles", "styles.xml")], &[("word/styles.xml", &styles)])).unwrap();
+    let d = ew_docx::read(&docx(
+        body,
+        &[("rId1", "styles", "styles.xml")],
+        &[("word/styles.xml", &styles)],
+    ))
+    .unwrap();
     let t = d.body.iter().find_map(|b| b.as_table()).unwrap();
     assert_eq!(t.props.borders, Some(ew_doc::props::Borders::default()));
-    assert_eq!(t.rows[0].cells[0].props.borders, Some(ew_doc::props::Borders::default()));
+    assert_eq!(
+        t.rows[0].cells[0].props.borders,
+        Some(ew_doc::props::Borders::default())
+    );
     let parts = d.styles.get("TS").unwrap().table.clone().unwrap();
     let b = parts.borders.unwrap();
     assert!(b.top.is_some() && b.between.is_some() && b.inside_v.is_some());
@@ -794,12 +1125,28 @@ fn a_style_defined_twice_is_its_last_definition() {
 <w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:rPr><w:b/><w:color w:val="0000FF"/><w:sz w:val="24"/></w:rPr></w:style>
 </w:styles>"#
     );
-    let body = r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Probe</w:t></w:r></w:p>"#;
-    let d = ew_docx::read(&docx(body, &[("rId1", "styles", "styles.xml")], &[("word/styles.xml", &styles)])).unwrap();
-    assert_eq!(d.styles.styles.iter().filter(|s| s.id == "Heading1").count(), 1);
+    let body =
+        r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Probe</w:t></w:r></w:p>"#;
+    let d = ew_docx::read(&docx(
+        body,
+        &[("rId1", "styles", "styles.xml")],
+        &[("word/styles.xml", &styles)],
+    ))
+    .unwrap();
+    assert_eq!(
+        d.styles
+            .styles
+            .iter()
+            .filter(|s| s.id == "Heading1")
+            .count(),
+        1
+    );
     let h = d.styles.get("Heading1").unwrap();
-    assert_eq!((h.chr.bold, h.chr.italic, h.chr.size), (Some(true), None, Some(12.0)));
-    assert_eq!(h.chr.color, Some(TextColor::Rgb(Rgb(0, 0, 0xFF))));
+    assert_eq!(
+        (h.chr.bold, h.chr.italic, h.chr.size),
+        (Some(true), None, Some(12.0))
+    );
+    assert_eq!(h.chr.color, Some(TextColor::Rgb(Rgb(0, 0, 0xff))));
     assert_eq!(h.para.align, None, "nothing kept from the first definition");
 }
 
@@ -818,15 +1165,43 @@ fn localized_toc_style_ids_take_the_engine_ids() {
 <w:style w:type="paragraph" w:styleId="Sumrio3"><w:name w:val="toc 3"/></w:style>
 </w:styles>"#
     );
-    let p = |st: &str| format!(r#"<w:p><w:pPr><w:pStyle w:val="{st}"/></w:pPr><w:r><w:t>{st}</w:t></w:r></w:p>"#);
-    let body = ["CabealhodoSumrio", "Sumrio1", "Sumrio2", "Sumrio3"].map(p).concat();
-    let d = ew_docx::read(&docx(&body, &[("rId1", "styles", "styles.xml")], &[("word/styles.xml", &styles)])).unwrap();
+    let p = |st: &str| {
+        format!(r#"<w:p><w:pPr><w:pStyle w:val="{st}"/></w:pPr><w:r><w:t>{st}</w:t></w:r></w:p>"#)
+    };
+    let body = ["CabealhodoSumrio", "Sumrio1", "Sumrio2", "Sumrio3"]
+        .map(p)
+        .concat();
+    let d = ew_docx::read(&docx(
+        &body,
+        &[("rId1", "styles", "styles.xml")],
+        &[("word/styles.xml", &styles)],
+    ))
+    .unwrap();
     let ids: Vec<Option<&str>> = paras(&d).iter().map(|p| p.props.style.as_deref()).collect();
-    assert_eq!(ids, [Some("TOCHeading"), Some("TOC1"), Some("TOC2"), Some("Sumrio3")]);
+    assert_eq!(
+        ids,
+        [
+            Some("TOCHeading"),
+            Some("TOC1"),
+            Some("TOC2"),
+            Some("Sumrio3")
+        ]
+    );
     let toc2 = d.styles.get("TOC2").unwrap();
-    assert_eq!((toc2.name.as_str(), toc2.based_on.as_deref(), toc2.para.indent_left), ("TOC 2", Some("TOC1"), Some(11.0)));
+    assert_eq!(
+        (
+            toc2.name.as_str(),
+            toc2.based_on.as_deref(),
+            toc2.para.indent_left
+        ),
+        ("TOC 2", Some("TOC1"), Some(11.0))
+    );
     assert_eq!(d.styles.get("TOC1").unwrap().para.space_after, Some(5.0));
-    assert!(d.styles.get("Sumrio1").is_none() && d.styles.get("TOC3").is_some() && d.styles.get("Sumrio3").is_some());
+    assert!(
+        d.styles.get("Sumrio1").is_none()
+            && d.styles.get("TOC3").is_some()
+            && d.styles.get("Sumrio3").is_some()
+    );
 }
 
 #[test]
@@ -837,7 +1212,10 @@ fn vml_image_and_inline_drawing() {
 <w:r><w:drawing><wp:inline><wp:extent cx="1270000" cy="635000"/><wp:docPr id="3" name="P" descr="alt text"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:blipFill><a:blip r:embed="rIdImg"/><a:srcRect l="10000"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>
 <w:r><w:drawing><wp:inline><wp:extent cx="1" cy="1"/><a:graphic><a:graphicData><pic:pic><pic:blipFill><a:blip r:embed="rIdMissing"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#;
     let doc = format!(r#"<w:document {W_NS}><w:body>{body}</w:body></w:document>"#);
-    let r = rels(&[("rIdImg", "image", "media/pic.png"), ("rIdMissing", "image", "media/nope.png")]);
+    let r = rels(&[
+        ("rIdImg", "image", "media/pic.png"),
+        ("rIdMissing", "image", "media/nope.png"),
+    ]);
     let bytes = zip(&[
         ("_rels/.rels", ROOT_RELS.as_bytes()),
         ("word/document.xml", doc.as_bytes()),
@@ -848,9 +1226,31 @@ fn vml_image_and_inline_drawing() {
     let p = paras(&d);
     assert_eq!(p[0].objects.len(), 2);
     match (&p[0].objects[0], &p[0].objects[1]) {
-        (InlineObject::Image { media: m1, w: w1, h: h1, alt: a1, .. }, InlineObject::Image { media: m2, w: w2, h: h2, alt: a2, crop, .. }) => {
-            assert_eq!((m1.as_str(), *w1, *h1, a1.as_str()), ("pic.png", 72.0, 36.0, "vml pic"));
-            assert_eq!((m2.as_str(), *w2, *h2, a2.as_str()), ("pic.png", 100.0, 50.0, "alt text"));
+        (
+            InlineObject::Image {
+                media: m1,
+                w: w1,
+                h: h1,
+                alt: a1,
+                ..
+            },
+            InlineObject::Image {
+                media: m2,
+                w: w2,
+                h: h2,
+                alt: a2,
+                crop,
+                ..
+            },
+        ) => {
+            assert_eq!(
+                (m1.as_str(), *w1, *h1, a1.as_str()),
+                ("pic.png", 72.0, 36.0, "vml pic")
+            );
+            assert_eq!(
+                (m2.as_str(), *w2, *h2, a2.as_str()),
+                ("pic.png", 100.0, 50.0, "alt text")
+            );
             assert_eq!(crop[0], 0.1);
         }
         o => panic!("{o:?}"),
@@ -870,10 +1270,16 @@ fn pictures_read_keep_what_they_are_drawn_from_in_step() {
             r#"<w:r><w:drawing><wp:inline><wp:extent cx="127000" cy="127000"/><wp:docPr id="1" name="P"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:blipFill><a:blip r:embed="rIdImg">{live}<a:extLst><a:ext uri="{{BEBA8EAE-BF5A-486C-A8C5-ECC9F3942E4B}}"><a14:imgProps xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main"><a14:imgLayer r:embed="rIdOrig">{fx}</a14:imgLayer></a14:imgProps></a:ext></a:extLst></a:blip></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"#
         )
     };
-    let corrected = pic("", r#"<a14:imgEffect><a14:brightnessContrast bright="40000"/></a14:imgEffect>"#);
+    let corrected = pic(
+        "",
+        r#"<a14:imgEffect><a14:brightnessContrast bright="40000"/></a14:imgEffect>"#,
+    );
     let body = format!("<w:p>{corrected}{}</w:p>", pic("<a:grayscl/>", ""));
     let doc = format!(r#"<w:document {W_NS}><w:body>{body}</w:body></w:document>"#);
-    let r = rels(&[("rIdImg", "image", "media/pic.png"), ("rIdOrig", "image", "media/orig.png")]);
+    let r = rels(&[
+        ("rIdImg", "image", "media/pic.png"),
+        ("rIdOrig", "image", "media/orig.png"),
+    ]);
     let bytes = zip(&[
         ("_rels/.rels", ROOT_RELS.as_bytes()),
         ("word/document.xml", doc.as_bytes()),
@@ -887,7 +1293,11 @@ fn pictures_read_keep_what_they_are_drawn_from_in_step() {
         .objects
         .iter()
         .map(|o| match o {
-            InlineObject::Image { float, .. } => (float.in_step(), float.layer().map(|l| d.media[l].to_vec()), float.adjust().brightness),
+            InlineObject::Image { float, .. } => (
+                float.in_step(),
+                float.layer().map(|l| d.media[l].to_vec()),
+                float.adjust().brightness,
+            ),
             o => panic!("{o:?}"),
         })
         .collect();
@@ -905,13 +1315,25 @@ fn chart_and_diagram_drawings_are_graphic_objects() {
     let body = format!(
         "<w:p>{}{}</w:p>",
         drawing("http://schemas.openxmlformats.org/drawingml/2006/chart", ""),
-        drawing("http://schemas.openxmlformats.org/drawingml/2006/diagram", r#"<a:blip r:embed="rIdImg"/>"#)
+        drawing(
+            "http://schemas.openxmlformats.org/drawingml/2006/diagram",
+            r#"<a:blip r:embed="rIdImg"/>"#
+        )
     );
     let d = read_body(&body);
     let p = paras(&d);
     assert_eq!(p[0].objects.len(), 2);
     match (&p[0].objects[0], &p[0].objects[1]) {
-        (InlineObject::Graphic { w: w1, h: h1, alt, graphic: g1, .. }, InlineObject::Graphic { graphic: g2, .. }) => {
+        (
+            InlineObject::Graphic {
+                w: w1,
+                h: h1,
+                alt,
+                graphic: g1,
+                ..
+            },
+            InlineObject::Graphic { graphic: g2, .. },
+        ) => {
             assert_eq!((*w1, *h1, alt.as_str()), (216.0, 144.0, "sales"));
             assert_eq!(g1.kind, ew_doc::graphic::GraphicKind::Chart);
             assert_eq!(g2.kind, ew_doc::graphic::GraphicKind::Diagram);
@@ -932,10 +1354,24 @@ fn a_text_box_s_style_font_colour_is_read() {
     };
     let style = r#"<wps:style><a:lnRef idx="2"><a:srgbClr val="000000"/></a:lnRef><a:fillRef idx="1"><a:srgbClr val="203040"/></a:fillRef><a:effectRef idx="0"><a:srgbClr val="000000"/></a:effectRef><a:fontRef idx="minor"><a:srgbClr val="FFFFFF"/></a:fontRef></wps:style>"#;
     let d = read_body(&format!("<w:p>{}{}</w:p>", shape(style), shape("")));
-    let boxes: Vec<_> =
-        paras(&d)[0].objects.iter().filter_map(|o| if let InlineObject::Shape { story: Some(id), .. } = o { Some(*id) } else { None }).collect();
-    let [styled, plain] = boxes.as_slice() else { panic!("{boxes:?}") };
-    assert_eq!(d.parts[styled].body.auto_color, Some(Rgb(0xFF, 0xFF, 0xFF)));
+    let boxes: Vec<_> = paras(&d)[0]
+        .objects
+        .iter()
+        .filter_map(|o| {
+            if let InlineObject::Shape {
+                story: Some(id), ..
+            } = o
+            {
+                Some(*id)
+            } else {
+                None
+            }
+        })
+        .collect();
+    let [styled, plain] = boxes.as_slice() else {
+        panic!("{boxes:?}")
+    };
+    assert_eq!(d.parts[styled].body.auto_color, Some(Rgb(0xff, 0xff, 0xff)));
     assert_eq!(d.parts[plain].body.auto_color, None);
 }
 
@@ -947,22 +1383,42 @@ fn a_chart_part_is_built_once_and_only_through_a_chart_relationship() {
             r#"<w:r><w:drawing><wp:inline><wp:extent cx="2743200" cy="1828800"/><wp:docPr id="5" name="G"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="{id}"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"#
         )
     };
-    let body = format!("<w:p>{}{}{}</w:p>", drawing("rIdChart"), drawing("rIdChart"), drawing("rIdNotChart"));
+    let body = format!(
+        "<w:p>{}{}{}</w:p>",
+        drawing("rIdChart"),
+        drawing("rIdChart"),
+        drawing("rIdNotChart")
+    );
     let bytes = docx(
         &body,
-        &[("rIdChart", "chart", "charts/chart1.xml"), ("rIdNotChart", "image", "charts/chart1.xml")],
+        &[
+            ("rIdChart", "chart", "charts/chart1.xml"),
+            ("rIdNotChart", "image", "charts/chart1.xml"),
+        ],
         &[("word/charts/chart1.xml", chart)],
     );
     let d = ew_docx::read(&bytes).unwrap();
     let graphics: Vec<_> = paras(&d)[0]
         .objects
         .iter()
-        .filter_map(|o| if let InlineObject::Graphic { graphic, .. } = o { Some(graphic.clone()) } else { None })
+        .filter_map(|o| {
+            if let InlineObject::Graphic { graphic, .. } = o {
+                Some(graphic.clone())
+            } else {
+                None
+            }
+        })
         .collect();
     assert_eq!(graphics.len(), 3);
     assert!(!graphics[0].items.is_empty(), "the chart is drawn");
-    assert!(std::sync::Arc::ptr_eq(&graphics[0], &graphics[1]), "one build for both references");
-    assert!(graphics[2].items.is_empty(), "an image relationship is not a chart");
+    assert!(
+        std::sync::Arc::ptr_eq(&graphics[0], &graphics[1]),
+        "one build for both references"
+    );
+    assert!(
+        graphics[2].items.is_empty(),
+        "an image relationship is not a chart"
+    );
 }
 
 #[test]
@@ -973,7 +1429,10 @@ fn strict_namespace_and_bad_numbers() {
 <w:tbl><w:tblGrid><w:gridCol w:w="-5"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:gridSpan w:val="99999"/></w:tcPr><w:p/></w:tc></w:tr></w:tbl>
 <w:sectPr><w:pgSz w:w="0" w:h="x"/><w:cols w:num="-3"/><w:pgNumType w:start="-1" w:fmt="klingon"/></w:sectPr>
 </w:body></w:document>"#;
-    let bytes = zip(&[("_rels/.rels", ROOT_RELS.as_bytes()), ("word/document.xml", doc.as_bytes())]);
+    let bytes = zip(&[
+        ("_rels/.rels", ROOT_RELS.as_bytes()),
+        ("word/document.xml", doc.as_bytes()),
+    ]);
     let d = ew_docx::read(&bytes).unwrap();
     let p = paras(&d);
     assert_eq!(p[0].text, "strict");
@@ -985,7 +1444,9 @@ fn strict_namespace_and_bad_numbers() {
     assert_eq!(c.size, None);
     assert_eq!(c.scale, Some(600.0));
     assert_eq!(c.color, None);
-    let Block::Table(t) = &*d.body[1] else { panic!() };
+    let Block::Table(t) = &*d.body[1] else {
+        panic!()
+    };
     assert_eq!(t.rows[0].cells[0].span(), 63);
     assert_eq!(d.last_section.page_w, 612.0);
     assert_eq!(d.last_section.columns.count, 1);
@@ -1015,7 +1476,17 @@ fn unbalanced_fields_and_markers() {
             form: String::new()
         }]
     );
-    assert_eq!(p[2].objects, vec![InlineObject::BookmarkStart { name: "between".into() }, InlineObject::BookmarkEnd { name: "between".into() }]);
+    assert_eq!(
+        p[2].objects,
+        vec![
+            InlineObject::BookmarkStart {
+                name: "between".into()
+            },
+            InlineObject::BookmarkEnd {
+                name: "between".into()
+            }
+        ]
+    );
     assert_eq!(p[2].plain_text(), "after");
 }
 
@@ -1062,7 +1533,11 @@ fn header_self_reference_and_escaping_targets() {
     let hdr_rels = rels(&[("rId1", "header", "header1.xml")]);
     let body = r#"<w:p><w:r><w:drawing><wp:inline><a:graphic><a:graphicData><pic:pic><pic:blipFill><a:blip r:embed="rIdEvil"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p><w:sectPr><w:headerReference w:type="default" r:id="rIdH"/><w:headerReference w:type="even" r:id="rIdH"/><w:footerReference w:type="first" r:id="rIdNone"/></w:sectPr>"#;
     let doc = format!(r#"<w:document {W_NS}><w:body>{body}</w:body></w:document>"#);
-    let r = rels(&[("rIdH", "header", "header1.xml"), ("rIdEvil", "image", "../../../../etc/passwd"), ("rIdNone", "footer", "missing.xml")]);
+    let r = rels(&[
+        ("rIdH", "header", "header1.xml"),
+        ("rIdEvil", "image", "../../../../etc/passwd"),
+        ("rIdNone", "footer", "missing.xml"),
+    ]);
     let bytes = zip(&[
         ("_rels/.rels", ROOT_RELS.as_bytes()),
         ("word/document.xml", doc.as_bytes()),
@@ -1084,14 +1559,23 @@ fn with_settings(settings: Option<&str>) -> Document {
         None => read_body(body),
         Some(inner) => {
             let s = format!(r#"<w:settings {W_NS}>{inner}</w:settings>"#);
-            ew_docx::read(&docx(body, &[("rId1", "settings", "settings.xml")], &[("word/settings.xml", &s)])).unwrap()
+            ew_docx::read(&docx(
+                body,
+                &[("rId1", "settings", "settings.xml")],
+                &[("word/settings.xml", &s)],
+            ))
+            .unwrap()
         }
     }
 }
 
 #[test]
 fn table_contextual_spacing_compatibility_flag_is_read() {
-    assert!(!with_settings(None).settings.allow_space_of_same_style_in_table);
+    assert!(
+        !with_settings(None)
+            .settings
+            .allow_space_of_same_style_in_table
+    );
     for (flag, expected) in [
         ("", false),
         (r#"<w:allowSpaceOfSameStyleInTable w:val="0"/>"#, false),
@@ -1099,26 +1583,49 @@ fn table_contextual_spacing_compatibility_flag_is_read() {
         (r#"<w:allowSpaceOfSameStyleInTable w:val="1"/>"#, true),
     ] {
         let settings = format!("<w:compat>{flag}</w:compat>");
-        assert_eq!(with_settings(Some(&settings)).settings.allow_space_of_same_style_in_table, expected, "{flag}");
+        assert_eq!(
+            with_settings(Some(&settings))
+                .settings
+                .allow_space_of_same_style_in_table,
+            expected,
+            "{flag}"
+        );
     }
 }
 
 #[test]
 fn compatibility_mode_is_read_and_defaults_to_word_2007() {
     let compat = |v: &str| {
-        format!(r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="{v}"/></w:compat>"#)
+        format!(
+            r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="{v}"/></w:compat>"#
+        )
     };
     assert_eq!(with_settings(Some(&compat("15"))).settings.compat_mode, 15);
     assert_eq!(with_settings(Some(&compat("14"))).settings.compat_mode, 14);
     // Unnamed, out of range or junk values.
-    assert_eq!(with_settings(Some("<w:compat/>")).settings.compat_mode, ew_doc::LEGACY_COMPAT_MODE);
-    assert_eq!(with_settings(None).settings.compat_mode, ew_doc::LEGACY_COMPAT_MODE);
+    assert_eq!(
+        with_settings(Some("<w:compat/>")).settings.compat_mode,
+        ew_doc::LEGACY_COMPAT_MODE
+    );
+    assert_eq!(
+        with_settings(None).settings.compat_mode,
+        ew_doc::LEGACY_COMPAT_MODE
+    );
     assert_eq!(with_settings(Some(&compat("-3"))).settings.compat_mode, 11);
-    assert_eq!(with_settings(Some(&compat("99999"))).settings.compat_mode, 99);
-    assert_eq!(with_settings(Some(&compat("abc"))).settings.compat_mode, ew_doc::LEGACY_COMPAT_MODE);
+    assert_eq!(
+        with_settings(Some(&compat("99999"))).settings.compat_mode,
+        99
+    );
+    assert_eq!(
+        with_settings(Some(&compat("abc"))).settings.compat_mode,
+        ew_doc::LEGACY_COMPAT_MODE
+    );
     // Another vendor's setting of the same name is ignored.
     let other = r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="urn:example" w:val="15"/></w:compat>"#;
-    assert_eq!(with_settings(Some(other)).settings.compat_mode, ew_doc::LEGACY_COMPAT_MODE);
+    assert_eq!(
+        with_settings(Some(other)).settings.compat_mode,
+        ew_doc::LEGACY_COMPAT_MODE
+    );
 }
 
 #[test]
@@ -1128,8 +1635,14 @@ fn line_rule_is_read_case_insensitively() {
         r#"<w:p><w:pPr><w:spacing w:line="280" w:lineRule="atleast"/></w:pPr><w:r><w:t>x</w:t></w:r></w:p><w:p><w:pPr><w:spacing w:line="300" w:lineRule="EXACT"/></w:pPr></w:p>"#,
     );
     let p = paras(&d);
-    assert_eq!(p[0].props.line_spacing, Some(ew_doc::props::LineSpacing::AtLeast(14.0)));
-    assert_eq!(p[1].props.line_spacing, Some(ew_doc::props::LineSpacing::Exactly(15.0)));
+    assert_eq!(
+        p[0].props.line_spacing,
+        Some(ew_doc::props::LineSpacing::AtLeast(14.0))
+    );
+    assert_eq!(
+        p[1].props.line_spacing,
+        Some(ew_doc::props::LineSpacing::Exactly(15.0))
+    );
 }
 
 /// #2329: Word 2024 saves strict OOXML with the line height written out with a unit
@@ -1146,11 +1659,22 @@ fn strict_line_heights_with_a_unit_are_read_as_point_multiples() {
         panic!("auto line spacing: {:?}", p[0].props.line_spacing)
     };
     assert!((m - 278.0 / 240.0).abs() < 1e-5, "{m}");
-    assert_eq!(p[0].props.space_after, Some(8.0), "the unit form of w:after too");
-    assert_eq!(p[1].props.line_spacing, Some(ew_doc::props::LineSpacing::Exactly(13.9)), "exact keeps reading it as points");
+    assert_eq!(
+        p[0].props.space_after,
+        Some(8.0),
+        "the unit form of w:after too"
+    );
+    assert_eq!(
+        p[1].props.line_spacing,
+        Some(ew_doc::props::LineSpacing::Exactly(13.9)),
+        "exact keeps reading it as points"
+    );
     // Saves as the transitional 240ths form and reads back the same multiple.
     let again = ew_docx::read(&ew_docx::write(&d).unwrap()).unwrap();
-    let Some(ew_doc::props::LineSpacing::Multiple(m2)) = paras(&again)[0].props.line_spacing else { panic!("multiple after a save") };
+    let Some(ew_doc::props::LineSpacing::Multiple(m2)) = paras(&again)[0].props.line_spacing
+    else {
+        panic!("multiple after a save")
+    };
     assert!((m2 - m).abs() < 1e-5, "{m2} vs {m}");
 }
 
@@ -1160,7 +1684,15 @@ fn char_border_reads_and_nil_resolves_off() {
         r#"<w:p><w:r><w:rPr><w:bdr w:val="single" w:sz="8" w:space="1" w:color="FF0000"/></w:rPr><w:t>a</w:t></w:r><w:r><w:rPr><w:bdr w:val="nil"/></w:rPr><w:t>b</w:t></w:r></w:p>"#,
     );
     let p = paras(&d)[0];
-    assert_eq!(p.props_of_char(0).border, Some(Border { style: BorderStyle::Single, width: 1.0, color: Some(Rgb(0xFF, 0, 0)), space: 1.0 }));
+    assert_eq!(
+        p.props_of_char(0).border,
+        Some(Border {
+            style: BorderStyle::Single,
+            width: 1.0,
+            color: Some(Rgb(0xff, 0, 0)),
+            space: 1.0
+        })
+    );
     let nil = p.props_of_char(1);
     assert_eq!(nil.border.map(|b| b.style), Some(BorderStyle::None));
     assert_eq!(d.styles.resolve_char(None, nil).border, None);
@@ -1186,12 +1718,41 @@ fn anchor_alignment_reference_areas_and_distances() {
     );
     let d = read_body(&body);
     let p = paras(&d);
-    let floats: Vec<_> =
-        p[0].objects.iter().filter_map(|o| if let InlineObject::Shape { float, .. } = o { Some(float.clone()) } else { None }).collect();
-    let [a, b] = floats.as_slice() else { panic!("{floats:?}") };
-    assert_eq!((a.h_rel, a.h_align, a.v_rel, a.v_align, a.y), (Anchor::Margin, Some(FloatAlign::Center), Anchor::TopMargin, None, -1.0));
+    let floats: Vec<_> = p[0]
+        .objects
+        .iter()
+        .filter_map(|o| {
+            if let InlineObject::Shape { float, .. } = o {
+                Some(float.clone())
+            } else {
+                None
+            }
+        })
+        .collect();
+    let [a, b] = floats.as_slice() else {
+        panic!("{floats:?}")
+    };
+    assert_eq!(
+        (a.h_rel, a.h_align, a.v_rel, a.v_align, a.y),
+        (
+            Anchor::Margin,
+            Some(FloatAlign::Center),
+            Anchor::TopMargin,
+            None,
+            -1.0
+        )
+    );
     assert_eq!((a.dist, a.dist_top, a.dist_bottom), (9.0, 2.0, 4.0));
-    assert_eq!((b.h_rel, b.h_align, b.x, b.v_rel, b.v_align), (Anchor::LeftMargin, None, 5.0, Anchor::Line, Some(FloatAlign::End)));
+    assert_eq!(
+        (b.h_rel, b.h_align, b.x, b.v_rel, b.v_align),
+        (
+            Anchor::LeftMargin,
+            None,
+            5.0,
+            Anchor::Line,
+            Some(FloatAlign::End)
+        )
+    );
     assert_eq!((b.dist, b.dist_top, b.dist_bottom), (0.0, 0.0, 0.0));
 }
 
@@ -1202,21 +1763,42 @@ fn anchor_stacking_order_is_read_and_kept() {
             r#"<w:r><w:drawing><wp:anchor behindDoc="0" {z}><wp:positionH relativeFrom="column"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent cx="127000" cy="127000"/><wp:wrapNone/><wp:docPr id="1" name="S"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:spPr><a:prstGeom prst="rect"/></wps:spPr></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>"#
         )
     };
-    let body = format!("<w:p>{}{}{}</w:p>", shape(r#"relativeHeight="251660288""#), shape(r#"relativeHeight="251657214""#), shape(""));
+    let body = format!(
+        "<w:p>{}{}{}</w:p>",
+        shape(r#"relativeHeight="251660288""#),
+        shape(r#"relativeHeight="251657214""#),
+        shape("")
+    );
     let zs = |d: &Document| -> Vec<u32> {
-        paras(d)[0].objects.iter().filter_map(|o| if let InlineObject::Shape { float, .. } = o { Some(float.z) } else { None }).collect()
+        paras(d)[0]
+            .objects
+            .iter()
+            .filter_map(|o| {
+                if let InlineObject::Shape { float, .. } = o {
+                    Some(float.z)
+                } else {
+                    None
+                }
+            })
+            .collect()
     };
     let d = read_body(&body);
     assert_eq!(zs(&d), [251660288, 251657214, 0]);
     let again = ew_docx::read(&ew_docx::write(&d).unwrap()).unwrap();
     let z = zs(&again);
     assert_eq!(&z[..2], &[251660288, 251657214]);
-    assert!(z[2] > 0, "an object without one gets an order on saving: {z:?}");
+    assert!(
+        z[2] > 0,
+        "an object without one gets an order on saving: {z:?}"
+    );
 }
 
 #[test]
 fn documents_without_a_compatibility_mode_are_laid_out_as_word_2007() {
-    assert_eq!(read_body("<w:p/>").settings.compat_mode, ew_doc::LEGACY_COMPAT_MODE);
+    assert_eq!(
+        read_body("<w:p/>").settings.compat_mode,
+        ew_doc::LEGACY_COMPAT_MODE
+    );
 }
 
 #[test]
@@ -1230,12 +1812,23 @@ fn style_rfonts_without_ascii_inherits_doc_defaults_font() {
 </w:styles>"#
     );
     let body = r#"<w:p><w:r><w:t>Plain</w:t></w:r></w:p><w:p><w:r><w:rPr><w:rFonts w:hint="eastAsia" w:eastAsia="SimSun"/></w:rPr><w:t>漢字</w:t></w:r></w:p>"#;
-    let d = ew_docx::read(&docx(body, &[("rId1", "styles", "styles.xml")], &[("word/styles.xml", &styles)])).unwrap();
+    let d = ew_docx::read(&docx(
+        body,
+        &[("rId1", "styles", "styles.xml")],
+        &[("word/styles.xml", &styles)],
+    ))
+    .unwrap();
     assert_eq!(d.styles.get("Normal").unwrap().chr.font, None);
     let ps = paras(&d);
-    let rc = |p: &Paragraph| d.styles.resolve_char(p.props.style.as_deref(), &p.runs[0].props);
+    let rc = |p: &Paragraph| {
+        d.styles
+            .resolve_char(p.props.style.as_deref(), &p.runs[0].props)
+    };
     assert_eq!(rc(ps[0]).font, "Calibri");
-    assert_eq!((rc(ps[1]).font.as_str(), rc(ps[1]).font_ea.as_deref()), ("Calibri", Some("SimSun")));
+    assert_eq!(
+        (rc(ps[1]).font.as_str(), rc(ps[1]).font_ea.as_deref()),
+        ("Calibri", Some("SimSun"))
+    );
 }
 
 #[test]
@@ -1249,12 +1842,27 @@ fn hinted_east_asian_or_cs_font_does_not_replace_the_latin_font() {
 </w:styles>"#
     );
     let body = r#"<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:rPr><w:rFonts w:eastAsia="宋体" w:hint="eastAsia"/></w:rPr><w:t>corn straw</w:t></w:r><w:r><w:rPr><w:rFonts w:cs="Arial" w:hint="cs"/></w:rPr><w:t>model fluids</w:t></w:r></w:p>"#;
-    let d = ew_docx::read(&docx(body, &[("rId1", "styles", "styles.xml")], &[("word/styles.xml", &styles)])).unwrap();
+    let d = ew_docx::read(&docx(
+        body,
+        &[("rId1", "styles", "styles.xml")],
+        &[("word/styles.xml", &styles)],
+    ))
+    .unwrap();
     let p = paras(&d)[0];
-    let ea = d.styles.resolve_char(p.props.style.as_deref(), &p.runs[0].props);
-    assert_eq!((ea.font.as_str(), ea.font_ea.as_deref()), ("Times New Roman", Some("宋体")));
-    let cs = d.styles.resolve_char(p.props.style.as_deref(), &p.runs[1].props);
-    assert_eq!((cs.font.as_str(), cs.font_cs.as_str()), ("Times New Roman", "Arial"));
+    let ea = d
+        .styles
+        .resolve_char(p.props.style.as_deref(), &p.runs[0].props);
+    assert_eq!(
+        (ea.font.as_str(), ea.font_ea.as_deref()),
+        ("Times New Roman", Some("宋体"))
+    );
+    let cs = d
+        .styles
+        .resolve_char(p.props.style.as_deref(), &p.runs[1].props);
+    assert_eq!(
+        (cs.font.as_str(), cs.font_cs.as_str()),
+        ("Times New Roman", "Arial")
+    );
 }
 
 #[test]
@@ -1273,16 +1881,42 @@ fn bare_break_directly_in_paragraph() {
 #[test]
 fn vml_textpath_in_header_is_the_watermark() {
     let read = |shape: &str, in_header: bool| {
-        let pict = format!("<w:p><w:r><w:t>Header label</w:t></w:r><w:r><w:pict>{shape}</w:pict></w:r></w:p>");
-        let header = format!(r#"<w:hdr {W_NS}>{}</w:hdr>"#, if in_header { pict.as_str() } else { "<w:p/>" });
+        let pict = format!(
+            "<w:p><w:r><w:t>Header label</w:t></w:r><w:r><w:pict>{shape}</w:pict></w:r></w:p>"
+        );
+        let header = format!(
+            r#"<w:hdr {W_NS}>{}</w:hdr>"#,
+            if in_header { pict.as_str() } else { "<w:p/>" }
+        );
         let body = format!(
             r#"{}<w:p><w:r><w:t>Body</w:t></w:r></w:p><w:sectPr><w:headerReference w:type="default" r:id="rIdH"/></w:sectPr>"#,
             if in_header { "" } else { pict.as_str() }
         );
-        let d = ew_docx::read(&docx(&body, &[("rIdH", "header", "header1.xml")], &[("word/header1.xml", &header)])).unwrap();
+        let d = ew_docx::read(&docx(
+            &body,
+            &[("rIdH", "header", "header1.xml")],
+            &[("word/header1.xml", &header)],
+        ))
+        .unwrap();
         let hid = d.last_section.headers.default.unwrap();
-        let header_objects = d.parts.get(&hid).unwrap().blocks.iter().filter_map(|b| b.as_para()).map(|p| p.objects.len()).sum::<usize>();
-        let header_text = d.parts.get(&hid).unwrap().blocks.first().and_then(|b| b.as_para()).map(|p| p.text.clone()).unwrap_or_default();
+        let header_objects = d
+            .parts
+            .get(&hid)
+            .unwrap()
+            .blocks
+            .iter()
+            .filter_map(|b| b.as_para())
+            .map(|p| p.objects.len())
+            .sum::<usize>();
+        let header_text = d
+            .parts
+            .get(&hid)
+            .unwrap()
+            .blocks
+            .first()
+            .and_then(|b| b.as_para())
+            .map(|p| p.text.clone())
+            .unwrap_or_default();
         (d.settings.watermark.clone(), header_objects, header_text)
     };
 
@@ -1290,7 +1924,10 @@ fn vml_textpath_in_header_is_the_watermark() {
     let word = r##"<v:shape id="PowerPlusWaterMarkObject1" o:spid="_x0000_s1025" type="#_x0000_t136" style="position:absolute;margin-left:0;margin-top:0;width:412.4pt;height:247.4pt;rotation:315;z-index:-251657216;mso-position-horizontal:center;mso-position-horizontal-relative:margin;mso-position-vertical:center;mso-position-vertical-relative:margin" o:allowincell="f" fillcolor="silver" stroked="f"><v:fill opacity=".5"/><v:textpath style="font-family:&quot;Calibri Light&quot;;font-size:1pt" string="CONFIDENTIAL"/></v:shape>"##;
     let (wm, objects, text) = read(word, true);
     let wm = wm.expect("watermark");
-    assert_eq!((wm.text.as_str(), wm.font.as_str(), wm.color), ("CONFIDENTIAL", "Calibri Light", Rgb(0xC0, 0xC0, 0xC0)));
+    assert_eq!(
+        (wm.text.as_str(), wm.font.as_str(), wm.color),
+        ("CONFIDENTIAL", "Calibri Light", Rgb(0xc0, 0xc0, 0xc0))
+    );
     assert!(wm.diagonal && wm.semitransparent, "{wm:?}");
     // Consumed: not also drawn as a shape in the header, whose text stays.
     assert_eq!((objects, text.as_str()), (0, "Header label"));
@@ -1299,14 +1936,23 @@ fn vml_textpath_in_header_is_the_watermark() {
     let gray = r##"<v:shape id="WaterMark" type="#_x0000_t136" style="width:500pt;height:100pt;margin-top:0;margin-left:0;mso-position-horizontal:center;mso-position-horizontal-relative:page;mso-position-vertical:center;mso-position-vertical-relative:page;position:absolute;rotation:-40" fillcolor="gray" strokecolor="gray"><v:textpath style="font-family:Arial" string="BOZZA"/></v:shape>"##;
     let wm = read(gray, true).0.expect("watermark");
     assert_eq!(
-        (wm.text.as_str(), wm.font.as_str(), wm.color, wm.diagonal, wm.semitransparent),
+        (
+            wm.text.as_str(),
+            wm.font.as_str(),
+            wm.color,
+            wm.diagonal,
+            wm.semitransparent
+        ),
         ("BOZZA", "Arial", Rgb(0x80, 0x80, 0x80), true, false)
     );
 
     // Horizontal, centred both ways without Word's id, opacity in 65536ths.
     let flat = r##"<v:shape type="#_x0000_t136" style="position:absolute;width:300pt;height:60pt;mso-position-horizontal:center;mso-position-vertical:center" fillcolor="#336699"><v:fill opacity="32768f"/><v:textpath string="ASAP"/></v:shape>"##;
     let wm = read(flat, true).0.expect("watermark");
-    assert_eq!((wm.color, wm.diagonal, wm.semitransparent), (Rgb(0x33, 0x66, 0x99), false, true));
+    assert_eq!(
+        (wm.color, wm.diagonal, wm.semitransparent),
+        (Rgb(0x33, 0x66, 0x99), false, true)
+    );
 
     // Not watermarks: the same shape in the body (WordArt); header WordArt that isn't centred
     // and isn't Word's watermark (a logo); a textpath turned off; a watermark-like shape inside a
@@ -1314,7 +1960,14 @@ fn vml_textpath_in_header_is_the_watermark() {
     assert_eq!(read(gray, false).0, None);
     let logo = r##"<v:shape type="#_x0000_t136" style="position:absolute;margin-left:0;margin-top:0;width:120pt;height:30pt;mso-position-horizontal:left;mso-position-horizontal-relative:margin" fillcolor="navy"><v:textpath string="ACME"/></v:shape>"##;
     assert_eq!(read(logo, true).0, None);
-    assert_eq!(read(&word.replace(r#"<v:textpath "#, r#"<v:textpath on="f" "#), true).0, None);
+    assert_eq!(
+        read(
+            &word.replace(r#"<v:textpath "#, r#"<v:textpath on="f" "#),
+            true
+        )
+        .0,
+        None
+    );
     let boxed = format!(
         r##"<v:shape type="#_x0000_t202" style="width:200pt;height:100pt"><v:textbox><w:txbxContent><w:p><w:r><w:pict>{word}</w:pict></w:r></w:p></w:txbxContent></v:textbox></v:shape>"##
     );
@@ -1324,10 +1977,23 @@ fn vml_textpath_in_header_is_the_watermark() {
     let footer = format!(r#"<w:ftr {W_NS}><w:p><w:r><w:pict>{gray}</w:pict></w:r></w:p></w:ftr>"#);
     let header = format!(r#"<w:hdr {W_NS}><w:p><w:r><w:pict>{word}</w:pict></w:r></w:p></w:hdr>"#);
     let body = r#"<w:p/><w:sectPr><w:headerReference w:type="default" r:id="rIdH"/><w:footerReference w:type="default" r:id="rIdF"/></w:sectPr>"#;
-    let only_footer = r#"<w:p/><w:sectPr><w:footerReference w:type="default" r:id="rIdF"/></w:sectPr>"#;
-    let parts = [("word/header1.xml", header.as_str()), ("word/footer1.xml", footer.as_str())];
-    let rels = [("rIdH", "header", "header1.xml"), ("rIdF", "footer", "footer1.xml")];
-    let wm = |body: &str| ew_docx::read(&docx(body, &rels, &parts)).unwrap().settings.watermark.map(|w| w.text);
+    let only_footer =
+        r#"<w:p/><w:sectPr><w:footerReference w:type="default" r:id="rIdF"/></w:sectPr>"#;
+    let parts = [
+        ("word/header1.xml", header.as_str()),
+        ("word/footer1.xml", footer.as_str()),
+    ];
+    let rels = [
+        ("rIdH", "header", "header1.xml"),
+        ("rIdF", "footer", "footer1.xml"),
+    ];
+    let wm = |body: &str| {
+        ew_docx::read(&docx(body, &rels, &parts))
+            .unwrap()
+            .settings
+            .watermark
+            .map(|w| w.text)
+    };
     assert_eq!(wm(only_footer).as_deref(), Some("BOZZA"));
     assert_eq!(wm(body).as_deref(), Some("CONFIDENTIAL"));
 
@@ -1340,7 +2006,14 @@ fn vml_textpath_in_header_is_the_watermark() {
     let wm = read(&hostile, true).0.expect("watermark");
     assert_eq!(wm.text.chars().count(), 200);
     assert!(!wm.font.is_empty());
-    assert_eq!(read(r#"<v:shape id="PowerPlusWaterMarkObject2"><v:textpath string="  "/></v:shape>"#, true).0, None);
+    assert_eq!(
+        read(
+            r#"<v:shape id="PowerPlusWaterMarkObject2"><v:textpath string="  "/></v:shape>"#,
+            true
+        )
+        .0,
+        None
+    );
 }
 
 /// Issue #2875: Word 2007 WordArt, a body `v:shape` with a `v:textpath`, is shown as a text shape
@@ -1349,31 +2022,59 @@ fn vml_textpath_in_header_is_the_watermark() {
 #[test]
 fn vml_textpath_in_body_is_shown() {
     let read = |shape: &str| {
-        let body = format!("<w:p><w:r><w:t>Before</w:t></w:r><w:r><w:pict>{shape}</w:pict></w:r></w:p>");
+        let body =
+            format!("<w:p><w:r><w:t>Before</w:t></w:r><w:r><w:pict>{shape}</w:pict></w:r></w:p>");
         ew_docx::read(&docx(&body, &[], &[])).unwrap()
     };
     let art = r##"<v:shape type="#_x0000_t136" style="position:absolute;width:300pt;height:60pt" fillcolor="#336699" stroked="f"><v:textpath style="font-family:&quot;Impact&quot;;font-size:1pt" string="Sale"/></v:shape>"##;
     let d = read(art);
     let objs = &paras(&d)[0].objects;
     assert_eq!(objs.len(), 1);
-    let InlineObject::Shape { story: Some(id), w, h, .. } = &objs[0] else { panic!("not a text shape: {:?}", objs[0]) };
+    let InlineObject::Shape {
+        story: Some(id),
+        w,
+        h,
+        ..
+    } = &objs[0]
+    else {
+        panic!("not a text shape: {:?}", objs[0])
+    };
     assert_eq!((*w, *h), (300.0, 60.0));
     let p = d.parts.get(id).unwrap().blocks[0].as_para().unwrap();
     assert_eq!(p.text, "Sale");
     assert_eq!(p.runs[0].props.font.as_deref(), Some("Impact"));
-    assert_eq!(p.runs[0].props.color, Some(TextColor::Rgb(Rgb(0x33, 0x66, 0x99))));
+    assert_eq!(
+        p.runs[0].props.color,
+        Some(TextColor::Rgb(Rgb(0x33, 0x66, 0x99)))
+    );
 
     // Its WordArt shape bends the text: shapetype 144 (Arch Up) is DrawingML's `textArchUp`.
     let warp = |shape: &str| match &paras(&read(shape))[0].objects[..] {
         [InlineObject::Shape { extra, .. }] => extra.warp.as_ref().map(|w| w.preset.clone()),
         other => panic!("not one shape: {other:?}"),
     };
-    assert_eq!(warp(&art.replace("_x0000_t136", "_x0000_t144")).as_deref(), Some("textArchUp"));
-    assert_eq!(warp(&art.replace("_x0000_t136", "_x0000_t175")).as_deref(), Some("textCanDown"));
+    assert_eq!(
+        warp(&art.replace("_x0000_t136", "_x0000_t144")).as_deref(),
+        Some("textArchUp")
+    );
+    assert_eq!(
+        warp(&art.replace("_x0000_t136", "_x0000_t175")).as_deref(),
+        Some("textCanDown")
+    );
     assert_eq!(warp(art).as_deref(), Some("textPlain"));
 
-    assert!(paras(&read(&art.replace("<v:textpath ", r#"<v:textpath on="f" "#)))[0].objects.is_empty());
-    assert!(paras(&read(&art.replace(r#"string="Sale""#, r#"string=" ""#)))[0].objects.is_empty());
+    assert!(
+        paras(&read(
+            &art.replace("<v:textpath ", r#"<v:textpath on="f" "#)
+        ))[0]
+            .objects
+            .is_empty()
+    );
+    assert!(
+        paras(&read(&art.replace(r#"string="Sale""#, r#"string=" ""#)))[0]
+            .objects
+            .is_empty()
+    );
 }
 
 /// Issue #1290: a file with Word's watermark keeps it through save and reopen: the same
@@ -1387,27 +2088,48 @@ fn word_watermark_survives_save() {
         )
     };
     let hdr = |inner: &str| {
-        format!(r#"<w:hdr {W_NS}><w:p>{inner}<w:r><w:t>Header label</w:t></w:r></w:p><w:p><w:r><w:t>Second line</w:t></w:r></w:p></w:hdr>"#)
+        format!(
+            r#"<w:hdr {W_NS}><w:p>{inner}<w:r><w:t>Header label</w:t></w:r></w:p><w:p><w:r><w:t>Second line</w:t></w:r></w:p></w:hdr>"#
+        )
     };
     let h1 = hdr(&shape("PowerPlusWaterMarkObject1", "CONFIDENTIAL"));
     let h2 = hdr(&shape("PowerPlusWaterMarkObject2", "CONFIDENTIAL"));
     let body = r#"<w:p><w:r><w:t>Body</w:t></w:r></w:p><w:sectPr><w:headerReference w:type="default" r:id="rIdH"/><w:headerReference w:type="first" r:id="rIdF"/><w:titlePg/></w:sectPr>"#;
-    let rels = [("rIdH", "header", "header1.xml"), ("rIdF", "header", "header2.xml")];
-    let d = ew_docx::read(&docx(body, &rels, &[("word/header1.xml", &h1), ("word/header2.xml", &h2)])).unwrap();
+    let rels = [
+        ("rIdH", "header", "header1.xml"),
+        ("rIdF", "header", "header2.xml"),
+    ];
+    let d = ew_docx::read(&docx(
+        body,
+        &rels,
+        &[("word/header1.xml", &h1), ("word/header2.xml", &h2)],
+    ))
+    .unwrap();
     let wm = d.settings.watermark.clone().expect("watermark");
     let bytes = ew_docx::write(&d).unwrap();
     let d2 = ew_docx::read(&bytes).unwrap();
     assert_eq!(d2.settings.watermark, Some(wm));
     let headers = |d: &Document| {
-        let mut v: Vec<Vec<String>> = [d.last_section.headers.default, d.last_section.headers.first]
-            .iter()
-            .map(|id| d.parts[&id.unwrap()].blocks.iter().filter_map(|b| b.as_para()).map(|p| p.text.clone()).collect())
-            .collect();
+        let mut v: Vec<Vec<String>> =
+            [d.last_section.headers.default, d.last_section.headers.first]
+                .iter()
+                .map(|id| {
+                    d.parts[&id.unwrap()]
+                        .blocks
+                        .iter()
+                        .filter_map(|b| b.as_para())
+                        .map(|p| p.text.clone())
+                        .collect()
+                })
+                .collect();
         v.push(vec![d.parts.len().to_string()]);
         v
     };
     assert_eq!(headers(&d2), headers(&d));
-    assert_eq!(headers(&d2)[0], vec!["Header label".to_string(), "Second line".to_string()]);
+    assert_eq!(
+        headers(&d2)[0],
+        vec!["Header label".to_string(), "Second line".to_string()]
+    );
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
     for name in ["word/header1.xml", "word/header2.xml"] {
         let mut xml = String::new();
@@ -1417,7 +2139,15 @@ fn word_watermark_survives_save() {
 
     // A header logo in WordArt isn't a watermark, so none is written.
     let logo = r##"<w:r><w:pict><v:shape type="#_x0000_t136" style="position:absolute;width:120pt;height:30pt;mso-position-horizontal:left" fillcolor="navy"><v:textpath string="ACME"/></v:shape></w:pict></w:r>"##;
-    let d = ew_docx::read(&docx(body, &rels, &[("word/header1.xml", &hdr(logo)), ("word/header2.xml", &hdr(""))])).unwrap();
+    let d = ew_docx::read(&docx(
+        body,
+        &rels,
+        &[
+            ("word/header1.xml", &hdr(logo)),
+            ("word/header2.xml", &hdr("")),
+        ],
+    ))
+    .unwrap();
     assert_eq!(d.settings.watermark, None);
     let d2 = ew_docx::read(&ew_docx::write(&d).unwrap()).unwrap();
     assert_eq!(d2.settings.watermark, None);
@@ -1444,7 +2174,11 @@ fn header_cell_picture_placed_on_the_page() {
         );
         let hrels = rels(&[("rIdP", "image", "media/p.png")]);
         let body = r#"<w:p><w:r><w:t>Body</w:t></w:r></w:p><w:sectPr><w:headerReference w:type="default" r:id="rIdH"/></w:sectPr>"#;
-        let parts = [("word/header1.xml", hdr.as_str()), ("word/_rels/header1.xml.rels", hrels.as_str()), ("word/media/p.png", "\u{89}PNG stand-in")];
+        let parts = [
+            ("word/header1.xml", hdr.as_str()),
+            ("word/_rels/header1.xml.rels", hrels.as_str()),
+            ("word/media/p.png", "\u{89}PNG stand-in"),
+        ];
         ew_docx::read(&docx(body, &[("rIdH", "header", "header1.xml")], &parts)).unwrap()
     };
     let floats = |d: &Document| -> Vec<(bool, Wrap)> {
@@ -1454,7 +2188,12 @@ fn header_cell_picture_placed_on_the_page() {
             if let Block::Table(t) = &**b {
                 for c in &t.rows[0].cells {
                     for p in c.blocks.iter().filter_map(|b| b.as_para()) {
-                        out.extend(p.objects.iter().filter_map(|o| o.frame()).map(|(_, _, f)| (f.outside_cell, f.wrap)));
+                        out.extend(
+                            p.objects
+                                .iter()
+                                .filter_map(|o| o.frame())
+                                .map(|(_, _, f)| (f.outside_cell, f.wrap)),
+                        );
                     }
                 }
             }
@@ -1474,7 +2213,11 @@ fn header_cell_picture_placed_on_the_page() {
         let d = read(&run);
         assert_eq!(floats(&d), vec![(outside, Wrap::BehindText)], "{run}");
         let d2 = ew_docx::read(&ew_docx::write(&d).unwrap()).unwrap();
-        assert_eq!(floats(&d2), vec![(outside, Wrap::BehindText)], "saved: {run}");
+        assert_eq!(
+            floats(&d2),
+            vec![(outside, Wrap::BehindText)],
+            "saved: {run}"
+        );
     }
 }
 
@@ -1483,15 +2226,24 @@ fn header_cell_picture_placed_on_the_page() {
 #[test]
 fn body_cell_vml_picture_stays_in_its_cell() {
     let pic = r##"<w:r><w:pict><v:shape type="#_x0000_t75" style="position:absolute;margin-left:0;margin-top:0;width:100pt;height:80pt;z-index:-1;mso-position-horizontal:center;mso-position-horizontal-relative:margin;mso-position-vertical:center;mso-position-vertical-relative:margin"><v:imagedata r:id="rIdP"/></v:shape></w:pict></w:r>"##;
-    let body = format!(r#"<w:tbl><w:tblGrid><w:gridCol w:w="4680"/></w:tblGrid><w:tr><w:tc><w:p>{pic}</w:p></w:tc></w:tr></w:tbl><w:p/>"#);
+    let body = format!(
+        r#"<w:tbl><w:tblGrid><w:gridCol w:w="4680"/></w:tblGrid><w:tr><w:tc><w:p>{pic}</w:p></w:tc></w:tr></w:tbl><w:p/>"#
+    );
     let parts = [("word/media/p.png", "\u{89}PNG stand-in")];
     let d = ew_docx::read(&docx(&body, &[("rIdP", "image", "media/p.png")], &parts)).unwrap();
-    let Block::Table(t) = &*d.body[0] else { panic!("table first") };
+    let Block::Table(t) = &*d.body[0] else {
+        panic!("table first")
+    };
     let floats: Vec<bool> = t.rows[0].cells[0]
         .blocks
         .iter()
         .filter_map(|b| b.as_para())
-        .flat_map(|p| p.objects.iter().filter_map(|o| o.frame()).map(|(_, _, f)| f.outside_cell))
+        .flat_map(|p| {
+            p.objects
+                .iter()
+                .filter_map(|o| o.frame())
+                .map(|(_, _, f)| f.outside_cell)
+        })
         .collect();
     assert_eq!(floats, vec![false]);
 }
@@ -1506,9 +2258,15 @@ fn absolute_vml_text_box_in_header_floats() {
 <w:p><w:r><w:pict><v:rect style="position:absolute;margin-left:12pt;margin-top:-6pt;width:1in;height:36pt;z-index:3;mso-position-horizontal:center;mso-position-horizontal-relative:margin;mso-position-vertical-relative:top-margin-area;mso-wrap-distance-left:9pt;mso-wrap-distance-bottom:4pt"><v:textbox><w:txbxContent><w:p><w:r><w:t>square</w:t></w:r></w:p></w:txbxContent></v:textbox><w10:wrap type="square"/></v:rect></w:pict></w:r>
 <w:r><w:pict><v:shape style="position:absolute;margin-left:1in;margin-top:2pt;width:72pt;height:20pt;z-index:5"><v:textbox><w:txbxContent><w:p><w:r><w:t>front</w:t></w:r></w:p></w:txbxContent></v:textbox></v:shape></w:pict></w:r>
 <w:r><w:pict><v:shape style="width:72pt;height:20pt"><v:textbox><w:txbxContent><w:p><w:r><w:t>inline</w:t></w:r></w:p></w:txbxContent></v:textbox></v:shape></w:pict></w:r></w:p>""##;
-    let header = format!(r#"<w:hdr {W_NS} {w10}><w:p><w:r><w:t>Header label</w:t></w:r></w:p>{boxes}</w:hdr>"#);
+    let header = format!(
+        r#"<w:hdr {W_NS} {w10}><w:p><w:r><w:t>Header label</w:t></w:r></w:p>{boxes}</w:hdr>"#
+    );
     let body = r#"<w:p><w:r><w:t>Body</w:t></w:r></w:p><w:sectPr><w:headerReference w:type="default" r:id="rIdH"/></w:sectPr>"#;
-    let bytes = docx(body, &[("rIdH", "header", "header1.xml")], &[("word/header1.xml", &header)]);
+    let bytes = docx(
+        body,
+        &[("rIdH", "header", "header1.xml")],
+        &[("word/header1.xml", &header)],
+    );
     let check = |d: &Document| {
         let hid = d.last_section.headers.default.unwrap();
         let blocks = &d.parts.get(&hid).unwrap().blocks;
@@ -1517,25 +2275,72 @@ fn absolute_vml_text_box_in_header_floats() {
             .filter_map(|b| b.as_para())
             .flat_map(|p| &p.objects)
             .filter_map(|o| {
-                if let InlineObject::Shape { kind, w, h, float, story, .. } = o { Some((*kind, *w, *h, float.clone(), *story)) } else { None }
+                if let InlineObject::Shape {
+                    w, h, float, story, ..
+                } = o
+                {
+                    Some((o.shape_kind()?, *w, *h, float.clone(), *story))
+                } else {
+                    None
+                }
             })
             .collect();
-        let [(k0, w0, h0, f0, s0), (_, w1, h1, f1, _), (_, _, _, f2, _), (_, _, _, f3, _)] = shapes.as_slice() else { panic!("{shapes:?}") };
+        let [
+            (k0, w0, h0, f0, s0),
+            (_, w1, h1, f1, _),
+            (_, _, _, f2, _),
+            (_, _, _, f3, _),
+        ] = shapes.as_slice()
+        else {
+            panic!("{shapes:?}")
+        };
         assert_eq!(*k0, ShapeKind::TextBox);
-        assert!((w0 - 405.0).abs() < 0.01 && (h0 - 491.4).abs() < 0.01, "{w0} x {h0}");
-        assert_eq!((f0.wrap, f0.h_rel, f0.v_rel, f0.h_align, f0.v_align), (Wrap::BehindText, Anchor::Page, Anchor::Page, None, None));
-        assert!(f0.x.abs() < 0.01 && (f0.y - 80.0).abs() < 0.01, "offset {} {}", f0.x, f0.y);
-        let text = d.parts.get(&s0.unwrap()).unwrap().blocks[0].as_para().unwrap().text.clone();
+        assert!(
+            (w0 - 405.0).abs() < 0.01 && (h0 - 491.4).abs() < 0.01,
+            "{w0} x {h0}"
+        );
+        assert_eq!(
+            (f0.wrap, f0.h_rel, f0.v_rel, f0.h_align, f0.v_align),
+            (Wrap::BehindText, Anchor::Page, Anchor::Page, None, None)
+        );
+        assert!(
+            f0.x.abs() < 0.01 && (f0.y - 80.0).abs() < 0.01,
+            "offset {} {}",
+            f0.x,
+            f0.y
+        );
+        let text = d.parts.get(&s0.unwrap()).unwrap().blocks[0]
+            .as_para()
+            .unwrap()
+            .text
+            .clone();
         assert_eq!(text, "WATERMARK");
         assert_eq!((*w1, *h1), (72.0, 36.0));
         assert_eq!(
             (f1.wrap, f1.h_rel, f1.h_align, f1.v_rel, f1.v_align),
-            (Wrap::Square, Anchor::Margin, Some(FloatAlign::Center), Anchor::TopMargin, None)
+            (
+                Wrap::Square,
+                Anchor::Margin,
+                Some(FloatAlign::Center),
+                Anchor::TopMargin,
+                None
+            )
         );
-        assert!((f1.y + 6.0).abs() < 0.01 && (f1.dist - 9.0).abs() < 0.01 && (f1.dist_bottom - 4.0).abs() < 0.01, "{f1:?}");
+        assert!(
+            (f1.y + 6.0).abs() < 0.01
+                && (f1.dist - 9.0).abs() < 0.01
+                && (f1.dist_bottom - 4.0).abs() < 0.01,
+            "{f1:?}"
+        );
         // No wrap element: in front of the text, relative to the column and paragraph.
-        assert_eq!((f2.wrap, f2.h_rel, f2.v_rel), (Wrap::InFrontOfText, Anchor::Column, Anchor::Paragraph));
-        assert!((f2.x - 72.0).abs() < 0.01 && (f2.y - 2.0).abs() < 0.01, "{f2:?}");
+        assert_eq!(
+            (f2.wrap, f2.h_rel, f2.v_rel),
+            (Wrap::InFrontOfText, Anchor::Column, Anchor::Paragraph)
+        );
+        assert!(
+            (f2.x - 72.0).abs() < 0.01 && (f2.y - 2.0).abs() < 0.01,
+            "{f2:?}"
+        );
         // Not absolutely positioned: still inline.
         assert_eq!(f3.wrap, Wrap::Inline);
     };
@@ -1550,10 +2355,20 @@ fn hostile_vml_style_values_stay_finite() {
     let body = r#"<w:p><w:r><w:pict><v:shape style="position:ABSOLUTE;margin-left:1e39pt;left:-1e39pt;margin-top:NaNpt;top:;width:-5pt;height:1e30in;z-index:99999999999999999999999;mso-position-horizontal:bogus;mso-wrap-distance-left:-3pt;mso-wrap-distance-top:1e9pt;;:;position"><v:textbox><w:txbxContent><w:p/></w:txbxContent></v:textbox></v:shape></w:pict></w:r></w:p>"#;
     let d = read_body(body);
     let p = paras(&d);
-    let Some(InlineObject::Shape { w, h, float, .. }) = p[0].objects.first() else { panic!("{:?}", p[0].objects) };
+    let Some(InlineObject::Shape { w, h, float, .. }) = p[0].objects.first() else {
+        panic!("{:?}", p[0].objects)
+    };
     assert_eq!(float.wrap, Wrap::InFrontOfText);
-    assert!([*w, *h, float.x, float.y, float.dist, float.dist_top].iter().all(|v| v.is_finite()), "{w} {h} {float:?}");
-    assert_eq!((float.h_align, float.dist, float.dist_top), (None, 0.0, 1584.0));
+    assert!(
+        [*w, *h, float.x, float.y, float.dist, float.dist_top]
+            .iter()
+            .all(|v| v.is_finite()),
+        "{w} {h} {float:?}"
+    );
+    assert_eq!(
+        (float.h_align, float.dist, float.dist_top),
+        (None, 0.0, 1584.0)
+    );
 }
 
 // ---- charts and OLE objects written back (#319) ----
@@ -1600,7 +2415,13 @@ fn unzip(bytes: &[u8]) -> std::collections::BTreeMap<String, Vec<u8>> {
 }
 
 fn text(files: &std::collections::BTreeMap<String, Vec<u8>>, name: &str) -> String {
-    String::from_utf8(files.get(name).unwrap_or_else(|| panic!("no {name} in {:?}", files.keys())).clone()).unwrap()
+    String::from_utf8(
+        files
+            .get(name)
+            .unwrap_or_else(|| panic!("no {name} in {:?}", files.keys()))
+            .clone(),
+    )
+    .unwrap()
 }
 
 /// Values of attribute `attr` on the elements named `el` (in written order).
@@ -1608,14 +2429,32 @@ fn attr_values(xml: &str, el: &str, attr: &str) -> Vec<String> {
     let start = |s: &str| format!(" {}", s.split('>').next().unwrap_or(""));
     xml.split(&format!("<{el} "))
         .skip(1)
-        .filter_map(|s| start(s).split(&format!(" {attr}=\"")).nth(1)?.split('"').next().map(str::to_string))
+        .filter_map(|s| {
+            start(s)
+                .split(&format!(" {attr}=\""))
+                .nth(1)?
+                .split('"')
+                .next()
+                .map(str::to_string)
+        })
         .collect()
 }
 
 /// (type, target) of relationship `id` in a relationships part.
 fn rel(rels: &str, id: &str) -> (String, String) {
-    let r = rels.split("<Relationship ").find(|r| r.contains(&format!("Id=\"{id}\""))).unwrap_or_else(|| panic!("no {id} in {rels}"));
-    let get = |a: &str| r.split(&format!("{a}=\"")).nth(1).unwrap().split('"').next().unwrap().to_string();
+    let r = rels
+        .split("<Relationship ")
+        .find(|r| r.contains(&format!("Id=\"{id}\"")))
+        .unwrap_or_else(|| panic!("no {id} in {rels}"));
+    let get = |a: &str| {
+        r.split(&format!("{a}=\""))
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap()
+            .to_string()
+    };
     (get("Type"), get("Target"))
 }
 
@@ -1646,18 +2485,33 @@ fn check_chart(files: &std::collections::BTreeMap<String, Vec<u8>>, rid: &str) -
     let (kind, wb) = rel(&chart_rels, "rId1");
     assert!(kind.ends_with("/package"), "{kind}");
     let wb = part_at(dir, &wb);
-    assert_eq!(files.get(&wb).map(Vec::as_slice), Some(WORKBOOK.as_bytes()), "{wb}");
+    assert_eq!(
+        files.get(&wb).map(Vec::as_slice),
+        Some(WORKBOOK.as_bytes()),
+        "{wb}"
+    );
     let (kind, colors) = rel(&chart_rels, "rId2");
     assert!(kind.ends_with("/chartColorStyle"), "{kind}");
     assert_eq!(text(files, &part_at(dir, &colors)), COLORS_XML);
     let types = text(files, "[Content_Types].xml");
-    assert!(types.contains(&format!(r#"PartName="/{chart}" ContentType="{CT_CHART}""#)), "{types}");
-    assert!(types.contains(&format!(r#"PartName="/{wb}" ContentType="{CT_XLSX}""#)), "{types}");
+    assert!(
+        types.contains(&format!(r#"PartName="/{chart}" ContentType="{CT_CHART}""#)),
+        "{types}"
+    );
+    assert!(
+        types.contains(&format!(r#"PartName="/{wb}" ContentType="{CT_XLSX}""#)),
+        "{types}"
+    );
     chart
 }
 
 fn graphics(d: &Document) -> Vec<InlineObject> {
-    paras(d).iter().flat_map(|p| p.objects.iter()).filter(|o| matches!(o, InlineObject::Graphic { .. })).cloned().collect()
+    paras(d)
+        .iter()
+        .flat_map(|p| p.objects.iter())
+        .filter(|o| matches!(o, InlineObject::Graphic { .. }))
+        .cloned()
+        .collect()
 }
 
 #[test]
@@ -1674,7 +2528,9 @@ fn chart_round_trips_with_its_parts() {
     // Read back: still drawn, and a second save still carries it.
     let back = ew_docx::read(&out).unwrap();
     let g = graphics(&back);
-    let [InlineObject::Graphic { w, graphic, .. }] = g.as_slice() else { panic!("{g:?}") };
+    let [InlineObject::Graphic { w, graphic, .. }] = g.as_slice() else {
+        panic!("{g:?}")
+    };
     assert_eq!(*w, 216.0);
     assert!(!graphic.items.is_empty() && graphic.source.is_some());
     let again = unzip(&ew_docx::write(&back).unwrap());
@@ -1695,7 +2551,9 @@ fn chartex_docx(requires: &str, requires_ns: &str) -> Vec<u8> {
     let body = format!(
         r#"<w:p><w:r><w:t>Spread</w:t></w:r><w:r><mc:AlternateContent><mc:Choice xmlns:{requires}="{requires_ns}" Requires="{requires}"><w:drawing>{frame}<a:graphic><a:graphicData uri="{CHARTEX_NS}"><cx:chart xmlns:cx="{CHARTEX_NS}" r:id="rIdCx"/></a:graphicData></a:graphic></wp:inline></w:drawing></mc:Choice><mc:Fallback><w:drawing>{frame}<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="Chart 1"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdPic"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="2743200" cy="1371600"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></mc:Fallback></mc:AlternateContent></w:r></w:p>"#
     );
-    let doc = format!(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document {W_NS}><w:body>{body}</w:body></w:document>"#);
+    let doc = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document {W_NS}><w:body>{body}</w:body></w:document>"#
+    );
     let doc_rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdCx" Type="http://schemas.microsoft.com/office/2014/relationships/chartEx" Target="charts/chartEx1.xml"/><Relationship Id="rIdPic" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/></Relationships>"#;
     let chart_rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/package" Target="../embeddings/Microsoft_Excel_Worksheet.xlsx"/><Relationship Id="rId2" Type="http://schemas.microsoft.com/office/2011/relationships/chartColorStyle" Target="colors1.xml"/></Relationships>"#;
     let types = format!(
@@ -1709,7 +2567,10 @@ fn chartex_docx(requires: &str, requires_ns: &str) -> Vec<u8> {
         ("word/charts/chartEx1.xml", CHARTEX_XML.as_bytes()),
         ("word/charts/_rels/chartEx1.xml.rels", chart_rels.as_bytes()),
         ("word/charts/colors1.xml", COLORS_XML.as_bytes()),
-        ("word/embeddings/Microsoft_Excel_Worksheet.xlsx", WORKBOOK.as_bytes()),
+        (
+            "word/embeddings/Microsoft_Excel_Worksheet.xlsx",
+            WORKBOOK.as_bytes(),
+        ),
         ("word/media/image1.png", b"fallback picture bytes"),
     ])
 }
@@ -1717,11 +2578,19 @@ fn chartex_docx(requires: &str, requires_ns: &str) -> Vec<u8> {
 #[test]
 fn office_2016_chart_keeps_its_chart_part_and_fallback_through_saves() {
     // Word binds `cx1`… to the chart type's own namespace; Apache POI's sample binds `cx`.
-    for (requires, requires_ns) in [("cx1", "http://schemas.microsoft.com/office/drawing/2015/9/8/chartex"), ("cx", CHARTEX_NS)] {
+    for (requires, requires_ns) in [
+        (
+            "cx1",
+            "http://schemas.microsoft.com/office/drawing/2015/9/8/chartex",
+        ),
+        ("cx", CHARTEX_NS),
+    ] {
         let mut d = ew_docx::read(&chartex_docx(requires, requires_ns)).unwrap();
         for _ in 0..2 {
             let g = graphics(&d);
-            let [InlineObject::Graphic { w, graphic, .. }] = g.as_slice() else { panic!("{requires}: {g:?}") };
+            let [InlineObject::Graphic { w, graphic, .. }] = g.as_slice() else {
+                panic!("{requires}: {g:?}")
+            };
             assert_eq!(*w, 216.0);
             assert!(
                 graphic.items.iter().any(|i| matches!(i, ew_doc::graphic::GraphicItem::Image { media, .. } if d.media.contains_key(media))),
@@ -1729,24 +2598,59 @@ fn office_2016_chart_keeps_its_chart_part_and_fallback_through_saves() {
             );
             let files = unzip(&ew_docx::write(&d).unwrap());
             let body = text(&files, "word/document.xml");
-            assert_eq!(attr_values(&body, "mc:Choice", "Requires"), [requires], "{body}");
-            assert!(body.contains(&format!(r#"xmlns:{requires}="{requires_ns}""#)), "{requires} is declared: {body}");
+            assert_eq!(
+                attr_values(&body, "mc:Choice", "Requires"),
+                [requires],
+                "{body}"
+            );
+            assert!(
+                body.contains(&format!(r#"xmlns:{requires}="{requires_ns}""#)),
+                "{requires} is declared: {body}"
+            );
             let doc_rels = text(&files, "word/_rels/document.xml.rels");
-            let [cx_id] = attr_values(&body, "cx:chart", "r:id").try_into().unwrap_or_else(|_| panic!("chart lost: {body}"));
+            let [cx_id] = attr_values(&body, "cx:chart", "r:id")
+                .try_into()
+                .unwrap_or_else(|_| panic!("chart lost: {body}"));
             let (kind, target) = rel(&doc_rels, &cx_id);
             assert!(kind.ends_with("/chartEx"), "{kind}");
             let chart = part_at("word", &target);
             assert_eq!(text(&files, &chart), CHARTEX_XML);
             let types = text(&files, "[Content_Types].xml");
-            assert!(types.contains(&format!(r#"PartName="/{chart}" ContentType="{CT_CHARTEX}""#)), "{types}");
+            assert!(
+                types.contains(&format!(
+                    r#"PartName="/{chart}" ContentType="{CT_CHARTEX}""#
+                )),
+                "{types}"
+            );
             let (dir, file) = chart.rsplit_once('/').unwrap();
             let (_, wb) = rel(&text(&files, &format!("{dir}/_rels/{file}.rels")), "rId1");
-            assert_eq!(files.get(&part_at(dir, &wb)).map(Vec::as_slice), Some(WORKBOOK.as_bytes()));
-            let fallback = body.split("<mc:Fallback>").nth(1).unwrap_or_else(|| panic!("no fallback: {body}"));
-            let [pic_id] = attr_values(fallback, "a:blip", "r:embed").try_into().unwrap_or_else(|_| panic!("fallback picture lost: {body}"));
-            assert_eq!(files.get(&part_at("word", &rel(&doc_rels, &pic_id).1)).map(Vec::as_slice), Some(&b"fallback picture bytes"[..]));
-            assert!(attr_values(&body, "wp:docPr", "name").iter().all(|n| n.starts_with("Chart ")), "{body}");
-            let entries: Vec<_> = files.iter().map(|(name, bytes)| (name.as_str(), bytes.as_slice())).collect();
+            assert_eq!(
+                files.get(&part_at(dir, &wb)).map(Vec::as_slice),
+                Some(WORKBOOK.as_bytes())
+            );
+            let fallback = body
+                .split("<mc:Fallback>")
+                .nth(1)
+                .unwrap_or_else(|| panic!("no fallback: {body}"));
+            let [pic_id] = attr_values(fallback, "a:blip", "r:embed")
+                .try_into()
+                .unwrap_or_else(|_| panic!("fallback picture lost: {body}"));
+            assert_eq!(
+                files
+                    .get(&part_at("word", &rel(&doc_rels, &pic_id).1))
+                    .map(Vec::as_slice),
+                Some(&b"fallback picture bytes"[..])
+            );
+            assert!(
+                attr_values(&body, "wp:docPr", "name")
+                    .iter()
+                    .all(|n| n.starts_with("Chart ")),
+                "{body}"
+            );
+            let entries: Vec<_> = files
+                .iter()
+                .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+                .collect();
             d = ew_docx::read(&zip(&entries)).unwrap();
         }
     }
@@ -1754,35 +2658,68 @@ fn office_2016_chart_keeps_its_chart_part_and_fallback_through_saves() {
 
 #[test]
 fn resized_office_2016_chart_resizes_its_fallback_too() {
-    let mut d = ew_docx::read(&chartex_docx("cx1", "http://schemas.microsoft.com/office/drawing/2015/9/8/chartex")).unwrap();
+    let mut d = ew_docx::read(&chartex_docx(
+        "cx1",
+        "http://schemas.microsoft.com/office/drawing/2015/9/8/chartex",
+    ))
+    .unwrap();
     if let Some(Block::Para(p)) = d.body.first_mut().map(std::sync::Arc::make_mut)
         && let Some(InlineObject::Graphic { w, h, .. }) = p.objects.first_mut()
     {
         (*w, *h) = (288.0, 144.0);
     }
     let body = text(&unzip(&ew_docx::write(&d).unwrap()), "word/document.xml");
-    assert_eq!(attr_values(&body, "wp:extent", "cx"), ["3657600", "3657600"], "{body}");
+    assert_eq!(
+        attr_values(&body, "wp:extent", "cx"),
+        ["3657600", "3657600"],
+        "{body}"
+    );
 }
 
 #[test]
 fn moved_and_copied_chart_keeps_its_parts() {
     let d = ew_docx::read(&chart_docx()).unwrap();
     let g = graphics(&d);
-    let [InlineObject::Graphic { alt, graphic, .. }] = g.as_slice() else { panic!("{g:?}") };
+    let [InlineObject::Graphic { alt, graphic, .. }] = g.as_slice() else {
+        panic!("{g:?}")
+    };
     // Resized and dragged to float on the page in EasyWriter, then copied and pasted.
-    let float = ew_doc::para::Float { wrap: Wrap::Square, h_rel: Anchor::Page, v_rel: Anchor::Page, x: 36.0, y: 18.0, ..Default::default() };
-    let moved = InlineObject::Graphic { w: 288.0, h: 144.0, alt: alt.clone(), float, graphic: graphic.clone() };
+    let float = ew_doc::para::Float {
+        wrap: Wrap::Square,
+        h_rel: Anchor::Page,
+        v_rel: Anchor::Page,
+        x: 36.0,
+        y: 18.0,
+        ..Default::default()
+    };
+    let moved = InlineObject::Graphic {
+        w: 288.0,
+        h: 144.0,
+        alt: alt.clone(),
+        float,
+        graphic: graphic.clone(),
+    };
     let mut p = Paragraph::new();
-    p.insert_object(0, moved.clone(), &Default::default()).unwrap();
-    p.insert_object(p.len(), moved, &Default::default()).unwrap();
+    p.insert_object(0, moved.clone(), &Default::default())
+        .unwrap();
+    p.insert_object(p.len(), moved, &Default::default())
+        .unwrap();
     let mut doc = d.clone();
     doc.body = vec![ew_doc::para_block(p)];
 
     let out = ew_docx::write(&doc).unwrap();
     let files = unzip(&out);
     let body = text(&files, "word/document.xml");
-    assert_eq!(attr_values(&body, "wp:extent", "cx"), ["3657600", "3657600"], "the new size");
-    assert_eq!(body.matches("<wp:posOffset>457200</wp:posOffset>").count(), 2, "the new position");
+    assert_eq!(
+        attr_values(&body, "wp:extent", "cx"),
+        ["3657600", "3657600"],
+        "the new size"
+    );
+    assert_eq!(
+        body.matches("<wp:posOffset>457200</wp:posOffset>").count(),
+        2,
+        "the new position"
+    );
     let ids = attr_values(&body, "c:chart", "r:id");
     assert_eq!(ids.len(), 2);
     let charts: Vec<String> = ids.iter().map(|id| check_chart(&files, id)).collect();
@@ -1792,7 +2729,12 @@ fn moved_and_copied_chart_keeps_its_parts() {
     let g = graphics(&back);
     assert_eq!(g.len(), 2);
     for o in &g {
-        let InlineObject::Graphic { w, float, graphic, .. } = o else { panic!() };
+        let InlineObject::Graphic {
+            w, float, graphic, ..
+        } = o
+        else {
+            panic!()
+        };
         assert_eq!((*w, float.wrap, float.x), (288.0, Wrap::Square, 36.0));
         assert!(!graphic.items.is_empty() && graphic.source.is_some());
     }
@@ -1806,11 +2748,23 @@ fn ole_object_round_trips() {
     let types = r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="png" ContentType="image/png"/><Default Extension="bin" ContentType="application/vnd.openxmlformats-officedocument.oleObject"/></Types>"#;
     let bytes = docx(
         body,
-        &[("rId8", "image", "media/image1.png"), ("rId9", "oleObject", "embeddings/oleObject1.bin")],
-        &[("[Content_Types].xml", types), ("word/media/image1.png", picture), ("word/embeddings/oleObject1.bin", ole)],
+        &[
+            ("rId8", "image", "media/image1.png"),
+            ("rId9", "oleObject", "embeddings/oleObject1.bin"),
+        ],
+        &[
+            ("[Content_Types].xml", types),
+            ("word/media/image1.png", picture),
+            ("word/embeddings/oleObject1.bin", ole),
+        ],
     );
     let d = ew_docx::read(&bytes).unwrap();
-    let Some(InlineObject::Image { w, ole: Some(_), .. }) = paras(&d)[0].objects.first() else { panic!("{:?}", paras(&d)[0].objects) };
+    let Some(InlineObject::Image {
+        w, ole: Some(_), ..
+    }) = paras(&d)[0].objects.first()
+    else {
+        panic!("{:?}", paras(&d)[0].objects)
+    };
     assert_eq!(*w, 72.0);
 
     // Resized in EasyWriter.
@@ -1824,24 +2778,47 @@ fn ole_object_round_trips() {
     let files = unzip(&out);
     let body = text(&files, "word/document.xml");
     let rels = text(&files, "word/_rels/document.xml.rels");
-    assert_eq!(attr_values(&body, "v:shape", "style"), ["width:144pt;height:72pt"]);
-    let [ole_id] = attr_values(&body, "o:OLEObject", "r:id").try_into().unwrap();
+    assert_eq!(
+        attr_values(&body, "v:shape", "style"),
+        ["width:144pt;height:72pt"]
+    );
+    let [ole_id] = attr_values(&body, "o:OLEObject", "r:id")
+        .try_into()
+        .unwrap();
     let (kind, target) = rel(&rels, &ole_id);
     assert!(kind.ends_with("/oleObject"), "{kind}");
     let ole_part = part_at("word", &target);
-    assert_eq!(files.get(&ole_part).map(Vec::as_slice), Some(ole.as_bytes()));
+    assert_eq!(
+        files.get(&ole_part).map(Vec::as_slice),
+        Some(ole.as_bytes())
+    );
     assert!(
         text(&files, "[Content_Types].xml")
             .contains(&format!(r#"PartName="/{ole_part}" ContentType="application/vnd.openxmlformats-officedocument.oleObject""#))
     );
-    let [pic_id] = attr_values(&body, "v:imagedata", "r:id").try_into().unwrap();
+    let [pic_id] = attr_values(&body, "v:imagedata", "r:id")
+        .try_into()
+        .unwrap();
     let (kind, target) = rel(&rels, &pic_id);
     assert!(kind.ends_with("/image"), "{kind}");
-    assert_eq!(files.get(&part_at("word", &target)).map(Vec::as_slice), Some(picture.as_bytes()));
-    assert!(!body.contains("<w:drawing>"), "the object, not a plain picture");
+    assert_eq!(
+        files.get(&part_at("word", &target)).map(Vec::as_slice),
+        Some(picture.as_bytes())
+    );
+    assert!(
+        !body.contains("<w:drawing>"),
+        "the object, not a plain picture"
+    );
 
     let back = ew_docx::read(&out).unwrap();
-    assert!(matches!(paras(&back)[0].objects.first(), Some(InlineObject::Image { w: 144.0, ole: Some(_), .. })));
+    assert!(matches!(
+        paras(&back)[0].objects.first(),
+        Some(InlineObject::Image {
+            w: 144.0,
+            ole: Some(_),
+            ..
+        })
+    ));
 }
 
 #[test]
@@ -1855,11 +2832,20 @@ fn an_unqualified_relationship_attribute_round_trips() {
     let types = r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="png" ContentType="image/png"/><Default Extension="bin" ContentType="application/vnd.openxmlformats-officedocument.oleObject"/></Types>"#;
     let bytes = docx(
         body,
-        &[("rId8", "image", "media/image1.png"), ("rId9", "oleObject", "embeddings/oleObject1.bin")],
-        &[("[Content_Types].xml", types), ("word/media/image1.png", picture), ("word/embeddings/oleObject1.bin", ole)],
+        &[
+            ("rId8", "image", "media/image1.png"),
+            ("rId9", "oleObject", "embeddings/oleObject1.bin"),
+        ],
+        &[
+            ("[Content_Types].xml", types),
+            ("word/media/image1.png", picture),
+            ("word/embeddings/oleObject1.bin", ole),
+        ],
     );
     let d = ew_docx::read(&bytes).unwrap();
-    let Some(InlineObject::Image { ole: Some(_), .. }) = paras(&d)[0].objects.first() else { panic!("{:?}", paras(&d)[0].objects) };
+    let Some(InlineObject::Image { ole: Some(_), .. }) = paras(&d)[0].objects.first() else {
+        panic!("{:?}", paras(&d)[0].objects)
+    };
 
     let out = ew_docx::write(&d).unwrap();
     let files = unzip(&out);
@@ -1869,12 +2855,20 @@ fn an_unqualified_relationship_attribute_round_trips() {
     let [pic_id] = attr_values(&body, "v:imagedata", "id").try_into().unwrap();
     let (kind, target) = rel(&rels, &pic_id);
     assert!(kind.ends_with("/image"), "{kind}");
-    assert_eq!(files.get(&part_at("word", &target)).map(Vec::as_slice), Some(picture.as_bytes()));
+    assert_eq!(
+        files.get(&part_at("word", &target)).map(Vec::as_slice),
+        Some(picture.as_bytes())
+    );
     // The object itself is kept whole, as before.
-    let [ole_id] = attr_values(&body, "o:OLEObject", "r:id").try_into().unwrap();
+    let [ole_id] = attr_values(&body, "o:OLEObject", "r:id")
+        .try_into()
+        .unwrap();
     let (kind, target) = rel(&rels, &ole_id);
     assert!(kind.ends_with("/oleObject"), "{kind}");
-    assert_eq!(files.get(&part_at("word", &target)).map(Vec::as_slice), Some(ole.as_bytes()));
+    assert_eq!(
+        files.get(&part_at("word", &target)).map(Vec::as_slice),
+        Some(ole.as_bytes())
+    );
 }
 
 #[test]
@@ -1884,12 +2878,29 @@ fn signature_line_round_trips() {
     // not a plain picture; a VML picture without one still becomes a DrawingML picture.
     let body = r##"<w:p><w:r><w:pict><v:shapetype id="_x0000_t75" coordsize="21600,21600" o:spt="75" o:preferrelative="t" path="m@4@5l@4@11@9@11@9@5xe" filled="f" stroked="f"><v:path o:extrusionok="f" gradientshapeok="t" o:connecttype="rect"/><o:lock v:ext="edit" aspectratio="t"/></v:shapetype><v:shape id="_x0000_i1025" type="#_x0000_t75" alt="Signature line" style="width:192pt;height:96pt"><v:imagedata r:id="rId8" o:title=""/><o:lock v:ext="edit" ungrouping="t" rotation="t" cropping="t" verticies="t" text="t" grouping="t"/><o:signatureline v:ext="edit" id="{00000000-0000-0000-0000-000000000001}" provid="{00000000-0000-0000-0000-000000000000}" o:suggestedsigner="A. Example" o:suggestedsigner2="Director" showsigndate="f" issignatureline="t"/></v:shape></w:pict></w:r><w:r><w:pict><v:shape style="width:72pt;height:36pt" alt="plain"><v:imagedata r:id="rId8" o:title=""/></v:shape></w:pict></w:r></w:p>"##;
     let picture = "\u{89}PNG stand-in";
-    let types =
-        r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="png" ContentType="image/png"/></Types>"#;
-    let bytes = docx(body, &[("rId8", "image", "media/image1.png")], &[("[Content_Types].xml", types), ("word/media/image1.png", picture)]);
+    let types = r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="png" ContentType="image/png"/></Types>"#;
+    let bytes = docx(
+        body,
+        &[("rId8", "image", "media/image1.png")],
+        &[
+            ("[Content_Types].xml", types),
+            ("word/media/image1.png", picture),
+        ],
+    );
     let d = ew_docx::read(&bytes).unwrap();
     let objects = &paras(&d)[0].objects;
-    let [InlineObject::Image { w, alt, ole: Some(_), .. }, InlineObject::Image { ole: None, .. }] = objects.as_slice() else { panic!("{objects:?}") };
+    let [
+        InlineObject::Image {
+            w,
+            alt,
+            ole: Some(_),
+            ..
+        },
+        InlineObject::Image { ole: None, .. },
+    ] = objects.as_slice()
+    else {
+        panic!("{objects:?}")
+    };
     assert_eq!((*w, alt.as_str()), (192.0, "Signature line"));
 
     // Resized in EasyWriter.
@@ -1903,18 +2914,43 @@ fn signature_line_round_trips() {
     let files = unzip(&out);
     let body = text(&files, "word/document.xml");
     let rels = text(&files, "word/_rels/document.xml.rels");
-    assert_eq!(attr_values(&body, "o:signatureline", "o:suggestedsigner"), ["A. Example"]);
-    assert_eq!(attr_values(&body, "o:signatureline", "o:suggestedsigner2"), ["Director"]);
-    assert_eq!(attr_values(&body, "v:shape", "style"), ["width:144pt;height:72pt"]);
+    assert_eq!(
+        attr_values(&body, "o:signatureline", "o:suggestedsigner"),
+        ["A. Example"]
+    );
+    assert_eq!(
+        attr_values(&body, "o:signatureline", "o:suggestedsigner2"),
+        ["Director"]
+    );
+    assert_eq!(
+        attr_values(&body, "v:shape", "style"),
+        ["width:144pt;height:72pt"]
+    );
     assert_eq!(attr_values(&body, "v:shapetype", "id"), ["_x0000_t75"]);
-    let [pic_id] = attr_values(&body, "v:imagedata", "r:id").try_into().unwrap();
+    let [pic_id] = attr_values(&body, "v:imagedata", "r:id")
+        .try_into()
+        .unwrap();
     let (kind, target) = rel(&rels, &pic_id);
     assert!(kind.ends_with("/image"), "{kind}");
-    assert_eq!(files.get(&part_at("word", &target)).map(Vec::as_slice), Some(picture.as_bytes()));
-    assert_eq!(body.matches("<w:drawing>").count(), 1, "only the plain picture becomes a DrawingML picture");
+    assert_eq!(
+        files.get(&part_at("word", &target)).map(Vec::as_slice),
+        Some(picture.as_bytes())
+    );
+    assert_eq!(
+        body.matches("<w:drawing>").count(),
+        1,
+        "only the plain picture becomes a DrawingML picture"
+    );
 
     let back = ew_docx::read(&out).unwrap();
-    assert!(matches!(paras(&back)[0].objects.first(), Some(InlineObject::Image { w: 144.0, ole: Some(_), .. })));
+    assert!(matches!(
+        paras(&back)[0].objects.first(),
+        Some(InlineObject::Image {
+            w: 144.0,
+            ole: Some(_),
+            ..
+        })
+    ));
 }
 
 #[test]
@@ -1932,22 +2968,50 @@ fn hostile_embedded_relationships_stay_bounded() {
     let bytes = docx(
         &body,
         &[("rId7", "chart", "charts/chart1.xml")],
-        &[("word/charts/chart1.xml", CHART_XML), ("word/charts/_rels/chart1.xml.rels", chart_rels)],
+        &[
+            ("word/charts/chart1.xml", CHART_XML),
+            ("word/charts/_rels/chart1.xml.rels", chart_rels),
+        ],
     );
     let d = ew_docx::read(&bytes).unwrap();
     let g = graphics(&d);
     assert_eq!(g.len(), 2);
-    let sources: Vec<bool> = g.iter().map(|o| matches!(o, InlineObject::Graphic { graphic, .. } if graphic.source.is_some())).collect();
-    assert_eq!(sources, [true, false], "a dangling id can't be written back");
+    let sources: Vec<bool> = g
+        .iter()
+        .map(|o| matches!(o, InlineObject::Graphic { graphic, .. } if graphic.source.is_some()))
+        .collect();
+    assert_eq!(
+        sources,
+        [true, false],
+        "a dangling id can't be written back"
+    );
     let files = unzip(&ew_docx::write(&d).unwrap());
     let body = text(&files, "word/document.xml");
     let [id] = attr_values(&body, "c:chart", "r:id").try_into().unwrap();
-    let chart = part_at("word", &rel(&text(&files, "word/_rels/document.xml.rels"), &id).1);
+    let chart = part_at(
+        "word",
+        &rel(&text(&files, "word/_rels/document.xml.rels"), &id).1,
+    );
     let rels = text(&files, "word/charts/_rels/chart1.xml.rels");
-    assert_eq!(rel(&rels, "rId1").1, "chart1.xml", "its relationship to itself, to the same written part");
-    assert!(!rels.contains("document.xml") && !rels.contains("gone.bin") && rels.matches("Id=\"rId4\"").count() <= 1, "{rels}");
+    assert_eq!(
+        rel(&rels, "rId1").1,
+        "chart1.xml",
+        "its relationship to itself, to the same written part"
+    );
+    assert!(
+        !rels.contains("document.xml")
+            && !rels.contains("gone.bin")
+            && rels.matches("Id=\"rId4\"").count() <= 1,
+        "{rels}"
+    );
     assert_eq!(text(&files, &chart), CHART_XML);
-    assert_eq!(files.keys().filter(|k| k.starts_with("word/charts/") && !k.contains("_rels")).count(), 1);
+    assert_eq!(
+        files
+            .keys()
+            .filter(|k| k.starts_with("word/charts/") && !k.contains("_rels"))
+            .count(),
+        1
+    );
 }
 
 /// A group as Word saves one (in `mc:AlternateContent`, needing `wpg`): its members' space
@@ -1962,22 +3026,41 @@ fn word_group_with_nested_group() {
 </wpg:grpSp></wpg:wgp></a:graphicData></a:graphic></wp:anchor></w:drawing></mc:Choice><mc:Fallback><w:pict/></mc:Fallback></mc:AlternateContent></w:r></w:p>"#;
     let d = read_body(body);
     let p = paras(&d);
-    let InlineObject::Group { w, h, float, ch_w, ch_h, children, .. } = &p[0].objects[0] else { panic!("{:?}", p[0].objects) };
+    let InlineObject::Group {
+        w,
+        h,
+        float,
+        ch_w,
+        ch_h,
+        children,
+        ..
+    } = &p[0].objects[0]
+    else {
+        panic!("{:?}", p[0].objects)
+    };
     assert_eq!((*w, *h, *ch_w, *ch_h), (200.0, 100.0, 200.0, 100.0));
     assert_eq!(float.wrap, Wrap::Square);
     let got: Vec<(f32, f32, ShapeKind, f32, f32)> = children
         .iter()
         .map(|c| match &c.obj {
-            InlineObject::Shape { kind, w, h, .. } => (c.x, c.y, *kind, *w, *h),
+            InlineObject::Shape { shape, w, h, .. } => (c.x, c.y, shape.geometry.kind(), *w, *h),
             o => panic!("{o:?}"),
         })
         .collect();
-    assert_eq!(got, [(0.0, 0.0, ShapeKind::Rectangle, 100.0, 50.0), (110.0, 60.0, ShapeKind::Ellipse, 20.0, 10.0)]);
+    assert_eq!(
+        got,
+        [
+            (0.0, 0.0, ShapeKind::Rectangle, 100.0, 50.0),
+            (110.0, 60.0, ShapeKind::Ellipse, 20.0, 10.0)
+        ]
+    );
 }
 
 /// The first object of the first paragraph, made mutable.
 fn first_object(doc: &mut Document) -> &mut InlineObject {
-    let Some(ew_doc::Block::Para(p)) = doc.body.first_mut().map(std::sync::Arc::make_mut) else { panic!("a paragraph") };
+    let Some(ew_doc::Block::Para(p)) = doc.body.first_mut().map(std::sync::Arc::make_mut) else {
+        panic!("a paragraph")
+    };
     p.objects.first_mut().expect("an object")
 }
 
@@ -1989,28 +3072,50 @@ fn rotated_ole_objects_round_trip() {
     let picture = "\u{89}PNG stand-in";
     let ole = "\u{d0}\u{cf} opaque OLE storage";
     let types = r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="png" ContentType="image/png"/><Default Extension="bin" ContentType="application/vnd.openxmlformats-officedocument.oleObject"/></Types>"#;
-    let parts = [("[Content_Types].xml", types), ("word/media/image1.png", picture), ("word/embeddings/oleObject1.bin", ole)];
-    let doc_rels = [("rId8", "image", "media/image1.png"), ("rId9", "oleObject", "embeddings/oleObject1.bin")];
+    let parts = [
+        ("[Content_Types].xml", types),
+        ("word/media/image1.png", picture),
+        ("word/embeddings/oleObject1.bin", ole),
+    ];
+    let doc_rels = [
+        ("rId8", "image", "media/image1.png"),
+        ("rId9", "oleObject", "embeddings/oleObject1.bin"),
+    ];
     let spin = |o: &InlineObject| o.frame().map(|f| f.2.spin()).unwrap();
 
     // VML: read turned, written with the new turn.
     let vml = r##"<w:p><w:r><w:object w:dxaOrig="1440" w:dyaOrig="720"><v:shape id="_x0000_i1025" type="#_x0000_t75" style="width:72pt;height:36pt;rotation:30;flip:x" o:ole=""><v:imagedata r:id="rId8" o:title=""/></v:shape><o:OLEObject Type="Embed" ProgID="Package" ShapeID="_x0000_i1025" DrawAspect="Content" ObjectID="_1000000001" r:id="rId9"/></w:object></w:r></w:p>"##;
     let mut d = ew_docx::read(&docx(vml, &doc_rels, &parts)).unwrap();
-    assert_eq!(spin(&paras(&d)[0].objects[0]), ew_geom::Spin::new(30.0, true, false));
+    assert_eq!(
+        spin(&paras(&d)[0].objects[0]),
+        ew_geom::Spin::new(30.0, true, false)
+    );
     if let Some(f) = first_object(&mut d).float_mut() {
         f.set_spin(ew_geom::Spin::new(45.0, false, true));
     }
     let out = ew_docx::write(&d).unwrap();
     let body = text(&unzip(&out), "word/document.xml");
-    assert_eq!(attr_values(&body, "v:shape", "style"), ["width:72pt;height:36pt;rotation:45;flip:y"]);
+    assert_eq!(
+        attr_values(&body, "v:shape", "style"),
+        ["width:72pt;height:36pt;rotation:45;flip:y"]
+    );
     let back = ew_docx::read(&out).unwrap();
-    assert!(matches!(&paras(&back)[0].objects[0], InlineObject::Image { ole: Some(_), .. }));
-    assert_eq!(spin(&paras(&back)[0].objects[0]), ew_geom::Spin::new(45.0, false, true));
+    assert!(matches!(
+        &paras(&back)[0].objects[0],
+        InlineObject::Image { ole: Some(_), .. }
+    ));
+    assert_eq!(
+        spin(&paras(&back)[0].objects[0]),
+        ew_geom::Spin::new(45.0, false, true)
+    );
 
     // DrawingML: the picture's `a:xfrm` and the drawing's effect extent follow the turn.
     let dml = r##"<w:p><w:r><w:object w:dxaOrig="1440" w:dyaOrig="720"><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="914400" cy="457200"/><wp:docPr id="7" name="Object 7"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="0" name=""/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rId8"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm flipH="1"><a:off x="0" y="0"/><a:ext cx="914400" cy="457200"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing><o:OLEObject Type="Embed" ProgID="Package" DrawAspect="Content" ObjectID="_1000000002" r:id="rId9"/></w:object></w:r></w:p>"##;
     let mut d = ew_docx::read(&docx(dml, &doc_rels, &parts)).unwrap();
-    assert_eq!(spin(&paras(&d)[0].objects[0]), ew_geom::Spin::new(0.0, true, false));
+    assert_eq!(
+        spin(&paras(&d)[0].objects[0]),
+        ew_geom::Spin::new(0.0, true, false)
+    );
     if let Some(f) = first_object(&mut d).float_mut() {
         f.set_spin(ew_geom::Spin::new(90.0, true, false));
     }
@@ -2023,9 +3128,16 @@ fn rotated_ole_objects_round_trip() {
     assert_eq!(attr_values(&body, "wp:effectExtent", "t"), ["228600"]);
     let back = ew_docx::read(&out).unwrap();
     let o = &paras(&back)[0].objects[0];
-    assert!(matches!(o, InlineObject::Image { ole: Some(_), .. }), "{o:?}");
+    assert!(
+        matches!(o, InlineObject::Image { ole: Some(_), .. }),
+        "{o:?}"
+    );
     assert_eq!(spin(o), ew_geom::Spin::new(90.0, true, false));
-    assert_eq!(o.frame().unwrap().2.effect, [0.0; 4], "the rotated overhang is not kept as effects room");
+    assert_eq!(
+        o.frame().unwrap().2.effect,
+        [0.0; 4],
+        "the rotated overhang is not kept as effects room"
+    );
 }
 
 /// Issue #41: tracked formatting changes (ECMA-376 §17.13.5) survive open and save — run,
@@ -2041,24 +3153,67 @@ fn formatting_revisions_round_trip() {
 <w:p/>
 <w:sectPr><w:pgSz w:w="15840" w:h="12240" w:orient="landscape"/><w:sectPrChange w:id="12" w:author="Carol" w:date="2026-10-02T00:00:00Z"><w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:sectPrChange></w:sectPr>"#;
     let d = read_body(body);
-    let rev = |i: u32| d.revisions.get(i as usize).map(|r| (r.kind, r.author.as_str(), r.date.as_str()));
+    let rev = |i: u32| {
+        d.revisions
+            .get(&i)
+            .map(|r| (r.kind, r.author.as_str(), r.date.as_str()))
+    };
     let p = paras(&d);
     let runs: Vec<_> = p[0].run_ranges().map(|(r, c)| (r, c.clone())).collect();
     assert_eq!(runs.len(), 3);
     let alice = runs[1].1.fmt_change.as_deref().expect("Alice's rPrChange");
-    assert_eq!(rev(alice.rev), Some((ew_doc::RevisionKind::Format, "Alice", "2026-10-01T00:00:00Z")));
+    assert_eq!(
+        rev(alice.rev),
+        Some((
+            ew_doc::RevisionKind::Format,
+            "Alice",
+            "2026-10-01T00:00:00Z"
+        ))
+    );
     assert_eq!((runs[1].1.bold, alice.old.bold), (Some(true), None));
     let bob = runs[2].1.fmt_change.as_deref().expect("Bob's rPrChange");
-    assert_eq!((bob.old.italic, bob.old.size, bob.old.fmt_change.is_none()), (Some(true), Some(12.0), true), "a nested change is dropped");
+    assert_eq!(
+        (bob.old.italic, bob.old.size, bob.old.fmt_change.is_none()),
+        (Some(true), Some(12.0), true),
+        "a nested change is dropped"
+    );
     assert!(runs[0].1.fmt_change.is_none());
     let pc = p[1].props.fmt_change.as_deref().expect("pPrChange");
-    assert_eq!((p[1].props.align, pc.old.align, pc.old.indent_left), (Some(Align::Center), None, Some(36.0)));
-    assert_eq!(p[1].props.num_change.as_deref().map(|n| n.original.as_str()), Some("1."));
+    assert_eq!(
+        (p[1].props.align, pc.old.align, pc.old.indent_left),
+        (Some(Align::Center), None, Some(36.0))
+    );
+    assert_eq!(
+        p[1].props
+            .num_change
+            .as_deref()
+            .map(|n| n.original.as_str()),
+        Some("1.")
+    );
     assert!(p[1].mark.fmt_change.is_some());
-    let Some(Block::Table(t)) = d.body.get(2).map(|b| &**b) else { panic!("table") };
-    assert_eq!(t.props.fmt_change.as_deref().map(|c| c.old.align), Some(None));
-    assert_eq!(t.rows[0].props.fmt_change.as_deref().map(|c| c.old.cant_split), Some(false));
-    assert_eq!(t.rows[0].cells[0].props.fmt_change.as_deref().map(|c| c.old.shading), Some(None));
+    let Some(Block::Table(t)) = d.body.get(2).map(|b| &**b) else {
+        panic!("table")
+    };
+    assert_eq!(
+        t.props.fmt_change.as_deref().map(|c| c.old.align),
+        Some(None)
+    );
+    assert_eq!(
+        t.rows[0]
+            .props
+            .fmt_change
+            .as_deref()
+            .map(|c| c.old.cant_split),
+        Some(false)
+    );
+    assert_eq!(
+        t.rows[0].cells[0]
+            .props
+            .fmt_change
+            .as_deref()
+            .map(|c| c.old.shading),
+        Some(None)
+    );
     let sc = d.last_section.fmt_change.as_deref().expect("sectPrChange");
     assert_eq!((d.last_section.landscape, sc.old.landscape), (true, false));
     assert_eq!(rev(sc.rev).map(|r| r.1), Some("Carol"));
@@ -2067,7 +3222,8 @@ fn formatting_revisions_round_trip() {
     let bytes = ew_docx::write(&d).unwrap();
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
     let mut xml = String::new();
-    std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
+    std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml)
+        .unwrap();
     for (tag, parent) in [
         ("w:rPrChange", "</w:rPr></w:rPrChange></w:rPr>"),
         ("w:pPrChange", "</w:pPr></w:pPrChange></w:pPr>"),
@@ -2079,9 +3235,16 @@ fn formatting_revisions_round_trip() {
         assert!(xml.contains(&format!("<{tag} w:id=")), "{tag}: {xml}");
         assert!(xml.contains(parent), "{tag} last: {xml}");
     }
-    assert!(xml.contains(r#"<w:numberingChange w:id="#) && xml.contains(r#"w:original="1."/></w:numPr>"#), "{xml}");
+    assert!(
+        xml.contains(r#"<w:numberingChange w:id="#)
+            && xml.contains(r#"w:original="1."/></w:numPr>"#),
+        "{xml}"
+    );
     assert!(xml.contains(r#"<w:b/><w:rPrChange w:id="#), "{xml}");
-    assert!(!xml.contains("<w:bCs"), "Saving must not add an absent complex-script bold: {xml}");
+    assert!(
+        !xml.contains("<w:bCs"),
+        "Saving must not add an absent complex-script bold: {xml}"
+    );
     let again = ew_docx::read(&bytes).unwrap();
     assert_eq!(again.body, d.body);
     assert_eq!(again.last_section, d.last_section);
@@ -2095,8 +3258,14 @@ fn themed_docx(body: &str, styles: &str, settings: Option<&str>) -> Document {
     let styles = format!(
         r#"<w:styles {W_NS}><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>{styles}</w:styles>"#
     );
-    let mut doc_rels = vec![("rId1", "styles", "styles.xml"), ("rId2", "theme", "theme/theme1.xml")];
-    let mut extra = vec![("word/styles.xml", styles.as_str()), ("word/theme/theme1.xml", theme)];
+    let mut doc_rels = vec![
+        ("rId1", "styles", "styles.xml"),
+        ("rId2", "theme", "theme/theme1.xml"),
+    ];
+    let mut extra = vec![
+        ("word/styles.xml", styles.as_str()),
+        ("word/theme/theme1.xml", theme),
+    ];
     let settings = settings.map(|s| format!(r#"<w:settings {W_NS}>{s}</w:settings>"#));
     if let Some(s) = &settings {
         doc_rels.push(("rId3", "settings", "settings.xml"));
@@ -2118,41 +3287,79 @@ fn theme_colour_wins_over_the_fixed_colour() {
 <w:p><w:r><w:rPr><w:color w:val="000000" w:themeColor="accent1" w:themeTint="99"/></w:rPr><w:t>a</w:t></w:r><w:r><w:rPr><w:color w:val="000000" w:themeColor="accent1" w:themeTint="66"/></w:rPr><w:t>b</w:t></w:r><w:r><w:rPr><w:color w:val="000000" w:themeColor="accent1" w:themeTint="33"/></w:rPr><w:t>c</w:t></w:r><w:r><w:rPr><w:color w:val="000000" w:themeColor="accent1" w:themeShade="7F"/></w:rPr><w:t>d</w:t></w:r><w:r><w:rPr><w:color w:val="000000" w:themeColor="accent2" w:themeShade="BF"/></w:rPr><w:t>e</w:t></w:r><w:r><w:rPr><w:color w:val="000000" w:themeColor="text2"/></w:rPr><w:t>f</w:t></w:r><w:r><w:rPr><w:color w:val="auto" w:themeColor="hyperlink"/></w:rPr><w:t>g</w:t></w:r><w:r><w:rPr><w:shd w:val="clear" w:color="auto" w:fill="000000" w:themeFill="accent2" w:themeFillTint="33"/></w:rPr><w:t>h</w:t></w:r></w:p>"#;
     let d = themed_docx(body, styles, None);
     let h = d.styles.get("Heading1").unwrap();
-    assert_eq!(h.chr.color, Some(TextColor::Rgb(Rgb(0x2F, 0x54, 0x96))));
-    assert_eq!(h.chr.underline_color, Some(Rgb(0xED, 0x7D, 0x31)));
+    assert_eq!(h.chr.color, Some(TextColor::Rgb(Rgb(0x2f, 0x54, 0x96))));
+    assert_eq!(h.chr.underline_color, Some(Rgb(0xed, 0x7d, 0x31)));
     let p = paras(&d);
     let at = |i: usize| p[1].props_of_char(i);
     // Colours Word writes into w:val next to these theme colours (Grid Table and heading styles).
-    assert!(near(at(0).color, Rgb(0x8E, 0xAA, 0xDB)), "{:?}", at(0).color);
-    assert!(near(at(1).color, Rgb(0xB4, 0xC6, 0xE7)), "{:?}", at(1).color);
-    assert!(near(at(2).color, Rgb(0xD9, 0xE2, 0xF3)), "{:?}", at(2).color);
-    assert!(near(at(3).color, Rgb(0x1F, 0x37, 0x63)), "{:?}", at(3).color);
-    assert!(near(at(4).color, Rgb(0xC4, 0x59, 0x11)), "{:?}", at(4).color);
+    assert!(
+        near(at(0).color, Rgb(0x8e, 0xaa, 0xdb)),
+        "{:?}",
+        at(0).color
+    );
+    assert!(
+        near(at(1).color, Rgb(0xb4, 0xc6, 0xe7)),
+        "{:?}",
+        at(1).color
+    );
+    assert!(
+        near(at(2).color, Rgb(0xd9, 0xe2, 0xf3)),
+        "{:?}",
+        at(2).color
+    );
+    assert!(
+        near(at(3).color, Rgb(0x1f, 0x37, 0x63)),
+        "{:?}",
+        at(3).color
+    );
+    assert!(
+        near(at(4).color, Rgb(0xc4, 0x59, 0x11)),
+        "{:?}",
+        at(4).color
+    );
     // text2 maps to dk2 without a w:clrSchemeMapping; hyperlink to hlink.
-    assert_eq!(at(5).color, Some(TextColor::Rgb(Rgb(0x44, 0x54, 0x6A))));
-    assert_eq!(at(6).color, Some(TextColor::Rgb(Rgb(0x05, 0x63, 0xC1))));
+    assert_eq!(at(5).color, Some(TextColor::Rgb(Rgb(0x44, 0x54, 0x6a))));
+    assert_eq!(at(6).color, Some(TextColor::Rgb(Rgb(0x05, 0x63, 0xc1))));
     let fill = at(7).shading.unwrap();
-    assert!(near(Some(TextColor::Rgb(fill)), Rgb(0xFB, 0xE4, 0xD5)), "{fill:?}");
+    assert!(
+        near(Some(TextColor::Rgb(fill)), Rgb(0xfb, 0xe4, 0xd5)),
+        "{fill:?}"
+    );
 }
 
 #[test]
 fn theme_colours_follow_the_colour_scheme_mapping() {
     // Styles are read before settings; the mapping still applies to them.
-    let styles =
-        r#"<w:style w:type="character" w:styleId="T1"><w:name w:val="T1"/><w:rPr><w:color w:val="000000" w:themeColor="text1"/></w:rPr></w:style>"#;
+    let styles = r#"<w:style w:type="character" w:styleId="T1"><w:name w:val="T1"/><w:rPr><w:color w:val="000000" w:themeColor="text1"/></w:rPr></w:style>"#;
     let body = r#"<w:p><w:r><w:rPr><w:rStyle w:val="T1"/></w:rPr><w:t>a</w:t></w:r><w:r><w:rPr><w:color w:val="000000" w:themeColor="background1"/></w:rPr><w:t>b</w:t></w:r><w:r><w:rPr><w:color w:val="000000" w:themeColor="dark1"/></w:rPr><w:t>c</w:t></w:r></w:p>"#;
     let mapping = r#"<w:clrSchemeMapping w:bg1="dark1" w:t1="accent2" w:bg2="light2" w:t2="dark2" w:accent1="accent1" w:accent2="accent2" w:accent3="accent3" w:accent4="accent4" w:accent5="accent5" w:accent6="accent6" w:hyperlink="hyperlink" w:followedHyperlink="followedHyperlink"/>"#;
     let d = themed_docx(body, styles, Some(mapping));
-    assert_eq!(d.styles.get("T1").unwrap().chr.color, Some(TextColor::Rgb(Rgb(0xED, 0x7D, 0x31))));
+    assert_eq!(
+        d.styles.get("T1").unwrap().chr.color,
+        Some(TextColor::Rgb(Rgb(0xed, 0x7d, 0x31)))
+    );
     let p = paras(&d);
-    assert_eq!(p[0].props_of_char(1).color, Some(TextColor::Rgb(Rgb(0, 0, 0))), "background1 → dark1");
-    assert_eq!(p[0].props_of_char(2).color, Some(TextColor::Rgb(Rgb(0, 0, 0))), "dark1 isn't remapped");
+    assert_eq!(
+        p[0].props_of_char(1).color,
+        Some(TextColor::Rgb(Rgb(0, 0, 0))),
+        "background1 → dark1"
+    );
+    assert_eq!(
+        p[0].props_of_char(2).color,
+        Some(TextColor::Rgb(Rgb(0, 0, 0))),
+        "dark1 isn't remapped"
+    );
 }
 
 #[test]
 fn theme_colour_without_a_theme_keeps_the_fixed_colour() {
-    let d = read_body(r#"<w:p><w:r><w:rPr><w:color w:val="00FF00" w:themeColor="accent1" w:themeShade="BF"/></w:rPr><w:t>a</w:t></w:r></w:p>"#);
-    assert_eq!(paras(&d)[0].props_of_char(0).color, Some(TextColor::Rgb(Rgb(0, 0xFF, 0))));
+    let d = read_body(
+        r#"<w:p><w:r><w:rPr><w:color w:val="00FF00" w:themeColor="accent1" w:themeShade="BF"/></w:rPr><w:t>a</w:t></w:r></w:p>"#,
+    );
+    assert_eq!(
+        paras(&d)[0].props_of_char(0).color,
+        Some(TextColor::Rgb(Rgb(0, 0xff, 0)))
+    );
 }
 
 #[test]
@@ -2165,11 +3372,19 @@ fn underline_without_a_val_draws_no_underline() {
     assert_eq!(p[0].props_of_char(0).underline, Some(Underline::Single));
     let b = p[0].props_of_char(1);
     assert_eq!(b.underline, None);
-    assert_eq!(b.underline_color, Some(Rgb(0xFF, 0, 0)), "the colour is still read");
+    assert_eq!(
+        b.underline_color,
+        Some(Rgb(0xff, 0, 0)),
+        "the colour is still read"
+    );
     assert_eq!(p[0].props_of_char(2).underline, None);
     let back = ew_docx::read(&ew_docx::write(&d).unwrap()).unwrap();
     let b = paras(&back)[0].props_of_char(1);
-    assert_eq!((b.underline, b.underline_color), (None, Some(Rgb(0xFF, 0, 0))), "saving keeps the colour, not an underline");
+    assert_eq!(
+        (b.underline, b.underline_color),
+        (None, Some(Rgb(0xff, 0, 0))),
+        "saving keeps the colour, not an underline"
+    );
 }
 
 #[test]
@@ -2178,7 +3393,10 @@ fn theme_font_wins_over_the_fixed_font() {
     let body = r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>H</w:t></w:r></w:p>
 <w:p><w:r><w:rPr><w:rFonts w:hAnsi="Arial" w:hAnsiTheme="minorHAnsi"/></w:rPr><w:t>a</w:t></w:r><w:r><w:rPr><w:rFonts w:ascii="Arial" w:asciiTheme="minorHAnsi"/></w:rPr><w:t>b</w:t></w:r><w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsiTheme="majorHAnsi"/></w:rPr><w:t>c</w:t></w:r></w:p>"#;
     let d = themed_docx(body, styles, None);
-    assert_eq!(d.styles.get("Heading1").unwrap().chr.font.as_deref(), Some("Major Face"));
+    assert_eq!(
+        d.styles.get("Heading1").unwrap().chr.font.as_deref(),
+        Some("Major Face")
+    );
     let p = paras(&d);
     assert_eq!(p[1].props_of_char(0).font.as_deref(), Some("Minor Face"));
     assert_eq!(p[1].props_of_char(1).font.as_deref(), Some("Minor Face"));
@@ -2200,12 +3418,26 @@ fn move_revisions_round_trip() {
     let check = |d: &Document| {
         let p = paras(d);
         let name = |r: Option<u32>| d.move_name(r).map(str::to_string);
-        assert_eq!(name(p[0].mark.ins).as_deref(), Some("move1"), "a moved paragraph mark");
+        assert_eq!(
+            name(p[0].mark.ins).as_deref(),
+            Some("move1"),
+            "a moved paragraph mark"
+        );
         let to = p[0].runs[0].props.ins;
-        assert_eq!((name(to).as_deref(), d.revisions[to.unwrap() as usize].kind), (Some("move1"), RevisionKind::Insert));
-        let from = p[1].run_ranges().find(|(_, c)| c.del.is_some()).map(|(_, c)| c.del).unwrap();
-        assert_eq!((name(from).as_deref(), d.revisions[from.unwrap() as usize].kind), (Some("move1"), RevisionKind::Delete));
-        assert_eq!(d.revisions[from.unwrap() as usize].author, "Ana");
+        assert_eq!(
+            (name(to).as_deref(), d.revisions[&to.unwrap()].kind),
+            (Some("move1"), RevisionKind::Insert)
+        );
+        let from = p[1]
+            .run_ranges()
+            .find(|(_, c)| c.del.is_some())
+            .map(|(_, c)| c.del)
+            .unwrap();
+        assert_eq!(
+            (name(from).as_deref(), d.revisions[&from.unwrap()].kind),
+            (Some("move1"), RevisionKind::Delete)
+        );
+        assert_eq!(d.revisions[&from.unwrap()].author, "Ana");
         // Hostile ends: each is a plain revision, still tracked.
         for (r, c) in p[2].run_ranges() {
             assert!(c.ins.or(c.del).is_some(), "{r:?} keeps its revision");
@@ -2216,12 +3448,24 @@ fn move_revisions_round_trip() {
     check(&d);
     let out = ew_docx::write(&d).unwrap();
     let xml = text(&unzip(&out), "word/document.xml");
-    assert_eq!(attr_values(&xml, "w:moveFromRangeStart", "w:name"), ["move1"]);
+    assert_eq!(
+        attr_values(&xml, "w:moveFromRangeStart", "w:name"),
+        ["move1"]
+    );
     assert_eq!(attr_values(&xml, "w:moveToRangeStart", "w:name"), ["move1"]);
     assert_eq!(attr_values(&xml, "w:moveToRangeStart", "w:author"), ["Ana"]);
-    assert_eq!(attr_values(&xml, "w:moveToRangeStart", "w:id"), attr_values(&xml, "w:moveToRangeEnd", "w:id"));
-    assert_eq!(attr_values(&xml, "w:moveFromRangeStart", "w:id"), attr_values(&xml, "w:moveFromRangeEnd", "w:id"));
-    assert!(xml.contains("<w:moveFrom ") && !xml.contains("<w:delText xml:space=\"preserve\">Moved"), "moved-away text stays in w:t");
+    assert_eq!(
+        attr_values(&xml, "w:moveToRangeStart", "w:id"),
+        attr_values(&xml, "w:moveToRangeEnd", "w:id")
+    );
+    assert_eq!(
+        attr_values(&xml, "w:moveFromRangeStart", "w:id"),
+        attr_values(&xml, "w:moveFromRangeEnd", "w:id")
+    );
+    assert!(
+        xml.contains("<w:moveFrom ") && !xml.contains("<w:delText xml:space=\"preserve\">Moved"),
+        "moved-away text stays in w:t"
+    );
     // The range around the moved paragraph includes its mark: it ends in the next paragraph.
     let to_start = xml.find("<w:moveToRangeStart").unwrap();
     let to_end = xml.find("<w:moveToRangeEnd").unwrap();
@@ -2237,23 +3481,45 @@ fn note_separators_and_continuation_notice_round_trip() {
         r#"<w:footnotes {W_NS}><w:footnote w:type="separator" w:id="-1"><w:p><w:pPr><w:spacing w:after="0"/></w:pPr><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:t xml:space="preserve">More: </w:t></w:r><w:r><w:continuationSeparator/></w:r></w:p></w:footnote><w:footnote w:type="continuationNotice" w:id="1"><w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:t>(continued)</w:t></w:r></w:p></w:footnote><w:footnote w:id="2"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> The note.</w:t></w:r></w:p></w:footnote></w:footnotes>"#
     );
     let body = r#"<w:p><w:r><w:t>Text</w:t></w:r><w:r><w:footnoteReference w:id="2"/></w:r></w:p>"#;
-    let bytes = docx(body, &[("rId1", "footnotes", "footnotes.xml")], &[("word/footnotes.xml", &footnotes)]);
+    let bytes = docx(
+        body,
+        &[("rId1", "footnotes", "footnotes.xml")],
+        &[("word/footnotes.xml", &footnotes)],
+    );
     let check = |d: &Document| {
         let s = &d.footnote_separators;
-        let first = |b: &Option<ew_doc::Blocks>| b.as_ref().unwrap()[0].as_para().unwrap().clone();
+        let first =
+            |b: &Option<ew_doc::Blocks>| b.as_ref().unwrap()[0].as_para().unwrap().clone();
         let sep = first(&s.separator);
-        assert_eq!(sep.objects.iter().map(InlineObject::as_note_separator).collect::<Vec<_>>(), vec![Some(false)]);
+        assert_eq!(
+            sep.objects
+                .iter()
+                .map(InlineObject::as_note_separator)
+                .collect::<Vec<_>>(),
+            vec![Some(false)]
+        );
         assert_eq!(sep.props.space_after, Some(0.0));
         let cont = first(&s.continuation_separator);
         assert_eq!(cont.plain_text(), "More: ");
-        assert_eq!(cont.objects.iter().map(InlineObject::as_note_separator).collect::<Vec<_>>(), vec![Some(true)]);
+        assert_eq!(
+            cont.objects
+                .iter()
+                .map(InlineObject::as_note_separator)
+                .collect::<Vec<_>>(),
+            vec![Some(true)]
+        );
         let notice = first(&s.continuation_notice);
         assert_eq!(notice.plain_text(), "(continued)");
         assert_eq!(notice.props.align, Some(Align::Right));
         assert!(d.endnote_separators.is_empty());
         // The note itself is read as before.
-        let InlineObject::NoteRef { id, .. } = paras(d)[0].objects[0] else { panic!() };
-        assert_eq!(d.parts[&id].blocks[0].as_para().unwrap().plain_text(), " The note.");
+        let InlineObject::NoteRef { id, .. } = paras(d)[0].objects[0] else {
+            panic!()
+        };
+        assert_eq!(
+            d.parts[&id].blocks[0].as_para().unwrap().plain_text(),
+            " The note."
+        );
         assert_eq!(d.parts.len(), 1, "special notes aren't notes");
     };
     let d = ew_docx::read(&bytes).unwrap();
@@ -2267,13 +3533,26 @@ fn note_separators_and_continuation_notice_round_trip() {
         xml
     };
     let notes = part("word/footnotes.xml");
-    for (kind, id) in [("separator", "-1"), ("continuationSeparator", "0"), ("continuationNotice", "1")] {
-        assert!(notes.contains(&format!(r#"<w:footnote w:type="{kind}" w:id="{id}">"#)), "{kind}: {notes}");
+    for (kind, id) in [
+        ("separator", "-1"),
+        ("continuationSeparator", "0"),
+        ("continuationNotice", "1"),
+    ] {
+        assert!(
+            notes.contains(&format!(r#"<w:footnote w:type="{kind}" w:id="{id}">"#)),
+            "{kind}: {notes}"
+        );
     }
-    assert!(notes.contains(r#"<w:footnote w:id="2">"#), "the note follows the notice: {notes}");
+    assert!(
+        notes.contains(r#"<w:footnote w:id="2">"#),
+        "the note follows the notice: {notes}"
+    );
     assert!(part("word/document.xml").contains(r#"<w:footnoteReference w:id="2"/>"#));
     let settings = part("word/settings.xml");
-    assert!(settings.contains(r#"<w:footnote w:id="-1"/><w:footnote w:id="0"/><w:footnote w:id="1"/>"#), "{settings}");
+    assert!(
+        settings.contains(r#"<w:footnote w:id="-1"/><w:footnote w:id="0"/><w:footnote w:id="1"/>"#),
+        "{settings}"
+    );
     check(&ew_docx::read(&out).unwrap());
 }
 
@@ -2284,7 +3563,9 @@ fn east_asian_number_formats_read_label_and_round_trip() {
     use ew_doc::numbering::Counters;
     use ew_doc::section::NumFormat;
     let lvl = |i: u8, fmt: &str, text: &str| {
-        format!(r#"<w:lvl w:ilvl="{i}"><w:start w:val="1"/><w:numFmt w:val="{fmt}"/><w:suff w:val="nothing"/><w:lvlText w:val="{text}"/></w:lvl>"#)
+        format!(
+            r#"<w:lvl w:ilvl="{i}"><w:start w:val="1"/><w:numFmt w:val="{fmt}"/><w:suff w:val="nothing"/><w:lvlText w:val="{text}"/></w:lvl>"#
+        )
     };
     let levels = [
         lvl(0, "chineseCounting", "%1、"),
@@ -2298,11 +3579,23 @@ fn east_asian_number_formats_read_label_and_round_trip() {
     let numbering = format!(
         r#"<w:numbering {W_NS}><w:abstractNum w:abstractNumId="0">{levels}</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>"#
     );
-    let item = |lv: u8| format!(r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="{lv}"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>x</w:t></w:r></w:p>"#);
+    let item = |lv: u8| {
+        format!(
+            r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="{lv}"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>x</w:t></w:r></w:p>"#
+        )
+    };
     let body: String = [0, 0, 0, 1, 2, 3, 4, 5].map(item).concat();
-    let bytes = docx(&body, &[("rId1", "numbering", "numbering.xml")], &[("word/numbering.xml", &numbering)]);
+    let bytes = docx(
+        &body,
+        &[("rId1", "numbering", "numbering.xml")],
+        &[("word/numbering.xml", &numbering)],
+    );
     let d = ew_docx::read(&bytes).unwrap();
-    let formats = |d: &Document| (0..6).map(|i| d.numbering.level(1, i).map(|l| l.format)).collect::<Vec<_>>();
+    let formats = |d: &Document| {
+        (0..6)
+            .map(|i| d.numbering.level(1, i).map(|l| l.format))
+            .collect::<Vec<_>>()
+    };
     let want = [
         NumFormat::ChineseCounting,
         NumFormat::ChineseCountingThousand,
@@ -2313,12 +3606,22 @@ fn east_asian_number_formats_read_label_and_round_trip() {
     ]
     .map(Some);
     assert_eq!(formats(&d), want);
-    assert_eq!(d.numbering.level(1, 0).map(|l| (l.indent, l.hanging)), Some((0.0, 0.0)));
+    assert_eq!(
+        d.numbering.level(1, 0).map(|l| (l.indent, l.hanging)),
+        Some((0.0, 0.0))
+    );
     let mut c = Counters::default();
-    let labels: Vec<String> =
-        paras(&d).iter().filter_map(|p| p.props.numbering).filter_map(|n| c.next_label(&d.numbering, n.num, n.level)).map(|l| l.0).collect();
+    let labels: Vec<String> = paras(&d)
+        .iter()
+        .filter_map(|p| p.props.numbering)
+        .filter_map(|n| c.next_label(&d.numbering, n.num, n.level))
+        .map(|l| l.0)
+        .collect();
     // EasyWriter: hebrew1 draws Word's letters (engine-fidelity-2).
-    assert_eq!(labels, ["一、", "二、", "三、", "第一章", "（壱）", "①", "א.", "1."]);
+    assert_eq!(
+        labels,
+        ["一、", "二、", "三、", "第一章", "（壱）", "①", "א.", "1."]
+    );
     // Saved and read again, every format is the one the file had.
     let out = ew_docx::write(&d).unwrap();
     let back = ew_docx::read(&out).unwrap();
@@ -2332,10 +3635,23 @@ fn bookmark_around_final_table_keeps_its_end() {
     let body = r#"<w:bookmarkStart w:id="7" w:name="TableRange"/><w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="1440"/></w:tblGrid><w:tr><w:tc><w:tcPr/><w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:bookmarkEnd w:id="7"/><w:sectPr/>"#;
     let d = read_body(body);
     let marks = |d: &Document| {
-        let Block::Table(t) = &*d.body[0] else { panic!("{:?}", d.body[0]) };
-        t.rows[0].cells[0].blocks[0].as_para().unwrap().objects.clone()
+        let Block::Table(t) = &*d.body[0] else {
+            panic!("{:?}", d.body[0])
+        };
+        t.rows[0].cells[0].blocks[0]
+            .as_para()
+            .unwrap()
+            .objects
+            .clone()
     };
-    let want = vec![InlineObject::BookmarkStart { name: "TableRange".into() }, InlineObject::BookmarkEnd { name: "TableRange".into() }];
+    let want = vec![
+        InlineObject::BookmarkStart {
+            name: "TableRange".into(),
+        },
+        InlineObject::BookmarkEnd {
+            name: "TableRange".into(),
+        },
+    ];
     assert_eq!(marks(&d), want);
     let again = ew_docx::read(&ew_docx::write(&d).unwrap()).unwrap();
     assert_eq!(marks(&again), want);
@@ -2349,8 +3665,18 @@ fn includepicture_keeps_its_embedded_picture() {
     let png: &[u8] = b"\x89PNG\r\n\x1a\nstand-in";
     let pic = r#"<w:r><w:drawing><wp:inline><wp:extent cx="914400" cy="914400"/><wp:docPr id="1" name="P"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:blipFill><a:blip r:embed="rIdPic"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"#;
     let cases = [
-        (format!(r#"<w:fldSimple w:instr="INCLUDEPICTURE &quot;picture.png&quot;">{pic}</w:fldSimple>"#), false),
-        (format!(r#"<w:fldSimple w:instr="INCLUDEPICTURE &quot;picture.png&quot;" w:fldLock="1">{pic}</w:fldSimple>"#), true),
+        (
+            format!(
+                r#"<w:fldSimple w:instr="INCLUDEPICTURE &quot;picture.png&quot;">{pic}</w:fldSimple>"#
+            ),
+            false,
+        ),
+        (
+            format!(
+                r#"<w:fldSimple w:instr="INCLUDEPICTURE &quot;picture.png&quot;" w:fldLock="1">{pic}</w:fldSimple>"#
+            ),
+            true,
+        ),
         (
             format!(
                 r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> INCLUDEPICTURE "picture.png" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>{pic}<w:r><w:fldChar w:fldCharType="end"/></w:r>"#
@@ -2359,7 +3685,11 @@ fn includepicture_keeps_its_embedded_picture() {
         ),
     ];
     for (field, locked) in cases {
-        let bytes = docx(&format!("<w:p>{field}</w:p><w:sectPr/>"), &[("rIdPic", "image", "media/picture.png")], &[]);
+        let bytes = docx(
+            &format!("<w:p>{field}</w:p><w:sectPr/>"),
+            &[("rIdPic", "image", "media/picture.png")],
+            &[],
+        );
         let bytes = {
             // `docx` takes text parts; add the picture bytes as a binary part.
             let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
@@ -2371,14 +3701,26 @@ fn includepicture_keeps_its_embedded_picture() {
                 entries.push((f.name().to_string(), v));
             }
             entries.push(("word/media/picture.png".into(), png.to_vec()));
-            zip(&entries.iter().map(|(n, v)| (n.as_str(), v.as_slice())).collect::<Vec<_>>())
+            zip(&entries
+                .iter()
+                .map(|(n, v)| (n.as_str(), v.as_slice()))
+                .collect::<Vec<_>>())
         };
         let check = |d: &Document| {
             let p = paras(d);
             let objs = &p[0].objects;
             assert_eq!(objs.len(), 3, "{objs:?}");
-            assert_eq!(objs[0], InlineObject::FieldStart { instr: "INCLUDEPICTURE \"picture.png\"".into(), locked, dirty: false });
-            let InlineObject::Image { media, .. } = &objs[1] else { panic!("{objs:?}") };
+            assert_eq!(
+                objs[0],
+                InlineObject::FieldStart {
+                    instr: "INCLUDEPICTURE \"picture.png\"".into(),
+                    locked,
+                    dirty: false
+                }
+            );
+            let InlineObject::Image { media, .. } = &objs[1] else {
+                panic!("{objs:?}")
+            };
             assert_eq!(d.media.get(media.as_str()).unwrap().as_slice(), png);
             assert_eq!(objs[2], InlineObject::FieldEnd);
         };
@@ -2431,19 +3773,66 @@ fn theme_styled_connectors_and_callout_boxes_keep_their_paint() {
     let objs = &paras(&d)[0].objects;
     assert_eq!(objs.len(), 5);
     let shape = |i: usize| match &objs[i] {
-        InlineObject::Shape { kind, fill, stroke, stroke_width, extra, story, .. } => {
-            (*kind, fill.as_ref().map(Fill::main_color), *stroke, *stroke_width, extra.arrow_end, story.is_some())
-        }
+        o @ InlineObject::Shape { shape, story, .. } => (
+            o.shape_kind().expect("a shape"),
+            top_paint(&shape.fills).map(Fill::main_color),
+            stroke_of(shape),
+            shape.stroke.width as f32,
+            shape.stroke.end == LineEnd::Arrow,
+            story.is_some(),
+        ),
         o => panic!("{o:?}"),
     };
-    assert_eq!(shape(0), (ShapeKind::StraightConnector, None, Some(theme[7]), 0.5, true, false));
-    assert_eq!(shape(1), (ShapeKind::TextBox, Some(theme[1]), Some(Rgb(0, 0, 0)), 0.5, false, true));
-    assert_eq!(shape(2), (ShapeKind::Rectangle, Some(theme[4]), Some(theme[4]), 1.0, false, false));
-    assert_eq!(shape(3), (ShapeKind::ElbowConnector, None, Some(theme[5]), 0.5, false, false));
+    assert_eq!(
+        shape(0),
+        (
+            ShapeKind::StraightConnector,
+            None,
+            Some(theme[7]),
+            0.5,
+            true,
+            false
+        )
+    );
+    assert_eq!(
+        shape(1),
+        (
+            ShapeKind::TextBox,
+            Some(theme[1]),
+            Some(Rgb(0, 0, 0)),
+            0.5,
+            false,
+            true
+        )
+    );
+    assert_eq!(
+        shape(2),
+        (
+            ShapeKind::Rectangle,
+            Some(theme[4]),
+            Some(theme[4]),
+            1.0,
+            false,
+            false
+        )
+    );
+    assert_eq!(
+        shape(3),
+        (
+            ShapeKind::ElbowConnector,
+            None,
+            Some(theme[5]),
+            0.5,
+            false,
+            false
+        )
+    );
     assert_eq!(shape(4).0, ShapeKind::RoundedRectangle);
     // The themed outline and the arrowhead survive saving.
     let again = ew_docx::read(&ew_docx::write(&d).unwrap()).unwrap();
-    assert!(matches!(&paras(&again)[0].objects[0], InlineObject::Shape { stroke, extra, .. } if *stroke == Some(theme[7]) && extra.arrow_end));
+    assert!(
+        matches!(&paras(&again)[0].objects[0], InlineObject::Shape { shape, .. } if stroke_of(shape) == Some(theme[7]) && shape.stroke.end == LineEnd::Arrow)
+    );
 }
 
 /// A rounded rectangle's corner is its `adj` (100000ths of the shorter side), read, capped and
@@ -2451,7 +3840,9 @@ fn theme_styled_connectors_and_callout_boxes_keep_their_paint() {
 #[test]
 fn rounded_rectangle_corners_are_read_and_saved() {
     let geom = |prst: &str, av: &str| {
-        format!(r#"<a:prstGeom prst="{prst}"><a:avLst>{av}</a:avLst></a:prstGeom><a:solidFill><a:srgbClr val="D9D9D9"/></a:solidFill>"#)
+        format!(
+            r#"<a:prstGeom prst="{prst}"><a:avLst>{av}</a:avLst></a:prstGeom><a:solidFill><a:srgbClr val="D9D9D9"/></a:solidFill>"#
+        )
     };
     let gd = |fmla: &str| format!(r#"<a:gd name="adj" fmla="{fmla}"/>"#);
     let body = [
@@ -2471,20 +3862,30 @@ fn rounded_rectangle_corners_are_read_and_saved() {
             .objects
             .iter()
             .filter_map(|o| match o {
-                InlineObject::Shape { kind, extra, .. } => Some((*kind, extra.corner)),
+                InlineObject::Shape { shape, .. } => {
+                    Some((shape.geometry.kind(), shape.geometry.round_rect_corner()))
+                }
                 _ => None,
             })
             .collect()
     };
     let rounded = ShapeKind::RoundedRectangle;
-    let expected =
-        vec![(rounded, Some(3565)), (rounded, None), (rounded, Some(50_000)), (rounded, Some(0)), (rounded, None), (rounded, None), (rounded, None)];
+    let expected = vec![
+        (rounded, Some(3565)),
+        (rounded, None),
+        (rounded, Some(50_000)),
+        (rounded, Some(0)),
+        (rounded, None),
+        (rounded, None),
+        (rounded, None),
+    ];
     let d = read_body(&format!("<w:p>{body}</w:p>"));
     assert_eq!(corners(&d), expected);
     let bytes = ew_docx::write(&d).unwrap();
     let mut xml = String::new();
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes.as_slice())).unwrap();
-    std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
+    std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml)
+        .unwrap();
     assert!(xml.contains(r#"<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val 3565"/></a:avLst></a:prstGeom>"#), "{xml}");
     assert_eq!(corners(&ew_docx::read(&bytes).unwrap()), expected);
 }
@@ -2498,16 +3899,31 @@ fn vml_lines_and_rectangles() {
     let objs = &paras(&d)[0].objects;
     assert_eq!(objs.len(), 2, "{objs:?}");
     match &objs[0] {
-        InlineObject::Shape { kind: ShapeKind::Line, w, h, stroke, stroke_width, float, extra, .. } => {
-            assert_eq!((*w, *h, *stroke, *stroke_width), (30.0, 40.0, Some(Rgb(0x44, 0x72, 0xC4)), 0.5));
-            assert_eq!((float.x, float.y, float.flip_h, float.flip_v), (10.0, 20.0, false, true));
-            assert!(extra.arrow_end && !extra.arrow_start);
+        InlineObject::Shape {
+            w, h, float, shape, ..
+        } if shape.geometry.kind() == ShapeKind::Line => {
+            assert_eq!(
+                (*w, *h, stroke_of(shape), shape.stroke.width),
+                (30.0, 40.0, Some(Rgb(0x44, 0x72, 0xc4)), 0.5)
+            );
+            assert_eq!(
+                (float.x, float.y, float.flip_h, float.flip_v),
+                (10.0, 20.0, false, true)
+            );
+            assert!(shape.stroke.end == LineEnd::Arrow && shape.stroke.start == LineEnd::None);
         }
         o => panic!("{o:?}"),
     }
     assert!(matches!(
         &objs[1],
-        InlineObject::Shape { kind: ShapeKind::Rectangle, fill: Some(Fill::Solid { color: Rgb(255, 0, 0), .. }), stroke: None, w: 30.0, h: 20.0, .. }
+        InlineObject::Shape {
+            w: 30.0,
+            h: 20.0,
+            shape,
+            ..
+        } if shape.geometry.kind() == ShapeKind::Rectangle
+            && matches!(top_paint(&shape.fills), Some(Fill::Solid { color: Rgb(255, 0, 0), .. }))
+            && stroke_of(shape).is_none()
     ));
 }
 
@@ -2559,36 +3975,190 @@ fn vml_preset_shapes_are_drawn() {
     let d = read_body(&body);
     let ps = paras(&d);
     let shape = |i: usize| match ps[i].objects.first() {
-        Some(InlineObject::Shape { kind, w, h, fill, stroke, stroke_width, float, story, .. }) => {
-            Some((*kind, *w, *h, fill.as_ref().map(Fill::main_color), *stroke, *stroke_width, float.wrap == Wrap::Inline, story.is_some()))
-        }
+        Some(
+            o @ InlineObject::Shape {
+                w,
+                h,
+                shape,
+                float,
+                story,
+                ..
+            },
+        ) => Some((
+            o.shape_kind()?,
+            *w,
+            *h,
+            top_paint(&shape.fills).map(Fill::main_color),
+            stroke_of(shape),
+            shape.stroke.width as f32,
+            float.wrap == Wrap::Inline,
+            story.is_some(),
+        )),
         _ => None,
     };
     let kind = |i: usize| shape(i).map(|s| (s.0, s.7));
     let (black, white) = (Some(Rgb::BLACK), Some(Rgb::WHITE));
-    assert_eq!(shape(0), Some((ShapeKind::Arrow, 120.0, 40.0, Some(Rgb(0xFF, 0xA5, 0x00)), black, 0.75, true, false)));
-    assert_eq!(shape(1), Some((ShapeKind::Arrow, 60.0, 20.0, Some(Rgb(0, 0xFF, 0)), Some(Rgb(0, 0, 0xFF)), 2.0, false, false)));
-    assert_eq!(shape(2), Some((ShapeKind::Heart, 30.0, 30.0, Some(Rgb(0xFF, 0, 0)), None, 0.75, true, false)));
-    assert_eq!(shape(3), Some((ShapeKind::Triangle, 20.0, 10.0, None, black, 0.75, true, false)));
+    assert_eq!(
+        shape(0),
+        Some((
+            ShapeKind::Arrow,
+            120.0,
+            40.0,
+            Some(Rgb(0xff, 0xa5, 0x00)),
+            black,
+            0.75,
+            true,
+            false
+        ))
+    );
+    assert_eq!(
+        shape(1),
+        Some((
+            ShapeKind::Arrow,
+            60.0,
+            20.0,
+            Some(Rgb(0, 0xff, 0)),
+            Some(Rgb(0, 0, 0xff)),
+            2.0,
+            false,
+            false
+        ))
+    );
+    assert_eq!(
+        shape(2),
+        Some((
+            ShapeKind::Heart,
+            30.0,
+            30.0,
+            Some(Rgb(0xff, 0, 0)),
+            None,
+            0.75,
+            true,
+            false
+        ))
+    );
+    assert_eq!(
+        shape(3),
+        Some((
+            ShapeKind::Triangle,
+            20.0,
+            10.0,
+            None,
+            black,
+            0.75,
+            true,
+            false
+        ))
+    );
     // A preset holding text keeps its geometry around the text.
-    assert_eq!(shape(4), Some((ShapeKind::Diamond, 50.0, 50.0, Some(Rgb(0xFF, 0xFF, 0)), black, 0.75, true, true)));
-    assert_eq!(shape(5), Some((ShapeKind::RightTriangle, 20.0, 20.0, Some(Rgb(0xFF, 0, 0)), black, 0.75, true, false)));
+    assert_eq!(
+        shape(4),
+        Some((
+            ShapeKind::Diamond,
+            50.0,
+            50.0,
+            Some(Rgb(0xff, 0xff, 0)),
+            black,
+            0.75,
+            true,
+            true
+        ))
+    );
+    assert_eq!(
+        shape(5),
+        Some((
+            ShapeKind::RightTriangle,
+            20.0,
+            20.0,
+            Some(Rgb(0xff, 0, 0)),
+            black,
+            0.75,
+            true,
+            false
+        ))
+    );
     // Its own path is drawn as a freeform, not as the shapetype's arrow.
     assert_eq!(kind(6), Some((ShapeKind::Freeform, false)));
-    assert_eq!(shape(7), Some((ShapeKind::Line, 40.0, 10.0, None, black, 0.75, true, false)));
-    assert_eq!(shape(8), Some((ShapeKind::Line, 30.0, 15.0, None, Some(Rgb(0xFF, 0, 0)), 0.75, false, false)));
-    assert!(matches!(ps[8].objects.first(), Some(InlineObject::Shape { extra, .. }) if extra.arrow_end && !extra.arrow_start));
-    assert_eq!(shape(9), Some((ShapeKind::TextBox, 30.0, 15.0, white, black, 0.75, true, false)));
+    assert_eq!(
+        shape(7),
+        Some((ShapeKind::Line, 40.0, 10.0, None, black, 0.75, true, false))
+    );
+    assert_eq!(
+        shape(8),
+        Some((
+            ShapeKind::Line,
+            30.0,
+            15.0,
+            None,
+            Some(Rgb(0xff, 0, 0)),
+            0.75,
+            false,
+            false
+        ))
+    );
+    assert!(
+        matches!(ps[8].objects.first(), Some(InlineObject::Shape { shape, .. }) if shape.stroke.end == LineEnd::Arrow && shape.stroke.start == LineEnd::None)
+    );
+    assert_eq!(
+        shape(9),
+        Some((
+            ShapeKind::TextBox,
+            30.0,
+            15.0,
+            white,
+            black,
+            0.75,
+            true,
+            false
+        ))
+    );
     assert_eq!(kind(10), Some((ShapeKind::TextBox, true)));
-    assert_eq!(shape(11), Some((ShapeKind::Ellipse, 50.0, 50.0, None, None, 0.75, true, true)));
+    assert_eq!(
+        shape(11),
+        Some((ShapeKind::Ellipse, 50.0, 50.0, None, None, 0.75, true, true))
+    );
     assert_eq!(kind(12), Some((ShapeKind::Ellipse, true)));
-    assert_eq!(shape(13), Some((ShapeKind::Rectangle, 9.0, 9.0, Some(Rgb(0, 0, 0xFF)), None, 0.75, true, false)));
-    let kinds: Vec<_> = ps[14].objects.iter().filter_map(|o| if let InlineObject::Shape { kind, .. } = o { Some(*kind) } else { None }).collect();
+    assert_eq!(
+        shape(13),
+        Some((
+            ShapeKind::Rectangle,
+            9.0,
+            9.0,
+            Some(Rgb(0, 0, 0xff)),
+            None,
+            0.75,
+            true,
+            false
+        ))
+    );
+    let kinds: Vec<_> = ps[14]
+        .objects
+        .iter()
+        .filter_map(|o| {
+            if let InlineObject::Shape { shape, .. } = o {
+                Some(shape.geometry.kind())
+            } else {
+                None
+            }
+        })
+        .collect();
     assert_eq!(kinds, [ShapeKind::RoundedRectangle, ShapeKind::Star]);
     assert_eq!(kind(15), Some((ShapeKind::Rectangle, false)));
     assert_eq!(kind(16), Some((ShapeKind::Diamond, false)));
     assert_eq!(kind(17), Some((ShapeKind::Ellipse, false)));
-    assert_eq!(shape(18), Some((ShapeKind::ArrowLeft, 60.0, 20.0, Some(Rgb(0xFF, 0xA5, 0x00)), black, 0.75, true, false)));
+    assert_eq!(
+        shape(18),
+        Some((
+            ShapeKind::ArrowLeft,
+            60.0,
+            20.0,
+            Some(Rgb(0xff, 0xa5, 0x00)),
+            black,
+            0.75,
+            true,
+            false
+        ))
+    );
     assert_eq!(kind(19), Some((ShapeKind::Rectangle, false)));
     assert_eq!(kind(20), Some((ShapeKind::Star, false)));
     assert_eq!(shape(21), None);
@@ -2608,14 +4178,25 @@ fn vml_preset_hostile_types_never_panic() {
         r##"<v:shapetype id="x" o:spt="nope"/><v:shape type="#x" style="width:9pt;height:9pt"/>"##,
         r##"<v:shape type="#_x0000_t13" style="width:-1e39pt;height:NaNpt" fillcolor="#zzz" strokeweight="1e30pt"/>"##,
     ];
-    let body: String = shapes.iter().map(|s| format!("<w:p><w:r><w:pict>{s}</w:pict></w:r></w:p>")).collect();
+    let body: String = shapes
+        .iter()
+        .map(|s| format!("<w:p><w:r><w:pict>{s}</w:pict></w:r></w:p>"))
+        .collect();
     let d = read_body(&body);
     for (i, p) in paras(&d).iter().enumerate().take(7) {
         assert!(p.objects.is_empty(), "shape {i}: {:?}", p.objects);
     }
     match paras(&d)[7].objects.first() {
-        Some(InlineObject::Shape { kind: ShapeKind::Arrow, w, h, stroke_width, .. }) => {
-            assert!(w.is_finite() && h.is_finite() && *w >= 0.0 && *h >= 0.0 && *stroke_width <= 100.0)
+        Some(InlineObject::Shape { w, h, shape, .. })
+            if shape.geometry.kind() == ShapeKind::Arrow =>
+        {
+            assert!(
+                w.is_finite()
+                    && h.is_finite()
+                    && *w >= 0.0
+                    && *h >= 0.0
+                    && shape.stroke.width <= 100.0
+            )
         }
         o => panic!("{o:?}"),
     }
@@ -2637,13 +4218,13 @@ fn vml_preset_shape_survives_saving() {
         matches!(
             &paras(&again)[0].objects[..],
             [InlineObject::Shape {
-                kind: ShapeKind::Arrow,
                 w: 120.0,
                 h: 40.0,
-                fill: Some(Fill::Solid { color: Rgb(0xFF, 0xA5, 0x00), .. }),
-                stroke: Some(Rgb::BLACK),
+                shape,
                 ..
-            }]
+            }] if shape.geometry.kind() == ShapeKind::Arrow
+                && matches!(top_paint(&shape.fills), Some(Fill::Solid { color: Rgb(0xff, 0xa5, 0x00), .. }))
+                && stroke_of(shape) == Some(Rgb::BLACK)
         ),
         "{:?}",
         paras(&again)[0].objects
@@ -2664,7 +4245,13 @@ fn vml_nearest_preset_shape_survives_saving() {
     assert!(
         matches!(
             &paras(&again)[0].objects[..],
-            [InlineObject::Shape { kind: ShapeKind::ArrowLeft, w: 60.0, h: 20.0, fill: Some(Fill::Solid { color: Rgb(0xFF, 0xA5, 0x00), .. }), .. }]
+            [InlineObject::Shape {
+                w: 60.0,
+                h: 20.0,
+                shape,
+                ..
+            }] if shape.geometry.kind() == ShapeKind::ArrowLeft
+                && matches!(top_paint(&shape.fills), Some(Fill::Solid { color: Rgb(0xff, 0xa5, 0x00), .. }))
         ),
         "{:?}",
         paras(&again)[0].objects
@@ -2678,8 +4265,18 @@ fn vml_nearest_preset_shape_survives_saving() {
 #[test]
 fn cover_page_group_fills_freeforms_and_text_box_margins() {
     let style = r#"<wps:style><a:lnRef idx="2"><a:schemeClr val="accent1"><a:shade val="50000"/></a:schemeClr></a:lnRef><a:fillRef idx="1"><a:schemeClr val="accent1"/></a:fillRef><a:effectRef idx="0"><a:schemeClr val="accent1"/></a:effectRef><a:fontRef idx="minor"><a:schemeClr val="lt1"/></a:fontRef></wps:style>"#;
-    let member = |id: u32, txbox: bool, off: (u32, u32), ext: (u32, u32), geom: &str, paint: &str, inner: &str| {
-        let nv = if txbox { r#"<wps:cNvSpPr txBox="1"/>"# } else { "<wps:cNvSpPr/>" };
+    let member = |id: u32,
+                  txbox: bool,
+                  off: (u32, u32),
+                  ext: (u32, u32),
+                  geom: &str,
+                  paint: &str,
+                  inner: &str| {
+        let nv = if txbox {
+            r#"<wps:cNvSpPr txBox="1"/>"#
+        } else {
+            "<wps:cNvSpPr/>"
+        };
         format!(
             r#"<wps:wsp><wps:cNvPr id="{id}" name="Member {id}"/>{nv}<wps:spPr><a:xfrm><a:off x="{}" y="{}"/><a:ext cx="{}" cy="{}"/></a:xfrm>{geom}{paint}</wps:spPr>{style}{inner}</wps:wsp>"#,
             off.0, off.1, ext.0, ext.1
@@ -2689,7 +4286,15 @@ fn cover_page_group_fills_freeforms_and_text_box_margins() {
     let band = r#"<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="0" t="0" r="r" b="b"/><a:pathLst><a:path w="100" h="100"><a:moveTo><a:pt x="0" y="100"/></a:moveTo><a:lnTo><a:pt x="100" y="0"/></a:lnTo><a:lnTo><a:pt x="100" y="100"/></a:lnTo><a:close/></a:path></a:pathLst></a:custGeom>"#;
     let title = r#"<wps:txbx><w:txbxContent><w:p><w:r><w:t>Cover Title</w:t></w:r></w:p></w:txbxContent></wps:txbx><wps:bodyPr rot="0" vert="horz" wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" anchor="t"><a:noAutofit/></wps:bodyPr>"#;
     let members = [
-        member(11, false, (0, 0), (5486400, 5486400), rect, r#"<a:ln><a:noFill/></a:ln>"#, "<wps:bodyPr/>"),
+        member(
+            11,
+            false,
+            (0, 0),
+            (5486400, 5486400),
+            rect,
+            r#"<a:ln><a:noFill/></a:ln>"#,
+            "<wps:bodyPr/>",
+        ),
         member(
             12,
             false,
@@ -2699,7 +4304,15 @@ fn cover_page_group_fills_freeforms_and_text_box_margins() {
             r#"<a:solidFill><a:schemeClr val="bg1"/></a:solidFill><a:ln><a:noFill/></a:ln>"#,
             "<wps:bodyPr/>",
         ),
-        member(13, true, (457200, 457200), (4572000, 1828800), rect, r#"<a:noFill/><a:ln><a:noFill/></a:ln>"#, title),
+        member(
+            13,
+            true,
+            (457200, 457200),
+            (4572000, 1828800),
+            rect,
+            r#"<a:noFill/><a:ln><a:noFill/></a:ln>"#,
+            title,
+        ),
     ]
     .concat();
     let group = format!(
@@ -2718,23 +4331,51 @@ fn cover_page_group_fills_freeforms_and_text_box_margins() {
     let check = |d: &Document| {
         let theme = &d.settings.theme_colors;
         let objs = &paras(d)[0].objects;
-        let InlineObject::Group { children, .. } = &objs[0] else { panic!("{:?}", objs[0]) };
+        let InlineObject::Group { children, .. } = &objs[0] else {
+            panic!("{:?}", objs[0])
+        };
         assert_eq!(children.len(), 3);
         let shape = |i: usize| match &children[i].obj {
-            InlineObject::Shape { kind, fill, freeform, story, .. } => (*kind, fill.as_ref().map(Fill::main_color), freeform.is_some(), *story),
+            o @ InlineObject::Shape { shape, story, .. } => (
+                o.shape_kind().expect("a shape"),
+                top_paint(&shape.fills).map(Fill::main_color),
+                matches!(shape.geometry, Geometry::Lines(_) | Geometry::Network(_)),
+                *story,
+            ),
             o => panic!("{o:?}"),
         };
         let (kind, fill, free, _) = shape(0);
-        assert_eq!((kind, fill, free), (ShapeKind::Rectangle, Some(theme[4]), false), "the style's accent fill");
+        assert_eq!(
+            (kind, fill, free),
+            (ShapeKind::Rectangle, Some(theme[4]), false),
+            "the style's accent fill"
+        );
         let (kind, fill, free, _) = shape(1);
-        assert_eq!((kind, fill, free), (ShapeKind::Freeform, Some(theme[1]), true), "a freeform in a group keeps its outline");
+        assert_eq!(
+            (kind, fill, free),
+            (ShapeKind::Freeform, Some(theme[1]), true),
+            "a freeform in a group keeps its outline"
+        );
         let (kind, _, _, story) = shape(2);
         assert_eq!(kind, ShapeKind::TextBox);
         let body = d.parts[&story.unwrap()].body;
-        assert_eq!((body.inset, body.auto_fit), (Some([0; 4]), false), "the title box has no margins");
-        let InlineObject::Shape { story: Some(sub), .. } = &objs[1] else { panic!("{:?}", objs[1]) };
+        assert_eq!(
+            (body.inset, body.auto_fit),
+            (Some([0; 4]), false),
+            "the title box has no margins"
+        );
+        let InlineObject::Shape {
+            story: Some(sub), ..
+        } = &objs[1]
+        else {
+            panic!("{:?}", objs[1])
+        };
         let body = d.parts[sub].body;
-        assert_eq!((body.inset, body.auto_fit), (Some([0, 12700, 0, 0]), true), "the subtitle resizes to fit its text");
+        assert_eq!(
+            (body.inset, body.auto_fit),
+            (Some([0, 12700, 0, 0]), true),
+            "the subtitle resizes to fit its text"
+        );
     };
     let d = read_body(&format!("<w:p>{group}{subtitle}</w:p>"));
     check(&d);
@@ -2750,7 +4391,10 @@ fn drawingml_shapes_survive_saving() {
     let style = r#"<wps:style><a:lnRef idx="2"><a:schemeClr val="accent1"><a:shade val="15000"/></a:schemeClr></a:lnRef><a:fillRef idx="1"><a:schemeClr val="accent1"/></a:fillRef><a:effectRef idx="0"><a:schemeClr val="accent1"/></a:effectRef><a:fontRef idx="minor"><a:schemeClr val="lt1"/></a:fontRef></wps:style>"#;
     let geom = |prst: &str| format!(r#"<a:prstGeom prst="{prst}"><a:avLst/></a:prstGeom>"#);
     let presets = ["rect", "ellipse", "triangle", "rightArrow", "star5"];
-    let mut body: String = presets.iter().map(|p| anchored_wsp(p, 2009775, 819150, &geom(p), style, "<wps:cNvSpPr/>")).collect();
+    let mut body: String = presets
+        .iter()
+        .map(|p| anchored_wsp(p, 2009775, 819150, &geom(p), style, "<wps:cNvSpPr/>"))
+        .collect();
     body.push_str(&anchored_wsp(
         "Connector",
         2362200,
@@ -2772,9 +4416,20 @@ fn drawingml_shapes_survive_saving() {
             .objects
             .iter()
             .map(|o| match o {
-                InlineObject::Shape { kind, w, h, fill, stroke, stroke_width, float, extra, .. } => {
-                    (*kind, *w, *h, fill.clone(), *stroke, *stroke_width, float.x, float.y, float.wrap, extra.arrow_end)
-                }
+                o @ InlineObject::Shape {
+                    w, h, shape, float, ..
+                } => (
+                    o.shape_kind().expect("a shape"),
+                    *w,
+                    *h,
+                    top_paint(&shape.fills).cloned(),
+                    stroke_of(shape),
+                    shape.stroke.width as f32,
+                    float.x,
+                    float.y,
+                    float.wrap,
+                    shape.stroke.end == LineEnd::Arrow,
+                ),
                 o => panic!("{o:?}"),
             })
             .collect::<Vec<_>>()
@@ -2796,9 +4451,19 @@ fn drawingml_shapes_survive_saving() {
         ]
     );
     for s in &read[..5] {
-        assert_eq!(s.3, Some(ew_doc::fill::Fill::solid(accent)), "{:?} is filled from the theme", s.0);
+        assert_eq!(
+            s.3,
+            Some(ew_doc::fill::Fill::solid(accent)),
+            "{:?} is filled from the theme",
+            s.0
+        );
         assert!(s.4.is_some() && s.5 > 0.0, "{:?} has its outline", s.0);
-        assert_eq!((s.6, s.7, s.8), (1.0, 2.0, Wrap::InFrontOfText), "{:?} keeps its place", s.0);
+        assert_eq!(
+            (s.6, s.7, s.8),
+            (1.0, 2.0, Wrap::InFrontOfText),
+            "{:?} keeps its place",
+            s.0
+        );
     }
     assert!(read[5].9, "the connector keeps its arrowhead");
     let bytes = ew_docx::write(&d).unwrap();
@@ -2810,17 +4475,29 @@ fn drawingml_shapes_survive_saving() {
     std::io::Read::read_to_string(&mut z.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
     assert_eq!(xml.matches("<wps:wsp>").count(), 7);
     for p in presets.iter().chain(&["straightConnector1"]) {
-        assert!(xml.contains(&format!(r#"<a:prstGeom prst="{p}">"#)), "{p} is written");
+        assert!(
+            xml.contains(&format!(r#"<a:prstGeom prst="{p}">"#)),
+            "{p} is written"
+        );
     }
 }
 
 /// The text of the first text box in `d`.
 fn part_text_box(d: &Document) -> String {
     let story = paras(d)[0].objects.iter().find_map(|o| match o {
-        InlineObject::Shape { kind: ShapeKind::TextBox, story, .. } => *story,
+        InlineObject::Shape { story, extra, .. } if extra.text_box => *story,
         _ => None,
     });
-    story.and_then(|id| d.parts.get(&id)).map(|p| p.blocks.iter().filter_map(|b| b.as_para()).map(|p| p.plain_text()).collect()).unwrap_or_default()
+    story
+        .and_then(|id| d.parts.get(&id))
+        .map(|p| {
+            p.blocks
+                .iter()
+                .filter_map(|b| b.as_para())
+                .map(|p| p.plain_text())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// #743: Word's cover pages place their shapes relative to the page's size, wrapped in
@@ -2834,11 +4511,24 @@ fn cover_page_relative_position_and_freeform_drawn_back_to_its_start() {
         .replace(r#"<wp:positionV relativeFrom="paragraph"><wp:posOffset>25400</wp:posOffset></wp:positionV>"#, pct);
     let check = |d: &Document| {
         let objs = &paras(d)[0].objects;
-        let InlineObject::Shape { kind, float, freeform: Some(f), .. } = &objs[0] else { panic!("{:?}", objs[0]) };
-        assert_eq!(*kind, ShapeKind::Freeform);
-        assert_eq!((float.v_rel, float.v_align, float.y), (Anchor::Page, None, 480695.0 / 12700.0), "the Fallback's offset");
-        let closed: Vec<bool> = f.paths.iter().map(|p| p.closed).collect();
-        assert_eq!(closed, [true, false], "a path back at its start is closed and filled; an open line isn't");
+        let InlineObject::Shape { float, shape, .. } = &objs[0] else {
+            panic!("{:?}", objs[0])
+        };
+        let Geometry::Network(n) = &shape.geometry else {
+            panic!("{shape:?}")
+        };
+        assert_eq!(
+            (float.v_rel, float.v_align, float.y),
+            (Anchor::Page, None, 480695.0 / 12700.0),
+            "the Fallback's offset"
+        );
+        let loops: Vec<&Vec<u32>> = n.regions.iter().flat_map(|r| &r.loops).collect();
+        let open = n.segments.last().map(|s| (s.a, s.b));
+        assert_eq!(
+            (loops, open),
+            (vec![&vec![0, 1, 2, 3]], Some((4, 5))),
+            "a path back at its start is closed and filled; an open line isn't"
+        );
     };
     let d = read_body(&format!("<w:p>{shape}</w:p>"));
     check(&d);
@@ -2848,7 +4538,10 @@ fn cover_page_relative_position_and_freeform_drawn_back_to_its_start() {
 #[test]
 fn embedded_fonts_survive_a_round_trip() {
     let table = r#"<w:fonts xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:font w:name="Roboto"><w:embedRegular r:id="rId1"/><w:embedBold r:id="rId2"/></w:font></w:fonts>"#;
-    let table_rels = rels(&[("rId1", "font", "fonts/Roboto-regular.ttf"), ("rId2", "font", "fonts/Roboto-bold.ttf")]);
+    let table_rels = rels(&[
+        ("rId1", "font", "fonts/Roboto-regular.ttf"),
+        ("rId2", "font", "fonts/Roboto-bold.ttf"),
+    ]);
     let bytes = docx(
         "<w:p><w:r><w:t>Hi</w:t></w:r></w:p>",
         &[("rId9", "fontTable", "fontTable.xml")],
@@ -2862,14 +4555,26 @@ fn embedded_fonts_survive_a_round_trip() {
     let out = ew_docx::write(&ew_docx::read(&bytes).unwrap()).unwrap();
     let files = unzip(&out);
     assert_eq!(text(&files, "word/fontTable.xml"), table);
-    assert_eq!(text(&files, "word/fonts/Roboto-regular.ttf"), "regular font bytes");
-    assert_eq!(text(&files, "word/fonts/Roboto-bold.ttf"), "bold font bytes");
+    assert_eq!(
+        text(&files, "word/fonts/Roboto-regular.ttf"),
+        "regular font bytes"
+    );
+    assert_eq!(
+        text(&files, "word/fonts/Roboto-bold.ttf"),
+        "bold font bytes"
+    );
     let table_rels = text(&files, "word/_rels/fontTable.xml.rels");
-    assert!(table_rels.contains(r#"Id="rId1""#) && table_rels.contains("fonts/Roboto-regular.ttf"), "{table_rels}");
+    assert!(
+        table_rels.contains(r#"Id="rId1""#) && table_rels.contains("fonts/Roboto-regular.ttf"),
+        "{table_rels}"
+    );
     assert!(text(&files, "word/_rels/document.xml.rels").contains("fontTable.xml"));
     // A second save keeps them too.
     let again = unzip(&ew_docx::write(&ew_docx::read(&out).unwrap()).unwrap());
-    assert_eq!(text(&again, "word/fonts/Roboto-bold.ttf"), "bold font bytes");
+    assert_eq!(
+        text(&again, "word/fonts/Roboto-bold.ttf"),
+        "bold font bytes"
+    );
 }
 
 // ---- native Word ink: opaque preservation, never re-encoded as EasyWriter freeforms ----
@@ -2893,7 +4598,10 @@ fn ink_docx(fallback: bool, alias: bool) -> Vec<u8> {
     };
     let body = format!("<w:p><w:r><w:t>Original</w:t></w:r></w:p><w:p><w:r>{markup}</w:r></w:p>");
     let mut relationships = vec![("rInk", "customXml", "ink/ink1.xml")];
-    let mut extra = vec![("[Content_Types].xml", INK_TYPES), ("word/ink/ink1.xml", INK_XML)];
+    let mut extra = vec![
+        ("[Content_Types].xml", INK_TYPES),
+        ("word/ink/ink1.xml", INK_XML),
+    ];
     if fallback {
         relationships.push(("rPreview", "image", "media/preview.png"));
         extra.push(("word/media/preview.png", "original preview bytes"));
@@ -2903,12 +4611,16 @@ fn ink_docx(fallback: bool, alias: bool) -> Vec<u8> {
 
 fn check_ink(files: &std::collections::BTreeMap<String, Vec<u8>>) -> String {
     let body = text(files, "word/document.xml");
-    let [id] = attr_values(&body, "w14:contentPart", "r:id").try_into().unwrap_or_else(|_| panic!("ink reference lost: {body}"));
+    let [id] = attr_values(&body, "w14:contentPart", "r:id")
+        .try_into()
+        .unwrap_or_else(|_| panic!("ink reference lost: {body}"));
     let (kind, target) = rel(&text(files, "word/_rels/document.xml.rels"), &id);
     assert!(kind.ends_with("/customXml"));
     let part = part_at("word", &target);
     assert_eq!(text(files, &part), INK_XML);
-    assert!(text(files, "[Content_Types].xml").contains(&format!(r#"PartName="/{part}" ContentType="application/inkml+xml""#)));
+    assert!(text(files, "[Content_Types].xml").contains(&format!(
+        r#"PartName="/{part}" ContentType="application/inkml+xml""#
+    )));
     part
 }
 
@@ -2917,10 +4629,15 @@ fn native_ink_survives_unrelated_edit_and_two_saves() {
     let mut d = ew_docx::read(&ink_docx(false, false)).unwrap();
     let g = graphics(&d);
     assert_eq!(g.len(), 1, "native ink must remain a model object");
-    let InlineObject::Graphic { graphic, .. } = &g[0] else { panic!() };
+    let InlineObject::Graphic { graphic, .. } = &g[0] else {
+        panic!()
+    };
     assert_eq!(graphic.kind.noun(), "ink");
     assert!(graphic.source.is_some());
-    assert!(!graphic.items.is_empty(), "a missing preview must not silently leave a blank frame");
+    assert!(
+        !graphic.items.is_empty(),
+        "a missing preview must not silently leave a blank frame"
+    );
     let p = std::sync::Arc::make_mut(&mut d.body[0]);
     let Block::Para(p) = p else { panic!() };
     p.delete(0, p.len()).unwrap();
@@ -2937,14 +4654,22 @@ fn native_ink_survives_unrelated_edit_and_two_saves() {
 
 #[test]
 fn direct_native_ink_content_part_survives_unrelated_edit_and_two_saves() {
-    let body = r#"<w:p><w:r><w:t>Original</w:t></w:r><w:r><w:contentPart r:id="rInk"/></w:r></w:p>"#;
+    let body =
+        r#"<w:p><w:r><w:t>Original</w:t></w:r><w:r><w:contentPart r:id="rInk"/></w:r></w:p>"#;
     let mut d = ew_docx::read(&docx(
         body,
         &[("rInk", "customXml", "ink/ink1.xml")],
-        &[("[Content_Types].xml", INK_TYPES), ("word/ink/ink1.xml", INK_XML)],
+        &[
+            ("[Content_Types].xml", INK_TYPES),
+            ("word/ink/ink1.xml", INK_XML),
+        ],
     ))
     .unwrap();
-    assert_eq!(graphics(&d).len(), 1, "direct native ink must remain a model object");
+    assert_eq!(
+        graphics(&d).len(),
+        1,
+        "direct native ink must remain a model object"
+    );
     let p = std::sync::Arc::make_mut(&mut d.body[0]);
     let Block::Para(p) = p else { panic!() };
     p.delete(0, 8).unwrap();
@@ -2953,13 +4678,20 @@ fn direct_native_ink_content_part_survives_unrelated_edit_and_two_saves() {
         let out = ew_docx::write(&d).unwrap();
         let files = unzip(&out);
         let body = text(&files, "word/document.xml");
-        assert!(body.contains("<w:contentPart"), "direct content part must stay direct: {body}");
-        let [id] = attr_values(&body, "w:contentPart", "r:id").try_into().unwrap();
+        assert!(
+            body.contains("<w:contentPart"),
+            "direct content part must stay direct: {body}"
+        );
+        let [id] = attr_values(&body, "w:contentPart", "r:id")
+            .try_into()
+            .unwrap();
         let (kind, target) = rel(&text(&files, "word/_rels/document.xml.rels"), &id);
         assert!(kind.ends_with("/customXml"));
         let part = part_at("word", &target);
         assert_eq!(text(&files, &part), INK_XML);
-        assert!(text(&files, "[Content_Types].xml").contains(&format!(r#"PartName="/{part}" ContentType="application/inkml+xml""#)));
+        assert!(text(&files, "[Content_Types].xml").contains(&format!(
+            r#"PartName="/{part}" ContentType="application/inkml+xml""#
+        )));
         d = ew_docx::read(&out).unwrap();
         assert_eq!(graphics(&d).len(), 1);
     }
@@ -2971,7 +4703,9 @@ fn native_ink_keeps_alternate_content_and_preview_with_renamed_prefixes() {
         let mut d = ew_docx::read(&ink_docx(true, alias)).unwrap();
         let g = graphics(&d);
         assert_eq!(g.len(), 1, "fallback must not replace native ink");
-        let InlineObject::Graphic { graphic, .. } = &g[0] else { panic!() };
+        let InlineObject::Graphic { graphic, .. } = &g[0] else {
+            panic!()
+        };
         assert!(
             graphic.items.iter().any(|item| matches!(item, ew_doc::graphic::GraphicItem::Image { media, .. } if d.media.contains_key(media)))
         );
@@ -2981,10 +4715,15 @@ fn native_ink_keeps_alternate_content_and_preview_with_renamed_prefixes() {
             check_ink(&files);
             let body = text(&files, "word/document.xml");
             assert!(body.contains("<mc:AlternateContent>") && body.contains("<mc:Fallback>"));
-            let [id] = attr_values(&body, "v:imagedata", "r:id").try_into().unwrap();
+            let [id] = attr_values(&body, "v:imagedata", "r:id")
+                .try_into()
+                .unwrap();
             let (kind, target) = rel(&text(&files, "word/_rels/document.xml.rels"), &id);
             assert!(kind.ends_with("/image"));
-            assert_eq!(text(&files, &part_at("word", &target)), "original preview bytes");
+            assert_eq!(
+                text(&files, &part_at("word", &target)),
+                "original preview bytes"
+            );
             d = ew_docx::read(&out).unwrap();
             assert_eq!(graphics(&d).len(), 1);
         }
@@ -2996,20 +4735,35 @@ fn native_ink_missing_part_uses_available_fallback() {
     let bytes = ink_docx(true, true);
     let mut files = unzip(&bytes);
     files.remove("word/ink/ink1.xml");
-    let entries: Vec<_> = files.iter().map(|(name, bytes)| (name.as_str(), bytes.as_slice())).collect();
+    let entries: Vec<_> = files
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+        .collect();
     let d = ew_docx::read(&zip(&entries)).unwrap();
     assert!(graphics(&d).is_empty());
-    assert!(paras(&d).iter().flat_map(|p| &p.objects).any(|o| matches!(o, InlineObject::Image { .. })));
+    assert!(
+        paras(&d)
+            .iter()
+            .flat_map(|p| &p.objects)
+            .any(|o| matches!(o, InlineObject::Image { .. }))
+    );
     let files = unzip(&ew_docx::write(&d).unwrap());
     assert!(!text(&files, "word/document.xml").contains("w14:contentPart"));
-    assert!(files.values().any(|bytes| bytes == b"original preview bytes"));
+    assert!(
+        files
+            .values()
+            .any(|bytes| bytes == b"original preview bytes")
+    );
 }
 
 #[test]
 fn native_ink_missing_optional_preview_keeps_native_part() {
     let mut files = unzip(&ink_docx(true, false));
     files.remove("word/media/preview.png");
-    let entries: Vec<_> = files.iter().map(|(name, bytes)| (name.as_str(), bytes.as_slice())).collect();
+    let entries: Vec<_> = files
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+        .collect();
     let d = ew_docx::read(&zip(&entries)).unwrap();
     assert_eq!(graphics(&d).len(), 1);
     let files = unzip(&ew_docx::write(&d).unwrap());
@@ -3021,18 +4775,33 @@ fn native_ink_missing_optional_preview_keeps_native_part() {
 fn native_ink_requires_the_bound_namespace_and_ink_content_type() {
     for wrong_namespace in [true, false] {
         let mut files = unzip(&ink_docx(true, false));
-        let name = if wrong_namespace { "word/document.xml" } else { "[Content_Types].xml" };
+        let name = if wrong_namespace {
+            "word/document.xml"
+        } else {
+            "[Content_Types].xml"
+        };
         let old = text(&files, name);
         let changed = if wrong_namespace {
-            old.replace(&format!(r#"xmlns:wpi="{INK_NS}""#), r#"xmlns:wpi="urn:future:unsupported""#)
+            old.replace(
+                &format!(r#"xmlns:wpi="{INK_NS}""#),
+                r#"xmlns:wpi="urn:future:unsupported""#,
+            )
         } else {
             old.replace("application/inkml+xml", "application/xml")
         };
         files.insert(name.into(), changed.into_bytes());
-        let entries: Vec<_> = files.iter().map(|(name, bytes)| (name.as_str(), bytes.as_slice())).collect();
+        let entries: Vec<_> = files
+            .iter()
+            .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+            .collect();
         let d = ew_docx::read(&zip(&entries)).unwrap();
         assert!(graphics(&d).is_empty());
-        assert!(paras(&d).iter().flat_map(|p| &p.objects).any(|o| matches!(o, InlineObject::Image { .. })));
+        assert!(
+            paras(&d)
+                .iter()
+                .flat_map(|p| &p.objects)
+                .any(|o| matches!(o, InlineObject::Image { .. }))
+        );
     }
 }
 
@@ -3040,32 +4809,62 @@ fn native_ink_requires_the_bound_namespace_and_ink_content_type() {
 fn native_ink_copies_have_independent_parts_and_current_frames() {
     let mut d = ew_docx::read(&ink_docx(true, false)).unwrap();
     let [mut object] = graphics(&d).try_into().unwrap();
-    let InlineObject::Graphic { w, h, float, .. } = &mut object else { panic!() };
+    let InlineObject::Graphic { w, h, float, .. } = &mut object else {
+        panic!()
+    };
     (*w, *h) = (288.0, 144.0);
-    *float = ew_doc::para::Float { wrap: Wrap::Square, h_rel: Anchor::Page, v_rel: Anchor::Page, x: 72.0, y: 36.0, ..Default::default() };
+    *float = ew_doc::para::Float {
+        wrap: Wrap::Square,
+        h_rel: Anchor::Page,
+        v_rel: Anchor::Page,
+        x: 72.0,
+        y: 36.0,
+        ..Default::default()
+    };
     let mut p = Paragraph::new();
-    p.insert_object(0, object.clone(), &Default::default()).unwrap();
-    p.insert_object(p.len(), object, &Default::default()).unwrap();
+    p.insert_object(0, object.clone(), &Default::default())
+        .unwrap();
+    p.insert_object(p.len(), object, &Default::default())
+        .unwrap();
     d.body = vec![ew_doc::para_block(p)];
     let out = ew_docx::write(&d).unwrap();
     let files = unzip(&out);
     let body = text(&files, "word/document.xml");
     let ids = attr_values(&body, "w14:contentPart", "r:id");
     assert_eq!(ids.len(), 2);
-    let parts: Vec<_> = ids.iter().map(|id| part_at("word", &rel(&text(&files, "word/_rels/document.xml.rels"), id).1)).collect();
+    let parts: Vec<_> = ids
+        .iter()
+        .map(|id| {
+            part_at(
+                "word",
+                &rel(&text(&files, "word/_rels/document.xml.rels"), id).1,
+            )
+        })
+        .collect();
     assert_ne!(parts[0], parts[1]);
     for part in parts {
         assert_eq!(text(&files, &part), INK_XML);
     }
-    assert_eq!(attr_values(&body, "wp:extent", "cx"), ["3657600", "3657600"]);
+    assert_eq!(
+        attr_values(&body, "wp:extent", "cx"),
+        ["3657600", "3657600"]
+    );
     assert_eq!(attr_values(&body, "a:ext", "cx"), ["3657600", "3657600"]);
-    assert_eq!(attr_values(&body, "v:shape", "style"), ["width:288pt;height:144pt", "width:288pt;height:144pt"]);
-    assert_eq!(body.matches("<wp:posOffset>914400</wp:posOffset>").count(), 2);
+    assert_eq!(
+        attr_values(&body, "v:shape", "style"),
+        ["width:288pt;height:144pt", "width:288pt;height:144pt"]
+    );
+    assert_eq!(
+        body.matches("<wp:posOffset>914400</wp:posOffset>").count(),
+        2
+    );
     let back = ew_docx::read(&out).unwrap();
     let g = graphics(&back);
     assert_eq!(g.len(), 2);
     for object in g {
-        let InlineObject::Graphic { w, h, float, .. } = object else { panic!() };
+        let InlineObject::Graphic { w, h, float, .. } = object else {
+            panic!()
+        };
         assert_eq!((w, h, float.x, float.y), (288.0, 144.0, 72.0, 36.0));
     }
 }
@@ -3073,9 +4872,18 @@ fn native_ink_copies_have_independent_parts_and_current_frames() {
 #[test]
 fn native_ink_markup_limit_does_not_write_a_dangling_reference() {
     let mut files = unzip(&ink_docx(false, false));
-    let body = text(&files, "word/document.xml").replace("<a:graphicData ", &format!(r#"<a:graphicData padding="{}" "#, "x".repeat(1024 * 1024 + 1)));
+    let body = text(&files, "word/document.xml").replace(
+        "<a:graphicData ",
+        &format!(
+            r#"<a:graphicData padding="{}" "#,
+            "x".repeat(1024 * 1024 + 1)
+        ),
+    );
     files.insert("word/document.xml".into(), body.into_bytes());
-    let entries: Vec<_> = files.iter().map(|(name, bytes)| (name.as_str(), bytes.as_slice())).collect();
+    let entries: Vec<_> = files
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+        .collect();
     let d = ew_docx::read(&zip(&entries)).unwrap();
     let files = unzip(&ew_docx::write(&d).unwrap());
     assert!(!text(&files, "word/document.xml").contains("w14:contentPart"));
@@ -3085,17 +4893,32 @@ fn native_ink_markup_limit_does_not_write_a_dangling_reference() {
 fn native_ink_preserves_inner_transform_and_rotation_padding_on_unrelated_saves() {
     let mut files = unzip(&ink_docx(false, false));
     let body = text(&files, "word/document.xml")
-        .replace("<wp:docPr", r#"<wp:effectExtent l="55468" t="512668" r="55468" b="512668"/><wp:docPr"#)
+        .replace(
+            "<wp:docPr",
+            r#"<wp:effectExtent l="55468" t="512668" r="55468" b="512668"/><wp:docPr"#,
+        )
         .replace("<q:xfrm>", r#"<q:xfrm rot="2700000">"#)
-        .replace(r#"<a:off x="0" y="0"/><a:ext cx="1828800" cy="914400"/>"#, r#"<a:off x="127000" y="254000"/><a:ext cx="914400" cy="457200"/>"#);
+        .replace(
+            r#"<a:off x="0" y="0"/><a:ext cx="1828800" cy="914400"/>"#,
+            r#"<a:off x="127000" y="254000"/><a:ext cx="914400" cy="457200"/>"#,
+        );
     files.insert("word/document.xml".into(), body.into_bytes());
-    let entries: Vec<_> = files.iter().map(|(name, bytes)| (name.as_str(), bytes.as_slice())).collect();
+    let entries: Vec<_> = files
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+        .collect();
     let mut d = ew_docx::read(&zip(&entries)).unwrap();
     for _ in 0..2 {
         let [object] = graphics(&d).try_into().unwrap();
-        let InlineObject::Graphic { float, .. } = object else { panic!() };
+        let InlineObject::Graphic { float, .. } = object else {
+            panic!()
+        };
         assert_eq!(float.spin().deg, 45.0);
-        assert!(float.effect.iter().all(|v| v.abs() < 0.001), "rotation padding is not counted twice: {:?}", float.effect);
+        assert!(
+            float.effect.iter().all(|v| v.abs() < 0.001),
+            "rotation padding is not counted twice: {:?}",
+            float.effect
+        );
         let out = ew_docx::write(&d).unwrap();
         let files = unzip(&out);
         check_ink(&files);
@@ -3137,9 +4960,15 @@ fn ink_member(x: u32, fallback: bool) -> String {
 /// A document whose second paragraph holds a group (or canvas) of a rectangle, `ink` and another
 /// rectangle, in that order.
 fn nested_ink_docx(canvas: bool, ink: &str, fallback: bool) -> Vec<u8> {
-    let members = format!("{}{ink}{}", rect_member("Before", 0), rect_member("After", 1828800));
+    let members = format!(
+        "{}{ink}{}",
+        rect_member("Before", 0),
+        rect_member("After", 1828800)
+    );
     let graphic = if canvas {
-        format!(r#"<a:graphicData uri="{CANVAS_URI}"><wpc:wpc xmlns:wpc="{CANVAS_URI}"><wpc:bg/><wpc:whole/>{members}</wpc:wpc></a:graphicData>"#)
+        format!(
+            r#"<a:graphicData uri="{CANVAS_URI}"><wpc:wpc xmlns:wpc="{CANVAS_URI}"><wpc:bg/><wpc:whole/>{members}</wpc:wpc></a:graphicData>"#
+        )
     } else {
         format!(
             r#"<a:graphicData uri="{GROUP_URI}"><wpg:wgp><wpg:cNvGrpSpPr/><wpg:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="2743200" cy="914400"/><a:chOff x="0" y="0"/><a:chExt cx="2743200" cy="914400"/></a:xfrm></wpg:grpSpPr>{members}</wpg:wgp></a:graphicData>"#
@@ -3149,7 +4978,10 @@ fn nested_ink_docx(canvas: bool, ink: &str, fallback: bool) -> Vec<u8> {
         r#"<w:p><w:r><w:t>Original</w:t></w:r></w:p><w:p><w:r><w:drawing><wp:inline><wp:extent cx="2743200" cy="914400"/><wp:docPr id="1" name="Group 1"/><a:graphic>{graphic}</a:graphic></wp:inline></w:drawing></w:r></w:p>"#
     );
     let mut relationships = vec![("rInk", "customXml", "ink/ink1.xml")];
-    let mut extra = vec![("[Content_Types].xml", INK_TYPES), ("word/ink/ink1.xml", INK_XML)];
+    let mut extra = vec![
+        ("[Content_Types].xml", INK_TYPES),
+        ("word/ink/ink1.xml", INK_XML),
+    ];
     if fallback {
         relationships.push(("rPreview", "image", "media/preview.png"));
         extra.push(("word/media/preview.png", "original preview bytes"));
@@ -3167,7 +4999,9 @@ fn group_children(d: &Document) -> Vec<ew_doc::para::GroupChild> {
             _ => None,
         })
         .collect();
-    let [children] = groups.try_into().unwrap_or_else(|g: Vec<_>| panic!("expected one group, found {}", g.len()));
+    let [children] = groups
+        .try_into()
+        .unwrap_or_else(|g: Vec<_>| panic!("expected one group, found {}", g.len()));
     children
 }
 
@@ -3181,10 +5015,16 @@ fn assert_ink_between_rects(d: &Document) {
             _ => "other",
         })
         .collect();
-    assert_eq!(kinds, ["shape", "ink", "shape"], "the ink member keeps its place among the members");
+    assert_eq!(
+        kinds,
+        ["shape", "ink", "shape"],
+        "the ink member keeps its place among the members"
+    );
     let ink = &c[1];
     assert_eq!((ink.x, ink.y), (72.0, 0.0));
-    let InlineObject::Graphic { w, h, .. } = &ink.obj else { panic!() };
+    let InlineObject::Graphic { w, h, .. } = &ink.obj else {
+        panic!()
+    };
     assert_eq!((*w, *h), (72.0, 36.0));
 }
 
@@ -3200,7 +5040,12 @@ fn native_ink_in_a_group_or_canvas_survives_unrelated_edit_and_two_saves() {
     for canvas in [false, true] {
         for fallback in [false, true] {
             let what = format!("canvas {canvas}, fallback {fallback}");
-            let mut d = ew_docx::read(&nested_ink_docx(canvas, &ink_member(914400, fallback), fallback)).unwrap();
+            let mut d = ew_docx::read(&nested_ink_docx(
+                canvas,
+                &ink_member(914400, fallback),
+                fallback,
+            ))
+            .unwrap();
             assert_ink_between_rects(&d);
             edit_first_para(&mut d);
             for _ in 0..2 {
@@ -3209,19 +5054,39 @@ fn native_ink_in_a_group_or_canvas_survives_unrelated_edit_and_two_saves() {
                 check_ink(&files);
                 let body = text(&files, "word/document.xml");
                 assert!(body.contains("Edited"));
-                let at = |s: &str| body.find(s).unwrap_or_else(|| panic!("{s} missing ({what}): {body}"));
+                let at = |s: &str| {
+                    body.find(s)
+                        .unwrap_or_else(|| panic!("{s} missing ({what}): {body}"))
+                };
                 let ink = at("<w14:contentPart");
-                assert!(at("<wps:wsp") < ink && body.rfind("<wps:wsp").unwrap() > ink, "member order lost ({what}): {body}");
-                assert!(body.contains("<w14:nvContentPartPr>") && body.contains(r#"name="Ink 9""#), "{what}: {body}");
+                assert!(
+                    at("<wps:wsp") < ink && body.rfind("<wps:wsp").unwrap() > ink,
+                    "member order lost ({what}): {body}"
+                );
+                assert!(
+                    body.contains("<w14:nvContentPartPr>") && body.contains(r#"name="Ink 9""#),
+                    "{what}: {body}"
+                );
                 let xfrm = &body[ink..];
                 let xfrm = &xfrm[xfrm.find("<w14:xfrm").unwrap()..];
-                assert_eq!(attr_values(xfrm, "a:off", "x").first().map(String::as_str), Some("914400"), "{what}");
-                assert_eq!(attr_values(xfrm, "a:ext", "cx").first().map(String::as_str), Some("914400"), "{what}");
+                assert_eq!(
+                    attr_values(xfrm, "a:off", "x").first().map(String::as_str),
+                    Some("914400"),
+                    "{what}"
+                );
+                assert_eq!(
+                    attr_values(xfrm, "a:ext", "cx").first().map(String::as_str),
+                    Some("914400"),
+                    "{what}"
+                );
                 if fallback {
                     assert!(body.contains("<mc:Fallback>"), "{what}: {body}");
                     let [id] = attr_values(&body, "a:blip", "r:embed").try_into().unwrap();
                     let (_, target) = rel(&text(&files, "word/_rels/document.xml.rels"), &id);
-                    assert_eq!(text(&files, &part_at("word", &target)), "original preview bytes");
+                    assert_eq!(
+                        text(&files, &part_at("word", &target)),
+                        "original preview bytes"
+                    );
                 }
                 d = ew_docx::read(&out).unwrap();
                 assert_ink_between_rects(&d);
@@ -3234,7 +5099,9 @@ fn native_ink_in_a_group_or_canvas_survives_unrelated_edit_and_two_saves() {
 fn native_ink_in_a_group_shows_its_fallback_picture() {
     let d = ew_docx::read(&nested_ink_docx(false, &ink_member(914400, true), true)).unwrap();
     let c = group_children(&d);
-    let InlineObject::Graphic { graphic, .. } = &c[1].obj else { panic!() };
+    let InlineObject::Graphic { graphic, .. } = &c[1].obj else {
+        panic!()
+    };
     assert!(
         graphic.items.iter().any(|item| matches!(item, ew_doc::graphic::GraphicItem::Image { media, .. } if d.media.contains_key(media))),
         "{:?}",
@@ -3251,16 +5118,30 @@ fn native_ink_in_a_nested_group_is_written_at_its_place_in_the_outer_group() {
     );
     let d = ew_docx::read(&nested_ink_docx(false, &inner, false)).unwrap();
     let c = group_children(&d);
-    let ink = c.iter().find(|c| matches!(c.obj, InlineObject::Graphic { .. })).expect("ink member kept");
-    let InlineObject::Graphic { w, h, .. } = &ink.obj else { panic!() };
+    let ink = c
+        .iter()
+        .find(|c| matches!(c.obj, InlineObject::Graphic { .. }))
+        .expect("ink member kept");
+    let InlineObject::Graphic { w, h, .. } = &ink.obj else {
+        panic!()
+    };
     assert_eq!((ink.x, ink.y, *w, *h), (72.0, 0.0, 144.0, 72.0));
     let files = unzip(&ew_docx::write(&d).unwrap());
     check_ink(&files);
     let body = text(&files, "word/document.xml");
     let xfrm = &body[body.find("<w14:xfrm").unwrap()..];
-    assert_eq!(attr_values(xfrm, "a:off", "x").first().map(String::as_str), Some("914400"));
-    assert_eq!(attr_values(xfrm, "a:ext", "cx").first().map(String::as_str), Some("1828800"));
-    assert_eq!(attr_values(xfrm, "a:ext", "cy").first().map(String::as_str), Some("914400"));
+    assert_eq!(
+        attr_values(xfrm, "a:off", "x").first().map(String::as_str),
+        Some("914400")
+    );
+    assert_eq!(
+        attr_values(xfrm, "a:ext", "cx").first().map(String::as_str),
+        Some("1828800")
+    );
+    assert_eq!(
+        attr_values(xfrm, "a:ext", "cy").first().map(String::as_str),
+        Some("914400")
+    );
 }
 
 /// Ink parts share the custom XML relationship type with real custom XML stores: the store is
@@ -3268,7 +5149,10 @@ fn native_ink_in_a_nested_group_is_written_at_its_place_in_the_outer_group() {
 #[test]
 fn custom_xml_store_beside_native_ink_is_kept_and_ink_leaves_no_orphan() {
     const STORE: &str = r#"<?xml version="1.0" encoding="UTF-8"?><data xmlns="urn:example:store"><item>kept</item></data>"#;
-    let types = INK_TYPES.replace("<Default ", r#"<Override PartName="/customXml/item1.xml" ContentType="application/xml"/><Default "#);
+    let types = INK_TYPES.replace(
+        "<Default ",
+        r#"<Override PartName="/customXml/item1.xml" ContentType="application/xml"/><Default "#,
+    );
     let mut files = unzip(&nested_ink_docx(false, &ink_member(914400, false), false));
     let rels = text(&files, "word/_rels/document.xml.rels").replace(
         "</Relationships>",
@@ -3277,19 +5161,42 @@ fn custom_xml_store_beside_native_ink_is_kept_and_ink_leaves_no_orphan() {
     files.insert("word/_rels/document.xml.rels".into(), rels.into_bytes());
     files.insert("[Content_Types].xml".into(), types.into_bytes());
     files.insert("customXml/item1.xml".into(), STORE.as_bytes().to_vec());
-    let entries: Vec<_> = files.iter().map(|(name, bytes)| (name.as_str(), bytes.as_slice())).collect();
+    let entries: Vec<_> = files
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+        .collect();
     let mut d = ew_docx::read(&zip(&entries)).unwrap();
     let out = unzip(&ew_docx::write(&d).unwrap());
     check_ink(&out);
-    assert!(out.values().any(|b| b == STORE.as_bytes()), "the store is kept");
-    assert_eq!(out.values().filter(|b| *b == INK_XML.as_bytes()).count(), 1, "one ink part, not a second copy as a store");
+    assert!(
+        out.values().any(|b| b == STORE.as_bytes()),
+        "the store is kept"
+    );
+    assert_eq!(
+        out.values().filter(|b| *b == INK_XML.as_bytes()).count(),
+        1,
+        "one ink part, not a second copy as a store"
+    );
     // Without the ink the store stays and the ink part goes.
     d.body.truncate(1);
     let out = unzip(&ew_docx::write(&d).unwrap());
-    assert!(out.values().any(|b| b == STORE.as_bytes()), "the store is kept");
-    assert!(!out.values().any(|b| b == INK_XML.as_bytes()), "orphan ink part: {:?}", out.keys().collect::<Vec<_>>());
+    assert!(
+        out.values().any(|b| b == STORE.as_bytes()),
+        "the store is kept"
+    );
+    assert!(
+        !out.values().any(|b| b == INK_XML.as_bytes()),
+        "orphan ink part: {:?}",
+        out.keys().collect::<Vec<_>>()
+    );
     assert!(!text(&out, "[Content_Types].xml").contains("inkml"));
-    assert_eq!(text(&out, "word/_rels/document.xml.rels").matches("/customXml\"").count(), 1, "only the store's relationship");
+    assert_eq!(
+        text(&out, "word/_rels/document.xml.rels")
+            .matches("/customXml\"")
+            .count(),
+        1,
+        "only the store's relationship"
+    );
 }
 
 #[test]
@@ -3299,7 +5206,11 @@ fn deleting_drawing_level_native_ink_writes_no_orphan_ink_part() {
         assert_eq!(graphics(&d).len(), 1);
         d.body.truncate(1);
         let files = unzip(&ew_docx::write(&d).unwrap());
-        assert!(!files.values().any(|b| b == INK_XML.as_bytes()), "orphan ink part: {:?}", files.keys().collect::<Vec<_>>());
+        assert!(
+            !files.values().any(|b| b == INK_XML.as_bytes()),
+            "orphan ink part: {:?}",
+            files.keys().collect::<Vec<_>>()
+        );
         assert!(!text(&files, "[Content_Types].xml").contains("inkml"));
         assert!(!text(&files, "word/_rels/document.xml.rels").contains("customXml"));
     }
@@ -3311,8 +5222,17 @@ fn deleting_drawing_level_native_ink_writes_no_orphan_ink_part() {
 #[test]
 fn group_member_ink_on_its_own_is_left_out_without_orphans() {
     for fallback in [false, true] {
-        let d = ew_docx::read(&nested_ink_docx(false, &ink_member(914400, fallback), fallback)).unwrap();
-        let ink = group_children(&d).into_iter().find(|c| matches!(c.obj, InlineObject::Graphic { .. })).expect("ink member").obj;
+        let d = ew_docx::read(&nested_ink_docx(
+            false,
+            &ink_member(914400, fallback),
+            fallback,
+        ))
+        .unwrap();
+        let ink = group_children(&d)
+            .into_iter()
+            .find(|c| matches!(c.obj, InlineObject::Graphic { .. }))
+            .expect("ink member")
+            .obj;
         let mut d = d;
         d.body.truncate(1);
         let mut p = Paragraph::new();
@@ -3321,7 +5241,11 @@ fn group_member_ink_on_its_own_is_left_out_without_orphans() {
         let files = unzip(&ew_docx::write(&d).unwrap());
         let body = text(&files, "word/document.xml");
         assert!(!body.contains("contentPart"), "fallback {fallback}: {body}");
-        assert!(!files.values().any(|b| b == INK_XML.as_bytes()), "orphan ink part: {:?}", files.keys().collect::<Vec<_>>());
+        assert!(
+            !files.values().any(|b| b == INK_XML.as_bytes()),
+            "orphan ink part: {:?}",
+            files.keys().collect::<Vec<_>>()
+        );
         assert!(!text(&files, "word/_rels/document.xml.rels").contains("customXml"));
     }
 }
@@ -3332,7 +5256,11 @@ fn deleting_a_group_with_native_ink_writes_no_orphan_ink_part() {
     d.body.truncate(1);
     let files = unzip(&ew_docx::write(&d).unwrap());
     assert!(!text(&files, "word/document.xml").contains("contentPart"));
-    assert!(!files.values().any(|b| b == INK_XML.as_bytes()), "orphan ink part: {:?}", files.keys().collect::<Vec<_>>());
+    assert!(
+        !files.values().any(|b| b == INK_XML.as_bytes()),
+        "orphan ink part: {:?}",
+        files.keys().collect::<Vec<_>>()
+    );
     assert!(!text(&files, "[Content_Types].xml").contains("inkml"));
     assert!(!text(&files, "word/_rels/document.xml.rels").contains("customXml"));
 }
@@ -3343,36 +5271,62 @@ fn hostile_native_ink_in_a_group_never_panics() {
     // dropped (as drawing-level ink is), the other members stay.
     for fallback in [false, true] {
         for case in ["dangling", "missing", "wrong type"] {
-            let mut files = unzip(&nested_ink_docx(false, &ink_member(914400, fallback), fallback));
+            let mut files = unzip(&nested_ink_docx(
+                false,
+                &ink_member(914400, fallback),
+                fallback,
+            ));
             match case {
                 "dangling" => {
-                    let body = text(&files, "word/document.xml").replace(r#"r:id="rInk""#, r#"r:id="rNowhere""#);
+                    let body = text(&files, "word/document.xml")
+                        .replace(r#"r:id="rInk""#, r#"r:id="rNowhere""#);
                     files.insert("word/document.xml".into(), body.into_bytes());
                 }
                 "missing" => {
                     files.remove("word/ink/ink1.xml");
                 }
                 _ => {
-                    let types = text(&files, "[Content_Types].xml").replace("application/inkml+xml", "application/xml");
+                    let types = text(&files, "[Content_Types].xml")
+                        .replace("application/inkml+xml", "application/xml");
                     files.insert("[Content_Types].xml".into(), types.into_bytes());
                 }
             }
-            let entries: Vec<_> = files.iter().map(|(name, bytes)| (name.as_str(), bytes.as_slice())).collect();
+            let entries: Vec<_> = files
+                .iter()
+                .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+                .collect();
             let d = ew_docx::read(&zip(&entries)).unwrap();
             let c = group_children(&d);
-            assert!(!c.iter().any(|c| matches!(c.obj, InlineObject::Graphic { .. })), "{case}");
+            assert!(
+                !c.iter()
+                    .any(|c| matches!(c.obj, InlineObject::Graphic { .. })),
+                "{case}"
+            );
             // With a picture fallback the picture takes the ink's place.
-            let pictures = c.iter().filter(|c| matches!(c.obj, InlineObject::Image { .. })).count();
-            assert_eq!(c.len(), if fallback { 3 } else { 2 }, "{case}, fallback {fallback}");
+            let pictures = c
+                .iter()
+                .filter(|c| matches!(c.obj, InlineObject::Image { .. }))
+                .count();
+            assert_eq!(
+                c.len(),
+                if fallback { 3 } else { 2 },
+                "{case}, fallback {fallback}"
+            );
             assert_eq!(pictures, usize::from(fallback), "{case}");
             let out = unzip(&ew_docx::write(&d).unwrap());
-            assert!(!text(&out, "word/document.xml").contains("contentPart"), "{case}");
+            assert!(
+                !text(&out, "word/document.xml").contains("contentPart"),
+                "{case}"
+            );
         }
     }
     // A garbled ink part is kept as it is: InkML stays opaque.
     let mut files = unzip(&nested_ink_docx(true, &ink_member(914400, false), false));
     files.insert("word/ink/ink1.xml".into(), vec![0xff, 0x00, b'<', 0xfe]);
-    let entries: Vec<_> = files.iter().map(|(name, bytes)| (name.as_str(), bytes.as_slice())).collect();
+    let entries: Vec<_> = files
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+        .collect();
     let d = ew_docx::read(&zip(&entries)).unwrap();
     let out = unzip(&ew_docx::write(&d).unwrap());
     assert!(out.values().any(|b| b == &[0xff, 0x00, b'<', 0xfe]));
@@ -3392,8 +5346,11 @@ fn toc_entry_links_lose_the_hyperlink_style() {
             r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve">{instr}</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>{inner}</w:p><w:p><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#
         )
     };
-    let link =
-        |t: &str| format!(r#"<w:hyperlink w:anchor="_Toc1"><w:r><w:rPr><w:rStyle w:val="Hyperlink"/></w:rPr><w:t>{t}</w:t></w:r></w:hyperlink>"#);
+    let link = |t: &str| {
+        format!(
+            r#"<w:hyperlink w:anchor="_Toc1"><w:r><w:rPr><w:rStyle w:val="Hyperlink"/></w:rPr><w:t>{t}</w:t></w:r></w:hyperlink>"#
+        )
+    };
     let body = [
         field(r#" TOC \o "1-3" \h \z \u "#, &link("entry")),
         field(" TOC ", r#"<w:r><w:rPr><w:rStyle w:val="Hyperlink"/></w:rPr><w:t>styled</w:t></w:r>"#),
@@ -3402,15 +5359,39 @@ fn toc_entry_links_lose_the_hyperlink_style() {
         r#"<w:p><w:bookmarkStart w:id="1" w:name="_Toc1"/><w:r><w:t>Target</w:t></w:r><w:bookmarkEnd w:id="1"/></w:p>"#.to_string(),
     ]
     .concat();
-    let d = ew_docx::read(&docx(&body, &[("rId1", "styles", "styles.xml")], &[("word/styles.xml", &styles)])).unwrap();
+    let d = ew_docx::read(&docx(
+        &body,
+        &[("rId1", "styles", "styles.xml")],
+        &[("word/styles.xml", &styles)],
+    ))
+    .unwrap();
     let run = |word: &str| {
-        paras(&d).into_iter().find_map(|p| p.text.find(word).map(|at| p.props_of_char(at).clone())).unwrap_or_else(|| panic!("no run with {word}"))
+        paras(&d)
+            .into_iter()
+            .find_map(|p| p.text.find(word).map(|at| p.props_of_char(at).clone()))
+            .unwrap_or_else(|| panic!("no run with {word}"))
     };
     let entry = run("entry");
-    assert_eq!((entry.style.as_deref(), entry.link.as_deref()), (None, Some("#_Toc1")), "a TOC entry: plain, still a link");
-    assert_eq!(run("styled").style.as_deref(), Some("Hyperlink"), "not in a hyperlink: kept");
-    assert_eq!(run("quoted").style.as_deref(), Some("Hyperlink"), "another field: kept");
-    assert_eq!(run("plain").style.as_deref(), Some("Hyperlink"), "outside fields: kept");
+    assert_eq!(
+        (entry.style.as_deref(), entry.link.as_deref()),
+        (None, Some("#_Toc1")),
+        "a TOC entry: plain, still a link"
+    );
+    assert_eq!(
+        run("styled").style.as_deref(),
+        Some("Hyperlink"),
+        "not in a hyperlink: kept"
+    );
+    assert_eq!(
+        run("quoted").style.as_deref(),
+        Some("Hyperlink"),
+        "another field: kept"
+    );
+    assert_eq!(
+        run("plain").style.as_deref(),
+        Some("Hyperlink"),
+        "outside fields: kept"
+    );
 }
 
 /// Localized Word (Spanish: `Hipervnculo`) and older files (`Hyperlnk`) give the built-in
@@ -3433,7 +5414,12 @@ fn toc_entry_links_lose_a_localized_hyperlink_style() {
             link("entry"),
             link("plain")
         );
-        let d = ew_docx::read(&docx(&body, &[("rId1", "styles", "styles.xml")], &[("word/styles.xml", &styles)])).unwrap();
+        let d = ew_docx::read(&docx(
+            &body,
+            &[("rId1", "styles", "styles.xml")],
+            &[("word/styles.xml", &styles)],
+        ))
+        .unwrap();
         let run = |word: &str| {
             paras(&d)
                 .into_iter()
@@ -3441,8 +5427,16 @@ fn toc_entry_links_lose_a_localized_hyperlink_style() {
                 .unwrap_or_else(|| panic!("no run with {word}"))
         };
         let entry = run("entry");
-        assert_eq!((entry.style.as_deref(), entry.link.as_deref()), (None, Some("#_Toc1")), "{id}: a TOC entry: plain, still a link");
-        assert_eq!(run("plain").style.as_deref(), Some(id), "{id}: outside fields: kept");
+        assert_eq!(
+            (entry.style.as_deref(), entry.link.as_deref()),
+            (None, Some("#_Toc1")),
+            "{id}: a TOC entry: plain, still a link"
+        );
+        assert_eq!(
+            run("plain").style.as_deref(),
+            Some(id),
+            "{id}: outside fields: kept"
+        );
     }
 }
 
@@ -3464,18 +5458,53 @@ fn a_list_level_without_a_list_takes_the_style_s_list() {
     let body = r#"<w:p><w:pPr><w:pStyle w:val="Heading3"/></w:pPr><w:r><w:t>three</w:t></w:r></w:p>
         <w:p><w:pPr><w:pStyle w:val="Heading2"/><w:numPr><w:ilvl w:val="2"/></w:numPr></w:pPr><w:r><w:t>direct level</w:t></w:r></w:p>
         <w:p><w:pPr><w:numPr><w:ilvl w:val="1"/></w:numPr></w:pPr><w:r><w:t>no list anywhere</w:t></w:r></w:p>"#;
-    let d = ew_docx::read(&docx(body, &[("rId1", "styles", "styles.xml")], &[("word/styles.xml", &styles)])).unwrap();
-    let num = |id: &str| d.styles.get(id).and_then(|s| s.para.numbering).map(|n| (n.num, n.level));
-    assert_eq!(num("Heading3"), Some((15, 2)), "Heading 3 is level 3 of Heading 2's list");
-    assert_eq!(num("Heading4"), Some((15, 3)), "through two level-only styles");
+    let d = ew_docx::read(&docx(
+        body,
+        &[("rId1", "styles", "styles.xml")],
+        &[("word/styles.xml", &styles)],
+    ))
+    .unwrap();
+    let num = |id: &str| {
+        d.styles
+            .get(id)
+            .and_then(|s| s.para.numbering)
+            .map(|n| (n.num, n.level))
+    };
+    assert_eq!(
+        num("Heading3"),
+        Some((15, 2)),
+        "Heading 3 is level 3 of Heading 2's list"
+    );
+    assert_eq!(
+        num("Heading4"),
+        Some((15, 3)),
+        "through two level-only styles"
+    );
     assert_eq!(num("Loose"), None, "no list in the chain: no numbering");
     let p = paras(&d);
-    assert_eq!(d.styles.resolve_para(&p[0].props).numbering.map(|n| (n.num, n.level)), Some((15, 2)));
-    assert_eq!(p[1].props.numbering.map(|n| (n.num, n.level)), Some((15, 2)), "a paragraph's own level, its style's list");
+    assert_eq!(
+        d.styles
+            .resolve_para(&p[0].props)
+            .numbering
+            .map(|n| (n.num, n.level)),
+        Some((15, 2))
+    );
+    assert_eq!(
+        p[1].props.numbering.map(|n| (n.num, n.level)),
+        Some((15, 2)),
+        "a paragraph's own level, its style's list"
+    );
     assert_eq!(p[2].props.numbering, None);
     // Saved and read again it is an ordinary list reference.
     let again = ew_docx::read(&ew_docx::write(&d).unwrap()).unwrap();
-    assert_eq!(again.styles.get("Heading3").and_then(|s| s.para.numbering).map(|n| (n.num, n.level)), Some((15, 2)));
+    assert_eq!(
+        again
+            .styles
+            .get("Heading3")
+            .and_then(|s| s.para.numbering)
+            .map(|n| (n.num, n.level)),
+        Some((15, 2))
+    );
 }
 
 /// `w:hideMark` on a cell is read and written back (it was dropped, and the empty rows NIH's
@@ -3487,7 +5516,11 @@ fn cell_hide_mark_reads_and_round_trips() {
         d.body
             .iter()
             .find_map(|b| {
-                if let ew_doc::Block::Table(t) = &**b { Some(t.rows[0].cells.iter().map(|c| c.props.hide_mark).collect()) } else { None }
+                if let ew_doc::Block::Table(t) = &**b {
+                    Some(t.rows[0].cells.iter().map(|c| c.props.hide_mark).collect())
+                } else {
+                    None
+                }
             })
             .unwrap()
     };
@@ -3511,20 +5544,43 @@ fn text_frames_read_and_round_trip() {
     let p = paras(&d);
     let f = p[0].props.frame.clone().expect("a frame");
     assert_eq!(
-        (f.wrap.as_str(), f.v_anchor.as_str(), f.h_anchor.as_str(), f.x_align.as_deref(), f.y),
+        (
+            f.wrap.as_str(),
+            f.v_anchor.as_str(),
+            f.h_anchor.as_str(),
+            f.x_align.as_deref(),
+            f.y
+        ),
         ("around", "text", "margin", Some("center"), 0.05)
     );
     let g = p[1].props.frame.clone().expect("a frame");
-    assert_eq!((g.w, g.h, g.h_exact, g.h_space, g.wrap.as_str(), g.x, g.y), (Some(144.0), Some(36.0), true, 9.0, "notBeside", 72.0, 144.0));
-    let cap = p.iter().find(|q| q.props.drop_cap.is_some()).expect("the drop cap");
+    assert_eq!(
+        (g.w, g.h, g.h_exact, g.h_space, g.wrap.as_str(), g.x, g.y),
+        (Some(144.0), Some(36.0), true, 9.0, "notBeside", 72.0, 144.0)
+    );
+    let cap = p
+        .iter()
+        .find(|q| q.props.drop_cap.is_some())
+        .expect("the drop cap");
     assert!(cap.props.frame.is_none(), "a drop cap stays a drop cap");
-    let junk = p.iter().find(|q| q.text.contains("junk")).and_then(|q| q.props.frame.clone()).expect("a frame");
-    assert_eq!((junk.wrap.as_str(), junk.h_anchor.as_str(), junk.w, junk.x), ("auto", "page", None, 0.0), "unknown values fall back");
+    let junk = p
+        .iter()
+        .find(|q| q.text.contains("junk"))
+        .and_then(|q| q.props.frame.clone())
+        .expect("a frame");
+    assert_eq!(
+        (junk.wrap.as_str(), junk.h_anchor.as_str(), junk.w, junk.x),
+        ("auto", "page", None, 0.0),
+        "unknown values fall back"
+    );
     let again = ew_docx::read(&ew_docx::write(&d).unwrap()).unwrap();
     let q = paras(&again);
     assert_eq!(q[0].props.frame, p[0].props.frame);
     assert_eq!(q[1].props.frame, p[1].props.frame);
-    assert!(q.iter().any(|x| x.props.drop_cap == Some(2) && x.props.frame.is_none()));
+    assert!(
+        q.iter()
+            .any(|x| x.props.drop_cap == Some(2) && x.props.frame.is_none())
+    );
 }
 
 /// #2360: a `w:framePr` in the document defaults, the sizeless top-left one Apple Pages writes,
@@ -3540,20 +5596,41 @@ fn a_frame_in_the_paragraph_defaults_frames_nothing() {
     let body = r#"<w:p><w:r><w:t>Body</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val="Framed"/></w:pPr><w:r><w:t>Boxed</w:t></w:r></w:p><w:sectPr><w:headerReference w:type="default" r:id="rIdH"/></w:sectPr>"#;
     let bytes = docx(
         body,
-        &[("rIdS", "styles", "styles.xml"), ("rIdH", "header", "header1.xml")],
+        &[
+            ("rIdS", "styles", "styles.xml"),
+            ("rIdH", "header", "header1.xml"),
+        ],
         &[("word/styles.xml", &styles), ("word/header1.xml", &header)],
     );
     let check = |d: &Document| {
-        assert!(d.styles.default_para.frame.is_none(), "{:?}", d.styles.default_para.frame);
-        assert_eq!(d.styles.default_para.space_after, Some(6.0), "the defaults' spacing is kept");
+        assert!(
+            d.styles.default_para.frame.is_none(),
+            "{:?}",
+            d.styles.default_para.frame
+        );
+        assert_eq!(
+            d.styles.default_para.space_after,
+            Some(6.0),
+            "the defaults' spacing is kept"
+        );
         let frame = |p: &Paragraph| d.styles.resolve_para(&p.props).frame;
         let body = paras(d);
         assert_eq!(body[0].text, "Body");
         assert!(frame(body[0]).is_none(), "body text is not a frame");
         let boxed = frame(body[1]).expect("a style's frame still applies");
-        assert_eq!((boxed.h_anchor.as_str(), boxed.x_align.as_deref()), ("margin", Some("right")));
+        assert_eq!(
+            (boxed.h_anchor.as_str(), boxed.x_align.as_deref()),
+            ("margin", Some("right"))
+        );
         let hid = d.last_section.headers.default.expect("a header");
-        let title = d.parts.get(&hid).unwrap().blocks.iter().find_map(|b| b.as_para()).expect("the title");
+        let title = d
+            .parts
+            .get(&hid)
+            .unwrap()
+            .blocks
+            .iter()
+            .find_map(|b| b.as_para())
+            .expect("the title");
         assert_eq!(title.text, "Title");
         assert!(frame(title).is_none(), "the header's title is not a frame");
     };
@@ -3562,7 +5639,10 @@ fn a_frame_in_the_paragraph_defaults_frames_nothing() {
     let saved = ew_docx::write(&d).unwrap();
     let xml = text(&unzip(&saved), "word/styles.xml");
     let defaults = xml.split("</w:docDefaults>").next().unwrap_or_default();
-    assert!(!defaults.contains("w:framePr"), "the default frame isn't written back: {defaults}");
+    assert!(
+        !defaults.contains("w:framePr"),
+        "the default frame isn't written back: {defaults}"
+    );
     check(&ew_docx::read(&saved).unwrap());
 }
 
@@ -3574,33 +5654,97 @@ fn vml_freeform_rule_in_header() {
     let w10 = r#"xmlns:w10="urn:schemas-microsoft-com:office:word""#;
     let rule = r##"<w:p><w:r><w:pict><v:shape style="position:absolute;margin-left:0;margin-top:30pt;width:360pt;height:12pt;z-index:2;mso-position-horizontal-relative:margin;mso-position-vertical-relative:margin" coordsize="1000,1000" path="m,500l1000,500xe" fillcolor="this" stroked="t" strokecolor="#3366cc" strokeweight="1.5pt"><v:fill opacity="0"/><w10:wrap anchorx="margin"/></v:shape></w:pict></w:r>
 <w:r><w:pict><v:shape style="width:20pt;height:10pt" coordorigin="100,100" coordsize="200,100" path="t100,100r100,0,0,100nfx e" strokecolor="red"><v:stroke opacity="32768f"/></v:shape></w:pict></w:r></w:p>"##;
-    let header = format!(r#"<w:hdr {W_NS} {w10}><w:p><w:r><w:t>Header</w:t></w:r></w:p>{rule}</w:hdr>"#);
+    let header =
+        format!(r#"<w:hdr {W_NS} {w10}><w:p><w:r><w:t>Header</w:t></w:r></w:p>{rule}</w:hdr>"#);
     let body = r#"<w:p><w:r><w:t>Body</w:t></w:r></w:p><w:sectPr><w:headerReference w:type="default" r:id="rIdH"/></w:sectPr>"#;
-    let bytes = docx(body, &[("rIdH", "header", "header1.xml")], &[("word/header1.xml", &header)]);
+    let bytes = docx(
+        body,
+        &[("rIdH", "header", "header1.xml")],
+        &[("word/header1.xml", &header)],
+    );
     let near = |a: f32, b: f32| (a - b).abs() < 0.05;
     let check = |d: &Document| {
         let hid = d.last_section.headers.default.unwrap();
-        let shapes: Vec<&InlineObject> = d.parts.get(&hid).unwrap().blocks.iter().filter_map(|b| b.as_para()).flat_map(|p| &p.objects).collect();
-        let [rule, tri] = shapes.as_slice() else { panic!("{shapes:?}") };
-        let InlineObject::Shape { kind, w, h, fill, stroke, stroke_width, float, freeform: Some(f), .. } = rule else { panic!("{rule:?}") };
-        assert_eq!((*kind, fill.as_ref().map(Fill::main_color), *stroke), (ShapeKind::Freeform, None, Some(Rgb(0x33, 0x66, 0xCC))));
-        assert!(near(*w, 360.0) && near(*h, 12.0) && near(*stroke_width, 1.5), "{w} x {h}, {stroke_width}");
-        assert_eq!((float.h_rel, float.v_rel, float.wrap), (Anchor::Margin, Anchor::Margin, Wrap::InFrontOfText));
+        let shapes: Vec<&InlineObject> = d
+            .parts
+            .get(&hid)
+            .unwrap()
+            .blocks
+            .iter()
+            .filter_map(|b| b.as_para())
+            .flat_map(|p| &p.objects)
+            .collect();
+        let [rule, tri] = shapes.as_slice() else {
+            panic!("{shapes:?}")
+        };
+        let InlineObject::Shape {
+            w, h, shape, float, ..
+        } = rule
+        else {
+            panic!("{rule:?}")
+        };
+        let Geometry::Lines(f) = &shape.geometry else {
+            panic!("{rule:?}")
+        };
+        assert_eq!(
+            (
+                top_paint(&shape.fills).map(Fill::main_color),
+                stroke_of(shape)
+            ),
+            (None, Some(Rgb(0x33, 0x66, 0xcc)))
+        );
+        let stroke_width = shape.stroke.width as f32;
+        assert!(
+            near(*w, 360.0) && near(*h, 12.0) && near(stroke_width, 1.5),
+            "{w} x {h}, {stroke_width}"
+        );
+        assert_eq!(
+            (float.h_rel, float.v_rel, float.wrap),
+            (Anchor::Margin, Anchor::Margin, Wrap::InFrontOfText)
+        );
         assert!(near(float.y, 30.0), "{float:?}");
-        let [p] = f.paths.as_slice() else { panic!("{f:?}") };
+        let [p] = f.paths.as_slice() else {
+            panic!("{f:?}")
+        };
         let pts = f.placed(0.0, 0.0, *w, *h);
-        let [(pts, _)] = pts.as_slice() else { panic!("{pts:?}") };
+        let [(pts, _)] = pts.as_slice() else {
+            panic!("{pts:?}")
+        };
         assert!(p.closed && pts.len() == 2, "{pts:?}");
-        assert!(near(pts[0][0], 0.0) && near(pts[0][1], 6.0) && near(pts[1][0], 360.0) && near(pts[1][1], 6.0), "{pts:?}");
+        assert!(
+            near(pts[0][0], 0.0)
+                && near(pts[0][1], 6.0)
+                && near(pts[1][0], 360.0)
+                && near(pts[1][1], 6.0),
+            "{pts:?}"
+        );
         // Relative moves and lines from the origin, `nf`: an outlined triangle, half opaque.
-        let InlineObject::Shape { kind: ShapeKind::Freeform, fill: None, stroke: Some(Rgb(255, 0, 0)), w, h, freeform: Some(f), .. } = tri else {
+        let InlineObject::Shape { w, h, shape, .. } = tri else {
             panic!("{tri:?}")
         };
+        let Geometry::Lines(f) = &shape.geometry else {
+            panic!("{tri:?}")
+        };
+        assert_eq!(top_paint(&shape.fills), None);
+        let paint = top_paint(&shape.stroke.paints);
+        assert_eq!(paint.map(Fill::main_color), Some(Rgb(255, 0, 0)));
         let placed = f.placed(0.0, 0.0, *w, *h);
-        let [(pts, true)] = placed.as_slice() else { panic!("{placed:?}") };
+        let [(pts, true)] = placed.as_slice() else {
+            panic!("{placed:?}")
+        };
         let want = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]];
-        assert!(pts.len() == 3 && pts.iter().zip(want).all(|(a, b)| near(a[0], b[0]) && near(a[1], b[1])), "{pts:?}");
-        assert!(near(f.alpha, 0.5), "{}", f.alpha);
+        assert!(
+            pts.len() == 3
+                && pts
+                    .iter()
+                    .zip(want)
+                    .all(|(a, b)| near(a[0], b[0]) && near(a[1], b[1])),
+            "{pts:?}"
+        );
+        assert!(
+            matches!(paint, Some(Fill::Solid { transparency, .. }) if near(*transparency, 50.0)),
+            "{paint:?}"
+        );
     };
     let d = ew_docx::read(&bytes).unwrap();
     check(&d);
@@ -3628,7 +5772,13 @@ fn hostile_vml_paths_stay_finite() {
         "\u{1F600}m1,1l2,2",
         "qbqxqyaeal1,2,3,4,5,6",
     ];
-    let spaces = [("0,0", "0,0"), ("-5,-5", "x,y"), ("1e39,x", "-99999999999999999999,99999999999999999999"), ("", ""), ("1,1", "1e308,1e308")];
+    let spaces = [
+        ("0,0", "0,0"),
+        ("-5,-5", "x,y"),
+        ("1e39,x", "-99999999999999999999,99999999999999999999"),
+        ("", ""),
+        ("1,1", "1e308,1e308"),
+    ];
     for path in paths {
         for (size, origin) in spaces {
             let body = format!(
@@ -3637,14 +5787,32 @@ fn hostile_vml_paths_stay_finite() {
             let d = read_body(&body);
             // A path with formulas isn't drawn (they aren't evaluated).
             if path.contains('@') {
-                assert!(paras(&d)[0].objects.iter().all(|o| !matches!(o, InlineObject::Shape { freeform: Some(_), .. })), "{path}");
+                assert!(
+                    paras(&d)[0].objects.iter().all(|o| !matches!(
+                        o,
+                        InlineObject::Shape { shape, .. }
+                            if matches!(shape.geometry, Geometry::Lines(_))
+                    )),
+                    "{path}"
+                );
             }
             for o in &paras(&d)[0].objects {
-                if let InlineObject::Shape { w, h, freeform: Some(f), .. } = o {
-                    assert!(w.is_finite() && h.is_finite() && f.alpha.is_finite(), "{path}");
-                    assert!(f.paths.iter().flat_map(|p| &p.pts).all(|[x, y]| x.is_finite() && y.is_finite()), "{path} {size} {origin}");
+                if let InlineObject::Shape { w, h, shape, .. } = o
+                    && let Geometry::Lines(f) = &shape.geometry
+                {
+                    assert!(w.is_finite() && h.is_finite(), "{path}");
+                    assert!(
+                        f.paths
+                            .iter()
+                            .flat_map(|p| &p.pts)
+                            .all(|[x, y]| x.is_finite() && y.is_finite()),
+                        "{path} {size} {origin}"
+                    );
                     for (pts, _) in f.placed(0.0, 0.0, *w, *h) {
-                        assert!(pts.iter().all(|[x, y]| x.is_finite() && y.is_finite()), "{path}");
+                        assert!(
+                            pts.iter().all(|[x, y]| x.is_finite() && y.is_finite()),
+                            "{path}"
+                        );
                     }
                 }
             }
@@ -3664,43 +5832,134 @@ fn bidi_theme_slots_follow_the_theme_font_language() {
     // (themeFontLang, a:cs, Arab entries present, run lang) → (majorBidi, minorBidi)
     let cases: &[(Option<&str>, &str, bool, &str, [&str; 2])] = &[
         (None, "", true, "", [tnr, tnr]),
-        (None, "Arial", true, r#"<w:lang w:bidi="ar-SA"/>"#, [tnr, tnr]),
+        (
+            None,
+            "Arial",
+            true,
+            r#"<w:lang w:bidi="ar-SA"/>"#,
+            [tnr, tnr],
+        ),
         (Some(r#"w:val="en-US""#), "Arial", true, "", [tnr, tnr]),
-        (Some(r#"w:bidi="ar-SA""#), "", true, r#"<w:lang w:bidi="he-IL"/>"#, ["Georgia", "Trebuchet MS"]),
-        (Some(r#"w:bidi="ar-SA""#), "Arial", true, "", ["Georgia", "Trebuchet MS"]),
-        (Some(r#"w:bidi="he-IL""#), "", true, "", ["Courier New", "Comic Sans MS"]),
-        (Some(r#"w:bidi="ur-PK""#), "Arial", true, "", ["Georgia", "Trebuchet MS"]),
-        (Some(r#"w:bidi="pa-PK""#), "Arial", true, "", ["Georgia", "Trebuchet MS"]),
-        (Some(r#"w:bidi="pa-IN""#), "Arial", true, "", ["Arial", "Arial"]),
-        (Some(r#"w:bidi="fr-FR""#), "Arial", true, "", ["Verdana", "Impact"]),
-        (Some(r#"w:bidi="th-TH""#), "Arial", true, "", ["Arial", "Arial"]),
+        (
+            Some(r#"w:bidi="ar-SA""#),
+            "",
+            true,
+            r#"<w:lang w:bidi="he-IL"/>"#,
+            ["Georgia", "Trebuchet MS"],
+        ),
+        (
+            Some(r#"w:bidi="ar-SA""#),
+            "Arial",
+            true,
+            "",
+            ["Georgia", "Trebuchet MS"],
+        ),
+        (
+            Some(r#"w:bidi="he-IL""#),
+            "",
+            true,
+            "",
+            ["Courier New", "Comic Sans MS"],
+        ),
+        (
+            Some(r#"w:bidi="ur-PK""#),
+            "Arial",
+            true,
+            "",
+            ["Georgia", "Trebuchet MS"],
+        ),
+        (
+            Some(r#"w:bidi="pa-PK""#),
+            "Arial",
+            true,
+            "",
+            ["Georgia", "Trebuchet MS"],
+        ),
+        (
+            Some(r#"w:bidi="pa-IN""#),
+            "Arial",
+            true,
+            "",
+            ["Arial", "Arial"],
+        ),
+        (
+            Some(r#"w:bidi="fr-FR""#),
+            "Arial",
+            true,
+            "",
+            ["Verdana", "Impact"],
+        ),
+        (
+            Some(r#"w:bidi="th-TH""#),
+            "Arial",
+            true,
+            "",
+            ["Arial", "Arial"],
+        ),
         (Some(r#"w:bidi="th-TH""#), "", true, "", [tnr, tnr]),
-        (Some(r#"w:bidi="ar-SA""#), "Arial", false, "", ["Arial", "Arial"]),
+        (
+            Some(r#"w:bidi="ar-SA""#),
+            "Arial",
+            false,
+            "",
+            ["Arial", "Arial"],
+        ),
     ];
     for (i, (lang, cs, arab, run_lang, want)) in cases.iter().enumerate() {
-        let script = |f: &str| if *arab { format!(r#"<a:font script="Arab" typeface="{f}"/>"#) } else { String::new() };
+        let script = |f: &str| {
+            if *arab {
+                format!(r#"<a:font script="Arab" typeface="{f}"/>"#)
+            } else {
+                String::new()
+            }
+        };
         let theme = format!(
             r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="T"><a:themeElements><a:fontScheme name="F"><a:majorFont><a:latin typeface="Verdana"/><a:ea typeface=""/><a:cs typeface="{cs}"/>{}<a:font script="Hebr" typeface="Courier New"/></a:majorFont><a:minorFont><a:latin typeface="Impact"/><a:ea typeface=""/><a:cs typeface="{cs}"/>{}<a:font script="Hebr" typeface="Comic Sans MS"/></a:minorFont></a:fontScheme></a:themeElements></a:theme>"#,
             script("Georgia"),
             script("Trebuchet MS")
         );
-        let font_lang = lang.map(|l| format!("<w:themeFontLang {l}/>")).unwrap_or_default();
-        let settings = format!(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings {W_NS}>{font_lang}</w:settings>"#);
+        let font_lang = lang
+            .map(|l| format!("<w:themeFontLang {l}/>"))
+            .unwrap_or_default();
+        let settings = format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings {W_NS}>{font_lang}</w:settings>"#
+        );
         let styles = format!(
             r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles {W_NS}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Andale Mono" w:hAnsi="Andale Mono" w:cs="Andale Mono"/><w:lang w:val="en-US" w:bidi="ar-SA"/></w:rPr></w:rPrDefault></w:docDefaults></w:styles>"#
         );
         let run = |slot: &str| {
-            format!(r#"<w:p><w:r><w:rPr><w:rFonts w:asciiTheme="{slot}" w:hAnsiTheme="{slot}"/>{run_lang}</w:rPr><w:t>x</w:t></w:r></w:p>"#)
+            format!(
+                r#"<w:p><w:r><w:rPr><w:rFonts w:asciiTheme="{slot}" w:hAnsiTheme="{slot}"/>{run_lang}</w:rPr><w:t>x</w:t></w:r></w:p>"#
+            )
         };
         let body = [run("majorBidi"), run("minorBidi"), run("majorHAnsi")].concat();
         let rels = [
-            ("rId7", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings", "settings.xml"),
-            ("rId8", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles", "styles.xml"),
-            ("rId9", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme", "theme/theme1.xml"),
+            (
+                "rId7",
+                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings",
+                "settings.xml",
+            ),
+            (
+                "rId8",
+                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles",
+                "styles.xml",
+            ),
+            (
+                "rId9",
+                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme",
+                "theme/theme1.xml",
+            ),
         ];
-        let parts = [("word/theme/theme1.xml", theme.as_str()), ("word/settings.xml", settings.as_str()), ("word/styles.xml", styles.as_str())];
+        let parts = [
+            ("word/theme/theme1.xml", theme.as_str()),
+            ("word/settings.xml", settings.as_str()),
+            ("word/styles.xml", styles.as_str()),
+        ];
         let d = ew_docx::read(&docx(&body, &rels, &parts)).unwrap();
-        let fonts: Vec<_> = paras(&d).iter().map(|p| p.runs[0].props.font.clone().unwrap_or_default()).collect();
+        let fonts: Vec<_> = paras(&d)
+            .iter()
+            .map(|p| p.runs[0].props.font.clone().unwrap_or_default())
+            .collect();
         assert_eq!(fonts, [want[0], want[1], "Verdana"], "case {i}");
     }
 }
@@ -3709,7 +5968,11 @@ fn bidi_theme_slots_follow_the_theme_font_language() {
 #[test]
 fn roman_fonts_are_read_from_the_font_table() {
     let fonts = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:fonts xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:font w:name="Brand Serif"><w:family w:val="roman"/></w:font><w:font w:name="Brand Sans"><w:family w:val="swiss"/></w:font></w:fonts>"#;
-    let rels = [("rId9", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/fontTable", "fontTable.xml")];
+    let rels = [(
+        "rId9",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/fontTable",
+        "fontTable.xml",
+    )];
     let d = ew_docx::read(&docx("<w:p/>", &rels, &[("word/fontTable.xml", fonts)])).unwrap();
     assert_eq!(d.settings.roman_fonts, ["Brand Serif"]);
 }
@@ -3718,13 +5981,25 @@ fn roman_fonts_are_read_from_the_font_table() {
 #[test]
 fn html_auto_spacing_off_is_read_and_kept() {
     let settings = |compat: &str| {
-        let s = format!(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings {W_NS}><w:compat>{compat}</w:compat></w:settings>"#);
-        let rels = [("rId9", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings", "settings.xml")];
+        let s = format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings {W_NS}><w:compat>{compat}</w:compat></w:settings>"#
+        );
+        let rels = [(
+            "rId9",
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings",
+            "settings.xml",
+        )];
         let d = ew_docx::read(&docx("<w:p/>", &rels, &[("word/settings.xml", &s)])).unwrap();
         let again = ew_docx::read(&ew_docx::write(&d).unwrap()).unwrap();
-        (d.settings.sum_paragraph_spacing, again.settings.sum_paragraph_spacing)
+        (
+            d.settings.sum_paragraph_spacing,
+            again.settings.sum_paragraph_spacing,
+        )
     };
-    assert_eq!(settings("<w:doNotUseHTMLParagraphAutoSpacing/>"), (true, true));
+    assert_eq!(
+        settings("<w:doNotUseHTMLParagraphAutoSpacing/>"),
+        (true, true)
+    );
     assert_eq!(settings(""), (false, false));
 }
 
@@ -3733,14 +6008,26 @@ fn html_auto_spacing_off_is_read_and_kept() {
 #[test]
 fn do_not_expand_shift_return_is_read_and_kept() {
     let settings = |compat: &str| {
-        let s = format!(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings {W_NS}><w:compat>{compat}</w:compat></w:settings>"#);
-        let rels = [("rId9", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings", "settings.xml")];
+        let s = format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings {W_NS}><w:compat>{compat}</w:compat></w:settings>"#
+        );
+        let rels = [(
+            "rId9",
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings",
+            "settings.xml",
+        )];
         let d = ew_docx::read(&docx("<w:p/>", &rels, &[("word/settings.xml", &s)])).unwrap();
         let again = ew_docx::read(&ew_docx::write(&d).unwrap()).unwrap();
-        (d.settings.do_not_expand_shift_return, again.settings.do_not_expand_shift_return)
+        (
+            d.settings.do_not_expand_shift_return,
+            again.settings.do_not_expand_shift_return,
+        )
     };
     assert_eq!(settings("<w:doNotExpandShiftReturn/>"), (true, true));
-    assert_eq!(settings(r#"<w:doNotExpandShiftReturn w:val="0"/>"#), (false, false));
+    assert_eq!(
+        settings(r#"<w:doNotExpandShiftReturn w:val="0"/>"#),
+        (false, false)
+    );
     assert_eq!(settings(""), (false, false));
 }
 
@@ -3748,22 +6035,39 @@ fn do_not_expand_shift_return_is_read_and_kept() {
 /// corner cut-outs drawn as isosceles triangles pointed the wrong way.
 #[test]
 fn a_right_triangle_keeps_its_right_angle() {
-    let body = anchored_wsp("Corner", 1270000, 635000, r#"<a:prstGeom prst="rtTriangle"><a:avLst/></a:prstGeom>"#, "", "<wps:cNvSpPr/>");
+    let body = anchored_wsp(
+        "Corner",
+        1270000,
+        635000,
+        r#"<a:prstGeom prst="rtTriangle"><a:avLst/></a:prstGeom>"#,
+        "",
+        "<wps:cNvSpPr/>",
+    );
     let d = read_body(&format!("<w:p>{body}</w:p>"));
     let kind = |d: &Document| match &paras(d)[0].objects[0] {
-        InlineObject::Shape { kind, .. } => *kind,
+        InlineObject::Shape { shape, .. } => shape.geometry.kind(),
         o => panic!("{o:?}"),
     };
     assert_eq!(kind(&d), ShapeKind::RightTriangle);
     let saved = ew_docx::write(&d).unwrap();
-    assert_eq!(kind(&ew_docx::read(&saved).unwrap()), ShapeKind::RightTriangle);
+    assert_eq!(
+        kind(&ew_docx::read(&saved).unwrap()),
+        ShapeKind::RightTriangle
+    );
 }
 
 #[test]
 fn hyperlink_with_empty_target_is_no_link() {
     // LibreOffice writes `Target=""` for the Hyperlink character style without an address (#1005).
     let body = r#"<w:p><w:hyperlink r:id="rId2"><w:r><w:rPr><w:rStyle w:val="Hyperlink"/></w:rPr><w:t>plain</w:t></w:r></w:hyperlink><w:hyperlink r:id="rId3"><w:r><w:rPr><w:rStyle w:val="Hyperlink"/></w:rPr><w:t>mail</w:t></w:r></w:hyperlink><w:hyperlink w:anchor="top"><w:r><w:t>jump</w:t></w:r></w:hyperlink></w:p>"#;
-    let bytes = docx(body, &[("rId2", "hyperlink", "https://x"), ("rId3", "hyperlink", "mailto:a@example.com")], &[]);
+    let bytes = docx(
+        body,
+        &[
+            ("rId2", "hyperlink", "https://x"),
+            ("rId3", "hyperlink", "mailto:a@example.com"),
+        ],
+        &[],
+    );
     // Blank the first target and mark the mailto one external (the helper only does that for http).
     let bytes = {
         let mut zr = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
@@ -3781,7 +6085,10 @@ fn hyperlink_with_empty_target_is_no_link() {
             }
             entries.push((f.name().to_string(), buf));
         }
-        let refs: Vec<(&str, &[u8])> = entries.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
+        let refs: Vec<(&str, &[u8])> = entries
+            .iter()
+            .map(|(n, b)| (n.as_str(), b.as_slice()))
+            .collect();
         zip(&refs)
     };
     let doc = ew_docx::read(&bytes).unwrap();
@@ -3789,13 +6096,19 @@ fn hyperlink_with_empty_target_is_no_link() {
     assert_eq!(p.plain_text(), "plainmailjump");
     assert_eq!(p.props_of_char(0).link, None);
     assert_eq!(p.props_of_char(0).style.as_deref(), Some("Hyperlink"));
-    assert_eq!(p.props_of_char(5).link.as_deref(), Some("mailto:a@example.com"));
+    assert_eq!(
+        p.props_of_char(5).link.as_deref(),
+        Some("mailto:a@example.com")
+    );
     assert_eq!(p.props_of_char(9).link.as_deref(), Some("#top"));
     // Round trip keeps exactly the real links.
     let back = ew_docx::read(&ew_docx::write(&doc).unwrap()).unwrap();
     let p = back.body.iter().find_map(|b| b.as_para()).unwrap();
     assert_eq!(p.props_of_char(0).link, None);
-    assert_eq!(p.props_of_char(5).link.as_deref(), Some("mailto:a@example.com"));
+    assert_eq!(
+        p.props_of_char(5).link.as_deref(),
+        Some("mailto:a@example.com")
+    );
 }
 
 #[test]
@@ -3808,7 +6121,10 @@ fn row_table_borders_round_trip() {
     );
     let saved = ew_docx::write(&d).unwrap();
     let xml = text(&unzip(&saved), "word/document.xml");
-    assert!(xml.contains("<w:tblPrEx>"), "row table borders were dropped: {xml}");
+    assert!(
+        xml.contains("<w:tblPrEx>"),
+        "row table borders were dropped: {xml}"
+    );
     assert!(xml.contains("<w:insideV"));
     let again = ew_docx::read(&saved).unwrap();
     assert_eq!(d.body, again.body);
@@ -3819,24 +6135,44 @@ fn field_result_keeps_run_props() {
     let styles = format!(
         r#"<w:styles {W_NS}><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:rPr><w:sz w:val="8"/></w:rPr></w:style><w:style w:type="character" w:styleId="Result"><w:name w:val="Result"/><w:rPr><w:sz w:val="16"/><w:b/></w:rPr></w:style></w:styles>"#
     );
-    for result_pr in [r#"<w:sz w:val="16"/><w:b/>"#, r#"<w:rStyle w:val="Result"/>"#, ""] {
+    for result_pr in [
+        r#"<w:sz w:val="16"/><w:b/>"#,
+        r#"<w:rStyle w:val="Result"/>"#,
+        "",
+    ] {
         for simple in [false, true] {
             let result = format!(r#"<w:r><w:rPr>{result_pr}</w:rPr><w:t>7</w:t></w:r>"#);
             let field = if simple {
-                format!(r#"<w:fldSimple w:instr="PAGE" w:fldLock="1" w:dirty="1">{result}</w:fldSimple>"#)
+                format!(
+                    r#"<w:fldSimple w:instr="PAGE" w:fldLock="1" w:dirty="1">{result}</w:fldSimple>"#
+                )
             } else {
                 format!(
                     r#"<w:r><w:rPr><w:sz w:val="6"/><w:i/></w:rPr><w:fldChar w:fldCharType="begin" w:fldLock="1" w:dirty="1"/></w:r><w:r><w:instrText>PAGE</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:rPr><w:sz w:val="40"/></w:rPr><w:t/></w:r>{result}<w:r><w:rPr><w:sz w:val="50"/></w:rPr><w:fldChar w:fldCharType="end"/></w:r>"#
                 )
             };
-            let body = format!(r#"<w:p><w:r><w:rPr><w:sz w:val="16"/></w:rPr><w:t>Counter </w:t></w:r>{field}</w:p>"#);
-            let mut d = ew_docx::read(&docx(&body, &[("styles", "styles", "styles.xml")], &[("word/styles.xml", &styles)])).unwrap();
+            let body = format!(
+                r#"<w:p><w:r><w:rPr><w:sz w:val="16"/></w:rPr><w:t>Counter </w:t></w:r>{field}</w:p>"#
+            );
+            let mut d = ew_docx::read(&docx(
+                &body,
+                &[("styles", "styles", "styles.xml")],
+                &[("word/styles.xml", &styles)],
+            ))
+            .unwrap();
             for _ in 0..2 {
                 let p = paras(&d)[0];
                 let props = p.props_of_char("Counter ".len());
                 assert_eq!(p.props_at(0).size, Some(8.0));
-                assert_eq!(props.size, result_pr.starts_with("<w:sz").then_some(8.0), "simple={simple}, result={result_pr}");
-                assert_eq!(props.style.as_deref(), result_pr.starts_with("<w:rStyle").then_some("Result"));
+                assert_eq!(
+                    props.size,
+                    result_pr.starts_with("<w:sz").then_some(8.0),
+                    "simple={simple}, result={result_pr}"
+                );
+                assert_eq!(
+                    props.style.as_deref(),
+                    result_pr.starts_with("<w:rStyle").then_some("Result")
+                );
                 assert_eq!(props.italic, None);
                 assert!(
                     matches!(&p.objects[0], InlineObject::Field { instr, result, locked: true, dirty: true, .. } if instr == "PAGE" && result == "7")
@@ -3868,19 +6204,32 @@ fn shape_dashes_import_and_save() {
             r#"<a:custDash><a:ds d="400000" sp="300000"/><a:ds d="100000" sp="300000"/></a:custDash>"#,
             LineDash::Custom(vec![(400_000, 300_000), (100_000, 300_000)]),
         ),
-        (r#"<a:custDash><a:ds d="400%" sp="300%"/></a:custDash>"#, LineDash::Custom(vec![(400_000, 300_000)])),
-        (r#"<a:custDash><a:ds d="NaN%" sp="-1"/></a:custDash>"#, LineDash::Solid),
+        (
+            r#"<a:custDash><a:ds d="400%" sp="300%"/></a:custDash>"#,
+            LineDash::Custom(vec![(400_000, 300_000)]),
+        ),
+        (
+            r#"<a:custDash><a:ds d="NaN%" sp="-1"/></a:custDash>"#,
+            LineDash::Solid,
+        ),
         (r#"<a:prstDash val="solid"/>"#, LineDash::Solid),
         ("", LineDash::Solid),
     ] {
-        let sppr = format!(r#"<a:prstGeom prst="rect"/><a:noFill/><a:ln w="12700"><a:solidFill><a:srgbClr val="C00000"/></a:solidFill>{xml}</a:ln>"#);
+        let sppr = format!(
+            r#"<a:prstGeom prst="rect"/><a:noFill/><a:ln w="12700"><a:solidFill><a:srgbClr val="C00000"/></a:solidFill>{xml}</a:ln>"#
+        );
         let body = anchored_wsp("Annotation", 889000, 355600, &sppr, "", "<wps:cNvSpPr/>");
         let d = read_body(&format!("<w:p>{body}</w:p>"));
         let saved = ew_docx::read(&ew_docx::write(&d).unwrap()).unwrap();
         for doc in [&d, &saved] {
-            let InlineObject::Shape { w, h, stroke, stroke_width, extra, .. } = &paras(doc)[0].objects[0] else { panic!("shape") };
-            assert_eq!(extra.dash, expected);
-            assert_eq!((*w, *h, *stroke, *stroke_width), (70.0, 28.0, Some(Rgb(192, 0, 0)), 1.0));
+            let InlineObject::Shape { w, h, shape, .. } = &paras(doc)[0].objects[0] else {
+                panic!("shape")
+            };
+            assert_eq!(shape.stroke.dash, expected);
+            assert_eq!(
+                (*w, *h, stroke_of(shape), shape.stroke.width),
+                (70.0, 28.0, Some(Rgb(192, 0, 0)), 1.0)
+            );
         }
     }
 }
@@ -3889,19 +6238,35 @@ fn shape_dashes_import_and_save() {
 #[test]
 fn shape_caps_import_and_round_trip() {
     use ew_doc::connector::LineCap;
-    for (attr, expected) in
-        [("", LineCap::Flat), ("flat", LineCap::Flat), ("sq", LineCap::Square), ("rnd", LineCap::Round), ("unknown", LineCap::Flat)]
-    {
+    for (attr, expected) in [
+        ("", LineCap::Flat),
+        ("flat", LineCap::Flat),
+        ("sq", LineCap::Square),
+        ("rnd", LineCap::Round),
+        ("unknown", LineCap::Flat),
+    ] {
         for outline in [true, false] {
-            let cap = if attr.is_empty() { String::new() } else { format!(r#" cap="{attr}""#) };
-            let fill = if outline { r#"<a:solidFill><a:srgbClr val="C00000"/></a:solidFill>"# } else { "<a:noFill/>" };
-            let sppr = format!(r#"<a:prstGeom prst="line"/><a:noFill/><a:ln w="12700"{cap}>{fill}</a:ln>"#);
+            let cap = if attr.is_empty() {
+                String::new()
+            } else {
+                format!(r#" cap="{attr}""#)
+            };
+            let fill = if outline {
+                r#"<a:solidFill><a:srgbClr val="C00000"/></a:solidFill>"#
+            } else {
+                "<a:noFill/>"
+            };
+            let sppr = format!(
+                r#"<a:prstGeom prst="line"/><a:noFill/><a:ln w="12700"{cap}>{fill}</a:ln>"#
+            );
             let body = anchored_wsp("Cap probe", 889000, 0, &sppr, "", "<wps:cNvSpPr/>");
             let d = read_body(&format!("<w:p>{body}</w:p>"));
             let saved = ew_docx::read(&ew_docx::write(&d).unwrap()).unwrap();
             for doc in [&d, &saved] {
-                let InlineObject::Shape { extra, .. } = &paras(doc)[0].objects[0] else { panic!("shape") };
-                assert_eq!(extra.cap, expected, "{attr:?}, outline={outline}");
+                let InlineObject::Shape { shape, .. } = &paras(doc)[0].objects[0] else {
+                    panic!("shape")
+                };
+                assert_eq!(shape.stroke.cap, expected, "{attr:?}, outline={outline}");
             }
         }
     }
@@ -3911,19 +6276,37 @@ fn shape_caps_import_and_round_trip() {
 #[test]
 fn vml_line_caps_import_and_round_trip() {
     use ew_doc::connector::LineCap;
-    for (attr, expected) in [("", LineCap::Flat), ("flat", LineCap::Flat), ("square", LineCap::Square), ("round", LineCap::Round)] {
+    for (attr, expected) in [
+        ("", LineCap::Flat),
+        ("flat", LineCap::Flat),
+        ("square", LineCap::Square),
+        ("round", LineCap::Round),
+    ] {
         for inherited in [false, true] {
-            let cap = if attr.is_empty() { String::new() } else { format!(r#" endcap="{attr}""#) };
+            let cap = if attr.is_empty() {
+                String::new()
+            } else {
+                format!(r#" endcap="{attr}""#)
+            };
             let stroke = format!("<v:stroke{cap}/>");
-            let (base, own) = if inherited { (stroke.as_str(), "") } else { ("", stroke.as_str()) };
+            let (base, own) = if inherited {
+                (stroke.as_str(), "")
+            } else {
+                ("", stroke.as_str())
+            };
             let body = format!(
                 r##"<w:p><w:r><w:pict><v:shapetype id="probe" o:spt="32">{base}</v:shapetype><v:shape type="#probe" style="width:40pt;height:1pt" strokecolor="#ff0000">{own}</v:shape></w:pict></w:r></w:p>"##
             );
             let d = read_body(&body);
             let saved = ew_docx::read(&ew_docx::write(&d).unwrap()).unwrap();
             for doc in [&d, &saved] {
-                let InlineObject::Shape { extra, .. } = &paras(doc)[0].objects[0] else { panic!("shape") };
-                assert_eq!(extra.cap, expected, "{attr:?}, inherited={inherited}");
+                let InlineObject::Shape { shape, .. } = &paras(doc)[0].objects[0] else {
+                    panic!("shape")
+                };
+                assert_eq!(
+                    shape.stroke.cap, expected,
+                    "{attr:?}, inherited={inherited}"
+                );
             }
         }
     }
@@ -3948,7 +6331,14 @@ fn bookmark_end_name_and_id_trim() {
             _ => None,
         })
         .collect();
-    assert_eq!(names, vec![("start", "section_intro".into()), ("end", "section_intro".into()), ("end", "standalone_target".into())]);
+    assert_eq!(
+        names,
+        vec![
+            ("start", "section_intro".into()),
+            ("end", "section_intro".into()),
+            ("end", "standalone_target".into())
+        ]
+    );
 }
 
 #[test]
@@ -3962,10 +6352,18 @@ fn zero_effects_stay_zero_rotated() {
                 r#"<w:p><w:r><w:drawing><wp:inline><wp:extent cx="914400" cy="457200"/>{effects}<wp:docPr id="1" name="Synthetic picture"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:blipFill><a:blip r:embed="rId1"/></pic:blipFill><pic:spPr><a:xfrm rot="{}"><a:off x="0" y="0"/><a:ext cx="914400" cy="457200"/></a:xfrm></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#,
                 degrees * ANGLE_UNITS_PER_DEGREE
             );
-            let d = ew_docx::read(&docx(&body, &[("rId1", "image", "media/marker.png")], &[("word/media/marker.png", "synthetic")])).unwrap();
+            let d = ew_docx::read(&docx(
+                &body,
+                &[("rId1", "image", "media/marker.png")],
+                &[("word/media/marker.png", "synthetic")],
+            ))
+            .unwrap();
             let (w, h, float) = paras(&d)[0].objects[0].frame().unwrap();
             assert_eq!(float.rot, degrees as f32);
-            assert_eq!(float.effect, [0.0; 4], "rotation {degrees} must not invent effects");
+            assert_eq!(
+                float.effect, [0.0; 4],
+                "rotation {degrees} must not invent effects"
+            );
             let (px, py) = float.spin_pad(w, h);
             let expected = if degrees % 180 == 0 { (w, h) } else { (h, w) };
             assert!((w + 2.0 * px - expected.0).abs() < 0.001);
@@ -3981,7 +6379,9 @@ fn equations(p: &Paragraph) -> Vec<(String, bool)> {
     p.objects
         .iter()
         .filter_map(|o| match o {
-            InlineObject::Equation { linear, display, .. } => Some((linear.clone(), *display)),
+            InlineObject::Equation {
+                linear, display, ..
+            } => Some((linear.clone(), *display)),
             _ => None,
         })
         .collect()
@@ -3995,7 +6395,12 @@ fn body_level_equation_is_kept() {
         r#"<w:p><w:r><w:t>before</w:t></w:r></w:p><m:oMathPara {M_NS}><m:oMath><m:r><m:t>a=b</m:t></m:r></m:oMath></m:oMathPara><m:oMath {M_NS}><m:r><m:t>c</m:t></m:r></m:oMath><w:p><w:r><w:t>after</w:t></w:r></w:p>"#
     ));
     let ps = paras(&d);
-    assert_eq!(ps.len(), 4, "{:?}", ps.iter().map(|p| p.plain_text()).collect::<Vec<_>>());
+    assert_eq!(
+        ps.len(),
+        4,
+        "{:?}",
+        ps.iter().map(|p| p.plain_text()).collect::<Vec<_>>()
+    );
     assert_eq!(equations(ps[1]), vec![("a=b".to_string(), true)]);
     assert_eq!(equations(ps[2]), vec![("c".to_string(), false)]);
 }
@@ -4023,7 +6428,16 @@ fn shape_gradients_and_transparency_are_read_and_survive_saving() {
     use ew_doc::wordart::GradStop;
     let theme = r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="T"><a:themeElements><a:fmtScheme name="T"><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:gradFill rotWithShape="1"><a:gsLst><a:gs pos="0"><a:schemeClr val="phClr"/></a:gs><a:gs pos="100000"><a:schemeClr val="phClr"><a:shade val="50000"/></a:schemeClr></a:gs></a:gsLst><a:lin ang="5400000" scaled="0"/></a:gradFill></a:fillStyleLst><a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:gradFill rotWithShape="1"><a:gsLst><a:gs pos="0"><a:schemeClr val="phClr"/></a:gs><a:gs pos="100000"><a:srgbClr val="000000"/></a:gs></a:gsLst><a:path path="circle"><a:fillToRect l="50000" t="50000" r="50000" b="50000"/></a:path></a:gradFill></a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>"#;
     let rect = r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#;
-    let wsp = |sppr: &str, style: &str| anchored_wsp("S", 914400, 914400, &format!("{rect}{sppr}"), style, "<wps:cNvSpPr/>");
+    let wsp = |sppr: &str, style: &str| {
+        anchored_wsp(
+            "S",
+            914400,
+            914400,
+            &format!("{rect}{sppr}"),
+            style,
+            "<wps:cNvSpPr/>",
+        )
+    };
     let fill_ref = |idx: u32| {
         format!(
             r#"<wps:style><a:lnRef idx="0"><a:srgbClr val="4080C0"/></a:lnRef><a:fillRef idx="{idx}"><a:srgbClr val="4080C0"/></a:fillRef><a:effectRef idx="0"><a:srgbClr val="4080C0"/></a:effectRef><a:fontRef idx="minor"/></wps:style>"#
@@ -4060,53 +6474,162 @@ fn shape_gradients_and_transparency_are_read_and_survive_saving() {
         gs(0, "112233"),
         gs(100000, "445566"),
         member(10, "<a:grpFill/>"),
-        member(11, r#"<a:solidFill><a:srgbClr val="00FF00"/></a:solidFill>"#),
+        member(
+            11,
+            r#"<a:solidFill><a:srgbClr val="00FF00"/></a:solidFill>"#
+        ),
         member(12, "<a:grpFill/>")
     );
     // VML: a linear gradient to `color2`, half opaque.
     let vml = r##"<w:r><w:pict><v:rect style="width:72pt;height:72pt" fillcolor="#ff0000" stroked="f"><v:fill type="gradient" color2="#0000ff" opacity="0.5"/></v:rect></w:pict></w:r>"##;
-    let bytes = docx(&format!("<w:p>{shapes}{group}{vml}</w:p>"), &[("rId2", "theme", "theme/theme1.xml")], &[("word/theme/theme1.xml", theme)]);
+    let bytes = docx(
+        &format!("<w:p>{shapes}{group}{vml}</w:p>"),
+        &[("rId2", "theme", "theme/theme1.xml")],
+        &[("word/theme/theme1.xml", theme)],
+    );
 
-    let stop = |pos: f32, c: Rgb, transparency: f32| GradStop { pos, color: c, transparency };
-    let (red, green, blue, white, black) = (Rgb(255, 0, 0), Rgb(0, 255, 0), Rgb(0, 0, 255), Rgb::WHITE, Rgb::BLACK);
+    let stop = |pos: f32, c: Rgb, transparency: f32| GradStop {
+        pos,
+        color: c,
+        transparency,
+    };
+    let (red, green, blue, white, black) = (
+        Rgb(255, 0, 0),
+        Rgb(0, 255, 0),
+        Rgb(0, 0, 255),
+        Rgb::WHITE,
+        Rgb::BLACK,
+    );
     let grad = |stops: Vec<GradStop>, kind: GradientKind, rot: bool| {
-        Fill::Gradient(Arc::new(Gradient { stops, kind, tile: None, rot_with_shape: rot, flip: GradientFlip::None }))
+        Fill::Gradient(Arc::new(Gradient {
+            stops,
+            kind,
+            tile: None,
+            rot_with_shape: rot,
+            flip: GradientFlip::None,
+        }))
     };
     let lin = |angle: f32, scaled: bool| GradientKind::Linear { angle, scaled };
-    let centre = GradientKind::Path { shape: PathShape::Circle, focus: [50.0; 4] };
-    let ph = Rgb(0x40, 0x80, 0xC0);
+    let centre = GradientKind::Path {
+        shape: PathShape::Circle,
+        focus: [50.0; 4],
+    };
+    let ph = Rgb(0x40, 0x80, 0xc0);
     let expected = [
-        Some(Fill::Solid { color: white, transparency: 70.0 }),
-        Some(grad(vec![stop(0.0, red, 0.0), stop(100.0, blue, 60.0)], lin(90.0, true), true)),
-        Some(grad(vec![stop(0.0, red, 0.0), stop(50.0, green, 0.0), stop(100.0, blue, 0.0)], lin(45.0, false), false)),
-        Some(grad(vec![stop(0.0, white, 0.0), stop(100.0, black, 0.0)], centre, true)),
+        Some(Fill::Solid {
+            color: white,
+            transparency: 70.0,
+        }),
+        Some(grad(
+            vec![stop(0.0, red, 0.0), stop(100.0, blue, 60.0)],
+            lin(90.0, true),
+            true,
+        )),
+        Some(grad(
+            vec![
+                stop(0.0, red, 0.0),
+                stop(50.0, green, 0.0),
+                stop(100.0, blue, 0.0),
+            ],
+            lin(45.0, false),
+            false,
+        )),
+        Some(grad(
+            vec![stop(0.0, white, 0.0), stop(100.0, black, 0.0)],
+            centre,
+            true,
+        )),
         Some(Fill::Gradient(Arc::new(Gradient {
             stops: vec![stop(0.0, white, 0.0), stop(100.0, black, 0.0)],
-            kind: GradientKind::Path { shape: PathShape::Rect, focus: [100.0, 100.0, 0.0, 0.0] },
+            kind: GradientKind::Path {
+                shape: PathShape::Rect,
+                focus: [100.0, 100.0, 0.0, 0.0],
+            },
             tile: Some([-100.0, -100.0, 0.0, 0.0]),
             rot_with_shape: false,
             flip: GradientFlip::Xy,
         }))),
-        Some(grad(vec![stop(0.0, ph, 0.0), stop(100.0, Rgb(0x20, 0x40, 0x60), 0.0)], lin(90.0, false), true)),
-        Some(grad(vec![stop(0.0, ph, 0.0), stop(100.0, black, 0.0)], centre, true)),
+        Some(grad(
+            vec![stop(0.0, ph, 0.0), stop(100.0, Rgb(0x20, 0x40, 0x60), 0.0)],
+            lin(90.0, false),
+            true,
+        )),
+        Some(grad(
+            vec![stop(0.0, ph, 0.0), stop(100.0, black, 0.0)],
+            centre,
+            true,
+        )),
         None,
     ];
     let check = |d: &Document| {
         let objs = &paras(d)[0].objects;
         assert_eq!(objs.len(), expected.len() + 2);
         for (i, want) in expected.iter().enumerate() {
-            let InlineObject::Shape { fill, .. } = &objs[i] else { panic!("{:?}", objs[i]) };
-            assert_eq!(fill, want, "shape {i}");
+            let InlineObject::Shape { shape, .. } = &objs[i] else {
+                panic!("{:?}", objs[i])
+            };
+            assert_eq!(top_paint(&shape.fills), want.as_ref(), "shape {i}");
         }
-        let InlineObject::Shape { stroke, extra, .. } = &objs[7] else { panic!() };
-        let outline = grad(vec![stop(0.0, red, 0.0), stop(50.0, green, 0.0), stop(100.0, blue, 0.0)], lin(0.0, false), false);
-        assert_eq!((*stroke, extra.outline_fill.as_ref()), (Some(green), Some(&outline)), "outline drawn in its middle stop");
-        let InlineObject::Group { children, .. } = &objs[8] else { panic!("{:?}", objs[8]) };
-        let fills: Vec<_> = children.iter().map(|c| if let InlineObject::Shape { fill, .. } = &c.obj { fill.clone() } else { None }).collect();
-        let group_fill = grad(vec![stop(0.0, Rgb(0x11, 0x22, 0x33), 0.0), stop(100.0, Rgb(0x44, 0x55, 0x66), 0.0)], lin(0.0, false), false);
-        assert_eq!(fills, [Some(group_fill.clone()), Some(Fill::solid(green)), Some(group_fill)], "a:grpFill takes the group's fill");
-        let InlineObject::Shape { fill, .. } = &objs[9] else { panic!("{:?}", objs[9]) };
-        assert_eq!(fill.as_ref(), Some(&grad(vec![stop(0.0, red, 50.0), stop(100.0, blue, 0.0)], lin(90.0, false), true)), "VML gradient");
+        let InlineObject::Shape { shape, .. } = &objs[7] else {
+            panic!()
+        };
+        let outline = grad(
+            vec![
+                stop(0.0, red, 0.0),
+                stop(50.0, green, 0.0),
+                stop(100.0, blue, 0.0),
+            ],
+            lin(0.0, false),
+            false,
+        );
+        let paint = top_paint(&shape.stroke.paints);
+        assert_eq!(
+            (paint.map(Fill::main_color), paint),
+            (Some(green), Some(&outline)),
+            "outline drawn in its middle stop"
+        );
+        let InlineObject::Group { children, .. } = &objs[8] else {
+            panic!("{:?}", objs[8])
+        };
+        let fills: Vec<_> = children
+            .iter()
+            .map(|c| {
+                if let InlineObject::Shape { shape, .. } = &c.obj {
+                    top_paint(&shape.fills).cloned()
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let group_fill = grad(
+            vec![
+                stop(0.0, Rgb(0x11, 0x22, 0x33), 0.0),
+                stop(100.0, Rgb(0x44, 0x55, 0x66), 0.0),
+            ],
+            lin(0.0, false),
+            false,
+        );
+        assert_eq!(
+            fills,
+            [
+                Some(group_fill.clone()),
+                Some(Fill::solid(green)),
+                Some(group_fill)
+            ],
+            "a:grpFill takes the group's fill"
+        );
+        let InlineObject::Shape { shape, .. } = &objs[9] else {
+            panic!("{:?}", objs[9])
+        };
+        assert_eq!(
+            top_paint(&shape.fills),
+            Some(&grad(
+                vec![stop(0.0, red, 50.0), stop(100.0, blue, 0.0)],
+                lin(90.0, false),
+                true
+            )),
+            "VML gradient"
+        );
     };
     let d = ew_docx::read(&bytes).unwrap();
     check(&d);
@@ -4129,9 +6652,22 @@ fn table_style_band_sizes_read_as_word_reads_them() {
  <w:style w:type="table" w:styleId="Child"><w:name w:val="Child"/><w:basedOn w:val="One"/>{band}</w:style>
 </w:styles>"#
     );
-    let d = ew_docx::read(&docx("<w:p/>", &[("rId1", "styles", "styles.xml")], &[("word/styles.xml", &styles)])).unwrap();
-    let sizes = |id: &str| d.styles.table_style(id).map(|t| (t.parts.band_size, t.parts.col_band_size));
-    assert_eq!(sizes("Missing"), Some((None, None)), "no sizes: no bands, as in Word");
+    let d = ew_docx::read(&docx(
+        "<w:p/>",
+        &[("rId1", "styles", "styles.xml")],
+        &[("word/styles.xml", &styles)],
+    ))
+    .unwrap();
+    let sizes = |id: &str| {
+        d.styles
+            .table_style(id)
+            .map(|t| (t.parts.band_size, t.parts.col_band_size))
+    };
+    assert_eq!(
+        sizes("Missing"),
+        Some((None, None)),
+        "no sizes: no bands, as in Word"
+    );
     assert_eq!(sizes("One"), Some((Some(1), Some(1))));
     assert_eq!(sizes("Zero"), Some((Some(0), Some(1))));
     assert_eq!(sizes("Child"), Some((Some(1), Some(1))), "inherited");
@@ -4141,9 +6677,22 @@ fn table_style_band_sizes_read_as_word_reads_them() {
         let start = xml.find(&format!(r#"w:styleId="{id}""#)).unwrap();
         xml[start..start + xml[start..].find("</w:style>").unwrap()].to_string()
     };
-    assert!(!style("Missing").contains("BandSize"), "{}", style("Missing"));
-    assert!(style("One").contains(r#"<w:tblStyleRowBandSize w:val="1"/><w:tblStyleColBandSize w:val="1"/>"#), "{}", style("One"));
-    assert!(style("Zero").contains(r#"<w:tblStyleRowBandSize w:val="0"/>"#), "{}", style("Zero"));
+    assert!(
+        !style("Missing").contains("BandSize"),
+        "{}",
+        style("Missing")
+    );
+    assert!(
+        style("One")
+            .contains(r#"<w:tblStyleRowBandSize w:val="1"/><w:tblStyleColBandSize w:val="1"/>"#),
+        "{}",
+        style("One")
+    );
+    assert!(
+        style("Zero").contains(r#"<w:tblStyleRowBandSize w:val="0"/>"#),
+        "{}",
+        style("Zero")
+    );
 }
 
 /// #3415: a document saved with one of our banded table styles tells Word its band sizes, so Word
@@ -4152,11 +6701,23 @@ fn table_style_band_sizes_read_as_word_reads_them() {
 fn our_banded_table_styles_write_their_band_sizes() {
     let d = Document::new();
     let xml = text(&unzip(&ew_docx::write(&d).unwrap()), "word/styles.xml");
-    let start = xml.find(r#"w:styleId="GridTable4AccentBlue""#).expect("Grid Table 4 – Blue is written");
+    let start = xml
+        .find(r#"w:styleId="GridTable4AccentBlue""#)
+        .expect("Grid Table 4 – Blue is written");
     let style = &xml[start..start + xml[start..].find("</w:style>").unwrap()];
-    assert!(style.contains(r#"<w:tblPr><w:tblStyleRowBandSize w:val="1"/><w:tblStyleColBandSize w:val="1"/>"#), "{style}");
+    assert!(
+        style.contains(
+            r#"<w:tblPr><w:tblStyleRowBandSize w:val="1"/><w:tblStyleColBandSize w:val="1"/>"#
+        ),
+        "{style}"
+    );
     let back = ew_docx::read(&ew_docx::write(&d).unwrap()).unwrap();
-    assert_eq!(back.styles.table_style("GridTable4AccentBlue").map(|t| t.parts.band_size), Some(Some(1)));
+    assert_eq!(
+        back.styles
+            .table_style("GridTable4AccentBlue")
+            .map(|t| t.parts.band_size),
+        Some(Some(1))
+    );
 }
 
 #[test]
@@ -4173,10 +6734,10 @@ fn vml_shape_wrap_side_and_anchor_case_insensitivity() {
     let doc = ew_docx::read(&docx(body, &[], &[])).unwrap();
     let p = doc.body.iter().find_map(|b| b.as_para()).unwrap();
     let shape = match p.objects.first() {
-        Some(InlineObject::Shape { fill, float, .. }) => (fill, float),
+        Some(InlineObject::Shape { shape, float, .. }) => (top_paint(&shape.fills), float),
         o => panic!("expected shape, got {o:?}"),
     };
-    assert_eq!(*shape.0, None);
+    assert_eq!(shape.0, None);
     assert_eq!(shape.1.wrap, ew_doc::para::Wrap::Square);
     assert_eq!(shape.1.wrap_text, ew_doc::para::WrapText::Left);
     assert_eq!(shape.1.h_rel, ew_doc::para::Anchor::Page);
@@ -4201,7 +6762,9 @@ fn vml_textbox_style_anchor_and_fit() {
     let doc = ew_docx::read(&docx(body, &[], &[])).unwrap();
     let p = doc.body.first().unwrap().as_para().unwrap();
     let story_id = match p.objects.first() {
-        Some(InlineObject::Shape { story: Some(id), .. }) => *id,
+        Some(InlineObject::Shape {
+            story: Some(id), ..
+        }) => *id,
         o => panic!("expected shape with story, got {o:?}"),
     };
     let tb = doc.parts.get(&story_id).unwrap();
@@ -4217,7 +6780,8 @@ mod easywriter_fidelity {
         let saved = ew_docx::write(d).unwrap();
         let mut z = ::zip::ZipArchive::new(std::io::Cursor::new(saved.as_slice())).unwrap();
         let mut xml = String::new();
-        std::io::Read::read_to_string(&mut z.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
+        std::io::Read::read_to_string(&mut z.by_name("word/document.xml").unwrap(), &mut xml)
+            .unwrap();
         xml
     }
 
@@ -4226,17 +6790,43 @@ mod easywriter_fidelity {
     #[test]
     fn a_watermark_in_only_some_headers_stays_in_them() {
         let wm = r##"<v:shape id="PowerPlusWaterMarkObject1" type="#_x0000_t136" style="position:absolute;width:412pt;height:247pt;rotation:315;mso-position-horizontal:center;mso-position-vertical:center" fillcolor="silver"><v:textpath style="font-family:Calibri" string="CONFIDENTIAL"/></v:shape>"##;
-        let marked = format!(r#"<w:hdr {W_NS}><w:p><w:r><w:pict>{wm}</w:pict></w:r></w:p></w:hdr>"#);
+        let marked =
+            format!(r#"<w:hdr {W_NS}><w:p><w:r><w:pict>{wm}</w:pict></w:r></w:p></w:hdr>"#);
         let plain = format!(r#"<w:hdr {W_NS}><w:p><w:r><w:t>Plain</w:t></w:r></w:p></w:hdr>"#);
         let body = r#"<w:p><w:pPr><w:sectPr><w:headerReference w:type="default" r:id="rIdA"/></w:sectPr></w:pPr></w:p><w:p/><w:sectPr><w:headerReference w:type="default" r:id="rIdB"/></w:sectPr>"#;
-        let rels = [("rIdA", "header", "header1.xml"), ("rIdB", "header", "header2.xml")];
-        let d = ew_docx::read(&docx(body, &rels, &[("word/header1.xml", &marked), ("word/header2.xml", &plain)])).unwrap();
+        let rels = [
+            ("rIdA", "header", "header1.xml"),
+            ("rIdB", "header", "header2.xml"),
+        ];
+        let d = ew_docx::read(&docx(
+            body,
+            &rels,
+            &[("word/header1.xml", &marked), ("word/header2.xml", &plain)],
+        ))
+        .unwrap();
         assert_eq!(d.settings.watermark, None);
-        let shapes: usize = d.parts.values().flat_map(|p| p.blocks.iter()).filter_map(|b| b.as_para()).map(|p| p.objects.len()).sum();
-        assert_eq!(shapes, 1, "the watermark stays a shape in the header that holds it");
+        let shapes: usize = d
+            .parts
+            .values()
+            .flat_map(|p| p.blocks.iter())
+            .filter_map(|b| b.as_para())
+            .map(|p| p.objects.len())
+            .sum();
+        assert_eq!(
+            shapes, 1,
+            "the watermark stays a shape in the header that holds it"
+        );
         // In every header it is the document's watermark, as before.
-        let d = ew_docx::read(&docx(body, &rels, &[("word/header1.xml", &marked), ("word/header2.xml", &marked)])).unwrap();
-        assert_eq!(d.settings.watermark.map(|w| w.text).as_deref(), Some("CONFIDENTIAL"));
+        let d = ew_docx::read(&docx(
+            body,
+            &rels,
+            &[("word/header1.xml", &marked), ("word/header2.xml", &marked)],
+        ))
+        .unwrap();
+        assert_eq!(
+            d.settings.watermark.map(|w| w.text).as_deref(),
+            Some("CONFIDENTIAL")
+        );
     }
 
     /// Word keeps a border's distance from the text in 5 bits: 40 pt acts as 8 and 63 as 31.
@@ -4246,7 +6836,10 @@ mod easywriter_fidelity {
             r#"<w:p><w:pPr><w:pBdr><w:top w:val="single" w:sz="4" w:space="40"/><w:bottom w:val="single" w:sz="4" w:space="63"/><w:left w:val="single" w:sz="4" w:space="12"/></w:pBdr></w:pPr></w:p>"#,
         );
         let b = paras(&d)[0].props.borders.unwrap();
-        assert_eq!([b.top, b.bottom, b.left].map(|e| e.unwrap().space), [8.0, 31.0, 12.0]);
+        assert_eq!(
+            [b.top, b.bottom, b.left].map(|e| e.unwrap().space),
+            [8.0, 31.0, 12.0]
+        );
     }
 
     /// Page borders: measured from the page edge or the text, the pages that show them and their order are read and
@@ -4254,14 +6847,26 @@ mod easywriter_fidelity {
     #[test]
     fn page_border_placement_round_trips() {
         let edge = r#"<w:top w:val="single" w:sz="12" w:space="24"/>"#;
-        let body = format!(r#"<w:p/><w:sectPr><w:pgBorders w:offsetFrom="page" w:display="notFirstPage" w:zOrder="back">{edge}</w:pgBorders></w:sectPr>"#);
+        let body = format!(
+            r#"<w:p/><w:sectPr><w:pgBorders w:offsetFrom="page" w:display="notFirstPage" w:zOrder="back">{edge}</w:pgBorders></w:sectPr>"#
+        );
         let d = read_body(&body);
         let place = d.last_section.page_border_place;
-        assert_eq!((place.from_text, place.first_page, place.behind), (false, Some(false), true));
+        assert_eq!(
+            (place.from_text, place.first_page, place.behind),
+            (false, Some(false), true)
+        );
         let xml = saved_xml(&d);
-        assert!(xml.contains(r#"w:offsetFrom="page""#) && xml.contains(r#"w:display="notFirstPage""#) && xml.contains(r#"w:zOrder="back""#), "{xml}");
+        assert!(
+            xml.contains(r#"w:offsetFrom="page""#)
+                && xml.contains(r#"w:display="notFirstPage""#)
+                && xml.contains(r#"w:zOrder="back""#),
+            "{xml}"
+        );
         // Without the attribute the schema's default holds: from the text.
-        let d = read_body(&format!(r#"<w:p/><w:sectPr><w:pgBorders>{edge}</w:pgBorders></w:sectPr>"#));
+        let d = read_body(&format!(
+            r#"<w:p/><w:sectPr><w:pgBorders>{edge}</w:pgBorders></w:sectPr>"#
+        ));
         assert!(d.last_section.page_border_place.from_text);
         assert!(saved_xml(&d).contains(r#"w:offsetFrom="text""#));
     }
@@ -4271,12 +6876,32 @@ mod easywriter_fidelity {
     #[test]
     fn east_asian_theme_fonts_come_from_the_theme_script_fonts() {
         let theme = r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="T"><a:themeElements><a:fontScheme name="F"><a:majorFont><a:latin typeface="Aptos Display"/><a:ea typeface="MS Gothic"/><a:cs typeface=""/></a:majorFont><a:minorFont><a:latin typeface="Aptos"/><a:ea typeface=""/><a:cs typeface=""/><a:font script="Jpan" typeface="Yu Mincho"/><a:font script="Hans" typeface="等线"/></a:minorFont></a:fontScheme></a:themeElements></a:theme>"#;
-        let settings = format!(r#"<w:settings {W_NS}><w:themeFontLang w:val="en-US" w:eastAsia="zh-CN"/></w:settings>"#);
+        let settings = format!(
+            r#"<w:settings {W_NS}><w:themeFontLang w:val="en-US" w:eastAsia="zh-CN"/></w:settings>"#
+        );
         let body = r#"<w:p><w:r><w:rPr><w:rFonts w:eastAsiaTheme="minorEastAsia"/></w:rPr><w:t>漢字</w:t></w:r><w:r><w:rPr><w:rFonts w:eastAsiaTheme="majorEastAsia"/></w:rPr><w:t>字</w:t></w:r></w:p>"#;
-        let rels = [("rIdT", "theme", "theme/theme1.xml"), ("rIdS", "settings", "settings.xml")];
-        let d = ew_docx::read(&docx(body, &rels, &[("word/theme/theme1.xml", theme), ("word/settings.xml", &settings)])).unwrap();
-        let fonts: Vec<Option<String>> = paras(&d)[0].runs.iter().map(|r| r.props.font_ea.clone()).collect();
-        assert_eq!(fonts, [Some("等线".to_string()), Some("MS Gothic".to_string())]);
+        let rels = [
+            ("rIdT", "theme", "theme/theme1.xml"),
+            ("rIdS", "settings", "settings.xml"),
+        ];
+        let d = ew_docx::read(&docx(
+            body,
+            &rels,
+            &[
+                ("word/theme/theme1.xml", theme),
+                ("word/settings.xml", &settings),
+            ],
+        ))
+        .unwrap();
+        let fonts: Vec<Option<String>> = paras(&d)[0]
+            .runs
+            .iter()
+            .map(|r| r.props.font_ea.clone())
+            .collect();
+        assert_eq!(
+            fonts,
+            [Some("等线".to_string()), Some("MS Gothic".to_string())]
+        );
     }
 
     /// A preset EasyWriter has no shape kind for is drawn from the shape pool's definition (a freeform) and saved as
@@ -4289,21 +6914,49 @@ mod easywriter_fidelity {
             r#"<wps:bodyPr rot="0" vert="horz" wrap="square" lIns="91440" tIns="45720" rIns="91440" bIns="45720" anchor="ctr"/>"#,
         );
         let d = read_body(&format!("<w:p>{body}</w:p>"));
-        let Some(InlineObject::Shape { kind, freeform, extra, .. }) = paras(&d)[0].objects.first() else { panic!() };
-        assert_eq!(*kind, ShapeKind::RoundedRectangle, "the kind stays the nearest one");
-        assert!(freeform.as_ref().is_some_and(|f| f.paths[0].pts.len() > 8), "drawn from the definition");
-        assert_eq!(extra.preset, Some(("plaque".to_string(), vec![("adj".to_string(), 20000)])));
+        let Some(InlineObject::Shape { shape, .. }) = paras(&d)[0].objects.first() else {
+            panic!()
+        };
+        assert_eq!(
+            shape.geometry.kind(),
+            ShapeKind::RoundedRectangle,
+            "the kind stays the nearest one"
+        );
+        assert_eq!(
+            shape.geometry,
+            Geometry::Preset(Preset {
+                name: PresetName::new("plaque").expect("a preset name"),
+                adjust: vec![("adj".to_string(), 20000)],
+            }),
+            "kept as the preset with its adjust values"
+        );
         let xml = saved_xml(&d);
-        assert!(xml.contains(r#"prst="plaque""#) && xml.contains(r#"<a:gd name="adj" fmla="val 20000"/>"#), "{xml}");
-        assert!(xml.contains(r#"anchor="ctr""#) && xml.contains(r#"wrap="square""#) && xml.contains(r#"rot="0""#), "{xml}");
+        assert!(
+            xml.contains(r#"prst="plaque""#)
+                && xml.contains(r#"<a:gd name="adj" fmla="val 20000"/>"#),
+            "{xml}"
+        );
+        assert!(
+            xml.contains(r#"anchor="ctr""#)
+                && xml.contains(r#"wrap="square""#)
+                && xml.contains(r#"rot="0""#),
+            "{xml}"
+        );
     }
 
     /// A negative crop (blank space beside the picture) is kept, not clamped to none.
     #[test]
     fn negative_crops_are_kept() {
         let pic = r#"<w:p><w:r><w:drawing><wp:inline><wp:extent cx="1270000" cy="635000"/><wp:docPr id="1" name="P"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:blipFill><a:blip r:embed="rIdP"/><a:srcRect l="-25000" r="10000"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:prstGeom prst="rect"/></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#;
-        let d = ew_docx::read(&docx(pic, &[("rIdP", "image", "media/p.png")], &[("word/media/p.png", "\u{89}PNG stand-in")])).unwrap();
-        let Some(InlineObject::Image { crop, .. }) = paras(&d)[0].objects.first() else { panic!("{:?}", paras(&d)[0].objects) };
+        let d = ew_docx::read(&docx(
+            pic,
+            &[("rIdP", "image", "media/p.png")],
+            &[("word/media/p.png", "\u{89}PNG stand-in")],
+        ))
+        .unwrap();
+        let Some(InlineObject::Image { crop, .. }) = paras(&d)[0].objects.first() else {
+            panic!("{:?}", paras(&d)[0].objects)
+        };
         assert_eq!(*crop, [-0.25, 0.0, 0.1, 0.0]);
         assert!(saved_xml(&d).contains(r#"l="-25000""#));
     }
@@ -4317,15 +6970,34 @@ mod easywriter_fidelity {
         );
         let media = [("word/media/p.png", "\u{89}PNG stand-in")];
         let d = ew_docx::read(&docx(&pic, &[("rIdP", "image", "media/p.png")], &media)).unwrap();
-        let Some(InlineObject::Image { float, .. }) = paras(&d)[0].objects.first() else { panic!("{:?}", paras(&d)[0].objects) };
+        let Some(InlineObject::Image { float, .. }) = paras(&d)[0].objects.first() else {
+            panic!("{:?}", paras(&d)[0].objects)
+        };
         let shape = float.crop_shape.as_ref().expect("cropped to a shape");
-        assert_eq!((shape.preset.as_str(), shape.adj.as_slice()), ("roundRect", [("adj".to_string(), 30000)].as_slice()));
-        assert!(shape.outline.paths[0].pts.len() > 8, "the outline is drawn from the definition");
+        assert_eq!(
+            (shape.preset.as_str(), shape.adj.as_slice()),
+            ("roundRect", [("adj".to_string(), 30000)].as_slice())
+        );
+        assert!(
+            shape.outline.paths[0].pts.len() > 8,
+            "the outline is drawn from the definition"
+        );
         let xml = saved_xml(&d);
-        assert!(xml.contains(r#"prst="roundRect""#) && xml.contains(r#"<a:gd name="adj" fmla="val 30000"/>"#), "{xml}");
+        assert!(
+            xml.contains(r#"prst="roundRect""#)
+                && xml.contains(r#"<a:gd name="adj" fmla="val 30000"/>"#),
+            "{xml}"
+        );
         // A rectangle is no crop shape.
-        let d = ew_docx::read(&docx(&pic.replace(geom, r#"<a:prstGeom prst="rect"/>"#), &[("rIdP", "image", "media/p.png")], &media)).unwrap();
-        let Some(InlineObject::Image { float, .. }) = paras(&d)[0].objects.first() else { panic!() };
+        let d = ew_docx::read(&docx(
+            &pic.replace(geom, r#"<a:prstGeom prst="rect"/>"#),
+            &[("rIdP", "image", "media/p.png")],
+            &media,
+        ))
+        .unwrap();
+        let Some(InlineObject::Image { float, .. }) = paras(&d)[0].objects.first() else {
+            panic!()
+        };
         assert!(float.crop_shape.is_none());
     }
 
@@ -4334,29 +7006,79 @@ mod easywriter_fidelity {
     #[test]
     fn every_border_style_survives_a_save_under_its_name() {
         let lines = [
-            "single", "thick", "double", "dotted", "dashed", "dotDash", "dotDotDash", "triple", "thinThickSmallGap", "thickThinSmallGap",
-            "thinThickMediumGap", "thickThinMediumGap", "thinThickLargeGap", "thickThinLargeGap", "thinThickThinSmallGap",
-            "thinThickThinMediumGap", "thinThickThinLargeGap", "wave", "doubleWave", "dashSmallGap", "dashDotStroked", "threeDEmboss",
-            "threeDEngrave", "outset", "inset",
+            "single",
+            "thick",
+            "double",
+            "dotted",
+            "dashed",
+            "dotDash",
+            "dotDotDash",
+            "triple",
+            "thinThickSmallGap",
+            "thickThinSmallGap",
+            "thinThickMediumGap",
+            "thickThinMediumGap",
+            "thinThickLargeGap",
+            "thickThinLargeGap",
+            "thinThickThinSmallGap",
+            "thinThickThinMediumGap",
+            "thinThickThinLargeGap",
+            "wave",
+            "doubleWave",
+            "dashSmallGap",
+            "dashDotStroked",
+            "threeDEmboss",
+            "threeDEngrave",
+            "outset",
+            "inset",
         ];
-        let para = |v: &str| format!(r#"<w:p><w:pPr><w:pBdr><w:top w:val="{v}" w:sz="12" w:space="1" w:color="auto"/></w:pBdr></w:pPr></w:p>"#);
+        let para = |v: &str| {
+            format!(
+                r#"<w:p><w:pPr><w:pBdr><w:top w:val="{v}" w:sz="12" w:space="1" w:color="auto"/></w:pBdr></w:pPr></w:p>"#
+            )
+        };
         let art = |v: &str, sz: u32| {
-            format!(r#"<w:p><w:pPr><w:sectPr><w:pgBorders w:offsetFrom="page"><w:top w:val="{v}" w:sz="{sz}" w:space="24" w:color="auto"/></w:pgBorders></w:sectPr></w:pPr></w:p>"#)
+            format!(
+                r#"<w:p><w:pPr><w:sectPr><w:pgBorders w:offsetFrom="page"><w:top w:val="{v}" w:sz="{sz}" w:space="24" w:color="auto"/></w:pgBorders></w:sectPr></w:pPr></w:p>"#
+            )
         };
         let arts = ew_doc::props::ART_BORDERS;
-        let body: String = lines.iter().map(|v| para(v)).chain(arts.iter().enumerate().map(|(i, v)| art(v, 1 + i as u32 % 31))).collect();
+        let body: String = lines
+            .iter()
+            .map(|v| para(v))
+            .chain(
+                arts.iter()
+                    .enumerate()
+                    .map(|(i, v)| art(v, 1 + i as u32 % 31)),
+            )
+            .collect();
         let d = read_body(&format!("{body}<w:p/>"));
         let xml = saved_xml(&d);
         for v in lines {
-            assert!(xml.contains(&format!(r#"<w:top w:val="{v}" w:sz="12""#)), "{v} saved under its name");
+            assert!(
+                xml.contains(&format!(r#"<w:top w:val="{v}" w:sz="12""#)),
+                "{v} saved under its name"
+            );
         }
         for (i, v) in arts.iter().enumerate() {
             let sz = 1 + i % 31;
-            assert!(xml.contains(&format!(r#"<w:top w:val="{v}" w:sz="{sz}""#)), "art {v} saved with its {sz} pt width");
+            assert!(
+                xml.contains(&format!(r#"<w:top w:val="{v}" w:sz="{sz}""#)),
+                "art {v} saved with its {sz} pt width"
+            );
         }
         let d = ew_docx::read(&ew_docx::write(&d).unwrap()).unwrap();
-        let top = d.sections().first().and_then(|(_, s)| s.page_borders).and_then(|b| b.top).unwrap();
-        assert_eq!((top.style.ooxml(), top.width), ("apples", 1.0), "read back with its width in points");
+        let top = d
+            .sections()
+            .first()
+            .and_then(|(_, s)| s.page_borders)
+            .and_then(|b| b.top)
+            .unwrap();
+        assert_eq!(
+            (top.style.ooxml(), top.width),
+            ("apples", 1.0),
+            "read back with its width in points"
+        );
     }
 
     /// engine-fidelity-2: a `w:cstheme` font is the theme's font for the settings' bidi language, as `w:asciiTheme`'s
@@ -4364,10 +7086,24 @@ mod easywriter_fidelity {
     #[test]
     fn complex_script_theme_fonts_come_from_the_theme() {
         let theme = r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:themeElements><a:fontScheme name="x"><a:majorFont><a:latin typeface="Aptos Display"/><a:ea typeface=""/><a:cs typeface=""/></a:majorFont><a:minorFont><a:latin typeface="Aptos"/><a:ea typeface=""/><a:cs typeface=""/><a:font script="Arab" typeface="Arial"/></a:minorFont></a:fontScheme></a:themeElements></a:theme>"#;
-        let settings = format!(r#"<w:settings {W_NS}><w:themeFontLang w:val="en-US" w:bidi="ar-SA"/></w:settings>"#);
-        let body = r#"<w:p><w:r><w:rPr><w:rFonts w:cstheme="minorBidi"/></w:rPr><w:t>x</w:t></w:r></w:p>"#;
-        let rels = [("rIdT", "theme", "theme/theme1.xml"), ("rIdS", "settings", "settings.xml")];
-        let d = ew_docx::read(&docx(body, &rels, &[("word/theme/theme1.xml", theme), ("word/settings.xml", &settings)])).unwrap();
+        let settings = format!(
+            r#"<w:settings {W_NS}><w:themeFontLang w:val="en-US" w:bidi="ar-SA"/></w:settings>"#
+        );
+        let body =
+            r#"<w:p><w:r><w:rPr><w:rFonts w:cstheme="minorBidi"/></w:rPr><w:t>x</w:t></w:r></w:p>"#;
+        let rels = [
+            ("rIdT", "theme", "theme/theme1.xml"),
+            ("rIdS", "settings", "settings.xml"),
+        ];
+        let d = ew_docx::read(&docx(
+            body,
+            &rels,
+            &[
+                ("word/theme/theme1.xml", theme),
+                ("word/settings.xml", &settings),
+            ],
+        ))
+        .unwrap();
         let run = paras(&d)[0].runs.first().map(|r| r.props.font_cs.clone());
         assert_eq!(run, Some(Some("Arial".to_string())));
     }

@@ -102,30 +102,29 @@ test('saveOnce: a store call that fails part way rejects, so the app keeps the d
   assert.equal(c.last, null);
 });
 
-// stale-doc.md R18: while the page area opens a canvas draft, or after it could not, the surface has neither the hidden DOM editor
-// nor a session, so the draft's commands show disabled instead of acting on the hidden editor; the app's own rows still run.
+// stale-doc.md R18: while the page area opens a Document, the surface has neither the hidden DOM editor
+// nor a session, so the draft's commands show disabled; the app's own rows still run.
 test('while the page area opens a draft, the Document surface has no editor and no session, and only the app rows run', async () => {
   const { setState } = await import('../src/app/store.js');
   const { ENGINE_COMMANDS } = await import('../src/document/canvas/commands.mjs');
   const { commandOf, registerModule, run } = await import('../src/tooling/registry.js');
   const { activeSurface, areaOpens } = await import('../src/tooling/surface.js');
-  const DOM = { state: null }; // the hidden editor under the page area
-  registerModule({ id: 'base', commands: { 'home.font.bold': { run: () => 'dom bold' } } }, ['document']);
-  registerModule({ id: 'canvas-engine', engine: ENGINE_COMMANDS, commands: { 'view.canvasEngine': { run: () => 'switch' } } }, ['document']);
-  const show = (draft, settings = {}, focusedSession = null) => setState({ editor: DOM, draft, view: { type: 'editor' }, settings, focusedSession });
+  const DOM = { state: null }; // the DOM editor (used only by forum-post / page)
+  registerModule({ id: 'base', commands: { 'home.font.bold': { run: () => 'dom bold' }, 'view.onePageRow': { run: () => 'onePage' } } }, ['document']);
+  registerModule({ id: 'canvas-engine', engine: ENGINE_COMMANDS }, ['document']);
+  const show = (draft, settings = {}, focusedSession = null) => setState({ editor: draft.format === 'document' ? null : DOM, draft, view: { type: 'editor' }, settings, focusedSession, engineRefused: null });
   const canvas = { id: 'c', format: 'document' };
   adopt(canvas, enc({ body: [] }));
-  for (const [draft, settings] of [[canvas, {}], [{ id: 'd', format: 'document' }, { word: { canvasEngine: true } }]]) {
-    show(draft, settings);
-    assert.ok(areaOpens({ draft, settings, view: { type: 'editor' } }));
+  for (const draft of [canvas, { id: 'd', format: 'document' }]) {
+    show(draft);
+    assert.ok(areaOpens({ draft, settings: {}, view: { type: 'editor' } }));
     assert.deepEqual({ ...activeSurface(), profile: null }, { kind: 'document', editor: null, format: 'document', profile: null, session: null, story: null });
     const bold = commandOf('home.font.bold');
     assert.equal(bold.enabled(), false);
     assert.match(bold.reason(), /has not opened this draft/);
     assert.equal(await run('home.font.bold'), false);
-    assert.equal(await run('view.canvasEngine'), 'switch', 'the switch works while the area opens, and after it failed');
+    assert.equal(await run('view.onePageRow'), 'onePage', 'an APP row runs while the area opens');
   }
-  show({ id: 'd', format: 'document' }); // the switch off: the DOM editor as before
+  show({ id: 'p', format: 'forum-post' }); // forum post uses the DOM editor
   assert.equal(activeSurface().editor, DOM);
-  assert.equal(await run('home.font.bold'), 'dom bold');
 });

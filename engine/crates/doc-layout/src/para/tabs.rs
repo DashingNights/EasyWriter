@@ -3,13 +3,26 @@ use super::{PTabAlign, PTabBase, ParaLayout, TabAlign, TabLeader, TabStop};
 
 /// Next tab stop after `x` (column coordinates): explicit stops, the hanging-indent implicit stop,
 /// then default stops.
-pub(super) fn next_tab(x: f32, tabs: &[TabStop], default_tab: f32, hanging_at: Option<f32>) -> TabStop {
-    let mut best: Option<TabStop> = tabs.iter().copied().filter(|t| t.pos > x + 0.01).min_by(|a, b| a.pos.total_cmp(&b.pos));
+pub(super) fn next_tab(
+    x: f32,
+    tabs: &[TabStop],
+    default_tab: f32,
+    hanging_at: Option<f32>,
+) -> TabStop {
+    let mut best: Option<TabStop> = tabs
+        .iter()
+        .copied()
+        .filter(|t| t.pos > x + 0.01)
+        .min_by(|a, b| a.pos.total_cmp(&b.pos));
     if let Some(h) = hanging_at
         && h > x + 0.01
         && best.is_none_or(|t| h < t.pos)
     {
-        best = Some(TabStop { pos: h, align: TabAlign::Left, leader: TabLeader::None });
+        best = Some(TabStop {
+            pos: h,
+            align: TabAlign::Left,
+            leader: TabLeader::None,
+        });
     }
     best.unwrap_or_else(|| {
         let d = if default_tab > 1.0 { default_tab } else { 36.0 };
@@ -18,14 +31,28 @@ pub(super) fn next_tab(x: f32, tabs: &[TabStop], default_tab: f32, hanging_at: O
         // one (a second tab in a row, or a line starting at -72 pt) stays put. Measured on Word
         // 2016+: a line starting at -72 pt with a leading tab stays at -72, at -60 goes to -36;
         // "a\t\tX" at -60 puts X at -36, not 0. Letterheads with negative indents rely on it.
-        let n = if x < -0.01 { ((x - 0.01) / d).ceil() } else { ((x + 0.01) / d).floor() + 1.0 };
-        TabStop { pos: (n * d).min(1e6), align: TabAlign::Left, leader: TabLeader::None }
+        let n = if x < -0.01 {
+            ((x - 0.01) / d).ceil()
+        } else {
+            ((x + 0.01) / d).floor() + 1.0
+        };
+        TabStop {
+            pos: (n * d).min(1e6),
+            align: TabAlign::Left,
+            leader: TabLeader::None,
+        }
     })
 }
 
 /// A positional tab's stop (column coordinates): the left edge, centre or right edge of the
 /// column (`margin`) or of the space between the indents (`indent`), whatever the tab stops.
-pub(super) fn ptab_stop(align: PTabAlign, base: PTabBase, leader: TabLeader, width: f32, indents: (f32, f32)) -> TabStop {
+pub(super) fn ptab_stop(
+    align: PTabAlign,
+    base: PTabBase,
+    leader: TabLeader,
+    width: f32,
+    indents: (f32, f32),
+) -> TabStop {
     let (lo, hi) = match base {
         PTabBase::Margin => (0.0, width),
         PTabBase::Indent => (indents.0, width - indents.1),
@@ -60,9 +87,18 @@ pub(super) fn width_to_decimal(pl: &ParaLayout, tj: usize, j: usize) -> Option<f
     None
 }
 
-pub(super) fn resolve_tab(pl: &mut ParaLayout, pending: &mut Option<(usize, TabStop, f32)>, xs: &mut [f32], c0: usize, x: f32, xo: &mut f32) {
+pub(super) fn resolve_tab(
+    pl: &mut ParaLayout,
+    pending: &mut Option<(usize, TabStop, f32)>,
+    xs: &mut [f32],
+    c0: usize,
+    x: f32,
+    xo: &mut f32,
+) {
     // Finish a centre/right/decimal tab: its text (possibly empty) ends at `x`.
-    let Some((tj, stop, tx)) = pending.take() else { return };
+    let Some((tj, stop, tx)) = pending.take() else {
+        return;
+    };
     let seg = x - tx - pl.clusters.get(tj).map(|c| c.adv).unwrap_or(0.0);
     // EasyWriter engine-fidelity-5: a decimal stop keeps its text on its point (the clusters on the line so far end at
     // `c0 + xs.len() - 1`), where every stop aligned the text's end ("0.125 and 7.5" on "7.5"'s end).

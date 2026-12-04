@@ -66,9 +66,9 @@ pub struct Listing {
 
 fn list(s: &mut Session, v: &Value) -> CmdResult {
     let dir = match v.get("dir") {
-        None | Some(Value::Null) => {
-            s.prefs.user_templates_folder.clone().ok_or_else(|| CmdError::Params("give `dir`: no user templates folder is saved".into()))?
-        }
+        None | Some(Value::Null) => s.prefs.user_templates_folder.clone().ok_or_else(|| {
+            CmdError::Params("give `dir`: no user templates folder is saved".into())
+        })?,
         Some(Value::String(d)) => d.clone(),
         Some(_) => return Err(CmdError::Params("`dir` must be a folder path".into())),
     };
@@ -91,7 +91,9 @@ pub fn check_dir(dir: &str) -> Result<(), CmdError> {
     }
     // A folder on another machine: listing it would make Windows authenticate to that host.
     if super::templates::is_network_path(d) {
-        return Err(CmdError::Params("templates aren't listed from a network folder".into()));
+        return Err(CmdError::Params(
+            "templates aren't listed from a network folder".into(),
+        ));
     }
     if !std::path::Path::new(d).is_absolute() {
         return Err(CmdError::Params(format!("`dir`: {d:?} isn't a full path")));
@@ -113,7 +115,8 @@ pub fn list_templates(dir: &str) -> Result<Listing, CmdError> {
     let mut out = Listing::default();
     let (files, folders, cut) = entries(root);
     out.truncated |= cut;
-    let mut found: Vec<(String, crate::io::DirEntry)> = files.into_iter().map(|f| (String::new(), f)).collect();
+    let mut found: Vec<(String, crate::io::DirEntry)> =
+        files.into_iter().map(|f| (String::new(), f)).collect();
     let mut folders = folders;
     folders.sort();
     if folders.len() > MAX_CATEGORIES {
@@ -121,7 +124,9 @@ pub fn list_templates(dir: &str) -> Result<Listing, CmdError> {
         out.truncated = true;
     }
     for folder in folders {
-        let Some(category) = folder.file_name().map(|n| n.to_string_lossy().into_owned()) else { continue };
+        let Some(category) = folder.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+            continue;
+        };
         if crate::file_access::check_read(&folder.to_string_lossy()).is_err() {
             continue;
         }
@@ -130,7 +135,11 @@ pub fn list_templates(dir: &str) -> Result<Listing, CmdError> {
         found.extend(files.into_iter().map(|f| (category.clone(), f)));
     }
     // The cap applies to what is listed; titles are read only for those.
-    found.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()).then_with(|| a.1.path.cmp(&b.1.path)));
+    found.sort_by(|a, b| {
+        a.0.to_lowercase()
+            .cmp(&b.0.to_lowercase())
+            .then_with(|| a.1.path.cmp(&b.1.path))
+    });
     if found.len() > MAX_TEMPLATES {
         found.truncate(MAX_TEMPLATES);
         out.truncated = true;
@@ -138,7 +147,13 @@ pub fn list_templates(dir: &str) -> Result<Listing, CmdError> {
     for (category, e) in found {
         let title = title_of(&e.path);
         let modified = e.modified.map(super::iso_from_unix_secs);
-        out.templates.push(PersonalTemplate { label: label_of(&e.name), title, path: e.path.to_string_lossy().into_owned(), category, modified });
+        out.templates.push(PersonalTemplate {
+            label: label_of(&e.name),
+            title,
+            path: e.path.to_string_lossy().into_owned(),
+            category,
+            modified,
+        });
     }
     // Two templates of one category that would show the same name (`Memo.dotx`, `Memo.dotm`)
     // show their file names instead, so they can be told apart.
@@ -155,21 +170,32 @@ pub fn list_templates(dir: &str) -> Result<Listing, CmdError> {
         }
     }
     // The top level first, then each category; by label within them.
-    out.templates.sort_by_cached_key(|t| (!t.category.is_empty(), t.category.to_lowercase(), t.label.to_lowercase(), t.path.clone()));
+    out.templates.sort_by_cached_key(|t| {
+        (
+            !t.category.is_empty(),
+            t.category.to_lowercase(),
+            t.label.to_lowercase(),
+            t.path.clone(),
+        )
+    });
     Ok(out)
 }
 
 #[cfg(target_arch = "wasm32")]
 pub fn list_templates(dir: &str) -> Result<Listing, CmdError> {
     check_dir(dir)?;
-    Err(CmdError::Failed("templates folders can't be listed on the web".into()))
+    Err(CmdError::Failed(
+        "templates folders can't be listed on the web".into(),
+    ))
 }
 
 /// The template files and the folders directly in `dir` (hidden ones left out), and whether the
 /// entry cap cut the listing short. An unreadable folder has none.
 #[cfg(not(target_arch = "wasm32"))]
 fn entries(dir: &std::path::Path) -> (Vec<crate::io::DirEntry>, Vec<std::path::PathBuf>, bool) {
-    let Ok((list, cut)) = crate::io::list_dir(dir, MAX_ENTRIES) else { return (Vec::new(), Vec::new(), false) };
+    let Ok((list, cut)) = crate::io::list_dir(dir, MAX_ENTRIES) else {
+        return (Vec::new(), Vec::new(), false);
+    };
     let (mut files, mut folders) = (Vec::new(), Vec::new());
     for e in list {
         if e.name.starts_with('.') || e.name.starts_with("~$") {
@@ -191,11 +217,17 @@ fn entries(dir: &std::path::Path) -> (Vec<crate::io::DirEntry>, Vec<std::path::P
 fn label_of(name: &str) -> String {
     let mut label = name;
     while is_template_name(label) {
-        let Some(stem) = label.get(..label.len().saturating_sub(5)) else { break };
+        let Some(stem) = label.get(..label.len().saturating_sub(5)) else {
+            break;
+        };
         label = stem;
     }
     let label = label.trim_end();
-    if label.is_empty() { name.to_string() } else { label.to_string() }
+    if label.is_empty() {
+        name.to_string()
+    } else {
+        label.to_string()
+    }
 }
 
 /// A Word template by its name: `.dotx` or `.dotm`, in any case.
@@ -210,7 +242,11 @@ pub fn is_template_name(name: &str) -> bool {
 fn title_of(path: &std::path::Path) -> Option<String> {
     let title = crate::io::package_title(path, MAX_TITLE_FILE, MAX_CORE_XML)?;
     // One line of a sensible length for a gallery caption.
-    let title: String = title.chars().map(|c| if c.is_control() { ' ' } else { c }).take(200).collect();
+    let title: String = title
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(200)
+        .collect();
     let title = title.trim();
     (!title.is_empty()).then(|| title.to_string())
 }
@@ -221,7 +257,10 @@ mod tests {
     use serde_json::json;
 
     fn scratch(tag: &str) -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("wc-personal-templates-{tag}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!(
+            "wc-personal-templates-{tag}-{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
@@ -240,7 +279,12 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .map(|t| (t["category"].as_str().unwrap().to_string(), t["label"].as_str().unwrap().to_string()))
+            .map(|t| {
+                (
+                    t["category"].as_str().unwrap().to_string(),
+                    t["label"].as_str().unwrap().to_string(),
+                )
+            })
             .collect()
     }
 
@@ -248,7 +292,11 @@ mod tests {
     fn lists_dotx_and_dotm_with_subfolders_as_categories() {
         let d = scratch("list");
         template(&d.join("Weekly report.dotx"), "Report body", "");
-        template(&d.join("letterhead.dotx"), "Letter body", "Company letterhead");
+        template(
+            &d.join("letterhead.dotx"),
+            "Letter body",
+            "Company letterhead",
+        );
         template(&d.join("Macros.dotm"), "Macro body", "");
         template(&d.join("Not a template.docx"), "Doc body", "");
         std::fs::write(d.join("notes.txt"), "x").unwrap();
@@ -260,7 +308,9 @@ mod tests {
         std::fs::create_dir_all(d.join("Empty")).unwrap();
 
         let mut s = Session::new(ew_doc::Document::new());
-        let r = s.run("file.listTemplates", &json!({"dir": d.to_string_lossy()})).unwrap();
+        let r = s
+            .run("file.listTemplates", &json!({"dir": d.to_string_lossy()}))
+            .unwrap();
         assert_eq!(
             labels(&r),
             [
@@ -275,7 +325,11 @@ mod tests {
         assert_eq!(r["truncated"], json!(false));
         let first = &r["templates"][1];
         assert_eq!(first["title"], json!("Company letterhead"));
-        assert_eq!(r["templates"][0]["title"], json!(null), "a broken file has no title");
+        assert_eq!(
+            r["templates"][0]["title"],
+            json!(null),
+            "a broken file has no title"
+        );
         assert!(first["path"].as_str().unwrap().ends_with("letterhead.dotx"));
         assert!(first["modified"].as_str().is_some_and(|m| m.ends_with('Z')));
         let _ = std::fs::remove_dir_all(&d);
@@ -284,14 +338,42 @@ mod tests {
     #[test]
     fn refuses_network_relative_and_missing_folders() {
         let mut s = Session::new(ew_doc::Document::new());
-        for dir in [r"\\host\share\Templates", "//host/share/Templates", "relative/Templates", "", "   "] {
-            assert!(matches!(s.run("file.listTemplates", &json!({"dir": dir})), Err(CmdError::Params(_))), "{dir:?}");
+        for dir in [
+            r"\\host\share\Templates",
+            "//host/share/Templates",
+            "relative/Templates",
+            "",
+            "   ",
+        ] {
+            assert!(
+                matches!(
+                    s.run("file.listTemplates", &json!({"dir": dir})),
+                    Err(CmdError::Params(_))
+                ),
+                "{dir:?}"
+            );
         }
-        let missing = std::env::temp_dir().join(format!("wc-no-such-templates-{}", std::process::id()));
-        assert!(s.run("file.listTemplates", &json!({"dir": missing.to_string_lossy()})).is_err());
+        let missing =
+            std::env::temp_dir().join(format!("wc-no-such-templates-{}", std::process::id()));
+        assert!(
+            s.run(
+                "file.listTemplates",
+                &json!({"dir": missing.to_string_lossy()})
+            )
+            .is_err()
+        );
         // Without `dir` the saved folder is used; none saved is an error.
-        assert!(matches!(s.run("file.listTemplates", &json!({})), Err(CmdError::Params(_))));
-        for junk in [json!(null), json!({"dir": 5}), json!({"dir": []}), json!({"dir": "x".repeat(40_000)}), json!({"dir": "/a\u{0}b"})] {
+        assert!(matches!(
+            s.run("file.listTemplates", &json!({})),
+            Err(CmdError::Params(_))
+        ));
+        for junk in [
+            json!(null),
+            json!({"dir": 5}),
+            json!({"dir": []}),
+            json!({"dir": "x".repeat(40_000)}),
+            json!({"dir": "/a\u{0}b"}),
+        ] {
             let _ = s.run("file.listTemplates", &junk);
         }
     }
@@ -301,7 +383,11 @@ mod tests {
         let d = scratch("saved");
         template(&d.join("Saved.dotx"), "x", "");
         let mut s = Session::new(ew_doc::Document::new());
-        s.run("file.options", &json!({"userTemplatesFolder": d.to_string_lossy()})).unwrap();
+        s.run(
+            "file.options",
+            &json!({"userTemplatesFolder": d.to_string_lossy()}),
+        )
+        .unwrap();
         let r = s.run("file.listTemplates", &json!({})).unwrap();
         assert_eq!(labels(&r), [("".to_string(), "Saved".to_string())]);
         let _ = std::fs::remove_dir_all(&d);
@@ -316,7 +402,10 @@ mod tests {
         let found = list_templates(&d.to_string_lossy()).unwrap();
         assert_eq!(found.templates.len(), MAX_TEMPLATES);
         assert!(found.truncated);
-        assert_eq!(found.templates.first().map(|t| t.label.as_str()), Some("t0000"));
+        assert_eq!(
+            found.templates.first().map(|t| t.label.as_str()),
+            Some("t0000")
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -329,11 +418,22 @@ mod tests {
         template(&path, "Memo text", "");
         let mut s = Session::new(ew_doc::Document::new());
         s.path = Some(d.join("Earlier.docx"));
-        s.run("file.newFromTemplate", &json!({"path": path.to_string_lossy()})).unwrap();
+        s.run(
+            "file.newFromTemplate",
+            &json!({"path": path.to_string_lossy()}),
+        )
+        .unwrap();
         assert_eq!(s.path, None);
         assert!(s.dirty);
-        assert_eq!(s.doc.settings.attached_template.as_deref(), Some(path.to_string_lossy().as_ref()));
-        assert!(s.doc.plain_text(ew_doc::StoryRef::Body).contains("Memo text"));
+        assert_eq!(
+            s.doc.settings.attached_template.as_deref(),
+            Some(path.to_string_lossy().as_ref())
+        );
+        assert!(
+            s.doc
+                .plain_text(ew_doc::StoryRef::Body)
+                .contains("Memo text")
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -341,15 +441,42 @@ mod tests {
     fn the_templates_folder_option_is_saved_and_checked() {
         let d = scratch("option");
         let mut s = Session::new(ew_doc::Document::new());
-        for bad in [json!(r"\\host\share"), json!("//host/share"), json!("relative/x"), json!(7)] {
-            assert!(s.run("file.options", &json!({"userTemplatesFolder": bad})).is_err(), "{bad}");
+        for bad in [
+            json!(r"\\host\share"),
+            json!("//host/share"),
+            json!("relative/x"),
+            json!(7),
+        ] {
+            assert!(
+                s.run("file.options", &json!({"userTemplatesFolder": bad}))
+                    .is_err(),
+                "{bad}"
+            );
         }
-        assert!(s.run("file.options", &json!({"userTemplatesFolder": d.join("missing").to_string_lossy()})).is_err());
-        assert_eq!(s.prefs.user_templates_folder, None, "a refused folder changes nothing");
-        let r = s.run("file.options", &json!({"userTemplatesFolder": d.to_string_lossy()})).unwrap();
+        assert!(
+            s.run(
+                "file.options",
+                &json!({"userTemplatesFolder": d.join("missing").to_string_lossy()})
+            )
+            .is_err()
+        );
+        assert_eq!(
+            s.prefs.user_templates_folder, None,
+            "a refused folder changes nothing"
+        );
+        let r = s
+            .run(
+                "file.options",
+                &json!({"userTemplatesFolder": d.to_string_lossy()}),
+            )
+            .unwrap();
         assert_eq!(r["userTemplatesFolder"], json!(d.to_string_lossy()));
-        assert_eq!(serde_json::to_value(&s.prefs).unwrap()["userTemplatesFolder"], json!(d.to_string_lossy()));
-        s.run("file.options", &json!({"userTemplatesFolder": "auto"})).unwrap();
+        assert_eq!(
+            serde_json::to_value(&s.prefs).unwrap()["userTemplatesFolder"],
+            json!(d.to_string_lossy())
+        );
+        s.run("file.options", &json!({"userTemplatesFolder": "auto"}))
+            .unwrap();
         assert_eq!(s.prefs.user_templates_folder, None);
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -367,8 +494,21 @@ mod tests {
         std::fs::create_dir_all(d.join("Other")).unwrap();
         template(&d.join("Other/Memo.dotx"), "e", "");
         let found = list_templates(&d.to_string_lossy()).unwrap();
-        let got: Vec<(&str, &str)> = found.templates.iter().map(|t| (t.category.as_str(), t.label.as_str())).collect();
-        assert_eq!(got, [("", "Memo.DOTM"), ("", "Memo.dotx"), ("", "Old contract"), ("", "Service contract"), ("Other", "Memo")]);
+        let got: Vec<(&str, &str)> = found
+            .templates
+            .iter()
+            .map(|t| (t.category.as_str(), t.label.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("", "Memo.DOTM"),
+                ("", "Memo.dotx"),
+                ("", "Old contract"),
+                ("", "Service contract"),
+                ("Other", "Memo")
+            ]
+        );
         assert_eq!(label_of(".dotx.dotm"), ".dotx", "never empty");
         assert_eq!(label_of(" .dotx"), " .dotx", "nothing left: the whole name");
         assert_eq!(label_of("é.dotx"), "é");
@@ -380,8 +520,18 @@ mod tests {
     fn save_template_keeps_a_template_extension() {
         let d = scratch("save");
         let mut s = Session::new(ew_doc::Document::new());
-        for (asked, saved) in [("A.dotm", "A.dotm"), ("B.DOTX", "B.DOTX"), ("C", "C.dotx"), ("D.docx", "D.docx.dotx")] {
-            let r = s.run("file.saveTemplate", &json!({"path": d.join(asked).to_string_lossy()})).unwrap();
+        for (asked, saved) in [
+            ("A.dotm", "A.dotm"),
+            ("B.DOTX", "B.DOTX"),
+            ("C", "C.dotx"),
+            ("D.docx", "D.docx.dotx"),
+        ] {
+            let r = s
+                .run(
+                    "file.saveTemplate",
+                    &json!({"path": d.join(asked).to_string_lossy()}),
+                )
+                .unwrap();
             assert_eq!(r["path"], json!(d.join(saved).to_string_lossy()));
             assert!(d.join(saved).is_file(), "{saved}");
         }
@@ -391,6 +541,8 @@ mod tests {
     #[test]
     fn template_names() {
         assert!(is_template_name("a.dotx") && is_template_name("B.DOTM"));
-        assert!(!is_template_name(".dotx") && !is_template_name("a.docx") && !is_template_name("a.dot"));
+        assert!(
+            !is_template_name(".dotx") && !is_template_name("a.docx") && !is_template_name("a.dot")
+        );
     }
 }

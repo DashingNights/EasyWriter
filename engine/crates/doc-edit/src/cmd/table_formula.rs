@@ -37,19 +37,35 @@ pub fn evaluate_with(
     formula: &str,
 ) -> Result<f64, CmdError> {
     if formula.len() > MAX_FORMULA {
-        return Err(syntax(format!("the formula is longer than {MAX_FORMULA} characters")));
+        return Err(syntax(format!(
+            "the formula is longer than {MAX_FORMULA} characters"
+        )));
     }
     let body = formula.trim();
     let body = body.strip_prefix('=').unwrap_or(body);
-    let mut parser = Parser { toks: tokenize(body)?, pos: 0, depth: 0 };
+    let mut parser = Parser {
+        toks: tokenize(body)?,
+        pos: 0,
+        depth: 0,
+    };
     let expr = parser.compare()?;
     if parser.pos != parser.toks.len() {
         return Err(syntax("unexpected text after the formula".into()));
     }
-    let here = Here { t, doc, default_lang, r, c, g: t.grid_col(r, c), visits: std::cell::Cell::new(0) };
+    let here = Here {
+        t,
+        doc,
+        default_lang,
+        r,
+        c,
+        g: t.grid_col(r, c),
+        visits: std::cell::Cell::new(0),
+    };
     match eval(&expr, &here)? {
         Val::Num(x) => finite(x),
-        Val::List(_) => Err(syntax("a range or ABOVE/LEFT/RIGHT/BELOW needs a function, such as SUM".into())),
+        Val::List(_) => Err(syntax(
+            "a range or ABOVE/LEFT/RIGHT/BELOW needs a function, such as SUM".into(),
+        )),
     }
 }
 
@@ -80,19 +96,30 @@ pub fn evaluate_field_with(
         None => {
             let out_lang = doc
                 .and_then(|d| {
-                    t.rows.get(r).and_then(|row| row.cells.get(c)).and_then(|cl| {
-                        cl.blocks.iter().filter_map(|b| b.as_para()).find(|p| !p.plain_text().trim().is_empty()).and_then(|p| super::para_lang(d, p))
-                    })
-                })
-                .or_else(|| {
-                    doc.and_then(|d| {
-                        t.rows.iter().flat_map(|row| row.cells.iter()).take(100).find_map(|cl| {
+                    t.rows
+                        .get(r)
+                        .and_then(|row| row.cells.get(c))
+                        .and_then(|cl| {
                             cl.blocks
                                 .iter()
                                 .filter_map(|b| b.as_para())
                                 .find(|p| !p.plain_text().trim().is_empty())
                                 .and_then(|p| super::para_lang(d, p))
                         })
+                })
+                .or_else(|| {
+                    doc.and_then(|d| {
+                        t.rows
+                            .iter()
+                            .flat_map(|row| row.cells.iter())
+                            .take(100)
+                            .find_map(|cl| {
+                                cl.blocks
+                                    .iter()
+                                    .filter_map(|b| b.as_para())
+                                    .find(|p| !p.plain_text().trim().is_empty())
+                                    .and_then(|p| super::para_lang(d, p))
+                            })
                     })
                 })
                 .or_else(|| default_lang.map(str::to_string));
@@ -118,13 +145,16 @@ pub fn evaluate_field_with(
 fn format_switches(switches: &str, value: f64, text: String) -> String {
     use ew_doc::section::NumFormat;
     let unquoted = switches.split('"').step_by(2).collect::<Vec<_>>().join(" ");
-    let fmt = ew_doc_layout::fields::format_switch(&unquoted).filter(|f| *f != NumFormat::Decimal);
+    let fmt =
+        ew_doc_layout::fields::format_switch(&unquoted).filter(|f| *f != NumFormat::Decimal);
     match fmt {
         Some(NumFormat::DollarText) => {
             let text = ew_doc_layout::fields::dollar_text(value).unwrap_or(text);
             ew_doc_layout::fields::apply_case_switch(switches, text)
         }
-        Some(fmt) if number_format_covers(fmt, value) => ew_doc_layout::fields::field_number(switches, fmt, value as u32),
+        Some(fmt) if number_format_covers(fmt, value) => {
+            ew_doc_layout::fields::field_number(switches, fmt, value as u32)
+        }
         _ => ew_doc_layout::fields::apply_case_switch(switches, text),
     }
 }
@@ -145,7 +175,11 @@ pub(crate) fn number_format_covers(fmt: ew_doc::section::NumFormat, value: f64) 
 /// Splits a field's switches (`\#` and `\*`) off its formula: `=SUM(ABOVE) \# "0.00"` gives the
 /// formula and the switch text (from the first switch on).
 pub fn split_switch(instr: &str) -> (&str, Option<&str>) {
-    match [instr.find("\\#"), instr.find("\\*")].into_iter().flatten().min() {
+    match [instr.find("\\#"), instr.find("\\*")]
+        .into_iter()
+        .flatten()
+        .min()
+    {
         Some(at) => (instr[..at].trim_end(), Some(&instr[at..])),
         None => (instr, None),
     }
@@ -176,18 +210,28 @@ pub fn format_picture(value: f64, picture: &str) -> String {
     } else {
         (sections[0], value.abs(), value < 0.0)
     };
-    let Some(start) = section.find(['#', '0']) else { return section.to_string() };
+    let Some(start) = section.find(['#', '0']) else {
+        return section.to_string();
+    };
     let rest = &section[start..];
-    let len = rest.find(|c: char| !matches!(c, '#' | '0' | ',' | '.')).unwrap_or(rest.len());
+    let len = rest
+        .find(|c: char| !matches!(c, '#' | '0' | ',' | '.'))
+        .unwrap_or(rest.len());
     let (core, suffix) = rest.split_at(len);
     let prefix = &section[..start];
-    let x = if prefix.contains('%') || suffix.contains('%') { x * 100.0 } else { x };
+    let x = if prefix.contains('%') || suffix.contains('%') {
+        x * 100.0
+    } else {
+        x
+    };
     let (int_pic, frac_pic) = match core.split_once('.') {
         Some((int_pic, frac_pic)) => (int_pic, Some(frac_pic)),
         None => (core, None),
     };
     let min_int = int_pic.matches('0').count().min(MAX_PICTURE);
-    let max_frac = frac_pic.map_or(0, |f| f.matches(['0', '#']).count()).min(15);
+    let max_frac = frac_pic
+        .map_or(0, |f| f.matches(['0', '#']).count())
+        .min(15);
     let min_frac = frac_pic.map_or(0, |f| f.matches('0').count()).min(max_frac);
     let scale = 10f64.powi(max_frac as i32);
     let rounded = (x * scale).round() / scale;
@@ -199,8 +243,16 @@ pub fn format_picture(value: f64, picture: &str) -> String {
         Some((whole, decimals)) => (whole.to_string(), decimals.to_string()),
         None => (digits.clone(), String::new()),
     };
-    let whole = if whole == "0" && min_int == 0 { String::new() } else { format!("{whole:0>min_int$}") };
-    let whole = if int_pic.contains(',') { group_thousands(&whole) } else { whole };
+    let whole = if whole == "0" && min_int == 0 {
+        String::new()
+    } else {
+        format!("{whole:0>min_int$}")
+    };
+    let whole = if int_pic.contains(',') {
+        group_thousands(&whole)
+    } else {
+        whole
+    };
     let mut decimals = decimals;
     while decimals.len() > min_frac && decimals.ends_with('0') {
         decimals.pop();
@@ -239,8 +291,15 @@ pub fn parse_number(text: &str, lang: Option<&str>) -> Option<f64> {
         let x = if negative { -x.abs() } else { x };
         return x.is_finite().then_some(x);
     }
-    let cleaned: String = t.chars().filter(|c| !matches!(c, ',' | '$' | '€' | '£' | '¥' | '৳' | '%') && !c.is_whitespace()).collect();
-    if cleaned.is_empty() || !cleaned.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | 'e' | 'E')) {
+    let cleaned: String = t
+        .chars()
+        .filter(|c| !matches!(c, ',' | '$' | '€' | '£' | '¥' | '৳' | '%') && !c.is_whitespace())
+        .collect();
+    if cleaned.is_empty()
+        || !cleaned
+            .chars()
+            .all(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | 'e' | 'E'))
+    {
         return None;
     }
     let x = cleaned.parse::<f64>().ok()?;
@@ -258,7 +317,11 @@ fn syntax(msg: String) -> CmdError {
 }
 
 fn finite(x: f64) -> Result<f64, CmdError> {
-    if x.is_finite() { Ok(x) } else { Err(CmdError::Failed("the result is not a number".into())) }
+    if x.is_finite() {
+        Ok(x)
+    } else {
+        Err(CmdError::Failed("the result is not a number".into()))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -281,7 +344,9 @@ fn parse_num_token(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Resu
             break;
         }
     }
-    let x = lit.parse::<f64>().map_err(|_| syntax(format!("`{lit}` isn't a number")))?;
+    let x = lit
+        .parse::<f64>()
+        .map_err(|_| syntax(format!("`{lit}` isn't a number")))?;
     Ok(Tok::Num(x))
 }
 
@@ -382,7 +447,11 @@ impl Parser {
 
     fn enter(&mut self) -> Result<(), CmdError> {
         self.depth += 1;
-        if self.depth > MAX_DEPTH { Err(syntax("the formula is nested too deeply".into())) } else { Ok(()) }
+        if self.depth > MAX_DEPTH {
+            Err(syntax("the formula is nested too deeply".into()))
+        } else {
+            Ok(())
+        }
     }
 
     fn leave(&mut self) {
@@ -392,7 +461,9 @@ impl Parser {
     /// The loosest level: one comparison of two sums (comparisons don't chain).
     fn compare(&mut self) -> Result<Expr, CmdError> {
         let lhs = self.expr()?;
-        let Some(Tok::Cmp(op)) = self.toks.get(self.pos).cloned() else { return Ok(lhs) };
+        let Some(Tok::Cmp(op)) = self.toks.get(self.pos).cloned() else {
+            return Ok(lhs);
+        };
         self.pos += 1;
         let rhs = self.expr()?;
         Ok(Expr::Cmp(op, Box::new(lhs), Box::new(rhs)))
@@ -483,7 +554,9 @@ impl Parser {
                                 break;
                             }
                             if !self.eat_op(',') {
-                                return Err(syntax(format!("`{name}` needs `,` or `)` between its arguments")));
+                                return Err(syntax(format!(
+                                    "`{name}` needs `,` or `)` between its arguments"
+                                )));
                             }
                         }
                     }
@@ -504,14 +577,24 @@ impl Parser {
                 if matches!(name.as_str(), "TRUE" | "FALSE") {
                     return Ok(Expr::Call(name, Vec::new()));
                 }
-                let (row, col) = cell_ref(&name).ok_or_else(|| syntax(format!("`{name}` isn't a cell reference or a function")))?;
+                let (row, col) = cell_ref(&name).ok_or_else(|| {
+                    syntax(format!("`{name}` isn't a cell reference or a function"))
+                })?;
                 if self.eat_op(':') {
                     let Some(Tok::Name(other)) = self.toks.get(self.pos).cloned() else {
-                        return Err(syntax("a range ends with a cell reference, such as B4".into()));
+                        return Err(syntax(
+                            "a range ends with a cell reference, such as B4".into(),
+                        ));
                     };
                     self.pos += 1;
-                    let (row2, col2) = cell_ref(&other).ok_or_else(|| syntax(format!("`{other}` isn't a cell reference")))?;
-                    return Ok(Expr::Range(row.min(row2), col.min(col2), row.max(row2), col.max(col2)));
+                    let (row2, col2) = cell_ref(&other)
+                        .ok_or_else(|| syntax(format!("`{other}` isn't a cell reference")))?;
+                    return Ok(Expr::Range(
+                        row.min(row2),
+                        col.min(col2),
+                        row.max(row2),
+                        col.max(col2),
+                    ));
                 }
                 Ok(Expr::Cell(row, col, name))
             }
@@ -528,7 +611,10 @@ fn cell_ref(name: &str) -> Option<(usize, usize)> {
     if letters.is_empty() || digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
         return None;
     }
-    let col = letters.bytes().try_fold(0usize, |acc, b| acc.checked_mul(26)?.checked_add((b.to_ascii_uppercase() - b'A') as usize + 1))? - 1;
+    let col = letters.bytes().try_fold(0usize, |acc, b| {
+        acc.checked_mul(26)?
+            .checked_add((b.to_ascii_uppercase() - b'A') as usize + 1)
+    })? - 1;
     let row = digits.parse::<usize>().ok()?.checked_sub(1)?;
     (col < MAX_COLS && row < MAX_ROWS).then_some((row, col))
 }
@@ -550,12 +636,20 @@ impl Here<'_> {
     fn visit(&self, n: usize) -> Result<(), CmdError> {
         let total = self.visits.get().saturating_add(n);
         self.visits.set(total);
-        if total > MAX_CELL_VISITS { Err(CmdError::Failed("Formula too complex".into())) } else { Ok(()) }
+        if total > MAX_CELL_VISITS {
+            Err(CmdError::Failed("Formula too complex".into()))
+        } else {
+            Ok(())
+        }
     }
 
     fn cell_lang(&self, c: &Cell) -> Option<String> {
         let para_lang = self.doc.and_then(|doc| {
-            c.blocks.iter().filter_map(|b| b.as_para()).find(|p| !p.plain_text().trim().is_empty()).and_then(|p| super::para_lang(doc, p))
+            c.blocks
+                .iter()
+                .filter_map(|b| b.as_para())
+                .find(|p| !p.plain_text().trim().is_empty())
+                .and_then(|p| super::para_lang(doc, p))
         });
         para_lang.or_else(|| self.default_lang.map(str::to_string))
     }
@@ -590,13 +684,18 @@ fn eval(e: &Expr, here: &Here) -> Result<Val, CmdError> {
     Ok(match e {
         Expr::Num(x) => Val::Num(*x),
         Expr::Cell(row, col, name) => {
-            let x = here.number_at(*row, *col)?.ok_or_else(|| CmdError::Failed(format!("{name} doesn't hold a number")))?;
+            let x = here
+                .number_at(*row, *col)?
+                .ok_or_else(|| CmdError::Failed(format!("{name} doesn't hold a number")))?;
             Val::Num(x)
         }
         Expr::Range(r0, g0, r1, g1) => {
             // Only the part of the range inside the table holds cells.
             let mut v = Vec::new();
-            let (r_end, g_end) = (here.t.rows.len().min(r1.saturating_add(1)), here.t.cols().min(g1.saturating_add(1)));
+            let (r_end, g_end) = (
+                here.t.rows.len().min(r1.saturating_add(1)),
+                here.t.cols().min(g1.saturating_add(1)),
+            );
             for row in *r0..r_end {
                 let mut last_ci = None;
                 for g in *g0..g_end {
@@ -690,10 +789,16 @@ fn side_numbers(here: &Here, side: Side) -> Result<Vec<f64>, CmdError> {
             }
         }
         Side::Left | Side::Right => {
-            let Some(row) = here.t.rows.get(here.r) else { return Ok(out) };
+            let Some(row) = here.t.rows.get(here.r) else {
+                return Ok(out);
+            };
             here.visit(row.cells.len())?;
             let cells: Vec<Option<f64>> = row.cells.iter().map(|c| here.cell_number(c)).collect();
-            let order: Vec<usize> = if side == Side::Left { (0..here.c).rev().collect() } else { ((here.c + 1)..cells.len()).collect() };
+            let order: Vec<usize> = if side == Side::Left {
+                (0..here.c).rev().collect()
+            } else {
+                ((here.c + 1)..cells.len()).collect()
+            };
             for ci in order {
                 if !take(cells.get(ci).copied().flatten()) {
                     break;
@@ -727,7 +832,22 @@ fn one(name: &str, args: &[Expr], here: &Here) -> Result<f64, CmdError> {
 fn call(name: &str, args: &[Expr], here: &Here) -> Result<f64, CmdError> {
     let needs_one = matches!(
         name,
-        "SUM" | "COUNT" | "AVERAGE" | "MAX" | "MIN" | "PRODUCT" | "ABS" | "INT" | "SIGN" | "ROUND" | "MOD" | "AND" | "OR" | "NOT" | "IF" | "DEFINED"
+        "SUM"
+            | "COUNT"
+            | "AVERAGE"
+            | "MAX"
+            | "MIN"
+            | "PRODUCT"
+            | "ABS"
+            | "INT"
+            | "SIGN"
+            | "ROUND"
+            | "MOD"
+            | "AND"
+            | "OR"
+            | "NOT"
+            | "IF"
+            | "DEFINED"
     );
     if args.is_empty() && needs_one {
         return Err(syntax(format!("{name}() needs an argument")));
@@ -821,7 +941,10 @@ mod tests {
         for (r, row) in rows.iter().enumerate() {
             for (c, text) in row.iter().enumerate() {
                 if let Some(cl) = t.rows.get_mut(r).and_then(|x| x.cells.get_mut(c)) {
-                    cl.blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(text, Default::default()))];
+                    cl.blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+                        text,
+                        Default::default(),
+                    ))];
                 }
             }
         }
@@ -856,12 +979,28 @@ mod tests {
         // Observed in Word: the cells above are skipped while empty or text, then the numbers are
         // summed up to the next cell that holds none.
         let t = table(&[&["5"], &["x"], &["2"], &[""]]);
-        assert_eq!(ev(&t, 3, 0, "=SUM(ABOVE)"), Ok(2.0), "text stops the run; the 5 above it is not counted");
-        assert_eq!(ev(&t, 2, 0, "=SUM(ABOVE)"), Ok(5.0), "text directly above is skipped, so the run is the 5 above it");
+        assert_eq!(
+            ev(&t, 3, 0, "=SUM(ABOVE)"),
+            Ok(2.0),
+            "text stops the run; the 5 above it is not counted"
+        );
+        assert_eq!(
+            ev(&t, 2, 0, "=SUM(ABOVE)"),
+            Ok(5.0),
+            "text directly above is skipped, so the run is the 5 above it"
+        );
         let t = table(&[&["5"], &[""], &[""], &[""]]);
-        assert_eq!(ev(&t, 3, 0, "=SUM(ABOVE)"), Ok(5.0), "empty cells are skipped up to the 5");
+        assert_eq!(
+            ev(&t, 3, 0, "=SUM(ABOVE)"),
+            Ok(5.0),
+            "empty cells are skipped up to the 5"
+        );
         let t = table(&[&["5"], &["3"], &[""], &["9"], &[""]]);
-        assert_eq!(ev(&t, 4, 0, "=SUM(ABOVE)"), Ok(9.0), "the run is the 9 alone: the blank cuts it off");
+        assert_eq!(
+            ev(&t, 4, 0, "=SUM(ABOVE)"),
+            Ok(9.0),
+            "the run is the 9 alone: the blank cuts it off"
+        );
         let t = table(&[&["x"], &["5"], &[""]]);
         assert_eq!(ev(&t, 2, 0, "=SUM(ABOVE)"), Ok(5.0));
     }
@@ -869,14 +1008,20 @@ mod tests {
     #[test]
     fn a_function_needs_its_arguments() {
         let t = table(&[&["1"], &[""]]);
-        assert!(ev(&t, 1, 0, "=SUM()").is_err(), "empty parentheses are a syntax error, as in Word");
+        assert!(
+            ev(&t, 1, 0, "=SUM()").is_err(),
+            "empty parentheses are a syntax error, as in Word"
+        );
         assert!(ev(&t, 1, 0, "=SUM").is_err());
     }
 
     #[test]
     fn unknown_functions_are_errors_not_sums() {
         let t = table(&[&["1"], &["4"], &["7"], &[""]]);
-        let err = ev(&t, 3, 0, "=MEDIAN(ABOVE)").err().map(|e| e.to_string()).unwrap_or_default();
+        let err = ev(&t, 3, 0, "=MEDIAN(ABOVE)")
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default();
         assert!(err.contains("MEDIAN"), "{err}");
     }
 
@@ -906,9 +1051,21 @@ mod tests {
         let mut t = table(&[&["50", "10"], &["", ""]]);
         t.rows[0].cells[0].props.span = 2;
         assert_eq!(t.cols(), 3);
-        assert_eq!(ev(&t, 1, 0, "=SUM(A1:B1)"), Ok(50.0), "spanning cell A1:B1 is evaluated once");
-        assert_eq!(ev(&t, 1, 0, "=COUNT(A1:B1)"), Ok(1.0), "spanning cell A1:B1 has count 1");
-        assert_eq!(ev(&t, 1, 0, "=SUM(A1:C1)"), Ok(60.0), "spanning cell A1:B1 plus cell C1 = 60");
+        assert_eq!(
+            ev(&t, 1, 0, "=SUM(A1:B1)"),
+            Ok(50.0),
+            "spanning cell A1:B1 is evaluated once"
+        );
+        assert_eq!(
+            ev(&t, 1, 0, "=COUNT(A1:B1)"),
+            Ok(1.0),
+            "spanning cell A1:B1 has count 1"
+        );
+        assert_eq!(
+            ev(&t, 1, 0, "=SUM(A1:C1)"),
+            Ok(60.0),
+            "spanning cell A1:B1 plus cell C1 = 60"
+        );
     }
 
     #[test]
@@ -918,7 +1075,10 @@ mod tests {
         assert!(ev(&t, 1, 0, "=SUM(A1").is_err());
         assert!(ev(&t, 1, 0, "=A1 A1").is_err());
         assert!(ev(&t, 1, 0, "=A1:").is_err());
-        assert!(ev(&t, 1, 0, &format!("={}", "(".repeat(64))).is_err(), "deep nesting is refused");
+        assert!(
+            ev(&t, 1, 0, &format!("={}", "(".repeat(64))).is_err(),
+            "deep nesting is refused"
+        );
     }
 
     #[test]
@@ -941,7 +1101,12 @@ mod tests {
         assert_eq!(ev(&t, 1, 0, "=A1<>A2"), Ok(1.0));
         assert_eq!(ev(&t, 1, 0, "=A2>=3"), Ok(1.0));
         assert_eq!(ev(&t, 1, 0, "=A1=5"), Ok(1.0));
-        assert_eq!(ev(&t, 1, 0, "=A1<A2<1"), Err(CmdError::Failed("syntax error: unexpected text after the formula".into())));
+        assert_eq!(
+            ev(&t, 1, 0, "=A1<A2<1"),
+            Err(CmdError::Failed(
+                "syntax error: unexpected text after the formula".into()
+            ))
+        );
     }
 
     #[test]
@@ -949,8 +1114,15 @@ mod tests {
         let t = table(&[&["5", "x"], &["3", ""]]);
         assert_eq!(ev(&t, 1, 0, "=IF(A1>A2, 10, 20)"), Ok(10.0));
         assert_eq!(ev(&t, 1, 0, "=IF(A1<A2, 10, 20)"), Ok(20.0));
-        assert_eq!(ev(&t, 1, 0, "=IF(A1>A2, 1, B1+1)"), Ok(1.0), "the branch not taken is not worked out");
-        assert!(ev(&t, 1, 0, "=IF(A1<A2, 1, B1+1)").is_err(), "the branch taken is");
+        assert_eq!(
+            ev(&t, 1, 0, "=IF(A1>A2, 1, B1+1)"),
+            Ok(1.0),
+            "the branch not taken is not worked out"
+        );
+        assert!(
+            ev(&t, 1, 0, "=IF(A1<A2, 1, B1+1)").is_err(),
+            "the branch taken is"
+        );
         assert_eq!(ev(&t, 1, 0, "=AND(A1>1, A2>1)"), Ok(1.0));
         assert_eq!(ev(&t, 1, 0, "=AND(A1>1, A2>4)"), Ok(0.0));
         assert_eq!(ev(&t, 1, 0, "=OR(A1<1, A2>1)"), Ok(1.0));
@@ -959,7 +1131,10 @@ mod tests {
         assert_eq!(ev(&t, 1, 0, "=TRUE"), Ok(1.0));
         assert_eq!(ev(&t, 1, 0, "=FALSE()"), Ok(0.0));
         assert!(ev(&t, 1, 0, "=TRUE(1)").is_err());
-        assert!(ev(&t, 1, 0, "=IF(A1>A2, 1)").is_err(), "IF takes its three arguments");
+        assert!(
+            ev(&t, 1, 0, "=IF(A1>A2, 1)").is_err(),
+            "IF takes its three arguments"
+        );
         assert!(ev(&t, 1, 0, "=AND()").is_err());
     }
 
@@ -977,18 +1152,37 @@ mod tests {
         assert_eq!(format_picture(1234.5, "#,##0.00"), "1,234.50");
         assert_eq!(format_picture(0.256, "0%"), "26%");
         assert_eq!(format_picture(2.0, "#.##"), "2");
-        assert_eq!(format_picture(0.05, "0.0"), "0.1", "halves round away from zero");
-        assert_eq!(format_picture(-5.0, "$#,##0"), "-$5", "one section: a minus in front");
-        assert_eq!(format_picture(-5.0, "$#,##0.00;($#,##0.00)"), "($5.00)", "the second section is the negative form");
+        assert_eq!(
+            format_picture(0.05, "0.0"),
+            "0.1",
+            "halves round away from zero"
+        );
+        assert_eq!(
+            format_picture(-5.0, "$#,##0"),
+            "-$5",
+            "one section: a minus in front"
+        );
+        assert_eq!(
+            format_picture(-5.0, "$#,##0.00;($#,##0.00)"),
+            "($5.00)",
+            "the second section is the negative form"
+        );
         assert_eq!(format_picture(0.0, "0.00;-;zero"), "zero");
         assert_eq!(format_picture(7.0, "000"), "007");
-        assert_eq!(format_picture(-0.001, "0.00"), "0.00", "a rounded zero has no sign");
+        assert_eq!(
+            format_picture(-0.001, "0.00"),
+            "0.00",
+            "a rounded zero has no sign"
+        );
     }
 
     #[test]
     fn a_field_switch_picks_the_picture_and_the_formula_stays_apart_from_it() {
         let t = table(&[&["1234.5"], &[""]]);
-        assert_eq!(split_switch("=A1 \\# \"0.00\""), ("=A1", Some("\\# \"0.00\"")));
+        assert_eq!(
+            split_switch("=A1 \\# \"0.00\""),
+            ("=A1", Some("\\# \"0.00\""))
+        );
         assert_eq!(split_switch("=A1"), ("=A1", None));
         let shown = |f: &str| evaluate_field(&t, 1, 0, f).unwrap_or_else(|e| panic!("{f}: {e}"));
         assert_eq!(shown("=A1 \\# \"#,##0.00\""), "1,234.50");
@@ -1000,40 +1194,96 @@ mod tests {
     #[test]
     fn a_format_switch_writes_the_result_as_text_and_sets_its_capitals() {
         let t = table(&[&["790"], &["1.5"], &[""]]);
-        assert_eq!(split_switch("=A1 \\* Caps \\# 0"), ("=A1", Some("\\* Caps \\# 0")));
+        assert_eq!(
+            split_switch("=A1 \\* Caps \\# 0"),
+            ("=A1", Some("\\* Caps \\# 0"))
+        );
         let shown = |f: &str| evaluate_field(&t, 2, 0, f).unwrap_or_else(|e| panic!("{f}: {e}"));
         assert_eq!(shown("=A1 \\* CardText"), "seven hundred ninety");
         assert_eq!(shown("=A1 \\* CardText \\* Caps"), "Seven Hundred Ninety");
-        assert_eq!(shown("=A1 \\* OrdText \\* FirstCap"), "Seven hundred ninetieth");
+        assert_eq!(
+            shown("=A1 \\* OrdText \\* FirstCap"),
+            "Seven hundred ninetieth"
+        );
         assert_eq!(shown("=A1 \\* roman"), "dccxc");
-        assert_eq!(shown("=A1 \\* MERGEFORMAT"), "790", "a switch that formats nothing");
+        assert_eq!(
+            shown("=A1 \\* MERGEFORMAT"),
+            "790",
+            "a switch that formats nothing"
+        );
         assert_eq!(shown("=A1 \\# \"#,##0.00\" \\* MERGEFORMAT"), "790.00");
-        assert_eq!(shown("=A1 \\* MERGEFORMAT \\# 0.0"), "790.0", "a picture after a format switch");
-        assert_eq!(shown("=A1 \\# \"0 \\* CardText items\""), "790 \\* CardText items", "a switch inside the picture is text");
-        assert_eq!(shown("=A2 \\* CardText"), "1.50", "a fraction keeps its digits");
-        assert_eq!(shown("=A1-800 \\* CardText"), "-10", "a negative number keeps its digits");
-        assert_eq!(shown("=A1*1266 \\* CardText"), "1000140", "a number past CardText keeps its digits");
+        assert_eq!(
+            shown("=A1 \\* MERGEFORMAT \\# 0.0"),
+            "790.0",
+            "a picture after a format switch"
+        );
+        assert_eq!(
+            shown("=A1 \\# \"0 \\* CardText items\""),
+            "790 \\* CardText items",
+            "a switch inside the picture is text"
+        );
+        assert_eq!(
+            shown("=A2 \\* CardText"),
+            "1.50",
+            "a fraction keeps its digits"
+        );
+        assert_eq!(
+            shown("=A1-800 \\* CardText"),
+            "-10",
+            "a negative number keeps its digits"
+        );
+        assert_eq!(
+            shown("=A1*1266 \\* CardText"),
+            "1000140",
+            "a number past CardText keeps its digits"
+        );
         assert_eq!(shown("=A1*1266 \\* OrdText \\* Upper"), "1000140");
-        assert_eq!(shown("=A1*64 \\* roman"), "50560", "a number past roman keeps its digits");
+        assert_eq!(
+            shown("=A1*64 \\* roman"),
+            "50560",
+            "a number past roman keeps its digits"
+        );
         assert_eq!(shown("=A1-790 \\* roman"), "0", "roman has no zero");
-        assert_eq!(shown("=A1 \\* alphabetic"), "790", "a number past alphabetic keeps its digits");
+        assert_eq!(
+            shown("=A1 \\* alphabetic"),
+            "790",
+            "a number past alphabetic keeps its digits"
+        );
     }
 
     #[test]
     fn dollar_text_and_hex_switches_write_the_result() {
         let t = table(&[&["9.20", "5.35"], &["458", "-1"], &["", ""]]);
         let shown = |f: &str| evaluate_field(&t, 2, 0, f).unwrap_or_else(|e| panic!("{f}: {e}"));
-        assert_eq!(shown("= 9.20 + 5.35 \\* DollarText \\* Upper"), "FOURTEEN AND 55/100");
+        assert_eq!(
+            shown("= 9.20 + 5.35 \\* DollarText \\* Upper"),
+            "FOURTEEN AND 55/100"
+        );
         assert_eq!(shown("=A1+B1 \\* DollarText"), "fourteen and 55/100");
-        assert_eq!(shown("=A2 \\* DollarText \\* FirstCap"), "Four hundred fifty-eight and 00/100");
+        assert_eq!(
+            shown("=A2 \\* DollarText \\* FirstCap"),
+            "Four hundred fifty-eight and 00/100"
+        );
         assert_eq!(shown("=0.999 \\* DollarText"), "one and 00/100");
         assert_eq!(shown("=A2 \\* Hex"), "1CA");
         assert_eq!(shown("=A2 \\* Hex \\* Lower"), "1ca");
         assert_eq!(shown("=A2*0 \\* Hex"), "0");
-        assert_eq!(shown("=B2 \\* DollarText"), shown("=B2"), "a negative number keeps its digits");
+        assert_eq!(
+            shown("=B2 \\* DollarText"),
+            shown("=B2"),
+            "a negative number keeps its digits"
+        );
         assert_eq!(shown("=B2 \\* Hex"), shown("=B2"));
-        assert_eq!(shown("=A2/4 \\* Hex"), shown("=A2/4"), "a fraction keeps its digits");
-        assert_eq!(shown("=A2*2200 \\* DollarText"), shown("=A2*2200"), "a number past DollarText keeps its digits");
+        assert_eq!(
+            shown("=A2/4 \\* Hex"),
+            shown("=A2/4"),
+            "a fraction keeps its digits"
+        );
+        assert_eq!(
+            shown("=A2*2200 \\* DollarText"),
+            shown("=A2*2200"),
+            "a number past DollarText keeps its digits"
+        );
         assert_eq!(shown("=A2 \\* ArabicDash"), "- 458 -");
     }
 
@@ -1057,7 +1307,10 @@ mod tests {
         let too_much = format!("=SUM({})", ["A1:J1000"; 11].join(","));
         let err = ev(&t, 0, 1, &too_much).unwrap_err();
         assert_eq!(err, CmdError::Failed("Formula too complex".into()));
-        assert_eq!(evaluate_field(&t, 0, 1, &too_much).unwrap_err().to_string(), "Formula too complex");
+        assert_eq!(
+            evaluate_field(&t, 0, 1, &too_much).unwrap_err().to_string(),
+            "Formula too complex"
+        );
     }
 
     #[test]
@@ -1065,7 +1318,11 @@ mod tests {
         let t = table(&[&["1"]]);
         assert_eq!(ev(&t, 0, 0, "=2^3^2").unwrap(), 512.0);
         assert_eq!(ev(&t, 0, 0, "=-+-+2").unwrap(), 2.0);
-        for f in [format!("={}1", "1^".repeat(40)), format!("={}1", "+".repeat(40)), format!("={}1", "-+".repeat(20))] {
+        for f in [
+            format!("={}1", "1^".repeat(40)),
+            format!("={}1", "+".repeat(40)),
+            format!("={}1", "-+".repeat(20)),
+        ] {
             let err = ev(&t, 0, 0, &f).unwrap_err();
             assert!(err.to_string().contains("nested too deeply"), "{f}: {err}");
         }

@@ -14,7 +14,7 @@ const home = require('node:fs').mkdtempSync(require('node:path').join(require('n
 require('node:fs').writeFileSync(`${home}/github-token.json`, '{"login":"me","token":"eA=="}');
 const stub = { app: { getPath: () => home }, net: {}, safeStorage: { decryptString: () => 'token' } };
 require.cache['electron-stub'] = { id: 'electron-stub', filename: 'electron-stub', loaded: true, exports: stub };
-const { plan, push, blobSha } = require('../src/github-sync.js');
+const { plan, push, blobSha, gh, retry } = require('../src/github-sync.js');
 
 test('blobSha matches git hash-object', () => {
   assert.equal(blobSha(Buffer.from('hello\n')), 'ce013625030ba8dba906f756967f9e9ca394464a');
@@ -104,4 +104,27 @@ test('push: new pictures go up in commits of 32 MB first; a picture GitHub finds
   local.delete(pic(4, 0)[0]); // as readLocal reads it now: its pointer stands for it
   const again = await push('me/backup', { branch: 'main', head, files }, local, () => assert.fail('nothing to send'));
   assert.equal(again.head, head);
+});
+
+test('gh: a server error or a dropped connection is tried again; the last failure names its step; a 404 is not repeated', async () => {
+  retry.waits = [0, 0, 0];
+  const json = (status, v) => ({ ok: status < 300, status, json: async () => v, headers: { get: () => null } });
+  let calls = 0;
+  stub.net.fetch = async () => {
+    calls++;
+    if (calls === 1) throw new TypeError('net::ERR_NETWORK_CHANGED');
+    return calls < 4 ? json(500, { message: 'Server Error' }) : json(201, { sha: 't1' });
+  };
+  assert.deepEqual(await gh('POST', '/repos/me/backup/git/trees', { tree: [] }), { sha: 't1' });
+  assert.equal(calls, 4);
+
+  calls = 0;
+  stub.net.fetch = async () => (calls++, json(502, { message: 'Server Error' }));
+  await assert.rejects(gh('POST', '/repos/me/backup/git/trees', { tree: [] }), { message: 'GitHub: Server Error (creating the file list)', status: 502 });
+  assert.equal(calls, 4); // the first try and three more
+
+  calls = 0;
+  stub.net.fetch = async () => (calls++, json(404, { message: 'Not Found' }));
+  await assert.rejects(gh('GET', '/repos/me/backup'), { status: 404 });
+  assert.equal(calls, 1);
 });

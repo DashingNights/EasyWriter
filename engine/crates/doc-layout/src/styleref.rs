@@ -84,7 +84,12 @@ pub fn parse(instr: &str) -> StyleRefCode {
     let mut code = StyleRefCode::default();
     let mut it = words.into_iter().skip(1);
     while let Some((w, quoted)) = it.next() {
-        let switch = if quoted { None } else { w.strip_prefix('\\').map(|r| r.chars().next().map(|c| c.to_ascii_lowercase())) };
+        let switch = if quoted {
+            None
+        } else {
+            w.strip_prefix('\\')
+                .map(|r| r.chars().next().map(|c| c.to_ascii_lowercase()))
+        };
         match switch {
             Some(Some('l')) => code.last = true,
             Some(Some('n')) => code.number = Number::Plain,
@@ -152,7 +157,11 @@ pub struct StyleIndex {
 }
 
 fn clean(s: &str) -> String {
-    s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().trim().to_string()
+    s.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .trim()
+        .to_string()
 }
 
 impl StyleIndex {
@@ -160,7 +169,9 @@ impl StyleIndex {
         let mut styles = HashMap::new();
         for st in &doc.styles.styles {
             let v = (st.id.clone(), st.kind == StyleKind::Character);
-            styles.entry(st.name.to_lowercase()).or_insert_with(|| v.clone());
+            styles
+                .entry(st.name.to_lowercase())
+                .or_insert_with(|| v.clone());
             styles.insert(st.id.to_lowercase(), v);
         }
         let mut counters = Counters::default();
@@ -168,25 +179,45 @@ impl StyleIndex {
         let mut entries = Vec::new();
         let mut by_path = HashMap::new();
         for path in doc.para_paths(StoryRef::Body) {
-            let Some(p) = doc.para(StoryRef::Body, &path) else { continue };
-            let style = p.props.style.clone().unwrap_or_else(|| "Normal".to_string());
+            let Some(p) = doc.para(StoryRef::Body, &path) else {
+                continue;
+            };
+            let style = p
+                .props
+                .style
+                .clone()
+                .unwrap_or_else(|| "Normal".to_string());
             let ord = ordinals.entry(style.clone()).or_insert(0);
             *ord = ord.saturating_add(1);
             let ordinal = *ord;
-            let num = p.props.numbering.or_else(|| doc.styles.resolve_para(&p.props).numbering).filter(|n| n.num != 0);
+            let num = p
+                .props
+                .numbering
+                .or_else(|| doc.styles.resolve_para(&p.props).numbering)
+                .filter(|n| n.num != 0);
             let (mut label, mut levels) = (None, Vec::new());
             if let Some(n) = num
                 && let Some((l, def)) = counters.next_label(&doc.numbering, n.num, n.level)
                 && def.format != NumFormat::Bullet
             {
                 let vals = counters.values(&doc.numbering, n.num).unwrap_or_default();
-                for (k, v) in vals.iter().enumerate().take(usize::from(n.level.min(8)) + 1) {
-                    let Some(lv) = doc.numbering.level(n.num, k as u8) else { continue };
+                for (k, v) in vals
+                    .iter()
+                    .enumerate()
+                    .take(usize::from(n.level.min(8)) + 1)
+                {
+                    let Some(lv) = doc.numbering.level(n.num, k as u8) else {
+                        continue;
+                    };
                     if matches!(lv.format, NumFormat::None | NumFormat::Bullet) {
                         continue;
                     }
                     let v = if *v == 0 { lv.start } else { *v };
-                    let fmt = if def.legal && lv.format != NumFormat::DecimalZero { NumFormat::Decimal } else { lv.format };
+                    let fmt = if def.legal && lv.format != NumFormat::DecimalZero {
+                        NumFormat::Decimal
+                    } else {
+                        lv.format
+                    };
                     levels.push((fmt.format(v), def.text.contains(&format!("%{}", k + 1))));
                 }
                 label = Some(l);
@@ -207,9 +238,21 @@ impl StyleIndex {
                 off = end;
             }
             by_path.insert(path.clone(), entries.len());
-            entries.push(Entry { path, style, text: clean(&p.plain_text()), runs, label, levels, ordinal });
+            entries.push(Entry {
+                path,
+                style,
+                text: clean(&p.plain_text()),
+                runs,
+                label,
+                levels,
+                ordinal,
+            });
         }
-        StyleIndex { entries, by_path, styles }
+        StyleIndex {
+            entries,
+            by_path,
+            styles,
+        }
     }
 
     /// The entry of the body paragraph at `path`.
@@ -225,10 +268,19 @@ impl StyleIndex {
             range = Some(range.map_or((i, i), |(a, b)| (a.min(i), b.max(i))));
         }
         match range {
-            Some((first, last)) => At::Page { first, last: Some(last) },
+            Some((first, last)) => At::Page {
+                first,
+                last: Some(last),
+            },
             None => {
-                let first = self.entries.iter().position(|e| e.path.0.first().is_some_and(|b| *b as usize >= first_block));
-                At::Page { first: first.unwrap_or(self.entries.len()), last: None }
+                let first = self
+                    .entries
+                    .iter()
+                    .position(|e| e.path.0.first().is_some_and(|b| *b as usize >= first_block));
+                At::Page {
+                    first: first.unwrap_or(self.entries.len()),
+                    last: None,
+                }
             }
         }
     }
@@ -250,7 +302,11 @@ impl StyleIndex {
             return Some(Target::Para(id));
         }
         let (id, chr) = self.styles.get(&style.to_lowercase())?;
-        Some(if *chr { Target::Char(id.clone()) } else { Target::Para(id.clone()) })
+        Some(if *chr {
+            Target::Char(id.clone())
+        } else {
+            Target::Para(id.clone())
+        })
     }
 
     fn text_of(&self, i: usize, t: &Target) -> Option<String> {
@@ -264,7 +320,9 @@ impl StyleIndex {
     /// The field's result.
     pub fn eval(&self, instr: &str, at: At) -> String {
         let code = parse(instr);
-        let Some(target) = self.target(&code.style) else { return NO_TEXT.to_string() };
+        let Some(target) = self.target(&code.style) else {
+            return NO_TEXT.to_string();
+        };
         let n = self.entries.len();
         // Candidates in search order, with whether each one counts as below the field (lazy:
         // headers evaluate this for every page on every pass).
@@ -275,19 +333,42 @@ impl StyleIndex {
                     _ => 0..0,
                 };
                 let after = last.map_or(first, |l| l.saturating_add(1));
-                let page: Box<dyn Iterator<Item = usize>> = if code.last { Box::new(on.rev()) } else { Box::new(on) };
-                Box::new(page.map(|i| (i, true)).chain((0..first.min(n)).rev().map(|i| (i, false))).chain((after..n).map(|i| (i, true))))
+                let page: Box<dyn Iterator<Item = usize>> = if code.last {
+                    Box::new(on.rev())
+                } else {
+                    Box::new(on)
+                };
+                Box::new(
+                    page.map(|i| (i, true))
+                        .chain((0..first.min(n)).rev().map(|i| (i, false)))
+                        .chain((after..n).map(|i| (i, true))),
+                )
             }
-            At::Body(i) => Box::new((0..=i.min(n.saturating_sub(1))).rev().map(|k| (k, false)).chain((i.saturating_add(1)..n).map(|k| (k, true)))),
+            At::Body(i) => Box::new(
+                (0..=i.min(n.saturating_sub(1)))
+                    .rev()
+                    .map(|k| (k, false))
+                    .chain((i.saturating_add(1)..n).map(|k| (k, true))),
+            ),
         };
-        let Some((i, text, below)) = order.into_iter().find_map(|(i, below)| self.text_of(i, &target).map(|t| (i, t, below))) else {
+        let Some((i, text, below)) = order
+            .into_iter()
+            .find_map(|(i, below)| self.text_of(i, &target).map(|t| (i, t, below)))
+        else {
             return NO_TEXT.to_string();
         };
-        let Some(e) = self.entries.get(i) else { return NO_TEXT.to_string() };
+        let Some(e) = self.entries.get(i) else {
+            return NO_TEXT.to_string();
+        };
         let mut out = match code.number {
             Number::Text if code.position => String::new(),
             Number::Text => text,
-            Number::Chapter => e.label.as_deref().map(chapter_number).filter(|s| !s.is_empty()).unwrap_or_else(|| e.ordinal.to_string()),
+            Number::Chapter => e
+                .label
+                .as_deref()
+                .map(chapter_number)
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| e.ordinal.to_string()),
             Number::Plain | Number::Full => {
                 let own = match &e.label {
                     Some(l) if code.suppress => suppress(l, &e.levels),
@@ -296,9 +377,18 @@ impl StyleIndex {
                 };
                 if code.number == Number::Full && e.label.is_some() {
                     // Levels above that the label's own template doesn't show.
-                    let above: Vec<&str> =
-                        e.levels.iter().take(e.levels.len().saturating_sub(1)).filter(|(_, shown)| !shown).map(|(v, _)| v.as_str()).collect();
-                    if above.is_empty() { own } else { format!("{}.{own}", above.join(".")) }
+                    let above: Vec<&str> = e
+                        .levels
+                        .iter()
+                        .take(e.levels.len().saturating_sub(1))
+                        .filter(|(_, shown)| !shown)
+                        .map(|(v, _)| v.as_str())
+                        .collect();
+                    if above.is_empty() {
+                        own
+                    } else {
+                        format!("{}.{own}", above.join("."))
+                    }
                 } else {
                     own
                 }
@@ -317,13 +407,25 @@ impl StyleIndex {
 /// The number part of a label (`Chapter 2.` → `2`).
 fn chapter_number(label: &str) -> String {
     let word = label.split_whitespace().last().unwrap_or("");
-    word.trim_matches(|c: char| !c.is_alphanumeric()).to_string()
+    word.trim_matches(|c: char| !c.is_alphanumeric())
+        .to_string()
 }
 
 /// `\t`: the label without its words that hold no number (`Chapter 2.` → `2`).
 fn suppress(label: &str, levels: &[(String, bool)]) -> String {
-    let kept: Vec<&str> = label.split_whitespace().filter(|w| levels.iter().any(|(v, _)| !v.is_empty() && w.contains(v.as_str()))).collect();
-    let s = if kept.is_empty() { label.trim().to_string() } else { kept.join(" ") };
+    let kept: Vec<&str> = label
+        .split_whitespace()
+        .filter(|w| {
+            levels
+                .iter()
+                .any(|(v, _)| !v.is_empty() && w.contains(v.as_str()))
+        })
+        .collect();
+    let s = if kept.is_empty() {
+        label.trim().to_string()
+    } else {
+        kept.join(" ")
+    };
     s.trim_end_matches('.').to_string()
 }
 
@@ -338,7 +440,11 @@ fn is_styleref(o: &InlineObject) -> bool {
 
 /// Does any header or footer of `doc` hold a STYLEREF field?
 pub fn headers_use_styleref(doc: &Document) -> bool {
-    doc.parts.keys().any(|id| doc.para_paths(StoryRef::Part(*id)).iter().any(|p| doc.para(StoryRef::Part(*id), p).is_some_and(has_styleref)))
+    doc.parts.keys().any(|id| {
+        doc.para_paths(StoryRef::Part(*id))
+            .iter()
+            .any(|p| doc.para(StoryRef::Part(*id), p).is_some_and(has_styleref))
+    })
 }
 
 #[cfg(test)]

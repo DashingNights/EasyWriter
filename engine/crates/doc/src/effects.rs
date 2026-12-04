@@ -63,7 +63,12 @@ pub struct Reflection {
 impl Default for Reflection {
     /// "Half Reflection: Touching".
     fn default() -> Self {
-        Reflection { size: 50.0, distance: 0.0, transparency: 50.0, blur: 0.5 }
+        Reflection {
+            size: 50.0,
+            distance: 0.0,
+            transparency: 50.0,
+            blur: 0.5,
+        }
     }
 }
 
@@ -117,7 +122,10 @@ impl BevelKind {
         Self::ALL.iter().find(|(_, n)| *n == v).map(|(k, _)| *k)
     }
     pub fn ooxml(self) -> &'static str {
-        Self::ALL.iter().find(|(k, _)| *k == self).map_or("circle", |(_, n)| n)
+        Self::ALL
+            .iter()
+            .find(|(k, _)| *k == self)
+            .map_or("circle", |(_, n)| n)
     }
 }
 
@@ -133,13 +141,21 @@ pub struct Bevel {
 impl Default for Bevel {
     /// DrawingML's default bevel: a 6 pt circle.
     fn default() -> Self {
-        Bevel { kind: BevelKind::Circle, width: 6.0, height: 6.0 }
+        Bevel {
+            kind: BevelKind::Circle,
+            width: 6.0,
+            height: 6.0,
+        }
     }
 }
 
 impl Bevel {
     pub fn sanitized(self) -> Bevel {
-        Bevel { kind: self.kind, width: clamp(self.width, 0.0, MAX_BEVEL, 6.0), height: clamp(self.height, 0.0, MAX_BEVEL, 6.0) }
+        Bevel {
+            kind: self.kind,
+            width: clamp(self.width, 0.0, MAX_BEVEL, 6.0),
+            height: clamp(self.height, 0.0, MAX_BEVEL, 6.0),
+        }
     }
 }
 
@@ -189,12 +205,28 @@ pub const CAMERAS: &[(&str, [f32; 3], bool)] = &[
     ("perspectiveBelow", [20.0, 0.0, 0.0], true),
     ("perspectiveAboveLeftFacing", [39.3, 14.3, 341.1], true),
     ("perspectiveAboveRightFacing", [39.3, 345.7, 18.9], true),
-    ("perspectiveContrastingLeftFacing", [10.4, 43.9, 356.4], true),
-    ("perspectiveContrastingRightFacing", [10.4, 316.1, 3.6], true),
+    (
+        "perspectiveContrastingLeftFacing",
+        [10.4, 43.9, 356.4],
+        true,
+    ),
+    (
+        "perspectiveContrastingRightFacing",
+        [10.4, 316.1, 3.6],
+        true,
+    ),
     ("perspectiveHeroicLeftFacing", [349.0, 14.3, 2.6], true),
     ("perspectiveHeroicRightFacing", [349.0, 345.7, 357.4], true),
-    ("perspectiveHeroicExtremeLeftFacing", [8.1, 34.5, 357.1], true),
-    ("perspectiveHeroicExtremeRightFacing", [8.1, 325.5, 2.9], true),
+    (
+        "perspectiveHeroicExtremeLeftFacing",
+        [8.1, 34.5, 357.1],
+        true,
+    ),
+    (
+        "perspectiveHeroicExtremeRightFacing",
+        [8.1, 325.5, 2.9],
+        true,
+    ),
     ("perspectiveRelaxed", [309.6, 0.0, 0.0], true),
     ("perspectiveRelaxedModerately", [324.8, 0.0, 0.0], true),
 ];
@@ -214,8 +246,18 @@ impl Rotation3d {
         let cam = CAMERAS.iter().find(|(n, _, _)| *n == preset);
         let [lat, lon, rev] = rot.or(cam.map(|c| c.1)).unwrap_or([0.0; 3]);
         let persp = cam.is_some_and(|c| c.2) || preset.starts_with("perspective");
-        let fov = if persp { fov.unwrap_or(DEFAULT_FOV) } else { 0.0 };
-        Rotation3d { x: signed_degrees(-lon), y: signed_degrees(lat), z: signed_degrees(-rev), fov }.sanitized()
+        let fov = if persp {
+            fov.unwrap_or(DEFAULT_FOV)
+        } else {
+            0.0
+        };
+        Rotation3d {
+            x: signed_degrees(-lon),
+            y: signed_degrees(lat),
+            z: signed_degrees(-rev),
+            fov,
+        }
+        .sanitized()
     }
     /// The camera to write: a preset whose angles and kind of view this still is (no `rot`), else the front camera of its
     /// kind with the angles written out ([latitude, longitude, revolution] in degrees, each in 0..360).
@@ -230,10 +272,22 @@ impl Rotation3d {
             return (name, None);
         }
         let deg = |v: f32| (v.rem_euclid(360.0) * 10.0).round() / 10.0 % 360.0;
-        (if persp { "perspectiveFront" } else { "orthographicFront" }, Some([deg(r.y), deg(-r.x), deg(-r.z)]))
+        (
+            if persp {
+                "perspectiveFront"
+            } else {
+                "orthographicFront"
+            },
+            Some([deg(r.y), deg(-r.x), deg(-r.z)]),
+        )
     }
     pub fn sanitized(self) -> Rotation3d {
-        Rotation3d { x: signed_degrees(self.x), y: signed_degrees(self.y), z: signed_degrees(self.z), fov: clamp(self.fov, 0.0, 179.0, 0.0) }
+        Rotation3d {
+            x: signed_degrees(self.x),
+            y: signed_degrees(self.y),
+            z: signed_degrees(self.z),
+            fov: clamp(self.fov, 0.0, 179.0, 0.0),
+        }
     }
     /// The plane's turn seen in a parallel view: the 2×2 matrix (a, b, c, d: x' = a·x + c·y, y' = b·x + d·y) the picture's
     /// frame takes about its centre. Turned as CSS turns `rotateZ(z) rotateX(y) rotateY(-x)`, as Word's isometric presets
@@ -273,7 +327,14 @@ pub struct Shadow {
 impl Default for Shadow {
     /// "Offset: Bottom Right".
     fn default() -> Self {
-        Shadow { color: Rgb::BLACK, transparency: 60.0, blur: 4.0, distance: 3.0, angle: 45.0, rot_with_shape: false }
+        Shadow {
+            color: Rgb::BLACK,
+            transparency: 60.0,
+            blur: 4.0,
+            distance: 3.0,
+            angle: 45.0,
+            rot_with_shape: false,
+        }
     }
 }
 
@@ -288,7 +349,11 @@ pub struct Glow {
 
 impl Default for Glow {
     fn default() -> Self {
-        Glow { color: Rgb(0x15, 0x60, 0x82), size: 5.0, transparency: 60.0 }
+        Glow {
+            color: Rgb(0x15, 0x60, 0x82),
+            size: 5.0,
+            transparency: 60.0,
+        }
     }
 }
 
@@ -322,7 +387,13 @@ impl Shadow {
             "offsetTop" => 270.0,
             "offsetTopRight" => 315.0,
             "offsetRight" => 0.0,
-            "offsetCenter" => return Some(Shadow { distance: 0.0, blur: 5.0, ..d }),
+            "offsetCenter" => {
+                return Some(Shadow {
+                    distance: 0.0,
+                    blur: 5.0,
+                    ..d
+                });
+            }
             _ => return None,
         };
         Some(Shadow { angle, ..d })
@@ -335,7 +406,11 @@ impl Shadow {
             transparency: clamp(self.transparency, 0.0, 100.0, 60.0),
             blur: clamp(self.blur, 0.0, MAX_BLUR, 0.0),
             distance: clamp(self.distance, 0.0, MAX_DISTANCE, 0.0),
-            angle: if angle.is_finite() && angle < 360.0 { angle } else { 0.0 },
+            angle: if angle.is_finite() && angle < 360.0 {
+                angle
+            } else {
+                0.0
+            },
             rot_with_shape: self.rot_with_shape,
         }
     }
@@ -354,7 +429,11 @@ impl Shadow {
 impl Glow {
     /// Finite, in range.
     pub fn sanitized(self) -> Glow {
-        Glow { color: self.color, size: clamp(self.size, 0.0, MAX_GLOW, 0.0), transparency: clamp(self.transparency, 0.0, 100.0, 60.0) }
+        Glow {
+            color: self.color,
+            size: clamp(self.size, 0.0, MAX_GLOW, 0.0),
+            transparency: clamp(self.transparency, 0.0, 100.0, 60.0),
+        }
     }
     /// Opacity 0..1.
     pub fn opacity(&self) -> f32 {
@@ -377,11 +456,23 @@ impl ShapeEffects {
         ShapeEffects {
             shadow: self.shadow.map(Shadow::sanitized),
             glow: self.glow.map(Glow::sanitized).filter(|g| g.size > 0.0),
-            soft_edge: self.soft_edge.map(|r| clamp(r, 0.0, MAX_SOFT_EDGE, 0.0)).filter(|r| *r > 0.0),
+            soft_edge: self
+                .soft_edge
+                .map(|r| clamp(r, 0.0, MAX_SOFT_EDGE, 0.0))
+                .filter(|r| *r > 0.0),
             inner_shadow: self.inner_shadow.map(Shadow::sanitized),
-            reflection: self.reflection.map(Reflection::sanitized).filter(|r| r.size > 0.0 && r.transparency < 100.0),
-            bevel: self.bevel.map(Bevel::sanitized).filter(|b| b.width > 0.0 && b.height > 0.0),
-            rotation: self.rotation.map(Rotation3d::sanitized).filter(|r| *r != Rotation3d::default()),
+            reflection: self
+                .reflection
+                .map(Reflection::sanitized)
+                .filter(|r| r.size > 0.0 && r.transparency < 100.0),
+            bevel: self
+                .bevel
+                .map(Bevel::sanitized)
+                .filter(|b| b.width > 0.0 && b.height > 0.0),
+            rotation: self
+                .rotation
+                .map(Rotation3d::sanitized)
+                .filter(|r| *r != Rotation3d::default()),
         }
     }
     /// [`ShapeEffects::extent`] for an object `h` points tall: a reflection reaches below it by its gap and its share of
@@ -389,7 +480,11 @@ impl ShapeEffects {
     pub fn extent_for(&self, h: f32) -> [f32; 4] {
         let mut out = self.extent();
         if let Some(r) = self.sanitized().reflection {
-            let h = if h.is_finite() { h.clamp(0.0, 4000.0) } else { 0.0 };
+            let h = if h.is_finite() {
+                h.clamp(0.0, 4000.0)
+            } else {
+                0.0
+            };
             out[3] = out[3].max(((r.distance + h * r.size / 100.0) * 100.0).round() / 100.0);
         }
         out
@@ -418,7 +513,10 @@ impl ShapeEffects {
 /// grown outward by `grow` points (negative shrinks it), filled with opacity `alpha`; overlaid in
 /// any order, in one colour, they ramp linearly from `opacity` at `from` to nothing at `to`.
 pub fn bands(from: f32, to: f32, opacity: f32) -> Vec<(f32, f32)> {
-    let (from, to) = (clamp(from, -1000.0, 1000.0, 0.0), clamp(to, -1000.0, 1000.0, 0.0));
+    let (from, to) = (
+        clamp(from, -1000.0, 1000.0, 0.0),
+        clamp(to, -1000.0, 1000.0, 0.0),
+    );
     let opacity = clamp(opacity, 0.0, 1.0, 0.0);
     if opacity <= 0.0 {
         return Vec::new();
@@ -435,7 +533,11 @@ pub fn bands(from: f32, to: f32, opacity: f32) -> Vec<(f32, f32)> {
             let grow = to - span * (m as f32 - 0.5) / nf;
             let before = 1.0 - opacity * (m as f32 - 1.0) / nf;
             let after = 1.0 - opacity * m as f32 / nf;
-            let alpha = if before > 0.0 { 1.0 - after / before } else { 1.0 };
+            let alpha = if before > 0.0 {
+                1.0 - after / before
+            } else {
+                1.0
+            };
             (grow, alpha.clamp(0.0, 1.0))
         })
         .collect()
@@ -449,7 +551,10 @@ mod tests {
     fn bands_ramp_to_the_requested_opacity() {
         for (from, to, o) in [(-2.0, 2.0, 0.4), (-5.0, 0.0, 1.0), (0.0, 8.0, 0.6)] {
             let b = bands(from, to, o);
-            assert!(b.iter().all(|(g, a)| *g > from && *g < to && (0.0..=1.0).contains(a)));
+            assert!(
+                b.iter()
+                    .all(|(g, a)| *g > from && *g < to && (0.0..=1.0).contains(a))
+            );
             let covered = 1.0 - b.iter().map(|(_, a)| 1.0 - a).product::<f32>();
             assert!((covered - o).abs() < 1e-4, "{covered} vs {o}");
         }
@@ -459,12 +564,39 @@ mod tests {
 
     #[test]
     fn hostile_numbers_are_clamped() {
-        let s = Shadow { color: Rgb::BLACK, transparency: f32::NAN, blur: 1e9, distance: -4.0, angle: -90.0, rot_with_shape: false }.sanitized();
-        assert_eq!((s.transparency, s.blur, s.distance, s.angle), (60.0, MAX_BLUR, 0.0, 270.0));
-        let e = ShapeEffects { shadow: None, glow: Some(Glow { size: 1e9, ..Glow::default() }), soft_edge: Some(-1.0), ..Default::default() }.sanitized();
+        let s = Shadow {
+            color: Rgb::BLACK,
+            transparency: f32::NAN,
+            blur: 1e9,
+            distance: -4.0,
+            angle: -90.0,
+            rot_with_shape: false,
+        }
+        .sanitized();
+        assert_eq!(
+            (s.transparency, s.blur, s.distance, s.angle),
+            (60.0, MAX_BLUR, 0.0, 270.0)
+        );
+        let e = ShapeEffects {
+            shadow: None,
+            glow: Some(Glow {
+                size: 1e9,
+                ..Glow::default()
+            }),
+            soft_edge: Some(-1.0),
+            ..Default::default()
+        }
+        .sanitized();
         assert_eq!(e.glow.map(|g| g.size), Some(MAX_GLOW));
         assert_eq!(e.soft_edge, None);
-        let e = ShapeEffects { glow: Some(Glow { size: f32::INFINITY, ..Glow::default() }), ..Default::default() }.sanitized();
+        let e = ShapeEffects {
+            glow: Some(Glow {
+                size: f32::INFINITY,
+                ..Glow::default()
+            }),
+            ..Default::default()
+        }
+        .sanitized();
         assert!(e.is_empty(), "a non-finite size is no glow");
         let (dx, dy) = Shadow::preset("offsetBottomRight").unwrap().offset();
         assert!(dx > 2.0 && dy > 2.0);
@@ -480,29 +612,76 @@ mod tests {
         let persp = Rotation3d::from_camera("perspectiveRelaxed", None, None);
         assert_eq!((persp.y, persp.fov), (-50.4, DEFAULT_FOV));
         assert_eq!(persp.camera().0, "perspectiveRelaxed");
-        let own = Rotation3d { x: 20.0, y: 10.0, z: 5.0, fov: 0.0 };
+        let own = Rotation3d {
+            x: 20.0,
+            y: 10.0,
+            z: 5.0,
+            fov: 0.0,
+        };
         let (name, rot) = own.camera();
         assert_eq!(name, "orthographicFront");
         let back = Rotation3d::from_camera(name, rot, None);
-        assert!((back.x - 20.0).abs() < 0.05 && (back.y - 10.0).abs() < 0.05 && (back.z - 5.0).abs() < 0.05, "{back:?}");
+        assert!(
+            (back.x - 20.0).abs() < 0.05
+                && (back.y - 10.0).abs() < 0.05
+                && (back.z - 5.0).abs() < 0.05,
+            "{back:?}"
+        );
         // Front-on turns nothing: no rotation is kept.
-        assert!(ShapeEffects { rotation: Some(Rotation3d::from_camera("orthographicFront", None, None)), ..Default::default() }.sanitized().is_empty());
+        assert!(
+            ShapeEffects {
+                rotation: Some(Rotation3d::from_camera("orthographicFront", None, None)),
+                ..Default::default()
+            }
+            .sanitized()
+            .is_empty()
+        );
     }
 
     #[test]
     fn a_turned_plane_is_foreshortened_and_a_z_turn_is_a_rotation() {
-        let [a, b, c, d] = Rotation3d { x: 60.0, ..Default::default() }.plane();
-        assert!((a - 0.5).abs() < 1e-4 && b.abs() < 1e-4 && c.abs() < 1e-4 && (d - 1.0).abs() < 1e-4, "{a} {b} {c} {d}");
-        let [a, b, c, d] = Rotation3d { z: 90.0, ..Default::default() }.plane();
-        assert!(a.abs() < 1e-4 && (b - 1.0).abs() < 1e-4 && (c + 1.0).abs() < 1e-4 && d.abs() < 1e-4, "{a} {b} {c} {d}");
+        let [a, b, c, d] = Rotation3d {
+            x: 60.0,
+            ..Default::default()
+        }
+        .plane();
+        assert!(
+            (a - 0.5).abs() < 1e-4 && b.abs() < 1e-4 && c.abs() < 1e-4 && (d - 1.0).abs() < 1e-4,
+            "{a} {b} {c} {d}"
+        );
+        let [a, b, c, d] = Rotation3d {
+            z: 90.0,
+            ..Default::default()
+        }
+        .plane();
+        assert!(
+            a.abs() < 1e-4 && (b - 1.0).abs() < 1e-4 && (c + 1.0).abs() < 1e-4 && d.abs() < 1e-4,
+            "{a} {b} {c} {d}"
+        );
     }
 
     #[test]
     fn a_reflection_reaches_below_by_its_share_of_the_height() {
-        let e = ShapeEffects { reflection: Some(Reflection { size: 50.0, distance: 4.0, ..Default::default() }), ..Default::default() };
+        let e = ShapeEffects {
+            reflection: Some(Reflection {
+                size: 50.0,
+                distance: 4.0,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
         assert_eq!(e.extent_for(100.0), [0.0, 0.0, 0.0, 54.0]);
-        assert!(ShapeEffects { reflection: Some(Reflection { size: f32::NAN, transparency: 100.0, ..Default::default() }), ..Default::default() }
+        assert!(
+            ShapeEffects {
+                reflection: Some(Reflection {
+                    size: f32::NAN,
+                    transparency: 100.0,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }
             .sanitized()
-            .is_empty());
+            .is_empty()
+        );
     }
 }

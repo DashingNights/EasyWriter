@@ -4,7 +4,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::props::{
-    Align, Border, Borders, CharProps, Highlight, LineSpacing, NumRef, ParaProps, Rgb, TabAlign, TabStop, TextColor, Underline, VertAlign,
+    Align, Border, Borders, CharProps, Highlight, LineSpacing, NumRef, ParaProps, Rgb, TabAlign,
+    TabStop, TextColor, Underline, VertAlign,
 };
 use crate::styles::{StyleKind, StyleSheet};
 
@@ -101,8 +102,14 @@ impl ResolvedChar {
     fn from(c: &CharProps) -> ResolvedChar {
         ResolvedChar {
             // A symbol character is shown in its own font (`w:sym`), whatever the run's font.
-            font: c.shown_font().map(str::to_string).unwrap_or_else(|| crate::styles::BODY_FONT.to_string()),
-            size: c.size.unwrap_or(crate::props::DEFAULT_FONT_SIZE).clamp(1.0, 1638.0),
+            font: c
+                .shown_font()
+                .map(str::to_string)
+                .unwrap_or_else(|| crate::styles::BODY_FONT.to_string()),
+            size: c
+                .size
+                .unwrap_or(crate::props::DEFAULT_FONT_SIZE)
+                .clamp(1.0, 1638.0),
             bold: c.bold.unwrap_or(false),
             italic: c.italic.unwrap_or(false),
             underline: c.underline.unwrap_or_default(),
@@ -120,20 +127,39 @@ impl ResolvedChar {
             spacing: c.spacing.unwrap_or(0.0).clamp(-100.0, 100.0),
             scale: c.scale.unwrap_or(100.0).clamp(1.0, 600.0),
             position: c.position.unwrap_or(0.0).clamp(-800.0, 800.0),
-            kern: c.kern.filter(|k| k.is_finite()).unwrap_or(0.0).clamp(0.0, 1638.0),
+            kern: c
+                .kern
+                .filter(|k| k.is_finite())
+                .unwrap_or(0.0)
+                .clamp(0.0, 1638.0),
             em: c.em.filter(|e| *e != crate::props::EmphasisMark::None),
             ligatures: c.ligatures,
             num_form: c.num_form.filter(|n| *n != crate::props::NumForm::Default),
-            num_spacing: c.num_spacing.filter(|n| *n != crate::props::NumSpacing::Default),
-            stylistic_set: c.stylistic_set.filter(|n| (1..=crate::props::MAX_STYLISTIC_SET).contains(n)),
+            num_spacing: c
+                .num_spacing
+                .filter(|n| *n != crate::props::NumSpacing::Default),
+            stylistic_set: c
+                .stylistic_set
+                .filter(|n| (1..=crate::props::MAX_STYLISTIC_SET).contains(n)),
             contextual_alternates: c.contextual_alternates,
             east_asian_layout: c.east_asian_layout.clone(),
-            fit_text: c.fit_text.filter(|f| f.width.is_finite() && f.width > 0.0).map(|f| crate::props::FitText { width: f.width.min(1584.0), ..f }),
+            fit_text: c
+                .fit_text
+                .filter(|f| f.width.is_finite() && f.width > 0.0)
+                .map(|f| crate::props::FitText {
+                    width: f.width.min(1584.0),
+                    ..f
+                }),
             outline: c.outline.unwrap_or(false),
             shadow: c.shadow.unwrap_or(false),
             emboss: c.emboss.unwrap_or(false),
             engrave: c.engrave.unwrap_or(false),
-            text_effects: c.text_effects.as_deref().map(crate::wordart::TextEffects::sanitized).filter(|t| !t.is_empty()).map(Box::new),
+            text_effects: c
+                .text_effects
+                .as_deref()
+                .map(crate::wordart::TextEffects::sanitized)
+                .filter(|t| !t.is_empty())
+                .map(Box::new),
             link: c.link.clone(),
             ins: c.ins,
             del: c.del,
@@ -143,9 +169,17 @@ impl ResolvedChar {
             lang_ea: c.lang_ea.clone(),
             rtl: c.rtl.unwrap_or(false),
             cs: c.cs.unwrap_or(false),
-            font_cs: c.font_cs.clone().or_else(|| c.font.clone()).unwrap_or_else(|| crate::styles::BODY_FONT.to_string()),
+            font_cs: c
+                .font_cs
+                .clone()
+                .or_else(|| c.font.clone())
+                .unwrap_or_else(|| crate::styles::BODY_FONT.to_string()),
             font_ea: c.font_ea.clone(),
-            size_cs: c.size_cs.or(c.size).unwrap_or(crate::props::DEFAULT_FONT_SIZE).clamp(1.0, 1638.0),
+            size_cs: c
+                .size_cs
+                .or(c.size)
+                .unwrap_or(crate::props::DEFAULT_FONT_SIZE)
+                .clamp(1.0, 1638.0),
             bold_cs: c.bold_cs.or(c.bold).unwrap_or(false),
             italic_cs: c.italic_cs.or(c.italic).unwrap_or(false),
         }
@@ -154,7 +188,13 @@ impl ResolvedChar {
     /// size, bold and italic in place of the others (Word formats Arabic, Persian and Hebrew
     /// characters, and every character of an `rtl`/`cs` run, this way).
     pub fn complex(&self) -> ResolvedChar {
-        ResolvedChar { font: self.font_cs.clone(), size: self.size_cs, bold: self.bold_cs, italic: self.italic_cs, ..self.clone() }
+        ResolvedChar {
+            font: self.font_cs.clone(),
+            size: self.size_cs,
+            bold: self.bold_cs,
+            italic: self.italic_cs,
+            ..self.clone()
+        }
     }
     /// Whether the text is kerned: Word kerns only a run with Kerning for fonts set (`w:kern`) at
     /// a size of at least that many points, never by default (measured in Word for Windows).
@@ -167,16 +207,11 @@ impl ResolvedChar {
     }
     /// The size glyphs are drawn at (super/subscript shrink to ~2/3).
     pub fn draw_size(&self) -> f32 {
-        if self.vert_align == VertAlign::Baseline { self.size } else { self.size * 0.65 }
+        self.size * self.vert_align.draw_scale()
     }
     /// Baseline shift, points (positive = up).
     pub fn baseline_shift(&self) -> f32 {
-        self.position
-            + match self.vert_align {
-                VertAlign::Baseline => 0.0,
-                VertAlign::Superscript => self.size * 0.33,
-                VertAlign::Subscript => -self.size * 0.14,
-            }
+        self.position + self.size * self.vert_align.rise_em()
     }
 }
 
@@ -249,15 +284,27 @@ impl ResolvedPara {
     /// start (leading) edge, which is the right edge of a right-to-left paragraph (ISO 29500
     /// `w:ind/@w:start`, read from `w:left` too).
     pub fn visual_indents(&self) -> (f32, f32) {
-        if self.bidi { (self.indent_right, self.indent_left) } else { (self.indent_left, self.indent_right) }
+        if self.bidi {
+            (self.indent_right, self.indent_left)
+        } else {
+            (self.indent_left, self.indent_right)
+        }
     }
 
     /// Turn the indents given in characters into points, one character being `size` points: the
     /// size of the paragraph mark's font (as Word measures `w:firstLineChars` and friends).
     pub fn set_char_unit(&mut self, size: f32) {
-        let size = if size.is_finite() { size.clamp(1.0, 1638.0) } else { 12.0 };
+        let size = if size.is_finite() {
+            size.clamp(1.0, 1638.0)
+        } else {
+            12.0
+        };
         let [l, r, f] = self.indent_chars;
-        for (chars, pts) in [(l, &mut self.indent_left), (r, &mut self.indent_right), (f, &mut self.indent_first)] {
+        for (chars, pts) in [
+            (l, &mut self.indent_left),
+            (r, &mut self.indent_right),
+            (f, &mut self.indent_first),
+        ] {
             if chars != 0.0 {
                 *pts = (chars * size).clamp(-MAX_INDENT, MAX_INDENT);
             }
@@ -268,8 +315,13 @@ impl ResolvedPara {
 impl ResolvedPara {
     fn from(p: &ParaProps, style: &str) -> ResolvedPara {
         let clampi = |v: Option<f32>| v.unwrap_or(0.0).clamp(-MAX_INDENT, MAX_INDENT);
-        let mut tabs: Vec<TabStop> =
-            p.tabs.clone().unwrap_or_default().into_iter().filter(|t| t.align != TabAlign::Clear && t.pos.is_finite()).collect();
+        let mut tabs: Vec<TabStop> = p
+            .tabs
+            .clone()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|t| t.align != TabAlign::Clear && t.pos.is_finite())
+            .collect();
         tabs.sort_by(|a, b| a.pos.total_cmp(&b.pos));
         ResolvedPara {
             style: style.to_string(),
@@ -277,14 +329,34 @@ impl ResolvedPara {
             indent_left: clampi(p.indent_left),
             indent_right: clampi(p.indent_right),
             indent_first: clampi(p.indent_first),
-            space_before: if p.space_before_auto == Some(true) { AUTO_SPACING } else { p.space_before.unwrap_or(0.0).clamp(0.0, 1584.0) },
-            space_after: if p.space_after_auto == Some(true) { AUTO_SPACING } else { p.space_after.unwrap_or(0.0).clamp(0.0, 1584.0) },
+            space_before: if p.space_before_auto == Some(true) {
+                AUTO_SPACING
+            } else {
+                p.space_before.unwrap_or(0.0).clamp(0.0, 1584.0)
+            },
+            space_after: if p.space_after_auto == Some(true) {
+                AUTO_SPACING
+            } else {
+                p.space_after.unwrap_or(0.0).clamp(0.0, 1584.0)
+            },
             before_auto: p.space_before_auto == Some(true),
             after_auto: p.space_after_auto == Some(true),
             line_spacing: match p.line_spacing.unwrap_or_default() {
-                LineSpacing::Multiple(m) => LineSpacing::Multiple(if m.is_finite() { m.clamp(0.06, 132.0) } else { 1.0 }),
-                LineSpacing::AtLeast(v) => LineSpacing::AtLeast(if v.is_finite() { v.clamp(0.0, 1584.0) } else { 0.0 }),
-                LineSpacing::Exactly(v) => LineSpacing::Exactly(if v.is_finite() { v.clamp(0.7, 1584.0) } else { 12.0 }),
+                LineSpacing::Multiple(m) => LineSpacing::Multiple(if m.is_finite() {
+                    m.clamp(0.06, 132.0)
+                } else {
+                    1.0
+                }),
+                LineSpacing::AtLeast(v) => LineSpacing::AtLeast(if v.is_finite() {
+                    v.clamp(0.0, 1584.0)
+                } else {
+                    0.0
+                }),
+                LineSpacing::Exactly(v) => LineSpacing::Exactly(if v.is_finite() {
+                    v.clamp(0.7, 1584.0)
+                } else {
+                    12.0
+                }),
             },
             contextual_spacing: p.contextual_spacing.unwrap_or(false),
             mirror_indents: p.mirror_indents.unwrap_or(false),
@@ -300,14 +372,22 @@ impl ResolvedPara {
             bidi: p.bidi.unwrap_or(false),
             drop_cap: p.drop_cap.unwrap_or(0).min(10),
             drop_cap_margin: p.drop_cap_margin.unwrap_or(false),
-            drop_cap_distance: p.drop_cap_distance.filter(|d| d.is_finite()).unwrap_or(0.0).clamp(0.0, MAX_DROP_CAP_DISTANCE),
+            drop_cap_distance: p
+                .drop_cap_distance
+                .filter(|d| d.is_finite())
+                .unwrap_or(0.0)
+                .clamp(0.0, MAX_DROP_CAP_DISTANCE),
             drop_cap_font: p.drop_cap_font.clone().filter(|f| !f.trim().is_empty()),
             // Explicit zero dimensions cancel a frame; omitted dimensions still fit its text.
-            frame: p.frame.clone().filter(|f| p.drop_cap.unwrap_or(0) == 0 && (f.w != Some(0.0) || f.h != Some(0.0))).map(|mut f| {
-                f.w = f.w.filter(|v| *v != 0.0);
-                f.h = f.h.filter(|v| *v != 0.0);
-                f
-            }),
+            frame: p
+                .frame
+                .clone()
+                .filter(|f| p.drop_cap.unwrap_or(0) == 0 && (f.w != Some(0.0) || f.h != Some(0.0)))
+                .map(|mut f| {
+                    f.w = f.w.filter(|v| *v != 0.0);
+                    f.h = f.h.filter(|v| *v != 0.0);
+                    f
+                }),
             suppress_hyphens: p.suppress_hyphens.unwrap_or(false),
             suppress_line_numbers: p.suppress_line_numbers.unwrap_or(false),
             kinsoku: p.kinsoku.unwrap_or(true),
@@ -317,8 +397,16 @@ impl ResolvedPara {
             auto_space_de: p.auto_space_de.unwrap_or(true),
             auto_space_dn: p.auto_space_dn.unwrap_or(true),
             snap_to_grid: p.snap_to_grid.unwrap_or(true),
-            indent_chars: [p.indent_left_chars, p.indent_right_chars, p.indent_first_chars]
-                .map(|c| c.filter(|c| c.is_finite()).unwrap_or(0.0).clamp(-MAX_CHARS, MAX_CHARS)),
+            indent_chars: [
+                p.indent_left_chars,
+                p.indent_right_chars,
+                p.indent_first_chars,
+            ]
+            .map(|c| {
+                c.filter(|c| c.is_finite())
+                    .unwrap_or(0.0)
+                    .clamp(-MAX_CHARS, MAX_CHARS)
+            }),
         }
     }
 }
@@ -333,13 +421,21 @@ impl StyleSheet {
     }
 
     /// The paragraph style chain of `style` applied over `pp` / `cp`.
-    fn para_style_props_over(&self, style: &str, mut pp: ParaProps, mut cp: CharProps) -> (ParaProps, CharProps) {
+    fn para_style_props_over(
+        &self,
+        style: &str,
+        mut pp: ParaProps,
+        mut cp: CharProps,
+    ) -> (ParaProps, CharProps) {
         for s in self.chain(style) {
             if s.kind == StyleKind::Paragraph {
                 let mut sp = s.para.clone();
                 // Tabs accumulate along the chain (with Clear removing inherited stops).
                 if let (Some(base), Some(add)) = (pp.tabs.clone(), sp.tabs.clone()) {
-                    let mut merged: Vec<TabStop> = base.into_iter().filter(|t| !add.iter().any(|a| (a.pos - t.pos).abs() < 0.5)).collect();
+                    let mut merged: Vec<TabStop> = base
+                        .into_iter()
+                        .filter(|t| !add.iter().any(|a| (a.pos - t.pos).abs() < 0.5))
+                        .collect();
                     merged.extend(add);
                     sp.tabs = Some(merged);
                 }
@@ -365,12 +461,18 @@ impl StyleSheet {
         let style = p.style.clone().unwrap_or_else(|| "Normal".into());
         let mut defaults = self.default_para.clone();
         if let Some(t) = table {
-            defaults.overlay(&ParaProps { style: None, ..t.clone() });
+            defaults.overlay(&ParaProps {
+                style: None,
+                ..t.clone()
+            });
         }
         let (mut base, _) = self.para_style_props_over(&style, defaults, CharProps::default());
         let mut direct = p.clone();
         if let (Some(b), Some(d)) = (base.tabs.clone(), direct.tabs.clone()) {
-            let mut merged: Vec<TabStop> = b.into_iter().filter(|t| !d.iter().any(|a| (a.pos - t.pos).abs() < 0.5)).collect();
+            let mut merged: Vec<TabStop> = b
+                .into_iter()
+                .filter(|t| !d.iter().any(|a| (a.pos - t.pos).abs() < 0.5))
+                .collect();
             merged.extend(d);
             direct.tabs = Some(merged);
         }
@@ -393,17 +495,34 @@ impl StyleSheet {
     /// run formatting of the table style (with the cell's conditional formatting) of the table the
     /// paragraph is in. Order: document defaults, the table style, the paragraph style chain, the
     /// character style chain, direct formatting (ECMA-376 §17.7.2).
-    pub fn resolve_char_in(&self, para_style: Option<&str>, table: Option<&CharProps>, c: &CharProps) -> ResolvedChar {
+    pub fn resolve_char_in(
+        &self,
+        para_style: Option<&str>,
+        table: Option<&CharProps>,
+        c: &CharProps,
+    ) -> ResolvedChar {
         ResolvedChar::from(&self.char_props_in(para_style, table, c))
     }
 
     /// [`Self::resolve_char_in`]'s formatting before it becomes values: each property set where some style or `c` sets it.
-    pub fn char_props_in(&self, para_style: Option<&str>, table: Option<&CharProps>, c: &CharProps) -> CharProps {
+    pub fn char_props_in(
+        &self,
+        para_style: Option<&str>,
+        table: Option<&CharProps>,
+        c: &CharProps,
+    ) -> CharProps {
         let mut defaults = self.default_chr.clone();
         if let Some(t) = table {
-            defaults.overlay(&CharProps { style: None, ..t.clone() });
+            defaults.overlay(&CharProps {
+                style: None,
+                ..t.clone()
+            });
         }
-        let (_, mut cp) = self.para_style_props_over(para_style.unwrap_or("Normal"), ParaProps::default(), defaults);
+        let (_, mut cp) = self.para_style_props_over(
+            para_style.unwrap_or("Normal"),
+            ParaProps::default(),
+            defaults,
+        );
         if let Some(cs) = c.style.as_deref() {
             for s in self.chain(cs) {
                 if s.kind == StyleKind::Character || s.kind == StyleKind::Paragraph {
@@ -422,10 +541,27 @@ impl StyleSheet {
     /// One property of [`Self::char_props_in`] (`get` reads it): the last layer that sets it, in the same order, without
     /// building the rest. Layout asks this of every paragraph's mark on every pass (ew-doc-layout `run_in`), where the whole
     /// formatting cost about 1.7 µs a paragraph natively.
-    pub fn char_prop_in<T>(&self, para_style: Option<&str>, table: Option<&CharProps>, c: &CharProps, get: impl Fn(&CharProps) -> Option<T>) -> Option<T> {
-        let char_styles = c.style.as_deref().map(|cs| self.chain(cs)).unwrap_or_default();
-        let char_layer = char_styles.iter().rev().filter(|s| s.kind == StyleKind::Character || s.kind == StyleKind::Paragraph);
-        let para_layer = self.chain(para_style.unwrap_or("Normal")).into_iter().rev().filter(|s| s.kind == StyleKind::Paragraph);
+    pub fn char_prop_in<T>(
+        &self,
+        para_style: Option<&str>,
+        table: Option<&CharProps>,
+        c: &CharProps,
+        get: impl Fn(&CharProps) -> Option<T>,
+    ) -> Option<T> {
+        let char_styles = c
+            .style
+            .as_deref()
+            .map(|cs| self.chain(cs))
+            .unwrap_or_default();
+        let char_layer = char_styles
+            .iter()
+            .rev()
+            .filter(|s| s.kind == StyleKind::Character || s.kind == StyleKind::Paragraph);
+        let para_layer = self
+            .chain(para_style.unwrap_or("Normal"))
+            .into_iter()
+            .rev()
+            .filter(|s| s.kind == StyleKind::Paragraph);
         get(c)
             .or_else(|| char_layer.map(|s| &s.chr).find_map(&get))
             .or_else(|| para_layer.map(|s| &s.chr).find_map(&get))
@@ -446,29 +582,51 @@ mod tests {
         if let Some(n) = s.get_mut("Normal") {
             n.chr.sym_font = Some("Wingdings".into());
         }
-        assert_ne!(s.resolve_char(None, &CharProps::default()).font, "Wingdings");
-        let direct = CharProps { sym_font: Some("Wingdings".into()), ..Default::default() };
+        assert_ne!(
+            s.resolve_char(None, &CharProps::default()).font,
+            "Wingdings"
+        );
+        let direct = CharProps {
+            sym_font: Some("Wingdings".into()),
+            ..Default::default()
+        };
         assert_eq!(s.resolve_char(None, &direct).font, "Wingdings");
     }
 
     #[test]
     fn heading_resolves() {
         let s = StyleSheet::builtin();
-        let p = s.resolve_para(&ParaProps { style: Some("Heading1".into()), ..Default::default() });
+        let p = s.resolve_para(&ParaProps {
+            style: Some("Heading1".into()),
+            ..Default::default()
+        });
         assert!(p.keep_next);
         assert_eq!(p.outline_level, Some(0));
         assert_eq!(p.space_after, 4.0);
         let c = s.resolve_char(Some("Heading1"), &CharProps::default());
         assert_eq!(c.size, 20.0);
         assert_eq!(c.font, crate::styles::HEADING_FONT);
-        let c2 = s.resolve_char(Some("Heading1"), &CharProps { size: Some(30.0), ..Default::default() });
+        let c2 = s.resolve_char(
+            Some("Heading1"),
+            &CharProps {
+                size: Some(30.0),
+                ..Default::default()
+            },
+        );
         assert_eq!(c2.size, 30.0);
     }
 
     #[test]
     fn char_style_then_direct() {
         let s = StyleSheet::builtin();
-        let c = s.resolve_char(None, &CharProps { style: Some("Strong".into()), italic: Some(true), ..Default::default() });
+        let c = s.resolve_char(
+            None,
+            &CharProps {
+                style: Some("Strong".into()),
+                italic: Some(true),
+                ..Default::default()
+            },
+        );
         assert!(c.bold && c.italic);
         assert_eq!(c.size, 12.0);
         let unknown = s.resolve_char(Some("NoSuchStyle"), &CharProps::default());
@@ -485,7 +643,13 @@ mod tests {
         });
         assert_eq!(p.indent_left, MAX_INDENT);
         assert_eq!(p.line_spacing, LineSpacing::Multiple(1.0));
-        let c = s.resolve_char(None, &CharProps { size: Some(-4.0), ..Default::default() });
+        let c = s.resolve_char(
+            None,
+            &CharProps {
+                size: Some(-4.0),
+                ..Default::default()
+            },
+        );
         assert_eq!(c.size, 1.0);
     }
 
@@ -497,42 +661,90 @@ mod tests {
         s.styles.push(crate::styles::Style {
             id: "Spaced".into(),
             based_on: Some("Normal".into()),
-            para: ParaProps { space_after: Some(12.0), ..Default::default() },
-            chr: CharProps { color: Some(TextColor::Rgb(Rgb(0, 0, 0xFF))), ..Default::default() },
+            para: ParaProps {
+                space_after: Some(12.0),
+                ..Default::default()
+            },
+            chr: CharProps {
+                color: Some(TextColor::Rgb(Rgb(0, 0, 0xff))),
+                ..Default::default()
+            },
             ..Default::default()
         });
-        let table_p = ParaProps { space_after: Some(0.0), line_spacing: Some(LineSpacing::Multiple(1.0)), ..Default::default() };
-        let red = TextColor::Rgb(Rgb(0xC0, 0, 0));
-        let table_c = CharProps { bold: Some(true), color: Some(red), size: Some(9.0), ..Default::default() };
+        let table_p = ParaProps {
+            space_after: Some(0.0),
+            line_spacing: Some(LineSpacing::Multiple(1.0)),
+            ..Default::default()
+        };
+        let red = TextColor::Rgb(Rgb(0xc0, 0, 0));
+        let table_c = CharProps {
+            bold: Some(true),
+            color: Some(red),
+            size: Some(9.0),
+            ..Default::default()
+        };
         // Document defaults alone (outside a table).
         let out = s.resolve_para(&ParaProps::default());
-        assert_eq!((out.space_after, out.line_spacing), (8.0, LineSpacing::Multiple(1.15)));
+        assert_eq!(
+            (out.space_after, out.line_spacing),
+            (8.0, LineSpacing::Multiple(1.15))
+        );
         // The table style replaces the defaults.
         let p = s.resolve_para_in(&ParaProps::default(), Some(&table_p));
-        assert_eq!((p.space_after, p.line_spacing), (0.0, LineSpacing::Multiple(1.0)));
+        assert_eq!(
+            (p.space_after, p.line_spacing),
+            (0.0, LineSpacing::Multiple(1.0))
+        );
         let c = s.resolve_char_in(None, Some(&table_c), &CharProps::default());
         assert!(c.bold);
         assert_eq!((c.color, c.size), (red, 9.0));
         // A paragraph style beats it, for what the style sets only.
-        let spaced = ParaProps { style: Some("Spaced".into()), ..Default::default() };
+        let spaced = ParaProps {
+            style: Some("Spaced".into()),
+            ..Default::default()
+        };
         let p = s.resolve_para_in(&spaced, Some(&table_p));
-        assert_eq!((p.space_after, p.line_spacing), (12.0, LineSpacing::Multiple(1.0)));
+        assert_eq!(
+            (p.space_after, p.line_spacing),
+            (12.0, LineSpacing::Multiple(1.0))
+        );
         let c = s.resolve_char_in(Some("Spaced"), Some(&table_c), &CharProps::default());
         assert!(c.bold);
-        assert_eq!((c.color, c.size), (TextColor::Rgb(Rgb(0, 0, 0xFF)), 9.0));
+        assert_eq!((c.color, c.size), (TextColor::Rgb(Rgb(0, 0, 0xff)), 9.0));
         // A character style and direct formatting beat both.
-        let c =
-            s.resolve_char_in(Some("Spaced"), Some(&table_c), &CharProps { style: Some("Emphasis".into()), bold: Some(false), ..Default::default() });
+        let c = s.resolve_char_in(
+            Some("Spaced"),
+            Some(&table_c),
+            &CharProps {
+                style: Some("Emphasis".into()),
+                bold: Some(false),
+                ..Default::default()
+            },
+        );
         assert!(!c.bold && c.italic);
-        let p = s.resolve_para_in(&ParaProps { space_after: Some(3.0), ..spaced }, Some(&table_p));
+        let p = s.resolve_para_in(
+            &ParaProps {
+                space_after: Some(3.0),
+                ..spaced
+            },
+            Some(&table_p),
+        );
         assert_eq!(p.space_after, 3.0);
         // Normal setting a property itself beats the table style too (Word draws such rows tall).
         if let Some(n) = s.get_mut("Normal") {
             n.para.space_after = Some(10.0);
             n.chr.size = Some(11.0);
         }
-        assert_eq!(s.resolve_para_in(&ParaProps::default(), Some(&table_p)).space_after, 10.0);
-        assert_eq!(s.resolve_char_in(None, Some(&table_c), &CharProps::default()).size, 11.0);
+        assert_eq!(
+            s.resolve_para_in(&ParaProps::default(), Some(&table_p))
+                .space_after,
+            10.0
+        );
+        assert_eq!(
+            s.resolve_char_in(None, Some(&table_c), &CharProps::default())
+                .size,
+            11.0
+        );
     }
 
     #[test]
@@ -540,7 +752,11 @@ mod tests {
         let s = StyleSheet::builtin();
         let p = s.resolve_para(&ParaProps {
             style: Some("Header".into()),
-            tabs: Some(vec![TabStop { pos: 100.0, align: TabAlign::Left, leader: Default::default() }]),
+            tabs: Some(vec![TabStop {
+                pos: 100.0,
+                align: TabAlign::Left,
+                leader: Default::default(),
+            }]),
             ..Default::default()
         });
         assert_eq!(p.tabs.len(), 3);

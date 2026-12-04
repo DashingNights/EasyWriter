@@ -1,4 +1,4 @@
-//! Move Page (docs/plans/board/design.md section 6, briefs/bd-pagemove.md): the board reorders a document's pages. The blocks
+//! Move Page: the board reorders a document's pages. The blocks
 //! one page holds move to before the blocks another page starts with. A paragraph or table the page edge cuts is split there,
 //! and each block that now starts a page gets Page Break Before, so every page keeps its content and breaks where it did.
 //! One command, so one undo step. The body story only.
@@ -48,7 +48,13 @@ fn settled(s: &mut Session) -> Arc<DocLayout> {
 /// A page's body text pieces (paragraph, first line), in the order they were placed.
 fn body_lines(page: &Page) -> impl Iterator<Item = (&Path, &ParaLayout, usize)> {
     page.items.iter().filter_map(|it| match it {
-        Placed::Lines { story: StoryRef::Body, path, para, l0, .. } => Some((path, &**para, *l0)),
+        Placed::Lines {
+            story: StoryRef::Body,
+            path,
+            para,
+            l0,
+            ..
+        } => Some((path, &**para, *l0)),
         _ => None,
     })
 }
@@ -62,25 +68,50 @@ fn of_block(page: &Page, id: u32) -> impl Iterator<Item = (&Path, &ParaLayout, u
 /// a quote, code block or box is refused.
 fn cut(s: &Session, l: &DocLayout, k: usize) -> Result<Cut, CmdError> {
     let Some(page) = l.pages.get(k).filter(|_| k > 0) else {
-        return Ok(Cut { block: if k == 0 { 0 } else { s.doc.body.len() }, at: 0 });
+        return Ok(Cut {
+            block: if k == 0 { 0 } else { s.doc.body.len() },
+            at: 0,
+        });
     };
-    let Some((path, para, l0)) = body_lines(page).next() else { return Err(fail("This page has no text to move.")) };
+    let Some((path, para, l0)) = body_lines(page).next() else {
+        return Err(fail("This page has no text to move."));
+    };
     let id = path.0.first().copied();
-    let block = page.ids.doc_path(StoryRef::Body, path).and_then(|d| d.0.first().map(|b| *b as usize));
-    let (Some(id), Some(block), Some(before)) = (id, block, l.pages.get(k - 1)) else { return Err(fail("This page cannot be moved.")) };
+    let block = page
+        .ids
+        .doc_path(StoryRef::Body, path)
+        .and_then(|d| d.0.first().map(|b| *b as usize));
+    let (Some(id), Some(block), Some(before)) = (id, block, l.pages.get(k - 1)) else {
+        return Err(fail("This page cannot be moved."));
+    };
     match s.doc.body.get(block).map(|b| &**b) {
-        Some(Block::Para(_)) => Ok(Cut { block, at: if l0 == 0 { 0 } else { para.lines.get(l0).map_or(0, |line| line.start) } }),
+        Some(Block::Para(_)) => Ok(Cut {
+            block,
+            at: if l0 == 0 {
+                0
+            } else {
+                para.lines.get(l0).map_or(0, |line| line.start)
+            },
+        }),
         Some(Block::Table(_)) => {
             // A table row's lines run on from the row above: a row the page starts with has lines on the page before it only
             // if it crosses. Header rows repeated at the top of the page are rows below the page before's last.
             let row = |(q, ..): (&Path, &ParaLayout, usize)| q.0.get(1).map(|r| *r as usize);
-            let Some(last) = of_block(before, id).filter_map(row).max() else { return Ok(Cut { block, at: 0 }) };
-            match of_block(page, id).filter_map(row).filter(|r| *r >= last).min() {
+            let Some(last) = of_block(before, id).filter_map(row).max() else {
+                return Ok(Cut { block, at: 0 });
+            };
+            match of_block(page, id)
+                .filter_map(row)
+                .filter(|r| *r >= last)
+                .min()
+            {
                 Some(r) if r > last => Ok(Cut { block, at: r }),
                 _ => Err(fail("A table row crosses this page.")),
             }
         }
-        Some(Block::Container(_)) if of_block(before, id).next().is_some() => Err(fail("A quote, code block or box crosses this page.")),
+        Some(Block::Container(_)) if of_block(before, id).next().is_some() => {
+            Err(fail("A quote, code block or box crosses this page."))
+        }
         _ => Ok(Cut { block, at: 0 }),
     }
 }
@@ -135,7 +166,8 @@ impl Open {
             Block::Table(t) => {
                 self.depth += t.controls.open.len();
                 for row in t.rows.iter().take(upto) {
-                    self.depth = (self.depth + row.controls.open.len()).saturating_sub(row.controls.close as usize);
+                    self.depth = (self.depth + row.controls.open.len())
+                        .saturating_sub(row.controls.close as usize);
                     self.blocks(row.cells.iter().flat_map(|c| &c.blocks));
                 }
                 if upto >= t.rows.len() {
@@ -197,7 +229,11 @@ fn break_before(s: &mut Session, i: usize) {
 }
 
 fn move_page(s: &mut Session, v: &Value) -> CmdResult {
-    let index = |k: &str| p::u64(v, k).map(|n| n as usize).ok_or_else(|| CmdError::Params(format!("`{k}` (page index) is required")));
+    let index = |k: &str| {
+        p::u64(v, k)
+            .map(|n| n as usize)
+            .ok_or_else(|| CmdError::Params(format!("`{k}` (page index) is required")))
+    };
     let (from, before) = (index("from")?, index("before")?);
     if s.doc.settings.track_changes {
         return Err(fail("Turn off Track Changes to move a page."));
@@ -210,7 +246,11 @@ fn move_page(s: &mut Session, v: &Value) -> CmdResult {
     if before == from || before == from + 1 {
         return Ok(json!({"ok": true, "pages": n}));
     }
-    let (cf, ce, cb) = (cut(s, &l, from)?, cut(s, &l, from + 1)?, cut(s, &l, before)?);
+    let (cf, ce, cb) = (
+        cut(s, &l, from)?,
+        cut(s, &l, from + 1)?,
+        cut(s, &l, before)?,
+    );
     // The layout's names for the blocks go with it: it is not read after the document changes.
     drop(l);
     if cf >= ce || !(cb <= cf || cb >= ce) {
@@ -219,7 +259,10 @@ fn move_page(s: &mut Session, v: &Value) -> CmdResult {
     // A section break ends a paragraph the move crosses: one in the range (when the range starts inside the paragraph, the half
     // with the break is in it; when the range ends inside, it is not), or one in the pages the range passes.
     let ends = |a: usize, b: usize| {
-        s.doc.body.get(a..b).is_some_and(|r| r.iter().any(|x| x.as_para().is_some_and(|q| q.section.is_some())))
+        s.doc.body.get(a..b).is_some_and(|r| {
+            r.iter()
+                .any(|x| x.as_para().is_some_and(|q| q.section.is_some()))
+        })
     };
     if ends(cf.block, ce.block) {
         return Err(fail("A section ends on this page."));
@@ -231,16 +274,26 @@ fn move_page(s: &mut Session, v: &Value) -> CmdResult {
     let mut cuts = [cf, ce, cb];
     cuts.sort();
     if pair_open(&s.doc, &cuts) {
-        return Err(fail("A bookmark, comment, field or content control crosses this page."));
+        return Err(fail(
+            "A bookmark, comment, field or content control crosses this page.",
+        ));
     }
     // Split from the bottom up, so the cuts above keep their block numbers.
     let mut splits: Vec<Cut> = [cf, ce, cb].into_iter().filter(|c| c.at > 0).collect();
     splits.sort();
     splits.dedup();
     for c in splits.iter().rev() {
-        if s.doc.body.get(c.block).is_some_and(|b| b.as_table().is_some()) {
-            let tail = s.doc.table_mut(StoryRef::Body, &Path::top(c.block))?.split_off(c.at);
-            s.doc.insert_block(StoryRef::Body, &Path::top(c.block + 1), Block::Table(tail))?;
+        if s.doc
+            .body
+            .get(c.block)
+            .is_some_and(|b| b.as_table().is_some())
+        {
+            let tail = s
+                .doc
+                .table_mut(StoryRef::Body, &Path::top(c.block))?
+                .split_off(c.at);
+            s.doc
+                .insert_block(StoryRef::Body, &Path::top(c.block + 1), Block::Table(tail))?;
         } else {
             s.doc.split_paragraph(&Pos::body(c.block, c.at))?;
         }
@@ -278,13 +331,29 @@ fn move_page(s: &mut Session, v: &Value) -> CmdResult {
     // the end of the body either would add an empty page, and Page Break Before starts every page now.
     if before == n || from + 1 == n {
         let path = Path::top(s.doc.body.len() - 1);
-        while let Some(end) = s.doc.para(StoryRef::Body, &path).filter(|q| q.text.ends_with('\u{c}')).map(|q| q.len()) {
-            let at = |off| Pos { story: StoryRef::Body, path: path.clone(), off };
+        while let Some(end) = s
+            .doc
+            .para(StoryRef::Body, &path)
+            .filter(|q| q.text.ends_with('\u{c}'))
+            .map(|q| q.len())
+        {
+            let at = |off| Pos {
+                story: StoryRef::Body,
+                path: path.clone(),
+                off,
+            };
             s.doc.delete_range(&at(end - 1), &at(end))?;
         }
     }
-    let at = Pos { path: Path(vec![first as u32, 0, 0, 0]), ..Pos::body(first, 0) };
-    let at = if s.doc.body.get(first).is_some_and(|b| b.as_para().is_some()) { Pos::body(first, 0) } else { at };
+    let at = Pos {
+        path: Path(vec![first as u32, 0, 0, 0]),
+        ..Pos::body(first, 0)
+    };
+    let at = if s.doc.body.get(first).is_some_and(|b| b.as_para().is_some()) {
+        Pos::body(first, 0)
+    } else {
+        at
+    };
     s.sel = Selection::caret(s.doc.clamp(&at));
     // The layout is read below, and the revision it is keyed on moves with the command's end.
     s.touch();
@@ -295,10 +364,9 @@ fn move_page(s: &mut Session, v: &Value) -> CmdResult {
 mod tests {
     use std::sync::Arc;
 
-    use ew_doc::para::InlineObject;
-use ew_doc::props::LineSpacing;
-    use ew_doc::{Block, Document, Paragraph, Path, Pos, StoryRef, Table, para_block};
     use serde_json::json;
+    use ew_doc::para::InlineObject;
+    use ew_doc::{Block, Document, Paragraph, Path, Pos, StoryRef, Table, para_block};
 
     use super::body_lines;
     use crate::{Selection, Session};
@@ -319,7 +387,11 @@ use ew_doc::props::LineSpacing;
     }
 
     fn paras(s: &Session) -> Vec<String> {
-        s.doc.body.iter().filter_map(|b| b.as_para().map(|q| q.text.clone())).collect()
+        s.doc
+            .body
+            .iter()
+            .filter_map(|b| b.as_para().map(|q| q.text.clone()))
+            .collect()
     }
 
     /// The first twelve characters of the paragraph each page starts with.
@@ -328,21 +400,123 @@ use ew_doc::props::LineSpacing;
         l.pages
             .iter()
             .map(|pg| {
-                let path = body_lines(pg).next().and_then(|(q, ..)| pg.ids.doc_path(StoryRef::Body, q));
-                path.and_then(|d| s.doc.para(StoryRef::Body, &d)).map_or(String::new(), |q| q.text.chars().take(12).collect())
+                let path = body_lines(pg)
+                    .next()
+                    .and_then(|(q, ..)| pg.ids.doc_path(StoryRef::Body, q));
+                path.and_then(|d| s.doc.para(StoryRef::Body, &d))
+                    .map_or(String::new(), |q| q.text.chars().take(12).collect())
             })
             .collect()
     }
 
     fn words(s: &Session) -> Vec<String> {
-        let mut w: Vec<String> = s.doc.plain_text(StoryRef::Body).split_whitespace().map(str::to_string).collect();
+        let mut w: Vec<String> = s
+            .doc
+            .plain_text(StoryRef::Body)
+            .split_whitespace()
+            .map(str::to_string)
+            .collect();
         w.sort();
         w
     }
 
     /// `n` numbered words.
     fn long(n: usize) -> String {
-        (0..n).map(|i| format!("w{i}")).collect::<Vec<_>>().join(" ")
+        (0..n)
+            .map(|i| format!("w{i}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// What the layout names as the block each page starts in: the board's page keys are made from it.
+    fn first_blocks(s: &mut Session) -> Vec<u32> {
+        s.layout().pages.iter().map(|p| p.first_block).collect()
+    }
+
+    /// The stable id of the paragraph whose first line each page shows, read from the page's own lines.
+    fn starting_paragraphs(s: &mut Session) -> Vec<u32> {
+        let l = s.layout();
+        l.pages
+            .iter()
+            .filter_map(|pg| {
+                let (q, ..) = body_lines(pg).next()?;
+                let path = pg.ids.doc_path(StoryRef::Body, q)?;
+                s.doc.para(StoryRef::Body, &path).map(|q| q.id.0)
+            })
+            .collect()
+    }
+
+    /// A page's first block is the block that starts it, after a move and after its undo, redo and undo again (an undo swaps
+    /// the body back, and the layout takes over the page it was filling as it was: that page must not keep the old name of a
+    /// block the edit replaced, or a key made from it names the wrong block).
+    fn names_follow_the_move(mut s: Session, from: usize, before: usize) {
+        let start = first_blocks(&mut s);
+        assert_eq!(start, starting_paragraphs(&mut s), "as opened");
+        s.run("page.move", &json!({"from": from, "before": before}))
+            .unwrap();
+        let moved = first_blocks(&mut s);
+        assert_eq!(moved, starting_paragraphs(&mut s), "after the move");
+        assert_ne!(moved, start, "the move changed what starts a page");
+        s.run("edit.undo", &json!({})).unwrap();
+        assert_eq!(
+            first_blocks(&mut s),
+            start,
+            "after the undo: the names from before the move"
+        );
+        s.run("edit.redo", &json!({})).unwrap();
+        assert_eq!(first_blocks(&mut s), moved, "after the redo");
+        s.run("edit.undo", &json!({})).unwrap();
+        assert_eq!(first_blocks(&mut s), start, "after the undo again");
+    }
+
+    #[test]
+    fn page_names_follow_a_move_and_its_undo_and_redo() {
+        names_follow_the_move(paged(&["one", "two", "three"]), 2, 0);
+        names_follow_the_move(paged(&["one", "two", "three"]), 0, 3);
+        names_follow_the_move(paged(&["one", "two", "three", "four"]), 3, 1);
+    }
+
+    // A layout made in slices (`set_layout_ahead`) takes two swaps of blocks in a row, the second before the rest of the first is
+    // laid out: the names stay the blocks that start the pages, as in a whole layout. (Swapping the first and third blocks
+    // pauses the walk after two pages.)
+    #[test]
+    fn page_names_follow_blocks_swapped_twice_in_a_layout_made_in_slices() {
+        let words: Vec<String> = (0..8).map(|i| format!("page{i}")).collect();
+        let mut s = paged(&words.iter().map(String::as_str).collect::<Vec<_>>());
+        let start = first_blocks(&mut s);
+        s.set_layout_ahead(Some(1));
+        s.doc.body.swap(0, 2);
+        s.touch();
+        assert!(!s.layout().settled(), "the walk paused after two pages");
+        assert_eq!(
+            first_blocks(&mut s)[..2],
+            [start[2], start[1]],
+            "the pages laid out show the swap"
+        );
+        s.doc.body.swap(0, 2);
+        s.touch();
+        // No layout is held across the slices: one that is shared cannot be gone on from, and is laid out afresh.
+        let mut bound = crate::session::settle_bound::SettleBound::new(&s);
+        while !s.advance_layout(50.0).settled() {
+            bound.slice(&s, format_args!("slices of 50 ms"));
+        }
+        assert!(s.layout().settled());
+        assert_eq!(first_blocks(&mut s), start);
+        assert_eq!(first_blocks(&mut s), starting_paragraphs(&mut s));
+    }
+
+    #[test]
+    fn page_names_follow_a_move_that_cuts_a_paragraph_at_the_page_edge() {
+        // One paragraph over two pages, then a short page: moving the second page cuts the paragraph, and its second half is a
+        // block of its own.
+        let mut tail = Paragraph::with_text("tail", Default::default());
+        tail.props.page_break_before = Some(true);
+        let mut d = Document::new();
+        d.body = vec![
+            para_block(Paragraph::with_text(&long(900), Default::default())),
+            para_block(tail),
+        ];
+        names_follow_the_move(Session::new(d), 1, 0);
     }
 
     #[test]
@@ -350,27 +524,42 @@ use ew_doc::props::LineSpacing;
         let mut s = paged(&["one", "two", "three"]);
         assert_eq!(s.layout().pages.len(), 3);
         let before = s.doc.clone();
-        let r = s.run("page.move", &json!({"from": 2, "before": 0})).unwrap();
+        let r = s
+            .run("page.move", &json!({"from": 2, "before": 0}))
+            .unwrap();
         assert_eq!(r, json!({"ok": true, "pages": 3}));
         assert_eq!(paras(&s), ["three", "one", "two"]);
-        assert_eq!(firsts(&mut s), ["three", "one", "two"], "each page keeps its own paragraph");
+        assert_eq!(
+            firsts(&mut s),
+            ["three", "one", "two"],
+            "each page keeps its own paragraph"
+        );
         // A document laid out afresh from the moved body paginates the same: the incremental layout is the true one.
         let mut fresh = Session::new(s.doc.clone());
         assert_eq!(firsts(&mut fresh), ["three", "one", "two"]);
         assert!(s.run("edit.undo", &json!({})).is_ok());
-        assert!(s.doc.same_content(&before), "one undo restores the body exactly");
+        assert!(
+            s.doc.same_content(&before),
+            "one undo restores the body exactly"
+        );
         assert_eq!(firsts(&mut s), ["one", "two", "three"]);
     }
 
     #[test]
     fn page_move_to_the_end_and_to_the_middle_keep_each_page_whole() {
         let mut s = paged(&["one", "two", "three"]);
-        s.run("page.move", &json!({"from": 0, "before": 3})).unwrap();
+        s.run("page.move", &json!({"from": 0, "before": 3}))
+            .unwrap();
         assert_eq!(firsts(&mut s), ["two", "three", "one"]);
         let mut s = paged(&["one", "two", "three", "four"]);
-        s.run("page.move", &json!({"from": 0, "before": 3})).unwrap();
+        s.run("page.move", &json!({"from": 0, "before": 3}))
+            .unwrap();
         assert_eq!(firsts(&mut s), ["two", "three", "one", "four"]);
-        assert_eq!(s.layout().pages.len(), 4, "the page after the range still starts its own page");
+        assert_eq!(
+            s.layout().pages.len(),
+            4,
+            "the page after the range still starts its own page"
+        );
     }
 
     #[test]
@@ -378,7 +567,9 @@ use ew_doc::props::LineSpacing;
         let mut s = paged(&["one", "two", "three"]);
         let (doc, mark) = (s.doc.clone(), s.undo_mark());
         for (from, before) in [(1, 1), (1, 2)] {
-            let r = s.run("page.move", &json!({"from": from, "before": before})).unwrap();
+            let r = s
+                .run("page.move", &json!({"from": from, "before": before}))
+                .unwrap();
             assert_eq!(r, json!({"ok": true, "pages": 3}));
         }
         assert!(s.doc.same_content(&doc));
@@ -390,14 +581,20 @@ use ew_doc::props::LineSpacing;
         let mut s = paged(&["one", "two", "three"]);
         let mark = s.undo_mark();
         for (from, before) in [(3, 0), (0, 4)] {
-            assert!(s.run("page.move", &json!({"from": from, "before": before})).is_err(), "{from} {before}");
+            assert!(
+                s.run("page.move", &json!({"from": from, "before": before}))
+                    .is_err(),
+                "{from} {before}"
+            );
         }
         // A section ends on the second page.
         if let Some(Block::Para(q)) = s.doc.body.get_mut(1).map(Arc::make_mut) {
             q.section = Some(Default::default());
         }
         let doc = s.doc.clone();
-        let e = s.run("page.move", &json!({"from": 1, "before": 0})).unwrap_err();
+        let e = s
+            .run("page.move", &json!({"from": 1, "before": 0}))
+            .unwrap_err();
         assert_eq!(e.to_string(), "A section ends on this page.");
         assert!(s.doc.same_content(&doc));
         assert_eq!(s.undo_mark(), mark, "a refusal takes no undo step");
@@ -409,15 +606,23 @@ use ew_doc::props::LineSpacing;
         let mut tail = Paragraph::with_text("tail", Default::default());
         tail.props.page_break_before = Some(true);
         let mut d = Document::new();
-        d.body = vec![para_block(Paragraph::with_text(&long(900), Default::default())), para_block(tail)];
+        d.body = vec![
+            para_block(Paragraph::with_text(&long(900), Default::default())),
+            para_block(tail),
+        ];
         let mut s = Session::new(d);
         let n = s.layout().pages.len();
         assert_eq!(n, 3, "the long paragraph fills two pages");
         let (whole, before) = (s.doc.plain_text(StoryRef::Body), words(&s));
-        s.run("page.move", &json!({"from": 1, "before": 0})).unwrap();
+        s.run("page.move", &json!({"from": 1, "before": 0}))
+            .unwrap();
         let p = paras(&s);
         assert_eq!(p.len(), 3, "the paragraph is two now: {p:?}");
-        assert_eq!(format!("{}{}\ntail", p[1], p[0]), whole, "the halves are the paragraph's text in order, cut at the page edge");
+        assert_eq!(
+            format!("{}{}\ntail", p[1], p[0]),
+            whole,
+            "the halves are the paragraph's text in order, cut at the page edge"
+        );
         assert_eq!(words(&s), before, "no word is lost or added");
         assert_eq!(s.layout().pages.len(), 3);
         assert!(s.run("edit.undo", &json!({})).is_ok());
@@ -427,14 +632,22 @@ use ew_doc::props::LineSpacing;
     #[test]
     fn page_move_keeps_three_pages_when_hard_breaks_are_in_one_paragraph() {
         // What Insert > Page Break makes: the break is a character of the paragraph, so each page edge is inside it.
-        let cases: [(usize, usize, &[&str]); 3] =
-            [(2, 0, &["three", "one\u{c}two"]), (0, 3, &["two\u{c}three", "one"]), (1, 0, &["two\u{c}", "one\u{c}", "three"])];
+        let cases: [(usize, usize, &[&str]); 3] = [
+            (2, 0, &["three", "one\u{c}two"]),
+            (0, 3, &["two\u{c}three", "one"]),
+            (1, 0, &["two\u{c}", "one\u{c}", "three"]),
+        ];
         for (from, before, want) in cases {
             let mut s = Session::new(Document::from_text("one\u{c}two\u{c}three"));
             assert_eq!(s.layout().pages.len(), 3);
-            s.run("page.move", &json!({"from": from, "before": before})).unwrap();
+            s.run("page.move", &json!({"from": from, "before": before}))
+                .unwrap();
             assert_eq!(paras(&s), want, "{from} {before}");
-            assert_eq!(s.layout().pages.len(), 3, "no empty page at the end: {from} {before}");
+            assert_eq!(
+                s.layout().pages.len(),
+                3,
+                "no empty page at the end: {from} {before}"
+            );
         }
     }
 
@@ -442,7 +655,10 @@ use ew_doc::props::LineSpacing;
     fn table_of(label: &str, rows: usize) -> Block {
         let mut t = Table::new(rows, 1, 400.0);
         for (r, row) in t.rows.iter_mut().enumerate() {
-            row.cells[0].blocks = vec![para_block(Paragraph::with_text(&format!("{label} {r}"), Default::default()))];
+            row.cells[0].blocks = vec![para_block(Paragraph::with_text(
+                &format!("{label} {r}"),
+                Default::default(),
+            ))];
         }
         Block::Table(t)
     }
@@ -450,7 +666,10 @@ use ew_doc::props::LineSpacing;
     /// A table of single-line rows, then a paragraph.
     fn tabled(rows: usize) -> Session {
         let mut d = Document::new();
-        d.body = vec![Arc::new(table_of("row", rows)), para_block(Paragraph::with_text("after", Default::default()))];
+        d.body = vec![
+            Arc::new(table_of("row", rows)),
+            para_block(Paragraph::with_text("after", Default::default())),
+        ];
         Session::new(d)
     }
 
@@ -460,27 +679,51 @@ use ew_doc::props::LineSpacing;
         let n = s.layout().pages.len();
         assert!(n >= 3, "the table runs over pages: {n}");
         let before = words(&s);
-        s.run("page.move", &json!({"from": 1, "before": 0})).unwrap();
-        let tables: Vec<usize> = s.doc.body.iter().filter_map(|b| b.as_table().map(|t| t.rows.len())).collect();
-        assert!(tables.len() >= 2 && tables.iter().sum::<usize>() == 120, "the rows are the same rows: {tables:?}");
+        s.run("page.move", &json!({"from": 1, "before": 0}))
+            .unwrap();
+        let tables: Vec<usize> = s
+            .doc
+            .body
+            .iter()
+            .filter_map(|b| b.as_table().map(|t| t.rows.len()))
+            .collect();
+        assert!(
+            tables.len() >= 2 && tables.iter().sum::<usize>() == 120,
+            "the rows are the same rows: {tables:?}"
+        );
         assert_eq!(words(&s), before);
-        let first = s.doc.body[0].as_table().unwrap().rows[0].cells[0].blocks[0].as_para().unwrap().text.clone();
+        let first = s.doc.body[0].as_table().unwrap().rows[0].cells[0].blocks[0]
+            .as_para()
+            .unwrap()
+            .text
+            .clone();
         assert_ne!(first, "row 0", "the second page's rows come first");
         assert!(s.run("edit.undo", &json!({})).is_ok());
-        assert_eq!(s.doc.body.iter().filter(|b| b.as_table().is_some()).count(), 1);
+        assert_eq!(
+            s.doc.body.iter().filter(|b| b.as_table().is_some()).count(),
+            1
+        );
     }
 
     #[test]
     fn page_move_refuses_a_page_that_starts_inside_a_table_row() {
         // One row holds more than two pages of text, so the second page starts inside it.
         let mut t = Table::new(1, 1, 400.0);
-        t.rows[0].cells[0].blocks = vec![para_block(Paragraph::with_text(&long(2500), Default::default()))];
+        t.rows[0].cells[0].blocks = vec![para_block(Paragraph::with_text(
+            &long(2500),
+            Default::default(),
+        ))];
         let mut d = Document::new();
-        d.body = vec![Arc::new(Block::Table(t)), para_block(Paragraph::with_text("after", Default::default()))];
+        d.body = vec![
+            Arc::new(Block::Table(t)),
+            para_block(Paragraph::with_text("after", Default::default())),
+        ];
         let mut s = Session::new(d);
         assert!(s.layout().pages.len() >= 3);
         let (doc, mark) = (s.doc.clone(), s.undo_mark());
-        let e = s.run("page.move", &json!({"from": 1, "before": 0})).unwrap_err();
+        let e = s
+            .run("page.move", &json!({"from": 1, "before": 0}))
+            .unwrap_err();
         assert_eq!(e.to_string(), "A table row crosses this page.");
         assert!(s.doc.same_content(&doc));
         assert_eq!(s.undo_mark(), mark);
@@ -498,10 +741,32 @@ use ew_doc::props::LineSpacing;
 
     fn pairs() -> Vec<(&'static str, InlineObject, InlineObject)> {
         vec![
-            ("bookmark", InlineObject::BookmarkStart { name: "B".into() }, InlineObject::BookmarkEnd { name: "B".into() }),
-            ("comment", InlineObject::CommentStart { id: 3 }, InlineObject::CommentEnd { id: 3 }),
-            ("field", InlineObject::FieldStart { instr: "TC".into(), locked: false, dirty: false }, InlineObject::FieldEnd),
-            ("control", InlineObject::ControlStart { control: Default::default() }, InlineObject::ControlEnd),
+            (
+                "bookmark",
+                InlineObject::BookmarkStart { name: "B".into() },
+                InlineObject::BookmarkEnd { name: "B".into() },
+            ),
+            (
+                "comment",
+                InlineObject::CommentStart { id: 3 },
+                InlineObject::CommentEnd { id: 3 },
+            ),
+            (
+                "field",
+                InlineObject::FieldStart {
+                    instr: "TC".into(),
+                    locked: false,
+                    dirty: false,
+                },
+                InlineObject::FieldEnd,
+            ),
+            (
+                "control",
+                InlineObject::ControlStart {
+                    control: Default::default(),
+                },
+                InlineObject::ControlEnd,
+            ),
         ]
     }
 
@@ -511,32 +776,71 @@ use ew_doc::props::LineSpacing;
             // From the first page into the second: the second page's edge is between them.
             let mut s = paired(start.clone(), end.clone(), 0, 8);
             let (doc, mark) = (s.doc.clone(), s.undo_mark());
-            let e = s.run("page.move", &json!({"from": 1, "before": 0})).unwrap_err();
-            assert_eq!(e.to_string(), "A bookmark, comment, field or content control crosses this page.", "{what}");
-            assert!(s.doc.same_content(&doc) && s.undo_mark() == mark, "{what}: nothing changed");
+            let e = s
+                .run("page.move", &json!({"from": 1, "before": 0}))
+                .unwrap_err();
+            assert_eq!(
+                e.to_string(),
+                "A bookmark, comment, field or content control crosses this page.",
+                "{what}"
+            );
+            assert!(
+                s.doc.same_content(&doc) && s.undo_mark() == mark,
+                "{what}: nothing changed"
+            );
             // Both on the first page: the pair moves with its text, start still before end.
             let mut s = paired(start, end, 0, 3);
-            s.run("page.move", &json!({"from": 1, "before": 0})).unwrap();
-            let kinds: Vec<&InlineObject> = s.doc.body.iter().filter_map(|b| b.as_para()).flat_map(|q| q.objects.iter()).collect();
-            assert!(matches!(kinds.as_slice(), [a, b] if std::mem::discriminant(*a) != std::mem::discriminant(*b)), "{what}");
-            assert!(matches!(kinds[0], InlineObject::BookmarkStart { .. } | InlineObject::CommentStart { .. } | InlineObject::FieldStart { .. } | InlineObject::ControlStart { .. }), "{what}: start first");
+            s.run("page.move", &json!({"from": 1, "before": 0}))
+                .unwrap();
+            let kinds: Vec<&InlineObject> = s
+                .doc
+                .body
+                .iter()
+                .filter_map(|b| b.as_para())
+                .flat_map(|q| q.objects.iter())
+                .collect();
+            assert!(
+                matches!(kinds.as_slice(), [a, b] if std::mem::discriminant(*a) != std::mem::discriminant(*b)),
+                "{what}"
+            );
+            assert!(
+                matches!(
+                    kinds[0],
+                    InlineObject::BookmarkStart { .. }
+                        | InlineObject::CommentStart { .. }
+                        | InlineObject::FieldStart { .. }
+                        | InlineObject::ControlStart { .. }
+                ),
+                "{what}: start first"
+            );
         }
     }
 
     #[test]
     fn page_move_refuses_a_bookmark_made_with_the_command_across_a_cut() {
         let mut s = Session::new(Document::from_text("alpha\u{c}bravo\u{c}charlie"));
-        s.sel = Selection { anchor: Pos::body(0, 0), focus: Pos::body(0, 8) };
+        s.sel = Selection {
+            anchor: Pos::body(0, 0),
+            focus: Pos::body(0, 8),
+        };
         s.run("insert.bookmark", &json!({"name": "Span"})).unwrap();
-        let e = s.run("page.move", &json!({"from": 1, "before": 0})).unwrap_err();
-        assert_eq!(e.to_string(), "A bookmark, comment, field or content control crosses this page.");
+        let e = s
+            .run("page.move", &json!({"from": 1, "before": 0}))
+            .unwrap_err();
+        assert_eq!(
+            e.to_string(),
+            "A bookmark, comment, field or content control crosses this page."
+        );
     }
 
     /// "x" and a break, a table of two rows, a break and "third": three pages.
     fn table_between_breaks() -> Session {
         let mut t = Table::new(2, 1, 400.0);
         for (r, row) in t.rows.iter_mut().enumerate() {
-            row.cells[0].blocks = vec![para_block(Paragraph::with_text(&format!("row {r}"), Default::default()))];
+            row.cells[0].blocks = vec![para_block(Paragraph::with_text(
+                &format!("row {r}"),
+                Default::default(),
+            ))];
         }
         let mut d = Document::new();
         d.body = vec![
@@ -552,23 +856,34 @@ use ew_doc::props::LineSpacing;
         let mut s = table_between_breaks();
         assert_eq!(s.layout().pages.len(), 3);
         // "third" moves in front of the table: the table must start its own page after it.
-        let r = s.run("page.move", &json!({"from": 2, "before": 1})).unwrap();
+        let r = s
+            .run("page.move", &json!({"from": 2, "before": 1}))
+            .unwrap();
         assert_eq!(r["pages"], 3);
         assert_eq!(s.layout().pages.len(), 3);
     }
 
     #[test]
     fn page_move_never_leaves_two_tables_touching() {
-        let touching = |s: &Session| s.doc.body.windows(2).any(|w| w[0].as_table().is_some() && w[1].as_table().is_some());
+        let touching = |s: &Session| {
+            s.doc
+                .body
+                .windows(2)
+                .any(|w| w[0].as_table().is_some() && w[1].as_table().is_some())
+        };
         let mut s = tabled(120);
-        s.run("page.move", &json!({"from": 1, "before": 0})).unwrap();
+        s.run("page.move", &json!({"from": 1, "before": 0}))
+            .unwrap();
         assert!(s.doc.body.iter().filter(|b| b.as_table().is_some()).count() >= 2);
         assert!(!touching(&s), "an empty paragraph is between the parts");
         // A paragraph that kept two tables apart moves away: they are not left touching.
         let table = |label: &str| {
             let mut t = Table::new(2, 1, 400.0);
             for (r, row) in t.rows.iter_mut().enumerate() {
-                row.cells[0].blocks = vec![para_block(Paragraph::with_text(&format!("{label} {r}"), Default::default()))];
+                row.cells[0].blocks = vec![para_block(Paragraph::with_text(
+                    &format!("{label} {r}"),
+                    Default::default(),
+                ))];
             }
             Arc::new(Block::Table(t))
         };
@@ -576,15 +891,24 @@ use ew_doc::props::LineSpacing;
         mid.props.page_break_before = Some(true);
         let mut d = Document::new();
         d.body = vec![table("a"), para_block(mid), table("b")];
-        if let Some(Block::Table(t)) = d.body.get_mut(2).map(Arc::make_mut) {
-            if let Some(Block::Para(q)) = t.rows[0].cells[0].blocks.get_mut(0).map(Arc::make_mut) {
-                q.props.page_break_before = Some(true);
-            }
+        if let Some(Block::Table(t)) = d.body.get_mut(2).map(Arc::make_mut)
+            && let Some(Block::Para(q)) = t.rows[0].cells[0].blocks.get_mut(0).map(Arc::make_mut)
+        {
+            q.props.page_break_before = Some(true);
         }
         let mut s = Session::new(d);
         assert_eq!(s.layout().pages.len(), 3);
-        s.run("page.move", &json!({"from": 1, "before": 3})).unwrap();
-        assert!(!touching(&s), "{:?}", s.doc.body.iter().map(|b| b.as_table().is_some()).collect::<Vec<_>>());
+        s.run("page.move", &json!({"from": 1, "before": 3}))
+            .unwrap();
+        assert!(
+            !touching(&s),
+            "{:?}",
+            s.doc
+                .body
+                .iter()
+                .map(|b| b.as_table().is_some())
+                .collect::<Vec<_>>()
+        );
         assert_eq!(s.layout().pages.len(), 3);
     }
 
@@ -597,13 +921,18 @@ use ew_doc::props::LineSpacing;
         }
         assert_eq!(s.layout().pages.len(), 4);
         let (doc, mark) = (s.doc.clone(), s.undo_mark());
-        let e = s.run("page.move", &json!({"from": 3, "before": 0})).unwrap_err();
+        let e = s
+            .run("page.move", &json!({"from": 3, "before": 0}))
+            .unwrap_err();
         assert_eq!(e.to_string(), "A section ends between these pages.");
-        let e = s.run("page.move", &json!({"from": 0, "before": 2})).unwrap_err();
+        let e = s
+            .run("page.move", &json!({"from": 0, "before": 2}))
+            .unwrap_err();
         assert_eq!(e.to_string(), "A section ends on this page.");
         assert!(s.doc.same_content(&doc) && s.undo_mark() == mark);
         // Pages that pass no section break move as before.
-        s.run("page.move", &json!({"from": 3, "before": 1})).unwrap();
+        s.run("page.move", &json!({"from": 3, "before": 1}))
+            .unwrap();
         assert_eq!(paras(&s), ["alpha", "charlie", "", "bravo"]);
     }
 
@@ -612,9 +941,11 @@ use ew_doc::props::LineSpacing;
         let mut s = tabled(120);
         let n = s.layout().pages.len();
         assert!(n >= 3);
-        s.run("page.move", &json!({"from": 1, "before": 0})).unwrap();
+        s.run("page.move", &json!({"from": 1, "before": 0}))
+            .unwrap();
         assert_eq!(s.layout().pages.len(), n, "the pages are the same pages");
-        s.run("page.move", &json!({"from": 0, "before": n})).unwrap();
+        s.run("page.move", &json!({"from": 0, "before": n}))
+            .unwrap();
         assert_eq!(s.layout().pages.len(), n);
     }
 
@@ -623,7 +954,9 @@ use ew_doc::props::LineSpacing;
         let fits = |rows: usize| {
             let mut s = tabled(rows);
             let l = s.layout();
-            l.pages.first().is_some_and(|pg| body_lines(pg).any(|(q, ..)| q.0.get(1) == Some(&(rows as u32 - 1))))
+            l.pages.first().is_some_and(|pg| {
+                body_lines(pg).any(|(q, ..)| q.0.get(1) == Some(&(rows as u32 - 1)))
+            })
         };
         let mut rows = 1;
         while fits(rows + 1) {
@@ -645,12 +978,25 @@ use ew_doc::props::LineSpacing;
         {
             q.props.page_break_before = Some(true);
         }
-        d.body = vec![Arc::new(table_of("a", page_rows())), para_block(mid), Arc::new(second)];
+        d.body = vec![
+            Arc::new(table_of("a", page_rows())),
+            para_block(mid),
+            Arc::new(second),
+        ];
         let mut s = Session::new(d);
         assert_eq!(s.layout().pages.len(), 3);
-        s.run("page.move", &json!({"from": 1, "before": 3})).unwrap();
-        assert_eq!(s.doc.body.len(), 4, "tables, a paragraph between them, and the moved page");
-        assert_eq!(s.layout().pages.len(), 3, "the paragraph between the tables holds no page");
+        s.run("page.move", &json!({"from": 1, "before": 3}))
+            .unwrap();
+        assert_eq!(
+            s.doc.body.len(),
+            4,
+            "tables, a paragraph between them, and the moved page"
+        );
+        assert_eq!(
+            s.layout().pages.len(),
+            3,
+            "the paragraph between the tables holds no page"
+        );
         let blank = firsts(&mut s).iter().filter(|f| f.is_empty()).count();
         assert_eq!(blank, 0);
     }

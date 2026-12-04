@@ -7,39 +7,68 @@ use super::{CmdError, CmdResult, Pos, Selection, Session, Value, p, sel_result, 
 pub(super) fn toggle_unicode(s: &mut Session, _: &Value) -> CmdResult {
     let (a, b) = s.sel.ordered();
     if a.story != b.story || a.path != b.path {
-        return Err(CmdError::Failed("select a character code in one paragraph".into()));
+        return Err(CmdError::Failed(
+            "select a character code in one paragraph".into(),
+        ));
     }
-    let Some(para) = s.doc.para_at(&b) else { return Err(CmdError::Failed("no paragraph at the caret".into())) };
+    let Some(para) = s.doc.para_at(&b) else {
+        return Err(CmdError::Failed("no paragraph at the caret".into()));
+    };
     let bad = || CmdError::Failed("the caret isn't on a character boundary".into());
     let (start, replacement) = if a != b {
         let sel = para.text.get(a.off..b.off).ok_or_else(bad)?;
-        let code = sel.strip_prefix("U+").or_else(|| sel.strip_prefix("u+")).unwrap_or(sel);
+        let code = sel
+            .strip_prefix("U+")
+            .or_else(|| sel.strip_prefix("u+"))
+            .unwrap_or(sel);
         if let Some(c) = hex_char(code) {
             (a.off, c.to_string())
         } else {
             let mut it = sel.chars();
             match (it.next(), it.next()) {
                 (Some(c), None) if codeable(c) => (a.off, code_of(c)),
-                _ => return Err(CmdError::Failed("select a character code (like 00E9) or one character".into())),
+                _ => {
+                    return Err(CmdError::Failed(
+                        "select a character code (like 00E9) or one character".into(),
+                    ));
+                }
             }
         }
     } else {
         let before = para.text.get(..b.off).ok_or_else(bad)?;
         // The hex digits right before the caret (at most six, nearest first); the longest that
         // names a character wins.
-        let digits: Vec<usize> = before.char_indices().rev().take_while(|(_, c)| c.is_ascii_hexdigit()).take(6).map(|(i, _)| i).collect();
+        let digits: Vec<usize> = before
+            .char_indices()
+            .rev()
+            .take_while(|(_, c)| c.is_ascii_hexdigit())
+            .take(6)
+            .map(|(i, _)| i)
+            .collect();
         let found = digits.iter().rev().find_map(|at| {
             let c = hex_char(before.get(*at..)?)?;
-            let prefixed = before.get(..*at).is_some_and(|x| x.ends_with("U+") || x.ends_with("u+"));
+            let prefixed = before
+                .get(..*at)
+                .is_some_and(|x| x.ends_with("U+") || x.ends_with("u+"));
             Some((if prefixed { at - 2 } else { *at }, c.to_string()))
         });
         match (found, before.chars().next_back()) {
             (Some(f), _) => f,
             (None, Some(c)) if codeable(c) => (b.off - c.len_utf8(), code_of(c)),
-            _ => return Err(CmdError::Failed("no character or code before the caret".into())),
+            _ => {
+                return Err(CmdError::Failed(
+                    "no character or code before the caret".into(),
+                ));
+            }
         }
     };
-    s.sel = Selection { anchor: Pos { off: start, ..b.clone() }, focus: b };
+    s.sel = Selection {
+        anchor: Pos {
+            off: start,
+            ..b.clone()
+        },
+        focus: b,
+    };
     // The replacement keeps the replaced text's formatting.
     s.pending = None;
     type_text(s, &replacement)?;
@@ -53,12 +82,16 @@ pub(super) fn insert_code(s: &mut Session, v: &Value) -> CmdResult {
     use ew_doc::encoding::{OEM_CODE_PAGES, SINGLE_BYTE_CODE_PAGES};
     let code = p::req_str(v, "code")?;
     let page = |key: &str, known: &[u16], default: u16| match p::u64(v, key) {
-        Some(cp) => u16::try_from(cp).ok().filter(|cp| known.contains(cp)).ok_or_else(|| CmdError::Params(format!("{key} must be one of {known:?}"))),
+        Some(cp) => u16::try_from(cp)
+            .ok()
+            .filter(|cp| known.contains(cp))
+            .ok_or_else(|| CmdError::Params(format!("{key} must be one of {known:?}"))),
         None => Ok(default),
     };
     let ansi = page("ansi", &SINGLE_BYTE_CODE_PAGES, 1252)?;
     let oem = page("oem", &OEM_CODE_PAGES, system_oem_code_page())?;
-    let c = alt_code_char(code, ansi, oem).ok_or_else(|| CmdError::Failed(format!("{code:?} isn't a character code")))?;
+    let c = alt_code_char(code, ansi, oem)
+        .ok_or_else(|| CmdError::Failed(format!("{code:?} isn't a character code")))?;
     let mut r = insert(s, &serde_json::json!({"text": c.to_string()}))?;
     if let Value::Object(m) = &mut r {
         m.insert("char".into(), Value::String(c.to_string()));
@@ -87,7 +120,11 @@ pub fn alt_code_char(code: &str, ansi: u16, oem: u16) -> Option<char> {
     if digits.len() > 7 {
         return None;
     }
-    let value: u32 = if digits.is_empty() { 0 } else { digits.parse().ok()? };
+    let value: u32 = if digits.is_empty() {
+        0
+    } else {
+        digits.parse().ok()?
+    };
     let c = match u8::try_from(value) {
         Ok(0) => return None,
         Ok(b) if code.starts_with('0') => ew_doc::encoding::windows_byte(ansi, b),
@@ -122,13 +159,28 @@ pub fn oem_code_page(locale: Option<&str>) -> u16 {
 /// the pages `text.typeCode` decodes: Windows-1252 and OEM 437 for US English, unknown locales
 /// and those with other pages (Asian double-byte pages, OEM 775/720/862…).
 pub fn windows_code_pages(locale: Option<&str>) -> (u16, u16) {
-    let Some(tag) = locale else { return (1252, 437) };
+    let Some(tag) = locale else {
+        return (1252, 437);
+    };
     let parts: Vec<&str> = tag.split(['-', '_', '.', '@']).collect();
-    let lang = parts.first().copied().unwrap_or_default().to_ascii_lowercase();
+    let lang = parts
+        .first()
+        .copied()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
     let rest = parts.get(1..).unwrap_or_default();
-    let region = rest.iter().find(|p| p.len() == 2 && p.chars().all(|c| c.is_ascii_alphabetic())).map(|r| r.to_ascii_uppercase());
-    let script = rest.iter().find(|p| p.len() == 4 && p.chars().all(|c| c.is_ascii_alphabetic())).map(|r| r.to_ascii_lowercase());
-    const WESTERN: [&str; 18] = ["ca", "da", "de", "es", "eu", "fi", "fo", "fr", "ga", "gl", "is", "it", "nb", "nl", "nn", "no", "pt", "sv"];
+    let region = rest
+        .iter()
+        .find(|p| p.len() == 2 && p.chars().all(|c| c.is_ascii_alphabetic()))
+        .map(|r| r.to_ascii_uppercase());
+    let script = rest
+        .iter()
+        .find(|p| p.len() == 4 && p.chars().all(|c| c.is_ascii_alphabetic()))
+        .map(|r| r.to_ascii_lowercase());
+    const WESTERN: [&str; 18] = [
+        "ca", "da", "de", "es", "eu", "fi", "fo", "fr", "ga", "gl", "is", "it", "nb", "nl", "nn",
+        "no", "pt", "sv",
+    ];
     match lang.as_str() {
         "en" => match region.as_deref() {
             None | Some("US") => (1252, 437),
@@ -157,7 +209,10 @@ fn hex_char(code: &str) -> Option<char> {
     if code.is_empty() || code.len() > 6 || !code.chars().all(|c| c.is_ascii_hexdigit()) {
         return None;
     }
-    u32::from_str_radix(code, 16).ok().and_then(char::from_u32).filter(|c| codeable(*c))
+    u32::from_str_radix(code, 16)
+        .ok()
+        .and_then(char::from_u32)
+        .filter(|c| codeable(*c))
 }
 
 /// Characters Alt+X converts (not control characters, breaks or object placeholders).

@@ -8,7 +8,9 @@
 //! the caller falls back to the outline.
 
 use kurbo::{Affine, BezPath, Point, Rect};
-use skrifa::color::{Brush, ColorGlyphCollection, ColorPainter, ColorPalettes, ColorStop, Transform};
+use skrifa::color::{
+    Brush, ColorGlyphCollection, ColorPainter, ColorPalettes, ColorStop, Transform,
+};
 use skrifa::raw::types::BoundingBox;
 use skrifa::{GlyphId, Tag};
 
@@ -115,7 +117,11 @@ pub enum ColorGlyph {
 impl FontFace {
     /// Does this face carry colour glyph tables (COLR, sbix or CBDT)? Cheap: a table lookup.
     pub fn has_color_glyphs(&self) -> bool {
-        self.skrifa().is_some_and(|f| [b"COLR", b"sbix", b"CBDT"].iter().any(|t| f.table_data(Tag::new(t)).is_some()))
+        self.skrifa().is_some_and(|f| {
+            [b"COLR", b"sbix", b"CBDT"]
+                .iter()
+                .any(|t| f.table_data(Tag::new(t)).is_some())
+        })
     }
 
     /// Glyph `gid` drawn in colour: its COLR paint (preferred: it scales), else the bitmap from the
@@ -125,8 +131,15 @@ impl FontFace {
         let f = self.skrifa()?;
         let glyph = GlyphId::new(gid);
         if let Some(cg) = ColorGlyphCollection::new(&f).get(glyph) {
-            let palette: Vec<[u8; 4]> =
-                ColorPalettes::new(&f).get(0).map(|p| p.colors().iter().map(|c| [c.red, c.green, c.blue, c.alpha]).collect()).unwrap_or_default();
+            let palette: Vec<[u8; 4]> = ColorPalettes::new(&f)
+                .get(0)
+                .map(|p| {
+                    p.colors()
+                        .iter()
+                        .map(|c| [c.red, c.green, c.blue, c.alpha])
+                        .collect()
+                })
+                .unwrap_or_default();
             let mut rec = Recorder::new(&palette, |g: GlyphId, room: usize| {
                 let mut p = self.glyph_outline_capped(g.to_u32(), room)?;
                 p.apply_affine(Affine::FLIP_Y);
@@ -139,8 +152,13 @@ impl FontFace {
             }
         }
         let upem = self.units_per_em();
-        let ppem = if ppem.is_finite() && ppem > 0.0 { ppem.min(4096.0) } else { 64.0 };
-        let bg = skrifa::bitmap::BitmapStrikes::new(&f).glyph_for_size(skrifa::instance::Size::new(ppem), glyph)?;
+        let ppem = if ppem.is_finite() && ppem > 0.0 {
+            ppem.min(4096.0)
+        } else {
+            64.0
+        };
+        let bg = skrifa::bitmap::BitmapStrikes::new(&f)
+            .glyph_for_size(skrifa::instance::Size::new(ppem), glyph)?;
         bitmap_placement(&bg, upem).map(ColorGlyph::Bitmap)
     }
 }
@@ -161,7 +179,8 @@ pub fn bitmap_placement(bg: &skrifa::bitmap::BitmapGlyph<'_>, upem: f64) -> Opti
         skrifa::bitmap::BitmapData::Mask(_) => return None,
     };
     let (px, py) = (bg.ppem_x as f64, bg.ppem_y as f64);
-    if !(px.is_finite() && py.is_finite() && px > 0.0 && py > 0.0 && upem.is_finite() && upem > 0.0) {
+    if !(px.is_finite() && py.is_finite() && px > 0.0 && py > 0.0 && upem.is_finite() && upem > 0.0)
+    {
         return None;
     }
     // Font units per bitmap pixel.
@@ -171,23 +190,41 @@ pub fn bitmap_placement(bg: &skrifa::bitmap::BitmapGlyph<'_>, upem: f64) -> Opti
     // Top edge, y up.
     let top = match bg.placement_origin {
         skrifa::bitmap::Origin::TopLeft => bg.bearing_y as f64 + bg.inner_bearing_y as f64 * sy,
-        skrifa::bitmap::Origin::BottomLeft => bg.bearing_y as f64 + bg.inner_bearing_y as f64 * sy + bh,
+        skrifa::bitmap::Origin::BottomLeft => {
+            bg.bearing_y as f64 + bg.inner_bearing_y as f64 * sy + bh
+        }
     };
     let rect = Rect::new(x0, -top, x0 + bw, -top + bh);
-    let finite = [rect.x0, rect.y0, rect.x1, rect.y1].iter().all(|v| v.is_finite());
-    finite.then_some(ColorBitmap { data, width: w, height: h, rect, ppem: bg.ppem_y })
+    let finite = [rect.x0, rect.y0, rect.x1, rect.y1]
+        .iter()
+        .all(|v| v.is_finite());
+    finite.then_some(ColorBitmap {
+        data,
+        width: w,
+        height: h,
+        rect,
+        ppem: bg.ppem_y,
+    })
 }
 
 /// Approximate heap bytes held by `ops`, counting each op's copied stops and path elements.
 pub fn ops_bytes(ops: &[ColorOp]) -> usize {
     let payload = |op: &ColorOp| match op {
-        ColorOp::PushClip(p) => p.elements().len().saturating_mul(std::mem::size_of::<kurbo::PathEl>()),
-        ColorOp::Fill(ColorPaint::Linear { stops, .. } | ColorPaint::Radial { stops, .. } | ColorPaint::Sweep { stops, .. }) => {
-            stops.len().saturating_mul(std::mem::size_of::<Stop>())
-        }
+        ColorOp::PushClip(p) => p
+            .elements()
+            .len()
+            .saturating_mul(std::mem::size_of::<kurbo::PathEl>()),
+        ColorOp::Fill(
+            ColorPaint::Linear { stops, .. }
+            | ColorPaint::Radial { stops, .. }
+            | ColorPaint::Sweep { stops, .. },
+        ) => stops.len().saturating_mul(std::mem::size_of::<Stop>()),
         _ => 0,
     };
-    ops.iter().fold(ops.len().saturating_mul(std::mem::size_of::<ColorOp>()), |n, op| n.saturating_add(payload(op)))
+    ops.iter().fold(
+        ops.len().saturating_mul(std::mem::size_of::<ColorOp>()),
+        |n, op| n.saturating_add(payload(op)),
+    )
 }
 
 /// A [`ColorPainter`] that records the paint calls as [`ColorOp`]s, resolving palette colours and
@@ -205,7 +242,13 @@ impl<'a, F: Fn(GlyphId, usize) -> Option<BezPath>> Recorder<'a, F> {
     /// A recorder with palette `palette` (straight RGBA) and clip outlines (font units, y up) from
     /// `outline`, which is given the path elements left in the budget and gives None past them.
     pub fn new(palette: &'a [[u8; 4]], outline: F) -> Self {
-        Recorder { palette, outline, ops: vec![], payload: 0, overflow: false }
+        Recorder {
+            palette,
+            outline,
+            ops: vec![],
+            payload: 0,
+            overflow: false,
+        }
     }
 
     /// The recorded ops, None when the glyph was too big or its pushes and pops don't balance.
@@ -216,7 +259,9 @@ impl<'a, F: Fn(GlyphId, usize) -> Option<BezPath>> Recorder<'a, F> {
         let mut depth = 0i64;
         for op in &self.ops {
             match op {
-                ColorOp::PushTransform(_) | ColorOp::PushClip(_) | ColorOp::PushLayer(_) => depth += 1,
+                ColorOp::PushTransform(_) | ColorOp::PushClip(_) | ColorOp::PushLayer(_) => {
+                    depth += 1
+                }
                 ColorOp::PopTransform | ColorOp::PopClip | ColorOp::PopLayer => depth -= 1,
                 ColorOp::Fill(_) => {}
             }
@@ -245,19 +290,31 @@ impl<'a, F: Fn(GlyphId, usize) -> Option<BezPath>> Recorder<'a, F> {
     }
 
     fn color(&self, palette_index: u16, alpha: f32) -> GlyphColor {
-        let alpha = if alpha.is_finite() { alpha.clamp(0.0, 1.0) } else { 1.0 };
-        if palette_index == 0xFFFF {
+        let alpha = if alpha.is_finite() {
+            alpha.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        if palette_index == 0xffff {
             return GlyphColor::Foreground(alpha);
         }
         match self.palette.get(palette_index as usize) {
-            Some(&[r, g, b, a]) => GlyphColor::Rgba([r, g, b, (a as f32 * alpha).round().clamp(0.0, 255.0) as u8]),
+            Some(&[r, g, b, a]) => {
+                GlyphColor::Rgba([r, g, b, (a as f32 * alpha).round().clamp(0.0, 255.0) as u8])
+            }
             None => GlyphColor::Rgba([0, 0, 0, 0]),
         }
     }
 
     fn stops(&self, stops: &[ColorStop]) -> Vec<Stop> {
-        let mut v: Vec<Stop> =
-            stops.iter().filter(|s| s.offset.is_finite()).map(|s| Stop { offset: s.offset, color: self.color(s.palette_index, s.alpha) }).collect();
+        let mut v: Vec<Stop> = stops
+            .iter()
+            .filter(|s| s.offset.is_finite())
+            .map(|s| Stop {
+                offset: s.offset,
+                color: self.color(s.palette_index, s.alpha),
+            })
+            .collect();
         v.sort_by(|a, b| a.offset.total_cmp(&b.offset));
         v
     }
@@ -269,7 +326,9 @@ fn pt(p: skrifa::raw::types::Point<f32>) -> Point {
 
 impl<F: Fn(GlyphId, usize) -> Option<BezPath>> ColorPainter for Recorder<'_, F> {
     fn push_transform(&mut self, t: Transform) {
-        self.push(ColorOp::PushTransform(Affine::new([t.xx, t.yx, t.xy, t.yy, t.dx, t.dy].map(|v| v as f64))));
+        self.push(ColorOp::PushTransform(Affine::new(
+            [t.xx, t.yx, t.xy, t.yy, t.dx, t.dy].map(|v| v as f64),
+        )));
     }
     fn pop_transform(&mut self) {
         self.push(ColorOp::PopTransform);
@@ -288,7 +347,12 @@ impl<F: Fn(GlyphId, usize) -> Option<BezPath>> ColorPainter for Recorder<'_, F> 
         }
     }
     fn push_clip_box(&mut self, b: BoundingBox<f32>) {
-        let r = Rect::new(b.x_min as f64, b.y_min as f64, b.x_max as f64, b.y_max as f64);
+        let r = Rect::new(
+            b.x_min as f64,
+            b.y_min as f64,
+            b.x_max as f64,
+            b.y_max as f64,
+        );
         self.push(ColorOp::PushClip(kurbo::Shape::to_path(&r, 0.1)));
     }
     fn pop_clip(&mut self) {
@@ -297,24 +361,57 @@ impl<F: Fn(GlyphId, usize) -> Option<BezPath>> ColorPainter for Recorder<'_, F> 
     fn fill(&mut self, brush: Brush<'_>) {
         let stops = match &brush {
             Brush::Solid { .. } => 0,
-            Brush::LinearGradient { color_stops, .. } | Brush::RadialGradient { color_stops, .. } | Brush::SweepGradient { color_stops, .. } => {
-                color_stops.len()
-            }
+            Brush::LinearGradient { color_stops, .. }
+            | Brush::RadialGradient { color_stops, .. }
+            | Brush::SweepGradient { color_stops, .. } => color_stops.len(),
         };
         if !self.charge(stops) {
             return;
         }
         let paint = match brush {
-            Brush::Solid { palette_index, alpha } => ColorPaint::Solid(self.color(palette_index, alpha)),
-            Brush::LinearGradient { p0, p1, color_stops, extend } => {
-                ColorPaint::Linear { p0: pt(p0), p1: pt(p1), stops: self.stops(color_stops), extend }
-            }
-            Brush::RadialGradient { c0, r0, c1, r1, color_stops, extend } => {
-                ColorPaint::Radial { c0: pt(c0), r0, c1: pt(c1), r1, stops: self.stops(color_stops), extend }
-            }
-            Brush::SweepGradient { c0, start_angle, end_angle, color_stops, extend } => {
-                ColorPaint::Sweep { c0: pt(c0), start_angle, end_angle, stops: self.stops(color_stops), extend }
-            }
+            Brush::Solid {
+                palette_index,
+                alpha,
+            } => ColorPaint::Solid(self.color(palette_index, alpha)),
+            Brush::LinearGradient {
+                p0,
+                p1,
+                color_stops,
+                extend,
+            } => ColorPaint::Linear {
+                p0: pt(p0),
+                p1: pt(p1),
+                stops: self.stops(color_stops),
+                extend,
+            },
+            Brush::RadialGradient {
+                c0,
+                r0,
+                c1,
+                r1,
+                color_stops,
+                extend,
+            } => ColorPaint::Radial {
+                c0: pt(c0),
+                r0,
+                c1: pt(c1),
+                r1,
+                stops: self.stops(color_stops),
+                extend,
+            },
+            Brush::SweepGradient {
+                c0,
+                start_angle,
+                end_angle,
+                color_stops,
+                extend,
+            } => ColorPaint::Sweep {
+                c0: pt(c0),
+                start_angle,
+                end_angle,
+                stops: self.stops(color_stops),
+                extend,
+            },
         };
         self.push(ColorOp::Fill(paint));
     }
@@ -331,21 +428,42 @@ mod tests {
     use super::*;
 
     fn square(_: GlyphId, room: usize) -> Option<BezPath> {
-        Some(kurbo::Shape::to_path(&Rect::new(0.0, 0.0, 10.0, 10.0), 0.1)).filter(|p| p.elements().len() <= room)
+        Some(kurbo::Shape::to_path(&Rect::new(0.0, 0.0, 10.0, 10.0), 0.1))
+            .filter(|p| p.elements().len() <= room)
     }
 
     #[test]
     fn records_a_clipped_solid_fill_with_palette_colours() {
         let palette = [[255, 0, 0, 255], [0, 0, 255, 128]];
         let mut r = Recorder::new(&palette, square);
-        r.fill_glyph(GlyphId::new(3), None, Brush::Solid { palette_index: 1, alpha: 0.5 });
-        r.fill_glyph(GlyphId::new(3), None, Brush::Solid { palette_index: 0xFFFF, alpha: 1.0 });
+        r.fill_glyph(
+            GlyphId::new(3),
+            None,
+            Brush::Solid {
+                palette_index: 1,
+                alpha: 0.5,
+            },
+        );
+        r.fill_glyph(
+            GlyphId::new(3),
+            None,
+            Brush::Solid {
+                palette_index: 0xffff,
+                alpha: 1.0,
+            },
+        );
         let ops = r.finish().unwrap();
         assert_eq!(ops.len(), 6);
         assert!(matches!(&ops[0], ColorOp::PushClip(p) if !p.elements().is_empty()));
-        assert_eq!(ops[1], ColorOp::Fill(ColorPaint::Solid(GlyphColor::Rgba([0, 0, 255, 64]))));
+        assert_eq!(
+            ops[1],
+            ColorOp::Fill(ColorPaint::Solid(GlyphColor::Rgba([0, 0, 255, 64])))
+        );
         assert_eq!(ops[2], ColorOp::PopClip);
-        assert_eq!(ops[4], ColorOp::Fill(ColorPaint::Solid(GlyphColor::Foreground(1.0))));
+        assert_eq!(
+            ops[4],
+            ColorOp::Fill(ColorPaint::Solid(GlyphColor::Foreground(1.0)))
+        );
     }
 
     #[test]
@@ -353,16 +471,45 @@ mod tests {
         let palette = [[1, 2, 3, 255]];
         let mut r = Recorder::new(&palette, square);
         let stops = [
-            ColorStop { offset: 1.0, palette_index: 9999, alpha: f32::NAN },
-            ColorStop { offset: f32::NAN, palette_index: 0, alpha: 1.0 },
-            ColorStop { offset: 0.0, palette_index: 0, alpha: 7.0 },
+            ColorStop {
+                offset: 1.0,
+                palette_index: 9999,
+                alpha: f32::NAN,
+            },
+            ColorStop {
+                offset: f32::NAN,
+                palette_index: 0,
+                alpha: 1.0,
+            },
+            ColorStop {
+                offset: 0.0,
+                palette_index: 0,
+                alpha: 7.0,
+            },
         ];
-        r.fill(Brush::LinearGradient { p0: Default::default(), p1: Default::default(), color_stops: &stops, extend: Extend::Pad });
+        r.fill(Brush::LinearGradient {
+            p0: Default::default(),
+            p1: Default::default(),
+            color_stops: &stops,
+            extend: Extend::Pad,
+        });
         let ops = r.finish().unwrap();
-        let ColorOp::Fill(ColorPaint::Linear { stops, .. }) = &ops[0] else { panic!("{ops:?}") };
+        let ColorOp::Fill(ColorPaint::Linear { stops, .. }) = &ops[0] else {
+            panic!("{ops:?}")
+        };
         assert_eq!(stops.len(), 2, "the NaN offset is dropped");
-        assert_eq!(stops[0], Stop { offset: 0.0, color: GlyphColor::Rgba([1, 2, 3, 255]) });
-        assert_eq!(stops[1].color, GlyphColor::Rgba([0, 0, 0, 0]), "an out-of-range index is transparent");
+        assert_eq!(
+            stops[0],
+            Stop {
+                offset: 0.0,
+                color: GlyphColor::Rgba([1, 2, 3, 255])
+            }
+        );
+        assert_eq!(
+            stops[1].color,
+            GlyphColor::Rgba([0, 0, 0, 0]),
+            "an out-of-range index is transparent"
+        );
     }
 
     #[test]
@@ -376,7 +523,10 @@ mod tests {
         assert!(r.finish().is_none());
         let mut r = Recorder::new(&[], square);
         for _ in 0..MAX_OPS + 5 {
-            r.fill(Brush::Solid { palette_index: 0, alpha: 1.0 });
+            r.fill(Brush::Solid {
+                palette_index: 0,
+                alpha: 1.0,
+            });
         }
         assert!(r.finish().is_none());
     }
@@ -384,7 +534,14 @@ mod tests {
     #[test]
     fn gradient_stops_and_clip_paths_share_a_payload_budget() {
         // A few hundred fills reusing one long stop list would copy it per fill, far under MAX_OPS.
-        let stops = vec![ColorStop { offset: 0.5, palette_index: 0, alpha: 1.0 }; 4096];
+        let stops = vec![
+            ColorStop {
+                offset: 0.5,
+                palette_index: 0,
+                alpha: 1.0
+            };
+            4096
+        ];
         let fills = MAX_PAYLOAD / stops.len() + 1;
         assert!(fills < MAX_OPS);
         let outlines = std::cell::Cell::new(0);
@@ -394,38 +551,70 @@ mod tests {
         };
         let mut r = Recorder::new(&[], count);
         for _ in 0..fills {
-            r.fill(Brush::LinearGradient { p0: Default::default(), p1: Default::default(), color_stops: &stops, extend: Extend::Pad });
+            r.fill(Brush::LinearGradient {
+                p0: Default::default(),
+                p1: Default::default(),
+                color_stops: &stops,
+                extend: Extend::Pad,
+            });
         }
         assert!(r.ops.len() < fills, "stops past the budget are not copied");
         r.push_clip_glyph(GlyphId::new(1));
         r.pop_clip();
-        assert_eq!(outlines.get(), 0, "no clip outline is built once the budget is spent");
+        assert_eq!(
+            outlines.get(),
+            0,
+            "no clip outline is built once the budget is spent"
+        );
         assert!(r.finish().is_none());
         // Within budget nothing changes, and the byte estimate counts the copied stops.
         let mut r = Recorder::new(&[], square);
-        r.fill(Brush::LinearGradient { p0: Default::default(), p1: Default::default(), color_stops: &stops, extend: Extend::Pad });
+        r.fill(Brush::LinearGradient {
+            p0: Default::default(),
+            p1: Default::default(),
+            color_stops: &stops,
+            extend: Extend::Pad,
+        });
         let ops = r.finish().unwrap();
         assert!(ops_bytes(&ops) >= stops.len() * std::mem::size_of::<Stop>());
     }
 
     #[test]
     fn a_clip_outline_is_drawn_within_the_payload_left() {
-        // #3716 review: the outline is told the room left, so an oversized one is never built whole.
-        let stops = vec![ColorStop { offset: 0.5, palette_index: 0, alpha: 1.0 }; MAX_PAYLOAD - 3];
+        // The outline is told the room left, so an oversized one is never built whole.
+        let stops = vec![
+            ColorStop {
+                offset: 0.5,
+                palette_index: 0,
+                alpha: 1.0
+            };
+            MAX_PAYLOAD - 3
+        ];
         let rooms = std::cell::RefCell::new(vec![]);
         let seen = |g, room| {
             rooms.borrow_mut().push(room);
             square(g, room)
         };
         let mut r = Recorder::new(&[], seen);
-        r.fill(Brush::LinearGradient { p0: Default::default(), p1: Default::default(), color_stops: &stops, extend: Extend::Pad });
+        r.fill(Brush::LinearGradient {
+            p0: Default::default(),
+            p1: Default::default(),
+            color_stops: &stops,
+            extend: Extend::Pad,
+        });
         r.push_clip_glyph(GlyphId::new(1));
         r.pop_clip();
         assert_eq!(*rooms.borrow(), [3]);
-        assert!(r.finish().is_none(), "a square needs more than the 3 elements left");
+        assert!(
+            r.finish().is_none(),
+            "a square needs more than the 3 elements left"
+        );
     }
 
-    fn bitmap(origin: skrifa::bitmap::Origin, data: skrifa::bitmap::BitmapData<'_>) -> skrifa::bitmap::BitmapGlyph<'_> {
+    fn bitmap(
+        origin: skrifa::bitmap::Origin,
+        data: skrifa::bitmap::BitmapData<'_>,
+    ) -> skrifa::bitmap::BitmapGlyph<'_> {
         skrifa::bitmap::BitmapGlyph {
             data,
             bearing_x: 0.0,
@@ -446,16 +635,45 @@ mod tests {
     #[test]
     fn bitmap_glyphs_are_placed_in_font_units() {
         let png = [0u8; 4];
-        let b = bitmap_placement(&bitmap(skrifa::bitmap::Origin::TopLeft, skrifa::bitmap::BitmapData::Png(&png)), 1000.0).unwrap();
+        let b = bitmap_placement(
+            &bitmap(
+                skrifa::bitmap::Origin::TopLeft,
+                skrifa::bitmap::BitmapData::Png(&png),
+            ),
+            1000.0,
+        )
+        .unwrap();
         assert_eq!(b.rect, Rect::new(20.0, -1000.0, 1220.0, 100.0));
-        let b = bitmap_placement(&bitmap(skrifa::bitmap::Origin::BottomLeft, skrifa::bitmap::BitmapData::Png(&png)), 1000.0).unwrap();
+        let b = bitmap_placement(
+            &bitmap(
+                skrifa::bitmap::Origin::BottomLeft,
+                skrifa::bitmap::BitmapData::Png(&png),
+            ),
+            1000.0,
+        )
+        .unwrap();
         assert_eq!(b.rect, Rect::new(20.0, -2100.0, 1220.0, -1000.0));
         // Short BGRA data, a zero ppem and a monochrome mask are refused, not read past.
-        assert!(bitmap_placement(&bitmap(skrifa::bitmap::Origin::TopLeft, skrifa::bitmap::BitmapData::Bgra(&png)), 1000.0).is_none());
-        let mut z = bitmap(skrifa::bitmap::Origin::TopLeft, skrifa::bitmap::BitmapData::Png(&png));
+        assert!(
+            bitmap_placement(
+                &bitmap(
+                    skrifa::bitmap::Origin::TopLeft,
+                    skrifa::bitmap::BitmapData::Bgra(&png)
+                ),
+                1000.0
+            )
+            .is_none()
+        );
+        let mut z = bitmap(
+            skrifa::bitmap::Origin::TopLeft,
+            skrifa::bitmap::BitmapData::Png(&png),
+        );
         z.ppem_y = 0.0;
         assert!(bitmap_placement(&z, 1000.0).is_none());
-        let mut big = bitmap(skrifa::bitmap::Origin::TopLeft, skrifa::bitmap::BitmapData::Png(&png));
+        let mut big = bitmap(
+            skrifa::bitmap::Origin::TopLeft,
+            skrifa::bitmap::BitmapData::Png(&png),
+        );
         big.width = MAX_BITMAP_SIDE + 1;
         assert!(bitmap_placement(&big, 1000.0).is_none());
     }

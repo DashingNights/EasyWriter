@@ -1,15 +1,17 @@
 use super::ctx::{Ctx, page_anchored};
 use super::floats::{
-    ObjFrame, ObjectPlacement, WrapArea, align_in, float_rect, floating, left_out_objects, place_objects, rel_exclusions, wrap_area,
+    ObjFrame, ObjectPlacement, WrapArea, align_in, float_rect, floating, left_out_objects,
+    place_objects, rel_exclusions, wrap_area,
 };
 use super::page::PageFrame;
 use super::placed::Placed;
-use ew_doc::props::Rgb;
 use super::table_flow::below;
 use super::{
-    Anchor, Arc, Block, Blocks, Border, Document, Float, FloatAlign, HashMap, ParaLayout, Paragraph, Path, Rect, SectionProps, StoryRef, TableFloat,
-    TextDirection, Wrap, WrapText, para, table,
+    Anchor, Arc, Block, Blocks, Border, Document, Float, FloatAlign, HashMap, ParaLayout,
+    Paragraph, Path, Rect, SectionProps, StoryRef, TableFloat, TextDirection, Wrap, WrapText, para,
+    table,
 };
+use ew_doc::props::Rgb;
 
 /// Cell identity is independent of optional table-style formatting.
 pub(crate) enum BoxContext<'a> {
@@ -28,12 +30,41 @@ pub(crate) struct BoxInput<'a> {
 }
 
 impl<'a> BoxInput<'a> {
-    pub(crate) fn other(story: StoryRef, blocks: &'a Blocks, width: f32, depth: usize, frame: Option<PageFrame<'a>>) -> Self {
-        Self { story, blocks, prefix: &[], width, context: BoxContext::Other, depth, frame }
+    pub(crate) fn other(
+        story: StoryRef,
+        blocks: &'a Blocks,
+        width: f32,
+        depth: usize,
+        frame: Option<PageFrame<'a>>,
+    ) -> Self {
+        Self {
+            story,
+            blocks,
+            prefix: &[],
+            width,
+            context: BoxContext::Other,
+            depth,
+            frame,
+        }
     }
 
-    pub(crate) fn cell(story: StoryRef, blocks: &'a Blocks, prefix: &'a [u32], width: f32, cell: Option<&'a para::CellText>, depth: usize) -> Self {
-        Self { story, blocks, prefix, width, context: BoxContext::Cell(cell), depth, frame: None }
+    pub(crate) fn cell(
+        story: StoryRef,
+        blocks: &'a Blocks,
+        prefix: &'a [u32],
+        width: f32,
+        cell: Option<&'a para::CellText>,
+        depth: usize,
+    ) -> Self {
+        Self {
+            story,
+            blocks,
+            prefix,
+            width,
+            context: BoxContext::Cell(cell),
+            depth,
+            frame: None,
+        }
     }
 }
 
@@ -153,8 +184,13 @@ fn layout_table_block(input: TableBlockContext<'_, '_, '_>) -> bool {
     let layout = table::layout_table(ctx, story, t, path, width, depth + 1);
     let (tx, ty) = match t.props.float {
         Some(float) => {
-            let legacy = if ctx.doc.settings.compat_mode < 15 { table::first_cell_left_margin(ctx, t) } else { 0.0 };
-            let (rect, area) = box_float_table_rect(frame, width, *y, &layout, &float, legacy, float_tables);
+            let legacy = if ctx.doc.settings.compat_mode < 15 {
+                table::first_cell_left_margin(ctx, t)
+            } else {
+                0.0
+            };
+            let (rect, area) =
+                box_float_table_rect(frame, width, *y, &layout, &float, legacy, float_tables);
             exclusions.push((area, false, None, WrapText::BothSides, true));
             float_tables.push(area);
             table_areas.push(area);
@@ -163,7 +199,10 @@ fn layout_table_block(input: TableBlockContext<'_, '_, '_>) -> bool {
             }
             (rect.x, rect.y)
         }
-        None => (layout.x, below(exclusions, *y, layout.x, layout.x + layout.width)),
+        None => (
+            layout.x,
+            below(exclusions, *y, layout.x, layout.x + layout.width),
+        ),
     };
     let mut row_y = ty;
     for row in &layout.rows {
@@ -187,18 +226,34 @@ fn layout_table_block(input: TableBlockContext<'_, '_, '_>) -> bool {
 /// says where the box sits on its page, for floating objects positioned relative to the page or
 /// its margins; without it (cells, notes, text boxes) they're positioned in the box.
 pub(crate) fn layout_box(ctx: &mut Ctx, input: BoxInput<'_>) -> BoxLayout {
-    let BoxInput { story, blocks, prefix, width, context, depth, frame } = input;
+    let BoxInput {
+        story,
+        blocks,
+        prefix,
+        width,
+        context,
+        depth,
+        frame,
+    } = input;
     // Deletions in balloons leave the body's text only: a header, note or text box keeps its own
     // inline (restored for the story around this box when it's done).
     let outer_hide = std::mem::replace(&mut ctx.hide_deleted, ctx.opts.hides_deleted(story));
+    let drawing = match story {
+        StoryRef::Part(id) => ctx.doc.parts.get(&id).and_then(|p| p.body.drawing),
+        _ => None,
+    };
+    let outer_drawing = std::mem::replace(&mut ctx.drawing, drawing);
+    // The paragraph before, with the number it showed, for a box with DrawingML's text rules.
+    let mut before: Option<(&Paragraph, Option<u32>)> = None;
     let empty_cell = para::CellText::default();
     let (table, in_cell) = match context {
         BoxContext::Other => (None, false),
         BoxContext::Cell(table) => (Some(table.unwrap_or(&empty_cell)), true),
     };
     // Word 16.113.3: the override applies in modes 11/12/14, but not mode 15.
-    let allow_same_style_space =
-        in_cell && ctx.doc.settings.allow_space_of_same_style_in_table && matches!(ctx.doc.settings.compat_mode, 11 | 12 | 14);
+    let allow_same_style_space = in_cell
+        && ctx.doc.settings.allow_space_of_same_style_in_table
+        && matches!(ctx.doc.settings.compat_mode, 11 | 12 | 14);
     let mut items = Vec::new();
     // Pictures behind the text go first; `behind` counts them.
     let mut behind = 0;
@@ -234,20 +289,40 @@ pub(crate) fn layout_box(ctx: &mut Ctx, input: BoxInput<'_>) -> BoxLayout {
         path.push(i as u32);
         match &**b {
             Block::Para(p) => {
-                let v = crate::run_in::Shown { hidden: ctx.opts.show_hidden, deleted: &ctx.hide_deleted, table: table.map(|t| &t.chr) };
+                let v = crate::run_in::Shown {
+                    hidden: ctx.opts.show_hidden,
+                    deleted: &ctx.hide_deleted,
+                    table: table.map(|t| &t.chr),
+                };
                 let after = crate::run_in::joined_from(ctx.doc, blocks, i, v).is_some();
                 let runs_on = crate::run_in::joined(ctx.doc, blocks, i, v).is_some();
-                ctx.join = crate::run_in::Join::of(p, if after { &row } else { &[] }, runs_on, crate::run_in::mark_room(ctx.opts.show_hidden));
+                ctx.join = crate::run_in::Join::of(
+                    p,
+                    if after { &row } else { &[] },
+                    runs_on,
+                    crate::run_in::mark_room(ctx.opts.show_hidden),
+                );
+                let (label, number) = match drawing {
+                    Some(_) => ctx.drawn_label(before.take(), p),
+                    None => (ctx.next_label(p), None),
+                };
+                before = Some((p, number));
                 // After a style separator the list number counts but is not drawn (Word).
-                let label = ctx.next_label(p).filter(|_| ctx.join.run_in.is_none());
+                let label = label.filter(|_| ctx.join.run_in.is_none());
                 let listed = label.is_some();
                 let mut pl = ctx.para_labelled(p, width, table, &[], label.clone());
                 // A text frame (a footer's page number in a frame, say) is placed apart, like a
                 // floating object, and the text after it wraps around it; it takes no room in
                 // the flow.
                 if let Some(fr) = pl.rp.frame.clone().filter(|_| frames) {
-                    let fw = fr.w.unwrap_or_else(|| natural_width(&pl)).clamp(1.0, 1584.0);
-                    let pf = if (fw - width).abs() > 0.01 { ctx.para_labelled(p, fw, table, &[], label) } else { pl };
+                    let fw =
+                        fr.w.unwrap_or_else(|| natural_width(&pl))
+                            .clamp(1.0, 1584.0);
+                    let pf = if (fw - width).abs() > 0.01 {
+                        ctx.para_labelled(p, fw, table, &[], label)
+                    } else {
+                        pl
+                    };
                     let h = match fr.h {
                         Some(h) if fr.h_exact => h,
                         Some(h) => h.max(pf.height),
@@ -255,7 +330,15 @@ pub(crate) fn layout_box(ctx: &mut Ctx, input: BoxInput<'_>) -> BoxLayout {
                     };
                     let float = frame_float(&fr);
                     let r = float_rect(frame, (0.0, width), y, fw, h, &float);
-                    push_para(&mut items, (story, &path), &pf, (0, pf.lines.len()), (r.x, r.y), fw, Edges::own(&pf, 0, pf.lines.len()));
+                    push_para(
+                        &mut items,
+                        (story, &path),
+                        &pf,
+                        (0, pf.lines.len()),
+                        (r.x, r.y),
+                        fw,
+                        Edges::own(&pf, 0, pf.lines.len()),
+                    );
                     excl.extend(wrap_area(r, &float, None));
                     float_tables.push(r);
                     continue;
@@ -266,7 +349,13 @@ pub(crate) fn layout_box(ctx: &mut Ctx, input: BoxInput<'_>) -> BoxLayout {
                     style: &pl.rp.style,
                     contextual: pl.rp.contextual_spacing,
                     before_auto: pl.rp.before_auto,
-                    space_before: pl.rp.space_before,
+                    // PowerPoint puts a slide's first line at the frame top plus the inset: the first paragraph's space
+                    // before is not shown.
+                    space_before: if drawing.is_some() && i == 0 && prefix.is_empty() {
+                        0.0
+                    } else {
+                        pl.rp.space_before
+                    },
                     allow_same_style_space,
                     previous_style: prev_style.as_ref(),
                     previous_listed: prev_listed,
@@ -284,20 +373,42 @@ pub(crate) fn layout_box(ctx: &mut Ctx, input: BoxInput<'_>) -> BoxLayout {
                 let mut floats = HashMap::new();
                 // A header or footer cell's floats placed on the page: no room taken in the cell.
                 let mut pinned = HashMap::new();
-                let left_out = left_out_objects(ctx.doc, p, table.map(|t| &t.chr), ctx.opts.show_hidden, &ctx.hide_deleted);
+                let left_out = left_out_objects(
+                    ctx.doc,
+                    p,
+                    table.map(|t| &t.chr),
+                    ctx.opts.show_hidden,
+                    &ctx.hide_deleted,
+                );
                 for (oi, o) in p.objects.iter().enumerate() {
-                    let Some((w, h, float)) = floating(o) else { continue };
+                    let Some((w, h, float)) = floating(o) else {
+                        continue;
+                    };
                     if left_out(oi) {
                         continue;
                     }
-                    if let Some(pin) = ctx.pin.as_ref().filter(|pin| in_cell && pin.story == story && float.outside_cell && page_anchored(float)) {
-                        let page = PageFrame { sect: &pin.sect, origin: (0.0, 0.0), number: pin.number, mirror: pin.mirror };
-                        pinned.insert(oi, float_rect(Some(page), (0.0, width), para_top, w, h, float));
+                    if let Some(pin) = ctx.pin.as_ref().filter(|pin| {
+                        in_cell && pin.story == story && float.outside_cell && page_anchored(float)
+                    }) {
+                        let page = PageFrame {
+                            sect: &pin.sect,
+                            origin: (0.0, 0.0),
+                            number: pin.number,
+                            mirror: pin.mirror,
+                        };
+                        pinned.insert(
+                            oi,
+                            float_rect(Some(page), (0.0, width), para_top, w, h, float),
+                        );
                         continue;
                     }
                     // Only paragraph-relative placement excludes space-before. Line anchors
                     // and frameless page/margin fallbacks retain the text-top origin.
-                    let float_y = if float.v_rel == Anchor::Paragraph { para_top } else { y };
+                    let float_y = if float.v_rel == Anchor::Paragraph {
+                        para_top
+                    } else {
+                        y
+                    };
                     let r = float_rect(frame, (0.0, width), float_y, w, h, float);
                     let outline = ctx.wrap_outline(o);
                     excl.extend(wrap_area(r, float, outline.as_deref().map(Vec::as_slice)));
@@ -309,7 +420,10 @@ pub(crate) fn layout_box(ctx: &mut Ctx, input: BoxInput<'_>) -> BoxLayout {
                 }
                 // Bordered paragraphs: room for their borders, those of a group joined in one box.
                 let cell = table.map(|t| &t.para);
-                let (above, below) = (joined(ctx.doc, blocks, i, i.checked_sub(1), cell), joined(ctx.doc, blocks, i, Some(i + 1), cell));
+                let (above, below) = (
+                    joined(ctx.doc, blocks, i, i.checked_sub(1), cell),
+                    joined(ctx.doc, blocks, i, Some(i + 1), cell),
+                );
                 let mut edges = Edges::own(&pl, 0, pl.lines.len());
                 if above || ctx.join.run_in.is_some() {
                     edges.top = 0.0;
@@ -326,12 +440,31 @@ pub(crate) fn layout_box(ctx: &mut Ctx, input: BoxInput<'_>) -> BoxLayout {
                 let shown = if runs_on { n.saturating_sub(1) } else { n };
                 // A paragraph a run passes over (one that takes no room) leaves the waiting lines for the one after it.
                 if after && shown > 0 && !row.is_empty() {
-                    crate::run_in::place_row(&mut items, std::mem::take(&mut row), &pl, (0.0, y + lead));
+                    crate::run_in::place_row(
+                        &mut items,
+                        std::mem::take(&mut row),
+                        &pl,
+                        (0.0, y + lead),
+                    );
                 }
-                prev_end = push_para(&mut items, (story, &path), &pl, (0, shown), (0.0, y + lead), width, edges);
+                prev_end = push_para(
+                    &mut items,
+                    (story, &path),
+                    &pl,
+                    (0, shown),
+                    (0.0, y + lead),
+                    width,
+                    edges,
+                );
                 // Pictures, shapes and text boxes: drawn, their areas and text boxes' text.
                 if !p.objects.is_empty() {
-                    let at = ObjFrame { page: frame, col: (0.0, width), para_y: para_top, table_chr: table.map(|t| &t.chr), pinned: Some(&pinned) };
+                    let at = ObjFrame {
+                        page: frame,
+                        col: (0.0, width),
+                        para_y: para_top,
+                        table_chr: table.map(|t| &t.chr),
+                        pinned: Some(&pinned),
+                    };
                     let (back, front) = place_objects(
                         ctx,
                         &ObjectPlacement {
@@ -347,10 +480,16 @@ pub(crate) fn layout_box(ctx: &mut Ctx, input: BoxInput<'_>) -> BoxLayout {
                         },
                     );
                     for placed in back.iter().chain(front.iter()) {
-                        if let Placed::Object { rect, spin, wrap, .. } = placed
-                            && !matches!(wrap, Wrap::Inline | Wrap::BehindText | Wrap::InFrontOfText)
+                        if let Placed::Object {
+                            rect, spin, wrap, ..
+                        } = placed
+                            && !matches!(
+                                wrap,
+                                Wrap::Inline | Wrap::BehindText | Wrap::InFrontOfText
+                            )
                         {
-                            float_objects_bottom = float_objects_bottom.max(spin.bounds(*rect).bottom());
+                            float_objects_bottom =
+                                float_objects_bottom.max(spin.bounds(*rect).bottom());
                         }
                     }
                     let at = behind.min(items.len());
@@ -359,12 +498,20 @@ pub(crate) fn layout_box(ctx: &mut Ctx, input: BoxInput<'_>) -> BoxLayout {
                     items.extend(front);
                 }
                 // Automatic space after: none after the last paragraph of a cell or box.
-                let after = if pl.rp.after_auto && i + 1 == blocks.len() { 0.0 } else { pl.rp.space_after };
+                let after = if pl.rp.after_auto && i + 1 == blocks.len() {
+                    0.0
+                } else {
+                    pl.rp.space_after
+                };
                 match pl.lines.last().filter(|_| runs_on) {
                     // The next paragraph starts at the waiting line's top.
                     Some(last) => {
                         y += lead + last.top - pl.lines.first().map_or(0.0, |f| f.top);
-                        row.push(crate::run_in::Seg { story, path: path.clone(), pl: pl.clone() });
+                        row.push(crate::run_in::Seg {
+                            story,
+                            path: path.clone(),
+                            pl: pl.clone(),
+                        });
                     }
                     None => y += edges.top + pl.height + edges.bottom + after,
                 }
@@ -374,6 +521,7 @@ pub(crate) fn layout_box(ctx: &mut Ctx, input: BoxInput<'_>) -> BoxLayout {
                 prev_style = Some((pl.rp.style.clone(), ctxl));
             }
             Block::Table(t) => {
+                before = None;
                 if !layout_table_block(TableBlockContext {
                     ctx,
                     story,
@@ -397,6 +545,7 @@ pub(crate) fn layout_box(ctx: &mut Ctx, input: BoxInput<'_>) -> BoxLayout {
             }
             // A quote, code block or box lays out as its throwaway one-column table.
             Block::Container(c) => {
+                before = None;
                 if !layout_table_block(TableBlockContext {
                     ctx,
                     story,
@@ -422,10 +571,21 @@ pub(crate) fn layout_box(ctx: &mut Ctx, input: BoxInput<'_>) -> BoxLayout {
             }
         }
     }
-    let floats_bottom = float_tables.iter().map(|r| r.bottom()).fold(float_objects_bottom, f32::max);
+    let floats_bottom = float_tables
+        .iter()
+        .map(|r| r.bottom())
+        .fold(float_objects_bottom, f32::max);
     ctx.hide_deleted = outer_hide;
     ctx.join = outer_join;
-    BoxLayout { items, height: y.max(0.0), floats_bottom, last_top: last_top.max(0.0), table_areas, page_table_wraps }
+    ctx.drawing = outer_drawing;
+    BoxLayout {
+        items,
+        height: y.max(0.0),
+        floats_bottom,
+        last_top: last_top.max(0.0),
+        table_areas,
+        page_table_wraps,
+    }
 }
 
 /// The width a text frame without one takes: its widest line, with the paragraph's indents.
@@ -499,7 +659,12 @@ fn box_float_table_rect(
     legacy: f32,
     float_tables: &[Rect],
 ) -> (Rect, Rect) {
-    let h = tl.rows.iter().map(|r| r.height).sum::<f32>().clamp(0.0, 100_000.0);
+    let h = tl
+        .rows
+        .iter()
+        .map(|r| r.height)
+        .sum::<f32>()
+        .clamp(0.0, 100_000.0);
     let w = tl.width.clamp(1.0, 100_000.0);
     // Across, as laid out before an even page is mirrored (see `float_rect`).
     let page_x = |fr: &PageFrame| {
@@ -515,18 +680,36 @@ fn box_float_table_rect(
         Anchor::Margin => Some((s.margin_top, s.text_height())),
         _ => None,
     };
-    let h_area = frame.and_then(|fr| page_x(&fr).map(|(a, e)| (a - fr.origin.0, e))).unwrap_or((0.0, width));
+    let h_area = frame
+        .and_then(|fr| page_x(&fr).map(|(a, e)| (a - fr.origin.0, e)))
+        .unwrap_or((0.0, width));
     // In a cell an offset from the page or margin has nothing to measure from: the table stands
     // where the text is.
-    let (v_area, y_off) = match frame.and_then(|fr| page_y(fr.sect).map(|(a, e)| (a - fr.origin.1, e))) {
-        Some(area) => (area, f.y),
-        None if matches!(f.v_rel, Anchor::Page | Anchor::Margin) => ((y, 0.0), 0.0),
-        None => ((y, 0.0), f.y),
-    };
+    let (v_area, y_off) =
+        match frame.and_then(|fr| page_y(fr.sect).map(|(a, e)| (a - fr.origin.1, e))) {
+            Some(area) => (area, f.y),
+            None if matches!(f.v_rel, Anchor::Page | Anchor::Margin) => ((y, 0.0), 0.0),
+            None => ((y, 0.0), f.y),
+        };
     // Nor is there an area to align in: the table starts where the text is.
-    let v_align = if frame.is_none() && matches!(f.v_rel, Anchor::Page | Anchor::Margin) { None } else { f.v_align };
-    let x = align_in(h_area, f.x, w, PageFrame::h_align(frame.as_ref(), f.h_align)) - if f.h_align.is_none() { legacy } else { 0.0 };
-    let r = clear_of_float_tables(Rect::new(x, align_in(v_area, y_off, h, v_align), w, h), f, legacy, h_area.0, float_tables);
+    let v_align = if frame.is_none() && matches!(f.v_rel, Anchor::Page | Anchor::Margin) {
+        None
+    } else {
+        f.v_align
+    };
+    let x = align_in(
+        h_area,
+        f.x,
+        w,
+        PageFrame::h_align(frame.as_ref(), f.h_align),
+    ) - if f.h_align.is_none() { legacy } else { 0.0 };
+    let r = clear_of_float_tables(
+        Rect::new(x, align_in(v_area, y_off, h, v_align), w, h),
+        f,
+        legacy,
+        h_area.0,
+        float_tables,
+    );
     let [dl, dt, dr, db] = f.dist_from_text();
     (r, r.inset(-dl, -dt, -dr, -db))
 }
@@ -534,12 +717,28 @@ fn box_float_table_rect(
 /// Floating table `f` at `r`, moved below the floating tables in its way when it may not
 /// overlap them. In Word 2013+ layout one placed by an offset keeps its distance from the text's
 /// left edge (`text_left`).
-pub(crate) fn clear_of_float_tables(mut r: Rect, f: &TableFloat, legacy: f32, text_left: f32, others: &[Rect]) -> Rect {
+pub(crate) fn clear_of_float_tables(
+    mut r: Rect,
+    f: &TableFloat,
+    legacy: f32,
+    text_left: f32,
+    others: &[Rect],
+) -> Rect {
     let [dl, dt, dr, db] = f.dist_from_text();
-    let keeps_text_distance = legacy == 0.0 && f.h_align.is_none() && f.x >= 0.0 && matches!(f.h_rel, Anchor::Margin | Anchor::Column);
+    let keeps_text_distance = legacy == 0.0
+        && f.h_align.is_none()
+        && f.x >= 0.0
+        && matches!(f.h_rel, Anchor::Margin | Anchor::Column);
     for _ in 0..64 {
         let area = r.inset(-dl, -dt, -dr, -db);
-        let Some(below) = others.iter().filter(|o| !f.overlap && o.intersects(&area)).map(|o| o.bottom()).reduce(f32::max) else { break };
+        let Some(below) = others
+            .iter()
+            .filter(|o| !f.overlap && o.intersects(&area))
+            .map(|o| o.bottom())
+            .reduce(f32::max)
+        else {
+            break;
+        };
         r.y = below + dt;
         if keeps_text_distance {
             r.x = r.x.max(text_left + dl);
@@ -572,8 +771,19 @@ pub(crate) fn fit_box(items: Vec<Placed>, height: f32) -> Vec<Placed> {
             continue;
         }
         match it {
-            Placed::Lines { story, path, para, l0, l1, x, y, turn } => {
-                let Some(first) = para.lines.get(l0) else { continue };
+            Placed::Lines {
+                story,
+                path,
+                para,
+                l0,
+                l1,
+                x,
+                y,
+                turn,
+            } => {
+                let Some(first) = para.lines.get(l0) else {
+                    continue;
+                };
                 let mut end = l0;
                 for k in l0..l1 {
                     let Some(l) = para.lines.get(k) else { break };
@@ -584,14 +794,38 @@ pub(crate) fn fit_box(items: Vec<Placed>, height: f32) -> Vec<Placed> {
                     kept_line = true;
                 }
                 if end > l0 {
-                    out.push(Placed::Lines { story, path, para, l0, l1: end, x, y, turn });
+                    out.push(Placed::Lines {
+                        story,
+                        path,
+                        para,
+                        l0,
+                        l1: end,
+                        x,
+                        y,
+                        turn,
+                    });
                 }
             }
             Placed::Fill { rect, color } if rect.y < limit => {
-                out.push(Placed::Fill { rect: Rect::new(rect.x, rect.y, rect.w, rect.h.min(limit - rect.y)), color });
+                out.push(Placed::Fill {
+                    rect: Rect::new(rect.x, rect.y, rect.w, rect.h.min(limit - rect.y)),
+                    color,
+                });
             }
-            Placed::Rule { x0, y0, x1, y1, border } if y0.min(y1) < limit => {
-                out.push(Placed::Rule { x0, y0: y0.min(limit), x1, y1: y1.min(limit), border });
+            Placed::Rule {
+                x0,
+                y0,
+                x1,
+                y1,
+                border,
+            } if y0.min(y1) < limit => {
+                out.push(Placed::Rule {
+                    x0,
+                    y0: y0.min(limit),
+                    x1,
+                    y1: y1.min(limit),
+                    border,
+                });
             }
             Placed::Image { rect, .. }
             | Placed::Shape { rect, .. }
@@ -612,14 +846,34 @@ pub(crate) fn fit_box(items: Vec<Placed>, height: f32) -> Vec<Placed> {
 /// Word joins neighbouring paragraphs with the same borders and indents into one box: the top
 /// border goes above the first of them only, the bottom one below the last, and the shading and
 /// side borders run on through the space between them (`table`: the cell's paragraph properties).
-fn border_group(doc: &Document, a: &Paragraph, b: &Paragraph, table: Option<&ew_doc::props::ParaProps>) -> bool {
-    let (a, b) = (doc.styles.resolve_para_in(&a.props, table), doc.styles.resolve_para_in(&b.props, table));
-    a.borders.is_some() && a.borders == b.borders && a.indent_left == b.indent_left && a.indent_right == b.indent_right
+fn border_group(
+    doc: &Document,
+    a: &Paragraph,
+    b: &Paragraph,
+    table: Option<&ew_doc::props::ParaProps>,
+) -> bool {
+    let (a, b) = (
+        doc.styles.resolve_para_in(&a.props, table),
+        doc.styles.resolve_para_in(&b.props, table),
+    );
+    a.borders.is_some()
+        && a.borders == b.borders
+        && a.indent_left == b.indent_left
+        && a.indent_right == b.indent_right
 }
 
 /// Whether paragraph `i` of `blocks` and the one at `j` are of one border group.
-pub(crate) fn joined(doc: &Document, blocks: &Blocks, i: usize, j: Option<usize>, table: Option<&ew_doc::props::ParaProps>) -> bool {
-    match (blocks.get(i).map(|b| &**b), j.and_then(|j| blocks.get(j)).map(|b| &**b)) {
+pub(crate) fn joined(
+    doc: &Document,
+    blocks: &Blocks,
+    i: usize,
+    j: Option<usize>,
+    table: Option<&ew_doc::props::ParaProps>,
+) -> bool {
+    match (
+        blocks.get(i).map(|b| &**b),
+        j.and_then(|j| blocks.get(j)).map(|b| &**b),
+    ) {
         (Some(Block::Para(a)), Some(Block::Para(b))) => border_group(doc, a, b, table),
         _ => false,
     }
@@ -628,7 +882,8 @@ pub(crate) fn joined(doc: &Document, blocks: &Blocks, i: usize, j: Option<usize>
 /// The room a paragraph's top or bottom border takes in the text flow: its distance from the
 /// text plus its line's room (Word).
 pub(crate) fn border_room(b: Option<Border>) -> f32 {
-    b.filter(Border::is_visible).map_or(0.0, |b| b.space + line_room(&b))
+    b.filter(Border::is_visible)
+        .map_or(0.0, |b| b.space + line_room(&b))
 }
 
 /// EasyWriter: how much room a paragraph or cell border's line takes across, by its style, as Word gives it. w is the
@@ -639,7 +894,13 @@ pub(crate) fn line_room(b: &Border) -> f32 {
     match b.style {
         S::Double | S::ThinThickThinMediumGap => 3.0 * w,
         S::Triple => 5.0 * w,
-        S::Wave => if w >= 1.5 { 3.75 } else { 3.0 },
+        S::Wave => {
+            if w >= 1.5 {
+                3.75
+            } else {
+                3.0
+            }
+        }
         S::DoubleWave => 5.25,
         S::DashDotStroked => 3.0,
         S::ThinThickMediumGap | S::ThickThinMediumGap => 2.0 * w,
@@ -647,7 +908,13 @@ pub(crate) fn line_room(b: &Border) -> f32 {
         S::ThinThickLargeGap | S::ThickThinLargeGap => w + 2.25,
         S::ThinThickThinSmallGap => w + 3.0,
         S::ThinThickThinLargeGap => 2.0 * w + 3.0,
-        S::ThreeDEmboss | S::ThreeDEngrave => if w >= 3.0 { w + 3.0 } else { w + 1.5 },
+        S::ThreeDEmboss | S::ThreeDEngrave => {
+            if w >= 3.0 {
+                w + 3.0
+            } else {
+                w + 1.5
+            }
+        }
         _ => w,
     }
 }
@@ -684,7 +951,11 @@ pub(crate) fn border_lines(b: &Border, lit: bool) -> Option<Vec<(f32, f32, Optio
     };
     // The 3-D greys of an automatic (black) line, #c0c0c0 and #606060 over black; other colours by `three_d_shades`.
     let (light, mid, base) = match b.color.filter(|c| *c != Rgb::BLACK) {
-        None => (Some(Rgb(0xC0, 0xC0, 0xC0)), Some(Rgb(0x60, 0x60, 0x60)), Rgb::BLACK),
+        None => (
+            Some(Rgb(0xc0, 0xc0, 0xc0)),
+            Some(Rgb(0x60, 0x60, 0x60)),
+            Rgb::BLACK,
+        ),
         Some(c) => {
             let (l, m, d) = three_d_shades(c);
             (Some(l), Some(m), d)
@@ -704,8 +975,20 @@ pub(crate) fn border_lines(b: &Border, lit: bool) -> Option<Vec<(f32, f32, Optio
             let color = match (three_d, i) {
                 (false, _) => b.color,
                 (true, 2) => mid,
-                (true, 0) => if light_outside { light } else { Some(base) },
-                (true, _) => if light_outside { Some(base) } else { light },
+                (true, 0) => {
+                    if light_outside {
+                        light
+                    } else {
+                        Some(base)
+                    }
+                }
+                (true, _) => {
+                    if light_outside {
+                        Some(base)
+                    } else {
+                        light
+                    }
+                }
             };
             out.push((at, *len, color));
         }
@@ -725,7 +1008,11 @@ pub(crate) fn three_d_shades(c: Rgb) -> (Rgb, Rgb, Rgb) {
     let (max, min) = (r.max(g).max(b), r.min(g).min(b));
     let l = (max + min) / 2.0;
     let d = max - min;
-    let s = if d == 0.0 { 0.0 } else { d / (1.0 - (2.0 * l - 1.0).abs()) };
+    let s = if d == 0.0 {
+        0.0
+    } else {
+        d / (1.0 - (2.0 * l - 1.0).abs())
+    };
     let h = if d == 0.0 {
         0.0
     } else if max == r {
@@ -753,7 +1040,11 @@ pub(crate) fn three_d_shades(c: Rgb) -> (Rgb, Rgb, Rgb) {
         Rgb(v(r1), v(g1), v(b1))
     };
     let light = if l < 0.5 { l + 40.0 / 240.0 } else { l };
-    (rgb(light), rgb(light - 70.0 / 240.0), rgb(light - 80.0 / 240.0))
+    (
+        rgb(light),
+        rgb(light - 70.0 / 240.0),
+        rgb(light - 80.0 / 240.0),
+    )
 }
 
 /// EasyWriter: a border edge from (`x0`, `y0`) to (`x1`, `y1`) (left to right, top to bottom) on its room's centre, as the
@@ -761,21 +1052,51 @@ pub(crate) fn three_d_shades(c: Rgb) -> (Rgb, Rgb, Rgb) {
 /// that meets another edge (`ends`) each line reaches as far along the edge as it lies outward, so the lines of a box nest
 /// at its corners; `inset` is how far inside the room's outer side the edge's ends already lie (the room's half for a side
 /// edge drawn over the top and bottom rooms).
-pub(crate) fn push_rules(items: &mut Vec<Placed>, (x0, y0, x1, y1): (f32, f32, f32, f32), border: Border, out: (f32, f32), (inset, ends): (f32, (bool, bool))) {
+pub(crate) fn push_rules(
+    items: &mut Vec<Placed>,
+    (x0, y0, x1, y1): (f32, f32, f32, f32),
+    border: Border,
+    out: (f32, f32),
+    (inset, ends): (f32, (bool, bool)),
+) {
     let Some(lines) = border_lines(&border, out.0 < 0.0 || out.1 < 0.0) else {
-        items.push(Placed::Rule { x0, y0, x1, y1, border });
+        items.push(Placed::Rule {
+            x0,
+            y0,
+            x1,
+            y1,
+            border,
+        });
         return;
     };
     let room = line_room(&border);
-    let along = if (y1 - y0).abs() > (x1 - x0).abs() { (0.0, 1.0) } else { (1.0, 0.0) };
+    let along = if (y1 - y0).abs() > (x1 - x0).abs() {
+        (0.0, 1.0)
+    } else {
+        (1.0, 0.0)
+    };
     for (at, width, color) in lines {
         // The line's centre, outward from the room's centre.
         let d = room / 2.0 - at - width / 2.0;
         let grow = d - inset;
         let (dx, dy) = (out.0 * d, out.1 * d);
-        let (g0, g1) = (if ends.0 { grow } else { 0.0 }, if ends.1 { grow } else { 0.0 });
-        let b = Border { style: ew_doc::props::BorderStyle::Single, width, color, space: border.space };
-        items.push(Placed::Rule { x0: x0 + dx - along.0 * g0, y0: y0 + dy - along.1 * g0, x1: x1 + dx + along.0 * g1, y1: y1 + dy + along.1 * g1, border: b });
+        let (g0, g1) = (
+            if ends.0 { grow } else { 0.0 },
+            if ends.1 { grow } else { 0.0 },
+        );
+        let b = Border {
+            style: ew_doc::props::BorderStyle::Single,
+            width,
+            color,
+            space: border.space,
+        };
+        items.push(Placed::Rule {
+            x0: x0 + dx - along.0 * g0,
+            y0: y0 + dy - along.1 * g0,
+            x1: x1 + dx + along.0 * g1,
+            y1: y1 + dy + along.1 * g1,
+            border: b,
+        });
     }
 }
 
@@ -794,7 +1115,15 @@ impl Edges {
     /// A paragraph on its own: its top and bottom borders at its ends.
     pub(crate) fn own(pl: &ParaLayout, l0: usize, l1: usize) -> Edges {
         let b = pl.rp.borders.unwrap_or_default();
-        Edges { top: if l0 == 0 { border_room(b.top) } else { 0.0 }, bottom: if l1 >= pl.lines.len() { border_room(b.bottom) } else { 0.0 }, up: 0.0 }
+        Edges {
+            top: if l0 == 0 { border_room(b.top) } else { 0.0 },
+            bottom: if l1 >= pl.lines.len() {
+                border_room(b.bottom)
+            } else {
+                0.0
+            },
+            up: 0.0,
+        }
     }
 }
 
@@ -809,27 +1138,60 @@ pub(crate) fn push_para(
     width: f32,
     e: Edges,
 ) -> f32 {
-    let (Some(first), Some(last)) = (pl.lines.get(l0), l1.checked_sub(1).and_then(|k| pl.lines.get(k))) else {
+    let (Some(first), Some(last)) = (
+        pl.lines.get(l0),
+        l1.checked_sub(1).and_then(|k| pl.lines.get(k)),
+    ) else {
         return y;
     };
     let h = last.top + last.height - first.top;
     // Indents are logical: a right-to-left paragraph's start indent (and hanging indent) is on the right.
-    let start = pl.rp.indent_left.min(pl.rp.indent_left + pl.rp.indent_first);
-    let (li, ri) = if pl.rp.bidi { (pl.rp.indent_right, start) } else { (start, pl.rp.indent_right) };
+    let start = pl
+        .rp
+        .indent_left
+        .min(pl.rp.indent_left + pl.rp.indent_first);
+    let (li, ri) = if pl.rp.bidi {
+        (pl.rp.indent_right, start)
+    } else {
+        (start, pl.rp.indent_right)
+    };
     let left = x + li;
     let right = x + width - ri;
     let (top, bottom) = (y - e.top - e.up, y + h + e.bottom);
     if let Some(c) = pl.rp.shading {
-        let pad = pl.rp.borders.as_ref().map(|b| b.left.map(|l| l.space).unwrap_or(4.0)).unwrap_or(0.0);
-        items.push(Placed::Fill { rect: Rect::new(left - pad, top, right - left + pad * 2.0, bottom - top), color: c });
+        let pad = pl
+            .rp
+            .borders
+            .as_ref()
+            .map(|b| b.left.map(|l| l.space).unwrap_or(4.0))
+            .unwrap_or(0.0);
+        items.push(Placed::Fill {
+            rect: Rect::new(left - pad, top, right - left + pad * 2.0, bottom - top),
+            color: c,
+        });
     }
-    items.push(Placed::Lines { story, path: Path(path.to_vec()), para: pl.clone(), l0, l1, x, y, turn: TextDirection::Horizontal });
+    items.push(Placed::Lines {
+        story,
+        path: Path(path.to_vec()),
+        para: pl.clone(),
+        l0,
+        l1,
+        x,
+        y,
+        turn: TextDirection::Horizontal,
+    });
     if let Some(b) = &pl.rp.borders {
         let sp = |o: &Option<Border>| o.map(|b| b.space).unwrap_or(0.0);
         let (lx, rx) = (left - sp(&b.left), right + sp(&b.right));
         // The top and bottom lines lie beyond their distance from the text.
-        let sides = (b.left.is_some_and(|t| t.is_visible()), b.right.is_some_and(|t| t.is_visible()));
-        let ends = (b.top.is_some_and(|t| e.top > 0.0 && t.is_visible()), b.bottom.is_some_and(|t| e.bottom > 0.0 && t.is_visible()));
+        let sides = (
+            b.left.is_some_and(|t| t.is_visible()),
+            b.right.is_some_and(|t| t.is_visible()),
+        );
+        let ends = (
+            b.top.is_some_and(|t| e.top > 0.0 && t.is_visible()),
+            b.bottom.is_some_and(|t| e.bottom > 0.0 && t.is_visible()),
+        );
         if let Some(t) = b.top.filter(|t| e.top > 0.0 && t.is_visible()) {
             let ty = y - t.space - line_room(&t) / 2.0;
             push_rules(items, (lx, ty, rx, ty), t, (0.0, -1.0), (0.0, sides));
@@ -839,10 +1201,22 @@ pub(crate) fn push_para(
             push_rules(items, (lx, by, rx, by), t, (0.0, 1.0), (0.0, sides));
         }
         if let Some(t) = b.left.filter(Border::is_visible) {
-            push_rules(items, (lx, top, lx, bottom), t, (-1.0, 0.0), (line_room(&t) / 2.0, ends));
+            push_rules(
+                items,
+                (lx, top, lx, bottom),
+                t,
+                (-1.0, 0.0),
+                (line_room(&t) / 2.0, ends),
+            );
         }
         if let Some(t) = b.right.filter(Border::is_visible) {
-            push_rules(items, (rx, top, rx, bottom), t, (1.0, 0.0), (line_room(&t) / 2.0, ends));
+            push_rules(
+                items,
+                (rx, top, rx, bottom),
+                t,
+                (1.0, 0.0),
+                (line_room(&t) / 2.0, ends),
+            );
         }
     }
     y + h

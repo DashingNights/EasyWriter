@@ -2,6 +2,8 @@
 
 use ew_doc::Document;
 
+pub use crate::io_ext::preview_png;
+
 #[cfg(not(target_arch = "wasm32"))]
 mod safe_save;
 
@@ -28,18 +30,23 @@ pub const OPEN_EXTS: &[&str] = &[
     "json",
 ];
 /// Formats EasyWriter saves (Save As).
-pub const SAVE_EXTS: &[&str] = &["docx", "docm", "dotx", "dotm", "pdf", "txt", "md", "html", "rtf", "odt", "tex", "png", "json", "xml"];
+pub const SAVE_EXTS: &[&str] = &[
+    "docx", "docm", "dotx", "dotm", "pdf", "txt", "md", "html", "rtf", "odt", "tex", "png", "json",
+    "xml",
+];
 
 /// Magic number for ZIP package signatures (used by .docx/.docm/.dotx/.dotm).
 const ZIP_SIG: &[u8] = b"PK\x03\x04";
 /// Magic number for OLE compound document signatures (used by .doc/.dot).
-const OLE_SIG: &[u8] = &[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+const OLE_SIG: &[u8] = &[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 
 /// The extension of a file name or path, lower-case; empty when the file name has none (a dot
 /// in a folder name doesn't count).
 fn ext_of(name: &str) -> String {
     let file = name.rsplit(['/', '\\']).next().unwrap_or(name);
-    file.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase()).unwrap_or_default()
+    file.rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase())
+        .unwrap_or_default()
 }
 
 /// Is `ext` one of Word's package formats (.docx/.docm/.dotx/.dotm), which save without loss?
@@ -61,6 +68,9 @@ pub struct ExportOptions {
     pub word2003: bool,
     /// How digits look in PDFs and page images (the Numeral setting, `System` resolved).
     pub numeral: ew_doc_layout::NumeralMode,
+    /// Print background colors and images: a print job paints the page colour and the page picture. A PDF export paints
+    /// them whatever this says, as Word's does.
+    pub backgrounds: bool,
 }
 
 /// A document password: wiped from memory when dropped, never printed (`Debug` shows `***`).
@@ -99,12 +109,45 @@ pub fn wrong_password(err: &str) -> bool {
     err.contains(ew_docx::WRONG_PASSWORD)
 }
 
+/// A password travels between the window and the engine's workers as text; the copy read is wiped.
+impl serde::Serialize for Password {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Password {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Password, D::Error> {
+        let text = zeroize::Zeroizing::new(String::deserialize(d)?);
+        Ok(Password::new(&text))
+    }
+}
+
+/// Is `bytes` an Office file encrypted with a password ([MS-OFFCRYPTO])? Word's, Excel's and
+/// PowerPoint's files are encrypted alike, around their zip package.
+pub fn is_encrypted_package(bytes: &[u8]) -> bool {
+    ew_docx::is_encrypted(bytes)
+}
+
+/// The zip package inside an encrypted Office file, decrypted with `password`. Without a password
+/// the error satisfies [`needs_password`]; with a wrong one, [`wrong_password`].
+pub fn decrypt_package(bytes: &[u8], password: Option<&Password>) -> Result<Vec<u8>, String> {
+    ew_docx::decrypt(bytes, password.map(Password::as_str)).map_err(|e| e.to_string())
+}
+
+/// `package`, an Office zip package, encrypted with `password` as Office's Encrypt with Password
+/// writes it (agile encryption).
+pub fn encrypt_package(package: &[u8], password: &Password) -> Result<Vec<u8>, String> {
+    ew_docx::encrypt(package, password.as_str()).map_err(|e| e.to_string())
+}
+
 /// Is the file at `path` empty, zero bytes long? File Explorer's New › Microsoft Word Document
 /// makes one, and `file.open` opens it as a new blank document (#1384). False for a file that
 /// can't be read: opening it says why.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn is_empty_file(path: &std::path::Path) -> bool {
-    crate::file_access::check_read(&path.to_string_lossy()).is_ok() && std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() == 0)
+    crate::file_access::check_read(&path.to_string_lossy()).is_ok()
+        && std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() == 0)
 }
 
 /// [`is_empty_file`]: on the web files come through the browser, never by path.
@@ -182,7 +225,11 @@ fn open_binary_doc(bytes: &[u8], password: Option<&str>) -> Result<(Document, bo
 /// `password` first. Also says
 /// whether the file was encrypted. Without the password needed the error satisfies
 /// [`needs_password`]; with a wrong one, [`wrong_password`].
-pub fn open_bytes_with(name: &str, bytes: &[u8], password: Option<&str>) -> Result<(Document, bool), String> {
+pub fn open_bytes_with(
+    name: &str,
+    bytes: &[u8],
+    password: Option<&str>,
+) -> Result<(Document, bool), String> {
     open_bytes_in(name, bytes, password, &ew_geom::Region::default())
 }
 
@@ -190,12 +237,21 @@ pub fn open_bytes_with(name: &str, bytes: &[u8], password: Option<&str>) -> Resu
 /// paper, as a new blank document (#838, #1381), with the default margins.
 pub fn region_page(region: &ew_geom::Region) -> ew_doc::SectionProps {
     let (_, w, h) = region.paper();
-    ew_doc::SectionProps { page_w: w, page_h: h, ..Default::default() }
+    ew_doc::SectionProps {
+        page_w: w,
+        page_h: h,
+        ..Default::default()
+    }
 }
 
 /// [`open_bytes_with`] in `region`: a file that gives no page size opens on the region's paper
 /// (see [`region_page`]); a document with its own page size keeps it.
-pub fn open_bytes_in(name: &str, bytes: &[u8], password: Option<&str>, region: &ew_geom::Region) -> Result<(Document, bool), String> {
+pub fn open_bytes_in(
+    name: &str,
+    bytes: &[u8],
+    password: Option<&str>,
+    region: &ew_geom::Region,
+) -> Result<(Document, bool), String> {
     let page = region_page(region);
     let (doc, encrypted) = read_bytes(name, bytes, password, &page)?;
     load_embedded_fonts(&doc);
@@ -208,16 +264,29 @@ pub fn open_bytes_in(name: &str, bytes: &[u8], password: Option<&str>, region: &
 fn load_embedded_fonts(doc: &Document) {
     let files: Vec<(Vec<u8>, String)> = ew_docx::embedded_fonts(doc)
         .into_iter()
-        .filter_map(|f| ew_fonts::decode_font_file(&f.data).ok().map(|data| (data, f.name)))
+        .filter_map(|f| {
+            ew_fonts::decode_font_file(&f.data)
+                .ok()
+                .map(|data| (data, f.name))
+        })
         .collect();
     if !files.is_empty() {
         ew_fonts::FontDb::global().add_document_fonts(files);
     }
 }
 
-fn read_bytes(name: &str, bytes: &[u8], password: Option<&str>, page: &ew_doc::SectionProps) -> Result<(Document, bool), String> {
+fn read_bytes(
+    name: &str,
+    bytes: &[u8],
+    password: Option<&str>,
+    page: &ew_doc::SectionProps,
+) -> Result<(Document, bool), String> {
     let ext = ext_of(name);
-    if matches!(ext.as_str(), "docx" | "docm" | "dotx" | "dotm" | "doc" | "dot") && ew_docx::is_encrypted(bytes) {
+    if matches!(
+        ext.as_str(),
+        "docx" | "docm" | "dotx" | "dotm" | "doc" | "dot"
+    ) && ew_docx::is_encrypted(bytes)
+    {
         let mut doc = ew_docx::read_with_password(bytes, password).map_err(|e| e.to_string())?;
         opened(&mut doc);
         return Ok((doc, true));
@@ -245,7 +314,11 @@ fn read_bytes(name: &str, bytes: &[u8], password: Option<&str>, page: &ew_doc::S
 
 /// The narrowest text width of the document's sections, points: what a picture must fit.
 pub(crate) fn text_width(doc: &Document) -> f32 {
-    doc.sections().iter().map(|(_, sp)| sp.text_width()).fold(f32::INFINITY, f32::min).clamp(36.0, 4000.0)
+    doc.sections()
+        .iter()
+        .map(|(_, sp)| sp.text_width())
+        .fold(f32::INFINITY, f32::min)
+        .clamp(36.0, 4000.0)
 }
 
 /// Shrink inline pictures wider than `max_w` to it, keeping their proportions. Layout keeps a
@@ -310,23 +383,28 @@ fn signature_contradicts(ext: &str, bytes: &[u8]) -> bool {
 
 /// The bytes after a UTF-8 byte-order mark and leading white space.
 fn after_bom(bytes: &[u8]) -> &[u8] {
-    let b = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF][..]).unwrap_or(bytes);
-    let start = b.iter().position(|c| !c.is_ascii_whitespace()).unwrap_or(b.len());
+    let b = bytes.strip_prefix(&[0xef, 0xbb, 0xbf][..]).unwrap_or(bytes);
+    let start = b
+        .iter()
+        .position(|c| !c.is_ascii_whitespace())
+        .unwrap_or(b.len());
     b.get(start..).unwrap_or_default()
 }
 
 /// Is this a Word XML Document: Word 2003 XML (`w:wordDocument`) or Flat OPC (`pkg:package`)?
 /// Only text that starts with markup is parsed (UTF-16 has its byte-order mark).
 fn is_word_xml(bytes: &[u8]) -> bool {
-    let utf16 = bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]);
-    (utf16 || after_bom(bytes).starts_with(b"<")) && !matches!(ew_docx::sniff_xml(bytes), ew_docx::XmlKind::Other)
+    let utf16 = bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]);
+    (utf16 || after_bom(bytes).starts_with(b"<"))
+        && !matches!(ew_docx::sniff_xml(bytes), ew_docx::XmlKind::Other)
 }
 
 /// Does the file start like a web page (`<!DOCTYPE html …>` or `<html …>`, after an XML
 /// declaration and comments)? Word's Save as Web Page and many report generators write HTML
 /// under a `.doc` name, and Word opens it as a web page.
 fn looks_like_web_page(bytes: &[u8]) -> bool {
-    let head = ew_formats::txt::decode(bytes.get(..bytes.len().min(4096)).unwrap_or(bytes)).to_ascii_lowercase();
+    let head = ew_formats::txt::decode(bytes.get(..bytes.len().min(4096)).unwrap_or(bytes))
+        .to_ascii_lowercase();
     let mut t = head.trim_start_matches(['\u{FEFF}', ' ', '\t', '\r', '\n']);
     for _ in 0..64 {
         let skip = if t.starts_with("<!--") {
@@ -336,12 +414,17 @@ fn looks_like_web_page(bytes: &[u8]) -> bool {
         } else {
             break;
         };
-        let Some(rest) = skip.and_then(|i| t.get(i..)) else { return false };
+        let Some(rest) = skip.and_then(|i| t.get(i..)) else {
+            return false;
+        };
         t = rest.trim_start();
     }
     // The tag name ends there: `<htmlish>` is some other XML, not a web page.
     let tag = |name: &str| {
-        t.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with(|c: char| c.is_ascii_whitespace() || c == '>' || c == '/'))
+        t.strip_prefix(name).is_some_and(|rest| {
+            rest.is_empty()
+                || rest.starts_with(|c: char| c.is_ascii_whitespace() || c == '>' || c == '/')
+        })
     };
     tag("<!doctype html") || tag("<html")
 }
@@ -359,25 +442,49 @@ fn open_by_content(
     page: &ew_doc::SectionProps,
 ) -> Result<(Document, bool), String> {
     let (mut doc, encrypted) = if bytes.starts_with(OLE_SIG) && ew_docx::is_encrypted(bytes) {
-        (ew_docx::read_with_password(bytes, password).map_err(|e| e.to_string())?, true)
+        (
+            ew_docx::read_with_password(bytes, password).map_err(|e| e.to_string())?,
+            true,
+        )
     } else if bytes.starts_with(ZIP_SIG) {
-        (ew_docx::read(bytes).map_err(|e| format!("{name}: not a document EasyWriter can open ({e})"))?, false)
+        (
+            ew_docx::read(bytes)
+                .map_err(|e| format!("{name}: not a document EasyWriter can open ({e})"))?,
+            false,
+        )
     } else if bytes.starts_with(OLE_SIG) {
-        open_binary_doc(bytes, password)
-            .map_err(|e| if needs_password(&e) || wrong_password(&e) { e } else { format!("{name}: not a document EasyWriter can open ({e})") })?
+        open_binary_doc(bytes, password).map_err(|e| {
+            if needs_password(&e) || wrong_password(&e) {
+                e
+            } else {
+                format!("{name}: not a document EasyWriter can open ({e})")
+            }
+        })?
     } else if bytes.starts_with(b"{\\rtf") {
         (ew_formats::rtf::import(bytes)?, false)
     } else if is_word_xml(bytes) {
-        (ew_docx::read_xml(bytes).map_err(|e| format!("{name}: {e}"))?, false)
-    } else if matches!(ext, "doc" | "dot" | "docx" | "docm" | "dotx" | "dotm" | "rtf") && looks_like_web_page(bytes) {
-        let opened = crate::io_ext::open("html", bytes, page).unwrap_or_else(|| Err(format!("{name}: can't open web pages")));
+        (
+            ew_docx::read_xml(bytes).map_err(|e| format!("{name}: {e}"))?,
+            false,
+        )
+    } else if matches!(
+        ext,
+        "doc" | "dot" | "docx" | "docm" | "dotx" | "dotm" | "rtf"
+    ) && looks_like_web_page(bytes)
+    {
+        let opened = crate::io_ext::open("html", bytes, page)
+            .unwrap_or_else(|| Err(format!("{name}: can't open web pages")));
         (opened?, false)
     } else if ew_formats::txt::is_text(bytes) {
         (ew_formats::txt::import_on(bytes, page), false)
     } else if ext.is_empty() {
-        return Err(format!("{name}: not a document or text file EasyWriter can open"));
+        return Err(format!(
+            "{name}: not a document or text file EasyWriter can open"
+        ));
     } else {
-        return Err(format!("{name}: unsupported format `.{ext}` (not a document or text file)"));
+        return Err(format!(
+            "{name}: unsupported format `.{ext}` (not a document or text file)"
+        ));
     };
     opened(&mut doc);
     Ok((doc, encrypted))
@@ -389,13 +496,21 @@ pub fn save_bytes(name: &str, doc: &Document) -> Result<Vec<u8>, String> {
 }
 
 /// [`save_bytes`] with export options (Print Markup).
-pub fn save_bytes_opts(name: &str, doc: &Document, opts: &ExportOptions) -> Result<Vec<u8>, String> {
+pub fn save_bytes_opts(
+    name: &str,
+    doc: &Document,
+    opts: &ExportOptions,
+) -> Result<Vec<u8>, String> {
     let ext = ext_of(name);
     match ext.as_str() {
         // List paragraphs get their label and a tab, as in Word's plain-text save.
         "txt" | "text" => {
             let bytes = ew_formats::txt::export(doc);
-            Ok(if opts.markup && opts.comments { ew_formats::comments::append("txt", doc, bytes) } else { bytes })
+            Ok(if opts.markup && opts.comments {
+                ew_formats::comments::append("txt", doc, bytes)
+            } else {
+                bytes
+            })
         }
         // EasyWriter's pretty form natively; the app's .wasm writes the compact stored form (the same JSON), so it holds one
         // copy of the model's serialiser, not a pretty one beside it (220 KB, engine-size-2). The app's reads take either.
@@ -412,7 +527,12 @@ pub fn save_bytes_opts(name: &str, doc: &Document, opts: &ExportOptions) -> Resu
 
 /// [`save_bytes`], encrypted with `password` when there is one and the format is a Word package
 /// (other formats are copies and are written as they are).
-pub fn save_bytes_with(name: &str, doc: &Document, password: Option<&str>, opts: &ExportOptions) -> Result<Vec<u8>, String> {
+pub fn save_bytes_with(
+    name: &str,
+    doc: &Document,
+    password: Option<&str>,
+    opts: &ExportOptions,
+) -> Result<Vec<u8>, String> {
     let bytes = save_bytes_opts(name, doc, opts)?;
     match password {
         Some(pw) if can_encrypt(name) => ew_docx::encrypt(&bytes, pw).map_err(|e| e.to_string()),
@@ -426,20 +546,28 @@ pub fn open_path(path: &std::path::Path) -> Result<Document, String> {
 
 /// [`open_path`] for a file that may be password-protected (see [`open_bytes_with`]).
 #[cfg(not(target_arch = "wasm32"))]
-pub fn open_path_with(path: &std::path::Path, password: Option<&str>) -> Result<(Document, bool), String> {
+pub fn open_path_with(
+    path: &std::path::Path,
+    password: Option<&str>,
+) -> Result<(Document, bool), String> {
     open_path_in(path, password, &ew_geom::Region::default())
 }
 
 /// [`open_path_with`] in `region` (see [`open_bytes_in`]).
 #[cfg(not(target_arch = "wasm32"))]
-pub fn open_path_in(path: &std::path::Path, password: Option<&str>, region: &ew_geom::Region) -> Result<(Document, bool), String> {
+pub fn open_path_in(
+    path: &std::path::Path,
+    password: Option<&str>,
+    region: &ew_geom::Region,
+) -> Result<(Document, bool), String> {
     let bytes = read_document(path)?;
     let name = path.to_string_lossy();
     if matches!(ext_of(&name).as_str(), "html" | "htm" | "xhtml") {
         // Pictures referenced by a relative path load from beside the HTML file.
         let images = LocalImages::new(path.parent().unwrap_or(std::path::Path::new("")));
         let html = ew_formats::html::decode(&bytes);
-        let mut doc = ew_formats::html::import_on(&html, &|src| images.load(src), &region_page(region));
+        let mut doc =
+            ew_formats::html::import_on(&html, &|src| images.load(src), &region_page(region));
         fit_pictures(&mut doc);
         opened(&mut doc);
         return Ok((doc, false));
@@ -504,15 +632,29 @@ impl LocalImages {
     }
 
     pub(crate) fn with_limits(dir: &std::path::Path, max_file: u64, budget: u64) -> LocalImages {
-        let dir = if dir.as_os_str().is_empty() { std::path::Path::new(".") } else { dir };
-        LocalImages { dir: std::fs::canonicalize(dir).ok(), max_file, left: std::cell::Cell::new(budget), cache: Default::default() }
+        let dir = if dir.as_os_str().is_empty() {
+            std::path::Path::new(".")
+        } else {
+            dir
+        };
+        LocalImages {
+            dir: std::fs::canonicalize(dir).ok(),
+            max_file,
+            left: std::cell::Cell::new(budget),
+            cache: Default::default(),
+        }
     }
 
     /// Bytes of the file `src` names, or `None` when it isn't a regular file inside the folder,
     /// is too large, or the budget is spent.
     pub(crate) fn load(&self, src: &str) -> Option<std::sync::Arc<Vec<u8>>> {
         let path = self.resolve(src)?;
-        let cached = self.cache.borrow().iter().find(|(p, _)| *p == path).map(|(_, d)| d.clone());
+        let cached = self
+            .cache
+            .borrow()
+            .iter()
+            .find(|(p, _)| *p == path)
+            .map(|(_, d)| d.clone());
         if let Some(data) = cached {
             self.charge(data.len())?;
             return Some(data);
@@ -542,12 +684,22 @@ impl LocalImages {
     /// The canonical path `src` names, if it's inside the folder and may be read.
     fn resolve(&self, src: &str) -> Option<std::path::PathBuf> {
         let src = src.split(['#', '?']).next().unwrap_or("");
-        if src.is_empty() || src.starts_with("//") || src.split_once(':').is_some_and(|(scheme, _)| !scheme.contains('/')) {
+        if src.is_empty()
+            || src.starts_with("//")
+            || src
+                .split_once(':')
+                .is_some_and(|(scheme, _)| !scheme.contains('/'))
+        {
             return None;
         }
         let rel = String::from_utf8(ew_formats::model::percent_decode(src)).ok()?;
         let rel = std::path::Path::new(&rel);
-        if rel.components().any(|c| matches!(c, std::path::Component::Prefix(_) | std::path::Component::RootDir)) {
+        if rel.components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::Prefix(_) | std::path::Component::RootDir
+            )
+        }) {
             return None;
         }
         let dir = self.dir.as_ref()?;
@@ -586,7 +738,9 @@ pub fn read_regular_file_within(path: &std::path::Path, limit: u64) -> Option<Ve
     if meta.len() > limit {
         return None;
     }
-    read_bounded(file, &meta, limit).ok().filter(|b| b.len() as u64 <= limit)
+    read_bounded(file, &meta, limit)
+        .ok()
+        .filter(|b| b.len() as u64 <= limit)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -609,8 +763,12 @@ fn open_regular_file(path: &std::path::Path) -> Result<(std::fs::File, std::fs::
     // opens it at once (no effect on a regular file) and the handle check below refuses it.
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::custom_flags(&mut open, libc::O_NONBLOCK);
-    let file = open.open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let meta = file.metadata().map_err(|e| format!("{}: {e}", path.display()))?;
+    let file = open
+        .open(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let meta = file
+        .metadata()
+        .map_err(|e| format!("{}: {e}", path.display()))?;
     if !meta.is_file() {
         return Err(format!("{}: not a file", path.display()));
     }
@@ -619,7 +777,11 @@ fn open_regular_file(path: &std::path::Path) -> Result<(std::fs::File, std::fs::
 
 /// Up to `limit + 1` bytes of `file` (more than `limit` means too large), however long it says it is.
 #[cfg(not(target_arch = "wasm32"))]
-fn read_bounded(file: std::fs::File, meta: &std::fs::Metadata, limit: u64) -> std::io::Result<Vec<u8>> {
+fn read_bounded(
+    file: std::fs::File,
+    meta: &std::fs::Metadata,
+    limit: u64,
+) -> std::io::Result<Vec<u8>> {
     use std::io::Read;
     let mut out = Vec::with_capacity(usize::try_from(meta.len().min(limit)).unwrap_or(0));
     file.take(limit.saturating_add(1)).read_to_end(&mut out)?;
@@ -641,7 +803,9 @@ pub fn read_file(path: &str) -> Result<Vec<u8>, String> {
 
 #[cfg(target_arch = "wasm32")]
 pub fn read_file(path: &str) -> Result<Vec<u8>, String> {
-    Err(format!("{path}: files are opened through the browser on the web"))
+    Err(format!(
+        "{path}: files are opened through the browser on the web"
+    ))
 }
 
 /// [`read_file`] for a file that must be a regular file of at most `max` bytes, checked before
@@ -671,7 +835,9 @@ pub fn read_file_head(path: &str, max: u64) -> Result<Vec<u8>, String> {
     crate::file_access::check_read(path)?;
     let (file, _) = open_regular_file(std::path::Path::new(path))?;
     let mut head = Vec::new();
-    file.take(max).read_to_end(&mut head).map_err(|e| format!("{path}: {e}"))?;
+    file.take(max)
+        .read_to_end(&mut head)
+        .map_err(|e| format!("{path}: {e}"))?;
     Ok(head)
 }
 
@@ -705,13 +871,25 @@ pub fn list_dir(path: &std::path::Path, max: usize) -> Result<(Vec<DirEntry>, bo
         if crate::file_access::check_read(&path.to_string_lossy()).is_err() {
             continue;
         }
-        let Ok(meta) = std::fs::metadata(&path) else { continue };
+        let Ok(meta) = std::fs::metadata(&path) else {
+            continue;
+        };
         if !meta.is_dir() && !meta.is_file() {
             continue;
         }
-        let modified = meta.modified().ok().and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs());
+        let modified = meta
+            .modified()
+            .ok()
+            .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs());
         let name = entry.file_name().to_string_lossy().into_owned();
-        out.push(DirEntry { name, path, dir: meta.is_dir(), len: if meta.is_file() { meta.len() } else { 0 }, modified });
+        out.push(DirEntry {
+            name,
+            path,
+            dir: meta.is_dir(),
+            len: if meta.is_file() { meta.len() } else { 0 },
+            modified,
+        });
     }
     Ok((out, false))
 }
@@ -737,7 +915,8 @@ pub fn rename_file(source: &std::path::Path, destination: &std::path::Path) -> R
     // Creating a sibling hard link refuses collisions atomically and keeps the original bytes.
     if let Err(e) = std::fs::hard_link(source, destination) {
         if e.kind() == std::io::ErrorKind::AlreadyExists && only_case_differs(source, destination) {
-            return std::fs::rename(source, destination).map_err(|e| format!("Could not rename document: {e}"));
+            return std::fs::rename(source, destination)
+                .map_err(|e| format!("Could not rename document: {e}"));
         }
         return Err(format!("Could not rename document: {e}"));
     }
@@ -752,14 +931,27 @@ pub fn rename_file(source: &std::path::Path, destination: &std::path::Path) -> R
 /// the directory holds no entry spelled exactly as `destination`.
 #[cfg(not(target_arch = "wasm32"))]
 fn only_case_differs(source: &std::path::Path, destination: &std::path::Path) -> bool {
-    let (Some(dir), Some(from), Some(to)) = (source.parent(), source.file_name(), destination.file_name()) else {
+    let (Some(dir), Some(from), Some(to)) =
+        (source.parent(), source.file_name(), destination.file_name())
+    else {
         return false;
     };
-    if destination.parent() != Some(dir) || from == to || from.to_string_lossy().to_lowercase() != to.to_string_lossy().to_lowercase() {
+    if destination.parent() != Some(dir)
+        || from == to
+        || from.to_string_lossy().to_lowercase() != to.to_string_lossy().to_lowercase()
+    {
         return false;
     }
-    let dir = if dir.as_os_str().is_empty() { std::path::Path::new(".") } else { dir };
-    std::fs::read_dir(dir).is_ok_and(|entries| entries.filter_map(Result::ok).all(|entry| entry.file_name() != to))
+    let dir = if dir.as_os_str().is_empty() {
+        std::path::Path::new(".")
+    } else {
+        dir
+    };
+    std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries
+            .filter_map(Result::ok)
+            .all(|entry| entry.file_name() != to)
+    })
 }
 
 /// Write `bytes` to the file at `path`, inside the automation write root when there is one.
@@ -772,16 +964,28 @@ pub fn write_file(path: &str, bytes: &[u8]) -> Result<(), String> {
 
 #[cfg(target_arch = "wasm32")]
 pub fn write_file(path: &str, _bytes: &[u8]) -> Result<(), String> {
-    Err(format!("{path}: files are saved through the browser on the web"))
+    Err(format!(
+        "{path}: files are saved through the browser on the web"
+    ))
 }
 
 #[cfg(target_arch = "wasm32")]
-pub fn open_path_with(path: &std::path::Path, _password: Option<&str>) -> Result<(Document, bool), String> {
-    Err(format!("{}: files are opened through the browser on the web", path.display()))
+pub fn open_path_with(
+    path: &std::path::Path,
+    _password: Option<&str>,
+) -> Result<(Document, bool), String> {
+    Err(format!(
+        "{}: files are opened through the browser on the web",
+        path.display()
+    ))
 }
 
 #[cfg(target_arch = "wasm32")]
-pub fn open_path_in(path: &std::path::Path, password: Option<&str>, _region: &ew_geom::Region) -> Result<(Document, bool), String> {
+pub fn open_path_in(
+    path: &std::path::Path,
+    password: Option<&str>,
+    _region: &ew_geom::Region,
+) -> Result<(Document, bool), String> {
     open_path_with(path, password)
 }
 
@@ -791,15 +995,28 @@ pub fn save_path(path: &std::path::Path, doc: &Document) -> Result<(), String> {
 
 /// [`save_path`], encrypted with `password` as [`save_bytes_with`] does.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn save_path_with(path: &std::path::Path, doc: &Document, password: Option<&str>, opts: &ExportOptions) -> Result<(), String> {
+pub fn save_path_with(
+    path: &std::path::Path,
+    doc: &Document,
+    password: Option<&str>,
+    opts: &ExportOptions,
+) -> Result<(), String> {
     crate::file_access::check_write(&path.to_string_lossy())?;
     let bytes = save_bytes_with(&path.to_string_lossy(), doc, password, opts)?;
     safe_save::write(path, &bytes).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 #[cfg(target_arch = "wasm32")]
-pub fn save_path_with(path: &std::path::Path, _doc: &Document, _password: Option<&str>, _opts: &ExportOptions) -> Result<(), String> {
-    Err(format!("{}: files are saved through the browser on the web", path.display()))
+pub fn save_path_with(
+    path: &std::path::Path,
+    _doc: &Document,
+    _password: Option<&str>,
+    _opts: &ExportOptions,
+) -> Result<(), String> {
+    Err(format!(
+        "{}: files are saved through the browser on the web",
+        path.display()
+    ))
 }
 
 /// Decode text bytes: UTF-8 (with or without BOM), UTF-16 LE/BE (BOM or sniffed), else the

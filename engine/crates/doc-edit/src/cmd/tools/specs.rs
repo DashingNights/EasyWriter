@@ -7,8 +7,8 @@ use super::autocorrect::autocorrect_options;
 use super::compare::{COMPARE_PARAMS, RESTORE_PARAMS, compare, restore_version};
 use super::inspect::{accessibility, inspect_doc};
 use super::{
-    Block, CharProps, CmdError, CommandSpec, InlineObject, Paragraph, Selection, StoryRef, Value, delete_selection, json, p, para_block,
-    sel_result,
+    Block, CharProps, CmdError, CommandSpec, InlineObject, Paragraph, Selection, StoryRef, Value,
+    delete_selection, json, p, para_block, sel_result,
 };
 
 /// Builds the tools, review, file and insertion command table: Repeat and macros; AutoCorrect,
@@ -274,13 +274,16 @@ pub fn specs() -> Vec<CommandSpec> {
             s.view.fit.clear();
             Ok(json!({"pageMovement": "vertical"}))
         })
+        .state(|s| (json!(!s.view.multi_page), Value::Null))
         .pure(),
+        // Super's document view reads this state and lays the pages out in one row while it holds.
         CommandSpec::new("view.sideToSide", "Side to Side", "View › Page Movement", |s, _| {
             s.view.multi_page = true;
             s.view.single_column = false;
             s.view.fit = "multiplePages".into();
             Ok(json!({"pageMovement": "sideToSide"}))
         })
+        .state(|s| (json!(s.view.multi_page), Value::Null))
         .pure(),
     ]
 }

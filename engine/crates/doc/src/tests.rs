@@ -23,16 +23,33 @@ fn word_count_includes_numbered_list_labels_but_not_bullets() {
     let bul_id = d.numbering_mut().add_list(ListKind::Bullet);
 
     let mut p1 = Paragraph::with_text("Apple", CharProps::default());
-    p1.props.numbering = Some(props::NumRef { num: num_id, level: 0 });
+    p1.props.numbering = Some(props::NumRef {
+        num: num_id,
+        level: 0,
+    });
     let mut p2 = Paragraph::with_text("Banana", CharProps::default());
-    p2.props.numbering = Some(props::NumRef { num: num_id, level: 0 });
+    p2.props.numbering = Some(props::NumRef {
+        num: num_id,
+        level: 0,
+    });
 
     let mut p3 = Paragraph::with_text("Cherry", CharProps::default());
-    p3.props.numbering = Some(props::NumRef { num: bul_id, level: 0 });
+    p3.props.numbering = Some(props::NumRef {
+        num: bul_id,
+        level: 0,
+    });
     let mut p4 = Paragraph::with_text("Date", CharProps::default());
-    p4.props.numbering = Some(props::NumRef { num: bul_id, level: 0 });
+    p4.props.numbering = Some(props::NumRef {
+        num: bul_id,
+        level: 0,
+    });
 
-    d.body = vec![Arc::new(Block::Para(p1)), Arc::new(Block::Para(p2)), Arc::new(Block::Para(p3)), Arc::new(Block::Para(p4))];
+    d.body = vec![
+        Arc::new(Block::Para(p1)),
+        Arc::new(Block::Para(p2)),
+        Arc::new(Block::Para(p3)),
+        Arc::new(Block::Para(p4)),
+    ];
 
     // Numbered items contribute 2 words each (label + text) = 4 words.
     // Bullet items contribute 1 word each (bullet marker is not a word + text) = 2 words.
@@ -45,14 +62,29 @@ fn word_count_includes_numbered_list_labels_but_not_bullets() {
 fn word_count_includes_numbered_labels_with_nothing_suffix() {
     let mut d = Document::new();
     let num_id = d.numbering_mut().add_list(ListKind::Numbered);
-    let aid = d.numbering.num(num_id).expect("list num exists").abstract_id;
-    let a = d.numbering_mut().abstracts.iter_mut().find(|a| a.id == aid).expect("abstract num exists");
+    let aid = d
+        .numbering
+        .num(num_id)
+        .expect("list num exists")
+        .abstract_id;
+    let a = d
+        .numbering_mut()
+        .abstracts
+        .iter_mut()
+        .find(|a| a.id == aid)
+        .expect("abstract num exists");
     a.levels[0].suffix = numbering::LevelSuffix::Nothing;
 
     let mut p1 = Paragraph::with_text("Apple", CharProps::default());
-    p1.props.numbering = Some(props::NumRef { num: num_id, level: 0 });
+    p1.props.numbering = Some(props::NumRef {
+        num: num_id,
+        level: 0,
+    });
     let mut p2 = Paragraph::with_text("Banana Cherry", CharProps::default());
-    p2.props.numbering = Some(props::NumRef { num: num_id, level: 0 });
+    p2.props.numbering = Some(props::NumRef {
+        num: num_id,
+        level: 0,
+    });
     d.body = vec![Arc::new(Block::Para(p1)), Arc::new(Block::Para(p2))];
 
     // Label "1." and text "Apple" must each be counted as a separate word (2 words),
@@ -65,7 +97,10 @@ fn word_count_includes_numbered_labels_with_nothing_suffix() {
 fn sections_and_section_mut() {
     let mut d = Document::from_text("a\nb\nc");
     if let Some(Block::Para(p)) = d.body.get_mut(0).map(Arc::make_mut) {
-        p.section = Some(Box::new(SectionProps { landscape: true, ..Default::default() }));
+        p.section = Some(Box::new(SectionProps {
+            landscape: true,
+            ..Default::default()
+        }));
     }
     let s = d.sections();
     assert_eq!(s.len(), 2);
@@ -122,7 +157,8 @@ fn media_keys_skip_taken_names_once() {
     let mut d = Document::new();
     // A file whose media already use the names add_media would pick next.
     for i in 2..2002u32 {
-        d.media.insert(format!("image{i}.png"), Arc::new(i.to_le_bytes().to_vec()));
+        d.media
+            .insert(format!("image{i}.png"), Arc::new(i.to_le_bytes().to_vec()));
     }
     assert_eq!(d.add_media(vec![0], "png"), "image2002.png");
     assert_eq!(d.add_media(vec![1], "png"), "image2003.png");
@@ -135,10 +171,23 @@ fn free_ids_skip_taken_ones_instead_of_overflowing() {
     assert_eq!(free_id(Some(7), [3, 7].into_iter(), 1), Some(8));
     assert_eq!(free_id(Some(0), [0].into_iter(), 1), Some(1));
     // A file used the largest id: the lowest free one, not a wrapped 0 or a taken id.
-    assert_eq!(free_id(Some(u32::MAX), [1, 2, 4, u32::MAX].into_iter(), 1), Some(3));
-    assert_eq!(free_id(Some(u32::MAX), [u32::MAX, 1, 0, 1].into_iter(), 0), Some(2));
+    assert_eq!(
+        free_id(Some(u32::MAX), [1, 2, 4, u32::MAX].into_iter(), 1),
+        Some(3)
+    );
+    assert_eq!(
+        free_id(Some(u32::MAX), [u32::MAX, 1, 0, 1].into_iter(), 0),
+        Some(2)
+    );
     // Every id from `min` up taken: none, rather than a duplicate.
-    assert_eq!(free_id(Some(u32::MAX), [u32::MAX, u32::MAX - 1, u32::MAX - 2].into_iter(), u32::MAX - 2), None);
+    assert_eq!(
+        free_id(
+            Some(u32::MAX),
+            [u32::MAX, u32::MAX - 1, u32::MAX - 2].into_iter(),
+            u32::MAX - 2
+        ),
+        None
+    );
 }
 
 #[test]
@@ -146,8 +195,18 @@ fn parts_and_lists_after_the_largest_ids_take_free_ones() {
     // A file can carry any ids, 0 and u32::MAX included; new ones must not overflow or replace them.
     let mut d = Document::new();
     for id in [0, 1, u32::MAX] {
-        let blocks = vec![para_block(Paragraph::with_text(&id.to_string(), CharProps::default()))];
-        d.parts.insert(id, Part { kind: PartKind::Header, blocks, ..Default::default() });
+        let blocks = vec![para_block(Paragraph::with_text(
+            &id.to_string(),
+            CharProps::default(),
+        ))];
+        d.parts.insert(
+            id,
+            Part {
+                kind: PartKind::Header,
+                blocks,
+                ..Default::default()
+            },
+        );
     }
     let parts = d.parts.clone();
     assert_eq!(d.try_add_part(PartKind::Comment, Vec::new()), Ok(2));
@@ -163,10 +222,16 @@ fn parts_and_lists_after_the_largest_ids_take_free_ones() {
     let lists = n.clone();
     let num = n.try_add_list(ListKind::Numbered).unwrap();
     assert_eq!((num, n.num(num).map(|x| x.abstract_id)), (2, Some(1)));
-    assert_eq!(n.abstract_of(num).map(|a| &a.levels), Some(&numbering::levels_for(ListKind::Numbered)));
+    assert_eq!(
+        n.abstract_of(num).map(|a| &a.levels),
+        Some(&numbering::levels_for(ListKind::Numbered))
+    );
     assert_eq!(n.restart(num), Some(3));
     assert_eq!(n.num(3).map(|x| x.abstract_id), Some(1));
-    assert_eq!((&n.abstracts[..2], &n.nums[..2]), (&lists.abstracts[..], &lists.nums[..]));
+    assert_eq!(
+        (&n.abstracts[..2], &n.nums[..2]),
+        (&lists.abstracts[..], &lists.nums[..])
+    );
 }
 
 #[test]
@@ -174,7 +239,8 @@ fn clone_is_shallow() {
     let d = Document::from_text("a\nb");
     let mut e = d.clone();
     assert!(Arc::ptr_eq(&d.body[0], &e.body[0]));
-    e.insert_text(&Pos::body(1, 0), "x", &CharProps::default()).unwrap();
+    e.insert_text(&Pos::body(1, 0), "x", &CharProps::default())
+        .unwrap();
     assert!(Arc::ptr_eq(&d.body[0], &e.body[0]));
     assert!(!Arc::ptr_eq(&d.body[1], &e.body[1]));
     assert_eq!(d.plain_text(StoryRef::Body), "a\nb");
@@ -188,11 +254,13 @@ fn same_content_sees_every_change() {
     assert!(d.same_content(&d.clone()), "a copy is the same document");
     // The text changed.
     let mut e = d.clone();
-    e.insert_text(&Pos::body(0, 0), "x", &CharProps::default()).unwrap();
+    e.insert_text(&Pos::body(0, 0), "x", &CharProps::default())
+        .unwrap();
     assert!(!d.same_content(&e), "the text changed");
     // The formatting changed.
     let mut e = d.clone();
-    e.format_range(&Pos::body(0, 0), &Pos::body(0, 5), &|c| c.bold = Some(true)).unwrap();
+    e.format_range(&Pos::body(0, 0), &Pos::body(0, 5), &|c| c.bold = Some(true))
+        .unwrap();
     assert!(!d.same_content(&e), "the formatting changed");
     // The styles changed.
     let mut e = d.clone();
@@ -220,11 +288,21 @@ fn same_content_sees_every_change() {
     assert!(!d.same_content(&e), "a picture was added");
     // A revision was recorded.
     let mut e = d.clone();
-    e.revisions.push(Revision::new(RevisionKind::Insert, "Mira", "2026-10-23T00:00:00Z"));
+    e.add_revision(Revision::new(
+        RevisionKind::Insert,
+        "Mira",
+        "2026-10-23T00:00:00Z",
+    ));
     assert!(!d.same_content(&e), "a revision was recorded");
     // A comment was added.
     let mut e = d.clone();
-    e.comments.insert(1, Comment { author: "Mira".into(), ..Default::default() });
+    e.comments.insert(
+        1,
+        Comment {
+            author: "Mira".into(),
+            ..Default::default()
+        },
+    );
     assert!(!d.same_content(&e), "a comment was added");
     // A paragraph that was marked as changed but holds the same content is the same.
     let mut e = d.clone();
@@ -232,28 +310,40 @@ fn same_content_sees_every_change() {
     assert!(d.same_content(&e), "the paragraph only changed its counter");
     // A table copied for an edit: the same until a cell's content changes.
     let mut d = Document::from_text("Hello");
-    d.body.insert(0, Arc::new(Block::Table(Table::new(2, 2, 200.0))));
+    d.body
+        .insert(0, Arc::new(Block::Table(Table::new(2, 2, 200.0))));
     let mut e = d.clone();
     Arc::make_mut(&mut e.body[0]);
     assert!(!Arc::ptr_eq(&d.body[0], &e.body[0]));
     assert!(d.same_content(&e), "the table was only copied");
-    let Block::Table(t) = Arc::make_mut(&mut e.body[0]) else { panic!("a table") };
+    let Block::Table(t) = Arc::make_mut(&mut e.body[0]) else {
+        panic!("a table")
+    };
     t.rows[1].cells[1].blocks[0] = para_block(Paragraph::with_text("x", CharProps::default()));
     assert!(!d.same_content(&e), "a cell's text changed");
     // A building block was added.
     let mut e = d.clone();
-    e.glossary.push(BuildingBlock { name: "Sign-off".into(), ..Default::default() });
+    e.glossary.push(BuildingBlock {
+        name: "Sign-off".into(),
+        ..Default::default()
+    });
     assert!(!d.same_content(&e), "a building block was added");
 }
 
 #[test]
 fn json_round_trip() {
     let mut d = Document::from_text("Hello\nWorld");
-    d.format_range(&Pos::body(0, 0), &Pos::body(0, 5), &|c| c.bold = Some(true)).unwrap();
+    d.format_range(&Pos::body(0, 0), &Pos::body(0, 5), &|c| c.bold = Some(true))
+        .unwrap();
     let j = serde_json::to_string(&d).unwrap();
     let back: Document = serde_json::from_str(&j).unwrap();
     assert_eq!(back.plain_text(StoryRef::Body), "Hello\nWorld");
-    assert_eq!(back.para(StoryRef::Body, &Path::top(0)).unwrap().runs[0].props.bold, Some(true));
+    assert_eq!(
+        back.para(StoryRef::Body, &Path::top(0)).unwrap().runs[0]
+            .props
+            .bold,
+        Some(true)
+    );
 }
 
 #[test]
@@ -268,23 +358,27 @@ fn ensure_nonempty_repairs() {
 #[test]
 fn text_box_anchor_finds_the_owning_shape() {
     let mut d = Document::from_text("Before after");
-    let id = d.add_part(PartKind::TextBox, vec![para_block(Paragraph::with_text("Inside", CharProps::default()))]);
-    let shape = |story| InlineObject::Shape {
-        kind: para::ShapeKind::TextBox,
-        w: 144.0,
-        h: 72.0,
-        fill: None,
-        stroke: None,
-        stroke_width: 0.75,
-        float: Default::default(),
-        story,
-        freeform: None,
-        effects: Default::default(),
-        extra: Default::default(),
+    let id = d.add_part(
+        PartKind::TextBox,
+        vec![para_block(Paragraph::with_text(
+            "Inside",
+            CharProps::default(),
+        ))],
+    );
+    let shape = |story| {
+        crate::shape::Legacy {
+            kind: para::ShapeKind::TextBox,
+            stroke_width: 0.75,
+            ..Default::default()
+        }
+        .into_object(144.0, 72.0, Default::default(), story)
     };
     // A plain shape before it doesn't count.
-    d.insert_object(&Pos::body(0, 0), shape(None), &CharProps::default()).unwrap();
-    let end = d.insert_object(&Pos::body(0, 10), shape(Some(id)), &CharProps::default()).unwrap();
+    d.insert_object(&Pos::body(0, 0), shape(None), &CharProps::default())
+        .unwrap();
+    let end = d
+        .insert_object(&Pos::body(0, 10), shape(Some(id)), &CharProps::default())
+        .unwrap();
     assert_eq!(d.text_box_anchor(id), Some(end));
     assert_eq!(d.text_box_anchor(id + 1), None);
 }
@@ -292,18 +386,13 @@ fn text_box_anchor_finds_the_owning_shape() {
 #[test]
 fn word_count_including_notes_counts_used_boxes_and_notes_only() {
     let mut d = Document::from_text("one two");
-    let shape = |story| InlineObject::Shape {
-        kind: para::ShapeKind::TextBox,
-        w: 144.0,
-        h: 72.0,
-        fill: None,
-        stroke: None,
-        stroke_width: 0.75,
-        float: Default::default(),
-        story: Some(story),
-        freeform: None,
-        effects: Default::default(),
-        extra: Default::default(),
+    let shape = |story| {
+        crate::shape::Legacy {
+            kind: para::ShapeKind::TextBox,
+            stroke_width: 0.75,
+            ..Default::default()
+        }
+        .into_object(144.0, 72.0, Default::default(), Some(story))
     };
     let para_of = |t: &str| vec![para_block(Paragraph::with_text(t, CharProps::default()))];
     let boxed = d.add_part(PartKind::TextBox, para_of("three four"));
@@ -313,58 +402,85 @@ fn word_count_including_notes_counts_used_boxes_and_notes_only() {
     d.add_part(PartKind::TextBox, para_of("orphan words here"));
     d.add_part(PartKind::Header, para_of("header words"));
     d.add_part(PartKind::Comment, para_of("comment words"));
-    d.insert_object(&Pos::body(0, 3), shape(boxed), &CharProps::default()).unwrap();
-    d.insert_object(&Pos { story: StoryRef::Part(boxed), path: Path::top(0), off: 0 }, shape(nested), &CharProps::default()).unwrap();
+    d.insert_object(&Pos::body(0, 3), shape(boxed), &CharProps::default())
+        .unwrap();
+    d.insert_object(
+        &Pos {
+            story: StoryRef::Part(boxed),
+            path: Path::top(0),
+            off: 0,
+        },
+        shape(nested),
+        &CharProps::default(),
+    )
+    .unwrap();
     d.insert_object(
         &Pos::body(0, 0),
-        InlineObject::NoteRef { kind: para::NoteKind::Footnote, id: note, custom: String::new() },
+        InlineObject::NoteRef {
+            kind: para::NoteKind::Footnote,
+            id: note,
+            custom: String::new(),
+        },
         &CharProps::default(),
     )
     .unwrap();
     // A box pointing at a header doesn't make the header count.
-    let hdr = d.parts.iter().find(|(_, p)| p.kind == PartKind::Header).map(|(k, _)| *k).unwrap();
-    d.insert_object(&Pos::body(0, 0), shape(hdr), &CharProps::default()).unwrap();
+    let hdr = d
+        .parts
+        .iter()
+        .find(|(_, p)| p.kind == PartKind::Header)
+        .map(|(k, _)| *k)
+        .unwrap();
+    d.insert_object(&Pos::body(0, 0), shape(hdr), &CharProps::default())
+        .unwrap();
     assert_eq!(d.word_count(), 2);
     assert_eq!(d.word_count_including_notes(), 7);
-    assert_eq!(d.counted_stories(), vec![StoryRef::Body, StoryRef::Part(note), StoryRef::Part(boxed), StoryRef::Part(nested)]);
+    assert_eq!(
+        d.counted_stories(),
+        vec![
+            StoryRef::Body,
+            StoryRef::Part(note),
+            StoryRef::Part(boxed),
+            StoryRef::Part(nested)
+        ]
+    );
 }
 
 #[test]
 fn counted_stories_survive_self_nested_boxes() {
     let mut d = Document::from_text("a");
-    let id = d.add_part(PartKind::TextBox, vec![para_block(Paragraph::with_text("b", CharProps::default()))]);
-    let shape = InlineObject::Shape {
+    let id = d.add_part(
+        PartKind::TextBox,
+        vec![para_block(Paragraph::with_text("b", CharProps::default()))],
+    );
+    let shape = crate::shape::Legacy {
         kind: para::ShapeKind::TextBox,
-        w: 10.0,
-        h: 10.0,
-        fill: None,
-        stroke: None,
-        stroke_width: 0.0,
-        float: Default::default(),
-        story: Some(id),
-        freeform: None,
-        effects: Default::default(),
-        extra: Default::default(),
-    };
-    d.insert_object(&Pos::body(0, 0), shape.clone(), &CharProps::default()).unwrap();
-    d.insert_object(&Pos { story: StoryRef::Part(id), path: Path::top(0), off: 0 }, shape, &CharProps::default()).unwrap();
+        ..Default::default()
+    }
+    .into_object(10.0, 10.0, Default::default(), Some(id));
+    d.insert_object(&Pos::body(0, 0), shape.clone(), &CharProps::default())
+        .unwrap();
+    d.insert_object(
+        &Pos {
+            story: StoryRef::Part(id),
+            path: Path::top(0),
+            off: 0,
+        },
+        shape,
+        &CharProps::default(),
+    )
+    .unwrap();
     assert_eq!(d.word_count_including_notes(), 2);
 }
 
 #[test]
 fn prune_text_boxes_drops_only_unshown_ones() {
-    let shape = |story| InlineObject::Shape {
-        kind: para::ShapeKind::TextBox,
-        w: 50.0,
-        h: 20.0,
-        fill: None,
-        stroke: None,
-        stroke_width: 0.0,
-        float: Default::default(),
-        story: Some(story),
-        freeform: None,
-        effects: Default::default(),
-        extra: Default::default(),
+    let shape = |story| {
+        crate::shape::Legacy {
+            kind: para::ShapeKind::TextBox,
+            ..Default::default()
+        }
+        .into_object(50.0, 20.0, Default::default(), Some(story))
     };
     let para_of = |t: &str| vec![para_block(Paragraph::with_text(t, CharProps::default()))];
     let mut d = Document::from_text("body");
@@ -375,11 +491,19 @@ fn prune_text_boxes_drops_only_unshown_ones() {
     let orphan_child = d.add_part(PartKind::TextBox, para_of("inside the deleted box"));
     let hdr = d.add_part(PartKind::Header, para_of("header"));
     let in_header = d.add_part(PartKind::TextBox, para_of("box in the header"));
-    d.insert_object(&Pos::body(0, 0), shape(shown), &CharProps::default()).unwrap();
-    let at = |id| Pos { story: StoryRef::Part(id), path: Path::top(0), off: 0 };
-    d.insert_object(&at(shown), shape(nested), &CharProps::default()).unwrap();
-    d.insert_object(&at(orphan), shape(orphan_child), &CharProps::default()).unwrap();
-    d.insert_object(&at(hdr), shape(in_header), &CharProps::default()).unwrap();
+    d.insert_object(&Pos::body(0, 0), shape(shown), &CharProps::default())
+        .unwrap();
+    let at = |id| Pos {
+        story: StoryRef::Part(id),
+        path: Path::top(0),
+        off: 0,
+    };
+    d.insert_object(&at(shown), shape(nested), &CharProps::default())
+        .unwrap();
+    d.insert_object(&at(orphan), shape(orphan_child), &CharProps::default())
+        .unwrap();
+    d.insert_object(&at(hdr), shape(in_header), &CharProps::default())
+        .unwrap();
     assert_eq!(d.prune_text_boxes(), 2);
     let kept: Vec<u32> = d.parts.keys().copied().collect();
     assert_eq!(kept, vec![shown, nested, hdr, in_header]);
@@ -397,19 +521,15 @@ fn nested_tables(levels: usize, blocks: Blocks) -> Blocks {
 
 /// A paragraph showing text box story `story` (drawing id `id`).
 fn box_para(story: u32, id: u32) -> Blocks {
-    let shape = InlineObject::Shape {
+    let shape = crate::shape::Legacy {
         kind: para::ShapeKind::TextBox,
-        w: 50.0,
-        h: 20.0,
-        fill: None,
-        stroke: None,
-        stroke_width: 0.0,
-        float: Default::default(),
-        story: Some(story),
-        freeform: None,
-        effects: Default::default(),
-        extra: connector::ShapeExtra { id, ..Default::default() },
-    };
+        extra: crate::shape::LegacyExtra {
+            id,
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+    .into_object(50.0, 20.0, Default::default(), Some(story));
     let mut p = Paragraph::with_text("cell", CharProps::default());
     p.insert_object(0, shape, &CharProps::default()).unwrap();
     vec![para_block(p)]
@@ -438,7 +558,16 @@ fn text_boxes_shown_from_deeply_nested_tables_are_kept() {
     assert_eq!(d.prune_text_boxes(), 0);
     // Counted in reading order, the nested box after its own; new drawing ids above the deep one.
     let part = StoryRef::Part;
-    assert_eq!(d.counted_stories(), vec![StoryRef::Body, part(at_17), part(at_40), part(outer), part(inner)]);
+    assert_eq!(
+        d.counted_stories(),
+        vec![
+            StoryRef::Body,
+            part(at_17),
+            part(at_40),
+            part(outer),
+            part(inner)
+        ]
+    );
     assert_eq!(d.next_shape_id(), 8);
 }
 
@@ -460,43 +589,59 @@ fn a_deeply_nested_table_is_copied_with_its_text_boxes() {
     e.insert_fragment(&end, &frag).unwrap();
     let mut shown = Vec::new();
     e.objects_in_reading_order(&mut |o| shown.extend(o.text_box()));
-    let texts: Vec<String> = shown.iter().map(|id| e.plain_text(StoryRef::Part(*id))).collect();
+    let texts: Vec<String> = shown
+        .iter()
+        .map(|id| e.plain_text(StoryRef::Part(*id)))
+        .collect();
     assert_eq!(texts, vec!["its own box", "deep box"]);
 }
 
 #[test]
 fn notes_in_text_box_follow_nested_boxes_once() {
-    let shape = |story| InlineObject::Shape {
-        kind: para::ShapeKind::TextBox,
-        w: 50.0,
-        h: 20.0,
-        fill: None,
-        stroke: None,
-        stroke_width: 0.0,
-        float: Default::default(),
-        story: Some(story),
-        freeform: None,
-        effects: Default::default(),
-        extra: Default::default(),
+    let shape = |story| {
+        crate::shape::Legacy {
+            kind: para::ShapeKind::TextBox,
+            ..Default::default()
+        }
+        .into_object(50.0, 20.0, Default::default(), Some(story))
     };
-    let note = |id| InlineObject::NoteRef { kind: para::NoteKind::Footnote, id, custom: String::new() };
+    let note = |id| InlineObject::NoteRef {
+        kind: para::NoteKind::Footnote,
+        id,
+        custom: String::new(),
+    };
     let mut d = Document::new();
     let outer = d.add_part(PartKind::TextBox, vec![para_block(Paragraph::new())]);
     let inner = d.add_part(PartKind::TextBox, vec![para_block(Paragraph::new())]);
-    let (n1, n2) = (d.add_part(PartKind::Footnote, Vec::new()), d.add_part(PartKind::Footnote, Vec::new()));
-    let at = |id| Pos { story: StoryRef::Part(id), path: Path::top(0), off: 0 };
+    let (n1, n2) = (
+        d.add_part(PartKind::Footnote, Vec::new()),
+        d.add_part(PartKind::Footnote, Vec::new()),
+    );
+    let at = |id| Pos {
+        story: StoryRef::Part(id),
+        path: Path::top(0),
+        off: 0,
+    };
     // outer: [note n1][box inner][box outer (itself)]; inner: [note n2]
-    d.insert_object(&at(outer), shape(outer), &CharProps::default()).unwrap();
-    d.insert_object(&at(outer), shape(inner), &CharProps::default()).unwrap();
-    d.insert_object(&at(outer), note(n1), &CharProps::default()).unwrap();
-    d.insert_object(&at(inner), note(n2), &CharProps::default()).unwrap();
+    d.insert_object(&at(outer), shape(outer), &CharProps::default())
+        .unwrap();
+    d.insert_object(&at(outer), shape(inner), &CharProps::default())
+        .unwrap();
+    d.insert_object(&at(outer), note(n1), &CharProps::default())
+        .unwrap();
+    d.insert_object(&at(inner), note(n2), &CharProps::default())
+        .unwrap();
     assert_eq!(d.notes_in_text_box(outer), vec![n1, n2]);
     assert_eq!(d.notes_in_text_box(inner), vec![n2]);
     assert!(d.notes_in_text_box(n1).is_empty(), "not a text box");
 }
 
 fn fs(instr: &str) -> InlineObject {
-    InlineObject::FieldStart { instr: instr.into(), locked: false, dirty: false }
+    InlineObject::FieldStart {
+        instr: instr.into(),
+        locked: false,
+        dirty: false,
+    }
 }
 
 #[test]
@@ -505,13 +650,17 @@ fn field_ranges_pair_across_paragraphs_and_nest() {
     let c = CharProps::default();
     // Citation in paragraph 0: "See ␣[cite](Smith 2020)␣." with a nested field inside.
     let p0 = d.para_mut(StoryRef::Body, &Path::top(0)).unwrap();
-    p0.insert_object(4, fs("ADDIN ZOTERO_ITEM CSL_CITATION {}"), &c).unwrap();
+    p0.insert_object(4, fs("ADDIN ZOTERO_ITEM CSL_CITATION {}"), &c)
+        .unwrap();
     let n = p0.insert_text(7, "(Smith 2020)", &c).unwrap();
     p0.insert_object(7 + n, InlineObject::FieldEnd, &c).unwrap();
     p0.insert_object(7, fs("ADDIN inner"), &c).unwrap();
     p0.insert_object(10, InlineObject::FieldEnd, &c).unwrap();
     // Bibliography from paragraph 1 to the end of paragraph 2.
-    d.para_mut(StoryRef::Body, &Path::top(1)).unwrap().insert_object(0, fs("ADDIN ZOTERO_BIBL {} CSL_BIBLIOGRAPHY"), &c).unwrap();
+    d.para_mut(StoryRef::Body, &Path::top(1))
+        .unwrap()
+        .insert_object(0, fs("ADDIN ZOTERO_BIBL {} CSL_BIBLIOGRAPHY"), &c)
+        .unwrap();
     let p2 = d.para_mut(StoryRef::Body, &Path::top(2)).unwrap();
     let end = p2.len();
     p2.insert_object(end, InlineObject::FieldEnd, &c).unwrap();
@@ -526,7 +675,10 @@ fn field_ranges_pair_across_paragraphs_and_nest() {
     assert!(!d.has_unbalanced_field_ranges());
     assert_eq!(d.balance_field_ranges(), 0);
     // Markers contribute no text.
-    assert_eq!(d.plain_text(StoryRef::Body), "See (Smith 2020).\nBib one\nBib two");
+    assert_eq!(
+        d.plain_text(StoryRef::Body),
+        "See (Smith 2020).\nBib one\nBib two"
+    );
 }
 
 #[test]
@@ -538,7 +690,10 @@ fn orphan_field_markers_are_removed() {
     // OBJ is three bytes: "␣a[x]b]" → start after "␣a", end after "b".
     p0.insert_object(4, fs("ADDIN x"), &c).unwrap();
     p0.insert_object(8, InlineObject::FieldEnd, &c).unwrap();
-    d.para_mut(StoryRef::Body, &Path::top(1)).unwrap().insert_object(1, fs("ADDIN open"), &c).unwrap();
+    d.para_mut(StoryRef::Body, &Path::top(1))
+        .unwrap()
+        .insert_object(1, fs("ADDIN open"), &c)
+        .unwrap();
     assert!(d.has_unbalanced_field_ranges());
     assert_eq!(d.balance_field_ranges(), 2);
     assert!(!d.has_unbalanced_field_ranges());
@@ -567,7 +722,10 @@ fn custom_props_set_get_remove() {
 fn para_of_objects(objs: Vec<InlineObject>) -> Paragraph {
     let mut p = Paragraph::new();
     p.text = para::OBJ.to_string().repeat(objs.len());
-    p.runs = vec![Run { len: p.text.len(), props: CharProps::default() }];
+    p.runs = vec![Run {
+        len: p.text.len(),
+        props: CharProps::default(),
+    }];
     p.objects = objs;
     p
 }
@@ -580,9 +738,15 @@ fn object_walks_are_linear_in_the_paragraph() {
     let w = para::OBJ.len_utf8();
     let mut objs: Vec<InlineObject> = Vec::new();
     for i in 0..n {
-        objs.push(InlineObject::BookmarkStart { name: format!("b{i}") });
+        objs.push(InlineObject::BookmarkStart {
+            name: format!("b{i}"),
+        });
         objs.push(fs("ADDIN x"));
-        objs.push(InlineObject::PermStart { id: i, group: "everyone".into(), editor: String::new() });
+        objs.push(InlineObject::PermStart {
+            id: i,
+            group: "everyone".into(),
+            editor: String::new(),
+        });
     }
     // Ranges close in the order they opened (the worst case for a backwards search).
     for i in 0..n {
@@ -596,7 +760,10 @@ fn object_walks_are_linear_in_the_paragraph() {
     assert_eq!(d.field_ranges(StoryRef::Body).len(), n as usize);
     let perms = d.perm_ranges();
     assert_eq!(perms.len(), n as usize);
-    assert!(perms.iter().all(|r| r.end.off > r.start.off), "every range closed by its own end");
+    assert!(
+        perms.iter().all(|r| r.end.off > r.start.off),
+        "every range closed by its own end"
+    );
     assert_eq!(d.text_box_anchor(7), None);
     // A caret before a long row of field ends moves past all of them.
     let first_end = 3 * n as usize * w;
@@ -610,8 +777,15 @@ fn object_walks_are_linear_in_the_paragraph() {
     let t = std::time::Instant::now();
     assert_eq!(d.past_field_ends(&Pos::body(0, 0)).off, n as usize * w);
     // Typing at the end of a row of block-level control starts.
-    let block = ContentControl { block: true, ..Default::default() };
-    let starts: Vec<InlineObject> = (0..n).map(|_| InlineObject::ControlStart { control: Box::new(block.clone()) }).collect();
+    let block = ContentControl {
+        block: true,
+        ..Default::default()
+    };
+    let starts: Vec<InlineObject> = (0..n)
+        .map(|_| InlineObject::ControlStart {
+            control: Box::new(block.clone()),
+        })
+        .collect();
     d.body = vec![Arc::new(Block::Para(para_of_objects(starts)))];
     let end = Pos::body(0, n as usize * w);
     assert_eq!(d.typing_pos(&end), end);
@@ -622,7 +796,11 @@ fn object_walks_are_linear_in_the_paragraph() {
 fn deleting_across_many_lone_control_markers_is_not_quadratic() {
     // A millisecond now; the old delete took 18 s at 1,500 markers and 114 s at 3,000.
     let n = 3_000;
-    let starts: Vec<InlineObject> = (0..n).map(|_| InlineObject::ControlStart { control: Box::default() }).collect();
+    let starts: Vec<InlineObject> = (0..n)
+        .map(|_| InlineObject::ControlStart {
+            control: Box::default(),
+        })
+        .collect();
     let mut d = Document::from_text("before\n\nafter");
     d.body[1] = Arc::new(Block::Para(para_of_objects(starts)));
     let t = std::time::Instant::now();
@@ -636,19 +814,35 @@ fn deleting_across_many_lone_control_markers_is_not_quadratic() {
 fn control_markers_kept_are_sorted() {
     // `delete_range` groups the kept markers by paragraph and binary-searches each group, so
     // `kept_control_markers` must hand them over sorted and without repeats (review of #3874).
-    let start = || InlineObject::ControlStart { control: Box::default() };
+    let start = || InlineObject::ControlStart {
+        control: Box::default(),
+    };
     let mut d = Document::from_text("before");
     // Controls open and close across paragraphs: 1 closes the one 0 opens, 3 the one 2 opens…
     for i in 0..12 {
-        let objs = if i % 2 == 0 { vec![start(), start()] } else { vec![InlineObject::ControlEnd, InlineObject::ControlEnd] };
+        let objs = if i % 2 == 0 {
+            vec![start(), start()]
+        } else {
+            vec![InlineObject::ControlEnd, InlineObject::ControlEnd]
+        };
         d.body.push(Arc::new(Block::Para(para_of_objects(objs))));
     }
-    d.body.push(Arc::new(Block::Para(Paragraph::with_text("after", CharProps::default()))));
+    d.body.push(Arc::new(Block::Para(Paragraph::with_text(
+        "after",
+        CharProps::default(),
+    ))));
     let w = para::OBJ.len_utf8();
-    for (a, b) in [(Pos::body(2, w), Pos::body(11, w)), (Pos::body(1, w), Pos::body(12, w)), (Pos::body(3, w), Pos::body(8, 0))] {
+    for (a, b) in [
+        (Pos::body(2, w), Pos::body(11, w)),
+        (Pos::body(1, w), Pos::body(12, w)),
+        (Pos::body(3, w), Pos::body(8, 0)),
+    ] {
         let kept = d.kept_control_markers(&a, &b);
         assert!(!kept.is_empty(), "{a:?}..{b:?}");
-        assert!(kept.windows(2).all(|p| p[0] < p[1]), "sorted, no repeats: {kept:?}");
+        assert!(
+            kept.windows(2).all(|p| p[0] < p[1]),
+            "sorted, no repeats: {kept:?}"
+        );
     }
 }
 
@@ -657,7 +851,12 @@ fn lone_table_open_markers_linear_time() {
     let mut d = Document::new();
     let mut t = Table::new(1, 1, 100.0);
     const COUNT: usize = 2_000;
-    t.controls.open = (0..COUNT).map(|i| ContentControl { tag: format!("ctrl_{i}"), ..Default::default() }).collect();
+    t.controls.open = (0..COUNT)
+        .map(|i| ContentControl {
+            tag: format!("ctrl_{i}"),
+            ..Default::default()
+        })
+        .collect();
     d.body.insert(0, Arc::new(Block::Table(t)));
 
     let mut paras = Vec::new();
@@ -677,8 +876,14 @@ fn lone_table_open_markers_linear_time() {
     let removed = d.balance_controls();
     assert_eq!(removed, COUNT);
     assert!(!d.has_unbalanced_controls());
-    assert!(timer.elapsed().as_secs_f32() < 10.0, "{:?}", timer.elapsed());
-    let Block::Table(tbl) = &*d.body[0] else { panic!("expected table") };
+    assert!(
+        timer.elapsed().as_secs_f32() < 10.0,
+        "{:?}",
+        timer.elapsed()
+    );
+    let Block::Table(tbl) = &*d.body[0] else {
+        panic!("expected table")
+    };
     assert!(tbl.controls.open.is_empty());
 }
 
@@ -686,11 +891,21 @@ fn lone_table_open_markers_linear_time() {
 fn lone_table_open_markers_mixed_tables_and_paired() {
     let mut d = Document::new();
     let mut t0 = Table::new(1, 1, 100.0);
-    t0.controls.open = (0..3).map(|i| ContentControl { tag: format!("t0_{i}"), ..Default::default() }).collect();
+    t0.controls.open = (0..3)
+        .map(|i| ContentControl {
+            tag: format!("t0_{i}"),
+            ..Default::default()
+        })
+        .collect();
     t0.controls.close = 1;
 
     let mut t1 = Table::new(1, 1, 100.0);
-    t1.controls.open = (0..2).map(|i| ContentControl { tag: format!("t1_{i}"), ..Default::default() }).collect();
+    t1.controls.open = (0..2)
+        .map(|i| ContentControl {
+            tag: format!("t1_{i}"),
+            ..Default::default()
+        })
+        .collect();
 
     d.body = vec![Arc::new(Block::Table(t0)), Arc::new(Block::Table(t1))];
 
@@ -699,18 +914,30 @@ fn lone_table_open_markers_mixed_tables_and_paired() {
     crate::control::orphans(&d.body, &mut Vec::new(), 0, &mut paras, &mut tables);
 
     assert_eq!(paras.len(), 0);
-    assert_eq!(tables, vec![(Path::top(0), 0, true), (Path::top(0), 1, true), (Path::top(1), 0, true), (Path::top(1), 1, true),]);
+    assert_eq!(
+        tables,
+        vec![
+            (Path::top(0), 0, true),
+            (Path::top(0), 1, true),
+            (Path::top(1), 0, true),
+            (Path::top(1), 1, true),
+        ]
+    );
 
     let removed = d.balance_controls();
     assert_eq!(removed, 4);
     assert!(!d.has_unbalanced_controls());
 
-    let Block::Table(res0) = &*d.body[0] else { panic!("expected table") };
+    let Block::Table(res0) = &*d.body[0] else {
+        panic!("expected table")
+    };
     assert_eq!(res0.controls.open.len(), 1);
     assert_eq!(res0.controls.open[0].tag, "t0_2");
     assert_eq!(res0.controls.close, 1);
 
-    let Block::Table(res1) = &*d.body[1] else { panic!("expected table") };
+    let Block::Table(res1) = &*d.body[1] else {
+        panic!("expected table")
+    };
     assert!(res1.controls.open.is_empty());
     assert_eq!(res1.controls.close, 0);
 }
@@ -727,27 +954,61 @@ fn a_style_separator_stays_at_the_paragraphs_end() {
     let st = crate::StyleSheet::builtin();
     let mut head = sep("Run-in heading.");
     let tail = head.split_off("Run-in".len()).unwrap();
-    assert!(!head.is_style_separator(&st) && head.mark.hidden.is_none(), "the new mark is a plain one: {:?}", head.mark);
+    assert!(
+        !head.is_style_separator(&st) && head.mark.hidden.is_none(),
+        "the new mark is a plain one: {:?}",
+        head.mark
+    );
     assert!(tail.is_style_separator(&st) && tail.mark.hidden == Some(true));
 
     let mut a = sep("Heading.");
     a.append(Paragraph::with_text(" Body.", Default::default()));
-    assert!(!a.is_style_separator(&st) && a.mark.hidden.is_none(), "deleting the separator joins them: {:?}", a.mark);
+    assert!(
+        !a.is_style_separator(&st) && a.mark.hidden.is_none(),
+        "deleting the separator joins them: {:?}",
+        a.mark
+    );
     let mut b = Paragraph::with_text("One", Default::default());
     b.append(sep(" two"));
-    assert!(b.is_style_separator(&st), "the second one's separator stays");
+    assert!(
+        b.is_style_separator(&st),
+        "the second one's separator stays"
+    );
     // A plain hidden mark, and a mark whose character style hides it, are the paragraph's mark too (sep-vanish-15 M6, M2).
-    for mark in [CharProps { hidden: Some(true), ..Default::default() }, CharProps { style: Some("SepBoth".into()), ..Default::default() }] {
+    for mark in [
+        CharProps {
+            hidden: Some(true),
+            ..Default::default()
+        },
+        CharProps {
+            style: Some("SepBoth".into()),
+            ..Default::default()
+        },
+    ] {
         let mut head = Paragraph::with_text("Head body", Default::default());
         head.mark = mark.clone();
         let tail = head.split_off("Head".len()).unwrap();
-        assert!((head.mark.hidden, &head.mark.style) == (None, &None) && (tail.mark.hidden, &tail.mark.style) == (mark.hidden, &mark.style), "split: {:?} {:?}", head.mark, tail.mark);
+        assert!(
+            (head.mark.hidden, &head.mark.style) == (None, &None)
+                && (tail.mark.hidden, &tail.mark.style) == (mark.hidden, &mark.style),
+            "split: {:?} {:?}",
+            head.mark,
+            tail.mark
+        );
         head.append(tail);
-        assert!((head.mark.hidden, &head.mark.style) == (mark.hidden, &mark.style), "joined again: {:?}", head.mark);
+        assert!(
+            (head.mark.hidden, &head.mark.style) == (mark.hidden, &mark.style),
+            "joined again: {:?}",
+            head.mark
+        );
         let mut c = Paragraph::with_text("Head", Default::default());
         c.mark = mark;
         c.append(Paragraph::with_text(" body", Default::default()));
-        assert!((c.mark.hidden, &c.mark.style) == (None, &None), "deleting the hidden mark joins them: {:?}", c.mark);
+        assert!(
+            (c.mark.hidden, &c.mark.style) == (None, &None),
+            "deleting the hidden mark joins them: {:?}",
+            c.mark
+        );
     }
 }
 
@@ -756,17 +1017,30 @@ fn a_style_separator_stays_at_the_paragraphs_end() {
 /// block and inline object of the samples as serde's derive did.
 #[test]
 fn every_sample_model_opens_and_saves_as_its_newest_sample() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../test/fixtures/engine-models");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../test/fixtures/engine-models");
     let mut samples: Vec<(String, u32, std::path::PathBuf)> = Vec::new();
     for entry in std::fs::read_dir(&dir).expect("the samples") {
         let path = entry.expect("an entry").path();
-        let Some(stem) = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".json")) else { continue };
-        let split = stem.rsplit_once('-').filter(|(_, v)| v.parse::<u32>().is_ok());
+        let Some(stem) = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.strip_suffix(".json"))
+        else {
+            continue;
+        };
+        let split = stem
+            .rsplit_once('-')
+            .filter(|(_, v)| v.parse::<u32>().is_ok());
         let (name, v) = split.unwrap_or(("", stem));
         let Ok(at) = v.parse::<u32>() else { continue };
         samples.push((name.to_string(), at, path));
     }
-    assert!(samples.len() > 100, "the samples are there: {}", samples.len());
+    assert!(
+        samples.len() > 100,
+        "the samples are there: {}",
+        samples.len()
+    );
     // The newest sample of each name: what every version of it saves to (test/engine-schema.test.mjs's golden).
     let mut newest: BTreeMap<&str, (u32, &std::path::Path)> = BTreeMap::new();
     for (name, at, path) in &samples {
@@ -777,11 +1051,18 @@ fn every_sample_model_opens_and_saves_as_its_newest_sample() {
     }
     for (name, at, path) in &samples {
         let (_, golden) = newest.get(name.as_str()).expect("a newest sample");
-        let mut doc: Document = serde_json::from_slice(&std::fs::read(path).expect("a sample")).expect("a sample opens");
+        let mut doc: Document = serde_json::from_slice(&std::fs::read(path).expect("a sample"))
+            .expect("a sample opens");
         doc.upgrade().expect("a sample upgrades");
         Ids::fill(&mut doc);
         let saved = doc.to_json().expect("a document saves");
-        assert_eq!(saved, std::fs::read(golden).expect("the newest sample"), "{} at {at} saves as {}", path.display(), golden.display());
+        assert_eq!(
+            saved,
+            std::fs::read(golden).expect("the newest sample"),
+            "{} at {at} saves as {}",
+            path.display(),
+            golden.display()
+        );
         let again: Document = serde_json::from_slice(&saved).expect("its own save opens");
         assert_eq!(doc, again, "{} at {at} reads back the same", path.display());
     }
@@ -792,28 +1073,56 @@ fn every_sample_model_opens_and_saves_as_its_newest_sample() {
 fn a_tag_after_another_key_opens_the_same_as_one_first() {
     let para = r#"{"kind":"para","text":"hi","runs":[]}"#;
     let reordered = r#"{"text":"hi","runs":[],"kind":"para"}"#;
-    assert_eq!(serde_json::from_str::<Block>(para).unwrap(), serde_json::from_str::<Block>(reordered).unwrap());
+    assert_eq!(
+        serde_json::from_str::<Block>(para).unwrap(),
+        serde_json::from_str::<Block>(reordered).unwrap()
+    );
     let table = r#"{"kind":"table","grid":[20.0],"rows":[]}"#;
     let reordered = r#"{"grid":[20.0],"rows":[],"kind":"table"}"#;
-    assert_eq!(serde_json::from_str::<Block>(table).unwrap(), serde_json::from_str::<Block>(reordered).unwrap());
+    assert_eq!(
+        serde_json::from_str::<Block>(table).unwrap(),
+        serde_json::from_str::<Block>(reordered).unwrap()
+    );
     let field = r#"{"type":"field","instr":"PAGE","result":"1"}"#;
     let reordered = r#"{"instr":"PAGE","result":"1","type":"field"}"#;
-    assert_eq!(serde_json::from_str::<InlineObject>(field).unwrap(), serde_json::from_str::<InlineObject>(reordered).unwrap());
-    let shape = r#"{"type":"shape","kind":"rectangle","w":10.0,"h":20.0,"fill":null,"stroke":null}"#;
-    let reordered = r#"{"kind":"rectangle","w":10.0,"h":20.0,"fill":null,"stroke":null,"type":"shape"}"#;
-    assert_eq!(serde_json::from_str::<InlineObject>(shape).unwrap(), serde_json::from_str::<InlineObject>(reordered).unwrap());
+    assert_eq!(
+        serde_json::from_str::<InlineObject>(field).unwrap(),
+        serde_json::from_str::<InlineObject>(reordered).unwrap()
+    );
+    let shape =
+        r#"{"type":"shape","kind":"rectangle","w":10.0,"h":20.0,"fill":null,"stroke":null}"#;
+    let reordered =
+        r#"{"kind":"rectangle","w":10.0,"h":20.0,"fill":null,"stroke":null,"type":"shape"}"#;
+    assert_eq!(
+        serde_json::from_str::<InlineObject>(shape).unwrap(),
+        serde_json::from_str::<InlineObject>(reordered).unwrap()
+    );
 }
 
 /// An unknown `kind` and a missing one are the errors serde's derive gave.
 #[test]
 fn an_unknown_or_missing_tag_is_the_error_it_was() {
-    let why = serde_json::from_str::<Block>(r#"{"kind":"bogus"}"#).unwrap_err().to_string();
-    assert!(why.starts_with("unknown variant `bogus`, expected one of `para`, `table`, `container`"), "{why}");
-    let why = serde_json::from_str::<InlineObject>(r#"{"type":"bogus","instr":"PAGE"}"#).unwrap_err().to_string();
-    assert!(why.starts_with("unknown variant `bogus`, expected one of `image`, `graphic`, `shape`"), "{why}");
-    let why = serde_json::from_str::<Block>(r#"{"text":"hi"}"#).unwrap_err().to_string();
+    let why = serde_json::from_str::<Block>(r#"{"kind":"bogus"}"#)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        why.starts_with("unknown variant `bogus`, expected one of `para`, `table`, `container`"),
+        "{why}"
+    );
+    let why = serde_json::from_str::<InlineObject>(r#"{"type":"bogus","instr":"PAGE"}"#)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        why.starts_with("unknown variant `bogus`, expected one of `image`, `graphic`, `shape`"),
+        "{why}"
+    );
+    let why = serde_json::from_str::<Block>(r#"{"text":"hi"}"#)
+        .unwrap_err()
+        .to_string();
     assert!(why.starts_with("missing field `kind`"), "{why}");
-    let why = serde_json::from_str::<InlineObject>(r#"{"instr":"PAGE"}"#).unwrap_err().to_string();
+    let why = serde_json::from_str::<InlineObject>(r#"{"instr":"PAGE"}"#)
+        .unwrap_err()
+        .to_string();
     assert!(why.starts_with("missing field `type`"), "{why}");
 }
 
@@ -825,30 +1134,133 @@ fn every_math_node_variant_reads_back() {
     let arg = || vec![MNode::Run(MRun::new("x"))];
     let nodes = [
         MNode::Run(MRun::new("x")),
-        MNode::Frac { kind: FracKind::NoBar, num: arg(), den: arg() },
-        MNode::Script { kind: ScriptKind::SubSup, base: arg(), sub: arg(), sup: arg() },
-        MNode::Rad { deg: arg(), deg_hide: true, e: arg() },
-        MNode::Nary { chr: '∑', lim_loc: Some(LimLoc::SubSup), grow: true, sub_hide: true, sup_hide: true, sub: arg(), sup: arg(), e: arg() },
-        MNode::Delim { beg: Some('('), end: Some(')'), sep: Some('|'), grow: false, shp_match: true, elems: vec![arg()] },
-        MNode::Func { name: arg(), e: arg() },
-        MNode::Lim { upper: true, e: arg(), lim: arg() },
-        MNode::Acc { chr: '\u{302}', e: arg() },
-        MNode::Bar { top: true, e: arg() },
-        MNode::BorderBox { hide: [true; 4], strike: [true; 4], e: arg() },
+        MNode::Frac {
+            kind: FracKind::NoBar,
+            num: arg(),
+            den: arg(),
+        },
+        MNode::Script {
+            kind: ScriptKind::SubSup,
+            base: arg(),
+            sub: arg(),
+            sup: arg(),
+        },
+        MNode::Rad {
+            deg: arg(),
+            deg_hide: true,
+            e: arg(),
+        },
+        MNode::Nary {
+            chr: '∑',
+            lim_loc: Some(LimLoc::SubSup),
+            grow: true,
+            sub_hide: true,
+            sup_hide: true,
+            sub: arg(),
+            sup: arg(),
+            e: arg(),
+        },
+        MNode::Delim {
+            beg: Some('('),
+            end: Some(')'),
+            sep: Some('|'),
+            grow: false,
+            shp_match: true,
+            elems: vec![arg()],
+        },
+        MNode::Func {
+            name: arg(),
+            e: arg(),
+        },
+        MNode::Lim {
+            upper: true,
+            e: arg(),
+            lim: arg(),
+        },
+        MNode::Acc {
+            chr: '\u{302}',
+            e: arg(),
+        },
+        MNode::Bar {
+            top: true,
+            e: arg(),
+        },
+        MNode::BorderBox {
+            hide: [true; 4],
+            strike: [true; 4],
+            e: arg(),
+        },
         MNode::Boxed { e: arg() },
-        MNode::GroupChr { chr: '{', top: true, e: arg() },
+        MNode::GroupChr {
+            chr: '{',
+            top: true,
+            e: arg(),
+        },
         MNode::EqArr { rows: vec![arg()] },
-        MNode::Matrix { rows: vec![vec![arg()]], col_jc: vec![ColJc::Left] },
-        MNode::Phant { show: false, zero_wid: true, zero_asc: true, zero_desc: true, e: arg() },
+        MNode::Matrix {
+            rows: vec![vec![arg()]],
+            col_jc: vec![ColJc::Left],
+        },
+        MNode::Phant {
+            show: false,
+            zero_wid: true,
+            zero_asc: true,
+            zero_desc: true,
+            e: arg(),
+        },
     ];
     for node in nodes {
         let json = serde_json::to_string(&node).unwrap();
         assert!(json.starts_with(r#"{"t":""#), "{json}");
-        assert_eq!(serde_json::from_str::<MNode>(&json).unwrap(), node, "{json}");
+        assert_eq!(
+            serde_json::from_str::<MNode>(&json).unwrap(),
+            node,
+            "{json}"
+        );
         // The same node with its tag after its fields (a document from elsewhere).
         let value: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert_eq!(serde_json::from_value::<MNode>(value).unwrap(), node, "{json}");
+        assert_eq!(
+            serde_json::from_value::<MNode>(value).unwrap(),
+            node,
+            "{json}"
+        );
     }
+}
+
+/// A ruby's own formatting can name tracked-change records (the .docx reader keeps a tracked change in ruby text), so a copy's
+/// names are renamed or taken out there too (collab design 2.1, "Revisions").
+#[test]
+fn remap_records_walks_the_formatting_of_a_ruby() {
+    let ruby = crate::para::InlineObject::Ruby {
+        base: "漢".into(),
+        ruby: "かん".into(),
+        align: Default::default(),
+        size: 6.0,
+        raise: 6.0,
+        base_size: 9.0,
+        lang: String::new(),
+        props: Box::new(crate::CharProps {
+            ins: Some(4),
+            del: Some(5),
+            ..Default::default()
+        }),
+    };
+    let mut p = Paragraph::with_text("", crate::CharProps::default());
+    p.insert_object(0, ruby, &crate::CharProps::default())
+        .unwrap();
+    let mut frag = crate::edit::Fragment {
+        blocks: vec![Block::Para(p)],
+        ..Default::default()
+    };
+    frag.remap_records(&|key| (key == 4).then_some(7));
+    let Some(Block::Para(p)) = frag.blocks.first() else {
+        panic!("a paragraph")
+    };
+    assert_eq!(
+        p.objects[0].own_props().map(|c| (c.ins, c.del)),
+        Some((Some(7), None)),
+        "4 is renamed and the gone 5 is taken out"
+    );
 }
 
 /// The inline objects and content control kinds the samples hold no example of read back as they were written: the coverage
@@ -861,44 +1273,122 @@ fn every_inline_object_and_control_kind_variant_reads_back() {
     let round_trip = |v: crate::InlineObject| {
         let json = serde_json::to_string(&v).unwrap();
         assert!(json.starts_with(r#"{"type":""#), "{json}");
-        assert_eq!(serde_json::from_str::<crate::InlineObject>(&json).unwrap(), v, "{json}");
+        assert_eq!(
+            serde_json::from_str::<crate::InlineObject>(&json).unwrap(),
+            v,
+            "{json}"
+        );
         let value: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert_eq!(serde_json::from_value::<crate::InlineObject>(value).unwrap(), v, "{json}");
+        assert_eq!(
+            serde_json::from_value::<crate::InlineObject>(value).unwrap(),
+            v,
+            "{json}"
+        );
     };
     for obj in [
-        InlineObject::FieldStart { instr: "PAGE".into(), locked: true, dirty: true },
+        InlineObject::FieldStart {
+            instr: "PAGE".into(),
+            locked: true,
+            dirty: true,
+        },
         InlineObject::FieldEnd,
-        InlineObject::NoteRef { kind: NoteKind::Endnote, id: 7, custom: "*".into() },
+        InlineObject::NoteRef {
+            kind: NoteKind::Endnote,
+            id: 7,
+            custom: "*".into(),
+        },
         InlineObject::BookmarkStart { name: "b".into() },
         InlineObject::BookmarkEnd { name: "b".into() },
         InlineObject::CommentStart { id: 3 },
         InlineObject::CommentEnd { id: 3 },
-        InlineObject::PermStart { id: 4, group: "everyone".into(), editor: "me".into() },
+        InlineObject::PermStart {
+            id: 4,
+            group: "everyone".into(),
+            editor: "me".into(),
+        },
         InlineObject::PermEnd { id: 4 },
-        InlineObject::Equation { linear: "x^2".into(), display: true, math: Default::default() },
-        InlineObject::Ruby { base: "漢".into(), ruby: "かん".into(), align: RubyAlign::Right, size: 6.0, raise: 6.0, base_size: 9.0, lang: "ja-JP".into(), props: Default::default() },
-        InlineObject::PositionalTab { align: PTabAlign::Right, relative_to: PTabBase::Indent, leader: TabLeader::Dot },
-        InlineObject::Opaque { format: "docx".into(), xml: "<x/>".into(), text: "t".into() },
+        InlineObject::Equation {
+            linear: "x^2".into(),
+            display: true,
+            math: Default::default(),
+        },
+        InlineObject::Ruby {
+            base: "漢".into(),
+            ruby: "かん".into(),
+            align: RubyAlign::Right,
+            size: 6.0,
+            raise: 6.0,
+            base_size: 9.0,
+            lang: "ja-JP".into(),
+            props: Default::default(),
+        },
+        InlineObject::PositionalTab {
+            align: PTabAlign::Right,
+            relative_to: PTabBase::Indent,
+            leader: TabLeader::Dot,
+        },
+        InlineObject::Opaque {
+            format: "docx".into(),
+            xml: "<x/>".into(),
+            text: "t".into(),
+        },
     ] {
         round_trip(obj);
     }
     for kind in [
         ControlKind::RichText,
         ControlKind::Text { multi_line: true },
-        ControlKind::CheckBox { checked: true, checked_char: '☒', checked_font: "Segoe UI Symbol".into(), unchecked_char: '☐', unchecked_font: "Segoe UI Symbol".into() },
-        ControlKind::ComboBox { items: vec![ListItem { display: "a".into(), value: "A".into() }], last_value: "A".into() },
-        ControlKind::DropDown { items: Vec::new(), last_value: String::new() },
-        ControlKind::Date { full_date: "2026-11-02".into(), format: "M/d/yyyy".into(), lid: "en-US".into(), calendar: "gregorian".into(), store_as: "text".into() },
+        ControlKind::CheckBox {
+            checked: true,
+            checked_char: '☒',
+            checked_font: "Segoe UI Symbol".into(),
+            unchecked_char: '☐',
+            unchecked_font: "Segoe UI Symbol".into(),
+        },
+        ControlKind::ComboBox {
+            items: vec![ListItem {
+                display: "a".into(),
+                value: "A".into(),
+            }],
+            last_value: "A".into(),
+        },
+        ControlKind::DropDown {
+            items: Vec::new(),
+            last_value: String::new(),
+        },
+        ControlKind::Date {
+            full_date: "2026-11-02".into(),
+            format: "M/d/yyyy".into(),
+            lid: "en-US".into(),
+            calendar: "gregorian".into(),
+            store_as: "text".into(),
+        },
         ControlKind::Picture,
-        ControlKind::Gallery { list: true, gallery: "g".into(), category: "c".into(), unique: true },
-        ControlKind::RepeatingSection { title: "r".into(), no_insert_delete: true },
+        ControlKind::Gallery {
+            list: true,
+            gallery: "g".into(),
+            category: "c".into(),
+            unique: true,
+        },
+        ControlKind::RepeatingSection {
+            title: "r".into(),
+            no_insert_delete: true,
+        },
         ControlKind::RepeatingSectionItem,
     ] {
         let json = serde_json::to_string(&kind).unwrap();
         assert!(json.starts_with(r#"{"type":""#), "{json}");
-        assert_eq!(serde_json::from_str::<ControlKind>(&json).unwrap(), kind, "{json}");
+        assert_eq!(
+            serde_json::from_str::<ControlKind>(&json).unwrap(),
+            kind,
+            "{json}"
+        );
         let value: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert_eq!(serde_json::from_value::<ControlKind>(value).unwrap(), kind, "{json}");
+        assert_eq!(
+            serde_json::from_value::<ControlKind>(value).unwrap(),
+            kind,
+            "{json}"
+        );
     }
 }
 
@@ -909,28 +1399,72 @@ fn every_inline_object_and_control_kind_variant_reads_back() {
 fn the_readers_keep_the_derives_behaviour_on_missing_and_extra_keys() {
     use crate::control::ControlKind;
     use crate::math::MNode;
-    // Shape's `fill` and `stroke` are `Option` fields with no default: absent, they read as `None`.
-    let shape: InlineObject = serde_json::from_str(r#"{"type":"shape","kind":"rectangle","w":10,"h":20}"#).unwrap();
-    assert!(matches!(shape, InlineObject::Shape { fill: None, stroke: None, .. }), "{shape:?}");
+    // An old shape's `fill` and `stroke` are `Option` keys with no default: absent, it has no fill and no outline.
+    let shape: InlineObject =
+        serde_json::from_str(r#"{"type":"shape","kind":"rectangle","w":10,"h":20}"#).unwrap();
+    assert!(
+        matches!(
+            &shape,
+            InlineObject::Shape { shape, .. }
+                if shape.fills.is_empty() && shape.stroke.paints.is_empty()
+        ),
+        "{shape:?}"
+    );
     // The same through a `Value` (its keys sort, so the tag comes last).
-    let value: serde_json::Value = serde_json::from_str(r#"{"type":"shape","kind":"rectangle","w":10,"h":20}"#).unwrap();
-    assert_eq!(serde_json::from_value::<InlineObject>(value).unwrap(), shape);
+    let value: serde_json::Value =
+        serde_json::from_str(r#"{"type":"shape","kind":"rectangle","w":10,"h":20}"#).unwrap();
+    assert_eq!(
+        serde_json::from_value::<InlineObject>(value).unwrap(),
+        shape
+    );
     // Delim's `beg` and `end` likewise.
     let node: MNode = serde_json::from_str(r#"{"t":"delim","elems":[]}"#).unwrap();
-    assert!(matches!(node, MNode::Delim { beg: None, end: None, .. }), "{node:?}");
+    assert!(
+        matches!(
+            node,
+            MNode::Delim {
+                beg: None,
+                end: None,
+                ..
+            }
+        ),
+        "{node:?}"
+    );
     // A field that is not an `Option` and has no default stays required.
-    let why = serde_json::from_str::<InlineObject>(r#"{"type":"shape","kind":"rectangle","w":10}"#).unwrap_err().to_string();
+    let why = serde_json::from_str::<InlineObject>(r#"{"type":"shape","kind":"rectangle","w":10}"#)
+        .unwrap_err()
+        .to_string();
     assert!(why.starts_with("missing field `h`"), "{why}");
-    let why = serde_json::from_str::<MNode>(r#"{"t":"rad"}"#).unwrap_err().to_string();
+    let why = serde_json::from_str::<MNode>(r#"{"t":"rad"}"#)
+        .unwrap_err()
+        .to_string();
     assert!(why.starts_with("missing field `e`"), "{why}");
     // A unit variant ignores whatever else the map holds.
-    assert_eq!(serde_json::from_str::<InlineObject>(r#"{"type":"fieldEnd","junk":1}"#).unwrap(), InlineObject::FieldEnd);
-    assert_eq!(serde_json::from_str::<InlineObject>(r#"{"type":"controlEnd","junk":1}"#).unwrap(), InlineObject::ControlEnd);
-    assert_eq!(serde_json::from_str::<ControlKind>(r#"{"type":"richText","junk":1}"#).unwrap(), ControlKind::RichText);
-    assert_eq!(serde_json::from_str::<ControlKind>(r#"{"type":"picture","junk":1}"#).unwrap(), ControlKind::Picture);
-    assert_eq!(serde_json::from_str::<ControlKind>(r#"{"type":"repeatingSectionItem","junk":1}"#).unwrap(), ControlKind::RepeatingSectionItem);
+    assert_eq!(
+        serde_json::from_str::<InlineObject>(r#"{"type":"fieldEnd","junk":1}"#).unwrap(),
+        InlineObject::FieldEnd
+    );
+    assert_eq!(
+        serde_json::from_str::<InlineObject>(r#"{"type":"controlEnd","junk":1}"#).unwrap(),
+        InlineObject::ControlEnd
+    );
+    assert_eq!(
+        serde_json::from_str::<ControlKind>(r#"{"type":"richText","junk":1}"#).unwrap(),
+        ControlKind::RichText
+    );
+    assert_eq!(
+        serde_json::from_str::<ControlKind>(r#"{"type":"picture","junk":1}"#).unwrap(),
+        ControlKind::Picture
+    );
+    assert_eq!(
+        serde_json::from_str::<ControlKind>(r#"{"type":"repeatingSectionItem","junk":1}"#).unwrap(),
+        ControlKind::RepeatingSectionItem
+    );
     // A key twice is an error, as it was.
-    let why = serde_json::from_str::<InlineObject>(r#"{"type":"bookmarkStart","name":"a","name":"b"}"#).unwrap_err().to_string();
+    let why =
+        serde_json::from_str::<InlineObject>(r#"{"type":"bookmarkStart","name":"a","name":"b"}"#)
+            .unwrap_err()
+            .to_string();
     assert!(why.starts_with("duplicate field `name`"), "{why}");
 }
 
@@ -941,22 +1475,52 @@ fn every_graphic_item_variant_reads_back() {
     use crate::graphic::{GraphicItem, PathSeg};
     use crate::para::ShapeKind;
     let items = [
-        GraphicItem::Shape { rect: [0.0, 0.0, 10.0, 20.0], kind: ShapeKind::Rectangle, fill: Some(Rgb(1, 2, 3)), stroke: None, stroke_width: 2.0 },
+        GraphicItem::Shape {
+            rect: [0.0, 0.0, 10.0, 20.0],
+            kind: ShapeKind::Rectangle,
+            fill: Some(Rgb(1, 2, 3)),
+            stroke: None,
+            stroke_width: 2.0,
+        },
         GraphicItem::Path {
-            segs: vec![PathSeg::Move(1.0, 2.0), PathSeg::Line(3.0, 4.0), PathSeg::Cubic(0.0, 0.0, 1.0, 1.0, 2.0, 2.0), PathSeg::Close],
+            segs: vec![
+                PathSeg::Move(1.0, 2.0),
+                PathSeg::Line(3.0, 4.0),
+                PathSeg::Cubic(0.0, 0.0, 1.0, 1.0, 2.0, 2.0),
+                PathSeg::Close,
+            ],
             fill: None,
             stroke: Some(Rgb(9, 8, 7)),
             stroke_width: 0.0,
         },
-        GraphicItem::Text { rect: [0.0, 0.0, 100.0, 20.0], text: "hi".into(), size: 12.0, color: Rgb::BLACK, bold: true, align: crate::graphic::TextAlign::Right, font: Some("Arial".into()) },
-        GraphicItem::Image { rect: [0.0, 0.0, 5.0, 5.0], media: "m1".into() },
+        GraphicItem::Text {
+            rect: [0.0, 0.0, 100.0, 20.0],
+            text: "hi".into(),
+            size: 12.0,
+            color: Rgb::BLACK,
+            bold: true,
+            align: crate::graphic::TextAlign::Right,
+            font: Some("Arial".into()),
+        },
+        GraphicItem::Image {
+            rect: [0.0, 0.0, 5.0, 5.0],
+            media: "m1".into(),
+        },
     ];
     for item in items {
         let json = serde_json::to_string(&item).unwrap();
         assert!(json.starts_with(r#"{"type":""#), "{json}");
-        assert_eq!(serde_json::from_str::<GraphicItem>(&json).unwrap(), item, "{json}");
+        assert_eq!(
+            serde_json::from_str::<GraphicItem>(&json).unwrap(),
+            item,
+            "{json}"
+        );
         let value: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert_eq!(serde_json::from_value::<GraphicItem>(value).unwrap(), item, "{json}");
+        assert_eq!(
+            serde_json::from_value::<GraphicItem>(value).unwrap(),
+            item,
+            "{json}"
+        );
     }
 }
 
@@ -964,29 +1528,54 @@ fn every_graphic_item_variant_reads_back() {
 /// `type` first and the untagged plain colour is still `[r, g, b]`.
 #[test]
 fn every_fill_and_text_fill_variant_reads_back() {
-    use crate::fill::{Fill, Gradient, GradientFlip, GradientKind, PathShape, PatternFill, PictureFill};
+    use crate::fill::{
+        Fill, Gradient, GradientFlip, GradientKind, PathShape, PatternFill, PictureFill,
+    };
     use crate::wordart::{GradStop, TextFill};
     use std::sync::Arc;
-    let stop = |pos: f32, color: Rgb| GradStop { pos, color, transparency: 0.0 };
+    let stop = |pos: f32, color: Rgb| GradStop {
+        pos,
+        color,
+        transparency: 0.0,
+    };
     let fills = [
         Fill::solid(Rgb(1, 2, 3)),
-        Fill::Solid { color: Rgb(1, 2, 3), transparency: 40.0 },
+        Fill::Solid {
+            color: Rgb(1, 2, 3),
+            transparency: 40.0,
+        },
         Fill::Gradient(Arc::new(Gradient {
             stops: vec![stop(0.0, Rgb::BLACK), stop(100.0, Rgb::WHITE)],
-            kind: GradientKind::Linear { angle: 90.0, scaled: true },
+            kind: GradientKind::Linear {
+                angle: 90.0,
+                scaled: true,
+            },
             tile: Some([-10.0, 0.0, 0.0, 0.0]),
             rot_with_shape: true,
             flip: GradientFlip::Xy,
         })),
         Fill::Gradient(Arc::new(Gradient {
             stops: vec![stop(0.0, Rgb::WHITE)],
-            kind: GradientKind::Path { shape: PathShape::Rect, focus: [50.0, 50.0, 50.0, 50.0] },
+            kind: GradientKind::Path {
+                shape: PathShape::Rect,
+                focus: [50.0, 50.0, 50.0, 50.0],
+            },
             tile: None,
             rot_with_shape: false,
             flip: GradientFlip::None,
         })),
-        Fill::Picture(Arc::new(PictureFill { media: "m1".into(), tile: true, transparency: 30.0, rot_with_shape: true, size: [72.0, 72.0] })),
-        Fill::Pattern(PatternFill { preset: "dkDnDiag".into(), fg: Rgb(1, 2, 3), bg: Rgb::WHITE }),
+        Fill::Picture(Arc::new(PictureFill {
+            media: "m1".into(),
+            tile: true,
+            transparency: 30.0,
+            rot_with_shape: true,
+            size: [72.0, 72.0],
+        })),
+        Fill::Pattern(PatternFill {
+            preset: "dkDnDiag".into(),
+            fg: Rgb(1, 2, 3),
+            bg: Rgb::WHITE,
+        }),
     ];
     for f in fills {
         let json = serde_json::to_string(&f).unwrap();
@@ -996,15 +1585,29 @@ fn every_fill_and_text_fill_variant_reads_back() {
     }
     let text_fills = [
         TextFill::None,
-        TextFill::Solid { color: Rgb(1, 2, 3), transparency: 0.0 },
-        TextFill::Gradient { stops: vec![stop(0.0, Rgb::BLACK), stop(100.0, Rgb::WHITE)], angle: 90.0 },
+        TextFill::Solid {
+            color: Rgb(1, 2, 3),
+            transparency: 0.0,
+        },
+        TextFill::Gradient {
+            stops: vec![stop(0.0, Rgb::BLACK), stop(100.0, Rgb::WHITE)],
+            angle: 90.0,
+        },
     ];
     for f in text_fills {
         let json = serde_json::to_string(&f).unwrap();
         assert!(json.starts_with(r#"{"type":""#), "{json}");
-        assert_eq!(serde_json::from_str::<TextFill>(&json).unwrap(), f, "{json}");
+        assert_eq!(
+            serde_json::from_str::<TextFill>(&json).unwrap(),
+            f,
+            "{json}"
+        );
         let value: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert_eq!(serde_json::from_value::<TextFill>(value).unwrap(), f, "{json}");
+        assert_eq!(
+            serde_json::from_value::<TextFill>(value).unwrap(),
+            f,
+            "{json}"
+        );
     }
 }
 
@@ -1017,34 +1620,106 @@ fn the_fill_readers_keep_the_derives_behaviour_on_missing_and_extra_keys() {
     use crate::para::ShapeKind;
     use crate::wordart::TextFill;
     // A tagged fill after another key (a document from elsewhere) reads the same; an absent `transparency` is 0.
-    let reordered: Fill = serde_json::from_str(r#"{"color":[1,2,3],"transparency":40.0,"type":"solid"}"#).unwrap();
-    assert_eq!(reordered, Fill::Solid { color: Rgb(1, 2, 3), transparency: 40.0 });
+    let reordered: Fill =
+        serde_json::from_str(r#"{"color":[1,2,3],"transparency":40.0,"type":"solid"}"#).unwrap();
+    assert_eq!(
+        reordered,
+        Fill::Solid {
+            color: Rgb(1, 2, 3),
+            transparency: 40.0
+        }
+    );
     let solid: Fill = serde_json::from_str(r#"{"type":"solid","color":[1,2,3],"junk":1}"#).unwrap();
     assert_eq!(solid, Fill::solid(Rgb(1, 2, 3)));
     // The tagged form sits inside the untagged one, so every error it raises is the untagged one, as before.
-    for bad in [r#"{"type":"bogus"}"#, r#"{"type":"solid"}"#, r#"{"type":"solid","color":[1,2,3],"color":[4,5,6]}"#] {
+    for bad in [
+        r#"{"type":"bogus"}"#,
+        r#"{"type":"solid"}"#,
+        r#"{"type":"solid","color":[1,2,3],"color":[4,5,6]}"#,
+    ] {
         let why = serde_json::from_str::<Fill>(bad).unwrap_err().to_string();
-        assert!(why.starts_with("data did not match any variant of untagged enum AnyForm"), "{bad}: {why}");
+        assert!(
+            why.starts_with("data did not match any variant of untagged enum AnyForm"),
+            "{bad}: {why}"
+        );
     }
     // A graphic item's absent `Option` fields are `None`; an extra key is ignored; its `type` may come last.
-    let shape: GraphicItem = serde_json::from_str(r#"{"type":"shape","rect":[0.0,0.0,1.0,1.0],"kind":"rectangle"}"#).unwrap();
-    assert_eq!(shape, GraphicItem::Shape { rect: [0.0, 0.0, 1.0, 1.0], kind: ShapeKind::Rectangle, fill: None, stroke: None, stroke_width: 0.0 });
-    let last: GraphicItem = serde_json::from_str(r#"{"rect":[0.0,0.0,5.0,5.0],"media":"m1","type":"image","junk":1}"#).unwrap();
-    assert_eq!(last, GraphicItem::Image { rect: [0.0, 0.0, 5.0, 5.0], media: "m1".into() });
-    let why = serde_json::from_str::<GraphicItem>(r#"{"type":"bogus"}"#).unwrap_err().to_string();
-    assert!(why.starts_with("unknown variant `bogus`, expected one of `shape`, `path`, `text`, `image`"), "{why}");
-    let why = serde_json::from_str::<GraphicItem>(r#"{"rect":[0.0,0.0,1.0,1.0]}"#).unwrap_err().to_string();
+    let shape: GraphicItem =
+        serde_json::from_str(r#"{"type":"shape","rect":[0.0,0.0,1.0,1.0],"kind":"rectangle"}"#)
+            .unwrap();
+    assert_eq!(
+        shape,
+        GraphicItem::Shape {
+            rect: [0.0, 0.0, 1.0, 1.0],
+            kind: ShapeKind::Rectangle,
+            fill: None,
+            stroke: None,
+            stroke_width: 0.0
+        }
+    );
+    let last: GraphicItem =
+        serde_json::from_str(r#"{"rect":[0.0,0.0,5.0,5.0],"media":"m1","type":"image","junk":1}"#)
+            .unwrap();
+    assert_eq!(
+        last,
+        GraphicItem::Image {
+            rect: [0.0, 0.0, 5.0, 5.0],
+            media: "m1".into()
+        }
+    );
+    let why = serde_json::from_str::<GraphicItem>(r#"{"type":"bogus"}"#)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        why.starts_with(
+            "unknown variant `bogus`, expected one of `shape`, `path`, `text`, `image`"
+        ),
+        "{why}"
+    );
+    let why = serde_json::from_str::<GraphicItem>(r#"{"rect":[0.0,0.0,1.0,1.0]}"#)
+        .unwrap_err()
+        .to_string();
     assert!(why.starts_with("missing field `type`"), "{why}");
     // A shape gradient's own tag: `scaled` absent is false, and another key after `type` still reads.
-    let path: GradientKind = serde_json::from_str(r#"{"shape":"rect","focus":[50.0,50.0,50.0,50.0],"type":"path"}"#).unwrap();
-    assert_eq!(path, GradientKind::Path { shape: PathShape::Rect, focus: [50.0, 50.0, 50.0, 50.0] });
+    let path: GradientKind =
+        serde_json::from_str(r#"{"shape":"rect","focus":[50.0,50.0,50.0,50.0],"type":"path"}"#)
+            .unwrap();
+    assert_eq!(
+        path,
+        GradientKind::Path {
+            shape: PathShape::Rect,
+            focus: [50.0, 50.0, 50.0, 50.0]
+        }
+    );
     let linear: GradientKind = serde_json::from_str(r#"{"type":"linear","angle":45.0}"#).unwrap();
-    assert_eq!(linear, GradientKind::Linear { angle: 45.0, scaled: false });
-    let why = serde_json::from_str::<GradientKind>(r#"{"type":"bogus"}"#).unwrap_err().to_string();
-    assert!(why.starts_with("unknown variant `bogus`, expected `linear` or `path`"), "{why}");
+    assert_eq!(
+        linear,
+        GradientKind::Linear {
+            angle: 45.0,
+            scaled: false
+        }
+    );
+    let why = serde_json::from_str::<GradientKind>(r#"{"type":"bogus"}"#)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        why.starts_with("unknown variant `bogus`, expected `linear` or `path`"),
+        "{why}"
+    );
     // A text fill's absent `angle` is 0.
     let fill: TextFill = serde_json::from_str(r#"{"type":"gradient","stops":[]}"#).unwrap();
-    assert_eq!(fill, TextFill::Gradient { stops: Vec::new(), angle: 0.0 });
-    let why = serde_json::from_str::<TextFill>(r#"{"type":"bogus"}"#).unwrap_err().to_string();
-    assert!(why.starts_with("unknown variant `bogus`, expected one of `none`, `solid`, `gradient`"), "{why}");
+    assert_eq!(
+        fill,
+        TextFill::Gradient {
+            stops: Vec::new(),
+            angle: 0.0
+        }
+    );
+    let why = serde_json::from_str::<TextFill>(r#"{"type":"bogus"}"#)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        why.starts_with("unknown variant `bogus`, expected one of `none`, `solid`, `gradient`"),
+        "{why}"
+    );
 }

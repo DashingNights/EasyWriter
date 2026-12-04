@@ -21,6 +21,7 @@ import { mini, MiniToolbar } from '../../document/wp/context-menu/MiniToolbar.js
 import { entriesFor, WordMenu } from '../../document/wp/context-menu/WordMenu.jsx';
 import { ctxOf } from '../../tooling/registry.js';
 import { activeSurface } from '../../tooling/surface.js';
+import { kOf } from '../../engine/view/camera.mjs';
 import { textTools, useBox } from './Toolbar.jsx';
 
 /** A right-click outside the selection moves it to the pointer first, as in a word processor: a block preview (canvas, plan
@@ -82,6 +83,16 @@ function selectAtom(ed, at) {
 const inDocument = () => activeSurface()?.format === 'document';
 const isMenuKey = (e) => e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey);
 
+function canvasCaretRect(sessionId, c) {
+  if (!c) return null;
+  const pageEl = document.querySelector(`[data-canvas-pages] [data-session="${sessionId}"][data-surface="${c.page}"]`);
+  if (!pageEl) return null;
+  const r = pageEl.getBoundingClientRect();
+  const z = typeof getState().zoom === 'number' ? getState().zoom : getState().zoomPct;
+  const k = kOf((z || 100) / 100);
+  return { left: r.left + c.x * k, top: r.top + c.y * k, right: r.left + c.x * k, bottom: r.top + (c.y + c.h) * k };
+}
+
 /** The draft menu: a right-click in the editor area opens it at the pointer in place of Electron's native menu, with the
  * entries for what is under it: a block's actions, a link's, a text selection's formatting, or at a caret Insert. A board keeps
  * its own menu (§6c Board menu) and the text being edited on it the native one. Main sends every right-click's spelling, link
@@ -104,7 +115,7 @@ export function DraftMenu() {
     let armed = false; // a left press in Document text, so its release may end a mouse selection
     const onDown = (e) => {
       if (e.button === 2) dismissed = dismissOnly(e);
-      armed = e.button === 0 && inDocument() && !!e.target?.closest?.('[data-doc-text]');
+      armed = e.button === 0 && inDocument() && !!e.target?.closest?.('[data-doc-text], [data-canvas-pages]');
     };
     // A text selection made with the mouse shows the mini toolbar, faded, once the editor has taken the selection, when Options
     // turns that on (off by default); a clicked picture or shape never does.
@@ -112,6 +123,17 @@ export function DraftMenu() {
       if (!armed) return;
       armed = false;
       const at = { x: e.clientX, y: e.clientY };
+      const session = activeSurface()?.session;
+      if (session) {
+        Promise.resolve(session.selection()).then(async (sel) => {
+          if (!sel || getState().quickTools) return;
+          if (JSON.stringify(sel.anchor) === JSON.stringify(sel.head)) return;
+          const [ca, ch] = await Promise.all([session.caret(sel.anchor), session.caret(sel.head)]).catch(() => [null, null]);
+          const rects = [canvasCaretRect(session.id, ca), canvasCaretRect(session.id, ch)].filter(Boolean);
+          mini.show(at, { rects });
+        }).catch(() => {});
+        return;
+      }
       setTimeout(() => {
         const t = ctxOf().target;
         if (t && !t.state.selection.empty && !t.state.selection.node && !getState().quickTools) mini.show(at);
@@ -146,12 +168,21 @@ export function DraftMenu() {
     };
     const onKey = (e) => {
       if (!isMenuKey(e)) return;
-      const root = e.target?.closest?.('[data-doc-text]');
+      const canvas = activeSurface()?.session;
+      const root = e.target?.closest?.(canvas ? '[data-canvas-pages], [data-viewport], [data-doc-text]' : '[data-doc-text]');
       if (!root || !inDocument()) return;
       // Chromium opens its own menu on the key's release on Windows, so both halves are taken.
       e.preventDefault();
       e.stopPropagation();
       if (e.type !== 'keydown' || e.repeat) return;
+      if (canvas) {
+        Promise.resolve(canvas.selection()).then(async (sel) => {
+          const c = sel ? await canvas.caret(sel.head) : null;
+          const r = canvasCaretRect(canvas.id, c);
+          openWord(r ? { x: r.left, y: r.bottom } : { x: 40, y: 120 });
+        }).catch(() => {});
+        return;
+      }
       const ed = root.editor ?? ctxOf().target;
       const c = ed.view.coordsAtPos(ed.state.selection.head);
       openWord({ x: c.left, y: c.bottom }, { spelling: caretSpelling(ed) });

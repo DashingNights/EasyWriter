@@ -8,14 +8,17 @@ description = "EasyWriter DOCX (OOXML WordprocessingML) reader and writer"
 [lints]
 workspace = true
 
+[features]
+super-fixtures = []
+
 [dependencies]
 ew-doc = { workspace = true }
 ew-geom = { workspace = true }
+ew-shape = { workspace = true }
 quick-xml = { workspace = true }
 zip = { workspace = true }
 thiserror = { workspace = true }
 log = { workspace = true }
-chrono = { workspace = true }
 unicode-bidi = { workspace = true }
 cfb = { workspace = true }
 aes = { workspace = true }
@@ -23,6 +26,7 @@ sha1 = { workspace = true }
 sha2 = { workspace = true }
 hmac = { workspace = true }
 base64 = { workspace = true }
+serde = { workspace = true }          # the stash part read as the caller's own type
 serde_json = { workspace = true }
 getrandom = { workspace = true }
 zeroize = { workspace = true }

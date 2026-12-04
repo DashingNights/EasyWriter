@@ -5,6 +5,7 @@
 use vello_cpu::kurbo::{self, Affine, BezPath, ParamCurveNearest, Point, Shape};
 
 use crate::draw::{Draw, FillRule, Group, Paint};
+use crate::shape::{kind_bleed, stroke_reach};
 use crate::{DisplayList, ink_path, seg_path, shape_path};
 
 /// Which part of an item a point hit.
@@ -24,7 +25,12 @@ pub struct Hit {
 }
 
 fn rect(r: &ew_geom::Rect) -> kurbo::Rect {
-    kurbo::Rect::new(f64::from(r.x), f64::from(r.y), f64::from(r.right()), f64::from(r.bottom()))
+    kurbo::Rect::new(
+        f64::from(r.x),
+        f64::from(r.y),
+        f64::from(r.right()),
+        f64::from(r.bottom()),
+    )
 }
 
 fn finite(r: kurbo::Rect) -> Option<kurbo::Rect> {
@@ -37,54 +43,117 @@ fn union(items: &[Draw]) -> Option<kurbo::Rect> {
 
 fn points_box(pts: impl Iterator<Item = (f32, f32)>) -> Option<kurbo::Rect> {
     pts.filter(|(x, y)| x.is_finite() && y.is_finite())
-        .map(|(x, y)| kurbo::Rect::from_points((f64::from(x), f64::from(y)), (f64::from(x), f64::from(y))))
+        .map(|(x, y)| {
+            kurbo::Rect::from_points((f64::from(x), f64::from(y)), (f64::from(x), f64::from(y)))
+        })
         .reduce(|a, b| a.union(b))
 }
 
 fn len(v: f32) -> f64 {
-    if v.is_finite() { f64::from(v).abs().min(1e4) } else { 0.0 }
+    if v.is_finite() {
+        f64::from(v).abs().min(1e4)
+    } else {
+        0.0
+    }
 }
 
 /// A box in the item's own frame that holds everything it paints (generous: glyphs by their size, not their outlines).
 /// `None` for an item that paints nothing.
 pub fn bounds(d: &Draw) -> Option<kurbo::Rect> {
     let b = match d {
-        Draw::Glyphs { size, glyphs, x_scale, .. } => {
+        Draw::Glyphs {
+            size,
+            glyphs,
+            x_scale,
+            ..
+        } => {
             let s = len(*size);
             let b = points_box(glyphs.iter().map(|g| (g.1, g.2)))?;
-            kurbo::Rect::new(b.x0 - 2.0 * s, b.y0 - 3.0 * s, b.x1 + 3.0 * s * len(*x_scale).max(1.0), b.y1 + 2.0 * s)
+            kurbo::Rect::new(
+                b.x0 - 2.0 * s,
+                b.y0 - 3.0 * s,
+                b.x1 + 3.0 * s * len(*x_scale).max(1.0),
+                b.y1 + 2.0 * s,
+            )
         }
         Draw::Fill { rect: r, .. } | Draw::Image { rect: r, .. } => rect(r),
-        Draw::Line { x0, y0, x1, y1, width, .. } => {
+        Draw::Line {
+            x0,
+            y0,
+            x1,
+            y1,
+            width,
+            ..
+        } => {
             let w = 3.0 * len(*width) + 2.0;
             points_box([(*x0, *y0), (*x1, *y1)].into_iter())?.inflate(w, w)
         }
-        Draw::Shape { rect: r, stroke_width, effects, .. } => {
+        Draw::Shape {
+            rect: r,
+            kind,
+            stroke_width,
+            effects,
+            join,
+            miter,
+            outline_reach,
+            ..
+        } => {
             let fx = effects.sanitized();
             let sh = fx.shadow.map_or(0.0, |s| {
                 let (dx, dy) = s.offset();
                 len(dx).max(len(dy)) + len(s.blur)
             });
-            let g = len(stroke_width.min(200.0)) + sh + fx.glow.map_or(0.0, |g| len(g.size)) + 1.0;
-            rect(r).inflate(g, g)
+            let width = stroke_width.min(200.0);
+            let stroke = len(width).max(len(stroke_reach(width, *join, miter.clamp(1.0, 100.0))));
+            let g = stroke
+                + len(outline_reach.unwrap_or(0.0))
+                + sh
+                + fx.glow.map_or(0.0, |g| len(g.size))
+                + 1.0;
+            let [bx, by] = kind_bleed(*kind);
+            rect(r).inflate(g + len(bx * r.w), g + len(by * r.h))
         }
-        Draw::Ink { pts, width, .. } => points_box(pts.iter().copied())?.inflate(len(*width), len(*width)),
-        Draw::Path { segs, stroke_width, .. } => {
+        Draw::Ink { pts, width, .. } => {
+            points_box(pts.iter().copied())?.inflate(len(*width), len(*width))
+        }
+        Draw::Path {
+            segs, stroke_width, ..
+        } => {
             let w = 2.0 * len(stroke_width.min(200.0)) + 1.0;
             finite(seg_path(segs).control_box())?.inflate(w, w)
         }
         Draw::Figure { draws, .. } => union(draws)?,
-        Draw::Mark { x, baseline, size, .. } => {
+        Draw::Mark {
+            x, baseline, size, ..
+        } => {
             let s = len(*size);
             points_box(std::iter::once((*x, *baseline)))?.inflate(2.0 * s, 2.0 * s)
         }
-        Draw::MarkText { x, baseline, size, text } => {
+        Draw::MarkText {
+            x,
+            baseline,
+            size,
+            text,
+        } => {
             let s = len(*size);
             let b = points_box(std::iter::once((*x, *baseline)))?;
-            kurbo::Rect::new(b.x0 - s, b.y0 - 2.0 * s, b.x1 + s * (2.0 + 1.2 * text.chars().count() as f64), b.y1 + s)
+            kurbo::Rect::new(
+                b.x0 - s,
+                b.y0 - 2.0 * s,
+                b.x1 + s * (2.0 + 1.2 * text.chars().count() as f64),
+                b.y1 + s,
+            )
         }
-        Draw::Turned { x, y, turn, items } => Affine::new(Draw::turn_matrix(*turn, *x, *y).map(f64::from)).transform_rect_bbox(union(items)?),
-        Draw::Rotated { cx, cy, spin, items } => Affine::new(spin.matrix(*cx, *cy).map(f64::from)).transform_rect_bbox(union(items)?),
+        Draw::Turned { x, y, turn, items } => {
+            Affine::new(Draw::turn_matrix(*turn, *x, *y).map(f64::from))
+                .transform_rect_bbox(union(items)?)
+        }
+        Draw::Rotated {
+            cx,
+            cy,
+            spin,
+            items,
+        } => Affine::new(spin.matrix(*cx, *cy).map(f64::from)).transform_rect_bbox(union(items)?),
         Draw::Clip { rect: r, items, .. } => rect(r).intersect(union(items)?),
         // Shadows, glows and reflections reach past the letters (as the painter's culling allows).
         Draw::Art { path, .. } => {
@@ -92,7 +161,9 @@ pub fn bounds(d: &Draw) -> Option<kurbo::Rect> {
             b.inflate(200.0 + b.height(), 200.0 + b.height())
         }
         Draw::Vector(v) => {
-            let w = v.pen.as_ref().map_or(0.0, |p| len(p.width) * f64::from(p.miter.clamp(1.0, 100.0)).max(1.5));
+            let w = v.pen.as_ref().map_or(0.0, |p| {
+                len(p.width) * f64::from(p.miter.clamp(1.0, 100.0)).max(1.5)
+            });
             finite(v.path.control_box())?.inflate(w, w)
         }
         Draw::Group(g) => group_bounds(g)?,
@@ -125,7 +196,11 @@ impl DisplayList {
         for (li, layer) in self.layers().iter().enumerate().rev() {
             if let Some((mut path, part)) = hit_items(&layer.items, p, tol, 0) {
                 path.reverse();
-                return Some(Hit { layer: li, path, part });
+                return Some(Hit {
+                    layer: li,
+                    path,
+                    part,
+                });
             }
         }
         None
@@ -159,7 +234,9 @@ impl DisplayList {
 fn children(d: &Draw) -> Option<&[Draw]> {
     match d {
         Draw::Figure { draws, .. } => Some(draws),
-        Draw::Turned { items, .. } | Draw::Rotated { items, .. } | Draw::Clip { items, .. } => Some(items),
+        Draw::Turned { items, .. } | Draw::Rotated { items, .. } | Draw::Clip { items, .. } => {
+            Some(items)
+        }
         Draw::Group(g) => Some(&g.items),
         _ => None,
     }
@@ -168,7 +245,9 @@ fn children(d: &Draw) -> Option<&[Draw]> {
 /// The map from a container's children's frame to its own.
 fn frame(d: &Draw) -> Affine {
     match d {
-        Draw::Turned { x, y, turn, .. } => Affine::new(Draw::turn_matrix(*turn, *x, *y).map(f64::from)),
+        Draw::Turned { x, y, turn, .. } => {
+            Affine::new(Draw::turn_matrix(*turn, *x, *y).map(f64::from))
+        }
         Draw::Rotated { cx, cy, spin, .. } => Affine::new(spin.matrix(*cx, *cy).map(f64::from)),
         Draw::Group(g) => g.transform,
         _ => Affine::IDENTITY,
@@ -196,10 +275,20 @@ fn hit_item(d: &Draw, p: Point, tol: f64, depth: u32) -> Option<(Vec<usize>, Par
     let leaf = |part| Some((Vec::new(), part));
     match d {
         Draw::Figure { draws, .. } => hit_items(draws, p, tol, depth + 1),
-        Draw::Turned { items, .. } | Draw::Rotated { items, .. } => hit_items(items, frame(d).inverse() * p, tol, depth + 1),
-        Draw::Clip { rect: r, items, path } => {
+        Draw::Turned { items, .. } | Draw::Rotated { items, .. } => {
+            hit_items(items, frame(d).inverse() * p, tol, depth + 1)
+        }
+        Draw::Clip {
+            rect: r,
+            items,
+            path,
+        } => {
             let inside = rect(r).contains(p) && (path.is_empty() || seg_path(path).winding(p) != 0);
-            if inside { hit_items(items, p, tol, depth + 1) } else { None }
+            if inside {
+                hit_items(items, p, tol, depth + 1)
+            } else {
+                None
+            }
         }
         Draw::Group(g) => {
             let q = g.transform.inverse() * p;
@@ -211,48 +300,90 @@ fn hit_item(d: &Draw, p: Point, tol: f64, depth: u32) -> Option<(Vec<usize>, Par
             hit_items(&g.items, q, tol, depth + 1)
         }
         Draw::Glyphs { alpha, .. } if *alpha <= 0.0 => None,
-        Draw::Glyphs { size, glyphs, x_scale, .. } => {
+        Draw::Glyphs {
+            size,
+            glyphs,
+            x_scale,
+            ..
+        } => {
             let s = len(*size);
             let adv = s * 0.6 * len(*x_scale).max(0.1);
             glyphs
                 .iter()
                 .any(|g| {
                     let (x, y) = (f64::from(g.1), f64::from(g.2));
-                    kurbo::Rect::new(x, y - 0.8 * s, x + adv, y + 0.25 * s).inflate(tol, tol).contains(p)
+                    kurbo::Rect::new(x, y - 0.8 * s, x + adv, y + 0.25 * s)
+                        .inflate(tol, tol)
+                        .contains(p)
                 })
                 .then_some((Vec::new(), Part::Fill))
         }
-        Draw::Fill { rect: r, .. } | Draw::Image { rect: r, .. } => rect(r).inflate(tol, tol).contains(p).then_some((Vec::new(), Part::Fill)),
-        Draw::Line { x0, y0, x1, y1, width, .. } => {
-            let seg = kurbo::Line::new((f64::from(*x0), f64::from(*y0)), (f64::from(*x1), f64::from(*y1)));
-            (seg.nearest(p, 1e-6).distance_sq.sqrt() <= len(*width) / 2.0 + tol).then_some((Vec::new(), Part::Stroke))
+        Draw::Fill { rect: r, .. } | Draw::Image { rect: r, .. } => rect(r)
+            .inflate(tol, tol)
+            .contains(p)
+            .then_some((Vec::new(), Part::Fill)),
+        Draw::Line {
+            x0,
+            y0,
+            x1,
+            y1,
+            width,
+            ..
+        } => {
+            let seg = kurbo::Line::new(
+                (f64::from(*x0), f64::from(*y0)),
+                (f64::from(*x1), f64::from(*y1)),
+            );
+            (seg.nearest(p, 1e-6).distance_sq.sqrt() <= len(*width) / 2.0 + tol)
+                .then_some((Vec::new(), Part::Stroke))
         }
-        Draw::Shape { rect: r, kind, fill, stroke, stroke_width, corner, .. } => {
+        Draw::Shape {
+            rect: r,
+            kind,
+            fill,
+            stroke,
+            stroke_width,
+            corner,
+            ..
+        } => {
             let path = shape_path(*kind, rect(r), *corner);
             if stroke.is_some() && near(&path, p, len(*stroke_width) / 2.0 + tol) {
                 return leaf(Part::Stroke);
             }
-            (fill.is_some() && fills(&path, FillRule::NonZero, p)).then_some((Vec::new(), Part::Fill))
+            (fill.is_some() && fills(&path, FillRule::NonZero, p))
+                .then_some((Vec::new(), Part::Fill))
         }
-        Draw::Path { segs, fill, stroke, stroke_width, .. } => {
+        Draw::Path {
+            segs,
+            fill,
+            stroke,
+            stroke_width,
+            ..
+        } => {
             let path = seg_path(segs);
             if stroke.is_some() && near(&path, p, len(*stroke_width).max(0.75) / 2.0 + tol) {
                 return leaf(Part::Stroke);
             }
-            (fill.is_some() && fills(&path, FillRule::NonZero, p)).then_some((Vec::new(), Part::Fill))
+            (fill.is_some() && fills(&path, FillRule::NonZero, p))
+                .then_some((Vec::new(), Part::Fill))
         }
         Draw::Ink { pts, width, .. } => {
             let path = ink_path(pts)?;
             near(&path, p, len(*width) / 2.0 + tol).then_some((Vec::new(), Part::Stroke))
         }
-        Draw::Art { path, .. } => fills(path, FillRule::NonZero, p).then_some((Vec::new(), Part::Fill)),
+        Draw::Art { path, .. } => {
+            fills(path, FillRule::NonZero, p).then_some((Vec::new(), Part::Fill))
+        }
         Draw::Vector(v) => {
             if let Some(pen) = &v.pen
                 && near(&v.path, p, len(pen.width) / 2.0 + tol)
             {
                 return leaf(Part::Stroke);
             }
-            let painted = v.fill.as_ref().is_some_and(|f| !matches!(f, Paint::Solid(_, a) if *a <= 0.0));
+            let painted = v
+                .fill
+                .as_ref()
+                .is_some_and(|f| !matches!(f, Paint::Solid(_, a) if *a <= 0.0));
             (painted && fills(&v.path, v.rule, p)).then_some((Vec::new(), Part::Fill))
         }
         Draw::Mark { .. } | Draw::MarkText { .. } => None,
@@ -269,14 +400,20 @@ fn fills(path: &BezPath, rule: FillRule, p: Point) -> bool {
 
 /// Whether `p` lies within `dist` of `path`'s outline.
 fn near(path: &BezPath, p: Point, dist: f64) -> bool {
-    path.segments().any(|s| s.nearest(p, 1e-6).distance_sq <= dist * dist)
+    path.segments()
+        .any(|s| s.nearest(p, 1e-6).distance_sq <= dist * dist)
 }
 
 /// An item's outline in its own frame.
 fn item_outline(d: &Draw) -> Option<BezPath> {
     let o = match d {
         Draw::Fill { rect: r, .. } | Draw::Image { rect: r, .. } => rect(r).to_path(0.1),
-        Draw::Shape { rect: r, kind, corner, .. } => shape_path(*kind, rect(r), *corner),
+        Draw::Shape {
+            rect: r,
+            kind,
+            corner,
+            ..
+        } => shape_path(*kind, rect(r), *corner),
         Draw::Path { segs, .. } => seg_path(segs),
         Draw::Vector(v) => v.path.clone(),
         Draw::Art { path, .. } => path.clone(),
@@ -287,8 +424,18 @@ fn item_outline(d: &Draw) -> Option<BezPath> {
             p.line_to((f64::from(*x1), f64::from(*y1)));
             p
         }
-        Draw::Glyphs { face, size, glyphs, synth_italic, .. } => crate::art::glyph_path(face, *size, glyphs, *synth_italic),
-        Draw::Figure { .. } | Draw::Turned { .. } | Draw::Rotated { .. } | Draw::Clip { .. } | Draw::Group(_) => {
+        Draw::Glyphs {
+            face,
+            size,
+            glyphs,
+            synth_italic,
+            ..
+        } => crate::art::glyph_path(face, *size, glyphs, *synth_italic),
+        Draw::Figure { .. }
+        | Draw::Turned { .. }
+        | Draw::Rotated { .. }
+        | Draw::Clip { .. }
+        | Draw::Group(_) => {
             let mut out = BezPath::new();
             for c in children(d)? {
                 if let Some(o) = item_outline(c) {

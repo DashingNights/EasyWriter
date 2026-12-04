@@ -24,8 +24,10 @@ use crate::{Issue, IssueKind, ProofLang, words};
 
 /// Words Italian repeats on purpose: emphatic doubling, interjections, onomatopoeia.
 const ALLOWED_REPEATS: &[&str] = &[
-    "sì", "no", "piano", "bene", "male", "ecco", "oh", "ah", "eh", "mh", "bah", "ehi", "urrà", "evviva", "ciao", "addio", "adagio", "forte", "lento",
-    "chiaro", "pian", "poco", "quasi", "presto", "subito", "zitto", "via", "così", "tanto", "molto", "pure", "dai", "su", "avanti", "basta", "aiuto",
+    "sì", "no", "piano", "bene", "male", "ecco", "oh", "ah", "eh", "mh", "bah", "ehi", "urrà",
+    "evviva", "ciao", "addio", "adagio", "forte", "lento", "chiaro", "pian", "poco", "quasi",
+    "presto", "subito", "zitto", "via", "così", "tanto", "molto", "pure", "dai", "su", "avanti",
+    "basta", "aiuto",
 ];
 
 /// Indefinite articles (and the like) that elide to `un'` before a feminine word only.
@@ -35,7 +37,9 @@ const UN_FORMS: &[&str] = &["un", "nessun", "ciascun", "qualcun", "alcun"];
 const FEMININE_IN_O: &[&str] = &["auto", "autoradio", "eco", "ecografo"];
 
 /// Endings of masculine or common-gender words in `-a` (`un artista`, `un idiota`, `un enigma`).
-const MASCULINE_A_ENDINGS: &[&str] = &["ista", "ita", "ota", "cida", "ma", "eta", "nauta", "iatra", "arca"];
+const MASCULINE_A_ENDINGS: &[&str] = &[
+    "ista", "ita", "ota", "cida", "ma", "eta", "nauta", "iatra", "arca",
+];
 
 /// Words in `-a` after `un` that aren't feminine nouns: masculine or common-gender ones that fit
 /// no ending above, and verbs and pronouns (`un ha`, `un una`).
@@ -135,7 +139,14 @@ const ABBREVIATIONS: &[&str] = &[
 ];
 
 fn issue(start: usize, end: usize, message: String, suggestions: Vec<String>) -> Issue {
-    Issue { start, end, kind: IssueKind::Grammar, message, suggestions, lang: ProofLang::It }
+    Issue {
+        start,
+        end,
+        kind: IssueKind::Grammar,
+        message,
+        suggestions,
+        lang: ProofLang::It,
+    }
 }
 
 /// Is `prev`, before a period, an abbreviation, an initial, a number or a Roman numeral (after
@@ -143,7 +154,9 @@ fn issue(start: usize, end: usize, message: String, suggestions: Vec<String>) ->
 fn abbreviation_or_number(prev: &str) -> bool {
     prev.chars().count() <= 1
         || prev.chars().any(|c| c.is_ascii_digit())
-        || (prev.chars().all(|c| matches!(c, 'I' | 'V' | 'X' | 'L' | 'C' | 'D' | 'M')))
+        || (prev
+            .chars()
+            .all(|c| matches!(c, 'I' | 'V' | 'X' | 'L' | 'C' | 'D' | 'M')))
         || ABBREVIATIONS.contains(&prev.to_lowercase().as_str())
 }
 
@@ -151,28 +164,45 @@ fn abbreviation_or_number(prev: &str) -> bool {
 /// an abbreviation), then space, with nothing but quotes and brackets around?
 fn ends_sentence(gap: &str, prev: &str) -> bool {
     let t = gap.trim_start_matches(['"', '”', '’', '\'', ')', '»', ']', '\u{1}']);
-    let Some(end) = t.chars().next() else { return false };
+    let Some(end) = t.chars().next() else {
+        return false;
+    };
     if !matches!(end, '.' | '!' | '?') || t.starts_with("..") {
         return false;
     }
     if end == '.' && abbreviation_or_number(prev) {
         return false;
     }
-    let rest = t.trim_start_matches(['.', '!', '?']).trim_start_matches(['"', '”', '’', '\'', ')', '»', ']']);
-    rest.starts_with(char::is_whitespace) && rest.trim_start().chars().all(|c| matches!(c, '"' | '“' | '«' | '(' | '[' | '\'' | '—'))
+    let rest = t
+        .trim_start_matches(['.', '!', '?'])
+        .trim_start_matches(['"', '”', '’', '\'', ')', '»', ']']);
+    rest.starts_with(char::is_whitespace)
+        && rest
+            .trim_start()
+            .chars()
+            .all(|c| matches!(c, '"' | '“' | '«' | '(' | '[' | '\'' | '—'))
 }
 
 fn repeated_words(text: &str, ws: &[(usize, usize)], v: &mut Vec<Issue>) {
     for pair in ws.windows(2) {
         let [(a0, b0), (a1, b1)] = pair else { continue };
-        let (Some(w0), Some(w1), Some(gap)) = (text.get(*a0..*b0), text.get(*a1..*b1), text.get(*b0..*a1)) else { continue };
+        let (Some(w0), Some(w1), Some(gap)) =
+            (text.get(*a0..*b0), text.get(*a1..*b1), text.get(*b0..*a1))
+        else {
+            continue;
+        };
         if !gap.is_empty()
             && gap.chars().all(char::is_whitespace)
             && w0.chars().all(char::is_alphabetic)
             && w0.to_lowercase() == w1.to_lowercase()
             && !ALLOWED_REPEATS.contains(&w0.to_lowercase().as_str())
         {
-            v.push(issue(*a0, *b1, format!("Parola ripetuta: \"{w1}\""), vec![w0.to_string()]));
+            v.push(issue(
+                *a0,
+                *b1,
+                format!("Parola ripetuta: \"{w1}\""),
+                vec![w0.to_string()],
+            ));
         }
     }
 }
@@ -193,11 +223,18 @@ fn spaces(text: &str, v: &mut Vec<Issue>) {
             // ` ...` is an ellipsis, ` .5` a number.
             '.' => !matches!(after, Some('.')) && !after.is_some_and(|a| a.is_ascii_digit()),
             // ` :)`, ` :-)`, ` :D` and similar are emoticons; ` ?!` is still a stray space.
-            ':' | '!' | '?' => after.is_none_or(|a| a.is_whitespace() || matches!(a, '"' | '”' | '’' | '!' | '?')),
+            ':' | '!' | '?' => {
+                after.is_none_or(|a| a.is_whitespace() || matches!(a, '"' | '”' | '’' | '!' | '?'))
+            }
             _ => false,
         };
         if flag {
-            v.push(issue(i, i + 1 + p.len_utf8(), "Spazio prima della punteggiatura".into(), vec![p.to_string()]));
+            v.push(issue(
+                i,
+                i + 1 + p.len_utf8(),
+                "Spazio prima della punteggiatura".into(),
+                vec![p.to_string()],
+            ));
         }
     }
     for (i, _) in text.match_indices("  ") {
@@ -212,9 +249,21 @@ fn sentence_capitals(text: &str, ws: &[(usize, usize)], capital_first: bool, v: 
     let mut after_end = capital_first;
     for (a, b) in ws {
         let Some(w) = text.get(*a..*b) else { continue };
-        if after_end && w.chars().next().is_some_and(char::is_lowercase) && w.chars().all(char::is_alphabetic) {
-            let fixed: String = w.chars().next().map(|f| f.to_uppercase().chain(w.chars().skip(1)).collect()).unwrap_or_default();
-            v.push(issue(*a, *b, "Maiuscola a inizio frase".into(), vec![fixed]));
+        if after_end
+            && w.chars().next().is_some_and(char::is_lowercase)
+            && w.chars().all(char::is_alphabetic)
+        {
+            let fixed: String = w
+                .chars()
+                .next()
+                .map(|f| f.to_uppercase().chain(w.chars().skip(1)).collect())
+                .unwrap_or_default();
+            v.push(issue(
+                *a,
+                *b,
+                "Maiuscola a inizio frase".into(),
+                vec![fixed],
+            ));
         }
         after_end = ends_sentence(text.get(*b..).unwrap_or(""), w);
     }
@@ -226,7 +275,12 @@ fn doubled_punctuation(text: &str, v: &mut Vec<Issue>) {
             if pat == ".." && text.get(i + 2..).is_some_and(|r| r.starts_with('.')) {
                 continue; // ellipsis
             }
-            v.push(issue(i, i + pat.len(), "Punteggiatura doppia".into(), vec![pat[..1].into()]));
+            v.push(issue(
+                i,
+                i + pat.len(),
+                "Punteggiatura doppia".into(),
+                vec![pat[..1].into()],
+            ));
         }
     }
 }
@@ -240,20 +294,32 @@ fn is_apostrophe(c: char) -> bool {
 fn po(text: &str, ws: &[(usize, usize)], v: &mut Vec<Issue>) {
     for (a, b) in ws {
         let Some(w) = text.get(*a..*b) else { continue };
-        let apostrophe = text.get(*b..).and_then(|r| r.chars().next()).is_some_and(is_apostrophe);
+        let apostrophe = text
+            .get(*b..)
+            .and_then(|r| r.chars().next())
+            .is_some_and(is_apostrophe);
         let fix = match w {
             "pò" => "po'",
             "Pò" => "Po'",
             "po" if !apostrophe => "po'",
             _ => continue,
         };
-        v.push(issue(*a, *b, "Si scrive «po'», con l'apostrofo e senza accento".into(), vec![fix.into()]));
+        v.push(issue(
+            *a,
+            *b,
+            "Si scrive «po'», con l'apostrofo e senza accento".into(),
+            vec![fix.into()],
+        ));
     }
 }
 
 /// `qual'è` → `qual è` (any case): the fix when `word` is `qual` + apostrophe + `è`/`era`.
 pub(crate) fn qual_elided(word: &str) -> Option<String> {
-    let head_end = word.char_indices().take(4).last().map(|(i, c)| i + c.len_utf8())?;
+    let head_end = word
+        .char_indices()
+        .take(4)
+        .last()
+        .map(|(i, c)| i + c.len_utf8())?;
     let (head, rest) = (word.get(..head_end)?, word.get(head_end..)?);
     let tail = rest.strip_prefix(is_apostrophe)?;
     let tail_ok = matches!(tail.to_lowercase().as_str(), "è" | "era");
@@ -263,7 +329,12 @@ pub(crate) fn qual_elided(word: &str) -> Option<String> {
 fn qual_e(text: &str, ws: &[(usize, usize)], v: &mut Vec<Issue>) {
     for (a, b) in ws {
         if let Some(fix) = text.get(*a..*b).and_then(qual_elided) {
-            v.push(issue(*a, *b, "«Qual è» si scrive senza apostrofo".into(), vec![fix]));
+            v.push(issue(
+                *a,
+                *b,
+                "«Qual è» si scrive senza apostrofo".into(),
+                vec![fix],
+            ));
         }
     }
 }
@@ -275,24 +346,39 @@ fn e_apostrophe(text: &str, ws: &[(usize, usize)], v: &mut Vec<Issue>) {
             continue;
         }
         let mut after = text.get(*b..).unwrap_or("").chars();
-        let Some(ap) = after.next().filter(|&c| is_apostrophe(c)) else { continue };
+        let Some(ap) = after.next().filter(|&c| is_apostrophe(c)) else {
+            continue;
+        };
         let ends = after.next().is_none_or(char::is_whitespace);
-        let quoted = text.get(..*a).and_then(|t| t.chars().next_back()).is_some_and(|c| is_apostrophe(c) || c == '‘');
+        let quoted = text
+            .get(..*a)
+            .and_then(|t| t.chars().next_back())
+            .is_some_and(|c| is_apostrophe(c) || c == '‘');
         if ends && !quoted {
-            v.push(issue(*a, *b + ap.len_utf8(), "«È» si scrive con l'accento, non con l'apostrofo".into(), vec!["È".into()]));
+            v.push(issue(
+                *a,
+                *b + ap.len_utf8(),
+                "«È» si scrive con l'accento, non con l'apostrofo".into(),
+                vec!["È".into()],
+            ));
         }
     }
 }
 
 /// Does `w` (lower case) start with a vowel or `h`, as the words `un'` elides before?
 fn starts_with_vowel(w: &str) -> bool {
-    w.chars().next().is_some_and(|c| "aeiouhàèéìòóù".contains(c))
+    w.chars()
+        .next()
+        .is_some_and(|c| "aeiouhàèéìòóù".contains(c))
 }
 
 /// Is `w` (lower case) a feminine word in `-a` (`altra`, `amica`, `ora`), as far as the ending
 /// tells?
 fn feminine_in_a(w: &str) -> bool {
-    w.chars().count() >= 2 && w.ends_with('a') && !MASCULINE_A_ENDINGS.iter().any(|e| w.ends_with(e)) && !NOT_FEMININE_IN_A.contains(&w)
+    w.chars().count() >= 2
+        && w.ends_with('a')
+        && !MASCULINE_A_ENDINGS.iter().any(|e| w.ends_with(e))
+        && !NOT_FEMININE_IN_A.contains(&w)
 }
 
 /// `un'` before a masculine word (`un'altro` → `un altro`), and `un` without the apostrophe
@@ -301,26 +387,42 @@ fn feminine_in_a(w: &str) -> bool {
 fn un_apostrophe(text: &str, ws: &[(usize, usize)], v: &mut Vec<Issue>) {
     for (a, b) in ws {
         let Some(w) = text.get(*a..*b) else { continue };
-        let Some((head, tail)) = w.split_once(is_apostrophe) else { continue };
+        let Some((head, tail)) = w.split_once(is_apostrophe) else {
+            continue;
+        };
         if UN_FORMS.contains(&head.to_lowercase().as_str())
             && tail.chars().all(|c| c.is_alphabetic() && c.is_lowercase())
             && starts_with_vowel(tail)
             && tail.ends_with('o')
             && !FEMININE_IN_O.contains(&tail)
         {
-            v.push(issue(*a, *b, format!("Davanti a un nome maschile «{head}» non vuole l'apostrofo"), vec![format!("{head} {tail}")]));
+            v.push(issue(
+                *a,
+                *b,
+                format!("Davanti a un nome maschile «{head}» non vuole l'apostrofo"),
+                vec![format!("{head} {tail}")],
+            ));
         }
     }
     for pair in ws.windows(2) {
         let [(a0, b0), (a1, b1)] = pair else { continue };
-        let (Some(w0), Some(w1), Some(gap)) = (text.get(*a0..*b0), text.get(*a1..*b1), text.get(*b0..*a1)) else { continue };
+        let (Some(w0), Some(w1), Some(gap)) =
+            (text.get(*a0..*b0), text.get(*a1..*b1), text.get(*b0..*a1))
+        else {
+            continue;
+        };
         if gap == " "
             && UN_FORMS.contains(&w0.to_lowercase().as_str())
             && w1.chars().all(|c| c.is_alphabetic() && c.is_lowercase())
             && starts_with_vowel(w1)
             && feminine_in_a(w1)
         {
-            v.push(issue(*a0, *b1, format!("Davanti a un nome femminile si scrive «{w0}'», con l'apostrofo"), vec![format!("{w0}'{w1}")]));
+            v.push(issue(
+                *a0,
+                *b1,
+                format!("Davanti a un nome femminile si scrive «{w0}'», con l'apostrofo"),
+                vec![format!("{w0}'{w1}")],
+            ));
         }
     }
 }
@@ -358,7 +460,10 @@ mod tests {
         let v = check(t);
         let msgs: Vec<&str> = v.iter().map(|i| i.message.as_str()).collect();
         assert!(msgs.iter().any(|m| m.contains("ripetuta")), "{msgs:?}");
-        assert!(msgs.iter().any(|m| m.contains("prima della punteggiatura")), "{msgs:?}");
+        assert!(
+            msgs.iter().any(|m| m.contains("prima della punteggiatura")),
+            "{msgs:?}"
+        );
         assert!(msgs.iter().any(|m| m.contains("doppio")), "{msgs:?}");
         assert!(msgs.iter().any(|m| m.contains("doppia")), "{msgs:?}");
         assert!(v.iter().all(|i| i.lang == ProofLang::It), "{v:?}");
@@ -377,7 +482,15 @@ mod tests {
 
     /// The fixes the rules offer for `t`, in order.
     fn fixes(t: &str) -> Vec<(String, String)> {
-        check(t).into_iter().map(|i| (t.get(i.start..i.end).unwrap_or("").to_string(), i.suggestions.join("|"))).collect()
+        check(t)
+            .into_iter()
+            .map(|i| {
+                (
+                    t.get(i.start..i.end).unwrap_or("").to_string(),
+                    i.suggestions.join("|"),
+                )
+            })
+            .collect()
     }
 
     fn pair(a: &str, b: &str) -> (String, String) {
@@ -395,7 +508,10 @@ mod tests {
 
     #[test]
     fn qual_e_has_no_apostrophe() {
-        assert_eq!(fixes("Dimmi qual'è il problema"), [pair("qual'è", "qual è")]);
+        assert_eq!(
+            fixes("Dimmi qual'è il problema"),
+            [pair("qual'è", "qual è")]
+        );
         assert_eq!(fixes("Qual’era la strada?"), [pair("Qual’era", "Qual era")]);
         assert!(fixes("Qual è il problema? Quale era?").is_empty());
         assert!(fixes("Quale'è").is_empty(), "not the truncation");
@@ -409,16 +525,28 @@ mod tests {
         assert_eq!(fixes("E' vero"), [pair("E'", "È")]);
         assert_eq!(fixes("Lo so. E’ tardi"), [pair("E’", "È")]);
         assert!(fixes("È vero. E poi?").is_empty());
-        assert!(fixes("La lettera 'E' è una vocale").is_empty(), "a quoted letter");
+        assert!(
+            fixes("La lettera 'E' è una vocale").is_empty(),
+            "a quoted letter"
+        );
     }
 
     #[test]
     fn un_apostrophe_follows_the_gender() {
-        assert_eq!(fixes("Ho visto un'altro amico"), [pair("un'altro", "un altro")]);
+        assert_eq!(
+            fixes("Ho visto un'altro amico"),
+            [pair("un'altro", "un altro")]
+        );
         assert_eq!(fixes("È passato un’anno"), [pair("un’anno", "un anno")]);
-        assert_eq!(fixes("Prendo un altra strada"), [pair("un altra", "un'altra")]);
+        assert_eq!(
+            fixes("Prendo un altra strada"),
+            [pair("un altra", "un'altra")]
+        );
         assert_eq!(fixes("Ho un amica a Roma"), [pair("un amica", "un'amica")]);
-        assert_eq!(fixes("Non c'è nessun altra via"), [pair("nessun altra", "nessun'altra")]);
+        assert_eq!(
+            fixes("Non c'è nessun altra via"),
+            [pair("nessun altra", "nessun'altra")]
+        );
         for ok in [
             "Un altro amico",
             "Un'altra amica",
@@ -445,7 +573,14 @@ mod tests {
 
     #[test]
     fn more_emphatic_doubles_are_allowed() {
-        for ok in ["Pian piano", "Poco poco", "Zitto zitto", "Via via", "Così così", "Dai dai"] {
+        for ok in [
+            "Pian piano",
+            "Poco poco",
+            "Zitto zitto",
+            "Via via",
+            "Così così",
+            "Dai dai",
+        ] {
             assert!(fixes(ok).is_empty(), "{ok}: {:?}", fixes(ok));
         }
     }

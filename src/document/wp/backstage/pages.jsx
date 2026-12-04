@@ -17,7 +17,8 @@ import { fileName, plainText, saveTitle, webPage } from './exportText.mjs';
 import { CATEGORIES, describe, engineFindings, foundIn, inspect } from './inspect.mjs';
 import { byUpdated, filterDrafts, groupRecent } from './recent.mjs';
 import { TEMPLATES } from './templates.mjs';
-import { browseWordFile, saveDocx } from '../../docx/files.js';
+import { browseWordFile, saveDocx, saveEncryptedDocx } from '../../docx/files.js';
+import { EncryptCopyDialog } from './EncryptPasswordDialog.jsx';
 import { openCanvasSession } from '../../../app/flows.js';
 import { base64 } from '../../../tooling/base64.mjs';
 import { areaOpens } from '../../../tooling/surface.js';
@@ -351,8 +352,22 @@ export function SaveAs() {
   const [title, setTitle] = useState(draft?.title ?? '');
   const [folder, setFolder] = useState(settings.draftFolders?.[draft?.id] ?? '');
   const [format, setFormat] = useState('draft');
+  const [encryptOpen, setEncryptOpen] = useState(false);
   const pdfOff = format === 'pdf' && !commandOf('file.export.pdf');
   const go = (copy) => saveAs({ title, folderId: folder || null, format, copy });
+  const encryptSave = async (password) => {
+    const session = openCanvasSession();
+    if (!session) return 'The draft is still opening in the canvas engine.';
+    try {
+      await saveEncryptedDocx(saveTitle(title, draft?.title), session, password);
+      openBackstage(null);
+      return null;
+    } catch (e) {
+      return e?.message || String(e);
+    } finally {
+      session.release();
+    }
+  };
   return (
     <form data-page="file.saveAs" className="flex max-w-xl flex-col gap-3 text-sm" onSubmit={(e) => (e.preventDefault(), go(false))}>
       <label className="flex flex-col gap-1">Title
@@ -372,15 +387,35 @@ export function SaveAs() {
       <div className="mt-2 flex gap-2">
         <Button type="submit" size="sm" data-feature="file.saveAs.save" disabled={pdfOff} className="min-w-24">Save</Button>
         <Button type="button" variant="outline" size="sm" data-feature="file.saveAs.saveAsCopy" disabled={pdfOff} onClick={() => go(true)} className="min-w-24">Save a Copy</Button>
+        {canvas && format === 'docx' && (
+          <Button type="button" variant="outline" size="sm" onClick={() => setEncryptOpen(true)}>Encrypt with password...</Button>
+        )}
       </div>
+      <EncryptCopyDialog open={encryptOpen} action="Save" onClose={() => setEncryptOpen(false)} onEncrypt={encryptSave} />
     </form>
   );
 }
 
 /** File > Export: Create PDF/XPS Document through print, and Change File Type, which saves a Word file. */
 export function Export() {
+  const draft = useStore((s) => s.draft);
+  const canvas = useStore(areaOpens);
+  const [encryptOpen, setEncryptOpen] = useState(false);
   const pdf = !!commandOf('file.export.pdf');
   const btn = 'flex w-full flex-col items-start rounded-md border p-3 text-left text-sm hover:bg-accent/60 aria-disabled:opacity-40';
+  const encryptExport = async (password) => {
+    const session = openCanvasSession();
+    if (!session) return 'The draft is still opening in the canvas engine.';
+    try {
+      await saveEncryptedDocx(saveTitle('', draft?.title), session, password);
+      openBackstage(null);
+      return null;
+    } catch (e) {
+      return e?.message || String(e);
+    } finally {
+      session.release();
+    }
+  };
   return (
     <div data-page="file.export" className="flex max-w-xl flex-col gap-2">
       <button type="button" data-feature="file.export.pdf" aria-disabled={!pdf || undefined} title={pdf ? undefined : REASONS.pending}
@@ -392,6 +427,13 @@ export function Export() {
         <span className="font-medium">Change File Type</span>
         <span className="text-muted-foreground">Save the document as a Word file (.docx).</span>
       </button>
+      {canvas && (
+        <button type="button" onClick={() => setEncryptOpen(true)} className={btn}>
+          <span className="font-medium">Encrypt with password</span>
+          <span className="text-muted-foreground">Save an encrypted copy as a Word file (.docx).</span>
+        </button>
+      )}
+      <EncryptCopyDialog open={encryptOpen} action="Export" onClose={() => setEncryptOpen(false)} onEncrypt={encryptExport} />
     </div>
   );
 }

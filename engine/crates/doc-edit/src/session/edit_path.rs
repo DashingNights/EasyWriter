@@ -14,7 +14,9 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 use ew_doc::para::OBJ;
-use ew_doc::{Block, Blocks, ControlKind, Document, InlineObject, Paragraph, Path, Pos, StoryRef};
+use ew_doc::{
+    Block, Blocks, ControlKind, Document, InlineObject, Paragraph, Path, Pos, StoryRef,
+};
 
 use super::doc_state::Selection;
 use super::{Arc, CharProps, Session, Undo};
@@ -70,9 +72,15 @@ impl Session {
     /// The undo steps (`redo` false) or redo steps, oldest first: each one's label, document, selection and the formatting
     /// waiting at the caret. For tests that compare two sessions' histories.
     #[doc(hidden)]
-    pub fn history_steps(&self, redo: bool) -> Vec<(&str, &Document, &Selection, &Option<CharProps>)> {
+    pub fn history_steps(
+        &self,
+        redo: bool,
+    ) -> Vec<(&str, &Document, &Selection, &Option<CharProps>)> {
         let steps = if redo { &self.redo } else { &self.history };
-        steps.iter().map(|u| (u.label.as_str(), &u.doc, &u.sel, &u.pending)).collect()
+        steps
+            .iter()
+            .map(|u| (u.label.as_str(), &u.doc, &u.sel, &u.pending))
+            .collect()
     }
 
     /// The bounded edit for command `id` with `params`, if it is one: a typing key in a container no content control
@@ -128,7 +136,12 @@ impl Session {
             blocks,
             len,
             sel: self.sel.clone(),
-            stacks: (self.history.clone(), self.redo.clone(), self.typing_open, self.undo_evicted),
+            stacks: (
+                self.history.clone(),
+                self.redo.clone(),
+                self.typing_open,
+                self.undo_evicted,
+            ),
         })
     }
 
@@ -160,7 +173,10 @@ impl Session {
             "text.insert" => {
                 let text = params.get("text")?.as_str()?;
                 // A space after a list label ("1." or "*") at a paragraph's start makes a list, a new one in the numbering.
-                if flag("paragraphs") || text.contains(['\r', '\u{2029}']) || (text == " " && !flag("raw") && a.off <= 2) {
+                if flag("paragraphs")
+                    || text.contains(['\r', '\u{2029}'])
+                    || (text == " " && !flag("raw") && a.off <= 2)
+                {
                     return None;
                 }
                 plain_between(blocks, &a, &b)?;
@@ -170,26 +186,38 @@ impl Session {
                 plain_between(blocks, &a, &b)?;
                 // Enter's AutoFormat makes the paragraph before a heading (after an empty one) or gives it a bottom border
                 // (after a line of "---" and the like), so the range takes it in where either may happen.
-                let line = |t: &str| t.len() >= 3 && t.chars().all(|c| t.starts_with(c) && "-_=*~#".contains(c));
-                let before = !collapsed || (self.prefs.autocorrect.heading_styles && pa.is_empty()) || line(&pa.text);
+                let line = |t: &str| {
+                    t.len() >= 3 && t.chars().all(|c| t.starts_with(c) && "-_=*~#".contains(c))
+                };
+                let before = !collapsed
+                    || (self.prefs.autocorrect.heading_styles && pa.is_empty())
+                    || line(&pa.text);
                 range(if before { ia.saturating_sub(1) } else { ia }, ib)
             }
             "text.backspace" | "text.delete" if !collapsed => {
                 plain_between(blocks, &a, &b)?;
                 range(ia, ib)
             }
-            "text.backspace" if back > 0 => plain(pa.text.get(pa.backspace_from(back)..back)?).then(|| range(ia, ia))?,
+            "text.backspace" if back > 0 => {
+                plain(pa.text.get(pa.backspace_from(back)..back)?).then(|| range(ia, ia))?
+            }
             "text.backspace" => {
                 let p = &pa.props;
                 // At the paragraph's start: its list number, list indent or first-line indent goes first.
-                if p.numbering.is_some_and(|n| n.num != 0) || p.style.as_deref() == Some("ListParagraph") {
+                if p.numbering.is_some_and(|n| n.num != 0)
+                    || p.style.as_deref() == Some("ListParagraph")
+                {
                     return range(ia, ia);
                 }
-                if p.indent_first.is_some_and(|x| x > 0.0) || p.indent_first_chars.is_some_and(|x| x > 0.0) {
+                if p.indent_first.is_some_and(|x| x > 0.0)
+                    || p.indent_first_chars.is_some_and(|x| x > 0.0)
+                {
                     return range(ia, ia);
                 }
                 // A left indent may go back a tab stop (Set left- and first-indent with tabs and backspaces).
-                if p.indent_left.is_some_and(|x| x > 0.0) || p.indent_left_chars.is_some_and(|x| x > 0.0) {
+                if p.indent_left.is_some_and(|x| x > 0.0)
+                    || p.indent_left_chars.is_some_and(|x| x > 0.0)
+                {
                     return None;
                 }
                 if ia == 0 {
@@ -201,11 +229,15 @@ impl Session {
                     _ => None,
                 }
             }
-            "text.delete" if fwd < pa.len() => plain(pa.text.get(fwd..pa.next_boundary(fwd))?).then(|| range(ia, ia))?,
+            "text.delete" if fwd < pa.len() => {
+                plain(pa.text.get(fwd..pa.next_boundary(fwd))?).then(|| range(ia, ia))?
+            }
             // Joining the next paragraph takes this one's section break with it, which changes the following section's break
             // too (`Document::delete_range` absorbs it there), outside the range.
             "text.delete" => match blocks.get(ia + 1).map(|b| &**b) {
-                Some(Block::Para(q)) if pa.section.is_none() && !has_markers(q) => range(ia, ia + 1),
+                Some(Block::Para(q)) if pa.section.is_none() && !has_markers(q) => {
+                    range(ia, ia + 1)
+                }
                 // The last paragraph: nothing to join, but its section break would go.
                 None if pa.section.is_none() => range(ia, ia),
                 _ => None,
@@ -218,8 +250,12 @@ impl Session {
     /// not look for one there. The edit's top-level blocks are those it started with, grown or shrunk by the blocks it has
     /// added or taken away so far (they are all next to it).
     pub(crate) fn outside_controls(&self, p: &Pos) -> bool {
-        let Some((story, t0, t1, top)) = self.edit_path.free else { return false };
-        let (Some(&b), Some(now)) = (p.path.0.first(), self.doc.story(story).map(Vec::len)) else { return false };
+        let Some((story, t0, t1, top)) = self.edit_path.free else {
+            return false;
+        };
+        let (Some(&b), Some(now)) = (p.path.0.first(), self.doc.story(story).map(Vec::len)) else {
+            return false;
+        };
         let end = t1 as isize + now as isize - top as isize;
         p.story == story && b as usize >= t0 && b as isize <= end
     }
@@ -266,7 +302,9 @@ impl Session {
         let Some(l) = light else { return };
         if let Ok(bl) = self.doc.container_mut(l.story, &l.path) {
             let first = l.path.last();
-            let end = (first + l.blocks.len() + bl.len()).saturating_sub(l.len).clamp(first, bl.len());
+            let end = (first + l.blocks.len() + bl.len())
+                .saturating_sub(l.len)
+                .clamp(first, bl.len());
             bl.splice(first.min(end)..end, l.blocks);
         }
         self.sel = l.sel;
@@ -279,7 +317,13 @@ impl Light {
     pub(super) fn unchanged(&self, doc: &Document) -> bool {
         let first = self.path.last();
         doc.container(self.story, &self.path).is_some_and(|bl| {
-            bl.len() == self.len && bl.get(first..).is_some_and(|now| self.blocks.iter().zip(now).all(|(x, y)| Arc::ptr_eq(x, y) || x == y))
+            bl.len() == self.len
+                && bl.get(first..).is_some_and(|now| {
+                    self.blocks
+                        .iter()
+                        .zip(now)
+                        .all(|(x, y)| Arc::ptr_eq(x, y) || x == y)
+                })
         })
     }
 
@@ -309,7 +353,9 @@ impl Light {
 fn para_in<'a>(b: &'a Block, rest: &[u32]) -> Option<&'a Paragraph> {
     match (b, rest) {
         (Block::Para(p), []) => Some(p),
-        (b, [r, c, i, rest @ ..]) => para_in(b.list(*r as usize, *c as usize)?.get(*i as usize)?, rest),
+        (b, [r, c, i, rest @ ..]) => {
+            para_in(b.list(*r as usize, *c as usize)?.get(*i as usize)?, rest)
+        }
         _ => None,
     }
 }
@@ -329,7 +375,13 @@ fn plain_between(blocks: &Blocks, a: &Pos, b: &Pos) -> Option<()> {
     }
     for i in ia..=ib {
         let p = para(i)?;
-        let text = if i == ia { p.text.get(a.off..)? } else if i == ib { p.text.get(..b.off)? } else { &p.text };
+        let text = if i == ia {
+            p.text.get(a.off..)?
+        } else if i == ib {
+            p.text.get(..b.off)?
+        } else {
+            &p.text
+        };
         if !plain(text) || (i < ib && p.section.is_some()) || has_markers(p) {
             return None;
         }
@@ -350,7 +402,11 @@ impl Reach {
     /// Whether no control's marker is in top-level blocks `t0..=t1` and every control spanning them takes typing as plain
     /// text would.
     fn free(&self, t0: usize, t1: usize) -> bool {
-        self.marked.get(t0..=t1).is_some_and(|m| !m.contains(&true)) && self.spans.iter().all(|&(a, b, plain)| plain || b < t0 || a > t1)
+        self.marked.get(t0..=t1).is_some_and(|m| !m.contains(&true))
+            && self
+                .spans
+                .iter()
+                .all(|&(a, b, plain)| plain || b < t0 || a > t1)
     }
 
     /// A bounded edit made top-level blocks `first..first + n` (marker-free) into `n_now`: the blocks after them moved.
@@ -358,7 +414,8 @@ impl Reach {
         if first + n > self.marked.len() {
             return;
         }
-        self.marked.splice(first..first + n, std::iter::repeat_n(false, n_now));
+        self.marked
+            .splice(first..first + n, std::iter::repeat_n(false, n_now));
         let at = |x: usize| if x >= first + n { x + n_now - n } else { x };
         for s in &mut self.spans {
             (s.0, s.1) = (at(s.0), at(s.1));
@@ -368,16 +425,27 @@ impl Reach {
 
 /// The content controls' reach in `story`.
 fn control_reach(doc: &Document, story: StoryRef) -> Reach {
-    let Some(blocks) = doc.story(story) else { return Reach { marked: Vec::new(), spans: Vec::new() } };
+    let Some(blocks) = doc.story(story) else {
+        return Reach {
+            marked: Vec::new(),
+            spans: Vec::new(),
+        };
+    };
     let marked = blocks.iter().map(|b| has_controls(b)).collect();
     let spans = doc
         .control_ranges(story)
         .into_iter()
         .filter_map(|r| {
-            let (a, b) = (*r.start.path.0.first()? as usize, *r.end.path.0.first()? as usize);
+            let (a, b) = (
+                *r.start.path.0.first()? as usize,
+                *r.end.path.0.first()? as usize,
+            );
             let c = &r.control;
             // As the typing handlers read it (cmd/controls.rs): no refusal, no placeholder to replace, Enter allowed.
-            let plain = c.lock.can_edit() && c.kind.takes_typing() && !c.showing_placeholder && !matches!(c.kind, ControlKind::Text { multi_line: false });
+            let plain = c.lock.can_edit()
+                && c.kind.takes_typing()
+                && !c.showing_placeholder
+                && !matches!(c.kind, ControlKind::Text { multi_line: false });
             Some((a.min(b), a.max(b), plain))
         })
         .collect();
@@ -390,14 +458,24 @@ fn has_controls(block: &Block) -> bool {
         Block::Para(p) => has_markers(p),
         Block::Table(t) => {
             !t.controls.is_empty()
-                || t.rows.iter().any(|r| !r.controls.is_empty() || r.cells.iter().any(|c| !c.controls.is_empty() || any_controls(&c.blocks)))
+                || t.rows.iter().any(|r| {
+                    !r.controls.is_empty()
+                        || r.cells
+                            .iter()
+                            .any(|c| !c.controls.is_empty() || any_controls(&c.blocks))
+                })
         }
         Block::Container(c) => c.regions().into_iter().any(|(_, list)| any_controls(list)),
     }
 }
 
 fn has_markers(p: &Paragraph) -> bool {
-    p.objects.iter().any(|o| matches!(o, InlineObject::ControlStart { .. } | InlineObject::ControlEnd))
+    p.objects.iter().any(|o| {
+        matches!(
+            o,
+            InlineObject::ControlStart { .. } | InlineObject::ControlEnd
+        )
+    })
 }
 
 fn any_controls(blocks: &Blocks) -> bool {

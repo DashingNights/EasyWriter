@@ -114,7 +114,7 @@ export async function situation(parts = [], viewKey = '') {
   const st = getState();
   const { view, settings = {} } = st;
   const draft = st.draft;
-  const google = ['google', 'deepseek', 'qwen', 'claude', 'codex'].includes(settings.assistant?.provider); // the cloud models' and the CLIs' note
+  const google = ['google', 'deepseek', 'qwen', 'claude', 'codex', 'agy'].includes(settings.assistant?.provider); // the cloud models' and the CLIs' note
   const eng = openEngine();
   const canvas = eng ? await engineSituation(eng, google).catch(() => null) : null;
   let sel = null;

@@ -24,7 +24,10 @@ fn ids(s: &Session) -> Vec<u64> {
 }
 
 fn temp_dir(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("easywriter-engine-docs-{name}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "easywriter-engine-docs-{name}-{}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -40,7 +43,12 @@ fn new_opens_another_document_and_each_keeps_its_own_text_and_undo() {
     assert_ne!(a, b);
     assert_eq!(ids(&s), vec![a, b], "opening order");
     let docs = s.documents();
-    assert_eq!(docs.iter().map(|d| (d.title.as_str(), d.active)).collect::<Vec<_>>(), vec![("Document1", false), ("Document2", true)]);
+    assert_eq!(
+        docs.iter()
+            .map(|d| (d.title.as_str(), d.active))
+            .collect::<Vec<_>>(),
+        vec![("Document1", false), ("Document2", true)]
+    );
     assert!(docs[0].dirty && !docs[1].dirty);
     assert_eq!(text(&s), "", "the new document is active");
     run(&mut s, "text.insert", json!({"text": "Beta"}));
@@ -72,7 +80,11 @@ fn undo_and_find_stay_with_their_document_across_switches() {
     assert_eq!(s.find.query, "Alpha");
     run(&mut s, "edit.undo", json!({}));
     assert_eq!(text(&s), "");
-    assert_eq!(s.with_document(b, |s| (text(s), s.undo_depth(), s.find.query.clone())).unwrap(), ("Beta".to_string(), 1, "Beta".to_string()));
+    assert_eq!(
+        s.with_document(b, |s| (text(s), s.undo_depth(), s.find.query.clone()))
+            .unwrap(),
+        ("Beta".to_string(), 1, "Beta".to_string())
+    );
     run(&mut s, "edit.redo", json!({}));
     assert_eq!(text(&s), "Alpha");
     s.activate(b).unwrap();
@@ -94,7 +106,11 @@ fn open_replaces_an_untouched_blank_document_and_otherwise_opens_beside() {
     assert!(s.is_untouched_blank());
     let r = run(&mut s, "file.open", json!({"path": one.to_string_lossy()}));
     assert_eq!(r["alreadyOpen"], false);
-    assert_eq!(s.documents().len(), 1, "the untouched blank document was replaced");
+    assert_eq!(
+        s.documents().len(),
+        1,
+        "the untouched blank document was replaced"
+    );
     let first = s.document_id();
     assert_eq!(s.documents()[0].title, "one");
 
@@ -105,13 +121,26 @@ fn open_replaces_an_untouched_blank_document_and_otherwise_opens_beside() {
 
     // The same file again, by another spelling: it becomes the active document.
     let again = dir.join(".").join("one.txt");
-    let r = run(&mut s, "file.open", json!({"path": again.to_string_lossy()}));
-    assert_eq!((r["alreadyOpen"].as_bool(), r["id"].as_u64()), (Some(true), Some(first)));
+    let r = run(
+        &mut s,
+        "file.open",
+        json!({"path": again.to_string_lossy()}),
+    );
+    assert_eq!(
+        (r["alreadyOpen"].as_bool(), r["id"].as_u64()),
+        (Some(true), Some(first))
+    );
     assert_eq!((s.document_id(), s.documents().len()), (first, 2));
     assert_eq!(s.find_open(&two), Some(second));
 
     // A failed open changes nothing.
-    assert!(s.run("file.open", &json!({"path": dir.join("missing.docx").to_string_lossy()})).is_err());
+    assert!(
+        s.run(
+            "file.open",
+            &json!({"path": dir.join("missing.docx").to_string_lossy()})
+        )
+        .is_err()
+    );
     assert_eq!((ids(&s), s.document_id()), (vec![first, second], first));
 
     // An edited blank document isn't replaced.
@@ -132,7 +161,11 @@ fn close_activates_the_previous_document_and_the_last_leaves_a_blank_one() {
     let c = s.add_document(ew_doc::Document::from_text("C"));
     s.activate(b).unwrap();
     s.close_document(b).unwrap();
-    assert_eq!((ids(&s), s.document_id()), (vec![a, c], a), "the one opened before it");
+    assert_eq!(
+        (ids(&s), s.document_id()),
+        (vec![a, c], a),
+        "the one opened before it"
+    );
     s.close_document(c).unwrap();
     s.close_document(a).unwrap();
     assert_eq!(s.documents().len(), 1);
@@ -157,11 +190,24 @@ fn close_document_refuses_unsaved_changes_unless_forced() {
     assert!(s.run("file.closeDocument", &json!({"id": a})).is_err());
     assert_eq!(ids(&s), vec![a, b], "still open");
     let r = run(&mut s, "file.closeDocument", json!({}));
-    assert_eq!((r["closed"].as_u64(), r["active"].as_u64()), (Some(b), Some(a)));
-    let r = run(&mut s, "file.closeDocument", json!({"id": a, "force": true}));
+    assert_eq!(
+        (r["closed"].as_u64(), r["active"].as_u64()),
+        (Some(b), Some(a))
+    );
+    let r = run(
+        &mut s,
+        "file.closeDocument",
+        json!({"id": a, "force": true}),
+    );
     assert_eq!(r["documents"].as_array().map(Vec::len), Some(1));
     assert!(s.is_untouched_blank());
-    for bad in [json!({"id": -1}), json!({"id": "x"}), json!({"id": u64::MAX}), json!({"id": 1.5}), json!({"id": []})] {
+    for bad in [
+        json!({"id": -1}),
+        json!({"id": "x"}),
+        json!({"id": u64::MAX}),
+        json!({"id": 1.5}),
+        json!({"id": []}),
+    ] {
         assert!(s.run("file.closeDocument", &bad).is_err(), "{bad}");
     }
     assert_eq!(s.documents().len(), 1);
@@ -185,13 +231,25 @@ fn with_document_works_on_the_given_document_and_keeps_the_active_one() {
     });
     assert_eq!(r.unwrap(), a);
     assert_eq!(s.document_id(), b);
-    assert_eq!((text(&s), s.rev(), s.undo_depth()), ("Beta".to_string(), b_rev, b_undo), "B untouched");
+    assert_eq!(
+        (text(&s), s.rev(), s.undo_depth()),
+        ("Beta".to_string(), b_rev, b_undo),
+        "B untouched"
+    );
     assert_eq!(s.with_document(a, |s| text(s)).unwrap(), "Alpha more");
-    assert!(s.ui_requests.iter().all(|q| q.get("open").is_none() || q["document"] == a), "requests name their document: {:?}", s.ui_requests);
+    assert!(
+        s.ui_requests
+            .iter()
+            .all(|q| q.get("open").is_none() || q["document"] == a),
+        "requests name their document: {:?}",
+        s.ui_requests
+    );
     assert!(s.with_document(u64::MAX, |_| ()).is_err());
 
     // Closing the active document inside leaves the one it ran on active.
-    s.with_document(a, |s| s.close_document(b)).unwrap().unwrap();
+    s.with_document(a, |s| s.close_document(b))
+        .unwrap()
+        .unwrap();
     assert_eq!(ids(&s), vec![a]);
     assert_eq!(s.document_id(), a);
 }
@@ -202,12 +260,20 @@ fn with_document_works_on_the_given_document_and_keeps_the_active_one() {
 fn read_aloud_belongs_to_its_document() {
     let mut s = s();
     let a = s.document_id();
-    run(&mut s, "text.insert", json!({"text": "One sentence. Another one."}));
+    run(
+        &mut s,
+        "text.insert",
+        json!({"text": "One sentence. Another one."}),
+    );
     run(&mut s, "caret.docStart", json!({}));
     run(&mut s, "review.readAloud", json!({}));
     assert_eq!(s.read_aloud.document, Some(a));
     let b = s.add_document(ew_doc::Document::from_text("Other text."));
-    assert_eq!(s.read_aloud.state(), crate::speech::State::Stopped, "the reading of A stopped");
+    assert_eq!(
+        s.read_aloud.state(),
+        crate::speech::State::Stopped,
+        "the reading of A stopped"
+    );
     run(&mut s, "readAloud.skipCitations", json!({"value": false}));
     assert_eq!(s.read_aloud.document, Some(a), "nothing restarted in B");
     run(&mut s, "review.readAloud", json!({}));
@@ -222,17 +288,34 @@ fn switch_windows_lists_and_activates() {
     let r = run(&mut s, "view.switchWindows", json!({}));
     let list = r["documents"].as_array().unwrap();
     assert_eq!(
-        list.iter().map(|d| (d["id"].as_u64(), d["title"].as_str(), d["active"].as_bool())).collect::<Vec<_>>(),
-        vec![(Some(a), Some("Document1"), Some(false)), (Some(b), Some("Document2"), Some(true))]
+        list.iter()
+            .map(|d| (d["id"].as_u64(), d["title"].as_str(), d["active"].as_bool()))
+            .collect::<Vec<_>>(),
+        vec![
+            (Some(a), Some("Document1"), Some(false)),
+            (Some(b), Some("Document2"), Some(true))
+        ]
     );
     assert!(list[0].get("path").is_some() && list[0].get("dirty").is_some());
     run(&mut s, "view.switchWindows", json!({"id": a}));
     assert_eq!(s.document_id(), a);
-    for bad in [json!({"id": 0}), json!({"id": u64::MAX}), json!({"id": -5}), json!({"id": "1"}), json!({"id": 1e300}), json!({"id": {}})] {
+    for bad in [
+        json!({"id": 0}),
+        json!({"id": u64::MAX}),
+        json!({"id": -5}),
+        json!({"id": "1"}),
+        json!({"id": 1e300}),
+        json!({"id": {}}),
+    ] {
         assert!(s.run("view.switchWindows", &bad).is_err(), "{bad}");
         assert_eq!(s.document_id(), a);
     }
-    let junk = [json!(null), json!([]), json!({"id": null}), json!({"text": 5})];
+    let junk = [
+        json!(null),
+        json!([]),
+        json!({"id": null}),
+        json!({"text": 5}),
+    ];
     for id in ["view.switchWindows", "file.closeDocument", "file.new"] {
         for j in &junk {
             let _ = s.run(id, j);
@@ -251,7 +334,11 @@ fn document_ids_are_unique_across_sessions_and_replacements() {
     let before = one.document_id();
     one.set_document(ew_doc::Document::new());
     assert_ne!(one.document_id(), before);
-    assert_eq!(ids(&one), vec![one.document_id()], "the replacement takes its place in the list");
+    assert_eq!(
+        ids(&one),
+        vec![one.document_id()],
+        "the replacement takes its place in the list"
+    );
 }
 
 /// A Start screen's stand-in document gives back its name: the first document a person makes is
@@ -326,7 +413,11 @@ fn two_views_of_one_document_keep_their_own_caret_and_share_undo() {
     s.put_view(a);
     run(&mut s, "text.insert", json!({"text": "z"}));
     run(&mut s, "edit.undo", json!({}));
-    assert!(!text(&s).contains('z') && text(&s).contains('x') && text(&s).contains('y'), "{}", text(&s));
+    assert!(
+        !text(&s).contains('z') && text(&s).contains('x') && text(&s).contains('y'),
+        "{}",
+        text(&s)
+    );
     drop(b);
 }
 

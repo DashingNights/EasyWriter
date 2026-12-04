@@ -1,6 +1,9 @@
 use std::collections::BTreeMap;
 
-use super::{Affine, Arc, FontDb, HashMap, Item, Mutex, Picture, Pixmap, PlacedItem, RenderContext, Seg, Shape, Weak, kurbo, peniko};
+use super::{
+    Affine, Arc, Canvas, FontDb, HashMap, Item, Mutex, Picture, Pixmap, PlacedItem, Seg, Shape,
+    Weak, kurbo, peniko,
+};
 
 /// Where a display list's pictures come from: the encoded bytes for a media key. The painter decodes them once (the caches
 /// below) and never sees the document they belong to. A document's media map is one.
@@ -69,7 +72,14 @@ impl<T: Clone> MediaCache<T> {
             self.map.clear();
             self.bytes = 0;
         }
-        self.map.insert(key.to_string(), Entry { src: Arc::downgrade(src), val, size });
+        self.map.insert(
+            key.to_string(),
+            Entry {
+                src: Arc::downgrade(src),
+                val,
+                size,
+            },
+        );
         self.bytes = self.bytes.saturating_add(size);
     }
 }
@@ -79,13 +89,25 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 fn images() -> &'static Mutex<MediaCache<Option<Arc<Pixmap>>>> {
-    static C: std::sync::OnceLock<Mutex<MediaCache<Option<Arc<Pixmap>>>>> = std::sync::OnceLock::new();
-    C.get_or_init(|| Mutex::new(MediaCache { map: HashMap::new(), bytes: 0 }))
+    static C: std::sync::OnceLock<Mutex<MediaCache<Option<Arc<Pixmap>>>>> =
+        std::sync::OnceLock::new();
+    C.get_or_init(|| {
+        Mutex::new(MediaCache {
+            map: HashMap::new(),
+            bytes: 0,
+        })
+    })
 }
 
 fn vectors() -> &'static Mutex<MediaCache<Option<Arc<Vector>>>> {
-    static C: std::sync::OnceLock<Mutex<MediaCache<Option<Arc<Vector>>>>> = std::sync::OnceLock::new();
-    C.get_or_init(|| Mutex::new(MediaCache { map: HashMap::new(), bytes: 0 }))
+    static C: std::sync::OnceLock<Mutex<MediaCache<Option<Arc<Vector>>>>> =
+        std::sync::OnceLock::new();
+    C.get_or_init(|| {
+        Mutex::new(MediaCache {
+            map: HashMap::new(),
+            bytes: 0,
+        })
+    })
 }
 
 /// Largest side (pixels) a document picture may decode to: what a `Pixmap` can hold (`u16`
@@ -145,7 +167,12 @@ pub(crate) fn premul_pixmap(w: u32, h: u32, rgba: &[u8]) -> Option<Pixmap> {
         .map(|p| {
             let a = p[3] as u16;
             let m = |c: u8| ((c as u16 * a + 127) / 255) as u8;
-            vello_cpu::color::PremulRgba8 { r: m(p[0]), g: m(p[1]), b: m(p[2]), a: p[3] }
+            vello_cpu::color::PremulRgba8 {
+                r: m(p[0]),
+                g: m(p[1]),
+                b: m(p[2]),
+                a: p[3],
+            }
         })
         .collect();
     Some(Pixmap::from_parts(data, w as u16, h as u16))
@@ -162,7 +189,9 @@ pub fn image_size(bytes: &[u8]) -> Option<(u32, u32)> {
 pub fn metafile_size(bytes: &[u8]) -> Option<(f32, f32, &'static str)> {
     // EasyWriter engine-pictures-2: an SVG picture too, at its CSS pixels.
     if crate::svg::is_svg(bytes) {
-        return crate::svg::svg_size(bytes).filter(|(w, h)| w.is_finite() && h.is_finite() && *w > 0.0 && *h > 0.0).map(|(w, h)| (w, h, "svg"));
+        return crate::svg::svg_size(bytes)
+            .filter(|(w, h)| w.is_finite() && h.is_finite() && *w > 0.0 && *h > 0.0)
+            .map(|(w, h)| (w, h, "svg"));
     }
     if !ew_metafile::is_metafile(bytes) {
         return None;
@@ -174,7 +203,11 @@ pub fn metafile_size(bytes: &[u8]) -> Option<(f32, f32, &'static str)> {
     }
     let k = (1584.0 / w.max(h)).min(1.0);
     // An EMF starts with its header record, type 1.
-    let ext = if bytes.get(..4) == Some(&[1, 0, 0, 0]) { "emf" } else { "wmf" };
+    let ext = if bytes.get(..4) == Some(&[1, 0, 0, 0]) {
+        "emf"
+    } else {
+        "wmf"
+    };
     Some((w * k, h * k, ext))
 }
 
@@ -188,7 +221,12 @@ pub(crate) struct Vector {
 impl Vector {
     /// Approximate memory held: pixels and path segments.
     fn bytes(&self) -> usize {
-        let px: usize = self.pixmaps.iter().flatten().map(|p| p.width() as usize * p.height() as usize * 4).sum();
+        let px: usize = self
+            .pixmaps
+            .iter()
+            .flatten()
+            .map(|p| p.width() as usize * p.height() as usize * 4)
+            .sum();
         let segs: usize = self
             .pic
             .items
@@ -230,13 +268,25 @@ fn build_vector(bytes: &[u8]) -> Option<Vector> {
         return None;
     }
     // The pixels move into the pixmaps; the picture keeps only the geometry.
-    let pixmaps = pic.items.iter_mut().map(|it| it.take_pixels().and_then(|(w, h, px)| premul_pixmap(w, h, &px)).map(Arc::new)).collect();
+    let pixmaps = pic
+        .items
+        .iter_mut()
+        .map(|it| {
+            it.take_pixels()
+                .and_then(|(w, h, px)| premul_pixmap(w, h, &px))
+                .map(Arc::new)
+        })
+        .collect();
     Some(Vector { pic, pixmaps })
 }
 
 /// A metafile's or an SVG's drawing (EasyWriter engine-pictures-2: SVG pictures stay vector, as metafiles do).
 pub fn vector_picture(bytes: &[u8]) -> Option<Picture> {
-    if crate::svg::is_svg(bytes) { crate::svg::svg_picture(bytes) } else { ew_metafile::parse(bytes).ok() }
+    if crate::svg::is_svg(bytes) {
+        crate::svg::svg_picture(bytes)
+    } else {
+        ew_metafile::parse(bytes).ok()
+    }
 }
 
 fn rgba_color(c: [u8; 4]) -> peniko::Color {
@@ -247,9 +297,20 @@ fn rgba_color(c: [u8; 4]) -> peniko::Color {
 /// their width under non-uniform scaling), bitmaps stretched, all clipped to `r` and faded by `alpha`.
 /// Strokes have round caps and joins, as GDI draws them, and are at least one device pixel wide, so
 /// cosmetic (width 0) pens show as hairlines at any zoom.
-pub(crate) fn draw_vector(ctx: &mut RenderContext, v: &Vector, r: &kurbo::Rect, crop: &[f32; 4], alpha: f32, view: Affine) {
+pub(crate) fn draw_vector(
+    ctx: &mut dyn Canvas,
+    v: &Vector,
+    r: &kurbo::Rect,
+    crop: &[f32; 4],
+    alpha: f32,
+    view: Affine,
+) {
     ctx.set_transform(view);
-    let alpha = if alpha.is_finite() { alpha.clamp(0.0, 1.0) } else { 1.0 };
+    let alpha = if alpha.is_finite() {
+        alpha.clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
     let faded = alpha < 1.0;
     if faded {
         ctx.push_opacity_layer(alpha);
@@ -258,26 +319,50 @@ pub(crate) fn draw_vector(ctx: &mut RenderContext, v: &Vector, r: &kurbo::Rect, 
     let pixel = device_pixel(view);
     for it in v.pic.place(*r, *crop) {
         match it {
-            PlacedItem::Path { path, fill, stroke, even_odd, .. } => {
+            PlacedItem::Path {
+                path,
+                fill,
+                stroke,
+                even_odd,
+                ..
+            } => {
                 if let Some(f) = fill {
-                    ctx.set_paint(rgba_color(f));
-                    ctx.set_fill_rule(if even_odd { peniko::Fill::EvenOdd } else { peniko::Fill::NonZero });
+                    ctx.set_paint(rgba_color(f).into());
+                    ctx.set_fill_rule(if even_odd {
+                        peniko::Fill::EvenOdd
+                    } else {
+                        peniko::Fill::NonZero
+                    });
                     ctx.fill_path(&path);
                 }
                 if let Some((s, w)) = stroke {
-                    ctx.set_paint(rgba_color(s));
-                    ctx.set_stroke(kurbo::Stroke::new(w.max(pixel)).with_caps(kurbo::Cap::Round).with_join(kurbo::Join::Round));
+                    ctx.set_paint(rgba_color(s).into());
+                    ctx.set_stroke(
+                        kurbo::Stroke::new(w.max(pixel))
+                            .with_caps(kurbo::Cap::Round)
+                            .with_join(kurbo::Join::Round),
+                    );
                     ctx.stroke_path(&path);
                 }
             }
             PlacedItem::Bitmap { index, rect, .. } => {
-                let Some(Some(pm)) = v.pixmaps.get(index) else { continue };
+                let Some(Some(pm)) = v.pixmaps.get(index) else {
+                    continue;
+                };
                 let (pw, ph) = (pm.width().max(1) as f64, pm.height().max(1) as f64);
-                ctx.set_paint(vello_cpu::Image {
-                    image: vello_cpu::ImageSource::Pixmap(pm.clone()),
-                    sampler: peniko::ImageSampler::default().with_quality(peniko::ImageQuality::Medium),
-                });
-                ctx.set_paint_transform(Affine::translate((rect.x0, rect.y0)) * Affine::scale_non_uniform(rect.width() / pw, rect.height() / ph));
+                let image = ctx.image_source(pm);
+                ctx.set_paint(
+                    vello_cpu::Image {
+                        image,
+                        sampler: peniko::ImageSampler::default()
+                            .with_quality(peniko::ImageQuality::Medium),
+                    }
+                    .into(),
+                );
+                ctx.set_paint_transform(
+                    Affine::translate((rect.x0, rect.y0))
+                        * Affine::scale_non_uniform(rect.width() / pw, rect.height() / ph),
+                );
                 ctx.fill_rect(&rect);
                 ctx.reset_paint_transform();
             }
@@ -297,13 +382,25 @@ pub(crate) fn draw_vector(ctx: &mut RenderContext, v: &Vector, r: &kurbo::Rect, 
 }
 
 /// Draws a metafile text run: `tf` maps the run's own space (see [`PlacedItem::Text`]) to the device.
-fn draw_vector_text(ctx: &mut RenderContext, t: &ew_metafile::Text, tf: Affine) {
+fn draw_vector_text(ctx: &mut dyn Canvas, t: &ew_metafile::Text, tf: Affine) {
     let face = ew_fonts::word::resolve(&t.font, t.bold, t.italic).face;
     let shaped = ew_fonts::shape(&face, &t.text, &[], |c| c);
-    let glyphs: Vec<_> = shaped.iter().map(|g| (g.cluster, f64::from(g.x_advance), f64::from(g.x_offset), f64::from(g.y_offset))).collect();
-    let Some(lay) = t.layout(face.upem, face.ascent, face.descent, &glyphs) else { return };
+    let glyphs: Vec<_> = shaped
+        .iter()
+        .map(|g| {
+            (
+                g.cluster,
+                f64::from(g.x_advance),
+                f64::from(g.x_offset),
+                f64::from(g.y_offset),
+            )
+        })
+        .collect();
+    let Some(lay) = t.layout(face.upem, face.ascent, face.descent, &glyphs) else {
+        return;
+    };
     let k = lay.em / face.upem.max(1.0);
-    ctx.set_paint(rgba_color(t.color));
+    ctx.set_paint(rgba_color(t.color).into());
     let db = FontDb::global();
     let canvas = kurbo::Rect::new(0.0, 0.0, f64::from(ctx.width()), f64::from(ctx.height()));
     let mut oversized = 0usize;
@@ -313,7 +410,9 @@ fn draw_vector_text(ctx: &mut RenderContext, t: &ew_metafile::Text, tf: Affine) 
         // A record's font size is file data: a glyph many canvases tall (or off the canvas) would
         // have its outline flattened into millions of segments for nothing, so it is left out.
         let b = m.transform_rect_bbox(o.bounding_box());
-        let sane = [b.x0, b.y0, b.x1, b.y1].iter().all(|v| v.is_finite()) && b.width() <= MAX_GLYPH_PIXELS && b.height() <= MAX_GLYPH_PIXELS;
+        let sane = [b.x0, b.y0, b.x1, b.y1].iter().all(|v| v.is_finite())
+            && b.width() <= MAX_GLYPH_PIXELS
+            && b.height() <= MAX_GLYPH_PIXELS;
         if !sane {
             oversized = oversized.saturating_add(1);
             continue;
@@ -331,7 +430,8 @@ fn draw_vector_text(ctx: &mut RenderContext, t: &ew_metafile::Text, tf: Affine) 
 const MAX_GLYPH_PIXELS: f64 = 65_536.0;
 
 /// Whether metafile glyphs left out for their size have been logged ([`note_oversized_glyphs`]).
-pub(crate) static OVERSIZED_GLYPHS_NOTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) static OVERSIZED_GLYPHS_NOTED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 /// Logs that `n` glyphs of a metafile text run were left out for being larger than
 /// [`MAX_GLYPH_PIXELS`] (or of no finite size), the first time any are this run (`noted`): a
@@ -351,7 +451,11 @@ pub(crate) fn note_oversized_glyphs(noted: &std::sync::atomic::AtomicBool, n: us
 fn device_pixel(view: Affine) -> f64 {
     let c = view.as_coeffs();
     let scale = (c[0].hypot(c[1]) + c[2].hypot(c[3])) / 2.0;
-    if scale.is_finite() && scale > 1e-9 { 1.0 / scale } else { 1.0 }
+    if scale.is_finite() && scale > 1e-9 {
+        1.0 / scale
+    } else {
+        1.0
+    }
 }
 
 pub(crate) fn pixmap_for(media: &dyn Media, key: &str) -> Option<Arc<Pixmap>> {
@@ -360,7 +464,9 @@ pub(crate) fn pixmap_for(media: &dyn Media, key: &str) -> Option<Arc<Pixmap>> {
         return v;
     }
     let pm = decode_pixmap(bytes).map(|p| Arc::new(cacheable(p)));
-    let size = pm.as_ref().map_or(0, |p| p.width() as usize * p.height() as usize * 4);
+    let size = pm
+        .as_ref()
+        .map_or(0, |p| p.width() as usize * p.height() as usize * 4);
     lock(images()).insert(key, bytes, pm.clone(), size);
     pm
 }

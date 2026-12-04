@@ -19,7 +19,11 @@ use crate::math::{MItem, MathLayout};
 #[derive(Debug, Clone, PartialEq)]
 enum Node {
     Text(String),
-    Cmd { c: char, opts: HashMap<&'static str, Opt>, args: Vec<Vec<Node>> },
+    Cmd {
+        c: char,
+        opts: HashMap<&'static str, Opt>,
+        args: Vec<Vec<Node>>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -114,8 +118,14 @@ impl Parser {
             if self.s.get(self.i) != Some(&'\\') {
                 break;
             }
-            let name: String = self.s.get(self.i + 1..self.i + 3).map(|n| n.iter().collect::<String>().to_ascii_lowercase()).unwrap_or_default();
-            let Some(&key) = options(c).iter().find(|o| **o == name) else { break };
+            let name: String = self
+                .s
+                .get(self.i + 1..self.i + 3)
+                .map(|n| n.iter().collect::<String>().to_ascii_lowercase())
+                .unwrap_or_default();
+            let Some(&key) = options(c).iter().find(|o| **o == name) else {
+                break;
+            };
             self.i += 3;
             let opt = if matches!(key, "lc" | "rc" | "bc" | "fc" | "vc") {
                 if self.s.get(self.i) == Some(&'\\') {
@@ -124,17 +134,30 @@ impl Parser {
                 let ch = *self.s.get(self.i)?;
                 self.i += 1;
                 Opt::Ch(ch)
-            } else if matches!(key, "co" | "vs" | "hs" | "fo" | "ba" | "up" | "do" | "ai" | "di") {
+            } else if matches!(
+                key,
+                "co" | "vs" | "hs" | "fo" | "ba" | "up" | "do" | "ai" | "di"
+            ) {
                 // A space may come before the number: Word's own Combine Characters writes `\s\up 6(`.
                 let mut start = self.i;
-                while self.s.get(start) == Some(&' ') && self.s.get(start + 1).is_some_and(char::is_ascii_digit) {
+                while self.s.get(start) == Some(&' ')
+                    && self.s.get(start + 1).is_some_and(char::is_ascii_digit)
+                {
                     start += 1;
                 }
                 self.i = start;
-                while self.s.get(self.i).is_some_and(|c| c.is_ascii_digit() || *c == '.') {
+                while self
+                    .s
+                    .get(self.i)
+                    .is_some_and(|c| c.is_ascii_digit() || *c == '.')
+                {
                     self.i += 1;
                 }
-                Opt::Num(self.s.get(start..self.i).and_then(|d| d.iter().collect::<String>().parse().ok()))
+                Opt::Num(
+                    self.s
+                        .get(start..self.i)
+                        .and_then(|d| d.iter().collect::<String>().parse().ok()),
+                )
             } else {
                 Opt::Flag
             };
@@ -173,11 +196,16 @@ impl Parser {
 /// The nodes of an EQ field code; `None` for another field. `Some(None)`: Word's "Error!" (a syntax error).
 fn parse(instr: &str) -> Option<Option<Vec<Node>>> {
     let t = instr.trim_start();
-    let name_end = t.find(|c: char| c.is_whitespace() || c == '\\').unwrap_or(t.len());
+    let name_end = t
+        .find(|c: char| c.is_whitespace() || c == '\\')
+        .unwrap_or(t.len());
     if !t.get(..name_end)?.eq_ignore_ascii_case("eq") {
         return None;
     }
-    let mut p = Parser { s: t.get(name_end..)?.trim().chars().collect(), i: 0 };
+    let mut p = Parser {
+        s: t.get(name_end..)?.trim().chars().collect(),
+        i: 0,
+    };
     Some(p.seq(false, 0))
 }
 
@@ -215,7 +243,13 @@ const MATH_FONT: &str = "Cambria Math";
 /// stroked polyline.
 #[derive(Clone)]
 enum Item {
-    Text { x: f32, y: f32, k: f32, text: String, math: bool },
+    Text {
+        x: f32,
+        y: f32,
+        k: f32,
+        text: String,
+        math: bool,
+    },
     Poly(Vec<(f32, f32)>),
 }
 
@@ -231,7 +265,19 @@ fn shifted(items: &[Item], dx: f32, dy: f32) -> Vec<Item> {
     items
         .iter()
         .map(|it| match it {
-            Item::Text { x, y, k, text, math } => Item::Text { x: x + dx, y: y + dy, k: *k, text: text.clone(), math: *math },
+            Item::Text {
+                x,
+                y,
+                k,
+                text,
+                math,
+            } => Item::Text {
+                x: x + dx,
+                y: y + dy,
+                k: *k,
+                text: text.clone(),
+                math: *math,
+            },
             Item::Poly(p) => Item::Poly(p.iter().map(|(x, y)| (x + dx, y + dy)).collect()),
         })
         .collect()
@@ -255,7 +301,12 @@ struct Font {
 impl Font {
     /// The width (em) of `text` at `k` times the size.
     fn width(&self, text: &str, k: f32, math: bool) -> f32 {
-        runs(if math { self.math } else { self.face }, text).iter().map(|(face, t)| advance(*face, t)).sum::<f32>() * k * self.sx
+        runs(if math { self.math } else { self.face }, text)
+            .iter()
+            .map(|(face, t)| advance(*face, t))
+            .sum::<f32>()
+            * k
+            * self.sx
     }
 }
 
@@ -266,7 +317,10 @@ fn runs(face: FaceRef, text: &str) -> Vec<(FaceRef, String)> {
         let f = if face.covers(c) || c.is_whitespace() {
             face
         } else {
-            ew_fonts::FontDb::global().fallback_for(c, face.id()).map(|f| FaceRef::of(&f)).unwrap_or(face)
+            ew_fonts::FontDb::global()
+                .fallback_for(c, face.id())
+                .map(|f| FaceRef::of(&f))
+                .unwrap_or(face)
         };
         match out.last_mut() {
             Some((g, t)) if g.id() == f.id() => t.push(c),
@@ -279,12 +333,20 @@ fn runs(face: FaceRef, text: &str) -> Vec<(FaceRef, String)> {
 /// The advance (em) of `text` in `face`.
 fn advance(face: FaceRef, text: &str) -> f32 {
     let upem = face.upem.max(1.0) as f32;
-    ew_fonts::shape(&face, text, &[], |c| c).iter().map(|g| g.x_advance as f32 / upem).sum()
+    ew_fonts::shape(&face, text, &[], |c| c)
+        .iter()
+        .map(|g| g.x_advance as f32 / upem)
+        .sum()
 }
 
 fn row(boxes: Vec<EqBox>, f: &Font) -> EqBox {
     if boxes.is_empty() {
-        return EqBox { w: 0.0, asc: f.a, desc: f.d, items: Vec::new() };
+        return EqBox {
+            w: 0.0,
+            asc: f.a,
+            desc: f.d,
+            items: Vec::new(),
+        };
     }
     let mut x = 0.0;
     let mut items = Vec::new();
@@ -295,7 +357,12 @@ fn row(boxes: Vec<EqBox>, f: &Font) -> EqBox {
         asc = asc.max(b.asc);
         desc = desc.max(b.desc);
     }
-    EqBox { w: x, asc, desc, items }
+    EqBox {
+        w: x,
+        asc,
+        desc,
+        items,
+    }
 }
 
 /// Rows of cells stacked and centred on half the ascent, `vs` em apart, in columns of `cols` cells aligned by `align`
@@ -304,10 +371,25 @@ fn grid(cells: Vec<EqBox>, cols: usize, align: i8, f: &Font, (vs, hs): (f32, f32
     // No more columns than cells: `\co` comes from the document, and a huge count would allocate a width per column.
     let cols = cols.clamp(1, cells.len().max(1));
     let rows: Vec<&[EqBox]> = cells.chunks(cols).collect();
-    let widths: Vec<f32> = (0..cols).map(|c| rows.iter().filter_map(|r| r.get(c)).map(|b| b.w).fold(0.0, f32::max)).collect();
-    let heights: Vec<(f32, f32)> =
-        rows.iter().map(|r| (r.iter().map(|b| b.asc).fold(f32::MIN, f32::max), r.iter().map(|b| b.desc).fold(f32::MIN, f32::max))).collect();
-    let h = heights.iter().map(|(a, d)| a + d).sum::<f32>() + vs * rows.len().saturating_sub(1) as f32;
+    let widths: Vec<f32> = (0..cols)
+        .map(|c| {
+            rows.iter()
+                .filter_map(|r| r.get(c))
+                .map(|b| b.w)
+                .fold(0.0, f32::max)
+        })
+        .collect();
+    let heights: Vec<(f32, f32)> = rows
+        .iter()
+        .map(|r| {
+            (
+                r.iter().map(|b| b.asc).fold(f32::MIN, f32::max),
+                r.iter().map(|b| b.desc).fold(f32::MIN, f32::max),
+            )
+        })
+        .collect();
+    let h =
+        heights.iter().map(|(a, d)| a + d).sum::<f32>() + vs * rows.len().saturating_sub(1) as f32;
     let top = -f.a / 2.0 - h / 2.0;
     let mut items = Vec::new();
     let mut y = top;
@@ -326,18 +408,49 @@ fn grid(cells: Vec<EqBox>, cols: usize, align: i8, f: &Font, (vs, hs): (f32, f32
         }
         y = base + heights[i].1 + vs;
     }
-    EqBox { w: widths.iter().sum::<f32>() + hs * (cols as f32 - 1.0), asc: -top, desc: top + h, items }
+    EqBox {
+        w: widths.iter().sum::<f32>() + hs * (cols as f32 - 1.0),
+        asc: -top,
+        desc: top + h,
+        items,
+    }
 }
 
 fn text(s: &str, f: &Font) -> EqBox {
-    let items = if s.is_empty() { Vec::new() } else { vec![Item::Text { x: 0.0, y: 0.0, k: 1.0, text: s.to_string(), math: false }] };
-    EqBox { w: f.width(s, 1.0, false), asc: f.a, desc: f.d, items }
+    let items = if s.is_empty() {
+        Vec::new()
+    } else {
+        vec![Item::Text {
+            x: 0.0,
+            y: 0.0,
+            k: 1.0,
+            text: s.to_string(),
+            math: false,
+        }]
+    };
+    EqBox {
+        w: f.width(s, 1.0, false),
+        asc: f.a,
+        desc: f.d,
+        items,
+    }
 }
 
 /// A glyph at `k` times the size with its own baseline at `y` (em), boxed by the font's ascent and descent at that size.
 fn glyph(ch: char, k: f32, y: f32, f: &Font, math: bool) -> EqBox {
     let s = ch.to_string();
-    EqBox { w: f.width(&s, k, math), asc: f.a * k - y, desc: f.d * k + y, items: vec![Item::Text { x: 0.0, y, k, text: s, math }] }
+    EqBox {
+        w: f.width(&s, k, math),
+        asc: f.a * k - y,
+        desc: f.d * k + y,
+        items: vec![Item::Text {
+            x: 0.0,
+            y,
+            k,
+            text: s,
+            math,
+        }],
+    }
 }
 
 fn seq(nodes: &[Node], f: &Font) -> EqBox {
@@ -376,7 +489,13 @@ fn one(n: &Node, f: &Font) -> EqBox {
     };
     let pt = |v: f32| v / f.size;
     let arg = |i: usize| args.get(i).map_or(&[][..], Vec::as_slice);
-    let align = if flag("al") { -1 } else if flag("ar") { 1 } else { 0 };
+    let align = if flag("al") {
+        -1
+    } else if flag("ar") {
+        1
+    } else {
+        0
+    };
     match c {
         'f' => {
             let (num_b, den) = (seq(arg(0), f), seq(arg(1), f));
@@ -387,19 +506,39 @@ fn one(n: &Node, f: &Font) -> EqBox {
             let mut items = shifted(&num_b.items, (w - num_b.w) / 2.0, nb);
             items.extend(shifted(&den.items, (w - den.w) / 2.0, db));
             items.push(line(0.0, bar, w, bar));
-            EqBox { w, asc: -(nb - num_b.asc), desc: db + den.desc, items }
+            EqBox {
+                w,
+                asc: -(nb - num_b.asc),
+                desc: db + den.desc,
+                items,
+            }
         }
         'a' => {
             let cells = args.iter().map(|a| seq(a, f)).collect();
-            grid(cells, num("co").max(1.0) as usize, align, f, (pt(num("vs")), pt(num("hs"))))
+            grid(
+                cells,
+                num("co").max(1.0) as usize,
+                align,
+                f,
+                (pt(num("vs")), pt(num("hs"))),
+            )
         }
         's' => {
             if args.len() == 2 {
                 return grid(vec![seq(arg(0), f), seq(arg(1), f)], 1, 0, f, (0.0, 0.0));
             }
             let b = seq(arg(0), f);
-            let up = if !has_num("up") && !has_num("do") { S_RAISE } else { pt(num("up")) - pt(num("do")) };
-            EqBox { w: b.w, asc: b.asc + up + pt(num("ai")), desc: b.desc - up + pt(num("di")), items: shifted(&b.items, 0.0, -up) }
+            let up = if !has_num("up") && !has_num("do") {
+                S_RAISE
+            } else {
+                pt(num("up")) - pt(num("do"))
+            };
+            EqBox {
+                w: b.w,
+                asc: b.asc + up + pt(num("ai")),
+                desc: b.desc - up + pt(num("di")),
+                items: shifted(&b.items, 0.0, -up),
+            }
         }
         'r' => {
             let rad = seq(args.last().map_or(&[][..], Vec::as_slice), f);
@@ -421,7 +560,12 @@ fn one(n: &Node, f: &Font) -> EqBox {
                 items.extend(shifted(&i.items, 0.0, -RAD_INDEX_UP));
                 asc = asc.max(f.a + RAD_INDEX_ROOM).max(RAD_INDEX_UP + i.asc);
             }
-            EqBox { w: lead + sw + rad.w + 0.08, asc, desc: rad.desc, items }
+            EqBox {
+                w: lead + sw + rad.w + 0.08,
+                asc,
+                desc: rad.desc,
+                items,
+            }
         }
         'b' => {
             let b = seq(arg(0), f);
@@ -444,15 +588,37 @@ fn one(n: &Node, f: &Font) -> EqBox {
             if let Some(r) = r {
                 parts.push(glyph(r, k, y, f, false));
             }
-            EqBox { asc, desc, ..row(parts, f) }
+            EqBox {
+                asc,
+                desc,
+                ..row(parts, f)
+            }
         }
         'd' => {
             let (fo, ba) = (pt(num("fo")), pt(num("ba")));
-            let b = if args.is_empty() { EqBox { w: 0.0, asc: f.a, desc: f.d, items: Vec::new() } } else { seq(arg(0), f) };
-            let mut items = if flag("li") && fo != 0.0 { vec![line(0.0, 0.0, fo, 0.0)] } else { Vec::new() };
+            let b = if args.is_empty() {
+                EqBox {
+                    w: 0.0,
+                    asc: f.a,
+                    desc: f.d,
+                    items: Vec::new(),
+                }
+            } else {
+                seq(arg(0), f)
+            };
+            let mut items = if flag("li") && fo != 0.0 {
+                vec![line(0.0, 0.0, fo, 0.0)]
+            } else {
+                Vec::new()
+            };
             items.extend(shifted(&b.items, fo - ba, 0.0));
             // \ba moves what follows back over what came before: the advance may be negative.
-            EqBox { w: fo - ba + b.w, asc: b.asc, desc: b.desc, items }
+            EqBox {
+                w: fo - ba + b.w,
+                asc: b.asc,
+                desc: b.desc,
+                items,
+            }
         }
         'i' => {
             let (lo, hi, body) = (seq(arg(0), f), seq(arg(1), f), seq(arg(2), f));
@@ -468,7 +634,12 @@ fn one(n: &Node, f: &Font) -> EqBox {
                 let mut items = s.items.clone();
                 items.extend(shifted(&lo.items, s.w, IN_DOWN));
                 items.extend(shifted(&hi.items, s.w, -IN_UP));
-                let head = EqBox { w: s.w + lim, asc: s.asc.max(IN_UP + hi.asc), desc: s.desc.max(IN_DOWN + lo.desc), items };
+                let head = EqBox {
+                    w: s.w + lim,
+                    asc: s.asc.max(IN_UP + hi.asc),
+                    desc: s.desc.max(IN_DOWN + lo.desc),
+                    items,
+                };
                 return row(vec![head, body], f);
             }
             // The operator's box above and below the baseline, the limits stacked on it (from the lines' room with a full
@@ -487,7 +658,18 @@ fn one(n: &Node, f: &Font) -> EqBox {
             let mut items = shifted(&s.items, (w - s.w) / 2.0, 0.0);
             items.extend(shifted(&hi.items, (w - hi.w) / 2.0, -oa - hi.desc));
             items.extend(shifted(&lo.items, (w - lo.w) / 2.0, od + lo.asc));
-            row(vec![EqBox { w, asc: oa + hi.asc + hi.desc, desc: od + lo.asc + lo.desc, items }, body], f)
+            row(
+                vec![
+                    EqBox {
+                        w,
+                        asc: oa + hi.asc + hi.desc,
+                        desc: od + lo.asc + lo.desc,
+                        items,
+                    },
+                    body,
+                ],
+                f,
+            )
         }
         'l' => {
             let mut parts = Vec::new();
@@ -514,7 +696,12 @@ fn one(n: &Node, f: &Font) -> EqBox {
             }
             let asc = boxes.iter().map(|b| b.asc).fold(f.a, f32::max);
             let desc = boxes.iter().map(|b| b.desc).fold(f.d, f32::max);
-            EqBox { w, asc, desc, items }
+            EqBox {
+                w,
+                asc,
+                desc,
+                items,
+            }
         }
         'x' => {
             let b = seq(arg(0), f);
@@ -534,16 +721,31 @@ fn one(n: &Node, f: &Font) -> EqBox {
             if all || flag("ri") {
                 items.push(line(w, t, w, bt));
             }
-            EqBox { w, asc: b.asc + BOX_ABOVE, desc: b.desc + BOX_BELOW, items }
+            EqBox {
+                w,
+                asc: b.asc + BOX_ABOVE,
+                desc: b.desc + BOX_BELOW,
+                items,
+            }
         }
-        _ => EqBox { w: 0.0, asc: f.a, desc: f.d, items: Vec::new() },
+        _ => EqBox {
+            w: 0.0,
+            asc: f.a,
+            desc: f.d,
+            items: Vec::new(),
+        },
     }
 }
 
 /// An EQ field laid out as Word draws it, in `face` at `size` with the line metrics `ascent` and `descent` (points),
 /// narrowed to `sx` (the run's character scaling); `None` for another field, `Some(Err(()))` for a code Word shows its error
 /// text for. The layout's ascent and descent are the box's (at least the font's).
-pub(super) fn layout(instr: &str, (face, size, sx): (FaceRef, f32, f32), (ascent, descent): (f32, f32), color: Rgb) -> Option<Result<MathLayout, ()>> {
+pub(super) fn layout(
+    instr: &str,
+    (face, size, sx): (FaceRef, f32, f32),
+    (ascent, descent): (f32, f32),
+    color: Rgb,
+) -> Option<Result<MathLayout, ()>> {
     let nodes = match parse(instr)? {
         Some(n) => n,
         None => return Some(Err(())),
@@ -554,34 +756,73 @@ pub(super) fn layout(instr: &str, (face, size, sx): (FaceRef, f32, f32), (ascent
         if r.substituted { face } else { r.face }
     };
     let sx = if sx.is_finite() && sx > 0.0 { sx } else { 1.0 };
-    let f = Font { a: ascent / s, d: descent / s, size: s, face, math, sx };
+    let f = Font {
+        a: ascent / s,
+        d: descent / s,
+        size: s,
+        face,
+        math,
+        sx,
+    };
     let b = seq(&nodes, &f);
     let (asc, desc) = (b.asc.max(f.a), b.desc.max(f.d));
     let mut items = Vec::new();
     for it in &b.items {
         match it {
-            Item::Text { x, y, k, text, math } => {
+            Item::Text {
+                x,
+                y,
+                k,
+                text,
+                math,
+            } => {
                 let mut pen = *x;
                 for (fc, t) in runs(if *math { f.math } else { f.face }, text) {
                     let upem = fc.upem.max(1.0) as f32;
                     let pt = s * k / upem;
                     let mut glyphs = Vec::new();
                     for g in ew_fonts::shape(&fc, &t, &[], |c| c) {
-                        glyphs.push((g.gid, pen * s + g.x_offset as f32 * pt * sx, -y * s + g.y_offset as f32 * pt));
+                        glyphs.push((
+                            g.gid,
+                            pen * s + g.x_offset as f32 * pt * sx,
+                            -y * s + g.y_offset as f32 * pt,
+                        ));
                         pen += g.x_advance as f32 * k * sx / upem;
                     }
-                    items.push(MItem::Glyphs { face: fc, size: s * k, color, synth_bold: false, synth_italic: false, glyphs, text: t });
+                    items.push(MItem::Glyphs {
+                        face: fc,
+                        size: s * k,
+                        color,
+                        synth_bold: false,
+                        synth_italic: false,
+                        glyphs,
+                        text: t,
+                    });
                 }
             }
             Item::Poly(pts) => {
                 for w in pts.windows(2) {
                     let ((x0, y0), (x1, y1)) = (w[0], w[1]);
-                    items.push(MItem::Line { x0: x0 * s, y0: -y0 * s, x1: x1 * s, y1: -y1 * s, width: RULE * s, color, dotted: false });
+                    items.push(MItem::Line {
+                        x0: x0 * s,
+                        y0: -y0 * s,
+                        x1: x1 * s,
+                        y1: -y1 * s,
+                        width: RULE * s,
+                        color,
+                        dotted: false,
+                    });
                 }
             }
         }
     }
-    Some(Ok(MathLayout { width: b.w * s, ascent: asc * s, descent: desc * s, items, slots: Vec::new() }))
+    Some(Ok(MathLayout {
+        width: b.w * s,
+        ascent: asc * s,
+        descent: desc * s,
+        items,
+        slots: Vec::new(),
+    }))
 }
 
 #[cfg(test)]
@@ -592,10 +833,21 @@ mod tests {
     fn eq_codes_parse_as_word_reads_them() {
         let nodes = parse(r" EQ \f(1,2) ").unwrap().unwrap();
         assert!(matches!(&nodes[..], [Node::Cmd { c: 'f', args, .. }] if args.len() == 2));
-        let nodes = parse(r"EQ \a \al \co2 \vs3 \hs3(1,2,3,4)").unwrap().unwrap();
-        assert!(matches!(&nodes[..], [Node::Cmd { c: 'a', args, opts }] if args.len() == 4 && opts.len() == 4));
-        assert!(matches!(&parse(r"EQ \b \lc\{(x)").unwrap().unwrap()[..], [Node::Cmd { c: 'b', .. }]));
-        assert_eq!(parse(r"EQ \f(1)").unwrap(), None, "a fraction needs two arguments");
+        let nodes = parse(r"EQ \a \al \co2 \vs3 \hs3(1,2,3,4)")
+            .unwrap()
+            .unwrap();
+        assert!(
+            matches!(&nodes[..], [Node::Cmd { c: 'a', args, opts }] if args.len() == 4 && opts.len() == 4)
+        );
+        assert!(matches!(
+            &parse(r"EQ \b \lc\{(x)").unwrap().unwrap()[..],
+            [Node::Cmd { c: 'b', .. }]
+        ));
+        assert_eq!(
+            parse(r"EQ \f(1)").unwrap(),
+            None,
+            "a fraction needs two arguments"
+        );
         assert_eq!(parse(r"EQ \q(1)").unwrap(), None, "no such switch");
         assert!(parse("PAGE").is_none());
     }
@@ -604,10 +856,18 @@ mod tests {
     fn a_huge_column_count_lays_out_as_its_cells() {
         // An untrusted `\co` must not allocate a column per digit's worth: it lays out as the cells it has.
         let face = ew_fonts::word::resolve("Calibri", false, false).face;
-        let width = |instr| match super::layout(instr, (face, 12.0, 1.0), (10.0, 3.0), ew_doc::props::Rgb::BLACK) {
+        let width = |instr| match super::layout(
+            instr,
+            (face, 12.0, 1.0),
+            (10.0, 3.0),
+            ew_doc::props::Rgb::BLACK,
+        ) {
             Some(Ok(m)) => m.width,
             _ => panic!("{instr} did not lay out"),
         };
-        assert_eq!(width(r"EQ \a \co99999999999(1,2)"), width(r"EQ \a \co2(1,2)"));
+        assert_eq!(
+            width(r"EQ \a \co99999999999(1,2)"),
+            width(r"EQ \a \co2(1,2)")
+        );
     }
 }

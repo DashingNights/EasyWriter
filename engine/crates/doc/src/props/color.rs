@@ -21,7 +21,9 @@ impl<'de> Deserialize<'de> for Rgb {
             fn visit_seq<A: SeqAccess<'de>>(self, mut a: A) -> Result<Rgb, A::Error> {
                 let mut c = [0u8; 3];
                 for (i, x) in c.iter_mut().enumerate() {
-                    *x = a.next_element()?.ok_or_else(|| A::Error::invalid_length(i, &self))?;
+                    *x = a
+                        .next_element()?
+                        .ok_or_else(|| A::Error::invalid_length(i, &self))?;
                 }
                 if a.next_element::<serde::de::IgnoredAny>()?.is_some() {
                     return Err(A::Error::invalid_length(4, &self));
@@ -90,7 +92,11 @@ pub enum TextColor {
 impl TextColor {
     /// `auto` or `automatic` (any case), or a colour [`Rgb::parse`] reads.
     pub fn parse(s: &str) -> Option<TextColor> {
-        if s.eq_ignore_ascii_case("auto") || s.eq_ignore_ascii_case("automatic") { Some(TextColor::Auto) } else { Rgb::parse(s).map(TextColor::Rgb) }
+        if s.eq_ignore_ascii_case("auto") || s.eq_ignore_ascii_case("automatic") {
+            Some(TextColor::Auto)
+        } else {
+            Rgb::parse(s).map(TextColor::Rgb)
+        }
     }
 }
 
@@ -105,9 +111,9 @@ impl<'de> Deserialize<'de> for TextColor {
             Rgb(Rgb),
         }
         match serde_json::Value::deserialize(d)? {
-            serde_json::Value::String(s) => {
-                TextColor::parse(&s).ok_or_else(|| D::Error::invalid_value(Unexpected::Str(&s), &"`auto`, `RRGGBB` or `#RRGGBB`"))
-            }
+            serde_json::Value::String(s) => TextColor::parse(&s).ok_or_else(|| {
+                D::Error::invalid_value(Unexpected::Str(&s), &"`auto`, `RRGGBB` or `#RRGGBB`")
+            }),
             v => Ok(match serde_json::from_value(v).map_err(D::Error::custom)? {
                 Written::Auto => TextColor::Auto,
                 Written::Rgb(c) => TextColor::Rgb(c),
@@ -136,7 +142,11 @@ fn to_hsl(c: Rgb) -> (f64, f64, f64) {
         return (0.0, 0.0, l);
     }
     let d = max - min;
-    let s = if l > 0.5 { d / (2.0 - max - min) } else { d / (max + min) };
+    let s = if l > 0.5 {
+        d / (2.0 - max - min)
+    } else {
+        d / (max + min)
+    };
     let h = if max == r {
         (g - b) / d + if g < b { 6.0 } else { 0.0 }
     } else if max == g {
@@ -152,7 +162,11 @@ fn from_hsl(h: f64, s: f64, l: f64) -> Rgb {
     if s == 0.0 {
         return Rgb(byte(l), byte(l), byte(l));
     }
-    let q = if l < 0.5 { l * (1.0 + s) } else { l + s - l * s };
+    let q = if l < 0.5 {
+        l * (1.0 + s)
+    } else {
+        l + s - l * s
+    };
     let p = 2.0 * l - q;
     let channel = |t: f64| {
         let t = t.rem_euclid(1.0);

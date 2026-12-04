@@ -10,11 +10,20 @@ fn resolved(d: &Document) -> f32 {
 fn styles_xml(bytes: &[u8]) -> String {
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
     let mut xml = String::new();
-    archive.by_name("word/styles.xml").unwrap().read_to_string(&mut xml).unwrap();
+    archive
+        .by_name("word/styles.xml")
+        .unwrap()
+        .read_to_string(&mut xml)
+        .unwrap();
     xml
 }
 fn defaults(xml: &str) -> &str {
-    xml.split("<w:docDefaults>").nth(1).unwrap().split("</w:docDefaults>").next().unwrap()
+    xml.split("<w:docDefaults>")
+        .nth(1)
+        .unwrap()
+        .split("</w:docDefaults>")
+        .next()
+        .unwrap()
 }
 #[test]
 fn an_unset_default_size_keeps_its_effective_size_across_save_and_reopen() {
@@ -47,8 +56,14 @@ fn a_file_that_omits_the_default_size_is_still_read_as_ten_points() {
     let styles = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr/></w:rPrDefault></w:docDefaults></w:styles>"#;
     let rels = r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#;
     let mut zw = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    for (name, body) in [("_rels/.rels", root), ("word/document.xml", doc), ("word/_rels/document.xml.rels", rels), ("word/styles.xml", styles)] {
-        zw.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+    for (name, body) in [
+        ("_rels/.rels", root),
+        ("word/document.xml", doc),
+        ("word/_rels/document.xml.rels", rels),
+        ("word/styles.xml", styles),
+    ] {
+        zw.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
         zw.write_all(body.as_bytes()).unwrap();
     }
     let d = ew_docx::read(&zw.finish().unwrap().into_inner()).unwrap();

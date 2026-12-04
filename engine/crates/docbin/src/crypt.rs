@@ -44,12 +44,20 @@ fn unsupported(what: &str) -> DocbinError {
 /// MD5 ([RFC 1321]); the RC4 scheme is defined on it.
 pub(crate) fn md5(data: &[u8]) -> [u8; 16] {
     const S: [u32; 64] = [
-        7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16,
-        23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+        7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5,
+        9, 14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10,
+        15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
     ];
     // K[i] = floor(2^32 * abs(sin(i + 1))), as the RFC defines it.
-    let k: Vec<u32> = (0..64u32).map(|i| (f64::from(i + 1).sin().abs() * 4_294_967_296.0) as u32).collect();
-    let (mut a0, mut b0, mut c0, mut d0) = (0x6745_2301u32, 0xefcd_ab89u32, 0x98ba_dcfeu32, 0x1032_5476u32);
+    let k: Vec<u32> = (0..64u32)
+        .map(|i| (f64::from(i + 1).sin().abs() * 4_294_967_296.0) as u32)
+        .collect();
+    let (mut a0, mut b0, mut c0, mut d0) = (
+        0x6745_2301u32,
+        0xefcd_ab89u32,
+        0x98ba_dcfeu32,
+        0x1032_5476u32,
+    );
     let mut msg = Vec::with_capacity(data.len() + 72);
     msg.extend_from_slice(data);
     msg.push(0x80);
@@ -139,41 +147,61 @@ impl Rc4 {
 }
 
 fn utf16le(password: &str) -> Vec<u8> {
-    password.encode_utf16().take(MAX_PASSWORD_CHARS).flat_map(u16::to_le_bytes).collect()
+    password
+        .encode_utf16()
+        .take(MAX_PASSWORD_CHARS)
+        .flat_map(u16::to_le_bytes)
+        .collect()
 }
 
 fn u16_at(d: &[u8], at: usize) -> Option<u16> {
-    Some(u16::from_le_bytes(d.get(at..at.checked_add(2)?)?.try_into().ok()?))
+    Some(u16::from_le_bytes(
+        d.get(at..at.checked_add(2)?)?.try_into().ok()?,
+    ))
 }
 
 fn u32_at(d: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(d.get(at..at.checked_add(4)?)?.try_into().ok()?))
+    Some(u32::from_le_bytes(
+        d.get(at..at.checked_add(4)?)?.try_into().ok()?,
+    ))
 }
 
 // ---------------------------------------------------------------------------------------------
 // XOR obfuscation (method 1 key/verifier pieces, method 2 array and transform)
 
-const PAD_ARRAY: [u8; 15] = [0xBB, 0xFF, 0xFF, 0xBA, 0xFF, 0xFF, 0xB9, 0x80, 0x00, 0xBE, 0x0F, 0x00, 0xBF, 0x0F, 0x00];
-const INITIAL_CODE: [u16; 15] =
-    [0xE1F0, 0x1D0F, 0xCC9C, 0x84C0, 0x110C, 0x0E10, 0xF1CE, 0x313E, 0x1872, 0xE139, 0xD40F, 0x84F9, 0x280C, 0xA96A, 0x4EC3];
+const PAD_ARRAY: [u8; 15] = [
+    0xbb, 0xff, 0xff, 0xba, 0xff, 0xff, 0xb9, 0x80, 0x00, 0xbe, 0x0f, 0x00, 0xbf, 0x0f, 0x00,
+];
+const INITIAL_CODE: [u16; 15] = [
+    0xe1f0, 0x1d0f, 0xcc9c, 0x84c0, 0x110c, 0x0e10, 0xf1ce, 0x313e, 0x1872, 0xe139, 0xd40f, 0x84f9,
+    0x280c, 0xa96a, 0x4ec3,
+];
 const XOR_MATRIX: [u16; 105] = [
-    0xAEFC, 0x4DD9, 0x9BB2, 0x2745, 0x4E8A, 0x9D14, 0x2A09, 0x7B61, 0xF6C2, 0xFDA5, 0xEB6B, 0xC6F7, 0x9DCF, 0x2BBF, 0x4563, 0x8AC6, 0x05AD, 0x0B5A,
-    0x16B4, 0x2D68, 0x5AD0, 0x0375, 0x06EA, 0x0DD4, 0x1BA8, 0x3750, 0x6EA0, 0xDD40, 0xD849, 0xA0B3, 0x5147, 0xA28E, 0x553D, 0xAA7A, 0x44D5, 0x6F45,
-    0xDE8A, 0xAD35, 0x4A4B, 0x9496, 0x390D, 0x721A, 0xEB23, 0xC667, 0x9CEF, 0x29FF, 0x53FE, 0xA7FC, 0x5FD9, 0x47D3, 0x8FA6, 0x0F6D, 0x1EDA, 0x3DB4,
-    0x7B68, 0xF6D0, 0xB861, 0x60E3, 0xC1C6, 0x93AD, 0x377B, 0x6EF6, 0xDDEC, 0x45A0, 0x8B40, 0x06A1, 0x0D42, 0x1A84, 0x3508, 0x6A10, 0xAA51, 0x4483,
-    0x8906, 0x022D, 0x045A, 0x08B4, 0x1168, 0x76B4, 0xED68, 0xCAF1, 0x85C3, 0x1BA7, 0x374E, 0x6E9C, 0x3730, 0x6E60, 0xDCC0, 0xA9A1, 0x4363, 0x86C6,
-    0x1DAD, 0x3331, 0x6662, 0xCCC4, 0x89A9, 0x0373, 0x06E6, 0x0DCC, 0x1021, 0x2042, 0x4084, 0x8108, 0x1231, 0x2462, 0x48C4,
+    0xaefc, 0x4dd9, 0x9bb2, 0x2745, 0x4e8a, 0x9d14, 0x2a09, 0x7b61, 0xf6c2, 0xfda5, 0xeb6b, 0xc6f7,
+    0x9dcf, 0x2bbf, 0x4563, 0x8ac6, 0x05ad, 0x0b5a, 0x16b4, 0x2d68, 0x5ad0, 0x0375, 0x06ea, 0x0dd4,
+    0x1ba8, 0x3750, 0x6ea0, 0xdd40, 0xd849, 0xa0b3, 0x5147, 0xa28e, 0x553d, 0xaa7a, 0x44d5, 0x6f45,
+    0xde8a, 0xad35, 0x4a4b, 0x9496, 0x390d, 0x721a, 0xeb23, 0xc667, 0x9cef, 0x29ff, 0x53fe, 0xa7fc,
+    0x5fd9, 0x47d3, 0x8fa6, 0x0f6d, 0x1eda, 0x3db4, 0x7b68, 0xf6d0, 0xb861, 0x60e3, 0xc1c6, 0x93ad,
+    0x377b, 0x6ef6, 0xddec, 0x45a0, 0x8b40, 0x06a1, 0x0d42, 0x1a84, 0x3508, 0x6a10, 0xaa51, 0x4483,
+    0x8906, 0x022d, 0x045a, 0x08b4, 0x1168, 0x76b4, 0xed68, 0xcaf1, 0x85c3, 0x1ba7, 0x374e, 0x6e9c,
+    0x3730, 0x6e60, 0xdcc0, 0xa9a1, 0x4363, 0x86c6, 0x1dad, 0x3331, 0x6662, 0xccc4, 0x89a9, 0x0373,
+    0x06e6, 0x0dcc, 0x1021, 0x2042, 0x4084, 0x8108, 0x1231, 0x2462, 0x48c4,
 ];
 
 /// `CreateXorKey_Method1`. `pw` is 1 to 15 bytes.
 fn xor_key(pw: &[u8]) -> u16 {
-    let mut key = INITIAL_CODE.get(pw.len().wrapping_sub(1)).copied().unwrap_or(0);
+    let mut key = INITIAL_CODE
+        .get(pw.len().wrapping_sub(1))
+        .copied()
+        .unwrap_or(0);
     let mut current = 0x68i32;
     for &ch in pw.iter().rev() {
         let mut ch = ch;
         for _ in 0..7 {
             if ch & 0x40 != 0
-                && let Some(m) = usize::try_from(current).ok().and_then(|c| XOR_MATRIX.get(c))
+                && let Some(m) = usize::try_from(current)
+                    .ok()
+                    .and_then(|c| XOR_MATRIX.get(c))
             {
                 key ^= m;
             }
@@ -189,10 +217,10 @@ fn verifier_method1(pw: &[u8]) -> u16 {
     let mut v = 0u16;
     for &b in pw.iter().rev().chain(std::iter::once(&(pw.len() as u8))) {
         let i1 = u16::from(v & 0x4000 != 0);
-        let i2 = v.wrapping_mul(2) & 0x7FFF;
+        let i2 = v.wrapping_mul(2) & 0x7fff;
         v = (i1 | i2) ^ u16::from(b);
     }
-    v ^ 0xCE4B
+    v ^ 0xce4b
 }
 
 /// `CreatePasswordVerifier_Method2`: the 32-bit value stored in `FibBase.lKey`.
@@ -206,7 +234,12 @@ pub(crate) fn xor_array(pw: &[u8]) -> [u8; 16] {
     let (high, low) = ((key >> 8) as u8, key as u8);
     let mut arr = [0u8; 16];
     for (i, slot) in arr.iter_mut().enumerate() {
-        *slot = pw.get(i).copied().unwrap_or_else(|| PAD_ARRAY.get(i.saturating_sub(pw.len())).copied().unwrap_or(0));
+        *slot = pw.get(i).copied().unwrap_or_else(|| {
+            PAD_ARRAY
+                .get(i.saturating_sub(pw.len()))
+                .copied()
+                .unwrap_or(0)
+        });
     }
     let (pairs, _) = arr.as_chunks_mut::<2>();
     for pair in pairs {
@@ -220,11 +253,25 @@ pub(crate) fn xor_array(pw: &[u8]) -> [u8; 16] {
 /// here) and the "low byte, or high byte when the low one is zero" form. Each is cut to 15.
 fn xor_candidates(password: &str) -> Vec<Vec<u8>> {
     let mut out: Vec<Vec<u8>> = Vec::new();
-    let latin: Option<Vec<u8>> = password.chars().take(MAX_XOR_PASSWORD).map(|c| u8::try_from(u32::from(c)).ok()).collect();
+    let latin: Option<Vec<u8>> = password
+        .chars()
+        .take(MAX_XOR_PASSWORD)
+        .map(|c| u8::try_from(u32::from(c)).ok())
+        .collect();
     if let Some(l) = latin {
         out.push(l);
     }
-    let folded: Vec<u8> = password.encode_utf16().take(MAX_XOR_PASSWORD).map(|u| if u & 0xFF == 0 { (u >> 8) as u8 } else { u as u8 }).collect();
+    let folded: Vec<u8> = password
+        .encode_utf16()
+        .take(MAX_XOR_PASSWORD)
+        .map(|u| {
+            if u & 0xff == 0 {
+                (u >> 8) as u8
+            } else {
+                u as u8
+            }
+        })
+        .collect();
     if !out.contains(&folded) {
         out.push(folded);
     }
@@ -237,18 +284,32 @@ fn xor_candidates(password: &str) -> Vec<Vec<u8>> {
 
 /// How the streams of one file are transformed, once the password has been verified.
 pub(crate) enum Cipher {
-    Xor { array: [u8; 16] },
-    Rc4 { base: Vec<u8>, crypto_api: bool, key_len: usize, table_skip: usize },
+    Xor {
+        array: [u8; 16],
+    },
+    Rc4 {
+        base: Vec<u8>,
+        crypto_api: bool,
+        key_len: usize,
+        table_skip: usize,
+    },
 }
 
 impl Cipher {
     /// Check `password` against the file's verifier and set up the cipher. `flags` and `lkey` come
     /// from the FIB base, `table` is the (still encrypted) Table stream.
-    pub(crate) fn open(flags: u16, lkey: u32, table: &[u8], password: &str) -> Result<Cipher, DocbinError> {
+    pub(crate) fn open(
+        flags: u16,
+        lkey: u32,
+        table: &[u8],
+        password: &str,
+    ) -> Result<Cipher, DocbinError> {
         if flags & F_OBFUSCATED != 0 {
             for pw in xor_candidates(password) {
                 if xor_verifier(&pw) == lkey {
-                    return Ok(Cipher::Xor { array: xor_array(&pw) });
+                    return Ok(Cipher::Xor {
+                        array: xor_array(&pw),
+                    });
                 }
             }
             return Err(DocbinError::WrongPassword);
@@ -259,7 +320,9 @@ impl Cipher {
         match (major, minor) {
             (1, 1) => Self::open_rc4(table, password),
             (2..=4, 2) => Self::open_crypto_api(table, password),
-            _ => Err(unsupported(&format!("unknown encryption version {major}.{minor}"))),
+            _ => Err(unsupported(&format!(
+                "unknown encryption version {major}.{minor}"
+            ))),
         }
     }
 
@@ -275,7 +338,12 @@ impl Cipher {
             buf.extend_from_slice(salt);
         }
         let base = md5(&buf)[..5].to_vec();
-        let cipher = Cipher::Rc4 { base, crypto_api: false, key_len: 16, table_skip: 52 };
+        let cipher = Cipher::Rc4 {
+            base,
+            crypto_api: false,
+            key_len: 16,
+            table_skip: 52,
+        };
         let mut rc4 = Rc4::new(&cipher.block_key(0));
         let mut verifier = [0u8; 16];
         verifier.copy_from_slice(enc_verifier);
@@ -293,7 +361,9 @@ impl Cipher {
         let short = || DocbinError::Malformed("the encryption header is truncated".into());
         let hflags = u32_at(table, 4).ok_or_else(short)?;
         if hflags & H_EXTERNAL != 0 {
-            return Err(unsupported("the document uses an external encryption provider"));
+            return Err(unsupported(
+                "the document uses an external encryption provider",
+            ));
         }
         // [MS-OFFCRYPTO] defines AES only for the encrypted packages of Word 2007 and later
         // (which open through the .docx reader whatever their extension); a Word 97-2003 file
@@ -310,7 +380,9 @@ impl Cipher {
         // EncryptionHeader: flags, sizeExtra, algId, algIdHash, keySize, providerType, 2 reserved
         // words and the CSP name; it starts at byte 12.
         if hsize < 32 || hsize > table.len() {
-            return Err(DocbinError::Malformed("the encryption header has a bad size".into()));
+            return Err(DocbinError::Malformed(
+                "the encryption header has a bad size".into(),
+            ));
         }
         let alg_id = u32_at(table, 20).ok_or_else(short)?;
         let alg_hash = u32_at(table, 24).ok_or_else(short)?;
@@ -332,7 +404,9 @@ impl Cipher {
         // encryptedVerifierHash[20].
         let v = 12 + hsize;
         if u32_at(table, v) != Some(16) {
-            return Err(DocbinError::Malformed("the encryption salt has a bad size".into()));
+            return Err(DocbinError::Malformed(
+                "the encryption salt has a bad size".into(),
+            ));
         }
         let salt = table.get(v + 4..v + 20).ok_or_else(short)?;
         let enc_verifier = table.get(v + 20..v + 36).ok_or_else(short)?;
@@ -343,7 +417,12 @@ impl Cipher {
         let mut pw = utf16le(password);
         let base = sha1(&[salt, &pw]);
         pw.fill(0);
-        let cipher = Cipher::Rc4 { base, crypto_api: true, key_len, table_skip: v + 60 };
+        let cipher = Cipher::Rc4 {
+            base,
+            crypto_api: true,
+            key_len,
+            table_skip: v + 60,
+        };
         let mut rc4 = Rc4::new(&cipher.block_key(0));
         let mut verifier = enc_verifier.to_vec();
         let mut hash = enc_hash.to_vec();
@@ -359,8 +438,17 @@ impl Cipher {
     fn block_key(&self, block: u32) -> Vec<u8> {
         match self {
             Cipher::Xor { .. } => Vec::new(),
-            Cipher::Rc4 { base, crypto_api: false, .. } => md5(&[base.as_slice(), &block.to_le_bytes()].concat()).to_vec(),
-            Cipher::Rc4 { base, crypto_api: true, key_len, .. } => {
+            Cipher::Rc4 {
+                base,
+                crypto_api: false,
+                ..
+            } => md5(&[base.as_slice(), &block.to_le_bytes()].concat()).to_vec(),
+            Cipher::Rc4 {
+                base,
+                crypto_api: true,
+                key_len,
+                ..
+            } => {
                 let mut k = sha1(&[base, &block.to_le_bytes()]);
                 k.truncate(*key_len);
                 // A 40-bit key is zero-padded to 128 bits.
@@ -431,9 +519,14 @@ mod tests {
         assert_eq!(hex(&md5(b"")), "d41d8cd98f00b204e9800998ecf8427e");
         assert_eq!(hex(&md5(b"a")), "0cc175b9c0f1b6a831c399e269772661");
         assert_eq!(hex(&md5(b"abc")), "900150983cd24fb0d6963f7d28e17f72");
-        assert_eq!(hex(&md5(b"message digest")), "f96b697d7cb7938d525a2f31aaf161d0");
         assert_eq!(
-            hex(&md5(b"12345678901234567890123456789012345678901234567890123456789012345678901234567890")),
+            hex(&md5(b"message digest")),
+            "f96b697d7cb7938d525a2f31aaf161d0"
+        );
+        assert_eq!(
+            hex(&md5(
+                b"12345678901234567890123456789012345678901234567890123456789012345678901234567890"
+            )),
             "57edf4a22be3c955ac49da2e2107b67a"
         );
     }

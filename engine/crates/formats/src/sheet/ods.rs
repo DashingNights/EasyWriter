@@ -15,7 +15,15 @@ struct OCell {
 }
 
 /// The sheet names of `content.xml`, and with `want` that sheet's rows (ODF 1.3 §9.1).
-pub(super) fn ods_read(xml: &[u8], want: Option<usize>) -> Result<(Vec<String>, Vec<Vec<String>>), String> {
+// One arm per ODF table element, sharing the row and cell state.
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "one arm per ODF table element, sharing the running row and cell state"
+)]
+pub(super) fn ods_read(
+    xml: &[u8],
+    want: Option<usize>,
+) -> Result<(Vec<String>, Vec<Vec<String>>), String> {
     let mut names = Vec::new();
     let mut grid = Grid::default();
     // Nesting of `table:table` (sub-tables inside cells are skipped), and whether the outermost
@@ -34,7 +42,9 @@ pub(super) fn ods_read(xml: &[u8], want: Option<usize>) -> Result<(Vec<String>, 
             if n == b"table" {
                 if tables == 0 && names.len() < MAX_SHEETS {
                     collecting = want == Some(names.len());
-                    names.push(attr(e, b"name").unwrap_or_else(|| format!("Sheet{}", names.len() + 1)));
+                    names.push(
+                        attr(e, b"name").unwrap_or_else(|| format!("Sheet{}", names.len() + 1)),
+                    );
                 }
                 tables += 1;
                 return;
@@ -44,11 +54,17 @@ pub(super) fn ods_read(xml: &[u8], want: Option<usize>) -> Result<(Vec<String>, 
             }
             match n {
                 b"table-row" => {
-                    let repeat = attr(e, b"number-rows-repeated").and_then(|v| v.trim().parse().ok()).unwrap_or(1u64).max(1);
+                    let repeat = attr(e, b"number-rows-repeated")
+                        .and_then(|v| v.trim().parse().ok())
+                        .unwrap_or(1u64)
+                        .max(1);
                     row = Some((Vec::new(), 0, repeat, Some(0)));
                 }
                 b"table-cell" | b"covered-table-cell" if row.is_some() => {
-                    let repeat = attr(e, b"number-columns-repeated").and_then(|v| v.trim().parse().ok()).unwrap_or(1u64).max(1);
+                    let repeat = attr(e, b"number-columns-repeated")
+                        .and_then(|v| v.trim().parse().ok())
+                        .unwrap_or(1u64)
+                        .max(1);
                     let kind = attr(e, b"value-type").unwrap_or_default();
                     let kind_lower = kind.trim().to_ascii_lowercase();
                     let value = match kind_lower.as_str() {
@@ -84,7 +100,10 @@ pub(super) fn ods_read(xml: &[u8], want: Option<usize>) -> Result<(Vec<String>, 
                     in_p += 1;
                 }
                 b"s" if in_p > 0 && skip == 0 => {
-                    let k = attr(e, b"c").and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(1).clamp(1, 1_000);
+                    let k = attr(e, b"c")
+                        .and_then(|v| v.trim().parse::<usize>().ok())
+                        .unwrap_or(1)
+                        .clamp(1, 1_000);
                     if let Some(c) = cell.as_mut() {
                         push_capped(&mut c.text, &" ".repeat(k));
                     }
@@ -129,7 +148,10 @@ pub(super) fn ods_read(xml: &[u8], want: Option<usize>) -> Result<(Vec<String>, 
                     if n == b"covered-table-cell" {
                         skip = skip.saturating_sub(1);
                     }
-                    let (Some(c), Some((cells, pending, _, budget))) = (cell.take(), row.as_mut()) else { return };
+                    let (Some(c), Some((cells, pending, _, budget))) = (cell.take(), row.as_mut())
+                    else {
+                        return;
+                    };
                     let Some(bytes) = budget else { return };
                     let text = ods_value(&c);
                     if text.is_empty() {
@@ -140,7 +162,10 @@ pub(super) fn ods_read(xml: &[u8], want: Option<usize>) -> Result<(Vec<String>, 
                     // as the columns and the grid's cells left (all `Grid::push` keeps) allow.
                     let room = MAX_COLS.min(MAX_CELLS.saturating_sub(grid.cells));
                     let blanks = (*pending).min(room.saturating_sub(cells.len()) as u64) as usize;
-                    let times = c.repeat.min(room.saturating_sub(cells.len().saturating_add(blanks)) as u64) as usize;
+                    let times = c
+                        .repeat
+                        .min(room.saturating_sub(cells.len().saturating_add(blanks)) as u64)
+                        as usize;
                     // The row's text has to fit what is left of the budget to be kept at all
                     // (`Grid::push`): one that can't is refused now, before the copies are made.
                     *bytes = bytes.saturating_add(text.len().saturating_mul(times));
@@ -173,11 +198,22 @@ fn ods_value(c: &OCell) -> String {
     let v = c.value.as_deref().map(str::trim);
     let kind = c.kind.trim().to_ascii_lowercase();
     match (kind.as_str(), v) {
-        ("float", Some(v)) => v.parse::<f64>().map(number).unwrap_or_else(|_| c.text.clone()),
+        ("float", Some(v)) => v
+            .parse::<f64>()
+            .map(number)
+            .unwrap_or_else(|_| c.text.clone()),
         ("date", Some(v)) => iso_datetime(v).unwrap_or_else(|| c.text.clone()),
         ("time", Some(v)) => iso_time(v).unwrap_or_else(|| c.text.clone()),
-        ("boolean", Some(v)) => if v.eq_ignore_ascii_case("true") || v == "1" { "TRUE" } else { "FALSE" }.into(),
-        ("percentage" | "currency", Some(v)) if c.text.trim().is_empty() => v.parse::<f64>().map(number).unwrap_or_else(|_| c.text.clone()),
+        ("boolean", Some(v)) => if v.eq_ignore_ascii_case("true") || v == "1" {
+            "TRUE"
+        } else {
+            "FALSE"
+        }
+        .into(),
+        ("percentage" | "currency", Some(v)) if c.text.trim().is_empty() => v
+            .parse::<f64>()
+            .map(number)
+            .unwrap_or_else(|_| c.text.clone()),
         ("string", Some(v)) if c.text.trim().is_empty() => {
             // Attribute text obeys the same per-cell cap as `<text:p>` text.
             let mut s = String::new();

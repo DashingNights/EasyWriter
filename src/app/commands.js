@@ -261,7 +261,8 @@ async function engineWork(def, ctx, args, opts) {
     if (opts.dryRun && e.run) return { result: { simulated: false, title: def.title, args }, undoSteps: 0 };
     const result = await (e.read ?? e.run)(c, args);
     if (e.run) ctx.session?.changed?.(); // a source added, an undo: a background session saves
-    return { result, undoSteps: 0, rev: lastRev(ctx.engine) };
+    const undoSteps = def.id === 'history.undo' ? -(result?.undone ?? 0) : def.id === 'history.redo' ? (result?.redone ?? 0) : 0;
+    return { result, undoSteps, rev: lastRev(ctx.engine) };
   }
   const w = await e.write(c, args);
   if (opts.dryRun) return { result: { simulated: false, title: def.title, args, steps: w.steps.length }, undoSteps: 0 };
@@ -534,7 +535,7 @@ const liveBoard = () => canvasEditor.get()?.board ?? activeBoard.get();
 function subjectOf(kind, args = {}, sess = null, eng = engineOf(sess)) {
   const ed = sess?.editor ?? state.editor;
   switch (kind) {
-    case 'ui': return sess ? { editor: sess.editor ?? sess.client, view: { type: 'editor' } } : state;
+    case 'ui': return sess ? { editor: sess.editor ?? sess.client, view: { type: 'editor' }, draft: sess.draft } : state;
     case 'draft': {
       const d = args.draftId ? draftById(args.draftId) : state.draft;
       // Waiting suggestions: the live count of the open draft or the session, else the summary's (draft.settled).
@@ -601,11 +602,14 @@ const POLICIES = {
   user: { write: true, destructive: 'allow', approval: 'allow' }, // ui / palette: the UI's own confirm, where it has one
   smoke: { write: true, destructive: 'allow', approval: 'deny' },
   agent: { write: true, destructive: 'ask', approval: 'ask' }, // asked on every call, never remembered
+  // An MCP client while Auto-approve assistant edits is on (the user, 2026-11-30): its deletes run as its edits do. Approval calls
+  // still ask.
+  agentAuto: { write: true, destructive: 'allow', approval: 'ask' },
 };
 // The in-app assistant: its permission mode (settings.assistant.permission, tool-sets.mjs PERMISSIONS), read at every call.
 const modeOf = () => assistantMode(state.settings?.assistant);
 const policyOf = (source) => (source === ASSISTANT ? PERMISSIONS[modeOf().permission]
-  : isAgent(source) ? POLICIES.agent : source === 'smoke' ? POLICIES.smoke : POLICIES.user);
+  : isAgent(source) ? (autoApprove() ? POLICIES.agentAuto : POLICIES.agent) : source === 'smoke' ? POLICIES.smoke : POLICIES.user);
 // Their run asks with the pressed control's or the palette entry's own risk (ui-control.js, tool.mjs): the executor only denies.
 // suggestions.resolve asks in its run unless the agent withdraws its own suggestions (suggestions.mjs).
 const PRESSES = ['ui.invoke', 'tool.run'];
@@ -1275,6 +1279,7 @@ function watch() {
     if (transaction.docChanged || transaction.selectionSet) emit('selection.changed', selectionBrief);
   };
   let editor = state.editor; // mounted before installAgent: listen from now, not from the next store change
+  let draft = state.draft;
   editor?.on('transaction', onTransaction);
   const uiBrief = () => ({ view: state.view.type, mode: modeNow(), busy: busyNow() });
   subscribe(() => {
@@ -1289,6 +1294,10 @@ function watch() {
       editor = state.editor;
       editor?.on('transaction', onTransaction);
       if (editor) emit('draft.opened', () => ({ draftId: state.draft?.id ?? null }));
+    }
+    if (state.draft !== draft) {
+      draft = state.draft;
+      if (draft?.format === 'document' && !state.editor) emit('draft.opened', () => ({ draftId: draft?.id ?? null }));
     }
     prev = { ...state };
   });

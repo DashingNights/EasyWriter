@@ -1,4 +1,8 @@
-use super::{Align, CmdError, CmdResult, LineSpacing, NumRef, ParaProps, Pos, Session, Value, json, p, sel_result};
+use super::{
+    Align, CmdError, CmdResult, LineSpacing, NumRef, ParaProps, Pos, Session, Value, json, p,
+    sel_result,
+};
+use crate::cmd::levels::{self, LevelStep};
 
 /// Resolved paragraph props at the caret.
 pub(super) fn cur(s: &Session) -> ew_doc::resolve::ResolvedPara {
@@ -10,9 +14,17 @@ pub(super) fn cur(s: &Session) -> ew_doc::resolve::ResolvedPara {
         && last != at.path
         && at == b
     {
-        at = Pos { path: last, off: 0, ..at };
+        at = Pos {
+            path: last,
+            off: 0,
+            ..at
+        };
     }
-    let props = s.doc.para_at(&at).map(|p| p.props.clone()).unwrap_or_default();
+    let props = s
+        .doc
+        .para_at(&at)
+        .map(|p| p.props.clone())
+        .unwrap_or_default();
     s.doc.styles.resolve_para(&props)
 }
 
@@ -32,7 +44,11 @@ pub(super) fn align(s: &mut Session, a: Align) -> CmdResult {
     let r = cur(s);
     // Clicking the active alignment again returns to the start edge (Word).
     let logical = a.visual(r.bidi);
-    let target = if r.align == logical && logical != Align::Left { None } else { Some(a) };
+    let target = if r.align == logical && logical != Align::Left {
+        None
+    } else {
+        Some(a)
+    };
     let focus_rtl = r.bidi;
     fmt(s, &|p| {
         let rtl = p.bidi.unwrap_or(focus_rtl);
@@ -43,7 +59,9 @@ pub(super) fn align(s: &mut Session, a: Align) -> CmdResult {
 /// Set the alignment as seen on the page in every selected paragraph, in its own direction.
 pub(super) fn set_align(s: &mut Session, a: Align) -> CmdResult {
     let focus_rtl = cur(s).bidi;
-    fmt(s, &|p| p.align = Some(a.visual(p.bidi.unwrap_or(focus_rtl))))
+    fmt(s, &|p| {
+        p.align = Some(a.visual(p.bidi.unwrap_or(focus_rtl)))
+    })
 }
 
 /// Paragraph reading order (Word's Right-to-Left / Left-to-Right Text Direction buttons). Only
@@ -55,10 +73,19 @@ pub(super) fn direction(s: &mut Session, v: &Value, rtl: bool) -> CmdResult {
     fmt(s, &|p| p.bidi = Some(want))
 }
 
-pub(super) fn tog(s: &mut Session, v: &Value, get: fn(&ParaProps) -> Option<bool>, set: fn(&mut ParaProps, bool)) -> CmdResult {
+pub(super) fn tog(
+    s: &mut Session,
+    v: &Value,
+    get: fn(&ParaProps) -> Option<bool>,
+    set: fn(&mut ParaProps, bool),
+) -> CmdResult {
     let on = p::bool(v, "value").unwrap_or_else(|| {
         let r = cur(s);
-        let props = s.doc.para_at(&s.sel.focus).map(|p| p.props.clone()).unwrap_or_default();
+        let props = s
+            .doc
+            .para_at(&s.sel.focus)
+            .map(|p| p.props.clone())
+            .unwrap_or_default();
         let _ = r;
         !get(&props).unwrap_or(false)
     });
@@ -69,9 +96,18 @@ pub(super) fn tog(s: &mut Session, v: &Value, get: fn(&ParaProps) -> Option<bool
 /// paragraph and returns the resolved flags at the caret.
 pub(super) fn asian_typography(s: &mut Session, v: &Value) -> CmdResult {
     let flag = |k: &str| p::bool(v, k);
-    let (kinsoku, word_wrap, overflow, top_line, de, dn) =
-        (flag("kinsoku"), flag("wordWrap"), flag("overflowPunct"), flag("topLinePunct"), flag("autoSpaceDE"), flag("autoSpaceDN"));
-    let mut out = if [kinsoku, word_wrap, overflow, top_line, de, dn].iter().any(Option::is_some) {
+    let (kinsoku, word_wrap, overflow, top_line, de, dn) = (
+        flag("kinsoku"),
+        flag("wordWrap"),
+        flag("overflowPunct"),
+        flag("topLinePunct"),
+        flag("autoSpaceDE"),
+        flag("autoSpaceDN"),
+    );
+    let mut out = if [kinsoku, word_wrap, overflow, top_line, de, dn]
+        .iter()
+        .any(Option::is_some)
+    {
         fmt(s, &|p| {
             let set = |field: &mut Option<bool>, val: Option<bool>| {
                 if val.is_some() {
@@ -105,7 +141,8 @@ pub(super) fn asian_typography(s: &mut Session, v: &Value) -> CmdResult {
 /// every selected paragraph, then `onPage`'s alignment and indents as seen on the page, each
 /// paragraph's own direction (once `props` is applied) saying which edge is its start.
 pub(super) fn set_props(s: &mut Session, v: &Value) -> CmdResult {
-    let props: ParaProps = serde_json::from_value(v.get("props").cloned().unwrap_or(Value::Null)).map_err(|e| CmdError::Params(e.to_string()))?;
+    let props: ParaProps = serde_json::from_value(v.get("props").cloned().unwrap_or(Value::Null))
+        .map_err(|e| CmdError::Params(e.to_string()))?;
     let page = v.get("onPage").cloned().unwrap_or(Value::Null);
     let align = match p::str(&page, "align") {
         None => None,
@@ -120,8 +157,14 @@ pub(super) fn set_props(s: &mut Session, v: &Value) -> CmdResult {
     let (left, right) = (indent("left"), indent("right"));
     let story = s.sel.focus.story;
     for path in crate::cmd::selected_paths(s) {
-        let Some(para) = s.doc.para(story, &path) else { continue };
-        let rtl = s.doc.styles.resolve_para(&para.props.clone().overlaid(&props)).bidi;
+        let Some(para) = s.doc.para(story, &path) else {
+            continue;
+        };
+        let rtl = s
+            .doc
+            .styles
+            .resolve_para(&para.props.clone().overlaid(&props))
+            .bidi;
         let para = s.doc.para_mut(story, &path)?;
         para.props.overlay(&props);
         if let Some(a) = align {
@@ -140,17 +183,30 @@ pub(super) fn set_props(s: &mut Session, v: &Value) -> CmdResult {
 }
 
 pub fn indent(s: &mut Session, _: &Value) -> CmdResult {
+    if levels::step(s, LevelStep::Deeper)? {
+        return sel_result(s);
+    }
     let a = s.sel.ordered().0;
     let paths = crate::cmd::selected_paths(s);
     let tab = s.doc.settings.default_tab.max(1.0);
     for path in paths {
         let (num, left) = {
-            let Some(p) = s.doc.para(a.story, &path) else { continue };
-            (p.props.numbering.filter(|n| n.num != 0), s.doc.styles.resolve_para(&p.props).indent_left)
+            let Some(p) = s.doc.para(a.story, &path) else {
+                continue;
+            };
+            (
+                p.props.numbering.filter(|n| n.num != 0),
+                s.doc.styles.resolve_para(&p.props).indent_left,
+            )
         };
         let para = s.doc.para_mut(a.story, &path)?;
         match num {
-            Some(n) => para.props.numbering = Some(NumRef { num: n.num, level: n.level.saturating_add(1).min(8) }),
+            Some(n) => {
+                para.props.numbering = Some(NumRef {
+                    num: n.num,
+                    level: n.level.saturating_add(1).min(8),
+                })
+            }
             None => {
                 para.props.indent_left = Some(((left / tab).floor() + 1.0) * tab);
                 para.props.cancel_char_indents(true, false, false);
@@ -162,17 +218,30 @@ pub fn indent(s: &mut Session, _: &Value) -> CmdResult {
 }
 
 pub fn outdent(s: &mut Session, _: &Value) -> CmdResult {
+    if levels::step(s, LevelStep::Shallower)? {
+        return sel_result(s);
+    }
     let a = s.sel.ordered().0;
     let paths = crate::cmd::selected_paths(s);
     let tab = s.doc.settings.default_tab.max(1.0);
     for path in paths {
         let (num, left) = {
-            let Some(p) = s.doc.para(a.story, &path) else { continue };
-            (p.props.numbering.filter(|n| n.num != 0), s.doc.styles.resolve_para(&p.props).indent_left)
+            let Some(p) = s.doc.para(a.story, &path) else {
+                continue;
+            };
+            (
+                p.props.numbering.filter(|n| n.num != 0),
+                s.doc.styles.resolve_para(&p.props).indent_left,
+            )
         };
         let para = s.doc.para_mut(a.story, &path)?;
         match num {
-            Some(n) => para.props.numbering = Some(NumRef { num: n.num, level: n.level.saturating_sub(1) }),
+            Some(n) => {
+                para.props.numbering = Some(NumRef {
+                    num: n.num,
+                    level: n.level.saturating_sub(1),
+                })
+            }
             None => {
                 para.props.indent_left = Some((((left / tab).ceil() - 1.0) * tab).max(0.0));
                 para.props.cancel_char_indents(true, false, false);

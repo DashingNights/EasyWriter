@@ -1,4 +1,4 @@
-use super::{NumeralMode, WriteError};
+use super::{BoxDraws, NumeralMode, WriteError};
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum PdfError {
@@ -43,6 +43,12 @@ pub struct PdfOptions {
     /// How [`export`] shows digits (the Numeral setting; callers resolve `System`, see
     /// [`NumeralMode::resolve`]). [`export_layout`] keeps the layout it is given.
     pub numeral: NumeralMode,
+    /// The smart canvases' draws and pictures, which the host stamps from each box's board form: a canvas with an
+    /// entry is drawn as vectors, one with none as its fallback picture.
+    pub boxes: BoxDraws,
+    /// Paint the page colour and the page picture (Word's "Print background colors and images", off by default). The
+    /// watermark is not a background and is drawn either way.
+    pub backgrounds: bool,
 }
 
 impl Default for PdfOptions {
@@ -58,6 +64,8 @@ impl Default for PdfOptions {
             paper: None,
             print_job: false,
             numeral: NumeralMode::Arabic,
+            boxes: BoxDraws::default(),
+            backgrounds: false,
         }
     }
 }

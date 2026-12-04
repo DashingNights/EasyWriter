@@ -151,6 +151,12 @@ pub fn set_script_fonts(lists: &str) -> Result<(), JsError> {
     Ok(())
 }
 
+/// `bytes` are an Office file encrypted with a password (`[MS-OFFCRYPTO]`).
+#[wasm_bindgen(js_name = isEncrypted)]
+pub fn is_encrypted(bytes: &[u8]) -> bool {
+    ew_doc_edit::io::is_encrypted_package(bytes)
+}
+
 /// `bytes` of `kind` ('docx' or 'doc') as the engine form, read and not laid out: the helper worker's half of an open
 /// (viewport-design.md section 8), whose bytes the main worker then opens as 'engine'. The main worker's open gives the ids.
 #[wasm_bindgen(js_name = engineForm)]
@@ -269,12 +275,31 @@ impl Engine {
     /// the rest. An 'engine' model is brought to the current schema version; one of another kind or a newer version is refused
     /// with the reason (docs/plans/engine/viewport-design.md section 10).
     pub fn open(&mut self, bytes: &[u8], kind: &str) -> Result<String, JsError> {
+        self.open_with_password(bytes, kind, None)
+    }
+
+    /// Opens `bytes` of `kind` with an optional `password` for encrypted Word packages (`.docx`/`.doc`).
+    /// Missing or incorrect passwords fail with `password_required:` or `wrong_password:` prefixes.
+    #[wasm_bindgen(js_name = openWithPassword)]
+    pub fn open_with_password(&mut self, bytes: &[u8], kind: &str, password: Option<String>) -> Result<String, JsError> {
         self.enter();
-        let doc = match kind {
-            "engine" => open_model(bytes)?,
-            _ => ew_doc_edit::io::open_bytes(file_name(kind)?, bytes).map_err(err)?,
+        let (doc, encrypted) = match kind {
+            "engine" => (open_model(bytes)?, false),
+            _ => ew_doc_edit::io::open_bytes_with(file_name(kind)?, bytes, password.as_deref()).map_err(|e| {
+                if ew_doc_edit::io::needs_password(&e) {
+                    err(format!("password_required:{e}"))
+                } else if ew_doc_edit::io::wrong_password(&e) {
+                    err(format!("wrong_password:{e}"))
+                } else {
+                    err(e)
+                }
+            })?,
         };
-        Ok(self.open_document(doc))
+        let out = self.open_document(doc);
+        if encrypted {
+            self.s.password = password.map(|p| ew_doc_edit::Password::new(&p));
+        }
+        Ok(out)
     }
 
     /// engine-open-parse: `open(bytes, 'engine')` in steps, so the worker answers its other drafts' calls between them. This
@@ -370,7 +395,22 @@ impl Engine {
         if kind == "engine" {
             return self.saved.save(&mut self.s.doc).map_err(err);
         }
-        ew_doc_edit::io::save_bytes(file_name(kind)?, &self.s.doc).map_err(err)
+        let pw = self.s.password.as_ref().map(ew_doc_edit::Password::as_str);
+        ew_doc_edit::io::save_bytes_with(file_name(kind)?, &self.s.doc, pw, &Default::default()).map_err(err)
+    }
+
+    /// Saves the document as `kind` encrypted with `password` (when `kind` is a Word package).
+    #[wasm_bindgen(js_name = saveEncrypted)]
+    pub fn save_encrypted(&mut self, kind: &str, password: &str) -> Result<Vec<u8>, JsError> {
+        self.enter();
+        ew_doc_edit::io::save_bytes_with(file_name(kind)?, &self.s.doc, Some(password), &Default::default()).map_err(err)
+    }
+
+    /// Page 1 as a PNG thumbnail (capped at 512 px long side and 256 KiB).
+    #[wasm_bindgen(js_name = previewPng)]
+    pub fn preview_png(&self) -> Result<Vec<u8>, JsError> {
+        self.enter();
+        ew_doc_edit::io::preview_png(&self.s.doc).map_err(err)
     }
 
     /// Begins a save of the engine form in steps (save.rs): the worker runs `saveStep` between other calls, so a key never
@@ -436,7 +476,12 @@ impl Engine {
         self.enter();
         let v: Value = serde_json::from_str(options).map_err(err)?;
         let job = v.get("print").and_then(Value::as_bool).unwrap_or(false);
-        let (pdf, _) = self.s.print_pdf_for(&v, job).map_err(err)?;
+        let purpose = if job {
+            ew_doc_edit::print::PdfPurpose::Printer
+        } else {
+            ew_doc_edit::print::PdfPurpose::Export
+        };
+        let (pdf, _) = self.s.print_pdf_for(&v, purpose, Default::default()).map_err(err)?;
         Ok(Pdf { bytes: pdf.bytes, outlined: json!(pdf.outlined).to_string(), why: json!(pdf.why).to_string() })
     }
 
@@ -487,11 +532,12 @@ impl Engine {
         json!({"undo": undo, "redo": redo}).to_string()
     }
 
-    /// Page `page` drawn at `scale` pixels a point (device pixel ratio times zoom).
+    /// Page `page` drawn at `scale` pixels a point (device pixel ratio times zoom), using the cached surface list and paint options.
     pub fn paint(&mut self, page: usize, scale: f32) -> Option<Raster> {
-        let l = self.laid_out();
-        let p = l.pages.get(page)?;
-        let img = ew_doc_edit::layout::display::render_page(&self.s.doc, p, scale, &Default::default());
+        self.enter();
+        let list = self.surface_list(page)?;
+        let opts = self.paint_options();
+        let img = ew_doc_edit::render::render_list(&list, &self.s.doc.media, scale, &opts);
         Some(Raster { width: img.width, height: img.height, pixels: img.to_straight() })
     }
 
@@ -607,14 +653,19 @@ impl Engine {
     /// the call back and is refused. → as `execMany`, with `revisions` (the new revisions' ids, which `review.resolve` takes)
     /// and `rev` (the document's revision after it).
     #[wasm_bindgen(js_name = execAs)]
-    pub fn exec_as(&mut self, author: &str, tag: Option<String>, steps: &str, if_rev: Option<f64>) -> String {
+    pub fn exec_as(&mut self, author: &str, tag: Option<String>, steps: &str, if_rev: Option<f64>, suggest: Option<bool>) -> String {
         self.enter();
         self.comp = None;
         let Some(steps) = steps_of(steps) else {
             return json!({"ok": false, "changed": false, "error": "`steps` is an array of [id, args?]"}).to_string();
         };
         let rev = self.s.rev();
-        let (r, made) = match self.s.run_as(author, tag.as_deref(), &steps, if_rev.map(|r| r as u64)) {
+        let tracking = if suggest.unwrap_or(true) {
+            ew_doc_edit::Tracking::Forced
+        } else {
+            ew_doc_edit::Tracking::Document
+        };
+        let (r, made) = match self.s.run_as_with(author, tag.as_deref(), &steps, if_rev.map(|r| r as u64), tracking) {
             Ok((values, made)) => (Ok(Value::Array(values)), made),
             Err(e) => (Err(e), Vec::new()),
         };
@@ -622,6 +673,49 @@ impl Engine {
         out["revisions"] = json!(made);
         out["rev"] = json!(self.s.rev());
         out.to_string()
+    }
+
+    /// Document preferences (`Prefs`) differing from defaults, as JSON.
+    #[wasm_bindgen(js_name = getDocPrefs)]
+    pub fn get_doc_prefs(&self) -> String {
+        let (Ok(Value::Object(now)), Ok(Value::Object(defaults))) = (
+            serde_json::to_value(&self.s.prefs),
+            serde_json::to_value(ew_doc_edit::Prefs::default()),
+        ) else {
+            return "{}".into();
+        };
+        let diff: serde_json::Map<String, Value> = now
+            .into_iter()
+            .filter(|(k, v)| defaults.get(k) != Some(v))
+            .collect();
+        Value::Object(diff).to_string()
+    }
+
+    /// Merges saved `Prefs` JSON into this session key-by-key, keeping `view.proofing = false` for EasyWriter's spell overlay.
+    #[wasm_bindgen(js_name = setDocPrefs)]
+    pub fn set_doc_prefs(&mut self, json_str: &str) -> bool {
+        self.enter();
+        let Ok(Value::Object(saved)) = serde_json::from_str::<Value>(json_str) else {
+            return false;
+        };
+        let Ok(Value::Object(mut read)) = serde_json::to_value(ew_doc_edit::Prefs::default()) else {
+            return false;
+        };
+        for (k, v) in saved {
+            let mut tried = read.clone();
+            tried.insert(k, v);
+            if serde_json::from_value::<ew_doc_edit::Prefs>(Value::Object(tried.clone())).is_ok() {
+                read = tried;
+            }
+        }
+        let prefs: ew_doc_edit::Prefs = serde_json::from_value(Value::Object(read)).unwrap_or_default();
+        if prefs == self.s.prefs {
+            return false;
+        }
+        self.s.prefs = prefs;
+        self.s.view.proofing = false;
+        self.s.relayout();
+        true
     }
 
     /// Runs command `id` with `args` (JSON) when it is pure (a query: it never changes the document), as `exec` reports one;
@@ -980,6 +1074,9 @@ impl Engine {
             Ok(value) => json!({"ok": true, "changed": self.s.rev() != rev, "value": value}),
             Err((step, e)) => {
                 let mut o = json!({"ok": false, "changed": self.s.rev() != rev, "error": e.to_string()});
+                if matches!(e, ew_doc_edit::CmdError::WrongPassword) {
+                    o["wrongPassword"] = json!(true);
+                }
                 if let Some(i) = step {
                     o["step"] = json!(i);
                 }

@@ -25,7 +25,9 @@ pub use autocorrect::{AUTOCORRECT, AutoCap, AutoCorrectPrefs, lenient_autocorrec
 #[cfg(test)]
 use compare::{Op, collapse_noise_matches, lcs_ops};
 pub use specs::specs;
-pub use typing::{INITIAL_CAPS_EXCEPTIONS, autocorrect, autocorrect_word, emphasis_autoformat, has_emphasis};
+pub use typing::{
+    INITIAL_CAPS_EXCEPTIONS, autocorrect, autocorrect_word, emphasis_autoformat, has_emphasis,
+};
 pub(crate) use typing::{is_turkic, lower_char, upper_char};
 
 #[cfg(test)]

@@ -49,7 +49,7 @@ export const WORD_DEFAULTS = {
   print: { background: false, hiddenText: false, markup: true, properties: false, updateFields: false, updateLinks: false, reverse: false, drawings: true },
   display: { whiteSpace: true, highlighter: true, tooltips: true, draftFont: null, styleArea: 0, wrapToWindow: false },
   ribbon: {
-    display: 'always', developer: false, qat: ['frame.qat.save', 'frame.qat.undo', 'frame.qat.redoRepeat'], qatBelow: false, qatHidden: false,
+    display: 'always', layout: 'topCentre', developer: false, qat: ['frame.qat.save', 'frame.qat.undo', 'frame.qat.redoRepeat'], qatBelow: false, qatHidden: false,
     touch: false,
   },
   statusBar: {

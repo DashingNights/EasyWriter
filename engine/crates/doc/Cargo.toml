@@ -17,11 +17,15 @@ test-support = []
 cfb = { workspace = true }
 ew-geom = { workspace = true }
 base64 = { workspace = true }
+# numfmt.rs: the calendar date of an Excel serial day (`civil`), moved with the Word chart reader's formatter.
+chrono = { workspace = true }
 log = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 thiserror = { workspace = true }
 unicode-segmentation = { workspace = true }
+uuid = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }

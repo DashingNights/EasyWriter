@@ -10,7 +10,11 @@ fn multibyte_encoding(code_page: u16) -> Option<&'static encoding_rs::Encoding> 
 
 impl Reader {
     pub(super) fn commit_font(&mut self) {
-        let name = std::mem::take(&mut self.font_name).trim().trim_end_matches(';').trim().to_string();
+        let name = std::mem::take(&mut self.font_name)
+            .trim()
+            .trim_end_matches(';')
+            .trim()
+            .to_string();
         if let Some(name) = model::kept_font(&name).filter(|n| !n.is_empty())
             && self.fonts.len() < 4096
         {
@@ -24,7 +28,14 @@ impl Reader {
     /// The code page 8-bit text is read in: the current font's, else the default font's, else the
     /// document's (Windows-1252 when none is named).
     fn code_page(&self) -> u16 {
-        self.st.cp.or_else(|| self.font_cps.get(&self.deff).copied()).unwrap_or(if self.ansicpg == 0 { 1252 } else { self.ansicpg })
+        self.st
+            .cp
+            .or_else(|| self.font_cps.get(&self.deff).copied())
+            .unwrap_or(if self.ansicpg == 0 {
+                1252
+            } else {
+                self.ansicpg
+            })
     }
 
     /// A byte of 8-bit text (`\'hh` or raw): a single-byte code page decodes it at once; a
@@ -60,7 +71,9 @@ impl Reader {
     fn decode_run(&mut self, bytes: &[u8]) {
         // The decoder is taken out so the text it produced can be appended (which borrows the
         // reader) before it goes back.
-        let Some(mut decoder) = self.mb_decoder.take() else { return };
+        let Some(mut decoder) = self.mb_decoder.take() else {
+            return;
+        };
         let mut read = 0;
         if bytes.len() <= 16 {
             // A character is at most 4 UTF-8 bytes, and a byte may also replace a pending lead
@@ -135,7 +148,9 @@ impl Reader {
     /// lead byte becomes U+FFFD, as Word writes it) and is dropped. A code page switch, a single-byte
     /// run, a group end and the end of the document finish the run this way.
     pub(super) fn finish_multibyte(&mut self) {
-        let Some(mut decoder) = self.mb_decoder.take() else { return };
+        let Some(mut decoder) = self.mb_decoder.take() else {
+            return;
+        };
         let mut out = String::with_capacity(16);
         let _ = decoder.decode_to_string(&[], &mut out, true);
         if !out.is_empty() {
@@ -151,8 +166,16 @@ impl Reader {
         if self.pict_kind == 0 || data.is_empty() {
             return;
         }
-        let sx = if self.pict_sx > 0.0 { self.pict_sx / 100.0 } else { 1.0 };
-        let sy = if self.pict_sy > 0.0 { self.pict_sy / 100.0 } else { 1.0 };
+        let sx = if self.pict_sx > 0.0 {
+            self.pict_sx / 100.0
+        } else {
+            1.0
+        };
+        let sy = if self.pict_sy > 0.0 {
+            self.pict_sy / 100.0
+        } else {
+            1.0
+        };
         let w = self.pict_w.map(|v| v * sx);
         let h = self.pict_h.map(|v| v * sy);
         if let Some(img) = make_img(data, w, h, "") {
@@ -199,7 +222,8 @@ impl Reader {
                     if c == ';' {
                         let (r, g, b, set) = self.color_cur;
                         if self.colors.len() < 4096 {
-                            self.colors.push(if set { Some(Rgb(r, g, b)) } else { None });
+                            self.colors
+                                .push(if set { Some(Rgb(r, g, b)) } else { None });
                         }
                         self.color_cur = (0, 0, 0, false);
                     }
@@ -265,8 +289,21 @@ impl Reader {
     /// The formatting before a tracked character change: the current run's, with the
     /// `\oldcprops` words applied (a `\plain` among them starts from none).
     fn old_fmt(&mut self, words: &[(String, Option<i32>)]) -> Fmt {
-        let fmt = Fmt { link: None, ins: None, del: None, fmt_change: None, ..self.st.fmt.clone() };
-        let saved = std::mem::replace(&mut self.st, St { dest: Dest::OldProps(false), fmt, ..Default::default() });
+        let fmt = Fmt {
+            link: None,
+            ins: None,
+            del: None,
+            fmt_change: None,
+            ..self.st.fmt.clone()
+        };
+        let saved = std::mem::replace(
+            &mut self.st,
+            St {
+                dest: Dest::OldProps(false),
+                fmt,
+                ..Default::default()
+            },
+        );
         for (w, p) in words {
             self.word(w, *p, false, false);
         }

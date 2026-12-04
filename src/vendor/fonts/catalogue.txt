@@ -1,0 +1,39 @@
+# Every open font Super serves (docs/plans/rust-app/briefs/ra-web-fonts.md, decision 4). One line a file, fields split by " | ":
+# family | style | twin of | path | sha256 | bytes | source | licence | version
+#
+# style is Regular, Bold, Italic, Bold Italic, or Variable for a variable font (its named instances are its styles).
+# twin of lists the Word fonts whose advance widths this font has (comma separated); empty for a font that only stands in.
+# path is under src/vendor/fonts for source "vendor"; otherwise it is the file's name in the bucket and in fonts-fetch.sh's folder,
+# and source is the pinned URL the file is downloaded from. licence is the licence file's path under src/vendor/fonts: every
+# licence is in git, copied from the font's own folder (noto-cjk holds the google/fonts OFL.txt files of the pinned commit). The served address is fonts/<sha256>/<file name>, so a line's file and sha256 never change: a newer file is a new line.
+# super-fonts reads this file (catalogue.rs), and so do scripts/fonts-fetch.sh and scripts/fonts-upload.sh.
+
+Carlito | Regular | Calibri | carlito/Carlito-Regular.ttf | f6418f708baede9789daef5d458c0f53d2a888af9820e8062934e504fedc6595 | 628032 | vendor | carlito/OFL.txt | 1.104
+Carlito | Bold | Calibri | carlito/Carlito-Bold.ttf | bb5d20f79b82599ec72983597437373a80f2d2085fa91fc144fd74e876a594db | 682468 | vendor | carlito/OFL.txt | 1.104
+Carlito | Italic | Calibri | carlito/Carlito-Italic.ttf | 0b019225e58d702bfedcbd35c21696769f8ee115cb6343f84c2f240312450d1c | 615236 | vendor | carlito/OFL.txt | 1.104
+Carlito | Bold Italic | Calibri | carlito/Carlito-BoldItalic.ttf | b32928186c119599e03ca6a1ffc680fdcb7fac95772f4b95d989cf6cd3861517 | 808508 | vendor | carlito/OFL.txt | 1.104
+Caladea | Regular | Cambria | caladea/Caladea-Regular.ttf | d2f6cad33f191e65b68bd74e6d4f7708080a41b32db635866109df3090265d91 | 58964 | vendor | caladea/LICENSE | 1.002
+Caladea | Bold | Cambria | caladea/Caladea-Bold.ttf | 74eda4fc5ffba0d8dc4aa76d41499f5ab76168d9ed6141c6417064c6244db9b6 | 58892 | vendor | caladea/LICENSE | 1.002
+Caladea | Italic | Cambria | caladea/Caladea-Italic.ttf | 9c968bf60ba1e851cdfea77c71e3540c57792f77482dd241acc29d1425569c4e | 61860 | vendor | caladea/LICENSE | 1.002
+Caladea | Bold Italic | Cambria | caladea/Caladea-BoldItalic.ttf | f47a35ad6cd0efa9914d93f9d03c93e30c55da43674bccfabac73b3c0d522c01 | 61828 | vendor | caladea/LICENSE | 1.002
+Liberation Sans | Regular | Arial | liberation/LiberationSans-Regular.ttf | 76d04c18ea243f426b7de1f3ad208e927008f961dc5945e5aad352d0dfde8ee8 | 410712 | vendor | liberation/LICENSE | 2.1.5
+Liberation Sans | Bold | Arial | liberation/LiberationSans-Bold.ttf | 788abee4c806d660e8aee46689dd8540cd4bb98da03dcc9d171ce3efd99a9173 | 414456 | vendor | liberation/LICENSE | 2.1.5
+Liberation Sans | Italic | Arial | liberation/LiberationSans-Italic.ttf | e5bae5c4cde31f22142753855f4f8fb86da6ff39955ed3c0a11248b0d16948b0 | 415816 | vendor | liberation/LICENSE | 2.1.5
+Liberation Sans | Bold Italic | Arial | liberation/LiberationSans-BoldItalic.ttf | 698da70fc191cc5f33ad4d6d3fe830fe4624b898ea2e3169955928b7c491f1ee | 408996 | vendor | liberation/LICENSE | 2.1.5
+Liberation Serif | Regular | Times New Roman | liberation/LiberationSerif-Regular.ttf | 058ea80864aef09a23f45cbec2bb5400bc3dfbdea01c3f10538a21fcb497fb74 | 393576 | vendor | liberation/LICENSE | 2.1.5
+Liberation Serif | Bold | Times New Roman | liberation/LiberationSerif-Bold.ttf | d754ba427cfe0bca54ae052384baa8f842da5bd6550ad4da024ac441e7a7d5ce | 370096 | vendor | liberation/LICENSE | 2.1.5
+Liberation Serif | Italic | Times New Roman | liberation/LiberationSerif-Italic.ttf | 0e3dea9f8d613e006ccfa62201f33e265d19167bd0907725c3e145368b04fc2e | 375632 | vendor | liberation/LICENSE | 2.1.5
+Liberation Serif | Bold Italic | Times New Roman | liberation/LiberationSerif-BoldItalic.ttf | f17db8af71e24d2066b587546021d4f0b296be389512b658dec3c09affeb11a7 | 376772 | vendor | liberation/LICENSE | 2.1.5
+Liberation Mono | Regular | Courier New | liberation/LiberationMono-Regular.ttf | f2b83c763e8afd21709333370bed4774337fae82267937e2b5aea7e2fbd922c1 | 319508 | vendor | liberation/LICENSE | 2.1.5
+Liberation Mono | Bold | Courier New | liberation/LiberationMono-Bold.ttf | bd62a0672d0b9b6710b01df434c80ad54fa5f0835207eb7b17b7a761463067bb | 307996 | vendor | liberation/LICENSE | 2.1.5
+Liberation Mono | Italic | Courier New | liberation/LiberationMono-Italic.ttf | 605c01c711b44480a7508d349dfbf3264e81fa43d69e61cfa7d10b86e764c4d1 | 281536 | vendor | liberation/LICENSE | 2.1.5
+Liberation Mono | Bold Italic | Courier New | liberation/LiberationMono-BoldItalic.ttf | 79451f3c09fe25116098853b7a2ca6e2436220ccc11af022979adbcf195be130 | 284068 | vendor | liberation/LICENSE | 2.1.5
+Selawik | Regular | Segoe UI | selawik/selawk.ttf | e9d98518d8ac2817782a9a382430463a2e0793ea68350b695bb727d9a830ee1c | 44224 | vendor | selawik/LICENSE.txt | 1.01
+Selawik | Bold | Segoe UI | selawik/selawkb.ttf | f0db5e174a90e0956ad7d2844bdca1d5e6da92ec65b2c04e57ba9b180668c904 | 44068 | vendor | selawik/LICENSE.txt | 1.01
+
+# The Chinese fonts are not in git: fonts-fetch.sh downloads them from google/fonts at commit 5bb28733 (2026-11-08). Storage
+# keys may not hold brackets, so each takes a bracket-free name in place of upstream's NotoSansHK[wght].ttf form.
+Noto Serif HK | Variable |  | NotoSerifHK-Variable.ttf | 66108860e321aa413e7cb346448b4a418b779d94ae392accb32d163c024ae661 | 16828640 | https://raw.githubusercontent.com/google/fonts/5bb28733cec313b63fbd415b574b5ae35c8aa8b8/ofl/notoserifhk/NotoSerifHK%5Bwght%5D.ttf | noto-cjk/OFL.txt | 2.003
+Noto Sans HK | Variable |  | NotoSansHK-Variable.ttf | 76098ee78ec234cd4f8c950742b3f766fea2f8b43d5180d901048f4fc86c6849 | 11905808 | https://raw.githubusercontent.com/google/fonts/5bb28733cec313b63fbd415b574b5ae35c8aa8b8/ofl/notosanshk/NotoSansHK%5Bwght%5D.ttf | noto-cjk/OFL.txt | 2.004
+Noto Serif SC | Variable |  | NotoSerifSC-Variable.ttf | 050080d9255a86808f2945bffac582b31ef32bc36411ce29563b4961670c66f9 | 25125512 | https://raw.githubusercontent.com/google/fonts/5bb28733cec313b63fbd415b574b5ae35c8aa8b8/ofl/notoserifsc/NotoSerifSC%5Bwght%5D.ttf | noto-cjk/serif-sc/OFL.txt | 2.003
+Noto Sans SC | Variable |  | NotoSansSC-Variable.ttf | a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da | 17772300 | https://raw.githubusercontent.com/google/fonts/5bb28733cec313b63fbd415b574b5ae35c8aa8b8/ofl/notosanssc/NotoSansSC%5Bwght%5D.ttf | noto-cjk/OFL.txt | 2.004

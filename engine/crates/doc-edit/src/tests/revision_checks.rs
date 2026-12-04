@@ -13,8 +13,14 @@ fn run(s: &mut Session, id: &str, v: Value) -> Value {
 
 /// The first paragraph's text without its tracked deletions.
 fn visible(s: &Session) -> String {
-    let Some(p) = s.doc.para_at(&Pos::body(0, 0)) else { return String::new() };
-    p.run_ranges().filter(|(_, c)| c.del.is_none()).filter_map(|(r, _)| p.text.get(r)).collect::<String>().replace(OBJ, "")
+    let Some(p) = s.doc.para_at(&Pos::body(0, 0)) else {
+        return String::new();
+    };
+    p.run_ranges()
+        .filter(|(_, c)| c.del.is_none())
+        .filter_map(|(r, _)| p.text.get(r))
+        .collect::<String>()
+        .replace(OBJ, "")
 }
 
 fn table(s: &Session) -> Option<&Table> {
@@ -27,7 +33,18 @@ fn cells(s: &Session) -> Vec<Vec<String>> {
         .map(|t| {
             t.rows
                 .iter()
-                .map(|r| r.cells.iter().map(|c| c.blocks.iter().filter_map(|b| b.as_para()).map(|p| p.plain_text()).collect()).collect())
+                .map(|r| {
+                    r.cells
+                        .iter()
+                        .map(|c| {
+                            c.blocks
+                                .iter()
+                                .filter_map(|b| b.as_para())
+                                .map(|p| p.plain_text())
+                                .collect()
+                        })
+                        .collect()
+                })
                 .collect()
         })
         .unwrap_or_default()
@@ -38,7 +55,10 @@ fn cells_deleted(s: &Session, which: &[(usize, usize)]) -> bool {
     let Some(t) = table(s) else { return false };
     which.iter().all(|(r, c)| {
         let cell = &t.rows[*r].cells[*c];
-        cell.blocks.iter().filter_map(|b| b.as_para()).all(|p| p.run_ranges().all(|(_, props)| props.del.is_some()))
+        cell.blocks
+            .iter()
+            .filter_map(|b| b.as_para())
+            .all(|p| p.run_ranges().all(|(_, props)| props.del.is_some()))
     })
 }
 
@@ -57,27 +77,50 @@ fn table_session() -> Session {
 }
 
 fn caret_in(s: &mut Session, r: u32, c: u32, off: usize) {
-    s.sel = Selection::caret(Pos { story: StoryRef::Body, path: ew_doc::Path(vec![0, r, c, 0]), off });
+    s.sel = Selection::caret(Pos {
+        story: StoryRef::Body,
+        path: ew_doc::Path(vec![0, r, c, 0]),
+        off,
+    });
 }
 
 /// [`table_session`] with "A1" in a content control tagged `ctl`, locked with `lock`.
 fn locked_table(lock: &str) -> Session {
     let mut s = table_session();
-    let at = |off| Pos { story: StoryRef::Body, path: ew_doc::Path(vec![0, 0, 0, 0]), off };
+    let at = |off| Pos {
+        story: StoryRef::Body,
+        path: ew_doc::Path(vec![0, 0, 0, 0]),
+        off,
+    };
     // A partial selection inside the paragraph (not the whole paragraph) wraps inline.
-    s.sel = Selection { anchor: at(0), focus: at(1) };
+    s.sel = Selection {
+        anchor: at(0),
+        focus: at(1),
+    };
     run(&mut s, "developer.richText", json!({"tag": "ctl"}));
-    run(&mut s, "developer.properties", json!({"control": "ctl", lock: true}));
+    run(
+        &mut s,
+        "developer.properties",
+        json!({"control": "ctl", lock: true}),
+    );
     caret_in(&mut s, 0, 0, 0);
     s
 }
 
 #[test]
 fn table_deletes_refuse_a_control_locked_against_deletion() {
-    for id in ["table.deleteTable", "table.deleteRow", "table.deleteColumn", "table.deleteCells"] {
+    for id in [
+        "table.deleteTable",
+        "table.deleteRow",
+        "table.deleteColumn",
+        "table.deleteCells",
+    ] {
         let mut s = locked_table("lockDelete");
         let before = s.doc.clone();
-        assert!(s.run(id, &json!({})).is_err(), "{id} deleted a locked control");
+        assert!(
+            s.run(id, &json!({})).is_err(),
+            "{id} deleted a locked control"
+        );
         assert_eq!(s.doc, before, "{id} changed the document");
         assert!(s.status.contains("can't be deleted"), "{id}: {}", s.status);
     }
@@ -89,7 +132,10 @@ fn tracked_table_delete_marks_the_text_deleted_and_reject_all_restores_it() {
     run(&mut s, "review.trackChanges", json!({"value": true}));
     run(&mut s, "table.deleteTable", json!({}));
     // Like Word: the structure stays, its text is marked deleted.
-    assert!(table(&s).is_some(), "the table was removed under Track Changes");
+    assert!(
+        table(&s).is_some(),
+        "the table was removed under Track Changes"
+    );
     assert_eq!(cells(&s), [["A1", "B1"], ["A2", "B2"]]);
     assert!(cells_deleted(&s, &[(0, 0), (0, 1), (1, 0), (1, 1)]));
     run(&mut s, "review.rejectAll", json!({}));
@@ -100,14 +146,30 @@ fn tracked_table_delete_marks_the_text_deleted_and_reject_all_restores_it() {
 #[test]
 fn tracked_row_column_and_cell_deletes_mark_their_text_deleted() {
     for (id, gone, kept) in [
-        ("table.deleteRow", vec![(0, 0), (0, 1)], vec![(1, 0), (1, 1)]),
-        ("table.deleteColumn", vec![(0, 0), (1, 0)], vec![(0, 1), (1, 1)]),
-        ("table.deleteCells", vec![(0, 0)], vec![(0, 1), (1, 0), (1, 1)]),
+        (
+            "table.deleteRow",
+            vec![(0, 0), (0, 1)],
+            vec![(1, 0), (1, 1)],
+        ),
+        (
+            "table.deleteColumn",
+            vec![(0, 0), (1, 0)],
+            vec![(0, 1), (1, 1)],
+        ),
+        (
+            "table.deleteCells",
+            vec![(0, 0)],
+            vec![(0, 1), (1, 0), (1, 1)],
+        ),
     ] {
         let mut s = table_session();
         run(&mut s, "review.trackChanges", json!({"value": true}));
         run(&mut s, id, json!({}));
-        assert_eq!(cells(&s), [["A1", "B1"], ["A2", "B2"]], "{id} changed the structure");
+        assert_eq!(
+            cells(&s),
+            [["A1", "B1"], ["A2", "B2"]],
+            "{id} changed the structure"
+        );
         assert!(cells_deleted(&s, &gone), "{id}: text not marked deleted");
         for k in &kept {
             assert!(!cells_deleted(&s, &[*k]), "{id}: {k:?} marked deleted");
@@ -142,10 +204,17 @@ fn tracked_table_delete_over_tracked_insertions_rejects_back_to_the_original() {
 fn hello_in_control(lock: Option<&str>) -> Session {
     let mut s = Session::new(ew_doc::Document::new());
     run(&mut s, "text.insert", json!({"text": "hello world"}));
-    s.sel = Selection { anchor: Pos::body(0, 0), focus: Pos::body(0, 5) };
+    s.sel = Selection {
+        anchor: Pos::body(0, 0),
+        focus: Pos::body(0, 5),
+    };
     run(&mut s, "developer.richText", json!({"tag": "ctl"}));
     if let Some(l) = lock {
-        run(&mut s, "developer.properties", json!({"control": "ctl", l: true}));
+        run(
+            &mut s,
+            "developer.properties",
+            json!({"control": "ctl", l: true}),
+        );
     }
     s
 }
@@ -156,14 +225,24 @@ fn change_case_refuses_content_locked_against_editing() {
     let w = OBJ.len_utf8();
     // Just the control's content, and the whole paragraph.
     for (a, b) in [(w, w + 5), (0, 11 + 2 * w)] {
-        s.sel = Selection { anchor: Pos::body(0, a), focus: Pos::body(0, b) };
+        s.sel = Selection {
+            anchor: Pos::body(0, a),
+            focus: Pos::body(0, b),
+        };
         let before = s.doc.clone();
-        assert!(s.run("format.changeCase", &json!({"mode": "upper"})).is_err(), "{a}..{b}");
+        assert!(
+            s.run("format.changeCase", &json!({"mode": "upper"}))
+                .is_err(),
+            "{a}..{b}"
+        );
         assert_eq!(s.doc, before);
     }
     // Locked against deletion only: the content may change.
     let mut s = hello_in_control(Some("lockDelete"));
-    s.sel = Selection { anchor: Pos::body(0, 0), focus: Pos::body(0, 11 + 2 * w) };
+    s.sel = Selection {
+        anchor: Pos::body(0, 0),
+        focus: Pos::body(0, 11 + 2 * w),
+    };
     run(&mut s, "format.changeCase", json!({"mode": "upper"}));
     assert_eq!(s.doc.plain_text(StoryRef::Body), "HELLO WORLD");
 }
@@ -178,7 +257,10 @@ fn tracked_change_case_rejects_back_to_the_original_case() {
     assert_eq!(visible(&s), "HELLO WORLD");
     // The selection still covers the converted text.
     let (a, b) = s.sel.ordered();
-    assert_eq!((a.off, b.off), (0, s.doc.para_at(&a).map(|p| p.len()).unwrap_or(0)));
+    assert_eq!(
+        (a.off, b.off),
+        (0, s.doc.para_at(&a).map(|p| p.len()).unwrap_or(0))
+    );
     run(&mut s, "review.rejectAll", json!({}));
     assert_eq!(s.doc.plain_text(StoryRef::Body), "hello World");
     assert!(s.doc.revisions.is_empty());
@@ -195,9 +277,16 @@ fn tracked_change_case_of_own_insertion_stays_an_insertion() {
     run(&mut s, "text.insert", json!({"text": "keep "}));
     run(&mut s, "review.trackChanges", json!({"value": true}));
     run(&mut s, "text.insert", json!({"text": "new"}));
-    s.sel = Selection { anchor: Pos::body(0, 5), focus: Pos::body(0, 8) };
+    s.sel = Selection {
+        anchor: Pos::body(0, 5),
+        focus: Pos::body(0, 8),
+    };
     run(&mut s, "format.changeCase", json!({"mode": "upper"}));
-    assert_eq!(s.doc.plain_text(StoryRef::Body), "keep NEW", "no deleted copy of text that never existed");
+    assert_eq!(
+        s.doc.plain_text(StoryRef::Body),
+        "keep NEW",
+        "no deleted copy of text that never existed"
+    );
     run(&mut s, "review.rejectAll", json!({}));
     assert_eq!(s.doc.plain_text(StoryRef::Body), "keep ");
 }
@@ -207,14 +296,29 @@ fn field_in_control(lock: &str) -> (Session, Pos) {
     let mut s = Session::new(ew_doc::Document::new());
     s.doc.core.creator = "Ada".into();
     run(&mut s, "text.insert", json!({"text": "Made by "}));
-    run(&mut s, "insert.field", json!({"instr": "AUTHOR", "result": "Ada"}));
+    run(
+        &mut s,
+        "insert.field",
+        json!({"instr": "AUTHOR", "result": "Ada"}),
+    );
     run(&mut s, "text.insert", json!({"text": " on "}));
     let w = OBJ.len_utf8();
-    s.sel = Selection { anchor: Pos::body(0, 5), focus: Pos::body(0, 8 + w + 3) };
+    s.sel = Selection {
+        anchor: Pos::body(0, 5),
+        focus: Pos::body(0, 8 + w + 3),
+    };
     run(&mut s, "developer.richText", json!({"tag": "ctl"}));
-    run(&mut s, "developer.properties", json!({"control": "ctl", lock: true}));
+    run(
+        &mut s,
+        "developer.properties",
+        json!({"control": "ctl", lock: true}),
+    );
     let p = s.doc.para_at(&Pos::body(0, 0)).unwrap();
-    let off = p.object_offsets().into_iter().find(|o| matches!(p.object_at(*o), Some(InlineObject::Field { .. }))).unwrap();
+    let off = p
+        .object_offsets()
+        .into_iter()
+        .find(|o| matches!(p.object_at(*o), Some(InlineObject::Field { .. })))
+        .unwrap();
     (s, Pos::body(0, off))
 }
 
@@ -237,7 +341,11 @@ fn tracked_unlink_keeps_the_result_as_plain_text() {
     let mut s = Session::new(ew_doc::Document::new());
     s.doc.core.creator = "Ada".into();
     run(&mut s, "text.insert", json!({"text": "Made by "}));
-    run(&mut s, "insert.field", json!({"instr": "AUTHOR", "result": "Ada"}));
+    run(
+        &mut s,
+        "insert.field",
+        json!({"instr": "AUTHOR", "result": "Ada"}),
+    );
     run(&mut s, "review.trackChanges", json!({"value": true}));
     s.sel = Selection::caret(Pos::body(0, 8));
     run(&mut s, "fields.unlink", json!({}));
@@ -258,7 +366,10 @@ fn tracked_delete_table_removes_a_table_with_no_live_text() {
     assert!(table(&s).is_some());
     caret_in(&mut s, 0, 0, 0);
     run(&mut s, "table.deleteTable", json!({}));
-    assert!(table(&s).is_none(), "an empty table can't be deleted under Track Changes");
+    assert!(
+        table(&s).is_none(),
+        "an empty table can't be deleted under Track Changes"
+    );
     assert!(s.doc.revisions.is_empty(), "no unused revision");
     // A fresh empty table too.
     let mut s = Session::new(ew_doc::Document::new());
@@ -274,8 +385,15 @@ fn tracked_delete_table_removes_a_table_with_no_live_text() {
 fn merged_title_table(lock: Option<&str>) -> Session {
     let mut s = Session::new(ew_doc::Document::new());
     run(&mut s, "insert.table", json!({"rows": 2, "cols": 2}));
-    let at = |r, c| Pos { story: StoryRef::Body, path: ew_doc::Path(vec![0, r, c, 0]), off: 0 };
-    s.sel = Selection { anchor: at(0, 0), focus: at(0, 1) };
+    let at = |r, c| Pos {
+        story: StoryRef::Body,
+        path: ew_doc::Path(vec![0, r, c, 0]),
+        off: 0,
+    };
+    s.sel = Selection {
+        anchor: at(0, 0),
+        focus: at(0, 1),
+    };
     run(&mut s, "table.merge", json!({}));
     assert_eq!(table(&s).unwrap().rows[0].cells.len(), 1);
     caret_in(&mut s, 0, 0, 0);
@@ -285,10 +403,21 @@ fn merged_title_table(lock: Option<&str>) -> Session {
     caret_in(&mut s, 1, 1, 0);
     run(&mut s, "text.insert", json!({"text": "B"}));
     if let Some(l) = lock {
-        let p = |off| Pos { story: StoryRef::Body, path: ew_doc::Path(vec![0, 0, 0, 0]), off };
-        s.sel = Selection { anchor: p(0), focus: p(2) };
+        let p = |off| Pos {
+            story: StoryRef::Body,
+            path: ew_doc::Path(vec![0, 0, 0, 0]),
+            off,
+        };
+        s.sel = Selection {
+            anchor: p(0),
+            focus: p(2),
+        };
         run(&mut s, "developer.richText", json!({"tag": "ctl"}));
-        run(&mut s, "developer.properties", json!({"control": "ctl", l: true}));
+        run(
+            &mut s,
+            "developer.properties",
+            json!({"control": "ctl", l: true}),
+        );
     }
     caret_in(&mut s, 1, 0, 0);
     s
@@ -325,8 +454,16 @@ fn tracked_row_and_column_deletes_over_tracked_changes_reject_back_to_the_origin
         run(&mut s, "text.insert", json!({"text": "z"}));
         // And a deletion already there.
         s.sel = Selection {
-            anchor: Pos { story: StoryRef::Body, path: ew_doc::Path(vec![0, 0, 0, 0]), off: 0 },
-            focus: Pos { story: StoryRef::Body, path: ew_doc::Path(vec![0, 0, 0, 0]), off: 1 },
+            anchor: Pos {
+                story: StoryRef::Body,
+                path: ew_doc::Path(vec![0, 0, 0, 0]),
+                off: 0,
+            },
+            focus: Pos {
+                story: StoryRef::Body,
+                path: ew_doc::Path(vec![0, 0, 0, 0]),
+                off: 1,
+            },
         };
         run(&mut s, "text.delete", json!({}));
         s.author = me;
@@ -369,7 +506,10 @@ fn tracked_change_case_twice_reads_only_the_live_text() {
 fn tracked_change_case_handles_sharp_s_and_mixed_formatting() {
     let mut s = Session::new(ew_doc::Document::new());
     run(&mut s, "text.insert", json!({"text": "straße ab"}));
-    s.sel = Selection { anchor: Pos::body(0, 0), focus: Pos::body(0, 3) };
+    s.sel = Selection {
+        anchor: Pos::body(0, 0),
+        focus: Pos::body(0, 3),
+    };
     run(&mut s, "format.bold", json!({}));
     run(&mut s, "review.trackChanges", json!({"value": true}));
     run(&mut s, "select.all", json!({}));
@@ -377,8 +517,11 @@ fn tracked_change_case_handles_sharp_s_and_mixed_formatting() {
     assert_eq!(visible(&s), "STRASSE AB");
     // Each inserted stretch keeps its run's formatting.
     let p = s.doc.para_at(&Pos::body(0, 0)).unwrap();
-    let live: Vec<(String, bool)> =
-        p.run_ranges().filter(|(_, c)| c.del.is_none()).map(|(r, c)| (p.text[r].to_string(), c.bold == Some(true))).collect();
+    let live: Vec<(String, bool)> = p
+        .run_ranges()
+        .filter(|(_, c)| c.del.is_none())
+        .map(|(r, c)| (p.text[r].to_string(), c.bold == Some(true)))
+        .collect();
     let bold: String = live.iter().filter(|x| x.1).map(|x| x.0.as_str()).collect();
     assert_eq!(bold, "STR");
     run(&mut s, "review.rejectAll", json!({}));
@@ -387,7 +530,12 @@ fn tracked_change_case_handles_sharp_s_and_mixed_formatting() {
 
 #[test]
 fn tracked_delete_of_struck_table_text_keeps_it_for_reject_all() {
-    for id in ["table.deleteTable", "table.deleteRow", "table.deleteColumn", "table.deleteCells"] {
+    for id in [
+        "table.deleteTable",
+        "table.deleteRow",
+        "table.deleteColumn",
+        "table.deleteCells",
+    ] {
         let mut s = table_session();
         run(&mut s, "review.trackChanges", json!({"value": true}));
         run(&mut s, id, json!({}));
@@ -396,7 +544,11 @@ fn tracked_delete_of_struck_table_text_keeps_it_for_reject_all() {
         let before = s.doc.clone();
         assert!(s.run(id, &json!({})).is_err(), "{id}");
         assert_eq!(s.doc, before, "{id}");
-        assert!(s.status.contains("already marked deleted"), "{id}: {}", s.status);
+        assert!(
+            s.status.contains("already marked deleted"),
+            "{id}: {}",
+            s.status
+        );
         run(&mut s, "review.rejectAll", json!({}));
         assert_eq!(cells(&s), [["A1", "B1"], ["A2", "B2"]], "{id}");
     }
@@ -410,7 +562,12 @@ enum Slot {
     EndnoteContinuationNotice,
 }
 
-const SLOTS: [Slot; 4] = [Slot::FootnoteSeparator, Slot::EndnoteSeparator, Slot::FootnoteContinuationSeparator, Slot::EndnoteContinuationNotice];
+const SLOTS: [Slot; 4] = [
+    Slot::FootnoteSeparator,
+    Slot::EndnoteSeparator,
+    Slot::FootnoteContinuationSeparator,
+    Slot::EndnoteContinuationNotice,
+];
 
 fn slot_mut(doc: &mut ew_doc::Document, slot: Slot) -> &mut Option<ew_doc::Blocks> {
     match slot {
@@ -424,21 +581,28 @@ fn slot_mut(doc: &mut ew_doc::Document, slot: Slot) -> &mut Option<ew_doc::Block
 /// A session whose note separator `slot` holds the text "SEP" as a tracked insertion (revision 0).
 fn tracked_separator_session(slot: Slot) -> Session {
     let mut doc = ew_doc::Document::new();
-    doc.revisions.push(ew_doc::Revision {
+    doc.add_revision(ew_doc::Revision {
         kind: ew_doc::RevisionKind::Insert,
         author: "Alice".into(),
         date: String::new(),
         move_name: None,
         tag: None,
     });
-    let props = ew_doc::CharProps { ins: Some(0), ..Default::default() };
+    let props = ew_doc::CharProps {
+        ins: Some(0),
+        ..Default::default()
+    };
     let p = ew_doc::Paragraph::with_text("SEP", props);
     *slot_mut(&mut doc, slot) = Some(vec![ew_doc::para_block(p)]);
     Session::new(doc)
 }
 
 fn separator_para(s: &mut Session, slot: Slot) -> ew_doc::Paragraph {
-    slot_mut(&mut s.doc, slot).as_ref().and_then(|b| b.iter().find_map(|b| b.as_para())).expect("separator").clone()
+    slot_mut(&mut s.doc, slot)
+        .as_ref()
+        .and_then(|b| b.iter().find_map(|b| b.as_para()))
+        .expect("separator")
+        .clone()
 }
 
 #[test]
@@ -448,7 +612,11 @@ fn accept_all_resolves_note_separator_revisions() {
         run(&mut s, "review.acceptAll", json!({}));
         let p = separator_para(&mut s, slot);
         assert_eq!(p.plain_text(), "SEP", "{slot:?}");
-        assert!(p.run_ranges().all(|(_, c)| c.ins.is_none() && c.del.is_none()), "{slot:?}");
+        assert!(
+            p.run_ranges()
+                .all(|(_, c)| c.ins.is_none() && c.del.is_none()),
+            "{slot:?}"
+        );
     }
 }
 
@@ -470,6 +638,10 @@ fn new_tracked_change_does_not_alias_separator_revision() {
         run(&mut s, "review.trackChanges", json!({"value": true}));
         run(&mut s, "text.insert", json!({"text": "NEW "}));
         let p = separator_para(&mut s, slot);
-        assert!(p.run_ranges().all(|(_, c)| c.ins.is_none() && c.del.is_none()), "{slot:?}");
+        assert!(
+            p.run_ranges()
+                .all(|(_, c)| c.ins.is_none() && c.del.is_none()),
+            "{slot:?}"
+        );
     }
 }

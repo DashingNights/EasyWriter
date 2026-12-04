@@ -3,9 +3,17 @@ use super::lexer::{Lexer, Tok};
 
 /// A `<math>` element (#816): its tokens up to the matching end tag, as a tree. Nesting and size
 /// are bounded; an unclosed element ends with the input.
-pub(super) fn read_math(lx: &mut Lexer, name: String, attrs: Vec<(String, String)>) -> crate::mathml::El {
+pub(super) fn read_math(
+    lx: &mut Lexer,
+    name: String,
+    attrs: Vec<(String, String)>,
+) -> crate::mathml::El {
     use crate::mathml::{El, Item, MAX_NODES, local};
-    let mut stack: Vec<El> = vec![El { name, attrs, children: Vec::new() }];
+    let mut stack: Vec<El> = vec![El {
+        name,
+        attrs,
+        children: Vec::new(),
+    }];
     let mut count = 0usize;
     let close = |stack: &mut Vec<El>| {
         if stack.len() > 1
@@ -30,8 +38,16 @@ pub(super) fn read_math(lx: &mut Lexer, name: String, attrs: Vec<(String, String
                     top.children.push(Item::Text(t));
                 }
             }
-            Tok::Start { name, attrs, self_close } => {
-                let el = El { name, attrs, children: Vec::new() };
+            Tok::Start {
+                name,
+                attrs,
+                self_close,
+            } => {
+                let el = El {
+                    name,
+                    attrs,
+                    children: Vec::new(),
+                };
                 if self_close || stack.len() > ew_doc::math::MAX_DEPTH {
                     if let Some(top) = stack.last_mut() {
                         top.children.push(Item::El(el));
@@ -68,7 +84,11 @@ fn skip_math(lx: &mut Lexer, first: Tok) {
     let mut t = Some(first);
     while let Some(tok) = t {
         match tok {
-            Tok::Start { name, self_close: false, .. } if local(&name) == "math" => depth = depth.saturating_add(1),
+            Tok::Start {
+                name,
+                self_close: false,
+                ..
+            } if local(&name) == "math" => depth = depth.saturating_add(1),
             Tok::End(name) if local(&name) == "math" => {
                 if depth == 0 {
                     return;
@@ -137,7 +157,9 @@ pub(super) fn read_ruby(lx: &mut Lexer) -> RubyText {
             },
             // The self-closing slash is ignored on HTML elements (`<rt/>` opens an `rt`), as in a
             // browser's parser.
-            Tok::Start { name, self_close, .. } => match name.as_str() {
+            Tok::Start {
+                name, self_close, ..
+            } => match name.as_str() {
                 "rb" => part = RubyPart::Base,
                 "rt" => part = RubyPart::Ruby,
                 "rp" => part = RubyPart::Fallback,

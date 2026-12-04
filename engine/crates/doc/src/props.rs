@@ -23,13 +23,18 @@ mod para_props;
 mod table_props;
 
 pub use char_props::{
-    CharProps, CombineBrackets, DEFAULT_FONT_SIZE, EastAsianLayout, EmphasisMark, FitText, Highlight, Ligatures, MAX_STYLISTIC_SET, NumChange, NumForm, NumSpacing, PropChange,
-    Underline, VertAlign,
+    CharProps, CombineBrackets, DEFAULT_FONT_SIZE, EastAsianLayout, EmphasisMark, FitText,
+    Highlight, Ligatures, MAX_STYLISTIC_SET, NumChange, NumForm, NumSpacing, PropChange, Underline,
+    VertAlign,
 };
 pub use color::{Rgb, TextColor};
-pub use para_props::{ART_BORDERS, Align, Border, BorderArt, BorderStyle, Borders, LineSpacing, NumRef, ParaProps, TAB_POS_EPS, TabAlign, TabLeader, TabStop, TextFrame};
+pub use para_props::{
+    ART_BORDERS, Align, Border, BorderArt, BorderStyle, Borders, LineSpacing, NumRef, ParaProps,
+    TAB_POS_EPS, TabAlign, TabLeader, TabStop, TextFrame,
+};
 pub use table_props::{
-    CellProps, HeightRule, RowProps, TableFloat, TableLook, TableProps, TextDirection, TextVert, VAlign, VMerge, anchor_ooxml, valign_from_anchor,
+    CellProps, HeightRule, RowProps, TableFloat, TableLook, TableProps, TextDirection, TextVert,
+    VAlign, VMerge, anchor_ooxml, valign_from_anchor,
 };
 
 #[cfg(test)]
@@ -56,8 +61,16 @@ mod tests {
 
     #[test]
     fn overlay_keeps_unset() {
-        let base = CharProps { bold: Some(true), size: Some(12.0), ..Default::default() };
-        let patch = CharProps { size: Some(14.0), italic: Some(true), ..Default::default() };
+        let base = CharProps {
+            bold: Some(true),
+            size: Some(12.0),
+            ..Default::default()
+        };
+        let patch = CharProps {
+            size: Some(14.0),
+            italic: Some(true),
+            ..Default::default()
+        };
         let r = base.overlaid(&patch);
         assert_eq!(r.bold, Some(true));
         assert_eq!(r.size, Some(14.0));
@@ -68,9 +81,17 @@ mod tests {
     fn borders_overlay_per_side() {
         let thin = Border::single(0.5);
         let thick = Border::single(2.0);
-        let nil = Border { style: BorderStyle::None, width: 0.0, color: None, space: 0.0 };
+        let nil = Border {
+            style: BorderStyle::None,
+            width: 0.0,
+            color: None,
+            space: 0.0,
+        };
         let mut b = Borders::all(thin);
-        b.overlay(&Borders { top: Some(thick), ..Default::default() });
+        b.overlay(&Borders {
+            top: Some(thick),
+            ..Default::default()
+        });
         assert_eq!(b.top, Some(thick));
         assert_eq!(b.bottom, Some(thin));
         b.overlay(&Borders::box_(nil));
@@ -93,7 +114,12 @@ mod tests {
     /// The 16 `w14:ligatures` values of [MS-DOCX], each to its flags and back.
     #[test]
     fn ligature_names() {
-        let l = |standard, contextual, historical, discretional| Ligatures { standard, contextual, historical, discretional };
+        let l = |standard, contextual, historical, discretional| Ligatures {
+            standard,
+            contextual,
+            historical,
+            discretional,
+        };
         for (name, flags) in [
             ("none", l(false, false, false, false)),
             ("standard", l(true, false, false, false)),
@@ -109,28 +135,56 @@ mod tests {
             ("standardContextualHistorical", l(true, true, true, false)),
             ("standardContextualDiscretional", l(true, true, false, true)),
             ("standardHistoricalDiscretional", l(true, false, true, true)),
-            ("contextualHistoricalDiscretional", l(false, true, true, true)),
+            (
+                "contextualHistoricalDiscretional",
+                l(false, true, true, true),
+            ),
             ("all", l(true, true, true, true)),
         ] {
             assert_eq!(Ligatures::from_ooxml(name), Some(flags), "{name}");
             assert_eq!(flags.ooxml(), name);
         }
         assert_eq!(Ligatures::all().count(), 16);
-        for bad in ["", "Standard", "contextualStandard", "standardstandard", "allx"] {
+        for bad in [
+            "",
+            "Standard",
+            "contextualStandard",
+            "standardstandard",
+            "allx",
+        ] {
             assert_eq!(Ligatures::from_ooxml(bad), None, "{bad:?}");
         }
     }
 
     #[test]
     fn text_direction_names() {
-        for d in [TextDirection::Horizontal, TextDirection::Down, TextDirection::Up, TextDirection::Asian270] {
+        for d in [
+            TextDirection::Horizontal,
+            TextDirection::Down,
+            TextDirection::Up,
+            TextDirection::Asian270,
+        ] {
             assert_eq!(TextDirection::from_ooxml(d.ooxml()), d, "a section's {d:?}");
         }
-        for d in [TextDirection::Horizontal, TextDirection::Down, TextDirection::Rotate90, TextDirection::Up, TextDirection::Asian270] {
-            assert_eq!(TextDirection::cell_from_ooxml(d.cell_ooxml()), d, "a cell's {d:?}");
+        for d in [
+            TextDirection::Horizontal,
+            TextDirection::Down,
+            TextDirection::Rotate90,
+            TextDirection::Up,
+            TextDirection::Asian270,
+        ] {
+            assert_eq!(
+                TextDirection::cell_from_ooxml(d.cell_ooxml()),
+                d,
+                "a cell's {d:?}"
+            );
         }
         let mut d = TextDirection::Horizontal;
-        for next in [TextDirection::Rotate90, TextDirection::Up, TextDirection::Horizontal] {
+        for next in [
+            TextDirection::Rotate90,
+            TextDirection::Up,
+            TextDirection::Horizontal,
+        ] {
             d = d.next();
             assert_eq!(d, next);
         }
@@ -140,7 +194,10 @@ mod tests {
         assert_eq!(TextDirection::from_ooxml("tbRlV"), TextDirection::Down);
         assert_eq!(TextDirection::from_ooxml("tb"), TextDirection::Horizontal);
         assert_eq!(TextDirection::from_ooxml("lrTbV"), TextDirection::Asian270);
-        assert_eq!(TextDirection::cell_from_ooxml("tbRl"), TextDirection::Rotate90);
+        assert_eq!(
+            TextDirection::cell_from_ooxml("tbRl"),
+            TextDirection::Rotate90
+        );
         assert_eq!(TextDirection::cell_from_ooxml("tbRlV"), TextDirection::Down);
         assert_eq!(TextDirection::from_ooxml("é?"), TextDirection::Horizontal);
     }
@@ -150,20 +207,33 @@ mod tests {
     #[test]
     fn text_color_reads_hex_and_keeps_its_serialized_forms() {
         let read = |j: &str| serde_json::from_str::<TextColor>(j);
-        let ink = TextColor::Rgb(Rgb(0x1B, 0x16, 0x11));
+        let ink = TextColor::Rgb(Rgb(0x1b, 0x16, 0x11));
         assert_eq!(read(r#""1B1611""#).unwrap(), ink);
         assert_eq!(read(r##""#1b1611""##).unwrap(), ink);
         assert_eq!(read(r#""auto""#).unwrap(), TextColor::Auto);
         assert_eq!(read(r#""Automatic""#).unwrap(), TextColor::Auto);
-        for (c, j) in [(TextColor::Auto, r#""Auto""#), (ink, r#"{"Rgb":[27,22,17]}"#)] {
+        for (c, j) in [
+            (TextColor::Auto, r#""Auto""#),
+            (ink, r#"{"Rgb":[27,22,17]}"#),
+        ] {
             assert_eq!(serde_json::to_string(&c).unwrap(), j, "written as before");
             assert_eq!(read(j).unwrap(), c);
         }
-        for bad in [r#""1B161""#, r#""zzzzzz""#, r#""""#, r#"{"Rgb":"1B16"}"#, r#"{"Rgb":[1,2]}"#, r#"{"Hex":[1,2,3]}"#, "7", "[27,22,17]"] {
+        for bad in [
+            r#""1B161""#,
+            r#""zzzzzz""#,
+            r#""""#,
+            r#"{"Rgb":"1B16"}"#,
+            r#"{"Rgb":[1,2]}"#,
+            r#"{"Hex":[1,2,3]}"#,
+            "7",
+            "[27,22,17]",
+        ] {
             assert!(read(bad).is_err(), "{bad}");
         }
         assert_eq!(read(r#"{"Rgb":"1B1611"}"#).unwrap(), ink);
-        let p: CharProps = serde_json::from_value(serde_json::json!({"color": "#1B1611", "bold": true})).unwrap();
+        let p: CharProps =
+            serde_json::from_value(serde_json::json!({"color": "#1B1611", "bold": true})).unwrap();
         assert_eq!((p.color, p.bold), (Some(ink), Some(true)));
     }
 
@@ -171,19 +241,37 @@ mod tests {
     #[test]
     fn rgb_reads_hex_and_keeps_its_serialized_form() {
         let read = |j: &str| serde_json::from_str::<Rgb>(j);
-        let ink = Rgb(0x1B, 0x16, 0x11);
-        assert_eq!(serde_json::to_string(&ink).unwrap(), "[27,22,17]", "written as before");
+        let ink = Rgb(0x1b, 0x16, 0x11);
+        assert_eq!(
+            serde_json::to_string(&ink).unwrap(),
+            "[27,22,17]",
+            "written as before"
+        );
         for j in ["[27,22,17]", r#""1B1611""#, r##""#1b1611""##] {
             assert_eq!(read(j).unwrap(), ink, "{j}");
         }
-        for bad in ["[27,22]", "[27,22,17,0]", "[27,22,300]", "[-1,0,0]", r#""auto""#, r#""1B161""#, r#""""#, "7", "null", r#"{"r":1}"#] {
+        for bad in [
+            "[27,22]",
+            "[27,22,17,0]",
+            "[27,22,300]",
+            "[-1,0,0]",
+            r#""auto""#,
+            r#""1B161""#,
+            r#""""#,
+            "7",
+            "null",
+            r#"{"r":1}"#,
+        ] {
             assert!(read(bad).is_err(), "{bad}");
         }
     }
 
     #[test]
     fn props_serde_skip_none() {
-        let p = CharProps { bold: Some(true), ..Default::default() };
+        let p = CharProps {
+            bold: Some(true),
+            ..Default::default()
+        };
         let s = serde_json::to_string(&p).unwrap();
         assert_eq!(s, r#"{"bold":true}"#);
         let back: CharProps = serde_json::from_str(&s).unwrap();
@@ -195,12 +283,19 @@ mod tests {
         // Older documents (no `symFont`) still load.
         let old: CharProps = serde_json::from_str(r#"{"font":"Arial"}"#).unwrap();
         assert_eq!(old.sym_font, None);
-        let p = CharProps { font: Some("Arial".into()), sym_font: Some("Wingdings".into()), ..Default::default() };
+        let p = CharProps {
+            font: Some("Arial".into()),
+            sym_font: Some("Wingdings".into()),
+            ..Default::default()
+        };
         let s = serde_json::to_string(&p).unwrap();
         assert!(s.contains(r#""symFont":"Wingdings""#), "{s}");
         assert_eq!(serde_json::from_str::<CharProps>(&s).unwrap(), p);
         // A font change keeps the symbol's own font; Clear Formatting too.
-        let changed = p.clone().overlaid(&CharProps { font: Some("Times New Roman".into()), ..Default::default() });
+        let changed = p.clone().overlaid(&CharProps {
+            font: Some("Times New Roman".into()),
+            ..Default::default()
+        });
         assert_eq!(changed.sym_font.as_deref(), Some("Wingdings"));
         assert_eq!(p.cleared().sym_font.as_deref(), Some("Wingdings"));
     }

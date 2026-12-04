@@ -14,7 +14,10 @@ pub(super) const TABCOLSEP: f32 = 6.0;
 pub fn export(doc: &Document) -> String {
     let flow = model::from_doc(doc);
     let mut w = Writer::default();
-    let title_at = flow.blocks.iter().position(|b| matches!(b, FBlock::Para(p) if p.kind == Kind::Title && !p.is_empty()));
+    let title_at = flow
+        .blocks
+        .iter()
+        .position(|b| matches!(b, FBlock::Para(p) if p.kind == Kind::Title && !p.is_empty()));
     let mut title = String::new();
     if let Some(FBlock::Para(p)) = title_at.and_then(|i| flow.blocks.get(i)) {
         title = w.inlines(&p.inlines);
@@ -25,7 +28,10 @@ pub fn export(doc: &Document) -> String {
 
     let meta = &flow.meta;
     let mut o = String::new();
-    o.push_str(&format!("% Written by {}.\n", ew_doc::app::name_version(" ")));
+    o.push_str(&format!(
+        "% Written by {}.\n",
+        ew_doc::app::name_version(" ")
+    ));
     o.push_str("\\documentclass{article}\n");
     o.push_str("\\usepackage[T1]{fontenc}\n");
     if w.uses.ulem {
@@ -42,8 +48,17 @@ pub fn export(doc: &Document) -> String {
         o.push_str("\\usepackage{amssymb}\n");
     }
     o.push_str("\\usepackage{hyperref}\n");
-    let pdf = [("pdftitle", &meta.title), ("pdfauthor", &meta.author), ("pdfsubject", &meta.subject), ("pdfkeywords", &meta.keywords)];
-    let set: Vec<String> = pdf.iter().filter(|(_, v)| !v.trim().is_empty()).map(|(k, v)| format!("{k}={{{}}}", escape_text(v.trim()))).collect();
+    let pdf = [
+        ("pdftitle", &meta.title),
+        ("pdfauthor", &meta.author),
+        ("pdfsubject", &meta.subject),
+        ("pdfkeywords", &meta.keywords),
+    ];
+    let set: Vec<String> = pdf
+        .iter()
+        .filter(|(_, v)| !v.trim().is_empty())
+        .map(|(k, v)| format!("{k}={{{}}}", escape_text(v.trim())))
+        .collect();
     if !set.is_empty() {
         o.push_str(&format!("\\hypersetup{{{}}}\n", set.join(", ")));
     }
@@ -77,23 +92,37 @@ pub(super) struct Writer {
     depth: usize,
 }
 
-const SECTIONS: [&str; 6] = ["section", "subsection", "subsubsection", "paragraph", "subparagraph", "subparagraph"];
+const SECTIONS: [&str; 6] = [
+    "section",
+    "subsection",
+    "subsubsection",
+    "paragraph",
+    "subparagraph",
+    "subparagraph",
+];
 
 impl Writer {
     fn blocks(&mut self, blocks: &[FBlock]) {
         let mut lists: Vec<bool> = Vec::new();
         let mut i = 0;
         while let Some(b) = blocks.get(i) {
-            let list = if let FBlock::Para(p) = b { p.list } else { None };
+            let list = if let FBlock::Para(p) = b {
+                p.list
+            } else {
+                None
+            };
             match list {
                 Some(li) => {
                     let depth = (li.level.min(3) + 1) as usize;
-                    while lists.len() > depth || (lists.len() == depth && lists.last() != Some(&li.ordered)) {
+                    while lists.len() > depth
+                        || (lists.len() == depth && lists.last() != Some(&li.ordered))
+                    {
                         self.close_list(&mut lists);
                     }
                     while lists.len() < depth {
                         let env = if li.ordered { "enumerate" } else { "itemize" };
-                        self.out.push_str(&format!("{}\\begin{{{env}}}\n", "  ".repeat(lists.len())));
+                        self.out
+                            .push_str(&format!("{}\\begin{{{env}}}\n", "  ".repeat(lists.len())));
                         lists.push(li.ordered);
                     }
                 }
@@ -107,7 +136,11 @@ impl Writer {
                 FBlock::Para(p) if p.list.is_some() => {
                     let text = self.inlines(&p.inlines);
                     self.page_break(p);
-                    self.out.push_str(&format!("{}\\item {}\n", "  ".repeat(lists.len()), text.trim()));
+                    self.out.push_str(&format!(
+                        "{}\\item {}\n",
+                        "  ".repeat(lists.len()),
+                        text.trim()
+                    ));
                 }
                 FBlock::Para(p) if p.kind == Kind::Code => {
                     let mut j = i;
@@ -135,9 +168,16 @@ impl Writer {
                         j += 1;
                     }
                     self.page_break(p);
-                    let body: Vec<&str> = paras.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+                    let body: Vec<&str> = paras
+                        .iter()
+                        .map(|s| s.trim())
+                        .filter(|s| !s.is_empty())
+                        .collect();
                     let sep = if self.in_cell { "\\par\n" } else { "\n\n" };
-                    self.out.push_str(&format!("\\begin{{quote}}\n{}\n\\end{{quote}}\n\n", body.join(sep)));
+                    self.out.push_str(&format!(
+                        "\\begin{{quote}}\n{}\n\\end{{quote}}\n\n",
+                        body.join(sep)
+                    ));
                     i = j.max(i + 1);
                     continue;
                 }
@@ -157,7 +197,8 @@ impl Writer {
     fn close_list(&mut self, lists: &mut Vec<bool>) {
         if let Some(ordered) = lists.pop() {
             let env = if ordered { "enumerate" } else { "itemize" };
-            self.out.push_str(&format!("{}\\end{{{env}}}\n", "  ".repeat(lists.len())));
+            self.out
+                .push_str(&format!("{}\\end{{{env}}}\n", "  ".repeat(lists.len())));
             if lists.is_empty() && !self.in_cell {
                 self.out.push('\n');
             }
@@ -173,7 +214,8 @@ impl Writer {
     fn para(&mut self, p: &Para, top_title: bool) {
         self.page_break(p);
         if p.kind == Kind::Rule {
-            self.out.push_str("\\noindent\\rule{\\linewidth}{0.4pt}\n\n");
+            self.out
+                .push_str("\\noindent\\rule{\\linewidth}{0.4pt}\n\n");
             return;
         }
         if top_title {
@@ -188,16 +230,25 @@ impl Writer {
         let end = if self.in_cell { "\\par\n" } else { "\n\n" };
         match p.kind {
             Kind::Heading(n) if !self.in_cell => {
-                let cmd = SECTIONS.get(usize::from(n.clamp(1, 6)) - 1).copied().unwrap_or("section");
+                let cmd = SECTIONS
+                    .get(usize::from(n.clamp(1, 6)) - 1)
+                    .copied()
+                    .unwrap_or("section");
                 // `\\` (a line break) isn't allowed in a heading.
                 let text = text.replace("\\\\\n", " ");
                 self.out.push_str(&format!("\\{cmd}*{{{text}}}\n\n"));
             }
-            Kind::Title => self.out.push_str(&format!("\\begin{{center}}\n{{\\LARGE {text}\\par}}\n\\end{{center}}\n\n")),
+            Kind::Title => self.out.push_str(&format!(
+                "\\begin{{center}}\n{{\\LARGE {text}\\par}}\n\\end{{center}}\n\n"
+            )),
             Kind::Heading(_) => self.out.push_str(&format!("\\textbf{{{text}}}{end}")),
             _ => match p.align {
-                Some(Align::Center) => self.out.push_str(&format!("\\begin{{center}}\n{text}\n\\end{{center}}\n\n")),
-                Some(Align::Right) => self.out.push_str(&format!("\\begin{{flushright}}\n{text}\n\\end{{flushright}}\n\n")),
+                Some(Align::Center) => self
+                    .out
+                    .push_str(&format!("\\begin{{center}}\n{text}\n\\end{{center}}\n\n")),
+                Some(Align::Right) => self.out.push_str(&format!(
+                    "\\begin{{flushright}}\n{text}\n\\end{{flushright}}\n\n"
+                )),
                 _ => {
                     self.out.push_str(text);
                     self.out.push_str(end);
@@ -209,7 +260,10 @@ impl Writer {
     fn code(&mut self, lines: &[String]) {
         if self.in_cell {
             // `verbatim` can't go in a table cell: typewriter lines instead.
-            let v: Vec<String> = lines.iter().map(|l| format!("\\texttt{{{}}}", escape_text(&l.replace(' ', "\u{A0}")))).collect();
+            let v: Vec<String> = lines
+                .iter()
+                .map(|l| format!("\\texttt{{{}}}", escape_text(&l.replace(' ', "\u{A0}"))))
+                .collect();
             self.out.push_str(&v.join("\\\\\n"));
             self.out.push_str("\\par\n");
             return;
@@ -218,7 +272,10 @@ impl Writer {
         for l in lines {
             // The environment ends at the first `\end{verbatim}`, so keep it from appearing. The
             // control characters go first: removing one afterwards could join a delimiter back up.
-            let l: String = l.chars().filter(|c| *c == '\t' || !c.is_control()).collect();
+            let l: String = l
+                .chars()
+                .filter(|c| *c == '\t' || !c.is_control())
+                .collect();
             let l = l.replace("\\end{verbatim}", "\\end {verbatim}");
             self.out.push_str(&l);
             self.out.push('\n');
@@ -236,10 +293,16 @@ impl Writer {
                     o.push_str(&s);
                 }
                 Inline::Image(img) => {
-                    let alt = if img.alt.trim().is_empty() { "Picture".to_string() } else { format!("Picture: {}", img.alt.trim()) };
+                    let alt = if img.alt.trim().is_empty() {
+                        "Picture".to_string()
+                    } else {
+                        format!("Picture: {}", img.alt.trim())
+                    };
                     o.push_str(&format!("\\textit{{[{}]}}", escape_text(&alt)));
                 }
-                Inline::Anchor(name) => o.push_str(&format!("\\hypertarget{{{}}}{{}}", escape_url(name))),
+                Inline::Anchor(name) => {
+                    o.push_str(&format!("\\hypertarget{{{}}}{{}}", escape_url(name)))
+                }
                 Inline::Figure(_) => {}
                 // LaTeX keeps no ruby (no package): its base text, in the run's formatting.
                 Inline::Ruby { base, fmt, .. } => {
@@ -261,7 +324,11 @@ impl Writer {
     }
 
     fn span(&mut self, text: &str, f: &Fmt) -> String {
-        let mut s = if f.code { escape_text(&text.replace(' ', "\u{A0}")) } else { escape_text(text) };
+        let mut s = if f.code {
+            escape_text(&text.replace(' ', "\u{A0}"))
+        } else {
+            escape_text(text)
+        };
         if s.is_empty() {
             return s;
         }
@@ -292,8 +359,15 @@ impl Writer {
             self.uses.color = true;
             s = format!("\\textcolor[HTML]{{{}}}{{{s}}}", hex(c));
         }
-        if let Some(size) = f.size.filter(|v| v.is_finite() && *v >= 1.0 && *v <= 1638.0) {
-            s = format!("{{\\fontsize{{{}}}{{{}}}\\selectfont {s}}}", num(size), num(size * 1.2));
+        if let Some(size) = f
+            .size
+            .filter(|v| v.is_finite() && *v >= 1.0 && *v <= 1638.0)
+        {
+            s = format!(
+                "{{\\fontsize{{{}}}{{{}}}\\selectfont {s}}}",
+                num(size),
+                num(size * 1.2)
+            );
         }
         if let Some(l) = f.link.as_deref().filter(|l| !l.is_empty()) {
             s = match l.strip_prefix('#') {
@@ -301,7 +375,9 @@ impl Writer {
                 Some(target) => format!("\\hyperlink{{{}}}{{{s}}}", escape_url(target)),
                 // A script, `file:`, UNC or other non-web target becomes plain text: a `\href`
                 // compiles to a PDF `/URI` action the reader would otherwise follow on click.
-                None if ew_doc::link::is_safe_href(l) => format!("\\href{{{}}}{{{s}}}", escape_url(l)),
+                None if ew_doc::link::is_safe_href(l) => {
+                    format!("\\href{{{}}}{{{s}}}", escape_url(l))
+                }
                 None => s,
             };
         }
@@ -310,14 +386,19 @@ impl Writer {
 
     pub(super) fn table(&mut self, t: &FTable) {
         let cols = t.cols().clamp(1, ew_doc::table::MAX_COLS);
-        let widths: Vec<f32> = if t.widths.len() == cols && t.widths.iter().all(|w| w.is_finite() && *w > 1.0) {
-            let total: f32 = t.widths.iter().sum();
-            // Scale a table wider than the page to fit.
-            let k = if total > LINE_WIDTH { LINE_WIDTH / total } else { 1.0 };
-            t.widths.iter().map(|w| w * k).collect()
-        } else {
-            vec![LINE_WIDTH / cols as f32; cols]
-        };
+        let widths: Vec<f32> =
+            if t.widths.len() == cols && t.widths.iter().all(|w| w.is_finite() && *w > 1.0) {
+                let total: f32 = t.widths.iter().sum();
+                // Scale a table wider than the page to fit.
+                let k = if total > LINE_WIDTH {
+                    LINE_WIDTH / total
+                } else {
+                    1.0
+                };
+                t.widths.iter().map(|w| w * k).collect()
+            } else {
+                vec![LINE_WIDTH / cols as f32; cols]
+            };
         let col = |w: f32| format!("p{{{}pt}}", num((w - 2.0 * TABCOLSEP).max(12.0)));
         let spec: String = if t.borderless {
             widths.iter().map(|w| col(*w)).collect::<Vec<_>>().join(" ")
@@ -335,8 +416,15 @@ impl Writer {
             let mut g = 0usize;
             for c in row {
                 let span = (c.colspan.clamp(1, 63) as usize).min(cols.saturating_sub(g).max(1));
-                let w: f32 = widths.get(g..(g + span).min(widths.len())).map(|s| s.iter().sum()).unwrap_or(72.0);
-                let mut body = if c.covered { String::new() } else { self.cell(c) };
+                let w: f32 = widths
+                    .get(g..(g + span).min(widths.len()))
+                    .map(|s| s.iter().sum())
+                    .unwrap_or(72.0);
+                let mut body = if c.covered {
+                    String::new()
+                } else {
+                    self.cell(c)
+                };
                 if c.rowspan > 1 && !c.covered {
                     self.uses.multirow = true;
                     body = format!("\\multirow{{{}}}{{=}}{{{body}}}", c.rowspan.min(1000));
@@ -369,11 +457,16 @@ impl Writer {
         }
         o.push_str("\\end{tabular}\n");
         self.out.push_str(&o);
-        self.out.push_str(if self.in_cell { "\\par\n" } else { "\n" });
+        self.out
+            .push_str(if self.in_cell { "\\par\n" } else { "\n" });
     }
 
     fn cell(&mut self, c: &Cell) -> String {
-        let mut sub = Writer { in_cell: true, depth: self.depth + 1, ..Default::default() };
+        let mut sub = Writer {
+            in_cell: true,
+            depth: self.depth + 1,
+            ..Default::default()
+        };
         if self.depth < model::MAX_DEPTH {
             sub.blocks(&c.blocks);
         } else {
@@ -383,8 +476,16 @@ impl Writer {
         self.uses.color |= sub.uses.color;
         self.uses.multirow |= sub.uses.multirow;
         self.uses.math |= sub.uses.math;
-        let s = sub.out.trim().trim_end_matches("\\par").trim_end().to_string();
-        s.lines().filter(|l| !l.trim().is_empty()).collect::<Vec<_>>().join("\n")
+        let s = sub
+            .out
+            .trim()
+            .trim_end_matches("\\par")
+            .trim_end()
+            .to_string();
+        s.lines()
+            .filter(|l| !l.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 }
 
@@ -395,7 +496,11 @@ fn hex(c: Rgb) -> String {
 /// A length without needless decimals.
 fn num(v: f32) -> String {
     let r = (v * 100.0).round() / 100.0;
-    if r.fract() == 0.0 { format!("{r:.0}") } else { format!("{r}") }
+    if r.fract() == 0.0 {
+        format!("{r:.0}")
+    } else {
+        format!("{r}")
+    }
 }
 
 /// Text with LaTeX's special characters escaped.
@@ -427,7 +532,11 @@ pub fn escape_text(s: &str) -> String {
             '\t' => o.push_str("\\quad{}"),
             '\n' | '\u{000B}' => {
                 // A line break; LaTeX refuses one with nothing before it on the line.
-                o.push_str(if line_has_text { "\\\\\n" } else { "\\mbox{}\\\\\n" });
+                o.push_str(if line_has_text {
+                    "\\\\\n"
+                } else {
+                    "\\mbox{}\\\\\n"
+                });
                 line_has_text = false;
                 prev = c;
                 continue;

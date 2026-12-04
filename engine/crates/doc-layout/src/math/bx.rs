@@ -13,14 +13,28 @@ pub(super) struct St {
 
 impl St {
     pub(super) fn script(self) -> St {
-        St { level: (self.level + 1).min(2), display: false, ..self }
+        St {
+            level: (self.level + 1).min(2),
+            display: false,
+            ..self
+        }
     }
     pub(super) fn cramp(self) -> St {
-        St { cramped: true, ..self }
+        St {
+            cramped: true,
+            ..self
+        }
     }
     /// Numerator / denominator style.
     pub(super) fn frac(self) -> St {
-        if self.display { St { display: false, ..self } } else { self.script() }
+        if self.display {
+            St {
+                display: false,
+                ..self
+            }
+        } else {
+            self.script()
+        }
     }
 }
 
@@ -58,8 +72,16 @@ const SPACING: [[i8; 8]; 8] = [
 ];
 
 fn spacing_mu(l: Cls, r: Cls, st: St) -> f32 {
-    let v = SPACING.get(l.idx()).and_then(|row| row.get(r.idx())).copied().unwrap_or(0);
-    if v < 0 && st.level > 0 { 0.0 } else { v.unsigned_abs() as f32 }
+    let v = SPACING
+        .get(l.idx())
+        .and_then(|row| row.get(r.idx()))
+        .copied()
+        .unwrap_or(0);
+    if v < 0 && st.level > 0 {
+        0.0
+    } else {
+        v.unsigned_abs() as f32
+    }
 }
 
 /// A box under construction.
@@ -106,7 +128,14 @@ impl Bx {
         }
     }
     pub(super) fn slot(&mut self, path: &[(usize, usize)], off: usize, x: f32) {
-        self.slots.push(Slot { path: path.to_vec(), off, x, y: 0.0, a: 0.0, d: 0.0 });
+        self.slots.push(Slot {
+            path: path.to_vec(),
+            off,
+            x,
+            y: 0.0,
+            a: 0.0,
+            d: 0.0,
+        });
     }
     pub(super) fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, color: Rgb) {
         if w > 0.0 && h > 0.0 {
@@ -139,11 +168,17 @@ pub(super) fn finalize(b: &mut Bx, path: &[(usize, usize)], em: f32) {
 /// closing bracket or punctuation).
 pub(super) fn gaps_between(atoms: &[Bx], st: St, em: f32) -> Vec<f32> {
     let cls = classes(atoms);
-    let solid: Vec<usize> = (0..atoms.len()).filter(|i| atoms.get(*i).is_some_and(|b| !b.transparent)).collect();
+    let solid: Vec<usize> = (0..atoms.len())
+        .filter(|i| atoms.get(*i).is_some_and(|b| !b.transparent))
+        .collect();
     let mut gaps = vec![0.0f32; atoms.len()];
     for k in 1..solid.len() {
-        let (Some(&p), Some(&i)) = (solid.get(k - 1), solid.get(k)) else { continue };
-        let (Some(l), Some(r)) = (cls.get(p), cls.get(i)) else { continue };
+        let (Some(&p), Some(&i)) = (solid.get(k - 1), solid.get(k)) else {
+            continue;
+        };
+        let (Some(l), Some(r)) = (cls.get(p), cls.get(i)) else {
+            continue;
+        };
         if let Some(g) = gaps.get_mut(i) {
             *g = spacing_mu(l.1, r.0, st) * em / 18.0;
         }
@@ -155,12 +190,23 @@ pub(super) fn gaps_between(atoms: &[Bx], st: St, em: f32) -> Vec<f32> {
 /// (a unary minus) becomes ordinary.
 pub(super) fn classes(atoms: &[Bx]) -> Vec<(Cls, Cls)> {
     let mut cls: Vec<(Cls, Cls)> = atoms.iter().map(|b| (b.first, b.last)).collect();
-    let solid: Vec<usize> = (0..atoms.len()).filter(|i| atoms.get(*i).is_some_and(|b| !b.transparent)).collect();
+    let solid: Vec<usize> = (0..atoms.len())
+        .filter(|i| atoms.get(*i).is_some_and(|b| !b.transparent))
+        .collect();
     for (k, &i) in solid.iter().enumerate() {
-        let prev = k.checked_sub(1).and_then(|p| solid.get(p)).and_then(|p| cls.get(*p)).map(|c| c.1);
+        let prev = k
+            .checked_sub(1)
+            .and_then(|p| solid.get(p))
+            .and_then(|p| cls.get(*p))
+            .map(|c| c.1);
         let next = solid.get(k + 1).and_then(|n| cls.get(*n)).map(|c| c.0);
         if let Some(c) = cls.get_mut(i) {
-            if c.0 == Cls::Bin && matches!(prev, None | Some(Cls::Bin | Cls::Op | Cls::Rel | Cls::Open | Cls::Punct)) {
+            if c.0 == Cls::Bin
+                && matches!(
+                    prev,
+                    None | Some(Cls::Bin | Cls::Op | Cls::Rel | Cls::Open | Cls::Punct)
+                )
+            {
                 c.0 = Cls::Ord;
                 if c.1 == Cls::Bin {
                     c.1 = Cls::Ord;
@@ -185,8 +231,17 @@ pub(super) fn compose(mut atoms: Vec<Bx>, st: St, em: f32) -> Bx {
         return b;
     }
     let gaps = gaps_between(&atoms, st, em);
-    let first = atoms.iter().find(|b| !b.transparent).map(|b| b.first).unwrap_or_default();
-    let last = atoms.iter().rev().find(|b| !b.transparent).map(|b| b.last).unwrap_or_default();
+    let first = atoms
+        .iter()
+        .find(|b| !b.transparent)
+        .map(|b| b.first)
+        .unwrap_or_default();
+    let last = atoms
+        .iter()
+        .rev()
+        .find(|b| !b.transparent)
+        .map(|b| b.last)
+        .unwrap_or_default();
     let ic = atoms.last().map(|b| b.ic).unwrap_or(0.0);
     let mut out = Bx::default();
     let mut x = 0.0f32;

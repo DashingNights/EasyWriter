@@ -107,21 +107,42 @@ impl PictureAdjust {
     pub fn same_pixels(&self, other: &PictureAdjust) -> bool {
         let part = |a: &PictureAdjust| {
             let a = a.clone().sanitized();
-            (a.brightness, a.contrast, a.sharpen, a.saturation, a.temperature, a.artistic)
+            (
+                a.brightness,
+                a.contrast,
+                a.sharpen,
+                a.saturation,
+                a.temperature,
+                a.artistic,
+            )
         };
         part(self) == part(other)
     }
     /// These settings with the ones in the pixels (Word 2010's) of `from` instead of their own.
     pub fn with_pixels_of(&self, from: &PictureAdjust) -> PictureAdjust {
-        PictureAdjust { lum: self.lum, recolor: self.recolor, transparency: self.transparency, clear: self.clear, ..from.clone() }
+        PictureAdjust {
+            lum: self.lum,
+            recolor: self.recolor,
+            transparency: self.transparency,
+            clear: self.clear,
+            ..from.clone()
+        }
     }
     /// What the painter draws over the picture.
     pub fn live(&self) -> Live {
-        Live { lum: self.lum, recolor: self.recolor, alpha: 1.0 - pct(self.transparency, 0.0, 100.0) / 100.0, clear: self.clear }
+        Live {
+            lum: self.lum,
+            recolor: self.recolor,
+            alpha: 1.0 - pct(self.transparency, 0.0, 100.0) / 100.0,
+            clear: self.clear,
+        }
     }
     /// Finite and in range, neutral values dropped (a file or a command may give anything).
     pub fn sanitized(mut self) -> PictureAdjust {
-        self.lum = self.lum.map(|[b, c]| [pct(b, -100.0, 100.0), pct(c, -100.0, 100.0)]).filter(|l| *l != [0.0, 0.0]);
+        self.lum = self
+            .lum
+            .map(|[b, c]| [pct(b, -100.0, 100.0), pct(c, -100.0, 100.0)])
+            .filter(|l| *l != [0.0, 0.0]);
         self.recolor = self.recolor.map(|r| match r {
             Recolor::BlackWhite(t) => Recolor::BlackWhite(pct(t, 0.0, 100.0)),
             r => r,
@@ -130,13 +151,27 @@ impl PictureAdjust {
         self.brightness = pct(self.brightness, -100.0, 100.0);
         self.contrast = pct(self.contrast, -100.0, 100.0);
         self.sharpen = pct(self.sharpen, -100.0, 100.0);
-        self.saturation = self.saturation.map(|s| pct(s, 0.0, 400.0)).filter(|s| *s != 100.0);
-        self.temperature = self.temperature.map(|t| if t.is_finite() { t.clamp(1500.0, 11500.0) } else { 6500.0 }).filter(|t| *t != 6500.0);
+        self.saturation = self
+            .saturation
+            .map(|s| pct(s, 0.0, 400.0))
+            .filter(|s| *s != 100.0);
+        self.temperature = self
+            .temperature
+            .map(|t| {
+                if t.is_finite() {
+                    t.clamp(1500.0, 11500.0)
+                } else {
+                    6500.0
+                }
+            })
+            .filter(|t| *t != 6500.0);
         if let Some(a) = &mut self.artistic {
             a.effect.retain(|c| c.is_ascii_alphanumeric());
             a.effect.truncate(40);
             a.attrs.truncate(MAX_ARTISTIC_ATTRS);
-            a.attrs.retain(|(k, _)| !k.is_empty() && k.len() <= 40 && k.bytes().all(|b| b.is_ascii_alphanumeric()));
+            a.attrs.retain(|(k, _)| {
+                !k.is_empty() && k.len() <= 40 && k.bytes().all(|b| b.is_ascii_alphanumeric())
+            });
         }
         self.artistic = self.artistic.filter(|a| !a.effect.is_empty());
         self
@@ -159,7 +194,9 @@ impl PictureAdjust {
 
 /// Word's Sepia: a duotone from black to D9C3A5 at a 50 % tint and 180 % saturation.
 pub fn sepia() -> Rgb {
-    Rgb(0xD9, 0xC3, 0xA5).modified("tint", 0.5).modified("satMod", 1.8)
+    Rgb(0xd9, 0xc3, 0xa5)
+        .modified("tint", 0.5)
+        .modified("satMod", 1.8)
 }
 
 /// The blip effects drawn over a picture, in Word's order: the transparent colour, the recolour, brightness and contrast,
@@ -175,7 +212,12 @@ pub struct Live {
 
 impl Default for Live {
     fn default() -> Self {
-        Live { lum: None, recolor: None, alpha: 1.0, clear: None }
+        Live {
+            lum: None,
+            recolor: None,
+            alpha: 1.0,
+            clear: None,
+        }
     }
 }
 
@@ -210,7 +252,11 @@ impl Live {
         if let Some([bright, contrast]) = self.lum {
             px = px.map(|v| lum(v, bright, contrast));
         }
-        let alpha = if self.alpha.is_finite() { self.alpha.clamp(0.0, 1.0) } else { 1.0 };
+        let alpha = if self.alpha.is_finite() {
+            self.alpha.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
         let [r, g, b] = px.map(|v| v.round().clamp(0.0, 255.0) as u8);
         [r, g, b, (f32::from(a) * alpha).round() as u8]
     }
@@ -221,7 +267,11 @@ impl Live {
 /// 1 / (1 - c) above zero and 1 + c below, then brightness adds.
 pub fn lum(v: f32, bright: f32, contrast: f32) -> f32 {
     let c = pct(contrast, -100.0, 100.0) / 100.0;
-    let slope = if c >= 0.0 { (1.0 / (1.0 - c).max(0.01)).min(100.0) } else { 1.0 + c };
+    let slope = if c >= 0.0 {
+        (1.0 / (1.0 - c).max(0.01)).min(100.0)
+    } else {
+        1.0 + c
+    };
     ((v / 255.0 - 0.5) * slope + 0.5 + pct(bright, -100.0, 100.0) / 100.0) * 255.0
 }
 
@@ -232,28 +282,50 @@ mod tests {
     #[test]
     fn lum_draws_as_word_draws_it() {
         // Word's own drawing of a:lum (the engine-pictures-2 probe).
-        let lit = Live { lum: Some([40.0, 0.0]), ..Live::default() };
+        let lit = Live {
+            lum: Some([40.0, 0.0]),
+            ..Live::default()
+        };
         assert_eq!(lit.apply([192, 0, 0, 255]), [255, 102, 102, 255]);
         assert_eq!(lit.apply([128, 128, 128, 255]), [230, 230, 230, 255]);
-        let sharp = Live { lum: Some([0.0, 40.0]), ..Live::default() };
+        let sharp = Live {
+            lum: Some([0.0, 40.0]),
+            ..Live::default()
+        };
         let [r, ..] = sharp.apply([192, 0, 0, 255]);
         assert!((233..=236).contains(&r), "{r}");
     }
 
     #[test]
     fn recolours_and_transparency() {
-        let dark = Live { recolor: Some(Recolor::Duotone(Rgb::BLACK, Rgb(0xC0, 0, 0))), alpha: 0.5, ..Live::default() };
+        let dark = Live {
+            recolor: Some(Recolor::Duotone(Rgb::BLACK, Rgb(0xc0, 0, 0))),
+            alpha: 0.5,
+            ..Live::default()
+        };
         assert_eq!(dark.apply([255, 255, 255, 255]), [192, 0, 0, 128]);
-        let clear = Live { clear: Some(Rgb(10, 20, 30)), ..Live::default() };
+        let clear = Live {
+            clear: Some(Rgb(10, 20, 30)),
+            ..Live::default()
+        };
         assert_eq!(clear.apply([15, 20, 25, 255])[3], 0);
         assert_eq!(clear.apply([100, 20, 25, 255])[3], 255);
     }
 
     #[test]
     fn neutral_values_are_dropped() {
-        let a = PictureAdjust { saturation: Some(100.0), temperature: Some(6500.0), lum: Some([0.0, 0.0]), ..Default::default() }.sanitized();
+        let a = PictureAdjust {
+            saturation: Some(100.0),
+            temperature: Some(6500.0),
+            lum: Some([0.0, 0.0]),
+            ..Default::default()
+        }
+        .sanitized();
         assert!(a.is_empty() && !a.in_pixels());
-        let w = PictureAdjust { lum: Some(WASHOUT), ..Default::default() };
+        let w = PictureAdjust {
+            lum: Some(WASHOUT),
+            ..Default::default()
+        };
         assert_eq!(w.recolor_name(), "washout");
     }
 }

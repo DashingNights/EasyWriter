@@ -27,16 +27,28 @@ pub(super) fn list(s: &mut Session, _: &Value) -> CmdResult {
         }
     }
     let base = groups.pop();
-    let mut out: Vec<Value> = groups.into_iter().take(MAX_LISTED - 1).map(|(k, label)| json!({"k": k, "label": label})).collect();
+    let mut out: Vec<Value> = groups
+        .into_iter()
+        .take(MAX_LISTED - 1)
+        .map(|(k, label)| json!({"k": k, "label": label}))
+        .collect();
     out.extend(base.map(|(k, label)| json!({"k": k, "label": label, "base": true})));
     Ok(json!({"versions": out}))
 }
 
 /// The document before the last `k` undo steps, as .docx and as the engine's own form (base64).
 pub(super) fn version(s: &mut Session, v: &Value) -> CmdResult {
-    let k = p::f32(v, "k").filter(|k| *k >= 1.0).map(|k| k as usize).ok_or_else(|| CmdError::Params("k: steps back, 1 or more".into()))?;
+    let k = p::f32(v, "k")
+        .filter(|k| *k >= 1.0)
+        .map(|k| k as usize)
+        .ok_or_else(|| CmdError::Params("k: steps back, 1 or more".into()))?;
     let steps = s.history_steps(false);
-    let doc = steps.len().checked_sub(k).and_then(|i| steps.get(i)).map(|(_, d, ..)| *d).ok_or_else(|| CmdError::Failed("no such version".into()))?;
+    let doc = steps
+        .len()
+        .checked_sub(k)
+        .and_then(|i| steps.get(i))
+        .map(|(_, d, ..)| *d)
+        .ok_or_else(|| CmdError::Failed("no such version".into()))?;
     let docx = crate::io::save_bytes("document.docx", doc).map_err(CmdError::Failed)?;
     let engine = serde_json::to_vec(doc).map_err(|e| CmdError::Failed(e.to_string()))?;
     Ok(json!({"docx": base64_encode(&docx), "engine": base64_encode(&engine)}))
@@ -64,6 +76,10 @@ mod tests {
         let bytes = crate::cmd::insert::base64_decode(got["docx"].as_str().unwrap()).unwrap();
         let doc = ew_docx::read(&bytes).unwrap();
         assert_eq!(doc.plain_text(StoryRef::Body), "One.", "before the edits");
-        assert_eq!(s.doc.plain_text(StoryRef::Body), "One. Two.", "the live document is untouched");
+        assert_eq!(
+            s.doc.plain_text(StoryRef::Body),
+            "One. Two.",
+            "the live document is untouched"
+        );
     }
 }

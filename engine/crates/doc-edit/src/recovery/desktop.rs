@@ -34,12 +34,18 @@ struct SaveError {
 }
 impl SaveError {
     fn permanent(message: impl Into<String>) -> Self {
-        Self { message: message.into(), permanent: true }
+        Self {
+            message: message.into(),
+            permanent: true,
+        }
     }
 }
 impl From<String> for SaveError {
     fn from(message: String) -> Self {
-        Self { message, permanent: false }
+        Self {
+            message,
+            permanent: false,
+        }
     }
 }
 impl From<&str> for SaveError {
@@ -102,7 +108,12 @@ fn new_id() -> Result<String, String> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 fn generation(path: &Path) -> Option<u64> {
-    path.file_name()?.to_str()?.strip_prefix("snapshot-")?.strip_suffix(".json")?.parse().ok()
+    path.file_name()?
+        .to_str()?
+        .strip_prefix("snapshot-")?
+        .strip_suffix(".json")?
+        .parse()
+        .ok()
 }
 fn read_snapshot(path: &Path) -> Result<Snapshot, String> {
     let meta = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
@@ -113,7 +124,8 @@ fn read_snapshot(path: &Path) -> Result<Snapshot, String> {
     if !file.metadata().map_err(|e| e.to_string())?.is_file() {
         return Err("not a regular recovery file".into());
     }
-    let s: Snapshot = serde_json::from_reader(BufReader::new(file.take(MAX_BYTES + 1))).map_err(|e| e.to_string())?;
+    let s: Snapshot = serde_json::from_reader(BufReader::new(file.take(MAX_BYTES + 1)))
+        .map_err(|e| e.to_string())?;
     if s.version != 1 || !id_ok(&s.info.id) {
         return Err("unsupported recovery file".into());
     }
@@ -122,13 +134,19 @@ fn read_snapshot(path: &Path) -> Result<Snapshot, String> {
 impl Store {
     fn new(root: PathBuf) -> Result<Self, String> {
         private_dir(&root).map_err(|e| e.to_string())?;
-        Ok(Self { root, entries: BTreeMap::new(), locks: BTreeMap::new() })
+        Ok(Self {
+            root,
+            entries: BTreeMap::new(),
+            locks: BTreeMap::new(),
+        })
     }
     fn directories(&self) -> Result<Vec<PathBuf>, String> {
         let mut dirs = Vec::new();
         for e in fs::read_dir(&self.root).map_err(|e| e.to_string())? {
             let e = e.map_err(|e| e.to_string())?;
-            if e.file_type().map_err(|e| e.to_string())?.is_dir() && e.file_name().to_str().is_some_and(id_ok) {
+            if e.file_type().map_err(|e| e.to_string())?.is_dir()
+                && e.file_name().to_str().is_some_and(id_ok)
+            {
                 if dirs.len() >= MAX_RECORDS {
                     return Err("recovery folder has too many records".into());
                 }
@@ -141,7 +159,9 @@ impl Store {
         let mut paths = Vec::new();
         for e in fs::read_dir(dir).map_err(|e| e.to_string())? {
             let e = e.map_err(|e| e.to_string())?;
-            if e.file_type().map_err(|e| e.to_string())?.is_file() && generation(&e.path()).is_some() {
+            if e.file_type().map_err(|e| e.to_string())?.is_file()
+                && generation(&e.path()).is_some()
+            {
                 if paths.len() >= MAX_FILES {
                     return Err("recovery record has too many generations".into());
                 }
@@ -156,17 +176,21 @@ impl Store {
         if !id_ok(id) {
             return Err("invalid recovery id".into());
         }
-        let file = private_file(&self.root.join(id).join("owner.lock"), false).map_err(|e| e.to_string())?;
+        let file = private_file(&self.root.join(id).join("owner.lock"), false)
+            .map_err(|e| e.to_string())?;
         // A process another part of the app (or a test) is starting holds the lock for a moment
         // (a forked child shares it until it execs): wait that out, but not a live owner.
         for _ in 0..LOCK_RETRIES {
             match file.try_lock() {
                 Ok(()) => return Ok(file),
-                Err(std::fs::TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(10)),
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    std::thread::sleep(Duration::from_millis(10))
+                }
                 Err(e) => return Err(format!("recovery copy is in use or cannot be locked: {e}")),
             }
         }
-        file.try_lock().map_err(|e| format!("recovery copy is in use or cannot be locked: {e}"))?;
+        file.try_lock()
+            .map_err(|e| format!("recovery copy is in use or cannot be locked: {e}"))?;
         Ok(file)
     }
     fn acquire(&mut self, id: &str) -> Result<(), String> {
@@ -180,7 +204,9 @@ impl Store {
         let mut entries = BTreeMap::new();
         let mut unreadable = false;
         for dir in self.directories()? {
-            let Some(id) = dir.file_name().and_then(std::ffi::OsStr::to_str) else { continue };
+            let Some(id) = dir.file_name().and_then(std::ffi::OsStr::to_str) else {
+                continue;
+            };
             let guard = if self.locks.contains_key(id) {
                 None
             } else {
@@ -197,7 +223,11 @@ impl Store {
             for entry in fs::read_dir(&dir).map_err(|e| e.to_string())? {
                 let entry = entry.map_err(|e| e.to_string())?;
                 if entry.file_type().map_err(|e| e.to_string())?.is_file()
-                    && entry.file_name().to_str().is_some_and(|n| n.strip_prefix("pending-").and_then(|n| n.strip_suffix(".tmp")).is_some_and(id_ok))
+                    && entry.file_name().to_str().is_some_and(|n| {
+                        n.strip_prefix("pending-")
+                            .and_then(|n| n.strip_suffix(".tmp"))
+                            .is_some_and(id_ok)
+                    })
                 {
                     fs::remove_file(entry.path()).map_err(|e| e.to_string())?;
                 }
@@ -228,7 +258,11 @@ impl Store {
             }
         }
         self.entries = entries;
-        if unreadable { Err("Some recovery files could not be read. Earlier valid copies are listed when available.".into()) } else { Ok(()) }
+        if unreadable {
+            Err("Some recovery files could not be read. Earlier valid copies are listed when available.".into())
+        } else {
+            Ok(())
+        }
     }
     fn inventory(&self) -> Vec<RecoveryInfo> {
         let mut v: Vec<_> = self.entries.values().map(|e| e.info.clone()).collect();
@@ -261,40 +295,74 @@ impl Store {
         let dir = self.root.join(&s.info.id);
         if !dir.exists() {
             if self.directories()?.len() >= MAX_RECORDS {
-                return Err(SaveError::permanent("recovery folder is full; discard an older copy"));
+                return Err(SaveError::permanent(
+                    "recovery folder is full; discard an older copy",
+                ));
             }
             private_dir(&dir).map_err(|e| e.to_string())?;
         }
         self.acquire(&s.info.id)?;
         let files = Self::files(&dir)?;
         if files.len() >= MAX_FILES {
-            return Err("older recovery generations could not be pruned; keeping the last valid copy".into());
+            return Err(
+                "older recovery generations could not be pruned; keeping the last valid copy"
+                    .into(),
+            );
         }
-        s.generation = files.first().and_then(|p| generation(p)).unwrap_or(0).checked_add(1).ok_or("recovery generation overflow")?;
+        s.generation = files
+            .first()
+            .and_then(|p| generation(p))
+            .unwrap_or(0)
+            .checked_add(1)
+            .ok_or("recovery generation overflow")?;
         let previous = self.entries.get(&s.info.id).map(|e| e.path.clone());
         let limit = MAX_BYTES.min(DISK_BUDGET.saturating_sub(self.disk_used()?));
         let tmp = dir.join(format!("pending-{}.tmp", new_id()?));
         let final_path = dir.join(format!("snapshot-{:020}.json", s.generation));
         let result = (|| -> Result<(), SaveError> {
             let file = private_file(&tmp, true).map_err(|e| e.to_string())?;
-            let mut writer = Limited { inner: BufWriter::new(file), remaining: limit, exceeded: false };
-            let written = serde_json::to_writer(&mut writer, &s).map_err(|e| e.to_string()).and_then(|()| writer.flush().map_err(|e| e.to_string()));
+            let mut writer = Limited {
+                inner: BufWriter::new(file),
+                remaining: limit,
+                exceeded: false,
+            };
+            let written = serde_json::to_writer(&mut writer, &s)
+                .map_err(|e| e.to_string())
+                .and_then(|()| writer.flush().map_err(|e| e.to_string()));
             if let Err(e) = written {
-                return Err(SaveError { message: e, permanent: writer.exceeded });
+                return Err(SaveError {
+                    message: e,
+                    permanent: writer.exceeded,
+                });
             }
-            writer.inner.get_ref().sync_all().map_err(|e| e.to_string())?;
+            writer
+                .inner
+                .get_ref()
+                .sync_all()
+                .map_err(|e| e.to_string())?;
             drop(writer);
             // The copy was written and synchronized; one that does not decode back to the same
             // document fails the same way every time.
             let check = read_snapshot(&tmp).map_err(SaveError::permanent)?;
             if check.document != s.document {
-                return Err(SaveError::permanent("recovery format did not preserve the full document"));
+                return Err(SaveError::permanent(
+                    "recovery format did not preserve the full document",
+                ));
             }
             // A new generation is never written over the last valid file.
             fs::rename(&tmp, &final_path).map_err(|e| e.to_string())?;
             sync_dir(&dir).map_err(|e| e.to_string())?;
-            self.entries.insert(s.info.id.clone(), Entry { info: s.info, path: final_path.clone() });
-            for old in Self::files(&dir)?.into_iter().filter(|p| p != &final_path && Some(p) != previous.as_ref()) {
+            self.entries.insert(
+                s.info.id.clone(),
+                Entry {
+                    info: s.info,
+                    path: final_path.clone(),
+                },
+            );
+            for old in Self::files(&dir)?
+                .into_iter()
+                .filter(|p| p != &final_path && Some(p) != previous.as_ref())
+            {
                 if let Err(e) = fs::remove_file(old) {
                     log::warn!("recovery: cannot prune old generation: {e}");
                 }
@@ -328,7 +396,11 @@ impl Store {
             let name = entry.file_name();
             let known = name == "owner.lock"
                 || generation(&entry.path()).is_some()
-                || name.to_str().is_some_and(|n| n.strip_prefix("pending-").and_then(|n| n.strip_suffix(".tmp")).is_some_and(id_ok));
+                || name.to_str().is_some_and(|n| {
+                    n.strip_prefix("pending-")
+                        .and_then(|n| n.strip_suffix(".tmp"))
+                        .is_some_and(id_ok)
+                });
             if !known || !entry.file_type().map_err(|e| e.to_string())?.is_file() {
                 return Err("recovery folder contains an unexpected entry".into());
             }
@@ -339,7 +411,11 @@ impl Store {
         for e in fs::read_dir(&dir).map_err(|e| e.to_string())? {
             let e = e.map_err(|e| e.to_string())?;
             let name = e.file_name();
-            if name.to_str().is_some_and(|n| n.strip_prefix("pending-").and_then(|n| n.strip_suffix(".tmp")).is_some_and(id_ok)) {
+            if name.to_str().is_some_and(|n| {
+                n.strip_prefix("pending-")
+                    .and_then(|n| n.strip_suffix(".tmp"))
+                    .is_some_and(id_ok)
+            }) {
                 fs::remove_file(e.path()).map_err(|e| e.to_string())?;
             }
         }
@@ -361,7 +437,9 @@ impl<W: Write> Write for Limited<W> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         if bytes.len() as u64 > self.remaining {
             self.exceeded = true;
-            return Err(io::Error::other("recovery snapshot or folder size limit exceeded"));
+            return Err(io::Error::other(
+                "recovery snapshot or folder size limit exceeded",
+            ));
         }
         let n = self.inner.write(bytes)?;
         self.remaining -= n as u64;
@@ -415,7 +493,12 @@ pub(crate) struct Slot {
 }
 impl Default for Slot {
     fn default() -> Self {
-        Self { id: None, revision: None, due: Instant::now() + INTERVAL, retry: None }
+        Self {
+            id: None,
+            revision: None,
+            due: Instant::now() + INTERVAL,
+            retry: None,
+        }
     }
 }
 impl Slot {
@@ -449,7 +532,9 @@ impl Slot {
                 self.id = None;
                 self.retry = None;
             }
-            Applied::Failed { discard, permanent, .. } => {
+            Applied::Failed {
+                discard, permanent, ..
+            } => {
                 let now = Instant::now();
                 if *discard {
                     self.retry = Some(now + INTERVAL);
@@ -500,13 +585,28 @@ impl Recovery {
                 let mut store = match Store::new(root) {
                     Ok(s) => s,
                     Err(e) => {
-                        let _ = events.send(Event { documents: Vec::new(), outcome: Err(e), permanent: false, document: None, discard: None });
+                        let _ = events.send(Event {
+                            documents: Vec::new(),
+                            outcome: Err(e),
+                            permanent: false,
+                            document: None,
+                            discard: None,
+                        });
                         wake();
                         return;
                     }
                 };
                 let initial = store.scan().map(|_| Outcome::Done);
-                if events.send(Event { documents: store.inventory(), outcome: initial, permanent: false, document: None, discard: None }).is_err() {
+                if events
+                    .send(Event {
+                        documents: store.inventory(),
+                        outcome: initial,
+                        permanent: false,
+                        document: None,
+                        discard: None,
+                    })
+                    .is_err()
+                {
                     return;
                 }
                 wake();
@@ -522,7 +622,9 @@ impl Recovery {
                             })
                         }
                         Job::Scan => store.scan().map(|_| Outcome::Done),
-                        Job::Load(id, request) => store.load(&id).map(|s| Outcome::Loaded(Box::new(s), request)),
+                        Job::Load(id, request) => store
+                            .load(&id)
+                            .map(|s| Outcome::Loaded(Box::new(s), request)),
                         Job::Discard(id, d) => {
                             document = d;
                             let r = store.discard(&id).map(|_| Outcome::Discarded(id.clone()));
@@ -533,14 +635,33 @@ impl Recovery {
                     if result.is_ok() {
                         (document, discard) = (None, None);
                     }
-                    if events.send(Event { documents: store.inventory(), outcome: result, permanent, document, discard }).is_err() {
+                    if events
+                        .send(Event {
+                            documents: store.inventory(),
+                            outcome: result,
+                            permanent,
+                            document,
+                            discard,
+                        })
+                        .is_err()
+                    {
                         break;
                     }
                     wake();
                 }
             })
             .map_err(|e| e.to_string())?;
-        Ok(Self { tx, rx, documents: Vec::new(), ready: false, busy: true, error: None, alive: true, closed: Vec::new(), held: None })
+        Ok(Self {
+            tx,
+            rx,
+            documents: Vec::new(),
+            ready: false,
+            busy: true,
+            error: None,
+            alive: true,
+            closed: Vec::new(),
+            held: None,
+        })
     }
     fn queue(&mut self, job: Job) -> Result<(), String> {
         if !self.alive {
@@ -586,7 +707,8 @@ impl Recovery {
     /// Run `job` now and wait for its answer.
     fn run_now(&mut self, job: Job) -> Result<Event, String> {
         self.queue(job)?;
-        self.receive(true).ok_or_else(|| "recovery worker is unavailable".to_string())
+        self.receive(true)
+            .ok_or_else(|| "recovery worker is unavailable".to_string())
     }
     /// Discard record `id` now (the worker must be idle) and wait for it.
     pub fn discard_now(&mut self, id: &str, document: Option<u64>) -> Result<Event, String> {
@@ -631,7 +753,11 @@ impl Recovery {
                     self.closed.retain(|(c, _)| c != id);
                 }
                 match e.document {
-                    Some(document) => Applied::Failed { document, discard: e.discard.is_some(), permanent: e.permanent },
+                    Some(document) => Applied::Failed {
+                        document,
+                        discard: e.discard.is_some(),
+                        permanent: e.permanent,
+                    },
                     None => Applied::Nothing,
                 }
             }
@@ -640,12 +766,20 @@ impl Recovery {
     /// Queue at most one job: a closed document's discard first, then, document by document in
     /// the order given, a discard of a copy its document no longer needs (saved, closed without
     /// saving, password-protected) or a new copy of a dirty document whose interval has passed.
-    pub fn tick<'a>(&mut self, docs: impl Iterator<Item = DocRecovery<'a>>, now: Instant) -> Result<(), String> {
+    pub fn tick<'a>(
+        &mut self,
+        docs: impl Iterator<Item = DocRecovery<'a>>,
+        now: Instant,
+    ) -> Result<(), String> {
         if self.busy || !self.ready || !self.alive {
             return Ok(());
         }
         if let Some(at) = self.closed.iter().position(|(_, queued)| !queued) {
-            let id = self.closed.get(at).map(|(id, _)| id.clone()).ok_or("recovery record list changed")?;
+            let id = self
+                .closed
+                .get(at)
+                .map(|(id, _)| id.clone())
+                .ok_or("recovery record list changed")?;
             self.queue(Job::Discard(id, None))?;
             if let Some(c) = self.closed.get_mut(at) {
                 c.1 = true;
@@ -668,9 +802,25 @@ impl Recovery {
                 Some(id) => id.clone(),
                 None => new_id()?,
             };
-            let name = d.path.and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Untitled draft".into());
-            let info = RecoveryInfo { id: id.clone(), name, saved_at: crate::cmd::now_iso() };
-            self.queue(Job::Save(Box::new(Snapshot { version: 1, info, generation: 0, document: d.doc.clone() }), d.id))?;
+            let name = d
+                .path
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| "Untitled draft".into());
+            let info = RecoveryInfo {
+                id: id.clone(),
+                name,
+                saved_at: crate::cmd::now_iso(),
+            };
+            self.queue(Job::Save(
+                Box::new(Snapshot {
+                    version: 1,
+                    info,
+                    generation: 0,
+                    document: d.doc.clone(),
+                }),
+                d.id,
+            ))?;
             d.slot.id = Some(id);
             d.slot.revision = Some(d.rev);
             d.slot.due = now + INTERVAL;
@@ -685,7 +835,9 @@ impl Recovery {
         }
         let now = Instant::now();
         let min = Duration::from_millis(100);
-        if self.closed.iter().any(|(_, queued)| !queued) || self.held.as_ref().is_some_and(|(_, r)| !r.replace) {
+        if self.closed.iter().any(|(_, queued)| !queued)
+            || self.held.as_ref().is_some_and(|(_, r)| !r.replace)
+        {
             return Some(min);
         }
         docs.filter_map(|(wants_copy, rev, slot)| match (wants_copy, &slot.id) {

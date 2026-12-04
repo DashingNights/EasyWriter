@@ -10,7 +10,8 @@ const RT: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relation
 fn zip(entries: &[(&str, String)]) -> Vec<u8> {
     let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for (name, text) in entries {
-        z.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+        z.start_file(*name, zip::write::SimpleFileOptions::default())
+            .unwrap();
         z.write_all(text.as_bytes()).unwrap();
     }
     z.finish().unwrap().into_inner()
@@ -46,10 +47,16 @@ fn fixture(settings: &str) -> Vec<u8> {
     );
     zip(&[
         ("_rels/.rels", root_rels),
-        ("word/document.xml", format!(r#"<w:document {W_NS}><w:body>{body}</w:body></w:document>"#)),
+        (
+            "word/document.xml",
+            format!(r#"<w:document {W_NS}><w:body>{body}</w:body></w:document>"#),
+        ),
         ("word/_rels/document.xml.rels", doc_rels),
         ("word/comments.xml", comments),
-        ("word/settings.xml", format!(r#"<w:settings {W_NS}>{settings}</w:settings>"#)),
+        (
+            "word/settings.xml",
+            format!(r#"<w:settings {W_NS}>{settings}</w:settings>"#),
+        ),
         ("docProps/core.xml", core.to_string()),
     ])
 }
@@ -65,14 +72,21 @@ fn saved(doc: &ew_doc::Document) -> (BTreeMap<String, String>, String) {
 
 #[test]
 fn remove_personal_information_and_dates_on_save() {
-    let doc = ew_docx::read(&fixture("<w:removePersonalInformation/><w:removeDateAndTime/>")).unwrap();
+    let doc = ew_docx::read(&fixture(
+        "<w:removePersonalInformation/><w:removeDateAndTime/>",
+    ))
+    .unwrap();
     assert!(doc.settings.remove_personal_info && doc.settings.remove_date_time);
     let before = doc.clone();
     let (parts, all) = saved(&doc);
     // The open document keeps its real names and dates.
     assert_eq!(doc, before);
     assert_eq!(doc.core.creator, "Quill Ramsey");
-    assert!(doc.comments.values().any(|c| c.author == "Ona Vettel" && !c.date.is_empty()));
+    assert!(
+        doc.comments
+            .values()
+            .any(|c| c.author == "Ona Vettel" && !c.date.is_empty())
+    );
     // No name, initials or annotation date anywhere in the file.
     for name in NAMES {
         assert!(!all.contains(name), "{name} saved");
@@ -80,13 +94,24 @@ fn remove_personal_information_and_dates_on_save() {
     assert!(!all.contains("w:date="), "annotation date saved");
     assert!(!all.contains("2026-03-0"), "annotation date saved");
     let comments = &parts["word/comments.xml"];
-    assert_eq!(comments.matches(r#"w:author="Author""#).count(), 2, "{comments}");
-    assert_eq!(comments.matches(r#"w:initials="A""#).count(), 2, "{comments}");
+    assert_eq!(
+        comments.matches(r#"w:author="Author""#).count(),
+        2,
+        "{comments}"
+    );
+    assert_eq!(
+        comments.matches(r#"w:initials="A""#).count(),
+        2,
+        "{comments}"
+    );
     let body = &parts["word/document.xml"];
     assert!(body.contains("<w:ins ") && body.contains("<w:del "));
     assert_eq!(body.matches(r#"w:author="Author""#).count(), 2, "{body}");
     let core = &parts["docProps/core.xml"];
-    assert!(!core.contains("dc:creator") && !core.contains("cp:lastModifiedBy"), "{core}");
+    assert!(
+        !core.contains("dc:creator") && !core.contains("cp:lastModifiedBy"),
+        "{core}"
+    );
     assert!(core.contains("Draft terms"), "title kept: {core}");
     // Both settings are written back (in CT_Settings order, after zoom), so Word keeps honouring them.
     let settings = &parts["word/settings.xml"];
@@ -113,15 +138,25 @@ fn each_privacy_setting_works_alone() {
     for name in NAMES {
         assert!(!all.contains(name), "{name} saved");
     }
-    assert_eq!(all.matches("w:date=").count(), 4, "two comments and two changes keep their dates");
+    assert_eq!(
+        all.matches("w:date=").count(),
+        4,
+        "two comments and two changes keep their dates"
+    );
     // Off (explicitly or absent): everything is saved as it was.
-    for settings in ["", r#"<w:removePersonalInformation w:val="0"/><w:removeDateAndTime w:val="false"/>"#] {
+    for settings in [
+        "",
+        r#"<w:removePersonalInformation w:val="0"/><w:removeDateAndTime w:val="false"/>"#,
+    ] {
         let doc = ew_docx::read(&fixture(settings)).unwrap();
         assert!(!doc.settings.remove_personal_info && !doc.settings.remove_date_time);
         let (parts, all) = saved(&doc);
         assert!(all.contains("Quill Ramsey") && all.contains(r#"w:initials="OV""#));
         assert_eq!(all.matches("w:date=").count(), 4);
-        assert!(parts["docProps/core.xml"].contains("<cp:lastModifiedBy>Ona Vettel</cp:lastModifiedBy>"));
+        assert!(
+            parts["docProps/core.xml"]
+                .contains("<cp:lastModifiedBy>Ona Vettel</cp:lastModifiedBy>")
+        );
         assert!(!parts["word/settings.xml"].contains("removeDateAndTime"));
     }
 }

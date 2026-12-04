@@ -26,14 +26,15 @@ export const CORE = {
   'home.paragraph.center': 'para.alignCenter',
   'home.paragraph.alignRight': 'para.alignRight',
   'home.paragraph.justify': 'para.justify',
-  'view.canvasEngine': APP, // turning the canvas off must work from the canvas
   'view.onePageRow': APP,
   'frame.titleBar.search': APP,
   ...Object.fromEntries([
     'view.zoom.zoom', 'view.zoom.zoom100', 'view.zoom.onePage', 'view.zoom.pageWidth', 'view.zoom.multiplePages', 'views.zoomIn',
     'views.zoomOut', 'statusBar.zoomSlider', 'frame.tabRow.collapse', 'frame.tabRow.ribbonDisplayOptions.showTabsOnly',
     'frame.tabRow.ribbonDisplayOptions.alwaysShowRibbon', 'frame.tabRow.ribbonDisplayOptions.fullScreenMode',
-    'frame.tabRow.ribbonDisplayOptions.hideQuickAccessToolbar', 'window.nextWindow', 'window.prevWindow', 'view.window.switchWindows',
+    'frame.tabRow.ribbonDisplayOptions.hideQuickAccessToolbar', 'frame.tabRow.ribbonDisplayOptions.layoutTopCentre',
+    'frame.tabRow.ribbonDisplayOptions.layoutTopLeft', 'frame.tabRow.ribbonDisplayOptions.layoutBottom',
+    'window.nextWindow', 'window.prevWindow', 'view.window.switchWindows',
     'board.*', 'plan.chart.*', 'plan.open',
   ].map((id) => [id, APP])),
 };

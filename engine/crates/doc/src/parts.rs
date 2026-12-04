@@ -6,7 +6,9 @@ use super::{Deserialize, Serialize, props};
 /// largest id in use, so ids keep growing; once that would pass `u32::MAX` (a file can use any id),
 /// the lowest one `used` (every id in use) doesn't hold. `None` when every id from `min` up is taken.
 pub fn free_id(largest: Option<u32>, used: impl Iterator<Item = u32>, min: u32) -> Option<u32> {
-    let Some(largest) = largest else { return Some(min) };
+    let Some(largest) = largest else {
+        return Some(min);
+    };
     if let Some(next) = largest.checked_add(1) {
         return Some(next.max(min));
     }
@@ -54,7 +56,9 @@ pub struct NoteSeparators {
 impl NoteSeparators {
     /// No separator of the document's own: the defaults apply.
     pub fn is_empty(&self) -> bool {
-        self.separator.is_none() && self.continuation_separator.is_none() && self.continuation_notice.is_none()
+        self.separator.is_none()
+            && self.continuation_separator.is_none()
+            && self.continuation_notice.is_none()
     }
 }
 
@@ -91,6 +95,19 @@ pub struct TextBody {
     /// styles or the document defaults keeps it (Word, observed with synthetic documents).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auto_color: Option<props::Rgb>,
+    /// DrawingML's text rules for this box's story (a slide's text). None: Word's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drawing: Option<DrawingText>,
+}
+
+/// A slide text body's shrink on overflow (`a:normAutofit`), which the layout applies to the box's story.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DrawingText {
+    /// normAutofit's fontScale, 1/1000 of a percent. 100_000 when the body is not shrunk.
+    pub font_scale: u32,
+    /// normAutofit's lnSpcReduction, 1/1000 of a percent. 0 when the body is not shrunk.
+    pub line_reduction: u32,
 }
 
 /// Word's default text box margins (left, top, right, bottom), EMU: 0.1" and 0.05".
@@ -106,7 +123,9 @@ impl TextBody {
 
     /// The internal margins (left, top, right, bottom) in points.
     pub fn insets_pt(&self) -> [f32; 4] {
-        self.inset.unwrap_or(TEXT_BOX_INSET).map(|v| v.min(MAX_TEXT_BOX_INSET) as f32 / 12_700.0)
+        self.inset
+            .unwrap_or(TEXT_BOX_INSET)
+            .map(|v| v.min(MAX_TEXT_BOX_INSET) as f32 / 12_700.0)
     }
 }
 

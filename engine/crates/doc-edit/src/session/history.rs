@@ -31,7 +31,15 @@ impl Session {
     /// Record `doc`/`sel` as their own undo step after the fact and close the typing group, so
     /// Undo right after an automatic change (AutoFormat, AutoCorrect) reverts only that change.
     pub fn push_undo(&mut self, label: &str, doc: Document, sel: Selection) {
-        self.history.push(Arc::new(Undo { id: next_step_id(), label: label.to_string(), doc, sel, pending: self.pending.clone(), column: None, multi: None }));
+        self.history.push(Arc::new(Undo {
+            id: next_step_id(),
+            label: label.to_string(),
+            doc,
+            sel,
+            pending: self.pending.clone(),
+            column: None,
+            multi: None,
+        }));
         if self.history.len() > MAX_UNDO {
             self.history.remove(0);
             self.undo_evicted += 1;
@@ -144,7 +152,17 @@ impl Session {
 
     /// The ids of the top undo and redo steps (EasyWriter patch): typing that joins the open step keeps its id.
     pub fn top_step_ids(&self) -> (Option<u64>, Option<u64>) {
-        (self.history.last().map(|u| u.id), self.redo.last().map(|u| u.id))
+        (
+            self.history.last().map(|u| u.id),
+            self.redo.last().map(|u| u.id),
+        )
+    }
+
+    /// The id of the undo step under the top one. Inside a command that took its own step, it is the step that was on top when
+    /// the command began (`edit.deleteIf`).
+    pub fn step_below_top(&self) -> Option<u64> {
+        let below = self.history.len().checked_sub(2)?;
+        self.history.get(below).map(|u| u.id)
     }
 
     /// Undo steps pushed so far, evicted ones included: only grows while steps are added.
@@ -166,7 +184,8 @@ impl Session {
     /// value as it went (a slider in a pane) undoes in one go.
     pub fn merge_undo_since(&mut self, mark: u64) {
         let keep = mark.saturating_sub(self.undo_evicted).saturating_add(1);
-        self.history.truncate(usize::try_from(keep).unwrap_or(usize::MAX));
+        self.history
+            .truncate(usize::try_from(keep).unwrap_or(usize::MAX));
     }
 
     pub fn undo_labels(&self) -> Vec<String> {
@@ -176,7 +195,12 @@ impl Session {
     /// The Undo button's list (#701): the undo steps' labels (English, as commands name them),
     /// newest first, at most [`UNDO_LIST_MAX`].
     pub fn undo_history(&self) -> Vec<&str> {
-        self.history.iter().rev().take(UNDO_LIST_MAX).map(|u| u.label.as_str()).collect()
+        self.history
+            .iter()
+            .rev()
+            .take(UNDO_LIST_MAX)
+            .map(|u| u.label.as_str())
+            .collect()
     }
 
     /// Undo the newest `count` steps in one go, as picking an entry in the Undo list does (#701).
@@ -194,6 +218,9 @@ impl Session {
     /// was its automatic capital, swaps the document, selection, pending formatting and column with
     /// the redo snapshot, replaces the body identity, refreshes equation editing and touches layout.
     pub fn undo(&mut self) -> bool {
+        if self.read_only.is_some() {
+            return false;
+        }
         self.typing_open = false;
         // Undoing the automatic capitalisation's own step makes its word an exception; any
         // other Undo forgets the capital.
@@ -201,7 +228,9 @@ impl Session {
         if let Some(c) = self.autocap.take().filter(|c| c.depth == steps) {
             c.add_exceptions(&mut self.prefs.autocorrect);
         }
-        let Some(u) = self.history.pop().map(Arc::unwrap_or_clone) else { return false };
+        let Some(u) = self.history.pop().map(Arc::unwrap_or_clone) else {
+            return false;
+        };
         let preview = crate::cmd::mailings::preview_of(self);
         let cur = Undo {
             id: u.id,
@@ -225,15 +254,24 @@ impl Session {
 
     /// Would Undo (or Redo) take the document's protection away? Only Stop Protection lifts it.
     pub fn step_lifts_protection(&self, redo: bool) -> bool {
-        let next = if redo { self.redo.last() } else { self.history.last() };
+        let next = if redo {
+            self.redo.last()
+        } else {
+            self.history.last()
+        };
         next.is_some_and(|u| crate::cmd::protect::protection_lifted(&self.doc, &u.doc))
     }
 
     /// Redoes the newest undone step by swapping the snapshots back, replacing the body identity,
     /// refreshing equation editing and touching layout.
     pub fn redo(&mut self) -> bool {
+        if self.read_only.is_some() {
+            return false;
+        }
         self.typing_open = false;
-        let Some(u) = self.redo.pop().map(Arc::unwrap_or_clone) else { return false };
+        let Some(u) = self.redo.pop().map(Arc::unwrap_or_clone) else {
+            return false;
+        };
         let preview = crate::cmd::mailings::preview_of(self);
         let cur = Undo {
             id: u.id,
@@ -256,7 +294,7 @@ impl Session {
     /// An equation's editing session cannot ride across Undo/Redo: the equation tree, or the
     /// object at that offset, may be a different one now. A new session token starts a new IME
     /// context; if tokens are exhausted, the equation is left (fail closed).
-    fn refresh_math_session(&mut self) {
+    pub(super) fn refresh_math_session(&mut self) {
         if self.math.is_none() {
             return;
         }

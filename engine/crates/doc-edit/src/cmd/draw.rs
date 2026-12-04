@@ -1,6 +1,6 @@
 //! Draw tab and Review › Ink: pens, the eraser, the lasso and ink strokes.
 //!
-//! An ink stroke is a floating freeform shape ([`Freeform`] with its pen set) anchored to the
+//! An ink stroke is a floating shape whose points carry the pen they were drawn with (`Lines` with its ink mark), anchored to the
 //! paragraph under where it starts, in front of the text (a highlighter's behind it). The pen
 //! commands only choose what dragging on the page does (session view state); `draw.stroke` and
 //! `draw.erase` change the document.
@@ -15,12 +15,15 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
+use ew_doc::fill::Fill;
 use ew_doc::freeform::{FreePath, Freeform, InkTool, MAX_INK_PER_PAGE, MAX_POINTS};
 use ew_doc::para::{Anchor, Float, InlineObject, OBJ, ShapeKind, Wrap};
 use ew_doc::props::Rgb;
+use ew_doc::shape::{Geometry, Legacy, LegacyExtra, Lines, Shape, top_paint};
 use ew_doc::{CharProps, Pos, StoryRef};
-use ew_geom::Rect;
 use ew_doc_layout::{DocLayout, Placed};
+use ew_geom::Rect;
+use ew_shape::ShapeEdit;
 
 use super::ink_shape::{ArrowParts, InkShape, arrow_parts, pair_parts, recognise};
 use super::pos_json;
@@ -62,7 +65,10 @@ pub struct PenSettings {
 
 impl PenSettings {
     fn of(tool: InkTool) -> PenSettings {
-        PenSettings { color: tool.default_color(), width: tool.default_width() }
+        PenSettings {
+            color: tool.default_color(),
+            width: tool.default_width(),
+        }
     }
 }
 
@@ -97,17 +103,23 @@ pub const MAX_PENS: usize = 24;
 /// width clamped). Anything but an object, an unknown kind or a malformed colour is refused.
 pub fn custom_pen(v: &Value) -> Result<CustomPen, CmdError> {
     if !v.is_object() {
-        return Err(CmdError::Params("a pen is {\"kind\", \"color\", \"width\"}".into()));
+        return Err(CmdError::Params(
+            "a pen is {\"kind\", \"color\", \"width\"}".into(),
+        ));
     }
     let kind = match p::str(v, "kind") {
-        Some(k) => InkTool::parse(k).ok_or_else(|| CmdError::Params("`kind` is pen, pencil or highlighter".into()))?,
+        Some(k) => InkTool::parse(k)
+            .ok_or_else(|| CmdError::Params("`kind` is pen, pencil or highlighter".into()))?,
         None => InkTool::Pen,
     };
     let color = match p::str(v, "color") {
         Some(c) => Rgb::parse(c).ok_or_else(|| CmdError::Params("`color` is RRGGBB".into()))?,
         None => kind.default_color(),
     };
-    let width = p::f32(v, "width").filter(|w| w.is_finite()).unwrap_or(kind.default_width()).clamp(MIN_WIDTH, MAX_WIDTH);
+    let width = p::f32(v, "width")
+        .filter(|w| w.is_finite())
+        .unwrap_or(kind.default_width())
+        .clamp(MIN_WIDTH, MAX_WIDTH);
     Ok(CustomPen { kind, color, width })
 }
 
@@ -115,7 +127,14 @@ pub fn custom_pen(v: &Value) -> Result<CustomPen, CmdError> {
 /// settings file loses those pens, never the rest of the settings).
 pub fn lenient_pens<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<CustomPen>, D::Error> {
     let v = Value::deserialize(d)?;
-    Ok(v.as_array().map(|a| a.iter().filter_map(|x| custom_pen(x).ok()).take(MAX_PENS).collect()).unwrap_or_default())
+    Ok(v.as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| custom_pen(x).ok())
+                .take(MAX_PENS)
+                .collect()
+        })
+        .unwrap_or_default())
 }
 
 /// Strokes and drawings picked with the lasso on `page`. Good while the document is as it was
@@ -280,12 +299,19 @@ pub fn specs() -> Vec<CommandSpec> {
 fn ink_strokes(s: &Session) -> Vec<Pos> {
     let mut at = Vec::new();
     for path in s.doc.para_paths(StoryRef::Body) {
-        let Some(p) = s.doc.para(StoryRef::Body, &path) else { continue };
-        at.extend(p.object_offsets().into_iter().filter(|&off| p.object_at(off).is_some_and(|o| o.ink().is_some())).map(|off| Pos {
-            story: StoryRef::Body,
-            path: path.clone(),
-            off,
-        }));
+        let Some(p) = s.doc.para(StoryRef::Body, &path) else {
+            continue;
+        };
+        at.extend(
+            p.object_offsets()
+                .into_iter()
+                .filter(|&off| p.object_at(off).is_some_and(|o| o.ink().is_some()))
+                .map(|off| Pos {
+                    story: StoryRef::Body,
+                    path: path.clone(),
+                    off,
+                }),
+        );
     }
     at
 }
@@ -308,7 +334,9 @@ fn state(s: &Session) -> CmdResult {
 
 /// Pick up a pen, optionally changing its colour and thickness.
 fn pen(s: &mut Session, v: &Value, tool: InkTool) -> CmdResult {
-    let color = p::str(v, "color").map(|c| Rgb::parse(c).ok_or_else(|| CmdError::Params("`color` is RRGGBB".into()))).transpose()?;
+    let color = p::str(v, "color")
+        .map(|c| Rgb::parse(c).ok_or_else(|| CmdError::Params("`color` is RRGGBB".into())))
+        .transpose()?;
     let set = s.view.draw.settings_mut(tool);
     if let Some(c) = color {
         set.color = c;
@@ -324,12 +352,19 @@ fn pen(s: &mut Session, v: &Value, tool: InkTool) -> CmdResult {
 fn add_pen(s: &mut Session, v: &Value) -> CmdResult {
     let pen = custom_pen(v)?;
     if s.view.draw.pens.len() >= MAX_PENS {
-        return Err(CmdError::Failed(format!("the pen gallery holds at most {MAX_PENS} pens")));
+        return Err(CmdError::Failed(format!(
+            "the pen gallery holds at most {MAX_PENS} pens"
+        )));
     }
     s.view.draw.pens.push(pen);
-    *s.view.draw.settings_mut(pen.kind) = PenSettings { color: pen.color, width: pen.width };
+    *s.view.draw.settings_mut(pen.kind) = PenSettings {
+        color: pen.color,
+        width: pen.width,
+    };
     s.view.draw.mode = DrawMode::Pen(pen.kind);
-    Ok(json!({"pen": Value::from(pen), "index": s.view.draw.pens.len() - 1, "pens": s.view.draw.pens.len()}))
+    Ok(
+        json!({"pen": Value::from(pen), "index": s.view.draw.pens.len() - 1, "pens": s.view.draw.pens.len()}),
+    )
 }
 
 /// An ink stroke laid out on a page.
@@ -340,7 +375,8 @@ pub struct PlacedInk {
     pub rect: Rect,
     /// Its turn about the frame's centre.
     pub spin: ew_geom::Spin,
-    pub freeform: Arc<Freeform>,
+    /// Its points, with its pen and place in the drawing order.
+    pub lines: Arc<Lines>,
     pub color: Option<Rgb>,
     pub width: f32,
 }
@@ -349,28 +385,59 @@ impl PlacedInk {
     /// Its paths in page points, turned as it is drawn.
     pub fn paths(&self) -> Vec<Vec<[f32; 2]>> {
         let r = self.rect;
-        let paths = self.freeform.placed(r.x, r.y, r.w, r.h).into_iter().map(|(pts, _)| pts);
+        let paths = self
+            .lines
+            .placed(r.x, r.y, r.w, r.h)
+            .into_iter()
+            .map(|(pts, _)| pts);
         if self.spin.is_identity() {
             return paths.collect();
         }
         let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
-        paths.map(|pts| pts.into_iter().map(|[x, y]| <[f32; 2]>::from(self.spin.apply(cx, cy, x, y))).collect()).collect()
+        paths
+            .map(|pts| {
+                pts.into_iter()
+                    .map(|[x, y]| <[f32; 2]>::from(self.spin.apply(cx, cy, x, y)))
+                    .collect()
+            })
+            .collect()
     }
 }
 
 /// Ink strokes laid out on `page`, in the page's drawing order: their position, unturned frame,
 /// turn and geometry on the page.
 pub fn ink_on(s: &Session, layout: &DocLayout, page: usize) -> Vec<PlacedInk> {
-    let Some(pg) = layout.pages.get(page) else { return Vec::new() };
+    let Some(pg) = layout.pages.get(page) else {
+        return Vec::new();
+    };
     pg.items
         .iter()
         .filter_map(|it| match it {
-            Placed::Object { rect, spin, story, path, off, .. } => {
-                let pos = Pos { story: *story, path: pg.ids.doc_path(*story, path)?, off: *off };
+            Placed::Object {
+                rect,
+                spin,
+                story,
+                path,
+                off,
+                ..
+            } => {
+                let pos = Pos {
+                    story: *story,
+                    path: pg.ids.doc_path(*story, path)?,
+                    off: *off,
+                };
                 match s.doc.para_at(&pos).and_then(|p| p.object_at(*off)) {
-                    Some(InlineObject::Shape { freeform: Some(f), stroke_width, stroke, .. }) if f.is_ink() => {
-                        Some(PlacedInk { pos, rect: *rect, spin: *spin, freeform: f.clone(), color: *stroke, width: *stroke_width })
-                    }
+                    Some(InlineObject::Shape { shape, .. }) => match &shape.geometry {
+                        Geometry::Lines(l) if l.ink.is_some() => Some(PlacedInk {
+                            pos,
+                            rect: *rect,
+                            spin: *spin,
+                            lines: l.clone(),
+                            color: top_paint(&shape.stroke.paints).map(Fill::main_color),
+                            width: shape.stroke.width as f32,
+                        }),
+                        _ => None,
+                    },
                     _ => None,
                 }
             }
@@ -386,19 +453,31 @@ pub fn ink_at(s: &mut Session, page: usize, x: f32, y: f32) -> Option<Pos> {
     }
     let layout = s.layout();
     ink_on(s, &layout, page).into_iter().rev().find_map(|k| {
-        let reach = (if k.width.is_finite() { k.width.clamp(0.0, MAX_WIDTH) } else { 1.0 }) / 2.0 + ERASE_SLOP;
+        let reach = (if k.width.is_finite() {
+            k.width.clamp(0.0, MAX_WIDTH)
+        } else {
+            1.0
+        }) / 2.0
+            + ERASE_SLOP;
         // A turned stroke is drawn turned about its frame's centre: test the point turned back
         // into the stroke's own frame (a turn keeps distances, so the reach holds).
         let r = k.rect;
         let (u, v) = k.spin.unapply(r.x + r.w / 2.0, r.y + r.h / 2.0, x, y);
-        k.freeform.distance(r.x, r.y, r.w, r.h, u, v).filter(|d| *d <= reach).map(|_| k.pos)
+        k.lines
+            .distance([r.x, r.y, r.w, r.h], u, v)
+            .filter(|d| *d <= reach)
+            .map(|_| k.pos)
     })
 }
 
 fn page_param(s: &mut Session, v: &Value) -> Result<(usize, Arc<DocLayout>), CmdError> {
-    let page = p::u64(v, "page").ok_or_else(|| CmdError::Params("`page` (0-based) is required".into()))?;
+    let page =
+        p::u64(v, "page").ok_or_else(|| CmdError::Params("`page` (0-based) is required".into()))?;
     let layout = s.layout();
-    let page = usize::try_from(page).ok().filter(|i| *i < layout.pages.len()).ok_or_else(|| CmdError::Params(format!("no page {page}")))?;
+    let page = usize::try_from(page)
+        .ok()
+        .filter(|i| *i < layout.pages.len())
+        .ok_or_else(|| CmdError::Params(format!("no page {page}")))?;
     Ok((page, layout))
 }
 
@@ -422,7 +501,8 @@ fn points_param(v: &Value, max: usize, pw: f32, ph: f32) -> Result<Vec<[f32; 2]>
 fn erase(s: &mut Session, v: &Value) -> CmdResult {
     let (page, _) = page_param(s, v)?;
     let (x, y) = (p::req_f32(v, "x")?, p::req_f32(v, "y")?);
-    let pos = ink_at(s, page, x, y).ok_or_else(|| CmdError::Failed("no ink stroke there".into()))?;
+    let pos =
+        ink_at(s, page, x, y).ok_or_else(|| CmdError::Failed("no ink stroke there".into()))?;
     delete_object(s, &pos)?;
     Ok(json!({"erased": pos_json(&pos)}))
 }
@@ -430,7 +510,13 @@ fn erase(s: &mut Session, v: &Value) -> CmdResult {
 /// Delete the object at `pos`, keeping the text selection on the same text.
 fn delete_object(s: &mut Session, pos: &Pos) -> Result<(), CmdError> {
     let len = OBJ.len_utf8();
-    s.doc.delete_range(pos, &Pos { off: pos.off + len, ..pos.clone() })?;
+    s.doc.delete_range(
+        pos,
+        &Pos {
+            off: pos.off + len,
+            ..pos.clone()
+        },
+    )?;
     for at in [&mut s.sel.anchor, &mut s.sel.focus] {
         if at.story == pos.story && at.path == pos.path && at.off > pos.off {
             at.off = at.off.saturating_sub(len).max(pos.off);
@@ -447,7 +533,7 @@ fn next_order(s: &Session) -> u32 {
         .iter()
         .filter_map(|path| s.doc.para(StoryRef::Body, path))
         .flat_map(|p| p.objects.iter())
-        .filter_map(|o| o.ink().and_then(|f| f.order))
+        .filter_map(|o| o.ink().and_then(|l| l.ink?.order))
         .max()
         .unwrap_or(0);
     latest.saturating_add(1)
@@ -457,7 +543,8 @@ fn next_order(s: &Session) -> u32 {
 fn stroke(s: &mut Session, v: &Value) -> CmdResult {
     let (page, layout) = page_param(s, v)?;
     let tool = match p::str(v, "tool") {
-        Some(t) => InkTool::parse(t).ok_or_else(|| CmdError::Params("`tool` is pen, pencil or highlighter".into()))?,
+        Some(t) => InkTool::parse(t)
+            .ok_or_else(|| CmdError::Params("`tool` is pen, pencil or highlighter".into()))?,
         None => s.view.draw.mode.pen().unwrap_or(InkTool::Pen),
     };
     let set = s.view.draw.settings(tool);
@@ -465,13 +552,23 @@ fn stroke(s: &mut Session, v: &Value) -> CmdResult {
         Some(c) => Rgb::parse(c).ok_or_else(|| CmdError::Params("`color` is RRGGBB".into()))?,
         None => set.color,
     };
-    let width = p::f32(v, "width").filter(|w| w.is_finite()).unwrap_or(set.width).clamp(MIN_WIDTH, MAX_WIDTH);
-    let pg = layout.pages.get(page).ok_or_else(|| CmdError::Params(format!("no page {page}")))?;
+    let width = p::f32(v, "width")
+        .filter(|w| w.is_finite())
+        .unwrap_or(set.width)
+        .clamp(MIN_WIDTH, MAX_WIDTH);
+    let pg = layout
+        .pages
+        .get(page)
+        .ok_or_else(|| CmdError::Params(format!("no page {page}")))?;
     let (pw, ph) = (pg.w.max(1.0), pg.h.clamp(1.0, 1e5));
     let pts = points_param(v, MAX_POINTS, pw, ph)?;
-    let first = *pts.first().ok_or_else(|| CmdError::Params("`points` has no usable point".into()))?;
+    let first = *pts
+        .first()
+        .ok_or_else(|| CmdError::Params("`points` has no usable point".into()))?;
     if ink_on(s, &layout, page).len() >= MAX_INK_PER_PAGE {
-        return Err(CmdError::Failed(format!("page {page} already has {MAX_INK_PER_PAGE} ink strokes")));
+        return Err(CmdError::Failed(format!(
+            "page {page} already has {MAX_INK_PER_PAGE} ink strokes"
+        )));
     }
     // The frame: the points' bounds, grown by half the width so the stroke's ends fit.
     let pad = width / 2.0;
@@ -482,21 +579,31 @@ fn stroke(s: &mut Session, v: &Value) -> CmdResult {
     let (fx, fy) = (x0 - pad, y0 - pad);
     let (fw, fh) = ((x1 - x0 + width).max(1.0), (y1 - y0 + width).max(1.0));
     let local: Vec<[f32; 2]> = pts.iter().map(|[x, y]| [x - fx, y - fy]).collect();
-    let wrap = if tool == InkTool::Highlighter { Wrap::BehindText } else { Wrap::InFrontOfText };
+    let wrap = if tool == InkTool::Highlighter {
+        Wrap::BehindText
+    } else {
+        Wrap::InFrontOfText
+    };
     let order = next_order(s);
-    let obj = InlineObject::Shape {
+    let obj = Legacy {
         kind: ShapeKind::Freeform,
-        w: fw,
-        h: fh,
-        fill: None,
         stroke: Some(color),
         stroke_width: width,
-        float: Float { wrap, ..Default::default() },
-        story: None,
-        freeform: Some(Arc::new(Freeform { order: Some(order), ..Freeform::ink(tool, fw, fh, local) })),
-        effects: Default::default(),
-        extra: Default::default(),
-    };
+        freeform: Some(Freeform {
+            order: Some(order),
+            ..Freeform::ink(tool, fw, fh, local)
+        }),
+        ..Default::default()
+    }
+    .into_object(
+        fw,
+        fh,
+        Float {
+            wrap,
+            ..Default::default()
+        },
+        None,
+    );
     let at = place(s, &layout, obj, page, (fx, fy), (first[0], first[1]))?;
     // Ink to Shape: a stroke that looks like a shape becomes it, and a line and a head drawn as two
     // strokes become one arrow (in the same undo step).
@@ -523,15 +630,30 @@ fn stroke(s: &mut Session, v: &Value) -> CmdResult {
 /// Insert floating `obj` with its top-left at `(x, y)` on `page`, anchored to the body paragraph
 /// under `anchor` (positioned from its column and top), or, where no paragraph starts on the
 /// page, to the nearest line and positioned on the page. Returns where its character went.
-fn place(s: &mut Session, layout: &DocLayout, obj: InlineObject, page: usize, (x, y): (f32, f32), anchor: (f32, f32)) -> Result<Pos, CmdError> {
-    let (at, on_page) = match super::objects::anchor_paragraph(&s.doc, layout, page, anchor, StoryRef::Body) {
-        Some(path) => (Pos { story: StoryRef::Body, path, off: 0 }, false),
-        None => (
-            super::objects::nearest_line(layout, page, anchor.1, StoryRef::Body)
-                .ok_or_else(|| CmdError::Params("no text on that page to anchor to".into()))?,
-            true,
-        ),
-    };
+fn place(
+    s: &mut Session,
+    layout: &DocLayout,
+    obj: InlineObject,
+    page: usize,
+    (x, y): (f32, f32),
+    anchor: (f32, f32),
+) -> Result<Pos, CmdError> {
+    let (at, on_page) =
+        match super::objects::anchor_paragraph(&s.doc, layout, page, anchor, StoryRef::Body) {
+            Some(path) => (
+                Pos {
+                    story: StoryRef::Body,
+                    path,
+                    off: 0,
+                },
+                false,
+            ),
+            None => (
+                super::objects::nearest_line(layout, page, anchor.1, StoryRef::Body)
+                    .ok_or_else(|| CmdError::Params("no text on that page to anchor to".into()))?,
+                true,
+            ),
+        };
     s.doc.insert_object(&at, obj, &CharProps::default())?;
     let len = OBJ.len_utf8();
     for p in [&mut s.sel.anchor, &mut s.sel.focus] {
@@ -543,12 +665,20 @@ fn place(s: &mut Session, layout: &DocLayout, obj: InlineObject, page: usize, (x
         (Anchor::Page, ew_geom::Point::new(0.0, 0.0))
     } else {
         s.touch(); // lay out the new object to find where its paragraph puts it
-        let origin = s.layout().object(&at, page).ok_or_else(|| CmdError::Failed("the stroke isn't laid out".into()))?.origin;
+        let origin = s
+            .layout()
+            .object(&at, page)
+            .ok_or_else(|| CmdError::Failed("the stroke isn't laid out".into()))?
+            .origin;
         (Anchor::Paragraph, origin)
     };
     let para = s.doc.para_mut(at.story, &at.path)?;
     if let Some(InlineObject::Shape { float, .. }) = para.object_at_mut(at.off) {
-        float.h_rel = if on_page { Anchor::Page } else { Anchor::Column };
+        float.h_rel = if on_page {
+            Anchor::Page
+        } else {
+            Anchor::Column
+        };
         float.v_rel = rel;
         float.x = x - origin.x;
         float.y = y - origin.y;
@@ -561,12 +691,19 @@ fn place(s: &mut Session, layout: &DocLayout, obj: InlineObject, page: usize, (x
 
 /// The current lasso selection, if the document hasn't changed under it.
 pub fn lasso_selection(s: &Session) -> Option<&LassoSelection> {
-    s.view.draw.lasso.as_ref().filter(|l| l.rev == s.rev() && !l.items.is_empty())
+    s.view
+        .draw
+        .lasso
+        .as_ref()
+        .filter(|l| l.rev == s.rev() && !l.items.is_empty())
 }
 
 /// Keep `sel` selected after the mutating command running now (which bumps the revision once).
 fn keep_lasso(s: &mut Session, sel: LassoSelection) {
-    s.view.draw.lasso = Some(LassoSelection { rev: s.rev().wrapping_add(1), ..sel });
+    s.view.draw.lasso = Some(LassoSelection {
+        rev: s.rev().wrapping_add(1),
+        ..sel
+    });
 }
 
 /// After a command that changed nothing, which puts the revision back from `touched` to `rev`: a
@@ -584,7 +721,9 @@ fn inside(poly: &[[f32; 2]], x: f32, y: f32) -> bool {
     let n = poly.len();
     let mut odd = false;
     for i in 0..n {
-        let (Some(a), Some(b)) = (poly.get(i), poly.get((i + n - 1) % n)) else { continue };
+        let (Some(a), Some(b)) = (poly.get(i), poly.get((i + n - 1) % n)) else {
+            continue;
+        };
         if (a[1] > y) != (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0] {
             odd = !odd;
         }
@@ -604,21 +743,44 @@ fn lasso(s: &mut Session, v: &Value) -> CmdResult {
         return state(s);
     }
     let (page, layout) = page_param(s, v)?;
-    let pg = layout.pages.get(page).ok_or_else(|| CmdError::Params(format!("no page {page}")))?;
+    let pg = layout
+        .pages
+        .get(page)
+        .ok_or_else(|| CmdError::Params(format!("no page {page}")))?;
     let mut poly = points_param(v, MAX_POINTS, pg.w.max(1.0), pg.h.clamp(1.0, 1e5))?;
     if poly.len() > MAX_LASSO_POINTS {
         let step = poly.len().div_ceil(MAX_LASSO_POINTS);
         poly = poly.into_iter().step_by(step).collect();
     }
     if poly.len() < 3 {
-        return Err(CmdError::Params("a lasso loop needs at least three points".into()));
+        return Err(CmdError::Params(
+            "a lasso loop needs at least three points".into(),
+        ));
     }
     let mut items = Vec::new();
     for it in &pg.items {
-        let Placed::Object { rect, spin, story, path, off, .. } = it else { continue };
-        let Some(path) = pg.ids.doc_path(*story, path) else { continue };
-        let pos = Pos { story: *story, path, off: *off };
-        let Some(obj) = s.doc.para_at(&pos).and_then(|p| p.object_at(*off)) else { continue };
+        let Placed::Object {
+            rect,
+            spin,
+            story,
+            path,
+            off,
+            ..
+        } = it
+        else {
+            continue;
+        };
+        let Some(path) = pg.ids.doc_path(*story, path) else {
+            continue;
+        };
+        let pos = Pos {
+            story: *story,
+            path,
+            off: *off,
+        };
+        let Some(obj) = s.doc.para_at(&pos).and_then(|p| p.object_at(*off)) else {
+            continue;
+        };
         let picked = match obj.ink() {
             Some(_) if s.view.hide_ink => false,
             Some(f) => {
@@ -631,22 +793,35 @@ fn lasso(s: &mut Session, v: &Value) -> CmdResult {
                     .map(|[x, y]| <[f32; 2]>::from(spin.apply(cx, cy, x, y)))
                     .collect();
                 let step = pts.len().div_ceil(LASSO_SAMPLES).max(1);
-                let (n, hits) = pts.iter().step_by(step).fold((0usize, 0usize), |(n, h), [x, y]| (n + 1, h + usize::from(inside(&poly, *x, *y))));
+                let (n, hits) = pts
+                    .iter()
+                    .step_by(step)
+                    .fold((0usize, 0usize), |(n, h), [x, y]| {
+                        (n + 1, h + usize::from(inside(&poly, *x, *y)))
+                    });
                 n > 0 && hits * 10 >= n * 6
             }
-            None => obj.frame().is_some() && inside(&poly, rect.x + rect.w / 2.0, rect.y + rect.h / 2.0),
+            None => {
+                obj.frame().is_some() && inside(&poly, rect.x + rect.w / 2.0, rect.y + rect.h / 2.0)
+            }
         };
         if picked && !items.contains(&pos) {
             items.push(pos);
         }
     }
     let selected: Vec<Value> = items.iter().map(pos_json).collect();
-    s.view.draw.lasso = (!items.is_empty()).then(|| LassoSelection { page, items, rev: s.rev() });
+    s.view.draw.lasso = (!items.is_empty()).then(|| LassoSelection {
+        page,
+        items,
+        rev: s.rev(),
+    });
     Ok(json!({"page": page, "count": selected.len(), "selected": selected}))
 }
 
 fn lasso_required(s: &Session) -> Result<LassoSelection, CmdError> {
-    lasso_selection(s).cloned().ok_or_else(|| CmdError::Failed("nothing is selected with the lasso".into()))
+    lasso_selection(s)
+        .cloned()
+        .ok_or_else(|| CmdError::Failed("nothing is selected with the lasso".into()))
 }
 
 /// The lasso selection's bounds on its page in `layout` (the document's current layout), for
@@ -665,7 +840,15 @@ pub fn lasso_bounds(s: &Session, layout: &DocLayout) -> Option<(usize, Rect)> {
 /// Move the lasso-selected drawings by (`dx`, `dy`) points (one undo step).
 fn lasso_move(s: &mut Session, v: &Value) -> CmdResult {
     let sel = lasso_required(s)?;
-    let d = |k: &str| p::req_f32(v, k).map(|d| if d.is_finite() { d.clamp(-MAX_MOVE, MAX_MOVE) } else { 0.0 });
+    let d = |k: &str| {
+        p::req_f32(v, k).map(|d| {
+            if d.is_finite() {
+                d.clamp(-MAX_MOVE, MAX_MOVE)
+            } else {
+                0.0
+            }
+        })
+    };
     let (dx, dy) = (d("dx")?, d("dy")?);
     let mut moved = 0;
     for pos in &sel.items {
@@ -703,7 +886,11 @@ fn lasso_delete(s: &mut Session, _: &Value) -> CmdResult {
     items.dedup();
     let mut deleted = 0;
     for pos in items.iter().rev() {
-        if s.doc.para_at(pos).and_then(|p| p.object_at(pos.off)).is_some() {
+        if s.doc
+            .para_at(pos)
+            .and_then(|p| p.object_at(pos.off))
+            .is_some()
+        {
             delete_object(s, pos)?;
             deleted += 1;
         }
@@ -718,14 +905,21 @@ fn lasso_delete(s: &mut Session, _: &Value) -> CmdResult {
 /// Give the lasso-selected strokes and shapes this outline colour (one undo step).
 fn lasso_color(s: &mut Session, v: &Value) -> CmdResult {
     let sel = lasso_required(s)?;
-    let color = Rgb::parse(p::req_str(v, "color")?).ok_or_else(|| CmdError::Params("`color` is RRGGBB".into()))?;
+    let color = Rgb::parse(p::req_str(v, "color")?)
+        .ok_or_else(|| CmdError::Params("`color` is RRGGBB".into()))?;
     let mut changed = 0;
     for pos in &sel.items {
         let para = s.doc.para_mut(pos.story, &pos.path)?;
         let mut hit = false;
-        if let Some(InlineObject::Shape { stroke, .. }) = para.object_at_mut(pos.off) {
-            *stroke = Some(color);
-            hit = true;
+        if let Some(InlineObject::Shape { shape, w, h, .. }) = para.object_at_mut(pos.off) {
+            let recolour = ShapeEdit::StrokeColour {
+                color: Some(color),
+                transparency: None,
+            };
+            if let Ok(done) = ew_shape::apply(shape, *w, *h, &recolour) {
+                *shape = Arc::new(done.shape);
+                hit = true;
+            }
         }
         if hit {
             para.touch();
@@ -733,7 +927,9 @@ fn lasso_color(s: &mut Session, v: &Value) -> CmdResult {
         }
     }
     if changed == 0 {
-        return Err(CmdError::Failed("nothing selected has an outline to recolour".into()));
+        return Err(CmdError::Failed(
+            "nothing selected has an outline to recolour".into(),
+        ));
     }
     keep_lasso(s, sel);
     Ok(json!({"recolored": changed, "color": color.hex()}))
@@ -747,11 +943,16 @@ fn convert_selection(s: &mut Session, _: &Value) -> CmdResult {
     let sel = lasso_required(s)?;
     let layout = s.layout();
     let pieces = arrow_pieces(s, &layout, sel.page, |pos, _| sel.items.contains(pos));
-    let (mut used, mut heads, mut converted): (Vec<Pos>, Vec<Pos>, Vec<(Pos, &'static str)>) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut used, mut heads, mut converted): (Vec<Pos>, Vec<Pos>, Vec<(Pos, &'static str)>) =
+        (Vec::new(), Vec::new(), Vec::new());
     // Each piece was recognised once; pairing them is cheap geometry, even for a crowded page.
     for line in pieces.iter().filter(|k| k.parts.line.is_some()) {
         for head in pieces.iter().filter(|k| !k.parts.heads.is_empty()) {
-            if line.pos == head.pos || used.contains(&line.pos) || used.contains(&head.pos) || !near(line.rect, head.rect) {
+            if line.pos == head.pos
+                || used.contains(&line.pos)
+                || used.contains(&head.pos)
+                || !near(line.rect, head.rect)
+            {
                 continue;
             }
             if let Some(arrow) = pair_parts(&line.parts, &head.parts) {
@@ -768,23 +969,41 @@ fn convert_selection(s: &mut Session, _: &Value) -> CmdResult {
         }
     }
     if converted.is_empty() {
-        return Err(CmdError::Failed("none of the selected strokes looks like a shape".into()));
+        return Err(CmdError::Failed(
+            "none of the selected strokes looks like a shape".into(),
+        ));
     }
     // The heads went into their arrows; last first, so the earlier ones keep their place.
     heads.sort();
     for pos in heads.iter().rev() {
         delete_object(s, pos)?;
     }
-    let items = sel.items.iter().filter(|p| !heads.contains(p)).map(|p| after_deleting(p, &heads)).collect();
-    let converted: Vec<Value> = converted.iter().map(|(p, name)| json!({"pos": pos_json(&after_deleting(p, &heads)), "shape": name})).collect();
+    let items = sel
+        .items
+        .iter()
+        .filter(|p| !heads.contains(p))
+        .map(|p| after_deleting(p, &heads))
+        .collect();
+    let converted: Vec<Value> = converted
+        .iter()
+        .map(|(p, name)| json!({"pos": pos_json(&after_deleting(p, &heads)), "shape": name}))
+        .collect();
     keep_lasso(s, LassoSelection { items, ..sel });
     Ok(json!({"count": converted.len(), "converted": converted}))
 }
 
 /// Where `pos` is once the objects at `deleted` (none of them `pos`) are gone.
 fn after_deleting(pos: &Pos, deleted: &[Pos]) -> Pos {
-    let before = deleted.iter().filter(|d| d.story == pos.story && d.path == pos.path && d.off < pos.off).count();
-    Pos { off: pos.off.saturating_sub(before.saturating_mul(OBJ.len_utf8())), ..pos.clone() }
+    let before = deleted
+        .iter()
+        .filter(|d| d.story == pos.story && d.path == pos.path && d.off < pos.off)
+        .count();
+    Pos {
+        off: pos
+            .off
+            .saturating_sub(before.saturating_mul(OBJ.len_utf8())),
+        ..pos.clone()
+    }
 }
 
 /// A stroke (or an Ink to Shape line or triangle) on a page that may be one half of a two-stroke
@@ -806,28 +1025,69 @@ fn near(a: Rect, b: Rect) -> bool {
 /// The pieces of two-stroke arrows on `page` that `keep` (given the position and laid-out rect)
 /// accepts: unturned, unflipped pen and pencil strokes, and the open two-point lines and closed
 /// triangles Ink to Shape makes. `keep` runs first, so only kept pieces are recognised.
-fn arrow_pieces(s: &Session, layout: &DocLayout, page: usize, keep: impl Fn(&Pos, &Rect) -> bool) -> Vec<ArrowPiece> {
-    let Some(pg) = layout.pages.get(page) else { return Vec::new() };
+fn arrow_pieces(
+    s: &Session,
+    layout: &DocLayout,
+    page: usize,
+    keep: impl Fn(&Pos, &Rect) -> bool,
+) -> Vec<ArrowPiece> {
+    let Some(pg) = layout.pages.get(page) else {
+        return Vec::new();
+    };
     let mut out = Vec::new();
     for it in &pg.items {
-        let Placed::Object { rect, spin, story, path, off, .. } = it else { continue };
-        let Some(path) = pg.ids.doc_path(*story, path) else { continue };
-        let pos = Pos { story: *story, path, off: *off };
+        let Placed::Object {
+            rect,
+            spin,
+            story,
+            path,
+            off,
+            ..
+        } = it
+        else {
+            continue;
+        };
+        let Some(path) = pg.ids.doc_path(*story, path) else {
+            continue;
+        };
+        let pos = Pos {
+            story: *story,
+            path,
+            off: *off,
+        };
         if !spin.is_identity() || !keep(&pos, rect) {
             continue;
         }
-        let Some(InlineObject::Shape { kind, freeform: Some(f), float, .. }) = s.doc.para_at(&pos).and_then(|p| p.object_at(*off)) else { continue };
-        let Some(fp) = f.paths.first().filter(|_| f.paths.len() == 1) else { continue };
-        let pen = matches!(f.ink, Some(InkTool::Pen | InkTool::Pencil)) && !s.view.hide_ink;
-        let shape = f.ink.is_none() && *kind == ShapeKind::Freeform && matches!((fp.pts.len(), fp.closed), (2, false) | (3, true));
+        let Some(InlineObject::Shape { shape, float, .. }) =
+            s.doc.para_at(&pos).and_then(|p| p.object_at(*off))
+        else {
+            continue;
+        };
+        let Geometry::Lines(f) = &shape.geometry else {
+            continue;
+        };
+        let Some(fp) = f.paths.first().filter(|_| f.paths.len() == 1) else {
+            continue;
+        };
+        let tool = f.ink.map(|i| i.tool);
+        let pen = matches!(tool, Some(InkTool::Pen | InkTool::Pencil)) && !s.view.hide_ink;
+        let shape = tool.is_none() && matches!((fp.pts.len(), fp.closed), (2, false) | (3, true));
         if !(pen || shape) || float.rot != 0.0 || float.flip_h || float.flip_v {
             continue;
         }
-        let Some((mut pts, closed)) = f.placed(rect.x, rect.y, rect.w, rect.h).into_iter().next() else { continue };
+        let Some((mut pts, closed)) = f.placed(rect.x, rect.y, rect.w, rect.h).into_iter().next()
+        else {
+            continue;
+        };
         if closed && let Some(&first) = pts.first() {
             pts.push(first);
         }
-        out.push(ArrowPiece { pos, rect: *rect, order: f.order, parts: arrow_parts(&pts) });
+        out.push(ArrowPiece {
+            pos,
+            rect: *rect,
+            order: f.ink.and_then(|i| i.order),
+            parts: arrow_parts(&pts),
+        });
     }
     out
 }
@@ -838,10 +1098,16 @@ fn arrow_pieces(s: &Session, layout: &DocLayout, page: usize, keep: impl Fn(&Pos
 fn pair_with_neighbour(s: &mut Session, page: usize, new: &Pos) -> Result<Option<Pos>, CmdError> {
     s.touch(); // lay out the new stroke where it was just placed
     let layout = s.layout();
-    let Some(mine) = layout.object(new, page).map(|o| o.rect) else { return Ok(None) };
+    let Some(mine) = layout.object(new, page).map(|o| o.rect) else {
+        return Ok(None);
+    };
     // Only the new stroke and its neighbours are recognised, not the whole page.
-    let mut pieces = arrow_pieces(s, &layout, page, |pos, rect| pos == new || near(mine, *rect));
-    let Some(at) = pieces.iter().position(|k| k.pos == *new) else { return Ok(None) };
+    let mut pieces = arrow_pieces(s, &layout, page, |pos, rect| {
+        pos == new || near(mine, *rect)
+    });
+    let Some(at) = pieces.iter().position(|k| k.pos == *new) else {
+        return Ok(None);
+    };
     let me = pieces.swap_remove(at);
     // The most recently drawn first (ink records its drawing order; shapes and ink from files
     // don't, and come after, latest on the page first), so the winner doesn't depend on layout.
@@ -851,7 +1117,10 @@ fn pair_with_neighbour(s: &mut Session, page: usize, new: &Pos) -> Result<Option
             if let Some(arrow) = pair_parts(&line.parts, &head.parts) {
                 set_shape(s, &line.pos, &local_to(&arrow, line.rect))?;
                 delete_object(s, &head.pos)?;
-                return Ok(Some(after_deleting(&line.pos, std::slice::from_ref(&head.pos))));
+                return Ok(Some(after_deleting(
+                    &line.pos,
+                    std::slice::from_ref(&head.pos),
+                )));
             }
         }
     }
@@ -862,12 +1131,30 @@ fn pair_with_neighbour(s: &mut Session, page: usize, new: &Pos) -> Result<Option
 fn local_to(shape: &InkShape, rect: Rect) -> InkShape {
     let m = |[x, y]: [f32; 2]| [x - rect.x, y - rect.y];
     match shape {
-        InkShape::Arrow { a, b, head_at_end, head_at_start } => {
-            InkShape::Arrow { a: m(*a), b: m(*b), head_at_end: *head_at_end, head_at_start: *head_at_start }
-        }
+        InkShape::Arrow {
+            a,
+            b,
+            head_at_end,
+            head_at_start,
+        } => InkShape::Arrow {
+            a: m(*a),
+            b: m(*b),
+            head_at_end: *head_at_end,
+            head_at_start: *head_at_start,
+        },
         InkShape::Line { a, b } => InkShape::Line { a: m(*a), b: m(*b) },
-        InkShape::Rectangle { x, y, w, h } => InkShape::Rectangle { x: x - rect.x, y: y - rect.y, w: *w, h: *h },
-        InkShape::Ellipse { x, y, w, h } => InkShape::Ellipse { x: x - rect.x, y: y - rect.y, w: *w, h: *h },
+        InkShape::Rectangle { x, y, w, h } => InkShape::Rectangle {
+            x: x - rect.x,
+            y: y - rect.y,
+            w: *w,
+            h: *h,
+        },
+        InkShape::Ellipse { x, y, w, h } => InkShape::Ellipse {
+            x: x - rect.x,
+            y: y - rect.y,
+            w: *w,
+            h: *h,
+        },
         InkShape::Polygon(c) => InkShape::Polygon(c.iter().copied().map(m).collect()),
     }
 }
@@ -876,16 +1163,29 @@ fn local_to(shape: &InkShape, rect: Rect) -> InkShape {
 /// where it was drawn. `None` (nothing changed) when it isn't a pen or pencil stroke, it is
 /// turned or flipped, or it doesn't look like a shape.
 fn convert_at(s: &mut Session, pos: &Pos) -> Result<Option<&'static str>, CmdError> {
-    let Some(InlineObject::Shape { w, h, float, freeform, .. }) = s.doc.para_at(pos).and_then(|p| p.object_at(pos.off)) else { return Ok(None) };
-    let Some(f) = freeform.as_deref().filter(|f| matches!(f.ink, Some(InkTool::Pen | InkTool::Pencil)) && f.paths.len() == 1) else {
+    let Some(InlineObject::Shape {
+        w, h, float, shape, ..
+    }) = s.doc.para_at(pos).and_then(|p| p.object_at(pos.off))
+    else {
         return Ok(None);
     };
+    let Geometry::Lines(f) = &shape.geometry else {
+        return Ok(None);
+    };
+    let pen = matches!(f.ink.map(|i| i.tool), Some(InkTool::Pen | InkTool::Pencil));
+    if !pen || f.paths.len() != 1 {
+        return Ok(None);
+    }
     if float.rot != 0.0 || float.flip_h || float.flip_v {
         return Ok(None);
     }
     // The stroke in its frame's own points (the frame may have been resized since).
-    let Some((pts, _)) = f.placed(0.0, 0.0, *w, *h).into_iter().next() else { return Ok(None) };
-    let Some(found) = recognise(&pts) else { return Ok(None) };
+    let Some((pts, _)) = f.placed(0.0, 0.0, *w, *h).into_iter().next() else {
+        return Ok(None);
+    };
+    let Some(found) = recognise(&pts) else {
+        return Ok(None);
+    };
     set_shape(s, pos, &found)?;
     Ok(Some(found.name()))
 }
@@ -894,14 +1194,26 @@ fn convert_at(s: &mut Session, pos: &Pos) -> Result<Option<&'static str>, CmdErr
 /// colour and thickness, where it is.
 fn set_shape(s: &mut Session, pos: &Pos, found: &InkShape) -> Result<(), CmdError> {
     let para = s.doc.para_mut(pos.story, &pos.path)?;
-    let Some(InlineObject::Shape { kind, w, h, fill, float, freeform, extra, .. }) = para.object_at_mut(pos.off) else {
+    let Some(InlineObject::Shape {
+        w, h, float, shape, ..
+    }) = para.object_at_mut(pos.off)
+    else {
         return Err(CmdError::Failed("no drawing there".into()));
     };
     let [bx, by, bw, bh] = found.bounds();
     let (bw, bh) = (bw.max(1.0), bh.max(1.0));
     let outline = |pts: Vec<[f32; 2]>, closed: bool| {
-        Some(Arc::new(Freeform { w: bw, h: bh, paths: vec![FreePath { pts, closed }], ..Default::default() }.sanitized()))
+        Some(
+            Freeform {
+                w: bw,
+                h: bh,
+                paths: vec![FreePath { pts, closed }],
+                ..Default::default()
+            }
+            .sanitized(),
+        )
     };
+    let mut extra = LegacyExtra::default();
     let local = |c: &[[f32; 2]]| c.iter().map(|[x, y]| [x - bx, y - by]).collect::<Vec<_>>();
     let (new_kind, geometry) = match found {
         InkShape::Rectangle { .. } => (ShapeKind::Rectangle, None),
@@ -909,7 +1221,12 @@ fn set_shape(s: &mut Session, pos: &Pos, found: &InkShape) -> Result<(), CmdErro
         InkShape::Line { a, b } => (ShapeKind::Freeform, outline(local(&[*a, *b]), false)),
         InkShape::Polygon(c) => (ShapeKind::Freeform, outline(local(c), true)),
         // A straight connector runs from its frame's top-left to bottom-right; flips turn it.
-        InkShape::Arrow { a, b, head_at_end, head_at_start } => {
+        InkShape::Arrow {
+            a,
+            b,
+            head_at_end,
+            head_at_start,
+        } => {
             float.flip_h = b[0] < a[0];
             float.flip_v = b[1] < a[1];
             extra.arrow_end = *head_at_end;
@@ -917,11 +1234,23 @@ fn set_shape(s: &mut Session, pos: &Pos, found: &InkShape) -> Result<(), CmdErro
             (ShapeKind::StraightConnector, None)
         }
     };
-    *kind = new_kind;
-    *freeform = geometry;
-    *fill = None;
+    let color = top_paint(&shape.stroke.paints).map(Fill::main_color);
+    let (drawn, _) = Shape::from_legacy(
+        new_kind,
+        None,
+        color,
+        shape.stroke.width as f32,
+        geometry.as_ref(),
+        shape.effects,
+        &extra,
+    );
+    *shape = Arc::new(drawn);
     let [_, _, raw_w, raw_h] = found.bounds();
-    (*w, *h) = if matches!(found, InkShape::Arrow { .. }) { (raw_w, raw_h) } else { (bw, bh) };
+    (*w, *h) = if matches!(found, InkShape::Arrow { .. }) {
+        (raw_w, raw_h)
+    } else {
+        (bw, bh)
+    };
     float.x += bx;
     float.y += by;
     para.touch();
@@ -937,16 +1266,21 @@ pub fn strokes_in_drawing_order(s: &mut Session) -> Vec<(usize, PlacedInk)> {
         return Vec::new();
     }
     let layout = s.layout();
-    let mut all: Vec<(usize, PlacedInk)> =
-        (0..layout.pages.len()).flat_map(|page| ink_on(s, &layout, page).into_iter().map(move |k| (page, k))).collect();
-    all.sort_by_key(|(_, k)| k.freeform.order.unwrap_or(0));
+    let mut all: Vec<(usize, PlacedInk)> = (0..layout.pages.len())
+        .flat_map(|page| ink_on(s, &layout, page).into_iter().map(move |k| (page, k)))
+        .collect();
+    all.sort_by_key(|(_, k)| k.lines.ink.and_then(|i| i.order).unwrap_or(0));
     all
 }
 
 /// Start or stop Ink Replay; the strokes in the order they'll be replayed.
 fn replay(s: &mut Session, v: &Value) -> CmdResult {
     let on = p::bool(v, "value").unwrap_or(!s.view.draw.replay);
-    let strokes = if on { strokes_in_drawing_order(s) } else { Vec::new() };
+    let strokes = if on {
+        strokes_in_drawing_order(s)
+    } else {
+        Vec::new()
+    };
     if on && strokes.is_empty() {
         return Err(CmdError::Failed("there is no ink to replay".into()));
     }
@@ -958,7 +1292,7 @@ fn replay(s: &mut Session, v: &Value) -> CmdResult {
         .iter()
         .map(|(page, k)| {
             // EasyWriter engine-page-tools: `paths` (page points), `color` and `width`, so the page area replays the strokes.
-            json!({"page": page, "pos": pos_json(&k.pos), "order": k.freeform.order, "tool": k.freeform.ink.map(InkTool::name), "points": k.freeform.paths.iter().map(|p| p.pts.len()).sum::<usize>(),
+            json!({"page": page, "pos": pos_json(&k.pos), "order": k.lines.ink.and_then(|i| i.order), "tool": k.lines.ink.map(|i| i.tool.name()), "points": k.lines.paths.iter().map(|p| p.pts.len()).sum::<usize>(),
                 "paths": k.paths(), "color": k.color.map(|c| c.hex()), "width": k.width})
         })
         .collect();

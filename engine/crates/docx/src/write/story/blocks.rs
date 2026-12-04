@@ -1,5 +1,7 @@
 use super::toc::written_toc_span;
-use super::{Block, Blocks, CharProps, MAX_DEPTH, PartRels, Table, W, Writer, tblpr, tcpr, trpr, twips};
+use super::{
+    Block, Blocks, CharProps, MAX_DEPTH, PartRels, Table, W, Writer, tblpr, tcpr, trpr, twips,
+};
 
 impl Writer<'_> {
     fn write_trailing_para(&mut self, w: &mut W, depth: usize) {
@@ -36,7 +38,12 @@ impl Writer<'_> {
                     self.para(w, p, rels, top, depth);
                 }
                 Block::Table(t) => self.table(w, t, rels, depth),
-                Block::Container(c) => self.table(w, &c.to_word_table(self.doc.last_section.text_width()), rels, depth),
+                Block::Container(c) => self.table(
+                    w,
+                    &c.to_word_table(self.doc.last_section.text_width()),
+                    rels,
+                    depth,
+                ),
             }
             self.update_toc_after_block(i, toc, &mut toc_field_open, w);
             for _ in 0..plan.closes.get(i).copied().unwrap_or(0) {
@@ -55,7 +62,10 @@ impl Writer<'_> {
     pub(super) fn moves_of(&self, props: &CharProps) -> Vec<(u32, bool)> {
         [(props.del, false), (props.ins, true)]
             .into_iter()
-            .filter_map(|(r, to)| r.filter(|r| self.doc.move_name(Some(*r)).is_some()).map(|r| (r, to)))
+            .filter_map(|(r, to)| {
+                r.filter(|r| self.doc.move_name(Some(*r)).is_some())
+                    .map(|r| (r, to))
+            })
             .collect()
     }
 
@@ -67,23 +77,49 @@ impl Writer<'_> {
         while k < self.open_moves.len() {
             match self.open_moves.get(k) {
                 Some((rev, id, to)) if !want.contains(&(*rev, *to)) => {
-                    w.empty(if *to { "w:moveToRangeEnd" } else { "w:moveFromRangeEnd" }, &[("w:id", id)]);
+                    w.empty(
+                        if *to {
+                            "w:moveToRangeEnd"
+                        } else {
+                            "w:moveFromRangeEnd"
+                        },
+                        &[("w:id", id)],
+                    );
                     self.open_moves.remove(k);
                 }
                 _ => k += 1,
             }
         }
         for &(rev, to) in want {
-            if self.open_moves.iter().any(|(r, _, t)| *r == rev && *t == to) {
+            if self
+                .open_moves
+                .iter()
+                .any(|(r, _, t)| *r == rev && *t == to)
+            {
                 continue;
             }
             let name = self.doc.move_name(Some(rev)).unwrap_or("").to_string();
             let (id, author, date) = self.rev_attrs(rev);
-            let tag = if to { "w:moveToRangeStart" } else { "w:moveFromRangeStart" };
-            if date.is_empty() {
-                w.empty(tag, &[("w:id", &id), ("w:name", &name), ("w:author", &author)]);
+            let tag = if to {
+                "w:moveToRangeStart"
             } else {
-                w.empty(tag, &[("w:id", &id), ("w:name", &name), ("w:author", &author), ("w:date", &date)]);
+                "w:moveFromRangeStart"
+            };
+            if date.is_empty() {
+                w.empty(
+                    tag,
+                    &[("w:id", &id), ("w:name", &name), ("w:author", &author)],
+                );
+            } else {
+                w.empty(
+                    tag,
+                    &[
+                        ("w:id", &id),
+                        ("w:name", &name),
+                        ("w:author", &author),
+                        ("w:date", &date),
+                    ],
+                );
             }
             self.open_moves.push((rev, id, to));
         }
@@ -95,10 +131,17 @@ impl Writer<'_> {
             return;
         }
         w.open("w:tbl", &[]);
-        let chg = t.props.fmt_change.as_ref().map(|c| self.change_attrs(c.rev));
+        let chg = t
+            .props
+            .fmt_change
+            .as_ref()
+            .map(|c| self.change_attrs(c.rev));
         tblpr(w, &t.props, chg.as_ref(), &self.doc.styles);
         // What a side a row's exceptions leave out reads as: the table's own margins.
-        let own = t.props.cell_margins.unwrap_or_else(|| crate::read::margin_fill(&self.doc.styles, &t.props));
+        let own = t
+            .props
+            .cell_margins
+            .unwrap_or_else(|| crate::read::margin_fill(&self.doc.styles, &t.props));
         w.open("w:tblGrid", &[]);
         let cols = t.cols().clamp(1, 63);
         for g in 0..cols {
@@ -115,7 +158,11 @@ impl Writer<'_> {
                 open_rows += 1;
             }
             w.open("w:tr", &[]);
-            let chg = r.props.fmt_change.as_ref().map(|c| self.change_attrs(c.rev));
+            let chg = r
+                .props
+                .fmt_change
+                .as_ref()
+                .map(|c| self.change_attrs(c.rev));
             trpr(w, &r.props, chg.as_ref(), own);
             let mut open_cells = 0u32;
             for c in &r.cells {
@@ -124,7 +171,11 @@ impl Writer<'_> {
                     open_cells += 1;
                 }
                 w.open("w:tc", &[]);
-                let chg = c.props.fmt_change.as_ref().map(|c| self.change_attrs(c.rev));
+                let chg = c
+                    .props
+                    .fmt_change
+                    .as_ref()
+                    .map(|c| self.change_attrs(c.rev));
                 tcpr(w, &c.props, chg.as_ref());
                 self.blocks(w, &c.blocks, rels, false, depth + 1);
                 w.close("w:tc");

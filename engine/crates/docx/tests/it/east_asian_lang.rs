@@ -9,7 +9,10 @@ fn docx(body: &str, styles: Option<&str>) -> Vec<u8> {
     let doc = format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{body}</w:body></w:document>"#
     );
-    let mut parts = vec![("_rels/.rels", root.to_string()), ("word/document.xml", doc)];
+    let mut parts = vec![
+        ("_rels/.rels", root.to_string()),
+        ("word/document.xml", doc),
+    ];
     if let Some(s) = styles {
         parts.push(("word/_rels/document.xml.rels", doc_rels.to_string()));
         parts.push((
@@ -19,7 +22,8 @@ fn docx(body: &str, styles: Option<&str>) -> Vec<u8> {
     }
     let mut zw = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     for (name, xml) in &parts {
-        zw.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+        zw.start_file(*name, zip::write::SimpleFileOptions::default())
+            .unwrap();
         zw.write_all(xml.as_bytes()).unwrap();
     }
     zw.finish().unwrap().into_inner()
@@ -40,7 +44,10 @@ fn run(text: &str, rpr: &str) -> String {
 fn east_asian_lang_survives_a_save() {
     let body = format!(
         r#"<w:p>{}{}</w:p>"#,
-        run("Hello", r#"<w:lang w:val="en-US" w:eastAsia="ja-JP" w:bidi="ar-SA"/>"#),
+        run(
+            "Hello",
+            r#"<w:lang w:val="en-US" w:eastAsia="ja-JP" w:bidi="ar-SA"/>"#
+        ),
         run("中文", r#"<w:lang w:eastAsia="zh-CN"/>"#)
     );
     let d = ew_docx::read(&docx(&body, None)).unwrap();
@@ -71,9 +78,11 @@ fn east_asian_lang_survives_a_save() {
 
 #[test]
 fn east_asian_lang_style_and_whitespace_trim() {
-    let styles =
-        r#"<w:style w:type="character" w:styleId="CJKLang"><w:name w:val="CJK Language"/><w:rPr><w:lang w:eastAsia="  ko-KR  "/></w:rPr></w:style>"#;
-    let body = format!(r#"<w:p>{}</w:p>"#, run("한국어", r#"<w:rStyle w:val="CJKLang"/>"#));
+    let styles = r#"<w:style w:type="character" w:styleId="CJKLang"><w:name w:val="CJK Language"/><w:rPr><w:lang w:eastAsia="  ko-KR  "/></w:rPr></w:style>"#;
+    let body = format!(
+        r#"<w:p>{}</w:p>"#,
+        run("한국어", r#"<w:rStyle w:val="CJKLang"/>"#)
+    );
     let d = ew_docx::read(&docx(&body, Some(styles))).unwrap();
 
     let style = d.styles.get("CJKLang").unwrap();

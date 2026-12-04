@@ -3,7 +3,9 @@
 //!
 //! - Kinsoku on (the default): no line starts with closing East Asian punctuation (、。，）」…)
 //!   and none ends with opening punctuation (（「【…). UAX #14 already forbids most of these
-//!   breaks; the lists make sure of it for the standard Japanese/Chinese sets.
+//!   breaks; the lists make sure of it for the standard Japanese/Chinese sets. A document whose
+//!   level ([`Kinsoku`]) is not `Unicode` decides every break between two East Asian characters
+//!   by its two lists alone.
 //! - Kinsoku off: a line may break between any two East Asian characters, punctuation included.
 //! - Word wrap off: Latin words may break at any character.
 //! - Automatic spacing (`autoSpaceDE`, `autoSpaceDN`): which neighbouring characters get room
@@ -12,6 +14,7 @@
 //! Only East Asian characters are in the lists, and the extra breaks need letters on both sides,
 //! so text with no East Asian characters breaks exactly as before unless word wrap is off.
 
+use ew_doc::Kinsoku;
 use unicode_segmentation::UnicodeSegmentation;
 
 /// East Asian characters a line may not start with: closing brackets and quotes, the
@@ -40,13 +43,40 @@ pub fn is_east_asian(c: char) -> bool {
         | 0x20000..=0x3FFFF) // supplementary ideographs
 }
 
+/// Whether `c` is one of the characters a strict level adds to the no-start list: UAX #14's class CJ (Unicode 15.0 in
+/// unicode-linebreak 0.1.5), the small kana and the prolonged sound marks, which UAX #14 keeps off a line's start under strict
+/// breaking.
+fn strict_start(c: char) -> bool {
+    unicode_linebreak::break_property(c as u32)
+        == unicode_linebreak::BreakClass::ConditionalJapaneseStarter
+}
+
 /// Adjust the break opportunities `opps` (byte offsets into `text`: a line may start there) for
-/// the paragraph's kinsoku and word-wrap settings. The result is sorted and has no duplicates.
-pub fn apply(text: &str, opps: &mut Vec<usize>, kinsoku: bool, word_wrap: bool) {
+/// the document's line break `level` and the paragraph's kinsoku and word-wrap settings. The
+/// result is sorted and has no duplicates.
+pub fn apply(text: &str, opps: &mut Vec<usize>, level: &Kinsoku, kinsoku: bool, word_wrap: bool) {
     let next_char = |i: usize| text.get(i..).and_then(|t| t.chars().next());
     let prev_char = |i: usize| text.get(..i).and_then(|t| t.chars().next_back());
     if kinsoku {
-        opps.retain(|&i| !next_char(i).is_some_and(|c| NO_START.contains(c)) && !prev_char(i).is_some_and(|c| NO_END.contains(c)));
+        let (no_start, no_end): (&str, &str) = match level {
+            Kinsoku::Custom { no_start, no_end } => (no_start, no_end),
+            Kinsoku::Unicode | Kinsoku::Standard | Kinsoku::Strict => (NO_START, NO_END),
+        };
+        let strict = *level == Kinsoku::Strict;
+        if !level.is_unicode() {
+            // Between any two East Asian characters, whole graphemes, before the lists remove some.
+            for (i, g) in text.grapheme_indices(true).skip(1) {
+                if g.chars().next().is_some_and(is_east_asian)
+                    && prev_char(i).is_some_and(is_east_asian)
+                {
+                    opps.push(i);
+                }
+            }
+        }
+        opps.retain(|&i| {
+            !next_char(i).is_some_and(|c| no_start.contains(c) || (strict && strict_start(c)))
+                && !prev_char(i).is_some_and(|c| no_end.contains(c))
+        });
     } else {
         // Between any two East Asian characters.
         for (i, c) in text.char_indices().skip(1) {
@@ -58,7 +88,11 @@ pub fn apply(text: &str, opps: &mut Vec<usize>, kinsoku: bool, word_wrap: bool) 
     if !word_wrap {
         // Between any two letters or digits that are not East Asian (whole graphemes, so accents
         // stay with their letters).
-        let latin = |g: &str| g.chars().next().is_some_and(|c| c.is_alphanumeric() && !is_east_asian(c));
+        let latin = |g: &str| {
+            g.chars()
+                .next()
+                .is_some_and(|c| c.is_alphanumeric() && !is_east_asian(c))
+        };
         let mut prev: Option<&str> = None;
         for (i, g) in text.grapheme_indices(true) {
             if prev.is_some_and(latin) && latin(g) {
@@ -110,6 +144,7 @@ fn is_hangul(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{AsianSide, apply, auto_space};
+    use ew_doc::Kinsoku;
 
     #[test]
     fn auto_space_pairs() {
@@ -117,16 +152,41 @@ mod tests {
         assert_eq!(auto_space('A', 'カ', true, true), Some(AsianSide::Right));
         assert_eq!(auto_space('院', '9', true, false), None);
         assert_eq!(auto_space('A', '字', false, true), None);
-        for (a, b) in [('5', '、'), ('、', '8'), ('漢', '%'), ('漢', '한'), ('한', 'A'), ('a', 'b'), ('漢', '字'), ('漢', '１')] {
+        for (a, b) in [
+            ('5', '、'),
+            ('、', '8'),
+            ('漢', '%'),
+            ('漢', '한'),
+            ('한', 'A'),
+            ('a', 'b'),
+            ('漢', '字'),
+            ('漢', '１'),
+        ] {
             assert_eq!(auto_space(a, b, true, true), None, "{a}{b}");
         }
     }
 
+    /// The opportunities inside `text` that a line may start at, under `level`, as byte offsets.
+    fn starts(text: &str, level: &Kinsoku, kinsoku: bool, word_wrap: bool) -> Vec<usize> {
+        let mut opps: Vec<usize> = unicode_linebreak::linebreaks(text)
+            .map(|(i, _)| i)
+            .filter(|&i| i < text.len())
+            .collect();
+        apply(text, &mut opps, level, kinsoku, word_wrap);
+        opps
+    }
+
     /// Where a line may start, as the text from there to the next opportunity.
     fn breaks(text: &str, kinsoku: bool, word_wrap: bool) -> Vec<String> {
-        let mut opps: Vec<usize> = unicode_linebreak::linebreaks(text).map(|(i, _)| i).filter(|&i| i < text.len()).collect();
-        apply(text, &mut opps, kinsoku, word_wrap);
-        opps.iter().map(|&i| text.get(i..).and_then(|t| t.chars().next()).map(String::from).unwrap_or_default()).collect()
+        let opps = starts(text, &Kinsoku::Unicode, kinsoku, word_wrap);
+        opps.iter()
+            .map(|&i| {
+                text.get(i..)
+                    .and_then(|t| t.chars().next())
+                    .map(String::from)
+                    .unwrap_or_default()
+            })
+            .collect()
     }
 
     #[test]
@@ -134,13 +194,22 @@ mod tests {
         let ja = "日本語、「漢字」。テスト";
         let on = breaks(ja, true, true);
         for c in ["、", "」", "。", "漢"] {
-            assert!(!on.iter().any(|s| s == c), "kinsoku: no line starts with {c}: {on:?}");
+            assert!(
+                !on.iter().any(|s| s == c),
+                "kinsoku: no line starts with {c}: {on:?}"
+            );
         }
-        assert!(on.iter().any(|s| s == "「"), "a line may start at an opening bracket: {on:?}");
+        assert!(
+            on.iter().any(|s| s == "「"),
+            "a line may start at an opening bracket: {on:?}"
+        );
         assert!(on.iter().any(|s| s == "テ"), "{on:?}");
         let off = breaks(ja, false, true);
         for c in ["、", "」", "。", "漢"] {
-            assert!(off.iter().any(|s| s == c), "kinsoku off: a line may start with {c}: {off:?}");
+            assert!(
+                off.iter().any(|s| s == c),
+                "kinsoku off: a line may start with {c}: {off:?}"
+            );
         }
         // Latin text: unchanged by kinsoku, broken anywhere without word wrap.
         let en = "Hello wonderful (world), 50%.";
@@ -148,5 +217,66 @@ mod tests {
         assert_eq!(breaks(en, true, true), ["w", "(", "5"]);
         let any = breaks("Hello café", true, false);
         assert_eq!(any, ["e", "l", "l", "o", "c", "a", "f", "é"]);
+    }
+
+    /// One character between two あ: a line may start at byte 3 (the middle character) or 6 (the last あ). Unicode's breaks
+    /// allow only the last あ in the first six; `Standard` lets a line start with a small kana or the prolonged sound mark and
+    /// not with 、, 々 or ？; `Strict` keeps the small kana and the sound mark off a line's start (UAX #14 class CJ); a `Custom`
+    /// level's lists decide alone.
+    #[test]
+    fn each_level_decides_the_breaks_between_east_asian_characters() {
+        let probes = [
+            "あっあ",
+            "あーあ",
+            "あゃあ",
+            "あ、あ",
+            "あ々あ",
+            "あ？あ",
+            "あああ",
+        ];
+        let at = |level: &Kinsoku| -> Vec<Vec<usize>> {
+            probes
+                .iter()
+                .map(|t| starts(t, level, true, true))
+                .collect()
+        };
+        let (last, both): (&[usize], &[usize]) = (&[6], &[3, 6]);
+        assert_eq!(
+            at(&Kinsoku::Unicode),
+            [last, last, last, last, last, last, both],
+            "Unicode"
+        );
+        assert_eq!(
+            at(&Kinsoku::Standard),
+            [both, both, both, last, last, last, both],
+            "Standard"
+        );
+        assert_eq!(
+            at(&Kinsoku::Strict),
+            [last, last, last, last, last, last, both],
+            "Strict"
+        );
+        let open = Kinsoku::Custom {
+            no_start: String::new(),
+            no_end: String::new(),
+        };
+        assert_eq!(at(&open), [both; 7], "Custom with empty lists");
+        let no_a = Kinsoku::Custom {
+            no_start: "あ".into(),
+            no_end: String::new(),
+        };
+        let middle: &[usize] = &[3];
+        assert_eq!(
+            at(&no_a),
+            [middle, middle, middle, middle, middle, middle, &[]],
+            "Custom whose no-start list is あ"
+        );
+        for level in [Kinsoku::Standard, Kinsoku::Strict, no_a] {
+            assert_eq!(
+                starts("あ、あ", &level, false, true),
+                starts("あ、あ", &Kinsoku::Unicode, false, true),
+                "{level:?} with kinsoku off"
+            );
+        }
     }
 }

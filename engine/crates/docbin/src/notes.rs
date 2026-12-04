@@ -12,9 +12,20 @@ const MAX: usize = 10_000;
 /// that steps back would make many notes read the same text again (each one materialised
 /// as its own part), so a story starting before the end of the last one kept is dropped:
 /// every subdocument CP becomes at most one note.
-pub(crate) fn parse_notes(table: &[u8], fib: &crate::fib::Fib, ref_pair: usize, txt_pair: usize) -> Vec<(u32, (u32, u32))> {
-    let refs = fib.pair(ref_pair).and_then(|(fc, lcb)| plc_of(table, fc, lcb, 2)).unwrap_or_default();
-    let txts = fib.pair(txt_pair).and_then(|(fc, lcb)| plc_of(table, fc, lcb, 0)).unwrap_or_default();
+pub(crate) fn parse_notes(
+    table: &[u8],
+    fib: &crate::fib::Fib,
+    ref_pair: usize,
+    txt_pair: usize,
+) -> Vec<(u32, (u32, u32))> {
+    let refs = fib
+        .pair(ref_pair)
+        .and_then(|(fc, lcb)| plc_of(table, fc, lcb, 2))
+        .unwrap_or_default();
+    let txts = fib
+        .pair(txt_pair)
+        .and_then(|(fc, lcb)| plc_of(table, fc, lcb, 0))
+        .unwrap_or_default();
     if txts.len() < 2 {
         return Vec::new();
     }
@@ -67,13 +78,29 @@ pub(crate) enum Mark {
 /// Parse `SttbfBkmk` + `Plcfbkf` + `Plcfbkl` into (cp, event) pairs sorted for a sequential
 /// walk. Hidden bookmarks (leading `_`) are kept: the engine can decide.
 pub(crate) fn parse_bookmarks(table: &[u8], fib: &crate::fib::Fib) -> Vec<(u32, Mark)> {
-    let names = fib.pair(crate::fib::pair::STTBF_BKMK).and_then(|(fc, lcb)| sttb_strings(table, fc, lcb)).unwrap_or_default();
-    let starts = fib.pair(crate::fib::pair::PLCF_BKF).and_then(|(fc, lcb)| plc_of(table, fc, lcb, 4)).unwrap_or_default();
-    let ends = fib.pair(crate::fib::pair::PLCF_BKL).and_then(|(fc, lcb)| plc_of(table, fc, lcb, 2)).unwrap_or_default();
-    let n = starts.len().saturating_sub(1).min(ends.len().saturating_sub(1)).min(names.len()).min(MAX);
+    let names = fib
+        .pair(crate::fib::pair::STTBF_BKMK)
+        .and_then(|(fc, lcb)| sttb_strings(table, fc, lcb))
+        .unwrap_or_default();
+    let starts = fib
+        .pair(crate::fib::pair::PLCF_BKF)
+        .and_then(|(fc, lcb)| plc_of(table, fc, lcb, 4))
+        .unwrap_or_default();
+    let ends = fib
+        .pair(crate::fib::pair::PLCF_BKL)
+        .and_then(|(fc, lcb)| plc_of(table, fc, lcb, 2))
+        .unwrap_or_default();
+    let n = starts
+        .len()
+        .saturating_sub(1)
+        .min(ends.len().saturating_sub(1))
+        .min(names.len())
+        .min(MAX);
     let mut out = Vec::with_capacity(n * 2);
     for i in 0..n {
-        let (Some(&a), Some(&b)) = (starts.get(i), ends.get(i)) else { break };
+        let (Some(&a), Some(&b)) = (starts.get(i), ends.get(i)) else {
+            break;
+        };
         if b < a {
             continue;
         }
@@ -94,7 +121,7 @@ pub(crate) fn parse_bookmarks(table: &[u8], fib: &crate::fib::Fib) -> Vec<(u32, 
 /// Names are kept to 40 characters, but the reader always advances by the stored length.
 fn sttb_strings(table: &[u8], fc: u32, lcb: u32) -> Option<Vec<String>> {
     let b = table.get(fc as usize..(fc as usize).saturating_add(lcb as usize))?;
-    let extended = b.get(0..2)? == [0xFF, 0xFF];
+    let extended = b.get(0..2)? == [0xff, 0xff];
     let head = if extended { 2 } else { 0 };
     let h = b.get(head..head + 4)?;
     let c_data = u16::from_le_bytes([h[0], h[1]]) as usize;
@@ -117,7 +144,9 @@ fn sttb_strings(table: &[u8], fc: u32, lcb: u32) -> Option<Vec<String>> {
             }
         };
         at += unit;
-        let Some(chars) = b.get(at..at + cch * unit) else { break };
+        let Some(chars) = b.get(at..at + cch * unit) else {
+            break;
+        };
         at += cch * unit;
         // The string's extra data must be there too, or the table is cut short.
         if b.get(at..at + cb_extra).is_none() {
@@ -125,9 +154,19 @@ fn sttb_strings(table: &[u8], fc: u32, lcb: u32) -> Option<Vec<String>> {
         }
         at += cb_extra;
         let s: String = if extended {
-            chars.as_chunks::<2>().0.iter().take(40).map(|c| char::from_u32(u16::from_le_bytes(*c) as u32).unwrap_or('\u{FFFD}')).collect()
+            chars
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .take(40)
+                .map(|c| char::from_u32(u16::from_le_bytes(*c) as u32).unwrap_or('\u{FFFD}'))
+                .collect()
         } else {
-            chars.iter().take(40).map(|&c| ew_doc::encoding::cp1252(c)).collect()
+            chars
+                .iter()
+                .take(40)
+                .map(|&c| ew_doc::encoding::cp1252(c))
+                .collect()
         };
         out.push(s);
     }
@@ -139,7 +178,7 @@ mod tests {
     use super::sttb_strings;
 
     fn ext_sttb(names: &[&str], extra: &[u8]) -> Vec<u8> {
-        let mut b = vec![0xFF, 0xFF];
+        let mut b = vec![0xff, 0xff];
         b.extend_from_slice(&(names.len() as u16).to_le_bytes());
         b.extend_from_slice(&(extra.len() as u16).to_le_bytes());
         for n in names {

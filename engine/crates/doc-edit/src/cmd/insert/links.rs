@@ -1,4 +1,7 @@
-use super::{CharProps, CmdError, CmdResult, InlineObject, Pos, Selection, Session, StoryRef, Value, json, p, sel_result};
+use super::{
+    CharProps, CmdError, CmdResult, InlineObject, Pos, Selection, Session, StoryRef, Value, json,
+    p, sel_result,
+};
 
 /// What a link can point to inside the document (Insert › Link › Place in This Document): the top
 /// of the document, its headings (body block, level, text) and its bookmarks, without the hidden
@@ -35,7 +38,10 @@ fn place_target(s: &mut Session, v: &Value) -> Result<Option<(String, String)>, 
         return Ok(Some((format!("#{name}"), name.to_string())));
     }
     if let Some(block) = p::u64(v, "heading") {
-        let Some((i, _, text, lead)) = crate::cmd::references::headings(s).into_iter().find(|h| h.0 as u64 == block) else {
+        let Some((i, _, text, lead)) = crate::cmd::references::headings(s)
+            .into_iter()
+            .find(|h| h.0 as u64 == block)
+        else {
             return Err(CmdError::Params(format!("block {block} is not a heading")));
         };
         let name = crate::cmd::references::toc_bookmark(s, i, lead)?;
@@ -82,7 +88,9 @@ pub(super) fn link(s: &mut Session, v: &Value) -> CmdResult {
 /// or underscores, and is at most 40 characters (#3491). Word allows leading underscores for hidden bookmarks (_Toc, _Ref).
 pub fn bookmark_name_ok(name: &str) -> bool {
     let mut chars = name.chars();
-    chars.next().is_some_and(|c| c.is_alphabetic() || c == '_') && chars.all(|c| c.is_alphanumeric() || c == '_') && name.chars().count() <= 40
+    chars.next().is_some_and(|c| c.is_alphabetic() || c == '_')
+        && chars.all(|c| c.is_alphanumeric() || c == '_')
+        && name.chars().count() <= 40
 }
 
 /// Where bookmark `name` is: see [`bookmark_span`]. `None` when there is no such bookmark.
@@ -94,7 +102,10 @@ pub fn bookmark_range(doc: &ew_doc::Document, name: &str) -> Option<(Pos, Pos)> 
 /// The text of bookmark `name` whose start mark is at `start`: from just after that mark to its
 /// end mark — in a later paragraph when it spans several (the start again when it has no end).
 pub fn bookmark_span(doc: &ew_doc::Document, name: &str, start: &Pos) -> (Pos, Pos) {
-    let from = Pos { off: start.off.saturating_add(ew_doc::para::OBJ.len_utf8()), ..start.clone() };
+    let from = Pos {
+        off: start.off.saturating_add(ew_doc::para::OBJ.len_utf8()),
+        ..start.clone()
+    };
     let end = doc.para_paths(start.story).into_iter().skip_while(|p| *p != start.path).find_map(|path| {
         let para = doc.para(start.story, &path)?;
         let off = para.object_offsets().into_iter().find(|o| {
@@ -111,10 +122,14 @@ pub fn bookmark_span(doc: &ew_doc::Document, name: &str, start: &Pos) -> (Pos, P
 fn remove_bookmark(s: &mut Session, name: &str) -> Result<bool, CmdError> {
     let mark_len = ew_doc::para::OBJ.len_utf8();
     let mut found = false;
-    let stories: Vec<StoryRef> = std::iter::once(StoryRef::Body).chain(s.doc.parts.keys().map(|k| StoryRef::Part(*k))).collect();
+    let stories: Vec<StoryRef> = std::iter::once(StoryRef::Body)
+        .chain(s.doc.parts.keys().map(|k| StoryRef::Part(*k)))
+        .collect();
     for story in stories {
         for path in s.doc.para_paths(story) {
-            let Some(p) = s.doc.para(story, &path) else { continue };
+            let Some(p) = s.doc.para(story, &path) else {
+                continue;
+            };
             let mut marks = Vec::new();
             for off in p.object_offsets() {
                 match p.object_at(off) {
@@ -155,14 +170,22 @@ pub(super) fn delete_bookmark(s: &mut Session, v: &Value) -> CmdResult {
 pub(super) fn bookmark(s: &mut Session, v: &Value) -> CmdResult {
     let name = p::req_str(v, "name")?.trim().to_string();
     if !bookmark_name_ok(&name) {
-        return Err(CmdError::Params("bookmark names start with a letter, have no spaces and at most 40 characters".into()));
+        return Err(CmdError::Params(
+            "bookmark names start with a letter, have no spaces and at most 40 characters".into(),
+        ));
     }
     // Replace an existing bookmark of the same name.
     remove_bookmark(s, &name)?;
     let (a, b) = s.sel.ordered();
     let props = CharProps::default();
-    let end = s.doc.insert_object(&b, InlineObject::BookmarkEnd { name: name.clone() }, &props)?;
-    s.doc.insert_object(&a, InlineObject::BookmarkStart { name: name.clone() }, &props)?;
+    let end = s
+        .doc
+        .insert_object(&b, InlineObject::BookmarkEnd { name: name.clone() }, &props)?;
+    s.doc.insert_object(
+        &a,
+        InlineObject::BookmarkStart { name: name.clone() },
+        &props,
+    )?;
     let _ = end;
     sel_result(s)
 }

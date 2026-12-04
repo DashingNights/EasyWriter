@@ -25,7 +25,9 @@ impl Session {
         for _ in 0..n {
             let i = n - 1 - self.go_back_step % n;
             self.go_back_step = self.go_back_step.wrapping_add(1);
-            let Some(p) = self.edit_marks.get(i) else { continue };
+            let Some(p) = self.edit_marks.get(i) else {
+                continue;
+            };
             let p = self.doc.clamp(p);
             if p != self.sel.focus || n == 1 {
                 return Some(p);
@@ -38,13 +40,19 @@ impl Session {
     /// moved since the block was made).
     pub fn column_segments(&self) -> Option<&[(Pos, Pos)]> {
         // Cells that are one run of the text are an ordinary stream selection.
-        self.column.as_ref().filter(|c| c.sel == self.sel && !c.cells.as_ref().is_some_and(|r| r.stream)).map(|c| c.segments.as_slice())
+        self.column
+            .as_ref()
+            .filter(|c| c.sel == self.sel && !c.cells.as_ref().is_some_and(|r| r.stream))
+            .map(|c| c.segments.as_slice())
     }
 
     /// The ranges selected besides the active one ([`Session::sel`]) while a multiple selection holds, in the order they were
     /// selected; empty for one range.
     pub fn other_ranges(&self) -> &[Selection] {
-        self.multi.as_ref().filter(|m| m.sel == self.sel).map_or(&[], |m| m.others.as_slice())
+        self.multi
+            .as_ref()
+            .filter(|m| m.sel == self.sel)
+            .map_or(&[], |m| m.others.as_slice())
     }
 
     /// Every range of a multiple selection, the active one too, as (start, end) in document order; `None` for one range.
@@ -53,21 +61,31 @@ impl Session {
         if others.is_empty() {
             return None;
         }
-        let mut out: Vec<(Pos, Pos)> = others.iter().chain([&self.sel]).map(Selection::ordered).collect();
+        let mut out: Vec<(Pos, Pos)> = others
+            .iter()
+            .chain([&self.sel])
+            .map(Selection::ordered)
+            .collect();
         out.sort();
         Some(out)
     }
 
     /// The whole table cells selected, if the selection is that (see [`CellRange`]).
     pub fn cell_range(&self) -> Option<&CellRange> {
-        self.column.as_ref().filter(|c| c.sel == self.sel).and_then(|c| c.cells.as_ref())
+        self.column
+            .as_ref()
+            .filter(|c| c.sel == self.sel)
+            .and_then(|c| c.cells.as_ref())
     }
 
     /// The selection as it was made: where a drag, Shift+click or Shift+arrows started and where
     /// the caret went, even when Word's table rule widened it to whole cells or rows (`sel` holds
     /// those).
     pub fn sel_ends(&self) -> &Selection {
-        self.widened.as_ref().filter(|w| w.sel == self.sel).map_or(&self.sel, |w| &w.ends)
+        self.widened
+            .as_ref()
+            .filter(|w| w.sel == self.sel)
+            .map_or(&self.sel, |w| &w.ends)
     }
 
     pub fn selects_whole_story(&self) -> bool {
@@ -78,8 +96,13 @@ impl Session {
 
     /// Whether the caret is in a header or footer.
     pub fn in_header_footer(&self) -> bool {
-        let StoryRef::Part(id) = self.sel.focus.story else { return false };
-        self.doc.parts.get(&id).is_some_and(|p| matches!(p.kind, PartKind::Header | PartKind::Footer))
+        let StoryRef::Part(id) = self.sel.focus.story else {
+            return false;
+        };
+        self.doc
+            .parts
+            .get(&id)
+            .is_some_and(|p| matches!(p.kind, PartKind::Header | PartKind::Footer))
     }
 
     /// Document revision (bumped by every change).
@@ -130,12 +153,30 @@ impl Session {
         }
         // A pattern that can match a paragraph mark is searched in the whole story whatever the span, so one result serves every
         // span: keyed on the span, two views of the session searched the whole body again at each other's event.
-        let span = if crate::cmd::edit::spans_paras(&self.find) { None } else { span };
-        if self.find.highlights.as_ref().is_none_or(|(r, s, _)| *r != self.rev || *s != span) {
-            let found = crate::cmd::edit::search_in(self, StoryRef::Body, span.as_ref().map(|(a, b)| (a, b))).unwrap_or_default();
+        let span = if crate::cmd::edit::spans_paras(&self.find) {
+            None
+        } else {
+            span
+        };
+        if self
+            .find
+            .highlights
+            .as_ref()
+            .is_none_or(|(r, s, _)| *r != self.rev || *s != span)
+        {
+            let found = crate::cmd::edit::search_in(
+                self,
+                StoryRef::Body,
+                span.as_ref().map(|(a, b)| (a, b)),
+            )
+            .unwrap_or_default();
             self.find.highlights = Some((self.rev, span, found));
         }
-        self.find.highlights.as_ref().map(|(_, _, v)| v.as_slice()).unwrap_or(&[])
+        self.find
+            .highlights
+            .as_ref()
+            .map(|(_, _, v)| v.as_slice())
+            .unwrap_or(&[])
     }
 
     /// Whether the markup area beside the page can show balloons: markup shown in Print Layout
@@ -156,13 +197,22 @@ impl Session {
     /// as in Word; so do deletions in headers, footers, notes and text boxes, which get no balloons.
     pub fn revisions_in_balloons(&self) -> bool {
         let m = &self.prefs.markup;
-        self.balloons_shown() && m.balloons == ew_doc_layout::display::BalloonMode::Revisions && m.insertions_deletions
+        self.balloons_shown()
+            && m.balloons == ew_doc_layout::display::BalloonMode::Revisions
+            && m.insertions_deletions
     }
 
     /// Initials for new comments: the ones set in File › Options, else the user name's.
     pub fn user_initials(&self) -> String {
         let set = self.initials.trim();
-        if set.is_empty() { self.author.split_whitespace().filter_map(|w| w.chars().next()).collect() } else { set.to_string() }
+        if set.is_empty() {
+            self.author
+                .split_whitespace()
+                .filter_map(|w| w.chars().next())
+                .collect()
+        } else {
+            set.to_string()
+        }
     }
 
     /// The document's file name and full path for fields (`FILENAME`) and layout context.
@@ -171,7 +221,10 @@ impl Session {
     /// as a filename fallback (#3449).
     pub fn resolved_filenames(&self) -> (String, String) {
         if let Some(path) = &self.path {
-            let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.to_string_lossy().to_string());
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| path.to_string_lossy().to_string());
             let full = path.to_string_lossy().to_string();
             (name, full)
         } else if let Some(name) = &self.file_name {
@@ -248,14 +301,23 @@ impl Session {
     pub fn typing_props(&self) -> CharProps {
         let (a, _) = self.sel.ordered();
         let first = match self.doc.para_at(&a) {
-            Some(p) if self.pending.is_none() && !self.sel.is_collapsed() && a.off < p.len() => Some(p.props_of_char(a.off)),
+            Some(p) if self.pending.is_none() && !self.sel.is_collapsed() && a.off < p.len() => {
+                Some(p.props_of_char(a.off))
+            }
             _ => None,
         };
         let mut c = match first {
             Some(props) => {
                 // The selection is replaced, so the new text isn't part of a link or a note number.
-                let mut out = if props.link.is_some() { props.unlinked() } else { props.clone() };
-                if matches!(out.style.as_deref(), Some("FootnoteReference" | "EndnoteReference")) {
+                let mut out = if props.link.is_some() {
+                    props.unlinked()
+                } else {
+                    props.clone()
+                };
+                if matches!(
+                    out.style.as_deref(),
+                    Some("FootnoteReference" | "EndnoteReference")
+                ) {
                     out.style = None;
                 }
                 out
@@ -272,15 +334,28 @@ impl Session {
             return p.clone();
         }
         let f = &self.sel.focus;
-        let Some(p) = self.doc.para_at(f) else { return CharProps::default() };
+        let Some(p) = self.doc.para_at(f) else {
+            return CharProps::default();
+        };
         let props = p.props_at(f.off);
         // As in Word, text typed at either end of a hyperlink isn't part of it; only typing
         // inside the link extends it.
-        let inside_link = props.link.is_some() && f.off > 0 && f.off < p.len() && p.props_of_char(f.off).link == props.link;
+        let inside_link = props.link.is_some()
+            && f.off > 0
+            && f.off < p.len()
+            && p.props_of_char(f.off).link == props.link;
         // Text typed next to a symbol is in the text's font, not the symbol's (`w:sym`).
-        let mut out = (if props.link.is_some() && !inside_link { props.unlinked() } else { props.clone() }).without_symbol();
+        let mut out = (if props.link.is_some() && !inside_link {
+            props.unlinked()
+        } else {
+            props.clone()
+        })
+        .without_symbol();
         // A footnote or endnote number is raised by its character style; text typed after it is body text.
-        if matches!(out.style.as_deref(), Some("FootnoteReference" | "EndnoteReference")) {
+        if matches!(
+            out.style.as_deref(),
+            Some("FootnoteReference" | "EndnoteReference")
+        ) {
             out.style = None;
         }
         out
@@ -288,7 +363,11 @@ impl Session {
 
     /// Words in the document, as the status bar shows them (see [`Prefs::count_notes`]).
     pub fn word_count(&self) -> usize {
-        if self.prefs.count_notes { self.doc.word_count_including_notes() } else { self.doc.word_count() }
+        if self.prefs.count_notes {
+            self.doc.word_count_including_notes()
+        } else {
+            self.doc.word_count()
+        }
     }
 
     /// Selected plain text.
@@ -296,7 +375,11 @@ impl Session {
         // A column block or whole cells that aren't one run of the text: each piece's own text,
         // a line each, so the status bar and Word Count count those cells only.
         if let Some(segs) = self.column_segments() {
-            return segs.iter().map(|(a, b)| self.doc.copy_range(a.min(b), a.max(b)).plain_text()).collect::<Vec<_>>().join("\n");
+            return segs
+                .iter()
+                .map(|(a, b)| self.doc.copy_range(a.min(b), a.max(b)).plain_text())
+                .collect::<Vec<_>>()
+                .join("\n");
         }
         // Several ranges: each one's text, a line each, in the order they were selected.
         let others = self.other_ranges();
@@ -305,7 +388,12 @@ impl Session {
                 let (a, b) = s.ordered();
                 self.doc.copy_range(&a, &b).plain_text()
             };
-            return others.iter().chain([&self.sel]).map(piece).collect::<Vec<_>>().join("\n");
+            return others
+                .iter()
+                .chain([&self.sel])
+                .map(piece)
+                .collect::<Vec<_>>()
+                .join("\n");
         }
         let (a, b) = self.sel.ordered();
         self.doc.copy_range(&a, &b).plain_text()

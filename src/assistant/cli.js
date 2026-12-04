@@ -59,8 +59,29 @@ const CLIS = {
     }),
     efforts: ['minimal', 'low', 'medium', 'high', 'xhigh'],
   },
+  agy: {
+    label: 'Google AI (Antigravity)', bin: 'agy', npm: '', pathField: 'agyPath', modelField: 'agyModel', effortField: 'agyEffort',
+    dirs: (s) => [
+      path.join(s.home, '.gemini', 'bin'),
+      path.join(s.home, '.local', 'bin'),
+      ...(s.platform === 'win32' ? [path.join(LOCAL, 'Programs', 'Antigravity', 'bin')] : ['/opt/homebrew/bin', '/usr/local/bin']),
+    ],
+    app: () => null,
+    ...(MAC ? {
+      install: 'Install Antigravity CLI, then open Settings again.', installUrl: 'https://antigravity.google/docs/getting-started',
+      login: 'Run agy in Terminal and sign in.',
+    } : {
+      install: 'Install Antigravity CLI, then open Settings again.', installUrl: 'https://antigravity.google/docs/getting-started',
+      login: 'Run agy in a terminal and sign in.',
+    }),
+    efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+  },
 };
 const CLAUDE_MODELS = [['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']]; // aliases of the latest of each
+const AGY_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+const AGY_EFFORT_RE = /-(low|medium|high|xhigh|max)$/i;
+const AGY_LABEL_EFFORT_RE = /\s+\((low|medium|high|xhigh|max)\)$/i;
+const isAgyOrchestrator = (id, label = '') => /orchestrator/i.test(`${id} ${label}`);
 const SIGNED_OUT = /not logged in|log ?in|unauthori[sz]ed|\b401\b|authenticat|api key/i;
 
 const isCli = (id) => Object.hasOwn(CLIS, id);
@@ -72,6 +93,7 @@ const isFile = (f) => !!fs.statSync(f, { throwIfNoEntry: false })?.isFile();
  * codex/codex.exe, maybe in a nested platform package), or null. A .cmd needs a shell, and the prompt and arguments would go
  * through its quoting. */
 function fromShim(id, cmd) {
+  if (!CLIS[id].npm) return null;
   const pkg = path.join(path.dirname(cmd), 'node_modules', ...CLIS[id].npm.split('/'));
   try {
     const hit = fs.readdirSync(pkg, { recursive: true }).find((f) => path.basename(String(f)).toLowerCase() === `${CLIS[id].bin}.exe`);
@@ -102,14 +124,17 @@ function fromLink(file, s) {
   }
 }
 
-/** The executable of CLI `id` on `s` (here()): settings.assistant's custom path when it is a file, else the first on s.PATH (the
- * login shell's PATH, then the app's) or in CLIS.dirs, else the copy an app brings, or null. Windows: an .exe, or the one behind
- * an npm .cmd shim (fromShim); a Mac: an npm-linked codex resolves to its native binary (fromLink). */
-function find(id, custom, s = here()) {
+/** The executable of CLI `id` on `s` (here()): settings.assistant's custom path when it is a file, else `cached` (from the
+ * hidden per-provider profile) when it is still a file, else the first on s.PATH or in CLIS.dirs, else the copy an app brings,
+ * or null. Windows: an .exe, or the one behind an npm .cmd shim (fromShim); a Mac: an npm-linked codex resolves to its native
+ * binary (fromLink). */
+function find(id, custom, s = here(), cached = '') {
   const win = s.platform === 'win32';
   const native = (f) => (win && /\.cmd$/i.test(f) ? fromShim(id, f) : s.platform === 'darwin' && id === 'codex' ? fromLink(f, s) : f);
   const own = str(custom);
   if (own) return isFile(own) ? native(own) : null;
+  const saved = str(cached);
+  if (saved && isFile(saved)) return native(saved);
   const names = win ? [`${CLIS[id].bin}.exe`, `${CLIS[id].bin}.cmd`] : [CLIS[id].bin];
   for (const dir of [...(s.PATH || '').split(path.delimiter).filter(Boolean), ...CLIS[id].dirs(s)]) {
     for (const name of names) {
@@ -164,9 +189,26 @@ const here = () => ({ platform: process.platform, arch: process.arch, home: HOME
 /** The app's env, with the merged PATH on a Mac once the login PATH is read, so a `#!/usr/bin/env node` CLI finds node. */
 const envWithPath = () => (shellPath ? { ...process.env, PATH: here().PATH } : process.env);
 
+/** Prepares an isolated home directory for Antigravity CLI so it skips ~/.gemini/config (no global MCP servers, no cmd.exe
+ * spawns, no user skills) while still authenticating through the OS keyring, and keeps last_check.timestamp fresh so the
+ * background updater does not spawn a detached console process. */
+function ensureAgyHome(homeDir) {
+  const cliDir = path.join(homeDir, '.gemini', 'antigravity-cli');
+  fs.mkdirSync(cliDir, { recursive: true });
+  const stamp = path.join(cliDir, 'last_check.timestamp');
+  const st = fs.statSync(stamp, { throwIfNoEntry: false });
+  if (!st || Date.now() - st.mtimeMs > 12 * 3600 * 1000) {
+    fs.writeFileSync(stamp, '');
+  }
+  return homeDir;
+}
+
+const agyEnvFor = (homeDir) => ({ USERPROFILE: homeDir, HOME: homeDir });
+
 /** Runs `file args` → {code, out, err}, killed after `ms`. */
-const quick = (file, args, ms = 10000) => new Promise((resolve) => {
-  execFile(file, args, { timeout: ms, windowsHide: true, maxBuffer: 1 << 20, env: envWithPath() }, (e, out, err) => resolve({ code: e ? (e.code ?? 1) : 0, out: String(out), err: String(err) }));
+const quick = (file, args, ms = 10000, extraEnv = null) => new Promise((resolve) => {
+  const env = extraEnv ? { ...envWithPath(), ...extraEnv } : envWithPath();
+  execFile(file, args, { timeout: ms, windowsHide: true, maxBuffer: 1 << 20, env }, (e, out, err) => resolve({ code: e ? (e.code ?? 1) : 0, out: String(out), err: String(err) }));
 });
 
 /** Codex's models: its models_cache.json (CODEX_HOME, else ~/.codex) lists the ones the signed-in account can pick. */
@@ -180,8 +222,60 @@ function codexModels() {
   }
 }
 
-/** The sign-in line of `claude auth status --json` or `codex login status` (both local, no model call) → {signedIn, account}. */
+/** Parses `agy models` tab-separated `<slug>\t<label>` lines into grouped base models and their permitted efforts/slugs:
+ * {models: [[id, label]], efforts: string[], modelEfforts: {[id]: string[]}, modelSlugs: {[id]: {[effort]: slug}}}. */
+function parseAgyModels(out) {
+  const order = [];
+  const byId = new Map();
+  const allEfforts = new Set();
+  for (const raw of String(out ?? '').split('\n')) {
+    const line = raw.trim();
+    if (!line || !line.includes('\t')) continue;
+    const [slug, ...rest] = line.split('\t');
+    const id = slug.trim();
+    const label = rest.join('\t').trim() || id;
+    if (!id || isAgyOrchestrator(id, label)) continue;
+    const sm = id.match(AGY_EFFORT_RE);
+    const lm = label.match(AGY_LABEL_EFFORT_RE);
+    if (sm && lm && sm[1].toLowerCase() === lm[1].toLowerCase()) {
+      const effort = sm[1].toLowerCase();
+      const baseId = id.slice(0, -sm[0].length);
+      const baseLabel = label.slice(0, -lm[0].length);
+      if (!byId.has(baseId)) {
+        byId.set(baseId, { id: baseId, label: baseLabel, slugs: {} });
+        order.push(baseId);
+      }
+      byId.get(baseId).slugs[effort] = id;
+      allEfforts.add(effort);
+    } else if (!byId.has(id)) {
+      byId.set(id, { id, label, slugs: null });
+      order.push(id);
+    }
+  }
+  const sortEfforts = (list) => AGY_EFFORTS.filter((e) => list.includes(e));
+  const models = [];
+  const modelEfforts = {};
+  const modelSlugs = {};
+  for (const baseId of order) {
+    const entry = byId.get(baseId);
+    models.push([entry.id, entry.label]);
+    if (entry.slugs) {
+      modelEfforts[entry.id] = sortEfforts(Object.keys(entry.slugs));
+      modelSlugs[entry.id] = entry.slugs;
+    } else {
+      modelEfforts[entry.id] = [];
+    }
+  }
+  return { models, efforts: sortEfforts([...allEfforts]), modelEfforts, modelSlugs };
+}
+
+/** The sign-in line of `claude auth status --json`, `codex login status`, or `agy models` → {signedIn, account}. */
 function signInOf(id, { code, out, err = '' }) {
+  if (id === 'agy') {
+    const parsed = parseAgyModels(out);
+    const signedIn = code === 0 && parsed.models.length > 0 && !SIGNED_OUT.test(`${out}\n${err}`);
+    return { signedIn, account: signedIn ? `${parsed.models.length} models` : '' };
+  }
   if (id === 'codex') {
     const line = `${out}\n${err}`.split('\n').map((l) => l.trim()).find((l) => /logged in/i.test(l)) ?? ''; // codex prints it on stderr
     return { signedIn: code === 0 && !!line && !/not logged in/i.test(line), account: line.replace(/^logged in using /i, '') };
@@ -197,23 +291,48 @@ function signInOf(id, { code, out, err = '' }) {
 const probes = new Map(); // `${id}|${file}` → Promise of the probe, kept a minute (the Settings dialog asks on every edit)
 
 /** CLI `id` with settings.assistant `a` → {id, label, path, version, signedIn, account, state: ready | not_found | signed_out,
- * hint, models: [[id, label]], efforts}. */
-async function probe(id, a = {}, fresh = false) {
+ * hint, models: [[id, label]], efforts, modelEfforts?, modelSlugs?}. Uses the cached executable path in `a.profiles[id].resolvedPath`
+ * (and for `agy`, its cached model list) unless `fresh` is true or a custom path is set. */
+async function probe(id, a = {}, fresh = false, { agyHome } = {}) {
   const c = CLIS[id];
-  await loginPath();
-  const file = find(id, a[c.pathField]);
-  const base = { id, label: c.label, path: file, models: id === 'claude' ? CLAUDE_MODELS : codexModels(), efforts: c.efforts };
+  const custom = str(a[c.pathField]);
+  const prof = a?.profiles?.[id];
+  const cached = fresh || custom ? '' : str(prof?.resolvedPath);
+  if (!custom && !(cached && isFile(cached))) await loginPath();
+  const file = find(id, custom, here(), cached);
+  const base = { id, label: c.label, path: file, models: id === 'claude' ? CLAUDE_MODELS : id === 'codex' ? codexModels() : [], efforts: c.efforts };
   if (!file) return { ...base, version: '', signedIn: false, account: '', state: 'not_found', hint: c.install, url: c.installUrl ?? null };
+  if (id === 'agy' && !fresh && cached && file === cached && Array.isArray(prof?.models) && prof.models.length && prof.version) {
+    return {
+      ...base,
+      version: prof.version,
+      signedIn: true,
+      account: `${prof.models.length} models`,
+      state: 'ready',
+      hint: '',
+      models: prof.models,
+      efforts: prof.efforts?.length ? prof.efforts : c.efforts,
+      modelEfforts: prof.modelEfforts ?? {},
+      modelSlugs: prof.modelSlugs ?? {},
+    };
+  }
   const k = `${id}|${file}`;
   if (fresh || !probes.has(k) || probes.get(k).at < Date.now() - 60000) {
-    const p = Promise.all([quick(file, ['--version']), quick(file, id === 'claude' ? ['auth', 'status', '--json'] : ['login', 'status'])]);
+    const extraEnv = id === 'agy' ? agyEnvFor(ensureAgyHome(agyHome || path.join(os.tmpdir(), 'easywriter-agy-home'))) : null;
+    const statusCall = id === 'claude' ? quick(file, ['auth', 'status', '--json'])
+      : id === 'agy' ? quick(file, ['models'], 15000, extraEnv) : quick(file, ['login', 'status']);
+    const p = Promise.all([quick(file, ['--version'], 10000, extraEnv), statusCall]);
     probes.set(k, { at: Date.now(), p });
   }
   const [v, s] = await probes.get(k).p;
   const version = v.code === 0 ? v.out.trim().split('\n')[0] : '';
   if (!version) return { ...base, version: '', signedIn: false, account: '', state: 'not_found', hint: `${file} did not run. ${c.install}`, url: c.installUrl ?? null };
   const sign = signInOf(id, s);
-  return { ...base, version, ...sign, state: sign.signedIn ? 'ready' : 'signed_out', hint: sign.signedIn ? '' : c.login };
+  const extra = id === 'agy' ? (() => {
+    const parsed = parseAgyModels(s.out);
+    return { models: parsed.models, efforts: parsed.efforts.length ? parsed.efforts : c.efforts, modelEfforts: parsed.modelEfforts, modelSlugs: parsed.modelSlugs };
+  })() : {};
+  return { ...base, ...extra, version, ...sign, state: sign.signedIn ? 'ready' : 'signed_out', hint: sign.signedIn ? '' : c.login };
 }
 
 /** A TOML value for Codex's -c (JSON strings and arrays of strings are valid TOML). */
@@ -259,6 +378,90 @@ function codexArgs({ link, model, effort, system, resume, search = false }) {
     ...(system ? ['-c', `developer_instructions=${toml(system)}`] : []),
   ];
   return resume ? ['exec', 'resume', ...opts, resume, '-'] : ['exec', ...opts, '-'];
+}
+
+/** Resolves an Antigravity (model, effort) pair into {modelArg, effortArg} without triggering agy's slug-vs-effort conflict. */
+function resolveAgyModel(model, effort, modelSlugs = {}, modelEfforts = {}) {
+  const m = str(model);
+  const e = str(effort).toLowerCase();
+  if (!m || isAgyOrchestrator(m)) return { modelArg: '', effortArg: e };
+  const slugs = modelSlugs?.[m];
+  if (slugs) {
+    if (e && slugs[e]) return { modelArg: slugs[e], effortArg: '' };
+    const avail = AGY_EFFORTS.filter((k) => slugs[k]);
+    if (e && avail.length) {
+      const idx = AGY_EFFORTS.indexOf(e);
+      const pick = [...avail].reverse().find((k) => AGY_EFFORTS.indexOf(k) <= idx) || avail[0];
+      return { modelArg: slugs[pick], effortArg: '' };
+    }
+    const def = slugs.medium || slugs.high || slugs[avail[0]] || '';
+    return { modelArg: def, effortArg: '' };
+  }
+  const noEffort = Array.isArray(modelEfforts?.[m]) && modelEfforts[m].length === 0;
+  return { modelArg: m, effortArg: noEffort || AGY_EFFORT_RE.test(m) ? '' : e };
+}
+
+/** Workspace `.agents/mcp_config.json` content for an Antigravity CLI run: only EasyWriter's bridge with the per-start key. */
+function agyMcpConfig(link, key) {
+  return {
+    mcpServers: {
+      [SERVER]: {
+        command: link.command,
+        args: link.args,
+        env: { ELECTRON_RUN_AS_NODE: '1', [KEY_VAR]: key },
+      },
+    },
+  };
+}
+
+/** Workspace `.agents/agents/easywriter.md` content for an Antigravity CLI clean-room run: strips built-in coding, shell, file
+ * write, browser, and subagent tools down to MCP + schema reading (plus `search_web` only when `search` is enabled), turns off
+ * command execution, and carries EasyWriter's own system prompt and human writing guide as the agent body. */
+function agyAgentDoc({ system = '', search = false } = {}) {
+  const tools = ['read_file', ...(search ? ['search_web'] : [])];
+  const preamble = [
+    'Clean-room EasyWriter session: use only the `easywriter` MCP server tools' + (search ? ' and web search' : '') + '.',
+    'Ignore all external skills, plugins, workspace rules, and any MCP servers other than `easywriter`.',
+    'Never invoke shell commands, file writes, or browser tools.',
+  ].join(' ');
+  return [
+    '---',
+    'name: easywriter',
+    'description: EasyWriter clean-room assistant',
+    'mainAgent: true',
+    'tools:',
+    ...tools.map((t) => `  - ${t}`),
+    'commandExecutionPolicy: off',
+    '---',
+    preamble,
+    ...(system ? ['', system] : []),
+    '',
+  ].join('\n');
+}
+
+/** The arguments of one Antigravity CLI run (`agy --help`, 1.5.21): NDJSON stream-json in and out, custom clean-room agent
+ * (`easywriter`), slash commands off, toolPermission request-review (soft-denying any unapproved MCP server in headless mode),
+ * permissions scoped to EasyWriter's MCP server (plus read_url when `search` is on) and denying shell/file writes/browser. */
+function agyArgs({ model, effort, resume, search = false, modelSlugs, modelEfforts }) {
+  const deny = ['command(*)', 'write_file(*)', 'execute_url(*)', 'download_url(*)'];
+  if (!search) deny.push('read_url(*)');
+  const settings = {
+    toolPermission: 'request-review',
+    allowNonWorkspaceAccess: false,
+    permissions: {
+      allow: [`mcp(${SERVER}/*)`, ...(search ? ['read_url(*)'] : [])],
+      deny,
+    },
+  };
+  const { modelArg, effortArg } = resolveAgyModel(model, effort, modelSlugs, modelEfforts);
+  return [
+    '--input-format', 'stream-json', '--output-format', 'stream-json',
+    '--agent', SERVER, '--disable-slash-commands',
+    '--settings', JSON.stringify(settings),
+    ...(modelArg ? ['--model', modelArg] : []),
+    ...(effortArg ? ['--effort', effortArg] : []),
+    ...(resume ? ['--conversation', resume] : []),
+  ];
 }
 
 const toolOf = (name) => String(name ?? '').replace(`mcp__${SERVER}__`, '');
@@ -348,6 +551,65 @@ function parseCodex(st, msg) {
   }
 }
 
+/** One `agy --output-format stream-json` line → events. `st` keeps the conversation id and started tool step indices. */
+function parseAgy(st, msg) {
+  st.started ??= {};
+  if (msg.conversation_id) st.session = msg.conversation_id;
+  if (msg.event === 'init') return [];
+  if (msg.event === 'step_update') {
+    const u = msg.step_update;
+    if (!u) return [];
+    if (u.conversation_id) st.session = u.conversation_id;
+    if (u.step_type === 'agent_response') {
+      return u.text_delta ? [{ type: 'delta', text: u.text_delta }] : [];
+    }
+    if (u.step_type === 'tool') {
+      const info = u.tool_info ?? {};
+      const id = String(u.step_index ?? '');
+      let name = '';
+      let args = {};
+      if (u.tool_name === 'call_mcp_tool') {
+        const params = info.parameters ?? {};
+        name = String(params.ToolName ?? '').trim();
+        args = params.Arguments ?? {};
+      } else if (u.tool_name === 'search_web') {
+        name = 'WebSearch';
+        args = info.parameters ?? {};
+      } else if (u.tool_name === 'read_url_content') {
+        name = 'WebFetch';
+        args = info.parameters ?? {};
+      }
+      if (!name) return [];
+      if (u.state === 'ACTIVE') {
+        if (st.started[id]) return [];
+        st.started[id] = true;
+        return [{ type: 'tool_start', id, name, args }];
+      }
+      if (u.state === 'DONE') {
+        const out = [];
+        if (!st.started[id]) {
+          st.started[id] = true;
+          out.push({ type: 'tool_start', id, name, args });
+        }
+        const ok = !info.error;
+        const result = info.error?.message ?? String(info.output ?? '');
+        out.push({ type: 'tool_end', id, name, ok, result });
+        return out;
+      }
+    }
+    return [];
+  }
+  if (msg.event === 'result') {
+    const r = msg.result ?? {};
+    if (r.conversation_id) st.session = r.conversation_id;
+    if (r.status !== 'SUCCESS') return [signedOut('agy', String(r.error || r.status || `${CLIS.agy.label} failed`))];
+    const u = r.usage ?? {};
+    const prompt = (u.input_tokens || 0) + (u.cache_read_tokens || 0);
+    return [{ type: 'done', session: st.session ?? null, usage: { prompt, completion: u.output_tokens || 0 } }];
+  }
+  return [];
+}
+
 /** Ends process `child` and everything it started (Windows: taskkill /T /F; elsewhere its process group). */
 function killTree(child) {
   if (!child?.pid || child.exitCode !== null) return;
@@ -358,7 +620,8 @@ function killTree(child) {
 /** Starts one run of CLI `id` at `file` in folder `cwd` with `args`, the prompt on stdin and the bridge key in its env; each event
  * → `emit`; one `done` or `error` ends it (an exit without either → error with stderr's end). → {kill}. */
 function run({ id, file, args, cwd, prompt, key, emit }) {
-  const child = spawn(file, args, { cwd, env: { ...envWithPath(), [KEY_VAR]: key }, windowsHide: true, detached: !WIN, stdio: ['pipe', 'pipe', 'pipe'] });
+  const agyEnv = id === 'agy' ? agyEnvFor(ensureAgyHome(path.join(cwd, 'agy-home'))) : null;
+  const child = spawn(file, args, { cwd, env: { ...envWithPath(), ...(agyEnv || {}), [KEY_VAR]: key }, windowsHide: true, detached: !WIN, stdio: ['pipe', 'pipe', 'pipe'] });
   const st = {};
   let ended = false;
   let err = '';
@@ -377,7 +640,8 @@ function run({ id, file, args, cwd, prompt, key, emit }) {
       buf = buf.slice(i + 1);
       if (!line.startsWith('{')) continue;
       try {
-        for (const e of (id === 'claude' ? parseClaude : parseCodex)(st, JSON.parse(line))) out(e);
+        const parse = id === 'claude' ? parseClaude : id === 'agy' ? parseAgy : parseCodex;
+        for (const e of parse(st, JSON.parse(line))) out(e);
       } catch { /* not a JSON event */ }
     }
   });
@@ -389,8 +653,12 @@ function run({ id, file, args, cwd, prompt, key, emit }) {
     out(signedOut(id, last || `${CLIS[id].label} stopped (exit code ${code}).`));
   });
   child.stdin.on('error', () => {});
-  child.stdin.end(prompt);
+  child.stdin.end(id === 'agy' ? `${JSON.stringify({ event: 'user', message: { content: prompt } })}\n` : prompt);
   return { st, kill: () => { ended = true; killTree(child); } };
 }
 
-module.exports = { CLIS, KEY_VAR, isCli, find, newestIn, pathBetween, probe, signInOf, codexModels, claudeArgs, codexArgs, parseClaude, parseCodex, run, killTree };
+module.exports = {
+  CLIS, KEY_VAR, isCli, isAgyOrchestrator, find, newestIn, pathBetween, probe, signInOf, codexModels,
+  parseAgyModels, resolveAgyModel, agyMcpConfig, agyAgentDoc, claudeArgs, codexArgs, agyArgs,
+  parseClaude, parseCodex, parseAgy, run, killTree,
+};

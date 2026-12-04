@@ -8,26 +8,25 @@ pub(crate) use settings_merge::has_unowned as settings_has_unowned;
 mod math;
 mod props;
 mod sdt;
-mod story;
+pub(crate) mod story;
 pub(crate) use story::written_toc_span;
 mod watermark;
 mod wordart;
 
 use std::collections::{BTreeMap, HashMap};
 
-use ew_doc::ParaProps;
 use ew_doc::numbering::{Level, LevelSuffix};
 use ew_doc::props::VAlign;
 use ew_doc::styles::{Style, StyleKind, TablePart};
-use ew_doc::{Blocks, Document, PartKind};
+use ew_doc::{Blocks, Document, ParaProps, PartKind};
 
 use crate::package::{MAX_VBA_RELATED, VBA_PROJECT_PART, VBA_RELATED, rt, zip_entries};
 use crate::xml::{self, W};
 use crate::{DocxError, Flavor};
 
 mod bibliography;
-mod parts;
 mod page_fill;
+mod parts;
 mod settings;
 mod styles;
 
@@ -53,7 +52,8 @@ impl PartRels {
             return id.clone();
         }
         let id = format!("rId{}", self.list.len() + 1);
-        self.list.push((id.clone(), kind.to_string(), target.to_string(), external));
+        self.list
+            .push((id.clone(), kind.to_string(), target.to_string(), external));
         self.index.insert(key, id.clone());
         id
     }
@@ -63,19 +63,41 @@ impl PartRels {
         if self.list.iter().any(|(i, ..)| i == id) {
             return;
         }
-        self.list.push((id.to_string(), kind.to_string(), target.to_string(), external));
+        self.list.push((
+            id.to_string(),
+            kind.to_string(),
+            target.to_string(),
+            external,
+        ));
     }
     pub(crate) fn is_empty(&self) -> bool {
         self.list.is_empty()
     }
     pub(crate) fn xml(&self) -> Vec<u8> {
         let mut w = W::new();
-        w.open("Relationships", &[("xmlns", "http://schemas.openxmlformats.org/package/2006/relationships")]);
+        w.open(
+            "Relationships",
+            &[(
+                "xmlns",
+                "http://schemas.openxmlformats.org/package/2006/relationships",
+            )],
+        );
         for (id, kind, target, external) in &self.list {
             if *external {
-                w.empty("Relationship", &[("Id", id), ("Type", kind), ("Target", target), ("TargetMode", "External")]);
+                w.empty(
+                    "Relationship",
+                    &[
+                        ("Id", id),
+                        ("Type", kind),
+                        ("Target", target),
+                        ("TargetMode", "External"),
+                    ],
+                );
             } else {
-                w.empty("Relationship", &[("Id", id), ("Type", kind), ("Target", target)]);
+                w.empty(
+                    "Relationship",
+                    &[("Id", id), ("Type", kind), ("Target", target)],
+                );
             }
         }
         w.close("Relationships");
@@ -141,6 +163,8 @@ pub(crate) struct Writer<'d> {
     txbx_links: HashMap<u32, (u32, u32)>,
     /// EasyWriter: EasyWriter's own objects written so far, by their drawing's `wp:docPr` id (`stash.rs`).
     stash: Vec<(String, std::sync::Arc<ew_doc::para::ObjectBox>)>,
+    /// Shapes written so far that their DrawingML does not give back, by drawing id, with their opacity (`stash.rs`).
+    stash_shapes: Vec<(String, ew_doc::shape::Shape, f32)>,
 }
 
 const CT_WML: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.";
@@ -159,8 +183,13 @@ impl Writer<'_> {
     fn assign_media(&mut self) {
         let mut used: std::collections::HashSet<String> = std::collections::HashSet::new();
         for (key, bytes) in &self.doc.media {
-            let clean: String = key.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')).take(80).collect();
-            let has_known_ext = clean.rsplit_once('.').is_some_and(|(s, _)| !s.is_empty()) && content_type_for(&clean) != "application/octet-stream";
+            let clean: String = key
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+                .take(80)
+                .collect();
+            let has_known_ext = clean.rsplit_once('.').is_some_and(|(s, _)| !s.is_empty())
+                && content_type_for(&clean) != "application/octet-stream";
             let mut base = if has_known_ext && !clean.starts_with('.') {
                 clean
             } else {
@@ -168,7 +197,10 @@ impl Writer<'_> {
                 let stem = if stem.is_empty() { "image" } else { stem };
                 format!("{stem}.{}", sniff(bytes))
             };
-            let (stem, ext) = base.rsplit_once('.').map(|(s, e)| (s.to_string(), e.to_string())).unwrap_or((base.clone(), "bin".into()));
+            let (stem, ext) = base
+                .rsplit_once('.')
+                .map(|(s, e)| (s.to_string(), e.to_string()))
+                .unwrap_or((base.clone(), "bin".into()));
             let mut i = 1;
             while used.contains(&base.to_ascii_lowercase()) {
                 i += 1;
@@ -181,8 +213,22 @@ impl Writer<'_> {
 
     /// EasyWriter engine-gaps-shapes: a media file name `stem.ext` (numbered when taken) for a picture the writer makes.
     fn extra_media_name(&self, stem: &str, ext: &str) -> String {
-        let taken = |n: &str| self.media_files.values().chain(self.extra_media.iter().map(|(f, _)| f)).any(|f| f.eq_ignore_ascii_case(n));
-        (1..).map(|i| if i == 1 { format!("{stem}.{ext}") } else { format!("{stem}_{i}.{ext}") }).find(|n| !taken(n)).unwrap_or_default()
+        let taken = |n: &str| {
+            self.media_files
+                .values()
+                .chain(self.extra_media.iter().map(|(f, _)| f))
+                .any(|f| f.eq_ignore_ascii_case(n))
+        };
+        (1..)
+            .map(|i| {
+                if i == 1 {
+                    format!("{stem}.{ext}")
+                } else {
+                    format!("{stem}_{i}.{ext}")
+                }
+            })
+            .find(|n| !taken(n))
+            .unwrap_or_default()
     }
 
     fn next_docpr(&mut self) -> String {
@@ -192,17 +238,28 @@ impl Writer<'_> {
 
     /// The drawing id of a shape: its own (once; a copy gets a fresh one), else a fresh one.
     fn shape_docpr(&mut self, own: u32) -> String {
-        if own != 0 && self.shape_ids.insert(own) { own.to_string() } else { self.next_docpr() }
+        if own != 0 && self.shape_ids.insert(own) {
+            own.to_string()
+        } else {
+            self.next_docpr()
+        }
     }
 
     fn bookmark_id(&mut self, name: &str) -> String {
         let n = self.bookmarks.len() as u32;
-        self.bookmarks.entry(name.to_string()).or_insert(n).to_string()
+        self.bookmarks
+            .entry(name.to_string())
+            .or_insert(n)
+            .to_string()
     }
 
     fn note_id(&mut self, part: u32, foot: bool) -> String {
         let base = note_id_base(self.doc, foot);
-        let list = if foot { &mut self.footnotes } else { &mut self.endnotes };
+        let list = if foot {
+            &mut self.footnotes
+        } else {
+            &mut self.endnotes
+        };
         let idx = match list.iter().position(|p| *p == part) {
             Some(i) => i,
             None => {
@@ -214,7 +271,11 @@ impl Writer<'_> {
     }
 
     fn hf_rel(&mut self, part: u32, footer: bool, rels: &mut PartRels) -> Option<String> {
-        let kind = if part == self.wm_header && !footer { PartKind::Header } else { self.doc.parts.get(&part)?.kind };
+        let kind = if part == self.wm_header && !footer {
+            PartKind::Header
+        } else {
+            self.doc.parts.get(&part)?.kind
+        };
         if !matches!(kind, PartKind::Header | PartKind::Footer) {
             return None;
         }
@@ -236,16 +297,31 @@ impl Writer<'_> {
 
     /// Whether `p` holds a reference to the note being written.
     fn holds_own_ref(&self, p: &ew_doc::Paragraph) -> bool {
-        let Some((foot, id)) = self.current_note else { return false };
+        let Some((foot, id)) = self.current_note else {
+            return false;
+        };
         p.objects.iter().any(|o| match o {
-            ew_doc::InlineObject::NoteRef { kind, id: nid, .. } => *nid == id && (*kind == ew_doc::para::NoteKind::Footnote) == foot,
+            ew_doc::InlineObject::NoteRef { kind, id: nid, .. } => {
+                *nid == id && (*kind == ew_doc::para::NoteKind::Footnote) == foot
+            }
             _ => false,
         })
     }
 
     /// Note stories: the first paragraph starts with the note's own reference mark.
-    fn note_blocks(&mut self, w: &mut W, blocks: &Blocks, rels: &mut PartRels, foot: bool, part: u32) {
-        self.pending_mark = Some(if foot { "w:footnoteRef" } else { "w:endnoteRef" });
+    fn note_blocks(
+        &mut self,
+        w: &mut W,
+        blocks: &Blocks,
+        rels: &mut PartRels,
+        foot: bool,
+        part: u32,
+    ) {
+        self.pending_mark = Some(if foot {
+            "w:footnoteRef"
+        } else {
+            "w:endnoteRef"
+        });
         self.current_note = Some((foot, part));
         self.blocks(w, blocks, rels, false, 0);
         self.current_note = None;

@@ -11,7 +11,13 @@ pub(super) struct FieldData<'a> {
 
 impl Writer<'_> {
     pub(super) fn field(&mut self, w: &mut W, field: FieldData<'_>, props: &CharProps) {
-        let FieldData { instr, result, locked, dirty, form } = field;
+        let FieldData {
+            instr,
+            result,
+            locked,
+            dirty,
+            form,
+        } = field;
         if self.toc_hold_end && is_toc(instr) {
             // A TOC heading's field opens in the first entry and closes after the last (see `toc_span`).
             self.toc_hold_end = false;
@@ -44,7 +50,11 @@ impl Writer<'_> {
                 let mut buf = String::new();
                 let flush = |w: &mut W, buf: &mut String| {
                     if !buf.is_empty() {
-                        w.leaf(if del { "w:delText" } else { "w:t" }, &[("xml:space", "preserve")], buf);
+                        w.leaf(
+                            if del { "w:delText" } else { "w:t" },
+                            &[("xml:space", "preserve")],
+                            buf,
+                        );
                         buf.clear();
                     }
                 };
@@ -76,7 +86,10 @@ impl Writer<'_> {
         use ew_doc::eq::EncloseStyle;
         let del = self.is_del(props);
         let tag = if del { "w:delInstrText" } else { "w:instrText" };
-        let base = props.size.unwrap_or_else(|| self.doc.styles.resolve_char(None, props).size).clamp(1.0, 1638.0);
+        let base = props
+            .size
+            .unwrap_or_else(|| self.doc.styles.resolve_char(None, props).size)
+            .clamp(1.0, 1638.0);
         let half = |pt: f32| (pt * 2.0).round() / 2.0;
         let (mut sym, mut txt) = (props.clone(), props.clone());
         match e.style {
@@ -97,7 +110,10 @@ impl Writer<'_> {
         };
         run(w, props, &|w| {
             if locked {
-                w.empty("w:fldChar", &[("w:fldCharType", "begin"), ("w:fldLock", "1")])
+                w.empty(
+                    "w:fldChar",
+                    &[("w:fldCharType", "begin"), ("w:fldLock", "1")],
+                )
             } else {
                 w.empty("w:fldChar", &[("w:fldCharType", "begin")])
             }
@@ -108,36 +124,75 @@ impl Writer<'_> {
         let comma = open + e.shape.symbol().len_utf8();
         let (head, rest) = code.split_at(comma.min(code.len()));
         let text = rest.get(1..rest.len().saturating_sub(1)).unwrap_or("");
-        run(w, &sym, &|w| w.leaf(tag, &[("xml:space", "preserve")], &format!(" {head}")));
-        run(w, props, &|w| w.leaf(tag, &[("xml:space", "preserve")], ","));
-        run(w, &txt, &|w| w.leaf(tag, &[("xml:space", "preserve")], text));
-        run(w, props, &|w| w.leaf(tag, &[("xml:space", "preserve")], ")"));
-        run(w, props, &|w| w.empty("w:fldChar", &[("w:fldCharType", "end")]));
+        run(w, &sym, &|w| {
+            w.leaf(tag, &[("xml:space", "preserve")], &format!(" {head}"))
+        });
+        run(w, props, &|w| {
+            w.leaf(tag, &[("xml:space", "preserve")], ",")
+        });
+        run(w, &txt, &|w| {
+            w.leaf(tag, &[("xml:space", "preserve")], text)
+        });
+        run(w, props, &|w| {
+            w.leaf(tag, &[("xml:space", "preserve")], ")")
+        });
+        run(w, props, &|w| {
+            w.empty("w:fldChar", &[("w:fldCharType", "end")])
+        });
     }
 
     /// EasyWriter engine-gaps-rest: Combine Characters as Word stores it, an `eq \o(\s\up ..(..),\s\do ..(..))` field with
     /// no result whose two rows are runs of their own at the field's size and character scaling, the rest of the code at the
     /// text's (the Word fixture's form, `ew_doc::eq::Combined`).
     fn combined(&self, w: &mut W, c: &ew_doc::eq::Combined, locked: bool, props: &CharProps) {
-        let tag = if self.is_del(props) { "w:delInstrText" } else { "w:instrText" };
-        let code_props = CharProps { size: None, size_cs: None, scale: None, ..props.clone() };
-        let begin: &[(&str, &str)] = if locked { &[("w:fldCharType", "begin"), ("w:fldLock", "1")] } else { &[("w:fldCharType", "begin")] };
+        let tag = if self.is_del(props) {
+            "w:delInstrText"
+        } else {
+            "w:instrText"
+        };
+        let code_props = CharProps {
+            size: None,
+            size_cs: None,
+            scale: None,
+            ..props.clone()
+        };
+        let begin: &[(&str, &str)] = if locked {
+            &[("w:fldCharType", "begin"), ("w:fldLock", "1")]
+        } else {
+            &[("w:fldCharType", "begin")]
+        };
         field_run(w, &code_props, &|w| w.empty("w:fldChar", begin));
         let code = c.instr();
         let [top, bottom] = c.row_spans();
-        let pieces = [(0..top.start, &code_props), (top.clone(), props), (top.end..bottom.start, &code_props), (bottom.clone(), props), (bottom.end..code.len(), &code_props)];
+        let pieces = [
+            (0..top.start, &code_props),
+            (top.clone(), props),
+            (top.end..bottom.start, &code_props),
+            (bottom.clone(), props),
+            (bottom.end..code.len(), &code_props),
+        ];
         for (span, p) in pieces {
             if let Some(t) = code.get(span).filter(|t| !t.is_empty()) {
                 field_run(w, p, &|w| w.leaf(tag, &[("xml:space", "preserve")], t));
             }
         }
-        field_run(w, &code_props, &|w| w.empty("w:fldChar", &[("w:fldCharType", "end")]));
+        field_run(w, &code_props, &|w| {
+            w.empty("w:fldChar", &[("w:fldCharType", "end")])
+        });
     }
 
     /// A field's begin, instruction and separate runs.
     /// A field's begin, code and separator; `form` is a legacy form field's `w:ffData`, which
     /// belongs inside the begin.
-    pub(super) fn field_start(&self, w: &mut W, instr: &str, locked: bool, dirty: bool, form: &str, props: &CharProps) {
+    pub(super) fn field_start(
+        &self,
+        w: &mut W,
+        instr: &str,
+        locked: bool,
+        dirty: bool,
+        form: &str,
+        props: &CharProps,
+    ) {
         let del = self.is_del(props);
         let run = |w: &mut W, f: &dyn Fn(&mut W)| {
             w.open("w:r", &[]);
@@ -162,8 +217,16 @@ impl Writer<'_> {
             }
         });
         let instr_text = format!(" {} ", instr.trim());
-        run(w, &|w| w.leaf(if del { "w:delInstrText" } else { "w:instrText" }, &[("xml:space", "preserve")], &instr_text));
-        run(w, &|w| w.empty("w:fldChar", &[("w:fldCharType", "separate")]));
+        run(w, &|w| {
+            w.leaf(
+                if del { "w:delInstrText" } else { "w:instrText" },
+                &[("xml:space", "preserve")],
+                &instr_text,
+            )
+        });
+        run(w, &|w| {
+            w.empty("w:fldChar", &[("w:fldCharType", "separate")])
+        });
     }
 }
 

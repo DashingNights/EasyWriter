@@ -47,6 +47,9 @@ const COMMANDS = {
   'frame.tabRow.collapse': { run: collapse, active: () => display() === 'tabs' },
   'frame.tabRow.ribbonDisplayOptions.showTabsOnly': { run: () => saveRibbon({ display: 'tabs' }), active: () => display() === 'tabs' },
   'frame.tabRow.ribbonDisplayOptions.alwaysShowRibbon': { run: () => saveRibbon({ display: 'always' }), active: () => display() === 'always' },
+  'frame.tabRow.ribbonDisplayOptions.layoutTopCentre': { run: () => saveRibbon({ layout: 'topCentre' }), active: () => (ribbonPrefs().layout ?? 'topCentre') === 'topCentre' },
+  'frame.tabRow.ribbonDisplayOptions.layoutTopLeft': { run: () => saveRibbon({ layout: 'topLeft' }), active: () => ribbonPrefs().layout === 'topLeft' },
+  'frame.tabRow.ribbonDisplayOptions.layoutBottom': { run: () => saveRibbon({ layout: 'bottom' }), active: () => ribbonPrefs().layout === 'bottom' },
   'frame.tabRow.ribbonDisplayOptions.hideQuickAccessToolbar': {
     run: () => saveRibbon({ qatHidden: !ribbonPrefs().qatHidden }),
     label: () => (ribbonPrefs().qatHidden ? 'Show Quick Access Toolbar' : 'Hide Quick Access Toolbar'),

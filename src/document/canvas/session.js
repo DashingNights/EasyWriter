@@ -4,22 +4,19 @@
 // editor, convert.mjs), a canvas draft opens from that form, and each edit marks the draft dirty, so the app's autosave (actions.js doSave) saves it from the engine. The pages are painted as
 // tiles by the page area's Viewport (src/engine/view/tiles.js).
 import { useEffect, useState } from 'react';
-import { attachCanvas, canvasOpen, confirmDialog, markDirty, replaceOpenDraft, saveNow, takeHistory, toast } from '../../app/actions.js';
-import { getState, setState, subscribe, WORKER } from '../../app/store.js';
+import { attachCanvas, canvasOpen, markDirty, saveNow, takeHistory, toast } from '../../app/actions.js';
+import { getState, setState, WORKER } from '../../app/store.js';
 import { blankModel, modelOf, storyOf } from '../../board/model.mjs';
 import { textStory } from '../../board/look.mjs';
 import { convertBoxes, convertOn } from '../../board/convert.mjs';
-import { readForm } from '../../board/store.mjs';
 import { presetFields } from '../../board/tools/place.js';
 import { extOf, mediaKey } from '../../board/tools/pictures.js';
 import { engineHost, warmEngine } from '../../engine/client.js';
 import { editWatch, saveOnce } from '../../engine/model/autosave.mjs';
-import { isCanvas, openDraft, toDom } from '../../engine/model/form.mjs';
+import { isCanvas } from '../../engine/model/form.mjs';
 import { areaOpens } from '../../tooling/surface.js';
-import { docxOfOpenDraft } from '../docx/files.js';
-import { readWordFile } from '../docx/reader.js';
-import { saveWord, wordSettings } from '../word/settings.mjs';
-import { keepDom, list, openChecked, refused, restoreDom, stayLine } from './convert.mjs';
+import { docxOfDoc, docxOfOpenDraft } from '../docx/files.js';
+import { keepDom, openChecked, refused, restoreDom, stayLine } from './convert.mjs';
 import { checkPost, isPost, postSource } from './post.js';
 
 export { areaOpens };
@@ -28,22 +25,11 @@ export { areaOpens };
  * shown only: nothing saves it over the draft. */
 export const hooks = { source: null };
 
-/** Whether the Canvas engine switch is on. */
-const engineOn = (s) => !!wordSettings(s.settings).canvasEngine;
-
-// engine-gate-prep: the window's first open of a Document in the canvas page area waited for the engine worker and the helper
-// to start (575 to 623 ms against 500). Once the app has painted its first frame with the switch on, both start in the
-// background (client.js warmEngine): off this thread, so nothing shows. engine-warm-scope: only with the switch on, because the
-// DOM editor is the Documents default and a window that never uses the engine must not pay for it; and never beside a real
-// open (areaOpens), which needs the workers alone. Not in the background window of computer use.
+// engine-gate-prep: warm the engine worker and helper once the app has painted its first frame, never beside a real open.
 if (typeof window !== 'undefined' && !WORKER) {
-  const off = subscribe(() => {
-    if (!engineOn(getState())) return;
-    off();
-    requestAnimationFrame(() => setTimeout(() => {
-      window.__engineWarm = warmEngine({ busy: () => areaOpens(getState()) }); // the harness reads the start cost here
-    }));
-  });
+  requestAnimationFrame(() => setTimeout(() => {
+    window.__engineWarm = warmEngine({ busy: () => areaOpens(getState()) });
+  }));
 }
 
 /** The page area's client for draft `id`: its session in the window's engine host, to release (the session closes once no
@@ -59,9 +45,9 @@ const samePages = (a, b) => a?.length === b.length && b.every((p, i) => p.w === 
 const normal = (r) => (Array.isArray(r) ? { pages: r, version: 0, settled: true }
   : { pages: r?.pages ?? [], version: r?.version ?? 0, settled: r?.settled !== false });
 
-/** The open draft as .docx for the engine's open (files.js docxOfOpenDraft). */
-async function docx() {
-  const out = await docxOfOpenDraft();
+/** The open draft as .docx for the engine's open (files.js docxOfOpenDraft, or headless docxOfDoc for DOM Document drafts). */
+async function docx(d = getState().draft) {
+  const out = (await docxOfOpenDraft()) ?? (d?.format === 'document' && d?.doc ? await docxOfDoc(d.doc, d.title ?? '') : null);
   if (!out) throw new Error('No Document is open.');
   return out;
 }
@@ -231,7 +217,7 @@ export function useEngine() {
         // ahead still comes before the open; without it the open lays out whole, so its failure is the open's to report.
         if (!live) {
           client.ahead().catch(() => {});
-          await openChecked(client, draft, post ? { source: (d) => postSource(d, settings, getState().editor?.view?.dom) } : { docx });
+          await openChecked(client, draft, post ? { source: (d) => postSource(d, settings, getState().editor?.view?.dom) } : { docx: () => docx(draft) });
           // A DOM post is checked against what the engine gives back; a canvas post has no DOM doc to compare with.
           if (post && !isCanvas(draft)) await checkPost(client, draft, settings, getState().editor?.view?.dom);
           await openHistory(client, draft, takeHistory(draft), (steps) => edited({ steps }));
@@ -304,85 +290,4 @@ async function openHistory(client, draft, history, seed) {
   if (!r?.kept) return;
   seed(r.steps);
   client.savedHistory(draft.engine.stamp, history);
-}
-
-/** View > Canvas engine (docs/plans/engine/model.md, Switching between the editors). On, Documents open in the canvas page area,
- * which moves a DOM draft to the canvas form at its first save. Off, Documents open in the DOM editor again and the open canvas
- * draft goes back to it (backToDom). A canvas draft opened while the switch is off still opens in the canvas page area, where the
- * switch turns it back. */
-export async function setCanvasEngine(on) {
-  // The switch is Documents': a forum post is hosted by post.js (POSTS_ON_ENGINE), and its record is no engine Document to move.
-  if (isPost(getState().draft, getState().settings)) return;
-  if (!on && !(await listMayGo(getState().draft))) return;
-  await saveWord({ canvasEngine: on });
-  setState({ engineRefused: null }); // on again: the engine tries the open draft once more
-  if (on) return;
-  await saveNow(); // a first save still running makes the draft a canvas draft: it is taken back too
-  const { draft } = getState();
-  if (isCanvas(draft)) await backToDom(draft);
-}
-
-/** Whether the switch may go off for the open draft `draft`: a draft holding a canvas made on the Canvas engine stays there (the
- * DOM editor cannot draw its board form, and no down-conversion is written); and the DOM editor cannot hold a canvas draft's
- * recipient list (Word links it as a file of its own, which a draft does not have), so the move back would drop the list the user
- * typed, with its ticks, filter, sort and matched fields. The user is asked first. */
-async function listMayGo(draft) {
-  const host = engineHost();
-  if (!isCanvas(draft) || !host.ids().includes(draft.id)) return true;
-  const c = host.session(draft.id);
-  try {
-    const boxes = (await c.query('box.list', {}).catch(() => null))?.value?.boxes;
-    // A draft whose canvases cannot be read stays rather than moving back without them: the switch never fails open.
-    if (!Array.isArray(boxes)) {
-      toast('This draft stays on the Canvas engine because its canvases could not be read.');
-      return false;
-    }
-    if (boxes.some((b) => b.kind === 'canvas' && readForm(dataOf(b.data)) !== 'old')) {
-      toast('This draft has canvases made on the Canvas engine, so it stays there.');
-      return false;
-    }
-    const r = await c.query('mailings.state', {}).catch(() => null);
-    if (!r?.value?.hasList) return true;
-    return confirmDialog({
-      title: 'Turn off the canvas engine?',
-      description: 'The DOM editor cannot keep a mail merge recipient list. This document moves back without its list, ticks, filter, sort and matched fields.',
-      confirmText: 'Turn off',
-      destructive: true,
-      human: true,
-    });
-  } finally {
-    c.release();
-  }
-}
-
-/** Moves the open canvas draft `draft` to the DOM editor: the engine writes .docx, the Word reader (import.mjs, in its worker)
- * reads it, and the draft is saved in the DOM form with a new undo history (actions.js replaceOpenDraft). Edits that land while
- * it converts start it again, so none is left behind in the engine. On failure the draft stays a canvas draft. */
-async function backToDom(draft) {
-  // A post's record is the post kit's JSON: the DOM post editor reads it as it is, so there is nothing to convert (and the
-  // engine's .docx is no post).
-  if (isPost(draft, getState().settings)) return;
-  const host = engineHost();
-  const live = host.ids().includes(draft.id);
-  const c = host.session(draft.id);
-  const settings = getState().settings;
-  const read = (bytes) => readWordFile(`${draft.title || 'Document'}.docx`, bytes, { settings });
-  try {
-    if (!live) await openDraft(c, draft);
-    await c.whenSettled(); // the page area's open lays out in slices, each a new version the check below would take for an edit
-    let out = null;
-    for (let tries = 0; !out && tries < 3; tries++) {
-      const before = (await c.pages()).version;
-      const next = await toDom(c, draft, { read });
-      if ((await c.pages()).version === before) out = next;
-    }
-    if (!out) throw new Error('it kept changing while it was converted');
-    if (getState().draft !== draft) return; // another draft opened meanwhile: this one stays a canvas draft
-    await replaceOpenDraft(out.draft); // a failed save says so itself and leaves the draft unsaved, in the DOM form
-    if (out.dropped.length) toast(`${draft.title || 'The draft'} is back in the DOM editor without ${list(out.dropped)}, which it cannot hold.`);
-  } catch (e) {
-    toast(`Could not move the draft out of the canvas engine: ${e.message || e}`, true);
-  } finally {
-    c.release();
-  }
 }

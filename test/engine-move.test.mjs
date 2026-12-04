@@ -18,7 +18,7 @@ test('each crate has its ew-* package name, and its workspace key and library ar
   const keys = {}; // workspace key → path
   for (const [, key, dir] of read(engine, 'Cargo.toml').matchAll(/^(ew-[a-z-]+) = \{ path = "([^"]+)" \}/gm)) keys[key] = dir;
   const crates = fs.readdirSync(path.join(engine, 'crates')).sort();
-  assert.deepEqual(crates, ['board', 'doc', 'doc-edit', 'doc-layout', 'docbin', 'docx', 'fonts', 'formats', 'geom', 'metafile', 'pdf', 'proof', 'scene', 'wasm']);
+  assert.deepEqual(crates, ['board', 'chart', 'doc', 'doc-edit', 'doc-layout', 'docbin', 'docx', 'fonts', 'formats', 'geom', 'metafile', 'pdf', 'proof', 'scene', 'shape', 'wasm']);
   for (const dir of crates) {
     const toml = read(engine, 'crates', dir, 'Cargo.toml');
     assert.equal(nameIn(toml, 'package'), `ew-${dir}`, dir);

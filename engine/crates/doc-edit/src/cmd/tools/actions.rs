@@ -1,4 +1,6 @@
-use super::{Arc, CmdError, CmdResult, Document, Selection, Session, Value, delete_selection, json, p};
+use super::{
+    Arc, CmdError, CmdResult, Document, Selection, Session, Value, delete_selection, json, p,
+};
 
 /// Set Proofing Language: the selection's language and "do not check spelling or grammar",
 /// or (`default`) the document's default and the saved language for future blank documents;
@@ -6,10 +8,11 @@ use super::{Arc, CmdError, CmdResult, Document, Selection, Session, Value, delet
 /// Nothing at all sets US English, as before.
 pub(super) fn language(s: &mut Session, v: &Value) -> CmdResult {
     let lang = match p::str(v, "lang") {
-        Some(t) => Some(
-            ew_proof::lang::normalize_tag(t)
-                .ok_or_else(|| CmdError::Params(format!("`lang` must be a language tag such as pl-PL or en-US, not {t:?}")))?,
-        ),
+        Some(t) => Some(ew_proof::lang::normalize_tag(t).ok_or_else(|| {
+            CmdError::Params(format!(
+                "`lang` must be a language tag such as pl-PL or en-US, not {t:?}"
+            ))
+        })?),
         None => None,
     };
     let no_proof = p::bool(v, "noProof");
@@ -18,10 +21,17 @@ pub(super) fn language(s: &mut Session, v: &Value) -> CmdResult {
         s.prefs.detect_language = d;
     }
     if p::bool(v, "default") == Some(true) {
-        let l = lang.clone().ok_or_else(|| CmdError::Params("`default` needs `lang`".into()))?;
+        let l = lang
+            .clone()
+            .ok_or_else(|| CmdError::Params("`default` needs `lang`".into()))?;
         s.doc.styles_mut().default_chr.lang = Some(l.clone());
         // A Normal style that names its own language follows the new default.
-        if let Some(n) = s.doc.styles_mut().styles.iter_mut().find(|x| x.id == "Normal")
+        if let Some(n) = s
+            .doc
+            .styles_mut()
+            .styles
+            .iter_mut()
+            .find(|x| x.id == "Normal")
             && n.chr.lang.is_some()
         {
             n.chr.lang = Some(l);
@@ -50,12 +60,23 @@ pub(super) fn language(s: &mut Session, v: &Value) -> CmdResult {
 
 pub(super) fn macros(s: &mut Session, v: &Value) -> CmdResult {
     if let Some(d) = v.get("define") {
-        let name = d.get("name").and_then(Value::as_str).unwrap_or("Macro").to_string();
+        let name = d
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("Macro")
+            .to_string();
         let steps: Vec<(String, Value)> = d
             .get("steps")
             .and_then(Value::as_array)
             .map(|a| {
-                a.iter().filter_map(|st| Some((st.get("command")?.as_str()?.to_string(), st.get("params").cloned().unwrap_or(json!({}))))).collect()
+                a.iter()
+                    .filter_map(|st| {
+                        Some((
+                            st.get("command")?.as_str()?.to_string(),
+                            st.get("params").cloned().unwrap_or(json!({})),
+                        ))
+                    })
+                    .collect()
             })
             .unwrap_or_default();
         s.macros.insert(name, steps);
@@ -64,7 +85,11 @@ pub(super) fn macros(s: &mut Session, v: &Value) -> CmdResult {
         s.macros.remove(n);
     }
     if let Some(n) = p::str(v, "run") {
-        let steps = s.macros.get(n).cloned().ok_or_else(|| CmdError::Params(format!("no macro `{n}`")))?;
+        let steps = s
+            .macros
+            .get(n)
+            .cloned()
+            .ok_or_else(|| CmdError::Params(format!("no macro `{n}`")))?;
         for (id, params) in steps.iter().take(10_000) {
             if id == "tools.macros" {
                 continue;
@@ -74,7 +99,19 @@ pub(super) fn macros(s: &mut Session, v: &Value) -> CmdResult {
         return Ok(json!({"ran": n, "steps": steps.len()}));
     }
     Ok(Value::Object(
-        s.macros.iter().map(|(k, v)| (k.clone(), json!(v.iter().map(|(c, p)| json!({"command": c, "params": p})).collect::<Vec<_>>()))).collect(),
+        s.macros
+            .iter()
+            .map(|(k, v)| {
+                (
+                    k.clone(),
+                    json!(
+                        v.iter()
+                            .map(|(c, p)| json!({"command": c, "params": p}))
+                            .collect::<Vec<_>>()
+                    ),
+                )
+            })
+            .collect(),
     ))
 }
 
@@ -94,7 +131,12 @@ pub(super) fn quick_parts(s: &mut Session, v: &Value, gallery: &str) -> CmdResul
                 return Err(CmdError::Params("a building block needs a name".into()));
             }
             let blocks: ew_doc::Blocks = frag.blocks.into_iter().map(Arc::new).collect();
-            match s.doc.glossary.iter_mut().find(|e| e.name == name && e.gallery == gallery) {
+            match s
+                .doc
+                .glossary
+                .iter_mut()
+                .find(|e| e.name == name && e.gallery == gallery)
+            {
                 Some(e) => e.blocks = blocks,
                 None => s.doc.glossary.push(ew_doc::BuildingBlock {
                     name: name.to_string(),
@@ -120,14 +162,23 @@ pub(super) fn quick_parts(s: &mut Session, v: &Value, gallery: &str) -> CmdResul
             None => {
                 let e = document_entry(&s.doc, name, gallery).and_then(|i| s.doc.glossary.get(i));
                 let e = e.ok_or_else(|| CmdError::Params(format!("no Quick Part `{name}`")))?;
-                ew_doc::edit::Fragment { blocks: e.blocks.iter().map(|b| (**b).clone()).collect(), parts: Default::default() }
+                ew_doc::edit::Fragment {
+                    blocks: e.blocks.iter().map(|b| (**b).clone()).collect(),
+                    parts: Default::default(),
+                }
             }
         };
         let at = delete_selection(s)?;
         let end = s.doc.insert_fragment(&at, &frag)?;
         s.sel = Selection::caret(end);
     }
-    let document: Vec<&str> = s.doc.glossary.iter().filter(|e| e.gallery == gallery).map(|e| e.name.as_str()).collect();
+    let document: Vec<&str> = s
+        .doc
+        .glossary
+        .iter()
+        .filter(|e| e.gallery == gallery)
+        .map(|e| e.name.as_str())
+        .collect();
     let mut parts: Vec<&str> = s.building_blocks.keys().map(String::as_str).collect();
     let mut seen: std::collections::HashSet<&str> = parts.iter().copied().collect();
     parts.extend(document.iter().copied().filter(|n| seen.insert(n)));
@@ -137,17 +188,22 @@ pub(super) fn quick_parts(s: &mut Session, v: &Value, gallery: &str) -> CmdResul
 /// The index of the document's building block `name`, in `gallery` if there is one there.
 fn document_entry(doc: &Document, name: &str, gallery: &str) -> Option<usize> {
     let g = &doc.glossary;
-    g.iter().position(|e| e.name == name && e.gallery == gallery).or_else(|| g.iter().position(|e| e.name == name))
+    g.iter()
+        .position(|e| e.name == name && e.gallery == gallery)
+        .or_else(|| g.iter().position(|e| e.name == name))
 }
-
-
 
 #[cfg(not(target_arch = "wasm32"))]
 /// Tools › Customize Keyboard: read and change the custom keyboard shortcuts ([`crate::KeyMap`]).
 /// Without params it opens the dialog; with any, it only does what they ask (no dialog).
 pub(super) fn customize_keyboard(s: &mut Session, v: &Value) -> CmdResult {
     let reg = s.registry.clone();
-    let pair = |x: &Value| -> Result<(String, String), CmdError> { Ok((p::req_str(x, "command")?.to_string(), p::req_str(x, "key")?.to_string())) };
+    let pair = |x: &Value| -> Result<(String, String), CmdError> {
+        Ok((
+            p::req_str(x, "command")?.to_string(),
+            p::req_str(x, "key")?.to_string(),
+        ))
+    };
     let mut out = serde_json::Map::new();
     let mut asked = false;
     if p::bool(v, "reset") == Some(true) {
@@ -163,7 +219,10 @@ pub(super) fn customize_keyboard(s: &mut Session, v: &Value) -> CmdResult {
     if let Some(r) = v.get("remove") {
         asked = true;
         let (id, key) = pair(r)?;
-        out.insert("removed".into(), json!(s.keymap.remove(&reg, &id, &key).map_err(CmdError::Params)?));
+        out.insert(
+            "removed".into(),
+            json!(s.keymap.remove(&reg, &id, &key).map_err(CmdError::Params)?),
+        );
     }
     if let Some(id) = p::str(v, "command") {
         asked = true;
@@ -174,11 +233,21 @@ pub(super) fn customize_keyboard(s: &mut Session, v: &Value) -> CmdResult {
     }
     if let Some(key) = p::str(v, "key") {
         asked = true;
-        let key = crate::keymap::normalize(key).ok_or_else(|| CmdError::Params(format!("`{key}` isn't a key (e.g. Mod+Shift+K, Alt+F7, F2)")))?;
-        out.insert("assignedTo".into(), json!(s.keymap.resolve(&reg, &key).map(|c| c.id)));
+        let key = crate::keymap::normalize(key).ok_or_else(|| {
+            CmdError::Params(format!(
+                "`{key}` isn't a key (e.g. Mod+Shift+K, Alt+F7, F2)"
+            ))
+        })?;
+        out.insert(
+            "assignedTo".into(),
+            json!(s.keymap.resolve(&reg, &key).map(|c| c.id)),
+        );
         out.insert("key".into(), json!(key));
     }
-    out.insert("custom".into(), serde_json::to_value(&s.keymap).unwrap_or(Value::Null));
+    out.insert(
+        "custom".into(),
+        serde_json::to_value(&s.keymap).unwrap_or(Value::Null),
+    );
     if !asked {
         s.push_ui_request(json!({"open": "customizeKeyboard"}));
     }
@@ -220,7 +289,11 @@ pub(super) fn customize_ribbon(s: &mut Session, v: &Value) -> CmdResult {
     let e = CmdError::Params;
     let str_of = |x: &Value, k: &str| x.get(k).and_then(Value::as_str).map(str::to_string);
     let req = |x: &Value, k: &str| p::req_str(x, k).map(str::to_string);
-    let by = |x: &Value| x.get("by").and_then(Value::as_i64).ok_or_else(|| e("`by` (integer, e.g. -1 or 1) is required".into()));
+    let by = |x: &Value| {
+        x.get("by")
+            .and_then(Value::as_i64)
+            .ok_or_else(|| e("`by` (integer, e.g. -1 or 1) is required".into()))
+    };
     let mut out = serde_json::Map::new();
     let mut asked = false;
     if let Some(x) = v.get("layout") {
@@ -245,31 +318,60 @@ pub(super) fn customize_ribbon(s: &mut Session, v: &Value) -> CmdResult {
     }
     if let Some(x) = v.get("newTab") {
         asked = true;
-        let name = l.new_tab(str_of(x, "name").as_deref(), str_of(x, "after").as_deref()).map_err(e)?;
+        let name = l
+            .new_tab(str_of(x, "name").as_deref(), str_of(x, "after").as_deref())
+            .map_err(e)?;
         out.insert("tab".into(), json!(name));
     }
     if let Some(x) = v.get("newGroup") {
         asked = true;
-        let name = l.new_group(&req(x, "tab")?, str_of(x, "name").as_deref()).map_err(e)?;
+        let name = l
+            .new_group(&req(x, "tab")?, str_of(x, "name").as_deref())
+            .map_err(e)?;
         out.insert("group".into(), json!(name));
     }
     if let Some(x) = v.get("add") {
         asked = true;
-        let added = l.add(&reg, &req(x, "tab")?, &req(x, "group")?, &req(x, "command")?, str_of(x, "after").as_deref()).map_err(e)?;
+        let added = l
+            .add(
+                &reg,
+                &req(x, "tab")?,
+                &req(x, "group")?,
+                &req(x, "command")?,
+                str_of(x, "after").as_deref(),
+            )
+            .map_err(e)?;
         out.insert("added".into(), json!(added));
     }
     if let Some(x) = v.get("remove") {
         asked = true;
-        l.remove(&req(x, "tab")?, str_of(x, "group").as_deref(), str_of(x, "command").as_deref()).map_err(e)?;
+        l.remove(
+            &req(x, "tab")?,
+            str_of(x, "group").as_deref(),
+            str_of(x, "command").as_deref(),
+        )
+        .map_err(e)?;
     }
     if let Some(x) = v.get("rename") {
         asked = true;
-        let name = l.rename(&req(x, "tab")?, str_of(x, "group").as_deref(), &req(x, "to")?).map_err(e)?;
+        let name = l
+            .rename(
+                &req(x, "tab")?,
+                str_of(x, "group").as_deref(),
+                &req(x, "to")?,
+            )
+            .map_err(e)?;
         out.insert("name".into(), json!(name));
     }
     if let Some(x) = v.get("move") {
         asked = true;
-        l.move_by(&req(x, "tab")?, str_of(x, "group").as_deref(), str_of(x, "command").as_deref(), by(x)?).map_err(e)?;
+        l.move_by(
+            &req(x, "tab")?,
+            str_of(x, "group").as_deref(),
+            str_of(x, "command").as_deref(),
+            by(x)?,
+        )
+        .map_err(e)?;
     }
     if let Some(id) = p::str(v, "qatAdd") {
         asked = true;
@@ -283,7 +385,10 @@ pub(super) fn customize_ribbon(s: &mut Session, v: &Value) -> CmdResult {
         asked = true;
         l.qat_move(&req(x, "command")?, by(x)?).map_err(e)?;
     }
-    out.insert("tabs".into(), serde_json::to_value(l.tabs().as_ref()).unwrap_or(Value::Null));
+    out.insert(
+        "tabs".into(),
+        serde_json::to_value(l.tabs().as_ref()).unwrap_or(Value::Null),
+    );
     out.insert("qat".into(), json!(l.qat()));
     if !asked {
         s.push_ui_request(json!({"open": "customizeRibbon"}));

@@ -14,11 +14,16 @@ mod comments;
 mod proofing;
 
 pub use changes::{
-    DELETION_TEXT_CHARS, DeletionBalloon, deletion_balloons, format_changes, has_deletions, has_format_changes, move_changes, tracking_json,
+    DELETION_TEXT_CHARS, DeletionBalloon, deletion_balloons, format_changes, has_deletions,
+    has_format_changes, move_changes, tracking_json,
 };
-use changes::{list_changes, nav_change, resolve_all_then, resolve_by, resolve_sel_then, tracking_options};
+use changes::{
+    list_changes, nav_change, no_changes, resolve_all_then, resolve_by, resolve_sel_then,
+    tracking_options,
+};
 use comments::{
-    comment_at_caret, comments_change, delete_comment, edit_comment, list_comments, nav_comment, new_comment, reply, validate_comment_id,
+    comment_at_caret, comments_change, delete_comment, edit_comment, list_comments, nav_comment,
+    new_comment, reply, validate_comment_id,
 };
 pub use comments::{comment_list, comment_range_at_caret};
 use proofing::{all_issues, issue_at, next_issue, suggestions, word_count};
@@ -65,13 +70,17 @@ pub fn specs() -> Vec<CommandSpec> {
             .params(r#"{"shown"?: bool (only the kinds Track Changes Options shows), "stopTracking"?: bool (also turn Track Changes off)}"#),
         CommandSpec::new("review.rejectAll", "Reject All Changes", "Review › Changes", |s, v| resolve_all_then(s, v, false))
             .params(r#"{"shown"?: bool (only the kinds Track Changes Options shows), "stopTracking"?: bool (also turn Track Changes off)}"#),
+        // On while the document has a tracked change, wherever the caret is (Word's): its state tells the app's Accept and Reject
+        // rows.
         CommandSpec::new("review.accept", "Accept", "Review › Changes", |s, v| resolve_sel_then(s, v, true))
-            .params(r#"{"next"?: bool (then select the next change)}"#),
+            .params(r#"{"next"?: bool (then select the next change)}"#)
+            .when(no_changes),
         CommandSpec::new("review.reject", "Reject", "Review › Changes", |s, v| resolve_sel_then(s, v, false))
-            .params(r#"{"next"?: bool (then select the next change)}"#),
+            .params(r#"{"next"?: bool (then select the next change)}"#)
+            .when(no_changes),
         // EasyWriter (docs/plans/engine/stage2b.md decision 4): the suggestion cards' Accept and Reject, which leave the caret.
         CommandSpec::new("review.resolve", "Accept or Reject Changes", "Review › Changes", resolve_by).params(
-            r#"{"accept": bool, "revs": [n] (review.changes `rev`: those revisions wherever they are) | "start": Pos, "end": Pos | "para": id, "from"?: n, "to"?: n, "toPara"?: id (UTF-16 offsets), "keep"?: true (with accept and revs: they stay tracked changes and leave their suggestion group)} → the selection, which stays where it was"#,
+            r#"{"accept": bool, "revs": [n] (review.changes `rev`: those revisions wherever they are) | "start": Pos, "end": Pos | "para": id, "from"?: n, "to"?: n, "toPara"?: id (UTF-16 offsets), "keep"?: true (with accept and revs: they stay tracked changes and leave their suggestion group)} → the selection, which stays where it was. "revs" with "start" and "end": only those revisions inside the range (a suggestion's one place; a range of no width is its paragraph's mark and formatting), and "keep" leaves the group there only"#,
         ),
         CommandSpec::new("review.nextChange", "Next Change", "Review › Changes", |s, _| nav_change(s, 1)).pure(),
         CommandSpec::new("review.previousChange", "Previous Change", "Review › Changes", |s, _| nav_change(s, -1)).pure(),
@@ -111,6 +120,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .pure(),
         CommandSpec::new("review.spelling", "Spelling & Grammar", "Review › Proofing", next_issue)
             .key(super::mac_or("F7 / Alt+F7 / Mod+Alt+L", "F7 / Alt+F7"))
+            .params(r#"{"kind"?: "spelling"} (spelling issues only)"#)
             .pure(),
         CommandSpec::new("review.issues", "Proofing Issues", "Review › Proofing", all_issues)
             .pure()
@@ -173,9 +183,9 @@ pub fn specs() -> Vec<CommandSpec> {
 }
 
 #[cfg(test)]
-mod tests;
-#[cfg(test)]
 mod gaps_tests;
+#[cfg(test)]
+mod tests;
 
 /// `review.balloons`: the revision balloons the margin shows, of the reviewers Specific People shows. Deletions and moves
 /// only with Show Revisions in Balloons (they then leave the text), formatting with that or Show Only Formatting.
@@ -188,7 +198,11 @@ fn balloons(s: &mut Session, _: &Value) -> CmdResult {
     if !s.balloons_shown() || s.doc.revisions.is_empty() {
         return Ok(json!([]));
     }
-    let shown = |author: &str| m.people.as_ref().is_none_or(|p| p.iter().any(|n| n == author));
+    let shown = |author: &str| {
+        m.people
+            .as_ref()
+            .is_none_or(|p| p.iter().any(|n| n == author))
+    };
     let mut out: Vec<(Pos, Value)> = Vec::new();
     if m.formatting {
         for (at, author, props) in format_changes(s).into_iter().filter(|c| shown(&c.1)) {
@@ -197,7 +211,10 @@ fn balloons(s: &mut Session, _: &Value) -> CmdResult {
         }
     }
     if m.balloons == BalloonMode::Revisions && m.insertions_deletions {
-        for d in deletion_balloons(s).into_iter().filter(|d| shown(&d.author)) {
+        for d in deletion_balloons(s)
+            .into_iter()
+            .filter(|d| shown(&d.author))
+        {
             out.push((d.at.clone(), json!({"kind": "delete", "at": pos_json(&d.at), "author": d.author, "text": d.text})));
         }
         for (at, author, from) in move_changes(s).into_iter().filter(|c| shown(&c.1)) {

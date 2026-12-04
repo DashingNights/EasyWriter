@@ -3,6 +3,10 @@ use super::styles::{StyleDef, is_char_format_word, is_format_word};
 use super::{Align, Fmt, Reader, VAlign, model};
 
 impl Reader {
+    #[expect(
+        clippy::cognitive_complexity,
+        reason = "one arm per RTF control word, kept together so the word set is readable"
+    )]
     pub(super) fn word(&mut self, w: &str, p: Option<i32>, starred: bool, first_in_group: bool) {
         // Every control word ends a multibyte run: the code page it is read in may change here
         // (`\f`, `\fcharset`, `\cpg`, `\ansicpg`, `\pard`), and `\par` must see the text before it.
@@ -76,11 +80,14 @@ impl Reader {
             "zwnbo" => self.ch('\u{2060}'),
             "u" => {
                 let u = (pv as i64).rem_euclid(65_536) as u16;
-                if (0xD800..0xDC00).contains(&u) {
+                if (0xd800..0xdc00).contains(&u) {
                     self.pending_high = Some(u);
                 } else {
                     let c = match self.pending_high.take() {
-                        Some(h) if (0xDC00..0xE000).contains(&u) => char::decode_utf16([h, u]).next().and_then(Result::ok).unwrap_or('\u{FFFD}'),
+                        Some(h) if (0xdc00..0xe000).contains(&u) => char::decode_utf16([h, u])
+                            .next()
+                            .and_then(Result::ok)
+                            .unwrap_or('\u{FFFD}'),
                         _ => char::from_u32(u32::from(u)).unwrap_or('\u{FFFD}'),
                     };
                     self.ch(c);
@@ -89,7 +96,10 @@ impl Reader {
             }
             "uc" => self.st.uc = pv.clamp(0, 8) as usize,
             "plain" => {
-                self.st.fmt = Fmt { link: self.st.fmt.link.clone(), ..Default::default() };
+                self.st.fmt = Fmt {
+                    link: self.st.fmt.link.clone(),
+                    ..Default::default()
+                };
                 self.st.rev = RevSt::default();
                 self.st.chg_c = FmtRevSt::default();
                 self.st.hidden = false;
@@ -97,9 +107,24 @@ impl Reader {
             "pard" => {
                 let field = self.st.field;
                 // Revision marks are character formatting, which `\pard` leaves alone.
-                let (dest, fmt, rev, uc, hidden) = (self.st.dest, self.st.fmt.clone(), self.st.rev, self.st.uc, self.st.hidden);
+                let (dest, fmt, rev, uc, hidden) = (
+                    self.st.dest,
+                    self.st.fmt.clone(),
+                    self.st.rev,
+                    self.st.uc,
+                    self.st.hidden,
+                );
                 let chg_c = std::mem::take(&mut self.st.chg_c);
-                self.st = St { dest, fmt, rev, chg_c, uc, hidden, field, ..Default::default() };
+                self.st = St {
+                    dest,
+                    fmt,
+                    rev,
+                    chg_c,
+                    uc,
+                    hidden,
+                    field,
+                    ..Default::default()
+                };
             }
             "revised" => self.st.rev.ins = on,
             "deleted" => self.st.rev.del = on,
@@ -114,9 +139,8 @@ impl Reader {
             "prdate" => self.st.chg_p.date = pv as u32,
             "b" => self.st.fmt.bold = on,
             "i" => self.st.fmt.italic = on,
-            "ul" | "uld" | "uldash" | "uldashd" | "uldashdd" | "uldb" | "ulth" | "ulw" | "ulwave" | "ulhwave" | "ulldash" | "ulthd" => {
-                self.st.fmt.underline = on
-            }
+            "ul" | "uld" | "uldash" | "uldashd" | "uldashdd" | "uldb" | "ulth" | "ulw"
+            | "ulwave" | "ulhwave" | "ulldash" | "ulthd" => self.st.fmt.underline = on,
             "ulnone" => self.st.fmt.underline = false,
             "strike" | "striked" => self.st.fmt.strike = on,
             "super" | "up" => {
@@ -131,9 +155,18 @@ impl Reader {
                 self.st.fmt.sup = false;
                 self.st.fmt.sub = false;
             }
-            "fs" => self.st.fmt.size = if pv > 0 { Some((pv as f32 / 2.0).clamp(1.0, 1638.0)) } else { None },
+            "fs" => {
+                self.st.fmt.size = if pv > 0 {
+                    Some((pv as f32 / 2.0).clamp(1.0, 1638.0))
+                } else {
+                    None
+                }
+            }
             "ansicpg" => {
-                if let Some(cp) = u16::try_from(pv).ok().filter(|cp| ew_doc::encoding::is_text_code_page(*cp)) {
+                if let Some(cp) = u16::try_from(pv)
+                    .ok()
+                    .filter(|cp| ew_doc::encoding::is_text_code_page(*cp))
+                {
                     self.ansicpg = cp;
                 }
             }
@@ -159,7 +192,9 @@ impl Reader {
                 }
             }
             "cf" => self.st.fmt.color = self.colors.get(pv.max(0) as usize).copied().flatten(),
-            "highlight" | "chcbpat" | "cb" => self.st.fmt.background = self.colors.get(pv.max(0) as usize).copied().flatten(),
+            "highlight" | "chcbpat" | "cb" => {
+                self.st.fmt.background = self.colors.get(pv.max(0) as usize).copied().flatten()
+            }
             "v" => self.st.hidden = on,
             "ql" => self.st.align = Some(Align::Left),
             "qc" => self.st.align = Some(Align::Center),
@@ -191,7 +226,9 @@ impl Reader {
             "clvertalt" => self.def_cur.valign = Some(VAlign::Top),
             "clvertalc" => self.def_cur.valign = Some(VAlign::Center),
             "clvertalb" => self.def_cur.valign = Some(VAlign::Bottom),
-            "clcbpat" => self.def_cur.shading = self.colors.get(pv.max(0) as usize).copied().flatten(),
+            "clcbpat" => {
+                self.def_cur.shading = self.colors.get(pv.max(0) as usize).copied().flatten()
+            }
             "sb" => self.st.sb = Some(pv),
             "sa" => self.st.sa = Some(pv),
             "sl" => self.st.sl = pv,
@@ -203,16 +240,18 @@ impl Reader {
             "clbrdrl" => self.cell_side = Some('l'),
             "clbrdrb" => self.cell_side = Some('b'),
             "clbrdrr" => self.cell_side = Some('r'),
-            "brdrs" | "brdrth" | "brdrsh" | "brdrdb" | "brdrdot" | "brdrdash" | "brdrdashsm" | "brdrdashd" | "brdrdashdd" | "brdrhair"
-            | "brdrtriple" | "brdrthtnsg" | "brdrtnthsg" | "brdrthtnmg" | "brdrtnthmg" | "brdrwavy" | "brdrwavydb" | "brdrnone" | "brdrnil"
-            | "brdrtbl"
+            "brdrs" | "brdrth" | "brdrsh" | "brdrdb" | "brdrdot" | "brdrdash" | "brdrdashsm"
+            | "brdrdashd" | "brdrdashdd" | "brdrhair" | "brdrtriple" | "brdrthtnsg"
+            | "brdrtnthsg" | "brdrthtnmg" | "brdrtnthmg" | "brdrwavy" | "brdrwavydb"
+            | "brdrnone" | "brdrnil" | "brdrtbl"
                 if self.cell_side.is_some() || self.st.border_side.is_some() =>
             {
                 use ew_doc::props::{Border, BorderStyle};
                 let style = match w {
                     "brdrnone" | "brdrnil" | "brdrtbl" => BorderStyle::None,
                     "brdrth" => BorderStyle::Thick,
-                    "brdrdb" | "brdrthtnsg" | "brdrtnthsg" | "brdrthtnmg" | "brdrtnthmg" | "brdrwavydb" => BorderStyle::Double,
+                    "brdrdb" | "brdrthtnsg" | "brdrtnthsg" | "brdrthtnmg" | "brdrtnthmg"
+                    | "brdrwavydb" => BorderStyle::Double,
                     "brdrdot" => BorderStyle::Dotted,
                     "brdrdash" => BorderStyle::Dashed,
                     "brdrdashsm" => BorderStyle::DashSmallGap,
@@ -225,7 +264,10 @@ impl Reader {
                     "brdrwavy" => BorderStyle::Wave,
                     _ => BorderStyle::Single,
                 };
-                let b = (style != BorderStyle::None).then_some(Border { style, ..Border::single(0.5) });
+                let b = (style != BorderStyle::None).then_some(Border {
+                    style,
+                    ..Border::single(0.5)
+                });
                 if let Some(slot) = self.cell_border_slot() {
                     *slot = b;
                 }
@@ -260,7 +302,11 @@ impl Reader {
             }
             "field" => self.start_field(),
             "fldrslt" => {
-                let link = self.st.field.and_then(|i| self.fields.get(i)).and_then(|s| hyperlink(s));
+                let link = self
+                    .st
+                    .field
+                    .and_then(|i| self.fields.get(i))
+                    .and_then(|s| hyperlink(s));
                 if link.is_some() {
                     self.st.fmt.link = link.as_deref().and_then(model::kept_link);
                 }
@@ -289,12 +335,16 @@ impl Reader {
             // Transparent wrapper: read the nested pict without changing the destination.
             "pict" => Some(Dest::Pict),
             "bkmkstart" => Some(Dest::Bookmark),
-            "header" | "footer" | "headerl" | "headerr" | "headerf" | "footerl" | "footerr" | "footerf" | "footnote" | "annotation" | "pntext"
-            | "listtext" | "object" | "nonshppict" | "xe" | "tc" | "txe" | "private" | "bkmkend" | "atnid" | "atnauthor" | "comment" | "shpinst"
-            | "do" | "operator" | "company" | "manager" | "category" | "hlinkbase" | "revtime" | "printim" | "buptim" | "version" | "nofpages"
-            | "nofwords" | "nofchars" | "edmins" | "vern" | "themedata" | "colorschememapping" | "latentstyles" | "datastore" | "xmlnstbl"
-            | "rsidtbl" | "generator" | "mmathPr" | "pgdsctbl" | "filetbl" | "listpicture" | "userprops" | "docvar" | "objdata" | "fontemb"
-            | "fontfile" | "panose" | "falt" | "mhtmltag" | "htmltag" | "pnseclvl" | "background" | "sp" | "pn" | "pgptbl" => Some(Dest::Skip),
+            "header" | "footer" | "headerl" | "headerr" | "headerf" | "footerl" | "footerr"
+            | "footerf" | "footnote" | "annotation" | "pntext" | "listtext" | "object"
+            | "nonshppict" | "xe" | "tc" | "txe" | "private" | "bkmkend" | "atnid"
+            | "atnauthor" | "comment" | "shpinst" | "do" | "operator" | "company" | "manager"
+            | "category" | "hlinkbase" | "revtime" | "printim" | "buptim" | "version"
+            | "nofpages" | "nofwords" | "nofchars" | "edmins" | "vern" | "themedata"
+            | "colorschememapping" | "latentstyles" | "datastore" | "xmlnstbl" | "rsidtbl"
+            | "generator" | "mmathPr" | "pgdsctbl" | "filetbl" | "listpicture" | "userprops"
+            | "docvar" | "objdata" | "fontemb" | "fontfile" | "panose" | "falt" | "mhtmltag"
+            | "htmltag" | "pnseclvl" | "background" | "sp" | "pn" | "pgptbl" => Some(Dest::Skip),
             "creatim" if self.in_info() => {
                 self.in_creatim = true;
                 Some(Dest::Skip)
@@ -304,8 +354,17 @@ impl Reader {
     }
 
     fn start_header_footer_word(&mut self, word: &str) -> bool {
-        if !matches!(word, "header" | "footer" | "headerl" | "headerr" | "headerf" | "footerl" | "footerr" | "footerf")
-            || self.hf.is_some()
+        if !matches!(
+            word,
+            "header"
+                | "footer"
+                | "headerl"
+                | "headerr"
+                | "headerf"
+                | "footerl"
+                | "footerr"
+                | "footerf"
+        ) || self.hf.is_some()
             || self.st.dest != Dest::Body
             || self.st.intbl
         {
@@ -321,7 +380,12 @@ impl Reader {
         true
     }
 
-    fn skip_ignorable_destination(&mut self, word: &str, starred: bool, first_in_group: bool) -> bool {
+    fn skip_ignorable_destination(
+        &mut self,
+        word: &str,
+        starred: bool,
+        first_in_group: bool,
+    ) -> bool {
         if !starred || !first_in_group || matches!(word, "fldinst" | "bkmkstart") {
             return false;
         }
@@ -356,7 +420,11 @@ impl Reader {
                 let def = &mut self.style_def_cur;
                 match word {
                     "s" | "cs" | "ds" | "ts" => {
-                        self.style_cur = if word == "s" { value } else { -1 - value.saturating_abs() };
+                        self.style_cur = if word == "s" {
+                            value
+                        } else {
+                            -1 - value.saturating_abs()
+                        };
                         self.style_name.clear();
                         *def = StyleDef::default();
                     }
@@ -424,7 +492,10 @@ impl Reader {
             }
             "fcharset" => self.font_cp_cur = ew_doc::encoding::charset_code_page(value),
             "cpg" => {
-                if let Some(cp) = u16::try_from(value).ok().filter(|cp| ew_doc::encoding::is_text_code_page(*cp)) {
+                if let Some(cp) = u16::try_from(value)
+                    .ok()
+                    .filter(|cp| ew_doc::encoding::is_text_code_page(*cp))
+                {
                     self.font_cp_cur = Some(cp);
                 }
             }
@@ -467,7 +538,11 @@ impl Reader {
     }
 
     fn skip_destination_word(&mut self, word: &str, value: i32) -> bool {
-        let kept_info = self.in_info() && matches!(word, "title" | "author" | "subject" | "keywords" | "doccomm" | "creatim");
+        let kept_info = self.in_info()
+            && matches!(
+                word,
+                "title" | "author" | "subject" | "keywords" | "doccomm" | "creatim"
+            );
         if self.st.dest != Dest::Skip || kept_info {
             return false;
         }
@@ -505,7 +580,10 @@ impl Reader {
 /// The target of a `HYPERLINK "url"` (or `HYPERLINK "url" \l "bookmark"`, `HYPERLINK \l "bookmark"`) field instruction.
 pub(super) fn hyperlink(instr: &str) -> Option<String> {
     let t = instr.trim();
-    let rest = if t.get(..9).is_some_and(|h| h.eq_ignore_ascii_case("hyperlink")) {
+    let rest = if t
+        .get(..9)
+        .is_some_and(|h| h.eq_ignore_ascii_case("hyperlink"))
+    {
         t[9..].trim()
     } else {
         return None;
@@ -565,7 +643,11 @@ pub(super) fn hyperlink(instr: &str) -> Option<String> {
     match (url, local) {
         (Some(u), Some(l)) if !u.is_empty() && !l.is_empty() => {
             let frag = l.trim_start_matches('#');
-            if u.contains('#') { Some(u) } else { Some(format!("{u}#{frag}")) }
+            if u.contains('#') {
+                Some(u)
+            } else {
+                Some(format!("{u}#{frag}"))
+            }
         }
         (Some(u), _) if !u.is_empty() => Some(u),
         (None, Some(l)) if !l.is_empty() => {

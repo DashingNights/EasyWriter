@@ -21,20 +21,26 @@ use super::{Deserialize, Document};
 /// The stored form's name at the model's root.
 pub const SCHEMA: &str = "easywriter.document";
 /// The version this build writes and the newest it reads.
-pub const SCHEMA_VERSION: u32 = 17;
+pub const SCHEMA_VERSION: u32 = 21;
 /// The oldest version these structs read with serde's defaults and aliases alone, with no step in [`Document::upgrade`] that
 /// changes what was read. A part of a document stored apart from its record (the undo history beside it, history_file.rs) is
 /// read by the structs without `upgrade`, so it opens from this version up. A step that rewrites the read document raises
 /// this to that step's version.
-pub const READS_AS_IS_SINCE: u32 = 0;
+pub const READS_AS_IS_SINCE: u32 = 19;
 
 // The root fields are written from the constants, whatever a document read from older bytes holds: these structs are the
 // current version's form, so a save is always that form (`save('engine')` needs no check of its own).
-pub(crate) fn write_schema<S: serde::Serializer>(_: &str, s: S) -> std::result::Result<S::Ok, S::Error> {
+pub(crate) fn write_schema<S: serde::Serializer>(
+    _: &str,
+    s: S,
+) -> std::result::Result<S::Ok, S::Error> {
     s.serialize_str(SCHEMA)
 }
 
-pub(crate) fn write_version<S: serde::Serializer>(_: &u32, s: S) -> std::result::Result<S::Ok, S::Error> {
+pub(crate) fn write_version<S: serde::Serializer>(
+    _: &u32,
+    s: S,
+) -> std::result::Result<S::Ok, S::Error> {
     s.serialize_u32(SCHEMA_VERSION)
 }
 
@@ -67,8 +73,7 @@ impl Document {
         if let Some(why) = refusal_of(&self.schema, u64::from(self.schema_version)) {
             return Err(why);
         }
-        // The steps, oldest first, go here. Every step so far only adds fields that read as absent, so none needs code
-        // ([`READS_AS_IS_SINCE`] is 0).
+        // The steps, oldest first, go here. Every step to 18 only adds fields that read as absent, so none of them needs code.
         // 0 to 1 is a relabel: the same fields, now with the root fields.
         // 1 to 2 adds stable ids and boxes (`ids.rs`, `para::ObjectBox`): the session gives every document it opens its ids
         // (`Ids::fill`), whatever it came from.
@@ -117,6 +122,23 @@ impl Document {
         // 15 to 16 (ph-smartart-1) adds `SmartArtSpec::rtl` and `SmartArtItem::look`. Both read as absent from older records.
         // 16 to 17 (post-write) adds `Container::indent`, a container's table indent: a list item's child carries its level's,
         // so the post writer can tell it from a block after the list. It reads as absent (zero) from older records.
+        // 17 to 18 keys tracked-change records (`Document::revisions` is a map; a list reads as keys 0 up). Serde reads both forms
+        // (`review::read_revisions`), so [`READS_AS_IS_SINCE`] stays 0.
+        // 18 to 19 adds `TableStyleParts::indent` (`w:tblInd`), and Super's built-in Table Grid is based on
+        // Normal Table, which carries Word's own indent and cell margins. A document saved before keeps its tables' padding:
+        // `StyleSheet::upgrade_table_styles` gives its two built-in styles, when both are still in the old shape, their new values.
+        // That step rewrites what the structs read, so [`READS_AS_IS_SINCE`] is 19.
+        if self.schema_version < 19 {
+            std::sync::Arc::make_mut(&mut self.styles).upgrade_table_styles();
+        }
+        // 19 to 20 adds a text box's DrawingML text rules (`TextBody::drawing`), a list level's bullet size
+        // (`Level::size_pct`) and the settings' East Asian line break level, outline level styles and size ladder
+        // (`Settings::kinsoku`, `level_styles`, `size_ladder`). Each reads as absent from older records, so this step needs no
+        // code and [`READS_AS_IS_SINCE`] stays 19.
+        // 20 to 21 stores a shape object's look as the one shape model (`InlineObject::Shape::shape`, ew_doc::shape) with
+        // an opacity of its own, in place of its `kind`, `fill`, `stroke`, `stroke_width`, `freeform`, `effects` and the look
+        // keys of `extra`, and adds `ShapeExtra::text_box`. The object's reader builds the shape from the old keys
+        // (`Shape::from_legacy`), so this step needs no code and [`READS_AS_IS_SINCE`] stays 19.
         self.schema = SCHEMA.into();
         self.schema_version = SCHEMA_VERSION;
         Ok(())
@@ -133,10 +155,17 @@ impl Document {
         serde_json::to_writer(out, self)
     }
 
-    /// The styles, the numbering, the default tab stop and the footnote format as compact JSON: what the layout cache keys its
-    /// paragraph environment on.
+    /// The styles, the numbering, the default tab stop, the footnote format and the East Asian line break level as compact JSON:
+    /// what the layout cache keys its paragraph environment on.
     pub fn format_json(&self) -> String {
-        serde_json::to_string(&(&self.styles, &self.numbering, self.settings.default_tab, &self.settings.footnote_format)).unwrap_or_default()
+        serde_json::to_string(&(
+            &self.styles,
+            &self.numbering,
+            self.settings.default_tab,
+            &self.settings.footnote_format,
+            &self.settings.kinsoku,
+        ))
+        .unwrap_or_default()
     }
 }
 
@@ -158,10 +187,18 @@ mod tests {
     #[test]
     fn writes_the_root_fields_first_and_reads_wordcrafts_form_as_version_0() {
         let json = serde_json::to_string(&Document::from_text("x")).unwrap();
-        assert!(json.starts_with(&format!(r#"{{"schema":"easywriter.document","version":{SCHEMA_VERSION},"body":"#)), "{}", &json[..80]);
+        assert!(
+            json.starts_with(&format!(
+                r#"{{"schema":"easywriter.document","version":{SCHEMA_VERSION},"body":"#
+            )),
+            "{}",
+            &json[..80]
+        );
         // WordCraft's form at 1be606de: no root fields.
         let mut v: serde_json::Value = serde_json::from_str(&json).unwrap();
-        v.as_object_mut().unwrap().retain(|k, _| k != "schema" && k != "version");
+        v.as_object_mut()
+            .unwrap()
+            .retain(|k, _| k != "schema" && k != "version");
         let mut doc: Document = serde_json::from_value(v).unwrap();
         assert_eq!((doc.schema.as_str(), doc.schema_version), ("", 0));
         doc.upgrade().unwrap();
@@ -172,14 +209,82 @@ mod tests {
     fn refuses_a_newer_version_and_another_schema() {
         let mut doc = Document::from_text("x");
         doc.schema_version = SCHEMA_VERSION + 1;
-        assert_eq!(doc.upgrade().unwrap_err(), "a newer version of EasyWriter saved it");
+        assert_eq!(
+            doc.upgrade().unwrap_err(),
+            "a newer version of EasyWriter saved it"
+        );
         let mut doc = Document::from_text("x");
         doc.schema = "easywriter.deck".into();
         assert!(doc.upgrade().unwrap_err().contains("does not know"));
         // Bytes the structs cannot read say why when their root does.
         let at = |v: u32| format!(r#"{{"schema":"easywriter.document","version":{v},"body":7}}"#);
-        assert_eq!(refusal(at(SCHEMA_VERSION + 1).as_bytes()).unwrap(), "a newer version of EasyWriter saved it");
+        assert_eq!(
+            refusal(at(SCHEMA_VERSION + 1).as_bytes()).unwrap(),
+            "a newer version of EasyWriter saved it"
+        );
         assert_eq!(refusal(at(SCHEMA_VERSION).as_bytes()), None);
         assert_eq!(refusal(b"not json"), None);
+    }
+
+    fn record(kind: &str, author: &str) -> String {
+        format!(r#"{{"kind":"{kind}","author":"{author}","date":"2026-11-04T00:00:00Z"}}"#)
+    }
+
+    /// A document at `version` whose first run names record `ins`, with `revisions` as JSON.
+    fn with_records(version: u32, revisions: &str, ins: u32) -> Vec<u8> {
+        format!(
+            r#"{{"schema":"easywriter.document","version":{version},"body":[{{"kind":"para","text":"ab","runs":[{{"len":2,"props":{{"ins":{ins}}}}}]}}],"revisions":{revisions}}}"#
+        )
+        .into_bytes()
+    }
+
+    fn saved(bytes: &[u8]) -> (Document, serde_json::Value) {
+        let mut doc: Document = serde_json::from_slice(bytes).unwrap();
+        doc.upgrade().unwrap();
+        let out = doc.to_json().unwrap();
+        let value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(
+            doc,
+            serde_json::from_slice::<Document>(&out).unwrap(),
+            "what it saves reopens equal"
+        );
+        (doc, value)
+    }
+
+    /// 17 to 18 (collab 2.1, "Revisions"): the list the older form wrote reads as keys 0 up, and a save is a map.
+    #[test]
+    fn version_17_records_read_as_keys_from_0_and_save_as_a_map() {
+        let list = format!("[{},{}]", record("insert", "Ann"), record("delete", "Bea"));
+        let (doc, value) = saved(&with_records(17, &list, 1));
+        assert_eq!(doc.schema_version, SCHEMA_VERSION);
+        assert_eq!(value["version"], SCHEMA_VERSION);
+        let records = value["revisions"].as_object().expect("a save writes a map");
+        assert_eq!(records.keys().collect::<Vec<_>>(), ["0", "1"]);
+        assert_eq!(
+            (
+                records["0"]["author"].as_str(),
+                records["1"]["author"].as_str()
+            ),
+            (Some("Ann"), Some("Bea"))
+        );
+        assert_eq!(
+            value["body"][0]["runs"][0]["props"]["ins"], 1,
+            "the run keeps its number, which is now the second record's key"
+        );
+    }
+
+    /// A map reads as it is, with the keys it has.
+    #[test]
+    fn a_map_of_records_keeps_its_keys() {
+        let map = format!(
+            r#"{{"100":{},"205":{}}}"#,
+            record("insert", "Ann"),
+            record("insert", "Bea")
+        );
+        let (_, value) = saved(&with_records(SCHEMA_VERSION, &map, 205));
+        let records = value["revisions"].as_object().expect("a map");
+        assert_eq!(records.keys().collect::<Vec<_>>(), ["100", "205"]);
+        assert_eq!(records["205"]["author"], "Bea");
+        assert_eq!(value["body"][0]["runs"][0]["props"]["ins"], 205);
     }
 }

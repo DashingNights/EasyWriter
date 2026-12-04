@@ -17,40 +17,71 @@ pub const MAX_ENTRIES: usize = 20_000;
 
 /// Relationship type suffixes (after `.../relationships/`).
 pub mod rt {
-    pub const OFFICE_DOC: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument";
-    pub const CORE: &str = "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties";
-    pub const APP: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties";
-    pub const CUSTOM: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties";
-    pub const CUSTOM_XML_PROPS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXmlProps";
-    pub const STYLES: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
-    pub const NUMBERING: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering";
-    pub const SETTINGS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings";
-    pub const ATTACHED_TEMPLATE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/attachedTemplate";
-    pub const FONT_TABLE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/fontTable";
-    pub const THEME: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme";
-    pub const FOOTNOTES: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes";
-    pub const ENDNOTES: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/endnotes";
-    pub const COMMENTS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments";
-    pub const COMMENTS_EX: &str = "http://schemas.microsoft.com/office/2011/relationships/commentsExtended";
-    pub const COMMENTS_IDS: &str = "http://schemas.microsoft.com/office/2016/09/relationships/commentsIds";
-    pub const COMMENTS_EXTENSIBLE: &str = "http://schemas.microsoft.com/office/2018/08/relationships/commentsExtensible";
-    pub const HEADER: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/header";
-    pub const FOOTER: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer";
-    pub const IMAGE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
-    pub const HYPERLINK: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
-    pub const VBA_PROJECT: &str = "http://schemas.microsoft.com/office/2006/relationships/vbaProject";
-    pub const CHART: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart";
-    pub const DIAGRAM_DATA: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData";
-    pub const DIAGRAM_DRAWING: &str = "http://schemas.microsoft.com/office/2007/relationships/diagramDrawing";
-    pub const DIAGRAM_LAYOUT: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramLayout";
-    pub const DIAGRAM_QUICK_STYLE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramQuickStyle";
-    pub const DIAGRAM_COLORS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramColors";
-    pub const CUSTOM_XML: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXml";
-    pub const GLOSSARY: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/glossaryDocument";
+    pub const OFFICE_DOC: &str =
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument";
+    pub const CORE: &str =
+        "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties";
+    pub const APP: &str =
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties";
+    pub const CUSTOM: &str =
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties";
+    pub const CUSTOM_XML_PROPS: &str =
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXmlProps";
+    pub const STYLES: &str =
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
+    pub const NUMBERING: &str =
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering";
+    pub const SETTINGS: &str =
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings";
+    pub const ATTACHED_TEMPLATE: &str =
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/attachedTemplate";
+    pub const FONT_TABLE: &str =
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/fontTable";
+    pub const THEME: &str =
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme";
+    pub const FOOTNOTES: &str =
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes";
+    pub const ENDNOTES: &str =
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/endnotes";
+    pub const COMMENTS: &str =
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments";
+    pub const COMMENTS_EX: &str =
+        "http://schemas.microsoft.com/office/2011/relationships/commentsExtended";
+    pub const COMMENTS_IDS: &str =
+        "http://schemas.microsoft.com/office/2016/09/relationships/commentsIds";
+    pub const COMMENTS_EXTENSIBLE: &str =
+        "http://schemas.microsoft.com/office/2018/08/relationships/commentsExtensible";
+    pub const HEADER: &str =
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/header";
+    pub const FOOTER: &str =
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer";
+    pub const IMAGE: &str =
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
+    pub const HYPERLINK: &str =
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
+    pub const VBA_PROJECT: &str =
+        "http://schemas.microsoft.com/office/2006/relationships/vbaProject";
+    pub const CHART: &str =
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart";
+    pub const DIAGRAM_DATA: &str =
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData";
+    pub const DIAGRAM_DRAWING: &str =
+        "http://schemas.microsoft.com/office/2007/relationships/diagramDrawing";
+    pub const DIAGRAM_LAYOUT: &str =
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramLayout";
+    pub const DIAGRAM_QUICK_STYLE: &str =
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramQuickStyle";
+    pub const DIAGRAM_COLORS: &str =
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramColors";
+    pub const CUSTOM_XML: &str =
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXml";
+    pub const GLOSSARY: &str =
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/glossaryDocument";
 }
 
 /// Content type of a glossary document part (ECMA-376 Part 1 §11.3.8).
-pub const GLOSSARY_CONTENT_TYPE: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.document.glossary+xml";
+pub const GLOSSARY_CONTENT_TYPE: &str =
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document.glossary+xml";
 /// `Document::passthrough` key: a fingerprint of `Document::glossary` as read, so a save can tell
 /// an untouched glossary (written back verbatim) from an edited one (written from the model).
 /// Not a package part: EasyWriter's own bookkeeping.
@@ -58,7 +89,9 @@ pub const GLOSSARY_READ: &str = "easywriter:glossary.read";
 /// Most building blocks read from one glossary.
 pub const MAX_GLOSSARY_ENTRIES: usize = 10_000;
 /// The glossary entry types `w:type` takes (ST_DocPartType); others aren't kept.
-pub const GLOSSARY_TYPES: [&str; 7] = ["none", "normal", "autoExp", "toolbar", "speller", "formFld", "bbPlcHdr"];
+pub const GLOSSARY_TYPES: [&str; 7] = [
+    "none", "normal", "autoExp", "toolbar", "speller", "formFld", "bbPlcHdr",
+];
 /// The insertion behaviours `w:behavior` takes (ST_DocPartBehavior); others aren't kept.
 pub const GLOSSARY_BEHAVIORS: [&str; 3] = ["content", "p", "pg"];
 
@@ -103,7 +136,10 @@ pub fn font_table_key<V>(parts: &BTreeMap<String, V>) -> Option<&str> {
     if let Some((k, _)) = parts.get_key_value(FONT_TABLE_PART) {
         return Some(k.as_str());
     }
-    parts.keys().find(|k| k.eq_ignore_ascii_case(FONT_TABLE_PART)).map(String::as_str)
+    parts
+        .keys()
+        .find(|k| k.eq_ignore_ascii_case(FONT_TABLE_PART))
+        .map(String::as_str)
 }
 /// Custom XML roots kept by the package (P) or main document (D): `owner\ttype\tpart`.
 /// Their opaque bytes and related parts use the same bounded manifest as embedded objects.
@@ -117,8 +153,16 @@ pub const APP_KEPT: &str = "easywriter:app.kept";
 /// The `docProps/app.xml` properties carried over from the file. Counts (pages, lines,
 /// characters, editing time) and the producing application's version are not: they describe
 /// the file Word saved, not the one EasyWriter writes.
-pub const APP_KEPT_PROPS: &[&str] =
-    &["Template", "Manager", "Company", "HyperlinkBase", "ScaleCrop", "LinksUpToDate", "SharedDoc", "HyperlinksChanged"];
+pub const APP_KEPT_PROPS: &[&str] = &[
+    "Template",
+    "Manager",
+    "Company",
+    "HyperlinkBase",
+    "ScaleCrop",
+    "LinksUpToDate",
+    "SharedDoc",
+    "HyperlinksChanged",
+];
 /// Parts EasyWriter doesn't model, carried verbatim: `owner\ttype\tpart` lines (owner `P` for
 /// the package, `D` for the main document), with their bytes and relationships in the
 /// [`EmbeddedManifest`]. Not a package part: EasyWriter's own bookkeeping.
@@ -158,14 +202,24 @@ impl EmbeddedManifest {
             let f: Vec<&str> = line.split('\t').collect();
             match f.as_slice() {
                 ["P", part, ct] if m.parts.len() < MAX_EMBEDDED_PARTS => {
-                    m.parts.entry((*part).to_string()).or_insert_with(|| EmbeddedPart { content_type: (*ct).to_string(), rels: Vec::new() });
+                    m.parts
+                        .entry((*part).to_string())
+                        .or_insert_with(|| EmbeddedPart {
+                            content_type: (*ct).to_string(),
+                            rels: Vec::new(),
+                        });
                 }
                 ["R", part, id, kind, target, mode] => {
                     if let Some(p) = m.parts.get_mut(*part)
                         && p.rels.len() < MAX_EMBEDDED_RELS
                         && !p.rels.iter().any(|r| r.id == *id)
                     {
-                        p.rels.push(Rel { id: (*id).to_string(), kind: (*kind).to_string(), target: (*target).to_string(), external: *mode == "E" });
+                        p.rels.push(Rel {
+                            id: (*id).to_string(),
+                            kind: (*kind).to_string(),
+                            target: (*target).to_string(),
+                            external: *mode == "E",
+                        });
                     }
                 }
                 _ => {}
@@ -183,8 +237,18 @@ impl EmbeddedManifest {
             s.push_str(&format!("P\t{part}\t{}\n", p.content_type));
         }
         for (part, p) in &self.parts {
-            for r in p.rels.iter().filter(|r| [&r.id, &r.kind, &r.target].iter().all(|f| manifest_field_ok(f))) {
-                s.push_str(&format!("R\t{part}\t{}\t{}\t{}\t{}\n", r.id, r.kind, r.target, if r.external { "E" } else { "I" }));
+            for r in p.rels.iter().filter(|r| {
+                [&r.id, &r.kind, &r.target]
+                    .iter()
+                    .all(|f| manifest_field_ok(f))
+            }) {
+                s.push_str(&format!(
+                    "R\t{part}\t{}\t{}\t{}\t{}\n",
+                    r.id,
+                    r.kind,
+                    r.target,
+                    if r.external { "E" } else { "I" }
+                ));
             }
         }
         s.into_bytes()
@@ -212,7 +276,8 @@ impl Package {
     }
 
     pub fn open_limited(bytes: &[u8], max_part: u64, max_total: u64) -> Result<Package, DocxError> {
-        let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| DocxError::Zip(e.to_string()))?;
+        let mut zip =
+            zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| DocxError::Zip(e.to_string()))?;
         if zip.len() > MAX_ENTRIES {
             return Err(DocxError::Limit(format!("{} zip entries", zip.len())));
         }
@@ -231,7 +296,10 @@ impl Package {
             }
             let name = f.name().trim_start_matches('/').to_string();
             if f.size() > max_part {
-                return Err(DocxError::Limit(format!("part {name} declares {} bytes", f.size())));
+                return Err(DocxError::Limit(format!(
+                    "part {name} declares {} bytes",
+                    f.size()
+                )));
             }
             let room = max_part.min(max_total.saturating_sub(total));
             let mut buf = Vec::with_capacity(f.size().min(16 * 1024 * 1024) as usize);
@@ -240,7 +308,9 @@ impl Package {
             // is checked, so failed entries would otherwise inflate without limit (#3723).
             total = total.saturating_add(buf.len() as u64);
             if buf.len() as u64 > room {
-                return Err(DocxError::Limit(format!("part {name} decompresses past the size limit")));
+                return Err(DocxError::Limit(format!(
+                    "part {name} decompresses past the size limit"
+                )));
             }
             if let Err(e) = read {
                 // A corrupt entry: keep going unless it's a part we can't do without.
@@ -255,7 +325,12 @@ impl Package {
     /// A package from parts already in memory (a Flat OPC file, a converted document), by part
     /// name without the leading `/`.
     pub fn from_parts(files: BTreeMap<String, Vec<u8>>) -> Package {
-        Package::new(files.into_iter().map(|(name, bytes)| (name, Arc::new(bytes))).collect())
+        Package::new(
+            files
+                .into_iter()
+                .map(|(name, bytes)| (name, Arc::new(bytes)))
+                .collect(),
+        )
     }
 
     fn new(mut files: BTreeMap<String, Arc<Vec<u8>>>) -> Package {
@@ -283,13 +358,17 @@ impl Package {
         let before = files.len();
         files.retain(|name, _| lower.get(&name.to_ascii_lowercase()) == Some(name));
         let dropped = before.saturating_sub(files.len());
-        log::warn!("docx: {dropped} zip entries are other spellings of parts already read; they are left out");
+        log::warn!(
+            "docx: {dropped} zip entries are other spellings of parts already read; they are left out"
+        );
         Package { files, lower }
     }
 
     /// The stored spelling of part `name` (leading `/` ignored; case-insensitive).
     pub fn canonical(&self, name: &str) -> Option<&str> {
-        self.lower.get(&name.trim_start_matches('/').to_ascii_lowercase()).map(String::as_str)
+        self.lower
+            .get(&name.trim_start_matches('/').to_ascii_lowercase())
+            .map(String::as_str)
     }
 
     /// EasyWriter: every part by name, in name order.
@@ -326,7 +405,11 @@ impl Package {
     /// Relationships of `part` (from `dir/_rels/name.rels`).
     pub fn rels(&self, part: &str) -> Rels {
         let (dir, file) = split_dir(part);
-        let path = if dir.is_empty() { format!("_rels/{file}.rels") } else { format!("{dir}/_rels/{file}.rels") };
+        let path = if dir.is_empty() {
+            format!("_rels/{file}.rels")
+        } else {
+            format!("{dir}/_rels/{file}.rels")
+        };
         let mut rels = Rels::default();
         let root = match self.xml(&path) {
             Ok(Some(root)) => root,
@@ -337,8 +420,12 @@ impl Package {
             }
         };
         for r in root.els().filter(|e| e.local() == "Relationship") {
-            let (Some(id), Some(target)) = (r.attr("Id"), r.attr("Target")) else { continue };
-            let external = r.attr("TargetMode").is_some_and(|m| m.eq_ignore_ascii_case("External"));
+            let (Some(id), Some(target)) = (r.attr("Id"), r.attr("Target")) else {
+                continue;
+            };
+            let external = r
+                .attr("TargetMode")
+                .is_some_and(|m| m.eq_ignore_ascii_case("External"));
             // Internal targets name the part as stored, so a part reached under several spellings
             // is kept, cached and written once (#3704).
             let resolved = if external {
@@ -347,7 +434,12 @@ impl Package {
                 let path = resolve(dir, target);
                 self.canonical(&path).map_or(path, str::to_string)
             };
-            rels.list.push(Rel { id: id.to_string(), kind: r.attr("Type").unwrap_or("").to_string(), target: resolved, external });
+            rels.list.push(Rel {
+                id: id.to_string(),
+                kind: r.attr("Type").unwrap_or("").to_string(),
+                target: resolved,
+                external,
+            });
         }
         rels
     }
@@ -372,9 +464,19 @@ impl ContentTypes {
             }
         };
         for e in root.els() {
-            let (Some(key), Some(t)) = (e.attr("PartName").or_else(|| e.attr("Extension")), e.attr("ContentType")) else { continue };
-            let map = if e.local() == "Override" { &mut ct.overrides } else { &mut ct.defaults };
-            map.entry(key.trim_start_matches('/').to_ascii_lowercase()).or_insert_with(|| t.to_string());
+            let (Some(key), Some(t)) = (
+                e.attr("PartName").or_else(|| e.attr("Extension")),
+                e.attr("ContentType"),
+            ) else {
+                continue;
+            };
+            let map = if e.local() == "Override" {
+                &mut ct.overrides
+            } else {
+                &mut ct.defaults
+            };
+            map.entry(key.trim_start_matches('/').to_ascii_lowercase())
+                .or_insert_with(|| t.to_string());
         }
         ct
     }
@@ -427,11 +529,17 @@ fn rel_targets(files: &BTreeMap<String, Arc<Vec<u8>>>) -> HashSet<String> {
     for (name, bytes) in files {
         // `dir/_rels/file.rels` relates `dir/file`, so its targets resolve against `dir`.
         let lower = name.to_ascii_lowercase();
-        let Some(at) = lower.rfind("_rels/").filter(|_| lower.ends_with(".rels")) else { continue };
+        let Some(at) = lower.rfind("_rels/").filter(|_| lower.ends_with(".rels")) else {
+            continue;
+        };
         let dir = name.get(..at).unwrap_or("").trim_end_matches('/');
-        let Ok(root) = xml::parse(bytes) else { continue };
+        let Ok(root) = xml::parse(bytes) else {
+            continue;
+        };
         for r in root.els().filter(|e| e.local() == "Relationship") {
-            let external = r.attr("TargetMode").is_some_and(|m| m.eq_ignore_ascii_case("External"));
+            let external = r
+                .attr("TargetMode")
+                .is_some_and(|m| m.eq_ignore_ascii_case("External"));
             if let (Some(target), false) = (r.attr("Target"), external) {
                 named.insert(resolve(dir, target));
             }
@@ -443,7 +551,11 @@ fn rel_targets(files: &BTreeMap<String, Arc<Vec<u8>>>) -> HashSet<String> {
 /// Resolve a relative target against a source directory into a package path.
 pub fn resolve(dir: &str, target: &str) -> String {
     let target = target.split('#').next().unwrap_or(target);
-    let mut parts: Vec<&str> = if target.starts_with('/') { Vec::new() } else { dir.split('/').filter(|s| !s.is_empty()).collect() };
+    let mut parts: Vec<&str> = if target.starts_with('/') {
+        Vec::new()
+    } else {
+        dir.split('/').filter(|s| !s.is_empty()).collect()
+    };
     for seg in target.split('/') {
         match seg {
             "" | "." => {}
@@ -460,28 +572,50 @@ pub fn resolve(dir: &str, target: &str) -> String {
 /// relationship target: `word/document.xml` → `word/charts/chart1.xml` is `charts/chart1.xml`.
 pub fn relative(from: &str, to: &str) -> String {
     let from_dir: Vec<&str> = from.split('/').filter(|s| !s.is_empty()).collect();
-    let from_dir = from_dir.get(..from_dir.len().saturating_sub(1)).unwrap_or(&[]);
+    let from_dir = from_dir
+        .get(..from_dir.len().saturating_sub(1))
+        .unwrap_or(&[]);
     let to: Vec<&str> = to.split('/').filter(|s| !s.is_empty()).collect();
     let to_dir = to.get(..to.len().saturating_sub(1)).unwrap_or(&[]);
-    let common = from_dir.iter().zip(to_dir).take_while(|(a, b)| a == b).count();
+    let common = from_dir
+        .iter()
+        .zip(to_dir)
+        .take_while(|(a, b)| a == b)
+        .count();
     let mut out: Vec<&str> = vec![".."; from_dir.len() - common];
     out.extend(to.get(common..).unwrap_or(&[]));
     let s = out.join("/");
     // A relative reference whose first segment has a colon would read as a URI scheme.
-    if s.split('/').next().is_some_and(|seg| seg.contains(':')) { format!("./{s}") } else { s }
+    if s.split('/').next().is_some_and(|seg| seg.contains(':')) {
+        format!("./{s}")
+    } else {
+        s
+    }
 }
 
 /// Build a zip from (name, bytes) entries.
 pub fn zip_entries(entries: &[(String, Vec<u8>)]) -> Result<Vec<u8>, DocxError> {
     let mut zw = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated).compression_level(Some(6));
-    let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let opts = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated)
+        .compression_level(Some(6));
+    let stored =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     for (name, bytes) in entries {
         // Already-compressed media gain nothing from deflate.
         let lower = name.to_ascii_lowercase();
-        let o = if [".png", ".jpg", ".jpeg", ".gif", ".webp"].iter().any(|e| lower.ends_with(e)) { stored } else { opts };
-        zw.start_file(name.as_str(), o).map_err(|e| DocxError::Zip(e.to_string()))?;
-        zw.write_all(bytes).map_err(|e| DocxError::Zip(e.to_string()))?;
+        let o = if [".png", ".jpg", ".jpeg", ".gif", ".webp"]
+            .iter()
+            .any(|e| lower.ends_with(e))
+        {
+            stored
+        } else {
+            opts
+        };
+        zw.start_file(name.as_str(), o)
+            .map_err(|e| DocxError::Zip(e.to_string()))?;
+        zw.write_all(bytes)
+            .map_err(|e| DocxError::Zip(e.to_string()))?;
     }
     let c = zw.finish().map_err(|e| DocxError::Zip(e.to_string()))?;
     Ok(c.into_inner())
@@ -492,16 +626,30 @@ mod tests {
     use super::*;
 
     fn zip_of(entries: &[(&str, Vec<u8>)]) -> Vec<u8> {
-        let e: Vec<(String, Vec<u8>)> = entries.iter().map(|(n, b)| (n.to_string(), b.clone())).collect();
+        let e: Vec<(String, Vec<u8>)> = entries
+            .iter()
+            .map(|(n, b)| (n.to_string(), b.clone()))
+            .collect();
         zip_entries(&e).unwrap()
     }
 
     #[test]
     fn case_colliding_entries_are_one_part() {
-        let z = zip_of(&[("word/media/Image.png", b"upper".to_vec()), ("word/media/image.png", b"lower".to_vec())]);
+        let z = zip_of(&[
+            ("word/media/Image.png", b"upper".to_vec()),
+            ("word/media/image.png", b"lower".to_vec()),
+        ]);
         let p = Package::open(&z).unwrap();
-        for spelling in ["word/media/Image.png", "word/media/image.png", "/WORD/MEDIA/IMAGE.PNG"] {
-            assert_eq!(p.canonical(spelling), Some("word/media/Image.png"), "{spelling}");
+        for spelling in [
+            "word/media/Image.png",
+            "word/media/image.png",
+            "/WORD/MEDIA/IMAGE.PNG",
+        ] {
+            assert_eq!(
+                p.canonical(spelling),
+                Some("word/media/Image.png"),
+                "{spelling}"
+            );
             assert_eq!(p.get(spelling), Some(&b"upper"[..]), "{spelling}");
         }
         assert_eq!(p.files.len(), 1);
@@ -520,21 +668,40 @@ mod tests {
             ("word/media/other.png", b"second".to_vec()),
         ]);
         let (p, warned) = crate::test_log::warnings(|| Package::open(&z).unwrap());
-        assert_eq!(p.canonical("word/media/IMAGE.png"), Some("word/media/image.png"));
+        assert_eq!(
+            p.canonical("word/media/IMAGE.png"),
+            Some("word/media/image.png")
+        );
         assert_eq!(p.get("word/media/Image.png"), Some(&b"lower"[..]));
-        assert_eq!(p.get("word/media/OTHER.PNG"), Some(&b"first"[..]), "no relationship names it: first in byte order");
+        assert_eq!(
+            p.get("word/media/OTHER.PNG"),
+            Some(&b"first"[..]),
+            "no relationship names it: first in byte order"
+        );
         assert_eq!(p.files.len(), 3);
-        let folded: Vec<_> = warned.iter().filter(|w| w.contains("other spellings")).collect();
+        let folded: Vec<_> = warned
+            .iter()
+            .filter(|w| w.contains("other spellings"))
+            .collect();
         assert_eq!(folded.len(), 1, "one warning for the package: {warned:?}");
-        assert!(folded.iter().all(|w| w.contains("2 zip entries")), "{folded:?}");
+        assert!(
+            folded.iter().all(|w| w.contains("2 zip entries")),
+            "{folded:?}"
+        );
     }
 
     #[test]
     fn decompression_bomb_is_rejected() {
         let z = zip_of(&[("word/document.xml", vec![b' '; 2_000_000])]);
         assert!(z.len() < 100_000);
-        assert!(matches!(Package::open_limited(&z, 1_000_000, 10_000_000), Err(DocxError::Limit(_))));
-        assert!(matches!(Package::open_limited(&z, 10_000_000, 1_000_000), Err(DocxError::Limit(_))));
+        assert!(matches!(
+            Package::open_limited(&z, 1_000_000, 10_000_000),
+            Err(DocxError::Limit(_))
+        ));
+        assert!(matches!(
+            Package::open_limited(&z, 10_000_000, 1_000_000),
+            Err(DocxError::Limit(_))
+        ));
         assert!(Package::open_limited(&z, 10_000_000, 10_000_000).is_ok());
     }
 
@@ -543,19 +710,30 @@ mod tests {
         // Each entry inflates in full before its CRC is checked; a failed one was dropped without
         // being charged, so any number of them inflated (#3723).
         let names: Vec<String> = (0..20).map(|i| format!("p{i}.bin")).collect();
-        let entries: Vec<(&str, Vec<u8>)> = names.iter().map(|n| (n.as_str(), vec![0u8; 1_000_000])).collect();
+        let entries: Vec<(&str, Vec<u8>)> = names
+            .iter()
+            .map(|n| (n.as_str(), vec![0u8; 1_000_000]))
+            .collect();
         let mut z = zip_of(&entries);
         let mut patched = 0;
-        for sig in [[0x50u8, 0x4B, 0x01, 0x02], [0x50, 0x4B, 0x03, 0x04]] {
+        for sig in [[0x50u8, 0x4b, 0x01, 0x02], [0x50, 0x4b, 0x03, 0x04]] {
             let crc_at = if sig[2] == 1 { 16 } else { 14 };
-            let found: Vec<usize> = z.windows(4).enumerate().filter(|(_, w)| *w == sig).map(|(i, _)| i).collect();
+            let found: Vec<usize> = z
+                .windows(4)
+                .enumerate()
+                .filter(|(_, w)| *w == sig)
+                .map(|(i, _)| i)
+                .collect();
             for pos in found {
-                z[pos + crc_at] ^= 0xFF;
+                z[pos + crc_at] ^= 0xff;
                 patched += 1;
             }
         }
         assert_eq!(patched, 40);
-        assert!(matches!(Package::open_limited(&z, 2_000_000, 4_000_000), Err(DocxError::Limit(_))));
+        assert!(matches!(
+            Package::open_limited(&z, 2_000_000, 4_000_000),
+            Err(DocxError::Limit(_))
+        ));
     }
 
     #[test]
@@ -563,10 +741,10 @@ mod tests {
         let mut z = zip_of(&[("a.xml", b"<a/>".to_vec())]);
         // Patch the uncompressed size in the central directory and local header to ~4 GB.
         let mut patched = 0;
-        for sig in [[0x50u8, 0x4B, 0x01, 0x02], [0x50, 0x4B, 0x03, 0x04]] {
+        for sig in [[0x50u8, 0x4b, 0x01, 0x02], [0x50, 0x4b, 0x03, 0x04]] {
             if let Some(pos) = z.windows(4).position(|w| w == sig) {
                 let off = if sig[2] == 1 { pos + 24 } else { pos + 22 };
-                z[off..off + 4].copy_from_slice(&0xFFFF_FFF0u32.to_le_bytes());
+                z[off..off + 4].copy_from_slice(&0xffff_fff0u32.to_le_bytes());
                 patched += 1;
             }
         }
@@ -594,14 +772,24 @@ mod tests {
         let pkg = Package::open(&z).unwrap();
         let doc = crate::read::read_opened(&pkg).unwrap();
         let held = doc.media.values().next().expect("the picture is read");
-        assert!(Arc::ptr_eq(held, pkg.get_shared("word/media/pic.png").unwrap()), "the same bytes, not a copy");
-        assert_eq!(pkg.get("/WORD/media/PIC.png"), Some(&b"\x89PNG picture bytes"[..]), "lookups are unchanged");
+        assert!(
+            Arc::ptr_eq(held, pkg.get_shared("word/media/pic.png").unwrap()),
+            "the same bytes, not a copy"
+        );
+        assert_eq!(
+            pkg.get("/WORD/media/PIC.png"),
+            Some(&b"\x89PNG picture bytes"[..]),
+            "lookups are unchanged"
+        );
     }
 
     #[test]
     fn resolves_targets() {
         assert_eq!(resolve("word", "media/image1.png"), "word/media/image1.png");
-        assert_eq!(resolve("word", "../customXml/item1.xml"), "customXml/item1.xml");
+        assert_eq!(
+            resolve("word", "../customXml/item1.xml"),
+            "customXml/item1.xml"
+        );
         assert_eq!(resolve("word", "/word/styles.xml"), "word/styles.xml");
         assert_eq!(resolve("", "word/document.xml"), "word/document.xml");
         assert_eq!(resolve("word", "../../../x"), "x");
@@ -610,27 +798,65 @@ mod tests {
     #[test]
     fn relative_targets_resolve_back() {
         for (from, to, want) in [
-            ("word/document.xml", "word/charts/chart1.xml", "charts/chart1.xml"),
-            ("word/charts/chart1.xml", "word/embeddings/book.xlsx", "../embeddings/book.xlsx"),
-            ("word/charts/chart1.xml", "word/charts/colors1.xml", "colors1.xml"),
-            ("word/document.xml", "customXml/item1.xml", "../customXml/item1.xml"),
+            (
+                "word/document.xml",
+                "word/charts/chart1.xml",
+                "charts/chart1.xml",
+            ),
+            (
+                "word/charts/chart1.xml",
+                "word/embeddings/book.xlsx",
+                "../embeddings/book.xlsx",
+            ),
+            (
+                "word/charts/chart1.xml",
+                "word/charts/colors1.xml",
+                "colors1.xml",
+            ),
+            (
+                "word/document.xml",
+                "customXml/item1.xml",
+                "../customXml/item1.xml",
+            ),
             ("word/document.xml", "word/a:b.bin", "./a:b.bin"),
         ] {
             let r = relative(from, to);
             assert_eq!(r, want);
-            assert_eq!(resolve(from.rsplit_once('/').map_or("", |(d, _)| d), &r), to);
+            assert_eq!(
+                resolve(from.rsplit_once('/').map_or("", |(d, _)| d), &r),
+                to
+            );
         }
     }
 
     #[test]
     fn embedded_manifest_round_trips_and_ignores_junk() {
         let mut m = EmbeddedManifest::default();
-        let rel = Rel { id: "rId1".into(), kind: "k".into(), target: "word/embeddings/x.xlsx".into(), external: false };
-        let url = Rel { id: "rId2".into(), kind: "k".into(), target: "https://example.com/x".into(), external: true };
-        m.parts.insert("word/charts/chart1.xml".into(), EmbeddedPart { content_type: "ct".into(), rels: vec![rel, url] });
+        let rel = Rel {
+            id: "rId1".into(),
+            kind: "k".into(),
+            target: "word/embeddings/x.xlsx".into(),
+            external: false,
+        };
+        let url = Rel {
+            id: "rId2".into(),
+            kind: "k".into(),
+            target: "https://example.com/x".into(),
+            external: true,
+        };
+        m.parts.insert(
+            "word/charts/chart1.xml".into(),
+            EmbeddedPart {
+                content_type: "ct".into(),
+                rels: vec![rel, url],
+            },
+        );
         let back = EmbeddedManifest::parse(&m.to_bytes());
         let p = &back.parts["word/charts/chart1.xml"];
-        assert_eq!((p.content_type.as_str(), p.rels.len(), p.rels[1].external), ("ct", 2, true));
+        assert_eq!(
+            (p.content_type.as_str(), p.rels.len(), p.rels[1].external),
+            ("ct", 2, true)
+        );
         let junk = EmbeddedManifest::parse(b"R\tnope\trId1\tk\tt\tI\nP\tonly-two\n\t\t\n\xff\xfe");
         assert!(junk.parts.is_empty());
     }

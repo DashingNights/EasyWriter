@@ -1,4 +1,4 @@
-//! A table's rows as its last layout made them (engine-edit-cost, docs/plans/word/briefs/engine-edit-cost.md), so a key in a
+//! A table's rows as its last layout made them, so a key in a
 //! cell lays out that cell's row and takes the others over as they were. A row is taken over when it is the same row (its
 //! cells' blocks the same pointers, its and their properties equal) at the same place of a table with the same properties,
 //! rows and columns, under a row above with the same bottom borders (the row's top band reads them). The column measure of
@@ -41,7 +41,15 @@ pub(super) struct Edge {
 
 impl Edge {
     pub(super) fn of(cells: &[CellBox]) -> Vec<Edge> {
-        cells.iter().map(|c| Edge { g: c.g, span: c.span, vmerge: c.vmerge, bottom: c.borders.bottom }).collect()
+        cells
+            .iter()
+            .map(|c| Edge {
+                g: c.g,
+                span: c.span,
+                vmerge: c.vmerge,
+                bottom: c.borders.bottom,
+            })
+            .collect()
     }
 
     /// A stand-in for a cell taken over: what the row below and the vertical merges read of it.
@@ -53,7 +61,10 @@ impl Edge {
             w: 0.0,
             valign: Default::default(),
             fill: None,
-            borders: Borders { bottom: self.bottom, ..Default::default() },
+            borders: Borders {
+                bottom: self.bottom,
+                ..Default::default()
+            },
             vmerge: self.vmerge,
             margins: [0.0; 4],
             g: self.g,
@@ -106,7 +117,13 @@ impl TableMemo {
     /// The memo of table `t` at `path` taken out of the cache (put back with [`TableMemo::keep`]), less the rows that
     /// changed; an empty one when it has none or the table changed around them. `None` for a table not kept: one in another
     /// story, nested, or a header's (`ctx.pin`), or with the memo turned off.
-    pub(super) fn take(ctx: &mut Ctx, story: StoryRef, t: &Table, path: &[u32], depth: usize) -> Option<TableMemo> {
+    pub(super) fn take(
+        ctx: &mut Ctx,
+        story: StoryRef,
+        t: &Table,
+        path: &[u32],
+        depth: usize,
+    ) -> Option<TableMemo> {
         if story != StoryRef::Body || depth != 1 || ctx.pin.is_some() || ctx.cache.rows_off {
             return None;
         }
@@ -124,11 +141,23 @@ impl TableMemo {
             grid: ctx.grid.key(),
         };
         let typing = ctx.opts.typing_word.map(|w| w.rev);
-        let mut m = ctx.cache.tables.remove(path).filter(|m| m.key == key).unwrap_or(TableMemo { key, colx: Vec::new(), rows: Vec::new(), typing });
+        let mut m = ctx
+            .cache
+            .tables
+            .remove(path)
+            .filter(|m| m.key == key)
+            .unwrap_or(TableMemo {
+                key,
+                colx: Vec::new(),
+                rows: Vec::new(),
+                typing,
+            });
         m.typing = typing;
         m.rows.resize_with(t.rows.len(), || None);
         for (k, row) in m.rows.iter_mut().zip(&t.rows) {
-            if k.as_ref().is_some_and(|k| !same_row(&k.row, row) || typing.is_some_and(|rev| holds_para(row, rev))) {
+            if k.as_ref().is_some_and(|k| {
+                !same_row(&k.row, row) || typing.is_some_and(|rev| holds_para(row, rev))
+            }) {
                 *k = None;
             }
         }
@@ -142,7 +171,12 @@ impl TableMemo {
             if self.typing.is_some_and(|rev| holds_para(row, rev)) {
                 return None;
             }
-            *slot = Some(Kept { row: row.clone(), plain: plain(ctx, row), measured: None, laid: None });
+            *slot = Some(Kept {
+                row: row.clone(),
+                plain: plain(ctx, row),
+                measured: None,
+                laid: None,
+            });
         }
         slot.as_mut().filter(|k| k.plain)
     }
@@ -170,13 +204,19 @@ fn same_row(a: &Row, b: &Row) -> bool {
             x.props == y.props
                 && x.controls == y.controls
                 && x.blocks.len() == y.blocks.len()
-                && x.blocks.iter().zip(&y.blocks).all(|(p, q)| Arc::ptr_eq(p, q))
+                && x.blocks
+                    .iter()
+                    .zip(&y.blocks)
+                    .all(|(p, q)| Arc::ptr_eq(p, q))
         })
 }
 
 /// Whether a paragraph of `row` has revision `rev`.
 fn holds_para(row: &Row, rev: u64) -> bool {
-    row.cells.iter().flat_map(|c| &c.blocks).any(|b| b.as_para().is_some_and(|p| p.rev == rev))
+    row.cells
+        .iter()
+        .flat_map(|c| &c.blocks)
+        .any(|b| b.as_para().is_some_and(|p| p.rev == rev))
 }
 
 /// Whether `row` lays out the same wherever the walk is: its cells unmerged and unturned, holding paragraphs with no list
@@ -188,7 +228,10 @@ fn plain(ctx: &Ctx, row: &Row) -> bool {
             && c.props.text_direction == TextDirection::Horizontal
             && c.blocks.iter().all(|b| match &**b {
                 Block::Para(p) => {
-                    p.props.numbering.or_else(|| ctx.doc.styles.resolve_para(&p.props).numbering).is_none_or(|n| n.num == 0)
+                    p.props
+                        .numbering
+                        .or_else(|| ctx.doc.styles.resolve_para(&p.props).numbering)
+                        .is_none_or(|n| n.num == 0)
                         && p.objects.iter().all(|o| {
                             matches!(
                                 o,

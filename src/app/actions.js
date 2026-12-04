@@ -810,7 +810,10 @@ export function makeEditor(element, doc, historyFile, keep, onUpdate, draft) {
   return { editor, log };
 }
 
-/** Mounts a new editor on `doc`; with `historyFile` its undo history is rebuilt from it, keeping `keep` undo steps. */
+let moduleCleanup = null; // cleanup returned by setupModules for the open Document (also when no TipTap editor mounts)
+
+/** Mounts a new editor on `doc`; with `historyFile` its undo history is rebuilt from it, keeping `keep` undo steps. Documents
+ * run in the canvas engine without a TipTap editor (state.editor is null). */
 function mountEditor(doc, historyFile = null, keep = state.settings.historyLimit) {
   // EditorPage renders #editor once and keeps it on every page, so it is missing only when the app's shell is gone (the error
   // screen). TipTap given no element builds an editor that is in no page, so the open fails here with the reason instead.
@@ -818,30 +821,35 @@ function mountEditor(doc, historyFile = null, keep = state.settings.historyLimit
   if (!host) throw new Error('The editor area is not in the window.');
   clearTimeout(state.saveTimer);
   state.dirty = false;
+  moduleCleanup?.();
+  moduleCleanup = null;
   state.editor?.destroy();
   state.editor = null;
+  undoLog = null;
   host.replaceChildren();
   applyPage(); // before the editor: node views measure the page
+  focusMs = 0;
+  focusAt = document.hasFocus() ? Date.now() : null;
+  clearRevLog(); // a new doc: the next rev, and no older one maps onto it (§8 Revisions)
+  if (formatOf(state.draft, state.settings)?.id === 'document') {
+    moduleCleanup = setupModules(null);
+    syncSuggestions();
+    updateWordCount();
+    setState({ editor: null });
+    renderSaveStatus();
+    homeView();
+    return;
+  }
   const { editor: ed, log } = makeEditor(host, doc, historyFile, keep, () => {
     countSoon();
-    // A canvas draft's editor here shows its DOM form from the last switch, which no save writes: its edits come from the engine.
     if (!state.smoke && !isCanvas(state.draft)) markDirty();
   }, state.draft);
   state.editor = ed;
   undoLog = log;
-  focusMs = 0;
-  focusAt = document.hasFocus() ? Date.now() : null;
-  clearRevLog(); // a new doc: the next rev, and no older one maps onto it (§8 Revisions)
   ed.on('transaction', ({ transaction, appendedTransactions }) => recordRev(transaction, appendedTransactions));
   // A Document's page setup changed (tr.setDocAttribute, undo too): the sheet follows.
   ed.on('transaction', ({ transaction }) => transaction.before.attrs.sect !== ed.state.doc.attrs.sect && applyPage());
   ed.on('transaction', ({ transaction }) => syncSuggestions(transaction));
-  // The work packages' setup runs on a Document's main editor only (plan.md §1.2), never on story or session editors.
-  if (formatOf(state.draft, state.settings)?.id === 'document') {
-    ed.on('destroy', setupModules(ed));
-    const draft = state.draft;
-    ed.on('transaction', () => keepLayout(ed, draft));
-  }
   syncSuggestions();
   updateWordCount();
   setState({ editor: ed }); // re-renders the toolbar, which follows the new editor (useEditor)
@@ -1045,10 +1053,10 @@ async function saveCanvas(draft) {
 async function doSave() {
   if (!state.dirty || !state.draft || state.smoke || held()) return true;
   if (isCanvas(state.draft) || canvasSave?.draft === state.draft) return saveCanvas(state.draft);
-  if (!state.editor) return true;
-  const doc = state.editor.getJSON();
-  const historyFile = history.encode(undoLog, state.settings.historyLimit);
   const draft = state.draft;
+  if (!state.editor && !(draft.format === 'document' && draft.doc)) return true;
+  const doc = state.editor ? state.editor.getJSON() : draft.doc;
+  const historyFile = state.editor && undoLog ? history.encode(undoLog, state.settings.historyLimit) : null;
   if (!draft.uid) draft.uid = crypto.randomUUID(); // a board's reference (bd-instance): a record saved before uid had one
   // The title stays: it is set at creation and by a rename only (docs/wiki/sidebar-menu.md decision 1). A whiteboard keeps no
   // doc (its items are draft.board): the hidden editor under it is empty, and writing it would give the record a text it has not.
@@ -1068,7 +1076,7 @@ async function doSave() {
     state.lastSaved = updated;
     upsertDraftEntry(draft);
     if (isNew) await firstSave(draft);
-    await api.drafts.saveHistory(id, historyFile);
+    if (historyFile !== null) await api.drafts.saveHistory(id, historyFile);
     renderSaveStatus();
     return true;
   } catch (e) {
@@ -1201,7 +1209,7 @@ function newDraft(doc = null, { format, focus = true, engine = null } = {}) {
   if (engine) adopt(state.draft, engine);
   state.lastSaved = null;
   mountSafely(doc);
-  if (focus) focusArea() || state.editor.commands.focus();
+  if (focus) focusArea() || state.editor?.commands.focus();
 }
 
 /** A new draft of `format` holding `doc` (TipTap JSON; null: empty) titled `title` (cleanTitle; empty: the first line of `doc`,
@@ -1278,10 +1286,9 @@ export async function openDraft(id, { show = true, remember = true } = {}) {
   // A canvas draft's undo history is the engine's: its page area takes the file (takeHistory).
   canvasHistory = canvas && !bg ? { draft, file: historyFile } : null;
   try {
-    // The session's steps, also with 0 kept after closing. A canvas draft's session stays in the engine for the page area.
     if (bg && !bg.canvas) mountSafely(bg.doc, historyFile, state.settings.historyLimit || 50);
-    // The hidden DOM editor under a canvas draft's page area is empty, with no undo history (the engine keeps its own).
-    else if (canvas) mountSafely(newDocumentJson(state.settings));
+    // A canvas draft and all Documents mount without a TipTap editor (the engine keeps its own document and undo history).
+    else if (canvas || formatOf(draft, state.settings)?.id === 'document') mountSafely(null);
     else mountSafely(draft.doc, historyFile);
   } catch (e) {
     console.error(e);
@@ -1291,7 +1298,7 @@ export async function openDraft(id, { show = true, remember = true } = {}) {
   if (show) await showPage('editor');
   if (loud) {
     stepOpening(card, { stage: 'Laying out pages', cancel: () => leave(id, back) });
-    if (!canvas) watchOpen(state.editor, draft, card); // a canvas draft's page area reports to canvasOpen
+    if (!canvas && state.editor) watchOpen(state.editor, draft, card); // a canvas draft's page area reports to canvasOpen
   } else if (remember) await saveSettings({ lastDraftId: id });
   return true;
 }
@@ -1424,7 +1431,7 @@ export async function startNewDraft({ folderId } = {}) {
     return toast(e.message, true);
   }
   await showPage('editor');
-  focusArea() || state.editor.commands.focus(); // FormDialog gave the focus back before this editor existed; createDraft mounts it unfocused
+  focusArea() || state.editor?.commands.focus(); // FormDialog gave the focus back before this editor existed; createDraft mounts it unfocused
 }
 
 // Writes a draft that may not be the open one: the open one through the editor and autosave, another by load → save.
@@ -2071,14 +2078,14 @@ export async function openInBackground(id, title) {
 let ready;
 
 export function start() {
+  // The installed fonts are read as the app starts, beside init (the user, 2026-11-30), so the Font list never waits on its first
+  // open (2026-10-26; document/fonts.js caches them). The background window shows no Font list.
+  if (!WORKER) listFonts();
   ready = init().catch((e) => {
     console.error(e);
     alertDialog('EasyWriter failed to start', String(e.message || e));
     throw e;
   });
-  // The installed fonts load once in the background when the app is idle, so the Font list never stalls on its first open
-  // (the user, 2026-10-26; document/fonts.js caches them). The background window shows no Font list.
-  if (!WORKER) ready.then(() => requestIdleCallback(() => listFonts(), { timeout: 5000 }), () => {});
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -12,7 +12,10 @@ fn docx(body: &str, styles: Option<&str>) -> Vec<u8> {
     let doc = format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{body}</w:body></w:document>"#
     );
-    let mut parts = vec![("_rels/.rels", root.to_string()), ("word/document.xml", doc)];
+    let mut parts = vec![
+        ("_rels/.rels", root.to_string()),
+        ("word/document.xml", doc),
+    ];
     if let Some(s) = styles {
         parts.push(("word/_rels/document.xml.rels", doc_rels.to_string()));
         parts.push((
@@ -22,7 +25,8 @@ fn docx(body: &str, styles: Option<&str>) -> Vec<u8> {
     }
     let mut zw = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     for (name, xml) in &parts {
-        zw.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+        zw.start_file(*name, zip::write::SimpleFileOptions::default())
+            .unwrap();
         zw.write_all(xml.as_bytes()).unwrap();
     }
     zw.finish().unwrap().into_inner()
@@ -59,13 +63,29 @@ fn two_lines_in_one_and_horizontal_in_vertical_survive_a_save() {
     let body = format!(
         r#"<w:p>{}{}{}{}</w:p><w:sectPr><w:textDirection w:val="tbRl"/></w:sectPr>"#,
         run("本文", ""),
-        run("二行の注", r#"<w:eastAsianLayout w:id="1" w:combine="on" w:combineBrackets="round"/>"#),
-        run("12", r#"<w:eastAsianLayout w:id="2" w:vert="on" w:vertCompress="true"/>"#),
+        run(
+            "二行の注",
+            r#"<w:eastAsianLayout w:id="1" w:combine="on" w:combineBrackets="round"/>"#
+        ),
+        run(
+            "12",
+            r#"<w:eastAsianLayout w:id="2" w:vert="on" w:vertCompress="true"/>"#
+        ),
         run("月", "")
     );
     let d = ew_docx::read(&docx(&body, None)).unwrap();
-    let warichu = EastAsianLayout { id: Some(1), combine: Some(true), combine_brackets: Some(CombineBrackets::Round), ..Default::default() };
-    let tcy = EastAsianLayout { id: Some(2), vert: Some(true), vert_compress: Some(true), ..Default::default() };
+    let warichu = EastAsianLayout {
+        id: Some(1),
+        combine: Some(true),
+        combine_brackets: Some(CombineBrackets::Round),
+        ..Default::default()
+    };
+    let tcy = EastAsianLayout {
+        id: Some(2),
+        vert: Some(true),
+        vert_compress: Some(true),
+        ..Default::default()
+    };
     assert_eq!(layout_of(&d, "二行の注"), Some(warichu.clone()));
     assert_eq!(layout_of(&d, "12"), Some(tcy.clone()));
     assert_eq!(layout_of(&d, "本文"), None);
@@ -74,8 +94,14 @@ fn two_lines_in_one_and_horizontal_in_vertical_survive_a_save() {
     let out = ew_docx::write(&d).unwrap();
     let xml = part(&out, "word/document.xml");
     assert_eq!(xml.matches("<w:eastAsianLayout ").count(), 2, "{xml}");
-    assert!(xml.contains(r#"<w:eastAsianLayout w:id="1" w:combine="1" w:combineBrackets="round"/>"#), "{xml}");
-    assert!(xml.contains(r#"<w:eastAsianLayout w:id="2" w:vert="1" w:vertCompress="1"/>"#), "{xml}");
+    assert!(
+        xml.contains(r#"<w:eastAsianLayout w:id="1" w:combine="1" w:combineBrackets="round"/>"#),
+        "{xml}"
+    );
+    assert!(
+        xml.contains(r#"<w:eastAsianLayout w:id="2" w:vert="1" w:vertCompress="1"/>"#),
+        "{xml}"
+    );
     let back = ew_docx::read(&out).unwrap();
     assert_eq!(layout_of(&back, "二行の注"), Some(warichu));
     assert_eq!(layout_of(&back, "12"), Some(tcy));
@@ -84,7 +110,13 @@ fn two_lines_in_one_and_horizontal_in_vertical_survive_a_save() {
 #[test]
 fn east_asian_layout_is_written_after_lang() {
     // CT_RPr's sequence: … w:lang, w:eastAsianLayout, w:specVanish.
-    let body = format!(r#"<w:p>{}</w:p>"#, run("12", r#"<w:eastAsianLayout w:vert="1"/><w:lang w:val="ja-JP"/><w:b/>"#));
+    let body = format!(
+        r#"<w:p>{}</w:p>"#,
+        run(
+            "12",
+            r#"<w:eastAsianLayout w:vert="1"/><w:lang w:val="ja-JP"/><w:b/>"#
+        )
+    );
     let d = ew_docx::read(&docx(&body, None)).unwrap();
     let xml = part(&ew_docx::write(&d).unwrap(), "word/document.xml");
     let lang = xml.find("<w:lang ").unwrap();
@@ -100,7 +132,10 @@ fn a_character_style_keeps_its_east_asian_layout() {
     let d = ew_docx::read(&docx(&body, Some(styles))).unwrap();
     let out = ew_docx::write(&d).unwrap();
     let xml = part(&out, "word/styles.xml");
-    assert!(xml.contains(r#"<w:eastAsianLayout w:id="7" w:vert="1"/>"#), "{xml}");
+    assert!(
+        xml.contains(r#"<w:eastAsianLayout w:id="7" w:vert="1"/>"#),
+        "{xml}"
+    );
 }
 
 #[test]
@@ -109,11 +144,20 @@ fn values_outside_the_schema_are_dropped_not_guessed() {
     // unset; the valid one beside them is kept. An element with nothing valid writes nothing.
     let body = format!(
         r#"<w:p>{}{}</w:p>"#,
-        run("注", r#"<w:eastAsianLayout w:id="99999999999" w:combine="yes" w:combineBrackets="wavy" w:vert="off"/>"#),
+        run(
+            "注",
+            r#"<w:eastAsianLayout w:id="99999999999" w:combine="yes" w:combineBrackets="wavy" w:vert="off"/>"#
+        ),
         run("x", r#"<w:eastAsianLayout w:combineBrackets="wavy"/>"#)
     );
     let d = ew_docx::read(&docx(&body, None)).unwrap();
-    assert_eq!(layout_of(&d, "注"), Some(EastAsianLayout { vert: Some(false), ..Default::default() }));
+    assert_eq!(
+        layout_of(&d, "注"),
+        Some(EastAsianLayout {
+            vert: Some(false),
+            ..Default::default()
+        })
+    );
     assert_eq!(layout_of(&d, "x"), None);
     let xml = part(&ew_docx::write(&d).unwrap(), "word/document.xml");
     assert_eq!(xml.matches("<w:eastAsianLayout ").count(), 1, "{xml}");

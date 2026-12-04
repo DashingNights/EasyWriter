@@ -230,7 +230,7 @@ test('spelling squiggles a misspelled word on its page, offers suggestions and r
   assert.ok(menu.some((m) => m.label === 'Add to Dictionary') && menu.some((m) => m.label === 'Ignore All'));
   assert.ok(!menu.some((m) => m.sub?.some((s) => s.act === 'changeAll')));
   await sp.run(wrod, menu[0]);
-  assert.equal((await c.blocks(1))[0].text, 'A word here, a cat there.');
+  assert.equal((await c.blocks(1)).at(-1).text, 'A word here, a cat there.');
   await sp.refresh();
   assert.deepEqual(sp.forPage(1), []);
   opts = { asYouType: false };

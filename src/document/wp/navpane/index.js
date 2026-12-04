@@ -26,7 +26,7 @@ const onHeading = (op) => ({
 export default {
   id: 'navpane',
   extensions: [NavPaneText],
-  panes: { navigation: { title: 'Navigation', side: 'left', width: 18, Component: NavigationPane } },
+  panes: { navigation: { title: 'Navigation', side: 'left', width: 18, floating: true, Component: NavigationPane } },
   dialogs: { findOptions: FindOptions },
   commands: {
     'view.show.navigationPane': { run: toggle, active: () => paneOpen('navigation') },

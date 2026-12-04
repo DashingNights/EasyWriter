@@ -43,13 +43,25 @@ pub(super) fn escape_line_start(s: String) -> String {
             let d = t.chars().take_while(char::is_ascii_digit).count();
             d > 0
                 && t.get(d..).is_some_and(|r| {
-                    r.starts_with(". ") || r.starts_with(") ") || r.starts_with(".\t") || r.starts_with(")\t") || r == "." || r == ")"
+                    r.starts_with(". ")
+                        || r.starts_with(") ")
+                        || r.starts_with(".\t")
+                        || r.starts_with(")\t")
+                        || r == "."
+                        || r == ")"
                 })
         };
     if !needs {
-        return if cols > 3 || lead.contains('\t') { format!("{indent}{t}") } else { s };
+        return if cols > 3 || lead.contains('\t') {
+            format!("{indent}{t}")
+        } else {
+            s
+        };
     }
-    if let Some(d) = t.find(['.', ')']).filter(|_| t.starts_with(|c: char| c.is_ascii_digit())) {
+    if let Some(d) = t
+        .find(['.', ')'])
+        .filter(|_| t.starts_with(|c: char| c.is_ascii_digit()))
+    {
         return format!("{indent}{}\\{}", &t[..d], &t[d..]);
     }
     format!("{indent}\\{t}")
@@ -60,7 +72,10 @@ fn escape_lines(body: String) -> String {
     if !body.contains("\\\n") {
         return escape_line_start(body);
     }
-    body.split("\\\n").map(|l| escape_line_start(l.to_string())).collect::<Vec<_>>().join("\\\n")
+    body.split("\\\n")
+        .map(|l| escape_line_start(l.to_string()))
+        .collect::<Vec<_>>()
+        .join("\\\n")
 }
 
 fn code_span(t: &str) -> String {
@@ -76,7 +91,14 @@ fn code_span(t: &str) -> String {
         }
     }
     let ticks = "`".repeat(longest + 1);
-    let pad = if t.starts_with('`') || t.ends_with('`') || (t.starts_with(' ') && t.ends_with(' ') && !t.trim().is_empty()) { " " } else { "" };
+    let pad = if t.starts_with('`')
+        || t.ends_with('`')
+        || (t.starts_with(' ') && t.ends_with(' ') && !t.trim().is_empty())
+    {
+        " "
+    } else {
+        ""
+    };
     format!("{ticks}{pad}{t}{pad}{ticks}")
 }
 
@@ -110,7 +132,12 @@ fn inlines_md_impl(inlines: &[Inline], in_table: bool) -> String {
                     let core = t.trim_matches([' ', '\t', '\n']);
                     let lead = &t[..t.len() - t.trim_start_matches([' ', '\t', '\n']).len()];
                     let trail = &t[t.trim_end_matches([' ', '\t', '\n']).len()..];
-                    let plain = Fmt { bold: false, italic: false, strike: false, ..f.clone() };
+                    let plain = Fmt {
+                        bold: false,
+                        italic: false,
+                        strike: false,
+                        ..f.clone()
+                    };
                     if !lead.is_empty() {
                         pieces.push((lead.to_string(), plain.clone(), None));
                     }
@@ -126,13 +153,28 @@ fn inlines_md_impl(inlines: &[Inline], in_table: bool) -> String {
             }
             Inline::Image(img) => {
                 let name = format!("image.{}", img.ext);
-                pieces.push((String::new(), Fmt::default(), Some(format!("![{}]({})", escape(&img.alt), name))));
+                pieces.push((
+                    String::new(),
+                    Fmt::default(),
+                    Some(format!("![{}]({})", escape(&img.alt), name)),
+                ));
             }
             Inline::Anchor(a) => {
-                let safe: String = a.chars().filter(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | ':')).collect();
-                pieces.push((String::new(), Fmt::default(), Some(format!("<a id=\"{safe}\"></a>"))));
+                let safe: String = a
+                    .chars()
+                    .filter(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | ':'))
+                    .collect();
+                pieces.push((
+                    String::new(),
+                    Fmt::default(),
+                    Some(format!("<a id=\"{safe}\"></a>")),
+                ));
             }
-            Inline::Figure(alt) => pieces.push((String::new(), Fmt::default(), Some(format!("![{}]()", escape(alt))))),
+            Inline::Figure(alt) => pieces.push((
+                String::new(),
+                Fmt::default(),
+                Some(format!("![{}]()", escape(alt))),
+            )),
             Inline::Equation { .. } => {}
             // Read as its base text by `ruby_as_text` above.
             Inline::Ruby { .. } => {}
@@ -164,8 +206,15 @@ fn inlines_md_impl(inlines: &[Inline], in_table: bool) -> String {
                 link = Some(l);
             }
         }
-        let want: Vec<Mark> =
-            [(f.bold, Mark::Bold), (f.italic, Mark::Italic), (f.strike, Mark::Strike)].iter().filter(|x| x.0).map(|x| x.1).collect();
+        let want: Vec<Mark> = [
+            (f.bold, Mark::Bold),
+            (f.italic, Mark::Italic),
+            (f.strike, Mark::Strike),
+        ]
+        .iter()
+        .filter(|x| x.0)
+        .map(|x| x.1)
+        .collect();
         // Close until the stack is a prefix of what we want.
         while let Some(pos) = stack.iter().position(|m| !want.contains(m)) {
             while stack.len() > pos {
@@ -217,15 +266,23 @@ fn link_target(l: &str) -> String {
         }
         out.push(c);
     }
-    if l.contains(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '<' | '>')) { format!("<{out}>") } else { out }
+    if l.contains(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '<' | '>')) {
+        format!("<{out}>")
+    } else {
+        out
+    }
 }
 
 /// Whether `rest` (the text after a `&`) starts like an entity reference (`amp;`, `#106;`,
 /// `#x6A;`), which a Markdown reader would decode.
 fn entity_like(rest: &str) -> bool {
-    let Some(end) = within(rest, 34).find(';') else { return false };
+    let Some(end) = within(rest, 34).find(';') else {
+        return false;
+    };
     let body = rest.get(..end).unwrap_or("");
-    let body = body.strip_prefix('#').map_or(body, |n| n.strip_prefix(['x', 'X']).unwrap_or(n));
+    let body = body
+        .strip_prefix('#')
+        .map_or(body, |n| n.strip_prefix(['x', 'X']).unwrap_or(n));
     !body.is_empty() && body.chars().all(|c| c.is_ascii_alphanumeric())
 }
 
@@ -244,12 +301,30 @@ pub(super) fn table_md(t: &FTable, out: &mut Vec<String>) {
         for b in &c.blocks {
             match b {
                 FBlock::Para(p) => parts.push(inlines_md_table(&p.inlines).replace("\\\n", "<br>")),
-                FBlock::Table(inner) => parts.push(escape(&inner.rows.iter().flat_map(|r| r.iter().map(Cell::text)).collect::<Vec<_>>().join(" "))),
+                FBlock::Table(inner) => parts.push(escape(
+                    &inner
+                        .rows
+                        .iter()
+                        .flat_map(|r| r.iter().map(Cell::text))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                )),
             }
         }
         parts.join("<br>").replace('\n', " ")
     };
-    let align_of = |c: &Cell| c.blocks.iter().find_map(|b| if let FBlock::Para(p) = b { Some(p.align) } else { None }).flatten();
+    let align_of = |c: &Cell| {
+        c.blocks
+            .iter()
+            .find_map(|b| {
+                if let FBlock::Para(p) = b {
+                    Some(p.align)
+                } else {
+                    None
+                }
+            })
+            .flatten()
+    };
     let row_md = |r: &Vec<Cell>| -> Vec<String> {
         let mut v: Vec<String> = Vec::new();
         for c in r {
@@ -322,7 +397,11 @@ pub(super) fn write_blocks(blocks: &[FBlock], out: &mut Vec<String>) {
                     lines.push(q.text());
                     i += 1;
                 }
-                let longest = lines.iter().map(|l| l.chars().filter(|c| *c == '`').count()).max().unwrap_or(0);
+                let longest = lines
+                    .iter()
+                    .map(|l| l.chars().filter(|c| *c == '`').count())
+                    .max()
+                    .unwrap_or(0);
                 // The fence must be longer than the longest run in the content, or a content
                 // line is read back as the closing fence (the `.min(64)` cap did exactly that).
                 let fence = "`".repeat(3.max(longest + 1));
@@ -354,7 +433,11 @@ pub(super) fn write_blocks(blocks: &[FBlock], out: &mut Vec<String>) {
                         for d in counters.iter_mut().skip(lv + 1) {
                             *d = 0;
                         }
-                        let marker = if li.ordered { format!("{}.", n.unwrap_or(1)) } else { "-".to_string() };
+                        let marker = if li.ordered {
+                            format!("{}.", n.unwrap_or(1))
+                        } else {
+                            "-".to_string()
+                        };
                         let pad = " ".repeat(4 * lv);
                         let cont = " ".repeat(4 * lv + marker.len() + 1);
                         let body = if p.kind == Kind::Code {
@@ -362,11 +445,16 @@ pub(super) fn write_blocks(blocks: &[FBlock], out: &mut Vec<String>) {
                         } else {
                             let body = escape_lines(body).replace("\\\n", &format!("\\\n{cont}"));
                             // The bullet marker can turn a short run of hyphens into a rule.
-                            if thematic_break(&format!("{marker} {body}")) { format!("\\{body}") } else { body }
+                            if thematic_break(&format!("{marker} {body}")) {
+                                format!("\\{body}")
+                            } else {
+                                body
+                            }
                         };
                         out.push(format!("{pad}{marker} {body}").trim_end().to_string());
                         prev_list = true;
-                        let next_is_list = matches!(blocks.get(i + 1), Some(FBlock::Para(q)) if q.list.is_some());
+                        let next_is_list =
+                            matches!(blocks.get(i + 1), Some(FBlock::Para(q)) if q.list.is_some());
                         if !next_is_list {
                             out.push(String::new());
                         }
@@ -374,7 +462,11 @@ pub(super) fn write_blocks(blocks: &[FBlock], out: &mut Vec<String>) {
                     None => {
                         prev_list = false;
                         let line = match p.kind {
-                            Kind::Heading(n) => format!("{} {}", "#".repeat(n.clamp(1, 6) as usize), body.replace("\\\n", " ")),
+                            Kind::Heading(n) => format!(
+                                "{} {}",
+                                "#".repeat(n.clamp(1, 6) as usize),
+                                body.replace("\\\n", " ")
+                            ),
                             Kind::Title => format!("# {}", body.replace("\\\n", " ")),
                             Kind::Rule => "---".to_string(),
                             Kind::Quote => {

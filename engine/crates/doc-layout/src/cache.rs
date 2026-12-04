@@ -6,8 +6,9 @@ use super::notes::{NoteBox, NoteSeps};
 use super::page::PageBuilder;
 use super::placed::Placed;
 use super::{
-    Arc, Blocks, Counters, Document, Hash, HashMap, HashSet, Hasher, HideDeleted, InlineObject, LayoutOptions, Page, ParaLayout, Paragraph,
-    Rect, SectionProps, StoryRef, TextDirection, ViewMode, fields, styleref,
+    Arc, Blocks, Counters, Document, Hash, HashMap, HashSet, Hasher, HideDeleted, InlineObject,
+    LayoutOptions, Page, ParaLayout, Paragraph, Rect, SectionProps, StoryRef, TextDirection,
+    ViewMode, fields, styleref,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -34,6 +35,8 @@ pub(crate) struct Key {
     pub(crate) typing: Option<(usize, usize)>,
     /// EasyWriter engine-style-separator: where it runs on after a style separator, and whether it ends in one.
     pub(crate) join: u64,
+    /// The DrawingML text rules of the text box the paragraph is in ([`crate::para::ParaEnv::drawing`]).
+    pub(crate) drawing: Option<ew_doc::DrawingText>,
 }
 
 /// Memoised paragraph layouts.
@@ -122,7 +125,9 @@ impl LayoutCache {
     pub(crate) fn drop_stale(&mut self, key: &Key) {
         let db = ew_fonts::FontDb::global();
         let now = db.generation();
-        let Some((at, families)) = self.fonts.get_mut(key) else { return };
+        let Some((at, families)) = self.fonts.get_mut(key) else {
+            return;
+        };
         if *at == now {
             return;
         }
@@ -145,7 +150,10 @@ impl LayoutCache {
         if let Some((body, env, ix)) = &self.styleref
             && *env == self.env
             && body.len() == doc.body.len()
-            && body.iter().zip(doc.body.iter()).all(|(a, b)| Arc::ptr_eq(a, b))
+            && body
+                .iter()
+                .zip(doc.body.iter())
+                .all(|(a, b)| Arc::ptr_eq(a, b))
         {
             return ix.clone();
         }
@@ -164,7 +172,8 @@ pub(crate) fn hash_of<T: Hash>(t: &T) -> u64 {
 pub(crate) fn env_hash(doc: &Document, opts: &LayoutOptions) -> u64 {
     let s = doc.format_json();
     // Outline view lays paragraphs out changed (no indents; plain without text formatting).
-    let outline = (opts.view == ViewMode::Outline).then(|| opts.outline.as_ref().is_some_and(|o| o.plain));
+    let outline =
+        (opts.view == ViewMode::Outline).then(|| opts.outline.as_ref().is_some_and(|o| o.plain));
     let mut h = std::collections::hash_map::DefaultHasher::new();
     s.hash(&mut h);
     opts.show_hidden.hash(&mut h);
@@ -187,13 +196,21 @@ pub(crate) fn env_hash(doc: &Document, opts: &LayoutOptions) -> u64 {
 /// The hyphenation settings, hashable (the zone as its bits).
 fn hyphenation_key(doc: &Document) -> (bool, u32, bool, u32) {
     let s = &doc.settings;
-    (s.auto_hyphenation, s.hyphenation_zone.to_bits(), s.hyphenate_caps, s.consecutive_hyphen_limit)
+    (
+        s.auto_hyphenation,
+        s.hyphenation_zone.to_bits(),
+        s.hyphenate_caps,
+        s.consecutive_hyphen_limit,
+    )
 }
 
 pub(crate) fn has_page_fields(p: &Paragraph) -> bool {
     p.objects.iter().any(|o| match o {
         InlineObject::Field { instr, .. } => {
-            matches!(fields::field_name(instr).as_str(), "PAGE" | "NUMPAGES" | "SECTIONPAGES" | "SECTION" | "PAGEREF")
+            matches!(
+                fields::field_name(instr).as_str(),
+                "PAGE" | "NUMPAGES" | "SECTIONPAGES" | "SECTION" | "PAGEREF"
+            )
         }
         _ => false,
     })
@@ -201,13 +218,18 @@ pub(crate) fn has_page_fields(p: &Paragraph) -> bool {
 
 /// Does `p` show a PAGE field, whose result is the number of the page it lands on?
 pub(crate) fn has_page_number_fields(p: &Paragraph) -> bool {
-    p.objects.iter().any(|o| matches!(o, InlineObject::Field { instr, .. } if fields::field_name(instr) == "PAGE"))
+    p.objects.iter().any(
+        |o| matches!(o, InlineObject::Field { instr, .. } if fields::field_name(instr) == "PAGE"),
+    )
 }
 
 /// Does `p` show a page total, which depends on how many pages the document has?
 pub(crate) fn has_total_fields(p: &Paragraph) -> bool {
     p.objects.iter().any(|o| match o {
-        InlineObject::Field { instr, .. } => matches!(fields::field_name(instr).as_str(), "NUMPAGES" | "SECTIONPAGES"),
+        InlineObject::Field { instr, .. } => matches!(
+            fields::field_name(instr).as_str(),
+            "NUMPAGES" | "SECTIONPAGES"
+        ),
         _ => false,
     })
 }
@@ -222,7 +244,10 @@ pub(crate) struct Totals {
 impl Totals {
     /// What a first pass assumes: one page.
     pub(crate) fn first_guess(sections: usize) -> Totals {
-        Totals { pages: 1, sections: vec![1; sections] }
+        Totals {
+            pages: 1,
+            sections: vec![1; sections],
+        }
     }
     /// Count each section on every page containing its body, including a shared continuous
     /// start page. The page owner still selects headers and footers; empty sections count one.
@@ -232,23 +257,52 @@ impl Totals {
         for n in &mut per {
             *n = (*n).max(1);
         }
-        Totals { pages: u32::try_from(pages.len()).unwrap_or(u32::MAX).max(1), sections: per }
+        Totals {
+            pages: u32::try_from(pages.len()).unwrap_or(u32::MAX).max(1),
+            sections: per,
+        }
     }
     /// The pages each section's body is on, of `pages` alone, `block_of` giving the number of the body block an id names.
-    pub(crate) fn count(pages: &[Page], sections: &[(usize, &SectionProps)], block_of: &dyn Fn(u32) -> Option<usize>) -> Vec<u32> {
+    pub(crate) fn count(
+        pages: &[Page],
+        sections: &[(usize, &SectionProps)],
+        block_of: &dyn Fn(u32) -> Option<usize>,
+    ) -> Vec<u32> {
         let mut per = vec![0u32; sections.len()];
         for page in pages {
             let mut present = HashSet::from([page.section]);
             for item in &page.items {
                 let path = match item {
-                    Placed::Lines { story: StoryRef::Body, path, .. }
-                    | Placed::Image { story: StoryRef::Body, path, .. }
-                    | Placed::Graphic { story: StoryRef::Body, path, .. }
-                    | Placed::Object { story: StoryRef::Body, path, .. }
-                    | Placed::Cell { story: StoryRef::Body, table: path, .. } => path,
+                    Placed::Lines {
+                        story: StoryRef::Body,
+                        path,
+                        ..
+                    }
+                    | Placed::Image {
+                        story: StoryRef::Body,
+                        path,
+                        ..
+                    }
+                    | Placed::Graphic {
+                        story: StoryRef::Body,
+                        path,
+                        ..
+                    }
+                    | Placed::Object {
+                        story: StoryRef::Body,
+                        path,
+                        ..
+                    }
+                    | Placed::Cell {
+                        story: StoryRef::Body,
+                        table: path,
+                        ..
+                    } => path,
                     _ => continue,
                 };
-                let Some(block) = path.0.first().and_then(|id| block_of(*id)) else { continue };
+                let Some(block) = path.0.first().and_then(|id| block_of(*id)) else {
+                    continue;
+                };
                 present.insert(sections.partition_point(|(end, _)| *end < block));
             }
             for section in present {
@@ -268,7 +322,10 @@ impl Totals {
     pub(crate) fn moved(&self, (was, now): (&[u32], &[u32]), pages: usize) -> Option<Totals> {
         let mut sections = self.sections.clone();
         for (si, n) in sections.iter_mut().enumerate() {
-            let (w, m) = (was.get(si).copied().unwrap_or(0), now.get(si).copied().unwrap_or(0));
+            let (w, m) = (
+                was.get(si).copied().unwrap_or(0),
+                now.get(si).copied().unwrap_or(0),
+            );
             if w == m {
                 continue;
             }
@@ -277,7 +334,10 @@ impl Totals {
             }
             *n = (*n - w + m).max(1);
         }
-        Some(Totals { pages: u32::try_from(pages).unwrap_or(u32::MAX).max(1), sections })
+        Some(Totals {
+            pages: u32::try_from(pages).unwrap_or(u32::MAX).max(1),
+            sections,
+        })
     }
 }
 
@@ -385,7 +445,10 @@ impl Shift {
     }
     /// This move, then `next`.
     pub(crate) fn then(self, next: Shift) -> Shift {
-        Shift { pages: self.pages + next.pages, number: self.number + next.number }
+        Shift {
+            pages: self.pages + next.pages,
+            number: self.number + next.number,
+        }
     }
     pub(crate) fn renumber(self, n: u32) -> u32 {
         u32::try_from(i64::from(n) + self.number).unwrap_or(n)
@@ -395,9 +458,18 @@ impl Shift {
 impl Mark {
     /// Whether the pagination is in this state now, before `block` of section `si` (`start`: at the section's top), as it was
     /// or moved by whole pages: how far. The page being filled may hold other text above.
-    pub(crate) fn matches(&self, ctx: &Ctx, pb: &PageBuilder, (block, si, start): (usize, usize, bool), walk: &Walk) -> Option<Shift> {
+    pub(crate) fn matches(
+        &self,
+        ctx: &Ctx,
+        pb: &PageBuilder,
+        (block, si, start): (usize, usize, bool),
+        walk: &Walk,
+    ) -> Option<Shift> {
         let page = pb.pages.last();
-        let shift = Shift { pages: pb.pages.len() as isize - self.pages as isize, number: i64::from(pb.number) - i64::from(self.pb.number) };
+        let shift = Shift {
+            pages: pb.pages.len() as isize - self.pages as isize,
+            number: i64::from(pb.number) - i64::from(self.pb.number),
+        };
         let same = self.id == ctx.key(block)
             && self.si == si
             && self.start == start
@@ -493,5 +565,10 @@ impl PbPaged {
 /// layouts (an edit to a note that keeps its height would otherwise splice the old text back on the next page).
 fn same_notes(a: &[NoteBox], b: &[NoteBox]) -> bool {
     a.len() == b.len()
-        && a.iter().zip(b).all(|(x, y)| x.id == y.id && x.cont == y.cont && x.h.to_bits() == y.h.to_bits() && super::pass::same_items(&x.items, &y.items))
+        && a.iter().zip(b).all(|(x, y)| {
+            x.id == y.id
+                && x.cont == y.cont
+                && x.h.to_bits() == y.h.to_bits()
+                && super::pass::same_items(&x.items, &y.items)
+        })
 }

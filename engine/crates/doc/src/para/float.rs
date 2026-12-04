@@ -307,12 +307,21 @@ impl Float {
     /// rotated object takes beyond its frame (zero unrotated; negative where the turned object
     /// is narrower than its frame, as a wide picture turned 90° is).
     pub fn spin_pad(&self, w: f32, h: f32) -> (f32, f32) {
-        let (w, h) = (ew_geom::finite(w).clamp(0.0, 4000.0), ew_geom::finite(h).clamp(0.0, 4000.0));
+        let (w, h) = (
+            ew_geom::finite(w).clamp(0.0, 4000.0),
+            ew_geom::finite(h).clamp(0.0, 4000.0),
+        );
         let (bw, bh) = self.spin().extent(w, h);
         ((bw - w) / 2.0, (bh - h) / 2.0)
     }
     /// The effect extents, finite and clamped (left, top, right, bottom).
     pub fn effect_extent(&self) -> [f32; 4] {
-        self.effect.map(|v| if v.is_finite() { v.clamp(0.0, 1584.0) } else { 0.0 })
+        self.effect.map(|v| {
+            if v.is_finite() {
+                v.clamp(0.0, 1584.0)
+            } else {
+                0.0
+            }
+        })
     }
 }

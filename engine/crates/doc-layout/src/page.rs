@@ -43,7 +43,13 @@ pub(crate) struct PageBuilder<'a> {
     pub(crate) excl: Vec<WrapArea>,
     /// EasyWriter engine-fidelity-4: the last framed paragraph placed (`flow::place_frame`): its block, frame, page, box and
     /// the index of its wrap area in `excl`, so that the next paragraph with the same frame joins it in one frame.
-    pub(crate) frame: Option<(usize, ew_doc::props::TextFrame, usize, Rect, Option<usize>)>,
+    pub(crate) frame: Option<(
+        usize,
+        ew_doc::props::TextFrame,
+        usize,
+        Rect,
+        Option<usize>,
+    )>,
     /// Wrap areas of the floating tables on this page, which others may not overlap.
     pub(crate) float_tables: Vec<Rect>,
     /// Line numbering counter.
@@ -107,19 +113,44 @@ pub(crate) fn page_border_rules(s: &SectionProps, first: bool) -> Vec<Placed> {
         return v;
     }
     if let Some(b) = &s.page_borders {
-        let sp = |e: &Option<Border>| e.map_or(24.0, |x| x.space + crate::boxes::line_room(&x) / 2.0);
+        let sp =
+            |e: &Option<Border>| e.map_or(24.0, |x| x.space + crate::boxes::line_room(&x) / 2.0);
         let (x0, x1, y0, y1) = if place.from_text {
             // Odd pages' margins: mirror_even_pages moves these with the text on even pages.
             let (left, right) = (s.margin_left + s.gutter, s.page_w - s.margin_right);
-            let (top, bottom) = (s.margin_top.abs().min(s.header), s.page_h - s.margin_bottom.abs().min(s.footer));
-            (left - sp(&b.left), right + sp(&b.right), top - sp(&b.top), bottom + sp(&b.bottom))
+            let (top, bottom) = (
+                s.margin_top.abs().min(s.header),
+                s.page_h - s.margin_bottom.abs().min(s.footer),
+            );
+            (
+                left - sp(&b.left),
+                right + sp(&b.right),
+                top - sp(&b.top),
+                bottom + sp(&b.bottom),
+            )
         } else {
-            (sp(&b.left), s.page_w - sp(&b.right), sp(&b.top), s.page_h - sp(&b.bottom))
+            (
+                sp(&b.left),
+                s.page_w - sp(&b.right),
+                sp(&b.top),
+                s.page_h - sp(&b.bottom),
+            )
         };
         // EasyWriter engine-gaps-rest: an art edge runs clockwise round the page, so its outer side is on the left of its
         // direction (display::page's art border tiles read it so).
         let art = |e: &Option<Border>| e.is_some_and(|e| e.style.is_art());
-        let (bottom, left) = (if art(&b.bottom) { ((x1, y1), (x0, y1)) } else { ((x0, y1), (x1, y1)) }, if art(&b.left) { ((x0, y1), (x0, y0)) } else { ((x0, y0), (x0, y1)) });
+        let (bottom, left) = (
+            if art(&b.bottom) {
+                ((x1, y1), (x0, y1))
+            } else {
+                ((x0, y1), (x1, y1))
+            },
+            if art(&b.left) {
+                ((x0, y1), (x0, y0))
+            } else {
+                ((x0, y0), (x0, y1))
+            },
+        );
         let edges = [
             (b.top, (x0, y0), (x1, y0), (0.0, -1.0)),
             (b.bottom, bottom.0, bottom.1, (0.0, 1.0)),
@@ -153,11 +184,24 @@ impl PageBuilder<'_> {
     }
     /// The lowest bottom of the body text and tables on the current page.
     pub(crate) fn body_floor(&self) -> f32 {
-        let Some(pg) = self.pages.last() else { return self.top };
+        let Some(pg) = self.pages.last() else {
+            return self.top;
+        };
         pg.items
             .iter()
             .skip(self.page_items_start)
-            .filter(|it| matches!(it, Placed::Lines { story: StoryRef::Body, .. } | Placed::Cell { story: StoryRef::Body, .. }))
+            .filter(|it| {
+                matches!(
+                    it,
+                    Placed::Lines {
+                        story: StoryRef::Body,
+                        ..
+                    } | Placed::Cell {
+                        story: StoryRef::Body,
+                        ..
+                    }
+                )
+            })
             .map(|it| v_span(it).1)
             .fold(self.top, f32::max)
     }
@@ -201,7 +245,13 @@ impl PageBuilder<'_> {
             let first = placed.is_empty();
             let cuts = n.cuts();
             let room = room - self.seps.notice_h();
-            match cuts.iter().rev().find(|&&c| c <= room + 0.01).or(cuts.first().filter(|_| first)).copied() {
+            match cuts
+                .iter()
+                .rev()
+                .find(|&&c| c <= room + 0.01)
+                .or(cuts.first().filter(|_| first))
+                .copied()
+            {
                 Some(c) => {
                     let (head, tail) = n.split(c);
                     notice_y = Some(y + head.h);
@@ -215,15 +265,29 @@ impl PageBuilder<'_> {
             break;
         }
         if let Some(pg) = self.pages.last_mut() {
-            match if cont { &self.seps.cont } else { &self.seps.sep } {
+            match if cont {
+                &self.seps.cont
+            } else {
+                &self.seps.sep
+            } {
                 Some((items, _)) => pg.items.extend(items.iter().cloned().map(|mut it| {
                     it.translate(x, top);
                     it
                 })),
                 None => {
-                    let len = if cont { self.sect.text_width() } else { NOTE_SEP_W };
+                    let len = if cont {
+                        self.sect.text_width()
+                    } else {
+                        NOTE_SEP_W
+                    };
                     let sy = top + NOTE_SEP / 2.0;
-                    pg.items.push(Placed::Rule { x0: x, y0: sy, x1: x + len, y1: sy, border: Border::single(0.5) });
+                    pg.items.push(Placed::Rule {
+                        x0: x,
+                        y0: sy,
+                        x1: x + len,
+                        y1: sy,
+                        border: Border::single(0.5),
+                    });
                 }
             }
             for (n, ny) in placed {
@@ -259,17 +323,29 @@ impl PageBuilder<'_> {
         // The room is measured below the last paragraph's space after: Word for Mac 16.113.4 keeps
         // it inside the justified height (72 pt after leaves the last line 72 pt above the margin).
         let space = (self.orig_bottom - self.notes_h() - self.y).max(0.0);
-        let Some(pg) = self.pages.last_mut() else { return };
+        let Some(pg) = self.pages.last_mut() else {
+            return;
+        };
         let front = pg.items.len().saturating_sub(behind);
         // Blocks that moved on to the next page whole leave a mark at the end: not a gap here.
-        let mut cuts: Vec<usize> = self.block_marks.iter().copied().filter(|&m| m > first && m < front).collect();
+        let mut cuts: Vec<usize> = self
+            .block_marks
+            .iter()
+            .copied()
+            .filter(|&m| m > first && m < front)
+            .collect();
         cuts.sort_unstable();
         cuts.dedup();
         if cuts.is_empty() || space <= 0.0 {
             return;
         }
         let gap = space / cuts.len() as f32;
-        for (i, it) in pg.items.iter_mut().enumerate().skip(behind.saturating_add(first)) {
+        for (i, it) in pg
+            .items
+            .iter_mut()
+            .enumerate()
+            .skip(behind.saturating_add(first))
+        {
             let k = cuts.partition_point(|&c| c <= i.saturating_sub(behind));
             if k > 0 {
                 it.translate(0.0, gap * k as f32);
@@ -296,16 +372,24 @@ impl PageBuilder<'_> {
             }
         }
     }
+    /// The page being filled is one a page break has just started, with nothing on it: a page start that follows takes it
+    /// back ([`PageBuilder::take_back_break_page`]).
+    pub(crate) fn on_break_page(&self) -> bool {
+        self.after_break_mark
+            && self.at_top()
+            && self.notes.is_empty()
+            && self.pages.len() > 1
+            && self
+                .pages
+                .last()
+                .is_some_and(|p| p.items.len() == self.page_items_start)
+    }
+
     /// Takes back the page a page break has just started while nothing is on it, so a page start
     /// that follows (a next-page section) doesn't leave it blank: Word keeps the break's mark on
     /// the page before, and starts one page.
     pub(crate) fn take_back_break_page(&mut self) -> bool {
-        let empty = self.after_break_mark
-            && self.at_top()
-            && self.notes.is_empty()
-            && self.pages.len() > 1
-            && self.pages.last().is_some_and(|p| p.items.len() == self.page_items_start);
-        if !empty {
+        if !self.on_break_page() {
             return false;
         }
         self.pages.pop();
@@ -323,17 +407,40 @@ impl PageBuilder<'_> {
         self.excl.clear();
         // Floats placed above their anchors further down this page are known from its start.
         let early = self.early;
-        self.excl.extend(early.get(&self.pages.len()).into_iter().flatten().map(|(_, _, a)| a.clone()));
+        self.excl.extend(
+            early
+                .get(&self.pages.len())
+                .into_iter()
+                .flatten()
+                .map(|(_, _, a)| a.clone()),
+        );
         self.seeded = self.excl.len();
         self.float_tables.clear();
-        if self.sect.line_numbers.as_ref().is_some_and(|l| l.restart == ew_doc::section::LineNumberRestart::Page) {
+        if self
+            .sect
+            .line_numbers
+            .as_ref()
+            .is_some_and(|l| l.restart == ew_doc::section::LineNumberRestart::Page)
+        {
             self.line_no = 0;
         }
         let s = self.sect;
-        self.number = self.restart_at.take().unwrap_or_else(|| self.number.saturating_add(1));
-        let (w, h) = if self.web { (s.page_w, f32::MAX / 4.0) } else { (s.page_w, s.page_h) };
+        self.number = self
+            .restart_at
+            .take()
+            .unwrap_or_else(|| self.number.saturating_add(1));
+        let (w, h) = if self.web {
+            (s.page_w, f32::MAX / 4.0)
+        } else {
+            (s.page_w, s.page_h)
+        };
         let bottom = self.body_bottom(body_top);
-        let body = Rect::new(s.margin_left + s.gutter, body_top, s.text_width(), (bottom - body_top).max(36.0));
+        let body = Rect::new(
+            s.margin_left + s.gutter,
+            body_top,
+            s.text_width(),
+            (bottom - body_top).max(36.0),
+        );
         let mut decor = Vec::new();
         if !self.web {
             let first = self.pages.last().is_none_or(|p| p.section != self.sect_idx);
@@ -344,9 +451,19 @@ impl PageBuilder<'_> {
                 for w in cols.windows(2) {
                     if let [(ax, aw), (bx, bw)] = w {
                         // Midway across the space between neighbours (leftwards in an RTL section).
-                        let mid = if bx >= ax { (ax + aw + bx) / 2.0 } else { (bx + bw + ax) / 2.0 };
+                        let mid = if bx >= ax {
+                            (ax + aw + bx) / 2.0
+                        } else {
+                            (bx + bw + ax) / 2.0
+                        };
                         let x = s.margin_left + s.gutter + mid;
-                        decor.push(Placed::Rule { x0: x, y0: body_top, x1: x, y1: bottom, border: Border::single(0.5) });
+                        decor.push(Placed::Rule {
+                            x0: x,
+                            y0: body_top,
+                            x1: x,
+                            y1: bottom,
+                            border: Border::single(0.5),
+                        });
                     }
                 }
             }
@@ -354,8 +471,21 @@ impl PageBuilder<'_> {
         self.page_items_start = decor.len();
         self.block_marks.clear();
         self.page_valign = s.valign;
-        let (first_block, ids) = (self.ids.id(first_block).unwrap_or(u32::MAX), self.ids.clone());
-        self.pages.push(Page { w, h, section: self.sect_idx, number: self.number, body, first_block, items: decor, ids, ..Default::default() });
+        let (first_block, ids) = (
+            self.ids.id(first_block).unwrap_or(u32::MAX),
+            self.ids.clone(),
+        );
+        self.pages.push(Page {
+            w,
+            h,
+            section: self.sect_idx,
+            number: self.number,
+            body,
+            first_block,
+            items: decor,
+            ids,
+            ..Default::default()
+        });
         self.behind.push(0);
         self.col = 0;
         self.cols = s.column_boxes();
@@ -409,10 +539,15 @@ impl PageBuilder<'_> {
         self.max_y.max(self.y)
     }
     pub(crate) fn col_x(&self) -> f32 {
-        self.sect.margin_left + self.sect.gutter + self.cols.get(self.col).map(|c| c.0).unwrap_or(0.0)
+        self.sect.margin_left
+            + self.sect.gutter
+            + self.cols.get(self.col).map(|c| c.0).unwrap_or(0.0)
     }
     pub(crate) fn col_w(&self) -> f32 {
-        self.cols.get(self.col).map(|c| c.1).unwrap_or_else(|| self.sect.text_width())
+        self.cols
+            .get(self.col)
+            .map(|c| c.1)
+            .unwrap_or_else(|| self.sect.text_width())
     }
     pub(crate) fn at_top(&self) -> bool {
         self.y <= self.top + 0.01
@@ -446,18 +581,38 @@ pub(crate) fn item_bottom(y: f32, para: &ParaLayout, l0: usize, l1: usize) -> Op
 
 /// Where body text starts: the top margin, or below the header if it's taller.
 pub(crate) fn body_top_for(ctx: &mut Ctx, sect: &SectionProps, header: Option<u32>) -> f32 {
-    let Some(id) = header else { return sect.margin_top };
-    let Some(part) = ctx.doc.parts.get(&id) else { return sect.margin_top };
+    let Some(id) = header else {
+        return sect.margin_top;
+    };
+    let Some(part) = ctx.doc.parts.get(&id) else {
+        return sect.margin_top;
+    };
     let blocks = part.blocks.clone();
     // Placed as `headers_footers` draws it, so page-relative floats wrap the same way.
-    let frame = PageFrame { sect, origin: (sect.margin_left + sect.gutter, sect.header), number: 1, mirror: ctx.mirror };
+    let frame = PageFrame {
+        sect,
+        origin: (sect.margin_left + sect.gutter, sect.header),
+        number: 1,
+        mirror: ctx.mirror,
+    };
     let track = std::mem::replace(&mut ctx.track_totals, false);
     // EasyWriter engine-fidelity-5: no document grid, as `headers_footers` draws it. The section's tops are measured before its
     // grid is set, so the previous section's grid sized the header: after the fixture's one-line-a-page grid (a 698 pt pitch)
     // the next section's header took the page and put one body line on each page (Word 604).
     let grid = std::mem::take(&mut ctx.grid);
-    let (h, ..) =
-        with_pin(ctx, id, sect, 1, |ctx| layout_box(ctx, BoxInput::other(StoryRef::Part(id), &blocks, sect.text_width(), 0, Some(frame))).height);
+    let (h, ..) = with_pin(ctx, id, sect, 1, |ctx| {
+        layout_box(
+            ctx,
+            BoxInput::other(
+                StoryRef::Part(id),
+                &blocks,
+                sect.text_width(),
+                0,
+                Some(frame),
+            ),
+        )
+        .height
+    });
     ctx.grid = grid;
     ctx.track_totals = track;
     // Word starts the body right below a header that reaches past the top margin, no gap.
@@ -466,14 +621,21 @@ pub(crate) fn body_top_for(ctx: &mut Ctx, sect: &SectionProps, header: Option<u3
 
 /// Where the footer starts (as `headers_footers` places it), `f32::MAX` without one.
 pub(crate) fn foot_top_for(ctx: &mut Ctx, sect: &SectionProps, footer: Option<u32>) -> f32 {
-    let Some(part) = footer.and_then(|id| ctx.doc.parts.get(&id).map(|p| (id, p))) else { return f32::MAX };
+    let Some(part) = footer.and_then(|id| ctx.doc.parts.get(&id).map(|p| (id, p))) else {
+        return f32::MAX;
+    };
     let (id, blocks) = (part.0, part.1.blocks.clone());
     // A page total in the footer is filled in after pagination, like the header's: it doesn't
     // make the body lay out again.
     let track = std::mem::replace(&mut ctx.track_totals, false);
     // No document grid, as for the header (`body_top_for`).
     let grid = std::mem::take(&mut ctx.grid);
-    let (laid, ..) = with_pin(ctx, id, sect, 1, |ctx| layout_box(ctx, BoxInput::other(StoryRef::Part(id), &blocks, sect.text_width(), 0, None)));
+    let (laid, ..) = with_pin(ctx, id, sect, 1, |ctx| {
+        layout_box(
+            ctx,
+            BoxInput::other(StoryRef::Part(id), &blocks, sect.text_width(), 0, None),
+        )
+    });
     ctx.grid = grid;
     ctx.track_totals = track;
     let top = sect.page_h - sect.footer - laid.height;
@@ -482,18 +644,22 @@ pub(crate) fn foot_top_for(ctx: &mut Ctx, sect: &SectionProps, footer: Option<u3
         .items
         .iter()
         .filter_map(|item| match item {
-            Placed::Cell { rect, table, story: own, .. }
-                if *own == StoryRef::Part(id)
-                    && table.0.len() == 1
-                    && table
-                        .0
-                        .first()
-                        .and_then(|i| blocks.get(*i as usize))
-                        .is_some_and(|b| match &**b {
-                            Block::Table(t) => t.props.float.is_none(),
-                            Block::Container(_) => true,
-                            Block::Para(_) => false,
-                        }) =>
+            Placed::Cell {
+                rect,
+                table,
+                story: own,
+                ..
+            } if *own == StoryRef::Part(id)
+                && table.0.len() == 1
+                && table
+                    .0
+                    .first()
+                    .and_then(|i| blocks.get(*i as usize))
+                    .is_some_and(|b| match &**b {
+                        Block::Table(t) => t.props.float.is_none(),
+                        Block::Container(_) => true,
+                        Block::Para(_) => false,
+                    }) =>
             {
                 Some(rect)
             }
@@ -503,10 +669,17 @@ pub(crate) fn foot_top_for(ctx: &mut Ctx, sect: &SectionProps, footer: Option<u3
     laid.items
         .iter()
         .filter_map(|item| match item {
-            Placed::Rule { x0, x1, y0, y1, border }
-                if border.is_visible()
-                    && (y0 - y1).abs() < 0.01
-                    && flow_cells.iter().any(|r| (r.y - y0).abs() < 0.01 && *x0 <= r.x + 0.01 && *x1 >= r.right() - 0.01) =>
+            Placed::Rule {
+                x0,
+                x1,
+                y0,
+                y1,
+                border,
+            } if border.is_visible()
+                && (y0 - y1).abs() < 0.01
+                && flow_cells.iter().any(|r| {
+                    (r.y - y0).abs() < 0.01 && *x0 <= r.x + 0.01 && *x1 >= r.right() - 0.01
+                }) =>
             {
                 Some(top + y0 - border.width / 2.0)
             }
@@ -537,9 +710,16 @@ impl PageFrame<'_> {
     /// The widths of the page's left and right margins (the gutter is on the inside), and how
     /// far [`mirror_even_pages`] moves what is laid out on it.
     pub(crate) fn sides(&self) -> (f32, f32, f32) {
-        let (inside, outside) = (self.sect.margin_left + self.sect.gutter, self.sect.margin_right);
+        let (inside, outside) = (
+            self.sect.margin_left + self.sect.gutter,
+            self.sect.margin_right,
+        );
         let shift = outside - inside;
-        if self.mirror && self.even() && shift.is_finite() { (outside, inside, shift) } else { (inside, outside, 0.0) }
+        if self.mirror && self.even() && shift.is_finite() {
+            (outside, inside, shift)
+        } else {
+            (inside, outside, 0.0)
+        }
     }
 
     /// Alignment `a` across the page: inside and outside become right and left on an even page.
@@ -554,5 +734,10 @@ impl PageFrame<'_> {
 
 /// The page `pb` is filling, for placing floating objects on it (`mirror`: [`Ctx::mirror`]).
 pub(crate) fn page_frame<'a>(pb: &PageBuilder<'a>, mirror: bool) -> PageFrame<'a> {
-    PageFrame { sect: pb.sect, origin: (0.0, 0.0), number: pb.number, mirror }
+    PageFrame {
+        sect: pb.sect,
+        origin: (0.0, 0.0),
+        number: pb.number,
+        mirror,
+    }
 }

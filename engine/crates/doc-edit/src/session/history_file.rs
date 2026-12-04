@@ -58,12 +58,16 @@ impl HistoryWriter {
     #[inline]
     pub fn snap(&mut self, s: &Session) {
         let top = |stack: &[Arc<Undo>]| stack.last().map(|u| encode(u, &s.doc)).transpose();
-        self.snap = Some(top(&s.history).and_then(|u| Ok([u, top(&s.redo)?])).map(|tops| Snap {
-            undo: s.history.clone(),
-            redo: s.redo.clone(),
-            tops,
-            ids: ids_hash(&s.doc),
-        }));
+        self.snap = Some(
+            top(&s.history)
+                .and_then(|u| Ok([u, top(&s.redo)?]))
+                .map(|tops| Snap {
+                    undo: s.history.clone(),
+                    redo: s.redo.clone(),
+                    tops,
+                    ids: ids_hash(&s.doc),
+                }),
+        );
     }
 
     /// The snapped history as the file's JSON for a record saved with `stamp`: at most `limit` undo steps (and MAX_UNDO), the
@@ -71,13 +75,29 @@ impl HistoryWriter {
     /// keeps no step (a limit of 0, an empty history); an error when nothing was snapped since the last export, so a caller never
     /// writes a history that belongs to another save.
     #[inline]
-    pub fn export(&mut self, stamp: &str, limit: usize, cap: usize) -> Result<Option<Vec<u8>>, String> {
-        let snap = self.snap.take().ok_or("no save of the document to write the undo history of")?.map_err(|e| e.to_string())?;
-        self.write(snap, stamp, limit, cap).map_err(|e| e.to_string())
+    pub fn export(
+        &mut self,
+        stamp: &str,
+        limit: usize,
+        cap: usize,
+    ) -> Result<Option<Vec<u8>>, String> {
+        let snap = self
+            .snap
+            .take()
+            .ok_or("no save of the document to write the undo history of")?
+            .map_err(|e| e.to_string())?;
+        self.write(snap, stamp, limit, cap)
+            .map_err(|e| e.to_string())
     }
 
     #[inline]
-    fn write(&mut self, snap: Snap, stamp: &str, limit: usize, cap: usize) -> serde_json::Result<Option<Vec<u8>>> {
+    fn write(
+        &mut self,
+        snap: Snap,
+        stamp: &str,
+        limit: usize,
+        cap: usize,
+    ) -> serde_json::Result<Option<Vec<u8>>> {
         let limit = limit.min(MAX_UNDO);
         if limit == 0 || (snap.undo.is_empty() && snap.redo.is_empty()) {
             self.cache.clear();
@@ -96,10 +116,19 @@ impl HistoryWriter {
         let kept = keep.count();
         undo.truncate(kept);
         self.cache = cache;
-        let mut out = Vec::with_capacity(undo.iter().chain(&redo).map(|(j, _)| j.len() + 1).sum::<usize>() + 256);
+        let mut out = Vec::with_capacity(
+            undo.iter()
+                .chain(&redo)
+                .map(|(j, _)| j.len() + 1)
+                .sum::<usize>()
+                + 256,
+        );
         out.extend_from_slice(br#"{"form":"#);
         serde_json::to_writer(&mut out, FORM)?;
-        out.extend_from_slice(format!(r#","formVersion":{FORM_VERSION},"schema":{SCHEMA_VERSION},"stamp":"#).as_bytes());
+        out.extend_from_slice(
+            format!(r#","formVersion":{FORM_VERSION},"schema":{SCHEMA_VERSION},"stamp":"#)
+                .as_bytes(),
+        );
         serde_json::to_writer(&mut out, stamp)?;
         out.extend_from_slice(br#","ids":"#);
         serde_json::to_writer(&mut out, &snap.ids)?;
@@ -144,7 +173,12 @@ impl HistoryWriter {
 
 impl Session {
     /// This session's history as the file's JSON, for a record saved with `stamp` (`HistoryWriter::export`).
-    pub fn export_history(&self, stamp: &str, limit: usize, cap: usize) -> Result<Option<Vec<u8>>, String> {
+    pub fn export_history(
+        &self,
+        stamp: &str,
+        limit: usize,
+        cap: usize,
+    ) -> Result<Option<Vec<u8>>, String> {
         let mut w = HistoryWriter::default();
         w.snap(self);
         w.export(stamp, limit, cap)
@@ -173,16 +207,25 @@ impl Session {
 struct Gone {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     parts: Vec<u32>,
-    #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "current_keys")]
+    #[serde(
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "current_keys"
+    )]
     media: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "current_keys")]
+    #[serde(
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "current_keys"
+    )]
     passthrough: Vec<String>,
 }
 
 /// Keys under their current names, as the document's own maps read them (`ew_doc::current_key`), so a step written before a
 /// key was renamed still drops the renamed key.
 fn current_keys<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
-    Ok(Vec::<String>::deserialize(d)?.into_iter().map(ew_doc::current_key).collect())
+    Ok(Vec::<String>::deserialize(d)?
+        .into_iter()
+        .map(ew_doc::current_key)
+        .collect())
 }
 
 impl Gone {
@@ -233,7 +276,12 @@ fn encode(step: &Undo, next: &Document) -> serde_json::Result<Encoded> {
     let mut pictures = 0;
     if let Some(sh) = shell {
         // Pictures go out as base64, a third larger than their bytes.
-        pictures = sh.media.values().chain(sh.passthrough.values()).map(|b| b.len() / 3 * 4 + 40).sum();
+        pictures = sh
+            .media
+            .values()
+            .chain(sh.passthrough.values())
+            .map(|b| b.len() / 3 * 4 + 40)
+            .sum();
         out.extend_from_slice(br#","shell":"#);
         sh.write_json(&mut out)?;
         out.extend_from_slice(br#","same":"#);
@@ -253,9 +301,22 @@ fn encode(step: &Undo, next: &Document) -> serde_json::Result<Encoded> {
 #[inline]
 fn body(blocks: &[Arc<Block>], next: &[Arc<Block>], out: &mut Vec<u8>) -> serde_json::Result<()> {
     let ptr = |b: &Arc<Block>| Arc::as_ptr(b) as usize;
-    let head = blocks.iter().zip(next).take_while(|(a, b)| Arc::ptr_eq(a, b)).count();
-    let tail = blocks[head..].iter().rev().zip(next[head..].iter().rev()).take_while(|(a, b)| Arc::ptr_eq(a, b)).count();
-    let middle: HashMap<usize, usize> = next[head..next.len() - tail].iter().enumerate().map(|(i, b)| (ptr(b), head + i)).collect();
+    let head = blocks
+        .iter()
+        .zip(next)
+        .take_while(|(a, b)| Arc::ptr_eq(a, b))
+        .count();
+    let tail = blocks[head..]
+        .iter()
+        .rev()
+        .zip(next[head..].iter().rev())
+        .take_while(|(a, b)| Arc::ptr_eq(a, b))
+        .count();
+    let middle: HashMap<usize, usize> = next[head..next.len() - tail]
+        .iter()
+        .enumerate()
+        .map(|(i, b)| (ptr(b), head + i))
+        .collect();
     let mut run: Option<(usize, usize)> = None;
     let mut first = true;
     let mut sep = |out: &mut Vec<u8>| {
@@ -300,9 +361,19 @@ fn body(blocks: &[Arc<Block>], next: &[Arc<Block>], out: &mut Vec<u8>) -> serde_
 }
 
 /// The entries of `a` that `b` lacks or holds differently, and the keys of `b` that `a` lacks.
-fn changed<K: Ord + Clone, V: Clone + PartialEq>(a: &BTreeMap<K, V>, b: &BTreeMap<K, V>) -> (BTreeMap<K, V>, Vec<K>) {
-    let differ = a.iter().filter(|(k, v)| b.get(k) != Some(v)).map(|(k, v)| (k.clone(), v.clone())).collect();
-    (differ, b.keys().filter(|k| !a.contains_key(k)).cloned().collect())
+fn changed<K: Ord + Clone, V: Clone + PartialEq>(
+    a: &BTreeMap<K, V>,
+    b: &BTreeMap<K, V>,
+) -> (BTreeMap<K, V>, Vec<K>) {
+    let differ = a
+        .iter()
+        .filter(|(k, v)| b.get(k) != Some(v))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    (
+        differ,
+        b.keys().filter(|k| !a.contains_key(k)).cloned().collect(),
+    )
 }
 
 /// `step`'s fields as a step keeps them against `next`'s → (a document with no body holding the fields that differ, its parts,
@@ -312,7 +383,11 @@ fn shell(step: &Document, next: &Document) -> (Option<Document>, Vec<&'static st
     let (parts, gone_parts) = changed(&step.parts, &next.parts);
     let (media, gone_media) = changed(&step.media, &next.media);
     let (kept, gone_kept) = changed(&step.passthrough, &next.passthrough);
-    let gone = Gone { parts: gone_parts, media: gone_media, passthrough: gone_kept };
+    let gone = Gone {
+        parts: gone_parts,
+        media: gone_media,
+        passthrough: gone_kept,
+    };
     let same = same_fields(step, next);
     if same.len() == SHELL_FIELDS && parts.is_empty() && media.is_empty() && kept.is_empty() {
         return (None, Vec::new(), gone);
@@ -414,16 +489,29 @@ enum Piece {
 
 /// The stacks (oldest first) of history file `bytes` for `doc`, saved with `stamp`, and the highest block id their steps hold,
 /// or `None` when it does not match.
-fn read(bytes: &[u8], stamp: &str, doc: &Document) -> Option<(Vec<Arc<Undo>>, Vec<Arc<Undo>>, u32)> {
+fn read(
+    bytes: &[u8],
+    stamp: &str,
+    doc: &Document,
+) -> Option<(Vec<Arc<Undo>>, Vec<Arc<Undo>>, u32)> {
     let f: File = serde_json::from_slice(bytes).ok()?;
     // The stamp ties the file to the record its build saved, so its schema is the record's: one the record's open upgraded is
     // read here too while no upgrade step rewrites what the structs read (schema.rs READS_AS_IS_SINCE), and a newer one never.
     let schema = READS_AS_IS_SINCE..=SCHEMA_VERSION;
-    if f.form != FORM || f.form_version != FORM_VERSION || !schema.contains(&f.schema) || f.stamp != stamp || f.ids != ids_hash(doc) {
+    if f.form != FORM
+        || f.form_version != FORM_VERSION
+        || !schema.contains(&f.schema)
+        || f.stamp != stamp
+        || f.ids != ids_hash(doc)
+    {
         return None;
     }
     let mut top = 0;
-    Some((states(f.undo, doc, &mut top)?, states(f.redo, doc, &mut top)?, top))
+    Some((
+        states(f.undo, doc, &mut top)?,
+        states(f.redo, doc, &mut top)?,
+        top,
+    ))
 }
 
 /// Steps written outward from `doc` (the newest first) → the stack, oldest first. `top` rises to the highest block id the
@@ -435,18 +523,35 @@ fn states(steps: Vec<Step>, doc: &Document, top: &mut u32) -> Option<Vec<Arc<Und
             Piece::Block(b) => Some(&**b),
             Piece::Kept(..) => None,
         });
-        let parts = s.shell.iter().flat_map(|sh| sh.parts.values()).flat_map(|p| p.blocks.iter().map(|b| &**b));
+        let parts = s
+            .shell
+            .iter()
+            .flat_map(|sh| sh.parts.values())
+            .flat_map(|p| p.blocks.iter().map(|b| &**b));
         *top = own.chain(parts).map(ew_doc::max_id).fold(*top, u32::max);
         let next = out.last().map_or(doc, |u| &u.doc);
         let d = rebuild(s.body, s.shell.map(|sh| (sh, s.same)), &s.gone, next)?;
-        out.push(Undo { id: next_step_id(), label: s.label, doc: d, sel: s.sel, pending: s.pending, column: None, multi: None });
+        out.push(Undo {
+            id: next_step_id(),
+            label: s.label,
+            doc: d,
+            sel: s.sel,
+            pending: s.pending,
+            column: None,
+            multi: None,
+        });
     }
     Some(out.into_iter().rev().map(Arc::new).collect())
 }
 
 /// The document a step holds, from its neighbour's `next` and its `shell` with the names of the fields it takes from `next`:
 /// kept blocks are `next`'s own (shared, not copied).
-fn rebuild(body: Vec<Piece>, shell: Option<(Document, Vec<String>)>, gone: &Gone, next: &Document) -> Option<Document> {
+fn rebuild(
+    body: Vec<Piece>,
+    shell: Option<(Document, Vec<String>)>,
+    gone: &Gone,
+    next: &Document,
+) -> Option<Document> {
     let mut d = match shell {
         None => next.clone(),
         Some((mut d, same)) => {
@@ -459,9 +564,24 @@ fn rebuild(body: Vec<Piece>, shell: Option<(Document, Vec<String>)>, gone: &Gone
             }
             shell_fields!(keep);
             // Parts, pictures and kept parts hold the entries that differ: the others are the neighbour's.
-            d.parts = next.parts.clone().into_iter().chain(std::mem::take(&mut d.parts)).collect();
-            d.media = next.media.clone().into_iter().chain(std::mem::take(&mut d.media)).collect();
-            d.passthrough = next.passthrough.clone().into_iter().chain(std::mem::take(&mut d.passthrough)).collect();
+            d.parts = next
+                .parts
+                .clone()
+                .into_iter()
+                .chain(std::mem::take(&mut d.parts))
+                .collect();
+            d.media = next
+                .media
+                .clone()
+                .into_iter()
+                .chain(std::mem::take(&mut d.media))
+                .collect();
+            d.passthrough = next
+                .passthrough
+                .clone()
+                .into_iter()
+                .chain(std::mem::take(&mut d.passthrough))
+                .collect();
             d
         }
     };
@@ -494,7 +614,9 @@ mod tests {
     /// A session with steps of every kind: typing, new paragraphs, a format over everything, a header (a part), a picture,
     /// a page setup change (a field), and two steps undone (redo steps).
     fn edited() -> Session {
-        let mut s = Session::new(Document::from_text("First paragraph.\nSecond paragraph.\nThird one."));
+        let mut s = Session::new(Document::from_text(
+            "First paragraph.\nSecond paragraph.\nThird one.",
+        ));
         s.reset_ids();
         run(&mut s, "text.insert", json!({"text": "Typed. "}));
         s.close_typing();
@@ -504,7 +626,11 @@ mod tests {
         run(&mut s, "format.bold", json!({}));
         run(&mut s, "insert.header", json!({"text": "A header"}));
         let png = crate::cmd::insert::base64_encode(&tiny_png());
-        run(&mut s, "edit.pasteSpecial", json!({"as": "picture", "picture": png}));
+        run(
+            &mut s,
+            "edit.pasteSpecial",
+            json!({"as": "picture", "picture": png}),
+        );
         run(&mut s, "layout.orientation", json!({"value": "landscape"}));
         run(&mut s, "text.insert", json!({"text": "Last."}));
         assert!(s.undo() && s.undo());
@@ -522,7 +648,8 @@ mod tests {
 
     /// `s`'s document as the record stores it, opened again as the wasm host opens it.
     fn reopened(s: &Session) -> Session {
-        let mut doc = crate::io::open_bytes("document.json", &serde_json::to_vec(&s.doc).unwrap()).unwrap();
+        let mut doc =
+            crate::io::open_bytes("document.json", &serde_json::to_vec(&s.doc).unwrap()).unwrap();
         doc.upgrade().unwrap();
         let mut t = Session::new(Document::new());
         t.set_document(doc);
@@ -530,19 +657,37 @@ mod tests {
         t
     }
 
-    fn states(s: &Session) -> (Vec<(Document, Selection, String)>, Vec<(Document, Selection, String)>) {
-        let of = |v: &[Arc<Undo>]| v.iter().map(|u| (u.doc.clone(), u.sel.clone(), u.label.clone())).collect();
+    fn states(
+        s: &Session,
+    ) -> (
+        Vec<(Document, Selection, String)>,
+        Vec<(Document, Selection, String)>,
+    ) {
+        let of = |v: &[Arc<Undo>]| {
+            v.iter()
+                .map(|u| (u.doc.clone(), u.sel.clone(), u.label.clone()))
+                .collect()
+        };
         (of(&s.history), of(&s.redo))
     }
 
     #[test]
     fn a_saved_history_reads_back_to_the_same_steps() {
         let mut s = edited();
-        assert!(s.history.len() >= 6 && s.redo.len() == 2, "{} undo, {} redo", s.history.len(), s.redo.len());
+        assert!(
+            s.history.len() >= 6 && s.redo.len() == 2,
+            "{} undo, {} redo",
+            s.history.len(),
+            s.redo.len()
+        );
         let bytes = s.export_history("stamp-1", 50, 8 << 20).unwrap().unwrap();
         let mut t = reopened(&s);
         assert!(t.import_history(&bytes, "stamp-1"));
-        assert_eq!(states(&t), states(&s), "the same documents, selections and labels");
+        assert_eq!(
+            states(&t),
+            states(&s),
+            "the same documents, selections and labels"
+        );
         // Undo and redo walk the same documents, the header part and the picture included.
         while s.undo() {
             assert!(t.undo());
@@ -564,22 +709,34 @@ mod tests {
         s.layout();
         let bytes = s.export_history("st", 50, 8 << 20).unwrap().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("[1,4]"), "the three untouched blocks are a range: {text}");
+        assert!(
+            text.contains("[1,4]"),
+            "the three untouched blocks are a range: {text}"
+        );
         let mut t = reopened(&s);
         assert!(t.import_history(&bytes, "st"));
         let before = &t.history[0].doc.body;
-        assert!((1..4).all(|i| Arc::ptr_eq(&before[i], &t.doc.body[i])), "kept blocks are the opened document's own");
+        assert!(
+            (1..4).all(|i| Arc::ptr_eq(&before[i], &t.doc.body[i])),
+            "kept blocks are the opened document's own"
+        );
         assert!(!Arc::ptr_eq(&before[0], &t.doc.body[0]));
     }
 
     #[test]
     fn a_block_added_after_the_import_takes_no_id_a_step_holds() {
         // A paragraph added and joined away again: its id is in the history only.
-        let mut s = Session::new(Document::from_text("one
+        let mut s = Session::new(Document::from_text(
+            "one
 two
-three"));
+three",
+        ));
         s.reset_ids();
-        s.sel = Selection::caret(ew_doc::Pos::new(ew_doc::StoryRef::Body, ew_doc::Path::top(0), 3));
+        s.sel = Selection::caret(ew_doc::Pos::new(
+            ew_doc::StoryRef::Body,
+            ew_doc::Path::top(0),
+            3,
+        ));
         run(&mut s, "text.newParagraph", json!({}));
         s.note_ids();
         run(&mut s, "text.backspace", json!({}));
@@ -587,45 +744,80 @@ three"));
         let bytes = s.export_history("st", 50, 8 << 20).unwrap().unwrap();
         let mut t = reopened(&s);
         assert!(t.import_history(&bytes, "st"));
-        let held: Vec<u32> = t.history.iter().chain(&t.redo).flat_map(|u| u.doc.body.iter().map(|b| ew_doc::max_id(b))).collect();
-        assert!(held.iter().any(|id| *id > 3), "the joined paragraph's id is in the history: {held:?}");
-        t.sel = Selection::caret(ew_doc::Pos::new(ew_doc::StoryRef::Body, ew_doc::Path::top(2), 5));
+        let held: Vec<u32> = t
+            .history
+            .iter()
+            .chain(&t.redo)
+            .flat_map(|u| u.doc.body.iter().map(|b| ew_doc::max_id(b)))
+            .collect();
+        assert!(
+            held.iter().any(|id| *id > 3),
+            "the joined paragraph's id is in the history: {held:?}"
+        );
+        t.sel = Selection::caret(ew_doc::Pos::new(
+            ew_doc::StoryRef::Body,
+            ew_doc::Path::top(2),
+            5,
+        ));
         run(&mut t, "text.newParagraph", json!({}));
         t.note_ids();
         let added = t.doc.body[3].as_para().unwrap().id.0;
-        assert!(!held.contains(&added), "the new paragraph took id {added}, which a step holds: {held:?}");
+        assert!(
+            !held.contains(&added),
+            "the new paragraph took id {added}, which a step holds: {held:?}"
+        );
         // Undo brings the step's blocks back under their own ids.
         assert!(t.undo() && t.undo());
         t.note_ids();
         let back: Vec<u32> = t.doc.body.iter().map(|b| ew_doc::max_id(b)).collect();
-        assert_eq!(back, s.history[1].doc.body.iter().map(|b| ew_doc::max_id(b)).collect::<Vec<_>>());
+        assert_eq!(
+            back,
+            s.history[1]
+                .doc
+                .body
+                .iter()
+                .map(|b| ew_doc::max_id(b))
+                .collect::<Vec<_>>()
+        );
     }
 
     #[test]
-    fn a_history_written_before_the_rename_drops_the_renamed_key_on_undo() {
+    fn a_record_written_before_the_rename_reads_its_key_and_drops_its_history() {
         // A kept part the current document has and the step before it lacks: the step's gone list names it.
         let mut s = Session::new(Document::from_text("one"));
         s.reset_ids();
         run(&mut s, "text.insert", json!({"text": "x"}));
         s.close_typing();
-        s.doc.passthrough.insert("easywriter:app.kept".into(), Arc::new(b"Company\tAcme".to_vec()));
+        s.doc.passthrough.insert(
+            "easywriter:app.kept".into(),
+            Arc::new(b"Company\tAcme".to_vec()),
+        );
         s.layout();
         let bytes = s.export_history("st", 50, 8 << 20).unwrap().unwrap();
         // The record and history as schema 7 wrote them, with the key's old name.
         let old = |text: String| text.replace("easywriter:", "wordcraft:");
         let history = old(String::from_utf8(bytes).unwrap());
-        assert!(history.contains(r#""wordcraft:app.kept""#), "the step names the key: {history}");
-        let history = history.replacen(&format!(r#""schema":{SCHEMA_VERSION}"#), r#""schema":7"#, 1);
-        let record = old(serde_json::to_string(&s.doc).unwrap()).replacen(&format!(r#""version":{SCHEMA_VERSION}"#), r#""version":7"#, 1);
+        assert!(
+            history.contains(r#""wordcraft:app.kept""#),
+            "the step names the key: {history}"
+        );
+        let history =
+            history.replacen(&format!(r#""schema":{SCHEMA_VERSION}"#), r#""schema":7"#, 1);
+        let record = old(serde_json::to_string(&s.doc).unwrap()).replacen(
+            &format!(r#""version":{SCHEMA_VERSION}"#),
+            r#""version":7"#,
+            1,
+        );
         let mut doc = crate::io::open_bytes("document.json", record.as_bytes()).unwrap();
         doc.upgrade().unwrap();
         let mut t = Session::new(Document::new());
         t.set_document(doc);
         t.reset_ids();
         assert!(t.doc.passthrough.contains_key("easywriter:app.kept"));
-        assert!(t.import_history(history.as_bytes(), "st"));
-        assert!(t.undo());
-        assert_eq!(t.doc.passthrough.keys().collect::<Vec<_>>(), Vec::<&String>::new(), "undo leaves no kept part the step lacked");
+        // A history at 7 is older than the structs read as it is (schema.rs READS_AS_IS_SINCE, since the table styles' step of
+        // 18 to 19), so the record opens with none.
+        assert!(!t.import_history(history.as_bytes(), "st"));
+        assert!(!t.can_undo());
     }
 
     #[test]
@@ -636,11 +828,26 @@ three"));
         assert!(!t.import_history(&bytes, "stamp-2"), "another save stamp");
         assert!(!t.can_undo() && !t.can_redo());
         let text = String::from_utf8(bytes.clone()).unwrap();
-        let schema = |v: u32| text.replacen(&format!(r#""schema":{SCHEMA_VERSION}"#), &format!(r#""schema":{v}"#), 1);
-        assert!(!t.import_history(schema(SCHEMA_VERSION + 1).as_bytes(), "stamp-1"), "a newer schema");
+        let schema = |v: u32| {
+            text.replacen(
+                &format!(r#""schema":{SCHEMA_VERSION}"#),
+                &format!(r#""schema":{v}"#),
+                1,
+            )
+        };
+        assert!(
+            !t.import_history(schema(SCHEMA_VERSION + 1).as_bytes(), "stamp-1"),
+            "a newer schema"
+        );
         let newer = text.replacen(r#""formVersion":1"#, r#""formVersion":2"#, 1);
-        assert!(!t.import_history(newer.as_bytes(), "stamp-1"), "a newer form");
-        assert!(!t.import_history(b"{\"version\":1}", "stamp-1"), "the DOM editor's history");
+        assert!(
+            !t.import_history(newer.as_bytes(), "stamp-1"),
+            "a newer form"
+        );
+        assert!(
+            !t.import_history(b"{\"version\":1}", "stamp-1"),
+            "the DOM editor's history"
+        );
         // Block ids that are not the document's: a block more than the record holds.
         t.doc.body.insert(0, t.doc.body[0].clone());
         t.reset_ids();
@@ -649,16 +856,26 @@ three"));
     }
 
     #[test]
-    fn a_history_saved_at_an_older_schema_opens_with_its_record() {
+    fn a_history_saved_at_an_older_schema_opens_while_the_structs_read_it_as_it_is() {
         // A build before a schema bump saved the record and its history; this build upgrades the record at open and reads the
-        // history the same way, as long as the structs read that version as it is.
+        // history the same way from READS_AS_IS_SINCE up, and drops one older than that, whose steps an upgrade step that
+        // rewrites what was read would not have reached.
         let s = edited();
-        let text = String::from_utf8(s.export_history("st", 50, 8 << 20).unwrap().unwrap()).unwrap();
-        let older = text.replacen(&format!(r#""schema":{SCHEMA_VERSION}"#), &format!(r#""schema":{}"#, SCHEMA_VERSION - 1), 1);
-        assert_ne!(older, text);
+        let text =
+            String::from_utf8(s.export_history("st", 50, 8 << 20).unwrap().unwrap()).unwrap();
+        let at = |v: u32| {
+            text.replacen(
+                &format!(r#""schema":{SCHEMA_VERSION}"#),
+                &format!(r#""schema":{v}"#),
+                1,
+            )
+        };
         let mut t = reopened(&s);
-        assert!(t.import_history(older.as_bytes(), "st"));
+        assert!(t.import_history(at(READS_AS_IS_SINCE).as_bytes(), "st"));
         assert_eq!(t.history.len(), s.history.len());
+        let mut t = reopened(&s);
+        assert!(!t.import_history(at(READS_AS_IS_SINCE - 1).as_bytes(), "st"));
+        assert!(!t.can_undo());
     }
 
     #[test]
@@ -669,7 +886,10 @@ three"));
         assert!(t.import_history(&s.export_history("st", 2, 8 << 20).unwrap().unwrap(), "st"));
         assert_eq!((t.history.len(), t.redo.len()), (2, 2));
         assert_eq!(t.history[1].doc, s.history[n - 1].doc);
-        assert!(s.export_history("st", 0, 8 << 20).unwrap().is_none(), "a limit of 0 writes nothing");
+        assert!(
+            s.export_history("st", 0, 8 << 20).unwrap().is_none(),
+            "a limit of 0 writes nothing"
+        );
         // A cap of a few bytes keeps no undo step, and every redo step.
         let mut t = reopened(&s);
         assert!(t.import_history(&s.export_history("st", 50, 10).unwrap().unwrap(), "st"));
@@ -689,16 +909,29 @@ three"));
         t.set_document(serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap());
         t.reset_ids();
         assert!(t.import_history(&one, "a"));
-        assert!(w.cache.len() >= 5, "the steps under the top one are kept: {}", w.cache.len());
+        assert!(
+            w.cache.len() >= 5,
+            "the steps under the top one are kept: {}",
+            w.cache.len()
+        );
         w.snap(&s);
         let two = w.export("b", 50, 8 << 20).unwrap().unwrap();
-        assert_eq!(two, s.export_history("b", 50, 8 << 20).unwrap().unwrap(), "the cached steps are the ones encoded afresh");
-        assert!(w.export("c", 50, 8 << 20).is_err(), "nothing snapped: no history to write");
+        assert_eq!(
+            two,
+            s.export_history("b", 50, 8 << 20).unwrap().unwrap(),
+            "the cached steps are the ones encoded afresh"
+        );
+        assert!(
+            w.export("c", 50, 8 << 20).is_err(),
+            "nothing snapped: no history to write"
+        );
     }
 
     #[test]
     fn every_document_field_is_written() {
-        let Value::Object(m) = serde_json::to_value(Document::new()).unwrap() else { panic!() };
+        let Value::Object(m) = serde_json::to_value(Document::new()).unwrap() else {
+            panic!()
+        };
         let mut known = vec!["schema", "version", "body", "parts"];
         macro_rules! name {
             ($f:ident, $k:literal) => {
@@ -707,25 +940,34 @@ three"));
         }
         shell_fields!(name);
         let missing: Vec<&String> = m.keys().filter(|k| !known.contains(&k.as_str())).collect();
-        assert!(missing.is_empty(), "add these Document fields to shell_fields: {missing:?}");
+        assert!(
+            missing.is_empty(),
+            "add these Document fields to shell_fields: {missing:?}"
+        );
     }
 
     /// The file's size and the time to write it for the Word fixture after a Select All and a format change, then 50 typed
     /// steps (the byte cap's measurement): `cargo test -p ew-doc-edit --lib history_file_on_the_fixture -- --ignored --nocapture`.
+    #[cfg(feature = "super-fixtures")]
+
     #[test]
     #[ignore]
     fn history_file_on_the_fixture() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.smoke-data/word/fixture/all-features.docx");
-        let Ok(bytes) = std::fs::read(&path) else {
+        let Some(path) = ew_smoke_data::word_fixture() else {
             return;
         };
+        let bytes = std::fs::read(&path).expect("the Word fixture reads");
         let mut s = Session::new(crate::io::open_bytes("document.docx", &bytes).unwrap());
         s.reset_ids();
         run(&mut s, "select.all", json!({}));
         run(&mut s, "format.bold", json!({}));
         run(&mut s, "caret.docStart", json!({}));
         for i in 0..50 {
-            run(&mut s, "text.insert", json!({"text": format!("Typed {i}. ")}));
+            run(
+                &mut s,
+                "text.insert",
+                json!({"text": format!("Typed {i}. ")}),
+            );
             s.close_typing();
         }
         s.layout();
@@ -759,6 +1001,9 @@ three"));
             first.len(),
             again.len()
         );
-        println!("with the format change: {} bytes, write {with_format:?}, read {read_whole:?}", whole.len());
+        println!(
+            "with the format change: {} bytes, write {with_format:?}, read {read_whole:?}",
+            whole.len()
+        );
     }
 }

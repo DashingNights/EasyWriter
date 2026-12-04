@@ -110,6 +110,12 @@ function setSession(s) {
   emitCanvas();
 }
 
+/** Registers a host canvas edit session (also used by engine-box edit mode) with `canvasEditor`. */
+export function setCanvasSession(s) {
+  if (s && s.id == null) s.id = ++opened;
+  setSession(s);
+}
+
 // The document bar serves the node-selected canvas only (hovering never shows it); nothing while a canvas is being edited.
 // Snapshot: {view, dw, w, h, flow}, rebuilt on change; w × h is the artboard shown (a synced canvas: the library's), flow
 // {id, title, missing} or null.
@@ -524,6 +530,7 @@ class CanvasSession {
       // a library flowchart, whose shapes are a board's and grow (as docx/shapes-out.mjs fitOf writes them).
       autoFit: validFlow(target.attrs().flow) ? true : target.owner.options.fitText,
       overflow: target.owner.options.overflow, // a lone shape draws past its frame, as its canvas on the page (whiteboard.js loneShape)
+      sticky: true,
     }, { unit: 1 / this.k });
     this.art = make('div', 'sce-art');
     this.reachEl = make('div', 'sce-reach');

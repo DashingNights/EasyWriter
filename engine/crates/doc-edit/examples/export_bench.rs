@@ -38,7 +38,11 @@ fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let ext = args.first().map_or("pdf", String::as_str);
     let copies = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(40);
-    let runs = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(7usize).max(1);
+    let runs = args
+        .get(2)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(7usize)
+        .max(1);
     let doc = long_document(copies);
     let name = format!("bench.{ext}");
     let mut ms = Vec::with_capacity(runs);

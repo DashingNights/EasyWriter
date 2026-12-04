@@ -22,7 +22,13 @@ const MIN_VISIBLE: f64 = 0.005;
 /// side is taken as 0–1 (junk as 0). When the two sides of an axis leave less than 0.5% of it,
 /// the left (top) side stands and 0.5% shows.
 pub fn crop_window(crop: [f32; 4]) -> [f64; 4] {
-    let [l, t, r, b] = crop.map(|v| if v.is_finite() { f64::from(v.clamp(0.0, 1.0)) } else { 0.0 });
+    let [l, t, r, b] = crop.map(|v| {
+        if v.is_finite() {
+            f64::from(v.clamp(0.0, 1.0))
+        } else {
+            0.0
+        }
+    });
     let axis = |lo: f64, hi: f64| {
         let lo = lo.min(1.0 - MIN_VISIBLE);
         (lo, (1.0 - lo - hi).max(MIN_VISIBLE))
@@ -36,12 +42,26 @@ pub fn crop_window(crop: [f32; 4]) -> [f64; 4] {
 pub enum PlacedItem {
     /// A filled and/or stroked path. The stroke width is in target units; 0 is a cosmetic hairline that
     /// the renderer draws at its minimum width.
-    Path { path: BezPath, fill: Option<[u8; 4]>, stroke: Option<([u8; 4], f64)>, even_odd: bool, clip: Option<Rect> },
+    Path {
+        path: BezPath,
+        fill: Option<[u8; 4]>,
+        stroke: Option<([u8; 4], f64)>,
+        even_odd: bool,
+        clip: Option<Rect>,
+    },
     /// `Picture::items[index]`, a bitmap, stretched into `rect`.
-    Bitmap { index: usize, rect: Rect, clip: Option<Rect> },
+    Bitmap {
+        index: usize,
+        rect: Rect,
+        clip: Option<Rect>,
+    },
     /// `Picture::items[index]`, a text run. `tf` maps the run's own space (picture units, the
     /// reference point at the origin, the baseline along +x, y down) to the target.
-    Text { index: usize, tf: Affine, clip: Option<Rect> },
+    Text {
+        index: usize,
+        tf: Affine,
+        clip: Option<Rect>,
+    },
 }
 
 /// A text run laid out with a font's metrics: the em size (in the run's own units, see
@@ -56,11 +76,25 @@ impl Text {
     /// Lays out shaped glyphs, given as (cluster byte offset, x advance, x offset, y offset) in font
     /// units of a font with `upem` units per em, `ascent` above and `descent` below the baseline.
     /// The per-character advances `dx` place each cluster when there is one per character.
-    pub fn layout(&self, upem: f64, ascent: f64, descent: f64, glyphs: &[(usize, f64, f64, f64)]) -> Option<TextLayout> {
-        let upem = if upem.is_finite() && upem > 0.0 { upem } else { 1000.0 };
+    pub fn layout(
+        &self,
+        upem: f64,
+        ascent: f64,
+        descent: f64,
+        glyphs: &[(usize, f64, f64, f64)],
+    ) -> Option<TextLayout> {
+        let upem = if upem.is_finite() && upem > 0.0 {
+            upem
+        } else {
+            1000.0
+        };
         let cell = ascent + descent;
         let size = f64::from(self.size);
-        let em = if self.cell && cell.is_finite() && cell > 0.0 { size * upem / cell } else { size };
+        let em = if self.cell && cell.is_finite() && cell > 0.0 {
+            size * upem / cell
+        } else {
+            size
+        };
         if !em.is_finite() || em <= 0.0 {
             return None;
         }
@@ -102,8 +136,15 @@ impl Text {
             VAlign::Baseline => 0.0,
             VAlign::Bottom => -descent * k,
         };
-        let glyphs = out.into_iter().map(|(x, y)| (x + hoff, y + baseline)).collect();
-        Some(TextLayout { em, baseline, glyphs })
+        let glyphs = out
+            .into_iter()
+            .map(|(x, y)| (x + hoff, y + baseline))
+            .collect();
+        Some(TextLayout {
+            em,
+            baseline,
+            glyphs,
+        })
     }
 }
 
@@ -120,8 +161,10 @@ impl Picture {
         let (w, h) = (f64::from(self.width), f64::from(self.height));
         let sx = r.width() / (w * vw);
         let sy = r.height() / (h * vh);
-        (sx.is_finite() && sy.is_finite() && sx > 0.0 && sy > 0.0)
-            .then(|| Affine::translate((r.x0 - cl * w * sx, r.y0 - ct * h * sy)) * Affine::scale_non_uniform(sx, sy))
+        (sx.is_finite() && sy.is_finite() && sx > 0.0 && sy > 0.0).then(|| {
+            Affine::translate((r.x0 - cl * w * sx, r.y0 - ct * h * sy))
+                * Affine::scale_non_uniform(sx, sy)
+        })
     }
 
     /// The items placed into `r` with `crop` applied. Items that are not finite or reach past ±1e6
@@ -129,26 +172,59 @@ impl Picture {
     /// widths are scaled to target units (along the mean axis scale, so a non-uniform fit keeps
     /// strokes even).
     pub fn place(&self, r: Rect, crop: [f32; 4]) -> Vec<PlacedItem> {
-        let Some(tf) = self.fit(r, crop) else { return Vec::new() };
+        let Some(tf) = self.fit(r, crop) else {
+            return Vec::new();
+        };
         let c = tf.as_coeffs();
         let k = (c[0].abs() + c[3].abs()) / 2.0;
         let mut out = Vec::with_capacity(self.items.len());
         for (index, item) in self.items.iter().enumerate() {
-            let clip = self.clips.get(index).copied().flatten().map(|[x0, y0, x1, y1]| {
-                tf.transform_rect_bbox(Rect::new(f64::from(x0), f64::from(y0), f64::from(x1), f64::from(y1)))
-            });
+            let clip = self
+                .clips
+                .get(index)
+                .copied()
+                .flatten()
+                .map(|[x0, y0, x1, y1]| {
+                    tf.transform_rect_bbox(Rect::new(
+                        f64::from(x0),
+                        f64::from(y0),
+                        f64::from(x1),
+                        f64::from(y1),
+                    ))
+                });
             match item {
-                Item::Path { segs, fill, stroke, even_odd } => {
+                Item::Path {
+                    segs,
+                    fill,
+                    stroke,
+                    even_odd,
+                } => {
                     let path = tf * bez(segs);
                     if in_range(path.bounding_box()) {
                         let stroke = stroke.map(|(c, w)| (c, f64::from(w) * k));
-                        out.push(PlacedItem::Path { path, fill: *fill, stroke, even_odd: *even_odd, clip });
+                        out.push(PlacedItem::Path {
+                            path,
+                            fill: *fill,
+                            stroke,
+                            even_odd: *even_odd,
+                            clip,
+                        });
                     }
                 }
-                Item::Bitmap { rect: [x, y, w, h], .. } => {
+                Item::Bitmap {
+                    rect: [x, y, w, h], ..
+                } => {
                     let (x0, y0) = (f64::from(*x), f64::from(*y));
-                    let rect = tf.transform_rect_bbox(Rect::new(x0, y0, x0 + f64::from(*w), y0 + f64::from(*h)));
-                    if in_range(rect) && rect.width() > MIN_BITMAP_SIDE && rect.height() > MIN_BITMAP_SIDE {
+                    let rect = tf.transform_rect_bbox(Rect::new(
+                        x0,
+                        y0,
+                        x0 + f64::from(*w),
+                        y0 + f64::from(*h),
+                    ));
+                    if in_range(rect)
+                        && rect.width() > MIN_BITMAP_SIDE
+                        && rect.height() > MIN_BITMAP_SIDE
+                    {
                         out.push(PlacedItem::Bitmap { index, rect, clip });
                     }
                 }
@@ -156,7 +232,8 @@ impl Picture {
                     let (x, y) = (f64::from(t.x), f64::from(t.y));
                     let at = tf * kurbo::Point::new(x, y);
                     if in_range(Rect::new(at.x, at.y, at.x, at.y)) {
-                        let tf = tf * Affine::translate((x, y)) * Affine::rotate(f64::from(t.angle));
+                        let tf =
+                            tf * Affine::translate((x, y)) * Affine::rotate(f64::from(t.angle));
                         out.push(PlacedItem::Text { index, tf, clip });
                     }
                 }
@@ -171,10 +248,19 @@ impl Item {
     /// RGBA) when a renderer can draw them: both sides in 1..=[`MAX_BITMAP_SIDE`] and exactly that many
     /// pixels. None for paths and for bitmaps that cannot be drawn.
     pub fn take_pixels(&mut self) -> Option<(u32, u32, Vec<u8>)> {
-        let Item::Bitmap { width, height, rgba, .. } = self else { return None };
+        let Item::Bitmap {
+            width,
+            height,
+            rgba,
+            ..
+        } = self
+        else {
+            return None;
+        };
         let (w, h, px) = (*width, *height, std::mem::take(rgba));
         let sides = (1..=MAX_BITMAP_SIDE).contains(&w) && (1..=MAX_BITMAP_SIDE).contains(&h);
-        (sides && px.len() == (w as usize).saturating_mul(h as usize).saturating_mul(4)).then_some((w, h, px))
+        (sides && px.len() == (w as usize).saturating_mul(h as usize).saturating_mul(4))
+            .then_some((w, h, px))
     }
 }
 
@@ -201,7 +287,11 @@ fn bez(segs: &[Seg]) -> BezPath {
                 if !open {
                     p.move_to(start);
                 }
-                p.curve_to((f64::from(a), f64::from(b)), (f64::from(c), f64::from(d)), (f64::from(e), f64::from(f)));
+                p.curve_to(
+                    (f64::from(a), f64::from(b)),
+                    (f64::from(c), f64::from(d)),
+                    (f64::from(e), f64::from(f)),
+                );
                 open = true;
             }
             Seg::Close => {
@@ -217,5 +307,7 @@ fn bez(segs: &[Seg]) -> BezPath {
 
 /// Whether a placed box is finite and within ±[`MAX_COORD`].
 fn in_range(b: Rect) -> bool {
-    [b.x0, b.y0, b.x1, b.y1].iter().all(|v| v.is_finite() && v.abs() < MAX_COORD)
+    [b.x0, b.y0, b.x1, b.y1]
+        .iter()
+        .all(|v| v.is_finite() && v.abs() < MAX_COORD)
 }

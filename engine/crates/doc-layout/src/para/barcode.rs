@@ -34,12 +34,22 @@ const GUARD_DROP: f32 = 1.54;
 /// The barcode of a DISPLAYBARCODE field code, or Word's error text for it; `None` for any other field.
 pub(crate) fn barcode(instr: &str) -> Option<Result<Barcode, &'static str>> {
     let (args, sw) = field_args(instr, "DISPLAYBARCODE", "bfhpqrsc")?;
-    Some(build(args.first().map_or("", String::as_str), &args.get(1).map_or(String::new(), |t| t.to_ascii_uppercase()), &sw))
+    Some(build(
+        args.first().map_or("", String::as_str),
+        &args
+            .get(1)
+            .map_or(String::new(), |t| t.to_ascii_uppercase()),
+        &sw,
+    ))
 }
 
 /// The arguments and switches (letter, lower case, and value: the letters of `valued` take one) of a field code naming the
 /// field `name`; `None` for another field.
-pub(super) fn field_args(instr: &str, name: &str, valued: &str) -> Option<(Vec<String>, Vec<(char, String)>)> {
+pub(super) fn field_args(
+    instr: &str,
+    name: &str,
+    valued: &str,
+) -> Option<(Vec<String>, Vec<(char, String)>)> {
     let mut toks = Vec::new();
     let mut cs = instr.trim_start().chars().peekable();
     while let Some(&c) = cs.peek() {
@@ -58,7 +68,8 @@ pub(super) fn field_args(instr: &str, name: &str, valued: &str) -> Option<(Vec<S
         } else {
             let mut t = String::new();
             while let Some(&c) = cs.peek() {
-                if c.is_whitespace() || (c == '"' && !t.is_empty()) || (c == '\\' && !t.is_empty()) {
+                if c.is_whitespace() || (c == '"' && !t.is_empty()) || (c == '\\' && !t.is_empty())
+                {
                     break;
                 }
                 t.push(c);
@@ -80,7 +91,11 @@ pub(super) fn field_args(instr: &str, name: &str, valued: &str) -> Option<(Vec<S
         match t.chars().nth(1).filter(|_| *is_switch) {
             Some(letter) => {
                 let letter = letter.to_ascii_lowercase();
-                let value = if valued.contains(letter) { it.next().map(|(_, v)| v.clone()).unwrap_or_default() } else { String::new() };
+                let value = if valued.contains(letter) {
+                    it.next().map(|(_, v)| v.clone()).unwrap_or_default()
+                } else {
+                    String::new()
+                };
                 sw.push((letter, value));
             }
             None if !is_switch => args.push(t.clone()),
@@ -97,15 +112,21 @@ fn bgr(v: Option<&str>) -> Option<Rgb> {
         Some("0x" | "0X") => u32::from_str_radix(s.get(2..)?, 16).ok()?,
         _ => s.parse::<u32>().ok()?,
     };
-    (n <= 0xFF_FFFF).then(|| Rgb((n & 0xFF) as u8, ((n >> 8) & 0xFF) as u8, (n >> 16) as u8))
+    (n <= 0xff_ffff).then(|| Rgb((n & 0xff) as u8, ((n >> 8) & 0xff) as u8, (n >> 16) as u8))
 }
 
 fn build(data: &str, ty: &str, sw: &[(char, String)]) -> Result<Barcode, &'static str> {
     let get = |c: char| sw.iter().find(|(l, _)| *l == c).map(|(_, v)| v.as_str());
     let has = |c: char| sw.iter().any(|(l, _)| *l == c);
     let num = |c: char| get(c).and_then(|v| v.trim().parse::<i64>().ok());
-    let upper = |c: char, d: &str| get(c).filter(|v| !v.is_empty()).map_or(d.to_string(), str::to_ascii_uppercase);
-    let scale = num('s').filter(|s| (10..=1000).contains(s)).map_or(1.0, |s| s as f32 / 100.0);
+    let upper = |c: char, d: &str| {
+        get(c)
+            .filter(|v| !v.is_empty())
+            .map_or(d.to_string(), str::to_ascii_uppercase)
+    };
+    let scale = num('s')
+        .filter(|s| (10..=1000).contains(s))
+        .map_or(1.0, |s| s as f32 / 100.0);
     let rot = num('r').unwrap_or(0).rem_euclid(4) as u8;
     let mut caption = Vec::new();
     let fg = bgr(get('f')).unwrap_or(Rgb::BLACK);
@@ -154,7 +175,12 @@ fn build(data: &str, ty: &str, sw: &[(char, String)]) -> Result<Barcode, &'stati
                     [i as f32 * pitch, y0 * third, bar_w, (y1 - y0) * third]
                 })
                 .collect();
-            ((states.len().max(1) - 1) as f32 * pitch + bar_w, height, bars, scale)
+            (
+                (states.len().max(1) - 1) as f32 * pitch + bar_w,
+                height,
+                bars,
+                scale,
+            )
         }
         _ => {
             let sym = match ty {
@@ -170,17 +196,35 @@ fn build(data: &str, ty: &str, sw: &[(char, String)]) -> Result<Barcode, &'stati
                 _ => return Err(ERR_PARAMS),
             };
             let (w, h, bars) = linear_bars(&sym, has('t'));
-            let k = num('h').filter(|v| *v > 0).map_or(1.0, |v| v as f32 / 20.0 / h) * scale;
+            let k = num('h')
+                .filter(|v| *v > 0)
+                .map_or(1.0, |v| v as f32 / 20.0 / h)
+                * scale;
             // Word's `\t` text (84 pt symbols): EAN and UPC digits 9.48 pt on a baseline 3.84 pt over the bottom, the
             // others 16.8 pt (a fifth of the height) 6 pt over it.
-            let (size, up) = if matches!(ty, "EAN8" | "EAN13" | "UPCA" | "UPCE") { (9.48, 3.84) } else { (16.8, 6.0) };
+            let (size, up) = if matches!(ty, "EAN8" | "EAN13" | "UPCA" | "UPCE") {
+                (9.48, 3.84)
+            } else {
+                (16.8, 6.0)
+            };
             if has('t') && rot == 0 {
                 // Where the first bar starts, as `linear_bars` lays the symbol out.
-                let first = (sym.bearer + if sym.frame { 10.0 } else { 0.0 } + sym.quiet) * sym.unit;
+                let first =
+                    (sym.bearer + if sym.frame { 10.0 } else { 0.0 } + sym.quiet) * sym.unit;
                 caption = if sym.digits.is_empty() {
                     vec![(data.to_string(), size * k, w / 2.0 * k, (h - up) * k)]
                 } else {
-                    sym.digits.iter().map(|(c, m)| (c.to_string(), size * k, (first + m * sym.unit) * k, (h - up) * k)).collect()
+                    sym.digits
+                        .iter()
+                        .map(|(c, m)| {
+                            (
+                                c.to_string(),
+                                size * k,
+                                (first + m * sym.unit) * k,
+                                (h - up) * k,
+                            )
+                        })
+                        .collect()
                 };
             }
             (w, h, bars, k)
@@ -193,8 +237,19 @@ fn build(data: &str, ty: &str, sw: &[(char, String)]) -> Result<Barcode, &'stati
         _ => [x, y, bw, bh],
     };
     let bars = bars.into_iter().map(|r| turn(r).map(|v| v * k)).collect();
-    let (w, h) = if rot % 2 == 1 { (h * k, w * k) } else { (w * k, h * k) };
-    Ok(Barcode { w, h, fg, bg, bars, caption })
+    let (w, h) = if rot % 2 == 1 {
+        (h * k, w * k)
+    } else {
+        (w * k, h * k)
+    };
+    Ok(Barcode {
+        w,
+        h,
+        fg,
+        bg,
+        bars,
+        caption,
+    })
 }
 
 /// A linear symbol's bars in points at the default height: width, height and rectangles.
@@ -207,7 +262,11 @@ fn linear_bars(sym: &linear::Symbol, text: bool) -> (f32, f32, Vec<[f32; 4]>) {
     let total: u32 = sym.bars.iter().map(|b| u32::from(*b)).sum();
     let left = pad + sym.quiet * u;
     let w = left * 2.0 + total as f32 * u;
-    let tall = if sym.bearer > 0.0 { 72.0 - pad * 2.0 } else { LINEAR_HEIGHT };
+    let tall = if sym.bearer > 0.0 {
+        72.0 - pad * 2.0
+    } else {
+        LINEAR_HEIGHT
+    };
     let guarded = !sym.guards.is_empty();
     // The EAN and UPC guard bars reach 1.54 pt below the others, inside the picture.
     let h = tall + pad * 2.0 + if guarded { GUARD_DROP } else { 0.0 };
@@ -221,16 +280,30 @@ fn linear_bars(sym: &linear::Symbol, text: bool) -> (f32, f32, Vec<[f32; 4]>) {
             let in_addon = sym.addon.is_some_and(|a| x >= a);
             // Guard bars run longer than the data bars; add-on bars start lower to leave room for its digits.
             let y0 = if in_addon && text { top + text_h } else { top };
-            let y1 = if guard { top + tall - if text { text_h / 2.0 } else { -GUARD_DROP } } else { top + bar_h };
+            let y1 = if guard {
+                top + tall - if text { text_h / 2.0 } else { -GUARD_DROP }
+            } else {
+                top + bar_h
+            };
             out.push([left + x as f32 * u, y0, f32::from(*bw) * u, y1 - y0]);
         }
         x += u32::from(*bw);
     }
     if bearer > 0.0 {
-        out.extend([[0.0, 0.0, w, bearer], [0.0, h - bearer, w, bearer], [0.0, 0.0, bearer, h], [w - bearer, 0.0, bearer, h]]);
+        out.extend([
+            [0.0, 0.0, w, bearer],
+            [0.0, h - bearer, w, bearer],
+            [0.0, 0.0, bearer, h],
+            [w - bearer, 0.0, bearer, h],
+        ]);
     }
     if frame > 0.0 {
-        out.extend([[0.0, 0.0, w, frame], [0.0, h - frame, w, frame], [0.0, 0.0, frame, h], [w - frame, 0.0, frame, h]]);
+        out.extend([
+            [0.0, 0.0, w, frame],
+            [0.0, h - frame, w, frame],
+            [0.0, 0.0, frame, h],
+            [w - frame, 0.0, frame, h],
+        ]);
     }
     (w, h, out)
 }
@@ -255,7 +328,16 @@ mod linear {
     }
 
     fn plain(bars: Vec<u8>, unit: f32, quiet: f32) -> Symbol {
-        Symbol { bars, unit, quiet, bearer: 0.0, frame: false, guards: Vec::new(), addon: None, digits: Vec::new() }
+        Symbol {
+            bars,
+            unit,
+            quiet,
+            bearer: 0.0,
+            frame: false,
+            guards: Vec::new(),
+            addon: None,
+            digits: Vec::new(),
+        }
     }
 
     fn widths(s: &str) -> impl Iterator<Item = u8> + '_ {
@@ -263,15 +345,18 @@ mod linear {
     }
 
     const C128: [&str; 107] = [
-        "212222", "222122", "222221", "121223", "121322", "131222", "122213", "122312", "132212", "221213", "221312", "231212", "112232",
-        "122132", "122231", "113222", "123122", "123221", "223211", "221132", "221231", "213212", "223112", "312131", "311222", "321122",
-        "321221", "312212", "322112", "322211", "212123", "212321", "232121", "111323", "131123", "131321", "112313", "132113", "132311",
-        "211313", "231113", "231311", "112133", "112331", "132131", "113123", "113321", "133121", "313121", "211331", "231131", "213113",
-        "213311", "213131", "311123", "311321", "331121", "312113", "312311", "332111", "314111", "221411", "431111", "111224", "111422",
-        "121124", "121421", "141122", "141221", "112214", "112412", "122114", "122411", "142112", "142211", "241211", "221114", "413111",
-        "241112", "134111", "111242", "121142", "121241", "114212", "124112", "124211", "411212", "421112", "421211", "212141", "214121",
-        "412121", "111143", "111341", "131141", "114113", "114311", "411113", "411311", "113141", "114131", "311141", "411131", "211412",
-        "211214", "211232", "2331112",
+        "212222", "222122", "222221", "121223", "121322", "131222", "122213", "122312", "132212",
+        "221213", "221312", "231212", "112232", "122132", "122231", "113222", "123122", "123221",
+        "223211", "221132", "221231", "213212", "223112", "312131", "311222", "321122", "321221",
+        "312212", "322112", "322211", "212123", "212321", "232121", "111323", "131123", "131321",
+        "112313", "132113", "132311", "211313", "231113", "231311", "112133", "112331", "132131",
+        "113123", "113321", "133121", "313121", "211331", "231131", "213113", "213311", "213131",
+        "311123", "311321", "331121", "312113", "312311", "332111", "314111", "221411", "431111",
+        "111224", "111422", "121124", "121421", "141122", "141221", "112214", "112412", "122114",
+        "122411", "142112", "142211", "241211", "221114", "413111", "241112", "134111", "111242",
+        "121142", "121241", "114212", "124112", "124211", "411212", "421112", "421211", "212141",
+        "214121", "412121", "111143", "111341", "131141", "114113", "114311", "411113", "411311",
+        "113141", "114131", "311141", "411131", "211412", "211214", "211232", "2331112",
     ];
 
     #[derive(Clone)]
@@ -316,30 +401,77 @@ mod linear {
             }
         };
         for s in SETS {
-            relax(&mut best, 0, s, Node { cost: 1, from: None, step: Step::Start(s) });
+            relax(
+                &mut best,
+                0,
+                s,
+                Node {
+                    cost: 1,
+                    from: None,
+                    step: Step::Start(s),
+                },
+            );
         }
         for i in 0..n {
             let before = best[i].clone();
             for (s, cur) in &before {
                 for t in SETS.into_iter().filter(|t| t != s) {
-                    relax(&mut best, i, t, Node { cost: cur.cost + 1, from: Some((i, *s)), step: Step::Code(SET_CODE[t]) });
+                    relax(
+                        &mut best,
+                        i,
+                        t,
+                        Node {
+                            cost: cur.cost + 1,
+                            from: Some((i, *s)),
+                            step: Step::Code(SET_CODE[t]),
+                        },
+                    );
                 }
             }
             for s in SETS {
-                let Some(cost) = best[i].iter().find(|(k, _)| *k == s).map(|(_, c)| c.cost) else { continue };
+                let Some(cost) = best[i].iter().find(|(k, _)| *k == s).map(|(_, c)| c.cost) else {
+                    continue;
+                };
                 let c = cs[i];
                 let from = Some((i, s));
                 if s == 1 {
                     if digit(i) && digit(i + 1) {
-                        relax(&mut best, i + 2, 1, Node { cost: cost + 1, from, step: Step::Vals(vec![(c - 48) * 10 + cs[i + 1] - 48]) });
+                        relax(
+                            &mut best,
+                            i + 2,
+                            1,
+                            Node {
+                                cost: cost + 1,
+                                from,
+                                step: Step::Vals(vec![(c - 48) * 10 + cs[i + 1] - 48]),
+                            },
+                        );
                     }
                 } else {
                     let is_a = s == 2;
                     if if is_a { in_a(c) } else { in_b(c) } {
-                        relax(&mut best, i + 1, s, Node { cost: cost + 1, from, step: Step::Vals(vec![if is_a { val_a(c) } else { c - 32 }]) });
+                        relax(
+                            &mut best,
+                            i + 1,
+                            s,
+                            Node {
+                                cost: cost + 1,
+                                from,
+                                step: Step::Vals(vec![if is_a { val_a(c) } else { c - 32 }]),
+                            },
+                        );
                     } else if if is_a { in_b(c) } else { in_a(c) } {
                         let v = if is_a { c - 32 } else { val_a(c) };
-                        relax(&mut best, i + 1, s, Node { cost: cost + 2, from, step: Step::Vals(vec![98, v]) });
+                        relax(
+                            &mut best,
+                            i + 1,
+                            s,
+                            Node {
+                                cost: cost + 2,
+                                from,
+                                step: Step::Vals(vec![98, v]),
+                            },
+                        );
                     }
                 }
             }
@@ -377,18 +509,65 @@ mod linear {
             return Err(ERR_LENGTH);
         }
         let v = code128_values(text).ok_or(ERR_CHARS)?;
-        let check = (v.iter().enumerate().map(|(i, x)| u32::from(*x) * i.max(1) as u32).sum::<u32>() % 103) as u8;
-        let bars = v.iter().chain([check, 106].iter()).flat_map(|x| widths(C128[usize::from(*x)])).collect();
+        let check = (v
+            .iter()
+            .enumerate()
+            .map(|(i, x)| u32::from(*x) * i.max(1) as u32)
+            .sum::<u32>()
+            % 103) as u8;
+        let bars = v
+            .iter()
+            .chain([check, 106].iter())
+            .flat_map(|x| widths(C128[usize::from(*x)]))
+            .collect();
         Ok(plain(bars, 1.05, 10.0))
     }
 
     const C39_CHARS: &str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-. $/+%";
     const C39: [&str; 43] = [
-        "nnnwwnwnn", "wnnwnnnnw", "nnwwnnnnw", "wnwwnnnnn", "nnnwwnnnw", "wnnwwnnnn", "nnwwwnnnn", "nnnwnnwnw", "wnnwnnwnn", "nnwwnnwnn",
-        "wnnnnwnnw", "nnwnnwnnw", "wnwnnwnnn", "nnnnwwnnw", "wnnnwwnnn", "nnwnwwnnn", "nnnnnwwnw", "wnnnnwwnn", "nnwnnwwnn", "nnnnwwwnn",
-        "wnnnnnnww", "nnwnnnnww", "wnwnnnnwn", "nnnnwnnww", "wnnnwnnwn", "nnwnwnnwn", "nnnnnnwww", "wnnnnnwwn", "nnwnnnwwn", "nnnnwnwwn",
-        "wwnnnnnnw", "nwwnnnnnw", "wwwnnnnnn", "nwnnwnnnw", "wwnnwnnnn", "nwwnwnnnn", "nwnnnnwnw", "wwnnnnwnn", "nwwnnnwnn", "nwnwnwnnn",
-        "nwnwnnnwn", "nwnnnwnwn", "nnnwnwnwn",
+        "nnnwwnwnn",
+        "wnnwnnnnw",
+        "nnwwnnnnw",
+        "wnwwnnnnn",
+        "nnnwwnnnw",
+        "wnnwwnnnn",
+        "nnwwwnnnn",
+        "nnnwnnwnw",
+        "wnnwnnwnn",
+        "nnwwnnwnn",
+        "wnnnnwnnw",
+        "nnwnnwnnw",
+        "wnwnnwnnn",
+        "nnnnwwnnw",
+        "wnnnwwnnn",
+        "nnwnwwnnn",
+        "nnnnnwwnw",
+        "wnnnnwwnn",
+        "nnwnnwwnn",
+        "nnnnwwwnn",
+        "wnnnnnnww",
+        "nnwnnnnww",
+        "wnwnnnnwn",
+        "nnnnwnnww",
+        "wnnnwnnwn",
+        "nnwnwnnwn",
+        "nnnnnnwww",
+        "wnnnnnwwn",
+        "nnwnnnwwn",
+        "nnnnwnwwn",
+        "wwnnnnnnw",
+        "nwwnnnnnw",
+        "wwwnnnnnn",
+        "nwnnwnnnw",
+        "wwnnwnnnn",
+        "nwwnwnnnn",
+        "nwnnnnwnw",
+        "wwnnnnwnn",
+        "nwwnnnwnn",
+        "nwnwnwnnn",
+        "nwnwnnnwn",
+        "nwnnnwnwn",
+        "nnnwnwnwn",
     ];
 
     /// Code 39 with its * start and stop; `check` (\x) adds the mod 43 character.
@@ -403,7 +582,10 @@ mod linear {
         }
         let mut bars = Vec::new();
         let star = "nwnnwnwnn";
-        for p in std::iter::once(star).chain(idx.iter().map(|i| C39[*i])).chain(std::iter::once(star)) {
+        for p in std::iter::once(star)
+            .chain(idx.iter().map(|i| C39[*i]))
+            .chain(std::iter::once(star))
+        {
             if !bars.is_empty() {
                 bars.push(1);
             }
@@ -412,16 +594,30 @@ mod linear {
         Ok(plain(bars, 0.99, 0.0))
     }
 
-    const L: [&str; 10] = ["0001101", "0011001", "0010011", "0111101", "0100011", "0110001", "0101111", "0111011", "0110111", "0001011"];
-    const EAN13_PARITY: [&str; 10] = ["LLLLLL", "LLGLGG", "LLGGLG", "LLGGGL", "LGLLGG", "LGGLLG", "LGGGLL", "LGLGLG", "LGLGGL", "LGGLGL"];
-    const UPCE_PARITY: [&str; 10] = ["GGGLLL", "GGLGLL", "GGLLGL", "GGLLLG", "GLGGLL", "GLLGGL", "GLLLGG", "GLGLGL", "GLGLLG", "GLLGLG"];
-    const SUP5_PARITY: [&str; 10] = ["GGLLL", "GLGLL", "GLLGL", "GLLLG", "LGGLL", "LLGGL", "LLLGG", "LGLGL", "LGLLG", "LLGLG"];
+    const L: [&str; 10] = [
+        "0001101", "0011001", "0010011", "0111101", "0100011", "0110001", "0101111", "0111011",
+        "0110111", "0001011",
+    ];
+    const EAN13_PARITY: [&str; 10] = [
+        "LLLLLL", "LLGLGG", "LLGGLG", "LLGGGL", "LGLLGG", "LGGLLG", "LGGGLL", "LGLGLG", "LGLGGL",
+        "LGGLGL",
+    ];
+    const UPCE_PARITY: [&str; 10] = [
+        "GGGLLL", "GGLGLL", "GGLLGL", "GGLLLG", "GLGGLL", "GLLGGL", "GLLLGG", "GLGLGL", "GLGLLG",
+        "GLLGLG",
+    ];
+    const SUP5_PARITY: [&str; 10] = [
+        "GGLLL", "GLGLL", "GLLGL", "GLLLG", "LGGLL", "LLGGL", "LLLGG", "LGLGL", "LGLLG", "LLGLG",
+    ];
     const EAN_UNIT: f32 = 0.9506;
 
     /// A digit's seven modules in set L, G (R reversed) or R (L inverted).
     fn code(d: u8, set: u8) -> String {
         let l = L[usize::from(d % 10)];
-        let r: String = l.chars().map(|b| if b == '1' { '0' } else { '1' }).collect();
+        let r: String = l
+            .chars()
+            .map(|b| if b == '1' { '0' } else { '1' })
+            .collect();
         match set {
             b'L' => l.to_string(),
             b'G' => r.chars().rev().collect(),
@@ -435,7 +631,12 @@ mod linear {
 
     /// The mod 10 check digit (weights 3 and 1 from the right).
     pub(super) fn mod10(ds: &[u8]) -> u8 {
-        let sum: u32 = ds.iter().rev().enumerate().map(|(i, d)| u32::from(*d) * if i % 2 == 0 { 3 } else { 1 }).sum();
+        let sum: u32 = ds
+            .iter()
+            .rev()
+            .enumerate()
+            .map(|(i, d)| u32::from(*d) * if i % 2 == 0 { 3 } else { 1 })
+            .sum();
         ((10 - sum % 10) % 10) as u8
     }
 
@@ -468,16 +669,26 @@ mod linear {
             return Err(ERR_LENGTH);
         }
         let (body, last) = d.split_at(len - 1);
-        if mod10(body) == last[0] { Ok(d) } else { Err(ERR_INVALID) }
+        if mod10(body) == last[0] {
+            Ok(d)
+        } else {
+            Err(ERR_INVALID)
+        }
     }
 
     fn addon(ds: &[u8]) -> String {
         let parity = if ds.len() == 2 {
             ["LL", "LG", "GL", "GG"][usize::from(ds[0] * 10 + ds[1]) % 4]
         } else {
-            SUP5_PARITY[(3 * (u32::from(ds[0]) + u32::from(ds[2]) + u32::from(ds[4])) + 9 * (u32::from(ds[1]) + u32::from(ds[3]))) as usize % 10]
+            SUP5_PARITY[(3 * (u32::from(ds[0]) + u32::from(ds[2]) + u32::from(ds[4]))
+                + 9 * (u32::from(ds[1]) + u32::from(ds[3]))) as usize
+                % 10]
         };
-        let codes: Vec<String> = ds.iter().zip(parity.bytes()).map(|(d, p)| code(*d, p)).collect();
+        let codes: Vec<String> = ds
+            .iter()
+            .zip(parity.bytes())
+            .map(|(d, p)| code(*d, p))
+            .collect();
         format!("1011{}", codes.join("01"))
     }
 
@@ -485,7 +696,11 @@ mod linear {
     /// first bar: each digit centred under its seven modules.
     fn halves(d: &[u8], n: usize, left: f32, right: f32) -> impl Iterator<Item = (char, f32)> + '_ {
         d.iter().take(2 * n).enumerate().map(move |(i, x)| {
-            let start = if i < n { left + 7.0 * i as f32 } else { right + 7.0 * (i - n) as f32 };
+            let start = if i < n {
+                left + 7.0 * i as f32
+            } else {
+                right + 7.0 * (i - n) as f32
+            };
             (char::from(b'0' + x), start + 3.5)
         })
     }
@@ -527,10 +742,17 @@ mod linear {
         let left: String = d[1..7].iter().zip(par).map(|(x, p)| code(*x, *p)).collect();
         let right: String = d[7..].iter().map(|x| code(*x, b'R')).collect();
         let add = digits(add);
-        let mut sym = ean_symbol(&format!("101{left}01010{right}101"), &[(0, 3), (45, 50), (92, 95)], (extra > 0).then_some(&add[..]), style == "CASE");
+        let mut sym = ean_symbol(
+            &format!("101{left}01010{right}101"),
+            &[(0, 3), (45, 50), (92, 95)],
+            (extra > 0).then_some(&add[..]),
+            style == "CASE",
+        );
         // Word's PDF of the fixture (page 88, EAN-13 \t): the first digit 3.5 modules left of the guard, each other one
         // under its seven modules, beside the guards.
-        sym.digits = std::iter::once((char::from(b'0' + d[0]), -3.5)).chain(halves(&d[1..], 6, 3.0, 50.0)).collect();
+        sym.digits = std::iter::once((char::from(b'0' + d[0]), -3.5))
+            .chain(halves(&d[1..], 6, 3.0, 50.0))
+            .collect();
         Ok(sym)
     }
 
@@ -538,7 +760,12 @@ mod linear {
         let d = with_check(data, 8)?;
         let left: String = d[..4].iter().map(|x| code(*x, b'L')).collect();
         let right: String = d[4..].iter().map(|x| code(*x, b'R')).collect();
-        let mut sym = ean_symbol(&format!("101{left}01010{right}101"), &[(0, 3), (31, 36), (64, 67)], None, false);
+        let mut sym = ean_symbol(
+            &format!("101{left}01010{right}101"),
+            &[(0, 3), (31, 36), (64, 67)],
+            None,
+            false,
+        );
         // Probe barcode-15: four digits under each half.
         sym.digits = halves(&d, 4, 3.0, 36.0).collect();
         Ok(sym)
@@ -551,7 +778,10 @@ mod linear {
         }
         let extra = sup_len(style).min(data.len());
         let (main, add) = data.split_at(data.len() - extra);
-        let d: String = with_check(main, 12)?.iter().map(|x| char::from(b'0' + x)).collect();
+        let d: String = with_check(main, 12)?
+            .iter()
+            .map(|x| char::from(b'0' + x))
+            .collect();
         let mut sym = ean13(&format!("0{d}{add}"), style)?;
         sym.guards = vec![(0, 10), (45, 50), (85, 95)];
         // Probe barcode-15: the first and last digits outside the guards, the ten others under their characters.
@@ -598,14 +828,37 @@ mod linear {
         let body: String = d[1..7]
             .iter()
             .zip(par)
-            .map(|(x, p)| code(*x, if d[0] == 1 { if *p == b'G' { b'L' } else { b'G' } } else { *p }))
+            .map(|(x, p)| {
+                code(
+                    *x,
+                    if d[0] == 1 {
+                        if *p == b'G' { b'L' } else { b'G' }
+                    } else {
+                        *p
+                    },
+                )
+            })
             .collect();
-        let mut sym = ean_symbol(&format!("101{body}010101"), &[(0, 3), (45, 51)], None, false);
+        let mut sym = ean_symbol(
+            &format!("101{body}010101"),
+            &[(0, 3), (45, 51)],
+            None,
+            false,
+        );
         // Probe barcode-15: the number system left of the guard, the six digits under their characters, the check digit
         // right of the end guard.
         let first = std::iter::once((char::from(b'0' + d[0]), -3.5));
-        let inner = d[1..7].iter().enumerate().map(|(i, x)| (char::from(b'0' + x), 3.0 + 7.0 * i as f32 + 3.5));
-        sym.digits = first.chain(inner).chain(std::iter::once((char::from(b'0' + check), 51.0 + RIGHT_DIGIT))).collect();
+        let inner = d[1..7]
+            .iter()
+            .enumerate()
+            .map(|(i, x)| (char::from(b'0' + x), 3.0 + 7.0 * i as f32 + 3.5));
+        sym.digits = first
+            .chain(inner)
+            .chain(std::iter::once((
+                char::from(b'0' + check),
+                51.0 + RIGHT_DIGIT,
+            )))
+            .collect();
         Ok(sym)
     }
 
@@ -613,7 +866,9 @@ mod linear {
     /// 53.75 from the first bar).
     const RIGHT_DIGIT: f32 = 2.75;
 
-    const I25: [&str; 10] = ["nnwwn", "wnnnw", "nwnnw", "wwnnn", "nnwnw", "wnwnn", "nwwnn", "nnnww", "wnnwn", "nwnwn"];
+    const I25: [&str; 10] = [
+        "nnwwn", "wnnnw", "nwnnw", "wwnnn", "nnwnw", "wnwnn", "nwwnn", "nnnww", "wnnwn", "nwnwn",
+    ];
 
     /// ITF-14 (\c STD 13 or 14 digits, EXT 15 or 16) and CASE (13 or 14): interleaved 2 of 5, narrow 2 units, wide 5, at
     /// 0.9 pt a unit, in a bearer frame.
@@ -632,19 +887,26 @@ mod linear {
         let w = |b: u8| if b == b'w' { 5 } else { 2 };
         let mut bars = vec![2, 2, 2, 2];
         for pair in d.chunks(2) {
-            let (a, b) = (I25[usize::from(pair[0])].as_bytes(), I25[usize::from(*pair.get(1).unwrap_or(&0))].as_bytes());
+            let (a, b) = (
+                I25[usize::from(pair[0])].as_bytes(),
+                I25[usize::from(*pair.get(1).unwrap_or(&0))].as_bytes(),
+            );
             for k in 0..5 {
                 bars.extend([w(a[k]), w(b[k])]);
             }
         }
         bars.extend([5, 2, 2]);
-        Ok(Symbol { bearer: 10.0, ..plain(bars, 0.9, 6.0) })
+        Ok(Symbol {
+            bearer: 10.0,
+            ..plain(bars, 0.9, 6.0)
+        })
     }
 
     const NW7_CHARS: &str = "0123456789-$:/.+abcd";
     const NW7: [&str; 20] = [
-        "0000011", "0000110", "0001001", "1100000", "0010010", "1000010", "0100001", "0100100", "0110000", "1001000", "0001100", "0011000",
-        "1000101", "1010001", "1010100", "0010101", "0011010", "0101001", "0001011", "0001110",
+        "0000011", "0000110", "0001001", "1100000", "0010010", "1000010", "0100001", "0100100",
+        "0110000", "1001000", "0001100", "0011000", "1000101", "1010001", "1010100", "0010101",
+        "0011010", "0101001", "0001011", "0001110",
     ];
 
     /// NW-7 (Codabar) between a to d start and stop characters (data without them draws between a and a); `check` (\x)
@@ -682,7 +944,10 @@ mod linear {
 
     /// Japan Post bars by symbol value (0 to 9, 10 the hyphen, 11 to 18 CC1 to CC8): 1 long, 2 ascender, 3 descender,
     /// 4 tracker.
-    const JP: [&str; 19] = ["144", "114", "132", "312", "123", "141", "321", "213", "231", "411", "414", "324", "342", "234", "432", "243", "423", "441", "111"];
+    const JP: [&str; 19] = [
+        "144", "114", "132", "312", "123", "141", "321", "213", "231", "411", "414", "324", "342",
+        "234", "432", "243", "423", "441", "111",
+    ];
 
     /// The Japan Post customer barcode's bar states: start, the postal code and address as 20 symbols (letters as a control
     /// symbol and a digit, padded with CC4), the mod 19 check, stop. Full-width digits and letters count as half width.
@@ -693,7 +958,7 @@ mod linear {
         let mut s = String::new();
         for c in data.chars() {
             let c = match u32::from(c) {
-                0xFF01..=0xFF5E => char::from_u32(u32::from(c) - 0xFEE0).unwrap_or(c),
+                0xff01..=0xff5e => char::from_u32(u32::from(c) - 0xfee0).unwrap_or(c),
                 _ => c,
             }
             .to_ascii_uppercase();
@@ -713,7 +978,9 @@ mod linear {
             seen += usize::from(c.is_ascii_digit());
             seen == 7
         });
-        let rest = k.map_or("", |(i, _)| s.get(i + 1..).unwrap_or("")).trim_start_matches('-');
+        let rest = k
+            .map_or("", |(i, _)| s.get(i + 1..).unwrap_or(""))
+            .trim_start_matches('-');
         let mut syms: Vec<usize> = postal.iter().map(|b| usize::from(b - b'0')).collect();
         let mut hyphen = false;
         for c in rest.chars() {
@@ -750,12 +1017,12 @@ mod linear {
 mod qr {
     // Error correction codewords per block and blocks, level Q, by version (index 0 unused).
     const ECC: [u32; 41] = [
-        0, 13, 22, 18, 26, 18, 24, 18, 22, 20, 24, 28, 26, 24, 20, 30, 24, 28, 28, 26, 30, 28, 30, 30, 30, 30, 28, 30, 30, 30, 30, 30, 30, 30,
-        30, 30, 30, 30, 30, 30, 30,
+        0, 13, 22, 18, 26, 18, 24, 18, 22, 20, 24, 28, 26, 24, 20, 30, 24, 28, 28, 26, 30, 28, 30,
+        30, 30, 30, 28, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30,
     ];
     const BLOCKS: [u32; 41] = [
-        0, 1, 1, 2, 2, 4, 4, 6, 6, 8, 8, 8, 10, 12, 16, 12, 17, 16, 18, 21, 20, 23, 23, 25, 27, 29, 34, 34, 35, 38, 40, 43, 45, 48, 51, 53,
-        56, 59, 62, 65, 68,
+        0, 1, 1, 2, 2, 4, 4, 6, 6, 8, 8, 8, 10, 12, 16, 12, 17, 16, 18, 21, 20, 23, 23, 25, 27, 29,
+        34, 34, 35, 38, 40, 43, 45, 48, 51, 53, 56, 59, 62, 65, 68,
     ];
     /// Level Q's format bits.
     const LEVEL_BITS: u32 = 3;
@@ -764,7 +1031,7 @@ mod qr {
     fn mul(x: u8, y: u8) -> u8 {
         let mut z: u32 = 0;
         for i in (0..8).rev() {
-            z = (z << 1) ^ ((z >> 7) * 0x11D);
+            z = (z << 1) ^ ((z >> 7) * 0x11d);
             z ^= ((u32::from(y) >> i) & 1) * u32::from(x);
         }
         z as u8
@@ -825,14 +1092,22 @@ mod qr {
         } else {
             (4, [8, 16, 16])
         };
-        let count_bits = counts[if v <= 9 { 0 } else if v <= 26 { 1 } else { 2 }];
+        let count_bits = counts[if v <= 9 {
+            0
+        } else if v <= 26 {
+            1
+        } else {
+            2
+        }];
         let count = text.len() as u32;
         if count >= 1 << count_bits {
             return None;
         }
         let cap = (capacity(v) * 8) as usize;
         let mut bits: Vec<u8> = Vec::new();
-        let put = |bits: &mut Vec<u8>, v: u32, n: u32| bits.extend((0..n).rev().map(|i| ((v >> i) & 1) as u8));
+        let put = |bits: &mut Vec<u8>, v: u32, n: u32| {
+            bits.extend((0..n).rev().map(|i| ((v >> i) & 1) as u8))
+        };
         put(&mut bits, mode, 4);
         put(&mut bits, count, count_bits);
         let t = text.as_bytes();
@@ -862,11 +1137,14 @@ mod qr {
         put(&mut bits, 0, end);
         let fill = ((8 - bits.len() % 8) % 8) as u32;
         put(&mut bits, 0, fill);
-        let mut out: Vec<u8> = bits.chunks(8).map(|c| c.iter().fold(0u8, |a, b| (a << 1) | b)).collect();
-        let mut pad = 0xECu8;
+        let mut out: Vec<u8> = bits
+            .chunks(8)
+            .map(|c| c.iter().fold(0u8, |a, b| (a << 1) | b))
+            .collect();
+        let mut pad = 0xecu8;
         while out.len() < cap / 8 {
             out.push(pad);
-            pad ^= 0xEC ^ 0x11;
+            pad ^= 0xec ^ 0x11;
         }
         Some(out)
     }
@@ -882,7 +1160,10 @@ mod qr {
         let mut k = 0;
         for i in 0..n {
             let len = short + usize::from(i >= shorts);
-            let d = data.get(k..(k + len).min(data.len())).unwrap_or(&[]).to_vec();
+            let d = data
+                .get(k..(k + len).min(data.len()))
+                .unwrap_or(&[])
+                .to_vec();
             k += len;
             let e = rs_remainder(&d, ecc);
             blocks.push((d, e));
@@ -909,7 +1190,7 @@ mod qr {
     fn version_bits(v: u32) -> u32 {
         let mut rem = v;
         for _ in 0..12 {
-            rem = (rem << 1) ^ ((rem >> 11) * 0x1F25);
+            rem = (rem << 1) ^ ((rem >> 11) * 0x1f25);
         }
         (v << 12) | rem
     }
@@ -919,7 +1200,11 @@ mod qr {
             return Vec::new();
         }
         let n = (v / 7 + 2) as usize;
-        let step = if v == 32 { 26 } else { (v * 4 + 4).div_ceil(n as u32 * 2 - 2) * 2 } as i64;
+        let step = if v == 32 {
+            26
+        } else {
+            (v * 4 + 4).div_ceil(n as u32 * 2 - 2) * 2
+        } as i64;
         let mut out = vec![6usize];
         let mut pos = i64::from(v * 4 + 10);
         while out.len() < n {
@@ -946,7 +1231,11 @@ mod qr {
 
         fn new(v: u32) -> Matrix {
             let size = (v * 4 + 17) as usize;
-            let mut q = Matrix { size, m: vec![false; size * size], f: vec![false; size * size] };
+            let mut q = Matrix {
+                size,
+                m: vec![false; size * size],
+                f: vec![false; size * size],
+            };
             for i in 0..size {
                 q.set(6, i, i % 2 == 0);
                 q.set(i, 6, i % 2 == 0);
@@ -971,7 +1260,11 @@ mod qr {
                     }
                     for dy in -2i64..=2 {
                         for dx in -2i64..=2 {
-                            q.set((al[i] as i64 + dx) as usize, (al[j] as i64 + dy) as usize, dx.abs().max(dy.abs()) != 1);
+                            q.set(
+                                (al[i] as i64 + dx) as usize,
+                                (al[j] as i64 + dy) as usize,
+                                dx.abs().max(dy.abs()) != 1,
+                            );
                         }
                     }
                 }
@@ -1070,10 +1363,18 @@ mod qr {
                         run = 1;
                     }
                 }
-                let light = |a: i64, b: i64| (a.max(0)..b.min(size as i64)).all(|i| !get(i as usize));
+                let light =
+                    |a: i64, b: i64| (a.max(0)..b.min(size as i64)).all(|i| !get(i as usize));
                 for i in 0..size.saturating_sub(6) {
-                    let core = get(i) && !get(i + 1) && get(i + 2) && get(i + 3) && get(i + 4) && !get(i + 5) && get(i + 6);
-                    if core && (light(i as i64 - 4, i as i64) || light(i as i64 + 7, i as i64 + 11)) {
+                    let core = get(i)
+                        && !get(i + 1)
+                        && get(i + 2)
+                        && get(i + 3)
+                        && get(i + 4)
+                        && !get(i + 5)
+                        && get(i + 6);
+                    if core && (light(i as i64 - 4, i as i64) || light(i as i64 + 7, i as i64 + 11))
+                    {
                         s += 40;
                     }
                 }
@@ -1090,7 +1391,10 @@ mod qr {
             for y in 0..size - 1 {
                 for x in 0..size - 1 {
                     let c = m[y * size + x];
-                    if c == m[y * size + x + 1] && c == m[(y + 1) * size + x] && c == m[(y + 1) * size + x + 1] {
+                    if c == m[y * size + x + 1]
+                        && c == m[(y + 1) * size + x]
+                        && c == m[(y + 1) * size + x + 1]
+                    {
                         score += 3;
                     }
                 }
@@ -1127,15 +1431,24 @@ mod tests {
     #[test]
     fn qr_symbols_take_words_module_and_quiet_zone() {
         // "https://example.com" is a version 2 symbol (25 modules) in Word: 33 modules with the quiet zone, 94.1 pt.
-        let b = barcode(r#"DISPLAYBARCODE "https://example.com" QR \q 3"#).unwrap().unwrap();
-        assert!((b.w - 33.0 * QR_MODULE).abs() < 0.01 && b.w == b.h, "{} x {}", b.w, b.h);
+        let b = barcode(r#"DISPLAYBARCODE "https://example.com" QR \q 3"#)
+            .unwrap()
+            .unwrap();
+        assert!(
+            (b.w - 33.0 * QR_MODULE).abs() < 0.01 && b.w == b.h,
+            "{} x {}",
+            b.w,
+            b.h
+        );
         // Its error correction checks out: each block's remainder over the whole block is zero.
         let block: Vec<u8> = (0..20).collect();
         let mut whole = block.clone();
         whole.extend(qr::rs_remainder(&block, 13));
         assert!(qr::rs_remainder(&whole, 13).iter().all(|b| *b == 0));
         // \s scales it.
-        let half = barcode(r#"DISPLAYBARCODE "https://example.com" QR \s 50"#).unwrap().unwrap();
+        let half = barcode(r#"DISPLAYBARCODE "https://example.com" QR \s 50"#)
+            .unwrap()
+            .unwrap();
         assert!((half.w - b.w / 2.0).abs() < 0.01);
     }
 
@@ -1144,24 +1457,42 @@ mod tests {
         let size = |code: &str| barcode(code).unwrap().map(|b| (b.w, b.h));
         // Code 128 of "ABC": start, 3 data, check, stop at 1.05 pt a unit with 10 units of quiet zone each side, 84 pt tall.
         let (w, h) = size(r#"DISPLAYBARCODE "ABC" CODE128"#).unwrap();
-        assert!((w - (20.0 + 5.0 * 11.0 + 13.0) * 1.05).abs() < 0.01 && h == 84.0, "{w} x {h}");
+        assert!(
+            (w - (20.0 + 5.0 * 11.0 + 13.0) * 1.05).abs() < 0.01 && h == 84.0,
+            "{w} x {h}"
+        );
         // EAN-13: 95 modules and 9 each side at 0.9506 pt (Word's 107.42 pt), its guards 1.54 pt longer.
         let (w, h) = size(r#"DISPLAYBARCODE "400638133393" EAN13"#).unwrap();
-        assert!((w - 113.0 * 0.9506).abs() < 0.01 && (h - 85.54).abs() < 0.01, "{w} x {h}");
+        assert!(
+            (w - 113.0 * 0.9506).abs() < 0.01 && (h - 85.54).abs() < 0.01,
+            "{w} x {h}"
+        );
         // ITF-14 is 72 pt tall with its bearers; \h 720 makes Code 128 36 pt tall and narrower in step; \r 1 turns it.
         assert!((size(r#"DISPLAYBARCODE "1234567890123" ITF14"#).unwrap().1 - 72.0).abs() < 0.01);
         let (w36, h36) = size(r#"DISPLAYBARCODE "ABC" CODE128 \h 720"#).unwrap();
-        assert!((h36 - 36.0).abs() < 0.01 && (w36 - 88.0 * 1.05 * 36.0 / 84.0).abs() < 0.01, "{w36} x {h36}");
+        assert!(
+            (h36 - 36.0).abs() < 0.01 && (w36 - 88.0 * 1.05 * 36.0 / 84.0).abs() < 0.01,
+            "{w36} x {h36}"
+        );
         let (wr, hr) = size(r#"DISPLAYBARCODE "ABC" CODE128 \h 720 \r 1"#).unwrap();
         assert_eq!((wr, hr), (h36, w36));
         // A bad check digit and an unknown type give Word's errors; another field is no barcode.
-        assert_eq!(size(r#"DISPLAYBARCODE "4006381333932" EAN13"#), Err(ERR_INVALID));
+        assert_eq!(
+            size(r#"DISPLAYBARCODE "4006381333932" EAN13"#),
+            Err(ERR_INVALID)
+        );
         assert_eq!(size(r#"DISPLAYBARCODE "1" NOPE"#), Err(ERR_PARAMS));
         assert!(barcode("PAGE").is_none());
         // The Code 128 values: "AB1234" goes B, then C for the digits.
-        assert_eq!(linear::code128_values("AB1234"), Some(vec![104, 33, 34, 99, 12, 34]));
+        assert_eq!(
+            linear::code128_values("AB1234"),
+            Some(vec![104, 33, 34, 99, 12, 34])
+        );
         // Japan Post: start, 20 symbols, check and stop are 67 bars.
         let (w, h) = size("DISPLAYBARCODE \"1234567 1-2-3\" JPPOST").unwrap();
-        assert!((w - (66.0 * 3.608 + 1.7)).abs() < 0.01 && (h - 23.76).abs() < 0.01, "{w} x {h}");
+        assert!(
+            (w - (66.0 * 3.608 + 1.7)).abs() < 0.01 && (h - 23.76).abs() < 0.01,
+            "{w} x {h}"
+        );
     }
 }

@@ -16,7 +16,10 @@ pub(super) fn outline(sppr: &El, theme: &[Rgb]) -> Option<Outline> {
         return None;
     }
     let color = crate::read::drawing_color::fill_colour(ln, theme)?;
-    let width = ln.attr("w").and_then(|v| measure(v, 12_700.0)).unwrap_or(0.75);
+    let width = ln
+        .attr("w")
+        .and_then(|v| measure(v, 12_700.0))
+        .unwrap_or(0.75);
     let sketch = ln
         .child("a:extLst")
         .into_iter()
@@ -28,23 +31,54 @@ pub(super) fn outline(sppr: &El, theme: &[Rgb]) -> Option<Outline> {
         .map(|k| Sketch::from_ooxml(k.local()))
         .next()
         .unwrap_or_default();
-    let o = Outline { color, width, dash: crate::read::shape_style::line_dash(Some(ln)), sketch };
-    Some(Outline { width: o.width(), ..o })
+    let o = Outline {
+        color,
+        width,
+        dash: crate::read::shape_style::line_dash(Some(ln)),
+        sketch,
+    };
+    Some(Outline {
+        width: o.width(),
+        ..o
+    })
 }
 
 /// The picture's effects: its effect list, then its 3-D rotation and top bevel.
 pub(super) fn effects(sppr: &El) -> ShapeEffects {
-    let mut fx = sppr.child("a:effectLst").map(super::drawing::effect_list).unwrap_or_default();
-    let deg = |e: &El, n: &str| e.attr(n).and_then(int).map(|v| (v.rem_euclid(21_600_000) as f32) / 60_000.0);
+    let mut fx = sppr
+        .child("a:effectLst")
+        .map(super::drawing::effect_list)
+        .unwrap_or_default();
+    let deg = |e: &El, n: &str| {
+        e.attr(n)
+            .and_then(int)
+            .map(|v| (v.rem_euclid(21_600_000) as f32) / 60_000.0)
+    };
     if let Some(cam) = sppr.child("a:scene3d").and_then(|s| s.child("a:camera")) {
-        let rot = cam.child("a:rot").map(|r| [deg(r, "lat").unwrap_or(0.0), deg(r, "lon").unwrap_or(0.0), deg(r, "rev").unwrap_or(0.0)]);
+        let rot = cam.child("a:rot").map(|r| {
+            [
+                deg(r, "lat").unwrap_or(0.0),
+                deg(r, "lon").unwrap_or(0.0),
+                deg(r, "rev").unwrap_or(0.0),
+            ]
+        });
         let fov = deg(cam, "fov");
-        fx.rotation = Some(Rotation3d::from_camera(cam.attr("prst").unwrap_or("orthographicFront"), rot, fov));
+        fx.rotation = Some(Rotation3d::from_camera(
+            cam.attr("prst").unwrap_or("orthographicFront"),
+            rot,
+            fov,
+        ));
     }
     if let Some(b) = sppr.child("a:sp3d").and_then(|s| s.child("a:bevelT")) {
         let len = |n: &str| b.attr(n).and_then(|v| measure(v, 12_700.0)).unwrap_or(6.0);
-        let kind = b.attr("prst").map_or(Some(BevelKind::Circle), BevelKind::from_ooxml);
-        fx.bevel = kind.map(|kind| Bevel { kind, width: len("w"), height: len("h") });
+        let kind = b
+            .attr("prst")
+            .map_or(Some(BevelKind::Circle), BevelKind::from_ooxml);
+        fx.bevel = kind.map(|kind| Bevel {
+            kind,
+            width: len("w"),
+            height: len("h"),
+        });
     }
     fx.sanitized()
 }
@@ -63,12 +97,18 @@ pub(crate) const EW_DRAWING_NS: &str = "urn:easywriter:drawing:2026";
 /// What `ew:wordCopy` records of the picture it was written beside: the SHA-256 of its bytes, in lower-case hex.
 pub(crate) fn shown_digest(bytes: &[u8]) -> String {
     use sha2::Digest;
-    sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+    sha2::Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// The child of `blip`'s extension `uri` named `local` (any prefix).
 fn ext_el<'a>(blip: &'a El, uri: &str, local: &str) -> Option<&'a El> {
-    let ext = blip.child("a:extLst")?.els().find(|e| e.name == "a:ext" && e.attr("uri") == Some(uri))?;
+    let ext = blip
+        .child("a:extLst")?
+        .els()
+        .find(|e| e.name == "a:ext" && e.attr("uri") == Some(uri))?;
     ext.els().find(|e| e.local() == local)
 }
 
@@ -79,7 +119,9 @@ pub(super) fn svg_rid(blip: &El) -> Option<&str> {
 
 /// Word 2010's corrections (`a14:imgLayer`): the relationship of the picture they were drawn from, and the effects.
 fn img_layer(blip: &El) -> Option<&El> {
-    ext_el(blip, IMG_PROPS_URI, "imgProps")?.els().find(|e| e.local() == "imgLayer")
+    ext_el(blip, IMG_PROPS_URI, "imgProps")?
+        .els()
+        .find(|e| e.local() == "imgLayer")
 }
 
 pub(super) fn layer_rid(blip: &El) -> Option<&str> {
@@ -94,20 +136,32 @@ pub(super) fn adjust(blip: &El, theme: &[Rgb]) -> PictureAdjust {
     for e in blip.els() {
         match e.name.as_str() {
             "a:alphaModFix" => a.transparency = 100.0 - pct(e, "amt").unwrap_or(100.0),
-            "a:lum" => a.lum = Some([pct(e, "bright").unwrap_or(0.0), pct(e, "contrast").unwrap_or(0.0)]),
+            "a:lum" => {
+                a.lum = Some([
+                    pct(e, "bright").unwrap_or(0.0),
+                    pct(e, "contrast").unwrap_or(0.0),
+                ])
+            }
             "a:grayscl" => a.recolor = Some(Recolor::Grayscale),
             "a:biLevel" => a.recolor = Some(Recolor::BlackWhite(pct(e, "thresh").unwrap_or(50.0))),
             "a:duotone" => {
-                let cs: Vec<Rgb> = e.els().filter_map(|c| crate::read::drawing_color::color(c, theme)).collect();
+                let cs: Vec<Rgb> = e
+                    .els()
+                    .filter_map(|c| crate::read::drawing_color::color(c, theme))
+                    .collect();
                 if let [from, to] = cs[..] {
                     a.recolor = Some(Recolor::Duotone(from, to));
                 }
             }
             // Set Transparent Color: a colour changed to the same one fully clear.
             "a:clrChange" => {
-                let to = e.child("a:clrTo").and_then(|t| crate::read::drawing_color::color_alpha(t, theme, None));
+                let to = e
+                    .child("a:clrTo")
+                    .and_then(|t| crate::read::drawing_color::color_alpha(t, theme, None));
                 if to.is_some_and(|(_, t)| t >= 100.0) {
-                    a.clear = e.child("a:clrFrom").and_then(|f| crate::read::drawing_color::color(f, theme));
+                    a.clear = e
+                        .child("a:clrFrom")
+                        .and_then(|f| crate::read::drawing_color::color(f, theme));
                 }
             }
             _ => {}
@@ -122,7 +176,11 @@ pub(super) fn adjust(blip: &El, theme: &[Rgb]) -> PictureAdjust {
 /// Word 2010's corrections (`a14:imgEffect`) under `el` into `a`.
 fn img_effects(a: &mut PictureAdjust, el: &El) {
     let pct = |e: &El, k: &str| e.attr(k).and_then(int).map(|v| v as f32 / 1000.0);
-    for fx in el.els().filter(|e| e.local() == "imgEffect").flat_map(|e| e.els()) {
+    for fx in el
+        .els()
+        .filter(|e| e.local() == "imgEffect")
+        .flat_map(|e| e.els())
+    {
         match fx.local() {
             "brightnessContrast" => {
                 a.brightness = pct(fx, "bright").unwrap_or(0.0);
@@ -130,11 +188,22 @@ fn img_effects(a: &mut PictureAdjust, el: &El) {
             }
             "sharpenSoften" => a.sharpen = pct(fx, "amount").unwrap_or(0.0),
             "saturation" => a.saturation = pct(fx, "sat"),
-            "colorTemperature" => a.temperature = fx.attr("colorTemp").and_then(int).map(|v| v as f32),
+            "colorTemperature" => {
+                a.temperature = fx.attr("colorTemp").and_then(int).map(|v| v as f32)
+            }
             n => {
                 if let Some(effect) = n.strip_prefix("artistic") {
-                    let attrs = fx.attrs.iter().filter_map(|(k, v)| Some((k.rsplit(':').next().unwrap_or(k).to_string(), int(v)?))).collect();
-                    a.artistic = Some(Artistic { effect: effect.to_string(), attrs });
+                    let attrs = fx
+                        .attrs
+                        .iter()
+                        .filter_map(|(k, v)| {
+                            Some((k.rsplit(':').next().unwrap_or(k).to_string(), int(v)?))
+                        })
+                        .collect();
+                    a.artistic = Some(Artistic {
+                        effect: effect.to_string(),
+                        attrs,
+                    });
                 }
             }
         }

@@ -42,14 +42,16 @@ function fakeSession(states = {}) {
   };
 }
 
-const doc = (focusedSession = null, format = 'document') => setState({ editor: DOM, draft: { format }, view: { type: 'editor' }, settings: {}, focusedSession });
+const REFUSED = { format: 'document' };
+const doc = (focusedSession = null, format = 'document') => setState({ editor: focusedSession && format === 'document' ? null : DOM, draft: format === 'document' && !focusedSession ? REFUSED : { format }, view: { type: 'editor' }, settings: {}, focusedSession, engineRefused: format === 'document' && !focusedSession ? REFUSED : null });
 
 // Word's DOM commands as base and a package register them, and the canvas module with its table, as the hub does.
 const dom = (name) => ({ run: () => `dom ${name}`, active: () => 'dom' });
 registerModule({ id: 'base', commands: { 'home.font.bold': dom('bold'), 'insert.illustrations.3DModels': dom('underline'), 'home.paragraph.center': dom('center'),
+  'view.onePageRow': { run: () => 'onePage', meta: { label: 'One page per row' } },
   'frame.titleBar.search': dom('search') }, galleries: { 'home.styles.styles': () => [{ id: 'Normal' }] }, panels: { colors: () => null } }, ['document']);
 registerModule({ id: 'canvas-engine', engine: ENGINE_COMMANDS,
-  commands: { 'view.canvasEngine': { run: () => 'switch', meta: { label: 'Canvas engine' } }, 't.meta': { run: () => 'meta', meta: { label: 'Meta' } } } }, ['document']);
+  commands: { 't.meta': { run: () => 'meta', meta: { label: 'Meta' } } } }, ['document']);
 
 test('the table names engine commands the engine registers', () => {
   const dir = fileURLToPath(new URL('../engine/crates/doc-edit/src/', import.meta.url));
@@ -58,7 +60,10 @@ test('the table names engine commands the engine registers', () => {
   // reads the app's registry, which loads Word's modules (their dialogs are .jsx, which node does not load).
   for (const row of Object.values(ENGINE_COMMANDS)) {
     const eid = typeof row === 'string' ? row : row?.exec; // an engine id or an exec row (rows/forms.mjs); APP, off and specs name none
-    if (eid) assert.ok(rust.includes(`CommandSpec::new("${eid}"`), `${eid} is an engine command`);
+    if (eid) {
+      const pat = new RegExp(`CommandSpec::new\\(\\s*"${eid.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`);
+      assert.ok(pat.test(rust), `${eid} is an engine command`);
+    }
   }
 });
 
@@ -111,7 +116,7 @@ test('on a canvas draft the table runs engine commands, an unlisted granted comm
   assert.equal(underline.enabled(ctx), false);
   assert.equal(underline.reason(ctx), REASONS.engine);
   assert.equal(run('insert.illustrations.3DModels'), false);
-  assert.equal(commandOf('view.canvasEngine').run(), 'switch', 'an APP row runs as registered');
+  assert.equal(commandOf('view.onePageRow').run(), 'onePage', 'an APP row runs as registered');
   assert.equal(commandOf('frame.titleBar.search').run(), 'dom search');
 
   toasts.length = 0;
@@ -141,7 +146,7 @@ test('a command outside the focused format grant is absent on a canvas draft', (
     assert.equal(commandOf('insert.illustrations.3DModels'), null);
     assert.ok(commandOf('home.paragraph.center'));
     assert.equal(toolEntries().find((t) => t.id === 't.meta').when(), false);
-    assert.equal(toolEntries().find((t) => t.id === 'view.canvasEngine').when(), true);
+    assert.equal(toolEntries().find((t) => t.id === 'view.onePageRow').when(), true);
   } finally {
     DOCUMENT.profile.grants = was;
     doc();

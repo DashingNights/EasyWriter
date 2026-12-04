@@ -11,7 +11,9 @@ use super::{Align, Document, FBlock, Flow, Fmt, Inline, Kind, ListInfo, Para, mo
 /// Import a LaTeX source file.
 pub fn import(bytes: &[u8]) -> Document {
     model::begin_import();
-    let mut d = model::to_doc(&parse(&crate::txt::decode(bytes.get(..MAX_SOURCE).unwrap_or(bytes))));
+    let mut d = model::to_doc(&parse(&crate::txt::decode(
+        bytes.get(..MAX_SOURCE).unwrap_or(bytes),
+    )));
     d.ensure_nonempty();
     d
 }
@@ -172,7 +174,14 @@ impl<'a> Parser<'a> {
     /// [`MAX_ANCHOR_RUN`] in a row further ones are left out (thousands of labels with no text
     /// between them made reading a file take time quadratic in its size).
     fn anchor(&mut self, name: String) {
-        let run = self.para.inlines.iter().rev().take(MAX_ANCHOR_RUN).take_while(|i| matches!(i, Inline::Anchor(_))).count();
+        let run = self
+            .para
+            .inlines
+            .iter()
+            .rev()
+            .take(MAX_ANCHOR_RUN)
+            .take_while(|i| matches!(i, Inline::Anchor(_)))
+            .count();
         if run < MAX_ANCHOR_RUN {
             self.para.inlines.push(Inline::Anchor(name));
         }
@@ -180,12 +189,22 @@ impl<'a> Parser<'a> {
 
     fn text(&mut self, s: &str) {
         // Spaces collapse, and none start a paragraph (as in TeX).
-        let after_space = match self.para.inlines.iter().rev().find(|i| !matches!(i, Inline::Anchor(_))) {
+        let after_space = match self
+            .para
+            .inlines
+            .iter()
+            .rev()
+            .find(|i| !matches!(i, Inline::Anchor(_)))
+        {
             Some(Inline::Text(t, _)) => t.is_empty() || t.ends_with([' ', '\n']),
             Some(_) => false,
             None => true,
         };
-        let s = if after_space { s.trim_start_matches(' ') } else { s };
+        let s = if after_space {
+            s.trim_start_matches(' ')
+        } else {
+            s
+        };
         if s.is_empty() {
             return;
         }
@@ -197,7 +216,12 @@ impl<'a> Parser<'a> {
     fn flush(&mut self) {
         let mut p = std::mem::take(&mut self.para);
         p.trim();
-        if p.is_empty() && !p.inlines.iter().any(|i| matches!(i, Inline::Image(_) | Inline::Equation { .. })) {
+        if p.is_empty()
+            && !p
+                .inlines
+                .iter()
+                .any(|i| matches!(i, Inline::Image(_) | Inline::Equation { .. }))
+        {
             // Keep a list item's position even when empty.
             if p.list.is_none() {
                 return;
@@ -244,7 +268,11 @@ impl<'a> Parser<'a> {
         while let Some(tok) = self.t.get(self.pos) {
             match tok {
                 Tok::Text(s) => {
-                    let s = if first { s.get(1..).unwrap_or("") } else { s.as_str() };
+                    let s = if first {
+                        s.get(1..).unwrap_or("")
+                    } else {
+                        s.as_str()
+                    };
                     first = false;
                     if let Some(end) = s.find(']') {
                         out.push_str(s.get(..end).unwrap_or(""));
@@ -330,7 +358,16 @@ impl<'a> Parser<'a> {
             sub.run(None);
         }
         let (blocks, _) = sub.finish();
-        let text: Vec<String> = blocks.iter().filter_map(|b| if let FBlock::Para(p) = b { Some(p.text()) } else { None }).collect();
+        let text: Vec<String> = blocks
+            .iter()
+            .filter_map(|b| {
+                if let FBlock::Para(p) = b {
+                    Some(p.text())
+                } else {
+                    None
+                }
+            })
+            .collect();
         squash(&text.join(" "))
     }
 
@@ -357,7 +394,17 @@ impl<'a> Parser<'a> {
 
     /// Skip every `[…]` and `{…}` argument that follows (and, for definitions, the macro name).
     fn drop_args(&mut self, name: &str) {
-        if matches!(name, "newcommand" | "renewcommand" | "providecommand" | "newcommand*" | "renewcommand*" | "providecommand*" | "def" | "let") {
+        if matches!(
+            name,
+            "newcommand"
+                | "renewcommand"
+                | "providecommand"
+                | "newcommand*"
+                | "renewcommand*"
+                | "providecommand*"
+                | "def"
+                | "let"
+        ) {
             self.skip_spaces();
             if matches!(self.t.get(self.pos), Some(Tok::Cmd(_))) {
                 self.pos += 1;
@@ -416,7 +463,9 @@ impl<'a> Parser<'a> {
     pub(super) fn run(&mut self, env: Option<&str>) {
         loop {
             self.flush_pending();
-            let Some(tok) = self.t.get(self.pos) else { break };
+            let Some(tok) = self.t.get(self.pos) else {
+                break;
+            };
             self.pos += 1;
             match tok {
                 Tok::Text(s) => {
@@ -445,10 +494,16 @@ impl<'a> Parser<'a> {
                     }
                     if *display {
                         self.flush();
-                        self.para.inlines.push(Inline::Equation { linear, display: true });
+                        self.para.inlines.push(Inline::Equation {
+                            linear,
+                            display: true,
+                        });
                         self.flush();
                     } else {
-                        self.para.inlines.push(Inline::Equation { linear, display: false });
+                        self.para.inlines.push(Inline::Equation {
+                            linear,
+                            display: false,
+                        });
                     }
                 }
                 Tok::Verbatim(v) => {
@@ -483,6 +538,10 @@ impl<'a> Parser<'a> {
         }
     }
 
+    #[expect(
+        clippy::cognitive_complexity,
+        reason = "one arm per LaTeX command, kept in one match so the reader sees the whole command set"
+    )]
     fn command(&mut self, name: &str) {
         if let Some(sym) = text_symbol(name) {
             if name == "item" {
@@ -554,7 +613,10 @@ impl<'a> Parser<'a> {
                     self.blocks.push(FBlock::Para(p));
                 }
                 if !self.meta.author.is_empty() {
-                    let mut p = Para { align: Some(Align::Center), ..Default::default() };
+                    let mut p = Para {
+                        align: Some(Align::Center),
+                        ..Default::default()
+                    };
                     p.push_text(&self.meta.author, &Fmt::default());
                     self.blocks.push(FBlock::Para(p));
                 }
@@ -587,8 +649,9 @@ impl<'a> Parser<'a> {
             "texttt" | "code" | "path" => self.with_arg(|f| f.code = true),
             "textsuperscript" => self.with_arg(|f| f.sup = true),
             "textsubscript" => self.with_arg(|f| f.sub = true),
-            "textmd" | "textup" | "textrm" | "textsf" | "textsc" | "textnormal" | "mbox" | "makebox" | "fbox" | "framebox" | "hbox" | "text"
-            | "textls" | "foreignlanguage" | "enquote" | "MakeUppercase" | "MakeLowercase" | "uppercase" | "lowercase" => {
+            "textmd" | "textup" | "textrm" | "textsf" | "textsc" | "textnormal" | "mbox"
+            | "makebox" | "fbox" | "framebox" | "hbox" | "text" | "textls" | "foreignlanguage"
+            | "enquote" | "MakeUppercase" | "MakeLowercase" | "uppercase" | "lowercase" => {
                 if name == "foreignlanguage" {
                     let _ = self.arg_raw();
                 }
@@ -608,7 +671,10 @@ impl<'a> Parser<'a> {
                         f.italic = false;
                     }
                     if name == "textnormal" {
-                        *f = Fmt { link: f.link.clone(), ..Default::default() };
+                        *f = Fmt {
+                            link: f.link.clone(),
+                            ..Default::default()
+                        };
                     }
                 });
                 if quote {
@@ -624,11 +690,17 @@ impl<'a> Parser<'a> {
             "fontsize" => {
                 let s = self.arg_source();
                 let _ = self.arg_raw();
-                self.fmt_mut().size = length_pt(&s).or_else(|| s.trim().parse().ok()).filter(|v: &f32| *v >= 1.0 && *v <= 1638.0);
+                self.fmt_mut().size = length_pt(&s)
+                    .or_else(|| s.trim().parse().ok())
+                    .filter(|v: &f32| *v >= 1.0 && *v <= 1638.0);
             }
             "textcolor" | "color" | "colorbox" | "highlight" | "hl" | "cellcolor" => {
                 let model = self.opt_arg();
-                let spec = if matches!(name, "hl" | "highlight") { "yellow".to_string() } else { self.arg_raw() };
+                let spec = if matches!(name, "hl" | "highlight") {
+                    "yellow".to_string()
+                } else {
+                    self.arg_raw()
+                };
                 let c = parse_color(model.as_deref(), &spec);
                 match name {
                     "color" => self.fmt_mut().color = c,
@@ -673,7 +745,11 @@ impl<'a> Parser<'a> {
                 let _ = self.opt_arg();
                 let _ = self.opt_arg();
                 let keys = self.arg_raw();
-                let keys: Vec<&str> = keys.split(',').map(str::trim).filter(|k| !k.is_empty()).collect();
+                let keys: Vec<&str> = keys
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|k| !k.is_empty())
+                    .collect();
                 self.text(&format!("[{}]", keys.join(", ")));
             }
             "footnote" | "footnotetext" | "marginpar" => {
@@ -687,7 +763,8 @@ impl<'a> Parser<'a> {
                 let file = self.arg_raw();
                 let mut f = self.fmt();
                 f.italic = true;
-                self.para.push_text(&format!("[Picture: {}]", file.trim()), &f);
+                self.para
+                    .push_text(&format!("[Picture: {}]", file.trim()), &f);
             }
             "caption" | "caption*" => {
                 let _ = self.opt_arg();
@@ -729,7 +806,11 @@ impl<'a> Parser<'a> {
         let level = self.lists.len().saturating_sub(1).min(8) as u8;
         self.para = Para::default();
         if let Some(&ordered) = self.lists.last() {
-            self.para.list = Some(ListInfo { ordered, level, start: 1 });
+            self.para.list = Some(ListInfo {
+                ordered,
+                level,
+                start: 1,
+            });
         }
         let label = self.opt_arg();
         if let Some(l) = label {
@@ -745,14 +826,16 @@ impl<'a> Parser<'a> {
             "document" => {
                 self.run(Some(name));
             }
-            "itemize" | "enumerate" | "description" | "list" | "compactitem" | "compactenum" | "inparaenum" => {
+            "itemize" | "enumerate" | "description" | "list" | "compactitem" | "compactenum"
+            | "inparaenum" => {
                 let _ = self.opt_arg();
                 if name == "list" {
                     let _ = self.arg_raw();
                     let _ = self.arg_raw();
                 }
                 self.flush();
-                self.lists.push(matches!(name, "enumerate" | "compactenum" | "inparaenum"));
+                self.lists
+                    .push(matches!(name, "enumerate" | "compactenum" | "inparaenum"));
                 self.run(Some(name));
                 self.flush();
                 self.lists.pop();
@@ -760,8 +843,17 @@ impl<'a> Parser<'a> {
             "quote" | "quotation" | "verse" | "abstract" => {
                 self.flush();
                 if name == "abstract" {
-                    let mut p = Para { align: Some(Align::Center), ..Default::default() };
-                    p.push_text("Abstract", &Fmt { bold: true, ..Default::default() });
+                    let mut p = Para {
+                        align: Some(Align::Center),
+                        ..Default::default()
+                    };
+                    p.push_text(
+                        "Abstract",
+                        &Fmt {
+                            bold: true,
+                            ..Default::default()
+                        },
+                    );
                     self.blocks.push(FBlock::Para(p));
                 }
                 let saved = self.ctx;
@@ -783,7 +875,8 @@ impl<'a> Parser<'a> {
                 self.flush();
                 self.ctx = saved;
             }
-            "tabular" | "tabular*" | "tabularx" | "tabulary" | "longtable" | "longtable*" | "array" | "tblr" | "longtblr" => {
+            "tabular" | "tabular*" | "tabularx" | "tabulary" | "longtable" | "longtable*"
+            | "array" | "tblr" | "longtblr" => {
                 let _ = self.opt_arg();
                 if matches!(name, "tabular*" | "tabularx" | "tabulary") {
                     let _ = self.arg_raw();
@@ -806,8 +899,9 @@ impl<'a> Parser<'a> {
                 self.run(Some(name));
                 self.flush();
             }
-            "minipage" | "figure" | "figure*" | "table" | "table*" | "wrapfigure" | "subfigure" | "titlepage" | "multicols" | "multicols*"
-            | "small" | "footnotesize" | "large" | "theorem" | "lemma" | "proof" | "definition" | "example" | "remark" | "corollary"
+            "minipage" | "figure" | "figure*" | "table" | "table*" | "wrapfigure" | "subfigure"
+            | "titlepage" | "multicols" | "multicols*" | "small" | "footnotesize" | "large"
+            | "theorem" | "lemma" | "proof" | "definition" | "example" | "remark" | "corollary"
             | "proposition" => {
                 // Floats and boxes: their content, in order.
                 let _ = self.opt_arg();
@@ -819,10 +913,32 @@ impl<'a> Parser<'a> {
                     let _ = self.arg_raw();
                 }
                 self.flush();
-                if matches!(name, "theorem" | "lemma" | "proof" | "definition" | "example" | "remark" | "corollary" | "proposition") {
-                    let mut label: String = name.chars().take(1).flat_map(char::to_uppercase).chain(name.chars().skip(1)).collect();
+                if matches!(
+                    name,
+                    "theorem"
+                        | "lemma"
+                        | "proof"
+                        | "definition"
+                        | "example"
+                        | "remark"
+                        | "corollary"
+                        | "proposition"
+                ) {
+                    let mut label: String = name
+                        .chars()
+                        .take(1)
+                        .flat_map(char::to_uppercase)
+                        .chain(name.chars().skip(1))
+                        .collect();
                     label.push_str(". ");
-                    self.para.push_text(&label, &Fmt { bold: name != "proof", italic: name == "proof", ..Default::default() });
+                    self.para.push_text(
+                        &label,
+                        &Fmt {
+                            bold: name != "proof",
+                            italic: name == "proof",
+                            ..Default::default()
+                        },
+                    );
                 }
                 let (saved_fmt, saved_ctx) = (self.fmt.clone(), self.ctx);
                 if let Some(s) = size_of(name) {
@@ -878,10 +994,15 @@ impl<'a> Parser<'a> {
 pub fn parse(src: &str) -> Flow {
     let toks = tokenize(src);
     // The preamble only contributes metadata; without `\begin{document}` it is all body.
-    let body_at = toks.iter().position(|t| matches!(t, Tok::Begin(n) if n == "document"));
+    let body_at = toks
+        .iter()
+        .position(|t| matches!(t, Tok::Begin(n) if n == "document"));
     let mut meta = model::Meta::default();
     let (body, preamble): (&[Tok], &[Tok]) = match body_at {
-        Some(i) => (toks.get(i + 1..).unwrap_or_default(), toks.get(..i).unwrap_or_default()),
+        Some(i) => (
+            toks.get(i + 1..).unwrap_or_default(),
+            toks.get(..i).unwrap_or_default(),
+        ),
         None => (&toks[..], &[]),
     };
     let mut pre = Parser::new(preamble, 0);
@@ -898,7 +1019,10 @@ pub fn parse(src: &str) -> Flow {
     let mut p = Parser::new(body, 0);
     p.meta = meta;
     // `\part` and `\chapter` put `\section` one level down each.
-    let uses = |names: [&str; 2]| body.iter().any(|t| matches!(t, Tok::Cmd(c) if names.contains(&c.as_str())));
+    let uses = |names: [&str; 2]| {
+        body.iter()
+            .any(|t| matches!(t, Tok::Cmd(c) if names.contains(&c.as_str())))
+    };
     p.top = u8::from(uses(["part", "part*"])) + u8::from(uses(["chapter", "chapter*"]));
     p.run(Some("document"));
     let (blocks, meta) = p.finish();

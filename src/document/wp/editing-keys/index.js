@@ -37,6 +37,7 @@ const goBackKey = (id) => `easywriter.goBack.${id}`;
 
 /** Go Back right after a draft opens: the last edit position before it was closed, kept per draft in localStorage. */
 function setup(editor) {
+  if (!editor) return undefined;
   const id = getState().draft?.id;
   if (!id) return undefined;
   try {

@@ -1,7 +1,9 @@
 use super::{Deserialize, Serialize};
 
 /// Which story a position is in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum StoryRef {
     #[default]
@@ -45,7 +47,11 @@ impl Path {
         }
         let n = self.0.len();
         let t = Path(self.0.get(..n - 3)?.to_vec());
-        Some((t, *self.0.get(n - 3)? as usize, *self.0.get(n - 2)? as usize))
+        Some((
+            t,
+            *self.0.get(n - 3)? as usize,
+            *self.0.get(n - 2)? as usize,
+        ))
     }
 }
 
@@ -69,6 +75,10 @@ impl Pos {
         Pos { story, path, off }
     }
     pub fn body(block: usize, off: usize) -> Pos {
-        Pos { story: StoryRef::Body, path: Path::top(block), off }
+        Pos {
+            story: StoryRef::Body,
+            path: Path::top(block),
+            off,
+        }
     }
 }

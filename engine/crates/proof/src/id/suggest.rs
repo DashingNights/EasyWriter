@@ -33,7 +33,11 @@ mod tests {
             ("sayadan", "saya dan"),
             ("membcaa", "membaca"),
         ] {
-            assert!(suggest(word, 8).contains(&want.into()), "{word}: {:?}", suggest(word, 8));
+            assert!(
+                suggest(word, 8).contains(&want.into()),
+                "{word}: {:?}",
+                suggest(word, 8)
+            );
         }
     }
 

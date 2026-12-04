@@ -74,7 +74,14 @@ pub(super) fn table(toks: &[Tok], spec: &str, depth: usize) -> FTable {
             Tok::Close => brace = brace.saturating_sub(1),
             Tok::Begin(_) => env += 1,
             Tok::End(_) => env = env.saturating_sub(1),
-            Tok::Cmd(c) if brace == 0 && env == 0 && matches!(c.as_str(), "hline" | "cline" | "toprule" | "midrule" | "bottomrule") => {
+            Tok::Cmd(c)
+                if brace == 0
+                    && env == 0
+                    && matches!(
+                        c.as_str(),
+                        "hline" | "cline" | "toprule" | "midrule" | "bottomrule"
+                    ) =>
+            {
                 has_rules = true;
             }
             Tok::Amp if brace == 0 && env == 0 => {
@@ -98,7 +105,11 @@ pub(super) fn table(toks: &[Tok], spec: &str, depth: usize) -> FTable {
     if !row.is_empty() {
         rows.push(row);
     }
-    let mut out = FTable { rows: Vec::new(), widths: Vec::new(), borderless: !has_rules };
+    let mut out = FTable {
+        rows: Vec::new(),
+        widths: Vec::new(),
+        borderless: !has_rules,
+    };
     // Rows still covered by a `\multirow` above, per grid column.
     let mut covering: Vec<u32> = Vec::new();
     for r in rows {
@@ -118,16 +129,28 @@ pub(super) fn table(toks: &[Tok], spec: &str, depth: usize) -> FTable {
                     Some(Tok::Cmd(c)) if c == "multicolumn" && wrappers < MAX_NEST => {
                         wrappers += 1;
                         sub.pos += 1;
-                        cell.colspan = sub.arg_raw().trim().parse::<u32>().unwrap_or(1).clamp(1, 63);
+                        cell.colspan = sub
+                            .arg_raw()
+                            .trim()
+                            .parse::<u32>()
+                            .unwrap_or(1)
+                            .clamp(1, 63);
                         let _ = sub.arg_raw();
                         content = sub.arg_tokens();
                         sub = Parser::new(content, depth + 1);
                     }
-                    Some(Tok::Cmd(c)) if (c == "multirow" || c == "multirow*") && wrappers < MAX_NEST => {
+                    Some(Tok::Cmd(c))
+                        if (c == "multirow" || c == "multirow*") && wrappers < MAX_NEST =>
+                    {
                         wrappers += 1;
                         sub.pos += 1;
                         let _ = sub.opt_arg();
-                        cell.rowspan = sub.arg_raw().trim().parse::<i64>().map(|n| n.unsigned_abs().clamp(1, 1000) as u32).unwrap_or(1);
+                        cell.rowspan = sub
+                            .arg_raw()
+                            .trim()
+                            .parse::<i64>()
+                            .map(|n| n.unsigned_abs().clamp(1, 1000) as u32)
+                            .unwrap_or(1);
                         let _ = sub.opt_arg();
                         let _ = sub.arg_raw();
                         let _ = sub.opt_arg();
@@ -187,7 +210,18 @@ pub(super) fn table(toks: &[Tok], spec: &str, depth: usize) -> FTable {
 fn trim_cell(toks: &[Tok]) -> &[Tok] {
     let skip = |t: &Tok| match t {
         Tok::Cmd(c) => {
-            matches!(c.as_str(), "hline" | "toprule" | "midrule" | "bottomrule" | "endhead" | "endfirsthead" | "endfoot" | "endlastfoot" | "noalign")
+            matches!(
+                c.as_str(),
+                "hline"
+                    | "toprule"
+                    | "midrule"
+                    | "bottomrule"
+                    | "endhead"
+                    | "endfirsthead"
+                    | "endfoot"
+                    | "endlastfoot"
+                    | "noalign"
+            )
         }
         Tok::Text(s) => s.trim().is_empty(),
         _ => false,
@@ -196,11 +230,15 @@ fn trim_cell(toks: &[Tok]) -> &[Tok] {
     while let Some(t) = toks.get(a) {
         if skip(t) {
             a += 1;
-        } else if matches!(t, Tok::Cmd(c) if c == "cline" || c == "cmidrule" || c == "addlinespace") {
+        } else if matches!(t, Tok::Cmd(c) if c == "cline" || c == "cmidrule" || c == "addlinespace")
+        {
             // `\cline{2-3}`, `\cmidrule(lr){1-2}`: the command and its argument.
             a += 1;
             while let Some(Tok::Text(s)) = toks.get(a) {
-                if s.trim().is_empty() || s.trim_start().starts_with('(') || s.trim_start().starts_with('[') {
+                if s.trim().is_empty()
+                    || s.trim_start().starts_with('(')
+                    || s.trim_start().starts_with('[')
+                {
                     a += 1;
                 } else {
                     break;

@@ -11,7 +11,8 @@ import { WORD_DEFAULTS, wordPatch, wordSettings } from '../src/document/word/set
 const toasts = [];
 bindServices({ toast: (t) => toasts.push(t) });
 // An open Document: the active surface grants the whole pool (§1.19).
-const openDocument = () => setState({ editor: { state: null }, draft: { format: 'document' }, view: { type: 'editor' }, settings: {} });
+const DOC = { format: 'document' };
+const openDocument = () => setState({ editor: { state: null }, draft: DOC, view: { type: 'editor' }, settings: {}, engineRefused: DOC });
 const ids = (items) => items.map((i) => i.id);
 
 test('a work package command replaces base, and a second package on one key is an error that keeps the first', () => {

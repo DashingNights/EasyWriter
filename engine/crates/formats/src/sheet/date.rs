@@ -80,7 +80,11 @@ pub(super) fn serial_date(serial: f64, date1904: bool, kind: DateKind) -> Option
     };
     let (y, m, d) = civil(days + epoch);
     let (h, mi, s) = (secs / 3600, secs / 60 % 60, secs % 60);
-    let time = if s == 0 { format!("{h:02}:{mi:02}") } else { format!("{h:02}:{mi:02}:{s:02}") };
+    let time = if s == 0 {
+        format!("{h:02}:{mi:02}")
+    } else {
+        format!("{h:02}:{mi:02}:{s:02}")
+    };
     Some(match kind {
         DateKind::Date => format!("{y:04}-{m:02}-{d:02}"),
         DateKind::Time => time,
@@ -97,10 +101,17 @@ pub(super) fn serial_date(serial: f64, date1904: bool, kind: DateKind) -> Option
 pub(crate) fn civil(z: i64) -> (i64, i64, i64) {
     use chrono::Datelike;
     let (cycles, rest) = (z.div_euclid(146_097), z.rem_euclid(146_097));
-    match i32::try_from(rest + 719_163).ok().and_then(chrono::NaiveDate::from_num_days_from_ce_opt) {
+    match i32::try_from(rest + 719_163)
+        .ok()
+        .and_then(chrono::NaiveDate::from_num_days_from_ce_opt)
+    {
         Some(d) => {
             let y = i128::from(d.year()) + i128::from(cycles) * 400;
-            (i64::try_from(y).unwrap_or(if y < 0 { i64::MIN } else { i64::MAX }), i64::from(d.month()), i64::from(d.day()))
+            (
+                i64::try_from(y).unwrap_or(if y < 0 { i64::MIN } else { i64::MAX }),
+                i64::from(d.month()),
+                i64::from(d.day()),
+            )
         }
         // Unreachable: `rest + 719_163` is always a valid CE day.
         None => (1970, 1, 1),
@@ -122,11 +133,18 @@ pub(super) fn iso_datetime(v: &str) -> Option<String> {
     }
     let mut out = format!("{y:04}-{m:02}-{d:02}");
     let time_clean = time.split(['Z', '+', '-', '.']).next().unwrap_or("");
-    let hms: Vec<u32> = time_clean.split(':').filter_map(|p| p.parse().ok()).collect();
+    let hms: Vec<u32> = time_clean
+        .split(':')
+        .filter_map(|p| p.parse().ok())
+        .collect();
     if let [h, mi, rest @ ..] = hms.as_slice() {
         let s = rest.first().copied().unwrap_or(0);
         if (*h, *mi, s) != (0, 0, 0) {
-            out.push_str(&if s == 0 { format!(" {h:02}:{mi:02}") } else { format!(" {h:02}:{mi:02}:{s:02}") });
+            out.push_str(&if s == 0 {
+                format!(" {h:02}:{mi:02}")
+            } else {
+                format!(" {h:02}:{mi:02}:{s:02}")
+            });
         }
     }
     Some(out)
@@ -148,14 +166,27 @@ pub(super) fn iso_time(v: &str) -> Option<String> {
             }
         }
         let s = s.round() as u64;
-        return Some(if s == 0 { format!("{h:02}:{m:02}") } else { format!("{h:02}:{m:02}:{s:02}") });
+        return Some(if s == 0 {
+            format!("{h:02}:{m:02}")
+        } else {
+            format!("{h:02}:{m:02}:{s:02}")
+        });
     }
     // xs:time: hh:mm[:ss[.sss]][Z|+...]
-    let hms: Vec<u32> =
-        t.split(['Z', '+', '-']).next().unwrap_or("").split(':').filter_map(|p| p.split('.').next().and_then(|x| x.parse().ok())).collect();
+    let hms: Vec<u32> = t
+        .split(['Z', '+', '-'])
+        .next()
+        .unwrap_or("")
+        .split(':')
+        .filter_map(|p| p.split('.').next().and_then(|x| x.parse().ok()))
+        .collect();
     if let [h, mi, rest @ ..] = hms.as_slice() {
         let s = rest.first().copied().unwrap_or(0);
-        return Some(if s == 0 { format!("{h:02}:{mi:02}") } else { format!("{h:02}:{mi:02}:{s:02}") });
+        return Some(if s == 0 {
+            format!("{h:02}:{mi:02}")
+        } else {
+            format!("{h:02}:{mi:02}:{s:02}")
+        });
     }
     None
 }

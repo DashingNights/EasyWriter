@@ -1,14 +1,21 @@
 use super::cells::{cell, selected_cells};
 use super::clear::{cell_prefix, guard_delete, text_spans};
 use super::layout::{fix_caret, sync_cell_widths};
-use super::{Block, CmdError, CmdResult, Paragraph, Pos, Selection, Session, Value, json, p, sel_result};
+use super::{
+    Block, CmdError, CmdResult, Paragraph, Pos, Selection, Session, Value, json, p, sel_result,
+};
 use ew_doc::Path;
 
 /// Insert Above / Below: rows like the caret's, as many as the selection spans; the caret goes into the first.
 pub(in crate::cmd) fn row(s: &mut Session, below: bool) -> CmdResult {
     let (tp, r, c) = cell(s)?;
     let cells = selected_cells(s);
-    let n = cells.iter().map(|x| x.0).collect::<std::collections::BTreeSet<_>>().len().max(1);
+    let n = cells
+        .iter()
+        .map(|x| x.0)
+        .collect::<std::collections::BTreeSet<_>>()
+        .len()
+        .max(1);
     let t = s.doc.table_mut(s.sel.focus.story, &tp)?;
     for _ in 0..n {
         t.insert_row(if below { r + 1 } else { r }, r);
@@ -21,11 +28,20 @@ pub(in crate::cmd) fn col(s: &mut Session, right: bool) -> CmdResult {
     let (tp, r, c) = cell(s)?;
     let t = s.doc.table_mut(s.sel.focus.story, &tp)?;
     let g = t.grid_col(r, c);
-    let span = t.rows.get(r).and_then(|x| x.cells.get(c)).map(|x| x.span()).unwrap_or(1);
+    let span = t
+        .rows
+        .get(r)
+        .and_then(|x| x.cells.get(c))
+        .map(|x| x.span())
+        .unwrap_or(1);
     t.insert_col(if right { g + span } else { g });
     // Keep the table within its width: shrink all columns proportionally.
     let total: f32 = t.grid.iter().sum();
-    let before: f32 = total - t.grid.get(if right { g + span } else { g }).copied().unwrap_or(0.0);
+    let before: f32 = total
+        - t.grid
+            .get(if right { g + span } else { g })
+            .copied()
+            .unwrap_or(0.0);
     if before > 0.0 {
         let k = before / total;
         t.grid.iter_mut().for_each(|w| *w *= k);
@@ -38,12 +54,16 @@ pub(in crate::cmd) fn col(s: &mut Session, right: bool) -> CmdResult {
 
 pub(super) fn del_row(s: &mut Session, _: &Value) -> CmdResult {
     let (tp, r, _) = cell(s)?;
-    let rows: std::collections::BTreeSet<usize> = selected_cells(s).into_iter().map(|x| x.0).collect();
+    let rows: std::collections::BTreeSet<usize> =
+        selected_cells(s).into_iter().map(|x| x.0).collect();
     let story = s.sel.focus.story;
     if rows.len() >= s.doc.table(story, &tp).map_or(0, |t| t.rows.len()) {
         return del_table(s, &Value::Null);
     }
-    let prefixes: Vec<Vec<u32>> = rows.iter().map(|rr| tp.0.iter().copied().chain([*rr as u32]).collect()).collect();
+    let prefixes: Vec<Vec<u32>> = rows
+        .iter()
+        .map(|rr| tp.0.iter().copied().chain([*rr as u32]).collect())
+        .collect();
     let spans = text_spans(s, story, &prefixes);
     if let Some(done) = guard_delete(s, &spans)? {
         return Ok(done);
@@ -59,7 +79,9 @@ pub(super) fn del_col(s: &mut Session, _: &Value) -> CmdResult {
     let (tp, r, c) = cell(s)?;
     let cells = selected_cells(s);
     let story = s.sel.focus.story;
-    let Some(t) = s.doc.table(story, &tp) else { return Err(CmdError::Failed("no table".into())) };
+    let Some(t) = s.doc.table(story, &tp) else {
+        return Err(CmdError::Failed("no table".into()));
+    };
     if t.grid.len() <= 1 {
         return del_table(s, &Value::Null);
     }
@@ -67,7 +89,11 @@ pub(super) fn del_col(s: &mut Session, _: &Value) -> CmdResult {
     let mut cols = std::collections::BTreeSet::new();
     for (rr, cc) in cells {
         let g = t.grid_col(rr, cc);
-        let span = t.rows.get(rr).and_then(|x| x.cells.get(cc)).map_or(1, ew_doc::Cell::span);
+        let span = t
+            .rows
+            .get(rr)
+            .and_then(|x| x.cells.get(cc))
+            .map_or(1, ew_doc::Cell::span);
         cols.extend(g..g.saturating_add(span).min(t.grid.len()));
     }
     if cols.is_empty() {
@@ -119,7 +145,9 @@ pub(in crate::cmd) fn selected_table(s: &Session) -> Option<Path> {
     }
     let (a, b) = s.sel.ordered();
     // A whole quote, code block or box is not a table to Delete Table.
-    s.doc.whole_table(&a, &b).filter(|tp| s.doc.table(a.story, tp).is_some())
+    s.doc
+        .whole_table(&a, &b)
+        .filter(|tp| s.doc.table(a.story, tp).is_some())
 }
 
 /// Delete Table for the table at `tp` (in the selection's story): tracked when Track Changes is on.
@@ -131,7 +159,11 @@ pub(in crate::cmd) fn delete_table_at(s: &mut Session, tp: &Path) -> CmdResult {
         return Ok(done);
     }
     s.doc.remove_block(story, &tp)?;
-    s.sel = Selection::caret(s.doc.clamp(&Pos { story, path: tp, off: 0 }));
+    s.sel = Selection::caret(s.doc.clamp(&Pos {
+        story,
+        path: tp,
+        off: 0,
+    }));
     sel_result(s)
 }
 
@@ -142,12 +174,21 @@ pub(super) fn merge(s: &mut Session, _: &Value) -> CmdResult {
         return Err(CmdError::Failed("select two or more cells to merge".into()));
     }
     let story = s.sel.focus.story;
-    let (r0, r1) = (cells.iter().map(|x| x.0).min().unwrap_or(0), cells.iter().map(|x| x.0).max().unwrap_or(0));
+    let (r0, r1) = (
+        cells.iter().map(|x| x.0).min().unwrap_or(0),
+        cells.iter().map(|x| x.0).max().unwrap_or(0),
+    );
     let t = s.doc.table_mut(story, &tp)?;
     let c0 = cells.iter().map(|x| x.1).min().unwrap_or(0);
     let c1 = cells.iter().map(|x| x.1).max().unwrap_or(0);
     let g0 = t.grid_col(r0, c0);
-    let g1 = t.grid_col(r0, c1) + t.rows.get(r0).and_then(|r| r.cells.get(c1)).map(|c| c.span()).unwrap_or(1) - 1;
+    let g1 = t.grid_col(r0, c1)
+        + t.rows
+            .get(r0)
+            .and_then(|r| r.cells.get(c1))
+            .map(|c| c.span())
+            .unwrap_or(1)
+        - 1;
     t.merge(r0, r1, g0, g1);
     fix_caret(s, &tp, r0, c0)
 }
@@ -155,12 +196,21 @@ pub(super) fn merge(s: &mut Session, _: &Value) -> CmdResult {
 /// The selected cells as Split Cells sees them: one entry per cell, a vertically merged cell
 /// once (its top row), each as (top row, grid column).
 pub fn split_targets(s: &Session) -> Vec<(usize, usize)> {
-    let Ok((tp, _, _)) = cell(s) else { return Vec::new() };
-    let Some(t) = s.doc.table(s.sel.focus.story, &tp) else { return Vec::new() };
+    let Ok((tp, _, _)) = cell(s) else {
+        return Vec::new();
+    };
+    let Some(t) = s.doc.table(s.sel.focus.story, &tp) else {
+        return Vec::new();
+    };
     let mut v: Vec<(usize, usize)> = selected_cells(s)
         .into_iter()
         .filter(|&(r, c)| t.rows.get(r).is_some_and(|row| c < row.cells.len()))
-        .map(|(r, c)| (t.vertical_extent(r, c).map_or(r, |(top, _)| top), t.grid_col(r, c)))
+        .map(|(r, c)| {
+            (
+                t.vertical_extent(r, c).map_or(r, |(top, _)| top),
+                t.grid_col(r, c),
+            )
+        })
         .collect();
     v.sort_unstable();
     v.dedup();
@@ -180,26 +230,38 @@ pub(super) fn split(s: &mut Session, v: &Value) -> CmdResult {
         sel_rows.sort_unstable();
         sel_rows.dedup();
         if rows > sel_rows.len() {
-            return Err(CmdError::Params(format!("The number must be between 1 and {}.", sel_rows.len())));
+            return Err(CmdError::Params(format!(
+                "The number must be between 1 and {}.",
+                sel_rows.len()
+            )));
         }
         merge(s, &json!({}))?;
         cells.clear();
     } else if cells.len() > 1 && rows > 1 {
         // Word greys out the row count when the cells split one by one.
-        return Err(CmdError::Params("several cells split one by one keep their rows: `rows` must be 1".into()));
+        return Err(CmdError::Params(
+            "several cells split one by one keep their rows: `rows` must be 1".into(),
+        ));
     }
     let (tp, r, c) = cell(s)?;
     let t = s.doc.table_mut(s.sel.focus.story, &tp)?;
     if cells.is_empty() {
-        cells.push((t.vertical_extent(r, c).map_or(r, |(top, _)| top), t.grid_col(r, c)));
+        cells.push((
+            t.vertical_extent(r, c).map_or(r, |(top, _)| top),
+            t.grid_col(r, c),
+        ));
     }
     // As in Word: a merged cell splits into 1 to its height rows; it never adds rows.
     if let [(top, g)] = cells[..]
-        && let Some((_, k)) = t.cell_at_grid(top, g).and_then(|ci| t.vertical_extent(top, ci))
+        && let Some((_, k)) = t
+            .cell_at_grid(top, g)
+            .and_then(|ci| t.vertical_extent(top, ci))
         && k > 1
         && rows > k
     {
-        return Err(CmdError::Params(format!("The number must be between 1 and {k}.")));
+        return Err(CmdError::Params(format!(
+            "The number must be between 1 and {k}."
+        )));
     }
     // Rightmost grid column first, bottom up: a split only adds grid columns inside the cell it
     // splits, so the cells still to split keep their grid places. Each is found again by its grid
@@ -207,7 +269,9 @@ pub(super) fn split(s: &mut Session, v: &Value) -> CmdResult {
     let first = cells.first().copied();
     cells.sort_unstable_by_key(|&(top, g)| std::cmp::Reverse((g, top)));
     for &(top, g) in &cells {
-        let Some(ci) = t.cell_at_grid(top, g) else { continue };
+        let Some(ci) = t.cell_at_grid(top, g) else {
+            continue;
+        };
         // 1 × 1 on a cell that was already merged down changes nothing in Word, at any height; a
         // cell just merged by Merge cells before split stays one cell.
         let height = t.vertical_extent(top, ci).map_or(1, |(_, k)| k);
@@ -215,10 +279,14 @@ pub(super) fn split(s: &mut Session, v: &Value) -> CmdResult {
             continue;
         }
         if height > 1 && rows > 1 && !height.is_multiple_of(rows) {
-            return Err(CmdError::Params(format!("The number must be a divisor of {height}.")));
+            return Err(CmdError::Params(format!(
+                "The number must be a divisor of {height}."
+            )));
         }
         if !t.split_cell_grid(top, ci, cols, rows) {
-            return Err(CmdError::Failed(format!("can't split into {rows} rows: the table would get too many rows")));
+            return Err(CmdError::Failed(format!(
+                "can't split into {rows} rows: the table would get too many rows"
+            )));
         }
     }
     // The caret goes to the first part of the first cell (the top of a merged cell).
@@ -236,23 +304,44 @@ pub(super) fn split_table(s: &mut Session, _: &Value) -> CmdResult {
     let t = s.doc.table_mut(story, &tp)?;
     let tail = t.split_off(r);
     let after = tp.with_last(tp.last() + 1);
-    s.doc.insert_block(story, &after, Block::Para(Paragraph::new()))?;
-    s.doc.insert_block(story, &after.with_last(after.last() + 1), Block::Table(tail))?;
-    s.sel = Selection::caret(Pos { story, path: after, off: 0 });
+    s.doc
+        .insert_block(story, &after, Block::Para(Paragraph::new()))?;
+    s.doc.insert_block(
+        story,
+        &after.with_last(after.last() + 1),
+        Block::Table(tail),
+    )?;
+    s.sel = Selection::caret(Pos {
+        story,
+        path: after,
+        off: 0,
+    });
     sel_result(s)
 }
 
-/// Why a page break can't split the caret's table: Word has no page break in a header, footer, note or text box story, and the
-/// split would not be tracked, so it waits for Track Changes to be off (as Insert and Delete Cells' shifting forms do).
+/// Why a page break can't go at the caret, for every caller (`text.pageBreak` checks it itself, so `layout.break` and the API
+/// cannot skip the gate). Measured through Word 16 COM: `Selection.InsertBreak(wdPageBreak)` raises an error and
+/// changes nothing in a header or footer, in a footnote, endnote or comment, and in a one-line plain text control. A quote,
+/// code block or box has no page break either. In a table cell the table splits, which waits for Track Changes to be off (the
+/// split would not be tracked, as with Insert and Delete Cells' shifting forms).
 pub(crate) fn page_break_off(s: &Session) -> Option<&'static str> {
-    if s.doc.container_of(s.sel.focus.story, &s.sel.focus.path).is_some() {
+    if s.doc
+        .container_of(s.sel.focus.story, &s.sel.focus.path)
+        .is_some()
+    {
         return Some("a page break can't go in a quote, code block or box");
     }
-    s.doc.cell_of(s.sel.focus.story, &s.sel.focus.path)?;
     if s.sel.focus.story != ew_doc::StoryRef::Body {
         return Some("a page break goes in the main text");
     }
-    s.doc.settings.track_changes.then_some("a table can't split at a page break while Track Changes is on")
+    if crate::cmd::controls::refuses_paragraph(s) {
+        return Some("a page break can't go in a one-line control");
+    }
+    s.doc.cell_of(s.sel.focus.story, &s.sel.focus.path)?;
+    s.doc
+        .settings
+        .track_changes
+        .then_some("a table can't split at a page break while Track Changes is on")
 }
 
 /// Insert › Page Break (Ctrl+Enter) in a table cell, as Word does: the table splits above the caret's row and a paragraph holding

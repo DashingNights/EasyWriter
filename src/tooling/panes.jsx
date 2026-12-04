@@ -50,11 +50,14 @@ const REM = () => parseFloat(getComputedStyle(document.documentElement).fontSize
 export function PaneHost({ side }) {
   const id = useStore((s) => s.panes[side]);
   const stored = useStore((s) => (id ? s.settings?.word?.paneWidths?.[id] : null));
+  const wordView = useStore((s) => s.word?.view);
+  const sideMode = useStore((s) => s.viewsMove?.side);
   const ctx = useWordCtx();
   const [drag, setDrag] = useState(null); // the size while the edge is dragged, rem
   const start = useRef(null);
   const spec = id ? panes.get(id)?.value : null;
   if (!spec) return null;
+  if (spec.floating && (wordView === 'focus' || sideMode === 'side')) return null;
   const bottom = side === 'bottom';
   const size = drag ?? stored ?? spec.width ?? (bottom ? 14 : 18);
   const close = () => closePane(id);
@@ -76,9 +79,13 @@ export function PaneHost({ side }) {
     setDrag(null);
   };
   const Component = spec.Component;
+  const floating = !!spec.floating;
   return (
-    <aside data-pane={id} data-pane-side={side} aria-label={spec.title} style={bottom ? { height: `${size}rem` } : { width: `${size}rem` }}
-      className={`relative flex shrink-0 flex-col bg-card text-sm text-card-foreground ${bottom ? 'border-t' : side === 'left' ? 'border-r' : 'border-l'}`}>
+    <aside data-pane={id} data-pane-side={side} data-pane-floating={floating ? '' : undefined} aria-label={spec.title}
+      style={bottom ? { height: `${size}rem` } : floating ? { width: `${size}rem`, maxHeight: 'calc(100% - 19.5px)' } : { width: `${size}rem` }}
+      className={floating
+        ? `absolute top-[9.75px] bottom-[9.75px] ${side === 'right' ? 'right-[9.75px]' : 'left-[9.75px]'} z-islands flex flex-col rounded-island border bg-island text-sm text-card-foreground shadow-xl`
+        : `relative flex shrink-0 flex-col bg-card text-sm text-card-foreground ${bottom ? 'border-t' : side === 'left' ? 'border-r' : 'border-l'}`}>
       <div className="flex items-center justify-between py-1 pr-1 pl-3">
         <span className="font-medium">{spec.title}</span>
         <IconButton label={`Close ${spec.title.toLowerCase()} pane`} onMouseDown={keepFocus} onClick={close}><X /></IconButton>

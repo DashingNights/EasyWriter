@@ -7,8 +7,7 @@ use ew_doc::props::{Align, CharProps, ParaProps};
 use ew_doc::section::NumFormat;
 
 use crate::fib::{Fib, pair};
-use crate::fmt;
-use crate::sprm;
+use crate::{fmt, sprm};
 
 /// Lists (and therefore LFOs) we are willing to read.
 const MAX_LISTS: usize = 2_000;
@@ -38,10 +37,10 @@ struct RawLvl {
 /// A bullet level's character, with the 0xF000 flag bits stripped and the common
 /// Symbol/Wingdings glyphs mapped to their Unicode equivalents so every font renders them.
 fn bullet_char(c: u16) -> char {
-    match c & 0x0FFF {
-        0xB7 => '\u{2022}',        // Symbol bullet
-        0xA7 => '\u{25AA}',        // Wingdings small square
-        0x6F => '\u{25CB}',        // Symbol open circle
+    match c & 0x0fff {
+        0xb7 => '\u{2022}',        // Symbol bullet
+        0xa7 => '\u{25AA}',        // Wingdings small square
+        0x6f => '\u{25CB}',        // Symbol open circle
         0x77 | 0x78 => '\u{25CF}', // Wingdings filled circles
         other => char::from_u32(other as u32).unwrap_or('\u{2022}'),
     }
@@ -53,8 +52,11 @@ fn bullet_char(c: u16) -> char {
 /// later codes are drawn as decimal.
 fn num_format(nfc: u8) -> NumFormat {
     match nfc {
-        0xFF => NumFormat::None,
-        0x00..=0x27 => NumFormat::ALL.get(nfc as usize).copied().unwrap_or(NumFormat::Decimal),
+        0xff => NumFormat::None,
+        0x00..=0x27 => NumFormat::ALL
+            .get(nfc as usize)
+            .copied()
+            .unwrap_or(NumFormat::Decimal),
         _ => NumFormat::Decimal,
     }
 }
@@ -84,7 +86,12 @@ pub(crate) fn parse(table: &[u8], fib: &Fib, fonts: &[String]) -> Numbering {
         numbering.abstracts.push(AbstractNum {
             id: i as u32,
             name: None,
-            levels: def.levels.iter().enumerate().map(|(j, l)| level_of(l, j, fonts)).collect(),
+            levels: def
+                .levels
+                .iter()
+                .enumerate()
+                .map(|(j, l)| level_of(l, j, fonts))
+                .collect(),
             ..Default::default()
         });
     }
@@ -101,7 +108,12 @@ pub(crate) fn parse(table: &[u8], fib: &Fib, fonts: &[String]) -> Numbering {
 /// the LSTFs, so the LVLs are read past it, bounded by the stream.
 fn parse_plf_lst(table: &[u8], fc: u32) -> Vec<ListDef> {
     let at = fc as usize;
-    let Some(c_lst) = table.get(at..at.saturating_add(2)).map(|b| u16::from_le_bytes([b[0], b[1]])) else { return Vec::new() };
+    let Some(c_lst) = table
+        .get(at..at.saturating_add(2))
+        .map(|b| u16::from_le_bytes([b[0], b[1]]))
+    else {
+        return Vec::new();
+    };
     let c_lst = c_lst as usize;
     if c_lst == 0 || c_lst > MAX_LISTS {
         return Vec::new();
@@ -111,12 +123,20 @@ fn parse_plf_lst(table: &[u8], fc: u32) -> Vec<ListDef> {
     let mut counts = Vec::with_capacity(c_lst);
     for i in 0..c_lst {
         let f = at.saturating_add(2).saturating_add(i.saturating_mul(28));
-        let lsid = table.get(f..f.saturating_add(4)).map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]])).unwrap_or(-1);
+        let lsid = table
+            .get(f..f.saturating_add(4))
+            .map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .unwrap_or(-1);
         let simple = table.get(f.saturating_add(26)).copied().unwrap_or(0) & 1 != 0;
-        defs.push(ListDef { lsid, levels: Vec::new() });
+        defs.push(ListDef {
+            lsid,
+            levels: Vec::new(),
+        });
         counts.push(if simple { 1 } else { 9 });
     }
-    let mut off = at.saturating_add(2).saturating_add(c_lst.saturating_mul(28));
+    let mut off = at
+        .saturating_add(2)
+        .saturating_add(c_lst.saturating_mul(28));
     for (def, n) in defs.iter_mut().zip(counts) {
         for _ in 0..n {
             match parse_lvl(table, off) {
@@ -146,34 +166,77 @@ fn parse_lvl(table: &[u8], at: usize) -> Option<(RawLvl, usize)> {
     let cb_papx = lvlf[25] as usize;
     let mut at = at.saturating_add(28);
     // Field order in an LVL: lvlf, grpprlPapx, grpprlChpx, then the Xst.
-    let papx = table.get(at..at.saturating_add(cb_papx)).unwrap_or(&[]).to_vec();
+    let papx = table
+        .get(at..at.saturating_add(cb_papx))
+        .unwrap_or(&[])
+        .to_vec();
     at = at.saturating_add(cb_papx);
-    let chpx = table.get(at..at.saturating_add(cb_chpx)).unwrap_or(&[]).to_vec();
+    let chpx = table
+        .get(at..at.saturating_add(cb_chpx))
+        .unwrap_or(&[])
+        .to_vec();
     at = at.saturating_add(cb_chpx);
-    let cch = table.get(at..at.saturating_add(2)).map(|b| u16::from_le_bytes([b[0], b[1]])).unwrap_or(0);
+    let cch = table
+        .get(at..at.saturating_add(2))
+        .map(|b| u16::from_le_bytes([b[0], b[1]]))
+        .unwrap_or(0);
     let cch = cch.min(64) as usize;
     let chars = table.get(at.saturating_add(2)..at.saturating_add(2).saturating_add(cch * 2))?;
-    let xst: Vec<u16> = chars.as_chunks::<2>().0.iter().map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
+    let xst: Vec<u16> = chars
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|b| u16::from_le_bytes([b[0], b[1]]))
+        .collect();
     let len = 28 + cb_chpx + cb_papx + 2 + cch * 2;
-    Some((RawLvl { start: start.min(0x7FFF), nfc, jc: jc_flags & 3, flags: jc_flags, ixch_follow, rgbxch_nums, papx, chpx, xst }, len))
+    Some((
+        RawLvl {
+            start: start.min(0x7fff),
+            nfc,
+            jc: jc_flags & 3,
+            flags: jc_flags,
+            ixch_follow,
+            rgbxch_nums,
+            papx,
+            chpx,
+            xst,
+        },
+        len,
+    ))
 }
 
 /// `PlfLfo`: lfoMac u32, then lfoMac × LFO (16 bytes), then lfoMac × LFOData in parallel.
 /// Each LFOData is a CP (skipped) followed by clfolvl × LFOLVL (8 bytes + optional LVL).
-fn parse_plf_lfo(table: &[u8], fc: u32, defs: &[ListDef], numbering: &mut Numbering, fonts: &[String]) {
+fn parse_plf_lfo(
+    table: &[u8],
+    fc: u32,
+    defs: &[ListDef],
+    numbering: &mut Numbering,
+    fonts: &[String],
+) {
     let at = fc as usize;
-    let Some(lfo_mac) = table.get(at..at.saturating_add(4)).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])) else { return };
+    let Some(lfo_mac) = table
+        .get(at..at.saturating_add(4))
+        .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    else {
+        return;
+    };
     let lfo_mac = lfo_mac.min(MAX_LISTS as u32) as usize;
     let mut lsids = Vec::with_capacity(lfo_mac);
     let mut clfolvls = Vec::with_capacity(lfo_mac);
     for i in 0..lfo_mac {
         let f = at.saturating_add(4).saturating_add(i.saturating_mul(16));
-        let lsid = table.get(f..f.saturating_add(4)).map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]])).unwrap_or(-1);
+        let lsid = table
+            .get(f..f.saturating_add(4))
+            .map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .unwrap_or(-1);
         let clfolvl = table.get(f.saturating_add(12)).copied().unwrap_or(0);
         lsids.push(lsid);
         clfolvls.push(clfolvl);
     }
-    let mut off = at.saturating_add(4).saturating_add(lfo_mac.saturating_mul(16));
+    let mut off = at
+        .saturating_add(4)
+        .saturating_add(lfo_mac.saturating_mul(16));
     for (i, (&lsid, &clfolvl)) in lsids.iter().zip(&clfolvls).enumerate() {
         let Some(def) = defs.iter().position(|d| d.lsid == lsid) else {
             // Keep the LFOData walk in step even for unknown lists.
@@ -185,10 +248,12 @@ fn parse_plf_lfo(table: &[u8], fc: u32, defs: &[ListDef], numbering: &mut Number
         let mut overrides = Vec::new();
         off = off.saturating_add(4);
         for _ in 0..(clfolvl as usize).min(MAX_LFO_LVL) {
-            let Some(hdr) = table.get(off..off.saturating_add(8)) else { break };
+            let Some(hdr) = table.get(off..off.saturating_add(8)) else {
+                break;
+            };
             let i_start = u32::from_le_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]);
             let flags = hdr[4];
-            let lvl = (flags & 0x0F) as usize;
+            let lvl = (flags & 0x0f) as usize;
             let f_start = flags & 0x10 != 0;
             let f_fmt = flags & 0x20 != 0;
             off = off.saturating_add(8);
@@ -203,7 +268,7 @@ fn parse_plf_lfo(table: &[u8], fc: u32, defs: &[ListDef], numbering: &mut Number
                 }
             }
             if f_start {
-                start_overrides.push((lvl as u8, i_start.min(0x7FFF)));
+                start_overrides.push((lvl as u8, i_start.min(0x7fff)));
             }
             if let Some(l) = fmt_lvl {
                 overrides.push((lvl, l));
@@ -218,24 +283,40 @@ fn parse_plf_lfo(table: &[u8], fc: u32, defs: &[ListDef], numbering: &mut Number
         } else {
             // A formatting override replaces whole levels: give the LFO its own abstract
             // built from the base levels with the overrides applied.
-            let mut levels = numbering.abstracts.get(def).map(|a| a.levels.clone()).unwrap_or_default();
+            let mut levels = numbering
+                .abstracts
+                .get(def)
+                .map(|a| a.levels.clone())
+                .unwrap_or_default();
             for (lvl, raw) in overrides {
                 if let Some(slot) = levels.get_mut(lvl) {
                     *slot = level_of(&raw, lvl, fonts);
                 }
             }
             let id = numbering.abstracts.len() as u32;
-            numbering.abstracts.push(AbstractNum { id, name: None, levels, ..Default::default() });
+            numbering.abstracts.push(AbstractNum {
+                id,
+                name: None,
+                levels,
+                ..Default::default()
+            });
             id
         };
-        numbering.nums.push(Num { id: (i + 1) as u32, abstract_id, start_overrides, ..Default::default() });
+        numbering.nums.push(Num {
+            id: (i + 1) as u32,
+            abstract_id,
+            start_overrides,
+            ..Default::default()
+        });
     }
 }
 
 /// Advance past `n` LFOLVLs whose bodies we do not need; bounded and best-effort.
 fn skip_lfodatas(table: &[u8], mut off: usize, n: u8) -> usize {
     for _ in 0..n {
-        let Some(hdr) = table.get(off..off.saturating_add(8)) else { return off };
+        let Some(hdr) = table.get(off..off.saturating_add(8)) else {
+            return off;
+        };
         let f_fmt = hdr[4] & 0x20 != 0;
         off = off.saturating_add(8);
         if f_fmt && let Some((_, len)) = parse_lvl(table, off) {
@@ -268,8 +349,14 @@ fn level_of(l: &RawLvl, lvl_index: usize, fonts: &[String]) -> Level {
             fmt::apply_para(&mut props, &prl);
         }
     }
-    let indent = props.indent_left.unwrap_or(18.0 * (lvl_index as f32 + 1.0)).clamp(0.0, 1000.0);
-    let hanging = props.indent_first.map(|f| (-f).clamp(0.0, 1000.0)).unwrap_or(18.0);
+    let indent = props
+        .indent_left
+        .unwrap_or(18.0 * (lvl_index as f32 + 1.0))
+        .clamp(0.0, 1000.0);
+    let hanging = props
+        .indent_first
+        .map(|f| (-f).clamp(0.0, 1000.0))
+        .unwrap_or(18.0);
     let mut chr = CharProps::default();
     let base = chr.clone();
     for prl in sprm::iter(&l.chpx) {

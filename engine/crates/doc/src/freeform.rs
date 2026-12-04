@@ -43,7 +43,7 @@ impl InkTool {
         match self {
             InkTool::Pen => crate::props::Rgb(0, 0, 0),
             InkTool::Pencil => crate::props::Rgb(0x59, 0x59, 0x59),
-            InkTool::Highlighter => crate::props::Rgb(0xFF, 0xFF, 0x00),
+            InkTool::Highlighter => crate::props::Rgb(0xff, 0xff, 0x00),
         }
     }
     /// The width a new stroke gets, points.
@@ -113,7 +113,10 @@ impl EditNode {
     /// {at, cIn?, cOut?, kind}, its numbers an f32's own shortest digits (as the stored form writes them): what commands
     /// give and take. Through the text, since `serde_json::to_value` widens an f32 (4.086914039611816 for 4.086914).
     pub fn to_json(&self) -> serde_json::Value {
-        serde_json::to_string(self).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+        serde_json::to_string(self)
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default()
     }
 
     /// A node from {at, cIn?, cOut?, kind?}: None without a finite `at` or with a kind it does not know; a handle that does
@@ -128,20 +131,64 @@ impl EditNode {
             None | Some(serde_json::Value::Null) => NodeKind::default(),
             Some(k) => NodeKind::deserialize(k).ok()?,
         };
-        Some(EditNode { at: point("at")?, c_in: point("cIn"), c_out: point("cOut"), kind })
+        Some(EditNode {
+            at: point("at")?,
+            c_in: point("cIn"),
+            c_out: point("cOut"),
+            kind,
+        })
     }
 }
 
-/// Reads `ShapeExtra::edit_paths`: a path or node that does not read is left out (Edit Points then shows the freeform's own
+/// `paths`, in a space of `size` (a zero side takes the frame's own), mapped onto the frame `[x, y, w, h]` (page points).
+pub fn placed(size: [f32; 2], paths: &[FreePath], frame: [f32; 4]) -> Vec<(Vec<[f32; 2]>, bool)> {
+    let [x, y, fw, fh] = frame;
+    let sx = if size[0] > 0.0 { fw / size[0] } else { 1.0 };
+    let sy = if size[1] > 0.0 { fh / size[1] } else { 1.0 };
+    let (sx, sy) = (
+        if sx.is_finite() { sx } else { 1.0 },
+        if sy.is_finite() { sy } else { 1.0 },
+    );
+    paths
+        .iter()
+        .take(MAX_PATHS)
+        .map(|p| {
+            (
+                p.pts
+                    .iter()
+                    .take(MAX_POINTS)
+                    .map(|[px, py]| [x + px * sx, y + py * sy])
+                    .collect(),
+                p.closed,
+            )
+        })
+        .collect()
+}
+
+/// Reads `LegacyExtra::edit_paths`: a path or node that does not read is left out (Edit Points then shows the freeform's own
 /// points, as for any freeform it did not make), and at most [`MAX_PATHS`] paths of [`MAX_POINTS`] nodes are kept.
-pub(crate) fn read_edit_paths<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<EditPath>, D::Error> {
+pub(crate) fn read_edit_paths<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<EditPath>, D::Error> {
     use serde_json::Value;
     let v = Value::deserialize(d)?;
     let path = |p: &Value| EditPath {
-        nodes: p.get("nodes").and_then(Value::as_array).into_iter().flatten().take(MAX_POINTS).filter_map(EditNode::from_json).collect(),
+        nodes: p
+            .get("nodes")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .take(MAX_POINTS)
+            .filter_map(EditNode::from_json)
+            .collect(),
         closed: p.get("closed").and_then(Value::as_bool).unwrap_or(false),
     };
-    Ok(v.as_array().into_iter().flatten().take(MAX_PATHS).map(path).collect())
+    Ok(v.as_array()
+        .into_iter()
+        .flatten()
+        .take(MAX_PATHS)
+        .map(path)
+        .collect())
 }
 
 /// Straight pieces a curve of an [`EditPath`] is drawn with.
@@ -156,7 +203,11 @@ impl EditPath {
         if let Some(first) = self.nodes.first() {
             pts.push(first.at);
         }
-        let sides = if self.closed && n > 2 { n } else { n.saturating_sub(1) };
+        let sides = if self.closed && n > 2 {
+            n
+        } else {
+            n.saturating_sub(1)
+        };
         for i in 0..sides {
             let (a, b) = (self.nodes[i], self.nodes[(i + 1) % n]);
             let last = i + 1 == n; // the closing side
@@ -177,7 +228,10 @@ impl EditPath {
                 pts.push([0, 1].map(|j| c0 * a.at[j] + c1 * p1[j] + c2 * p2[j] + c3 * b.at[j]));
             }
         }
-        FreePath { pts, closed: self.closed && n > 2 }
+        FreePath {
+            pts,
+            closed: self.closed && n > 2,
+        }
     }
 }
 
@@ -204,23 +258,48 @@ pub struct Freeform {
 
 impl Default for Freeform {
     fn default() -> Self {
-        Freeform { w: 0.0, h: 0.0, paths: Vec::new(), alpha: 1.0, ink: None, order: None }
+        Freeform {
+            w: 0.0,
+            h: 0.0,
+            paths: Vec::new(),
+            alpha: 1.0,
+            ink: None,
+            order: None,
+        }
     }
 }
 
 impl Freeform {
     /// An ink stroke through `pts` (shape-local points, already in the `w` × `h` frame).
     pub fn ink(tool: InkTool, w: f32, h: f32, pts: Vec<[f32; 2]>) -> Freeform {
-        Freeform { w, h, paths: vec![FreePath { pts, closed: false }], alpha: tool.alpha(), ink: Some(tool), order: None }.sanitized()
+        Freeform {
+            w,
+            h,
+            paths: vec![FreePath { pts, closed: false }],
+            alpha: tool.alpha(),
+            ink: Some(tool),
+            order: None,
+        }
+        .sanitized()
     }
 
     /// The same geometry with non-finite points dropped, coordinates clamped, the counts capped
     /// and the opacity in 0–1: safe to draw whatever file or command it came from.
     pub fn sanitized(mut self) -> Freeform {
-        let fin = |v: f32| if v.is_finite() { v.clamp(-MAX_COORD, MAX_COORD) } else { 0.0 };
+        let fin = |v: f32| {
+            if v.is_finite() {
+                v.clamp(-MAX_COORD, MAX_COORD)
+            } else {
+                0.0
+            }
+        };
         self.w = fin(self.w).max(0.0);
         self.h = fin(self.h).max(0.0);
-        self.alpha = if self.alpha.is_finite() { self.alpha.clamp(0.0, 1.0) } else { 1.0 };
+        self.alpha = if self.alpha.is_finite() {
+            self.alpha.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
         self.paths.truncate(MAX_PATHS);
         for p in &mut self.paths {
             p.pts.retain(|[x, y]| x.is_finite() && y.is_finite());
@@ -240,49 +319,56 @@ impl Freeform {
     /// The paths mapped onto a frame at (`x`, `y`) of size `fw` × `fh` (page points). A zero
     /// coordinate space takes the frame's own size.
     pub fn placed(&self, x: f32, y: f32, fw: f32, fh: f32) -> Vec<(Vec<[f32; 2]>, bool)> {
-        let sx = if self.w > 0.0 { fw / self.w } else { 1.0 };
-        let sy = if self.h > 0.0 { fh / self.h } else { 1.0 };
-        let (sx, sy) = (if sx.is_finite() { sx } else { 1.0 }, if sy.is_finite() { sy } else { 1.0 });
-        self.paths
-            .iter()
-            .take(MAX_PATHS)
-            .map(|p| (p.pts.iter().take(MAX_POINTS).map(|[px, py]| [x + px * sx, y + py * sy]).collect(), p.closed))
-            .collect()
+        placed([self.w, self.h], &self.paths, [x, y, fw, fh])
     }
 
     /// Distance from (`px`, `py`) to the nearest path of this freeform placed on a frame at
     /// (`x`, `y`), `fw` × `fh` (page points); `None` when it has no points.
     pub fn distance(&self, x: f32, y: f32, fw: f32, fh: f32, px: f32, py: f32) -> Option<f32> {
-        let mut best: Option<f32> = None;
-        for (pts, closed) in self.placed(x, y, fw, fh) {
-            let n = pts.len();
-            let segs = if closed && n > 2 { n } else { n.saturating_sub(1) };
-            let mut consider = |a: [f32; 2], b: [f32; 2]| {
-                let d = seg_distance(a, b, [px, py]);
-                if d.is_finite() && best.is_none_or(|bd| d < bd) {
-                    best = Some(d);
-                }
-            };
-            if n == 1
-                && let Some(a) = pts.first()
-            {
-                consider(*a, *a);
+        distance([self.w, self.h], &self.paths, [x, y, fw, fh], [px, py])
+    }
+}
+
+/// Distance from `p` to the nearest of `paths` (in a space of `size`) placed on the frame `[x, y, w, h]` (page points);
+/// `None` when they hold no point.
+pub fn distance(size: [f32; 2], paths: &[FreePath], frame: [f32; 4], p: [f32; 2]) -> Option<f32> {
+    let mut best: Option<f32> = None;
+    for (pts, closed) in placed(size, paths, frame) {
+        let n = pts.len();
+        let segs = if closed && n > 2 {
+            n
+        } else {
+            n.saturating_sub(1)
+        };
+        let mut consider = |a: [f32; 2], b: [f32; 2]| {
+            let d = seg_distance(a, b, p);
+            if d.is_finite() && best.is_none_or(|bd| d < bd) {
+                best = Some(d);
             }
-            for i in 0..segs {
-                if let (Some(a), Some(b)) = (pts.get(i), pts.get((i + 1) % n)) {
-                    consider(*a, *b);
-                }
+        };
+        if n == 1
+            && let Some(a) = pts.first()
+        {
+            consider(*a, *a);
+        }
+        for i in 0..segs {
+            if let (Some(a), Some(b)) = (pts.get(i), pts.get((i + 1) % n)) {
+                consider(*a, *b);
             }
         }
-        best
     }
+    best
 }
 
 /// Distance from `p` to the segment `a`–`b`.
 fn seg_distance(a: [f32; 2], b: [f32; 2], p: [f32; 2]) -> f32 {
     let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
     let len2 = dx * dx + dy * dy;
-    let t = if len2 > 0.0 { (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2).clamp(0.0, 1.0) } else { 0.0 };
+    let t = if len2 > 0.0 {
+        (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     let (cx, cy) = (a[0] + t * dx, a[1] + t * dy);
     ((p[0] - cx).powi(2) + (p[1] - cy).powi(2)).sqrt()
 }
@@ -293,9 +379,22 @@ mod tests {
 
     #[test]
     fn hostile_geometry_is_sanitized() {
-        let mut pts = vec![[f32::NAN, 1.0], [2.0, f32::INFINITY], [1.0, 2.0], [1e30, -1e30]];
+        let mut pts = vec![
+            [f32::NAN, 1.0],
+            [2.0, f32::INFINITY],
+            [1.0, 2.0],
+            [1e30, -1e30],
+        ];
         pts.extend(std::iter::repeat_n([3.0, 3.0], MAX_POINTS * 2));
-        let f = Freeform { w: f32::NAN, h: -4.0, paths: vec![FreePath { pts, closed: false }], alpha: 7.0, ink: None, order: None }.sanitized();
+        let f = Freeform {
+            w: f32::NAN,
+            h: -4.0,
+            paths: vec![FreePath { pts, closed: false }],
+            alpha: 7.0,
+            ink: None,
+            order: None,
+        }
+        .sanitized();
         assert_eq!((f.w, f.h, f.alpha), (0.0, 0.0, 1.0));
         let p = &f.paths[0].pts;
         assert_eq!(p.len(), MAX_POINTS);
@@ -305,8 +404,14 @@ mod tests {
 
     #[test]
     fn an_edit_path_flattens_its_curves_and_keeps_straight_sides() {
-        let node = |x: f32, y: f32| EditNode { at: [x, y], ..Default::default() };
-        let mut p = EditPath { nodes: vec![node(0.0, 0.0), node(30.0, 0.0), node(30.0, 30.0)], closed: true };
+        let node = |x: f32, y: f32| EditNode {
+            at: [x, y],
+            ..Default::default()
+        };
+        let mut p = EditPath {
+            nodes: vec![node(0.0, 0.0), node(30.0, 0.0), node(30.0, 30.0)],
+            closed: true,
+        };
         assert_eq!(p.flatten().pts, vec![[0.0, 0.0], [30.0, 0.0], [30.0, 30.0]]);
         // A curve out of the first point: CURVE_STEPS points ending at the second, which the closed path then joins.
         p.nodes[0].c_out = Some([10.0, -10.0]);
@@ -314,7 +419,11 @@ mod tests {
         let f = p.flatten();
         assert_eq!(f.pts.len(), 1 + CURVE_STEPS + 1);
         assert_eq!(f.pts[CURVE_STEPS], [30.0, 0.0]);
-        assert!(f.pts[CURVE_STEPS / 2][1] < -5.0, "the curve bows out: {:?}", f.pts[CURVE_STEPS / 2]);
+        assert!(
+            f.pts[CURVE_STEPS / 2][1] < -5.0,
+            "the curve bows out: {:?}",
+            f.pts[CURVE_STEPS / 2]
+        );
         assert!(f.closed);
     }
 
@@ -328,7 +437,10 @@ mod tests {
         let paths = read_edit_paths(&v).unwrap();
         let n = &paths[0].nodes;
         assert_eq!(n.len(), 3, "{n:?}");
-        assert_eq!((n[0].at, n[0].c_in, n[0].c_out, n[0].kind), ([1.0, 2.0], None, Some([3.0, 4.0]), NodeKind::Smooth));
+        assert_eq!(
+            (n[0].at, n[0].c_in, n[0].c_out, n[0].kind),
+            ([1.0, 2.0], None, Some([3.0, 4.0]), NodeKind::Smooth)
+        );
         assert_eq!((n[1].c_in, n[1].c_out), (None, Some([8.0, 9.0])));
         assert_eq!((n[2].at, n[2].c_out), ([10.0, 11.0], None));
     }
@@ -337,8 +449,14 @@ mod tests {
     fn serde_writes_some_coordinates_in_the_other_notation_since_version_9() {
         // Version 8's hand-written form wrote an f32 through f64 (`[1e-6,10000000000000.0]` for these); serde writes an
         // f32's own notation, decimal from 1e-6 and exponent from 1e13 (1e+13). Both read back as the same f32.
-        let n = EditNode { at: [1e-6, 1e13], ..Default::default() };
-        assert_eq!(serde_json::to_string(&n).unwrap(), r#"{"at":[0.000001,1e+13],"kind":"corner"}"#);
+        let n = EditNode {
+            at: [1e-6, 1e13],
+            ..Default::default()
+        };
+        assert_eq!(
+            serde_json::to_string(&n).unwrap(),
+            r#"{"at":[0.000001,1e+13],"kind":"corner"}"#
+        );
         assert_eq!(EditNode::from_json(&n.to_json()), Some(n));
     }
 
@@ -346,7 +464,13 @@ mod tests {
     fn distance_to_a_stroke_scales_with_its_frame() {
         let f = Freeform::ink(InkTool::Pen, 10.0, 10.0, vec![[0.0, 0.0], [10.0, 0.0]]);
         // Frame twice the size at (100, 100): the stroke runs from (100,100) to (120,100).
-        assert_eq!(f.distance(100.0, 100.0, 20.0, 20.0, 110.0, 103.0), Some(3.0));
-        assert_eq!(Freeform::default().distance(0.0, 0.0, 1.0, 1.0, 0.0, 0.0), None);
+        assert_eq!(
+            f.distance(100.0, 100.0, 20.0, 20.0, 110.0, 103.0),
+            Some(3.0)
+        );
+        assert_eq!(
+            Freeform::default().distance(0.0, 0.0, 1.0, 1.0, 0.0, 0.0),
+            None
+        );
     }
 }

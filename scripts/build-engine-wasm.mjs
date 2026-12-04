@@ -24,6 +24,7 @@ import { fileURLToPath } from 'node:url';
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const src = path.join(root, 'engine');
 const presets = path.join(root, 'src', 'vendor', 'ooxml-presets');
+const fontCatalogue = path.join(root, 'src', 'vendor', 'fonts', 'catalogue.txt');
 const out = path.join(root, 'src', 'engine', 'wasm');
 const stampFile = path.join(out, 'STAMP');
 /** The build cache: one folder per source hash with ew.js, ew_bg.wasm, and ew_bg.full.wasm, the same module with its name
@@ -70,7 +71,11 @@ export function sources(dir) {
 
 /** The engine's sources: engine/, and src/vendor/ooxml-presets, which the docx crate compiles in (its build.rs), as
  * ../src/vendor/ooxml-presets/..., so freshen finds them from src too. */
-export const engineSources = () => [...sources(src), ...sources(presets).map(([f, bytes]) => [`../src/vendor/ooxml-presets/${f}`, bytes])];
+export const engineSources = () => [
+  ...sources(src),
+  ...sources(presets).map(([f, bytes]) => [`../src/vendor/ooxml-presets/${f}`, bytes]),
+  ['../src/vendor/fonts/catalogue.txt', Buffer.from(fs.readFileSync(fontCatalogue).toString('latin1').replaceAll('\r\n', '\n'), 'latin1')],
+];
 
 /** One hash over the sources under `dir` (the engine's for src): STAMP's, the cache's key and buildStamp's. */
 export function sourceHash(dir = src, files = dir === src ? engineSources() : sources(dir)) {

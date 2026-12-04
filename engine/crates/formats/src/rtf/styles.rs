@@ -4,7 +4,11 @@ use super::{Fmt, Kind, ListInfo, Para, Reader, model};
 
 impl Reader {
     pub(super) fn commit_style(&mut self) {
-        let name = std::mem::take(&mut self.style_name).trim().trim_end_matches(';').trim().to_string();
+        let name = std::mem::take(&mut self.style_name)
+            .trim()
+            .trim_end_matches(';')
+            .trim()
+            .to_string();
         let def = std::mem::take(&mut self.style_def_cur);
         if self.styles.len() < 4096 {
             self.styles.insert(self.style_cur, name);
@@ -25,7 +29,9 @@ impl Reader {
                 break;
             }
             seen.push(i);
-            let Some(d) = self.style_defs.get(&i) else { break };
+            let Some(d) = self.style_defs.get(&i) else {
+                break;
+            };
             out.bold = out.bold.or(d.bold);
             out.italic = out.italic.or(d.italic);
             out.size = out.size.or(d.size);
@@ -58,8 +64,15 @@ impl Reader {
 
     /// The paragraph kind `st`'s style names, if it names one.
     pub(super) fn style_kind(&self, st: &St) -> Option<Kind> {
-        let name = self.styles.get(&st.style).map(|s| s.to_ascii_lowercase()).unwrap_or_default();
-        if let Some(n) = name.strip_prefix("heading").and_then(|r| r.trim().parse::<u8>().ok()) {
+        let name = self
+            .styles
+            .get(&st.style)
+            .map(|s| s.to_ascii_lowercase())
+            .unwrap_or_default();
+        if let Some(n) = name
+            .strip_prefix("heading")
+            .and_then(|r| r.trim().parse::<u8>().ok())
+        {
             return Some(Kind::Heading(n.clamp(1, 6)));
         }
         if st.style != 0 {
@@ -93,8 +106,14 @@ impl Reader {
         if let Some(ls) = st.ls {
             let list = self.overrides.get(&ls).and_then(|id| self.lists.get(id));
             let lv = st.ilvl.min(8);
-            let ordered = list.and_then(|l| l.get(lv as usize).copied()).unwrap_or(false);
-            p.list = Some(ListInfo { ordered, level: lv, start: 1 });
+            let ordered = list
+                .and_then(|l| l.get(lv as usize).copied())
+                .unwrap_or(false);
+            p.list = Some(ListInfo {
+                ordered,
+                level: lv,
+                start: 1,
+            });
         }
         p
     }
@@ -104,10 +123,24 @@ impl Reader {
 /// stylesheet and paragraph properties set it.
 pub(super) fn style_fmt(kind: Kind) -> Fmt {
     match kind {
-        Kind::Heading(n) => Fmt { bold: true, size: HEAD_SIZES.get(usize::from(n.clamp(1, 6)) - 1).copied(), ..Default::default() },
-        Kind::Title => Fmt { size: Some(28.0), ..Default::default() },
-        Kind::Quote => Fmt { italic: true, ..Default::default() },
-        Kind::Code => Fmt { code: true, size: Some(10.0), ..Default::default() },
+        Kind::Heading(n) => Fmt {
+            bold: true,
+            size: HEAD_SIZES.get(usize::from(n.clamp(1, 6)) - 1).copied(),
+            ..Default::default()
+        },
+        Kind::Title => Fmt {
+            size: Some(28.0),
+            ..Default::default()
+        },
+        Kind::Quote => Fmt {
+            italic: true,
+            ..Default::default()
+        },
+        Kind::Code => Fmt {
+            code: true,
+            size: Some(10.0),
+            ..Default::default()
+        },
         Kind::Normal | Kind::Rule => Fmt::default(),
     }
 }
@@ -257,9 +290,18 @@ fn spacing(st: &St) -> model::Spacing {
         Some(LineSpacing::Exactly(pt(sl.saturating_neg()).max(1.0)))
     } else if st.slmult {
         // \sl240\slmult1 is single spacing.
-        Some(LineSpacing::Multiple((sl as f32 / 240.0).clamp(0.06, 132.0)))
+        Some(LineSpacing::Multiple(
+            (sl as f32 / 240.0).clamp(0.06, 132.0),
+        ))
     } else {
         Some(LineSpacing::AtLeast(pt(sl)))
     };
-    model::Spacing { before: gap(st.sb), after: gap(st.sa), line, left: st.li.map(pt), right: st.ri.map(pt), first: st.fi.map(pt) }
+    model::Spacing {
+        before: gap(st.sb),
+        after: gap(st.sa),
+        line,
+        left: st.li.map(pt),
+        right: st.ri.map(pt),
+        first: st.fi.map(pt),
+    }
 }

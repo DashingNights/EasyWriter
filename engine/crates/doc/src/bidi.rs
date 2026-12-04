@@ -19,7 +19,7 @@ pub fn is_rtl_script(c: char) -> bool {
 /// A character Word formats with the complex-script properties (`w:cs` font, `w:szCs`, `w:bCs`,
 /// `w:iCs`): right-to-left scripts, the Indic scripts, Thai and Lao.
 pub fn is_complex_script(c: char) -> bool {
-    is_rtl_script(c) || matches!(u32::from(c), 0x0900..=0x0EFF)
+    is_rtl_script(c) || matches!(u32::from(c), 0x0900..=0x0eff)
 }
 
 /// A character that belongs to a word for word selection and Ctrl+arrow movement: letters,
@@ -67,13 +67,22 @@ mod tests {
         assert!("سلام".chars().all(is_rtl_script));
         assert!("پچژگکی".chars().all(is_rtl_script));
         assert!("۰۱۲۳۴۵۶۷۸۹".chars().all(is_rtl_script));
-        assert!(is_rtl_script('\u{064E}'), "fatha (a combining mark) is Arabic script");
+        assert!(
+            is_rtl_script('\u{064E}'),
+            "fatha (a combining mark) is Arabic script"
+        );
         assert!("שלום".chars().all(is_rtl_script));
         assert!(!"Hello 123".chars().any(is_rtl_script));
-        assert!(!is_rtl_script('\u{200C}'), "ZWNJ is a format character, not a letter");
+        assert!(
+            !is_rtl_script('\u{200C}'),
+            "ZWNJ is a format character, not a letter"
+        );
         assert!(is_complex_script('क') && !is_rtl_script('क'));
         assert!(has_rtl("Word ورد 2024") && !has_rtl("Word 2024"));
-        assert!("می‌خواهم".chars().all(is_word_char), "ZWNJ is inside the word");
+        assert!(
+            "می‌خواهم".chars().all(is_word_char),
+            "ZWNJ is inside the word"
+        );
         assert!("کِتاب".chars().all(is_word_char), "so are harakat");
         assert!(!is_word_char(' ') && !is_word_char('،'));
         assert!(first_strong_is_rtl("سلام"));

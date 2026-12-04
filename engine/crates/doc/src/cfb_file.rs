@@ -10,7 +10,9 @@ pub struct Compound<'a>(cfb::CompoundFile<Cursor<&'a [u8]>>);
 impl<'a> Compound<'a> {
     /// Open the compound file in `bytes`; the error is `cfb`'s own message.
     pub fn open(bytes: &'a [u8]) -> Result<Compound<'a>, String> {
-        cfb::CompoundFile::open(Cursor::new(bytes)).map(Compound).map_err(|e| e.to_string())
+        cfb::CompoundFile::open(Cursor::new(bytes))
+            .map(Compound)
+            .map_err(|e| e.to_string())
     }
 
     /// Is there a stream at `path` (`/Workbook`)?
@@ -23,7 +25,9 @@ impl<'a> Compound<'a> {
     pub fn read(&mut self, path: &str, cap: u64) -> Result<Vec<u8>, String> {
         let s = self.0.open_stream(path).map_err(|e| e.to_string())?;
         let mut v = Vec::new();
-        s.take(cap.saturating_add(1)).read_to_end(&mut v).map_err(|e| e.to_string())?;
+        s.take(cap.saturating_add(1))
+            .read_to_end(&mut v)
+            .map_err(|e| e.to_string())?;
         Ok(v)
     }
 }

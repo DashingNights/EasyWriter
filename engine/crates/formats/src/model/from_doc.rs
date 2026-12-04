@@ -1,15 +1,21 @@
-use super::types::{Cell, FBlock, FTable, Flow, Fmt, FmtChange, Img, Inline, Kind, ListInfo, MAX_DEPTH, Meta, Para, RevMark, Spacing};
+use super::types::{
+    Cell, FBlock, FTable, Flow, Fmt, FmtChange, Img, Inline, Kind, ListInfo, MAX_DEPTH, Meta, Para,
+    RevMark, Spacing,
+};
 use super::{
-    Arc, Block, Blocks, CharProps, ContainerRole, Document, InlineObject, NumFormat, OBJ, PAGE_BREAK, ParaProps, Paragraph, StyleKind, Table, TextColor,
-    Underline,
-    VMerge, VertAlign,
+    Arc, Block, Blocks, CharProps, ContainerRole, Document, InlineObject, NumFormat, OBJ,
+    PAGE_BREAK, ParaProps, Paragraph, StyleKind, Table, TextColor, Underline, VMerge, VertAlign,
 };
 
 pub(super) fn uses_kind(blocks: &[FBlock], k: Kind, depth: usize) -> bool {
     depth <= MAX_DEPTH
         && blocks.iter().any(|b| match b {
             FBlock::Para(p) => p.kind == k,
-            FBlock::Table(t) => t.rows.iter().flatten().any(|c| uses_kind(&c.blocks, k, depth + 1)),
+            FBlock::Table(t) => t
+                .rows
+                .iter()
+                .flatten()
+                .any(|c| uses_kind(&c.blocks, k, depth + 1)),
         })
 }
 
@@ -19,15 +25,28 @@ pub(super) fn uses_kind(blocks: &[FBlock], k: Kind, depth: usize) -> bool {
 /// Is this a monospace family name?
 pub fn is_mono(font: &str) -> bool {
     let f = font.to_ascii_lowercase();
-    f.contains("courier") || f.contains("mono") || f.contains("consolas") || f.contains("menlo") || f.contains("code") || f == "monaco"
+    f.contains("courier")
+        || f.contains("mono")
+        || f.contains("consolas")
+        || f.contains("menlo")
+        || f.contains("code")
+        || f == "monaco"
 }
 
 fn is_code_style(doc: &Document, id: &str) -> bool {
     let names = |s: &str| {
         let l = s.to_ascii_lowercase().replace([' ', '-', '_'], "");
-        l == "code" || l.contains("preformatted") || l == "plaintext" || l == "codeblock" || l == "sourcecode"
+        l == "code"
+            || l.contains("preformatted")
+            || l == "plaintext"
+            || l == "codeblock"
+            || l == "sourcecode"
     };
-    doc.styles.chain(id).iter().any(|s| names(&s.id) || names(&s.name)) || names(id)
+    doc.styles
+        .chain(id)
+        .iter()
+        .any(|s| names(&s.id) || names(&s.name))
+        || names(id)
 }
 
 /// Character formatting from a run's character style chain plus direct formatting (the
@@ -64,7 +83,11 @@ fn fmt_of(doc: &Document, cp: &CharProps, in_code: bool) -> Fmt {
             _ => None,
         },
         size: e.size,
-        font: if code || in_code { None } else { e.shown_font().map(Arc::from) },
+        font: if code || in_code {
+            None
+        } else {
+            e.shown_font().map(Arc::from)
+        },
         background: e.highlight.and_then(|h| h.rgb()).or(e.shading),
         ins: None,
         del: None,
@@ -74,12 +97,22 @@ fn fmt_of(doc: &Document, cp: &CharProps, in_code: bool) -> Fmt {
 
 /// Revision `i` as a flow mark (unknown author and date when there is none).
 fn rev_mark(doc: &Document, i: u32) -> RevMark {
-    doc.revisions.get(i as usize).map(|r| RevMark { author: r.author.clone(), date: r.date.clone(), id: Some(i) }).unwrap_or_default()
+    doc.revisions
+        .get(&i)
+        .map(|r| RevMark {
+            author: r.author.clone(),
+            date: r.date.clone(),
+            id: Some(i),
+        })
+        .unwrap_or_default()
 }
 
 /// The insertion and deletion `cp` tracks, as flow marks.
 fn rev_marks(doc: &Document, cp: &CharProps) -> (Option<RevMark>, Option<RevMark>) {
-    (cp.ins.map(|i| rev_mark(doc, i)), cp.del.map(|i| rev_mark(doc, i)))
+    (
+        cp.ins.map(|i| rev_mark(doc, i)),
+        cp.del.map(|i| rev_mark(doc, i)),
+    )
 }
 
 /// Paragraph kind and list membership of a document paragraph.
@@ -97,18 +130,32 @@ fn props_kind(doc: &Document, props: &ParaProps, blank: bool) -> (Kind, Option<L
         Kind::Heading((l + 1).min(6))
     } else if doc.styles.chain(style).iter().any(|s| s.id == "Title") {
         Kind::Title
-    } else if doc.styles.chain(style).iter().any(|s| s.id == "Quote" || s.id == "IntenseQuote") {
+    } else if doc
+        .styles
+        .chain(style)
+        .iter()
+        .any(|s| s.id == "Quote" || s.id == "IntenseQuote")
+    {
         Kind::Quote
     } else if is_code_style(doc, style) {
         Kind::Code
-    } else if blank && rp.borders.and_then(|b| b.bottom).is_some_and(|b| b.is_visible()) {
+    } else if blank
+        && rp
+            .borders
+            .and_then(|b| b.bottom)
+            .is_some_and(|b| b.is_visible())
+    {
         Kind::Rule
     } else {
         Kind::Normal
     };
     let list = rp.numbering.and_then(|n| {
         let lv = doc.numbering.level(n.num, n.level)?;
-        Some(ListInfo { ordered: !matches!(lv.format, NumFormat::Bullet | NumFormat::None), level: n.level.min(8), start: lv.start })
+        Some(ListInfo {
+            ordered: !matches!(lv.format, NumFormat::Bullet | NumFormat::None),
+            level: n.level.min(8),
+            start: lv.start,
+        })
     });
     (kind, list)
 }
@@ -120,7 +167,12 @@ fn media_ext(key: &str, data: &[u8]) -> String {
         Ok(image::ImageFormat::Gif) => "gif".into(),
         Ok(image::ImageFormat::WebP) => "webp".into(),
         Ok(image::ImageFormat::Bmp) => "bmp".into(),
-        _ => key.rsplit('.').next().filter(|e| e.len() <= 5 && *e != key).unwrap_or("png").to_ascii_lowercase(),
+        _ => key
+            .rsplit('.')
+            .next()
+            .filter(|e| e.len() <= 5 && *e != key)
+            .unwrap_or("png")
+            .to_ascii_lowercase(),
     }
 }
 
@@ -135,7 +187,11 @@ pub fn flow_paras(doc: &Document, p: &Paragraph) -> Vec<Para> {
 fn flow_paras_in(doc: &Document, p: &Paragraph, tracked: bool) -> Vec<Para> {
     let (kind, list) = para_kind(doc, p);
     let mut done: Vec<Para> = Vec::new();
-    let borders = if kind == Kind::Rule { None } else { p.props.borders.filter(|b| b.any_visible()) };
+    let borders = if kind == Kind::Rule {
+        None
+    } else {
+        p.props.borders.filter(|b| b.any_visible())
+    };
     let mut out = Para {
         kind,
         list,
@@ -153,14 +209,21 @@ fn flow_paras_in(doc: &Document, p: &Paragraph, tracked: bool) -> Vec<Para> {
     let in_code = kind == Kind::Code;
     let mut k = 0usize;
     for (range, props) in p.run_ranges() {
-        let Some(text) = p.text.get(range.clone()) else { continue };
+        let Some(text) = p.text.get(range.clone()) else {
+            continue;
+        };
         // Deleted objects and page breaks stay out even when tracking: the flow has no marks for them.
         let hidden = props.hidden.unwrap_or(false) || props.del.is_some();
         let hidden_text = props.hidden.unwrap_or(false) || (props.del.is_some() && !tracked);
         let mut f = fmt_of(doc, props, in_code);
         if tracked {
             (f.ins, f.del) = rev_marks(doc, props);
-            f.fmt_change = props.fmt_change.as_deref().map(|c| Box::new(FmtChange { mark: rev_mark(doc, c.rev), old: fmt_of(doc, &c.old, in_code) }));
+            f.fmt_change = props.fmt_change.as_deref().map(|c| {
+                Box::new(FmtChange {
+                    mark: rev_mark(doc, c.rev),
+                    old: fmt_of(doc, &c.old, in_code),
+                })
+            });
         }
         let mut buf = String::new();
         for c in text.chars() {
@@ -193,17 +256,29 @@ fn flow_paras_in(doc: &Document, p: &Paragraph, tracked: bool) -> Vec<Para> {
             }
             if c != OBJ {
                 // A text wrapping break leaves the model as a plain line break: no export format has its own.
-                buf.push(if c == ew_doc::para::TEXT_WRAP_BREAK { '\n' } else { c });
+                buf.push(if c == ew_doc::para::TEXT_WRAP_BREAK {
+                    '\n'
+                } else {
+                    c
+                });
                 continue;
             }
             let obj = p.objects.get(k);
             k += 1;
             // Hidden text, or a hidden drawing: not in the copy.
-            if hidden || obj.and_then(InlineObject::frame).is_some_and(|(_, _, f)| f.hidden) {
+            if hidden
+                || obj
+                    .and_then(InlineObject::frame)
+                    .is_some_and(|(_, _, f)| f.hidden)
+            {
                 continue;
             }
             match obj {
-                Some(o @ InlineObject::Image { media, w, h, alt, .. }) => {
+                Some(
+                    o @ InlineObject::Image {
+                        media, w, h, alt, ..
+                    },
+                ) => {
                     if !buf.is_empty() {
                         out.push_text(&std::mem::take(&mut buf), &f);
                     }
@@ -230,14 +305,25 @@ fn flow_paras_in(doc: &Document, p: &Paragraph, tracked: bool) -> Vec<Para> {
                         out.inlines.push(Inline::Figure(alt.clone()));
                     }
                 }
-                Some(InlineObject::Equation { linear, display, math }) => {
+                Some(InlineObject::Equation {
+                    linear,
+                    display,
+                    math,
+                }) => {
                     if !buf.is_empty() {
                         out.push_text(&std::mem::take(&mut buf), &f);
                     }
                     // The linear format is the shared form; an equation known only by its
                     // structure gets it from there.
-                    let linear = if linear.is_empty() { ew_doc::math::to_linear(&math.nodes) } else { linear.clone() };
-                    out.inlines.push(Inline::Equation { linear, display: *display });
+                    let linear = if linear.is_empty() {
+                        ew_doc::math::to_linear(&math.nodes)
+                    } else {
+                        linear.clone()
+                    };
+                    out.inlines.push(Inline::Equation {
+                        linear,
+                        display: *display,
+                    });
                 }
                 Some(InlineObject::Ruby { base, ruby, .. }) => {
                     if !buf.is_empty() {
@@ -245,7 +331,11 @@ fn flow_paras_in(doc: &Document, p: &Paragraph, tracked: bool) -> Vec<Para> {
                     }
                     // The base text and reading, in the run's formatting; the guide's own
                     // attributes (alignment, size, raise) stay in the document model.
-                    out.inlines.push(Inline::Ruby { base: base.clone(), ruby: ruby.clone(), fmt: f.clone() });
+                    out.inlines.push(Inline::Ruby {
+                        base: base.clone(),
+                        ruby: ruby.clone(),
+                        fmt: f.clone(),
+                    });
                 }
                 Some(InlineObject::BookmarkStart { name }) if name != "_GoBack" => {
                     if !buf.is_empty() {
@@ -268,8 +358,17 @@ fn flow_paras_in(doc: &Document, p: &Paragraph, tracked: bool) -> Vec<Para> {
         out.fmt_change = p.props.fmt_change.as_deref().map(|c| {
             let blank = out.inlines.is_empty();
             let (kind, list) = props_kind(doc, &c.old, blank);
-            let old = Para { kind, list, align: c.old.align, page_break: c.old.page_break_before.unwrap_or(false), ..Default::default() };
-            Box::new(FmtChange { mark: rev_mark(doc, c.rev), old })
+            let old = Para {
+                kind,
+                list,
+                align: c.old.align,
+                page_break: c.old.page_break_before.unwrap_or(false),
+                ..Default::default()
+            };
+            Box::new(FmtChange {
+                mark: rev_mark(doc, c.rev),
+                old,
+            })
         });
     }
     // The paragraph that ends a section carries its properties (the last piece of it does).
@@ -282,8 +381,12 @@ fn flow_blocks(doc: &Document, bl: &Blocks, depth: usize, tracked: bool) -> Vec<
     let mut out = Vec::new();
     for b in bl {
         match &**b {
-            Block::Para(p) => out.extend(flow_paras_in(doc, p, tracked).into_iter().map(FBlock::Para)),
-            Block::Table(t) if depth < MAX_DEPTH => out.push(FBlock::Table(flow_table(doc, t, depth, tracked))),
+            Block::Para(p) => {
+                out.extend(flow_paras_in(doc, p, tracked).into_iter().map(FBlock::Para))
+            }
+            Block::Table(t) if depth < MAX_DEPTH => {
+                out.push(FBlock::Table(flow_table(doc, t, depth, tracked)))
+            }
             Block::Table(t) => {
                 for r in &t.rows {
                     for c in &r.cells {
@@ -295,21 +398,32 @@ fn flow_blocks(doc: &Document, bl: &Blocks, depth: usize, tracked: bool) -> Vec<
             // written. Add a language field to `Para` when Markdown or HTML export needs it.
             Block::Container(c) => match c.role {
                 ContainerRole::Quote | ContainerRole::Code => {
-                    let kind = if c.role == ContainerRole::Quote { Kind::Quote } else { Kind::Code };
+                    let kind = if c.role == ContainerRole::Quote {
+                        Kind::Quote
+                    } else {
+                        Kind::Code
+                    };
                     // Its title is the container's first line, in the same quote or code block.
                     let lines = |blocks: &Blocks| {
-                        flow_blocks(doc, blocks, depth + 1, tracked).into_iter().map(|b| match b {
-                            FBlock::Para(mut p) if p.kind == Kind::Normal => {
-                                p.kind = kind;
-                                FBlock::Para(p)
-                            }
-                            b => b,
-                        })
+                        flow_blocks(doc, blocks, depth + 1, tracked)
+                            .into_iter()
+                            .map(|b| match b {
+                                FBlock::Para(mut p) if p.kind == Kind::Normal => {
+                                    p.kind = kind;
+                                    FBlock::Para(p)
+                                }
+                                b => b,
+                            })
                     };
                     out.extend(lines(&c.title));
                     out.extend(lines(&c.blocks));
                 }
-                ContainerRole::Box if depth < MAX_DEPTH => out.push(FBlock::Table(flow_table(doc, &c.frame(doc.last_section.text_width()), depth, tracked))),
+                ContainerRole::Box if depth < MAX_DEPTH => out.push(FBlock::Table(flow_table(
+                    doc,
+                    &c.frame(doc.last_section.text_width()),
+                    depth,
+                    tracked,
+                ))),
                 // Past the limit its paragraphs, as a table's.
                 ContainerRole::Box => out.extend(flow_blocks(doc, &c.blocks, depth, tracked)),
             },
@@ -328,7 +442,10 @@ fn flow_table(doc: &Document, t: &Table, depth: usize, tracked: bool) -> FTable 
             if c.props.vmerge == VMerge::Restart {
                 let g = t.grid_col(ri, ci);
                 for (k, below) in t.rows.iter().enumerate().skip(ri + 1) {
-                    let cont = t.cell_at_grid(k, g).and_then(|i| below.cells.get(i)).is_some_and(|bc| bc.props.vmerge == VMerge::Continue);
+                    let cont = t
+                        .cell_at_grid(k, g)
+                        .and_then(|i| below.cells.get(i))
+                        .is_some_and(|bc| bc.props.vmerge == VMerge::Continue);
                     if !cont {
                         break;
                     }
@@ -349,10 +466,19 @@ fn flow_table(doc: &Document, t: &Table, depth: usize, tracked: bool) -> FTable 
         rows.push(cells);
     }
     // Without a table style and without visible table or cell borders the table shows no grid.
-    let visible = |b: &Option<ew_doc::props::Borders>| b.as_ref().is_some_and(|b| b.any_visible());
-    let borderless =
-        t.props.style.is_none() && !visible(&t.props.borders) && t.rows.iter().flat_map(|r| &r.cells).all(|c| !visible(&c.props.borders));
-    FTable { rows, widths: t.grid.clone(), borderless }
+    let visible =
+        |b: &Option<ew_doc::props::Borders>| b.as_ref().is_some_and(|b| b.any_visible());
+    let borderless = t.props.style.is_none()
+        && !visible(&t.props.borders)
+        && t.rows
+            .iter()
+            .flat_map(|r| &r.cells)
+            .all(|c| !visible(&c.props.borders));
+    FTable {
+        rows,
+        widths: t.grid.clone(),
+        borderless,
+    }
 }
 
 /// The document body as a flow.
@@ -420,7 +546,11 @@ impl ListCounter {
     pub fn label(&mut self, li: ListInfo) -> String {
         let n = self.next(li);
         if !li.ordered {
-            return ["•", "◦", "▪"].get(li.level as usize % 3).copied().unwrap_or("•").to_string();
+            return ["•", "◦", "▪"]
+                .get(li.level as usize % 3)
+                .copied()
+                .unwrap_or("•")
+                .to_string();
         }
         match li.level % 3 {
             0 => format!("{n}."),

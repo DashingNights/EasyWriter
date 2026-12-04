@@ -1,4 +1,7 @@
-use super::{LineNumberRestart, NoteProps, PartRels, SectionProps, SectionStart, W, Writer, borders, n, open_change, twips};
+use super::{
+    LineNumberRestart, NoteProps, PartRels, SectionProps, SectionStart, W, Writer, borders, n,
+    open_change, twips,
+};
 
 impl Writer<'_> {
     /// The section's headers, plus the header holding only the watermark in each slot the
@@ -8,7 +11,13 @@ impl Writer<'_> {
         let mut set = s.headers;
         let linked = &mut self.linked_headers;
         // EasyWriter engine-gaps-rest: a picture watermark needs its header as a text one does.
-        if self.doc.settings.watermark.as_ref().is_some_and(|wm| wm.picture.is_some() || crate::write::watermark::text(wm).is_some()) {
+        if self
+            .doc
+            .settings
+            .watermark
+            .as_ref()
+            .is_some_and(|wm| wm.picture.is_some() || crate::write::watermark::text(wm).is_some())
+        {
             let id = self.wm_header;
             if set.default.or(linked.default).is_none() {
                 set.default = Some(id);
@@ -30,10 +39,21 @@ impl Writer<'_> {
         w.open("w:sectPr", &[]);
         let headers = self.watermark_headers(s);
         for (set, footer) in [(&headers, false), (&s.footers, true)] {
-            for (kind, id) in [("default", set.default), ("first", set.first), ("even", set.even)] {
+            for (kind, id) in [
+                ("default", set.default),
+                ("first", set.first),
+                ("even", set.even),
+            ] {
                 let Some(id) = id else { continue };
                 if let Some(rid) = self.hf_rel(id, footer, rels) {
-                    w.empty(if footer { "w:footerReference" } else { "w:headerReference" }, &[("w:type", kind), ("r:id", &rid)]);
+                    w.empty(
+                        if footer {
+                            "w:footerReference"
+                        } else {
+                            "w:headerReference"
+                        },
+                        &[("w:type", kind), ("r:id", &rid)],
+                    );
                 }
             }
         }
@@ -55,7 +75,10 @@ impl Writer<'_> {
 fn sectpr_body(w: &mut W, s: &SectionProps) {
     {
         // The section's own note options come before `w:type` (ECMA-376 §17.6.17).
-        for (tag, pr) in [("w:footnotePr", &s.footnote_pr), ("w:endnotePr", &s.endnote_pr)] {
+        for (tag, pr) in [
+            ("w:footnotePr", &s.footnote_pr),
+            ("w:endnotePr", &s.endnote_pr),
+        ] {
             if !pr.is_empty() {
                 w.open(tag, &[]);
                 note_pr_inner(w, pr);
@@ -70,9 +93,19 @@ fn sectpr_body(w: &mut W, s: &SectionProps) {
             SectionStart::NextColumn => "nextColumn",
         };
         w.val("w:type", start);
-        let (pw, ph) = (s.page_w.clamp(36.0, crate::units::MAX_LEN_PT), s.page_h.clamp(36.0, crate::units::MAX_LEN_PT));
+        let (pw, ph) = (
+            s.page_w.clamp(36.0, crate::units::MAX_LEN_PT),
+            s.page_h.clamp(36.0, crate::units::MAX_LEN_PT),
+        );
         if s.landscape {
-            w.empty("w:pgSz", &[("w:w", &twips(pw)), ("w:h", &twips(ph)), ("w:orient", "landscape")]);
+            w.empty(
+                "w:pgSz",
+                &[
+                    ("w:w", &twips(pw)),
+                    ("w:h", &twips(ph)),
+                    ("w:orient", "landscape"),
+                ],
+            );
         } else {
             w.empty("w:pgSz", &[("w:w", &twips(pw)), ("w:h", &twips(ph))]);
         }
@@ -91,7 +124,10 @@ fn sectpr_body(w: &mut W, s: &SectionProps) {
         if let Some(b) = &s.page_borders {
             // EasyWriter: the placement as read (the code from WordCraft wrote "text" for borders it drew from the page edge).
             let place = s.page_border_place;
-            let mut attrs = vec![("w:offsetFrom", if place.from_text { "text" } else { "page" })];
+            let mut attrs = vec![(
+                "w:offsetFrom",
+                if place.from_text { "text" } else { "page" },
+            )];
             match place.first_page {
                 Some(true) => attrs.push(("w:display", "firstPage")),
                 Some(false) => attrs.push(("w:display", "notFirstPage")),
@@ -119,7 +155,10 @@ fn sectpr_body(w: &mut W, s: &SectionProps) {
             let refs: Vec<(&str, &str)> = a.iter().map(|(k, v)| (*k, v.as_str())).collect();
             w.empty("w:lnNumType", &refs);
         }
-        if s.page_num_set || s.page_num_start.is_some() || s.page_num_format != ew_doc::section::NumFormat::Decimal {
+        if s.page_num_set
+            || s.page_num_start.is_some()
+            || s.page_num_format != ew_doc::section::NumFormat::Decimal
+        {
             let mut a = vec![("w:fmt", s.page_num_format.ooxml().to_string())];
             if let Some(st) = s.page_num_start {
                 a.push(("w:start", st.to_string()));
@@ -129,7 +168,10 @@ fn sectpr_body(w: &mut W, s: &SectionProps) {
         }
         let c = &s.columns;
         let count = c.count.clamp(1, 45);
-        let mut ca = vec![("w:space", twips(c.space.max(0.0))), ("w:num", n(count as i64))];
+        let mut ca = vec![
+            ("w:space", twips(c.space.max(0.0))),
+            ("w:num", n(count as i64)),
+        ];
         if c.separator {
             ca.push(("w:sep", "1".into()));
         }
@@ -139,7 +181,13 @@ fn sectpr_body(w: &mut W, s: &SectionProps) {
             let refs: Vec<(&str, &str)> = ca.iter().map(|(k, v)| (*k, v.as_str())).collect();
             w.open("w:cols", &refs);
             for (cw, sp) in &c.widths {
-                w.empty("w:col", &[("w:w", &twips(cw.max(0.0))), ("w:space", &twips(sp.max(0.0)))]);
+                w.empty(
+                    "w:col",
+                    &[
+                        ("w:w", &twips(cw.max(0.0))),
+                        ("w:space", &twips(sp.max(0.0))),
+                    ],
+                );
             }
             w.close("w:cols");
         } else {
@@ -170,7 +218,10 @@ fn sectpr_body(w: &mut W, s: &SectionProps) {
                 a.insert(0, ("w:type", g.kind.ooxml().to_string()));
             }
             if g.char_space != 0 {
-                let cs = g.char_space.clamp(-ew_doc::section::MAX_CHAR_SPACE, ew_doc::section::MAX_CHAR_SPACE);
+                let cs = g.char_space.clamp(
+                    -ew_doc::section::MAX_CHAR_SPACE,
+                    ew_doc::section::MAX_CHAR_SPACE,
+                );
                 a.push(("w:charSpace", n(cs as i64)));
             }
             let refs: Vec<(&str, &str)> = a.iter().map(|(k, v)| (*k, v.as_str())).collect();
@@ -189,7 +240,10 @@ pub(in super::super) fn note_pr_inner(w: &mut W, pr: &NoteProps) {
         w.val("w:numFmt", f.ooxml());
     }
     if let Some(n) = pr.num_start {
-        w.val("w:numStart", &n.clamp(1, ew_doc::section::MAX_NOTE_START).to_string());
+        w.val(
+            "w:numStart",
+            &n.clamp(1, ew_doc::section::MAX_NOTE_START).to_string(),
+        );
     }
     if let Some(r) = pr.num_restart {
         w.val("w:numRestart", r.ooxml());
@@ -203,6 +257,9 @@ pub(super) fn comment_reference_style(doc: &ew_doc::Document) -> &str {
     doc.styles
         .styles
         .iter()
-        .find(|s| s.kind == ew_doc::styles::StyleKind::Character && s.name.eq_ignore_ascii_case("annotation reference"))
+        .find(|s| {
+            s.kind == ew_doc::styles::StyleKind::Character
+                && s.name.eq_ignore_ascii_case("annotation reference")
+        })
         .map_or("CommentReference", |s| s.id.as_str())
 }

@@ -6,11 +6,13 @@
 
 use std::sync::Arc;
 
-use ew_doc_edit::layout::display::page_layers;
+use ew_doc_edit::layout::display::{DisplayOptions, page_layers};
 use ew_doc_edit::layout::{Placed, ViewMode};
 use ew_doc_edit::render::kurbo::{Affine, Point, Rect};
+use ew_doc_edit::render::shape::{kind_bleed, stroke_reach};
 use ew_doc_edit::render::{DisplayList, Draw, Group, Layer, Media, bounds};
 use ew_doc_edit::{Registry, Session};
+use ew_geom::Spin;
 
 /// The narrowest width the continuous views lay text out at (doc-layout `reflow_sect`): a text item narrower than this is laid
 /// out as a page of its own width instead, so its wrap is the item's.
@@ -168,7 +170,11 @@ impl Board {
         let layout = s.layout();
         let page = layout.pages.first().ok_or("the model laid out no page")?;
         // The page's own draws (headers and footers, then the body), without its paper, rule lines or watermark.
-        let items: Vec<Draw> = page_layers(&s.doc, page, &ew_doc_edit::cmd::view::display_options(s)).into_iter().flat_map(|(_, items)| items).collect();
+        let opts = DisplayOptions {
+            page_spin: Spin::new(look.rot, look.flip_x, look.flip_y),
+            ..ew_doc_edit::cmd::view::display_options(s)
+        };
+        let items: Vec<Draw> = page_layers(&s.doc, page, &opts).into_iter().flat_map(|(_, items)| items).collect();
         // ponytail: only page 0 is stamped. A model whose content runs onto a second page is cut there.
 
         // A text item's stamp is its text: the widest line for one that fits its width to the text, else the item's width, and
@@ -193,7 +199,7 @@ impl Board {
         let b = turn.transform_rect_bbox(items.iter().filter_map(ink).fold(frame, |a, b| a.union(b)));
         let stamp = Stamp { ox: b.x0 as f32, oy: b.y0 as f32, w: b.width() as f32, h: b.height() as f32, text_w, text_h };
         let group = Group { transform: Affine::translate((-b.x0, -b.y0)) * turn, ..Group::of(items) };
-        Ok((stamp, vec![Draw::Group(Box::new(group))]))
+        Ok((stamp, vec![Draw::Group(group.into())]))
     }
 }
 
@@ -205,10 +211,32 @@ impl Board {
 /// A wide stroke on a star, a triangle and a diamond stays inside it (`a_wide_stroke_keeps_all_its_ink_inside_the_stamp`).
 fn ink(d: &Draw) -> Option<Rect> {
     match d {
-        Draw::Shape { rect: r, stroke, stroke_width, effects, .. } => {
+        Draw::Shape {
+            rect: r,
+            kind,
+            stroke,
+            stroke_width,
+            effects,
+            join,
+            miter,
+            outline_reach,
+            ..
+        } => {
             let [l, t, rt, bt] = effects.extent_for(r.h).map(f64::from);
-            let w = if stroke.is_some() { f64::from(stroke_width.clamp(0.0, 200.0)) } else { 0.0 };
-            Some(Rect::new(f64::from(r.x) - l - w, f64::from(r.y) - t - w, f64::from(r.right()) + rt + w, f64::from(r.bottom()) + bt + w))
+            let w = if stroke.is_some() {
+                let width = stroke_width.clamp(0.0, 200.0);
+                f64::from(width.max(stroke_reach(width, *join, miter.clamp(1.0, 100.0))))
+            } else {
+                0.0
+            } + outline_reach.map_or(0.0, |r| 2.0 * f64::from(r.clamp(0.0, 200.0)));
+            let [bleed_x, bleed_y] = kind_bleed(*kind);
+            let (bx, by) = (f64::from(bleed_x * r.w), f64::from(bleed_y * r.h));
+            Some(Rect::new(
+                f64::from(r.x) - l - w - bx,
+                f64::from(r.y) - t - w - by,
+                f64::from(r.right()) + rt + w + bx,
+                f64::from(r.bottom()) + bt + w + by,
+            ))
         }
         Draw::Glyphs { .. } => None,
         _ => bounds(d),
@@ -494,7 +522,7 @@ mod tests {
         let (stamp, items) = b.draws(&model, &plain()).unwrap();
         let m = 40.0;
         let moved = Group { transform: Affine::translate((m, m)), ..Group::of(items) };
-        let plane = DisplayList::new(stamp.w + 2.0 * m as f32, stamp.h + 2.0 * m as f32, None, vec![Layer::of(vec![Draw::Group(Box::new(moved))])]);
+        let plane = DisplayList::new(stamp.w + 2.0 * m as f32, stamp.h + 2.0 * m as f32, None, vec![Layer::of(vec![Draw::Group(moved.into())])]);
         let r = plane.render(b.media(), 1.0, &PaintOptions::default());
         let (lo, hx, hy) = (m as u32, m as u32 + stamp.w.ceil() as u32, m as u32 + stamp.h.ceil() as u32);
         let outside = (0..r.height).flat_map(|y| (0..r.width).map(move |x| (x, y))).filter(|&(x, y)| (x < lo || x >= hx || y < lo || y >= hy) && at(&r, x, y)[3] != 0).count();

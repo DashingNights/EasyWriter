@@ -19,7 +19,8 @@ fn days_in_month(y: u32, m: u32) -> u32 {
 fn weekday(y: u32, m: u32, d: u32) -> u32 {
     const T: [u32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
     let y = if m < 3 { y.saturating_sub(1) } else { y };
-    (y + y / 4 - y / 100 + y / 400 + T.get(m.saturating_sub(1) as usize).copied().unwrap_or(0) + d) % 7
+    (y + y / 4 - y / 100 + y / 400 + T.get(m.saturating_sub(1) as usize).copied().unwrap_or(0) + d)
+        % 7
 }
 
 /// An RTF revision date (DTTM, RTF 1.9.1 "Revision Marks": minute in bits 0–5, hour 6–10, day
@@ -27,7 +28,13 @@ fn weekday(y: u32, m: u32, d: u32) -> u32 {
 /// Zero or an impossible date is no date. DTTM has no time zone or seconds: times are read as
 /// UTC (`Z`).
 pub fn dttm_to_iso(v: u32) -> Option<String> {
-    let (mi, h, d, mo, y) = (v & 0x3F, (v >> 6) & 0x1F, (v >> 11) & 0x1F, (v >> 16) & 0xF, 1900 + ((v >> 20) & 0x1FF));
+    let (mi, h, d, mo, y) = (
+        v & 0x3f,
+        (v >> 6) & 0x1f,
+        (v >> 11) & 0x1f,
+        (v >> 16) & 0xf,
+        1900 + ((v >> 20) & 0x1ff),
+    );
     if v == 0 || mi > 59 || h > 23 || d == 0 || d > days_in_month(y, mo) {
         return None;
     }
@@ -39,7 +46,11 @@ pub fn dttm_to_iso(v: u32) -> Option<String> {
 /// zone or seconds: the clock time is written as given (EasyWriter keeps UTC, `Z`), and seconds
 /// and any offset are dropped.
 pub fn iso_to_dttm(s: &str) -> Option<u32> {
-    let num = |a: usize, b: usize| s.get(a..b).filter(|t| t.bytes().all(|c| c.is_ascii_digit())).and_then(|t| t.parse::<u32>().ok());
+    let num = |a: usize, b: usize| {
+        s.get(a..b)
+            .filter(|t| t.bytes().all(|c| c.is_ascii_digit()))
+            .and_then(|t| t.parse::<u32>().ok())
+    };
     let sep = |i: usize, c: &[&str]| s.get(i..i + 1).is_some_and(|t| c.contains(&t));
     let (y, mo, d) = (num(0, 4)?, num(5, 7)?, num(8, 10)?);
     if !sep(4, &["-"]) || !sep(7, &["-"]) {

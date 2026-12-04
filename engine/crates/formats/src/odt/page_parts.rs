@@ -37,7 +37,11 @@ impl Slot {
     }
 
     fn set(self, sec: &mut SectionProps, id: u32) {
-        let set = if self.footer() { &mut sec.footers } else { &mut sec.headers };
+        let set = if self.footer() {
+            &mut sec.footers
+        } else {
+            &mut sec.headers
+        };
         match self {
             Self::Header | Self::Footer => set.default = Some(id),
             Self::HeaderLeft | Self::FooterLeft => set.even = Some(id),
@@ -59,7 +63,12 @@ pub(super) struct Parts {
 /// Read each visible header and footer of the master pages in `pages`, and name it on its master
 /// page's section as part id 1, 2, … in order, so the sections the body starts carry them.
 /// [`add`] puts those parts into the document.
-pub(super) fn read(xml: &[u8], styles: &Styles, pages: &mut Pages, fetch: &mut dyn FnMut(&str) -> Option<Vec<u8>>) -> Parts {
+pub(super) fn read(
+    xml: &[u8],
+    styles: &Styles,
+    pages: &mut Pages,
+    fetch: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
+) -> Parts {
     let mut found: Vec<(String, Slot, Vec<Ev>)> = Vec::new();
     let mut master: Option<String> = None;
     // The slot being read, its nesting depth and whether it is kept.
@@ -89,12 +98,15 @@ pub(super) fn read(xml: &[u8], styles: &Styles, pages: &mut Pages, fetch: &mut d
         }
         match ev {
             Ev::Start(q, a) if q == "style:master-page" => {
-                master = get(&a, "style:name").filter(|n| pages.masters.contains_key(*n)).map(str::to_string);
+                master = get(&a, "style:name")
+                    .filter(|n| pages.masters.contains_key(*n))
+                    .map(str::to_string);
             }
             Ev::End(q) if q == "style:master-page" => master = None,
             Ev::Start(q, a) => {
                 if let (Some(m), Some(kind)) = (&master, Slot::of(&q)) {
-                    let keep = get(&a, "style:display") != Some("false") && seen.insert((m.clone(), q.clone()));
+                    let keep = get(&a, "style:display") != Some("false")
+                        && seen.insert((m.clone(), q.clone()));
                     if keep {
                         found.push((m.clone(), kind, Vec::new()));
                     }
@@ -112,7 +124,14 @@ pub(super) fn read(xml: &[u8], styles: &Styles, pages: &mut Pages, fetch: &mut d
         for ev in evs {
             reader.feed(ev);
         }
-        out.parts.push((if kind.footer() { PartKind::Footer } else { PartKind::Header }, reader.take_blocks()));
+        out.parts.push((
+            if kind.footer() {
+                PartKind::Footer
+            } else {
+                PartKind::Header
+            },
+            reader.take_blocks(),
+        ));
         if let Some(sec) = pages.masters.get_mut(&name) {
             kind.set(sec, out.parts.len() as u32);
         }
@@ -122,15 +141,30 @@ pub(super) fn read(xml: &[u8], styles: &Styles, pages: &mut Pages, fetch: &mut d
     // the previous one's: give those an empty one, and left pages the right pages' one.
     for footer in [false, true] {
         let pick = |s: &SectionProps| if footer { s.footers } else { s.headers };
-        if !pages.masters.values().any(|s| pick(s).default.is_some() || pick(s).even.is_some()) {
+        if !pages
+            .masters
+            .values()
+            .any(|s| pick(s).default.is_some() || pick(s).even.is_some())
+        {
             continue;
         }
         let mut empty = None;
         for sec in pages.masters.values_mut() {
-            let set = if footer { &mut sec.footers } else { &mut sec.headers };
+            let set = if footer {
+                &mut sec.footers
+            } else {
+                &mut sec.headers
+            };
             if set.default.is_none() {
                 set.default = Some(*empty.get_or_insert_with(|| {
-                    out.parts.push((if footer { PartKind::Footer } else { PartKind::Header }, Vec::new()));
+                    out.parts.push((
+                        if footer {
+                            PartKind::Footer
+                        } else {
+                            PartKind::Header
+                        },
+                        Vec::new(),
+                    ));
                     out.parts.len() as u32
                 }));
             }
@@ -150,7 +184,14 @@ pub(super) fn read(xml: &[u8], styles: &Styles, pages: &mut Pages, fetch: &mut d
 pub(super) fn add(doc: &mut Document, parts: Parts) {
     for (i, (kind, blocks)) in parts.parts.into_iter().enumerate() {
         let blocks = model::part_blocks(doc, &blocks);
-        doc.parts.insert(i as u32 + 1, Part { kind, blocks, body: Default::default() });
+        doc.parts.insert(
+            i as u32 + 1,
+            Part {
+                kind,
+                blocks,
+                body: Default::default(),
+            },
+        );
     }
     doc.settings.even_odd_headers |= parts.even_odd;
 }

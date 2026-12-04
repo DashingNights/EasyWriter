@@ -10,7 +10,7 @@ import { Help } from '../../app/components/Tip.jsx';
 import { WordDialog } from '../../tooling/kit/WordDialog.jsx';
 import { activeSurface } from '../../tooling/surface.js';
 import { fontLabel, fontsKnown, isInstalled, listFonts } from '../fonts.js';
-import { BUNDLED, CATALOGUE, docFonts, resolve, standsFor, vendorOf } from './provider.mjs';
+import { BUNDLED, CATALOGUE, docFonts, entryOf, resolve, standsFor, vendorOf } from './provider.mjs';
 
 /** What a substitute means for the layout, for the row's Help. */
 function note(r) {
@@ -29,6 +29,7 @@ export function FontSubstitution({ onClose }) {
     const doc = activeSurface()?.editor?.state.doc;
     // Without the installed fonts (the query failed) every font would count as missing: say so instead of listing them.
     listFonts().then(() => live && setRows(!fontsKnown() ? 'unknown' : (doc ? docFonts(doc) : []).filter((f) => !isInstalled(f)).sort()
+      .filter((f) => !entryOf(f)?.own) // a font the app ships is never missing
       .map((family) => ({ family, ...resolve(family, isInstalled), vendor: vendorOf(family) }))));
     return () => { live = false; };
   }, []);
@@ -86,7 +87,7 @@ export function FontLicences() {
         {CATALOGUE.map((e) => (
           <li key={e.family} data-licence={e.family} className="flex flex-col border-b py-1 last:border-b-0">
             <span className="flex items-center gap-2">
-              <span className="min-w-0 flex-1 truncate">{`${e.family} (${e.matches[0] ?? standsFor(e.family)[0]})`}</span>
+              <span className="min-w-0 flex-1 truncate">{e.own ? e.family : `${e.family} (${e.matches[0] ?? standsFor(e.family)[0]})`}</span>
               <span className="shrink-0 text-muted-foreground">{`${e.version}, ${e.licence}`}</span>
               <Button variant="ghost" size="xs" aria-expanded={text[e.family] != null} onClick={() => show(e)}>Licence</Button>
               <Help>{`${e.copyright}. From ${e.source}${e.kind === 'download' ? `, downloaded when a document first needs it (${Math.round(e.faces[0].bytes / 1e6)} MB)` : ''}. Its licence allows sharing it with the app.`}</Help>

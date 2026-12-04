@@ -8,8 +8,8 @@ use serde_json::Value;
 use ew_doc::props::{HeightRule, VMerge};
 use ew_doc::table::{MAX_COLS, MAX_ROWS};
 use ew_doc::{Block, Cell, Document, Path, Pos, StoryRef, Table, para_block};
-use ew_geom::Rect;
 use ew_doc_layout::{DocLayout, Placed};
+use ew_geom::Rect;
 
 use super::sel_result;
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
@@ -39,6 +39,10 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("table.borderAt", "Border Sampler", "Table Design › Borders", border_at)
             .params(r#"{"page": n, "x": pt, "y": pt} → {style, width, color, from: [x, y], to: [x, y]} | null  (the border of the cell edge within 4 pt: the cell's own, else the table's)"#)
             .pure(),
+        // What `table.draw` would do with a stroke, for the pen's live preview.
+        CommandSpec::new("table.stroke", "Draw Table Preview", "Table Layout › Draw", stroke_kind)
+            .params(r#"{"page": n, "x0": pt, "y0": pt, "x1": pt, "y1": pt} → {kind: "rect", x, y, w, h} | {kind: "vertical", x, y0, y1} | {kind: "horizontal", y, x0, x1} | null  (what `table.draw` does with this stroke, from the same rule; null when it would refuse)"#)
+            .pure(),
         CommandSpec::new("layout.cells", "Table Cells on a Page", "Table Layout › Table", |s, v| {
             let page = page_param(v)?;
             let l = s.layout();
@@ -63,7 +67,13 @@ enum Side {
 }
 
 /// An edge under a point: the cell and its side, the edge's ends, and the cell across it with its side, if any.
-type Edge = (CellBox, Side, (f32, f32), (f32, f32), Option<(CellBox, Side)>);
+type Edge = (
+    CellBox,
+    Side,
+    (f32, f32),
+    (f32, f32),
+    Option<(CellBox, Side)>,
+);
 
 /// The cell side nearest page point (`x`, `y`) within [`ERASER_REACH`]; the innermost table wins a tie.
 fn edge_at(l: &DocLayout, doc: &Document, page: usize, x: f32, y: f32) -> Option<Edge> {
@@ -83,7 +93,12 @@ fn edge_at(l: &DocLayout, doc: &Document, page: usize, x: f32, y: f32) -> Option
             (Side::Right, (x - r.right()).abs(), within_y),
         ] {
             let depth = b.table.0.len();
-            if along && d <= ERASER_REACH && best.is_none_or(|(bd, bdep, _, _)| d < bd - 0.01 || (d <= bd + 0.01 && depth > bdep)) {
+            if along
+                && d <= ERASER_REACH
+                && best.is_none_or(|(bd, bdep, _, _)| {
+                    d < bd - 0.01 || (d <= bd + 0.01 && depth > bdep)
+                })
+            {
                 best = Some((d, depth, b, side));
             }
         }
@@ -99,16 +114,29 @@ fn edge_at(l: &DocLayout, doc: &Document, page: usize, x: f32, y: f32) -> Option
     // The neighbour across the edge: a cell of the same table touching it there.
     let near = |a: f32, c: f32| (a - c).abs() <= 1.5;
     let (mx, my) = ((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0);
-    let other = boxes.iter().filter(|o| o.story == b.story && o.table == b.table && !(o.row == b.row && o.cell == b.cell)).find_map(|o| {
-        let q = o.rect;
-        match side {
-            Side::Right if near(q.x, r.right()) && my >= q.y && my <= q.bottom() => Some((o.clone(), Side::Left)),
-            Side::Left if near(q.right(), r.x) && my >= q.y && my <= q.bottom() => Some((o.clone(), Side::Right)),
-            Side::Bottom if near(q.y, r.bottom()) && mx >= q.x && mx <= q.right() => Some((o.clone(), Side::Top)),
-            Side::Top if near(q.bottom(), r.y) && mx >= q.x && mx <= q.right() => Some((o.clone(), Side::Bottom)),
-            _ => None,
-        }
-    });
+    let other = boxes
+        .iter()
+        .filter(|o| {
+            o.story == b.story && o.table == b.table && !(o.row == b.row && o.cell == b.cell)
+        })
+        .find_map(|o| {
+            let q = o.rect;
+            match side {
+                Side::Right if near(q.x, r.right()) && my >= q.y && my <= q.bottom() => {
+                    Some((o.clone(), Side::Left))
+                }
+                Side::Left if near(q.right(), r.x) && my >= q.y && my <= q.bottom() => {
+                    Some((o.clone(), Side::Right))
+                }
+                Side::Bottom if near(q.y, r.bottom()) && mx >= q.x && mx <= q.right() => {
+                    Some((o.clone(), Side::Top))
+                }
+                Side::Top if near(q.bottom(), r.y) && mx >= q.x && mx <= q.right() => {
+                    Some((o.clone(), Side::Bottom))
+                }
+                _ => None,
+            }
+        });
     Some((b.clone(), side, from, to, other))
 }
 
@@ -126,13 +154,27 @@ fn paint_edge(s: &mut Session, v: &Value) -> CmdResult {
     let page = page_param(v)?;
     let (x, y) = (p::req_f32(v, "x")?, p::req_f32(v, "y")?);
     let style = p::str(v, "style").map_or(BorderStyle::Single, BorderStyle::from_ooxml);
-    let width = if style == BorderStyle::None { 0.0 } else { p::f32(v, "width").unwrap_or(0.5).clamp(0.25, 6.0) };
-    let border = Border { style, width, color: p::str(v, "color").and_then(Rgb::parse), space: 0.0 };
+    let width = if style == BorderStyle::None {
+        0.0
+    } else {
+        p::f32(v, "width").unwrap_or(0.5).clamp(0.25, 6.0)
+    };
+    let border = Border {
+        style,
+        width,
+        color: p::str(v, "color").and_then(Rgb::parse),
+        space: 0.0,
+    };
     let l = s.layout();
-    let (cell, side, _, _, other) = edge_at(&l, &s.doc, page, x, y).ok_or_else(|| CmdError::Failed("there's no table border there".into()))?;
+    let (cell, side, _, _, other) = edge_at(&l, &s.doc, page, x, y)
+        .ok_or_else(|| CmdError::Failed("there's no table border there".into()))?;
     let t = s.doc.table_mut(cell.story, &cell.table)?;
     for (b, sd) in std::iter::once((cell.clone(), side)).chain(other) {
-        if let Some(c) = t.rows.get_mut(b.row).and_then(|row| row.cells.get_mut(b.cell)) {
+        if let Some(c) = t
+            .rows
+            .get_mut(b.row)
+            .and_then(|row| row.cells.get_mut(b.cell))
+        {
             *side_of(c.props.borders.get_or_insert_with(Default::default), sd) = Some(border);
         }
     }
@@ -143,14 +185,35 @@ fn border_at(s: &mut Session, v: &Value) -> CmdResult {
     let page = page_param(v)?;
     let (x, y) = (p::req_f32(v, "x")?, p::req_f32(v, "y")?);
     let l = s.layout();
-    let Some((cell, side, from, to, other)) = edge_at(&l, &s.doc, page, x, y) else { return Ok(Value::Null) };
-    let Some(t) = s.doc.table(cell.story, &cell.table) else { return Ok(Value::Null) };
-    let own = t.rows.get(cell.row).and_then(|r| r.cells.get(cell.cell)).and_then(|c| c.props.borders).and_then(|mut b| *side_of(&mut b, side));
-    let table = t.props.borders.and_then(|mut b| match (side, other.is_some()) {
-        (Side::Top | Side::Bottom, true) => b.between,
-        (Side::Left | Side::Right, true) => b.inside_v,
-        (sd, false) => *side_of(&mut b, sd),
-    });
+    let Some((cell, side, from, to, other)) = edge_at(&l, &s.doc, page, x, y) else {
+        return Ok(Value::Null);
+    };
+    let Some(t) = s.doc.table(cell.story, &cell.table) else {
+        return Ok(Value::Null);
+    };
+    let own = t
+        .rows
+        .get(cell.row)
+        .and_then(|r| r.cells.get(cell.cell))
+        .and_then(|c| c.props.borders)
+        .and_then(|mut b| *side_of(&mut b, side));
+    // The table's borders: its style's, overlaid by its own side by side, as the layout draws them. Table Grid's lines are the
+    // style's, so a table made in the app has none of its own.
+    let mut table_borders = t
+        .props
+        .style
+        .as_deref()
+        .and_then(|id| s.doc.styles.table_style(id))
+        .and_then(|style| style.parts.borders)
+        .unwrap_or_default();
+    if let Some(own) = t.props.borders {
+        table_borders.overlay(&own);
+    }
+    let table = match (side, other.is_some()) {
+        (Side::Top | Side::Bottom, true) => table_borders.between,
+        (Side::Left | Side::Right, true) => table_borders.inside_v,
+        (sd, false) => *side_of(&mut table_borders, sd),
+    };
     let b = own.or(table);
     Ok(serde_json::json!({
         "style": b.map_or("none", |b| b.style.ooxml()), "width": b.map_or(0.0, |b| b.width), "color": b.and_then(|b| b.color).map(|c| c.hex()),
@@ -180,15 +243,30 @@ struct CellBox {
 }
 
 fn cell_boxes(l: &DocLayout, doc: &Document, page: usize) -> Vec<CellBox> {
-    let Some(pg) = l.pages.get(page) else { return Vec::new() };
+    let Some(pg) = l.pages.get(page) else {
+        return Vec::new();
+    };
     pg.items
         .iter()
         .filter_map(|it| match it {
-            Placed::Cell { rect, table, row, cell, story, .. } => {
+            Placed::Cell {
+                rect,
+                table,
+                row,
+                cell,
+                story,
+                ..
+            } => {
                 // A container's frame table draws as cells too; it is not a table to the table tools.
                 let table = pg.ids.doc_path(*story, table)?;
                 doc.table(*story, &table)?;
-                Some(CellBox { rect: *rect, table, story: *story, row: *row, cell: *cell })
+                Some(CellBox {
+                    rect: *rect,
+                    table,
+                    story: *story,
+                    row: *row,
+                    cell: *cell,
+                })
             }
             _ => None,
         })
@@ -201,11 +279,23 @@ fn inside(r: &Rect, x: f32, y: f32) -> bool {
 
 /// The innermost table with a cell under the point.
 fn table_at(boxes: &[CellBox], x: f32, y: f32) -> Option<(StoryRef, Path)> {
-    boxes.iter().filter(|b| inside(&b.rect, x, y)).max_by_key(|b| b.table.0.len()).map(|b| (b.story, b.table.clone()))
+    boxes
+        .iter()
+        .filter(|b| inside(&b.rect, x, y))
+        .max_by_key(|b| b.table.0.len())
+        .map(|b| (b.story, b.table.clone()))
 }
 
 /// Classify a pen stroke: a straight line inside a table, a rectangle outside one, else `None`.
-pub fn stroke(l: &DocLayout, doc: &Document, page: usize, x0: f32, y0: f32, x1: f32, y1: f32) -> Option<Stroke> {
+pub fn stroke(
+    l: &DocLayout,
+    doc: &Document,
+    page: usize,
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+) -> Option<Stroke> {
     if ![x0, y0, x1, y1].iter().all(|v| v.is_finite()) {
         return None;
     }
@@ -214,23 +304,67 @@ pub fn stroke(l: &DocLayout, doc: &Document, page: usize, x0: f32, y0: f32, x1: 
     let (mx, my) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
     if table_at(&boxes, x0, y0).is_some() || table_at(&boxes, mx, my).is_some() {
         if dy >= dx && dy >= MIN_LINE && dx <= MIN_RECT.max(dy * 0.2) {
-            return Some(Stroke::Vertical { x: mx, y0: y0.min(y1), y1: y0.max(y1) });
+            return Some(Stroke::Vertical {
+                x: mx,
+                y0: y0.min(y1),
+                y1: y0.max(y1),
+            });
         }
         if dx > dy && dx >= MIN_LINE && dy <= MIN_RECT.max(dx * 0.2) {
-            return Some(Stroke::Horizontal { y: my, x0: x0.min(x1), x1: x0.max(x1) });
+            return Some(Stroke::Horizontal {
+                y: my,
+                x0: x0.min(x1),
+                x1: x0.max(x1),
+            });
         }
         return None;
     }
-    (dx >= MIN_RECT && dy >= MIN_RECT).then(|| Stroke::Rect(Rect::new(x0.min(x1), y0.min(y1), dx, dy)))
+    (dx >= MIN_RECT && dy >= MIN_RECT)
+        .then(|| Stroke::Rect(Rect::new(x0.min(x1), y0.min(y1), dx, dy)))
+}
+
+/// `table.stroke`: the verdict of [`stroke`] as JSON, the one rule `table.draw` acts on.
+fn stroke_kind(s: &mut Session, v: &Value) -> CmdResult {
+    let page = page_param(v)?;
+    let (x0, y0, x1, y1) = (
+        p::req_f32(v, "x0")?,
+        p::req_f32(v, "y0")?,
+        p::req_f32(v, "x1")?,
+        p::req_f32(v, "y1")?,
+    );
+    let l = s.layout();
+    // `table.draw` refuses a page that is not there, so it has nothing to preview.
+    if l.pages.get(page).is_none() {
+        return Ok(Value::Null);
+    }
+    Ok(match stroke(&l, &s.doc, page, x0, y0, x1, y1) {
+        Some(Stroke::Rect(r)) => {
+            serde_json::json!({"kind": "rect", "x": r.x, "y": r.y, "w": r.w, "h": r.h})
+        }
+        Some(Stroke::Vertical { x, y0, y1 }) => {
+            serde_json::json!({"kind": "vertical", "x": x, "y0": y0, "y1": y1})
+        }
+        Some(Stroke::Horizontal { y, x0, x1 }) => {
+            serde_json::json!({"kind": "horizontal", "y": y, "x0": x0, "x1": x1})
+        }
+        None => Value::Null,
+    })
 }
 
 fn page_param(v: &Value) -> Result<usize, CmdError> {
-    p::u64(v, "page").map(|n| usize::try_from(n).unwrap_or(usize::MAX)).ok_or_else(|| CmdError::Params("`page` (number) is required".into()))
+    p::u64(v, "page")
+        .map(|n| usize::try_from(n).unwrap_or(usize::MAX))
+        .ok_or_else(|| CmdError::Params("`page` (number) is required".into()))
 }
 
 fn draw(s: &mut Session, v: &Value) -> CmdResult {
     let page = page_param(v)?;
-    let (x0, y0, x1, y1) = (p::req_f32(v, "x0")?, p::req_f32(v, "y0")?, p::req_f32(v, "x1")?, p::req_f32(v, "y1")?);
+    let (x0, y0, x1, y1) = (
+        p::req_f32(v, "x0")?,
+        p::req_f32(v, "y0")?,
+        p::req_f32(v, "x1")?,
+        p::req_f32(v, "y1")?,
+    );
     let l = s.layout();
     if l.pages.get(page).is_none() {
         return Err(CmdError::Params(format!("no page {page}")));
@@ -246,14 +380,29 @@ fn draw(s: &mut Session, v: &Value) -> CmdResult {
 }
 
 /// A one-cell table the size of `r`, at the paragraph under the stroke's start.
-fn draw_table(s: &mut Session, v: &Value, l: &DocLayout, page: usize, start: (f32, f32), r: Rect) -> CmdResult {
+fn draw_table(
+    s: &mut Session,
+    v: &Value,
+    l: &DocLayout,
+    page: usize,
+    start: (f32, f32),
+    r: Rect,
+) -> CmdResult {
     let story = super::story_param(s, v);
-    let pos = l.hit(page, start.0, start.1, story).ok_or_else(|| CmdError::Failed("there's no text to put a table at there".into()))?;
+    let pos = l
+        .hit(page, start.0, start.1, story)
+        .ok_or_else(|| CmdError::Failed("there's no text to put a table at there".into()))?;
     let pos = s.doc.clamp(&pos);
     if s.doc.cell_of(pos.story, &pos.path).is_some() {
-        return Err(CmdError::Failed("draw new tables outside a table; inside one, draw a line to split cells".into()));
+        return Err(CmdError::Failed(
+            "draw new tables outside a table; inside one, draw a line to split cells".into(),
+        ));
     }
-    let len = s.doc.para(pos.story, &pos.path).map(|q| q.len()).ok_or_else(|| CmdError::Failed("there's no paragraph there".into()))?;
+    let len = s
+        .doc
+        .para(pos.story, &pos.path)
+        .map(|q| q.len())
+        .ok_or_else(|| CmdError::Failed("there's no paragraph there".into()))?;
     let tw = super::page::sect(s).text_width().max(18.0);
     let w = r.w.clamp(18.0, tw);
     let mut t = Table::new(1, 1, w);
@@ -268,20 +417,45 @@ fn draw_table(s: &mut Session, v: &Value, l: &DocLayout, page: usize, start: (f3
         row.props.height_rule = HeightRule::AtLeast;
     }
     // Before the paragraph when the stroke starts at its beginning (or it's empty), else after it.
-    let at = if pos.off == 0 || len == 0 { pos.path.clone() } else { s.doc.split_paragraph(&Pos { off: len, ..pos.clone() })?.path };
+    let at = if pos.off == 0 || len == 0 {
+        pos.path.clone()
+    } else {
+        s.doc
+            .split_paragraph(&Pos {
+                off: len,
+                ..pos.clone()
+            })?
+            .path
+    };
     s.doc.insert_block(pos.story, &at, Block::Table(t))?;
     let mut first = at.0.clone();
     first.extend([0, 0, 0]);
-    s.sel = Selection::caret(Pos { story: pos.story, path: Path(first), off: 0 });
+    s.sel = Selection::caret(Pos {
+        story: pos.story,
+        path: Path(first),
+        off: 0,
+    });
     sel_result(s)
 }
 
 /// The cells of one table a stroke crosses, as (row, cell) with their areas, and that table.
-fn crossed(boxes: &[CellBox], at: (f32, f32), hit: impl Fn(&Rect) -> bool) -> Option<(StoryRef, Path, Vec<(usize, usize, Rect)>)> {
-    let (story, table) = table_at(boxes, at.0, at.1)
-        .or_else(|| boxes.iter().filter(|b| hit(&b.rect)).max_by_key(|b| b.table.0.len()).map(|b| (b.story, b.table.clone())))?;
-    let mut cells: Vec<(usize, usize, Rect)> =
-        boxes.iter().filter(|b| b.story == story && b.table == table && hit(&b.rect)).map(|b| (b.row, b.cell, b.rect)).collect();
+fn crossed(
+    boxes: &[CellBox],
+    at: (f32, f32),
+    hit: impl Fn(&Rect) -> bool,
+) -> Option<(StoryRef, Path, Vec<(usize, usize, Rect)>)> {
+    let (story, table) = table_at(boxes, at.0, at.1).or_else(|| {
+        boxes
+            .iter()
+            .filter(|b| hit(&b.rect))
+            .max_by_key(|b| b.table.0.len())
+            .map(|b| (b.story, b.table.clone()))
+    })?;
+    let mut cells: Vec<(usize, usize, Rect)> = boxes
+        .iter()
+        .filter(|b| b.story == story && b.table == table && hit(&b.rect))
+        .map(|b| (b.row, b.cell, b.rect))
+        .collect();
     cells.sort_by_key(|c| (c.0, c.1));
     cells.dedup_by_key(|c| (c.0, c.1));
     Some((story, table, cells))
@@ -302,8 +476,14 @@ fn offsets(t: &Table) -> Vec<f32> {
 /// The rows of the vertically merged group cell `c` of row `r` belongs to (just `r` when none).
 fn vgroup(t: &Table, r: usize, c: usize) -> (usize, usize) {
     let g = t.grid_col(r, c);
-    let starts_at = |row: usize| t.cell_at_grid(row, g).filter(|&ci| t.grid_col(row, ci) == g).and_then(|ci| t.rows.get(row)?.cells.get(ci));
-    let Some(cell) = starts_at(r) else { return (r, r) };
+    let starts_at = |row: usize| {
+        t.cell_at_grid(row, g)
+            .filter(|&ci| t.grid_col(row, ci) == g)
+            .and_then(|ci| t.rows.get(row)?.cells.get(ci))
+    };
+    let Some(cell) = starts_at(r) else {
+        return (r, r);
+    };
     if cell.props.vmerge == VMerge::None {
         return (r, r);
     }
@@ -329,9 +509,18 @@ struct Logical {
 
 fn logical(t: &Table, r: usize, c: usize) -> Logical {
     let g0 = t.grid_col(r, c);
-    let span = t.rows.get(r).and_then(|row| row.cells.get(c)).map_or(1, Cell::span);
+    let span = t
+        .rows
+        .get(r)
+        .and_then(|row| row.cells.get(c))
+        .map_or(1, Cell::span);
     let (top, bot) = vgroup(t, r, c);
-    Logical { top, bot, g0, g1: g0 + span }
+    Logical {
+        top,
+        bot,
+        g0,
+        g1: g0 + span,
+    }
 }
 
 /// The rows (`top`, `bot`) two cells side by side share when erasing the border between them
@@ -341,7 +530,9 @@ fn aligned_rows(t: &Table, a: &Logical, b: &Logical) -> Option<(usize, usize)> {
         return None;
     }
     for row in a.top..=a.bot {
-        let ci = t.cell_at_grid(row, a.g0).filter(|&ci| t.grid_col(row, ci) == a.g0)?;
+        let ci = t
+            .cell_at_grid(row, a.g0)
+            .filter(|&ci| t.grid_col(row, ci) == a.g0)?;
         let cells = &t.rows.get(row)?.cells;
         let (x, y) = (cells.get(ci)?, cells.get(ci + 1)?);
         if x.span() != a.g1 - a.g0 || y.span() != b.g1 - b.g0 || x.props.vmerge != y.props.vmerge {
@@ -355,12 +546,21 @@ fn aligned_rows(t: &Table, a: &Logical, b: &Logical) -> Option<(usize, usize)> {
 /// `vertical`: the line sits left of grid column `line` and the edge covers rows `lo..=hi`;
 /// otherwise it sits above row `line` and covers grid columns `lo..hi`.
 fn hide_edge(t: &mut Table, vertical: bool, line: usize, (lo, hi): (usize, usize)) {
-    let nil = ew_doc::props::Border { style: ew_doc::props::BorderStyle::None, width: 0.0, color: None, space: 0.0 };
+    let nil = ew_doc::props::Border {
+        style: ew_doc::props::BorderStyle::None,
+        width: 0.0,
+        color: None,
+        space: 0.0,
+    };
     // Only a cell whose edge lies on the line is touched.
     let set_v = |t: &mut Table, r: usize, g: usize, before: bool| {
-        let Some(ci) = t.cell_at_grid(r, g) else { return };
+        let Some(ci) = t.cell_at_grid(r, g) else {
+            return;
+        };
         let start = t.grid_col(r, ci);
-        let Some(cell) = t.rows.get_mut(r).and_then(|row| row.cells.get_mut(ci)) else { return };
+        let Some(cell) = t.rows.get_mut(r).and_then(|row| row.cells.get_mut(ci)) else {
+            return;
+        };
         let end = start + cell.span();
         let b = cell.props.borders.get_or_insert_with(Default::default);
         if before && end == line {
@@ -370,8 +570,12 @@ fn hide_edge(t: &mut Table, vertical: bool, line: usize, (lo, hi): (usize, usize
         }
     };
     let set_h = |t: &mut Table, r: usize, g: usize, above: bool| {
-        let Some(ci) = t.cell_at_grid(r, g) else { return };
-        let Some(cell) = t.rows.get_mut(r).and_then(|row| row.cells.get_mut(ci)) else { return };
+        let Some(ci) = t.cell_at_grid(r, g) else {
+            return;
+        };
+        let Some(cell) = t.rows.get_mut(r).and_then(|row| row.cells.get_mut(ci)) else {
+            return;
+        };
         let b = cell.props.borders.get_or_insert_with(Default::default);
         if above {
             b.bottom = Some(nil);
@@ -388,7 +592,9 @@ fn hide_edge(t: &mut Table, vertical: bool, line: usize, (lo, hi): (usize, usize
         }
     } else {
         let below_cont = |t: &Table, g: usize| {
-            t.cell_at_grid(line, g).and_then(|ci| t.rows.get(line)?.cells.get(ci)).is_some_and(|c| c.props.vmerge == VMerge::Continue)
+            t.cell_at_grid(line, g)
+                .and_then(|ci| t.rows.get(line)?.cells.get(ci))
+                .is_some_and(|c| c.props.vmerge == VMerge::Continue)
         };
         for g in lo..hi.min(MAX_COLS) {
             if below_cont(t, g) {
@@ -403,27 +609,52 @@ fn hide_edge(t: &mut Table, vertical: bool, line: usize, (lo, hi): (usize, usize
 }
 
 /// A vertical line at page `x`: split each crossed cell into two columns there.
-fn split_columns(s: &mut Session, l: &DocLayout, page: usize, x: f32, (ya, yb): (f32, f32)) -> CmdResult {
+fn split_columns(
+    s: &mut Session,
+    l: &DocLayout,
+    page: usize,
+    x: f32,
+    (ya, yb): (f32, f32),
+) -> CmdResult {
     let boxes = cell_boxes(l, &s.doc, page);
     let hit = |r: &Rect| {
         let overlap = yb.min(r.bottom()) - ya.max(r.y);
         x > r.x + SNAP && x < r.right() - SNAP && overlap >= r.h * 0.5
     };
     let Some((story, tp, cells)) = crossed(&boxes, (x, (ya + yb) / 2.0), hit) else {
-        return Err(CmdError::Failed("the line doesn't cross a table cell".into()));
+        return Err(CmdError::Failed(
+            "the line doesn't cross a table cell".into(),
+        ));
     };
-    let Some(&(r0, c0, rect0)) = cells.first() else { return Err(CmdError::Failed("the line doesn't cross a table cell".into())) };
-    let t = s.doc.table(story, &tp).ok_or_else(|| CmdError::Failed("the table isn't there any more".into()))?;
+    let Some(&(r0, c0, rect0)) = cells.first() else {
+        return Err(CmdError::Failed(
+            "the line doesn't cross a table cell".into(),
+        ));
+    };
+    let t = s
+        .doc
+        .table(story, &tp)
+        .ok_or_else(|| CmdError::Failed("the table isn't there any more".into()))?;
     // Where the line falls in the table's grid, measured in the first crossed cell.
     let cum = offsets(t);
     let a = t.grid_col(r0, c0);
-    let span = t.rows.get(r0).and_then(|row| row.cells.get(c0)).map_or(1, Cell::span);
-    let (start, end) = (cum.get(a).copied().unwrap_or(0.0), cum.get(a + span).or(cum.last()).copied().unwrap_or(0.0));
+    let span = t
+        .rows
+        .get(r0)
+        .and_then(|row| row.cells.get(c0))
+        .map_or(1, Cell::span);
+    let (start, end) = (
+        cum.get(a).copied().unwrap_or(0.0),
+        cum.get(a + span).or(cum.last()).copied().unwrap_or(0.0),
+    );
     let g = start + (x - rect0.x) / rect0.w.max(1.0) * (end - start);
     if !g.is_finite() || g <= 0.0 {
-        return Err(CmdError::Failed("the line doesn't cross a table cell".into()));
+        return Err(CmdError::Failed(
+            "the line doesn't cross a table cell".into(),
+        ));
     }
-    let crossed_set: std::collections::BTreeSet<(usize, usize)> = cells.iter().map(|c| (c.0, c.1)).collect();
+    let crossed_set: std::collections::BTreeSet<(usize, usize)> =
+        cells.iter().map(|c| (c.0, c.1)).collect();
     // A vertically merged cell splits only as a whole.
     for &(r, c, _) in &cells {
         let (g0, g1) = vgroup(t, r, c);
@@ -431,15 +662,22 @@ fn split_columns(s: &mut Session, l: &DocLayout, page: usize, x: f32, (ya, yb): 
         for rr in g0..=g1 {
             let ci = t.cell_at_grid(rr, gc).unwrap_or(usize::MAX);
             if !crossed_set.contains(&(rr, ci)) {
-                return Err(CmdError::Failed("the line crosses only part of a merged cell; draw it across the whole cell".into()));
+                return Err(CmdError::Failed(
+                    "the line crosses only part of a merged cell; draw it across the whole cell"
+                        .into(),
+                ));
             }
         }
     }
     // Snap to an existing grid line, else a new one inside grid column `k`.
     let existing = (1..t.grid.len()).find(|&j| cum.get(j).is_some_and(|c| (c - g).abs() < SNAP));
-    let k = (0..t.grid.len()).find(|&k| cum.get(k + 1).is_some_and(|&e| g < e)).unwrap_or(t.grid.len().saturating_sub(1));
+    let k = (0..t.grid.len())
+        .find(|&k| cum.get(k + 1).is_some_and(|&e| g < e))
+        .unwrap_or(t.grid.len().saturating_sub(1));
     if existing.is_none() && t.grid.len() >= MAX_COLS {
-        return Err(CmdError::Failed(format!("a table can't have more than {MAX_COLS} columns")));
+        return Err(CmdError::Failed(format!(
+            "a table can't have more than {MAX_COLS} columns"
+        )));
     }
     let t = s.doc.table_mut(story, &tp)?;
     let mut changed = false;
@@ -447,8 +685,12 @@ fn split_columns(s: &mut Session, l: &DocLayout, page: usize, x: f32, (ya, yb): 
         Some(j) => {
             for &(r, c) in crossed_set.iter().rev() {
                 let a = t.grid_col(r, c);
-                let Some(row) = t.rows.get_mut(r) else { continue };
-                let Some(cell) = row.cells.get_mut(c) else { continue };
+                let Some(row) = t.rows.get_mut(r) else {
+                    continue;
+                };
+                let Some(cell) = row.cells.get_mut(c) else {
+                    continue;
+                };
                 let span = cell.span();
                 if a < j && j < a + span {
                     cell.props.span = (j - a) as u32;
@@ -472,10 +714,16 @@ fn split_columns(s: &mut Session, l: &DocLayout, page: usize, x: f32, (ya, yb): 
             }
             t.grid.insert((k + 1).min(t.grid.len()), right);
             for r in 0..t.rows.len() {
-                let Some(ci) = t.cell_at_grid(r, k) else { continue };
+                let Some(ci) = t.cell_at_grid(r, k) else {
+                    continue;
+                };
                 let a = t.grid_col(r, ci);
-                let Some(row) = t.rows.get_mut(r) else { continue };
-                let Some(cell) = row.cells.get_mut(ci) else { continue };
+                let Some(row) = t.rows.get_mut(r) else {
+                    continue;
+                };
+                let Some(cell) = row.cells.get_mut(ci) else {
+                    continue;
+                };
                 if crossed_set.contains(&(r, ci)) {
                     let span = cell.span();
                     cell.props.span = (k + 1 - a) as u32;
@@ -499,43 +747,90 @@ fn split_columns(s: &mut Session, l: &DocLayout, page: usize, x: f32, (ya, yb): 
 
 /// A horizontal line at page `y`: split the row it crosses there. Crossed cells become two;
 /// the row's other cells span both rows (a vertical merge).
-fn split_rows(s: &mut Session, l: &DocLayout, page: usize, y: f32, (xa, xb): (f32, f32)) -> CmdResult {
+fn split_rows(
+    s: &mut Session,
+    l: &DocLayout,
+    page: usize,
+    y: f32,
+    (xa, xb): (f32, f32),
+) -> CmdResult {
     let boxes = cell_boxes(l, &s.doc, page);
     let hit = |r: &Rect| {
         let overlap = xb.min(r.right()) - xa.max(r.x);
         y > r.y + SNAP && y < r.bottom() - SNAP && overlap >= r.w * 0.5
     };
     let Some((story, tp, cells)) = crossed(&boxes, ((xa + xb) / 2.0, y), hit) else {
-        return Err(CmdError::Failed("the line doesn't cross a table cell".into()));
+        return Err(CmdError::Failed(
+            "the line doesn't cross a table cell".into(),
+        ));
     };
-    let Some(&(r, c0, _)) = cells.first() else { return Err(CmdError::Failed("the line doesn't cross a table cell".into())) };
+    let Some(&(r, c0, _)) = cells.first() else {
+        return Err(CmdError::Failed(
+            "the line doesn't cross a table cell".into(),
+        ));
+    };
     if cells.iter().any(|c| c.0 != r) {
         return Err(CmdError::Failed("draw the line within one row".into()));
     }
     // The row's extent on this page.
-    let row_boxes: Vec<&Rect> = boxes.iter().filter(|b| b.story == story && b.table == tp && b.row == r).map(|b| &b.rect).collect();
+    let row_boxes: Vec<&Rect> = boxes
+        .iter()
+        .filter(|b| b.story == story && b.table == tp && b.row == r)
+        .map(|b| &b.rect)
+        .collect();
     let top = row_boxes.iter().map(|b| b.y).fold(f32::INFINITY, f32::min);
-    let bottom = row_boxes.iter().map(|b| b.bottom()).fold(f32::NEG_INFINITY, f32::max);
-    let t = s.doc.table(story, &tp).ok_or_else(|| CmdError::Failed("the table isn't there any more".into()))?;
+    let bottom = row_boxes
+        .iter()
+        .map(|b| b.bottom())
+        .fold(f32::NEG_INFINITY, f32::max);
+    let t = s
+        .doc
+        .table(story, &tp)
+        .ok_or_else(|| CmdError::Failed("the table isn't there any more".into()))?;
     if t.rows.len() >= MAX_ROWS {
         return Err(CmdError::Failed("the table has too many rows".into()));
     }
     // An exact height leaves out the row's bottom margin (its cells' largest), which the layout
     // adds below it: take it off each half so the two rows draw where the line went.
-    let row_bottom =
-        t.rows.get(r).map_or(0.0, |row| (0..row.cells.len()).map(|ci| ew_doc_layout::cell_margins(&s.doc, t, r, ci)[2]).fold(0.0f32, f32::max));
+    let row_bottom = t.rows.get(r).map_or(0.0, |row| {
+        (0..row.cells.len())
+            .map(|ci| ew_doc_layout::cell_margins(&s.doc, t, r, ci)[2])
+            .fold(0.0f32, f32::max)
+    });
     let crossed_set: std::collections::BTreeSet<usize> = cells.iter().map(|c| c.1).collect();
-    let merged = |ci: &usize| t.rows.get(r).and_then(|row| row.cells.get(*ci)).is_some_and(|c| c.props.vmerge != VMerge::None);
+    let merged = |ci: &usize| {
+        t.rows
+            .get(r)
+            .and_then(|row| row.cells.get(*ci))
+            .is_some_and(|c| c.props.vmerge != VMerge::None)
+    };
     if crossed_set.iter().any(merged) {
-        return Err(CmdError::Failed("splitting a vertically merged cell across rows isn't supported; erase its merge first".into()));
+        return Err(CmdError::Failed(
+            "splitting a vertically merged cell across rows isn't supported; erase its merge first"
+                .into(),
+        ));
     }
     let t = s.doc.table_mut(story, &tp)?;
-    let Some(row) = t.rows.get_mut(r) else { return Err(CmdError::Failed("the row isn't there any more".into())) };
-    let mut new_row = ew_doc::Row { props: row.props.clone(), cells: Vec::with_capacity(row.cells.len()), controls: Default::default() };
+    let Some(row) = t.rows.get_mut(r) else {
+        return Err(CmdError::Failed("the row isn't there any more".into()));
+    };
+    let mut new_row = ew_doc::Row {
+        props: row.props.clone(),
+        cells: Vec::with_capacity(row.cells.len()),
+        controls: Default::default(),
+    };
     new_row.props.header = false;
     if top.is_finite() && bottom.is_finite() && bottom > top {
-        let rule = if row.props.height_rule == HeightRule::Exact { HeightRule::Exact } else { HeightRule::AtLeast };
-        let less = if rule == HeightRule::Exact { row_bottom } else { 0.0 };
+        let rule = if row.props.height_rule == HeightRule::Exact {
+            HeightRule::Exact
+        } else {
+            HeightRule::AtLeast
+        };
+        let less = if rule == HeightRule::Exact {
+            row_bottom
+        } else {
+            0.0
+        };
         row.props.height = Some((y - top - less).clamp(1.0, 1584.0));
         row.props.height_rule = rule;
         new_row.props.height = Some((bottom - y - less).clamp(1.0, 1584.0));
@@ -560,12 +855,18 @@ fn split_rows(s: &mut Session, l: &DocLayout, page: usize, y: f32, (xa, xb): (f3
 
 /// Put the caret in cell (`r`, `c`) of the table (clamped) and re-lay its paragraphs out.
 fn finish(s: &mut Session, story: StoryRef, tp: &Path, r: usize, c: usize) -> CmdResult {
-    let Some(t) = s.doc.table(story, tp) else { return sel_result(s) };
+    let Some(t) = s.doc.table(story, tp) else {
+        return sel_result(s);
+    };
     let r = r.min(t.rows.len().saturating_sub(1));
     let c = c.min(t.rows.get(r).map_or(0, |x| x.cells.len().saturating_sub(1)));
     let mut path = tp.0.clone();
     path.extend([r as u32, c as u32, 0]);
-    s.sel = Selection::caret(s.doc.clamp(&Pos { story, path: Path(path), off: 0 }));
+    s.sel = Selection::caret(s.doc.clamp(&Pos {
+        story,
+        path: Path(path),
+        off: 0,
+    }));
     super::table::touch_cells(s, tp)?;
     sel_result(s)
 }
@@ -585,14 +886,24 @@ pub struct EraseTarget {
 }
 
 /// The border between two cells nearest page point (`x`, `y`), within [`ERASER_REACH`].
-pub fn erase_target(l: &DocLayout, doc: &Document, page: usize, x: f32, y: f32) -> Option<EraseTarget> {
+pub fn erase_target(
+    l: &DocLayout,
+    doc: &Document,
+    page: usize,
+    x: f32,
+    y: f32,
+) -> Option<EraseTarget> {
     if !x.is_finite() || !y.is_finite() {
         return None;
     }
     let boxes = cell_boxes(l, doc, page);
     let mut best: Option<(f32, usize, EraseTarget)> = None;
     let mut offer = |d: f32, depth: usize, e: EraseTarget| {
-        if d <= ERASER_REACH && best.as_ref().is_none_or(|(bd, bdepth, _)| d < *bd - 0.01 || (d <= *bd + 0.01 && depth > *bdepth)) {
+        if d <= ERASER_REACH
+            && best.as_ref().is_none_or(|(bd, bdepth, _)| {
+                d < *bd - 0.01 || (d <= *bd + 0.01 && depth > *bdepth)
+            })
+        {
             best = Some((d, depth, e));
         }
     };
@@ -603,7 +914,10 @@ pub fn erase_target(l: &DocLayout, doc: &Document, page: usize, x: f32, y: f32) 
         if (x - ar).abs() <= ERASER_REACH
             && y >= a.rect.y
             && y <= ab
-            && let Some(b) = boxes.iter().filter(same).find(|b| b.row == a.row && b.cell == a.cell + 1 && (b.rect.x - ar).abs() <= 1.5)
+            && let Some(b) = boxes
+                .iter()
+                .filter(same)
+                .find(|b| b.row == a.row && b.cell == a.cell + 1 && (b.rect.x - ar).abs() <= 1.5)
         {
             let e = EraseTarget {
                 from: (ar, a.rect.y.max(b.rect.y)),
@@ -620,8 +934,12 @@ pub fn erase_target(l: &DocLayout, doc: &Document, page: usize, x: f32, y: f32) 
         if (y - ab).abs() <= ERASER_REACH
             && x >= a.rect.x
             && x <= ar
-            && let Some(b) =
-                boxes.iter().filter(same).find(|b| b.row == a.row + 1 && (b.rect.y - ab).abs() <= 1.5 && x >= b.rect.x && x <= b.rect.right())
+            && let Some(b) = boxes.iter().filter(same).find(|b| {
+                b.row == a.row + 1
+                    && (b.rect.y - ab).abs() <= 1.5
+                    && x >= b.rect.x
+                    && x <= b.rect.right()
+            })
         {
             let e = EraseTarget {
                 from: (a.rect.x.max(b.rect.x), ab),
@@ -645,11 +963,17 @@ fn eraser(s: &mut Session, v: &Value) -> CmdResult {
     if l.pages.get(page).is_none() {
         return Err(CmdError::Params(format!("no page {page}")));
     }
-    let e = erase_target(&l, &s.doc, page, x, y).ok_or_else(|| CmdError::Failed("there's no border between two cells there".into()))?;
+    let e = erase_target(&l, &s.doc, page, x, y)
+        .ok_or_else(|| CmdError::Failed("there's no border between two cells there".into()))?;
     let (story, tp) = (e.story, e.table.clone());
     let t = s.doc.table_mut(story, &tp)?;
     let ((r, c), (r2, c2)) = (e.first, e.second);
-    let cell = |t: &Table, r: usize, c: usize| t.rows.get(r).and_then(|row| row.cells.get(c)).map(|x| (x.props.vmerge, x.span()));
+    let cell = |t: &Table, r: usize, c: usize| {
+        t.rows
+            .get(r)
+            .and_then(|row| row.cells.get(c))
+            .map(|x| (x.props.vmerge, x.span()))
+    };
     let (Some((_, sa)), Some((vb, sb))) = (cell(t, r, c), cell(t, r2, c2)) else {
         return Err(CmdError::Failed("the cells aren't there any more".into()));
     };
@@ -689,14 +1013,25 @@ fn eraser(s: &mut Session, v: &Value) -> CmdResult {
     let mut moved = Vec::new();
     if let Some(b) = t.rows.get_mut(r2).and_then(|row| row.cells.get_mut(c2)) {
         b.props.vmerge = VMerge::Continue;
-        let blocks = std::mem::replace(&mut b.blocks, vec![para_block(ew_doc::Paragraph::new())]);
-        moved.extend(blocks.into_iter().filter(|x| x.as_para().is_none_or(|q| !q.is_empty())));
+        let blocks =
+            std::mem::replace(&mut b.blocks, vec![para_block(ew_doc::Paragraph::new())]);
+        moved.extend(
+            blocks
+                .into_iter()
+                .filter(|x| x.as_para().is_none_or(|q| !q.is_empty())),
+        );
     }
     let tc = t.cell_at_grid(top, ga).unwrap_or(0);
     if !moved.is_empty()
         && let Some(dst) = t.rows.get_mut(top).and_then(|row| row.cells.get_mut(tc))
     {
-        if dst.blocks.len() == 1 && dst.blocks.first().and_then(|b| b.as_para()).is_some_and(ew_doc::Paragraph::is_empty) {
+        if dst.blocks.len() == 1
+            && dst
+                .blocks
+                .first()
+                .and_then(|b| b.as_para())
+                .is_some_and(ew_doc::Paragraph::is_empty)
+        {
             dst.blocks.clear();
         }
         dst.blocks.extend(moved);
@@ -714,33 +1049,113 @@ mod tests {
     #[test]
     fn border_painter_paints_one_edge_and_the_sampler_reads_it() {
         let mut s = Session::new(ew_doc::Document::new());
-        s.run("insert.table", &json!({"rows": 2, "cols": 2})).unwrap();
+        s.run("insert.table", &json!({"rows": 2, "cols": 2}))
+            .unwrap();
         let a = cell_rect(&mut s, 0, 0);
         let cells = s.run("layout.cells", &json!({"page": 0})).unwrap();
         assert_eq!(cells.as_array().unwrap().len(), 4);
         // The edge between the two cells of row 1.
         let (x, y) = (a.right() + 1.0, a.y + a.h / 2.0);
-        s.run("table.paintEdge", &json!({"page": 0, "x": x, "y": y, "style": "double", "width": 1.5, "color": "C00000"})).unwrap();
+        s.run(
+            "table.paintEdge",
+            &json!({"page": 0, "x": x, "y": y, "style": "double", "width": 1.5, "color": "C00000"}),
+        )
+        .unwrap();
         let t = first_table(&s);
         let right = t.rows[0].cells[0].props.borders.unwrap().right.unwrap();
         let left = t.rows[0].cells[1].props.borders.unwrap().left.unwrap();
         assert_eq!((right.style.ooxml(), right.width), ("double", 1.5));
         assert_eq!(left, right, "both cells beside the edge take it");
-        assert!(t.rows[1].cells[0].props.borders.is_none_or(|b| b.right.is_none()), "only that edge");
-        let got = s.run("table.borderAt", &json!({"page": 0, "x": x, "y": y})).unwrap();
-        assert_eq!((got["style"].as_str(), got["width"].as_f64(), got["color"].as_str()), (Some("double"), Some(1.5), Some("C00000")));
-        assert!(s.run("table.borderAt", &json!({"page": 0, "x": 5, "y": 5})).unwrap().is_null());
+        assert!(
+            t.rows[1].cells[0]
+                .props
+                .borders
+                .is_none_or(|b| b.right.is_none()),
+            "only that edge"
+        );
+        let got = s
+            .run("table.borderAt", &json!({"page": 0, "x": x, "y": y}))
+            .unwrap();
+        assert_eq!(
+            (
+                got["style"].as_str(),
+                got["width"].as_f64(),
+                got["color"].as_str()
+            ),
+            (Some("double"), Some(1.5), Some("C00000"))
+        );
+        assert!(
+            s.run("table.borderAt", &json!({"page": 0, "x": 5, "y": 5}))
+                .unwrap()
+                .is_null()
+        );
         s.run("edit.undo", &json!({})).unwrap();
-        assert!(first_table(&s).rows[0].cells[0].props.borders.is_none_or(|b| b.right.is_none()), "one undo step");
+        assert!(
+            first_table(&s).rows[0].cells[0]
+                .props
+                .borders
+                .is_none_or(|b| b.right.is_none()),
+            "one undo step"
+        );
+    }
+
+    /// A table made in the app has the Table Grid style and no borders of its own: the sampler reads the style's single half point
+    /// line, automatic, on an outer edge and on an inner one, and a cell's own border still wins (Word's Table Grid: sz 4, auto).
+    #[test]
+    fn the_sampler_reads_the_table_styles_border_and_a_cells_own_wins() {
+        let mut s = Session::new(ew_doc::Document::new());
+        s.run("insert.table", &json!({"rows": 2, "cols": 2}))
+            .unwrap();
+        assert!(
+            first_table(&s).props.borders.is_none(),
+            "no borders of its own"
+        );
+        let (a, c) = (cell_rect(&mut s, 0, 0), cell_rect(&mut s, 1, 0));
+        let at = |s: &mut Session, x: f32, y: f32| {
+            s.run("table.borderAt", &json!({"page": 0, "x": x, "y": y}))
+                .unwrap()
+        };
+        let line = json!({"style": "single", "width": 0.5, "color": null});
+        let inner = at(&mut s, a.x + a.w / 2.0, a.bottom());
+        let outer = at(&mut s, c.x + c.w / 2.0, c.bottom());
+        let side = at(&mut s, a.right(), a.y + a.h / 2.0);
+        for (name, got) in [("inner", &inner), ("outer", &outer), ("side", &side)] {
+            assert_eq!(
+                (&got["style"], &got["width"], &got["color"]),
+                (&line["style"], &line["width"], &line["color"]),
+                "{name}: {got}"
+            );
+        }
+        // A border painted on the inner edge is the cell's own, and is what the sampler reads next.
+        s.run(
+            "table.paintEdge",
+            &json!({"page": 0, "x": a.x + a.w / 2.0, "y": a.bottom(), "style": "double", "width": 1.5}),
+        )
+        .unwrap();
+        let painted = at(&mut s, a.x + a.w / 2.0, a.bottom());
+        assert_eq!(
+            (painted["style"].as_str(), painted["width"].as_f64()),
+            (Some("double"), Some(1.5))
+        );
     }
 
     /// Each row's cell spans.
     fn shape(t: &Table) -> Value {
-        json!(t.rows.iter().map(|r| r.cells.iter().map(|c| c.span()).collect::<Vec<_>>()).collect::<Vec<_>>())
+        json!(
+            t.rows
+                .iter()
+                .map(|r| r.cells.iter().map(|c| c.span()).collect::<Vec<_>>())
+                .collect::<Vec<_>>()
+        )
     }
 
     fn first_table(s: &Session) -> Table {
-        s.doc.body.iter().find_map(|b| b.as_table()).cloned().unwrap()
+        s.doc
+            .body
+            .iter()
+            .find_map(|b| b.as_table())
+            .cloned()
+            .unwrap()
     }
 
     fn cell_rect(s: &mut Session, row: usize, cell: usize) -> Rect {
@@ -748,7 +1163,12 @@ mod tests {
             .items
             .iter()
             .find_map(|it| match it {
-                Placed::Cell { rect, row: r, cell: c, .. } if *r == row && *c == cell => Some(*rect),
+                Placed::Cell {
+                    rect,
+                    row: r,
+                    cell: c,
+                    ..
+                } if *r == row && *c == cell => Some(*rect),
                 _ => None,
             })
             .unwrap()
@@ -758,25 +1178,45 @@ mod tests {
     #[test]
     fn a_drawn_rectangle_inserts_a_table() {
         let mut s = Session::new(ew_doc::Document::new());
-        s.run("document.setText", &json!({"text": "Above the table"})).unwrap();
+        s.run("document.setText", &json!({"text": "Above the table"}))
+            .unwrap();
         let before = s.doc.clone();
         let l = s.layout();
         let body = l.pages[0].body;
         let (x0, y0) = (body.x + 40.0, body.y + 2.0);
-        s.run("table.draw", &json!({"page": 0, "x0": x0, "y0": y0, "x1": x0 + 200.0, "y1": y0 + 60.0})).unwrap();
+        s.run(
+            "table.draw",
+            &json!({"page": 0, "x0": x0, "y0": y0, "x1": x0 + 200.0, "y1": y0 + 60.0}),
+        )
+        .unwrap();
         let t = first_table(&s);
         assert_eq!((t.rows.len(), t.rows[0].cells.len()), (1, 1));
         assert_eq!(t.props.width, Some(200.0));
         assert_eq!(t.rows[0].props.height, Some(60.0));
         assert!(t.props.indent.is_some_and(|i| (i - 40.0).abs() < 0.5));
-        assert!(s.sel.focus.path.step().is_some(), "the caret goes into the new cell");
+        assert!(
+            s.sel.focus.path.step().is_some(),
+            "the caret goes into the new cell"
+        );
         let r = cell_rect(&mut s, 0, 0);
         assert!((r.w - 200.0).abs() < 1.0 && r.h >= 59.5, "{r:?}");
         s.run("edit.undo", &json!({})).unwrap();
         assert_eq!(s.doc.body, before.body, "one undo step");
         // Too small, or nowhere: errors, never panics.
-        assert!(s.run("table.draw", &json!({"page": 0, "x0": x0, "y0": y0, "x1": x0 + 5.0, "y1": y0 + 5.0})).is_err());
-        assert!(s.run("table.draw", &json!({"page": 9, "x0": 1, "y0": 1, "x1": 100, "y1": 100})).is_err());
+        assert!(
+            s.run(
+                "table.draw",
+                &json!({"page": 0, "x0": x0, "y0": y0, "x1": x0 + 5.0, "y1": y0 + 5.0})
+            )
+            .is_err()
+        );
+        assert!(
+            s.run(
+                "table.draw",
+                &json!({"page": 9, "x0": 1, "y0": 1, "x1": 100, "y1": 100})
+            )
+            .is_err()
+        );
         assert!(s.run("table.draw", &json!({})).is_err());
     }
 
@@ -785,25 +1225,46 @@ mod tests {
     #[test]
     fn a_line_through_an_exact_row_keeps_its_drawn_height() {
         let mut s = Session::new(ew_doc::Document::new());
-        s.run("insert.table", &json!({"rows": 2, "cols": 2})).unwrap();
-        let t = s.doc.body.iter_mut().find_map(|b| match std::sync::Arc::make_mut(b) {
-            Block::Table(t) => Some(t),
-            _ => None,
-        });
+        s.run("insert.table", &json!({"rows": 2, "cols": 2}))
+            .unwrap();
+        let t = s
+            .doc
+            .body
+            .iter_mut()
+            .find_map(|b| match std::sync::Arc::make_mut(b) {
+                Block::Table(t) => Some(t),
+                _ => None,
+            });
         let t = t.unwrap();
         t.props.cell_margins = Some([4.0, 5.4, 4.0, 5.4]);
         t.rows[0].props.height = Some(60.0);
         t.rows[0].props.height_rule = HeightRule::Exact;
         s.touch();
         let (a, b) = (cell_rect(&mut s, 0, 0), cell_rect(&mut s, 0, 1));
-        assert!((a.h - 64.0).abs() < 0.5, "an exact 60pt row with a 4pt bottom margin: {a:?}");
+        assert!(
+            (a.h - 64.0).abs() < 0.5,
+            "an exact 60pt row with a 4pt bottom margin: {a:?}"
+        );
         let y = a.y + 25.0;
-        s.run("table.draw", &json!({"page": 0, "x0": b.x + 1.0, "y0": y, "x1": b.right() - 1.0, "y1": y})).unwrap();
+        s.run(
+            "table.draw",
+            &json!({"page": 0, "x0": b.x + 1.0, "y0": y, "x1": b.right() - 1.0, "y1": y}),
+        )
+        .unwrap();
         let t = first_table(&s);
-        assert_eq!((t.rows[0].props.height_rule, t.rows[1].props.height_rule), (HeightRule::Exact, HeightRule::Exact));
+        assert_eq!(
+            (t.rows[0].props.height_rule, t.rows[1].props.height_rule),
+            (HeightRule::Exact, HeightRule::Exact)
+        );
         let (top, low) = (cell_rect(&mut s, 0, 1), cell_rect(&mut s, 1, 1));
-        assert!((top.h - 25.0).abs() < 0.5 && (top.y - a.y).abs() < 0.01, "{top:?}");
-        assert!((low.bottom() - a.bottom()).abs() < 0.5, "the pair keeps the row's height: {low:?} vs {a:?}");
+        assert!(
+            (top.h - 25.0).abs() < 0.5 && (top.y - a.y).abs() < 0.01,
+            "{top:?}"
+        );
+        assert!(
+            (low.bottom() - a.bottom()).abs() < 0.5,
+            "the pair keeps the row's height: {low:?} vs {a:?}"
+        );
     }
 
     /// Erasing a horizontal border merges the cells into one laid-out cell (#640): the lower
@@ -812,19 +1273,54 @@ mod tests {
     #[test]
     fn erasing_a_horizontal_border_lays_the_merge_out_as_one_cell() {
         let mut s = Session::new(ew_doc::Document::new());
-        s.run("insert.table", &json!({"rows": 3, "cols": 2})).unwrap();
+        s.run("insert.table", &json!({"rows": 3, "cols": 2}))
+            .unwrap();
         let (a, b) = (cell_rect(&mut s, 0, 0), cell_rect(&mut s, 1, 0));
-        s.run("table.eraser", &json!({"page": 0, "x": a.x + a.w / 2.0, "y": a.bottom() + 0.5})).unwrap();
+        s.run(
+            "table.eraser",
+            &json!({"page": 0, "x": a.x + a.w / 2.0, "y": a.bottom() + 0.5}),
+        )
+        .unwrap();
         let t = first_table(&s);
-        assert_eq!((t.rows[0].cells[0].props.vmerge, t.rows[1].cells[0].props.vmerge), (VMerge::Restart, VMerge::Continue));
+        assert_eq!(
+            (
+                t.rows[0].cells[0].props.vmerge,
+                t.rows[1].cells[0].props.vmerge
+            ),
+            (VMerge::Restart, VMerge::Continue)
+        );
         let merged = cell_rect(&mut s, 0, 0);
-        assert!((merged.bottom() - b.bottom()).abs() < 0.5 && merged.h > a.h * 1.9, "{merged:?}");
-        let covered = s.layout().pages[0].items.iter().any(|it| matches!(it, Placed::Cell { row: 1, cell: 0, covered: true, .. }));
+        assert!(
+            (merged.bottom() - b.bottom()).abs() < 0.5 && merged.h > a.h * 1.9,
+            "{merged:?}"
+        );
+        let covered = s.layout().pages[0].items.iter().any(|it| {
+            matches!(
+                it,
+                Placed::Cell {
+                    row: 1,
+                    cell: 0,
+                    covered: true,
+                    ..
+                }
+            )
+        });
         assert!(covered, "the continuation row's box is covered");
-        let hit = s.layout().cell_at(0, merged.x + 3.0, b.y + b.h / 2.0).map(|c| (c.2, c.3));
-        assert_eq!(hit, Some((0, 0)), "a click in the lower half is in the merged cell");
+        let hit = s
+            .layout()
+            .cell_at(0, merged.x + 3.0, b.y + b.h / 2.0)
+            .map(|c| (c.2, c.3));
+        assert_eq!(
+            hit,
+            Some((0, 0)),
+            "a click in the lower half is in the merged cell"
+        );
         // The border below the merge: the merge grows to three rows.
-        s.run("table.eraser", &json!({"page": 0, "x": merged.x + merged.w / 2.0, "y": merged.bottom() + 0.5})).unwrap();
+        s.run(
+            "table.eraser",
+            &json!({"page": 0, "x": merged.x + merged.w / 2.0, "y": merged.bottom() + 0.5}),
+        )
+        .unwrap();
         let t = first_table(&s);
         assert_eq!(t.rows[2].cells[0].props.vmerge, VMerge::Continue);
     }
@@ -834,35 +1330,68 @@ mod tests {
     #[test]
     fn lines_split_cells_and_the_eraser_merges_them() {
         let mut s = Session::new(ew_doc::Document::new());
-        s.run("insert.table", &json!({"rows": 2, "cols": 2})).unwrap();
+        s.run("insert.table", &json!({"rows": 2, "cols": 2}))
+            .unwrap();
         s.run("text.insert", &json!({"text": "A"})).unwrap();
         let start = first_table(&s);
         let r = cell_rect(&mut s, 0, 0);
         let x = r.x + r.w * 0.25;
-        s.run("table.draw", &json!({"page": 0, "x0": x, "y0": r.y + 1.0, "x1": x + 1.0, "y1": r.bottom() - 1.0})).unwrap();
+        s.run(
+            "table.draw",
+            &json!({"page": 0, "x0": x, "y0": r.y + 1.0, "x1": x + 1.0, "y1": r.bottom() - 1.0}),
+        )
+        .unwrap();
         let t = first_table(&s);
         assert_eq!(t.grid.len(), 3);
-        assert_eq!(shape(&t), json!([[1, 1, 1], [2, 1]]), "the crossed cell splits, the other row's cell spans the new column");
-        assert!((t.grid[0] - start.grid[0] * 0.25).abs() < 1.0, "{:?}", t.grid);
-        let text = t.rows[0].cells[0].blocks.iter().filter_map(|b| b.as_para().map(|q| q.plain_text())).collect::<String>();
+        assert_eq!(
+            shape(&t),
+            json!([[1, 1, 1], [2, 1]]),
+            "the crossed cell splits, the other row's cell spans the new column"
+        );
+        assert!(
+            (t.grid[0] - start.grid[0] * 0.25).abs() < 1.0,
+            "{:?}",
+            t.grid
+        );
+        let text = t.rows[0].cells[0]
+            .blocks
+            .iter()
+            .filter_map(|b| b.as_para().map(|q| q.plain_text()))
+            .collect::<String>();
         assert_eq!(text, "A", "the text stays in the left part");
         // The eraser on the new border merges the two cells again.
         let r0 = cell_rect(&mut s, 0, 0);
-        s.run("table.eraser", &json!({"page": 0, "x": r0.right() + 1.0, "y": r0.y + r0.h / 2.0})).unwrap();
+        s.run(
+            "table.eraser",
+            &json!({"page": 0, "x": r0.right() + 1.0, "y": r0.y + r0.h / 2.0}),
+        )
+        .unwrap();
         let t = first_table(&s);
         assert_eq!(shape(&t), json!([[2, 1], [2, 1]]));
         // A horizontal line across the second column's first cell splits its row.
         let r1 = cell_rect(&mut s, 0, 1);
         let y = r1.y + r1.h / 2.0;
-        s.run("table.draw", &json!({"page": 0, "x0": r1.x + 1.0, "y0": y, "x1": r1.right() - 1.0, "y1": y})).unwrap();
+        s.run(
+            "table.draw",
+            &json!({"page": 0, "x0": r1.x + 1.0, "y0": y, "x1": r1.right() - 1.0, "y1": y}),
+        )
+        .unwrap();
         let t = first_table(&s);
         assert_eq!(t.rows.len(), 3);
-        assert_eq!(t.rows[0].cells[0].props.vmerge, VMerge::Restart, "the uncrossed cell spans both rows");
+        assert_eq!(
+            t.rows[0].cells[0].props.vmerge,
+            VMerge::Restart,
+            "the uncrossed cell spans both rows"
+        );
         assert_eq!(t.rows[1].cells[0].props.vmerge, VMerge::Continue);
         assert_eq!(t.rows[1].cells[1].props.vmerge, VMerge::None);
         // Erasing that line merges the split cells (a vertical merge).
         let a = cell_rect(&mut s, 0, 1);
-        s.run("table.eraser", &json!({"page": 0, "x": a.x + a.w / 2.0, "y": a.bottom() + 0.5})).unwrap();
+        s.run(
+            "table.eraser",
+            &json!({"page": 0, "x": a.x + a.w / 2.0, "y": a.bottom() + 0.5}),
+        )
+        .unwrap();
         let t = first_table(&s);
         assert_eq!(t.rows[0].cells[1].props.vmerge, VMerge::Restart);
         assert_eq!(t.rows[1].cells[1].props.vmerge, VMerge::Continue);
@@ -873,18 +1402,32 @@ mod tests {
         assert_eq!(first_table(&s), start);
         // Nothing near a border, or a hostile point: an error.
         let c = cell_rect(&mut s, 0, 0);
-        assert!(s.run("table.eraser", &json!({"page": 0, "x": c.x + c.w / 2.0, "y": c.y + c.h / 2.0})).is_err());
-        assert!(s.run("table.eraser", &json!({"page": 0, "x": 1e30, "y": -1e30})).is_err());
+        assert!(
+            s.run(
+                "table.eraser",
+                &json!({"page": 0, "x": c.x + c.w / 2.0, "y": c.y + c.h / 2.0})
+            )
+            .is_err()
+        );
+        assert!(
+            s.run("table.eraser", &json!({"page": 0, "x": 1e30, "y": -1e30}))
+                .is_err()
+        );
         assert_eq!(first_table(&s), start);
     }
 
     /// A 3x3 table with columns 1 and 2 merged down rows 0-1 (made with the eraser itself).
     fn merged_columns_table() -> Session {
         let mut s = Session::new(ew_doc::Document::new());
-        s.run("insert.table", &json!({"rows": 3, "cols": 3})).unwrap();
+        s.run("insert.table", &json!({"rows": 3, "cols": 3}))
+            .unwrap();
         for cell in [2, 1] {
             let a = cell_rect(&mut s, 0, cell);
-            s.run("table.eraser", &json!({"page": 0, "x": a.x + a.w / 2.0, "y": a.bottom() + 0.5})).unwrap();
+            s.run(
+                "table.eraser",
+                &json!({"page": 0, "x": a.x + a.w / 2.0, "y": a.bottom() + 0.5}),
+            )
+            .unwrap();
         }
         s
     }
@@ -897,12 +1440,25 @@ mod tests {
         let start = first_table(&s);
         assert_eq!(shape(&start), json!([[1, 1, 1], [1, 1, 1], [1, 1, 1]]));
         let a = cell_rect(&mut s, 0, 1);
-        s.run("table.eraser", &json!({"page": 0, "x": a.right() + 0.5, "y": a.y + 3.0})).unwrap();
+        s.run(
+            "table.eraser",
+            &json!({"page": 0, "x": a.right() + 0.5, "y": a.y + 3.0}),
+        )
+        .unwrap();
         let t = first_table(&s);
         assert_eq!(shape(&t), json!([[1, 2], [1, 2], [1, 1, 1]]));
-        assert_eq!((t.rows[0].cells[1].props.vmerge, t.rows[1].cells[1].props.vmerge), (VMerge::Restart, VMerge::Continue));
+        assert_eq!(
+            (
+                t.rows[0].cells[1].props.vmerge,
+                t.rows[1].cells[1].props.vmerge
+            ),
+            (VMerge::Restart, VMerge::Continue)
+        );
         let merged = cell_rect(&mut s, 0, 1);
-        assert!(merged.w > a.w * 1.9 && (merged.h - a.h).abs() < 0.5, "{merged:?}");
+        assert!(
+            merged.w > a.w * 1.9 && (merged.h - a.h).abs() < 0.5,
+            "{merged:?}"
+        );
         s.run("edit.undo", &json!({})).unwrap();
         assert_eq!(first_table(&s), start);
     }
@@ -914,30 +1470,133 @@ mod tests {
         let mut s = merged_columns_table();
         let start = first_table(&s);
         let a = cell_rect(&mut s, 0, 0);
-        s.run("table.eraser", &json!({"page": 0, "x": a.right() + 0.5, "y": a.y + a.h / 2.0})).unwrap();
+        s.run(
+            "table.eraser",
+            &json!({"page": 0, "x": a.right() + 0.5, "y": a.y + a.h / 2.0}),
+        )
+        .unwrap();
         let t = first_table(&s);
         assert_eq!(shape(&t), shape(&start), "no merge");
         for r in 0..2 {
             let right = t.rows[r].cells[0].props.borders.and_then(|b| b.right);
             let left = t.rows[r].cells[1].props.borders.and_then(|b| b.left);
-            assert!(right.is_some_and(|b| !b.is_visible()) && left.is_some_and(|b| !b.is_visible()), "row {r}");
+            assert!(
+                right.is_some_and(|b| !b.is_visible()) && left.is_some_and(|b| !b.is_visible()),
+                "row {r}"
+            );
         }
-        assert!(t.rows[2].cells[0].props.borders.is_none(), "rows outside the edge are untouched");
+        assert!(
+            t.rows[2].cells[0].props.borders.is_none(),
+            "rows outside the edge are untouched"
+        );
         s.run("edit.undo", &json!({})).unwrap();
         assert_eq!(first_table(&s), start);
         // A cell spanning two columns above single cells: the horizontal border is hidden too.
         let a = cell_rect(&mut s, 0, 1);
-        s.run("table.eraser", &json!({"page": 0, "x": a.right() + 0.5, "y": a.y + 3.0})).unwrap();
+        s.run(
+            "table.eraser",
+            &json!({"page": 0, "x": a.right() + 0.5, "y": a.y + 3.0}),
+        )
+        .unwrap();
         let merged = cell_rect(&mut s, 0, 1);
         let before = first_table(&s);
-        s.run("table.eraser", &json!({"page": 0, "x": merged.x + 3.0, "y": merged.bottom() + 0.5})).unwrap();
+        s.run(
+            "table.eraser",
+            &json!({"page": 0, "x": merged.x + 3.0, "y": merged.bottom() + 0.5}),
+        )
+        .unwrap();
         let t = first_table(&s);
         assert_eq!(shape(&t), shape(&before), "no merge");
         let vis = |r: usize, c: usize, top: bool| {
             let b = t.rows[r].cells[c].props.borders;
-            b.and_then(|b| if top { b.top } else { b.bottom }).is_some_and(|b| !b.is_visible())
+            b.and_then(|b| if top { b.top } else { b.bottom })
+                .is_some_and(|b| !b.is_visible())
         };
-        assert!(vis(1, 1, false) && vis(2, 1, true) && vis(2, 2, true), "both sides along the whole edge");
+        assert!(
+            vis(1, 1, false) && vis(2, 1, true) && vis(2, 2, true),
+            "both sides along the whole edge"
+        );
         assert!(!vis(2, 0, true), "the first column is not part of the edge");
+    }
+    /// `table.stroke` answers what `table.draw` does with the same stroke: a rectangle outside a table, a line through cells at
+    /// the drag's middle, nothing for a drag too small or for a page that is not there.
+    #[test]
+    fn the_stroke_preview_is_the_kind_table_draw_acts_on() {
+        let mut s = Session::new(ew_doc::Document::new());
+        s.run("document.setText", &json!({"text": "Above the table"}))
+            .unwrap();
+        let body = s.layout().pages[0].body;
+        let (x0, y0) = (body.x + 40.0, body.y + 2.0);
+        let rect = s
+            .run(
+                "table.stroke",
+                &json!({"page": 0, "x0": x0 + 100.0, "y0": y0 + 60.0, "x1": x0, "y1": y0}),
+            )
+            .unwrap();
+        // Dragged from the lower right corner: the rectangle is the same one.
+        assert_eq!(
+            rect,
+            json!({"kind": "rect", "x": x0, "y": y0, "w": 100.0, "h": 60.0})
+        );
+        let small = s
+            .run(
+                "table.stroke",
+                &json!({"page": 0, "x0": x0, "y0": y0, "x1": x0 + 3.0, "y1": y0 + 3.0}),
+            )
+            .unwrap();
+        assert!(small.is_null());
+        let nowhere = s
+            .run(
+                "table.stroke",
+                &json!({"page": 9, "x0": 1, "y0": 1, "x1": 100, "y1": 100}),
+            )
+            .unwrap();
+        assert!(nowhere.is_null());
+        assert!(s.run("table.stroke", &json!({})).is_err());
+        // A pure read: the document is as it was.
+        assert!(s.doc.body.iter().all(|b| b.as_table().is_none()));
+
+        s.run("insert.table", &json!({"rows": 2, "cols": 2}))
+            .unwrap();
+        let r = cell_rect(&mut s, 0, 0);
+        let x = r.x + r.w * 0.25;
+        let vertical = s
+            .run(
+                "table.stroke",
+                &json!({"page": 0, "x0": x, "y0": r.y + 1.0, "x1": x + 4.0, "y1": r.bottom() - 1.0}),
+            )
+            .unwrap();
+        assert_eq!(
+            vertical,
+            json!({"kind": "vertical", "x": x + 2.0, "y0": r.y + 1.0, "y1": r.bottom() - 1.0})
+        );
+        let y = r.y + r.h / 2.0;
+        let horizontal = s
+            .run(
+                "table.stroke",
+                &json!({"page": 0, "x0": r.right() - 1.0, "y0": y, "x1": r.x + 1.0, "y1": y + 2.0}),
+            )
+            .unwrap();
+        assert_eq!(
+            horizontal,
+            json!({"kind": "horizontal", "y": y + 1.0, "x0": r.x + 1.0, "x1": r.right() - 1.0})
+        );
+        // A drag as far down as across is neither a line nor, inside a table, a rectangle.
+        let diagonal = s
+            .run(
+                "table.stroke",
+                &json!({"page": 0, "x0": r.x + 1.0, "y0": r.y + 1.0, "x1": r.x + 31.0, "y1": r.y + 31.0}),
+            )
+            .unwrap();
+        assert!(diagonal.is_null());
+        // The line the preview showed is the split `table.draw` makes.
+        s.run(
+            "table.draw",
+            &json!({"page": 0, "x0": x, "y0": r.y + 1.0, "x1": x + 4.0, "y1": r.bottom() - 1.0}),
+        )
+        .unwrap();
+        // The first row has three cells, the second still two (its first now spans two grid columns): table-tools.js :160.
+        let t = first_table(&s);
+        assert_eq!((t.rows[0].cells.len(), t.rows[1].cells.len()), (3, 2));
     }
 }

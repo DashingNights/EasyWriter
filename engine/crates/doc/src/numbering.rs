@@ -5,9 +5,9 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::props::{Align, CharProps};
+use crate::props::{Align, CharProps, NumRef};
 use crate::section::NumFormat;
-use crate::{DocError, free_id};
+use crate::{DocError, Document, Paragraph, free_id};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -48,6 +48,9 @@ pub struct Level {
     pub legal: bool,
     /// Paragraph style linked to this level (e.g. Heading 1 for outline numbering).
     pub style: Option<String>,
+    /// DrawingML's buSzPct, 1/1000 of a percent of the text's size, read only in a box with `drawing`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size_pct: Option<u32>,
 }
 
 impl Default for Level {
@@ -66,6 +69,7 @@ impl Default for Level {
             tab: None,
             legal: false,
             style: None,
+            size_pct: None,
         }
     }
 }
@@ -190,27 +194,89 @@ pub fn levels_for(kind: ListKind) -> Vec<Level> {
                 1 => b,
                 _ => c,
             };
-            let lvl = |format: NumFormat, text: String| Level { format, text, indent: ind, hanging: 18.0, ..Level::default() };
+            let lvl = |format: NumFormat, text: String| Level {
+                format,
+                text,
+                indent: ind,
+                hanging: 18.0,
+                ..Level::default()
+            };
             let n = i + 1;
             match kind {
                 ListKind::Bullet => bullet_level(i, default_bullet(i)),
-                ListKind::BulletChar(c) => bullet_level(i, if i == 0 { c } else { default_bullet(i) }),
-                ListKind::Numbered => lvl(cyc(NumFormat::Decimal, NumFormat::LowerLetter, NumFormat::LowerRoman), format!("%{n}.")),
-                ListKind::NumberedParen => lvl(cyc(NumFormat::Decimal, NumFormat::LowerLetter, NumFormat::LowerRoman), format!("%{n})")),
-                ListKind::UpperLetter => lvl(cyc(NumFormat::UpperLetter, NumFormat::LowerLetter, NumFormat::LowerRoman), format!("%{n}.")),
-                ListKind::LowerLetter => lvl(cyc(NumFormat::LowerLetter, NumFormat::LowerRoman, NumFormat::Decimal), format!("%{n})")),
-                ListKind::LowerLetterDot => lvl(cyc(NumFormat::LowerLetter, NumFormat::LowerRoman, NumFormat::Decimal), format!("%{n}.")),
-                ListKind::LowerRoman => lvl(cyc(NumFormat::LowerRoman, NumFormat::LowerLetter, NumFormat::Decimal), format!("%{n}.")),
+                ListKind::BulletChar(c) => {
+                    bullet_level(i, if i == 0 { c } else { default_bullet(i) })
+                }
+                ListKind::Numbered => lvl(
+                    cyc(
+                        NumFormat::Decimal,
+                        NumFormat::LowerLetter,
+                        NumFormat::LowerRoman,
+                    ),
+                    format!("%{n}."),
+                ),
+                ListKind::NumberedParen => lvl(
+                    cyc(
+                        NumFormat::Decimal,
+                        NumFormat::LowerLetter,
+                        NumFormat::LowerRoman,
+                    ),
+                    format!("%{n})"),
+                ),
+                ListKind::UpperLetter => lvl(
+                    cyc(
+                        NumFormat::UpperLetter,
+                        NumFormat::LowerLetter,
+                        NumFormat::LowerRoman,
+                    ),
+                    format!("%{n}."),
+                ),
+                ListKind::LowerLetter => lvl(
+                    cyc(
+                        NumFormat::LowerLetter,
+                        NumFormat::LowerRoman,
+                        NumFormat::Decimal,
+                    ),
+                    format!("%{n})"),
+                ),
+                ListKind::LowerLetterDot => lvl(
+                    cyc(
+                        NumFormat::LowerLetter,
+                        NumFormat::LowerRoman,
+                        NumFormat::Decimal,
+                    ),
+                    format!("%{n}."),
+                ),
+                ListKind::LowerRoman => lvl(
+                    cyc(
+                        NumFormat::LowerRoman,
+                        NumFormat::LowerLetter,
+                        NumFormat::Decimal,
+                    ),
+                    format!("%{n}."),
+                ),
                 ListKind::Outline => {
-                    let f = [NumFormat::UpperRoman, NumFormat::UpperLetter, NumFormat::Decimal, NumFormat::LowerLetter, NumFormat::LowerRoman]
-                        .get(i)
-                        .copied()
-                        .unwrap_or(NumFormat::Decimal);
+                    let f = [
+                        NumFormat::UpperRoman,
+                        NumFormat::UpperLetter,
+                        NumFormat::Decimal,
+                        NumFormat::LowerLetter,
+                        NumFormat::LowerRoman,
+                    ]
+                    .get(i)
+                    .copied()
+                    .unwrap_or(NumFormat::Decimal);
                     lvl(f, format!("%{n}."))
                 }
                 ListKind::Legal => {
                     let text: String = (1..=n).map(|k| format!("%{k}.")).collect();
-                    Level { format: NumFormat::Decimal, text, indent: 18.0 + 25.0 * i as f32, hanging: 18.0 + 7.0 * i as f32, ..Level::default() }
+                    Level {
+                        format: NumFormat::Decimal,
+                        text,
+                        indent: 18.0 + 25.0 * i as f32,
+                        hanging: 18.0 + 7.0 * i as f32,
+                        ..Level::default()
+                    }
                 }
             }
         })
@@ -228,10 +294,18 @@ impl Numbering {
     /// Whether a paragraph in list `num` at `level` gets a label ([`Counters::next_label`] gives
     /// one), without counting it.
     pub fn shows_label(&self, num: u32, level: u8) -> bool {
-        self.abstract_of(num).is_some() && self.level(num, level.min(8)).is_some_and(|d| d.format != NumFormat::None)
+        self.abstract_of(num).is_some()
+            && self
+                .level(num, level.min(8))
+                .is_some_and(|d| d.format != NumFormat::None)
     }
     pub fn level(&self, num: u32, level: u8) -> Option<&Level> {
-        if let Some((_, l)) = self.num(num)?.level_overrides.iter().find(|(i, _)| *i == level) {
+        if let Some((_, l)) = self
+            .num(num)?
+            .level_overrides
+            .iter()
+            .find(|(i, _)| *i == level)
+        {
             return Some(l);
         }
         self.abstract_of(num)?.levels.get(level as usize)
@@ -248,16 +322,39 @@ impl Numbering {
     /// A new list definition (`name`, `levels`) and a `num` for it; returns the `num` id. Both ids
     /// are [`free_id`]s, so the largest ids a file can hold don't make them collide with its lists;
     /// an error, adding nothing, when they are all taken.
-    pub fn try_add_levels(&mut self, name: Option<String>, levels: Vec<Level>) -> crate::Result<u32> {
-        let aid = free_id(self.abstracts.iter().map(|a| a.id).max(), self.abstracts.iter().map(|a| a.id), 0);
-        let (Some(aid), Some(nid)) = (aid, self.free_num_id()) else { return Err(DocError::Invalid("no free list id".into())) };
-        self.abstracts.push(AbstractNum { id: aid, name, levels, ..Default::default() });
-        self.nums.push(Num { id: nid, abstract_id: aid, ..Default::default() });
+    pub fn try_add_levels(
+        &mut self,
+        name: Option<String>,
+        levels: Vec<Level>,
+    ) -> crate::Result<u32> {
+        let aid = free_id(
+            self.abstracts.iter().map(|a| a.id).max(),
+            self.abstracts.iter().map(|a| a.id),
+            0,
+        );
+        let (Some(aid), Some(nid)) = (aid, self.free_num_id()) else {
+            return Err(DocError::Invalid("no free list id".into()));
+        };
+        self.abstracts.push(AbstractNum {
+            id: aid,
+            name,
+            levels,
+            ..Default::default()
+        });
+        self.nums.push(Num {
+            id: nid,
+            abstract_id: aid,
+            ..Default::default()
+        });
         Ok(nid)
     }
     /// A `num` id no list has (`num` 0 means "no list"), `None` when they are all taken.
     fn free_num_id(&self) -> Option<u32> {
-        free_id(self.nums.iter().map(|n| n.id).max(), self.nums.iter().map(|n| n.id), 1)
+        free_id(
+            self.nums.iter().map(|n| n.id).max(),
+            self.nums.iter().map(|n| n.id),
+            1,
+        )
     }
     /// A new `num` that restarts numbering of an existing list (`None`: no such list, or list ids
     /// are all taken).
@@ -267,9 +364,20 @@ impl Numbering {
         let level_overrides = source.level_overrides.clone();
         let nid = self.free_num_id()?;
         // Every level starts again at its own effective start, so a level this list defines itself keeps its start.
-        let levels = self.abstracts.iter().find(|x| x.id == a).map_or(0, |x| x.levels.len());
-        let start_overrides = (0..levels).filter_map(|i| self.level(num, i as u8).map(|l| (i as u8, l.start))).collect();
-        self.nums.push(Num { id: nid, abstract_id: a, start_overrides, level_overrides });
+        let levels = self
+            .abstracts
+            .iter()
+            .find(|x| x.id == a)
+            .map_or(0, |x| x.levels.len());
+        let start_overrides = (0..levels)
+            .filter_map(|i| self.level(num, i as u8).map(|l| (i as u8, l.start)))
+            .collect();
+        self.nums.push(Num {
+            id: nid,
+            abstract_id: a,
+            start_overrides,
+            level_overrides,
+        });
         Some(nid)
     }
     /// Find an existing list whose first level matches `kind`, so consecutive bullet clicks reuse it.
@@ -278,8 +386,83 @@ impl Numbering {
         let first = want.first()?;
         self.nums
             .iter()
-            .find(|n| self.abstract_of(n.id).and_then(|a| a.levels.first()).is_some_and(|l| l.format == first.format && l.text == first.text))
+            .find(|n| {
+                self.abstract_of(n.id)
+                    .and_then(|a| a.levels.first())
+                    .is_some_and(|l| l.format == first.format && l.text == first.text)
+            })
             .map(|n| n.id)
+    }
+}
+
+impl Numbering {
+    /// The label of a paragraph numbered `value` at `level` of list `num`, every other level it names at its start: what
+    /// [`Counters::next_label`] gives once that level has counted to `value`. None for no such list, or a level that shows
+    /// nothing.
+    pub fn label(&self, num: u32, level: u8, value: u32) -> Option<(String, Level)> {
+        let lv = usize::from(level.min(8));
+        let def = self.level(num, lv as u8)?.clone();
+        if def.format == NumFormat::None {
+            return None;
+        }
+        let text = label_text(
+            &def,
+            |k| self.level(num, k as u8),
+            |k| (k == lv).then_some(value),
+        );
+        Some((text, def))
+    }
+}
+
+/// The number a paragraph shows: the list level it counts in and the number that level starts at.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Numbered<'a> {
+    /// The list and level, as the paragraph or its style names them.
+    pub at: NumRef,
+    /// That level's definition.
+    pub level: &'a Level,
+    /// The level's start with the list's start override for it.
+    pub start: u32,
+}
+
+impl Document {
+    /// The number `p` shows, if any: `p` is not empty, its numbering (its own, else its style's) names a list, and that level's
+    /// format is a number, neither a bullet nor none.
+    pub fn numbered(&self, p: &Paragraph) -> Option<Numbered<'_>> {
+        if p.text.is_empty() {
+            return None;
+        }
+        let at = p
+            .props
+            .numbering
+            .or_else(|| self.styles.resolve_para(&p.props).numbering)
+            .filter(|n| n.num != 0)?;
+        let level = self.numbering.level(at.num, at.level.min(8))?;
+        if matches!(level.format, NumFormat::Bullet | NumFormat::None) {
+            return None;
+        }
+        let start = self
+            .numbering
+            .num(at.num)?
+            .start_overrides
+            .iter()
+            .find(|(l, _)| *l == at.level.min(8))
+            .map_or(level.start, |(_, s)| *s);
+        Some(Numbered { at, level, start })
+    }
+
+    /// Whether `next` goes on counting from `prev` in a box with `drawing`: both show a number, at the same level, and the two
+    /// levels have the same format, text, and start.
+    pub fn continues_number(&self, prev: &Paragraph, next: &Paragraph) -> bool {
+        match (self.numbered(prev), self.numbered(next)) {
+            (Some(a), Some(b)) => {
+                a.at.level == b.at.level
+                    && a.level.format == b.level.format
+                    && a.level.text == b.level.text
+                    && a.start == b.start
+            }
+            _ => false,
+        }
     }
 }
 
@@ -311,7 +494,12 @@ impl Counters {
     }
 
     /// Advance the counter for `num`/`level` and return the label (`"1."`, `"a)"`, `"•"`).
-    pub fn next_label(&mut self, numbering: &Numbering, num: u32, level: u8) -> Option<(String, Level)> {
+    pub fn next_label(
+        &mut self,
+        numbering: &Numbering,
+        num: u32,
+        level: u8,
+    ) -> Option<(String, Level)> {
         let n = numbering.num(num)?;
         let abs = numbering.abstract_of(num)?;
         let lv = (level as usize).min(8);
@@ -335,17 +523,28 @@ impl Counters {
                 && let (Some(s), Some(f)) = (st.get_mut(lv), fl.get_mut(lv))
             {
                 *s = 0;
-                *f = LevelFlags { started: false, first: Some(*start) };
+                *f = LevelFlags {
+                    started: false,
+                    first: Some(*start),
+                };
             }
         }
         if let (Some(v), Some(f)) = (st.get_mut(lv), fl.get_mut(lv)) {
-            *v = if f.started { v.saturating_add(1) } else { f.first.unwrap_or(def.start) };
-            *f = LevelFlags { started: true, first: None };
+            *v = if f.started {
+                v.saturating_add(1)
+            } else {
+                f.first.unwrap_or(def.start)
+            };
+            *f = LevelFlags {
+                started: true,
+                first: None,
+            };
         }
         // Deeper levels restart, unless they never restart or only restart after a level above
         // this one (Word's lvlRestart).
         for (d, (deeper, f)) in st.iter_mut().zip(fl.iter_mut()).enumerate().skip(lv + 1) {
-            let restarts = level_def(d).is_none_or(|l| l.restart && l.restart_after.is_none_or(|k| lv < k as usize));
+            let restarts = level_def(d)
+                .is_none_or(|l| l.restart && l.restart_after.is_none_or(|k| lv < k as usize));
             if restarts {
                 *deeper = 0;
                 *f = LevelFlags::default();
@@ -353,38 +552,52 @@ impl Counters {
         }
         let vals = *st;
         let started = *fl;
-        if def.format == NumFormat::Bullet {
-            return Some((def.text.clone(), def));
-        }
-        let mut label = String::new();
-        // Word's level text is short; .docx and the lists command already cap it at 64.
-        let mut chars = def.text.chars().take(MAX_LEVEL_TEXT).peekable();
-        while let Some(c) = chars.next() {
-            if c == '%'
-                && let Some(d) = chars.peek().and_then(|d| d.to_digit(10))
-            {
-                chars.next();
-                let k = (d as usize).saturating_sub(1).min(8);
-                let val = vals.get(k).copied().unwrap_or(0);
-                let counted = started.get(k).is_some_and(|f| f.started);
-                let val = if counted { val } else { level_def(k).map(|l| l.start).unwrap_or(1) };
-                // Legal numbering (w:isLgl) shows every level in Arabic digits, whatever its own
-                // format (二 of a Chinese outline becomes 2 in "2.1").
-                let fmt = match level_def(k).map(|l| l.format).unwrap_or(NumFormat::Decimal) {
-                    NumFormat::DecimalZero => NumFormat::DecimalZero,
-                    _ if def.legal => NumFormat::Decimal,
-                    f => f,
-                };
-                label.push_str(&fmt.format(val));
-                if label.len() > MAX_LABEL_BYTES {
-                    break;
-                }
-            } else {
-                label.push(c);
-            }
-        }
-        Some((label, def))
+        let value = |k: usize| {
+            started
+                .get(k)
+                .is_some_and(|f| f.started)
+                .then(|| vals.get(k).copied().unwrap_or(0))
+        };
+        Some((label_text(&def, level_def, value), def))
     }
+}
+
+/// The label of a paragraph at level `def`: its bullet character, or its text with each `%k` the number of level k, `value(k)`
+/// when that level has counted (k from 0) and its start otherwise, in the level's format.
+fn label_text<'a>(
+    def: &Level,
+    level_def: impl Fn(usize) -> Option<&'a Level>,
+    value: impl Fn(usize) -> Option<u32>,
+) -> String {
+    if def.format == NumFormat::Bullet {
+        return def.text.clone();
+    }
+    let mut label = String::new();
+    // Word's level text is short; .docx and the lists command already cap it at 64.
+    let mut chars = def.text.chars().take(MAX_LEVEL_TEXT).peekable();
+    while let Some(c) = chars.next() {
+        if c == '%'
+            && let Some(d) = chars.peek().and_then(|d| d.to_digit(10))
+        {
+            chars.next();
+            let k = (d as usize).saturating_sub(1).min(8);
+            let val = value(k).unwrap_or_else(|| level_def(k).map(|l| l.start).unwrap_or(1));
+            // Legal numbering (w:isLgl) shows every level in Arabic digits, whatever its own
+            // format (二 of a Chinese outline becomes 2 in "2.1").
+            let fmt = match level_def(k).map(|l| l.format).unwrap_or(NumFormat::Decimal) {
+                NumFormat::DecimalZero => NumFormat::DecimalZero,
+                _ if def.legal => NumFormat::Decimal,
+                f => f,
+            };
+            label.push_str(&fmt.format(val));
+            if label.len() > MAX_LABEL_BYTES {
+                break;
+            }
+        } else {
+            label.push(c);
+        }
+    }
+    label
 }
 
 /// Longest level text (in characters) expanded into a list label.
@@ -396,11 +609,135 @@ const MAX_LABEL_BYTES: usize = 256;
 mod tests {
     use super::*;
 
+    /// A paragraph in a box with DrawingML's text rules goes on counting only from one that shows a number of the same level,
+    /// format, text and start, whichever list names it.
+    #[test]
+    fn a_number_goes_on_only_from_the_same_level_format_text_and_start() {
+        let mut doc = Document::new();
+        let decimal = Level::default();
+        let mut add = |level: Level| {
+            doc.numbering_mut()
+                .try_add_levels(None, vec![level; 9])
+                .expect("a list")
+        };
+        let a = add(decimal.clone());
+        let b = add(decimal.clone());
+        let letters = add(Level {
+            format: NumFormat::LowerLetter,
+            ..decimal.clone()
+        });
+        let paren = add(Level {
+            text: "%1)".into(),
+            ..decimal.clone()
+        });
+        let at_five = add(Level {
+            start: 5,
+            ..decimal.clone()
+        });
+        let bullets = add(Level {
+            format: NumFormat::Bullet,
+            text: "\u{2022}".into(),
+            ..decimal.clone()
+        });
+        let none = add(Level {
+            format: NumFormat::None,
+            ..decimal.clone()
+        });
+        let para = |text: &str, num: u32, level: u8| {
+            let mut p = Paragraph::with_text(text, CharProps::default());
+            p.props.numbering = Some(NumRef { num, level });
+            p
+        };
+        let one = para("one", a, 0);
+        {
+            let on = |prev: &Paragraph, next: &Paragraph| doc.continues_number(prev, next);
+            assert!(
+                on(&one, &para("two", b, 0)),
+                "another list with the same level counts on"
+            );
+            assert!(!on(&one, &para("two", a, 1)), "another level");
+            assert!(!on(&one, &para("two", letters, 0)), "another format");
+            assert!(!on(&one, &para("two", paren, 0)), "another text");
+            assert!(!on(&one, &para("two", at_five, 0)), "another start");
+            assert!(
+                !on(&para("", a, 0), &para("two", a, 0)),
+                "an empty paragraph shows no number"
+            );
+            assert!(!on(&one, &para("", a, 0)));
+            assert!(
+                !on(&para("one", bullets, 0), &para("two", bullets, 0)),
+                "a bullet is no number"
+            );
+            assert!(
+                !on(&para("one", none, 0), &para("two", none, 0)),
+                "nor is a level that shows nothing"
+            );
+            assert!(
+                !on(&para("one", 0, 0), &para("two", 0, 0)),
+                "num 0 names no list"
+            );
+        }
+        let restarted = doc.numbering_mut().restart(at_five).expect("a restart");
+        if let Some(n) = doc
+            .numbering_mut()
+            .nums
+            .iter_mut()
+            .find(|n| n.id == restarted)
+        {
+            n.start_overrides = vec![(0, 1)];
+        }
+        assert!(
+            doc.continues_number(&one, &para("two", restarted, 0)),
+            "a list restarted at 1"
+        );
+        let mut styled = Paragraph::with_text("two", CharProps::default());
+        styled.props.style = Some("Listed".into());
+        doc.styles_mut().upsert(crate::Style {
+            id: "Listed".into(),
+            name: "Listed".into(),
+            para: crate::ParaProps {
+                numbering: Some(NumRef { num: b, level: 0 }),
+                ..crate::ParaProps::default()
+            },
+            ..crate::Style::default()
+        });
+        assert!(doc.continues_number(&one, &styled), "a style's list");
+        assert_eq!(doc.numbered(&styled).map(|n| n.start), Some(1));
+    }
+
+    #[test]
+    fn a_label_counted_elsewhere_reads_as_the_counters_give_it() {
+        let mut n = Numbering::default();
+        let id = n.add_list(ListKind::Numbered);
+        let bullets = n.add_list(ListKind::Bullet);
+        let legal = n.add_list(ListKind::Legal);
+        let text = |n: &Numbering, num, level, value| n.label(num, level, value).map(|l| l.0);
+        assert_eq!(text(&n, id, 0, 3).as_deref(), Some("3."));
+        assert_eq!(text(&n, id, 1, 2).as_deref(), Some("b."));
+        assert_eq!(text(&n, bullets, 0, 7).as_deref(), Some("\u{2022}"));
+        assert_eq!(
+            text(&n, legal, 1, 4).as_deref(),
+            Some("1.4."),
+            "a level above at its start"
+        );
+        let abstract_id = n.num(id).map(|x| x.abstract_id);
+        if let Some(a) = n.abstracts.iter_mut().find(|a| Some(a.id) == abstract_id) {
+            a.levels[0].format = NumFormat::None;
+        }
+        assert_eq!(n.label(id, 0, 3), None, "a level that shows nothing");
+        assert_eq!(n.label(999, 0, 1), None);
+    }
+
     #[test]
     fn a_huge_level_text_gives_a_bounded_label() {
         let mut n = Numbering::default();
         let id = n.add_list(ListKind::Numbered);
-        let huge = Level { format: NumFormat::UpperRoman, text: "%1".repeat(30_000), start: u32::MAX, ..Level::default() };
+        let huge = Level {
+            format: NumFormat::UpperRoman,
+            text: "%1".repeat(30_000),
+            start: u32::MAX,
+            ..Level::default()
+        };
         if let Some(num) = n.nums.iter_mut().find(|x| x.id == id) {
             num.level_overrides = vec![(0, huge)];
         }
@@ -416,9 +753,16 @@ mod tests {
         // shows "part.article" with a zero-padded article (Word's lvlOverride/lvl).
         let mut n = Numbering::default();
         let id = n.add_list(ListKind::Numbered);
-        let lvl = |format, text: &str| Level { format, text: text.into(), ..Level::default() };
+        let lvl = |format, text: &str| Level {
+            format,
+            text: text.into(),
+            ..Level::default()
+        };
         if let Some(num) = n.nums.iter_mut().find(|x| x.id == id) {
-            num.level_overrides = vec![(1, lvl(NumFormat::Decimal, "")), (2, lvl(NumFormat::DecimalZero, "%2.%3"))];
+            num.level_overrides = vec![
+                (1, lvl(NumFormat::Decimal, "")),
+                (2, lvl(NumFormat::DecimalZero, "%2.%3")),
+            ];
         }
         let mut c = Counters::default();
         assert_eq!(c.next_label(&n, id, 1).unwrap().0, "");
@@ -428,7 +772,10 @@ mod tests {
         assert_eq!(c.next_label(&n, id, 2).unwrap().0, "2.01");
         // Levels it doesn't define still come from the abstract list.
         assert_eq!(c.next_label(&n, id, 0).unwrap().0, "1.");
-        assert_eq!(n.level(id, 2).map(|l| l.format), Some(NumFormat::DecimalZero));
+        assert_eq!(
+            n.level(id, 2).map(|l| l.format),
+            Some(NumFormat::DecimalZero)
+        );
     }
 
     #[test]
@@ -440,7 +787,12 @@ mod tests {
         let chapters = n.add_list(ListKind::Legal);
         let abs = n.abstract_of(chapters).map(|a| a.id).unwrap();
         let deep = chapters + 1;
-        n.nums.push(Num { id: deep, abstract_id: abs, start_overrides: (0..9).map(|l| (l, 1)).collect(), ..Num::default() });
+        n.nums.push(Num {
+            id: deep,
+            abstract_id: abs,
+            start_overrides: (0..9).map(|l| (l, 1)).collect(),
+            ..Num::default()
+        });
         let mut c = Counters::default();
         let mut l = |num, lv| c.next_label(&n, num, lv).unwrap().0;
         assert_eq!(l(chapters, 0), "1.");
@@ -448,7 +800,11 @@ mod tests {
         assert_eq!(l(chapters, 1), "2.1.");
         assert_eq!(l(chapters, 2), "2.1.1.");
         assert_eq!(l(chapters, 3), "2.1.1.1.");
-        assert_eq!(l(deep, 4), "2.1.1.1.1.", "the deep num restarts only level 5");
+        assert_eq!(
+            l(deep, 4),
+            "2.1.1.1.1.",
+            "the deep num restarts only level 5"
+        );
         assert_eq!(l(deep, 4), "2.1.1.1.2.");
         assert_eq!(l(chapters, 0), "3.", "and not the chapter count");
         assert_eq!(l(chapters, 1), "3.1.");
@@ -530,10 +886,27 @@ mod tests {
         let mut n = Numbering::default();
         let id = n.add_list(ListKind::Numbered);
         if let Some(a) = n.abstracts.first_mut() {
-            a.levels[0] = Level { format: NumFormat::ChineseCounting, text: "第%1章".into(), ..Level::default() };
-            a.levels[1] = Level { format: NumFormat::ChineseCounting, text: "%2、".into(), ..Level::default() };
-            a.levels[2] = Level { format: NumFormat::ChineseCounting, text: "%1.%2.%3".into(), legal: true, ..Level::default() };
-            a.levels[3] = Level { format: NumFormat::ChineseCounting, text: "（%4）".into(), ..Level::default() };
+            a.levels[0] = Level {
+                format: NumFormat::ChineseCounting,
+                text: "第%1章".into(),
+                ..Level::default()
+            };
+            a.levels[1] = Level {
+                format: NumFormat::ChineseCounting,
+                text: "%2、".into(),
+                ..Level::default()
+            };
+            a.levels[2] = Level {
+                format: NumFormat::ChineseCounting,
+                text: "%1.%2.%3".into(),
+                legal: true,
+                ..Level::default()
+            };
+            a.levels[3] = Level {
+                format: NumFormat::ChineseCounting,
+                text: "（%4）".into(),
+                ..Level::default()
+            };
         }
         let mut c = Counters::default();
         let mut l = |lv| c.next_label(&n, id, lv).unwrap().0;
@@ -579,7 +952,14 @@ mod tests {
     fn restart_keeps_the_list_s_own_level_definitions() {
         let mut n = Numbering::default();
         let id = n.add_list(ListKind::Numbered);
-        let own = Level { format: NumFormat::UpperRoman, text: "Part %1".into(), indent: 90.0, hanging: 40.0, start: 5, ..Level::default() };
+        let own = Level {
+            format: NumFormat::UpperRoman,
+            text: "Part %1".into(),
+            indent: 90.0,
+            hanging: 40.0,
+            start: 5,
+            ..Level::default()
+        };
         if let Some(num) = n.nums.iter_mut().find(|x| x.id == id) {
             num.level_overrides.push((0, own.clone()));
         }

@@ -1,5 +1,5 @@
-//! EasyWriter: a block that holds blocks — a quote, a code block or a titled box (docs/plans/engine/stage3-forum.md,
-//! docs/plans/word/briefs/engine-container.md). It draws and lays out as a throwaway one-column table ([`Container::frame`]);
+//! EasyWriter: a block that holds blocks, such as a quote, a code block or a titled box (docs/plans/engine/stage3-forum.md).
+//! It draws and lays out as a throwaway one-column table ([`Container::frame`]);
 //! that table never reaches the model, the stored form or a command.
 
 use std::sync::Arc;
@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::props::{Align, CellProps, ParaProps, RowProps, TableLook, TableProps, VMerge};
 use crate::table::{Cell, Row};
-use crate::{Block, Blocks, DocError, Document, Id, Paragraph, Path, Result, StoryRef, Table, para_block};
+use crate::{
+    Block, Blocks, DocError, Document, Id, Paragraph, Path, Result, StoryRef, Table, para_block,
+};
 
 /// What a container is. A new use adds a variant here and its rules in doc-edit's cmd/container.rs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,12 +76,25 @@ const WORD_PREFIX: &str = "easywriter-container ";
 
 impl Container {
     pub fn new(role: ContainerRole, blocks: Blocks) -> Container {
-        Container { id: Id(0), role, style: None, language: None, space_after: 0.0, indent: 0.0, title: Blocks::new(), blocks }
+        Container {
+            id: Id(0),
+            role,
+            style: None,
+            language: None,
+            space_after: 0.0,
+            indent: 0.0,
+            title: Blocks::new(),
+            blocks,
+        }
     }
 
     /// The block lists with their region index: title first when there is one.
     pub fn regions(&self) -> Vec<(u32, &Blocks)> {
-        if self.title.is_empty() { vec![(0, &self.blocks)] } else { vec![(0, &self.title), (1, &self.blocks)] }
+        if self.title.is_empty() {
+            vec![(0, &self.blocks)]
+        } else {
+            vec![(0, &self.title), (1, &self.blocks)]
+        }
     }
 
     pub fn region(&self, r: usize) -> Option<&Blocks> {
@@ -107,22 +122,40 @@ impl Container {
         let titled = !self.title.is_empty();
         let mut rows = Vec::with_capacity(usize::from(titled) + 1);
         let cell = |blocks: &Blocks, hide_mark: bool| Cell {
-            props: CellProps { span: 1, width: Some(width), hide_mark, ..CellProps::default() },
+            props: CellProps {
+                span: 1,
+                width: Some(width),
+                hide_mark,
+                ..CellProps::default()
+            },
             blocks: blocks.clone(),
             controls: Default::default(),
         };
         if titled {
             rows.push(Row {
-                props: RowProps { header: true, ..RowProps::default() },
+                props: RowProps {
+                    header: true,
+                    ..RowProps::default()
+                },
                 cells: vec![cell(&self.title, false)],
                 controls: Default::default(),
             });
         }
         // The paragraph a nested block needs after it takes no room (a post's `blockquote > :last-child` margin rule).
         let hide_mark = self.blocks.len() >= 2
-            && self.blocks.last().is_some_and(|b| b.as_para().is_some_and(crate::Paragraph::is_empty))
-            && self.blocks.get(self.blocks.len() - 2).is_some_and(|b| b.as_para().is_none());
-        rows.push(Row { props: RowProps::default(), cells: vec![cell(&self.blocks, hide_mark)], controls: Default::default() });
+            && self
+                .blocks
+                .last()
+                .is_some_and(|b| b.as_para().is_some_and(crate::Paragraph::is_empty))
+            && self
+                .blocks
+                .get(self.blocks.len() - 2)
+                .is_some_and(|b| b.as_para().is_none());
+        rows.push(Row {
+            props: RowProps::default(),
+            cells: vec![cell(&self.blocks, hide_mark)],
+            controls: Default::default(),
+        });
         Table {
             id: self.id,
             props: TableProps {
@@ -132,7 +165,10 @@ impl Container {
                 align: Some(Align::Center),
                 indent: (self.indent != 0.0).then_some(self.indent),
                 // Set outright: `TableLook::default` turns on the first column and banding.
-                look: TableLook { header_row: titled, ..no_look() },
+                look: TableLook {
+                    header_row: titled,
+                    ..no_look()
+                },
                 ..TableProps::default()
             },
             grid: vec![width],
@@ -153,29 +189,52 @@ impl Container {
             }
         }
         let language = self.language.as_deref().unwrap_or("");
-        t.props.caption = Some(match self.role {
-            ContainerRole::Quote => "Quote",
-            ContainerRole::Code => "Code",
-            ContainerRole::Box => "Box",
-        }
-        .to_string());
-        t.props.description = Some(format!("{WORD_PREFIX}{} {} {language}", self.role.as_str(), self.space_after));
+        t.props.caption = Some(
+            match self.role {
+                ContainerRole::Quote => "Quote",
+                ContainerRole::Code => "Code",
+                ContainerRole::Box => "Box",
+            }
+            .to_string(),
+        );
+        t.props.description = Some(format!(
+            "{WORD_PREFIX}{} {} {language}",
+            self.role.as_str(),
+            self.space_after
+        ));
         t
     }
 
     /// The container a table read from .docx holds, or the table back when it is a plain table.
     pub fn from_word_table(t: Table) -> std::result::Result<Container, Table> {
-        let Some(rest) = t.props.description.as_deref().and_then(|d| d.strip_prefix(WORD_PREFIX)) else { return Err(t) };
+        let Some(rest) = t
+            .props
+            .description
+            .as_deref()
+            .and_then(|d| d.strip_prefix(WORD_PREFIX))
+        else {
+            return Err(t);
+        };
         let mut words = rest.split_whitespace();
-        let Some(role) = words.next().and_then(ContainerRole::from_name) else { return Err(t) };
-        let space_after = words.next().and_then(|s| s.parse::<f32>().ok()).unwrap_or(0.0);
+        let Some(role) = words.next().and_then(ContainerRole::from_name) else {
+            return Err(t);
+        };
+        let space_after = words
+            .next()
+            .and_then(|s| s.parse::<f32>().ok())
+            .unwrap_or(0.0);
         let indent = t.props.indent.unwrap_or(0.0);
         let language = {
             let l = words.collect::<Vec<_>>().join(" ");
             (!l.is_empty()).then_some(l)
         };
         let one_cell = (1..=2).contains(&t.rows.len())
-            && t.rows.iter().all(|r| r.cells.len() == 1 && r.controls.is_empty() && r.cells[0].controls.is_empty() && r.cells[0].props.vmerge == VMerge::None);
+            && t.rows.iter().all(|r| {
+                r.cells.len() == 1
+                    && r.controls.is_empty()
+                    && r.cells[0].controls.is_empty()
+                    && r.cells[0].props.vmerge == VMerge::None
+            });
         if t.grid.len() != 1 || !one_cell || !t.controls.is_empty() {
             return Err(t);
         }
@@ -189,14 +248,29 @@ impl Container {
             }
             title = first;
         }
-        Ok(Container { id: Id(0), role, style: t.props.style, language, space_after, indent, title, blocks: rows.pop().unwrap_or_default() })
+        Ok(Container {
+            id: Id(0),
+            role,
+            style: t.props.style,
+            language,
+            space_after,
+            indent,
+            title,
+            blocks: rows.pop().unwrap_or_default(),
+        })
     }
 }
 
 impl Document {
     /// Moves blocks `first..=last` of the list `at` names into `c` (their region is the body), in place. Returns the
     /// container's path.
-    pub fn wrap_blocks(&mut self, story: StoryRef, at: &Path, last: usize, c: Container) -> Result<Path> {
+    pub fn wrap_blocks(
+        &mut self,
+        story: StoryRef,
+        at: &Path,
+        last: usize,
+        c: Container,
+    ) -> Result<Path> {
         let first = at.last();
         let bad = || DocError::BadPath(at.to_string());
         let bl = self.container_mut(story, at)?;
@@ -204,11 +278,15 @@ impl Document {
             return Err(bad());
         }
         if c.role == ContainerRole::Code && bl[first..=last].iter().any(|b| b.as_para().is_none()) {
-            return Err(DocError::Invalid("a code block holds one paragraph per line".into()));
+            return Err(DocError::Invalid(
+                "a code block holds one paragraph per line".into(),
+            ));
         }
         // `Document::sections` reads only top-level paragraphs: a break moved in would vanish from the layout.
         if bl[first..=last].iter().any(|b| has_section(b)) {
-            return Err(DocError::Invalid("A section break cannot go in a quote, a code block or a box".into()));
+            return Err(DocError::Invalid(
+                "A section break cannot go in a quote, a code block or a box".into(),
+            ));
         }
         let mut c = c;
         c.blocks = bl.drain(first..=last).collect();
@@ -221,8 +299,17 @@ impl Document {
 
     /// Replaces the container at `path` with its title and body. Returns the first block's path.
     pub fn unwrap_container(&mut self, story: StoryRef, path: &Path) -> Result<Path> {
-        let c = self.block(story, path).and_then(Block::as_container).cloned().ok_or_else(|| DocError::BadPath(path.to_string()))?;
-        let mut blocks: Vec<Block> = c.title.iter().chain(&c.blocks).map(|b| (**b).clone()).collect();
+        let c = self
+            .block(story, path)
+            .and_then(Block::as_container)
+            .cloned()
+            .ok_or_else(|| DocError::BadPath(path.to_string()))?;
+        let mut blocks: Vec<Block> = c
+            .title
+            .iter()
+            .chain(&c.blocks)
+            .map(|b| (**b).clone())
+            .collect();
         // The title's and a code block's line properties belong to the container they came from.
         if !c.title.is_empty()
             && let Some(Block::Para(p)) = blocks.first_mut()
@@ -263,5 +350,12 @@ fn has_section(b: &Block) -> bool {
 
 /// No table style options at all (header row set by the caller).
 fn no_look() -> TableLook {
-    TableLook { header_row: false, total_row: false, banded_rows: false, first_column: false, last_column: false, banded_columns: false }
+    TableLook {
+        header_row: false,
+        total_row: false,
+        banded_rows: false,
+        first_column: false,
+        last_column: false,
+        banded_columns: false,
+    }
 }

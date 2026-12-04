@@ -3,8 +3,9 @@ use super::floats::WrapArea;
 use super::headers::HfLinks;
 use super::placed::Placed;
 use super::{
-    Anchor, Arc, CharProps, Counters, Document, FieldCtx, Float, HashMap, HashSet, HideDeleted, InlineObject, LayoutOptions, Level,
-    ParaLayout, Paragraph, Rect, Rgb, SectionProps, StoryRef, Wrap, contour, math, para, styleref, textbox,
+    Anchor, Arc, CharProps, Counters, Document, FieldCtx, Float, HashMap, HashSet, HideDeleted,
+    InlineObject, LayoutOptions, Level, ParaLayout, Paragraph, Rect, Rgb, SectionProps, StoryRef,
+    Wrap, contour, math, para, styleref, textbox,
 };
 
 /// Walk state while paginating.
@@ -67,6 +68,8 @@ pub(crate) struct Ctx<'a> {
     pub(crate) ids: crate::BlockIds,
     /// EasyWriter engine-style-separator: the paragraph being placed, when it runs on after a style separator or ends in one.
     pub(crate) join: crate::run_in::Join,
+    /// The DrawingML text rules of the text box story being laid out ([`para::ParaEnv::drawing`]).
+    pub(crate) drawing: Option<ew_doc::DrawingText>,
 }
 
 struct ParaEnvInput<'a> {
@@ -100,15 +103,30 @@ pub(crate) struct Pin {
 /// anywhere.
 pub(crate) fn page_anchored(f: &Float) -> bool {
     use Anchor::*;
-    matches!(f.h_rel, Page | Margin | LeftMargin | RightMargin | InsideMargin | OutsideMargin)
-        && matches!(f.v_rel, Page | Margin | TopMargin | BottomMargin | InsideMargin | OutsideMargin)
+    matches!(
+        f.h_rel,
+        Page | Margin | LeftMargin | RightMargin | InsideMargin | OutsideMargin
+    ) && matches!(
+        f.v_rel,
+        Page | Margin | TopMargin | BottomMargin | InsideMargin | OutsideMargin
+    )
 }
 
 /// Run `f`, a layout of header or footer `id` for page `number` of `sect`, with the floats in its
 /// table cells that are placed on the page put there (see [`Pin`]). Returns `f`'s result and those
 /// floats' items, in page coordinates: behind the header's text, and in front.
-pub(crate) fn with_pin<T>(ctx: &mut Ctx, id: u32, sect: &SectionProps, number: u32, f: impl FnOnce(&mut Ctx) -> T) -> (T, Vec<Placed>, Vec<Placed>) {
-    let tables = ctx.doc.parts.get(&id).is_some_and(|p| p.blocks.iter().any(|b| b.as_para().is_none()));
+pub(crate) fn with_pin<T>(
+    ctx: &mut Ctx,
+    id: u32,
+    sect: &SectionProps,
+    number: u32,
+    f: impl FnOnce(&mut Ctx) -> T,
+) -> (T, Vec<Placed>, Vec<Placed>) {
+    let tables = ctx
+        .doc
+        .parts
+        .get(&id)
+        .is_some_and(|p| p.blocks.iter().any(|b| b.as_para().is_none()));
     if !tables {
         return (f(ctx), Vec::new(), Vec::new());
     }
@@ -133,7 +151,10 @@ pub(crate) fn with_pin<T>(ctx: &mut Ctx, id: u32, sect: &SectionProps, number: u
 /// an address names the same bytes only while their allocation lives: the weak reference keeps
 /// it (not the bytes in it), so a picture loaded later can't be given a freed picture's address
 /// and length and be taken for it.
-pub(crate) type Outlines = HashMap<(String, usize, usize, [u32; 4]), (std::sync::Weak<Vec<u8>>, Option<Arc<Vec<(f32, f32)>>>)>;
+pub(crate) type Outlines = HashMap<
+    (String, usize, usize, [u32; 4]),
+    (std::sync::Weak<Vec<u8>>, Option<Arc<Vec<(f32, f32)>>>),
+>;
 
 /// Picture `bytes`'s outline within `crop`, kept in `outlines` under `key`. One refused for this
 /// layout's decoding budget wraps as its rectangle and isn't kept: a later layout may decode it.
@@ -167,7 +188,12 @@ impl Ctx<'_> {
         let (doc, cache, alphas) = (self.doc, &mut *self.cache, &mut self.alphas);
         contour::wrap_outline(o, |media, crop| {
             let bytes = doc.media.get(media)?;
-            let key = (media.to_string(), Arc::as_ptr(bytes) as usize, bytes.len(), crop.map(f32::to_bits));
+            let key = (
+                media.to_string(),
+                Arc::as_ptr(bytes) as usize,
+                bytes.len(),
+                crop.map(f32::to_bits),
+            );
             picture_outline(&mut cache.outlines, alphas, key, bytes, crop)
         })
     }
@@ -179,7 +205,11 @@ impl Ctx<'_> {
         }
         let mut p = Paragraph::with_text(
             &n.to_string(),
-            CharProps { size: Some(10.0), color: Some(ew_doc::TextColor::Rgb(Rgb(0x60, 0x60, 0x60))), ..Default::default() },
+            CharProps {
+                size: Some(10.0),
+                color: Some(ew_doc::TextColor::Rgb(Rgb(0x60, 0x60, 0x60))),
+                ..Default::default()
+            },
         );
         p.props.space_after = Some(0.0);
         p.props.space_before = Some(0.0);
@@ -204,6 +234,7 @@ impl Ctx<'_> {
             fitted: &[],
             run_in: None,
             runs_on: false,
+            drawing: None,
         };
         let pl = Arc::new(para::layout_para(&p, &env));
         self.numbers.insert(n, pl.clone());
@@ -221,8 +252,46 @@ impl Ctx<'_> {
             .is_some_and(|n| self.doc.numbering.shows_label(n.num, n.level))
     }
     pub(crate) fn next_label(&mut self, p: &Paragraph) -> Option<(String, Level)> {
-        let n = p.props.numbering.or_else(|| self.doc.styles.resolve_para(&p.props).numbering).filter(|n| n.num != 0)?;
-        self.counters.next_label(&self.doc.numbering, n.num, n.level)
+        let n = p
+            .props
+            .numbering
+            .or_else(|| self.doc.styles.resolve_para(&p.props).numbering)
+            .filter(|n| n.num != 0)?;
+        self.counters
+            .next_label(&self.doc.numbering, n.num, n.level)
+    }
+
+    /// The label of `p` in a box with DrawingML's text rules, and the number it shows: one more than the number of the
+    /// paragraph `before` it when [`Document::continues_number`] says it goes on counting from it, else its level's start. No
+    /// label on an empty paragraph. The list counters are left alone.
+    pub(crate) fn drawn_label(
+        &self,
+        before: Option<(&Paragraph, Option<u32>)>,
+        p: &Paragraph,
+    ) -> (Option<(String, Level)>, Option<u32>) {
+        if p.text.is_empty() {
+            return (None, None);
+        }
+        let doc = self.doc;
+        if let Some(n) = doc.numbered(p) {
+            let value = match before {
+                Some((prev, Some(v))) if doc.continues_number(prev, p) => v.saturating_add(1),
+                _ => n.start,
+            };
+            return (
+                doc.numbering.label(n.at.num, n.at.level, value),
+                Some(value),
+            );
+        }
+        let at = p
+            .props
+            .numbering
+            .or_else(|| doc.styles.resolve_para(&p.props).numbering)
+            .filter(|n| n.num != 0);
+        (
+            at.and_then(|n| doc.numbering.label(n.num, n.level, 1)),
+            None,
+        )
     }
 
     /// Lay out `p` with its already counted `label`, so laying a paragraph out again (around
@@ -248,7 +317,19 @@ impl Ctx<'_> {
         let at = ew_fonts::FontDb::global().generation();
         let (pl, families) = ew_fonts::track_families(|| {
             let join = self.join.applies(p).then_some(&self.join);
-            para::layout_para(p, &self.para_env(ParaEnvInput { width, label, table, exclusions, eq_number, typing_word: typing, fitted: &fitted, join }))
+            para::layout_para(
+                p,
+                &self.para_env(ParaEnvInput {
+                    width,
+                    label,
+                    table,
+                    exclusions,
+                    eq_number,
+                    typing_word: typing,
+                    fitted: &fitted,
+                    join,
+                }),
+            )
         });
         let pl = Arc::new(pl);
         self.cache.paras.insert(key.clone(), pl.clone());
@@ -261,12 +342,21 @@ impl Ctx<'_> {
     /// [`Ctx::para_labelled`] would lay it out with those same inputs: it is then not laid out a
     /// second time when it is placed. Counts nothing (list labels, equation numbers, page totals).
     /// `None` when the inputs differ.
-    pub(crate) fn para_ahead(&mut self, p: &Paragraph, width: f32, label: Option<(String, Level)>) -> Option<Arc<ParaLayout>> {
+    pub(crate) fn para_ahead(
+        &mut self,
+        p: &Paragraph,
+        width: f32,
+        label: Option<(String, Level)>,
+    ) -> Option<Arc<ParaLayout>> {
         let resized = p
             .objects
             .iter()
             .any(|o| matches!(o, InlineObject::Shape { story: Some(_), float, .. } if float.wrap == Wrap::Inline && float.rot == 0.0));
-        if self.opts.proofing || self.boxes.inside() || resized || self.hide_deleted != self.opts.hides_deleted(StoryRef::Body) {
+        if self.opts.proofing
+            || self.boxes.inside()
+            || resized
+            || self.hide_deleted != self.opts.hides_deleted(StoryRef::Body)
+        {
             return None;
         }
         let kept = (self.eq_count, self.uses_totals);
@@ -285,7 +375,19 @@ impl Ctx<'_> {
         let at = ew_fonts::FontDb::global().generation();
         let (pl, families) = ew_fonts::track_families(|| {
             let join = self.join.applies(p).then_some(&self.join);
-            para::layout_para(p, &self.para_env(ParaEnvInput { width, label, table: None, exclusions: &[], eq_number, typing_word: None, fitted: &[], join }))
+            para::layout_para(
+                p,
+                &self.para_env(ParaEnvInput {
+                    width,
+                    label,
+                    table: None,
+                    exclusions: &[],
+                    eq_number,
+                    typing_word: None,
+                    fitted: &[],
+                    join,
+                }),
+            )
         });
         let pl = Arc::new(pl);
         self.cache.paras.insert(key.clone(), pl.clone());
@@ -318,7 +420,16 @@ impl Ctx<'_> {
         let (m, families) = ew_fonts::track_families(|| {
             measure(&para::layout_para(
                 p,
-                &self.para_env(ParaEnvInput { width, label, table, exclusions: &[], eq_number, typing_word: typing, fitted: &fitted, join: None }),
+                &self.para_env(ParaEnvInput {
+                    width,
+                    label,
+                    table,
+                    exclusions: &[],
+                    eq_number,
+                    typing_word: typing,
+                    fitted: &fitted,
+                    join: None,
+                }),
             ))
         });
         self.cache.measures.insert(key.clone(), m);
@@ -331,7 +442,16 @@ impl Ctx<'_> {
     fn fitted_boxes(&mut self, p: &Paragraph) -> Vec<(usize, f32)> {
         let mut out = Vec::new();
         for (k, o) in p.objects.iter().enumerate() {
-            let InlineObject::Shape { story: Some(id), w, float, stroke, stroke_width, .. } = o else { continue };
+            let InlineObject::Shape {
+                story: Some(id),
+                w,
+                float,
+                shape,
+                ..
+            } = o
+            else {
+                continue;
+            };
             if float.wrap != Wrap::Inline || float.rot != 0.0 {
                 continue;
             }
@@ -339,7 +459,7 @@ impl Ctx<'_> {
             let h = match self.fitted.get(&key) {
                 Some(h) => *h,
                 None => {
-                    let h = textbox::fitted_height(self, *id, *w, if stroke.is_some() { *stroke_width } else { 0.0 });
+                    let h = textbox::fitted_height(self, *id, *w, shape.stroke.shown_width());
                     self.fitted.insert(key, h);
                     h
                 }
@@ -362,7 +482,11 @@ impl Ctx<'_> {
         label: Option<&(String, Level)>,
         fitted: &[(usize, f32)],
     ) -> (Key, u32) {
-        let page = if has_page_fields(p) { Some(self.fields.page_key()) } else { None };
+        let page = if has_page_fields(p) {
+            Some(self.fields.page_key())
+        } else {
+            None
+        };
         if self.track_totals && !self.uses_totals && has_total_fields(p) {
             self.uses_totals = true;
         }
@@ -380,21 +504,62 @@ impl Ctx<'_> {
         let key = Key {
             rev: p.rev,
             width: width.to_bits(),
-            label: label.map(|(t, l)| format!("{t}|{}|{}|{:?}|{:?}|{:?}|{:?}", l.indent, l.hanging, l.suffix, l.align, l.tab, l.chr)),
-            page_from: if page.is_some() && !self.fields.page_from.is_empty() { hash_of(&self.fields.page_from) } else { 0 },
+            label: label.map(|(t, l)| {
+                format!(
+                    "{t}|{}|{}|{:?}|{:?}|{:?}|{:?}",
+                    l.indent, l.hanging, l.suffix, l.align, l.tab, l.chr
+                )
+            }),
+            page_from: if page.is_some() && !self.fields.page_from.is_empty() {
+                hash_of(&self.fields.page_from)
+            } else {
+                0
+            },
             page,
             table: table.map(|t| self.table_key(t)).unwrap_or(0),
-            notes: if p.objects.iter().any(|o| matches!(o, InlineObject::NoteRef { .. })) { self.notes_hash } else { 0 },
-            excl: if exclusions.is_empty() { 0 } else { hash_of(&format!("{exclusions:?}")) },
+            notes: if p
+                .objects
+                .iter()
+                .any(|o| matches!(o, InlineObject::NoteRef { .. }))
+            {
+                self.notes_hash
+            } else {
+                0
+            },
+            excl: if exclusions.is_empty() {
+                0
+            } else {
+                hash_of(&format!("{exclusions:?}"))
+            },
             eq: if eq_here > 0 { eq_number } else { 0 },
             read_spacing: self.opts.line_spacing_override().map(f32::to_bits),
             grid: self.grid.key(),
             fit: self.boxes.inside(),
-            fitted: if fitted.is_empty() { 0 } else { hash_of(&format!("{fitted:?}")) },
+            fitted: if fitted.is_empty() {
+                0
+            } else {
+                hash_of(&format!("{fitted:?}"))
+            },
             hide_deleted: self.hide_deleted.clone(),
-            sref: if self.fields.styleref.is_some() && styleref::has_styleref(p) { self.fields.styleref_key(p) } else { 0 },
-            typing: self.opts.typing_word.filter(|t| t.rev == p.rev).map(|t| (t.start, t.end)),
-            join: if self.join.applies(p) { hash_of(&(self.join.runs_on, self.join.run_in.as_ref().map(crate::run_in::RunIn::key))) } else { 0 },
+            sref: if self.fields.styleref.is_some() && styleref::has_styleref(p) {
+                self.fields.styleref_key(p)
+            } else {
+                0
+            },
+            typing: self
+                .opts
+                .typing_word
+                .filter(|t| t.rev == p.rev)
+                .map(|t| (t.start, t.end)),
+            join: if self.join.applies(p) {
+                hash_of(&(
+                    self.join.runs_on,
+                    self.join.run_in.as_ref().map(crate::run_in::RunIn::key),
+                ))
+            } else {
+                0
+            },
+            drawing: self.drawing,
         };
         (key, eq_number)
     }
@@ -415,7 +580,16 @@ impl Ctx<'_> {
     }
 
     fn para_env<'b>(&'b self, input: ParaEnvInput<'b>) -> para::ParaEnv<'b> {
-        let ParaEnvInput { width, label, table, exclusions, eq_number, typing_word, fitted, join } = input;
+        let ParaEnvInput {
+            width,
+            label,
+            table,
+            exclusions,
+            eq_number,
+            typing_word,
+            fitted,
+            join,
+        } = input;
         para::ParaEnv {
             doc: self.doc,
             width,
@@ -437,12 +611,17 @@ impl Ctx<'_> {
             fitted,
             run_in: join.and_then(|j| j.run_in.as_ref()),
             runs_on: join.is_some_and(|j| j.runs_on),
+            drawing: self.drawing,
         }
     }
 }
 
 /// Lay out with percentage-width tables sized by `base` (see [`HfLinks::defining_width`]).
-pub(crate) fn with_pct_base<T>(ctx: &mut Ctx, base: Option<f32>, f: impl FnOnce(&mut Ctx) -> T) -> T {
+pub(crate) fn with_pct_base<T>(
+    ctx: &mut Ctx,
+    base: Option<f32>,
+    f: impl FnOnce(&mut Ctx) -> T,
+) -> T {
     let before = std::mem::replace(&mut ctx.pct_base, base);
     let out = f(ctx);
     ctx.pct_base = before;

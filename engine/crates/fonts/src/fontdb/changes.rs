@@ -27,7 +27,9 @@ thread_local! {
 pub fn track_families<R>(f: impl FnOnce() -> R) -> (R, Vec<String>) {
     let outer = USED.with(|u| u.borrow_mut().replace(Vec::new()));
     let r = f();
-    let inner = USED.with(|u| std::mem::replace(&mut *u.borrow_mut(), outer)).unwrap_or_default();
+    let inner = USED
+        .with(|u| std::mem::replace(&mut *u.borrow_mut(), outer))
+        .unwrap_or_default();
     if !inner.is_empty() {
         USED.with(|u| {
             if let Some(o) = u.borrow_mut().as_mut() {
@@ -59,13 +61,21 @@ pub(crate) fn note_used(family: &str) {
 /// run's language would tell Hans from Hant.
 pub(super) fn script_of(c: char) -> Option<&'static str> {
     Some(match c as u32 {
-        0x3040..=0x30FF | 0x31F0..=0x31FF => "Jpan",
-        0x2E80..=0x2FDF | 0x3000..=0x303F | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0xFF00..=0xFFEF | 0x20000..=0x3FFFF => "Hant",
-        0x1100..=0x11FF | 0x3130..=0x318F | 0xAC00..=0xD7AF => "Kore",
-        0x0600..=0x06FF | 0x0750..=0x077F | 0x08A0..=0x08FF | 0xFB50..=0xFDFF | 0xFE70..=0xFEFF => "Arab",
-        0x0590..=0x05FF => "Hebr",
-        0x0E00..=0x0E7F => "Thai",
-        0x0900..=0x097F => "Deva",
+        0x3040..=0x30ff | 0x31f0..=0x31ff => "Jpan",
+        0x2e80..=0x2fdf
+        | 0x3000..=0x303f
+        | 0x3400..=0x4dbf
+        | 0x4e00..=0x9fff
+        | 0xf900..=0xfaff
+        | 0xff00..=0xffef
+        | 0x20000..=0x3ffff => "Hant",
+        0x1100..=0x11ff | 0x3130..=0x318f | 0xac00..=0xd7af => "Kore",
+        0x0600..=0x06ff | 0x0750..=0x077f | 0x08a0..=0x08ff | 0xfb50..=0xfdff | 0xfe70..=0xfeff => {
+            "Arab"
+        }
+        0x0590..=0x05ff => "Hebr",
+        0x0e00..=0x0e7f => "Thai",
+        0x0900..=0x097f => "Deva",
         _ => return None,
     })
 }
@@ -103,7 +113,9 @@ pub(crate) struct Changes {
 
 impl FontDb {
     fn changes(&self) -> MutexGuard<'_, Changes> {
-        self.changes.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.changes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// The [`FontDb::generation`] at which `family` (any case) last changed: faces of it were
@@ -111,7 +123,11 @@ impl FontDb {
     /// now). 0 when it never changed. A layout cache keyed on it keeps every paragraph set in
     /// other families when a font arrives.
     pub fn family_generation(&self, family: &str) -> u64 {
-        self.changes().at.get(&family.trim().to_ascii_lowercase()).copied().unwrap_or(0)
+        self.changes()
+            .at
+            .get(&family.trim().to_ascii_lowercase())
+            .copied()
+            .unwrap_or(0)
     }
 
     /// The families lookups asked for and resolved to a stand-in since the last call, each once,
@@ -121,7 +137,9 @@ impl FontDb {
     pub fn take_missing_families(&self) -> Vec<MissingFamily> {
         let mut c = self.changes();
         let keys = std::mem::take(&mut c.unreported);
-        keys.iter().filter_map(|k| c.missing.get(&k.to_ascii_lowercase()).map(missing_family)).collect()
+        keys.iter()
+            .filter_map(|k| c.missing.get(&k.to_ascii_lowercase()).map(missing_family))
+            .collect()
     }
 
     /// The scripts that had a character no loaded face covers since the last call, each once
@@ -135,7 +153,12 @@ impl FontDb {
 
     /// The families that resolve to a stand-in now: asked for, and none of their own faces loaded.
     pub fn missing_families(&self) -> Vec<MissingFamily> {
-        let mut v: Vec<MissingFamily> = self.changes().missing.values().map(missing_family).collect();
+        let mut v: Vec<MissingFamily> = self
+            .changes()
+            .missing
+            .values()
+            .map(missing_family)
+            .collect();
         v.sort_by(|a, b| a.family.cmp(&b.family));
         v
     }
@@ -194,7 +217,10 @@ impl FontDb {
                 c.at.insert(f, generation);
             }
             c.at.insert(FALLBACK_USE.to_string(), generation);
-            c.missing.iter().map(|(k, (name, s, fixed))| (k.clone(), name.clone(), *s, *fixed)).collect()
+            c.missing
+                .iter()
+                .map(|(k, (name, s, fixed))| (k.clone(), name.clone(), *s, *fixed))
+                .collect()
         };
         // Checked outside the lock: both take the faces lock.
         let mut found = Vec::new();
@@ -221,14 +247,23 @@ impl FontDb {
             }
         }
         if !found.is_empty() {
-            c.unreported.retain(|u| !found.contains(&u.to_ascii_lowercase()));
+            c.unreported
+                .retain(|u| !found.contains(&u.to_ascii_lowercase()));
         }
     }
 }
 
 fn missing_family((family, stand_in, fixed): &(String, &'static str, bool)) -> MissingFamily {
-    let stand_ins = if *fixed { vec![*stand_in] } else { crate::word::stand_ins(family).to_vec() };
-    MissingFamily { family: family.clone(), stand_in, stand_ins }
+    let stand_ins = if *fixed {
+        vec![*stand_in]
+    } else {
+        crate::word::stand_ins(family).to_vec()
+    };
+    MissingFamily {
+        family: family.clone(),
+        stand_in,
+        stand_ins,
+    }
 }
 
 #[cfg(test)]
@@ -242,9 +277,20 @@ mod tests {
     /// JetBrains Mono (bundled) renamed to `name` (14 characters), so adding it adds a family.
     fn renamed(name: &str) -> Vec<u8> {
         assert_eq!(name.len(), 14);
-        let mut data = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/fonts/JetBrainsMono-Regular.ttf")).unwrap();
-        let utf16 = |s: &str| s.encode_utf16().flat_map(u16::to_be_bytes).collect::<Vec<u8>>();
-        for (from, to) in [(utf16("JetBrains Mono"), utf16(name)), (b"JetBrains Mono".to_vec(), name.as_bytes().to_vec())] {
+        let mut data = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../assets/fonts/JetBrainsMono-Regular.ttf"
+        ))
+        .unwrap();
+        let utf16 = |s: &str| {
+            s.encode_utf16()
+                .flat_map(u16::to_be_bytes)
+                .collect::<Vec<u8>>()
+        };
+        for (from, to) in [
+            (utf16("JetBrains Mono"), utf16(name)),
+            (b"JetBrains Mono".to_vec(), name.as_bytes().to_vec()),
+        ] {
             while let Some(at) = data.windows(from.len()).position(|w| w == from) {
                 data[at..at + to.len()].copy_from_slice(&to);
             }
@@ -259,9 +305,16 @@ mod tests {
         let before = db.generation();
         assert_eq!(db.family_generation("Engine Fonts A"), 0);
         assert!(db.add_font(renamed("Engine Fonts A")) > 0);
-        assert!(db.generation() > before, "a lookup memoised before the font arrived must not stay");
+        assert!(
+            db.generation() > before,
+            "a lookup memoised before the font arrived must not stay"
+        );
         assert_eq!(db.family_generation("engine fonts a"), db.generation());
-        assert_eq!(db.family_generation("Source Serif 4"), 0, "paragraphs in other families keep their layout");
+        assert_eq!(
+            db.family_generation("Source Serif 4"),
+            0,
+            "paragraphs in other families keep their layout"
+        );
         // The same bytes again add nothing and change nothing.
         let now = db.generation();
         assert_eq!(db.add_font(renamed("Engine Fonts A")), 0);
@@ -292,13 +345,23 @@ mod tests {
         assert_eq!(names(db.missing_families()), ["Engine Fonts C"]);
         assert!(db.add_font(renamed("Engine Fonts E")) > 0);
         assert!(db.family_generation("Engine Fonts B") < db.generation());
-        assert!(db.family_generation("Engine Fonts C") < db.generation(), "the same stand-in as at the last change");
+        assert!(
+            db.family_generation("Engine Fonts C") < db.generation(),
+            "the same stand-in as at the last change"
+        );
         db.note_missing("Engine Fonts C", stand_in("Engine Fonts C"));
         assert!(db.take_missing_families().is_empty());
         // A family the caller draws in its own stand-in is reported, and changes only when it arrives.
         db.note_missing_fixed("Engine Fonts I", "Cambria");
         let fixed = db.take_missing_families();
-        assert_eq!((fixed[0].family.as_str(), fixed[0].stand_in, fixed[0].stand_ins.as_slice()), ("Engine Fonts I", "Cambria", &["Cambria"][..]));
+        assert_eq!(
+            (
+                fixed[0].family.as_str(),
+                fixed[0].stand_in,
+                fixed[0].stand_ins.as_slice()
+            ),
+            ("Engine Fonts I", "Cambria", &["Cambria"][..])
+        );
         assert!(db.add_font(renamed("Engine Fonts J")) > 0);
         assert_eq!(db.family_generation("Engine Fonts I"), 0);
         assert!(db.add_font(renamed("Engine Fonts I")) > 0);
@@ -340,6 +403,11 @@ mod tests {
     fn word_resolution_reports_a_missing_family() {
         let r = crate::word::resolve("Engine Fonts Zz Unknown", false, false);
         assert!(r.substituted);
-        assert!(FontDb::global().take_missing_families().iter().any(|f| f.family == "Engine Fonts Zz Unknown"));
+        assert!(
+            FontDb::global()
+                .take_missing_families()
+                .iter()
+                .any(|f| f.family == "Engine Fonts Zz Unknown")
+        );
     }
 }

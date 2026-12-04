@@ -30,12 +30,20 @@ fn shrink(s: &mut Session, v: &Value) -> CmdResult {
     if cur.0 == cur.1 {
         return sel_result(s);
     }
-    let at = v.get("at").and_then(parse_pos).map(|p| s.doc.clamp(&p)).filter(|p| cur.0 <= *p && *p <= cur.1).unwrap_or_else(|| cur.0.clone());
+    let at = v
+        .get("at")
+        .and_then(parse_pos)
+        .map(|p| s.doc.clamp(&p))
+        .filter(|p| cur.0 <= *p && *p <= cur.1)
+        .unwrap_or_else(|| cur.0.clone());
     let mut next = Selection::caret(at.clone());
     for unit in [Unit::Paragraph, Unit::Sentence, Unit::Word] {
         let r = unit_range(s, &at, unit);
         if holds_more(&cur, &r) {
-            next = Selection { anchor: r.0, focus: r.1 };
+            next = Selection {
+                anchor: r.0,
+                focus: r.1,
+            };
             break;
         }
     }
@@ -50,7 +58,11 @@ fn after_delete(p: &Pos, a: &Pos, b: &Pos) -> Pos {
         return p.clone();
     }
     if p.path == b.path {
-        return Pos { story: a.story, path: a.path.clone(), off: a.off + (p.off - b.off) };
+        return Pos {
+            story: a.story,
+            path: a.path.clone(),
+            off: a.off + (p.off - b.off),
+        };
     }
     let depth = a.path.parent().len();
     let gone = b.path.last().saturating_sub(a.path.last()) as u32;
@@ -66,26 +78,37 @@ fn after_delete(p: &Pos, a: &Pos, b: &Pos) -> Pos {
 // ponytail: the moved text must start and end in one container (not across a table's edge); a selection that crosses one is
 // refused rather than mapped through the deletion.
 fn move_to(s: &mut Session, v: &Value) -> CmdResult {
-    let pos = |k: &str| v.get(k).and_then(parse_pos).ok_or_else(|| CmdError::Params(format!("bad `{k}`")));
+    let pos = |k: &str| {
+        v.get(k)
+            .and_then(parse_pos)
+            .ok_or_else(|| CmdError::Params(format!("bad `{k}`")))
+    };
     let (a, b) = (s.doc.clamp(&pos("anchor")?), s.doc.clamp(&pos("focus")?));
     let (a, b) = if a <= b { (a, b) } else { (b, a) };
     let copy = p::bool(v, "copy").unwrap_or(false);
     if a == b {
-        return Err(CmdError::Disabled("edit.moveTo: nothing to move".into()));
+        return Err(CmdError::Disabled("nothing to move".into()));
     }
     if a.story != b.story || a.path.parent() != b.path.parent() {
-        return Err(CmdError::Failed("edit.moveTo: the text to move crosses a table's edge".into()));
+        return Err(CmdError::Failed(
+            "edit.moveTo: the text to move crosses a table's edge".into(),
+        ));
     }
     let t = s.sel.focus.clone();
     if !copy && a < t && t < b {
-        return Err(CmdError::Failed("edit.moveTo: the text cannot move into itself".into()));
+        return Err(CmdError::Failed(
+            "edit.moveTo: the text cannot move into itself".into(),
+        ));
     }
     let frag = s.doc.copy_range(&a, &b);
     let tracked = s.doc.settings.track_changes;
     let (start, end) = if copy || t <= a {
         // The caret comes first (or nothing is deleted): taking the source away after it leaves the caret where it is.
         if !copy {
-            s.sel = Selection { anchor: a.clone(), focus: b.clone() };
+            s.sel = Selection {
+                anchor: a.clone(),
+                focus: b.clone(),
+            };
             delete_selection(s)?;
         }
         s.sel = Selection::caret(t.clone());
@@ -96,11 +119,21 @@ fn move_to(s: &mut Session, v: &Value) -> CmdResult {
         s.sel = Selection::caret(t.clone());
         crate::cmd::paste::insert(s, frag)?;
         let end = s.sel.focus.clone();
-        s.sel = Selection { anchor: a.clone(), focus: b.clone() };
+        s.sel = Selection {
+            anchor: a.clone(),
+            focus: b.clone(),
+        };
         delete_selection(s)?;
-        if tracked { (t, end) } else { (after_delete(&t, &a, &b), after_delete(&end, &a, &b)) }
+        if tracked {
+            (t, end)
+        } else {
+            (after_delete(&t, &a, &b), after_delete(&end, &a, &b))
+        }
     };
-    s.sel = Selection { anchor: start, focus: end };
+    s.sel = Selection {
+        anchor: start,
+        focus: end,
+    };
     sel_result(s)
 }
 
@@ -144,22 +177,43 @@ mod tests {
     fn move_after_the_source_in_one_paragraph_and_undo_as_one_step() {
         let mut s = session("alpha beta gamma");
         s.run("caret.set", &json!({"pos": at(0, 16)})).unwrap();
-        s.run("edit.moveTo", &json!({"anchor": at(0, 0), "focus": at(0, 6)})).unwrap();
-        assert_eq!(s.doc.plain_text(StoryRef::Body).trim_end(), "beta gammaalpha");
+        s.run(
+            "edit.moveTo",
+            &json!({"anchor": at(0, 0), "focus": at(0, 6)}),
+        )
+        .unwrap();
+        assert_eq!(
+            s.doc.plain_text(StoryRef::Body).trim_end(),
+            "beta gammaalpha"
+        );
         assert_eq!(selected(&s), "alpha ");
         s.run("edit.undo", &json!({})).unwrap();
-        assert_eq!(s.doc.plain_text(StoryRef::Body).trim_end(), "alpha beta gamma");
+        assert_eq!(
+            s.doc.plain_text(StoryRef::Body).trim_end(),
+            "alpha beta gamma"
+        );
     }
 
     #[test]
     fn move_a_paragraph_down_and_copy_one_up() {
         let mut s = session("First\nSecond\nThird");
         s.run("caret.set", &json!({"pos": at(2, 5)})).unwrap();
-        s.run("edit.moveTo", &json!({"anchor": at(0, 0), "focus": at(1, 0)})).unwrap();
-        assert_eq!(s.doc.plain_text(StoryRef::Body).trim_end(), "Second\nThirdFirst");
+        s.run(
+            "edit.moveTo",
+            &json!({"anchor": at(0, 0), "focus": at(1, 0)}),
+        )
+        .unwrap();
+        assert_eq!(
+            s.doc.plain_text(StoryRef::Body).trim_end(),
+            "Second\nThirdFirst"
+        );
         assert_eq!(selected(&s), "First\n");
         s.run("caret.set", &json!({"pos": at(0, 0)})).unwrap();
-        s.run("edit.moveTo", &json!({"anchor": at(0, 0), "focus": at(0, 6), "copy": true})).unwrap();
+        s.run(
+            "edit.moveTo",
+            &json!({"anchor": at(0, 0), "focus": at(0, 6), "copy": true}),
+        )
+        .unwrap();
         assert!(s.doc.plain_text(StoryRef::Body).starts_with("SecondSecond"));
     }
 
@@ -167,7 +221,13 @@ mod tests {
     fn move_into_itself_is_refused() {
         let mut s = session("alpha beta");
         s.run("caret.set", &json!({"pos": at(0, 2)})).unwrap();
-        assert!(s.run("edit.moveTo", &json!({"anchor": at(0, 0), "focus": at(0, 5)})).is_err());
+        assert!(
+            s.run(
+                "edit.moveTo",
+                &json!({"anchor": at(0, 0), "focus": at(0, 5)})
+            )
+            .is_err()
+        );
         assert_eq!(s.doc.plain_text(StoryRef::Body).trim_end(), "alpha beta");
     }
 }

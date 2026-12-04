@@ -1,6 +1,8 @@
 use super::date::{iso_to_dttm, rtf_date};
 use super::styles::{style_fmt, styled};
-use super::{Align, Document, FBlock, FTable, Fmt, Inline, Kind, Meta, Para, RevMark, Rgb, VAlign, model};
+use super::{
+    Align, Document, FBlock, FTable, Fmt, Inline, Kind, Meta, Para, RevMark, Rgb, VAlign, model,
+};
 
 // ---------------------------------------------------------------------------------------------
 // Export
@@ -78,7 +80,13 @@ pub(super) struct Writer {
 /// `\sectd` and a section's formatting, in the words the reader reads back.
 fn sect_words(s: &ew_doc::SectionProps) -> String {
     use ew_doc::section::{NumFormat, SectionStart};
-    let tw = |v: f32| if v.is_finite() { ((v * 20.0).round() as i64).max(0) } else { 0 };
+    let tw = |v: f32| {
+        if v.is_finite() {
+            ((v * 20.0).round() as i64).max(0)
+        } else {
+            0
+        }
+    };
     let mut o = String::from("\\sectd");
     o.push_str(match s.start {
         SectionStart::Continuous => "\\sbknone",
@@ -101,7 +109,11 @@ fn sect_words(s: &ew_doc::SectionProps) -> String {
         tw(s.footer)
     ));
     if s.columns.count > 1 {
-        o.push_str(&format!("\\cols{}\\colsx{}", s.columns.count, tw(s.columns.space)));
+        o.push_str(&format!(
+            "\\cols{}\\colsx{}",
+            s.columns.count,
+            tw(s.columns.space)
+        ));
         if s.columns.separator {
             o.push_str("\\linebetcol");
         }
@@ -170,7 +182,13 @@ fn rtf_border_style(s: ew_doc::props::BorderStyle) -> &'static str {
 }
 
 impl Writer {
-    fn write_border(&mut self, prefix: &str, side: char, b: ew_doc::props::Border, out: &mut String) {
+    fn write_border(
+        &mut self,
+        prefix: &str,
+        side: char,
+        b: ew_doc::props::Border,
+        out: &mut String,
+    ) {
         out.push_str(&format!("\\{prefix}{side}"));
         out.push_str(rtf_border_style(b.style));
         let w = ((b.width * 20.0).round() as i64).clamp(1, 150);
@@ -187,9 +205,19 @@ impl Writer {
         }
     }
 
-    fn cell_borders(&mut self, borders: Option<&ew_doc::props::Borders>, borderless: bool, out: &mut String) {
+    fn cell_borders(
+        &mut self,
+        borders: Option<&ew_doc::props::Borders>,
+        borderless: bool,
+        out: &mut String,
+    ) {
         if let Some(b) = borders {
-            for (side, opt) in [('t', &b.top), ('l', &b.left), ('b', &b.bottom), ('r', &b.right)] {
+            for (side, opt) in [
+                ('t', &b.top),
+                ('l', &b.left),
+                ('b', &b.bottom),
+                ('r', &b.right),
+            ] {
                 if let Some(border) = opt.filter(|x| x.is_visible()) {
                     self.write_border("clbrdr", side, border, out);
                 }
@@ -248,13 +276,25 @@ impl Writer {
         }
         ctl.push_str(&self.rev_ctl(f.ins.as_ref(), f.del.as_ref()));
         ctl.push_str(&self.char_ctl(f));
-        let body = if ctl.is_empty() { esc(t) } else { format!("{{{ctl} {}}}", esc(t)) };
+        let body = if ctl.is_empty() {
+            esc(t)
+        } else {
+            format!("{{{ctl} {}}}", esc(t))
+        };
         // A script, `file:`, UNC or other non-web target is written as plain text, as the HTML and
         // Markdown exporters do: Word follows a HYPERLINK field's target on click, and a UNC one
         // leaks the reader's NTLM credentials.
-        match f.link.as_deref().filter(|l| ew_doc::link::is_safe_href(l)) {
+        match f
+            .link
+            .as_deref()
+            .filter(|l| ew_doc::link::is_safe_href(l))
+        {
             Some(l) => {
-                out.push_str(&format!("{{\\field{{\\*\\fldinst{{HYPERLINK \"{}\"}}}}{{\\fldrslt{{{}}}}}}}", esc(&l.replace('"', "%22")), body));
+                out.push_str(&format!(
+                    "{{\\field{{\\*\\fldinst{{HYPERLINK \"{}\"}}}}{{\\fldrslt{{{}}}}}}}",
+                    esc(&l.replace('"', "%22")),
+                    body
+                ));
             }
             None => out.push_str(&body),
         }
@@ -265,7 +305,13 @@ impl Writer {
     fn char_diff(&mut self, old: &Fmt, cur: &Fmt) -> String {
         // A link's underline and colour are the link's, before the change and after; what a run
         // doesn't set directly is its paragraph style's, as Word writes resolved values.
-        let old = &styled(&self.base, &Fmt { link: cur.link.clone(), ..old.clone() });
+        let old = &styled(
+            &self.base,
+            &Fmt {
+                link: cur.link.clone(),
+                ..old.clone()
+            },
+        );
         let cur = &styled(&self.base, cur);
         let mut ctl = String::new();
         let underline = |f: &Fmt| f.underline || f.link.is_some();
@@ -290,7 +336,11 @@ impl Writer {
             });
         }
         fn font(f: &Fmt) -> Option<&str> {
-            if f.code { Some(model::MONO_FONT) } else { f.font.as_deref() }
+            if f.code {
+                Some(model::MONO_FONT)
+            } else {
+                f.font.as_deref()
+            }
         }
         let old_font = font(old);
         if old_font != font(cur) {
@@ -304,7 +354,13 @@ impl Writer {
             // No size is Normal's, RTF's default 12 pt.
             ctl.push_str(&format!("\\fs{}", old_size.unwrap_or(24)));
         }
-        let color = |f: &Fmt| f.color.or(if f.link.is_some() { Some(Rgb(0x05, 0x63, 0xC1)) } else { None });
+        let color = |f: &Fmt| {
+            f.color.or(if f.link.is_some() {
+                Some(Rgb(0x05, 0x63, 0xc1))
+            } else {
+                None
+            })
+        };
         let old_color = color(old);
         if old_color != color(cur) {
             let i = old_color.map_or(0, |c| self.t.color(c));
@@ -345,9 +401,16 @@ impl Writer {
             ctl.push_str(&format!("\\f{i}"));
         }
         if let Some(s) = f.size {
-            ctl.push_str(&format!("\\fs{}", (s * 2.0).round().clamp(2.0, 3276.0) as i32));
+            ctl.push_str(&format!(
+                "\\fs{}",
+                (s * 2.0).round().clamp(2.0, 3276.0) as i32
+            ));
         }
-        let color = f.color.or(if f.link.is_some() { Some(Rgb(0x05, 0x63, 0xC1)) } else { None });
+        let color = f.color.or(if f.link.is_some() {
+            Some(Rgb(0x05, 0x63, 0xc1))
+        } else {
+            None
+        });
         if let Some(c) = color {
             let i = self.t.color(c);
             ctl.push_str(&format!("\\cf{i}"));
@@ -366,8 +429,12 @@ impl Writer {
             _ => {
                 // Re-encode other formats as PNG, bounding the decode so a tiny file declaring
                 // huge dimensions can't exhaust memory on export.
-                let Some(dec) = model::decode_bounded(&img.data) else { return };
-                let Ok(buf) = ew_geom::picture::png(&dec) else { return };
+                let Some(dec) = model::decode_bounded(&img.data) else {
+                    return;
+                };
+                let Ok(buf) = ew_geom::picture::png(&dec) else {
+                    return;
+                };
                 (buf, "\\pngblip")
             }
         };
@@ -403,7 +470,14 @@ impl Writer {
         }
     }
 
-    pub(super) fn para(&mut self, p: &Para, intbl: bool, ls: Option<(usize, String)>, end: &str, out: &mut String) {
+    pub(super) fn para(
+        &mut self,
+        p: &Para,
+        intbl: bool,
+        ls: Option<(usize, String)>,
+        end: &str,
+        out: &mut String,
+    ) {
         let ctl = self.para_ctl(p, intbl);
         out.push_str(&ctl);
         if let Some(c) = &p.fmt_change {
@@ -421,7 +495,12 @@ impl Writer {
         if p.kind != Kind::Rule
             && let Some(b) = &p.borders
         {
-            for (side, opt) in [('t', &b.top), ('l', &b.left), ('b', &b.bottom), ('r', &b.right)] {
+            for (side, opt) in [
+                ('t', &b.top),
+                ('l', &b.left),
+                ('b', &b.bottom),
+                ('r', &b.right),
+            ] {
                 if let Some(border) = opt.filter(|x| x.is_visible()) {
                     self.write_border("brdr", side, border, out);
                 }
@@ -429,7 +508,10 @@ impl Writer {
         }
         if let (Some(li), Some((n, label))) = (p.list, &ls) {
             let lv = li.level.min(8);
-            out.push_str(&format!("\\ls{n}\\ilvl{lv}\\fi-360\\li{}", 720 * (u32::from(lv) + 1)));
+            out.push_str(&format!(
+                "\\ls{n}\\ilvl{lv}\\fi-360\\li{}",
+                720 * (u32::from(lv) + 1)
+            ));
             // The closing brace ends the label; a space after it would be text.
             out.push_str(&format!(" {{\\listtext\\pard\\plain {}\\tab}}", esc(label)));
         } else {
@@ -478,7 +560,10 @@ impl Writer {
             }
             Kind::Rule => out.push_str("\\brdrb\\brdrs\\brdrw15\\brsp20"),
             Kind::Heading(n) => {
-                let sz = HEAD_SIZES.get(usize::from(n.clamp(1, 6)) - 1).copied().unwrap_or(12.0);
+                let sz = HEAD_SIZES
+                    .get(usize::from(n.clamp(1, 6)) - 1)
+                    .copied()
+                    .unwrap_or(12.0);
                 out.push_str(&format!("\\sb240\\sa80\\keepn\\b\\fs{}", (sz * 2.0) as i32));
             }
             Kind::Title => out.push_str("\\sa80\\fs56"),
@@ -487,19 +572,40 @@ impl Writer {
         out
     }
 
-    fn blocks(&mut self, blocks: &[FBlock], intbl: bool, last_end: &str, out: &mut String, depth: usize) {
+    fn blocks(
+        &mut self,
+        blocks: &[FBlock],
+        intbl: bool,
+        last_end: &str,
+        out: &mut String,
+        depth: usize,
+    ) {
         let mut counter = model::ListCounter::default();
         let mut cur_list: Option<usize> = None;
         let mut top_ordered = false;
         let n = blocks.len();
         for (i, b) in blocks.iter().enumerate() {
-            let mut end = if i + 1 == n { last_end.to_string() } else { "\\par".to_string() };
+            let mut end = if i + 1 == n {
+                last_end.to_string()
+            } else {
+                "\\par".to_string()
+            };
             match b {
                 FBlock::Para(p) => {
                     // A paragraph that ends a section ends it with `\sect`; the next one begins.
-                    if p.section.is_some() && !intbl && depth == 0 && self.sect_i + 1 < self.sections.len() {
+                    if p.section.is_some()
+                        && !intbl
+                        && depth == 0
+                        && self.sect_i + 1 < self.sections.len()
+                    {
                         self.sect_i += 1;
-                        end = format!("\\sect\n{}", self.sections.get(self.sect_i).map(sect_words).unwrap_or_default());
+                        end = format!(
+                            "\\sect\n{}",
+                            self.sections
+                                .get(self.sect_i)
+                                .map(sect_words)
+                                .unwrap_or_default()
+                        );
                         // A body that ends on the break keeps its last section: an empty paragraph holds it.
                         if i + 1 == n {
                             end.push_str("\\pard\\plain \\par");
@@ -527,7 +633,8 @@ impl Writer {
                                         if l == 0 && seen[0] && kinds[0] != ql.ordered {
                                             break;
                                         }
-                                        if let (Some(s), Some(k)) = (seen.get_mut(l), kinds.get_mut(l))
+                                        if let (Some(s), Some(k)) =
+                                            (seen.get_mut(l), kinds.get_mut(l))
                                             && !*s
                                         {
                                             *s = true;
@@ -553,7 +660,12 @@ impl Writer {
                     cur_list = None;
                     if intbl || depth > 0 {
                         // Nested table: its cells' paragraphs flow into this cell.
-                        let inner: Vec<FBlock> = t.rows.iter().flatten().flat_map(|c| c.blocks.clone()).collect();
+                        let inner: Vec<FBlock> = t
+                            .rows
+                            .iter()
+                            .flatten()
+                            .flat_map(|c| c.blocks.clone())
+                            .collect();
                         if depth < model::MAX_DEPTH {
                             self.blocks(&inner, intbl, &end, out, depth + 1);
                         }
@@ -564,18 +676,22 @@ impl Writer {
             }
         }
         if blocks.is_empty() && !last_end.is_empty() {
-            out.push_str(&format!("\\pard\\plain{} {last_end}\n", if intbl { "\\intbl" } else { "" }));
+            out.push_str(&format!(
+                "\\pard\\plain{} {last_end}\n",
+                if intbl { "\\intbl" } else { "" }
+            ));
         }
     }
 
     fn table(&mut self, t: &FTable, out: &mut String, depth: usize) {
         let cols = t.cols().max(1);
         let total = 9360.0f32; // 6.5" in twips
-        let widths: Vec<f32> = if t.widths.len() == cols && t.widths.iter().all(|w| w.is_finite() && *w > 0.0) {
-            t.widths.iter().map(|w| w * 20.0).collect()
-        } else {
-            vec![total / cols as f32; cols]
-        };
+        let widths: Vec<f32> =
+            if t.widths.len() == cols && t.widths.iter().all(|w| w.is_finite() && *w > 0.0) {
+                t.widths.iter().map(|w| w * 20.0).collect()
+            } else {
+                vec![total / cols as f32; cols]
+            };
         for row in &t.rows {
             out.push_str("\\trowd\\trgaph108\\trleft0");
             if !row.is_empty() && row.iter().all(|c| c.header) {
@@ -644,7 +760,10 @@ fn level_def(ordered: bool, l: usize) -> String {
             "{{\\listlevel\\levelnfc{nfc}\\levelnfcn{nfc}\\leveljc0\\leveljcn0\\levelfollow0\\levelstartat1\\levelspace0\\levelindent0{{\\leveltext\\'02\\'{l:02x}.;}}{{\\levelnumbers\\'01;}}\\fi-360\\li{indent}\\lin{indent}}}"
         )
     } else {
-        let ch = ['\u{2022}', '\u{25E6}', '\u{25AA}'].get(l % 3).copied().unwrap_or('\u{2022}');
+        let ch = ['\u{2022}', '\u{25E6}', '\u{25AA}']
+            .get(l % 3)
+            .copied()
+            .unwrap_or('\u{2022}');
         format!(
             "{{\\listlevel\\levelnfc23\\levelnfcn23\\leveljc0\\leveljcn0\\levelfollow0\\levelstartat1\\levelspace0\\levelindent0{{\\leveltext\\'01\\u{}?;}}{{\\levelnumbers;}}\\fi-360\\li{indent}\\lin{indent}}}",
             ch as u32 as i16
@@ -655,9 +774,17 @@ fn level_def(ordered: bool, l: usize) -> String {
 /// RTF text of a document.
 pub fn export(doc: &Document) -> String {
     let flow = model::from_doc_tracked(doc);
-    let base_font = doc.styles.default_chr.font.clone().unwrap_or_else(|| ew_doc::styles::BODY_FONT.to_string());
+    let base_font = doc
+        .styles
+        .default_chr
+        .font
+        .clone()
+        .unwrap_or_else(|| ew_doc::styles::BODY_FONT.to_string());
     let mut w = Writer {
-        t: Tables { fonts: vec![base_font], colors: Vec::new() },
+        t: Tables {
+            fonts: vec![base_font],
+            colors: Vec::new(),
+        },
         lists: Vec::new(),
         authors: None,
         base: Fmt::default(),
@@ -666,7 +793,8 @@ pub fn export(doc: &Document) -> String {
     };
     let mut body = String::new();
     // Every section starts with its own `\sectd`; `\sect` breaks only where there are several.
-    let secs: Vec<ew_doc::SectionProps> = doc.sections().into_iter().map(|(_, s)| s.clone()).collect();
+    let secs: Vec<ew_doc::SectionProps> =
+        doc.sections().into_iter().map(|(_, s)| s.clone()).collect();
     if let Some(first) = secs.first() {
         body.push_str(&sect_words(first));
     }
@@ -680,17 +808,28 @@ pub fn export(doc: &Document) -> String {
 fn export_with(m: &Meta, w: &Writer, body: &str, sec: &ew_doc::SectionProps) -> String {
     let mut out = String::from("{\\rtf1\\ansi\\ansicpg1252\\deff0\\deflang1033\\uc1\n{\\fonttbl");
     for (i, f) in w.t.fonts.iter().enumerate() {
-        let fam = if model::is_mono(f) { "\\fmodern" } else { "\\fswiss" };
+        let fam = if model::is_mono(f) {
+            "\\fmodern"
+        } else {
+            "\\fswiss"
+        };
         out.push_str(&format!("{{\\f{i}{fam}\\fcharset0 {};}}", esc(f)));
     }
     out.push_str("}\n{\\colortbl;");
     for c in &w.t.colors {
         out.push_str(&format!("\\red{}\\green{}\\blue{};", c.0, c.1, c.2));
     }
-    out.push_str(&format!("}}\n{{\\*\\generator {};}}\n{{\\stylesheet{{\\s0\\snext0 Normal;}}", ew_doc::app::name_version(" ")));
+    out.push_str(&format!(
+        "}}\n{{\\*\\generator {};}}\n{{\\stylesheet{{\\s0\\snext0 Normal;}}",
+        ew_doc::app::name_version(" ")
+    ));
     for n in 1..=6u32 {
         let sz = HEAD_SIZES.get(n as usize - 1).copied().unwrap_or(12.0);
-        out.push_str(&format!("{{\\s{n}\\sbasedon0\\snext0\\outlinelevel{}\\keepn\\b\\fs{} heading {n};}}", n - 1, (sz * 2.0) as i32));
+        out.push_str(&format!(
+            "{{\\s{n}\\sbasedon0\\snext0\\outlinelevel{}\\keepn\\b\\fs{} heading {n};}}",
+            n - 1,
+            (sz * 2.0) as i32
+        ));
     }
     out.push_str(
         "{\\s7\\sbasedon0\\snext0\\fs56 Title;}{\\s8\\sbasedon0\\snext0\\li720\\ri720\\i Quote;}{\\s9\\sbasedon0\\snext9\\sa0\\fs20 Code;}}\n",
@@ -707,7 +846,9 @@ fn export_with(m: &Meta, w: &Writer, body: &str, sec: &ew_doc::SectionProps) -> 
         }
         out.push_str("}\n{\\*\\listoverridetable");
         for i in 1..=w.lists.len() {
-            out.push_str(&format!("{{\\listoverride\\listid{i}\\listoverridecount0\\ls{i}}}"));
+            out.push_str(&format!(
+                "{{\\listoverride\\listid{i}\\listoverridecount0\\ls{i}}}"
+            ));
         }
         out.push_str("}\n");
     }
@@ -719,7 +860,13 @@ fn export_with(m: &Meta, w: &Writer, body: &str, sec: &ew_doc::SectionProps) -> 
         out.push_str("}\n");
     }
     out.push_str("{\\info");
-    for (k, v) in [("title", &m.title), ("author", &m.author), ("subject", &m.subject), ("keywords", &m.keywords), ("doccomm", &m.description)] {
+    for (k, v) in [
+        ("title", &m.title),
+        ("author", &m.author),
+        ("subject", &m.subject),
+        ("keywords", &m.keywords),
+        ("doccomm", &m.description),
+    ] {
         if !v.is_empty() {
             out.push_str(&format!("{{\\{k} {}}}", esc(v)));
         }

@@ -266,7 +266,7 @@ export default {
   // The table style's conditional formats are drawn by stylesheet.js from the definitions this package writes.
   implements: ['styles.tableStyles'],
   setup(editor) {
-    const dom = editor.view?.dom;
+    const dom = editor?.view?.dom;
     if (!dom) return undefined;
     dom.addEventListener('pointerdown', onSamplePress, true);
     return () => {

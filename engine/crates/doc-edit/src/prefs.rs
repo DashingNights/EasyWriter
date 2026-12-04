@@ -14,6 +14,10 @@ pub struct Prefs {
     /// balloons beside each page and tracked changes as marked up; HTML, Markdown and text
     /// copies end with the comments (`file.printMarkup`).
     pub print_markup: bool,
+    /// Print background colors and images (Word Options › Display, off as in Word): a print job paints the page colour and
+    /// the page picture only with this on (`file.options` `printBackgrounds`). A PDF export paints them either way, as
+    /// Word's does.
+    pub print_backgrounds: bool,
     /// Language › Detect language automatically (per user, as in Word).
     pub detect_language: bool,
     /// Set Proofing Language › Set As Default: overrides the interface language for future
@@ -64,6 +68,7 @@ impl Default for Prefs {
             count_notes: true,
             markup: Default::default(),
             print_markup: false,
+            print_backgrounds: false,
             typing_replaces_selection: true,
             insert_key_overtype: false,
             overtype: false,
@@ -96,7 +101,9 @@ impl Prefs {
 }
 
 /// Ignore malformed saved language tags without discarding the other preferences.
-fn lenient_default_language<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+fn lenient_default_language<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<String>, D::Error> {
     let value = serde_json::Value::deserialize(d)?;
     Ok(value.as_str().and_then(ew_proof::lang::normalize_tag))
 }

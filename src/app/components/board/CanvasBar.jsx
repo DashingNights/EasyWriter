@@ -8,6 +8,7 @@ import { validFlow } from '../../../flow/library.mjs';
 import { openFlows, saveToLibrary } from '../../flows.js';
 import { can } from '../../gates.mjs';
 import { useStore } from '../../store.js';
+import { viewportRect } from '../../viewport.js';
 import { run } from '../../../tooling/registry.js';
 import { IconButton, Tip } from '../Tip.jsx';
 import { CHROME, keepFocus as keepBoardFocus } from './controls.jsx';
@@ -29,7 +30,13 @@ function useFollow(ref, key, place) {
   }, [key]);
 }
 
-const editorArea = () => document.getElementById('editor-area').getBoundingClientRect();
+const editorArea = () => {
+  try {
+    return viewportRect();
+  } catch {
+    return document.getElementById('editor-area').getBoundingClientRect();
+  }
+};
 
 /** §6b document canvas bar at the top-right of the node-selected canvas (one instance in App; hovering never shows it), fixed-positioned
  * and following the canvas every frame; pinned to the top of the editor area while the canvas top is scrolled away. A synced

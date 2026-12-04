@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 use crate::props::{
-    Align, Border, BorderStyle, Borders, CharProps, LineSpacing, ParaProps, Rgb, TabAlign, TabLeader, TabStop, TableLook, TextColor, Underline,
-    VAlign,
+    Align, Border, BorderStyle, Borders, CharProps, LineSpacing, ParaProps, Rgb, TabAlign,
+    TabLeader, TabStop, TableLook, TextColor, Underline, VAlign,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -70,6 +70,10 @@ pub struct TableStyleParts {
     pub fill: Option<Rgb>,
     /// Cell margins, points: [top, left, bottom, right] (`w:tblCellMar`).
     pub cell_margins: Option<[f32; 4]>,
+    /// The indent from the leading margin, points (`w:tblInd`). Read and written; the layout takes a table's indent from the
+    /// table alone. Left out of a saved model while unset, so the models saved before it read and save as they were.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub indent: Option<f32>,
     pub header_fill: Option<Rgb>,
     pub header_chr: CharProps,
     /// Cell borders of the header row (`firstRow` region's `w:tcBorders`): `between` is the
@@ -173,12 +177,18 @@ impl TablePart {
     /// A part spanning whole rows (its left/right edges are the table's sides, `inside_v` the
     /// edges between its cells).
     pub fn is_row(self) -> bool {
-        matches!(self, TablePart::FirstRow | TablePart::LastRow | TablePart::Band1Horz | TablePart::Band2Horz)
+        matches!(
+            self,
+            TablePart::FirstRow | TablePart::LastRow | TablePart::Band1Horz | TablePart::Band2Horz
+        )
     }
     /// A part spanning whole columns (its top/bottom edges are the table's, `between` the edges
     /// between its cells).
     pub fn is_column(self) -> bool {
-        matches!(self, TablePart::FirstCol | TablePart::LastCol | TablePart::Band1Vert | TablePart::Band2Vert)
+        matches!(
+            self,
+            TablePart::FirstCol | TablePart::LastCol | TablePart::Band1Vert | TablePart::Band2Vert
+        )
     }
     fn bit(self) -> u16 {
         1 << (TablePart::ALL.iter().position(|p| *p == self).unwrap_or(0) as u16)
@@ -206,9 +216,11 @@ impl PartSet {
         let rows = row_size.min(1000) as usize;
         let cols = col_size.min(1000) as usize;
         let row_band = look.banded_rows && !header && rows > 0;
-        let odd_row = (ri.saturating_sub(usize::from(look.header_row)) / rows.max(1)).is_multiple_of(2);
+        let odd_row =
+            (ri.saturating_sub(usize::from(look.header_row)) / rows.max(1)).is_multiple_of(2);
         let col_band = look.banded_columns && !first_col && cols > 0;
-        let odd_col = (g.saturating_sub(usize::from(look.first_column)) / cols.max(1)).is_multiple_of(2);
+        let odd_col =
+            (g.saturating_sub(usize::from(look.first_column)) / cols.max(1)).is_multiple_of(2);
         let mut bits = TablePart::WholeTable.bit();
         for (on, p) in [
             (col_band && odd_col, TablePart::Band1Vert),
@@ -235,7 +247,9 @@ impl PartSet {
     }
     /// The parts, lowest precedence first.
     pub fn iter(self) -> impl Iterator<Item = TablePart> {
-        TablePart::ALL.into_iter().filter(move |p| self.contains(*p))
+        TablePart::ALL
+            .into_iter()
+            .filter(move |p| self.contains(*p))
     }
 }
 
@@ -298,6 +312,7 @@ impl TableStyleParts {
         self.band_chr.overlay(&patch.band_chr);
         self.fill = patch.fill.or(self.fill);
         self.cell_margins = patch.cell_margins.or(self.cell_margins);
+        self.indent = patch.indent.or(self.indent);
         self.header_fill = patch.header_fill.or(self.header_fill);
         self.header_chr.overlay(&patch.header_chr);
         self.band_fill = patch.band_fill.or(self.band_fill);
@@ -332,9 +347,14 @@ impl TableStyleParts {
             margins: extra.margins,
         };
         match p {
-            TablePart::WholeTable => {
-                PartFormat { chr: CharProps::default(), fill: self.fill, borders: self.borders, align: None, v_align: extra.v_align, margins: extra.margins }
-            }
+            TablePart::WholeTable => PartFormat {
+                chr: CharProps::default(),
+                fill: self.fill,
+                borders: self.borders,
+                align: None,
+                v_align: extra.v_align,
+                margins: extra.margins,
+            },
             TablePart::FirstRow => named(&self.header_chr, self.header_fill, self.header_borders),
             TablePart::LastRow => {
                 // The built-in top rule is the region's top edge unless its borders set one.
@@ -343,13 +363,28 @@ impl TableStyleParts {
                         b.top = b.top.or(top);
                         Some(b)
                     }
-                    (None, top) => top.map(|t| Borders { top: Some(t), ..Borders::default() }),
+                    (None, top) => top.map(|t| Borders {
+                        top: Some(t),
+                        ..Borders::default()
+                    }),
                 };
                 named(&self.total_chr, self.total_fill, borders)
             }
-            TablePart::FirstCol => named(&self.first_col_chr, self.first_col_fill, self.first_col_borders),
-            TablePart::LastCol => named(&self.last_col_chr, self.last_col_fill, self.last_col_borders),
-            TablePart::Band1Vert => named(&self.col_band_chr, self.col_band_fill, self.col_band_borders),
+            TablePart::FirstCol => named(
+                &self.first_col_chr,
+                self.first_col_fill,
+                self.first_col_borders,
+            ),
+            TablePart::LastCol => named(
+                &self.last_col_chr,
+                self.last_col_fill,
+                self.last_col_borders,
+            ),
+            TablePart::Band1Vert => named(
+                &self.col_band_chr,
+                self.col_band_fill,
+                self.col_band_borders,
+            ),
             TablePart::Band1Horz => named(&self.band_chr, self.band_fill, self.band_borders),
             _ => extra,
         }
@@ -358,13 +393,24 @@ impl TableStyleParts {
     /// Replace part `p`'s formatting (for the whole table only its fill, borders and vertical
     /// alignment: [`Style::set_table_part`] stores the rest).
     pub fn set_part(&mut self, p: TablePart, f: PartFormat) {
-        let align_only = PartFormat { align: f.align, v_align: f.v_align, margins: f.margins, ..PartFormat::default() };
-        let PartFormat { chr, fill, borders, .. } = f.clone();
+        let align_only = PartFormat {
+            align: f.align,
+            v_align: f.v_align,
+            margins: f.margins,
+            ..PartFormat::default()
+        };
+        let PartFormat {
+            chr, fill, borders, ..
+        } = f.clone();
         let rest = match p {
             TablePart::WholeTable => {
                 self.fill = fill;
                 self.borders = borders;
-                PartFormat { v_align: f.v_align, margins: f.margins, ..PartFormat::default() }
+                PartFormat {
+                    v_align: f.v_align,
+                    margins: f.margins,
+                    ..PartFormat::default()
+                }
             }
             TablePart::FirstRow => {
                 (self.header_chr, self.header_fill, self.header_borders) = (chr, fill, borders);
@@ -373,19 +419,27 @@ impl TableStyleParts {
             TablePart::LastRow => {
                 (self.total_chr, self.total_fill) = (chr, fill);
                 self.total_border_top = borders.and_then(|b| b.top);
-                self.total_borders = borders.map(|b| Borders { top: None, ..b }).filter(|b| *b != Borders::default());
+                self.total_borders = borders
+                    .map(|b| Borders { top: None, ..b })
+                    .filter(|b| *b != Borders::default());
                 align_only
             }
             TablePart::FirstCol => {
-                (self.first_col_chr, self.first_col_fill, self.first_col_borders) = (chr, fill, borders);
+                (
+                    self.first_col_chr,
+                    self.first_col_fill,
+                    self.first_col_borders,
+                ) = (chr, fill, borders);
                 align_only
             }
             TablePart::LastCol => {
-                (self.last_col_chr, self.last_col_fill, self.last_col_borders) = (chr, fill, borders);
+                (self.last_col_chr, self.last_col_fill, self.last_col_borders) =
+                    (chr, fill, borders);
                 align_only
             }
             TablePart::Band1Vert => {
-                (self.col_band_chr, self.col_band_fill, self.col_band_borders) = (chr, fill, borders);
+                (self.col_band_chr, self.col_band_fill, self.col_band_borders) =
+                    (chr, fill, borders);
                 align_only
             }
             TablePart::Band1Horz => {
@@ -469,7 +523,16 @@ impl Default for StyleSheet {
 }
 
 /// The default heading colour.
-pub const HEADING_BLUE: Rgb = Rgb(0x0F, 0x47, 0x61);
+pub const HEADING_BLUE: Rgb = Rgb(0x0f, 0x47, 0x61);
+
+/// Word's own Normal Table cell margins, points [top, left, bottom, right]: 0 and 108 twips. Word writes them into a new document's
+/// Normal Table, and reads them for a default table style that sets none (test/fixtures/word/ref/table-cell-margins-none, Word
+/// 16.0.20625).
+pub const NORMAL_TABLE_MARGINS: [f32; 4] = [0.0, 5.4, 0.0, 5.4];
+
+/// The cell margins Word gives a table with no style in a document that has no default table style: 10 twips left and right, which
+/// it writes into the table when it saves the file (test/fixtures/word/ref/table-cell-margins-absent, Word 16.0.20625).
+pub const NO_TABLE_STYLE_MARGINS: [f32; 4] = [0.0, 0.5, 0.0, 0.5];
 /// Default body/heading fonts (theme minor/major). Substituted by layout when not installed.
 pub const BODY_FONT: &str = "Aptos";
 pub const HEADING_FONT: &str = "Aptos Display";
@@ -498,7 +561,13 @@ impl StyleSheet {
     /// The built-in style set used for new documents.
     pub fn builtin() -> Self {
         let mut s = StyleSheet {
-            default_chr: CharProps { font: Some(BODY_FONT.into()), size: Some(12.0), kern: Some(1.0), lang: Some("en-US".into()), ..chr() },
+            default_chr: CharProps {
+                font: Some(BODY_FONT.into()),
+                size: Some(12.0),
+                kern: Some(1.0),
+                lang: Some("en-US".into()),
+                ..chr()
+            },
             default_para: ParaProps {
                 space_after: Some(8.0),
                 space_before: Some(0.0),
@@ -511,7 +580,13 @@ impl StyleSheet {
             latent_styles: None,
         };
         let mut add = |st: Style| s.styles.push(st);
-        add(Style { id: "Normal".into(), name: "Normal".into(), priority: Some(0), quick: true, ..p_style() });
+        add(Style {
+            id: "Normal".into(),
+            name: "Normal".into(),
+            priority: Some(0),
+            quick: true,
+            ..p_style()
+        });
         add(Style {
             id: "DefaultParagraphFont".into(),
             name: "Default Paragraph Font".into(),
@@ -525,7 +600,11 @@ impl StyleSheet {
             id: "NoSpacing".into(),
             name: "No Spacing".into(),
             based_on: Some("Normal".into()),
-            para: ParaProps { space_after: Some(0.0), line_spacing: Some(LineSpacing::Multiple(1.0)), ..para() },
+            para: ParaProps {
+                space_after: Some(0.0),
+                line_spacing: Some(LineSpacing::Multiple(1.0)),
+                ..para()
+            },
             priority: Some(1),
             quick: true,
             ..p_style()
@@ -557,7 +636,13 @@ impl StyleSheet {
                     outline_level: Some(i as u8),
                     ..para()
                 },
-                chr: CharProps { font: Some(font.into()), size: Some(size), italic, color: color(c), ..chr() },
+                chr: CharProps {
+                    font: Some(font.into()),
+                    size: Some(size),
+                    italic,
+                    color: color(c),
+                    ..chr()
+                },
                 priority: Some(9 + n as u32),
                 quick: n <= 3,
                 ..p_style()
@@ -568,8 +653,19 @@ impl StyleSheet {
             name: "Title".into(),
             based_on: Some("Normal".into()),
             next: Some("Normal".into()),
-            para: ParaProps { space_after: Some(4.0), contextual_spacing: Some(true), line_spacing: Some(LineSpacing::Multiple(1.0)), ..para() },
-            chr: CharProps { font: Some(HEADING_FONT.into()), size: Some(28.0), spacing: Some(-0.5), kern: Some(14.0), ..chr() },
+            para: ParaProps {
+                space_after: Some(4.0),
+                contextual_spacing: Some(true),
+                line_spacing: Some(LineSpacing::Multiple(1.0)),
+                ..para()
+            },
+            chr: CharProps {
+                font: Some(HEADING_FONT.into()),
+                size: Some(28.0),
+                spacing: Some(-0.5),
+                kern: Some(14.0),
+                ..chr()
+            },
             priority: Some(10),
             quick: true,
             ..p_style()
@@ -579,7 +675,12 @@ impl StyleSheet {
             name: "Subtitle".into(),
             based_on: Some("Normal".into()),
             next: Some("Normal".into()),
-            chr: CharProps { size: Some(14.0), spacing: Some(0.75), color: color(Rgb(0x59, 0x59, 0x59)), ..chr() },
+            chr: CharProps {
+                size: Some(14.0),
+                spacing: Some(0.75),
+                color: color(Rgb(0x59, 0x59, 0x59)),
+                ..chr()
+            },
             priority: Some(11),
             quick: true,
             ..p_style()
@@ -595,22 +696,69 @@ impl StyleSheet {
             builtin: true,
             ..Default::default()
         };
-        add(c_style("SubtleEmphasis", "Subtle Emphasis", 19, CharProps { italic: Some(true), color: color(Rgb(0x40, 0x40, 0x40)), ..chr() }));
-        add(c_style("Emphasis", "Emphasis", 20, CharProps { italic: Some(true), ..chr() }));
-        add(c_style("IntenseEmphasis", "Intense Emphasis", 21, CharProps { italic: Some(true), color: color(HEADING_BLUE), ..chr() }));
-        add(c_style("Strong", "Strong", 22, CharProps { bold: Some(true), ..chr() }));
+        add(c_style(
+            "SubtleEmphasis",
+            "Subtle Emphasis",
+            19,
+            CharProps {
+                italic: Some(true),
+                color: color(Rgb(0x40, 0x40, 0x40)),
+                ..chr()
+            },
+        ));
+        add(c_style(
+            "Emphasis",
+            "Emphasis",
+            20,
+            CharProps {
+                italic: Some(true),
+                ..chr()
+            },
+        ));
+        add(c_style(
+            "IntenseEmphasis",
+            "Intense Emphasis",
+            21,
+            CharProps {
+                italic: Some(true),
+                color: color(HEADING_BLUE),
+                ..chr()
+            },
+        ));
+        add(c_style(
+            "Strong",
+            "Strong",
+            22,
+            CharProps {
+                bold: Some(true),
+                ..chr()
+            },
+        ));
         add(Style {
             id: "Quote".into(),
             name: "Quote".into(),
             based_on: Some("Normal".into()),
             next: Some("Normal".into()),
-            para: ParaProps { align: Some(Align::Center), space_before: Some(8.0), ..para() },
-            chr: CharProps { italic: Some(true), color: color(Rgb(0x40, 0x40, 0x40)), ..chr() },
+            para: ParaProps {
+                align: Some(Align::Center),
+                space_before: Some(8.0),
+                ..para()
+            },
+            chr: CharProps {
+                italic: Some(true),
+                color: color(Rgb(0x40, 0x40, 0x40)),
+                ..chr()
+            },
             priority: Some(29),
             quick: true,
             ..p_style()
         });
-        let blue_line = Border { style: BorderStyle::Single, width: 0.5, color: Some(HEADING_BLUE), space: 10.0 };
+        let blue_line = Border {
+            style: BorderStyle::Single,
+            width: 0.5,
+            color: Some(HEADING_BLUE),
+            space: 10.0,
+        };
         add(Style {
             id: "IntenseQuote".into(),
             name: "Intense Quote".into(),
@@ -622,33 +770,78 @@ impl StyleSheet {
                 space_after: Some(18.0),
                 indent_left: Some(43.2),
                 indent_right: Some(43.2),
-                borders: Some(Borders { top: Some(blue_line), bottom: Some(blue_line), ..Default::default() }),
+                borders: Some(Borders {
+                    top: Some(blue_line),
+                    bottom: Some(blue_line),
+                    ..Default::default()
+                }),
                 ..para()
             },
-            chr: CharProps { italic: Some(true), color: color(HEADING_BLUE), ..chr() },
+            chr: CharProps {
+                italic: Some(true),
+                color: color(HEADING_BLUE),
+                ..chr()
+            },
             priority: Some(30),
             quick: true,
             ..p_style()
         });
-        add(c_style("SubtleReference", "Subtle Reference", 31, CharProps { small_caps: Some(true), color: color(Rgb(0x5A, 0x5A, 0x5A)), ..chr() }));
+        add(c_style(
+            "SubtleReference",
+            "Subtle Reference",
+            31,
+            CharProps {
+                small_caps: Some(true),
+                color: color(Rgb(0x5a, 0x5a, 0x5a)),
+                ..chr()
+            },
+        ));
         add(c_style(
             "IntenseReference",
             "Intense Reference",
             32,
-            CharProps { bold: Some(true), small_caps: Some(true), spacing: Some(0.25), color: color(HEADING_BLUE), ..chr() },
+            CharProps {
+                bold: Some(true),
+                small_caps: Some(true),
+                spacing: Some(0.25),
+                color: color(HEADING_BLUE),
+                ..chr()
+            },
         ));
-        add(c_style("BookTitle", "Book Title", 33, CharProps { bold: Some(true), italic: Some(true), spacing: Some(0.25), ..chr() }));
+        add(c_style(
+            "BookTitle",
+            "Book Title",
+            33,
+            CharProps {
+                bold: Some(true),
+                italic: Some(true),
+                spacing: Some(0.25),
+                ..chr()
+            },
+        ));
         add(Style {
             id: "ListParagraph".into(),
             name: "List Paragraph".into(),
             based_on: Some("Normal".into()),
-            para: ParaProps { indent_left: Some(36.0), contextual_spacing: Some(true), ..para() },
+            para: ParaProps {
+                indent_left: Some(36.0),
+                contextual_spacing: Some(true),
+                ..para()
+            },
             priority: Some(34),
             quick: true,
             ..p_style()
         });
-        let mut hl =
-            c_style("Hyperlink", "Hyperlink", 99, CharProps { color: color(Rgb(0x46, 0x78, 0x86)), underline: Some(Underline::Single), ..chr() });
+        let mut hl = c_style(
+            "Hyperlink",
+            "Hyperlink",
+            99,
+            CharProps {
+                color: color(Rgb(0x46, 0x78, 0x86)),
+                underline: Some(Underline::Single),
+                ..chr()
+            },
+        );
         hl.quick = false;
         add(hl);
         add(Style {
@@ -656,8 +849,17 @@ impl StyleSheet {
             name: "Caption".into(),
             based_on: Some("Normal".into()),
             next: Some("Normal".into()),
-            para: ParaProps { space_after: Some(10.0), line_spacing: Some(LineSpacing::Multiple(1.0)), ..para() },
-            chr: CharProps { italic: Some(true), size: Some(9.0), color: color(Rgb(0x0E, 0x28, 0x41)), ..chr() },
+            para: ParaProps {
+                space_after: Some(10.0),
+                line_spacing: Some(LineSpacing::Multiple(1.0)),
+                ..para()
+            },
+            chr: CharProps {
+                italic: Some(true),
+                size: Some(9.0),
+                color: color(Rgb(0x0e, 0x28, 0x41)),
+                ..chr()
+            },
             priority: Some(35),
             ..p_style()
         });
@@ -670,8 +872,16 @@ impl StyleSheet {
                     space_after: Some(0.0),
                     line_spacing: Some(LineSpacing::Multiple(1.0)),
                     tabs: Some(vec![
-                        TabStop { pos: 234.0, align: TabAlign::Center, leader: TabLeader::None },
-                        TabStop { pos: 468.0, align: TabAlign::Right, leader: TabLeader::None },
+                        TabStop {
+                            pos: 234.0,
+                            align: TabAlign::Center,
+                            leader: TabLeader::None,
+                        },
+                        TabStop {
+                            pos: 468.0,
+                            align: TabAlign::Right,
+                            leader: TabLeader::None,
+                        },
                     ]),
                     ..para()
                 },
@@ -683,26 +893,54 @@ impl StyleSheet {
             id: "FootnoteText".into(),
             name: "Footnote Text".into(),
             based_on: Some("Normal".into()),
-            para: ParaProps { space_after: Some(0.0), line_spacing: Some(LineSpacing::Multiple(1.0)), ..para() },
-            chr: CharProps { size: Some(10.0), ..chr() },
+            para: ParaProps {
+                space_after: Some(0.0),
+                line_spacing: Some(LineSpacing::Multiple(1.0)),
+                ..para()
+            },
+            chr: CharProps {
+                size: Some(10.0),
+                ..chr()
+            },
             priority: Some(99),
             ..p_style()
         });
-        let mut fr =
-            c_style("FootnoteReference", "Footnote Reference", 99, CharProps { vert_align: Some(crate::props::VertAlign::Superscript), ..chr() });
+        let mut fr = c_style(
+            "FootnoteReference",
+            "Footnote Reference",
+            99,
+            CharProps {
+                vert_align: Some(crate::props::VertAlign::Superscript),
+                ..chr()
+            },
+        );
         fr.quick = false;
         add(fr);
         add(Style {
             id: "EndnoteText".into(),
             name: "Endnote Text".into(),
             based_on: Some("Normal".into()),
-            para: ParaProps { space_after: Some(0.0), line_spacing: Some(LineSpacing::Multiple(1.0)), ..para() },
-            chr: CharProps { size: Some(10.0), ..chr() },
+            para: ParaProps {
+                space_after: Some(0.0),
+                line_spacing: Some(LineSpacing::Multiple(1.0)),
+                ..para()
+            },
+            chr: CharProps {
+                size: Some(10.0),
+                ..chr()
+            },
             priority: Some(99),
             ..p_style()
         });
-        let mut er =
-            c_style("EndnoteReference", "Endnote Reference", 99, CharProps { vert_align: Some(crate::props::VertAlign::Superscript), ..chr() });
+        let mut er = c_style(
+            "EndnoteReference",
+            "Endnote Reference",
+            99,
+            CharProps {
+                vert_align: Some(crate::props::VertAlign::Superscript),
+                ..chr()
+            },
+        );
         er.quick = false;
         add(er);
         add(Style {
@@ -710,7 +948,11 @@ impl StyleSheet {
             name: "TOC Heading".into(),
             based_on: Some("Heading1".into()),
             next: Some("Normal".into()),
-            para: ParaProps { outline_level: Some(9), space_before: Some(12.0), ..para() },
+            para: ParaProps {
+                outline_level: Some(9),
+                space_before: Some(12.0),
+                ..para()
+            },
             priority: Some(39),
             ..p_style()
         });
@@ -720,19 +962,33 @@ impl StyleSheet {
                 name: format!("TOC {n}"),
                 based_on: Some("Normal".into()),
                 next: Some("Normal".into()),
-                para: ParaProps { space_after: Some(5.0), indent_left: Some(12.0 * (n - 1) as f32), ..para() },
+                para: ParaProps {
+                    space_after: Some(5.0),
+                    indent_left: Some(12.0 * (n - 1) as f32),
+                    ..para()
+                },
                 priority: Some(39),
                 ..p_style()
             });
         }
+        // Based on Normal Table, as Word's own is: Word reads a table style based on no style with no cell margins at all, so a
+        // Table Grid based on none showed its text against the cell borders there.
         add(Style {
             id: "TableGrid".into(),
             name: "Table Grid".into(),
             kind: StyleKind::Table,
-            para: ParaProps { space_after: Some(0.0), line_spacing: Some(LineSpacing::Multiple(1.0)), ..para() },
+            based_on: Some("TableNormal".into()),
+            para: ParaProps {
+                space_after: Some(0.0),
+                line_spacing: Some(LineSpacing::Multiple(1.0)),
+                ..para()
+            },
             priority: Some(59),
             builtin: true,
-            table: Some(TableStyleParts { borders: Some(Borders::all(Border::single(0.5))), ..Default::default() }),
+            table: Some(TableStyleParts {
+                borders: Some(Borders::all(Border::single(0.5))),
+                ..Default::default()
+            }),
             ..Default::default()
         });
         s.styles.extend(table_styles());
@@ -751,11 +1007,21 @@ impl StyleSheet {
         let n = name_or_id.trim();
         self.get(n)
             .or_else(|| self.styles.iter().find(|s| s.name.eq_ignore_ascii_case(n)))
-            .or_else(|| self.styles.iter().find(|s| s.aliases.as_deref().is_some_and(|a| a.split(',').any(|x| x.trim().eq_ignore_ascii_case(n)))))
+            .or_else(|| {
+                self.styles.iter().find(|s| {
+                    s.aliases
+                        .as_deref()
+                        .is_some_and(|a| a.split(',').any(|x| x.trim().eq_ignore_ascii_case(n)))
+                })
+            })
     }
     /// The Quick Styles gallery, in priority order.
     pub fn gallery(&self) -> Vec<&Style> {
-        let mut v: Vec<&Style> = self.styles.iter().filter(|s| s.quick && !s.hidden && s.kind != StyleKind::Table).collect();
+        let mut v: Vec<&Style> = self
+            .styles
+            .iter()
+            .filter(|s| s.quick && !s.hidden && s.kind != StyleKind::Table)
+            .collect();
         v.sort_by_key(|s| (s.priority.unwrap_or(99), s.name.clone()));
         v
     }
@@ -780,16 +1046,30 @@ impl StyleSheet {
     /// list). `(false, false)` when no style in the chain gives a list.
     pub fn indents_over_list(&self, id: &str) -> (bool, bool) {
         let chain = self.chain(id);
-        let Some(k) = chain.iter().rposition(|s| s.para.numbering.is_some()) else { return (false, false) };
-        let set = |v: Option<f32>, chars: Option<f32>| v.is_some() || chars.is_some_and(|c| c != 0.0);
-        chain.get(k..).unwrap_or_default().iter().fold((false, false), |(l, f), s| {
-            (l || set(s.para.indent_left, s.para.indent_left_chars), f || set(s.para.indent_first, s.para.indent_first_chars))
-        })
+        let Some(k) = chain.iter().rposition(|s| s.para.numbering.is_some()) else {
+            return (false, false);
+        };
+        let set =
+            |v: Option<f32>, chars: Option<f32>| v.is_some() || chars.is_some_and(|c| c != 0.0);
+        chain
+            .get(k..)
+            .unwrap_or_default()
+            .iter()
+            .fold((false, false), |(l, f), s| {
+                (
+                    l || set(s.para.indent_left, s.para.indent_left_chars),
+                    f || set(s.para.indent_first, s.para.indent_first_chars),
+                )
+            })
     }
     /// Table style `id` with its based-on chain merged, base styles first (`None` when there is no
     /// such table style). Styles of other kinds in the chain are skipped.
     pub fn table_style(&self, id: &str) -> Option<TableStyleProps> {
-        let chain: Vec<&Style> = self.chain(id).into_iter().filter(|s| s.kind == StyleKind::Table).collect();
+        let chain: Vec<&Style> = self
+            .chain(id)
+            .into_iter()
+            .filter(|s| s.kind == StyleKind::Table)
+            .collect();
         if chain.last().is_none_or(|s| s.id != id) {
             return None;
         }
@@ -805,6 +1085,69 @@ impl StyleSheet {
         out.chr.style = None;
         Some(out)
     }
+    /// The document's default table style: the table style marked the default (`w:default`), else Normal Table by its English
+    /// id, which the reader and the writer take as the default without the mark.
+    pub fn default_table_style(&self) -> Option<&Style> {
+        self.styles
+            .iter()
+            .find(|s| s.kind == StyleKind::Table && s.default)
+            .or_else(|| {
+                self.get("TableNormal")
+                    .filter(|s| s.kind == StyleKind::Table)
+            })
+    }
+
+    /// The cell margins of a table of style `style` (its id, None for a table with no style) where the table sets none of its
+    /// own, as Word reads them (test/fixtures/word/ref/table-cell-margins-*, Word 16.0.20625): the nearest its style's based-on
+    /// chain sets; for a chain that sets none, Word's own `NORMAL_TABLE_MARGINS` when it reaches the default table style and none
+    /// at all when it does not (a Table Grid based on no style). A table with no style, or one whose style is not a table style
+    /// here, takes the default table style's, and in a document with no default table style `NO_TABLE_STYLE_MARGINS`.
+    pub fn table_cell_margins(&self, style: Option<&str>) -> [f32; 4] {
+        let default = self.default_table_style();
+        let own = style.filter(|id| self.get(id).is_some_and(|s| s.kind == StyleKind::Table));
+        let Some(id) = own.or(default.map(|s| s.id.as_str())) else {
+            return NO_TABLE_STYLE_MARGINS;
+        };
+        let chain: Vec<&Style> = self
+            .chain(id)
+            .into_iter()
+            .filter(|s| s.kind == StyleKind::Table)
+            .collect();
+        let nearest = chain
+            .iter()
+            .rev()
+            .find_map(|s| s.table.as_ref().and_then(|t| t.cell_margins));
+        match nearest {
+            Some(margins) => margins,
+            None if default.is_some_and(|d| chain.iter().any(|s| s.id == d.id)) => {
+                NORMAL_TABLE_MARGINS
+            }
+            None => [0.0; 4],
+        }
+    }
+
+    /// The schema's 18 to 19 step (schema.rs): the built-in table styles of a document saved before them. Super's Table Grid was
+    /// based on no style and its Normal Table had no table properties, and Word reads that Table Grid with no cell margins
+    /// (`table_cell_margins`), so its tables would lose the padding Super showed them with. A document whose two built-in styles
+    /// are both still in that shape takes Table Grid based on Normal Table and Normal Table's own indent and margins; the rest of
+    /// each style, and any other shape (a .docx's own styles), is kept.
+    pub fn upgrade_table_styles(&mut self) {
+        let old = |s: Option<&Style>, shape: fn(&Style) -> bool| {
+            s.is_some_and(|s| s.builtin && s.kind == StyleKind::Table && shape(s))
+        };
+        if !(old(self.get("TableNormal"), |s| s.table.is_none())
+            && old(self.get("TableGrid"), |s| s.based_on.is_none()))
+        {
+            return;
+        }
+        if let Some(normal) = self.get_mut("TableNormal") {
+            normal.table = Some(normal_table_parts());
+        }
+        if let Some(grid) = self.get_mut("TableGrid") {
+            grid.based_on = Some("TableNormal".into());
+        }
+    }
+
     /// Add or replace a style.
     pub fn upsert(&mut self, st: Style) {
         match self.styles.iter_mut().find(|s| s.id == st.id) {
@@ -819,9 +1162,16 @@ impl StyleSheet {
     /// names are never overwritten. Callers use it only when no style in the file is quick.
     pub fn add_default_gallery(&mut self) {
         let builtin = StyleSheet::builtin();
-        for q in builtin.styles.iter().filter(|s| s.quick && s.kind != StyleKind::Table) {
-            let found =
-                self.styles.iter().position(|s| s.id == q.id).or_else(|| self.styles.iter().position(|s| s.name.eq_ignore_ascii_case(&q.name)));
+        for q in builtin
+            .styles
+            .iter()
+            .filter(|s| s.quick && s.kind != StyleKind::Table)
+        {
+            let found = self.styles.iter().position(|s| s.id == q.id).or_else(|| {
+                self.styles
+                    .iter()
+                    .position(|s| s.name.eq_ignore_ascii_case(&q.name))
+            });
             if let Some(st) = found.and_then(|i| self.styles.get_mut(i)) {
                 if st.builtin && st.kind == q.kind {
                     st.quick = true;
@@ -861,49 +1211,97 @@ impl StyleSheet {
     /// An id not used yet, derived from a display name.
     pub fn new_id(&self, name: &str) -> String {
         let base: String = name.chars().filter(|c| c.is_alphanumeric()).collect();
-        let base = if base.is_empty() { "Style".to_string() } else { base };
+        let base = if base.is_empty() {
+            "Style".to_string()
+        } else {
+            base
+        };
         if self.get(&base).is_none() {
             return base;
         }
-        (1..10_000).map(|i| format!("{base}{i}")).find(|id| self.get(id).is_none()).unwrap_or(base)
+        (1..10_000)
+            .map(|i| format!("{base}{i}"))
+            .find(|id| self.get(id).is_none())
+            .unwrap_or(base)
     }
 }
 
 fn p_style() -> Style {
-    Style { kind: StyleKind::Paragraph, builtin: true, ..Default::default() }
+    Style {
+        kind: StyleKind::Paragraph,
+        builtin: true,
+        ..Default::default()
+    }
+}
+
+/// Word's own Normal Table properties: no indent and Word's cell margins (`w:tblInd` 0 and `w:tblCellMar` 0 and 108 twips).
+fn normal_table_parts() -> TableStyleParts {
+    TableStyleParts {
+        indent: Some(0.0),
+        cell_margins: Some(NORMAL_TABLE_MARGINS),
+        ..Default::default()
+    }
 }
 
 /// A few table styles of our own (grid, plain, light/medium accents).
 fn table_styles() -> Vec<Style> {
-    let thin = |c: Rgb| Border { style: BorderStyle::Single, width: 0.5, color: Some(c), space: 0.0 };
+    let thin = |c: Rgb| Border {
+        style: BorderStyle::Single,
+        width: 0.5,
+        color: Some(c),
+        space: 0.0,
+    };
     // Bands of one row and one column, written out so Word bands them too (#3415).
     let mk = |id: &str, name: &str, parts: TableStyleParts| Style {
         id: id.into(),
         name: name.into(),
         kind: StyleKind::Table,
         based_on: Some("TableNormal".into()),
-        para: ParaProps { space_after: Some(0.0), line_spacing: Some(LineSpacing::Multiple(1.0)), ..ParaProps::default() },
+        para: ParaProps {
+            space_after: Some(0.0),
+            line_spacing: Some(LineSpacing::Multiple(1.0)),
+            ..ParaProps::default()
+        },
         priority: Some(60),
         builtin: true,
-        table: Some(TableStyleParts { band_size: Some(1), col_band_size: Some(1), ..parts }),
+        table: Some(TableStyleParts {
+            band_size: Some(1),
+            col_band_size: Some(1),
+            ..parts
+        }),
         ..Default::default()
     };
     let accents = [
-        ("Blue", Rgb(0x15, 0x60, 0x82), Rgb(0xC1, 0xE4, 0xF5)),
-        ("Orange", Rgb(0xE9, 0x71, 0x32), Rgb(0xFB, 0xE2, 0xD5)),
-        ("Green", Rgb(0x19, 0x6B, 0x24), Rgb(0xC1, 0xF0, 0xC8)),
-        ("Purple", Rgb(0x71, 0x2E, 0x8D), Rgb(0xE5, 0xD2, 0xEE)),
+        ("Blue", Rgb(0x15, 0x60, 0x82), Rgb(0xc1, 0xe4, 0xf5)),
+        ("Orange", Rgb(0xe9, 0x71, 0x32), Rgb(0xfb, 0xe2, 0xd5)),
+        ("Green", Rgb(0x19, 0x6b, 0x24), Rgb(0xc1, 0xf0, 0xc8)),
+        ("Purple", Rgb(0x71, 0x2e, 0x8d), Rgb(0xe5, 0xd2, 0xee)),
     ];
     let mut v = vec![
-        Style { id: "TableNormal".into(), name: "Normal Table".into(), kind: StyleKind::Table, hidden: true, builtin: true, ..Default::default() },
+        // Word's own Normal Table: no indent and Word's cell margins, which every table style here is based on.
+        Style {
+            id: "TableNormal".into(),
+            name: "Normal Table".into(),
+            kind: StyleKind::Table,
+            hidden: true,
+            builtin: true,
+            table: Some(normal_table_parts()),
+            ..Default::default()
+        },
         mk(
             "PlainTable1",
             "Plain Table 1",
             TableStyleParts {
-                borders: Some(Borders::all(thin(Rgb(0xBF, 0xBF, 0xBF)))),
-                header_chr: CharProps { bold: Some(true), ..CharProps::default() },
-                band_fill: Some(Rgb(0xF2, 0xF2, 0xF2)),
-                first_col_chr: CharProps { bold: Some(true), ..CharProps::default() },
+                borders: Some(Borders::all(thin(Rgb(0xbf, 0xbf, 0xbf)))),
+                header_chr: CharProps {
+                    bold: Some(true),
+                    ..CharProps::default()
+                },
+                band_fill: Some(Rgb(0xf2, 0xf2, 0xf2)),
+                first_col_chr: CharProps {
+                    bold: Some(true),
+                    ..CharProps::default()
+                },
                 ..Default::default()
             },
         ),
@@ -912,8 +1310,14 @@ fn table_styles() -> Vec<Style> {
             "Grid Table 1 Light",
             TableStyleParts {
                 borders: Some(Borders::all(thin(Rgb(0x99, 0x99, 0x99)))),
-                header_chr: CharProps { bold: Some(true), ..CharProps::default() },
-                first_col_chr: CharProps { bold: Some(true), ..CharProps::default() },
+                header_chr: CharProps {
+                    bold: Some(true),
+                    ..CharProps::default()
+                },
+                first_col_chr: CharProps {
+                    bold: Some(true),
+                    ..CharProps::default()
+                },
                 ..Default::default()
             },
         ),
@@ -925,9 +1329,16 @@ fn table_styles() -> Vec<Style> {
             TableStyleParts {
                 borders: Some(Borders::all(thin(light))),
                 header_fill: Some(dark),
-                header_chr: CharProps { bold: Some(true), color: Some(TextColor::Rgb(Rgb::WHITE)), ..CharProps::default() },
+                header_chr: CharProps {
+                    bold: Some(true),
+                    color: Some(TextColor::Rgb(Rgb::WHITE)),
+                    ..CharProps::default()
+                },
                 band_fill: Some(light),
-                first_col_chr: CharProps { bold: Some(true), ..CharProps::default() },
+                first_col_chr: CharProps {
+                    bold: Some(true),
+                    ..CharProps::default()
+                },
                 ..Default::default()
             },
         ));
@@ -937,7 +1348,11 @@ fn table_styles() -> Vec<Style> {
             TableStyleParts {
                 borders: Some(Borders::box_(thin(dark))),
                 header_fill: Some(dark),
-                header_chr: CharProps { bold: Some(true), color: Some(TextColor::Rgb(Rgb::WHITE)), ..CharProps::default() },
+                header_chr: CharProps {
+                    bold: Some(true),
+                    color: Some(TextColor::Rgb(Rgb::WHITE)),
+                    ..CharProps::default()
+                },
                 total_border_top: Some(thin(dark)),
                 ..Default::default()
             },
@@ -953,7 +1368,17 @@ mod tests {
     #[test]
     fn builtins_present() {
         let s = StyleSheet::builtin();
-        for id in ["Normal", "Heading1", "Heading9", "Title", "Strong", "TableGrid", "TOC3", "Hyperlink", "ListParagraph"] {
+        for id in [
+            "Normal",
+            "Heading1",
+            "Heading9",
+            "Title",
+            "Strong",
+            "TableGrid",
+            "TOC3",
+            "Hyperlink",
+            "ListParagraph",
+        ] {
             assert!(s.get(id).is_some(), "{id}");
         }
         assert_eq!(s.find("heading 2").map(|s| s.id.as_str()), Some("Heading2"));
@@ -966,12 +1391,29 @@ mod tests {
     fn default_gallery_marks_and_adds_quick_builtins() {
         let b = StyleSheet::builtin();
         let mut s = StyleSheet::empty();
-        let plain = |id: &str, name: &str| Style { id: id.into(), name: name.into(), builtin: true, ..Default::default() };
+        let plain = |id: &str, name: &str| Style {
+            id: id.into(),
+            name: name.into(),
+            builtin: true,
+            ..Default::default()
+        };
         s.styles.push(plain("Normal", "Normal"));
         s.styles.push(plain("Heading1", "heading 1"));
-        s.styles.push(Style { priority: Some(7), ..plain("Heading2", "Heading 2") });
-        s.styles.push(Style { builtin: false, ..plain("Heading3", "Heading 3") });
-        s.styles.push(Style { para: ParaProps { space_after: Some(99.0), ..Default::default() }, ..plain("Custom1", "Subtitle") });
+        s.styles.push(Style {
+            priority: Some(7),
+            ..plain("Heading2", "Heading 2")
+        });
+        s.styles.push(Style {
+            builtin: false,
+            ..plain("Heading3", "Heading 3")
+        });
+        s.styles.push(Style {
+            para: ParaProps {
+                space_after: Some(99.0),
+                ..Default::default()
+            },
+            ..plain("Custom1", "Subtitle")
+        });
         s.add_default_gallery();
         let ids: Vec<&str> = s.gallery().iter().map(|x| x.id.as_str()).collect();
         for id in ["Normal", "NoSpacing", "Heading1", "Heading2", "Title"] {
@@ -979,13 +1421,35 @@ mod tests {
         }
         let mut bare = StyleSheet::empty();
         bare.add_default_gallery();
-        assert!(bare.get("Heading1").is_some_and(|x| x.quick) && bare.get("Title").is_some(), "missing quick builtins added");
-        assert_eq!(s.get("Heading2").and_then(|x| x.priority), Some(7), "file priority kept");
-        assert_eq!(s.get("Heading1").and_then(|x| x.priority), b.get("Heading1").and_then(|x| x.priority));
-        assert!(!s.get("Heading3").is_some_and(|x| x.quick), "custom style untouched");
-        assert!(s.get("Subtitle").is_none(), "a style with that name exists: not duplicated");
-        assert!(s.get("Custom1").is_some_and(|x| x.quick), "found by name only, built in: quick");
-        assert_eq!(s.get("Custom1").and_then(|x| x.para.space_after), Some(99.0));
+        assert!(
+            bare.get("Heading1").is_some_and(|x| x.quick) && bare.get("Title").is_some(),
+            "missing quick builtins added"
+        );
+        assert_eq!(
+            s.get("Heading2").and_then(|x| x.priority),
+            Some(7),
+            "file priority kept"
+        );
+        assert_eq!(
+            s.get("Heading1").and_then(|x| x.priority),
+            b.get("Heading1").and_then(|x| x.priority)
+        );
+        assert!(
+            !s.get("Heading3").is_some_and(|x| x.quick),
+            "custom style untouched"
+        );
+        assert!(
+            s.get("Subtitle").is_none(),
+            "a style with that name exists: not duplicated"
+        );
+        assert!(
+            s.get("Custom1").is_some_and(|x| x.quick),
+            "found by name only, built in: quick"
+        );
+        assert_eq!(
+            s.get("Custom1").and_then(|x| x.para.space_after),
+            Some(99.0)
+        );
     }
 
     #[test]
@@ -996,7 +1460,8 @@ mod tests {
         assert!(sheet.default_para_present);
         let mut omitted = sheet;
         omitted.default_para_present = false;
-        let again: StyleSheet = serde_json::from_str(&serde_json::to_string(&omitted).unwrap()).unwrap();
+        let again: StyleSheet =
+            serde_json::from_str(&serde_json::to_string(&omitted).unwrap()).unwrap();
         assert_eq!(again, omitted);
     }
 
@@ -1013,20 +1478,37 @@ mod tests {
     /// #3415: a band size of zero (Word's reading of a style without one) turns those bands off.
     #[test]
     fn band_size_zero_turns_bands_off() {
-        let look = crate::props::TableLook { banded_columns: true, ..Default::default() };
+        let look = crate::props::TableLook {
+            banded_columns: true,
+            ..Default::default()
+        };
         let parts = |sizes, ri, g| PartSet::of_cell(&look, sizes, (ri, 5), (g, 1, 4));
-        assert!(parts((1, 1), 1, 1).contains(TablePart::Band1Horz) && parts((1, 1), 1, 1).contains(TablePart::Band1Vert));
-        assert!(parts((1, 1), 2, 2).contains(TablePart::Band2Horz) && parts((1, 1), 2, 2).contains(TablePart::Band2Vert));
+        assert!(
+            parts((1, 1), 1, 1).contains(TablePart::Band1Horz)
+                && parts((1, 1), 1, 1).contains(TablePart::Band1Vert)
+        );
+        assert!(
+            parts((1, 1), 2, 2).contains(TablePart::Band2Horz)
+                && parts((1, 1), 2, 2).contains(TablePart::Band2Vert)
+        );
         for (ri, g) in [(1, 1), (2, 2)] {
             let p = parts((0, 0), ri, g);
-            for band in [TablePart::Band1Horz, TablePart::Band2Horz, TablePart::Band1Vert, TablePart::Band2Vert] {
+            for band in [
+                TablePart::Band1Horz,
+                TablePart::Band2Horz,
+                TablePart::Band1Vert,
+                TablePart::Band2Vert,
+            ] {
                 assert!(!p.contains(band), "{band:?} at row {ri}, column {g}");
             }
         }
         // Our banded styles say so, so Word bands them too.
         let s = StyleSheet::builtin();
         let t = s.table_style("GridTable4AccentBlue").map(|t| t.parts);
-        assert_eq!(t.map(|t| (t.band_size, t.col_band_size)), Some((Some(1), Some(1))));
+        assert_eq!(
+            t.map(|t| (t.band_size, t.col_band_size)),
+            Some((Some(1), Some(1)))
+        );
     }
 
     /// A table style based on another inherits what it doesn't set itself; borders merge edge by
@@ -1034,26 +1516,41 @@ mod tests {
     #[test]
     fn table_style_merges_based_on_chain() {
         let mut s = StyleSheet::builtin();
-        let red = Rgb(0xC0, 0, 0);
+        let red = Rgb(0xc0, 0, 0);
         let thick = Border::single(2.0);
         s.upsert(Style {
             id: "RedGrid".into(),
             kind: StyleKind::Table,
             based_on: Some("TableGrid".into()),
-            chr: CharProps { bold: Some(true), color: color(red), ..chr() },
+            chr: CharProps {
+                bold: Some(true),
+                color: color(red),
+                ..chr()
+            },
             table: Some(TableStyleParts {
-                borders: Some(Borders { top: Some(thick), ..Default::default() }),
+                borders: Some(Borders {
+                    top: Some(thick),
+                    ..Default::default()
+                }),
                 header_fill: Some(red),
                 ..Default::default()
             }),
             ..Default::default()
         });
         let t = s.table_style("RedGrid").unwrap();
-        assert_eq!((t.para.space_after, t.para.line_spacing), (Some(0.0), Some(LineSpacing::Multiple(1.0))), "from Table Grid");
+        assert_eq!(
+            (t.para.space_after, t.para.line_spacing),
+            (Some(0.0), Some(LineSpacing::Multiple(1.0))),
+            "from Table Grid"
+        );
         assert_eq!((t.chr.bold, t.chr.color), (Some(true), color(red)));
         let b = t.parts.borders.unwrap();
         assert_eq!(b.top, Some(thick));
-        assert_eq!(b.left, Some(Border::single(0.5)), "Table Grid's other edges");
+        assert_eq!(
+            b.left,
+            Some(Border::single(0.5)),
+            "Table Grid's other edges"
+        );
         assert_eq!(t.parts.header_fill, Some(red));
         // Not a table style, unknown, or a based-on loop: no panic.
         assert!(s.table_style("Normal").is_none());
@@ -1062,6 +1559,111 @@ mod tests {
             g.based_on = Some("RedGrid".into());
         }
         assert!(s.table_style("RedGrid").is_some());
+    }
+
+    // Word's own Normal Table, as a blank document Word saves writes it (w:tblInd 0, w:tblCellMar 0 and 108 twips), is the
+    // built-in's, and Table Grid is based on it as Word's own is.
+    #[test]
+    fn normal_table_carries_words_margins_and_table_grid_is_based_on_it() {
+        let s = StyleSheet::builtin();
+        let normal = s
+            .get("TableNormal")
+            .and_then(|st| st.table.clone())
+            .expect("Normal Table's table properties");
+        assert_eq!(
+            (normal.indent, normal.cell_margins),
+            (Some(0.0), Some([0.0, 5.4, 0.0, 5.4]))
+        );
+        assert_eq!(
+            s.get("TableGrid").and_then(|st| st.based_on.as_deref()),
+            Some("TableNormal")
+        );
+        assert_eq!(
+            s.table_cell_margins(Some("TableGrid")),
+            [0.0, 5.4, 0.0, 5.4]
+        );
+        assert_eq!(s.table_cell_margins(None), [0.0, 5.4, 0.0, 5.4]);
+    }
+
+    // The schema's 18 to 19 step: a sheet whose built-in Normal Table has no table properties and whose built-in Table Grid is
+    // based on no style, as Super saved them before, takes the new built-in values; any other shape is the document's own.
+    #[test]
+    fn the_old_built_in_table_styles_take_their_new_values_and_other_shapes_are_kept() {
+        let mut old = StyleSheet::builtin();
+        old.get_mut("TableNormal").expect("Normal Table").table = None;
+        old.get_mut("TableGrid").expect("Table Grid").based_on = None;
+        let mut up = old.clone();
+        up.upgrade_table_styles();
+        assert_eq!(up, StyleSheet::builtin());
+
+        let kept = |change: fn(&mut StyleSheet)| {
+            let mut s = old.clone();
+            change(&mut s);
+            let before = s.clone();
+            s.upgrade_table_styles();
+            assert_eq!(s, before);
+        };
+        // A Word file's Normal Table with properties of its own, a Table Grid based on a style, and styles that are not built in.
+        kept(|s| s.get_mut("TableNormal").unwrap().table = Some(TableStyleParts::default()));
+        kept(|s| s.get_mut("TableGrid").unwrap().based_on = Some("TableNormal".into()));
+        kept(|s| s.get_mut("TableGrid").unwrap().builtin = false);
+        kept(|s| s.styles.retain(|st| st.id != "TableNormal"));
+    }
+
+    /// A sheet of `styles` alone.
+    fn sheet(styles: Vec<Style>) -> StyleSheet {
+        StyleSheet {
+            styles,
+            ..StyleSheet::empty()
+        }
+    }
+
+    /// A table style `id` based on `based_on`, with no table properties.
+    fn table_style(id: &str, based_on: Option<&str>) -> Style {
+        Style {
+            id: id.into(),
+            kind: StyleKind::Table,
+            based_on: based_on.map(Into::into),
+            ..Default::default()
+        }
+    }
+
+    // Where a table sets no cell margins, Word reads them as the probe found (test/fixtures/word/ref/table-cell-margins-*, the
+    // padding of a table with no style and of one in Table Grid): a Normal Table with no table properties gives Word's own 108
+    // twips to both (-none); a Table Grid based on no style, as Super once saved it, gives none (-rootgrid); with no
+    // Normal Table, a table with no style gets 10 twips and a Table Grid based on the missing style none (-absent).
+    #[test]
+    fn a_table_with_no_margins_of_its_own_reads_them_as_word_does() {
+        let none = sheet(vec![
+            table_style("TableNormal", None),
+            table_style("TableGrid", Some("TableNormal")),
+        ]);
+        assert_eq!(none.table_cell_margins(None), NORMAL_TABLE_MARGINS);
+        assert_eq!(
+            none.table_cell_margins(Some("TableGrid")),
+            NORMAL_TABLE_MARGINS
+        );
+
+        let rootgrid = sheet(vec![
+            table_style("TableNormal", None),
+            table_style("TableGrid", None),
+        ]);
+        assert_eq!(rootgrid.table_cell_margins(None), NORMAL_TABLE_MARGINS);
+        assert_eq!(rootgrid.table_cell_margins(Some("TableGrid")), [0.0; 4]);
+
+        let absent = sheet(vec![table_style("TableGrid", Some("TableNormal"))]);
+        assert_eq!(absent.table_cell_margins(None), [0.0, 0.5, 0.0, 0.5]);
+        assert_eq!(absent.table_cell_margins(Some("TableGrid")), [0.0; 4]);
+
+        // Margins a style in the chain sets are the table's: the nearest wins.
+        let mut wide = table_style("Wide", Some("TableGrid"));
+        wide.table = Some(TableStyleParts {
+            cell_margins: Some([1.0, 2.0, 3.0, 4.0]),
+            ..Default::default()
+        });
+        let mut set = none.clone();
+        set.styles.push(wide);
+        assert_eq!(set.table_cell_margins(Some("Wide")), [1.0, 2.0, 3.0, 4.0]);
     }
 
     #[test]

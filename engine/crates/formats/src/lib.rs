@@ -7,7 +7,17 @@
 //! [`model::from_doc`] convert to and from the full [`Document`]. All parsers are written from
 //! the public specifications, are lenient by design and never panic on hostile input: nesting is
 //! depth-limited and sizes are capped.
-#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unimplemented,
+        clippy::todo,
+        clippy::unreachable
+    )
+)]
 
 pub mod comments;
 pub mod html;
@@ -24,7 +34,10 @@ pub mod txt;
 use ew_doc::Document;
 
 /// Extensions this crate handles.
-pub const EXTENSIONS: &[&str] = &["txt", "text", "md", "markdown", "html", "htm", "xhtml", "rtf", "odt", "tex", "latex", "ltx", "post"];
+pub const EXTENSIONS: &[&str] = &[
+    "txt", "text", "md", "markdown", "html", "htm", "xhtml", "rtf", "odt", "tex", "latex", "ltx",
+    "post",
+];
 
 /// Import `bytes` in the format named by `ext` (no dot, any case). `None` = not our format.
 pub fn import(ext: &str, bytes: &[u8]) -> Option<Result<Document, String>> {
@@ -49,7 +62,11 @@ pub fn import(ext: &str, bytes: &[u8]) -> Option<Result<Document, String>> {
 /// [`import`] onto `page` (its size and margins) for the formats whose files give no page size:
 /// plain text, Markdown and HTML start on it, and their tables size to it (#1381). The other
 /// formats keep the page their file gives.
-pub fn import_on(ext: &str, bytes: &[u8], page: &ew_doc::SectionProps) -> Option<Result<Document, String>> {
+pub fn import_on(
+    ext: &str,
+    bytes: &[u8],
+    page: &ew_doc::SectionProps,
+) -> Option<Result<Document, String>> {
     let ext = ext.trim_start_matches('.').to_ascii_lowercase();
     let mut doc = match ext.as_str() {
         "txt" | "text" => txt::import_on(bytes, page),
@@ -87,7 +104,11 @@ pub struct ExportOptions {
 }
 
 /// [`export`] with options.
-pub fn export_with(ext: &str, doc: &Document, opts: &ExportOptions) -> Option<Result<Vec<u8>, String>> {
+pub fn export_with(
+    ext: &str,
+    doc: &Document,
+    opts: &ExportOptions,
+) -> Option<Result<Vec<u8>, String>> {
     let out = export(ext, doc)?;
     if !opts.comments {
         return Some(out);

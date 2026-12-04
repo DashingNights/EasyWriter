@@ -30,7 +30,10 @@ fn default_paragraph_style_font_becomes_document_font() {
         r#"<office:document-styles {NS_T}><office:styles><style:default-style style:family="paragraph"><style:text-properties style:font-name="DejaVu Serif"/></style:default-style><style:style style:name="Standard" style:family="paragraph"><style:text-properties style:font-name="Times New Roman"/></style:style></office:styles></office:document-styles>"#
     );
     let doc = import(&package(&content, Some(&standard))).unwrap();
-    assert_eq!(doc.styles.default_chr.font.as_deref(), Some("Times New Roman"));
+    assert_eq!(
+        doc.styles.default_chr.font.as_deref(),
+        Some("Times New Roman")
+    );
     let only_default = format!(
         r#"<office:document-styles {NS_T}><office:styles><style:default-style style:family="paragraph"><style:text-properties style:font-name="DejaVu Serif"/></style:default-style></office:styles></office:document-styles>"#
     );
@@ -46,7 +49,8 @@ fn rejects_garbage() {
 /// A package holding `entries`, deflated.
 fn zip_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let o = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    let o = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
     for (name, data) in entries {
         z.start_file(*name, o).unwrap();
         z.write_all(data).unwrap();
@@ -57,7 +61,12 @@ fn zip_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
 /// `bytes` (a package) with the size its central directory declares for `name` set to `size`.
 fn declare_size(mut bytes: Vec<u8>, name: &str, size: u32) -> Vec<u8> {
     let at = (0..bytes.len())
-        .find(|&i| bytes[i..].starts_with(b"PK\x01\x02") && bytes.get(i + 46..).is_some_and(|r| r.starts_with(name.as_bytes())))
+        .find(|&i| {
+            bytes[i..].starts_with(b"PK\x01\x02")
+                && bytes
+                    .get(i + 46..)
+                    .is_some_and(|r| r.starts_with(name.as_bytes()))
+        })
         .unwrap();
     bytes[at + 24..at + 28].copy_from_slice(&size.to_le_bytes());
     bytes
@@ -97,7 +106,11 @@ fn pictures_over_the_budget_are_not_inflated() {
     assert_eq!(pics.get(&mut z, "ok.png").map(|d| d.len()), Some(300));
     // One inflating to more than it declares stops a byte past the budget and uses it up:
     // nothing is inflated after it.
-    let liar = declare_size(zip_of(&[("liar.png", &[0u8; 5000]), ("ok.png", &[5u8; 10])]), "liar.png", 10);
+    let liar = declare_size(
+        zip_of(&[("liar.png", &[0u8; 5000]), ("ok.png", &[5u8; 10])]),
+        "liar.png",
+        10,
+    );
     let mut z = archive(&liar);
     let mut pics = Pictures::new(1000);
     assert_eq!(pics.get(&mut z, "liar.png"), None);
@@ -112,10 +125,22 @@ fn frames_sharing_a_picture_all_show_it() {
     let content = format!(
         r#"<office:document-content {NS_T}><office:body><office:text><text:p>{frames}</text:p></office:text></office:body></office:document-content>"#
     );
-    let pkg = zip_of(&[("content.xml", content.as_bytes()), ("Pictures/a.png", &png)]);
+    let pkg = zip_of(&[
+        ("content.xml", content.as_bytes()),
+        ("Pictures/a.png", &png),
+    ]);
     let flow = parse(&pkg).unwrap();
-    let imgs: Vec<&model::Img> =
-        paras(&flow).into_iter().flat_map(|p| &p.inlines).filter_map(|i| if let Inline::Image(img) = i { Some(img) } else { None }).collect();
+    let imgs: Vec<&model::Img> = paras(&flow)
+        .into_iter()
+        .flat_map(|p| &p.inlines)
+        .filter_map(|i| {
+            if let Inline::Image(img) = i {
+                Some(img)
+            } else {
+                None
+            }
+        })
+        .collect();
     assert_eq!(imgs.len(), 3);
     assert!(imgs.iter().all(|i| i.data.as_slice() == png.as_slice()));
     assert_eq!(import(&pkg).unwrap().media.len(), 1);
@@ -142,7 +167,13 @@ fn embedded_formula_object_reads_its_mathml() {
     let eqs: Vec<(String, bool)> = paras(&flow)
         .into_iter()
         .flat_map(|p| &p.inlines)
-        .filter_map(|i| if let Inline::Equation { linear, display } = i { Some((linear.clone(), *display)) } else { None })
+        .filter_map(|i| {
+            if let Inline::Equation { linear, display } = i {
+                Some((linear.clone(), *display))
+            } else {
+                None
+            }
+        })
         .collect();
     assert_eq!(eqs, vec![("E=mc^2".to_string(), true)]);
 }
@@ -156,12 +187,21 @@ fn a_trailing_slash_on_the_object_href_still_resolves() {
     let content = format!(
         r#"<office:document-content {NS_T}><office:body><office:text><text:p>{frame}</text:p></office:text></office:body></office:document-content>"#
     );
-    let pkg = zip_of(&[("content.xml", content.as_bytes()), ("Object 1/content.xml", math.as_bytes())]);
+    let pkg = zip_of(&[
+        ("content.xml", content.as_bytes()),
+        ("Object 1/content.xml", math.as_bytes()),
+    ]);
     let flow = parse(&pkg).unwrap();
     let eqs: Vec<(String, bool)> = paras(&flow)
         .into_iter()
         .flat_map(|p| &p.inlines)
-        .filter_map(|i| if let Inline::Equation { linear, display } = i { Some((linear.clone(), *display)) } else { None })
+        .filter_map(|i| {
+            if let Inline::Equation { linear, display } = i {
+                Some((linear.clone(), *display))
+            } else {
+                None
+            }
+        })
         .collect();
     assert_eq!(eqs, vec![("x".to_string(), false)]);
 }
@@ -175,10 +215,23 @@ fn object_without_mathml_falls_back_to_its_replacement_image() {
     let content = format!(
         r#"<office:document-content {NS_T}><office:body><office:text><text:p>{frame}</text:p></office:text></office:body></office:document-content>"#
     );
-    let pkg = zip_of(&[("content.xml", content.as_bytes()), ("Object 1/content.xml", b"<office:spreadsheet/>"), ("Pictures/a.png", &png)]);
+    let pkg = zip_of(&[
+        ("content.xml", content.as_bytes()),
+        ("Object 1/content.xml", b"<office:spreadsheet/>"),
+        ("Pictures/a.png", &png),
+    ]);
     let flow = parse(&pkg).unwrap();
-    let imgs: Vec<&model::Img> =
-        paras(&flow).into_iter().flat_map(|p| &p.inlines).filter_map(|i| if let Inline::Image(img) = i { Some(img) } else { None }).collect();
+    let imgs: Vec<&model::Img> = paras(&flow)
+        .into_iter()
+        .flat_map(|p| &p.inlines)
+        .filter_map(|i| {
+            if let Inline::Image(img) = i {
+                Some(img)
+            } else {
+                None
+            }
+        })
+        .collect();
     assert_eq!(imgs.len(), 1);
     assert!(imgs[0].data.as_slice() == png.as_slice());
 }
@@ -188,9 +241,14 @@ const NS_T: &str = r#"xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office
 /// A package with `content.xml` and, when given, `styles.xml`.
 fn package(content: &str, styles: Option<&str>) -> Vec<u8> {
     let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let o = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-    for (name, data) in
-        [("mimetype", "application/vnd.oasis.opendocument.text"), ("content.xml", content)].into_iter().chain(styles.map(|s| ("styles.xml", s)))
+    let o =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (name, data) in [
+        ("mimetype", "application/vnd.oasis.opendocument.text"),
+        ("content.xml", content),
+    ]
+    .into_iter()
+    .chain(styles.map(|s| ("styles.xml", s)))
     {
         z.start_file(name, o).unwrap();
         z.write_all(data.as_bytes()).unwrap();
@@ -199,7 +257,16 @@ fn package(content: &str, styles: Option<&str>) -> Vec<u8> {
 }
 
 fn paras(f: &Flow) -> Vec<&Para> {
-    f.blocks.iter().filter_map(|b| if let FBlock::Para(p) = b { Some(p) } else { None }).collect()
+    f.blocks
+        .iter()
+        .filter_map(|b| {
+            if let FBlock::Para(p) = b {
+                Some(p)
+            } else {
+                None
+            }
+        })
+        .collect()
 }
 
 #[test]
@@ -216,11 +283,26 @@ fn common_paragraph_styles_give_text_formatting() {
     let f = parse(&package(&content, Some(&styles))).unwrap();
     let ps = paras(&f);
     assert_eq!(ps.len(), 4);
-    let fmt = |p: &Para| p.inlines.iter().find_map(|i| if let Inline::Text(_, f) = i { Some(f.clone()) } else { None }).unwrap();
+    let fmt = |p: &Para| {
+        p.inlines
+            .iter()
+            .find_map(|i| {
+                if let Inline::Text(_, f) = i {
+                    Some(f.clone())
+                } else {
+                    None
+                }
+            })
+            .unwrap()
+    };
     assert_eq!(fmt(ps[0]), Fmt::default());
     for p in &ps[1..] {
         let f = fmt(p);
-        assert!(f.bold && f.color == Some(Rgb(255, 0, 0)) && f.size == Some(24.0), "{}: {f:?}", p.text());
+        assert!(
+            f.bold && f.color == Some(Rgb(255, 0, 0)) && f.size == Some(24.0),
+            "{}: {f:?}",
+            p.text()
+        );
     }
 }
 
@@ -228,8 +310,7 @@ fn common_paragraph_styles_give_text_formatting() {
 fn text_after_a_drawing_shape_stays_in_its_paragraph() {
     // #1654: a shape's own text:p closed the paragraph it is anchored in, and the text after
     // the shape was dropped. Shapes are skipped like text boxes; the paragraph keeps its text.
-    let draw =
-        r#"xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0""#;
+    let draw = r#"xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0""#;
     let content = format!(
         r#"<office:document-content {NS_T} {draw}><office:body><office:text><text:p text:style-name="Heading"><draw:custom-shape svg:width="20mm" svg:height="20mm"><text:p>In the shape</text:p><draw:enhanced-geometry draw:type="rectangle"/></draw:custom-shape>Before <draw:rect><text:p/></draw:rect>middle <draw:g><draw:ellipse><text:p>In the group</text:p></draw:ellipse></draw:g>after</text:p><text:p>Next</text:p></office:text></office:body></office:document-content>"#
     );
@@ -238,8 +319,18 @@ fn text_after_a_drawing_shape_stays_in_its_paragraph() {
     );
     let f = parse(&package(&content, Some(&styles))).unwrap();
     let ps = paras(&f);
-    assert_eq!(ps.iter().map(|p| p.text()).collect::<Vec<_>>(), ["Before middle after", "Next"]);
-    assert!(ps[0].inlines.iter().all(|i| !matches!(i, Inline::Text(_, f) if !f.bold)), "{:?}", ps[0].inlines);
+    assert_eq!(
+        ps.iter().map(|p| p.text()).collect::<Vec<_>>(),
+        ["Before middle after", "Next"]
+    );
+    assert!(
+        ps[0]
+            .inlines
+            .iter()
+            .all(|i| !matches!(i, Inline::Text(_, f) if !f.bold)),
+        "{:?}",
+        ps[0].inlines
+    );
 }
 
 #[test]
@@ -272,7 +363,10 @@ fn page_layout_follows_the_first_master_page() {
     let mut sec = ew_doc::SectionProps::default();
     apply_page_layout(xml, &mut sec);
     assert!(sec.landscape);
-    assert_eq!((sec.page_w, sec.page_h, sec.margin_left, sec.margin_top), (720.0, 360.0, 72.0, 72.0));
+    assert_eq!(
+        (sec.page_w, sec.page_h, sec.margin_left, sec.margin_top),
+        (720.0, 360.0, 72.0, 72.0)
+    );
 }
 
 #[test]
@@ -294,11 +388,24 @@ fn hostile_page_layout_values_are_clamped() {
     assert_eq!((sec.margin_top, sec.margin_left), (1584.0, 1584.0));
     // Negative, zero, tiny and non-numeric values leave the defaults alone.
     let def = ew_doc::SectionProps::default();
-    for (w, h, m) in [("-10in", "-5in", "-1in"), ("0pt", "0pt", "NaNpt"), ("1pt", "2pt", "infpt"), ("NaN", "inf", "x")] {
+    for (w, h, m) in [
+        ("-10in", "-5in", "-1in"),
+        ("0pt", "0pt", "NaNpt"),
+        ("1pt", "2pt", "infpt"),
+        ("NaN", "inf", "x"),
+    ] {
         let mut sec = ew_doc::SectionProps::default();
         apply_page_layout(styles(w, h, m).as_bytes(), &mut sec);
-        assert_eq!((sec.page_w, sec.page_h), (def.page_w, def.page_h), "{w} {h}");
-        assert_eq!((sec.margin_top, sec.margin_right), (def.margin_top, def.margin_right), "{m}");
+        assert_eq!(
+            (sec.page_w, sec.page_h),
+            (def.page_w, def.page_h),
+            "{w} {h}"
+        );
+        assert_eq!(
+            (sec.margin_top, sec.margin_right),
+            (def.margin_top, def.margin_right),
+            "{m}"
+        );
         assert!(sec.page_w.is_finite() && sec.margin_left.is_finite());
     }
 }
@@ -310,7 +417,9 @@ fn table_column_styles_are_the_grid_widths() {
         r##"<office:document-content {NS_T}><office:automatic-styles><style:style style:name="Table1.A" style:family="table-column"><style:table-column-properties style:column-width="1in"/></style:style><style:style style:name="Table1.B" style:family="table-column"><style:table-column-properties style:column-width="2in"/></style:style></office:automatic-styles><office:body><office:text><table:table><table:table-column table:style-name="Table1.A"/><table:table-column table:style-name="Table1.B" table:number-columns-repeated="2"/><table:table-row><table:table-cell><text:p>A</text:p></table:table-cell><table:table-cell><text:p>B</text:p></table:table-cell><table:table-cell><text:p>C</text:p></table:table-cell></table:table-row></table:table></office:text></office:body></office:document-content>"##
     );
     let f = parse(&package(&content, None)).unwrap();
-    let Some(FBlock::Table(t)) = f.blocks.iter().find(|b| matches!(b, FBlock::Table(_))) else { panic!("no table") };
+    let Some(FBlock::Table(t)) = f.blocks.iter().find(|b| matches!(b, FBlock::Table(_))) else {
+        panic!("no table")
+    };
     assert_eq!(t.widths, vec![72.0, 144.0, 144.0]);
 }
 
@@ -321,11 +430,16 @@ fn table_column_widths_survive_a_round_trip() {
     let content = format!(
         r##"<office:document-content {NS_T}><office:automatic-styles><style:style style:name="Table1.A" style:family="table-column"><style:table-column-properties style:column-width="1in"/></style:style><style:style style:name="Table1.B" style:family="table-column"><style:table-column-properties style:column-width="3in"/></style:style></office:automatic-styles><office:body><office:text><table:table><table:table-column table:style-name="Table1.A"/><table:table-column table:style-name="Table1.B"/><table:table-row><table:table-cell><text:p>A</text:p></table:table-cell><table:table-cell><text:p>B</text:p></table:table-cell></table:table-row></table:table></office:text></office:body></office:document-content>"##
     );
-    let grid =
-        |doc: &Document| match doc.body.iter().find_map(|b| if let ew_doc::Block::Table(t) = &**b { Some(t.grid.clone()) } else { None }) {
-            Some(g) => g,
-            None => panic!("no table"),
-        };
+    let grid = |doc: &Document| match doc.body.iter().find_map(|b| {
+        if let ew_doc::Block::Table(t) = &**b {
+            Some(t.grid.clone())
+        } else {
+            None
+        }
+    }) {
+        Some(g) => g,
+        None => panic!("no table"),
+    };
     let mut doc = import(&package(&content, None)).unwrap();
     assert_eq!(grid(&doc), vec![72.0, 216.0]);
     let widths = vec![150.0, 100.0];
@@ -344,7 +458,9 @@ fn table_without_column_widths_keeps_the_equal_split() {
         r##"<office:document-content {NS_T}><office:body><office:text><table:table><table:table-column table:number-columns-repeated="2"/><table:table-row><table:table-cell><text:p>A</text:p></table:table-cell><table:table-cell><text:p>B</text:p></table:table-cell></table:table-row></table:table></office:text></office:body></office:document-content>"##
     );
     let f = parse(&package(&content, None)).unwrap();
-    let Some(FBlock::Table(t)) = f.blocks.iter().find(|b| matches!(b, FBlock::Table(_))) else { panic!("no table") };
+    let Some(FBlock::Table(t)) = f.blocks.iter().find(|b| matches!(b, FBlock::Table(_))) else {
+        panic!("no table")
+    };
     assert!(t.widths.is_empty());
 }
 
@@ -355,9 +471,17 @@ fn table_cell_style_background_is_shading() {
         r##"<office:document-content {NS_T}><office:automatic-styles><style:style style:name="RedCell" style:family="table-cell"><style:table-cell-properties fo:background-color="#ff0000"/></style:style></office:automatic-styles><office:body><office:text><table:table><table:table-column table:number-columns-repeated="2"/><table:table-row><table:table-cell table:style-name="RedCell"><text:p>Red</text:p></table:table-cell><table:table-cell><text:p>Plain</text:p></table:table-cell></table:table-row></table:table></office:text></office:body></office:document-content>"##
     );
     let f = parse(&package(&content, None)).unwrap();
-    let Some(FBlock::Table(t)) = f.blocks.iter().find(|b| matches!(b, FBlock::Table(_))) else { panic!("no table") };
+    let Some(FBlock::Table(t)) = f.blocks.iter().find(|b| matches!(b, FBlock::Table(_))) else {
+        panic!("no table")
+    };
     let row: Vec<_> = t.rows[0].iter().map(|c| (c.text(), c.shading)).collect();
-    assert_eq!(row, vec![("Red".to_string(), Some(Rgb(255, 0, 0))), ("Plain".to_string(), None)]);
+    assert_eq!(
+        row,
+        vec![
+            ("Red".to_string(), Some(Rgb(255, 0, 0))),
+            ("Plain".to_string(), None)
+        ]
+    );
 }
 
 #[test]
@@ -366,13 +490,17 @@ fn table_cell_style_vertical_alignment() {
         r##"<office:document-content {NS_T}><office:automatic-styles><style:style style:name="MidCell" style:family="table-cell"><style:table-cell-properties style:vertical-align="middle"/></style:style><style:style style:name="BotCell" style:family="table-cell"><style:table-cell-properties style:vertical-align="bottom"/></style:style></office:automatic-styles><office:body><office:text><table:table><table:table-column table:number-columns-repeated="2"/><table:table-row><table:table-cell table:style-name="MidCell"><text:p>Mid</text:p></table:table-cell><table:table-cell table:style-name="BotCell"><text:p>Bot</text:p></table:table-cell></table:table-row></table:table></office:text></office:body></office:document-content>"##
     );
     let f = parse(&package(&content, None)).unwrap();
-    let Some(FBlock::Table(t)) = f.blocks.iter().find(|b| matches!(b, FBlock::Table(_))) else { panic!("no table") };
+    let Some(FBlock::Table(t)) = f.blocks.iter().find(|b| matches!(b, FBlock::Table(_))) else {
+        panic!("no table")
+    };
     assert_eq!(t.rows[0][0].valign, Some(VAlign::Center));
     assert_eq!(t.rows[0][1].valign, Some(VAlign::Bottom));
     let doc = crate::model::to_doc(&f);
     let bytes = export(&doc).unwrap();
     let f2 = parse(&bytes).unwrap();
-    let Some(FBlock::Table(t2)) = f2.blocks.iter().find(|b| matches!(b, FBlock::Table(_))) else { panic!("no table in export") };
+    let Some(FBlock::Table(t2)) = f2.blocks.iter().find(|b| matches!(b, FBlock::Table(_))) else {
+        panic!("no table in export")
+    };
     assert_eq!(t2.rows[0][0].valign, Some(VAlign::Center));
     assert_eq!(t2.rows[0][1].valign, Some(VAlign::Bottom));
 }
@@ -447,15 +575,27 @@ fn headers_and_footers_follow_their_master_page() {
     assert_eq!(part_text(&d, up.footers.default), "Page 1");
     assert!(up.title_page && d.settings.even_odd_headers);
     // The hidden left footer: left pages show the right pages' footer.
-    assert_eq!((up.footers.even, up.footers.first), (up.footers.default, None));
+    assert_eq!(
+        (up.footers.even, up.footers.first),
+        (up.footers.default, None)
+    );
     assert_eq!(part_text(&d, wide.headers.default), "Wide header");
-    assert_eq!((wide.headers.even, wide.title_page), (wide.headers.default, false));
+    assert_eq!(
+        (wide.headers.even, wide.title_page),
+        (wide.headers.default, false)
+    );
     // Its master page has no footer: an empty one, not the previous section's.
     assert_eq!(part_text(&d, wide.footers.default), "");
     assert_eq!(d.parts.len(), 6);
     let id = up.headers.default.unwrap();
-    let Some(ew_doc::Block::Para(p)) = d.parts[&id].blocks.first().map(|b| &**b) else { panic!("no header paragraph") };
-    assert!(p.runs.iter().all(|r| r.props.bold == Some(true)), "{:?}", p.runs);
+    let Some(ew_doc::Block::Para(p)) = d.parts[&id].blocks.first().map(|b| &**b) else {
+        panic!("no header paragraph")
+    };
+    assert!(
+        p.runs.iter().all(|r| r.props.bold == Some(true)),
+        "{:?}",
+        p.runs
+    );
 }
 
 #[test]
@@ -466,7 +606,10 @@ fn documents_without_headers_get_none() {
     let styles = format!(
         r#"<office:document-styles {NS_T}><office:automatic-styles><style:page-layout style:name="pm1"><style:page-layout-properties fo:page-width="21cm" fo:page-height="29.7cm"/></style:page-layout></office:automatic-styles><office:master-styles><style:master-page style:name="Standard" style:page-layout-name="pm1"/></office:master-styles></office:document-styles>"#
     );
-    for d in [import(&package(&content, Some(&styles))).unwrap(), import(&package(&content, None)).unwrap()] {
+    for d in [
+        import(&package(&content, Some(&styles))).unwrap(),
+        import(&package(&content, None)).unwrap(),
+    ] {
         assert!(d.parts.is_empty());
         assert_eq!(d.last_section.headers, Default::default());
         assert!(!d.last_section.title_page && !d.settings.even_odd_headers);
@@ -493,8 +636,19 @@ fn master_pages_and_column_sections_become_sections() {
     use ew_doc::section::SectionStart;
     let doc = import(&sections_package()).unwrap();
     let secs = doc.sections();
-    let summary: Vec<_> =
-        secs.iter().map(|(_, s)| (s.start, s.landscape, s.page_w.round(), s.page_h.round(), s.columns.count, s.page_num_start)).collect();
+    let summary: Vec<_> = secs
+        .iter()
+        .map(|(_, s)| {
+            (
+                s.start,
+                s.landscape,
+                s.page_w.round(),
+                s.page_h.round(),
+                s.columns.count,
+                s.page_num_start,
+            )
+        })
+        .collect();
     assert_eq!(
         summary,
         [
@@ -505,23 +659,44 @@ fn master_pages_and_column_sections_become_sections() {
         ]
     );
     // Margins come from each section's page layout; the columns from the section style.
-    assert!((secs[0].1.margin_left - 70.87).abs() < 0.01 && (secs[1].1.margin_left - 42.52).abs() < 0.01);
+    assert!(
+        (secs[0].1.margin_left - 70.87).abs() < 0.01
+            && (secs[1].1.margin_left - 42.52).abs() < 0.01
+    );
     let cols = &secs[2].1.columns;
-    assert!((cols.space - 28.35).abs() < 0.01 && cols.separator, "{cols:?}");
+    assert!(
+        (cols.space - 28.35).abs() < 0.01 && cols.separator,
+        "{cols:?}"
+    );
     // Each section ends on its own last paragraph; the wide one ends after its table.
     let text = |i: usize| match doc.body.get(i).map(|b| &**b) {
         Some(ew_doc::Block::Para(p)) => p.plain_text().to_string(),
         _ => String::from("<not a paragraph>"),
     };
     assert_eq!(text(secs[0].0), "More opening words");
-    assert!(matches!(doc.body.get(secs[1].0 - 1).map(|b| &**b), Some(ew_doc::Block::Table(_))));
+    assert!(matches!(
+        doc.body.get(secs[1].0 - 1).map(|b| &**b),
+        Some(ew_doc::Block::Table(_))
+    ));
     assert_eq!(text(secs[2].0), "Right column text");
     assert_eq!(text(secs[3].0), "Last line");
 }
 
 /// (start, landscape, width, height, columns, restart, margins) of each section, and the
 /// text of the paragraph ending it.
-fn section_summary(doc: &Document) -> Vec<(ew_doc::section::SectionStart, bool, f32, f32, u32, bool, Option<u32>, [f32; 4], String)> {
+fn section_summary(
+    doc: &Document,
+) -> Vec<(
+    ew_doc::section::SectionStart,
+    bool,
+    f32,
+    f32,
+    u32,
+    bool,
+    Option<u32>,
+    [f32; 4],
+    String,
+)> {
     doc.sections()
         .iter()
         .map(|(end, s)| {
@@ -556,8 +731,16 @@ fn export_writes_sections_that_import_back() {
     assert_eq!(after, before);
     let (a, b) = (&doc.sections(), &back.sections());
     for (x, y) in a.iter().zip(b.iter()) {
-        assert!((x.1.columns.space - y.1.columns.space).abs() < 0.1, "{:?} vs {:?}", x.1.columns, y.1.columns);
-        assert!((x.1.margin_top - y.1.margin_top).abs() < 0.1 && (x.1.margin_right - y.1.margin_right).abs() < 0.1);
+        assert!(
+            (x.1.columns.space - y.1.columns.space).abs() < 0.1,
+            "{:?} vs {:?}",
+            x.1.columns,
+            y.1.columns
+        );
+        assert!(
+            (x.1.margin_top - y.1.margin_top).abs() < 0.1
+                && (x.1.margin_right - y.1.margin_right).abs() < 0.1
+        );
     }
 }
 
@@ -593,7 +776,12 @@ fn round_trip(styles: &str, body: &str) -> (Vec<String>, Vec<String>) {
     );
     let doc = import(&package(&content, Some(&cols_styles()))).unwrap();
     let back = import(&export(&doc).unwrap()).unwrap();
-    let show = |d: &Document| section_summary(d).iter().map(|s| format!("{s:?}")).collect::<Vec<_>>();
+    let show = |d: &Document| {
+        section_summary(d)
+            .iter()
+            .map(|s| format!("{s:?}"))
+            .collect::<Vec<_>>()
+    };
     (show(&doc), show(&back))
 }
 
@@ -603,7 +791,12 @@ fn export_keeps_a_columned_page_and_the_one_column_part_after_it() {
     let body = r#"<text:p>Intro</text:p><text:p text:style-name="PC">Two columns</text:p><text:section text:name="S" text:style-name="One"><text:p>One column</text:p></text:section>"#;
     let (before, after) = round_trip(styles, body);
     assert_eq!(before.len(), 3, "{before:?}");
-    assert!(before[1].contains(", 2, true,") && before[2].contains("Continuous") && before[2].contains(", 1, false,"), "{before:?}");
+    assert!(
+        before[1].contains(", 2, true,")
+            && before[2].contains("Continuous")
+            && before[2].contains(", 1, false,"),
+        "{before:?}"
+    );
     assert_eq!(after, before);
 }
 
@@ -618,7 +811,8 @@ fn plain_one_column_text_sections_do_not_make_sections() {
 
 #[test]
 fn export_keeps_a_section_that_starts_on_a_list_item() {
-    let styles = r#"<style:style style:name="PC" style:family="paragraph" style:master-page-name="Cols"/>"#;
+    let styles =
+        r#"<style:style style:name="PC" style:family="paragraph" style:master-page-name="Cols"/>"#;
     let body = r#"<text:p>Intro</text:p><text:list><text:list-item><text:p text:style-name="PC">First</text:p></text:list-item><text:list-item><text:p>Second</text:p></text:list-item></text:list><text:p>After</text:p>"#;
     let (before, after) = round_trip(styles, body);
     assert_eq!(before.len(), 2, "{before:?}");
@@ -627,7 +821,8 @@ fn export_keeps_a_section_that_starts_on_a_list_item() {
 
 #[test]
 fn a_list_cut_at_a_section_boundary_goes_on_numbering() {
-    let styles = r#"<style:style style:name="PC" style:family="paragraph" style:master-page-name="Cols"/>"#;
+    let styles =
+        r#"<style:style style:name="PC" style:family="paragraph" style:master-page-name="Cols"/>"#;
     let body = r#"<text:list><text:list-item><text:p>One</text:p></text:list-item><text:list-item><text:p text:style-name="PC">Two</text:p></text:list-item></text:list>"#;
     let content = format!(
         r#"<office:document-content {NS_T}><office:automatic-styles>{styles}</office:automatic-styles><office:body><office:text>{body}</office:text></office:body></office:document-content>"#
@@ -637,8 +832,14 @@ fn a_list_cut_at_a_section_boundary_goes_on_numbering() {
     let xml = String::from_utf8(read_entry(&mut archive(&bytes), "content.xml").unwrap()).unwrap();
     assert_eq!(xml.matches("text:continue-list=\"").count(), 1, "{xml}");
     // The continuation points at the first list's xml:id.
-    assert!(xml.contains("xml:id=\"lst1\"") && xml.contains("text:continue-list=\"lst1\""), "{xml}");
-    assert_eq!(section_summary(&import(&bytes).unwrap()), section_summary(&doc));
+    assert!(
+        xml.contains("xml:id=\"lst1\"") && xml.contains("text:continue-list=\"lst1\""),
+        "{xml}"
+    );
+    assert_eq!(
+        section_summary(&import(&bytes).unwrap()),
+        section_summary(&doc)
+    );
 }
 
 #[test]
@@ -667,7 +868,10 @@ fn export_of_a_one_section_document_stays_simple() {
     let content = String::from_utf8(read_entry(&mut z, "content.xml").unwrap()).unwrap();
     assert_eq!(styles.matches("<style:master-page ").count(), 1);
     assert!(styles.contains("style:name=\"Standard\" style:page-layout-name=\"pm1\""));
-    assert!(!content.contains("text:section") && !content.contains("master-page-name"), "{content}");
+    assert!(
+        !content.contains("text:section") && !content.contains("master-page-name"),
+        "{content}"
+    );
 }
 
 #[test]
@@ -737,9 +941,21 @@ fn master_page_on_a_table_style_starts_a_section() {
     );
     let doc = import(&package(&content, Some(&styles))).unwrap();
     let secs = doc.sections();
-    let summary: Vec<_> = secs.iter().map(|(i, s)| (*i, s.start, s.landscape, s.page_num_start)).collect();
-    assert_eq!(summary, [(2, SectionStart::NextPage, false, None), (4, SectionStart::NextPage, true, Some(1))]);
-    assert!(matches!(doc.body.get(3).map(|b| &**b), Some(ew_doc::Block::Table(_))));
+    let summary: Vec<_> = secs
+        .iter()
+        .map(|(i, s)| (*i, s.start, s.landscape, s.page_num_start))
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            (2, SectionStart::NextPage, false, None),
+            (4, SectionStart::NextPage, true, Some(1))
+        ]
+    );
+    assert!(matches!(
+        doc.body.get(3).map(|b| &**b),
+        Some(ew_doc::Block::Table(_))
+    ));
     // A one-column page layout keeps the default column gap.
     assert_eq!(secs[0].1.columns, ew_doc::section::Columns::default());
 }
@@ -755,7 +971,13 @@ fn keep_with_next_survives_import_and_export() {
             </office:text></office:body></office:document-content>"#
     );
     let doc = import(&package(&content, None)).unwrap();
-    let flags = |d: &Document| d.body.iter().filter_map(|b| b.as_para()).map(|p| p.props.keep_next).collect::<Vec<_>>();
+    let flags = |d: &Document| {
+        d.body
+            .iter()
+            .filter_map(|b| b.as_para())
+            .map(|p| p.props.keep_next)
+            .collect::<Vec<_>>()
+    };
     assert_eq!(flags(&doc), [Some(true), None, None]);
     let again = import(&export(&doc).unwrap()).unwrap();
     assert_eq!(flags(&again), [Some(true), None, None]);
@@ -780,15 +1002,27 @@ fn region(id: &str, kind: &str, author: &str, date: &str, content: &str) -> Stri
 }
 
 /// Each body paragraph as (text, revision kind) runs, plus its mark's revision kind.
-type RevRuns = Vec<(Vec<(String, Option<ew_doc::RevisionKind>)>, Option<ew_doc::RevisionKind>)>;
+type RevRuns = Vec<(
+    Vec<(String, Option<ew_doc::RevisionKind>)>,
+    Option<ew_doc::RevisionKind>,
+)>;
 
 fn rev_runs(doc: &Document) -> RevRuns {
-    let kind = |i: Option<u32>| i.and_then(|i| doc.revisions.get(i as usize)).map(|r| r.kind);
+    let kind = |i: Option<u32>| i.and_then(|i| doc.revisions.get(&i)).map(|r| r.kind);
     doc.body
         .iter()
-        .filter_map(|b| if let ew_doc::Block::Para(p) = &**b { Some(p) } else { None })
+        .filter_map(|b| {
+            if let ew_doc::Block::Para(p) = &**b {
+                Some(p)
+            } else {
+                None
+            }
+        })
         .map(|p| {
-            let runs = p.run_ranges().map(|(r, cp)| (p.text[r].to_string(), kind(cp.del).or(kind(cp.ins)))).collect();
+            let runs = p
+                .run_ranges()
+                .map(|(r, cp)| (p.text[r].to_string(), kind(cp.del).or(kind(cp.ins))))
+                .collect();
             (runs, kind(p.mark.del).or(kind(p.mark.ins)))
         })
         .collect()
@@ -796,7 +1030,13 @@ fn rev_runs(doc: &Document) -> RevRuns {
 
 fn insertion_and_deletion() -> Vec<u8> {
     let regions = region("ct1", "insertion", "Alice", "2024-03-01T10:00:00", "")
-        + &region("ct2", "deletion", "Bob", "2024-03-02T11:30:00", "<text:p>old<text:s/></text:p>");
+        + &region(
+            "ct2",
+            "deletion",
+            "Bob",
+            "2024-03-02T11:30:00",
+            "<text:p>old<text:s/></text:p>",
+        );
     tracked(
         &regions,
         r#"<text:p>Keep <text:change-start text:change-id="ct1"/>new <text:change-end text:change-id="ct1"/><text:change text:change-id="ct2"/>words.</text:p>"#,
@@ -808,34 +1048,85 @@ fn tracked_insertion_and_deletion_import_with_authors_and_dates() {
     use ew_doc::RevisionKind::{Delete, Insert};
     let doc = import(&insertion_and_deletion()).unwrap();
     let s = |v: &str| v.to_string();
-    assert_eq!(rev_runs(&doc), vec![(vec![(s("Keep "), None), (s("new "), Some(Insert)), (s("old "), Some(Delete)), (s("words."), None)], None)]);
-    let revs: Vec<_> = doc.revisions.iter().map(|r| (r.kind, r.author.as_str(), r.date.as_str())).collect();
-    assert_eq!(revs, vec![(Insert, "Alice", "2024-03-01T10:00:00"), (Delete, "Bob", "2024-03-02T11:30:00")]);
-    assert!(doc.settings.track_changes, "text:track-changes=\"true\" turns tracking on");
+    assert_eq!(
+        rev_runs(&doc),
+        vec![(
+            vec![
+                (s("Keep "), None),
+                (s("new "), Some(Insert)),
+                (s("old "), Some(Delete)),
+                (s("words."), None)
+            ],
+            None
+        )]
+    );
+    let revs: Vec<_> = doc
+        .revisions
+        .values()
+        .map(|r| (r.kind, r.author.as_str(), r.date.as_str()))
+        .collect();
+    assert_eq!(
+        revs,
+        vec![
+            (Insert, "Alice", "2024-03-01T10:00:00"),
+            (Delete, "Bob", "2024-03-02T11:30:00")
+        ]
+    );
+    assert!(
+        doc.settings.track_changes,
+        "text:track-changes=\"true\" turns tracking on"
+    );
 }
 
 #[test]
 fn tracked_deletion_across_paragraphs_keeps_the_deleted_paragraph_mark() {
     use ew_doc::RevisionKind::Delete;
     // "First tail¶head rest." with "tail¶head " deleted: the body holds the merged paragraph.
-    let regions = region("d1", "deletion", "Bob", "2024-03-02T11:30:00", "<text:p>tail</text:p><text:p>head<text:s/></text:p>");
-    let doc = import(&tracked(&regions, r#"<text:p>First <text:change text:change-id="d1"/>rest.</text:p>"#)).unwrap();
+    let regions = region(
+        "d1",
+        "deletion",
+        "Bob",
+        "2024-03-02T11:30:00",
+        "<text:p>tail</text:p><text:p>head<text:s/></text:p>",
+    );
+    let doc = import(&tracked(
+        &regions,
+        r#"<text:p>First <text:change text:change-id="d1"/>rest.</text:p>"#,
+    ))
+    .unwrap();
     let s = |v: &str| v.to_string();
     assert_eq!(
         rev_runs(&doc),
-        vec![(vec![(s("First "), None), (s("tail"), Some(Delete))], Some(Delete)), (vec![(s("head "), Some(Delete)), (s("rest."), None)], None),]
+        vec![
+            (
+                vec![(s("First "), None), (s("tail"), Some(Delete))],
+                Some(Delete)
+            ),
+            (vec![(s("head "), Some(Delete)), (s("rest."), None)], None),
+        ]
     );
 }
 
 #[test]
 fn tracked_changes_round_trip_through_export() {
     let regions = region("ct1", "insertion", "Alice", "2024-03-01T10:00:00", "")
-        + &region("d1", "deletion", "Bob", "2024-03-02T11:30:00", "<text:p>tail</text:p><text:p></text:p><text:p>head<text:s/></text:p>");
+        + &region(
+            "d1",
+            "deletion",
+            "Bob",
+            "2024-03-02T11:30:00",
+            "<text:p>tail</text:p><text:p></text:p><text:p>head<text:s/></text:p>",
+        );
     let body = r#"<text:p>First <text:change text:change-id="d1"/>rest <text:change-start text:change-id="ct1"/>added</text:p><text:p>whole new<text:change-end text:change-id="ct1"/></text:p><text:p>End.</text:p>"#;
     let doc = import(&tracked(&regions, body)).unwrap();
     let back = import(&export(&doc).unwrap()).unwrap();
     assert_eq!(rev_runs(&back), rev_runs(&doc));
-    let revs = |d: &Document| d.revisions.iter().map(|r| (r.kind, r.author.clone(), r.date.clone())).collect::<Vec<_>>();
+    let revs = |d: &Document| {
+        d.revisions
+            .values()
+            .map(|r| (r.kind, r.author.clone(), r.date.clone()))
+            .collect::<Vec<_>>()
+    };
     assert_eq!(revs(&back), revs(&doc));
     assert_eq!(back.settings.track_changes, doc.settings.track_changes);
     // The inserted paragraph mark survives: "added¶" is part of the insertion.
@@ -852,33 +1143,77 @@ fn an_inserted_ruby_keeps_its_tracked_insertion() {
     let n = p.len();
     let mut ins = props.clone();
     ins.ins = Some(0);
-    p.insert_object(n, crate::model::ruby_object("漢字".into(), "かんじ".into(), 20.0), &ins).unwrap();
+    p.insert_object(
+        n,
+        crate::model::ruby_object("漢字".into(), "かんじ".into(), 20.0),
+        &ins,
+    )
+    .unwrap();
     let mut d = Document::new();
     d.settings.track_changes = true;
-    d.revisions.push(ew_doc::Revision::new(Insert, "Alice", "2024-03-01T10:00:00"));
+    d.add_revision(ew_doc::Revision::new(
+        Insert,
+        "Alice",
+        "2024-03-01T10:00:00",
+    ));
     d.body = vec![ew_doc::para_block(p)];
     let back = import(&export(&d).unwrap()).unwrap();
-    assert_eq!(rev_runs(&back), vec![(vec![("before ".to_string(), None), ("漢字".to_string(), Some(Insert))], None)]);
+    assert_eq!(
+        rev_runs(&back),
+        vec![(
+            vec![
+                ("before ".to_string(), None),
+                ("漢字".to_string(), Some(Insert))
+            ],
+            None
+        )]
+    );
 }
 
 #[test]
 fn hostile_tracked_changes_are_bounded() {
     // Unknown and duplicate ids, a change-end without a start, nested regions, a deletion
     // inside a deletion, a change mark inside the deleted text and tracked changes inside a paragraph.
-    let regions = region("d1", "deletion", "B", "x", r#"<text:p>gone<text:change text:change-id="d1"/></text:p>"#)
-        + r#"<text:changed-region text:id="n"><text:changed-region text:id="m"><text:deletion><text:p>inner</text:p></text:deletion></text:changed-region></text:changed-region>"#
-        + &region("dd", "deletion", "B", "x", "<text:deletion><text:p>deeper</text:p></text:deletion><text:p>ok</text:p>")
+    let regions = region(
+        "d1",
+        "deletion",
+        "B",
+        "x",
+        r#"<text:p>gone<text:change text:change-id="d1"/></text:p>"#,
+    ) + r#"<text:changed-region text:id="n"><text:changed-region text:id="m"><text:deletion><text:p>inner</text:p></text:deletion></text:changed-region></text:changed-region>"#
+        + &region(
+            "dd",
+            "deletion",
+            "B",
+            "x",
+            "<text:deletion><text:p>deeper</text:p></text:deletion><text:p>ok</text:p>",
+        )
         + &region("d1", "insertion", "C", "y", "");
     let body = r#"<text:p>a<text:change-end text:change-id="zz"/><text:change text:change-id="d1"/><text:change text:change-id="d1"/><text:change-start text:change-id="nope"/>b<text:change text:change-id="m"/><text:change text:change-id="dd"/><text:tracked-changes><text:changed-region text:id="q"/></text:tracked-changes>c</text:p>"#;
     let doc = import(&tracked(&regions, body)).unwrap();
-    let text: String = rev_runs(&doc).iter().flat_map(|(r, _)| r.iter().map(|(t, _)| t.clone())).collect();
-    assert_eq!(text.matches("gone").count(), 1, "a deletion is placed once: {text}");
+    let text: String = rev_runs(&doc)
+        .iter()
+        .flat_map(|(r, _)| r.iter().map(|(t, _)| t.clone()))
+        .collect();
+    assert_eq!(
+        text.matches("gone").count(),
+        1,
+        "a deletion is placed once: {text}"
+    );
     assert!(!text.contains("deeper"), "{text}");
     assert!(text.starts_with('a') && text.ends_with('c'), "{text}");
 
     // A huge number of regions is capped.
-    let many: String = (0..20_000).map(|i| format!(r#"<text:changed-region text:id="r{i}"><text:insertion/></text:changed-region>"#)).collect();
-    let starts: String = (0..20_000).map(|i| format!(r#"<text:change-start text:change-id="r{i}"/>x"#)).collect();
+    let many: String = (0..20_000)
+        .map(|i| {
+            format!(
+                r#"<text:changed-region text:id="r{i}"><text:insertion/></text:changed-region>"#
+            )
+        })
+        .collect();
+    let starts: String = (0..20_000)
+        .map(|i| format!(r#"<text:change-start text:change-id="r{i}"/>x"#))
+        .collect();
     let doc = import(&tracked(&many, &format!("<text:p>{starts}</text:p>"))).unwrap();
     assert!(doc.revisions.len() <= 10_000, "{}", doc.revisions.len());
 }
@@ -892,7 +1227,9 @@ fn marks(doc: &Document) -> Marks {
         for b in bl {
             match &**b {
                 ew_doc::Block::Para(p) => out.push((
-                    p.run_ranges().map(|(r, cp)| (p.text[r].to_string(), cp.ins.is_some(), cp.del.is_some())).collect(),
+                    p.run_ranges()
+                        .map(|(r, cp)| (p.text[r].to_string(), cp.ins.is_some(), cp.del.is_some()))
+                        .collect(),
                     (p.mark.ins.is_some(), p.mark.del.is_some()),
                 )),
                 b => {
@@ -920,13 +1257,30 @@ fn inserted_then_deleted_text_keeps_both_marks() {
             "2024-03-02T11:30:00",
             r#"<text:p>old <text:change-start text:change-id="i1"/>new<text:change-end text:change-id="i1"/></text:p>"#,
         );
-    let doc = import(&tracked(&regions, r#"<text:p>Keep <text:change text:change-id="d1"/>end.</text:p>"#)).unwrap();
+    let doc = import(&tracked(
+        &regions,
+        r#"<text:p>Keep <text:change text:change-id="d1"/>end.</text:p>"#,
+    ))
+    .unwrap();
     let s = |v: &str| v.to_string();
-    let want = vec![(vec![(s("Keep "), false, false), (s("old "), false, true), (s("new"), true, true), (s("end."), false, false)], (false, false))];
+    let want = vec![(
+        vec![
+            (s("Keep "), false, false),
+            (s("old "), false, true),
+            (s("new"), true, true),
+            (s("end."), false, false),
+        ],
+        (false, false),
+    )];
     assert_eq!(marks(&doc), want);
     let back = import(&export(&doc).unwrap()).unwrap();
     assert_eq!(marks(&back), want, "both marks survive a save");
-    assert_eq!(back.revisions.len(), doc.revisions.len(), "one deletion stays one region and one revision: {:?}", back.revisions);
+    assert_eq!(
+        back.revisions.len(),
+        doc.revisions.len(),
+        "one deletion stays one region and one revision: {:?}",
+        back.revisions
+    );
 }
 
 #[test]
@@ -934,12 +1288,20 @@ fn a_deleted_mark_inside_an_insertion_is_not_inserted() {
     // "A" inserted by Alice, then a paragraph break Bob deleted, then "C" inserted by Alice:
     // the insertion range runs across the deletion point, but the deleted mark wasn't inserted.
     let regions = region("i1", "insertion", "Alice", "2024-03-01T10:00:00", "")
-        + &region("d1", "deletion", "Bob", "2024-03-02T11:30:00", "<text:p></text:p><text:p></text:p>");
-    let body =
-        r#"<text:p><text:change-start text:change-id="i1"/>A<text:change text:change-id="d1"/>C<text:change-end text:change-id="i1"/></text:p>"#;
+        + &region(
+            "d1",
+            "deletion",
+            "Bob",
+            "2024-03-02T11:30:00",
+            "<text:p></text:p><text:p></text:p>",
+        );
+    let body = r#"<text:p><text:change-start text:change-id="i1"/>A<text:change text:change-id="d1"/>C<text:change-end text:change-id="i1"/></text:p>"#;
     let doc = import(&tracked(&regions, body)).unwrap();
     let s = |v: &str| v.to_string();
-    let want = vec![(vec![(s("A"), true, false)], (false, true)), (vec![(s("C"), true, false)], (false, false))];
+    let want = vec![
+        (vec![(s("A"), true, false)], (false, true)),
+        (vec![(s("C"), true, false)], (false, false)),
+    ];
     assert_eq!(marks(&doc), want);
     let back = import(&export(&doc).unwrap()).unwrap();
     assert_eq!(marks(&back), want, "after a save");
@@ -947,7 +1309,8 @@ fn a_deleted_mark_inside_an_insertion_is_not_inserted() {
 
 #[test]
 fn insertions_end_before_a_table_and_inside_a_cell() {
-    let regions = region("i1", "insertion", "Alice", "2024-03-01T10:00:00", "") + &region("i2", "insertion", "Bob", "2024-03-02T10:00:00", "");
+    let regions = region("i1", "insertion", "Alice", "2024-03-01T10:00:00", "")
+        + &region("i2", "insertion", "Bob", "2024-03-02T10:00:00", "");
     let table = r#"<table:table><table:table-column/><table:table-row><table:table-cell><text:p>Cell <text:change-start text:change-id="i2"/>added</text:p><text:change-end text:change-id="i2"/></table:table-cell></table:table-row></table:table>"#;
     let body = format!(
         r#"<text:p>Start</text:p><text:p><text:change-start text:change-id="i1"/>New paragraph</text:p><text:change-end text:change-id="i1"/>{table}<text:p>End.</text:p>"#
@@ -960,13 +1323,21 @@ fn insertions_end_before_a_table_and_inside_a_cell() {
     let want = vec![
         (vec![(s("Start"), false, false)], (false, false)),
         (vec![(s("New paragraph"), true, false)], (true, false)),
-        (vec![(s("Cell "), false, false), (s("added"), true, false)], (true, false)),
+        (
+            vec![(s("Cell "), false, false), (s("added"), true, false)],
+            (true, false),
+        ),
         (vec![(s("End."), false, false)], (false, false)),
     ];
     assert_eq!(marks(&doc), want);
     let back = import(&export(&doc).unwrap()).unwrap();
     assert_eq!(marks(&back), want);
-    let authors = |d: &Document| d.revisions.iter().map(|r| r.author.clone()).collect::<Vec<_>>();
+    let authors = |d: &Document| {
+        d.revisions
+            .values()
+            .map(|r| r.author.clone())
+            .collect::<Vec<_>>()
+    };
     assert_eq!(authors(&back), authors(&doc));
 }
 
@@ -975,10 +1346,24 @@ fn exported_changes_always_have_a_date_and_keep_paragraph_separators() {
     // A change without a date gets one on save (`dc:date` is required); a U+2029 in deleted
     // text is text, not a paragraph break.
     let regions = r#"<text:changed-region text:id="d1"><text:deletion><office:change-info><dc:creator>Bob</dc:creator></office:change-info><text:p>a&#x2029;b</text:p></text:deletion></text:changed-region>"#;
-    let doc = import(&tracked(regions, r#"<text:p>x<text:change text:change-id="d1"/>y</text:p>"#)).unwrap();
-    assert_eq!(doc.revisions.first().map(|r| r.date.as_str()), Some(""));
+    let doc = import(&tracked(
+        regions,
+        r#"<text:p>x<text:change text:change-id="d1"/>y</text:p>"#,
+    ))
+    .unwrap();
+    assert_eq!(
+        doc.revisions.values().next().map(|r| r.date.as_str()),
+        Some("")
+    );
     let back = import(&export(&doc).unwrap()).unwrap();
-    assert!(back.revisions.first().is_some_and(|r| r.date.len() >= 19 && r.date.starts_with("20")), "{:?}", back.revisions);
+    assert!(
+        back.revisions
+            .values()
+            .next()
+            .is_some_and(|r| r.date.len() >= 19 && r.date.starts_with("20")),
+        "{:?}",
+        back.revisions
+    );
     assert_eq!(marks(&back), marks(&doc));
     assert_eq!(marks(&back).len(), 1);
 }
@@ -988,7 +1373,11 @@ fn spaces_after_a_tab_survive_a_round_trip() {
     for src in ["a\t b", "a\t  b", "a\t   éa", "é\t 😀a", "a\t\t b"] {
         let doc = Document::from_text(src);
         let back = import(&export(&doc).unwrap()).unwrap();
-        assert_eq!(back.plain_text(ew_doc::StoryRef::Body).trim_end(), src, "{src:?}");
+        assert_eq!(
+            back.plain_text(ew_doc::StoryRef::Body).trim_end(),
+            src,
+            "{src:?}"
+        );
     }
 }
 
@@ -1039,11 +1428,19 @@ fn explicit_spaces_at_paragraph_ends_are_kept() {
     assert_eq!(texts, vec!["    lead", "trail  ", "plain", " x  "]);
     let d = Document::from_text("    indented code  ");
     let back = import(&export(&d).unwrap()).unwrap();
-    assert_eq!(back.plain_text(ew_doc::StoryRef::Body).trim_end_matches('\n'), "    indented code  ");
+    assert_eq!(
+        back.plain_text(ew_doc::StoryRef::Body)
+            .trim_end_matches('\n'),
+        "    indented code  "
+    );
     for t in ["trail ", "trail  "] {
         let d = Document::from_text(t);
         let back = import(&export(&d).unwrap()).unwrap();
-        assert_eq!(back.plain_text(ew_doc::StoryRef::Body).trim_end_matches('\n'), t);
+        assert_eq!(
+            back.plain_text(ew_doc::StoryRef::Body)
+                .trim_end_matches('\n'),
+            t
+        );
     }
 }
 
@@ -1068,7 +1465,18 @@ fn test_asian_complex_and_extended_text_properties() {
     let ps = paras(&f);
     assert_eq!(ps.len(), 5);
 
-    let fmt = |p: &Para| p.inlines.iter().find_map(|i| if let Inline::Text(_, f) = i { Some(f.clone()) } else { None }).unwrap();
+    let fmt = |p: &Para| {
+        p.inlines
+            .iter()
+            .find_map(|i| {
+                if let Inline::Text(_, f) = i {
+                    Some(f.clone())
+                } else {
+                    None
+                }
+            })
+            .unwrap()
+    };
 
     assert!(fmt(ps[0]).bold);
     assert!(fmt(ps[1]).italic);
@@ -1092,10 +1500,27 @@ fn latin_attributes_win_over_asian_and_line_types() {
     );
     let f = parse(&package(&content, None)).unwrap();
     let ps = paras(&f);
-    let fmt = |p: &Para| p.inlines.iter().find_map(|i| if let Inline::Text(_, f) = i { Some(f.clone()) } else { None }).unwrap();
+    let fmt = |p: &Para| {
+        p.inlines
+            .iter()
+            .find_map(|i| {
+                if let Inline::Text(_, f) = i {
+                    Some(f.clone())
+                } else {
+                    None
+                }
+            })
+            .unwrap()
+    };
     assert!(!fmt(ps[0]).bold, "Asian bold does not make Latin text bold");
-    assert!(!fmt(ps[0]).italic, "complex-script italic does not make Latin text italic");
-    assert!(!fmt(ps[1]).underline, "a line type does not override a line style of none");
+    assert!(
+        !fmt(ps[0]).italic,
+        "complex-script italic does not make Latin text italic"
+    );
+    assert!(
+        !fmt(ps[1]).underline,
+        "a line type does not override a line style of none"
+    );
     assert!(!fmt(ps[1]).strike);
 }
 
@@ -1113,7 +1538,10 @@ fn meta_creation_date_timezones_and_fallbacks() {
     let xml_neg_frac = br#"<office:document-meta><office:meta>
             <meta:creation-date>2024-03-05T13:45:00.500-05:00</meta:creation-date>
         </office:meta></office:document-meta>"#;
-    assert_eq!(read_meta(xml_neg_frac).created, "2024-03-05T13:45:00.500-05:00");
+    assert_eq!(
+        read_meta(xml_neg_frac).created,
+        "2024-03-05T13:45:00.500-05:00"
+    );
 
     let xml_local_frac = br#"<office:document-meta><office:meta>
             <meta:creation-date>2024-03-05T13:45:00.123</meta:creation-date>

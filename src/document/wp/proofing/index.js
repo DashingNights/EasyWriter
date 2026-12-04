@@ -95,6 +95,7 @@ function setup(editor) {
   const saved = getState().settings?.word?.proofing?.languages;
   if (Array.isArray(saved) && saved.length) Promise.resolve(spellApi()?.setLanguages?.(saved)).then(refreshLanguages, refreshLanguages);
   else refreshLanguages();
+  if (!editor) return () => { endSpell(); stop(); };
   let timer = null;
   const scan = () => {
     clearTimeout(timer);

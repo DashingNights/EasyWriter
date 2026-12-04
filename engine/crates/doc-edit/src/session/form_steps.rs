@@ -9,8 +9,8 @@
 
 use std::sync::Arc;
 
-use ew_doc::{Block, Blocks, Document};
 use serde::de::IgnoredAny;
+use ew_doc::{Block, Blocks, Document};
 
 /// How many bytes of blocks are read between looks at the clock (`more` in [`FormSteps::step`]): about a tenth of a
 /// millisecond of reading, so a step overruns its time by about that, or by one large block (a table is one).
@@ -24,11 +24,23 @@ pub struct FormSteps {
     state: State,
 }
 
+#[expect(
+    clippy::large_enum_variant,
+    reason = "Done holds the one document a form reads; boxing it would only add an allocation"
+)]
 enum State {
     /// The body's array starts at `open` (its `[`); `at` is where the next block or the array's end is.
-    Body { open: usize, at: usize, blocks: Blocks },
+    Body {
+        open: usize,
+        at: usize,
+        blocks: Blocks,
+    },
     /// The body is read; it ends before `end`.
-    Rest { open: usize, end: usize, blocks: Blocks },
+    Rest {
+        open: usize,
+        end: usize,
+        blocks: Blocks,
+    },
     /// Read to the end, or failed.
     Done(Result<Document, String>),
     Taken,
@@ -38,7 +50,11 @@ impl FormSteps {
     /// The form in `bytes`, nothing read yet but where its body starts.
     pub fn new(bytes: Vec<u8>) -> Self {
         let state = match body_start(&bytes) {
-            Some(open) => State::Body { open, at: skip_ws(&bytes, open + 1), blocks: Vec::new() },
+            Some(open) => State::Body {
+                open,
+                at: skip_ws(&bytes, open + 1),
+                blocks: Vec::new(),
+            },
             None => State::Done(whole(&bytes)),
         };
         FormSteps { bytes, state }
@@ -182,18 +198,24 @@ fn next_block(bytes: &[u8], at: usize) -> Option<(Arc<Block>, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ew_doc::{Cell, CharProps, Paragraph, Row, Table};
     use serde::Serialize;
+    use ew_doc::{Cell, CharProps, Paragraph, Row, Table};
 
     /// Every sample model, at every version: (file name, bytes).
     fn samples() -> Vec<(String, Vec<u8>)> {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../test/fixtures/engine-models");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../test/fixtures/engine-models");
         let mut out: Vec<(String, Vec<u8>)> = std::fs::read_dir(&dir)
             .expect("the samples")
             .filter_map(|e| e.ok())
             .map(|e| e.path())
             .filter(|p| p.extension().is_some_and(|x| x == "json"))
-            .map(|p| (p.file_name().unwrap().to_string_lossy().into_owned(), std::fs::read(&p).unwrap()))
+            .map(|p| {
+                (
+                    p.file_name().unwrap().to_string_lossy().into_owned(),
+                    std::fs::read(&p).unwrap(),
+                )
+            })
             .collect();
         out.sort();
         out
@@ -233,10 +255,19 @@ mod tests {
             // from its first save on (a sample from an older version saves fields it lacked).
             let saved = doc.to_json().unwrap();
             assert_eq!(saved, one.to_json().unwrap(), "{name}");
-            assert_eq!(in_steps(&saved).0.unwrap().to_json().unwrap(), saved, "{name}");
+            assert_eq!(
+                in_steps(&saved).0.unwrap().to_json().unwrap(),
+                saved,
+                "{name}"
+            );
         }
         // A long body, many steps: the same document.
-        let mut doc = read(&all.iter().find(|(n, _)| n.starts_with("fidelity-")).unwrap().1);
+        let mut doc = read(
+            &all.iter()
+                .find(|(n, _)| n.starts_with("fidelity-"))
+                .unwrap()
+                .1,
+        );
         let one = doc.body.clone();
         for _ in 0..200 {
             doc.body.extend(one.iter().cloned());
@@ -252,18 +283,36 @@ mod tests {
     #[test]
     fn a_block_whose_tag_is_not_first_reads_as_one_whose_tag_is() {
         let para = Arc::new(Block::Para(Paragraph::with_text("a", CharProps::default())));
-        let cell = Cell { blocks: vec![para.clone()], ..Default::default() };
-        let table = Block::Table(Table { rows: vec![Row { cells: vec![cell], ..Default::default() }], ..Default::default() });
+        let cell = Cell {
+            blocks: vec![para.clone()],
+            ..Default::default()
+        };
+        let table = Block::Table(Table {
+            rows: vec![Row {
+                cells: vec![cell],
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
         let first = format!(r#"{{"body":[{},{}]}}"#, json(&*para), json(&table));
         let doc = in_steps(first.as_bytes()).0.unwrap();
-        assert_eq!(doc.body.iter().map(|b| (**b).clone()).collect::<Vec<_>>(), vec![(*para).clone(), table.clone()]);
+        assert_eq!(
+            doc.body.iter().map(|b| (**b).clone()).collect::<Vec<_>>(),
+            vec![(*para).clone(), table.clone()]
+        );
         // Each tag moved to its object's end, the table's and its paragraph's.
         let tag_last = |text: &str, kind: &str| {
-            let rest = text.strip_prefix(&format!("{{\"kind\":\"{kind}\",")).unwrap();
+            let rest = text
+                .strip_prefix(&format!("{{\"kind\":\"{kind}\","))
+                .unwrap();
             format!("{{{},\"kind\":\"{kind}\"}}", &rest[..rest.len() - 1])
         };
         let p = json(&*para);
-        let later = format!(r#"{{"body":[{},{}]}}"#, tag_last(&p, "para"), tag_last(&json(&table).replace(&p, &tag_last(&p, "para")), "table"));
+        let later = format!(
+            r#"{{"body":[{},{}]}}"#,
+            tag_last(&p, "para"),
+            tag_last(&json(&table).replace(&p, &tag_last(&p, "para")), "table")
+        );
         assert_eq!(later.matches(r#""kind""#).count(), 3, "{later}");
         assert_eq!(in_steps(later.as_bytes()).0.unwrap(), doc, "{later}");
         assert_eq!(read(later.as_bytes()), doc);
@@ -274,7 +323,10 @@ mod tests {
         let form = br#"{"body":[{"kind":"para","text":"abc","runs":[{"len":7}]}],"parts":{"1":{"kind":"header","blocks":[{"kind":"para","text":"de","runs":[]}]}}}"#;
         let doc = in_steps(form).0.unwrap();
         assert_eq!(doc, read(form));
-        let lens = |b: &Block| b.as_para().map(|p| p.runs.iter().map(|r| r.len).collect::<Vec<_>>());
+        let lens = |b: &Block| {
+            b.as_para()
+                .map(|p| p.runs.iter().map(|r| r.len).collect::<Vec<_>>())
+        };
         assert_eq!(lens(&doc.body[0]), Some(vec![3]));
         assert_eq!(lens(&doc.parts[&1].blocks[0]), Some(vec![2]));
     }
@@ -295,12 +347,17 @@ mod tests {
             r#"[1]"#,
             r#""#,
         ] {
-            let one = serde_json::from_slice::<Document>(bad.as_bytes()).map(|_| ()).map_err(|e| e.to_string());
+            let one = serde_json::from_slice::<Document>(bad.as_bytes())
+                .map(|_| ())
+                .map_err(|e| e.to_string());
             assert!(one.is_err(), "{bad}");
             assert_eq!(in_steps(bad.as_bytes()).0.map(|_| ()), one, "{bad}");
         }
         // No body: read in one piece.
-        assert_eq!(in_steps(br#"{"parts":{}}"#).0.unwrap(), read(br#"{"parts":{}}"#));
+        assert_eq!(
+            in_steps(br#"{"parts":{}}"#).0.unwrap(),
+            read(br#"{"parts":{}}"#)
+        );
     }
 
     /// The time to build the Document of a stored form natively, in one piece and in steps (EW_FORM names the file, such as the
@@ -308,7 +365,9 @@ mod tests {
     #[test]
     #[ignore]
     fn open_form_bench() {
-        let Ok(path) = std::env::var("EW_FORM") else { return };
+        let Ok(path) = std::env::var("EW_FORM") else {
+            return;
+        };
         let bytes = std::fs::read(path).unwrap();
         let (doc, n) = in_steps(&bytes);
         assert_eq!(doc.unwrap(), read(&bytes), "read in {n} steps");
@@ -326,6 +385,11 @@ mod tests {
             v.sort_by(f64::total_cmp);
             format!("median {:.1} ms, min {:.1}", v[v.len() / 2], v[0])
         };
-        println!("{} bytes, read and normalize_runs: in one piece {}; in steps {}", bytes.len(), med(&mut one), med(&mut steps));
+        println!(
+            "{} bytes, read and normalize_runs: in one piece {}; in steps {}",
+            bytes.len(),
+            med(&mut one),
+            med(&mut steps)
+        );
     }
 }

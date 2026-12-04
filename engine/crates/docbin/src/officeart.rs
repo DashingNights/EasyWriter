@@ -27,27 +27,27 @@ const MAX_DIB_SIDE: u32 = 16_384;
 
 /// Record types ([MS-ODRAW] §2.2, §2.3).
 pub(crate) mod rt {
-    pub(crate) const DGG_CONTAINER: u16 = 0xF000;
-    pub(crate) const BSTORE_CONTAINER: u16 = 0xF001;
-    pub(crate) const DG_CONTAINER: u16 = 0xF002;
-    pub(crate) const SPGR_CONTAINER: u16 = 0xF003;
-    pub(crate) const SP_CONTAINER: u16 = 0xF004;
-    pub(crate) const FBSE: u16 = 0xF007;
-    pub(crate) const FSPGR: u16 = 0xF009;
-    pub(crate) const FSP: u16 = 0xF00A;
-    pub(crate) const FOPT: u16 = 0xF00B;
-    pub(crate) const CLIENT_TEXTBOX: u16 = 0xF00D;
-    pub(crate) const CHILD_ANCHOR: u16 = 0xF00F;
-    pub(crate) const SECONDARY_FOPT: u16 = 0xF121;
-    pub(crate) const TERTIARY_FOPT: u16 = 0xF122;
-    pub(crate) const BLIP_EMF: u16 = 0xF01A;
-    pub(crate) const BLIP_WMF: u16 = 0xF01B;
-    pub(crate) const BLIP_PICT: u16 = 0xF01C;
-    pub(crate) const BLIP_JPEG: u16 = 0xF01D;
-    pub(crate) const BLIP_PNG: u16 = 0xF01E;
-    pub(crate) const BLIP_DIB: u16 = 0xF01F;
-    pub(crate) const BLIP_TIFF: u16 = 0xF029;
-    pub(crate) const BLIP_JPEG_CMYK: u16 = 0xF02A;
+    pub(crate) const DGG_CONTAINER: u16 = 0xf000;
+    pub(crate) const BSTORE_CONTAINER: u16 = 0xf001;
+    pub(crate) const DG_CONTAINER: u16 = 0xf002;
+    pub(crate) const SPGR_CONTAINER: u16 = 0xf003;
+    pub(crate) const SP_CONTAINER: u16 = 0xf004;
+    pub(crate) const FBSE: u16 = 0xf007;
+    pub(crate) const FSPGR: u16 = 0xf009;
+    pub(crate) const FSP: u16 = 0xf00a;
+    pub(crate) const FOPT: u16 = 0xf00b;
+    pub(crate) const CLIENT_TEXTBOX: u16 = 0xf00d;
+    pub(crate) const CHILD_ANCHOR: u16 = 0xf00f;
+    pub(crate) const SECONDARY_FOPT: u16 = 0xf121;
+    pub(crate) const TERTIARY_FOPT: u16 = 0xf122;
+    pub(crate) const BLIP_EMF: u16 = 0xf01a;
+    pub(crate) const BLIP_WMF: u16 = 0xf01b;
+    pub(crate) const BLIP_PICT: u16 = 0xf01c;
+    pub(crate) const BLIP_JPEG: u16 = 0xf01d;
+    pub(crate) const BLIP_PNG: u16 = 0xf01e;
+    pub(crate) const BLIP_DIB: u16 = 0xf01f;
+    pub(crate) const BLIP_TIFF: u16 = 0xf029;
+    pub(crate) const BLIP_JPEG_CMYK: u16 = 0xf02a;
 }
 
 /// One record: header fields and its body (clamped to what the parent holds).
@@ -68,7 +68,14 @@ pub(crate) fn record(buf: &[u8]) -> Option<(Rec<'_>, usize)> {
     let rest = buf.get(8..)?;
     let len = len.min(rest.len());
     let body = rest.get(..len)?;
-    Some((Rec { inst: ver_inst >> 4, typ, body }, 8 + len))
+    Some((
+        Rec {
+            inst: ver_inst >> 4,
+            typ,
+            body,
+        },
+        8 + len,
+    ))
 }
 
 /// The sibling records of a container body, at most `budget` of them (the budget is shared
@@ -77,7 +84,9 @@ pub(crate) fn children<'a>(body: &'a [u8], budget: &mut usize) -> Vec<Rec<'a>> {
     let mut out = Vec::new();
     let mut at = 0usize;
     while *budget > 0 {
-        let Some((rec, used)) = body.get(at..).and_then(record) else { break };
+        let Some((rec, used)) = body.get(at..).and_then(record) else {
+            break;
+        };
         *budget -= 1;
         out.push(rec);
         at = at.saturating_add(used);
@@ -86,11 +95,15 @@ pub(crate) fn children<'a>(body: &'a [u8], budget: &mut usize) -> Vec<Rec<'a>> {
 }
 
 fn u16_at(b: &[u8], at: usize) -> Option<u16> {
-    Some(u16::from_le_bytes(b.get(at..at.checked_add(2)?)?.try_into().ok()?))
+    Some(u16::from_le_bytes(
+        b.get(at..at.checked_add(2)?)?.try_into().ok()?,
+    ))
 }
 
 fn u32_at(b: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(b.get(at..at.checked_add(4)?)?.try_into().ok()?))
+    Some(u32::from_le_bytes(
+        b.get(at..at.checked_add(4)?)?.try_into().ok()?,
+    ))
 }
 
 fn i32_at(b: &[u8], at: usize) -> Option<i32> {
@@ -113,7 +126,12 @@ pub(crate) struct Blip {
 /// in `delay` (the WordDocument stream for the document's BLIP store, the Data stream for
 /// inline pictures). `limit` caps the bytes produced.
 #[cfg(test)]
-pub(crate) fn fbse_blip(fbse: &[u8], delay: &[u8], limit: usize, work: &mut Decode) -> Option<Blip> {
+pub(crate) fn fbse_blip(
+    fbse: &[u8],
+    delay: &[u8],
+    limit: usize,
+    work: &mut Decode,
+) -> Option<Blip> {
     let (rec, _) = fbse_record(fbse, delay)?;
     blip(&rec, limit, work)
 }
@@ -154,7 +172,10 @@ impl Decode {
 /// The BLIP record of an `OfficeArtFBSE`: embedded after it, or in the delay stream, where
 /// its (`foDelay`, record length) location is returned too (entries can share one record,
 /// whatever sizes their FBSEs claim: the record's own header is what counts).
-pub(crate) fn fbse_record<'a>(fbse: &'a [u8], delay: &'a [u8]) -> Option<(Rec<'a>, Option<(usize, usize)>)> {
+pub(crate) fn fbse_record<'a>(
+    fbse: &'a [u8],
+    delay: &'a [u8],
+) -> Option<(Rec<'a>, Option<(usize, usize)>)> {
     // btWin32, btMacOS, rgbUid[16], tag, size, cRef, foDelay, unused, cbName, unused×2.
     let fo_delay = u32_at(fbse, 28)? as usize;
     let cb_name = *fbse.get(33)? as usize;
@@ -180,9 +201,21 @@ pub(crate) fn blip(rec: &Rec, limit: usize, work: &mut Decode) -> Option<Blip> {
                 return None;
             }
             match rec.typ {
-                rt::BLIP_PNG => Some(Blip { bytes: data.to_vec(), ext: "png", placeholder: false }),
-                rt::BLIP_JPEG | rt::BLIP_JPEG_CMYK => Some(Blip { bytes: data.to_vec(), ext: "jpeg", placeholder: false }),
-                rt::BLIP_TIFF => Some(Blip { bytes: data.to_vec(), ext: "tiff", placeholder: false }),
+                rt::BLIP_PNG => Some(Blip {
+                    bytes: data.to_vec(),
+                    ext: "png",
+                    placeholder: false,
+                }),
+                rt::BLIP_JPEG | rt::BLIP_JPEG_CMYK => Some(Blip {
+                    bytes: data.to_vec(),
+                    ext: "jpeg",
+                    placeholder: false,
+                }),
+                rt::BLIP_TIFF => Some(Blip {
+                    bytes: data.to_vec(),
+                    ext: "tiff",
+                    placeholder: false,
+                }),
                 _ => dib_to_png(data, limit, work),
             }
         }
@@ -213,9 +246,21 @@ pub(crate) fn blip(rec: &Rec, limit: usize, work: &mut Decode) -> Option<Blip> {
                 return None;
             }
             match rec.typ {
-                rt::BLIP_EMF => Some(Blip { bytes, ext: "emf", placeholder: false }),
-                rt::BLIP_WMF => Some(Blip { bytes, ext: "wmf", placeholder: false }),
-                _ => Some(Blip { bytes, ext: "pict", placeholder: true }),
+                rt::BLIP_EMF => Some(Blip {
+                    bytes,
+                    ext: "emf",
+                    placeholder: false,
+                }),
+                rt::BLIP_WMF => Some(Blip {
+                    bytes,
+                    ext: "wmf",
+                    placeholder: false,
+                }),
+                _ => Some(Blip {
+                    bytes,
+                    ext: "pict",
+                    placeholder: true,
+                }),
             }
         }
         _ => None,
@@ -231,8 +276,15 @@ fn dib_to_png(dib: &[u8], limit: usize, work: &mut Decode) -> Option<Blip> {
     if !(12..=124).contains(&header) {
         return None;
     }
-    let (bits, used, compression) =
-        if header == 12 { (u16_at(dib, 10)? as usize, 0, 0) } else { (u16_at(dib, 14)? as usize, u32_at(dib, 32)? as usize, u32_at(dib, 16)?) };
+    let (bits, used, compression) = if header == 12 {
+        (u16_at(dib, 10)? as usize, 0, 0)
+    } else {
+        (
+            u16_at(dib, 14)? as usize,
+            u32_at(dib, 32)? as usize,
+            u32_at(dib, 16)?,
+        )
+    };
     let entry = if header == 12 { 3 } else { 4 };
     let colors = if used > 0 {
         used.min(256)
@@ -242,16 +294,32 @@ fn dib_to_png(dib: &[u8], limit: usize, work: &mut Decode) -> Option<Blip> {
         0
     };
     // BI_BITFIELDS masks follow a 40-byte header.
-    let masks = if header == 40 && (compression == 3 || compression == 6) { if compression == 3 { 12 } else { 16 } } else { 0 };
-    let off_bits = 14usize.checked_add(header)?.checked_add(colors * entry)?.checked_add(masks)?;
-    let file_size = 14usize.checked_add(dib.len()).filter(|&size| size <= limit)?;
+    let masks = if header == 40 && (compression == 3 || compression == 6) {
+        if compression == 3 { 12 } else { 16 }
+    } else {
+        0
+    };
+    let off_bits = 14usize
+        .checked_add(header)?
+        .checked_add(colors * entry)?
+        .checked_add(masks)?;
+    let file_size = 14usize
+        .checked_add(dib.len())
+        .filter(|&size| size <= limit)?;
     // The declared size is what decoding allocates, however small the (RLE) data is.
     let (w, h) = if header == 12 {
         (u64::from(u16_at(dib, 4)?), u64::from(u16_at(dib, 6)?))
     } else {
-        (u64::from(u32_at(dib, 4)?), u64::from((u32_at(dib, 8)? as i32).unsigned_abs()))
+        (
+            u64::from(u32_at(dib, 4)?),
+            u64::from((u32_at(dib, 8)? as i32).unsigned_abs()),
+        )
     };
-    let cost = w.saturating_mul(h).saturating_mul(4).try_into().unwrap_or(usize::MAX);
+    let cost = w
+        .saturating_mul(h)
+        .saturating_mul(4)
+        .try_into()
+        .unwrap_or(usize::MAX);
     // Copying the DIB into a BMP is work too, however few pixels it declares: it is charged
     // before the copy is made (#3871). A bitmap whose pixels don't fit still keeps its BMP
     // bytes as a placeholder, if the copy fits.
@@ -265,7 +333,13 @@ fn dib_to_png(dib: &[u8], limit: usize, work: &mut Decode) -> Option<Blip> {
     bmp.extend_from_slice(&[0, 0, 0, 0]);
     bmp.extend_from_slice(&u32::try_from(off_bits).ok()?.to_le_bytes());
     bmp.extend_from_slice(dib);
-    let placeholder = |bmp| Some(Blip { bytes: bmp, ext: "bmp", placeholder: true });
+    let placeholder = |bmp| {
+        Some(Blip {
+            bytes: bmp,
+            ext: "bmp",
+            placeholder: true,
+        })
+    };
     if !decode {
         return placeholder(bmp);
     }
@@ -273,12 +347,26 @@ fn dib_to_png(dib: &[u8], limit: usize, work: &mut Decode) -> Option<Blip> {
     limits.max_image_width = Some(MAX_DIB_SIDE);
     limits.max_image_height = Some(MAX_DIB_SIDE);
     limits.max_alloc = Some((256 << 20).min(limit as u64));
-    let mut png = PictureWriter { bytes: Vec::new(), limit };
+    let mut png = PictureWriter {
+        bytes: Vec::new(),
+        limit,
+    };
     match ew_geom::picture::read(&bmp, Some(image::ImageFormat::Bmp), limits) {
         Ok(img)
-            if image::codecs::png::PngEncoder::new(&mut png).write_image(img.as_bytes(), img.width(), img.height(), img.color().into()).is_ok() =>
+            if image::codecs::png::PngEncoder::new(&mut png)
+                .write_image(
+                    img.as_bytes(),
+                    img.width(),
+                    img.height(),
+                    img.color().into(),
+                )
+                .is_ok() =>
         {
-            Some(Blip { bytes: png.bytes, ext: "png", placeholder: false })
+            Some(Blip {
+                bytes: png.bytes,
+                ext: "png",
+                placeholder: false,
+            })
         }
         _ => placeholder(bmp),
     }
@@ -292,12 +380,27 @@ struct PictureWriter {
 
 impl Write for PictureWriter {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        let Some(end) = self.bytes.len().checked_add(buf.len()).filter(|&end| end <= self.limit) else {
-            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "picture exceeds remaining media budget"));
+        let Some(end) = self
+            .bytes
+            .len()
+            .checked_add(buf.len())
+            .filter(|&end| end <= self.limit)
+        else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "picture exceeds remaining media budget",
+            ));
         };
         if end > self.bytes.capacity() {
-            let new_capacity = self.bytes.capacity().saturating_mul(2).max(end).min(self.limit);
-            self.bytes.try_reserve_exact(new_capacity - self.bytes.len()).map_err(std::io::Error::other)?;
+            let new_capacity = self
+                .bytes
+                .capacity()
+                .saturating_mul(2)
+                .max(end)
+                .min(self.limit);
+            self.bytes
+                .try_reserve_exact(new_capacity - self.bytes.len())
+                .map_err(std::io::Error::other)?;
         }
         self.bytes.extend_from_slice(buf);
         Ok(buf.len())
@@ -347,17 +450,27 @@ impl Props {
         let n = (count as usize).min(body.len() / 6);
         let mut complex_at = n * 6;
         for i in 0..n {
-            let Some(opid) = u16_at(body, i * 6) else { break };
-            let Some(op) = u32_at(body, i * 6 + 2) else { break };
-            let pid = opid & 0x3FFF;
+            let Some(opid) = u16_at(body, i * 6) else {
+                break;
+            };
+            let Some(op) = u32_at(body, i * 6 + 2) else {
+                break;
+            };
+            let pid = opid & 0x3fff;
             if opid & 0x8000 != 0 {
                 let start = complex_at;
                 complex_at = complex_at.saturating_add(op as usize);
                 if pid == 0x0381 {
                     let end = complex_at.min(body.len());
                     if let Some(data) = body.get(start..end) {
-                        let units: Vec<u16> =
-                            data.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).take_while(|u| *u != 0).take(4096).collect();
+                        let units: Vec<u16> = data
+                            .as_chunks::<2>()
+                            .0
+                            .iter()
+                            .map(|c| u16::from_le_bytes(*c))
+                            .take_while(|u| *u != 0)
+                            .take(4096)
+                            .collect();
                         self.alt = String::from_utf16_lossy(&units);
                     }
                 }
@@ -370,21 +483,25 @@ impl Props {
                     // cropFromTop, cropFromBottom, cropFromLeft, cropFromRight.
                     let slot = [1, 3, 0, 2][(pid - 0x0100) as usize];
                     let v = fixed(op);
-                    self.crop[slot] = if v.is_finite() { v.clamp(0.0, 0.99) } else { 0.0 };
+                    self.crop[slot] = if v.is_finite() {
+                        v.clamp(0.0, 0.99)
+                    } else {
+                        0.0
+                    };
                 }
                 0x0104 => self.pib = Some(op),
                 0x0181 => self.fill_color = color(op),
                 // fFilled (bit 4) is valid when fUsefFilled (bit 20) is set.
-                0x01BF if op & (1 << 20) != 0 => self.filled = Some(op & (1 << 4) != 0),
-                0x01BF => {}
-                0x01C0 => self.line_color = color(op),
-                0x01CB => self.line_width = Some(op),
-                0x01D0 | 0x01D1 => self.arrowhead |= op != 0,
+                0x01bf if op & (1 << 20) != 0 => self.filled = Some(op & (1 << 4) != 0),
+                0x01bf => {}
+                0x01c0 => self.line_color = color(op),
+                0x01cb => self.line_width = Some(op),
+                0x01d0 | 0x01d1 => self.arrowhead |= op != 0,
                 // fLine (bit 3) is valid when fUsefLine (bit 19) is set.
-                0x01FF if op & (1 << 19) != 0 => self.line = Some(op & (1 << 3) != 0),
-                0x01FF => {}
+                0x01ff if op & (1 << 19) != 0 => self.line = Some(op & (1 << 3) != 0),
+                0x01ff => {}
                 0x0384..=0x0387 => self.wrap_dist[(pid - 0x0384) as usize] = Some(op),
-                0x038F => self.posh = Some(op),
+                0x038f => self.posh = Some(op),
                 0x0390 => self.posrelh = Some(op),
                 0x0391 => self.posv = Some(op),
                 0x0392 => self.posrelv = Some(op),
@@ -482,7 +599,9 @@ pub(crate) fn shape(body: &[u8], budget: &mut usize) -> Sp {
 fn group(body: &[u8], depth: usize, budget: &mut usize) -> Option<Node> {
     let recs = children(body, budget);
     let mut it = recs.iter();
-    let head = it.find(|r| r.typ == rt::SP_CONTAINER).map(|r| shape(r.body, budget))?;
+    let head = it
+        .find(|r| r.typ == rt::SP_CONTAINER)
+        .map(|r| shape(r.body, budget))?;
     let mut members = Vec::new();
     for rec in it {
         if let Some(n) = node(rec, depth + 1, budget) {
@@ -496,7 +615,9 @@ fn group(body: &[u8], depth: usize, budget: &mut usize) -> Option<Node> {
 /// depth cap).
 fn node(rec: &Rec, depth: usize, budget: &mut usize) -> Option<Node> {
     match rec.typ {
-        rt::SP_CONTAINER => Some(shape(rec.body, budget)).filter(|s| !s.deleted()).map(Node::Shape),
+        rt::SP_CONTAINER => Some(shape(rec.body, budget))
+            .filter(|s| !s.deleted())
+            .map(Node::Shape),
         rt::SPGR_CONTAINER if depth < MAX_DEPTH => group(rec.body, depth, budget),
         _ => None,
     }
@@ -517,22 +638,35 @@ pub(crate) struct Content<'a> {
 pub(crate) fn content(blob: &[u8]) -> Content<'_> {
     let mut out = Content::default();
     let mut budget = MAX_RECORDS;
-    let Some((dgg, mut at)) = record(blob) else { return out };
+    let Some((dgg, mut at)) = record(blob) else {
+        return out;
+    };
     if dgg.typ == rt::DGG_CONTAINER {
         for rec in children(dgg.body, &mut budget) {
             if rec.typ == rt::BSTORE_CONTAINER {
-                out.bstore = children(rec.body, &mut budget).into_iter().filter(|r| r.typ == rt::FBSE).map(|r| r.body).take(MAX_BSE).collect();
+                out.bstore = children(rec.body, &mut budget)
+                    .into_iter()
+                    .filter(|r| r.typ == rt::FBSE)
+                    .map(|r| r.body)
+                    .take(MAX_BSE)
+                    .collect();
             }
         }
     }
     for _ in 0..MAX_DRAWINGS {
         let Some(&label) = blob.get(at) else { break };
-        let Some((dg, used)) = blob.get(at + 1..).and_then(record) else { break };
+        let Some((dg, used)) = blob.get(at + 1..).and_then(record) else {
+            break;
+        };
         at = at.saturating_add(1 + used);
         if dg.typ != rt::DG_CONTAINER {
             continue;
         }
-        let into = if label == 0 { &mut out.main } else { &mut out.header };
+        let into = if label == 0 {
+            &mut out.main
+        } else {
+            &mut out.header
+        };
         for rec in children(dg.body, &mut budget) {
             if rec.typ != rt::SPGR_CONTAINER {
                 continue;

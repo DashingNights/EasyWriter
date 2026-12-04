@@ -139,10 +139,5 @@ function SpellMenu() {
 
 /** The belowRibbon slot: the Read Aloud bar and the Alt+F7 menu. */
 export function ProofingBar() {
-  return (
-    <>
-      <ReadAloudBar />
-      <SpellMenu />
-    </>
-  );
+  return <SpellMenu />;
 }

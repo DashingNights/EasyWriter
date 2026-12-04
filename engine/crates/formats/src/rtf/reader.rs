@@ -1,6 +1,9 @@
 use super::date::dttm_to_iso;
 use super::parse::column_grid;
-use super::state::{CellDef, Dest, HeaderFooter, MAX_GROUPS, MAX_REV_AUTHORS, MAX_SECTIONS, Output, PageGeom, SecFmt, St};
+use super::state::{
+    CellDef, Dest, HeaderFooter, MAX_GROUPS, MAX_REV_AUTHORS, MAX_SECTIONS, Output, PageGeom,
+    SecFmt, St,
+};
 use super::styles::{StyleDef, drop_style_formatting, style_fmt};
 use super::{Arc, Cell, FBlock, FTable, HashMap, Inline, Kind, Meta, Para, Rgb, model};
 
@@ -135,7 +138,9 @@ impl Reader {
 
     /// The header or footer group closed: keep what it held and go back to the body.
     pub(super) fn end_header_footer(&mut self) {
-        let Some((_, which, body)) = self.hf.take() else { return };
+        let Some((_, which, body)) = self.hf.take() else {
+            return;
+        };
         if self.para_has || !self.para.inlines.is_empty() {
             self.end_para(false);
         }
@@ -247,7 +252,9 @@ impl Reader {
             }
             _ => {}
         }
-        let Some(mut prev) = self.stack.pop() else { return };
+        let Some(mut prev) = self.stack.pop() else {
+            return;
+        };
         // The end of old formatting read in the body: the formatting it holds is the change's
         // old formatting (nested old-formatting groups only change their parent's copy).
         if let Dest::OldProps(para) = closing
@@ -295,8 +302,16 @@ impl Reader {
     /// The tracked-change mark for `\revtbl` author index `i` and DTTM `dttm`; an index outside
     /// the table is "Unknown".
     pub(super) fn rev_mark(&self, i: i32, dttm: u32) -> model::RevMark {
-        let author = usize::try_from(i).ok().and_then(|i| self.rev_authors.get(i)).cloned().unwrap_or_else(|| "Unknown".to_string());
-        model::RevMark { author, date: dttm_to_iso(dttm).unwrap_or_default(), id: None }
+        let author = usize::try_from(i)
+            .ok()
+            .and_then(|i| self.rev_authors.get(i))
+            .cloned()
+            .unwrap_or_else(|| "Unknown".to_string());
+        model::RevMark {
+            author,
+            date: dttm_to_iso(dttm).unwrap_or_default(),
+            id: None,
+        }
     }
 
     /// `\par` (or `\sect`): end the paragraph, whose mark is tracked as inserted or deleted when the text
@@ -312,19 +327,31 @@ impl Reader {
     pub(super) fn end_para(&mut self, in_cell: bool) {
         let read = std::mem::take(&mut self.para);
         let props = self.para_props(&self.st);
-        let mut p = Para { inlines: read.inlines, mark_ins: read.mark_ins, mark_del: read.mark_del, ..props };
+        let mut p = Para {
+            inlines: read.inlines,
+            mark_ins: read.mark_ins,
+            mark_del: read.mark_del,
+            ..props
+        };
         if p.kind == Kind::Normal && p.inlines.is_empty() && self.rule_pending {
             p.kind = Kind::Rule;
         }
         self.rule_pending = false;
         let c = &self.st.chg_p;
         if let Some(old) = &c.old {
-            p.fmt_change = Some(Box::new(model::FmtChange { mark: self.rev_mark(c.auth, c.date), old: (**old).clone() }));
+            p.fmt_change = Some(Box::new(model::FmtChange {
+                mark: self.rev_mark(c.auth, c.date),
+                old: (**old).clone(),
+            }));
         }
         // Headings, code, titles and quotes keep their style formatting implicit, in the text's
         // formatting and in the formatting before a tracked change alike. The style is the
         // file's when its name gave the kind (not an outline level on another style).
-        let base = if self.style_kind(&self.st) == Some(p.kind) { self.style_base(p.kind, self.st.style) } else { style_fmt(p.kind) };
+        let base = if self.style_kind(&self.st) == Some(p.kind) {
+            self.style_base(p.kind, self.st.style)
+        } else {
+            style_fmt(p.kind)
+        };
         for i in &mut p.inlines {
             if let Inline::Text(_, f) = i {
                 drop_style_formatting(p.kind, &base, f);
@@ -346,7 +373,10 @@ impl Reader {
         self.end_para(true);
         let blocks = std::mem::take(&mut self.cell);
         if self.row.len() < 63 {
-            self.row.push(Cell { blocks, ..Default::default() });
+            self.row.push(Cell {
+                blocks,
+                ..Default::default()
+            });
         }
     }
 
@@ -396,7 +426,10 @@ impl Reader {
         if !self.row.is_empty() || !self.cell.is_empty() {
             if !self.cell.is_empty() {
                 let blocks = std::mem::take(&mut self.cell);
-                self.row.push(Cell { blocks, ..Default::default() });
+                self.row.push(Cell {
+                    blocks,
+                    ..Default::default()
+                });
             }
             self.end_row();
         }
@@ -405,7 +438,11 @@ impl Reader {
             let rights = std::mem::take(&mut self.table_rights);
             let widths = column_grid(&mut rows, &rights);
             // Word draws only the borders the cells name: no grid style, each cell its own.
-            self.body.push(FBlock::Table(FTable { rows, widths, borderless: true }));
+            self.body.push(FBlock::Table(FTable {
+                rows,
+                widths,
+                borderless: true,
+            }));
         }
     }
 }

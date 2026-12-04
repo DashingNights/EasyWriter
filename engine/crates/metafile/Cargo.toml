@@ -1,5 +1,6 @@
-# EasyWriter's crates/metafile with its package fields, dependency versions and lints written out, so the metafile binding
-# (src/vendor/wordcraft-metafile/binding) builds it on its own without the workspace's kurbo features.
+# EasyWriter's crates/metafile with its package fields and dependency versions written out, so the metafile binding
+# (src/vendor/wordcraft-metafile/binding) builds it on its own without the workspace's kurbo features. Its lints are the
+# workspace's.
 [package]
 name = "ew-metafile"
 version = "0.12.0"

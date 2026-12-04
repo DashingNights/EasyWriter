@@ -9,12 +9,21 @@
 //!
 //! Positions ([`Pos`]) name a story, a [`Path`] to a paragraph and a byte offset in it. Paths
 //! compare in document order.
-#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unimplemented,
+    clippy::todo,
+    clippy::unreachable
+)]
 
 pub mod adjust;
 pub mod app;
 pub mod bidi;
 pub mod binding;
+mod blob;
+pub use blob::{BlobRef, blob_hex};
 mod byte_store;
 pub use byte_store::current_key;
 pub mod cfb_file;
@@ -26,6 +35,7 @@ pub mod collate;
 pub mod connector;
 pub mod container;
 pub mod control;
+pub mod couple;
 pub mod edit;
 pub mod effects;
 pub mod encoding;
@@ -46,12 +56,15 @@ pub mod math_latex;
 pub mod math_linear;
 pub mod math_symbols;
 pub mod numbering;
+pub mod numfmt;
 pub mod para;
 pub mod post;
 pub mod props;
 pub mod resolve;
 pub mod section;
+pub mod shape;
 pub mod smart_art;
+pub mod story;
 pub mod styles;
 pub mod symbol_fonts;
 pub mod table;
@@ -74,13 +87,17 @@ pub use table::{Cell, Row, Table};
 
 mod review;
 
-pub use review::{AUTO_TEXT_GALLERY, BuildingBlock, Comment, QUICK_PARTS_GALLERY, Revision, RevisionKind};
+pub use review::{
+    AUTO_TEXT_GALLERY, BuildingBlock, Comment, QUICK_PARTS_GALLERY, Revision, RevisionKind,
+    add_revision_to,
+};
 
 mod block;
 mod compare;
 mod document;
 mod error;
 mod ids;
+mod ids_source;
 mod parts;
 mod position;
 mod schema;
@@ -94,12 +111,20 @@ pub use container::{Container, ContainerRole};
 use document::MediaIndex;
 pub use error::{DocError, Result};
 pub use ids::{Change, Changes, Id, Ids, max_id};
-pub use parts::{MAX_LINKED_BOXES, MAX_TEXT_BOX_INSET, NoteSeparators, Part, PartKind, PermRange, TEXT_BOX_INSET, TextBody, free_id};
+pub use ids_source::{
+    COUNTER_BITS, ClientNo, FileNumbers, IdCounter, IdNumber, IdSource, IdSpan, LAST_NUMBER,
+    LEASE_CAP, OVERDRAFT_TOP, ObjId, REFILL_BELOW,
+};
+pub use parts::{
+    DrawingText, MAX_LINKED_BOXES, MAX_TEXT_BOX_INSET, NoteSeparators, Part, PartKind, PermRange,
+    TEXT_BOX_INSET, TextBody, free_id,
+};
 pub use position::{Path, Pos, StoryRef};
 pub use schema::{READS_AS_IS_SINCE, SCHEMA, SCHEMA_VERSION, refusal, write_block};
 pub use settings::{
-    COMPAT_MODE_CURRENT, CoreProps, CustomProp, DEFAULT_GRID, DEFAULT_HYPHENATION_ZONE, GridShow, LEGACY_COMPAT_MODE, PagePicture, PageRule, Settings,
-    Source, THEME_COLORS, Watermark, WatermarkPicture, Zoom, ZoomFit,
+    COMPAT_MODE_CURRENT, CoreProps, CustomProp, DEFAULT_GRID, DEFAULT_HYPHENATION_ZONE, GridShow,
+    Kinsoku, LEGACY_COMPAT_MODE, PagePicture, PageRule, Settings, SizeLadder, Source, THEME_COLORS,
+    Watermark, WatermarkPicture, Zoom, ZoomFit,
 };
 pub use text_walk::count_words;
 pub(crate) use text_walk::{PARA_WALK_DEPTH, walk_between};
@@ -123,7 +148,10 @@ pub struct Document {
     pub styles: Arc<StyleSheet>,
     pub numbering: Arc<Numbering>,
     pub comments: BTreeMap<u32, Comment>,
-    pub revisions: Vec<Revision>,
+    /// Tracked-change records by key. `CharProps::ins` and `del`, `PropChange::rev` and `NumChange::rev` name a key. Keyed like
+    /// `comments`, so two people adding records at once never share one (collab design 2.1, "Revisions").
+    #[serde(deserialize_with = "review::read_revisions")]
+    pub revisions: BTreeMap<u32, Revision>,
     pub settings: Settings,
     pub core: CoreProps,
     /// Bibliography sources (References › Manage Sources).
@@ -149,6 +177,10 @@ pub struct Document {
     /// by `==`).
     #[serde(skip)]
     media_index: MediaIndex,
+    /// Live co-editing: the ids this copy makes new things with (collab design 2.1). Shared by every copy of the document;
+    /// not part of it (never saved, ignored by `==`).
+    #[serde(skip)]
+    id_source: IdSource,
 }
 
 #[cfg(test)]

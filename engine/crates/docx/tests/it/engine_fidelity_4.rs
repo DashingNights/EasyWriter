@@ -45,7 +45,9 @@ fn pictures(doc: &ew_doc::Document) -> Vec<(bool, Option<String>, f32)> {
         .filter_map(|b| b.as_para())
         .flat_map(|p| p.objects.iter())
         .filter_map(|o| match o {
-            InlineObject::Image { media, w, float, .. } => Some((!media.is_empty(), float.link.clone(), *w)),
+            InlineObject::Image {
+                media, w, float, ..
+            } => Some((!media.is_empty(), float.link.clone(), *w)),
             _ => None,
         })
         .collect()
@@ -62,25 +64,51 @@ fn a_linked_picture_a_frame_and_a_tag_control_survive_open_and_save() {
     ]
     .concat();
     let link = Some(LINK.to_string());
-    let want = vec![(true, link.clone(), 48.0), (false, link.clone(), 48.0), (false, link.clone(), 48.0)];
+    let want = vec![
+        (true, link.clone(), 48.0),
+        (false, link.clone(), 48.0),
+        (false, link.clone(), 48.0),
+    ];
     let doc = ew_docx::read(&package(&body)).unwrap();
-    assert_eq!(pictures(&doc), want, "read: the stored and linked picture, and the two linked only");
+    assert_eq!(
+        pictures(&doc),
+        want,
+        "read: the stored and linked picture, and the two linked only"
+    );
     let saved = ew_docx::write(&doc).unwrap();
     let xml = part(&saved, "word/document.xml");
     assert_eq!(xml.matches("r:link=").count(), 3, "{xml}");
-    assert_eq!(xml.matches("r:embed=").count(), 1, "only the stored picture has data");
-    assert!(part(&saved, "word/_rels/document.xml.rels").contains(&format!(r#"Target="{LINK}" TargetMode="External""#)));
+    assert_eq!(
+        xml.matches("r:embed=").count(),
+        1,
+        "only the stored picture has data"
+    );
+    assert!(
+        part(&saved, "word/_rels/document.xml.rels")
+            .contains(&format!(r#"Target="{LINK}" TargetMode="External""#))
+    );
     let again = ew_docx::read(&saved).unwrap();
     assert_eq!(pictures(&again), want, "read back");
-    let frame = again.body.get(3).and_then(|b| b.as_para()).and_then(|p| p.props.frame.clone()).expect("the frame is kept");
-    assert_eq!((frame.w, frame.x_align.as_deref(), frame.wrap.as_str()), (Some(144.0), Some("right"), "around"));
+    let frame = again
+        .body
+        .get(3)
+        .and_then(|b| b.as_para())
+        .and_then(|p| p.props.frame.clone())
+        .expect("the frame is kept");
+    assert_eq!(
+        (frame.w, frame.x_align.as_deref(), frame.wrap.as_str()),
+        (Some(144.0), Some("right"), "around")
+    );
     let control = again.body.get(4).and_then(|b| b.as_para()).and_then(|p| {
         p.objects.iter().find_map(|o| match o {
             InlineObject::ControlStart { control } => Some(control.clone()),
             _ => None,
         })
     });
-    assert!(control.is_some_and(|c| c.shows_tags() && c.title == "Shown as"), "the control keeps Start/End Tag");
+    assert!(
+        control.is_some_and(|c| c.shows_tags() && c.title == "Shown as"),
+        "the control keeps Start/End Tag"
+    );
 }
 
 /// A frame with no `w:vAnchor` is placed from the margin, as Word places it (the fixture's Word 408: "Frame 5" at `w:y="1441"`
@@ -89,6 +117,12 @@ fn a_linked_picture_a_frame_and_a_tag_control_survive_open_and_save() {
 fn a_frame_without_a_vertical_anchor_is_placed_from_the_margin() {
     let body = r#"<w:p><w:pPr><w:framePr w:w="920" w:wrap="around" w:hAnchor="margin" w:x="8401" w:y="1441"/></w:pPr><w:r><w:t>Frame 5</w:t></w:r></w:p>"#;
     let doc = ew_docx::read(&package(body)).unwrap();
-    let f = doc.body[0].as_para().unwrap().props.frame.clone().expect("a frame");
+    let f = doc.body[0]
+        .as_para()
+        .unwrap()
+        .props
+        .frame
+        .clone()
+        .expect("a frame");
     assert_eq!(f.v_anchor, "margin");
 }

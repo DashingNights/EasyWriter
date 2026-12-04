@@ -47,7 +47,14 @@
 //!   Italian, German), Bulgarian syllable rules, Russian word-division rules, heuristic.
 //!
 //! [`check_text`] checks a paragraph whose runs are in different languages.
-#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unimplemented,
+    clippy::todo,
+    clippy::unreachable
+)]
 
 pub mod affix;
 pub mod bg;
@@ -86,7 +93,11 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Options { ignore_uppercase: true, ignore_numbers: true, ignore_internet: true }
+        Options {
+            ignore_uppercase: true,
+            ignore_numbers: true,
+            ignore_internet: true,
+        }
     }
 }
 
@@ -124,21 +135,28 @@ static DICTIONARY_GENERATION: AtomicU64 = AtomicU64::new(0);
 /// The key a word has in the user dictionary and the Ignore All list: lower case and composed
 /// (NFC), as spelling looks words up ([`composed`]). A word added, ignored, removed or loaded
 /// decomposed (`zqprue\u{301}ba`) is then the same entry as its composed form (`zqpruéba`), and
-/// the other way round (#3562 review).
+/// the other way round.
 fn dictionary_key(w: &str) -> String {
     composed(&w.to_lowercase()).into_owned()
 }
 
 /// Add a word to the user dictionary ("Add to Dictionary"). It applies to every language.
 pub fn add_word(w: &str) {
-    if user_words().write().unwrap_or_else(std::sync::PoisonError::into_inner).insert(dictionary_key(w)) {
+    if user_words()
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(dictionary_key(w))
+    {
         DICTIONARY_GENERATION.fetch_add(1, Ordering::Relaxed);
     }
 }
 
 /// Take a word out of the user dictionary (File › Options › Proofing). Returns whether it was there.
 pub fn remove_word(w: &str) -> bool {
-    let removed = user_words().write().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&dictionary_key(w));
+    let removed = user_words()
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(&dictionary_key(w));
     if removed {
         DICTIONARY_GENERATION.fetch_add(1, Ordering::Relaxed);
     }
@@ -153,7 +171,11 @@ fn ignored_words() -> &'static RwLock<HashSet<String>> {
 /// Ignore a word everywhere until the app closes ("Ignore All"). Unlike [`add_word`] it isn't
 /// part of the user dictionary: it is never listed, saved or loaded, as in Word.
 pub fn ignore_word(w: &str) {
-    if ignored_words().write().unwrap_or_else(std::sync::PoisonError::into_inner).insert(dictionary_key(w)) {
+    if ignored_words()
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(dictionary_key(w))
+    {
         DICTIONARY_GENERATION.fetch_add(1, Ordering::Relaxed);
     }
 }
@@ -205,7 +227,9 @@ pub fn dictionary_load_error(lang: ProofLang) -> Option<String> {
         ProofLang::Hr => "hr_HR",
         ProofLang::Tr => "tr_TR",
         ProofLang::Id => "id_ID",
-        ProofLang::Es | ProofLang::EsMx | ProofLang::Es419 | ProofLang::EsUy => es::dictionary_name(lang),
+        ProofLang::Es | ProofLang::EsMx | ProofLang::Es419 | ProofLang::EsUy => {
+            es::dictionary_name(lang)
+        }
         _ => return None,
     };
     hunspell::load_error(key).map(|(_, reason)| reason)
@@ -221,13 +245,24 @@ pub fn dictionary_generation() -> u64 {
 /// the entries are kept ([`dictionary_key`]).
 pub(crate) fn in_user_dictionary(lower: &str) -> bool {
     let key = composed(lower);
-    user_words().read().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&*key)
-        || ignored_words().read().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&*key)
+    user_words()
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .contains(&*key)
+        || ignored_words()
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(&*key)
 }
 
 /// Words in the user dictionary.
 pub fn user_dictionary() -> Vec<String> {
-    let mut v: Vec<String> = user_words().read().unwrap_or_else(std::sync::PoisonError::into_inner).iter().cloned().collect();
+    let mut v: Vec<String> = user_words()
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .cloned()
+        .collect();
     v.sort();
     v
 }
@@ -247,7 +282,8 @@ pub fn custom_word(w: &str) -> Option<String> {
     let w = w.trim();
     if w.is_empty()
         || w.chars().count() > MAX_CUSTOM_WORD_CHARS
-        || w.chars().any(|c| c.is_whitespace() || c.is_control() || c == char::REPLACEMENT_CHARACTER)
+        || w.chars()
+            .any(|c| c.is_whitespace() || c.is_control() || c == char::REPLACEMENT_CHARACTER)
     {
         return None;
     }
@@ -260,14 +296,24 @@ pub fn custom_word(w: &str) -> Option<String> {
 fn read_dictionary_file(path: &std::path::Path) -> Vec<String> {
     use std::io::Read;
     let mut bytes = Vec::new();
-    let Ok(file) = std::fs::File::open(path) else { return Vec::new() };
+    let Ok(file) = std::fs::File::open(path) else {
+        return Vec::new();
+    };
     // `take` bounds the read itself, so a huge file is never read whole.
-    if file.take(MAX_CUSTOM_FILE_BYTES).read_to_end(&mut bytes).is_err() {
+    if file
+        .take(MAX_CUSTOM_FILE_BYTES)
+        .read_to_end(&mut bytes)
+        .is_err()
+    {
         return Vec::new();
     }
     // Lossy: a cut multi-byte tail becomes U+FFFD and is skipped by validation below,
     // instead of discarding the whole file.
-    String::from_utf8_lossy(&bytes).lines().filter_map(custom_word).take(MAX_CUSTOM_WORDS).collect()
+    String::from_utf8_lossy(&bytes)
+        .lines()
+        .filter_map(custom_word)
+        .take(MAX_CUSTOM_WORDS)
+        .collect()
 }
 
 /// Read custom-dictionary words from a file into the user dictionary (one word per line;
@@ -275,7 +321,9 @@ fn read_dictionary_file(path: &std::path::Path) -> Vec<String> {
 /// never a panic and never an error that stops startup. Returns the words added.
 pub fn load_user_dictionary(path: &std::path::Path) -> Vec<String> {
     let words = read_dictionary_file(path);
-    let mut set = user_words().write().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut set = user_words()
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut added = Vec::new();
     for w in words {
         if set.len() >= MAX_CUSTOM_WORDS {
@@ -301,7 +349,9 @@ pub fn save_user_dictionary(path: &std::path::Path, removed: &[String]) -> std::
     let removed: HashSet<String> = removed.iter().map(|w| dictionary_key(w)).collect();
     let on_disk = read_dictionary_file(path);
     {
-        let mut set = user_words().write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut set = user_words()
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut changed = false;
         for w in on_disk {
             if set.len() >= MAX_CUSTOM_WORDS {
@@ -326,7 +376,10 @@ pub fn save_user_dictionary(path: &std::path::Path, removed: &[String]) -> std::
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir)?;
     }
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "custom-dictionary.txt".into());
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "custom-dictionary.txt".into());
     let tmp = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
     let written = std::fs::write(&tmp, out).and_then(|()| std::fs::rename(&tmp, path));
     if written.is_err() {
@@ -344,7 +397,13 @@ const EXTRA_EN: &str = include_str!("../../../assets/spelling/en-extra.txt");
 
 fn extra_words() -> &'static HashSet<&'static str> {
     static E: OnceLock<HashSet<&str>> = OnceLock::new();
-    E.get_or_init(|| EXTRA_EN.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect())
+    E.get_or_init(|| {
+        EXTRA_EN
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .collect()
+    })
 }
 
 /// A base form in the dictionary or the supplement.
@@ -431,7 +490,9 @@ pub fn missing_dictionary(lang: Option<&str>) -> Option<&'static str> {
 /// but couldn't be read (unsupported `SET` encoding, too large, a parse error). `None` when it
 /// loaded, or when no file exists (then [`missing_dictionary`] names it). Reads the dictionary
 /// once (it is cached afterwards).
-pub fn unreadable_dictionary(lang: Option<&str>) -> Option<(&'static str, std::path::PathBuf, String)> {
+pub fn unreadable_dictionary(
+    lang: Option<&str>,
+) -> Option<(&'static str, std::path::PathBuf, String)> {
     let lang = ProofLang::from_tag(lang);
     let name = dictionary_needed(lang, dictionary_loaded(lang)?)?;
     hunspell::load_error(name).map(|(file, reason)| (name, file, reason))
@@ -487,7 +548,9 @@ pub fn is_correct(word: &str) -> bool {
 /// letters, words with digits (Ignore words that contain numbers), words in capitals
 /// (Ignore words in UPPERCASE) and words in the user dictionary.
 fn accepted_by_options(word: &str, opts: &Options) -> bool {
-    let w = word.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'').trim_matches('\'');
+    let w = word
+        .trim_matches(|c: char| !c.is_alphanumeric() && c != '\'')
+        .trim_matches('\'');
     w.chars().count() <= 1
         || !w.chars().any(char::is_alphabetic)
         || (opts.ignore_numbers && w.chars().any(|c| c.is_ascii_digit()))
@@ -528,7 +591,11 @@ pub fn suggest(word: &str, max: usize) -> Vec<String> {
     let d = dict::Dictionary::en_us();
     let mut scored: Vec<(usize, i64, String)> = Vec::new();
     let target: Vec<char> = lower.chars().collect();
-    for w in d.iter().map(|(w, _)| w).chain(extra_words().iter().copied()) {
+    for w in d
+        .iter()
+        .map(|(w, _)| w)
+        .chain(extra_words().iter().copied())
+    {
         let wn = w.chars().count();
         if wn + 2 < n || wn > n + 2 {
             continue;
@@ -539,8 +606,16 @@ pub fn suggest(word: &str, max: usize) -> Vec<String> {
             scored.push((dist, if same_first { 0 } else { 1 }, w.to_string()));
         }
     }
-    scored.sort_by(|a, b| (a.0, a.1, a.2.len().abs_diff(n)).cmp(&(b.0, b.1, b.2.len().abs_diff(n))).then(a.2.cmp(&b.2)));
-    scored.into_iter().take(max).map(|(_, _, w)| match_case(word, w)).collect()
+    scored.sort_by(|a, b| {
+        (a.0, a.1, a.2.len().abs_diff(n))
+            .cmp(&(b.0, b.1, b.2.len().abs_diff(n)))
+            .then(a.2.cmp(&b.2))
+    });
+    scored
+        .into_iter()
+        .take(max)
+        .map(|(_, _, w)| match_case(word, w))
+        .collect()
 }
 
 /// `w` (lower case) in the case of `word`: all capitals, an initial capital, or as it is.
@@ -551,7 +626,9 @@ fn match_case(word: &str, w: String) -> String {
         w.to_uppercase()
     } else if cap {
         let mut c = w.chars();
-        c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or(w)
+        c.next()
+            .map(|f| f.to_uppercase().chain(c).collect())
+            .unwrap_or(w)
     } else {
         w
     }
@@ -579,7 +656,9 @@ fn english_preferred(lower: &str, lang: ProofLang) -> Option<String> {
 /// (`colour` in American English, `color` in British), plus this dialect's spellings of the
 /// list's words ([`en_variants`]). The user dictionary overrules both.
 fn is_correct_english(word: &str, lang: ProofLang, opts: &Options) -> bool {
-    let w = word.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'').trim_matches('\'');
+    let w = word
+        .trim_matches(|c: char| !c.is_alphanumeric() && c != '\'')
+        .trim_matches('\'');
     if accepted_by_options(w, opts) {
         return true;
     }
@@ -591,7 +670,11 @@ fn is_correct_english(word: &str, lang: ProofLang, opts: &Options) -> bool {
     if parts.iter().any(|p| en_variants::is_foreign(p, lang)) {
         return false;
     }
-    is_correct_with(word, opts) || (!parts.is_empty() && parts.iter().all(|p| known_core(p) || en_variants::known_variant(p, lang, known_core)))
+    is_correct_with(word, opts)
+        || (!parts.is_empty()
+            && parts
+                .iter()
+                .all(|p| known_core(p) || en_variants::known_variant(p, lang, known_core)))
 }
 
 /// Spelling suggestions in the English `lang`: this dialect's spelling first when `word` is the
@@ -652,7 +735,13 @@ fn damerau(a: &[char], b: &str) -> usize {
 pub fn words(text: &str) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     let mut start: Option<usize> = None;
-    let is_w = |c: char| c.is_alphanumeric() || c == '\'' || c == '’' || c == '-' || unicode_normalization::char::is_combining_mark(c);
+    let is_w = |c: char| {
+        c.is_alphanumeric()
+            || c == '\''
+            || c == '’'
+            || c == '-'
+            || unicode_normalization::char::is_combining_mark(c)
+    };
     for (i, c) in text.char_indices() {
         match (start, is_w(c)) {
             (None, true) => start = Some(i),
@@ -720,8 +809,16 @@ fn spelling_issues(text: &str, lang: impl Fn(usize) -> ProofLang, opts: &Options
 fn enclosing_token(text: &str, a: usize, b: usize) -> (usize, usize, bool) {
     // The token starts after the last white-space character, whatever its width (a no-break
     // space is two bytes and an ideographic space is three).
-    let ts = text.get(..a).and_then(|t| t.char_indices().rev().find(|(_, c)| c.is_whitespace())).map(|(i, c)| i + c.len_utf8()).unwrap_or(0);
-    let te = text.get(b..).and_then(|t| t.find(char::is_whitespace)).map(|i| b + i).unwrap_or(text.len());
+    let ts = text
+        .get(..a)
+        .and_then(|t| t.char_indices().rev().find(|(_, c)| c.is_whitespace()))
+        .map(|(i, c)| i + c.len_utf8())
+        .unwrap_or(0);
+    let te = text
+        .get(b..)
+        .and_then(|t| t.find(char::is_whitespace))
+        .map(|i| b + i)
+        .unwrap_or(text.len());
     (ts, te, text.get(ts..te).is_some_and(is_address))
 }
 
@@ -734,10 +831,20 @@ pub(crate) fn is_address(token: &str) -> bool {
 /// The spelling issue of the word at `a..b` of `text`, if it is misspelled in `lang`. Words in
 /// web and e-mail addresses are skipped (unless `opts` says otherwise); `internet` is the
 /// classification of the word's enclosing token, from [`enclosing_token`].
-fn spelling_issue(text: &str, a: usize, b: usize, lang: ProofLang, opts: &Options, internet: bool) -> Option<Issue> {
+fn spelling_issue(
+    text: &str,
+    a: usize,
+    b: usize,
+    lang: ProofLang,
+    opts: &Options,
+    internet: bool,
+) -> Option<Issue> {
     let w = text.get(a..b)?;
     // A word with a Vietnamese-only letter (a name like Nguyễn in English text) isn't English.
-    if (opts.ignore_internet && internet) || (lang.is_english() && vi::is_vietnamese_word(w)) || is_correct_in_with(w, lang, opts) {
+    if (opts.ignore_internet && internet)
+        || (lang.is_english() && vi::is_vietnamese_word(w))
+        || is_correct_in_with(w, lang, opts)
+    {
         return None;
     }
     let message = match lang {
@@ -749,10 +856,19 @@ fn spelling_issue(text: &str, a: usize, b: usize, lang: ProofLang, opts: &Option
         ProofLang::Ru => "Возможна орфографическая ошибка",
         ProofLang::Cs => "Možná pravopisná chyba",
         ProofLang::Id => "Kemungkinan salah eja",
-        ProofLang::Es | ProofLang::EsMx | ProofLang::Es419 | ProofLang::EsUy => "Posible error ortográfico",
+        ProofLang::Es | ProofLang::EsMx | ProofLang::Es419 | ProofLang::EsUy => {
+            "Posible error ortográfico"
+        }
         _ => "Possible spelling mistake",
     };
-    Some(Issue { start: a, end: b, kind: IssueKind::Spelling, message: message.into(), suggestions: Vec::new(), lang })
+    Some(Issue {
+        start: a,
+        end: b,
+        kind: IssueKind::Spelling,
+        message: message.into(),
+        suggestions: Vec::new(),
+        lang,
+    })
 }
 
 /// Is `word` spelled correctly in `lang`? Always true in a language without a dictionary.
@@ -806,7 +922,9 @@ pub fn suggest_in(word: &str, max: usize, lang: ProofLang) -> Vec<String> {
         ProofLang::Ru => ru::suggest(word, max),
         ProofLang::Cs => cs::suggest(word, max),
         ProofLang::Id => id::suggest(word, max),
-        ProofLang::Es | ProofLang::EsMx | ProofLang::Es419 | ProofLang::EsUy => es::suggest(word, max, lang),
+        ProofLang::Es | ProofLang::EsMx | ProofLang::Es419 | ProofLang::EsUy => {
+            es::suggest(word, max, lang)
+        }
         ProofLang::Bg | ProofLang::De | ProofLang::Other => Vec::new(),
     }
 }
@@ -824,7 +942,10 @@ pub fn check_grammar_in(text: &str, lang: ProofLang) -> Vec<Issue> {
 fn grammar_in(text: &str, lang: ProofLang, capital_first: bool) -> Vec<Issue> {
     match lang {
         ProofLang::En => grammar_en(text, capital_first),
-        ProofLang::EnGb | ProofLang::EnCa => grammar_en(text, capital_first).into_iter().map(|i| Issue { lang, ..i }).collect(),
+        ProofLang::EnGb | ProofLang::EnCa => grammar_en(text, capital_first)
+            .into_iter()
+            .map(|i| Issue { lang, ..i })
+            .collect(),
         ProofLang::Pl => pl::grammar::check_with(text, capital_first),
         ProofLang::Hr => hr::grammar::check_with(text, capital_first),
         ProofLang::Pt => pt::grammar::check_with(text, capital_first),
@@ -835,7 +956,9 @@ fn grammar_in(text: &str, lang: ProofLang, capital_first: bool) -> Vec<Issue> {
         ProofLang::Cs => cs::grammar::check(text),
         ProofLang::Id => id::grammar::check(text),
         // Spanish has no sentence-capital rule either.
-        ProofLang::Es | ProofLang::EsMx | ProofLang::Es419 | ProofLang::EsUy => es::grammar::check(text, lang),
+        ProofLang::Es | ProofLang::EsMx | ProofLang::Es419 | ProofLang::EsUy => {
+            es::grammar::check(text, lang)
+        }
         ProofLang::Bg | ProofLang::De | ProofLang::Other => Vec::new(),
     }
 }
@@ -855,9 +978,16 @@ pub fn check_text(text: &str, spans: &[(Range<usize>, ProofLang)]) -> Vec<Issue>
 ///
 /// `list_item` marks a list paragraph: items are often fragments, so the English rule asking for
 /// a capital on the paragraph's first word is off for it (later sentences are still checked).
-pub fn check_text_with(text: &str, spans: &[(Range<usize>, ProofLang)], opts: &Options, grammar: bool, list_item: bool) -> Vec<Issue> {
+pub fn check_text_with(
+    text: &str,
+    spans: &[(Range<usize>, ProofLang)],
+    opts: &Options,
+    grammar: bool,
+    list_item: bool,
+) -> Vec<Issue> {
     // Sorted, empty ones dropped, neighbours of one language merged.
-    let mut sorted: Vec<&(Range<usize>, ProofLang)> = spans.iter().filter(|(r, _)| r.start < r.end).collect();
+    let mut sorted: Vec<&(Range<usize>, ProofLang)> =
+        spans.iter().filter(|(r, _)| r.start < r.end).collect();
     sorted.sort_by_key(|s| s.0.start);
     let mut merged: Vec<(Range<usize>, ProofLang)> = Vec::new();
     for (r, l) in sorted {
@@ -878,7 +1008,10 @@ pub fn check_text_with(text: &str, spans: &[(Range<usize>, ProofLang)], opts: &O
     };
     let lang_at = |i: usize| -> ProofLang {
         let k = merged.partition_point(|(r, _)| r.end <= i);
-        merged.get(k).filter(|(r, _)| r.start <= i).map_or(default, |s| s.1)
+        merged
+            .get(k)
+            .filter(|(r, _)| r.start <= i)
+            .map_or(default, |s| s.1)
     };
     let mut v: Vec<Issue> = spelling_issues(text, lang_at, opts);
     if !grammar {
@@ -918,7 +1051,11 @@ fn grammar_en(text: &str, capital_first: bool) -> Vec<Issue> {
     let ws = words(text);
     for pair in ws.windows(2) {
         let [(a0, b0), (a1, b1)] = pair else { continue };
-        let (Some(w0), Some(w1), Some(gap)) = (text.get(*a0..*b0), text.get(*a1..*b1), text.get(*b0..*a1)) else { continue };
+        let (Some(w0), Some(w1), Some(gap)) =
+            (text.get(*a0..*b0), text.get(*a1..*b1), text.get(*b0..*a1))
+        else {
+            continue;
+        };
         if gap.trim().is_empty()
             && w0.eq_ignore_ascii_case(w1)
             && w0.chars().all(char::is_alphabetic)
@@ -933,7 +1070,11 @@ fn grammar_en(text: &str, capital_first: bool) -> Vec<Issue> {
                 lang: ProofLang::En,
             });
         }
-        if gap == " " && (w0 == "a" || w0 == "A") && w1.chars().next().is_some_and(|c| "aeiouAEIOU".contains(c)) && !starts_consonant_sound(w1) {
+        if gap == " "
+            && (w0 == "a" || w0 == "A")
+            && w1.chars().next().is_some_and(|c| "aeiouAEIOU".contains(c))
+            && !starts_consonant_sound(w1)
+        {
             v.push(Issue {
                 start: *a0,
                 end: *b0,
@@ -945,7 +1086,10 @@ fn grammar_en(text: &str, capital_first: bool) -> Vec<Issue> {
         }
         if gap == " "
             && (w0 == "an" || w0 == "An")
-            && w1.chars().next().is_some_and(|c| c.is_alphabetic() && !"aeiouAEIOUhH".contains(c))
+            && w1
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_alphabetic() && !"aeiouAEIOUhH".contains(c))
             && !w1.chars().all(char::is_uppercase)
         {
             v.push(Issue {
@@ -959,8 +1103,15 @@ fn grammar_en(text: &str, capital_first: bool) -> Vec<Issue> {
         }
     }
     // Space before punctuation; doubled spaces.
-    for (i, _) in text.match_indices(" ,").chain(text.match_indices(" .")).chain(text.match_indices(" ;")) {
-        if text.get(i + 2..).is_some_and(|r| r.starts_with('.') || r.starts_with(',')) {
+    for (i, _) in text
+        .match_indices(" ,")
+        .chain(text.match_indices(" ."))
+        .chain(text.match_indices(" ;"))
+    {
+        if text
+            .get(i + 2..)
+            .is_some_and(|r| r.starts_with('.') || r.starts_with(','))
+        {
             continue; // "..." or numbers like " .5"
         }
         v.push(Issue {
@@ -989,8 +1140,15 @@ fn grammar_en(text: &str, capital_first: bool) -> Vec<Issue> {
     let mut after_end = capital_first;
     for (a, b) in &ws {
         let Some(w) = text.get(*a..*b) else { continue };
-        if after_end && w.chars().next().is_some_and(char::is_lowercase) && w.chars().all(char::is_alphabetic) {
-            let fixed: String = w.chars().next().map(|f| f.to_uppercase().chain(w.chars().skip(1)).collect()).unwrap_or_default();
+        if after_end
+            && w.chars().next().is_some_and(char::is_lowercase)
+            && w.chars().all(char::is_alphabetic)
+        {
+            let fixed: String = w
+                .chars()
+                .next()
+                .map(|f| f.to_uppercase().chain(w.chars().skip(1)).collect())
+                .unwrap_or_default();
             v.push(Issue {
                 start: *a,
                 end: *b,
@@ -1006,7 +1164,9 @@ fn grammar_en(text: &str, capital_first: bool) -> Vec<Issue> {
         // A Unicode ellipsis (U+2026) does not match sentence-ending punctuation either.
         after_end = matches!(punctuation.chars().next(), Some('.' | '!' | '?'))
             && !punctuation.starts_with("..")
-            && punctuation.trim_start_matches(['.', '!', '?', '"', '”', ')']).starts_with(' ');
+            && punctuation
+                .trim_start_matches(['.', '!', '?', '"', '”', ')'])
+                .starts_with(' ');
     }
     v.sort_by_key(|i| i.start);
     v
@@ -1014,7 +1174,11 @@ fn grammar_en(text: &str, capital_first: bool) -> Vec<Issue> {
 
 fn starts_consonant_sound(w: &str) -> bool {
     let l = w.to_lowercase();
-    ["uni", "use", "usu", "eu", "one", "once", "ubiq", "uti", "ure", "uro"].iter().any(|p| l.starts_with(p))
+    [
+        "uni", "use", "usu", "eu", "one", "once", "ubiq", "uti", "ure", "uro",
+    ]
+    .iter()
+    .any(|p| l.starts_with(p))
 }
 
 #[cfg(test)]
@@ -1047,14 +1211,29 @@ mod tests {
             let english = matches!(l, ProofLang::En | ProofLang::EnGb | ProofLang::EnCa);
             assert_eq!(dictionary_needed(l, false).is_some(), !english, "{l:?}");
         }
-        for l in [ProofLang::En, ProofLang::Bg, ProofLang::De, ProofLang::Other] {
+        for l in [
+            ProofLang::En,
+            ProofLang::Bg,
+            ProofLang::De,
+            ProofLang::Other,
+        ] {
             assert_eq!(dictionary_needed(l, false), None);
         }
         // Installed dictionaries and the built-in English list: no hint.
         pl::test_dict::install();
         pt::test_dict::install();
         es::test_dict::install();
-        for tag in [Some("pl-PL"), Some("pt-BR"), Some("es-ES"), Some("es-MX"), Some("es-419"), Some("es-UY"), Some("en-US"), Some("fr-FR"), None] {
+        for tag in [
+            Some("pl-PL"),
+            Some("pt-BR"),
+            Some("es-ES"),
+            Some("es-MX"),
+            Some("es-419"),
+            Some("es-UY"),
+            Some("en-US"),
+            Some("fr-FR"),
+            None,
+        ] {
             assert_eq!(missing_dictionary(tag), None, "{tag:?}");
         }
     }
@@ -1071,8 +1250,11 @@ mod tests {
     /// stays set for the rest of the run for that reason.
     #[test]
     fn dictionaries_folder_is_searched_first() {
-        let _guard = DICTIONARY_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let dir = std::env::temp_dir().join(format!("wc-proof-dictionaries-{}", std::process::id()));
+        let _guard = DICTIONARY_TESTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let dir =
+            std::env::temp_dir().join(format!("wc-proof-dictionaries-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         for (name, aff, dic) in [
             ("pl_PL", pl::test_dict::AFF, pl::test_dict::DIC),
@@ -1090,14 +1272,17 @@ mod tests {
             std::fs::write(dir.join(format!("{name}.aff")), aff).unwrap();
             std::fs::write(dir.join(format!("{name}.dic")), dic).unwrap();
         }
-        // #3252 review: force Russian and Czech to cache whatever they find before the folder is
+        // Force Russian and Czech to cache whatever they find before the folder is
         // set (empty, with no folder and nothing installed on CI), so the folder change below has
         // a stale cache to actually invalidate, not just an untouched `None`.
         ru::dictionary();
         cs::dictionary();
         let before = dictionary_generation();
         set_dictionaries_folder(Some(dir.clone()));
-        assert!(dictionary_generation() > before, "cached checks are dropped");
+        assert!(
+            dictionary_generation() > before,
+            "cached checks are dropped"
+        );
         // Turkish has no test dictionary to put in the folder; Russian, Czech, Indonesian and the Spanishes follow it.
         let found = installed_dictionaries();
         assert_eq!(found.get(4).map(|(lang, _)| *lang), Some(ProofLang::Tr));
@@ -1124,12 +1309,24 @@ mod tests {
         // installed_path() in either module), so neither ever showed up in File › Options ›
         // Proofing, installed or not. Their languages, not their exact path, is what belongs
         // here: unlike the four above, installed_path() for Russian and Czech also reflects
-        // whether install_dictionary() gave one directly (#3252 review), which ru's and cs's own
+        // whether install_dictionary() gave one directly, which ru's and cs's own
         // test modules do, concurrently, in tests of their own — asserting an exact path here
         // would race them for no reason this test needs to care about.
-        assert_eq!(found[5..7].iter().map(|(lang, _)| *lang).collect::<Vec<_>>(), [ProofLang::Ru, ProofLang::Cs], "{found:?}");
-        assert!(is_correct_in("chrząszcz", ProofLang::Pl) && !is_correct_in("chrzonszcz", ProofLang::Pl));
-        assert!(is_correct_in("tenés", ProofLang::EsUy) && !is_correct_in("prueva", ProofLang::EsUy));
+        assert_eq!(
+            found[5..7]
+                .iter()
+                .map(|(lang, _)| *lang)
+                .collect::<Vec<_>>(),
+            [ProofLang::Ru, ProofLang::Cs],
+            "{found:?}"
+        );
+        assert!(
+            is_correct_in("chrząszcz", ProofLang::Pl)
+                && !is_correct_in("chrzonszcz", ProofLang::Pl)
+        );
+        assert!(
+            is_correct_in("tenés", ProofLang::EsUy) && !is_correct_in("prueva", ProofLang::EsUy)
+        );
         assert!(is_correct_in("дом", ProofLang::Ru) && !is_correct_in("дум", ProofLang::Ru));
     }
 
@@ -1154,13 +1351,24 @@ mod tests {
             (ProofLang::Ru, "яблоки и груши"),
         ] {
             let first = text.split(' ').next().unwrap();
-            assert!(grammar(text, lang, true).is_empty(), "{lang:?} list item: {:?}", grammar(text, lang, true));
-            assert_eq!(grammar(text, lang, false), [first], "{lang:?} plain paragraph");
+            assert!(
+                grammar(text, lang, true).is_empty(),
+                "{lang:?} list item: {:?}",
+                grammar(text, lang, true)
+            );
+            assert_eq!(
+                grammar(text, lang, false),
+                [first],
+                "{lang:?} plain paragraph"
+            );
         }
         assert_eq!(grammar("hello world.", ProofLang::En, false), ["hello"]);
         // Later sentences in a list item are still checked.
         assert_eq!(grammar("item one. then two", ProofLang::En, true), ["then"]);
-        assert_eq!(grammar("elma ve armut. sonra kiraz", ProofLang::Tr, true), ["sonra"]);
+        assert_eq!(
+            grammar("elma ve armut. sonra kiraz", ProofLang::Tr, true),
+            ["sonra"]
+        );
     }
 
     #[test]
@@ -1200,7 +1408,13 @@ mod tests {
     /// #1694: `-ically` adverbs come from their `-ic` adjective (specific → specifically).
     #[test]
     fn ically_adverbs_are_known() {
-        for w in ["specifically", "scientifically", "automatically", "dramatically", "Specifically"] {
+        for w in [
+            "specifically",
+            "scientifically",
+            "automatically",
+            "dramatically",
+            "Specifically",
+        ] {
             assert!(is_correct(w), "{w}");
         }
         for w in ["specificaly", "specifcally", "zzzically"] {
@@ -1208,11 +1422,16 @@ mod tests {
         }
     }
 
-    /// #1694 review: only `-ic` adjectives take `-ally`; other known words (dictionary or
+    /// Only `-ic` adjectives take `-ally`; other known words (dictionary or
     /// supplement) don't.
     #[test]
     fn non_ic_words_do_not_take_ally() {
-        for (base, wrong) in [("desktop", "desktopally"), ("house", "houseally"), ("final", "finalally"), ("green", "greenally")] {
+        for (base, wrong) in [
+            ("desktop", "desktopally"),
+            ("house", "houseally"),
+            ("final", "finalally"),
+            ("green", "greenally"),
+        ] {
             assert!(is_correct(base), "{base}");
             assert!(!is_correct(wrong), "{wrong}");
         }
@@ -1249,7 +1468,11 @@ mod tests {
         for w in ["dekstop", "laptp", "dowload", "spreadshet"] {
             assert!(!is_correct(w), "{w}");
         }
-        assert!(suggest("dekstop", 5).contains(&"desktop".to_string()), "{:?}", suggest("dekstop", 5));
+        assert!(
+            suggest("dekstop", 5).contains(&"desktop".to_string()),
+            "{:?}",
+            suggest("dekstop", 5)
+        );
         assert!(check_spelling("My desktop and laptop download email online.").is_empty());
     }
 
@@ -1290,13 +1513,33 @@ mod tests {
         }
         let text = "The programme honoured her rigour and prioritised colourful, paediatric care.";
         for lang in [ProofLang::EnGb, ProofLang::EnCa] {
-            let flagged: Vec<&str> = check_spelling_in(text, lang).iter().map(|i| &text[i.start..i.end]).collect();
-            let expect: &[&str] = if lang == ProofLang::EnCa { &["prioritised"] } else { &[] };
+            let flagged: Vec<&str> = check_spelling_in(text, lang)
+                .iter()
+                .map(|i| &text[i.start..i.end])
+                .collect();
+            let expect: &[&str] = if lang == ProofLang::EnCa {
+                &["prioritised"]
+            } else {
+                &[]
+            };
             assert_eq!(flagged, expect, "{lang:?}");
         }
         // American English flags the British spellings (#1281).
-        let flagged: Vec<&str> = check_spelling(text).iter().map(|i| &text[i.start..i.end]).collect();
-        assert_eq!(flagged, ["programme", "honoured", "rigour", "prioritised", "colourful", "paediatric"]);
+        let flagged: Vec<&str> = check_spelling(text)
+            .iter()
+            .map(|i| &text[i.start..i.end])
+            .collect();
+        assert_eq!(
+            flagged,
+            [
+                "programme",
+                "honoured",
+                "rigour",
+                "prioritised",
+                "colourful",
+                "paediatric"
+            ]
+        );
     }
 
     /// Each English accepts its own spellings and flags the other dialect's, suggesting its own
@@ -1363,32 +1606,86 @@ mod tests {
             assert_eq!(is_correct_in(w, us), in_us, "en-US: {w}");
             assert_eq!(is_correct_in(w, ca), in_ca, "en-CA: {w}");
             assert_eq!(is_correct_in(w, gb), in_gb, "en-GB: {w}");
-            assert_eq!(is_correct_for(w, Some("en-AU")), in_gb, "en-AU follows British spelling: {w}");
+            assert_eq!(
+                is_correct_for(w, Some("en-AU")),
+                in_gb,
+                "en-AU follows British spelling: {w}"
+            );
         }
         // The dialect's own spelling comes first, in the word's case.
-        assert_eq!(suggest_in("colour", 5, us).first().map(String::as_str), Some("color"));
-        assert_eq!(suggest_in("Colours", 5, us).first().map(String::as_str), Some("Colors"));
-        assert_eq!(suggest_in("color", 5, gb).first().map(String::as_str), Some("colour"));
-        assert_eq!(suggest_in("organisation", 5, us).first().map(String::as_str), Some("organization"));
-        assert_eq!(suggest_in("organisation", 5, ca).first().map(String::as_str), Some("organization"));
-        assert_eq!(suggest_in("analyze", 5, gb).first().map(String::as_str), Some("analyse"));
-        assert_eq!(suggest_in("CENTER", 5, gb).first().map(String::as_str), Some("CENTRE"));
-        assert_eq!(suggest_in("colour's", 5, us).first().map(String::as_str), Some("color's"));
-        assert_eq!(suggest_in("colour-blind", 5, us).first().map(String::as_str), Some("color-blind"));
+        assert_eq!(
+            suggest_in("colour", 5, us).first().map(String::as_str),
+            Some("color")
+        );
+        assert_eq!(
+            suggest_in("Colours", 5, us).first().map(String::as_str),
+            Some("Colors")
+        );
+        assert_eq!(
+            suggest_in("color", 5, gb).first().map(String::as_str),
+            Some("colour")
+        );
+        assert_eq!(
+            suggest_in("organisation", 5, us)
+                .first()
+                .map(String::as_str),
+            Some("organization")
+        );
+        assert_eq!(
+            suggest_in("organisation", 5, ca)
+                .first()
+                .map(String::as_str),
+            Some("organization")
+        );
+        assert_eq!(
+            suggest_in("analyze", 5, gb).first().map(String::as_str),
+            Some("analyse")
+        );
+        assert_eq!(
+            suggest_in("CENTER", 5, gb).first().map(String::as_str),
+            Some("CENTRE")
+        );
+        assert_eq!(
+            suggest_in("colour's", 5, us).first().map(String::as_str),
+            Some("color's")
+        );
+        assert_eq!(
+            suggest_in("colour-blind", 5, us)
+                .first()
+                .map(String::as_str),
+            Some("color-blind")
+        );
         // Shared suggestions come in the dialect's spelling, never the other one's.
         let gb_sugg = suggest_in("colouur", 8, gb);
-        assert!(gb_sugg.contains(&"colour".to_string()) && !gb_sugg.contains(&"color".to_string()), "{gb_sugg:?}");
+        assert!(
+            gb_sugg.contains(&"colour".to_string()) && !gb_sugg.contains(&"color".to_string()),
+            "{gb_sugg:?}"
+        );
         let us_sugg = suggest_in("colouur", 8, us);
-        assert!(us_sugg.contains(&"color".to_string()) && !us_sugg.contains(&"colour".to_string()), "{us_sugg:?}");
+        assert!(
+            us_sugg.contains(&"color".to_string()) && !us_sugg.contains(&"colour".to_string()),
+            "{us_sugg:?}"
+        );
         // A word in the user dictionary is right in every English.
         add_word("zzcolourzz");
         assert!(is_correct_in("zzcolourzz", us));
         // Issues carry the dialect, so suggestions on demand come from the same one.
         let issues = check_text("The color is nice.", &[(0..18, gb)]);
         assert_eq!(issues.len(), 1, "{issues:?}");
-        assert_eq!((issues[0].lang, &"The color is nice."[issues[0].start..issues[0].end]), (gb, "color"));
+        assert_eq!(
+            (
+                issues[0].lang,
+                &"The color is nice."[issues[0].start..issues[0].end]
+            ),
+            (gb, "color")
+        );
         let grammar = check_text("the colour is nice.", &[(0..19, gb)]);
-        assert!(grammar.iter().any(|i| i.kind == IssueKind::Grammar && i.lang == gb), "{grammar:?}");
+        assert!(
+            grammar
+                .iter()
+                .any(|i| i.kind == IssueKind::Grammar && i.lang == gb),
+            "{grammar:?}"
+        );
     }
 
     /// The words #40 (folded into #1281) reported as flagged in British English, with their
@@ -1432,9 +1729,19 @@ mod tests {
             assert_eq!(is_correct_in(w, gb), in_gb, "en-GB: {w}");
         }
         let text = "The judgement on the defence licence put the programme in the catalogue.";
-        assert!(check_spelling_in(text, gb).is_empty(), "{:?}", check_spelling_in(text, gb));
-        assert_eq!(suggest_in("licences", 5, us).first().map(String::as_str), Some("licenses"));
-        assert_eq!(suggest_in("programmes", 5, us).first().map(String::as_str), Some("programs"));
+        assert!(
+            check_spelling_in(text, gb).is_empty(),
+            "{:?}",
+            check_spelling_in(text, gb)
+        );
+        assert_eq!(
+            suggest_in("licences", 5, us).first().map(String::as_str),
+            Some("licenses")
+        );
+        assert_eq!(
+            suggest_in("programmes", 5, us).first().map(String::as_str),
+            Some("programs")
+        );
     }
 
     /// More British spellings that must stay right in en-GB and en-AU (#1281): -re, single l, ae,
@@ -1469,13 +1776,20 @@ mod tests {
             assert!(is_correct_in(w, gb), "en-GB: {w}");
         }
         let text = "The wilful knight took the sceptre to fulfil his enrolment, paid the instalment and read the encyclopaedia.";
-        assert!(check_spelling_in(text, gb).is_empty(), "{:?}", check_spelling_in(text, gb));
+        assert!(
+            check_spelling_in(text, gb).is_empty(),
+            "{:?}",
+            check_spelling_in(text, gb)
+        );
     }
 
     #[test]
     fn user_dictionary_accepts_the_other_dialects_spelling() {
         add_word("savour");
-        assert!(is_correct_in("savour", ProofLang::En), "a word the user added is never flagged");
+        assert!(
+            is_correct_in("savour", ProofLang::En),
+            "a word the user added is never flagged"
+        );
         assert!(!is_correct_in("savor", ProofLang::EnGb));
         remove_word("savour");
         assert!(!is_correct_in("savour", ProofLang::En));
@@ -1483,10 +1797,21 @@ mod tests {
 
     #[test]
     fn supplement_is_sorted_lowercase() {
-        let words: Vec<&str> = EXTRA_EN.lines().filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
+        let words: Vec<&str> = EXTRA_EN
+            .lines()
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .collect();
         assert!(words.len() > 100);
-        assert!(words.windows(2).all(|p| p[0] < p[1]), "not sorted / duplicate");
-        assert!(words.iter().all(|w| w.chars().all(|c| c.is_lowercase() || c == '\'' || c == '-')), "not lowercase");
+        assert!(
+            words.windows(2).all(|p| p[0] < p[1]),
+            "not sorted / duplicate"
+        );
+        assert!(
+            words
+                .iter()
+                .all(|w| w.chars().all(|c| c.is_lowercase() || c == '\'' || c == '-')),
+            "not lowercase"
+        );
     }
 
     #[test]
@@ -1502,10 +1827,19 @@ mod tests {
         // #1335: one whitespace-delimited token, however punctuation splits it, has one
         // web/e-mail classification, shared by all its words.
         let t = "zxq@mail.example.com,blorp;qwirpy wugwug";
-        let bad: Vec<&str> = check_spelling(t).iter().map(|i| &t[i.start..i.end]).collect();
+        let bad: Vec<&str> = check_spelling(t)
+            .iter()
+            .map(|i| &t[i.start..i.end])
+            .collect();
         assert_eq!(bad, vec!["wugwug"]);
-        let opts = Options { ignore_internet: false, ..Options::default() };
-        let bad: Vec<&str> = check_spelling_with(t, &opts).iter().map(|i| &t[i.start..i.end]).collect();
+        let opts = Options {
+            ignore_internet: false,
+            ..Options::default()
+        };
+        let bad: Vec<&str> = check_spelling_with(t, &opts)
+            .iter()
+            .map(|i| &t[i.start..i.end])
+            .collect();
         assert_eq!(bad.first(), Some(&"zxq"), "{bad:?}");
         assert!(bad.contains(&"qwirpy"), "{bad:?}");
         assert_eq!(bad.last(), Some(&"wugwug"), "{bad:?}");
@@ -1516,11 +1850,25 @@ mod tests {
         // A web or e-mail address after a no-break space or an ideographic space is skipped,
         // as it is after a plain space.
         let t = "see\u{a0}https://xyzq.example/blorp and\u{3000}www.qwirpy.example or\u{a0}zxq@mail.example wugwug";
-        let bad: Vec<&str> = check_spelling(t).iter().map(|i| &t[i.start..i.end]).collect();
+        let bad: Vec<&str> = check_spelling(t)
+            .iter()
+            .map(|i| &t[i.start..i.end])
+            .collect();
         assert_eq!(bad, vec!["wugwug"]);
-        let opts = Options { ignore_internet: false, ..Options::default() };
-        let bad: Vec<&str> = check_spelling_with(t, &opts).iter().map(|i| &t[i.start..i.end]).collect();
-        assert!(["xyzq", "blorp", "qwirpy", "zxq", "wugwug"].iter().all(|w| bad.contains(w)), "{bad:?}");
+        let opts = Options {
+            ignore_internet: false,
+            ..Options::default()
+        };
+        let bad: Vec<&str> = check_spelling_with(t, &opts)
+            .iter()
+            .map(|i| &t[i.start..i.end])
+            .collect();
+        assert!(
+            ["xyzq", "blorp", "qwirpy", "zxq", "wugwug"]
+                .iter()
+                .all(|w| bad.contains(w)),
+            "{bad:?}"
+        );
     }
 
     #[test]
@@ -1543,9 +1891,18 @@ mod tests {
         let t = (0..2000).map(word).collect::<Vec<_>>().join(",");
         assert_eq!(check_spelling(&t).len(), 2000);
         assert_eq!(check_spelling_in(&t, ProofLang::En).len(), 2000);
-        let opts = Options { ignore_internet: false, ..Options::default() };
+        let opts = Options {
+            ignore_internet: false,
+            ..Options::default()
+        };
         assert_eq!(check_spelling_with(&t, &opts).len(), 2000);
-        assert_eq!(check_text(&t, &[]).into_iter().filter(|i| i.kind == IssueKind::Spelling).count(), 2000);
+        assert_eq!(
+            check_text(&t, &[])
+                .into_iter()
+                .filter(|i| i.kind == IssueKind::Spelling)
+                .count(),
+            2000
+        );
     }
 
     #[test]
@@ -1559,7 +1916,11 @@ mod tests {
         assert!(msgs.iter().any(|m| m.contains("space before")), "{msgs:?}");
         assert!(msgs.iter().any(|m| m.contains("Capitalize")), "{msgs:?}");
         assert!(msgs.iter().any(|m| m.contains("Extra space")), "{msgs:?}");
-        assert!(check_grammar("A university is an hour away.").is_empty(), "{:?}", check_grammar("A university is an hour away."));
+        assert!(
+            check_grammar("A university is an hour away.").is_empty(),
+            "{:?}",
+            check_grammar("A university is an hour away.")
+        );
     }
 
     #[test]
@@ -1571,14 +1932,23 @@ mod tests {
             "I saw... \"a figure\" right outside.",
             "I saw… “a figure” right outside.",
         ] {
-            let capitals: Vec<_> =
-                check_grammar(text).into_iter().filter(|issue| issue.message == "Capitalize the first word of a sentence").collect();
+            let capitals: Vec<_> = check_grammar(text)
+                .into_iter()
+                .filter(|issue| issue.message == "Capitalize the first word of a sentence")
+                .collect();
             assert!(capitals.is_empty(), "{text}: {capitals:?}");
         }
 
-        for text in ["I saw. a figure.", "I saw! a figure.", "I saw? a figure.", "I saw.\" a figure."] {
-            let capitals: Vec<_> =
-                check_grammar(text).into_iter().filter(|issue| issue.message == "Capitalize the first word of a sentence").collect();
+        for text in [
+            "I saw. a figure.",
+            "I saw! a figure.",
+            "I saw? a figure.",
+            "I saw.\" a figure.",
+        ] {
+            let capitals: Vec<_> = check_grammar(text)
+                .into_iter()
+                .filter(|issue| issue.message == "Capitalize the first word of a sentence")
+                .collect();
             assert_eq!(capitals.len(), 1, "{text}: {capitals:?}");
             assert_eq!(capitals[0].suggestions, ["A"], "{text}");
         }
@@ -1594,8 +1964,11 @@ mod tests {
     /// #40: the user dictionary survives a save and a fresh load.
     #[test]
     fn user_dictionary_persists_through_a_file() {
-        let _guard = DICTIONARY_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let dir = std::env::temp_dir().join(format!("wc-dict-{}-{}", std::process::id(), "persist"));
+        let _guard = DICTIONARY_TESTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let dir =
+            std::env::temp_dir().join(format!("wc-dict-{}-{}", std::process::id(), "persist"));
         let _ = std::fs::remove_dir_all(&dir);
         // The folder is created on the first save.
         let path = dir.join("sub/custom-dictionary.txt");
@@ -1603,9 +1976,16 @@ mod tests {
         add_word("zxqpersisttwo");
         save_user_dictionary(&path, &[]).expect("save works");
         let saved = std::fs::read_to_string(&path).unwrap();
-        assert!(saved.lines().any(|w| w == "zxqpersistone") && saved.lines().any(|w| w == "zxqpersisttwo"), "{saved}");
+        assert!(
+            saved.lines().any(|w| w == "zxqpersistone")
+                && saved.lines().any(|w| w == "zxqpersisttwo"),
+            "{saved}"
+        );
         // Written atomically: no temporary file is left beside it.
-        let names: Vec<_> = std::fs::read_dir(dir.join("sub")).unwrap().map(|e| e.unwrap().file_name()).collect();
+        let names: Vec<_> = std::fs::read_dir(dir.join("sub"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
         assert_eq!(names, ["custom-dictionary.txt"]);
         remove_word("zxqpersistone");
         assert!(!is_correct("zxqpersistone"));
@@ -1617,7 +1997,8 @@ mod tests {
     /// #40: a hostile file is capped: invalid lines are skipped, and only the first megabyte is read.
     #[test]
     fn hostile_dictionary_files_are_capped() {
-        let dir = std::env::temp_dir().join(format!("wc-dict-{}-{}", std::process::id(), "hostile"));
+        let dir =
+            std::env::temp_dir().join(format!("wc-dict-{}-{}", std::process::id(), "hostile"));
         let _ = std::fs::create_dir_all(&dir);
         let path = dir.join("custom-dictionary.txt");
         let mut hostile = vec![0xff, 0xfe, b'\n'];
@@ -1629,9 +2010,21 @@ mod tests {
         hostile.extend(b"zxqhostilepastcap\n");
         std::fs::write(&path, &hostile).unwrap();
         let added = load_user_dictionary(&path);
-        assert!(added.contains(&"zxqhostileok".to_string()) && added.contains(&"zxqhostiletrim".to_string()), "{added:?}");
-        assert!(!added.iter().any(|w| w.contains("space") || w.contains("bell") || w.chars().count() > MAX_CUSTOM_WORD_CHARS), "{added:?}");
-        assert!(!is_correct("zxqhostilepastcap"), "the file is read only up to the cap");
+        assert!(
+            added.contains(&"zxqhostileok".to_string())
+                && added.contains(&"zxqhostiletrim".to_string()),
+            "{added:?}"
+        );
+        assert!(
+            !added.iter().any(|w| w.contains("space")
+                || w.contains("bell")
+                || w.chars().count() > MAX_CUSTOM_WORD_CHARS),
+            "{added:?}"
+        );
+        assert!(
+            !is_correct("zxqhostilepastcap"),
+            "the file is read only up to the cap"
+        );
         assert_eq!(read_dictionary_file(&path).len(), 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1646,9 +2039,15 @@ mod tests {
         add_word("zxqmergemine");
         save_user_dictionary(&path, &["zxqmergegone".to_string()]).unwrap();
         let saved = std::fs::read_to_string(&path).unwrap();
-        assert!(saved.lines().any(|w| w == "zxqmergeother"), "the other process's word is kept: {saved}");
+        assert!(
+            saved.lines().any(|w| w == "zxqmergeother"),
+            "the other process's word is kept: {saved}"
+        );
         assert!(saved.lines().any(|w| w == "zxqmergemine"), "{saved}");
-        assert!(!saved.lines().any(|w| w == "zxqmergegone"), "a removed word stays out: {saved}");
+        assert!(
+            !saved.lines().any(|w| w == "zxqmergegone"),
+            "a removed word stays out: {saved}"
+        );
         assert!(is_correct("zxqmergeother") && !is_correct("zxqmergegone"));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1665,10 +2064,21 @@ mod tests {
     #[test]
     fn custom_words_are_single_short_words() {
         assert_eq!(custom_word("  Hello "), Some("hello".into()));
-        for bad in ["", "   ", "two words", "tab\tbed", "bell\u{7}", "bad\u{FFFD}", &"x".repeat(MAX_CUSTOM_WORD_CHARS + 1)] {
+        for bad in [
+            "",
+            "   ",
+            "two words",
+            "tab\tbed",
+            "bell\u{7}",
+            "bad\u{FFFD}",
+            &"x".repeat(MAX_CUSTOM_WORD_CHARS + 1),
+        ] {
             assert_eq!(custom_word(bad), None, "{bad:?}");
         }
-        assert!(custom_word(&"é".repeat(MAX_CUSTOM_WORD_CHARS)).is_some(), "the cap counts characters, not bytes");
+        assert!(
+            custom_word(&"é".repeat(MAX_CUSTOM_WORD_CHARS)).is_some(),
+            "the cap counts characters, not bytes"
+        );
     }
 
     /// #40: a missing file loads as empty, never an error.
@@ -1683,20 +2093,39 @@ mod tests {
     /// and skipped otherwise.
     #[test]
     fn dictionary_lang_tags() {
-        for l in [None, Some(""), Some("  "), Some("en"), Some("en-US"), Some("en-GB"), Some("EN-us"), Some("en_US")] {
+        for l in [
+            None,
+            Some(""),
+            Some("  "),
+            Some("en"),
+            Some("en-US"),
+            Some("en-GB"),
+            Some("EN-us"),
+            Some("en_US"),
+        ] {
             assert!(has_dictionary(l), "{l:?}");
         }
-        for l in [Some("lt-LT"), Some("fr-FR"), Some("de"), Some("uk"), Some("-US"), Some("e")] {
+        for l in [
+            Some("lt-LT"),
+            Some("fr-FR"),
+            Some("de"),
+            Some("uk"),
+            Some("-US"),
+            Some("e"),
+        ] {
             assert!(!has_dictionary(l), "{l:?}");
         }
         // The gate follows the dictionaries, not English: every proofed language is proofed.
         for d in ProofLang::PROOFED.map(ProofLang::code) {
             assert!(has_dictionary(Some(d)), "{d}");
-            assert!(has_dictionary(Some(&format!("{}-XX", d.to_ascii_uppercase()))), "{d}");
+            assert!(
+                has_dictionary(Some(&format!("{}-XX", d.to_ascii_uppercase()))),
+                "{d}"
+            );
         }
     }
 
-    /// Combining marks stay in their word (#3562 review): a decomposed word is one word, with the
+    /// Combining marks stay in their word: a decomposed word is one word, with the
     /// byte range of what was typed, and it is checked as its composed form in every language.
     #[test]
     fn decomposed_words_stay_whole() {
@@ -1705,29 +2134,47 @@ mod tests {
         assert_eq!(ws, ["tambie\u{301}n", "cafe\u{301}", "\u{301}x"]);
         assert_eq!(words("tambie\u{301}n"), [(0, 9)]);
         assert_eq!(&*composed("tambie\u{301}n"), "también");
-        assert!(matches!(composed("también"), std::borrow::Cow::Borrowed(_)) && matches!(composed("plain"), std::borrow::Cow::Borrowed(_)));
+        assert!(
+            matches!(composed("también"), std::borrow::Cow::Borrowed(_))
+                && matches!(composed("plain"), std::borrow::Cow::Borrowed(_))
+        );
         pt::test_dict::install();
-        assert!(is_correct_in("corac\u{327}a\u{303}o", ProofLang::Pt), "Portuguese gets the same composition");
+        assert!(
+            is_correct_in("corac\u{327}a\u{303}o", ProofLang::Pt),
+            "Portuguese gets the same composition"
+        );
     }
 
-    /// #3562 review: Add to Dictionary, Ignore All, removal and the dictionary file use the same
+    /// Add to Dictionary, Ignore All, removal and the dictionary file use the same
     /// composed key as spelling, so a word added or ignored decomposed is accepted in both forms,
     /// an NFD entry in a saved file loads (and saves) composed, and either form removes it.
     #[test]
     fn user_dictionary_and_ignore_all_match_both_normalization_forms() {
-        let _guard = DICTIONARY_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _guard = DICTIONARY_TESTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         es::test_dict::install();
         let es = ProofLang::Es;
         let (nfd, nfc) = ("zqprue\u{301}ba", "zqpruéba");
         let text = format!("esto {nfd}");
         let issues = check_text(&text, &[(0..text.len(), es)]);
-        assert_eq!(issues.iter().map(|i| (i.start, i.end)).collect::<Vec<_>>(), [(5, text.len())], "flagged at the typed bytes");
+        assert_eq!(
+            issues.iter().map(|i| (i.start, i.end)).collect::<Vec<_>>(),
+            [(5, text.len())],
+            "flagged at the typed bytes"
+        );
         assert!(!is_correct_in(nfc, es));
         add_word(nfd);
         assert!(is_correct_in(nfd, es) && is_correct_in(nfc, es));
         assert!(check_text(&text, &[(0..text.len(), es)]).is_empty());
-        assert!(user_dictionary().contains(&nfc.to_string()) && !user_dictionary().contains(&nfd.to_string()));
-        assert!(remove_word(nfc), "the composed form removes the entry added decomposed");
+        assert!(
+            user_dictionary().contains(&nfc.to_string())
+                && !user_dictionary().contains(&nfd.to_string())
+        );
+        assert!(
+            remove_word(nfc),
+            "the composed form removes the entry added decomposed"
+        );
         assert!(!is_correct_in(nfd, es) && !is_correct_in(nfc, es));
         // Ignore All, either way round.
         ignore_word("zqigno\u{301}ro");
@@ -1735,18 +2182,33 @@ mod tests {
         ignore_word("zqcallé");
         assert!(is_correct_in("zqcalle\u{301}", es));
         // A dictionary file with a decomposed entry loads composed and is saved composed.
-        let path = std::env::temp_dir().join(format!("wc-nfd-dictionary-{}.txt", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("wc-nfd-dictionary-{}.txt", std::process::id()));
         std::fs::write(&path, "zqguarda\u{301}do\nzqotra\n").unwrap();
         let added = load_user_dictionary(&path);
-        assert!(added.contains(&"zqguardádo".to_string()) && !added.iter().any(|w| w.contains('\u{301}')), "{added:?}");
+        assert!(
+            added.contains(&"zqguardádo".to_string())
+                && !added.iter().any(|w| w.contains('\u{301}')),
+            "{added:?}"
+        );
         assert!(is_correct_in("zqguardádo", es) && is_correct_in("zqguarda\u{301}do", es));
         save_user_dictionary(&path, &["zqotra".to_string()]).unwrap();
         let saved = std::fs::read_to_string(&path).unwrap();
-        assert!(saved.lines().any(|l| l == "zqguardádo") && !saved.contains('\u{301}') && !saved.lines().any(|l| l == "zqotra"), "{saved}");
+        assert!(
+            saved.lines().any(|l| l == "zqguardádo")
+                && !saved.contains('\u{301}')
+                && !saved.lines().any(|l| l == "zqotra"),
+            "{saved}"
+        );
         // Removing the decomposed form takes out the composed entry, and the file follows.
         assert!(remove_word("zqguarda\u{301}do"));
         save_user_dictionary(&path, &["zqguarda\u{301}do".to_string()]).unwrap();
-        assert!(!std::fs::read_to_string(&path).unwrap().lines().any(|l| l == "zqguardádo"));
+        assert!(
+            !std::fs::read_to_string(&path)
+                .unwrap()
+                .lines()
+                .any(|l| l == "zqguardádo")
+        );
         assert!(!is_correct_in("zqguardádo", es));
         let _ = std::fs::remove_file(&path);
     }
@@ -1758,8 +2220,14 @@ mod tests {
             assert!(is_correct_for(w, Some("lt-LT")), "{w}");
             assert!(is_correct_for(w, Some("fr-FR")), "{w}");
         }
-        assert!(!is_correct_for("helo", Some("en-US")), "English typos still flagged");
-        assert!(!is_correct_for("helo", None), "default language still proofed");
+        assert!(
+            !is_correct_for("helo", Some("en-US")),
+            "English typos still flagged"
+        );
+        assert!(
+            !is_correct_for("helo", None),
+            "default language still proofed"
+        );
         assert!(is_correct_for("hello", Some("en-US")));
     }
 
@@ -1767,41 +2235,86 @@ mod tests {
     #[test]
     fn ignore_options_decide_what_is_checked() {
         let t = "SENTENSE helo2 www.exampel.org";
-        let bad = |o: Options| check_spelling_with(t, &o).iter().map(|i| t[i.start..i.end].to_string()).collect::<Vec<_>>();
-        assert!(bad(Options::default()).is_empty(), "Word's defaults skip all three");
-        let all = Options { ignore_uppercase: false, ignore_numbers: false, ignore_internet: false };
+        let bad = |o: Options| {
+            check_spelling_with(t, &o)
+                .iter()
+                .map(|i| t[i.start..i.end].to_string())
+                .collect::<Vec<_>>()
+        };
+        assert!(
+            bad(Options::default()).is_empty(),
+            "Word's defaults skip all three"
+        );
+        let all = Options {
+            ignore_uppercase: false,
+            ignore_numbers: false,
+            ignore_internet: false,
+        };
         assert_eq!(bad(all), ["SENTENSE", "helo2", "www", "exampel"]);
-        assert_eq!(bad(Options { ignore_uppercase: false, ..Options::default() }), ["SENTENSE"]);
-        assert!(is_correct_with("NASA", &all), "capitals that are a word stay correct");
+        assert_eq!(
+            bad(Options {
+                ignore_uppercase: false,
+                ..Options::default()
+            }),
+            ["SENTENSE"]
+        );
+        assert!(
+            is_correct_with("NASA", &all),
+            "capitals that are a word stay correct"
+        );
     }
 
     #[test]
     fn hyphenation() {
         let l = hyphen::Limits::default();
-        assert!(hyphen::hyphenate_word("hyphenation", &l).matches('-').count() >= 2);
+        assert!(
+            hyphen::hyphenate_word("hyphenation", &l)
+                .matches('-')
+                .count()
+                >= 2
+        );
     }
 
     fn flagged(t: &str, v: &[Issue]) -> Vec<String> {
-        v.iter().filter(|i| i.kind == IssueKind::Spelling).map(|i| t[i.start..i.end].to_string()).collect()
+        v.iter()
+            .filter(|i| i.kind == IssueKind::Spelling)
+            .map(|i| t[i.start..i.end].to_string())
+            .collect()
     }
 
     #[test]
     fn each_language_uses_its_own_tools() {
         pl::test_dict::install();
         let pl = "Zażółć gęślą jaźń, chrząszcz brzmi w trzcinie.";
-        assert!(check_spelling_in(pl, ProofLang::Pl).is_empty(), "{:?}", check_spelling_in(pl, ProofLang::Pl));
-        assert!(check_spelling_in(pl, ProofLang::En).len() >= 3, "Polish words are English misspellings");
+        assert!(
+            check_spelling_in(pl, ProofLang::Pl).is_empty(),
+            "{:?}",
+            check_spelling_in(pl, ProofLang::Pl)
+        );
+        assert!(
+            check_spelling_in(pl, ProofLang::En).len() >= 3,
+            "Polish words are English misspellings"
+        );
         assert!(check_spelling_in("Nous écrivons en français.", ProofLang::Other).is_empty());
         assert!(check_grammar_in("this is is wrong", ProofLang::Other).is_empty());
-        assert!(is_correct_in("anything", ProofLang::Other) && suggest_in("xyzzy", 5, ProofLang::Other).is_empty());
+        assert!(
+            is_correct_in("anything", ProofLang::Other)
+                && suggest_in("xyzzy", 5, ProofLang::Other).is_empty()
+        );
         let v = check_spelling_in("Płynie żeka.", ProofLang::Pl);
         assert_eq!(flagged("Płynie żeka.", &v), ["żeka"]);
-        assert_eq!((v[0].lang, v[0].message.as_str()), (ProofLang::Pl, "Możliwy błąd pisowni"));
+        assert_eq!(
+            (v[0].lang, v[0].message.as_str()),
+            (ProofLang::Pl, "Możliwy błąd pisowni")
+        );
         assert!(suggest_in("żeka", 5, ProofLang::Pl).contains(&"rzeka".to_string()));
         assert!(suggest_in("recieve", 5, ProofLang::En).contains(&"receive".to_string()));
         // Polish grammar speaks Polish and has no English a/an rule.
         let g = check_grammar_in("Wiem że to jest a apple.", ProofLang::Pl);
-        assert!(g.iter().any(|i| i.message == "Brak przecinka przed „że”"), "{g:?}");
+        assert!(
+            g.iter().any(|i| i.message == "Brak przecinka przed „że”"),
+            "{g:?}"
+        );
         assert!(!g.iter().any(|i| i.message.contains("\"an\"")), "{g:?}");
     }
 
@@ -1809,11 +2322,21 @@ mod tests {
     fn italian_uses_its_own_tools() {
         it::test_dict::install();
         let it = "La città vecchia ha un bel caffè in piazza.";
-        assert!(check_spelling_in(it, ProofLang::It).is_empty(), "{:?}", check_spelling_in(it, ProofLang::It));
-        assert!(check_spelling_in(it, ProofLang::En).len() >= 3, "Italian words are English misspellings");
+        assert!(
+            check_spelling_in(it, ProofLang::It).is_empty(),
+            "{:?}",
+            check_spelling_in(it, ProofLang::It)
+        );
+        assert!(
+            check_spelling_in(it, ProofLang::En).len() >= 3,
+            "Italian words are English misspellings"
+        );
         let v = check_spelling_in("Vado a Roma con lbiro.", ProofLang::It);
         assert_eq!(flagged("Vado a Roma con lbiro.", &v), ["lbiro"]);
-        assert_eq!((v[0].lang, v[0].message.as_str()), (ProofLang::It, "Possibile errore di ortografia"));
+        assert_eq!(
+            (v[0].lang, v[0].message.as_str()),
+            (ProofLang::It, "Possibile errore di ortografia")
+        );
         assert!(suggest_in("caffe", 5, ProofLang::It).contains(&"caffè".to_string()));
         // Italian grammar speaks Italian and has no English a/an rule.
         let g = check_grammar_in("questo questo è un test", ProofLang::It);
@@ -1826,17 +2349,38 @@ mod tests {
         // A Polish paragraph quoting English: English spelling and rules inside the quote only.
         let t = "Napisał „the quick brown fox is is here” i poszedł spać, bo żeka wylała.";
         let (a, b) = (t.find("the").unwrap(), t.find('”').unwrap());
-        let spans = [(0..a, ProofLang::Pl), (a..b, ProofLang::En), (b..t.len(), ProofLang::Pl)];
+        let spans = [
+            (0..a, ProofLang::Pl),
+            (a..b, ProofLang::En),
+            (b..t.len(), ProofLang::Pl),
+        ];
         let v = check_text(t, &spans);
         assert_eq!(flagged(t, &v), ["żeka"], "{v:?}");
         let rep = v.iter().find(|i| i.kind == IssueKind::Grammar).unwrap();
-        assert_eq!((rep.lang, rep.message.as_str()), (ProofLang::En, "Repeated word: \"is\""), "{v:?}");
+        assert_eq!(
+            (rep.lang, rep.message.as_str()),
+            (ProofLang::En, "Repeated word: \"is\""),
+            "{v:?}"
+        );
         // The English rules don't run over the Polish text (no "Capitalize" for the lower-case
         // Polish words), and the Polish rules don't run over the English quote.
-        assert!(v.iter().all(|i| i.lang == ProofLang::Pl || (a..b).contains(&i.start)), "{v:?}");
+        assert!(
+            v.iter()
+                .all(|i| i.lang == ProofLang::Pl || (a..b).contains(&i.start)),
+            "{v:?}"
+        );
         // Text outside every span is English; no spans at all is English.
-        assert_eq!(flagged("helo świat", &check_text("helo świat", &[])), ["helo", "świat"]);
-        assert_eq!(flagged("helo świat", &check_text("helo świat", &[(5..12, ProofLang::Pl)])), ["helo"]);
+        assert_eq!(
+            flagged("helo świat", &check_text("helo świat", &[])),
+            ["helo", "świat"]
+        );
+        assert_eq!(
+            flagged(
+                "helo świat",
+                &check_text("helo świat", &[(5..12, ProofLang::Pl)])
+            ),
+            ["helo"]
+        );
         // A language without tools: nothing flagged there.
         assert!(check_text("Bonjour mes amis", &[(0..16, ProofLang::Other)]).is_empty());
         // Portuguese checks in their span only, with the Portuguese message.
@@ -1844,13 +2388,21 @@ mod tests {
         let t = "Ele disse que coraçao e frequencia existem.";
         let v = check_text(t, &[(0..t.len(), ProofLang::Pt)]);
         assert_eq!(flagged(t, &v), ["coraçao", "frequencia"], "{v:?}");
-        assert!(v.iter().all(|i| i.lang == ProofLang::Pt && i.message == "Possível erro de ortografia"), "{v:?}");
+        assert!(
+            v.iter()
+                .all(|i| i.lang == ProofLang::Pt && i.message == "Possível erro de ortografia"),
+            "{v:?}"
+        );
         // Italian checks in its span only, with the Italian message.
         it::test_dict::install();
         let t = "Vado a Roma con lbiro e caffe.";
         let v = check_text(t, &[(0..t.len(), ProofLang::It)]);
         assert_eq!(flagged(t, &v), ["lbiro", "caffe"], "{v:?}");
-        assert!(v.iter().all(|i| i.lang == ProofLang::It && i.message == "Possibile errore di ortografia"), "{v:?}");
+        assert!(
+            v.iter()
+                .all(|i| i.lang == ProofLang::It && i.message == "Possibile errore di ortografia"),
+            "{v:?}"
+        );
     }
 
     proptest::proptest! {

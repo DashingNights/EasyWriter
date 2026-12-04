@@ -73,13 +73,24 @@ pub fn anchors(doc: &Document) -> Vec<(u32, Pos)> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for path in doc.para_paths(StoryRef::Body) {
-        let Some(p) = doc.para(StoryRef::Body, &path) else { continue };
+        let Some(p) = doc.para(StoryRef::Body, &path) else {
+            continue;
+        };
         for off in p.object_offsets() {
-            let Some(InlineObject::CommentStart { id }) = p.object_at(off) else { continue };
+            let Some(InlineObject::CommentStart { id }) = p.object_at(off) else {
+                continue;
+            };
             if !doc.comments.contains_key(id) || root(doc, *id) != *id || !seen.insert(*id) {
                 continue;
             }
-            out.push((*id, Pos { story: StoryRef::Body, path: path.clone(), off }));
+            out.push((
+                *id,
+                Pos {
+                    story: StoryRef::Body,
+                    path: path.clone(),
+                    off,
+                },
+            ));
             if out.len() >= MAX_BALLOONS {
                 return out;
             }
@@ -124,8 +135,12 @@ pub(crate) fn add(ctx: &mut Ctx, lay: &mut DocLayout) {
     // The comment authors in order of first appearance (for their colours), once for every card.
     let authors = author_order(doc.comments.values().map(|c| c.author.as_str()));
     for (id, pos) in anchors {
-        let Some(caret) = lay.caret_on(&pos, 0) else { continue };
-        let Some(c) = doc.comments.get(&id) else { continue };
+        let Some(caret) = lay.caret_on(&pos, 0) else {
+            continue;
+        };
+        let Some(c) = doc.comments.get(&id) else {
+            continue;
+        };
         let color = revision_color(authors.get(c.author.as_str()).copied().unwrap_or(0));
         let mut thread = vec![id];
         thread.extend(threads.get(&id).into_iter().flatten().copied());
@@ -133,27 +148,57 @@ pub(crate) fn add(ctx: &mut Ctx, lay: &mut DocLayout) {
         let mut items = Vec::new();
         let mut y = PAD;
         for (k, cid) in thread.iter().enumerate() {
-            let Some(cm) = doc.comments.get(cid) else { continue };
+            let Some(cm) = doc.comments.get(cid) else {
+                continue;
+            };
             let story = StoryRef::Part(cm.part);
             if k > 0 {
                 // A reply starts: a hairline between it and what it answers.
                 y += 3.0;
-                let border = Border { style: BorderStyle::Single, width: 0.25, color: Some(Rgb(0xC8, 0xC8, 0xC8)), space: 0.0 };
-                items.push(Placed::Rule { x0: x, y0: y, x1: x + inner, y1: y, border });
+                let border = Border {
+                    style: BorderStyle::Single,
+                    width: 0.25,
+                    color: Some(Rgb(0xc8, 0xc8, 0xc8)),
+                    space: 0.0,
+                };
+                items.push(Placed::Rule {
+                    x0: x,
+                    y0: y,
+                    x1: x + inner,
+                    y1: y,
+                    border,
+                });
                 y += 3.0;
             }
             // Who wrote it, in their colour.
             let head = Paragraph::with_text(
                 author_name(&cm.author),
-                CharProps { bold: Some(true), size: Some(9.0), color: Some(TextColor::Rgb(color)), ..Default::default() },
+                CharProps {
+                    bold: Some(true),
+                    size: Some(9.0),
+                    color: Some(TextColor::Rgb(color)),
+                    ..Default::default()
+                },
             );
             let pl = ctx.para_labelled(&head, inner, None, &[], None);
             let lead = pl.lines.first().map_or(0.0, |l| l.top.max(0.0));
-            push_para(&mut items, (story, &[HEADER_PATH]), &pl, (0, pl.lines.len()), (x, y + lead), inner, Edges::own(&pl, 0, pl.lines.len()));
+            push_para(
+                &mut items,
+                (story, &[HEADER_PATH]),
+                &pl,
+                (0, pl.lines.len()),
+                (x, y + lead),
+                inner,
+                Edges::own(&pl, 0, pl.lines.len()),
+            );
             y += pl.height + 2.0;
             // The comment itself, as written (its own formatting).
             if let Some(part) = doc.parts.get(&cm.part) {
-                let BoxLayout { items: body, height, .. } = layout_box(ctx, BoxInput::other(story, &part.blocks, inner, 1, None));
+                let BoxLayout {
+                    items: body,
+                    height,
+                    ..
+                } = layout_box(ctx, BoxInput::other(story, &part.blocks, inner, 1, None));
                 for mut it in body {
                     it.translate(x, y);
                     items.push(it);
@@ -161,7 +206,14 @@ pub(crate) fn add(ctx: &mut Ctx, lay: &mut DocLayout) {
                 y += height;
             }
         }
-        cards.push(Card { page: caret.page, ax: caret.x, ay: caret.top + caret.height, items, h: y + PAD, color });
+        cards.push(Card {
+            page: caret.page,
+            ax: caret.x,
+            ay: caret.top + caret.height,
+            items,
+            h: y + PAD,
+            color,
+        });
     }
     // Every page gets the markup area, so the pages keep one size.
     let widths: Vec<f32> = lay.pages.iter().map(|p| p.w).collect();
@@ -174,7 +226,9 @@ pub(crate) fn add(ctx: &mut Ctx, lay: &mut DocLayout) {
         by_page.entry(c.page).or_default().push(c);
     }
     for (pi, mut list) in by_page {
-        let (Some(page), Some(&pw)) = (lay.pages.get_mut(pi), widths.get(pi)) else { continue };
+        let (Some(page), Some(&pw)) = (lay.pages.get_mut(pi), widths.get(pi)) else {
+            continue;
+        };
         list.sort_by(|a, b| a.ay.total_cmp(&b.ay).then(a.ax.total_cmp(&b.ax)));
         let (top_min, bottom) = (EDGE, (page.h - EDGE).max(EDGE + MIN_CARD));
         // Each card as near its anchor as the ones above allow; then pushed up from the page
@@ -203,19 +257,57 @@ pub(crate) fn add(ctx: &mut Ctx, lay: &mut DocLayout) {
                 break;
             }
             let avail = bottom - top;
-            let (items, h) = if c.h > avail { (fit_box(c.items, avail - PAD), avail) } else { (c.items, c.h) };
+            let (items, h) = if c.h > avail {
+                (fit_box(c.items, avail - PAD), avail)
+            } else {
+                (c.items, c.h)
+            };
             next = top + h + GAP;
-            let line = |style, width: f32| Border { style, width, color: Some(c.color), space: 0.0 };
+            let line = |style, width: f32| Border {
+                style,
+                width,
+                color: Some(c.color),
+                space: 0.0,
+            };
             // Leader: along the text from the anchor to the page edge, then to the card.
-            page.items.push(Placed::Rule { x0: c.ax, y0: c.ay, x1: pw, y1: c.ay, border: line(BorderStyle::Dashed, 0.5) });
-            page.items.push(Placed::Rule { x0: pw, y0: c.ay, x1: x0, y1: top + 8.0, border: line(BorderStyle::Single, 0.5) });
+            page.items.push(Placed::Rule {
+                x0: c.ax,
+                y0: c.ay,
+                x1: pw,
+                y1: c.ay,
+                border: line(BorderStyle::Dashed, 0.5),
+            });
+            page.items.push(Placed::Rule {
+                x0: pw,
+                y0: c.ay,
+                x1: x0,
+                y1: top + 8.0,
+                border: line(BorderStyle::Single, 0.5),
+            });
             // The card: white, outlined and striped in the author's colour.
             let card = Rect::new(x0, top, card_w, h);
-            page.items.push(Placed::Fill { rect: card, color: Rgb(0xFF, 0xFF, 0xFF) });
-            page.items.push(Placed::Fill { rect: Rect::new(x0, top, STRIPE, h), color: c.color });
+            page.items.push(Placed::Fill {
+                rect: card,
+                color: Rgb(0xff, 0xff, 0xff),
+            });
+            page.items.push(Placed::Fill {
+                rect: Rect::new(x0, top, STRIPE, h),
+                color: c.color,
+            });
             let (l, r, b) = (card.x, card.right(), card.bottom());
-            for (ax, ay, bx, by) in [(l, top, r, top), (r, top, r, b), (l, b, r, b), (l, top, l, b)] {
-                page.items.push(Placed::Rule { x0: ax, y0: ay, x1: bx, y1: by, border: line(BorderStyle::Single, 0.5) });
+            for (ax, ay, bx, by) in [
+                (l, top, r, top),
+                (r, top, r, b),
+                (l, b, r, b),
+                (l, top, l, b),
+            ] {
+                page.items.push(Placed::Rule {
+                    x0: ax,
+                    y0: ay,
+                    x1: bx,
+                    y1: by,
+                    border: line(BorderStyle::Single, 0.5),
+                });
             }
             for mut it in items {
                 it.translate(x0, top);

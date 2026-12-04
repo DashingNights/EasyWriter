@@ -5,15 +5,30 @@ use super::{Arg, C, ColJc, Ctx, FracKind, MItem, MNode, glyph_bounds};
 impl Ctx {
     /// Limits under and over `base` (centred), spaced as for big operators (`big`) or as
     /// accents-like limits.
-    pub(super) fn limits(&self, base: Bx, under: Option<Bx>, over: Option<Bx>, ic: f32, st: St, big: bool) -> Bx {
-        let w = base.w.max(under.as_ref().map_or(0.0, |b| b.w)).max(over.as_ref().map_or(0.0, |b| b.w));
-        let mut out = Bx { w, ..Default::default() };
+    pub(super) fn limits(
+        &self,
+        base: Bx,
+        under: Option<Bx>,
+        over: Option<Bx>,
+        ic: f32,
+        st: St,
+        big: bool,
+    ) -> Bx {
+        let w = base
+            .w
+            .max(under.as_ref().map_or(0.0, |b| b.w))
+            .max(over.as_ref().map_or(0.0, |b| b.w));
+        let mut out = Bx {
+            w,
+            ..Default::default()
+        };
         let (ba, bd) = (base.a, base.d);
         let bw = base.w;
         out.put(base, (w - bw) / 2.0, 0.0);
         if let Some(o) = over {
             let rise = if big {
-                self.k(C::UpperLimitBaselineRiseMin, st).max(self.k(C::UpperLimitGapMin, st) + o.d)
+                self.k(C::UpperLimitBaselineRiseMin, st)
+                    .max(self.k(C::UpperLimitGapMin, st) + o.d)
             } else {
                 self.k(C::UpperLimitGapMin, st) + o.d
             };
@@ -22,7 +37,8 @@ impl Ctx {
         }
         if let Some(u) = under {
             let drop = if big {
-                self.k(C::LowerLimitBaselineDropMin, st).max(self.k(C::LowerLimitGapMin, st) + u.a)
+                self.k(C::LowerLimitBaselineDropMin, st)
+                    .max(self.k(C::LowerLimitGapMin, st) + u.a)
             } else {
                 self.k(C::LowerLimitGapMin, st) + u.a
             };
@@ -41,7 +57,10 @@ impl Ctx {
         let (bw, bd) = (b.w, b.d);
         let mut out = self.attach(b, None, sup, st, false);
         if let Some(s) = sub {
-            let v = self.k(C::SubscriptShiftDown, st).max(s.a - self.k(C::SubscriptTopMax, st)).max(bd + self.k(C::SubscriptBaselineDropMin, st));
+            let v = self
+                .k(C::SubscriptShiftDown, st)
+                .max(s.a - self.k(C::SubscriptTopMax, st))
+                .max(bd + self.k(C::SubscriptBaselineDropMin, st));
             let x = (bw - ic).max(0.0);
             let sw = s.w;
             out.put(s, x, -v);
@@ -51,22 +70,38 @@ impl Ctx {
     }
 
     /// Sub/superscripts after `base`. `char_base`: the base is a single character (no baseline drop).
-    pub(super) fn attach(&self, base: Bx, sub: Option<Bx>, sup: Option<Bx>, st: St, char_base: bool) -> Bx {
+    pub(super) fn attach(
+        &self,
+        base: Bx,
+        sub: Option<Bx>,
+        sup: Option<Bx>,
+        st: St,
+        char_base: bool,
+    ) -> Bx {
         let (bw, ba, bd, ic) = (base.w, base.a, base.d, base.ic);
         let (first, last) = (base.first, base.last);
-        let mut out = Bx { w: bw, ..Default::default() };
+        let mut out = Bx {
+            w: bw,
+            ..Default::default()
+        };
         out.put(base, 0.0, 0.0);
         let mut u = 0.0f32;
         let mut v = 0.0f32;
         if let Some(p) = &sup {
-            let shift = if st.cramped { self.k(C::SuperscriptShiftUpCramped, st) } else { self.k(C::SuperscriptShiftUp, st) };
+            let shift = if st.cramped {
+                self.k(C::SuperscriptShiftUpCramped, st)
+            } else {
+                self.k(C::SuperscriptShiftUp, st)
+            };
             u = shift.max(p.d + self.k(C::SuperscriptBottomMin, st));
             if !char_base {
                 u = u.max(ba - self.k(C::SuperscriptBaselineDropMax, st));
             }
         }
         if let Some(b) = &sub {
-            v = self.k(C::SubscriptShiftDown, st).max(b.a - self.k(C::SubscriptTopMax, st));
+            v = self
+                .k(C::SubscriptShiftDown, st)
+                .max(b.a - self.k(C::SubscriptTopMax, st));
             if !char_base {
                 v = v.max(bd + self.k(C::SubscriptBaselineDropMin, st));
             }
@@ -101,13 +136,29 @@ impl Ctx {
         out
     }
 
-    pub(super) fn frac(&mut self, kind: FracKind, num: &[MNode], den: &[MNode], st: St, d: usize) -> Bx {
+    pub(super) fn frac(
+        &mut self,
+        kind: FracKind,
+        num: &[MNode],
+        den: &[MNode],
+        st: St,
+        d: usize,
+    ) -> Bx {
         let em = self.em(st);
         match kind {
             FracKind::Linear => {
                 let n = self.sub(0, num, st, d);
                 let dn = self.sub(1, den, st, d);
-                let slash = self.glyphs(self.face, "/", self.size(st), st.level, self.color, (false, false)).cls(Cls::Ord);
+                let slash = self
+                    .glyphs(
+                        self.face,
+                        "/",
+                        self.size(st),
+                        st.level,
+                        self.color,
+                        (false, false),
+                    )
+                    .cls(Cls::Ord);
                 hcat(vec![n, slash, dn])
             }
             FracKind::Skewed => {
@@ -117,16 +168,31 @@ impl Ctx {
                 let slash = self.glyphs(self.face, "\u{2044}", size, 0, self.color, (false, false));
                 let gap = self.k(C::SkewedFractionHorizontalGap, st) / 2.0;
                 let (nw, sw) = (n.w, slash.w);
-                let mut out = Bx { w: n.w + gap + slash.w + gap + dn.w, ..Default::default() };
+                let mut out = Bx {
+                    w: n.w + gap + slash.w + gap + dn.w,
+                    ..Default::default()
+                };
                 let up = self.axis(st) + self.k(C::SkewedFractionVerticalGap, st) / 2.0;
                 out.put(n, 0.0, up.max(0.0));
                 out.put(slash, nw + gap, 0.0);
-                out.put(dn, nw + gap + sw + gap, -self.k(C::SkewedFractionVerticalGap, st) / 2.0);
+                out.put(
+                    dn,
+                    nw + gap + sw + gap,
+                    -self.k(C::SkewedFractionVerticalGap, st) / 2.0,
+                );
                 out
             }
             FracKind::Bar | FracKind::NoBar => {
                 let cs = st.frac();
-                let n = self.sub(0, num, St { cramped: st.cramped, ..cs }, d);
+                let n = self.sub(
+                    0,
+                    num,
+                    St {
+                        cramped: st.cramped,
+                        ..cs
+                    },
+                    d,
+                );
                 let dn = self.sub(1, den, cs.cramp(), d);
                 let axis = self.axis(st);
                 let (u, v) = if kind == FracKind::Bar {
@@ -146,7 +212,10 @@ impl Ctx {
                             self.k(C::FractionDenominatorGapMin, st),
                         )
                     };
-                    (su.max(gn + t / 2.0 + axis + n.d), sd.max(gd + t / 2.0 - axis + dn.a))
+                    (
+                        su.max(gn + t / 2.0 + axis + n.d),
+                        sd.max(gd + t / 2.0 - axis + dn.a),
+                    )
                 } else {
                     let (mut su, mut sd, gap) = if st.display {
                         (
@@ -155,7 +224,11 @@ impl Ctx {
                             self.k(C::StackDisplayStyleGapMin, st),
                         )
                     } else {
-                        (self.k(C::StackTopShiftUp, st), self.k(C::StackBottomShiftDown, st), self.k(C::StackGapMin, st))
+                        (
+                            self.k(C::StackTopShiftUp, st),
+                            self.k(C::StackBottomShiftDown, st),
+                            self.k(C::StackGapMin, st),
+                        )
                     };
                     let g = (su - n.d) - (dn.a - sd);
                     if g < gap {
@@ -167,7 +240,10 @@ impl Ctx {
                 let pad = em * 0.08;
                 let w = n.w.max(dn.w) + 2.0 * pad;
                 let (nw, dw) = (n.w, dn.w);
-                let mut out = Bx { w, ..Default::default() };
+                let mut out = Bx {
+                    w,
+                    ..Default::default()
+                };
                 out.put(n, (w - nw) / 2.0, u);
                 out.put(dn, (w - dw) / 2.0, -v);
                 if kind == FracKind::Bar {
@@ -179,11 +255,22 @@ impl Ctx {
         }
     }
 
-    pub(super) fn radical(&mut self, deg: &[MNode], deg_hide: bool, e: &[MNode], st: St, d: usize) -> Bx {
+    pub(super) fn radical(
+        &mut self,
+        deg: &[MNode],
+        deg_hide: bool,
+        e: &[MNode],
+        st: St,
+        d: usize,
+    ) -> Bx {
         let b = self.sub(1, e, st.cramp(), d);
         let size = self.size(st);
         let t = self.k(C::RadicalRuleThickness, st).max(0.4);
-        let mut gap = if st.display { self.k(C::RadicalDisplayStyleVerticalGap, st) } else { self.k(C::RadicalVerticalGap, st) };
+        let mut gap = if st.display {
+            self.k(C::RadicalDisplayStyleVerticalGap, st)
+        } else {
+            self.k(C::RadicalVerticalGap, st)
+        };
         let target = b.a + b.d + gap + t;
         let gid = self.face.glyph_for('√');
         let g = self.stretch_v(gid, target, size).unwrap_or_else(|| {
@@ -199,16 +286,34 @@ impl Ctx {
         let top = b.a + gap + t;
         let dy = top - g.a;
         let (ga, gd, gw) = (g.a, g.d, g.w);
-        let mut sign = Bx { w: gw, ..Default::default() };
+        let mut sign = Bx {
+            w: gw,
+            ..Default::default()
+        };
         sign.put(g, 0.0, dy);
         // Degree.
         let mut x0 = 0.0f32;
         let mut out = Bx::default();
         if !deg_hide {
-            let db = self.sub(0, deg, St { level: (st.level + 2).min(2), display: false, cramped: true, upright: st.upright }, d);
+            let db = self.sub(
+                0,
+                deg,
+                St {
+                    level: (st.level + 2).min(2),
+                    display: false,
+                    cramped: true,
+                    upright: st.upright,
+                },
+                d,
+            );
             let kb = self.k(C::RadicalKernBeforeDegree, st);
             let ka = self.k(C::RadicalKernAfterDegree, st);
-            let raise = self.t.as_ref().map_or(60.0, |t| t.radical_degree_bottom_raise_percent) / 100.0 * (ga + gd);
+            let raise = self
+                .t
+                .as_ref()
+                .map_or(60.0, |t| t.radical_degree_bottom_raise_percent)
+                / 100.0
+                * (ga + gd);
             let y = (dy - gd) + raise;
             let dw = db.w;
             out.put(db, kb, y);
@@ -230,7 +335,10 @@ impl Ctx {
         // Overline-style accents are rules.
         if matches!(chr, '\u{305}' | '\u{AF}' | '\u{304}' | '\u{203E}') {
             let (w, a) = (b.w, b.a);
-            let mut out = Bx { w, ..Default::default() };
+            let mut out = Bx {
+                w,
+                ..Default::default()
+            };
             let (f, l) = (b.first, b.last);
             out.put(b, 0.0, 0.0);
             let t = self.k(C::OverbarRuleThickness, st).max(0.4);
@@ -242,10 +350,13 @@ impl Ctx {
         }
         let gid = self.face.glyph_for(chr);
         // Combining marks have no advance: compare the base with the accent's ink.
-        let ink = glyph_bounds(&self.face, gid).map(|(x0, _, x1, _)| (x1 - x0) * size / self.upem).unwrap_or(0.0);
+        let ink = glyph_bounds(&self.face, gid)
+            .map(|(x0, _, x1, _)| (x1 - x0) * size / self.upem)
+            .unwrap_or(0.0);
         let narrow = gid != 0 && b.w <= ink * 1.2;
         let mut acc = if wide_accent(chr) && gid != 0 && !narrow {
-            self.stretch_h(gid, b.w, size).unwrap_or_else(|| self.glyph_id(gid, size, color))
+            self.stretch_h(gid, b.w, size)
+                .unwrap_or_else(|| self.glyph_id(gid, size, color))
         } else if gid != 0 {
             self.glyph_id(gid, size, color)
         } else {
@@ -263,7 +374,9 @@ impl Ctx {
             match single {
                 Some(g) => match self.t.as_ref().and_then(|t| t.top_accent.get(&g).copied()) {
                     Some(v) => v * k,
-                    None => glyph_bounds(&self.face, g).map(|(x0, _, x1, _)| (x0 + x1) / 2.0 * k).unwrap_or(acc.w / 2.0),
+                    None => glyph_bounds(&self.face, g)
+                        .map(|(x0, _, x1, _)| (x0 + x1) / 2.0 * k)
+                        .unwrap_or(acc.w / 2.0),
                 },
                 None => acc.w / 2.0,
             }
@@ -273,7 +386,10 @@ impl Ctx {
         let raise = (b.a - abh).max(0.0);
         let (f, l, w, ic) = (b.first, b.last, b.w, b.ic);
         let glyph = b.glyph;
-        let mut out = Bx { w, ..Default::default() };
+        let mut out = Bx {
+            w,
+            ..Default::default()
+        };
         out.put(b, 0.0, 0.0);
         let mut x = base_x - acc_x;
         if x < 0.0 && acc.w > w {

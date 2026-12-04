@@ -25,8 +25,7 @@ use hmac::Mac;
 use sha2::Digest;
 use zeroize::Zeroizing;
 
-use crate::DocxError;
-use crate::xml;
+use crate::{DocxError, xml};
 
 /// The spin count Word uses, and EasyWriter writes.
 pub const DEFAULT_SPIN_COUNT: u32 = 100_000;
@@ -57,8 +56,8 @@ const F_CRYPTO_API: u32 = 0x04;
 const F_EXTERNAL: u32 = 0x10;
 const F_AES: u32 = 0x20;
 const STANDARD_FLAGS: u32 = F_CRYPTO_API | F_AES;
-const ALG_AES_128: u32 = 0x660E;
-const ALG_AES_192: u32 = 0x660F;
+const ALG_AES_128: u32 = 0x660e;
+const ALG_AES_192: u32 = 0x660f;
 const ALG_AES_256: u32 = 0x6610;
 const ALG_SHA1: u32 = 0x8004;
 const PROV_RSA_AES: u32 = 0x18;
@@ -66,7 +65,7 @@ const STANDARD_SPIN_COUNT: u32 = 50_000;
 const SHA1_SIZE: usize = 20;
 
 /// An OLE compound file starts with these bytes ([MS-CFB] §2.2).
-const CFB_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+const CFB_MAGIC: [u8; 8] = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 
 const NS_ENCRYPTION: &str = "http://schemas.microsoft.com/office/2006/encryption";
 const NS_PASSWORD: &str = "http://schemas.microsoft.com/office/2006/keyEncryptor/password";
@@ -87,15 +86,19 @@ pub fn is_encrypted(bytes: &[u8]) -> bool {
 /// [`DocxError::PasswordRequired`] once it knows the file is one it can decrypt; a password that
 /// doesn't fit gives [`DocxError::WrongPassword`].
 pub fn decrypt(bytes: &[u8], password: Option<&str>) -> Result<Vec<u8>, DocxError> {
-    ew_doc::cfb_guard::check(bytes).map_err(|e| bad(format!("not a readable compound file ({e})")))?;
-    let mut comp = ew_doc::cfb_file::Compound::open(bytes).map_err(|e| bad(format!("not a readable compound file ({e})")))?;
+    ew_doc::cfb_guard::check(bytes)
+        .map_err(|e| bad(format!("not a readable compound file ({e})")))?;
+    let mut comp = ew_doc::cfb_file::Compound::open(bytes)
+        .map_err(|e| bad(format!("not a readable compound file ({e})")))?;
     let info = stream(&mut comp, "/EncryptionInfo", MAX_INFO)?;
     let package = stream(&mut comp, "/EncryptedPackage", bytes.len() as u64)?;
     if matches!(info.get(..4), Some([2..=4, 0, 2, 0])) {
         return decrypt_standard(&info, &package, password);
     }
     let info = parse_info(&info)?;
-    let Some(password) = password else { return Err(DocxError::PasswordRequired) };
+    let Some(password) = password else {
+        return Err(DocxError::PasswordRequired);
+    };
     let pe = &info.password;
     let hn = iterate(pe.hash, &pe.salt, password, pe.spin_count);
     // The verifier (§2.3.4.13): a random value and its hash, both encrypted with keys derived
@@ -104,26 +107,46 @@ pub fn decrypt(bytes: &[u8], password: Option<&str>) -> Result<Vec<u8>, DocxErro
     let key_value = derive_key(pe.hash, &hn, &BK_VERIFIER_VALUE, pe.key_bytes);
     let iv = make_iv(pe.hash, &pe.salt, None, pe.block_size);
     let input = Zeroizing::new(cbc_decrypt(&key_input, &iv, &pe.verifier_input)?);
-    let input = input.get(..pe.salt_size).ok_or_else(|| bad("the password verifier is too short"))?;
+    let input = input
+        .get(..pe.salt_size)
+        .ok_or_else(|| bad("the password verifier is too short"))?;
     let value = Zeroizing::new(cbc_decrypt(&key_value, &iv, &pe.verifier_hash)?);
-    let value = value.get(..pe.hash.size()).ok_or_else(|| bad("the password verifier hash is too short"))?;
+    let value = value
+        .get(..pe.hash.size())
+        .ok_or_else(|| bad("the password verifier hash is too short"))?;
     if !same(&pe.hash.hash(&[input]), value) {
         return Err(DocxError::WrongPassword);
     }
     // The intermediate key that encrypts the package.
     let key_key = derive_key(pe.hash, &hn, &BK_KEY_VALUE, pe.key_bytes);
     let key = Zeroizing::new(cbc_decrypt(&key_key, &iv, &pe.key_value)?);
-    let key = Zeroizing::new(key.get(..info.key_bytes).ok_or_else(|| bad("the encrypted key is too short"))?.to_vec());
+    let key = Zeroizing::new(
+        key.get(..info.key_bytes)
+            .ok_or_else(|| bad("the encrypted key is too short"))?
+            .to_vec(),
+    );
     // Data integrity (§2.3.4.14): an HMAC of the whole EncryptedPackage stream. It is required:
     // a file that could drop it would let altered ciphertext, or an altered StreamSize, through
     // unauthenticated (`parse_info` refuses a file without it).
     let (enc_key, enc_value) = &info.integrity;
-    let hmac_key = Zeroizing::new(cbc_decrypt(&key, &make_iv(info.hash, &info.salt, Some(&BK_HMAC_KEY), info.block_size), enc_key)?);
+    let hmac_key = Zeroizing::new(cbc_decrypt(
+        &key,
+        &make_iv(info.hash, &info.salt, Some(&BK_HMAC_KEY), info.block_size),
+        enc_key,
+    )?);
     // The key is the salt, zero-padded to the block size; HMAC pads short keys with zeros
     // anyway, so the padded key gives the same HMAC.
-    let hmac_key = hmac_key.get(..hmac_key.len().min(info.hash.size())).unwrap_or(&[]);
-    let expected = cbc_decrypt(&key, &make_iv(info.hash, &info.salt, Some(&BK_HMAC_VALUE), info.block_size), enc_value)?;
-    let expected = expected.get(..info.hash.size()).ok_or_else(|| bad("the integrity check value is too short"))?;
+    let hmac_key = hmac_key
+        .get(..hmac_key.len().min(info.hash.size()))
+        .unwrap_or(&[]);
+    let expected = cbc_decrypt(
+        &key,
+        &make_iv(info.hash, &info.salt, Some(&BK_HMAC_VALUE), info.block_size),
+        enc_value,
+    )?;
+    let expected = expected
+        .get(..info.hash.size())
+        .ok_or_else(|| bad("the integrity check value is too short"))?;
     if !same(&info.hash.hmac(hmac_key, &package)?, expected) {
         return Err(bad("the document is damaged (its integrity check failed)"));
     }
@@ -134,13 +157,23 @@ pub fn decrypt(bytes: &[u8], password: Option<&str>) -> Result<Vec<u8>, DocxErro
         .map(u64::from_le_bytes)
         .ok_or_else(|| bad("the encrypted package is truncated"))?;
     let data = package.get(8..).unwrap_or(&[]);
-    let size = usize::try_from(size).ok().filter(|s| *s <= data.len()).ok_or_else(|| bad("the encrypted package is truncated"))?;
+    let size = usize::try_from(size)
+        .ok()
+        .filter(|s| *s <= data.len())
+        .ok_or_else(|| bad("the encrypted package is truncated"))?;
     let needed = size.div_ceil(BLOCK).saturating_mul(BLOCK);
-    let data = data.get(..needed).ok_or_else(|| bad("the encrypted package is truncated"))?;
+    let data = data
+        .get(..needed)
+        .ok_or_else(|| bad("the encrypted package is truncated"))?;
     let mut out = Vec::with_capacity(needed);
     for (i, seg) in data.chunks(SEGMENT).enumerate() {
         let i = u32::try_from(i).map_err(|_| bad("the encrypted package is too large"))?;
-        let iv = make_iv(info.hash, &info.salt, Some(&i.to_le_bytes()), info.block_size);
+        let iv = make_iv(
+            info.hash,
+            &info.salt,
+            Some(&i.to_le_bytes()),
+            info.block_size,
+        );
         out.extend_from_slice(&cbc_decrypt(&key, &iv, seg)?);
     }
     out.truncate(size);
@@ -149,14 +182,22 @@ pub fn decrypt(bytes: &[u8], password: Option<&str>) -> Result<Vec<u8>, DocxErro
 
 /// [`decrypt`] for Standard encryption (§2.3.4.5–§2.3.4.9): one AES key from the password,
 /// checked with the verifier, and the whole package AES-ECB encrypted after its 8-byte size.
-fn decrypt_standard(info: &[u8], package: &[u8], password: Option<&str>) -> Result<Vec<u8>, DocxError> {
+fn decrypt_standard(
+    info: &[u8],
+    package: &[u8],
+    password: Option<&str>,
+) -> Result<Vec<u8>, DocxError> {
     let s = parse_standard(info)?;
-    let Some(password) = password else { return Err(DocxError::PasswordRequired) };
+    let Some(password) = password else {
+        return Err(DocxError::PasswordRequired);
+    };
     let key = standard_key(s.salt, password, s.key_bytes);
     // The verifier (§2.3.4.9): a random value and its SHA-1, both encrypted with the key.
     let verifier = Zeroizing::new(ecb(&key, s.verifier, false)?);
     let hash = Zeroizing::new(ecb(&key, s.verifier_hash, false)?);
-    let hash = hash.get(..SHA1_SIZE).ok_or_else(|| bad("the password verifier hash is too short"))?;
+    let hash = hash
+        .get(..SHA1_SIZE)
+        .ok_or_else(|| bad("the password verifier hash is too short"))?;
     if !same(&Hash::Sha1.hash(&[&verifier]), hash) {
         return Err(DocxError::WrongPassword);
     }
@@ -167,9 +208,14 @@ fn decrypt_standard(info: &[u8], package: &[u8], password: Option<&str>) -> Resu
         .map(u64::from_le_bytes)
         .ok_or_else(|| bad("the encrypted package is truncated"))?;
     let data = package.get(8..).unwrap_or(&[]);
-    let size = usize::try_from(size).ok().filter(|s| *s <= data.len()).ok_or_else(|| bad("the encrypted package is truncated"))?;
+    let size = usize::try_from(size)
+        .ok()
+        .filter(|s| *s <= data.len())
+        .ok_or_else(|| bad("the encrypted package is truncated"))?;
     let needed = size.div_ceil(BLOCK).saturating_mul(BLOCK);
-    let data = data.get(..needed).ok_or_else(|| bad("the encrypted package is truncated"))?;
+    let data = data
+        .get(..needed)
+        .ok_or_else(|| bad("the encrypted package is truncated"))?;
     let mut out = ecb(&key, data, false)?;
     out.truncate(size);
     Ok(out)
@@ -187,15 +233,24 @@ struct Standard<'a> {
 fn parse_standard(info: &[u8]) -> Result<Standard<'_>, DocxError> {
     let short = || bad("EncryptionInfo is truncated");
     let u32_at = |at: usize| -> Result<u32, DocxError> {
-        let b = at.checked_add(4).and_then(|end| info.get(at..end)).ok_or_else(short)?;
-        <[u8; 4]>::try_from(b).map(u32::from_le_bytes).map_err(|_| short())
+        let b = at
+            .checked_add(4)
+            .and_then(|end| info.get(at..end))
+            .ok_or_else(short)?;
+        <[u8; 4]>::try_from(b)
+            .map(u32::from_le_bytes)
+            .map_err(|_| short())
     };
     let flags = u32_at(4)?;
     if flags & F_EXTERNAL != 0 {
-        return Err(bad("this file uses extensible encryption, which EasyWriter can't open"));
+        return Err(bad(
+            "this file uses extensible encryption, which EasyWriter can't open",
+        ));
     }
     if flags & STANDARD_FLAGS != STANDARD_FLAGS {
-        return Err(bad("this file's encryption isn't AES, which EasyWriter can't open"));
+        return Err(bad(
+            "this file's encryption isn't AES, which EasyWriter can't open",
+        ));
     }
     // EncryptionHeader (§2.3.2): Flags, SizeExtra, AlgID, AlgIDHash, KeySize, ProviderType, two
     // reserved words, then the CSP name, which isn't needed.
@@ -203,13 +258,20 @@ fn parse_standard(info: &[u8]) -> Result<Standard<'_>, DocxError> {
     if header_size < 32 {
         return Err(bad("the encryption header is too short"));
     }
-    let verifier_at = header_size.checked_add(12).filter(|&v| v <= info.len()).ok_or_else(short)?;
+    let verifier_at = header_size
+        .checked_add(12)
+        .filter(|&v| v <= info.len())
+        .ok_or_else(short)?;
     // AlgID 0 and AlgIDHash 0 mean "set by the flags": AES-128 and SHA-1.
     let bits = match u32_at(20)? {
         0 | ALG_AES_128 => 128,
         ALG_AES_192 => 192,
         ALG_AES_256 => 256,
-        id => return Err(bad(format!("encryption algorithm 0x{id:X} isn't supported"))),
+        id => {
+            return Err(bad(format!(
+                "encryption algorithm 0x{id:X} isn't supported"
+            )));
+        }
     };
     let hash_id = u32_at(24)?;
     if !matches!(hash_id, 0 | ALG_SHA1) {
@@ -223,14 +285,24 @@ fn parse_standard(info: &[u8]) -> Result<Standard<'_>, DocxError> {
     if u32_at(verifier_at)? != SALT as u32 {
         return Err(bad("the salt isn't 16 bytes"));
     }
-    let field = |at: usize, len: usize| verifier_at.checked_add(at).and_then(|a| info.get(a..a.checked_add(len)?)).ok_or_else(short);
+    let field = |at: usize, len: usize| {
+        verifier_at
+            .checked_add(at)
+            .and_then(|a| info.get(a..a.checked_add(len)?))
+            .ok_or_else(short)
+    };
     let salt = field(4, SALT)?;
     let verifier = field(4 + SALT, BLOCK)?;
     if u32_at(verifier_at.saturating_add(4 + SALT + BLOCK))? != SHA1_SIZE as u32 {
         return Err(bad("the password verifier hash isn't SHA-1"));
     }
     let verifier_hash = field(8 + SALT + BLOCK, 2 * BLOCK)?;
-    Ok(Standard { key_bytes: bits as usize / 8, salt, verifier, verifier_hash })
+    Ok(Standard {
+        key_bytes: bits as usize / 8,
+        salt,
+        verifier,
+        verifier_hash,
+    })
 }
 
 /// Encrypt a zip package with `password` (agile encryption: AES-256-CBC, SHA-512, Word's spin
@@ -240,7 +312,11 @@ pub fn encrypt(package: &[u8], password: &str) -> Result<Vec<u8>, DocxError> {
 }
 
 /// [`encrypt`] with a chosen spin count (tests use a small one; files should use the default).
-pub fn encrypt_with_spin_count(package: &[u8], password: &str, spin_count: u32) -> Result<Vec<u8>, DocxError> {
+pub fn encrypt_with_spin_count(
+    package: &[u8],
+    password: &str,
+    spin_count: u32,
+) -> Result<Vec<u8>, DocxError> {
     check_password(password)?;
     let spin_count = spin_count.min(MAX_SPIN_COUNT);
     let hash = Hash::Sha512;
@@ -264,14 +340,34 @@ pub fn encrypt_with_spin_count(package: &[u8], password: &str, spin_count: u32) 
     // The password key encryptor (§2.3.4.13).
     let hn = iterate(hash, &password_salt, password, spin_count);
     let iv = make_iv(hash, &password_salt, None, BLOCK);
-    let enc_verifier_input = cbc_encrypt(&derive_key(hash, &hn, &BK_VERIFIER_INPUT, key_bytes), &iv, &padded(&verifier))?;
-    let enc_verifier_hash = cbc_encrypt(&derive_key(hash, &hn, &BK_VERIFIER_VALUE, key_bytes), &iv, &padded(&hash.hash(&[&verifier])))?;
-    let enc_key_value = cbc_encrypt(&derive_key(hash, &hn, &BK_KEY_VALUE, key_bytes), &iv, &padded(&key))?;
+    let enc_verifier_input = cbc_encrypt(
+        &derive_key(hash, &hn, &BK_VERIFIER_INPUT, key_bytes),
+        &iv,
+        &padded(&verifier),
+    )?;
+    let enc_verifier_hash = cbc_encrypt(
+        &derive_key(hash, &hn, &BK_VERIFIER_VALUE, key_bytes),
+        &iv,
+        &padded(&hash.hash(&[&verifier])),
+    )?;
+    let enc_key_value = cbc_encrypt(
+        &derive_key(hash, &hn, &BK_KEY_VALUE, key_bytes),
+        &iv,
+        &padded(&key),
+    )?;
 
     // Data integrity (§2.3.4.14).
-    let enc_hmac_key = cbc_encrypt(&key, &make_iv(hash, &key_data_salt, Some(&BK_HMAC_KEY), BLOCK), &padded(&hmac_salt))?;
+    let enc_hmac_key = cbc_encrypt(
+        &key,
+        &make_iv(hash, &key_data_salt, Some(&BK_HMAC_KEY), BLOCK),
+        &padded(&hmac_salt),
+    )?;
     let hmac = hash.hmac(&hmac_salt, &stream)?;
-    let enc_hmac_value = cbc_encrypt(&key, &make_iv(hash, &key_data_salt, Some(&BK_HMAC_VALUE), BLOCK), &padded(&hmac))?;
+    let enc_hmac_value = cbc_encrypt(
+        &key,
+        &make_iv(hash, &key_data_salt, Some(&BK_HMAC_VALUE), BLOCK),
+        &padded(&hmac),
+    )?;
 
     let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
     let params = format!(
@@ -301,12 +397,20 @@ pub fn encrypt_with_spin_count(package: &[u8], password: &str, spin_count: u32) 
     info.extend_from_slice(xml.as_bytes());
 
     let io = |e: std::io::Error| bad(format!("couldn't write the compound file ({e})"));
-    let mut comp = cfb::CompoundFile::create_with_version(cfb::Version::V3, Cursor::new(Vec::new())).map_err(io)?;
+    let mut comp =
+        cfb::CompoundFile::create_with_version(cfb::Version::V3, Cursor::new(Vec::new()))
+            .map_err(io)?;
     for (path, data) in [
         ("/\u{6}DataSpaces/Version", data_space_version()),
         ("/\u{6}DataSpaces/DataSpaceMap", data_space_map()),
-        ("/\u{6}DataSpaces/DataSpaceInfo/StrongEncryptionDataSpace", data_space_definition()),
-        ("/\u{6}DataSpaces/TransformInfo/StrongEncryptionTransform/\u{6}Primary", primary_transform()),
+        (
+            "/\u{6}DataSpaces/DataSpaceInfo/StrongEncryptionDataSpace",
+            data_space_definition(),
+        ),
+        (
+            "/\u{6}DataSpaces/TransformInfo/StrongEncryptionTransform/\u{6}Primary",
+            primary_transform(),
+        ),
         ("/EncryptionInfo", info),
         ("/EncryptedPackage", stream),
     ] {
@@ -315,7 +419,10 @@ pub fn encrypt_with_spin_count(package: &[u8], password: &str, spin_count: u32) 
         {
             comp.create_storage_all(parent).map_err(io)?;
         }
-        comp.create_stream(path).map_err(io)?.write_all(&data).map_err(io)?;
+        comp.create_stream(path)
+            .map_err(io)?
+            .write_all(&data)
+            .map_err(io)?;
     }
     comp.flush().map_err(io)?;
     Ok(comp.into_inner().into_inner())
@@ -326,7 +433,11 @@ pub fn encrypt_with_spin_count(package: &[u8], password: &str, spin_count: u32) 
 /// ([`encrypt`]). `key_bits` is 128, 192 or 256. The compound file holds just the two streams
 /// [`decrypt`] reads.
 #[doc(hidden)]
-pub fn encrypt_standard_for_tests(package: &[u8], password: &str, key_bits: u32) -> Result<Vec<u8>, DocxError> {
+pub fn encrypt_standard_for_tests(
+    package: &[u8],
+    password: &str,
+    key_bits: u32,
+) -> Result<Vec<u8>, DocxError> {
     check_password(password)?;
     let alg_id = match key_bits {
         128 => ALG_AES_128,
@@ -338,7 +449,16 @@ pub fn encrypt_standard_for_tests(package: &[u8], password: &str, key_bits: u32)
     let verifier = random(SALT)?;
     let key = standard_key(&salt, password, key_bits as usize / 8);
     let mut header = Vec::new();
-    for v in [STANDARD_FLAGS, 0, alg_id, ALG_SHA1, key_bits, PROV_RSA_AES, 0, 0] {
+    for v in [
+        STANDARD_FLAGS,
+        0,
+        alg_id,
+        ALG_SHA1,
+        key_bits,
+        PROV_RSA_AES,
+        0,
+        0,
+    ] {
         header.extend_from_slice(&v.to_le_bytes());
     }
     // CSPName: an empty null-terminated UTF-16 string.
@@ -355,9 +475,17 @@ pub fn encrypt_standard_for_tests(package: &[u8], password: &str, key_bits: u32)
     let mut stream = (package.len() as u64).to_le_bytes().to_vec();
     stream.extend_from_slice(&ecb(&key, &padded(package), true)?);
     let io = |e: std::io::Error| bad(format!("couldn't write the compound file ({e})"));
-    let mut comp = cfb::CompoundFile::create_with_version(cfb::Version::V3, Cursor::new(Vec::new())).map_err(io)?;
-    comp.create_stream("/EncryptionInfo").map_err(io)?.write_all(&info).map_err(io)?;
-    comp.create_stream("/EncryptedPackage").map_err(io)?.write_all(&stream).map_err(io)?;
+    let mut comp =
+        cfb::CompoundFile::create_with_version(cfb::Version::V3, Cursor::new(Vec::new()))
+            .map_err(io)?;
+    comp.create_stream("/EncryptionInfo")
+        .map_err(io)?
+        .write_all(&info)
+        .map_err(io)?;
+    comp.create_stream("/EncryptedPackage")
+        .map_err(io)?
+        .write_all(&stream)
+        .map_err(io)?;
     comp.flush().map_err(io)?;
     Ok(comp.into_inner().into_inner())
 }
@@ -368,7 +496,9 @@ pub fn check_password(password: &str) -> Result<(), DocxError> {
         return Err(bad("the password is empty"));
     }
     if password.chars().count() > MAX_PASSWORD_CHARS {
-        return Err(bad(format!("passwords are at most {MAX_PASSWORD_CHARS} characters")));
+        return Err(bad(format!(
+            "passwords are at most {MAX_PASSWORD_CHARS} characters"
+        )));
     }
     Ok(())
 }
@@ -378,7 +508,10 @@ pub fn check_password(password: &str) -> Result<(), DocxError> {
 /// hashed again `spin_count` times with the iteration number appended ([MS-OFFCRYPTO] §2.4.2.4,
 /// the ISO write-protection method). Protection isn't encryption: the document stays readable,
 /// the password only guards turning protection off.
-pub fn protection_hash(password: &str, spin_count: u32) -> Result<Vec<(String, String)>, DocxError> {
+pub fn protection_hash(
+    password: &str,
+    spin_count: u32,
+) -> Result<Vec<(String, String)>, DocxError> {
     check_password(password)?;
     let spin_count = spin_count.min(MAX_SPIN_COUNT);
     let salt = random(SALT)?;
@@ -421,8 +554,16 @@ pub enum PasswordCheck {
 pub fn check_protection_password(attrs: &[(String, String)], password: &str) -> PasswordCheck {
     let get = |k: &str| attrs.iter().find(|(n, _)| n == k).map(|(_, v)| v.trim());
     if get("w:hashValue").is_some() {
-        let Some(hash) = get("w:algorithmName").and_then(Hash::parse) else { return PasswordCheck::Unsupported };
-        return verify(hash, get("w:hashValue"), get("w:saltValue"), get("w:spinCount"), password);
+        let Some(hash) = get("w:algorithmName").and_then(Hash::parse) else {
+            return PasswordCheck::Unsupported;
+        };
+        return verify(
+            hash,
+            get("w:hashValue"),
+            get("w:saltValue"),
+            get("w:spinCount"),
+            password,
+        );
     }
     if get("w:hash").is_none() {
         // §17.15.1.29: without a hash no password is associated with the protection.
@@ -441,14 +582,28 @@ pub fn check_protection_password(attrs: &[(String, String)], password: &str) -> 
         Some(14) => Hash::Sha512,
         _ => return PasswordCheck::Unsupported,
     };
-    verify(hash, get("w:hash"), get("w:salt"), get("w:cryptSpinCount"), &legacy_key_hex(password))
+    verify(
+        hash,
+        get("w:hash"),
+        get("w:salt"),
+        get("w:cryptSpinCount"),
+        &legacy_key_hex(password),
+    )
 }
 
 /// Hash `input` with the stored salt and spin count and compare with the stored hash. Damaged or
 /// out-of-range values are [`PasswordCheck::Unsupported`].
-fn verify(hash: Hash, want: Option<&str>, salt: Option<&str>, spin_count: Option<&str>, input: &str) -> PasswordCheck {
+fn verify(
+    hash: Hash,
+    want: Option<&str>,
+    salt: Option<&str>,
+    spin_count: Option<&str>,
+    input: &str,
+) -> PasswordCheck {
     let dec = |v: &str| base64::engine::general_purpose::STANDARD.decode(v).ok();
-    let Some(want) = want.and_then(dec) else { return PasswordCheck::Unsupported };
+    let Some(want) = want.and_then(dec) else {
+        return PasswordCheck::Unsupported;
+    };
     // §17.15.1.29: without a salt nothing is prepended.
     let salt = match salt {
         Some(v) => match dec(v) {
@@ -466,32 +621,38 @@ fn verify(hash: Hash, want: Option<&str>, salt: Option<&str>, spin_count: Option
     if want.len() != hash.size() || salt.len() > 1024 {
         return PasswordCheck::Unsupported;
     }
-    if same(&iterate_appended(hash, &salt, input, spin_count), &want) { PasswordCheck::Correct } else { PasswordCheck::Incorrect }
+    if same(&iterate_appended(hash, &salt, input, spin_count), &want) {
+        PasswordCheck::Correct
+    } else {
+        PasswordCheck::Incorrect
+    }
 }
 
 /// The initial value of the legacy key's high-order word, by password length 1–15 (ECMA-376
 /// Part 4 §14.8.1, "Initial code array").
-const LEGACY_INITIAL_CODE: [u16; 15] =
-    [0xE1F0, 0x1D0F, 0xCC9C, 0x84C0, 0x110C, 0x0E10, 0xF1CE, 0x313E, 0x1872, 0xE139, 0xD40F, 0x84F9, 0x280C, 0xA96A, 0x4EC3];
+const LEGACY_INITIAL_CODE: [u16; 15] = [
+    0xe1f0, 0x1d0f, 0xcc9c, 0x84c0, 0x110c, 0x0e10, 0xf1ce, 0x313e, 0x1872, 0xe139, 0xd40f, 0x84f9,
+    0x280c, 0xa96a, 0x4ec3,
+];
 
 /// The legacy key's encryption matrix (Part 4 §14.8.1): one row per character position, rows
 /// "Last-14" to "Last", one column per bit 0–6. The password's last character uses the last row.
 const LEGACY_MATRIX: [[u16; 7]; 15] = [
-    [0xAEFC, 0x4DD9, 0x9BB2, 0x2745, 0x4E8A, 0x9D14, 0x2A09],
-    [0x7B61, 0xF6C2, 0xFDA5, 0xEB6B, 0xC6F7, 0x9DCF, 0x2BBF],
-    [0x4563, 0x8AC6, 0x05AD, 0x0B5A, 0x16B4, 0x2D68, 0x5AD0],
-    [0x0375, 0x06EA, 0x0DD4, 0x1BA8, 0x3750, 0x6EA0, 0xDD40],
-    [0xD849, 0xA0B3, 0x5147, 0xA28E, 0x553D, 0xAA7A, 0x44D5],
-    [0x6F45, 0xDE8A, 0xAD35, 0x4A4B, 0x9496, 0x390D, 0x721A],
-    [0xEB23, 0xC667, 0x9CEF, 0x29FF, 0x53FE, 0xA7FC, 0x5FD9],
-    [0x47D3, 0x8FA6, 0x0F6D, 0x1EDA, 0x3DB4, 0x7B68, 0xF6D0],
-    [0xB861, 0x60E3, 0xC1C6, 0x93AD, 0x377B, 0x6EF6, 0xDDEC],
-    [0x45A0, 0x8B40, 0x06A1, 0x0D42, 0x1A84, 0x3508, 0x6A10],
-    [0xAA51, 0x4483, 0x8906, 0x022D, 0x045A, 0x08B4, 0x1168],
-    [0x76B4, 0xED68, 0xCAF1, 0x85C3, 0x1BA7, 0x374E, 0x6E9C],
-    [0x3730, 0x6E60, 0xDCC0, 0xA9A1, 0x4363, 0x86C6, 0x1DAD],
-    [0x3331, 0x6662, 0xCCC4, 0x89A9, 0x0373, 0x06E6, 0x0DCC],
-    [0x1021, 0x2042, 0x4084, 0x8108, 0x1231, 0x2462, 0x48C4],
+    [0xaefc, 0x4dd9, 0x9bb2, 0x2745, 0x4e8a, 0x9d14, 0x2a09],
+    [0x7b61, 0xf6c2, 0xfda5, 0xeb6b, 0xc6f7, 0x9dcf, 0x2bbf],
+    [0x4563, 0x8ac6, 0x05ad, 0x0b5a, 0x16b4, 0x2d68, 0x5ad0],
+    [0x0375, 0x06ea, 0x0dd4, 0x1ba8, 0x3750, 0x6ea0, 0xdd40],
+    [0xd849, 0xa0b3, 0x5147, 0xa28e, 0x553d, 0xaa7a, 0x44d5],
+    [0x6f45, 0xde8a, 0xad35, 0x4a4b, 0x9496, 0x390d, 0x721a],
+    [0xeb23, 0xc667, 0x9cef, 0x29ff, 0x53fe, 0xa7fc, 0x5fd9],
+    [0x47d3, 0x8fa6, 0x0f6d, 0x1eda, 0x3db4, 0x7b68, 0xf6d0],
+    [0xb861, 0x60e3, 0xc1c6, 0x93ad, 0x377b, 0x6ef6, 0xddec],
+    [0x45a0, 0x8b40, 0x06a1, 0x0d42, 0x1a84, 0x3508, 0x6a10],
+    [0xaa51, 0x4483, 0x8906, 0x022d, 0x045a, 0x08b4, 0x1168],
+    [0x76b4, 0xed68, 0xcaf1, 0x85c3, 0x1ba7, 0x374e, 0x6e9c],
+    [0x3730, 0x6e60, 0xdcc0, 0xa9a1, 0x4363, 0x86c6, 0x1dad],
+    [0x3331, 0x6662, 0xccc4, 0x89a9, 0x0373, 0x06e6, 0x0dcc],
+    [0x1021, 0x2042, 0x4084, 0x8108, 0x1231, 0x2462, 0x48c4],
 ];
 
 /// Word's legacy 32-bit password key (ECMA-376 Part 4 §14.8.1): the password as UTF-16 without a
@@ -500,10 +661,26 @@ const LEGACY_MATRIX: [[u16; 7]; 15] = [
 /// the encryption matrix, the low-order word from rotating and XOR-ing the bytes backwards.
 fn legacy_key(password: &str) -> u32 {
     let mut units = password.encode_utf16().peekable();
-    units.next_if_eq(&0xFEFF);
-    let bytes: Zeroizing<Vec<u8>> =
-        Zeroizing::new(units.take(LEGACY_INITIAL_CODE.len()).map(|u| if u & 0xFF != 0 { (u & 0xFF) as u8 } else { (u >> 8) as u8 }).collect());
-    let Some(&initial) = bytes.len().checked_sub(1).and_then(|i| LEGACY_INITIAL_CODE.get(i)) else { return 0 };
+    units.next_if_eq(&0xfeff);
+    let bytes: Zeroizing<Vec<u8>> = Zeroizing::new(
+        units
+            .take(LEGACY_INITIAL_CODE.len())
+            .map(|u| {
+                if u & 0xff != 0 {
+                    (u & 0xff) as u8
+                } else {
+                    (u >> 8) as u8
+                }
+            })
+            .collect(),
+    );
+    let Some(&initial) = bytes
+        .len()
+        .checked_sub(1)
+        .and_then(|i| LEGACY_INITIAL_CODE.get(i))
+    else {
+        return 0;
+    };
     let mut high = initial;
     let first_row = LEGACY_MATRIX.len() - bytes.len();
     for (row, &c) in LEGACY_MATRIX.iter().skip(first_row).zip(bytes.iter()) {
@@ -513,13 +690,13 @@ fn legacy_key(password: &str) -> u32 {
             }
         }
     }
-    let rotate = |w: u16| ((w >> 14) & 0x0001) | ((w << 1) & 0x7FFF);
+    let rotate = |w: u16| ((w >> 14) & 0x0001) | ((w << 1) & 0x7fff);
     let mut low = 0u16;
     for &c in bytes.iter().rev() {
         low = rotate(low) ^ u16::from(c);
     }
     // `bytes` holds at most 15 values, so its length fits a word.
-    low = rotate(low) ^ (bytes.len() as u16) ^ 0xCE4B;
+    low = rotate(low) ^ (bytes.len() as u16) ^ 0xce4b;
     (u32::from(high) << 16) | u32::from(low)
 }
 
@@ -528,13 +705,24 @@ fn legacy_key(password: &str) -> u32 {
 /// does ([MS-OE376] 2.1.410 a).
 fn legacy_key_hex(password: &str) -> Zeroizing<String> {
     let key = legacy_key(password);
-    Zeroizing::new(key.to_le_bytes().iter().map(|b| format!("{b:02X}")).collect())
+    Zeroizing::new(
+        key.to_le_bytes()
+            .iter()
+            .map(|b| format!("{b:02X}"))
+            .collect(),
+    )
 }
 
 /// The ISO write-protection hash ([MS-OFFCRYPTO] §2.4.2.4): H0 = H(salt + password as UTF-16LE),
 /// Hn = H(Hn-1 + iterator) — the iterator after the hash, unlike encryption's [`iterate`].
-fn iterate_appended(hash: Hash, salt: &[u8], password: &str, spin_count: u32) -> Zeroizing<Vec<u8>> {
-    let pw: Zeroizing<Vec<u8>> = Zeroizing::new(password.encode_utf16().flat_map(u16::to_le_bytes).collect());
+fn iterate_appended(
+    hash: Hash,
+    salt: &[u8],
+    password: &str,
+    spin_count: u32,
+) -> Zeroizing<Vec<u8>> {
+    let pw: Zeroizing<Vec<u8>> =
+        Zeroizing::new(password.encode_utf16().flat_map(u16::to_le_bytes).collect());
     let mut h = Zeroizing::new(hash.hash(&[salt, &pw]));
     for i in 0..spin_count.min(MAX_SPIN_COUNT) {
         *h = hash.hash(&[&h, &i.to_le_bytes()]);
@@ -547,10 +735,19 @@ fn bad(msg: impl Into<String>) -> DocxError {
 }
 
 /// A root-level stream, at most `cap` bytes.
-fn stream(comp: &mut ew_doc::cfb_file::Compound<'_>, path: &str, cap: u64) -> Result<Vec<u8>, DocxError> {
-    let v = comp.read(path, cap).map_err(|e| bad(format!("can't read {} ({e})", path.trim_start_matches('/'))))?;
+fn stream(
+    comp: &mut ew_doc::cfb_file::Compound<'_>,
+    path: &str,
+    cap: u64,
+) -> Result<Vec<u8>, DocxError> {
+    let v = comp
+        .read(path, cap)
+        .map_err(|e| bad(format!("can't read {} ({e})", path.trim_start_matches('/'))))?;
     if v.len() as u64 > cap {
-        return Err(DocxError::Limit(format!("{} is too large", path.trim_start_matches('/'))));
+        return Err(DocxError::Limit(format!(
+            "{} is too large",
+            path.trim_start_matches('/')
+        )));
     }
     Ok(v)
 }
@@ -612,7 +809,8 @@ impl Hash {
 
     fn hmac(self, key: &[u8], msg: &[u8]) -> Result<Vec<u8>, DocxError> {
         fn go<M: Mac + KeyInit>(key: &[u8], msg: &[u8]) -> Result<Vec<u8>, DocxError> {
-            let mut m = <M as KeyInit>::new_from_slice(key).map_err(|_| bad("bad integrity key"))?;
+            let mut m =
+                <M as KeyInit>::new_from_slice(key).map_err(|_| bad("bad integrity key"))?;
             m.update(msg);
             Ok(m.finalize().into_bytes().to_vec())
         }
@@ -628,7 +826,8 @@ impl Hash {
 /// The password hash after `spin_count` iterations (§2.3.4.11): H0 = H(salt + password as
 /// UTF-16LE), Hn = H(iterator + Hn-1).
 fn iterate(hash: Hash, salt: &[u8], password: &str, spin_count: u32) -> Zeroizing<Vec<u8>> {
-    let pw: Zeroizing<Vec<u8>> = Zeroizing::new(password.encode_utf16().flat_map(u16::to_le_bytes).collect());
+    let pw: Zeroizing<Vec<u8>> =
+        Zeroizing::new(password.encode_utf16().flat_map(u16::to_le_bytes).collect());
     let mut h = Zeroizing::new(hash.hash(&[salt, &pw]));
     for i in 0..spin_count.min(MAX_SPIN_COUNT) {
         *h = hash.hash(&[&i.to_le_bytes(), &h]);
@@ -658,7 +857,7 @@ fn standard_key(salt: &[u8], password: &str, len: usize) -> Zeroizing<Vec<u8>> {
         Zeroizing::new(Hash::Sha1.hash(&[&buf[..]]))
     };
     let mut key = Zeroizing::new(x(0x36).to_vec());
-    key.extend_from_slice(&x(0x5C));
+    key.extend_from_slice(&x(0x5c));
     key.truncate(len);
     key
 }
@@ -703,7 +902,8 @@ fn padded(data: &[u8]) -> Zeroizing<Vec<u8>> {
 
 fn random(n: usize) -> Result<Zeroizing<Vec<u8>>, DocxError> {
     let mut v = Zeroizing::new(vec![0u8; n]);
-    getrandom::fill(&mut v).map_err(|e| bad(format!("no secure random numbers available ({e})")))?;
+    getrandom::fill(&mut v)
+        .map_err(|e| bad(format!("no secure random numbers available ({e})")))?;
     Ok(v)
 }
 
@@ -751,7 +951,9 @@ impl Aes {
 fn cbc_encrypt(key: &[u8], iv: &[u8], data: &[u8]) -> Result<Vec<u8>, DocxError> {
     let aes = Aes::new(key)?;
     let (blocks, rest) = data.as_chunks::<BLOCK>();
-    let mut prev: [u8; BLOCK] = iv.try_into().map_err(|_| bad("bad initialization vector"))?;
+    let mut prev: [u8; BLOCK] = iv
+        .try_into()
+        .map_err(|_| bad("bad initialization vector"))?;
     if !rest.is_empty() {
         return Err(bad("encrypted data isn't a whole number of blocks"));
     }
@@ -775,7 +977,9 @@ fn cbc_decrypt(key: &[u8], iv: &[u8], data: &[u8]) -> Result<Vec<u8>, DocxError>
     if !rest.is_empty() {
         return Err(bad("encrypted data isn't a whole number of blocks"));
     }
-    let mut prev: [u8; BLOCK] = iv.try_into().map_err(|_| bad("bad initialization vector"))?;
+    let mut prev: [u8; BLOCK] = iv
+        .try_into()
+        .map_err(|_| bad("bad initialization vector"))?;
     let mut out = Vec::with_capacity(data.len());
     for b in blocks {
         let mut x = aes::Block::default();
@@ -829,34 +1033,54 @@ fn parse_info(info: &[u8]) -> Result<Info, DocxError> {
     };
     match (major, minor) {
         (4, 4) => {}
-        (3 | 4, 3) => return Err(bad("this file uses extensible encryption, which EasyWriter can't open")),
+        (3 | 4, 3) => {
+            return Err(bad(
+                "this file uses extensible encryption, which EasyWriter can't open",
+            ));
+        }
         _ => return Err(bad(format!("unknown encryption version {major}.{minor}"))),
     }
     let root = xml::parse(info.get(8..).unwrap_or(&[]))?;
     if root.local() != "encryption" {
         return Err(bad("EncryptionInfo has no <encryption> element"));
     }
-    let key_data = root.els().find(|e| e.local() == "keyData").ok_or_else(|| bad("EncryptionInfo has no keyData"))?;
+    let key_data = root
+        .els()
+        .find(|e| e.local() == "keyData")
+        .ok_or_else(|| bad("EncryptionInfo has no keyData"))?;
     let kd = params(key_data)?;
     // The integrity check is mandatory (§2.3.4.14): a file is not trusted to opt out of it.
     let di = root
         .els()
         .find(|e| e.local() == "dataIntegrity")
         .ok_or_else(|| bad("EncryptionInfo has no dataIntegrity, so the document cannot be checked for tampering"))?;
-    let integrity = (b64_attr(di, "encryptedHmacKey")?, b64_attr(di, "encryptedHmacValue")?);
+    let integrity = (
+        b64_attr(di, "encryptedHmacKey")?,
+        b64_attr(di, "encryptedHmacValue")?,
+    );
     // The password key encryptor is the `encryptedKey` with a spin count (a certificate key
     // encryptor has none).
-    let encryptors = root.els().find(|e| e.local() == "keyEncryptors").ok_or_else(|| bad("EncryptionInfo has no keyEncryptors"))?;
+    let encryptors = root
+        .els()
+        .find(|e| e.local() == "keyEncryptors")
+        .ok_or_else(|| bad("EncryptionInfo has no keyEncryptors"))?;
     let ek = encryptors
         .els()
         .filter(|e| e.local() == "keyEncryptor")
         .flat_map(|e| e.els())
         .find(|e| e.local() == "encryptedKey" && e.attr("spinCount").is_some())
-        .ok_or_else(|| bad("this file isn't protected with a password (only certificate encryption is listed)"))?;
+        .ok_or_else(|| {
+            bad("this file isn't protected with a password (only certificate encryption is listed)")
+        })?;
     let pe = params(ek)?;
-    let spin_count: u32 = ek.attr("spinCount").and_then(|s| s.trim().parse().ok()).ok_or_else(|| bad("bad spinCount"))?;
+    let spin_count: u32 = ek
+        .attr("spinCount")
+        .and_then(|s| s.trim().parse().ok())
+        .ok_or_else(|| bad("bad spinCount"))?;
     if spin_count > MAX_SPIN_COUNT {
-        return Err(bad(format!("spinCount {spin_count} is over the allowed maximum")));
+        return Err(bad(format!(
+            "spinCount {spin_count} is over the allowed maximum"
+        )));
     }
     Ok(Info {
         hash: kd.hash,
@@ -879,23 +1103,32 @@ fn parse_info(info: &[u8]) -> Result<Info, DocxError> {
 }
 
 fn params(e: &xml::El) -> Result<Params, DocxError> {
-    let num = |k: &str| -> Result<usize, DocxError> { e.attr(k).and_then(|s| s.trim().parse::<usize>().ok()).ok_or_else(|| bad(format!("bad {k}"))) };
+    let num = |k: &str| -> Result<usize, DocxError> {
+        e.attr(k)
+            .and_then(|s| s.trim().parse::<usize>().ok())
+            .ok_or_else(|| bad(format!("bad {k}")))
+    };
     let cipher = e.attr("cipherAlgorithm").unwrap_or("");
     if !cipher.eq_ignore_ascii_case("AES") {
         return Err(bad(format!("the {cipher:?} cipher isn't supported")));
     }
     let chaining = e.attr("cipherChaining").unwrap_or("");
     if chaining != "ChainingModeCBC" {
-        return Err(bad(format!("the {chaining:?} chaining mode isn't supported")));
+        return Err(bad(format!(
+            "the {chaining:?} chaining mode isn't supported"
+        )));
     }
     let name = e.attr("hashAlgorithm").unwrap_or("");
-    let hash = Hash::parse(name).ok_or_else(|| bad(format!("the {name:?} hash algorithm isn't supported")))?;
+    let hash = Hash::parse(name)
+        .ok_or_else(|| bad(format!("the {name:?} hash algorithm isn't supported")))?;
     if num("hashSize")? != hash.size() {
         return Err(bad("hashSize doesn't match the hash algorithm"));
     }
     let block_size = num("blockSize")?;
     if block_size != BLOCK {
-        return Err(bad(format!("AES needs a block size of {BLOCK}, not {block_size}")));
+        return Err(bad(format!(
+            "AES needs a block size of {BLOCK}, not {block_size}"
+        )));
     }
     let key_bits = num("keyBits")?;
     if !matches!(key_bits, 128 | 192 | 256) {
@@ -906,13 +1139,21 @@ fn params(e: &xml::El) -> Result<Params, DocxError> {
     if salt.is_empty() || salt.len() != salt_size {
         return Err(bad("the salt doesn't match saltSize"));
     }
-    Ok(Params { hash, salt, salt_size, block_size, key_bytes: key_bits / 8 })
+    Ok(Params {
+        hash,
+        salt,
+        salt_size,
+        block_size,
+        key_bytes: key_bits / 8,
+    })
 }
 
 fn b64_attr(e: &xml::El, k: &str) -> Result<Vec<u8>, DocxError> {
     let s = e.attr(k).ok_or_else(|| bad(format!("{k} is missing")))?;
     let s: String = s.chars().filter(|c| !c.is_ascii_whitespace()).collect();
-    base64::engine::general_purpose::STANDARD.decode(s).map_err(|_| bad(format!("{k} isn't valid base64")))
+    base64::engine::general_purpose::STANDARD
+        .decode(s)
+        .map_err(|_| bad(format!("{k} isn't valid base64")))
 }
 
 /// A UNICODE-LP-P4 string (§2.1.2): byte length, UTF-16LE, zero-padded to 4 bytes.

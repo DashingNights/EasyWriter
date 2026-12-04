@@ -6,7 +6,9 @@
 //! model never depends on the theme the app showed it in.
 
 use crate::numbering::{AbstractNum, Level, Numbering};
-use crate::props::{Border, BorderStyle, Borders, CharProps, LineSpacing, ParaProps, Rgb, TextColor, Underline};
+use crate::props::{
+    Border, BorderStyle, Borders, CharProps, LineSpacing, ParaProps, Rgb, TextColor, Underline,
+};
 use crate::section::NumFormat;
 use crate::styles::{Style, StyleKind, StyleSheet, TableStyleParts};
 
@@ -105,28 +107,28 @@ pub const HIGHLIGHT_HUES: [(&str, Rgb); 7] = [
 ];
 
 /// The forum's dark palette, which models are saved in.
-pub const TEXT: Rgb = Rgb(0xC5, 0xC6, 0xD0);
-pub const HEAD: Rgb = Rgb(0xFF, 0xFF, 0xFF);
+pub const TEXT: Rgb = Rgb(0xc5, 0xc6, 0xd0);
+pub const HEAD: Rgb = Rgb(0xff, 0xff, 0xff);
 pub const PAPER: Rgb = Rgb(0x30, 0x30, 0x39);
-pub const QUOTE_BG: Rgb = Rgb(0x3A, 0x3B, 0x46);
-pub const QUOTE_BORDER: Rgb = Rgb(0x4C, 0x4D, 0x55);
-pub const QUOTE_TEXT: Rgb = Rgb(0xA3, 0xA6, 0xB8);
-pub const ICODE_BG: Rgb = Rgb(0x45, 0x46, 0x5A);
-pub const TABLE_BORDER: Rgb = Rgb(0x6B, 0x6D, 0x80);
-pub const TH_BG: Rgb = Rgb(0x45, 0x46, 0x5A);
-pub const HR: Rgb = Rgb(0xC5, 0xC6, 0xD0);
-pub const SOFT: Rgb = Rgb(0xA3, 0xA6, 0xB8);
-pub const HARD: Rgb = Rgb(0xFF, 0xFF, 0xFF);
-pub const RED: Rgb = Rgb(0xE0, 0x52, 0x52);
-pub const ORANGE: Rgb = Rgb(0xE0, 0x99, 0x52);
-pub const YELLOW: Rgb = Rgb(0xE0, 0xC9, 0x52);
-pub const GREEN: Rgb = Rgb(0x62, 0xD9, 0x26);
-pub const BLUE: Rgb = Rgb(0x3D, 0x99, 0xF5);
-pub const INDIGO: Rgb = Rgb(0x9C, 0x6E, 0xF7);
-pub const VIOLET: Rgb = Rgb(0xE0, 0x52, 0xE0);
+pub const QUOTE_BG: Rgb = Rgb(0x3a, 0x3b, 0x46);
+pub const QUOTE_BORDER: Rgb = Rgb(0x4c, 0x4d, 0x55);
+pub const QUOTE_TEXT: Rgb = Rgb(0xa3, 0xa6, 0xb8);
+pub const ICODE_BG: Rgb = Rgb(0x45, 0x46, 0x5a);
+pub const TABLE_BORDER: Rgb = Rgb(0x6b, 0x6d, 0x80);
+pub const TH_BG: Rgb = Rgb(0x45, 0x46, 0x5a);
+pub const HR: Rgb = Rgb(0xc5, 0xc6, 0xd0);
+pub const SOFT: Rgb = Rgb(0xa3, 0xa6, 0xb8);
+pub const HARD: Rgb = Rgb(0xff, 0xff, 0xff);
+pub const RED: Rgb = Rgb(0xe0, 0x52, 0x52);
+pub const ORANGE: Rgb = Rgb(0xe0, 0x99, 0x52);
+pub const YELLOW: Rgb = Rgb(0xe0, 0xc9, 0x52);
+pub const GREEN: Rgb = Rgb(0x62, 0xd9, 0x26);
+pub const BLUE: Rgb = Rgb(0x3d, 0x99, 0xf5);
+pub const INDIGO: Rgb = Rgb(0x9c, 0x6e, 0xf7);
+pub const VIOLET: Rgb = Rgb(0xe0, 0x52, 0xe0);
 
 /// The light palette's own values (src/page.css), for the ones that differ from the dark palette.
-const SOFT_LIGHT: Rgb = Rgb(0x6B, 0x6D, 0x80);
+const SOFT_LIGHT: Rgb = Rgb(0x6b, 0x6d, 0x80);
 const HARD_LIGHT: Rgb = Rgb(0x00, 0x00, 0x00);
 
 /// Dark to light, for the paint remap (`PaintOptions::remap`): every palette colour whose light value differs. The dark
@@ -135,14 +137,14 @@ const HARD_LIGHT: Rgb = Rgb(0x00, 0x00, 0x00);
 pub const LIGHT: [(Rgb, Rgb); 10] = [
     (TEXT, Rgb(0x33, 0x33, 0x40)),
     (HEAD, Rgb(0x11, 0x11, 0x11)),
-    (PAPER, Rgb(0xFF, 0xFF, 0xFF)),
-    (QUOTE_BG, Rgb(0xF0, 0xF0, 0xF4)),
-    (QUOTE_BORDER, Rgb(0xD0, 0xD0, 0xDA)),
+    (PAPER, Rgb(0xff, 0xff, 0xff)),
+    (QUOTE_BG, Rgb(0xf0, 0xf0, 0xf4)),
+    (QUOTE_BORDER, Rgb(0xd0, 0xd0, 0xda)),
     (QUOTE_TEXT, SOFT_LIGHT),
-    (ICODE_BG, Rgb(0xEC, 0xEC, 0xF2)),
-    (TABLE_BORDER, Rgb(0xD0, 0xD0, 0xDA)),
-    (TH_BG, Rgb(0xEC, 0xEC, 0xF2)),
-    (HR, Rgb(0xD0, 0xD0, 0xDA)),
+    (ICODE_BG, Rgb(0xec, 0xec, 0xf2)),
+    (TABLE_BORDER, Rgb(0xd0, 0xd0, 0xda)),
+    (TH_BG, Rgb(0xec, 0xec, 0xf2)),
+    (HR, Rgb(0xd0, 0xd0, 0xda)),
 ];
 
 /// The style ids a post names: the container roles' table styles, the paragraph styles inside them, the table style and the
@@ -184,7 +186,9 @@ pub const CONTAINER_GAP: f32 = 12.0;
 pub const PX: f32 = 0.75;
 
 /// The heading styles, by level: the reader maps a level to its style id and the writer the id back.
-pub const HEADINGS: [&str; 6] = ["Heading1", "Heading2", "Heading3", "Heading4", "Heading5", "Heading6"];
+pub const HEADINGS: [&str; 6] = [
+    "Heading1", "Heading2", "Heading3", "Heading4", "Heading5", "Heading6",
+];
 /// The inline code's size, 1em of the text (`p code` in src/page.css undoes the base scale).
 #[cfg(test)]
 const CODE_PT: f32 = 12.0;
@@ -194,7 +198,9 @@ const CODE_BLOCK_PT: f32 = 10.8;
 
 /// A highlight's colour: `hue` at 25 % over `bg`, as `rgba(hue, .25)` composites it (src/page.css `mark`).
 pub fn blend(hue: Rgb, bg: Rgb) -> Rgb {
-    let mix = |h: u8, b: u8| ((f32::from(h) * 0.25 + f32::from(b) * 0.75).round() as i32).clamp(0, 255) as u8;
+    let mix = |h: u8, b: u8| {
+        ((f32::from(h) * 0.25 + f32::from(b) * 0.75).round() as i32).clamp(0, 255) as u8
+    };
     Rgb(mix(hue.0, bg.0), mix(hue.1, bg.1), mix(hue.2, bg.2))
 }
 
@@ -214,7 +220,11 @@ pub fn styles(font: &str, pct: u16) -> StyleSheet {
     // (exact, as the DOM's line box is shorter than the glyphs), 1.8 for H4 to H6. A style's own size is its line's size.
     let base = s.default_chr.size.unwrap_or(BASE_PT);
     s.default_para.line_spacing = Some(line_spacing("Normal", base));
-    for st in s.styles.iter_mut().filter(|st| st.kind == StyleKind::Paragraph) {
+    for st in s
+        .styles
+        .iter_mut()
+        .filter(|st| st.kind == StyleKind::Paragraph)
+    {
         let size = st.chr.size.unwrap_or(base);
         st.para.line_spacing = Some(line_spacing(&st.id, size));
     }
@@ -232,7 +242,9 @@ fn line_spacing(id: &str, size: f32) -> LineSpacing {
 
 /// The sheet's data as the model: the design's tables read through the engine's one JSON reader, field by field.
 fn sheet() -> StyleSheet {
-    let Ok(v) = crate::chart::read_value(SHEET) else { return StyleSheet::empty() };
+    let Ok(v) = crate::chart::read_value(SHEET) else {
+        return StyleSheet::empty();
+    };
     let mut s = StyleSheet::empty();
     if let Some(c) = v.get("defaultChr") {
         s.default_chr = char_props(c);
@@ -240,19 +252,31 @@ fn sheet() -> StyleSheet {
     if let Some(p) = v.get("defaultPara") {
         s.default_para = para_props(p);
     }
-    s.default_para_present = v.get("defaultParaPresent").and_then(serde_json::Value::as_bool).unwrap_or(true);
-    for st in v.get("styles").and_then(serde_json::Value::as_array).into_iter().flatten() {
+    s.default_para_present = v
+        .get("defaultParaPresent")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(true);
+    for st in v
+        .get("styles")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+    {
         s.styles.push(style(st));
     }
     s
 }
 
 fn text(v: &serde_json::Value, key: &str) -> Option<String> {
-    v.get(key).and_then(serde_json::Value::as_str).map(str::to_string)
+    v.get(key)
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string)
 }
 
 fn num(v: &serde_json::Value, key: &str) -> Option<f32> {
-    v.get(key).and_then(serde_json::Value::as_f64).map(|n| n as f32)
+    v.get(key)
+        .and_then(serde_json::Value::as_f64)
+        .map(|n| n as f32)
 }
 
 fn flag(v: &serde_json::Value, key: &str) -> Option<bool> {
@@ -260,13 +284,19 @@ fn flag(v: &serde_json::Value, key: &str) -> Option<bool> {
 }
 
 fn count(v: &serde_json::Value, key: &str) -> Option<u32> {
-    v.get(key).and_then(serde_json::Value::as_u64).and_then(|n| u32::try_from(n).ok())
+    v.get(key)
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|n| u32::try_from(n).ok())
 }
 
 /// `[r, g, b]` as a colour.
 fn rgb(v: &serde_json::Value) -> Option<Rgb> {
     let a = v.as_array()?;
-    let ch = |i: usize| a.get(i).and_then(serde_json::Value::as_u64).and_then(|n| u8::try_from(n).ok());
+    let ch = |i: usize| {
+        a.get(i)
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|n| u8::try_from(n).ok())
+    };
     Some(Rgb(ch(0)?, ch(1)?, ch(2)?))
 }
 
@@ -308,7 +338,14 @@ fn para_props(v: &serde_json::Value) -> ParaProps {
 
 fn borders(v: &serde_json::Value) -> Borders {
     let side = |k: &str| v.get(k).and_then(border);
-    Borders { top: side("top"), left: side("left"), bottom: side("bottom"), right: side("right"), between: side("between"), inside_v: side("inside_v") }
+    Borders {
+        top: side("top"),
+        left: side("left"),
+        bottom: side("bottom"),
+        right: side("right"),
+        between: side("between"),
+        inside_v: side("inside_v"),
+    }
 }
 
 fn border(v: &serde_json::Value) -> Option<Border> {
@@ -359,7 +396,11 @@ fn parts(v: &serde_json::Value) -> TableStyleParts {
         fill: v.get("fill").and_then(rgb),
         cell_margins: v.get("cellMargins").and_then(|m| {
             let a = m.as_array()?;
-            let at = |i: usize| a.get(i).and_then(serde_json::Value::as_f64).map(|n| n as f32);
+            let at = |i: usize| {
+                a.get(i)
+                    .and_then(serde_json::Value::as_f64)
+                    .map(|n| n as f32)
+            };
             Some([at(0)?, at(1)?, at(2)?, at(3)?])
         }),
         header_fill: v.get("headerFill").and_then(rgb),
@@ -375,17 +416,35 @@ fn text_colour(c: Rgb) -> Option<TextColor> {
 
 #[cfg(test)]
 fn line(width: f32, colour: Rgb) -> Border {
-    Border { style: BorderStyle::Single, width, color: Some(colour), space: 0.0 }
+    Border {
+        style: BorderStyle::Single,
+        width,
+        color: Some(colour),
+        space: 0.0,
+    }
 }
 
 #[cfg(test)]
 fn para_style(id: &str, name: &str, based_on: &str) -> Style {
-    Style { id: id.into(), name: name.into(), kind: StyleKind::Paragraph, based_on: Some(based_on.into()), next: Some("Normal".into()), ..Default::default() }
+    Style {
+        id: id.into(),
+        name: name.into(),
+        kind: StyleKind::Paragraph,
+        based_on: Some(based_on.into()),
+        next: Some("Normal".into()),
+        ..Default::default()
+    }
 }
 
 #[cfg(test)]
 fn table_style(id: &str, name: &str, parts: TableStyleParts) -> Style {
-    Style { id: id.into(), name: name.into(), kind: StyleKind::Table, table: Some(parts), ..Default::default() }
+    Style {
+        id: id.into(),
+        name: name.into(),
+        kind: StyleKind::Table,
+        table: Some(parts),
+        ..Default::default()
+    }
 }
 
 /// [`styles`] built struct by struct, as the design's tables read: the test-only reference the sheet's JSON is compared with.
@@ -395,34 +454,70 @@ fn built_styles(font: &str, pct: u16) -> StyleSheet {
     let size = BASE_PT * f32::from(pct) / 100.0;
     let font = if font.is_empty() { FONTS[0] } else { font };
     let mut s = StyleSheet::empty();
-    s.default_chr = CharProps { font: Some(font.into()), size: Some(size), color: text_colour(TEXT), lang: Some("en-US".into()), ..CharProps::default() };
-    s.default_para = ParaProps { space_before: Some(0.0), space_after: Some(GAP), ..ParaProps::default() };
+    s.default_chr = CharProps {
+        font: Some(font.into()),
+        size: Some(size),
+        color: text_colour(TEXT),
+        lang: Some("en-US".into()),
+        ..CharProps::default()
+    };
+    s.default_para = ParaProps {
+        space_before: Some(0.0),
+        space_after: Some(GAP),
+        ..ParaProps::default()
+    };
     s.styles.push(Style {
         id: "Normal".into(),
         name: "Normal".into(),
-        para: ParaProps { space_before: Some(0.0), space_after: Some(GAP), ..ParaProps::default() },
+        para: ParaProps {
+            space_before: Some(0.0),
+            space_after: Some(GAP),
+            ..ParaProps::default()
+        },
         priority: Some(0),
         quick: true,
         builtin: true,
         ..Default::default()
     });
     // h1 to h6: 3em to 1em of the 16 px base, bold, in the heading colour (src/page.css). h1 has no space above.
-    let heads: [(f32, f32); 6] = [(36.0, 0.0), (26.4, HEAD_GAP), (21.6, HEAD_GAP), (18.0, HEAD_GAP), (14.4, HEAD_GAP), (12.0, HEAD_GAP)];
+    let heads: [(f32, f32); 6] = [
+        (36.0, 0.0),
+        (26.4, HEAD_GAP),
+        (21.6, HEAD_GAP),
+        (18.0, HEAD_GAP),
+        (14.4, HEAD_GAP),
+        (12.0, HEAD_GAP),
+    ];
     for (i, (head_size, before)) in heads.into_iter().enumerate() {
         let n = i + 1;
         let mut style = para_style(&format!("Heading{n}"), &format!("Heading {n}"), "Normal");
         style.priority = Some(n as u32);
         style.quick = true;
         style.builtin = true;
-        style.para = ParaProps { space_before: Some(before), space_after: Some(HEAD_GAP), keep_next: Some(true), outline_level: Some(i as u8), ..ParaProps::default() };
-        style.chr = CharProps { size: Some(head_size), bold: Some(true), color: text_colour(HEAD), ..CharProps::default() };
+        style.para = ParaProps {
+            space_before: Some(before),
+            space_after: Some(HEAD_GAP),
+            keep_next: Some(true),
+            outline_level: Some(i as u8),
+            ..ParaProps::default()
+        };
+        style.chr = CharProps {
+            size: Some(head_size),
+            bold: Some(true),
+            color: text_colour(HEAD),
+            ..CharProps::default()
+        };
         s.styles.push(style);
     }
     s.styles.push(Style {
         id: LINK.into(),
         name: "Hyperlink".into(),
         kind: StyleKind::Character,
-        chr: CharProps { color: text_colour(HEAD), underline: Some(Underline::Single), ..CharProps::default() },
+        chr: CharProps {
+            color: text_colour(HEAD),
+            underline: Some(Underline::Single),
+            ..CharProps::default()
+        },
         builtin: true,
         ..Default::default()
     });
@@ -430,33 +525,68 @@ fn built_styles(font: &str, pct: u16) -> StyleSheet {
         id: CODE.into(),
         name: "Post Code".into(),
         kind: StyleKind::Character,
-        chr: CharProps { font: Some(CODE_FONT.into()), size: Some(CODE_PT), shading: Some(ICODE_BG), ..CharProps::default() },
+        chr: CharProps {
+            font: Some(CODE_FONT.into()),
+            size: Some(CODE_PT),
+            shading: Some(ICODE_BG),
+            ..CharProps::default()
+        },
         ..Default::default()
     });
     // A code block's lines: 0.9em of the base, `pre`'s spacing with no paragraph gap.
     let mut code_text = para_style(CODE_TEXT, "Post Code Text", "Normal");
-    code_text.para = ParaProps { space_before: Some(0.0), space_after: Some(0.0), ..ParaProps::default() };
-    code_text.chr = CharProps { font: Some(CODE_FONT.into()), size: Some(CODE_BLOCK_PT), ..CharProps::default() };
+    code_text.para = ParaProps {
+        space_before: Some(0.0),
+        space_after: Some(0.0),
+        ..ParaProps::default()
+    };
+    code_text.chr = CharProps {
+        font: Some(CODE_FONT.into()),
+        size: Some(CODE_BLOCK_PT),
+        ..CharProps::default()
+    };
     s.styles.push(code_text);
     let mut box_title = para_style(BOX_TITLE, "Post Box Title", "Normal");
-    box_title.para = ParaProps { space_before: Some(0.0), space_after: Some(0.0), ..ParaProps::default() };
-    box_title.chr = CharProps { bold: Some(true), color: text_colour(HEAD), ..CharProps::default() };
+    box_title.para = ParaProps {
+        space_before: Some(0.0),
+        space_after: Some(0.0),
+        ..ParaProps::default()
+    };
+    box_title.chr = CharProps {
+        bold: Some(true),
+        color: text_colour(HEAD),
+        ..CharProps::default()
+    };
     s.styles.push(box_title);
     // A table header cell's text: bold (600) in the table's own fill, with no paragraph gap.
     let mut th = para_style(TABLE_HEAD, "Post Table Header", "Normal");
-    th.para = ParaProps { space_before: Some(0.0), space_after: Some(0.0), ..ParaProps::default() };
-    th.chr = CharProps { bold: Some(true), ..CharProps::default() };
+    th.para = ParaProps {
+        space_before: Some(0.0),
+        space_after: Some(0.0),
+        ..ParaProps::default()
+    };
+    th.chr = CharProps {
+        bold: Some(true),
+        ..CharProps::default()
+    };
     s.styles.push(th);
     // A list item's blocks after its first paragraph: indented to the level (its own indent) and with no gap between them.
     let mut more = para_style(LIST_MORE, "Post List More", "Normal");
-    more.para = ParaProps { space_before: Some(0.0), space_after: Some(0.0), ..ParaProps::default() };
+    more.para = ParaProps {
+        space_before: Some(0.0),
+        space_after: Some(0.0),
+        ..ParaProps::default()
+    };
     s.styles.push(more);
     // A horizontal rule: an empty paragraph with a bottom border, and the 1em gap below it.
     let mut rule = para_style(RULE, "Post Rule", "Normal");
     rule.para = ParaProps {
         space_before: Some(0.0),
         space_after: Some(GAP),
-        borders: Some(Borders { bottom: Some(line(0.75, HR)), ..Borders::default() }),
+        borders: Some(Borders {
+            bottom: Some(line(0.75, HR)),
+            ..Borders::default()
+        }),
         ..ParaProps::default()
     };
     s.styles.push(rule);
@@ -467,12 +597,18 @@ fn built_styles(font: &str, pct: u16) -> StyleSheet {
         "Post Quote",
         TableStyleParts {
             fill: Some(QUOTE_BG),
-            borders: Some(Borders { left: Some(line(2.25, QUOTE_BORDER)), ..Borders::default() }),
+            borders: Some(Borders {
+                left: Some(line(2.25, QUOTE_BORDER)),
+                ..Borders::default()
+            }),
             cell_margins: Some([15.0; 4]),
             ..TableStyleParts::default()
         },
     );
-    quote.chr = CharProps { color: text_colour(QUOTE_TEXT), ..CharProps::default() };
+    quote.chr = CharProps {
+        color: text_colour(QUOTE_TEXT),
+        ..CharProps::default()
+    };
     s.styles.push(quote);
     // A code block: the same fill and left rule, 18 px of padding; its text is PostCodeText.
     s.styles.push(table_style(
@@ -480,7 +616,10 @@ fn built_styles(font: &str, pct: u16) -> StyleSheet {
         "Post Code Block",
         TableStyleParts {
             fill: Some(QUOTE_BG),
-            borders: Some(Borders { left: Some(line(2.25, QUOTE_BORDER)), ..Borders::default() }),
+            borders: Some(Borders {
+                left: Some(line(2.25, QUOTE_BORDER)),
+                ..Borders::default()
+            }),
             cell_margins: Some([13.5; 4]),
             ..TableStyleParts::default()
         },
@@ -493,7 +632,11 @@ fn built_styles(font: &str, pct: u16) -> StyleSheet {
             borders: Some(Borders::all(line(0.75, TABLE_BORDER))),
             cell_margins: Some([6.0, 12.0, 6.0, 12.0]),
             header_fill: Some(TH_BG),
-            header_chr: CharProps { bold: Some(true), color: text_colour(HEAD), ..CharProps::default() },
+            header_chr: CharProps {
+                bold: Some(true),
+                color: text_colour(HEAD),
+                ..CharProps::default()
+            },
             ..TableStyleParts::default()
         },
     ));
@@ -505,15 +648,26 @@ fn built_styles(font: &str, pct: u16) -> StyleSheet {
             borders: Some(Borders::all(line(0.75, TABLE_BORDER))),
             cell_margins: Some([8.25; 4]),
             header_fill: Some(TH_BG),
-            header_chr: CharProps { bold: Some(true), ..CharProps::default() },
+            header_chr: CharProps {
+                bold: Some(true),
+                ..CharProps::default()
+            },
             ..TableStyleParts::default()
         },
     );
-    table.para = ParaProps { space_before: Some(0.0), space_after: Some(0.0), ..ParaProps::default() };
+    table.para = ParaProps {
+        space_before: Some(0.0),
+        space_after: Some(0.0),
+        ..ParaProps::default()
+    };
     s.styles.push(table);
     // The CSS line height on the defaults and every paragraph style, as [`styles`] sets it.
     s.default_para.line_spacing = Some(line_spacing("Normal", size));
-    for st in s.styles.iter_mut().filter(|st| st.kind == StyleKind::Paragraph) {
+    for st in s
+        .styles
+        .iter_mut()
+        .filter(|st| st.kind == StyleKind::Paragraph)
+    {
         let own = st.chr.size.unwrap_or(size);
         st.para.line_spacing = Some(line_spacing(&st.id, own));
     }
@@ -525,11 +679,26 @@ fn levels(bullet: bool) -> Vec<Level> {
         .map(|i| {
             let n = i + 1;
             Level {
-                format: if bullet { NumFormat::Bullet } else { NumFormat::Decimal },
-                text: if bullet { ['•', '○', '▪'][i % 3].to_string() } else { format!("%{n}.") },
+                format: if bullet {
+                    NumFormat::Bullet
+                } else {
+                    NumFormat::Decimal
+                },
+                text: if bullet {
+                    ['•', '○', '▪'][i % 3].to_string()
+                } else {
+                    format!("%{n}.")
+                },
                 indent: LIST_INDENT * n as f32,
                 hanging: LIST_INDENT,
-                chr: if bullet { CharProps { font: Some("Arial".into()), ..CharProps::default() } } else { CharProps::default() },
+                chr: if bullet {
+                    CharProps {
+                        font: Some("Arial".into()),
+                        ..CharProps::default()
+                    }
+                } else {
+                    CharProps::default()
+                },
                 ..Level::default()
             }
         })
@@ -541,8 +710,18 @@ fn levels(bullet: bool) -> Vec<Level> {
 pub fn numbering() -> Numbering {
     Numbering {
         abstracts: vec![
-            AbstractNum { id: BULLET_ABSTRACT, name: Some("Post Bullet".into()), levels: levels(true), ..AbstractNum::default() },
-            AbstractNum { id: NUMBER_ABSTRACT, name: Some("Post Number".into()), levels: levels(false), ..AbstractNum::default() },
+            AbstractNum {
+                id: BULLET_ABSTRACT,
+                name: Some("Post Bullet".into()),
+                levels: levels(true),
+                ..AbstractNum::default()
+            },
+            AbstractNum {
+                id: NUMBER_ABSTRACT,
+                name: Some("Post Number".into()),
+                levels: levels(false),
+                ..AbstractNum::default()
+            },
         ],
         nums: Vec::new(),
     }
@@ -557,7 +736,12 @@ mod tests {
     fn the_sheet_reads_as_the_design_s_tables() {
         // Every field, against the design's tables built struct by struct (the test-only builder above), at the base font
         // and at a scaled one.
-        for (font, pct) in [("Helvetica", 100), ("Georgia", 150), ("", 80), ("Arial Black", 200)] {
+        for (font, pct) in [
+            ("Helvetica", 100),
+            ("Georgia", 150),
+            ("", 80),
+            ("Arial Black", 200),
+        ] {
             assert_eq!(styles(font, pct), built_styles(font, pct), "{font} {pct}");
         }
     }
@@ -566,42 +750,85 @@ mod tests {
     fn the_style_sheet_holds_the_posts_sizes_colours_and_line() {
         let s = styles("Georgia", 100);
         let normal = s.get("Normal").unwrap();
-        assert_eq!((normal.chr.size, normal.para.space_after, s.default_chr.size), (None, Some(12.0), Some(12.0)));
+        assert_eq!(
+            (normal.chr.size, normal.para.space_after, s.default_chr.size),
+            (None, Some(12.0), Some(12.0))
+        );
         assert_eq!(s.default_chr.font.as_deref(), Some("Georgia"));
         let h1 = s.get("Heading1").unwrap();
-        assert_eq!((h1.chr.size, h1.para.space_before, h1.chr.bold), (Some(36.0), Some(0.0), Some(true)));
+        assert_eq!(
+            (h1.chr.size, h1.para.space_before, h1.chr.bold),
+            (Some(36.0), Some(0.0), Some(true))
+        );
         let h3 = s.get("Heading3").unwrap();
-        assert_eq!((h3.chr.size, h3.para.space_before, h3.para.space_after), (Some(21.6), Some(HEAD_GAP), Some(HEAD_GAP)));
+        assert_eq!(
+            (h3.chr.size, h3.para.space_before, h3.para.space_after),
+            (Some(21.6), Some(HEAD_GAP), Some(HEAD_GAP))
+        );
         // The forum's CSS line height: text 1.8 (at least) and H1 to H3 1.1 (exact).
-        assert_eq!((normal.para.line_spacing, s.default_para.line_spacing), (Some(LineSpacing::AtLeast(21.6)), Some(LineSpacing::AtLeast(21.6))));
+        assert_eq!(
+            (normal.para.line_spacing, s.default_para.line_spacing),
+            (
+                Some(LineSpacing::AtLeast(21.6)),
+                Some(LineSpacing::AtLeast(21.6))
+            )
+        );
         assert_eq!(h1.para.line_spacing, Some(LineSpacing::Exactly(39.6)));
-        assert_eq!(s.get("PostCodeText").unwrap().para.line_spacing, Some(LineSpacing::AtLeast(19.44)));
+        assert_eq!(
+            s.get("PostCodeText").unwrap().para.line_spacing,
+            Some(LineSpacing::AtLeast(19.44))
+        );
         // A paragraph scales with the base size; headings and code do not.
         assert_eq!(styles("Georgia", 150).default_chr.size, Some(18.0));
-        assert_eq!(styles("Georgia", 150).get("Heading1").unwrap().chr.size, Some(36.0));
-        assert_eq!(styles("Georgia", 150).get("Normal").unwrap().para.line_spacing, Some(LineSpacing::AtLeast(32.4)));
+        assert_eq!(
+            styles("Georgia", 150).get("Heading1").unwrap().chr.size,
+            Some(36.0)
+        );
+        assert_eq!(
+            styles("Georgia", 150)
+                .get("Normal")
+                .unwrap()
+                .para
+                .line_spacing,
+            Some(LineSpacing::AtLeast(32.4))
+        );
         // The quote is a table style: the grey fill, its 3 px left rule and 20 px of padding.
         let quote = s.table_style(QUOTE).unwrap();
         assert_eq!(quote.parts.fill, Some(QUOTE_BG));
-        assert_eq!(quote.parts.borders.and_then(|b| b.left), Some(line(2.25, QUOTE_BORDER)));
+        assert_eq!(
+            quote.parts.borders.and_then(|b| b.left),
+            Some(line(2.25, QUOTE_BORDER))
+        );
         assert_eq!(quote.parts.cell_margins, Some([15.0; 4]));
         assert_eq!(quote.chr.color, text_colour(QUOTE_TEXT));
         // The box's title band repeats in the header colour.
         let b = s.table_style(BOX).unwrap();
-        assert_eq!((b.parts.header_fill, b.parts.header_chr.bold), (Some(TH_BG), Some(true)));
+        assert_eq!(
+            (b.parts.header_fill, b.parts.header_chr.bold),
+            (Some(TH_BG), Some(true))
+        );
         assert_eq!(b.parts.cell_margins, Some([6.0, 12.0, 6.0, 12.0]));
         // The rule is a bottom border; inline code is shaded, in the code font.
         let rule = s.get(RULE).unwrap();
-        assert_eq!(rule.para.borders.and_then(|b| b.bottom), Some(line(0.75, HR)));
+        assert_eq!(
+            rule.para.borders.and_then(|b| b.bottom),
+            Some(line(0.75, HR))
+        );
         let code = s.get(CODE).unwrap();
-        assert_eq!((code.chr.font.as_deref(), code.chr.shading), (Some(CODE_FONT), Some(ICODE_BG)));
-        assert_eq!(s.get("Hyperlink").unwrap().chr.underline, Some(Underline::Single));
+        assert_eq!(
+            (code.chr.font.as_deref(), code.chr.shading),
+            (Some(CODE_FONT), Some(ICODE_BG))
+        );
+        assert_eq!(
+            s.get("Hyperlink").unwrap().chr.underline,
+            Some(Underline::Single)
+        );
     }
 
     #[test]
     fn a_highlight_is_a_quarter_of_its_hue_over_the_page() {
         assert_eq!(blend(RED, Rgb(0, 0, 0)), Rgb(0x38, 0x15, 0x15));
-        assert_eq!(blend(RED, PAPER), Rgb(0x5C, 0x39, 0x3F));
+        assert_eq!(blend(RED, PAPER), Rgb(0x5c, 0x39, 0x3f));
         assert_eq!(COLORS.len(), 9);
         assert_eq!(HIGHLIGHT_HUES.len(), 7);
     }
@@ -612,18 +839,35 @@ mod tests {
         assert!(n.nums.is_empty());
         let [bullet, number] = [n.abstracts.first().unwrap(), n.abstracts.get(1).unwrap()];
         assert_eq!((bullet.id, bullet.levels.len()), (BULLET_ABSTRACT, 9));
-        assert_eq!((bullet.levels[0].format, bullet.levels[1].text.as_str()), (NumFormat::Bullet, "○"));
-        assert_eq!((number.id, number.levels[0].format), (NUMBER_ABSTRACT, NumFormat::Decimal));
+        assert_eq!(
+            (bullet.levels[0].format, bullet.levels[1].text.as_str()),
+            (NumFormat::Bullet, "○")
+        );
+        assert_eq!(
+            (number.id, number.levels[0].format),
+            (NUMBER_ABSTRACT, NumFormat::Decimal)
+        );
         // 1.5em a level: 18 points for the first, 162 for the ninth.
-        assert_eq!((bullet.levels[0].indent, bullet.levels[8].indent), (18.0, 162.0));
+        assert_eq!(
+            (bullet.levels[0].indent, bullet.levels[8].indent),
+            (18.0, 162.0)
+        );
         assert_eq!(number.levels[0].text, "%1.");
     }
 
     #[test]
     fn the_lists_are_the_kit_and_the_design() {
-        assert!(BLOCKS.contains(&"box") && BLOCKS.contains(&"media") && BLOCKS.contains(&"hardBreak") && BLOCKS.contains(&"text"));
+        assert!(
+            BLOCKS.contains(&"box")
+                && BLOCKS.contains(&"media")
+                && BLOCKS.contains(&"hardBreak")
+                && BLOCKS.contains(&"text")
+        );
         assert!(MARKS.contains(&"code") && MARKS.contains(&"fontFamily"));
-        assert_eq!((BLOCKS.len(), MARKS.len(), FONTS.len(), FONT_SIZES.len()), (20, 12, 18, 7));
+        assert_eq!(
+            (BLOCKS.len(), MARKS.len(), FONTS.len(), FONT_SIZES.len()),
+            (20, 12, 18, 7)
+        );
         assert_eq!(PROFILE, "post");
     }
 }

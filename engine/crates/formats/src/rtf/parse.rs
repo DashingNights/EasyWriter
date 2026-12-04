@@ -24,8 +24,16 @@ struct Parsed {
     headers_footers: Vec<Vec<(HeaderFooter, Vec<FBlock>)>>,
 }
 
+// One branch per RTF group kind, which share the reader's mutable state.
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "the RTF group reader shares one state across its group kinds; splitting it would thread them all back"
+)]
 fn parse_full(bytes: &[u8]) -> Result<Parsed, String> {
-    let start = bytes.iter().position(|b| !b.is_ascii_whitespace()).unwrap_or(0);
+    let start = bytes
+        .iter()
+        .position(|b| !b.is_ascii_whitespace())
+        .unwrap_or(0);
     if !bytes.get(start..).is_some_and(|b| b.starts_with(b"{\\rtf")) {
         return Err("not an RTF document (it doesn't start with {\\rtf)".into());
     }
@@ -59,7 +67,8 @@ fn parse_full(bytes: &[u8]) -> Result<Parsed, String> {
                     while bytes.get(j).is_some_and(u8::is_ascii_alphabetic) && j - i <= 32 {
                         j += 1;
                     }
-                    let word = std::str::from_utf8(bytes.get(i + 1..j).unwrap_or(b"")).unwrap_or("");
+                    let word =
+                        std::str::from_utf8(bytes.get(i + 1..j).unwrap_or(b"")).unwrap_or("");
                     let mut k = j;
                     let neg = bytes.get(k) == Some(&b'-');
                     if neg {
@@ -70,7 +79,10 @@ fn parse_full(bytes: &[u8]) -> Result<Parsed, String> {
                         k += 1;
                     }
                     let param = if k > d0 {
-                        let v = std::str::from_utf8(bytes.get(d0..k).unwrap_or(b"0")).ok().and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
+                        let v = std::str::from_utf8(bytes.get(d0..k).unwrap_or(b"0"))
+                            .ok()
+                            .and_then(|s| s.parse::<i64>().ok())
+                            .unwrap_or(0);
                         let v = if neg { -v } else { v };
                         // A date (DTTM) is a 32-bit pattern some writers put unsigned.
                         let v = if matches!(word, "revdttm" | "revdttmdel" | "crdate" | "prdate")
@@ -108,7 +120,14 @@ fn parse_full(bytes: &[u8]) -> Result<Parsed, String> {
                         r.info_depth = Some(r.depth());
                     }
                     if r.skip_chars > 0
-                        && matches!(r.st.dest, Dest::Body | Dest::Info(_) | Dest::FldInst | Dest::Bookmark | Dest::FontTbl)
+                        && matches!(
+                            r.st.dest,
+                            Dest::Body
+                                | Dest::Info(_)
+                                | Dest::FldInst
+                                | Dest::Bookmark
+                                | Dest::FontTbl
+                        )
                         && !matches!(word, "par" | "pard" | "cell" | "row")
                     {
                         r.skip_chars -= 1;
@@ -122,7 +141,10 @@ fn parse_full(bytes: &[u8]) -> Result<Parsed, String> {
                 }
                 match n {
                     b'\'' => {
-                        let h = bytes.get(i + 2..i + 4).and_then(|h| std::str::from_utf8(h).ok()).and_then(|h| u8::from_str_radix(h, 16).ok());
+                        let h = bytes
+                            .get(i + 2..i + 4)
+                            .and_then(|h| std::str::from_utf8(h).ok())
+                            .and_then(|h| u8::from_str_radix(h, 16).ok());
                         match h {
                             Some(v) => {
                                 if r.st.dest == Dest::Pict {
@@ -173,7 +195,10 @@ fn parse_full(bytes: &[u8]) -> Result<Parsed, String> {
             _ => {
                 // A run of plain text.
                 let mut j = i;
-                while bytes.get(j).is_some_and(|b| !matches!(b, b'{' | b'}' | b'\\' | b'\r' | b'\n' | 0)) {
+                while bytes
+                    .get(j)
+                    .is_some_and(|b| !matches!(b, b'{' | b'}' | b'\\' | b'\r' | b'\n' | 0))
+                {
                     j += 1;
                 }
                 let chunk = bytes.get(i..j).unwrap_or(b"");
@@ -210,7 +235,13 @@ fn finalize(mut r: Reader) -> Parsed {
     if let Some((y, mo, d, h, mi)) = r.created
         && y > 0
     {
-        r.meta.created = format!("{y:04}-{:02}-{:02}T{:02}:{:02}:00Z", mo.clamp(1, 12), d.clamp(1, 31), h.min(23), mi.min(59));
+        r.meta.created = format!(
+            "{y:04}-{:02}-{:02}T{:02}:{:02}:00Z",
+            mo.clamp(1, 12),
+            d.clamp(1, 31),
+            h.min(23),
+            mi.min(59)
+        );
     }
     let mut blocks = std::mem::take(&mut r.body);
     // A file that ends with `\sect` ends its last section there: no empty one follows, and
@@ -227,8 +258,21 @@ fn finalize(mut r: Reader) -> Parsed {
     if blocks.is_empty() {
         blocks.push(FBlock::Para(Para::default()));
     }
-    let default_font = r.fonts.get(&r.deff).filter(|n| !model::is_mono(n)).map(|n| n.to_string());
-    Parsed { flow: Flow { blocks, meta: r.meta }, page: r.page, last_section, default_font, headers_footers }
+    let default_font = r
+        .fonts
+        .get(&r.deff)
+        .filter(|n| !model::is_mono(n))
+        .map(|n| n.to_string());
+    Parsed {
+        flow: Flow {
+            blocks,
+            meta: r.meta,
+        },
+        page: r.page,
+        last_section,
+        default_font,
+        headers_footers,
+    }
 }
 
 /// The column grid of a table from its rows' cell right edges: every distinct edge starts a grid
@@ -236,14 +280,20 @@ fn finalize(mut r: Reader) -> Parsed {
 /// out RTF rows whose cells don't line up. Returns the widths in points, or none (equal columns)
 /// when the edges don't make a grid.
 pub(super) fn column_grid(rows: &mut [Vec<Cell>], rights: &[Vec<i32>]) -> Vec<f32> {
-    let mut edges: Vec<i32> = rights.iter().flatten().copied().filter(|&x| x > 0).collect();
+    let mut edges: Vec<i32> = rights
+        .iter()
+        .flatten()
+        .copied()
+        .filter(|&x| x > 0)
+        .collect();
     edges.sort_unstable();
     edges.dedup();
     let ok = rights.len() == rows.len()
-        && rows
-            .iter()
-            .zip(rights)
-            .all(|(r, x)| r.len() == x.len() && x.windows(2).all(|w| w.first() < w.get(1)) && x.first().is_some_and(|&v| v > 0))
+        && rows.iter().zip(rights).all(|(r, x)| {
+            r.len() == x.len()
+                && x.windows(2).all(|w| w.first() < w.get(1))
+                && x.first().is_some_and(|&v| v > 0)
+        })
         && !edges.is_empty()
         && edges.len() <= 63;
     if !ok {
@@ -252,7 +302,11 @@ pub(super) fn column_grid(rows: &mut [Vec<Cell>], rights: &[Vec<i32>]) -> Vec<f3
     for (row, x) in rows.iter_mut().zip(rights) {
         let mut left = 0;
         for (c, &right) in row.iter_mut().zip(x) {
-            let span = edges.iter().filter(|&&e| e > left && e <= right).count().max(1);
+            let span = edges
+                .iter()
+                .filter(|&&e| e > left && e <= right)
+                .count()
+                .max(1);
             c.colspan = span as u32;
             left = right;
         }
@@ -271,16 +325,36 @@ pub(super) fn column_grid(rows: &mut [Vec<Cell>], rights: &[Vec<i32>]) -> Vec<f3
 /// Parse RTF bytes into a document.
 pub fn import(bytes: &[u8]) -> Result<Document, String> {
     model::begin_import();
-    let Parsed { flow, last_section, default_font, headers_footers, .. } = parse_full(bytes)?;
+    let Parsed {
+        flow,
+        last_section,
+        default_font,
+        headers_footers,
+        ..
+    } = parse_full(bytes)?;
     let mut doc = model::to_doc_in(&flow, last_section);
     // Each section's own headers and footers; those it leaves out stay linked to the previous.
     let mut sets = Vec::with_capacity(headers_footers.len());
     for parts in &headers_footers {
-        let (mut headers, mut footers) = (ew_doc::section::HeaderSet::default(), ew_doc::section::HeaderSet::default());
+        let (mut headers, mut footers) = (
+            ew_doc::section::HeaderSet::default(),
+            ew_doc::section::HeaderSet::default(),
+        );
         for (which, blocks) in parts {
             let blocks = model::part_blocks(&mut doc, blocks);
-            let id = doc.add_part(if which.footer { ew_doc::PartKind::Footer } else { ew_doc::PartKind::Header }, blocks);
-            let set = if which.footer { &mut footers } else { &mut headers };
+            let id = doc.add_part(
+                if which.footer {
+                    ew_doc::PartKind::Footer
+                } else {
+                    ew_doc::PartKind::Header
+                },
+                blocks,
+            );
+            let set = if which.footer {
+                &mut footers
+            } else {
+                &mut headers
+            };
             match which.pages {
                 HfPages::Default => set.default = Some(id),
                 HfPages::First => set.first = Some(id),

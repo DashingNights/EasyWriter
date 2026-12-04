@@ -6,7 +6,8 @@
 //! spacing and every named symbol in [`crate::math_symbols`]. Unknown commands stay as text.
 
 use crate::math::{
-    Arg, ColJc, FracKind, MAX_DEPTH, MNode, MRun, MScr, MSty, ScriptKind, WRAP_DEPTH, any_too_deep, is_nary_char, math_class, merge_runs, too_deep,
+    Arg, ColJc, FracKind, MAX_DEPTH, MNode, MRun, MScr, MSty, ScriptKind, WRAP_DEPTH, any_too_deep,
+    is_nary_char, math_class, merge_runs, too_deep,
 };
 use crate::math_linear::{FUNCTION_NAMES, map_args};
 use crate::math_symbols::{name_of, symbol};
@@ -97,7 +98,11 @@ fn tokenize(s: &str) -> Vec<Tok> {
 
 /// Parse LaTeX math into nodes. Never fails.
 pub fn parse_latex(s: &str) -> Arg {
-    let mut p = Lp { t: tokenize(s), i: 0, depth: 0 };
+    let mut p = Lp {
+        t: tokenize(s),
+        i: 0,
+        depth: 0,
+    };
     let mut out = Vec::new();
     while p.i < p.t.len() {
         out.extend(p.seq(false));
@@ -111,7 +116,10 @@ pub fn parse_latex(s: &str) -> Arg {
         p.i += 1;
     }
     let out = merge_runs(out);
-    if out.iter().any(|n| matches!(n, MNode::Run(r) if !r.nor && r.text.contains('#'))) {
+    if out
+        .iter()
+        .any(|n| matches!(n, MNode::Run(r) if !r.nor && r.text.contains('#')))
+    {
         return vec![MNode::EqArr { rows: vec![out] }];
     }
     out
@@ -157,7 +165,12 @@ impl Lp {
                         out.push(script(base, tok == Tok::Sup, s));
                     }
                 }
-                Tok::Cmd(ref c) if c == "limits" || c == "nolimits" || c == "displaystyle" || c == "textstyle" => {
+                Tok::Cmd(ref c)
+                    if c == "limits"
+                        || c == "nolimits"
+                        || c == "displaystyle"
+                        || c == "textstyle" =>
+                {
                     self.i += 1;
                     if c == "nolimits"
                         && let Some(MNode::Nary { lim_loc, .. }) = out.last_mut()
@@ -215,7 +228,11 @@ impl Lp {
             }
             toks.push(t);
         }
-        let mut p = Lp { t: toks, i: 0, depth: self.depth };
+        let mut p = Lp {
+            t: toks,
+            i: 0,
+            depth: self.depth,
+        };
         Some(p.seq(false))
     }
 
@@ -235,7 +252,10 @@ impl Lp {
         let mut after_word = false;
         while let Some(t) = self.peek().cloned() {
             self.i += 1;
-            let was_word = std::mem::replace(&mut after_word, matches!(&t, Tok::Cmd(c) if c.chars().all(|c| c.is_ascii_alphabetic())));
+            let was_word = std::mem::replace(
+                &mut after_word,
+                matches!(&t, Tok::Cmd(c) if c.chars().all(|c| c.is_ascii_alphabetic())),
+            );
             match t {
                 Tok::Close if level == 0 => break,
                 Tok::Open if was_word && self.peek() == Some(&Tok::Close) => self.i += 1,
@@ -299,7 +319,9 @@ impl Lp {
     }
 
     fn atom_inner(&mut self) -> Arg {
-        let Some(t) = self.peek().cloned() else { return Vec::new() };
+        let Some(t) = self.peek().cloned() else {
+            return Vec::new();
+        };
         self.i += 1;
         match t {
             Tok::Open => {
@@ -316,13 +338,18 @@ impl Lp {
     }
 
     fn command(&mut self, c: &str) -> Arg {
-        let styled = |a: Arg, sty: Option<MSty>, scr: MScr, nor: bool| -> Arg { restyle(a, sty, scr, nor) };
+        let styled =
+            |a: Arg, sty: Option<MSty>, scr: MScr, nor: bool| -> Arg { restyle(a, sty, scr, nor) };
         let one = |n: MNode| vec![n];
         match c {
             "frac" | "dfrac" | "tfrac" | "cfrac" => {
                 let num = self.arg();
                 let den = self.arg();
-                one(MNode::Frac { kind: FracKind::Bar, num, den })
+                one(MNode::Frac {
+                    kind: FracKind::Bar,
+                    num,
+                    den,
+                })
             }
             "genfrac" => {
                 let beg = delim_arg(&self.arg());
@@ -331,12 +358,23 @@ impl Lp {
                 let _style = self.arg();
                 let num = self.arg();
                 let den = self.arg();
-                let kind = if is_zero_length(&thickness) { FracKind::NoBar } else { FracKind::Bar };
+                let kind = if is_zero_length(&thickness) {
+                    FracKind::NoBar
+                } else {
+                    FracKind::Bar
+                };
                 let frac = MNode::Frac { kind, num, den };
                 if beg.is_none() && end.is_none() {
                     one(frac)
                 } else {
-                    one(MNode::Delim { beg, end, sep: None, grow: true, shp_match: false, elems: vec![vec![frac]] })
+                    one(MNode::Delim {
+                        beg,
+                        end,
+                        sep: None,
+                        grow: true,
+                        shp_match: false,
+                        elems: vec![vec![frac]],
+                    })
                 }
             }
             "binom" | "dbinom" | "tbinom" => {
@@ -348,13 +386,21 @@ impl Lp {
                     sep: None,
                     grow: true,
                     shp_match: false,
-                    elems: vec![vec![MNode::Frac { kind: FracKind::NoBar, num: n, den: k }]],
+                    elems: vec![vec![MNode::Frac {
+                        kind: FracKind::NoBar,
+                        num: n,
+                        den: k,
+                    }]],
                 })
             }
             "sqrt" => {
                 let deg = self.opt().unwrap_or_default();
                 let e = self.arg();
-                one(MNode::Rad { deg_hide: deg.is_empty(), deg, e })
+                one(MNode::Rad {
+                    deg_hide: deg.is_empty(),
+                    deg,
+                    e,
+                })
             }
             "left" => {
                 let beg = self.delim();
@@ -373,26 +419,50 @@ impl Lp {
                         break;
                     }
                 }
-                one(MNode::Delim { beg, end, sep, grow: true, shp_match: false, elems })
+                one(MNode::Delim {
+                    beg,
+                    end,
+                    sep,
+                    grow: true,
+                    shp_match: false,
+                    elems,
+                })
             }
-            "bigl" | "Bigl" | "biggl" | "Biggl" | "bigr" | "Bigr" | "biggr" | "Biggr" | "big" | "Big" | "bigg" | "Bigg" => {
-                self.delim().map(|d| vec![run(&d.to_string())]).unwrap_or_default()
-            }
+            "bigl" | "Bigl" | "biggl" | "Biggl" | "bigr" | "Bigr" | "biggr" | "Biggr" | "big"
+            | "Big" | "bigg" | "Bigg" => self
+                .delim()
+                .map(|d| vec![run(&d.to_string())])
+                .unwrap_or_default(),
             "begin" => {
                 let env = self.raw_arg();
                 self.environment(env.trim())
             }
             "text" | "textrm" | "mbox" | "textnormal" => {
                 let t = self.raw_arg();
-                one(MNode::Run(MRun { text: t, nor: true, sty: Some(MSty::Plain), ..Default::default() }))
+                one(MNode::Run(MRun {
+                    text: t,
+                    nor: true,
+                    sty: Some(MSty::Plain),
+                    ..Default::default()
+                }))
             }
             "textbf" => {
                 let t = self.raw_arg();
-                one(MNode::Run(MRun { text: t, nor: true, sty: Some(MSty::Bold), ..Default::default() }))
+                one(MNode::Run(MRun {
+                    text: t,
+                    nor: true,
+                    sty: Some(MSty::Bold),
+                    ..Default::default()
+                }))
             }
             "textit" => {
                 let t = self.raw_arg();
-                one(MNode::Run(MRun { text: t, nor: true, sty: Some(MSty::Italic), ..Default::default() }))
+                one(MNode::Run(MRun {
+                    text: t,
+                    nor: true,
+                    sty: Some(MSty::Italic),
+                    ..Default::default()
+                }))
             }
             "operatorname" => {
                 let starred = self.peek() == Some(&Tok::Ch('*'));
@@ -404,7 +474,11 @@ impl Lp {
                 if starred && self.peek() == Some(&Tok::Sub) {
                     self.i += 1;
                     let lim = self.arg();
-                    vec![MNode::Lim { upper: false, e: name, lim }]
+                    vec![MNode::Lim {
+                        upper: false,
+                        e: name,
+                        lim,
+                    }]
                 } else {
                     self.apply(name)
                 }
@@ -415,7 +489,11 @@ impl Lp {
                     self.i += 1;
                 }
                 let t = self.raw_arg();
-                let num_str = if starred { format!("#{t}") } else { format!("# ({t})") };
+                let num_str = if starred {
+                    format!("#{t}")
+                } else {
+                    format!("# ({t})")
+                };
                 let mut r = MRun::new(num_str);
                 r.lit = false;
                 vec![MNode::Run(r)]
@@ -456,11 +534,28 @@ impl Lp {
                 let a = self.arg();
                 styled(a, None, MScr::Monospace, false)
             }
-            "overline" => one(MNode::Bar { top: true, e: self.arg() }),
-            "underline" => one(MNode::Bar { top: false, e: self.arg() }),
-            "boxed" | "fbox" => one(MNode::BorderBox { hide: [false; 4], strike: [false; 4], e: self.arg() }),
-            "phantom" => one(MNode::Phant { show: false, zero_wid: false, zero_asc: false, zero_desc: false, e: self.arg() }),
-            "overbrace" | "underbrace" | "overparen" | "underparen" | "overbracket" | "underbracket" => {
+            "overline" => one(MNode::Bar {
+                top: true,
+                e: self.arg(),
+            }),
+            "underline" => one(MNode::Bar {
+                top: false,
+                e: self.arg(),
+            }),
+            "boxed" | "fbox" => one(MNode::BorderBox {
+                hide: [false; 4],
+                strike: [false; 4],
+                e: self.arg(),
+            }),
+            "phantom" => one(MNode::Phant {
+                show: false,
+                zero_wid: false,
+                zero_asc: false,
+                zero_desc: false,
+                e: self.arg(),
+            }),
+            "overbrace" | "underbrace" | "overparen" | "underparen" | "overbracket"
+            | "underbracket" => {
                 let top = c.starts_with("over");
                 let chr = match c {
                     "overbrace" => '⏞',
@@ -476,7 +571,11 @@ impl Lp {
                 if self.peek() == Some(&want) {
                     self.i += 1;
                     let lim = self.arg();
-                    one(MNode::Lim { upper: top, e: vec![g], lim })
+                    one(MNode::Lim {
+                        upper: top,
+                        e: vec![g],
+                        lim,
+                    })
                 } else {
                     one(g)
                 }
@@ -484,15 +583,24 @@ impl Lp {
             "stackrel" | "overset" => {
                 let over = self.arg();
                 let base = self.arg();
-                one(MNode::Lim { upper: true, e: base, lim: over })
+                one(MNode::Lim {
+                    upper: true,
+                    e: base,
+                    lim: over,
+                })
             }
             "underset" => {
                 let under = self.arg();
                 let base = self.arg();
-                one(MNode::Lim { upper: false, e: base, lim: under })
+                one(MNode::Lim {
+                    upper: false,
+                    e: base,
+                    lim: under,
+                })
             }
-            "hat" | "widehat" | "tilde" | "widetilde" | "dot" | "ddot" | "dddot" | "check" | "breve" | "acute" | "grave" | "vec" | "bar"
-            | "overrightarrow" | "overleftarrow" | "overleftrightarrow" | "mathring" => {
+            "hat" | "widehat" | "tilde" | "widetilde" | "dot" | "ddot" | "dddot" | "check"
+            | "breve" | "acute" | "grave" | "vec" | "bar" | "overrightarrow" | "overleftarrow"
+            | "overleftrightarrow" | "mathring" => {
                 let chr = match c {
                     "hat" | "widehat" => '\u{302}',
                     "tilde" | "widetilde" => '\u{303}',
@@ -526,11 +634,27 @@ impl Lp {
             "|" => vec![run("‖")],
             name if FUNCTION_NAMES.contains(&name) => {
                 let plain = vec![MNode::Run(MRun::plain(name))];
-                let limits = matches!(name, "lim" | "liminf" | "limsup" | "max" | "min" | "sup" | "inf" | "det" | "gcd" | "Pr");
+                let limits = matches!(
+                    name,
+                    "lim"
+                        | "liminf"
+                        | "limsup"
+                        | "max"
+                        | "min"
+                        | "sup"
+                        | "inf"
+                        | "det"
+                        | "gcd"
+                        | "Pr"
+                );
                 let named = if limits && self.peek() == Some(&Tok::Sub) {
                     self.i += 1;
                     let lim = self.arg();
-                    vec![MNode::Lim { upper: false, e: plain, lim }]
+                    vec![MNode::Lim {
+                        upper: false,
+                        e: plain,
+                        lim,
+                    }]
                 } else if matches!(self.peek(), Some(Tok::Sup) | Some(Tok::Sub)) {
                     let sup = self.peek() == Some(&Tok::Sup);
                     self.i += 1;
@@ -568,7 +692,11 @@ impl Lp {
                 e.extend(s);
                 continue;
             }
-            let base = if e.len() == 1 { e.pop() } else { Some(group(std::mem::take(&mut e))) };
+            let base = if e.len() == 1 {
+                e.pop()
+            } else {
+                Some(group(std::mem::take(&mut e)))
+            };
             e.push(script(base, t == Tok::Sup, s));
         }
         if e.is_empty() {
@@ -638,7 +766,8 @@ impl Lp {
             elems: vec![vec![inner]],
         };
         match base {
-            "matrix" | "pmatrix" | "bmatrix" | "Bmatrix" | "vmatrix" | "Vmatrix" | "smallmatrix" | "array" | "tabular" => {
+            "matrix" | "pmatrix" | "bmatrix" | "Bmatrix" | "vmatrix" | "Vmatrix"
+            | "smallmatrix" | "array" | "tabular" => {
                 let m = MNode::Matrix { rows, col_jc };
                 match delims {
                     Some((b, e)) => vec![wrap(m, b, e)],
@@ -646,14 +775,20 @@ impl Lp {
                 }
             }
             "cases" | "dcases" => {
-                let eq = MNode::EqArr { rows: rows.into_iter().map(join_cells).collect() };
+                let eq = MNode::EqArr {
+                    rows: rows.into_iter().map(join_cells).collect(),
+                };
                 vec![wrap(eq, Some('{'), None)]
             }
             "rcases" => {
-                let eq = MNode::EqArr { rows: rows.into_iter().map(join_cells).collect() };
+                let eq = MNode::EqArr {
+                    rows: rows.into_iter().map(join_cells).collect(),
+                };
                 vec![wrap(eq, None, Some('}'))]
             }
-            _ => vec![MNode::EqArr { rows: rows.into_iter().map(join_cells).collect() }],
+            _ => vec![MNode::EqArr {
+                rows: rows.into_iter().map(join_cells).collect(),
+            }],
         }
     }
 }
@@ -671,26 +806,90 @@ fn join_cells(cells: Vec<Arg>) -> Arg {
 }
 
 fn group(a: Arg) -> MNode {
-    MNode::Delim { beg: None, end: None, sep: None, grow: true, shp_match: false, elems: vec![a] }
+    MNode::Delim {
+        beg: None,
+        end: None,
+        sep: None,
+        grow: true,
+        shp_match: false,
+        elems: vec![a],
+    }
 }
 
 fn script(base: Option<MNode>, sup: bool, s: Arg) -> MNode {
     match base {
-        Some(MNode::Nary { chr, lim_loc, grow, sub_hide, sup_hide, sub, sup: sp, e }) if e.is_empty() => {
+        Some(MNode::Nary {
+            chr,
+            lim_loc,
+            grow,
+            sub_hide,
+            sup_hide,
+            sub,
+            sup: sp,
+            e,
+        }) if e.is_empty() => {
             if sup {
-                MNode::Nary { chr, lim_loc, grow, sub_hide, sup_hide: false, sub, sup: s, e }
+                MNode::Nary {
+                    chr,
+                    lim_loc,
+                    grow,
+                    sub_hide,
+                    sup_hide: false,
+                    sub,
+                    sup: s,
+                    e,
+                }
             } else {
-                MNode::Nary { chr, lim_loc, grow, sub_hide: false, sup_hide, sub: s, sup: sp, e }
+                MNode::Nary {
+                    chr,
+                    lim_loc,
+                    grow,
+                    sub_hide: false,
+                    sup_hide,
+                    sub: s,
+                    sup: sp,
+                    e,
+                }
             }
         }
-        Some(MNode::Script { kind: ScriptKind::Sub, base, sub, .. }) if sup => MNode::Script { kind: ScriptKind::SubSup, base, sub, sup: s },
-        Some(MNode::Script { kind: ScriptKind::Sup, base, sup: sp, .. }) if !sup => MNode::Script { kind: ScriptKind::SubSup, base, sub: s, sup: sp },
+        Some(MNode::Script {
+            kind: ScriptKind::Sub,
+            base,
+            sub,
+            ..
+        }) if sup => MNode::Script {
+            kind: ScriptKind::SubSup,
+            base,
+            sub,
+            sup: s,
+        },
+        Some(MNode::Script {
+            kind: ScriptKind::Sup,
+            base,
+            sup: sp,
+            ..
+        }) if !sup => MNode::Script {
+            kind: ScriptKind::SubSup,
+            base,
+            sub: s,
+            sup: sp,
+        },
         b => {
             let base = b.map(|b| vec![b]).unwrap_or_default();
             if sup {
-                MNode::Script { kind: ScriptKind::Sup, base, sub: Vec::new(), sup: s }
+                MNode::Script {
+                    kind: ScriptKind::Sup,
+                    base,
+                    sub: Vec::new(),
+                    sup: s,
+                }
             } else {
-                MNode::Script { kind: ScriptKind::Sub, base, sub: s, sup: Vec::new() }
+                MNode::Script {
+                    kind: ScriptKind::Sub,
+                    base,
+                    sub: s,
+                    sup: Vec::new(),
+                }
             }
         }
     }
@@ -704,12 +903,26 @@ fn nary_operands(a: Arg, depth: usize) -> Arg {
     let mut it = a.into_iter().peekable();
     while let Some(n) = it.next() {
         match n {
-            MNode::Nary { chr, lim_loc, grow, sub_hide, sup_hide, sub, sup, e } if e.is_empty() && depth < WRAP_DEPTH => {
+            MNode::Nary {
+                chr,
+                lim_loc,
+                grow,
+                sub_hide,
+                sup_hide,
+                sub,
+                sup,
+                e,
+            } if e.is_empty() && depth < WRAP_DEPTH => {
                 let mut body = Vec::new();
                 while let Some(next) = it.peek() {
                     let stop = match next {
                         MNode::Run(r) => r.text.chars().next().is_some_and(|c| {
-                            matches!(math_class(c), crate::math::MClass::Rel | crate::math::MClass::Bin | crate::math::MClass::Punct) || c == '&'
+                            matches!(
+                                math_class(c),
+                                crate::math::MClass::Rel
+                                    | crate::math::MClass::Bin
+                                    | crate::math::MClass::Punct
+                            ) || c == '&'
                         }),
                         _ => false,
                     };
@@ -723,10 +936,28 @@ fn nary_operands(a: Arg, depth: usize) -> Arg {
                 let body = merge_runs(nary_operands(body, depth + 1));
                 if any_too_deep(&body) {
                     // No room to wrap the operand: it follows the operator.
-                    out.push(MNode::Nary { chr, lim_loc, grow, sub_hide, sup_hide, sub, sup, e });
+                    out.push(MNode::Nary {
+                        chr,
+                        lim_loc,
+                        grow,
+                        sub_hide,
+                        sup_hide,
+                        sub,
+                        sup,
+                        e,
+                    });
                     out.extend(body);
                 } else {
-                    out.push(MNode::Nary { chr, lim_loc, grow, sub_hide, sup_hide, sub, sup, e: body });
+                    out.push(MNode::Nary {
+                        chr,
+                        lim_loc,
+                        grow,
+                        sub_hide,
+                        sup_hide,
+                        sub,
+                        sup,
+                        e: body,
+                    });
                 }
             }
             other => out.push(other),
@@ -790,7 +1021,12 @@ fn chars(text: &str, s: &mut String) {
             '−' => s.push('-'),
             c if c.is_ascii() => s.push(c),
             c => match name_of(c) {
-                Some(n) if !matches!(n, "sqrt" | "matrix" | "of" | "above" | "below" | "box" | "rect") => {
+                Some(n)
+                    if !matches!(
+                        n,
+                        "sqrt" | "matrix" | "of" | "above" | "below" | "box" | "rect"
+                    ) =>
+                {
                     s.push('\\');
                     s.push_str(n);
                     s.push(' ');
@@ -832,12 +1068,19 @@ fn is_zero_length(a: &[MNode]) -> bool {
     let mut text = String::new();
     for n in a {
         let MNode::Run(r) = n else { return false };
-        text.extend(r.text.chars().filter(|c| !c.is_whitespace() && !matches!(c, '\u{2009}' | '\u{205F}' | '\u{2005}')));
+        text.extend(
+            r.text.chars().filter(|c| {
+                !c.is_whitespace() && !matches!(c, '\u{2009}' | '\u{205F}' | '\u{2005}')
+            }),
+        );
     }
     let number = text.trim_end_matches(|c: char| c.is_ascii_alphabetic());
     let unit = &text[number.len()..];
     !number.is_empty()
-        && matches!(unit, "pt" | "em" | "ex" | "mm" | "cm" | "in" | "bp" | "pc" | "sp" | "mu")
+        && matches!(
+            unit,
+            "pt" | "em" | "ex" | "mm" | "cm" | "in" | "bp" | "pc" | "sp" | "mu"
+        )
         && number.parse::<f64>().is_ok_and(|v| v == 0.0)
 }
 
@@ -848,7 +1091,9 @@ fn delim_tex(c: Option<char>) -> String {
         Some('}') => "\\}".into(),
         Some('‖') => "\\|".into(),
         Some(c) if c.is_ascii() => c.to_string(),
-        Some(c) => name_of(c).map(|n| format!("\\{n} ")).unwrap_or_else(|| c.to_string()),
+        Some(c) => name_of(c)
+            .map(|n| format!("\\{n} "))
+            .unwrap_or_else(|| c.to_string()),
     }
 }
 
@@ -867,10 +1112,21 @@ fn node(node: &MNode, output: &mut String, depth: usize) {
     match node {
         MNode::Run(run) => run_node(run, output),
         MNode::Frac { kind, num, den } => fraction_node(*kind, num, den, output, depth),
-        MNode::Script { kind, base, sub, sup } => script_node(*kind, base, sub, sup, output, depth),
+        MNode::Script {
+            kind,
+            base,
+            sub,
+            sup,
+        } => script_node(*kind, base, sub, sup, output, depth),
         MNode::Rad { deg, deg_hide, e } => radical_node(deg, *deg_hide, e, output, depth),
         MNode::Nary { .. } => nary_node(node, output, depth),
-        MNode::Delim { beg, end, sep, elems, .. } => delimiter_node(*beg, *end, *sep, elems, output, depth),
+        MNode::Delim {
+            beg,
+            end,
+            sep,
+            elems,
+            ..
+        } => delimiter_node(*beg, *end, *sep, elems, output, depth),
         MNode::Func { name, e } => {
             arg(name, output, depth);
             braced(e, output, depth);
@@ -932,7 +1188,13 @@ fn run_node(run: &MRun, output: &mut String) {
     output.push_str(close);
 }
 
-fn fraction_node(kind: FracKind, numerator: &[MNode], denominator: &[MNode], output: &mut String, depth: usize) {
+fn fraction_node(
+    kind: FracKind,
+    numerator: &[MNode],
+    denominator: &[MNode],
+    output: &mut String,
+    depth: usize,
+) {
     match kind {
         FracKind::NoBar => {
             output.push_str("\\genfrac{}{}{0pt}{}");
@@ -952,7 +1214,14 @@ fn fraction_node(kind: FracKind, numerator: &[MNode], denominator: &[MNode], out
     }
 }
 
-fn script_node(kind: ScriptKind, base: &[MNode], sub: &[MNode], sup: &[MNode], output: &mut String, depth: usize) {
+fn script_node(
+    kind: ScriptKind,
+    base: &[MNode],
+    sub: &[MNode],
+    sup: &[MNode],
+    output: &mut String,
+    depth: usize,
+) {
     if kind == ScriptKind::Pre {
         output.push_str("{}_");
         braced(sub, output, depth);
@@ -972,7 +1241,13 @@ fn script_node(kind: ScriptKind, base: &[MNode], sub: &[MNode], sup: &[MNode], o
     }
 }
 
-fn radical_node(degree: &[MNode], degree_hidden: bool, expression: &[MNode], output: &mut String, depth: usize) {
+fn radical_node(
+    degree: &[MNode],
+    degree_hidden: bool,
+    expression: &[MNode],
+    output: &mut String,
+    depth: usize,
+) {
     output.push_str("\\sqrt");
     if !degree_hidden && !degree.is_empty() {
         output.push('[');
@@ -983,7 +1258,19 @@ fn radical_node(degree: &[MNode], degree_hidden: bool, expression: &[MNode], out
 }
 
 fn nary_node(node: &MNode, output: &mut String, depth: usize) {
-    let MNode::Nary { chr, lim_loc, sub_hide, sup_hide, sub, sup, e, .. } = node else { return };
+    let MNode::Nary {
+        chr,
+        lim_loc,
+        sub_hide,
+        sup_hide,
+        sub,
+        sup,
+        e,
+        ..
+    } = node
+    else {
+        return;
+    };
     match name_of(*chr) {
         Some(name) => {
             output.push('\\');
@@ -993,7 +1280,9 @@ fn nary_node(node: &MNode, output: &mut String, depth: usize) {
     }
     match lim_loc {
         Some(crate::math::LimLoc::UndOvr) => output.push_str("\\limits"),
-        Some(crate::math::LimLoc::SubSup) if !crate::math::is_integral(*chr) => output.push_str("\\nolimits"),
+        Some(crate::math::LimLoc::SubSup) if !crate::math::is_integral(*chr) => {
+            output.push_str("\\nolimits")
+        }
         _ => {}
     }
     if !sub_hide && !sub.is_empty() {
@@ -1008,10 +1297,19 @@ fn nary_node(node: &MNode, output: &mut String, depth: usize) {
     braced(e, output, depth);
 }
 
-fn delimiter_node(begin: Option<char>, end: Option<char>, separator: Option<char>, elements: &[Arg], output: &mut String, depth: usize) {
+fn delimiter_node(
+    begin: Option<char>,
+    end: Option<char>,
+    separator: Option<char>,
+    elements: &[Arg],
+    output: &mut String,
+    depth: usize,
+) {
     output.push_str("\\left");
     output.push_str(&delim_tex(begin));
-    let middle = separator.map(|c| format!("\\middle{}", delim_tex(Some(c)))).unwrap_or_else(|| "\\middle|".to_string());
+    let middle = separator
+        .map(|c| format!("\\middle{}", delim_tex(Some(c))))
+        .unwrap_or_else(|| "\\middle|".to_string());
     for (index, element) in elements.iter().enumerate() {
         if index > 0 {
             output.push_str(&middle);
@@ -1022,7 +1320,13 @@ fn delimiter_node(begin: Option<char>, end: Option<char>, separator: Option<char
     output.push_str(&delim_tex(end));
 }
 
-fn limit_node(upper: bool, expression: &[MNode], limit: &[MNode], output: &mut String, depth: usize) {
+fn limit_node(
+    upper: bool,
+    expression: &[MNode],
+    limit: &[MNode],
+    output: &mut String,
+    depth: usize,
+) {
     let simple = matches!(expression, [MNode::Run(run)] if run.sty == Some(MSty::Plain) && FUNCTION_NAMES.contains(&run.text.as_str()));
     if simple && !upper {
         arg(expression, output, depth);
@@ -1119,7 +1423,12 @@ mod tests {
         let n = parse_latex(r"x=\frac{-b\pm\sqrt{b^2-4ac}}{2a}");
         assert_eq!(crate::math::to_linear(&n), "x=(-b±√(b^2-4ac))/2a");
         let n = parse_latex(r"\sum_{i=1}^{n} i^2 = \frac{n(n+1)(2n+1)}{6}");
-        let MNode::Nary { chr, sub, sup, e, .. } = &n[0] else { panic!("{n:#?}") };
+        let MNode::Nary {
+            chr, sub, sup, e, ..
+        } = &n[0]
+        else {
+            panic!("{n:#?}")
+        };
         assert_eq!((*chr, sub.len(), sup.len()), ('∑', 1, 1));
         assert!(matches!(e.first(), Some(MNode::Script { .. })), "{e:#?}");
         let n = parse_latex(r"\begin{pmatrix} a & b \\ c & d \end{pmatrix}");
@@ -1127,7 +1436,17 @@ mod tests {
             matches!(&n[0], MNode::Delim { beg: Some('('), elems, .. } if matches!(elems[0][0], MNode::Matrix { ref rows, .. } if rows.len() == 2))
         );
         let n = parse_latex(r"f(x)=\begin{cases} x & x\ge 0\\ -x & x<0\end{cases}");
-        assert!(n.iter().any(|m| matches!(m, MNode::Delim { beg: Some('{'), end: None, .. })), "{n:#?}");
+        assert!(
+            n.iter().any(|m| matches!(
+                m,
+                MNode::Delim {
+                    beg: Some('{'),
+                    end: None,
+                    ..
+                }
+            )),
+            "{n:#?}"
+        );
         let n = parse_latex(r"\lim_{n\to\infty}\left(1+\frac{1}{n}\right)^n");
         assert!(matches!(&n[0], MNode::Func { .. }), "{n:#?}");
         let n = parse_latex(r"\mathbb{R}\hat{x}\text{ if }\overbrace{a+b}^{k}");
@@ -1140,7 +1459,11 @@ mod tests {
         let a = parse_latex(r"\binom{n}{k}");
         let l = to_latex(&a);
         assert_eq!(parse_latex(&l), a, "exported as {l}");
-        let nobar = |n: &str, k: &str| MNode::Frac { kind: FracKind::NoBar, num: parse_latex(n), den: parse_latex(k) };
+        let nobar = |n: &str, k: &str| MNode::Frac {
+            kind: FracKind::NoBar,
+            num: parse_latex(n),
+            den: parse_latex(k),
+        };
         let b = parse_latex(r"\genfrac{}{}{0pt}{}{n}{k}");
         assert_eq!(b, vec![nobar("n", "k")]);
         assert_eq!(parse_latex(&to_latex(&b)), b);
@@ -1152,30 +1475,61 @@ mod tests {
         // A non-zero or default thickness keeps the bar.
         for t in ["1pt", "0.4pt", ""] {
             let c = parse_latex(&format!(r"\genfrac{{}}{{}}{{{t}}}{{}}{{n}}{{k}}"));
-            let bar = MNode::Frac { kind: FracKind::Bar, num: parse_latex("n"), den: parse_latex("k") };
+            let bar = MNode::Frac {
+                kind: FracKind::Bar,
+                num: parse_latex("n"),
+                den: parse_latex("k"),
+            };
             assert_eq!(c, vec![bar], "thickness {t:?}");
         }
         // Delimiters are kept.
         let d = parse_latex(r"\genfrac(){0pt}{}{n}{k}");
         assert_eq!(d, a);
         let e = parse_latex(r"\genfrac[]{0pt}{}{n}{k}");
-        assert!(matches!(&e[..], [MNode::Delim { beg: Some('['), end: Some(']'), .. }]), "{e:#?}");
+        assert!(
+            matches!(
+                &e[..],
+                [MNode::Delim {
+                    beg: Some('['),
+                    end: Some(']'),
+                    ..
+                }]
+            ),
+            "{e:#?}"
+        );
         assert_eq!(parse_latex(&to_latex(&e)), e);
     }
 
     #[test]
     fn latex_round_trip() {
-        for lin in ["x=(-b±√(b^2-4ac))/2a", "∑_(i=1)^n▒i^2", "√(3&x)", "a⃗+x̂", "■(a&b@c&d)", "sin⁡x+cos⁡y", "e^(-x^2)"] {
+        for lin in [
+            "x=(-b±√(b^2-4ac))/2a",
+            "∑_(i=1)^n▒i^2",
+            "√(3&x)",
+            "a⃗+x̂",
+            "■(a&b@c&d)",
+            "sin⁡x+cos⁡y",
+            "e^(-x^2)",
+        ] {
             let n = crate::math::parse_linear(lin);
             let tex = to_latex(&n);
             let back = parse_latex(&tex);
-            assert_eq!(crate::math::to_linear(&back), crate::math::to_linear(&n), "{lin} → {tex}");
+            assert_eq!(
+                crate::math::to_linear(&back),
+                crate::math::to_linear(&n),
+                "{lin} → {tex}"
+            );
         }
     }
 
     #[test]
     fn group_character_latex_roundtrip() {
-        for cmd in ["\\overparen{a+b}", "\\underparen{a+b}", "\\overbracket{x}", "\\underbracket{x}"] {
+        for cmd in [
+            "\\overparen{a+b}",
+            "\\underparen{a+b}",
+            "\\overbracket{x}",
+            "\\underbracket{x}",
+        ] {
             let n = parse_latex(cmd);
             let tex = to_latex(&n);
             assert_eq!(tex, cmd);
@@ -1184,8 +1538,23 @@ mod tests {
 
     #[test]
     fn hostile_latex_never_panics() {
-        for s in ["", "\\", "{", "}", "^", "_", "\\frac", "\\sqrt[", "\\left(", "\\right)", "\\begin{matrix", "&&\\\\", "{{{{", "\\end{x}", "a^^b__c"]
-        {
+        for s in [
+            "",
+            "\\",
+            "{",
+            "}",
+            "^",
+            "_",
+            "\\frac",
+            "\\sqrt[",
+            "\\left(",
+            "\\right)",
+            "\\begin{matrix",
+            "&&\\\\",
+            "{{{{",
+            "\\end{x}",
+            "a^^b__c",
+        ] {
             let _ = to_latex(&parse_latex(s));
         }
         let deep = "{".repeat(5000);
@@ -1201,7 +1570,9 @@ mod tests {
     #[test]
     fn array_column_specs_and_aligned_optional_args() {
         let n = parse_latex(r"\begin{array}{lcr} a & b & c \\ d & e & f \end{array}");
-        let MNode::Matrix { rows, col_jc } = &n[0] else { panic!("{n:#?}") };
+        let MNode::Matrix { rows, col_jc } = &n[0] else {
+            panic!("{n:#?}")
+        };
         assert_eq!(col_jc, &[ColJc::Left, ColJc::Center, ColJc::Right]);
         assert_eq!(rows.len(), 2);
         assert_eq!(crate::math::to_linear(&rows[0][0]), "a");
@@ -1218,11 +1589,15 @@ mod tests {
         assert!(matches!(&n[0], MNode::Lim { upper: false, .. }));
 
         let n = parse_latex(r"E=mc^2 \tag{1}");
-        let MNode::EqArr { rows } = &n[0] else { panic!("{n:#?}") };
+        let MNode::EqArr { rows } = &n[0] else {
+            panic!("{n:#?}")
+        };
         assert!(crate::math::has_number_mark(&rows[0]));
 
         let n = parse_latex(r"E=mc^2 \tag*{(A)}");
-        let MNode::EqArr { rows } = &n[0] else { panic!("{n:#?}") };
+        let MNode::EqArr { rows } = &n[0] else {
+            panic!("{n:#?}")
+        };
         assert!(crate::math::has_number_mark(&rows[0]));
     }
 
@@ -1234,9 +1609,15 @@ mod tests {
             sep: Some('‖'),
             grow: true,
             shp_match: false,
-            elems: vec![vec![MNode::Run(MRun::new("x"))], vec![MNode::Run(MRun::new("y"))]],
+            elems: vec![
+                vec![MNode::Run(MRun::new("x"))],
+                vec![MNode::Run(MRun::new("y"))],
+            ],
         };
         let tex = to_latex(&[delim]);
-        assert!(tex.contains(r"\middle\|"), "Expected \\middle\\|, got: {tex}");
+        assert!(
+            tex.contains(r"\middle\|"),
+            "Expected \\middle\\|, got: {tex}"
+        );
     }
 }

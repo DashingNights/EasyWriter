@@ -7,7 +7,9 @@
 use ew_doc::props::CharProps;
 use ew_doc::{Pos, StoryRef};
 
-use super::{ColumnBlock, MathEdit, Selection, Session, TypedWord, ViewState, Widened, next_math_session};
+use super::{
+    ColumnBlock, MathEdit, Selection, Session, TypedWord, ViewState, Widened, next_math_session,
+};
 
 /// One window's view of a document: its selection and caret state, and how it shows the page
 /// (zoom, view mode, panes, ruler…). Positions in it may be stale after edits made through
@@ -98,7 +100,12 @@ impl Session {
             ime_text_join: None,
             typing: None,
             // An equation editing session is an input method's owner: the new window's is its own.
-            math: self.math.clone().and_then(|m| Some(MathEdit { session: next_math_session()?, ..m })),
+            math: self.math.clone().and_then(|m| {
+                Some(MathEdit {
+                    session: next_math_session()?,
+                    ..m
+                })
+            }),
             also_selected: self.also_selected.clone(),
             column: self.column.clone(),
             column_mode: self.column_mode,
@@ -155,7 +162,10 @@ impl Session {
             self.widened = widened;
             return;
         }
-        self.hf_return = hf_return.map(|s| Selection { anchor: self.doc.clamp(&s.anchor), focus: self.doc.clamp(&s.focus) });
+        self.hf_return = hf_return.map(|s| Selection {
+            anchor: self.doc.clamp(&s.anchor),
+            focus: self.doc.clamp(&s.focus),
+        });
         self.typing_open = false;
         self.join_next = false;
         self.equation_join_next = false;

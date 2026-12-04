@@ -471,6 +471,19 @@ name = "ew-board"
 version = "0.12.0"
 dependencies = [
  "ew-doc-edit",
+ "ew-geom",
+ "serde_json",
+]
+
+[[package]]
+name = "ew-chart"
+version = "0.12.0"
+dependencies = [
+ "ew-doc",
+ "ew-fonts",
+ "ew-pdf",
+ "ew-scene",
+ "kurbo",
  "serde_json",
 ]
 
@@ -480,13 +493,16 @@ version = "0.12.0"
 dependencies = [
  "base64 0.23.1",
  "cfb",
+ "chrono",
  "ew-geom",
  "log",
  "proptest",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror",
  "unicode-segmentation",
+ "uuid",
 ]
 
 [[package]]
@@ -506,6 +522,7 @@ dependencies = [
  "ew-pdf",
  "ew-proof",
  "ew-scene",
+ "ew-shape",
  "getrandom 0.3.4",
  "image",
  "js-sys",
@@ -525,6 +542,7 @@ name = "ew-doc-layout"
 version = "0.12.0"
 dependencies = [
  "encoding_rs",
+ "ew-chart",
  "ew-doc",
  "ew-docx",
  "ew-fonts",
@@ -568,15 +586,16 @@ dependencies = [
  "aes",
  "base64 0.23.1",
  "cfb",
- "chrono",
  "ew-doc",
  "ew-geom",
+ "ew-shape",
  "getrandom 0.3.4",
  "hmac",
  "image",
  "log",
  "proptest",
  "quick-xml",
+ "serde",
  "serde_json",
  "sha1",
  "sha2",
@@ -594,6 +613,7 @@ dependencies = [
  "harfrust",
  "kurbo",
  "log",
+ "sha2",
  "skrifa 0.47.0",
  "unicode-bidi",
  "unicode-script",
@@ -676,10 +696,22 @@ dependencies = [
  "ew-fonts",
  "ew-geom",
  "ew-metafile",
+ "ew-shape",
  "image",
  "kurbo",
  "log",
  "vello_cpu",
+]
+
+[[package]]
+name = "ew-shape"
+version = "0.12.0"
+dependencies = [
+ "ew-doc",
+ "kurbo",
+ "quick-xml",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1894,6 +1926,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "97277d36b9c3ace13e58fa6e753f8b0bbbf302a18dd193240d70f9e29681059a"
 dependencies = [
  "js-sys",
+ "serde_core",
  "wasm-bindgen",
 ]
 

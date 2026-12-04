@@ -11,7 +11,8 @@ use ew_doc::{Document, InlineObject, PartKind, TextBody, para_block};
 fn zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut zw = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     for (name, bytes) in entries {
-        zw.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+        zw.start_file(*name, zip::write::SimpleFileOptions::default())
+            .unwrap();
         zw.write_all(bytes).unwrap();
     }
     zw.finish().unwrap().into_inner()
@@ -20,7 +21,10 @@ fn zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
 fn document_xml(bytes: &[u8]) -> String {
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
     let mut s = String::new();
-    z.by_name("word/document.xml").unwrap().read_to_string(&mut s).unwrap();
+    z.by_name("word/document.xml")
+        .unwrap()
+        .read_to_string(&mut s)
+        .unwrap();
     s
 }
 
@@ -34,31 +38,47 @@ fn boxes(d: &Document) -> Vec<u32> {
 }
 
 fn text_box(d: &mut Document, text: &str, body: TextBody) -> InlineObject {
-    let id = d.add_part(PartKind::TextBox, vec![para_block(ew_doc::Paragraph::with_text(text, Default::default()))]);
+    let id = d.add_part(
+        PartKind::TextBox,
+        vec![para_block(ew_doc::Paragraph::with_text(
+            text,
+            Default::default(),
+        ))],
+    );
     d.parts.get_mut(&id).unwrap().body = body;
-    InlineObject::Shape {
+    ew_doc::shape::Legacy {
         kind: ShapeKind::TextBox,
-        w: 144.0,
-        h: 72.0,
-        fill: None,
-        stroke: None,
         stroke_width: 0.75,
-        float: Default::default(),
-        story: Some(id),
-        effects: Default::default(),
-        freeform: None,
-        extra: Default::default(),
+        ..Default::default()
     }
+    .into_object(144.0, 72.0, Default::default(), Some(id))
 }
 
 #[test]
 fn direction_alignment_and_links_round_trip() {
     let mut d = Document::from_text("a\nb\nc");
-    let a = text_box(&mut d, "Flows on", TextBody { vert: TextVert::Vert, anchor: VAlign::Center, ..Default::default() });
+    let a = text_box(
+        &mut d,
+        "Flows on",
+        TextBody {
+            vert: TextVert::Vert,
+            anchor: VAlign::Center,
+            ..Default::default()
+        },
+    );
     let b = text_box(&mut d, "", TextBody::default());
-    let c = text_box(&mut d, "", TextBody { vert: TextVert::Stacked, anchor: VAlign::Bottom, ..Default::default() });
+    let c = text_box(
+        &mut d,
+        "",
+        TextBody {
+            vert: TextVert::Stacked,
+            anchor: VAlign::Bottom,
+            ..Default::default()
+        },
+    );
     for (i, o) in [a, b, c].into_iter().enumerate() {
-        d.insert_object(&ew_doc::Pos::body(i, 1), o, &Default::default()).unwrap();
+        d.insert_object(&ew_doc::Pos::body(i, 1), o, &Default::default())
+            .unwrap();
     }
     let ids = boxes(&d);
     d.parts.get_mut(&ids[0]).unwrap().body.next = Some(ids[1]);
@@ -66,15 +86,27 @@ fn direction_alignment_and_links_round_trip() {
     let bytes = ew_docx::write(&d).unwrap();
     let xml = document_xml(&bytes);
     assert!(xml.contains(r#"<wps:txbx id="1">"#), "{xml}");
-    assert!(xml.contains(r#"<wps:linkedTxbx id="1" seq="1"/>"#) && xml.contains(r#"<wps:linkedTxbx id="1" seq="2"/>"#));
-    assert!(xml.contains(r#"<wps:bodyPr vert="vert" anchor="ctr"/>"#) && xml.contains(r#"<wps:bodyPr vert="wordArtVert" anchor="b"/>"#));
+    assert!(
+        xml.contains(r#"<wps:linkedTxbx id="1" seq="1"/>"#)
+            && xml.contains(r#"<wps:linkedTxbx id="1" seq="2"/>"#)
+    );
+    assert!(
+        xml.contains(r#"<wps:bodyPr vert="vert" anchor="ctr"/>"#)
+            && xml.contains(r#"<wps:bodyPr vert="wordArtVert" anchor="b"/>"#)
+    );
     let r = ew_docx::read(&bytes).unwrap();
     let got = boxes(&r);
     assert_eq!(r.text_box_chains(), vec![got.clone()]);
     assert_eq!(r.plain_text(ew_doc::StoryRef::Part(got[0])), "Flows on");
     let body = |id: u32| r.parts.get(&id).unwrap().body;
-    assert_eq!((body(got[0]).vert, body(got[0]).anchor), (TextVert::Vert, VAlign::Center));
-    assert_eq!((body(got[2]).vert, body(got[2]).anchor), (TextVert::Stacked, VAlign::Bottom));
+    assert_eq!(
+        (body(got[0]).vert, body(got[0]).anchor),
+        (TextVert::Vert, VAlign::Center)
+    );
+    assert_eq!(
+        (body(got[2]).vert, body(got[2]).anchor),
+        (TextVert::Stacked, VAlign::Bottom)
+    );
 }
 
 /// A paragraph with an inline text box whose `wps:wsp` children are `inner`.
@@ -102,10 +134,22 @@ fn hostile_links_read_without_chains_running_wild() {
     let doc = format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><w:body>{body}</w:body></w:document>"#
     );
-    let r = ew_docx::read(&zip(&[("_rels/.rels", root.as_bytes()), ("word/document.xml", doc.as_bytes())])).unwrap();
+    let r = ew_docx::read(&zip(&[
+        ("_rels/.rels", root.as_bytes()),
+        ("word/document.xml", doc.as_bytes()),
+    ]))
+    .unwrap();
     let got = boxes(&r);
-    assert_eq!(got.len(), 4, "every box with a story is read (a bad seq links nothing)");
-    assert_eq!(r.text_box_chains(), vec![vec![got[0], got[1]]], "one chain: the first box and the first seq 1");
+    assert_eq!(
+        got.len(),
+        4,
+        "every box with a story is read (a bad seq links nothing)"
+    );
+    assert_eq!(
+        r.text_box_chains(),
+        vec![vec![got[0], got[1]]],
+        "one chain: the first box and the first seq 1"
+    );
     let b = r.parts.get(&got[0]).unwrap().body;
     assert_eq!((b.vert, b.anchor), (TextVert::EaVert, VAlign::Center));
 }
@@ -138,13 +182,26 @@ fn vml_text_boxes_keep_their_inset_fit_and_anchor() {
         r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"><w:body>{body}</w:body></w:document>"#
     );
     let rels = br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#;
-    let d = ew_docx::read(&zip(&[("_rels/.rels", rels), ("word/document.xml", doc.as_bytes())])).unwrap();
+    let d = ew_docx::read(&zip(&[
+        ("_rels/.rels", rels),
+        ("word/document.xml", doc.as_bytes()),
+    ]))
+    .unwrap();
     let bodies: Vec<TextBody> = boxes(&d).iter().map(|id| d.parts[id].body).collect();
     assert_eq!(bodies.len(), 6);
     assert_eq!(bodies[0].inset, Some([0, 0, 0, 0]));
-    assert_eq!((bodies[1].inset, bodies[1].auto_fit, bodies[1].anchor), (Some([36_000, 45_720, 25_400, 45_720]), true, VAlign::Center));
+    assert_eq!(
+        (bodies[1].inset, bodies[1].auto_fit, bodies[1].anchor),
+        (Some([36_000, 45_720, 25_400, 45_720]), true, VAlign::Center)
+    );
     assert_eq!(bodies[2], TextBody::default());
-    assert_eq!((bodies[3].inset, bodies[3].anchor), (Some([12_700, 45_720, 0, ew_doc::MAX_TEXT_BOX_INSET]), VAlign::Bottom));
+    assert_eq!(
+        (bodies[3].inset, bodies[3].anchor),
+        (
+            Some([12_700, 45_720, 0, ew_doc::MAX_TEXT_BOX_INSET]),
+            VAlign::Bottom
+        )
+    );
     assert_eq!(bodies[4].inset, None);
     assert_eq!(bodies[5].inset, Some([0, 0, 0, 0]));
     // Saved and read again, they stay.
@@ -181,18 +238,35 @@ fn hidden_drawings_stay_hidden() {
         d.objects_in_reading_order(&mut |o| {
             out.extend(o.frame().map(|(_, _, f)| f.hidden));
             if let InlineObject::Group { children, .. } = o {
-                out.extend(children.iter().filter_map(|c| c.obj.frame()).map(|(_, _, f)| f.hidden));
+                out.extend(
+                    children
+                        .iter()
+                        .filter_map(|c| c.obj.frame())
+                        .map(|(_, _, f)| f.hidden),
+                );
             }
         });
         out
     };
     let want = [true, false, true, true, false, true, false];
-    let d = ew_docx::read(&zip(&[("_rels/.rels", rels), ("word/document.xml", doc.as_bytes())])).unwrap();
+    let d = ew_docx::read(&zip(&[
+        ("_rels/.rels", rels),
+        ("word/document.xml", doc.as_bytes()),
+    ]))
+    .unwrap();
     assert_eq!(hidden(&d), want);
     let saved = ew_docx::write(&d).unwrap();
     let xml = document_xml(&saved);
-    let marked =
-        |tag: &str| xml.split(&format!("<{tag} ")).skip(1).filter(|a| a.split('>').next().is_some_and(|a| a.contains(r#"hidden="1""#))).count();
+    let marked = |tag: &str| {
+        xml.split(&format!("<{tag} "))
+            .skip(1)
+            .filter(|a| {
+                a.split('>')
+                    .next()
+                    .is_some_and(|a| a.contains(r#"hidden="1""#))
+            })
+            .count()
+    };
     assert_eq!((marked("wp:docPr"), marked("wps:cNvPr")), (3, 1), "{xml}");
     assert_eq!(hidden(&ew_docx::read(&saved).unwrap()), want);
 }
@@ -202,11 +276,17 @@ fn picture_in_box_keeps_its_frame() {
     use ew_doc::{Paragraph, Pos, StoryRef};
 
     let mut d = Document::from_text("Anchor");
-    let body = TextBody { anchor: VAlign::Center, inset: Some([0; 4]), ..Default::default() };
+    let body = TextBody {
+        anchor: VAlign::Center,
+        inset: Some([0; 4]),
+        ..Default::default()
+    };
     let outer = text_box(&mut d, "Label", body);
     let id = outer.text_box().unwrap();
     let mut bytes = std::io::Cursor::new(Vec::new());
-    image::RgbaImage::from_pixel(10, 4, image::Rgba([20, 40, 60, 255])).write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+    image::RgbaImage::from_pixel(10, 4, image::Rgba([20, 40, 60, 255]))
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
     let media = d.add_media(bytes.into_inner(), "png");
     let image = ew_doc::para::Picture {
         media: media.clone(),
@@ -217,21 +297,31 @@ fn picture_in_box_keeps_its_frame() {
         crop: [0.0; 4],
         ole: None,
         ..Default::default()
-    }.build();
+    }
+    .build();
     let mut p = Paragraph::new();
     p.insert_object(0, image, &Default::default()).unwrap();
     d.parts.get_mut(&id).unwrap().blocks.push(para_block(p));
-    d.insert_object(&Pos::body(0, 0), outer, &Default::default()).unwrap();
+    d.insert_object(&Pos::body(0, 0), outer, &Default::default())
+        .unwrap();
 
     let read = ew_docx::read(&ew_docx::write(&d).unwrap()).unwrap();
     let ids = boxes(&read);
-    assert_eq!(ids.len(), 1, "a nested picture must not replace its text box");
+    assert_eq!(
+        ids.len(),
+        1,
+        "a nested picture must not replace its text box"
+    );
     let id = ids[0];
     assert_eq!(read.parts[&id].body, body);
     assert!(read.plain_text(StoryRef::Part(id)).starts_with("Label"));
-    let p = read.para(StoryRef::Part(id), &ew_doc::Path::top(1)).unwrap();
-    assert!(matches!(&p.objects[0], InlineObject::Image { w, h, alt, .. }
-        if *w == 90.0 && *h == 36.0 && alt == "Synthetic marker"));
+    let p = read
+        .para(StoryRef::Part(id), &ew_doc::Path::top(1))
+        .unwrap();
+    assert!(
+        matches!(&p.objects[0], InlineObject::Image { w, h, alt, .. }
+        if *w == 90.0 && *h == 36.0 && alt == "Synthetic marker")
+    );
     let p = read.para(StoryRef::Body, &ew_doc::Path::top(0)).unwrap();
     assert!(matches!(&p.objects[0], InlineObject::Shape { w, h, .. } if *w == 144.0 && *h == 72.0));
 }
@@ -242,7 +332,8 @@ fn story_shared_by_many_shapes_is_written_once() {
     let text = "abcdefghij".repeat(5_000);
     let o = text_box(&mut d, &text, TextBody::default());
     for _ in 0..500 {
-        d.insert_object(&ew_doc::Pos::body(0, 0), o.clone(), &Default::default()).unwrap();
+        d.insert_object(&ew_doc::Pos::body(0, 0), o.clone(), &Default::default())
+            .unwrap();
     }
     let xml = document_xml(&ew_docx::write(&d).unwrap());
     assert!(xml.len() < 2_000_000, "document.xml is {} bytes", xml.len());

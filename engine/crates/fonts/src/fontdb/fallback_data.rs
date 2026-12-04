@@ -1,4 +1,4 @@
-use super::face::{FALLBACK_FAMILY, FontFace};
+use super::face::{FALLBACK_FAMILY, FontFace, Source};
 use super::scope::{Eligible, reachable};
 use super::{Arc, HashMap};
 #[cfg(not(target_arch = "wasm32"))]
@@ -8,15 +8,7 @@ use super::{FileRef, MetadataProvider};
 #[derive(Default)]
 pub(super) struct SysFallback {
     pub(super) enabled: bool,
-    pub(super) misses: std::collections::HashSet<char>,
-    /// Preferred fallback families already loaded (or tried) by a fallback search.
-    pub(super) tried: std::collections::HashSet<&'static str>,
 }
-
-/// Characters remembered as covered by no installed font (a cap on memory: once full the set
-/// starts over, and the coverage index answers again quickly).
-#[cfg(not(target_arch = "wasm32"))]
-pub(super) const SYS_MISSES_MAX: usize = 65_536;
 
 /// Installed font files larger than this are not searched for fallback characters.
 #[cfg(not(target_arch = "wasm32"))]
@@ -33,10 +25,10 @@ pub(super) struct CoverageIndex {
     pub(super) generation: Option<u32>,
     /// The cataloged font files, sorted.
     pub(super) files: Vec<IndexedFile>,
-    /// Font files read by fallback searches (each at most once to index it, once more to load it).
+    /// Font files read to index them, each at most once (materialising a family reads its files apart from this count).
     pub(super) reads: usize,
-    /// Files loaded by family name ([`FontDb::load_cataloged`]), whether or not they are indexed
-    /// yet: a search never loads them a second time.
+    /// Files whose faces are loaded ([`FontDb::load_cataloged`], also for a fallback search's family), whether or not they
+    /// are indexed yet, each marked only once its faces are in: none loads a second time.
     pub(super) loaded: std::collections::HashSet<std::path::PathBuf>,
 }
 
@@ -46,8 +38,6 @@ pub(super) struct IndexedFile {
     /// The code points the file's faces map, as sorted, disjoint inclusive ranges (`None` until
     /// the file is read; empty when it can't be read or is too large).
     pub(super) ranges: Option<Box<[(u32, u32)]>>,
-    /// Loaded for a character it covers: its faces are searched as loaded fonts from then on.
-    pub(super) used: bool,
 }
 
 /// Does `ranges` (sorted, disjoint, inclusive) hold `cp`?
@@ -84,7 +74,9 @@ pub(super) fn coverage_ranges(data: &[u8]) -> Box<[(u32, u32)]> {
     let mut ranges: Vec<(u32, u32)> = Vec::new();
     let mut budget = MAX_MAPPINGS;
     'faces: for i in 0..count {
-        let Ok(f) = skrifa::FontRef::from_index(data, i) else { continue };
+        let Ok(f) = skrifa::FontRef::from_index(data, i) else {
+            continue;
+        };
         for (cp, _) in f.charmap().mappings() {
             budget = match budget.checked_sub(1) {
                 Some(b) => b,
@@ -119,106 +111,48 @@ pub(super) fn read_fallback_file(path: &std::path::Path) -> Option<Vec<u8>> {
         return None;
     }
     let mut data = Vec::new();
-    file.take(SYS_FALLBACK_MAX_FILE + 1).read_to_end(&mut data).ok()?;
+    file.take(SYS_FALLBACK_MAX_FILE + 1)
+        .read_to_end(&mut data)
+        .ok()?;
     (data.len() as u64 <= SYS_FALLBACK_MAX_FILE).then_some(data)
 }
 
-/// Families preferred for right-to-left scripts (Persian, Arabic, Urdu, Hebrew) when the
-/// document's font lacks them: open fonts with full Persian coverage first (the Persian-only
-/// letters پ چ ژ گ, the Persian digits), then the platforms' own.
-/// Right-to-left script fonts (Hebrew, Arabic, Persian, Syriac…) in fallback order.
-/// Windows prioritizes David/Miriam (Office) and Segoe UI (standard).
-/// macOS prioritizes Helvetica, Geeza Pro (system), and SF fonts.
-/// Linux uses Noto fonts.
-#[cfg(windows)]
-pub const RTL_FALLBACKS: &[&str] = &[
-    "Vazirmatn",
-    "Noto Naskh Arabic",
-    "Noto Sans Arabic",
-    "Noto Sans Arabic UI",
-    "Sahel",
-    "Shabnam",
-    "Samim",
-    "Noto Sans Hebrew",
-    "David",
-    "Miriam",
-    "Segoe UI",
-    "Tahoma",
-    "Arial",
-    "DejaVu Sans",
-];
-
-#[cfg(target_os = "macos")]
-pub const RTL_FALLBACKS: &[&str] = &[
-    "Helvetica",
-    "Vazirmatn",
-    "Noto Naskh Arabic",
-    "Noto Sans Arabic",
-    "Noto Sans Hebrew",
-    "Geeza Pro",
-    "SF Arabic",
-    "Arial",
-    "Tahoma",
-    "DejaVu Sans",
-];
-
-#[cfg(not(any(windows, target_os = "macos")))]
-pub const RTL_FALLBACKS: &[&str] =
-    &["Noto Naskh Arabic", "Noto Sans Arabic", "Noto Sans Hebrew", "Vazirmatn", "Segoe UI", "Arial", "Tahoma", "DejaVu Sans"];
-
-/// Families tried (when installed) for characters the loaded fonts lack: CJK, symbols, emoji.
-#[cfg(not(target_arch = "wasm32"))]
-pub(super) const SYSTEM_FALLBACKS: &[&str] = &[
-    "Helvetica Neue",
-    "Arial",
-    "Segoe UI",
-    "Noto Sans",
-    "DejaVu Sans",
-    "PingFang SC",
-    "Hiragino Sans",
-    "Hiragino Kaku Gothic ProN",
-    "Apple SD Gothic Neo",
-    "Heiti SC",
-    "STHeiti",
-    "Microsoft YaHei",
-    "Yu Gothic",
-    "Malgun Gothic",
-    "Noto Sans CJK SC",
-    "Noto Sans CJK JP",
-    "Arial Unicode MS",
-    "Apple Symbols",
-    "Segoe UI Symbol",
-    "Noto Sans Symbols",
-    "Noto Sans Symbols2",
-    "Noto Emoji",
-    "Segoe UI Emoji",
-    "Apple Color Emoji",
-    "Noto Color Emoji",
-];
-
-/// Arabic-script marks and digits (bidi classes NSM / AN): they belong with the Arabic letters
-/// around them when choosing a fallback font.
-pub(super) fn arabic_block(c: char) -> bool {
-    matches!(u32::from(c), 0x0600..=0x06FF | 0x0750..=0x077F | 0x08A0..=0x08FF | 0xFB50..=0xFDFF | 0xFE70..=0xFEFF)
+/// What a cached fallback answer stays valid for: the inputs the search that chose it read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Stamp {
+    /// Over the installed set (native with the system fallback on): the font generation, which every given or user font moves,
+    /// and the catalog scan. Materialising an installed family moves neither, and changes no answer.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(dead_code, reason = "the web has no installed fonts")
+    )]
+    Installed { generation: u64, scan: u32 },
+    /// Over the loaded faces: their count, and the font scope the search ran in (scope.rs), `None` without one.
+    Loaded {
+        faces: usize,
+        scope: Option<(u64, u32)>,
+    },
 }
+
+/// What a fallback for one character is keyed by: the character, the excluded face, bold, italic. Over the loaded faces bold
+/// and italic are false: the entry is the base face, and the bold and italic step runs after it.
+pub(super) type FallbackKey = (char, u32, bool, bool);
 
 #[derive(Default)]
 pub(super) struct FallbackCache {
-    pub(super) faces: usize,
-    /// The fallback scope the entries were chosen in (scope.rs), None without one.
-    pub(super) scope: Option<(u64, u32)>,
-    pub(super) map: HashMap<(char, u32), Option<Arc<FontFace>>>,
+    /// What the entries were chosen under, `None` before the first.
+    pub(super) stamp: Option<Stamp>,
+    pub(super) map: HashMap<FallbackKey, Option<Arc<FontFace>>>,
 }
 
 /// What a run-level fallback lookup is keyed by: sorted, deduplicated chars, excluded face, bold, italic.
 pub(super) type RunFallbackKey = (Vec<char>, u32, bool, bool);
 
 /// [`FontDb::fallback_for_run`] results: (sorted, deduplicated chars, excluded face, bold,
-/// italic) → face, valid while the loaded face count is `faces`.
+/// italic) → face, valid while the [`Stamp`] is `stamp`.
 #[derive(Default)]
 pub(super) struct RunFallbackCache {
-    pub(super) faces: usize,
-    pub(super) scope: Option<(u64, u32)>,
+    pub(super) stamp: Option<Stamp>,
     /// Chars held in the keys (bounds memory: hostile runs can be long).
     pub(super) chars: usize,
     pub(super) map: HashMap<RunFallbackKey, Option<Arc<FontFace>>>,
@@ -229,24 +163,52 @@ pub(super) const RUN_FALLBACK_CACHE_MAX: usize = 4096;
 
 pub(super) const RUN_FALLBACK_CACHE_CHARS: usize = 1 << 20;
 
-/// Loaded faces other than `exclude`, in fallback order: for right-to-left text the fonts made
-/// for the script first (so a word isn't split across fonts, which breaks Arabic joining); for a
-/// complex-script character `complex` (Thai, Myanmar…) faces with OpenType layout tables, the
-/// script's own families first, as the per-character fallback ranks them; then the fallback
-/// family, upright, nearest to regular weight. With a fallback scope `ok` (scope.rs), only the faces it reaches, and ties
-/// go by its class and the name rather than load order.
-pub(super) fn fallback_order<'a>(faces: &'a [Arc<FontFace>], exclude: u32, rtl: bool, complex: Option<char>, ok: Option<&Eligible>) -> Vec<&'a Arc<FontFace>> {
+/// Loaded faces other than `exclude`, in fallback order: the `preferred` families first
+/// ([`crate::candidates::preferred_families`]: for right-to-left text the fonts made for the script, so a word isn't split
+/// across fonts, which breaks Arabic joining); for a complex-script character `complex` (Thai, Myanmar…) faces with OpenType
+/// layout tables, the script's own families first, as the per-character fallback ranks them; then the fallback family,
+/// upright, nearest to regular weight; ties by [`loaded_tie`]. With a fallback scope `ok` (scope.rs), only the faces it
+/// reaches.
+pub(super) fn fallback_order<'a>(
+    faces: &'a [Arc<FontFace>],
+    exclude: u32,
+    preferred: &[&str],
+    complex: Option<char>,
+    ok: Option<&Eligible>,
+) -> Vec<&'a Arc<FontFace>> {
     let mut order: Vec<&Arc<FontFace>> = reachable(faces, ok).filter(|f| f.id != exclude).collect();
-    let rank =
-        |f: &FontFace| if rtl { RTL_FALLBACKS.iter().position(|n| f.family.eq_ignore_ascii_case(n)).unwrap_or(RTL_FALLBACKS.len()) } else { 0 };
+    let rank = |f: &FontFace| {
+        preferred
+            .iter()
+            .position(|n| f.family.eq_ignore_ascii_case(n))
+            .unwrap_or(preferred.len())
+    };
     let shaping = |f: &FontFace| match complex {
         Some(c) => (!f.has_layout_tables(), crate::fallback_rank(c, &f.family)),
         None => (false, 0),
     };
     order.sort_by_cached_key(|f| {
-        (rank(f), shaping(f), !f.family.eq_ignore_ascii_case(FALLBACK_FAMILY), f.italic, (f.weight - 400.0).abs() as i32, ok.map(|e| e.tie(f)))
+        (
+            rank(f),
+            shaping(f),
+            !f.family.eq_ignore_ascii_case(FALLBACK_FAMILY),
+            f.italic,
+            (f.weight - 400.0).abs() as i32,
+            loaded_tie(f, ok),
+        )
     });
     order
+}
+
+/// The last key of a fallback order over loaded faces, so that no tie breaks by load order: in a font scope its class and the
+/// name ([`Eligible::tie`]); without one, built-in faces first in their own order (they always load first), then the others
+/// by family and style.
+pub(super) fn loaded_tie(f: &FontFace, ok: Option<&Eligible>) -> (u8, String, String) {
+    match ok {
+        Some(e) => e.tie(f),
+        None if f.source == Source::BuiltIn => (0, String::new(), String::new()),
+        None => (1, f.family.to_lowercase(), f.style.to_lowercase()),
+    }
 }
 
 pub(super) const FALLBACK_CACHE_MAX: usize = 20_000;

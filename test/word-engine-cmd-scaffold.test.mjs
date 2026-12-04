@@ -64,8 +64,9 @@ function fakeSession() {
   };
 }
 
-const DOM = { state: null }; // the DOM editor (no canvas draft focused)
-const doc = (focusedSession = null) => setState({ editor: focusedSession ? null : DOM, draft: { format: 'document' }, view: { type: 'editor' }, settings: {}, focusedSession });
+const DOM = { state: null }; // the DOM fallback (engineRefused)
+const REFUSED = { format: 'document' };
+const doc = (focusedSession = null) => setState({ editor: focusedSession ? null : DOM, draft: focusedSession ? { format: 'document' } : REFUSED, view: { type: 'editor' }, settings: {}, focusedSession, engineRefused: focusedSession ? null : REFUSED });
 const both = (fn) => Object.assign(fn, { engine: true });
 const composite = { run: (ctx) => ctx.engine.execMany([['insert.textBox', {}], ['shape.alignText', { anchor: 'ctr' }]]), enabled: () => true };
 registerModule({ id: 'base', commands: { 'x.app': { run: () => 'app' }, 'x.gap': { run: () => 'dom' }, 'x.none': { run: () => 'dom' }, 'board.pen': { run: () => 'pen' } },

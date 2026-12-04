@@ -4,6 +4,7 @@ import { modelContent, partsText } from './attach.mjs';
 import { buildHistory, COMPACT_ASK, COMPACT_SYSTEM, repeats, shouldCompact } from './context.mjs';
 import { runCliTurn, runTurn } from './loop.js';
 import { newId } from '../../suggest/core.mjs';
+import { normalizeAssistant, patchAssistant } from '../../assistant/profiles.js';
 import QWEN_MODELS from '../../assistant/qwen-models.json';
 
 // The assistant's chat (SPEC §7i; automation plan §13.4): the panel's state and the client of api.assistant (main streams the
@@ -24,7 +25,7 @@ export const ASSISTANT_DEFAULTS = {
   provider: 'none', googleKey: '', googleModel: 'gemini-3.8-flash',
   qwenKey: '', qwenModel: 'qwen3.7-plus', qwenModels: ['qwen3.7-plus', 'qwen3.7-flash', 'qwen3.8-flash', 'qwen3.8-max'], // Qwen Cloud (2026-10-08)
   deepseekKey: '', deepseekModel: 'deepseek-flash', // provider 'deepseek' (2026-10-08)
-  claudePath: '', claudeModel: '', claudeEffort: '', codexPath: '', codexModel: '', codexEffort: '', // providers 'claude', 'codex' ('': found, the CLI's default)
+  claudePath: '', claudeModel: '', claudeEffort: '', codexPath: '', codexModel: '', codexEffort: '', agyPath: '', agyModel: '', agyEffort: '', // providers 'claude', 'codex', 'agy' ('': found, the CLI's default)
   panel: null, thinking: 'auto', permission: 'standard', uiControl: true,
   pictureAfterWrite: true, humanWriting: true,
   providerSearch: false, // the provider's own web search (assistant/search.js): plan usage or billed per search, never watched
@@ -46,13 +47,13 @@ export const EFFORTS = [
 const get = () => getState().assistant ?? IDLE;
 const set = (patch) => setState({ assistant: { ...get(), ...patch } });
 export const useAssistant = () => useStore((s) => s.assistant ?? IDLE);
-export const assistantSettings = () => ({ ...ASSISTANT_DEFAULTS, ...getState().settings?.assistant });
+export const assistantSettings = () => normalizeAssistant({ ...ASSISTANT_DEFAULTS, ...getState().settings?.assistant });
 const message = (e) => String(e?.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
-/** Saves `patch` over the stored settings.assistant read fresh. */
+/** Saves `patch` over the stored settings.assistant read fresh, keeping profiles and flat fields in sync. */
 export async function saveAssistant(patch) {
   const fresh = (await api.settings.get()).assistant;
-  return saveSettings({ assistant: { ...ASSISTANT_DEFAULTS, ...fresh, ...patch } });
+  return saveSettings({ assistant: patchAssistant({ ...ASSISTANT_DEFAULTS, ...fresh }, patch) });
 }
 
 /** Whether the chat can run: a provider that is ready (a cloud provider with its key, a server URL, a Claude Code or Codex found). */
@@ -60,8 +61,10 @@ export const usable = (status) => !!status?.ready && (!!status.url || !!status.c
 /** The writing guide's text for the turn's system prompt (prompts.mjs GUIDE_RULE), read at every turn; '' while Settings turns it
  * off or the file cannot be read. */
 export const writingGuide = () => (assistantSettings().humanWriting ? api.assistant.writingGuide().catch(() => '') : Promise.resolve(''));
-/** Whether `provider` runs its turns on the user's Claude Code or Codex (SPEC §7i Coding CLIs). */
-export const isCli = (provider = assistantSettings().provider) => provider === 'claude' || provider === 'codex';
+/** Whether `provider` runs its turns on the user's Claude Code, Codex, or Antigravity CLI (SPEC §7i Coding CLIs). */
+export const isCli = (provider = assistantSettings().provider) => provider === 'claude' || provider === 'codex' || provider === 'agy';
+/** Efforts permitted for `model` on CLI `cli` (per-model when cli.modelEfforts names it, else cli.efforts). */
+export const cliEfforts = (cli, model) => (cli?.modelEfforts && model && Object.hasOwn(cli.modelEfforts, model) ? cli.modelEfforts[model] : cli?.efforts ?? []);
 
 export function refreshStatus() {
   return api.assistant.status().then((status) => {
@@ -88,15 +91,17 @@ export const thinkingEffort = (t = assistantSettings().thinking) => (EFFORTS.som
 
 // The chat panel's model menu (2026-10-08): the enabled Qwen Cloud models, then Gemini and DeepSeek, each provider only with its key.
 // On Claude Code or Codex: the CLI's default (named after it), its models (status().cli) and a model id typed in Settings.
-export const MODEL_FIELD = { qwen: 'qwenModel', google: 'googleModel', deepseek: 'deepseekModel', claude: 'claudeModel', codex: 'codexModel' };
+export const MODEL_FIELD = { qwen: 'qwenModel', google: 'googleModel', deepseek: 'deepseekModel', claude: 'claudeModel', codex: 'codexModel', agy: 'agyModel' };
 const QWEN_LABEL = Object.fromEntries(QWEN_MODELS.map((m) => [m.id, m.label]));
 /** [[provider, model id, label], ...] that settings.assistant `a` can run; `cli`: status().cli while the provider is a CLI. */
 export const modelChoices = (a, cli) => (cli ? [
   [cli.id, '', cli.label], ...cli.models.map(([id, label]) => [cli.id, id, label]),
-  ...(a[MODEL_FIELD[cli.id]] && !cli.models.some(([id]) => id === a[MODEL_FIELD[cli.id]]) ? [[cli.id, a[MODEL_FIELD[cli.id]], a[MODEL_FIELD[cli.id]]]] : []),
+  ...(a[MODEL_FIELD[cli.id]] && !cli.models.some(([id]) => id === a[MODEL_FIELD[cli.id]])
+    && !(cli.id === 'agy' && /orchestrator/i.test(a[MODEL_FIELD[cli.id]]))
+    ? [[cli.id, a[MODEL_FIELD[cli.id]], a[MODEL_FIELD[cli.id]]]] : []),
 ] : [
   ...(a.qwenKey ? (a.qwenModels ?? []).map((id) => ['qwen', id, QWEN_LABEL[id] ?? id]) : []),
-  ...(a.googleKey ? [['google', a.googleModel || 'gemini-3.8-flash', 'Gemini']] : []),
+  ...(a.googleKey ? [['google', a.googleModel || 'gemini-3.8-flash', 'Google (Gemini API)']] : []),
   ...(a.deepseekKey ? [['deepseek', a.deepseekModel || 'deepseek-flash', 'DeepSeek']] : []),
 ]);
 /** Picks the model of the next request (saved at once, kept across chats). */

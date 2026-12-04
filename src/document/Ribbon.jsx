@@ -27,21 +27,21 @@ const fontName = (font, theme) => (font === '+major' ? `${fontLabel(theme?.fonts
 
 /** The Font combobox: the theme's fonts, the curated list, then the installed families (fonts.js, loaded each time the list opens, from the field or the chevron).
  * Its list has a fixed width and long names end in an ellipsis, so it never changes width as the installed fonts arrive. */
-export function FontBox({ T, wide }) {
+export function FontBox({ T, wide, side = 'bottom' }) {
   const [fonts, setFonts] = useState(fontsNow);
   const options = ['+major', '+minor', ...fonts].map((f) => ({ id: f, label: fontName(f, T.theme), css: fontStack(f, T.theme) }));
   return (
-    <Tip title="Font">
-      <FontPick size="sm" className={wide ? 'w-60' : 'w-48'} value={T.font.value} options={options} onChange={T.font.set} onOpen={() => listFonts().then(setFonts)} />
+    <Tip title="Font" side={side}>
+      <FontPick size="sm" className={wide ? 'w-60' : 'w-48'} value={T.font.value} options={options} onChange={T.font.set} onOpen={() => listFonts().then(setFonts)} contentProps={{ side }} />
     </Tip>
   );
 }
 
 /** The Font size combobox: Word's list, or a typed size (1-1638, to the half point). */
-export function SizeBox({ T }) {
+export function SizeBox({ T, side = 'bottom' }) {
   return (
-    <Tip title="Font size">
-      <SizePick size="sm" className="tabular-nums" value={T.size.value} options={FONT_SIZES} onChange={(v) => T.size.set(parseFloat(v))} />
+    <Tip title="Font size" side={side}>
+      <SizePick size="sm" className="tabular-nums" value={T.size.value} options={FONT_SIZES} onChange={(v) => T.size.set(parseFloat(v))} contentProps={{ side }} />
     </Tip>
   );
 }

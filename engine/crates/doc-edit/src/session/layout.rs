@@ -2,13 +2,17 @@ use super::doc_state::{Selection, TypedWord, typed_range};
 use super::locale::SYSTEM_LOCALE;
 use super::snapshot_types::LayoutEntry;
 use super::view::DRAFT_WIDTH;
-use super::{Arc, DocLayout, Document, LayoutCache, LayoutOptions, Session, StoryRef, Value, ViewMode};
+use super::{
+    Arc, DocLayout, Document, LayoutCache, LayoutOptions, Session, StoryRef, Value, ViewMode,
+};
 
 impl Session {
     /// Brings the document's stable ids up to date with the changes made since (a block without one, a split's second half
     /// or a pasted copy gets its own) and notes the blocks they touched. The layout names the body's blocks by these ids
     /// (engine-layout-ids), so every layout made from the session has them.
     pub fn note_ids(&mut self) {
+        // A command may have swapped in a document from elsewhere (a restored version): it numbers by the session's ranges too.
+        self.attach_live();
         let c = self.ids.update(&mut self.doc);
         self.id_changes.then(c);
     }
@@ -62,11 +66,22 @@ impl Session {
     }
 
     /// [`Session::layout`] with `typing` as the word being typed; with `advance`, an unsettled layout goes on that long.
-    fn layout_with(&mut self, typing: Option<ew_doc_layout::TypingWord>, advance: Option<f64>) -> Arc<DocLayout> {
-        let mode = if self.view.read_mode { ViewMode::Read } else { self.view.mode };
+    fn layout_with(
+        &mut self,
+        typing: Option<ew_doc_layout::TypingWord>,
+        advance: Option<f64>,
+    ) -> Arc<DocLayout> {
+        let mode = if self.view.read_mode {
+            ViewMode::Read
+        } else {
+            self.view.mode
+        };
         let width = match mode {
             ViewMode::Read => self.view.read_width,
-            ViewMode::Web if self.view.immersive => self.view.reader_width.unwrap_or_else(|| self.page_text_column()),
+            ViewMode::Web if self.view.immersive => self
+                .view
+                .reader_width
+                .unwrap_or_else(|| self.page_text_column()),
             ViewMode::Web => self.view.web_width,
             ViewMode::Draft if self.view.wrap_to_window => self.view.web_width,
             ViewMode::Draft => self.page_text_column(),
@@ -74,37 +89,60 @@ impl Session {
         };
         // Immersive Reader's text options, which Read Mode's View menu also has.
         let reader = ((mode == ViewMode::Web && self.view.immersive) || mode == ViewMode::Read)
-            .then_some(ew_doc_layout::ReaderText { spacing: self.view.reader_spacing, syllables: self.view.reader_syllables })
+            .then_some(ew_doc_layout::ReaderText {
+                spacing: self.view.reader_spacing,
+                syllables: self.view.reader_syllables,
+            })
             .filter(|r| r.spacing || r.syllables);
-        let height = if self.view.read_mode { self.view.read_height } else { 0.0 };
-        let spacing = if self.view.read_mode { self.view.read_line_spacing.map(f32::to_bits) } else { None };
+        let height = if self.view.read_mode {
+            self.view.read_height
+        } else {
+            0.0
+        };
+        let spacing = if self.view.read_mode {
+            self.view.read_line_spacing.map(f32::to_bits)
+        } else {
+            None
+        };
         // Deletions in balloons depend on the view (the Comments pane, Read Mode, side by side), so
         // a view change that moves them in or out of the text lays it out again.
         // Original keeps the deletions and leaves the insertions out instead.
         let original = self.view.display_for_review == crate::view::ReviewDisplay::Original;
         let hide_deleted = !self.view.show_markup && !original;
-        let marked = if original { ew_doc_layout::HideDeleted::ORIGINAL } else { self.prefs.markup.hidden_deletions() };
+        let marked = if original {
+            ew_doc_layout::HideDeleted::ORIGINAL
+        } else {
+            self.prefs.markup.hidden_deletions()
+        };
         let deleted = (hide_deleted, marked, self.revisions_in_balloons());
         // Outline view's own state, or in the page views the headings the reader folded or opened (stage2.md G19), which
         // the layout key holds so a fold lays the document out again.
-        let outline = if mode == ViewMode::Outline { Some(self.view.outline.view()) } else { self.view.outline.fold_view(&self.doc) };
-        let shown = (self.view.marks || self.prefs.marks.hidden, self.view.field_codes);
+        let outline = if mode == ViewMode::Outline {
+            Some(self.view.outline.view())
+        } else {
+            self.view.outline.fold_view(&self.doc)
+        };
+        let shown = (
+            self.view.marks || self.prefs.marks.hidden,
+            self.view.field_codes,
+        );
         let (rev, proofing, numeral) = (self.rev, self.view.proofing, self.view.numeral);
         let fits = |e: &Option<LayoutEntry>| {
-            e.as_ref().is_some_and(|(r, w, h, m, sp, _, pf, o, hd, n, t, sh, mgn)| {
-                *r == rev
-                    && (*w == width || mode == ViewMode::Print)
-                    && *h == height
-                    && *m == mode
-                    && *sp == spacing
-                    && *pf == proofing
-                    && *n == numeral
-                    && *hd == deleted
-                    && *o == outline
-                    && *t == typing
-                    && *sh == shown
-                    && *mgn == self.view.web_margin
-            })
+            e.as_ref()
+                .is_some_and(|(r, w, h, m, sp, _, pf, o, hd, n, t, sh, mgn)| {
+                    *r == rev
+                        && (*w == width || mode == ViewMode::Print)
+                        && *h == height
+                        && *m == mode
+                        && *sp == spacing
+                        && *pf == proofing
+                        && *n == numeral
+                        && *hd == deleted
+                        && *o == outline
+                        && *t == typing
+                        && *sh == shown
+                        && *mgn == self.view.web_margin
+                })
         };
         if !fits(&self.layout[0]) && fits(&self.layout[1]) {
             self.layout.swap(0, 1);
@@ -120,7 +158,10 @@ impl Session {
         // The layout names the body's blocks by their stable ids: blocks a change added get theirs first.
         self.note_ids();
         let (fn_name, fn_path) = self.resolved_filenames();
-        let (filename, filepath): (Option<Arc<str>>, Option<Arc<str>>) = (Some(Arc::from(fn_name.as_str())), Some(Arc::from(fn_path.as_str())));
+        let (filename, filepath): (Option<Arc<str>>, Option<Arc<str>>) = (
+            Some(Arc::from(fn_name.as_str())),
+            Some(Arc::from(fn_path.as_str())),
+        );
         let opts = LayoutOptions {
             view: mode,
             web_width: width,
@@ -132,13 +173,19 @@ impl Session {
             hide_marked: deleted.1.clone(),
             deletions_in_balloons: deleted.2,
             proofing: self.view.proofing,
-            numeral: self.view.numeral.resolve(SYSTEM_LOCALE.get().map(String::as_str)),
+            numeral: self
+                .view
+                .numeral
+                .resolve(SYSTEM_LOCALE.get().map(String::as_str)),
             comment_balloons: false,
             field_codes: shown.1,
             outline: outline.clone(),
             // Headings collapsed by default fold, as Word shows them on opening, and the reader can open them (heading.collapse).
             expanded: Some(Default::default()),
-            proof: ew_doc_layout::ProofOptions { grammar: self.prefs.mark_grammar, spelling: self.prefs.spelling() },
+            proof: ew_doc_layout::ProofOptions {
+                grammar: self.prefs.mark_grammar,
+                spelling: self.prefs.spelling(),
+            },
             typing_word: typing,
             filename: filename.clone(),
             filepath: filepath.clone(),
@@ -147,23 +194,31 @@ impl Session {
         // The layout last made for this view is laid out again where the document changed (ew_doc_layout::relayout).
         // Taken out of its slot, it is held nowhere else, so its pages are reused rather than copied.
         let same_view = |e: &Option<LayoutEntry>| {
-            e.as_ref().is_some_and(|(_, w, h, m, sp, _, pf, o, hd, n, _, sh, mgn)| {
-                (*w == width || mode == ViewMode::Print)
-                    && *h == height
-                    && *m == mode
-                    && *sp == spacing
-                    && *pf == proofing
-                    && *n == numeral
-                    && *hd == deleted
-                    && *o == outline
-                    && *sh == shown
-                    && *mgn == self.view.web_margin
-            })
+            e.as_ref()
+                .is_some_and(|(_, w, h, m, sp, _, pf, o, hd, n, _, sh, mgn)| {
+                    (*w == width || mode == ViewMode::Print)
+                        && *h == height
+                        && *m == mode
+                        && *sp == spacing
+                        && *pf == proofing
+                        && *n == numeral
+                        && *hd == deleted
+                        && *o == outline
+                        && *sh == shown
+                        && *mgn == self.view.web_margin
+                })
         };
-        let prev = (0..2).find(|&i| same_view(&self.layout[i])).and_then(|i| self.layout[i].take()).map(|e| Arc::try_unwrap(e.5));
+        let prev = (0..2)
+            .find(|&i| same_view(&self.layout[i]))
+            .and_then(|i| self.layout[i].take())
+            .map(|e| Arc::try_unwrap(e.5));
         let (l, changed) = match (prev, advance) {
-            (Some(Ok(prev)), Some(ms)) if !prev.settled() => ew_doc_layout::advance(&self.doc, &mut self.cache, &opts, prev, ms),
-            (Some(Ok(prev)), _) => ew_doc_layout::relayout(&self.doc, &mut self.cache, &opts, prev),
+            (Some(Ok(prev)), Some(ms)) if !prev.settled() => {
+                ew_doc_layout::advance(&self.doc, &mut self.cache, &opts, prev, ms)
+            }
+            (Some(Ok(prev)), _) => {
+                ew_doc_layout::relayout(&self.doc, &mut self.cache, &opts, prev)
+            }
             _ => {
                 let l = ew_doc_layout::layout(&self.doc, &mut self.cache, &opts);
                 let n = l.pages.len();
@@ -172,12 +227,28 @@ impl Session {
         };
         if !changed.is_empty() {
             let had = self.layout_changed.take();
-            self.layout_changed = Some(had.map_or(changed.clone(), |h| h.start.min(changed.start)..h.end.max(changed.end)));
+            self.layout_changed = Some(had.map_or(changed.clone(), |h| {
+                h.start.min(changed.start)..h.end.max(changed.end)
+            }));
         }
         let l = Arc::new(l);
         let [a, b] = std::mem::take(&mut self.layout);
         self.layout = [
-            Some((self.rev, width, height, mode, spacing, l.clone(), self.view.proofing, outline, deleted, self.view.numeral, typing, shown, self.view.web_margin)),
+            Some((
+                self.rev,
+                width,
+                height,
+                mode,
+                spacing,
+                l.clone(),
+                self.view.proofing,
+                outline,
+                deleted,
+                self.view.numeral,
+                typing,
+                shown,
+                self.view.web_margin,
+            )),
             a.or(b),
         ];
         l
@@ -188,7 +259,11 @@ impl Session {
     /// break as on the printed page.
     fn page_text_column(&self) -> f32 {
         let margins = 2.0 * self.view.web_margin;
-        let text = self.doc.sections().first().map_or(DRAFT_WIDTH - margins, |(_, s)| s.text_width());
+        let text = self
+            .doc
+            .sections()
+            .first()
+            .map_or(DRAFT_WIDTH - margins, |(_, s)| s.text_width());
         text.clamp(72.0, 20_000.0) + margins
     }
 
@@ -201,10 +276,18 @@ impl Session {
     /// The recorded word while the caret and the word are as typing left them; else drops it.
     fn typing_word(&mut self) -> Option<ew_doc_layout::TypingWord> {
         let t = self.typing.as_ref()?;
-        let p = if self.sel.is_collapsed() && self.sel.focus == t.at { self.doc.para_at(&t.at) } else { None };
+        let p = if self.sel.is_collapsed() && self.sel.focus == t.at {
+            self.doc.para_at(&t.at)
+        } else {
+            None
+        };
         match p {
             Some(p) if typed_range(&p.text, t.at.off) == Some((t.start, t.end)) => {
-                Some(ew_doc_layout::TypingWord { rev: p.rev, start: t.start, end: t.end })
+                Some(ew_doc_layout::TypingWord {
+                    rev: p.rev,
+                    start: t.start,
+                    end: t.end,
+                })
             }
             _ => {
                 self.typing = None;
@@ -239,7 +322,11 @@ impl Session {
     /// paths name the copy's paragraphs, not this document's, and so is the copy's selection,
     /// which is where the caret would be. The document, the selection, the undo history and Repeat
     /// are untouched. `None` when the command fails or isn't allowed here.
-    pub fn preview_layout(&mut self, id: &str, params: &Value) -> Option<(Document, Selection, Arc<DocLayout>)> {
+    pub fn preview_layout(
+        &mut self,
+        id: &str,
+        params: &Value,
+    ) -> Option<(Document, Selection, Arc<DocLayout>)> {
         // The word being typed keeps going without a squiggle on the preview: the command moves
         // the copy's caret off it and may split its paragraph, so it is found again by its place.
         let typing = self.typing_word();
@@ -288,14 +375,21 @@ impl Session {
         let opts = LayoutOptions {
             view: ViewMode::Print,
             comment_balloons: markup && self.prefs.markup.comments,
-            numeral: self.view.numeral.resolve(SYSTEM_LOCALE.get().map(String::as_str)),
+            numeral: self
+                .view
+                .numeral
+                .resolve(SYSTEM_LOCALE.get().map(String::as_str)),
             filename: Some(Arc::from(fn_name.as_str())),
             filepath: Some(Arc::from(fn_path.as_str())),
             // EasyWriter engine-fidelity-4: print and PDF leave out what is under a heading collapsed by default, as Word's do.
             expanded: Some(Default::default()),
             ..Default::default()
         };
-        Arc::new(ew_doc_layout::layout(&self.doc, &mut LayoutCache::new(), &opts))
+        Arc::new(ew_doc_layout::layout(
+            &self.doc,
+            &mut LayoutCache::new(),
+            &opts,
+        ))
     }
 
     /// Fonts were added: lay out again, keeping the cached paragraphs whose fonts did not change
@@ -332,9 +426,14 @@ impl Session {
             return;
         }
         self.editing_lang = tag;
-        let untouched = self.path.is_none() && !self.dirty && self.history.is_empty() && self.redo.is_empty();
-        if untouched && self.doc.plain_text(StoryRef::Body).trim().is_empty() && self.doc.paragraph_count() <= 1 {
-            self.doc.styles_mut().default_chr.lang = Some(self.editing_lang.clone().unwrap_or_else(|| "en-US".into()));
+        let untouched =
+            self.path.is_none() && !self.dirty && self.history.is_empty() && self.redo.is_empty();
+        if untouched
+            && self.doc.plain_text(StoryRef::Body).trim().is_empty()
+            && self.doc.paragraph_count() <= 1
+        {
+            self.doc.styles_mut().default_chr.lang =
+                Some(self.editing_lang.clone().unwrap_or_else(|| "en-US".into()));
             self.rev = self.rev.wrapping_add(1);
             // Not an edit: the document is as untouched as it was.
             if self.made_rev == self.rev.wrapping_sub(1) {

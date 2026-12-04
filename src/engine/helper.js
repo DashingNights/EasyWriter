@@ -38,6 +38,17 @@ async function addData(names) {
 
 const jobs = {
   engineForm: (bytes, kind) => ew.engineForm(bytes, kind),
+  async engineFormWithPassword(bytes, kind, password) {
+    await (bundled ??= addBundledFonts(ew));
+    const e = new ew.Engine();
+    try {
+      e.setAhead(1);
+      e.openWithPassword(bytes, kind, password);
+      return e.save('engine');
+    } finally {
+      e.free();
+    }
+  },
   // engine-canvas-read: a draft that is not open, for the code that reads it. Without `steps` the model is written as `kind`
   // without a layout; with them it opens (laying out a page) and runs them as one exec each, then saves.
   async convert(model, kind, steps = null) {

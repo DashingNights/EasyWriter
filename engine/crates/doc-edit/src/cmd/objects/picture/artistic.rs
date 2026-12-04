@@ -3,8 +3,8 @@
 //! Word's filters are its own; these are approximations built from a size, a blur, a tone quantisation, edges and grain.
 // ponytail: each look approximates Word's; give any one that matters a filter of its own.
 
-use image::imageops::FilterType;
 use image::DynamicImage;
+use image::imageops::FilterType;
 
 /// One look. Sizes are divisors of the picture's longer side, so a look reads the same at any resolution; 0 is off.
 struct Look {
@@ -20,27 +20,237 @@ struct Look {
 }
 
 const LOOKS: [(&str, Look); 16] = [
-    ("Marker", Look { cell: 0, blur: 400, levels: 6, grey: false, edge: -120, grain: 0, lift: 0, keep: 100, hatch: 0 }),
-    ("PaintStrokes", Look { cell: 0, blur: 300, levels: 8, grey: false, edge: -60, grain: 12, lift: 0, keep: 100, hatch: 0 }),
-    ("PaintBrush", Look { cell: 0, blur: 250, levels: 6, grey: false, edge: 0, grain: 8, lift: 0, keep: 100, hatch: 0 }),
-    ("GlowDiffused", Look { cell: 0, blur: 300, levels: 0, grey: false, edge: 0, grain: 10, lift: 40, keep: 100, hatch: 0 }),
-    ("LightScreen", Look { cell: 0, blur: 0, levels: 0, grey: false, edge: 0, grain: 0, lift: 35, keep: 100, hatch: 120 }),
-    ("WatercolorSponge", Look { cell: 0, blur: 250, levels: 5, grey: false, edge: -40, grain: 18, lift: 10, keep: 100, hatch: 0 }),
-    ("FilmGrain", Look { cell: 0, blur: 0, levels: 0, grey: false, edge: 0, grain: 40, lift: 0, keep: 100, hatch: 0 }),
-    ("MosiaicBubbles", Look { cell: 60, blur: 0, levels: 0, grey: false, edge: -80, grain: 0, lift: 0, keep: 100, hatch: 0 }),
-    ("Glass", Look { cell: 0, blur: 350, levels: 0, grey: false, edge: 100, grain: 25, lift: 10, keep: 100, hatch: 0 }),
-    ("Cement", Look { cell: 0, blur: 400, levels: 0, grey: true, edge: 80, grain: 35, lift: 0, keep: 100, hatch: 0 }),
-    ("Texturizer", Look { cell: 0, blur: 0, levels: 0, grey: false, edge: 60, grain: 25, lift: 0, keep: 100, hatch: 0 }),
-    ("CrisscrossEtching", Look { cell: 0, blur: 500, levels: 0, grey: true, edge: 0, grain: 0, lift: 100, keep: 0, hatch: 150 }),
-    ("PastelsSmooth", Look { cell: 0, blur: 200, levels: 0, grey: false, edge: 0, grain: 0, lift: 25, keep: 100, hatch: 0 }),
-    ("PlasticWrap", Look { cell: 0, blur: 400, levels: 0, grey: false, edge: 200, grain: 0, lift: 0, keep: 100, hatch: 0 }),
-    ("Cutout", Look { cell: 0, blur: 500, levels: 4, grey: false, edge: 0, grain: 0, lift: 0, keep: 100, hatch: 0 }),
-    ("GlowEdges", Look { cell: 0, blur: 500, levels: 0, grey: false, edge: 400, grain: 0, lift: 0, keep: 0, hatch: 0 }),
+    (
+        "Marker",
+        Look {
+            cell: 0,
+            blur: 400,
+            levels: 6,
+            grey: false,
+            edge: -120,
+            grain: 0,
+            lift: 0,
+            keep: 100,
+            hatch: 0,
+        },
+    ),
+    (
+        "PaintStrokes",
+        Look {
+            cell: 0,
+            blur: 300,
+            levels: 8,
+            grey: false,
+            edge: -60,
+            grain: 12,
+            lift: 0,
+            keep: 100,
+            hatch: 0,
+        },
+    ),
+    (
+        "PaintBrush",
+        Look {
+            cell: 0,
+            blur: 250,
+            levels: 6,
+            grey: false,
+            edge: 0,
+            grain: 8,
+            lift: 0,
+            keep: 100,
+            hatch: 0,
+        },
+    ),
+    (
+        "GlowDiffused",
+        Look {
+            cell: 0,
+            blur: 300,
+            levels: 0,
+            grey: false,
+            edge: 0,
+            grain: 10,
+            lift: 40,
+            keep: 100,
+            hatch: 0,
+        },
+    ),
+    (
+        "LightScreen",
+        Look {
+            cell: 0,
+            blur: 0,
+            levels: 0,
+            grey: false,
+            edge: 0,
+            grain: 0,
+            lift: 35,
+            keep: 100,
+            hatch: 120,
+        },
+    ),
+    (
+        "WatercolorSponge",
+        Look {
+            cell: 0,
+            blur: 250,
+            levels: 5,
+            grey: false,
+            edge: -40,
+            grain: 18,
+            lift: 10,
+            keep: 100,
+            hatch: 0,
+        },
+    ),
+    (
+        "FilmGrain",
+        Look {
+            cell: 0,
+            blur: 0,
+            levels: 0,
+            grey: false,
+            edge: 0,
+            grain: 40,
+            lift: 0,
+            keep: 100,
+            hatch: 0,
+        },
+    ),
+    (
+        "MosiaicBubbles",
+        Look {
+            cell: 60,
+            blur: 0,
+            levels: 0,
+            grey: false,
+            edge: -80,
+            grain: 0,
+            lift: 0,
+            keep: 100,
+            hatch: 0,
+        },
+    ),
+    (
+        "Glass",
+        Look {
+            cell: 0,
+            blur: 350,
+            levels: 0,
+            grey: false,
+            edge: 100,
+            grain: 25,
+            lift: 10,
+            keep: 100,
+            hatch: 0,
+        },
+    ),
+    (
+        "Cement",
+        Look {
+            cell: 0,
+            blur: 400,
+            levels: 0,
+            grey: true,
+            edge: 80,
+            grain: 35,
+            lift: 0,
+            keep: 100,
+            hatch: 0,
+        },
+    ),
+    (
+        "Texturizer",
+        Look {
+            cell: 0,
+            blur: 0,
+            levels: 0,
+            grey: false,
+            edge: 60,
+            grain: 25,
+            lift: 0,
+            keep: 100,
+            hatch: 0,
+        },
+    ),
+    (
+        "CrisscrossEtching",
+        Look {
+            cell: 0,
+            blur: 500,
+            levels: 0,
+            grey: true,
+            edge: 0,
+            grain: 0,
+            lift: 100,
+            keep: 0,
+            hatch: 150,
+        },
+    ),
+    (
+        "PastelsSmooth",
+        Look {
+            cell: 0,
+            blur: 200,
+            levels: 0,
+            grey: false,
+            edge: 0,
+            grain: 0,
+            lift: 25,
+            keep: 100,
+            hatch: 0,
+        },
+    ),
+    (
+        "PlasticWrap",
+        Look {
+            cell: 0,
+            blur: 400,
+            levels: 0,
+            grey: false,
+            edge: 200,
+            grain: 0,
+            lift: 0,
+            keep: 100,
+            hatch: 0,
+        },
+    ),
+    (
+        "Cutout",
+        Look {
+            cell: 0,
+            blur: 500,
+            levels: 4,
+            grey: false,
+            edge: 0,
+            grain: 0,
+            lift: 0,
+            keep: 100,
+            hatch: 0,
+        },
+    ),
+    (
+        "GlowEdges",
+        Look {
+            cell: 0,
+            blur: 500,
+            levels: 0,
+            grey: false,
+            edge: 400,
+            grain: 0,
+            lift: 0,
+            keep: 0,
+            hatch: 0,
+        },
+    ),
 ];
 
 /// `img` with the artistic effect `name` (Word's gallery name), or `img` unchanged for an unknown one.
 pub(super) fn stylise(img: DynamicImage, name: &str) -> DynamicImage {
-    let Some((_, look)) = LOOKS.iter().find(|(n, _)| *n == name) else { return img };
+    let Some((_, look)) = LOOKS.iter().find(|(n, _)| *n == name) else {
+        return img;
+    };
     let (width, height) = (img.width(), img.height());
     let (w, h) = (width.max(1), height.max(1));
     let side = w.max(h) as f32;
@@ -57,7 +267,10 @@ pub(super) fn stylise(img: DynamicImage, name: &str) -> DynamicImage {
     let mut rgba = img.to_rgba8();
     let luma: Vec<u8> = rgba
         .pixels()
-        .map(|p| ((299 * u32::from(p.0[0]) + 587 * u32::from(p.0[1]) + 114 * u32::from(p.0[2])) / 1000) as u8)
+        .map(|p| {
+            ((299 * u32::from(p.0[0]) + 587 * u32::from(p.0[1]) + 114 * u32::from(p.0[2])) / 1000)
+                as u8
+        })
         .collect();
     // The luma one pixel away, held at the picture's edge.
     let at = |x: i64, y: i64| -> i32 {
@@ -68,9 +281,14 @@ pub(super) fn stylise(img: DynamicImage, name: &str) -> DynamicImage {
     for (x, y, px) in rgba.enumerate_pixels_mut() {
         let (xi, yi) = (i64::from(x), i64::from(y));
         let l = at(xi, yi);
-        let e = ((at(xi + 1, yi) - at(xi - 1, yi)).abs() + (at(xi, yi + 1) - at(xi, yi - 1)).abs()).min(255);
+        let e = ((at(xi + 1, yi) - at(xi - 1, yi)).abs() + (at(xi, yi + 1) - at(xi, yi - 1)).abs())
+            .min(255);
         let [r, g, b, a] = px.0;
-        let mut v = if look.grey { [l; 3] } else { [i32::from(r), i32::from(g), i32::from(b)] };
+        let mut v = if look.grey {
+            [l; 3]
+        } else {
+            [i32::from(r), i32::from(g), i32::from(b)]
+        };
         if look.levels > 0 {
             let step = 255 / (i32::from(look.levels) - 1);
             v = v.map(|c| (c + step / 2) / step * step);
@@ -80,7 +298,9 @@ pub(super) fn stylise(img: DynamicImage, name: &str) -> DynamicImage {
             v = v.map(|c| c + e * i32::from(look.edge) / 100);
         }
         if look.grain > 0 {
-            let n = (x.wrapping_mul(73_856_093) ^ y.wrapping_mul(19_349_663)).wrapping_mul(2_654_435_761) >> 24;
+            let n = (x.wrapping_mul(73_856_093) ^ y.wrapping_mul(19_349_663))
+                .wrapping_mul(2_654_435_761)
+                >> 24;
             let amount = n as i32 * (2 * i32::from(look.grain) + 1) / 256 - i32::from(look.grain);
             v = v.map(|c| c + amount);
         }
@@ -95,7 +315,12 @@ pub(super) fn stylise(img: DynamicImage, name: &str) -> DynamicImage {
                 v = [0; 3];
             }
         }
-        px.0 = [v[0].clamp(0, 255) as u8, v[1].clamp(0, 255) as u8, v[2].clamp(0, 255) as u8, a];
+        px.0 = [
+            v[0].clamp(0, 255) as u8,
+            v[1].clamp(0, 255) as u8,
+            v[2].clamp(0, 255) as u8,
+            a,
+        ];
     }
     DynamicImage::ImageRgba8(rgba)
 }
@@ -128,16 +353,27 @@ mod tests {
             assert!(out.pixels().all(|p| p.0[3] == 255), "{name} changed alpha");
             assert_ne!(out.into_raw(), before, "{name} left the picture unchanged");
         }
-        assert_eq!(stylise(input.clone(), "Nope").to_rgba8().into_raw(), before, "unknown name changed the picture");
+        assert_eq!(
+            stylise(input.clone(), "Nope").to_rgba8().into_raw(),
+            before,
+            "unknown name changed the picture"
+        );
     }
 
     #[test]
     fn the_looks_differ_from_each_other() {
         let input = gradient();
-        let outs: Vec<Vec<u8>> = LOOKS.iter().map(|(name, _)| stylise(input.clone(), name).to_rgba8().into_raw()).collect();
+        let outs: Vec<Vec<u8>> = LOOKS
+            .iter()
+            .map(|(name, _)| stylise(input.clone(), name).to_rgba8().into_raw())
+            .collect();
         for i in 0..outs.len() {
             for j in i + 1..outs.len() {
-                assert_ne!(outs[i], outs[j], "{} and {} draw the same", LOOKS[i].0, LOOKS[j].0);
+                assert_ne!(
+                    outs[i], outs[j],
+                    "{} and {} draw the same",
+                    LOOKS[i].0, LOOKS[j].0
+                );
             }
         }
     }

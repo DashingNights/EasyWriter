@@ -370,7 +370,8 @@ export function SuggestionsSlot() {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="xs" className="-mx-1 font-normal text-muted-foreground" data-suggestions-slot="">
+        <Button variant="ghost" size="xs" className="-mx-1 min-w-28 justify-start font-normal text-muted-foreground"
+          data-suggestions-slot="" data-suggest-status="" data-feature="statusBar.suggestions">
           <Dot color="var(--suggest)" />{count === 1 ? '1 suggestion' : `${count} suggestions`}
         </Button>
       </PopoverTrigger>

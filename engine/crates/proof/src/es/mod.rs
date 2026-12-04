@@ -35,10 +35,14 @@ const MEXICO: &[&str] = &["es_MX", "es-MX", "es_419", "es-419", "es_ANY", "es"];
 /// For Latin America: its own or a generic one, then the United States' and Mexico's, which
 /// LibreOffice ships (it has no `es_419`) and which use Latin American spelling, then
 /// Argentina's, so `es-AR` text is checked when that is the only one installed.
-const LATIN_AMERICA: &[&str] = &["es_419", "es-419", "es_ANY", "es", "es_US", "es_MX", "es_AR", "es-AR"];
+const LATIN_AMERICA: &[&str] = &[
+    "es_419", "es-419", "es_ANY", "es", "es_US", "es_MX", "es_AR", "es-AR",
+];
 /// For Uruguay: its own, then Argentina's (the same Rioplatense Spanish), then a Latin American
 /// or generic one.
-const URUGUAY: &[&str] = &["es_UY", "es-UY", "es_AR", "es-AR", "es_419", "es-419", "es_ANY", "es"];
+const URUGUAY: &[&str] = &[
+    "es_UY", "es-UY", "es_AR", "es-AR", "es_419", "es-419", "es_ANY", "es",
+];
 
 /// `lang`'s variety: its slot in [`DICTS`], its English name (for the log) and its dictionary's
 /// file names; Spain for any other language.
@@ -61,7 +65,9 @@ pub fn dictionary_name(lang: ProofLang) -> &'static str {
 /// with [`install_dictionary`], or an empty one when none is available (spelling is off then;
 /// see [`has_dictionary`]).
 pub fn dictionary(lang: ProofLang) -> Arc<AffixDict> {
-    let Some(slot) = DICTS.get(variety(lang).0) else { return Arc::new(AffixDict::default()) };
+    let Some(slot) = DICTS.get(variety(lang).0) else {
+        return Arc::new(AffixDict::default());
+    };
     if let Some(d) = slot.read().unwrap_or_else(PoisonError::into_inner).as_ref() {
         return d.clone();
     }
@@ -149,7 +155,10 @@ fn check(d: &AffixDict, word: &str, lang: ProofLang, opts: &crate::Options) -> b
     let w = word.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'' && c != '’');
     let w = w.trim_matches(['\'', '’']);
     let n = w.chars().count();
-    if n <= 1 || (opts.ignore_numbers && w.chars().any(|c| c.is_ascii_digit())) || !w.chars().any(char::is_alphabetic) {
+    if n <= 1
+        || (opts.ignore_numbers && w.chars().any(|c| c.is_ascii_digit()))
+        || !w.chars().any(char::is_alphabetic)
+    {
         return true;
     }
     if opts.ignore_uppercase && w.chars().all(|c| !c.is_lowercase()) && n <= 6 {
@@ -159,7 +168,9 @@ fn check(d: &AffixDict, word: &str, lang: ProofLang, opts: &crate::Options) -> b
         return true; // other scripts: no dictionary
     }
     if w.contains('-') {
-        return known(d, w, lang) || w.split('-').all(|p| p.chars().count() <= 1 || known(d, p, lang));
+        return known(d, w, lang)
+            || w.split('-')
+                .all(|p| p.chars().count() <= 1 || known(d, p, lang));
     }
     known(d, w, lang)
 }
@@ -167,20 +178,33 @@ fn check(d: &AffixDict, word: &str, lang: ProofLang, opts: &crate::Options) -> b
 /// Is one word in the dictionary or the user dictionary, or (in Uruguayan Spanish) the `vos`
 /// form of one of the dictionary's verbs?
 fn known(d: &AffixDict, w: &str, lang: ProofLang) -> bool {
-    d.check(w) || crate::in_user_dictionary(&w.to_lowercase()) || (lang == ProofLang::EsUy && voseo::is_vos_form(w, |inf| d.check(inf)))
+    d.check(w)
+        || crate::in_user_dictionary(&w.to_lowercase())
+        || (lang == ProofLang::EsUy && voseo::is_vos_form(w, |inf| d.check(inf)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const VARIETIES: [ProofLang; 4] = [ProofLang::Es, ProofLang::EsMx, ProofLang::Es419, ProofLang::EsUy];
+    const VARIETIES: [ProofLang; 4] = [
+        ProofLang::Es,
+        ProofLang::EsMx,
+        ProofLang::Es419,
+        ProofLang::EsUy,
+    ];
 
     #[test]
     fn each_variety_looks_for_its_own_dictionary_first() {
-        let dir = std::env::temp_dir().join(format!("easywriter-es-aliases-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("easywriter-es-aliases-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let (es, mx, la, uy) = (ProofLang::Es, ProofLang::EsMx, ProofLang::Es419, ProofLang::EsUy);
+        let (es, mx, la, uy) = (
+            ProofLang::Es,
+            ProofLang::EsMx,
+            ProofLang::Es419,
+            ProofLang::EsUy,
+        );
         // Alone in the folder, each file name is found by the varieties that list it.
         for (name, found_by) in [
             ("es_ES", &[es][..]),
@@ -201,9 +225,17 @@ mod tests {
             std::fs::write(dir.join(format!("{name}.dic")), test_dict::DIC).unwrap();
             for lang in VARIETIES {
                 let found = crate::hunspell::find_in(&dir, variety(lang).2);
-                assert_eq!(found.is_some(), found_by.contains(&lang), "{name}: {lang:?}");
+                assert_eq!(
+                    found.is_some(),
+                    found_by.contains(&lang),
+                    "{name}: {lang:?}"
+                );
                 if let Some((aff, dic)) = found {
-                    assert!(is_correct_with(&crate::hunspell::load(&aff, &dic).unwrap(), "canción", lang));
+                    assert!(is_correct_with(
+                        &crate::hunspell::load(&aff, &dic).unwrap(),
+                        "canción",
+                        lang
+                    ));
                 }
             }
             std::fs::remove_file(dir.join(format!("{name}.aff"))).unwrap();
@@ -215,7 +247,10 @@ mod tests {
             std::fs::write(dir.join(format!("{name}.dic")), test_dict::DIC).unwrap();
         }
         for (lang, name) in [(es, "es_ES"), (mx, "es_MX"), (la, "es_419"), (uy, "es_UY")] {
-            assert_eq!(crate::hunspell::find_in(&dir, variety(lang).2).map(|(_, dic)| dic), Some(dir.join(format!("{name}.dic"))));
+            assert_eq!(
+                crate::hunspell::find_in(&dir, variety(lang).2).map(|(_, dic)| dic),
+                Some(dir.join(format!("{name}.dic")))
+            );
             assert_eq!(dictionary_name(lang), name);
         }
         std::fs::remove_dir_all(dir).unwrap();
@@ -247,7 +282,16 @@ mod tests {
         ] {
             assert!(is_correct(w, ProofLang::Es), "{w}");
         }
-        for w in ["prueva", "corector", "tambien", "mexico", "cancion", "teórico-prático", "cAnción", "nino"] {
+        for w in [
+            "prueva",
+            "corector",
+            "tambien",
+            "mexico",
+            "cancion",
+            "teórico-prático",
+            "cAnción",
+            "nino",
+        ] {
             assert!(!is_correct(w, ProofLang::Es), "{w}");
         }
     }
@@ -258,9 +302,13 @@ mod tests {
         // The Americas' fixture lacks `vosotros` forms and has American words; Spain's is the other way round.
         assert!(is_correct("habéis", ProofLang::Es) && !is_correct("habéis", ProofLang::EsMx));
         assert!(is_correct("platicar", ProofLang::EsMx) && !is_correct("platicar", ProofLang::Es));
-        assert!(is_correct("platicar", ProofLang::Es419) && is_correct("computadora", ProofLang::Es419));
+        assert!(
+            is_correct("platicar", ProofLang::Es419) && is_correct("computadora", ProofLang::Es419)
+        );
         assert!(!is_correct("habéis", ProofLang::Es419) && !is_correct("habéis", ProofLang::EsUy));
-        assert!(is_correct("ordenador", ProofLang::Es) && !is_correct("ordenador", ProofLang::EsMx));
+        assert!(
+            is_correct("ordenador", ProofLang::Es) && !is_correct("ordenador", ProofLang::EsMx)
+        );
     }
 
     /// Uruguayan Spanish accepts the `vos` forms of the dictionary's verbs, which the other
@@ -268,9 +316,24 @@ mod tests {
     #[test]
     fn uruguayan_spanish_accepts_vos_forms() {
         test_dict::install();
-        for w in ["tenés", "vení", "Vení", "decime", "decímelo", "andate", "mirá", "hablás", "querés", "venís", "fijate"] {
+        for w in [
+            "tenés",
+            "vení",
+            "Vení",
+            "decime",
+            "decímelo",
+            "andate",
+            "mirá",
+            "hablás",
+            "querés",
+            "venís",
+            "fijate",
+        ] {
             assert!(is_correct(w, ProofLang::EsUy), "{w}");
-            assert!(!is_correct(w, ProofLang::Es419) && !is_correct(w, ProofLang::Es), "{w}");
+            assert!(
+                !is_correct(w, ProofLang::Es419) && !is_correct(w, ProofLang::Es),
+                "{w}"
+            );
         }
         for w in ["tenéz", "venì", "decimelo", "decíme", "zqbailá"] {
             assert!(!is_correct(w, ProofLang::EsUy), "{w}");
@@ -283,17 +346,44 @@ mod tests {
     fn proofing_options_reach_the_spanish_check() {
         test_dict::install();
         let defaults = crate::Options::default();
-        let check_caps = crate::Options { ignore_uppercase: false, ..defaults };
-        let check_digits = crate::Options { ignore_numbers: false, ..defaults };
+        let check_caps = crate::Options {
+            ignore_uppercase: false,
+            ..defaults
+        };
+        let check_digits = crate::Options {
+            ignore_numbers: false,
+            ..defaults
+        };
         for lang in VARIETIES {
-            assert!(crate::is_correct_in_with("PRUEVA", lang, &defaults), "{lang:?}: short capitals are acronyms by default");
-            assert!(!crate::is_correct_in_with("PRUEVA", lang, &check_caps), "{lang:?}");
-            assert!(crate::is_correct_in_with("PRUEBA", lang, &check_caps), "{lang:?}");
-            assert!(crate::is_correct_in_with("prueva2", lang, &defaults), "{lang:?}");
-            assert!(!crate::is_correct_in_with("prueva2", lang, &check_digits), "{lang:?}");
-            assert!(crate::is_correct_in_with("2026", lang, &check_digits), "{lang:?}: numbers alone stay correct");
+            assert!(
+                crate::is_correct_in_with("PRUEVA", lang, &defaults),
+                "{lang:?}: short capitals are acronyms by default"
+            );
+            assert!(
+                !crate::is_correct_in_with("PRUEVA", lang, &check_caps),
+                "{lang:?}"
+            );
+            assert!(
+                crate::is_correct_in_with("PRUEBA", lang, &check_caps),
+                "{lang:?}"
+            );
+            assert!(
+                crate::is_correct_in_with("prueva2", lang, &defaults),
+                "{lang:?}"
+            );
+            assert!(
+                !crate::is_correct_in_with("prueva2", lang, &check_digits),
+                "{lang:?}"
+            );
+            assert!(
+                crate::is_correct_in_with("2026", lang, &check_digits),
+                "{lang:?}: numbers alone stay correct"
+            );
         }
-        assert!(is_correct("PRUEVA", ProofLang::Es), "direct checks keep the defaults");
+        assert!(
+            is_correct("PRUEVA", ProofLang::Es),
+            "direct checks keep the defaults"
+        );
     }
 
     /// Maintainer review on #3562: a word typed decomposed (NFD: `e` + U+0301) is checked like its
@@ -302,16 +392,32 @@ mod tests {
     fn decomposed_accents_are_checked_like_composed_ones() {
         test_dict::install();
         for lang in VARIETIES {
-            for text in ["esto también", "esto tambie\u{301}n", "una cancio\u{301}n y pingu\u{308}ino", "CANCIO\u{301}N", "nin\u{303}o"] {
+            for text in [
+                "esto también",
+                "esto tambie\u{301}n",
+                "una cancio\u{301}n y pingu\u{308}ino",
+                "CANCIO\u{301}N",
+                "nin\u{303}o",
+            ] {
                 let issues = crate::check_text(text, &[(0..text.len(), lang)]);
                 assert!(issues.is_empty(), "{lang:?} {text:?}: {issues:?}");
             }
             // A misspelling that ends in a decomposed accent is flagged whole, at its own bytes.
             let text = "esto es una prueva tambie\u{301}nn";
             let issues = crate::check_text(text, &[(0..text.len(), lang)]);
-            let flagged: Vec<(&str, usize, usize)> = issues.iter().map(|i| (&text[i.start..i.end], i.start, i.end)).collect();
-            assert_eq!(flagged, [("prueva", 12, 18), ("tambie\u{301}nn", 19, text.len())], "{lang:?}");
-            assert!(crate::suggest_in("tambie\u{301}nn", 8, lang).contains(&"también".into()), "{lang:?}");
+            let flagged: Vec<(&str, usize, usize)> = issues
+                .iter()
+                .map(|i| (&text[i.start..i.end], i.start, i.end))
+                .collect();
+            assert_eq!(
+                flagged,
+                [("prueva", 12, 18), ("tambie\u{301}nn", 19, text.len())],
+                "{lang:?}"
+            );
+            assert!(
+                crate::suggest_in("tambie\u{301}nn", 8, lang).contains(&"también".into()),
+                "{lang:?}"
+            );
         }
     }
 
@@ -349,22 +455,50 @@ mod tests {
             assert!(crate::has_dictionary(Some(tag)), "{tag}");
         }
         assert!(crate::is_correct_for("canción", Some("es-MX")));
-        assert!(crate::is_correct_for("tenés", Some("es-UY")) && !crate::is_correct_for("tenés", Some("es-MX")));
+        assert!(
+            crate::is_correct_for("tenés", Some("es-UY"))
+                && !crate::is_correct_for("tenés", Some("es-MX"))
+        );
         // The sentence from #3553.
         let text = "esto es una prueva del corector";
         for lang in VARIETIES {
             let issues = crate::check_text(text, &[(0..text.len(), lang)]);
             let flagged: Vec<&str> = issues.iter().map(|i| &text[i.start..i.end]).collect();
             assert_eq!(flagged, ["prueva", "corector"], "{lang:?}: {issues:?}");
-            assert!(issues.iter().all(|i| i.message == "Posible error ortográfico" && i.lang == lang), "{issues:?}");
-            assert!(crate::suggest_in("prueva", 8, lang).contains(&"prueba".into()), "{lang:?}");
-            assert!(crate::suggest_in("corector", 8, lang).contains(&"corrector".into()), "{lang:?}");
+            assert!(
+                issues
+                    .iter()
+                    .all(|i| i.message == "Posible error ortográfico" && i.lang == lang),
+                "{issues:?}"
+            );
+            assert!(
+                crate::suggest_in("prueva", 8, lang).contains(&"prueba".into()),
+                "{lang:?}"
+            );
+            assert!(
+                crate::suggest_in("corector", 8, lang).contains(&"corrector".into()),
+                "{lang:?}"
+            );
         }
         let text = "Canción this is is wrong";
-        let issues = crate::check_text(text, &[(0..8, ProofLang::Es419), (9..text.len(), ProofLang::En)]);
-        assert!(issues.iter().any(|i| i.lang == ProofLang::En && i.message.starts_with("Repeated word")));
+        let issues = crate::check_text(
+            text,
+            &[(0..8, ProofLang::Es419), (9..text.len(), ProofLang::En)],
+        );
+        assert!(
+            issues
+                .iter()
+                .any(|i| i.lang == ProofLang::En && i.message.starts_with("Repeated word"))
+        );
         assert!(issues.iter().all(|i| i.start >= 9));
-        let opts = crate::Options { ignore_uppercase: false, ..Default::default() };
-        assert!(!crate::is_correct_in_with("ZQPROHIBIDA", ProofLang::Es, &opts));
+        let opts = crate::Options {
+            ignore_uppercase: false,
+            ..Default::default()
+        };
+        assert!(!crate::is_correct_in_with(
+            "ZQPROHIBIDA",
+            ProofLang::Es,
+            &opts
+        ));
     }
 }

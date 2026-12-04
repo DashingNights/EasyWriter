@@ -40,34 +40,42 @@ pub(crate) struct FibSpec {
 
 impl Default for FibSpec {
     fn default() -> Self {
-        FibSpec { nfib: 0x00C1, flags: 0x1000, ccp_text: 0, ccp_ftn: 0, ccp_hdd: 0, ccp_edn: 0, pairs: Vec::new() }
+        FibSpec {
+            nfib: 0x00c1,
+            flags: 0x1000,
+            ccp_text: 0,
+            ccp_ftn: 0,
+            ccp_hdd: 0,
+            ccp_edn: 0,
+            pairs: Vec::new(),
+        }
     }
 }
 
 /// A minimal Word 97 FIB: FibBase + csw/rgw + cslw/rglw + 0x5D fc/lcb pairs + cswNew = 0.
 pub(crate) fn fib_bytes(spec: &FibSpec) -> Vec<u8> {
-    let mut v = vec![0u8; 0x9A + 0x5D * 8 + 2];
+    let mut v = vec![0u8; 0x9a + 0x5d * 8 + 2];
     let put16 = |v: &mut Vec<u8>, at: usize, x: u16| {
         v[at..at + 2].copy_from_slice(&x.to_le_bytes());
     };
     let put32 = |v: &mut Vec<u8>, at: usize, x: u32| {
         v[at..at + 4].copy_from_slice(&x.to_le_bytes());
     };
-    put16(&mut v, 0x00, 0xA5EC);
+    put16(&mut v, 0x00, 0xa5ec);
     put16(&mut v, 0x02, spec.nfib);
-    put16(&mut v, 0x0A, spec.flags);
-    put16(&mut v, 0x0C, 0x00BF);
-    put16(&mut v, 0x20, 0x000E);
-    put16(&mut v, 0x3E, 0x0016);
+    put16(&mut v, 0x0a, spec.flags);
+    put16(&mut v, 0x0c, 0x00bf);
+    put16(&mut v, 0x20, 0x000e);
+    put16(&mut v, 0x3e, 0x0016);
     put32(&mut v, 0x40, 0x1000); // cbMac
-    put32(&mut v, 0x4C, spec.ccp_text); // rglw[3] = ccpText
+    put32(&mut v, 0x4c, spec.ccp_text); // rglw[3] = ccpText
     put32(&mut v, 0x50, spec.ccp_ftn); // rglw[4] = ccpFtn
     put32(&mut v, 0x54, spec.ccp_hdd); // rglw[5] = ccpHdd
     put32(&mut v, 0x60, spec.ccp_edn); // rglw[8] = ccpEdn
-    put16(&mut v, 0x98, 0x005D);
+    put16(&mut v, 0x98, 0x005d);
     for (i, fc, lcb) in &spec.pairs {
-        put32(&mut v, 0x9A + i * 8, *fc);
-        put32(&mut v, 0x9A + i * 8 + 4, *lcb);
+        put32(&mut v, 0x9a + i * 8, *fc);
+        put32(&mut v, 0x9a + i * 8 + 4, *lcb);
     }
     v
 }
@@ -93,8 +101,16 @@ fn plcpcd(pieces: &[Piece], first_fc: u32) -> Vec<u8> {
     for p in pieces {
         // Bytes this piece occupies in the text region: one per character compressed, two
         // uncompressed (count chars, not UTF-8 bytes).
-        let len = if p.compressed { p.text.chars().count() } else { p.text.chars().count() * 2 } as u32;
-        let fc = if p.compressed { 2 * (first_fc + off) } else { first_fc + off };
+        let len = if p.compressed {
+            p.text.chars().count()
+        } else {
+            p.text.chars().count() * 2
+        } as u32;
+        let fc = if p.compressed {
+            2 * (first_fc + off)
+        } else {
+            first_fc + off
+        };
         let fc_raw = if p.compressed { fc | 0x4000_0000 } else { fc };
         v.extend_from_slice(&[0, 0]); // fNoParaLast & friends
         v.extend_from_slice(&fc_raw.to_le_bytes());
@@ -128,18 +144,29 @@ fn text_doc(main: &[Piece], extra: &[Piece], ccp_hdd: u32) -> Vec<u8> {
     clx.extend_from_slice(&plc);
     let mut table = vec![0u8; CLX_AT as usize];
     table.extend_from_slice(&clx);
-    let spec = FibSpec { ccp_text, ccp_hdd, pairs: vec![(33, CLX_AT, clx.len() as u32)], ..Default::default() };
+    let spec = FibSpec {
+        ccp_text,
+        ccp_hdd,
+        pairs: vec![(33, CLX_AT, clx.len() as u32)],
+        ..Default::default()
+    };
     word[..fib_bytes(&spec).len()].copy_from_slice(&fib_bytes(&spec));
     cfb_file(&[("WordDocument", &word), ("0Table", &table)])
 }
 
 fn body_texts(doc: &ew_doc::Document) -> Vec<String> {
-    doc.body.iter().filter_map(|b| b.as_para().map(|p| p.text.clone())).collect()
+    doc.body
+        .iter()
+        .filter_map(|b| b.as_para().map(|p| p.text.clone()))
+        .collect()
 }
 
 #[test]
 fn not_a_compound_file() {
-    assert!(matches!(read(&[0u8; 64]), Err(super::DocbinError::Container(_))));
+    assert!(matches!(
+        read(&[0u8; 64]),
+        Err(super::DocbinError::Container(_))
+    ));
 }
 
 #[test]
@@ -166,23 +193,29 @@ fn wrong_magic_rejected() {
 #[test]
 fn word_6_95_rejected() {
     let mut fib = fib_bytes(&FibSpec::default());
-    fib[0] = 0xDC;
-    fib[1] = 0xA5;
+    fib[0] = 0xdc;
+    fib[1] = 0xa5;
     let f = cfb_file(&[("WordDocument", &fib)]);
     assert!(matches!(read(&f), Err(super::DocbinError::NotWord(m)) if m.contains("6.0/95")));
 }
 
 #[test]
 fn encrypted_asks_for_a_password() {
-    let spec = FibSpec { flags: 0x1100, ..Default::default() };
+    let spec = FibSpec {
+        flags: 0x1100,
+        ..Default::default()
+    };
     let f = cfb_file(&[("WordDocument", &fib_bytes(&spec))]);
-    assert!(matches!(read(&f), Err(super::DocbinError::PasswordRequired)));
+    assert!(matches!(
+        read(&f),
+        Err(super::DocbinError::PasswordRequired)
+    ));
 }
 
 #[test]
 fn wrong_csw_rejected() {
     let mut fib = fib_bytes(&FibSpec::default());
-    fib[0x20] = 0x0D;
+    fib[0x20] = 0x0d;
     fib[0x21] = 0x00;
     let f = cfb_file(&[("WordDocument", &fib)]);
     assert!(matches!(read(&f), Err(super::DocbinError::NotWord(m)) if m.contains("csw")));
@@ -190,21 +223,38 @@ fn wrong_csw_rejected() {
 
 #[test]
 fn missing_clx_rejected() {
-    let spec = FibSpec { ccp_text: 3, ..Default::default() };
+    let spec = FibSpec {
+        ccp_text: 3,
+        ..Default::default()
+    };
     let f = cfb_file(&[("WordDocument", &fib_bytes(&spec)), ("0Table", &[0u8; 16])]);
     assert!(matches!(read(&f), Err(super::DocbinError::Malformed(m)) if m.contains("piece table")));
 }
 
 #[test]
 fn unicode_text_extracted() {
-    let f = text_doc(&[Piece { compressed: false, text: "Héllo Wörld\rSecond€\r".into() }], &[], 0);
+    let f = text_doc(
+        &[Piece {
+            compressed: false,
+            text: "Héllo Wörld\rSecond€\r".into(),
+        }],
+        &[],
+        0,
+    );
     let doc = read(&f).expect("opens");
     assert_eq!(body_texts(&doc), ["Héllo Wörld", "Second€"]);
 }
 
 #[test]
 fn compressed_cp1252_text_extracted() {
-    let f = text_doc(&[Piece { compressed: true, text: "caf\u{E9} 100\u{BD}\r".into() }], &[], 0);
+    let f = text_doc(
+        &[Piece {
+            compressed: true,
+            text: "caf\u{E9} 100\u{BD}\r".into(),
+        }],
+        &[],
+        0,
+    );
     let doc = read(&f).expect("opens");
     assert_eq!(body_texts(&doc), ["café 100½"]);
 }
@@ -213,9 +263,18 @@ fn compressed_cp1252_text_extracted() {
 fn multiple_pieces_and_encodings() {
     let f = text_doc(
         &[
-            Piece { compressed: false, text: "plain ".into() },
-            Piece { compressed: true, text: "mixed\u{E9} ".into() },
-            Piece { compressed: false, text: "end\r".into() },
+            Piece {
+                compressed: false,
+                text: "plain ".into(),
+            },
+            Piece {
+                compressed: true,
+                text: "mixed\u{E9} ".into(),
+            },
+            Piece {
+                compressed: false,
+                text: "end\r".into(),
+            },
         ],
         &[],
         0,
@@ -227,12 +286,26 @@ fn multiple_pieces_and_encodings() {
 #[test]
 fn special_characters_mapped() {
     let raw = "a\tb\u{B}c\u{C}d\u{E}e\u{1E}f\u{1F}g\r\u{13}field\u{14}result\u{15}\r";
-    let f = text_doc(&[Piece { compressed: false, text: raw.into() }], &[], 0);
+    let f = text_doc(
+        &[Piece {
+            compressed: false,
+            text: raw.into(),
+        }],
+        &[],
+        0,
+    );
     let doc = read(&f).expect("opens");
     // The field collapses to one anchor object; its instruction is hidden and its cached
     // result kept on the object.
-    assert_eq!(body_texts(&doc), ["a\tb\nc\u{C}d\u{E}e\u{2011}f\u{AD}g", "\u{FFFC}"]);
-    let p1 = doc.body.get(1).and_then(|b| b.as_para()).expect("field para");
+    assert_eq!(
+        body_texts(&doc),
+        ["a\tb\nc\u{C}d\u{E}e\u{2011}f\u{AD}g", "\u{FFFC}"]
+    );
+    let p1 = doc
+        .body
+        .get(1)
+        .and_then(|b| b.as_para())
+        .expect("field para");
     assert!(
         matches!(p1.objects.first(), Some(ew_doc::para::InlineObject::Field { instr, result, .. }) if instr == "field" && result == "result"),
         "objects: {:?}",
@@ -242,14 +315,28 @@ fn special_characters_mapped() {
 
 #[test]
 fn empty_paragraphs_kept() {
-    let f = text_doc(&[Piece { compressed: false, text: "a\r\rb\r".into() }], &[], 0);
+    let f = text_doc(
+        &[Piece {
+            compressed: false,
+            text: "a\r\rb\r".into(),
+        }],
+        &[],
+        0,
+    );
     let doc = read(&f).expect("opens");
     assert_eq!(body_texts(&doc), ["a", "", "b"]);
 }
 
 #[test]
 fn empty_document_gets_a_paragraph() {
-    let f = text_doc(&[Piece { compressed: false, text: "".into() }], &[], 0);
+    let f = text_doc(
+        &[Piece {
+            compressed: false,
+            text: "".into(),
+        }],
+        &[],
+        0,
+    );
     let doc = read(&f).expect("opens");
     assert_eq!(doc.body.len(), 1);
 }
@@ -257,8 +344,14 @@ fn empty_document_gets_a_paragraph() {
 #[test]
 fn header_text_stays_out_of_body() {
     let f = text_doc(
-        &[Piece { compressed: false, text: "body\r".into() }],
-        &[Piece { compressed: false, text: "header\u{D}".into() }],
+        &[Piece {
+            compressed: false,
+            text: "body\r".into(),
+        }],
+        &[Piece {
+            compressed: false,
+            text: "header\u{D}".into(),
+        }],
         8, // ccpHdd covers the extra piece
     );
     let doc = read(&f).expect("opens");
@@ -267,7 +360,10 @@ fn header_text_stays_out_of_body() {
 
 #[test]
 fn clx_outside_table_rejected() {
-    let spec = FibSpec { pairs: vec![(33, 0x1000, 0x40)], ..Default::default() };
+    let spec = FibSpec {
+        pairs: vec![(33, 0x1000, 0x40)],
+        ..Default::default()
+    };
     let f = cfb_file(&[("WordDocument", &fib_bytes(&spec)), ("0Table", &[0u8; 16])]);
     assert!(matches!(read(&f), Err(super::DocbinError::Malformed(_))));
 }
@@ -276,7 +372,10 @@ fn clx_outside_table_rejected() {
 fn garbage_plcpcd_rejected() {
     let mut table = vec![0u8; CLX_AT as usize];
     table.extend_from_slice(&[0x02, 0x05, 0x00, 0x00, 0x00, 1, 2, 3, 4]); // lcb 5: not ≡ 1 mod 12
-    let spec = FibSpec { pairs: vec![(33, CLX_AT, 9)], ..Default::default() };
+    let spec = FibSpec {
+        pairs: vec![(33, CLX_AT, 9)],
+        ..Default::default()
+    };
     let f = cfb_file(&[("WordDocument", &fib_bytes(&spec)), ("0Table", &table)]);
     assert!(matches!(read(&f), Err(super::DocbinError::Malformed(m)) if m.contains("PlcPcd")));
 }
@@ -370,16 +469,23 @@ fn grpprl(prls: &[(u16, &[u8])]) -> Vec<u8> {
 /// One STD record (Word 97 shape, cbSTDBaseInFile = 10) with no next-paragraph style.
 /// `istd_base` is zero-based; 0x0FFF means no parent.
 fn std_bytes(stk: u8, istd_base: u16, name: &str, papx: &[u8], chpx: &[u8]) -> Vec<u8> {
-    std_bytes_next(stk, istd_base, 0x0FFF, name, papx, chpx)
+    std_bytes_next(stk, istd_base, 0x0fff, name, papx, chpx)
 }
 
 /// One STD record with an explicit next-paragraph style ([MS-DOC] §2.9.260 StdfBase).
-fn std_bytes_next(stk: u8, istd_base: u16, istd_next: u16, name: &str, papx: &[u8], chpx: &[u8]) -> Vec<u8> {
+fn std_bytes_next(
+    stk: u8,
+    istd_base: u16,
+    istd_next: u16,
+    name: &str,
+    papx: &[u8],
+    chpx: &[u8],
+) -> Vec<u8> {
     let cupx = if stk == 1 { 2 } else { 1 };
     let mut base = vec![0u8; 10];
     // sti 0xFFF (user-defined) | flags
-    base[0] = 0xFF;
-    base[1] = 0x0F;
+    base[0] = 0xff;
+    base[1] = 0x0f;
     // stk(4) | istdBase(12)
     let w1 = (stk as u16) | (istd_base << 4);
     base[2..4].copy_from_slice(&w1.to_le_bytes());
@@ -440,7 +546,12 @@ fn ffn_bytes(names: &[&str]) -> Vec<u8> {
 /// cchData and an FFN (39-byte header, NUL-terminated UTF-16 name, optional alternate name
 /// whose offset in characters is `ixchSzAlt`).
 fn ffn_bytes_alt(fonts: &[(&str, Option<&str>)]) -> Vec<u8> {
-    let utf16z = |s: &str| -> Vec<u8> { s.chars().chain(['\0']).flat_map(|c| (c as u16).to_le_bytes()).collect() };
+    let utf16z = |s: &str| -> Vec<u8> {
+        s.chars()
+            .chain(['\0'])
+            .flat_map(|c| (c as u16).to_le_bytes())
+            .collect()
+    };
     let mut v = (fonts.len() as u16).to_le_bytes().to_vec();
     v.extend_from_slice(&0u16.to_le_bytes()); // cbExtra
     for (name, alt) in fonts {
@@ -494,7 +605,7 @@ fn papx_fkp(entries: &[(u32, u16, Vec<u8>)]) -> Vec<u8> {
     for (i, e) in entries.iter().enumerate() {
         page[i * 4..i * 4 + 4].copy_from_slice(&fc_of(e.0).to_le_bytes());
     }
-    page[n * 4..n * 4 + 4].copy_from_slice(&fc_of(0x3FF0_0000).to_le_bytes()); // far end
+    page[n * 4..n * 4 + 4].copy_from_slice(&fc_of(0x3ff0_0000).to_le_bytes()); // far end
     let rgbx_at = (n + 1) * 4;
     let mut data_at = rgbx_at + n * 13;
     for (i, e) in entries.iter().enumerate() {
@@ -541,7 +652,13 @@ fn rich_doc(spec: &RichSpec) -> Vec<u8> {
 fn rich_doc_with(spec: &RichSpec, extra: &RichExtra) -> Vec<u8> {
     let text: String = spec.text.into();
     let ccp = text.chars().count() as u32;
-    let mut plc = plcpcd(&[Piece { compressed: false, text: text.clone() }], TEXT_FC);
+    let mut plc = plcpcd(
+        &[Piece {
+            compressed: false,
+            text: text.clone(),
+        }],
+        TEXT_FC,
+    );
     // The single Pcd is last: its Prm is the final two bytes.
     let n = plc.len();
     plc[n - 2..].copy_from_slice(&extra.prm.to_le_bytes());
@@ -559,7 +676,10 @@ fn rich_doc_with(spec: &RichSpec, extra: &RichExtra) -> Vec<u8> {
     let chpx_page_at = (TEXT_FC as usize + text.len() * 2).div_ceil(512) * 512;
     let papx_page_at = chpx_page_at + 512;
     let mut word = vec![0u8; TEXT_FC as usize];
-    word.extend_from_slice(&piece_bytes(&Piece { compressed: false, text: text.clone() }));
+    word.extend_from_slice(&piece_bytes(&Piece {
+        compressed: false,
+        text: text.clone(),
+    }));
     word.resize(chpx_page_at, 0);
     word.extend_from_slice(&chpx_fkp(&spec.chpx_runs, ccp));
     word.extend_from_slice(&papx_fkp(&spec.papx_entries));
@@ -569,17 +689,39 @@ fn rich_doc_with(spec: &RichSpec, extra: &RichExtra) -> Vec<u8> {
         .styles
         .iter()
         .enumerate()
-        .map(|(i, s)| std_bytes_next(s.0, s.1, extra.style_next.get(i).copied().unwrap_or(0x0FFF), s.2, &s.3, &s.4))
+        .map(|(i, s)| {
+            std_bytes_next(
+                s.0,
+                s.1,
+                extra.style_next.get(i).copied().unwrap_or(0x0fff),
+                s.2,
+                &s.3,
+                &s.4,
+            )
+        })
         .collect();
     let stsh = stsh_bytes(&styles);
-    let fonts: Vec<(&str, Option<&str>)> = spec.fonts.iter().enumerate().map(|(i, n)| (*n, extra.alt_fonts.get(i).copied().flatten())).collect();
+    let fonts: Vec<(&str, Option<&str>)> = spec
+        .fonts
+        .iter()
+        .enumerate()
+        .map(|(i, n)| (*n, extra.alt_fonts.get(i).copied().flatten()))
+        .collect();
     let ffn = ffn_bytes_alt(&fonts);
     let clx_at = 0x40;
     let bins_at = clx_at + clx.len();
-    let plcf_chpx =
-        [0u32.to_le_bytes().as_slice(), fc_of(0x3FF0_0000).to_le_bytes().as_slice(), ((chpx_page_at / 512) as u32).to_le_bytes().as_slice()].concat();
-    let plcf_papx =
-        [0u32.to_le_bytes().as_slice(), fc_of(0x3FF0_0000).to_le_bytes().as_slice(), ((papx_page_at / 512) as u32).to_le_bytes().as_slice()].concat();
+    let plcf_chpx = [
+        0u32.to_le_bytes().as_slice(),
+        fc_of(0x3ff0_0000).to_le_bytes().as_slice(),
+        ((chpx_page_at / 512) as u32).to_le_bytes().as_slice(),
+    ]
+    .concat();
+    let plcf_papx = [
+        0u32.to_le_bytes().as_slice(),
+        fc_of(0x3ff0_0000).to_le_bytes().as_slice(),
+        ((papx_page_at / 512) as u32).to_le_bytes().as_slice(),
+    ]
+    .concat();
     let mut table = vec![0u8; clx_at];
     table.extend_from_slice(&clx);
     let chpx_bins_at = table.len();
@@ -610,19 +752,22 @@ fn rich_doc_with(spec: &RichSpec, extra: &RichExtra) -> Vec<u8> {
 }
 
 fn para0(doc: &ew_doc::Document) -> ew_doc::Paragraph {
-    doc.body.first().and_then(|b| b.as_para().cloned()).unwrap_or_default()
+    doc.body
+        .first()
+        .and_then(|b| b.as_para().cloned())
+        .unwrap_or_default()
 }
 
 #[test]
 fn character_formatting_applied() {
     let spec = RichSpec {
         text: "plain bold red\r",
-        styles: vec![(1, 0x0FFF, "Normal", Vec::new(), Vec::new())],
+        styles: vec![(1, 0x0fff, "Normal", Vec::new(), Vec::new())],
         fonts: vec!["Times New Roman", "Arial"],
         chpx_runs: vec![
             (0, Vec::new()),
-            (6, grpprl(&[(0x0835, &[0x01])])),                     // bold
-            (11, grpprl(&[(0x0835, &[0x01]), (0x2A42, &[0x06])])), // bold + red (ico 6)
+            (6, grpprl(&[(0x0835, &[0x01])])), // bold
+            (11, grpprl(&[(0x0835, &[0x01]), (0x2a42, &[0x06])])), // bold + red (ico 6)
         ],
         papx_entries: vec![(0, 0, Vec::new())],
     };
@@ -630,9 +775,22 @@ fn character_formatting_applied() {
     let p = para0(&doc);
     assert_eq!(p.text, "plain bold red");
     // runs: plain(0..6) bold(6..11) bold+red(11..16)
-    assert!(p.runs.get(1).is_some_and(|r| r.props.bold == Some(true)), "run 1 bold: {:?}", p.runs);
-    assert!(p.runs.get(2).is_some_and(|r| r.props.bold == Some(true)), "run 2 bold+red: {:?}", p.runs);
-    assert!(p.runs.get(2).is_some_and(|r| matches!(r.props.color, Some(ew_doc::props::TextColor::Rgb(_)))), "run 2 red");
+    assert!(
+        p.runs.get(1).is_some_and(|r| r.props.bold == Some(true)),
+        "run 1 bold: {:?}",
+        p.runs
+    );
+    assert!(
+        p.runs.get(2).is_some_and(|r| r.props.bold == Some(true)),
+        "run 2 bold+red: {:?}",
+        p.runs
+    );
+    assert!(
+        p.runs
+            .get(2)
+            .is_some_and(|r| matches!(r.props.color, Some(ew_doc::props::TextColor::Rgb(_)))),
+        "run 2 red"
+    );
     assert!(p.runs.first().is_some_and(|r| r.props.bold.is_none()));
 }
 
@@ -641,17 +799,41 @@ fn font_and_size_from_style_and_direct() {
     let spec = RichSpec {
         text: "Hello\r",
         styles: vec![
-            (1, 0x0FFF, "Normal", Vec::new(), grpprl(&[(0x4A43, &24u16.to_le_bytes())])), // 12pt
-            (2, 0x0FFF, "Emphasis", Vec::new(), grpprl(&[(0x4A4F, &1u16.to_le_bytes())])), // Arial
+            (
+                1,
+                0x0fff,
+                "Normal",
+                Vec::new(),
+                grpprl(&[(0x4a43, &24u16.to_le_bytes())]),
+            ), // 12pt
+            (
+                2,
+                0x0fff,
+                "Emphasis",
+                Vec::new(),
+                grpprl(&[(0x4a4f, &1u16.to_le_bytes())]),
+            ), // Arial
         ],
         fonts: vec!["Times New Roman", "Arial"],
-        chpx_runs: vec![(0, grpprl(&[(0x4A4F, &1u16.to_le_bytes())]))],
+        chpx_runs: vec![(0, grpprl(&[(0x4a4f, &1u16.to_le_bytes())]))],
         papx_entries: vec![(0, 0, Vec::new())],
     };
     let doc = read(&rich_doc(&spec)).expect("opens");
-    assert!(doc.styles.styles.iter().any(|s| s.name == "Normal" && s.chr.size == Some(12.0)), "Normal 12pt");
+    assert!(
+        doc.styles
+            .styles
+            .iter()
+            .any(|s| s.name == "Normal" && s.chr.size == Some(12.0)),
+        "Normal 12pt"
+    );
     let p = para0(&doc);
-    assert!(p.runs.first().is_some_and(|r| r.props.font.as_deref() == Some("Arial")), "run font: {:?}", p.runs);
+    assert!(
+        p.runs
+            .first()
+            .is_some_and(|r| r.props.font.as_deref() == Some("Arial")),
+        "run font: {:?}",
+        p.runs
+    );
 }
 
 #[test]
@@ -659,15 +841,29 @@ fn paragraph_props_and_heading_style() {
     let spec = RichSpec {
         text: "centered\rplain\r",
         styles: vec![
-            (1, 0x0FFF, "Normal", Vec::new(), Vec::new()),
-            (1, 0, "heading 1", grpprl(&[(0x2461, &[0x01, 0x00])]), Vec::new()), // centered
+            (1, 0x0fff, "Normal", Vec::new(), Vec::new()),
+            (
+                1,
+                0,
+                "heading 1",
+                grpprl(&[(0x2461, &[0x01, 0x00])]),
+                Vec::new(),
+            ), // centered
         ],
         fonts: vec!["Times New Roman"],
         chpx_runs: vec![(0, Vec::new())],
-        papx_entries: vec![(0, 1, Vec::new()), (9, 0, grpprl(&[(0x845E, &720u16.to_le_bytes())]))],
+        papx_entries: vec![
+            (0, 1, Vec::new()),
+            (9, 0, grpprl(&[(0x845e, &720u16.to_le_bytes())])),
+        ],
     };
     let doc = read(&rich_doc(&spec)).expect("opens");
-    let heading = doc.styles.styles.iter().find(|s| s.name == "Heading 1").expect("style");
+    let heading = doc
+        .styles
+        .styles
+        .iter()
+        .find(|s| s.name == "Heading 1")
+        .expect("style");
     assert_eq!(heading.para.align, Some(ew_doc::props::Align::Center));
     let p0 = doc.body.first().and_then(|b| b.as_para()).expect("para");
     assert_eq!(p0.props.style.as_deref(), Some("Heading 1"));
@@ -691,24 +887,50 @@ fn first_line_indent_chars_and_exact_line_spacing() {
         fonts: vec!["Times New Roman"],
         chpx_runs: vec![(0, Vec::new())],
         papx_entries: vec![
-            (0, 0, grpprl(&[(0x8460, &480i16.to_le_bytes()), (0x4457, &200i16.to_le_bytes()), (0x6412, &multiple)])),
+            (
+                0,
+                0,
+                grpprl(&[
+                    (0x8460, &480i16.to_le_bytes()),
+                    (0x4457, &200i16.to_le_bytes()),
+                    (0x6412, &multiple),
+                ]),
+            ),
             (9, 0, grpprl(&[(0x6412, &exact)])),
             (15, 0, grpprl(&[(0x8411, &(-360i16).to_le_bytes())])),
         ],
     };
     let doc = read(&rich_doc(&spec)).expect("opens");
-    let para = |i: usize| doc.body.get(i).and_then(|b| b.as_para()).expect("para").props.clone();
+    let para = |i: usize| {
+        doc.body
+            .get(i)
+            .and_then(|b| b.as_para())
+            .expect("para")
+            .props
+            .clone()
+    };
     let p0 = para(0);
-    assert_eq!((p0.indent_first, p0.indent_first_chars), (Some(24.0), Some(2.0)));
-    assert_eq!(p0.line_spacing, Some(ew_doc::props::LineSpacing::Multiple(1.5)));
-    assert_eq!(para(1).line_spacing, Some(ew_doc::props::LineSpacing::Exactly(20.0)));
+    assert_eq!(
+        (p0.indent_first, p0.indent_first_chars),
+        (Some(24.0), Some(2.0))
+    );
+    assert_eq!(
+        p0.line_spacing,
+        Some(ew_doc::props::LineSpacing::Multiple(1.5))
+    );
+    assert_eq!(
+        para(1).line_spacing,
+        Some(ew_doc::props::LineSpacing::Exactly(20.0))
+    );
     assert_eq!(para(2).indent_first, Some(-18.0)); // sprmPDxaLeft1_80: a hanging indent
 }
 
 /// Local corpus (gitignored `plan/word/fixtures`): real files must open with text and styles.
 #[test]
 fn corpus_files_open() {
-    let Some(dir) = std::env::var_os("EW_DOCBIN_FIXTURES") else { return };
+    let Some(dir) = std::env::var_os("EW_DOCBIN_FIXTURES") else {
+        return;
+    };
     let mut checked = 0;
     if let Ok(entries) = std::fs::read_dir(&dir) {
         for e in entries.flatten() {
@@ -762,26 +984,38 @@ struct StructSpec {
 fn struct_doc(spec: &StructSpec) -> Vec<u8> {
     let text: String = spec.text.into();
     let ccp = text.chars().count() as u32;
-    let mut all: Vec<Piece> = vec![Piece { compressed: false, text: text.clone() }];
+    let mut all: Vec<Piece> = vec![Piece {
+        compressed: false,
+        text: text.clone(),
+    }];
     let mut story_ends = Vec::new();
     let mut ftn_len = 0u32;
     for s in &spec.note_stories {
         let t: String = (*s).into();
         ftn_len += t.chars().count() as u32;
-        all.push(Piece { compressed: false, text: t });
+        all.push(Piece {
+            compressed: false,
+            text: t,
+        });
     }
     let mut hdd_len = 0u32;
     for s in &spec.header_stories {
         let t: String = (*s).into();
         hdd_len += t.chars().count() as u32;
         story_ends.push(hdd_len);
-        all.push(Piece { compressed: false, text: t });
+        all.push(Piece {
+            compressed: false,
+            text: t,
+        });
     }
     let mut edn_len = 0u32;
     for s in &spec.endnote_stories {
         let t: String = (*s).into();
         edn_len += t.chars().count() as u32;
-        all.push(Piece { compressed: false, text: t });
+        all.push(Piece {
+            compressed: false,
+            text: t,
+        });
     }
     let plc = plcpcd(&all, TEXT_FC);
     let mut clx = vec![0x02u8];
@@ -830,7 +1064,11 @@ fn struct_doc(spec: &StructSpec) -> Vec<u8> {
     // slot 1 (odd header): the story, when present
     let has_story = !spec.header_stories.is_empty();
     if has_story {
-        cp += spec.header_stories.iter().map(|s| s.chars().count() as u32).sum::<u32>();
+        cp += spec
+            .header_stories
+            .iter()
+            .map(|s| s.chars().count() as u32)
+            .sum::<u32>();
     }
     plcf_hdd.extend_from_slice(&cp.to_le_bytes());
     // remaining slots: empty
@@ -842,18 +1080,26 @@ fn struct_doc(spec: &StructSpec) -> Vec<u8> {
     let mut table = vec![0u8; clx_at];
     table.extend_from_slice(&clx);
     let chpx_bins_at = table.len();
-    let plcf_chpx =
-        [0u32.to_le_bytes().as_slice(), fc_of(0x3FF0_0000).to_le_bytes().as_slice(), ((chpx_page_at / 512) as u32).to_le_bytes().as_slice()].concat();
+    let plcf_chpx = [
+        0u32.to_le_bytes().as_slice(),
+        fc_of(0x3ff0_0000).to_le_bytes().as_slice(),
+        ((chpx_page_at / 512) as u32).to_le_bytes().as_slice(),
+    ]
+    .concat();
     table.extend_from_slice(&plcf_chpx);
     let papx_bins_at = table.len();
-    let plcf_papx =
-        [0u32.to_le_bytes().as_slice(), fc_of(0x3FF0_0000).to_le_bytes().as_slice(), ((papx_page_at / 512) as u32).to_le_bytes().as_slice()].concat();
+    let plcf_papx = [
+        0u32.to_le_bytes().as_slice(),
+        fc_of(0x3ff0_0000).to_le_bytes().as_slice(),
+        ((papx_page_at / 512) as u32).to_le_bytes().as_slice(),
+    ]
+    .concat();
     table.extend_from_slice(&plcf_papx);
     let sed_at = table.len();
     table.extend_from_slice(&plcf_sed);
     let hdd_plc_at = table.len();
     table.extend_from_slice(&plcf_hdd);
-    let stsh = stsh_bytes(&[std_bytes(1, 0x0FFF, "Normal", &Vec::new(), &Vec::new())]);
+    let stsh = stsh_bytes(&[std_bytes(1, 0x0fff, "Normal", &Vec::new(), &Vec::new())]);
     let stsh_at = table.len();
     table.extend_from_slice(&stsh);
     let ffn = ffn_bytes(&["Times New Roman", "Wingdings"]);
@@ -887,7 +1133,14 @@ fn struct_doc(spec: &StructSpec) -> Vec<u8> {
         pairs.push((74, lfo_at as u32, spec.plf_lfo.len() as u32));
     }
     pairs.extend(extra_at);
-    let spec_fib = FibSpec { ccp_text: ccp, ccp_ftn: ftn_len, ccp_hdd: hdd_len, ccp_edn: edn_len, pairs, ..Default::default() };
+    let spec_fib = FibSpec {
+        ccp_text: ccp,
+        ccp_ftn: ftn_len,
+        ccp_hdd: hdd_len,
+        ccp_edn: edn_len,
+        pairs,
+        ..Default::default()
+    };
     let fib = fib_bytes(&spec_fib);
     word[..fib.len()].copy_from_slice(&fib);
     word.extend(std::iter::repeat_n(0, first_sepx - word.len()));
@@ -897,7 +1150,11 @@ fn struct_doc(spec: &StructSpec) -> Vec<u8> {
     if spec.data_stream.is_empty() {
         cfb_file(&[("WordDocument", &word), ("0Table", &table)])
     } else {
-        cfb_file(&[("WordDocument", &word), ("0Table", &table), ("Data", &spec.data_stream)])
+        cfb_file(&[
+            ("WordDocument", &word),
+            ("0Table", &table),
+            ("Data", &spec.data_stream),
+        ])
     }
 }
 
@@ -906,7 +1163,14 @@ fn section_props_parsed() {
     let spec = StructSpec {
         text: "a\rb\r",
         header_stories: vec![],
-        sections: vec![(2, grpprl(&[(0xB01F, &12240u16.to_le_bytes()), (0xB020, &15840u16.to_le_bytes()), (0xB021, &1440u16.to_le_bytes())]))],
+        sections: vec![(
+            2,
+            grpprl(&[
+                (0xb01f, &12240u16.to_le_bytes()),
+                (0xb020, &15840u16.to_le_bytes()),
+                (0xb021, &1440u16.to_le_bytes()),
+            ]),
+        )],
         chpx_runs: vec![(0, Vec::new())],
         papx_entries: vec![(0, 0, Vec::new()), (2, 0, Vec::new())],
         plf_lst: Vec::new(),
@@ -928,7 +1192,7 @@ fn two_sections_box_the_first() {
     let spec = StructSpec {
         text: "first\rsecond\r",
         header_stories: vec![],
-        sections: vec![(6, grpprl(&[(0x300A, &[0x01])])), (12, Vec::new())],
+        sections: vec![(6, grpprl(&[(0x300a, &[0x01])])), (12, Vec::new())],
         chpx_runs: vec![(0, Vec::new())],
         papx_entries: vec![(0, 0, Vec::new()), (6, 0, Vec::new())],
         plf_lst: Vec::new(),
@@ -963,7 +1227,11 @@ fn header_story_becomes_part() {
     let doc = read(&struct_doc(&spec)).expect("opens");
     let id = doc.last_section.headers.default.expect("odd header part");
     let part = doc.parts.get(&id).expect("part");
-    assert!(part.blocks.iter().any(|b| b.as_para().is_some_and(|p| p.text.contains("Header text"))));
+    assert!(
+        part.blocks
+            .iter()
+            .any(|b| b.as_para().is_some_and(|p| p.text.contains("Header text")))
+    );
 }
 
 /// A `sprmTDefTable` Prl for `edges` twip boundaries and TC80s of 20 bytes per column,
@@ -979,7 +1247,7 @@ fn t_def_table(edges: &[i16]) -> Vec<u8> {
     }
     // cb = bytes after cb + 1.
     let cb = (body.len() + 1) as u16;
-    let mut v = (0xD608u16).to_le_bytes().to_vec();
+    let mut v = (0xd608u16).to_le_bytes().to_vec();
     v.extend_from_slice(&cb.to_le_bytes());
     v.extend_from_slice(&body);
     v
@@ -1018,11 +1286,22 @@ fn table_assembled_from_marks() {
     assert_eq!(tbl.grid.len(), 2);
     assert_eq!(tbl.grid[0], 144.0); // 2880 twips = 144 pt
     assert_eq!(tbl.total_width(), 288.0);
-    let cell_text = |r: usize, c: usize| tbl.rows[r].cells[c].blocks.iter().filter_map(|b| b.as_para()).map(|p| p.text.clone()).collect::<String>();
+    let cell_text = |r: usize, c: usize| {
+        tbl.rows[r].cells[c]
+            .blocks
+            .iter()
+            .filter_map(|b| b.as_para())
+            .map(|p| p.text.clone())
+            .collect::<String>()
+    };
     assert_eq!(cell_text(0, 0), "a");
     assert_eq!(cell_text(0, 1), "b");
     assert_eq!(cell_text(1, 1), "d");
-    let last = doc.body.last().and_then(|b| b.as_para()).expect("tail para");
+    let last = doc
+        .body
+        .last()
+        .and_then(|b| b.as_para())
+        .expect("tail para");
     assert_eq!(last.text, "tail");
 }
 
@@ -1039,7 +1318,7 @@ fn table_merges_borders_shading() {
         for _ in 0..6 {
             op.extend_from_slice(&brc);
         }
-        let mut v = (0xD605u16).to_le_bytes().to_vec();
+        let mut v = (0xd605u16).to_le_bytes().to_vec();
         v.extend_from_slice(&op);
         v
     };
@@ -1047,16 +1326,16 @@ fn table_merges_borders_shading() {
         // sprmTSetShd: cb = 12, itc 0..1, Shd { cvFore = FFFF00 (yellow), ipat = 1 (solid,
         // which shows the foreground) }.
         let mut op = vec![12u8, 0, 1];
-        op.extend_from_slice(&[0xFF, 0xFF, 0x00, 0x00]); // cvFore = yellow
+        op.extend_from_slice(&[0xff, 0xff, 0x00, 0x00]); // cvFore = yellow
         op.extend_from_slice(&[0, 0, 0, 0]); // cvBack
         op.extend_from_slice(&1u16.to_le_bytes()); // ipat solid
-        let mut v = (0xD62Du16).to_le_bytes().to_vec();
+        let mut v = (0xd62du16).to_le_bytes().to_vec();
         v.extend_from_slice(&op);
         v
     };
     let vert_merge = {
         // sprmTVertMerge: cb = 2, itc 0, flag 3 (restart).
-        let mut v = (0xD62Bu16).to_le_bytes().to_vec();
+        let mut v = (0xd62bu16).to_le_bytes().to_vec();
         v.extend_from_slice(&[2, 0, 3]);
         v
     };
@@ -1069,7 +1348,15 @@ fn table_merges_borders_shading() {
     let text = "a\u{7}b\u{7}c\u{7}d\u{7}e\u{7}\r";
     let ttp_base = || grpprl(&[(0x2416, &[0x01]), (0x2417, &[0x01])]);
     let mut row1: Vec<u8> = [ttp_base(), def3.clone(), h_merge].concat();
-    let mut row2: Vec<u8> = [ttp_base(), def2, borders, shd, vert_merge, grpprl(&[(0x9407, &(-400i16).to_le_bytes())])].concat();
+    let mut row2: Vec<u8> = [
+        ttp_base(),
+        def2,
+        borders,
+        shd,
+        vert_merge,
+        grpprl(&[(0x9407, &(-400i16).to_le_bytes())]),
+    ]
+    .concat();
     let in_tbl = grpprl(&[(0x2416, &[0x01])]);
     let spec = StructSpec {
         text,
@@ -1097,11 +1384,22 @@ fn table_merges_borders_shading() {
     // Row 1: three cell marks merged to two cells, the first spanning two columns.
     assert_eq!(tbl.rows[0].cells.len(), 2);
     assert_eq!(tbl.rows[0].cells[0].span(), 2);
-    let r0 = tbl.rows[0].cells[0].blocks.iter().filter_map(|b| b.as_para()).map(|p| p.text.clone()).collect::<String>();
+    let r0 = tbl.rows[0].cells[0]
+        .blocks
+        .iter()
+        .filter_map(|b| b.as_para())
+        .map(|p| p.text.clone())
+        .collect::<String>();
     assert_eq!(r0, "ab");
     // Row 2: shading, vertical-merge restart, exact height 20pt.
-    assert_eq!(tbl.rows[1].cells[0].props.shading, Some(ew_doc::Rgb(255, 255, 0)));
-    assert_eq!(tbl.rows[1].cells[0].props.vmerge, ew_doc::props::VMerge::Restart);
+    assert_eq!(
+        tbl.rows[1].cells[0].props.shading,
+        Some(ew_doc::Rgb(255, 255, 0))
+    );
+    assert_eq!(
+        tbl.rows[1].cells[0].props.vmerge,
+        ew_doc::props::VMerge::Restart
+    );
     assert_eq!(tbl.rows[1].props.height, Some(20.0));
     // Table borders from the first row that carries them: single 0.5pt black.
     let b = tbl.props.borders.expect("borders");
@@ -1123,7 +1421,11 @@ fn lvl(start: u32, nfc: u8, chars: &[u16], ph: bool) -> Vec<u8> {
         v[6] = 1; // rgbxchNums[0]: the placeholder sits at one-based offset 1
     }
     v[15] = 1; // a space follows the number text
-    let papx: Vec<u8> = [grpprl(&[(0x840F, &720u16.to_le_bytes())]), grpprl(&[(0x8411, &(-360i16).to_le_bytes())])].concat();
+    let papx: Vec<u8> = [
+        grpprl(&[(0x840f, &720u16.to_le_bytes())]),
+        grpprl(&[(0x8411, &(-360i16).to_le_bytes())]),
+    ]
+    .concat();
     v[25] = papx.len() as u8; // cbGrpprlPapx
     v.extend_from_slice(&papx);
     v.extend_from_slice(&(chars.len() as u16).to_le_bytes());
@@ -1139,7 +1441,7 @@ fn plf_lst(lsid: i32, simple: bool, levels: &[Vec<u8>]) -> Vec<u8> {
     v.extend_from_slice(&lsid.to_le_bytes());
     v.extend_from_slice(&0u32.to_le_bytes()); // tplc
     for _ in 0..9 {
-        v.extend_from_slice(&0x0FFFu16.to_le_bytes()); // no style links
+        v.extend_from_slice(&0x0fffu16.to_le_bytes()); // no style links
     }
     v.push(u8::from(simple)); // flags: fSimpleList
     v.push(0); // grfhic
@@ -1163,18 +1465,30 @@ fn plf_lfo(lsid: i32) -> Vec<u8> {
 #[test]
 fn list_numbering_parsed() {
     let levels: Vec<Vec<u8>> = (0..9)
-        .map(|_| lvl(1, 0x00, &[0x0000, 0x002E], true)) // "%1." style, decimal
+        .map(|_| lvl(1, 0x00, &[0x0000, 0x002e], true)) // "%1." style, decimal
         .collect();
     let text = "one\rtwo\rplain\r";
     let listed = |off: bool| {
-        if off { grpprl(&[(0x460B, &[0x00, 0x00])]) } else { [grpprl(&[(0x260A, &[0x00])]), grpprl(&[(0x460B, &[0x01, 0x00])])].concat() }
+        if off {
+            grpprl(&[(0x460b, &[0x00, 0x00])])
+        } else {
+            [
+                grpprl(&[(0x260a, &[0x00])]),
+                grpprl(&[(0x460b, &[0x01, 0x00])]),
+            ]
+            .concat()
+        }
     };
     let spec = StructSpec {
         text,
         header_stories: vec![],
         sections: vec![(text.chars().count() as u32, Vec::new())],
         chpx_runs: vec![(0, Vec::new())],
-        papx_entries: vec![(0, 0, listed(false)), (4, 0, listed(false)), (8, 0, listed(true))],
+        papx_entries: vec![
+            (0, 0, listed(false)),
+            (4, 0, listed(false)),
+            (8, 0, listed(true)),
+        ],
         plf_lst: plf_lst(0x1000, false, &levels),
         plf_lfo: plf_lfo(0x1000),
         note_stories: vec![],
@@ -1192,7 +1506,12 @@ fn list_numbering_parsed() {
     assert_eq!(l0.hanging, 18.0);
     assert_eq!(l0.suffix, ew_doc::numbering::LevelSuffix::Space);
     // Paragraphs 1-2 are in the list, paragraph 3 is not.
-    let n = |i: usize| doc.body.get(i).and_then(|b| b.as_para()).and_then(|p| p.props.numbering);
+    let n = |i: usize| {
+        doc.body
+            .get(i)
+            .and_then(|b| b.as_para())
+            .and_then(|p| p.props.numbering)
+    };
     assert_eq!(n(0), Some(ew_doc::props::NumRef { num: 1, level: 0 }));
     assert_eq!(n(1), Some(ew_doc::props::NumRef { num: 1, level: 0 }));
     assert_eq!(n(2), None);
@@ -1206,9 +1525,15 @@ fn list_numbering_parsed() {
 fn structured_doc() -> Vec<u8> {
     let def2 = t_def_table(&[0, 2880, 5760]);
     let mut row: Vec<u8> = [grpprl(&[(0x2416, &[0x01]), (0x2417, &[0x01])]), def2].concat();
-    let listed = [grpprl(&[(0x260A, &[0x00])]), grpprl(&[(0x460B, &[0x01, 0x00])])].concat();
+    let listed = [
+        grpprl(&[(0x260a, &[0x00])]),
+        grpprl(&[(0x460b, &[0x01, 0x00])]),
+    ]
+    .concat();
     let text = "Intro\ra\u{7}b\u{7}first\rsecond\r";
-    let levels: Vec<Vec<u8>> = (0..9).map(|_| lvl(1, 0x00, &[0x0000, 0x002E], true)).collect();
+    let levels: Vec<Vec<u8>> = (0..9)
+        .map(|_| lvl(1, 0x00, &[0x0000, 0x002e], true))
+        .collect();
     let spec = StructSpec {
         text,
         header_stories: vec!["Running head\r\r"],
@@ -1216,7 +1541,10 @@ fn structured_doc() -> Vec<u8> {
             (6, Vec::new()), // section 1: the intro paragraph; its header story is the odd header
             (
                 text.chars().count() as u32,
-                grpprl(&[(0xB01F, &15840u16.to_le_bytes()), (0xB020, &12240u16.to_le_bytes())]), // landscape letter
+                grpprl(&[
+                    (0xb01f, &15840u16.to_le_bytes()),
+                    (0xb020, &12240u16.to_le_bytes()),
+                ]), // landscape letter
             ),
         ],
         chpx_runs: vec![(0, Vec::new())],
@@ -1241,25 +1569,56 @@ fn structured_doc() -> Vec<u8> {
 fn combined_structure_document() {
     let doc = read(&structured_doc()).expect("opens");
     // Body shape: intro paragraph, table, two list paragraphs.
-    assert!(doc.body.first().and_then(|b| b.as_para()).is_some_and(|p| p.text == "Intro"), "intro para");
+    assert!(
+        doc.body
+            .first()
+            .and_then(|b| b.as_para())
+            .is_some_and(|p| p.text == "Intro"),
+        "intro para"
+    );
     let tbl = doc.body.iter().find_map(|b| b.as_table()).expect("table");
     assert_eq!(tbl.rows.len(), 1);
     assert_eq!(tbl.rows[0].cells.len(), 2);
-    let texts: Vec<String> = doc.plain_text(ew_doc::StoryRef::Body).split('\n').map(str::to_string).collect();
-    assert!(texts.contains(&"first".to_string()) && texts.contains(&"second".to_string()), "list text present: {texts:?}");
+    let texts: Vec<String> = doc
+        .plain_text(ew_doc::StoryRef::Body)
+        .split('\n')
+        .map(str::to_string)
+        .collect();
+    assert!(
+        texts.contains(&"first".to_string()) && texts.contains(&"second".to_string()),
+        "list text present: {texts:?}"
+    );
     // Section 1 is attached to the intro paragraph and owns the header story; the final
     // section is landscape.
-    let sec1 = doc.body.first().and_then(|b| b.as_para()).and_then(|p| p.section.clone()).expect("section on intro");
+    let sec1 = doc
+        .body
+        .first()
+        .and_then(|b| b.as_para())
+        .and_then(|p| p.section.clone())
+        .expect("section on intro");
     let h = sec1.headers.default.expect("header part");
-    assert!(doc.parts.get(&h).is_some_and(|p| p.blocks.iter().any(|b| b.as_para().is_some_and(|p| p.text.contains("Running head")))));
+    assert!(doc.parts.get(&h).is_some_and(|p| {
+        p.blocks
+            .iter()
+            .any(|b| b.as_para().is_some_and(|p| p.text.contains("Running head")))
+    }));
     assert_eq!(doc.last_section.page_w, 792.0);
     assert_eq!(doc.last_section.page_h, 612.0);
     assert!(doc.last_section.landscape);
     // The whole document round-trips through JSON (the wcraft.json shape).
     let json = serde_json::to_value(&doc).expect("serialises");
-    assert!(json.get("body").is_some_and(|b| b.as_array().is_some_and(|a| !a.is_empty())));
-    assert!(json.get("numbering").is_some_and(|n| n.get("nums").is_some_and(|x| x.as_array().is_some_and(|a| !a.is_empty()))));
-    assert!(json.get("lastSection").is_some_and(|s| s.get("landscape") == Some(&serde_json::json!(true))));
+    assert!(
+        json.get("body")
+            .is_some_and(|b| b.as_array().is_some_and(|a| !a.is_empty()))
+    );
+    assert!(json.get("numbering").is_some_and(|n| {
+        n.get("nums")
+            .is_some_and(|x| x.as_array().is_some_and(|a| !a.is_empty()))
+    }));
+    assert!(
+        json.get("lastSection")
+            .is_some_and(|s| s.get("landscape") == Some(&serde_json::json!(true)))
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1277,7 +1636,7 @@ fn plc(cps: &[u32], data: &[u8]) -> Vec<u8> {
 
 /// A SttbfBkmk with the given names.
 fn sttbf_bkmk(names: &[&str]) -> Vec<u8> {
-    let mut v = 0xFFFFu16.to_le_bytes().to_vec();
+    let mut v = 0xffffu16.to_le_bytes().to_vec();
     v.extend_from_slice(&(names.len() as u16).to_le_bytes());
     v.extend_from_slice(&0u16.to_le_bytes()); // cbExtra
     for n in names {
@@ -1298,16 +1657,27 @@ fn footnote_reference_links_story_part() {
         note_stories: vec!["Note body\r"],
         // Pair 2 (PlcffndRef): the 0x02 sits at CP 3, auto-numbered. Pair 3 (PlcffndTxt):
         // one story spanning the whole footnote subdocument.
-        extra_pairs: vec![(2, plc(&[3, ccp], &1u16.to_le_bytes())), (3, plc(&[0, 10], &[]))],
+        extra_pairs: vec![
+            (2, plc(&[3, ccp], &1u16.to_le_bytes())),
+            (3, plc(&[0, 10], &[])),
+        ],
         ..structured_spec(text, ccp)
     };
     let doc = read(&struct_doc(&spec)).expect("opens");
     let p0 = doc.body.first().and_then(|b| b.as_para()).expect("para");
     let note = p0.objects.first().expect("note ref object");
-    let ew_doc::para::InlineObject::NoteRef { kind, id, .. } = note else { panic!("not a note: {note:?}") };
+    let ew_doc::para::InlineObject::NoteRef { kind, id, .. } = note else {
+        panic!("not a note: {note:?}")
+    };
     assert_eq!(*kind, ew_doc::para::NoteKind::Footnote);
     let part = doc.parts.get(id).expect("note part");
-    assert!(part.blocks.iter().any(|b| b.as_para().is_some_and(|p| p.text.contains("Note body"))), "note text: {:?}", part.blocks);
+    assert!(
+        part.blocks
+            .iter()
+            .any(|b| b.as_para().is_some_and(|p| p.text.contains("Note body"))),
+        "note text: {:?}",
+        part.blocks
+    );
     assert_eq!(part.kind, ew_doc::PartKind::Footnote);
 }
 
@@ -1328,10 +1698,18 @@ fn endnote_reference_links_story_part() {
     };
     let doc = read(&struct_doc(&spec)).expect("opens");
     let p0 = doc.body.first().and_then(|b| b.as_para()).expect("para");
-    let ew_doc::para::InlineObject::NoteRef { kind, id, .. } = p0.objects.first().expect("note ref object") else { panic!("no note ref") };
+    let ew_doc::para::InlineObject::NoteRef { kind, id, .. } =
+        p0.objects.first().expect("note ref object")
+    else {
+        panic!("no note ref")
+    };
     assert_eq!(*kind, ew_doc::para::NoteKind::Endnote);
     let part = doc.parts.get(id).expect("endnote part");
-    assert!(part.blocks.iter().any(|b| b.as_para().is_some_and(|p| p.text.contains("Endnote body"))));
+    assert!(
+        part.blocks
+            .iter()
+            .any(|b| b.as_para().is_some_and(|p| p.text.contains("Endnote body")))
+    );
 }
 
 #[test]
@@ -1344,10 +1722,16 @@ fn fields_and_hyperlinks() {
     let p0 = doc.body.first().and_then(|b| b.as_para()).expect("para");
     assert_eq!(p0.text, "Go site n\u{FFFC}.");
     // The hyperlink result run carries the target.
-    let linked = p0.runs.iter().find(|r| r.props.link.is_some()).expect("linked run");
+    let linked = p0
+        .runs
+        .iter()
+        .find(|r| r.props.link.is_some())
+        .expect("linked run");
     assert_eq!(linked.props.link.as_deref(), Some("http://x"));
     // The PAGE field became one object with its cached result.
-    let ew_doc::para::InlineObject::Field { instr, result, .. } = p0.objects.first().expect("field object") else {
+    let ew_doc::para::InlineObject::Field { instr, result, .. } =
+        p0.objects.first().expect("field object")
+    else {
         panic!("no field: {:?}", p0.objects)
     };
     assert_eq!(instr, "PAGE");
@@ -1356,18 +1740,36 @@ fn fields_and_hyperlinks() {
 
 #[test]
 fn hyperlink_target_sublocation_and_quotes() {
-    assert_eq!(super::hyperlink_target(r#"HYPERLINK "http://example.com" \l "heading""#), Some("http://example.com#heading".into()));
-    assert_eq!(super::hyperlink_target(r#"HYPERLINK \l "heading""#), Some("#heading".into()));
-    assert_eq!(super::hyperlink_target(r#"Hyperlink "http://example.com/a path""#), Some("http://example.com/a path".into()));
-    assert_eq!(super::hyperlink_target(r#"HYPERLINK "http://example.com" \o "Help text""#), Some("http://example.com".into()));
-    assert_eq!(super::hyperlink_target(r#"HYPERLINK \l "bm" \o "tip""#), Some("#bm".into()));
+    assert_eq!(
+        super::hyperlink_target(r#"HYPERLINK "http://example.com" \l "heading""#),
+        Some("http://example.com#heading".into())
+    );
+    assert_eq!(
+        super::hyperlink_target(r#"HYPERLINK \l "heading""#),
+        Some("#heading".into())
+    );
+    assert_eq!(
+        super::hyperlink_target(r#"Hyperlink "http://example.com/a path""#),
+        Some("http://example.com/a path".into())
+    );
+    assert_eq!(
+        super::hyperlink_target(r#"HYPERLINK "http://example.com" \o "Help text""#),
+        Some("http://example.com".into())
+    );
+    assert_eq!(
+        super::hyperlink_target(r#"HYPERLINK \l "bm" \o "tip""#),
+        Some("#bm".into())
+    );
 }
 
 /// A field whose name only starts with HYPERLINK is not a hyperlink.
 #[test]
 fn hyperlink_target_needs_the_whole_field_name() {
     assert_eq!(super::hyperlink_target(r#"HYPERLINKS "x""#), None);
-    assert_eq!(super::hyperlink_target(r#"HYPERLINK	"http://example.com""#), Some("http://example.com".into()));
+    assert_eq!(
+        super::hyperlink_target(r#"HYPERLINK	"http://example.com""#),
+        Some("http://example.com".into())
+    );
 }
 
 #[test]
@@ -1376,7 +1778,11 @@ fn bookmarks_become_objects() {
     let ccp = text.chars().count() as u32;
     let spec = StructSpec {
         text,
-        extra_pairs: vec![(21, sttbf_bkmk(&["bm1"])), (22, plc(&[0, ccp], &[0, 0, 0, 0])), (23, plc(&[5, ccp], &[0, 0]))],
+        extra_pairs: vec![
+            (21, sttbf_bkmk(&["bm1"])),
+            (22, plc(&[0, ccp], &[0, 0, 0, 0])),
+            (23, plc(&[5, ccp], &[0, 0])),
+        ],
         ..structured_spec(text, ccp)
     };
     let doc = read(&struct_doc(&spec)).expect("opens");
@@ -1387,7 +1793,11 @@ fn bookmarks_become_objects() {
         "objects: {:?}",
         p0.objects
     );
-    assert!(matches!(p0.objects.get(1), Some(ew_doc::para::InlineObject::BookmarkEnd { name }) if name == "bm1"), "objects: {:?}", p0.objects);
+    assert!(
+        matches!(p0.objects.get(1), Some(ew_doc::para::InlineObject::BookmarkEnd { name }) if name == "bm1"),
+        "objects: {:?}",
+        p0.objects
+    );
     assert_eq!(p0.text, "\u{FFFC}Hello\u{FFFC} world");
 }
 
@@ -1406,11 +1816,18 @@ fn inline_png_picture() {
     picf[32..34].copy_from_slice(&1000u16.to_le_bytes()); // mx = 100%
     picf[34..36].copy_from_slice(&1000u16.to_le_bytes()); // my = 100%
     let data: Vec<u8> = [picf, png.clone()].concat();
-    let spec = StructSpec { text, data_stream: data, chpx_runs: vec![(0, grpprl(&[(0x6A03, &0u32.to_le_bytes())]))], ..structured_spec(text, ccp) };
+    let spec = StructSpec {
+        text,
+        data_stream: data,
+        chpx_runs: vec![(0, grpprl(&[(0x6a03, &0u32.to_le_bytes())]))],
+        ..structured_spec(text, ccp)
+    };
     let doc = read(&struct_doc(&spec)).expect("opens");
     let p0 = doc.body.first().and_then(|b| b.as_para()).expect("para");
     assert_eq!(p0.text, "Pic\u{FFFC}!");
-    let ew_doc::para::InlineObject::Image { media, w, h, .. } = p0.objects.first().expect("image object") else {
+    let ew_doc::para::InlineObject::Image { media, w, h, .. } =
+        p0.objects.first().expect("image object")
+    else {
         panic!("no image: {:?}", p0.objects)
     };
     assert_eq!((*w, *h), (72.0, 36.0)); // 1440 × 720 twips
@@ -1442,7 +1859,7 @@ fn extras_doc() -> Vec<u8> {
             (23, plc(&[4, ccp], &[0, 0])),
         ],
         data_stream: [picf, png].concat(),
-        chpx_runs: vec![(0, grpprl(&[(0x6A03, &0u32.to_le_bytes())]))],
+        chpx_runs: vec![(0, grpprl(&[(0x6a03, &0u32.to_le_bytes())]))],
         ..structured_spec(text, ccp)
     };
     struct_doc(&spec)
@@ -1491,7 +1908,24 @@ fn huge_story_ranges_are_clamped_to_their_subdocument() {
     let text = "A\u{2}\u{2}\r";
     let ccp = text.chars().count() as u32;
     let big = 4_000_000_000u32;
-    let hdd = plc(&[0, 0, 0, 0, 0, 0, 0, 0, big, 0xFFFF_FFF0, 0xFFFF_FFFF, 0xFFFF_FFFF, 0xFFFF_FFFF], &[]);
+    let hdd = plc(
+        &[
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            big,
+            0xffff_fff0,
+            0xffff_ffff,
+            0xffff_ffff,
+            0xffff_ffff,
+        ],
+        &[],
+    );
     let spec = StructSpec {
         text,
         note_stories: vec!["Note body\r"],
@@ -1502,20 +1936,49 @@ fn huge_story_ranges_are_clamped_to_their_subdocument() {
             (3, plc(&[0, big], &[])),
             (11, hdd),
             (46, plc(&[2, ccp], &1u16.to_le_bytes())),
-            (47, plc(&[0xFFFF_FFF0, 0xFFFF_FFFF], &[])),
+            (47, plc(&[0xffff_fff0, 0xffff_ffff], &[])),
         ],
         ..structured_spec(text, ccp)
     };
     let doc = read(&struct_doc(&spec)).expect("opens");
     let all = all_text(&doc);
-    assert!(!all.contains('\u{FFFD}'), "replacement characters: {} bytes of text", all.len());
+    assert!(
+        !all.contains('\u{FFFD}'),
+        "replacement characters: {} bytes of text",
+        all.len()
+    );
     assert!(all.len() < 200, "text grew to {} bytes", all.len());
-    let header = doc.last_section.headers.default.and_then(|id| doc.parts.get(&id)).expect("header part");
-    assert!(header.blocks.iter().any(|b| b.as_para().is_some_and(|p| p.text == "Head")), "header: {:?}", header.blocks);
-    let footnote = doc.parts.values().find(|p| p.kind == ew_doc::PartKind::Footnote).expect("footnote part");
-    assert!(footnote.blocks.iter().any(|b| b.as_para().is_some_and(|p| p.text == "Note body")));
+    let header = doc
+        .last_section
+        .headers
+        .default
+        .and_then(|id| doc.parts.get(&id))
+        .expect("header part");
+    assert!(
+        header
+            .blocks
+            .iter()
+            .any(|b| b.as_para().is_some_and(|p| p.text == "Head")),
+        "header: {:?}",
+        header.blocks
+    );
+    let footnote = doc
+        .parts
+        .values()
+        .find(|p| p.kind == ew_doc::PartKind::Footnote)
+        .expect("footnote part");
+    assert!(
+        footnote
+            .blocks
+            .iter()
+            .any(|b| b.as_para().is_some_and(|p| p.text == "Note body"))
+    );
     // The endnote story starts past the endnote subdocument: nothing to read.
-    assert!(!doc.parts.values().any(|p| p.kind == ew_doc::PartKind::Endnote));
+    assert!(
+        !doc.parts
+            .values()
+            .any(|p| p.kind == ew_doc::PartKind::Endnote)
+    );
 }
 
 /// The text of each note a paragraph references, in order.
@@ -1526,7 +1989,14 @@ fn note_texts(doc: &ew_doc::Document, p: &ew_doc::Paragraph) -> Vec<String> {
             ew_doc::para::InlineObject::NoteRef { id, .. } => doc.parts.get(id),
             _ => None,
         })
-        .map(|part| part.blocks.iter().filter_map(|b| b.as_para()).map(|para| para.text.as_str()).collect::<Vec<_>>().join("\n"))
+        .map(|part| {
+            part.blocks
+                .iter()
+                .filter_map(|b| b.as_para())
+                .map(|para| para.text.as_str())
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
         .collect()
 }
 
@@ -1537,17 +2007,27 @@ fn note_stories_pointing_at_the_same_text_are_read_once() {
     // footnote subdocument each (1001 parts here; a large story times thousands of
     // references in a hostile file).
     let n = 2000u32;
-    let text: &'static str = Box::leak(format!("A{}\r", "\u{2}".repeat(n as usize)).into_boxed_str());
+    let text: &'static str =
+        Box::leak(format!("A{}\r", "\u{2}".repeat(n as usize)).into_boxed_str());
     let ccp = text.chars().count() as u32;
     let refs: Vec<u32> = (1..=n).chain([ccp]).collect();
     let spec = StructSpec {
         text,
         note_stories: vec!["Note body\r"],
-        extra_pairs: vec![(2, plc(&refs, &1u16.to_le_bytes().repeat(n as usize))), (3, plc(&[0u32, 10].repeat(n as usize / 2 + 1), &[]))],
+        extra_pairs: vec![
+            (2, plc(&refs, &1u16.to_le_bytes().repeat(n as usize))),
+            (3, plc(&[0u32, 10].repeat(n as usize / 2 + 1), &[])),
+        ],
         ..structured_spec(text, ccp)
     };
     let doc = read(&struct_doc(&spec)).expect("opens");
-    assert_eq!(doc.parts.values().filter(|p| p.kind == ew_doc::PartKind::Footnote).count(), 1);
+    assert_eq!(
+        doc.parts
+            .values()
+            .filter(|p| p.kind == ew_doc::PartKind::Footnote)
+            .count(),
+        1
+    );
     let p0 = doc.body.first().and_then(|b| b.as_para()).expect("para");
     assert_eq!(note_texts(&doc, p0), vec!["Note body".to_string()]);
 }
@@ -1567,14 +2047,20 @@ fn note_stories_stepping_back_are_dropped_and_ordered_ones_kept() {
         extra_pairs: vec![
             (2, plc(&[1, 3, 5, 7, ccp], &1u16.to_le_bytes().repeat(4))),
             (3, stories.clone()),
-            (46, plc(&[9, 11, 13, 15, ccp], &1u16.to_le_bytes().repeat(4))),
+            (
+                46,
+                plc(&[9, 11, 13, 15, ccp], &1u16.to_le_bytes().repeat(4)),
+            ),
             (47, stories),
         ],
         ..structured_spec(text, ccp)
     };
     let doc = read(&struct_doc(&spec)).expect("opens");
     let p0 = doc.body.first().and_then(|b| b.as_para()).expect("para");
-    assert_eq!(note_texts(&doc, p0), ["Aaaa", "Bbbb", "Cccc", "Dddd"].map(String::from));
+    assert_eq!(
+        note_texts(&doc, p0),
+        ["Aaaa", "Bbbb", "Cccc", "Dddd"].map(String::from)
+    );
     assert_eq!(doc.parts.len(), 4);
 }
 
@@ -1587,7 +2073,10 @@ fn header_stories_pointing_at_the_same_text_are_read_once() {
     let ccp = text.chars().count() as u32;
     // Six empty separator stories, then each section's six slots; the odd header is the
     // second slot.
-    let hdd = plc(&[0, 0, 0, 0, 0, 0, 0, 0, 5, 5, 5, 5, 5, 0, 5, 5, 5, 5, 5], &[]);
+    let hdd = plc(
+        &[0, 0, 0, 0, 0, 0, 0, 0, 5, 5, 5, 5, 5, 0, 5, 5, 5, 5, 5],
+        &[],
+    );
     let spec = StructSpec {
         text,
         header_stories: vec!["Head\r"],
@@ -1597,10 +2086,32 @@ fn header_stories_pointing_at_the_same_text_are_read_once() {
         ..structured_spec(text, ccp)
     };
     let doc = read(&struct_doc(&spec)).expect("opens");
-    assert_eq!(doc.parts.values().filter(|p| p.kind == ew_doc::PartKind::Header).count(), 1);
-    let first = doc.body.first().and_then(|b| b.as_para()).and_then(|p| p.section.as_ref()).expect("first section");
-    let header = first.headers.default.and_then(|id| doc.parts.get(&id)).expect("first section's header");
-    assert!(header.blocks.iter().any(|b| b.as_para().is_some_and(|p| p.text == "Head")), "header: {:?}", header.blocks);
+    assert_eq!(
+        doc.parts
+            .values()
+            .filter(|p| p.kind == ew_doc::PartKind::Header)
+            .count(),
+        1
+    );
+    let first = doc
+        .body
+        .first()
+        .and_then(|b| b.as_para())
+        .and_then(|p| p.section.as_ref())
+        .expect("first section");
+    let header = first
+        .headers
+        .default
+        .and_then(|id| doc.parts.get(&id))
+        .expect("first section's header");
+    assert!(
+        header
+            .blocks
+            .iter()
+            .any(|b| b.as_para().is_some_and(|p| p.text == "Head")),
+        "header: {:?}",
+        header.blocks
+    );
     assert_eq!(doc.last_section.headers.default, None);
 }
 
@@ -1611,7 +2122,13 @@ fn raw_piece_doc(cps: &[u32], fcs: &[u32], text: &[u8], ccp_text: u32) -> Vec<u8
 }
 
 /// [`raw_piece_doc`] with extra raw FIB (pair, fc, lcb) entries.
-fn raw_piece_doc_with(cps: &[u32], fcs: &[u32], text: &[u8], ccp_text: u32, extra: &[(usize, u32, u32)]) -> Vec<u8> {
+fn raw_piece_doc_with(
+    cps: &[u32],
+    fcs: &[u32],
+    text: &[u8],
+    ccp_text: u32,
+    extra: &[(usize, u32, u32)],
+) -> Vec<u8> {
     let mut plc = Vec::new();
     for c in cps {
         plc.extend_from_slice(&c.to_le_bytes());
@@ -1630,7 +2147,11 @@ fn raw_piece_doc_with(cps: &[u32], fcs: &[u32], text: &[u8], ccp_text: u32, extr
     word.extend_from_slice(text);
     let mut pairs = vec![(33, CLX_AT, clx.len() as u32)];
     pairs.extend_from_slice(extra);
-    let spec = FibSpec { ccp_text, pairs, ..Default::default() };
+    let spec = FibSpec {
+        ccp_text,
+        pairs,
+        ..Default::default()
+    };
     let fib = fib_bytes(&spec);
     word[..fib.len()].copy_from_slice(&fib);
     cfb_file(&[("WordDocument", &word), ("0Table", &table)])
@@ -1659,7 +2180,12 @@ fn walk_stops_at_the_last_piece() {
 fn inverted_and_gapped_pieces_are_skipped() {
     // Piece 0 is inverted (CPs 5 → 2), piece 1 reads "ok\r", piece 2 points past the stream.
     let base = (2 * TEXT_FC) | 0x4000_0000;
-    let f = raw_piece_doc(&[5, 2, 5, 50_000_000], &[base, base, 0x3FFF_0000], b"ok\r", 50_000_000);
+    let f = raw_piece_doc(
+        &[5, 2, 5, 50_000_000],
+        &[base, base, 0x3fff_0000],
+        b"ok\r",
+        50_000_000,
+    );
     let doc = read(&f).expect("opens");
     let all = all_text(&doc);
     assert!(!all.contains('\u{FFFD}'));
@@ -1674,13 +2200,19 @@ fn many_pieces_walk_in_n_log_n() {
     let mut text = vec![b'x'; n - 1];
     text.push(b'\r');
     let cps: Vec<u32> = (0..=n as u32).collect();
-    let fcs: Vec<u32> = (0..n as u32).map(|i| (2 * (TEXT_FC + i)) | 0x4000_0000).collect();
+    let fcs: Vec<u32> = (0..n as u32)
+        .map(|i| (2 * (TEXT_FC + i)) | 0x4000_0000)
+        .collect();
     let started = std::time::Instant::now();
     let doc = read(&raw_piece_doc(&cps, &fcs, &text, n as u32)).expect("opens");
     let body = body_texts(&doc);
     assert_eq!(body.len(), 1);
     assert_eq!(body[0].len(), n - 1);
-    assert!(started.elapsed() < std::time::Duration::from_secs(30), "took {:?}", started.elapsed());
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(30),
+        "took {:?}",
+        started.elapsed()
+    );
 }
 
 #[test]
@@ -1696,7 +2228,7 @@ fn surrogate_pairs_decode_across_one_cp_each() {
 /// A PICF header (68 bytes) for an `n`-byte PNG-looking payload.
 fn picf_with_png(n: usize) -> Vec<u8> {
     let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
-    png.resize(n.max(8), 0xAB);
+    png.resize(n.max(8), 0xab);
     let mut picf = vec![0u8; 0x44];
     picf[0..4].copy_from_slice(&((0x44 + png.len()) as u32).to_le_bytes());
     picf[4..6].copy_from_slice(&0x44u16.to_le_bytes());
@@ -1715,14 +2247,16 @@ fn anchors_sharing_one_picture_share_one_media_entry() {
     let spec = StructSpec {
         text,
         data_stream: picf_with_png(16 << 20),
-        chpx_runs: vec![(0, grpprl(&[(0x6A03, &0u32.to_le_bytes())]))],
+        chpx_runs: vec![(0, grpprl(&[(0x6a03, &0u32.to_le_bytes())]))],
         ..structured_spec(text, ccp)
     };
     let doc = read(&struct_doc(&spec)).expect("opens");
     assert_eq!(doc.media.len(), 1);
     let p0 = doc.body.first().and_then(|b| b.as_para()).expect("para");
     assert_eq!(p0.objects.len(), 5000);
-    assert!(p0.objects.iter().all(|o| matches!(o, ew_doc::para::InlineObject::Image { media, .. } if media == "image1.png")));
+    assert!(p0.objects.iter().all(
+        |o| matches!(o, ew_doc::para::InlineObject::Image { media, .. } if media == "image1.png")
+    ));
 }
 
 #[test]
@@ -1734,7 +2268,10 @@ fn picture_bytes_are_capped_per_document() {
     pics.limit = 1000;
     let first = pics.get(&data, 0).cloned().expect("first fits");
     // Same location again: no new bytes.
-    assert_eq!(pics.get(&data, 0).map(|p| p.key.clone()), Some(first.key.clone()));
+    assert_eq!(
+        pics.get(&data, 0).map(|p| p.key.clone()),
+        Some(first.key.clone())
+    );
     // A second distinct picture would exceed the cap.
     assert!(pics.get(&data, a.len() as u32).is_none());
     assert_eq!(pics.media.len(), 1);
@@ -1761,8 +2298,14 @@ fn rejected_inline_pictures_are_not_read_again() {
     let rest = picf_with_png(700);
     let rest_at = data.len() as u32;
     let tail: Vec<u8> = [data, rest.clone(), small].concat();
-    assert!(pics.get(&tail, rest_at).is_some(), "700 more bytes fill the cap");
-    assert!(pics.get(&tail, rest_at + rest.len() as u32).is_none(), "the cap is used up");
+    assert!(
+        pics.get(&tail, rest_at).is_some(),
+        "700 more bytes fill the cap"
+    );
+    assert!(
+        pics.get(&tail, rest_at + rest.len() as u32).is_none(),
+        "the cap is used up"
+    );
     assert_eq!(pics.media.len(), 2);
 }
 
@@ -1786,7 +2329,11 @@ fn list_and_lfo_offsets_near_u32_max_are_safe() {
 }
 
 /// A StructSpec with one section (`sepx`) over `text`, no lists, notes or extras.
-fn one_section(text: &'static str, sepx: Vec<u8>, papx_entries: Vec<(u32, u16, Vec<u8>)>) -> StructSpec {
+fn one_section(
+    text: &'static str,
+    sepx: Vec<u8>,
+    papx_entries: Vec<(u32, u16, Vec<u8>)>,
+) -> StructSpec {
     StructSpec {
         text,
         header_stories: vec![],
@@ -1808,24 +2355,50 @@ fn piece_prm_character_formatting_applied() {
     // 1-7 plus a one-byte operand in bits 8-15 (isprm 0x55 is sprmCFBold); Prm1 = a
     // zero-based Prc index in bits 1-15. Piece properties apply after the CHPX.
     let bold = grpprl(&[(0x0835, &[0x01])]);
-    let prcs = vec![bold.clone(), [grpprl(&[(0x0836, &[0x01])]), bold.clone()].concat()];
+    let prcs = vec![
+        bold.clone(),
+        [grpprl(&[(0x0836, &[0x01])]), bold.clone()].concat(),
+    ];
     let run = |prm: u16, chpx: Vec<u8>| {
         let spec = RichSpec {
             text: "Bold\r",
-            styles: vec![(1, 0x0FFF, "Normal", Vec::new(), Vec::new())],
+            styles: vec![(1, 0x0fff, "Normal", Vec::new(), Vec::new())],
             fonts: vec!["Times New Roman"],
             chpx_runs: vec![(0, chpx)],
             papx_entries: vec![(0, 0, Vec::new())],
         };
-        let doc = read(&rich_doc_with(&spec, &RichExtra { prcs: prcs.clone(), prm, ..Default::default() })).expect("opens");
+        let doc = read(&rich_doc_with(
+            &spec,
+            &RichExtra {
+                prcs: prcs.clone(),
+                prm,
+                ..Default::default()
+            },
+        ))
+        .expect("opens");
         let p = para0(&doc);
         assert_eq!(p.text, "Bold");
-        p.runs.first().map(|r| (r.props.bold, r.props.italic)).unwrap_or_default()
+        p.runs
+            .first()
+            .map(|r| (r.props.bold, r.props.italic))
+            .unwrap_or_default()
     };
-    assert_eq!(run(0x01AA, Vec::new()), (Some(true), None), "Prm0 bold on");
-    assert_eq!(run(0x0001, Vec::new()), (Some(true), None), "Prm1 → Prc 0 (bold)");
-    assert_eq!(run(0x0003, Vec::new()), (Some(true), Some(true)), "Prm1 → Prc 1 (italic + bold)");
-    assert_eq!(run(0x00AA, bold.clone()).0, Some(false), "Prm0 bold off overrides the CHPX");
+    assert_eq!(run(0x01aa, Vec::new()), (Some(true), None), "Prm0 bold on");
+    assert_eq!(
+        run(0x0001, Vec::new()),
+        (Some(true), None),
+        "Prm1 → Prc 0 (bold)"
+    );
+    assert_eq!(
+        run(0x0003, Vec::new()),
+        (Some(true), Some(true)),
+        "Prm1 → Prc 1 (italic + bold)"
+    );
+    assert_eq!(
+        run(0x00aa, bold.clone()).0,
+        Some(false),
+        "Prm0 bold off overrides the CHPX"
+    );
     assert_eq!(run(0x0000, Vec::new()), (None, None), "no Prm: plain");
     assert_eq!(run(0x0000, bold).0, Some(true), "CHPX bold alone");
 }
@@ -1834,9 +2407,19 @@ fn piece_prm_character_formatting_applied() {
 fn section_break_kinds_imported() {
     // #459. SBkcOperand: 0 continuous, 1 new column, 2 new page, 3 even page, 4 odd page.
     use ew_doc::section::SectionStart;
-    let kinds = [SectionStart::Continuous, SectionStart::NextColumn, SectionStart::NextPage, SectionStart::EvenPage, SectionStart::OddPage];
+    let kinds = [
+        SectionStart::Continuous,
+        SectionStart::NextColumn,
+        SectionStart::NextPage,
+        SectionStart::EvenPage,
+        SectionStart::OddPage,
+    ];
     for (bkc, want) in kinds.into_iter().enumerate() {
-        let spec = one_section("Text\r", grpprl(&[(0x3009, &[bkc as u8])]), vec![(0, 0, Vec::new())]);
+        let spec = one_section(
+            "Text\r",
+            grpprl(&[(0x3009, &[bkc as u8])]),
+            vec![(0, 0, Vec::new())],
+        );
         let doc = read(&struct_doc(&spec)).expect("opens");
         assert_eq!(doc.last_section.start, want, "sprmSBkc {bkc}");
     }
@@ -1850,31 +2433,79 @@ fn explicit_section_orientation_imported() {
         let (w, h) = (w.to_le_bytes(), h.to_le_bytes());
         let o = orient.map(|o| [o]);
         if let Some(o) = &o {
-            prls.push((0x301D, o));
+            prls.push((0x301d, o));
         }
-        prls.push((0xB01F, &w));
-        prls.push((0xB020, &h));
-        let doc = read(&struct_doc(&one_section("Text\r", grpprl(&prls), vec![(0, 0, Vec::new())]))).expect("opens");
-        (doc.last_section.landscape, doc.last_section.page_w, doc.last_section.page_h)
+        prls.push((0xb01f, &w));
+        prls.push((0xb020, &h));
+        let doc = read(&struct_doc(&one_section(
+            "Text\r",
+            grpprl(&prls),
+            vec![(0, 0, Vec::new())],
+        )))
+        .expect("opens");
+        (
+            doc.last_section.landscape,
+            doc.last_section.page_w,
+            doc.last_section.page_h,
+        )
     };
-    assert_eq!(page(12240, 15840, Some(1)), (false, 612.0, 792.0), "explicit portrait");
-    assert_eq!(page(15840, 12240, Some(2)), (true, 792.0, 612.0), "explicit landscape");
-    assert_eq!(page(12240, 15840, None), (false, 612.0, 792.0), "inferred portrait");
-    assert_eq!(page(15840, 12240, None), (true, 792.0, 612.0), "inferred landscape");
+    assert_eq!(
+        page(12240, 15840, Some(1)),
+        (false, 612.0, 792.0),
+        "explicit portrait"
+    );
+    assert_eq!(
+        page(15840, 12240, Some(2)),
+        (true, 792.0, 612.0),
+        "explicit landscape"
+    );
+    assert_eq!(
+        page(12240, 15840, None),
+        (false, 612.0, 792.0),
+        "inferred portrait"
+    );
+    assert_eq!(
+        page(15840, 12240, None),
+        (true, 792.0, 612.0),
+        "inferred landscape"
+    );
 }
 
 #[test]
 fn negative_list_reference_keeps_list_membership() {
     // #461. sprmPIlfo 0xF802-0xFFFF is the negation of a 1-based LFO index whose paragraph
     // keeps its own indents ([MS-DOC] §2.6.2); 0 and 0xF801 mean "not in a list".
-    let levels: Vec<Vec<u8>> = (0..9).map(|_| lvl(1, 0x00, &[0x0000, 0x002E], true)).collect();
-    let listed = |ilfo: u16| [grpprl(&[(0x260A, &[0x00]), (0x840F, &720u16.to_le_bytes())]), grpprl(&[(0x460B, &ilfo.to_le_bytes())])].concat();
+    let levels: Vec<Vec<u8>> = (0..9)
+        .map(|_| lvl(1, 0x00, &[0x0000, 0x002e], true))
+        .collect();
+    let listed = |ilfo: u16| {
+        [
+            grpprl(&[(0x260a, &[0x00]), (0x840f, &720u16.to_le_bytes())]),
+            grpprl(&[(0x460b, &ilfo.to_le_bytes())]),
+        ]
+        .concat()
+    };
     let text = "pos\rneg\rzero\rnone\r";
-    let mut spec = one_section(text, Vec::new(), vec![(0, 0, listed(0x0001)), (4, 0, listed(0xFFFF)), (8, 0, listed(0)), (13, 0, listed(0xF801))]);
+    let mut spec = one_section(
+        text,
+        Vec::new(),
+        vec![
+            (0, 0, listed(0x0001)),
+            (4, 0, listed(0xffff)),
+            (8, 0, listed(0)),
+            (13, 0, listed(0xf801)),
+        ],
+    );
     spec.plf_lst = plf_lst(0x1000, true, &levels[..1]);
     spec.plf_lfo = plf_lfo(0x1000);
     let doc = read(&struct_doc(&spec)).expect("opens");
-    let para = |i: usize| doc.body.get(i).and_then(|b| b.as_para()).map(|p| (p.props.numbering, p.props.indent_left)).unwrap_or_default();
+    let para = |i: usize| {
+        doc.body
+            .get(i)
+            .and_then(|b| b.as_para())
+            .map(|p| (p.props.numbering, p.props.indent_left))
+            .unwrap_or_default()
+    };
     let one = Some(ew_doc::props::NumRef { num: 1, level: 0 });
     assert_eq!(para(0), (one, Some(36.0)), "0x0001");
     assert_eq!(para(1), (one, Some(36.0)), "0xFFFF = -1");
@@ -1886,11 +2517,17 @@ fn negative_list_reference_keeps_list_membership() {
 fn style_inherits_its_declared_base() {
     // #462. StdfBase ([MS-DOC] §2.9.260): stk + istdBase share the second word, cupx +
     // istdNext the third; istdBase is zero-based. The next style must not affect the base.
-    for next in [0u16, 1, 2, 0x0FFF] {
+    for next in [0u16, 1, 2, 0x0fff] {
         let spec = RichSpec {
             text: "Text\r",
             styles: vec![
-                (1, 0x0FFF, "Normal", Vec::new(), grpprl(&[(0x0835, &[0x01])])), // bold
+                (
+                    1,
+                    0x0fff,
+                    "Normal",
+                    Vec::new(),
+                    grpprl(&[(0x0835, &[0x01])]),
+                ), // bold
                 (1, 0, "Derived", Vec::new(), Vec::new()),
                 (1, 1, "Grandchild", Vec::new(), grpprl(&[(0x0836, &[0x01])])), // italic
                 // A corrupt cycle must neither hang nor crash.
@@ -1901,15 +2538,29 @@ fn style_inherits_its_declared_base() {
             chpx_runs: vec![(0, Vec::new())],
             papx_entries: vec![(0, 1, Vec::new())],
         };
-        let extra = RichExtra { style_next: vec![0x0FFF, next, 0x0FFF, 0x0FFF, 0x0FFF], ..Default::default() };
+        let extra = RichExtra {
+            style_next: vec![0x0fff, next, 0x0fff, 0x0fff, 0x0fff],
+            ..Default::default()
+        };
         let doc = read(&rich_doc_with(&spec, &extra)).expect("opens");
-        let style = |name: &str| doc.styles.styles.iter().find(|s| s.name == name).cloned().expect("style");
+        let style = |name: &str| {
+            doc.styles
+                .styles
+                .iter()
+                .find(|s| s.name == name)
+                .cloned()
+                .expect("style")
+        };
         let derived = style("Derived");
         assert_eq!(derived.based_on.as_deref(), Some("Normal"), "next {next}");
         assert_eq!(derived.chr.bold, Some(true), "next {next}");
         let grand = style("Grandchild");
         assert_eq!(grand.based_on.as_deref(), Some("Derived"));
-        assert_eq!((grand.chr.bold, grand.chr.italic), (Some(true), Some(true)), "two-level chain");
+        assert_eq!(
+            (grand.chr.bold, grand.chr.italic),
+            (Some(true), Some(true)),
+            "two-level chain"
+        );
         assert_eq!(style("Normal").based_on, None);
         assert_eq!(para0(&doc).props.style.as_deref(), Some("Derived"));
     }
@@ -1922,14 +2573,32 @@ fn alternate_font_name_keeps_later_entries() {
     for alt in [None, Some("ArialMT")] {
         let spec = RichSpec {
             text: "ab\r",
-            styles: vec![(1, 0x0FFF, "Normal", Vec::new(), Vec::new())],
+            styles: vec![(1, 0x0fff, "Normal", Vec::new(), Vec::new())],
             fonts: vec!["Arial", "Courier New"],
-            chpx_runs: vec![(0, grpprl(&[(0x4A4F, &0u16.to_le_bytes())])), (1, grpprl(&[(0x4A4F, &1u16.to_le_bytes())]))],
+            chpx_runs: vec![
+                (0, grpprl(&[(0x4a4f, &0u16.to_le_bytes())])),
+                (1, grpprl(&[(0x4a4f, &1u16.to_le_bytes())])),
+            ],
             papx_entries: vec![(0, 0, Vec::new())],
         };
-        let doc = read(&rich_doc_with(&spec, &RichExtra { alt_fonts: vec![alt, None], ..Default::default() })).expect("opens");
-        let fonts: Vec<Option<String>> = para0(&doc).runs.iter().map(|r| r.props.font.clone()).collect();
-        assert_eq!(fonts, [Some("Arial".to_string()), Some("Courier New".to_string())], "alt {alt:?}");
+        let doc = read(&rich_doc_with(
+            &spec,
+            &RichExtra {
+                alt_fonts: vec![alt, None],
+                ..Default::default()
+            },
+        ))
+        .expect("opens");
+        let fonts: Vec<Option<String>> = para0(&doc)
+            .runs
+            .iter()
+            .map(|r| r.props.font.clone())
+            .collect();
+        assert_eq!(
+            fonts,
+            [Some("Arial".to_string()), Some("Courier New".to_string())],
+            "alt {alt:?}"
+        );
     }
 }
 
@@ -1955,9 +2624,9 @@ fn tabs_papx(del: &[i16], add: &[(i16, u8)]) -> Vec<u8> {
 fn tab_stops_read_from_styles_and_paragraphs() {
     use ew_doc::props::{TabAlign, TabLeader};
     // Normal: centre at 3.25" (4680 tw), right at 6.5" (9360 tw) with a dot leader (tlc 1).
-    let normal = grpprl(&[(0xC60D, &tabs_papx(&[], &[(4680, 1), (9360, 2 | 1 << 3)]))]);
+    let normal = grpprl(&[(0xc60d, &tabs_papx(&[], &[(4680, 1), (9360, 2 | 1 << 3)]))]);
     // The paragraph drops the centre stop and adds a left stop at 0.5" and a bar at 1".
-    let direct = grpprl(&[(0xC60D, &tabs_papx(&[4680], &[(720, 0), (1440, 4)]))]);
+    let direct = grpprl(&[(0xc60d, &tabs_papx(&[4680], &[(720, 0), (1440, 4)]))]);
     // The second paragraph uses the older sprmPChgTabs: removals carry a "close" distance.
     let mut old = vec![0u8, 1];
     old.extend_from_slice(&9360i16.to_le_bytes());
@@ -1968,43 +2637,81 @@ fn tab_stops_read_from_styles_and_paragraphs() {
     old[0] = (old.len() - 1) as u8;
     let spec = RichSpec {
         text: "\tA\tB\r\tC\r",
-        styles: vec![(1, 0x0FFF, "Normal", normal, Vec::new())],
+        styles: vec![(1, 0x0fff, "Normal", normal, Vec::new())],
         fonts: vec!["Calibri"],
         chpx_runs: vec![(0, Vec::new())],
-        papx_entries: vec![(0, 0, direct), (5, 0, grpprl(&[(0xC615, &old)]))],
+        papx_entries: vec![(0, 0, direct), (5, 0, grpprl(&[(0xc615, &old)]))],
     };
     let doc = read(&rich_doc(&spec)).expect("opens");
     let tabs = |i: usize| {
         let p = doc.body.get(i).and_then(|b| b.as_para()).expect("para");
-        doc.styles.resolve_para(&p.props).tabs.iter().map(|t| (t.pos, t.align, t.leader)).collect::<Vec<_>>()
+        doc.styles
+            .resolve_para(&p.props)
+            .tabs
+            .iter()
+            .map(|t| (t.pos, t.align, t.leader))
+            .collect::<Vec<_>>()
     };
     assert_eq!(
         tabs(0),
-        [(36.0, TabAlign::Left, TabLeader::None), (72.0, TabAlign::Bar, TabLeader::None), (468.0, TabAlign::Right, TabLeader::Dot)],
+        [
+            (36.0, TabAlign::Left, TabLeader::None),
+            (72.0, TabAlign::Bar, TabLeader::None),
+            (468.0, TabAlign::Right, TabLeader::Dot)
+        ],
         "the style's stops, less the removed one, plus the paragraph's"
     );
-    assert_eq!(tabs(1), [(144.0, TabAlign::Decimal, TabLeader::MiddleDot), (234.0, TabAlign::Center, TabLeader::None)], "sprmPChgTabs");
-    assert_eq!(doc.styles.styles.iter().find(|s| s.name == "Normal").and_then(|s| s.para.tabs.as_ref()).map(Vec::len), Some(2));
+    assert_eq!(
+        tabs(1),
+        [
+            (144.0, TabAlign::Decimal, TabLeader::MiddleDot),
+            (234.0, TabAlign::Center, TabLeader::None)
+        ],
+        "sprmPChgTabs"
+    );
+    assert_eq!(
+        doc.styles
+            .styles
+            .iter()
+            .find(|s| s.name == "Normal")
+            .and_then(|s| s.para.tabs.as_ref())
+            .map(Vec::len),
+        Some(2)
+    );
 }
 
 /// Hostile tab operands (counts past the end, more than 64 stops, cb 255) never panic and
 /// never swallow the sprms after them.
 #[test]
 fn hostile_tab_operands_are_safe() {
-    for operand in [vec![2u8, 200, 9], vec![0], vec![255, 1, 0x10, 0x00], vec![255, 3], vec![5, 0, 70, 0, 1, 2]] {
-        let papx = grpprl(&[(0xC615, &operand), (0x2403, &[1])]);
+    for operand in [
+        vec![2u8, 200, 9],
+        vec![0],
+        vec![255, 1, 0x10, 0x00],
+        vec![255, 3],
+        vec![5, 0, 70, 0, 1, 2],
+    ] {
+        let papx = grpprl(&[(0xc615, &operand), (0x2403, &[1])]);
         let spec = RichSpec {
             text: "x\r",
-            styles: vec![(1, 0x0FFF, "Normal", Vec::new(), Vec::new())],
+            styles: vec![(1, 0x0fff, "Normal", Vec::new(), Vec::new())],
             fonts: vec!["Calibri"],
             chpx_runs: vec![(0, Vec::new())],
             papx_entries: vec![(0, 0, papx)],
         };
         let _ = read(&rich_doc(&spec));
     }
-    let mut iter = crate::sprm::iter(&[0x15, 0xC6, 3, 0, 0, 0, 0x03, 0x24, 1]);
-    assert_eq!(iter.next().map(|p| (p.op, p.operand.len())), Some((0xC615, 4)), "cb is one byte: the operand is cb + 1 bytes");
-    assert_eq!(iter.next().map(|p| p.op), Some(0x2403), "the next sprm is still read");
+    let mut iter = crate::sprm::iter(&[0x15, 0xc6, 3, 0, 0, 0, 0x03, 0x24, 1]);
+    assert_eq!(
+        iter.next().map(|p| (p.op, p.operand.len())),
+        Some((0xc615, 4)),
+        "cb is one byte: the operand is cb + 1 bytes"
+    );
+    assert_eq!(
+        iter.next().map(|p| p.op),
+        Some(0x2403),
+        "the next sprm is still read"
+    );
 }
 
 /// A section mark (0x0C) at a section's end is the section's last paragraph mark, not a page
@@ -2029,9 +2736,18 @@ fn section_marks_end_paragraphs() {
     let doc = read(&struct_doc(&spec)).expect("opens");
     assert_eq!(body_texts(&doc), ["first", "second"]);
     let p0 = doc.body.first().and_then(|b| b.as_para()).expect("para");
-    assert_eq!(p0.section.as_ref().map(|s| s.start), Some(SectionStart::Continuous), "the section ends at its mark");
+    assert_eq!(
+        p0.section.as_ref().map(|s| s.start),
+        Some(SectionStart::Continuous),
+        "the section ends at its mark"
+    );
     // A page break inside a section stays a page break.
-    let spec = StructSpec { text: "a\u{C}b\r", sections: vec![(4, Vec::new())], papx_entries: vec![(0, 0, Vec::new())], ..spec };
+    let spec = StructSpec {
+        text: "a\u{C}b\r",
+        sections: vec![(4, Vec::new())],
+        papx_entries: vec![(0, 0, Vec::new())],
+        ..spec
+    };
     let doc = read(&struct_doc(&spec)).expect("opens");
     assert_eq!(body_texts(&doc), ["a\u{C}b"]);
 }
@@ -2048,7 +2764,7 @@ fn t_def_edges(edges: &[i16]) -> Vec<u8> {
     for e in edges {
         body.extend_from_slice(&e.to_le_bytes());
     }
-    let mut v = (0xD608u16).to_le_bytes().to_vec();
+    let mut v = (0xd608u16).to_le_bytes().to_vec();
     v.extend_from_slice(&((body.len() + 1) as u16).to_le_bytes());
     v.extend_from_slice(&body);
     v
@@ -2065,7 +2781,7 @@ fn sprm_cb(op: u16, body: &[u8]) -> Vec<u8> {
 /// `n` copies of a 10-byte `Shd`: cvFore auto, cvBack = `back`, ipat 0 (clear), the way
 /// Word writes a plain cell fill.
 fn shd_clear(back: [u8; 3], n: usize) -> Vec<u8> {
-    let one = [0, 0, 0, 0xFF, back[0], back[1], back[2], 0, 0, 0];
+    let one = [0, 0, 0, 0xff, back[0], back[1], back[2], 0, 0, 0];
     one.repeat(n)
 }
 
@@ -2073,7 +2789,17 @@ fn shd_clear(back: [u8; 3], n: usize) -> Vec<u8> {
 fn word_table_doc(row1: Vec<u8>, row2: Vec<u8>, row3: Vec<u8>) -> ew_doc::Document {
     let text = "a\u{7}b\u{7}c\u{7}d\u{7}e\u{7}\u{7}f\u{7}g\u{7}h\u{7}i\u{7}j\u{7}\u{7}legend\u{7}\u{7}tail\r";
     let in_tbl = grpprl(&[(0x2416, &[0x01]), (0x6649, &[1, 0, 0, 0])]);
-    let ttp = |extra: Vec<u8>| [grpprl(&[(0x2416, &[0x01]), (0x2417, &[0x01]), (0x6649, &[1, 0, 0, 0])]), extra].concat();
+    let ttp = |extra: Vec<u8>| {
+        [
+            grpprl(&[
+                (0x2416, &[0x01]),
+                (0x2417, &[0x01]),
+                (0x6649, &[1, 0, 0, 0]),
+            ]),
+            extra,
+        ]
+        .concat()
+    };
     let spec = StructSpec {
         text,
         header_stories: vec![],
@@ -2107,32 +2833,76 @@ fn word_table_row_end_mark_and_cell_shading() {
     let shd80: Vec<u8> = [0x20u8, 0x01].repeat(5);
     let row1 = [
         t_def_edges(&edges5),
-        sprm_cb(0xD609, &shd80),
-        sprm_cb(0xD612, &shd_clear([0x1C, 0x3A, 0x70], 5)),
-        sprm_cb(0xD670, &shd_clear([0x1C, 0x3A, 0x70], 5)),
+        sprm_cb(0xd609, &shd80),
+        sprm_cb(0xd612, &shd_clear([0x1c, 0x3a, 0x70], 5)),
+        sprm_cb(0xd670, &shd_clear([0x1c, 0x3a, 0x70], 5)),
     ]
     .concat();
     // Row 2: a Shd80 yellow fill (icoBack 7) on every cell, then sprmTDefTableShd with light
     // blue E8F0FA for cells 0-3 and an automatic Shd for cell 4, which clears its fill.
-    let shd80_yellow: Vec<u8> = [0xE0u8, 0x00].repeat(5);
-    let shd2 = [shd_clear([0xE8, 0xF0, 0xFA], 4), vec![0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0]].concat();
-    let row2 = [t_def_edges(&edges5), sprm_cb(0xD609, &shd80_yellow), sprm_cb(0xD612, &shd2)].concat();
+    let shd80_yellow: Vec<u8> = [0xe0u8, 0x00].repeat(5);
+    let shd2 = [
+        shd_clear([0xe8, 0xf0, 0xfa], 4),
+        vec![0, 0, 0, 0xff, 0, 0, 0, 0xff, 0, 0],
+    ]
+    .concat();
+    let row2 = [
+        t_def_edges(&edges5),
+        sprm_cb(0xd609, &shd80_yellow),
+        sprm_cb(0xd612, &shd2),
+    ]
+    .concat();
     // Row 3: one cell from the first edge to the last, filled FFF2CC.
-    let row3 = [t_def_edges(&[0, 7200]), sprm_cb(0xD612, &shd_clear([0xFF, 0xF2, 0xCC], 1))].concat();
+    let row3 = [
+        t_def_edges(&[0, 7200]),
+        sprm_cb(0xd612, &shd_clear([0xff, 0xf2, 0xcc], 1)),
+    ]
+    .concat();
     let doc = word_table_doc(row1, row2, row3);
     let tbl = doc.body.iter().find_map(|b| b.as_table()).expect("table");
     assert_eq!(tbl.grid.len(), 5, "grid columns");
     assert_eq!(tbl.rows.len(), 3);
     let counts: Vec<usize> = tbl.rows.iter().map(|r| r.cells.len()).collect();
-    assert_eq!(counts, [5, 5, 1], "cells per row (the row-end mark is not a cell)");
-    let shd = |r: usize| tbl.rows[r].cells.iter().map(|c| c.props.shading).collect::<Vec<_>>();
-    assert_eq!(shd(0), vec![Some(ew_doc::Rgb(0x1C, 0x3A, 0x70)); 5], "exact fill beats the Shd80 palette colour");
-    let light = Some(ew_doc::Rgb(0xE8, 0xF0, 0xFA));
-    assert_eq!(shd(1), vec![light, light, light, light, None], "automatic Shd clears the Shd80 fill");
-    assert_eq!(shd(2), vec![Some(ew_doc::Rgb(0xFF, 0xF2, 0xCC))], "legend fill");
-    let legend = tbl.rows[2].cells[0].blocks.iter().filter_map(|b| b.as_para()).map(|p| p.text.clone()).collect::<String>();
+    assert_eq!(
+        counts,
+        [5, 5, 1],
+        "cells per row (the row-end mark is not a cell)"
+    );
+    let shd = |r: usize| {
+        tbl.rows[r]
+            .cells
+            .iter()
+            .map(|c| c.props.shading)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        shd(0),
+        vec![Some(ew_doc::Rgb(0x1c, 0x3a, 0x70)); 5],
+        "exact fill beats the Shd80 palette colour"
+    );
+    let light = Some(ew_doc::Rgb(0xe8, 0xf0, 0xfa));
+    assert_eq!(
+        shd(1),
+        vec![light, light, light, light, None],
+        "automatic Shd clears the Shd80 fill"
+    );
+    assert_eq!(
+        shd(2),
+        vec![Some(ew_doc::Rgb(0xff, 0xf2, 0xcc))],
+        "legend fill"
+    );
+    let legend = tbl.rows[2].cells[0]
+        .blocks
+        .iter()
+        .filter_map(|b| b.as_para())
+        .map(|p| p.text.clone())
+        .collect::<String>();
     assert_eq!(legend, "legend");
-    let tail = doc.body.last().and_then(|b| b.as_para()).expect("tail para");
+    let tail = doc
+        .body
+        .last()
+        .and_then(|b| b.as_para())
+        .expect("tail para");
     assert_eq!(tail.text, "tail");
 }
 
@@ -2141,8 +2911,11 @@ fn word97_shd80_clear_fill_shows_its_background() {
     // Word 97 writes only sprmTDefTableShd80: a plain fill is pattern clear (ipat 0) with
     // the colour in icoBack. Cells: icoBack 7 (yellow), icoBack 16 (silver), auto (none),
     // solid (ipat 1) with icoFore 2 (blue).
-    let shd80: Vec<u8> = [0xE0u16, 16 << 5, 0, (1 << 10) | 2].iter().flat_map(|v| v.to_le_bytes()).collect();
-    let papx = sprm_cb(0xD609, &shd80);
+    let shd80: Vec<u8> = [0xe0u16, 16 << 5, 0, (1 << 10) | 2]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    let papx = sprm_cb(0xd609, &shd80);
     let row = crate::table::decode(&papx);
     assert_eq!(row.shading_of(0), Some(ew_doc::Rgb(255, 255, 0)));
     assert_eq!(row.shading_of(1), Some(ew_doc::Rgb(192, 192, 192)));
@@ -2154,18 +2927,38 @@ fn word97_shd80_clear_fill_shows_its_background() {
 fn shd_arrays_keep_to_their_cell_ranges() {
     // sprmTDefTableShd and sprmTDefTableShdRaw cover cells 0-21; their 2nd and 3rd forms
     // cover 22-43 and 44-62. An over-long first array must not reach cell 22.
-    let red = shd_clear([0xFF, 0, 0], 1);
-    let green = shd_clear([0, 0xFF, 0], 1);
-    let blue = shd_clear([0, 0, 0xFF], 1);
+    let red = shd_clear([0xff, 0, 0], 1);
+    let green = shd_clear([0, 0xff, 0], 1);
+    let blue = shd_clear([0, 0, 0xff], 1);
     let over_long = shd_clear([0x11, 0x22, 0x33], 23);
-    for (first, second, third) in [(0xD612u16, 0xD616u16, 0xD60Cu16), (0xD670, 0xD671, 0xD672)] {
-        let papx = [sprm_cb(second, &green), sprm_cb(third, &blue), sprm_cb(first, &over_long)].concat();
+    for (first, second, third) in [(0xd612u16, 0xd616u16, 0xd60cu16), (0xd670, 0xd671, 0xd672)] {
+        let papx = [
+            sprm_cb(second, &green),
+            sprm_cb(third, &blue),
+            sprm_cb(first, &over_long),
+        ]
+        .concat();
         let row = crate::table::decode(&papx);
-        assert_eq!(row.shading_of(21), Some(ew_doc::Rgb(0x11, 0x22, 0x33)), "{first:04X}");
-        assert_eq!(row.shading_of(22), Some(ew_doc::Rgb(0, 0xFF, 0)), "{second:04X} keeps cell 22");
-        assert_eq!(row.shading_of(44), Some(ew_doc::Rgb(0, 0, 0xFF)), "{third:04X} starts at cell 44");
+        assert_eq!(
+            row.shading_of(21),
+            Some(ew_doc::Rgb(0x11, 0x22, 0x33)),
+            "{first:04X}"
+        );
+        assert_eq!(
+            row.shading_of(22),
+            Some(ew_doc::Rgb(0, 0xff, 0)),
+            "{second:04X} keeps cell 22"
+        );
+        assert_eq!(
+            row.shading_of(44),
+            Some(ew_doc::Rgb(0, 0, 0xff)),
+            "{third:04X} starts at cell 44"
+        );
         let papx = sprm_cb(first, &red);
-        assert_eq!(crate::table::decode(&papx).shading_of(0), Some(ew_doc::Rgb(0xFF, 0, 0)));
+        assert_eq!(
+            crate::table::decode(&papx).shading_of(0),
+            Some(ew_doc::Rgb(0xff, 0, 0))
+        );
     }
 }
 
@@ -2176,20 +2969,36 @@ fn hostile_table_shading_and_spans_are_safe() {
     // (Kept small: the fixture's single PAPX page holds every row's grpprl.)
     let long = shd_clear([1, 2, 3], 6);
     let rows: Vec<(Vec<u8>, Vec<u8>, Vec<u8>)> = vec![
-        ([sprm_cb(0xD612, &long), sprm_cb(0xD616, &long)].concat(), sprm_cb(0xD60C, &long), sprm_cb(0xD670, &long)),
-        (sprm_cb(0xD612, &[1, 2, 3, 4, 5, 6, 7]), sprm_cb(0xD670, &[]), sprm_cb(0xD672, &long[..13])),
+        (
+            [sprm_cb(0xd612, &long), sprm_cb(0xd616, &long)].concat(),
+            sprm_cb(0xd60c, &long),
+            sprm_cb(0xd670, &long),
+        ),
+        (
+            sprm_cb(0xd612, &[1, 2, 3, 4, 5, 6, 7]),
+            sprm_cb(0xd670, &[]),
+            sprm_cb(0xd672, &long[..13]),
+        ),
         (
             {
-                let mut v = (0xD608u16).to_le_bytes().to_vec();
-                v.extend_from_slice(&[0xFF, 0x00, 200]);
+                let mut v = (0xd608u16).to_le_bytes().to_vec();
+                v.extend_from_slice(&[0xff, 0x00, 200]);
                 v.extend_from_slice(&[0x10; 24]);
                 v
             },
             t_def_edges(&[7200, 0, -5, 30000]),
             t_def_edges(&[-32000, 32000]),
         ),
-        (t_def_edges(&[0]), t_def_edges(&[]), [t_def_edges(&[0, 100, i16::MAX]), sprm_cb(0xD612, &long)].concat()),
-        (grpprl(&[(0x5624, &[0, 200])]), grpprl(&[(0x5624, &[200, 3])]), grpprl(&[(0x5624, &[1, 255])])),
+        (
+            t_def_edges(&[0]),
+            t_def_edges(&[]),
+            [t_def_edges(&[0, 100, i16::MAX]), sprm_cb(0xd612, &long)].concat(),
+        ),
+        (
+            grpprl(&[(0x5624, &[0, 200])]),
+            grpprl(&[(0x5624, &[200, 3])]),
+            grpprl(&[(0x5624, &[1, 255])]),
+        ),
     ];
     for (r1, r2, r3) in rows {
         let doc = word_table_doc(r1, r2, r3);
@@ -2207,14 +3016,32 @@ fn hostile_table_shading_and_spans_are_safe() {
     // The second variant's sprmTDefTable is truncated to a single edge (itcMac 3), which
     // must not turn the lone row-end mark into a row with no cells.
     let text = "\u{7}a\u{7}\u{7}tail\r";
-    let ttp = |extra: Vec<u8>| [grpprl(&[(0x2416, &[0x01]), (0x2417, &[0x01]), (0x6649, &[1, 0, 0, 0])]), extra].concat();
+    let ttp = |extra: Vec<u8>| {
+        [
+            grpprl(&[
+                (0x2416, &[0x01]),
+                (0x2417, &[0x01]),
+                (0x6649, &[1, 0, 0, 0]),
+            ]),
+            extra,
+        ]
+        .concat()
+    };
     let one_edge = {
-        let mut v = (0xD608u16).to_le_bytes().to_vec();
+        let mut v = (0xd608u16).to_le_bytes().to_vec();
         v.extend_from_slice(&4u16.to_le_bytes()); // cb: itcMac + one edge, plus one
         v.extend_from_slice(&[3, 0, 0]);
         v
     };
-    for lone in [[t_def_edges(&[0, 1440]), grpprl(&[(0x5624, &[0, 9])]), sprm_cb(0xD612, &long)].concat(), one_edge] {
+    for lone in [
+        [
+            t_def_edges(&[0, 1440]),
+            grpprl(&[(0x5624, &[0, 9])]),
+            sprm_cb(0xd612, &long),
+        ]
+        .concat(),
+        one_edge,
+    ] {
         let spec = one_section(
             text,
             Vec::new(),
@@ -2229,7 +3056,10 @@ fn hostile_table_shading_and_spans_are_safe() {
         let text = doc.plain_text(ew_doc::StoryRef::Body);
         assert!(text.contains('a') && text.contains("tail"), "{text:?}");
         for t in doc.body.iter().filter_map(|b| b.as_table()) {
-            assert!(t.rows.iter().all(|r| !r.cells.is_empty()), "no zero-cell rows");
+            assert!(
+                t.rows.iter().all(|r| !r.cells.is_empty()),
+                "no zero-cell rows"
+            );
         }
     }
 }
@@ -2238,19 +3068,31 @@ fn hostile_table_shading_and_spans_are_safe() {
 fn nil_raw_shading_keeps_the_earlier_colour() {
     // In sprmTDefTableShdRaw (and its 2nd/3rd forms) a nil Shd (ipat 0xFFFF) means "as the
     // table style shades it", so it must not override sprmTDefTableShd; automatic clears.
-    let blue = shd_clear([0, 0, 0xFF], 1);
-    let red = shd_clear([0xFF, 0, 0], 1);
-    let nil = vec![0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0xFF, 0xFF];
-    let auto = vec![0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0];
-    let papx = [sprm_cb(0xD612, &[blue.clone(), blue.clone(), blue.clone()].concat()), sprm_cb(0xD670, &[nil.clone(), red, auto].concat())].concat();
+    let blue = shd_clear([0, 0, 0xff], 1);
+    let red = shd_clear([0xff, 0, 0], 1);
+    let nil = vec![0, 0, 0, 0xff, 0, 0, 0, 0xff, 0xff, 0xff];
+    let auto = vec![0, 0, 0, 0xff, 0, 0, 0, 0xff, 0, 0];
+    let papx = [
+        sprm_cb(0xd612, &[blue.clone(), blue.clone(), blue.clone()].concat()),
+        sprm_cb(0xd670, &[nil.clone(), red, auto].concat()),
+    ]
+    .concat();
     let row = crate::table::decode(&papx);
-    assert_eq!(row.shading_of(0), Some(ew_doc::Rgb(0, 0, 0xFF)), "nil keeps blue");
-    assert_eq!(row.shading_of(1), Some(ew_doc::Rgb(0xFF, 0, 0)));
+    assert_eq!(
+        row.shading_of(0),
+        Some(ew_doc::Rgb(0, 0, 0xff)),
+        "nil keeps blue"
+    );
+    assert_eq!(row.shading_of(1), Some(ew_doc::Rgb(0xff, 0, 0)));
     assert_eq!(row.shading_of(2), None, "automatic clears");
-    for (first, raw) in [(0xD616u16, 0xD671u16), (0xD60C, 0xD672)] {
+    for (first, raw) in [(0xd616u16, 0xd671u16), (0xd60c, 0xd672)] {
         let papx = [sprm_cb(first, &blue), sprm_cb(raw, &nil)].concat();
-        let cell = if first == 0xD616 { 22 } else { 44 };
-        assert_eq!(crate::table::decode(&papx).shading_of(cell), Some(ew_doc::Rgb(0, 0, 0xFF)), "{raw:04X}");
+        let cell = if first == 0xd616 { 22 } else { 44 };
+        assert_eq!(
+            crate::table::decode(&papx).shading_of(cell),
+            Some(ew_doc::Rgb(0, 0, 0xff)),
+            "{raw:04X}"
+        );
     }
 }
 
@@ -2261,14 +3103,31 @@ fn second_table_gets_its_own_grid() {
     // are its own too (the first table's centred, bordered and indented).
     let text = "a\u{7}b\u{7}c\u{7}d\u{7}e\u{7}\u{7}between\rx\u{7}y\u{7}z\u{7}\u{7}tail\r";
     let in_tbl = grpprl(&[(0x2416, &[0x01]), (0x6649, &[1, 0, 0, 0])]);
-    let ttp = |edges: &[i16]| [grpprl(&[(0x2416, &[0x01]), (0x2417, &[0x01]), (0x6649, &[1, 0, 0, 0])]), t_def_edges(edges)].concat();
+    let ttp = |edges: &[i16]| {
+        [
+            grpprl(&[
+                (0x2416, &[0x01]),
+                (0x2417, &[0x01]),
+                (0x6649, &[1, 0, 0, 0]),
+            ]),
+            t_def_edges(edges),
+        ]
+        .concat()
+    };
     let table1_props = {
-        let mut borders = (0xD605u16).to_le_bytes().to_vec();
+        let mut borders = (0xd605u16).to_le_bytes().to_vec();
         borders.push(0x18);
         for _ in 0..6 {
             borders.extend_from_slice(&[4, 1, 1, 0]);
         }
-        [borders, grpprl(&[(0x5400, &1u16.to_le_bytes()), (0x9601, &720i16.to_le_bytes())])].concat()
+        [
+            borders,
+            grpprl(&[
+                (0x5400, &1u16.to_le_bytes()),
+                (0x9601, &720i16.to_le_bytes()),
+            ]),
+        ]
+        .concat()
     };
     let spec = StructSpec {
         text,
@@ -2277,7 +3136,11 @@ fn second_table_gets_its_own_grid() {
         chpx_runs: vec![(0, Vec::new())],
         papx_entries: vec![
             (0, 0, in_tbl.clone()),
-            (10, 0, [ttp(&[0, 1440, 2880, 4320, 5760, 7200]), table1_props].concat()),
+            (
+                10,
+                0,
+                [ttp(&[0, 1440, 2880, 4320, 5760, 7200]), table1_props].concat(),
+            ),
             (11, 0, Vec::new()), // "between"
             (19, 0, in_tbl),
             (25, 0, ttp(&[0, 2000, 4000, 7200])),
@@ -2294,9 +3157,24 @@ fn second_table_gets_its_own_grid() {
     let tables: Vec<_> = doc.body.iter().filter_map(|b| b.as_table()).collect();
     assert_eq!(tables.len(), 2);
     assert_eq!(tables[0].grid.len(), 5);
-    assert_eq!(tables[1].grid, vec![100.0, 100.0, 160.0], "second table's own grid");
-    assert_eq!(tables[1].rows[0].cells.iter().map(|c| c.span()).collect::<Vec<_>>(), [1, 1, 1]);
-    assert!(tables[0].props.borders.is_some() && tables[0].props.align.is_some() && tables[0].props.indent.is_some());
+    assert_eq!(
+        tables[1].grid,
+        vec![100.0, 100.0, 160.0],
+        "second table's own grid"
+    );
+    assert_eq!(
+        tables[1].rows[0]
+            .cells
+            .iter()
+            .map(|c| c.span())
+            .collect::<Vec<_>>(),
+        [1, 1, 1]
+    );
+    assert!(
+        tables[0].props.borders.is_some()
+            && tables[0].props.align.is_some()
+            && tables[0].props.indent.is_some()
+    );
     assert_eq!(tables[1].props.borders, None, "borders reset");
     assert_eq!(tables[1].props.align, None, "alignment reset");
     assert_eq!(tables[1].props.indent, None, "indent reset");
@@ -2307,10 +3185,10 @@ fn sprm_t_cell_width_twips_and_percentage() {
     // [MS-DOC] §2.9.290 sprmTCellWidth (0xD635):
     // cb (1 byte), itcFirst (1 byte), itcLim (1 byte), ftsWidth (1 byte), wWidth (2 bytes).
     // ftsWidth = 3 (twips): 1440 twips = 72.0 pt.
-    let w_twips = [0u8, 2, 3, 0xA0, 0x05]; // cell 0..2, fts=3, 1440 dxa
+    let w_twips = [0u8, 2, 3, 0xa0, 0x05]; // cell 0..2, fts=3, 1440 dxa
     // ftsWidth = 2 (percentage in 50ths of a percent): 2500 = 50.0%.
-    let w_pct = [2u8, 3, 2, 0xC4, 0x09]; // cell 2..3, fts=2, 2500 (50%)
-    let papx = [sprm_cb(0xD635, &w_twips), sprm_cb(0xD635, &w_pct)].concat();
+    let w_pct = [2u8, 3, 2, 0xc4, 0x09]; // cell 2..3, fts=2, 2500 (50%)
+    let papx = [sprm_cb(0xd635, &w_twips), sprm_cb(0xd635, &w_pct)].concat();
 
     let row = crate::table::decode(&papx);
     assert_eq!(row.width_of(0), Some(72.0));
@@ -2321,10 +3199,14 @@ fn sprm_t_cell_width_twips_and_percentage() {
     let text = "a\u{7}b\u{7}c\u{7}\u{7}\r";
     let in_tbl = grpprl(&[(0x2416, &[0x01]), (0x6649, &[1, 0, 0, 0])]);
     let ttp = [
-        grpprl(&[(0x2416, &[0x01]), (0x2417, &[0x01]), (0x6649, &[1, 0, 0, 0])]),
+        grpprl(&[
+            (0x2416, &[0x01]),
+            (0x2417, &[0x01]),
+            (0x6649, &[1, 0, 0, 0]),
+        ]),
         t_def_edges(&[0, 1440, 2880, 4320]),
-        sprm_cb(0xD635, &w_twips),
-        sprm_cb(0xD635, &w_pct),
+        sprm_cb(0xd635, &w_twips),
+        sprm_cb(0xd635, &w_pct),
     ]
     .concat();
     let spec = StructSpec {
@@ -2357,12 +3239,24 @@ fn sprm_t_cell_width_twips_and_percentage() {
 fn symbol_runs_read_the_character_and_font_from_sprm_c_symbol() {
     let text = "(\r";
     // ftc = 1 (Wingdings), xchar = F071: the box Word draws for Wingdings 0x71.
-    let sym = [1u16.to_le_bytes(), 0xF071u16.to_le_bytes()].concat();
-    let spec = StructSpec { text, chpx_runs: vec![(0, grpprl(&[(0x6A09, &sym)]))], ..structured_spec(text, text.chars().count() as u32) };
+    let sym = [1u16.to_le_bytes(), 0xf071u16.to_le_bytes()].concat();
+    let spec = StructSpec {
+        text,
+        chpx_runs: vec![(0, grpprl(&[(0x6a09, &sym)]))],
+        ..structured_spec(text, text.chars().count() as u32)
+    };
     let doc = read(&struct_doc(&spec)).expect("opens");
-    let p = doc.body.first().and_then(|b| b.as_para()).expect("paragraph");
+    let p = doc
+        .body
+        .first()
+        .and_then(|b| b.as_para())
+        .expect("paragraph");
     assert_eq!(p.text, "\u{F071}", "the symbol, not the placeholder");
-    assert_eq!(p.props_of_char(0).font.as_deref(), Some("Wingdings"), "its font from the font table");
+    assert_eq!(
+        p.props_of_char(0).font.as_deref(),
+        Some("Wingdings"),
+        "its font from the font table"
+    );
 }
 
 /// Paragraph borders around a block are read from both storage forms: the Word 97 Brc80
@@ -2370,27 +3264,51 @@ fn symbol_runs_read_the_character_and_font_from_sprm_c_symbol() {
 #[test]
 fn paragraph_borders_read_from_both_forms() {
     let b80 = [8u8, 0x01, 0x06, 0x01]; // 1 pt single line, palette red (6), 1 pt from the text
-    let brc = [8u8, 0xFF, 0x00, 0x00, 0x00, 8, 0x01, 0x02, 0x00]; // cb 8, red COLORREF, 1 pt single, space 2
+    let brc = [8u8, 0xff, 0x00, 0x00, 0x00, 8, 0x01, 0x02, 0x00]; // cb 8, red COLORREF, 1 pt single, space 2
     let text = "boxed\r\r";
     let spec = StructSpec {
         text,
         papx_entries: vec![
-            (0, 0, grpprl(&[(0x6424, &b80), (0x6425, &b80), (0x6426, &b80), (0x6427, &b80), (0x6428, &b80)])),
-            (6, 0, grpprl(&[(0xC64E, &brc)])),
+            (
+                0,
+                0,
+                grpprl(&[
+                    (0x6424, &b80),
+                    (0x6425, &b80),
+                    (0x6426, &b80),
+                    (0x6427, &b80),
+                    (0x6428, &b80),
+                ]),
+            ),
+            (6, 0, grpprl(&[(0xc64e, &brc)])),
         ],
         ..structured_spec(text, text.chars().count() as u32)
     };
     let doc = read(&struct_doc(&spec)).expect("opens");
-    let p0 = doc.body.first().and_then(|b| b.as_para()).expect("first paragraph");
+    let p0 = doc
+        .body
+        .first()
+        .and_then(|b| b.as_para())
+        .expect("first paragraph");
     let b = p0.props.borders.expect("borders");
     let top = b.top.expect("top border");
-    assert_eq!((top.style, top.width, top.space), (ew_doc::props::BorderStyle::Single, 1.0, 1.0));
-    assert_eq!(top.color, Some(ew_doc::Rgb(0xFF, 0, 0)));
+    assert_eq!(
+        (top.style, top.width, top.space),
+        (ew_doc::props::BorderStyle::Single, 1.0, 1.0)
+    );
+    assert_eq!(top.color, Some(ew_doc::Rgb(0xff, 0, 0)));
     assert!(b.left.is_some() && b.bottom.is_some() && b.right.is_some() && b.between.is_some());
-    let p1 = doc.body.get(1).and_then(|b| b.as_para()).expect("second paragraph");
+    let p1 = doc
+        .body
+        .get(1)
+        .and_then(|b| b.as_para())
+        .expect("second paragraph");
     let top = p1.props.borders.expect("borders").top.expect("top border");
-    assert_eq!((top.style, top.width, top.space), (ew_doc::props::BorderStyle::Single, 1.0, 2.0));
-    assert_eq!(top.color, Some(ew_doc::Rgb(0xFF, 0, 0)));
+    assert_eq!(
+        (top.style, top.width, top.space),
+        (ew_doc::props::BorderStyle::Single, 1.0, 2.0)
+    );
+    assert_eq!(top.color, Some(ew_doc::Rgb(0xff, 0, 0)));
 }
 
 /// #3642: a small compound file whose DIFAT names one FAT sector thousands of times made `cfb`
@@ -2399,7 +3317,9 @@ fn paragraph_borders_read_from_both_forms() {
 fn a_difat_repeating_one_fat_sector_is_refused_before_cfb_builds_the_fat() {
     let f = ew_doc::cfb_guard::repeating_difat_sample();
     // The precheck's own error is the proof that it ran before cfb (no clock to skew).
-    assert!(matches!(read(&f), Err(super::DocbinError::Container(e)) if e.contains("FAT sectors in a file of")));
+    assert!(
+        matches!(read(&f), Err(super::DocbinError::Container(e)) if e.contains("FAT sectors in a file of"))
+    );
     assert!(!super::is_encrypted(&f));
     // A file cfb wrote itself passes.
     assert!(ew_doc::cfb_guard::check(&cfb_file(&[("WordDocument", &[0u8; 4096])])).is_ok());
@@ -2407,19 +3327,31 @@ fn a_difat_repeating_one_fat_sector_is_refused_before_cfb_builds_the_fat() {
 
 /// A compound file `cfb` writes in `version`: `streams` at its root, then `extra` streams under
 /// an `ObjectPool` storage (where Word keeps embedded objects).
-fn cfb_file_in(version: cfb::Version, streams: &[(&str, &[u8])], extra: &[(&str, &[u8])]) -> Vec<u8> {
-    let mut comp = cfb::CompoundFile::create_with_version(version, std::io::Cursor::new(Vec::new())).expect("cfb create");
+fn cfb_file_in(
+    version: cfb::Version,
+    streams: &[(&str, &[u8])],
+    extra: &[(&str, &[u8])],
+) -> Vec<u8> {
+    let mut comp =
+        cfb::CompoundFile::create_with_version(version, std::io::Cursor::new(Vec::new()))
+            .expect("cfb create");
     for (name, data) in streams {
-        comp.create_stream(format!("/{name}")).expect("cfb stream").write_all(data).expect("cfb write");
+        comp.create_stream(format!("/{name}"))
+            .expect("cfb stream")
+            .write_all(data)
+            .expect("cfb write");
     }
     comp.create_storage("/ObjectPool").expect("cfb storage");
     for (name, data) in extra {
-        comp.create_stream(format!("/ObjectPool/{name}")).expect("cfb stream").write_all(data).expect("cfb write");
+        comp.create_stream(format!("/ObjectPool/{name}"))
+            .expect("cfb stream")
+            .write_all(data)
+            .expect("cfb write");
     }
     comp.into_inner().into_inner()
 }
 
-/// #3642 review: valid compound files pass the guard and open, so it refuses only the hostile
+/// Valid compound files pass the guard and open, so it refuses only the hostile
 /// ones. The repository keeps no files Word made, so these are written by the `cfb` crate in
 /// the shape of Word 97–2003 files: the WordDocument and table streams of a .doc these tests
 /// build, with the summary, Data and embedded-object streams Word adds, in 512-byte sectors
@@ -2431,14 +3363,19 @@ fn valid_doc_shaped_compound_files_pass_the_guard_and_open() {
     let doc = struct_doc(&structured_spec("Hello world\r", 12));
     let mut comp = cfb::CompoundFile::open(std::io::Cursor::new(doc.as_slice())).expect("cfb open");
     // The table stream is 1Table or 0Table, as the FIB's fWhichTblStm says: kept under its name.
-    let table_name = if comp.is_stream("/1Table") { "1Table" } else { "0Table" };
+    let table_name = if comp.is_stream("/1Table") {
+        "1Table"
+    } else {
+        "0Table"
+    };
     let mut stream = |name: &str| {
         let mut v = Vec::new();
-        std::io::Read::read_to_end(&mut comp.open_stream(name).expect("stream"), &mut v).expect("read");
+        std::io::Read::read_to_end(&mut comp.open_stream(name).expect("stream"), &mut v)
+            .expect("read");
         v
     };
     let (word, table) = (stream("/WordDocument"), stream(&format!("/{table_name}")));
-    let summary = vec![0xFEu8; 4096];
+    let summary = vec![0xfeu8; 4096];
     let data = |n: usize| (0..n).map(|i| (i % 251) as u8).collect::<Vec<u8>>();
     let small = data(200_000);
     let big = data(8 << 20);
@@ -2449,19 +3386,56 @@ fn valid_doc_shaped_compound_files_pass_the_guard_and_open() {
             "version 3",
             cfb_file_in(
                 cfb::Version::V3,
-                &[("WordDocument", &word), (table_name, &table), ("Data", &small), ("\u{5}SummaryInformation", &summary)],
+                &[
+                    ("WordDocument", &word),
+                    (table_name, &table),
+                    ("Data", &small),
+                    ("\u{5}SummaryInformation", &summary),
+                ],
                 &[("_1234567890", &ole)],
             ),
         ),
-        ("version 4", cfb_file_in(cfb::Version::V4, &[("WordDocument", &word), (table_name, &table), ("Data", &small)], &[("_1", &ole)])),
-        ("with a DIFAT chain", cfb_file_in(cfb::Version::V3, &[("WordDocument", &word), (table_name, &table), ("Data", &big)], &[])),
+        (
+            "version 4",
+            cfb_file_in(
+                cfb::Version::V4,
+                &[
+                    ("WordDocument", &word),
+                    (table_name, &table),
+                    ("Data", &small),
+                ],
+                &[("_1", &ole)],
+            ),
+        ),
+        (
+            "with a DIFAT chain",
+            cfb_file_in(
+                cfb::Version::V3,
+                &[
+                    ("WordDocument", &word),
+                    (table_name, &table),
+                    ("Data", &big),
+                ],
+                &[],
+            ),
+        ),
     ];
-    let difat_sectors = |f: &[u8]| f.get(0x48..0x4C).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
-    assert!(difat_sectors(&files[3].1) > 0, "the 8 MB file lists FAT sectors past the header's");
+    let difat_sectors = |f: &[u8]| {
+        f.get(0x48..0x4c)
+            .map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    assert!(
+        difat_sectors(&files[3].1) > 0,
+        "the 8 MB file lists FAT sectors past the header's"
+    );
     for (what, f) in &files {
         assert_eq!(ew_doc::cfb_guard::check(f), Ok(()), "{what}");
         let doc = read(f).unwrap_or_else(|e| panic!("{what}: {e}"));
-        assert_eq!(body_texts(&doc).first().map(String::as_str), Some("Hello world"), "{what}");
+        assert_eq!(
+            body_texts(&doc).first().map(String::as_str),
+            Some("Hello world"),
+            "{what}"
+        );
     }
 }
 
@@ -2471,7 +3445,13 @@ fn valid_doc_shaped_compound_files_pass_the_guard_and_open() {
 fn a_long_hyperlink_over_a_long_result_is_one_linked_run() {
     let n = 250_000;
     let target = "x".repeat(n);
-    let text: &'static str = Box::leak(format!("\u{13}HYPERLINK \"http://{target}\"\u{14}{}\u{15}\r", "y".repeat(n)).into_boxed_str());
+    let text: &'static str = Box::leak(
+        format!(
+            "\u{13}HYPERLINK \"http://{target}\"\u{14}{}\u{15}\r",
+            "y".repeat(n)
+        )
+        .into_boxed_str(),
+    );
     let spec = structured_spec(text, text.chars().count() as u32);
     let doc = read(&struct_doc(&spec)).expect("opens");
     let p0 = doc.body.first().and_then(|b| b.as_para()).expect("para");
@@ -2481,10 +3461,18 @@ fn a_long_hyperlink_over_a_long_result_is_one_linked_run() {
     // One copy of the target for the one run, not one per character (~2.5 s here): counted by
     // what the copies charge to the work budget, which a busy machine can't skew.
     let result = vec![('y', ew_doc::props::CharProps::default()); n];
-    let f = super::FieldBuild { depth: 1, instr: format!("HYPERLINK \"http://{target}\""), sep: Some(result) };
+    let f = super::FieldBuild {
+        depth: 1,
+        instr: format!("HYPERLINK \"http://{target}\""),
+        sep: Some(result),
+    };
     let work = super::Work::new(u64::MAX);
     super::finish_field(&mut super::ParaBuild::default(), f, &work);
-    assert_eq!(u64::MAX - work.left.get(), ("http://".len() + n) as u64, "one copy of the target");
+    assert_eq!(
+        u64::MAX - work.left.get(),
+        ("http://".len() + n) as u64,
+        "one copy of the target"
+    );
 }
 
 /// #3708: a result whose formatting changes every character pays for a target copy per run
@@ -2492,28 +3480,61 @@ fn a_long_hyperlink_over_a_long_result_is_one_linked_run() {
 #[test]
 fn hyperlink_target_copies_are_charged_to_the_work_budget() {
     use ew_doc::props::CharProps;
-    let bold = CharProps { bold: Some(true), ..Default::default() };
-    let result: Vec<(char, CharProps)> = (0..1000).map(|i| ('a', if i % 2 == 0 { bold.clone() } else { CharProps::default() })).collect();
-    let f = super::FieldBuild { depth: 1, instr: format!("HYPERLINK \"{}\"", "u".repeat(100)), sep: Some(result) };
+    let bold = CharProps {
+        bold: Some(true),
+        ..Default::default()
+    };
+    let result: Vec<(char, CharProps)> = (0..1000)
+        .map(|i| {
+            (
+                'a',
+                if i % 2 == 0 {
+                    bold.clone()
+                } else {
+                    CharProps::default()
+                },
+            )
+        })
+        .collect();
+    let f = super::FieldBuild {
+        depth: 1,
+        instr: format!("HYPERLINK \"{}\"", "u".repeat(100)),
+        sep: Some(result),
+    };
     let mut pb = super::ParaBuild::default();
     let budget = super::Work::new(10_000);
     super::finish_field(&mut pb, f, &budget);
     assert_eq!(pb.text.len(), 1000, "all text kept");
-    let linked: usize = pb.runs.iter().filter_map(|r| r.props.link.as_ref()).map(|l| l.len()).sum();
+    let linked: usize = pb
+        .runs
+        .iter()
+        .filter_map(|r| r.props.link.as_ref())
+        .map(|l| l.len())
+        .sum();
     assert!(linked <= 10_000, "linked bytes {linked}");
-    assert_eq!(pb.runs.iter().filter(|r| r.props.link.is_some()).count(), 100);
+    assert_eq!(
+        pb.runs.iter().filter(|r| r.props.link.is_some()).count(),
+        100
+    );
     assert_eq!(budget.left.get(), 0);
-    assert_eq!(budget.dropped(), [super::Cost::LinkTarget], "the unlinked text is noted, to be logged");
+    assert_eq!(
+        budget.dropped(),
+        [super::Cost::LinkTarget],
+        "the unlinked text is noted, to be logged"
+    );
 }
 
-/// #3871 review: what the work budget leaves out is noted once per kind, in a fixed order, and
+/// What the work budget leaves out is noted once per kind, in a fixed order, and
 /// logged once per kind when the document has been read; nothing is noted while it lasts.
 #[test]
 fn the_work_budget_notes_each_kind_it_leaves_out_once() {
     use super::Cost::*;
     let work = super::Work::new(10);
     assert!(work.charge(10, AltText));
-    assert!(work.dropped().is_empty(), "spent to the last byte, nothing left out");
+    assert!(
+        work.dropped().is_empty(),
+        "spent to the last byte, nothing left out"
+    );
     assert!(work.charge(0, LinkTarget), "a free copy is never refused");
     for _ in 0..3 {
         assert!(!work.charge(1, FloatingObject));
@@ -2521,7 +3542,10 @@ fn the_work_budget_notes_each_kind_it_leaves_out_once() {
     assert!(!work.charge(1, AltText));
     assert_eq!(work.dropped(), [AltText, FloatingObject]);
     work.log();
-    assert_eq!(super::LAST_DROPPED.with(|d| d.borrow().clone()), [AltText, FloatingObject]);
+    assert_eq!(
+        super::LAST_DROPPED.with(|d| d.borrow().clone()),
+        [AltText, FloatingObject]
+    );
     // A document within the budget leaves nothing out.
     read(&struct_doc(&structured_spec("Hello\r", 6))).expect("opens");
     assert!(super::LAST_DROPPED.with(|d| d.borrow().is_empty()));
@@ -2535,12 +3559,19 @@ fn a_large_prc_is_interpreted_once_per_formatting_change() {
     let text: &'static str = Box::leak(format!("{}\r", "a".repeat(100_000)).into_boxed_str());
     let spec = RichSpec {
         text,
-        styles: vec![(1, 0x0FFF, "Normal", Vec::new(), Vec::new())],
+        styles: vec![(1, 0x0fff, "Normal", Vec::new(), Vec::new())],
         fonts: vec!["Times New Roman"],
         chpx_runs: vec![(0, Vec::new())],
         papx_entries: vec![(0, 0, Vec::new())],
     };
-    let bytes = rich_doc_with(&spec, &RichExtra { prcs: vec![prc], prm: 0x0001, ..Default::default() });
+    let bytes = rich_doc_with(
+        &spec,
+        &RichExtra {
+            prcs: vec![prc],
+            prm: 0x0001,
+            ..Default::default()
+        },
+    );
     let t = std::time::Instant::now();
     let doc = read(&bytes).expect("opens");
     // About 60 ms on a loaded machine; interpreting the Prc per character took 88 s.
@@ -2559,10 +3590,22 @@ fn prm_grpprls_past_the_work_budget_are_skipped() {
     let work = super::Work::new(g.len() as u64 + 1);
     let base = CharProps::default();
     let mut first = CharProps::default();
-    super::apply_prm(&mut first, crate::piece::PrmRef::Grpprl(Some(&g)), &[], &base, &work);
+    super::apply_prm(
+        &mut first,
+        crate::piece::PrmRef::Grpprl(Some(&g)),
+        &[],
+        &base,
+        &work,
+    );
     assert_eq!(first.bold, Some(true));
     let mut second = CharProps::default();
-    super::apply_prm(&mut second, crate::piece::PrmRef::Grpprl(Some(&g)), &[], &base, &work);
+    super::apply_prm(
+        &mut second,
+        crate::piece::PrmRef::Grpprl(Some(&g)),
+        &[],
+        &base,
+        &work,
+    );
     assert_eq!(second.bold, None);
     assert_eq!(work.left.get(), 1);
     assert_eq!(work.dropped(), [super::Cost::Formatting]);

@@ -3,8 +3,9 @@ use super::metadata::metadata;
 use super::options::{PdfError, PdfOptions};
 use super::paint::{clamp_side, ok};
 use super::{
-    DisplayList, DocLayout, Document, HashSet, KrillaError, Media, LayoutCache, LayoutOptions, Page, PageSettings, Size, Transform, WriteError, Writer, krilla,
-    layout, write,
+    Arc, DisplayList, DocLayout, Document, HashSet, KrillaError, LayoutCache, LayoutOptions, Media,
+    NoMedia, Page, PageSettings, Rect, Rgb, Size, Transform, WriteError, Writer, krilla, layout,
+    write,
 };
 
 /// Lay out `doc` and write it as PDF. Without markup the layout is the final text: tracked
@@ -13,14 +14,24 @@ use super::{
 pub fn export(doc: &Document, opts: &PdfOptions) -> Result<Vec<u8>, PdfError> {
     write::guard(|| {
         // EasyWriter engine-fidelity-4: what is under a heading collapsed by default stays out, as in Word's PDF and its page count.
-        let lo = LayoutOptions { hide_deleted: !opts.include_markup, comment_balloons: opts.comments, numeral: opts.numeral, expanded: Some(Default::default()), ..Default::default() };
+        let lo = LayoutOptions {
+            hide_deleted: !opts.include_markup,
+            comment_balloons: opts.comments,
+            numeral: opts.numeral,
+            expanded: Some(Default::default()),
+            ..Default::default()
+        };
         let lay = layout(doc, &mut LayoutCache::new(), &lo);
         export_layout_inner(doc, &lay, opts).map(|e| e.bytes)
     })
 }
 
 /// Write an existing layout of `doc` as PDF.
-pub fn export_layout(doc: &Document, lay: &DocLayout, opts: &PdfOptions) -> Result<Vec<u8>, PdfError> {
+pub fn export_layout(
+    doc: &Document,
+    lay: &DocLayout,
+    opts: &PdfOptions,
+) -> Result<Vec<u8>, PdfError> {
     export_layout_named(doc, lay, opts).map(|e| e.bytes)
 }
 
@@ -35,11 +46,19 @@ pub struct Exported {
 }
 
 /// [`export_layout`], naming the families drawn as outlines.
-pub fn export_layout_named(doc: &Document, lay: &DocLayout, opts: &PdfOptions) -> Result<Exported, PdfError> {
+pub fn export_layout_named(
+    doc: &Document,
+    lay: &DocLayout,
+    opts: &PdfOptions,
+) -> Result<Exported, PdfError> {
     write::guard(|| export_layout_inner(doc, lay, opts))
 }
 
-fn export_layout_inner(doc: &Document, lay: &DocLayout, opts: &PdfOptions) -> Result<Exported, PdfError> {
+fn export_layout_inner(
+    doc: &Document,
+    lay: &DocLayout,
+    opts: &PdfOptions,
+) -> Result<Exported, PdfError> {
     let pages: Vec<usize> = match &opts.pages {
         Some(v) => {
             if let Some(bad) = v.iter().find(|p| **p >= lay.pages.len()) {
@@ -60,9 +79,15 @@ fn export_layout_inner(doc: &Document, lay: &DocLayout, opts: &PdfOptions) -> Re
         match write_attempt(doc, lay, opts, &pages, &outlined)? {
             Attempt::Done(bytes, families, licence) => {
                 why.extend(licence);
-                return Ok(Exported { bytes, outlined: families, why });
+                return Ok(Exported {
+                    bytes,
+                    outlined: families,
+                    why,
+                });
             }
-            Attempt::BadFont(id, msg) if outlined.len() < MAX_OUTLINED_FONTS && outlined.insert(id) => {
+            Attempt::BadFont(id, msg)
+                if outlined.len() < MAX_OUTLINED_FONTS && outlined.insert(id) =>
+            {
                 log::warn!("PDF: {msg}; its text is drawn as outlines");
                 why.push(msg);
             }
@@ -82,20 +107,43 @@ enum Attempt {
     BadFont(u32, String),
 }
 
-fn write_attempt(doc: &Document, lay: &DocLayout, opts: &PdfOptions, pages: &[usize], outlined: &HashSet<u32>) -> Result<Attempt, PdfError> {
-    let settings = krilla::SerializeSettings { compress_content_streams: opts.compress, enable_tagging: opts.tagged, ..Default::default() };
-    let language = doc.styles.default_chr.lang.clone().filter(|l| !l.is_empty() && l.is_ascii());
+fn write_attempt(
+    doc: &Document,
+    lay: &DocLayout,
+    opts: &PdfOptions,
+    pages: &[usize],
+    outlined: &HashSet<u32>,
+) -> Result<Attempt, PdfError> {
+    let settings = krilla::SerializeSettings {
+        compress_content_streams: opts.compress,
+        enable_tagging: opts.tagged,
+        ..Default::default()
+    };
+    let language = doc
+        .styles
+        .default_chr
+        .lang
+        .clone()
+        .filter(|l| !l.is_empty() && l.is_ascii());
     let mut writer = Writer::new_with_language(settings, metadata(doc, opts), language);
     let pdf = writer.document_mut();
 
-    let mut ex = Exporter::new(doc, &doc.media, lay, opts, pages, outlined);
+    // The document's pictures, then its smart canvases', which never enter the document.
+    let media = ew_doc_layout::display::WithBoxes {
+        doc: doc.media.clone(),
+        boxes: opts.boxes.clone(),
+    };
+    let mut ex = Exporter::new(doc, &media, lay, opts, pages, outlined);
     if let Some(o) = ex.outline(pages) {
         pdf.set_outline(o);
     }
     for &pi in pages {
-        let Some(page) = lay.pages.get(pi) else { return Err(PdfError::BadPage(pi.saturating_add(1))) };
+        let Some(page) = lay.pages.get(pi) else {
+            return Err(PdfError::BadPage(pi.saturating_add(1)));
+        };
         let fit = Fit::of(page, opts.paper);
-        let size = Size::from_wh(clamp_side(fit.paper_w), clamp_side(fit.paper_h)).ok_or(PdfError::NoPages)?;
+        let size = Size::from_wh(clamp_side(fit.paper_w), clamp_side(fit.paper_h))
+            .ok_or(PdfError::NoPages)?;
         let mut kp = pdf.start_page_with(PageSettings::new(size));
         let mut s = kp.surface();
         ex.links.clear();
@@ -123,13 +171,28 @@ fn write_attempt(doc: &Document, lay: &DocLayout, opts: &PdfOptions, pages: &[us
         return Err(error);
     }
     match writer.finish() {
-        Ok(bytes) => Ok(Attempt::Done(bytes, ex.outlined_families.into_iter().collect(), ex.why)),
+        Ok(bytes) => Ok(Attempt::Done(
+            bytes,
+            ex.outlined_families.into_iter().collect(),
+            ex.why,
+        )),
         Err(WriteError::Serialization(error)) => match *error {
             KrillaError::Font(font, msg) => {
-                let bad = ex.fonts.iter().find(|(_, (_, f))| f.as_ref() == Some(&font));
+                let bad = ex
+                    .fonts
+                    .iter()
+                    .find(|(_, (_, f))| f.as_ref() == Some(&font));
                 match bad {
-                    Some((id, (face, _))) => Ok(Attempt::BadFont(*id, format!("{}: krilla could not embed it ({msg})", super::licence::describe(face)))),
-                    None => Err(PdfError::Write(format!("a font could not be embedded ({msg})"))),
+                    Some((id, (face, _))) => Ok(Attempt::BadFont(
+                        *id,
+                        format!(
+                            "{}: krilla could not embed it ({msg})",
+                            super::licence::describe(face)
+                        ),
+                    )),
+                    None => Err(PdfError::Write(format!(
+                        "a font could not be embedded ({msg})"
+                    ))),
                 }
             }
             error => Err(PdfError::Write(format!("{error:?}"))),
@@ -159,13 +222,34 @@ impl Fit {
         let paper_w = page.w - page.markup;
         let own = if page.markup > 0.0 && ok(page.markup) && ok(page.w) && paper_w > 1.0 {
             let k = paper_w / page.w;
-            Fit { paper_w, paper_h: page.h, page_w: paper_w, k, dx: 0.0, dy: page.h * (1.0 - k) / 2.0 }
+            Fit {
+                paper_w,
+                paper_h: page.h,
+                page_w: paper_w,
+                k,
+                dx: 0.0,
+                dy: page.h * (1.0 - k) / 2.0,
+            }
         } else {
-            Fit { paper_w: page.w, paper_h: page.h, page_w: page.w, k: 1.0, dx: 0.0, dy: 0.0 }
+            Fit {
+                paper_w: page.w,
+                paper_h: page.h,
+                page_w: page.w,
+                k: 1.0,
+                dx: 0.0,
+                dy: 0.0,
+            }
         };
         let Some((w, h)) = paper else { return own };
         let f = ew_geom::fit_to_paper(own.paper_w, own.paper_h, w, h);
-        Fit { paper_w: f.paper_w, paper_h: f.paper_h, page_w: own.page_w, k: own.k * f.k, dx: f.dx, dy: own.dy * f.k + f.dy }
+        Fit {
+            paper_w: f.paper_w,
+            paper_h: f.paper_h,
+            page_w: own.page_w,
+            k: own.k * f.k,
+            dx: f.dx,
+            dy: own.dy * f.k + f.dy,
+        }
     }
 
     /// A layout point on the PDF page.
@@ -183,20 +267,91 @@ pub fn export_lists(lists: &[DisplayList], media: &dyn Media) -> Result<Vec<u8>,
     }
     write::guard(|| {
         let (doc, lay) = (Document::default(), DocLayout::default());
-        let opts = PdfOptions { tagged: false, ..Default::default() };
+        let opts = PdfOptions {
+            tagged: false,
+            ..Default::default()
+        };
         let outlined = HashSet::new();
-        let settings = krilla::SerializeSettings { compress_content_streams: true, enable_tagging: false, ..Default::default() };
+        let settings = krilla::SerializeSettings {
+            compress_content_streams: true,
+            enable_tagging: false,
+            ..Default::default()
+        };
         let mut writer = Writer::new_with_language(settings, metadata(&doc, &opts), None);
         let pdf = writer.document_mut();
         let mut ex = Exporter::new(&doc, media, &lay, &opts, &[], &outlined);
         for list in lists {
-            let size = Size::from_wh(clamp_side(list.w), clamp_side(list.h)).ok_or(PdfError::NoPages)?;
+            let size =
+                Size::from_wh(clamp_side(list.w), clamp_side(list.h)).ok_or(PdfError::NoPages)?;
             let mut kp = pdf.start_page_with(PageSettings::new(size));
             let mut s = kp.surface();
             ex.list(&mut s, list);
             s.finish();
             kp.finish();
         }
+        if let Some(error) = ex.font_error {
+            return Err(error);
+        }
+        writer.finish().map_err(PdfError::from)
+    })
+}
+
+/// A surface on a [`SurfacePage`]: its `paper` over `rect`, then its list drawn from `rect`'s top left and clipped to `rect`,
+/// with the pictures it names from `media`. A surface with no list is its paper alone.
+pub struct PlacedSurface {
+    pub list: Option<Arc<DisplayList>>,
+    /// In points of the page's world, from the page's top left.
+    pub rect: kurbo::Rect,
+    pub paper: Option<Rgb>,
+    pub media: Arc<dyn Media + Send + Sync>,
+}
+
+/// One page `size` points wide and high: `under` over the whole page, then `surfaces` in paint order, `scale` page points for
+/// each of their points. Surfaces of several sessions sit on one page, each with its own pictures.
+pub struct SurfacePage {
+    pub size: (f32, f32),
+    pub scale: f32,
+    pub under: Option<Rgb>,
+    pub surfaces: Vec<PlacedSurface>,
+}
+
+/// [`SurfacePage`] as a one-page PDF, its text as text and the rest as vectors. Untagged, as [`export_lists`] is. A face that
+/// cannot be embedded fails the export.
+pub fn export_surfaces(page: &SurfacePage) -> Result<Vec<u8>, PdfError> {
+    write::guard(|| {
+        let (doc, lay) = (Document::default(), DocLayout::default());
+        let opts = PdfOptions {
+            tagged: false,
+            ..Default::default()
+        };
+        let outlined = HashSet::new();
+        let settings = krilla::SerializeSettings {
+            compress_content_streams: true,
+            enable_tagging: false,
+            ..Default::default()
+        };
+        let mut writer = Writer::new_with_language(settings, metadata(&doc, &opts), None);
+        let pdf = writer.document_mut();
+        let mut ex = Exporter::new(&doc, &NoMedia, &lay, &opts, &[], &outlined);
+        let (w, h) = (clamp_side(page.size.0), clamp_side(page.size.1));
+        let size = Size::from_wh(w, h).ok_or(PdfError::NoPages)?;
+        let mut kp = pdf.start_page_with(PageSettings::new(size));
+        let mut s = kp.surface();
+        if let Some(under) = page.under {
+            ex.paper(&mut s, &Rect::new(0.0, 0.0, w, h), under);
+        }
+        s.push_transform(&Transform::from_scale(page.scale, page.scale));
+        let mut media: Option<&Arc<dyn Media + Send + Sync>> = None;
+        for placed in &page.surfaces {
+            if !media.is_some_and(|m| Arc::ptr_eq(m, &placed.media)) {
+                ex.set_media(&*placed.media);
+                media = Some(&placed.media);
+            }
+            ex.placed(&mut s, placed);
+        }
+        s.pop();
+        s.finish();
+        kp.finish();
         if let Some(error) = ex.font_error {
             return Err(error);
         }

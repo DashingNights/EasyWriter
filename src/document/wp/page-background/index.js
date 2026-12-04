@@ -116,7 +116,7 @@ const galleries = {
 /** Paints the editor's own sheet: --page-color while the page colour shows (each page's paper and, without pages, the sheet
  * read it) and automatic text white on a dark page (v). */
 function setup(editor) {
-  const page = editor.view.dom.closest('.page');
+  const page = editor?.view?.dom?.closest('.page');
   if (!page) return undefined;
   let last; // undefined, so the first sync always runs
   const sync = () => {

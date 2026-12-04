@@ -1,8 +1,8 @@
 use super::cells::{cell, cell_lang, cell_text, selected_cells, with_table};
 use super::layout::autofit;
 use super::{
-    Block, CmdError, CmdResult, InlineObject, Paragraph, Path, Pos, Selection, Session, SortKey, StoryRef, Table, Value, json, p, para_block,
-    parse_number, sel_result, sort_key,
+    Block, CmdError, CmdResult, InlineObject, Paragraph, Path, Pos, Selection, Session, SortKey,
+    StoryRef, Table, Value, json, p, para_block, parse_number, sel_result, sort_key,
 };
 
 /// Sort the table's rows by a column. Numbers are read in each cell's language (`1,5` is one and
@@ -12,17 +12,33 @@ pub(super) fn sort_table(s: &mut Session, v: &Value) -> CmdResult {
     let desc = p::bool(v, "descending").unwrap_or(false);
     let header = p::bool(v, "header");
     let (tp, _, _) = cell(s)?;
-    let t = s.doc.table(s.sel.focus.story, &tp).ok_or_else(|| CmdError::Failed("no table".into()))?;
-    let skip = usize::from(header.unwrap_or(t.rows.first().is_some_and(|r| r.props.header))).min(t.rows.len());
+    let t = s
+        .doc
+        .table(s.sel.focus.story, &tp)
+        .ok_or_else(|| CmdError::Failed("no table".into()))?;
+    let skip = usize::from(header.unwrap_or(t.rows.first().is_some_and(|r| r.props.header)))
+        .min(t.rows.len());
     let column = || t.rows.iter().skip(skip).map(|r| r.cells.get(col));
-    let lang = column().flatten().find_map(|c| cell_lang(&s.doc, c)).or_else(|| crate::cmd::default_lang(s));
+    let lang = column()
+        .flatten()
+        .find_map(|c| cell_lang(&s.doc, c))
+        .or_else(|| crate::cmd::default_lang(s));
     // A total order (numbers, then text), so sorting never sees inconsistent comparisons.
     let keys: Vec<(Option<f64>, SortKey)> = column()
         .map(|c| {
             let text = c.map(cell_text).unwrap_or_default();
-            let num_lang = c.and_then(|c| cell_lang(&s.doc, c)).or_else(|| lang.clone());
+            let num_lang = c
+                .and_then(|c| cell_lang(&s.doc, c))
+                .or_else(|| lang.clone());
             let num = parse_number(text.trim(), num_lang.as_deref()).filter(|x| x.is_finite());
-            (num, if num.is_some() { SortKey::default() } else { sort_key(text.trim(), lang.as_deref()) })
+            (
+                num,
+                if num.is_some() {
+                    SortKey::default()
+                } else {
+                    sort_key(text.trim(), lang.as_deref())
+                },
+            )
         })
         .collect();
     with_table(s, move |t| {
@@ -58,16 +74,29 @@ pub(super) fn to_text(s: &mut Session, v: &Value) -> CmdResult {
         Some("other") => match p::str(v, "char").and_then(|c| c.chars().next()) {
             // U+FFFC marks an object in the text, so it cannot set the cells apart.
             Some(c) if c != '\n' && c != '\r' && c != ew_doc::para::OBJ => Some(c),
-            _ => return Err(CmdError::Params("`char` (the separating character) is required with `other`".into())),
+            _ => {
+                return Err(CmdError::Params(
+                    "`char` (the separating character) is required with `other`".into(),
+                ));
+            }
         },
         Some(x) => return Err(CmdError::Params(format!("unknown separator `{x}`"))),
     };
     let story = s.sel.focus.story;
-    let mut t = s.doc.table(story, &tp).cloned().ok_or_else(|| CmdError::Failed("no table".into()))?;
+    let mut t = s
+        .doc
+        .table(story, &tp)
+        .cloned()
+        .ok_or_else(|| CmdError::Failed("no table".into()))?;
     // Several cells selected: their rows. A caret (or a selection inside one cell): every row.
     let cells = selected_cells(s);
-    let (r0, r1) = match (cells.iter().map(|x| x.0).min(), cells.iter().map(|x| x.0).max()) {
-        (Some(a), Some(b)) if cells.len() > 1 || s.cell_range().is_some() => (a, b.min(t.rows.len().saturating_sub(1))),
+    let (r0, r1) = match (
+        cells.iter().map(|x| x.0).min(),
+        cells.iter().map(|x| x.0).max(),
+    ) {
+        (Some(a), Some(b)) if cells.len() > 1 || s.cell_range().is_some() => {
+            (a, b.min(t.rows.len().saturating_sub(1)))
+        }
         _ => (0, t.rows.len().saturating_sub(1)),
     };
     // `split_off` ends the vertical merges and row content controls that a cut crosses, and opens
@@ -77,7 +106,13 @@ pub(super) fn to_text(s: &mut Session, v: &Value) -> CmdResult {
     t.controls.close = std::mem::take(&mut tail.controls.close);
     let mut blocks = Vec::new();
     if !t.rows.is_empty() {
-        let mut head = Table { id: t.id, props: t.props.clone(), grid: t.grid.clone(), rows: std::mem::take(&mut t.rows), controls: Default::default() };
+        let mut head = Table {
+            id: t.id,
+            props: t.props.clone(),
+            grid: t.grid.clone(),
+            rows: std::mem::take(&mut t.rows),
+            controls: Default::default(),
+        };
         head.controls.open = std::mem::take(&mut t.controls.open);
         blocks.push(Block::Table(head));
     }
@@ -90,9 +125,20 @@ pub(super) fn to_text(s: &mut Session, v: &Value) -> CmdResult {
         blocks.push(Block::Para(Paragraph::new()));
     }
     // The caret goes to the first converted paragraph (into a nested table when there is none).
-    let caret = match blocks.iter().enumerate().skip(text_from).find(|(_, b)| matches!(b, Block::Para(_))) {
+    let caret = match blocks
+        .iter()
+        .enumerate()
+        .skip(text_from)
+        .find(|(_, b)| matches!(b, Block::Para(_)))
+    {
         Some((k, _)) => tp.with_last(tp.last() + k),
-        None => Path(tp.with_last(tp.last() + text_from).0.into_iter().chain([0, 0, 0]).collect()),
+        None => Path(
+            tp.with_last(tp.last() + text_from)
+                .0
+                .into_iter()
+                .chain([0, 0, 0])
+                .collect(),
+        ),
     };
     if !tail.rows.is_empty() {
         tail.controls.close = std::mem::take(&mut t.controls.close);
@@ -105,13 +151,22 @@ pub(super) fn to_text(s: &mut Session, v: &Value) -> CmdResult {
     }
     // A content control around the table keeps both ends: on the text where no table part is
     // left to carry them.
-    let (open, close) = (std::mem::take(&mut t.controls.open), std::mem::take(&mut t.controls.close));
+    let (open, close) = (
+        std::mem::take(&mut t.controls.open),
+        std::mem::take(&mut t.controls.close),
+    );
     match blocks.get_mut(text_from) {
         Some(Block::Para(p)) => {
             for (k, mut control) in open.into_iter().enumerate() {
                 control.block = true;
-                let start = InlineObject::ControlStart { control: Box::new(control) };
-                p.insert_object(k * ew_doc::para::OBJ.len_utf8(), start, &Default::default())?;
+                let start = InlineObject::ControlStart {
+                    control: Box::new(control),
+                };
+                p.insert_object(
+                    k * ew_doc::para::OBJ.len_utf8(),
+                    start,
+                    &Default::default(),
+                )?;
             }
         }
         Some(Block::Table(x)) => {
@@ -136,7 +191,11 @@ pub(super) fn to_text(s: &mut Session, v: &Value) -> CmdResult {
     for (k, b) in blocks.into_iter().enumerate() {
         s.doc.insert_block(story, &tp.with_last(tp.last() + k), b)?;
     }
-    s.sel = Selection::caret(s.doc.clamp(&Pos { story, path: caret, off: 0 }));
+    s.sel = Selection::caret(s.doc.clamp(&Pos {
+        story,
+        path: caret,
+        off: 0,
+    }));
     sel_result(s)
 }
 
@@ -160,7 +219,11 @@ fn row_to_text(row: ew_doc::Row, sep: Option<char>, out: &mut Vec<Block>) {
     for (ci, cell) in row.cells.into_iter().enumerate() {
         if ci > 0 {
             // The separator takes no formatting from the text before it.
-            line.get_or_insert_with(Paragraph::new).append(Paragraph::with_text(sep.encode_utf8(&mut [0; 4]), Default::default()));
+            line.get_or_insert_with(Paragraph::new)
+                .append(Paragraph::with_text(
+                    sep.encode_utf8(&mut [0; 4]),
+                    Default::default(),
+                ));
         }
         let mut first = true;
         for b in cell.blocks {
@@ -200,10 +263,20 @@ fn row_to_text(row: ew_doc::Row, sep: Option<char>, out: &mut Vec<Block>) {
 pub(super) fn formula(s: &mut Session, v: &Value) -> CmdResult {
     let (tp, r, c) = cell(s)?;
     let raw = p::str(v, "formula").unwrap_or("=SUM(ABOVE)");
-    let t = s.doc.table(s.sel.focus.story, &tp).ok_or_else(|| CmdError::Failed("no table".into()))?;
+    let t = s
+        .doc
+        .table(s.sel.focus.story, &tp)
+        .ok_or_else(|| CmdError::Failed("no table".into()))?;
     let default_lang = crate::cmd::default_lang(s);
     let instr = auto_formula_instr(t, r, c, raw, default_lang.as_deref());
-    let text = crate::cmd::table_formula::evaluate_field_with(t, Some(&s.doc), default_lang.as_deref(), r, c, &instr)?;
+    let text = crate::cmd::table_formula::evaluate_field_with(
+        t,
+        Some(&s.doc),
+        default_lang.as_deref(),
+        r,
+        c,
+        &instr,
+    )?;
     let props = s.typing_props();
     let at = s.sel.focus.clone();
     let end = s.doc.insert_object(
@@ -238,7 +311,12 @@ pub(crate) fn formula_instr(raw: &str) -> String {
 fn auto_formula_instr(t: &Table, r: usize, c: usize, raw: &str, lang: Option<&str>) -> String {
     let instr = formula_instr(raw);
     let body = instr.strip_prefix('=').unwrap_or(&instr);
-    if !body.contains('(') && matches!(body, "SUM" | "AVERAGE" | "COUNT" | "MAX" | "MIN" | "PRODUCT") {
+    if !body.contains('(')
+        && matches!(
+            body,
+            "SUM" | "AVERAGE" | "COUNT" | "MAX" | "MIN" | "PRODUCT"
+        )
+    {
         let g = t.grid_col(r, c);
         let has_above = (0..r).rev().any(|row| {
             t.cell_at_grid(row, g)
@@ -260,8 +338,13 @@ pub fn text_table_lines(s: &Session) -> Result<Vec<String>, CmdError> {
     if a.path.parent() != b.path.parent() || a.story != b.story {
         return Err(CmdError::Failed("select paragraphs to convert".into()));
     }
-    let lines: Vec<String> =
-        (a.path.last()..=b.path.last()).filter_map(|i| s.doc.para(a.story, &a.path.with_last(i)).map(|p| p.plain_text())).collect();
+    let lines: Vec<String> = (a.path.last()..=b.path.last())
+        .filter_map(|i| {
+            s.doc
+                .para(a.story, &a.path.with_last(i))
+                .map(|p| p.plain_text())
+        })
+        .collect();
     // Refuse rather than drop content: a table between the paragraphs would be removed with them.
     if lines.len() != b.path.last() - a.path.last() + 1 {
         return Err(CmdError::Failed("select only paragraphs to convert".into()));
@@ -273,16 +356,38 @@ pub fn text_table_lines(s: &Session) -> Result<Vec<String>, CmdError> {
 /// `None` separates at paragraphs: each paragraph is a cell, `columns` (default 1) to a row.
 /// Otherwise each paragraph starts a row; `columns` defaults to the most fields in one, and a
 /// paragraph with more fields than that carries on over the next rows.
-pub fn text_table_cells(lines: &[String], sep: Option<char>, columns: Option<usize>) -> (Vec<Vec<&str>>, usize) {
+pub fn text_table_cells(
+    lines: &[String],
+    sep: Option<char>,
+    columns: Option<usize>,
+) -> (Vec<Vec<&str>>, usize) {
     let Some(sep) = sep else {
         let cols = columns.unwrap_or(1).clamp(1, ew_doc::table::MAX_COLS);
-        return (lines.chunks(cols).map(|ch| ch.iter().map(String::as_str).collect()).collect(), cols);
+        return (
+            lines
+                .chunks(cols)
+                .map(|ch| ch.iter().map(String::as_str).collect())
+                .collect(),
+            cols,
+        );
     };
-    let cols = columns.unwrap_or_else(|| lines.iter().map(|l| l.split(sep).count()).max().unwrap_or(1)).max(1);
+    let cols = columns
+        .unwrap_or_else(|| {
+            lines
+                .iter()
+                .map(|l| l.split(sep).count())
+                .max()
+                .unwrap_or(1)
+        })
+        .max(1);
     let mut rows = Vec::new();
     for l in lines {
         let fields: Vec<&str> = l.split(sep).collect();
-        rows.extend(fields.chunks(cols.min(ew_doc::table::MAX_COLS)).map(<[&str]>::to_vec));
+        rows.extend(
+            fields
+                .chunks(cols.min(ew_doc::table::MAX_COLS))
+                .map(<[&str]>::to_vec),
+        );
     }
     (rows, cols)
 }
@@ -291,7 +396,11 @@ pub fn text_table_cells(lines: &[String], sep: Option<char>, columns: Option<usi
 /// [`text_table_cells`] makes them of their text. Each cell is its field of the source paragraph
 /// cut out of it, trimmed of surrounding white space, so its formatting, objects (pictures,
 /// fields, notes…) and tracked changes go with it.
-fn text_table_paras(paras: Vec<Paragraph>, sep: Option<char>, columns: Option<usize>) -> Result<(Vec<Vec<Paragraph>>, usize), CmdError> {
+fn text_table_paras(
+    paras: Vec<Paragraph>,
+    sep: Option<char>,
+    columns: Option<usize>,
+) -> Result<(Vec<Vec<Paragraph>>, usize), CmdError> {
     use ew_doc::para::OBJ;
     use ew_doc::table::MAX_COLS;
     // Each paragraph's fields as byte ranges; an object is never a separator.
@@ -312,7 +421,9 @@ fn text_table_paras(paras: Vec<Paragraph>, sep: Option<char>, columns: Option<us
         .collect();
     let cols = match sep {
         None => columns.unwrap_or(1).clamp(1, MAX_COLS),
-        Some(_) => columns.unwrap_or_else(|| fields.iter().map(Vec::len).max().unwrap_or(1)).max(1),
+        Some(_) => columns
+            .unwrap_or_else(|| fields.iter().map(Vec::len).max().unwrap_or(1))
+            .max(1),
     };
     let per_row = cols.min(MAX_COLS);
     let mut rows: Vec<Vec<Paragraph>> = Vec::new();
@@ -358,7 +469,11 @@ pub(super) fn from_text(s: &mut Session, v: &Value) -> CmdResult {
         Some("paragraph") => None,
         Some("other") => match p::str(v, "char").and_then(|c| c.chars().next()) {
             Some(c) if c != '\n' && c != '\r' => Some(c),
-            _ => return Err(CmdError::Params("`char` (the separating character) is required with `other`".into())),
+            _ => {
+                return Err(CmdError::Params(
+                    "`char` (the separating character) is required with `other`".into(),
+                ));
+            }
         },
         Some(x) => return Err(CmdError::Params(format!("unknown separator `{x}`"))),
     };
@@ -374,21 +489,33 @@ pub(super) fn from_text(s: &mut Session, v: &Value) -> CmdResult {
         None | Some(Value::Null) => 0.0,
         Some(w) => match w.as_f64() {
             Some(w) if (0.0..=MAX_INITIAL_WIDTH).contains(&w) => w as f32,
-            _ => return Err(CmdError::Params("`width` must be between 0 and 1584 pt (22 in)".into())),
+            _ => {
+                return Err(CmdError::Params(
+                    "`width` must be between 0 and 1584 pt (22 in)".into(),
+                ));
+            }
         },
     };
-    let columns = p::u64(v, "columns").map(|n| n.clamp(1, ew_doc::table::MAX_COLS as u64) as usize);
+    let columns =
+        p::u64(v, "columns").map(|n| n.clamp(1, ew_doc::table::MAX_COLS as u64) as usize);
     let (a, b) = s.sel.ordered();
     // Checks the selection: only paragraphs, a table between them is refused.
     text_table_lines(s)?;
-    let paras: Vec<Paragraph> = (a.path.last()..=b.path.last()).filter_map(|i| s.doc.para(a.story, &a.path.with_last(i)).cloned()).collect();
+    let paras: Vec<Paragraph> = (a.path.last()..=b.path.last())
+        .filter_map(|i| s.doc.para(a.story, &a.path.with_last(i)).cloned())
+        .collect();
     let (cells, cols) = text_table_paras(paras, sep, columns)?;
     // A table has at most 63 columns; a longer row would lose its last fields.
     if cols > ew_doc::table::MAX_COLS {
-        return Err(CmdError::Failed("a table can have at most 63 columns".into()));
+        return Err(CmdError::Failed(
+            "a table can have at most 63 columns".into(),
+        ));
     }
     if cells.len() > ew_doc::table::MAX_ROWS {
-        return Err(CmdError::Failed(format!("a table can have at most {} rows", ew_doc::table::MAX_ROWS)));
+        return Err(CmdError::Failed(format!(
+            "a table can have at most {} rows",
+            ew_doc::table::MAX_ROWS
+        )));
     }
     let width = crate::cmd::page::sect(s).text_width();
     let mut t = Table::new(cells.len().max(1), cols, width);
@@ -396,7 +523,10 @@ pub(super) fn from_text(s: &mut Session, v: &Value) -> CmdResult {
         // Every column gets that preferred width, even past the margins (layout fits the table
         // to the text width, as Word draws it); the table itself has no preferred width.
         t.grid.iter_mut().for_each(|w| *w = col_width);
-        t.rows.iter_mut().flat_map(|row| row.cells.iter_mut()).for_each(|c| c.props.width = Some(col_width));
+        t.rows
+            .iter_mut()
+            .flat_map(|row| row.cells.iter_mut())
+            .for_each(|c| c.props.width = Some(col_width));
     }
     for (r, l) in cells.into_iter().enumerate() {
         for (c, para) in l.into_iter().enumerate() {
@@ -411,7 +541,11 @@ pub(super) fn from_text(s: &mut Session, v: &Value) -> CmdResult {
     s.doc.insert_block(a.story, &a.path, Block::Table(t))?;
     let mut first = a.path.0.clone();
     first.extend([0, 0, 0]);
-    s.sel = Selection::caret(Pos { story: a.story, path: Path(first), off: 0 });
+    s.sel = Selection::caret(Pos {
+        story: a.story,
+        path: Path(first),
+        off: 0,
+    });
     match fit {
         Some(mode) => autofit(s, &json!({ "mode": mode })),
         None => sel_result(s),
@@ -424,8 +558,9 @@ pub(super) fn quick_table(s: &mut Session, v: &Value) -> CmdResult {
         "calendar" => {
             let mut rows = vec![vec!["M", "T", "W", "T", "F", "S", "S"]];
             let days = [
-                "", "", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22",
-                "23", "24", "25", "26", "27", "28", "29", "30", "31", "", "", "",
+                "", "", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14",
+                "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28",
+                "29", "30", "31", "", "", "",
             ];
             for ch in days.chunks(7) {
                 rows.push(ch.to_vec());
@@ -451,7 +586,14 @@ pub(super) fn quick_table(s: &mut Session, v: &Value) -> CmdResult {
     let cols = data.iter().map(Vec::len).max().unwrap_or(1);
     let width = crate::cmd::page::sect(s).text_width();
     let mut t = Table::new(data.len(), cols, width);
-    t.props.style = Some(if kind == "calendar" { "GridTable1Light" } else { "GridTable4AccentBlue" }.into());
+    t.props.style = Some(
+        if kind == "calendar" {
+            "GridTable1Light"
+        } else {
+            "GridTable4AccentBlue"
+        }
+        .into(),
+    );
     for (r, row) in data.iter().enumerate() {
         for (c, txt) in row.iter().enumerate() {
             if let Some(cl) = t.rows.get_mut(r).and_then(|x| x.cells.get_mut(c)) {
@@ -468,7 +610,11 @@ pub(super) fn quick_table(s: &mut Session, v: &Value) -> CmdResult {
     s.doc.insert_block(story, &new.path, Block::Table(t))?;
     let mut first = new.path.0.clone();
     first.extend([0, 0, 0]);
-    s.sel = Selection::caret(Pos { story, path: Path(first), off: 0 });
+    s.sel = Selection::caret(Pos {
+        story,
+        path: Path(first),
+        off: 0,
+    });
     let _ = StoryRef::Body;
     sel_result(s)
 }

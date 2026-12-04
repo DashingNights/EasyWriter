@@ -95,6 +95,8 @@ function colorRules(doc) {
 /** The main editor's comment chrome: author tints, hovering a range lifts its card, Esc in a card returns to the text, and the
  * list view's pane opens with the Document. */
 function setup(editor) {
+  if (commentSettings().view === 'list' && getState().draft?.format === 'document') queueMicrotask(() => setView('list'));
+  if (!editor) return () => setHot(null);
   const style = document.head.appendChild(document.createElement('style'));
   style.dataset.wordComments = '';
   let seen = null;
@@ -115,7 +117,6 @@ function setup(editor) {
     editor.commands.focus();
   };
   document.addEventListener('keydown', esc);
-  if (commentSettings().view === 'list' && getState().draft?.format === 'document') queueMicrotask(() => setView('list'));
   return () => {
     style.remove();
     editor.off('transaction', paint);

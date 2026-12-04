@@ -2,6 +2,7 @@ import { find as findBlocks, nodeAt, nodeText, outline as blockOutline } from '.
 import { renderPost } from '../../document/canvas/post.js';
 import { fromEngineSource, toEngineSource } from '../../document/wp/citations/canvas.mjs';
 import { THEME } from '../../document/defaults.mjs';
+import { sectFor, tooSmall } from '../../document/pages.mjs';
 import { MARGIN_PRESETS, PAPER_SIZES, resolveColor } from '../../office.mjs';
 import { referenceList, tagOf } from '../../references.mjs';
 import { ASSISTANT } from '../../suggest/core.mjs';
@@ -795,6 +796,13 @@ async function docFormat(c, a) {
     else cannot(`The ${k} mark`);
   }
   if (a.run) steps.push(...runSteps(a.run, (link) => resolveColor(THEME, link)));
+  if (a.paragraph?.style) {
+    const styles = await query(c.eng, 'styles.list');
+    const want = a.paragraph.style.toLowerCase();
+    if (!styles.some((s) => s.id?.toLowerCase() === want || s.name?.toLowerCase() === want)) {
+      fail('not_found', `No style named ${a.paragraph.style}`);
+    }
+  }
   if (a.paragraph) steps.push(...paraSteps(a.paragraph));
   if (a.block?.type === 'paragraph') steps.push(['para.style', { style: 'Normal' }]);
   if (a.block?.type === 'heading') steps.push(['para.style', { style: `Heading ${a.block.level}` }]);
@@ -826,6 +834,7 @@ const COMMAND_STEPS = {
   deleteColumn: () => [['table.deleteColumn']],
   unsetAllMarks: () => [['format.resetChar']],
   clearNodes: () => [['para.normal']],
+  clearParagraph: () => [['para.normal']],
   setStyle: (name) => [['para.style', { style: name }]],
   increaseIndent: () => [['para.indent']],
   decreaseIndent: () => [['para.outdent']],
@@ -834,7 +843,13 @@ const COMMAND_STEPS = {
   mergeCells: () => [['table.merge']],
   splitCell: () => [['table.split']],
   toggleHeaderRow: () => [['table.repeatHeader']],
-  setCellAttribute: (k, v) => [k === 'shading' ? ['table.shading', { color: v ? hex(v) : 'auto' }] : ['table.cellAlign', { value: `${v ?? 'top'}Left` }]],
+  setCellAttribute: (k, v) => {
+    if (k === 'shading') {
+      if (v != null && !/^#[0-9a-fA-F]{6}$/.test(String(v))) fail('invalid_args', 'shading takes a #RRGGBB hex colour');
+      return [['table.shading', { color: v ? hex(v) : 'auto' }]];
+    }
+    return [['table.cellAlign', { value: `${v ?? 'top'}Left` }]];
+  },
   setAltText: (text) => [['picture.altText', { text }]],
 };
 
@@ -857,8 +872,20 @@ async function docCommand(c, a) {
   return { rev, steps: make(...(a.args ?? [])), result: { name: a.name } };
 }
 
-/** doc.pageSetup: every section (select.all) through Layout's commands. */
+const round1 = (n) => Math.round(Number(n) * 10) / 10;
+
+/** doc.pageSetup: every section (select.all) through Layout's commands, validating margin bounds and returning the resolved sect. */
 async function pageSetup(c, a) {
+  const sec = await query(c.eng, 'layout.section');
+  const cur = {
+    w: sec.pageW ?? 612,
+    h: sec.pageH ?? 792,
+    orient: sec.landscape ? 'landscape' : 'portrait',
+    margin: { top: sec.marginTop ?? 72, right: sec.marginRight ?? 72, bottom: sec.marginBottom ?? 72, left: sec.marginLeft ?? 72 },
+  };
+  const next = sectFor(cur, a);
+  const small = tooSmall(next);
+  if (small) fail('invalid_args', small, { path: '/margins', message: 'leaves no room for text', expected: {} });
   const steps = [['select.all']];
   if (a.size) {
     const s = typeof a.size === 'string' ? PAPER_SIZES[a.size] : { w: a.size.widthPt, h: a.size.heightPt };
@@ -871,7 +898,13 @@ async function pageSetup(c, a) {
   }
   if (a.pageNumber === null) steps.push(['hf.removePageNumbers']);
   else if (a.pageNumber) steps.push(['insert.pageNumber', { position: a.pageNumber.at, align: a.pageNumber.align }]);
-  const { draftId, ...sect } = a;
+  const sect = {
+    w: round1(next.w),
+    h: round1(next.h),
+    orient: next.orient,
+    margin: { top: round1(next.margin.top), right: round1(next.margin.right), bottom: round1(next.margin.bottom), left: round1(next.margin.left) },
+    ...(a.pageNumber !== undefined && { pageNumber: next.pageNumber ?? null }),
+  };
   return { rev: c.ifRev, steps, result: { sect } };
 }
 

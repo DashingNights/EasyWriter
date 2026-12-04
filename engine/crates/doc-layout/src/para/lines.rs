@@ -4,7 +4,10 @@ use super::justify::{HYPHENATION_ZONE, hyphen_glyph, shrink_line_spaces, space_r
 use super::model::{ClKind, Cluster, Line, LineEnd, ParaEnv};
 use super::paragraph::word_widths;
 use super::tabs::{next_tab, ptab_stop, resolve_tab, width_to_decimal};
-use super::{Align, Arc, Level, LevelSuffix, LineSpacing, MathJc, ParaLayout, TabAlign, TabLeader, TabStop, VecDeque, WrapText};
+use super::{
+    Align, Arc, Level, LevelSuffix, LineSpacing, MathJc, ParaLayout, TabAlign, TabLeader, TabStop,
+    VecDeque, WrapText,
+};
 
 /// Narrow cells and float spans must retain their usable width.
 const MIN_LINE_WIDTH: f32 = 1.0;
@@ -127,7 +130,8 @@ fn has_content(pl: &ParaLayout, c0: usize, j: usize) -> bool {
 /// a picture a little wider than the line, after an anchor, stays on the first line rather than
 /// leaving the anchor a line of its own).
 fn takes_room(c: &Cluster) -> bool {
-    c.kind != ClKind::Marker && !(matches!(c.kind, ClKind::Object(_)) && c.adv == 0.0 && c.obj_h == 0.0)
+    c.kind != ClKind::Marker
+        && !(matches!(c.kind, ClKind::Object(_)) && c.adv == 0.0 && c.obj_h == 0.0)
 }
 
 /// The objects' exclusions mirrored across a line of `width`, for a right-to-left paragraph.
@@ -137,7 +141,10 @@ fn mirrored_exclusions(exclusions: &[Exclusion], width: f32) -> Vec<Exclusion> {
         .map(|e| Exclusion {
             left: width - e.right,
             right: width - e.left,
-            contour: e.contour.as_ref().map(|c| Arc::new(c.mirrored(e.right - e.left))),
+            contour: e
+                .contour
+                .as_ref()
+                .map(|c| Arc::new(c.mirrored(e.right - e.left))),
             // Mirrored, the object's left side is the line's right.
             side: match e.side {
                 WrapText::Left => WrapText::Right,
@@ -151,9 +158,17 @@ fn mirrored_exclusions(exclusions: &[Exclusion], width: f32) -> Vec<Exclusion> {
 
 /// Break a paragraph into lines, measure each line, apply the paragraph's alignment and place
 /// the list label. Fills `pl.lines`, `pl.height` and the label's position.
-pub(super) fn break_lines(pl: &mut ParaLayout, env: &ParaEnv, mark_style: u32, level: Option<&Level>) {
+pub(super) fn break_lines(
+    pl: &mut ParaLayout,
+    env: &ParaEnv,
+    mark_style: u32,
+    level: Option<&Level>,
+) {
     let width = env.width.max(MIN_LINE_WIDTH);
-    let mirrored = pl.rp.bidi.then(|| mirrored_exclusions(env.exclusions, width));
+    let mirrored = pl
+        .rp
+        .bidi
+        .then(|| mirrored_exclusions(env.exclusions, width));
     let exclusions = mirrored.as_deref().unwrap_or(env.exclusions);
     let mut bk = Breaker::new(pl, (env, exclusions), mark_style, level);
     loop {
@@ -172,12 +187,29 @@ pub(super) fn break_lines(pl: &mut ParaLayout, env: &ParaEnv, mark_style: u32, l
 }
 
 impl<'e> Breaker<'e> {
-    fn new(pl: &ParaLayout, (env, exclusions): (&'e ParaEnv<'e>, &'e [Exclusion]), mark_style: u32, level: Option<&'e Level>) -> Self {
+    fn new(
+        pl: &ParaLayout,
+        (env, exclusions): (&'e ParaEnv<'e>, &'e [Exclusion]),
+        mark_style: u32,
+        level: Option<&'e Level>,
+    ) -> Self {
         let rp = pl.rp.clone();
         let width = env.width.max(MIN_LINE_WIDTH);
         let settings = &env.doc.settings;
-        let text_h = pl.styles.get(mark_style as usize).map(|st| st.ascent + st.descent);
-        let est_h = text_h.map(|h| h * if let LineSpacing::Multiple(m) = rp.line_spacing { m } else { 1.0 }).unwrap_or(14.0).max(1.0);
+        let text_h = pl
+            .styles
+            .get(mark_style as usize)
+            .map(|st| st.ascent + st.descent);
+        let est_h = text_h
+            .map(|h| {
+                h * if let LineSpacing::Multiple(m) = rp.line_spacing {
+                    m
+                } else {
+                    1.0
+                }
+            })
+            .unwrap_or(14.0)
+            .max(1.0);
         // EasyWriter engine-fidelity-3: from Word 2013's layout (compatibility mode 15) Multiple spacing's leading below the
         // text runs under a top-and-bottom object, and only the text keeps out of its area; older modes keep the whole line
         // out. Probe wrapline-15 (ef3_probes_docx.py): an Aptos 12 line with a top-and-bottom picture 14.5 pt below its top
@@ -185,7 +217,9 @@ impl<'e> Breaker<'e> {
         // mode the 1.16 line stays above only from 17 pt. Word page 388: the fixture's labels at 1.16 over pictures 16 pt
         // down. ponytail: square, tight and through wrapping keep the whole line, unprobed.
         let tb_h = match (rp.line_spacing, text_h) {
-            (LineSpacing::Multiple(m), Some(h)) if settings.compat_mode >= 15 && m > 1.0 => h.max(1.0),
+            (LineSpacing::Multiple(m), Some(h)) if settings.compat_mode >= 15 && m > 1.0 => {
+                h.max(1.0)
+            }
             _ => est_h,
         };
         Breaker {
@@ -198,11 +232,19 @@ impl<'e> Breaker<'e> {
             // After a style separator the first line starts where the text before it on the line ends.
             first_left: env.run_in.map_or(rp.indent_left + rp.indent_first, |r| r.x),
             default_tab: settings.default_tab,
-            hanging_at: if rp.indent_first < 0.0 { Some(rp.indent_left) } else { None },
-            shrink_spaces: rp.align == Align::Justify && settings.compat_mode >= ew_doc::COMPAT_MODE_CURRENT,
+            hanging_at: if rp.indent_first < 0.0 {
+                Some(rp.indent_left)
+            } else {
+                None
+            },
+            shrink_spaces: rp.align == Align::Justify
+                && settings.compat_mode >= ew_doc::COMPAT_MODE_CURRENT,
             tabs_past_right: settings.compat_mode >= ew_doc::COMPAT_MODE_CURRENT,
             expand_break: !settings.do_not_expand_shift_return,
-            zone: Some(settings.hyphenation_zone).filter(|z| z.is_finite() && *z >= 0.0).unwrap_or(HYPHENATION_ZONE).min(1584.0),
+            zone: Some(settings.hyphenation_zone)
+                .filter(|z| z.is_finite() && *z >= 0.0)
+                .unwrap_or(HYPHENATION_ZONE)
+                .min(1584.0),
             hyph_limit: settings.consecutive_hyphen_limit as usize,
             widths: word_widths(&pl.clusters, &pl.hyph_after),
             rtl_para: rp.bidi,
@@ -212,7 +254,11 @@ impl<'e> Breaker<'e> {
             tb_h,
             // Exact spacing fixes the table-contact boundary even when the mark has other metrics.
             // Keep the existing estimate for shapes and for non-exact spacing.
-            table_h: if let LineSpacing::Exactly(h) = rp.line_spacing { h } else { est_h },
+            table_h: if let LineSpacing::Exactly(h) = rp.line_spacing {
+                h
+            } else {
+                est_h
+            },
             rp,
             first_x0: None,
             hcache: Vec::new(),
@@ -233,9 +279,17 @@ impl<'e> Breaker<'e> {
 
     /// The left edge of the row's first span: the indent, behind a drop cap on its lines.
     fn row_left(&self, pl: &ParaLayout) -> f32 {
-        let lo = if self.first { self.first_left } else { self.rp.indent_left };
+        let lo = if self.first {
+            self.first_left
+        } else {
+            self.rp.indent_left
+        };
         match pl.drop_cap {
-            Some((_, dl, dw)) if dw > 0.0 && self.lines.len() < dl as usize && !self.drop_cap_below(pl) => self.first_left.max(self.rp.indent_left) + dw,
+            Some((_, dl, dw))
+                if dw > 0.0 && self.lines.len() < dl as usize && !self.drop_cap_below(pl) =>
+            {
+                self.first_left.max(self.rp.indent_left) + dw
+            }
             _ => lo,
         }
     }
@@ -251,7 +305,16 @@ impl<'e> Breaker<'e> {
         let mut guard = 0;
         loop {
             let lo = self.row_left(pl);
-            match row_spans(self.exclusions, self.top, (self.est_h, self.tb_h), self.table_h, lo, self.base_right).map(|mut spans| (spans.pop_front(), spans)) {
+            match row_spans(
+                self.exclusions,
+                self.top,
+                (self.est_h, self.tb_h),
+                self.table_h,
+                lo,
+                self.base_right,
+            )
+            .map(|mut spans| (spans.pop_front(), spans))
+            {
                 Ok((Some((a, b)), rest)) => {
                     let narrowed = !rest.is_empty() || a > lo || b < self.base_right;
                     self.row_rest = rest;
@@ -273,9 +336,17 @@ impl<'e> Breaker<'e> {
     /// The start of a line: its span, and the list label if it is the first.
     fn begin_line(&mut self, pl: &mut ParaLayout) -> Scan {
         let beside = !self.row_rest.is_empty() && self.lines.len() > self.row_first;
-        let row_lo = if self.first { self.first_left } else { self.rp.indent_left };
+        let row_lo = if self.first {
+            self.first_left
+        } else {
+            self.rp.indent_left
+        };
         let (left, right_edge, narrowed) = self.next_span(pl);
-        let x = if self.first { self.place_label(pl, left) } else { left };
+        let x = if self.first {
+            self.place_label(pl, left)
+        } else {
+            left
+        };
         Scan {
             left,
             right_edge,
@@ -291,7 +362,14 @@ impl<'e> Breaker<'e> {
             last_break: None,
             last_plain: None,
             word_from: left,
-            hyph_ok: self.hyph_limit == 0 || self.lines.iter().rev().take_while(|l| l.hyphen.is_some()).count() < self.hyph_limit,
+            hyph_ok: self.hyph_limit == 0
+                || self
+                    .lines
+                    .iter()
+                    .rev()
+                    .take_while(|l| l.hyphen.is_some())
+                    .count()
+                    < self.hyph_limit,
             end: LineEnd::Para,
             j: self.i,
             pending_tab: None,
@@ -304,7 +382,9 @@ impl<'e> Breaker<'e> {
     /// Place the label on the first line, `left` being the first-line indent. Returns where the
     /// text starts.
     fn place_label(&self, pl: &mut ParaLayout, left: f32) -> f32 {
-        let Some(lab) = pl.label.as_mut() else { return left };
+        let Some(lab) = pl.label.as_mut() else {
+            return left;
+        };
         // The number is aligned at the first-line indent: its left edge, centre or right edge.
         lab.x = match self.level.map(|l| l.align) {
             Some(Align::Center) => left - lab.width / 2.0,
@@ -316,12 +396,22 @@ impl<'e> Breaker<'e> {
             LevelSuffix::Tab => {
                 let t = next_tab(end, &self.rp.tabs, self.default_tab, self.hanging_at).pos;
                 // The level's own tab stop after the number, when it comes first.
-                match self.level.and_then(|l| l.tab).filter(|p| p.is_finite() && *p > end + 0.01) {
+                match self
+                    .level
+                    .and_then(|l| l.tab)
+                    .filter(|p| p.is_finite() && *p > end + 0.01)
+                {
                     Some(p) if p < t => p,
                     _ => t,
                 }
             }
-            LevelSuffix::Space => end + pl.styles.get(lab.style as usize).map(|s| s.size * 0.25).unwrap_or(3.0),
+            LevelSuffix::Space => {
+                end + pl
+                    .styles
+                    .get(lab.style as usize)
+                    .map(|s| s.size * 0.25)
+                    .unwrap_or(3.0)
+            }
             LevelSuffix::Nothing => end,
         }
     }
@@ -339,7 +429,15 @@ impl<'e> Breaker<'e> {
             // Nothing on this row: go below the first object that ends, as when no span is wide enough.
             self.exclusions
                 .iter()
-                .filter(|e| e.intersects_row(self.top, if e.top_bottom { self.tb_h } else { self.est_h }, self.table_h, sc.row_lo, self.base_right))
+                .filter(|e| {
+                    e.intersects_row(
+                        self.top,
+                        if e.top_bottom { self.tb_h } else { self.est_h },
+                        self.table_h,
+                        sc.row_lo,
+                        self.base_right,
+                    )
+                })
                 .map(|e| e.bottom)
                 .reduce(f32::min)
                 .unwrap_or(self.top + self.est_h)
@@ -353,14 +451,31 @@ impl<'e> Breaker<'e> {
             let xc = sc.x;
             resolve_tab(pl, &mut sc.pending_tab, &mut sc.xs, sc.c0, xc, &mut sc.x);
         }
-        if sc.j >= self.n && sc.end != LineEnd::Wrap && !matches!(sc.end, LineEnd::LineBreak | LineEnd::PageBreak | LineEnd::ColumnBreak) {
+        if sc.j >= self.n
+            && sc.end != LineEnd::Wrap
+            && !matches!(
+                sc.end,
+                LineEnd::LineBreak | LineEnd::PageBreak | LineEnd::ColumnBreak
+            )
+        {
             sc.end = LineEnd::Para;
         }
         let (c1, j, hyphen) = self.settle_clusters(pl, &mut sc);
         let v = self.measure(pl, (sc.c0, c1));
         self.align(pl, &mut sc, c1);
-        let start = pl.clusters.get(sc.c0).map(|c| c.start).unwrap_or(pl.text_len);
-        let stop = if c1 > sc.c0 { pl.clusters.get(c1 - 1).map(|c| c.end).unwrap_or(pl.text_len) } else { start };
+        let start = pl
+            .clusters
+            .get(sc.c0)
+            .map(|c| c.start)
+            .unwrap_or(pl.text_len);
+        let stop = if c1 > sc.c0 {
+            pl.clusters
+                .get(c1 - 1)
+                .map(|c| c.end)
+                .unwrap_or(pl.text_len)
+        } else {
+            start
+        };
         if self.first_x0.is_none() {
             self.first_x0 = sc.xs.first().copied();
         }
@@ -398,20 +513,45 @@ impl<'e> Breaker<'e> {
     /// The line's clusters up to `c1` (at least one, so the paragraph progresses) with an x each
     /// and the line's end, a hyphen after the last if it wrapped at a hyphenation point. Returns
     /// the end of the clusters, where the next line starts and the hyphen.
-    fn settle_clusters(&mut self, pl: &ParaLayout, sc: &mut Scan) -> (usize, usize, Option<(u32, u32, f32)>) {
+    fn settle_clusters(
+        &mut self,
+        pl: &ParaLayout,
+        sc: &mut Scan,
+    ) -> (usize, usize, Option<(u32, u32, f32)>) {
         let (c0, n) = (sc.c0, self.n);
         let c1 = sc.j.max(c0);
-        let (c1, j) = if c1 == c0 && c0 < n { (c0 + 1, c0 + 1) } else { (c1, sc.j) };
+        let (c1, j) = if c1 == c0 && c0 < n {
+            (c0 + 1, c0 + 1)
+        } else {
+            (c1, sc.j)
+        };
         while sc.xs.len() < c1 - c0 {
             let last = sc.xs.last().copied().unwrap_or(sc.line_start_x);
-            let adv = pl.clusters.get(c0 + sc.xs.len().saturating_sub(1)).map(|c| c.adv).unwrap_or(0.0);
-            sc.xs.push(if sc.xs.is_empty() { sc.line_start_x } else { last + adv });
+            let adv = pl
+                .clusters
+                .get(c0 + sc.xs.len().saturating_sub(1))
+                .map(|c| c.adv)
+                .unwrap_or(0.0);
+            sc.xs.push(if sc.xs.is_empty() {
+                sc.line_start_x
+            } else {
+                last + adv
+            });
         }
         sc.xs.truncate(c1 - c0);
-        let hyphen = (sc.end == LineEnd::Wrap && c1 > c0 && pl.hyph_after.binary_search(&((c1 - 1) as u32)).is_ok())
-            .then(|| pl.clusters.get(c1 - 1).map(|c| hyphen_glyph(pl, c.style, &mut self.hcache)))
-            .flatten();
-        let end_x = match (sc.xs.last(), c1.checked_sub(1).and_then(|k| pl.clusters.get(k))) {
+        let hyphen = (sc.end == LineEnd::Wrap
+            && c1 > c0
+            && pl.hyph_after.binary_search(&((c1 - 1) as u32)).is_ok())
+        .then(|| {
+            pl.clusters
+                .get(c1 - 1)
+                .map(|c| hyphen_glyph(pl, c.style, &mut self.hcache))
+        })
+        .flatten();
+        let end_x = match (
+            sc.xs.last(),
+            c1.checked_sub(1).and_then(|k| pl.clusters.get(k)),
+        ) {
             (Some(lx), Some(c)) => lx + c.adv + hyphen.map_or(0.0, |h| h.2),
             _ => sc.line_start_x,
         };
@@ -423,7 +563,15 @@ impl<'e> Breaker<'e> {
     /// tallest picture on it (which sits on the baseline).
     fn extents(&self, pl: &ParaLayout, (c0, c1): (usize, usize)) -> Extents {
         let rp = &self.rp;
-        let mut ex = Extents { asc: 0.0, desc: 0.0, obj_asc: 0.0, bar: 0.0, eq_a: 0.0, eq_d: 0.0, text: false };
+        let mut ex = Extents {
+            asc: 0.0,
+            desc: 0.0,
+            obj_asc: 0.0,
+            bar: 0.0,
+            eq_a: 0.0,
+            eq_d: 0.0,
+            text: false,
+        };
         let mut any = false;
         let dropped = pl.drop_cap.map_or(0, |d| d.0);
         for (k, c) in pl.clusters.get(c0..c1).into_iter().flatten().enumerate() {
@@ -432,14 +580,25 @@ impl<'e> Breaker<'e> {
             // Word for Windows with 9 pt text and 11–20 pt tabs, spaces and ideographic spaces.
             // Floating and hidden drawings have no inline extent; their anchor font takes no height.
             let anchor = matches!(c.kind, ClKind::Object(_)) && c.adv == 0.0 && c.obj_h == 0.0;
-            if matches!(c.kind, ClKind::Marker | ClKind::Space | ClKind::Tab) || anchor || c0 + k < dropped || pl.flat.binary_search(&(c0 + k)).is_ok() {
+            if matches!(c.kind, ClKind::Marker | ClKind::Space | ClKind::Tab)
+                || anchor
+                || c0 + k < dropped
+                || pl.flat.binary_search(&(c0 + k)).is_ok()
+            {
                 continue;
             }
-            let Some(st) = pl.styles.get(c.style as usize) else { continue };
+            let Some(st) = pl.styles.get(c.style as usize) else {
+                continue;
+            };
             // A picture sits on the baseline of its run: the line keeps that font's ascent
             // and descent, and grows above the baseline to fit a taller picture.
             let (a, d) = if matches!(c.kind, ClKind::Object(_)) && c.obj_h > 0.0 {
-                if pl.eq_fields.iter().any(|(k, _)| c.kind == ClKind::Object(*k)) || pl.tags.iter().any(|(k, _)| c.kind == ClKind::Object(*k)) {
+                if pl
+                    .eq_fields
+                    .iter()
+                    .any(|(k, _)| c.kind == ClKind::Object(*k))
+                    || pl.tags.iter().any(|(k, _)| c.kind == ClKind::Object(*k))
+                {
                     // EasyWriter: an EQ field's box takes what it reaches past the text, unscaled (`measure`).
                     (ex.eq_a, ex.eq_d) = (ex.eq_a.max(c.obj_h), ex.eq_d.max(c.obj_d));
                     ex.text = true;
@@ -447,10 +606,18 @@ impl<'e> Breaker<'e> {
                 } else if pl.maths.iter().any(|(k, _)| c.kind == ClKind::Object(*k)) {
                     // Exact spacing keeps the run's baseline; tall math may overflow the
                     // fixed line box without moving adjacent text up by its denominator.
-                    if matches!(rp.line_spacing, LineSpacing::Exactly(_)) { (st.ascent, st.descent) } else { (c.obj_h, c.obj_d) }
+                    if matches!(rp.line_spacing, LineSpacing::Exactly(_)) {
+                        (st.ascent, st.descent)
+                    } else {
+                        (c.obj_h, c.obj_d)
+                    }
                 } else {
                     ex.obj_asc = ex.obj_asc.max(c.obj_h);
-                    if pl.barcodes.iter().any(|(k, _)| c.kind == ClKind::Object(*k)) {
+                    if pl
+                        .barcodes
+                        .iter()
+                        .any(|(k, _)| c.kind == ClKind::Object(*k))
+                    {
                         ex.bar = ex.bar.max(c.obj_h);
                     }
                     (st.ascent, st.descent)
@@ -477,7 +644,15 @@ impl<'e> Breaker<'e> {
     /// The line's height, baseline and text extent.
     fn measure(&self, pl: &ParaLayout, range: (usize, usize)) -> Measure {
         let rp = &self.rp;
-        let Extents { mut asc, mut desc, obj_asc, bar, eq_a, eq_d, text } = self.extents(pl, range);
+        let Extents {
+            mut asc,
+            mut desc,
+            obj_asc,
+            bar,
+            eq_a,
+            eq_d,
+            text,
+        } = self.extents(pl, range);
         // The caret keeps to the line's own text; the line holds the text before it on the line too (after a style separator).
         let (own_asc, own_desc) = (asc, desc);
         if let Some(r) = self.run_in.filter(|_| self.first) {
@@ -488,7 +663,11 @@ impl<'e> Breaker<'e> {
         // engine-fidelity-3: under At least spacing the room comes out of what the minimum adds over the text, so the line
         // is the larger of the minimum and the text with the room (probe ef3_probes_docx.py eq: Aptos 12 at least 24 pt,
         // the fraction field `f(1,2)` takes no more than the 24 pt, the root field `r(3,x)` 27.5 pt as under single spacing; at least 12 pt as single).
-        let (over_a, over_d) = if matches!(rp.line_spacing, LineSpacing::Exactly(_)) { (0.0, 0.0) } else { ((eq_a - asc).max(0.0), (eq_d - desc).max(0.0)) };
+        let (over_a, over_d) = if matches!(rp.line_spacing, LineSpacing::Exactly(_)) {
+            (0.0, 0.0)
+        } else {
+            ((eq_a - asc).max(0.0), (eq_d - desc).max(0.0))
+        };
         let (over_a, over_d) = match rp.line_spacing {
             LineSpacing::AtLeast(v) if self.grid.is_none() => {
                 let slack = (v - (asc + desc).max(obj_asc)).max(0.0);
@@ -504,8 +683,19 @@ impl<'e> Breaker<'e> {
         let pic_desc = if text { desc } else { 0.0 };
         // engine-fidelity-3: so such a line's "text" ends at the picture's foot, and only the picture has to fit above the
         // bottom margin (Word page 367: a 60 pt 3-D picture ends 1 pt above it, the Multiple's share below it in the margin).
-        let (text_asc, text_desc) = (own_asc.max(obj_asc), if obj_asc > own_asc { if text { own_desc } else { 0.0 } } else { own_desc });
-        let text_pictures = if obj_asc > asc { obj_asc + pic_desc } else { 0.0 };
+        let (text_asc, text_desc) = (
+            own_asc.max(obj_asc),
+            if obj_asc > own_asc {
+                if text { own_desc } else { 0.0 }
+            } else {
+                own_desc
+            },
+        );
+        let text_pictures = if obj_asc > asc {
+            obj_asc + pic_desc
+        } else {
+            0.0
+        };
         let mut label_extra = 0.0;
         if self.first
             && let Some(lab) = &pl.label
@@ -516,7 +706,11 @@ impl<'e> Breaker<'e> {
                 label_extra = (lab.ascent - asc).max(0.0);
                 asc = asc.max(lab.ascent);
             } else {
-                for st in lab.runs.iter().filter_map(|r| pl.styles.get(r.style as usize)) {
+                for st in lab
+                    .runs
+                    .iter()
+                    .filter_map(|r| pl.styles.get(r.style as usize))
+                {
                     asc = asc.max(st.ascent);
                     desc = desc.max(st.descent);
                 }
@@ -527,7 +721,11 @@ impl<'e> Breaker<'e> {
         // 1.9pt in docxide-pdf's header fixtures case121/case123, where the descent is 3.3pt), and
         // no rule tried so far (none, only the text's descent) matched both; it needs Word probes.
         let natural = asc + desc;
-        let pictures = if obj_asc > asc { obj_asc + pic_desc } else { 0.0 };
+        let pictures = if obj_asc > asc {
+            obj_asc + pic_desc
+        } else {
+            0.0
+        };
         // EasyWriter: a picture that sets its line's height stands for Single there, and Multiple spacing adds its share of
         // the text's single line under it, as under text (Word probes at 1.16, 1.5 and 2 times, pictures 30 to 120 pt,
         // Aptos 12 and 24 pt and Calibri 11 pt: .smoke-data/word/fixture/walk/picline_docx.py). ponytail: multiples under
@@ -539,12 +737,22 @@ impl<'e> Breaker<'e> {
         // Document grid: the line takes whole line pitches, its text centred in them.
         let grid = self.grid.as_ref();
         let (height, centred) = match (rp.line_spacing, grid) {
-            (LineSpacing::Multiple(m), Some(g)) => ((g.snap_height(natural) * m).max(g.snap_height(pictures)), true),
-            (LineSpacing::AtLeast(v), Some(g)) => (g.snap_height(natural.max(pictures)).max(v), true),
+            (LineSpacing::Multiple(m), Some(g)) => (
+                (g.snap_height(natural) * m).max(g.snap_height(pictures)),
+                true,
+            ),
+            (LineSpacing::AtLeast(v), Some(g)) => {
+                (g.snap_height(natural.max(pictures)).max(v), true)
+            }
             // EasyWriter: Multiple spacing scales a DISPLAYBARCODE symbol's height as it scales text, and the text's descent
             // stays under it (the Word fixture's barcode lines at 1.16 lines: 84 pt symbols 100.7 pt apart, a 94.08 pt QR
             // 112.36 pt; docs/plans/engine/fidelity.md).
-            (LineSpacing::Multiple(m), None) => ((text_natural * m + label_extra).max(text_pictures + picture_extra).max(bar * m + desc), false),
+            (LineSpacing::Multiple(m), None) => (
+                (text_natural * m + label_extra)
+                    .max(text_pictures + picture_extra)
+                    .max(bar * m + desc),
+                false,
+            ),
             (LineSpacing::AtLeast(v), None) => (natural.max(text_pictures).max(v), false),
             (LineSpacing::Exactly(v), _) => (v, false),
         };
@@ -552,9 +760,16 @@ impl<'e> Breaker<'e> {
             let up = asc.max(obj_asc);
             self.top + ((height - up - desc) / 2.0).max(0.0) + up
         } else {
-            self.top + baseline_offset(rp.line_spacing, asc, height, desc).max(obj_asc.min(height - pic_desc))
+            self.top
+                + baseline_offset(rp.line_spacing, asc, height, desc)
+                    .max(obj_asc.min(height - pic_desc))
         };
-        Measure { height: height + over_a + over_d, baseline: baseline + over_a, text_asc, text_desc }
+        Measure {
+            height: height + over_a + over_d,
+            baseline: baseline + over_a,
+            text_asc,
+            text_desc,
+        }
     }
 
     /// Alignment / justification of the line (trailing spaces hang).
@@ -567,9 +782,15 @@ impl<'e> Breaker<'e> {
         let c0 = sc.c0;
         let content_end = content_end(pl, sc, c1);
         let slack = sc.ran_on.unwrap_or(sc.right_edge) - content_end;
-        let last_tab = (c0..c1).rev().find(|k| pl.clusters.get(*k).is_some_and(|c| c.kind == ClKind::Tab));
+        let last_tab = (c0..c1)
+            .rev()
+            .find(|k| pl.clusters.get(*k).is_some_and(|c| c.kind == ClKind::Tab));
         let align_from = last_tab.map(|k| k + 1).unwrap_or(c0);
-        let display = pl.displays.iter().find(|(ci, _)| *ci >= c0 && *ci < c1).map(|d| d.1);
+        let display = pl
+            .displays
+            .iter()
+            .find(|(ci, _)| *ci >= c0 && *ci < c1)
+            .map(|d| d.1);
         // After a style separator the line's text before this paragraph moves and stretches with it, unless a tab here ends
         // what the alignment moves.
         let lead = self.run_in.filter(|_| self.first && last_tab.is_none());
@@ -596,15 +817,23 @@ impl<'e> Breaker<'e> {
             }
         }
         // A line ending in a manual line break is stretched too, unless `doNotExpandShiftReturn` says not to.
-        let stretch_end = sc.end == LineEnd::Wrap || (sc.end == LineEnd::LineBreak && self.expand_break);
-        let justify = display.is_none() && ((rp.align == Align::Justify && stretch_end) || rp.align == Align::Distribute);
+        let stretch_end =
+            sc.end == LineEnd::Wrap || (sc.end == LineEnd::LineBreak && self.expand_break);
+        let justify = display.is_none()
+            && ((rp.align == Align::Justify && stretch_end) || rp.align == Align::Distribute);
         // A line that only fits with shrunk spaces is shrunk, the last line of the paragraph too.
         let shrink = display.is_none() && self.shrink_spaces && slack < 0.0 && last_tab.is_none();
         if shrink {
             shrink_line_spaces(pl, &mut sc.xs, c0, c1, content_end, slack);
         } else if justify && slack > 0.0 {
             let lead_spaces = lead.map_or(0, |r| r.spaces);
-            let per = justify_line(pl, &mut sc.xs, (c0, c1, align_from), (content_end, slack), (rp.align == Align::Distribute, lead_spaces));
+            let per = justify_line(
+                pl,
+                &mut sc.xs,
+                (c0, c1, align_from),
+                (content_end, slack),
+                (rp.align == Align::Distribute, lead_spaces),
+            );
             if lead.is_some() {
                 self.row_fix.1 = per;
             }
@@ -622,14 +851,25 @@ impl<'e> Breaker<'e> {
             let row_top = self.top;
             self.top += even_row(self.lines.get_mut(self.row_first..).unwrap_or_default());
             // EasyWriter engine-gaps-shapes: a text wrapping break clears every floating object the row ran beside.
-            if end == LineEnd::LineBreak && self.i > 0 && pl.clear_breaks.binary_search(&(self.i - 1)).is_ok() {
-                let below = self.exclusions.iter().filter(|e| e.top < self.top && e.bottom > row_top).map(|e| e.bottom).fold(self.top, f32::max);
+            if end == LineEnd::LineBreak
+                && self.i > 0
+                && pl.clear_breaks.binary_search(&(self.i - 1)).is_ok()
+            {
+                let below = self
+                    .exclusions
+                    .iter()
+                    .filter(|e| e.top < self.top && e.bottom > row_top)
+                    .map(|e| e.bottom)
+                    .fold(self.top, f32::max);
                 self.top = below;
             }
         }
         if self.i >= self.n {
             // A paragraph ending with a line break gets an empty last line.
-            if matches!(end, LineEnd::LineBreak | LineEnd::PageBreak | LineEnd::ColumnBreak) {
+            if matches!(
+                end,
+                LineEnd::LineBreak | LineEnd::PageBreak | LineEnd::ColumnBreak
+            ) {
                 self.empty_last_line(pl);
             }
             return true;
@@ -640,7 +880,11 @@ impl<'e> Breaker<'e> {
     fn empty_last_line(&mut self, pl: &ParaLayout) {
         let rp = &self.rp;
         let grid = self.grid.as_ref();
-        let (asc, desc) = pl.styles.get(self.mark_style as usize).map(|s| (s.ascent, s.descent)).unwrap_or((10.0, 3.0));
+        let (asc, desc) = pl
+            .styles
+            .get(self.mark_style as usize)
+            .map(|s| (s.ascent, s.descent))
+            .unwrap_or((10.0, 3.0));
         let natural = asc + desc;
         let h = match (rp.line_spacing, grid) {
             (LineSpacing::Multiple(m), Some(g)) => g.snap_height(natural) * m,
@@ -653,16 +897,32 @@ impl<'e> Breaker<'e> {
         // EasyWriter engine-fidelity-3: the empty line keeps out of floating objects as a line of text does (Word page 388:
         // the line after a label's line break goes below the top-and-bottom picture under the label).
         for _ in 0..50 {
-            match row_spans(self.exclusions, self.top, (self.est_h, self.tb_h), self.table_h, x0, self.base_right) {
+            match row_spans(
+                self.exclusions,
+                self.top,
+                (self.est_h, self.tb_h),
+                self.table_h,
+                x0,
+                self.base_right,
+            ) {
                 Err(below) if below > self.top => self.top = below,
                 _ => break,
             }
         }
-        let (x0, left, right) = if self.rtl_para { (width - x0, width - self.base_right, width - x0) } else { (x0, x0, self.base_right) };
+        let (x0, left, right) = if self.rtl_para {
+            (width - x0, width - self.base_right, width - x0)
+        } else {
+            (x0, x0, self.base_right)
+        };
         self.lines.push(Line {
             top: self.top,
             height: h,
-            baseline: self.top + if grid.is_some() { h - desc } else { baseline_offset(rp.line_spacing, asc, h, desc) },
+            baseline: self.top
+                + if grid.is_some() {
+                    h - desc
+                } else {
+                    baseline_offset(rp.line_spacing, asc, h, desc)
+                },
             text_asc: asc,
             text_desc: desc,
             c0: self.n,
@@ -696,8 +956,12 @@ impl<'e> Breaker<'e> {
         if self.drop_cap_below(pl) {
             // The letter takes its N lines alone and the text starts on the line after them; the letter sits on the line
             // above the text's first (Word page 99: T at 117.25, the text from 134.25).
-            let Some((nc, dl, _)) = pl.drop_cap else { return };
-            let Some(h) = self.lines.first().map(|l| l.height) else { return };
+            let Some((nc, dl, _)) = pl.drop_cap else {
+                return;
+            };
+            let Some(h) = self.lines.first().map(|l| l.height) else {
+                return;
+            };
             let shift = h * dl as f32;
             for l in &mut self.lines {
                 l.top += shift;
@@ -705,7 +969,12 @@ impl<'e> Breaker<'e> {
             }
             self.top += shift;
             for c in pl.clusters.get(..nc).unwrap_or(&[]).to_vec() {
-                for g in pl.glyphs.get_mut(c.g0 as usize..c.g1 as usize).into_iter().flatten() {
+                for g in pl
+                    .glyphs
+                    .get_mut(c.g0 as usize..c.g1 as usize)
+                    .into_iter()
+                    .flatten()
+                {
                     g.dy -= h;
                 }
             }
@@ -713,20 +982,44 @@ impl<'e> Breaker<'e> {
         }
         let rp = &self.rp;
         let lines = &self.lines;
-        let Some((nc, dl, dw)) = pl.drop_cap else { return };
-        let (Some(l0), Some(ln)) = (lines.first(), lines.get((dl as usize).min(lines.len()).saturating_sub(1))) else { return };
+        let Some((nc, dl, dw)) = pl.drop_cap else {
+            return;
+        };
+        let (Some(l0), Some(ln)) = (
+            lines.first(),
+            lines.get((dl as usize).min(lines.len()).saturating_sub(1)),
+        ) else {
+            return;
+        };
         let short = lines.len() < dl as usize;
-        let dy = if short { (dl as f32 - 1.0) * l0.height } else { ln.baseline - l0.baseline };
+        let dy = if short {
+            (dl as f32 - 1.0) * l0.height
+        } else {
+            ln.baseline - l0.baseline
+        };
         let lead = self.first_x0.unwrap_or(0.0) - self.first_left.max(rp.indent_left);
         // In margin, the letter's right edge stays the distance away from the text's edge.
-        let dx = if rp.drop_cap_margin { lead.max(0.0) + pl.drop_cap_w + rp.drop_cap_distance } else { dw.min(lead) };
+        let dx = if rp.drop_cap_margin {
+            lead.max(0.0) + pl.drop_cap_w + rp.drop_cap_distance
+        } else {
+            dw.min(lead)
+        };
         // Toward the start edge: left, or right (and from the letter's right edge) when mirrored.
-        let dx = if self.rtl_para { pl.drop_cap_w - dx } else { dx };
+        let dx = if self.rtl_para {
+            pl.drop_cap_w - dx
+        } else {
+            dx
+        };
         if short {
             self.top = self.top.max(l0.top + l0.height * dl as f32);
         }
         for c in pl.clusters.get(..nc).unwrap_or(&[]).to_vec() {
-            for g in pl.glyphs.get_mut(c.g0 as usize..c.g1 as usize).into_iter().flatten() {
+            for g in pl
+                .glyphs
+                .get_mut(c.g0 as usize..c.g1 as usize)
+                .into_iter()
+                .flatten()
+            {
                 g.dy -= dy;
                 g.dx -= dx;
             }
@@ -739,7 +1032,11 @@ impl<'e> Breaker<'e> {
         pl.row_fix = self.row_fix;
         pl.height = self.top;
         pl.lines = std::mem::take(&mut self.lines);
-        let label_shift = self.label_shifts.get(pl.label_line()).copied().unwrap_or(0.0);
+        let label_shift = self
+            .label_shifts
+            .get(pl.label_line())
+            .copied()
+            .unwrap_or(0.0);
         if let Some(lab) = pl.label.as_mut() {
             lab.x += label_shift;
             if self.rtl_para {
@@ -776,7 +1073,11 @@ fn content_end(pl: &ParaLayout, sc: &Scan, c1: usize) -> f32 {
     let mut content_end = sc.xs.last().copied().unwrap_or(sc.line_start_x);
     for k in (sc.c0..c1).rev() {
         match pl.clusters.get(k).map(|c| c.kind) {
-            Some(ClKind::Space) | Some(ClKind::Marker) | Some(ClKind::LineBreak) | Some(ClKind::PageBreak) | Some(ClKind::ColumnBreak) => {
+            Some(ClKind::Space)
+            | Some(ClKind::Marker)
+            | Some(ClKind::LineBreak)
+            | Some(ClKind::PageBreak)
+            | Some(ClKind::ColumnBreak) => {
                 content_end = sc.xs.get(k - sc.c0).copied().unwrap_or(content_end);
             }
             _ => {
@@ -802,7 +1103,10 @@ fn justify_line(
 ) -> f32 {
     // Spaces inside the content (after the last tab).
     let spaces: Vec<usize> = (align_from..c1)
-        .filter(|k| pl.clusters.get(*k).is_some_and(|c| c.kind == ClKind::Space) && xs.get(k - c0).copied().unwrap_or(f32::MAX) < content_end - 0.01)
+        .filter(|k| {
+            pl.clusters.get(*k).is_some_and(|c| c.kind == ClKind::Space)
+                && xs.get(k - c0).copied().unwrap_or(f32::MAX) < content_end - 0.01
+        })
         .collect();
     if distribute || spaces.len() + lead == 0 {
         let cnt = (c1 - align_from).saturating_sub(1).max(1) as f32;
@@ -841,10 +1145,19 @@ impl Scan {
 
     /// Put the cluster at `j` on the line. True when the line ends here.
     fn step(&mut self, bk: &mut Breaker, pl: &mut ParaLayout) -> bool {
-        let Some(c) = pl.clusters.get(self.j).cloned() else { return true };
+        let Some(c) = pl.clusters.get(self.j).cloned() else {
+            return true;
+        };
         match c.kind {
             ClKind::LineBreak | ClKind::PageBreak | ClKind::ColumnBreak => {
-                resolve_tab(pl, &mut self.pending_tab, &mut self.xs, self.c0, self.x, &mut self.x);
+                resolve_tab(
+                    pl,
+                    &mut self.pending_tab,
+                    &mut self.xs,
+                    self.c0,
+                    self.x,
+                    &mut self.x,
+                );
                 self.xs.push(self.x);
                 self.end = match c.kind {
                     ClKind::LineBreak => LineEnd::LineBreak,
@@ -863,12 +1176,28 @@ impl Scan {
     fn tab(&mut self, bk: &mut Breaker, pl: &mut ParaLayout) -> bool {
         let j = self.j;
         self.has_tab = true;
-        resolve_tab(pl, &mut self.pending_tab, &mut self.xs, self.c0, self.x, &mut self.x);
+        resolve_tab(
+            pl,
+            &mut self.pending_tab,
+            &mut self.xs,
+            self.c0,
+            self.x,
+            &mut self.x,
+        );
         let rp = &bk.rp;
-        let ptab = pl.ptabs.iter().find(|t| t.0 == j).map(|&(_, a, b, l)| ptab_stop(a, b, l, bk.width, (rp.indent_left, rp.indent_right)));
-        let mut stop = ptab.unwrap_or_else(|| next_tab(self.x, &rp.tabs, bk.default_tab, bk.hanging_at));
+        let ptab =
+            pl.ptabs.iter().find(|t| t.0 == j).map(|&(_, a, b, l)| {
+                ptab_stop(a, b, l, bk.width, (rp.indent_left, rp.indent_right))
+            });
+        let mut stop =
+            ptab.unwrap_or_else(|| next_tab(self.x, &rp.tabs, bk.default_tab, bk.hanging_at));
         // A stop of the paragraph's own past the right indent. A default stop there still wraps (below).
-        let own = ptab.is_none() && stop.pos > self.right_edge + 0.01 && rp.tabs.iter().any(|t| t.pos == stop.pos && t.align == stop.align);
+        let own = ptab.is_none()
+            && stop.pos > self.right_edge + 0.01
+            && rp
+                .tabs
+                .iter()
+                .any(|t| t.pos == stop.pos && t.align == stop.align);
         if own && bk.tabs_past_right {
             // EasyWriter engine-fidelity-5 and engine-fixes-layout, as Word 2013 and later place it (probes tabs_docx.py and
             // efl_tabs_docx.py): a stop short of the column's edge is kept and its line runs into the margin up to that edge (a
@@ -876,10 +1205,18 @@ impl Scan {
             // decimal stop acts as a right stop on the right indent (a right stop at 487 pt right-aligns on the 451.3 pt
             // margin, or on a 144 pt right indent) and a left stop wraps (below).
             match stop.align {
-                TabAlign::Left | TabAlign::Right | TabAlign::Center | TabAlign::Decimal if stop.pos < bk.width - 0.01 && !self.narrowed => {
+                TabAlign::Left | TabAlign::Right | TabAlign::Center | TabAlign::Decimal
+                    if stop.pos < bk.width - 0.01 && !self.narrowed =>
+                {
                     self.right_edge = bk.width
                 }
-                TabAlign::Right | TabAlign::Center | TabAlign::Decimal => stop = TabStop { pos: self.right_edge, align: TabAlign::Right, leader: stop.leader },
+                TabAlign::Right | TabAlign::Center | TabAlign::Decimal => {
+                    stop = TabStop {
+                        pos: self.right_edge,
+                        align: TabAlign::Right,
+                        leader: stop.leader,
+                    }
+                }
                 _ => {}
             }
         } else if own && !self.narrowed {
@@ -953,7 +1290,9 @@ impl Scan {
             let room = pl.clusters.get(tj).map(|t| t.adv).unwrap_or(0.0);
             match stop.align {
                 TabAlign::Right | TabAlign::Decimal => room >= advance,
-                TabAlign::Center => room >= advance / 2.0 && self.x + advance / 2.0 <= self.right_edge + 0.01,
+                TabAlign::Center => {
+                    room >= advance / 2.0 && self.x + advance / 2.0 <= self.right_edge + 0.01
+                }
                 _ => false,
             }
         })
@@ -973,7 +1312,10 @@ impl Scan {
         let advance = pl.atomic_advance(j);
         let absorbs = self.absorbs(pl, advance);
         let shrink = if bk.shrink_spaces && !self.has_tab {
-            space_room(self.space_w, self.x + advance - pl.auto_space_after(j) - self.word_from)
+            space_room(
+                self.space_w,
+                self.x + advance - pl.auto_space_after(j) - self.word_from,
+            )
         } else {
             0.0
         };
@@ -981,7 +1323,10 @@ impl Scan {
             || self.x + advance - pl.auto_space_after(j) <= self.right_edge + shrink + 0.01
             || c.kind == ClKind::Space
             || c.kind == ClKind::Marker;
-        if !fits && pl.is_edit_boundary(c.start) && (c0..j).any(|k| pl.clusters.get(k).is_some_and(takes_room)) {
+        if !fits
+            && pl.is_edit_boundary(c.start)
+            && (c0..j).any(|k| pl.clusters.get(k).is_some_and(takes_room))
+        {
             self.wrap(bk, pl);
             return true;
         }
@@ -1004,7 +1349,9 @@ impl Scan {
 
     /// Text after a decimal/centre/right tab shifts as it grows.
     fn shift_pending_tab(&mut self, pl: &mut ParaLayout) {
-        let Some((tj, stop, tx)) = self.pending_tab else { return };
+        let Some((tj, stop, tx)) = self.pending_tab else {
+            return;
+        };
         let seg_w = self.x - tx;
         let shift = match stop.align {
             TabAlign::Right => stop.pos - tx - seg_w,
@@ -1032,11 +1379,20 @@ impl Scan {
     /// starts a new one.
     fn end_display(&mut self, pl: &ParaLayout, n: usize) {
         self.j += 1;
-        while self.j < n && pl.clusters.get(self.j).is_some_and(|c| c.kind == ClKind::Marker) {
+        while self.j < n
+            && pl
+                .clusters
+                .get(self.j)
+                .is_some_and(|c| c.kind == ClKind::Marker)
+        {
             self.xs.push(self.x);
             self.j += 1;
         }
-        self.end = if self.j >= n { LineEnd::Para } else { LineEnd::Wrap };
+        self.end = if self.j >= n {
+            LineEnd::Para
+        } else {
+            LineEnd::Wrap
+        };
     }
 
     /// The cluster (already on the line) is followed by a break opportunity, or a hyphenation point.
@@ -1045,10 +1401,18 @@ impl Scan {
         if pl.hyph_after.binary_search(&(j as u32)).is_err() {
             self.last_break = Some(j);
             self.last_plain = Some((j, self.x));
-            self.word_from = if c.kind == ClKind::Space { self.x - c.adv } else { self.x };
+            self.word_from = if c.kind == ClKind::Space {
+                self.x - c.adv
+            } else {
+                self.x
+            };
         } else if self.hyph_ok
-            && !pl.clusters.get(j + 1).is_some_and(|n| n.kind == ClKind::Text && n.g1 <= n.g0)
-            && self.x + hyphen_glyph(pl, c.style, &mut bk.hcache).2 <= self.right_edge + shrink + 0.01
+            && !pl
+                .clusters
+                .get(j + 1)
+                .is_some_and(|n| n.kind == ClKind::Text && n.g1 <= n.g0)
+            && self.x + hyphen_glyph(pl, c.style, &mut bk.hcache).2
+                <= self.right_edge + shrink + 0.01
         {
             self.last_break = Some(j);
         }
@@ -1072,7 +1436,8 @@ impl Scan {
             self.xs.truncate(b + 1 - c0);
             self.j = b + 1;
             // Recompute x for the kept clusters.
-            self.x = self.xs.last().copied().unwrap_or(self.line_start_x) + pl.clusters.get(b).map(|c| c.adv).unwrap_or(0.0);
+            self.x = self.xs.last().copied().unwrap_or(self.line_start_x)
+                + pl.clusters.get(b).map(|c| c.adv).unwrap_or(0.0);
         } else {
             self.break_long_word(bk, pl);
         }
@@ -1098,15 +1463,32 @@ impl Scan {
     fn break_long_word(&mut self, bk: &Breaker, pl: &ParaLayout) {
         let (c0, j) = (self.c0, self.j);
         let full = bk.base_right - self.row_lo;
-        self.skip = self.narrowed && bk.skipped < 50 && bk.widths.get(c0).is_some_and(|w| *w <= full + 0.01);
+        self.skip = self.narrowed
+            && bk.skipped < 50
+            && bk.widths.get(c0).is_some_and(|w| *w <= full + 0.01);
         // Never split a ligature's letters or a grapheme's drawing segments across
         // lines: back up to their first segment (unless it starts the line).
-        let glyphless = |k: usize| pl.clusters.get(k).is_some_and(|c| c.kind == ClKind::Text && c.g1 <= c.g0);
+        let glyphless = |k: usize| {
+            pl.clusters
+                .get(k)
+                .is_some_and(|c| c.kind == ClKind::Text && c.g1 <= c.g0)
+        };
         let mut b = j;
-        while b > c0 + 1 && (glyphless(b) || pl.clusters.get(b).is_some_and(|c| !pl.is_edit_boundary(c.start))) {
+        while b > c0 + 1
+            && (glyphless(b)
+                || pl
+                    .clusters
+                    .get(b)
+                    .is_some_and(|c| !pl.is_edit_boundary(c.start)))
+        {
             b -= 1;
         }
-        while b > c0 && pl.clusters.get(b).is_some_and(|c| !pl.is_edit_boundary(c.start)) {
+        while b > c0
+            && pl
+                .clusters
+                .get(b)
+                .is_some_and(|c| !pl.is_edit_boundary(c.start))
+        {
             b -= 1;
         }
         if b < j
@@ -1140,9 +1522,24 @@ fn baseline_offset(spacing: LineSpacing, asc: f32, height: f32, desc: f32) -> f3
 /// The spans of a row at `top` (about `h` tall) between `lo` and `hi` that text can use around
 /// the exclusions, left to right (Square wrapping uses both sides of an object). `Err(y)`: none
 /// here, try again at `y` (below what's in the way).
-fn row_spans(exclusions: &[Exclusion], top: f32, (h, tb_h): (f32, f32), table_h: f32, lo: f32, hi: f32) -> Result<VecDeque<(f32, f32)>, f32> {
-    let here: Vec<&Exclusion> = exclusions.iter().filter(|e| e.intersects_row(top, if e.top_bottom { tb_h } else { h }, table_h, lo, hi)).collect();
-    if let Some(below) = here.iter().filter(|e| e.top_bottom).map(|e| e.bottom).reduce(f32::max) {
+fn row_spans(
+    exclusions: &[Exclusion],
+    top: f32,
+    (h, tb_h): (f32, f32),
+    table_h: f32,
+    lo: f32,
+    hi: f32,
+) -> Result<VecDeque<(f32, f32)>, f32> {
+    let here: Vec<&Exclusion> = exclusions
+        .iter()
+        .filter(|e| e.intersects_row(top, if e.top_bottom { tb_h } else { h }, table_h, lo, hi))
+        .collect();
+    if let Some(below) = here
+        .iter()
+        .filter(|e| e.top_bottom)
+        .map(|e| e.bottom)
+        .reduce(f32::max)
+    {
         return Err(below);
     }
     // What each object takes of the row: its whole area, or (Tight, Through) the stretches its
@@ -1152,10 +1549,19 @@ fn row_spans(exclusions: &[Exclusion], top: f32, (h, tb_h): (f32, f32), table_h:
         let first = taken.len();
         match &e.contour {
             None => taken.push((e.left, e.right, e.bottom)),
-            Some(c) => taken.extend(c.occupied(top - e.top, top + h - e.top).into_iter().map(|(a, b)| (a + e.left, b + e.left, e.bottom))),
+            Some(c) => taken.extend(
+                c.occupied(top - e.top, top + h - e.top)
+                    .into_iter()
+                    .map(|(a, b)| (a + e.left, b + e.left, e.bottom)),
+            ),
         }
         // Text on one side only: the object's other side of the row is taken too.
-        let Some(mine) = taken.get(first..).filter(|t| !t.is_empty() && !e.side.is_both()) else { continue };
+        let Some(mine) = taken
+            .get(first..)
+            .filter(|t| !t.is_empty() && !e.side.is_both())
+        else {
+            continue;
+        };
         let left = mine.iter().map(|t| t.0).fold(f32::INFINITY, f32::min);
         let right = mine.iter().map(|t| t.1).fold(f32::NEG_INFINITY, f32::max);
         let text_left = match e.side {
@@ -1165,7 +1571,11 @@ fn row_spans(exclusions: &[Exclusion], top: f32, (h, tb_h): (f32, f32), table_h:
             _ => left - lo >= hi - right,
         };
         taken.truncate(first);
-        taken.push(if text_left { (left, hi.max(right), e.bottom) } else { (lo.min(left), right, e.bottom) });
+        taken.push(if text_left {
+            (left, hi.max(right), e.bottom)
+        } else {
+            (lo.min(left), right, e.bottom)
+        });
     }
     taken.retain(|(l, r, _)| *r > lo && *l < hi);
     if taken.is_empty() {
@@ -1175,7 +1585,13 @@ fn row_spans(exclusions: &[Exclusion], top: f32, (h, tb_h): (f32, f32), table_h:
     for &(left, right, _) in &taken {
         spans = spans
             .into_iter()
-            .flat_map(|(a, b)| if right <= a || left >= b { vec![(a, b)] } else { vec![(a, left.min(b)), (right.max(a), b)] })
+            .flat_map(|(a, b)| {
+                if right <= a || left >= b {
+                    vec![(a, b)]
+                } else {
+                    vec![(a, left.min(b)), (right.max(a), b)]
+                }
+            })
             .collect();
     }
     spans.retain(|(a, b)| b - a >= MIN_SPAN);

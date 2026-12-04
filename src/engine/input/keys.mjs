@@ -95,6 +95,7 @@ export const BINDS = {
 // text binding it shadows (Ctrl+Shift+E Align centre), as in the DOM editor. Global and editor bindings stay in the list so a chord
 // the app owns (Ctrl+S, Ctrl+F) never falls through to a fixed key; actions.js handles those before this listener.
 const RANK = { document: 0, text: 1, editor: 2, global: 3 };
+export const APP_CHORDS = new Set(['Ctrl+Space', 'Ctrl+Tab']);
 
 /** A Word binding's context (keymap.mjs `when`) that limits where it holds; 'window' and none hold everywhere in the text. */
 const whenOf = (d) => d.rows?.[0]?.when;
@@ -116,7 +117,7 @@ export function createKeymap({ defs, among, chordOf, isMac, tool = () => null, h
   const whens = [...new Set(ranked.filter(limited).map(whenOf))];
   return (e) => {
     const chord = chordOf(e);
-    if (!chord) return null;
+    if (!chord || APP_CHORDS.has(chord)) return null;
     const off = new Set(whens.filter((w) => !holds(w)));
     const bound = among(off.size ? ids.filter((id) => !off.has(whenOf(word.get(id) ?? {}))) : ids, e);
     if (bound) {

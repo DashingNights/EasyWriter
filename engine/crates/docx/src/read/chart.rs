@@ -9,6 +9,8 @@
 use std::f64::consts::{FRAC_PI_2, TAU};
 
 use ew_doc::graphic::{GraphicItem, PathSeg, TextAlign};
+#[cfg(test)]
+use ew_doc::numfmt::{category_text, excel_stamp};
 use ew_doc::para::ShapeKind;
 use ew_doc::props::Rgb;
 
@@ -17,7 +19,7 @@ use crate::units::{int, measure};
 use crate::xml::El;
 
 mod canvas;
-mod format;
+mod convert;
 mod model;
 mod parse;
 mod plot;
@@ -27,11 +29,10 @@ mod polar;
 use canvas::SWATCH;
 pub(super) use canvas::text_w;
 use canvas::{Rect, clip_text, legend, text};
-#[cfg(test)]
-use format::{civil, excel_stamp, format_value};
+pub use convert::{Stays, WordChart, word_chart};
 use model::{Axis, Grouping, Kind, Pos, Series};
 #[cfg(test)]
-use parse::{axis, category_text, labels, numbers};
+use parse::{axis, labels, numbers};
 use parse::{read_series, text_size, title_of};
 #[cfg(test)]
 use plot::{Scale, narrow, nice_scale};
@@ -70,8 +71,8 @@ const GAP: f32 = 4.0;
 /// Default width of a line series, points (Word's 2.25 pt).
 const LINE_W: f32 = 2.25;
 const TEXT: Rgb = Rgb(0x59, 0x59, 0x59);
-const GRID: Rgb = Rgb(0xD9, 0xD9, 0xD9);
-const AXIS: Rgb = Rgb(0xBF, 0xBF, 0xBF);
+const GRID: Rgb = Rgb(0xd9, 0xd9, 0xd9);
+const AXIS: Rgb = Rgb(0xbf, 0xbf, 0xbf);
 
 /// Items for a chart part, sized `w` x `h` points: a placeholder when only unsupported chart
 /// types are in it, empty when there's nothing to draw.
@@ -85,7 +86,12 @@ pub(crate) fn chart_items(space: &El, theme: &[Rgb], w: f32, h: f32) -> Vec<Grap
         return out;
     };
     backdrop(&mut out, space, theme, w, h);
-    let mut area = Rect { x: PAD, y: PAD, w: (w - 2.0 * PAD).max(1.0), h: (h - 2.0 * PAD).max(1.0) };
+    let mut area = Rect {
+        x: PAD,
+        y: PAD,
+        w: (w - 2.0 * PAD).max(1.0),
+        h: (h - 2.0 * PAD).max(1.0),
+    };
     if let Some(t) = &chart.title {
         let a = title_block(&mut out, t, area);
         if !chart.title_overlay {
@@ -96,7 +102,12 @@ pub(crate) fn chart_items(space: &El, theme: &[Rgb], w: f32, h: f32) -> Vec<Grap
         // Word lists bar series in the order they are drawn: reversed for clustered horizontal bars
         // and for stacked columns with a vertical legend.
         let vertical = matches!(pos, Pos::Left | Pos::Right);
-        let reverse = chart.kind == Kind::Bar && if chart.horizontal { !chart.stacked() } else { chart.stacked() && vertical };
+        let reverse = chart.kind == Kind::Bar
+            && if chart.horizontal {
+                !chart.stacked()
+            } else {
+                chart.stacked() && vertical
+            };
         let mut entries = chart.legend_entries();
         if reverse {
             entries.reverse();
@@ -127,8 +138,24 @@ pub(crate) fn chart_items(space: &El, theme: &[Rgb], w: f32, h: f32) -> Vec<Grap
 /// The title at the top of `area`; returns the room left under it.
 fn title_block(out: &mut Vec<GraphicItem>, t: &str, area: Rect) -> Rect {
     let lh = TITLE_SIZE * LINE;
-    text(out, Rect { x: area.x, y: area.y, w: area.w, h: lh }, t, TITLE_SIZE, TextAlign::Center, true);
-    Rect { y: area.y + lh + PAD, h: (area.h - lh - PAD).max(1.0), ..area }
+    text(
+        out,
+        Rect {
+            x: area.x,
+            y: area.y,
+            w: area.w,
+            h: lh,
+        },
+        t,
+        TITLE_SIZE,
+        TextAlign::Center,
+        true,
+    );
+    Rect {
+        y: area.y + lh + PAD,
+        h: (area.h - lh - PAD).max(1.0),
+        ..area
+    }
 }
 
 /// A chart whose plot area holds only chart types EasyWriter doesn't draw (stock, bubble…): its
@@ -136,23 +163,52 @@ fn title_block(out: &mut Vec<GraphicItem>, t: &str, area: Rect) -> Rect {
 /// space. Nothing when the plot area has no chart type at all, or a supported one with nothing
 /// to draw.
 fn placeholder(out: &mut Vec<GraphicItem>, space: &El, theme: &[Rgb], w: f32, h: f32) {
-    let Some(chart) = space.child("c:chart") else { return };
-    let Some(plot) = chart.child("c:plotArea") else { return };
+    let Some(chart) = space.child("c:chart") else {
+        return;
+    };
+    let Some(plot) = chart.child("c:plotArea") else {
+        return;
+    };
     if plot.els().any(|e| Kind::of(&e.name).is_some()) {
         return;
     }
-    let Some(ty) = plot.els().find(|e| e.name.ends_with("Chart")) else { return };
+    let Some(ty) = plot.els().find(|e| e.name.ends_with("Chart")) else {
+        return;
+    };
     backdrop(out, space, theme, w, h);
-    out.push(GraphicItem::Shape { rect: [0.0, 0.0, w, h], kind: ShapeKind::Rectangle, fill: None, stroke: Some(AXIS), stroke_width: 0.75 });
-    let mut area = Rect { x: PAD, y: PAD, w: (w - 2.0 * PAD).max(1.0), h: (h - 2.0 * PAD).max(1.0) };
+    out.push(GraphicItem::Shape {
+        rect: [0.0, 0.0, w, h],
+        kind: ShapeKind::Rectangle,
+        fill: None,
+        stroke: Some(AXIS),
+        stroke_width: 0.75,
+    });
+    let mut area = Rect {
+        x: PAD,
+        y: PAD,
+        w: (w - 2.0 * PAD).max(1.0),
+        h: (h - 2.0 * PAD).max(1.0),
+    };
     if let Some(t) = title_of(chart, &read_series(ty, false, theme)) {
         area = title_block(out, &t, area);
     }
     let size = text_size(space);
     let lh = size * LINE;
     let msg = format!("{} (not supported yet)", unsupported_name(&ty.name));
-    let line = Rect { x: area.x, y: area.y + ((area.h - lh) / 2.0).max(0.0), w: area.w, h: lh };
-    text(out, line, &clip_text(&msg, area.w, size), size, TextAlign::Center, false);
+    let line = Rect {
+        x: area.x,
+        y: area.y + ((area.h - lh) / 2.0).max(0.0),
+        w: area.w,
+        h: lh,
+    };
+    text(
+        out,
+        line,
+        &clip_text(&msg, area.w, size),
+        size,
+        TextAlign::Center,
+        false,
+    );
 }
 
 /// What a placeholder calls a chart type element EasyWriter doesn't draw.

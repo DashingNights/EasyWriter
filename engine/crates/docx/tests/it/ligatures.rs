@@ -22,7 +22,8 @@ fn package(defaults: &str, style: &str, run: &str) -> Vec<u8> {
         ("word/document.xml", document.as_str()),
         ("word/styles.xml", styles.as_str()),
     ] {
-        z.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        z.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
         z.write_all(data.as_bytes()).unwrap();
     }
     z.finish().unwrap().into_inner()
@@ -41,13 +42,29 @@ fn lig(name: &str) -> Option<Ligatures> {
 #[test]
 fn ligatures_in_defaults_styles_and_runs_survive_saving() {
     let el = |v: &str| format!(r#"<w14:ligatures w14:val="{v}"/>"#);
-    let bytes = package(&el("standardContextual"), &el("none"), &el("historicalDiscretional"));
+    let bytes = package(
+        &el("standardContextual"),
+        &el("none"),
+        &el("historicalDiscretional"),
+    );
     let mut d = ew_docx::read(&bytes).unwrap();
     for generation in 0..3 {
-        assert_eq!(d.styles.default_chr.ligatures, lig("standardContextual"), "defaults, generation {generation}");
-        assert_eq!(d.styles.get("Fancy").and_then(|s| s.chr.ligatures), lig("none"), "style, generation {generation}");
+        assert_eq!(
+            d.styles.default_chr.ligatures,
+            lig("standardContextual"),
+            "defaults, generation {generation}"
+        );
+        assert_eq!(
+            d.styles.get("Fancy").and_then(|s| s.chr.ligatures),
+            lig("none"),
+            "style, generation {generation}"
+        );
         let run = &paragraph(&d).runs[0].props;
-        assert_eq!(run.ligatures, lig("historicalDiscretional"), "run, generation {generation}");
+        assert_eq!(
+            run.ligatures,
+            lig("historicalDiscretional"),
+            "run, generation {generation}"
+        );
         assert_eq!(run.text_effects, None, "not read as a WordArt effect");
         d = ew_docx::read(&ew_docx::write(&d).unwrap()).unwrap();
     }

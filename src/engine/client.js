@@ -18,7 +18,7 @@ import { startFonts } from './fonts/index.mjs';
 
 /** The calls that pass their arguments through as they are. Pages show as tiles (host.call('want'), the 'tiles' event); open,
  * pdf and print are SessionClient's own. */
-const CALLS = ['save', 'rev', 'pages', 'hit', 'caret', 'rects', 'move', 'select', 'selection', 'exec', 'execMany', 'execAs', 'query',
+const CALLS = ['save', 'saveEncrypted', 'previewPng', 'openWithPassword', 'getDocPrefs', 'setDocPrefs', 'paint', 'rev', 'pages', 'hit', 'caret', 'rects', 'move', 'select', 'selection', 'exec', 'execMany', 'execAs', 'query',
   'state', 'format', 'insertText', 'deleteBackward', 'deleteForward', 'compose', 'commit', 'undo', 'redo', 'text', 'copy',
   'paste', 'pasteFrom', 'frames', 'addFont', 'blocks', 'locate', 'posAt', 'missingFonts', 'steps', 'stats', 'layoutDigest', 'ahead',
   'settled', 'saveHistory', 'openHistory', 'quiet'];
@@ -149,6 +149,11 @@ export class EngineHost {
    * waits behind a PDF export. */
   convert(model, kind, steps = null) {
     return this.helper().call('convert', [model, kind, steps], [model.buffer]);
+  }
+
+  /** Whether `bytes` is an encrypted Office package. */
+  isEncrypted(bytes) {
+    return this.call('isEncrypted', [bytes]);
   }
 
   /** Whether the helper worker is running. */

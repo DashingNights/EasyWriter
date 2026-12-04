@@ -2,20 +2,22 @@
 
 use ew_doc::effects::ShapeEffects;
 use ew_doc::fill::{Fill, GradientFlip, GradientKind, PathShape};
-use ew_doc::para::{AltText, Anchor, Float, NoteKind, ShapeKind, Wrap};
+use ew_doc::para::{AltText, Anchor, Float, NoteKind, Wrap};
 use ew_doc::props::{CharProps, PropChange, Rgb, TextColor};
 use ew_doc::section::{LineNumberRestart, NoteProps, SectionProps, SectionStart};
 use ew_doc::table::Table;
 use ew_doc::{Block, Blocks, InlineObject, Paragraph, RevisionKind};
 
-use super::props::{ChangeAttrs, borders, open_change, ppr_inner, rpr, rpr_inner, tblpr, tcpr, trpr};
+use super::props::{
+    ChangeAttrs, borders, open_change, ppr_inner, rpr, rpr_inner, tblpr, tcpr, trpr,
+};
 use super::{PartRels, Writer};
 use crate::package::rt;
 use crate::units::{emu, n, twips};
 use crate::xml::W;
 
 mod blocks;
-mod drawing;
+pub(crate) mod drawing;
 mod field;
 mod object;
 mod para;

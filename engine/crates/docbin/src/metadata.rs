@@ -5,7 +5,9 @@ use ew_doc::CoreProps;
 
 const MAX_STREAM: u64 = 2 << 20;
 const MAX_STRING: usize = 64 << 10;
-const SUMMARY_FMTID: &[u8] = &[0xe0, 0x85, 0x9f, 0xf2, 0xf9, 0x4f, 0x68, 0x10, 0xab, 0x91, 0x08, 0x00, 0x2b, 0x27, 0xb3, 0xd9];
+const SUMMARY_FMTID: &[u8] = &[
+    0xe0, 0x85, 0x9f, 0xf2, 0xf9, 0x4f, 0x68, 0x10, 0xab, 0x91, 0x08, 0x00, 0x2b, 0x27, 0xb3, 0xd9,
+];
 
 pub(crate) fn read(comp: &mut ew_doc::cfb_file::Compound<'_>) -> Option<CoreProps> {
     let bytes = comp.read("/\u{5}SummaryInformation", MAX_STREAM).ok()?;
@@ -16,11 +18,16 @@ pub(crate) fn read(comp: &mut ew_doc::cfb_file::Compound<'_>) -> Option<CoreProp
 }
 
 fn u32_at(bytes: &[u8], offset: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(bytes.get(offset..offset.checked_add(4)?)?.try_into().ok()?))
+    Some(u32::from_le_bytes(
+        bytes.get(offset..offset.checked_add(4)?)?.try_into().ok()?,
+    ))
 }
 
 fn parse(bytes: &[u8]) -> Option<CoreProps> {
-    if bytes.get(..2)? != [0xfe, 0xff] || bytes.get(28..44)? != SUMMARY_FMTID || u32_at(bytes, 24)? < 1 {
+    if bytes.get(..2)? != [0xfe, 0xff]
+        || bytes.get(28..44)? != SUMMARY_FMTID
+        || u32_at(bytes, 24)? < 1
+    {
         return None;
     }
     if u16::from_le_bytes(bytes.get(2..4)?.try_into().ok()?) > 1 {
@@ -41,7 +48,12 @@ fn parse(bytes: &[u8]) -> Option<CoreProps> {
     // Offsets are relative to the property set. Bound each value by the next property so a
     // forged string length cannot read another property's bytes as part of the title.
     let property = |id: u32| -> Option<&[u8]> {
-        let entry = table.as_chunks::<8>().0.iter().find(|entry| u32_at(entry.as_slice(), 0) == Some(id))?.as_slice();
+        let entry = table
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .find(|entry| u32_at(entry.as_slice(), 0) == Some(id))?
+            .as_slice();
         let start = u32_at(entry, 4)? as usize;
         if start < table_end || !start.is_multiple_of(4) {
             return None;
@@ -61,10 +73,18 @@ fn parse(bytes: &[u8]) -> Option<CoreProps> {
     let codepage = property(1)
         .and_then(|cp| {
             let vt = u32_at(cp, 0)?;
-            if vt == 2 || vt == 3 { Some(u16::from_le_bytes(cp.get(4..6)?.try_into().ok()?)) } else { None }
+            if vt == 2 || vt == 3 {
+                Some(u16::from_le_bytes(cp.get(4..6)?.try_into().ok()?))
+            } else {
+                None
+            }
         })
         .unwrap_or(1252);
-    let get = |id| property(id).and_then(|value| text(value, codepage)).unwrap_or_default();
+    let get = |id| {
+        property(id)
+            .and_then(|value| text(value, codepage))
+            .unwrap_or_default()
+    };
     let get_filetime = |id| property(id).and_then(filetime_iso).unwrap_or_default();
     Some(CoreProps {
         title: get(2),
@@ -114,10 +134,17 @@ fn civil(days: i64) -> (i64, u32, u32) {
     use chrono::Datelike;
     let (cycles, rest) = (days.div_euclid(146_097), days.rem_euclid(146_097));
     // `rest + 719_163` is 719_163..865_259, always a valid CE day.
-    match i32::try_from(rest + 719_163).ok().and_then(chrono::NaiveDate::from_num_days_from_ce_opt) {
+    match i32::try_from(rest + 719_163)
+        .ok()
+        .and_then(chrono::NaiveDate::from_num_days_from_ce_opt)
+    {
         Some(d) => {
             let y = i128::from(d.year()) + i128::from(cycles) * 400;
-            (i64::try_from(y).unwrap_or(if y < 0 { i64::MIN } else { i64::MAX }), d.month(), d.day())
+            (
+                i64::try_from(y).unwrap_or(if y < 0 { i64::MIN } else { i64::MAX }),
+                d.month(),
+                d.day(),
+            )
         }
         None => (1970, 1, 1), // unreachable
     }
@@ -127,7 +154,7 @@ fn text(value: &[u8], codepage: u16) -> Option<String> {
     let kind = u32_at(value, 0)?;
     let count = u32_at(value, 4)? as usize;
     let size = match kind {
-        30 => count,                 // CodePageString length is in bytes, even for code page 1200.
+        30 => count, // CodePageString length is in bytes, even for code page 1200.
         31 => count.checked_mul(2)?, // UnicodeString length is in UTF-16 units.
         _ => return None,
     };
@@ -139,14 +166,28 @@ fn text(value: &[u8], codepage: u16) -> Option<String> {
         if !bytes.len().is_multiple_of(2) {
             return None;
         }
-        let units = bytes.as_chunks::<2>().0.iter().map(|b| u16::from_le_bytes([b[0], b[1]])).take_while(|u| *u != 0);
-        Some(char::decode_utf16(units).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)).collect())
+        let units = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| u16::from_le_bytes([b[0], b[1]]))
+            .take_while(|u| *u != 0);
+        Some(
+            char::decode_utf16(units)
+                .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+                .collect(),
+        )
     } else {
         let bytes = bytes.split(|b| *b == 0).next().unwrap_or_default();
         if codepage == 65001 {
             Some(String::from_utf8_lossy(bytes).into_owned())
         } else if ew_doc::encoding::SINGLE_BYTE_CODE_PAGES.contains(&codepage) {
-            Some(bytes.iter().map(|b| ew_doc::encoding::windows_byte(codepage, *b)).collect())
+            Some(
+                bytes
+                    .iter()
+                    .map(|b| ew_doc::encoding::windows_byte(codepage, *b))
+                    .collect(),
+            )
         } else {
             None
         }
@@ -169,15 +210,27 @@ mod tests {
     #[test]
     fn filetime_to_iso() {
         // 2020-01-01T00:00:00Z and the same day at 13:45:09.
-        assert_eq!(filetime_iso(&value(132_223_104_000_000_000)).as_deref(), Some("2020-01-01T00:00:00Z"));
-        assert_eq!(filetime_iso(&value(132_223_599_090_000_000)).as_deref(), Some("2020-01-01T13:45:09Z"));
+        assert_eq!(
+            filetime_iso(&value(132_223_104_000_000_000)).as_deref(),
+            Some("2020-01-01T00:00:00Z")
+        );
+        assert_eq!(
+            filetime_iso(&value(132_223_599_090_000_000)).as_deref(),
+            Some("2020-01-01T13:45:09Z")
+        );
         // Year 10000 keeps the plain zero-padded year (no leading `+` that chrono's `%Y` would add).
-        assert_eq!(filetime_iso(&value(2_650_467_744_000_000_000)).as_deref(), Some("10000-01-01T00:00:00Z"));
+        assert_eq!(
+            filetime_iso(&value(2_650_467_744_000_000_000)).as_deref(),
+            Some("10000-01-01T00:00:00Z")
+        );
         // The largest FILETIME (u64::MAX) lands in year 60056: past year 9999 (so the plain year
         // matters) and the old `civil` converted it without ever dropping to the epoch. chrono's
         // own range (year 262143) isn't reachable here — a u64 FILETIME caps at unix seconds
         // ~1.83e12 — but the 400-year cycle keeps the result exact regardless.
-        assert_eq!(filetime_iso(&value(u64::MAX)).as_deref(), Some("60056-05-28T05:36:10Z"));
+        assert_eq!(
+            filetime_iso(&value(u64::MAX)).as_deref(),
+            Some("60056-05-28T05:36:10Z")
+        );
         // Zero, a non-FILETIME kind and times before the 1601 epoch are rejected, not a panic.
         assert_eq!(filetime_iso(&value(0)), None);
         assert_eq!(filetime_iso(&[2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), None);

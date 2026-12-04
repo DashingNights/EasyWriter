@@ -28,7 +28,9 @@ pub fn points(c: &[char]) -> Vec<usize> {
     if n < 4 || !c.iter().all(|&x| is_cyrillic(x) && x.is_alphabetic()) {
         return vec![];
     }
-    let vowels: Vec<usize> = (0..n).filter(|&i| c.get(i).is_some_and(|&x| is_vowel(x))).collect();
+    let vowels: Vec<usize> = (0..n)
+        .filter(|&i| c.get(i).is_some_and(|&x| is_vowel(x)))
+        .collect();
     let mut out = vec![];
     for pair in vowels.windows(2) {
         let [a, b] = pair else { continue };
@@ -43,7 +45,9 @@ pub fn points(c: &[char]) -> Vec<usize> {
             end
         } else {
             // The cluster's consonants, skipping signs that stick to the letter before.
-            let consonants: Vec<usize> = (start..end).filter(|&i| c.get(i).is_some_and(|&x| !sticks_left(x))).collect();
+            let consonants: Vec<usize> = (start..end)
+                .filter(|&i| c.get(i).is_some_and(|&x| !sticks_left(x)))
+                .collect();
             match consonants.as_slice() {
                 // Only `й` (`май-онез`): after it.
                 [] => end,
@@ -73,7 +77,16 @@ mod tests {
     fn h(w: &str) -> String {
         let c: Vec<char> = w.chars().collect();
         let p = points(&c);
-        c.iter().enumerate().map(|(i, ch)| if p.contains(&i) { format!("-{ch}") } else { ch.to_string() }).collect()
+        c.iter()
+            .enumerate()
+            .map(|(i, ch)| {
+                if p.contains(&i) {
+                    format!("-{ch}")
+                } else {
+                    ch.to_string()
+                }
+            })
+            .collect()
     }
 
     #[test]
@@ -110,14 +123,30 @@ mod tests {
 
     #[test]
     fn no_line_starts_with_a_sign_or_ends_with_one_letter() {
-        for w in ["объявление", "подъезд", "семья", "вьюга", "майонез", "яйцо", "ауди", "аорта", "оазис", "ёлочка"]
-        {
+        for w in [
+            "объявление",
+            "подъезд",
+            "семья",
+            "вьюга",
+            "майонез",
+            "яйцо",
+            "ауди",
+            "аорта",
+            "оазис",
+            "ёлочка",
+        ] {
             let c: Vec<char> = w.chars().collect();
             for p in points(&c) {
                 assert!(p >= 2 && c.len() - p >= 2, "{w}: {p}");
                 assert!(c.get(p).is_some_and(|&x| !sticks_left(x)), "{w}: {p}");
-                assert!(c.get(..p).is_some_and(|l| l.iter().any(|&x| is_vowel(x))), "{w}: {p}");
-                assert!(c.get(p..).is_some_and(|r| r.iter().any(|&x| is_vowel(x))), "{w}: {p}");
+                assert!(
+                    c.get(..p).is_some_and(|l| l.iter().any(|&x| is_vowel(x))),
+                    "{w}: {p}"
+                );
+                assert!(
+                    c.get(p..).is_some_and(|r| r.iter().any(|&x| is_vowel(x))),
+                    "{w}: {p}"
+                );
             }
         }
     }

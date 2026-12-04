@@ -1,4 +1,4 @@
-//! engine-layout-ids (docs/plans/word/briefs/engine-layout-ids.md): the layout names the body's top-level blocks by their
+//! The layout names the body's top-level blocks by their
 //! stable id ([`ew_doc::Id`], viewport-design.md section 10), not by their number. A body item's path, a page's first
 //! block, a floating table's path, the line index's keys and the marks a layout goes on from start with the block's id, so a
 //! block added or taken away before them changes none of them: an edit lays out only the pages its text reaches, and the
@@ -34,9 +34,19 @@ struct Names {
 
 impl Names {
     fn of(body: &[Arc<Block>]) -> Names {
-        let top = body.iter().map(|b| block_id(b)).max().unwrap_or(0).saturating_add(1);
+        let top = body
+            .iter()
+            .map(|b| block_id(b))
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1);
         let next = top.max(u32::try_from(body.len()).unwrap_or(u32::MAX));
-        let mut n = Names { ids: Vec::with_capacity(body.len()), at: HashMap::with_capacity(body.len()), next, edits: 0 };
+        let mut n = Names {
+            ids: Vec::with_capacity(body.len()),
+            at: HashMap::with_capacity(body.len()),
+            next,
+            edits: 0,
+        };
         for (i, b) in body.iter().enumerate() {
             let id = n.take(block_id(b), i);
             n.ids.push(id);
@@ -65,8 +75,18 @@ impl Names {
 
     /// Blocks `start..old_end` became `start..new_end` of `body`: their names go and the new blocks' come, and the blocks
     /// after them move. In place: a block added near the start costs one pass over the numbers, nothing per page.
-    fn edit(&mut self, body: &[Arc<Block>], start: usize, old_end: usize, new_end: usize) -> Vec<u32> {
-        let held = self.ids.get(start..old_end.min(self.ids.len())).unwrap_or_default().to_vec();
+    fn edit(
+        &mut self,
+        body: &[Arc<Block>],
+        start: usize,
+        old_end: usize,
+        new_end: usize,
+    ) -> Vec<u32> {
+        let held = self
+            .ids
+            .get(start..old_end.min(self.ids.len()))
+            .unwrap_or_default()
+            .to_vec();
         for (i, id) in self.ids.iter().enumerate().take(old_end).skip(start) {
             if self.at.get(id).is_some_and(|b| *b as usize == i) {
                 self.at.remove(id);
@@ -79,8 +99,14 @@ impl Names {
                 *b = u32::try_from(i64::from(*b) + delta).unwrap_or(*b);
             }
         }
-        let fresh: Vec<u32> = (start..new_end).map(|i| body.get(i).map_or(0, |b| block_id(b))).collect();
-        let fresh: Vec<u32> = fresh.into_iter().zip(start..).map(|(id, i)| self.take(id, i)).collect();
+        let fresh: Vec<u32> = (start..new_end)
+            .map(|i| body.get(i).map_or(0, |b| block_id(b)))
+            .collect();
+        let fresh: Vec<u32> = fresh
+            .into_iter()
+            .zip(start..)
+            .map(|(id, i)| self.take(id, i))
+            .collect();
         let end = old_end.min(self.ids.len());
         self.ids.splice(start.min(end)..end, fresh);
         self.edits += 1;
@@ -137,8 +163,17 @@ impl BlockIds {
     }
 
     /// Takes in an edit: blocks `start..old_end` became `start..new_end` of `body` → the ids blocks `start..old_end` had.
-    pub(crate) fn edit(&self, body: &[Arc<Block>], start: usize, old_end: usize, new_end: usize) -> Vec<u32> {
-        self.0.write().unwrap_or_else(PoisonError::into_inner).edit(body, start, old_end, new_end)
+    pub(crate) fn edit(
+        &self,
+        body: &[Arc<Block>],
+        start: usize,
+        old_end: usize,
+        new_end: usize,
+    ) -> Vec<u32> {
+        self.0
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .edit(body, start, old_end, new_end)
     }
 
     /// How many edits these names took in.
@@ -158,7 +193,9 @@ impl BlockIds {
 
     /// A layout path in `story` (an item's) as a document path: a body path's first index is the block's id.
     pub fn doc_path(&self, story: StoryRef, path: &Path) -> Option<Path> {
-        self.swap_first(story, path, |n, id| n.block(id).and_then(|b| u32::try_from(b).ok()))
+        self.swap_first(story, path, |n, id| {
+            n.block(id).and_then(|b| u32::try_from(b).ok())
+        })
     }
 
     /// A document path in `story` as the layout names it.
@@ -168,15 +205,28 @@ impl BlockIds {
 
     /// [`Self::doc_path`] for a position.
     pub fn doc_pos(&self, pos: &Pos) -> Option<Pos> {
-        Some(Pos { story: pos.story, path: self.doc_path(pos.story, &pos.path)?, off: pos.off })
+        Some(Pos {
+            story: pos.story,
+            path: self.doc_path(pos.story, &pos.path)?,
+            off: pos.off,
+        })
     }
 
     /// [`Self::layout_path`] for a position.
     pub fn layout_pos(&self, pos: &Pos) -> Option<Pos> {
-        Some(Pos { story: pos.story, path: self.layout_path(pos.story, &pos.path)?, off: pos.off })
+        Some(Pos {
+            story: pos.story,
+            path: self.layout_path(pos.story, &pos.path)?,
+            off: pos.off,
+        })
     }
 
-    fn swap_first(&self, story: StoryRef, path: &Path, f: impl Fn(&Names, u32) -> Option<u32>) -> Option<Path> {
+    fn swap_first(
+        &self,
+        story: StoryRef,
+        path: &Path,
+        f: impl Fn(&Names, u32) -> Option<u32>,
+    ) -> Option<Path> {
         let mut p = path.clone();
         if story == StoryRef::Body
             && let Some(first) = p.0.first_mut()
@@ -210,13 +260,29 @@ mod tests {
         // Block 1 split in two: the second half has a new id.
         let b = body(&[5, 7, 20, 9, 11]);
         assert_eq!(ids.edit(&b, 1, 2, 3), [7]);
-        assert_eq!([7, 20, 9, 11].map(|id| ids.block(id)), [Some(1), Some(2), Some(3), Some(4)]);
-        assert_eq!(ids.layout_path(StoryRef::Body, &Path(vec![3, 1, 0, 0])), Some(Path(vec![9, 1, 0, 0])));
-        assert_eq!(ids.doc_path(StoryRef::Body, &Path(vec![9, 1, 0, 0])), Some(Path(vec![3, 1, 0, 0])));
-        assert_eq!(ids.doc_path(StoryRef::Part(3), &Path(vec![9])), Some(Path(vec![9])), "other stories keep numbers");
+        assert_eq!(
+            [7, 20, 9, 11].map(|id| ids.block(id)),
+            [Some(1), Some(2), Some(3), Some(4)]
+        );
+        assert_eq!(
+            ids.layout_path(StoryRef::Body, &Path(vec![3, 1, 0, 0])),
+            Some(Path(vec![9, 1, 0, 0]))
+        );
+        assert_eq!(
+            ids.doc_path(StoryRef::Body, &Path(vec![9, 1, 0, 0])),
+            Some(Path(vec![3, 1, 0, 0]))
+        );
+        assert_eq!(
+            ids.doc_path(StoryRef::Part(3), &Path(vec![9])),
+            Some(Path(vec![9])),
+            "other stories keep numbers"
+        );
         // Joined again: the second half's name goes.
         ids.edit(&body(&[5, 7, 9, 11]), 1, 3, 2);
-        assert_eq!((ids.block(20), ids.block(11), ids.edits()), (None, Some(3), 2));
+        assert_eq!(
+            (ids.block(20), ids.block(11), ids.edits()),
+            (None, Some(3), 2)
+        );
     }
 
     #[test]
@@ -226,7 +292,15 @@ mod tests {
         let names: Vec<u32> = (0..3).map(|b| ids.id(b).unwrap()).collect();
         assert_eq!(names, [0, 1, 2], "named by their numbers");
         let ids = BlockIds::of(&body(&[1, 1, 0]));
-        assert_eq!((0..3).map(|b| ids.id(b).unwrap()).collect::<Vec<_>>(), [1, 3, 2], "the second 1 and its number are held");
-        assert_eq!(BlockIds::default().block(7), Some(7), "a page made by hand holds block numbers");
+        assert_eq!(
+            (0..3).map(|b| ids.id(b).unwrap()).collect::<Vec<_>>(),
+            [1, 3, 2],
+            "the second 1 and its number are held"
+        );
+        assert_eq!(
+            BlockIds::default().block(7),
+            Some(7),
+            "a page made by hand holds block numbers"
+        );
     }
 }

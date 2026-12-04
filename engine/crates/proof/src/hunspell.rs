@@ -27,7 +27,9 @@ static LOAD_ERRORS: RwLock<Vec<(String, PathBuf, String)>> = RwLock::new(Vec::ne
 /// Remember (or, for `Ok`, forget) why the dictionary `key` found at `dic` failed to load, and
 /// hand the result back unchanged.
 pub fn note_load<T>(key: &str, dic: &Path, result: Result<T, String>) -> Result<T, String> {
-    let mut errors = LOAD_ERRORS.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut errors = LOAD_ERRORS
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     errors.retain(|(k, _, _)| k != key);
     if let Err(e) = &result {
         errors.push((key.to_string(), dic.to_path_buf(), e.clone()));
@@ -37,19 +39,32 @@ pub fn note_load<T>(key: &str, dic: &Path, result: Result<T, String>) -> Result<
 
 /// Forget the load error of the dictionary `key` (none found, or it is about to be searched for again).
 pub fn clear_load_error(key: &str) {
-    LOAD_ERRORS.write().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|(k, _, _)| k != key);
+    LOAD_ERRORS
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .retain(|(k, _, _)| k != key);
 }
 
 /// The `.dic` file and the reason of the last failed load of the dictionary `key`, if any.
 pub fn load_error(key: &str) -> Option<(PathBuf, String)> {
-    LOAD_ERRORS.read().unwrap_or_else(std::sync::PoisonError::into_inner).iter().find(|(k, _, _)| k == key).map(|(_, p, e)| (p.clone(), e.clone()))
+    LOAD_ERRORS
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .find(|(k, _, _)| k == key)
+        .map(|(_, p, e)| (p.clone(), e.clone()))
 }
 
 /// Search `dir` before the system locations (a "dictionaries folder" setting); `None` clears it.
 /// Takes effect for dictionaries not loaded yet.
 pub fn set_dictionary_dir(dir: Option<PathBuf>) {
-    *EXTRA_DIR.write().unwrap_or_else(std::sync::PoisonError::into_inner) = dir;
-    LOAD_ERRORS.write().unwrap_or_else(std::sync::PoisonError::into_inner).clear(); // they belong to the old search path
+    *EXTRA_DIR
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = dir;
+    LOAD_ERRORS
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clear(); // they belong to the old search path
 }
 
 /// The LibreOffice extension directories a Hunspell dictionary name may live in: LibreOffice's
@@ -60,14 +75,22 @@ fn lo_ext_dirs(name: &str) -> Vec<String> {
     let dashed = name.replace('_', "-");
     let first = format!("dict-{primary}");
     let full = format!("dict-{dashed}");
-    if full == first { vec![first] } else { vec![first, full] }
+    if full == first {
+        vec![first]
+    } else {
+        vec![first, full]
+    }
 }
 
 /// Directories that may hold Hunspell dictionaries, most specific first. `lo_exts`, when a
 /// language is being searched for, adds LibreOffice's extension folders for it (`dict-pt-BR`).
 pub fn search_dirs(lo_exts: Option<&[String]>) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
-    if let Some(d) = EXTRA_DIR.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone() {
+    if let Some(d) = EXTRA_DIR
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+    {
         dirs.push(d);
     }
     if cfg!(target_arch = "wasm32") {
@@ -77,27 +100,45 @@ pub fn search_dirs(lo_exts: Option<&[String]>) -> Vec<PathBuf> {
         dirs.push(PathBuf::from(d));
     }
     // LibreOffice keeps each language under `…/share/extensions/<dict-xx>`.
-    let lo_dirs =
-        |prefix: &str| -> Vec<PathBuf> { lo_exts.map_or_else(Vec::new, |exts| exts.iter().map(|e| PathBuf::from(prefix).join(e)).collect()) };
-    let home = std::env::var_os("HOME").filter(|v| !v.is_empty()).map(PathBuf::from);
+    let lo_dirs = |prefix: &str| -> Vec<PathBuf> {
+        lo_exts.map_or_else(Vec::new, |exts| {
+            exts.iter().map(|e| PathBuf::from(prefix).join(e)).collect()
+        })
+    };
+    let home = std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
     if cfg!(windows) {
         for var in ["LOCALAPPDATA", "APPDATA"] {
             // EasyWriter: no app folder of its own here. The app hands its dictionaries over (src/engine/spell), and
             // EasyWriter's folder under APPDATA is its profile, which a native test must not read.
-            if let Some(base) = std::env::var_os(var).filter(|v| !v.is_empty()).map(PathBuf::from) {
+            if let Some(base) = std::env::var_os(var)
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+            {
                 dirs.push(base.join("hunspell"));
             }
         }
         for var in ["ProgramFiles", "ProgramFiles(x86)"] {
-            if let Some(base) = std::env::var_os(var).filter(|v| !v.is_empty()).map(PathBuf::from) {
-                dirs.extend(lo_dirs(&base.join("LibreOffice").join("share").join("extensions").to_string_lossy()));
+            if let Some(base) = std::env::var_os(var)
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+            {
+                dirs.extend(lo_dirs(
+                    &base
+                        .join("LibreOffice")
+                        .join("share")
+                        .join("extensions")
+                        .to_string_lossy(),
+                ));
             }
         }
         // If LibreOffice is installed on another drive (e.g. D:\Program Files\LibreOffice), check drives C..Z
         for drive in b'C'..=b'Z' {
             let drive_char = drive as char;
             for pf in ["Program Files", "Program Files (x86)"] {
-                let lo_base = PathBuf::from(format!(r"{drive_char}:\{pf}\LibreOffice\share\extensions"));
+                let lo_base =
+                    PathBuf::from(format!(r"{drive_char}:\{pf}\LibreOffice\share\extensions"));
                 if lo_base.is_dir() {
                     dirs.extend(lo_dirs(&lo_base.to_string_lossy()));
                 }
@@ -110,15 +151,26 @@ pub fn search_dirs(lo_exts: Option<&[String]>) -> Vec<PathBuf> {
         dirs.push(PathBuf::from("/Library/Spelling"));
         dirs.push(PathBuf::from("/opt/homebrew/share/hunspell"));
         dirs.push(PathBuf::from("/usr/local/share/hunspell"));
-        dirs.extend(lo_dirs("/Applications/LibreOffice.app/Contents/Resources/extensions"));
+        dirs.extend(lo_dirs(
+            "/Applications/LibreOffice.app/Contents/Resources/extensions",
+        ));
     } else {
         if let Some(h) = &home {
             dirs.push(h.join(".local/share/hunspell"));
         }
-        for d in ["/usr/share/hunspell", "/usr/share/myspell", "/usr/share/myspell/dicts", "/usr/local/share/hunspell", "/usr/local/share/myspell"] {
+        for d in [
+            "/usr/share/hunspell",
+            "/usr/share/myspell",
+            "/usr/share/myspell/dicts",
+            "/usr/local/share/hunspell",
+            "/usr/local/share/myspell",
+        ] {
             dirs.push(PathBuf::from(d));
         }
-        for d in ["/usr/lib/libreoffice/share/extensions", "/opt/libreoffice/share/extensions"] {
+        for d in [
+            "/usr/lib/libreoffice/share/extensions",
+            "/opt/libreoffice/share/extensions",
+        ] {
             dirs.extend(lo_dirs(d));
         }
     }
@@ -129,7 +181,9 @@ pub fn search_dirs(lo_exts: Option<&[String]>) -> Vec<PathBuf> {
 /// [`search_dirs`] (including LibreOffice's extension folder for the first name).
 pub fn find(names: &[&str]) -> Option<(PathBuf, PathBuf)> {
     let lo = names.first().copied().map(lo_ext_dirs);
-    search_dirs(lo.as_deref()).into_iter().find_map(|dir| find_in(&dir, names))
+    search_dirs(lo.as_deref())
+        .into_iter()
+        .find_map(|dir| find_in(&dir, names))
 }
 
 /// The first `<name>.aff`/`<name>.dic` pair for any of `names` in `dir`.
@@ -177,13 +231,20 @@ pub(crate) fn read_capped(p: &Path) -> Result<Vec<u8>, String> {
 #[cfg(windows)]
 fn device_path(p: &Path) -> bool {
     use std::path::{Component, Prefix};
-    match std::path::absolute(p).as_deref().map(Path::components).map(|mut c| c.next()) {
+    match std::path::absolute(p)
+        .as_deref()
+        .map(Path::components)
+        .map(|mut c| c.next())
+    {
         Ok(Some(Component::Prefix(prefix))) => match prefix.kind() {
             // A volume with no drive letter (`\\?\Volume{guid}\`) holds ordinary files.
-            Prefix::DeviceNS(name) | Prefix::Verbatim(name) => {
-                !name.to_str().is_some_and(|n| n.get(..7).is_some_and(|v| v.eq_ignore_ascii_case("volume{")))
+            Prefix::DeviceNS(name) | Prefix::Verbatim(name) => !name.to_str().is_some_and(|n| {
+                n.get(..7)
+                    .is_some_and(|v| v.eq_ignore_ascii_case("volume{"))
+            }),
+            Prefix::UNC(_, share) | Prefix::VerbatimUNC(_, share) => {
+                share.eq_ignore_ascii_case("pipe")
             }
-            Prefix::UNC(_, share) | Prefix::VerbatimUNC(_, share) => share.eq_ignore_ascii_case("pipe"),
             Prefix::Disk(_) | Prefix::VerbatimDisk(_) => false,
         },
         Ok(_) => false,
@@ -231,13 +292,23 @@ const ISO_8859_2_HIGH: &str = "\u{a0}Ą˘Ł¤ĽŚ§¨ŠŞŤŹ\u{ad}ŽŻ°ą˛ł�
 
 fn decode_latin2(bytes: &[u8]) -> String {
     let high: Vec<char> = ISO_8859_2_HIGH.chars().collect();
-    bytes.iter().map(|&b| if b < 0xa0 { char::from(b) } else { high.get(usize::from(b - 0xa0)).copied().unwrap_or('\u{fffd}') }).collect()
+    bytes
+        .iter()
+        .map(|&b| {
+            if b < 0xa0 {
+                char::from(b)
+            } else {
+                high.get(usize::from(b - 0xa0))
+                    .copied()
+                    .unwrap_or('\u{fffd}')
+            }
+        })
+        .collect()
 }
 
 /// KOI8-R code points 0x80..=0xFF (0x00..=0x7F are ASCII): the encoding of older Russian
 /// dictionaries.
-const KOI8_R_HIGH: &str =
-    "─│┌┐└┘├┤┬┴┼▀▄█▌▐░▒▓⌠■∙√≈≤≥\u{a0}⌡°²·÷═║╒ё╓╔╕╖╗╘╙╚╛╜╝╞╟╠╡Ё╢╣╤╥╦╧╨╩╪╫╬©юабцдефгхийклмнопярстужвьызшэщчъЮАБЦДЕФГХИЙКЛМНОПЯРСТУЖВЬЫЗШЭЩЧЪ";
+const KOI8_R_HIGH: &str = "─│┌┐└┘├┤┬┴┼▀▄█▌▐░▒▓⌠■∙√≈≤≥\u{a0}⌡°²·÷═║╒ё╓╔╕╖╗╘╙╚╛╜╝╞╟╠╡Ё╢╣╤╥╦╧╨╩╪╫╬©юабцдефгхийклмнопярстужвьызшэщчъЮАБЦДЕФГХИЙКЛМНОПЯРСТУЖВЬЫЗШЭЩЧЪ";
 
 /// Windows-1251 code points 0x80..=0xFF (0x98 is unassigned): the other one Russian dictionaries
 /// use.
@@ -246,7 +317,18 @@ const CP1251_HIGH: &str = "ЂЃ‚ѓ„…†‡€‰Љ‹ЊЌЋЏђ‘’“�
 /// Decode a single-byte encoding whose bytes 0x80..=0xFF are `high` (ASCII below).
 fn decode_high(bytes: &[u8], high: &str) -> String {
     let high: Vec<char> = high.chars().collect();
-    bytes.iter().map(|&b| if b < 0x80 { char::from(b) } else { high.get(usize::from(b - 0x80)).copied().unwrap_or('\u{fffd}') }).collect()
+    bytes
+        .iter()
+        .map(|&b| {
+            if b < 0x80 {
+                char::from(b)
+            } else {
+                high.get(usize::from(b - 0x80))
+                    .copied()
+                    .unwrap_or('\u{fffd}')
+            }
+        })
+        .collect()
 }
 
 /// Decode an `.aff`/`.dic` pair to UTF-8 from the encoding the `.aff`'s `SET` line names
@@ -254,18 +336,28 @@ fn decode_high(bytes: &[u8], high: &str) -> String {
 /// one the original Portuguese VERO uses, ISO 8859-9 the one older Turkish dictionaries use, KOI8-R
 /// and Windows-1251 the ones older Russian dictionaries use).
 pub fn decode(aff: &[u8], dic: &[u8]) -> Result<(String, String), String> {
-    let head = String::from_utf8_lossy(aff.get(..aff.len().min(8192)).unwrap_or_default()).to_string();
-    let set = head.lines().find_map(|l| l.trim_start_matches('\u{feff}').strip_prefix("SET ")).map(str::trim).unwrap_or("UTF-8").to_ascii_uppercase();
+    let head =
+        String::from_utf8_lossy(aff.get(..aff.len().min(8192)).unwrap_or_default()).to_string();
+    let set = head
+        .lines()
+        .find_map(|l| l.trim_start_matches('\u{feff}').strip_prefix("SET "))
+        .map(str::trim)
+        .unwrap_or("UTF-8")
+        .to_ascii_uppercase();
     match set.as_str() {
         "UTF-8" | "UTF8" => {
-            let text = |b: &[u8], what: &str| String::from_utf8(b.to_vec()).map_err(|e| format!("{what}: not UTF-8: {e}"));
+            let text = |b: &[u8], what: &str| {
+                String::from_utf8(b.to_vec()).map_err(|e| format!("{what}: not UTF-8: {e}"))
+            };
             Ok((text(aff, ".aff")?, text(dic, ".dic")?))
         }
         "ISO8859-1" | "ISO-8859-1" => Ok((decode_latin1(aff), decode_latin1(dic))),
         "ISO8859-2" | "ISO-8859-2" => Ok((decode_latin2(aff), decode_latin2(dic))),
         "ISO8859-9" | "ISO-8859-9" => Ok((decode_latin5(aff), decode_latin5(dic))),
         "KOI8-R" | "KOI8R" => Ok((decode_high(aff, KOI8_R_HIGH), decode_high(dic, KOI8_R_HIGH))),
-        "CP1251" | "WINDOWS-1251" | "MICROSOFT-CP1251" => Ok((decode_high(aff, CP1251_HIGH), decode_high(dic, CP1251_HIGH))),
+        "CP1251" | "WINDOWS-1251" | "MICROSOFT-CP1251" => {
+            Ok((decode_high(aff, CP1251_HIGH), decode_high(dic, CP1251_HIGH)))
+        }
         other => Err(format!("unsupported encoding {other}")),
     }
 }
@@ -309,7 +401,11 @@ mod tests {
     #[test]
     fn decodes_latin1() {
         // `orçamento esperávamos` in ISO 8859-1: ç = 0xE7, á = 0xE1.
-        let (a, d) = decode(b"SET ISO8859-1\nTRY \xe7\n", b"1\nor\xe7amento/A\nesper\xe1vamos\n").unwrap();
+        let (a, d) = decode(
+            b"SET ISO8859-1\nTRY \xe7\n",
+            b"1\nor\xe7amento/A\nesper\xe1vamos\n",
+        )
+        .unwrap();
         assert!(a.contains("TRY ç"), "{a}");
         assert_eq!(d, "1\norçamento/A\nesperávamos\n");
         assert!(decode(b"SET ISO-8859-1\n", b"\xe7").is_ok());
@@ -321,7 +417,11 @@ mod tests {
         let (a, d) = decode(b"SET KOI8-R\nTRY \xcf\xc5\n", b"1\n\xa3\xcc\xcb\xc1/A\n").unwrap();
         assert!(a.contains("TRY ое"), "{a}");
         assert_eq!(d, "1\nёлка/A\n");
-        let (_, d) = decode(b"SET microsoft-cp1251\n", b"1\n\xb8\xeb\xea\xe0 \xc4\xee\xec\n").unwrap();
+        let (_, d) = decode(
+            b"SET microsoft-cp1251\n",
+            b"1\n\xb8\xeb\xea\xe0 \xc4\xee\xec\n",
+        )
+        .unwrap();
         assert_eq!(d, "1\nёлка Дом\n");
         assert_eq!(decode_high(&[0x98], CP1251_HIGH), "\u{fffd}");
     }
@@ -337,16 +437,27 @@ mod tests {
         assert_eq!(super::lo_ext_dirs("de-DE"), ["dict-de", "dict-de-DE"]);
         let dirs = search_dirs(Some(&super::lo_ext_dirs("pt_BR")));
         assert!(dirs.iter().any(|d| d.ends_with("dict-pt-BR")), "{dirs:?}");
-        assert!(search_dirs(None).iter().all(|d| !d.to_string_lossy().contains("dict-")), "no language: no LibreOffice guess");
+        assert!(
+            search_dirs(None)
+                .iter()
+                .all(|d| !d.to_string_lossy().contains("dict-")),
+            "no language: no LibreOffice guess"
+        );
     }
 
     #[test]
     fn finds_and_loads_a_pair_in_a_directory() {
         let dir = std::env::temp_dir().join(format!("easywriter-hunspell-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        assert!(find_in(&dir, &["xx_XX"]).is_none(), "no files: nothing found");
+        assert!(
+            find_in(&dir, &["xx_XX"]).is_none(),
+            "no files: nothing found"
+        );
         std::fs::write(dir.join("xx_XX.aff"), "SET UTF-8\nSFX A Y 1\nSFX A 0 y .\n").unwrap();
-        assert!(find_in(&dir, &["xx_XX"]).is_none(), "an .aff alone isn't a dictionary");
+        assert!(
+            find_in(&dir, &["xx_XX"]).is_none(),
+            "an .aff alone isn't a dictionary"
+        );
         std::fs::write(dir.join("xx_XX.dic"), "1\nkot/A\n").unwrap();
         let (aff, dic) = find_in(&dir, &["yy", "xx_XX"]).unwrap();
         let d = load(&aff, &dic).unwrap();
@@ -357,35 +468,66 @@ mod tests {
 
     #[test]
     fn reads_are_bounded_and_regular_files_only() {
-        let dir = std::env::temp_dir().join(format!("easywriter-hunspell-cap-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("easywriter-hunspell-cap-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let aff = dir.join("xx.aff");
         std::fs::write(&aff, "SET UTF-8\n").unwrap();
         // One byte over the cap (sparse: nothing is written) is refused without reading it.
         let big = dir.join("big.dic");
-        std::fs::File::create(&big).unwrap().set_len(MAX_FILE + 1).unwrap();
+        std::fs::File::create(&big)
+            .unwrap()
+            .set_len(MAX_FILE + 1)
+            .unwrap();
         assert!(load(&aff, &big).unwrap_err().contains("too large"));
         // A directory, and on Unix an endless device, are not dictionary files. (No clock: a
         // reader that read `/dev/zero` would never return, so the error itself is the proof.)
         assert!(load(&aff, &dir).unwrap_err().contains("not a regular file"));
         #[cfg(unix)]
-        assert!(load(&aff, Path::new("/dev/zero")).unwrap_err().contains("not a regular file"));
+        assert!(
+            load(&aff, Path::new("/dev/zero"))
+                .unwrap_err()
+                .contains("not a regular file")
+        );
         // On Windows a device name or a pipe path: a reader that opened CON would wait for typing. The
         // pipes need not exist, since they are refused before anything is opened.
         #[cfg(windows)]
-        for device in [Path::new("NUL"), Path::new("CON"), Path::new("conin$"), &dir.join("NUL"), Path::new(r"\\.\pipe\ew-proof-test"),
-            Path::new(r"\\?\pipe\ew-proof-test"), Path::new(r"\\localhost\pipe\ew-proof-test"), Path::new(r"\\?\GLOBALROOT\Device\Null")]
-        {
-            assert!(load(&aff, device).unwrap_err().contains("not a regular file"), "{}", device.display());
+        for device in [
+            Path::new("NUL"),
+            Path::new("CON"),
+            Path::new("conin$"),
+            &dir.join("NUL"),
+            Path::new(r"\\.\pipe\super-proof-test"),
+            Path::new(r"\\?\pipe\super-proof-test"),
+            Path::new(r"\\localhost\pipe\super-proof-test"),
+            Path::new(r"\\?\GLOBALROOT\Device\Null"),
+        ] {
+            assert!(
+                load(&aff, device)
+                    .unwrap_err()
+                    .contains("not a regular file"),
+                "{}",
+                device.display()
+            );
         }
         #[cfg(windows)]
-        assert!(!super::device_path(Path::new(r"\\?\Volume{0e2f6c1a-0000-0000-0000-100000000000}\en_GB.dic")));
+        assert!(!super::device_path(Path::new(
+            r"\\?\Volume{0e2f6c1a-0000-0000-0000-100000000000}\en_GB.dic"
+        )));
         // Turkish reads through the same reader.
         let (tr_aff, tr_dic) = (dir.join("tr_TR.aff"), dir.join("tr_TR.dic"));
         std::fs::write(&tr_aff, "SET UTF-8\nSFX 1 Y 1\nSFX 1 0 lar .\n").unwrap();
         std::fs::write(&tr_dic, "1\nkitap/1\n").unwrap();
-        assert!(crate::tr::load(&tr_aff, &tr_dic).unwrap().contains("kitaplar"));
-        assert!(crate::tr::load(&tr_aff, &big).unwrap_err().contains("too large"));
+        assert!(
+            crate::tr::load(&tr_aff, &tr_dic)
+                .unwrap()
+                .contains("kitaplar")
+        );
+        assert!(
+            crate::tr::load(&tr_aff, &big)
+                .unwrap_err()
+                .contains("too large")
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -395,21 +537,43 @@ mod tests {
     /// Turkish dictionary went through this reader it was read as UTF-8, which these bytes are not.
     #[test]
     fn a_turkish_dictionary_in_iso_8859_9_loads_from_disk() {
-        let dir = std::env::temp_dir().join(format!("easywriter-hunspell-latin5-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("easywriter-hunspell-latin5-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let (aff, dic) = (dir.join("tr_TR.aff"), dir.join("tr_TR.dic"));
-        std::fs::write(&aff, b"SET ISO8859-9\nSFX 1 Y 2\nSFX 1 0 lar .\nSFX 1 0 \xfd .\nSFX 2 Y 1\nSFX 2 0 ler .\n").unwrap();
+        std::fs::write(
+            &aff,
+            b"SET ISO8859-9\nSFX 1 Y 2\nSFX 1 0 lar .\nSFX 1 0 \xfd .\nSFX 2 Y 1\nSFX 2 0 ler .\n",
+        )
+        .unwrap();
         // ağaç/1 (-lar, -ı), ışık, şişe/2 (-ler), İzmir, öğrenci/2, güneş.
         let words: &[u8] = b"6\na\xf0a\xe7/1\n\xfd\xfe\xfdk\n\xfei\xfee/2\n\xddzmir\n\xf6\xf0renci/2\ng\xfcne\xfe\n";
         std::fs::write(&dic, words).unwrap();
-        assert!(String::from_utf8(words.to_vec()).is_err(), "the .dic is not UTF-8");
+        assert!(
+            String::from_utf8(words.to_vec()).is_err(),
+            "the .dic is not UTF-8"
+        );
         let d = crate::tr::load(&aff, &dic).unwrap();
-        for w in ["ağaç", "ağaçlar", "ağaçı", "ışık", "şişe", "şişeler", "İzmir", "öğrenci", "öğrenciler", "güneş"] {
+        for w in [
+            "ağaç",
+            "ağaçlar",
+            "ağaçı",
+            "ışık",
+            "şişe",
+            "şişeler",
+            "İzmir",
+            "öğrenci",
+            "öğrenciler",
+            "güneş",
+        ] {
             assert!(d.contains(w), "{w}");
         }
         // The six letters ISO 8859-9 puts in place of ISO 8859-1's aren't read as those.
         assert!(!d.contains("aðaç") && !d.contains("ýþýk") && !d.contains("Ýzmir"));
-        assert!(!d.contains("ağaçs") && !d.contains("ışıklar") && !d.contains("şişelar"), "only the rules' suffixes, on the stems that take them");
+        assert!(
+            !d.contains("ağaçs") && !d.contains("ışıklar") && !d.contains("şişelar"),
+            "only the rules' suffixes, on the stems that take them"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

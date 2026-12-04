@@ -1,8 +1,13 @@
 use super::autoformat::{
-    EnterAutoFormat, apply_border_line, apply_heading_line, apply_table_line, border_line, heading_line, table_line, typing_options,
+    EnterAutoFormat, apply_border_line, apply_heading_line, apply_table_line, border_line,
+    heading_line, table_line, typing_options,
 };
 use super::unicode::ins_char;
-use super::{CmdError, CmdResult, NumRef, Pos, Selection, Session, Value, delete_selection, sel_result, split_para, type_text};
+use super::{
+    CmdError, CmdResult, NumRef, Pos, Selection, Session, Value, delete_selection, sel_result,
+    split_para, type_text,
+};
+use crate::cmd::levels::{self, LevelStep};
 
 /// Exact sample-text formulas; bounded counts keep typed input from allocating without limit.
 fn sample_text(s: &Session) -> Option<String> {
@@ -34,7 +39,12 @@ fn sample_text(s: &Session) -> Option<String> {
     if args.contains(['(', ')']) {
         return None;
     }
-    let count = |arg: &str| arg.trim().parse::<usize>().ok().filter(|n| (1..=200).contains(n));
+    let count = |arg: &str| {
+        arg.trim()
+            .parse::<usize>()
+            .ok()
+            .filter(|n| (1..=200).contains(n))
+    };
     let counts = if args.is_empty() {
         Some((5, 3))
     } else if let Some((p, s)) = args.split_once(',') {
@@ -81,13 +91,17 @@ pub(super) fn insert_paragraphs(s: &mut Session, text: &str) -> CmdResult {
     let text = text.replace("\r\n", "\n");
     let lines = text.split(['\n', '\r', '\u{2029}']).count();
     if lines > MAX_TYPED_PARAGRAPHS {
-        return Err(CmdError::Params(format!("text.insert: `text` has {lines} lines; type at most {MAX_TYPED_PARAGRAPHS} paragraphs per call")));
+        return Err(CmdError::Params(format!(
+            "text.insert: `text` has {lines} lines; type at most {MAX_TYPED_PARAGRAPHS} paragraphs per call"
+        )));
     }
     typing_options(s, &text);
     for (i, line) in text.split(['\n', '\r', '\u{2029}']).enumerate() {
         if i > 0 {
             if crate::cmd::controls::refuses_paragraph(s) {
-                return Err(CmdError::Disabled("text.insert: this content control takes no paragraph breaks".into()));
+                return Err(CmdError::Disabled(
+                    "this content control takes no paragraph breaks".into(),
+                ));
             }
             enter(s, false)?;
         }
@@ -109,7 +123,13 @@ fn enter(s: &mut Session, undo_step: bool) -> Result<(), CmdError> {
     }
     if let Some(text) = sample_text(s) {
         let end = s.sel.focus.clone();
-        s.sel = Selection { anchor: Pos { off: 0, ..end.clone() }, focus: end };
+        s.sel = Selection {
+            anchor: Pos {
+                off: 0,
+                ..end.clone()
+            },
+            focus: end,
+        };
         return type_text(s, &text);
     }
     let mut at = delete_selection(s)?;
@@ -124,7 +144,10 @@ fn enter(s: &mut Session, undo_step: bool) -> Result<(), CmdError> {
             let (doc, sel) = (s.doc.clone(), s.sel.clone());
             let new = split_para(s, &at)?;
             s.sel = Selection::caret(new);
-            Some((std::mem::replace(&mut s.doc, doc), std::mem::replace(&mut s.sel, sel)))
+            Some((
+                std::mem::replace(&mut s.doc, doc),
+                std::mem::replace(&mut s.sel, sel),
+            ))
         } else {
             None
         };
@@ -143,14 +166,22 @@ fn enter(s: &mut Session, undo_step: bool) -> Result<(), CmdError> {
     if s.sel.is_collapsed() && at.off > 0 {
         // A `*bold*` or `_italic_` word: like the border lines above, Undo right after brings
         // the marks back and the Enter stays.
-        let plain = crate::cmd::tools::has_emphasis(s, true).then(|| (s.doc.clone(), s.sel.clone()));
+        let plain =
+            crate::cmd::tools::has_emphasis(s, true).then(|| (s.doc.clone(), s.sel.clone()));
         if let Some((doc, sel)) = plain {
             // Removes the marks, then AutoCorrects the word as without them.
             crate::cmd::tools::autocorrect_word(s, true)?;
             s.autocap.take_if(|c| c.depth == u64::MAX);
-            let (done_doc, done_sel) = (std::mem::replace(&mut s.doc, doc), std::mem::replace(&mut s.sel, sel));
+            let (done_doc, done_sel) = (
+                std::mem::replace(&mut s.doc, doc),
+                std::mem::replace(&mut s.sel, sel),
+            );
             let new = split_para(s, &at)?;
-            let c = s.doc.para_at(&at).map(|p| p.mark.clone()).unwrap_or_default();
+            let c = s
+                .doc
+                .para_at(&at)
+                .map(|p| p.mark.clone())
+                .unwrap_or_default();
             s.sel = Selection::caret(new);
             let plain_doc = std::mem::replace(&mut s.doc, done_doc);
             let plain_sel = std::mem::replace(&mut s.sel, done_sel);
@@ -159,7 +190,12 @@ fn enter(s: &mut Session, undo_step: bool) -> Result<(), CmdError> {
             // Enter's new mark ends the marked word's paragraph formatted as after a plain Enter (as the closing mark,
             // not the formatting the word became); it keeps its revisions.
             let (ins, del, fmt_change) = (p.mark.ins, p.mark.del, p.mark.fmt_change.take());
-            p.mark = ew_doc::props::CharProps { ins, del, fmt_change, ..c };
+            p.mark = ew_doc::props::CharProps {
+                ins,
+                del,
+                fmt_change,
+                ..c
+            };
             p.touch();
             s.sel = Selection::caret(new);
             s.goal_x = None;
@@ -186,33 +222,68 @@ pub(super) fn tab(s: &mut Session, _: &Value) -> CmdResult {
     }
     if let Some((tpath, r, c)) = s.doc.cell_of(s.sel.focus.story, &s.sel.focus.path) {
         let story = s.sel.focus.story;
-        let Some(t) = s.doc.table(story, &tpath) else { return ins_char(s, '\t') };
+        let Some(t) = s.doc.table(story, &tpath) else {
+            return ins_char(s, '\t');
+        };
         let row_len = t.rows.get(r).map(|x| x.cells.len()).unwrap_or(0);
-        let (nr, nc) = if c + 1 < row_len { (r, c + 1) } else { (r + 1, 0) };
+        let (nr, nc) = if c + 1 < row_len {
+            (r, c + 1)
+        } else {
+            (r + 1, 0)
+        };
         if nr >= t.rows.len() {
             let t = s.doc.table_mut(story, &tpath)?;
             t.insert_row(nr, r);
         }
         let mut path = tpath.0.clone();
         path.extend([nr as u32, nc as u32, 0]);
-        let start = Pos { story, path: ew_doc::Path(path), off: 0 };
+        let start = Pos {
+            story,
+            path: ew_doc::Path(path),
+            off: 0,
+        };
         // Select the cell's content like Word.
-        let end_path = s.doc.para_paths(story).into_iter().rfind(|q| q.0.starts_with(&start.path.0[..start.path.0.len() - 1]));
+        let end_path = s
+            .doc
+            .para_paths(story)
+            .into_iter()
+            .rfind(|q| q.0.starts_with(&start.path.0[..start.path.0.len() - 1]));
         let end = end_path.map(|q| {
             let off = s.doc.para(story, &q).map(|x| x.len()).unwrap_or(0);
-            Pos { story, path: q, off }
+            Pos {
+                story,
+                path: q,
+                off,
+            }
         });
-        s.sel = Selection { anchor: start.clone(), focus: end.unwrap_or(start) };
+        s.sel = Selection {
+            anchor: start.clone(),
+            focus: end.unwrap_or(start),
+        };
         return sel_result(s);
     }
     let f = s.sel.focus.clone();
+    if s.doc
+        .para_at(&f)
+        .is_some_and(|p| levels::is_level(&s.doc, p))
+    {
+        let spans = s.sel.anchor.path != s.sel.focus.path;
+        if (s.sel.is_collapsed() && f.off == 0) || spans {
+            levels::step(s, LevelStep::Deeper)?;
+            return sel_result(s);
+        }
+        return ins_char(s, '\t');
+    }
     if s.sel.is_collapsed()
         && f.off == 0
         && let Some(n) = s.doc.para_at(&f).and_then(|x| x.props.numbering)
         && n.num != 0
     {
         let para = s.doc.para_mut(f.story, &f.path)?;
-        para.props.numbering = Some(NumRef { num: n.num, level: n.level.saturating_add(1).min(8) });
+        para.props.numbering = Some(NumRef {
+            num: n.num,
+            level: n.level.saturating_add(1).min(8),
+        });
         para.touch();
         return sel_result(s);
     }
@@ -234,16 +305,25 @@ pub(super) fn tab(s: &mut Session, _: &Value) -> CmdResult {
 /// while the document limits formatting to its styles: the indents are direct formatting.
 pub(super) fn tab_indent_on(s: &Session) -> bool {
     let ac = &s.prefs.autocorrect;
-    ac.enabled && ac.tab_indent && !(crate::cmd::protect::enforced(&s.doc) && s.doc.settings.protect_formatting)
+    ac.enabled
+        && ac.tab_indent
+        && !(crate::cmd::protect::enforced(&s.doc) && s.doc.settings.protect_formatting)
 }
 
 /// Does Tab at `f` indent instead of typing a tab? Only at the start of a line of a paragraph
 /// with text. Not before the first line of a list item numbered by its style, where Tab types a
 /// tab character as with the option off.
 fn tab_indents(s: &mut Session, f: &Pos) -> bool {
-    let Some(para) = s.doc.para_at(f).filter(|p| !p.is_empty()) else { return false };
+    let Some(para) = s.doc.para_at(f).filter(|p| !p.is_empty()) else {
+        return false;
+    };
     if f.off == 0 {
-        return s.doc.styles.resolve_para(&para.props).numbering.is_none_or(|n| n.num == 0);
+        return s
+            .doc
+            .styles
+            .resolve_para(&para.props)
+            .numbering
+            .is_none_or(|n| n.num == 0);
     }
     let l = s.layout();
     l.line_bounds(f, s.page_hint).is_some_and(|(a, _)| a == *f)
@@ -254,14 +334,19 @@ fn tab_indents(s: &mut Session, f: &Pos) -> bool {
 /// Before a later line of a list item, numbered directly or by its style, it takes the item down
 /// a level.
 fn indent_by_tab(s: &mut Session, f: &Pos) -> CmdResult {
-    let Some(para) = s.doc.para_at(f) else { return sel_result(s) };
+    let Some(para) = s.doc.para_at(f) else {
+        return sel_result(s);
+    };
     let r = s.doc.styles.resolve_para(&para.props);
     if f.off > 0
         && para.props.numbering.is_none()
         && let Some(n) = r.numbering.filter(|n| n.num != 0)
     {
         let p = s.doc.para_mut(f.story, &f.path)?;
-        p.props.numbering = Some(NumRef { num: n.num, level: n.level.saturating_add(1).min(8) });
+        p.props.numbering = Some(NumRef {
+            num: n.num,
+            level: n.level.saturating_add(1).min(8),
+        });
         p.touch();
         return sel_result(s);
     }
@@ -286,19 +371,41 @@ pub(super) fn back_tab(s: &mut Session, _: &Value) -> CmdResult {
         let (nr, nc) = if c > 0 {
             (r, c - 1)
         } else if r > 0 {
-            (r - 1, s.doc.table(story, &tpath).and_then(|t| t.rows.get(r - 1)).map(|x| x.cells.len().saturating_sub(1)).unwrap_or(0))
+            (
+                r - 1,
+                s.doc
+                    .table(story, &tpath)
+                    .and_then(|t| t.rows.get(r - 1))
+                    .map(|x| x.cells.len().saturating_sub(1))
+                    .unwrap_or(0),
+            )
         } else {
             return sel_result(s);
         };
         let mut path = tpath.0.clone();
         path.extend([nr as u32, nc as u32, 0]);
-        s.sel = Selection::caret(Pos { story, path: ew_doc::Path(path), off: 0 });
+        s.sel = Selection::caret(Pos {
+            story,
+            path: ew_doc::Path(path),
+            off: 0,
+        });
+        return sel_result(s);
+    }
+    if levels::step(s, LevelStep::Shallower)? {
         return sel_result(s);
     }
     let f = s.sel.focus.clone();
-    if let Some(n) = s.doc.para_at(&f).and_then(|x| x.props.numbering).filter(|n| n.num != 0) {
+    if let Some(n) = s
+        .doc
+        .para_at(&f)
+        .and_then(|x| x.props.numbering)
+        .filter(|n| n.num != 0)
+    {
         let para = s.doc.para_mut(f.story, &f.path)?;
-        para.props.numbering = Some(NumRef { num: n.num, level: n.level.saturating_sub(1) });
+        para.props.numbering = Some(NumRef {
+            num: n.num,
+            level: n.level.saturating_sub(1),
+        });
         para.touch();
         return sel_result(s);
     }

@@ -19,11 +19,18 @@ mod inline_object;
 mod picture;
 mod run;
 
-pub use float::{AltText, Anchor, CropShape, Float, FloatAlign, MAX_ALT_TEXT, ObjectBox, Wrap, WrapText, cap_alt};
-pub use inline_kinds::{NoteKind, PTabAlign, PTabBase, RubyAlign, ShapeKind, ruby_offset, ruby_raise};
+pub use float::{
+    AltText, Anchor, CropShape, Float, FloatAlign, MAX_ALT_TEXT, ObjectBox, Wrap, WrapText, cap_alt,
+};
+pub use inline_kinds::{
+    NoteKind, PTabAlign, PTabBase, RubyAlign, ShapeKind, ruby_offset, ruby_raise,
+};
 pub use inline_object::{CanvasStyle, GroupChild, InlineObject, MAX_GROUP_CHILDREN};
 pub use picture::{Media, Picture, PictureFloat, Source};
-pub use run::{COLUMN_BREAK, LINE_BREAK, NB_HYPHEN, NBSP, OBJ, PAGE_BREAK, Run, SOFT_HYPHEN, TEXT_WRAP_BREAK, next_rev};
+pub use run::{
+    COLUMN_BREAK, LINE_BREAK, NB_HYPHEN, NBSP, OBJ, PAGE_BREAK, Run, SOFT_HYPHEN, TEXT_WRAP_BREAK,
+    next_rev,
+};
 
 /// A paragraph.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -83,7 +90,10 @@ impl Paragraph {
         let mut p = Paragraph::new();
         let clean: String = text.chars().filter(|c| *c != OBJ).collect();
         if !clean.is_empty() {
-            p.runs.push(Run { len: clean.len(), props: props.clone() });
+            p.runs.push(Run {
+                len: clean.len(),
+                props: props.clone(),
+            });
         }
         p.text = clean;
         p.mark = props;
@@ -107,8 +117,14 @@ impl Paragraph {
     }
     /// EasyWriter: whether the paragraph's mark is hidden, and whether it is a style separator ([`Self::is_style_separator`]),
     /// in a table whose style's character formatting is `table`.
-    pub fn mark_hidden(&self, styles: &crate::StyleSheet, table: Option<&CharProps>) -> (bool, bool) {
-        let flag = |get: fn(&CharProps) -> Option<bool>| styles.char_prop_in(self.props.style.as_deref(), table, &self.mark, get) == Some(true);
+    pub fn mark_hidden(
+        &self,
+        styles: &crate::StyleSheet,
+        table: Option<&CharProps>,
+    ) -> (bool, bool) {
+        let flag = |get: fn(&CharProps) -> Option<bool>| {
+            styles.char_prop_in(self.props.style.as_deref(), table, &self.mark, get) == Some(true)
+        };
         let hidden = flag(|c| c.hidden);
         (hidden, hidden && flag(|c| c.spec_vanish))
     }
@@ -153,8 +169,14 @@ impl Paragraph {
                 k += 1;
                 continue;
             }
-            let font = runs.peek().filter(|(r, _)| r.contains(&i)).and_then(|(_, p)| p.shown_font());
-            out.push(font.and_then(|f| crate::symbol_fonts::symbol_char(f, c)).unwrap_or(c));
+            let font = runs
+                .peek()
+                .filter(|(r, _)| r.contains(&i))
+                .and_then(|(_, p)| p.shown_font());
+            out.push(
+                font.and_then(|f| crate::symbol_fonts::symbol_char(f, c))
+                    .unwrap_or(c),
+            );
         }
         out
     }
@@ -164,7 +186,10 @@ impl Paragraph {
     }
     /// The byte ranges of the tracked deletions.
     pub fn deleted_ranges(&self) -> Vec<std::ops::Range<usize>> {
-        self.run_ranges().filter(|(_, c)| c.del.is_some()).map(|(r, _)| r).collect()
+        self.run_ranges()
+            .filter(|(_, c)| c.del.is_some())
+            .map(|(r, _)| r)
+            .collect()
     }
     /// [`Self::plain_text`] without the text in the byte ranges `dropped` (in any order, overlapping
     /// or not).
@@ -226,7 +251,10 @@ impl Paragraph {
         if off == 0 {
             return self.runs.first().map(|r| &r.props).unwrap_or(&self.mark);
         }
-        self.run_at(off).and_then(|(i, _)| self.runs.get(i)).map(|r| &r.props).unwrap_or(&self.mark)
+        self.run_at(off)
+            .and_then(|(i, _)| self.runs.get(i))
+            .map(|r| &r.props)
+            .unwrap_or(&self.mark)
     }
 
     /// Formatting of the character starting at `off`.
@@ -253,7 +281,10 @@ impl Paragraph {
 
     /// Number of objects in `text[..off]`.
     fn objects_before(&self, off: usize) -> usize {
-        self.text.get(..off).map(|t| t.chars().filter(|c| *c == OBJ).count()).unwrap_or(0)
+        self.text
+            .get(..off)
+            .map(|t| t.chars().filter(|c| *c == OBJ).count())
+            .unwrap_or(0)
     }
 
     /// The object at byte `off` (which must hold U+FFFC).
@@ -272,19 +303,54 @@ impl Paragraph {
     }
     /// Byte offsets of all objects, in order.
     pub fn object_offsets(&self) -> Vec<usize> {
-        self.text.char_indices().filter(|(_, c)| *c == OBJ).map(|(i, _)| i).collect()
+        self.text
+            .char_indices()
+            .filter(|(_, c)| *c == OBJ)
+            .map(|(i, _)| i)
+            .collect()
     }
     /// (byte offset, object) for every object, in text order, in one pass. Prefer it to
     /// [`Paragraph::object_offsets`] + [`Paragraph::object_at`], which counts the objects before
     /// each offset again, so a loop over a paragraph's objects is quadratic (#3614).
     pub fn objects_with_offsets(&self) -> impl Iterator<Item = (usize, &InlineObject)> + '_ {
-        self.text.char_indices().filter(|(_, c)| *c == OBJ).map(|(i, _)| i).zip(self.objects.iter())
+        self.text
+            .char_indices()
+            .filter(|(_, c)| *c == OBJ)
+            .map(|(i, _)| i)
+            .zip(self.objects.iter())
+    }
+
+    /// The kind of the box the U+FFFC at byte `off` holds (`Float::box`), if it holds one.
+    fn box_kind_at(&self, off: usize) -> Option<&str> {
+        let (_, _, float) = self.object_at(off)?.frame()?;
+        float.r#box.as_deref().map(|b| b.kind.as_str())
+    }
+
+    /// A changed box kept as Word and Compare keep a changed object, the old drawing a tracked deletion with the
+    /// new one a tracked insertion right after it. When the U+FFFC at byte `off` holds the old box of such a pair (a box whose run
+    /// is deleted, followed at once by a U+FFFC holding a box of the same kind whose run is inserted): the new one's offset.
+    pub fn box_replacement(&self, off: usize) -> Option<usize> {
+        self.props_of_char(off).del?;
+        let kind = self.box_kind_at(off)?;
+        let next = off + OBJ.len_utf8();
+        let inserted = self.props_of_char(next).ins.is_some();
+        (inserted && self.box_kind_at(next) == Some(kind)).then_some(next)
+    }
+
+    /// When the U+FFFC at byte `off` holds the new box of such a pair: the old one's offset.
+    pub fn box_base(&self, off: usize) -> Option<usize> {
+        let before = off.checked_sub(OBJ.len_utf8())?;
+        (self.box_replacement(before)? == off).then_some(before)
     }
 
     /// Insert plain text (U+FFFC is dropped) at `off` with `props`. Returns the inserted length.
     pub fn insert_text(&mut self, off: usize, s: &str, props: &CharProps) -> Result<usize> {
         self.check(off)?;
-        let clean: std::borrow::Cow<str> = if s.contains(OBJ) { s.chars().filter(|c| *c != OBJ).collect::<String>().into() } else { s.into() };
+        let clean: std::borrow::Cow<str> = if s.contains(OBJ) {
+            s.chars().filter(|c| *c != OBJ).collect::<String>().into()
+        } else {
+            s.into()
+        };
         if clean.is_empty() {
             return Ok(0);
         }
@@ -295,7 +361,12 @@ impl Paragraph {
     }
 
     /// Insert an object at `off`.
-    pub fn insert_object(&mut self, off: usize, obj: InlineObject, props: &CharProps) -> Result<()> {
+    pub fn insert_object(
+        &mut self,
+        off: usize,
+        obj: InlineObject,
+        props: &CharProps,
+    ) -> Result<()> {
         self.check(off)?;
         let k = self.objects_before(off);
         self.text.insert(off, OBJ);
@@ -322,13 +393,20 @@ impl Paragraph {
                 if let Some(r) = self.runs.get_mut(i) {
                     r.len = left;
                 }
-                self.runs.insert(i + 1, Run { len: right, props: p });
+                self.runs.insert(
+                    i + 1,
+                    Run {
+                        len: right,
+                        props: p,
+                    },
+                );
                 idx = i + 1;
                 break;
             }
             start += r.len;
         }
-        self.runs.insert(idx.min(self.runs.len()), Run { len, props });
+        self.runs
+            .insert(idx.min(self.runs.len()), Run { len, props });
         self.normalize();
     }
 
@@ -349,14 +427,20 @@ impl Paragraph {
             }
             match out.last_mut() {
                 Some(l) if l.props == r.props => l.len += e - end,
-                _ => out.push(Run { len: e - end, props: r.props }),
+                _ => out.push(Run {
+                    len: e - end,
+                    props: r.props,
+                }),
             }
             end = e;
         }
         if end < n {
             match out.last_mut() {
                 Some(l) => l.len += n - end,
-                None => out.push(Run { len: n, props: self.mark.clone() }),
+                None => out.push(Run {
+                    len: n,
+                    props: self.mark.clone(),
+                }),
             }
         }
         self.runs = out;
@@ -403,8 +487,15 @@ impl Paragraph {
     /// markers a deletion leaves in place).
     pub fn delete_except(&mut self, a: usize, b: usize, keep: &[usize]) -> Result<()> {
         let (a, b) = (a.min(b), a.max(b));
-        let mut keep: Vec<usize> =
-            keep.iter().copied().filter(|k| *k >= a && k + OBJ.len_utf8() <= b && self.text.get(*k..).is_some_and(|t| t.starts_with(OBJ))).collect();
+        let mut keep: Vec<usize> = keep
+            .iter()
+            .copied()
+            .filter(|k| {
+                *k >= a
+                    && k + OBJ.len_utf8() <= b
+                    && self.text.get(*k..).is_some_and(|t| t.starts_with(OBJ))
+            })
+            .collect();
         if keep.is_empty() {
             return self.delete(a, b);
         }
@@ -449,7 +540,10 @@ impl Paragraph {
                 if x >= a && y <= b {
                     f(&mut p);
                 }
-                out.push(Run { len: y - x, props: p });
+                out.push(Run {
+                    len: y - x,
+                    props: p,
+                });
             }
         }
         self.runs = out;
@@ -469,7 +563,11 @@ impl Paragraph {
         (new_mark.ins, new_mark.del, new_mark.fmt_change) = (None, None, None);
         let k = self.objects_before(off);
         let tail_text = self.text.split_off(off);
-        let tail_objs = if k <= self.objects.len() { self.objects.split_off(k) } else { Vec::new() };
+        let tail_objs = if k <= self.objects.len() {
+            self.objects.split_off(k)
+        } else {
+            Vec::new()
+        };
         let mut tail_runs = Vec::new();
         let mut start = 0;
         let mut keep = Vec::new();
@@ -481,8 +579,14 @@ impl Paragraph {
             } else if rs >= off {
                 tail_runs.push(r);
             } else {
-                keep.push(Run { len: off - rs, props: r.props.clone() });
-                tail_runs.push(Run { len: re - off, props: r.props });
+                keep.push(Run {
+                    len: off - rs,
+                    props: r.props.clone(),
+                });
+                tail_runs.push(Run {
+                    len: re - off,
+                    props: r.props,
+                });
             }
         }
         self.runs = keep;
@@ -505,7 +609,14 @@ impl Paragraph {
     /// Append `other`'s content (its paragraph properties are dropped; its section break kept). Its mark is kept too: the
     /// mark between the two is the one deleted, as in Word, so [`Self::split_off`] then `append` gives the mark back.
     pub fn append(&mut self, other: Paragraph) {
-        let Paragraph { text, runs, objects, section, mark, .. } = other;
+        let Paragraph {
+            text,
+            runs,
+            objects,
+            section,
+            mark,
+            ..
+        } = other;
         self.mark = mark;
         self.text.push_str(&text);
         self.runs.extend(runs);
@@ -561,7 +672,11 @@ impl Paragraph {
     /// at a time, otherwise the previous caret stop.
     pub fn backspace_from(&self, off: usize) -> usize {
         let off = self.clamp(off);
-        match self.text.get(..off).and_then(|t| t.char_indices().next_back()) {
+        match self
+            .text
+            .get(..off)
+            .and_then(|t| t.char_indices().next_back())
+        {
             Some((i, c)) if crate::cluster::backspaces_by_char(c) => i,
             _ => self.prev_boundary(off),
         }
@@ -569,7 +684,9 @@ impl Paragraph {
     /// Start of the word at or before `off` (Ctrl+Left).
     pub fn word_start(&self, off: usize) -> usize {
         let off = self.clamp(off);
-        let Some(before) = self.text.get(..off) else { return 0 };
+        let Some(before) = self.text.get(..off) else {
+            return 0;
+        };
         let mut idx = off;
         let mut seen_word = false;
         for (i, c) in before.char_indices().rev() {
@@ -588,10 +705,15 @@ impl Paragraph {
     /// End of the word after `off`, including trailing spaces (Ctrl+Right, like Word).
     pub fn word_end(&self, off: usize) -> usize {
         let off = self.clamp(off);
-        let Some(after) = self.text.get(off..) else { return self.text.len() };
+        let Some(after) = self.text.get(off..) else {
+            return self.text.len();
+        };
         let it = after.char_indices().peekable();
         let mut end = self.text.len();
-        let first_word = after.chars().next().is_some_and(|c| crate::bidi::is_word_char(c) && c != '\'');
+        let first_word = after
+            .chars()
+            .next()
+            .is_some_and(|c| crate::bidi::is_word_char(c) && c != '\'');
         let mut in_space = false;
         for (i, c) in it {
             let w = crate::bidi::is_word_char(c);
@@ -659,7 +781,8 @@ impl Paragraph {
         let mut b = t.len();
         // A caret on the space right after a sentence's end belongs to that sentence; a terminator
         // directly followed by text ("Hello.World") doesn't end the sentence the caret is in.
-        let mut ended = t.get(..off).unwrap_or("").ends_with(['.', '!', '?']) && t.get(off..).unwrap_or("").starts_with(' ');
+        let mut ended = t.get(..off).unwrap_or("").ends_with(['.', '!', '?'])
+            && t.get(off..).unwrap_or("").starts_with(' ');
         for (i, c) in t.get(off..).unwrap_or("").char_indices() {
             if ended && c != ' ' {
                 b = off + i;
@@ -691,7 +814,10 @@ mod tests {
     }
 
     fn bold() -> CharProps {
-        CharProps { bold: Some(true), ..Default::default() }
+        CharProps {
+            bold: Some(true),
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -700,7 +826,14 @@ mod tests {
         let mut p = Paragraph::with_text("añb€c", CharProps::default());
         p.insert_object(
             3,
-            InlineObject::Field { instr: "PAGE".into(), result: "7".into(), locked: false, dirty: false, code: false, form: String::new() },
+            InlineObject::Field {
+                instr: "PAGE".into(),
+                result: "7".into(),
+                locked: false,
+                dirty: false,
+                code: false,
+                form: String::new(),
+            },
             &CharProps::default(),
         )
         .unwrap();
@@ -722,10 +855,21 @@ mod tests {
             out
         };
         let n = text.len();
-        let cases: Vec<Vec<std::ops::Range<usize>>> =
-            vec![vec![], vec![1..3], vec![5..n, 0..1], vec![0..4, 2..3, 3..6], vec![2..9, 1..2, 4..4, 0..n], vec![6..6, 9..n, 0..0], vec![3..n + 10]];
+        let cases: Vec<Vec<std::ops::Range<usize>>> = vec![
+            vec![],
+            vec![1..3],
+            vec![5..n, 0..1],
+            vec![0..4, 2..3, 3..6],
+            vec![2..9, 1..2, 4..4, 0..n],
+            vec![6..6, 9..n, 0..0],
+            vec![3..n + 10],
+        ];
         for dropped in cases {
-            assert_eq!(p.text_without(&dropped), naive(&dropped), "{dropped:?} of {text:?}");
+            assert_eq!(
+                p.text_without(&dropped),
+                naive(&dropped),
+                "{dropped:?} of {text:?}"
+            );
         }
         assert_eq!(p.text_without(std::slice::from_ref(&(1..3))), "a7b€c");
     }
@@ -752,7 +896,10 @@ mod tests {
     fn format_splits_runs() {
         let mut p = Paragraph::with_text("abcdef", CharProps::default());
         p.format(2, 4, &|c| c.bold = Some(true)).unwrap();
-        assert_eq!(p.runs.iter().map(|r| r.len).collect::<Vec<_>>(), vec![2, 2, 2]);
+        assert_eq!(
+            p.runs.iter().map(|r| r.len).collect::<Vec<_>>(),
+            vec![2, 2, 2]
+        );
         assert_eq!(p.props_of_char(2).bold, Some(true));
         p.format(0, 6, &|c| c.bold = Some(true)).unwrap();
         assert_eq!(p.runs.len(), 1);
@@ -774,18 +921,37 @@ mod tests {
         let mut p = Paragraph::with_text("ab", CharProps::default());
         p.insert_object(
             1,
-            InlineObject::Field { instr: "PAGE".into(), result: "1".into(), locked: false, dirty: false, code: false, form: String::new() },
+            InlineObject::Field {
+                instr: "PAGE".into(),
+                result: "1".into(),
+                locked: false,
+                dirty: false,
+                code: false,
+                form: String::new(),
+            },
             &CharProps::default(),
         )
         .unwrap();
-        p.insert_object(0, InlineObject::BookmarkStart { name: "x".into() }, &CharProps::default()).unwrap();
+        p.insert_object(
+            0,
+            InlineObject::BookmarkStart { name: "x".into() },
+            &CharProps::default(),
+        )
+        .unwrap();
         assert_eq!(p.objects.len(), 2);
-        assert!(matches!(p.object_at(0), Some(InlineObject::BookmarkStart { .. })));
+        assert!(matches!(
+            p.object_at(0),
+            Some(InlineObject::BookmarkStart { .. })
+        ));
         let off = p.object_offsets()[1];
         assert!(matches!(p.object_at(off), Some(InlineObject::Field { .. })));
         // The one-pass walk agrees with offsets + object_at.
         let one_pass: Vec<(usize, &InlineObject)> = p.objects_with_offsets().collect();
-        let each: Vec<(usize, &InlineObject)> = p.object_offsets().into_iter().filter_map(|o| Some((o, p.object_at(o)?))).collect();
+        let each: Vec<(usize, &InlineObject)> = p
+            .object_offsets()
+            .into_iter()
+            .filter_map(|o| Some((o, p.object_at(o)?)))
+            .collect();
         assert_eq!(one_pass, each);
         assert_eq!(one_pass.len(), 2);
         assert_eq!(p.plain_text(), "a1b");
@@ -861,5 +1027,94 @@ mod tests {
                 proptest::prop_assert_eq!(p.text.matches(OBJ).count(), p.objects.len());
             }
         }
+    }
+
+    /// A paragraph of U+FFFCs, each holding a box of `kind` whose run is inserted by revision `ins` and deleted by `del`, then
+    /// `tail` as plain text.
+    fn boxes(list: &[(&str, Option<u32>, Option<u32>)], tail: &str) -> Paragraph {
+        let mut p = Paragraph::with_text(tail, CharProps::default());
+        for (i, (kind, ins, del)) in list.iter().enumerate() {
+            let float = Float {
+                r#box: Some(std::sync::Arc::new(crate::para::ObjectBox {
+                    kind: (*kind).into(),
+                    data: "{}".into(),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            };
+            let o = crate::para::Picture {
+                media: "m".into(),
+                w: 10.0,
+                h: 10.0,
+                float,
+                ..Default::default()
+            }
+            .build();
+            let props = CharProps {
+                ins: *ins,
+                del: *del,
+                ..Default::default()
+            };
+            p.insert_object(i * OBJ.len_utf8(), o, &props).unwrap();
+        }
+        p
+    }
+
+    const W: usize = OBJ.len_utf8();
+
+    #[test]
+    fn box_pair_is_a_deleted_box_then_an_inserted_box_of_its_kind() {
+        let p = boxes(&[("canvas", None, Some(1)), ("canvas", Some(2), None)], "");
+        assert_eq!(p.box_replacement(0), Some(W));
+        assert_eq!(p.box_base(W), Some(0));
+        assert_eq!(
+            p.box_replacement(W),
+            None,
+            "the new half has no replacement"
+        );
+        assert_eq!(p.box_base(0), None, "the old half has no base");
+    }
+
+    #[test]
+    fn box_pair_needs_one_kind() {
+        let p = boxes(
+            &[("canvas", None, Some(1)), ("planChart", Some(2), None)],
+            "",
+        );
+        assert_eq!(p.box_replacement(0), None);
+        assert_eq!(p.box_base(W), None);
+    }
+
+    #[test]
+    fn box_pair_needs_a_box_right_after() {
+        let p = boxes(&[("canvas", None, Some(1))], "after");
+        assert_eq!(p.box_replacement(0), None, "plain text after it");
+        let p = boxes(&[("canvas", None, Some(1))], "");
+        assert_eq!(p.box_replacement(0), None, "nothing after it");
+    }
+
+    #[test]
+    fn box_pair_needs_the_second_inserted() {
+        let p = boxes(&[("canvas", None, Some(1)), ("canvas", None, Some(1))], "");
+        assert_eq!(p.box_replacement(0), None);
+        assert_eq!(p.box_replacement(W), None);
+    }
+
+    #[test]
+    fn box_pair_chains_through_a_nested_change() {
+        // Old, then a box another author inserted and this one deleted, then this author's new box.
+        let p = boxes(
+            &[
+                ("canvas", None, Some(1)),
+                ("canvas", Some(2), Some(3)),
+                ("canvas", Some(4), None),
+            ],
+            "",
+        );
+        assert_eq!(p.box_replacement(0), Some(W));
+        assert_eq!(p.box_replacement(W), Some(2 * W));
+        assert_eq!(p.box_replacement(2 * W), None, "the last has none");
+        assert_eq!(p.box_base(2 * W), Some(W));
+        assert_eq!(p.box_base(W), Some(0));
     }
 }

@@ -1,6 +1,7 @@
 use super::{
-    Block, Blocks, CmdError, CmdResult, Document, InlineObject, MailMerge, Paragraph, Part, PartKind, SectionProps, SectionStart, Session,
-    StoryRef, Value, json, mm, mm_mut, p, para_block,
+    Block, Blocks, CmdError, CmdResult, Document, InlineObject, MailMerge, Paragraph, Part,
+    PartKind, SectionProps, SectionStart, Session, StoryRef, Value, json, mm, mm_mut, p,
+    para_block,
 };
 
 pub(super) fn step(s: &mut Session, d: i64) -> CmdResult {
@@ -24,16 +25,25 @@ pub(super) fn find_recipient(s: &mut Session, v: &Value) -> CmdResult {
     let q = p::req_str(v, "text")?.to_lowercase();
     let m = mm(s);
     let col = match p::str(v, "field").filter(|f| !f.trim().is_empty()) {
-        Some(f) => Some(m.column(f).ok_or_else(|| CmdError::Params(format!("no field named `{f}` in the recipient list")))?),
+        Some(f) => Some(m.column(f).ok_or_else(|| {
+            CmdError::Params(format!("no field named `{f}` in the recipient list"))
+        })?),
         None => None,
     };
     let n = m.active.len();
-    let from = if p::bool(v, "next") == Some(true) { m.record as usize + 1 } else { 0 };
+    let from = if p::bool(v, "next") == Some(true) {
+        m.record as usize + 1
+    } else {
+        0
+    };
     let hit = |r: &Vec<String>| match col {
         Some(c) => r.get(c).is_some_and(|x| x.to_lowercase().contains(&q)),
         None => r.iter().any(|x| x.to_lowercase().contains(&q)),
     };
-    let at = (0..n).map(|k| (from + k) % n).find(|i| m.row(*i).is_some_and(hit)).ok_or_else(|| CmdError::Failed("no matching recipient".into()))?;
+    let at = (0..n)
+        .map(|k| (from + k) % n)
+        .find(|i| m.row(*i).is_some_and(hit))
+        .ok_or_else(|| CmdError::Failed("no matching recipient".into()))?;
     let m = mm_mut(s);
     m.record = at as u32;
     m.preview = true;
@@ -44,7 +54,10 @@ pub(super) fn find_recipient(s: &mut Session, v: &Value) -> CmdResult {
 /// Field names used by MERGEFIELD fields in the document (body, headers and footers).
 pub(super) fn merge_fields(doc: &Document) -> Vec<String> {
     let mut v = Vec::new();
-    for (story, path) in merge_stories(doc).into_iter().flat_map(|st| doc.para_paths(st).into_iter().map(move |p| (st, p))) {
+    for (story, path) in merge_stories(doc)
+        .into_iter()
+        .flat_map(|st| doc.para_paths(st).into_iter().map(move |p| (st, p)))
+    {
         if let Some(p) = doc.para(story, &path) {
             for o in &p.objects {
                 if let InlineObject::Field { instr, .. } = o
@@ -62,12 +75,19 @@ pub(super) fn merge_fields(doc: &Document) -> Vec<String> {
 pub(super) fn mergefield_name(instr: &str) -> Option<String> {
     // The field type ignores case and ends at a space or a quote, so `MERGEFIELDX` is another field.
     let t = instr.trim();
-    let (kind, rest) = t.split_at_checked(t.find(|c: char| c.is_whitespace() || c == '"').unwrap_or(t.len()))?;
+    let (kind, rest) = t.split_at_checked(
+        t.find(|c: char| c.is_whitespace() || c == '"')
+            .unwrap_or(t.len()),
+    )?;
     if !kind.eq_ignore_ascii_case("MERGEFIELD") {
         return None;
     }
     let rest = rest.trim();
-    let name = if let Some(r) = rest.strip_prefix('"') { r.split('"').next().unwrap_or("") } else { rest.split_whitespace().next().unwrap_or("") };
+    let name = if let Some(r) = rest.strip_prefix('"') {
+        r.split('"').next().unwrap_or("")
+    } else {
+        rest.split_whitespace().next().unwrap_or("")
+    };
     Some(name.to_string())
 }
 
@@ -82,8 +102,20 @@ const ADDRESS_FIELDS: [(&str, &[&str]); 21] = [
     ("suffix", &["suffix"]),
     ("nickname", &["nickname"]),
     ("jobTitle", &["jobtitle"]),
-    ("company", &["company", "companyname", "organisation", "organization"]),
-    ("address1", &["address1", "addressline1", "address", "street", "streetaddress"]),
+    (
+        "company",
+        &["company", "companyname", "organisation", "organization"],
+    ),
+    (
+        "address1",
+        &[
+            "address1",
+            "addressline1",
+            "address",
+            "street",
+            "streetaddress",
+        ],
+    ),
     ("address2", &["address2", "addressline2"]),
     ("city", &["city", "town"]),
     ("state", &["state", "province", "county", "region"]),
@@ -99,7 +131,10 @@ const ADDRESS_FIELDS: [(&str, &[&str]); 21] = [
 
 /// `s` in lower case, letters and digits only: "First Name", "FirstName" and "first_name" agree.
 fn squash(s: &str) -> String {
-    s.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_lowercase()).collect()
+    s.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
 }
 
 /// The column address field `key` reads: Match Fields' pick (an empty pick: none), else the first column named like it.
@@ -113,12 +148,20 @@ fn mapped(m: &MailMerge, key: &str) -> Option<String> {
         }
     }
     let names = ADDRESS_FIELDS.iter().find(|(k, _)| *k == key)?.1;
-    names.iter().find_map(|n| m.fields.iter().find(|f| squash(f) == *n)).cloned()
+    names
+        .iter()
+        .find_map(|n| m.fields.iter().find(|f| squash(f) == *n))
+        .cloned()
 }
 
 /// Every address field's column (null: none), as Match Fields shows them.
 pub(super) fn map_json(m: &MailMerge) -> Value {
-    Value::Object(ADDRESS_FIELDS.iter().map(|(k, _)| (k.to_string(), json!(mapped(m, k)))).collect())
+    Value::Object(
+        ADDRESS_FIELDS
+            .iter()
+            .map(|(k, _)| (k.to_string(), json!(mapped(m, k))))
+            .collect(),
+    )
 }
 
 /// Which columns hold address parts.
@@ -138,19 +181,49 @@ pub(super) fn address_map(m: &MailMerge) -> Value {
 
 pub(super) fn address_block(m: &MailMerge, row: usize) -> String {
     let g = |k: &str| mapped(m, k).map(|f| m.value(row, &f)).unwrap_or_default();
-    let name = [g("courtesyTitle"), g("first"), g("last")].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" ");
-    let city_line = [g("city"), [g("state"), g("postal")].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" ")]
+    let name = [g("courtesyTitle"), g("first"), g("last")]
         .into_iter()
         .filter(|x| !x.is_empty())
         .collect::<Vec<_>>()
-        .join(", ");
-    [name, g("company"), g("address1"), g("address2"), city_line, g("country")].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("\n")
+        .join(" ");
+    let city_line = [
+        g("city"),
+        [g("state"), g("postal")]
+            .into_iter()
+            .filter(|x| !x.is_empty())
+            .collect::<Vec<_>>()
+            .join(" "),
+    ]
+    .into_iter()
+    .filter(|x| !x.is_empty())
+    .collect::<Vec<_>>()
+    .join(", ");
+    [
+        name,
+        g("company"),
+        g("address1"),
+        g("address2"),
+        city_line,
+        g("country"),
+    ]
+    .into_iter()
+    .filter(|x| !x.is_empty())
+    .collect::<Vec<_>>()
+    .join("\n")
 }
 
 fn greeting(m: &MailMerge, row: usize) -> String {
     let g = |k: &str| mapped(m, k).map(|f| m.value(row, &f)).unwrap_or_default();
-    let name = [g("first"), g("last")].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" ");
-    if name.is_empty() { "Dear Sir or Madam,".into() } else { format!("Dear {name},") }
+    let name = [g("first"), g("last")]
+        .into_iter()
+        .filter(|x| !x.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if name.is_empty() {
+        "Dear Sir or Madam,".into()
+    } else {
+        format!("Dear {name},")
+    }
 }
 
 /// What a merge-related field does for the current record.
@@ -173,7 +246,11 @@ fn rule_field(t: &str) -> Option<String> {
 fn condition<'a>(m: &MailMerge, t: &'a str, row: usize) -> (bool, Vec<&'a str>) {
     let field = rule_field(t).unwrap_or_default();
     let rest = t.split_once('}').map(|(_, r)| r).unwrap_or("");
-    let op: String = rest.trim_start().chars().take_while(|c| matches!(c, '<'..='>')).collect();
+    let op: String = rest
+        .trim_start()
+        .chars()
+        .take_while(|c| matches!(c, '<'..='>'))
+        .collect();
     let mut quoted = rest.split('"').skip(1).step_by(2);
     let cmp = quoted.next().unwrap_or("");
     let v = m.value(row, &field);
@@ -196,7 +273,11 @@ fn condition<'a>(m: &MailMerge, t: &'a str, row: usize) -> (bool, Vec<&'a str>) 
 
 /// The first word of a field instruction, upper-cased.
 fn keyword(instr: &str) -> String {
-    instr.split_whitespace().next().unwrap_or("").to_ascii_uppercase()
+    instr
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .to_ascii_uppercase()
 }
 
 /// Evaluate a merge-related field for a record (None = not a merge field).
@@ -216,7 +297,13 @@ fn act(m: &MailMerge, instr: &str, row: usize) -> Option<Act> {
         // IF { MERGEFIELD X } = "v" "then" "else" (an IF on other fields isn't ours to touch).
         "IF" if rule_field(t).is_some() => {
             let (holds, texts) = condition(m, t, row);
-            Act::Text(texts.get(if holds { 0 } else { 1 }).copied().unwrap_or("").to_string())
+            Act::Text(
+                texts
+                    .get(if holds { 0 } else { 1 })
+                    .copied()
+                    .unwrap_or("")
+                    .to_string(),
+            )
         }
         _ => return None,
     })
@@ -238,11 +325,17 @@ pub(super) fn placeholder(instr: &str) -> Option<String> {
 
 /// The stories a merge resolves: the body, then every header and footer.
 fn merge_stories(doc: &Document) -> Vec<StoryRef> {
-    std::iter::once(StoryRef::Body).chain(header_footer_ids(doc).into_iter().map(StoryRef::Part)).collect()
+    std::iter::once(StoryRef::Body)
+        .chain(header_footer_ids(doc).into_iter().map(StoryRef::Part))
+        .collect()
 }
 
 fn header_footer_ids(doc: &Document) -> Vec<u32> {
-    doc.parts.iter().filter(|(_, p)| matches!(p.kind, PartKind::Header | PartKind::Footer)).map(|(id, _)| *id).collect()
+    doc.parts
+        .iter()
+        .filter(|(_, p)| matches!(p.kind, PartKind::Header | PartKind::Footer))
+        .map(|(id, _)| *id)
+        .collect()
 }
 
 /// Update merge field results: record values when previewing, «Field» placeholders otherwise.
@@ -250,7 +343,11 @@ fn header_footer_ids(doc: &Document) -> Vec<u32> {
 pub fn refresh(s: &mut Session) {
     let (preview, last, record) = {
         let m = mm(s);
-        (m.preview && !m.active.is_empty(), m.active.len(), m.record as usize)
+        (
+            m.preview && !m.active.is_empty(),
+            m.active.len(),
+            m.record as usize,
+        )
     };
     for story in merge_stories(&s.doc) {
         let mut cur = record;
@@ -262,7 +359,9 @@ pub fn refresh(s: &mut Session) {
                     .iter()
                     .enumerate()
                     .filter_map(|(k, o)| {
-                        let InlineObject::Field { instr, .. } = o else { return None };
+                        let InlineObject::Field { instr, .. } = o else {
+                            return None;
+                        };
                         let shown = placeholder(instr)?;
                         if !preview {
                             return Some((k, shown));
@@ -304,14 +403,21 @@ pub fn merge_range(s: &Session, v: &Value) -> Result<(usize, usize), CmdError> {
     let n = mm(s).active.len();
     let record = mm(s).record as usize;
     let (from, to) = match p::str(v, "records").map(str::trim) {
-        Some("current") => (record.min(n.saturating_sub(1)), record.saturating_add(1).min(n)),
-        None | Some("all") => {
-            ((p::u64(v, "from").unwrap_or(1).max(1) as usize).saturating_sub(1), (p::u64(v, "to").unwrap_or(n as u64).min(n as u64)) as usize)
-        }
+        Some("current") => (
+            record.min(n.saturating_sub(1)),
+            record.saturating_add(1).min(n),
+        ),
+        None | Some("all") => (
+            (p::u64(v, "from").unwrap_or(1).max(1) as usize).saturating_sub(1),
+            (p::u64(v, "to").unwrap_or(n as u64).min(n as u64)) as usize,
+        ),
         Some(_) => return Err(CmdError::Params("`records` must be all or current".into())),
     };
     if from >= to {
-        return Err(CmdError::Failed(format!("no records from {} to {to} (the list has {n})", from.saturating_add(1))));
+        return Err(CmdError::Failed(format!(
+            "no records from {} to {to} (the list has {n})",
+            from.saturating_add(1)
+        )));
     }
     Ok((from, to))
 }
@@ -341,13 +447,24 @@ pub(super) fn merged(s: &Session, v: &Value) -> Result<(Document, usize), CmdErr
     let (from, to) = merge_range(s, v)?;
     let m = mm(s);
     let directory = m.kind == "directory";
-    let hf: Vec<u32> =
-        header_footer_ids(&s.doc).into_iter().filter(|id| s.doc.story(StoryRef::Part(*id)).is_some_and(|b| has_merge_fields(b, 0))).collect();
+    let hf: Vec<u32> = header_footer_ids(&s.doc)
+        .into_iter()
+        .filter(|id| {
+            s.doc
+                .story(StoryRef::Part(*id))
+                .is_some_and(|b| has_merge_fields(b, 0))
+        })
+        .collect();
     let per_record = !directory && !hf.is_empty();
     let mut out = s.doc.clone();
     out.settings.mail_merge = None;
     out.body.clear();
-    let mut next_id = s.doc.parts.keys().next_back().map_or(1, |k| k.saturating_add(1));
+    let mut next_id = s
+        .doc
+        .parts
+        .keys()
+        .next_back()
+        .map_or(1, |k| k.saturating_add(1));
     let mut start = from;
     let mut count = 0usize;
     let mut first_record = None;
@@ -367,14 +484,25 @@ pub(super) fn merged(s: &Session, v: &Value) -> Result<(Document, usize), CmdErr
             // This letter's own header/footer copies, merged with its record.
             let mut map = Vec::new();
             for id in &hf {
-                let Some(part) = s.doc.parts.get(id) else { continue };
+                let Some(part) = s.doc.parts.get(id) else {
+                    continue;
+                };
                 if next_id == u32::MAX {
-                    return Err(CmdError::Failed("too many headers and footers to merge".into()));
+                    return Err(CmdError::Failed(
+                        "too many headers and footers to merge".into(),
+                    ));
                 }
                 let mut blocks = part.blocks.clone();
                 let mut c = record;
                 merge_blocks(m, &mut blocks, &mut c, to, 0);
-                out.parts.insert(next_id, Part { kind: part.kind, blocks, body: part.body });
+                out.parts.insert(
+                    next_id,
+                    Part {
+                        kind: part.kind,
+                        blocks,
+                        body: part.body,
+                    },
+                );
                 map.push((*id, next_id));
                 next_id += 1;
             }
@@ -434,9 +562,14 @@ pub(super) fn merged(s: &Session, v: &Value) -> Result<(Document, usize), CmdErr
 /// Point a letter's section at its own header/footer copies; the letter's first section starts
 /// on a new page.
 fn remap_headers(sp: &mut SectionProps, map: &[(u32, u32)], first: bool) {
-    for slot in
-        [&mut sp.headers.default, &mut sp.headers.first, &mut sp.headers.even, &mut sp.footers.default, &mut sp.footers.first, &mut sp.footers.even]
-    {
+    for slot in [
+        &mut sp.headers.default,
+        &mut sp.headers.first,
+        &mut sp.headers.even,
+        &mut sp.footers.default,
+        &mut sp.footers.first,
+        &mut sp.footers.even,
+    ] {
         if let Some(id) = slot
             && let Some((_, new)) = map.iter().find(|(old, _)| old == id)
         {
@@ -454,15 +587,26 @@ const MAX_DEPTH: usize = 32;
 fn has_merge_fields(blocks: &Blocks, depth: usize) -> bool {
     depth <= MAX_DEPTH
         && blocks.iter().any(|b| match &**b {
-            Block::Para(p) => p.objects.iter().any(|o| matches!(o, InlineObject::Field { instr, .. } if placeholder(instr).is_some())),
-            _ => b.lists().iter().any(|(_, _, list)| has_merge_fields(list, depth + 1)),
+            Block::Para(p) => p.objects.iter().any(
+                |o| matches!(o, InlineObject::Field { instr, .. } if placeholder(instr).is_some()),
+            ),
+            _ => b
+                .lists()
+                .iter()
+                .any(|(_, _, list)| has_merge_fields(list, depth + 1)),
         })
 }
 
 /// Replace the merge fields in `blocks` by their text, in document order, starting with record
 /// `*cur`. NEXT moves `*cur` on (records from `end` on are blank). Returns false when a SKIPIF
 /// drops this merged document.
-fn merge_blocks(m: &MailMerge, blocks: &mut Blocks, cur: &mut usize, end: usize, depth: usize) -> bool {
+fn merge_blocks(
+    m: &MailMerge,
+    blocks: &mut Blocks,
+    cur: &mut usize,
+    end: usize,
+    depth: usize,
+) -> bool {
     if depth > MAX_DEPTH {
         return true;
     }
@@ -471,7 +615,9 @@ fn merge_blocks(m: &MailMerge, blocks: &mut Blocks, cur: &mut usize, end: usize,
             Block::Para(p) => {
                 let mut repl = Vec::new();
                 for off in p.object_offsets() {
-                    let Some(InlineObject::Field { instr, .. }) = p.object_at(off) else { continue };
+                    let Some(InlineObject::Field { instr, .. }) = p.object_at(off) else {
+                        continue;
+                    };
                     let row = if *cur < end { *cur } else { m.active.len() };
                     match act(m, instr, row) {
                         Some(Act::Text(t)) => repl.push((off, t)),

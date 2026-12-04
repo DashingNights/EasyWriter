@@ -14,7 +14,8 @@ const gate = (subject, test, message, fix) => ({ subject, test, message, fix });
 
 export const GATES = {
   // A whiteboard's hidden DOM editor is not a document: its edits go to draft.board, and no text command may touch it.
-  'doc.open': gate('ui', (u) => !!u?.editor && u?.draft?.format !== 'board', 'No document is open', 'Open a draft or start a new one'),
+  // Documents run on the canvas engine without a TipTap editor (u.editor is null).
+  'doc.open': gate('ui', (u) => (!!u?.editor || u?.draft?.format === 'document') && u?.draft?.format !== 'board', 'No document is open', 'Open a draft or start a new one'),
   'view.editor': gate('ui', (u) => u?.view?.type === 'editor', 'The editor is not shown', 'Go back to the editor (Back to editor)'),
   'view.plan': gate('ui', (u) => u?.view?.type === 'plan', 'The plan workspace is not open', 'Open it with the Plans tab'),
   'view.flows': gate('ui', (u) => u?.view?.type === 'flows', 'The flowchart library is not open', 'Open it with the Flowcharts tab'),

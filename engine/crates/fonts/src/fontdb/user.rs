@@ -1,7 +1,7 @@
 //! Fonts an end user adds at run time, without rebuilding (#582).
 //!
 //! The bundled faces (and the system fonts) stay the baseline: a user font only adds faces, never
-//! replaces one (a face whose family and style are already loaded is skipped), so documents that
+//! replaces one (a face whose family and style are already loaded, or installed, is skipped), so documents that
 //! don't name it keep their metrics. A file is checked before anything is added: its size is
 //! capped, WOFF and WOFF2 are unwrapped, and every face must parse and map characters.
 //!
@@ -17,7 +17,7 @@ use std::sync::atomic::Ordering;
 use skrifa::MetadataProvider;
 use skrifa::raw::FileRef;
 
-use super::{FontBytes, FontDb, enumerate_faces, make_face};
+use super::{FontBytes, FontDb, Source, enumerate_faces, make_face};
 
 /// Largest font file accepted (as given: TTF, OTF, TTC, WOFF or WOFF2).
 pub const MAX_FONT_FILE_BYTES: usize = 50 << 20;
@@ -63,13 +63,26 @@ impl std::fmt::Display for UserFontError {
         match self {
             UserFontError::Empty => write!(f, "the font file is empty"),
             UserFontError::TooLarge { bytes } => {
-                write!(f, "the font file is too large ({} MB; at most {} MB)", bytes.div_ceil(1 << 20), MAX_FONT_FILE_BYTES >> 20)
+                write!(
+                    f,
+                    "the font file is too large ({} MB; at most {} MB)",
+                    bytes.div_ceil(1 << 20),
+                    MAX_FONT_FILE_BYTES >> 20
+                )
             }
-            UserFontError::NotAFont => write!(f, "not a font file (TrueType, OpenType, TTC, WOFF or WOFF2)"),
+            UserFontError::NotAFont => write!(
+                f,
+                "not a font file (TrueType, OpenType, TTC, WOFF or WOFF2)"
+            ),
             UserFontError::BadWebFont(e) => write!(f, "the web font couldn't be read: {e}"),
             UserFontError::Unusable(e) => write!(f, "the font couldn't be read: {e}"),
-            UserFontError::AlreadyAvailable(families) => write!(f, "already available: {}", families.join(", ")),
-            UserFontError::TooMany => write!(f, "too many added fonts (at most {MAX_USER_FONTS}); remove some first"),
+            UserFontError::AlreadyAvailable(families) => {
+                write!(f, "already available: {}", families.join(", "))
+            }
+            UserFontError::TooMany => write!(
+                f,
+                "too many added fonts (at most {MAX_USER_FONTS}); remove some first"
+            ),
             UserFontError::NotUserFont(family) => write!(f, "{family:?} isn't a font you added"),
         }
     }
@@ -148,7 +161,9 @@ pub fn decode_font_file(bytes: &[u8]) -> Result<Vec<u8>, UserFontError> {
         return Err(UserFontError::TooLarge { bytes: bytes.len() });
     }
     let decoded = match sniff(bytes).ok_or(UserFontError::NotAFont)? {
-        FontFormat::TrueType | FontFormat::OpenType | FontFormat::Collection => return Ok(bytes.to_vec()),
+        FontFormat::TrueType | FontFormat::OpenType | FontFormat::Collection => {
+            return Ok(bytes.to_vec());
+        }
         FontFormat::Woff => {
             check_woff1_size(bytes)?;
             unwrap_web_font(|| wuff::decompress_woff1(bytes))?
@@ -159,7 +174,11 @@ pub fn decode_font_file(bytes: &[u8]) -> Result<Vec<u8>, UserFontError> {
                 wuff::decompress_woff2_with_custom_brotli(bytes, &mut |data, size| {
                     let stream = unbrotli(data, size)?;
                     too_many_points = !woff2_points_fit(bytes, &stream);
-                    if too_many_points { Err(TOO_MANY_POINTS.into()) } else { Ok(stream) }
+                    if too_many_points {
+                        Err(TOO_MANY_POINTS.into())
+                    } else {
+                        Ok(stream)
+                    }
                 })
             });
             if too_many_points {
@@ -169,11 +188,15 @@ pub fn decode_font_file(bytes: &[u8]) -> Result<Vec<u8>, UserFontError> {
         }
     };
     if decoded.len() > MAX_DECODED_BYTES {
-        return Err(UserFontError::TooLarge { bytes: decoded.len() });
+        return Err(UserFontError::TooLarge {
+            bytes: decoded.len(),
+        });
     }
     match sniff(&decoded) {
         Some(FontFormat::TrueType | FontFormat::OpenType | FontFormat::Collection) => Ok(decoded),
-        _ => Err(UserFontError::BadWebFont("it doesn't hold a TrueType or OpenType font".into())),
+        _ => Err(UserFontError::BadWebFont(
+            "it doesn't hold a TrueType or OpenType font".into(),
+        )),
     }
 }
 
@@ -181,12 +204,22 @@ pub fn decode_font_file(bytes: &[u8]) -> Result<Vec<u8>, UserFontError> {
 /// sizes each table's buffer from the directory's `origLength` before inflating it (#3703).
 /// A short header or directory is left to the decoder to report.
 fn check_woff1_size(bytes: &[u8]) -> Result<(), UserFontError> {
-    let u32_at = |at: usize| bytes.get(at..at.saturating_add(4)).and_then(|b| b.try_into().ok()).map(u32::from_be_bytes);
-    let tables = bytes.get(12..14).and_then(|n| n.try_into().ok()).map_or(0, |n| usize::from(u16::from_be_bytes(n)));
+    let u32_at = |at: usize| {
+        bytes
+            .get(at..at.saturating_add(4))
+            .and_then(|b| b.try_into().ok())
+            .map(u32::from_be_bytes)
+    };
+    let tables = bytes
+        .get(12..14)
+        .and_then(|n| n.try_into().ok())
+        .map_or(0, |n| usize::from(u16::from_be_bytes(n)));
     let mut total = 12 + 16 * tables;
     for i in 0..tables {
         let entry = 44 + 20 * i;
-        let (Some(compressed), Some(orig)) = (u32_at(entry + 8), u32_at(entry + 12)) else { break };
+        let (Some(compressed), Some(orig)) = (u32_at(entry + 8), u32_at(entry + 12)) else {
+            break;
+        };
         total = total.saturating_add((compressed.max(orig) as usize).saturating_add(3) & !3);
     }
     if total > MAX_DECODED_BYTES {
@@ -203,7 +236,9 @@ const TOO_MANY_POINTS: &str = "a glyph has more than 65536 points";
 fn unbrotli(data: &[u8], size: usize) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     use std::io::Read;
     let mut out = Vec::with_capacity(size);
-    brotli_decompressor::Decompressor::new(data, 4096).take(size as u64 + 1).read_to_end(&mut out)?;
+    brotli_decompressor::Decompressor::new(data, 4096)
+        .take(size as u64 + 1)
+        .read_to_end(&mut out)?;
     if out.len() != size {
         return Err("the compressed data doesn't have the size the directory gives".into());
     }
@@ -215,7 +250,8 @@ fn unbrotli(data: &[u8], size: usize) -> Result<Vec<u8>, Box<dyn std::error::Err
 /// small file could claim gigabytes (#3703). `stream` is the decompressed table data; anything
 /// that doesn't parse is refused too (the decoder would refuse it).
 fn woff2_points_fit(file: &[u8], stream: &[u8]) -> bool {
-    woff2_transformed_glyf(file, stream).is_some_and(|tables| tables.iter().all(|t| glyf_points_fit(t).unwrap_or(false)))
+    woff2_transformed_glyf(file, stream)
+        .is_some_and(|tables| tables.iter().all(|t| glyf_points_fit(t).unwrap_or(false)))
 }
 
 /// The transformed `glyf` tables in `stream`, found from the WOFF2 table directory in `file`
@@ -236,8 +272,16 @@ fn woff2_transformed_glyf<'a>(file: &[u8], stream: &'a [u8]) -> Option<Vec<&'a [
         let (is_glyf, is_loca) = (is(10, b"glyf"), is(11, b"loca"));
         let orig = base128(file, &mut at)?;
         // glyf and loca are transformed at version 0, other tables at any other version.
-        let transformed = if is_glyf || is_loca { flags >> 6 == 0 } else { flags >> 6 != 0 };
-        let len = if transformed { base128(file, &mut at)? } else { orig };
+        let transformed = if is_glyf || is_loca {
+            flags >> 6 == 0
+        } else {
+            flags >> 6 != 0
+        };
+        let len = if transformed {
+            base128(file, &mut at)?
+        } else {
+            orig
+        };
         let end = offset.checked_add(len)?;
         if is_glyf && transformed {
             glyf.push(stream.get(offset..end)?);
@@ -266,7 +310,12 @@ fn base128(b: &[u8], at: &mut usize) -> Option<usize> {
 
 /// Does every glyph of the transformed `glyf` table `t` have at most 65536 points?
 fn glyf_points_fit(t: &[u8]) -> Option<bool> {
-    let u32_at = |at: usize| t.get(at..at + 4).and_then(|b| b.try_into().ok()).map(u32::from_be_bytes).map(|v| v as usize);
+    let u32_at = |at: usize| {
+        t.get(at..at + 4)
+            .and_then(|b| b.try_into().ok())
+            .map(u32::from_be_bytes)
+            .map(|v| v as usize)
+    };
     let glyphs = usize::from(u16::from_be_bytes(t.get(4..6)?.try_into().ok()?));
     let contours_end = 36usize.checked_add(u32_at(8)?)?;
     let contours = t.get(36..contours_end)?;
@@ -277,7 +326,7 @@ fn glyf_points_fit(t: &[u8]) -> Option<bool> {
         // here): 0x8000..=0xFFFE are that many contours, so they are counted, not read as negative.
         let n = u16::from_be_bytes(contours.get(2 * g..2 * g + 2)?.try_into().ok()?);
         let mut total = 0usize;
-        for _ in 0..if n == 0xFFFF { 0 } else { n } {
+        for _ in 0..if n == 0xffff { 0 } else { n } {
             // 255UInt16
             let code = *points.get(at)?;
             at += 1;
@@ -301,7 +350,9 @@ fn glyf_points_fit(t: &[u8]) -> Option<bool> {
 
 /// Run a WOFF/WOFF2 decoder. The decoder checks its input, but it is third-party code reading
 /// hostile bytes: a panic in it is caught (native) and reported as a damaged file.
-fn unwrap_web_font(decode: impl FnOnce() -> Result<Vec<u8>, wuff::WuffErr>) -> Result<Vec<u8>, UserFontError> {
+fn unwrap_web_font(
+    decode: impl FnOnce() -> Result<Vec<u8>, wuff::WuffErr>,
+) -> Result<Vec<u8>, UserFontError> {
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(decode)) {
         Ok(Ok(v)) => Ok(v),
         Ok(Err(e)) => Err(UserFontError::BadWebFont(format!("{e:?}"))),
@@ -315,7 +366,17 @@ fn stored_name(name: &str, sfnt: &[u8]) -> String {
     // The last component, whichever separator the name came with.
     let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
     let stem = base.rsplit_once('.').map(|(s, _)| s).unwrap_or(base);
-    let mut clean: String = stem.chars().take(64).map(|c| if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_') { c } else { '_' }).collect();
+    let mut clean: String = stem
+        .chars()
+        .take(64)
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
     clean = clean.trim().to_string();
     if clean.is_empty() || clean.starts_with('-') {
         clean = format!("font{clean}");
@@ -363,19 +424,30 @@ impl FontDb {
         let warning = match self.user_font_dir() {
             Some(dir) => match write_unique(&dir, &font.file, &sfnt) {
                 Ok(path) => {
-                    font.file = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or(font.file);
+                    font.file = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or(font.file);
                     font.path = Some(path);
                     None
                 }
                 Err(e) => {
                     // Debug-quoted: a line break in the supplied name must not start a forged log record.
                     log::warn!("couldn't store the font {name:?} in {}: {e}", dir.display());
-                    Some(format!("added for this session only: couldn't store it in {}: {e}", dir.display()))
+                    Some(format!(
+                        "added for this session only: couldn't store it in {}: {e}",
+                        dir.display()
+                    ))
                 }
             },
             None => None,
         };
-        if let Some(f) = self.write_user().fonts.iter_mut().find(|f| f.face_ids == font.face_ids) {
+        if let Some(f) = self
+            .write_user()
+            .fonts
+            .iter_mut()
+            .find(|f| f.face_ids == font.face_ids)
+        {
             f.file.clone_from(&font.file);
             f.path.clone_from(&font.path);
         }
@@ -383,14 +455,21 @@ impl FontDb {
     }
 
     /// Add the fonts a document embeds (#1171) for this run: not recorded as user fonts, never
-    /// stored. Faces already available are kept. Lookups made while the family was missing are
+    /// stored. Faces already available are kept, and so is an installed face of the same family
+    /// and style, loaded or not (installed beats embedded). Lookups made while the family was missing are
     /// forgotten ([`FontDb::generation`]), so text set in it now resolves to it. Each file comes
     /// with the name the document's font table gives it, which its faces answer to as well: Word
     /// embeds a subset ("embed only the characters used") under a made-up family
     /// (`___WRD_EMBED_SUB_46`), and the text asks for it by the table's name (#2240). Returns how
     /// many faces were added.
     pub fn add_document_fonts(&self, files: Vec<(Vec<u8>, String)>) -> usize {
-        let added = self.add_noted(files.into_iter().map(|(data, name)| (data, Some(name))).collect());
+        let added = self.add_noted(
+            files
+                .into_iter()
+                .map(|(data, name)| (data, Some(name)))
+                .collect(),
+            Source::Embedded,
+        );
         if added > 0 {
             self.fonts_changed();
         }
@@ -398,7 +477,12 @@ impl FontDb {
     }
 
     /// Check the faces in `sfnt` and add the new ones, recording them as a user font.
-    fn add_user_faces(&self, name: &str, sfnt: Vec<u8>, path: Option<PathBuf>) -> Result<UserFont, UserFontError> {
+    fn add_user_faces(
+        &self,
+        name: &str,
+        sfnt: Vec<u8>,
+        path: Option<PathBuf>,
+    ) -> Result<UserFont, UserFontError> {
         if self.read_user().fonts.len() >= MAX_USER_FONTS {
             return Err(UserFontError::TooMany);
         }
@@ -410,17 +494,32 @@ impl FontDb {
             return Err(UserFontError::Unusable("no face with a family name".into()));
         }
         if found.len() > MAX_FACES_PER_FILE {
-            return Err(UserFontError::Unusable(format!("more than {MAX_FACES_PER_FILE} faces")));
+            return Err(UserFontError::Unusable(format!(
+                "more than {MAX_FACES_PER_FILE} faces"
+            )));
         }
         let file = stored_name(name, &sfnt);
         let data = Arc::new(sfnt);
         let mut new = Vec::new();
         for f in found {
             let label = format!("{} {}", f.family, f.style);
-            let face = make_face(FontBytes::Owned(data.clone()), f.index, f.family, f.style, f.legacy, f.coords)
-                .ok_or_else(|| UserFontError::Unusable(format!("{label} doesn't parse")))?;
-            if face.skrifa().is_none_or(|s| s.charmap().mappings().next().is_none()) {
-                return Err(UserFontError::Unusable(format!("{label} maps no characters")));
+            let face = make_face(
+                FontBytes::Owned(data.clone()),
+                Source::User,
+                f.index,
+                f.family,
+                f.style,
+                f.legacy,
+                f.coords,
+            )
+            .ok_or_else(|| UserFontError::Unusable(format!("{label} doesn't parse")))?;
+            if face
+                .skrifa()
+                .is_none_or(|s| s.charmap().mappings().next().is_none())
+            {
+                return Err(UserFontError::Unusable(format!(
+                    "{label} maps no characters"
+                )));
             }
             new.push(Arc::new(face));
         }
@@ -429,25 +528,40 @@ impl FontDb {
             v.dedup();
             v
         };
+        let named = families(&new);
+        // An installed face of the same family and style draws, loaded or not
+        // (docs/plans/engine/font-resolution.md, "Structure" 1).
+        #[cfg(not(target_arch = "wasm32"))]
+        let new = self.without_installed(new);
         let mut user = self.write_user();
         // Unique among the user fonts (the folder is checked when writing).
-        let file = unique_name(&file, |n| user.fonts.iter().any(|f| f.file.eq_ignore_ascii_case(n)));
+        let file = unique_name(&file, |n| {
+            user.fonts.iter().any(|f| f.file.eq_ignore_ascii_case(n))
+        });
         let added: Vec<Arc<super::FontFace>> = {
             let mut faces = self.faces.write().unwrap_or_else(|e| e.into_inner());
             let fresh: Vec<_> = new
                 .iter()
-                .filter(|f| !faces.iter().any(|g| g.family.eq_ignore_ascii_case(&f.family) && g.style.eq_ignore_ascii_case(&f.style)))
+                .filter(|f| {
+                    !faces.iter().any(|g| {
+                        g.family.eq_ignore_ascii_case(&f.family)
+                            && g.style.eq_ignore_ascii_case(&f.style)
+                    })
+                })
                 .cloned()
                 .collect();
             faces.extend(fresh.iter().cloned());
             fresh
         };
         if added.is_empty() {
-            return Err(UserFontError::AlreadyAvailable(families(&new)));
+            return Err(UserFontError::AlreadyAvailable(named));
         }
         let font = UserFont {
             file,
-            faces: added.iter().map(|f| (f.family.clone(), f.style.clone())).collect(),
+            faces: added
+                .iter()
+                .map(|f| (f.family.clone(), f.style.clone()))
+                .collect(),
             path,
             face_ids: added.iter().map(|f| f.id).collect(),
         };
@@ -459,7 +573,11 @@ impl FontDb {
 
     /// Forget cached fallback choices and tell watchers ([`FontDb::generation`]).
     pub(super) fn fonts_changed(&self) {
-        self.fallbacks.write().unwrap_or_else(|e| e.into_inner()).map.clear();
+        self.fallbacks
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .map
+            .clear();
         let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
         self.record_change(generation);
     }
@@ -471,23 +589,40 @@ impl FontDb {
         let mut user = self.write_user();
         let ids: Vec<u32> = {
             let faces = self.read_faces();
-            faces.iter().filter(|f| f.named(family)).map(|f| f.id).collect()
+            faces
+                .iter()
+                .filter(|f| f.named(family))
+                .map(|f| f.id)
+                .collect()
         };
-        let (gone, kept): (Vec<UserFont>, Vec<UserFont>) = std::mem::take(&mut user.fonts)
-            .into_iter()
-            .partition(|u| u.faces.iter().any(|(f, _)| f.eq_ignore_ascii_case(family)) || u.face_ids.iter().any(|i| ids.contains(i)));
+        let (gone, kept): (Vec<UserFont>, Vec<UserFont>) =
+            std::mem::take(&mut user.fonts).into_iter().partition(|u| {
+                u.faces.iter().any(|(f, _)| f.eq_ignore_ascii_case(family))
+                    || u.face_ids.iter().any(|i| ids.contains(i))
+            });
         user.fonts = kept;
         drop(user);
         if gone.is_empty() {
             return Err(UserFontError::NotUserFont(family.to_string()));
         }
-        let drop_ids: Vec<u32> = gone.iter().flat_map(|u| u.face_ids.iter().copied()).collect();
-        self.faces.write().unwrap_or_else(|e| e.into_inner()).retain(|f| !drop_ids.contains(&f.id));
+        let drop_ids: Vec<u32> = gone
+            .iter()
+            .flat_map(|u| u.face_ids.iter().copied())
+            .collect();
+        self.faces
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|f| !drop_ids.contains(&f.id));
         self.changes
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .pending
-            .extend(std::iter::once(family.to_string()).chain(gone.iter().flat_map(|u| u.faces.iter().map(|(f, _)| f.clone()))));
+            .extend(
+                std::iter::once(family.to_string()).chain(
+                    gone.iter()
+                        .flat_map(|u| u.faces.iter().map(|(f, _)| f.clone())),
+                ),
+            );
         for u in &gone {
             if let Some(p) = &u.path
                 && let Err(e) = std::fs::remove_file(p)
@@ -508,28 +643,44 @@ impl FontDb {
         self.write_user().dir = Some(dir.to_path_buf());
         let mut loaded = Vec::new();
         let mut skipped = Vec::new();
-        let Ok(rd) = std::fs::read_dir(dir) else { return (loaded, skipped) };
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return (loaded, skipped);
+        };
         let mut paths: Vec<PathBuf> = rd
             .flatten()
             .map(|e| e.path())
             .filter(|p| p.is_file())
-            .filter(|p| p.extension().and_then(std::ffi::OsStr::to_str).is_some_and(|e| STORED_EXTS.contains(&e.to_ascii_lowercase().as_str())))
+            .filter(|p| {
+                p.extension()
+                    .and_then(std::ffi::OsStr::to_str)
+                    .is_some_and(|e| STORED_EXTS.contains(&e.to_ascii_lowercase().as_str()))
+            })
             .collect();
         paths.sort();
         for p in paths {
-            let file = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let file = p
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
             let read = match std::fs::metadata(&p) {
-                Ok(m) if m.len() > MAX_FONT_FILE_BYTES as u64 => {
-                    Err(UserFontError::TooLarge { bytes: usize::try_from(m.len()).unwrap_or(usize::MAX) })
-                }
+                Ok(m) if m.len() > MAX_FONT_FILE_BYTES as u64 => Err(UserFontError::TooLarge {
+                    bytes: usize::try_from(m.len()).unwrap_or(usize::MAX),
+                }),
                 Ok(_) => std::fs::read(&p).map_err(|e| UserFontError::Unusable(e.to_string())),
                 Err(e) => Err(UserFontError::Unusable(e.to_string())),
             };
-            let r = read.and_then(|b| decode_font_file(&b)).and_then(|sfnt| self.add_user_faces(&file, sfnt, Some(p.clone())));
+            let r = read
+                .and_then(|b| decode_font_file(&b))
+                .and_then(|sfnt| self.add_user_faces(&file, sfnt, Some(p.clone())));
             match r {
                 Ok(mut f) => {
                     // Its own file name, so removing it deletes this file.
-                    if let Some(u) = self.write_user().fonts.iter_mut().find(|u| u.face_ids == f.face_ids) {
+                    if let Some(u) = self
+                        .write_user()
+                        .fonts
+                        .iter_mut()
+                        .find(|u| u.face_ids == f.face_ids)
+                    {
                         u.file.clone_from(&file);
                     }
                     f.file = file;
@@ -551,7 +702,10 @@ fn unique_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
         return name.to_string();
     }
     let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
-    (2..10_000).map(|n| format!("{stem}-{n}.{ext}")).find(|n| !taken(n)).unwrap_or_else(|| format!("{stem}-x.{ext}"))
+    (2..10_000)
+        .map(|n| format!("{stem}-{n}.{ext}"))
+        .find(|n| !taken(n))
+        .unwrap_or_else(|| format!("{stem}-x.{ext}"))
 }
 
 /// Write `bytes` to a new file in `dir` named `name` (or a numbered variant when that exists),
@@ -561,7 +715,9 @@ fn write_unique(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<PathBuf
     // and unlink each other's temporary. ponytail: in-process only; two app instances adding the
     // same name at the same instant can still collide (the later rename wins).
     static STORE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _held = STORE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _held = STORE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     std::fs::create_dir_all(dir)?;
     let name = unique_name(name, |n| dir.join(n).exists());
     let path = dir.join(&name);
@@ -569,7 +725,12 @@ fn write_unique(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<PathBuf
     // Created afresh, never opened through what is there: a link planted at the temporary name
     // would otherwise carry the write to a file outside the folder. A leftover from a crash (or
     // such a link) is unlinked, not followed, and the create tried once more.
-    let create = || std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp);
+    let create = || {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+    };
     let mut file = match create() {
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             std::fs::remove_file(&tmp)?;

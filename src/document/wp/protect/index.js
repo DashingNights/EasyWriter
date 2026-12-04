@@ -41,7 +41,7 @@ export default {
   implements: ['review.protect', 'developer.protect'],
   // Always Open Read-Only: asks once when the Document opens; yes makes this session read-only.
   setup(editor) {
-    if (!writeProtected(editor)) return;
+    if (!editor || !writeProtected(editor)) return;
     const t = setTimeout(async () => {
       const yes = await confirmDialog({ title: 'Open read-only?', description: 'The author would like you to open this document read-only unless you need to change it.',
         confirmText: 'Open read-only' });

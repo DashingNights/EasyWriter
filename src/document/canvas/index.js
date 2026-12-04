@@ -4,13 +4,11 @@
 // area; a canvas draft opens there either way (session.js setCanvasEngine). `engine` is the tooling-to-engine table
 // (commands.mjs) the tools follow on a focused canvas draft (viewport-design.md section 4.7).
 import { createElement as h } from 'react';
-import { Cpu, Rows2 } from 'lucide-react';
+import { Rows2 } from 'lucide-react';
 import { toast } from '../../app/actions.js';
 import { Help } from '../../app/components/Tip.jsx';
 import { getState } from '../../app/store.js';
-import { isCanvas } from '../../engine/model/form.mjs';
 import { CanvasSlot } from './PageArea.jsx';
-import { setCanvasEngine } from './session.js';
 import { saveWord } from '../word/settings.mjs';
 import { ENGINE_COMMANDS, sessionRows } from './commands.mjs';
 import { POST_ROWS } from './rows/post.mjs';
@@ -48,9 +46,6 @@ const SESSION_ROWS = sessionRows({
       + 'in a saved PDF, and some fonts cannot be embedded.'))),
 });
 
-/** Whether the open Document shows in the canvas page area: the switch is on, or the draft is a canvas draft. */
-const shown = (ctx) => !!ctx.settings.word.canvasEngine || isCanvas(getState().draft);
-
 export default {
   id: 'canvas-engine',
   engine: { ...ENGINE_COMMANDS, ...SESSION_ROWS }, // the hub registers it for the Document surface (registry registerModule)
@@ -58,14 +53,6 @@ export default {
   panes: SMART_ART_PARTS.panes,
   galleries: { ...CHART_GALLERIES, ...SMART_ART_PARTS.galleries },
   commands: {
-    'view.canvasEngine': {
-      run: (ctx) => setCanvasEngine(!shown(ctx)),
-      active: shown,
-      meta: {
-        label: 'Canvas engine', group: 'View', icon: Cpu, toggle: true,
-        keywords: ['canvas engine', 'webassembly', 'wasm', 'engine', 'renderer', 'pages on canvas', 'new editor'],
-      },
-    },
     // The app's own view option, not Word's: Print Layout keeps one page to a row however far it zooms out.
     'view.onePageRow': {
       run: (ctx) => saveWord({ onePageRow: !ctx.settings.word.onePageRow }),

@@ -1,16 +1,16 @@
 import { createElement as h } from 'react';
 import { NodeSelection } from '@tiptap/pm/state';
 import {
-  BookPlus, Captions, ClipboardPaste, Code, FileInput, FilePlus2, ImageDown, LibraryBig, Network, Package, PaintbrushVertical, SlidersHorizontal,
+  BookPlus, Captions, ClipboardPaste, Code, FileInput, FilePlus2, ImageDown, LibraryBig, Network, Package, PaintbrushVertical, SlidersHorizontal, Spline,
   Unlink, Workflow,
 } from 'lucide-react';
 import { canvasEditor } from '../canvas.js';
-import { styleCopied } from '../whiteboard.js';
+import { copyPicture, styleCopied } from '../whiteboard.js';
 import { LabelsPanel, ShapePicker } from './components/board/controls.jsx';
 import { ItemControls } from './components/board/ItemRibbon.jsx';
 import { DIRECTIONS } from './components/flows/forms.jsx';
 import { ToolButton } from './components/Toolbar.jsx';
-import { autoLayout, copyMermaid, copyPng, importDiagram, newFlow, openFlows, saveToLibrary } from './flows.js';
+import { autoLayout, copyMermaid, importDiagram, newFlow, openFlows, saveToLibrary } from './flows.js';
 import { can } from './gates.mjs';
 
 // Tool search entries of flowcharts and the flowchart library (flowchart plan §5.9; roadmap B2–B4, C3), spread into TOOLS
@@ -87,6 +87,8 @@ export const FLOW_TOOLS = [
       'top to bottom', 'direction', 'layered', 'neaten'] },
   { id: 'copy-mermaid', label: 'Copy as Mermaid', group: 'Flowchart', icon: h(Code), when: onBoard, run: (c) => copyMermaid(c.board),
     keywords: ['mermaid', 'export', 'copy', 'text', 'code', 'markdown', 'share', 'diagram as text', 'flowchart', 'graph'] },
-  { id: 'copy-png', label: 'Copy as PNG', group: 'Flowchart', icon: h(ImageDown), when: onBoard, run: (c) => copyPng(c.board),
+  { id: 'copy-svg', label: 'Copy as SVG', group: 'Flowchart', icon: h(Spline), key: 'board.copySvg', when: onBoard, run: (c) => copyPicture(c.board, 'svg'),
+    keywords: ['svg', 'vector', 'picture', 'image', 'export', 'copy', 'clipboard', 'no background', 'transparent', 'copy image', 'diagram'] },
+  { id: 'copy-png', label: 'Copy as PNG', group: 'Flowchart', icon: h(ImageDown), when: onBoard, run: (c) => copyPicture(c.board, 'png'),
     keywords: ['png', 'picture', 'image', 'screenshot', 'export', 'copy', 'clipboard', 'snapshot', 'copy image'] },
 ];

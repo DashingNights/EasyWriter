@@ -69,7 +69,11 @@ fn parse_line(line: &'static str) -> Option<Pair> {
         return None;
     }
     let word = |w: &str| !w.is_empty() && w.chars().all(|c| c.is_ascii_lowercase());
-    (word(american) && word(british)).then_some(Pair { policy, american, british })
+    (word(american) && word(british)).then_some(Pair {
+        policy,
+        american,
+        british,
+    })
 }
 
 /// The column of a pair's policy for `lang`; `None` for a language that isn't English.
@@ -88,7 +92,12 @@ fn column(lang: ProofLang) -> Option<usize> {
 fn add(word: &str, suffix: &str) -> String {
     let b = word.as_bytes();
     let last = b.last().copied().unwrap_or(b'_');
-    let before = b.len().checked_sub(2).and_then(|i| b.get(i)).copied().unwrap_or(b'_');
+    let before = b
+        .len()
+        .checked_sub(2)
+        .and_then(|i| b.get(i))
+        .copied()
+        .unwrap_or(b'_');
     let vowel = |c: u8| b"aeiou".contains(&c);
     let head = word.get(..word.len().saturating_sub(1)).unwrap_or(word);
     if suffix == "s" {
@@ -114,21 +123,33 @@ fn add(word: &str, suffix: &str) -> String {
 fn suffixes(american: &str, british: &str) -> &'static [&'static str] {
     // Not -al, -ist or -ite: `humoral` and `humorist` are spelled so in British English too, and
     // `behavioural` and `favourite` have lines of their own.
-    const OUR: &[&str] = &["s", "ed", "ing", "er", "ers", "ful", "fully", "less", "able", "ably"];
+    const OUR: &[&str] = &[
+        "s", "ed", "ing", "er", "ers", "ful", "fully", "less", "able", "ably",
+    ];
     const RE: &[&str] = &["s", "ed", "ing"];
-    const IZE: &[&str] = &["s", "ed", "ing", "er", "ers", "ation", "ations", "ational", "able"];
+    const IZE: &[&str] = &[
+        "s", "ed", "ing", "er", "ers", "ation", "ations", "ational", "able",
+    ];
     const E: &[&str] = &["s", "ed", "ing", "er", "ers"];
     const Y: &[&str] = &["s", "er", "est", "ly", "ness"];
     const PLURAL: &[&str] = &["s"];
     let stem = |w: &str, n: usize| w.get(..w.len().saturating_sub(n)).map(str::to_string);
-    if american.ends_with("or") && british.ends_with("our") && stem(american, 2) == stem(british, 3) {
+    if american.ends_with("or") && british.ends_with("our") && stem(american, 2) == stem(british, 3)
+    {
         return OUR;
     }
-    if american.ends_with("er") && british.ends_with("re") && stem(american, 2) == stem(british, 2) {
+    if american.ends_with("er") && british.ends_with("re") && stem(american, 2) == stem(british, 2)
+    {
         return RE;
     }
     // One letter apart (`organize`/`organise`, `defense`/`defence`, `cozy`/`cosy`).
-    let differ = american.len() == british.len() && american.bytes().zip(british.bytes()).filter(|(a, b)| a != b).count() == 1;
+    let differ = american.len() == british.len()
+        && american
+            .bytes()
+            .zip(british.bytes())
+            .filter(|(a, b)| a != b)
+            .count()
+            == 1;
     if differ && american.ends_with('e') && british.ends_with('e') {
         let ize = american.ends_with("ize") || american.ends_with("yze");
         return if ize { IZE } else { E };
@@ -156,9 +177,15 @@ fn forms(lang: ProofLang) -> Option<&'static Forms> {
 fn build(col: usize) -> Forms {
     let mut f = Forms::default();
     for pair in pairs() {
-        let Some(&policy) = pair.policy.get(col) else { continue };
+        let Some(&policy) = pair.policy.get(col) else {
+            continue;
+        };
         let mut both = vec![(pair.american.to_string(), pair.british.to_string())];
-        both.extend(suffixes(pair.american, pair.british).iter().map(|s| (add(pair.american, s), add(pair.british, s))));
+        both.extend(
+            suffixes(pair.american, pair.british)
+                .iter()
+                .map(|s| (add(pair.american, s), add(pair.british, s))),
+        );
         for (am, br) in both {
             if am == br {
                 continue;
@@ -181,13 +208,17 @@ fn build(col: usize) -> Forms {
     }
     // A form one pair accepts is never flagged by another, and `analyses`, `paralyses`… are also
     // the plurals of `analysis`, `paralysis`… everywhere.
-    f.foreign.retain(|w, _| !f.accepted.contains_key(w) && !w.ends_with("yses"));
+    f.foreign
+        .retain(|w, _| !f.accepted.contains_key(w) && !w.ends_with("yses"));
     f
 }
 
 /// `lower` without a possessive `'s`.
 fn without_possessive(lower: &str) -> &str {
-    lower.strip_suffix("'s").filter(|s| !s.is_empty()).unwrap_or(lower)
+    lower
+        .strip_suffix("'s")
+        .filter(|s| !s.is_empty())
+        .unwrap_or(lower)
 }
 
 /// The spelling `lang` wants instead of `lower` (a lower-case word, `'` apostrophes), when
@@ -197,7 +228,11 @@ pub fn preferred(lower: &str, lang: ProofLang) -> Option<String> {
     let f = forms(lang)?;
     let base = without_possessive(lower);
     let native = f.foreign.get(base)?;
-    Some(if base.len() < lower.len() { format!("{native}'s") } else { native.clone() })
+    Some(if base.len() < lower.len() {
+        format!("{native}'s")
+    } else {
+        native.clone()
+    })
 }
 
 /// Is `lower` right in `lang` because the shared word list knows its other spelling (`known`
@@ -219,7 +254,11 @@ mod tests {
 
     #[test]
     fn every_line_parses() {
-        let lines = VARIANTS.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).count();
+        let lines = VARIANTS
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .count();
         assert_eq!(pairs().len(), lines, "a malformed line in en-variants.txt");
         assert!(pairs().len() > 250);
     }
@@ -239,16 +278,25 @@ mod tests {
         assert_eq!(suffixes("color", "colour").len(), 10);
         assert_eq!(suffixes("center", "centre"), ["s", "ed", "ing"]);
         assert!(suffixes("organize", "organise").contains(&"ation"));
-        assert_eq!(suffixes("program", "programme"), ["s"], "no -ed: programmed is American too");
+        assert_eq!(
+            suffixes("program", "programme"),
+            ["s"],
+            "no -ed: programmed is American too"
+        );
     }
 
     #[test]
     fn no_form_is_both_flagged_and_accepted() {
         for lang in [ProofLang::En, ProofLang::EnCa, ProofLang::EnGb] {
-            let Some(f) = forms(lang) else { panic!("{lang:?}") };
+            let Some(f) = forms(lang) else {
+                panic!("{lang:?}")
+            };
             for (w, native) in &f.foreign {
                 assert!(!f.accepted.contains_key(w), "{lang:?}: {w}");
-                assert!(!f.foreign.contains_key(native), "{lang:?}: suggests {native}, itself flagged");
+                assert!(
+                    !f.foreign.contains_key(native),
+                    "{lang:?}: suggests {native}, itself flagged"
+                );
             }
         }
         // Words both dialects use alike are never flagged.

@@ -1,5 +1,7 @@
 use super::cells::{cell, cell_at, grid_cols, row_ends, selected_cells};
-use super::{CmdError, CmdResult, Paragraph, Path, Pos, Selection, Session, StoryRef, Value, sel_result};
+use super::{
+    CmdError, CmdResult, Paragraph, Path, Pos, Selection, Session, StoryRef, Value, sel_result,
+};
 
 /// Ctrl+A in a table, as in Word: the cell, then its row, then the table. A nested table that
 /// is already fully selected grows to the cell around it. Returns `None` when the next step is
@@ -13,11 +15,15 @@ pub(crate) fn grow_select_all(s: &mut Session) -> Option<CmdResult> {
             let last_row = t.rows.len().saturating_sub(1);
             let last_col = t.cols().saturating_sub(1);
             let one_cell = cr.rows.0 == cr.rows.1
-                && t.rows.get(cr.rows.0).is_some_and(|row| (0..row.cells.len()).any(|c| grid_cols(t, cr.rows.0, c) == cr.cols));
+                && t.rows.get(cr.rows.0).is_some_and(|row| {
+                    (0..row.cells.len()).any(|c| grid_cols(t, cr.rows.0, c) == cr.cols)
+                });
             (last_row, last_col, one_cell)
         };
         if cr.rows == (0, last_row) && cr.cols == (0, last_col) {
-            return tp.step().map(|(otp, or, oc)| select_cells(s, &otp, Some((or, Some(oc)))));
+            return tp
+                .step()
+                .map(|(otp, or, oc)| select_cells(s, &otp, Some((or, Some(oc)))));
         }
         if cr.rows.0 == cr.rows.1 && cr.cols == (0, last_col) {
             return Some(select_cells(s, &tp, None));
@@ -35,9 +41,15 @@ pub(crate) fn grow_select_all(s: &mut Session) -> Option<CmdResult> {
     Some(select_cells(s, &tp, Some((r, Some(c)))))
 }
 
-pub(super) fn select_cells(s: &mut Session, tp: &Path, which: Option<(usize, Option<usize>)>) -> CmdResult {
+pub(super) fn select_cells(
+    s: &mut Session,
+    tp: &Path,
+    which: Option<(usize, Option<usize>)>,
+) -> CmdResult {
     let story = s.sel.focus.story;
-    let Some(t) = s.doc.table(story, tp) else { return sel_result(s) };
+    let Some(t) = s.doc.table(story, tp) else {
+        return sel_result(s);
+    };
     let (last_row, last_col) = (t.rows.len().saturating_sub(1), t.cols().saturating_sub(1));
     let (rows, cols) = match which {
         None => ((0, last_row), (0, last_col)),
@@ -51,7 +63,10 @@ pub(super) fn select_cells(s: &mut Session, tp: &Path, which: Option<(usize, Opt
 pub(super) fn select_column(s: &mut Session, _: &Value) -> CmdResult {
     let (tp, r, c) = cell(s)?;
     let story = s.sel.focus.story;
-    let t = s.doc.table(story, &tp).ok_or_else(|| CmdError::Disabled("the cursor isn't in a table".into()))?;
+    let t = s
+        .doc
+        .table(story, &tp)
+        .ok_or_else(|| CmdError::Disabled("the cursor isn't in a table".into()))?;
     let (mut g0, mut g1) = grid_cols(t, r, c);
     for (r, c) in selected_cells(s) {
         let (a, b) = grid_cols(t, r, c);
@@ -66,18 +81,43 @@ pub(super) fn select_column(s: &mut Session, _: &Value) -> CmdResult {
 /// to the last cell's end; a block of the cells' paragraphs (`CellRange`) says which cells they
 /// are, so the app shades them and, when they aren't one run of the text (part of a column),
 /// edits and formatting leave the cells between the corners alone.
-pub(crate) fn select_range(s: &mut Session, story: StoryRef, tp: &Path, rows: (usize, usize), cols: (usize, usize)) -> CmdResult {
-    let t = s.doc.table(story, tp).ok_or_else(|| CmdError::Failed("there's no table there".into()))?;
+pub(crate) fn select_range(
+    s: &mut Session,
+    story: StoryRef,
+    tp: &Path,
+    rows: (usize, usize),
+    cols: (usize, usize),
+) -> CmdResult {
+    let t = s
+        .doc
+        .table(story, tp)
+        .ok_or_else(|| CmdError::Failed("there's no table there".into()))?;
     let (last_row, last_col) = (t.rows.len().saturating_sub(1), t.cols().saturating_sub(1));
-    let rows = (rows.0.min(rows.1).min(last_row), rows.0.max(rows.1).min(last_row));
-    let cols = (cols.0.min(cols.1).min(last_col), cols.0.max(cols.1).min(last_col));
+    let rows = (
+        rows.0.min(rows.1).min(last_row),
+        rows.0.max(rows.1).min(last_row),
+    );
+    let cols = (
+        cols.0.min(cols.1).min(last_col),
+        cols.0.max(cols.1).min(last_col),
+    );
     let stream = rows.0 == rows.1 || (cols.0 == 0 && cols.1 == last_col);
-    let range = crate::CellRange { story, table: tp.clone(), rows, cols, stream };
+    let range = crate::CellRange {
+        story,
+        table: tp.clone(),
+        rows,
+        cols,
+        stream,
+    };
     let picked: std::collections::BTreeSet<(usize, usize)> = range.cells(t).into_iter().collect();
     // Every paragraph of the picked cells (nested tables' too), in document order.
     let depth = tp.0.len();
     let in_picked = |q: &Path| match (q.0.get(depth), q.0.get(depth + 1)) {
-        (Some(r), Some(c)) => q.0.len() > depth + 2 && q.0.starts_with(&tp.0) && picked.contains(&(*r as usize, *c as usize)),
+        (Some(r), Some(c)) => {
+            q.0.len() > depth + 2
+                && q.0.starts_with(&tp.0)
+                && picked.contains(&(*r as usize, *c as usize))
+        }
         _ => false,
     };
     let segments: Vec<(Pos, Pos)> = s
@@ -87,18 +127,45 @@ pub(crate) fn select_range(s: &mut Session, story: StoryRef, tp: &Path, rows: (u
         .filter(|q| in_picked(q))
         .map(|q| {
             let len = s.doc.para(story, &q).map_or(0, Paragraph::len);
-            (Pos { story, path: q.clone(), off: 0 }, Pos { story, path: q, off: len })
+            (
+                Pos {
+                    story,
+                    path: q.clone(),
+                    off: 0,
+                },
+                Pos {
+                    story,
+                    path: q,
+                    off: len,
+                },
+            )
         })
         .collect();
     let (Some(first), Some(last)) = (segments.first(), segments.last()) else {
-        return Err(CmdError::Failed("there are no cells to select there".into()));
+        return Err(CmdError::Failed(
+            "there are no cells to select there".into(),
+        ));
     };
     // The end corner is in the last cell's own last paragraph (not a nested table's), so it
     // names the cell.
-    let focus = segments.iter().rev().find(|(_, b)| b.path.0.len() == depth + 3).map_or(&last.1, |(_, b)| b).clone();
-    let sel = Selection { anchor: first.0.clone(), focus };
+    let focus = segments
+        .iter()
+        .rev()
+        .find(|(_, b)| b.path.0.len() == depth + 3)
+        .map_or(&last.1, |(_, b)| b)
+        .clone();
+    let sel = Selection {
+        anchor: first.0.clone(),
+        focus,
+    };
     s.sel = sel.clone();
-    s.column = Some(crate::ColumnBlock { sel, anchor_x: 0.0, focus_x: 0.0, segments, cells: Some(range) });
+    s.column = Some(crate::ColumnBlock {
+        sel,
+        anchor_x: 0.0,
+        focus_x: 0.0,
+        segments,
+        cells: Some(range),
+    });
     s.column_mode = false;
     s.widened = None;
     s.goal_x = None;
@@ -112,13 +179,23 @@ pub(crate) fn select_range(s: &mut Session, story: StoryRef, tp: &Path, rows: (u
 /// edge facing the other end. Where the selection really runs is kept (`Session::sel_ends`), so
 /// extending it again goes on from there.
 pub(crate) fn extend_selection(s: &mut Session, to: Pos) {
-    let ends = Selection { anchor: s.sel.anchor.clone(), focus: to };
+    let ends = Selection {
+        anchor: s.sel.anchor.clone(),
+        focus: to,
+    };
     // Shift+Up and Shift+Down keep their goal column.
     let goal_x = s.goal_x;
     s.sel = ends.clone();
     s.column = None;
     widen(s, &ends);
-    s.widened = if s.sel == ends { None } else { Some(crate::session::Widened { sel: s.sel.clone(), ends }) };
+    s.widened = if s.sel == ends {
+        None
+    } else {
+        Some(crate::session::Widened {
+            sel: s.sel.clone(),
+            ends,
+        })
+    };
     s.goal_x = goal_x;
 }
 
@@ -126,7 +203,12 @@ pub(crate) fn extend_selection(s: &mut Session, to: Pos) {
 /// cell whole first, as Word does (its end-of-cell mark); the next press goes on into the next
 /// cell. `ends` is where the selection ran before the step, `to` where the step went, `cells` the
 /// whole cells selected before it. Whether it took the cell.
-pub(crate) fn select_cell_first(s: &mut Session, ends: &Selection, to: &Pos, cells: Option<&crate::CellRange>) -> bool {
+pub(crate) fn select_cell_first(
+    s: &mut Session,
+    ends: &Selection,
+    to: &Pos,
+    cells: Option<&crate::CellRange>,
+) -> bool {
     let (a, f) = (&ends.anchor, &ends.focus);
     if a.story != f.story || to.story != f.story || to <= f {
         return false;
@@ -143,11 +225,19 @@ pub(crate) fn select_cell_first(s: &mut Session, ends: &Selection, to: &Pos, cel
     }
     let Some((tp, r, c)) = cell else { return false };
     // Still in the cell, or that cell alone is already selected: nothing to take first.
-    if f.path.0.get(..tp.0.len() + 2).is_some_and(|prefix| to.path.0.starts_with(prefix)) {
+    if f.path
+        .0
+        .get(..tp.0.len() + 2)
+        .is_some_and(|prefix| to.path.0.starts_with(prefix))
+    {
         return false;
     }
-    let Some(cols) = s.doc.table(f.story, &tp).map(|t| grid_cols(t, r, c)) else { return false };
-    if cells.is_some_and(|cr| cr.story == f.story && cr.table == tp && cr.rows == (r, r) && cr.cols == cols) {
+    let Some(cols) = s.doc.table(f.story, &tp).map(|t| grid_cols(t, r, c)) else {
+        return false;
+    };
+    if cells.is_some_and(|cr| {
+        cr.story == f.story && cr.table == tp && cr.rows == (r, r) && cr.cols == cols
+    }) {
         return false;
     }
     select_range(s, f.story, &tp, (r, r), cols).is_ok()

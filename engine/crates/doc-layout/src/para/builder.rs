@@ -1,10 +1,12 @@
 use super::bidi::{Dir, bidi_levels, strong_rtl, visual_order};
 use super::chars::{
-    SegKey, caps_expands, context_digit_dirs, is_khmer, is_mark, is_numeral_digit, ligature_features, lookup_family, remap_range, thai_run_face,
-    typography_features, upper_char,
+    SegKey, caps_expands, context_digit_dirs, is_khmer, is_mark, is_numeral_digit,
+    ligature_features, lookup_family, remap_range, thai_run_face, typography_features, upper_char,
 };
 use super::grid::east_asian;
-use super::model::{ClKind, Cluster, Dec, Enclosed, Glyph, ParaEnv, RubyLayout, StyleRun, SymbolRun};
+use super::model::{
+    ClKind, Cluster, Dec, Enclosed, Glyph, ParaEnv, RubyLayout, StyleRun, SymbolRun,
+};
 use super::{Arc, Document, FaceRef, NumeralMode, ResolvedChar, RubyAlign, SOFT_HYPHEN};
 use ew_doc::para::NB_HYPHEN;
 
@@ -15,12 +17,22 @@ use ew_doc::para::NB_HYPHEN;
 /// (docs/plans/engine/page-walk-findings.md: snap-grid-asian, font-pages). Other fonts keep `line_metrics`.
 pub(crate) fn word_line(face: &ew_fonts::FontFace) -> (f64, f64) {
     use skrifa::raw::TableProvider;
-    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<u32, (f64, f64)>>> = std::sync::OnceLock::new();
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<u32, (f64, f64)>>,
+    > = std::sync::OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
-    if let Some(v) = cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&face.id()) {
+    if let Some(v) = cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&face.id())
+    {
         return *v;
     }
-    let win = face.skrifa().and_then(|f| f.os2().ok().map(|o| (f64::from(o.us_win_ascent()), f64::from(o.us_win_descent()))));
+    let win = face.skrifa().and_then(|f| {
+        f.os2()
+            .ok()
+            .map(|o| (f64::from(o.us_win_ascent()), f64::from(o.us_win_descent())))
+    });
     let v = match win {
         Some((a, d)) if a > 0.0 && a + d <= face.upem * 3.0 && face.is_east_asian() => {
             let extra = 0.15 * (a + d);
@@ -28,7 +40,10 @@ pub(crate) fn word_line(face: &ew_fonts::FontFace) -> (f64, f64) {
         }
         _ => ew_fonts::word::line_metrics(face),
     };
-    cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(face.id(), v);
+    cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(face.id(), v);
     v
 }
 
@@ -50,18 +65,43 @@ const YAHEI: &str = "Microsoft YaHei";
 /// it arrives. ponytail: a name list; a missing GB2312 font not on it still gets YaHei, one round of fonts later.
 fn simplified_chinese(family: &str) -> bool {
     const NAMES: &[&str] = &[
-        "dengxian", "dengxian light", "等线", "等线 light", "simsun", "宋体", "nsimsun", "新宋体", "simhei", "黑体", "kaiti", "楷体",
-        "fangsong", "仿宋", "microsoft yahei", "microsoft yahei light", "microsoft yahei ui", "微软雅黑",
+        "dengxian",
+        "dengxian light",
+        "等线",
+        "等线 light",
+        "simsun",
+        "宋体",
+        "nsimsun",
+        "新宋体",
+        "simhei",
+        "黑体",
+        "kaiti",
+        "楷体",
+        "fangsong",
+        "仿宋",
+        "microsoft yahei",
+        "microsoft yahei light",
+        "microsoft yahei ui",
+        "微软雅黑",
     ];
     let f = family.trim().to_lowercase();
     NAMES.contains(&f.as_str())
 }
 
-fn chinese_fallback(primary_ea: Option<FaceRef>, chars: &[char], rc: &ResolvedChar) -> Option<FaceRef> {
+fn chinese_fallback(
+    primary_ea: Option<FaceRef>,
+    chars: &[char],
+    rc: &ResolvedChar,
+) -> Option<FaceRef> {
     use skrifa::raw::TableProvider;
     const GB2312: u32 = 1 << 18;
     let ea = primary_ea?;
-    let gb = ea.get().skrifa().and_then(|f| f.os2().ok()).and_then(|o| o.ul_code_page_range_1()).is_some_and(|r| r & GB2312 != 0);
+    let gb = ea
+        .get()
+        .skrifa()
+        .and_then(|f| f.os2().ok())
+        .and_then(|o| o.ul_code_page_range_1())
+        .is_some_and(|r| r & GB2312 != 0);
     let need: Vec<char> = chars.iter().copied().filter(|c| !ea.covers(*c)).collect();
     if !gb || need.is_empty() {
         return None;
@@ -105,12 +145,30 @@ impl<'a> Builder<'a> {
     /// [`context_digit_dirs`], empty otherwise) gives each digit's surroundings, since European
     /// numbers take an even bidi level.
     fn numeral_char(&self, context: &[bool], at: usize, c: char, rtl: bool) -> char {
-        let dir = if !context.is_empty() && is_numeral_digit(c) { context.get(at).copied().unwrap_or(false) } else { rtl };
+        let dir = if !context.is_empty() && is_numeral_digit(c) {
+            context.get(at).copied().unwrap_or(false)
+        } else {
+            rtl
+        };
         self.env.numeral.map(c, dir)
     }
 
     fn segment_keys(&self, input: SegmentInput<'_>) -> Vec<(usize, usize, SegKey)> {
-        let SegmentInput { text, rc, rc_cs, primary, primary_cs, primary_ea, run_face, ea_face, sym, levels, lbase, use_levels, context } = input;
+        let SegmentInput {
+            text,
+            rc,
+            rc_cs,
+            primary,
+            primary_cs,
+            primary_ea,
+            run_face,
+            ea_face,
+            sym,
+            levels,
+            lbase,
+            use_levels,
+            context,
+        } = input;
         let show = |c: char| sym.map_or(c, |m| m.show(c));
         let mut seg_start = 0;
         let mut cur: Option<SegKey> = None;
@@ -119,7 +177,11 @@ impl<'a> Builder<'a> {
             let rtl = use_levels && levels.get(lbase + i).is_some_and(|l| l % 2 == 1);
             let c = show(c);
             // EasyWriter engine-fidelity-5: a non-breaking hyphen draws as the run font's hyphen (`map` in `shape_with`).
-            let dc = if c == NB_HYPHEN { '-' } else { self.numeral_char(context, i, c, rtl) };
+            let dc = if c == NB_HYPHEN {
+                '-'
+            } else {
+                self.numeral_char(context, i, c, rtl)
+            };
             let mark = is_mark(c);
             // EasyWriter: punctuation after complex-script text keeps its font, as a mark does (Word draws the period of
             // the Word fixture's Thai and Devanagari list labels, "หนึ่ง." and "एक.", in Angsana New and Mangal).
@@ -128,21 +190,57 @@ impl<'a> Builder<'a> {
                 Some(k) if mark || (k.complex && neutral) => k.complex,
                 _ => rc_cs.is_some() && rc.uses_complex(dc),
             };
-            let primary = if complex { primary_cs.unwrap_or(primary) } else { primary };
+            let primary = if complex {
+                primary_cs.unwrap_or(primary)
+            } else {
+                primary
+            };
             let face = match cur {
                 Some(k) if mark => k.face,
                 Some(k) if k.complex && neutral && k.face.is_some_and(|f| f.covers(dc)) => k.face,
-                _ if !complex && ea_font_char(c) && primary_ea.is_some_and(|f| f.covers(c)) => primary_ea,
-                _ if !c.is_control() && c != SOFT_HYPHEN && run_face.is_some_and(|f| f.covers(dc)) => run_face,
-                _ if primary.covers(dc) || c.is_whitespace() || c.is_control() || c == SOFT_HYPHEN => None,
-                Some(SegKey { face: Some(face), .. }) if face.covers(dc) => Some(face),
-                _ if !complex && ea_face.is_some() && (crate::kinsoku::is_east_asian(c) || (primary_ea.is_some() && ea_font_char(c))) => ea_face,
+                _ if !complex && ea_font_char(c) && primary_ea.is_some_and(|f| f.covers(c)) => {
+                    primary_ea
+                }
+                _ if !c.is_control()
+                    && c != SOFT_HYPHEN
+                    && run_face.is_some_and(|f| f.covers(dc)) =>
+                {
+                    run_face
+                }
+                _ if primary.covers(dc)
+                    || c.is_whitespace()
+                    || c.is_control()
+                    || c == SOFT_HYPHEN =>
+                {
+                    None
+                }
+                Some(SegKey {
+                    face: Some(face), ..
+                }) if face.covers(dc) => Some(face),
+                _ if !complex
+                    && ea_face.is_some()
+                    && (crate::kinsoku::is_east_asian(c)
+                        || (primary_ea.is_some() && ea_font_char(c))) =>
+                {
+                    ea_face
+                }
                 _ => {
-                    let (bold, italic) = if complex { (rc.bold_cs, rc.italic_cs) } else { (rc.bold, rc.italic) };
-                    ew_fonts::FontDb::global().fallback_styled(dc, primary.id(), bold, italic).map(|f| FaceRef::of(&f))
+                    let (bold, italic) = if complex {
+                        (rc.bold_cs, rc.italic_cs)
+                    } else {
+                        (rc.bold, rc.italic)
+                    };
+                    ew_fonts::FontDb::global()
+                        .fallback_styled(dc, primary.id(), bold, italic)
+                        .map(|f| FaceRef::of(&f))
                 }
             };
-            let key = SegKey { face, small: rc.small_caps && !rc.caps && c.is_lowercase(), complex, rtl };
+            let key = SegKey {
+                face,
+                small: rc.small_caps && !rc.caps && c.is_lowercase(),
+                complex,
+                rtl,
+            };
             match cur {
                 Some(previous) if previous.same(&key) => {}
                 Some(previous) => {
@@ -159,9 +257,40 @@ impl<'a> Builder<'a> {
         segs
     }
 
+    /// The line Word gives the named font of a run drawn in `face` when a stand-in draws it ([`ew_fonts::word::stand_in_line`]):
+    /// the run's East Asian font's for its East Asian stand-in, else the run's font's, except for an East Asian face, which
+    /// keeps its own line unless the run's font is a symbol font (the symbol line wins over any face, as Word sizes it).
+    fn named_line(
+        &self,
+        rc: &ResolvedChar,
+        r: &ew_fonts::word::Resolved,
+        face: &FaceRef,
+    ) -> Option<ew_fonts::word::NamedLine> {
+        if face.id() != r.face.id()
+            && let Some(ea) = rc.font_ea.as_deref()
+        {
+            let ea_r = ew_fonts::word::resolve(ea, rc.bold, rc.italic);
+            if ea_r.face.id() == face.id()
+                && let Some(line) =
+                    ew_fonts::word::stand_in_line(ea, &ea_r).filter(|l| l.east_asian)
+            {
+                return Some(line);
+            }
+        }
+        let east_asian_fallback = face.id() != r.face.id() && face.get().is_east_asian();
+        ew_fonts::word::stand_in_line(&rc.font, r)
+            .filter(|_| !east_asian_fallback || ew_doc::symbol_fonts::is_symbol_font(&rc.font))
+    }
+
     /// Style index for a resolved char in `face` (caps-scaled `size` override for small caps).
-    pub(super) fn style(&mut self, rc: &Arc<ResolvedChar>, face_override: Option<FaceRef>, small: bool) -> u32 {
-        let r = ew_fonts::word::resolve(lookup_family(self.env.doc, &rc.font), rc.bold, rc.italic);
+    pub(super) fn style(
+        &mut self,
+        rc: &Arc<ResolvedChar>,
+        face_override: Option<FaceRef>,
+        small: bool,
+    ) -> u32 {
+        let r =
+            ew_fonts::word::resolve(lookup_family(self.env.doc, &rc.font), rc.bold, rc.italic);
         let face = face_override.unwrap_or(r.face);
         // The display list reads every run's format (link target, strike kind, underline colour,
         // baseline shift…) from its StyleRun, so runs share one only when their formats are equal.
@@ -170,8 +299,28 @@ impl<'a> Builder<'a> {
         let key = {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
-            (face.id(), small, &rc.font, rc.size.to_bits(), rc.bold, rc.italic, rc.color, rc.highlight, rc.shading).hash(&mut h);
-            (rc.underline_color, rc.strike, rc.double_strike, &rc.link, rc.ins, rc.del, rc.hidden).hash(&mut h);
+            (
+                face.id(),
+                small,
+                &rc.font,
+                rc.size.to_bits(),
+                rc.bold,
+                rc.italic,
+                rc.color,
+                rc.highlight,
+                rc.shading,
+            )
+                .hash(&mut h);
+            (
+                rc.underline_color,
+                rc.strike,
+                rc.double_strike,
+                &rc.link,
+                rc.ins,
+                rc.del,
+                rc.hidden,
+            )
+                .hash(&mut h);
             h.finish()
         };
         let bucket = self.style_index.entry(key).or_default();
@@ -187,10 +336,18 @@ impl<'a> Builder<'a> {
             }
         }
         let size = rc.draw_size() * if small { 0.8 } else { 1.0 };
-        // A symbol font that isn't installed, or is installed one em tall (Apple's Symbol), takes
-        // the height Word gives it.
-        let (a, d) = match ew_fonts::word::symbol_line(&rc.font, &r) {
-            Some((a, d)) => (a * face.upem, d * face.upem),
+        // A font that isn't installed (or a symbol font installed one em tall, Apple's Symbol) takes the line Word gives
+        // the named font, whatever face draws it: the line then matches a device that has the font. An East Asian face
+        // takes the run's East Asian font's line when it stands in for that font, and its own otherwise.
+        let (a, d) = match self.named_line(rc, &r, &face) {
+            Some(l) if l.east_asian => {
+                let extra = 0.15 * (l.ascent + l.descent);
+                (
+                    (l.ascent + extra) * face.upem,
+                    (l.descent + extra) * face.upem,
+                )
+            }
+            Some(l) => (l.ascent * face.upem, l.descent * face.upem),
             None => word_line(&face),
         };
         let k = size as f64 / face.upem.max(1.0);
@@ -198,7 +355,10 @@ impl<'a> Builder<'a> {
         // no bold or italic of its own.
         let (synth_bold, synth_italic) = match face_override {
             None => (r.synth_bold, r.synth_italic),
-            Some(f) => (rc.bold && f.get().weight < 600.0, rc.italic && !f.get().italic),
+            Some(f) => (
+                rc.bold && f.get().weight < 600.0,
+                rc.italic && !f.get().italic,
+            ),
         };
         let st = StyleRun {
             face,
@@ -219,7 +379,13 @@ impl<'a> Builder<'a> {
     }
 
     /// Shape `text` (a piece of the paragraph starting at byte `base`) in one style and append clusters.
-    pub(super) fn shape(&mut self, text: &str, base: usize, rc: &Arc<ResolvedChar>, kind_override: Option<ClKind>) {
+    pub(super) fn shape(
+        &mut self,
+        text: &str,
+        base: usize,
+        rc: &Arc<ResolvedChar>,
+        kind_override: Option<ClKind>,
+    ) {
         self.shape_with(text, base, rc, kind_override, Dir::Para);
     }
 
@@ -229,9 +395,17 @@ impl<'a> Builder<'a> {
     /// Scale does), which Word's g33 P2 shows at about 0.28. Runs with other formatting inside the stretch (a bold word) fit
     /// with it, as they share Word's fitText id.
     pub(super) fn fit_text(&mut self) {
-        let fits: Vec<Option<ew_doc::props::FitText>> =
-            self.clusters.iter().map(|c| self.styles.get(c.style as usize).and_then(|s| s.rc.fit_text)).collect();
-        let same = |a: &ew_doc::props::FitText, b: &ew_doc::props::FitText| match (a.id, b.id) {
+        let fits: Vec<Option<ew_doc::props::FitText>> = self
+            .clusters
+            .iter()
+            .map(|c| {
+                self.styles
+                    .get(c.style as usize)
+                    .and_then(|s| s.rc.fit_text)
+            })
+            .collect();
+        let same = |a: &ew_doc::props::FitText, b: &ew_doc::props::FitText| match (a.id, b.id)
+        {
             (Some(x), Some(y)) => x == y,
             _ => a == b,
         };
@@ -242,25 +416,41 @@ impl<'a> Builder<'a> {
                 continue;
             };
             let mut j = i + 1;
-            while j < self.clusters.len() && (self.clusters[j].kind == ClKind::Marker || fits[j].is_some_and(|g| same(&f, &g))) {
+            while j < self.clusters.len()
+                && (self.clusters[j].kind == ClKind::Marker
+                    || fits[j].is_some_and(|g| same(&f, &g)))
+            {
                 j += 1;
             }
             let cl = &mut self.clusters[i..j];
             let natural: f32 = cl.iter().map(|c| c.adv).sum();
             let last = cl.iter().rposition(|c| c.kind != ClKind::Marker);
-            let gaps = cl.iter().filter(|c| c.kind != ClKind::Marker).count().saturating_sub(1);
+            let gaps = cl
+                .iter()
+                .filter(|c| c.kind != ClKind::Marker)
+                .count()
+                .saturating_sub(1);
             if natural > f.width && natural > 0.0 {
                 let k = f.width / natural;
                 // Each style in the stretch gets a narrower copy (old index, new index), so the glyphs draw at k of their width.
                 let mut narrow: Vec<(u32, u32)> = Vec::new();
                 for c in cl.iter_mut() {
                     c.adv *= k;
-                    self.glyphs.get_mut(c.g0 as usize..c.g1 as usize).into_iter().flatten().for_each(|g| g.dx *= k);
-                    let Some(st) = self.styles.get(c.style as usize) else { continue };
+                    self.glyphs
+                        .get_mut(c.g0 as usize..c.g1 as usize)
+                        .into_iter()
+                        .flatten()
+                        .for_each(|g| g.dx *= k);
+                    let Some(st) = self.styles.get(c.style as usize) else {
+                        continue;
+                    };
                     c.style = match narrow.iter().find(|n| n.0 == c.style) {
                         Some(n) => n.1,
                         None => {
-                            let rc = Arc::new(ResolvedChar { scale: st.rc.scale * k, ..(*st.rc).clone() });
+                            let rc = Arc::new(ResolvedChar {
+                                scale: st.rc.scale * k,
+                                ..(*st.rc).clone()
+                            });
                             let copy = StyleRun { rc, ..st.clone() };
                             self.styles.push(copy);
                             let n = (c.style, (self.styles.len() - 1) as u32);
@@ -282,24 +472,65 @@ impl<'a> Builder<'a> {
     }
 
     /// `dir`: the bidi levels `text` is shaped by (see [`Dir`]).
-    pub(super) fn shape_with(&mut self, text: &str, base: usize, rc: &Arc<ResolvedChar>, kind_override: Option<ClKind>, dir: Dir<'_>) {
+    pub(super) fn shape_with(
+        &mut self,
+        text: &str,
+        base: usize,
+        rc: &Arc<ResolvedChar>,
+        kind_override: Option<ClKind>,
+        dir: Dir<'_>,
+    ) {
+        self.shape_in(text, base, rc, kind_override, dir, None);
+    }
+
+    /// [`Self::shape_with`], drawing each character `face` has in `face` before the run's own fonts and any fallback: a list
+    /// label's face, which `label_face` (paragraph.rs) gives only where the label run's own complex-script font cannot draw it.
+    pub(super) fn shape_in(
+        &mut self,
+        text: &str,
+        base: usize,
+        rc: &Arc<ResolvedChar>,
+        kind_override: Option<ClKind>,
+        dir: Dir<'_>,
+        face: Option<FaceRef>,
+    ) {
         if text.is_empty() {
             return;
         }
         // Complex-script characters (Persian, Arabic…) use the run's complex-script font, size,
         // bold and italic.
-        let rc_cs: Option<Arc<ResolvedChar>> = text.chars().any(|c| rc.uses_complex(c)).then(|| Arc::new(rc.complex()));
-        let resolved = ew_fonts::word::resolve(lookup_family(self.env.doc, &rc.font), rc.bold, rc.italic);
+        let rc_cs: Option<Arc<ResolvedChar>> = text
+            .chars()
+            .any(|c| rc.uses_complex(c))
+            .then(|| Arc::new(rc.complex()));
+        let resolved =
+            ew_fonts::word::resolve(lookup_family(self.env.doc, &rc.font), rc.bold, rc.italic);
         let primary = resolved.face;
         // Symbol-font characters are laid out as their Unicode equivalents.
         let sym = SymbolRun::of(&rc.font, &resolved);
         let show = |c: char| sym.map_or(c, |m| m.show(c));
-        let primary_cs = rc_cs.as_ref().map(|r| ew_fonts::word::resolve(lookup_family(self.env.doc, &r.font), r.bold, r.italic).face);
+        let primary_cs = rc_cs.as_ref().map(|r| {
+            ew_fonts::word::resolve(lookup_family(self.env.doc, &r.font), r.bold, r.italic).face
+        });
         // Chinese, Japanese and Korean characters use the run's East Asian font (`w:eastAsia`) when
         // it is installed and has them.
-        let ea_family = rc.font_ea.as_deref().filter(|f| !f.eq_ignore_ascii_case(&rc.font) && text.chars().any(ea_font_char));
+        let ea_family = rc
+            .font_ea
+            .as_deref()
+            .filter(|f| !f.eq_ignore_ascii_case(&rc.font) && text.chars().any(ea_font_char));
         let ea_resolved = ea_family.map(|f| ew_fonts::word::resolve(f, rc.bold, rc.italic));
-        let primary_ea = ea_resolved.filter(|r| !r.substituted).map(|r| r.face);
+        // A catalogue font standing in for a missing East Asian font draws its characters as the font would
+        // (src/vendor/fonts/README.md): a font with an East Asian row in `named_line` counts as there.
+        let primary_ea = ea_family
+            .zip(ea_resolved)
+            .filter(|(f, r)| {
+                !r.substituted
+                    || (ew_fonts::word::stand_in_line(f, r).is_some_and(|l| l.east_asian)
+                        && ew_fonts::word::stand_ins(f)
+                            .iter()
+                            .any(|s| r.face.get().family.eq_ignore_ascii_case(s)))
+            })
+            .map(|(_, r)| r.face);
         // A missing Simplified Chinese font is reported with Microsoft YaHei, which chinese_fallback looks up only once that
         // font is there: one round of fonts then brings both, rather than a second round and a second whole layout.
         if ea_resolved.is_some_and(|r| r.substituted) && ea_family.is_some_and(simplified_chinese) {
@@ -312,11 +543,24 @@ impl<'a> Builder<'a> {
             Dir::Guess => (&[], 0),
         };
         let use_levels = !levels.is_empty();
-        let context = if self.env.numeral == NumeralMode::Context && use_levels { context_digit_dirs(text, levels, lbase) } else { Vec::new() };
+        let context = if self.env.numeral == NumeralMode::Context && use_levels {
+            context_digit_dirs(text, levels, lbase)
+        } else {
+            Vec::new()
+        };
         // A missing Thai font: one face for the run's Thai and Latin text (#1549). A run with its
         // own complex-script font keeps that font for the Thai letters.
-        let run_face: Option<FaceRef> = if primary_cs.is_none_or(|f| f.id() == primary.id()) {
-            thai_run_face(&rc.font, resolved.substituted, primary, text, rc.bold, rc.italic)
+        let run_face: Option<FaceRef> = if face.is_some() {
+            face
+        } else if primary_cs.is_none_or(|f| f.id() == primary.id()) {
+            thai_run_face(
+                &rc.font,
+                resolved.substituted,
+                primary,
+                text,
+                rc.bold,
+                rc.italic,
+            )
         } else {
             None
         };
@@ -329,7 +573,8 @@ impl<'a> Builder<'a> {
             let ea: Vec<char> = text
                 .chars()
                 .filter(|c| {
-                    (crate::kinsoku::is_east_asian(*c) || (primary_ea.is_some() && ea_font_char(*c)))
+                    (crate::kinsoku::is_east_asian(*c)
+                        || (primary_ea.is_some() && ea_font_char(*c)))
                         && !primary.covers(*c)
                         && !c.is_whitespace()
                         && !c.is_control()
@@ -339,8 +584,11 @@ impl<'a> Builder<'a> {
             if ea.is_empty() {
                 None
             } else {
-                chinese_fallback(primary_ea, &ea, rc)
-                    .or_else(|| ew_fonts::FontDb::global().fallback_for_run(&ea, primary.id(), rc.bold, rc.italic).map(|f| FaceRef::of(&f)))
+                chinese_fallback(primary_ea, &ea, rc).or_else(|| {
+                    ew_fonts::FontDb::global()
+                        .fallback_for_run(&ea, primary.id(), rc.bold, rc.italic)
+                        .map(|f| FaceRef::of(&f))
+                })
             }
         };
         let segs = self.segment_keys(SegmentInput {
@@ -368,7 +616,9 @@ impl<'a> Builder<'a> {
             let rc = &rc;
             let small = key.small;
             let si = self.style(rc, key.face, small);
-            let Some(st) = self.styles.get(si as usize).cloned() else { continue };
+            let Some(st) = self.styles.get(si as usize).cloned() else {
+                continue;
+            };
             let upper = rc.caps || small;
             // All Caps and Small Caps draw a letter's full capital, which can be several
             // characters (ß → SS, ﬀ → FF, ŉ → ʼN), as Word does (#1581). A symbol-font run
@@ -377,7 +627,10 @@ impl<'a> Builder<'a> {
             // Displayed text: numeral substitution is 1 char → 1 char and a capital may be
             // several; `map_starts` holds where each document char's displayed form starts and
             // `orig_of` maps it back to the char's original byte offset (+ a `sub.len()` sentinel).
-            let substituted = expands || sub.char_indices().any(|(i, c)| self.numeral_char(&context, a + i, c, key.rtl) != c);
+            let substituted = expands
+                || sub
+                    .char_indices()
+                    .any(|(i, c)| self.numeral_char(&context, a + i, c, key.rtl) != c);
             let mut mapped = String::new();
             let mut map_starts: Vec<usize> = Vec::new();
             let mut orig_of: Vec<usize> = Vec::new();
@@ -456,7 +709,11 @@ impl<'a> Builder<'a> {
                     if g.cluster >= ge {
                         break;
                     }
-                    self.glyphs.push(Glyph { gid: g.gid, dx: adv + g.x_offset as f32 * k * hscale, dy: g.y_offset as f32 * k });
+                    self.glyphs.push(Glyph {
+                        gid: g.gid,
+                        dx: adv + g.x_offset as f32 * k * hscale,
+                        dy: g.y_offset as f32 * k,
+                    });
                     adv += g.x_advance as f32 * k * hscale;
                     gi += 1;
                 }
@@ -470,9 +727,17 @@ impl<'a> Builder<'a> {
                 } else {
                     ClKind::Text
                 });
-                let adv = if kind == ClKind::Marker { 0.0 } else { adv + rc.spacing };
+                let adv = if kind == ClKind::Marker {
+                    0.0
+                } else {
+                    adv + rc.spacing
+                };
                 // Clusters index the document text, never the displayed text.
-                let (cs, ce) = if substituted { remap_range(&map_starts, &orig_of, sub.len(), gs, ge) } else { (gs, ge) };
+                let (cs, ce) = if substituted {
+                    remap_range(&map_starts, &orig_of, sub.len(), gs, ge)
+                } else {
+                    (gs, ge)
+                };
                 self.clusters.push(Cluster {
                     start: base + a + cs,
                     end: base + a + ce,
@@ -512,8 +777,13 @@ impl<'a> Builder<'a> {
                 i += 1;
                 continue;
             }
-            let n =
-                self.clusters.get(i + 1..).unwrap_or(&[]).iter().take_while(|c| c.kind == ClKind::Text && c.g1 <= c.g0 && c.adv == spacing).count();
+            let n = self
+                .clusters
+                .get(i + 1..)
+                .unwrap_or(&[])
+                .iter()
+                .take_while(|c| c.kind == ClKind::Text && c.g1 <= c.g0 && c.adv == spacing)
+                .count();
             if n == 0 {
                 i += 1;
                 continue;
@@ -541,7 +811,13 @@ impl<'a> Builder<'a> {
     /// face's glyph ids into Aptos while fonts were still arriving). The pieces never break apart
     /// (`mark_break_opportunities`); with `words`, as Word breaks a FORMTEXT result, a line may break after its spaces,
     /// which are pieces of their own.
-    pub(super) fn shape_atomic_pieces(&mut self, text: &str, (start, end): (usize, usize), rc: &Arc<ResolvedChar>, words: bool) {
+    pub(super) fn shape_atomic_pieces(
+        &mut self,
+        text: &str,
+        (start, end): (usize, usize),
+        rc: &Arc<ResolvedChar>,
+        words: bool,
+    ) {
         let around = self.levels.get(start).is_some_and(|l| l % 2 == 1);
         let rtl_base = text.chars().find_map(strong_rtl).unwrap_or(around);
         // ponytail: right-to-left results stay one cluster in their first face; split them by level runs if one needs it.
@@ -559,14 +835,30 @@ impl<'a> Builder<'a> {
         let space = |c: &Cluster| c.kind == ClKind::Space;
         let mut i = 0;
         while let Some(c0) = added.get(i) {
-            let n = added.get(i..).unwrap_or(&[]).iter().take_while(|c| c.style == c0.style && (!words || space(c) == space(c0))).count();
+            let n = added
+                .get(i..)
+                .unwrap_or(&[])
+                .iter()
+                .take_while(|c| c.style == c0.style && (!words || space(c) == space(c0)))
+                .count();
             let j = i + n.max(1);
             let piece = added.get(i..j).unwrap_or(&[]);
             let order: Vec<usize> = (0..piece.len()).collect();
-            let a = if i == 0 { 0 } else { c0.start.saturating_sub(start) };
-            let b = added.get(j).map_or(text.len(), |c| c.start.saturating_sub(start));
+            let a = if i == 0 {
+                0
+            } else {
+                c0.start.saturating_sub(start)
+            };
+            let b = added
+                .get(j)
+                .map_or(text.len(), |c| c.start.saturating_sub(start));
             let k = self.clusters.len();
-            self.merge_clusters(piece, &order, (text.get(a..b).unwrap_or(""), start + a), (start, end));
+            self.merge_clusters(
+                piece,
+                &order,
+                (text.get(a..b).unwrap_or(""), start + a),
+                (start, end),
+            );
             if let Some(c) = self.clusters.get_mut(k) {
                 if words && space(c0) {
                     c.kind = ClKind::Space;
@@ -578,7 +870,13 @@ impl<'a> Builder<'a> {
     }
 
     /// One cluster for a whole object with its display text, in its first piece's face (ruby bases, overstruck text).
-    pub(super) fn shape_atomic(&mut self, text: &str, start: usize, end: usize, rc: &Arc<ResolvedChar>) {
+    pub(super) fn shape_atomic(
+        &mut self,
+        text: &str,
+        start: usize,
+        end: usize,
+        rc: &Arc<ResolvedChar>,
+    ) {
         // Right-to-left text in the result reads like ordinary text (UAX #9, #1670): the result is
         // an isolate whose direction is its first strong letter's (else the text's around the
         // field), and each level run is shaped (mirrored, joined) and placed in that direction.
@@ -586,7 +884,17 @@ impl<'a> Builder<'a> {
         let rtl_base = text.chars().find_map(strong_rtl).unwrap_or(around);
         let lv = bidi_levels(text, rtl_base);
         let before = self.clusters.len();
-        self.shape_with(text, start, rc, None, if lv.is_empty() { Dir::Guess } else { Dir::Own(&lv) });
+        self.shape_with(
+            text,
+            start,
+            rc,
+            None,
+            if lv.is_empty() {
+                Dir::Guess
+            } else {
+                Dir::Own(&lv)
+            },
+        );
         let added: Vec<Cluster> = self.clusters.drain(before..).collect();
         if added.is_empty() {
             let si = self.style(rc, None, false);
@@ -609,7 +917,14 @@ impl<'a> Builder<'a> {
         let order = if lv.is_empty() {
             (0..added.len()).collect()
         } else {
-            let cl_lv: Vec<u8> = added.iter().map(|c| lv.get(c.start.saturating_sub(start)).copied().unwrap_or(u8::from(rtl_base))).collect();
+            let cl_lv: Vec<u8> = added
+                .iter()
+                .map(|c| {
+                    lv.get(c.start.saturating_sub(start))
+                        .copied()
+                        .unwrap_or(u8::from(rtl_base))
+                })
+                .collect();
             visual_order(&cl_lv)
         };
         self.merge_clusters(&added, &order, (text, start), (start, end));
@@ -618,11 +933,22 @@ impl<'a> Builder<'a> {
     /// Merge the shaped clusters `added` of `text` (which starts at `base` in their offsets), drawn in `order`, into one
     /// cluster for `start..end`: rebase glyph dx onto the first cluster drawn, and keep each glyph's text (a ligature's glyph
     /// takes the letters of the clusters after it that have none). It takes the first cluster's face.
-    fn merge_clusters(&mut self, added: &[Cluster], order: &[usize], (text, base): (&str, usize), (start, end): (usize, usize)) {
+    fn merge_clusters(
+        &mut self,
+        added: &[Cluster],
+        order: &[usize],
+        (text, base): (&str, usize),
+        (start, end): (usize, usize),
+    ) {
         let Some(first) = added.first() else { return };
         let mut x = 0.0;
         for c in order.iter().filter_map(|&i| added.get(i)) {
-            for g in self.glyphs.get_mut(c.g0 as usize..c.g1 as usize).into_iter().flatten() {
+            for g in self
+                .glyphs
+                .get_mut(c.g0 as usize..c.g1 as usize)
+                .into_iter()
+                .flatten()
+            {
                 g.dx += x;
             }
             x += c.adv;
@@ -632,7 +958,11 @@ impl<'a> Builder<'a> {
             let (a, b) = (c.start.saturating_sub(base), c.end.saturating_sub(base));
             if c.g1 <= c.g0 {
                 let from = ranges.last().map(|r| r.start);
-                for r in ranges.iter_mut().rev().take_while(|r| Some(r.start) == from) {
+                for r in ranges
+                    .iter_mut()
+                    .rev()
+                    .take_while(|r| Some(r.start) == from)
+                {
                     r.end = b;
                 }
             }
@@ -641,8 +971,21 @@ impl<'a> Builder<'a> {
         let g0 = first.g0;
         let style = first.style;
         let g1 = added.last().map(|c| c.g1).unwrap_or(g0);
-        self.shown.push((self.clusters.len(), text.to_string(), ranges));
-        self.clusters.push(Cluster { start, end, adv: x, kind: ClKind::Text, style, g0, g1, break_after: false, obj_h: 0.0, obj_d: 0.0, dec: Dec::Other });
+        self.shown
+            .push((self.clusters.len(), text.to_string(), ranges));
+        self.clusters.push(Cluster {
+            start,
+            end,
+            adv: x,
+            kind: ClKind::Text,
+            style,
+            g0,
+            g1,
+            break_after: false,
+            obj_h: 0.0,
+            obj_d: 0.0,
+            dec: Dec::Other,
+        });
     }
 
     /// Shape `texts` on top of one another as one cluster for `start..end`: each aligned within
@@ -661,18 +1004,30 @@ impl<'a> Builder<'a> {
             self.shape_atomic(t, start, end, rc);
         }
         let added: Vec<Cluster> = self.clusters.drain(c0..).collect();
-        let shown: Vec<(usize, String, Vec<std::ops::Range<usize>>)> = self.shown.drain(s0..).collect();
-        let adv = added.iter().filter(|c| c.kind == ClKind::Text).map(|c| c.adv).fold(width.max(0.0), f32::max);
+        let shown: Vec<(usize, String, Vec<std::ops::Range<usize>>)> =
+            self.shown.drain(s0..).collect();
+        let adv = added
+            .iter()
+            .filter(|c| c.kind == ClKind::Text)
+            .map(|c| c.adv)
+            .fold(width.max(0.0), f32::max);
         let (mut text, mut ranges) = (String::new(), Vec::new());
         let (mut g0, mut g1) = (u32::MAX, 0u32);
         for (ci, t, r) in &shown {
-            let Some(c) = added.get(ci.saturating_sub(c0)) else { continue };
+            let Some(c) = added.get(ci.saturating_sub(c0)) else {
+                continue;
+            };
             let dx = match align {
                 OAlign::Left => 0.0,
                 OAlign::Center => (adv - c.adv) / 2.0,
                 OAlign::Right => adv - c.adv,
             };
-            for g in self.glyphs.get_mut(c.g0 as usize..c.g1 as usize).into_iter().flatten() {
+            for g in self
+                .glyphs
+                .get_mut(c.g0 as usize..c.g1 as usize)
+                .into_iter()
+                .flatten()
+            {
                 g.dx += dx;
                 g.dy += dy;
             }
@@ -692,7 +1047,19 @@ impl<'a> Builder<'a> {
         if !text.is_empty() {
             self.shown.push((k, text, ranges));
         }
-        self.clusters.push(Cluster { start, end, adv, kind: ClKind::Text, style, g0, g1, break_after: false, obj_h: 0.0, obj_d: 0.0, dec: Dec::Other });
+        self.clusters.push(Cluster {
+            start,
+            end,
+            adv,
+            kind: ClKind::Text,
+            style,
+            g0,
+            g1,
+            break_after: false,
+            obj_h: 0.0,
+            obj_d: 0.0,
+            dec: Dec::Other,
+        });
         Some(k)
     }
 }
@@ -713,8 +1080,17 @@ pub(super) fn overstrike(
 ) {
     use ew_doc::eq::{EncloseShape, EncloseStyle, Enclosure};
     use ew_doc::para::ShapeKind;
-    let shapes: Vec<EncloseShape> = o.args.iter().filter_map(|a| EncloseShape::from_symbol(a)).collect();
-    let texts: Vec<&str> = o.args.iter().filter(|a| !a.is_empty() && EncloseShape::from_symbol(a).is_none()).map(String::as_str).collect();
+    let shapes: Vec<EncloseShape> = o
+        .args
+        .iter()
+        .filter_map(|a| EncloseShape::from_symbol(a))
+        .collect();
+    let texts: Vec<&str> = o
+        .args
+        .iter()
+        .filter(|a| !a.is_empty() && EncloseShape::from_symbol(a).is_none())
+        .map(String::as_str)
+        .collect();
     let Some(shape) = shapes.first().copied() else {
         b.shape_overstruck(&texts, (start, end), rc, o.align, (0.0, 0.0));
         return;
@@ -726,7 +1102,12 @@ pub(super) fn overstrike(
     for t in &texts {
         b.shape_atomic(t, start, end, rc);
     }
-    let w0 = b.clusters.get(c0..).map(|cs| cs.iter().map(|c| c.adv).fold(0.0f32, f32::max)).unwrap_or(0.0).max(0.0);
+    let w0 = b
+        .clusters
+        .get(c0..)
+        .map(|cs| cs.iter().map(|c| c.adv).fold(0.0f32, f32::max))
+        .unwrap_or(0.0)
+        .max(0.0);
     b.clusters.truncate(c0);
     b.glyphs.truncate(g0);
     b.shown.truncate(s0);
@@ -760,7 +1141,11 @@ pub(super) fn overstrike(
         }
     };
     // A triangle's middle is low; the text sits there.
-    let ty = if shape == EncloseShape::Triangle { cy - bh * 0.13 } else { cy };
+    let ty = if shape == EncloseShape::Triangle {
+        cy - bh * 0.13
+    } else {
+        cy
+    };
     let trc = if (size - rc.size).abs() > 0.01 {
         let mut r = (**rc).clone();
         r.size = size;
@@ -769,7 +1154,15 @@ pub(super) fn overstrike(
         rc.clone()
     };
     let pad = s * 0.05;
-    let Some(k) = b.shape_overstruck(&texts, (start, end), &trc, o.align, (bw + 2.0 * pad, ty - size * 0.34)) else { return };
+    let Some(k) = b.shape_overstruck(
+        &texts,
+        (start, end),
+        &trc,
+        o.align,
+        (bw + 2.0 * pad, ty - size * 0.34),
+    ) else {
+        return;
+    };
     let adv = b.clusters.get(k).map(|c| c.adv).unwrap_or(bw);
     let kind = match shape {
         EncloseShape::Circle => ShapeKind::Ellipse,
@@ -778,7 +1171,17 @@ pub(super) fn overstrike(
         EncloseShape::Diamond => ShapeKind::Diamond,
     };
     let stroke = (s * 0.06).clamp(0.4, 4.0);
-    enclosures.push((k, Enclosed { kind, x: (adv - bw) / 2.0, top: cy + bh / 2.0, w: bw, h: bh, stroke }));
+    enclosures.push((
+        k,
+        Enclosed {
+            kind,
+            x: (adv - bw) / 2.0,
+            top: cy + bh / 2.0,
+            w: bw,
+            h: bh,
+            stroke,
+        },
+    ));
 }
 
 impl Builder<'_> {
@@ -818,7 +1221,12 @@ impl Builder<'_> {
         let mut ranges = Vec::new();
         let mut x = x0;
         for c in &cl {
-            for g in self.glyphs.get(c.g0 as usize..c.g1 as usize).into_iter().flatten() {
+            for g in self
+                .glyphs
+                .get(c.g0 as usize..c.g1 as usize)
+                .into_iter()
+                .flatten()
+            {
                 glyphs.push((c.style, Glyph { dx: g.dx + x, ..*g }));
                 ranges.push(c.start..c.end);
             }
@@ -827,20 +1235,40 @@ impl Builder<'_> {
         self.glyphs.truncate(bg);
         // The base text centres (or aligns) under a wider ruby.
         let shift = lead(w - base_w);
-        let ascent = cl.iter().filter_map(|c| self.styles.get(c.style as usize)).map(|s| s.ascent).fold(0.0f32, f32::max);
+        let ascent = cl
+            .iter()
+            .filter_map(|c| self.styles.get(c.style as usize))
+            .map(|s| s.ascent)
+            .fold(0.0f32, f32::max);
         let c = self.clusters.get_mut(ci)?;
-        for g in self.glyphs.get_mut(c.g0 as usize..c.g1 as usize).into_iter().flatten() {
+        for g in self
+            .glyphs
+            .get_mut(c.g0 as usize..c.g1 as usize)
+            .into_iter()
+            .flatten()
+        {
             g.dx += shift;
         }
         c.adv = w;
         c.obj_h = raise + ascent;
-        Some(RubyLayout { cluster: ci, glyphs, text: ruby.to_string(), ranges, raise })
+        Some(RubyLayout {
+            cluster: ci,
+            glyphs,
+            text: ruby.to_string(),
+            ranges,
+            raise,
+        })
     }
 }
 
 /// Whether text with this formatting is left out of the layout: hidden text unless it is shown, and
 /// tracked deletions in the final text. It takes no room, draws nothing and is no place to break.
-pub(crate) fn left_out(doc: &Document, rc: &ResolvedChar, show_hidden: bool, hide_deleted: &crate::HideDeleted) -> bool {
+pub(crate) fn left_out(
+    doc: &Document,
+    rc: &ResolvedChar,
+    show_hidden: bool,
+    hide_deleted: &crate::HideDeleted,
+) -> bool {
     (rc.hidden && !show_hidden) || hide_deleted.hides_change(doc, rc.ins, rc.del)
 }
 
@@ -852,16 +1280,33 @@ mod word_line_tests {
     #[test]
     fn east_asian_fonts_take_a_line_and_three_tenths() {
         use skrifa::raw::TableProvider;
-        let latin = ew_fonts::word::resolve("Source Sans 3", false, false).face.get();
-        assert_eq!(super::word_line(latin), ew_fonts::word::line_metrics(latin));
+        let latin = ew_fonts::word::resolve("Source Sans 3", false, false)
+            .face
+            .get();
+        assert_eq!(
+            super::word_line(latin),
+            ew_fonts::word::line_metrics(latin)
+        );
         let db = ew_fonts::FontDb::global();
-        let Some(face) = db.east_asian_families().iter().map(|f| ew_fonts::word::resolve(f, false, false).face.get()).find(|f| f.is_east_asian()) else {
+        let Some(face) = db
+            .east_asian_families()
+            .iter()
+            .map(|f| ew_fonts::word::resolve(f, false, false).face.get())
+            .find(|f| f.is_east_asian())
+        else {
             return;
         };
         let os2 = face.skrifa().and_then(|f| f.os2().ok()).expect("OS/2");
         let win = f64::from(os2.us_win_ascent()) + f64::from(os2.us_win_descent());
         let (a, d) = super::word_line(face);
-        assert!(((a + d) - 1.3 * win).abs() < 1e-6, "{} {a} {d} {win}", face.family);
-        assert!(((a - f64::from(os2.us_win_ascent())) - (d - f64::from(os2.us_win_descent()))).abs() < 1e-6);
+        assert!(
+            ((a + d) - 1.3 * win).abs() < 1e-6,
+            "{} {a} {d} {win}",
+            face.family
+        );
+        assert!(
+            ((a - f64::from(os2.us_win_ascent())) - (d - f64::from(os2.us_win_descent()))).abs()
+                < 1e-6
+        );
     }
 }

@@ -18,7 +18,12 @@ pub(super) fn authors(a: &str) -> Vec<(String, String)> {
 /// "Alex Mei" → "A. M." (`dots`), or "A M" without them.
 fn initials(first: &str, dots: bool) -> String {
     let sep = if dots { ". " } else { " " };
-    let mut out = first.split_whitespace().filter_map(|w| w.chars().next()).map(String::from).collect::<Vec<_>>().join(sep);
+    let mut out = first
+        .split_whitespace()
+        .filter_map(|w| w.chars().next())
+        .map(String::from)
+        .collect::<Vec<_>>()
+        .join(sep);
     if dots && !out.is_empty() {
         out.push('.');
     }
@@ -26,7 +31,13 @@ fn initials(first: &str, dots: bool) -> String {
 }
 
 fn name(form: Name, last: &str, first: &str) -> String {
-    let join = |a: String, sep: &str, b: String| if a.is_empty() || b.is_empty() { format!("{a}{b}") } else { format!("{a}{sep}{b}") };
+    let join = |a: String, sep: &str, b: String| {
+        if a.is_empty() || b.is_empty() {
+            format!("{a}{b}")
+        } else {
+            format!("{a}{sep}{b}")
+        }
+    };
     match form {
         Name::LastFirst => join(last.to_string(), ", ", first.to_string()),
         Name::FirstLast => join(first.to_string(), " ", last.to_string()),
@@ -39,8 +50,16 @@ fn name(form: Name, last: &str, first: &str) -> String {
 }
 
 fn name_list(au: &[(String, String)], form: &Names) -> String {
-    let shown = if form.max > 0 { au.get(..form.max).unwrap_or(au) } else { au };
-    let parts: Vec<String> = shown.iter().enumerate().map(|(i, (l, f))| name(if i == 0 { form.first } else { form.rest }, l, f)).collect();
+    let shown = if form.max > 0 {
+        au.get(..form.max).unwrap_or(au)
+    } else {
+        au
+    };
+    let parts: Vec<String> = shown
+        .iter()
+        .enumerate()
+        .map(|(i, (l, f))| name(if i == 0 { form.first } else { form.rest }, l, f))
+        .collect();
     let mut out = match parts.as_slice() {
         [] => String::new(),
         [one] => one.clone(),
@@ -105,28 +124,75 @@ fn render(template: &str, field: &dyn Fn(&str) -> String) -> String {
     out
 }
 
-/// In-text citation for a style; `n` is the source's number in numbered styles.
-pub fn cite(src: &Source, style_name: &str, n: usize, pages: &str) -> String {
+/// What a citation leaves out: Edit Citation's Suppress, the CITATION field's `\n` (the author), `\y` (the year) and `\t` (the
+/// title), as Word's own results show (test/fixtures/word/refs/citations.json). A numbered style shows its number whatever is
+/// left out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Suppress {
+    pub author: bool,
+    pub year: bool,
+    pub title: bool,
+}
+
+/// In-text citation for a style; `n` is the source's number in numbered styles. Word's rule, from its results: the author names
+/// the source unless it is left out or missing, then the title does unless it is left out; the year follows unless it is left
+/// out, then the pages. With every part left out the brackets stay: "()" (Word's APA).
+pub fn cite(src: &Source, style_name: &str, n: usize, pages: &str, suppress: Suppress) -> String {
     let st = style(style_name);
-    let au = authors(&src.author);
+    let au = if suppress.author {
+        Vec::new()
+    } else {
+        authors(&src.author)
+    };
     // A placeholder (Add New Placeholder: a tag and nothing else) cites as its name, as Word shows (Placeholder1).
-    if au.is_empty() && src.title.is_empty() && src.year.is_empty() && !matches!(st.cite, Cite::Number { .. }) {
+    if authors(&src.author).is_empty()
+        && src.title.is_empty()
+        && src.year.is_empty()
+        && !matches!(st.cite, Cite::Number { .. })
+    {
         return format!("({})", src.tag);
     }
     let lasts: Vec<&str> = au.iter().map(|a| a.0.as_str()).collect();
     let who = match lasts.as_slice() {
-        [] => src.title.clone(),
-        [one] => one.to_string(),
-        [first, ..] if lasts.len() >= st.et_al_from.max(2) => format!("{first} et al."),
-        [a, b] => format!("{a} {} {b}", st.and),
-        [init @ .., z] => format!("{} {} {z}", init.join(", "), st.and),
+        [] if suppress.title => None,
+        [] => Some(src.title.clone()),
+        [one] => Some(one.to_string()),
+        [first, ..] if lasts.len() >= st.et_al_from.max(2) => Some(format!("{first} et al.")),
+        [a, b] => Some(format!("{a} {} {b}", st.and)),
+        [init @ .., z] => Some(format!("{} {} {z}", init.join(", "), st.and)),
+    };
+    // `body` joined to `pages` by `sep`; with no body the separator's leading comma and space go ("(p. 12)").
+    let with_pages = |body: String, sep: &str| -> String {
+        if pages.is_empty() {
+            body
+        } else if body.is_empty() {
+            format!("{}{pages}", sep.trim_start_matches([',', ' ']))
+        } else {
+            format!("{body}{sep}{pages}")
+        }
     };
     match st.cite {
-        Cite::AuthorPage if pages.is_empty() => format!("({who})"),
-        Cite::AuthorPage => format!("({who} {pages})"),
-        Cite::AuthorDate { year_sep, .. } if pages.is_empty() => format!("({who}{year_sep}{})", src.year),
-        Cite::AuthorDate { year_sep, pages_sep } => format!("({who}{year_sep}{}{pages_sep}{pages})", src.year),
-        Cite::Number { open, close, pages_sep: Some(sep) } if !pages.is_empty() => format!("{open}{n}{sep}{pages}{close}"),
+        Cite::AuthorPage => {
+            let body = who.unwrap_or_default();
+            format!("({})", with_pages(body, " "))
+        }
+        Cite::AuthorDate {
+            year_sep,
+            pages_sep,
+        } => {
+            let year = (!suppress.year).then(|| src.year.clone());
+            let body = [who, year]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(year_sep);
+            format!("({})", with_pages(body, pages_sep))
+        }
+        Cite::Number {
+            open,
+            close,
+            pages_sep: Some(sep),
+        } if !pages.is_empty() => format!("{open}{n}{sep}{pages}{close}"),
         Cite::Number { open, close, .. } => format!("{open}{n}{close}"),
     }
 }
@@ -142,7 +208,11 @@ fn gb_type(src: &Source) -> String {
         "report" => "R",
         _ => "Z",
     };
-    if src.url.is_empty() { code.into() } else { format!("{code}/OL") }
+    if src.url.is_empty() {
+        code.into()
+    } else {
+        format!("{code}/OL")
+    }
 }
 
 /// Bibliography entry for a style; `n` is the source's number in numbered styles.
@@ -158,7 +228,11 @@ pub fn entry(src: &Source, style_name: &str, n: usize) -> String {
             "title" => src.title.clone(),
             "city" => src.city.clone(),
             "publisher" => src.publisher.clone(),
-            "pub" => [src.city.as_str(), src.publisher.as_str()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(": "),
+            "pub" => [src.city.as_str(), src.publisher.as_str()]
+                .into_iter()
+                .filter(|x| !x.is_empty())
+                .collect::<Vec<_>>()
+                .join(": "),
             "journal" => src.journal.clone(),
             "volume" => src.volume.clone(),
             "pages" => src.pages.clone(),
@@ -167,5 +241,12 @@ pub fn entry(src: &Source, style_name: &str, n: usize) -> String {
             _ => String::new(),
         }
     };
-    render(if src.journal.is_empty() { st.book } else { st.article }, &field)
+    render(
+        if src.journal.is_empty() {
+            st.book
+        } else {
+            st.article
+        },
+        &field,
+    )
 }

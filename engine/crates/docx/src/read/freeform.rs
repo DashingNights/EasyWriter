@@ -1,7 +1,13 @@
 //! Freeform shapes (DrawingML custom geometry, `a:custGeom`; legacy VML paths) and ink strokes
 //! drawn with them.
 
-use ew_doc::freeform::{FreePath, Freeform, InkTool, MAX_PATHS, MAX_POINTS};
+use std::sync::Arc;
+
+use ew_doc::freeform::{FreePath, Freeform, InkTool, MAX_PATHS, MAX_POINTS, NodeKind};
+use ew_doc::shape::{
+    FillRule, Geometry, InkMark, Lines, MAX_SOURCE_BYTES, Network, Region, Segment, Vertex,
+};
+use ew_shape::bezier;
 
 use crate::units::int;
 use crate::xml::El;
@@ -20,24 +26,48 @@ const MAX_EMU: f64 = 1.0e12;
 /// none). Lines and Bézier curves (flattened) are kept; arcs are drawn straight to their end.
 /// `None` when there is no `a:custGeom` or it has no points.
 pub fn cust_geom(sppr: &El, w: f32, h: f32) -> Option<Freeform> {
-    let list = sppr.child("a:custGeom")?.child("a:pathLst")?;
+    cust_geom_lines(sppr.child("a:custGeom")?, w, h)
+}
+
+/// How a path's own coordinates (`a:path`'s `w` × `h`, EMUs of the shape's size when it gives none) stretch onto a
+/// `w` × `h` point shape, on each axis.
+fn path_scale(p: &El, w: f32, h: f32) -> [f64; 2] {
+    let factor = |n: &str, shape: f32| {
+        let own = p
+            .attr(n)
+            .and_then(int)
+            .filter(|v| *v > 0)
+            .map_or(shape as f64 * 12_700.0, |v| v as f64);
+        if own > 0.0 {
+            shape as f64 / own
+        } else {
+            1.0 / 12_700.0
+        }
+    };
+    [factor("w", w), factor("h", h)]
+}
+
+/// A path point's `x` and `y` (`a:pt`) in the path's own coordinates; `None` for a guide name, which is not evaluated.
+fn path_point(e: &El) -> Option<[f64; 2]> {
+    let c = |n: &str| {
+        e.attr(n)
+            .and_then(int)
+            .map(|v| (v as f64).clamp(-MAX_EMU, MAX_EMU))
+    };
+    Some([c("x")?, c("y")?])
+}
+
+/// [`cust_geom`] of the `a:custGeom` element `geom`.
+fn cust_geom_lines(geom: &El, w: f32, h: f32) -> Option<Freeform> {
+    let list = geom.child("a:pathLst")?;
     let mut paths = Vec::new();
     for p in list.children("a:path").take(MAX_PATHS) {
         // Subpaths count too: stop once the shape has as many paths as it may keep.
         if paths.len() >= MAX_PATHS {
             break;
         }
-        let dim = |n: &str, shape: f32| p.attr(n).and_then(int).filter(|v| *v > 0).map_or(shape as f64 * 12_700.0, |v| v as f64);
-        let (pw, ph) = (dim("w", w), dim("h", h));
-        let scale = |[x, y]: [f64; 2]| -> [f32; 2] {
-            let sx = if pw > 0.0 { w as f64 / pw } else { 1.0 / 12_700.0 };
-            let sy = if ph > 0.0 { h as f64 / ph } else { 1.0 / 12_700.0 };
-            [(x * sx) as f32, (y * sy) as f32]
-        };
-        let pt = |e: &El| -> Option<[f64; 2]> {
-            let c = |n: &str| e.attr(n).and_then(int).map(|v| (v as f64).clamp(-MAX_EMU, MAX_EMU));
-            Some([c("x")?, c("y")?])
-        };
+        let [sx, sy] = path_scale(p, w, h);
+        let scale = |[x, y]: [f64; 2]| -> [f32; 2] { [(x * sx) as f32, (y * sy) as f32] };
         // Each subpath (from an `a:moveTo`) becomes a path of its own.
         let mut cur: Vec<[f64; 2]> = Vec::new();
         let mut done: Vec<(Vec<[f64; 2]>, bool)> = Vec::new();
@@ -46,7 +76,11 @@ pub fn cust_geom(sppr: &El, w: f32, h: f32) -> Option<Freeform> {
             if cur.len() >= MAX_POINTS || done.len() >= MAX_PATHS {
                 break;
             }
-            let pts: Vec<[f64; 2]> = seg.children("a:pt").filter_map(pt).take(MAX_SEG_POINTS).collect();
+            let pts: Vec<[f64; 2]> = seg
+                .children("a:pt")
+                .filter_map(path_point)
+                .take(MAX_SEG_POINTS)
+                .collect();
             match seg.local() {
                 "moveTo" => {
                     if !cur.is_empty() {
@@ -60,7 +94,8 @@ pub fn cust_geom(sppr: &El, w: f32, h: f32) -> Option<Freeform> {
                         cur.extend(pts.last());
                         continue;
                     };
-                    let ctrl: Vec<[f64; 2]> = std::iter::once(start).chain(pts.iter().copied()).collect();
+                    let ctrl: Vec<[f64; 2]> =
+                        std::iter::once(start).chain(pts.iter().copied()).collect();
                     for i in 1..=CURVE_STEPS {
                         cur.push(bezier(&ctrl, i as f64 / CURVE_STEPS as f64));
                     }
@@ -76,11 +111,261 @@ pub fn cust_geom(sppr: &El, w: f32, h: f32) -> Option<Freeform> {
             done.push((cur, back));
         }
         for (pts, closed) in done.into_iter().take(MAX_PATHS.saturating_sub(paths.len())) {
-            paths.push(FreePath { pts: pts.into_iter().take(MAX_POINTS).map(scale).collect(), closed: closed && !fill_none });
+            paths.push(FreePath {
+                pts: pts.into_iter().take(MAX_POINTS).map(scale).collect(),
+                closed: closed && !fill_none,
+            });
         }
     }
-    let f = Freeform { w, h, paths, alpha: 1.0, ink: None, order: None }.sanitized();
+    let f = Freeform {
+        w,
+        h,
+        paths,
+        alpha: 1.0,
+        ink: None,
+        order: None,
+    }
+    .sanitized();
     (!f.paths.is_empty()).then_some(f)
+}
+
+/// The custom geometry in `sppr` (`wps:spPr`) on a `w` × `h` point shape in the one form a shape's points take:
+/// [`Lines`], read as [`cust_geom`] reads it, while each path is straight, stroked and has at most one closed subpath;
+/// otherwise a [`Network`] ([`cust_geom_network`]). `None` when there is no `a:custGeom` or it has no points.
+pub(crate) fn cust_geom_shape(sppr: &El, w: f32, h: f32) -> Option<Geometry> {
+    let geom = sppr.child("a:custGeom")?;
+    let list = geom.child("a:pathLst")?;
+    if list.children("a:path").take(MAX_PATHS).any(needs_network) {
+        return cust_geom_network(geom, w, h).map(|n| Geometry::Network(Arc::new(n)));
+    }
+    let f = cust_geom_lines(geom, w, h)?;
+    Some(Geometry::Lines(Arc::new(Lines {
+        size: [f.w, f.h],
+        paths: f.paths,
+        ink: None,
+    })))
+}
+
+/// Whether path `p` holds what [`Lines`] cannot say: a curve, an arc, its outline off, or several closed subpaths.
+fn needs_network(p: &El) -> bool {
+    !stroked(p)
+        || p.children("a:close").nth(1).is_some()
+        || p.els()
+            .any(|e| matches!(e.local(), "cubicBezTo" | "quadBezTo" | "arcTo"))
+}
+
+/// Whether path `p` is outlined (`stroke`, an `xsd:boolean`, true by default).
+fn stroked(p: &El) -> bool {
+    !p.attr("stroke")
+        .is_some_and(|v| matches!(v.trim(), "0" | "false"))
+}
+
+/// How close, in points, a subpath's end lies to its start to end on it (the preset engine's own measure).
+const SAME_POINT: f64 = 1e-6;
+
+/// The `a:custGeom` element `geom` on a `w` × `h` point shape as a network of that size, its paths in file order: each
+/// point a vertex and each line, curve and arc piece a segment (a quadratic raised to a cubic, an arc as the cubics a
+/// preset draws it with), a path with its outline off (`stroke="0"`) as bare segments, and the closed subpaths of one
+/// filled path the loops of one region, filled even-odd as Word fills a path. A subpath drawn back to its start closes
+/// there; one closed in an unfilled path stays an open chain that comes back to its start, so nothing fills it. `geom` is
+/// kept as the network's `source` when it fits. A point given as a guide name is left out, as guides are not evaluated.
+/// At most [`MAX_PATHS`] paths of [`MAX_POINTS`] points. `None` when it has no segment.
+pub(crate) fn cust_geom_network(geom: &El, w: f32, h: f32) -> Option<Network> {
+    let list = geom.child("a:pathLst")?;
+    let mut b = NetworkPen {
+        net: Network {
+            size: [w, h],
+            ..Network::default()
+        },
+        sub: None,
+    };
+    for p in list.children("a:path").take(MAX_PATHS) {
+        b.path(p, w, h);
+    }
+    if b.net.segments.is_empty() {
+        return None;
+    }
+    let source = geom.to_xml();
+    b.net.source = (source.len() <= MAX_SOURCE_BYTES).then(|| Arc::from(source));
+    Some(b.net)
+}
+
+/// The subpath being drawn: its first vertex, its start and the pen's place (points), and its segments so far.
+struct Subpath {
+    first: u32,
+    start: [f64; 2],
+    at: [f64; 2],
+    segments: usize,
+}
+
+/// A network being read path by path, and the subpath being drawn. The pen's vertex is always the last one.
+struct NetworkPen {
+    net: Network,
+    sub: Option<Subpath>,
+}
+
+/// The handle at `c` of a segment end at `end`, as an offset from it.
+fn handle(c: [f64; 2], end: [f64; 2]) -> [f64; 2] {
+    [c[0] - end[0], c[1] - end[1]]
+}
+
+impl NetworkPen {
+    fn path(&mut self, p: &El, w: f32, h: f32) {
+        let [sx, sy] = path_scale(p, w, h);
+        let scale = |[x, y]: [f64; 2]| [x * sx, y * sy];
+        let filled = p.attr("fill") != Some("none");
+        let bare = !stroked(p);
+        let mut loops: Vec<Vec<u32>> = Vec::new();
+        let first = self.net.vertices.len();
+        for seg in p.els() {
+            if self.net.vertices.len() - first >= MAX_POINTS {
+                break;
+            }
+            let pts: Vec<[f64; 2]> = seg
+                .children("a:pt")
+                .filter_map(path_point)
+                .take(3)
+                .map(scale)
+                .collect();
+            match (seg.local(), pts.as_slice()) {
+                ("moveTo", [to, ..]) => {
+                    self.end(false, filled, bare, &mut loops);
+                    self.start(*to);
+                }
+                ("lnTo", [to, ..]) => {
+                    if self.from(*to).is_some() {
+                        self.segment([[0.0; 2]; 2], *to, bare);
+                    }
+                }
+                ("quadBezTo", [q, to, ..]) => {
+                    if let Some(from) = self.from(*to) {
+                        let raise = |end: [f64; 2]| [0, 1].map(|i| (q[i] - end[i]) * 2.0 / 3.0);
+                        self.segment([raise(from), raise(*to)], *to, bare);
+                    }
+                }
+                ("cubicBezTo", [c1, c2, to, ..]) => {
+                    if let Some(from) = self.from(*to) {
+                        self.segment([handle(*c1, from), handle(*c2, *to)], *to, bare);
+                    }
+                }
+                ("arcTo", _) => {
+                    let num = |n: &str| seg.attr(n).and_then(int).map(|v| v as f64);
+                    if let (Some(from), Some(wr), Some(hr), Some(st), Some(sw)) = (
+                        self.sub.as_ref().map(|s| s.at),
+                        num("wR"),
+                        num("hR"),
+                        num("stAng"),
+                        num("swAng"),
+                    ) {
+                        let mut at = from;
+                        for [c1, c2, to] in
+                            ew_shape::arc_cubics(from, [wr, hr], [sx, sy], [st, sw])
+                        {
+                            self.segment([handle(c1, at), handle(c2, to)], to, bare);
+                            at = to;
+                        }
+                    }
+                }
+                ("close", _) => self.end(true, filled, bare, &mut loops),
+                _ => {}
+            }
+        }
+        self.end(false, filled, bare, &mut loops);
+        if filled && !loops.is_empty() {
+            self.net.regions.push(Region {
+                loops,
+                rule: FillRule::EvenOdd,
+                fills: None,
+            });
+        }
+    }
+
+    /// The pen's place; `None` when no subpath is begun, after beginning one at `to`: a segment before any `a:moveTo`
+    /// only moves the pen to its end, as the straight reader takes it.
+    fn from(&mut self, to: [f64; 2]) -> Option<[f64; 2]> {
+        match &self.sub {
+            Some(s) => Some(s.at),
+            None => {
+                self.start(to);
+                None
+            }
+        }
+    }
+
+    fn vertex(&mut self, at: [f64; 2]) -> u32 {
+        self.net.vertices.push(Vertex {
+            at: [at[0] as f32, at[1] as f32],
+            kind: NodeKind::Corner,
+            corner: None,
+        });
+        // ponytail: u32 vertex ids, as the stored form has them; a file gives at most MAX_PATHS × MAX_POINTS.
+        self.net.vertices.len() as u32 - 1
+    }
+
+    fn start(&mut self, at: [f64; 2]) {
+        let first = self.vertex(at);
+        self.sub = Some(Subpath {
+            first,
+            start: at,
+            at,
+            segments: 0,
+        });
+    }
+
+    /// A segment of the subpath being drawn, from the pen to `to`, with its handles as offsets from its two ends.
+    fn segment(&mut self, [ta, tb]: [[f64; 2]; 2], to: [f64; 2], bare: bool) {
+        let a = self.net.vertices.len() as u32 - 1;
+        let b = self.vertex(to);
+        self.net.segments.push(Segment {
+            a,
+            b,
+            ta: ta.map(|v| v as f32),
+            tb: tb.map(|v| v as f32),
+            bare,
+        });
+        if let Some(s) = &mut self.sub {
+            s.at = to;
+            s.segments += 1;
+        }
+    }
+
+    /// Ends the subpath being drawn, closed (`a:close`) or not. A subpath that is only its start leaves nothing.
+    fn end(&mut self, close: bool, filled: bool, bare: bool, loops: &mut Vec<Vec<u32>>) {
+        let Some(s) = self.sub.take() else { return };
+        if s.segments == 0 {
+            self.net.vertices.truncate(s.first as usize);
+            return;
+        }
+        let back =
+            (s.at[0] - s.start[0]).abs() < SAME_POINT && (s.at[1] - s.start[1]).abs() < SAME_POINT;
+        if !(close || (back && s.segments >= 2)) {
+            return;
+        }
+        if !filled {
+            if !back {
+                let start = s.start;
+                self.sub = Some(s);
+                self.segment([[0.0; 2]; 2], start, bare);
+                self.sub = None;
+            }
+            return;
+        }
+        if back {
+            // The last segment already ends at the start: it ends on the first vertex.
+            self.net.vertices.pop();
+            if let Some(seg) = self.net.segments.last_mut() {
+                seg.b = s.first;
+            }
+        } else {
+            self.net.segments.push(Segment {
+                a: self.net.vertices.len() as u32 - 1,
+                b: s.first,
+                bare,
+                ..Segment::default()
+            });
+        }
+        loops.push((s.first..self.net.vertices.len() as u32).collect());
+    }
 }
 
 /// Largest VML path coordinate kept (coordinate-space units).
@@ -100,7 +385,9 @@ pub struct VmlPath {
 }
 
 /// The VML path commands that are two letters long.
-const VML_TWO: [&str; 11] = ["nf", "ns", "ae", "al", "at", "ar", "wa", "wr", "qx", "qy", "qb"];
+const VML_TWO: [&str; 11] = [
+    "nf", "ns", "ae", "al", "at", "ar", "wa", "wr", "qx", "qy", "qb",
+];
 
 /// The VML `path` of a shape, mapped onto its `w` × `h` frame (points) through its `coordsize`
 /// (default `1000,1000`) and `coordorigin` (default `0,0`). Commands: `m`/`t` move (absolute /
@@ -109,7 +396,13 @@ const VML_TWO: [&str; 11] = ["nf", "ns", "ae", "al", "at", "ar", "wa", "wr", "qx
 /// to their end, `qb` straight to its last point, and ellipses (`ae`, `al`) are skipped. An empty
 /// parameter is 0. `None` when the path has no points, or uses formulas (`@n`, from `v:formulas`,
 /// which aren't evaluated): such a shape isn't drawn rather than drawn wrong.
-pub fn vml_path(path: &str, coordsize: Option<&str>, coordorigin: Option<&str>, w: f32, h: f32) -> Option<VmlPath> {
+pub fn vml_path(
+    path: &str,
+    coordsize: Option<&str>,
+    coordorigin: Option<&str>,
+    w: f32,
+    h: f32,
+) -> Option<VmlPath> {
     if path.contains('@') {
         return None;
     }
@@ -152,7 +445,9 @@ pub fn vml_path(path: &str, coordsize: Option<&str>, coordorigin: Option<&str>, 
             "c" | "v" => {
                 for c in pts.as_chunks::<3>().0 {
                     let start = d.at;
-                    let ctrl: Vec<[f64; 2]> = std::iter::once(start).chain(c.iter().map(|&p| if cmd == "v" { d.rel(p) } else { p })).collect();
+                    let ctrl: Vec<[f64; 2]> = std::iter::once(start)
+                        .chain(c.iter().map(|&p| if cmd == "v" { d.rel(p) } else { p }))
+                        .collect();
                     for i in 1..=CURVE_STEPS {
                         d.line_to(bezier(&ctrl, i as f64 / CURVE_STEPS as f64));
                     }
@@ -182,9 +477,28 @@ pub fn vml_path(path: &str, coordsize: Option<&str>, coordorigin: Option<&str>, 
         }
     }
     d.end(false);
-    let paths = d.done.into_iter().map(|(pts, closed)| FreePath { pts: pts.into_iter().map(scale).collect(), closed }).collect();
-    let freeform = Freeform { w, h, paths, alpha: 1.0, ink: None, order: None }.sanitized();
-    (!freeform.paths.is_empty()).then_some(VmlPath { freeform, no_fill, no_stroke })
+    let paths = d
+        .done
+        .into_iter()
+        .map(|(pts, closed)| FreePath {
+            pts: pts.into_iter().map(scale).collect(),
+            closed,
+        })
+        .collect();
+    let freeform = Freeform {
+        w,
+        h,
+        paths,
+        alpha: 1.0,
+        ink: None,
+        order: None,
+    }
+    .sanitized();
+    (!freeform.paths.is_empty()).then_some(VmlPath {
+        freeform,
+        no_fill,
+        no_stroke,
+    })
 }
 
 /// The pen while a VML path is drawn: where it is, where the subpath began, the subpath being
@@ -203,7 +517,10 @@ impl Draw {
     }
 
     fn rel(&self, [x, y]: [f64; 2]) -> [f64; 2] {
-        [(self.at[0] + x).clamp(-MAX_VML, MAX_VML), (self.at[1] + y).clamp(-MAX_VML, MAX_VML)]
+        [
+            (self.at[0] + x).clamp(-MAX_VML, MAX_VML),
+            (self.at[1] + y).clamp(-MAX_VML, MAX_VML),
+        ]
     }
 
     fn move_to(&mut self, p: [f64; 2]) {
@@ -320,10 +637,21 @@ pub fn ink_tool(name: &str) -> Option<InkTool> {
     words.next().and_then(InkTool::parse)
 }
 
+/// The pen and drawing order of an ink stroke EasyWriter or Super wrote, from its drawing's name (`wp:docPr` or a group
+/// member's `wps:cNvPr`).
+pub fn ink_mark(name: &str) -> Option<InkMark> {
+    Some(InkMark {
+        tool: ink_tool(name)?,
+        order: ink_order(name),
+    })
+}
+
 /// The drawing order of an ink stroke written by EasyWriter, from its drawing's name
 /// (`Ink Pen 3 #12`: the twelfth stroke drawn), for Ink Replay.
 pub fn ink_order(name: &str) -> Option<u32> {
-    name.split_whitespace().skip(3).find_map(|w| w.strip_prefix('#')?.parse().ok())
+    name.split_whitespace()
+        .skip(3)
+        .find_map(|w| w.strip_prefix('#')?.parse().ok())
 }
 
 /// The outline opacity of `ln` (`a:ln`): its colour's `a:alpha`, 0–1.
@@ -334,21 +662,6 @@ pub fn line_alpha(ln: Option<&El>) -> f32 {
         .and_then(|a| a.attr("val"))
         .and_then(int)
         .map_or(1.0, |v| (v.clamp(0, 100_000) as f32) / 100_000.0)
-}
-
-/// The point at `t` on the Bézier curve with control points `c` (de Casteljau).
-pub(crate) fn bezier(c: &[[f64; 2]], t: f64) -> [f64; 2] {
-    let mut p: Vec<[f64; 2]> = c.to_vec();
-    while p.len() > 1 {
-        p = p
-            .windows(2)
-            .filter_map(|w| match w {
-                [a, b] => Some([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]),
-                _ => None,
-            })
-            .collect();
-    }
-    p.first().copied().unwrap_or([0.0, 0.0])
 }
 
 #[cfg(test)]
@@ -379,12 +692,18 @@ mod tests {
         let pts = "<a:pt x=\"1\" y=\"1\"/>".repeat(50_000);
         let sppr = sppr(&format!("<a:cubicBezTo>{pts}</a:cubicBezTo>"));
         let f = cust_geom(&sppr, 100.0, 100.0).expect("a path");
-        assert!(f.paths.iter().all(|p| p.pts.len() <= 1 + CURVE_STEPS), "{:?}", f.paths.iter().map(|p| p.pts.len()).collect::<Vec<_>>());
+        assert!(
+            f.paths.iter().all(|p| p.pts.len() <= 1 + CURVE_STEPS),
+            "{:?}",
+            f.paths.iter().map(|p| p.pts.len()).collect::<Vec<_>>()
+        );
     }
 
     #[test]
     fn a_conformant_cubic_still_flattens_to_a_curve() {
-        let sppr = sppr("<a:cubicBezTo><a:pt x=\"0\" y=\"100\"/><a:pt x=\"100\" y=\"100\"/><a:pt x=\"100\" y=\"0\"/></a:cubicBezTo>");
+        let sppr = sppr(
+            "<a:cubicBezTo><a:pt x=\"0\" y=\"100\"/><a:pt x=\"100\" y=\"100\"/><a:pt x=\"100\" y=\"0\"/></a:cubicBezTo>",
+        );
         let f = cust_geom(&sppr, 100.0, 100.0).expect("a path");
         assert_eq!(f.paths.len(), 1);
         assert!(f.paths[0].pts.len() >= 2 && f.paths[0].pts.len() <= 1 + CURVE_STEPS);

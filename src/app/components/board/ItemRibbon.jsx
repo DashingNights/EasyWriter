@@ -4,11 +4,12 @@ import { Button } from '@/components/ui/button';
 import { turns } from '../../../flow/shapes.mjs';
 import { ColorPick } from '../../../tooling/kit/ColorPick.jsx';
 import { run } from '../../../tooling/registry.js';
+import { viewportRect } from '../../viewport.js';
 import { fillable, TEXT_BACKGROUNDS } from '../../../whiteboard.js';
 import { IconButton, Tip } from '../Tip.jsx';
 import {
-  ALIGNS, BOLD, BoardColor, BoardFont, CHROME, ConnectorControls, FillSelect, keepFocus, LabelControls, LabelsPanel, PopoverButton, PresetRow, refocus,
-  RotateControls, ShapePicker, SizeSelect, StrokeControls, Toggles, useBoard, useSnapshot,
+  ALIGNS, BoardColor, BoardFont, CHROME, ConnectorControls, FillSelect, keepFocus, LabelControls, LabelsPanel, PopoverButton, PresetRow, refocus,
+  RotateControls, ShapePicker, SizeSelect, StrokeControls, Toggles, useBoard, useSnapshot, WeightControls,
 } from './controls.jsx';
 import { placeRibbon } from './place.mjs';
 
@@ -51,9 +52,21 @@ export function ItemRibbon() {
     const place = () => {
       const el = ref.current;
       const r = board.itemRect();
-      if (el && r) {
+      if (el && !r) {
+        el.style.visibility = 'hidden';
+      } else if (el && r) {
         const v = board.viewRect();
-        const view = { left: Math.max(v.left, 0), top: Math.max(v.top, 0), right: Math.min(v.right, innerWidth), bottom: Math.min(v.bottom, innerHeight) };
+        let vr = null;
+        try {
+          vr = viewportRect();
+        } catch {}
+        const useVr = !!vr?.el?.contains?.(board.dom);
+        const view = {
+          left: Math.max(v.left, useVr ? vr.left : 0, 0),
+          top: Math.max(v.top, useVr ? vr.top : 0, 0),
+          right: Math.min(v.right, useVr ? vr.right : innerWidth, innerWidth),
+          bottom: Math.min(v.bottom, useVr ? vr.bottom : innerHeight, innerHeight),
+        };
         const [box, handles] = chrome(board);
         const bars = [...document.querySelectorAll('[data-ribbon-avoid]')].map((b) => b.getBoundingClientRect()); // the canvas edit bar
         const size = { w: el.offsetWidth, h: el.offsetHeight };
@@ -74,6 +87,7 @@ export function ItemRibbon() {
   if (!item) return null;
   return (
     <div ref={ref} {...CHROME} role="toolbar" aria-label="Item properties" onMouseDown={keepFocus}
+      style={{ visibility: 'hidden' }}
       className="fixed top-0 left-0 z-40 flex max-w-[24rem] flex-wrap items-center gap-1 rounded-island border bg-island p-1 text-sm shadow-xl">
       <ItemControls board={board} item={item} group={group?.type} mixed={group?.mixed} />
     </div>
@@ -113,7 +127,7 @@ export function ItemControls({ board, item, group, mixed = [] }) {
         <BoardColor board={board} title="Text colour" icon={<Baseline />} value={item.color} byTheme onChange={(color) => set({ color })} />
         <BoardFont board={board} value={item.font} mixed={mixed.includes('font')} onChange={(font) => set({ font })} />
         <SizeSelect board={board} title="Text size" className="w-22" value={item.size} onChange={(size) => set({ size })} />
-        <Toggles label="Bold" items={BOLD} value={!!item.bold} onChange={() => set({ bold: !item.bold })} />
+        <WeightControls board={board} value={item} set={set} />
         <Toggles label="Alignment" items={ALIGNS} value={item.align} onChange={(align) => set({ align })} />
         <IconButton size="regular" label="Fit the width to the text" pressed={!!item.fit} tip={CHROME} onClick={() => set({ fit: !item.fit })}>
           <MoveHorizontal />

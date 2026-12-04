@@ -60,8 +60,10 @@ const item = (type, required, properties) => ({
   properties: { id: ITEM_ID, type: { const: type }, ...properties, ...LAYER },
 });
 
+// The font weight of text, a shape's label or a connector's label (whiteboard.js WEIGHTS); it sets bold (>= 600).
+const WEIGHT = { enum: [100, 200, 300, 400, 500, 600, 700, 800, 900], description: 'font weight, 400 regular, 700 bold' };
 const TEXT = item('text', ['x', 'y', 'w', 'html'], {
-  ...XY, w: SIZE, html: { type: 'string', maxLength: 100000 }, size: SIZE, color: COLOR, bold: BOOL,
+  ...XY, w: SIZE, html: { type: 'string', maxLength: 100000 }, size: SIZE, color: COLOR, bold: BOOL, weight: WEIGHT, italic: BOOL,
   align: { enum: ['left', 'center', 'right'] }, bg: { anyOf: [COLOR, { type: 'null' }] }, rot: NUM, fit: BOOL, font: FONT,
 });
 const IMAGE = item('image', ['src', 'x', 'y', 'w', 'h'], {
@@ -73,7 +75,7 @@ const SHAPE = item('shape', ['shape', 'x', 'y', 'w', 'h'], {
   ...BOX, shape: { enum: [...KINDS, ...PRESET_KINDS].map((k) => k.kind) }, color: COLOR, width: { type: 'number', minimum: 0 }, opacity: OPACITY,
   fill: { enum: FILLS.map(([k]) => k) }, fillColor: COLOR, rot: NUM, flipX: BOOL, flipY: BOOL, mirrorX: BOOL, mirrorY: BOOL,
   // its label
-  html: { type: 'string', maxLength: 100000 }, size: SIZE, textColor: COLOR, align: { enum: ['left', 'center', 'right'] },
+  html: { type: 'string', maxLength: 100000 }, size: SIZE, textColor: COLOR, bold: BOOL, weight: WEIGHT, italic: BOOL, align: { enum: ['left', 'center', 'right'] },
   valign: { enum: ['top', 'middle', 'bottom'] }, font: FONT,
 });
 const STROKE = item('stroke', ['x', 'y', 'w', 'h', 'vw', 'vh', 'd', 'color', 'width', 'opacity'], {
@@ -97,7 +99,7 @@ const END = {
 // A label slot; null removes it (board.items.update).
 const LABEL = {
   type: ['object', 'null'],
-  properties: { html: { type: 'string', minLength: 1, maxLength: 10000 }, t: OPACITY, dx: NUM, dy: NUM, size: SIZE, textColor: COLOR, bold: BOOL },
+  properties: { html: { type: 'string', minLength: 1, maxLength: 10000 }, t: OPACITY, dx: NUM, dy: NUM, size: SIZE, textColor: COLOR, bold: BOOL, weight: WEIGHT, italic: BOOL, font: FONT },
 };
 const CONNECTOR = item('connector', ['from', 'to'], {
   from: END, to: END, route: { enum: ROUTES }, corner: { type: 'number', minimum: 0 },
@@ -120,12 +122,12 @@ export const ITEM_BRIEF = {
     + 'Colours #rrggbb. hidden, locked: true. groups: ids.',
   properties: {
     type: { enum: ['text', 'shape', 'connector', 'image', 'stroke'] }, id: S, ...BOX,
-    html: S, size: NUM, color: S, bold: BOOL, align: TEXT.properties.align, valign: SHAPE.properties.valign, bg: S,
+    html: S, size: NUM, color: S, font: { ...S, description: 'font family, such as Inter or Arial' }, bold: BOOL, weight: WEIGHT, italic: BOOL, align: TEXT.properties.align, valign: SHAPE.properties.valign, bg: S,
     // the board's own kinds only (within the brief's size); the executor takes every preset kind too (an item from Word)
     shape: { enum: KINDS.map((k) => k.kind) }, width: NUM, opacity: NUM, fill: SHAPE.properties.fill, fillColor: S, rot: NUM, textColor: S,
     // heads: the common ones only (wave 1c, board.items.add within MAX_TOOL); a wrong name's invalid_args lists them all.
     from: OBJ, to: OBJ, route: { enum: ROUTES }, heads: { ...OBJ, description: 'start, end: such as none, arrow, triangle, diamond, circle, bar' }, dash: { enum: DASHES },
-    labels: { ...OBJ, description: 'start, mid, end: {html}' },
+    labels: { ...OBJ, description: 'start, mid, end: {html, size, font, weight, italic}' },
     src: S,
   },
 };

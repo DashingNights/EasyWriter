@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 ew-doc-edit = { workspace = true }
+ew-geom = { workspace = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }

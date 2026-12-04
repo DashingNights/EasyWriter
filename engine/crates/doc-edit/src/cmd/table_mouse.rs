@@ -13,8 +13,8 @@ use serde_json::Value;
 use ew_doc::para::Anchor;
 use ew_doc::props::TableFloat;
 use ew_doc::{Document, Path, Pos, StoryRef, Table};
-use ew_geom::{Point, Rect};
 use ew_doc_layout::{DocLayout, Placed};
+use ew_geom::{Point, Rect};
 
 use super::table_resize::{self, CellBox, Edge, REACH, ResizeTarget};
 use super::{sel_result, table};
@@ -94,7 +94,12 @@ pub struct InsertMark {
 
 /// The move handle's square (page points), just past the table's top-left corner.
 pub fn handle(geom: &ResizeTarget) -> Rect {
-    Rect::new(geom.left() - HANDLE_GAP - HANDLE, geom.top() - HANDLE_GAP - HANDLE, HANDLE, HANDLE)
+    Rect::new(
+        geom.left() - HANDLE_GAP - HANDLE,
+        geom.top() - HANDLE_GAP - HANDLE,
+        HANDLE,
+        HANDLE,
+    )
 }
 
 /// Whether the table's first row is on this page (its move handle is there).
@@ -104,39 +109,76 @@ fn starts_here(geom: &ResizeTarget) -> bool {
 
 fn on_handle(geom: &ResizeTarget, x: f32, y: f32, reach: f32) -> bool {
     let h = handle(geom);
-    starts_here(geom) && x >= h.x - reach / 2.0 && x <= h.right() + reach / 2.0 && y >= h.y - reach / 2.0 && y <= h.bottom() + reach / 2.0
+    starts_here(geom)
+        && x >= h.x - reach / 2.0
+        && x <= h.right() + reach / 2.0
+        && y >= h.y - reach / 2.0
+        && y <= h.bottom() + reach / 2.0
 }
 
 fn clean_reach(reach: f32) -> f32 {
-    if reach.is_finite() { reach.clamp(0.5, 24.0) } else { REACH }
+    if reach.is_finite() {
+        reach.clamp(0.5, 24.0)
+    } else {
+        REACH
+    }
 }
 
 /// Of `lines` (index, position), the one nearest `at` within `reach`.
 fn nearest(lines: impl Iterator<Item = (usize, f32)>, at: f32, reach: f32) -> Option<usize> {
-    lines.map(|(i, v)| (i, (at - v).abs())).filter(|(_, d)| *d <= reach).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(i, _)| i)
+    lines
+        .map(|(i, v)| (i, (at - v).abs()))
+        .filter(|(_, d)| *d <= reach)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| i)
 }
 
 /// The grid column at page x `x` (the first or the last beyond the table).
 fn column_at(geom: &ResizeTarget, x: f32) -> usize {
     let n = geom.cols.len().saturating_sub(1);
-    geom.cols.iter().skip(1).take_while(|cx| **cx <= x).count().min(n.saturating_sub(1))
+    geom.cols
+        .iter()
+        .skip(1)
+        .take_while(|cx| **cx <= x)
+        .count()
+        .min(n.saturating_sub(1))
 }
 
 /// The drawn row at page y `y` (the first or the last beyond the table).
 fn row_at(geom: &ResizeTarget, y: f32) -> usize {
-    geom.rows.iter().find(|r| y < r.bottom).or(geom.rows.last()).map_or(0, |r| r.row)
+    geom.rows
+        .iter()
+        .find(|r| y < r.bottom)
+        .or(geom.rows.last())
+        .map_or(0, |r| r.row)
 }
 
 /// The spot of one table at (`x`, `y`): the handle, then the insert buttons, then the selection
 /// areas. `cells` are its cell boxes on the page.
-fn spot_in(geom: &ResizeTarget, cells: &[&CellBox], x: f32, y: f32, reach: f32, bar: Option<(f32, f32)>) -> Option<Spot> {
+fn spot_in(
+    geom: &ResizeTarget,
+    cells: &[&CellBox],
+    x: f32,
+    y: f32,
+    reach: f32,
+    bar: Option<(f32, f32)>,
+) -> Option<Spot> {
     if on_handle(geom, x, y, reach) {
         return Some(Spot::Handle);
     }
     let (left, right, top, bottom) = (geom.left(), geom.right(), geom.top(), geom.bottom());
     // Above the table: the insert buttons over its column borders, and the column areas.
-    if y >= top - INSERT_OUT && y <= top + COLUMN_BELOW && x >= left - INSERT_REACH && x <= right + INSERT_REACH {
-        let lines = geom.cols.iter().copied().enumerate().filter(|(i, _)| geom.rows.iter().any(|r| r.edges.contains(i)));
+    if y >= top - INSERT_OUT
+        && y <= top + COLUMN_BELOW
+        && x >= left - INSERT_REACH
+        && x <= right + INSERT_REACH
+    {
+        let lines = geom
+            .cols
+            .iter()
+            .copied()
+            .enumerate()
+            .filter(|(i, _)| geom.rows.iter().any(|r| r.edges.contains(i)));
         if y < top
             && let Some(line) = nearest(lines, x, INSERT_REACH)
         {
@@ -148,7 +190,10 @@ fn spot_in(geom: &ResizeTarget, cells: &[&CellBox], x: f32, y: f32, reach: f32, 
     }
     // Left of the table: the insert buttons beside its row borders, and the row areas.
     if x >= left - ROW_LEFT && x < left && y >= top - INSERT_REACH && y <= bottom + INSERT_REACH {
-        let borders = geom.rows.iter().flat_map(|r| [(r.row, r.top), (r.row + 1, r.bottom)]);
+        let borders = geom
+            .rows
+            .iter()
+            .flat_map(|r| [(r.row, r.top), (r.row + 1, r.bottom)]);
         if let Some(line) = nearest(borders, y, INSERT_REACH) {
             return Some(Spot::InsertRow(line));
         }
@@ -166,7 +211,10 @@ fn spot_in(geom: &ResizeTarget, cells: &[&CellBox], x: f32, y: f32, reach: f32, 
     }
     // Inside a cell, along its left edge.
     let edge = CELL_EDGE.max(reach + 2.5);
-    cells.iter().find(|b| x >= b.rect.x && x <= b.rect.x + edge && y >= b.rect.y && y <= b.rect.bottom()).map(|b| Spot::Cell(b.row, b.cell))
+    cells
+        .iter()
+        .find(|b| x >= b.rect.x && x <= b.rect.x + edge && y >= b.rect.y && y <= b.rect.bottom())
+        .map(|b| Spot::Cell(b.row, b.cell))
 }
 
 /// The x range of the selection bar beside the table's row at page height `y`: the page margin
@@ -174,7 +222,13 @@ fn spot_in(geom: &ResizeTarget, cells: &[&CellBox], x: f32, y: f32, reach: f32, 
 /// table of the main text has one, and only where it is what stands beside that margin: no line
 /// of the text (another column, text wrapped round the table) lies between the two at that
 /// height. A nested table's rows are the outermost table's.
-fn row_bar(l: &DocLayout, doc: &Document, page: usize, geom: &ResizeTarget, y: f32) -> Option<(f32, f32)> {
+fn row_bar(
+    l: &DocLayout,
+    doc: &Document,
+    page: usize,
+    geom: &ResizeTarget,
+    y: f32,
+) -> Option<(f32, f32)> {
     let p = l.pages.get(page)?;
     if geom.story != StoryRef::Body || geom.table.0.len() != 1 {
         return None;
@@ -185,22 +239,40 @@ fn row_bar(l: &DocLayout, doc: &Document, page: usize, geom: &ResizeTarget, y: f
         return None;
     }
     let rtl = t.props.bidi_visual;
-    let blocked = ew_doc_layout::hit::page_lines(p, StoryRef::Body).iter().any(|ln| {
-        ln.path.0.len() <= 1
-            && ln.top < row.bottom - 0.5
-            && ln.bottom > row.top + 0.5
-            && if rtl { ln.right > geom.right() } else { ln.left < geom.left() }
-    });
+    let blocked = ew_doc_layout::hit::page_lines(p, StoryRef::Body)
+        .iter()
+        .any(|ln| {
+            ln.path.0.len() <= 1
+                && ln.top < row.bottom - 0.5
+                && ln.bottom > row.top + 0.5
+                && if rtl {
+                    ln.right > geom.right()
+                } else {
+                    ln.left < geom.left()
+                }
+        });
     if blocked {
         return None;
     }
-    Some(if rtl { (geom.right().max(p.body.right()), p.w) } else { (0.0, geom.left().min(p.body.x)) })
+    Some(if rtl {
+        (geom.right().max(p.body.right()), p.w)
+    } else {
+        (0.0, geom.left().min(p.body.x))
+    })
 }
 
 /// The spot under page point (`x`, `y`) of a table in `story`, of nested tables the innermost's.
 /// None on a column or row border or the resize handle: those resize (`table_resize`). `reach`
 /// is their resize reach (points).
-pub fn target_at(l: &DocLayout, doc: &Document, story: StoryRef, page: usize, x: f32, y: f32, reach: f32) -> Option<Target> {
+pub fn target_at(
+    l: &DocLayout,
+    doc: &Document,
+    story: StoryRef,
+    page: usize,
+    x: f32,
+    y: f32,
+    reach: f32,
+) -> Option<Target> {
     if !x.is_finite() || !y.is_finite() {
         return None;
     }
@@ -213,15 +285,27 @@ pub fn target_at(l: &DocLayout, doc: &Document, story: StoryRef, page: usize, x:
         .into_iter()
         .filter(|g| g.story == story)
         .filter_map(|geom| {
-            let cells: Vec<&CellBox> = boxes.iter().filter(|b| b.story == geom.story && b.table == geom.table).collect();
-            spot_in(&geom, &cells, x, y, reach, row_bar(l, doc, page, &geom, y)).map(|spot| Target { spot, geom })
+            let cells: Vec<&CellBox> = boxes
+                .iter()
+                .filter(|b| b.story == geom.story && b.table == geom.table)
+                .collect();
+            spot_in(&geom, &cells, x, y, reach, row_bar(l, doc, page, &geom, y))
+                .map(|spot| Target { spot, geom })
         })
         .max_by_key(|t| t.geom.table.0.len())
 }
 
 /// The table whose move handle shows with the pointer at (`x`, `y`): the innermost table of
 /// `story` starting on this page that the pointer is over, or on its way to the handle.
-pub fn handle_table(l: &DocLayout, doc: &Document, story: StoryRef, page: usize, x: f32, y: f32, reach: f32) -> Option<ResizeTarget> {
+pub fn handle_table(
+    l: &DocLayout,
+    doc: &Document,
+    story: StoryRef,
+    page: usize,
+    x: f32,
+    y: f32,
+    reach: f32,
+) -> Option<ResizeTarget> {
     if !x.is_finite() || !y.is_finite() {
         return None;
     }
@@ -230,7 +314,12 @@ pub fn handle_table(l: &DocLayout, doc: &Document, story: StoryRef, page: usize,
         .into_iter()
         .filter(|g| {
             let h = handle(g);
-            g.story == story && starts_here(g) && x >= h.x - pad && x <= g.right() && y >= h.y - pad && y <= g.bottom()
+            g.story == story
+                && starts_here(g)
+                && x >= h.x - pad
+                && x <= g.right()
+                && y >= h.y - pad
+                && y <= g.bottom()
         })
         .max_by_key(|g| g.table.0.len())
 }
@@ -238,7 +327,13 @@ pub fn handle_table(l: &DocLayout, doc: &Document, story: StoryRef, page: usize,
 /// The move and resize handles of table `table` of `story` on this page, as Word shows them
 /// while the caret is in the table: the move handle where it starts, the resize handle where it
 /// ends.
-pub fn caret_handles(l: &DocLayout, doc: &Document, story: StoryRef, table: &Path, page: usize) -> (Option<Rect>, Option<Rect>) {
+pub fn caret_handles(
+    l: &DocLayout,
+    doc: &Document,
+    story: StoryRef,
+    table: &Path,
+    page: usize,
+) -> (Option<Rect>, Option<Rect>) {
     let rows = doc.table(story, table).map_or(0, |t| t.rows.len());
     let has_row = |p: usize, r: usize| {
         l.pages.get(p).is_some_and(|pg| {
@@ -249,12 +344,17 @@ pub fn caret_handles(l: &DocLayout, doc: &Document, story: StoryRef, table: &Pat
     // A repeated header row, or a row running on to the next page, is drawn on more than one
     // page: the handles go where the table starts and where it ends (its pages are consecutive).
     let first = has_row(page, 0) && !page.checked_sub(1).is_some_and(|p| has_row(p, 0));
-    let last = rows.checked_sub(1).is_some_and(|r| has_row(page, r) && !page.checked_add(1).is_some_and(|p| has_row(p, r)));
+    let last = rows
+        .checked_sub(1)
+        .is_some_and(|r| has_row(page, r) && !page.checked_add(1).is_some_and(|p| has_row(p, r)));
     if !first && !last {
         return (None, None);
     }
     // The table's geometry on this page that the pointer handles are drawn and grabbed from.
-    let Some(g) = table_resize::tables_on(l, doc, page).into_iter().find(|g| g.story == story && g.table == *table) else {
+    let Some(g) = table_resize::tables_on(l, doc, page)
+        .into_iter()
+        .find(|g| g.story == story && g.table == *table)
+    else {
         return (None, None);
     };
     (first.then(|| handle(&g)), last.then(|| g.handle()))
@@ -266,12 +366,25 @@ pub fn insert_mark(t: &Target) -> Option<InsertMark> {
     match t.spot {
         Spot::InsertRow(line) => {
             // The bottom of the row above the border, or the top of the first row.
-            let y = g.rows.iter().find(|r| r.row + 1 == line).map(|r| r.bottom).or_else(|| g.rows.iter().find(|r| r.row == line).map(|r| r.top))?;
-            Some(InsertMark { center: (g.left() - BUTTON_OUT, y), from: (g.left(), y), to: (g.right(), y) })
+            let y = g
+                .rows
+                .iter()
+                .find(|r| r.row + 1 == line)
+                .map(|r| r.bottom)
+                .or_else(|| g.rows.iter().find(|r| r.row == line).map(|r| r.top))?;
+            Some(InsertMark {
+                center: (g.left() - BUTTON_OUT, y),
+                from: (g.left(), y),
+                to: (g.right(), y),
+            })
         }
         Spot::InsertColumn(line) => {
             let x = g.cols.get(line).copied()?;
-            Some(InsertMark { center: (x, g.top() - BUTTON_OUT), from: (x, g.top()), to: (x, g.bottom()) })
+            Some(InsertMark {
+                center: (x, g.top() - BUTTON_OUT),
+                from: (x, g.top()),
+                to: (x, g.bottom()),
+            })
         }
         _ => None,
     }
@@ -285,9 +398,18 @@ pub fn movable(geom: &ResizeTarget) -> bool {
 /// Where a move-handle drag by (`dx`, `dy`) puts the table's top-left corner on `page`: on the
 /// page, its part there above the bottom margin.
 pub fn moved_to(l: &DocLayout, page: usize, geom: &ResizeTarget, dx: f32, dy: f32) -> (f32, f32) {
-    let clean = |d: f32| if d.is_finite() { d.clamp(-MAX_MOVE, MAX_MOVE) } else { 0.0 };
+    let clean = |d: f32| {
+        if d.is_finite() {
+            d.clamp(-MAX_MOVE, MAX_MOVE)
+        } else {
+            0.0
+        }
+    };
     let (w, h) = (geom.right() - geom.left(), geom.bottom() - geom.top());
-    let (page_w, body_bottom) = l.pages.get(page).map_or((0.0, 0.0), |pg| (pg.w, pg.body.bottom()));
+    let (page_w, body_bottom) = l
+        .pages
+        .get(page)
+        .map_or((0.0, 0.0), |pg| (pg.w, pg.body.bottom()));
     let x = (geom.left() + clean(dx)).clamp(0.0, (page_w - w).max(0.0));
     let y = (geom.top() + clean(dy)).clamp(0.0, (body_bottom - h).max(0.0));
     (x, y)
@@ -295,7 +417,9 @@ pub fn moved_to(l: &DocLayout, page: usize, geom: &ResizeTarget, dx: f32, dy: f3
 
 /// Where the selected cells are drawn (page, rect), for shading them.
 pub fn cell_rects(l: &DocLayout, doc: &Document, range: &CellRange) -> Vec<(usize, Rect)> {
-    let Some(t) = doc.table(range.story, &range.table) else { return Vec::new() };
+    let Some(t) = doc.table(range.story, &range.table) else {
+        return Vec::new();
+    };
     let picked: std::collections::BTreeSet<(usize, usize)> = range.cells(t).into_iter().collect();
     let mut out = Vec::new();
     for (pi, pg) in l.pages.iter().enumerate() {
@@ -303,7 +427,15 @@ pub fn cell_rects(l: &DocLayout, doc: &Document, range: &CellRange) -> Vec<(usiz
         for it in &pg.items {
             // A vertically merged cell's box spans its rows (#640); its continuation rows'
             // `covered` boxes would shade it twice.
-            if let Placed::Cell { rect, table: t, row, cell, story, covered: false, .. } = it
+            if let Placed::Cell {
+                rect,
+                table: t,
+                row,
+                cell,
+                story,
+                covered: false,
+                ..
+            } = it
                 && *story == range.story
                 && Some(t) == table.as_ref()
                 && picked.contains(&(*row, *cell))
@@ -319,7 +451,13 @@ pub fn cell_rects(l: &DocLayout, doc: &Document, range: &CellRange) -> Vec<(usiz
 /// a table it takes from start to end (running into or across the table, `table::extend_selection`
 /// takes whole rows) shades all its cells instead (an empty one too), on every page. A table
 /// both ends are in keeps its text (whole cells there are a `CellRange`).
-pub fn selection_rects(l: &DocLayout, doc: &Document, a: &Pos, b: &Pos, page_hint: usize) -> Vec<(usize, Rect)> {
+pub fn selection_rects(
+    l: &DocLayout,
+    doc: &Document,
+    a: &Pos,
+    b: &Pos,
+    page_hint: usize,
+) -> Vec<(usize, Rect)> {
     let text = l.selection_rects(doc, a, b, page_hint);
     let (a, b) = if a <= b { (a, b) } else { (b, a) };
     if a.story != b.story {
@@ -330,7 +468,14 @@ pub fn selection_rects(l: &DocLayout, doc: &Document, a: &Pos, b: &Pos, page_hin
     for (pi, pg) in l.pages.iter().enumerate() {
         for it in &pg.items {
             // A vertically merged cell's box spans its rows (#640), as in `cell_rects`.
-            if let Placed::Cell { rect, table, row, story, covered: false, .. } = it
+            if let Placed::Cell {
+                rect,
+                table,
+                row,
+                story,
+                covered: false,
+                ..
+            } = it
                 && *story == a.story
                 && let Some(table) = &pg.ids.doc_path(*story, table)
                 && doc.table(*story, table).is_some()
@@ -358,7 +503,14 @@ pub fn selection_rects(l: &DocLayout, doc: &Document, a: &Pos, b: &Pos, page_hin
 /// Whether the selection `a`..`b` (in order, one story) takes row `r` of table `tp` whole: it
 /// runs from the row's start (or before it) to its end (or past it) and doesn't both start and
 /// end in the table. Remembered in `seen`.
-fn row_taken(doc: &Document, a: &Pos, b: &Pos, tp: &Path, r: usize, seen: &mut BTreeMap<(Path, usize), bool>) -> bool {
+fn row_taken(
+    doc: &Document,
+    a: &Pos,
+    b: &Pos,
+    tp: &Path,
+    r: usize,
+    seen: &mut BTreeMap<(Path, usize), bool>,
+) -> bool {
     if let Some(&taken) = seen.get(&(tp.clone(), r)) {
         return taken;
     }
@@ -370,9 +522,21 @@ fn row_taken(doc: &Document, a: &Pos, b: &Pos, tp: &Path, r: usize, seen: &mut B
         row.push(u32::try_from(r).unwrap_or(u32::MAX));
         let (a_in, b_in) = (a.path.0.starts_with(&row), b.path.0.starts_with(&row));
         // Where the row starts and ends matters only for an end in it.
-        let ends = if a_in || b_in { table::row_ends(doc, a.story, tp, r) } else { None };
-        let from = if a_in { ends.as_ref().is_some_and(|(start, _)| start == a) } else { a.path.0 < row };
-        let to = if b_in { ends.as_ref().is_some_and(|(_, end)| end == b) } else { b.path.0 > row };
+        let ends = if a_in || b_in {
+            table::row_ends(doc, a.story, tp, r)
+        } else {
+            None
+        };
+        let from = if a_in {
+            ends.as_ref().is_some_and(|(start, _)| start == a)
+        } else {
+            a.path.0 < row
+        };
+        let to = if b_in {
+            ends.as_ref().is_some_and(|(_, end)| end == b)
+        } else {
+            b.path.0 > row
+        };
         from && to
     };
     seen.insert((tp.clone(), r), taken);
@@ -380,7 +544,13 @@ fn row_taken(doc: &Document, a: &Pos, b: &Pos, tp: &Path, r: usize, seen: &mut B
 }
 
 /// Whether a row of a table that table `tp` is nested in is taken whole (it shades instead).
-fn outer_row_taken(doc: &Document, a: &Pos, b: &Pos, tp: &Path, seen: &mut BTreeMap<(Path, usize), bool>) -> bool {
+fn outer_row_taken(
+    doc: &Document,
+    a: &Pos,
+    b: &Pos,
+    tp: &Path,
+    seen: &mut BTreeMap<(Path, usize), bool>,
+) -> bool {
     let mut p = tp.clone();
     while let Some((outer, r, _)) = p.step() {
         if row_taken(doc, a, b, &outer, r, seen) {
@@ -393,9 +563,15 @@ fn outer_row_taken(doc: &Document, a: &Pos, b: &Pos, tp: &Path, seen: &mut BTree
 
 /// The click: `page`, `x`, `y` and the resize `reach`.
 fn point(v: &Value) -> Result<(usize, f32, f32, f32), CmdError> {
-    let page =
-        p::u64(v, "page").map(|n| usize::try_from(n).unwrap_or(usize::MAX)).ok_or_else(|| CmdError::Params("`page` (number) is required".into()))?;
-    Ok((page, p::req_f32(v, "x")?, p::req_f32(v, "y")?, p::f32(v, "reach").unwrap_or(REACH)))
+    let page = p::u64(v, "page")
+        .map(|n| usize::try_from(n).unwrap_or(usize::MAX))
+        .ok_or_else(|| CmdError::Params("`page` (number) is required".into()))?;
+    Ok((
+        page,
+        p::req_f32(v, "x")?,
+        p::req_f32(v, "y")?,
+        p::f32(v, "reach").unwrap_or(REACH),
+    ))
 }
 
 /// The spot under the click, in the caret's story.
@@ -413,16 +589,25 @@ fn select_at(s: &mut Session, v: &Value) -> CmdResult {
     let Target { spot, geom } = target(s, page, x, y, reach)?;
     let to = p::f32(v, "toX").zip(p::f32(v, "toY"));
     let story = geom.story;
-    let t = s.doc.table(story, &geom.table).ok_or_else(|| CmdError::Failed("there's no table there".into()))?;
+    let t = s
+        .doc
+        .table(story, &geom.table)
+        .ok_or_else(|| CmdError::Failed("there's no table there".into()))?;
     let (last_row, last_col) = (t.rows.len().saturating_sub(1), t.cols().saturating_sub(1));
     let (rows, cols) = match spot {
-        Spot::Column(g) => ((0, last_row), (g, to.map_or(g, |(tx, _)| column_at(&geom, tx)))),
+        Spot::Column(g) => (
+            (0, last_row),
+            (g, to.map_or(g, |(tx, _)| column_at(&geom, tx))),
+        ),
         Spot::Row(r) => {
             let r2 = to.map_or(r, |(_, ty)| row_at(&geom, ty));
             // Shift+click: the rows from the selection's anchor row to the one clicked.
             // A drag after it keeps the anchor the press had (`anchorRow`).
             let anchor = if v.get("extend").and_then(Value::as_bool).unwrap_or(false) {
-                p::u64(v, "anchorRow").map_or_else(|| anchor_row(s, &geom.table, r), |a| usize::try_from(a).unwrap_or(usize::MAX).min(last_row))
+                p::u64(v, "anchorRow").map_or_else(
+                    || anchor_row(s, &geom.table, r),
+                    |a| usize::try_from(a).unwrap_or(usize::MAX).min(last_row),
+                )
             } else {
                 r
             };
@@ -439,7 +624,11 @@ fn select_at(s: &mut Session, v: &Value) -> CmdResult {
             }
         }
         Spot::Handle => ((0, last_row), (0, last_col)),
-        Spot::InsertRow(_) | Spot::InsertColumn(_) => return Err(CmdError::Failed("there's an insert button there, not a selection area".into())),
+        Spot::InsertRow(_) | Spot::InsertColumn(_) => {
+            return Err(CmdError::Failed(
+                "there's an insert button there, not a selection area".into(),
+            ));
+        }
     };
     table::select_range(s, story, &geom.table, rows, cols)
 }
@@ -449,7 +638,11 @@ fn select_at(s: &mut Session, v: &Value) -> CmdResult {
 /// selected. The app reads it at the press and sends it as `anchorRow` while the button is held.
 pub fn anchor_row(s: &Session, tp: &Path, clicked: usize) -> usize {
     if let Some(range) = s.cell_range().filter(|c| &c.table == tp) {
-        return if clicked >= range.rows.0 { range.rows.0 } else { range.rows.1 };
+        return if clicked >= range.rows.0 {
+            range.rows.0
+        } else {
+            range.rows.1
+        };
     }
     match s.doc.cell_of(s.sel.anchor.story, &s.sel.anchor.path) {
         Some((t, row, _)) if &t == tp => row,
@@ -487,27 +680,49 @@ fn insert_at(s: &mut Session, v: &Value) -> CmdResult {
             None => (0, 0, false, true, line),
         },
         Spot::InsertColumn(line) => {
-            let t = s.doc.table(story, &geom.table).ok_or_else(|| CmdError::Failed("there's no table there".into()))?;
-            let (r, c, after) = beside_line(t, line).ok_or_else(|| CmdError::Failed("there's no column border there".into()))?;
+            let t = s
+                .doc
+                .table(story, &geom.table)
+                .ok_or_else(|| CmdError::Failed("there's no table there".into()))?;
+            let (r, c, after) = beside_line(t, line)
+                .ok_or_else(|| CmdError::Failed("there's no column border there".into()))?;
             (r, c, after, false, line)
         }
-        _ => return Err(CmdError::Failed("there's a selection area there, not an insert button".into())),
+        _ => {
+            return Err(CmdError::Failed(
+                "there's a selection area there, not an insert button".into(),
+            ));
+        }
     };
-    let size = |s: &Session| s.doc.table(story, &geom.table).map(|t| (t.rows.len(), t.cols()));
+    let size = |s: &Session| {
+        s.doc
+            .table(story, &geom.table)
+            .map(|t| (t.rows.len(), t.cols()))
+    };
     let before = size(s);
     let mut path = geom.table.0.clone();
     path.extend([r as u32, c as u32, 0]);
     s.column = None;
-    s.sel = Selection::caret(Pos { story, path: Path(path), off: 0 });
+    s.sel = Selection::caret(Pos {
+        story,
+        path: Path(path),
+        off: 0,
+    });
     if rows {
         table::row(s, after)?;
     } else {
         table::col(s, after)?;
     }
     if size(s) == before {
-        return Err(CmdError::Failed("the table can't take another row or column".into()));
+        return Err(CmdError::Failed(
+            "the table can't take another row or column".into(),
+        ));
     }
-    let (sel_rows, sel_cols) = if rows { ((line, line), (0, usize::MAX)) } else { ((0, usize::MAX), (line, line)) };
+    let (sel_rows, sel_cols) = if rows {
+        ((line, line), (0, usize::MAX))
+    } else {
+        ((0, usize::MAX), (line, line))
+    };
     table::select_range(s, story, &geom.table, sel_rows, sel_cols)
 }
 
@@ -516,10 +731,19 @@ pub fn corner(l: &DocLayout, story: StoryRef, table: &Path) -> Option<(usize, f3
     l.pages.iter().enumerate().find_map(|(pi, pg)| {
         let table = pg.ids.layout_path(story, table);
         let cells = pg.items.iter().filter_map(|it| match it {
-            Placed::Cell { rect, table: t, story: st, .. } if *st == story && Some(t) == table.as_ref() => Some(*rect),
+            Placed::Cell {
+                rect,
+                table: t,
+                story: st,
+                ..
+            } if *st == story && Some(t) == table.as_ref() => Some(*rect),
             _ => None,
         });
-        cells.fold(None, |acc: Option<(f32, f32)>, r| Some(acc.map_or((r.x, r.y), |(x, y)| (x.min(r.x), y.min(r.y))))).map(|(x, y)| (pi, x, y))
+        cells
+            .fold(None, |acc: Option<(f32, f32)>, r| {
+                Some(acc.map_or((r.x, r.y), |(x, y)| (x.min(r.x), y.min(r.y))))
+            })
+            .map(|(x, y)| (pi, x, y))
     })
 }
 
@@ -528,10 +752,14 @@ fn move_drag(s: &mut Session, v: &Value) -> CmdResult {
     let (to_x, to_y) = (p::req_f32(v, "toX")?, p::req_f32(v, "toY")?);
     let Target { spot, geom } = target(s, page, x, y, reach)?;
     if spot != Spot::Handle {
-        return Err(CmdError::Failed("there's no table move handle there".into()));
+        return Err(CmdError::Failed(
+            "there's no table move handle there".into(),
+        ));
     }
     if !movable(&geom) {
-        return Err(CmdError::Failed("only a table in the main text can be moved".into()));
+        return Err(CmdError::Failed(
+            "only a table in the main text can be moved".into(),
+        ));
     }
     let (gx, gy) = moved_to(&s.layout(), page, &geom, to_x - x, to_y - y);
     if (gx - geom.left()).abs() < 0.01 && (gy - geom.top()).abs() < 0.01 {
@@ -556,7 +784,13 @@ fn move_drag(s: &mut Session, v: &Value) -> CmdResult {
     if let Some((p0, x0, y0)) = corner(&s.layout(), geom.story, &geom.table)
         && p0 == page
     {
-        let fix = |v: f32| if v.is_finite() { v.clamp(-MAX_MOVE, MAX_MOVE) } else { 0.0 };
+        let fix = |v: f32| {
+            if v.is_finite() {
+                v.clamp(-MAX_MOVE, MAX_MOVE)
+            } else {
+                0.0
+            }
+        };
         let t = s.doc.table_mut(geom.story, &geom.table)?;
         if let Some(f) = t.props.float.as_mut() {
             f.x = fix(f.x + gx - x0);
@@ -570,16 +804,25 @@ fn move_drag(s: &mut Session, v: &Value) -> CmdResult {
 fn fit_column(s: &mut Session, v: &Value) -> CmdResult {
     let (page, x, y, reach) = point(v)?;
     let l = s.layout();
-    let Some((target, line)) = table_resize::resize_target(&l, &s.doc, page, x, y, reach).and_then(|t| match t.edge {
-        Edge::Column(line) => Some((t, line)),
-        _ => None,
-    }) else {
+    let Some((target, line)) =
+        table_resize::resize_target(&l, &s.doc, page, x, y, reach).and_then(|t| match t.edge {
+            Edge::Column(line) => Some((t, line)),
+            _ => None,
+        })
+    else {
         return Err(CmdError::Failed("there's no column border there".into()));
     };
-    let t = s.doc.table(target.story, &target.table).ok_or_else(|| CmdError::Failed("there's no table there".into()))?;
-    let g = line.checked_sub(1).ok_or_else(|| CmdError::Failed("there's no column left of that border".into()))?;
-    let (narrowest, widest) =
-        ew_doc_layout::measure_table_columns(&s.doc, t).get(g).copied().ok_or_else(|| CmdError::Failed("there's no such column".into()))?;
+    let t = s
+        .doc
+        .table(target.story, &target.table)
+        .ok_or_else(|| CmdError::Failed("there's no table there".into()))?;
+    let g = line
+        .checked_sub(1)
+        .ok_or_else(|| CmdError::Failed("there's no column left of that border".into()))?;
+    let (narrowest, widest) = ew_doc_layout::measure_table_columns(&s.doc, t)
+        .get(g)
+        .copied()
+        .ok_or_else(|| CmdError::Failed("there's no such column".into()))?;
     let current = target.widths().get(g).copied().unwrap_or(0.0);
     // As in Word, the columns right of it keep their widths and move with the border, so the
     // table narrows or widens: up to the right margin (a nested table's cell's), never below the
@@ -597,11 +840,21 @@ fn fit_column(s: &mut Session, v: &Value) -> CmdResult {
 /// Where the room right of table `target` ends on page `page` (page x): the right margin, or
 /// for a table nested in a cell the right edge of that cell's text.
 fn room_right(l: &DocLayout, doc: &Document, page: usize, target: &ResizeTarget) -> f32 {
-    let margin = l.pages.get(page).map_or(target.right(), |pg| pg.body.right());
-    let Some((outer, row, cell)) = target.table.step() else { return margin };
-    let Some(t) = doc.table(target.story, &outer) else { return margin };
+    let margin = l
+        .pages
+        .get(page)
+        .map_or(target.right(), |pg| pg.body.right());
+    let Some((outer, row, cell)) = target.table.step() else {
+        return margin;
+    };
+    let Some(t) = doc.table(target.story, &outer) else {
+        return margin;
+    };
     let boxes = table_resize::cell_boxes(l, doc, page);
-    let Some(b) = boxes.iter().find(|b| b.story == target.story && b.table == outer && b.row == row && b.cell == cell) else {
+    let Some(b) = boxes
+        .iter()
+        .find(|b| b.story == target.story && b.table == outer && b.row == row && b.cell == cell)
+    else {
         return margin;
     };
     // A right-to-left table has its cells' start (left) margin on their right.

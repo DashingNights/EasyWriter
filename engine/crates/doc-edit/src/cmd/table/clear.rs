@@ -1,5 +1,8 @@
 use super::structure::{del_col, del_row};
-use super::{CmdError, CmdResult, Paragraph, Path, Pos, RevisionKind, Selection, Session, StoryRef, Value, sel_result};
+use super::{
+    CmdError, CmdResult, Paragraph, Path, Pos, RevisionKind, Selection, Session, StoryRef, Value,
+    sel_result,
+};
 
 /// Backspace with whole cells selected (#1844): whole rows go like Delete Rows (every row: the
 /// table, like Delete Table), whole columns like Delete Columns, with their undo and Track
@@ -32,12 +35,28 @@ pub(crate) fn backspace_cells(s: &mut Session) -> Option<CmdResult> {
 
 /// Clear the text of the cells `range` selects, leaving the cells (Cut of rows or cells, #1744);
 /// tracked when Track Changes is on. The caret goes to the first cell.
-pub(in crate::cmd) fn clear_range_cells(s: &mut Session, range: &crate::CellRange) -> Result<(), CmdError> {
-    let Some(t) = s.doc.table(range.story, &range.table) else { return Ok(()) };
+pub(in crate::cmd) fn clear_range_cells(
+    s: &mut Session,
+    range: &crate::CellRange,
+) -> Result<(), CmdError> {
+    let Some(t) = s.doc.table(range.story, &range.table) else {
+        return Ok(());
+    };
     // The cells Copy takes: columns widened over merged cells, as `Table::slice` does.
     let (lo, hi, any) = t.slice_bounds(range.rows, range.cols);
-    let cells = if any { crate::CellRange { cols: (lo, hi.saturating_sub(1)), ..range.clone() }.cells(t) } else { Vec::new() };
-    let prefixes: Vec<Vec<u32>> = cells.into_iter().map(|(r, c)| cell_prefix(&range.table, r, c)).collect();
+    let cells = if any {
+        crate::CellRange {
+            cols: (lo, hi.saturating_sub(1)),
+            ..range.clone()
+        }
+        .cells(t)
+    } else {
+        Vec::new()
+    };
+    let prefixes: Vec<Vec<u32>> = cells
+        .into_iter()
+        .map(|(r, c)| cell_prefix(&range.table, r, c))
+        .collect();
     let spans = text_spans(s, range.story, &prefixes);
     let first = spans.first().map(|(a, _)| a.clone());
     if guard_delete(s, &spans)?.is_none() {
@@ -64,7 +83,11 @@ pub(crate) fn clear_cells(s: &mut Session) -> Option<CmdResult> {
     }
     let cr = s.cell_range()?.clone();
     let t = s.doc.table(cr.story, &cr.table)?;
-    let prefixes: Vec<Vec<u32>> = cr.cells(t).into_iter().map(|(r, c)| cell_prefix(&cr.table, r, c)).collect();
+    let prefixes: Vec<Vec<u32>> = cr
+        .cells(t)
+        .into_iter()
+        .map(|(r, c)| cell_prefix(&cr.table, r, c))
+        .collect();
     let spans = text_spans(s, cr.story, &prefixes);
     Some(clear_spans(s, cr.table.0.len().saturating_add(2), &spans))
 }
@@ -77,25 +100,40 @@ fn clear_spans(s: &mut Session, depth: usize, spans: &[(Pos, Pos)]) -> CmdResult
     let first_block = |p: &Pos| {
         let mut v = p.path.0.get(..depth).unwrap_or_default().to_vec();
         v.push(0);
-        Pos { story: p.story, path: Path(v), off: 0 }
+        Pos {
+            story: p.story,
+            path: Path(v),
+            off: 0,
+        }
     };
     for (a, b) in spans {
         crate::cmd::controls::check_delete(s, a, b)?;
     }
     for (a, b) in spans.iter().rev() {
-        let Some(last) = s.doc.para(b.story, &b.path).map(|p| (p.props.clone(), p.mark.clone())) else { continue };
+        let Some(last) = s
+            .doc
+            .para(b.story, &b.path)
+            .map(|p| (p.props.clone(), p.mark.clone()))
+        else {
+            continue;
+        };
         s.doc.delete_range(a, b)?;
         // Now the cell's only block, unless it holds a table nested deeper than the paragraph
         // walk (`delete_range` leaves those).
         let first = first_block(a);
-        if s.doc.container(first.story, &first.path).is_some_and(|bl| bl.len() == 1)
+        if s.doc
+            .container(first.story, &first.path)
+            .is_some_and(|bl| bl.len() == 1)
             && let Ok(p) = s.doc.para_mut(first.story, &first.path)
         {
             (p.props, p.mark) = last;
             p.touch();
         }
     }
-    let at = spans.first().map(|(a, _)| s.doc.clamp(&first_block(a))).unwrap_or_else(|| s.sel.focus.clone());
+    let at = spans
+        .first()
+        .map(|(a, _)| s.doc.clamp(&first_block(a)))
+        .unwrap_or_else(|| s.sel.focus.clone());
     s.sel = Selection::caret(at);
     s.column = None;
     s.column_mode = false;
@@ -121,7 +159,18 @@ pub(super) fn text_spans(s: &Session, story: StoryRef, prefixes: &[Vec<u32>]) ->
             let first = inside.next()?.clone();
             let last = inside.next_back().cloned().unwrap_or_else(|| first.clone());
             let end = s.doc.para(story, &last).map_or(0, Paragraph::len);
-            Some((Pos { story, path: first, off: 0 }, Pos { story, path: last, off: end }))
+            Some((
+                Pos {
+                    story,
+                    path: first,
+                    off: 0,
+                },
+                Pos {
+                    story,
+                    path: last,
+                    off: end,
+                },
+            ))
         })
         .collect()
 }
@@ -133,7 +182,10 @@ pub(super) fn text_spans(s: &Session, story: StoryRef, prefixes: &[Vec<u32>]) ->
 /// result. With no text at all (an empty table, or one whose deletion was accepted) there is
 /// nothing for Reject All to restore and the structure goes as without tracking; with only text
 /// already marked deleted, nothing changes (removing it would lose what Reject All restores).
-pub(super) fn guard_delete(s: &mut Session, spans: &[(Pos, Pos)]) -> Result<Option<Value>, CmdError> {
+pub(super) fn guard_delete(
+    s: &mut Session,
+    spans: &[(Pos, Pos)],
+) -> Result<Option<Value>, CmdError> {
     for (a, b) in spans {
         crate::cmd::controls::check_delete(s, a, b)?;
     }
@@ -142,7 +194,8 @@ pub(super) fn guard_delete(s: &mut Session, spans: &[(Pos, Pos)]) -> Result<Opti
     }
     if !spans.iter().any(|(a, b)| has_text(s, a, b, true)) {
         if spans.iter().any(|(a, b)| has_text(s, a, b, false)) {
-            let msg = "The table's text is already marked deleted; accept or reject the change first.";
+            let msg =
+                "The table's text is already marked deleted; accept or reject the change first.";
             s.status = msg.to_string();
             return Err(CmdError::Failed(msg.to_string()));
         }
@@ -161,9 +214,13 @@ pub(super) fn guard_delete(s: &mut Session, spans: &[(Pos, Pos)]) -> Result<Opti
 /// Whether `a..b` holds text: any text, or (`live`) text that isn't a tracked deletion.
 fn has_text(s: &Session, a: &Pos, b: &Pos, live: bool) -> bool {
     s.doc.paths_between(a, b).iter().any(|path| {
-        let Some(p) = s.doc.para(a.story, path) else { return false };
+        let Some(p) = s.doc.para(a.story, path) else {
+            return false;
+        };
         let from = if *path == a.path { a.off } else { 0 };
         let to = if *path == b.path { b.off } else { p.len() };
-        p.run_ranges().any(|(r, c)| (!live || c.del.is_none()) && r.end > from && r.start < to && !r.is_empty())
+        p.run_ranges().any(|(r, c)| {
+            (!live || c.del.is_none()) && r.end > from && r.start < to && !r.is_empty()
+        })
     })
 }

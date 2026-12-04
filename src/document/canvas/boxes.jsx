@@ -6,7 +6,7 @@
 // one undo step there, and saves and prints like any other edit.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { canvasLooks } from '../../canvas.js';
+import { canvasEditor, canvasLooks, fitArtboard, setArtboardSize, setCanvasSession } from '../../canvas.js';
 import { boardPicture } from '../../export.js';
 import { readForm } from '../../board/store.mjs';
 import { boxOf as itemBox } from '../docx/shapes-out.mjs';
@@ -174,7 +174,7 @@ export function BoxFrame({ frame, session, surface, k, fill = false, vp = null }
     <div ref={el} data-box={box?.kind ?? ''} data-editing={editing ? '' : undefined}
       title={live ? 'Double-click to edit the canvas.' : box?.kind === 'planChart' ? 'Double-click to open the plan.' : undefined}
       style={{ position: 'absolute', inset: 0, width: w, height: h, overflow: editing || box?.kind === 'media' ? 'visible' : 'hidden', pointerEvents: 'auto',
-        outline: editing ? '2px solid var(--ui-accent, Highlight)' : undefined, zIndex: editing ? 2 : undefined }} />
+        zIndex: editing ? 2 : undefined }} />
   );
 }
 
@@ -304,56 +304,130 @@ const round3 = (v) => Math.round(v * 1000) / 1000;
  * last commit, or null when nothing changed → {commit(), off(), place(width)}: end it now with its commit (its box.set's promise) or
  * without one, or fit the board to a host that is now `width` px wide (a zoom). */
 function editBox(host, attrs, { part, width, unit }, done, mode = null) {
+  canvasEditor.get()?.close(true);
   let cur = attrs;
+  let curWidth = width;
+  const drift = { x: 0, y: 0 };
+  let fitting = false;
   const undo = [];
   const redo = [];
+  const transformFor = (cssWidth) => {
+    const s = cssWidth / part.w;
+    return `translate(${(-part.x + drift.x) * s}px, ${(-part.y + drift.y) * s}px) scale(${s})`;
+  };
+  let place = () => {};
   const board = new Board(attrs, {
     commit: (next) => {
       undo.push(cur);
       redo.length = 0;
       cur = next;
+      board.setAttrs(next);
     },
     undo: () => undo.length && (redo.push(cur), board.setAttrs((cur = undo.pop()))),
     redo: () => redo.length && (undo.push(cur), board.setAttrs((cur = redo.pop()))),
     canUndo: () => undo.length > 0,
     canRedo: () => redo.length > 0,
     emptyClick: () => board.dom.focus({ preventScroll: true }),
-    shift: () => {},
+    shift: (dx, dy) => {
+      if (fitting) return;
+      drift.x -= dx;
+      drift.y -= dy;
+      place(curWidth);
+    },
     textWidth: () => attrs.w,
     look: (tool, kind) => canvasLooks.look(tool, kind),
     setLook: (tool, patch) => canvasLooks.setLook(tool, patch),
     autoFit: false, // a Document's canvas keeps its shapes' size (canvas.js)
     overflow: false,
+    sticky: true,
   }, { unit });
-  Object.assign(board.dom.style, { position: 'absolute', left: 0, top: 0, width: `${attrs.w}px`, height: `${attrs.h}px`, transformOrigin: '0 0',
-    transform: placeArt(part, width) });
+  place = (cssWidth) => {
+    curWidth = cssWidth;
+    board.dom.style.transform = transformFor(cssWidth);
+    board.refreshScale(); // the handles keep their screen size
+  };
+  Object.assign(board.dom.style, {
+    position: 'absolute', left: 0, top: 0, width: `${attrs.w}px`, height: `${attrs.h}px`, transformOrigin: '0 0',
+    transform: transformFor(curWidth),
+    outline: 'calc(2px * var(--wb-inv, 1)) solid var(--ui-accent, Highlight)',
+    boxShadow: '0 4px 24px rgba(0,0,0,.35)',
+  });
   host.append(board.dom);
+  board.refreshScale();
   board.dom.focus({ preventScroll: true });
   if (mode) board.setMode(mode);
+
+  const listeners = new Set();
+  let snap = board.size();
+  const emit = () => {
+    const { w, h } = board.size();
+    if (snap.w !== w || snap.h !== h) snap = { w, h };
+    for (const fn of listeners) fn();
+  };
+  const offBoard = board.subscribe(emit);
+  const boxSession = {
+    board,
+    target: { attrs: () => cur, owner: null },
+    subscribe: (fn) => {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    getSnapshot: () => snap,
+    setSize(w, h) {
+      if (!setArtboardSize(board, w, h)) emit();
+    },
+    fitContent() {
+      fitting = true;
+      try {
+        fitArtboard(board, board.floor());
+      } finally {
+        fitting = false;
+      }
+    },
+    close: (commit = true) => close(commit),
+  };
+  setCanvasSession(boxSession);
+
   let closed = false;
   let pending = Promise.resolve();
   const close = (commit) => {
     if (closed) return pending;
     closed = true;
     window.removeEventListener('pointerdown', outside, true);
+    window.removeEventListener('keydown', winKey);
+    window.removeEventListener('paste', board.pasteEvent, true);
     host.removeEventListener('keydown', key, true);
+    offBoard();
+    if (canvasEditor.get() === boxSession) setCanvasSession(null);
     if (commit) board.finishEdit();
     board.destroy();
     board.dom.remove();
     if (commit) pending = Promise.resolve(done(cur === attrs ? null : cur));
     return pending;
   };
-  // The board's own chrome (the rail, its flyouts and menus, the layers panel) and a dialog it opened (More Colors) are not outside.
-  const outside = (e) => !host.contains(e.target) && !(e.target instanceof Element && e.target.closest('[data-board-chrome], [role=dialog]')) && close(true);
+  // The board's own chrome (the rail, its flyouts and menus, the layers panel, the edit bar) and a dialog it opened (More Colors) are not outside.
+  const outside = (e) => {
+    const t = e.target instanceof Element ? e.target : null;
+    if (e.button !== 0 || !t?.closest('main') || host.contains(t) || t.closest('[data-board-chrome], [role=dialog], [data-assistant-panel], [data-chat-island], [data-dictation-pane], [data-browser-pane], [data-browser-tabs]')) return;
+    close(true);
+  };
   const key = (e) => {
     if (e.key === 'Escape' && !board.sel.size && board.editingId == null && !board.mode) close(true);
   };
-  window.addEventListener('pointerdown', outside, true);
-  host.addEventListener('keydown', key, true); // before the board's own Escape clears its selection
-  const place = (cssWidth) => {
-    board.dom.style.transform = placeArt(part, cssWidth);
-    board.refreshScale(); // the handles keep their screen size
+  const winKey = (e) => {
+    if (e.defaultPrevented || e.key !== 'Escape') return;
+    if (e.target instanceof HTMLInputElement || e.target?.isContentEditable) {
+      e.preventDefault();
+      board.focus();
+    } else if (!board.sel.size && board.editingId == null && !board.mode) {
+      e.preventDefault();
+      close(true);
+    }
   };
+  window.addEventListener('pointerdown', outside, true);
+  window.addEventListener('keydown', winKey);
+  window.addEventListener('paste', board.pasteEvent, true);
+  host.addEventListener('keydown', key, true); // before the board's own Escape clears its selection
   return { commit: () => close(true), off: () => close(false), place };
 }
 

@@ -32,7 +32,11 @@ pub fn bidi_levels(text: &str, rtl_para: bool) -> Vec<u8> {
     if !rtl_para && !text.chars().any(ew_fonts::is_rtl) {
         return Vec::new();
     }
-    let level = if rtl_para { unicode_bidi::Level::rtl() } else { unicode_bidi::Level::ltr() };
+    let level = if rtl_para {
+        unicode_bidi::Level::rtl()
+    } else {
+        unicode_bidi::Level::ltr()
+    };
     let info = unicode_bidi::ParagraphBidiInfo::new(text, Some(level));
     info.levels.iter().map(|l| l.number()).collect()
 }
@@ -41,9 +45,17 @@ pub fn bidi_levels(text: &str, rtl_para: bool) -> Vec<u8> {
 /// highest level down to the lowest odd one, reverse every run at that level or above.
 pub fn visual_order(levels: &[u8]) -> Vec<usize> {
     let mut order: Vec<usize> = (0..levels.len()).collect();
-    let Some(min_odd) = levels.iter().copied().filter(|l| l % 2 == 1).min() else { return order };
+    let Some(min_odd) = levels.iter().copied().filter(|l| l % 2 == 1).min() else {
+        return order;
+    };
     let max = levels.iter().copied().max().unwrap_or(0);
-    let level_at = |order: &[usize], i: usize| order.get(i).and_then(|&o| levels.get(o)).copied().unwrap_or(0);
+    let level_at = |order: &[usize], i: usize| {
+        order
+            .get(i)
+            .and_then(|&o| levels.get(o))
+            .copied()
+            .unwrap_or(0)
+    };
     let mut lvl = max;
     while lvl >= min_odd {
         let mut i = 0;
@@ -99,7 +111,15 @@ pub(super) fn reorder_line(pl: &ParaLayout, line: &mut Line, width: f32) {
         return;
     }
     let para_level = u8::from(rtl_para);
-    let mut levels: Vec<u8> = (c0..c1).map(|k| pl.clusters.get(k).and_then(|c| pl.bidi_levels.get(c.start)).copied().unwrap_or(para_level)).collect();
+    let mut levels: Vec<u8> = (c0..c1)
+        .map(|k| {
+            pl.clusters
+                .get(k)
+                .and_then(|c| pl.bidi_levels.get(c.start))
+                .copied()
+                .unwrap_or(para_level)
+        })
+        .collect();
     // L1: tabs and breaks, and the whitespace before them or at the end of the line, take the
     // paragraph level (so trailing spaces stay at the line's end edge).
     let mut trailing = true;
@@ -110,7 +130,9 @@ pub(super) fn reorder_line(pl: &ParaLayout, line: &mut Line, width: f32) {
                 trailing = true;
                 true
             }
-            Some(ClKind::Space | ClKind::PageBreak | ClKind::ColumnBreak | ClKind::Marker) => trailing,
+            Some(ClKind::Space | ClKind::PageBreak | ClKind::ColumnBreak | ClKind::Marker) => {
+                trailing
+            }
             _ => {
                 trailing = false;
                 false
@@ -125,21 +147,44 @@ pub(super) fn reorder_line(pl: &ParaLayout, line: &mut Line, width: f32) {
     }
     let order = visual_order(&levels);
     let hyph = line.hyphen.map_or(0.0, |h| h.2);
-    let mut w: Vec<f32> = (0..n).map(|i| line.xs.get(i + 1).zip(line.xs.get(i)).map_or(0.0, |(b, a)| b - a)).collect();
+    let mut w: Vec<f32> = (0..n)
+        .map(|i| {
+            line.xs
+                .get(i + 1)
+                .zip(line.xs.get(i))
+                .map_or(0.0, |(b, a)| b - a)
+        })
+        .collect();
     if let Some(last) = w.last_mut() {
         *last -= hyph;
     }
     let total: f32 = w.iter().sum();
     let x0 = line.xs.first().copied().unwrap_or(0.0);
     let mut x = if rtl_para { width - x0 - total } else { x0 };
-    let mut vis = vec![VisCl { x: 0.0, w: 0.0, level: para_level }; n];
+    let mut vis = vec![
+        VisCl {
+            x: 0.0,
+            w: 0.0,
+            level: para_level
+        };
+        n
+    ];
     for &i in &order {
         if let (Some(v), Some(wi), Some(l)) = (vis.get_mut(i), w.get(i), levels.get(i)) {
-            *v = VisCl { x, w: *wi, level: *l };
+            *v = VisCl {
+                x,
+                w: *wi,
+                level: *l,
+            };
             x += *wi;
         }
     }
     line.vis = vis;
     let end = line.end_x();
-    line.xs = line.vis.iter().map(|v| v.x).chain(std::iter::once(end)).collect();
+    line.xs = line
+        .vis
+        .iter()
+        .map(|v| v.x)
+        .chain(std::iter::once(end))
+        .collect();
 }

@@ -30,12 +30,22 @@ pub fn decode_bounded(data: &[u8]) -> Option<image::DynamicImage> {
 
 /// A picture from bytes with an optional display size (points); the natural size (96 dpi) is
 /// used otherwise, shrunk to fit a 6.5" column.
-pub fn make_img(data: impl Into<Arc<Vec<u8>>>, w: Option<f32>, h: Option<f32>, alt: &str) -> Option<Img> {
+pub fn make_img(
+    data: impl Into<Arc<Vec<u8>>>,
+    w: Option<f32>,
+    h: Option<f32>,
+    alt: &str,
+) -> Option<Img> {
     let data = data.into();
     let ext = sniff_image(&data)?;
-    let (pw, ph) = image_px(&data).map(|(a, b)| (a as f32 * 0.75, b as f32 * 0.75)).unwrap_or((72.0, 72.0));
+    let (pw, ph) = image_px(&data)
+        .map(|(a, b)| (a as f32 * 0.75, b as f32 * 0.75))
+        .unwrap_or((72.0, 72.0));
     let (pw, ph) = (pw.max(1.0), ph.max(1.0));
-    let (mut w, mut h) = match (w.filter(|v| v.is_finite() && *v > 0.0), h.filter(|v| v.is_finite() && *v > 0.0)) {
+    let (mut w, mut h) = match (
+        w.filter(|v| v.is_finite() && *v > 0.0),
+        h.filter(|v| v.is_finite() && *v > 0.0),
+    ) {
         (Some(w), Some(h)) => (w, h),
         (Some(w), None) => (w, w * ph / pw),
         (None, Some(h)) => (h * pw / ph, h),
@@ -45,7 +55,13 @@ pub fn make_img(data: impl Into<Arc<Vec<u8>>>, w: Option<f32>, h: Option<f32>, a
         h *= 468.0 / w;
         w = 468.0;
     }
-    Some(Img { data, ext: ext.to_string(), w: w.clamp(1.0, 1584.0), h: h.clamp(1.0, 1584.0), alt: alt.to_string() })
+    Some(Img {
+        data,
+        ext: ext.to_string(),
+        w: w.clamp(1.0, 1584.0),
+        h: h.clamp(1.0, 1584.0),
+        alt: alt.to_string(),
+    })
 }
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -53,7 +69,11 @@ const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012
 pub fn base64_encode(data: &[u8]) -> String {
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     for ch in data.chunks(3) {
-        let b = [ch.first().copied().unwrap_or(0), ch.get(1).copied().unwrap_or(0), ch.get(2).copied().unwrap_or(0)];
+        let b = [
+            ch.first().copied().unwrap_or(0),
+            ch.get(1).copied().unwrap_or(0),
+            ch.get(2).copied().unwrap_or(0),
+        ];
         let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
         let idx = [(n >> 18) & 63, (n >> 12) & 63, (n >> 6) & 63, n & 63];
         for (i, v) in idx.iter().enumerate() {
@@ -98,7 +118,11 @@ pub fn base64_decode(s: &str) -> Option<Vec<u8>> {
 pub fn data_uri(uri: &str) -> Option<Vec<u8>> {
     let rest = uri.trim().strip_prefix("data:")?;
     let (head, data) = rest.split_once(',')?;
-    if head.ends_with(";base64") { base64_decode(data) } else { Some(percent_decode(data)) }
+    if head.ends_with(";base64") {
+        base64_decode(data)
+    } else {
+        Some(percent_decode(data))
+    }
 }
 
 pub fn percent_decode(s: &str) -> Vec<u8> {

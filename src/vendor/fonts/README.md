@@ -1,4 +1,4 @@
-# Open fonts that stand in for Word's
+# Open fonts that stand in for Word's, and Inter
 
 EasyWriter draws a font a document names with the installed font when there is one. Where a computer lacks it, one of these open
 fonts draws it instead, so lines and pages break as they do in Word (`src/document/fonts/provider.mjs`, which lists them with the
@@ -11,11 +11,12 @@ Aptos is free from Microsoft (Download Center 106087) but may not be redistribut
 | Caladea | Cambria | 1.002 | Apache License 2.0 (`caladea/LICENSE`) | Google's Chrome OS release, https://commondatastorage.googleapis.com/chromeos-localmirror/distfiles/crosextrafonts-20130214.tar.gz |
 | Liberation Sans, Serif, Mono | Arial, Times New Roman, Courier New | 2.1.5 | SIL OFL 1.1 (`liberation/LICENSE`) | https://github.com/liberationfonts/liberation-fonts/releases/tag/2.1.5 (liberation-fonts-ttf-2.1.5.tar.gz) |
 | Selawik (Regular, Bold) | Segoe UI | 1.01 | SIL OFL 1.1 (`selawik/LICENSE.txt`) | https://github.com/microsoft/Selawik/releases/tag/1.01 (Selawik_Release.zip) |
+| Inter (variable, upright and italic) | nothing: a font in its own right, in every Font list | 4.1 | SIL OFL 1.1 (`inter/LICENSE.txt`) | https://github.com/rsms/inter/releases/tag/v4.1 (Inter-4.1.zip: InterVariable.ttf, InterVariable-Italic.ttf) |
 
 Copyright notices, as the fonts carry them: Carlito, Copyright 2013 The Carlito Project Authors, with Reserved Font Name "Carlito".
 Caladea, Copyright (c) 2012 Huerta Tipografia. Liberation, Digitized data copyright (c) 2010 Google Corporation, with Reserved Font
 Arimo, Tinos and Cousine; Copyright (c) 2012 Red Hat, Inc., with Reserved Font Name Liberation. Selawik, Copyright 2015 Microsoft
-Corporation, with Reserved Font Name Selawik.
+Corporation, with Reserved Font Name Selawik. Inter, Copyright (c) 2016 The Inter Project Authors.
 
 Caladea is the 2013 Apache 2.0 release on purpose: the later OFL Caladea in Google Fonts (1.001) has other advance widths (236 of
 332 characters differ from Cambria's), while this one matches Cambria's.

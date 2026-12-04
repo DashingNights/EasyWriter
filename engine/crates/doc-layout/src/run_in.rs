@@ -17,8 +17,8 @@
 
 use std::sync::Arc;
 
-use ew_doc::resolve::ResolvedPara;
 use ew_doc::props::CharProps;
+use ew_doc::resolve::ResolvedPara;
 use ew_doc::{Block, Document, Paragraph, StoryRef};
 
 use crate::para::{ClKind, ParaLayout};
@@ -41,7 +41,14 @@ pub struct RunIn {
 impl RunIn {
     /// For the cache key: what the layout depends on.
     pub(crate) fn key(&self) -> u64 {
-        crate::cache::hash_of(&format!("{:?}|{:?}|{:?}|{}|{:?}", self.x.to_bits(), self.asc.to_bits(), self.desc.to_bits(), self.spaces, self.head))
+        crate::cache::hash_of(&format!(
+            "{:?}|{:?}|{:?}|{}|{:?}",
+            self.x.to_bits(),
+            self.asc.to_bits(),
+            self.desc.to_bits(),
+            self.spaces,
+            self.head
+        ))
     }
 }
 
@@ -68,7 +75,9 @@ fn passed(doc: &Document, b: &Block, v: Shown) -> bool {
 fn opens(doc: &Document, p: &Paragraph, v: Shown) -> bool {
     match p.mark_hidden(&doc.styles, v.table) {
         (_, true) => true,
-        (hidden, _) => hidden && !v.hidden && !crate::para::gone(p, doc, v.table, v.hidden, v.deleted),
+        (hidden, _) => {
+            hidden && !v.hidden && !crate::para::gone(p, doc, v.table, v.hidden, v.deleted)
+        }
     }
 }
 
@@ -77,18 +86,27 @@ fn opens(doc: &Document, p: &Paragraph, v: Shown) -> bool {
 /// break before it. An empty one joins too, taking no room (sep-15 case M), so the caret has a place in it.
 pub(crate) fn joined(doc: &Document, blocks: &[Arc<Block>], i: usize, v: Shown) -> Option<usize> {
     let framed = |p: &Paragraph| doc.styles.resolve_para(&p.props).frame.is_some();
-    let Some(Block::Para(p)) = blocks.get(i).map(|b| &**b) else { return None };
+    let Some(Block::Para(p)) = blocks.get(i).map(|b| &**b) else {
+        return None;
+    };
     if p.section.is_some() || !opens(doc, p, v) || framed(p) {
         return None;
     }
     let j = (i + 1..blocks.len()).find(|&j| !passed(doc, &blocks[j], v))?;
-    let Block::Para(next) = &*blocks[j] else { return None };
+    let Block::Para(next) = &*blocks[j] else {
+        return None;
+    };
     (!framed(next) && !doc.styles.resolve_para(&next.props).page_break_before).then_some(j)
 }
 
 /// The paragraph that paragraph `j` of `blocks` runs on after, if any: the block before it a run does not pass over, when
 /// it joins `j`.
-pub(crate) fn joined_from(doc: &Document, blocks: &[Arc<Block>], j: usize, v: Shown) -> Option<usize> {
+pub(crate) fn joined_from(
+    doc: &Document,
+    blocks: &[Arc<Block>],
+    j: usize,
+    v: Shown,
+) -> Option<usize> {
     let k = (0..j).rev().find(|&k| !passed(doc, &blocks[k], v))?;
     (joined(doc, blocks, k, v) == Some(j)).then_some(k)
 }
@@ -136,7 +154,11 @@ pub(crate) struct Join {
 impl Join {
     /// `p`'s place in a run (`runs_on`: it ends in a separator), starting where the waiting lines `segs` end.
     pub(crate) fn of(p: &Paragraph, segs: &[Seg], runs_on: bool, mark_room: f32) -> Join {
-        Join { rev: p.rev, run_in: start(segs, mark_room), runs_on }
+        Join {
+            rev: p.rev,
+            run_in: start(segs, mark_room),
+            runs_on,
+        }
     }
     pub(crate) fn applies(&self, p: &Paragraph) -> bool {
         self.rev == p.rev && (self.run_in.is_some() || self.runs_on)
@@ -160,7 +182,11 @@ impl PartialEq for Seg {
 /// Room for the separator's mark where hidden text shows (with the formatting marks): Word draws it, dotted, before the
 /// next paragraph's text.
 pub(crate) fn mark_room(show_hidden: bool) -> f32 {
-    if show_hidden { crate::para::PARA_MARK_WIDTH + 2.0 } else { 0.0 }
+    if show_hidden {
+        crate::para::PARA_MARK_WIDTH + 2.0
+    } else {
+        0.0
+    }
 }
 
 /// The start of the next paragraph after the waiting lines `segs` (all on one line, the last the paragraph just laid out).
@@ -174,18 +200,31 @@ fn start(segs: &[Seg], mark_room: f32) -> Option<RunIn> {
         desc = desc.max(l.text_desc);
         spaces += spaces_of(&s.pl, l.c0, l.c1).len();
     }
-    Some(RunIn { x: last.xs.last().copied().unwrap_or(last.left) + mark_room, asc, desc, spaces, head })
+    Some(RunIn {
+        x: last.xs.last().copied().unwrap_or(last.left) + mark_room,
+        asc,
+        desc,
+        spaces,
+        head,
+    })
 }
 
 /// The spaces among clusters `c0..c1` of `pl`, as cluster indices.
 fn spaces_of(pl: &ParaLayout, c0: usize, c1: usize) -> Vec<usize> {
-    (c0..c1).filter(|&c| pl.clusters.get(c).is_some_and(|c| c.kind == ClKind::Space)).collect()
+    (c0..c1)
+        .filter(|&c| pl.clusters.get(c).is_some_and(|c| c.kind == ClKind::Space))
+        .collect()
 }
 
 /// Place the waiting lines `segs` on the line `pl` starts, its first line's top at `y` in a column at `x`: each with the
 /// line's height and baseline, moved as the line's alignment moved `pl`'s text (`ParaLayout::row_fix`), and ending where
 /// the next one starts, so a click on the line finds the paragraph whose text it is on.
-pub(crate) fn place_row(items: &mut Vec<Placed>, segs: Vec<Seg>, pl: &ParaLayout, (x, y): (f32, f32)) {
+pub(crate) fn place_row(
+    items: &mut Vec<Placed>,
+    segs: Vec<Seg>,
+    pl: &ParaLayout,
+    (x, y): (f32, f32),
+) {
     let Some(row) = pl.lines.first() else { return };
     let (dx, per) = pl.row_fix;
     let mut lead = 0usize;
@@ -194,8 +233,13 @@ pub(crate) fn place_row(items: &mut Vec<Placed>, segs: Vec<Seg>, pl: &ParaLayout
         let mut sp = (*s.pl).clone();
         let k = sp.lines.len().saturating_sub(1);
         let label_line = sp.label_line();
-        let spaces = sp.lines.get(k).map_or(Vec::new(), |l| spaces_of(&sp, l.c0, l.c1));
-        let Some(l) = sp.lines.get_mut(k) else { continue };
+        let spaces = sp
+            .lines
+            .get(k)
+            .map_or(Vec::new(), |l| spaces_of(&sp, l.c0, l.c1));
+        let Some(l) = sp.lines.get_mut(k) else {
+            continue;
+        };
         l.height = row.height;
         l.baseline = l.top + (row.baseline - row.top);
         let mut add = dx + per * lead as f32;
@@ -222,7 +266,12 @@ pub(crate) fn place_row(items: &mut Vec<Placed>, segs: Vec<Seg>, pl: &ParaLayout
                 }
             }
             let end = l.end_x();
-            l.xs = l.vis.iter().map(|v| v.x).chain(std::iter::once(end)).collect();
+            l.xs = l
+                .vis
+                .iter()
+                .map(|v| v.x)
+                .chain(std::iter::once(end))
+                .collect();
         }
         lead += spaces.len();
         if k == label_line
@@ -234,7 +283,13 @@ pub(crate) fn place_row(items: &mut Vec<Placed>, segs: Vec<Seg>, pl: &ParaLayout
     }
     // Each waiting line reaches to where the next text on the line starts: its leftmost cluster, which on a bidirectional
     // line need not be the first (`xs` is in logical order there).
-    let left_of = |l: &crate::para::Line| if l.vis.is_empty() { l.xs.first().copied() } else { l.vis.iter().map(|v| v.x).reduce(f32::min) };
+    let left_of = |l: &crate::para::Line| {
+        if l.vis.is_empty() {
+            l.xs.first().copied()
+        } else {
+            l.vis.iter().map(|v| v.x).reduce(f32::min)
+        }
+    };
     let first_x = left_of(row).unwrap_or(row.left);
     for i in 0..patched.len() {
         let right = match patched.get(i + 1) {

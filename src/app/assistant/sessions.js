@@ -3,6 +3,7 @@ import { engineHost } from '../../engine/client.js';
 import { formOfDraft, isCanvas, openDraft, unreadable } from '../../engine/model/form.mjs';
 import { pageOf } from '../../formats.mjs';
 import { checkPost, isPost, postSource, postsOn } from '../../document/canvas/post.js';
+import { docxOfDoc } from '../../document/docx/files.js';
 import { editWatch } from '../../engine/model/autosave.mjs';
 import { makeEditor, NEWER_FORMAT, saveCanvasOther, saveOther } from '../actions.js';
 import { fail } from '../commands/define.mjs';
@@ -77,7 +78,8 @@ async function start(draftId) {
   // A forum post the engine hosts: a canvas session too, so a DOM post is converted through sourceOf (postSource) and checked
   // against the engine's save before its record changes (C5). One the engine would change keeps the DOM host, as the page area
   // leaves it on its DOM editor.
-  if (isCanvas(draft) || (isPost(draft, getState().settings) && postsOn(getState()))) {
+  // Documents always use the engine; forum posts use it when postsOn is enabled (converting DOM drafts headlessly on open).
+  if (draft.format === 'document' || isCanvas(draft) || (isPost(draft, getState().settings) && postsOn(getState()))) {
     try {
       return await startCanvas(draftId, draft, file);
     } catch (e) {
@@ -119,7 +121,7 @@ async function startCanvas(draftId, draft, file) {
       await client.quiet(true);
       // A post opens from its own JSON (post.js postSource); a DOM post's first save here makes it a canvas record (saveOnce's
       // adopt), and checkPost keeps a post the engine would change out of the engine.
-      await openDraft(client, draft, post ? { source: (d) => postSource(d, settings) } : undefined);
+      await openDraft(client, draft, post ? { source: (d) => postSource(d, settings) } : { docx: (d) => docxOfDoc(d.doc, d.title ?? '') });
       if (post && !isCanvas(draft)) await checkPost(client, draft, settings);
       const stamp = draft.engine?.stamp ?? '';
       const r = file && (await client.openHistory(file, stamp).catch(() => null));

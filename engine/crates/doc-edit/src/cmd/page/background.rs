@@ -16,7 +16,10 @@ pub fn specs() -> Vec<CommandSpec> {
 /// The page's lines as the menu shows them: {kind ("none" without lines), full}.
 fn rule_state(s: &Session) -> Value {
     let r = s.doc.settings.page_rule.as_ref();
-    let kind = r.map(|r| r.kind.as_str()).filter(|k| !k.is_empty()).unwrap_or("none");
+    let kind = r
+        .map(|r| r.kind.as_str())
+        .filter(|k| !k.is_empty())
+        .unwrap_or("none");
     json!({"kind": kind, "full": r.is_some_and(|r| r.full)})
 }
 
@@ -45,6 +48,7 @@ pub(crate) fn watermark_box(font: &str, text: &str, size: f32) -> [f32; 2] {
     let size = size.clamp(1.0, 1638.0);
     let face = ew_fonts::word::resolve(font, false, false).face;
     let shaped = ew_fonts::shape(&face, text, &[], |c| c);
-    let em: f32 = shaped.iter().map(|g| g.x_advance as f32).sum::<f32>() / face.upem.max(1.0) as f32;
+    let em: f32 =
+        shaped.iter().map(|g| g.x_advance as f32).sum::<f32>() / face.upem.max(1.0) as f32;
     [(em * size).clamp(1.0, 4000.0), size]
 }

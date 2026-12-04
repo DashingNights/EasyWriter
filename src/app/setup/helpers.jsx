@@ -14,6 +14,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
 import { saveSettings } from '../actions.js';
 import { ASSISTANT_DEFAULTS, saveAssistant } from '../assistant/assistant.js';
+import { normalizeAssistant, patchAssistant, switchProvider } from '../../assistant/profiles.js';
 import {
   assistantFields, CLI, pathValue, PERMISSION_HINT, PERMISSIONS, Pick, PROVIDER, ProviderFields, providerOf, PROVIDERS, SpokenLanguages,
   SUGGEST_HINT, useAssistantStatus,
@@ -188,15 +189,16 @@ const PERMISSION_ICONS = { standard: ShieldCheck, ask: MessageCircleQuestion, re
  * the permission mode and Auto-approve assistant edits; Done saves it all. MCP is left as it is. */
 function AssistantDialog({ onDone, onCancel }) {
   const [a, setA] = useState(() => {
-    const saved = assistantOf(getState().settings);
+    const saved = normalizeAssistant(assistantOf(getState().settings));
     return { ...saved, provider: providerOf(saved) };
   });
-  const edit = (patch) => setA((v) => ({ ...v, ...patch }));
-  const [status, recheck] = useAssistantStatus(a);
+  const edit = (patch) => setA((v) => patchAssistant(v, patch));
+  const replace = (next) => setA(normalizeAssistant(next));
+  const [status, recheck, keyCheck] = useAssistantStatus(a);
   const [page, setPage] = useState('provider'); // 'provider' | 'permission'
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState('');
-  const [missing, setMissing] = useState({}); // {claude, codex}: true when the probe found no CLI
+  const [missing, setMissing] = useState({}); // {claude, codex, agy}: true when the probe found no CLI
   const live = useRef(true);
   useEffect(() => () => { live.current = false; }, []);
   useEffect(() => {
@@ -205,7 +207,7 @@ function AssistantDialog({ onDone, onCancel }) {
     }
   }, []);
   useEffect(() => setError(''), [a.provider]);
-  const options = PROVIDERS.map(([id, label]) => [id, id === 'none' ? 'Pick a provider' : PROVIDER[id] ? `${label} ${API}` : missing[id] ? `${label} ${MISSING}` : label]);
+  const options = PROVIDERS.map(([id, label]) => [id, id === 'none' ? 'Pick a provider' : PROVIDER[id] ? (/API\)$/.test(label) ? label : `${label} ${API}`) : missing[id] ? `${label} ${MISSING}` : label]);
   const check = async () => {
     setChecking(true);
     setError('');
@@ -262,7 +264,7 @@ function AssistantDialog({ onDone, onCancel }) {
     </Sub>
   );
   return (
-    <Sub title="Set up the assistant" help="Pick who answers. An API provider needs your key. Claude and ChatGPT run on their own apps with your sign-in."
+    <Sub title="Set up the assistant" help="Pick who answers. An API provider needs your key. Claude, ChatGPT and Google AI (Antigravity) run on their own apps with your sign-in."
       onCancel={onCancel} data-setup-dialog="assistant" data-agent-deny
       bar={<>
         {checking && <span className="flex items-center gap-2 text-muted-foreground"><Spinner />{CLI[a.provider] ? 'Testing...' : 'Checking the key...'}</span>}
@@ -272,14 +274,14 @@ function AssistantDialog({ onDone, onCancel }) {
       <div className="grid gap-1.5">
         <div className="flex items-center gap-2">
           <Label className="w-16 text-muted-foreground">Provider</Label>
-          <Pick label="Assistant provider" value={a.provider} onChange={(provider) => edit({ provider })} options={options} className="w-64" />
+          <Pick label="Assistant provider" value={a.provider} onChange={(provider) => replace(switchProvider(a, provider))} options={options} className="w-64" />
         </div>
-        <ProviderFields value={a} edit={edit} status={status} recheck={recheck} />
+        <ProviderFields value={a} edit={edit} status={status} recheck={recheck} keyCheck={keyCheck} />
       </div>
       <div className="flex items-center gap-2">
         <Checkbox id="setup-guide" checked={a.humanWriting !== false} onCheckedChange={(v) => edit({ humanWriting: v === true })} />
         <Label htmlFor="setup-guide">Follow the human writing guide</Label>
-        <Help>Sends EasyWriter's writing guide with every message. It adds about 2,000 tokens to each request.</Help>
+        <Help>Sends EasyWriter's writing guide with every message. It adds about 5,000 tokens to each request.</Help>
       </div>
       {error && <p className="text-destructive" data-assistant-error>{error}</p>}
     </Sub>

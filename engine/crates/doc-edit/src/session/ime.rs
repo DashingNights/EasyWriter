@@ -42,7 +42,10 @@ impl Session {
     /// while editing, otherwise the body selection.
     pub(super) fn current_ime_caret_state(&self) -> ImeCaretState {
         match &self.math {
-            Some(m) => ImeCaretState::Equation { session: m.session, pos: m.pos.clone() },
+            Some(m) => ImeCaretState::Equation {
+                session: m.session,
+                pos: m.pos.clone(),
+            },
             None => ImeCaretState::Body(self.sel.clone()),
         }
     }

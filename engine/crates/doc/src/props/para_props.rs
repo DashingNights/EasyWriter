@@ -139,35 +139,187 @@ pub struct BorderArt(u8);
 
 /// ST_Border's art border names (ECMA-376 Part 1 §17.18.2), in alphabetical order.
 pub const ART_BORDERS: [&str; 166] = [
-    "apples", "archedScallops", "babyPacifier", "babyRattle", "balloons3Colors", "balloonsHotAir", "basicBlackDashes",
-    "basicBlackDots", "basicBlackSquares", "basicThinLines", "basicWhiteDashes", "basicWhiteDots", "basicWhiteSquares",
-    "basicWideInline", "basicWideMidline", "basicWideOutline", "bats", "birds", "birdsFlight", "cabins", "cakeSlice",
-    "candyCorn", "celticKnotwork", "certificateBanner", "chainLink", "champagneBottle", "checkedBarBlack", "checkedBarColor",
-    "checkered", "christmasTree", "circlesLines", "circlesRectangles", "classicalWave", "clocks", "compass", "confetti",
-    "confettiGrays", "confettiOutline", "confettiStreamers", "confettiWhite", "cornerTriangles", "couponCutoutDashes",
-    "couponCutoutDots", "crazyMaze", "creaturesButterfly", "creaturesFish", "creaturesInsects", "creaturesLadyBug",
-    "crossStitch", "cup", "custom", "decoArch", "decoArchColor", "decoBlocks", "diamondsGray", "doubleD", "doubleDiamonds",
-    "earth1", "earth2", "earth3", "eclipsingSquares1", "eclipsingSquares2", "eggsBlack", "fans", "film", "firecrackers",
-    "flowersBlockPrint", "flowersDaisies", "flowersModern1", "flowersModern2", "flowersPansy", "flowersRedRose", "flowersRoses",
-    "flowersTeacup", "flowersTiny", "gems", "gingerbreadMan", "gradient", "handmade1", "handmade2", "heartBalloon", "heartGray",
-    "hearts", "heebieJeebies", "holly", "houseFunky", "hypnotic", "iceCreamCones", "lightBulb", "lightning1", "lightning2",
-    "mapPins", "mapleLeaf", "mapleMuffins", "marquee", "marqueeToothed", "moons", "mosaic", "musicNotes", "northwest", "ovals",
-    "packages", "palmsBlack", "palmsColor", "paperClips", "papyrus", "partyFavor", "partyGlass", "pencils", "people",
-    "peopleHats", "peopleWaving", "poinsettias", "postageStamp", "pumpkin1", "pushPinNote1", "pushPinNote2", "pyramids",
-    "pyramidsAbove", "quadrants", "rings", "safari", "sawtooth", "sawtoothGray", "scaredCat", "seattle", "shadowedSquares",
-    "shapes1", "shapes2", "sharksTeeth", "shorebirdTracks", "skyrocket", "snowflakeFancy", "snowflakes", "sombrero",
-    "southwest", "stars", "stars3d", "starsBlack", "starsShadowed", "starsTop", "sun", "swirligig", "tornPaper",
-    "tornPaperBlack", "trees", "triangle1", "triangle2", "triangleCircle1", "triangleCircle2", "triangleParty", "triangles",
-    "twistedLines1", "twistedLines2", "vine", "waveline", "weavingAngles", "weavingBraid", "weavingRibbon", "weavingStrips",
-    "whiteFlowers", "woodwork", "xIllusions", "zanyTriangles", "zigZag", "zigZagStitch",
+    "apples",
+    "archedScallops",
+    "babyPacifier",
+    "babyRattle",
+    "balloons3Colors",
+    "balloonsHotAir",
+    "basicBlackDashes",
+    "basicBlackDots",
+    "basicBlackSquares",
+    "basicThinLines",
+    "basicWhiteDashes",
+    "basicWhiteDots",
+    "basicWhiteSquares",
+    "basicWideInline",
+    "basicWideMidline",
+    "basicWideOutline",
+    "bats",
+    "birds",
+    "birdsFlight",
+    "cabins",
+    "cakeSlice",
+    "candyCorn",
+    "celticKnotwork",
+    "certificateBanner",
+    "chainLink",
+    "champagneBottle",
+    "checkedBarBlack",
+    "checkedBarColor",
+    "checkered",
+    "christmasTree",
+    "circlesLines",
+    "circlesRectangles",
+    "classicalWave",
+    "clocks",
+    "compass",
+    "confetti",
+    "confettiGrays",
+    "confettiOutline",
+    "confettiStreamers",
+    "confettiWhite",
+    "cornerTriangles",
+    "couponCutoutDashes",
+    "couponCutoutDots",
+    "crazyMaze",
+    "creaturesButterfly",
+    "creaturesFish",
+    "creaturesInsects",
+    "creaturesLadyBug",
+    "crossStitch",
+    "cup",
+    "custom",
+    "decoArch",
+    "decoArchColor",
+    "decoBlocks",
+    "diamondsGray",
+    "doubleD",
+    "doubleDiamonds",
+    "earth1",
+    "earth2",
+    "earth3",
+    "eclipsingSquares1",
+    "eclipsingSquares2",
+    "eggsBlack",
+    "fans",
+    "film",
+    "firecrackers",
+    "flowersBlockPrint",
+    "flowersDaisies",
+    "flowersModern1",
+    "flowersModern2",
+    "flowersPansy",
+    "flowersRedRose",
+    "flowersRoses",
+    "flowersTeacup",
+    "flowersTiny",
+    "gems",
+    "gingerbreadMan",
+    "gradient",
+    "handmade1",
+    "handmade2",
+    "heartBalloon",
+    "heartGray",
+    "hearts",
+    "heebieJeebies",
+    "holly",
+    "houseFunky",
+    "hypnotic",
+    "iceCreamCones",
+    "lightBulb",
+    "lightning1",
+    "lightning2",
+    "mapPins",
+    "mapleLeaf",
+    "mapleMuffins",
+    "marquee",
+    "marqueeToothed",
+    "moons",
+    "mosaic",
+    "musicNotes",
+    "northwest",
+    "ovals",
+    "packages",
+    "palmsBlack",
+    "palmsColor",
+    "paperClips",
+    "papyrus",
+    "partyFavor",
+    "partyGlass",
+    "pencils",
+    "people",
+    "peopleHats",
+    "peopleWaving",
+    "poinsettias",
+    "postageStamp",
+    "pumpkin1",
+    "pushPinNote1",
+    "pushPinNote2",
+    "pyramids",
+    "pyramidsAbove",
+    "quadrants",
+    "rings",
+    "safari",
+    "sawtooth",
+    "sawtoothGray",
+    "scaredCat",
+    "seattle",
+    "shadowedSquares",
+    "shapes1",
+    "shapes2",
+    "sharksTeeth",
+    "shorebirdTracks",
+    "skyrocket",
+    "snowflakeFancy",
+    "snowflakes",
+    "sombrero",
+    "southwest",
+    "stars",
+    "stars3d",
+    "starsBlack",
+    "starsShadowed",
+    "starsTop",
+    "sun",
+    "swirligig",
+    "tornPaper",
+    "tornPaperBlack",
+    "trees",
+    "triangle1",
+    "triangle2",
+    "triangleCircle1",
+    "triangleCircle2",
+    "triangleParty",
+    "triangles",
+    "twistedLines1",
+    "twistedLines2",
+    "vine",
+    "waveline",
+    "weavingAngles",
+    "weavingBraid",
+    "weavingRibbon",
+    "weavingStrips",
+    "whiteFlowers",
+    "woodwork",
+    "xIllusions",
+    "zanyTriangles",
+    "zigZag",
+    "zigZagStitch",
 ];
 
 impl BorderArt {
     pub fn from_name(name: &str) -> Option<BorderArt> {
-        ART_BORDERS.iter().position(|n| *n == name).and_then(|i| u8::try_from(i).ok()).map(BorderArt)
+        ART_BORDERS
+            .iter()
+            .position(|n| *n == name)
+            .and_then(|i| u8::try_from(i).ok())
+            .map(BorderArt)
     }
     pub fn name(self) -> &'static str {
-        ART_BORDERS.get(usize::from(self.0)).copied().unwrap_or("apples")
+        ART_BORDERS
+            .get(usize::from(self.0))
+            .copied()
+            .unwrap_or("apples")
     }
 }
 
@@ -180,7 +332,8 @@ impl Serialize for BorderArt {
 impl<'de> Deserialize<'de> for BorderArt {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let name = String::deserialize(d)?;
-        BorderArt::from_name(&name).ok_or_else(|| serde::de::Error::custom(format!("unknown art border {name}")))
+        BorderArt::from_name(&name)
+            .ok_or_else(|| serde::de::Error::custom(format!("unknown art border {name}")))
     }
 }
 
@@ -193,7 +346,10 @@ const WORD_STYLES: [(BorderStyle, &str); 17] = [
     (BorderStyle::ThinThickLargeGap, "thinThickLargeGap"),
     (BorderStyle::ThickThinLargeGap, "thickThinLargeGap"),
     (BorderStyle::ThinThickThinSmallGap, "thinThickThinSmallGap"),
-    (BorderStyle::ThinThickThinMediumGap, "thinThickThinMediumGap"),
+    (
+        BorderStyle::ThinThickThinMediumGap,
+        "thinThickThinMediumGap",
+    ),
     (BorderStyle::ThinThickThinLargeGap, "thinThickThinLargeGap"),
     (BorderStyle::ThreeDEmboss, "threeDEmboss"),
     (BorderStyle::ThreeDEngrave, "threeDEngrave"),
@@ -218,7 +374,10 @@ impl BorderStyle {
             BorderStyle::DotDash => "dotDash",
             BorderStyle::Wave => "wave",
             BorderStyle::Art(a) => a.name(),
-            other => WORD_STYLES.iter().find(|(b, _)| *b == other).map_or("single", |(_, n)| n),
+            other => WORD_STYLES
+                .iter()
+                .find(|(b, _)| *b == other)
+                .map_or("single", |(_, n)| n),
         }
     }
     pub fn from_ooxml(s: &str) -> BorderStyle {
@@ -259,7 +418,12 @@ pub struct Border {
 
 impl Border {
     pub fn single(width: f32) -> Border {
-        Border { style: BorderStyle::Single, width, color: None, space: 0.0 }
+        Border {
+            style: BorderStyle::Single,
+            width,
+            color: None,
+            space: 0.0,
+        }
     }
     pub fn is_visible(&self) -> bool {
         self.style != BorderStyle::None && self.width > 0.0
@@ -282,13 +446,37 @@ pub struct Borders {
 
 impl Borders {
     pub fn all(b: Border) -> Borders {
-        Borders { top: Some(b), left: Some(b), bottom: Some(b), right: Some(b), between: Some(b), inside_v: Some(b) }
+        Borders {
+            top: Some(b),
+            left: Some(b),
+            bottom: Some(b),
+            right: Some(b),
+            between: Some(b),
+            inside_v: Some(b),
+        }
     }
     pub fn box_(b: Border) -> Borders {
-        Borders { top: Some(b), left: Some(b), bottom: Some(b), right: Some(b), between: None, inside_v: None }
+        Borders {
+            top: Some(b),
+            left: Some(b),
+            bottom: Some(b),
+            right: Some(b),
+            between: None,
+            inside_v: None,
+        }
     }
     pub fn any_visible(&self) -> bool {
-        [self.top, self.left, self.bottom, self.right, self.between, self.inside_v].iter().flatten().any(Border::is_visible)
+        [
+            self.top,
+            self.left,
+            self.bottom,
+            self.right,
+            self.between,
+            self.inside_v,
+        ]
+        .iter()
+        .flatten()
+        .any(Border::is_visible)
     }
     /// Apply every `Some` side of `patch` on top of `self`.
     pub fn overlay(&mut self, patch: &Borders) {
@@ -506,7 +694,11 @@ impl ParaProps {
     /// After setting indents in points: keep the indents in characters (left, right, first line)
     /// an inherited style may set from winning over them, as Word does (`w:firstLineChars="0"`).
     pub fn cancel_char_indents(&mut self, left: bool, right: bool, first: bool) {
-        for (on, chars) in [(left, &mut self.indent_left_chars), (right, &mut self.indent_right_chars), (first, &mut self.indent_first_chars)] {
+        for (on, chars) in [
+            (left, &mut self.indent_left_chars),
+            (right, &mut self.indent_right_chars),
+            (first, &mut self.indent_first_chars),
+        ] {
             if on {
                 *chars = Some(0.0);
             }
@@ -514,6 +706,10 @@ impl ParaProps {
     }
     /// Just the formatting: without the tracked changes.
     pub fn formatting(&self) -> ParaProps {
-        ParaProps { num_change: None, fmt_change: None, ..self.clone() }
+        ParaProps {
+            num_change: None,
+            fmt_change: None,
+            ..self.clone()
+        }
     }
 }

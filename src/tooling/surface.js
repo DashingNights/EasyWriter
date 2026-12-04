@@ -16,7 +16,7 @@ import { BOARD_PROFILE, FLOW_PROFILE, PLAN_PROFILE, profileOf } from './profile.
  * warm-up's busy check read it: one test, so they never disagree. */
 export function areaOpens(s) {
   if (s.view?.type !== 'editor' || !s.draft || s.engineRefused === s.draft) return false;
-  if (s.draft.format === 'document') return !!wordSettings(s.settings).canvasEngine || isCanvas(s.draft);
+  if (s.draft.format === 'document') return true;
   return isPost(s.draft, s.settings) && (postsOn(s) || isCanvas(s.draft));
 }
 
@@ -58,7 +58,7 @@ export function activeSurface() {
   const type = s.view?.type;
   if (type === 'flows') return { kind: 'flow', editor: null, format: 'flow', profile: FLOW_PROFILE, story: null };
   if (type === 'plan') return { kind: 'plan', editor: null, format: 'plan', profile: PLAN_PROFILE, story: null };
-  if (type !== 'editor' || !(s.editor || s.focusedSession)) return null;
+  if (type !== 'editor' || !(s.editor || s.focusedSession || areaOpens(s) || boardOpens(s))) return null;
   // The focused session's format picks the profile; it is the open draft's while the editor view shows one draft at a time.
   const f = formatOf(s.draft, s.settings);
   if (!f) return null;

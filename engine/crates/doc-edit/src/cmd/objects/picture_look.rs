@@ -15,7 +15,9 @@ fn change<T: DeserializeOwned>(v: &Value, key: &str) -> Result<Option<Option<T>>
     match v.get(key) {
         None => Ok(None),
         Some(Value::Null) => Ok(Some(None)),
-        Some(x) => serde_json::from_value(x.clone()).map(|t| Some(Some(t))).map_err(|e| CmdError::Params(format!("`{key}`: {e}"))),
+        Some(x) => serde_json::from_value(x.clone())
+            .map(|t| Some(Some(t)))
+            .map_err(|e| CmdError::Params(format!("`{key}`: {e}"))),
     }
 }
 
@@ -24,7 +26,8 @@ fn change<T: DeserializeOwned>(v: &Value, key: &str) -> Result<Option<Option<T>>
 fn outline_of(v: &Value, now: Option<&Outline>) -> Result<Outline, CmdError> {
     let mut o = now.cloned().unwrap_or_default();
     if let Some(c) = p::str(v, "color") {
-        o.color = Rgb::parse(c).ok_or_else(|| CmdError::Params("`outline.color`: RRGGBB".into()))?;
+        o.color =
+            Rgb::parse(c).ok_or_else(|| CmdError::Params("`outline.color`: RRGGBB".into()))?;
     }
     if let Some(w) = p::f32(v, "width") {
         o.width = w;
@@ -38,7 +41,11 @@ fn outline_of(v: &Value, now: Option<&Outline>) -> Result<Outline, CmdError> {
             "curved" => Sketch::Curved,
             "freehand" => Sketch::Freehand,
             "scribble" => Sketch::Scribble,
-            _ => return Err(CmdError::Params(format!("`outline.sketch`: none, curved, freehand or scribble, not `{k}`"))),
+            _ => {
+                return Err(CmdError::Params(format!(
+                    "`outline.sketch`: none, curved, freehand or scribble, not `{k}`"
+                )));
+            }
         };
     }
     o.width = o.width();
@@ -55,14 +62,20 @@ pub(super) fn look_extent(f: &Float, h: f32) -> [f32; 4] {
 /// `picture.format`: the selected picture's outline and effects, each one given replaced, in one undo step.
 fn format(s: &mut Session, v: &Value) -> CmdResult {
     let (pos, o) = selected(s).ok_or_else(|| CmdError::Disabled("no picture selected".into()))?;
-    let InlineObject::Image { float, h, .. } = &o else { return Err(CmdError::Disabled("not a picture".into())) };
+    let InlineObject::Image { float, h, .. } = &o else {
+        return Err(CmdError::Disabled("not a picture".into()));
+    };
     let outline = match v.get("outline") {
         None => float.outline.clone(),
         Some(Value::Null) => None,
         Some(x @ Value::Object(_)) => Some(outline_of(x, float.outline.as_ref())?),
         Some(_) => return Err(CmdError::Params("`outline`: an object or null".into())),
     };
-    let mut fx = if p::bool(v, "clear").unwrap_or(false) { ShapeEffects::default() } else { float.fx };
+    let mut fx = if p::bool(v, "clear").unwrap_or(false) {
+        ShapeEffects::default()
+    } else {
+        float.fx
+    };
     if let Some(x) = change(v, "shadow")? {
         fx.shadow = x;
     }
@@ -105,7 +118,9 @@ fn format(s: &mut Session, v: &Value) -> CmdResult {
 
 /// The selected picture's outline, effects and the shape it is cropped to, as `object.get` reports them.
 pub(super) fn look_json(o: &InlineObject) -> Value {
-    let Some((_, _, f)) = o.frame() else { return Value::Null };
+    let Some((_, _, f)) = o.frame() else {
+        return Value::Null;
+    };
     json!({
         "outline": f.outline.as_ref().map(|l| json!({"color": l.color.hex(), "width": l.width(), "dash": l.dash.ooxml().unwrap_or("solid"),
             "sketch": serde_json::to_value(l.sketch).unwrap_or(Value::Null)})),
@@ -122,12 +137,19 @@ const MAX_PRESET: usize = 64;
 fn crop_to_shape(s: &mut Session, v: &Value) -> CmdResult {
     let preset = p::req_str(v, "preset")?;
     let (pos, o) = selected(s).ok_or_else(|| CmdError::Disabled("no picture selected".into()))?;
-    let InlineObject::Image { w, h, .. } = o else { return Err(CmdError::Disabled("not a picture".into())) };
+    let InlineObject::Image { w, h, .. } = o else {
+        return Err(CmdError::Disabled("not a picture".into()));
+    };
     let shape = match preset {
         "rect" | "" => None,
         p if p.len() <= MAX_PRESET => {
-            let outline = ew_docx::preset_outline(p, w, h).ok_or_else(|| CmdError::Params(format!("no shape `{p}`")))?;
-            Some(std::sync::Arc::new(CropShape { preset: p.to_string(), adj: Vec::new(), outline }))
+            let outline = ew_docx::preset_outline(p, w, h)
+                .ok_or_else(|| CmdError::Params(format!("no shape `{p}`")))?;
+            Some(std::sync::Arc::new(CropShape {
+                preset: p.to_string(),
+                adj: Vec::new(),
+                outline,
+            }))
         }
         _ => return Err(CmdError::Params("`preset`: a DrawingML preset name".into())),
     };
@@ -146,9 +168,19 @@ fn convert_to_shape(s: &mut Session, _: &Value) -> CmdResult {
     use ew_doc::freeform::{FreePath, Freeform};
     use ew_doc::para::{GroupChild, MAX_GROUP_CHILDREN, ShapeKind};
     let (pos, o) = selected(s).ok_or_else(|| CmdError::Disabled("no picture selected".into()))?;
-    let InlineObject::Image { media, w, h, float, .. } = &o else { return Err(CmdError::Disabled("not a picture".into())) };
+    let InlineObject::Image {
+        media, w, h, float, ..
+    } = &o
+    else {
+        return Err(CmdError::Disabled("not a picture".into()));
+    };
     let not_svg = || CmdError::Disabled("only an SVG graphic converts to shapes".into());
-    let bytes = s.doc.media.get(media.as_str()).cloned().ok_or_else(not_svg)?;
+    let bytes = s
+        .doc
+        .media
+        .get(media.as_str())
+        .cloned()
+        .ok_or_else(not_svg)?;
     let (pw, ph, shapes) = ew_scene::svg_shapes(&bytes).ok_or_else(not_svg)?;
     if shapes.is_empty() {
         return Err(CmdError::Failed("the graphic draws no shapes".into()));
@@ -159,24 +191,46 @@ fn convert_to_shape(s: &mut Session, _: &Value) -> CmdResult {
     let mut children = Vec::new();
     for sh in shapes.iter().take(MAX_GROUP_CHILDREN) {
         let pts = sh.polys.iter().flat_map(|(p, _)| p.iter());
-        let (x0, y0, x1, y1) = pts.fold((f32::MAX, f32::MAX, f32::MIN, f32::MIN), |(a, b, c, d), [x, y]| (a.min(*x), b.min(*y), c.max(*x), d.max(*y)));
+        let (x0, y0, x1, y1) = pts.fold(
+            (f32::MAX, f32::MAX, f32::MIN, f32::MIN),
+            |(a, b, c, d), [x, y]| (a.min(*x), b.min(*y), c.max(*x), d.max(*y)),
+        );
         let (fw, fh) = (((x1 - x0) * kx).max(0.1), ((y1 - y0) * ky).max(0.1));
-        let paths = sh.polys.iter().map(|(p, closed)| FreePath { pts: p.iter().map(|[x, y]| [(x - x0) * kx, (y - y0) * ky]).collect(), closed: *closed }).collect();
-        let freeform = Freeform { w: fw, h: fh, paths, ..Default::default() }.sanitized();
-        let shape = InlineObject::Shape {
-            kind: ShapeKind::Freeform,
+        let paths = sh
+            .polys
+            .iter()
+            .map(|(p, closed)| FreePath {
+                pts: p
+                    .iter()
+                    .map(|[x, y]| [(x - x0) * kx, (y - y0) * ky])
+                    .collect(),
+                closed: *closed,
+            })
+            .collect();
+        let freeform = Freeform {
             w: fw,
             h: fh,
-            fill: sh.fill.map(|c| Fill::Solid { color: rgb(c), transparency: (1.0 - f32::from(c[3]) / 255.0) * 100.0 }),
+            paths,
+            ..Default::default()
+        }
+        .sanitized();
+        let shape = ew_doc::shape::Legacy {
+            kind: ShapeKind::Freeform,
+            fill: sh.fill.map(|c| Fill::Solid {
+                color: rgb(c),
+                transparency: (1.0 - f32::from(c[3]) / 255.0) * 100.0,
+            }),
             stroke: sh.stroke.map(|(c, _)| rgb(c)),
             stroke_width: sh.stroke.map_or(0.0, |(_, sw)| sw * (kx + ky) / 2.0),
-            float: Float::default(),
-            story: None,
-            freeform: Some(std::sync::Arc::new(freeform)),
-            effects: Default::default(),
-            extra: Default::default(),
-        };
-        children.push(GroupChild { x: x0 * kx, y: y0 * ky, obj: shape });
+            freeform: Some(freeform),
+            ..Default::default()
+        }
+        .into_object(fw, fh, Float::default(), None);
+        children.push(GroupChild {
+            x: x0 * kx,
+            y: y0 * ky,
+            obj: shape,
+        });
     }
     // The group keeps the picture's place, wrap, turn and id; what belongs to a picture alone goes with it.
     let group_float = Float {
@@ -187,7 +241,15 @@ fn convert_to_shape(s: &mut Session, _: &Value) -> CmdResult {
         r#box: None,
         ..float.place.clone()
     };
-    let group = InlineObject::Group { w: *w, h: *h, float: group_float, ch_w: *w, ch_h: *h, children, canvas: None };
+    let group = InlineObject::Group {
+        w: *w,
+        h: *h,
+        float: group_float,
+        ch_w: *w,
+        ch_h: *h,
+        children,
+        canvas: None,
+    };
     edit_obj(s, &pos, |o| *o = group.clone())?;
     Ok(json!({"shapes": shapes.len().min(MAX_GROUP_CHILDREN)}))
 }

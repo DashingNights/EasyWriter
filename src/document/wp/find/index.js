@@ -4,6 +4,7 @@
 import { getState, setState } from '../../../app/store.js';
 import { browse, DONE, findNext, goTo, last, searchOpts, selectAll } from './actions.js';
 import { BrowsePicker, FindDialog, openFindDialog, selectionSeed } from './FindDialog.jsx';
+import { FindStyleDialog } from './FindStyleDialog.jsx';
 import { searchDoc } from './query.mjs';
 
 /** Find: the Navigation pane with its search box focused and seeded with the selected word (store word.navSearch, §1.12). */
@@ -72,7 +73,7 @@ export default {
     'find.browsePrev': { run: (ctx) => browse(ctx, -1), enabled: doc },
     'find.browseSel': { run: browseSel, enabled: doc },
   },
-  dialogs: { findAndReplace: FindDialog, browseObject: BrowsePicker },
+  dialogs: { findAndReplace: FindDialog, browseObject: BrowsePicker, findStyle: FindStyleDialog },
   implements: ['find.dialog', 'find.matchCase', 'find.wholeWords', 'find.wildcards', 'find.soundsLike', 'find.allWordForms', 'find.prefixSuffix',
     'find.ignorePunctuation', 'find.direction', 'find.readingHighlight', 'find.findIn', 'find.replaceAll', 'find.format', 'find.special',
     'find.goTo', 'keys.findKey', 'keys.replaceKey', 'keys.goToKey'],

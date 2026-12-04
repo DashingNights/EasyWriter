@@ -2,7 +2,10 @@ use super::body::Body;
 use super::limits::{MAX_ENTRY, MAX_SECTIONS};
 use super::styles::{Styles, column_sep, columns_of};
 use super::xml::{Attrs, Ev, events, get, length, local};
-use super::{Columns, Cursor, Document, FBlock, Flow, HashMap, Meta, Para, Read, SectionProps, model, page_parts};
+use super::{
+    Columns, Cursor, Document, FBlock, Flow, HashMap, Meta, Para, Read, SectionProps, model,
+    page_parts,
+};
 
 pub(super) fn read_entry(z: &mut zip::ZipArchive<Cursor<&[u8]>>, name: &str) -> Option<Vec<u8>> {
     let f = z.by_name(name).ok()?;
@@ -27,11 +30,18 @@ pub(super) struct Pictures {
 
 impl Pictures {
     pub(super) fn new(budget: u64) -> Self {
-        Pictures { seen: HashMap::new(), room: budget }
+        Pictures {
+            seen: HashMap::new(),
+            room: budget,
+        }
     }
 
     /// The bytes of entry `name`, or `None` when it can't be read or doesn't fit.
-    pub(super) fn get(&mut self, z: &mut zip::ZipArchive<Cursor<&[u8]>>, name: &str) -> Option<Vec<u8>> {
+    pub(super) fn get(
+        &mut self,
+        z: &mut zip::ZipArchive<Cursor<&[u8]>>,
+        name: &str,
+    ) -> Option<Vec<u8>> {
         if let Some(hit) = self.seen.get(name) {
             let d = hit.as_ref().filter(|d| d.len() as u64 <= self.room)?;
             self.room = self.room.saturating_sub(d.len() as u64);
@@ -89,8 +99,12 @@ pub(super) fn read_meta(xml: &[u8]) -> Meta {
     m.keywords = keywords.join(", ");
     let created = m.created.trim();
     if !created.is_empty() {
-        let has_tz =
-            created.ends_with(['Z', 'z']) || created.contains('+') || created.split_once('T').map(|(_, time)| time.contains('-')).unwrap_or(false);
+        let has_tz = created.ends_with(['Z', 'z'])
+            || created.contains('+')
+            || created
+                .split_once('T')
+                .map(|(_, time)| time.contains('-'))
+                .unwrap_or(false);
         if !has_tz {
             let base = created.split('.').next().unwrap_or("");
             m.created = format!("{base}Z");
@@ -114,11 +128,26 @@ fn parse_full(bytes: &[u8]) -> Result<(Flow, SectionProps), String> {
 }
 
 /// [`parse_full`], plus whether change tracking is on (`None`: the document has no tracked changes).
-fn parse_tracked(bytes: &[u8]) -> Result<(Flow, SectionProps, Option<bool>, Option<String>, page_parts::Parts), String> {
-    let mut z = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("ODT: not a valid package ({e})"))?;
+fn parse_tracked(
+    bytes: &[u8],
+) -> Result<
+    (
+        Flow,
+        SectionProps,
+        Option<bool>,
+        Option<String>,
+        page_parts::Parts,
+    ),
+    String,
+> {
+    let mut z = zip::ZipArchive::new(Cursor::new(bytes))
+        .map_err(|e| format!("ODT: not a valid package ({e})"))?;
     if let Some(mt) = read_entry(&mut z, "mimetype") {
         let mt = String::from_utf8_lossy(&mt);
-        if !mt.trim().starts_with("application/vnd.oasis.opendocument.text") {
+        if !mt
+            .trim()
+            .starts_with("application/vnd.oasis.opendocument.text")
+        {
             return Err(format!("ODT: not a text document ({})", mt.trim()));
         }
     }
@@ -131,13 +160,18 @@ fn parse_tracked(bytes: &[u8]) -> Result<(Flow, SectionProps, Option<bool>, Opti
         pages = read_pages(s);
     }
     styles.read(&content, true);
-    let meta = read_entry(&mut z, "meta.xml").map(|m| read_meta(&m)).unwrap_or_default();
+    let meta = read_entry(&mut z, "meta.xml")
+        .map(|m| read_meta(&m))
+        .unwrap_or_default();
     let mut pictures = Pictures::new(MAX_ENTRY);
     let mut fetch = |path: &str| -> Option<Vec<u8>> {
         // A frame may point at any entry, as often as it likes: `Pictures` keeps that bounded.
         pictures.get(&mut z, path)
     };
-    let parts = styles_xml.as_deref().map(|x| page_parts::read(x, &styles, &mut pages, &mut fetch)).unwrap_or_default();
+    let parts = styles_xml
+        .as_deref()
+        .map(|x| page_parts::read(x, &styles, &mut pages, &mut fetch))
+        .unwrap_or_default();
     let mut body = Body::new(&styles, &pages, &mut fetch);
     events(&content, |ev| body.feed(ev));
     let mut blocks = body.take_blocks();
@@ -188,7 +222,9 @@ fn read_pages(xml: &[u8]) -> Pages {
     let mut masters: Vec<(String, String)> = Vec::new();
     events(xml, |ev| match ev {
         Ev::Start(q, a) => match local(&q) {
-            "page-layout" if q.starts_with("style:") => cur = get(&a, "style:name").map(String::from),
+            "page-layout" if q.starts_with("style:") => {
+                cur = get(&a, "style:name").map(String::from)
+            }
             "page-layout-properties" => {
                 if let Some(n) = &cur
                     && layouts.len() < MAX_SECTIONS
@@ -202,12 +238,18 @@ fn read_pages(xml: &[u8]) -> Pages {
                 }
             }
             "column-sep" => {
-                if let Some(c) = cur.as_ref().and_then(|n| layouts.get_mut(n)).and_then(|l| l.1.as_mut()) {
+                if let Some(c) = cur
+                    .as_ref()
+                    .and_then(|n| layouts.get_mut(n))
+                    .and_then(|l| l.1.as_mut())
+                {
                     c.separator = column_sep(&a);
                 }
             }
             "master-page" if masters.len() < MAX_SECTIONS => {
-                if let (Some(n), Some(l)) = (get(&a, "style:name"), get(&a, "style:page-layout-name")) {
+                if let (Some(n), Some(l)) =
+                    (get(&a, "style:name"), get(&a, "style:page-layout-name"))
+                {
                     masters.push((n.to_string(), l.to_string()));
                 }
             }
@@ -222,7 +264,9 @@ fn read_pages(xml: &[u8]) -> Pages {
     });
     let mut pages = Pages::default();
     for (name, layout) in masters {
-        let Some((a, cols)) = layouts.get(&layout) else { continue };
+        let Some((a, cols)) = layouts.get(&layout) else {
+            continue;
+        };
         let mut sec = SectionProps::default();
         apply_layout(a, &mut sec);
         // A one-column layout keeps the default columns (and their gap).

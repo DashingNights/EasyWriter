@@ -1,5 +1,9 @@
 use super::enter_tab::tab_indent_on;
-use super::{Block, CmdResult, NumRef, Pos, Selection, Session, StoryRef, Value, delete_selection, delete_selection_effect, sel_result};
+use super::{
+    Block, CmdResult, NumRef, Pos, Selection, Session, StoryRef, Value, delete_selection,
+    delete_selection_effect, sel_result,
+};
+use crate::cmd::levels;
 
 pub(super) fn backspace(s: &mut Session, v: &Value) -> CmdResult {
     let r = backspace_inner(s, v)?;
@@ -44,15 +48,26 @@ fn backspace_inner(s: &mut Session, _: &Value) -> CmdResult {
         return sel_result(s);
     }
     let f = s.sel.focus.clone();
-    let Some(para) = s.doc.para_at(&f) else { return sel_result(s) };
+    let Some(para) = s.doc.para_at(&f) else {
+        return sel_result(s);
+    };
     // A bookmark, comment or permission mark before the caret is not a character: the one before it goes.
-    let f = Pos { off: para.before_range_marks(f.off), ..f };
+    let f = Pos {
+        off: para.before_range_marks(f.off),
+        ..f
+    };
     if f.off > 0 {
-        let a = Pos { off: para.backspace_from(f.off), ..f.clone() };
+        let a = Pos {
+            off: para.backspace_from(f.off),
+            ..f.clone()
+        };
         if let Some(c) = s.autocap.as_mut() {
             c.note_backspace(&a, &f);
         }
-        s.sel = Selection { anchor: a, focus: f };
+        s.sel = Selection {
+            anchor: a,
+            focus: f,
+        };
         let effect = delete_selection_effect(s)?;
         s.set_ime_edit_outcome(crate::ImeEditOutcome {
             classified: true,
@@ -63,26 +78,41 @@ fn backspace_inner(s: &mut Session, _: &Value) -> CmdResult {
         });
         return sel_result(s);
     }
-    // At the start of a paragraph.
-    if let Some(n) = para.props.numbering.filter(|n| n.num != 0) {
-        return remove_number(s, &f, n);
-    }
-    if para.props.style.as_deref() == Some("ListParagraph") {
-        // The second one takes it out of the list's indent instead of joining paragraphs.
-        crate::cmd::leave_list(s.doc.para_mut(f.story, &f.path)?);
-        return sel_result(s);
-    }
-    if para.props.indent_first.is_some_and(|x| x > 0.0) || para.props.indent_first_chars.is_some_and(|x| x > 0.0) {
-        let p = s.doc.para_mut(f.story, &f.path)?;
-        p.props.indent_first = Some(0.0);
-        p.props.cancel_char_indents(false, false, true);
-        p.touch();
-        return sel_result(s);
-    }
-    if tab_indent_on(s) && (para.props.indent_left.is_some_and(|x| x > 0.0) || para.props.indent_left_chars.is_some_and(|x| x > 0.0)) {
-        // Set left- and first-indent with tabs and backspaces: the paragraph's own left indent
-        // (in points or characters) goes back one tab stop at a time before the paragraphs join.
-        return crate::cmd::para::outdent(s, &Value::Null);
+    // At the start of a paragraph. A level paragraph that shows a label loses it and keeps its indents; one that shows none
+    // joins the paragraph before it.
+    if levels::is_level(&s.doc, para) {
+        if levels::shows_label(&s.doc, para) {
+            let p = s.doc.para_mut(f.story, &f.path)?;
+            p.props.numbering = Some(NumRef { num: 0, level: 0 });
+            p.touch();
+            return sel_result(s);
+        }
+    } else {
+        if let Some(n) = para.props.numbering.filter(|n| n.num != 0) {
+            return remove_number(s, &f, n);
+        }
+        if para.props.style.as_deref() == Some("ListParagraph") {
+            // The second one takes it out of the list's indent instead of joining paragraphs.
+            crate::cmd::leave_list(s.doc.para_mut(f.story, &f.path)?);
+            return sel_result(s);
+        }
+        if para.props.indent_first.is_some_and(|x| x > 0.0)
+            || para.props.indent_first_chars.is_some_and(|x| x > 0.0)
+        {
+            let p = s.doc.para_mut(f.story, &f.path)?;
+            p.props.indent_first = Some(0.0);
+            p.props.cancel_char_indents(false, false, true);
+            p.touch();
+            return sel_result(s);
+        }
+        if tab_indent_on(s)
+            && (para.props.indent_left.is_some_and(|x| x > 0.0)
+                || para.props.indent_left_chars.is_some_and(|x| x > 0.0))
+        {
+            // Set left- and first-indent with tabs and backspaces: the paragraph's own left indent
+            // (in points or characters) goes back one tab stop at a time before the paragraphs join.
+            return crate::cmd::para::outdent(s, &Value::Null);
+        }
     }
     let i = f.path.last();
     if i == 0 {
@@ -93,12 +123,19 @@ fn backspace_inner(s: &mut Session, _: &Value) -> CmdResult {
     let prev_path = f.path.with_last(i - 1);
     match s.doc.block(f.story, &prev_path) {
         Some(Block::Para(prev)) => {
-            let a = Pos { story: f.story, path: prev_path, off: prev.len() };
+            let a = Pos {
+                story: f.story,
+                path: prev_path,
+                off: prev.len(),
+            };
             // An empty paragraph before a non-empty one takes the latter's formatting (Word).
             if s.doc.settings.track_changes {
                 // Tracked: the paragraph mark above is marked deleted (or removed, when this
                 // author inserted it) and the caret moves before it, as in Word.
-                s.sel = Selection { anchor: a, focus: f };
+                s.sel = Selection {
+                    anchor: a,
+                    focus: f,
+                };
                 delete_selection(s)?;
                 return sel_result(s);
             }
@@ -108,13 +145,25 @@ fn backspace_inner(s: &mut Session, _: &Value) -> CmdResult {
         Some(Block::Table(_) | Block::Container(_)) => {
             // Move into the table's last cell. The table is matched by its whole path: a table
             // nested in a cell shares only its first index with the table around it.
-            let last = s.doc.para_paths(f.story).into_iter().rfind(|q| q.0.len() > prev_path.0.len() && q.0.starts_with(&prev_path.0));
+            let last = s
+                .doc
+                .para_paths(f.story)
+                .into_iter()
+                .rfind(|q| q.0.len() > prev_path.0.len() && q.0.starts_with(&prev_path.0));
             if let Some(q) = last {
                 let off = s.doc.para(f.story, &q).map(|x| x.len()).unwrap_or(0);
-                if s.doc.para_at(&f).is_some_and(|x| x.is_empty()) && s.doc.container(f.story, &f.path).is_some_and(|c| c.len() > i + 1) {
+                if s.doc.para_at(&f).is_some_and(|x| x.is_empty())
+                    && s.doc
+                        .container(f.story, &f.path)
+                        .is_some_and(|c| c.len() > i + 1)
+                {
                     s.doc.remove_block(f.story, &f.path)?;
                 }
-                s.sel = Selection::caret(Pos { story: f.story, path: q, off });
+                s.sel = Selection::caret(Pos {
+                    story: f.story,
+                    path: q,
+                    off,
+                });
             }
         }
         None => {}
@@ -145,13 +194,24 @@ fn delete_inner(s: &mut Session, _: &Value) -> CmdResult {
         return sel_result(s);
     }
     let f = s.sel.focus.clone();
-    let Some(para) = s.doc.para_at(&f) else { return sel_result(s) };
+    let Some(para) = s.doc.para_at(&f) else {
+        return sel_result(s);
+    };
     // A bookmark, comment or permission mark after the caret is not a character: the one after it goes, or the paragraph
     // mark when only marks are left.
-    let f = Pos { off: para.after_range_marks(f.off), ..f };
+    let f = Pos {
+        off: para.after_range_marks(f.off),
+        ..f
+    };
     if f.off < para.len() {
-        let b = Pos { off: para.next_boundary(f.off), ..f.clone() };
-        s.sel = Selection { anchor: f, focus: b };
+        let b = Pos {
+            off: para.next_boundary(f.off),
+            ..f.clone()
+        };
+        s.sel = Selection {
+            anchor: f,
+            focus: b,
+        };
         let effect = delete_selection_effect(s)?;
         s.set_ime_edit_outcome(crate::ImeEditOutcome {
             classified: true,
@@ -165,14 +225,23 @@ fn delete_inner(s: &mut Session, _: &Value) -> CmdResult {
     // At the end: join with the next paragraph in the same container.
     let next = f.path.with_last(f.path.last() + 1);
     if let Some(Block::Para(_)) = s.doc.block(f.story, &next) {
-        let b = Pos { story: f.story, path: next, off: 0 };
+        let b = Pos {
+            story: f.story,
+            path: next,
+            off: 0,
+        };
         if s.doc.settings.track_changes {
             // Tracked: the paragraph mark is marked deleted (or removed, when this author
             // inserted it). A mark left in place as a deletion is stepped over, as in Word.
             let blocks = s.doc.container(f.story, &f.path).map(|c| c.len());
-            s.sel = Selection { anchor: f.clone(), focus: b.clone() };
+            s.sel = Selection {
+                anchor: f.clone(),
+                focus: b.clone(),
+            };
             delete_selection(s)?;
-            if s.doc.container(f.story, &f.path).map(|c| c.len()) == blocks && s.doc.para_at(&f).is_some_and(|p| p.mark.del.is_some()) {
+            if s.doc.container(f.story, &f.path).map(|c| c.len()) == blocks
+                && s.doc.para_at(&f).is_some_and(|p| p.mark.del.is_some())
+            {
                 s.sel = Selection::caret(b);
             }
             return sel_result(s);
@@ -190,12 +259,20 @@ fn delete_inner(s: &mut Session, _: &Value) -> CmdResult {
             }
             // Its first paragraph (a container may start with a table of its own).
             let block = ew_doc::Path(path.clone());
-            let first = s.doc.para_paths(f.story).into_iter().find(|q| q.0.len() > block.0.len() && q.0.starts_with(&block.0));
+            let first = s
+                .doc
+                .para_paths(f.story)
+                .into_iter()
+                .find(|q| q.0.len() > block.0.len() && q.0.starts_with(&block.0));
             let path = first.map(|q| q.0).unwrap_or_else(|| {
                 path.extend([0, 0, 0]);
                 path
             });
-            s.sel = Selection::caret(Pos { story: f.story, path: ew_doc::Path(path), off: 0 });
+            s.sel = Selection::caret(Pos {
+                story: f.story,
+                path: ew_doc::Path(path),
+                off: 0,
+            });
         }
     } else if f.story == StoryRef::Body && f.path.0.len() == 1 && !s.doc.settings.track_changes {
         // The last paragraph: no paragraph to join, but a section break on its mark (the last
@@ -210,12 +287,20 @@ pub(super) fn delete_word_back(s: &mut Session, v: &Value) -> CmdResult {
         return backspace(s, v);
     }
     let f = s.sel.focus.clone();
-    let Some(para) = s.doc.para_at(&f) else { return sel_result(s) };
+    let Some(para) = s.doc.para_at(&f) else {
+        return sel_result(s);
+    };
     if f.off == 0 {
         return backspace(s, v);
     }
-    let a = Pos { off: para.word_start(f.off), ..f.clone() };
-    s.sel = Selection { anchor: a, focus: f };
+    let a = Pos {
+        off: para.word_start(f.off),
+        ..f.clone()
+    };
+    s.sel = Selection {
+        anchor: a,
+        focus: f,
+    };
     delete_selection(s)?;
     crate::cmd::controls::restore_placeholder(s)?;
     sel_result(s)
@@ -226,12 +311,20 @@ pub(super) fn delete_word_fwd(s: &mut Session, v: &Value) -> CmdResult {
         return delete(s, v);
     }
     let f = s.sel.focus.clone();
-    let Some(para) = s.doc.para_at(&f) else { return sel_result(s) };
+    let Some(para) = s.doc.para_at(&f) else {
+        return sel_result(s);
+    };
     if f.off >= para.len() {
         return delete(s, v);
     }
-    let b = Pos { off: para.word_end(f.off), ..f.clone() };
-    s.sel = Selection { anchor: f, focus: b };
+    let b = Pos {
+        off: para.word_end(f.off),
+        ..f.clone()
+    };
+    s.sel = Selection {
+        anchor: f,
+        focus: b,
+    };
     delete_selection(s)?;
     crate::cmd::controls::restore_placeholder(s)?;
     sel_result(s)

@@ -11,8 +11,8 @@
 use std::sync::Arc;
 
 use ew_doc::math::{
-    Arg, BrkBin, BrkBinSub, ColJc, FracKind, LimLoc, MAX_DEPTH, MClass, MNode, MRun, MScr, MSty, MathProps, ScriptKind, is_integral, math_alnum,
-    parse_linear,
+    Arg, BrkBin, BrkBinSub, ColJc, FracKind, LimLoc, MAX_DEPTH, MClass, MNode, MRun, MScr, MSty,
+    MathProps, ScriptKind, is_integral, math_alnum, parse_linear,
 };
 use ew_doc::props::{Rgb, TextColor};
 use ew_doc::resolve::ResolvedChar;
@@ -117,11 +117,18 @@ impl MathLayout {
         self.slots
             .iter()
             .find(|s| s.path == path && s.off == off)
-            .or_else(|| self.slots.iter().filter(|s| s.path == path).min_by_key(|s| s.off.abs_diff(off)))
+            .or_else(|| {
+                self.slots
+                    .iter()
+                    .filter(|s| s.path == path)
+                    .min_by_key(|s| s.off.abs_diff(off))
+            })
     }
     /// The caret position nearest to (`x`, `y`) (y up from the baseline).
     pub fn hit(&self, x: f32, y: f32) -> Option<&Slot> {
-        self.slots.iter().min_by(|a, b| slot_dist(a, x, y).total_cmp(&slot_dist(b, x, y)))
+        self.slots
+            .iter()
+            .min_by(|a, b| slot_dist(a, x, y).total_cmp(&slot_dist(b, x, y)))
     }
     /// The extent of the argument at `path` (a numerator, a radicand…): left and right x, and
     /// how far it reaches above and below the equation's baseline. Spans its caret positions,
@@ -130,7 +137,14 @@ impl MathLayout {
         let mut slots = self.slots.iter().filter(|s| s.path == path);
         let first = slots.next()?;
         let init = (first.x, first.x, first.y + first.a, first.d - first.y);
-        let (x0, x1, up, down) = slots.fold(init, |(x0, x1, up, down), s| (x0.min(s.x), x1.max(s.x), up.max(s.y + s.a), down.max(s.d - s.y)));
+        let (x0, x1, up, down) = slots.fold(init, |(x0, x1, up, down), s| {
+            (
+                x0.min(s.x),
+                x1.max(s.x),
+                up.max(s.y + s.a),
+                down.max(s.d - s.y),
+            )
+        });
         Some((x0, x1, up.min(self.ascent), down.min(self.descent)))
     }
 }
@@ -232,11 +246,22 @@ pub fn layout_equation(
         node_stack: Vec::new(),
         lims: (props.int_lim, props.nary_lim),
     };
-    let st = St { level: 0, display, cramped: false, upright: false };
-    let avail = if avail.is_finite() { avail.clamp(0.0, 1e5) } else { 0.0 };
+    let st = St {
+        level: 0,
+        display,
+        cramped: false,
+        upright: false,
+    };
+    let avail = if avail.is_finite() {
+        avail.clamp(0.0, 1e5)
+    } else {
+        0.0
+    };
     let b = match nodes.as_slice() {
         [] => cx.hint(st),
-        [MNode::EqArr { rows }] if display && rows.iter().any(|r| split_number(r).is_some()) => cx.numbered(rows, st, avail, counter),
+        [MNode::EqArr { rows }] if display && rows.iter().any(|r| split_number(r).is_some()) => {
+            cx.numbered(rows, st, avail, counter)
+        }
         _ if display => cx.wrapped(nodes, st, avail, props),
         _ => cx.arg(nodes, st, 0),
     };
@@ -248,7 +273,13 @@ pub fn layout_equation(
             s.d = em * 0.25;
         }
     }
-    MathLayout { width: b.w.max(0.0), ascent: b.a.max(0.0), descent: b.d.max(0.0), items: b.items, slots }
+    MathLayout {
+        width: b.w.max(0.0),
+        ascent: b.a.max(0.0),
+        descent: b.d.max(0.0),
+        items: b.items,
+        slots,
+    }
 }
 
 #[cfg(test)]

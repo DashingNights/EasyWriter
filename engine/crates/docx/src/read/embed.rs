@@ -16,7 +16,8 @@ use ew_doc::graphic::{Embedded, EmbeddedRef};
 
 use super::Reader;
 use crate::package::{
-    CUSTOM_XML_ROOTS, ContentTypes, MAX_EMBEDDED_PARTS, MAX_EMBEDDED_RELS, MAX_EMBEDDED_XML, Rel, Rels, manifest_field_ok, rel_is, rt,
+    CUSTOM_XML_ROOTS, ContentTypes, MAX_EMBEDDED_PARTS, MAX_EMBEDDED_RELS, MAX_EMBEDDED_XML, Rel,
+    Rels, manifest_field_ok, rel_is, rt,
 };
 use crate::xml::{El, MAX_DEPTH, NAMESPACES, esc, is_rel_attr};
 
@@ -79,7 +80,13 @@ fn referenced_ids<'a>(root: &El, document: &'a Rels) -> HashSet<&'a [u8]> {
     // The ids the loop in `keep_unmodelled` can ask about: the first `MAX_EMBEDDED_RELS`
     // non-external relationships, and no more, so the set stays bounded however many the file
     // carries.
-    let ids: HashSet<&[u8]> = document.list.iter().filter(|r| !r.external).take(MAX_EMBEDDED_RELS).map(|r| r.id.as_bytes()).collect();
+    let ids: HashSet<&[u8]> = document
+        .list
+        .iter()
+        .filter(|r| !r.external)
+        .take(MAX_EMBEDDED_RELS)
+        .map(|r| r.id.as_bytes())
+        .collect();
     let mut found = HashSet::new();
     if ids.is_empty() {
         return found;
@@ -94,7 +101,12 @@ fn referenced_ids<'a>(root: &El, document: &'a Rels) -> HashSet<&'a [u8]> {
 /// namespace, VML's `o:relid`, or the unqualified alias of one on an element that carries a
 /// relationship — the same attribute the reader resolves a relationship from, so a part the
 /// markup names is not carried over a second time.
-fn collect_rel_ids<'a>(e: &El, ids: &HashSet<&'a [u8]>, found: &mut HashSet<&'a [u8]>, depth: usize) {
+fn collect_rel_ids<'a>(
+    e: &El,
+    ids: &HashSet<&'a [u8]>,
+    found: &mut HashSet<&'a [u8]>,
+    depth: usize,
+) {
     if depth > MAX_DEPTH {
         return;
     }
@@ -116,17 +128,36 @@ impl Reader<'_> {
     pub(super) fn keep_custom_xml(&mut self, package: &Rels, document: &Rels) {
         let mut roots = String::new();
         for (owner, rels) in [("P", package), ("D", document)] {
-            for rel in rels.list.iter().filter(|r| !r.external && rel_is(&r.kind, rt::CUSTOM_XML)).take(MAX_EMBEDDED_RELS) {
-                if ![&rel.kind, &rel.target].iter().all(|s| manifest_field_ok(s)) {
+            for rel in rels
+                .list
+                .iter()
+                .filter(|r| !r.external && rel_is(&r.kind, rt::CUSTOM_XML))
+                .take(MAX_EMBEDDED_RELS)
+            {
+                if ![&rel.kind, &rel.target]
+                    .iter()
+                    .all(|s| manifest_field_ok(s))
+                {
                     continue;
                 }
-                if !self.doc.sources.is_empty() && self.xml(&rel.target).ok().flatten().is_some_and(|r| r.local() == "Sources") {
+                if !self.doc.sources.is_empty()
+                    && self
+                        .xml(&rel.target)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|r| r.local() == "Sources")
+                {
                     continue;
                 }
                 // Native ink shares the custom XML relationship type, but its part belongs to the
                 // drawing that refers to it: kept with it, or dropped with it (no orphan part).
                 let pkg = self.pkg;
-                if self.content_types.get_or_insert_with(|| ContentTypes::read(pkg)).of(&rel.target) == Some("application/inkml+xml") {
+                if self
+                    .content_types
+                    .get_or_insert_with(|| ContentTypes::read(pkg))
+                    .of(&rel.target)
+                    == Some("application/inkml+xml")
+                {
                     continue;
                 }
                 if self.keep_part_tree(&rel.target) {
@@ -135,7 +166,9 @@ impl Reader<'_> {
             }
         }
         if !roots.is_empty() {
-            self.doc.passthrough.insert(CUSTOM_XML_ROOTS.into(), Arc::new(roots.into_bytes()));
+            self.doc
+                .passthrough
+                .insert(CUSTOM_XML_ROOTS.into(), Arc::new(roots.into_bytes()));
         }
     }
 
@@ -155,12 +188,21 @@ impl Reader<'_> {
         // One glossary per main document (its first relationship; see `read_glossary`).
         let mut glossary = false;
         for (owner, rels) in [("P", package), ("D", document)] {
-            for rel in rels.list.iter().filter(|r| !r.external).take(MAX_EMBEDDED_RELS) {
+            for rel in rels
+                .list
+                .iter()
+                .filter(|r| !r.external)
+                .take(MAX_EMBEDDED_RELS)
+            {
                 let tail = rel.kind.rsplit('/').next().unwrap_or("");
                 if HANDLED_RELS.contains(&tail)
                     || (owner == "D" && referenced.contains(rel.id.as_bytes()))
-                    || (owner == "D" && tail == "glossaryDocument" && std::mem::replace(&mut glossary, true))
-                    || ![&rel.kind, &rel.target].iter().all(|s| manifest_field_ok(s))
+                    || (owner == "D"
+                        && tail == "glossaryDocument"
+                        && std::mem::replace(&mut glossary, true))
+                    || ![&rel.kind, &rel.target]
+                        .iter()
+                        .all(|s| manifest_field_ok(s))
                 {
                     continue;
                 }
@@ -170,7 +212,10 @@ impl Reader<'_> {
             }
         }
         if !roots.is_empty() {
-            self.doc.passthrough.insert(crate::package::UNMODELLED_ROOTS.into(), Arc::new(roots.into_bytes()));
+            self.doc.passthrough.insert(
+                crate::package::UNMODELLED_ROOTS.into(),
+                Arc::new(roots.into_bytes()),
+            );
         }
     }
 
@@ -179,7 +224,12 @@ impl Reader<'_> {
     /// by id although its markup doesn't (a SmartArt drawing, named in the diagram's data part).
     /// `None` when it can't be written back faithfully: a relationship it uses is missing, a part
     /// is missing, or it's too big.
-    pub(super) fn keep_embedded(&mut self, el: &El, rels: &Rels, extra: &[String]) -> Option<Arc<Embedded>> {
+    pub(super) fn keep_embedded(
+        &mut self,
+        el: &El,
+        rels: &Rels,
+        extra: &[String],
+    ) -> Option<Arc<Embedded>> {
         let mut ids = Vec::new();
         rel_ids(el, &mut ids, 0)?;
         let mut refs = Vec::new();
@@ -188,13 +238,23 @@ impl Reader<'_> {
             if !rel.external && !self.keep_part_tree(&rel.target) {
                 return None;
             }
-            refs.push(EmbeddedRef { id: id.clone(), kind: rel.kind.clone(), target: rel.target.clone(), external: rel.external });
+            refs.push(EmbeddedRef {
+                id: id.clone(),
+                kind: rel.kind.clone(),
+                target: rel.target.clone(),
+                external: rel.external,
+            });
         }
         for id in extra.iter().filter(|id| !ids.contains(id)) {
             if let Some(rel) = rels.by_id(id).filter(|r| !r.external)
                 && self.keep_part_tree(&rel.target)
             {
-                refs.push(EmbeddedRef { id: id.clone(), kind: rel.kind.clone(), target: rel.target.clone(), external: false });
+                refs.push(EmbeddedRef {
+                    id: id.clone(),
+                    kind: rel.kind.clone(),
+                    target: rel.target.clone(),
+                    external: false,
+                });
             }
         }
         let xml = standalone_xml(el)?;
@@ -215,10 +275,16 @@ impl Reader<'_> {
             let mut kept: Vec<Rel> = Vec::new();
             for r in self.pkg.rels(&part).list {
                 if kept.len() >= MAX_EMBEDDED_RELS {
-                    log::warn!("docx: part {part} has more than {MAX_EMBEDDED_RELS} relationships; the rest are dropped");
+                    log::warn!(
+                        "docx: part {part} has more than {MAX_EMBEDDED_RELS} relationships; the rest are dropped"
+                    );
                     break;
                 }
-                if ![&r.id, &r.kind, &r.target].iter().all(|f| manifest_field_ok(f)) || kept.iter().any(|k| k.id == r.id) {
+                if ![&r.id, &r.kind, &r.target]
+                    .iter()
+                    .all(|f| manifest_field_ok(f))
+                    || kept.iter().any(|k| k.id == r.id)
+                {
                     continue;
                 }
                 if !r.external && !self.embedded.parts.contains_key(&r.target) {
@@ -239,12 +305,18 @@ impl Reader<'_> {
     /// Keep one part's bytes and content type (not its relationships).
     fn keep_part(&mut self, part: &str) -> bool {
         let lower = part.to_ascii_lowercase();
-        if !manifest_field_ok(part) || lower.ends_with(".rels") || lower == "[content_types].xml" || part.eq_ignore_ascii_case(&self.main) {
+        if !manifest_field_ok(part)
+            || lower.ends_with(".rels")
+            || lower == "[content_types].xml"
+            || part.eq_ignore_ascii_case(&self.main)
+        {
             log::warn!("docx: not carrying part {part:?} for an embedded object");
             return false;
         }
         if self.embedded.parts.len() >= MAX_EMBEDDED_PARTS {
-            log::warn!("docx: more than {MAX_EMBEDDED_PARTS} parts for embedded objects; the rest are dropped");
+            log::warn!(
+                "docx: more than {MAX_EMBEDDED_PARTS} parts for embedded objects; the rest are dropped"
+            );
             return false;
         }
         let Some(bytes) = self.pkg.get_shared(part) else {
@@ -252,10 +324,27 @@ impl Reader<'_> {
             return false;
         };
         let pkg = self.pkg;
-        let ct = self.content_types.get_or_insert_with(|| ContentTypes::read(pkg)).of(part).unwrap_or("application/octet-stream");
-        let content_type = if manifest_field_ok(ct) { ct.to_string() } else { "application/octet-stream".to_string() };
-        self.doc.passthrough.entry(part.to_string()).or_insert_with(|| bytes.clone());
-        self.embedded.parts.insert(part.to_string(), crate::package::EmbeddedPart { content_type, rels: Vec::new() });
+        let ct = self
+            .content_types
+            .get_or_insert_with(|| ContentTypes::read(pkg))
+            .of(part)
+            .unwrap_or("application/octet-stream");
+        let content_type = if manifest_field_ok(ct) {
+            ct.to_string()
+        } else {
+            "application/octet-stream".to_string()
+        };
+        self.doc
+            .passthrough
+            .entry(part.to_string())
+            .or_insert_with(|| bytes.clone());
+        self.embedded.parts.insert(
+            part.to_string(),
+            crate::package::EmbeddedPart {
+                content_type,
+                rels: Vec::new(),
+            },
+        );
         true
     }
 }
@@ -307,8 +396,12 @@ mod tests {
     /// A package whose main part holds `body` (the XML inside `w:body`), and which relates to
     /// `rels` parts of a type the reader doesn't model, so each one is looked for in the part.
     fn package(body: &str, rels: &[(&str, &str)], parts: &[(&str, &[u8])]) -> Vec<u8> {
-        let doc = format!(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document {W_NS}><w:body>{body}</w:body></w:document>"#);
-        let mut r = String::from(r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#);
+        let doc = format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document {W_NS}><w:body>{body}</w:body></w:document>"#
+        );
+        let mut r = String::from(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+        );
         for (id, target) in rels {
             r.push_str(&format!(
                 r#"<Relationship Id="{id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/printerSettings" Target="{target}"/>"#
@@ -335,7 +428,10 @@ mod tests {
 
     /// The parts the reader carries over unchanged, as one string.
     fn unmodelled_roots(d: &ew_doc::Document) -> String {
-        d.passthrough.get(UNMODELLED_ROOTS).map(|v| String::from_utf8_lossy(v).to_string()).unwrap_or_default()
+        d.passthrough
+            .get(UNMODELLED_ROOTS)
+            .map(|v| String::from_utf8_lossy(v).to_string())
+            .unwrap_or_default()
     }
 
     /// Opening a document costs the size of its main part, not that size times the number of its
@@ -343,14 +439,23 @@ mod tests {
     /// take half a minute; the scan is now one pass over the markup.
     #[test]
     fn a_document_with_many_relationships_opens_in_the_time_its_part_takes() {
-        let rels: Vec<(String, String)> = (0..1024).map(|i| (format!("rIdT{i}"), format!("file{i}.bin"))).collect();
+        let rels: Vec<(String, String)> = (0..1024)
+            .map(|i| (format!("rIdT{i}"), format!("file{i}.bin")))
+            .collect();
         let rels: Vec<(&str, &str)> = rels.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
-        let body = format!(r#"<w:p><w:r><w:t xml:space="preserve">{}</w:t></w:r></w:p>"#, "a".repeat(8 << 20));
+        let body = format!(
+            r#"<w:p><w:r><w:t xml:space="preserve">{}</w:t></w:r></w:p>"#,
+            "a".repeat(8 << 20)
+        );
         let bytes = package(&body, &rels, &[]);
         let t = std::time::Instant::now();
         let doc = crate::read(&bytes).unwrap();
         let took = t.elapsed();
-        assert_eq!(doc.plain_text(ew_doc::StoryRef::Body).len(), 8 << 20, "the text is there");
+        assert_eq!(
+            doc.plain_text(ew_doc::StoryRef::Body).len(),
+            8 << 20,
+            "the text is there"
+        );
         assert!(took.as_secs() < 15, "opening it took {took:?}");
     }
 
@@ -367,10 +472,17 @@ mod tests {
             &[("word/keep.bin", b"kept")],
         );
         let roots = unmodelled_roots(&crate::read(&named).unwrap());
-        assert!(!roots.contains("keep.bin"), "the part is carried twice: {roots}");
+        assert!(
+            !roots.contains("keep.bin"),
+            "the part is carried twice: {roots}"
+        );
 
         // A part the markup doesn't name is carried over, as before.
-        let unnamed = package(r#"<w:p><w:r><w:t>no mention here</w:t></w:r></w:p>"#, &[("rIdDoc1", "keep.bin")], &[("word/keep.bin", b"kept")]);
+        let unnamed = package(
+            r#"<w:p><w:r><w:t>no mention here</w:t></w:r></w:p>"#,
+            &[("rIdDoc1", "keep.bin")],
+            &[("word/keep.bin", b"kept")],
+        );
         let roots = unmodelled_roots(&crate::read(&unnamed).unwrap());
         assert!(roots.contains("keep.bin"), "the part is dropped: {roots}");
     }
@@ -400,7 +512,10 @@ mod tests {
             &[("word/keep.bin", b"kept")],
         );
         let roots = unmodelled_roots(&crate::read(&named).unwrap());
-        assert!(!roots.contains("keep.bin"), "the part is carried twice: {roots}");
+        assert!(
+            !roots.contains("keep.bin"),
+            "the part is carried twice: {roots}"
+        );
 
         // A VML shape's `id` is its own: it names no part, so the part is carried over.
         let own = package(

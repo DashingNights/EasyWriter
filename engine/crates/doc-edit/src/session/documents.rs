@@ -13,7 +13,10 @@ use ew_doc::props::CharProps;
 use ew_doc::{Document, Pos, StoryRef};
 use ew_doc_layout::LayoutCache;
 
-use super::{ColumnBlock, FindState, LayoutSlots, MathEdit, Selection, Session, TypedWord, Undo, ViewState, Widened, doc_bib_style};
+use super::{
+    ColumnBlock, FindState, LayoutSlots, MathEdit, Selection, Session, TypedWord, Undo, ViewState,
+    Widened, doc_bib_style,
+};
 use crate::CmdError;
 
 /// Document ids are unique in the process, so an id an agent or a window holds never names
@@ -151,7 +154,12 @@ impl DocState {
     fn info(&self) -> DocInfo {
         DocInfo {
             id: self.document_id,
-            title: title(self.path.as_deref(), self.file_name.as_deref(), &self.doc, self.untitled),
+            title: title(
+                self.path.as_deref(),
+                self.file_name.as_deref(),
+                &self.doc,
+                self.untitled,
+            ),
             path: self.path.clone(),
             dirty: self.dirty,
             active: false,
@@ -178,7 +186,10 @@ pub struct DocInfo {
 
 fn title(path: Option<&FsPath>, file_name: Option<&str>, doc: &Document, untitled: u32) -> String {
     match (path, file_name) {
-        (Some(p), _) => p.file_stem().map_or_else(|| p.to_string_lossy().to_string(), |s| s.to_string_lossy().to_string()),
+        (Some(p), _) => p.file_stem().map_or_else(
+            || p.to_string_lossy().to_string(),
+            |s| s.to_string_lossy().to_string(),
+        ),
         (None, Some(name)) => name.to_string(),
         (None, None) if !doc.core.title.is_empty() => doc.core.title.clone(),
         (None, None) => untitled_name(untitled),
@@ -249,6 +260,12 @@ impl Session {
             edit_marks: _,
             go_back_step: _,
             // Shared by every open document.
+            // The session's co-editing mode and role, not one document's.
+            live: _,
+            id_source: _,
+            ids_needed: _,
+            read_only: _,
+            repair_due: _,
             user_dict_path: _,
             clipboard: _,
             clipboard_text: _,
@@ -256,6 +273,8 @@ impl Session {
             clip_history: _,
             registry: _,
             author: _,
+            // The person's AutoCaption rules: the app's, shared by every open document.
+            auto_captions: _,
             initials: _,
             painter: _,
             status: _,
@@ -268,9 +287,9 @@ impl Session {
             prefs: _,
             system_region: _,
             #[cfg(not(target_arch = "wasm32"))]
-            keymap: _,
+                keymap: _,
             #[cfg(not(target_arch = "wasm32"))]
-            ribbon: _,
+                ribbon: _,
             editing_lang: _,
             math_latex: _,
             math_normal_text: _,
@@ -291,6 +310,8 @@ impl Session {
             untitled_count: _,
             // Only while one call runs, in the document it started in.
             track_as: _,
+            // Only while one command runs.
+            in_step: _,
             #[cfg(not(target_arch = "wasm32"))]
                 recovery: _,
         } = self;
@@ -395,11 +416,15 @@ impl Session {
     }
 
     /// Make document `id` active without anything else a switch by the user does.
-    pub(super) fn switch_to(&mut self, id: u64) -> Result<(), CmdError> {
+    pub fn switch_to(&mut self, id: u64) -> Result<(), CmdError> {
         if id == self.document_id {
             return Ok(());
         }
-        let at = self.others.iter().position(|d| d.document_id == id).ok_or_else(|| unknown(id))?;
+        let at = self
+            .others
+            .iter()
+            .position(|d| d.document_id == id)
+            .ok_or_else(|| unknown(id))?;
         let mut d = self.others.swap_remove(at);
         self.swap_doc(&mut d);
         self.others.push(d);
@@ -408,7 +433,9 @@ impl Session {
 
     /// Take parked document `id` out of the session; false when it isn't parked here.
     fn remove_parked(&mut self, id: u64) -> bool {
-        let Some(at) = self.others.iter().position(|d| d.document_id == id) else { return false };
+        let Some(at) = self.others.iter().position(|d| d.document_id == id) else {
+            return false;
+        };
         let d = self.others.swap_remove(at);
         self.order.retain(|d| *d != id);
         self.forget_recovery_copy(&d);
@@ -428,13 +455,21 @@ impl Session {
                 if id == self.document_id {
                     Some(DocInfo {
                         id,
-                        title: title(self.path.as_deref(), self.file_name.as_deref(), &self.doc, self.untitled),
+                        title: title(
+                            self.path.as_deref(),
+                            self.file_name.as_deref(),
+                            &self.doc,
+                            self.untitled,
+                        ),
                         path: self.path.clone(),
                         dirty: self.dirty,
                         active: true,
                     })
                 } else {
-                    self.others.iter().find(|d| d.document_id == id).map(DocState::info)
+                    self.others
+                        .iter()
+                        .find(|d| d.document_id == id)
+                        .map(DocState::info)
                 }
             })
             .collect()
@@ -498,7 +533,9 @@ impl Session {
     /// What recovery reads from every open document, the active one first, with each
     /// document's slot to update. Nothing is cloned or laid out.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn recovery_docs(&mut self) -> impl Iterator<Item = crate::recovery::DocRecovery<'_>> {
+    pub(crate) fn recovery_docs(
+        &mut self,
+    ) -> impl Iterator<Item = crate::recovery::DocRecovery<'_>> {
         let active = crate::recovery::DocRecovery {
             id: self.document_id,
             wants_copy: self.dirty && self.password.is_none(),
@@ -507,22 +544,34 @@ impl Session {
             path: self.path.as_deref(),
             slot: &mut self.recovery_slot,
         };
-        std::iter::once(active).chain(self.others.iter_mut().map(|d| crate::recovery::DocRecovery {
-            id: d.document_id,
-            wants_copy: d.dirty && d.password.is_none(),
-            rev: d.rev,
-            doc: &d.doc,
-            path: d.path.as_deref(),
-            slot: &mut d.recovery_slot,
+        std::iter::once(active).chain(self.others.iter_mut().map(|d| {
+            crate::recovery::DocRecovery {
+                id: d.document_id,
+                wants_copy: d.dirty && d.password.is_none(),
+                rev: d.rev,
+                doc: &d.doc,
+                path: d.path.as_deref(),
+                slot: &mut d.recovery_slot,
+            }
         }))
     }
 
     /// Every open document's recovery slot, with whether it should have a current copy and
     /// its revision.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn recovery_slots(&self) -> impl Iterator<Item = (bool, u64, &crate::recovery::Slot)> {
-        std::iter::once((self.dirty && self.password.is_none(), self.rev, &self.recovery_slot))
-            .chain(self.others.iter().map(|d| (d.dirty && d.password.is_none(), d.rev, &d.recovery_slot)))
+    pub(crate) fn recovery_slots(
+        &self,
+    ) -> impl Iterator<Item = (bool, u64, &crate::recovery::Slot)> {
+        std::iter::once((
+            self.dirty && self.password.is_none(),
+            self.rev,
+            &self.recovery_slot,
+        ))
+        .chain(
+            self.others
+                .iter()
+                .map(|d| (d.dirty && d.password.is_none(), d.rev, &d.recovery_slot)),
+        )
     }
 
     /// Close document `id` without asking: its unsaved changes are lost (callers ask first),
@@ -539,7 +588,13 @@ impl Session {
             return Ok(());
         }
         let at = self.order.iter().position(|d| *d == id);
-        let next = at.and_then(|i| i.checked_sub(1).and_then(|p| self.order.get(p)).or_else(|| self.order.get(i.saturating_add(1)))).copied();
+        let next = at
+            .and_then(|i| {
+                i.checked_sub(1)
+                    .and_then(|p| self.order.get(p))
+                    .or_else(|| self.order.get(i.saturating_add(1)))
+            })
+            .copied();
         match next {
             Some(n) => {
                 self.switch_to(n)?;
@@ -591,7 +646,9 @@ impl Session {
             Some("it has undo or redo steps")
         } else if self.rev != self.made_rev {
             Some("it changed since it was made")
-        } else if self.doc.paragraph_count() > 1 || !self.doc.plain_text(StoryRef::Body).trim().is_empty() {
+        } else if self.doc.paragraph_count() > 1
+            || !self.doc.plain_text(StoryRef::Body).trim().is_empty()
+        {
             Some("it has text")
         } else {
             None
@@ -603,7 +660,11 @@ impl Session {
     /// window shows: an agent's command, a result that arrives later. Read Aloud carries on.
     /// UI requests `f` makes (`ui_requests`) carry `"document": id` when that isn't the
     /// document that was active. An id that isn't open is an error and `f` doesn't run.
-    pub fn with_document<R>(&mut self, id: u64, f: impl FnOnce(&mut Session) -> R) -> Result<R, CmdError> {
+    pub fn with_document<R>(
+        &mut self,
+        id: u64,
+        f: impl FnOnce(&mut Session) -> R,
+    ) -> Result<R, CmdError> {
         let home = self.document_id;
         self.switch_to(id)?;
         // The queue drops its oldest entries when full, so `f`'s requests are told apart by
@@ -634,7 +695,11 @@ impl Session {
             if id == self.document_id {
                 self.path.as_deref().is_some_and(same)
             } else {
-                self.others.iter().find(|d| d.document_id == id).and_then(|d| d.path.as_deref()).is_some_and(same)
+                self.others
+                    .iter()
+                    .find(|d| d.document_id == id)
+                    .and_then(|d| d.path.as_deref())
+                    .is_some_and(same)
             }
         })
     }
@@ -642,7 +707,12 @@ impl Session {
     /// Stop a Read Aloud reading of a document that isn't the active one (it highlights its
     /// sentences in the document shown).
     fn stop_reading_elsewhere(&mut self) {
-        if self.read_aloud.document.is_some_and(|d| d != self.document_id) && self.read_aloud.state() != crate::speech::State::Stopped {
+        if self
+            .read_aloud
+            .document
+            .is_some_and(|d| d != self.document_id)
+            && self.read_aloud.state() != crate::speech::State::Stopped
+        {
             self.read_aloud.stop();
         }
     }
@@ -651,7 +721,9 @@ impl Session {
     /// the command ended up in another document (it opened or made one) and left the first
     /// document's text as it was: opening a document is no edit to undo there.
     pub(super) fn put_back_parked(&mut self, id: u64, before: Option<super::RunSnapshot>) {
-        let Some((doc, sel, history, redo, typing_open, evicted, column, multi)) = before else { return };
+        let Some((doc, sel, history, redo, typing_open, evicted, column, multi)) = before else {
+            return;
+        };
         if !self.is_open(id) {
             return;
         }

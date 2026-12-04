@@ -26,6 +26,7 @@ pub mod index;
 pub mod ink_shape;
 pub mod insert;
 pub mod inspector;
+pub(crate) mod levels;
 pub mod lists;
 pub mod mailings;
 pub mod moves;
@@ -54,6 +55,7 @@ pub mod table_style;
 pub mod templates;
 pub mod text;
 pub mod tools;
+pub mod transfer;
 pub mod user_templates;
 pub mod view;
 pub mod wordart;
@@ -122,13 +124,18 @@ pub fn registry() -> Registry {
     v.extend(post::specs());
     v.extend(context::specs());
     v.extend(agents::specs());
+    v.extend(transfer::specs());
     Registry::new(v)
 }
 
 /// A shortcut that differs on macOS, where Word for Mac moves it (⌘Q quits, ⌘Space is
 /// Spotlight, ⌘⌥H hides other apps…): `mac` there, `other` everywhere else.
 pub const fn mac_or(mac: &'static str, other: &'static str) -> &'static str {
-    if cfg!(target_os = "macos") { mac } else { other }
+    if cfg!(target_os = "macos") {
+        mac
+    } else {
+        other
+    }
 }
 
 /// A shortcut with no macOS equivalent (Option+letter types the character there).
@@ -165,7 +172,10 @@ pub fn selected_paths(s: &Session) -> Vec<ew_doc::Path> {
         return segs.iter().map(|(a, _)| a.path.clone()).collect();
     }
     if let Some(ranges) = s.multi_ranges() {
-        let mut paths: Vec<ew_doc::Path> = ranges.iter().flat_map(|(a, b)| s.doc.para_paths_in(a, b)).collect();
+        let mut paths: Vec<ew_doc::Path> = ranges
+            .iter()
+            .flat_map(|(a, b)| s.doc.para_paths_in(a, b))
+            .collect();
         paths.sort(); // a path's order is the document's
         paths.dedup();
         return paths;
@@ -189,20 +199,36 @@ pub(crate) struct SelectionDelete {
 pub(crate) fn delete_selection_effect(s: &mut Session) -> Result<SelectionDelete, CmdError> {
     let (a, b) = s.sel.ordered();
     if a == b {
-        return Ok(SelectionDelete { at: a, content_changed: false, state_changed: false });
+        return Ok(SelectionDelete {
+            at: a,
+            content_changed: false,
+            state_changed: false,
+        });
     }
     controls::check_delete(s, &a, &b)?;
     let effect = if s.doc.settings.track_changes {
         if !track_delete_would_change(s, &a, &b) {
-            SelectionDelete { at: a.clone(), content_changed: false, state_changed: false }
+            SelectionDelete {
+                at: a.clone(),
+                content_changed: false,
+                state_changed: false,
+            }
         } else {
             let rid = new_revision(s, RevisionKind::Delete);
             let deleted = track_delete_as(s, &a, &b, rid)?;
-            SelectionDelete { at: deleted.at, content_changed: deleted.changed, state_changed: deleted.changed }
+            SelectionDelete {
+                at: deleted.at,
+                content_changed: deleted.changed,
+                state_changed: deleted.changed,
+            }
         }
     } else {
         let at = s.doc.delete_range(&a, &b)?;
-        SelectionDelete { at, content_changed: true, state_changed: true }
+        SelectionDelete {
+            at,
+            content_changed: true,
+            state_changed: true,
+        }
     };
     s.sel = crate::Selection::caret(effect.at.clone());
     Ok(effect)
@@ -219,42 +245,81 @@ pub fn new_revision(s: &mut Session, kind: RevisionKind) -> u32 {
     let date = now_iso();
     // Never one end of a move, nor the deletion a cut may still turn into one.
     let held = s.pending_move.as_ref().map(|m| m.rev);
-    let (first, tag) = s.revision_scope();
+    let (older, tag) = s.revision_scope();
     s.took_revision();
-    if let Some((i, _)) = s.doc.revisions.iter().enumerate().skip(first).rev().find(|(i, r)| {
-        r.kind == kind && r.author == s.author && r.date == date && r.move_name.is_none() && r.tag == tag && held != Some(*i as u32)
+    if let Some((key, _)) = s.doc.revisions.iter().rev().find(|(key, r)| {
+        !older.contains(key)
+            && r.kind == kind
+            && r.author == s.author
+            && r.date == date
+            && r.move_name.is_none()
+            && r.tag == tag
+            && held != Some(**key)
     }) {
-        return i as u32;
+        return *key;
     }
     add_revision(s, kind, date, None)
 }
 
 /// A new revision record for the current author, with the tag of an assistant's call while one runs.
-pub(crate) fn add_revision(s: &mut Session, kind: RevisionKind, date: String, move_name: Option<String>) -> u32 {
+pub(crate) fn add_revision(
+    s: &mut Session,
+    kind: RevisionKind,
+    date: String,
+    move_name: Option<String>,
+) -> u32 {
     let tag = s.revision_scope().1;
     s.took_revision();
-    s.doc.revisions.push(Revision { kind, author: s.author.clone(), date, move_name, tag });
-    (s.doc.revisions.len() - 1) as u32
+    s.doc.add_revision(Revision {
+        kind,
+        author: s.author.clone(),
+        date,
+        move_name,
+        tag,
+    })
 }
 
 /// Whether the paragraph at `path` is followed by another paragraph in the same container (so
 /// its paragraph mark can be removed by joining the two).
 pub fn has_next_para(s: &Session, story: StoryRef, path: &ew_doc::Path) -> bool {
-    matches!(s.doc.block(story, &path.with_last(path.last().saturating_add(1))), Some(ew_doc::Block::Para(_)))
+    matches!(
+        s.doc
+            .block(story, &path.with_last(path.last().saturating_add(1))),
+        Some(ew_doc::Block::Para(_))
+    )
 }
 
 /// Remove the paragraph mark of the paragraph at `path`: the next paragraph in the same container
 /// joins it. The joined paragraph keeps this paragraph's properties and ends with the next one's
 /// mark (and that mark's revisions). Returns `false`, changing nothing, when no paragraph follows
 /// in the container (a story's or cell's last mark can't be removed).
-pub fn join_next_para(s: &mut Session, story: StoryRef, path: &ew_doc::Path) -> Result<bool, CmdError> {
+pub fn join_next_para(
+    s: &mut Session,
+    story: StoryRef,
+    path: &ew_doc::Path,
+) -> Result<bool, CmdError> {
     if !has_next_para(s, story, path) {
         return Ok(false);
     }
     let next = path.with_last(path.last().saturating_add(1));
     let len = s.doc.para(story, path).map(|p| p.len()).unwrap_or(0);
-    let revs = s.doc.para(story, &next).map(|p| (p.mark.ins, p.mark.del)).unwrap_or_default();
-    s.doc.delete_range(&Pos { story, path: path.clone(), off: len }, &Pos { story, path: next, off: 0 })?;
+    let revs = s
+        .doc
+        .para(story, &next)
+        .map(|p| (p.mark.ins, p.mark.del))
+        .unwrap_or_default();
+    s.doc.delete_range(
+        &Pos {
+            story,
+            path: path.clone(),
+            off: len,
+        },
+        &Pos {
+            story,
+            path: next,
+            off: 0,
+        },
+    )?;
     let p = s.doc.para_mut(story, path)?;
     (p.mark.ins, p.mark.del) = revs;
     p.touch();
@@ -264,8 +329,15 @@ pub fn join_next_para(s: &mut Session, story: StoryRef, path: &ew_doc::Path) -> 
 /// Remove the paragraph at `path` when it is empty, carries no section break and another
 /// paragraph follows in the same container: the next paragraph keeps its own properties. Returns
 /// `false`, changing nothing, otherwise.
-pub fn remove_empty_para(s: &mut Session, story: StoryRef, path: &ew_doc::Path) -> Result<bool, CmdError> {
-    let empty = s.doc.para(story, path).is_some_and(|p| p.is_empty() && p.section.is_none());
+pub fn remove_empty_para(
+    s: &mut Session,
+    story: StoryRef,
+    path: &ew_doc::Path,
+) -> Result<bool, CmdError> {
+    let empty = s
+        .doc
+        .para(story, path)
+        .is_some_and(|p| p.is_empty() && p.section.is_none());
     if !empty || !has_next_para(s, story, path) {
         return Ok(false);
     }
@@ -278,10 +350,14 @@ pub fn remove_empty_para(s: &mut Session, story: StoryRef, path: &ew_doc::Path) 
 pub(crate) fn track_delete_would_change(s: &Session, a: &Pos, b: &Pos) -> bool {
     let paths = s.doc.paths_between(a, b);
     for path in &paths {
-        let Some(p) = s.doc.para(a.story, path) else { continue };
+        let Some(p) = s.doc.para(a.story, path) else {
+            continue;
+        };
         let from = if *path == a.path { a.off } else { 0 };
         let to = if *path == b.path { b.off } else { p.len() };
-        if p.run_ranges().any(|(r, c)| r.end > from && r.start < to && c.del.is_none()) {
+        if p.run_ranges()
+            .any(|(r, c)| r.end > from && r.start < to && c.del.is_none())
+        {
             return true;
         }
         if *path != b.path && has_next_para(s, a.story, path) && p.mark.del.is_none() {
@@ -311,13 +387,20 @@ pub(crate) fn track_delete(s: &mut Session, a: &Pos, b: &Pos) -> Result<Pos, Cmd
 }
 
 /// [`track_delete`] marking the deleted text with revision `rid`.
-pub(crate) fn track_delete_as(s: &mut Session, a: &Pos, b: &Pos, rid: u32) -> Result<TrackDeleteEffect, CmdError> {
+pub(crate) fn track_delete_as(
+    s: &mut Session,
+    a: &Pos,
+    b: &Pos,
+    rid: u32,
+) -> Result<TrackDeleteEffect, CmdError> {
     let author = s.author.clone();
     let mut changed = false;
     // Remove text this author inserted (it never existed for the reader); mark the rest.
     let paths = s.doc.paths_between(a, b);
     for path in paths.iter().rev() {
-        let Some(p) = s.doc.para(a.story, path) else { continue };
+        let Some(p) = s.doc.para(a.story, path) else {
+            continue;
+        };
         let from = if *path == a.path { a.off } else { 0 };
         let to = if *path == b.path { b.off } else { p.len() };
         // Text already deleted keeps its deletion (and its author), like Word.
@@ -325,7 +408,10 @@ pub(crate) fn track_delete_as(s: &mut Session, a: &Pos, b: &Pos, rid: u32) -> Re
             .run_ranges()
             .filter(|(r, c)| r.end > from && r.start < to && c.del.is_none())
             .map(|(r, c)| {
-                let own = c.ins.and_then(|i| s.doc.revisions.get(i as usize)).is_some_and(|rv| rv.author == author);
+                let own = c
+                    .ins
+                    .and_then(|i| s.doc.revisions.get(&i))
+                    .is_some_and(|rv| rv.author == author);
                 (r.start.max(from), r.end.min(to), own)
             })
             .collect();
@@ -343,9 +429,15 @@ pub(crate) fn track_delete_as(s: &mut Session, a: &Pos, b: &Pos, rid: u32) -> Re
         // marked deleted; one already deleted keeps its deletion. Done after the text so a join
         // can't pull the next paragraph's text into this one's range.
         if *path != b.path && has_next_para(s, a.story, path) {
-            let (ins, del) = s.doc.para(a.story, path).map(|p| (p.mark.ins, p.mark.del)).unwrap_or_default();
+            let (ins, del) = s
+                .doc
+                .para(a.story, path)
+                .map(|p| (p.mark.ins, p.mark.del))
+                .unwrap_or_default();
             if del.is_none() {
-                let own = ins.and_then(|i| s.doc.revisions.get(i as usize)).is_some_and(|rv| rv.author == author);
+                let own = ins
+                    .and_then(|i| s.doc.revisions.get(&i))
+                    .is_some_and(|rv| rv.author == author);
                 if own {
                     join_next_para(s, a.story, path)?;
                 } else {
@@ -357,7 +449,10 @@ pub(crate) fn track_delete_as(s: &mut Session, a: &Pos, b: &Pos, rid: u32) -> Re
             }
         }
     }
-    Ok(TrackDeleteEffect { at: a.clone(), changed })
+    Ok(TrackDeleteEffect {
+        at: a.clone(),
+        changed,
+    })
 }
 
 /// What one text insertion/deletion commit changed, for IME outcome classification.
@@ -452,18 +547,30 @@ fn insert_text(s: &mut Session, text: &str, enter: bool) -> Result<InsertEffect,
     s.sel = crate::Selection::caret(at);
     s.goal_x = None;
     let content_changed = deletion.content_changed || inserted;
-    Ok(InsertEffect { content_changed, state_changed: deletion.state_changed || content_changed || placeholder_changed })
+    Ok(InsertEffect {
+        content_changed,
+        state_changed: deletion.state_changed || content_changed || placeholder_changed,
+    })
 }
 
 /// Is the paragraph at `at` still without letters (empty, or only spaces, digits and
 /// punctuation), with no direction set on it, its style chain or the document defaults?
 fn direction_unset(s: &Session, at: &Pos) -> bool {
-    let Some(p) = s.doc.para_at(at) else { return false };
-    if p.props.bidi.is_some() || p.text.chars().any(char::is_alphabetic) || s.doc.styles.default_para.bidi.is_some() {
+    let Some(p) = s.doc.para_at(at) else {
+        return false;
+    };
+    if p.props.bidi.is_some()
+        || p.text.chars().any(char::is_alphabetic)
+        || s.doc.styles.default_para.bidi.is_some()
+    {
         return false;
     }
     let style = p.props.style.as_deref().unwrap_or("Normal");
-    !s.doc.styles.chain(style).iter().any(|st| st.para.bidi.is_some())
+    !s.doc
+        .styles
+        .chain(style)
+        .iter()
+        .any(|st| st.para.bidi.is_some())
 }
 
 /// Take a paragraph out of its list like Word does when Enter or Backspace ends a list: a
@@ -497,7 +604,10 @@ fn split_para_as(s: &mut Session, at: &Pos, enter: bool) -> Result<Pos, CmdError
         Some(p) => (
             at.off >= p.len(),
             p.props.style.clone(),
-            p.props.numbering.or_else(|| s.doc.styles.resolve_para(&p.props).numbering).filter(|n| enter && n.num != 0 && p.is_empty()),
+            p.props
+                .numbering
+                .or_else(|| s.doc.styles.resolve_para(&p.props).numbering)
+                .filter(|n| enter && n.num != 0 && p.is_empty() && !levels::is_level(&s.doc, p)),
         ),
         None => return Err(CmdError::Failed("no paragraph at caret".into())),
     };
@@ -506,14 +616,21 @@ fn split_para_as(s: &mut Session, at: &Pos, enter: bool) -> Result<Pos, CmdError
         // the list (Word behaviour).
         let para = s.doc.para_mut(at.story, &at.path)?;
         if n.level > 0 {
-            para.props.numbering = Some(ew_doc::props::NumRef { num: n.num, level: n.level - 1 });
+            para.props.numbering = Some(ew_doc::props::NumRef {
+                num: n.num,
+                level: n.level - 1,
+            });
             para.touch();
         } else {
             leave_list(para);
         }
         return Ok(at.clone());
     }
-    let mark_revs = s.doc.para_at(at).map(|p| (p.mark.ins, p.mark.del)).unwrap_or_default();
+    let mark_revs = s
+        .doc
+        .para_at(at)
+        .map(|p| (p.mark.ins, p.mark.del))
+        .unwrap_or_default();
     let new = s.doc.split_paragraph(at)?;
     if at_end && let Some(st) = style.as_deref() {
         let next = s.doc.styles.get(st).and_then(|x| x.next.clone());
@@ -522,23 +639,55 @@ fn split_para_as(s: &mut Session, at: &Pos, enter: bool) -> Result<Pos, CmdError
         {
             // A heading's character formatting doesn't carry into body text, but a style separator does: it is the mark
             // at the paragraph's end, which went with this part (`Paragraph::split_off`).
-            let sep = s.doc.para_at(&new).is_some_and(|p| p.is_style_separator(&s.doc.styles)).then_some(true);
+            let sep = s
+                .doc
+                .para_at(&new)
+                .is_some_and(|p| p.is_style_separator(&s.doc.styles))
+                .then_some(true);
             let p = s.doc.para_mut(new.story, &new.path)?;
             p.props.style = Some(n);
             p.props.numbering = None;
-            p.mark = CharProps { spec_vanish: sep, hidden: sep, ..CharProps::default() };
+            p.mark = CharProps {
+                spec_vanish: sep,
+                hidden: sep,
+                ..CharProps::default()
+            };
         }
     }
+    track_split(s, at, &new, mark_revs)?;
+    Ok(new)
+}
+
+/// Splits the paragraph at `at` and keeps its style and formatting on both halves: no "next" style and no list ending, as a
+/// page break splits it in Word. The start of the second half.
+pub(crate) fn split_para_keep(s: &mut Session, at: &Pos) -> Result<Pos, CmdError> {
+    let mark_revs = s
+        .doc
+        .para_at(at)
+        .map(|p| (p.mark.ins, p.mark.del))
+        .unwrap_or_default();
+    let new = s.doc.split_paragraph(at)?;
+    track_split(s, at, &new, mark_revs)?;
+    Ok(new)
+}
+
+/// Under Track Changes, the mark a split at `at` made is an insertion, and the paragraph after it, which ends with the original
+/// mark, keeps that mark's revisions `mark_revs`.
+fn track_split(
+    s: &mut Session,
+    at: &Pos,
+    new: &Pos,
+    mark_revs: (Option<u32>, Option<u32>),
+) -> Result<(), CmdError> {
     if s.doc.settings.track_changes {
         let rid = new_revision(s, RevisionKind::Insert);
         let p = s.doc.para_mut(at.story, &at.path)?;
         p.mark.ins = Some(rid);
-        // The paragraph after the split ends with the original mark and keeps its revisions,
-        // also when the next style's reset above gave it a fresh mark.
+        // Also when the next style's reset in `split_para_as` gave it a fresh mark.
         let t = s.doc.para_mut(new.story, &new.path)?;
         (t.mark.ins, t.mark.del) = mark_revs;
     }
-    Ok(new)
+    Ok(())
 }
 
 /// ISO-8601 timestamp (UTC, seconds) for `secs` since the Unix epoch.
@@ -548,7 +697,10 @@ pub fn iso_from_unix_secs(secs: u64) -> String {
     let hms = format!("{:02}:{:02}:{:02}", t / 3600, t / 60 % 60, t % 60);
     // Within chrono's range, read the date from it; past it, keep the proleptic Gregorian answer
     // `civil_from_days` gives rather than falling back to the epoch.
-    let (y, m, d) = match i64::try_from(secs).ok().and_then(|s| chrono::DateTime::from_timestamp(s, 0)) {
+    let (y, m, d) = match i64::try_from(secs)
+        .ok()
+        .and_then(|s| chrono::DateTime::from_timestamp(s, 0))
+    {
         Some(dt) => (i64::from(dt.year()), dt.month(), dt.day()),
         None => civil_from_days((secs / 86_400) as i64),
     };
@@ -560,14 +712,21 @@ pub fn iso_from_unix_secs(secs: u64) -> String {
 pub fn now_unix() -> u64 {
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     {
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0)
     }
     // `SystemTime::now()` panics on wasm32-unknown-unknown, so ask the browser's clock.
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     {
         let ms = js_sys::Date::now();
         // Clamp a NaN or pre-epoch clock to 0 rather than fail.
-        if ms.is_finite() && ms > 0.0 { (ms / 1000.0) as u64 } else { 0 }
+        if ms.is_finite() && ms > 0.0 {
+            (ms / 1000.0) as u64
+        } else {
+            0
+        }
     }
 }
 
@@ -587,10 +746,17 @@ pub fn now_iso() -> String {
 pub fn civil_from_days(z: i64) -> (i64, u32, u32) {
     use chrono::Datelike;
     let (cycles, rest) = (z.div_euclid(146_097), z.rem_euclid(146_097));
-    match i32::try_from(rest + 719_163).ok().and_then(chrono::NaiveDate::from_num_days_from_ce_opt) {
+    match i32::try_from(rest + 719_163)
+        .ok()
+        .and_then(chrono::NaiveDate::from_num_days_from_ce_opt)
+    {
         Some(d) => {
             let y = i128::from(d.year()) + i128::from(cycles) * 400;
-            (i64::try_from(y).unwrap_or(if y < 0 { i64::MIN } else { i64::MAX }), d.month(), d.day())
+            (
+                i64::try_from(y).unwrap_or(if y < 0 { i64::MIN } else { i64::MAX }),
+                d.month(),
+                d.day(),
+            )
         }
         // Unreachable: `rest + 719_163` is 719_163..865_259, always a valid CE day.
         None => (1970, 1, 1),
@@ -599,19 +765,28 @@ pub fn civil_from_days(z: i64) -> (i64, u32, u32) {
 
 /// Story given in params (`"story": "body"` / `{"part": 3}`), else the caret's.
 pub fn story_param(s: &Session, v: &Value) -> StoryRef {
-    v.get("story").and_then(|x| serde_json::from_value(x.clone()).ok()).unwrap_or(s.sel.focus.story)
+    v.get("story")
+        .and_then(|x| serde_json::from_value(x.clone()).ok())
+        .unwrap_or(s.sel.focus.story)
 }
 
 /// The language (`w:lang`) of a paragraph's text: that of its first run with text (else of the
 /// paragraph mark), through styles and the document defaults. Sorting and number parsing follow it.
 pub fn para_lang(doc: &ew_doc::Document, p: &ew_doc::Paragraph) -> Option<String> {
-    let run = p.runs.iter().find(|r| r.len > 0).map(|r| &r.props).unwrap_or(&p.mark);
+    let run = p
+        .runs
+        .iter()
+        .find(|r| r.len > 0)
+        .map(|r| &r.props)
+        .unwrap_or(&p.mark);
     doc.styles.resolve_char(p.props.style.as_deref(), run).lang
 }
 
 /// The document's default text language (`w:docDefaults`, the Normal style).
 pub fn doc_lang(doc: &ew_doc::Document) -> Option<String> {
-    doc.styles.resolve_char(None, &ew_doc::CharProps::default()).lang
+    doc.styles
+        .resolve_char(None, &ew_doc::CharProps::default())
+        .lang
 }
 
 /// The language of text that names none: the document's default, else the editing language (a
@@ -642,7 +817,10 @@ mod iso_tests {
         // Year 10000 is still inside chrono's range: a plain zero-padded year, no leading `+`.
         assert_eq!(iso_from_unix_secs(253_402_300_800), "10000-01-01T00:00:00Z");
         // Past chrono's range, keep the proleptic Gregorian date instead of the Unix epoch.
-        assert_eq!(iso_from_unix_secs(10_000_000_000_000), "318857-05-20T17:46:40Z");
+        assert_eq!(
+            iso_from_unix_secs(10_000_000_000_000),
+            "318857-05-20T17:46:40Z"
+        );
     }
 
     #[test]

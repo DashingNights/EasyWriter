@@ -79,13 +79,66 @@ pub fn script_fallbacks(c: char) -> &'static [&'static str] {
         return COLOR_EMOJI;
     }
     match c.script() {
-        Script::Myanmar => &["Myanmar Text", "Noto Sans Myanmar", "Padauk", "Pyidaungsu", "Noto Serif Myanmar", "Myanmar Sangam MN", "Myanmar MN"],
-        Script::Khmer => &["Leelawadee UI", "Khmer UI", "Noto Sans Khmer", "Noto Serif Khmer", "Khmer OS", "Khmer Sangam MN", "Khmer MN"],
-        Script::Devanagari => &["Nirmala UI", "Mangal", "Kohinoor Devanagari", "Noto Sans Devanagari", "Noto Serif Devanagari", "Lohit Devanagari"],
-        Script::Bengali => &["Nirmala UI", "Vrinda", "Kohinoor Bangla", "Noto Sans Bengali", "Noto Serif Bengali", "Lohit Bengali"],
-        Script::Thai => &["Leelawadee UI", "Leelawadee", "Tahoma", "Thonburi", "Noto Sans Thai", "Noto Serif Thai"],
-        Script::Lao => &["Leelawadee UI", "Lao UI", "Noto Sans Lao", "Noto Serif Lao", "Lao Sangam MN"],
-        Script::Tamil | Script::Telugu | Script::Kannada | Script::Malayalam | Script::Gujarati | Script::Gurmukhi | Script::Oriya => &["Nirmala UI"],
+        Script::Myanmar => &[
+            "Myanmar Text",
+            "Noto Sans Myanmar",
+            "Padauk",
+            "Pyidaungsu",
+            "Noto Serif Myanmar",
+            "Myanmar Sangam MN",
+            "Myanmar MN",
+        ],
+        Script::Khmer => &[
+            "Leelawadee UI",
+            "Khmer UI",
+            "Noto Sans Khmer",
+            "Noto Serif Khmer",
+            "Khmer OS",
+            "Khmer Sangam MN",
+            "Khmer MN",
+        ],
+        Script::Devanagari => &[
+            "Nirmala UI",
+            "Mangal",
+            "Kohinoor Devanagari",
+            "Noto Sans Devanagari",
+            "Noto Serif Devanagari",
+            "Lohit Devanagari",
+        ],
+        Script::Bengali => &[
+            "Nirmala UI",
+            "Vrinda",
+            "Kohinoor Bangla",
+            "Noto Sans Bengali",
+            "Noto Serif Bengali",
+            "Lohit Bengali",
+        ],
+        Script::Thai => &[
+            "Leelawadee UI",
+            "Leelawadee",
+            "Tahoma",
+            "Thonburi",
+            "Noto Sans Thai",
+            "Noto Serif Thai",
+        ],
+        Script::Lao => &[
+            "Leelawadee UI",
+            "Lao UI",
+            "Noto Sans Lao",
+            "Noto Serif Lao",
+            "Lao Sangam MN",
+        ],
+        Script::Tamil
+        | Script::Telugu
+        | Script::Kannada
+        | Script::Malayalam
+        | Script::Gujarati
+        | Script::Gurmukhi
+        | Script::Oriya => &["Nirmala UI"],
+        // Word drew Hangul body text in Arial runs in Batang (scripts/word-ref/probes/complex-lists.py),
+        // where the installed order gave Malgun Gothic. Hangul is no complex script, so only the native resolver reads this
+        // row (tier 2.1), not the font scope's ranking.
+        Script::Hangul => &["Batang", "Malgun Gothic"],
         _ => &[],
     }
 }
@@ -146,7 +199,10 @@ pub fn fallback_rank(c: char, family: &str) -> usize {
     }
     if needs_layout_tables(c) {
         let name = c.script().full_name().replace('_', " ");
-        if family.to_ascii_lowercase().contains(&name.to_ascii_lowercase()) {
+        if family
+            .to_ascii_lowercase()
+            .contains(&name.to_ascii_lowercase())
+        {
             return list.len();
         }
     }
@@ -185,8 +241,14 @@ mod tests {
     fn emoji_prefer_colour_emoji_fonts() {
         for c in ['✅', '🧠', '⭐', '⌚', '🫶'] {
             assert!(is_emoji(c), "{c}");
-            assert!(fallback_rank(c, "Segoe UI Emoji") < fallback_rank(c, "Segoe UI Symbol"), "{c}");
-            assert!(fallback_rank(c, "Noto Color Emoji") < fallback_rank(c, "Noto Emoji"), "{c}");
+            assert!(
+                fallback_rank(c, "Segoe UI Emoji") < fallback_rank(c, "Segoe UI Symbol"),
+                "{c}"
+            );
+            assert!(
+                fallback_rank(c, "Noto Color Emoji") < fallback_rank(c, "Noto Emoji"),
+                "{c}"
+            );
         }
         // Text-style symbols keep the symbol fonts.
         for c in ['✔', '☺', '→', 'a', '1'] {

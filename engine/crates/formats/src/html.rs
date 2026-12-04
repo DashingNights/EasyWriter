@@ -19,7 +19,8 @@ use ew_doc::props::VAlign;
 use ew_doc::{Align, Document};
 
 use crate::model::{
-    self, Cell, FBlock, FTable, Flow, Fmt, Inline, Kind, ListInfo, Meta, Para, base64_encode, data_uri, make_img, mime_of, parse_color,
+    self, Cell, FBlock, FTable, Flow, Fmt, Inline, Kind, ListInfo, Meta, Para, base64_encode,
+    data_uri, make_img, mime_of, parse_color,
 };
 
 mod builder;

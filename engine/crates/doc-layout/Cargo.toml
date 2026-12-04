@@ -8,6 +8,9 @@ description = "EasyWriter layout: shaping, line breaking, tabs, lists, tables, p
 [lints]
 workspace = true
 
+[features]
+super-fixtures = []
+
 [dependencies]
 ew-geom = { workspace = true, features = ["image"] }
 ew-doc = { workspace = true }
@@ -16,6 +19,8 @@ ew-proof = { workspace = true }
 ew-metafile = { workspace = true }
 # The display list's types and the painter (P6): this crate builds the lists, the scene crate paints them.
 ew-scene = { workspace = true }
+# A document's Super chart: its layout and drawing, in the paper's light theme (docs/plans/charts/one-model.md, "Drawing").
+ew-chart = { workspace = true }
 # EasyWriter: the OS/2 Windows metrics of East Asian fonts (para/builder.rs, `word_line`).
 skrifa = { workspace = true }
 kurbo = { workspace = true }

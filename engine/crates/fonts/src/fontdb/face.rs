@@ -1,7 +1,8 @@
 use super::names::{LocalName, east_asian_font};
 use super::{
-    Arc, AtomicU32, BezPath, DrawSettings, Engine, GlyphId, Hinting, HintingInstance, HintingOptions, Location, LocationRef, MetadataProvider,
-    Ordering, OutlinePen, RwLock, Size, Target,
+    Arc, AtomicU32, BezPath, DrawSettings, Engine, GlyphId, Hinting, HintingInstance,
+    HintingOptions, Location, LocationRef, MetadataProvider, Ordering, OutlinePen, RwLock, Size,
+    Target,
 };
 
 /// The family used when a requested family is unknown (the UI sans).
@@ -42,9 +43,27 @@ pub(super) enum FontBytes {
     Owned(Arc<Vec<u8>>),
 }
 
+/// Where a face came from (docs/plans/engine/font-resolution.md, "The invariant"). Built-in, user and installed faces are
+/// the installed set a lookup's answer may depend on; fetched and embedded faces are given.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// Compiled in ([`bundled`] and the craft fonts), or on the web the bundled files its host adds.
+    BuiltIn,
+    /// A font the user added, stored in Super's own font folder.
+    User,
+    /// An installed font the font folder scan cataloged.
+    Installed,
+    /// A catalogue file the font service fetched ([`FontDb::add_font`](super::FontDb::add_font)).
+    Fetched,
+    /// A document's own font ([`FontDb::add_document_fonts`](super::FontDb::add_document_fonts)).
+    Embedded,
+}
+
 /// One loaded font face.
 pub struct FontFace {
     pub(super) id: u32,
+    /// Where it came from, set by the path that added it.
+    pub source: Source,
     /// Typographic family name (e.g. "Source Sans 3").
     pub family: String,
     /// Typographic style name (e.g. "Semibold", "Italic").
@@ -141,10 +160,16 @@ impl FaceRef {
     pub fn of(face: &Arc<FontFace>) -> FaceRef {
         static LEAKED: RwLock<Vec<Option<&FontFace>>> = RwLock::new(Vec::new());
         let id = face.id as usize;
-        if let Some(Some(f)) = LEAKED.read().unwrap_or_else(std::sync::PoisonError::into_inner).get(id) {
+        if let Some(Some(f)) = LEAKED
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(id)
+        {
             return FaceRef(f);
         }
-        let mut w = LEAKED.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut w = LEAKED
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if w.len() <= id {
             w.resize(id + 1, None);
         }
@@ -218,12 +243,20 @@ impl FontFace {
     /// turns hinting off.
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn count_hinted(&self, slow: bool) -> bool {
-        let draws = self.hint_draws.fetch_add(1, Ordering::Relaxed).saturating_add(1);
+        let draws = self
+            .hint_draws
+            .fetch_add(1, Ordering::Relaxed)
+            .saturating_add(1);
         if !slow {
             return false;
         }
-        let slow = self.hint_slow.fetch_add(1, Ordering::Relaxed).saturating_add(1);
-        slow >= MIN_HINT_STRIKES && slow.saturating_mul(HINT_SLOW_RATIO) >= draws && !self.hinting_off.swap(true, Ordering::Relaxed)
+        let slow = self
+            .hint_slow
+            .fetch_add(1, Ordering::Relaxed)
+            .saturating_add(1);
+        slow >= MIN_HINT_STRIKES
+            && slow.saturating_mul(HINT_SLOW_RATIO) >= draws
+            && !self.hinting_off.swap(true, Ordering::Relaxed)
     }
     /// Glyph `gid`'s outline in font units, y-down (flipped), uncached: for faces the database
     /// doesn't keep (font list previews); others go through [`FontDb::outline`]'s cache.
@@ -237,27 +270,49 @@ impl FontFace {
         (!pen.over).then_some(pen.path)
     }
     pub(super) fn draw_outline(&self, gid: u32, max_elements: usize) -> FlipPen {
-        let mut pen = FlipPen { path: BezPath::new(), room: max_elements, over: false, hinted: false };
+        let mut pen = FlipPen {
+            path: BezPath::new(),
+            room: max_elements,
+            over: false,
+            hinted: false,
+        };
         if let Some(f) = self.skrifa()
             && let Some(g) = f.outline_glyphs().get(GlyphId::new(gid))
         {
-            let hinter =
-                self.hinter().filter(|_| !self.hinting_off.load(Ordering::Relaxed) && g.draw_memory_size(Hinting::Embedded) <= MAX_HINT_GLYPH_BYTES);
+            let hinter = self.hinter().filter(|_| {
+                !self.hinting_off.load(Ordering::Relaxed)
+                    && g.draw_memory_size(Hinting::Embedded) <= MAX_HINT_GLYPH_BYTES
+            });
             #[cfg(not(target_arch = "wasm32"))]
             let started = std::time::Instant::now();
-            let settings = hinter.map_or_else(|| DrawSettings::unhinted(Size::unscaled(), self.location()), |h| DrawSettings::hinted(h, false));
+            let settings = hinter.map_or_else(
+                || DrawSettings::unhinted(Size::unscaled(), self.location()),
+                |h| DrawSettings::hinted(h, false),
+            );
             pen.hinted = hinter.is_some();
             let mut drawn = g.draw(settings, &mut pen);
             #[cfg(not(target_arch = "wasm32"))]
             if hinter.is_some() && self.count_hinted(started.elapsed() > self.hint_strike) {
-                log::warn!("Hinting glyph {gid} in {:?} took {:?}: drawing the face unhinted", self.family, started.elapsed());
+                log::warn!(
+                    "Hinting glyph {gid} in {:?} took {:?}: drawing the face unhinted",
+                    self.family,
+                    started.elapsed()
+                );
             }
             // A draw that was hinted when hinting went off (by itself, or by another thread's draw
             // meanwhile) is the kind that was slow or misassembled: draw it again unhinted, so
             // the outline cache never keeps it (#3692).
             if pen.hinted && self.hinting_off.load(Ordering::Relaxed) {
-                pen = FlipPen { path: BezPath::new(), room: max_elements, over: false, hinted: false };
-                drawn = g.draw(DrawSettings::unhinted(Size::unscaled(), self.location()), &mut pen);
+                pen = FlipPen {
+                    path: BezPath::new(),
+                    room: max_elements,
+                    over: false,
+                    hinted: false,
+                };
+                drawn = g.draw(
+                    DrawSettings::unhinted(Size::unscaled(), self.location()),
+                    &mut pen,
+                );
             }
             if let Err(e) = drawn {
                 log::warn!("Cannot draw glyph {gid} in {:?}: {e}", self.family);
@@ -277,9 +332,19 @@ impl FontFace {
                 if !outlines.require_interpreter() {
                     return None;
                 }
-                let zones = f.maxp().ok().map(|m| (m.max_twilight_points().unwrap_or(0), m.max_stack_elements().unwrap_or(0)));
-                if !zones.is_some_and(|(twilight, stack)| twilight <= MAX_HINT_TWILIGHT && stack <= MAX_HINT_STACK) {
-                    log::warn!("{:?} asks for hinting zones of {zones:?}: drawing it unhinted", self.family);
+                let zones = f.maxp().ok().map(|m| {
+                    (
+                        m.max_twilight_points().unwrap_or(0),
+                        m.max_stack_elements().unwrap_or(0),
+                    )
+                });
+                if !zones.is_some_and(|(twilight, stack)| {
+                    twilight <= MAX_HINT_TWILIGHT && stack <= MAX_HINT_STACK
+                }) {
+                    log::warn!(
+                        "{:?} asks for hinting zones of {zones:?}: drawing it unhinted",
+                        self.family
+                    );
                     return None;
                 }
                 // At UPEM pixels, hinted coordinates remain in font units. This
@@ -288,9 +353,17 @@ impl FontFace {
                     &outlines,
                     Size::new(self.upem as f32),
                     self.location(),
-                    HintingOptions { engine: Engine::Interpreter, target: Target::Mono },
+                    HintingOptions {
+                        engine: Engine::Interpreter,
+                        target: Target::Mono,
+                    },
                 )
-                .map_err(|e| log::warn!("Cannot initialize outline interpreter for {:?}: {e}", self.family))
+                .map_err(|e| {
+                    log::warn!(
+                        "Cannot initialize outline interpreter for {:?}: {e}",
+                        self.family
+                    )
+                })
                 .ok()
             })
             .as_ref()
@@ -299,8 +372,14 @@ impl FontFace {
     pub fn named(&self, family: &str) -> bool {
         self.family.eq_ignore_ascii_case(family)
             || self.legacy_family.eq_ignore_ascii_case(family)
-            || self.full_name.as_ref().is_some_and(|n| n.eq_ignore_ascii_case(family))
-            || self.postscript.as_ref().is_some_and(|n| n.eq_ignore_ascii_case(family))
+            || self
+                .full_name
+                .as_ref()
+                .is_some_and(|n| n.eq_ignore_ascii_case(family))
+            || self
+                .postscript
+                .as_ref()
+                .is_some_and(|n| n.eq_ignore_ascii_case(family))
     }
     /// Does the face map `c` to a glyph?
     pub fn covers(&self, c: char) -> bool {
@@ -337,8 +416,14 @@ impl FontFace {
     }
     /// Every mapped character and its glyph id, sorted by code point (the Glyphs panel).
     pub fn chars(&self) -> Vec<(char, u32)> {
-        let Some(f) = self.skrifa() else { return vec![] };
-        let mut v: Vec<(char, u32)> = f.charmap().mappings().filter_map(|(cp, g)| char::from_u32(cp).map(|c| (c, g.to_u32()))).collect();
+        let Some(f) = self.skrifa() else {
+            return vec![];
+        };
+        let mut v: Vec<(char, u32)> = f
+            .charmap()
+            .mappings()
+            .filter_map(|(cp, g)| char::from_u32(cp).map(|c| (c, g.to_u32())))
+            .collect();
         v.sort_unstable_by_key(|x| x.0);
         v.dedup_by_key(|x| x.0);
         v
@@ -346,13 +431,19 @@ impl FontFace {
     /// Advance width of glyph `gid` in font units.
     pub fn advance(&self, gid: u32) -> f64 {
         self.skrifa()
-            .and_then(|f| f.glyph_metrics(Size::unscaled(), self.location()).advance_width(GlyphId::new(gid)))
+            .and_then(|f| {
+                f.glyph_metrics(Size::unscaled(), self.location())
+                    .advance_width(GlyphId::new(gid))
+            })
             .map(|a| a as f64)
             .unwrap_or(self.upem * 0.5)
     }
     /// Glyph id for `c` (0 = .notdef).
     pub fn glyph_for(&self, c: char) -> u32 {
-        self.skrifa().and_then(|f| f.charmap().map(c)).map(|g| g.to_u32()).unwrap_or(0)
+        self.skrifa()
+            .and_then(|f| f.charmap().map(c))
+            .map(|g| g.to_u32())
+            .unwrap_or(0)
     }
     /// Is this an East Asian (Chinese, Japanese or Korean) font? Its OS/2 code pages say so
     /// (Shift-JIS, GB2312, Wansung, Big5, Johab), or, without them, it maps common ideographs.
@@ -405,12 +496,17 @@ impl OutlinePen for FlipPen {
     }
     fn quad_to(&mut self, cx0: f32, cy0: f32, x: f32, y: f32) {
         if self.take() {
-            self.path.quad_to((cx0 as f64, -cy0 as f64), (x as f64, -y as f64));
+            self.path
+                .quad_to((cx0 as f64, -cy0 as f64), (x as f64, -y as f64));
         }
     }
     fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
         if self.take() {
-            self.path.curve_to((cx0 as f64, -cy0 as f64), (cx1 as f64, -cy1 as f64), (x as f64, -y as f64));
+            self.path.curve_to(
+                (cx0 as f64, -cy0 as f64),
+                (cx1 as f64, -cy1 as f64),
+                (x as f64, -y as f64),
+            );
         }
     }
     fn close(&mut self) {

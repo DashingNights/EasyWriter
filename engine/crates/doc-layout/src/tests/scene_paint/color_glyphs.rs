@@ -21,10 +21,18 @@ fn colourful(p: [u8; 4]) -> bool {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn emoji_are_drawn_in_colour() {
-    let Some((img, boxes)) = emoji_page(&RenderOptions::default()) else { return };
+    let Some((img, boxes)) = emoji_page(&RenderOptions::default()) else {
+        return;
+    };
     for (x0, y0, x1, y1) in boxes {
-        let n = (x0..x1).flat_map(|x| (y0..y1).map(move |y| (x, y))).filter(|(x, y)| colourful(img.pixel(*x, *y))).count();
-        assert!(n > 20, "only {n} coloured pixels in emoji box {x0},{y0}..{x1},{y1}");
+        let n = (x0..x1)
+            .flat_map(|x| (y0..y1).map(move |y| (x, y)))
+            .filter(|(x, y)| colourful(img.pixel(*x, *y)))
+            .count();
+        assert!(
+            n > 20,
+            "only {n} coloured pixels in emoji box {x0},{y0}..{x1},{y1}"
+        );
     }
 }
 
@@ -33,11 +41,23 @@ fn emoji_are_drawn_in_colour() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn emoji_with_text_effects_stay_drawn() {
-    let cp = ew_doc::CharProps { outline: Some(true), shadow: Some(true), ..Default::default() };
-    let Some((img, boxes)) = emoji_page_with(&RenderOptions::default(), cp) else { return };
+    let cp = ew_doc::CharProps {
+        outline: Some(true),
+        shadow: Some(true),
+        ..Default::default()
+    };
+    let Some((img, boxes)) = emoji_page_with(&RenderOptions::default(), cp) else {
+        return;
+    };
     for (x0, y0, x1, y1) in boxes {
-        let n = (x0..x1).flat_map(|x| (y0..y1).map(move |y| (x, y))).filter(|(x, y)| colourful(img.pixel(*x, *y))).count();
-        assert!(n > 20, "only {n} coloured pixels in emoji box {x0},{y0}..{x1},{y1}");
+        let n = (x0..x1)
+            .flat_map(|x| (y0..y1).map(move |y| (x, y)))
+            .filter(|(x, y)| colourful(img.pixel(*x, *y)))
+            .count();
+        assert!(
+            n > 20,
+            "only {n} coloured pixels in emoji box {x0},{y0}..{x1},{y1}"
+        );
     }
 }
 
@@ -47,20 +67,40 @@ fn emoji_with_text_effects_stay_drawn() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn emoji_keep_their_colours_on_a_dark_page() {
-    let Some((light, boxes)) = emoji_page(&RenderOptions::default()) else { return };
-    let Some((dark, _)) = emoji_page(&RenderOptions { paint: PaintOptions { dark: true, ..Default::default() }, ..Default::default() }) else { return };
+    let Some((light, boxes)) = emoji_page(&RenderOptions::default()) else {
+        return;
+    };
+    let Some((dark, _)) = emoji_page(&RenderOptions {
+        paint: PaintOptions {
+            dark: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    }) else {
+        return;
+    };
     for (x0, y0, x1, y1) in boxes {
-        let inside = |x: u32, y: u32| (x - 1..=x + 1).all(|i| (y - 1..=y + 1).all(|j| colourful(light.pixel(i, j))));
+        let inside = |x: u32, y: u32| {
+            (x - 1..=x + 1).all(|i| (y - 1..=y + 1).all(|j| colourful(light.pixel(i, j))))
+        };
         let mut n = 0;
-        for (x, y) in (x0 + 1..x1.saturating_sub(1)).flat_map(|x| (y0 + 1..y1.saturating_sub(1)).map(move |y| (x, y))) {
+        for (x, y) in (x0 + 1..x1.saturating_sub(1))
+            .flat_map(|x| (y0 + 1..y1.saturating_sub(1)).map(move |y| (x, y)))
+        {
             if !inside(x, y) {
                 continue;
             }
             let (l, d) = (light.pixel(x, y), dark.pixel(x, y));
-            assert!(l.iter().zip(d).all(|(a, b)| a.abs_diff(b) <= 2), "emoji pixel {x},{y} changed on a dark page: {l:?} → {d:?}");
+            assert!(
+                l.iter().zip(d).all(|(a, b)| a.abs_diff(b) <= 2),
+                "emoji pixel {x},{y} changed on a dark page: {l:?} → {d:?}"
+            );
             n += 1;
         }
-        assert!(n > 10, "only {n} pixels well inside emoji box {x0},{y0}..{x1},{y1}");
+        assert!(
+            n > 10,
+            "only {n} pixels well inside emoji box {x0},{y0}..{x1},{y1}"
+        );
     }
 }
 
@@ -73,25 +113,40 @@ fn emoji_page(opts: &RenderOptions) -> Option<(Rendered, Vec<(u32, u32, u32, u32
 
 /// [`emoji_page`] with the text formatted `cp`.
 #[cfg(not(target_arch = "wasm32"))]
-fn emoji_page_with(opts: &RenderOptions, cp: ew_doc::CharProps) -> Option<(Rendered, Vec<(u32, u32, u32, u32)>)> {
-    let has_colour_font = FontDb::global().fallback_for('🧠', u32::MAX).is_some_and(|f| COLOR_EMOJI.contains(&f.family.as_str()));
+fn emoji_page_with(
+    opts: &RenderOptions,
+    cp: ew_doc::CharProps,
+) -> Option<(Rendered, Vec<(u32, u32, u32, u32)>)> {
+    let has_colour_font = FontDb::global()
+        .fallback_for('🧠', u32::MAX)
+        .is_some_and(|f| COLOR_EMOJI.contains(&f.family.as_str()));
     if !has_colour_font {
         eprintln!("skipped: no colour emoji font installed");
         return None;
     }
     let mut d = Document::from_text("x");
-    d.body = vec![ew_doc::para_block(ew_doc::Paragraph::with_text("Emoji test: 🧠 brain, ✅ check.", cp))];
+    d.body = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+        "Emoji test: 🧠 brain, ✅ check.",
+        cp,
+    ))];
     let l = layout(&d, &mut LayoutCache::new(), &LayoutOptions::default());
     let page = &l.pages[0];
     let scale = 2.0;
     let img = render_page(&d, page, scale, opts);
     let mut boxes = vec![];
     for it in page_display(&d, page, &DisplayOptions::default()) {
-        if let Draw::Glyphs { face, size, glyphs, .. } = it
+        if let Draw::Glyphs {
+            face, size, glyphs, ..
+        } = it
             && COLOR_EMOJI.contains(&face.family.as_str())
         {
             for (_, x, y) in glyphs {
-                boxes.push((((x * scale) as u32), ((y - size) * scale) as u32, ((x + size) * scale) as u32, (y * scale) as u32));
+                boxes.push((
+                    ((x * scale) as u32),
+                    ((y - size) * scale) as u32,
+                    ((x + size) * scale) as u32,
+                    (y * scale) as u32,
+                ));
             }
         }
     }

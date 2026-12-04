@@ -158,8 +158,9 @@ const MATH_ALIASES: &[(&str, char)] = &[
 
 /// Operator names written upright in both formats.
 const MATH_FUNCTIONS: &[&str] = &[
-    "sin", "cos", "tan", "cot", "sec", "csc", "arcsin", "arccos", "arctan", "sinh", "cosh", "tanh", "coth", "log", "ln", "lg", "exp", "lim",
-    "liminf", "limsup", "min", "max", "sup", "inf", "det", "dim", "gcd", "deg", "arg", "ker", "Pr", "hom",
+    "sin", "cos", "tan", "cot", "sec", "csc", "arcsin", "arccos", "arctan", "sinh", "cosh", "tanh",
+    "coth", "log", "ln", "lg", "exp", "lim", "liminf", "limsup", "min", "max", "sup", "inf", "det",
+    "dim", "gcd", "deg", "arg", "ker", "Pr", "hom",
 ];
 
 /// Control words an exported equation may carry besides the symbols and functions above (font
@@ -194,7 +195,16 @@ fn known_math_command(name: &str) -> bool {
 }
 
 fn math_symbol(name: &str) -> Option<char> {
-    MATH_SYMBOLS.iter().find(|(_, n)| *n == name).map(|(c, _)| *c).or_else(|| MATH_ALIASES.iter().find(|(n, _)| *n == name).map(|(_, c)| *c))
+    MATH_SYMBOLS
+        .iter()
+        .find(|(_, n)| *n == name)
+        .map(|(c, _)| *c)
+        .or_else(|| {
+            MATH_ALIASES
+                .iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, c)| *c)
+        })
 }
 
 /// For every `l` in `chars`, the index of the `r` that closes it, found in one stack pass.
@@ -217,9 +227,20 @@ pub(super) fn closers(chars: &[char], l: char, r: char) -> Vec<Option<usize>> {
 }
 
 /// The balanced group opening at `open` (see [`closers`]): its content and the index after it.
-pub(super) fn balanced(chars: &[char], closers: &[Option<usize>], open: usize) -> Option<(String, usize)> {
+pub(super) fn balanced(
+    chars: &[char],
+    closers: &[Option<usize>],
+    open: usize,
+) -> Option<(String, usize)> {
     let close = (*closers.get(open)?)?;
-    Some((chars.get(open + 1..close).unwrap_or_default().iter().collect(), close + 1))
+    Some((
+        chars
+            .get(open + 1..close)
+            .unwrap_or_default()
+            .iter()
+            .collect(),
+        close + 1,
+    ))
 }
 
 /// A linear-format equation as LaTeX math.
@@ -232,7 +253,13 @@ fn linear_to_latex_at(linear: &str, depth: usize) -> String {
     let parens = closers(&chars, '(', ')');
     let mut o = String::new();
     let mut i = 0;
-    let sub = |s: &str| if depth < MAX_NEST { linear_to_latex_at(s, depth + 1) } else { escape_math_text(s) };
+    let sub = |s: &str| {
+        if depth < MAX_NEST {
+            linear_to_latex_at(s, depth + 1)
+        } else {
+            escape_math_text(s)
+        }
+    };
     while let Some(&c) = chars.get(i) {
         // (a)/(b) → \frac{a}{b}
         // (The `/` is looked for before the group is copied out: copying every group of a deeply
@@ -267,7 +294,9 @@ fn linear_to_latex_at(linear: &str, depth: usize) -> String {
                 match balanced(&chars, &parens, i + 1) {
                     Some((inner, end)) => {
                         match inner.split_once('&') {
-                            Some((n, x)) => o.push_str(&format!("\\sqrt[{}]{{{}}}", sub(n), sub(x))),
+                            Some((n, x)) => {
+                                o.push_str(&format!("\\sqrt[{}]{{{}}}", sub(n), sub(x)))
+                            }
                             None => o.push_str(&format!("\\sqrt{{{}}}", sub(&inner))),
                         }
                         i = end;
@@ -281,7 +310,11 @@ fn linear_to_latex_at(linear: &str, depth: usize) -> String {
             }
             '\\' => {
                 // Linear format control words (`\alpha`) are LaTeX's too.
-                let name: String = chars.iter().skip(i + 1).take_while(|c| c.is_ascii_alphabetic()).collect();
+                let name: String = chars
+                    .iter()
+                    .skip(i + 1)
+                    .take_while(|c| c.is_ascii_alphabetic())
+                    .collect();
                 if name.is_empty() {
                     o.push_str("\\backslash ");
                     i += 1;
@@ -327,7 +360,10 @@ fn linear_to_latex_at(linear: &str, depth: usize) -> String {
 
 fn escape_math_text(s: &str) -> String {
     let mut o = String::new();
-    for c in s.chars().filter(|c| !matches!(c, '{' | '}' | '\\' | '$' | '%' | '#' | '&') && !c.is_control()) {
+    for c in s
+        .chars()
+        .filter(|c| !matches!(c, '{' | '}' | '\\' | '$' | '%' | '#' | '&') && !c.is_control())
+    {
         // Never `^^` (see `linear_to_latex_at`).
         if c == '^' && o.ends_with('^') {
             continue;
@@ -362,7 +398,11 @@ fn math_tokens(src: &str) -> Vec<MTok> {
     while let Some(&c) = chars.get(i) {
         match c {
             '\\' => {
-                let name: String = chars.iter().skip(i + 1).take_while(|c| c.is_ascii_alphabetic()).collect();
+                let name: String = chars
+                    .iter()
+                    .skip(i + 1)
+                    .take_while(|c| c.is_ascii_alphabetic())
+                    .collect();
                 if name.is_empty() {
                     if let Some(&n) = chars.get(i + 1) {
                         out.push(MTok::Cmd(n.to_string()));
@@ -445,7 +485,11 @@ fn math_opt(t: &[MTok], pos: &mut usize, depth: usize) -> Option<String> {
 /// Parenthesise a fraction part or script unless it is a single symbol.
 fn wrap_part(s: &str) -> String {
     let s = s.trim();
-    if s.chars().count() == 1 || (!s.is_empty() && s.chars().all(|c| c.is_ascii_digit())) { s.to_string() } else { format!("({s})") }
+    if s.chars().count() == 1 || (!s.is_empty() && s.chars().all(|c| c.is_ascii_digit())) {
+        s.to_string()
+    } else {
+        format!("({s})")
+    }
 }
 
 fn math_seq(t: &[MTok], pos: &mut usize, depth: usize, in_opt: bool) -> String {
@@ -469,7 +513,11 @@ fn math_seq(t: &[MTok], pos: &mut usize, depth: usize, in_opt: bool) -> String {
             MTok::Char('^') | MTok::Char('_') => {
                 let c = if *tok == MTok::Char('^') { '^' } else { '_' };
                 *pos += 1;
-                let a = if depth < MAX_NEST { math_arg(t, pos, depth) } else { String::new() };
+                let a = if depth < MAX_NEST {
+                    math_arg(t, pos, depth)
+                } else {
+                    String::new()
+                };
                 o.push(c);
                 o.push_str(&wrap_part(&a));
                 continue;
@@ -502,20 +550,27 @@ fn math_seq(t: &[MTok], pos: &mut usize, depth: usize, in_opt: bool) -> String {
                             None => o.push_str(&format!("√({a})")),
                         }
                     }
-                    "left" | "right" | "big" | "Big" | "bigg" | "Bigg" | "bigl" | "bigr" | "Bigl" | "Bigr" | "middle" => {
+                    "left" | "right" | "big" | "Big" | "bigg" | "Bigg" | "bigl" | "bigr"
+                    | "Bigl" | "Bigr" | "middle" => {
                         // Keep the delimiter, drop the sizing; `\left.` is no delimiter.
                         if t.get(*pos) == Some(&MTok::Char('.')) {
                             *pos += 1;
                         }
                     }
-                    "text" | "textrm" | "textit" | "textbf" | "mathrm" | "mathit" | "mathbf" | "mathsf" | "mathtt" | "mathcal" | "mathbb"
-                    | "mathfrak" | "boldsymbol" | "bm" | "pmb" | "operatorname" | "mbox" | "hbox" | "displaystyle" | "textstyle" | "scriptstyle" => {
-                        if t.get(*pos) == Some(&MTok::Open) || !matches!(name, "displaystyle" | "textstyle" | "scriptstyle") {
+                    "text" | "textrm" | "textit" | "textbf" | "mathrm" | "mathit" | "mathbf"
+                    | "mathsf" | "mathtt" | "mathcal" | "mathbb" | "mathfrak" | "boldsymbol"
+                    | "bm" | "pmb" | "operatorname" | "mbox" | "hbox" | "displaystyle"
+                    | "textstyle" | "scriptstyle" => {
+                        if t.get(*pos) == Some(&MTok::Open)
+                            || !matches!(name, "displaystyle" | "textstyle" | "scriptstyle")
+                        {
                             let a = math_arg(t, pos, depth);
                             o.push_str(&a);
                         }
                     }
-                    "overline" | "bar" => o.push_str(&format!("{}¯", wrap_part(&math_arg(t, pos, depth)))),
+                    "overline" | "bar" => {
+                        o.push_str(&format!("{}¯", wrap_part(&math_arg(t, pos, depth))))
+                    }
                     "hat" | "widehat" => o.push_str(&format!("{}̂", math_arg(t, pos, depth))),
                     "tilde" | "widetilde" => o.push_str(&format!("{}̃", math_arg(t, pos, depth))),
                     "vec" => o.push_str(&format!("{}⃗", math_arg(t, pos, depth))),
@@ -537,7 +592,9 @@ fn math_seq(t: &[MTok], pos: &mut usize, depth: usize, in_opt: bool) -> String {
                             let _ = math_opt(t, pos, depth);
                         }
                     }
-                    "," | ";" | ":" | "quad" | "qquad" | " " | "enspace" | "thinspace" => o.push(' '),
+                    "," | ";" | ":" | "quad" | "qquad" | " " | "enspace" | "thinspace" => {
+                        o.push(' ')
+                    }
                     "!" | "limits" | "nolimits" | "nonumber" | "notag" => {}
                     "\\" | "cr" => o.push(' '),
                     "{" | "}" | "%" | "#" | "&" | "$" | "_" => o.push_str(name),

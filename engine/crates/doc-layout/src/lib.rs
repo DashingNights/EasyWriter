@@ -6,7 +6,14 @@
 //!   and footers; page-number fields.
 //! - [`display`]: a page → draw items (glyph runs, rules, fills, images) for the renderers.
 //! - [`hit`]: point ↔ position, caret geometry, line navigation, selection rectangles.
-#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unimplemented,
+    clippy::todo,
+    clippy::unreachable
+)]
 
 pub mod balloons;
 mod contour;
@@ -61,9 +68,9 @@ use boxes::{BoxInput, BoxLayout, Edges, fit_box, layout_box, push_para};
 pub use cache::LayoutCache;
 #[cfg(test)]
 use cache::Totals;
+use ctx::Ctx;
 #[cfg(test)]
 use ctx::picture_outline;
-use ctx::Ctx;
 #[cfg(test)]
 use floats::EarlyFloats;
 pub use floats::{is_floating, shape_figure_alt, stacked};
@@ -76,10 +83,10 @@ pub(crate) use notes::NOTE_SEP_W;
 #[cfg(test)]
 use notes::{NOTE_SEP, note_numbers};
 use page::item_bottom;
-#[cfg(test)]
-use pass::{Pass, layout_pass};
 use pass::{Begin, Next, Passes, walk_pass};
 pub use pass::{LineIndex, now_ms, relayout};
+#[cfg(test)]
+use pass::{Pass, layout_pass};
 pub use placed::{HfSlot, Layer, Placed, turn_point, turn_rect, unturn_point};
 
 /// How the document is viewed.
@@ -104,7 +111,9 @@ pub enum ViewMode {
 /// the saved file all see the original digits. Only ASCII digits are substituted: Arabic-Indic
 /// (U+0660–U+0669) and Extended Arabic-Indic digits (U+06F0–U+06F9, Persian/Urdu ۰۱۲۳…) always
 /// show as typed, so fonts that ligate them (e.g. the end-of-ayah mark U+06DD) keep working.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum NumeralMode {
     /// Western digits everywhere (`0123456789`); the default, today's behaviour.
@@ -149,7 +158,11 @@ impl NumeralMode {
         if self != NumeralMode::System {
             return self;
         }
-        if system_locale.is_some_and(hindi_locale) { NumeralMode::Hindi } else { NumeralMode::Arabic }
+        if system_locale.is_some_and(hindi_locale) {
+            NumeralMode::Hindi
+        } else {
+            NumeralMode::Arabic
+        }
     }
 
     /// The displayed form of `c` in a run shaped with direction `rtl`.
@@ -164,14 +177,29 @@ impl NumeralMode {
             NumeralMode::Context => rtl,
             NumeralMode::System => false,
         };
-        if hindi { if c.is_ascii_digit() { char::from_u32(0x660 + (c as u32 - '0' as u32)).unwrap_or(c) } else { c } } else { c }
+        if hindi {
+            if c.is_ascii_digit() {
+                char::from_u32(0x660 + (c as u32 - '0' as u32)).unwrap_or(c)
+            } else {
+                c
+            }
+        } else {
+            c
+        }
     }
 }
 
 /// Does locale `tag` use Hindi digits (Arabic, Persian, Urdu, Pashto, Sindhi, Kurdish)?
 fn hindi_locale(tag: &str) -> bool {
-    let lang = tag.split(['_', '-', '.', '@']).next().unwrap_or_default().to_ascii_lowercase();
-    matches!(lang.as_str(), "ar" | "fa" | "ur" | "ps" | "sd" | "ku" | "ckb")
+    let lang = tag
+        .split(['_', '-', '.', '@'])
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    matches!(
+        lang.as_str(),
+        "ar" | "fa" | "ur" | "ps" | "sd" | "ku" | "ckb"
+    )
 }
 
 #[derive(Clone, Debug)]
@@ -291,7 +319,10 @@ pub struct ProofOptions {
 
 impl Default for ProofOptions {
     fn default() -> Self {
-        ProofOptions { grammar: true, spelling: ew_proof::Options::default() }
+        ProofOptions {
+            grammar: true,
+            spelling: ew_proof::Options::default(),
+        }
     }
 }
 
@@ -301,12 +332,20 @@ impl LayoutOptions {
         if self.reader.is_some_and(|r| r.spacing) {
             return Some(2.0);
         }
-        if self.view == ViewMode::Read { self.read_line_spacing } else { None }
+        if self.view == ViewMode::Read {
+            self.read_line_spacing
+        } else {
+            None
+        }
     }
 
     /// Which tracked deletions in `story` take no space and draw nothing.
     pub fn hides_deleted(&self, story: StoryRef) -> HideDeleted {
-        if self.hide_deleted || (self.deletions_in_balloons && story == StoryRef::Body) { HideDeleted::ALL } else { self.hide_marked.clone() }
+        if self.hide_deleted || (self.deletions_in_balloons && story == StoryRef::Body) {
+            HideDeleted::ALL
+        } else {
+            self.hide_marked.clone()
+        }
     }
 }
 
@@ -324,28 +363,46 @@ pub struct HideDeleted {
 }
 
 impl HideDeleted {
-    pub const ALL: HideDeleted = HideDeleted { plain: true, moved_from: true, people: None, inserted: false };
+    pub const ALL: HideDeleted = HideDeleted {
+        plain: true,
+        moved_from: true,
+        people: None,
+        inserted: false,
+    };
     /// Original's: every insertion left out.
-    pub const ORIGINAL: HideDeleted = HideDeleted { plain: false, moved_from: false, people: None, inserted: true };
+    pub const ORIGINAL: HideDeleted = HideDeleted {
+        plain: false,
+        moved_from: false,
+        people: None,
+        inserted: true,
+    };
     /// Whether any text is left out.
     pub fn any(&self) -> bool {
         self.plain || self.moved_from || self.people.is_some() || self.inserted
     }
     /// Whether text inserted by revision `ins` and deleted by `del` (`None`: neither) is left out.
     pub fn hides_change(&self, doc: &Document, ins: Option<u32>, del: Option<u32>) -> bool {
-        if self.inserted { ins.is_some() } else { self.hides(doc, del) }
+        if self.inserted {
+            ins.is_some()
+        } else {
+            self.hides(doc, del)
+        }
     }
     /// Whether text deleted by revision `del` (`None`: not deleted) is left out.
     pub fn hides(&self, doc: &Document, del: Option<u32>) -> bool {
         let Some(r) = del else { return false };
-        (if doc.move_name(del).is_some() { self.moved_from } else { self.plain }) || !shows_author(self.people.as_deref(), doc, r)
+        (if doc.move_name(del).is_some() {
+            self.moved_from
+        } else {
+            self.plain
+        }) || !shows_author(self.people.as_deref(), doc, r)
     }
 }
 
 /// Whether revision `rev`'s changes show under Show Markup's Specific People (`people`, the reviewers shown; `None`: all).
 pub fn shows_author(people: Option<&[String]>, doc: &Document, rev: u32) -> bool {
     people.is_none_or(|p| {
-        let author = doc.revisions.get(rev as usize).map_or("", |r| r.author.as_str());
+        let author = doc.revisions.get(&rev).map_or("", |r| r.author.as_str());
         p.iter().any(|n| n == author)
     })
 }
@@ -461,7 +518,13 @@ pub(crate) fn whole(doc: &Document, cache: &mut LayoutCache, opts: &LayoutOption
 /// paused, taking in any edit to `doc` since as [`relayout`] does. The layout and the pages that draw differently: those
 /// laid out, and once it settles those the finished passes changed (page totals in headers, say). A settled layout comes
 /// back as it is.
-pub fn advance(doc: &Document, cache: &mut LayoutCache, opts: &LayoutOptions, prev: DocLayout, ms: f64) -> (DocLayout, std::ops::Range<usize>) {
+pub fn advance(
+    doc: &Document,
+    cache: &mut LayoutCache,
+    opts: &LayoutOptions,
+    prev: DocLayout,
+    ms: f64,
+) -> (DocLayout, std::ops::Range<usize>) {
     pass::progress::go_on(doc, cache, opts, prev, Some(ms))
 }
 

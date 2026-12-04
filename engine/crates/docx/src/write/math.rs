@@ -1,7 +1,8 @@
 //! [`ew_doc::math`] tree → Office Math (OMML).
 
 use ew_doc::math::{
-    Arg, BrkBin, BrkBinSub, ColJc, FracKind, LimLoc, MAX_DEPTH, MNode, MRun, MScr, MSty, Math, MathJc, MathProps, ScriptKind, parse_linear,
+    Arg, BrkBin, BrkBinSub, ColJc, FracKind, LimLoc, MAX_DEPTH, MNode, MRun, MScr, MSty, Math,
+    MathJc, MathProps, ScriptKind, parse_linear,
 };
 use ew_doc::props::Rgb;
 
@@ -43,7 +44,10 @@ pub fn write_equation(w: &mut W, linear: &str, display: bool, math: &Math, color
             w.close("m:oMathParaPr");
         }
     }
-    if !math.omml.is_empty() && math.omml.starts_with("<m:oMath") && crate::xml::parse(wrap_ns(&math.omml).as_bytes()).is_ok() {
+    if !math.omml.is_empty()
+        && math.omml.starts_with("<m:oMath")
+        && crate::xml::parse(wrap_ns(&math.omml).as_bytes()).is_ok()
+    {
         w.raw(&math.omml);
     } else {
         let parsed;
@@ -68,7 +72,9 @@ pub fn resolve_numbers(math: &Math, display: bool, counter: &mut u32) -> Option<
     if !display {
         return None;
     }
-    let [MNode::EqArr { rows }] = math.nodes.as_slice() else { return None };
+    let [MNode::EqArr { rows }] = math.nodes.as_slice() else {
+        return None;
+    };
     let mut out = rows.clone();
     let mut changed = false;
     for row in out.iter_mut() {
@@ -95,11 +101,22 @@ pub fn resolve_numbers(math: &Math, display: bool, counter: &mut u32) -> Option<
         }
         if empty {
             let n = vec![MNode::Run(MRun::new(counter.to_string()))];
-            row.push(MNode::Delim { beg: Some('('), end: Some(')'), sep: None, grow: true, shp_match: false, elems: vec![n] });
+            row.push(MNode::Delim {
+                beg: Some('('),
+                end: Some(')'),
+                sep: None,
+                grow: true,
+                shp_match: false,
+                elems: vec![n],
+            });
             changed = true;
         }
     }
-    changed.then(|| Math { nodes: vec![MNode::EqArr { rows: out }], omml: String::new(), ..math.clone() })
+    changed.then(|| Math {
+        nodes: vec![MNode::EqArr { rows: out }],
+        omml: String::new(),
+        ..math.clone()
+    })
 }
 
 /// The equation colour the kept source OMML carries, as the reader lifts it.
@@ -114,7 +131,11 @@ fn omml_color(omml: &str) -> Option<Rgb> {
 
 /// The kept XML with namespace declarations, for validating it on its own.
 fn wrap_ns(xml: &str) -> String {
-    let decl: String = crate::xml::body_ns().iter().filter(|(k, _)| k.starts_with("xmlns:")).map(|(k, v)| format!(" {k}=\"{v}\"")).collect();
+    let decl: String = crate::xml::body_ns()
+        .iter()
+        .filter(|(k, _)| k.starts_with("xmlns:"))
+        .map(|(k, v)| format!(" {k}=\"{v}\""))
+        .collect();
     format!("<w:x{decl}>{xml}</w:x>")
 }
 
@@ -137,7 +158,13 @@ pub fn math_pr(w: &mut W, m: &MathProps) {
     };
     val(w, "m:brkBinSub", sub);
     // EasyWriter engine-gaps-shapes: the rest of CT_MathPr, in its order (Equation Options).
-    let len = |v: f32| crate::units::twips(if v.is_finite() { v.clamp(0.0, 1584.0) } else { 0.0 });
+    let len = |v: f32| {
+        crate::units::twips(if v.is_finite() {
+            v.clamp(0.0, 1584.0)
+        } else {
+            0.0
+        })
+    };
     val(w, "m:smallFrac", if m.small_frac { "1" } else { "0" });
     if m.disp_def {
         w.empty("m:dispDef", &[]);
@@ -153,7 +180,12 @@ pub fn math_pr(w: &mut W, m: &MathProps) {
         MathJc::Right => "right",
     };
     val(w, "m:defJc", jc);
-    for (name, v) in [("m:preSp", m.pre_sp), ("m:postSp", m.post_sp), ("m:interSp", m.inter_sp), ("m:intraSp", m.intra_sp)] {
+    for (name, v) in [
+        ("m:preSp", m.pre_sp),
+        ("m:postSp", m.post_sp),
+        ("m:interSp", m.inter_sp),
+        ("m:intraSp", m.intra_sp),
+    ] {
         if let Some(v) = v {
             val(w, name, &len(v));
         }
@@ -161,10 +193,20 @@ pub fn math_pr(w: &mut W, m: &MathProps) {
     if m.wrap_right {
         w.empty("m:wrapRight", &[]);
     } else {
-        let indent = if m.wrap_indent.is_finite() { m.wrap_indent.clamp(0.0, 1584.0) } else { ew_doc::math::DEFAULT_WRAP_INDENT };
+        let indent = if m.wrap_indent.is_finite() {
+            m.wrap_indent.clamp(0.0, 1584.0)
+        } else {
+            ew_doc::math::DEFAULT_WRAP_INDENT
+        };
         val(w, "m:wrapIndent", &crate::units::twips(indent));
     }
-    let lim = |l: LimLoc| if l == LimLoc::UndOvr { "undOvr" } else { "subSup" };
+    let lim = |l: LimLoc| {
+        if l == LimLoc::UndOvr {
+            "undOvr"
+        } else {
+            "subSup"
+        }
+    };
     val(w, "m:intLim", lim(m.int_lim));
     val(w, "m:naryLim", lim(m.nary_lim));
     w.close("m:mathPr");
@@ -196,7 +238,10 @@ fn arg_inner(w: &mut W, a: &[MNode], depth: usize) {
 fn ctrl(w: &mut W) {
     w.open("m:ctrlPr", &[]);
     w.open("w:rPr", &[]);
-    w.empty("w:rFonts", &[("w:ascii", "Cambria Math"), ("w:hAnsi", "Cambria Math")]);
+    w.empty(
+        "w:rFonts",
+        &[("w:ascii", "Cambria Math"), ("w:hAnsi", "Cambria Math")],
+    );
     w.empty("w:i", &[]);
     w.close("w:rPr");
     w.close("m:ctrlPr");
@@ -208,7 +253,9 @@ fn char_prop(w: &mut W, name: &str, c: Option<char>) {
 }
 
 fn write_matrix(w: &mut W, n: &MNode, depth: usize) {
-    let MNode::Matrix { rows, col_jc } = n else { return };
+    let MNode::Matrix { rows, col_jc } = n else {
+        return;
+    };
     let cols = rows.iter().map(|r| r.len()).max().unwrap_or(0).max(1);
     w.open("m:m", &[]);
     w.open("m:mPr", &[]);
@@ -232,7 +279,12 @@ fn write_matrix(w: &mut W, n: &MNode, depth: usize) {
     for row in rows {
         w.open("m:mr", &[]);
         for c in 0..cols {
-            arg(w, "m:e", row.get(c).map(|v| v.as_slice()).unwrap_or(&[]), depth);
+            arg(
+                w,
+                "m:e",
+                row.get(c).map(|v| v.as_slice()).unwrap_or(&[]),
+                depth,
+            );
         }
         w.close("m:mr");
     }
@@ -240,7 +292,19 @@ fn write_matrix(w: &mut W, n: &MNode, depth: usize) {
 }
 
 fn write_nary(w: &mut W, n: &MNode, depth: usize) {
-    let MNode::Nary { chr, lim_loc, grow, sub_hide, sup_hide, sub, sup, e } = n else { return };
+    let MNode::Nary {
+        chr,
+        lim_loc,
+        grow,
+        sub_hide,
+        sup_hide,
+        sub,
+        sup,
+        e,
+    } = n
+    else {
+        return;
+    };
     w.open("m:nary", &[]);
     w.open("m:naryPr", &[]);
     if *chr != '∫' {
@@ -286,7 +350,12 @@ fn node(w: &mut W, n: &MNode, depth: usize) {
             arg(w, "m:den", den, depth);
             w.close("m:f");
         }
-        MNode::Script { kind, base, sub, sup } => {
+        MNode::Script {
+            kind,
+            base,
+            sub,
+            sup,
+        } => {
             let (el, pr) = match kind {
                 ScriptKind::Sup => ("m:sSup", "m:sSupPr"),
                 ScriptKind::Sub => ("m:sSub", "m:sSubPr"),
@@ -325,7 +394,14 @@ fn node(w: &mut W, n: &MNode, depth: usize) {
             w.close("m:rad");
         }
         MNode::Nary { .. } => write_nary(w, n, depth),
-        MNode::Delim { beg, end, sep, grow, shp_match, elems } => {
+        MNode::Delim {
+            beg,
+            end,
+            sep,
+            grow,
+            shp_match,
+            elems,
+        } => {
             w.open("m:d", &[]);
             w.open("m:dPr", &[]);
             if *beg != Some('(') {
@@ -360,7 +436,11 @@ fn node(w: &mut W, n: &MNode, depth: usize) {
             w.close("m:func");
         }
         MNode::Lim { upper, e, lim } => {
-            let (el, pr) = if *upper { ("m:limUpp", "m:limUppPr") } else { ("m:limLow", "m:limLowPr") };
+            let (el, pr) = if *upper {
+                ("m:limUpp", "m:limUppPr")
+            } else {
+                ("m:limLow", "m:limLowPr")
+            };
             w.open(el, &[]);
             w.open(pr, &[]);
             ctrl(w);
@@ -390,12 +470,19 @@ fn node(w: &mut W, n: &MNode, depth: usize) {
         MNode::BorderBox { hide, strike, e } => {
             w.open("m:borderBox", &[]);
             w.open("m:borderBoxPr", &[]);
-            for (on, name) in hide.iter().zip(["m:hideTop", "m:hideBot", "m:hideLeft", "m:hideRight"]) {
+            for (on, name) in
+                hide.iter()
+                    .zip(["m:hideTop", "m:hideBot", "m:hideLeft", "m:hideRight"])
+            {
                 if *on {
                     val(w, name, "1");
                 }
             }
-            for (on, name) in strike.iter().zip(["m:strikeH", "m:strikeV", "m:strikeBLTR", "m:strikeTLBR"]) {
+            for (on, name) in
+                strike
+                    .iter()
+                    .zip(["m:strikeH", "m:strikeV", "m:strikeBLTR", "m:strikeTLBR"])
+            {
                 if *on {
                     val(w, name, "1");
                 }
@@ -439,11 +526,21 @@ fn node(w: &mut W, n: &MNode, depth: usize) {
             w.close("m:eqArr");
         }
         MNode::Matrix { .. } => write_matrix(w, n, depth),
-        MNode::Phant { show, zero_wid, zero_asc, zero_desc, e } => {
+        MNode::Phant {
+            show,
+            zero_wid,
+            zero_asc,
+            zero_desc,
+            e,
+        } => {
             w.open("m:phant", &[]);
             w.open("m:phantPr", &[]);
             val(w, "m:show", if *show { "1" } else { "0" });
-            for (on, name) in [(*zero_wid, "m:zeroWid"), (*zero_asc, "m:zeroAsc"), (*zero_desc, "m:zeroDesc")] {
+            for (on, name) in [
+                (*zero_wid, "m:zeroWid"),
+                (*zero_asc, "m:zeroAsc"),
+                (*zero_desc, "m:zeroDesc"),
+            ] {
                 if on {
                     val(w, name, "1");
                 }
@@ -494,7 +591,11 @@ fn run(w: &mut W, r: &MRun) {
         w.close("m:rPr");
     }
     w.open("w:rPr", &[]);
-    let font = r.font.as_deref().filter(|_| r.nor).unwrap_or("Cambria Math");
+    let font = r
+        .font
+        .as_deref()
+        .filter(|_| r.nor)
+        .unwrap_or("Cambria Math");
     w.empty("w:rFonts", &[("w:ascii", font), ("w:hAnsi", font)]);
     if let Some(c) = r.color {
         w.val("w:color", &c.hex());

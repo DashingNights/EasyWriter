@@ -13,7 +13,15 @@ enum Emph {
 enum Node {
     Text(String, Fmt),
     Inl(Inline),
-    Delim { ch: char, orig: usize, left: usize, open: bool, close: bool, opens: Vec<Emph>, closes: Vec<Emph> },
+    Delim {
+        ch: char,
+        orig: usize,
+        left: usize,
+        open: bool,
+        close: bool,
+        opens: Vec<Emph>,
+        closes: Vec<Emph>,
+    },
 }
 
 fn is_punct(c: char) -> bool {
@@ -42,7 +50,13 @@ fn push_text(nodes: &mut Vec<Node>, s: &str, f: &Fmt) {
 /// The closing `]` matching the `[` at byte `open` (escapes and code spans respected). Gives up
 /// after looking `max` bytes ahead. Records in `known` every bracket pair it passes, and every `[`
 /// still open at the end of the text: a scan from one of those would take the same path.
-fn matching_bracket(s: &str, open: usize, max: usize, ticks: &Backticks, known: &mut HashMap<usize, Option<usize>>) -> Option<usize> {
+fn matching_bracket(
+    s: &str,
+    open: usize,
+    max: usize,
+    ticks: &Backticks,
+    known: &mut HashMap<usize, Option<usize>>,
+) -> Option<usize> {
     let b = s.as_bytes();
     let mut opens: Vec<usize> = Vec::new();
     let mut i = open;
@@ -53,7 +67,10 @@ fn matching_bracket(s: &str, open: usize, max: usize, ticks: &Backticks, known: 
         match c {
             b'\\' => i += 1,
             b'`' => {
-                let n = b.get(i..).map(|r| r.iter().take_while(|x| **x == b'`').count()).unwrap_or(1);
+                let n = b
+                    .get(i..)
+                    .map(|r| r.iter().take_while(|x| **x == b'`').count())
+                    .unwrap_or(1);
                 if let Some(end) = ticks.find(i + n, n) {
                     i = end + n - 1;
                 } else {
@@ -91,7 +108,10 @@ impl Backticks {
         let mut i = 0;
         while let Some(&c) = b.get(i) {
             if c == b'`' {
-                let k = b.get(i..).map(|r| r.iter().take_while(|x| **x == b'`').count()).unwrap_or(1);
+                let k = b
+                    .get(i..)
+                    .map(|r| r.iter().take_while(|x| **x == b'`').count())
+                    .unwrap_or(1);
                 runs.entry(k).or_default().push(i);
                 i += k;
             } else {
@@ -122,8 +142,11 @@ impl LinkScan<'_> {
         let close = match self.known.get(&open).copied() {
             Some(found) => found,
             None if self.budget > 0 => {
-                let found = matching_bracket(self.text, open, self.budget, self.ticks, &mut self.known);
-                self.budget = self.budget.saturating_sub(found.unwrap_or(self.text.len()).saturating_sub(open));
+                let found =
+                    matching_bracket(self.text, open, self.budget, self.ticks, &mut self.known);
+                self.budget = self
+                    .budget
+                    .saturating_sub(found.unwrap_or(self.text.len()).saturating_sub(open));
                 found
             }
             None => None,
@@ -134,21 +157,38 @@ impl LinkScan<'_> {
         let label_text = self.text.get(open + 1..close)?;
         if bytes.get(close + 1) == Some(&b'(') {
             let destination = link_dest(self.text, close + 1);
-            self.budget = self.budget.saturating_sub(destination.as_ref().map_or(self.text.len(), |d| d.1).saturating_sub(close));
+            self.budget = self.budget.saturating_sub(
+                destination
+                    .as_ref()
+                    .map_or(self.text.len(), |d| d.1)
+                    .saturating_sub(close),
+            );
             let (destination, end) = destination?;
             return Some((label_text.to_string(), Arc::from(destination), end));
         }
         // Full and shortcut reference links use definitions collected before inline parsing.
-        let (label, end) = match self.text.get(close + 1..).and_then(|rest| rest.strip_prefix('[')) {
+        let (label, end) = match self
+            .text
+            .get(close + 1..)
+            .and_then(|rest| rest.strip_prefix('['))
+        {
             Some(rest) => {
                 let shut = rest.find(']')?;
                 let inner = rest.get(..shut)?;
-                let label = if inner.trim().is_empty() { label_text } else { inner };
+                let label = if inner.trim().is_empty() {
+                    label_text
+                } else {
+                    inner
+                };
                 (label, close + 2 + shut + 1)
             }
             None => (label_text, close + 1),
         };
-        Some((label_text.to_string(), self.refs.get(&ref_label(label))?.clone(), end))
+        Some((
+            label_text.to_string(),
+            self.refs.get(&ref_label(label))?.clone(),
+            end,
+        ))
     }
 }
 
@@ -209,7 +249,11 @@ fn link_dest(s: &str, at: usize) -> Option<(String, usize)> {
         let r = s.get(i..)?;
         i += r.len() - r.trim_start().len();
     }
-    if s.get(i..)?.starts_with(')') { Some((unescape(&dest), i + 1)) } else { None }
+    if s.get(i..)?.starts_with(')') {
+        Some((unescape(&dest), i + 1))
+    } else {
+        None
+    }
 }
 
 fn unescape(s: &str) -> String {
@@ -245,7 +289,9 @@ fn tag_attr(tag: &str, name: &str) -> Option<String> {
                 let end = inner.find(q)?;
                 tag.get(off..off + end)?.to_string()
             } else {
-                let end = v.find(|c: char| c.is_whitespace() || c == '>').unwrap_or(v.len());
+                let end = v
+                    .find(|c: char| c.is_whitespace() || c == '>')
+                    .unwrap_or(v.len());
                 let off = tag.len() - v.len();
                 tag.get(off..off + end)?.to_string()
             });
@@ -255,6 +301,10 @@ fn tag_attr(tag: &str, name: &str) -> Option<String> {
     None
 }
 
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "one branch per CommonMark inline construct, in the spec's order; splitting it would hide constructs"
+)]
 fn tokenize(s: &str, base: &Fmt, depth: usize, refs: &Refs) -> Vec<Node> {
     let mut nodes: Vec<Node> = Vec::new();
     // Bytes the link and image scans below may look ahead in total. Each unmatched `[` or `![(`
@@ -262,7 +312,13 @@ fn tokenize(s: &str, base: &Fmt, depth: usize, refs: &Refs) -> Vec<Node> {
     // budget is gone, further brackets are plain text. A scan pays for what it reads; brackets an
     // earlier scan passed are looked up in `known` instead.
     let ticks = Backticks::new(s);
-    let mut links = LinkScan { text: s, refs, ticks: &ticks, known: HashMap::new(), budget: s.len().saturating_mul(8).saturating_add(8192) };
+    let mut links = LinkScan {
+        text: s,
+        refs,
+        ticks: &ticks,
+        known: HashMap::new(),
+        budget: s.len().saturating_mul(8).saturating_add(8192),
+    };
     let b = s.as_bytes();
     let mut i = 0usize;
     let mut text_start = 0usize;
@@ -299,18 +355,37 @@ fn tokenize(s: &str, base: &Fmt, depth: usize, refs: &Refs) -> Vec<Node> {
             b'*' | b'_' | b'~' => {
                 flush!();
                 let ch = c as char;
-                let n = b.get(i..).map(|r| r.iter().take_while(|x| **x == c).count()).unwrap_or(1);
-                let before = s.get(..i).and_then(|r| r.chars().next_back()).unwrap_or(' ');
+                let n = b
+                    .get(i..)
+                    .map(|r| r.iter().take_while(|x| **x == c).count())
+                    .unwrap_or(1);
+                let before = s
+                    .get(..i)
+                    .and_then(|r| r.chars().next_back())
+                    .unwrap_or(' ');
                 let after = s.get(i + n..).and_then(|r| r.chars().next()).unwrap_or(' ');
-                let lf = !after.is_whitespace() && (!is_punct(after) || before.is_whitespace() || is_punct(before));
-                let rf = !before.is_whitespace() && (!is_punct(before) || after.is_whitespace() || is_punct(after));
+                let lf = !after.is_whitespace()
+                    && (!is_punct(after) || before.is_whitespace() || is_punct(before));
+                let rf = !before.is_whitespace()
+                    && (!is_punct(before) || after.is_whitespace() || is_punct(after));
                 let (open, close) = match ch {
-                    '_' => (lf && (!rf || is_punct(before)), rf && (!lf || is_punct(after))),
+                    '_' => (
+                        lf && (!rf || is_punct(before)),
+                        rf && (!lf || is_punct(after)),
+                    ),
                     '~' if n != 2 => (false, false),
                     _ => (lf, rf),
                 };
                 if open || close {
-                    nodes.push(Node::Delim { ch, orig: n, left: n, open, close, opens: Vec::new(), closes: Vec::new() });
+                    nodes.push(Node::Delim {
+                        ch,
+                        orig: n,
+                        left: n,
+                        open,
+                        close,
+                        opens: Vec::new(),
+                        closes: Vec::new(),
+                    });
                 } else {
                     push_text(&mut nodes, s.get(i..i + n).unwrap_or(""), base);
                 }
@@ -320,13 +395,23 @@ fn tokenize(s: &str, base: &Fmt, depth: usize, refs: &Refs) -> Vec<Node> {
             b'!' | b'[' if depth < MAX_NEST => {
                 let img = c == b'!';
                 let open = if img { i + 1 } else { i };
-                let parsed = if b.get(open) == Some(&b'[') { links.parse_at(open) } else { None };
+                let parsed = if b.get(open) == Some(&b'[') {
+                    links.parse_at(open)
+                } else {
+                    None
+                };
                 match parsed {
                     Some((inner, dest, end)) if img => {
                         flush!();
                         let alt: String = parse_inlines(&inner, &Fmt::default(), depth + 1, refs)
                             .iter()
-                            .filter_map(|x| if let Inline::Text(t, _) = x { Some(t.as_str()) } else { None })
+                            .filter_map(|x| {
+                                if let Inline::Text(t, _) = x {
+                                    Some(t.as_str())
+                                } else {
+                                    None
+                                }
+                            })
                             .collect();
                         match model::data_uri(&dest).and_then(|d| make_img(d, None, None, &alt)) {
                             Some(im) => nodes.push(Node::Inl(Inline::Image(im))),
@@ -364,7 +449,10 @@ fn tokenize(s: &str, base: &Fmt, depth: usize, refs: &Refs) -> Vec<Node> {
             }
             b'&' => {
                 let rest = s.get(i..).unwrap_or("");
-                match within(rest, 33).find(';').and_then(|k| decode_entity(rest.get(1..k)?).map(|ch| (ch, k))) {
+                match within(rest, 33)
+                    .find(';')
+                    .and_then(|k| decode_entity(rest.get(1..k)?).map(|ch| (ch, k)))
+                {
                     Some((ch, k)) => {
                         flush!();
                         push_text(&mut nodes, &ch, base);
@@ -382,7 +470,11 @@ fn tokenize(s: &str, base: &Fmt, depth: usize, refs: &Refs) -> Vec<Node> {
 }
 
 fn angle_inlines(s: &str, start: usize, base: &Fmt) -> Option<(usize, Vec<Node>)> {
-    if let Some(pos) = s.get(start..).and_then(|rest| rest.strip_prefix("<!--")).and_then(|rest| rest.find("-->")) {
+    if let Some(pos) = s
+        .get(start..)
+        .and_then(|rest| rest.strip_prefix("<!--"))
+        .and_then(|rest| rest.find("-->"))
+    {
         return Some((start + 4 + pos + 3, Vec::new()));
     }
     let rest = s.get(start + 1..).unwrap_or("");
@@ -393,16 +485,26 @@ fn angle_inlines(s: &str, start: usize, base: &Fmt) -> Option<(usize, Vec<Node>)
     let mut nodes = Vec::new();
     if !inner.is_empty()
         && !inner.contains([' ', '<', '\n'])
-        && (inner.contains("://") || lower.starts_with("mailto:") || (inner.contains('@') && !inner.contains('/')))
+        && (inner.contains("://")
+            || lower.starts_with("mailto:")
+            || (inner.contains('@') && !inner.contains('/')))
     {
         let mut fmt = base.clone();
-        fmt.link = Some(if inner.contains('@') && !inner.contains(':') { format!("mailto:{inner}").into() } else { inner.into() });
+        fmt.link = Some(if inner.contains('@') && !inner.contains(':') {
+            format!("mailto:{inner}").into()
+        } else {
+            inner.into()
+        });
         push_text(&mut nodes, inner, &fmt);
         Some((end, nodes))
     } else if matches!(lower.trim_end_matches('/').trim(), "br") {
         push_text(&mut nodes, "\n", base);
         Some((end, nodes))
-    } else if lower.starts_with("a ") && rest.get(inner.len() + 1..).is_some_and(|tail| tail.to_ascii_lowercase().starts_with("</a>")) {
+    } else if lower.starts_with("a ")
+        && rest
+            .get(inner.len() + 1..)
+            .is_some_and(|tail| tail.to_ascii_lowercase().starts_with("</a>"))
+    {
         if let Some(name) = tag_attr(inner, "id").or_else(|| tag_attr(inner, "name")) {
             nodes.push(Node::Inl(Inline::Anchor(name)));
         }
@@ -414,9 +516,16 @@ fn angle_inlines(s: &str, start: usize, base: &Fmt) -> Option<(usize, Vec<Node>)
 
 fn code_span(s: &str, start: usize, base: &Fmt, ticks: &Backticks) -> (String, Fmt, usize) {
     let bytes = s.as_bytes();
-    let count = bytes.get(start..).map(|tail| tail.iter().take_while(|byte| **byte == b'`').count()).unwrap_or(1);
+    let count = bytes
+        .get(start..)
+        .map(|tail| tail.iter().take_while(|byte| **byte == b'`').count())
+        .unwrap_or(1);
     let Some(end) = ticks.find(start + count, count) else {
-        return (s.get(start..start + count).unwrap_or("").to_string(), base.clone(), start + count);
+        return (
+            s.get(start..start + count).unwrap_or("").to_string(),
+            base.clone(),
+            start + count,
+        );
     };
     let mut code = s.get(start + count..end).unwrap_or("").replace('\n', " ");
     if code.len() >= 2 && code.starts_with(' ') && code.ends_with(' ') && !code.trim().is_empty() {
@@ -449,13 +558,23 @@ fn emph_index(ch: char) -> usize {
 }
 
 /// The CommonMark "process emphasis" pass over the delimiter runs, then flattening into spans.
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "the spec's single emphasis pass, whose steps depend on each other and cannot be split"
+)]
 fn emit(mut nodes: Vec<Node>) -> Vec<Inline> {
     // Delimiter stack of node indexes; bottoms per (char, closer length % 3, closer can open).
     let mut stack: Vec<usize> = Vec::new();
     let mut bottom = [[[None::<usize>; 2]; 3]; 3];
     for c in 0..nodes.len() {
         let (ch, corig, copen, cclose) = match nodes.get(c) {
-            Some(Node::Delim { ch, orig, open, close, .. }) => (*ch, *orig, *open, *close),
+            Some(Node::Delim {
+                ch,
+                orig,
+                open,
+                close,
+                ..
+            }) => (*ch, *orig, *open, *close),
             _ => continue,
         };
         if cclose {
@@ -467,20 +586,35 @@ fn emit(mut nodes: Vec<Node>) -> Vec<Inline> {
                 if cleft == 0 {
                     break;
                 }
-                let bot = bottom.get(emph_index(ch)).and_then(|x| x.get(corig % 3)).and_then(|x| x.get(copen as usize)).copied().flatten();
+                let bot = bottom
+                    .get(emph_index(ch))
+                    .and_then(|x| x.get(corig % 3))
+                    .and_then(|x| x.get(copen as usize))
+                    .copied()
+                    .flatten();
                 let mut found = None;
                 for (k, &o) in stack.iter().enumerate().rev() {
                     if bot.is_some_and(|b| o <= b) {
                         break;
                     }
-                    if let Some(Node::Delim { ch: och, orig: oorig, left: oleft, open: oopen, close: oclose, .. }) = nodes.get(o) {
+                    if let Some(Node::Delim {
+                        ch: och,
+                        orig: oorig,
+                        left: oleft,
+                        open: oopen,
+                        close: oclose,
+                        ..
+                    }) = nodes.get(o)
+                    {
                         if *och != ch || !*oopen || *oleft == 0 {
                             continue;
                         }
                         if ch == '~' && (*oleft < 2 || cleft < 2) {
                             continue;
                         }
-                        let odd = (*oclose || copen) && (oorig + corig) % 3 == 0 && !(oorig % 3 == 0 && corig % 3 == 0);
+                        let odd = (*oclose || copen)
+                            && (oorig + corig) % 3 == 0
+                            && !(oorig % 3 == 0 && corig % 3 == 0);
                         if odd {
                             continue;
                         }
@@ -489,7 +623,11 @@ fn emit(mut nodes: Vec<Node>) -> Vec<Inline> {
                     }
                 }
                 let Some((k, o, oleft)) = found else {
-                    if let Some(slot) = bottom.get_mut(emph_index(ch)).and_then(|x| x.get_mut(corig % 3)).and_then(|x| x.get_mut(copen as usize)) {
+                    if let Some(slot) = bottom
+                        .get_mut(emph_index(ch))
+                        .and_then(|x| x.get_mut(corig % 3))
+                        .and_then(|x| x.get_mut(copen as usize))
+                    {
                         *slot = Some(c.saturating_sub(1));
                     }
                     break;
@@ -527,22 +665,23 @@ fn emit(mut nodes: Vec<Node>) -> Vec<Inline> {
     // Flatten.
     let mut out: Vec<Inline> = Vec::new();
     let (mut em, mut strong, mut strike) = (0usize, 0usize, 0usize);
-    let push = |out: &mut Vec<Inline>, t: &str, f: &Fmt, em: usize, strong: usize, strike: usize| {
-        if t.is_empty() {
-            return;
-        }
-        let mut f = f.clone();
-        f.italic |= em > 0;
-        f.bold |= strong > 0;
-        f.strike |= strike > 0;
-        if let Some(Inline::Text(pt, pf)) = out.last_mut()
-            && *pf == f
-        {
-            pt.push_str(t);
-            return;
-        }
-        out.push(Inline::Text(t.to_string(), f));
-    };
+    let push =
+        |out: &mut Vec<Inline>, t: &str, f: &Fmt, em: usize, strong: usize, strike: usize| {
+            if t.is_empty() {
+                return;
+            }
+            let mut f = f.clone();
+            f.italic |= em > 0;
+            f.bold |= strong > 0;
+            f.strike |= strike > 0;
+            if let Some(Inline::Text(pt, pf)) = out.last_mut()
+                && *pf == f
+            {
+                pt.push_str(t);
+                return;
+            }
+            out.push(Inline::Text(t.to_string(), f));
+        };
     // Delimiter literals take the formatting (link, …) of the text before them: the last text
     // node, tracked here rather than searched for backwards from every delimiter (quadratic on
     // a paragraph of delimiters).
@@ -555,7 +694,13 @@ fn emit(mut nodes: Vec<Node>) -> Vec<Inline> {
             }
             Node::Inl(Inline::Text(t, f)) => push(&mut out, t, f, em, strong, strike),
             Node::Inl(other) => out.push(other.clone()),
-            Node::Delim { ch, left, opens, closes, .. } => {
+            Node::Delim {
+                ch,
+                left,
+                opens,
+                closes,
+                ..
+            } => {
                 for e in closes {
                     match e {
                         Emph::Em => em = em.saturating_sub(1),
@@ -565,7 +710,12 @@ fn emit(mut nodes: Vec<Node>) -> Vec<Inline> {
                 }
                 if *left > 0 {
                     let lit: String = std::iter::repeat_n(*ch, *left).collect();
-                    let f = last_text.map_or_else(Fmt::default, |f| Fmt { bold: false, italic: false, strike: false, ..f.clone() });
+                    let f = last_text.map_or_else(Fmt::default, |f| Fmt {
+                        bold: false,
+                        italic: false,
+                        strike: false,
+                        ..f.clone()
+                    });
                     push(&mut out, &lit, &f, em, strong, strike);
                 }
                 for e in opens {

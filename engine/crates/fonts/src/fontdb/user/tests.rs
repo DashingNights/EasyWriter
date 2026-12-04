@@ -5,9 +5,21 @@ const FAMILY: &str = "Userfont Sans";
 /// A bundled Source Sans 3 file renamed `family` (as long as the original name).
 pub(crate) fn renamed(file: &str, family: &str) -> Vec<u8> {
     assert_eq!(family.len(), "Source Sans 3".len());
-    let mut data = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts").join(file)).unwrap();
-    let utf16 = |s: &str| s.encode_utf16().flat_map(u16::to_be_bytes).collect::<Vec<u8>>();
-    for (from, to) in [(utf16("Source Sans 3"), utf16(family)), (b"Source Sans 3".to_vec(), family.as_bytes().to_vec())] {
+    let mut data = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/fonts")
+            .join(file),
+    )
+    .unwrap();
+    let utf16 = |s: &str| {
+        s.encode_utf16()
+            .flat_map(u16::to_be_bytes)
+            .collect::<Vec<u8>>()
+    };
+    for (from, to) in [
+        (utf16("Source Sans 3"), utf16(family)),
+        (b"Source Sans 3".to_vec(), family.as_bytes().to_vec()),
+    ] {
         let mut i = 0;
         while let Some(at) = data[i..].windows(from.len()).position(|w| w == from) {
             data[i + at..i + at + to.len()].copy_from_slice(&to);
@@ -96,7 +108,11 @@ fn brotli_stored(data: &[u8]) -> Vec<u8> {
             }
         }
     }
-    let mut b = Bits { out: Vec::new(), acc: 0, n: 0 };
+    let mut b = Bits {
+        out: Vec::new(),
+        acc: 0,
+        n: 0,
+    };
     b.put(0, 1); // WBITS = 16
     for chunk in data.chunks(1 << 16) {
         b.put(0, 1); // ISLAST = 0
@@ -130,13 +146,21 @@ fn woff2(font: &[u8]) -> Vec<u8> {
     let mut dir = Vec::new();
     let mut stream = Vec::new();
     for (tag, data) in &t {
-        let null = if tag == b"glyf" || tag == b"loca" { 3 << 6 } else { 0 };
+        let null = if tag == b"glyf" || tag == b"loca" {
+            3 << 6
+        } else {
+            0
+        };
         dir.push(63 | null);
         dir.extend_from_slice(tag);
         base128(data.len() as u32, &mut dir);
         stream.extend_from_slice(data);
     }
-    let sfnt: usize = 12 + 16 * t.len() + t.iter().map(|(_, d)| d.len().next_multiple_of(4)).sum::<usize>();
+    let sfnt: usize = 12
+        + 16 * t.len()
+        + t.iter()
+            .map(|(_, d)| d.len().next_multiple_of(4))
+            .sum::<usize>();
     woff2_file(&font[..4], t.len(), &dir, &stream, sfnt)
 }
 
@@ -210,18 +234,32 @@ fn woff1_claiming(orig: u32) -> Vec<u8> {
 fn a_woff_claiming_a_huge_table_is_refused_before_inflating() {
     // #3703: the decoder sizes a table's buffer from the directory before inflating it.
     for orig in [200 << 20, u32::MAX] {
-        assert!(matches!(decode_font_file(&woff1_claiming(orig)), Err(UserFontError::TooLarge { .. })), "{orig}");
+        assert!(
+            matches!(
+                decode_font_file(&woff1_claiming(orig)),
+                Err(UserFontError::TooLarge { .. })
+            ),
+            "{orig}"
+        );
     }
     // A small claim reaches the decoder, which finds the data doesn't inflate to it.
-    assert!(matches!(decode_font_file(&woff1_claiming(64)), Err(UserFontError::BadWebFont(_))));
+    assert!(matches!(
+        decode_font_file(&woff1_claiming(64)),
+        Err(UserFontError::BadWebFont(_))
+    ));
 }
 
 #[test]
 fn a_woff2_glyph_with_too_many_points_is_refused_before_unpacking() {
     // #3703: the decoder allocates a glyph's points from these counts before checking them.
-    assert_eq!(decode_font_file(&woff2_glyph_with(40_000)), Err(UserFontError::BadWebFont(TOO_MANY_POINTS.into())));
+    assert_eq!(
+        decode_font_file(&woff2_glyph_with(40_000)),
+        Err(UserFontError::BadWebFont(TOO_MANY_POINTS.into()))
+    );
     // Within the limit the scan passes the file on, to the decoder.
-    assert!(matches!(decode_font_file(&woff2_glyph_with(3)), Err(UserFontError::BadWebFont(e)) if e != TOO_MANY_POINTS));
+    assert!(
+        matches!(decode_font_file(&woff2_glyph_with(3)), Err(UserFontError::BadWebFont(e)) if e != TOO_MANY_POINTS)
+    );
 }
 
 #[test]
@@ -229,9 +267,13 @@ fn a_woff2_glyph_with_a_contour_count_past_i16_max_is_counted() {
     // #3703: the decoder reads the contour count as unsigned (only 0xFFFF is a composite), so
     // 0x8000..=0xFFFE are that many contours; read as negative they counted no points and the
     // decoder then allocated about 1 GB for a 1.3 MB font.
-    for n in [0x7FFFu16, 0x8000, 0xFFFE] {
+    for n in [0x7fffu16, 0x8000, 0xfffe] {
         let file = woff2_glyph_with_contours(n, &vec![3; usize::from(n)], 3 * usize::from(n));
-        assert_eq!(decode_font_file(&file), Err(UserFontError::BadWebFont(TOO_MANY_POINTS.into())), "{n:#x}");
+        assert_eq!(
+            decode_font_file(&file),
+            Err(UserFontError::BadWebFont(TOO_MANY_POINTS.into())),
+            "{n:#x}"
+        );
     }
 }
 
@@ -239,8 +281,10 @@ fn a_woff2_glyph_with_a_contour_count_past_i16_max_is_counted() {
 fn a_woff2_composite_glyph_is_not_counted_as_having_points() {
     // 0xFFFF marks a composite glyph: the point check skips it (the decoder reads its own
     // streams), so it is not refused for its points.
-    let file = woff2_glyph_with_contours(0xFFFF, &[], 0);
-    assert!(matches!(decode_font_file(&file), Err(UserFontError::BadWebFont(e)) if e != TOO_MANY_POINTS));
+    let file = woff2_glyph_with_contours(0xffff, &[], 0);
+    assert!(
+        matches!(decode_font_file(&file), Err(UserFontError::BadWebFont(e)) if e != TOO_MANY_POINTS)
+    );
 }
 
 #[test]
@@ -248,10 +292,18 @@ fn an_added_font_is_listed_resolved_and_measured() {
     let db = db();
     let gen0 = db.generation();
     assert!(!db.has_family(FAMILY));
-    let r = db.install_font("Userfont-Regular.ttf", &renamed("SourceSans3-Regular.ttf", FAMILY)).unwrap();
+    let r = db
+        .install_font(
+            "Userfont-Regular.ttf",
+            &renamed("SourceSans3-Regular.ttf", FAMILY),
+        )
+        .unwrap();
     assert_eq!(r.font.families(), vec![FAMILY.to_string()]);
     assert_eq!(r.font.file, "Userfont-Regular.ttf");
-    assert!(r.font.path.is_none() && r.warning.is_none(), "no folder: kept for the session only");
+    assert!(
+        r.font.path.is_none() && r.warning.is_none(),
+        "no folder: kept for the session only"
+    );
     assert!(db.generation() > gen0);
     assert!(db.families().iter().any(|f| f == FAMILY));
     let face = db.face(FAMILY, "Regular");
@@ -268,11 +320,20 @@ fn an_added_font_is_listed_resolved_and_measured() {
 fn the_bundled_baseline_is_never_replaced() {
     let db = db();
     let before = db.face("Source Sans 3", "Regular").id();
-    let bytes = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts/SourceSans3-Regular.ttf")).unwrap();
-    assert!(matches!(db.install_font("x.ttf", &bytes), Err(UserFontError::AlreadyAvailable(_))));
+    let bytes = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts/SourceSans3-Regular.ttf"),
+    )
+    .unwrap();
+    assert!(matches!(
+        db.install_font("x.ttf", &bytes),
+        Err(UserFontError::AlreadyAvailable(_))
+    ));
     assert_eq!(db.face("Source Sans 3", "Regular").id(), before);
     assert!(db.user_fonts().is_empty());
-    assert!(matches!(db.remove_user_font("Source Sans 3"), Err(UserFontError::NotUserFont(_))));
+    assert!(matches!(
+        db.remove_user_font("Source Sans 3"),
+        Err(UserFontError::NotUserFont(_))
+    ));
     assert!(db.has_family("Source Sans 3"));
 }
 
@@ -294,12 +355,23 @@ fn junk_is_rejected_without_adding_anything() {
     ];
     // Damaged web fonts: every prefix, and flipped bytes through the headers and directory.
     for packed in [woff1(&regular), woff2(&regular)] {
-        for cut in [8, 20, 44, 47, 48, 60, 100, 300, packed.len() / 2, packed.len() - 1] {
+        for cut in [
+            8,
+            20,
+            44,
+            47,
+            48,
+            60,
+            100,
+            300,
+            packed.len() / 2,
+            packed.len() - 1,
+        ] {
             cases.push(packed[..cut.min(packed.len())].to_vec());
         }
         for at in 4..200 {
             let mut b = packed.clone();
-            b[at] ^= 0xA5;
+            b[at] ^= 0xa5;
             cases.push(b);
         }
     }
@@ -308,10 +380,20 @@ fn junk_is_rejected_without_adding_anything() {
         // A flipped byte inside a table can leave a usable font; the cut-off files can't.
         assert!(i >= 9 || r.is_err(), "case {i}");
     }
-    assert_eq!(db.families().len(), n + db.user_fonts().iter().map(|u| u.families().len()).sum::<usize>());
+    assert_eq!(
+        db.families().len(),
+        n + db
+            .user_fonts()
+            .iter()
+            .map(|u| u.families().len())
+            .sum::<usize>()
+    );
     let mut big = regular.clone();
     big.resize(MAX_FONT_FILE_BYTES + 1, 0);
-    assert!(matches!(db.install_font("big.ttf", &big), Err(UserFontError::TooLarge { .. })));
+    assert!(matches!(
+        db.install_font("big.ttf", &big),
+        Err(UserFontError::TooLarge { .. })
+    ));
 }
 
 #[test]
@@ -320,7 +402,9 @@ fn woff_and_woff2_are_unwrapped() {
     for (name, packed) in [("a.woff", woff1(&regular)), ("a.woff2", woff2(&regular))] {
         assert!(is_font_file_name(name));
         let db = db();
-        let r = db.install_font(name, &packed).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let r = db
+            .install_font(name, &packed)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(r.font.file, "a.ttf", "stored unwrapped");
         let face = db.face(FAMILY, "Regular");
         assert_eq!(face.family, FAMILY);
@@ -333,14 +417,30 @@ fn user_fonts_are_stored_loaded_and_removed() {
     let dir = temp_dir("store");
     let db = db();
     let (loaded, skipped) = db.load_user_fonts(&dir);
-    assert!(loaded.is_empty() && skipped.is_empty(), "a missing folder is empty");
-    let r = db.install_font("../../evil/Userfont Bold?.woff2", &woff2(&renamed("SourceSans3-Bold.ttf", FAMILY))).unwrap();
+    assert!(
+        loaded.is_empty() && skipped.is_empty(),
+        "a missing folder is empty"
+    );
+    let r = db
+        .install_font(
+            "../../evil/Userfont Bold?.woff2",
+            &woff2(&renamed("SourceSans3-Bold.ttf", FAMILY)),
+        )
+        .unwrap();
     assert!(r.warning.is_none());
     let path = r.font.path.clone().unwrap();
-    assert_eq!(path.parent(), Some(dir.as_path()), "a file name can't leave the folder");
+    assert_eq!(
+        path.parent(),
+        Some(dir.as_path()),
+        "a file name can't leave the folder"
+    );
     assert_eq!(r.font.file, "Userfont Bold_.ttf");
     assert!(path.exists());
-    db.install_font("Userfont-Regular.ttf", &renamed("SourceSans3-Regular.ttf", FAMILY)).unwrap();
+    db.install_font(
+        "Userfont-Regular.ttf",
+        &renamed("SourceSans3-Regular.ttf", FAMILY),
+    )
+    .unwrap();
     // A damaged file in the folder is skipped, never fatal.
     std::fs::write(dir.join("damaged.ttf"), b"ttcf\0\x01\0\0\xff\xff\xff\xff").unwrap();
     std::fs::write(dir.join("notes.txt"), b"hello").unwrap();
@@ -350,14 +450,20 @@ fn user_fonts_are_stored_loaded_and_removed() {
     let (loaded, skipped) = next.load_user_fonts(&dir);
     assert_eq!(loaded.len(), 2, "{skipped:?}");
     assert_eq!(skipped.len(), 1);
-    assert_eq!(next.styles(FAMILY), vec!["Regular".to_string(), "Bold".to_string()]);
+    assert_eq!(
+        next.styles(FAMILY),
+        vec!["Regular".to_string(), "Bold".to_string()]
+    );
     assert_eq!(next.face(FAMILY, "Bold").style, "Bold");
 
     // Removing the family deletes both files; text in it falls back.
     let gone = next.remove_user_font(FAMILY).unwrap();
     assert_eq!(gone.len(), 2);
     assert!(!next.has_family(FAMILY));
-    assert_eq!(next.face(FAMILY, "Regular").family, super::super::FALLBACK_FAMILY);
+    assert_eq!(
+        next.face(FAMILY, "Regular").family,
+        super::super::FALLBACK_FAMILY
+    );
     assert!(!path.exists());
     assert!(next.user_fonts().is_empty());
     let _ = std::fs::remove_dir_all(&dir);
@@ -393,7 +499,12 @@ fn a_supplied_name_is_logged_escaped() {
     std::fs::write(&not_a_folder, b"x").unwrap();
     let db = db();
     db.load_user_fonts(&not_a_folder);
-    let r = db.install_font("a\nERROR forged record.ttf", &renamed("SourceSans3-Regular.ttf", FAMILY)).unwrap();
+    let r = db
+        .install_font(
+            "a\nERROR forged record.ttf",
+            &renamed("SourceSans3-Regular.ttf", FAMILY),
+        )
+        .unwrap();
     assert!(r.warning.is_some(), "the font can't be stored");
     let lines = log.lock().unwrap();
     let line = lines.iter().find(|l| l.contains("forged record")).unwrap();
@@ -407,13 +518,16 @@ fn stored_names_are_safe_and_unique() {
     assert_eq!(stored_name("C:\\x\\..\\a.b.TTF", &ttf), "a_b.ttf");
     assert_eq!(stored_name("", &ttf), "font.ttf");
     assert_eq!(stored_name("-rf.otf", b"OTTO"), "font-rf.otf");
-    assert_eq!(unique_name("a.ttf", |n| n == "a.ttf" || n == "a-2.ttf"), "a-3.ttf");
+    assert_eq!(
+        unique_name("a.ttf", |n| n == "a.ttf" || n == "a-2.ttf"),
+        "a-3.ttf"
+    );
 }
 
 #[cfg(unix)]
 #[test]
 fn a_link_planted_at_the_temporary_name_is_not_written_through() {
-    // #3703 review: the temporary file is created afresh, so a planted link can't carry the
+    // The temporary file is created afresh, so a planted link can't carry the
     // font bytes to a file outside the folder.
     let root = std::env::temp_dir().join(format!("easywriter-font-part-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
@@ -426,17 +540,28 @@ fn a_link_planted_at_the_temporary_name_is_not_written_through() {
     assert_eq!(std::fs::read(&outside).unwrap(), b"keep me");
     assert_eq!(path, dir.join("a.ttf"));
     assert_eq!(std::fs::read(&path).unwrap(), b"font bytes");
-    assert!(!std::fs::symlink_metadata(&path).unwrap().file_type().is_symlink());
-    assert!(std::fs::symlink_metadata(dir.join(".a.ttf.part")).is_err(), "the temporary name is gone");
+    assert!(
+        !std::fs::symlink_metadata(&path)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert!(
+        std::fs::symlink_metadata(dir.join(".a.ttf.part")).is_err(),
+        "the temporary name is gone"
+    );
     // A leftover from a crash doesn't block the next add either.
     std::fs::write(dir.join(".b.ttf.part"), b"half a font").unwrap();
-    assert_eq!(std::fs::read(write_unique(&dir, "b.ttf", b"whole").unwrap()).unwrap(), b"whole");
+    assert_eq!(
+        std::fs::read(write_unique(&dir, "b.ttf", b"whole").unwrap()).unwrap(),
+        b"whole"
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
 fn fonts_stored_at_once_under_one_name_each_get_their_own_file() {
-    // #3703 review: concurrent adds of one name never share a temporary or a destination.
+    // Concurrent adds of one name never share a temporary or a destination.
     let dir = std::env::temp_dir().join(format!("easywriter-font-race-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let paths: Vec<_> = (0..8u8)

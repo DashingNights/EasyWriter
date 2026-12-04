@@ -459,7 +459,8 @@ export const DEFS = [
   board('board.duplicate', 'Duplicate', ['Ctrl+D', 'Ctrl+J']),
   board('board.copy', 'Copy items', ['Ctrl+C']),
   board('board.cut', 'Cut items', ['Ctrl+X']),
-  board('board.copyStyle', 'Copy style', ['Ctrl+Shift+C']),
+  board('board.copySvg', 'Copy as SVG', ['Ctrl+Shift+C']), // Figma's Copy as PNG chord
+  board('board.copyStyle', 'Copy style', ['Ctrl+Alt+Shift+C']), // Ctrl+Alt+C is Insert canvas, whose scope overlaps
   board('board.pasteStyle', 'Paste style', ['Ctrl+Shift+V']),
   board('board.delete', 'Delete items', ['Del', 'Backspace']),
   board('board.forward', 'Bring forward', ['Ctrl+]']),

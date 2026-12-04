@@ -7,11 +7,15 @@
 use serde_json::json;
 
 use super::Session;
+use super::settle_bound::SettleBound;
 use super::totals_relayout::{page_sig, whole};
 
 /// engine-keys' burst: letters, spaces and a period, Enter, Backspace at a letter and at a paragraph's start (a join), and
 /// Delete of a letter after a join.
-const BURST: [&str; 20] = ["k", "e", "y", " ", "s", ".", " ", "\n", "x", "\u{8}", "\u{8}", "\u{7f}", "w", "\n", "\u{8}", "\u{7f}", "o", "r", "\u{8}", " "];
+const BURST: [&str; 20] = [
+    "k", "e", "y", " ", "s", ".", " ", "\n", "x", "\u{8}", "\u{8}", "\u{7f}", "w", "\n", "\u{8}",
+    "\u{7f}", "o", "r", "\u{8}", " ",
+];
 
 fn key(s: &mut Session, k: &str) {
     match k {
@@ -37,7 +41,10 @@ fn kind(k: &str) -> &'static str {
 /// The view on page `page` (0-based) as the worker sets it in engine-keys: the page on screen (setView), and the layout ahead
 /// to the last page its views wish for, one screen further in the direction it scrolled, and two more (lookAhead).
 fn view_on(s: &mut Session, page: usize) {
-    let ahead: usize = std::env::var("LK_AHEAD").ok().and_then(|b| b.parse().ok()).unwrap_or(4);
+    let ahead: usize = std::env::var("LK_AHEAD")
+        .ok()
+        .and_then(|b| b.parse().ok())
+        .unwrap_or(4);
     s.set_layout_ahead(Some(page + ahead));
     s.set_layout_screen((std::env::var("LK_SCREEN").as_deref() != Ok("0")).then_some(page + 1));
 }
@@ -55,15 +62,15 @@ fn between(s: &mut Session, slices: usize) {
     }
 }
 
-/// The layout, settled in 8 ms slices, as the worker lays it out once the typing pauses.
+/// The layout, settled in 8 ms slices, as the worker lays it out once the typing pauses, or long ones once the loop lays the
+/// whole document out ([`SettleBound::pace`]).
 fn settle(s: &mut Session) -> std::sync::Arc<ew_doc_layout::DocLayout> {
     let mut l = s.layout();
-    let mut slices = 0;
+    let mut bound = SettleBound::new(s);
     while !l.settled() {
-        assert!(slices < 100_000, "the layout did not settle");
+        bound.slice(s, format_args!("slices of 8 ms"));
         drop(l);
-        l = s.advance_layout(8.0);
-        slices += 1;
+        l = s.advance_layout(bound.pace(8.0));
     }
     l
 }
@@ -73,10 +80,15 @@ fn settle(s: &mut Session) -> std::sync::Arc<ew_doc_layout::DocLayout> {
 #[test]
 #[ignore = "a measure: cargo test --release -p ew-doc-edit keys_before_the_reply -- --ignored --nocapture"]
 fn keys_before_the_reply() {
-    let Some(mut s) = super::layout_ids::fixture() else { return };
+    let Some(mut s) = super::layout_ids::fixture() else {
+        return;
+    };
     s.set_layout_ahead(Some(4));
     settle(&mut s);
-    let bursts: usize = std::env::var("KEYS_BURSTS").ok().and_then(|b| b.parse().ok()).unwrap_or(6);
+    let bursts: usize = std::env::var("KEYS_BURSTS")
+        .ok()
+        .and_then(|b| b.parse().ok())
+        .unwrap_or(6);
     for page in [0, 299, 899] {
         view_on(&mut s, page);
         super::layout_ids::caret_on(&mut s, page);
@@ -90,19 +102,35 @@ fn keys_before_the_reply() {
                 key(&mut s, k);
                 let l = s.layout();
                 let ms = t.elapsed().as_secs_f64() * 1e3;
-                rows.push((kind(k), ms, s.paragraph_layouts() - looked, s.cache.pages_laid - laid, !l.settled()));
+                rows.push((
+                    kind(k),
+                    ms,
+                    s.paragraph_layouts() - looked,
+                    s.cache.pages_laid - laid,
+                    !l.settled(),
+                ));
                 drop(l);
-                between(&mut s, std::env::var("LK_BETWEEN").ok().and_then(|b| b.parse().ok()).unwrap_or(100));
+                between(
+                    &mut s,
+                    std::env::var("LK_BETWEEN")
+                        .ok()
+                        .and_then(|b| b.parse().ok())
+                        .unwrap_or(100),
+                );
             }
             settle(&mut s);
         }
         let q = |mut v: Vec<f64>, f: f64| {
             v.sort_by(f64::total_cmp);
-            v.get(((v.len() as f64 * f) as usize).min(v.len().saturating_sub(1))).copied().unwrap_or(0.0)
+            v.get(((v.len() as f64 * f) as usize).min(v.len().saturating_sub(1)))
+                .copied()
+                .unwrap_or(0.0)
         };
         for kind in ["letter", "space", "period", "enter", "backspace", "delete"] {
             let r: Vec<_> = rows.iter().filter(|r| r.0 == kind).collect();
-            let col = |f: &dyn Fn(&(&str, f64, u64, u64, bool)) -> f64| r.iter().map(|x| f(x)).collect::<Vec<_>>();
+            let col = |f: &dyn Fn(&(&str, f64, u64, u64, bool)) -> f64| {
+                r.iter().map(|x| f(x)).collect::<Vec<_>>()
+            };
             println!(
                 "page {}: {kind} ({}) paragraph layouts median {} p95 {} most {}; pages laid out median {} p95 {} most {}; {} left the rest to the slices; {:.2} ms, p95 {:.2}",
                 page + 1,
@@ -128,7 +156,9 @@ fn keys_before_the_reply() {
 #[test]
 fn enters_and_backspaces_on_page_300_settle_as_a_whole_layout() {
     for slices in [100, 0] {
-        let Some(mut s) = super::layout_ids::fixture() else { return };
+        let Some(mut s) = super::layout_ids::fixture() else {
+            return;
+        };
         s.set_layout_ahead(Some(4));
         settle(&mut s);
         view_on(&mut s, 299);
@@ -136,18 +166,36 @@ fn enters_and_backspaces_on_page_300_settle_as_a_whole_layout() {
         settle(&mut s);
         let before = s.layout().pages.len();
         let mut left = 0;
-        for k in ["\n", "\n", "x", "\n", "\u{8}", "\n", "\n", "\u{8}", "\u{8}", "\n", "\n", "\n", "\u{8}", "\n"] {
+        for k in [
+            "\n", "\n", "x", "\n", "\u{8}", "\n", "\n", "\u{8}", "\u{8}", "\n", "\n", "\n",
+            "\u{8}", "\n",
+        ] {
             key(&mut s, k);
             let l = s.layout();
             left += usize::from(!l.settled());
             if slices < 100 {
                 let w = whole(&s);
                 let at = s.sel.focus.clone();
-                assert_eq!(l.caret(&at), w.caret(&at), "the caret after {k:?}, {slices} slices between");
+                assert_eq!(
+                    l.caret(&at),
+                    w.caret(&at),
+                    "the caret after {k:?}, {slices} slices between"
+                );
                 let n = l.pages.len();
                 if !l.settled() {
-                    let last = l.hit(n - 1, l.pages[n - 1].w / 2.0, l.pages[n - 1].h / 3.0, ew_doc::StoryRef::Body).expect("text on the last page laid out");
-                    assert_eq!(l.caret(&last), w.caret(&last), "a paragraph on page {n} after {k:?}, {slices} slices between");
+                    let last = l
+                        .hit(
+                            n - 1,
+                            l.pages[n - 1].w / 2.0,
+                            l.pages[n - 1].h / 3.0,
+                            ew_doc::StoryRef::Body,
+                        )
+                        .expect("text on the last page laid out");
+                    assert_eq!(
+                        l.caret(&last),
+                        w.caret(&last),
+                        "a paragraph on page {n} after {k:?}, {slices} slices between"
+                    );
                 }
             }
             drop(l);
@@ -161,13 +209,21 @@ fn enters_and_backspaces_on_page_300_settle_as_a_whole_layout() {
             assert_ne!(l.pages.len(), before, "the Enters moved no page");
         }
         let w = whole(&s);
-        assert_eq!(l.pages.len(), w.pages.len(), "the page count, {slices} slices between");
+        assert_eq!(
+            l.pages.len(),
+            w.pages.len(),
+            "the page count, {slices} slices between"
+        );
         let sig = |p: &ew_doc_layout::Page| {
             let head: Vec<String> = p.header.iter().map(|it| format!("{it:?}")).collect();
             format!("{}\nheader\n{}", page_sig(p), head.join("\n"))
         };
         for (i, (a, b)) in l.pages.iter().zip(&w.pages).enumerate() {
-            assert_eq!(sig(a), sig(b), "page {i} differs from a whole layout, {slices} slices between");
+            assert_eq!(
+                sig(a),
+                sig(b),
+                "page {i} differs from a whole layout, {slices} slices between"
+            );
         }
     }
 }
@@ -178,47 +234,80 @@ fn enters_and_backspaces_on_page_300_settle_as_a_whole_layout() {
 /// whole layout puts them, and a paragraph past those pages has no caret. Each slice after names the pages it lays out.
 #[test]
 fn a_key_that_pauses_shows_no_old_page() {
-    let Some(mut s) = super::layout_ids::fixture() else { return };
+    let Some(mut s) = super::layout_ids::fixture() else {
+        return;
+    };
     s.set_layout_ahead(Some(4));
     settle(&mut s);
     view_on(&mut s, 299);
     super::layout_ids::caret_on(&mut s, 299);
     let l = settle(&mut s);
     let old = l.pages.len();
-    let far = l.hit(399, l.pages[399].w / 2.0, l.pages[399].h / 2.0, ew_doc::StoryRef::Body).expect("text on page 400");
+    let far = l
+        .hit(
+            399,
+            l.pages[399].w / 2.0,
+            l.pages[399].h / 2.0,
+            ew_doc::StoryRef::Body,
+        )
+        .expect("text on page 400");
     drop(l);
     s.take_layout_change();
     key(&mut s, "\n");
     let l = s.layout();
     if l.settled() {
         // With the system's fonts the Enter may come back at once (see the test above).
-        assert!(std::env::var("EW_FIXTURE_REQUIRED").as_deref() != Ok("1"), "the Enter came back before the rest was laid out");
+        assert!(
+            std::env::var("EW_FIXTURE_REQUIRED").as_deref() != Ok("1"),
+            "the Enter came back before the rest was laid out"
+        );
         return;
     }
     let changed = s.take_layout_change().expect("the Enter changed pages");
-    assert!(changed.start <= 299 && changed.end >= old, "the pages named changed, {changed:?}, of {old}");
+    assert!(
+        changed.start <= 299 && changed.end >= old,
+        "the pages named changed, {changed:?}, of {old}"
+    );
     let laid = l.pages.len();
     assert!((301..=305).contains(&laid), "the layout holds {laid} pages");
     let w = whole(&s);
     let at = s.sel.focus.clone();
     assert_eq!(l.caret(&at), w.caret(&at), "the caret after the Enter");
-    let next = l.hit(laid - 1, l.pages[laid - 1].w / 2.0, l.pages[laid - 1].h / 3.0, ew_doc::StoryRef::Body).expect("text on the last page laid out");
+    let next = l
+        .hit(
+            laid - 1,
+            l.pages[laid - 1].w / 2.0,
+            l.pages[laid - 1].h / 3.0,
+            ew_doc::StoryRef::Body,
+        )
+        .expect("text on the last page laid out");
     assert_eq!(l.caret(&next), w.caret(&next), "a paragraph on page {laid}");
     assert_eq!(l.caret(&far), None, "a paragraph past the pages laid out");
     let mut l = l;
-    let mut slices = 0;
+    let mut bound = SettleBound::new(&s);
     while !l.settled() {
-        assert!(slices < 10_000, "the layout did not settle");
+        bound.slice(&s, format_args!("slices of 0.5 ms"));
         let n = l.pages.len();
         drop(l);
         l = s.advance_layout(0.5);
         let c = s.take_layout_change();
         if l.pages.len() > n {
             let c = c.expect("a slice that laid pages out names them");
-            assert!(c.start <= n && c.end >= l.pages.len(), "a slice from {n} to {} pages named {c:?}", l.pages.len());
+            assert!(
+                c.start <= n && c.end >= l.pages.len(),
+                "a slice from {n} to {} pages named {c:?}",
+                l.pages.len()
+            );
         }
-        slices += 1;
     }
-    assert_eq!(l.caret(&far), w.caret(&far), "the paragraph on page 400 once settled");
-    assert_eq!(l.caret(&next), w.caret(&next), "the paragraph on page {laid} once settled");
+    assert_eq!(
+        l.caret(&far),
+        w.caret(&far),
+        "the paragraph on page 400 once settled"
+    );
+    assert_eq!(
+        l.caret(&next),
+        w.caret(&next),
+        "the paragraph on page {laid} once settled"
+    );
 }

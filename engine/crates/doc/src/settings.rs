@@ -179,6 +179,109 @@ pub struct Settings {
     /// and marks, and is the only kind the post commands serve. Not in Word's file, which has no such notion.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
+    /// Which breaks between two East Asian characters the layout allows, in every story.
+    #[serde(skip_serializing_if = "Kinsoku::is_unicode")]
+    pub kinsoku: Kinsoku,
+    /// Paragraph styles that are outline levels, first to last. Empty: none, and no level rule runs.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub level_styles: Vec<String>,
+    /// The sizes Grow Font and Shrink Font step through.
+    #[serde(skip_serializing_if = "SizeLadder::is_word")]
+    pub size_ladder: SizeLadder,
+}
+
+/// The East Asian line break level of a document: which of the breaks between two East Asian characters stand.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Kinsoku {
+    /// Unicode's line breaks less the two built-in lists: what a document draws.
+    #[default]
+    Unicode,
+    /// A break between any two East Asian characters, but before a character of the standard no-start list or after one
+    /// of the no-end list.
+    Standard,
+    /// As `Standard`, and no line starts with a small kana or a prolonged sound mark either.
+    Strict,
+    /// As `Standard` with the file's own two lists: the characters no line starts with, and those no line ends with.
+    Custom { no_start: String, no_end: String },
+}
+
+impl Kinsoku {
+    /// Whether this is the default, Unicode's breaks.
+    pub fn is_unicode(&self) -> bool {
+        *self == Kinsoku::Unicode
+    }
+}
+
+/// The sizes Grow Font and Shrink Font step through.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SizeLadder {
+    #[default]
+    Word,
+    PowerPoint,
+}
+
+impl SizeLadder {
+    /// Whether this is the default, Word's sizes.
+    pub fn is_word(&self) -> bool {
+        *self == SizeLadder::Word
+    }
+
+    /// PowerPoint's Font Size list (PowerPoint for Microsoft 365's size box). super-core keeps the same list for the app; the
+    /// engine does not depend on it, so each has a copy and app/core's test holds them to each other.
+    pub const POWERPOINT_SIZES: [f64; 24] = [
+        8., 9., 10., 10.5, 11., 12., 14., 16., 18., 20., 24., 28., 32., 36., 40., 44., 48., 54.,
+        60., 66., 72., 80., 88., 96.,
+    ];
+
+    /// The largest size PowerPoint takes, in points.
+    const POWERPOINT_MAX: f64 = 4000.0;
+
+    /// PowerPoint's Increase Font Size: below 8, the next whole point (7.5 gives 8); from 8 below 96, the first value in
+    /// [`SizeLadder::POWERPOINT_SIZES`] above it; from 96, the size times 1.2 rounded to a whole point, at most 4000 (96, 115,
+    /// 138, 166, 199, ...; 3500 gives 4000). None at 4000.
+    pub fn powerpoint_up(size: f64) -> Option<f64> {
+        if size < 8.0 {
+            Some(size.floor() + 1.0)
+        } else if size < 96.0 {
+            Self::POWERPOINT_SIZES
+                .iter()
+                .copied()
+                .find(|value| *value > size)
+        } else if size < Self::POWERPOINT_MAX {
+            Some((size * 1.2).round().min(Self::POWERPOINT_MAX))
+        } else {
+            None
+        }
+    }
+
+    /// PowerPoint's Decrease Font Size: above 96, the size divided by 1.2 rounded, but never below 96 (120 gives 100, 115 and
+    /// 100 give 96); above 8 up to 96, the last value in [`SizeLadder::POWERPOINT_SIZES`] below it; from 8 down, the previous
+    /// whole point, at least 1 (8 gives 7). None at 1.
+    pub fn powerpoint_down(size: f64) -> Option<f64> {
+        if size > 96.0 {
+            Some((size / 1.2).round().max(96.0))
+        } else if size > 8.0 {
+            Self::POWERPOINT_SIZES
+                .iter()
+                .rev()
+                .copied()
+                .find(|value| *value < size)
+        } else if size > 1.0 {
+            Some((size.ceil() - 1.0).max(1.0))
+        } else {
+            None
+        }
+    }
+}
+
+impl Settings {
+    /// The place of paragraph style `style` in [`Settings::level_styles`]: the outline level a paragraph of that style is at.
+    /// None for no style or one that is not a level style, and always in a document that lists none.
+    pub fn level_of(&self, style: Option<&str>) -> Option<usize> {
+        let style = style?;
+        self.level_styles.iter().position(|s| s == style)
+    }
 }
 
 /// Rule or grid lines on the page (Draw › Format Background): `kind` one of [`PageRule::KINDS`], or empty with only Apply to Full
@@ -204,11 +307,14 @@ impl PageRule {
         ("veryLargeGrid", 25.4),
     ];
     /// The line colour, a light blue like ruled paper (the DOM editor's RULE_COLOR).
-    pub const COLOR: Rgb = Rgb(0xA9, 0xC4, 0xE2);
+    pub const COLOR: Rgb = Rgb(0xa9, 0xc4, 0xe2);
 
     /// The distance between lines in points, or None without a kind.
     pub fn spacing(&self) -> Option<f32> {
-        Self::KINDS.iter().find(|(k, _)| *k == self.kind).map(|(_, mm)| mm * 72.0 / 25.4)
+        Self::KINDS
+            .iter()
+            .find(|(k, _)| *k == self.kind)
+            .map(|(_, mm)| mm * 72.0 / 25.4)
     }
 
     /// Lines both ways.
@@ -265,7 +371,13 @@ pub struct GridShow {
 
 impl Default for GridShow {
     fn default() -> Self {
-        GridShow { use_margins: true, x: 72.0, y: 72.0, every_h: 1, every_v: 1 }
+        GridShow {
+            use_margins: true,
+            x: 72.0,
+            y: 72.0,
+            every_h: 1,
+            every_v: 1,
+        }
     }
 }
 
@@ -322,7 +434,12 @@ pub struct WatermarkPicture {
 
 impl Default for WatermarkPicture {
     fn default() -> Self {
-        WatermarkPicture { media: String::new(), size: [0.0, 0.0], washout: true, scale: None }
+        WatermarkPicture {
+            media: String::new(),
+            size: [0.0, 0.0],
+            washout: true,
+            scale: None,
+        }
     }
 }
 
@@ -331,7 +448,7 @@ impl Default for Watermark {
         Watermark {
             text: "DRAFT".into(),
             font: styles::BODY_FONT.into(),
-            color: Rgb(0xC0, 0xC0, 0xC0),
+            color: Rgb(0xc0, 0xc0, 0xc0),
             diagonal: true,
             semitransparent: true,
             size: None,
@@ -347,11 +464,21 @@ impl Watermark {
     /// makes it. Centred on the margins and, when diagonal, turned 45° counterclockwise (Word's
     /// `rotation:315`).
     pub fn frame(&self, page_w: f32, page_h: f32) -> [f32; 2] {
-        if let Some([w, h]) = self.size.filter(|[w, h]| w.is_finite() && h.is_finite() && *w > 0.0 && *h > 0.0) {
+        if let Some([w, h]) = self
+            .size
+            .filter(|[w, h]| w.is_finite() && h.is_finite() && *w > 0.0 && *h > 0.0)
+        {
             return [w.min(4000.0), h.min(4000.0)];
         }
-        let (pw, ph) = (ew_geom::finite(page_w).clamp(72.0, 4000.0), ew_geom::finite(page_h).clamp(72.0, 4000.0));
-        let across = if self.diagonal { (pw * pw + ph * ph).sqrt() } else { pw };
+        let (pw, ph) = (
+            ew_geom::finite(page_w).clamp(72.0, 4000.0),
+            ew_geom::finite(page_h).clamp(72.0, 4000.0),
+        );
+        let across = if self.diagonal {
+            (pw * pw + ph * ph).sqrt()
+        } else {
+            pw
+        };
         let width = (across * 0.5).clamp(36.0, 2000.0);
         let chars = self.text.chars().take(200).count().max(1) as f32;
         [width, (width / (0.55 * chars)).clamp(12.0, 400.0)]
@@ -361,17 +488,17 @@ impl Watermark {
 /// Our default theme colours.
 pub const THEME_COLORS: [Rgb; 12] = [
     Rgb(0x00, 0x00, 0x00),
-    Rgb(0xFF, 0xFF, 0xFF),
-    Rgb(0x0E, 0x28, 0x41),
-    Rgb(0xE8, 0xE8, 0xE8),
+    Rgb(0xff, 0xff, 0xff),
+    Rgb(0x0e, 0x28, 0x41),
+    Rgb(0xe8, 0xe8, 0xe8),
     Rgb(0x15, 0x60, 0x82),
-    Rgb(0xE9, 0x71, 0x32),
-    Rgb(0x19, 0x6B, 0x24),
-    Rgb(0x0F, 0x9E, 0xD5),
-    Rgb(0xA0, 0x2B, 0x93),
-    Rgb(0x4E, 0xA7, 0x2E),
+    Rgb(0xe9, 0x71, 0x32),
+    Rgb(0x19, 0x6b, 0x24),
+    Rgb(0x0f, 0x9e, 0xd5),
+    Rgb(0xa0, 0x2b, 0x93),
+    Rgb(0x4e, 0xa7, 0x2e),
     Rgb(0x46, 0x78, 0x86),
-    Rgb(0x96, 0x60, 0x7D),
+    Rgb(0x96, 0x60, 0x7d),
 ];
 
 impl Default for Settings {
@@ -420,6 +547,9 @@ impl Default for Settings {
             page_rule: None,
             no_form_shading: false,
             profile: None,
+            kinsoku: Kinsoku::Unicode,
+            level_styles: Vec::new(),
+            size_ladder: SizeLadder::Word,
         }
     }
 }

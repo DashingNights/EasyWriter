@@ -23,12 +23,23 @@ pub fn run_effects(rc: &ResolvedChar, color: Rgb) -> Option<TextEffects> {
     let mut fx = TextEffects::default();
     if rc.outline {
         fx.fill = Some(TextFill::None);
-        fx.outline = Some(TextOutline { color: Some(color), width: 0.5, transparency: 0.0 });
+        fx.outline = Some(TextOutline {
+            color: Some(color),
+            width: 0.5,
+            transparency: 0.0,
+        });
     }
     if rc.shadow || rc.emboss || rc.engrave {
         let distance = (rc.size / 20.0).clamp(0.5, 6.0);
         let angle = if rc.engrave { 225.0 } else { 45.0 };
-        fx.shadow = Some(Shadow { color: Rgb(128, 128, 128), transparency: 0.0, blur: 0.0, distance, angle, rot_with_shape: false });
+        fx.shadow = Some(Shadow {
+            color: Rgb(128, 128, 128),
+            transparency: 0.0,
+            blur: 0.0,
+            distance,
+            angle,
+            rot_with_shape: false,
+        });
     }
     if let Some(w) = &rc.text_effects {
         fx.overlay(w);
@@ -40,7 +51,11 @@ pub fn run_effects(rc: &ResolvedChar, color: Rgb) -> Option<TextEffects> {
 /// (the raster glyphs' synthetic-bold stroke), or such an outline in a solid fill's colour and
 /// transparency (`color` for the default fill) when there is none.
 pub fn embolden(fx: &mut TextEffects, color: Rgb, size: f32) {
-    let w = if size.is_finite() { (size * 0.03).clamp(0.0, ew_doc::wordart::MAX_OUTLINE) } else { 0.0 };
+    let w = if size.is_finite() {
+        (size * 0.03).clamp(0.0, ew_doc::wordart::MAX_OUTLINE)
+    } else {
+        0.0
+    };
     match &mut fx.outline {
         Some(o) if o.color.is_some() => o.width += w,
         _ => {
@@ -48,11 +63,18 @@ pub fn embolden(fx: &mut TextEffects, color: Rgb, size: f32) {
             // the gradient if bold gradients matter.
             let rim = match &fx.fill {
                 None => Some((color, 0.0)),
-                Some(TextFill::Solid { color, transparency }) => Some((*color, *transparency)),
+                Some(TextFill::Solid {
+                    color,
+                    transparency,
+                }) => Some((*color, *transparency)),
                 Some(TextFill::None | TextFill::Gradient { .. }) => None,
             };
             if let Some((c, transparency)) = rim {
-                fx.outline = Some(TextOutline { color: Some(c), width: w, transparency });
+                fx.outline = Some(TextOutline {
+                    color: Some(c),
+                    width: w,
+                    transparency,
+                });
             }
         }
     }
@@ -67,7 +89,11 @@ enum Bend {
     /// Along an ellipse from angle `start` (radians, counter-clockwise from the right, y up)
     /// sweeping `sweep` (negative: clockwise); `outward`: the letters' tops point away from the
     /// centre.
-    Arc { start: f32, sweep: f32, outward: bool },
+    Arc {
+        start: f32,
+        sweep: f32,
+        outward: bool,
+    },
 }
 
 /// A warp fitted to a frame: maps the text's box (`u`, `v` in 0..1, `v` = 0 at the top) onto the
@@ -124,9 +150,14 @@ impl Warp {
             return None;
         }
         // `adj` as a fraction (100000ths) of the frame's height, within `max`, else `dflt`.
-        let frac = |dflt: f32, max: f32| w.adj_value("adj").map_or(dflt, |v| (v as f32 / 100_000.0).clamp(0.0, max));
+        let frac = |dflt: f32, max: f32| {
+            w.adj_value("adj")
+                .map_or(dflt, |v| (v as f32 / 100_000.0).clamp(0.0, max))
+        };
         // `adj` as the angle the arc sweeps (60000ths of a degree), else a half turn.
-        let sweep = w.adj_value("adj").map_or(PI, |v| (v as f32 / 60_000.0).clamp(10.0, 350.0).to_radians());
+        let sweep = w.adj_value("adj").map_or(PI, |v| {
+            (v as f32 / 60_000.0).clamp(10.0, 350.0).to_radians()
+        });
         let edges = |f: fn(f32, f32) -> (f32, f32), k: f32| (Bend::Edges(f), k);
         let (bend, k) = match w.preset.as_str() {
             "textSlantUp" => edges(slant_up, frac(0.4, 0.9)),
@@ -138,37 +169,78 @@ impl Warp {
             "textChevronInverted" => edges(chevron_down, frac(0.4, 0.9)),
             "textTriangle" => edges(triangle_up, frac(0.5, 0.9)),
             "textTriangleInverted" => edges(triangle_down, frac(0.5, 0.9)),
-            "textArchUp" => (Bend::Arc { start: PI / 2.0 + sweep / 2.0, sweep: -sweep, outward: true }, 0.0),
-            "textArchDown" => (Bend::Arc { start: 1.5 * PI - sweep / 2.0, sweep, outward: false }, 0.0),
-            "textCircle" => (Bend::Arc { start: 1.5 * PI - 0.02, sweep: -(2.0 * PI - 0.04), outward: true }, 0.0),
+            "textArchUp" => (
+                Bend::Arc {
+                    start: PI / 2.0 + sweep / 2.0,
+                    sweep: -sweep,
+                    outward: true,
+                },
+                0.0,
+            ),
+            "textArchDown" => (
+                Bend::Arc {
+                    start: 1.5 * PI - sweep / 2.0,
+                    sweep,
+                    outward: false,
+                },
+                0.0,
+            ),
+            "textCircle" => (
+                Bend::Arc {
+                    start: 1.5 * PI - 0.02,
+                    sweep: -(2.0 * PI - 0.04),
+                    outward: true,
+                },
+                0.0,
+            ),
             _ => return None,
         };
         // Along an arc the text keeps its proportions: as thick as its length along the mean
         // radius makes it, within reason.
         let thick = match bend {
             Bend::Arc { sweep, .. } => {
-                let aspect = if aspect.is_finite() { aspect.clamp(0.0, 10.0) } else { 0.2 };
+                let aspect = if aspect.is_finite() {
+                    aspect.clamp(0.0, 10.0)
+                } else {
+                    0.2
+                };
                 (aspect * sweep.abs()).clamp(0.08, 0.6)
             }
             Bend::Edges(_) => 0.0,
         };
-        Some(Warp { frame, bend, k, thick })
+        Some(Warp {
+            frame,
+            bend,
+            k,
+            thick,
+        })
     }
 
     /// The page point for text box point (`u`, `v`).
     pub fn map(&self, u: f32, v: f32) -> (f32, f32) {
-        let (u, v) = (if u.is_finite() { u } else { 0.0 }, if v.is_finite() { v } else { 0.0 });
+        let (u, v) = (
+            if u.is_finite() { u } else { 0.0 },
+            if v.is_finite() { v } else { 0.0 },
+        );
         let f = self.frame;
         match self.bend {
             Bend::Edges(edge) => {
                 let (top, bottom) = edge(u.clamp(-1.0, 2.0), self.k);
                 (f.x + u * f.w, f.y + (top + (bottom - top) * v) * f.h)
             }
-            Bend::Arc { start, sweep, outward } => {
+            Bend::Arc {
+                start,
+                sweep,
+                outward,
+            } => {
                 let (rx, ry) = (f.w / 2.0, f.h / 2.0);
                 let (cx, cy) = (f.x + rx, f.y + ry);
                 let a = start + sweep * u;
-                let rho = if outward { 1.0 - v * self.thick } else { 1.0 - self.thick + v * self.thick };
+                let rho = if outward {
+                    1.0 - v * self.thick
+                } else {
+                    1.0 - self.thick + v * self.thick
+                };
                 (cx + rx * rho * a.cos(), cy - ry * rho * a.sin())
             }
         }
@@ -209,7 +281,6 @@ pub fn warp_path(path: &BezPath, src: kurbo::Rect, warp: &Warp) -> BezPath {
     out
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -244,23 +315,69 @@ mod tests {
     #[test]
     fn legacy_font_effects_are_drawn_as_text_effects() {
         use ew_doc::CharProps;
-        let rc = |c: CharProps| ew_doc::styles::StyleSheet::default().resolve_char(None, &CharProps { size: Some(20.0), ..c });
+        let rc = |c: CharProps| {
+            ew_doc::styles::StyleSheet::default().resolve_char(
+                None,
+                &CharProps {
+                    size: Some(20.0),
+                    ..c
+                },
+            )
+        };
         let red = Rgb(200, 0, 0);
         assert_eq!(run_effects(&rc(CharProps::default()), red), None);
-        let o = run_effects(&rc(CharProps { outline: Some(true), ..Default::default() }), red).unwrap();
+        let o = run_effects(
+            &rc(CharProps {
+                outline: Some(true),
+                ..Default::default()
+            }),
+            red,
+        )
+        .unwrap();
         assert_eq!(o.fill, Some(TextFill::None));
         assert_eq!(o.outline.and_then(|l| l.color), Some(red));
         assert!(o.shadow.is_none());
-        let off = |c: CharProps| run_effects(&rc(c), red).and_then(|f| f.shadow).map(|s| s.offset()).unwrap();
-        let (sx, sy) = off(CharProps { shadow: Some(true), ..Default::default() });
+        let off = |c: CharProps| {
+            run_effects(&rc(c), red)
+                .and_then(|f| f.shadow)
+                .map(|s| s.offset())
+                .unwrap()
+        };
+        let (sx, sy) = off(CharProps {
+            shadow: Some(true),
+            ..Default::default()
+        });
         assert!(sx > 0.5 && sy > 0.5, "down-right {sx} {sy}");
-        assert_eq!(off(CharProps { emboss: Some(true), ..Default::default() }), (sx, sy));
-        let (ix, iy) = off(CharProps { engrave: Some(true), ..Default::default() });
+        assert_eq!(
+            off(CharProps {
+                emboss: Some(true),
+                ..Default::default()
+            }),
+            (sx, sy)
+        );
+        let (ix, iy) = off(CharProps {
+            engrave: Some(true),
+            ..Default::default()
+        });
         assert!(ix < -0.5 && iy < -0.5, "up-left {ix} {iy}");
         // WordArt effects win over the legacy ones.
-        let fill = TextFill::Solid { color: red, transparency: 0.0 };
-        let fx = TextEffects { fill: Some(fill.clone()), ..Default::default() };
-        let both = run_effects(&rc(CharProps { outline: Some(true), text_effects: Some(Box::new(fx)), ..Default::default() }), red).unwrap();
+        let fill = TextFill::Solid {
+            color: red,
+            transparency: 0.0,
+        };
+        let fx = TextEffects {
+            fill: Some(fill.clone()),
+            ..Default::default()
+        };
+        let both = run_effects(
+            &rc(CharProps {
+                outline: Some(true),
+                text_effects: Some(Box::new(fx)),
+                ..Default::default()
+            }),
+            red,
+        )
+        .unwrap();
         assert_eq!(both.fill, Some(fill));
         // Every layer is a plain fill or stroke of the letters.
         let mut p = BezPath::new();
@@ -268,7 +385,11 @@ mod tests {
         p.line_to((10.0, 0.0));
         p.line_to((10.0, 10.0));
         p.close_path();
-        assert_eq!(art_layers(&p, &o, red, 1.0).len(), 1, "outline only: one stroke, no fill");
+        assert_eq!(
+            art_layers(&p, &o, red, 1.0).len(),
+            1,
+            "outline only: one stroke, no fill"
+        );
     }
 
     /// #2534: synthetic bold widens the outline, or adds one in the fill's colour.
@@ -277,19 +398,53 @@ mod tests {
         let red = Rgb(200, 0, 0);
         let mut plain = TextEffects::default();
         embolden(&mut plain, red, 20.0);
-        assert_eq!(plain.outline, Some(TextOutline { color: Some(red), width: 20.0 * 0.03, transparency: 0.0 }));
-        let mut hollow = TextEffects { fill: Some(TextFill::None), outline: Some(TextOutline::default()), ..Default::default() };
+        assert_eq!(
+            plain.outline,
+            Some(TextOutline {
+                color: Some(red),
+                width: 20.0 * 0.03,
+                transparency: 0.0
+            })
+        );
+        let mut hollow = TextEffects {
+            fill: Some(TextFill::None),
+            outline: Some(TextOutline::default()),
+            ..Default::default()
+        };
         embolden(&mut hollow, red, 20.0);
         assert_eq!(hollow.outline.map(|o| o.width), Some(0.75 + 20.0 * 0.03));
-        let mut nothing = TextEffects { fill: Some(TextFill::None), ..Default::default() };
+        let mut nothing = TextEffects {
+            fill: Some(TextFill::None),
+            ..Default::default()
+        };
         embolden(&mut nothing, red, f32::NAN);
         assert_eq!(nothing.outline, None);
         // A translucent fill gets an equally translucent rim; a gradient none.
-        let mut glass = TextEffects { fill: Some(TextFill::Solid { color: red, transparency: 40.0 }), ..Default::default() };
+        let mut glass = TextEffects {
+            fill: Some(TextFill::Solid {
+                color: red,
+                transparency: 40.0,
+            }),
+            ..Default::default()
+        };
         embolden(&mut glass, Rgb::BLACK, 20.0);
-        assert_eq!(glass.outline, Some(TextOutline { color: Some(red), width: 20.0 * 0.03, transparency: 40.0 }));
-        let stops = vec![ew_doc::wordart::GradStop { pos: 0.0, color: red, transparency: 0.0 }];
-        let mut grad = TextEffects { fill: Some(TextFill::Gradient { stops, angle: 0.0 }), ..Default::default() };
+        assert_eq!(
+            glass.outline,
+            Some(TextOutline {
+                color: Some(red),
+                width: 20.0 * 0.03,
+                transparency: 40.0
+            })
+        );
+        let stops = vec![ew_doc::wordart::GradStop {
+            pos: 0.0,
+            color: red,
+            transparency: 0.0,
+        }];
+        let mut grad = TextEffects {
+            fill: Some(TextFill::Gradient { stops, angle: 0.0 }),
+            ..Default::default()
+        };
         embolden(&mut grad, red, 20.0);
         assert_eq!(grad.outline, None);
     }
@@ -302,13 +457,31 @@ mod tests {
         use ew_doc::props::TextDirection;
         use ew_doc::{CharProps, Document, Paragraph, Revision, RevisionKind, para_block};
         let mut d = Document::new();
-        d.revisions.push(Revision { kind: RevisionKind::Insert, author: "Ada".into(), date: String::new(), move_name: None, tag: None });
-        let cp = CharProps { outline: Some(true), size: Some(20.0), ins: Some(0), ..Default::default() };
+        d.add_revision(Revision {
+            kind: RevisionKind::Insert,
+            author: "Ada".into(),
+            date: String::new(),
+            move_name: None,
+            tag: None,
+        });
+        let cp = CharProps {
+            outline: Some(true),
+            size: Some(20.0),
+            ins: Some(0),
+            ..Default::default()
+        };
         d.body = vec![para_block(Paragraph::with_text("Inserted", cp))];
-        let mut opts = DisplayOptions { markup: true, ..Default::default() };
+        let mut opts = DisplayOptions {
+            markup: true,
+            ..Default::default()
+        };
         opts.revisions.insert_mark = InsertMark::Bold;
         let arts = |d: &Document, opts: &DisplayOptions| {
-            let l = crate::layout(d, &mut crate::LayoutCache::new(), &crate::LayoutOptions::default());
+            let l = crate::layout(
+                d,
+                &mut crate::LayoutCache::new(),
+                &crate::LayoutOptions::default(),
+            );
             // Turned text's draws are inside its `Draw::Turned`.
             page_display(d, &l.pages[0], opts)
                 .into_iter()
@@ -322,16 +495,34 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
-        assert_eq!(arts(&d, &opts), vec![0.5 + 20.0 * 0.03], "outlined and emboldened");
+        assert_eq!(
+            arts(&d, &opts),
+            vec![0.5 + 20.0 * 0.03],
+            "outlined and emboldened"
+        );
         // Top to bottom: WordArt without upright characters keeps its effects; ideographs, drawn
         // upright, are drawn from their glyphs.
         d.last_section.text_direction = TextDirection::Down;
-        let fx = TextEffects { outline: Some(TextOutline::default()), ..Default::default() };
-        let art = CharProps { size: Some(20.0), text_effects: Some(Box::new(fx)), ..Default::default() };
+        let fx = TextEffects {
+            outline: Some(TextOutline::default()),
+            ..Default::default()
+        };
+        let art = CharProps {
+            size: Some(20.0),
+            text_effects: Some(Box::new(fx)),
+            ..Default::default()
+        };
         d.body = vec![para_block(Paragraph::with_text("WordArt", art.clone()))];
-        assert_eq!(arts(&d, &opts), vec![0.75], "turned WordArt keeps its effects");
+        assert_eq!(
+            arts(&d, &opts),
+            vec![0.75],
+            "turned WordArt keeps its effects"
+        );
         d.body = vec![para_block(Paragraph::with_text("日本語", art))];
-        assert!(arts(&d, &opts).is_empty(), "upright ideographs are drawn from their glyphs");
+        assert!(
+            arts(&d, &opts).is_empty(),
+            "upright ideographs are drawn from their glyphs"
+        );
     }
 
     #[test]
@@ -345,7 +536,10 @@ mod tests {
         let w = Warp::new(&t, frame, f32::NAN).unwrap();
         for (u, v) in [(0.0, 0.0), (1.0, 1.0), (f32::NAN, 0.5)] {
             let (x, y) = w.map(u, v);
-            assert!((0.0..=100.0).contains(&x) && (0.0..=50.0).contains(&y), "{x} {y}");
+            assert!(
+                (0.0..=100.0).contains(&x) && (0.0..=50.0).contains(&y),
+                "{x} {y}"
+            );
         }
     }
 }

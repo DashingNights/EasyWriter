@@ -54,7 +54,16 @@ impl EditSnapshot {
 /// What `run` keeps to take a failed mutating command back: the document, the selection, the
 /// undo and redo stacks, the open typing group, the undo steps dropped so far, the column
 /// block and the other ranges of a multiple selection.
-pub(super) type RunSnapshot = (Document, Selection, Vec<Arc<Undo>>, Vec<Arc<Undo>>, bool, u64, Option<ColumnBlock>, Option<Multi>);
+pub(super) type RunSnapshot = (
+    Document,
+    Selection,
+    Vec<Arc<Undo>>,
+    Vec<Arc<Undo>>,
+    bool,
+    u64,
+    Option<ColumnBlock>,
+    Option<Multi>,
+);
 
 /// A layout made and what it was made for: (revision, width, read height, view, read line
 /// spacing, layout, proofing, outline, (deletions left out, deletions marked Hidden, body

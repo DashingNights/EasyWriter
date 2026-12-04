@@ -30,8 +30,14 @@ pub(super) fn symbol(instr: &str) -> Option<Symbol> {
     };
     Some(Symbol {
         text: ch.to_string(),
-        font: get('f').map(str::trim).filter(|f| !f.is_empty()).map(str::to_string),
-        size: get('s').and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| v.is_finite()).map(|v| v.clamp(1.0, 1638.0)),
+        font: get('f')
+            .map(str::trim)
+            .filter(|f| !f.is_empty())
+            .map(str::to_string),
+        size: get('s')
+            .and_then(|v| v.trim().parse::<f32>().ok())
+            .filter(|v| v.is_finite())
+            .map(|v| v.clamp(1.0, 1638.0)),
         flat: get('h').is_some(),
     })
 }
@@ -40,8 +46,12 @@ pub(super) fn symbol(instr: &str) -> Option<Symbol> {
 /// code is ASCII or a half-width katakana; a two-byte one goes through the WHATWG Shift_JIS table (JIS X 0208 with Microsoft's
 /// extensions, as Windows' code page 932), kanji included (engine-fidelity-4). A code with no character draws nothing.
 fn shift_jis(n: u32) -> Option<char> {
-    let bytes: Vec<u8> = if n <= 0xFF { vec![n as u8] } else { vec![(n >> 8) as u8, n as u8] };
-    if n > 0xFFFF {
+    let bytes: Vec<u8> = if n <= 0xff {
+        vec![n as u8]
+    } else {
+        vec![(n >> 8) as u8, n as u8]
+    };
+    if n > 0xffff {
         return None;
     }
     let (text, _, bad) = encoding_rs::SHIFT_JIS.decode(&bytes);
@@ -59,15 +69,29 @@ mod tests {
     #[test]
     fn symbol_fields_take_their_character_font_and_size() {
         let s = symbol(" SYMBOL 74 \\f Wingdings \\s 1638 ").unwrap();
-        assert_eq!((s.text.as_str(), s.font.as_deref(), s.size, s.flat), ("J", Some("Wingdings"), Some(1638.0), false));
+        assert_eq!(
+            (s.text.as_str(), s.font.as_deref(), s.size, s.flat),
+            ("J", Some("Wingdings"), Some(1638.0), false)
+        );
         assert_eq!(symbol(" SYMBOL 169 ").unwrap().text, "©");
         assert_eq!(symbol(" SYMBOL 0x2713 \\u ").unwrap().text, "✓");
-        assert_eq!(symbol(" SYMBOL 0x80 ").unwrap().text, "€", "ANSI, not Latin-1");
+        assert_eq!(
+            symbol(" SYMBOL 0x80 ").unwrap().text,
+            "€",
+            "ANSI, not Latin-1"
+        );
         let h = symbol(" SYMBOL 65 \\f \"Symbol\" \\h \\s 30 ").unwrap();
-        assert_eq!((h.font.as_deref(), h.size, h.flat), (Some("Symbol"), Some(30.0), true));
+        assert_eq!(
+            (h.font.as_deref(), h.size, h.flat),
+            (Some("Symbol"), Some(30.0), true)
+        );
         assert_eq!(symbol(" SYMBOL 0x82A0 \\j ").unwrap().text, "あ");
         assert_eq!(symbol(" SYMBOL 0x8394 \\j ").unwrap().text, "ヴ");
-        assert_eq!(symbol(" SYMBOL 0x889F \\j ").unwrap().text, "亜", "kanji, engine-fidelity-4");
+        assert_eq!(
+            symbol(" SYMBOL 0x889F \\j ").unwrap().text,
+            "亜",
+            "kanji, engine-fidelity-4"
+        );
         assert_eq!(symbol(" SYMBOL 0x93FA \\j ").unwrap().text, "日");
         assert!(symbol(" SYMBOL 0x81 \\j ").is_none(), "a lead byte alone");
         assert!(symbol(" PAGE ").is_none());

@@ -169,11 +169,23 @@ impl AutoCorrectPrefs {
     /// Drop what a damaged or hostile saved value could hold: empty or overlong entries,
     /// duplicates, too many of them.
     pub fn cleaned(mut self) -> Self {
-        let ok = |t: &str, max: usize| !t.trim().is_empty() && t.chars().count() <= max && !t.contains(['\n', '\r']);
+        let ok = |t: &str, max: usize| {
+            !t.trim().is_empty() && t.chars().count() <= max && !t.contains(['\n', '\r'])
+        };
         let mut seen = std::collections::HashSet::new();
-        self.entries.retain(|(a, b)| ok(a, MAX_FROM) && b.chars().count() <= MAX_TO && !b.contains(['\n', '\r']) && seen.insert(a.clone()));
+        self.entries.retain(|(a, b)| {
+            ok(a, MAX_FROM)
+                && b.chars().count() <= MAX_TO
+                && !b.contains(['\n', '\r'])
+                && seen.insert(a.clone())
+        });
         self.entries.truncate(MAX_ENTRIES);
-        for list in [&mut self.removed, &mut self.exceptions, &mut self.exceptions_removed, &mut self.initial_caps_exceptions] {
+        for list in [
+            &mut self.removed,
+            &mut self.exceptions,
+            &mut self.exceptions_removed,
+            &mut self.initial_caps_exceptions,
+        ] {
             let mut seen = std::collections::HashSet::new();
             list.retain(|a| ok(a, MAX_FROM) && seen.insert(a.clone()));
             list.truncate(MAX_ENTRIES);
@@ -198,15 +210,22 @@ impl AutoCorrectPrefs {
         AUTOCORRECT
             .iter()
             .filter(|(a, _)| english || !is_english_entry(a))
-            .filter(|(a, _)| !self.removed.iter().any(|r| r == a) && !self.entries.iter().any(|(e, _)| e == a))
+            .filter(|(a, _)| {
+                !self.removed.iter().any(|r| r == a) && !self.entries.iter().any(|(e, _)| e == a)
+            })
             .filter(|(a, _)| self.fractions || !FRACTIONS.contains(a))
             .find(|(a, _)| {
-                *a == word || (a.chars().all(char::is_lowercase) && word.to_lowercase() == *a && word.chars().next().is_some_and(char::is_uppercase))
+                *a == word
+                    || (a.chars().all(char::is_lowercase)
+                        && word.to_lowercase() == *a
+                        && word.chars().next().is_some_and(char::is_uppercase))
             })
             .map(|(a, b)| {
                 if *a != word && b.chars().next().is_some_and(char::is_lowercase) {
                     let mut c = b.chars();
-                    c.next().map(|x| x.to_uppercase().chain(c).collect::<String>()).unwrap_or_default()
+                    c.next()
+                        .map(|x| x.to_uppercase().chain(c).collect::<String>())
+                        .unwrap_or_default()
                 } else {
                     b.to_string()
                 }
@@ -217,11 +236,21 @@ impl AutoCorrectPrefs {
     pub fn list(&self) -> Vec<(String, String, bool)> {
         let mut v: Vec<(String, String, bool)> = AUTOCORRECT
             .iter()
-            .filter(|(a, _)| !self.removed.iter().any(|r| r == a) && !self.entries.iter().any(|(e, _)| e == a))
+            .filter(|(a, _)| {
+                !self.removed.iter().any(|r| r == a) && !self.entries.iter().any(|(e, _)| e == a)
+            })
             .map(|(a, b)| (a.to_string(), b.to_string(), true))
-            .chain(self.entries.iter().map(|(a, b)| (a.clone(), b.clone(), false)))
+            .chain(
+                self.entries
+                    .iter()
+                    .map(|(a, b)| (a.clone(), b.clone(), false)),
+            )
             .collect();
-        v.sort_by(|x, y| x.0.to_lowercase().cmp(&y.0.to_lowercase()).then(x.0.cmp(&y.0)));
+        v.sort_by(|x, y| {
+            x.0.to_lowercase()
+                .cmp(&y.0.to_lowercase())
+                .then(x.0.cmp(&y.0))
+        });
         v
     }
 
@@ -231,7 +260,10 @@ impl AutoCorrectPrefs {
             return;
         }
         self.exceptions_removed.retain(|r| *r != e);
-        if !NOT_SENTENCE_END.contains(&e.as_str()) && !self.exceptions.contains(&e) && self.exceptions.len() < MAX_ENTRIES {
+        if !NOT_SENTENCE_END.contains(&e.as_str())
+            && !self.exceptions.contains(&e)
+            && self.exceptions.len() < MAX_ENTRIES
+        {
             self.exceptions.push(e);
         }
     }
@@ -253,7 +285,12 @@ impl AutoCorrectPrefs {
     pub fn exception_list(&self) -> Vec<String> {
         let mut v: Vec<String> = NOT_SENTENCE_END
             .iter()
-            .filter(|a| !self.exceptions_removed.iter().any(|r| r.eq_ignore_ascii_case(a)))
+            .filter(|a| {
+                !self
+                    .exceptions_removed
+                    .iter()
+                    .any(|r| r.eq_ignore_ascii_case(a))
+            })
             .map(ToString::to_string)
             .chain(self.exceptions.iter().map(|a| a.to_lowercase()))
             .collect();
@@ -265,7 +302,9 @@ impl AutoCorrectPrefs {
 
 /// Is `w` a word an exception list may hold: one short line, no spaces or object characters?
 fn plain_word(w: &str) -> bool {
-    !w.trim().is_empty() && w.chars().count() <= MAX_FROM && !w.contains(|c: char| c.is_whitespace() || c == '\u{FFFC}')
+    !w.trim().is_empty()
+        && w.chars().count() <= MAX_FROM
+        && !w.contains(|c: char| c.is_whitespace() || c == '\u{FFFC}')
 }
 
 /// The newest automatic capitalisation (a sentence capital, a TWo INitial CApitals fix), kept so
@@ -301,7 +340,8 @@ impl AutoCap {
 
     /// A Backspace deleted `a..f`; it reached back over the capitalised word's first letter.
     pub(crate) fn note_backspace(&mut self, a: &Pos, f: &Pos) {
-        if f.story == self.story && f.path == self.path && a.off <= self.start && f.off > self.start {
+        if f.story == self.story && f.path == self.path && a.off <= self.start && f.off > self.start
+        {
             self.backspaced = true;
         }
     }
@@ -309,9 +349,13 @@ impl AutoCap {
 
 /// Saved AutoCorrect options: anything that doesn't read as them reads as the defaults (a
 /// damaged `ui.json` never loses the other preferences).
-pub fn lenient_autocorrect<'de, D: serde::Deserializer<'de>>(d: D) -> Result<AutoCorrectPrefs, D::Error> {
+pub fn lenient_autocorrect<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<AutoCorrectPrefs, D::Error> {
     let v = Value::deserialize(d)?;
-    Ok(serde_json::from_value::<AutoCorrectPrefs>(v).map(AutoCorrectPrefs::cleaned).unwrap_or_default())
+    Ok(serde_json::from_value::<AutoCorrectPrefs>(v)
+        .map(AutoCorrectPrefs::cleaned)
+        .unwrap_or_default())
 }
 
 /// `tools.autocorrect`: change AutoCorrect Options and report them.
@@ -344,13 +388,22 @@ pub(super) fn autocorrect_options(s: &mut Session, v: &Value) -> CmdResult {
             *f = b;
         }
     }
-    let bad = |t: &str, max: usize| t.trim().is_empty() || t.chars().count() > max || t.contains(['\n', '\r']);
+    let bad = |t: &str, max: usize| {
+        t.trim().is_empty() || t.chars().count() > max || t.contains(['\n', '\r'])
+    };
     if let Some(add) = v.get("add") {
-        let (Some(f), Some(t)) = (add.get("from").and_then(Value::as_str), add.get("to").and_then(Value::as_str)) else {
-            return Err(CmdError::Params("`add` is {\"from\": string, \"to\": string}".into()));
+        let (Some(f), Some(t)) = (
+            add.get("from").and_then(Value::as_str),
+            add.get("to").and_then(Value::as_str),
+        ) else {
+            return Err(CmdError::Params(
+                "`add` is {\"from\": string, \"to\": string}".into(),
+            ));
         };
         if bad(f, MAX_FROM) || t.chars().count() > MAX_TO || t.contains(['\n', '\r']) {
-            return Err(CmdError::Params(format!("an entry replaces 1–{MAX_FROM} characters (one line) with at most {MAX_TO}")));
+            return Err(CmdError::Params(format!(
+                "an entry replaces 1–{MAX_FROM} characters (one line) with at most {MAX_TO}"
+            )));
         }
         ac.entries.retain(|(a, _)| a != f);
         if ac.entries.len() >= MAX_ENTRIES {
@@ -371,7 +424,9 @@ pub(super) fn autocorrect_options(s: &mut Session, v: &Value) -> CmdResult {
     if let Some(e) = p::str(v, "addException") {
         let e = e.trim().to_lowercase();
         if bad(&e, MAX_FROM) || e.contains(char::is_whitespace) {
-            return Err(CmdError::Params("an exception is one abbreviation, like \"approx.\"".into()));
+            return Err(CmdError::Params(
+                "an exception is one abbreviation, like \"approx.\"".into(),
+            ));
         }
         ac.add_exception(e);
     }
@@ -385,7 +440,9 @@ pub(super) fn autocorrect_options(s: &mut Session, v: &Value) -> CmdResult {
     if let Some(w) = p::str(v, "addInitialCapsException") {
         let w = w.trim();
         if bad(w, MAX_FROM) || w.contains(char::is_whitespace) {
-            return Err(CmdError::Params("an INitial CAps exception is one word, like \"IDs\"".into()));
+            return Err(CmdError::Params(
+                "an INitial CAps exception is one word, like \"IDs\"".into(),
+            ));
         }
         ac.add_initial_caps_exception(w);
     }

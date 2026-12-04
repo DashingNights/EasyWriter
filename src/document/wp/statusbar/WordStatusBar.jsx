@@ -230,7 +230,7 @@ const ZoomSlider = memo(function ZoomSlider({ pct, off }) {
   return (
     <div data-feature="statusBar.zoomSlider" className="flex items-center gap-0.5">
       <Tip title="Zoom out" side="top">
-        <Button variant="ghost" size="icon-xs" data-part="zoomOut" aria-label="Zoom out" disabled={off} onMouseDown={keep} onClick={() => run('views.zoomOut')}><Minus /></Button>
+        <Button variant="ghost" size="icon-xs" data-part="zoomOut" aria-label="Zoom out" disabled={off} onMouseDown={keep} onClick={() => run('views.zoomOut')}><Minus className="size-[13px]" /></Button>
       </Tip>
       <div className="relative flex w-28 items-center">
         <span aria-hidden className="pointer-events-none absolute top-1/2 left-1/2 z-10 h-2.5 w-px -translate-y-1/2 bg-muted-foreground/60" />
@@ -238,7 +238,7 @@ const ZoomSlider = memo(function ZoomSlider({ pct, off }) {
           onValueChange={([v]) => previewZoom(posToPct(v / 1000))} onValueCommit={() => { settleZoom(); refocusEditor(); }} />
       </div>
       <Tip title="Zoom in" side="top">
-        <Button variant="ghost" size="icon-xs" data-part="zoomIn" aria-label="Zoom in" disabled={off} onMouseDown={keep} onClick={() => run('views.zoomIn')}><Plus /></Button>
+        <Button variant="ghost" size="icon-xs" data-part="zoomIn" aria-label="Zoom in" disabled={off} onMouseDown={keep} onClick={() => run('views.zoomIn')}><Plus className="size-[13px]" /></Button>
       </Tip>
     </div>
   );
@@ -258,7 +258,7 @@ const ViewShortcuts = memo(function ViewShortcuts({ view }) {
         <Tip key={id} title={label} side="top">
           <Button variant="ghost" size="icon-xs" data-view={id} aria-label={label} aria-pressed={view === id} onMouseDown={keep} onClick={() => run(cmd)}
             className={cn(view === id && 'bg-accent text-foreground')}>
-            <Icon />
+            <Icon className="size-[13px]" />
           </Button>
         </Tip>
       ))}
@@ -388,7 +388,7 @@ export function WordStatusBar({ className, lead, tail }) {
     on.proofing && (
       <Item key="proof" k="proofing" tip="Check spelling"
         onClick={() => run('review.proofing.spellingAndGrammar')} onContextMenu={openMenu('proofing')}>
-        <ProofIcon data-state={flagged == null ? 'unknown' : flagged ? 'errors' : 'clean'} aria-label="Spelling and Grammar Check" />
+        <ProofIcon className="size-[13px]" data-state={flagged == null ? 'unknown' : flagged ? 'errors' : 'clean'} aria-label="Spelling and Grammar Check" />
       </Item>
     ),
     on.language && <Item key="lang" k="language" tip="Set the proofing language" onClick={() => run('review.language.language.setProofingLanguage')}>{languageName(lang)}</Item>,
@@ -402,7 +402,7 @@ export function WordStatusBar({ className, lead, tail }) {
     on.selectionMode && MODE_TEXT[extend] && <Item key="mode" k="selectionMode">{MODE_TEXT[extend]}</Item>,
     on.accessibility && (
       <Item key="a11y" k="accessibility" tip="Check accessibility" onClick={() => run('review.accessibility.checkAccessibility')}>
-        <Accessibility />{verdict ? `Accessibility: ${verdict}` : 'Accessibility'}
+        <Accessibility className="size-[13px]" />{verdict ? `Accessibility: ${verdict}` : 'Accessibility'}
       </Item>
     ),
   ];
@@ -415,7 +415,7 @@ export function WordStatusBar({ className, lead, tail }) {
       {tail}
       <div className="ml-auto flex shrink-0 items-center gap-2">
         {!read && on.focus && (
-          <Item k="focus" tip="Focus" onClick={() => run('view.immersive.focus')}><Focus />Focus</Item>
+          <Item k="focus" tip="Focus" onClick={() => run('view.immersive.focus')}><Focus className="size-[13px]" />Focus</Item>
         )}
         {on.viewShortcuts && <ViewShortcuts view={view} />}
         {on.zoomSlider && <ZoomSlider pct={shownPct} off={sideways} />}

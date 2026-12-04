@@ -24,7 +24,9 @@ use std::sync::Arc;
 use ew_doc::props::VAlign;
 use ew_doc::{Align, Document, Rgb};
 
-use crate::model::{self, Cell, FBlock, FTable, Flow, Fmt, Inline, Kind, ListInfo, Meta, Para, RevMark, make_img};
+use crate::model::{
+    self, Cell, FBlock, FTable, Flow, Fmt, Inline, Kind, ListInfo, Meta, Para, RevMark, make_img,
+};
 
 mod date;
 mod export;

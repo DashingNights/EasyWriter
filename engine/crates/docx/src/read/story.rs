@@ -2,35 +2,43 @@
 
 use std::sync::Arc;
 
-use ew_doc::connector::{ConnEnd, ShapeExtra};
+use ew_doc::connector::ConnEnd;
 use ew_doc::control::{ContentControl, ControlWrap};
 use ew_doc::effects::{Glow, Shadow, ShapeEffects};
 use ew_doc::graphic::{Embedded, Graphic, GraphicItem, GraphicKind};
-use ew_doc::para::{AltText, Anchor, Float, FloatAlign, NoteKind, PTabAlign, PTabBase, Picture, ShapeKind, Wrap, WrapText, cap_alt};
+use ew_doc::para::{
+    AltText, Anchor, Float, FloatAlign, NoteKind, PTabAlign, PTabBase, Picture, ShapeKind, Wrap,
+    WrapText, cap_alt,
+};
 use ew_doc::props::{CharProps, NumChange, PropChange, Rgb, TextColor};
 use ew_doc::table::{Cell, MAX_COLS, MAX_ROWS, Row, Table};
-use ew_doc::{Block, Blocks, Container, InlineObject, Paragraph, PartKind, RevisionKind, Run, para_block};
+use ew_doc::{
+    Block, Blocks, Container, InlineObject, Paragraph, PartKind, RevisionKind, Run, para_block,
+};
 
 use super::Reader;
 use super::props::{sectpr, tcpr, trpr};
-use super::shape_style::{own_fill, preset_kind, shape_paint, vml_color, vml_fill, vml_fraction, vml_preset_kind};
+use super::shape_style::{
+    own_fill, preset_kind, shape_paint, vml_color, vml_fill, vml_fraction, vml_preset_kind,
+};
 use crate::package::{ContentTypes, Rels, rt};
 use crate::units::{int, measure, u32_of};
 use crate::xml::{El, Node};
 use ew_doc::wordart::TextWarp;
 
 mod blocks;
-mod drawing;
+pub(crate) mod drawing;
 mod fields;
 mod picture_look;
 mod runs;
 mod vml;
 
-pub(super) use vml::watermark_everywhere;
 pub(crate) use picture_look::{EW_DRAWING_NS, IMG_PROPS_URI, SVG_URI, WORD_COPY_URI, shown_digest};
+pub(super) use vml::watermark_everywhere;
 
 const INK_URI: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingInk";
-const INK_REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXml";
+const INK_REL: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXml";
 /// The `a:graphicData` URI of an Office 2016 chart (`cx:chart`).
 const CHARTEX_URI: &str = "http://schemas.microsoft.com/office/drawing/2014/chartex";
 
@@ -94,7 +102,9 @@ struct FieldState {
 fn last_para_mut(out: &mut Blocks, depth: usize) -> Option<&mut Paragraph> {
     match Arc::make_mut(out.last_mut()?) {
         Block::Para(p) => Some(p),
-        Block::Table(t) if depth < MAX_TABLE_DEPTH => last_para_mut(&mut t.rows.last_mut()?.cells.last_mut()?.blocks, depth + 1),
+        Block::Table(t) if depth < MAX_TABLE_DEPTH => {
+            last_para_mut(&mut t.rows.last_mut()?.cells.last_mut()?.blocks, depth + 1)
+        }
         Block::Table(_) => None,
         Block::Container(c) if depth < MAX_TABLE_DEPTH => last_para_mut(&mut c.blocks, depth + 1),
         Block::Container(_) => None,
@@ -150,7 +160,10 @@ impl PB {
     fn push_run(&mut self, len: usize, props: &CharProps) {
         match self.runs.last_mut() {
             Some(r) if r.props == *props => r.len += len,
-            _ => self.runs.push(Run { len, props: props.clone() }),
+            _ => self.runs.push(Run {
+                len,
+                props: props.clone(),
+            }),
         }
     }
 }
@@ -172,21 +185,44 @@ fn clean_text(s: &str) -> String {
 fn children_of_choice(ac: &El) -> Option<&El> {
     // Prefer a Choice whose requirements we understand; else the Fallback; else any Choice.
     // `m`: Office Math (a producer may guard an equation with a picture fallback, #1273).
-    const KNOWN: &[&str] = &["wps", "wpg", "wpc", "wpi", "w14", "w15", "wp14", "a14", "w16se", "w16cid", "w16", "w16cex", "w16sdtdh", "v", "m"];
-    let ok = |c: &El| c.attr("Requires").unwrap_or("").split_whitespace().all(|r| KNOWN.contains(&r));
-    ac.children("mc:Choice").find(|c| ok(c)).or_else(|| ac.child("mc:Fallback")).or_else(|| ac.child("mc:Choice"))
+    const KNOWN: &[&str] = &[
+        "wps", "wpg", "wpc", "wpi", "w14", "w15", "wp14", "a14", "w16se", "w16cid", "w16",
+        "w16cex", "w16sdtdh", "v", "m",
+    ];
+    let ok = |c: &El| {
+        c.attr("Requires")
+            .unwrap_or("")
+            .split_whitespace()
+            .all(|r| KNOWN.contains(&r))
+    };
+    ac.children("mc:Choice")
+        .find(|c| ok(c))
+        .or_else(|| ac.child("mc:Fallback"))
+        .or_else(|| ac.child("mc:Choice"))
 }
 
 /// Gather `name` children (rows, cells), looking through `w:sdt`/`w:customXml` wrappers; each
 /// with the content controls that open before it and how many close after it. `pending` holds
 /// controls opened but not yet given to an element.
-fn collect<'a>(e: &'a El, name: &str, out: &mut Vec<(&'a El, ControlWrap)>, pending: &mut Vec<ContentControl>, depth: usize) {
+fn collect<'a>(
+    e: &'a El,
+    name: &str,
+    out: &mut Vec<(&'a El, ControlWrap)>,
+    pending: &mut Vec<ContentControl>,
+    depth: usize,
+) {
     if depth > 8 {
         return;
     }
     for k in e.els() {
         if k.name == name {
-            out.push((k, ControlWrap { open: std::mem::take(pending), close: 0 }));
+            out.push((
+                k,
+                ControlWrap {
+                    open: std::mem::take(pending),
+                    close: 0,
+                },
+            ));
         } else if k.name == "w:sdt" {
             if let Some(c) = k.child("w:sdtContent") {
                 let mut ctl = super::sdt::sdt_pr(k.child("w:sdtPr"), true);
@@ -211,9 +247,15 @@ fn collect<'a>(e: &'a El, name: &str, out: &mut Vec<(&'a El, ControlWrap)>, pend
 
 /// Placeholder text as read from a control showing it: one line, bounded.
 fn placeholder_of(s: &str) -> String {
-    s.chars().map(|c| if c.is_control() { ' ' } else { c }).take(ew_doc::control::MAX_CONTROL_TEXT).collect::<String>().trim().to_string()
+    s.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(ew_doc::control::MAX_CONTROL_TEXT)
+        .collect::<String>()
+        .trim()
+        .to_string()
 }
 
 fn on_off_attr(e: &El, name: &str) -> bool {
-    e.attr(name).is_some_and(|v| !matches!(v, "0" | "false" | "off"))
+    e.attr(name)
+        .is_some_and(|v| !matches!(v, "0" | "false" | "off"))
 }

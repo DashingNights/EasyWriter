@@ -7,6 +7,7 @@ import { backgroundClick } from '../../viewport.js';
 import { ShapePanel } from './ShapePanel.jsx';
 
 const HOME = { side: 48, top: 24 }; // room the opening view keeps around the artboard (px)
+const DOCK_BOTTOM_BELOW = 1100; // px of editor width under which the shape panel docks under the board
 
 /** The library editor (flowchart plan §5.10): one fixed Board on the record's board in a pannable, zoomable area (middle
  * drag, Ctrl + wheel 10–400 %), committing through the record's own undo stack; window pastes go to it. It follows writes
@@ -16,7 +17,18 @@ const HOME = { side: 48, top: 24 }; // room the opening view keeps around the ar
 export function FlowEditor({ id, onBoard }) {
   const areaRef = useRef(null);
   const wrapRef = useRef(null);
+  const outerRef = useRef(null);
   const [board, setBoard] = useState(null);
+  const [narrow, setNarrow] = useState(false);
+  // A narrow editor gives the board the whole width: the shape panel moves under it.
+  useLayoutEffect(() => {
+    const el = outerRef.current;
+    const fit = () => setNarrow(el.clientWidth < DOCK_BOTTOM_BELOW);
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   useLayoutEffect(() => {
     const [area, wrap] = [areaRef.current, wrapRef.current];
     const zoom = () => Number(wrap.style.zoom) || 1;
@@ -81,8 +93,8 @@ export function FlowEditor({ id, onBoard }) {
   }, [id]);
   // The §6c rail floats at the board view's left edge (App.jsx Rail), so the view keeps a wider left padding for it.
   return (
-    <div className="flex min-h-0 flex-1">
-      <ShapePanel board={board} />
+    <div ref={outerRef} className={`flex min-h-0 flex-1 ${narrow ? 'flex-col-reverse' : ''}`}>
+      <ShapePanel board={board} dock={narrow ? 'bottom' : 'left'} />
       <div ref={areaRef} id="flow-area" data-viewport className="min-h-0 min-w-0 flex-1 overflow-auto bg-(--pg-bg) [container-type:size] [scrollbar-gutter:stable]">
         <div className="w-max p-[calc(100cqh-var(--keep))_calc(100cqw-var(--keep))] [--keep:120px]">
           <div ref={wrapRef} className="[&>.wb]:shadow-[0_4px_24px_rgba(0,0,0,.55)]" />

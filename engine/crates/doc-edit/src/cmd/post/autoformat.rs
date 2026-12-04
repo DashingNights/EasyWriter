@@ -10,13 +10,11 @@ use std::sync::OnceLock;
 
 use regex::{Captures, Regex};
 use serde_json::json;
-use ew_doc::post;
 use ew_doc::props::NumRef;
 use ew_doc::section::NumFormat;
-use ew_doc::{Block, ContainerRole, Paragraph, StoryRef};
-use ew_doc::Pos;
+use ew_doc::{Block, ContainerRole, Paragraph, Pos, StoryRef, post};
 
-use crate::{CmdError, Session, Selection};
+use crate::{CmdError, Selection, Session};
 
 /// StarterKit's input-rule patterns, compiled once.
 struct Rules {
@@ -45,7 +43,10 @@ fn rules() -> Option<&'static Rules> {
                 fences: [re(r"^```([a-z]+)?[\s\n]$")?, re(r"^~~~([a-z]+)?[\s\n]$")?],
                 rule: re(r"^(?:---|—-|___\s|\*\*\*\s)$")?,
                 // Tiptap's `(?!\s+\*\*)` pair guards become [`pair`]'s check: Rust's regex has no look-ahead.
-                bold: [re(r"(?:^|\s)(\*\*([^*]+)\*\*)$")?, re(r"(?:^|\s)(__([^_]+)__)$")?],
+                bold: [
+                    re(r"(?:^|\s)(\*\*([^*]+)\*\*)$")?,
+                    re(r"(?:^|\s)(__([^_]+)__)$")?,
+                ],
                 italic: [re(r"(?:^|\s)(\*([^*]+)\*)$")?, re(r"(?:^|\s)(_([^_]+)_)$")?],
                 strike: re(r"(?:^|\s)(~~([^~]+)~~)$")?,
                 code: re(r"`([^`]+)`$")?,
@@ -65,7 +66,14 @@ pub(crate) fn typed(s: &mut Session) -> Result<bool, CmdError> {
         return Ok(false);
     }
     let f = s.sel.focus.clone();
-    let Some(before) = s.doc.para_at(&f).and_then(|p| p.text.get(..f.off)).map(str::to_string) else { return Ok(false) };
+    let Some(before) = s
+        .doc
+        .para_at(&f)
+        .and_then(|p| p.text.get(..f.off))
+        .map(str::to_string)
+    else {
+        return Ok(false);
+    };
     let before = before.as_str();
     let Some(r) = rules() else { return Ok(false) };
     // Tiptap refuses every rule while the text beside the caret has the code mark (`run` in @tiptap/core).
@@ -82,18 +90,35 @@ pub(crate) fn typed(s: &mut Session) -> Result<bool, CmdError> {
 fn block_rules(s: &mut Session, r: &Rules, f: &Pos, before: &str) -> Result<bool, CmdError> {
     // A list item's first paragraph must stay a paragraph (`listItem` content is `paragraph block*`), so Tiptap's heading,
     // list, quote and fence handlers bail out there. Its rule is fitted after the paragraph instead.
-    let numbered = s.doc.para_at(f).is_some_and(|p| p.props.numbering.is_some_and(|n| n.num != 0));
-    if !numbered && let Some(level) = r.heading.captures(before).and_then(|c| u8::try_from(c[1].len()).ok()) {
-        return block_change(s, f, before, |s| super::block(s, &json!({"kind": format!("h{level}")})).map(|_| ()));
+    let numbered = s
+        .doc
+        .para_at(f)
+        .is_some_and(|p| p.props.numbering.is_some_and(|n| n.num != 0));
+    if !numbered
+        && let Some(level) = r
+            .heading
+            .captures(before)
+            .and_then(|c| u8::try_from(c[1].len()).ok())
+    {
+        return block_change(s, f, before, |s| {
+            super::block(s, &json!({"kind": format!("h{level}")})).map(|_| ())
+        });
     }
-    if !numbered && let Some(start) = r.ordered.captures(before).and_then(|c| c[1].parse::<u32>().ok()) {
+    if !numbered
+        && let Some(start) = r
+            .ordered
+            .captures(before)
+            .and_then(|c| c[1].parse::<u32>().ok())
+    {
         return block_change(s, f, before, |s| start_list(s, false, start));
     }
     if !numbered && r.bullet.is_match(before) {
         return block_change(s, f, before, |s| start_list(s, true, 1));
     }
     if !numbered && r.quote.is_match(before) {
-        return block_change(s, f, before, |s| super::container::wrap(s, &super::wrap_args(ContainerRole::Quote)).map(|_| ()));
+        return block_change(s, f, before, |s| {
+            super::container::wrap(s, &super::wrap_args(ContainerRole::Quote)).map(|_| ())
+        });
     }
     if !numbered && let Some(c) = r.fences.iter().find_map(|re| re.captures(before)) {
         let language = c.get(1).map(|m| m.as_str().to_string());
@@ -106,7 +131,13 @@ fn block_rules(s: &mut Session, r: &Rules, f: &Pos, before: &str) -> Result<bool
         });
     }
     if r.rule.is_match(before) {
-        return block_change(s, f, before, |s| if numbered { rule_after(s, f) } else { super::rule(s, &json!({})).map(|_| ()) });
+        return block_change(s, f, before, |s| {
+            if numbered {
+                rule_after(s, f)
+            } else {
+                super::rule(s, &json!({})).map(|_| ())
+            }
+        });
     }
     Ok(false)
 }
@@ -144,25 +175,37 @@ fn mark_rules(s: &mut Session, r: &Rules, f: &Pos, before: &str) -> Result<bool,
 /// Whether the text beside the caret has the code mark: the character before it, or the one after when there is none
 /// (Tiptap's `run`, which refuses every rule there).
 fn beside_code(s: &Session, f: &Pos) -> bool {
-    let Some(p) = s.doc.para_at(f) else { return false };
+    let Some(p) = s.doc.para_at(f) else {
+        return false;
+    };
     let at = f.off.saturating_sub(1);
     at < p.len() && p.props_of_char(at).style.as_deref() == Some(post::CODE)
 }
 
 /// A mark pair's match, unless its text is all spacing: Tiptap's `(?!\s+\*\*)` look-aheads, which Rust's regex lacks.
 fn pair<'a>(re: &Regex, before: &'a str) -> Option<Captures<'a>> {
-    re.captures(before).filter(|c| !c[c.len() - 1].trim().is_empty())
+    re.captures(before)
+        .filter(|c| !c[c.len() - 1].trim().is_empty())
 }
 
 /// Delete the characters that triggered the rule, leaving the caret where they began.
 fn take(s: &mut Session, f: &Pos, off: usize) -> Result<(), CmdError> {
-    s.sel = Selection { anchor: Pos { off: 0, ..f.clone() }, focus: Pos { off, ..f.clone() } };
+    s.sel = Selection {
+        anchor: Pos {
+            off: 0,
+            ..f.clone()
+        },
+        focus: Pos { off, ..f.clone() },
+    };
     crate::cmd::delete_selection(s)?;
     Ok(())
 }
 
 /// Apply a rule's change and keep it as one undo step of its own, so Undo puts the paragraph back as it was typed.
-fn change(s: &mut Session, action: impl FnOnce(&mut Session) -> Result<(), CmdError>) -> Result<bool, CmdError> {
+fn change(
+    s: &mut Session,
+    action: impl FnOnce(&mut Session) -> Result<(), CmdError>,
+) -> Result<bool, CmdError> {
     let doc = s.doc.clone();
     let sel = s.sel.clone();
     action(s)?;
@@ -184,8 +227,12 @@ fn inline_code<'a>(r: &Rules, before: &'a str) -> Option<Captures<'a>> {
 /// A mark pair's rule: the delimiters go and the mark covers what they held, as `markInputRule` does (a leading space stays,
 /// and the caret ends after the marked text).
 fn mark(s: &mut Session, f: &Pos, c: &Captures<'_>, name: &str) -> Result<bool, CmdError> {
-    let whole = c.get(0).ok_or_else(|| CmdError::Failed("the mark rule matched nothing".into()))?;
-    let inner = c.get(c.len() - 1).ok_or_else(|| CmdError::Failed("the mark rule matched no text".into()))?;
+    let whole = c
+        .get(0)
+        .ok_or_else(|| CmdError::Failed("the mark rule matched nothing".into()))?;
+    let inner = c
+        .get(c.len() - 1)
+        .ok_or_else(|| CmdError::Failed("the mark rule matched no text".into()))?;
     let full = whole.as_str();
     let open = whole.start() + full.len() - full.trim_start().len();
     let (start, end) = (inner.start(), inner.end());
@@ -198,9 +245,21 @@ fn mark(s: &mut Session, f: &Pos, c: &Captures<'_>, name: &str) -> Result<bool, 
             para.touch();
         }
         let mark_end = open + (end - start);
-        s.sel = Selection { anchor: Pos { off: open, ..f.clone() }, focus: Pos { off: mark_end, ..f.clone() } };
+        s.sel = Selection {
+            anchor: Pos {
+                off: open,
+                ..f.clone()
+            },
+            focus: Pos {
+                off: mark_end,
+                ..f.clone()
+            },
+        };
         super::named(s, name, Some(true))?;
-        s.sel = Selection::caret(Pos { off: mark_end, ..f.clone() });
+        s.sel = Selection::caret(Pos {
+            off: mark_end,
+            ..f.clone()
+        });
         // The pair's mark ends with its text, as Tiptap's `removeStoredMark`: the caret takes the formatting beside it, less
         // the mark, so typed text is plain (inline code, not inclusive, clears too).
         let mut c = s.caret_props();
@@ -231,10 +290,19 @@ fn rule_after(s: &mut Session, f: &Pos) -> Result<(), CmdError> {
     let mut rule = Paragraph::new();
     rule.props.style = Some(post::RULE.to_string());
     let story = f.story;
-    s.doc.insert_block(story, &f.path.with_last(f.path.last() + 1), Block::Para(rule))?;
+    s.doc.insert_block(
+        story,
+        &f.path.with_last(f.path.last() + 1),
+        Block::Para(rule),
+    )?;
     let after = f.path.with_last(f.path.last() + 2);
-    s.doc.insert_block(story, &after, Block::Para(Paragraph::new()))?;
-    s.sel = Selection::caret(s.doc.clamp(&Pos { story, path: after, off: 0 }));
+    s.doc
+        .insert_block(story, &after, Block::Para(Paragraph::new()))?;
+    s.sel = Selection::caret(s.doc.clamp(&Pos {
+        story,
+        path: after,
+        off: 0,
+    }));
     Ok(())
 }
 
@@ -248,10 +316,18 @@ fn start_list(s: &mut Session, bullet: bool, start: u32) -> Result<(), CmdError>
         .and_then(|p| s.doc.para(f.story, p))
         .and_then(|p| s.doc.styles.resolve_para(&p.props).numbering)
         .filter(|n| n.num != 0 && n.level == 0)
-        .filter(|n| s.doc.numbering.level(n.num, 0).is_some_and(|l| (l.format == NumFormat::Bullet) == bullet));
+        .filter(|n| {
+            s.doc
+                .numbering
+                .level(n.num, 0)
+                .is_some_and(|l| (l.format == NumFormat::Bullet) == bullet)
+        });
     if let Some(n) = prev.filter(|n| bullet || continues(s, f.story, n.num, start)) {
         let para = s.doc.para_mut(f.story, &f.path)?;
-        para.props.numbering = Some(NumRef { num: n.num, level: 0 });
+        para.props.numbering = Some(NumRef {
+            num: n.num,
+            level: 0,
+        });
         para.touch();
         return Ok(());
     }
@@ -271,11 +347,24 @@ fn start_list(s: &mut Session, bullet: bool, start: u32) -> Result<(), CmdError>
 /// Whether the typed number continues the list above it: its start plus the level-0 items already there (Tiptap's join
 /// predicate, `node.childCount + node.attrs.start === +match[1]`).
 fn continues(s: &Session, story: StoryRef, num: u32, typed: u32) -> bool {
-    let first = s.doc.numbering.num(num).and_then(|n| n.start_overrides.iter().find(|(level, _)| *level == 0).map(|(_, start)| *start)).unwrap_or(1);
+    let first = s
+        .doc
+        .numbering
+        .num(num)
+        .and_then(|n| {
+            n.start_overrides
+                .iter()
+                .find(|(level, _)| *level == 0)
+                .map(|(_, start)| *start)
+        })
+        .unwrap_or(1);
     let path = &s.sel.focus.path;
     let mut items = 0;
     for i in (0..path.last()).rev() {
-        let reported = s.doc.para(story, &path.with_last(i)).and_then(|p| s.doc.styles.resolve_para(&p.props).numbering);
+        let reported = s
+            .doc
+            .para(story, &path.with_last(i))
+            .and_then(|p| s.doc.styles.resolve_para(&p.props).numbering);
         match reported {
             Some(n) if n.num == num && n.level == 0 => items += 1,
             _ => break,
@@ -287,29 +376,41 @@ fn continues(s: &Session, story: StoryRef, num: u32, typed: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
-    use ew_doc::post;
-    use ew_doc::{Block, ContainerRole, Pos, StoryRef};
+    use ew_doc::{Block, ContainerRole, Pos, StoryRef, post};
 
     use crate::{Selection, Session};
 
     fn session() -> Session {
-        let doc = ew_formats::post::read(&json!({"doc": {"type": "doc", "content": [{"type": "paragraph"}]}}).to_string()).unwrap();
+        let doc = ew_formats::post::read(
+            &json!({"doc": {"type": "doc", "content": [{"type": "paragraph"}]}}).to_string(),
+        )
+        .unwrap();
         Session::new(doc)
     }
 
     fn session_of(blocks: serde_json::Value) -> Session {
-        Session::new(ew_formats::post::read(&json!({"doc": {"type": "doc", "content": blocks}}).to_string()).unwrap())
+        Session::new(
+            ew_formats::post::read(
+                &json!({"doc": {"type": "doc", "content": blocks}}).to_string(),
+            )
+            .unwrap(),
+        )
     }
 
     /// Type one character at a time, as the keyboard sends it.
     fn typ(s: &mut Session, keys: &str) {
         for c in keys.chars() {
-            s.run("text.insert", &json!({"text": c.to_string()})).unwrap();
+            s.run("text.insert", &json!({"text": c.to_string()}))
+                .unwrap();
         }
     }
 
     fn caret(s: &mut Session, path: &[u32], off: usize) {
-        s.sel = Selection::caret(Pos { story: StoryRef::Body, path: ew_doc::Path(path.to_vec()), off });
+        s.sel = Selection::caret(Pos {
+            story: StoryRef::Body,
+            path: ew_doc::Path(path.to_vec()),
+            off,
+        });
     }
 
     fn paras(s: &Session) -> Vec<&ew_doc::Paragraph> {
@@ -326,7 +427,10 @@ mod tests {
         let mut s = session();
         typ(&mut s, "### ");
         let p = paras(&s)[0];
-        assert_eq!((p.props.style.as_deref(), p.text.as_str()), (Some("Heading3"), ""));
+        assert_eq!(
+            (p.props.style.as_deref(), p.text.as_str()),
+            (Some("Heading3"), "")
+        );
         // One Undo takes the heading away and puts the typed "### " back.
         s.run("edit.undo", &json!({})).unwrap();
         let p = paras(&s)[0];
@@ -338,13 +442,19 @@ mod tests {
         let mut s = session();
         typ(&mut s, "- ");
         typ(&mut s, "one");
-        assert_eq!(paras(&s)[0].props.numbering, Some(ew_doc::props::NumRef { num: 1, level: 0 }));
+        assert_eq!(
+            paras(&s)[0].props.numbering,
+            Some(ew_doc::props::NumRef { num: 1, level: 0 })
+        );
         assert_eq!(s.doc.numbering.nums[0].abstract_id, post::BULLET_ABSTRACT);
         // Two Enters end the list; a bullet typed below it joins the list above (Tiptap joins an adjacent list).
         s.run("text.newParagraph", &json!({})).unwrap();
         s.run("text.newParagraph", &json!({})).unwrap();
         typ(&mut s, "* ");
-        assert_eq!(paras(&s)[1].props.numbering, Some(ew_doc::props::NumRef { num: 1, level: 0 }));
+        assert_eq!(
+            paras(&s)[1].props.numbering,
+            Some(ew_doc::props::NumRef { num: 1, level: 0 })
+        );
     }
 
     #[test]
@@ -353,7 +463,10 @@ mod tests {
         typ(&mut s, "3. ");
         typ(&mut s, "three");
         let ps = paras(&s);
-        assert_eq!(ps[0].props.numbering, Some(ew_doc::props::NumRef { num: 1, level: 0 }));
+        assert_eq!(
+            ps[0].props.numbering,
+            Some(ew_doc::props::NumRef { num: 1, level: 0 })
+        );
         assert_eq!(s.doc.numbering.nums[0].start_overrides, [(0, 3)]);
         s.run("text.newParagraph", &json!({})).unwrap();
         typ(&mut s, "four");
@@ -361,13 +474,20 @@ mod tests {
         s.run("text.newParagraph", &json!({})).unwrap();
         s.run("text.newParagraph", &json!({})).unwrap();
         typ(&mut s, "5. ");
-        assert_eq!(paras(&s)[2].props.numbering, Some(ew_doc::props::NumRef { num: 1, level: 0 }), "5 continues 3 and two items");
+        assert_eq!(
+            paras(&s)[2].props.numbering,
+            Some(ew_doc::props::NumRef { num: 1, level: 0 }),
+            "5 continues 3 and two items"
+        );
         // A number that does not continue starts a list of its own.
         typ(&mut s, "five");
         s.run("text.newParagraph", &json!({})).unwrap();
         s.run("text.newParagraph", &json!({})).unwrap();
         typ(&mut s, "9. ");
-        assert_eq!(paras(&s)[3].props.numbering, Some(ew_doc::props::NumRef { num: 2, level: 0 }));
+        assert_eq!(
+            paras(&s)[3].props.numbering,
+            Some(ew_doc::props::NumRef { num: 2, level: 0 })
+        );
         assert_eq!(s.doc.numbering.nums[1].start_overrides, [(0, 9)]);
     }
 
@@ -376,8 +496,13 @@ mod tests {
         let mut s = session();
         typ(&mut s, "> ");
         typ(&mut s, "quoted");
-        let Block::Container(c) = s.doc.body[0].as_ref() else { panic!("not a quote: {:?}", s.doc.body[0]) };
-        assert_eq!((c.role, c.style.as_deref()), (ContainerRole::Quote, Some(post::QUOTE)));
+        let Block::Container(c) = s.doc.body[0].as_ref() else {
+            panic!("not a quote: {:?}", s.doc.body[0])
+        };
+        assert_eq!(
+            (c.role, c.style.as_deref()),
+            (ContainerRole::Quote, Some(post::QUOTE))
+        );
         assert_eq!(c.blocks[0].as_para().unwrap().text, "quoted");
     }
 
@@ -387,9 +512,18 @@ mod tests {
             let mut s = session();
             typ(&mut s, fence);
             typ(&mut s, "let x = 1;");
-            let Block::Container(c) = s.doc.body[0].as_ref() else { panic!("not a code block: {:?}", s.doc.body[0]) };
-            assert_eq!((c.role, c.style.as_deref(), c.language.as_deref()), (ContainerRole::Code, Some(post::CODE_BLOCK), Some("rust")), "{fence}");
-            assert_eq!(c.blocks[0].as_para().unwrap().props.style.as_deref(), Some(post::CODE_TEXT));
+            let Block::Container(c) = s.doc.body[0].as_ref() else {
+                panic!("not a code block: {:?}", s.doc.body[0])
+            };
+            assert_eq!(
+                (c.role, c.style.as_deref(), c.language.as_deref()),
+                (ContainerRole::Code, Some(post::CODE_BLOCK), Some("rust")),
+                "{fence}"
+            );
+            assert_eq!(
+                c.blocks[0].as_para().unwrap().props.style.as_deref(),
+                Some(post::CODE_TEXT)
+            );
         }
     }
 
@@ -405,7 +539,13 @@ mod tests {
 
     #[test]
     fn a_bold_italic_or_struck_pair_marks_the_text_between_it() {
-        for (keys, name) in [("**bold**", "bold"), ("__bold__", "bold"), ("*it*", "italic"), ("_it_", "italic"), ("~~gone~~", "strike")] {
+        for (keys, name) in [
+            ("**bold**", "bold"),
+            ("__bold__", "bold"),
+            ("*it*", "italic"),
+            ("_it_", "italic"),
+            ("~~gone~~", "strike"),
+        ] {
             let mut s = session();
             typ(&mut s, keys);
             let p = paras(&s)[0];
@@ -415,7 +555,20 @@ mod tests {
                 "italic" => props.italic == Some(true),
                 _ => props.strike == Some(true),
             };
-            assert_eq!((text, on), (if name == "bold" { "bold" } else if name == "italic" { "it" } else { "gone" }, true), "{keys}");
+            assert_eq!(
+                (text, on),
+                (
+                    if name == "bold" {
+                        "bold"
+                    } else if name == "italic" {
+                        "it"
+                    } else {
+                        "gone"
+                    },
+                    true
+                ),
+                "{keys}"
+            );
             // The caret ends after the marked text.
             assert_eq!(s.sel.focus.off, text.len(), "{keys}");
         }
@@ -427,7 +580,10 @@ mod tests {
         typ(&mut s, "**bold `code`");
         let p = paras(&s)[0];
         let last = p.runs.last().unwrap();
-        assert_eq!((last.len, last.props.style.as_deref()), (4, Some(post::CODE)));
+        assert_eq!(
+            (last.len, last.props.style.as_deref()),
+            (4, Some(post::CODE))
+        );
         assert_eq!((last.props.bold, p.text.as_str()), (None, "**bold code"));
     }
 
@@ -437,11 +593,23 @@ mod tests {
         typ(&mut s, "``` ");
         // Inside the code block "# " stays text.
         typ(&mut s, "# ");
-        assert_eq!(s.doc.body[0].as_container().unwrap().blocks[0].as_para().unwrap().text, "# ");
+        assert_eq!(
+            s.doc.body[0].as_container().unwrap().blocks[0]
+                .as_para()
+                .unwrap()
+                .text,
+            "# "
+        );
         let mut s = session();
         s.prefs.autocorrect.enabled = false;
         typ(&mut s, "### ");
-        assert_eq!((paras(&s)[0].props.style.as_deref(), paras(&s)[0].text.as_str()), (None, "### "));
+        assert_eq!(
+            (
+                paras(&s)[0].props.style.as_deref(),
+                paras(&s)[0].text.as_str()
+            ),
+            (None, "### ")
+        );
     }
 
     #[test]
@@ -453,19 +621,28 @@ mod tests {
             let p = paras(&s)[0];
             assert_eq!(p.text, format!("{inner} x"), "{pair}");
             let last = p.runs.last().unwrap();
-            let plain = last.props.bold.is_none() && last.props.italic.is_none() && last.props.strike.is_none() && last.props.style.is_none();
+            let plain = last.props.bold.is_none()
+                && last.props.italic.is_none()
+                && last.props.strike.is_none()
+                && last.props.style.is_none();
             assert_eq!((last.len, plain), (2, true), "{pair}: {:?}", last.props);
         }
     }
 
     #[test]
     fn a_rule_does_not_run_inside_inline_code() {
-        let mut s = session_of(json!([{"type": "paragraph", "content": [{"type": "text", "text": "ab", "marks": [{"type": "code"}]}]}]));
+        let mut s = session_of(
+            json!([{"type": "paragraph", "content": [{"type": "text", "text": "ab", "marks": [{"type": "code"}]}]}]),
+        );
         caret(&mut s, &[0], 1);
         typ(&mut s, " **x**");
         let p = paras(&s)[0];
         assert_eq!(p.text, "a **x**b");
-        assert!(p.runs.iter().all(|r| r.props.bold.is_none()), "{:?}", p.runs.iter().map(|r| &r.props).collect::<Vec<_>>());
+        assert!(
+            p.runs.iter().all(|r| r.props.bold.is_none()),
+            "{:?}",
+            p.runs.iter().map(|r| &r.props).collect::<Vec<_>>()
+        );
     }
 
     #[test]
@@ -483,7 +660,12 @@ mod tests {
         typ(&mut s, " x");
         let p = paras(&s)[0];
         let last = p.runs.last().unwrap();
-        assert_eq!((last.props.bold.is_none(), last.props.link.is_some()), (true, true), "{:?}", last.props);
+        assert_eq!(
+            (last.props.bold.is_none(), last.props.link.is_some()),
+            (true, true),
+            "{:?}",
+            last.props
+        );
     }
 
     #[test]
@@ -493,8 +675,16 @@ mod tests {
             typ(&mut s, "1. ");
             typ(&mut s, keys);
             let p = paras(&s)[0];
-            assert_eq!((p.text.as_str(), p.props.style.as_deref()), (keys, None), "{keys} stays as typed");
-            assert_eq!(p.props.numbering, Some(ew_doc::props::NumRef { num: 1, level: 0 }), "{keys}");
+            assert_eq!(
+                (p.text.as_str(), p.props.style.as_deref()),
+                (keys, None),
+                "{keys} stays as typed"
+            );
+            assert_eq!(
+                p.props.numbering,
+                Some(ew_doc::props::NumRef { num: 1, level: 0 }),
+                "{keys}"
+            );
             assert_eq!(s.doc.body.len(), 1, "{keys} adds no block");
         }
     }
@@ -507,10 +697,21 @@ mod tests {
         s.run("text.newParagraph", &json!({})).unwrap();
         typ(&mut s, "---");
         let ps = paras(&s);
-        assert_eq!(ps.len(), 4, "{:?}", ps.iter().map(|p| p.text.as_str()).collect::<Vec<_>>());
+        assert_eq!(
+            ps.len(),
+            4,
+            "{:?}",
+            ps.iter().map(|p| p.text.as_str()).collect::<Vec<_>>()
+        );
         assert_eq!((ps[0].text.as_str(), ps[1].text.as_str()), ("item", ""));
-        assert!(ps[1].props.numbering.is_some() && ps[1].is_empty(), "the item's paragraph stays numbered");
-        assert_eq!((ps[2].props.style.as_deref(), ps[2].is_empty()), (Some(post::RULE), true));
+        assert!(
+            ps[1].props.numbering.is_some() && ps[1].is_empty(),
+            "the item's paragraph stays numbered"
+        );
+        assert_eq!(
+            (ps[2].props.style.as_deref(), ps[2].is_empty()),
+            (Some(post::RULE), true)
+        );
         assert!(ps[3].is_empty() && ps[3].props.numbering.is_none());
         assert_eq!(s.sel.focus.path, ew_doc::Path(vec![3]));
     }
@@ -522,12 +723,27 @@ mod tests {
         s.run("post.toggle", &json!({"kind": "box"})).unwrap();
         s.run("text.newParagraph", &json!({})).unwrap();
         typ(&mut s, "---");
-        let Block::Container(c) = s.doc.body[0].as_ref() else { panic!("not a box: {:?}", s.doc.body[0]) };
+        let Block::Container(c) = s.doc.body[0].as_ref() else {
+            panic!("not a box: {:?}", s.doc.body[0])
+        };
         let ps: Vec<&ew_doc::Paragraph> = c.blocks.iter().filter_map(|b| b.as_para()).collect();
-        assert_eq!(ps.len(), 3, "{:?}", ps.iter().map(|p| p.text.as_str()).collect::<Vec<_>>());
+        assert_eq!(
+            ps.len(),
+            3,
+            "{:?}",
+            ps.iter().map(|p| p.text.as_str()).collect::<Vec<_>>()
+        );
         assert_eq!(ps[0].text, "hi");
-        assert_eq!((ps[1].props.style.as_deref(), ps[1].is_empty()), (Some(post::RULE), true));
+        assert_eq!(
+            (ps[1].props.style.as_deref(), ps[1].is_empty()),
+            (Some(post::RULE), true)
+        );
         assert!(ps[2].is_empty());
-        assert!(s.doc.para_at(&s.sel.focus).is_some_and(ew_doc::Paragraph::is_empty), "the caret follows the rule");
+        assert!(
+            s.doc
+                .para_at(&s.sel.focus)
+                .is_some_and(ew_doc::Paragraph::is_empty),
+            "the caret follows the rule"
+        );
     }
 }

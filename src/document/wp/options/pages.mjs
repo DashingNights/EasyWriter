@@ -150,7 +150,6 @@ export const PAGES = [
       { kind: 'spin', label: 'Styl&e area pane width in Draft and Outline views', path: 'display.styleArea', reader: 'views.styleArea', unit: 'len', min: 0, max: 1584 },
       check('Sho&w measurements in width of characters', 'charUnits', 'home.paragraph.launcher'),
       check('Show verti&cal ruler in Print Layout view', 'verticalRuler', 'ruler.vertical'),
-      check('Show Documents in the canvas engine', 'canvasEngine', 'view.canvasEngine'),
       check('Show one page per row in Print Layout', 'onePageRow', 'view.onePageRow'),
       check('S&how shortcut keys in ScreenTips', 'general.shortcutTips', 'keytips.tooltip'),
     ] },

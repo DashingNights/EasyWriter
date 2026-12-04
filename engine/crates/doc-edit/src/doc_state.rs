@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use ew_doc::props::CharProps;
+use ew_doc::props::{CharProps, ParaProps};
 use ew_doc::{Document, Path, Pos, StoryRef, Table};
 
 /// A selection: anchor (where it started) and focus (where the caret is).
@@ -11,14 +11,21 @@ pub struct Selection {
 
 impl Selection {
     pub fn caret(p: Pos) -> Self {
-        Selection { anchor: p.clone(), focus: p }
+        Selection {
+            anchor: p.clone(),
+            focus: p,
+        }
     }
     pub fn is_collapsed(&self) -> bool {
         self.anchor == self.focus
     }
     /// (start, end) in document order.
     pub fn ordered(&self) -> (Pos, Pos) {
-        if self.anchor <= self.focus { (self.anchor.clone(), self.focus.clone()) } else { (self.focus.clone(), self.anchor.clone()) }
+        if self.anchor <= self.focus {
+            (self.anchor.clone(), self.focus.clone())
+        } else {
+            (self.focus.clone(), self.anchor.clone())
+        }
     }
 }
 
@@ -81,7 +88,13 @@ impl CellRange {
     pub fn cells(&self, t: &Table) -> Vec<(usize, usize)> {
         let ((r0, r1), (g0, g1)) = (self.rows, self.cols);
         let mut out = Vec::new();
-        for (r, row) in t.rows.iter().enumerate().take(r1.saturating_add(1)).skip(r0) {
+        for (r, row) in t
+            .rows
+            .iter()
+            .enumerate()
+            .take(r1.saturating_add(1))
+            .skip(r0)
+        {
             let mut g = row.first_grid();
             for (c, cell) in row.cells.iter().enumerate() {
                 let end = g.saturating_add(cell.span());
@@ -105,6 +118,43 @@ pub(crate) struct Widened {
     pub ends: Selection,
 }
 
+/// Which way Find Next searches: Find and Replace's Search box.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FindDirection {
+    /// The whole story, going on from its start after its end (Word's All).
+    #[default]
+    All,
+    /// Forward, stopping at the story's end (Word's Down).
+    Down,
+    /// Backward, stopping at the story's start (Word's Up).
+    Up,
+}
+
+/// Formatting from Find and Replace's Format menu: what a match must have, or what Replace gives the replaced text. A part left
+/// unset is no condition and no change.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct FindFormat {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chr: Option<CharProps>,
+    /// Paragraph formatting, its `frame` and `tabs` included.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub para: Option<ParaProps>,
+    /// A paragraph or character style id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<String>,
+}
+
+impl FindFormat {
+    /// Whether no part is set.
+    pub fn is_empty(&self) -> bool {
+        self.chr.as_ref().is_none_or(CharProps::is_empty)
+            && self.para.as_ref().is_none_or(ParaProps::is_empty)
+            && self.style.is_none()
+    }
+}
+
 /// Find/replace state.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -122,6 +172,12 @@ pub struct FindState {
     pub match_suffix: bool,
     pub ignore_punct: bool,
     pub ignore_space: bool,
+    /// Find and Replace's Search: All, Down or Up.
+    pub direction: FindDirection,
+    /// The formatting a match must have.
+    pub format: FindFormat,
+    /// The formatting Replace gives the replaced text.
+    pub replace_format: FindFormat,
     /// Matches from the last search: (start, end).
     #[serde(skip)]
     pub results: Vec<(Pos, Pos)>,
@@ -171,7 +227,12 @@ pub struct MathEdit {
 /// equation it described, so the caller refuses to start editing instead.
 pub fn next_math_session() -> Option<u64> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    NEXT.try_update(std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed, |n| n.checked_add(1)).ok()
+    NEXT.try_update(
+        std::sync::atomic::Ordering::Relaxed,
+        std::sync::atomic::Ordering::Relaxed,
+        |n| n.checked_add(1),
+    )
+    .ok()
 }
 
 /// A new undo step id (EasyWriter patch): one counter for the process, so ids never repeat across sessions.
@@ -187,14 +248,33 @@ pub(super) fn next_step_id() -> u64 {
 pub(super) fn typed_range(text: &str, off: usize) -> Option<(usize, usize)> {
     let in_word = |c: char| ew_doc::bidi::is_word_char(c) || matches!(c, '’' | '-');
     let before = text.get(..off)?;
-    let start = before.char_indices().rev().take_while(|&(_, c)| in_word(c)).last().map(|(i, _)| i)?;
-    let end = off.saturating_add(text.get(off..)?.chars().take_while(|&c| in_word(c)).map(char::len_utf8).sum::<usize>());
-    text.get(start..off)?.chars().any(char::is_alphanumeric).then_some((start, end))
+    let start = before
+        .char_indices()
+        .rev()
+        .take_while(|&(_, c)| in_word(c))
+        .last()
+        .map(|(i, _)| i)?;
+    let end = off.saturating_add(
+        text.get(off..)?
+            .chars()
+            .take_while(|&c| in_word(c))
+            .map(char::len_utf8)
+            .sum::<usize>(),
+    );
+    text.get(start..off)?
+        .chars()
+        .any(char::is_alphanumeric)
+        .then_some((start, end))
 }
 
 /// The name of `doc`'s bibliography style, APA when it names none we know.
 pub(super) fn doc_bib_style(doc: &Document) -> String {
-    doc.settings.bib_style.as_deref().and_then(crate::cmd::citations::find_style).map_or("APA", |st| st.name).to_string()
+    doc.settings
+        .bib_style
+        .as_deref()
+        .and_then(crate::cmd::citations::find_style)
+        .map_or("APA", |st| st.name)
+        .to_string()
 }
 
 /// Most pending front-end requests a session keeps.

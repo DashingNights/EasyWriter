@@ -16,6 +16,8 @@ function mirror(p, before) {
     const ribbon = p.display === 'tabs' ? 'tabs' : 'full';
     if (word.ribbon !== ribbon) Object.assign(patch, { ribbon, peek: false });
   }
+  const layout = p.layout ?? 'topCentre';
+  if (word.ribbonLayout !== layout) patch.ribbonLayout = layout;
   if (!!word.qatBelow !== !!p.qatBelow) patch.qatBelow = !!p.qatBelow;
   if (!!word.touch !== !!p.touch) patch.touch = !!p.touch;
   if (Object.keys(patch).length) setWord(patch);

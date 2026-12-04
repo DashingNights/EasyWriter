@@ -2,16 +2,16 @@
 
 pub(crate) mod chart;
 pub(crate) mod diagram;
-mod drawing_color;
+pub(crate) mod drawing_color;
 mod embed;
-mod freeform;
-mod preset_geom;
+pub(crate) mod freeform;
 mod glossary;
 pub(crate) mod math;
+pub(crate) mod preset_geom;
 mod props;
 mod sdt;
-mod shape_style;
-mod story;
+pub(crate) mod shape_style;
+pub(crate) mod story;
 mod wordart;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -20,24 +20,26 @@ use std::sync::Arc;
 use ew_doc::control::{ControlEvent, ControlKind, control_events, pair_events};
 use ew_doc::graphic::{Graphic, GraphicKind};
 use ew_doc::numbering::{AbstractNum, Level, LevelSuffix, Num};
-use ew_doc::para::NoteKind;
-use ew_doc::para::OBJ;
-use ew_doc::props::Rgb;
-use ew_doc::props::VAlign;
+use ew_doc::para::{NoteKind, OBJ};
+use ew_doc::props::{Rgb, VAlign};
 use ew_doc::section::NumFormat;
 use ew_doc::styles::{PartFormat, Style, StyleKind, StyleSheet, TablePart, TableStyleParts};
 use ew_doc::{
-    Block, Blocks, Comment, Document, InlineObject, PagePicture, Paragraph, PartKind, Revision, RevisionKind, Zoom, ZoomFit, para_block,
+    Block, Blocks, Comment, Document, InlineObject, PagePicture, Paragraph, PartKind, Revision,
+    RevisionKind, Zoom, ZoomFit, para_block,
 };
 
 use crate::DocxError;
 use crate::bibliography::{MAX_SOURCES, Seen};
-use crate::package::{ContentTypes, EMBEDDED_PARTS, EmbeddedManifest, MAX_VBA_RELATED, Package, Rels, VBA_PROJECT_PART, VBA_RELATED, rel_is, rt};
+use crate::package::{
+    ContentTypes, EMBEDDED_PARTS, EmbeddedManifest, MAX_VBA_RELATED, Package, Rels,
+    VBA_PROJECT_PART, VBA_RELATED, rel_is, rt,
+};
 use crate::units::{flag, int, on_off, tw, u32_of};
 use crate::xml::El;
 pub(crate) use props::{PropCtx, margin_fill};
-pub(crate) use story::{EW_DRAWING_NS, IMG_PROPS_URI, SVG_URI, WORD_COPY_URI, shown_digest};
 use story::StoryCtx;
+pub(crate) use story::{EW_DRAWING_NS, IMG_PROPS_URI, SVG_URI, WORD_COPY_URI, shown_digest};
 
 mod meta;
 mod page_fill;
@@ -117,14 +119,16 @@ pub(crate) struct Reader<'p> {
     /// (Word draws it only on the pages those headers are on) instead of becoming the document's watermark, which is
     /// drawn on every page ([`story::watermark_everywhere`]).
     pub watermark_shapes: bool,
-    /// EasyWriter: EasyWriter's own objects by the `wp:docPr` id of the drawing drawn for each (`stash.rs`).
-    pub stash: HashMap<u32, Arc<ew_doc::para::ObjectBox>>,
+    /// What the stash part kept of Super's own objects and shapes, by drawing id (`stash.rs`).
+    pub stash: crate::stash::Stash,
 }
 
 /// The package path that internal relationship `id` points at, if it has type `kind` (an `rt`
 /// constant): a crafted id can't make a chart of some other, possibly huge, part.
 fn part_of(rels: &Rels, id: &str, kind: &str) -> Option<String> {
-    rels.by_id(id).filter(|r| !r.external && rel_is(&r.kind, kind)).map(|r| r.target.clone())
+    rels.by_id(id)
+        .filter(|r| !r.external && rel_is(&r.kind, kind))
+        .map(|r| r.target.clone())
 }
 
 /// Read a `.docx` package.
@@ -146,7 +150,11 @@ pub(crate) fn read_package(bytes: &[u8]) -> Result<Document, DocxError> {
 /// Word 2003 XML document).
 pub(crate) fn read_opened(pkg: &Package) -> Result<Document, DocxError> {
     let root_rels = pkg.rels("");
-    let main = root_rels.by_type(rt::OFFICE_DOC).filter(|r| !r.external).map(|r| r.target.clone()).unwrap_or_else(|| "word/document.xml".to_string());
+    let main = root_rels
+        .by_type(rt::OFFICE_DOC)
+        .filter(|r| !r.external)
+        .map(|r| r.target.clone())
+        .unwrap_or_else(|| "word/document.xml".to_string());
     let Some(root) = pkg.xml_strict(&main)? else {
         return Err(DocxError::MissingPart(main));
     };
@@ -189,7 +197,11 @@ pub(crate) fn read_opened(pkg: &Package) -> Result<Document, DocxError> {
     };
     r.pc.major_font = r.doc.settings.major_font.clone();
     r.pc.minor_font = r.doc.settings.minor_font.clone();
-    let part = |t: &str| rels.by_type(t).filter(|x| !x.external).map(|x| x.target.clone());
+    let part = |t: &str| {
+        rels.by_type(t)
+            .filter(|x| !x.external)
+            .map(|x| x.target.clone())
+    };
 
     // The font table and the fonts embedded through it ride along as opaque parts.
     if let Some(p) = part(rt::FONT_TABLE) {
@@ -231,7 +243,10 @@ pub(crate) fn read_opened(pkg: &Package) -> Result<Document, DocxError> {
         let ex = part(rt::COMMENTS_EX);
         let ids = part(rt::COMMENTS_IDS);
         let cex = part(rt::COMMENTS_EXTENSIBLE);
-        lenient("comments", r.read_comments(&p, ex.as_deref(), ids.as_deref(), cex.as_deref()));
+        lenient(
+            "comments",
+            r.read_comments(&p, ex.as_deref(), ids.as_deref(), cex.as_deref()),
+        );
     }
     // Bibliography sources live in a custom XML data store (`b:Sources`), related from the
     // package root or the main part; Word's own files sometimes leave the relationship out, so
@@ -247,7 +262,10 @@ pub(crate) fn read_opened(pkg: &Package) -> Result<Document, DocxError> {
     }
     for i in 1..=16 {
         let path = format!("customXml/item{i}.xml");
-        if bib_parts.len() < MAX_BIBLIOGRAPHY_PARTS && pkg.get(&path).is_some() && !bib_parts.contains(&path) {
+        if bib_parts.len() < MAX_BIBLIOGRAPHY_PARTS
+            && pkg.get(&path).is_some()
+            && !bib_parts.contains(&path)
+        {
             bib_parts.push(path);
         }
     }
@@ -256,22 +274,42 @@ pub(crate) fn read_opened(pkg: &Package) -> Result<Document, DocxError> {
         if r.doc.sources.len() >= MAX_SOURCES {
             break;
         }
-        lenient("customXml bibliography", r.read_bibliography(path, &mut seen_sources));
+        lenient(
+            "customXml bibliography",
+            r.read_bibliography(path, &mut seen_sources),
+        );
     }
 
-    if let Some(bg) = root.child("w:background").and_then(|b| b.attr("w:color")).and_then(Rgb::parse) {
+    if let Some(bg) = root
+        .child("w:background")
+        .and_then(|b| b.attr("w:color"))
+        .and_then(Rgb::parse)
+    {
         r.doc.settings.page_color = Some(bg);
     }
     // EasyWriter engine-gaps-shapes: a gradient or pattern fill (the pattern's own picture is not kept: the preset draws it).
     r.doc.settings.page_fill = root.child("w:background").and_then(page_fill::page_fill);
     // A picture or texture fill: `w:background/v:background/v:fill` with a relationship id.
-    if let Some(fill) = root.child("w:background").and_then(|b| b.child("v:background")).and_then(|b| b.child("v:fill")).filter(|_| r.doc.settings.page_fill.is_none()) {
-        let rid = fill.attr("r:id").or_else(|| fill.attr("r:embed")).or_else(|| fill.attr("o:relid"));
+    if let Some(fill) = root
+        .child("w:background")
+        .and_then(|b| b.child("v:background"))
+        .and_then(|b| b.child("v:fill"))
+        .filter(|_| r.doc.settings.page_fill.is_none())
+    {
+        let rid = fill
+            .attr("r:id")
+            .or_else(|| fill.attr("r:embed"))
+            .or_else(|| fill.attr("o:relid"));
         if let Some(media) = rid.and_then(|id| r.media_for(&rels, id)) {
             r.doc.settings.page_picture = Some(PagePicture {
                 media,
                 fill_type: fill.attr("type").unwrap_or("").chars().take(32).collect(),
-                title: fill.attr("o:title").unwrap_or("").chars().take(255).collect(),
+                title: fill
+                    .attr("o:title")
+                    .unwrap_or("")
+                    .chars()
+                    .take(255)
+                    .collect(),
             });
         }
     }
@@ -294,13 +332,20 @@ pub(crate) fn read_opened(pkg: &Package) -> Result<Document, DocxError> {
     if let Some(wm) = r.doc.settings.watermark.as_mut()
         && let Some([w, h]) = wm.size
     {
-        let [dw, dh] = ew_doc::Watermark { size: None, ..wm.clone() }.frame(pw, ph);
+        let [dw, dh] = ew_doc::Watermark {
+            size: None,
+            ..wm.clone()
+        }
+        .frame(pw, ph);
         if (w - dw).abs() < 0.06 && (h - dh).abs() < 0.06 {
             wm.size = None;
         }
     }
 
-    let core = root_rels.by_type(rt::CORE).map(|x| x.target.clone()).unwrap_or_else(|| "docProps/core.xml".into());
+    let core = root_rels
+        .by_type(rt::CORE)
+        .map(|x| x.target.clone())
+        .unwrap_or_else(|| "docProps/core.xml".into());
     r.read_core(&core);
     if let Some(app) = root_rels.by_type(rt::APP).map(|x| x.target.clone()) {
         r.read_app(&app);
@@ -324,7 +369,9 @@ pub(crate) fn read_opened(pkg: &Package) -> Result<Document, DocxError> {
     r.keep_unmodelled(&root, &root_rels, &rels);
     if !r.embedded.parts.is_empty() {
         let manifest = r.embedded.to_bytes();
-        r.doc.passthrough.insert(EMBEDDED_PARTS.into(), Arc::new(manifest));
+        r.doc
+            .passthrough
+            .insert(EMBEDDED_PARTS.into(), Arc::new(manifest));
     }
     r.finish_moves();
     let links = std::mem::take(&mut r.txbx_links);
@@ -363,12 +410,27 @@ impl Reader<'_> {
             "w:moveToRangeEnd" => (1, false),
             _ => return,
         };
-        let id = e.attr("w:id").unwrap_or("").chars().take(64).collect::<String>();
+        let id = e
+            .attr("w:id")
+            .unwrap_or("")
+            .chars()
+            .take(64)
+            .collect::<String>();
         let m = &mut self.moves;
-        let Some(open) = m.open.get_mut(side) else { return };
+        let Some(open) = m.open.get_mut(side) else {
+            return;
+        };
         if start {
-            let name = e.attr("w:name").unwrap_or("").chars().take(256).collect::<String>();
-            if name.is_empty() || open.len() >= MAX_OPEN_MOVES || (m.seen.len() >= MAX_MOVES && !m.seen.contains_key(&name)) {
+            let name = e
+                .attr("w:name")
+                .unwrap_or("")
+                .chars()
+                .take(256)
+                .collect::<String>();
+            if name.is_empty()
+                || open.len() >= MAX_OPEN_MOVES
+                || (m.seen.len() >= MAX_MOVES && !m.seen.contains_key(&name))
+            {
                 return;
             }
             *m.seen.entry(name.clone()).or_default() |= 1 << (side * 2);
@@ -386,10 +448,23 @@ impl Reader<'_> {
     /// range of its kind, else (no range) a plain deletion or insertion.
     pub fn move_revision(&mut self, to: bool, e: &El, mark: bool) -> u32 {
         let side = usize::from(to);
-        let open = self.moves.open.get(side).and_then(|o| o.last()).map(|(_, n)| n.clone());
+        let open = self
+            .moves
+            .open
+            .get(side)
+            .and_then(|o| o.last())
+            .map(|(_, n)| n.clone());
         // A paragraph mark comes after its paragraph's text: a range that ended in it counts.
-        let name = if mark { open.or_else(|| self.moves.closed_here.get(side).cloned().flatten()) } else { open };
-        let kind = if to { RevisionKind::Insert } else { RevisionKind::Delete };
+        let name = if mark {
+            open.or_else(|| self.moves.closed_here.get(side).cloned().flatten())
+        } else {
+            open
+        };
+        let kind = if to {
+            RevisionKind::Insert
+        } else {
+            RevisionKind::Delete
+        };
         self.revision_named(kind, e, name)
     }
 
@@ -397,14 +472,17 @@ impl Reader<'_> {
     /// and insertions.
     fn finish_moves(&mut self) {
         let mut ends: HashMap<&str, u8> = HashMap::new();
-        for r in &self.doc.revisions {
+        for r in self.doc.revisions.values() {
             if let Some(n) = r.move_name.as_deref() {
                 *ends.entry(n).or_default() |= if r.kind == RevisionKind::Delete { 1 } else { 2 };
             }
         }
-        let ok: HashSet<String> =
-            ends.into_iter().filter(|(n, e)| *e == 3 && self.moves.seen.get(*n) == Some(&0b1111)).map(|(n, _)| n.to_string()).collect();
-        for r in &mut self.doc.revisions {
+        let ok: HashSet<String> = ends
+            .into_iter()
+            .filter(|(n, e)| *e == 3 && self.moves.seen.get(*n) == Some(&0b1111))
+            .map(|(n, _)| n.to_string())
+            .collect();
+        for r in self.doc.revisions.values_mut() {
             if r.move_name.as_ref().is_some_and(|n| !ok.contains(n)) {
                 r.move_name = None;
             }
@@ -422,7 +500,11 @@ fn link_text_boxes(doc: &mut Document, mut links: Vec<(u32, u32, u32)>) {
         if group.first().is_none_or(|l| l.1 != 0) {
             continue;
         }
-        let chain: Vec<u32> = group.iter().take(ew_doc::MAX_LINKED_BOXES).map(|l| l.2).collect();
+        let chain: Vec<u32> = group
+            .iter()
+            .take(ew_doc::MAX_LINKED_BOXES)
+            .map(|l| l.2)
+            .collect();
         for pair in chain.windows(2) {
             if let [a, b] = pair
                 && let Some(p) = doc.parts.get_mut(a)
@@ -438,7 +520,9 @@ fn link_text_boxes(doc: &mut Document, mut links: Vec<(u32, u32, u32)>) {
 fn keep_glued_ids(doc: &mut Document, glued: &HashSet<u32>) {
     let has_id = |o: &InlineObject| match o {
         InlineObject::Shape { extra, .. } => extra.id != 0,
-        InlineObject::Group { children, .. } => children.iter().any(|c| matches!(&c.obj, InlineObject::Shape { extra, .. } if extra.id != 0)),
+        InlineObject::Group { children, .. } => children
+            .iter()
+            .any(|c| matches!(&c.obj, InlineObject::Shape { extra, .. } if extra.id != 0)),
         _ => false,
     };
     let clear = |o: &mut InlineObject| {
@@ -462,15 +546,34 @@ pub fn preset_outline(prst: &str, w: f32, h: f32) -> Option<ew_doc::freeform::Fr
 
 /// EasyWriter stage 2 (Objects, docs/plans/engine/stage2.md): DrawingML preset `prst` as a new shape `w` × `h` points, as this
 /// reader builds one from a file: its nearest kind and, for a preset no kind draws exactly, its outline from the preset's
-/// definition (saved back as the preset through `ShapeExtra::preset`). Insert > Shapes and Change Shape on the canvas engine.
-pub fn preset_shape(prst: &str, w: f32, h: f32) -> (ew_doc::para::ShapeKind, Option<ew_doc::freeform::Freeform>) {
+/// definition (saved back as the preset through `LegacyExtra::preset`). Insert > Shapes and Change Shape on the canvas engine.
+pub fn preset_shape(
+    prst: &str,
+    w: f32,
+    h: f32,
+) -> (
+    ew_doc::para::ShapeKind,
+    Option<ew_doc::freeform::Freeform>,
+) {
     preset_shape_av(prst, &[], w, h)
 }
 
 /// [`preset_shape`] with `adj`, the preset's adjust values (`a:avLst/a:gd`) by name. A kind the engine draws itself takes its
 /// geometry from the preset's definition instead once values are given, so they show.
-pub fn preset_shape_av(prst: &str, adj: &[(String, i64)], w: f32, h: f32) -> (ew_doc::para::ShapeKind, Option<ew_doc::freeform::Freeform>) {
+pub fn preset_shape_av(
+    prst: &str,
+    adj: &[(String, i64)],
+    w: f32,
+    h: f32,
+) -> (
+    ew_doc::para::ShapeKind,
+    Option<ew_doc::freeform::Freeform>,
+) {
     let kind = shape_style::preset_kind(prst);
-    let outline = if preset_geom::drawn_by_kind(prst, !adj.is_empty()) { None } else { preset_geom::preset_freeform(prst, adj, w, h) };
+    let outline = if preset_geom::drawn_by_kind(prst, !adj.is_empty()) {
+        None
+    } else {
+        preset_geom::preset_freeform(prst, adj, w, h)
+    };
     (kind, outline)
 }

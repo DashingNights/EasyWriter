@@ -4,7 +4,8 @@ use super::floats::left_out_objects;
 use super::page::{PageBuilder, item_bottom};
 use super::placed::Placed;
 use super::{
-    Block, Blocks, Border, Document, HashMap, HideDeleted, InlineObject, Page, ParaLayout, Paragraph, Rect, StoryRef, TextDirection, fields, para,
+    Block, Blocks, Border, Document, HashMap, HideDeleted, InlineObject, Page, ParaLayout,
+    Paragraph, Rect, StoryRef, TextDirection, fields, para,
 };
 
 /// Footnote and endnote numbers (each kind counted separately), in document order, as each
@@ -12,11 +13,17 @@ use super::{
 /// section or (footnotes) on each page. `pages` gives the page each footnote was placed on by an
 /// earlier pass (empty: numbered on). With `hide_deleted`, notes whose reference mark is a
 /// tracked deletion are left out, as in the final text.
-pub(crate) fn note_info(doc: &Document, hide_deleted: &HideDeleted, pages: &HashMap<u32, usize>) -> HashMap<u32, fields::NoteNum> {
+pub(crate) fn note_info(
+    doc: &Document,
+    hide_deleted: &HideDeleted,
+    pages: &HashMap<u32, usize>,
+) -> HashMap<u32, fields::NoteNum> {
     use ew_doc::section::NoteRestart;
     let sections = doc.sections();
-    let opts: Vec<[ew_doc::section::NoteOptions; 2]> =
-        sections.iter().map(|(_, s)| [doc.note_options(s, false), doc.note_options(s, true)]).collect();
+    let opts: Vec<[ew_doc::section::NoteOptions; 2]> = sections
+        .iter()
+        .map(|(_, s)| [doc.note_options(s, false), doc.note_options(s, true)])
+        .collect();
     let mut m = HashMap::new();
     // Per kind (footnotes, endnotes): the last number, and the section and page of the last note.
     let mut last: [Option<(u32, usize, Option<usize>)>; 2] = [None, None];
@@ -32,7 +39,10 @@ pub(crate) fn note_info(doc: &Document, hide_deleted: &HideDeleted, pages: &Hash
             let gone = left_out_objects(doc, p, None, true, hide_deleted);
             cur = Some((key, (0..p.objects.len()).map(gone).collect()));
         }
-        if cur.as_ref().is_some_and(|(_, gone)| gone.get(k).copied().unwrap_or(false)) {
+        if cur
+            .as_ref()
+            .is_some_and(|(_, gone)| gone.get(k).copied().unwrap_or(false))
+        {
             return false;
         }
         if let Some(InlineObject::NoteRef { kind, id, .. }) = p.objects.get(k) {
@@ -40,9 +50,17 @@ pub(crate) fn note_info(doc: &Document, hide_deleted: &HideDeleted, pages: &Hash
                 si += 1;
             }
             let ki = usize::from(*kind == ew_doc::para::NoteKind::Endnote);
-            let Some(o) = opts.get(si).and_then(|o| o.get(ki)) else { return true };
-            let page = if ki == 0 { pages.get(id).copied() } else { None };
-            let Some(slot) = last.get_mut(ki) else { return true };
+            let Some(o) = opts.get(si).and_then(|o| o.get(ki)) else {
+                return true;
+            };
+            let page = if ki == 0 {
+                pages.get(id).copied()
+            } else {
+                None
+            };
+            let Some(slot) = last.get_mut(ki) else {
+                return true;
+            };
             let n = match *slot {
                 None => o.num_start,
                 Some((prev, psect, ppage)) => {
@@ -51,7 +69,11 @@ pub(crate) fn note_info(doc: &Document, hide_deleted: &HideDeleted, pages: &Hash
                         NoteRestart::EachSect => psect != si,
                         NoteRestart::EachPage => page.is_some() && page != ppage,
                     };
-                    if again { o.num_start } else { prev.saturating_add(1) }
+                    if again {
+                        o.num_start
+                    } else {
+                        prev.saturating_add(1)
+                    }
                 }
             };
             *slot = Some((n, si, page));
@@ -59,7 +81,15 @@ pub(crate) fn note_info(doc: &Document, hide_deleted: &HideDeleted, pages: &Hash
                 *c = c.saturating_add(1);
                 *c
             });
-            m.insert(*id, fields::NoteNum { n, fmt: o.num_fmt, section: si, order: ord.unwrap_or(0) });
+            m.insert(
+                *id,
+                fields::NoteNum {
+                    n,
+                    fmt: o.num_fmt,
+                    section: si,
+                    order: ord.unwrap_or(0),
+                },
+            );
         }
         true
     });
@@ -69,7 +99,10 @@ pub(crate) fn note_info(doc: &Document, hide_deleted: &HideDeleted, pages: &Hash
 /// Note part ids → numbers, numbered on (see [`note_info`]).
 #[cfg(test)]
 pub(crate) fn note_numbers(doc: &Document, hide_deleted: &HideDeleted) -> HashMap<u32, u32> {
-    note_info(doc, hide_deleted, &HashMap::new()).into_iter().map(|(id, n)| (id, n.n)).collect()
+    note_info(doc, hide_deleted, &HashMap::new())
+        .into_iter()
+        .map(|(id, n)| (id, n.n))
+        .collect()
 }
 
 /// The page each footnote's text starts on.
@@ -77,8 +110,18 @@ pub(crate) fn footnote_pages(doc: &Document, pages: &[Page]) -> HashMap<u32, usi
     let mut m = HashMap::new();
     for (pi, p) in pages.iter().enumerate() {
         for it in &p.items {
-            if let Placed::Lines { story: StoryRef::Part(id), .. } | Placed::Cell { story: StoryRef::Part(id), .. } = it
-                && doc.parts.get(id).is_some_and(|part| part.kind == ew_doc::PartKind::Footnote)
+            if let Placed::Lines {
+                story: StoryRef::Part(id),
+                ..
+            }
+            | Placed::Cell {
+                story: StoryRef::Part(id),
+                ..
+            } = it
+                && doc
+                    .parts
+                    .get(id)
+                    .is_some_and(|part| part.kind == ew_doc::PartKind::Footnote)
             {
                 m.entry(*id).or_insert(pi);
             }
@@ -113,7 +156,11 @@ impl NoteSeps {
     /// Lay out `seps` `width` wide.
     pub(crate) fn new(ctx: &mut Ctx, seps: &ew_doc::NoteSeparators, width: f32) -> NoteSeps {
         let mut lay = |blocks: &Option<Blocks>| blocks.as_ref().map(|b| sep_box(ctx, b, width));
-        NoteSeps { sep: lay(&seps.separator), cont: lay(&seps.continuation_separator), notice: lay(&seps.continuation_notice) }
+        NoteSeps {
+            sep: lay(&seps.separator),
+            cont: lay(&seps.continuation_separator),
+            notice: lay(&seps.continuation_notice),
+        }
     }
     /// Height of the separator above a page's notes (`cont`: the continuation separator, when the
     /// first is continued from the page before).
@@ -141,19 +188,49 @@ fn sep_box(ctx: &mut Ctx, blocks: &Blocks, width: f32) -> SepBox {
 fn separator_rules(blocks: &Blocks, items: &[Placed]) -> Vec<Placed> {
     let mut rules = Vec::new();
     for it in items {
-        let Placed::Lines { para, path, l0, l1, x, y, turn: TextDirection::Horizontal | TextDirection::Asian270, .. } = it else { continue };
+        let Placed::Lines {
+            para,
+            path,
+            l0,
+            l1,
+            x,
+            y,
+            turn: TextDirection::Horizontal | TextDirection::Asian270,
+            ..
+        } = it
+        else {
+            continue;
+        };
         let [i] = path.0.as_slice() else { continue };
-        let Some(Block::Para(p)) = blocks.get(*i as usize).map(|b| &**b) else { continue };
-        let Some(first) = para.lines.get(*l0) else { continue };
+        let Some(Block::Para(p)) = blocks.get(*i as usize).map(|b| &**b) else {
+            continue;
+        };
+        let Some(first) = para.lines.get(*l0) else {
+            continue;
+        };
         for line in para.lines.get(*l0..*l1).unwrap_or(&[]) {
             for k in line.c0..line.c1 {
-                let Some(para::ClKind::Object(oi)) = para.clusters.get(k).map(|c| c.kind) else { continue };
-                if p.objects.get(oi).and_then(InlineObject::as_note_separator).is_none() {
+                let Some(para::ClKind::Object(oi)) = para.clusters.get(k).map(|c| c.kind) else {
+                    continue;
+                };
+                if p.objects
+                    .get(oi)
+                    .and_then(InlineObject::as_note_separator)
+                    .is_none()
+                {
                     continue;
                 }
-                let (Some(a), Some(b)) = (line.cl_left(k), line.cl_right(k)) else { continue };
+                let (Some(a), Some(b)) = (line.cl_left(k), line.cl_right(k)) else {
+                    continue;
+                };
                 let ry = y + line.top - first.top + line.height / 2.0;
-                rules.push(Placed::Rule { x0: x + a.min(b), y0: ry, x1: x + a.max(b), y1: ry, border: Border::single(0.5) });
+                rules.push(Placed::Rule {
+                    x0: x + a.min(b),
+                    y0: ry,
+                    x1: x + a.max(b),
+                    y1: ry,
+                    border: Border::single(0.5),
+                });
             }
         }
     }
@@ -180,7 +257,9 @@ pub(crate) fn v_span(it: &Placed) -> (f32, f32) {
         return (r.y, r.y + r.h);
     }
     match it {
-        Placed::Lines { para, l0, l1, y, .. } => (*y, item_bottom(*y, para, *l0, *l1).unwrap_or(*y)),
+        Placed::Lines {
+            para, l0, l1, y, ..
+        } => (*y, item_bottom(*y, para, *l0, *l1).unwrap_or(*y)),
         Placed::Fill { rect, .. }
         | Placed::Image { rect, .. }
         | Placed::Shape { rect, .. }
@@ -202,22 +281,39 @@ impl NoteBox {
     /// Where the note may be split, ascending: the bottoms of its lines that have more lines
     /// below them and don't cut through a picture, table or other unsplittable item.
     pub(crate) fn cuts(&self) -> Vec<f32> {
-        let blocked: Vec<(f32, f32)> =
-            self.items.iter().filter(|it| !self.splittable(it) && !matches!(it, Placed::Fill { .. } | Placed::Rule { .. })).map(v_span).collect();
+        let blocked: Vec<(f32, f32)> = self
+            .items
+            .iter()
+            .filter(|it| {
+                !self.splittable(it) && !matches!(it, Placed::Fill { .. } | Placed::Rule { .. })
+            })
+            .map(v_span)
+            .collect();
         let mut last_top = f32::MIN;
         let mut cuts = Vec::new();
         for it in &self.items {
-            let Placed::Lines { para, l0, l1, y, .. } = it else { continue };
+            let Placed::Lines {
+                para, l0, l1, y, ..
+            } = it
+            else {
+                continue;
+            };
             if !self.splittable(it) {
                 continue;
             }
-            let Some(first) = para.lines.get(*l0) else { continue };
+            let Some(first) = para.lines.get(*l0) else {
+                continue;
+            };
             for l in para.lines.get(*l0..*l1).unwrap_or(&[]) {
                 last_top = last_top.max(y + l.top - first.top);
                 cuts.push(y + l.top - first.top + l.height);
             }
         }
-        cuts.retain(|&b| b > 0.01 && b <= last_top + 0.01 && !blocked.iter().any(|&(t, e)| t < b - 0.01 && e > b + 0.01));
+        cuts.retain(|&b| {
+            b > 0.01
+                && b <= last_top + 0.01
+                && !blocked.iter().any(|&(t, e)| t < b - 0.01 && e > b + 0.01)
+        });
         cuts.sort_by(f32::total_cmp);
         cuts.dedup_by(|a, b| (*a - *b).abs() < 0.01);
         cuts
@@ -244,34 +340,101 @@ impl NoteBox {
                 continue;
             }
             match it {
-                Placed::Lines { story, path, para, l0, l1, x, y, turn } => {
-                    let Some(first) = para.lines.get(l0) else { continue };
+                Placed::Lines {
+                    story,
+                    path,
+                    para,
+                    l0,
+                    l1,
+                    x,
+                    y,
+                    turn,
+                } => {
+                    let Some(first) = para.lines.get(l0) else {
+                        continue;
+                    };
                     let ft = first.top;
                     // The first line that ends below the cut starts the tail.
-                    let k = (l0..l1).find(|&k| para.lines.get(k).is_none_or(|l| y + l.top - ft + l.height > cut + 0.01)).unwrap_or(l1);
+                    let k = (l0..l1)
+                        .find(|&k| {
+                            para.lines
+                                .get(k)
+                                .is_none_or(|l| y + l.top - ft + l.height > cut + 0.01)
+                        })
+                        .unwrap_or(l1);
                     let ky = para.lines.get(k).map_or(y, |l| y + l.top - ft);
                     if k > l0 {
-                        head.push(Placed::Lines { story, path: path.clone(), para: para.clone(), l0, l1: k, x, y, turn });
+                        head.push(Placed::Lines {
+                            story,
+                            path: path.clone(),
+                            para: para.clone(),
+                            l0,
+                            l1: k,
+                            x,
+                            y,
+                            turn,
+                        });
                     }
                     if k < l1 {
-                        tail.push(Placed::Lines { story, path, para, l0: k, l1, x, y: ky, turn });
+                        tail.push(Placed::Lines {
+                            story,
+                            path,
+                            para,
+                            l0: k,
+                            l1,
+                            x,
+                            y: ky,
+                            turn,
+                        });
                     }
                 }
                 Placed::Fill { rect, color } => {
-                    head.push(Placed::Fill { rect: Rect::new(rect.x, rect.y, rect.w, cut - rect.y), color });
-                    tail.push(Placed::Fill { rect: Rect::new(rect.x, cut, rect.w, rect.y + rect.h - cut), color });
+                    head.push(Placed::Fill {
+                        rect: Rect::new(rect.x, rect.y, rect.w, cut - rect.y),
+                        color,
+                    });
+                    tail.push(Placed::Fill {
+                        rect: Rect::new(rect.x, cut, rect.w, rect.y + rect.h - cut),
+                        color,
+                    });
                 }
-                Placed::Rule { x0, y0, x1, y1, border } => {
-                    head.push(Placed::Rule { x0, y0: y0.min(cut), x1, y1: y1.min(cut), border });
-                    tail.push(Placed::Rule { x0, y0: y0.max(cut), x1, y1: y1.max(cut), border });
+                Placed::Rule {
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    border,
+                } => {
+                    head.push(Placed::Rule {
+                        x0,
+                        y0: y0.min(cut),
+                        x1,
+                        y1: y1.min(cut),
+                        border,
+                    });
+                    tail.push(Placed::Rule {
+                        x0,
+                        y0: y0.max(cut),
+                        x1,
+                        y1: y1.max(cut),
+                        border,
+                    });
                 }
                 // Not split (cuts avoid them): stays above.
                 other => head.push(other),
             }
         }
         // The rest starts at its first line (the space between paragraphs goes with the break).
-        let start = tail.iter().filter(|it| matches!(it, Placed::Lines { .. })).map(|it| v_span(it).0).fold(f32::MAX, f32::min);
-        let start = if start == f32::MAX { cut } else { start.max(cut) };
+        let start = tail
+            .iter()
+            .filter(|it| matches!(it, Placed::Lines { .. }))
+            .map(|it| v_span(it).0)
+            .fold(f32::MAX, f32::min);
+        let start = if start == f32::MAX {
+            cut
+        } else {
+            start.max(cut)
+        };
         for it in &mut tail {
             it.translate(0.0, -start);
             // Shading cut at the break starts at the rest's top.
@@ -283,7 +446,20 @@ impl NoteBox {
             }
         }
         let rest = (self.h - start).max(0.0);
-        (NoteBox { id: self.id, items: head, h: cut, cont: self.cont }, NoteBox { id: self.id, items: tail, h: rest, cont: true })
+        (
+            NoteBox {
+                id: self.id,
+                items: head,
+                h: cut,
+                cont: self.cont,
+            },
+            NoteBox {
+                id: self.id,
+                items: tail,
+                h: rest,
+                cont: true,
+            },
+        )
     }
 }
 
@@ -299,7 +475,13 @@ pub(crate) fn place_endnotes(ctx: &mut Ctx, pb: &mut PageBuilder, ids: Vec<u32>,
     }
     // The document's own endnote separator, else a short line.
     let width = pb.col_w();
-    if let Some((items, h)) = ctx.doc.endnote_separators.separator.as_ref().map(|b| sep_box(ctx, b, width)) {
+    if let Some((items, h)) = ctx
+        .doc
+        .endnote_separators
+        .separator
+        .as_ref()
+        .map(|b| sep_box(ctx, b, width))
+    {
         let (x, y) = (pb.col_x(), pb.y);
         if let Some(pg) = pb.page() {
             pg.items.extend(items.into_iter().map(|mut it| {
@@ -312,26 +494,49 @@ pub(crate) fn place_endnotes(ctx: &mut Ctx, pb: &mut PageBuilder, ids: Vec<u32>,
         pb.y += 12.0;
         let (x, ry) = (pb.col_x(), pb.y);
         if let Some(pg) = pb.page() {
-            pg.items.push(Placed::Rule { x0: x, y0: ry, x1: x + NOTE_SEP_W, y1: ry, border: Border::single(0.5) });
+            pg.items.push(Placed::Rule {
+                x0: x,
+                y0: ry,
+                x1: x + NOTE_SEP_W,
+                y1: ry,
+                border: Border::single(0.5),
+            });
         }
         pb.y += 8.0;
     }
     let mut added = 0usize;
     for id in ids {
-        let Some(part) = ctx.doc.parts.get(&id) else { continue };
+        let Some(part) = ctx.doc.parts.get(&id) else {
+            continue;
+        };
         let blocks = part.blocks.clone();
-        let BoxLayout { items, height: h, .. } = layout_box(ctx, BoxInput::other(StoryRef::Part(id), &blocks, pb.col_w(), 0, None));
+        let BoxLayout {
+            items, height: h, ..
+        } = layout_box(
+            ctx,
+            BoxInput::other(StoryRef::Part(id), &blocks, pb.col_w(), 0, None),
+        );
         // A note longer than the room left continues at a line break in the next column or on
         // a new page (Word). Each page takes at least a line, so this ends; the page cap is a
         // backstop (the rest then runs off the last page).
-        let mut note = NoteBox { id, items, h, cont: false };
+        let mut note = NoteBox {
+            id,
+            items,
+            h,
+            cont: false,
+        };
         loop {
             let room = pb.bottom - pb.y;
             let cut = if note.h <= room + 0.01 || added >= MAX_NOTE_PAGES {
                 None
             } else {
                 let cuts = note.cuts();
-                match cuts.iter().rev().find(|&&c| c <= room + 0.01).or(cuts.first().filter(|_| pb.at_top())) {
+                match cuts
+                    .iter()
+                    .rev()
+                    .find(|&&c| c <= room + 0.01)
+                    .or(cuts.first().filter(|_| pb.at_top()))
+                {
                     Some(&c) => Some(c),
                     None if pb.at_top() => None,
                     None => {
@@ -371,7 +576,10 @@ pub(crate) fn para_notes(doc: &Document, p: &Paragraph, pl: &ParaLayout) -> Vec<
     if p.objects.iter().any(|o| !o.text_boxes().is_empty()) {
         for (ci, c) in pl.clusters.iter().enumerate() {
             if let para::ClKind::Object(oi) = c.kind
-                && let Some(o) = p.objects.get(oi).filter(|o| !o.frame().is_some_and(|(_, _, f)| f.hidden))
+                && let Some(o) = p
+                    .objects
+                    .get(oi)
+                    .filter(|o| !o.frame().is_some_and(|(_, _, f)| f.hidden))
             {
                 for id in o.text_boxes() {
                     notes.extend(doc.notes_in_text_box(id).into_iter().map(|n| (ci, n)));
@@ -391,20 +599,52 @@ pub(crate) fn table_notes(ctx: &mut Ctx, pb: &mut PageBuilder, items: &[Placed])
     }
     let mut ids: Vec<u32> = Vec::new();
     for it in items {
-        let Placed::Lines { story: StoryRef::Body, para, l0, l1, .. } = it else { continue };
-        let (Some(a), Some(b)) = (para.lines.get(*l0), para.lines.get(l1.saturating_sub(1))) else { continue };
+        let Placed::Lines {
+            story: StoryRef::Body,
+            para,
+            l0,
+            l1,
+            ..
+        } = it
+        else {
+            continue;
+        };
+        let (Some(a), Some(b)) = (para.lines.get(*l0), para.lines.get(l1.saturating_sub(1))) else {
+            continue;
+        };
         for (ci, id) in &para.notes {
-            if *ci >= a.c0 && *ci < b.c1 && !ids.contains(id) && !pb.notes.iter().any(|n| n.id == *id) {
+            if *ci >= a.c0
+                && *ci < b.c1
+                && !ids.contains(id)
+                && !pb.notes.iter().any(|n| n.id == *id)
+            {
                 ids.push(*id);
             }
         }
     }
     let before = pb.notes_h();
     for id in ids {
-        let Some(part) = ctx.doc.parts.get(&id).filter(|p| p.kind == ew_doc::PartKind::Footnote) else { continue };
+        let Some(part) = ctx
+            .doc
+            .parts
+            .get(&id)
+            .filter(|p| p.kind == ew_doc::PartKind::Footnote)
+        else {
+            continue;
+        };
         let blocks = part.blocks.clone();
-        let BoxLayout { items, height: h, .. } = layout_box(ctx, BoxInput::other(StoryRef::Part(id), &blocks, pb.sect.text_width(), 0, None));
-        pb.notes.push(NoteBox { id, items, h, cont: false });
+        let BoxLayout {
+            items, height: h, ..
+        } = layout_box(
+            ctx,
+            BoxInput::other(StoryRef::Part(id), &blocks, pb.sect.text_width(), 0, None),
+        );
+        pb.notes.push(NoteBox {
+            id,
+            items,
+            h,
+            cont: false,
+        });
     }
     pb.bottom -= pb.notes_h() - before;
 }

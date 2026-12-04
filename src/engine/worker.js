@@ -291,7 +291,24 @@ const calls = {
     if (beside) sliceAgain(s);
     return { ...json(s.engine.open(bytes, kind)), sliced: !!s.sliced };
   },
+  openWithPassword: (s, bytes, kind, password, beside = false) => {
+    if (beside) sliceAgain(s);
+    return { ...json(s.engine.openWithPassword(bytes, kind, password ?? undefined)), sliced: !!s.sliced };
+  },
   save: (s, kind) => s.engine.save(kind),
+  saveEncrypted: (s, kind, password) => s.engine.saveEncrypted(kind, password),
+  previewPng: (s) => s.engine.previewPng(),
+  getDocPrefs: (s) => json(s.engine.getDocPrefs()),
+  setDocPrefs: (s, prefs) => s.engine.setDocPrefs(str(prefs ?? {})),
+  paint: (s, page, scale = 1) => {
+    const r = s.engine.paint(page, scale);
+    if (!r) return null;
+    try {
+      return { width: r.width, height: r.height, pixels: r.pixels };
+    } finally {
+      r.free();
+    }
+  },
   // The document's revision number, read-only: execAs's ifRev, and a post's agent reads (C5).
   rev: (s) => s.engine.rev(),
   // → {bytes, outlined, why, ms}: the families drawn as outlines, whose text is not selectable, a line for each such face (which
@@ -325,7 +342,7 @@ const calls = {
   execMany: (s, steps) => json(s.engine.execMany(str(steps ?? []))),
   // An assistant's edit: steps as one undo step, tracked as changes by `author` with suggestion group `tag`, refused when the
   // document changed since revision `ifRev` (docs/plans/engine/stage2b.md decision 4).
-  execAs: (s, author, tag, steps, ifRev) => json(s.engine.execAs(author, tag ?? undefined, str(steps ?? []), ifRev ?? undefined)),
+  execAs: (s, author, tag, steps, ifRev, suggest) => json(s.engine.execAs(author, tag ?? undefined, str(steps ?? []), ifRev ?? undefined, suggest)),
   // A session no view shows (an assistant's background session, stage2b.md decision 5) is quiet: nothing is laid out or sent
   // after its calls until quiet(false) or a view's tile wishes, when one layout event carries every change since. A call that
   // reads pages or positions still lays out what it reads.
@@ -425,6 +442,7 @@ const shared = {
   // The compiled .wasm, for the helper worker (a WebAssembly.Module crosses postMessage without being compiled again).
   module: () => module,
   want,
+  isEncrypted: (bytes) => glue.isEncrypted(bytes),
   forcePanic: () => glue.forcePanic(),
 };
 
@@ -954,7 +972,7 @@ function answer({ id, method, args = [], session: sid = 0, sent }) {
     // When the page sent the call: from there to `at` it travelled and waited for the worker.
     marks.called = sent;
   }
-  const bytes = result instanceof Uint8Array ? result : result?.bytes;
+  const bytes = result instanceof Uint8Array ? result : result?.bytes ?? result?.pixels;
   postMessage({ id, result }, bytes instanceof Uint8Array ? [bytes.buffer] : []);
   // `ahead` changes no layout; on a new session it comes before the open, so the blank document's layout is not sent first.
   if (method === 'close' || method === 'forcePanic' || method === 'ahead' || s?.quiet) return;

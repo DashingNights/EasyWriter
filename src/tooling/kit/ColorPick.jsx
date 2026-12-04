@@ -29,6 +29,11 @@ const NO_SOURCE = {};
 /** Puts `hex` first in `src`'s recent colours. */
 const remember = (src, state, hex) => src.saveRecent?.([hex, ...(src.recent?.(state) ?? []).filter((c) => c !== hex)].slice(0, RECENT));
 
+/** A see-through colour's backdrop. swatchPaint(c): the CSS background a swatch of colour `c` shows, a see-through one
+ * ('transparent', '#rrggbbaa' below ff) over the checkerboard as Office and Figma draw transparency. */
+export const CHECKER = 'repeating-conic-gradient(#8a8ca0 0 25%, #d0d0da 0 50%) 0 0 / 6px 6px';
+export const swatchPaint = (c) => (c === 'transparent' || /^#[0-9a-f]{6}(?!ff)[0-9a-f]{2}$/i.test(c ?? '') ? `linear-gradient(${c}, ${c}), ${CHECKER}` : c);
+
 /** Office's standard colours as [hex, name]. */
 export const OFFICE_STANDARD = STANDARD_COLORS.map((c, i) => [c, STANDARD_NAMES[i]]);
 
@@ -47,7 +52,7 @@ const quietEntry = (e) => {
 /** One colour cell; `active` rings it. */
 export const ColorCell = ({ label, color, active, onPick }) => (
   <Tip title={label}>
-    <button type="button" aria-label={label} onMouseDown={keepFocus} onFocus={quietEntry} onClick={onPick} style={{ background: color }}
+    <button type="button" aria-label={label} onMouseDown={keepFocus} onFocus={quietEntry} onClick={onPick} style={{ background: swatchPaint(color) }}
       className={cn('size-5 rounded-xs', active ? 'ring-2 ring-foreground ring-offset-1 ring-offset-popover' : 'ring-1 ring-foreground/20 ring-inset')} />
   </Tip>
 );
@@ -124,7 +129,7 @@ export function PalettePanel({ value, onChange, palette, none = 'Default', onPic
 }
 
 const Swatch = ({ color, label, onPick }) => (
-  <button type="button" aria-label={label} title={label} onMouseDown={keepFocus} onClick={onPick} style={{ background: color }}
+  <button type="button" aria-label={label} title={label} onMouseDown={keepFocus} onClick={onPick} style={{ background: swatchPaint(color) }}
     className="size-5 rounded-xs ring-1 ring-foreground/20 ring-inset" />
 );
 
@@ -175,14 +180,14 @@ export function ColorPick({
         <IconButton size="regular" label={label ?? 'Colour'} slot={PopoverTrigger} tip={side && { side }} disabled={disabled} id={id} data-color={swatch ?? ''} onMouseDown={keepFocus}
           className="w-7.5 flex-col gap-0.5">
           {icon}
-          <span className="h-[3px] w-4 rounded-sm ring-1 ring-foreground/25" style={{ background: swatch ?? 'transparent' }} />
+          <span className="h-[3px] w-4 rounded-sm ring-1 ring-foreground/25" style={{ background: swatchPaint(swatch) ?? 'transparent' }} />
         </IconButton>
       ) : (
         <PopoverTrigger asChild>
           <button ref={trigger} id={id} type="button" aria-label={name ?? 'Colour'}
             className="flex h-6 w-32 items-center gap-1.5 rounded-md border border-input bg-background px-1.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring/50">
             {swatch == null && name ? <span className="flex-1 truncate text-left">{name}</span>
-              : <span className="h-3.5 flex-1 rounded-xs ring-1 ring-foreground/20" style={{ background: swatch ?? 'transparent' }} />}
+              : <span className="h-3.5 flex-1 rounded-xs ring-1 ring-foreground/20" style={{ background: swatchPaint(swatch) ?? 'transparent' }} />}
             <ChevronDown className="size-3.5 text-muted-foreground" />
           </button>
         </PopoverTrigger>

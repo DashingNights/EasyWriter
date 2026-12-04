@@ -19,11 +19,21 @@ pub struct Cell {
 
 impl Cell {
     pub fn empty() -> Cell {
-        Cell { props: CellProps { span: 1, ..Default::default() }, blocks: vec![para_block(Paragraph::new())], controls: ControlWrap::default() }
+        Cell {
+            props: CellProps {
+                span: 1,
+                ..Default::default()
+            },
+            blocks: vec![para_block(Paragraph::new())],
+            controls: ControlWrap::default(),
+        }
     }
     pub fn with_text(s: &str) -> Cell {
         Cell {
-            props: CellProps { span: 1, ..Default::default() },
+            props: CellProps {
+                span: 1,
+                ..Default::default()
+            },
             blocks: vec![para_block(Paragraph::with_text(s, Default::default()))],
             controls: ControlWrap::default(),
         }
@@ -131,7 +141,11 @@ impl Table {
                 g = end;
             }
             if !cells.is_empty() {
-                out_rows.push(Row { props: row.props.clone(), cells, controls: ControlWrap::default() });
+                out_rows.push(Row {
+                    props: row.props.clone(),
+                    cells,
+                    controls: ControlWrap::default(),
+                });
             }
         }
         if let Some(first) = out_rows.first_mut() {
@@ -142,7 +156,14 @@ impl Table {
             }
         }
         let whole = lo == 0 && hi >= self.grid.len();
-        let grid = if whole { self.grid.clone() } else { self.grid.get(lo..hi.min(self.grid.len())).map(<[f32]>::to_vec).unwrap_or_default() };
+        let grid = if whole {
+            self.grid.clone()
+        } else {
+            self.grid
+                .get(lo..hi.min(self.grid.len()))
+                .map(<[f32]>::to_vec)
+                .unwrap_or_default()
+        };
         let mut props = self.props.clone();
         if !whole {
             // Part of the columns: as wide as they are, not the whole table's width.
@@ -151,7 +172,13 @@ impl Table {
             }
             props.width_pct = None;
         }
-        Table { id: crate::Id::default(), props, grid, rows: out_rows, controls: ControlWrap::default() }
+        Table {
+            id: crate::Id::default(),
+            props,
+            grid,
+            rows: out_rows,
+            controls: ControlWrap::default(),
+        }
     }
 
     /// A `rows × cols` table spanning `width` points, "Table Grid" style.
@@ -161,7 +188,10 @@ impl Table {
         let w = (width / cols as f32).max(6.0);
         Table {
             id: crate::Id::default(),
-            props: TableProps { style: Some("TableGrid".into()), ..Default::default() },
+            props: TableProps {
+                style: Some("TableGrid".into()),
+                ..Default::default()
+            },
             grid: vec![w; cols],
             rows: (0..rows)
                 .map(|_| Row {
@@ -181,14 +211,27 @@ impl Table {
     }
 
     pub fn cols(&self) -> usize {
-        let row_cols =
-            |r: &Row| r.first_grid().saturating_add(r.cells.iter().map(Cell::span).fold(0, usize::saturating_add)).saturating_add(r.grid_after());
-        self.grid.len().max(self.rows.iter().map(row_cols).max().unwrap_or(0))
+        let row_cols = |r: &Row| {
+            r.first_grid()
+                .saturating_add(
+                    r.cells
+                        .iter()
+                        .map(Cell::span)
+                        .fold(0, usize::saturating_add),
+                )
+                .saturating_add(r.grid_after())
+        };
+        self.grid
+            .len()
+            .max(self.rows.iter().map(row_cols).max().unwrap_or(0))
     }
 
     /// Grid column where cell `c` of row `r` starts.
     pub fn grid_col(&self, r: usize, c: usize) -> usize {
-        self.rows.get(r).map(|row| row.first_grid() + row.cells.iter().take(c).map(Cell::span).sum::<usize>()).unwrap_or(0)
+        self.rows
+            .get(r)
+            .map(|row| row.first_grid() + row.cells.iter().take(c).map(Cell::span).sum::<usize>())
+            .unwrap_or(0)
     }
 
     /// Cell index in row `r` that covers grid column `g`.
@@ -209,11 +252,17 @@ impl Table {
 
     /// Insert a row copied (formatting, empty text) from row `like` at index `at`.
     pub fn insert_row(&mut self, at: usize, like: usize) {
-        let Some(src) = self.rows.get(like.min(self.rows.len().saturating_sub(1))) else { return };
+        let Some(src) = self.rows.get(like.min(self.rows.len().saturating_sub(1))) else {
+            return;
+        };
         if self.rows.len() >= MAX_ROWS {
             return;
         }
-        let mut row = Row { props: src.props.clone(), cells: Vec::with_capacity(src.cells.len()), controls: ControlWrap::default() };
+        let mut row = Row {
+            props: src.props.clone(),
+            cells: Vec::with_capacity(src.cells.len()),
+            controls: ControlWrap::default(),
+        };
         row.props.header = false;
         for c in &src.cells {
             let mut nc = Cell::empty();
@@ -232,18 +281,28 @@ impl Table {
         }
         // A vertical merge that starts in this row now starts in the row below.
         let starts: Vec<usize> = (0..self.rows.get(r).map_or(0, |row| row.cells.len()))
-            .filter(|&c| self.rows.get(r).and_then(|row| row.cells.get(c)).is_some_and(|x| x.props.vmerge == VMerge::Restart))
+            .filter(|&c| {
+                self.rows
+                    .get(r)
+                    .and_then(|row| row.cells.get(c))
+                    .is_some_and(|x| x.props.vmerge == VMerge::Restart)
+            })
             .map(|c| self.grid_col(r, c))
             .collect();
         for g in starts {
             let continues = |t: &Self, row: usize| {
-                t.cell_at_grid(row, g).and_then(|i| t.rows.get(row)?.cells.get(i)).is_some_and(|x| x.props.vmerge == VMerge::Continue)
+                t.cell_at_grid(row, g)
+                    .and_then(|i| t.rows.get(row)?.cells.get(i))
+                    .is_some_and(|x| x.props.vmerge == VMerge::Continue)
             };
             if !continues(self, r + 1) {
                 continue;
             }
             let more = continues(self, r + 2);
-            if let Some(c) = self.cell_at_grid(r + 1, g).and_then(|i| self.rows.get_mut(r + 1)?.cells.get_mut(i)) {
+            if let Some(c) = self
+                .cell_at_grid(r + 1, g)
+                .and_then(|i| self.rows.get_mut(r + 1)?.cells.get_mut(i))
+            {
                 c.props.vmerge = if more { VMerge::Restart } else { VMerge::None };
             }
         }
@@ -261,7 +320,9 @@ impl Table {
         let mut open = Vec::new();
         for row in self.rows.iter().take(at) {
             open.extend(row.controls.open.iter().cloned());
-            let close = usize::try_from(row.controls.close).unwrap_or(usize::MAX).min(open.len());
+            let close = usize::try_from(row.controls.close)
+                .unwrap_or(usize::MAX)
+                .min(open.len());
             open.truncate(open.len() - close);
         }
         let mut tail = Table {
@@ -269,10 +330,16 @@ impl Table {
             props: self.props.clone(),
             grid: self.grid.clone(),
             rows: self.rows.split_off(at),
-            controls: ControlWrap { open: Vec::new(), close: std::mem::take(&mut self.controls.close) },
+            controls: ControlWrap {
+                open: Vec::new(),
+                close: std::mem::take(&mut self.controls.close),
+            },
         };
         if let Some(last) = self.rows.last_mut() {
-            last.controls.close = last.controls.close.saturating_add(u32::try_from(open.len()).unwrap_or(u32::MAX));
+            last.controls.close = last
+                .controls
+                .close
+                .saturating_add(u32::try_from(open.len()).unwrap_or(u32::MAX));
             for c in &mut last.cells {
                 if c.props.vmerge == VMerge::Restart {
                     c.props.vmerge = VMerge::None;
@@ -287,11 +354,19 @@ impl Table {
             first.controls.open.extend(own);
         }
         let starts: Vec<(usize, usize)> = (0..tail.rows.first().map_or(0, |row| row.cells.len()))
-            .filter(|&c| tail.rows.first().and_then(|row| row.cells.get(c)).is_some_and(|x| x.props.vmerge == VMerge::Continue))
+            .filter(|&c| {
+                tail.rows
+                    .first()
+                    .and_then(|row| row.cells.get(c))
+                    .is_some_and(|x| x.props.vmerge == VMerge::Continue)
+            })
             .map(|c| (c, tail.grid_col(0, c)))
             .collect();
         for (c, g) in starts {
-            let more = tail.cell_at_grid(1, g).and_then(|i| tail.rows.get(1)?.cells.get(i)).is_some_and(|x| x.props.vmerge == VMerge::Continue);
+            let more = tail
+                .cell_at_grid(1, g)
+                .and_then(|i| tail.rows.get(1)?.cells.get(i))
+                .is_some_and(|x| x.props.vmerge == VMerge::Continue);
             if let Some(x) = tail.rows.first_mut().and_then(|r| r.cells.get_mut(c)) {
                 x.props.vmerge = if more { VMerge::Restart } else { VMerge::None };
             }
@@ -305,7 +380,11 @@ impl Table {
             return;
         }
         let g = g.min(self.grid.len());
-        let w = self.grid.get(g.min(self.grid.len().saturating_sub(1))).copied().unwrap_or(72.0);
+        let w = self
+            .grid
+            .get(g.min(self.grid.len().saturating_sub(1)))
+            .copied()
+            .unwrap_or(72.0);
         self.grid.insert(g, w);
         for r in 0..self.rows.len() {
             let mut x = 0;
@@ -375,7 +454,9 @@ impl Table {
 
     /// Merge cells `c0..=c1` of row `r` horizontally (content is concatenated).
     pub fn merge_right(&mut self, r: usize, c0: usize, c1: usize) {
-        let Some(row) = self.rows.get_mut(r) else { return };
+        let Some(row) = self.rows.get_mut(r) else {
+            return;
+        };
         if c1 <= c0 || c1 >= row.cells.len() {
             return;
         }
@@ -383,10 +464,20 @@ impl Table {
         if let Some(first) = row.cells.get_mut(c0) {
             for c in removed {
                 first.props.span = (first.span() + c.span()).min(MAX_COLS) as u32;
-                let nonempty: Vec<_> = c.blocks.into_iter().filter(|b| b.as_para().is_none_or(|p| !p.is_empty())).collect();
+                let nonempty: Vec<_> = c
+                    .blocks
+                    .into_iter()
+                    .filter(|b| b.as_para().is_none_or(|p| !p.is_empty()))
+                    .collect();
                 first.blocks.extend(nonempty);
             }
-            if first.blocks.len() > 1 && first.blocks.first().and_then(|b| b.as_para()).is_some_and(Paragraph::is_empty) {
+            if first.blocks.len() > 1
+                && first
+                    .blocks
+                    .first()
+                    .and_then(|b| b.as_para())
+                    .is_some_and(Paragraph::is_empty)
+            {
                 first.blocks.remove(0);
             }
         }
@@ -395,7 +486,9 @@ impl Table {
     /// Merge a rectangle of cells (rows r0..=r1, grid columns g0..=g1).
     pub fn merge(&mut self, r0: usize, r1: usize, g0: usize, g1: usize) {
         for r in r0..=r1.min(self.rows.len().saturating_sub(1)) {
-            let (Some(a), Some(b)) = (self.cell_at_grid(r, g0), self.cell_at_grid(r, g1)) else { continue };
+            let (Some(a), Some(b)) = (self.cell_at_grid(r, g0), self.cell_at_grid(r, g1)) else {
+                continue;
+            };
             self.merge_right(r, a, b);
             if let Some(c) = self.rows.get_mut(r).and_then(|row| row.cells.get_mut(a)) {
                 c.props.vmerge = if r1 == r0 {
@@ -413,9 +506,17 @@ impl Table {
         {
             let mut moved = Vec::new();
             for r in r0 + 1..=r1.min(self.rows.len().saturating_sub(1)) {
-                if let Some(c) = self.cell_at_grid(r, g0).and_then(|ci| self.rows.get_mut(r).and_then(|row| row.cells.get_mut(ci))) {
-                    let blocks = std::mem::replace(&mut c.blocks, vec![para_block(Paragraph::new())]);
-                    moved.extend(blocks.into_iter().filter(|b| b.as_para().is_none_or(|p| !p.is_empty())));
+                if let Some(c) = self
+                    .cell_at_grid(r, g0)
+                    .and_then(|ci| self.rows.get_mut(r).and_then(|row| row.cells.get_mut(ci)))
+                {
+                    let blocks =
+                        std::mem::replace(&mut c.blocks, vec![para_block(Paragraph::new())]);
+                    moved.extend(
+                        blocks
+                            .into_iter()
+                            .filter(|b| b.as_para().is_none_or(|p| !p.is_empty())),
+                    );
                 }
             }
             if let Some(c) = self.rows.get_mut(r0).and_then(|row| row.cells.get_mut(a)) {
@@ -430,7 +531,14 @@ impl Table {
     /// extent and the table's width stay as they were. Returns the parts' spans, left to right.
     pub fn split_cell(&mut self, r: usize, c: usize, n: usize) -> Vec<usize> {
         let n = n.clamp(1, MAX_COLS);
-        let Some(span) = self.rows.get(r).and_then(|row| row.cells.get(c)).map(Cell::span) else { return Vec::new() };
+        let Some(span) = self
+            .rows
+            .get(r)
+            .and_then(|row| row.cells.get(c))
+            .map(Cell::span)
+        else {
+            return Vec::new();
+        };
         if n <= 1 {
             return vec![span];
         }
@@ -481,7 +589,8 @@ impl Table {
                     self.grid.insert(j + 1, right);
                     for rr in 0..self.rows.len() {
                         if let Some(ci) = self.cell_at_grid(rr, j)
-                            && let Some(cell) = self.rows.get_mut(rr).and_then(|row| row.cells.get_mut(ci))
+                            && let Some(cell) =
+                                self.rows.get_mut(rr).and_then(|row| row.cells.get_mut(ci))
                         {
                             cell.props.span = cell.props.span.max(1).saturating_add(1);
                         }
@@ -496,7 +605,9 @@ impl Table {
         // The cell now spans `g..end`: cut it at the new lines.
         let grid = self.grid.clone();
         let width = |a: usize, b: usize| grid.get(a..b).map(|x| x.iter().sum::<f32>());
-        let Some(row) = self.rows.get_mut(r) else { return Vec::new() };
+        let Some(row) = self.rows.get_mut(r) else {
+            return Vec::new();
+        };
         let mut a = g;
         let mut parts = Vec::with_capacity(lines.len() + 1);
         for &b in lines.iter().chain(std::iter::once(&end)) {
@@ -559,10 +670,16 @@ impl Table {
     /// the first part. Returns false (with the table unchanged) when the split can't be made.
     pub fn split_cell_grid(&mut self, r: usize, c: usize, cols: usize, rows: usize) -> bool {
         let (cols, rows) = (cols.clamp(1, MAX_COLS), rows.clamp(1, MAX_ROWS));
-        let Some((top, k)) = self.vertical_extent(r, c) else { return false };
+        let Some((top, k)) = self.vertical_extent(r, c) else {
+            return false;
+        };
         let g = self.grid_col(r, c);
-        let Some(ci) = self.cell_at_grid(top, g) else { return false };
-        if (k > 1 && k % rows != 0) || (k == 1 && self.rows.len().saturating_add(rows - 1) > MAX_ROWS) {
+        let Some(ci) = self.cell_at_grid(top, g) else {
+            return false;
+        };
+        if (k > 1 && k % rows != 0)
+            || (k == 1 && self.rows.len().saturating_add(rows - 1) > MAX_ROWS)
+        {
             return false;
         }
         let height = if k > 1 { k } else { rows };
@@ -570,7 +687,10 @@ impl Table {
             let q = k / rows;
             for i in 0..k {
                 if let Some(cj) = self.cell_at_grid(top + i, g)
-                    && let Some(cell) = self.rows.get_mut(top + i).and_then(|row| row.cells.get_mut(cj))
+                    && let Some(cell) = self
+                        .rows
+                        .get_mut(top + i)
+                        .and_then(|row| row.cells.get_mut(cj))
                 {
                     cell.props.vmerge = if q == 1 {
                         VMerge::None
@@ -582,8 +702,14 @@ impl Table {
                 }
             }
         } else if k == 1 && rows > 1 {
-            let Some(src) = self.rows.get_mut(top) else { return false };
-            let mut like = Row { props: src.props.clone(), cells: Vec::with_capacity(src.cells.len()), controls: ControlWrap::default() };
+            let Some(src) = self.rows.get_mut(top) else {
+                return false;
+            };
+            let mut like = Row {
+                props: src.props.clone(),
+                cells: Vec::with_capacity(src.cells.len()),
+                controls: ControlWrap::default(),
+            };
             like.props.header = false;
             for (i, cell) in src.cells.iter_mut().enumerate() {
                 let mut nc = Cell::empty();
@@ -607,9 +733,19 @@ impl Table {
         if cols > 1 {
             let spans = self.split_cell(top, ci, cols);
             let total: usize = spans.iter().sum();
-            let vmerge = self.rows.get(top).and_then(|row| row.cells.get(ci)).map(|cell| cell.props.vmerge).unwrap_or_default();
+            let vmerge = self
+                .rows
+                .get(top)
+                .and_then(|row| row.cells.get(ci))
+                .map(|cell| cell.props.vmerge)
+                .unwrap_or_default();
             if let Some(row) = self.rows.get_mut(top) {
-                for cell in row.cells.iter_mut().skip(ci + 1).take(spans.len().saturating_sub(1)) {
+                for cell in row
+                    .cells
+                    .iter_mut()
+                    .skip(ci + 1)
+                    .take(spans.len().saturating_sub(1))
+                {
                     cell.props.vmerge = vmerge;
                 }
             }
@@ -617,9 +753,18 @@ impl Table {
             let grid = self.grid.clone();
             let width = |a: usize, b: usize| grid.get(a..b).map(|x| x.iter().sum::<f32>());
             for rr in top + 1..top + height {
-                let Some(cj) = self.cell_at_grid(rr, g).filter(|&cj| self.grid_col(rr, cj) == g) else { continue };
-                let Some(row) = self.rows.get_mut(rr) else { continue };
-                let Some(cell) = row.cells.get_mut(cj).filter(|cell| cell.span() == total) else { continue };
+                let Some(cj) = self
+                    .cell_at_grid(rr, g)
+                    .filter(|&cj| self.grid_col(rr, cj) == g)
+                else {
+                    continue;
+                };
+                let Some(row) = self.rows.get_mut(rr) else {
+                    continue;
+                };
+                let Some(cell) = row.cells.get_mut(cj).filter(|cell| cell.span() == total) else {
+                    continue;
+                };
                 let mut a = g;
                 let mut parts = Vec::with_capacity(spans.len());
                 for (n, &span) in spans.iter().enumerate() {
@@ -650,16 +795,28 @@ mod tests {
         let mut t = Table::new(3, 3, 300.0);
         t.merge(0, 0, 0, 1);
         t.merge(1, 2, 2, 2);
-        assert_eq!(t.rows[0].cells.iter().map(Cell::span).collect::<Vec<_>>(), [2, 1]);
-        assert_eq!((t.rows[1].cells[2].props.vmerge, t.rows[2].cells[2].props.vmerge), (VMerge::Restart, VMerge::Continue));
+        assert_eq!(
+            t.rows[0].cells.iter().map(Cell::span).collect::<Vec<_>>(),
+            [2, 1]
+        );
+        assert_eq!(
+            (
+                t.rows[1].cells[2].props.vmerge,
+                t.rows[2].cells[2].props.vmerge
+            ),
+            (VMerge::Restart, VMerge::Continue)
+        );
         t
     }
 
     fn spans(t: &Table) -> Vec<Vec<usize>> {
-        t.rows.iter().map(|r| r.cells.iter().map(Cell::span).collect()).collect()
+        t.rows
+            .iter()
+            .map(|r| r.cells.iter().map(Cell::span).collect())
+            .collect()
     }
 
-    /// #1744 review: a cell merged across that is partly selected takes its whole width, and the
+    /// A cell merged across that is partly selected takes its whole width, and the
     /// other rows widen with it, so the copy isn't ragged.
     #[test]
     fn slice_widens_to_a_merged_cell_in_every_row() {
@@ -672,7 +829,7 @@ mod tests {
         assert_eq!(spans(&t), [vec![1, 1], vec![1, 1]]);
     }
 
-    /// #1744 review: a cell continuing a vertical merge from a row left out starts it instead.
+    /// A cell continuing a vertical merge from a row left out starts it instead.
     #[test]
     fn slice_starts_a_vertical_merge_whose_first_row_is_left_out() {
         let t = merged().slice((2, 2), (0, 2));
@@ -680,29 +837,48 @@ mod tests {
         assert_eq!(t.rows[0].cells[2].props.vmerge, VMerge::Restart);
         // Both rows kept: the merge is kept as it is.
         let t = merged().slice((1, 2), (2, 2));
-        assert_eq!((t.rows[0].cells[0].props.vmerge, t.rows[1].cells[0].props.vmerge), (VMerge::Restart, VMerge::Continue));
+        assert_eq!(
+            (
+                t.rows[0].cells[0].props.vmerge,
+                t.rows[1].cells[0].props.vmerge
+            ),
+            (VMerge::Restart, VMerge::Continue)
+        );
     }
 
-    /// #1744 review: part of the columns is as wide as they are; content controls around rows
+    /// Part of the columns is as wide as they are; content controls around rows
     /// and the table aren't copied.
     #[test]
     fn slice_width_and_controls() {
         let mut t = Table::new(3, 3, 300.0);
         (t.props.width, t.props.width_pct) = (Some(300.0), Some(50.0));
-        let wrap = ControlWrap { open: vec![crate::control::ContentControl::default()], close: 1 };
+        let wrap = ControlWrap {
+            open: vec![crate::control::ContentControl::default()],
+            close: 1,
+        };
         t.controls = wrap.clone();
         t.rows[1].controls = wrap;
         let part = t.slice((0, 2), (2, 2));
-        assert_eq!((part.grid.len(), part.props.width, part.props.width_pct), (1, Some(100.0), None));
+        assert_eq!(
+            (part.grid.len(), part.props.width, part.props.width_pct),
+            (1, Some(100.0), None)
+        );
         let whole = t.slice((0, 2), (0, 2));
-        assert_eq!((whole.props.width, whole.props.width_pct), (Some(300.0), Some(50.0)), "all columns keep the table's width");
+        assert_eq!(
+            (whole.props.width, whole.props.width_pct),
+            (Some(300.0), Some(50.0)),
+            "all columns keep the table's width"
+        );
         let row = t.slice((1, 1), (0, 2));
         assert!(row.controls.is_empty() && row.rows[0].controls.is_empty());
         // A table sized only by a percentage keeps a width for the part.
         let mut pct = Table::new(3, 3, 300.0);
         (pct.props.width, pct.props.width_pct) = (None, Some(50.0));
         let part = pct.slice((0, 2), (2, 2));
-        assert_eq!((part.props.width, part.props.width_pct), (Some(100.0), None));
+        assert_eq!(
+            (part.props.width, part.props.width_pct),
+            (Some(100.0), None)
+        );
         // Nothing in range: no rows.
         assert!(t.slice((5, 6), (0, 2)).rows.is_empty());
         assert!(t.slice((0, 2), (9, 9)).rows.is_empty());

@@ -6,7 +6,14 @@
 //! like every EasyWriter parser, is lenient by design (unknown structures are skipped, bad numbers
 //! fall back to defaults) and bounded (stream sizes, piece counts and property counts are
 //! capped), so hostile input yields an error or a best-effort document, never a panic.
-#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unimplemented,
+    clippy::todo,
+    clippy::unreachable
+)]
 
 mod crypt;
 mod drawing;
@@ -24,12 +31,8 @@ mod sprm;
 mod stsh;
 mod table;
 
-use ew_doc::para::InlineObject;
-use ew_doc::para::NoteKind;
-use ew_doc::para::Paragraph;
-use ew_doc::para::Run;
-use ew_doc::props::CharProps;
-use ew_doc::props::NumRef;
+use ew_doc::para::{InlineObject, NoteKind, Paragraph, Run};
+use ew_doc::props::{CharProps, NumRef};
 use ew_doc::section::HeaderSet;
 use ew_doc::styles::StyleSheet;
 use ew_doc::{Document, PartKind};
@@ -68,7 +71,12 @@ enum Cost {
 }
 
 impl Cost {
-    const ALL: [Cost; 4] = [Cost::Formatting, Cost::LinkTarget, Cost::AltText, Cost::FloatingObject];
+    const ALL: [Cost; 4] = [
+        Cost::Formatting,
+        Cost::LinkTarget,
+        Cost::AltText,
+        Cost::FloatingObject,
+    ];
 
     /// What is left out, for the log.
     fn left_out(self) -> &'static str {
@@ -90,7 +98,10 @@ struct Work {
 
 impl Work {
     fn new(budget: u64) -> Self {
-        Work { left: std::cell::Cell::new(budget), dropped: std::cell::Cell::new([false; 4]) }
+        Work {
+            left: std::cell::Cell::new(budget),
+            dropped: std::cell::Cell::new([false; 4]),
+        }
     }
 
     /// Spends `cost` bytes on `what`: false (and `what` noted as left out) when they aren't left.
@@ -102,7 +113,11 @@ impl Work {
             }
             None => {
                 let mut dropped = self.dropped.get();
-                if let Some(d) = Cost::ALL.iter().position(|c| *c == what).and_then(|i| dropped.get_mut(i)) {
+                if let Some(d) = Cost::ALL
+                    .iter()
+                    .position(|c| *c == what)
+                    .and_then(|i| dropped.get_mut(i))
+                {
                     *d = true;
                 }
                 self.dropped.set(dropped);
@@ -113,14 +128,22 @@ impl Work {
 
     /// The kinds of work left out so far, in [`Cost::ALL`] order.
     fn dropped(&self) -> Vec<Cost> {
-        Cost::ALL.iter().zip(self.dropped.get()).filter(|(_, d)| *d).map(|(c, _)| *c).collect()
+        Cost::ALL
+            .iter()
+            .zip(self.dropped.get())
+            .filter(|(_, d)| *d)
+            .map(|(c, _)| *c)
+            .collect()
     }
 
     /// Logs one warning for each kind left out.
     fn log(&self) {
         let dropped = self.dropped();
         for c in &dropped {
-            log::warn!(".doc: the document repeats more than EasyWriter copies ({MAX_WORK} bytes): {}", c.left_out());
+            log::warn!(
+                ".doc: the document repeats more than EasyWriter copies ({MAX_WORK} bytes): {}",
+                c.left_out()
+            );
         }
         #[cfg(test)]
         LAST_DROPPED.with(|d| *d.borrow_mut() = dropped);
@@ -133,13 +156,13 @@ thread_local! {
     static LAST_DROPPED: std::cell::RefCell<Vec<Cost>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 /// `sprmCPicLocation`: the fc of a picture in the Data stream.
-const C_PIC_LOCATION: u16 = 0x6A03;
+const C_PIC_LOCATION: u16 = 0x6a03;
 /// `sprmCSymbol`: the record font and character of a symbol character ([MS-DOC] §2.6.1); the
 /// text stream holds the placeholder U+0028 at its position.
-const C_SYMBOL: u16 = 0x6A09;
+const C_SYMBOL: u16 = 0x6a09;
 /// `sprmPIlvl` / `sprmPIlfo`: the paragraph's list level and list.
-const P_ILVL: u16 = 0x260A;
-const P_ILFO: u16 = 0x460B;
+const P_ILVL: u16 = 0x260a;
+const P_ILFO: u16 = 0x460b;
 
 /// Errors from reading a Word 97-2003 binary file.
 #[derive(Debug, thiserror::Error, Clone, PartialEq)]
@@ -171,7 +194,9 @@ pub enum DocbinError {
 /// Is this `.doc` password-protected (XOR obfuscation, RC4 or RC4 CryptoAPI)? False for
 /// anything that is not a readable Word 97-2003 file.
 pub fn is_encrypted(bytes: &[u8]) -> bool {
-    let Ok(mut comp) = open_container(bytes) else { return false };
+    let Ok(mut comp) = open_container(bytes) else {
+        return false;
+    };
     stream(&mut comp, "WordDocument").is_some_and(|w| fib::peek_encryption(&w).is_some())
 }
 
@@ -192,23 +217,39 @@ pub fn read(bytes: &[u8]) -> Result<Document, DocbinError> {
 /// password is ignored for an unprotected file.
 pub fn read_with_password(bytes: &[u8], password: Option<&str>) -> Result<Document, DocbinError> {
     let mut comp = open_container(bytes)?;
-    let mut word = stream(&mut comp, "WordDocument").ok_or_else(|| DocbinError::NotWord("no WordDocument stream".into()))?;
+    let mut word = stream(&mut comp, "WordDocument")
+        .ok_or_else(|| DocbinError::NotWord("no WordDocument stream".into()))?;
     if word.len() as u64 > MAX_STREAM {
-        return Err(DocbinError::Limit(format!("WordDocument stream is {} bytes", word.len())));
+        return Err(DocbinError::Limit(format!(
+            "WordDocument stream is {} bytes",
+            word.len()
+        )));
     }
     let enc = fib::peek_encryption(&word);
     // The FIB names the Table stream (0Table or 1Table); fall back to whichever exists,
     // since files written by other writers sometimes carry the wrong bit.
-    let which = if let Some(e) = enc { e.which_tbl_stm } else { fib::Fib::parse(&word)?.which_tbl_stm };
+    let which = if let Some(e) = enc {
+        e.which_tbl_stm
+    } else {
+        fib::Fib::parse(&word)?.which_tbl_stm
+    };
     let named = if which { "1Table" } else { "0Table" };
     let other = if which { "0Table" } else { "1Table" };
-    let mut table = stream(&mut comp, named).or_else(|| stream(&mut comp, other)).unwrap_or_default();
+    let mut table = stream(&mut comp, named)
+        .or_else(|| stream(&mut comp, other))
+        .unwrap_or_default();
     if table.len() as u64 > MAX_STREAM {
-        return Err(DocbinError::Limit(format!("Table stream is {} bytes", table.len())));
+        return Err(DocbinError::Limit(format!(
+            "Table stream is {} bytes",
+            table.len()
+        )));
     }
     let mut data = stream(&mut comp, "Data").unwrap_or_default();
     if data.len() as u64 > MAX_STREAM {
-        return Err(DocbinError::Limit(format!("Data stream is {} bytes", data.len())));
+        return Err(DocbinError::Limit(format!(
+            "Data stream is {} bytes",
+            data.len()
+        )));
     }
     if let Some(e) = enc {
         // Verify the password first; only then is anything decrypted.
@@ -221,12 +262,17 @@ pub fn read_with_password(bytes: &[u8], password: Option<&str>) -> Result<Docume
     let fib = fib::Fib::parse(&word)?;
 
     // The piece table locates every character in the WordDocument stream.
-    let (fc_clx, lcb_clx) =
-        fib.pair(fib::pair::CLX).filter(|(_, lcb)| *lcb > 0).ok_or_else(|| DocbinError::Malformed("the FIB has no piece table (Clx)".into()))?;
+    let (fc_clx, lcb_clx) = fib
+        .pair(fib::pair::CLX)
+        .filter(|(_, lcb)| *lcb > 0)
+        .ok_or_else(|| DocbinError::Malformed("the FIB has no piece table (Clx)".into()))?;
     let pieces = piece::PieceTable::parse(&table, fc_clx, lcb_clx)?;
 
     // Styles, fonts and the formatting bin tables; each is optional in broken files.
-    let fonts = fib.pair(fib::pair::STTBF_FFN).map(|(f, l)| stsh::fonts(&table, f, l)).unwrap_or_default();
+    let fonts = fib
+        .pair(fib::pair::STTBF_FFN)
+        .map(|(f, l)| stsh::fonts(&table, f, l))
+        .unwrap_or_default();
     let raw_styles = match fib.pair(fib::pair::STSHF) {
         Some((f, l)) => stsh::parse(&table, f, l)?,
         None => Vec::new(),
@@ -256,7 +302,9 @@ pub fn read_with_password(bytes: &[u8], password: Option<&str>) -> Result<Docume
     // length here and to the last piece's CP inside `walk`.
     let ftn_base = fib.ccp.text;
     let hdd_base = fib.ccp.text.saturating_add(fib.ccp.ftn);
-    let edn_base = hdd_base.saturating_add(fib.ccp.hdd).saturating_add(fib.ccp.atn);
+    let edn_base = hdd_base
+        .saturating_add(fib.ccp.hdd)
+        .saturating_add(fib.ccp.atn);
     let mut pics = media::Pictures::for_input(word.len().saturating_add(data.len()));
     // Every materialised character comes from at least one byte of the WordDocument stream, so a
     // legitimate document's total text (body plus every header, footnote and text box, each read
@@ -293,9 +341,18 @@ pub fn read_with_password(bytes: &[u8], password: Option<&str>) -> Result<Docume
         .map(officeart::content)
         .unwrap_or_default();
     let mut tb_stories = std::collections::HashMap::new();
-    for (pair, base, len) in [(fib::pair::PLCF_TXBX_TXT, txbx_base, fib.ccp.txbx), (fib::pair::PLCF_HDR_TXBX_TXT, hdr_txbx_base, fib.ccp.hdr_txbx)] {
+    for (pair, base, len) in [
+        (fib::pair::PLCF_TXBX_TXT, txbx_base, fib.ccp.txbx),
+        (
+            fib::pair::PLCF_HDR_TXBX_TXT,
+            hdr_txbx_base,
+            fib.ccp.hdr_txbx,
+        ),
+    ] {
         for (spid, ab) in drawing::textbox_stories(&table, fib.pair(pair)) {
-            let Some((a, b)) = story(base, len, ab) else { continue };
+            let Some((a, b)) = story(base, len, ab) else {
+                continue;
+            };
             if doc.parts.len() >= MAX_PARTS || tb_stories.contains_key(&spid) {
                 continue;
             }
@@ -303,11 +360,32 @@ pub fn read_with_password(bytes: &[u8], password: Option<&str>) -> Result<Docume
             tb_stories.insert(spid, doc.add_part(PartKind::TextBox, blocks));
         }
     }
-    let build = drawing::Build { bstore: &art.bstore, delay: &word, stories: &tb_stories };
-    let mut drawn = drawing::anchors(&table, fib.pair(fib::pair::PLC_SPA_MOM), 0, &art.main, &build, &mut pics);
-    drawn.extend(drawing::anchors(&table, fib.pair(fib::pair::PLC_SPA_HDR), hdd_base, &art.header, &build, &mut pics));
+    let build = drawing::Build {
+        bstore: &art.bstore,
+        delay: &word,
+        stories: &tb_stories,
+    };
+    let mut drawn = drawing::anchors(
+        &table,
+        fib.pair(fib::pair::PLC_SPA_MOM),
+        0,
+        &art.main,
+        &build,
+        &mut pics,
+    );
+    drawn.extend(drawing::anchors(
+        &table,
+        fib.pair(fib::pair::PLC_SPA_HDR),
+        hdd_base,
+        &art.header,
+        &build,
+        &mut pics,
+    ));
     drawn.sort_by_key(|(cp, _)| *cp);
-    let ctx = WalkCtx { drawn: &drawn, ..ctx };
+    let ctx = WalkCtx {
+        drawn: &drawn,
+        ..ctx
+    };
 
     // Header and footer parts: skip the six separator stories, then six stories per section
     // in the order even header, odd (default) header, even footer, odd (default) footer,
@@ -315,8 +393,12 @@ pub fn read_with_password(bytes: &[u8], password: Option<&str>) -> Result<Docume
     let mut hf_ids: Vec<(usize, usize, u32)> = Vec::new();
     for si in 0..sects.len() {
         for k in 0..6usize {
-            let Some(&ab) = stories.get(6 + si * 6 + k) else { break };
-            let Some((a, b)) = story(hdd_base, fib.ccp.hdd, ab) else { continue };
+            let Some(&ab) = stories.get(6 + si * 6 + k) else {
+                break;
+            };
+            let Some((a, b)) = story(hdd_base, fib.ccp.hdd, ab) else {
+                continue;
+            };
             if doc.parts.len() >= MAX_PARTS {
                 continue;
             }
@@ -335,16 +417,30 @@ pub fn read_with_password(bytes: &[u8], password: Option<&str>) -> Result<Docume
     // Footnote and endnote stories: each text range becomes a part; the reference CPs then
     // link to the part ids during the main walk.
     let mut note_links: Vec<(u32, NoteKind, u32)> = Vec::new();
-    for (cp, ab) in notes::parse_notes(&table, &fib, fib::pair::PLCF_FND_REF, fib::pair::PLCF_FND_TXT) {
-        let Some((a, b)) = story(ftn_base, fib.ccp.ftn, ab) else { continue };
+    for (cp, ab) in notes::parse_notes(
+        &table,
+        &fib,
+        fib::pair::PLCF_FND_REF,
+        fib::pair::PLCF_FND_TXT,
+    ) {
+        let Some((a, b)) = story(ftn_base, fib.ccp.ftn, ab) else {
+            continue;
+        };
         let blocks = table::assemble(walk(&ctx, a, b, &mut pics));
         if !blocks.is_empty() && doc.parts.len() < MAX_PARTS {
             let id = doc.add_part(PartKind::Footnote, blocks);
             note_links.push((cp, NoteKind::Footnote, id));
         }
     }
-    for (cp, ab) in notes::parse_notes(&table, &fib, fib::pair::PLCF_END_REF, fib::pair::PLCF_END_TXT) {
-        let Some((a, b)) = story(edn_base, fib.ccp.edn, ab) else { continue };
+    for (cp, ab) in notes::parse_notes(
+        &table,
+        &fib,
+        fib::pair::PLCF_END_REF,
+        fib::pair::PLCF_END_TXT,
+    ) {
+        let Some((a, b)) = story(edn_base, fib.ccp.edn, ab) else {
+            continue;
+        };
         let blocks = table::assemble(walk(&ctx, a, b, &mut pics));
         if !blocks.is_empty() && doc.parts.len() < MAX_PARTS {
             let id = doc.add_part(PartKind::Endnote, blocks);
@@ -356,7 +452,12 @@ pub fn read_with_password(bytes: &[u8], password: Option<&str>) -> Result<Docume
     let marks = notes::parse_bookmarks(&table, &fib);
     let mut sect_ends: Vec<u32> = sects.iter().map(|s| s.end_cp).collect();
     sect_ends.sort_unstable();
-    let ctx = WalkCtx { notes: &note_links, marks: &marks, sect_ends: &sect_ends, ..ctx };
+    let ctx = WalkCtx {
+        notes: &note_links,
+        marks: &marks,
+        sect_ends: &sect_ends,
+        ..ctx
+    };
 
     // Sections: each section's properties attach to the paragraph that ends it (its story of
     // header/footer parts included); the section reaching the end of the text is the final one.
@@ -364,9 +465,22 @@ pub fn read_with_password(bytes: &[u8], password: Option<&str>) -> Result<Docume
     let last = sects.last().map(|s| s.props.clone());
     for (si, sec) in sects.iter().enumerate() {
         let mut props = sec.props.clone();
-        let id_of = |k: usize| hf_ids.iter().find(|(s, kk, _)| *s == si && *kk == k).map(|(_, _, id)| *id);
-        props.headers = HeaderSet { even: id_of(0), default: id_of(1), first: id_of(4) };
-        props.footers = HeaderSet { even: id_of(2), default: id_of(3), first: id_of(5) };
+        let id_of = |k: usize| {
+            hf_ids
+                .iter()
+                .find(|(s, kk, _)| *s == si && *kk == k)
+                .map(|(_, _, id)| *id)
+        };
+        props.headers = HeaderSet {
+            even: id_of(0),
+            default: id_of(1),
+            first: id_of(4),
+        };
+        props.footers = HeaderSet {
+            even: id_of(2),
+            default: id_of(3),
+            first: id_of(5),
+        };
         let is_final = si + 1 == sects.len() || sec.end_cp >= fib.ccp.text;
         if is_final {
             continue; // handled below through `last`
@@ -380,9 +494,22 @@ pub fn read_with_password(bytes: &[u8], password: Option<&str>) -> Result<Docume
     }
     if let Some(mut l) = last {
         let si = sects.len().saturating_sub(1);
-        let id_of = |k: usize| hf_ids.iter().find(|(s, kk, _)| *s == si && *kk == k).map(|(_, _, id)| *id);
-        l.headers = HeaderSet { even: id_of(0), default: id_of(1), first: id_of(4) };
-        l.footers = HeaderSet { even: id_of(2), default: id_of(3), first: id_of(5) };
+        let id_of = |k: usize| {
+            hf_ids
+                .iter()
+                .find(|(s, kk, _)| *s == si && *kk == k)
+                .map(|(_, _, id)| *id)
+        };
+        l.headers = HeaderSet {
+            even: id_of(0),
+            default: id_of(1),
+            first: id_of(4),
+        };
+        l.footers = HeaderSet {
+            even: id_of(2),
+            default: id_of(3),
+            first: id_of(5),
+        };
         doc.last_section = l;
     }
 
@@ -453,7 +580,10 @@ impl ParaBuild {
                 }
             }
             _ => {
-                self.runs.push(Run { len, props: props.clone() });
+                self.runs.push(Run {
+                    len,
+                    props: props.clone(),
+                });
                 self.cur = Some(props);
             }
         }
@@ -478,7 +608,12 @@ impl ParaBuild {
 /// The range is clamped to the last piece's CP, and unreadable stretches (gaps, truncated
 /// pieces) are skipped a whole piece at a time, so the work is bounded by the text that
 /// really exists, not by the CP numbers a file claims.
-fn walk<'a>(ctx: &WalkCtx<'a>, cp_start: u32, cp_end: u32, pics: &mut media::Pictures) -> Vec<ParaOut> {
+fn walk<'a>(
+    ctx: &WalkCtx<'a>,
+    cp_start: u32,
+    cp_end: u32,
+    pics: &mut media::Pictures,
+) -> Vec<ParaOut> {
     let cp_end = cp_end.min(ctx.pieces.cp_end());
     let mut out = Vec::new();
     let mut pb = ParaBuild::default();
@@ -517,14 +652,19 @@ fn walk<'a>(ctx: &WalkCtx<'a>, cp_start: u32, cp_end: u32, pics: &mut media::Pic
         }
         ctx.budget.set(ctx.budget.get() - 1);
         // A section mark (0x0C) at a section's end is that section's last paragraph mark.
-        let section_mark = c == '\u{C}' && ctx.sect_ends.binary_search(&cp.saturating_add(1)).is_ok();
+        let section_mark =
+            c == '\u{C}' && ctx.sect_ends.binary_search(&cp.saturating_add(1)).is_ok();
         match c {
             '\r' | '\u{7}' | '\u{C}' if c != '\u{C}' || section_mark => {
                 // Paragraph mark: its PAPX covers the FC range of the paragraph it ends, so
                 // querying at the mark's own FC finds that paragraph's properties.
                 let fc_mark = ctx.pieces.fc_of_cp(cp).unwrap_or(0);
                 let (istd, papx) = ctx.papx_bins.papx(ctx.word, fc_mark);
-                if let Some(st) = ctx.raw_styles.get(istd as usize).filter(|s| !s.name.is_empty()) {
+                if let Some(st) = ctx
+                    .raw_styles
+                    .get(istd as usize)
+                    .filter(|s| !s.name.is_empty())
+                {
                     pb.props.style = Some(fmt::style_id(&st.name));
                 }
                 let mut row = table::decode(papx);
@@ -551,7 +691,11 @@ fn walk<'a>(ctx: &WalkCtx<'a>, cp_start: u32, cp_end: u32, pics: &mut media::Pic
                     pb.props.numbering = Some(NumRef { num, level: ilvl });
                 }
                 let fc = ctx.pieces.fc_of_cp(cp).unwrap_or(0);
-                pb.mark = char_props(ctx.chpx_bins.chpx(ctx.word, fc), ctx.fonts, &CharProps::default());
+                pb.mark = char_props(
+                    ctx.chpx_bins.chpx(ctx.word, fc),
+                    ctx.fonts,
+                    &CharProps::default(),
+                );
                 let done = std::mem::take(&mut pb);
                 out.push(ParaOut {
                     para: Paragraph {
@@ -572,7 +716,13 @@ fn walk<'a>(ctx: &WalkCtx<'a>, cp_start: u32, cp_end: u32, pics: &mut media::Pic
                     Some(f) => {
                         f.depth = f.depth.saturating_add(1);
                     }
-                    None => field = Some(FieldBuild { depth: 1, instr: String::new(), sep: None }),
+                    None => {
+                        field = Some(FieldBuild {
+                            depth: 1,
+                            instr: String::new(),
+                            sep: None,
+                        })
+                    }
                 }
                 cp = cp.saturating_add(1);
                 continue;
@@ -607,9 +757,23 @@ fn walk<'a>(ctx: &WalkCtx<'a>, cp_start: u32, cp_end: u32, pics: &mut media::Pic
                     Some(p) => {
                         // Every anchor of a picture gets its own copy of the alt text; the
                         // copies are charged to the work budget (#3709).
-                        let alt = if ctx.work.charge(p.alt.len() as u64, Cost::AltText) { p.alt.clone() } else { String::new() };
+                        let alt = if ctx.work.charge(p.alt.len() as u64, Cost::AltText) {
+                            p.alt.clone()
+                        } else {
+                            String::new()
+                        };
                         pb.push('\u{FFFC}', CharProps::default());
-                        pb.objects.push(ew_doc::para::Picture { media: p.key.clone(), w: p.w, h: p.h, alt, crop: p.crop, ..Default::default() }.build());
+                        pb.objects.push(
+                            ew_doc::para::Picture {
+                                media: p.key.clone(),
+                                w: p.w,
+                                h: p.h,
+                                alt,
+                                crop: p.crop,
+                                ..Default::default()
+                            }
+                            .build(),
+                        );
                     }
                     None => pics.dropped(cp),
                 }
@@ -619,7 +783,13 @@ fn walk<'a>(ctx: &WalkCtx<'a>, cp_start: u32, cp_end: u32, pics: &mut media::Pic
                 let at = ctx.drawn.partition_point(|(c, _)| *c < cp);
                 // Each copy (a story can be walked more than once) is charged to the work budget
                 // by what a clone copies: a picture's alt text, a group with all its members (#3710).
-                for (_, obj) in ctx.drawn.get(at..).unwrap_or_default().iter().take_while(|(c, _)| *c == cp) {
+                for (_, obj) in ctx
+                    .drawn
+                    .get(at..)
+                    .unwrap_or_default()
+                    .iter()
+                    .take_while(|(c, _)| *c == cp)
+                {
                     if !ctx.work.charge(object_cost(obj), Cost::FloatingObject) {
                         continue;
                     }
@@ -632,7 +802,11 @@ fn walk<'a>(ctx: &WalkCtx<'a>, cp_start: u32, cp_end: u32, pics: &mut media::Pic
                 let at = ctx.notes.partition_point(|(c, _, _)| *c < cp);
                 if let Some((_, kind, id)) = ctx.notes.get(at).filter(|(c, _, _)| *c == cp) {
                     pb.push('\u{FFFC}', CharProps::default());
-                    pb.objects.push(InlineObject::NoteRef { kind: *kind, id: *id, custom: String::new() });
+                    pb.objects.push(InlineObject::NoteRef {
+                        kind: *kind,
+                        id: *id,
+                        custom: String::new(),
+                    });
                 }
             }
             '\t' => push_formatted(&mut pb, cp, '\t', ctx, field.as_mut(), &mut memo),
@@ -651,7 +825,14 @@ fn walk<'a>(ctx: &WalkCtx<'a>, cp_start: u32, cp_end: u32, pics: &mut media::Pic
     if !pb.text.is_empty() {
         let done = pb;
         out.push(ParaOut {
-            para: Paragraph { text: done.text, runs: done.runs, props: done.props, mark: done.mark, objects: done.objects, ..Default::default() },
+            para: Paragraph {
+                text: done.text,
+                runs: done.runs,
+                props: done.props,
+                mark: done.mark,
+                objects: done.objects,
+                ..Default::default()
+            },
             end_cp: cp_end,
             row: table::RowInfo::default(),
         });
@@ -673,7 +854,9 @@ fn object_cost(obj: &InlineObject) -> u64 {
     let shallow = std::mem::size_of::<InlineObject>() as u64;
     match obj {
         InlineObject::Image { alt, .. } => shallow.saturating_add(alt.len() as u64),
-        InlineObject::Group { children, .. } => children.iter().fold(shallow, |n, c| n.saturating_add(object_cost(&c.obj))),
+        InlineObject::Group { children, .. } => children
+            .iter()
+            .fold(shallow, |n, c| n.saturating_add(object_cost(&c.obj))),
         _ => shallow,
     }
 }
@@ -706,15 +889,27 @@ fn finish_field(pb: &mut ParaBuild, f: FieldBuild, work: &Work) {
     }
     let result_text: String = result.iter().map(|(c, _)| *c).collect();
     pb.push('\u{FFFC}', CharProps::default());
-    pb.objects.push(InlineObject::Field { instr, result: result_text, locked: false, dirty: false, code: false, form: String::new() });
+    pb.objects.push(InlineObject::Field {
+        instr,
+        result: result_text,
+        locked: false,
+        dirty: false,
+        code: false,
+        form: String::new(),
+    });
 }
 
 /// `HYPERLINK "url"` / `HYPERLINK url \l "bookmark"` → the model link target
 /// (`#bookmark` for internal links); `None` when not a hyperlink.
 fn hyperlink_target(instr: &str) -> Option<String> {
     let t = instr.trim();
-    let rest = if t.get(..9).is_some_and(|h| h.eq_ignore_ascii_case("hyperlink")) {
-        t.get(9..).filter(|r| r.is_empty() || r.starts_with(char::is_whitespace))?.trim()
+    let rest = if t
+        .get(..9)
+        .is_some_and(|h| h.eq_ignore_ascii_case("hyperlink"))
+    {
+        t.get(9..)
+            .filter(|r| r.is_empty() || r.starts_with(char::is_whitespace))?
+            .trim()
     } else {
         return None;
     };
@@ -777,7 +972,11 @@ fn hyperlink_target(instr: &str) -> Option<String> {
     match (url, local) {
         (Some(u), Some(l)) if !u.is_empty() && !l.is_empty() => {
             let frag = l.trim_start_matches('#');
-            if u.contains('#') { Some(u) } else { Some(format!("{u}#{frag}")) }
+            if u.contains('#') {
+                Some(u)
+            } else {
+                Some(format!("{u}#{frag}"))
+            }
         }
         (Some(u), _) if !u.is_empty() => Some(u),
         (None, Some(l)) if !l.is_empty() => {
@@ -808,7 +1007,10 @@ fn symbol_operand(chpx: &[u8]) -> Option<(u16, u16)> {
         if prl.op == C_SYMBOL
             && let [f0, f1, c0, c1, ..] = prl.operand
         {
-            return Some((u16::from_le_bytes([*f0, *f1]), u16::from_le_bytes([*c0, *c1])));
+            return Some((
+                u16::from_le_bytes([*f0, *f1]),
+                u16::from_le_bytes([*c0, *c1]),
+            ));
         }
     }
     None
@@ -821,7 +1023,7 @@ fn symbol_operand(chpx: &[u8]) -> Option<(u16, u16)> {
 /// mean "not in a list".
 fn num_of(ilfo: i32) -> Option<u32> {
     match ilfo {
-        0x0001..=0x07FE | -0x07FE..=-1 => Some(ilfo.unsigned_abs()),
+        0x0001..=0x07fe | -0x07fe..=-1 => Some(ilfo.unsigned_abs()),
         _ => None,
     }
 }
@@ -830,12 +1032,22 @@ fn num_of(ilfo: i32) -> Option<u32> {
 /// plus the piece's Prm, over the paragraph style's base character props. Inside a field,
 /// the character is recorded into the instruction or the cached result instead of (or as
 /// well as) the visible text.
-fn push_formatted<'a>(pb: &mut ParaBuild, cp: u32, c: char, ctx: &WalkCtx<'a>, field: Option<&mut FieldBuild>, memo: &mut Option<FmtMemo<'a>>) {
+fn push_formatted<'a>(
+    pb: &mut ParaBuild,
+    cp: u32,
+    c: char,
+    ctx: &WalkCtx<'a>,
+    field: Option<&mut FieldBuild>,
+    memo: &mut Option<FmtMemo<'a>>,
+) {
     let fc = ctx.pieces.fc_of_cp(cp).unwrap_or(0);
     let grpprl = ctx.chpx_bins.chpx(ctx.word, fc);
     let prm = ctx.pieces.prm_of(cp);
     let style = pb.props.style.as_deref();
-    let mut props = match memo.as_ref().filter(|m| std::ptr::eq(m.chpx, grpprl) && m.prm == prm && m.style.as_deref() == style) {
+    let mut props = match memo
+        .as_ref()
+        .filter(|m| std::ptr::eq(m.chpx, grpprl) && m.prm == prm && m.style.as_deref() == style)
+    {
         Some(m) => m.props.clone(),
         None => {
             let default;
@@ -847,8 +1059,19 @@ fn push_formatted<'a>(pb: &mut ParaBuild, cp: u32, c: char, ctx: &WalkCtx<'a>, f
                 }
             };
             let mut props = char_props(grpprl, ctx.fonts, base);
-            apply_prm(&mut props, ctx.pieces.piece_prm(cp), ctx.fonts, base, ctx.work);
-            *memo = Some(FmtMemo { chpx: grpprl, prm, style: style.map(str::to_owned), props: props.clone() });
+            apply_prm(
+                &mut props,
+                ctx.pieces.piece_prm(cp),
+                ctx.fonts,
+                base,
+                ctx.work,
+            );
+            *memo = Some(FmtMemo {
+                chpx: grpprl,
+                prm,
+                style: style.map(str::to_owned),
+                props: props.clone(),
+            });
             props
         }
     };
@@ -889,13 +1112,22 @@ struct FmtMemo<'a> {
 
 /// Apply a piece's Prm (Prm0 short sprm or Prm1 grpprl) to character properties. A Prm1
 /// grpprl is charged to `work`; once that is spent the grpprl is skipped.
-fn apply_prm(props: &mut CharProps, prm: PrmRef<'_>, fonts: &[String], base: &CharProps, work: &Work) {
+fn apply_prm(
+    props: &mut CharProps,
+    prm: PrmRef<'_>,
+    fonts: &[String],
+    base: &CharProps,
+    work: &Work,
+) {
     match prm {
         PrmRef::None => {}
         PrmRef::Sprm0 { isprm, val } => {
             if let Some(op) = sprm::from_prm0(isprm) {
                 let operand = [val];
-                let prl = Prl { op, operand: &operand };
+                let prl = Prl {
+                    op,
+                    operand: &operand,
+                };
                 if prl.sgc() == 2 {
                     fmt::apply_char(props, &prl, base, fonts);
                 }

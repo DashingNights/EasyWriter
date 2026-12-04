@@ -7,7 +7,16 @@ use serde_json::{Value, json};
 use crate::{CmdError, CmdResult, CommandSpec, Prefs, Session, p};
 
 /// Options panes, in the order the page lists them (the `pane` param of `file.options`).
-pub const PANES: [&str; 8] = ["general", "display", "proofing", "save", "language", "accessibility", "advanced", "agents"];
+pub const PANES: [&str; 8] = [
+    "general",
+    "display",
+    "proofing",
+    "save",
+    "language",
+    "accessibility",
+    "advanced",
+    "agents",
+];
 
 /// Longest initials kept, in characters.
 pub const MAX_INITIALS_CHARS: usize = 9;
@@ -22,7 +31,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("file.options", "Options", "File", options)
             .params(
-                r#"{"pane"?: "general|display|proofing|save|language|accessibility|advanced|agents", "author"?: string, "initials"?: string, "units"?: "inches|centimeters|millimeters|points|picas|auto" (auto: the region's), "region"?: string (a locale tag like pl-PL, saved: the paper File › New starts on, the default units and the decimal separator; auto: the system's), "typingReplacesSelection"?: bool, "insertKeyOvertype"?: bool, "overtype"?: bool, "marks"?: {"tabs"?: bool, "spaces"?: bool, "paragraphs"?: bool, "hidden"?: bool}, "checkSpelling"?: bool, "markGrammar"?: bool, "ignoreUppercase"?: bool, "ignoreNumbers"?: bool, "ignoreInternet"?: bool, "dictionariesFolder"?: string (a folder of Hunspell .aff/.dic files searched first, saved; auto: the system locations only), "userTemplatesFolder"?: string (the folder File › New lists personal templates from, saved; auto: the app's own Templates folder; not a network folder), "addWords"?: [string], "removeWords"?: [string]} — with any setting it changes them and opens nothing; without, it opens File › Options (at `pane`). Returns the settings."#,
+                r#"{"pane"?: "general|display|proofing|save|language|accessibility|advanced|agents", "author"?: string, "initials"?: string, "units"?: "inches|centimeters|millimeters|points|picas|auto" (auto: the region's), "region"?: string (a locale tag like pl-PL, saved: the paper File › New starts on, the default units and the decimal separator; auto: the system's), "typingReplacesSelection"?: bool, "insertKeyOvertype"?: bool, "overtype"?: bool, "marks"?: {"tabs"?: bool, "spaces"?: bool, "paragraphs"?: bool, "hidden"?: bool}, "checkSpelling"?: bool, "markGrammar"?: bool, "ignoreUppercase"?: bool, "ignoreNumbers"?: bool, "ignoreInternet"?: bool, "printBackgrounds"?: bool (a print job paints the page colour and picture; a PDF export always does), "dictionariesFolder"?: string (a folder of Hunspell .aff/.dic files searched first, saved; auto: the system locations only), "userTemplatesFolder"?: string (the folder File › New lists personal templates from, saved; auto: the app's own Templates folder; not a network folder), "addWords"?: [string], "removeWords"?: [string]} — with any setting it changes them and opens nothing; without, it opens File › Options (at `pane`). Returns the settings."#,
             )
             .pure(),
         CommandSpec::new("text.overtype", "Overtype", "File › Options › Advanced", |s, v| {
@@ -35,20 +44,31 @@ pub fn specs() -> Vec<CommandSpec> {
 }
 
 /// The on/off settings by their `file.options` name.
-fn flags() -> [(&'static str, fn(&mut Prefs) -> &mut bool); 7] {
+fn flags() -> [(&'static str, fn(&mut Prefs) -> &mut bool); 8] {
     [
-        ("typingReplacesSelection", |p| &mut p.typing_replaces_selection),
+        ("typingReplacesSelection", |p| {
+            &mut p.typing_replaces_selection
+        }),
         ("insertKeyOvertype", |p| &mut p.insert_key_overtype),
         ("overtype", |p| &mut p.overtype),
         ("markGrammar", |p| &mut p.mark_grammar),
         ("ignoreUppercase", |p| &mut p.ignore_uppercase),
         ("ignoreNumbers", |p| &mut p.ignore_numbers),
         ("ignoreInternet", |p| &mut p.ignore_internet),
+        ("printBackgrounds", |p| &mut p.print_backgrounds),
     ]
 }
 
-fn mark_flags() -> [(&'static str, fn(&mut ew_doc_layout::display::FormattingMarks) -> &mut bool); 4] {
-    [("tabs", |m| &mut m.tabs), ("spaces", |m| &mut m.spaces), ("paragraphs", |m| &mut m.paragraphs), ("hidden", |m| &mut m.hidden)]
+fn mark_flags() -> [(
+    &'static str,
+    fn(&mut ew_doc_layout::display::FormattingMarks) -> &mut bool,
+); 4] {
+    [
+        ("tabs", |m| &mut m.tabs),
+        ("spaces", |m| &mut m.spaces),
+        ("paragraphs", |m| &mut m.paragraphs),
+        ("hidden", |m| &mut m.hidden),
+    ]
 }
 
 fn bool_param(v: &Value, k: &str) -> Result<Option<bool>, CmdError> {
@@ -61,17 +81,26 @@ fn bool_param(v: &Value, k: &str) -> Result<Option<bool>, CmdError> {
 
 /// Words for the custom dictionary: trimmed, single words, at most [`MAX_WORD_CHARS`] long.
 fn words_param(v: &Value, k: &str) -> Result<Vec<String>, CmdError> {
-    let Some(x) = v.get(k).filter(|x| !x.is_null()) else { return Ok(Vec::new()) };
+    let Some(x) = v.get(k).filter(|x| !x.is_null()) else {
+        return Ok(Vec::new());
+    };
     let bad = || CmdError::Params(format!("`{k}` must be a list of words"));
     let list = x.as_array().ok_or_else(bad)?;
     if list.len() > MAX_WORDS_PER_CALL {
-        return Err(CmdError::Params(format!("`{k}` takes at most {MAX_WORDS_PER_CALL} words")));
+        return Err(CmdError::Params(format!(
+            "`{k}` takes at most {MAX_WORDS_PER_CALL} words"
+        )));
     }
     let mut out = Vec::new();
     for w in list {
         let w = w.as_str().ok_or_else(bad)?.trim();
-        if w.is_empty() || w.chars().count() > MAX_WORD_CHARS || w.chars().any(|c| c.is_whitespace() || c.is_control()) {
-            return Err(CmdError::Params(format!("`{k}`: {w:?} isn't a single word of at most {MAX_WORD_CHARS} characters")));
+        if w.is_empty()
+            || w.chars().count() > MAX_WORD_CHARS
+            || w.chars().any(|c| c.is_whitespace() || c.is_control())
+        {
+            return Err(CmdError::Params(format!(
+                "`{k}`: {w:?} isn't a single word of at most {MAX_WORD_CHARS} characters"
+            )));
         }
         out.push(w.to_string());
     }
@@ -81,7 +110,12 @@ fn words_param(v: &Value, k: &str) -> Result<Vec<String>, CmdError> {
 fn options(s: &mut Session, v: &Value) -> CmdResult {
     let pane = match p::str(v, "pane") {
         Some(name) if PANES.contains(&name) => name,
-        Some(name) => return Err(CmdError::Params(format!("unknown pane `{name}`; one of {}", PANES.join(", ")))),
+        Some(name) => {
+            return Err(CmdError::Params(format!(
+                "unknown pane `{name}`; one of {}",
+                PANES.join(", ")
+            )));
+        }
         None => "general",
     };
     // Read every setting first, so a bad one changes nothing.
@@ -92,7 +126,13 @@ fn options(s: &mut Session, v: &Value) -> CmdResult {
     };
     let initials = match v.get("initials") {
         None | Some(Value::Null) => None,
-        Some(Value::String(i)) => Some(i.trim().chars().filter(|c| !c.is_control()).take(MAX_INITIALS_CHARS).collect::<String>()),
+        Some(Value::String(i)) => Some(
+            i.trim()
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(MAX_INITIALS_CHARS)
+                .collect::<String>(),
+        ),
         Some(_) => return Err(CmdError::Params("`initials` must be a string".into())),
     };
     let units = match v.get("units") {
@@ -100,31 +140,53 @@ fn options(s: &mut Session, v: &Value) -> CmdResult {
         // `auto` forgets the choice: lengths follow the region again (#838).
         Some(Value::String(a)) if a == "auto" => Some(None),
         Some(u) => Some(Some(
-            serde_json::from_value::<ew_geom::Unit>(u.clone())
-                .map_err(|_| CmdError::Params("`units` is one of inches, centimeters, millimeters, points, picas, auto".into()))?,
+            serde_json::from_value::<ew_geom::Unit>(u.clone()).map_err(|_| {
+                CmdError::Params(
+                    "`units` is one of inches, centimeters, millimeters, points, picas, auto"
+                        .into(),
+                )
+            })?,
         )),
     };
     let region = match v.get("region") {
         None | Some(Value::Null) => None,
         // `auto` (or an empty tag) forgets the choice: the system's region again.
-        Some(Value::String(t)) if t.trim().is_empty() || t.trim().eq_ignore_ascii_case("auto") => Some(None),
+        Some(Value::String(t)) if t.trim().is_empty() || t.trim().eq_ignore_ascii_case("auto") => {
+            Some(None)
+        }
         // Kept as the tag (normalised, short), so it is saved and read back as chosen.
         Some(Value::String(t)) => {
             let r = ew_geom::Region::from_tag(t);
-            Some(Some(if r.territory.is_empty() { r.language } else { format!("{}-{}", r.language, r.territory) }))
+            Some(Some(if r.territory.is_empty() {
+                r.language
+            } else {
+                format!("{}-{}", r.language, r.territory)
+            }))
         }
-        Some(_) => return Err(CmdError::Params("`region` must be a locale tag like pl-PL, or auto".into())),
+        Some(_) => {
+            return Err(CmdError::Params(
+                "`region` must be a locale tag like pl-PL, or auto".into(),
+            ));
+        }
     };
     let folder = match v.get("dictionariesFolder") {
         None | Some(Value::Null) => None,
         Some(Value::String(f)) => Some(folder_setting("dictionariesFolder", f, false)?),
-        Some(_) => return Err(CmdError::Params("`dictionariesFolder` must be a folder path, or auto".into())),
+        Some(_) => {
+            return Err(CmdError::Params(
+                "`dictionariesFolder` must be a folder path, or auto".into(),
+            ));
+        }
     };
     let templates_folder = match v.get("userTemplatesFolder") {
         None | Some(Value::Null) => None,
         // Never a folder on another machine (#2852): listing it would make Windows authenticate there.
         Some(Value::String(f)) => Some(folder_setting("userTemplatesFolder", f, true)?),
-        Some(_) => return Err(CmdError::Params("`userTemplatesFolder` must be a folder path, or auto".into())),
+        Some(_) => {
+            return Err(CmdError::Params(
+                "`userTemplatesFolder` must be a folder path, or auto".into(),
+            ));
+        }
     };
     let mut flag_values = Vec::new();
     for (k, f) in flags() {
@@ -142,7 +204,11 @@ fn options(s: &mut Session, v: &Value) -> CmdResult {
                 }
             }
         }
-        Some(_) => return Err(CmdError::Params("`marks` must be an object of true/false".into())),
+        Some(_) => {
+            return Err(CmdError::Params(
+                "`marks` must be an object of true/false".into(),
+            ));
+        }
     }
     let check_spelling = bool_param(v, "checkSpelling")?;
     let add = words_param(v, "addWords")?;
@@ -230,6 +296,7 @@ pub fn current(s: &Session) -> Value {
         "ignoreUppercase": pr.ignore_uppercase,
         "ignoreNumbers": pr.ignore_numbers,
         "ignoreInternet": pr.ignore_internet,
+        "printBackgrounds": pr.print_backgrounds,
         "dictionary": ew_proof::user_dictionary(),
         "dictionariesFolder": pr.dictionaries_folder,
         "userTemplatesFolder": pr.user_templates_folder,
@@ -252,16 +319,25 @@ fn folder_setting(key: &str, f: &str, local_only: bool) -> Result<Option<String>
     if f.chars().count() > MAX_FOLDER_CHARS || f.chars().any(char::is_control) {
         return Err(CmdError::Params(format!("`{key}` isn't a folder path")));
     }
-    let home = std::env::var_os("HOME").filter(|h| !h.is_empty()).map(std::path::PathBuf::from);
+    let home = std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(std::path::PathBuf::from);
     let path = match (f.strip_prefix("~/"), home) {
         (Some(rest), Some(h)) => h.join(rest),
         _ => std::path::PathBuf::from(f),
     };
-    if local_only && (super::templates::is_network_path(f) || super::templates::is_network_path(&path.to_string_lossy())) {
-        return Err(CmdError::Params(format!("`{key}` can't be a network folder")));
+    if local_only
+        && (super::templates::is_network_path(f)
+            || super::templates::is_network_path(&path.to_string_lossy()))
+    {
+        return Err(CmdError::Params(format!(
+            "`{key}` can't be a network folder"
+        )));
     }
     if !path.is_absolute() {
-        return Err(CmdError::Params(format!("`{key}`: {f:?} isn't a full path")));
+        return Err(CmdError::Params(format!(
+            "`{key}`: {f:?} isn't a full path"
+        )));
     }
     // Its files are read from now on, and on every start: only from inside the read root (#3737).
     crate::file_access::check_read(&path.to_string_lossy()).map_err(CmdError::Failed)?;

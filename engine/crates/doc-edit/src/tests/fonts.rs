@@ -10,9 +10,21 @@ use crate::cmd::insert::base64_encode;
 /// is a font the database doesn't have.
 fn renamed(file: &str, original: &str, family: &str) -> Vec<u8> {
     assert_eq!(family.len(), original.len());
-    let mut data = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts").join(file)).unwrap();
-    let utf16 = |s: &str| s.encode_utf16().flat_map(u16::to_be_bytes).collect::<Vec<u8>>();
-    for (from, to) in [(utf16(original), utf16(family)), (original.as_bytes().to_vec(), family.as_bytes().to_vec())] {
+    let mut data = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/fonts")
+            .join(file),
+    )
+    .unwrap();
+    let utf16 = |s: &str| {
+        s.encode_utf16()
+            .flat_map(u16::to_be_bytes)
+            .collect::<Vec<u8>>()
+    };
+    for (from, to) in [
+        (utf16(original), utf16(family)),
+        (original.as_bytes().to_vec(), family.as_bytes().to_vec()),
+    ] {
         let mut i = 0;
         while let Some(at) = data[i..].windows(from.len()).position(|w| w == from) {
             data[i + at..i + at + to.len()].copy_from_slice(&to);
@@ -42,21 +54,52 @@ fn an_added_font_is_listed_and_lays_out_text_already_set_in_it() {
     let mono = text_end_x(&mut s, "JetBrains Mono", TEXT);
     // Not installed yet: the text falls back to another font.
     let missing = text_end_x(&mut s, FAMILY, TEXT);
-    assert!((missing - mono).abs() > 1.0, "the fallback measures differently: {missing} vs {mono}");
+    assert!(
+        (missing - mono).abs() > 1.0,
+        "the fallback measures differently: {missing} vs {mono}"
+    );
 
-    let data = base64_encode(&renamed("JetBrainsMono-Regular.ttf", "JetBrains Mono", FAMILY));
-    let r = s.run("font.add", &json!({"data": data, "name": "CmdfontFace4-Regular.ttf"})).unwrap();
+    let data = base64_encode(&renamed(
+        "JetBrainsMono-Regular.ttf",
+        "JetBrains Mono",
+        FAMILY,
+    ));
+    let r = s
+        .run(
+            "font.add",
+            &json!({"data": data, "name": "CmdfontFace4-Regular.ttf"}),
+        )
+        .unwrap();
     assert_eq!(r["families"], json!([FAMILY]));
     assert_eq!(r["faces"][0]["style"], "Regular");
     // The text already set in it re-lays out with it, without touching the document.
     let x = s.layout().caret_on(&Pos::body(0, TEXT.len()), 0).unwrap().x;
-    assert!((x - mono).abs() < 0.01, "measured with the added font: {x} vs {mono} (missing {missing})");
+    assert!(
+        (x - mono).abs() < 0.01,
+        "measured with the added font: {x} vs {mono} (missing {missing})"
+    );
 
     let list = s.run("font.list", &json!({"all": true})).unwrap();
-    assert!(list["fonts"].as_array().unwrap().iter().any(|f| f["families"] == json!([FAMILY])));
-    assert!(list["families"].as_array().unwrap().iter().any(|f| f == FAMILY));
+    assert!(
+        list["fonts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["families"] == json!([FAMILY]))
+    );
+    assert!(
+        list["families"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f == FAMILY)
+    );
     // It exports to PDF like any other font.
-    assert!(crate::io::save_bytes("out.pdf", &s.doc).unwrap().starts_with(b"%PDF"));
+    assert!(
+        crate::io::save_bytes("out.pdf", &s.doc)
+            .unwrap()
+            .starts_with(b"%PDF")
+    );
 
     // Adding it again changes nothing.
     let again = s.run("font.add", &json!({"data": data, "name": "again.ttf"}));
@@ -76,7 +119,12 @@ fn adding_a_font_never_changes_text_that_does_not_use_it() {
     let before = s.layout();
     let positions = |s: &mut Session| {
         let l = s.layout();
-        (0..s.doc.body.len().min(12)).filter_map(|b| l.caret_on(&Pos::body(b, 0), 0).map(|c| (c.page, c.x, c.top))).collect::<Vec<_>>()
+        (0..s.doc.body.len().min(12))
+            .filter_map(|b| {
+                l.caret_on(&Pos::body(b, 0), 0)
+                    .map(|c| (c.page, c.x, c.top))
+            })
+            .collect::<Vec<_>>()
     };
     let a = positions(&mut s);
     s.run("font.add", &json!({"data": base64_encode(&renamed("SourceSerif4-Bold.ttf", "Source Serif 4", FAMILY)), "name": "m.ttf"})).unwrap();
@@ -99,7 +147,11 @@ fn bad_font_input_is_an_error() {
         assert!(s.run("font.add", &p).is_err(), "{p}");
     }
     assert!(s.run("font.remove", &json!({})).is_err());
-    assert!(s.run("font.remove", &json!({"family": "Source Sans 3"})).is_err(), "the bundled fonts stay");
+    assert!(
+        s.run("font.remove", &json!({"family": "Source Sans 3"}))
+            .is_err(),
+        "the bundled fonts stay"
+    );
     // No file: the UI is asked for a picker.
     let r = s.run("font.add", &json!({})).unwrap();
     assert_eq!(r["pending"], true);
@@ -117,8 +169,13 @@ fn docx_embedding(family: &str, font: Option<(&[u8], &str)>, text: &str) -> Vec<
     const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
     const PR: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
     let rels = |items: &[(&str, &str)]| {
-        let list: String = items.iter().map(|(t, g)| format!(r#"<Relationship Id="rId{t}" Type="{R}/{t}" Target="{g}"/>"#)).collect();
-        format!(r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="{PR}">{list}</Relationships>"#)
+        let list: String = items
+            .iter()
+            .map(|(t, g)| format!(r#"<Relationship Id="rId{t}" Type="{R}/{t}" Target="{g}"/>"#))
+            .collect();
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="{PR}">{list}</Relationships>"#
+        )
     };
     let mut files: Vec<(String, Vec<u8>)> = vec![
         (
@@ -135,7 +192,9 @@ fn docx_embedding(family: &str, font: Option<(&[u8], &str)>, text: &str) -> Vec<
     let mut table = format!(r#"<w:fonts xmlns:w="{W}" xmlns:r="{R}"><w:font w:name="{family}">"#);
     if let Some((data, key)) = font {
         let digits = key.replace(['{', '}', '-'], "");
-        let hex: Vec<u8> = (0..16).map(|i| u8::from_str_radix(&digits[i * 2..i * 2 + 2], 16).unwrap()).collect();
+        let hex: Vec<u8> = (0..16)
+            .map(|i| u8::from_str_radix(&digits[i * 2..i * 2 + 2], 16).unwrap())
+            .collect();
         let zero = hex.iter().all(|b| *b == 0);
         let mut data = data.to_vec();
         // Obfuscation (ECMA-376 Part 1, 17.8.1): the first 32 bytes XOR the key's bytes, reversed.
@@ -143,15 +202,21 @@ fn docx_embedding(family: &str, font: Option<(&[u8], &str)>, text: &str) -> Vec<
             data[i] ^= hex[15 - i % 16];
         }
         let ext = if zero { "ttf" } else { "odttf" };
-        table.push_str(&format!(r#"<w:embedRegular r:id="rIdfont" w:fontKey="{key}" w:subsetted="0"/>"#));
-        files.push(("word/_rels/fontTable.xml.rels".into(), rels(&[("font", &format!("fonts/font1.{ext}"))]).into_bytes()));
+        table.push_str(&format!(
+            r#"<w:embedRegular r:id="rIdfont" w:fontKey="{key}" w:subsetted="0"/>"#
+        ));
+        files.push((
+            "word/_rels/fontTable.xml.rels".into(),
+            rels(&[("font", &format!("fonts/font1.{ext}"))]).into_bytes(),
+        ));
         files.push((format!("word/fonts/font1.{ext}"), data));
     }
     table.push_str("</w:font></w:fonts>");
     files.push(("word/fontTable.xml".into(), table.into_bytes()));
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     for (name, bytes) in files {
-        zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        zip.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
         std::io::Write::write_all(&mut zip, &bytes).unwrap();
     }
     zip.finish().unwrap().into_inner()
@@ -160,18 +225,31 @@ fn docx_embedding(family: &str, font: Option<(&[u8], &str)>, text: &str) -> Vec<
 #[test]
 fn fonts_embedded_in_a_docx_lay_out_its_text() {
     const TEXT: &str = "illicit little lilies fill tiny jill";
-    let end_x =
-        |bytes: &[u8]| Session::new(crate::io::open_bytes("e.docx", bytes).unwrap()).layout().caret_on(&Pos::body(0, TEXT.len()), 0).unwrap().x;
+    let end_x = |bytes: &[u8]| {
+        Session::new(crate::io::open_bytes("e.docx", bytes).unwrap())
+            .layout()
+            .caret_on(&Pos::body(0, TEXT.len()), 0)
+            .unwrap()
+            .x
+    };
     let mono = end_x(&docx_embedding("JetBrains Mono", None, TEXT));
     // Both forms Word and other producers write: an obfuscated .odttf with its key, a plain .ttf
     // with the all-zero key. Each is a family no other test or system has.
-    for (family, key) in [("JetBrains Odtt", "{9F1C2A4E-7B3D-4C58-A1E6-0D2B8F5C3E77}"), ("JetBrains Zero", "{00000000-0000-0000-0000-000000000000}")]
-    {
+    for (family, key) in [
+        ("JetBrains Odtt", "{9F1C2A4E-7B3D-4C58-A1E6-0D2B8F5C3E77}"),
+        ("JetBrains Zero", "{00000000-0000-0000-0000-000000000000}"),
+    ] {
         let font = renamed("JetBrainsMono-Regular.ttf", "JetBrains Mono", family);
         let missing = end_x(&docx_embedding(family, None, TEXT));
-        assert!((missing - mono).abs() > 1.0, "{family}: not embedded, the text falls back: {missing} vs {mono}");
+        assert!(
+            (missing - mono).abs() > 1.0,
+            "{family}: not embedded, the text falls back: {missing} vs {mono}"
+        );
         let x = end_x(&docx_embedding(family, Some((&font, key)), TEXT));
-        assert!((x - mono).abs() < 0.01, "{family}: measured with the embedded font: {x} vs {mono} (missing {missing})");
+        assert!(
+            (x - mono).abs() < 0.01,
+            "{family}: measured with the embedded font: {x} vs {mono} (missing {missing})"
+        );
     }
 }
 
@@ -183,12 +261,31 @@ fn fonts_embedded_in_a_docx_lay_out_its_text() {
 fn a_subset_font_word_embeds_lays_out_text_set_in_its_table_name() {
     const TEXT: &str = "illicit little lilies fill tiny jill";
     const FAMILY: &str = "QWERTY+JetBrains Sub";
-    let end_x =
-        |bytes: &[u8]| Session::new(crate::io::open_bytes("e.docx", bytes).unwrap()).layout().caret_on(&Pos::body(0, TEXT.len()), 0).unwrap().x;
+    let end_x = |bytes: &[u8]| {
+        Session::new(crate::io::open_bytes("e.docx", bytes).unwrap())
+            .layout()
+            .caret_on(&Pos::body(0, TEXT.len()), 0)
+            .unwrap()
+            .x
+    };
     let mono = end_x(&docx_embedding("JetBrains Mono", None, TEXT));
     let missing = end_x(&docx_embedding(FAMILY, None, TEXT));
-    assert!((missing - mono).abs() > 1.0, "not embedded, the text falls back: {missing} vs {mono}");
-    let subset = renamed("JetBrainsMono-Regular.ttf", "JetBrains Mono", "___WRD_EMBED_7");
-    let x = end_x(&docx_embedding(FAMILY, Some((&subset, "{6A0E3B57-1C2D-4E8F-9A7B-3D5C1E0F2B64}")), TEXT));
-    assert!((x - mono).abs() < 0.01, "measured with the embedded subset: {x} vs {mono} (missing {missing})");
+    assert!(
+        (missing - mono).abs() > 1.0,
+        "not embedded, the text falls back: {missing} vs {mono}"
+    );
+    let subset = renamed(
+        "JetBrainsMono-Regular.ttf",
+        "JetBrains Mono",
+        "___WRD_EMBED_7",
+    );
+    let x = end_x(&docx_embedding(
+        FAMILY,
+        Some((&subset, "{6A0E3B57-1C2D-4E8F-9A7B-3D5C1E0F2B64}")),
+        TEXT,
+    ));
+    assert!(
+        (x - mono).abs() < 0.01,
+        "measured with the embedded subset: {x} vs {mono} (missing {missing})"
+    );
 }

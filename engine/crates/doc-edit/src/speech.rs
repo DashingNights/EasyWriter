@@ -15,7 +15,10 @@
 //! The speech itself runs on a worker thread (desktop only): it starts `say` (macOS), `espeak`
 //! / `spd-say` (Linux, BSD) or the Windows speech synthesizer (PowerShell) for the current
 //! sentence, and moves on when it finishes. Commands only change the shared state and wake the
-//! worker, which stops the running sentence when the state changed under it.
+//! worker, which stops the running sentence when the state changed under it. The Windows
+//! synthesizer also says where each word starts, which marks the word being read. In a browser the
+//! page speaks instead (`Backend::Page`): it reads the current sentence from the status and reports
+//! each word and the sentence's end back.
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
@@ -39,23 +42,42 @@ const BASE_WPM: f32 = 180.0;
 
 /// Words that end with a full stop without ending the sentence.
 const ABBREVIATIONS: &[&str] = &[
-    "al", "e.g", "i.e", "eg", "ie", "cf", "vs", "etc", "fig", "figs", "eq", "eqs", "no", "nos", "p", "pp", "vol", "vols", "ch", "chap", "sec", "tab",
-    "ref", "refs", "dr", "mr", "mrs", "ms", "prof", "st", "approx", "ca", "resp", "ed", "eds", "suppl", "jr", "sr", "inc", "ltd", "co", "dept",
-    "est", "min", "max", "viz", "ibid",
+    "al", "e.g", "i.e", "eg", "ie", "cf", "vs", "etc", "fig", "figs", "eq", "eqs", "no", "nos",
+    "p", "pp", "vol", "vols", "ch", "chap", "sec", "tab", "ref", "refs", "dr", "mr", "mrs", "ms",
+    "prof", "st", "approx", "ca", "resp", "ed", "eds", "suppl", "jr", "sr", "inc", "ltd", "co",
+    "dept", "est", "min", "max", "viz", "ibid",
 ];
 
 /// Is this field code a citation or a bibliography (Zotero, Mendeley, EndNote, Word)?
 pub fn is_citation_code(instr: &str) -> bool {
     let code = instr.trim_start();
-    let word = code.split_whitespace().next().unwrap_or("").to_ascii_uppercase();
+    let word = code
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .to_ascii_uppercase();
     if word == "CITATION" || word == "BIBLIOGRAPHY" {
         return true;
     }
     if word != "ADDIN" {
         return false;
     }
-    let rest = code.get(5..).unwrap_or("").trim_start().to_ascii_uppercase();
-    ["ZOTERO_ITEM", "ZOTERO_BIBL", "CSL_CITATION", "CSL_BIBLIOGRAPHY", "MENDELEY", "EN.CITE", "EN.REFLIST"].iter().any(|k| rest.starts_with(k))
+    let rest = code
+        .get(5..)
+        .unwrap_or("")
+        .trim_start()
+        .to_ascii_uppercase();
+    [
+        "ZOTERO_ITEM",
+        "ZOTERO_BIBL",
+        "CSL_CITATION",
+        "CSL_BIBLIOGRAPHY",
+        "MENDELEY",
+        "EN.CITE",
+        "EN.REFLIST",
+    ]
+    .iter()
+    .any(|k| rest.starts_with(k))
 }
 
 /// One sentence to speak: its text and where it is in the document.
@@ -66,22 +88,78 @@ pub struct Utterance {
     pub end: Pos,
     /// The language to speak it in (a BCP 47 tag), or `None` for the system's default voice.
     pub lang: Option<String>,
+    /// Each spoken word's letters, as offsets in the paragraph of `start`, in reading order: what the
+    /// mark covers when the speech says a word starts.
+    pub words: Vec<(usize, usize)>,
 }
 
 impl Utterance {
     pub fn to_json(&self) -> Value {
-        json!({"text": self.text, "start": crate::cmd::pos_json(&self.start), "end": crate::cmd::pos_json(&self.end)})
+        json!({"text": self.text, "lang": self.lang, "start": crate::cmd::pos_json(&self.start), "end": crate::cmd::pos_json(&self.end)})
     }
+
+    /// The word whose speech starts at `at`, an offset in `text` in UTF-16 code units (what Windows'
+    /// synthesizer and the browser's `boundary` event give): the word it falls in, else the next one.
+    pub fn word_at(&self, at: usize) -> Option<usize> {
+        let mut unit = 0;
+        let mut index = 0;
+        for token in self.text.split(' ') {
+            let end = unit + token.encode_utf16().count();
+            if token.chars().any(char::is_alphanumeric) {
+                if at < end {
+                    return (index < self.words.len()).then_some(index);
+                }
+                index += 1;
+            }
+            unit = end + 1;
+        }
+        None
+    }
+
+    /// Word `index` as positions in the document.
+    fn word_span(&self, index: usize) -> Option<(Pos, Pos)> {
+        let (a, b) = *self.words.get(index)?;
+        let at = |off| Pos::new(self.start.story, self.start.path.clone(), off);
+        Some((at(a), at(b)))
+    }
+}
+
+/// The letters of each word of `chars` (a sentence's characters, each with its paragraph offsets in
+/// `map`): a word is a run without white space that holds a letter or a digit, and its span runs
+/// from its first letter or digit to its last. `tidy` keeps such runs one to one.
+// ponytail: a run that `tidy` joins to the one before it (" .5" after a word) shifts the words after it
+// by one; map through `tidy` itself if that shows.
+fn word_spans(chars: &[char], map: &[(usize, usize)]) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut letters: Option<(usize, usize)> = None;
+    for (c, at) in chars.iter().zip(map) {
+        if c.is_whitespace() {
+            out.extend(letters.take());
+        } else if c.is_alphanumeric() {
+            letters = Some(letters.map_or(*at, |(a, _)| (a, at.1)));
+        }
+    }
+    out.extend(letters);
+    out
 }
 
 /// The sentences from `from` (to `to`, if given) in `from`'s story, in reading order.
 /// With `skip_citations`, citation and bibliography fields are left out. At most
 /// [`MAX_SENTENCES`]; when that cuts the text short a warning is logged, so the stop is not silent.
-pub fn sentences(doc: &Document, from: &Pos, to: Option<&Pos>, skip_citations: bool) -> Vec<Utterance> {
+pub fn sentences(
+    doc: &Document,
+    from: &Pos,
+    to: Option<&Pos>,
+    skip_citations: bool,
+) -> Vec<Utterance> {
     let story = from.story;
     // Spans to leave out: whole range fields, both markers included.
     let skipped: Vec<(Pos, Pos)> = if skip_citations {
-        doc.field_ranges(story).into_iter().filter(|r| is_citation_code(&r.instr)).map(|r| (r.start, r.end)).collect()
+        doc.field_ranges(story)
+            .into_iter()
+            .filter(|r| is_citation_code(&r.instr))
+            .map(|r| (r.start, r.end))
+            .collect()
     } else {
         Vec::new()
     };
@@ -96,7 +174,9 @@ pub fn sentences(doc: &Document, from: &Pos, to: Option<&Pos>, skip_citations: b
         {
             break;
         }
-        let Some(para) = doc.para(story, &path) else { continue };
+        let Some(para) = doc.para(story, &path) else {
+            continue;
+        };
         // The spoken text, and for each char the paragraph offset it came from.
         let mut text = String::new();
         let mut map: Vec<(usize, usize)> = Vec::new(); // (start, end) offsets in the paragraph
@@ -109,7 +189,9 @@ pub fn sentences(doc: &Document, from: &Pos, to: Option<&Pos>, skip_citations: b
             } else {
                 None
             };
-            if (path == from.path && off < from.off) || to.is_some_and(|t| path == t.path && off >= t.off) {
+            if (path == from.path && off < from.off)
+                || to.is_some_and(|t| path == t.path && off >= t.off)
+            {
                 continue;
             }
             let pos = Pos::new(story, path.clone(), off);
@@ -117,7 +199,8 @@ pub fn sentences(doc: &Document, from: &Pos, to: Option<&Pos>, skip_citations: b
                 continue;
             }
             match obj {
-                Some(InlineObject::Field { instr, .. }) if skip_citations && is_citation_code(instr) => {}
+                Some(InlineObject::Field { instr, .. })
+                    if skip_citations && is_citation_code(instr) => {}
                 Some(o) => {
                     for ch in o.plain_text().chars() {
                         text.push(ch);
@@ -126,7 +209,14 @@ pub fn sentences(doc: &Document, from: &Pos, to: Option<&Pos>, skip_citations: b
                 }
                 None if c == OBJ => {}
                 None => {
-                    let ch = if matches!(c, LINE_BREAK | TEXT_WRAP_BREAK | PAGE_BREAK | COLUMN_BREAK | '\t') { ' ' } else { c };
+                    let ch = if matches!(
+                        c,
+                        LINE_BREAK | TEXT_WRAP_BREAK | PAGE_BREAK | COLUMN_BREAK | '\t'
+                    ) {
+                        ' '
+                    } else {
+                        c
+                    };
                     text.push(ch);
                     map.push((off, end));
                 }
@@ -141,16 +231,36 @@ pub fn sentences(doc: &Document, from: &Pos, to: Option<&Pos>, skip_citations: b
                 );
                 return out;
             }
-            let spoken = tidy(&text_chars.get(a..b).unwrap_or(&[]).iter().collect::<String>());
+            let spoken = tidy(
+                &text_chars
+                    .get(a..b)
+                    .unwrap_or(&[])
+                    .iter()
+                    .collect::<String>(),
+            );
             if !spoken.chars().any(char::is_alphanumeric) {
                 continue;
             }
-            let (Some(first), Some(last)) = (map.get(a), map.get(b.saturating_sub(1))) else { continue };
+            let (Some(first), Some(last)) = (map.get(a), map.get(b.saturating_sub(1))) else {
+                continue;
+            };
             // The language of the sentence's first character, through styles and the defaults.
             let run = para.props_of_char(first.0);
-            let explicit = doc.styles.resolve_char(para.props.style.as_deref(), run).lang;
+            let explicit = doc
+                .styles
+                .resolve_char(para.props.style.as_deref(), run)
+                .lang;
             let lang = speech_language(&spoken, explicit.as_deref(), run.lang_bidi.as_deref());
-            out.push(Utterance { text: spoken, start: Pos::new(story, path.clone(), first.0), end: Pos::new(story, path.clone(), last.1), lang });
+            out.push(Utterance {
+                text: spoken,
+                start: Pos::new(story, path.clone(), first.0),
+                end: Pos::new(story, path.clone(), last.1),
+                lang,
+                words: word_spans(
+                    text_chars.get(a..b).unwrap_or(&[]),
+                    map.get(a..b).unwrap_or(&[]),
+                ),
+            });
         }
     }
     out
@@ -170,17 +280,27 @@ pub fn detect_language(text: &str) -> Option<&'static str> {
     let mut ukrainian = false;
     for c in text.chars().filter(|c| c.is_alphabetic()) {
         let i = match c {
-            '\u{0400}'..='\u{052F}' | '\u{1C80}'..='\u{1C8F}' | '\u{2DE0}'..='\u{2DFF}' | '\u{A640}'..='\u{A69F}' => {
+            '\u{0400}'..='\u{052F}'
+            | '\u{1C80}'..='\u{1C8F}'
+            | '\u{2DE0}'..='\u{2DFF}'
+            | '\u{A640}'..='\u{A69F}' => {
                 ukrainian |= matches!(c, 'і' | 'ї' | 'є' | 'ґ' | 'І' | 'Ї' | 'Є' | 'Ґ');
                 0
             }
             '\u{0370}'..='\u{03FF}' | '\u{1F00}'..='\u{1FFF}' => 1,
-            '\u{0600}'..='\u{06FF}' | '\u{0750}'..='\u{077F}' | '\u{08A0}'..='\u{08FF}' | '\u{FB50}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFF}' => 2,
+            '\u{0600}'..='\u{06FF}'
+            | '\u{0750}'..='\u{077F}'
+            | '\u{08A0}'..='\u{08FF}'
+            | '\u{FB50}'..='\u{FDFF}'
+            | '\u{FE70}'..='\u{FEFF}' => 2,
             '\u{0590}'..='\u{05FF}' | '\u{FB1D}'..='\u{FB4F}' => 3,
             '\u{0E00}'..='\u{0E7F}' => 4,
             '\u{1100}'..='\u{11FF}' | '\u{3130}'..='\u{318F}' | '\u{AC00}'..='\u{D7AF}' => 5,
             '\u{3040}'..='\u{30FF}' | '\u{31F0}'..='\u{31FF}' => 6,
-            '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}' | '\u{20000}'..='\u{2FFFF}' => 7,
+            '\u{3400}'..='\u{4DBF}'
+            | '\u{4E00}'..='\u{9FFF}'
+            | '\u{F900}'..='\u{FAFF}'
+            | '\u{20000}'..='\u{2FFFF}' => 7,
             _ => 8,
         };
         if let Some(k) = n.get_mut(i) {
@@ -193,7 +313,12 @@ pub fn detect_language(text: &str) -> Option<&'static str> {
         n[7] = 0;
     }
     // The first script with the most letters (`max_by_key` would keep the last of a tie).
-    let (best, count) = n.iter().take(8).copied().enumerate().fold((0, 0), |b, (i, k)| if k > b.1 { (i, k) } else { b });
+    let (best, count) = n
+        .iter()
+        .take(8)
+        .copied()
+        .enumerate()
+        .fold((0, 0), |b, (i, k)| if k > b.1 { (i, k) } else { b });
     let total: usize = n.iter().sum();
     if count == 0 || count.saturating_mul(5) < total {
         return None;
@@ -216,8 +341,11 @@ pub fn detect_language(text: &str) -> Option<&'static str> {
 /// hostile input).
 fn plain_tag(tag: &str) -> Option<&str> {
     let t = tag.trim();
-    (!t.is_empty() && t.len() <= 12 && t.starts_with(|c: char| c.is_ascii_alphabetic()) && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
-        .then_some(t)
+    (!t.is_empty()
+        && t.len() <= 12
+        && t.starts_with(|c: char| c.is_ascii_alphabetic())
+        && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+    .then_some(t)
 }
 
 /// The script group a language is written in, for the languages [`detect_language`] can tell
@@ -245,14 +373,24 @@ fn script_language(primary: &str) -> Option<&'static str> {
 /// text in its proofing language: English words in a run tagged `ru-RU` get the Russian voice.
 pub fn speech_language(text: &str, explicit: Option<&str>, bidi: Option<&str>) -> Option<String> {
     let explicit = explicit.and_then(plain_tag);
-    let Some(d) = detect_language(text) else { return explicit.map(str::to_string) };
+    let Some(d) = detect_language(text) else {
+        return explicit.map(str::to_string);
+    };
     let fits = |tag: &&str| {
         let primary = tag.split('-').next().unwrap_or("").to_ascii_lowercase();
         let script = script_language(&primary);
         script == script_language(d) || (d == "zh" && matches!(script, Some("ja" | "ko")))
     };
-    let bidi = bidi.and_then(plain_tag).filter(|_| matches!(d, "ar" | "he"));
-    Some(bidi.into_iter().chain(explicit).find(fits).unwrap_or(d).to_string())
+    let bidi = bidi
+        .and_then(plain_tag)
+        .filter(|_| matches!(d, "ar" | "he"));
+    Some(
+        bidi.into_iter()
+            .chain(explicit)
+            .find(fits)
+            .unwrap_or(d)
+            .to_string(),
+    )
 }
 
 /// The primary language subtag of a plain tag, lowercased (`ru-RU` gives `ru`). `None` for tags
@@ -260,14 +398,18 @@ pub fn speech_language(text: &str, explicit: Option<&str>, bidi: Option<&str>) -
 #[cfg(any(unix, windows, test))]
 fn primary_tag(tag: &str) -> Option<String> {
     let t = plain_tag(tag)?;
-    t.split('-').next().filter(|p| (2..=3).contains(&p.len()) && p.chars().all(|c| c.is_ascii_alphabetic())).map(str::to_ascii_lowercase)
+    t.split('-')
+        .next()
+        .filter(|p| (2..=3).contains(&p.len()) && p.chars().all(|c| c.is_ascii_alphabetic()))
+        .map(str::to_ascii_lowercase)
 }
 
 /// The language to ask the speech program for, or `None` to keep its default voice: only when
 /// `lang` isn't the language the default voice speaks (`default`, a primary subtag) already.
 #[cfg(any(unix, test))]
 fn voice_language(lang: Option<&str>, default: &str) -> Option<String> {
-    lang.and_then(primary_tag).filter(|p| !p.eq_ignore_ascii_case(default))
+    lang.and_then(primary_tag)
+        .filter(|p| !p.eq_ignore_ascii_case(default))
 }
 
 /// The arguments of `espeak-ng`/`espeak`: the speed, the voice for `lang` unless it's English
@@ -292,10 +434,14 @@ fn mac_voices(listing: &str) -> impl Iterator<Item = (String, String)> + '_ {
         let words: Vec<&str> = line.split_whitespace().collect();
         let at = words.iter().skip(1).position(|w| {
             let mut p = w.split('_');
-            p.next().is_some_and(|l| (2..=3).contains(&l.len()) && l.chars().all(|c| c.is_ascii_lowercase()))
-                && p.next().is_some_and(|r| !r.is_empty())
+            p.next().is_some_and(|l| {
+                (2..=3).contains(&l.len()) && l.chars().all(|c| c.is_ascii_lowercase())
+            }) && p.next().is_some_and(|r| !r.is_empty())
         })? + 1;
-        Some((words.get(..at)?.join(" "), words.get(at)?.to_ascii_lowercase()))
+        Some((
+            words.get(..at)?.join(" "),
+            words.get(at)?.to_ascii_lowercase(),
+        ))
     })
 }
 
@@ -331,7 +477,9 @@ fn mac_voice(lang: &str, listing: &str, default: &str) -> Option<String> {
     let tag = plain_tag(lang)?.replace('-', "_").to_ascii_lowercase();
     let mut first = None;
     for (name, code) in mac_voices(listing) {
-        if code.split('_').next() != Some(primary.as_str()) || MAC_NOVELTY_VOICES.contains(&name.as_str()) {
+        if code.split('_').next() != Some(primary.as_str())
+            || MAC_NOVELTY_VOICES.contains(&name.as_str())
+        {
             continue;
         }
         if code == tag {
@@ -349,7 +497,11 @@ fn mac_default_language(selected: Option<&str>, listing: &str, locale: Option<&s
     let voice = selected
         .and_then(|v| mac_voices(listing).find(|(name, _)| name == v.trim()))
         .and_then(|(_, code)| code.split('_').next().map(str::to_string));
-    let locale = || locale.and_then(|l| l.split(['_', '-', '.', '@']).next()).and_then(primary_tag);
+    let locale = || {
+        locale
+            .and_then(|l| l.split(['_', '-', '.', '@']).next())
+            .and_then(primary_tag)
+    };
     voice.or_else(locale).unwrap_or_else(|| "en".into())
 }
 
@@ -386,7 +538,11 @@ fn retry_without_voice(gave_voice: bool, exited_ok: Option<bool>) -> bool {
 fn mac_voice_listing() -> &'static str {
     static LISTING: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     LISTING.get_or_init(|| {
-        std::process::Command::new("say").args(["-v", "?"]).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
+        std::process::Command::new("say")
+            .args(["-v", "?"])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default()
     })
 }
 
@@ -402,7 +558,12 @@ fn split_sentences(text: &str) -> Vec<(usize, usize)> {
         if matches!(c, '.' | '!' | '?' | '…' | '。' | '！' | '？') {
             // Include closing quotes and brackets.
             let mut j = i + 1;
-            while chars.get(j).is_some_and(|c| matches!(c, '"' | '\'' | '”' | '’' | ')' | ']' | '»' | '.' | '!' | '?')) {
+            while chars.get(j).is_some_and(|c| {
+                matches!(
+                    c,
+                    '"' | '\'' | '”' | '’' | ')' | ']' | '»' | '.' | '!' | '?'
+                )
+            }) {
                 j += 1;
             }
             let at_end = j >= chars.len();
@@ -415,7 +576,10 @@ fn split_sentences(text: &str) -> Vec<(usize, usize)> {
             i += 1;
         }
         // Very long sentences are split at a space so skipping stays fine-grained.
-        if end.is_none() && i - start >= MAX_SENTENCE && chars.get(i).is_some_and(|c| c.is_whitespace()) {
+        if end.is_none()
+            && i - start >= MAX_SENTENCE
+            && chars.get(i).is_some_and(|c| c.is_whitespace())
+        {
             end = Some(i);
         }
         if let Some(e) = end {
@@ -450,10 +614,19 @@ fn push_trimmed(chars: &[char], mut a: usize, mut b: usize, out: &mut Vec<(usize
 /// Does the full stop at `dot` end an abbreviation ("et al.", "Fig.", "J. Smith") rather than a sentence?
 fn is_abbreviation(chars: &[char], start: usize, dot: usize) -> bool {
     let mut w = dot;
-    while w > start && chars.get(w - 1).is_some_and(|c| c.is_alphanumeric() || *c == '.') {
+    while w > start
+        && chars
+            .get(w - 1)
+            .is_some_and(|c| c.is_alphanumeric() || *c == '.')
+    {
         w -= 1;
     }
-    let word: String = chars.get(w..dot).unwrap_or(&[]).iter().collect::<String>().to_lowercase();
+    let word: String = chars
+        .get(w..dot)
+        .unwrap_or(&[])
+        .iter()
+        .collect::<String>()
+        .to_lowercase();
     if word.is_empty() {
         return false;
     }
@@ -528,6 +701,17 @@ pub enum Backend {
     Hold,
     /// Silent; every sentence finishes at once (tests).
     Instant,
+    /// The page speaks (the browser's `speechSynthesis`, which the engine's worker cannot reach): it
+    /// reads the current sentence from the status and says when a word starts (`reached`) and when
+    /// the sentence ends (`spoken`).
+    Page,
+}
+
+/// A voice the system speaks with: its name as the system gives it and its language (a BCP 47 tag).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Voice {
+    pub name: String,
+    pub lang: String,
 }
 
 struct Shared {
@@ -538,6 +722,10 @@ struct Shared {
     /// Bumped on every change that should stop the sentence being spoken.
     generation: u64,
     error: Option<String>,
+    /// The word of the current sentence being read (`Utterance::words`), once the speech has said.
+    word: Option<usize>,
+    /// The voice picked for text in its language; None is the system's choice.
+    voice: Option<String>,
     /// A worker thread is running (cleared under the lock as it exits).
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     running: bool,
@@ -561,10 +749,26 @@ impl Default for ReadAloud {
         let off = cfg!(test) || std::env::var("EW_SPEECH").is_ok_and(|v| v == "off");
         ReadAloud {
             shared: Arc::new((
-                Mutex::new(Shared { queue: Vec::new(), index: 0, state: State::Stopped, rate: 1.0, generation: 0, error: None, running: false }),
+                Mutex::new(Shared {
+                    queue: Vec::new(),
+                    index: 0,
+                    state: State::Stopped,
+                    rate: 1.0,
+                    generation: 0,
+                    error: None,
+                    word: None,
+                    voice: None,
+                    running: false,
+                }),
                 Condvar::new(),
             )),
-            backend: if off { Backend::Hold } else { Backend::System },
+            backend: if off {
+                Backend::Hold
+            } else if cfg!(target_arch = "wasm32") {
+                Backend::Page
+            } else {
+                Backend::System
+            },
             skip_citations: true,
             open: false,
             document: None,
@@ -593,10 +797,15 @@ impl ReadAloud {
     pub fn start(&mut self, queue: Vec<Utterance>) {
         self.open = true;
         self.change(|s| {
-            s.state = if queue.is_empty() { State::Stopped } else { State::Playing };
+            s.state = if queue.is_empty() {
+                State::Stopped
+            } else {
+                State::Playing
+            };
             s.queue = queue;
             s.index = 0;
             s.error = None;
+            s.word = None;
         });
     }
 
@@ -610,6 +819,7 @@ impl ReadAloud {
                     if s.index >= s.queue.len() {
                         s.index = 0;
                     }
+                    s.error = None;
                     State::Playing
                 }
             };
@@ -620,8 +830,11 @@ impl ReadAloud {
     pub fn skip(&mut self, delta: i64) {
         self.change(|s| {
             let last = s.queue.len().saturating_sub(1) as i64;
-            let at = (s.index.min(s.queue.len()) as i64).saturating_add(delta).clamp(0, last.max(0));
+            let at = (s.index.min(s.queue.len()) as i64)
+                .saturating_add(delta)
+                .clamp(0, last.max(0));
             s.index = at as usize;
+            s.word = None;
             if s.state == State::Stopped && !s.queue.is_empty() {
                 s.state = State::Playing;
             }
@@ -630,7 +843,11 @@ impl ReadAloud {
 
     /// Set the speed (1.0 = normal); the current sentence restarts at the new speed.
     pub fn set_rate(&mut self, rate: f32) {
-        let r = if rate.is_finite() { rate.clamp(MIN_RATE, MAX_RATE) } else { 1.0 };
+        let r = if rate.is_finite() {
+            rate.clamp(MIN_RATE, MAX_RATE)
+        } else {
+            1.0
+        };
         let playing = self.state() == State::Playing;
         if playing {
             self.change(|s| s.rate = r);
@@ -642,7 +859,39 @@ impl ReadAloud {
     /// Stop reading and close the player.
     pub fn stop(&mut self) {
         self.open = false;
-        self.change(|s| s.state = State::Stopped);
+        self.change(|s| {
+            s.state = State::Stopped;
+            s.word = None;
+        });
+    }
+
+    /// The voice for text in its language from the next sentence on; None leaves it to the system.
+    pub fn set_voice(&mut self, voice: Option<String>) {
+        lock(&self.shared.0).voice = voice;
+    }
+
+    /// The speech of sentence `index` reached `at` (UTF-16 code units into its text): that word is
+    /// the one being read. Ignored once reading has moved on.
+    pub fn reached(&mut self, index: usize, at: usize) {
+        mark_word(&mut lock(&self.shared.0), index, at);
+    }
+
+    /// The page finished speaking sentence `index`: reading moves to the next, and stops after the
+    /// last. Ignored once reading has moved on.
+    pub fn spoken(&mut self, index: usize) {
+        let mut s = lock(&self.shared.0);
+        if s.state == State::Playing && s.index == index {
+            next_sentence(&mut s);
+        }
+    }
+
+    /// The word being read, as positions in the document.
+    pub fn word(&self) -> Option<(Pos, Pos)> {
+        let s = lock(&self.shared.0);
+        if s.state == State::Stopped {
+            return None;
+        }
+        s.queue.get(s.index)?.word_span(s.word?)
     }
 
     pub fn state(&self) -> State {
@@ -654,7 +903,11 @@ impl ReadAloud {
     /// The sentence being read (or paused on).
     pub fn current(&self) -> Option<Utterance> {
         let s = lock(&self.shared.0);
-        if s.state == State::Stopped { None } else { s.queue.get(s.index).cloned() }
+        if s.state == State::Stopped {
+            None
+        } else {
+            s.queue.get(s.index).cloned()
+        }
     }
     /// (index, number of sentences).
     pub fn progress(&self) -> (usize, usize) {
@@ -668,39 +921,45 @@ impl ReadAloud {
 
     pub fn status(&self) -> Value {
         let s = lock(&self.shared.0);
-        let current = if s.state == State::Stopped { None } else { s.queue.get(s.index) };
+        let current = if s.state == State::Stopped {
+            None
+        } else {
+            s.queue.get(s.index)
+        };
+        let word = current.zip(s.word).and_then(|(u, w)| u.word_span(w)).map(
+            |(a, b)| json!({"start": crate::cmd::pos_json(&a), "end": crate::cmd::pos_json(&b)}),
+        );
         json!({
             "state": s.state.name(),
             "open": self.open,
             "index": s.index,
             "count": s.queue.len(),
             "rate": s.rate,
+            "voice": s.voice,
             "skipCitations": self.skip_citations,
             "current": current.map(Utterance::to_json),
+            "word": word,
             "error": s.error,
         })
     }
 
+    /// The page speaks in a browser: there is no worker to start.
     #[cfg(target_arch = "wasm32")]
-    fn ensure_worker(&mut self) {
-        let (m, _) = &*self.shared;
-        let mut s = lock(m);
-        if s.state == State::Playing && self.backend == Backend::System {
-            s.state = State::Stopped;
-            s.error = Some("Read Aloud isn't available in the browser".into());
-        }
-    }
+    fn ensure_worker(&mut self) {}
 
     #[cfg(not(target_arch = "wasm32"))]
     fn ensure_worker(&mut self) {
         let mut s = lock(&self.shared.0);
-        if s.state != State::Playing || s.running {
+        if s.state != State::Playing || s.running || self.backend == Backend::Page {
             return;
         }
         s.running = true;
         let shared = Arc::clone(&self.shared);
         let backend = self.backend;
-        if let Err(e) = std::thread::Builder::new().name("read-aloud".into()).spawn(move || worker(&shared, backend)) {
+        if let Err(e) = std::thread::Builder::new()
+            .name("read-aloud".into())
+            .spawn(move || worker(&shared, backend))
+        {
             s.running = false;
             s.state = State::Stopped;
             s.error = Some(format!("couldn't start Read Aloud: {e}"));
@@ -726,11 +985,31 @@ enum Spoken {
     Failed(String),
 }
 
+/// Marks the word of sentence `index` whose speech starts at `at` (UTF-16 code units), while that
+/// sentence is the one being read.
+fn mark_word(s: &mut Shared, index: usize, at: usize) {
+    if s.state == State::Stopped || s.index != index {
+        return;
+    }
+    if let Some(word) = s.queue.get(index).and_then(|u| u.word_at(at)) {
+        s.word = Some(word);
+    }
+}
+
+/// The sentence after the current one, or the end of reading after the last.
+fn next_sentence(s: &mut Shared) {
+    s.index += 1;
+    s.word = None;
+    if s.index >= s.queue.len() {
+        s.state = State::Stopped;
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn worker(shared: &(Mutex<Shared>, Condvar), backend: Backend) {
     let (m, cv) = shared;
     loop {
-        let (text, lang, generation, rate) = {
+        let (text, lang, voice, generation, rate, index) = {
             let mut s = lock(m);
             while s.state == State::Paused {
                 s = cv.wait(s).unwrap_or_else(PoisonError::into_inner);
@@ -740,7 +1019,14 @@ fn worker(shared: &(Mutex<Shared>, Condvar), backend: Backend) {
                 return;
             }
             match s.queue.get(s.index) {
-                Some(u) => (u.text.clone(), u.lang.clone(), s.generation, s.rate),
+                Some(u) => (
+                    u.text.clone(),
+                    u.lang.clone(),
+                    s.voice.clone(),
+                    s.generation,
+                    s.rate,
+                    s.index,
+                ),
                 None => {
                     s.state = State::Stopped;
                     s.running = false;
@@ -749,9 +1035,24 @@ fn worker(shared: &(Mutex<Shared>, Condvar), backend: Backend) {
             }
         };
         let changed = || lock(m).generation != generation;
+        let heard = |at: usize| {
+            let mut s = lock(m);
+            if s.generation == generation {
+                mark_word(&mut s, index, at);
+            }
+        };
         let outcome = match backend {
-            Backend::System => speak(&text, lang.as_deref(), rate, &changed),
-            Backend::Instant => Spoken::Done,
+            Backend::System => speak(
+                &text,
+                Voicing {
+                    lang: lang.as_deref(),
+                    voice: voice.as_deref(),
+                    rate,
+                },
+                &changed,
+                &heard,
+            ),
+            Backend::Instant | Backend::Page => Spoken::Done,
             Backend::Hold => {
                 let mut s = lock(m);
                 while s.generation == generation {
@@ -766,19 +1067,17 @@ fn worker(shared: &(Mutex<Shared>, Condvar), backend: Backend) {
         }
         match outcome {
             Spoken::Done => {
-                s.index += 1;
-                if s.index >= s.queue.len() {
-                    s.state = State::Stopped;
+                next_sentence(&mut s);
+                if s.state == State::Stopped {
                     s.running = false;
                     return;
                 }
             }
             Spoken::Interrupted => {}
+            // The player pauses on the sentence, so Play tries it again.
             Spoken::Failed(e) => {
-                s.state = State::Stopped;
+                s.state = State::Paused;
                 s.error = Some(e);
-                s.running = false;
-                return;
             }
         }
     }
@@ -789,8 +1088,14 @@ fn worker(shared: &(Mutex<Shared>, Condvar), backend: Backend) {
 /// finds first.
 #[cfg(any(target_os = "windows", test))]
 fn windows_powershell(system_root: Option<std::ffi::OsString>) -> std::path::PathBuf {
-    let root = system_root.filter(|r| !r.is_empty()).unwrap_or_else(|| "C:\\Windows".into());
-    std::path::Path::new(&root).join("System32").join("WindowsPowerShell").join("v1.0").join("powershell.exe")
+    let root = system_root
+        .filter(|r| !r.is_empty())
+        .unwrap_or_else(|| "C:\\Windows".into());
+    std::path::Path::new(&root)
+        .join("System32")
+        .join("WindowsPowerShell")
+        .join("v1.0")
+        .join("powershell.exe")
 }
 
 /// Win32 `CREATE_NO_WINDOW` process creation flag: a console program starts without a console window.
@@ -805,53 +1110,158 @@ struct WindowsSpeech {
     program: std::path::PathBuf,
     args: [String; 4],
     creation_flags: u32,
+    /// The picked voice's name, which goes to the script in `VOICE_VAR`.
+    voice: Option<String>,
+}
+
+/// The environment variable that names the voice picked for text in its language: a name never
+/// goes into the script itself.
+#[cfg(any(target_os = "windows", test))]
+const VOICE_VAR: &str = "SUPER_SPEECH_VOICE";
+
+/// How one sentence is voiced: its language, the voice picked for that language, the speed.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy)]
+struct Voicing<'a> {
+    lang: Option<&'a str>,
+    voice: Option<&'a str>,
+    rate: f32,
 }
 
 #[cfg(any(target_os = "windows", test))]
-fn windows_speech(system_root: Option<std::ffi::OsString>, rate: f32, lang: Option<&str>) -> WindowsSpeech {
+fn windows_speech(
+    system_root: Option<std::ffi::OsString>,
+    rate: f32,
+    lang: Option<&str>,
+    picked: Option<&str>,
+) -> WindowsSpeech {
     // SAPI rate: -10 (a third of normal speed) … 10 (three times).
     let r = ((rate.ln() / 3f32.ln()) * 10.0).round().clamp(-10.0, 10.0) as i64;
     // The voice of the sentence's language, when one is installed (the default voice would spell
     // out Cyrillic, Greek… letters one by one), but only when the user's default voice doesn't
     // speak that language already, in any region. The tag is `primary_tag`-clean, so it can't end
     // the quote.
-    let voice = lang.and_then(primary_tag).map_or_else(String::new, |p| {
+    let primary = lang.and_then(primary_tag);
+    let voice = primary.as_deref().map_or_else(String::new, |p| {
         format!(
             "if ($s.Voice.Culture.TwoLetterISOLanguageName -ne '{p}') {{ $v = $s.GetInstalledVoices() | Where-Object {{ $_.Enabled -and $_.VoiceInfo.Culture.TwoLetterISOLanguageName -eq '{p}' }} | Select-Object -First 1; if ($v) {{ $s.SelectVoice($v.VoiceInfo.Name) }} }}; "
         )
     });
+    // The voice the person picked speaks text in its own language, and text whose language the
+    // script does not tell.
+    let chosen = picked.map_or_else(String::new, |_| format!(
+        "$p = $s.GetInstalledVoices() | Where-Object {{ $_.Enabled -and $_.VoiceInfo.Name -eq $env:{VOICE_VAR} }} | Select-Object -First 1; if ($p -and ('{lang}' -eq '' -or $p.VoiceInfo.Culture.TwoLetterISOLanguageName -eq '{lang}')) {{ $s.SelectVoice($p.VoiceInfo.Name) }}; ",
+        lang = primary.as_deref().unwrap_or_default()
+    ));
     // The sentence arrives on stdin as UTF-8 bytes; `[Console]::In` would decode them with the
     // console's code page (Cyrillic became `?` and the voice read single letters), so read the raw
-    // stream and decode it as UTF-8. The text itself is never part of the script.
+    // stream and decode it as UTF-8. The text itself is never part of the script. `SpeakProgress`
+    // fires on another thread than the script's, so its events are queued with Register-ObjectEvent
+    // and written by the script's own loop: one `w <offset>` line a word, the offset in UTF-16 code
+    // units of the text, until `SpeakCompleted`.
     let script = format!(
-        "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Rate = {r}; {voice}$m = New-Object System.IO.MemoryStream; [Console]::OpenStandardInput().CopyTo($m); $s.Speak([System.Text.Encoding]::UTF8.GetString($m.ToArray()))"
+        "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Rate = {r}; {voice}{chosen}$m = New-Object System.IO.MemoryStream; [Console]::OpenStandardInput().CopyTo($m); $null = Register-ObjectEvent -InputObject $s -EventName SpeakProgress -SourceIdentifier p; $null = Register-ObjectEvent -InputObject $s -EventName SpeakCompleted -SourceIdentifier c; $null = $s.SpeakAsync([System.Text.Encoding]::UTF8.GetString($m.ToArray())); while ($true) {{ $e = Wait-Event; Remove-Event -EventIdentifier $e.EventIdentifier; if ($e.SourceIdentifier -eq 'c') {{ break }}; [Console]::Out.WriteLine('w ' + $e.SourceEventArgs.CharacterPosition) }}"
     );
     WindowsSpeech {
         program: windows_powershell(system_root),
-        args: ["-NoProfile".into(), "-NonInteractive".into(), "-Command".into(), script],
+        args: [
+            "-NoProfile".into(),
+            "-NonInteractive".into(),
+            "-Command".into(),
+            script,
+        ],
         // PowerShell is a console program: without this, every sentence flashes a console window
         // over the document (#1122).
         creation_flags: CREATE_NO_WINDOW,
+        voice: picked.map(str::to_owned),
     }
 }
 
-/// Speak one sentence with the system's speech program, stopping early when `changed()`. When
-/// the program fails with the sentence's voice, the default voice says it instead.
+/// The voices the system speaks with, listed once and kept for the run: Windows' installed voices,
+/// none elsewhere (the browser's are the page's to list, and macOS and Linux keep their default).
+pub fn voices() -> Vec<Voice> {
+    static LISTED: std::sync::OnceLock<Vec<Voice>> = std::sync::OnceLock::new();
+    LISTED.get_or_init(list_voices).clone()
+}
+
+#[cfg(target_os = "windows")]
+fn list_voices() -> Vec<Voice> {
+    use std::process::{Command, Stdio};
+    let mut c = Command::new(windows_powershell(std::env::var_os("SystemRoot")));
+    c.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).GetInstalledVoices() | Where-Object { $_.Enabled } | ForEach-Object { [Console]::Out.WriteLine($_.VoiceInfo.Name + [char]9 + $_.VoiceInfo.Culture.Name) }",
+    ]);
+    std::os::windows::process::CommandExt::creation_flags(&mut c, CREATE_NO_WINDOW);
+    c.stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map(|out| voice_lines(&String::from_utf8_lossy(&out.stdout)))
+        .unwrap_or_default()
+}
+
+#[cfg(not(target_os = "windows"))]
+fn list_voices() -> Vec<Voice> {
+    Vec::new()
+}
+
+/// The voice list's lines, `name<TAB>language` each.
+#[cfg(any(target_os = "windows", test))]
+fn voice_lines(listing: &str) -> Vec<Voice> {
+    listing
+        .lines()
+        .filter_map(|line| {
+            let (name, lang) = line.trim_end().split_once('\t')?;
+            (!name.is_empty()).then(|| Voice {
+                name: name.to_owned(),
+                lang: lang.to_owned(),
+            })
+        })
+        .collect()
+}
+
+/// Speak one sentence with the system's speech program, stopping early when `changed()`; `heard`
+/// takes each word's start where the program says it. When the program fails with the sentence's
+/// voice, the default voice says it instead.
 #[cfg(not(target_arch = "wasm32"))]
-fn speak(text: &str, lang: Option<&str>, rate: f32, changed: &dyn Fn() -> bool) -> Spoken {
-    let (spoken, gave_voice, exited_ok) = speak_with(text, lang, rate, changed);
+fn speak(
+    text: &str,
+    voicing: Voicing<'_>,
+    changed: &dyn Fn() -> bool,
+    heard: &dyn Fn(usize),
+) -> Spoken {
+    let (spoken, gave_voice, exited_ok) = speak_with(text, voicing, changed, heard);
     if retry_without_voice(gave_voice, exited_ok) {
-        return speak_with(text, None, rate, changed).0;
+        let plain = Voicing {
+            lang: None,
+            voice: None,
+            ..voicing
+        };
+        return speak_with(text, plain, changed, heard).0;
     }
     spoken
+}
+
+/// A line of the Windows script's progress: the word's start, in UTF-16 code units of the text.
+#[cfg(not(target_arch = "wasm32"))]
+fn progress_line(line: &str) -> Option<usize> {
+    line.trim().strip_prefix("w ")?.parse().ok()
 }
 
 /// [`speak`] in `lang`'s voice once: how it ended, whether the program was given a voice, and
 /// whether it exited successfully (`None` when it didn't exit on its own).
 #[cfg(not(target_arch = "wasm32"))]
-fn speak_with(text: &str, lang: Option<&str>, rate: f32, changed: &dyn Fn() -> bool) -> (Spoken, bool, Option<bool>) {
+fn speak_with(
+    text: &str,
+    voicing: Voicing<'_>,
+    changed: &dyn Fn() -> bool,
+    heard: &dyn Fn(usize),
+) -> (Spoken, bool, Option<bool>) {
     use std::io::Write;
     use std::process::{Command, Stdio};
+    let Voicing { lang, voice, rate } = voicing;
     let wpm = ((BASE_WPM * rate).round() as i64).to_string();
     // The text goes in on stdin so it can never be taken for an option. Each try is a program
     // and whether it was given a voice.
@@ -860,7 +1270,8 @@ fn speak_with(text: &str, lang: Option<&str>, rate: f32, changed: &dyn Fn() -> b
     {
         let mut c = Command::new("say");
         c.args(["-r", &wpm]);
-        let voice = lang.and_then(|l| mac_voice(l, mac_voice_listing(), mac_default_voice_language()));
+        let voice =
+            lang.and_then(|l| mac_voice(l, mac_voice_listing(), mac_default_voice_language()));
         if let Some(voice) = &voice {
             c.args(["-v", voice.as_str()]);
         }
@@ -868,9 +1279,12 @@ fn speak_with(text: &str, lang: Option<&str>, rate: f32, changed: &dyn Fn() -> b
     }
     #[cfg(target_os = "windows")]
     {
-        let w = windows_speech(std::env::var_os("SystemRoot"), rate, lang);
+        let w = windows_speech(std::env::var_os("SystemRoot"), rate, lang, voice);
         let mut c = Command::new(&w.program);
         c.args(&w.args);
+        if let Some(voice) = &w.voice {
+            c.env(VOICE_VAR, voice);
+        }
         std::os::windows::process::CommandExt::creation_flags(&mut c, w.creation_flags);
         tries.push((c, lang.and_then(primary_tag).is_some()));
     }
@@ -884,11 +1298,21 @@ fn speak_with(text: &str, lang: Option<&str>, rate: f32, changed: &dyn Fn() -> b
             tries.push((c, voiced));
         }
     }
-    let _ = (&wpm, lang);
+    let _ = (&wpm, lang, voice);
     let mut child = None;
     let mut last_err = String::from("no speech program on this system");
     for (mut c, voiced) in tries {
-        match c.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+        let progress = if cfg!(target_os = "windows") {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        };
+        match c
+            .stdin(Stdio::piped())
+            .stdout(progress)
+            .stderr(Stdio::null())
+            .spawn()
+        {
             Ok(ch) => {
                 child = Some((ch, voiced));
                 break;
@@ -897,13 +1321,39 @@ fn speak_with(text: &str, lang: Option<&str>, rate: f32, changed: &dyn Fn() -> b
         }
     }
     let Some((mut child, voiced)) = child else {
-        return (Spoken::Failed(format!("Read Aloud couldn't start the speech program: {last_err}")), false, None);
+        return (
+            Spoken::Failed(format!(
+                "Read Aloud couldn't start the speech program: {last_err}"
+            )),
+            false,
+            None,
+        );
     };
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(text.as_bytes());
         // Dropping stdin closes it, which tells the program the text is complete.
     }
+    let words = child.stdout.take().map(|out| {
+        let (tell, words) = std::sync::mpsc::channel::<usize>();
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            for line in std::io::BufReader::new(out).lines() {
+                let Ok(line) = line else { break };
+                if let Some(at) = progress_line(&line)
+                    && tell.send(at).is_err()
+                {
+                    break;
+                }
+            }
+        });
+        words
+    });
     loop {
+        if let Some(words) = &words {
+            while let Ok(at) = words.try_recv() {
+                heard(at);
+            }
+        }
         match child.try_wait() {
             Ok(Some(status)) => return (Spoken::Done, voiced, Some(status.success())),
             Ok(None) => {}

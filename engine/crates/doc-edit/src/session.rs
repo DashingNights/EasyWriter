@@ -14,16 +14,22 @@ mod documents;
 #[cfg(test)]
 mod edit_cost;
 mod edit_path;
+#[cfg(test)]
+mod font_guards;
 mod form_steps;
 pub use form_steps::FormSteps;
 #[cfg(test)]
 mod repaginate;
+#[cfg(test)]
+pub(crate) mod settle_bound;
 #[cfg(test)]
 mod totals_relayout;
 mod views;
 pub use documents::{DocInfo, DocState};
 use documents::{document_id_mark, next_document_id, untitled_name};
 pub use views::WindowView;
+mod collab;
+pub use collab::NO_ROOM;
 mod history;
 mod history_file;
 pub use history_file::HistoryWriter;
@@ -36,16 +42,15 @@ mod layout_key;
 mod lifecycle;
 mod query;
 mod run;
+pub use run::Tracking;
 mod snapshot;
 
-use crate::doc_state;
-use crate::ime as ime_state;
-use crate::locale;
-use crate::prefs;
-use crate::snapshot as snapshot_types;
-use crate::view;
+use crate::{doc_state, ime as ime_state, locale, prefs, snapshot as snapshot_types, view};
 pub(crate) use doc_state::Widened;
-pub use doc_state::{CellRange, ColumnBlock, FindState, MathEdit, Multi, Selection, UNDO_LIST_MAX, next_math_session};
+pub use doc_state::{
+    CellRange, ColumnBlock, FindDirection, FindFormat, FindState, MathEdit, Multi, Selection,
+    UNDO_LIST_MAX, next_math_session,
+};
 use doc_state::{TypedWord, Undo, doc_bib_style};
 use ime_state::ImeCaretState;
 pub use locale::set_system_locale;
@@ -73,6 +78,21 @@ pub struct Session {
     /// name, not document metadata, so it is not part of the document or its undo history.
     pub file_name: Option<String>,
     pub dirty: bool,
+    /// Live co-editing (docs/plans/collab/design.md): another client's edits arrive through [`Session::apply_remote`], and
+    /// new media get content-hash keys. Super opens one document per session, so this is not kept per document in DocState.
+    live: bool,
+    /// Live co-editing: the ids this copy makes new things with (collab design 2.1). Every copy of the document shares them.
+    id_source: ew_doc::IdSource,
+    /// How many ids the last command refused for want of them needed (ids left before it, plus the overdraft it drew); see
+    /// [`Session::ids_wanted`].
+    ids_needed: u32,
+    /// Why every mutating command is refused, in the words the refused command gets: the signed-in person may only view this
+    /// file, the file is offline, the link ended (collab design 6). None: commands may run.
+    read_only: Option<String>,
+    /// [`Session::apply_remote`] gave the document something that needed an id (a paragraph after a table) while the window held
+    /// none, so the id came from the overdraft. Every mutating command is refused until the host shows the document again with
+    /// ids in hand, or the next derive would send that id.
+    repair_due: bool,
     /// Where the custom dictionary is kept on disk, if the host wired one up. Only the desktop
     /// app does: headless sessions (MCP, `wordcraft-cli run`), tests and the web build leave
     /// `None`, so an agent's words stay in memory and never change the person's dictionary.
@@ -199,6 +219,9 @@ pub struct Session {
     pub autosave: bool,
     /// Citation style: APA, MLA, Chicago, IEEE.
     pub bib_style: String,
+    /// AutoCaption's rules, the person's, as the app last gave them (`references.autoCaptionRules`); app-wide, so they stay when
+    /// another open document becomes active.
+    pub(crate) auto_captions: Vec<crate::cmd::citations::AutoCaption>,
     /// Mail merge data source and preview.
     pub merge: crate::cmd::mailings::MergeState,
     /// Requests from commands to the UI (open a dialog, scroll…), drained by the front end.
@@ -264,6 +287,9 @@ pub struct Session {
     /// While [`Session::run_as`] runs an assistant's steps: who they are tracked as and the user's own settings it swapped
     /// out (session/run.rs).
     track_as: Option<run::TrackAs>,
+    /// While a command that changes the document runs: the undo step it took holds what the commands it runs inside itself
+    /// change, so they take none of their own (session/run.rs).
+    in_step: bool,
 }
 
 impl Session {

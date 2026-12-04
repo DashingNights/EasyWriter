@@ -57,7 +57,7 @@ export function MiniBar() {
   const ctx = useWordCtx();
   const picture = ctx.obj?.kind === 'picture' || ctx.obj?.kind === 'graphic';
   return (
-    <RibbonContext.Provider value={{ spec: SPEC, icons: iconOf, boxes: BOXES, ctx }}>
+    <RibbonContext.Provider value={{ spec: SPEC, icons: iconOf, boxes: BOXES, ctx, popupSide: 'bottom' }}>
       <div data-mini-rows="" className="flex flex-col gap-0.5">
         {picture ? <Row ids={PICTURE} /> : (
           <>
@@ -88,9 +88,9 @@ export const mini = {
   },
   /** Shows the bar above the selection near `at`: faded after a mouse selection, solid with a menu. Off in Options, it stays hidden
    * after a selection; Word still draws it with a menu (ShowMenuFloaties is its own option, not in our settings). */
-  show(at, { menu = false } = {}) {
+  show(at, { menu = false, rects = null } = {}) {
     if (!menu && !wordSettings(getState().settings).general?.miniToolbar) return;
-    mini.set({ at, look: menu ? 'solid' : 'faded', menu });
+    mini.set({ at, look: menu ? 'solid' : 'faded', menu, rects });
   },
   hide: () => bar && mini.set(null),
 };
@@ -128,7 +128,8 @@ export function MiniToolbar() {
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || !state) return;
-    const { left, top } = placeBar({ rects: state.rect ? [...selectionRects(), state.rect] : selectionRects(), at: state.at, w: el.offsetWidth, h: el.offsetHeight, view: viewBox() });
+    const base = state.rects?.length ? state.rects : selectionRects();
+    const { left, top } = placeBar({ rects: state.rect ? [...base, state.rect] : base, at: state.at, w: el.offsetWidth, h: el.offsetHeight, view: viewBox() });
     el.style.left = `${left}px`;
     el.style.top = `${top}px`;
   }, [state]);
@@ -167,7 +168,7 @@ export function MiniToolbar() {
   return (
     <div ref={ref} {...CHROME} data-mini-toolbar="" data-look={look} role="toolbar" aria-label="Mini toolbar" onMouseDown={keepFocus}
       style={{ left: state.at.x, top: state.at.y, pointerEvents: 'auto' }}
-      className={cn('fixed z-[60] rounded-md border bg-card p-1 text-foreground shadow-lg transition-opacity duration-150', look === 'faded' ? 'opacity-40' : 'opacity-100')}>
+      className={cn('fixed z-[60] rounded-island border bg-popover p-1 text-popover-foreground shadow-lg transition-opacity duration-150', look === 'faded' ? 'opacity-40' : 'opacity-100')}>
       <MiniBar />
     </div>
   );

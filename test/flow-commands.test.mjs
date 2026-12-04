@@ -15,7 +15,7 @@ const caps = CATALOGUE.map((d) => ({ id: d.id, title: d.title, args: d.args, nee
 const model = (ids) => toolsFor(caps, { ids, $defs: MODEL_DEFS, form: 'model' });
 
 test('flow.*: valid schemas, examples that validate, the risks and undo of the coverage plan', () => {
-  assert.equal(FLOW.length, 16);
+  assert.equal(FLOW.length, 17);
   for (const d of FLOW) {
     checkSchema(d.args);
     for (const ex of d.examples) assert.deepEqual(validate(d.args, ex.args, $defs), [], `${d.id} ${JSON.stringify(ex.args)}`);
@@ -26,6 +26,7 @@ test('flow.*: valid schemas, examples that validate, the risks and undo of the c
   assert.equal(risk['flow.library.delete'], 'destructive none');
   assert.equal(risk['flow.insert'], 'write doc');
   assert.equal(risk['flow.items.straighten'], 'write own');
+  assert.equal(risk['flow.svg'], 'read none');
   assert.equal(byId('flow.open').headless, false);
 });
 

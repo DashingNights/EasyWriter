@@ -5,16 +5,18 @@ use ew_doc::props::{Align, Border, BorderStyle, Borders, ParaProps, TextDirectio
 use ew_doc::{Pos, Table};
 
 mod autospace;
-mod scene_paint;
 mod bidi;
 mod budget;
-mod east_asian;
+mod canvas_box;
+mod canvas_marks;
+mod canvas_pair;
 mod complex;
+mod east_asian;
 mod fidelity;
 mod fidelity3;
 mod fidelity5;
-mod fixes_layout;
 mod fixes_2_layout;
+mod fixes_layout;
 mod grid;
 mod ligature;
 pub(crate) mod linear;
@@ -22,9 +24,13 @@ mod nbsp;
 mod numeral;
 mod pages;
 mod reader;
-mod run_in;
 mod revisions;
+mod run_in;
+mod scene_paint;
+mod shape_corpus;
+mod shape_opacity;
 mod styleref;
+mod suggest_paint;
 mod table_contact;
 mod textbox;
 mod vertical;
@@ -62,19 +68,36 @@ pub(super) fn assert_pagination_fixture_font(layout: &DocLayout) {
             if let Placed::Lines { para, .. } = item {
                 paragraphs += 1;
                 for style in &para.styles {
-                    assert_eq!(style.rc.font, WRAP_TEST_FONT, "the fixture requests its bundled face");
-                    assert_eq!(style.face.family, WRAP_TEST_FONT, "the fixture must not silently substitute another family");
-                    assert_eq!(style.face.style, "Regular", "the fixture must resolve the intended regular face");
-                    assert_eq!(style.size, 12.0, "the fixture keeps its explicit point size");
+                    assert_eq!(
+                        style.rc.font, WRAP_TEST_FONT,
+                        "the fixture requests its bundled face"
+                    );
+                    assert_eq!(
+                        style.face.family, WRAP_TEST_FONT,
+                        "the fixture must not silently substitute another family"
+                    );
+                    assert_eq!(
+                        style.face.style, "Regular",
+                        "the fixture must resolve the intended regular face"
+                    );
+                    assert_eq!(
+                        style.size, 12.0,
+                        "the fixture keeps its explicit point size"
+                    );
                     assert!(
-                        style.face.data() == include_bytes!("../../../assets/fonts/SourceSans3-Regular.ttf").as_slice(),
+                        style.face.data()
+                            == include_bytes!("../../../assets/fonts/SourceSans3-Regular.ttf")
+                                .as_slice(),
                         "the selected face must be the exact already-bundled regular font bytes"
                     );
                 }
             }
         }
     }
-    assert!(paragraphs > 0, "font assertions must inspect actual laid-out paragraphs");
+    assert!(
+        paragraphs > 0,
+        "font assertions must inspect actual laid-out paragraphs"
+    );
 }
 
 /// Preserve the 22 short filler paragraphs while giving the following row a measured boundary.
@@ -82,25 +105,52 @@ fn pagination_filler_leaving(room: f32) -> Document {
     let lines: Vec<String> = (1..=22).map(|i| format!("Filler {i}")).collect();
     let mut doc = pagination_fixture_document(&lines.join("\n"));
     let after = doc.last_section.text_height() - room - 22.0 * 14.0 - 21.0 * 8.0;
-    assert!(after >= 8.0, "the last gap may add room-taking space, not remove filler content");
-    doc.para_mut(StoryRef::Body, &Path::top(21)).unwrap().props.space_after = Some(after);
+    assert!(
+        after >= 8.0,
+        "the last gap may add room-taking space, not remove filler content"
+    );
+    doc.para_mut(StoryRef::Body, &Path::top(21))
+        .unwrap()
+        .props
+        .space_after = Some(after);
     let probe = lay(&doc);
     assert_pagination_fixture_font(&probe);
-    assert_eq!(probe.pages.len(), 1, "all filler must precede the row on page one");
+    assert_eq!(
+        probe.pages.len(),
+        1,
+        "all filler must precede the row on page one"
+    );
     let lines: Vec<_> = probe.pages[0]
         .items
         .iter()
         .filter_map(|it| match it {
-            Placed::Lines { story: StoryRef::Body, path, para, y, l0, l1, .. } if path.0.len() == 1 => Some((para, *y, l1 - l0)),
+            Placed::Lines {
+                story: StoryRef::Body,
+                path,
+                para,
+                y,
+                l0,
+                l1,
+                ..
+            } if path.0.len() == 1 => Some((para, *y, l1 - l0)),
             _ => None,
         })
         .collect();
     assert_eq!(lines.len(), 22, "every filler paragraph remains");
-    assert!(lines.iter().all(|(_, _, count)| *count == 1), "filler text must remain one line per paragraph");
+    assert!(
+        lines.iter().all(|(_, _, count)| *count == 1),
+        "filler text must remain one line per paragraph"
+    );
     let (last, y, _) = lines.last().unwrap();
     let remaining = probe.pages[0].body.bottom() - y - last.height - last.rp.space_after;
-    assert!((remaining - room).abs() < 0.02, "requested {room}pt of actual row room, got {remaining}pt");
-    assert!(remaining > 0.0 && (remaining < 63.6) == (room < 63.6), "the measured room must be on the intended side of the row boundary");
+    assert!(
+        (remaining - room).abs() < 0.02,
+        "requested {room}pt of actual row room, got {remaining}pt"
+    );
+    assert!(
+        remaining > 0.0 && (remaining < 63.6) == (room < 63.6),
+        "the measured room must be on the intended side of the row boundary"
+    );
     doc
 }
 
@@ -108,9 +158,18 @@ fn pagination_filler_leaving(room: f32) -> Document {
 fn pagination_body_bottom(page: &Page) -> Option<(f32, f32)> {
     let mut body_bottom = None::<(f32, f32)>;
     for item in &page.items {
-        if let Placed::Lines { story: StoryRef::Body, path, para, l0, l1, y, .. } = item
+        if let Placed::Lines {
+            story: StoryRef::Body,
+            path,
+            para,
+            l0,
+            l1,
+            y,
+            ..
+        } = item
             && path.0.len() == 1
-            && let (Some(first), Some(last)) = (para.lines.get(*l0), para.lines.get(l1.saturating_sub(1)))
+            && let (Some(first), Some(last)) =
+                (para.lines.get(*l0), para.lines.get(l1.saturating_sub(1)))
         {
             let bottom = y + last.top + last.height - first.top;
             if body_bottom.is_none_or(|(prior, _)| bottom > prior) {
@@ -137,11 +196,23 @@ fn pagination_write_body_bottom(out: &mut String, page: &Page) {
 /// The first and last line of the placed range, with their physical extents.
 fn pagination_write_line_rows(out: &mut String, para: &ParaLayout, l0: usize, l1: usize) {
     use std::fmt::Write as _;
-    for (li, line) in para.lines.iter().enumerate().filter(|(i, _)| *i >= l0 && *i < l1 && (*i == l0 || i.saturating_add(1) == l1)) {
+    for (li, line) in para
+        .lines
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i >= l0 && *i < l1 && (*i == l0 || i.saturating_add(1) == l1))
+    {
         let _ = writeln!(
             out,
             "    line={li} bytes={}..{} top={:.3} height={:.3} baseline={:.3} text_asc={:.3} text_desc={:.3} end={:?}",
-            line.start, line.stop, line.top, line.height, line.baseline, line.text_asc, line.text_desc, line.end
+            line.start,
+            line.stop,
+            line.top,
+            line.height,
+            line.baseline,
+            line.text_asc,
+            line.text_desc,
+            line.end
         );
     }
 }
@@ -149,7 +220,13 @@ fn pagination_write_line_rows(out: &mut String, para: &ParaLayout, l0: usize, l1
 /// The styles this paragraph actually uses (plus the first), with their resolved metrics.
 fn pagination_write_styles(out: &mut String, para: &ParaLayout) {
     use std::fmt::Write as _;
-    for (si, st) in para.styles.iter().enumerate().filter(|(i, _)| *i == 0 || para.clusters.iter().any(|c| c.style as usize == *i)).take(4) {
+    for (si, st) in para
+        .styles
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i == 0 || para.clusters.iter().any(|c| c.style as usize == *i))
+        .take(4)
+    {
         let (asc, desc) = ew_fonts::word::line_metrics(&st.face);
         let raw_height = (asc + desc) * f64::from(st.size) / st.face.upem;
         let _ = writeln!(
@@ -172,10 +249,22 @@ fn pagination_write_styles(out: &mut String, para: &ParaLayout) {
 /// One placed paragraph line range and its styles.
 fn pagination_write_lines(out: &mut String, ii: usize, item: &Placed, doc: Option<&Document>) {
     use std::fmt::Write as _;
-    let Placed::Lines { story, path, para, l0, l1, x, y, turn } = item else {
+    let Placed::Lines {
+        story,
+        path,
+        para,
+        l0,
+        l1,
+        x,
+        y,
+        turn,
+    } = item
+    else {
         return;
     };
-    let text = doc.and_then(|d| d.para(*story, path)).map(|p| p.text.chars().take(96).collect::<String>());
+    let text = doc
+        .and_then(|d| d.para(*story, path))
+        .map(|p| p.text.chars().take(96).collect::<String>());
     let _ = writeln!(
         out,
         "  item={ii} Lines story={story:?} path={path:?} text={text:?} xy=({x:.3},{y:.3}) turn={turn:?} lines={l0}..{l1}/{} para_height={:.3} before={:.3} after={:.3} spacing={:?}",
@@ -194,11 +283,32 @@ fn pagination_write_item(out: &mut String, ii: usize, item: &Placed, doc: Option
     use std::fmt::Write as _;
     match item {
         Placed::Lines { .. } => pagination_write_lines(out, ii, item, doc),
-        Placed::Cell { rect, table, row, cell, story, clip, .. } => {
-            let _ = writeln!(out, "  item={ii} Cell table={table:?} story={story:?} row={row} cell={cell} rect={rect:?} clip={clip}");
+        Placed::Cell {
+            rect,
+            table,
+            row,
+            cell,
+            story,
+            clip,
+            ..
+        } => {
+            let _ = writeln!(
+                out,
+                "  item={ii} Cell table={table:?} story={story:?} row={row} cell={cell} rect={rect:?} clip={clip}"
+            );
         }
-        Placed::Object { rect, story, path, off, text_box, .. } => {
-            let _ = writeln!(out, "  item={ii} Object story={story:?} path={path:?} off={off} textbox={text_box:?} rect={rect:?}");
+        Placed::Object {
+            rect,
+            story,
+            path,
+            off,
+            text_box,
+            ..
+        } => {
+            let _ = writeln!(
+                out,
+                "  item={ii} Object story={story:?} path={path:?} off={off} textbox={text_box:?} rect={rect:?}"
+            );
         }
         _ => {}
     }
@@ -206,10 +316,18 @@ fn pagination_write_item(out: &mut String, ii: usize, item: &Placed, doc: Option
 
 /// Failure-only evidence for the selected pagination fixtures below. Inspect the already produced
 /// styles and placements, not a second run.
-pub(super) fn pagination_fixture_diagnostics(label: &str, doc: Option<&Document>, layout: &DocLayout) -> String {
+pub(super) fn pagination_fixture_diagnostics(
+    label: &str,
+    doc: Option<&Document>,
+    layout: &DocLayout,
+) -> String {
     use std::fmt::Write as _;
     let mut out = String::new();
-    let _ = writeln!(out, "\npagination fixture {label}: {} pages", layout.pages.len());
+    let _ = writeln!(
+        out,
+        "\npagination fixture {label}: {} pages",
+        layout.pages.len()
+    );
     for (pi, page) in layout.pages.iter().enumerate().take(8) {
         let _ = writeln!(
             out,
@@ -220,11 +338,20 @@ pub(super) fn pagination_fixture_diagnostics(label: &str, doc: Option<&Document>
             page.items.len()
         );
         pagination_write_body_bottom(&mut out, page);
-        for (ii, item) in page.items.iter().enumerate().filter(|(i, _)| *i < 32 || i.saturating_add(16) >= page.items.len()) {
+        for (ii, item) in page
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i < 32 || i.saturating_add(16) >= page.items.len())
+        {
             pagination_write_item(&mut out, ii, item, doc);
         }
         if page.items.len() > 48 {
-            let _ = writeln!(out, "  omitted {} middle items (first32/last16 retained)", page.items.len() - 48);
+            let _ = writeln!(
+                out,
+                "  omitted {} middle items (first32/last16 retained)",
+                page.items.len() - 48
+            );
         }
     }
     if layout.pages.len() > 8 {
@@ -244,7 +371,11 @@ fn legacy_table_gap(mode: u32, allow: bool, location: SpacingLocation) -> f32 {
     let mut d = Document::new();
     d.settings.compat_mode = mode;
     d.settings.allow_space_of_same_style_in_table = allow;
-    let chr = ew_doc::CharProps { font: Some("Source Sans 3".into()), size: Some(12.0), ..Default::default() };
+    let chr = ew_doc::CharProps {
+        font: Some("Source Sans 3".into()),
+        size: Some(12.0),
+        ..Default::default()
+    };
     let mut a = ew_doc::Paragraph::with_text("Alpha probe", chr.clone());
     a.props = ParaProps {
         space_before: Some(0.0),
@@ -254,7 +385,10 @@ fn legacy_table_gap(mode: u32, allow: bool, location: SpacingLocation) -> f32 {
         ..Default::default()
     };
     let mut b = ew_doc::Paragraph::with_text("Beta probe", chr);
-    b.props = ParaProps { space_after: Some(0.0), ..a.props.clone() };
+    b.props = ParaProps {
+        space_after: Some(0.0),
+        ..a.props.clone()
+    };
     let blocks = vec![ew_doc::para_block(a), ew_doc::para_block(b)];
     match location {
         SpacingLocation::Cell => {
@@ -272,7 +406,11 @@ fn legacy_table_gap(mode: u32, allow: bool, location: SpacingLocation) -> f32 {
         }
     }
     let l = lay(&d);
-    let items = if matches!(location, SpacingLocation::Header) { &l.pages[0].header } else { &l.pages[0].items };
+    let items = if matches!(location, SpacingLocation::Header) {
+        &l.pages[0].header
+    } else {
+        &l.pages[0].items
+    };
     let baselines: Vec<_> = items
         .iter()
         .filter_map(|i| match i {
@@ -290,13 +428,22 @@ fn legacy_table_contextual_spacing_flag_keeps_after_space() {
     // Zero before-space keeps the compatibility rule independent of ordinary overlap.
     for mode in [11, 12, 14] {
         let gap = legacy_table_gap(mode, true, SpacingLocation::Cell);
-        assert!((gap - 12.0).abs() < 0.01, "mode={mode}: gap={gap}, expected 12 pt");
+        assert!(
+            (gap - 12.0).abs() < 0.01,
+            "mode={mode}: gap={gap}, expected 12 pt"
+        );
     }
 }
 
 #[test]
 fn legacy_table_contextual_spacing_flag_is_scoped_to_cells_and_legacy_mode() {
-    for (mode, allow) in [(11, false), (12, false), (14, false), (15, false), (15, true)] {
+    for (mode, allow) in [
+        (11, false),
+        (12, false),
+        (14, false),
+        (15, false),
+        (15, true),
+    ] {
         assert!(legacy_table_gap(mode, allow, SpacingLocation::Cell).abs() < 0.01);
     }
     for mode in [14, 15] {
@@ -306,13 +453,28 @@ fn legacy_table_contextual_spacing_flag_is_scoped_to_cells_and_legacy_mode() {
     }
 }
 
-fn contextual_gap(after: f32, before: f32, first: bool, second: bool, different_style: bool, header: bool) -> f32 {
+fn contextual_gap(
+    after: f32,
+    before: f32,
+    first: bool,
+    second: bool,
+    different_style: bool,
+    header: bool,
+) -> f32 {
     use ew_doc::props::LineSpacing;
     let mut d = Document::new();
     for id in ["SpacingA", "SpacingB"] {
-        d.styles_mut().upsert(ew_doc::Style { id: id.into(), name: id.into(), ..Default::default() });
+        d.styles_mut().upsert(ew_doc::Style {
+            id: id.into(),
+            name: id.into(),
+            ..Default::default()
+        });
     }
-    let chr = ew_doc::CharProps { font: Some("Source Sans 3".into()), size: Some(12.0), ..Default::default() };
+    let chr = ew_doc::CharProps {
+        font: Some("Source Sans 3".into()),
+        size: Some(12.0),
+        ..Default::default()
+    };
     let props = ParaProps {
         style: Some("SpacingA".into()),
         space_before: Some(0.0),
@@ -321,10 +483,21 @@ fn contextual_gap(after: f32, before: f32, first: bool, second: bool, different_
         ..Default::default()
     };
     let mut a = ew_doc::Paragraph::with_text("Alpha probe", chr.clone());
-    a.props = ParaProps { space_after: Some(after), contextual_spacing: Some(first), ..props.clone() };
+    a.props = ParaProps {
+        space_after: Some(after),
+        contextual_spacing: Some(first),
+        ..props.clone()
+    };
     let mut b = ew_doc::Paragraph::with_text("Beta probe", chr);
     b.props = ParaProps {
-        style: Some(if different_style { "SpacingB" } else { "SpacingA" }.into()),
+        style: Some(
+            if different_style {
+                "SpacingB"
+            } else {
+                "SpacingA"
+            }
+            .into(),
+        ),
         space_before: Some(before),
         contextual_spacing: Some(second),
         ..props
@@ -337,9 +510,21 @@ fn contextual_gap(after: f32, before: f32, first: bool, second: bool, different_
         d.body = paragraphs;
     }
     let l = lay(&d);
-    let items = if header { &l.pages[0].header } else { &l.pages[0].items };
-    let baselines: Vec<_> =
-        items.iter().filter_map(|i| if let Placed::Lines { para, y, .. } = i { Some(y + para.lines[0].baseline) } else { None }).collect();
+    let items = if header {
+        &l.pages[0].header
+    } else {
+        &l.pages[0].items
+    };
+    let baselines: Vec<_> = items
+        .iter()
+        .filter_map(|i| {
+            if let Placed::Lines { para, y, .. } = i {
+                Some(y + para.lines[0].baseline)
+            } else {
+                None
+            }
+        })
+        .collect();
     assert_eq!(baselines.len(), 2);
     baselines[1] - baselines[0] - 24.0
 }
@@ -350,7 +535,10 @@ fn contextual_gap(after: f32, before: f32, first: bool, second: bool, different_
 fn contextual_after_removes_a_smaller_before_gap() {
     for header in [false, true] {
         let gap = contextual_gap(12.0, 8.0, true, false, false, header);
-        assert!(gap.abs() < 0.01, "header={header}: gap={gap}, expected 0 pt");
+        assert!(
+            gap.abs() < 0.01,
+            "header={header}: gap={gap}, expected 0 pt"
+        );
     }
 }
 
@@ -359,7 +547,10 @@ fn contextual_after_keeps_only_the_residual_before_gap() {
     // ISO/IEC 29500-1 §17.3.1.9's worked example: max(10, 12) - 10 = 2 pt.
     for header in [false, true] {
         let gap = contextual_gap(10.0, 12.0, true, false, false, header);
-        assert!((gap - 2.0).abs() < 0.01, "header={header}: gap={gap}, expected 2 pt");
+        assert!(
+            (gap - 2.0).abs() < 0.01,
+            "header={header}: gap={gap}, expected 2 pt"
+        );
     }
 }
 
@@ -386,13 +577,21 @@ fn contextual_spacing_removes_every_gap_in_a_four_paragraph_run() {
     use ew_doc::props::LineSpacing;
     for table in [false, true] {
         let mut doc = Document::new();
-        doc.styles_mut().upsert(ew_doc::Style { id: "SpacingA".into(), name: "SpacingA".into(), ..Default::default() });
+        doc.styles_mut().upsert(ew_doc::Style {
+            id: "SpacingA".into(),
+            name: "SpacingA".into(),
+            ..Default::default()
+        });
         let paragraphs = ["One", "Two", "Three", "Four"]
             .into_iter()
             .map(|text| {
                 let mut p = ew_doc::Paragraph::with_text(
                     text,
-                    ew_doc::CharProps { font: Some("Source Sans 3".into()), size: Some(12.0), ..Default::default() },
+                    ew_doc::CharProps {
+                        font: Some("Source Sans 3".into()),
+                        size: Some(12.0),
+                        ..Default::default()
+                    },
                 );
                 p.props = ParaProps {
                     style: Some("SpacingA".into()),
@@ -424,7 +623,10 @@ fn contextual_spacing_removes_every_gap_in_a_four_paragraph_run() {
         assert_eq!(baselines.len(), 4);
         // Every same-style contextual boundary has zero extra space, including after paragraph two.
         for pair in baselines.windows(2) {
-            assert!((pair[1] - pair[0] - 24.0).abs() < 0.01, "table={table}: {baselines:?}");
+            assert!(
+                (pair[1] - pair[0] - 24.0).abs() < 0.01,
+                "table={table}: {baselines:?}"
+            );
         }
     }
 }
@@ -469,13 +671,26 @@ fn contextual_automatic_lists_do_not_subtract_the_gap_twice() {
             .collect::<Vec<_>>();
         assert_eq!(baselines.len(), 3);
         for pair in baselines.windows(2) {
-            assert!((pair[1] - pair[0] - 24.0).abs() < 0.01, "table={table}: {baselines:?}");
+            assert!(
+                (pair[1] - pair[0] - 24.0).abs() < 0.01,
+                "table={table}: {baselines:?}"
+            );
         }
     }
 }
 
 fn lines_of(l: &DocLayout) -> usize {
-    l.pages.iter().flat_map(|p| p.items.iter()).map(|it| if let Placed::Lines { l0, l1, .. } = it { l1 - l0 } else { 0 }).sum()
+    l.pages
+        .iter()
+        .flat_map(|p| p.items.iter())
+        .map(|it| {
+            if let Placed::Lines { l0, l1, .. } = it {
+                l1 - l0
+            } else {
+                0
+            }
+        })
+        .sum()
 }
 
 #[test]
@@ -493,13 +708,20 @@ fn empty_doc_has_one_page() {
 #[test]
 fn hidden_marks_take_no_space() {
     let mut d = Document::new();
-    d.body = vec![ew_doc::para_block(ew_doc::Paragraph::with_text("Before", Default::default()))];
+    d.body = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+        "Before",
+        Default::default(),
+    ))];
     for _ in 0..20 {
         let mut p = ew_doc::Paragraph::new();
         p.mark.hidden = Some(true);
         d.body.push(ew_doc::para_block(p));
     }
-    d.body.push(ew_doc::para_block(ew_doc::Paragraph::with_text("After", Default::default())));
+    d.body
+        .push(ew_doc::para_block(ew_doc::Paragraph::with_text(
+            "After",
+            Default::default(),
+        )));
     let l = lay(&d);
     let y = |block: usize| {
         l.pages
@@ -513,7 +735,10 @@ fn hidden_marks_take_no_space() {
     };
     let mut plain = Document::new();
     plain.body = vec![
-        ew_doc::para_block(ew_doc::Paragraph::with_text("Before", Default::default())),
+        ew_doc::para_block(ew_doc::Paragraph::with_text(
+            "Before",
+            Default::default(),
+        )),
         ew_doc::para_block(ew_doc::Paragraph::with_text("After", Default::default())),
     ];
     let plain_layout = lay(&plain);
@@ -525,10 +750,24 @@ fn hidden_marks_take_no_space() {
             _ => None,
         })
         .unwrap();
-    assert!((y(21) - plain_after).abs() < 0.1, "hidden paragraphs moved the following text to {} vs {plain_after}", y(21));
-    let shown = layout(&d, &mut LayoutCache::new(), &LayoutOptions { show_hidden: true, ..Default::default() });
+    assert!(
+        (y(21) - plain_after).abs() < 0.1,
+        "hidden paragraphs moved the following text to {} vs {plain_after}",
+        y(21)
+    );
+    let shown = layout(
+        &d,
+        &mut LayoutCache::new(),
+        &LayoutOptions {
+            show_hidden: true,
+            ..Default::default()
+        },
+    );
     let after = shown.caret(&Pos::body(21, 0)).unwrap();
-    assert!(after.top > plain_after + 100.0, "showing hidden marks must restore their lines");
+    assert!(
+        after.top > plain_after + 100.0,
+        "showing hidden marks must restore their lines"
+    );
 }
 
 #[test]
@@ -540,7 +779,10 @@ fn long_paragraph_wraps_and_paginates() {
     // Every line fits the text width.
     for p in &l.pages {
         for it in &p.items {
-            if let Placed::Lines { para, l0, l1, x, .. } = it {
+            if let Placed::Lines {
+                para, l0, l1, x, ..
+            } = it
+            {
                 for li in *l0..*l1 {
                     let line = &para.lines[li];
                     let w = para.x_of(li, line.stop).unwrap() + x;
@@ -553,26 +795,75 @@ fn long_paragraph_wraps_and_paginates() {
 
 #[test]
 fn reading_layout_reflows_into_viewport_height_pages_without_changing_print_layout() {
-    let d = Document::from_text(&"A moderately long sentence that should wrap across reading columns. ".repeat(250));
-    let opts = LayoutOptions { view: ViewMode::Read, web_width: 230.0, read_height: 390.0, ..Default::default() };
+    let d = Document::from_text(
+        &"A moderately long sentence that should wrap across reading columns. ".repeat(250),
+    );
+    let opts = LayoutOptions {
+        view: ViewMode::Read,
+        web_width: 230.0,
+        read_height: 390.0,
+        ..Default::default()
+    };
     let read = layout(&d, &mut LayoutCache::new(), &opts);
-    assert!(read.pages.len() > 5, "reading column count: {}", read.pages.len());
+    assert!(
+        read.pages.len() > 5,
+        "reading column count: {}",
+        read.pages.len()
+    );
     assert!(read.pages.iter().all(|p| p.w == 230.0 && p.h == 390.0));
     assert!(read.pages.iter().all(|p| p.body.w < p.w && p.body.h < p.h));
     assert_eq!(
         lines_of(&read),
-        lines_of(&layout(&d, &mut LayoutCache::new(), &LayoutOptions { view: ViewMode::Web, web_width: 230.0, ..Default::default() }))
+        lines_of(&layout(
+            &d,
+            &mut LayoutCache::new(),
+            &LayoutOptions {
+                view: ViewMode::Web,
+                web_width: 230.0,
+                ..Default::default()
+            }
+        ))
     );
     let print = lay(&d);
     assert_eq!(print.pages[0].w, d.sections()[0].1.page_w);
     assert_eq!(print.pages[0].h, d.sections()[0].1.page_h);
     // Window height changes page breaks, not the text, and a malformed dimension stays bounded.
-    let short = layout(&d, &mut LayoutCache::new(), &LayoutOptions { read_height: 260.0, ..opts.clone() });
+    let short = layout(
+        &d,
+        &mut LayoutCache::new(),
+        &LayoutOptions {
+            read_height: 260.0,
+            ..opts.clone()
+        },
+    );
     assert!(short.pages.len() > read.pages.len());
-    let spaced = layout(&d, &mut LayoutCache::new(), &LayoutOptions { read_line_spacing: Some(2.0), ..opts.clone() });
-    assert!(spaced.pages.len() > read.pages.len(), "reader-only line spacing repaginates text");
-    let invalid = layout(&d, &mut LayoutCache::new(), &LayoutOptions { web_width: f32::NAN, read_height: f32::INFINITY, ..opts });
-    assert!(invalid.pages.iter().all(|p| p.w.is_finite() && p.h.is_finite()));
+    let spaced = layout(
+        &d,
+        &mut LayoutCache::new(),
+        &LayoutOptions {
+            read_line_spacing: Some(2.0),
+            ..opts.clone()
+        },
+    );
+    assert!(
+        spaced.pages.len() > read.pages.len(),
+        "reader-only line spacing repaginates text"
+    );
+    let invalid = layout(
+        &d,
+        &mut LayoutCache::new(),
+        &LayoutOptions {
+            web_width: f32::NAN,
+            read_height: f32::INFINITY,
+            ..opts
+        },
+    );
+    assert!(
+        invalid
+            .pages
+            .iter()
+            .all(|p| p.w.is_finite() && p.h.is_finite())
+    );
 }
 
 #[test]
@@ -582,7 +873,9 @@ fn hit_and_caret_agree() {
     for off in [0, 5, 12, 31] {
         let pos = Pos::body(0, off);
         let c = l.caret(&pos).unwrap();
-        let back = l.hit(c.page, c.x + 0.1, c.top + c.height / 2.0, StoryRef::Body).unwrap();
+        let back = l
+            .hit(c.page, c.x + 0.1, c.top + c.height / 2.0, StoryRef::Body)
+            .unwrap();
         assert_eq!(back, pos, "off {off}");
     }
     let c1 = l.caret(&Pos::body(1, 0)).unwrap();
@@ -596,9 +889,17 @@ fn hit_and_caret_agree() {
 #[test]
 fn selection_bar_finds_the_line_beside_the_pointer() {
     // #856: the left margin beside a line is Word's selection bar.
-    let text = format!("{}\nShort.", "The quick brown fox jumps over the lazy dog. ".repeat(8));
+    let text = format!(
+        "{}\nShort.",
+        "The quick brown fox jumps over the lazy dog. ".repeat(8)
+    );
     let mut d = Document::from_text(&text);
-    d.insert_block(StoryRef::Body, &Path::top(2), ew_doc::Block::Table(Table::new(1, 1, 468.0))).unwrap();
+    d.insert_block(
+        StoryRef::Body,
+        &Path::top(2),
+        ew_doc::Block::Table(Table::new(1, 1, 468.0)),
+    )
+    .unwrap();
     let l = lay(&d);
     let p = &l.pages[0];
     let c = l.caret(&Pos::body(0, 0)).unwrap();
@@ -620,8 +921,17 @@ fn selection_bar_finds_the_line_beside_the_pointer() {
     assert_eq!(l.selection_bar_at(0, -5.0, c.top + 2.0), None);
     assert_eq!(l.selection_bar_at(0, f32::NAN, c.top), None);
     assert_eq!(l.selection_bar_at(9, 30.0, c.top), None);
-    let cell = l.caret(&Pos { story: StoryRef::Body, path: Path(vec![2, 0, 0, 0]), off: 0 }).unwrap();
-    assert_eq!(l.selection_bar_at(0, 30.0, cell.top + cell.height / 2.0), None);
+    let cell = l
+        .caret(&Pos {
+            story: StoryRef::Body,
+            path: Path(vec![2, 0, 0, 0]),
+            off: 0,
+        })
+        .unwrap();
+    assert_eq!(
+        l.selection_bar_at(0, 30.0, cell.top + cell.height / 2.0),
+        None
+    );
     // Dragging takes the nearest top-level line at any height.
     assert_eq!(l.body_line_at(0, -100.0), Some(Pos::body(0, 0)));
 }
@@ -629,9 +939,12 @@ fn selection_bar_finds_the_line_beside_the_pointer() {
 #[test]
 fn selection_bar_of_a_right_to_left_paragraph_is_in_the_right_margin() {
     // Paragraph 0 reads left to right, paragraph 1 right to left, paragraph 2 left to right.
-    let mut d = Document::from_text("Left one\n\u{5e9}\u{5dc}\u{5d5}\u{5dd} \u{5e9}\u{5dc}\u{5d5}\u{5dd}\nLeft two");
+    let mut d = Document::from_text(
+        "Left one\n\u{5e9}\u{5dc}\u{5d5}\u{5dd} \u{5e9}\u{5dc}\u{5d5}\u{5dd}\nLeft two",
+    );
     let at = Pos::body(1, 0);
-    d.format_paragraphs(&at, &at, &|p: &mut ParaProps| p.bidi = Some(true)).unwrap();
+    d.format_paragraphs(&at, &at, &|p: &mut ParaProps| p.bidi = Some(true))
+        .unwrap();
     let l = lay(&d);
     let p = &l.pages[0];
     let mid = |i: usize| {
@@ -640,7 +953,10 @@ fn selection_bar_of_a_right_to_left_paragraph_is_in_the_right_margin() {
     };
     let (left_x, right_x) = (p.body.x / 2.0, (p.body.right() + p.w) / 2.0);
     // The right-to-left paragraph: the bar is on the right, not the left.
-    assert_eq!(l.selection_bar_at(0, right_x, mid(1)).map(|q| q.path), Some(Path::top(1)));
+    assert_eq!(
+        l.selection_bar_at(0, right_x, mid(1)).map(|q| q.path),
+        Some(Path::top(1))
+    );
     assert_eq!(l.selection_bar_at(0, left_x, mid(1)), None);
     // Left-to-right neighbours keep the left margin only (each line uses its own side).
     assert_eq!(l.selection_bar_at(0, left_x, mid(0)), Some(Pos::body(0, 0)));
@@ -660,12 +976,36 @@ fn selection_bar_of_a_right_to_left_paragraph_is_in_the_right_margin() {
 fn deletions_leave_the_final_text_layout() {
     // "Keep " + deleted "DELETEDTEXT " (5..17) + inserted "INSERTED".
     let mut d = Document::from_text("Keep DELETEDTEXT INSERTED");
-    d.format_range(&Pos::body(0, 5), &Pos::body(0, 17), &|c| c.del = Some(0)).unwrap();
-    d.format_range(&Pos::body(0, 17), &Pos::body(0, 25), &|c| c.ins = Some(0)).unwrap();
+    d.format_range(&Pos::body(0, 5), &Pos::body(0, 17), &|c| c.del = Some(0))
+        .unwrap();
+    d.format_range(&Pos::body(0, 17), &Pos::body(0, 25), &|c| c.ins = Some(0))
+        .unwrap();
     let texts = |l: &DocLayout, markup: bool| -> (String, usize) {
-        let items = display::page_display(&d, &l.pages[0], &display::DisplayOptions { markup, ..Default::default() });
-        let text = items.iter().filter_map(|i| if let display::Draw::Glyphs { text, .. } = i { Some(text.as_str()) } else { None }).collect();
-        (text, items.iter().filter(|i| matches!(i, display::Draw::Line { .. })).count())
+        let items = display::page_display(
+            &d,
+            &l.pages[0],
+            &display::DisplayOptions {
+                markup,
+                ..Default::default()
+            },
+        );
+        let text = items
+            .iter()
+            .filter_map(|i| {
+                if let display::Draw::Glyphs { text, .. } = i {
+                    Some(text.as_str())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        (
+            text,
+            items
+                .iter()
+                .filter(|i| matches!(i, display::Draw::Line { .. }))
+                .count(),
+        )
     };
     // Markup: the deletion is laid out and struck through, the insertion underlined, and the
     // changed line has a bar in the margin.
@@ -674,14 +1014,28 @@ fn deletions_leave_the_final_text_layout() {
     // Without markup a full layout still never prints the deletion as plain text.
     assert!(!texts(&full, false).0.contains("DELETED"));
     // The final layout gives the deletion no width.
-    let fin = layout(&d, &mut LayoutCache::new(), &LayoutOptions { hide_deleted: true, ..Default::default() });
+    let fin = layout(
+        &d,
+        &mut LayoutCache::new(),
+        &LayoutOptions {
+            hide_deleted: true,
+            ..Default::default()
+        },
+    );
     assert_eq!(texts(&fin, false), ("Keep INSERTED".into(), 0));
     let at = |off| fin.caret(&Pos::body(0, off)).unwrap();
-    assert!((at(5).x - at(17).x).abs() < 0.01, "{:?} {:?}", at(5), at(17));
+    assert!(
+        (at(5).x - at(17).x).abs() < 0.01,
+        "{:?} {:?}",
+        at(5),
+        at(17)
+    );
     // Every offset maps to a caret, and clicks land outside the hidden text.
     for off in 0..=25 {
         let c = at(off);
-        let back = fin.hit(c.page, c.x + 0.1, c.top + c.height / 2.0, StoryRef::Body).unwrap();
+        let back = fin
+            .hit(c.page, c.x + 0.1, c.top + c.height / 2.0, StoryRef::Body)
+            .unwrap();
         assert!(back.off <= 5 || back.off >= 17, "off {off} hit {back:?}");
     }
 }
@@ -691,11 +1045,28 @@ fn deleted_soft_hyphen_is_no_hyphenation_point_without_markup() {
     // "ab\u{ad}cdef" in a column where "ab-" fits but the whole word does not; only the soft
     // hyphen is track-deleted.
     let mut d = Document::from_text("ab\u{ad}cdef");
-    d.format_range(&Pos::body(0, 2), &Pos::body(0, 4), &|c| c.del = Some(0)).unwrap();
-    d.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 0), &|p| p.indent_right = Some(468.0 - 26.0)).unwrap();
+    d.format_range(&Pos::body(0, 2), &Pos::body(0, 4), &|c| c.del = Some(0))
+        .unwrap();
+    d.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 0), &|p| {
+        p.indent_right = Some(468.0 - 26.0)
+    })
+    .unwrap();
     let hyphens = |hide_deleted: bool| {
-        let l = layout(&d, &mut LayoutCache::new(), &LayoutOptions { hide_deleted, ..Default::default() });
-        let Some(Placed::Lines { para, .. }) = l.pages[0].items.iter().find(|i| matches!(i, Placed::Lines { .. })) else { panic!() };
+        let l = layout(
+            &d,
+            &mut LayoutCache::new(),
+            &LayoutOptions {
+                hide_deleted,
+                ..Default::default()
+            },
+        );
+        let Some(Placed::Lines { para, .. }) = l.pages[0]
+            .items
+            .iter()
+            .find(|i| matches!(i, Placed::Lines { .. }))
+        else {
+            panic!()
+        };
         para.lines.iter().filter(|l| l.hyphen.is_some()).count()
     };
     // With markup the deleted soft hyphen is still there, and the word breaks at it.
@@ -710,12 +1081,32 @@ fn deleted_text_adds_no_line_break_opportunity_without_markup() {
     // the soft hyphen (5..7) is track-deleted.
     let mut d = Document::from_text("xx ab\u{ad}cdef");
     d.styles_mut().default_chr.font = Some(WRAP_TEST_FONT.into());
-    d.format_range(&Pos::body(0, 5), &Pos::body(0, 7), &|c| c.del = Some(0)).unwrap();
-    d.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 0), &|p| p.indent_right = Some(468.0 - 40.0)).unwrap();
+    d.format_range(&Pos::body(0, 5), &Pos::body(0, 7), &|c| c.del = Some(0))
+        .unwrap();
+    d.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 0), &|p| {
+        p.indent_right = Some(468.0 - 40.0)
+    })
+    .unwrap();
     let line_starts = |hide_deleted: bool| {
-        let l = layout(&d, &mut LayoutCache::new(), &LayoutOptions { hide_deleted, ..Default::default() });
-        let Some(Placed::Lines { para, .. }) = l.pages[0].items.iter().find(|i| matches!(i, Placed::Lines { .. })) else { panic!() };
-        para.lines.iter().map(|l| para.clusters.get(l.c0).map_or(usize::MAX, |c| c.start)).collect::<Vec<_>>()
+        let l = layout(
+            &d,
+            &mut LayoutCache::new(),
+            &LayoutOptions {
+                hide_deleted,
+                ..Default::default()
+            },
+        );
+        let Some(Placed::Lines { para, .. }) = l.pages[0]
+            .items
+            .iter()
+            .find(|i| matches!(i, Placed::Lines { .. }))
+        else {
+            panic!()
+        };
+        para.lines
+            .iter()
+            .map(|l| para.clusters.get(l.c0).map_or(usize::MAX, |c| c.start))
+            .collect::<Vec<_>>()
     };
     // With markup the word breaks at the (deleted) soft hyphen.
     assert_eq!(line_starts(false), vec![0, 7]);
@@ -727,11 +1118,30 @@ fn deleted_text_adds_no_line_break_opportunity_without_markup() {
 fn hidden_soft_hyphen_is_no_hyphenation_point_when_hidden_text_is_not_shown() {
     // As with deletions: "ab\u{ad}cdef" where only the soft hyphen is hidden text.
     let mut d = Document::from_text("ab\u{ad}cdef");
-    d.format_range(&Pos::body(0, 2), &Pos::body(0, 4), &|c| c.hidden = Some(true)).unwrap();
-    d.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 0), &|p| p.indent_right = Some(468.0 - 26.0)).unwrap();
+    d.format_range(&Pos::body(0, 2), &Pos::body(0, 4), &|c| {
+        c.hidden = Some(true)
+    })
+    .unwrap();
+    d.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 0), &|p| {
+        p.indent_right = Some(468.0 - 26.0)
+    })
+    .unwrap();
     let hyphens = |show_hidden: bool| {
-        let l = layout(&d, &mut LayoutCache::new(), &LayoutOptions { show_hidden, ..Default::default() });
-        let Some(Placed::Lines { para, .. }) = l.pages[0].items.iter().find(|i| matches!(i, Placed::Lines { .. })) else { panic!() };
+        let l = layout(
+            &d,
+            &mut LayoutCache::new(),
+            &LayoutOptions {
+                show_hidden,
+                ..Default::default()
+            },
+        );
+        let Some(Placed::Lines { para, .. }) = l.pages[0]
+            .items
+            .iter()
+            .find(|i| matches!(i, Placed::Lines { .. }))
+        else {
+            panic!()
+        };
         para.lines.iter().filter(|l| l.hyphen.is_some()).count()
     };
     // Hidden text shown: the soft hyphen is there, and the word breaks at it.
@@ -748,12 +1158,34 @@ fn hidden_text_adds_no_line_break_opportunity_when_not_shown() {
         let mut d = Document::from_text(&format!("xx ab{hidden}cdef"));
         d.styles_mut().default_chr.font = Some(WRAP_TEST_FONT.into());
         let end = 5 + hidden.len();
-        d.format_range(&Pos::body(0, 5), &Pos::body(0, end), &|c| c.hidden = Some(true)).unwrap();
-        d.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 0), &|p| p.indent_right = Some(468.0 - 40.0)).unwrap();
+        d.format_range(&Pos::body(0, 5), &Pos::body(0, end), &|c| {
+            c.hidden = Some(true)
+        })
+        .unwrap();
+        d.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 0), &|p| {
+            p.indent_right = Some(468.0 - 40.0)
+        })
+        .unwrap();
         let line_starts = |show_hidden: bool| {
-            let l = layout(&d, &mut LayoutCache::new(), &LayoutOptions { show_hidden, ..Default::default() });
-            let Some(Placed::Lines { para, .. }) = l.pages[0].items.iter().find(|i| matches!(i, Placed::Lines { .. })) else { panic!() };
-            para.lines.iter().map(|l| para.clusters.get(l.c0).map_or(usize::MAX, |c| c.start)).collect::<Vec<_>>()
+            let l = layout(
+                &d,
+                &mut LayoutCache::new(),
+                &LayoutOptions {
+                    show_hidden,
+                    ..Default::default()
+                },
+            );
+            let Some(Placed::Lines { para, .. }) = l.pages[0]
+                .items
+                .iter()
+                .find(|i| matches!(i, Placed::Lines { .. }))
+            else {
+                panic!()
+            };
+            para.lines
+                .iter()
+                .map(|l| para.clusters.get(l.c0).map_or(usize::MAX, |c| c.start))
+                .collect::<Vec<_>>()
         };
         // Shown, the word breaks at the hidden soft hyphen or space.
         assert_eq!(line_starts(true), vec![0, end], "{hidden:?}");
@@ -787,7 +1219,11 @@ fn cpu_cost(f: &mut impl FnMut()) -> f64 {
 /// cheapest of several runs after a warm-up, the runs alternating so a busy spell slows both sizes
 /// alike; `small` is timed `scale` times over per run, so both timings are long against the clock's
 /// resolution.
-pub(crate) fn cost_ratio(scale: usize, mut small: impl FnMut(), mut big: impl FnMut()) -> (f64, f64, f64) {
+pub(crate) fn cost_ratio(
+    scale: usize,
+    mut small: impl FnMut(),
+    mut big: impl FnMut(),
+) -> (f64, f64, f64) {
     small();
     big();
     let mut small_scaled = || (0..scale).for_each(|_| small());
@@ -800,7 +1236,11 @@ pub(crate) fn cost_ratio(scale: usize, mut small: impl FnMut(), mut big: impl Fn
 }
 
 /// [`cost_ratio`] of laying out `doc(SCALE * n)` against `doc(n)`.
-pub(crate) fn layout_time_ratio(doc: impl Fn(usize) -> Document, n: usize, opts: &LayoutOptions) -> (f64, f64, f64) {
+pub(crate) fn layout_time_ratio(
+    doc: impl Fn(usize) -> Document,
+    n: usize,
+    opts: &LayoutOptions,
+) -> (f64, f64, f64) {
     let (small, big) = (doc(n), doc(SCALE * n));
     cost_ratio(
         SCALE,
@@ -819,8 +1259,19 @@ pub(crate) fn layout_time_ratio(doc: impl Fn(usize) -> Document, n: usize, opts:
 fn long_word_beside_a_float(n: usize) -> Document {
     use ew_doc::para::{Anchor, Float, Wrap};
     let mut d = Document::from_text(&"a".repeat(n));
-    let f = Float { wrap: Wrap::Square, h_rel: Anchor::Column, v_rel: Anchor::Paragraph, dist: 9.0, ..Default::default() };
-    d.insert_object(&Pos::body(0, 0), rect_shape(144.0, 100.0, f), &Default::default()).unwrap();
+    let f = Float {
+        wrap: Wrap::Square,
+        h_rel: Anchor::Column,
+        v_rel: Anchor::Paragraph,
+        dist: 9.0,
+        ..Default::default()
+    };
+    d.insert_object(
+        &Pos::body(0, 0),
+        rect_shape(144.0, 100.0, f),
+        &Default::default(),
+    )
+    .unwrap();
     d
 }
 
@@ -828,9 +1279,13 @@ fn long_word_beside_a_float(n: usize) -> Document {
 /// the whole paragraph each time, so the layout was quadratic in the word's length.
 #[test]
 fn a_long_unbreakable_word_lays_out_in_linear_time() {
-    let (t1, tk, ratio) = layout_time_ratio(long_word_beside_a_float, 50_000, &LayoutOptions::default());
+    let (t1, tk, ratio) =
+        layout_time_ratio(long_word_beside_a_float, 50_000, &LayoutOptions::default());
     eprintln!("t(n) {t1:.4} s, t(8n) {tk:.4} s, ratio {ratio:.1}");
-    assert!(ratio < 24.0, "8x the word took {ratio:.1}x the time ({t1:.4} s → {tk:.4} s): not linear");
+    assert!(
+        ratio < 24.0,
+        "8x the word took {ratio:.1}x the time ({t1:.4} s → {tk:.4} s): not linear"
+    );
 }
 
 /// A word a megabyte long lays out in a fraction of a second: it used to take half a minute. Measured as the
@@ -838,14 +1293,33 @@ fn a_long_unbreakable_word_lays_out_in_linear_time() {
 /// The growth also caught every page of the word walking the whole paragraph for its objects (`place_objects`).
 #[test]
 fn a_megabyte_long_word_lays_out_quickly() {
-    let (t1, tk, ratio) = layout_time_ratio(long_word_beside_a_float, 1_000_000 / SCALE, &LayoutOptions::default());
+    let (t1, tk, ratio) = layout_time_ratio(
+        long_word_beside_a_float,
+        1_000_000 / SCALE,
+        &LayoutOptions::default(),
+    );
     eprintln!("t(n) {t1:.4} s, t(8n) {tk:.4} s, ratio {ratio:.1}");
-    assert!(ratio < 24.0, "a megabyte-long word took {ratio:.1}x the time of an eighth of one ({t1:.4} s → {tk:.4} s): not linear");
+    assert!(
+        ratio < 24.0,
+        "a megabyte-long word took {ratio:.1}x the time of an eighth of one ({t1:.4} s → {tk:.4} s): not linear"
+    );
 }
 
 /// A cluster with the given advance and kind, for the tests that measure a word by hand.
 fn word_cluster(kind: para::ClKind, adv: f32, break_after: bool) -> para::Cluster {
-    para::Cluster { start: 0, end: 1, adv, kind, style: 0, g0: 0, g1: 1, break_after, obj_h: 0.0, obj_d: 0.0, dec: para::Dec::Other }
+    para::Cluster {
+        start: 0,
+        end: 1,
+        adv,
+        kind,
+        style: 0,
+        g0: 0,
+        g1: 1,
+        break_after,
+        obj_h: 0.0,
+        obj_d: 0.0,
+        dec: para::Dec::Other,
+    }
 }
 
 /// A word that a negative advance makes narrower still fits beside a float: the width of a word
@@ -854,11 +1328,17 @@ fn word_cluster(kind: para::ClKind, adv: f32, break_after: bool) -> para::Cluste
 fn a_word_a_negative_advance_narrows_still_fits() {
     // A hundred points, then a font that pulls the last glyph back by sixty: the word is forty
     // wide, and fits in sixty.
-    let clusters = vec![word_cluster(para::ClKind::Text, 100.0, false), word_cluster(para::ClKind::Text, -60.0, true)];
+    let clusters = vec![
+        word_cluster(para::ClKind::Text, 100.0, false),
+        word_cluster(para::ClKind::Text, -60.0, true),
+    ];
     let widths = para::word_widths(&clusters, &[]);
     assert_eq!(widths[0], 40.0, "the word is the sum of its advances");
     assert!(widths[0] <= 60.0, "a word of forty points fits in sixty");
-    assert!(widths[0] > 30.0, "a word of forty points does not fit in thirty");
+    assert!(
+        widths[0] > 30.0,
+        "a word of forty points does not fit in thirty"
+    );
 
     // The same word in a document: a font that pulls one glyph back takes the width off the
     // rest of the word too, and the strip a floating object leaves is the row's only span, so
@@ -868,12 +1348,23 @@ fn a_word_a_negative_advance_narrows_still_fits() {
     let word = |pull: f32| {
         let mut d = Document::from_text(&"a".repeat(12));
         if pull != 0.0 {
-            d.format_range(&Pos::body(0, 5), &Pos::body(0, 6), &|c| c.spacing = Some(pull)).unwrap();
+            d.format_range(&Pos::body(0, 5), &Pos::body(0, 6), &|c| {
+                c.spacing = Some(pull)
+            })
+            .unwrap();
         }
         d
     };
     fn body(l: &DocLayout) -> &ParaLayout {
-        let Some(Placed::Lines { para, .. }) = l.pages[0].items.iter().find(|i| matches!(i, Placed::Lines { story: StoryRef::Body, .. })) else {
+        let Some(Placed::Lines { para, .. }) = l.pages[0].items.iter().find(|i| {
+            matches!(
+                i,
+                Placed::Lines {
+                    story: StoryRef::Body,
+                    ..
+                }
+            )
+        }) else {
             panic!("no body text on the page")
         };
         para
@@ -888,50 +1379,74 @@ fn a_word_a_negative_advance_narrows_still_fits() {
     };
     let plain = width(&word(0.0));
     let pulled = width(&word(-30.0));
-    assert!(pulled < plain, "a font that pulls a glyph back makes the word narrower: {pulled} against {plain}");
+    assert!(
+        pulled < plain,
+        "a font that pulls a glyph back makes the word narrower: {pulled} against {plain}"
+    );
     // The strip the object leaves is half way between the two widths: the word fits it with the
     // glyph pulled back, and does not fit it without.
     let strip = (plain + pulled) / 2.0;
     // The lines of the word laid out beside an object that leaves a strip of that width: (top,
     // left, the clusters it covers, where its text ends, whether it ends inside a word).
     let beside = |d: Document| {
-        let float = Float { wrap: Wrap::Square, h_rel: Anchor::Column, v_rel: Anchor::Paragraph, x: 0.0, ..Default::default() };
-        let shape = InlineObject::Shape {
-            kind: ShapeKind::Rectangle,
-            w: 468.0 - strip,
-            h: 150.0,
-            fill: None,
-            stroke: None,
-            stroke_width: 1.0,
-            float,
-            story: None,
-            effects: Default::default(),
-            freeform: None,
-            extra: Default::default(),
+        let float = Float {
+            wrap: Wrap::Square,
+            h_rel: Anchor::Column,
+            v_rel: Anchor::Paragraph,
+            x: 0.0,
+            ..Default::default()
         };
+        let shape = ew_doc::shape::Legacy {
+            kind: ShapeKind::Rectangle,
+            stroke_width: 1.0,
+            ..Default::default()
+        }
+        .into_object(468.0 - strip, 150.0, float, None);
         let mut d = d;
-        d.insert_object(&Pos::body(0, 0), shape, &Default::default()).unwrap();
+        d.insert_object(&Pos::body(0, 0), shape, &Default::default())
+            .unwrap();
         let l = lay(&d);
         let para = body(&l);
         para.lines
             .iter()
             .map(|ln| {
-                let inside = ln.c1 > ln.c0 && ln.end == para::LineEnd::Wrap && !para.clusters[ln.c1 - 1].break_after;
+                let inside = ln.c1 > ln.c0
+                    && ln.end == para::LineEnd::Wrap
+                    && !para.clusters[ln.c1 - 1].break_after;
                 (ln.top, ln.left, ln.c1, ink_end(para, ln), inside)
             })
             .collect::<Vec<_>>()
     };
     // The narrower word fits the strip beside the object and stays there.
     let fits = beside(word(-30.0));
-    assert_eq!(fits.len(), 1, "the word fits the strip beside the object: {fits:?}");
-    assert!(fits[0].1 >= 468.0 - strip - 0.01, "the word is in the strip beside the object: {fits:?}");
-    assert!(fits[0].3 <= 468.0 + 0.01, "the word ends inside the strip: {fits:?}");
-    assert!(!fits[0].4, "the word is not split across the strip: {fits:?}");
+    assert_eq!(
+        fits.len(),
+        1,
+        "the word fits the strip beside the object: {fits:?}"
+    );
+    assert!(
+        fits[0].1 >= 468.0 - strip - 0.01,
+        "the word is in the strip beside the object: {fits:?}"
+    );
+    assert!(
+        fits[0].3 <= 468.0 + 0.01,
+        "the word ends inside the strip: {fits:?}"
+    );
+    assert!(
+        !fits[0].4,
+        "the word is not split across the strip: {fits:?}"
+    );
     // The wider one does not: it moves on whole, below the object, rather than being split
     // across the strip.
     let moves_on = beside(word(0.0));
-    assert!(moves_on.iter().any(|l| l.0 >= 150.0 - 0.01 && l.1 < 1.0), "the wider word is laid out below the object: {moves_on:?}");
-    assert!(moves_on.iter().all(|l| !l.4), "the word is not split across the strip: {moves_on:?}");
+    assert!(
+        moves_on.iter().any(|l| l.0 >= 150.0 - 0.01 && l.1 < 1.0),
+        "the wider word is laid out below the object: {moves_on:?}"
+    );
+    assert!(
+        moves_on.iter().all(|l| !l.4),
+        "the word is not split across the strip: {moves_on:?}"
+    );
 }
 
 /// The words after a break are words of their own: their advances are not counted in the word
@@ -947,8 +1462,14 @@ fn the_words_after_a_break_are_not_counted_in_the_word_before_it() {
         word_cluster(para::ClKind::Text, -100.0, true),
     ];
     let widths = para::word_widths(&clusters, &[]);
-    assert_eq!(widths[0], 20.0, "the word after the break must not hold up the word before it");
-    assert_eq!(widths[1], 10.0, "the word that ends at the break is a word of its own");
+    assert_eq!(
+        widths[0], 20.0,
+        "the word after the break must not hold up the word before it"
+    );
+    assert_eq!(
+        widths[1], 10.0,
+        "the word that ends at the break is a word of its own"
+    );
     assert_eq!(widths[2], -100.0);
 }
 
@@ -961,7 +1482,11 @@ fn a_word_whose_advances_alternate_is_measured_by_its_sum() {
     // points at a time.
     let mut clusters = Vec::new();
     for i in 0..1_000 {
-        clusters.push(word_cluster(para::ClKind::Text, if i % 2 == 0 { 1000.0 } else { -999.0 }, false));
+        clusters.push(word_cluster(
+            para::ClKind::Text,
+            if i % 2 == 0 { 1000.0 } else { -999.0 },
+            false,
+        ));
     }
     clusters.push(word_cluster(para::ClKind::Text, 0.0, true));
     let widths = para::word_widths(&clusters, &[]);
@@ -993,14 +1518,20 @@ fn a_word_is_measured_by_the_sum_of_its_advances() {
     // A deterministic spread of advances, spaces, breaks and hyphenation points.
     let mut seed = 0x2545_f491_4f6c_dd1du64;
     let mut next = move || {
-        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         (seed >> 33) as i32
     };
     for _ in 0..2_000 {
         let n = 1 + next().unsigned_abs() as usize % 40;
         let clusters: Vec<para::Cluster> = (0..n)
             .map(|_| {
-                let kind = if next() % 7 == 0 { para::ClKind::Space } else { para::ClKind::Text };
+                let kind = if next() % 7 == 0 {
+                    para::ClKind::Space
+                } else {
+                    para::ClKind::Text
+                };
                 word_cluster(kind, (next() % 4000) as f32 / 100.0 - 20.0, next() % 3 == 0)
             })
             .collect();
@@ -1019,7 +1550,10 @@ fn a_word_is_measured_by_the_sum_of_its_advances() {
             // the order it is added in. The difference is far below the tenth of a point the
             // comparison that uses the width allows.
             let scan = scan(&clusters, &hyph, c0);
-            assert!((width - scan).abs() < 0.001, "the word at cluster {c0} of {clusters:?} is {width}, the scan says {scan}");
+            assert!(
+                (width - scan).abs() < 0.001,
+                "the word at cluster {c0} of {clusters:?} is {width}, the scan says {scan}"
+            );
         }
     }
 }
@@ -1037,11 +1571,25 @@ fn long_word_with_alternating_advances_beside_a_float(n: usize) -> Document {
     p.runs = (0..n.div_ceil(block))
         .map(|i| ew_doc::Run {
             len: block.min(n - i * block),
-            props: ew_doc::CharProps { spacing: Some(if i % 2 == 0 { 50.0 } else { -50.0 }), ..Default::default() },
+            props: ew_doc::CharProps {
+                spacing: Some(if i % 2 == 0 { 50.0 } else { -50.0 }),
+                ..Default::default()
+            },
         })
         .collect();
-    let f = Float { wrap: Wrap::Square, h_rel: Anchor::Column, v_rel: Anchor::Paragraph, dist: 9.0, ..Default::default() };
-    d.insert_object(&Pos::body(0, 0), rect_shape(144.0, 100.0, f), &Default::default()).unwrap();
+    let f = Float {
+        wrap: Wrap::Square,
+        h_rel: Anchor::Column,
+        v_rel: Anchor::Paragraph,
+        dist: 9.0,
+        ..Default::default()
+    };
+    d.insert_object(
+        &Pos::body(0, 0),
+        rect_shape(144.0, 100.0, f),
+        &Default::default(),
+    )
+    .unwrap();
     d
 }
 
@@ -1049,9 +1597,16 @@ fn long_word_with_alternating_advances_beside_a_float(n: usize) -> Document {
 /// whether it would fit the full line must not walk the word again for every line it takes.
 #[test]
 fn a_word_with_alternating_advances_lays_out_in_linear_time() {
-    let (t1, tk, ratio) = layout_time_ratio(long_word_with_alternating_advances_beside_a_float, 50_000, &LayoutOptions::default());
+    let (t1, tk, ratio) = layout_time_ratio(
+        long_word_with_alternating_advances_beside_a_float,
+        50_000,
+        &LayoutOptions::default(),
+    );
     eprintln!("t(n) {t1:.4} s, t(8n) {tk:.4} s, ratio {ratio:.1}");
-    assert!(ratio < 24.0, "8x the word took {ratio:.1}x the time ({t1:.4} s → {tk:.4} s): not linear");
+    assert!(
+        ratio < 24.0,
+        "8x the word took {ratio:.1}x the time ({t1:.4} s → {tk:.4} s): not linear"
+    );
 }
 
 #[test]
@@ -1063,20 +1618,29 @@ fn hidden_separators_with_automatic_hyphenation_lay_out_in_linear_time() {
         d.settings.auto_hyphenation = true;
         for k in 0..n {
             let at = 12 * k + 11;
-            d.format_range(&Pos::body(0, at), &Pos::body(0, at + 1), &|c| c.hidden = Some(true)).unwrap();
+            d.format_range(&Pos::body(0, at), &Pos::body(0, at + 1), &|c| {
+                c.hidden = Some(true)
+            })
+            .unwrap();
         }
         d
     };
     let (t1, tk, ratio) = layout_time_ratio(doc, 800, &LayoutOptions::default());
     eprintln!("t(n) {t1:.4} s, t(8n) {tk:.4} s, ratio {ratio:.1}");
-    assert!(ratio < 24.0, "8x the text took {ratio:.1}x the time ({t1:.4} s → {tk:.4} s): not linear");
+    assert!(
+        ratio < 24.0,
+        "8x the text took {ratio:.1}x the time ({t1:.4} s → {tk:.4} s): not linear"
+    );
 }
 
 /// n one-line paragraphs, each starting a page.
 fn page_break_paragraphs(n: usize) -> Document {
     let mut d = Document::from_text(&"hello\n".repeat(n));
     for i in 0..n {
-        d.para_mut(StoryRef::Body, &Path::top(i)).unwrap().props.page_break_before = Some(true);
+        d.para_mut(StoryRef::Body, &Path::top(i))
+            .unwrap()
+            .props
+            .page_break_before = Some(true);
     }
     d
 }
@@ -1087,9 +1651,13 @@ fn page_break_paragraphs(n: usize) -> Document {
 /// scans: a two-megabyte file took half a minute before the first page was drawn.
 #[test]
 fn a_document_of_many_paragraphs_lays_out_in_linear_time() {
-    let (t1, tk, ratio) = layout_time_ratio(page_break_paragraphs, 2_500, &LayoutOptions::default());
+    let (t1, tk, ratio) =
+        layout_time_ratio(page_break_paragraphs, 2_500, &LayoutOptions::default());
     eprintln!("t(n) {t1:.4} s, t(8n) {tk:.4} s, ratio {ratio:.1}");
-    assert!(ratio < 24.0, "8x the paragraphs took {ratio:.1}x the time ({t1:.4} s → {tk:.4} s): not linear");
+    assert!(
+        ratio < 24.0,
+        "8x the paragraphs took {ratio:.1}x the time ({t1:.4} s → {tk:.4} s): not linear"
+    );
 }
 
 #[test]
@@ -1108,42 +1676,56 @@ fn many_hidden_float_anchors_lay_out_in_linear_time() {
             dist_bottom: 9.0,
             ..Default::default()
         };
-        let shape = InlineObject::Shape {
+        let shape = ew_doc::shape::Legacy {
             kind: ew_doc::para::ShapeKind::Rectangle,
-            w: 20.0,
-            h: 20.0,
-            fill: None,
-            stroke: None,
             stroke_width: 1.0,
-            float,
-            story: None,
-            freeform: None,
-            effects: Default::default(),
-            extra: Default::default(),
-        };
+            ..Default::default()
+        }
+        .into_object(20.0, 20.0, float, None);
         let obj = ew_doc::para::OBJ.to_string();
         let mut p = ew_doc::Paragraph::with_text("Text ", Default::default());
         p.text.push_str(&obj.repeat(n));
         p.objects = vec![shape; n];
-        p.runs = std::iter::once(ew_doc::Run { len: 5, props: Default::default() })
-            .chain((0..n).map(|i| ew_doc::Run {
-                len: obj.len(),
-                props: ew_doc::CharProps { hidden: Some(true), bold: Some(i % 2 == 0), ..Default::default() },
-            }))
-            .collect();
+        p.runs = std::iter::once(ew_doc::Run {
+            len: 5,
+            props: Default::default(),
+        })
+        .chain((0..n).map(|i| ew_doc::Run {
+            len: obj.len(),
+            props: ew_doc::CharProps {
+                hidden: Some(true),
+                bold: Some(i % 2 == 0),
+                ..Default::default()
+            },
+        }))
+        .collect();
         let mut d = Document::from_text("");
         d.body = vec![ew_doc::para_block(p)];
         d
     };
     // Correct first: hidden anchors place no shape, shown ones do.
     let shapes = |show_hidden: bool| {
-        let l = layout(&doc(50), &mut LayoutCache::new(), &LayoutOptions { show_hidden, ..Default::default() });
-        l.pages.iter().flat_map(|p| p.items.iter()).filter(|i| matches!(i, Placed::Shape { .. })).count()
+        let l = layout(
+            &doc(50),
+            &mut LayoutCache::new(),
+            &LayoutOptions {
+                show_hidden,
+                ..Default::default()
+            },
+        );
+        l.pages
+            .iter()
+            .flat_map(|p| p.items.iter())
+            .filter(|i| matches!(i, Placed::Shape { .. }))
+            .count()
     };
     assert_eq!((shapes(false), shapes(true)), (0, 50));
     let (t1, tk, ratio) = layout_time_ratio(doc, 10_000, &LayoutOptions::default());
     eprintln!("t(n) {t1:.4} s, t(8n) {tk:.4} s, ratio {ratio:.1}");
-    assert!(ratio < 24.0, "8x the anchors took {ratio:.1}x the time ({t1:.4} s → {tk:.4} s): not linear");
+    assert!(
+        ratio < 24.0,
+        "8x the anchors took {ratio:.1}x the time ({t1:.4} s → {tk:.4} s): not linear"
+    );
 }
 
 #[test]
@@ -1165,17 +1747,33 @@ fn fragmented_hidden_text_lays_out_like_the_visible_text() {
         let at = text.len();
         text.push('é');
         let n = d.para(StoryRef::Body, &Path::top(0)).unwrap().len();
-        let bold = ew_doc::CharProps { bold: Some(i % 2 == 0), ..Default::default() };
-        d.insert_text(&Pos::body(0, n), &c.to_string(), &bold).unwrap();
-        let hidden = ew_doc::CharProps { hidden: Some(true), bold: Some(i % 2 == 1), ..Default::default() };
+        let bold = ew_doc::CharProps {
+            bold: Some(i % 2 == 0),
+            ..Default::default()
+        };
+        d.insert_text(&Pos::body(0, n), &c.to_string(), &bold)
+            .unwrap();
+        let hidden = ew_doc::CharProps {
+            hidden: Some(true),
+            bold: Some(i % 2 == 1),
+            ..Default::default()
+        };
         d.insert_text(&Pos::body(0, at), "é", &hidden).unwrap();
         let n = plain.para(StoryRef::Body, &Path::top(0)).unwrap().len();
-        plain.insert_text(&Pos::body(0, n), &c.to_string(), &bold).unwrap();
+        plain
+            .insert_text(&Pos::body(0, n), &c.to_string(), &bold)
+            .unwrap();
     }
     assert_eq!(d.para(StoryRef::Body, &Path::top(0)).unwrap().text, text);
-    assert_eq!(plain.para(StoryRef::Body, &Path::top(0)).unwrap().text, words);
+    assert_eq!(
+        plain.para(StoryRef::Body, &Path::top(0)).unwrap().text,
+        words
+    );
     for doc in [&mut d, &mut plain] {
-        doc.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 0), &|p| p.indent_right = Some(468.0 - 90.0)).unwrap();
+        doc.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 0), &|p| {
+            p.indent_right = Some(468.0 - 90.0)
+        })
+        .unwrap();
     }
     // Line starts and hyphenation points, as paragraph offsets.
     let shape = |d: &Document| {
@@ -1184,18 +1782,35 @@ fn fragmented_hidden_text_lays_out_like_the_visible_text() {
             .pages
             .iter()
             .flat_map(|p| p.items.iter())
-            .filter_map(|i| if let Placed::Lines { para, .. } = i { Some(para.clone()) } else { None })
+            .filter_map(|i| {
+                if let Placed::Lines { para, .. } = i {
+                    Some(para.clone())
+                } else {
+                    None
+                }
+            })
             .collect();
         let para = &paras[0];
-        let starts: Vec<usize> = para.lines.iter().map(|l| para.clusters.get(l.c0).map_or(usize::MAX, |c| c.start)).collect();
-        let hyph: Vec<usize> = para.hyph_after.iter().map(|k| para.clusters[*k as usize].end).collect();
+        let starts: Vec<usize> = para
+            .lines
+            .iter()
+            .map(|l| para.clusters.get(l.c0).map_or(usize::MAX, |c| c.start))
+            .collect();
+        let hyph: Vec<usize> = para
+            .hyph_after
+            .iter()
+            .map(|k| para.clusters[*k as usize].end)
+            .collect();
         (starts, hyph)
     };
     let (starts, hyph) = shape(&plain);
     assert!(starts.len() > 5 && !hyph.is_empty(), "{starts:?} {hyph:?}");
     // Mapped to the fragmented paragraph: a line starts after the previous visible char (with the
     // hidden one that follows it, which takes no room), a hyphen point is after its char.
-    let want_starts: Vec<usize> = starts.iter().map(|s| if *s == 0 { 0 } else { kept[s - 1] + 1 }).collect();
+    let want_starts: Vec<usize> = starts
+        .iter()
+        .map(|s| if *s == 0 { 0 } else { kept[s - 1] + 1 })
+        .collect();
     let want_hyph: Vec<usize> = hyph.iter().map(|e| kept[e - 1] + 1).collect();
     assert_eq!(shape(&d), (want_starts, want_hyph));
 }
@@ -1205,8 +1820,17 @@ fn automatic_hyphenation_sees_only_the_text_laid_out() {
     // Paragraph-text ends of the clusters after which a line may end with a hyphen.
     let hyph_ends = |d: &Document, opts: &LayoutOptions| {
         let l = layout(d, &mut LayoutCache::new(), opts);
-        let Some(Placed::Lines { para, .. }) = l.pages[0].items.iter().find(|i| matches!(i, Placed::Lines { .. })) else { panic!() };
-        para.hyph_after.iter().map(|k| para.clusters[*k as usize].end).collect::<Vec<_>>()
+        let Some(Placed::Lines { para, .. }) = l.pages[0]
+            .items
+            .iter()
+            .find(|i| matches!(i, Placed::Lines { .. }))
+        else {
+            panic!()
+        };
+        para.hyph_after
+            .iter()
+            .map(|k| para.clusters[*k as usize].end)
+            .collect::<Vec<_>>()
     };
     let doc = |text: &str| {
         let mut d = Document::from_text(text);
@@ -1222,27 +1846,53 @@ fn automatic_hyphenation_sees_only_the_text_laid_out() {
         // Hidden text and a tracked deletion together.
         ("accXeptYable", 7..8, 3..4, "acceptable"),
     ];
-    let hidden_opts = LayoutOptions { hide_deleted: true, ..Default::default() };
+    let hidden_opts = LayoutOptions {
+        hide_deleted: true,
+        ..Default::default()
+    };
     for (text, hidden, deleted, visible) in cases {
         let mut d = doc(text);
-        d.format_range(&Pos::body(0, hidden.start), &Pos::body(0, hidden.end), &|c| c.hidden = Some(true)).unwrap();
+        d.format_range(
+            &Pos::body(0, hidden.start),
+            &Pos::body(0, hidden.end),
+            &|c| c.hidden = Some(true),
+        )
+        .unwrap();
         if !deleted.is_empty() {
-            d.format_range(&Pos::body(0, deleted.start), &Pos::body(0, deleted.end), &|c| c.del = Some(0)).unwrap();
+            d.format_range(
+                &Pos::body(0, deleted.start),
+                &Pos::body(0, deleted.end),
+                &|c| c.del = Some(0),
+            )
+            .unwrap();
         }
         // The same points as the visible text alone, at the matching paragraph offsets.
-        let kept: Vec<usize> = (0..text.len()).filter(|i| !hidden.contains(i) && !deleted.contains(i)).collect();
-        let want: Vec<usize> = hyph_ends(&doc(visible), &hidden_opts).iter().map(|e| kept[e - 1] + 1).collect();
+        let kept: Vec<usize> = (0..text.len())
+            .filter(|i| !hidden.contains(i) && !deleted.contains(i))
+            .collect();
+        let want: Vec<usize> = hyph_ends(&doc(visible), &hidden_opts)
+            .iter()
+            .map(|e| kept[e - 1] + 1)
+            .collect();
         assert_eq!(hyph_ends(&d, &hidden_opts), want, "{text:?} as {visible:?}");
         // Hidden text shown and markup shown: the whole text is hyphenated as before.
-        let all = LayoutOptions { show_hidden: true, ..Default::default() };
-        assert_eq!(hyph_ends(&d, &all), hyph_ends(&doc(text), &all), "{text:?} shown");
+        let all = LayoutOptions {
+            show_hidden: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            hyph_ends(&d, &all),
+            hyph_ends(&doc(text), &all),
+            "{text:?} shown"
+        );
     }
 }
 
 #[test]
 fn page_break_char_starts_new_page() {
     let mut d = Document::from_text("one");
-    d.insert_text(&Pos::body(0, 3), "\u{000C}", &Default::default()).unwrap();
+    d.insert_text(&Pos::body(0, 3), "\u{000C}", &Default::default())
+        .unwrap();
     let l = lay(&d);
     assert_eq!(l.pages.len(), 2);
 }
@@ -1260,20 +1910,37 @@ fn legacy_form_fields_are_drawn() {
         code: false,
         form: form.into(),
     };
-    let check_box = |state: &str| format!(r#"<w:ffData><w:name w:val="Box"/><w:checkBox><w:sizeAuto/>{state}</w:checkBox></w:ffData>"#);
+    let check_box = |state: &str| {
+        format!(
+            r#"<w:ffData><w:name w:val="Box"/><w:checkBox><w:sizeAuto/>{state}</w:checkBox></w:ffData>"#
+        )
+    };
     let draws_of = |o: InlineObject| {
         let mut d = Document::from_text("ab");
-        d.insert_object(&Pos::body(0, 1), o, &Default::default()).unwrap();
+        d.insert_object(&Pos::body(0, 1), o, &Default::default())
+            .unwrap();
         let l = lay(&d);
-        let b_x = l.caret(&Pos::body(0, 1 + ew_doc::para::OBJ.len_utf8())).unwrap().x;
+        let b_x = l
+            .caret(&Pos::body(0, 1 + ew_doc::para::OBJ.len_utf8()))
+            .unwrap()
+            .x;
         let a_x = l.caret(&Pos::body(0, 1)).unwrap().x;
-        (display::page_display(&d, &l.pages[0], &display::DisplayOptions::default()), b_x - a_x)
+        (
+            display::page_display(&d, &l.pages[0], &display::DisplayOptions::default()),
+            b_x - a_x,
+        )
     };
     let squares = |items: &[display::Draw]| -> Vec<ew_geom::Rect> {
         items
             .iter()
             .filter_map(|i| {
-                if let display::Draw::Shape { rect, kind: ew_doc::para::ShapeKind::Rectangle, stroke: Some(_), .. } = i {
+                if let display::Draw::Shape {
+                    rect,
+                    kind: ew_doc::para::ShapeKind::Rectangle,
+                    stroke: Some(_),
+                    ..
+                } = i
+                {
                     Some(*rect)
                 } else {
                     None
@@ -1287,14 +1954,43 @@ fn legacy_form_fields_are_drawn() {
     let (items, room) = draws_of(field(&check_box(r#"<w:default w:val="0"/>"#)));
     let sq = squares(&items);
     assert_eq!(sq.len(), 1, "one square: {items:?}");
-    assert!((sq[0].w - sq[0].h).abs() < 0.01 && (room - sq[0].w - 2.0 * display::CHECK_BOX_INSET).abs() < 0.01, "{:?} in {room}", sq[0]);
-    assert!(sq[0].w > 8.0 && sq[0].w < 14.0, "about the line's height: {}", sq[0].w);
+    assert!(
+        (sq[0].w - sq[0].h).abs() < 0.01
+            && (room - sq[0].w - 2.0 * display::CHECK_BOX_INSET).abs() < 0.01,
+        "{:?} in {room}",
+        sq[0]
+    );
+    assert!(
+        sq[0].w > 8.0 && sq[0].w < 14.0,
+        "about the line's height: {}",
+        sq[0].w
+    );
     assert_eq!(diagonals(&items), 0, "unchecked");
-    assert_eq!(diagonals(&draws_of(field(&check_box(r#"<w:default w:val="1"/>"#))).0), 2, "checked by default");
-    assert_eq!(diagonals(&draws_of(field(&check_box(r#"<w:default w:val="1"/><w:checked w:val="0"/>"#))).0), 0, "w:checked wins");
+    assert_eq!(
+        diagonals(&draws_of(field(&check_box(r#"<w:default w:val="1"/>"#))).0),
+        2,
+        "checked by default"
+    );
+    assert_eq!(
+        diagonals(
+            &draws_of(field(&check_box(
+                r#"<w:default w:val="1"/><w:checked w:val="0"/>"#
+            )))
+            .0
+        ),
+        0,
+        "w:checked wins"
+    );
     // An explicit size: 20 pt is about twice the 10-11 pt text's square.
-    let (big, _) = draws_of(field(&check_box(r#"<w:size w:val="40"/><w:default w:val="0"/>"#)));
-    assert!(squares(&big)[0].w > sq[0].w * 1.6, "{:?} vs {:?}", squares(&big), sq);
+    let (big, _) = draws_of(field(&check_box(
+        r#"<w:size w:val="40"/><w:default w:val="0"/>"#,
+    )));
+    assert!(
+        squares(&big)[0].w > sq[0].w * 1.6,
+        "{:?} vs {:?}",
+        squares(&big),
+        sq
+    );
     // A drop-down shows its selected entry.
     let dd = InlineObject::Field {
         instr: "FORMDROPDOWN".into(),
@@ -1305,7 +2001,16 @@ fn legacy_form_fields_are_drawn() {
         form: r#"<w:ffData><w:name w:val="List"/><w:ddList><w:result w:val="1"/><w:listEntry w:val="Alpha"/><w:listEntry w:val="Beta"/></w:ddList></w:ffData>"#.into(),
     };
     let (items, _) = draws_of(dd);
-    let text: String = items.iter().filter_map(|i| if let display::Draw::Glyphs { text, .. } = i { Some(text.as_str()) } else { None }).collect();
+    let text: String = items
+        .iter()
+        .filter_map(|i| {
+            if let display::Draw::Glyphs { text, .. } = i {
+                Some(text.as_str())
+            } else {
+                None
+            }
+        })
+        .collect();
     assert!(text.contains("Beta") && !text.contains("Alpha"), "{text}");
 }
 
@@ -1321,7 +2026,13 @@ fn a_missing_roman_font_is_drawn_as_word_draws_it() {
         let p = d.para_mut(StoryRef::Body, &Path::top(0)).unwrap();
         p.runs[0].props.font = Some("No Such Brand Font".into());
         let l = lay(&d);
-        let Some(Placed::Lines { para, .. }) = l.pages[0].items.iter().find(|i| matches!(i, Placed::Lines { .. })) else { panic!("no text") };
+        let Some(Placed::Lines { para, .. }) = l.pages[0]
+            .items
+            .iter()
+            .find(|i| matches!(i, Placed::Lines { .. }))
+        else {
+            panic!("no text")
+        };
         let first = para.clusters.first().expect("a cluster");
         para.styles[first.style as usize].face
     };
@@ -1339,9 +2050,18 @@ fn a_missing_roman_font_with_its_own_substitute_keeps_it() {
     let p = d.para_mut(StoryRef::Body, &Path::top(0)).unwrap();
     p.runs[0].props.font = Some("Times New Roman".into());
     let l = lay(&d);
-    let Some(Placed::Lines { para, .. }) = l.pages[0].items.iter().find(|i| matches!(i, Placed::Lines { .. })) else { panic!("no text") };
+    let Some(Placed::Lines { para, .. }) = l.pages[0]
+        .items
+        .iter()
+        .find(|i| matches!(i, Placed::Lines { .. }))
+    else {
+        panic!("no text")
+    };
     let first = para.clusters.first().expect("a cluster");
-    assert_eq!(para.styles[first.style as usize].face, ew_fonts::word::resolve("Times New Roman", false, false).face);
+    assert_eq!(
+        para.styles[first.style as usize].face,
+        ew_fonts::word::resolve("Times New Roman", false, false).face
+    );
 }
 
 #[test]
@@ -1353,13 +2073,20 @@ fn an_empty_section_mark_stays_on_a_full_page() {
     let pages = |carries_section: bool| {
         let lines: Vec<String> = (1..=200).map(|i| format!("Line {i}")).collect();
         let d = Document::from_text(&lines.join("\n"));
-        let one_page = lay(&d).pages[0].items.iter().filter(|i| matches!(i, Placed::Lines { .. })).count();
+        let one_page = lay(&d).pages[0]
+            .items
+            .iter()
+            .filter(|i| matches!(i, Placed::Lines { .. }))
+            .count();
         let mut d = Document::from_text(&format!("{}\n\nNext", lines[..one_page].join("\n")));
         let mark = d.para_mut(StoryRef::Body, &Path::top(one_page)).unwrap();
         if carries_section {
             mark.section = Some(Box::new(SectionProps::default()));
         } else {
-            d.para_mut(StoryRef::Body, &Path::top(one_page + 1)).unwrap().props.page_break_before = Some(true);
+            d.para_mut(StoryRef::Body, &Path::top(one_page + 1))
+                .unwrap()
+                .props
+                .page_break_before = Some(true);
         }
         lay(&d).pages.len()
     };
@@ -1373,10 +2100,14 @@ fn a_bookmark_after_a_page_break_takes_no_line() {
     // there): the bookmark takes no room, so "After" starts at the top of page 2, as in Word.
     let top_of_after = |bookmark: bool| {
         let mut d = Document::from_text("Before\nAfter");
-        d.insert_text(&Pos::body(0, 6), "\u{000C}", &Default::default()).unwrap();
+        d.insert_text(&Pos::body(0, 6), "\u{000C}", &Default::default())
+            .unwrap();
         if bookmark {
-            let mark = InlineObject::BookmarkStart { name: "_Toc1".into() };
-            d.insert_object(&Pos::body(0, 7), mark, &Default::default()).unwrap();
+            let mark = InlineObject::BookmarkStart {
+                name: "_Toc1".into(),
+            };
+            d.insert_object(&Pos::body(0, 7), mark, &Default::default())
+                .unwrap();
         }
         let l = lay(&d);
         let page = l.pages.last().unwrap();
@@ -1398,16 +2129,24 @@ fn a_page_break_then_a_new_page_makes_one_page() {
     let doc = |section_on_break: bool| {
         let mut d = Document::from_text("Before\n\u{000C}\nAfter");
         if section_on_break {
-            d.para_mut(StoryRef::Body, &Path::top(1)).unwrap().section = Some(Box::new(SectionProps::default()));
+            d.para_mut(StoryRef::Body, &Path::top(1)).unwrap().section =
+                Some(Box::new(SectionProps::default()));
         } else {
-            d.para_mut(StoryRef::Body, &Path::top(2)).unwrap().props.page_break_before = Some(true);
+            d.para_mut(StoryRef::Body, &Path::top(2))
+                .unwrap()
+                .props
+                .page_break_before = Some(true);
         }
         d
     };
     for section_on_break in [false, true] {
         let l = lay(&doc(section_on_break));
         let firsts: Vec<u32> = l.pages.iter().map(|p| p.first_block).collect();
-        assert_eq!(l.pages.len(), 2, "section break on the page break: {section_on_break}; pages start at blocks {firsts:?}");
+        assert_eq!(
+            l.pages.len(),
+            2,
+            "section break on the page break: {section_on_break}; pages start at blocks {firsts:?}"
+        );
     }
 }
 
@@ -1423,8 +2162,14 @@ fn page_numbers_can_restart_at_zero() {
 #[test]
 fn center_and_right_alignment() {
     let mut d = Document::from_text("abc\nabc\nabc");
-    d.format_paragraphs(&Pos::body(1, 0), &Pos::body(1, 0), &|p| p.align = Some(Align::Center)).unwrap();
-    d.format_paragraphs(&Pos::body(2, 0), &Pos::body(2, 0), &|p| p.align = Some(Align::Right)).unwrap();
+    d.format_paragraphs(&Pos::body(1, 0), &Pos::body(1, 0), &|p| {
+        p.align = Some(Align::Center)
+    })
+    .unwrap();
+    d.format_paragraphs(&Pos::body(2, 0), &Pos::body(2, 0), &|p| {
+        p.align = Some(Align::Right)
+    })
+    .unwrap();
     let l = lay(&d);
     let x0 = l.caret(&Pos::body(0, 0)).unwrap().x;
     let x1 = l.caret(&Pos::body(1, 0)).unwrap().x;
@@ -1451,21 +2196,48 @@ fn tabs_land_on_default_stops() {
 fn tabs_left_of_the_margin_stay_on_a_default_stop() {
     let x_of = |text: &str, indent: f32, off: usize| {
         let mut d = Document::from_text(text);
-        d.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 0), &|p| p.indent_left = Some(indent)).unwrap();
+        d.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 0), &|p| {
+            p.indent_left = Some(indent)
+        })
+        .unwrap();
         lay(&d).caret(&Pos::body(0, off)).unwrap().x - 72.0
     };
-    assert!((x_of("a\t\tX", -60.0, 3) - -36.0).abs() < 0.5, "second tab from a stop left of the margin: {}", x_of("a\t\tX", -60.0, 3));
-    assert!((x_of("\tX", -72.0, 1) - -72.0).abs() < 0.5, "leading tab on a stop: {}", x_of("\tX", -72.0, 1));
-    assert!((x_of("\tX", -60.0, 1) - -36.0).abs() < 0.5, "leading tab between stops: {}", x_of("\tX", -60.0, 1));
-    assert!((x_of("\t \tX", -60.0, 3) - 0.0).abs() < 0.5, "a space between the tabs: {}", x_of("\t \tX", -60.0, 3));
-    assert!((x_of("a\t\tX", 0.0, 3) - 72.0).abs() < 0.5, "right of the margin: {}", x_of("a\t\tX", 0.0, 3));
+    assert!(
+        (x_of("a\t\tX", -60.0, 3) - -36.0).abs() < 0.5,
+        "second tab from a stop left of the margin: {}",
+        x_of("a\t\tX", -60.0, 3)
+    );
+    assert!(
+        (x_of("\tX", -72.0, 1) - -72.0).abs() < 0.5,
+        "leading tab on a stop: {}",
+        x_of("\tX", -72.0, 1)
+    );
+    assert!(
+        (x_of("\tX", -60.0, 1) - -36.0).abs() < 0.5,
+        "leading tab between stops: {}",
+        x_of("\tX", -60.0, 1)
+    );
+    assert!(
+        (x_of("\t \tX", -60.0, 3) - 0.0).abs() < 0.5,
+        "a space between the tabs: {}",
+        x_of("\t \tX", -60.0, 3)
+    );
+    assert!(
+        (x_of("a\t\tX", 0.0, 3) - 72.0).abs() < 0.5,
+        "right of the margin: {}",
+        x_of("a\t\tX", 0.0, 3)
+    );
 }
 
 #[test]
 fn right_tab_aligns_text_end() {
     let mut d = Document::from_text("left\tright");
     d.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 0), &|p| {
-        p.tabs = Some(vec![ew_doc::props::TabStop { pos: 400.0, align: ew_doc::props::TabAlign::Right, leader: Default::default() }])
+        p.tabs = Some(vec![ew_doc::props::TabStop {
+            pos: 400.0,
+            align: ew_doc::props::TabAlign::Right,
+            leader: Default::default(),
+        }])
     })
     .unwrap();
     let l = lay(&d);
@@ -1480,15 +2252,28 @@ fn ptab_doc(before: &str, after: &str, ptab: InlineObject, indents: (f32, f32)) 
     d.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 0), &|p| {
         p.indent_left = Some(indents.0);
         p.indent_right = Some(indents.1);
-        p.tabs = Some(vec![ew_doc::props::TabStop { pos: 50.0, align: Default::default(), leader: Default::default() }]);
+        p.tabs = Some(vec![ew_doc::props::TabStop {
+            pos: 50.0,
+            align: Default::default(),
+            leader: Default::default(),
+        }]);
     })
     .unwrap();
-    d.insert_object(&Pos::body(0, before.len()), ptab, &Default::default()).unwrap();
+    d.insert_object(&Pos::body(0, before.len()), ptab, &Default::default())
+        .unwrap();
     d
 }
 
-fn ptab(align: ew_doc::para::PTabAlign, relative_to: ew_doc::para::PTabBase, leader: ew_doc::props::TabLeader) -> InlineObject {
-    InlineObject::PositionalTab { align, relative_to, leader }
+fn ptab(
+    align: ew_doc::para::PTabAlign,
+    relative_to: ew_doc::para::PTabBase,
+    leader: ew_doc::props::TabLeader,
+) -> InlineObject {
+    InlineObject::PositionalTab {
+        align,
+        relative_to,
+        leader,
+    }
 }
 
 /// ECMA-376 §17.3.3.23: a right positional tab relative to the margin ends the text after it on
@@ -1497,12 +2282,44 @@ fn ptab(align: ew_doc::para::PTabAlign, relative_to: ew_doc::para::PTabBase, lea
 #[test]
 fn right_positional_tab_ends_text_on_the_right_margin() {
     use ew_doc::para::{PTabAlign, PTabBase};
-    let d = ptab_doc("Left", "Right", ptab(PTabAlign::Right, PTabBase::Margin, ew_doc::props::TabLeader::Dot), (0.0, 36.0));
+    let d = ptab_doc(
+        "Left",
+        "Right",
+        ptab(
+            PTabAlign::Right,
+            PTabBase::Margin,
+            ew_doc::props::TabLeader::Dot,
+        ),
+        (0.0, 36.0),
+    );
     let l = lay(&d);
-    let end = l.caret(&Pos::body(0, d.body[0].as_para().unwrap().len())).unwrap().x;
-    assert!((end - 540.0).abs() < 1.0, "end of the text after the tab: {end}");
-    let para = l.pages[0].items.iter().find_map(|it| if let Placed::Lines { para, .. } = it { Some(para) } else { None }).unwrap();
-    assert!(para.lines[0].leaders.iter().any(|(_, ld)| *ld == ew_doc::props::TabLeader::Dot), "{:?}", para.lines[0].leaders);
+    let end = l
+        .caret(&Pos::body(0, d.body[0].as_para().unwrap().len()))
+        .unwrap()
+        .x;
+    assert!(
+        (end - 540.0).abs() < 1.0,
+        "end of the text after the tab: {end}"
+    );
+    let para = l.pages[0]
+        .items
+        .iter()
+        .find_map(|it| {
+            if let Placed::Lines { para, .. } = it {
+                Some(para)
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    assert!(
+        para.lines[0]
+            .leaders
+            .iter()
+            .any(|(_, ld)| *ld == ew_doc::props::TabLeader::Dot),
+        "{:?}",
+        para.lines[0].leaders
+    );
 }
 
 /// Relative to the indents, a centre positional tab centres the text after it between the left
@@ -1510,12 +2327,31 @@ fn right_positional_tab_ends_text_on_the_right_margin() {
 #[test]
 fn center_positional_tab_relative_to_indents_centres_between_them() {
     use ew_doc::para::{PTabAlign, PTabBase};
-    let d = ptab_doc("a", "Mid", ptab(PTabAlign::Center, PTabBase::Indent, ew_doc::props::TabLeader::None), (36.0, 108.0));
+    let d = ptab_doc(
+        "a",
+        "Mid",
+        ptab(
+            PTabAlign::Center,
+            PTabBase::Indent,
+            ew_doc::props::TabLeader::None,
+        ),
+        (36.0, 108.0),
+    );
     let l = lay(&d);
-    let from = l.caret(&Pos::body(0, 1 + ew_doc::para::OBJ.len_utf8())).unwrap().x;
-    let to = l.caret(&Pos::body(0, d.body[0].as_para().unwrap().len())).unwrap().x;
+    let from = l
+        .caret(&Pos::body(0, 1 + ew_doc::para::OBJ.len_utf8()))
+        .unwrap()
+        .x;
+    let to = l
+        .caret(&Pos::body(0, d.body[0].as_para().unwrap().len()))
+        .unwrap()
+        .x;
     // Indents at 36 and 468 - 108 = 360 from the margin: centre 198, page x 270.
-    assert!(((from + to) / 2.0 - 270.0).abs() < 1.0, "centre of the text after the tab: {}", (from + to) / 2.0);
+    assert!(
+        ((from + to) / 2.0 - 270.0).abs() < 1.0,
+        "centre of the text after the tab: {}",
+        (from + to) / 2.0
+    );
 }
 
 /// Text already past the positional tab's place sends it to the next line, where it goes to
@@ -1524,11 +2360,30 @@ fn center_positional_tab_relative_to_indents_centres_between_them() {
 fn positional_tab_behind_the_text_moves_to_the_next_line() {
     use ew_doc::para::{PTabAlign, PTabBase};
     let before = "word ".repeat(14);
-    let d = ptab_doc(&before, "X", ptab(PTabAlign::Left, PTabBase::Margin, ew_doc::props::TabLeader::None), (0.0, 0.0));
+    let d = ptab_doc(
+        &before,
+        "X",
+        ptab(
+            PTabAlign::Left,
+            PTabBase::Margin,
+            ew_doc::props::TabLeader::None,
+        ),
+        (0.0, 0.0),
+    );
     let l = lay(&d);
     let first = l.caret(&Pos::body(0, 0)).unwrap();
-    let x = l.caret(&Pos::body(0, before.len() + ew_doc::para::OBJ.len_utf8())).unwrap();
-    assert!(x.top > first.top + 1.0, "X on the next line: {} vs {}", x.top, first.top);
+    let x = l
+        .caret(&Pos::body(
+            0,
+            before.len() + ew_doc::para::OBJ.len_utf8(),
+        ))
+        .unwrap();
+    assert!(
+        x.top > first.top + 1.0,
+        "X on the next line: {} vs {}",
+        x.top,
+        first.top
+    );
     assert!((x.x - 72.0).abs() < 0.5, "X at the left margin: {}", x.x);
 }
 
@@ -1537,18 +2392,51 @@ fn positional_tab_behind_the_text_moves_to_the_next_line() {
 #[test]
 fn positional_tab_after_only_a_bookmark_stays_on_its_line() {
     use ew_doc::para::{PTabAlign, PTabBase};
-    let mut d = ptab_doc("", "X", ptab(PTabAlign::Left, PTabBase::Margin, ew_doc::props::TabLeader::None), (36.0, 0.0));
-    d.insert_object(&Pos::body(0, 0), InlineObject::BookmarkStart { name: "top".into() }, &Default::default()).unwrap();
+    let mut d = ptab_doc(
+        "",
+        "X",
+        ptab(
+            PTabAlign::Left,
+            PTabBase::Margin,
+            ew_doc::props::TabLeader::None,
+        ),
+        (36.0, 0.0),
+    );
+    d.insert_object(
+        &Pos::body(0, 0),
+        InlineObject::BookmarkStart { name: "top".into() },
+        &Default::default(),
+    )
+    .unwrap();
     let l = lay(&d);
-    let para = l.pages[0].items.iter().find_map(|it| if let Placed::Lines { para, .. } = it { Some(para) } else { None }).unwrap();
+    let para = l.pages[0]
+        .items
+        .iter()
+        .find_map(|it| {
+            if let Placed::Lines { para, .. } = it {
+                Some(para)
+            } else {
+                None
+            }
+        })
+        .unwrap();
     assert_eq!(para.lines.len(), 1);
-    let x = l.caret(&Pos::body(0, 2 * ew_doc::para::OBJ.len_utf8())).unwrap().x;
+    let x = l
+        .caret(&Pos::body(0, 2 * ew_doc::para::OBJ.len_utf8()))
+        .unwrap()
+        .x;
     assert!((x - 108.0).abs() < 0.5, "X at the indent: {x}");
 }
 
 #[test]
 fn narrow_cells_keep_their_width() {
-    let mut p = ew_doc::Paragraph::with_text("WW", ew_doc::CharProps { size: Some(6.0), ..Default::default() });
+    let mut p = ew_doc::Paragraph::with_text(
+        "WW",
+        ew_doc::CharProps {
+            size: Some(6.0),
+            ..Default::default()
+        },
+    );
     p.props.space_before = Some(0.0);
     p.props.space_after = Some(0.0);
     let mut d = Document::new();
@@ -1580,7 +2468,10 @@ fn narrow_cells_keep_their_width() {
                 _ => None,
             })
             .unwrap();
-        assert_eq!(lines, expected_lines, "cell width {width}, text width {advance}");
+        assert_eq!(
+            lines, expected_lines,
+            "cell width {width}, text width {advance}"
+        );
     }
 }
 
@@ -1599,22 +2490,44 @@ fn right_tab_whose_text_does_not_fit_moves_to_the_next_line_with_it() {
                 let mut d = Document::from_text(&text);
                 d.settings.default_tab = 100.0;
                 d.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 0), &|p| {
-                    p.tabs = Some(vec![TabStop { pos, align: TabAlign::Right, leader: TabLeader::Dot }])
+                    p.tabs = Some(vec![TabStop {
+                        pos,
+                        align: TabAlign::Right,
+                        leader: TabLeader::Dot,
+                    }])
                 })
                 .unwrap();
                 let l = lay(&d);
                 let end = l.caret(&Pos::body(0, n)).unwrap().x;
                 // At the stop, or (when the text before the tab already reaches it) right after the text,
                 // inside the margin.
-                assert!(end > 72.0 + pos - 1.0 && end < 541.0, "stop {pos}, {m} words + {r}: number ends at {end}");
-                let Some(para) = l.pages[0].items.iter().find_map(|i| if let Placed::Lines { para, .. } = i { Some(para.clone()) } else { None })
-                else {
+                assert!(
+                    end > 72.0 + pos - 1.0 && end < 541.0,
+                    "stop {pos}, {m} words + {r}: number ends at {end}"
+                );
+                let Some(para) = l.pages[0].items.iter().find_map(|i| {
+                    if let Placed::Lines { para, .. } = i {
+                        Some(para.clone())
+                    } else {
+                        None
+                    }
+                }) else {
                     panic!("no lines")
                 };
                 let tab = n - 3;
-                let line = para.lines.iter().find(|l| l.c0 <= tab && tab < l.c1).unwrap();
-                assert!(line.c1 >= n, "stop {pos}, {m} words + {r}: the tab and its number are on different lines");
-                assert!(line.leaders.iter().any(|(k, _)| *k == tab), "stop {pos}, {m} words + {r}: no leader");
+                let line = para
+                    .lines
+                    .iter()
+                    .find(|l| l.c0 <= tab && tab < l.c1)
+                    .unwrap();
+                assert!(
+                    line.c1 >= n,
+                    "stop {pos}, {m} words + {r}: the tab and its number are on different lines"
+                );
+                assert!(
+                    line.leaders.iter().any(|(k, _)| *k == tab),
+                    "stop {pos}, {m} words + {r}: no leader"
+                );
             }
         }
     }
@@ -1630,17 +2543,40 @@ fn left_tab_past_the_column_edge_fills_the_next_line() {
     let text = "Name\tPage";
     let mut d = Document::from_text(text);
     d.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 0), &|p| {
-        p.tabs = Some(vec![TabStop { pos: 500.0, align: TabAlign::Left, leader: TabLeader::None }])
+        p.tabs = Some(vec![TabStop {
+            pos: 500.0,
+            align: TabAlign::Left,
+            leader: TabLeader::None,
+        }])
     })
     .unwrap();
     let l = lay(&d);
-    let Some(para) = l.pages[0].items.iter().find_map(|i| if let Placed::Lines { para, .. } = i { Some(para.clone()) } else { None }) else {
+    let Some(para) = l.pages[0].items.iter().find_map(|i| {
+        if let Placed::Lines { para, .. } = i {
+            Some(para.clone())
+        } else {
+            None
+        }
+    }) else {
         panic!("no lines")
     };
-    assert_eq!(para.lines.len(), 3, "{:?}", para.lines.iter().map(|l| (l.c0, l.c1)).collect::<Vec<_>>());
+    assert_eq!(
+        para.lines.len(),
+        3,
+        "{:?}",
+        para.lines.iter().map(|l| (l.c0, l.c1)).collect::<Vec<_>>()
+    );
     let page = l.caret(&Pos::body(0, 5)).unwrap();
-    assert!((page.x - 72.0).abs() < 0.5, "the text after the tab starts at the indent: {}", page.x);
-    assert!(para.lines[2].c0 == 5, "on the third line: {:?}", para.lines.iter().map(|l| (l.c0, l.c1)).collect::<Vec<_>>());
+    assert!(
+        (page.x - 72.0).abs() < 0.5,
+        "the text after the tab starts at the indent: {}",
+        page.x
+    );
+    assert!(
+        para.lines[2].c0 == 5,
+        "on the third line: {:?}",
+        para.lines.iter().map(|l| (l.c0, l.c1)).collect::<Vec<_>>()
+    );
 }
 
 /// A bookmark before such a tab is not text: the tab does not wrap away from it, and the
@@ -1651,19 +2587,37 @@ fn a_bookmark_before_a_left_tab_past_the_right_indent_is_not_a_line() {
     let lines = |mark: bool| {
         let mut d = Document::from_text("\tPage");
         d.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 0), &|p| {
-            p.tabs = Some(vec![TabStop { pos: 500.0, align: TabAlign::Left, leader: TabLeader::None }])
+            p.tabs = Some(vec![TabStop {
+                pos: 500.0,
+                align: TabAlign::Left,
+                leader: TabLeader::None,
+            }])
         })
         .unwrap();
         if mark {
-            d.insert_object(&Pos::body(0, 0), InlineObject::BookmarkStart { name: "top".into() }, &Default::default()).unwrap();
+            d.insert_object(
+                &Pos::body(0, 0),
+                InlineObject::BookmarkStart { name: "top".into() },
+                &Default::default(),
+            )
+            .unwrap();
         }
         let l = lay(&d);
-        let Some(para) = l.pages[0].items.iter().find_map(|i| if let Placed::Lines { para, .. } = i { Some(para.clone()) } else { None }) else {
+        let Some(para) = l.pages[0].items.iter().find_map(|i| {
+            if let Placed::Lines { para, .. } = i {
+                Some(para.clone())
+            } else {
+                None
+            }
+        }) else {
             panic!("no lines")
         };
         // The lines' clusters, not counting the bookmark's.
         let m = usize::from(mark);
-        para.lines.iter().map(|l| (l.c0.saturating_sub(m), l.c1 - m)).collect::<Vec<_>>()
+        para.lines
+            .iter()
+            .map(|l| (l.c0.saturating_sub(m), l.c1 - m))
+            .collect::<Vec<_>>()
     };
     assert_eq!(lines(true), lines(false));
 }
@@ -1679,34 +2633,67 @@ fn a_bookmark_is_no_line_break_opportunity() {
         d.last_section.page_w = d.last_section.margin_left + d.last_section.margin_right + 30.0;
         // From the end, so the offsets stay those of "Oremus".
         for (n, &at) in marks.iter().enumerate().rev() {
-            let mark = InlineObject::BookmarkStart { name: format!("b{n}") };
-            d.insert_object(&Pos::body(0, at), mark, &Default::default()).unwrap();
+            let mark = InlineObject::BookmarkStart {
+                name: format!("b{n}"),
+            };
+            d.insert_object(&Pos::body(0, at), mark, &Default::default())
+                .unwrap();
         }
         let l = lay(&d);
-        let Some(para) = l.pages[0].items.iter().find_map(|i| if let Placed::Lines { para, .. } = i { Some(para.clone()) } else { None }) else {
+        let Some(para) = l.pages[0].items.iter().find_map(|i| {
+            if let Placed::Lines { para, .. } = i {
+                Some(para.clone())
+            } else {
+                None
+            }
+        }) else {
             panic!("no lines")
         };
         para.lines
             .iter()
-            .map(|l| para.clusters.get(l.c0..l.c1).map_or(0, |cs| cs.iter().filter(|c| c.kind != para::ClKind::Marker).count()))
+            .map(|l| {
+                para.clusters.get(l.c0..l.c1).map_or(0, |cs| {
+                    cs.iter().filter(|c| c.kind != para::ClKind::Marker).count()
+                })
+            })
             .collect::<Vec<_>>()
     };
     let plain = lines(&[]);
-    assert!(plain.len() > 1, "the word is meant to break inside: {plain:?}");
-    assert_eq!(lines(&[0, 0]), plain, "two bookmarks before the word leave no line of their own");
-    assert_eq!(lines(&[3]), plain, "a bookmark inside the word is no place to wrap");
+    assert!(
+        plain.len() > 1,
+        "the word is meant to break inside: {plain:?}"
+    );
+    assert_eq!(
+        lines(&[0, 0]),
+        plain,
+        "two bookmarks before the word leave no line of their own"
+    );
+    assert_eq!(
+        lines(&[3]),
+        plain,
+        "a bookmark inside the word is no place to wrap"
+    );
 }
 
 #[test]
 fn lists_get_labels_and_indent() {
     let mut d = Document::from_text("one\ntwo\nthree");
     let id = d.numbering_mut().add_list(ew_doc::ListKind::Numbered);
-    d.format_paragraphs(&Pos::body(0, 0), &Pos::body(2, 5), &|p| p.numbering = Some(ew_doc::props::NumRef { num: id, level: 0 })).unwrap();
+    d.format_paragraphs(&Pos::body(0, 0), &Pos::body(2, 5), &|p| {
+        p.numbering = Some(ew_doc::props::NumRef { num: id, level: 0 })
+    })
+    .unwrap();
     let l = lay(&d);
     let labels: Vec<String> = l.pages[0]
         .items
         .iter()
-        .filter_map(|it| if let Placed::Lines { para, .. } = it { para.label.as_ref().map(|x| x.text.clone()) } else { None })
+        .filter_map(|it| {
+            if let Placed::Lines { para, .. } = it {
+                para.label.as_ref().map(|x| x.text.clone())
+            } else {
+                None
+            }
+        })
         .collect();
     assert_eq!(labels, vec!["1.", "2.", "3."]);
     let x = l.caret(&Pos::body(0, 0)).unwrap().x;
@@ -1729,15 +2716,32 @@ fn break_only_list_has_no_label() {
             .iter()
             .flat_map(|p| &p.items)
             .filter_map(|it| {
-                let Placed::Lines { path, para, .. } = it else { return None };
-                Some((path.clone(), para.label.as_ref().map(|label| label.text.clone())))
+                let Placed::Lines { path, para, .. } = it else {
+                    return None;
+                };
+                Some((
+                    path.clone(),
+                    para.label.as_ref().map(|label| label.text.clone()),
+                ))
             })
             .collect();
-        let label = |n| Some(if kind == ListKind::Numbered { format!("{n}.") } else { "•".to_string() });
+        let label = |n| {
+            Some(if kind == ListKind::Numbered {
+                format!("{n}.")
+            } else {
+                "•".to_string()
+            })
+        };
         // Word hides the break's label but counts it; a plain empty item still has a label.
         assert_eq!(
             labels,
-            vec![(Path::top(0), label(1)), (Path::top(1), None), (Path::top(2), label(3)), (Path::top(3), label(4)), (Path::top(4), label(5)),],
+            vec![
+                (Path::top(0), label(1)),
+                (Path::top(1), None),
+                (Path::top(2), label(3)),
+                (Path::top(3), label(4)),
+                (Path::top(4), label(5)),
+            ],
             "{kind:?}"
         );
     }
@@ -1762,9 +2766,15 @@ fn empty_list_paragraph_with_a_hidden_mark_counts_but_shows_nothing() {
         .unwrap();
         if let Some(item) = hidden {
             if !item.is_empty() {
-                d.format_range(&Pos::body(1, 0), &Pos::body(1, item.len()), &|c| c.hidden = Some(true)).unwrap();
+                d.format_range(&Pos::body(1, 0), &Pos::body(1, item.len()), &|c| {
+                    c.hidden = Some(true)
+                })
+                .unwrap();
             }
-            d.para_mut(StoryRef::Body, &Path::top(1)).unwrap().mark.hidden = Some(true);
+            d.para_mut(StoryRef::Body, &Path::top(1))
+                .unwrap()
+                .mark
+                .hidden = Some(true);
         }
         if in_cell {
             let mut table = Table::new(1, 1, 400.0);
@@ -1774,13 +2784,22 @@ fn empty_list_paragraph_with_a_hidden_mark_counts_but_shows_nothing() {
         d
     };
     let laid = |d: &Document, show_hidden: bool| {
-        let l = layout(d, &mut LayoutCache::new(), &LayoutOptions { show_hidden, ..Default::default() });
+        let l = layout(
+            d,
+            &mut LayoutCache::new(),
+            &LayoutOptions {
+                show_hidden,
+                ..Default::default()
+            },
+        );
         let lines: Vec<(Option<String>, f32)> = l
             .pages
             .iter()
             .flat_map(|p| &p.items)
             .filter_map(|it| match it {
-                Placed::Lines { para, y, .. } => Some((para.label.as_ref().map(|label| label.text.clone()), *y)),
+                Placed::Lines { para, y, .. } => {
+                    Some((para.label.as_ref().map(|label| label.text.clone()), *y))
+                }
                 _ => None,
             })
             .collect();
@@ -1790,14 +2809,30 @@ fn empty_list_paragraph_with_a_hidden_mark_counts_but_shows_nothing() {
         let case = format!("item={item:?} in_cell={in_cell}");
         let shown = laid(&doc(Some(item), in_cell), false);
         let labels: Vec<_> = shown.iter().map(|(label, _)| label.as_deref()).collect();
-        assert_eq!(labels, vec![Some("1."), None, Some("3."), Some("4.")], "{case}");
+        assert_eq!(
+            labels,
+            vec![Some("1."), None, Some("3."), Some("4.")],
+            "{case}"
+        );
         let plain = laid(&doc(None, in_cell), false);
-        assert!((shown[2].1 - plain[1].1).abs() < 0.01, "{case}: Beta at {} instead of {}", shown[2].1, plain[1].1);
+        assert!(
+            (shown[2].1 - plain[1].1).abs() < 0.01,
+            "{case}: Beta at {} instead of {}",
+            shown[2].1,
+            plain[1].1
+        );
         // Shown hidden text brings the paragraph and its number back.
         let all = laid(&doc(Some(item), in_cell), true);
         let labels: Vec<_> = all.iter().map(|(label, _)| label.as_deref()).collect();
-        assert_eq!(labels, vec![Some("1."), Some("2."), Some("3."), Some("4.")], "{case}");
-        assert!(all[2].1 > plain[1].1 + 5.0, "{case}: the shown paragraph takes its line");
+        assert_eq!(
+            labels,
+            vec![Some("1."), Some("2."), Some("3."), Some("4.")],
+            "{case}"
+        );
+        assert!(
+            all[2].1 > plain[1].1 + 5.0,
+            "{case}: the shown paragraph takes its line"
+        );
     }
 }
 
@@ -1807,14 +2842,19 @@ fn a_numbered_heading_opening_with_a_page_break_takes_its_number_along() {
     // number on the next page with the text, not alone at the bottom of the first.
     let mut d = Document::from_text("Before\n\u{000C}Heading");
     let id = d.numbering_mut().add_list(ew_doc::ListKind::Numbered);
-    d.format_paragraphs(&Pos::body(1, 0), &Pos::body(1, 1), &|p| p.numbering = Some(ew_doc::props::NumRef { num: id, level: 0 })).unwrap();
+    d.format_paragraphs(&Pos::body(1, 0), &Pos::body(1, 1), &|p| {
+        p.numbering = Some(ew_doc::props::NumRef { num: id, level: 0 })
+    })
+    .unwrap();
     let l = lay(&d);
     let label_pages: Vec<usize> = l
         .pages
         .iter()
         .enumerate()
         .filter(|(_, pg)| {
-            flat(display::page_display(&d, pg, &Default::default())).iter().any(|x| matches!(x, display::Draw::Glyphs { text, .. } if text == "1."))
+            flat(display::page_display(&d, pg, &Default::default()))
+                .iter()
+                .any(|x| matches!(x, display::Draw::Glyphs { text, .. } if text == "1."))
         })
         .map(|(i, _)| i)
         .collect();
@@ -1833,23 +2873,41 @@ fn russian_letter_list_labels_draw_cyrillic() {
             l.text = "%1)".into();
         }
     }
-    d.format_paragraphs(&Pos::body(0, 0), &Pos::body(2, 3), &|p| p.numbering = Some(ew_doc::props::NumRef { num: id, level: 0 })).unwrap();
+    d.format_paragraphs(&Pos::body(0, 0), &Pos::body(2, 3), &|p| {
+        p.numbering = Some(ew_doc::props::NumRef { num: id, level: 0 })
+    })
+    .unwrap();
     let l = lay(&d);
     let labels: Vec<(String, bool)> = l.pages[0]
         .items
         .iter()
-        .filter_map(|it| if let Placed::Lines { para, .. } = it { Some(para) } else { None })
+        .filter_map(|it| {
+            if let Placed::Lines { para, .. } = it {
+                Some(para)
+            } else {
+                None
+            }
+        })
         .filter_map(|pl| {
             let lab = pl.label.as_ref()?;
             let drawn = lab.runs.iter().all(|r| {
                 let face = &pl.styles[r.style as usize].face;
                 let gids: Vec<u32> = lab.glyphs[r.glyphs.clone()].iter().map(|g| g.gid).collect();
-                r.text.chars().all(|c| gids.contains(&face.glyph_for(c)) && face.glyph_for(c) != 0)
+                r.text
+                    .chars()
+                    .all(|c| gids.contains(&face.glyph_for(c)) && face.glyph_for(c) != 0)
             });
             Some((lab.text.clone(), drawn))
         })
         .collect();
-    assert_eq!(labels, [("а)".to_string(), true), ("б)".to_string(), true), ("в)".to_string(), true)]);
+    assert_eq!(
+        labels,
+        [
+            ("а)".to_string(), true),
+            ("б)".to_string(), true),
+            ("в)".to_string(), true)
+        ]
+    );
 }
 
 #[test]
@@ -1864,13 +2922,22 @@ fn chinese_counting_list_labels_and_their_font_runs() {
             l.text = "%1、".into();
         }
     }
-    d.format_paragraphs(&Pos::body(0, 0), &Pos::body(2, 3), &|p| p.numbering = Some(ew_doc::props::NumRef { num: id, level: 0 })).unwrap();
+    d.format_paragraphs(&Pos::body(0, 0), &Pos::body(2, 3), &|p| {
+        p.numbering = Some(ew_doc::props::NumRef { num: id, level: 0 })
+    })
+    .unwrap();
     let labels = |d: &Document| -> Vec<(String, Vec<(String, bool)>)> {
         let l = lay(d);
         l.pages[0]
             .items
             .iter()
-            .filter_map(|it| if let Placed::Lines { para, .. } = it { Some(para.clone()) } else { None })
+            .filter_map(|it| {
+                if let Placed::Lines { para, .. } = it {
+                    Some(para.clone())
+                } else {
+                    None
+                }
+            })
             .filter_map(|pl| {
                 let lab = pl.label.clone()?;
                 // Every run draws glyphs of its own face.
@@ -1879,8 +2946,12 @@ fn chinese_counting_list_labels_and_their_font_runs() {
                     .iter()
                     .map(|r| {
                         let face = &pl.styles[r.style as usize].face;
-                        let gids: Vec<u32> = lab.glyphs[r.glyphs.clone()].iter().map(|g| g.gid).collect();
-                        (r.text.clone(), r.text.chars().all(|c| gids.contains(&face.glyph_for(c))))
+                        let gids: Vec<u32> =
+                            lab.glyphs[r.glyphs.clone()].iter().map(|g| g.gid).collect();
+                        (
+                            r.text.clone(),
+                            r.text.chars().all(|c| gids.contains(&face.glyph_for(c))),
+                        )
                     })
                     .collect();
                 Some((lab.text, runs))
@@ -1888,7 +2959,10 @@ fn chinese_counting_list_labels_and_their_font_runs() {
             .collect()
     };
     let got = labels(&d);
-    assert_eq!(got.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>(), ["一、", "二、", "三、"]);
+    assert_eq!(
+        got.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>(),
+        ["一、", "二、", "三、"]
+    );
     // A decimal label next to a CJK comma mixes faces when the Latin face lacks the comma.
     for a in &mut d.numbering_mut().abstracts {
         if let Some(l) = a.levels.first_mut() {
@@ -1896,7 +2970,10 @@ fn chinese_counting_list_labels_and_their_font_runs() {
         }
     }
     for (text, runs) in labels(&d).into_iter().chain(got) {
-        assert_eq!(runs.iter().map(|(t, _)| t.as_str()).collect::<String>(), text);
+        assert_eq!(
+            runs.iter().map(|(t, _)| t.as_str()).collect::<String>(),
+            text
+        );
         assert!(runs.iter().all(|(_, own)| *own), "{text}: {runs:?}");
     }
 }
@@ -1905,15 +2982,30 @@ fn chinese_counting_list_labels_and_their_font_runs() {
 fn symbol_font_bullet_without_the_font_draws_a_bullet() {
     // Word's default bullet: U+F0B7 in Symbol.
     let mut d = Document::from_text("one");
-    let id = d.numbering_mut().add_list(ew_doc::ListKind::BulletChar('\u{F0B7}'));
+    let id = d
+        .numbering_mut()
+        .add_list(ew_doc::ListKind::BulletChar('\u{F0B7}'));
     for a in &mut d.numbering_mut().abstracts {
         if let Some(l) = a.levels.first_mut() {
             l.chr.font = Some("Symbol".into());
         }
     }
-    d.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 0), &|p| p.numbering = Some(ew_doc::props::NumRef { num: id, level: 0 })).unwrap();
+    d.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 0), &|p| {
+        p.numbering = Some(ew_doc::props::NumRef { num: id, level: 0 })
+    })
+    .unwrap();
     let l = lay(&d);
-    let label = l.pages[0].items.iter().find_map(|it| if let Placed::Lines { para, .. } = it { para.label.clone() } else { None }).unwrap();
+    let label = l.pages[0]
+        .items
+        .iter()
+        .find_map(|it| {
+            if let Placed::Lines { para, .. } = it {
+                para.label.clone()
+            } else {
+                None
+            }
+        })
+        .unwrap();
     // The label reads as the Unicode bullet (drawn from a real Symbol font where one is installed).
     assert_eq!(label.text, "\u{2022}");
     assert_eq!(label.glyphs.len(), 1);
@@ -1924,18 +3016,34 @@ fn symbol_font_bullet_without_the_font_draws_a_bullet() {
 fn bullet_first_line(label_font: Option<&str>) -> (f32, f32, f32, f32) {
     let mut d = Document::from_text("one");
     if let Some(label_font) = label_font {
-        let id = d.numbering_mut().add_list(ew_doc::ListKind::BulletChar('\u{F0B7}'));
+        let id = d
+            .numbering_mut()
+            .add_list(ew_doc::ListKind::BulletChar('\u{F0B7}'));
         for a in &mut d.numbering_mut().abstracts {
             if let Some(l) = a.levels.first_mut() {
                 l.chr.font = Some(label_font.into());
             }
         }
-        d.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 0), &|p| p.numbering = Some(ew_doc::props::NumRef { num: id, level: 0 })).unwrap();
+        d.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 0), &|p| {
+            p.numbering = Some(ew_doc::props::NumRef { num: id, level: 0 })
+        })
+        .unwrap();
     }
     let l = lay(&d);
-    let Some(Placed::Lines { para, .. }) = l.pages[0].items.iter().find(|i| matches!(i, Placed::Lines { .. })) else { panic!("no text") };
+    let Some(Placed::Lines { para, .. }) = l.pages[0]
+        .items
+        .iter()
+        .find(|i| matches!(i, Placed::Lines { .. }))
+    else {
+        panic!("no text")
+    };
     let size = para.styles.iter().map(|s| s.size).fold(0.0f32, f32::max);
-    (para.label.as_ref().map_or(0.0, |lab| lab.ascent), size, para.lines[0].height, para.lines[0].text_asc)
+    (
+        para.label.as_ref().map_or(0.0, |lab| lab.ascent),
+        size,
+        para.lines[0].height,
+        para.lines[0].text_asc,
+    )
 }
 
 #[test]
@@ -1952,24 +3060,45 @@ fn a_symbol_bullet_sizes_its_line_by_the_symbol_font() {
     // The line is the text's own height plus the bullet's extra ascent, unscaled.
     let (_, _, plain, _) = bullet_first_line(None);
     let extra = ascent - text_asc;
-    assert!(extra > 0.0, "Symbol's ascent {ascent} is above the text's {text_asc}");
-    assert!((height - (plain + extra)).abs() < 0.01, "{height} vs {plain} + {extra}");
+    assert!(
+        extra > 0.0,
+        "Symbol's ascent {ascent} is above the text's {text_asc}"
+    );
+    assert!(
+        (height - (plain + extra)).abs() < 0.01,
+        "{height} vs {plain} + {extra}"
+    );
 }
 
 #[test]
 fn a_pcl6_symbol_bullet_sizes_its_line_as_symbol() {
     // `Symbol (PCL6)` is drawn with Symbol: an installed Symbol gives both their own face's height,
     // a missing one gives both Symbol's.
-    assert_eq!(bullet_first_line(Some("Symbol (PCL6)")), bullet_first_line(Some("Symbol")));
+    assert_eq!(
+        bullet_first_line(Some("Symbol (PCL6)")),
+        bullet_first_line(Some("Symbol"))
+    );
 }
 
 #[test]
 fn pcl6_symbol_draws_greater_equal() {
     let mut d = Document::from_text("\u{F0B3}");
-    d.format_range(&Pos::body(0, 0), &Pos::body(0, 3), &|c| c.font = Some("Symbol (PCL6)".into())).unwrap();
+    d.format_range(&Pos::body(0, 0), &Pos::body(0, 3), &|c| {
+        c.font = Some("Symbol (PCL6)".into())
+    })
+    .unwrap();
     let l = lay(&d);
     let items = display::page_display(&d, &l.pages[0], &display::DisplayOptions::default());
-    let text: String = items.iter().filter_map(|i| if let display::Draw::Glyphs { text, .. } = i { Some(text.as_str()) } else { None }).collect();
+    let text: String = items
+        .iter()
+        .filter_map(|i| {
+            if let display::Draw::Glyphs { text, .. } = i {
+                Some(text.as_str())
+            } else {
+                None
+            }
+        })
+        .collect();
     assert_eq!(text, "≥");
     assert_eq!(d.plain_text(StoryRef::Body), "\u{F0B3}");
 }
@@ -1986,9 +3115,22 @@ fn private_use_bullet_no_font_draws_shows_the_levels_default_bullet() {
             l.chr.font = Some("EasyWriter Missing Font 1683".into());
         }
     }
-    d.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 0), &|p| p.numbering = Some(ew_doc::props::NumRef { num: id, level: 1 })).unwrap();
+    d.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 0), &|p| {
+        p.numbering = Some(ew_doc::props::NumRef { num: id, level: 1 })
+    })
+    .unwrap();
     let l = lay(&d);
-    let label = l.pages[0].items.iter().find_map(|it| if let Placed::Lines { para, .. } = it { para.label.clone() } else { None }).unwrap();
+    let label = l.pages[0]
+        .items
+        .iter()
+        .find_map(|it| {
+            if let Placed::Lines { para, .. } = it {
+                para.label.clone()
+            } else {
+                None
+            }
+        })
+        .unwrap();
     assert_eq!(label.text, "\u{25CB}");
     assert_eq!(label.glyphs.len(), 1);
 }
@@ -1998,10 +3140,22 @@ fn wingdings_text_draws_and_reads_as_its_unicode_symbols() {
     // Word stores symbol-font text both ways: plain codes ("J" = smiley) and private-use codes
     // (U+F0FC = check mark, what `w:sym` writes).
     let mut d = Document::from_text("Hi J\u{F0FC} ok");
-    d.format_range(&Pos::body(0, 3), &Pos::body(0, 7), &|c| c.font = Some("Wingdings".into())).unwrap();
+    d.format_range(&Pos::body(0, 3), &Pos::body(0, 7), &|c| {
+        c.font = Some("Wingdings".into())
+    })
+    .unwrap();
     let l = lay(&d);
     let items = display::page_display(&d, &l.pages[0], &display::DisplayOptions::default());
-    let text: String = items.iter().filter_map(|i| if let display::Draw::Glyphs { text, .. } = i { Some(text.as_str()) } else { None }).collect();
+    let text: String = items
+        .iter()
+        .filter_map(|i| {
+            if let display::Draw::Glyphs { text, .. } = i {
+                Some(text.as_str())
+            } else {
+                None
+            }
+        })
+        .collect();
     assert_eq!(text, "Hi \u{263A}\u{2713} ok");
     // The stored text is unchanged.
     assert_eq!(d.plain_text(StoryRef::Body), "Hi J\u{F0FC} ok");
@@ -2010,15 +3164,24 @@ fn wingdings_text_draws_and_reads_as_its_unicode_symbols() {
     if ew_fonts::word::resolve("Wingdings", false, false).substituted {
         for want in ['\u{263A}', '\u{2713}'] {
             let run = items.iter().find_map(|i| match i {
-                display::Draw::Glyphs { face, glyphs, text, .. } if text.contains(want) => Some((*face, glyphs.clone())),
+                display::Draw::Glyphs {
+                    face, glyphs, text, ..
+                } if text.contains(want) => Some((*face, glyphs.clone())),
                 _ => None,
             });
-            let Some((face, glyphs)) = run else { panic!("no run for {want}") };
+            let Some((face, glyphs)) = run else {
+                panic!("no run for {want}")
+            };
             if face.covers(want) {
                 assert!(glyphs.iter().any(|g| g.0 == face.glyph_for(want)), "{want}");
             } else {
                 // No installed face has it (a bare CI machine): never the letter J's glyph.
-                assert!(!glyphs.iter().any(|g| g.0 != 0 && g.0 == face.glyph_for('J')), "{want}");
+                assert!(
+                    !glyphs
+                        .iter()
+                        .any(|g| g.0 != 0 && g.0 == face.glyph_for('J')),
+                    "{want}"
+                );
             }
         }
     }
@@ -2028,15 +3191,27 @@ fn wingdings_text_draws_and_reads_as_its_unicode_symbols() {
 fn tables_lay_out_cells() {
     let mut d = Document::from_text("before\nafter");
     let mut t = Table::new(2, 3, 468.0);
-    t.rows[0].cells[1].blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text("cell text", Default::default()))];
-    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t)).unwrap();
+    t.rows[0].cells[1].blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+        "cell text",
+        Default::default(),
+    ))];
+    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t))
+        .unwrap();
     let l = lay(&d);
-    let pos = Pos { story: StoryRef::Body, path: Path(vec![1, 0, 1, 0]), off: 0 };
+    let pos = Pos {
+        story: StoryRef::Body,
+        path: Path(vec![1, 0, 1, 0]),
+        off: 0,
+    };
     let c = l.caret(&pos).unwrap();
     assert!(c.x > 72.0 + 150.0 && c.x < 72.0 + 170.0, "{c:?}");
     let after = l.caret(&Pos::body(2, 0)).unwrap();
     assert!(after.top > c.top + 20.0);
-    let rules = l.pages[0].items.iter().filter(|i| matches!(i, Placed::Rule { .. })).count();
+    let rules = l.pages[0]
+        .items
+        .iter()
+        .filter(|i| matches!(i, Placed::Rule { .. }))
+        .count();
     assert!(rules >= 12, "rules {rules}");
     assert!(l.cell_at(0, c.x, c.top + 2.0).is_some());
 }
@@ -2049,16 +3224,33 @@ fn a_vertical_merge_lays_out_as_one_cell() {
     let mut t = Table::new(3, 2, 468.0);
     t.rows[0].cells[0].props.vmerge = ew_doc::props::VMerge::Restart;
     t.rows[1].cells[0].props.vmerge = ew_doc::props::VMerge::Continue;
-    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t)).unwrap();
+    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t))
+        .unwrap();
     let l = lay(&d);
     let cells: Vec<_> = l.pages[0]
         .items
         .iter()
-        .filter_map(|i| if let Placed::Cell { rect, row, cell: 0, covered, .. } = i { Some((*row, *rect, *covered)) } else { None })
+        .filter_map(|i| {
+            if let Placed::Cell {
+                rect,
+                row,
+                cell: 0,
+                covered,
+                ..
+            } = i
+            {
+                Some((*row, *rect, *covered))
+            } else {
+                None
+            }
+        })
         .collect();
     let (r0, r1) = (cells[0].1, cells[1].1);
     assert!(!cells[0].2 && cells[1].2 && !cells[2].2, "{cells:?}");
-    assert!((r0.bottom() - r1.bottom()).abs() < 0.01 && r0.h > r1.h * 1.9, "{r0:?} {r1:?}");
+    assert!(
+        (r0.bottom() - r1.bottom()).abs() < 0.01 && r0.h > r1.h * 1.9,
+        "{r0:?} {r1:?}"
+    );
     // The lower half of the merge hits the restart cell (row 0), not the continuation row.
     let hit = l.cell_at(0, r1.x + 5.0, r1.y + r1.h / 2.0).unwrap();
     assert_eq!((hit.2, hit.3), (0, 0));
@@ -2068,19 +3260,30 @@ fn a_vertical_merge_lays_out_as_one_cell() {
 fn turned_table(dir: TextDirection, text: &str, row: Option<f32>) -> Document {
     let mut d = Document::from_text("before\nafter");
     let mut t = Table::new(1, 3, 468.0);
-    t.rows[0].cells[0].blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text("plain", Default::default()))];
-    t.rows[0].cells[1].blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(text, Default::default()))];
+    t.rows[0].cells[0].blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+        "plain",
+        Default::default(),
+    ))];
+    t.rows[0].cells[1].blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+        text,
+        Default::default(),
+    ))];
     t.rows[0].cells[1].props.text_direction = dir;
     if let Some(h) = row {
         t.rows[0].props.height = Some(h);
         t.rows[0].props.height_rule = ew_doc::props::HeightRule::Exact;
     }
-    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t)).unwrap();
+    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t))
+        .unwrap();
     d
 }
 
 fn turned_lines(l: &DocLayout) -> &Placed {
-    l.pages[0].items.iter().find(|it| matches!(it, Placed::Lines { path, .. } if path.0 == [1, 0, 1, 0])).unwrap()
+    l.pages[0]
+        .items
+        .iter()
+        .find(|it| matches!(it, Placed::Lines { path, .. } if path.0 == [1, 0, 1, 0]))
+        .unwrap()
 }
 
 /// Table Layout › Text Direction (#226): turned cell text runs along the cell's height, the row
@@ -2091,36 +3294,87 @@ fn turned_cell_text_runs_down_the_cell() {
     let d = turned_table(TextDirection::Down, text, None);
     let l = lay(&d);
     let it = turned_lines(&l);
-    assert!(matches!(it, Placed::Lines { turn: TextDirection::Down, l0: 0, l1: 1, .. }), "one unwrapped line: {it:?}");
+    assert!(
+        matches!(
+            it,
+            Placed::Lines {
+                turn: TextDirection::Down,
+                l0: 0,
+                l1: 1,
+                ..
+            }
+        ),
+        "one unwrapped line: {it:?}"
+    );
     let b = it.turned_bounds().unwrap();
     // Tall and narrow, against the cell's right edge (cell 2 spans x 228..384, 5.4pt margins).
     assert!(b.h > 60.0 && b.w < 20.0, "{b:?}");
-    assert!((b.right() - (72.0 + 312.0 - 5.4)).abs() < 1.0 && b.x > 72.0 + 156.0, "{b:?}");
+    assert!(
+        (b.right() - (72.0 + 312.0 - 5.4)).abs() < 1.0 && b.x > 72.0 + 156.0,
+        "{b:?}"
+    );
     // The row grew to hold the text: the next paragraph starts below it.
     let after = l.caret(&Pos::body(2, 0)).unwrap();
     assert!(after.top > b.bottom(), "{after:?} vs {b:?}");
-    let cell = l.pages[0].items.iter().find_map(|i| if let Placed::Cell { rect, cell: 1, .. } = i { Some(*rect) } else { None }).unwrap();
+    let cell = l.pages[0]
+        .items
+        .iter()
+        .find_map(|i| {
+            if let Placed::Cell { rect, cell: 1, .. } = i {
+                Some(*rect)
+            } else {
+                None
+            }
+        })
+        .unwrap();
     assert!(cell.h >= b.h, "{cell:?}");
     // The caret lies across the page and moves down as the text goes on.
-    let pos = |off| Pos { story: StoryRef::Body, path: Path(vec![1, 0, 1, 0]), off };
+    let pos = |off| Pos {
+        story: StoryRef::Body,
+        path: Path(vec![1, 0, 1, 0]),
+        off,
+    };
     let c0 = l.caret(&pos(0)).unwrap();
     let c1 = l.caret(&pos(text.len())).unwrap();
     assert!(c0.width > 5.0 && c0.height == 0.0, "{c0:?}");
-    assert!((c0.top - b.y).abs() < 1.0 && c1.top > c0.top + 50.0, "{c0:?} {c1:?}");
-    assert!(c0.x >= b.x - 0.5 && c0.x + c0.width <= b.right() + 0.5, "{c0:?} {b:?}");
+    assert!(
+        (c0.top - b.y).abs() < 1.0 && c1.top > c0.top + 50.0,
+        "{c0:?} {c1:?}"
+    );
+    assert!(
+        c0.x >= b.x - 0.5 && c0.x + c0.width <= b.right() + 0.5,
+        "{c0:?} {b:?}"
+    );
     // A click on the turned text lands in it, by how far down the click is.
-    let hit = l.hit(0, b.x + b.w / 2.0, b.y + b.h * 0.6, StoryRef::Body).unwrap();
+    let hit = l
+        .hit(0, b.x + b.w / 2.0, b.y + b.h * 0.6, StoryRef::Body)
+        .unwrap();
     assert_eq!(hit.path, Path(vec![1, 0, 1, 0]));
     assert!(hit.off > 3 && hit.off < text.len(), "{hit:?}");
     // Selection highlights are turned too: tall, inside the text's area.
     let sel = l.selection_rects(&d, &pos(0), &pos(text.len()), 0);
-    assert!(sel.iter().all(|(_, r)| r.h > r.w && r.x >= b.x - 1.0 && r.right() <= b.right() + 1.0), "{sel:?}");
+    assert!(
+        sel.iter()
+            .all(|(_, r)| r.h > r.w && r.x >= b.x - 1.0 && r.right() <= b.right() + 1.0),
+        "{sel:?}"
+    );
     // Drawn in a turned frame.
     let draws = display::page_display(&d, &l.pages[0], &Default::default());
-    let turned = draws.iter().find_map(|x| if let display::Draw::Turned { turn, items, .. } = x { Some((*turn, items)) } else { None });
+    let turned = draws.iter().find_map(|x| {
+        if let display::Draw::Turned { turn, items, .. } = x {
+            Some((*turn, items))
+        } else {
+            None
+        }
+    });
     let (turn, items) = turned.expect("turned draw");
     assert_eq!(turn, TextDirection::Down);
-    assert!(items.iter().any(|x| matches!(x, display::Draw::Glyphs { text, .. } if text.contains("Turned"))), "{items:?}");
+    assert!(
+        items
+            .iter()
+            .any(|x| matches!(x, display::Draw::Glyphs { text, .. } if text.contains("Turned"))),
+        "{items:?}"
+    );
 }
 
 #[test]
@@ -2131,10 +3385,22 @@ fn turned_up_cell_text_reads_bottom_to_top() {
     let b = turned_lines(&l).turned_bounds().unwrap();
     // Against the cell's left edge; the text starts at the bottom and climbs.
     assert!((b.x - (72.0 + 156.0 + 5.4)).abs() < 1.0, "{b:?}");
-    let pos = |off| Pos { story: StoryRef::Body, path: Path(vec![1, 0, 1, 0]), off };
-    let (c0, c1) = (l.caret(&pos(0)).unwrap(), l.caret(&pos(text.len())).unwrap());
-    assert!((c0.top - b.bottom()).abs() < 1.0 && c1.top < c0.top - 50.0, "{c0:?} {c1:?} {b:?}");
-    let hit = l.hit(0, b.x + b.w / 2.0, b.bottom() - 2.0, StoryRef::Body).unwrap();
+    let pos = |off| Pos {
+        story: StoryRef::Body,
+        path: Path(vec![1, 0, 1, 0]),
+        off,
+    };
+    let (c0, c1) = (
+        l.caret(&pos(0)).unwrap(),
+        l.caret(&pos(text.len())).unwrap(),
+    );
+    assert!(
+        (c0.top - b.bottom()).abs() < 1.0 && c1.top < c0.top - 50.0,
+        "{c0:?} {c1:?} {b:?}"
+    );
+    let hit = l
+        .hit(0, b.x + b.w / 2.0, b.bottom() - 2.0, StoryRef::Body)
+        .unwrap();
     assert_eq!((hit.path, hit.off), (Path(vec![1, 0, 1, 0]), 0));
 }
 
@@ -2143,12 +3409,19 @@ fn turned_text_wraps_in_an_exact_row() {
     let d = turned_table(TextDirection::Down, &"word ".repeat(30), Some(72.0));
     let l = lay(&d);
     let it = turned_lines(&l);
-    let lines = if let Placed::Lines { l0, l1, .. } = it { l1 - l0 } else { 0 };
+    let lines = if let Placed::Lines { l0, l1, .. } = it {
+        l1 - l0
+    } else {
+        0
+    };
     assert!(lines > 2, "the text wraps at the row height");
     let b = it.turned_bounds().unwrap();
     assert!(b.h <= 72.0 && b.w > 30.0, "{b:?}");
     let after = l.caret(&Pos::body(2, 0)).unwrap();
-    assert!(after.top < b.y + 72.0 + 30.0, "the row keeps its exact height: {after:?}");
+    assert!(
+        after.top < b.y + 72.0 + 30.0,
+        "the row keeps its exact height: {after:?}"
+    );
 }
 
 #[test]
@@ -2158,11 +3431,17 @@ fn hostile_turned_cells_never_panic() {
         for row in [None, Some(0.5), Some(1e9)] {
             let mut d = turned_table(dir, "", row);
             let l = lay(&d);
-            let _ = l.caret(&Pos { story: StoryRef::Body, path: Path(vec![1, 0, 1, 0]), off: 0 });
+            let _ = l.caret(&Pos {
+                story: StoryRef::Body,
+                path: Path(vec![1, 0, 1, 0]),
+                off: 0,
+            });
             let mut inner = Table::new(1, 1, 20.0);
             inner.rows[0].cells[0].props.text_direction = dir;
             if let Some(Block::Table(t)) = d.body.get_mut(1).map(Arc::make_mut) {
-                t.rows[0].cells[1].blocks.insert(0, Arc::new(Block::Table(inner)));
+                t.rows[0].cells[1]
+                    .blocks
+                    .insert(0, Arc::new(Block::Table(inner)));
             }
             let l = lay(&d);
             for p in &l.pages {
@@ -2170,12 +3449,26 @@ fn hostile_turned_cells_never_panic() {
             }
         }
     }
-    let l = lay(&turned_table(TextDirection::Down, &"long ".repeat(5000), None));
+    let l = lay(&turned_table(
+        TextDirection::Down,
+        &"long ".repeat(5000),
+        None,
+    ));
     assert!(!l.pages.is_empty());
 }
 
 fn rules_on_page0(l: &DocLayout) -> Vec<f32> {
-    l.pages[0].items.iter().filter_map(|i| if let Placed::Rule { border, .. } = i { Some(border.width) } else { None }).collect()
+    l.pages[0]
+        .items
+        .iter()
+        .filter_map(|i| {
+            if let Placed::Rule { border, .. } = i {
+                Some(border.width)
+            } else {
+                None
+            }
+        })
+        .collect()
 }
 
 #[test]
@@ -2188,9 +3481,14 @@ fn table_style_borders_survive_empty_tbl_borders() {
             c.props.borders = Some(Borders::default());
         }
     }
-    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t)).unwrap();
+    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t))
+        .unwrap();
     let l = lay(&d);
-    assert!(rules_on_page0(&l).len() >= 8, "rules {:?}", rules_on_page0(&l));
+    assert!(
+        rules_on_page0(&l).len() >= 8,
+        "rules {:?}",
+        rules_on_page0(&l)
+    );
 }
 
 /// Thick borders meet in closed corners: a horizontal edge starts at the outer side of the
@@ -2202,10 +3500,17 @@ fn table_border_corners_close() {
     let thick = Some(Border::single(3.0));
     for r in &mut t.rows {
         for c in &mut r.cells {
-            c.props.borders = Some(Borders { top: thick, left: thick, bottom: thick, right: thick, ..Borders::default() });
+            c.props.borders = Some(Borders {
+                top: thick,
+                left: thick,
+                bottom: thick,
+                right: thick,
+                ..Borders::default()
+            });
         }
     }
-    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t)).unwrap();
+    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t))
+        .unwrap();
     let l = lay(&d);
     let (mut h_left, mut v_left) = (f32::MAX, f32::MAX);
     for it in &l.pages[0].items {
@@ -2217,7 +3522,10 @@ fn table_border_corners_close() {
             }
         }
     }
-    assert!((h_left - (v_left - 1.5)).abs() < 0.01, "horizontal starts at {h_left}, vertical centre line at {v_left}");
+    assert!(
+        (h_left - (v_left - 1.5)).abs() < 0.01,
+        "horizontal starts at {h_left}, vertical centre line at {v_left}"
+    );
 }
 
 /// A row with `w:gridBefore` starts at the grid column after the skipped ones, not at the first.
@@ -2227,22 +3535,30 @@ fn grid_before_row_starts_after_skipped_columns() {
     let mut t = Table::new(2, 3, 468.0);
     t.rows[1].cells.remove(0);
     t.rows[1].props.grid_before = 1;
-    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t)).unwrap();
+    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t))
+        .unwrap();
     let l = lay(&d);
     let x_of = |r: usize, c: usize| {
         l.pages[0].items.iter().find_map(|i| match i {
-            Placed::Cell { rect, row, cell, .. } if *row == r && *cell == c => Some(rect.x),
+            Placed::Cell {
+                rect, row, cell, ..
+            } if *row == r && *cell == c => Some(rect.x),
             _ => None,
         })
     };
     let (shifted, second) = (x_of(1, 0).unwrap(), x_of(0, 1).unwrap());
-    assert!((shifted - second).abs() < 0.01, "row 1 starts at {shifted}, grid column 1 at {second}");
+    assert!(
+        (shifted - second).abs() < 0.01,
+        "row 1 starts at {shifted}, grid column 1 at {second}"
+    );
 }
 
 /// The area of cell `c` of row `r` of the table on page `page`.
 fn cell_rect(l: &DocLayout, page: usize, r: usize, c: usize) -> Option<ew_geom::Rect> {
     l.pages.get(page)?.items.iter().find_map(|i| match i {
-        Placed::Cell { rect, row, cell, .. } if *row == r && *cell == c => Some(*rect),
+        Placed::Cell {
+            rect, row, cell, ..
+        } if *row == r && *cell == c => Some(*rect),
         _ => None,
     })
 }
@@ -2265,9 +3581,14 @@ fn grid_before_and_after_rows_keep_their_columns_and_merges() {
             c.props.span = span;
             c.props.width = None;
         }
-        row.cells[1] = ew_doc::Cell::with_text("Middle cell, wide enough for a few words on a line.");
+        row.cells[1] =
+            ew_doc::Cell::with_text("Middle cell, wide enough for a few words on a line.");
         row.cells[2].props.span = 2;
-        row.cells[2].props.vmerge = if ri == 0 { ew_doc::props::VMerge::Restart } else { ew_doc::props::VMerge::Continue };
+        row.cells[2].props.vmerge = if ri == 0 {
+            ew_doc::props::VMerge::Restart
+        } else {
+            ew_doc::props::VMerge::Continue
+        };
     }
     // A row without the gap, and one skipping the last column instead.
     t.rows[1].props = Default::default();
@@ -2277,18 +3598,34 @@ fn grid_before_and_after_rows_keep_their_columns_and_merges() {
     t.rows[2].cells[0].props.span = 3;
     t.rows[2].cells[2].props.span = 1;
     let colx = |g: usize| grid[..g].iter().sum::<f32>();
-    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t)).unwrap();
+    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t))
+        .unwrap();
     let l = lay(&d);
     let rect = |r, c| cell_rect(&l, 0, r, c).unwrap();
     let x0 = rect(1, 0).x;
     let middle = rect(0, 1);
-    assert!((rect(0, 0).x - x0 - colx(1)).abs() < 0.01, "row 0 starts at {}", rect(0, 0).x - x0);
-    assert!((middle.x - x0 - colx(3)).abs() < 0.01 && (middle.w - grid[3]).abs() < 0.01, "middle cell {middle:?}");
-    assert!((rect(2, 2).x - x0 - colx(4)).abs() < 0.01 && (rect(2, 2).w - grid[4]).abs() < 0.01, "row 2's last cell {:?}", rect(2, 2));
+    assert!(
+        (rect(0, 0).x - x0 - colx(1)).abs() < 0.01,
+        "row 0 starts at {}",
+        rect(0, 0).x - x0
+    );
+    assert!(
+        (middle.x - x0 - colx(3)).abs() < 0.01 && (middle.w - grid[3]).abs() < 0.01,
+        "middle cell {middle:?}"
+    );
+    assert!(
+        (rect(2, 2).x - x0 - colx(4)).abs() < 0.01 && (rect(2, 2).w - grid[4]).abs() < 0.01,
+        "row 2's last cell {:?}",
+        rect(2, 2)
+    );
     // The merge runs down all three rows.
     let merged = rect(0, 2);
     let rows_h = rect(0, 0).h + rect(1, 0).h + rect(2, 0).h;
-    assert!((merged.h - rows_h).abs() < 0.01, "merged cell {} tall, rows {rows_h}", merged.h);
+    assert!(
+        (merged.h - rows_h).abs() < 0.01,
+        "merged cell {} tall, rows {rows_h}",
+        merged.h
+    );
 }
 
 /// A row's own first and last cell carry the table's outer side borders when it skips the grid
@@ -2299,20 +3636,31 @@ fn skipped_columns_put_the_side_borders_on_the_rows_cells() {
     let mut t = Table::new(3, 3, 468.0);
     t.props.style = None;
     let thick = Some(Border::single(3.0));
-    t.props.borders = Some(Borders { left: thick, right: thick, ..Borders::default() });
+    t.props.borders = Some(Borders {
+        left: thick,
+        right: thick,
+        ..Borders::default()
+    });
     t.rows[1].cells.remove(0);
     t.rows[1].props.grid_before = 1;
     t.rows[2].cells.pop();
     t.rows[2].props.grid_after = 1;
-    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t)).unwrap();
+    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t))
+        .unwrap();
     let l = lay(&d);
     let rect = |r, c| cell_rect(&l, 0, r, c).unwrap();
     let vertical_at = |x: f32, y: f32| {
         l.pages[0].items.iter().any(|i| matches!(i, Placed::Rule { x0, y0, x1, y1, .. } if x0 == x1 && (x0 - x).abs() < 0.01 && *y0 <= y && *y1 >= y))
     };
     let (r1, r2) = (rect(1, 0), rect(2, 1));
-    assert!(vertical_at(r1.x, r1.y + r1.h / 2.0), "no left border at row 1's first cell {r1:?}");
-    assert!(vertical_at(r2.x + r2.w, r2.y + r2.h / 2.0), "no right border at row 2's last cell {r2:?}");
+    assert!(
+        vertical_at(r1.x, r1.y + r1.h / 2.0),
+        "no left border at row 1's first cell {r1:?}"
+    );
+    assert!(
+        vertical_at(r2.x + r2.w, r2.y + r2.h / 2.0),
+        "no right border at row 2's last cell {r2:?}"
+    );
 }
 
 /// AutoFit makes the skipped columns as wide as the row says (`w:wBefore`).
@@ -2329,7 +3677,8 @@ fn autofit_gives_skipped_columns_their_width() {
     t.rows[1].cells.remove(0);
     t.rows[1].props.grid_before = 1;
     t.rows[1].props.w_before = Some(150.0);
-    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t)).unwrap();
+    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t))
+        .unwrap();
     let l = lay(&d);
     let gap = cell_rect(&l, 0, 1, 0).unwrap().x - cell_rect(&l, 0, 0, 0).unwrap().x;
     assert!((gap - 150.0).abs() < 0.01, "skipped column {gap} wide");
@@ -2345,17 +3694,27 @@ fn grid_before_rows_stay_shifted_across_pages() {
         row.cells.remove(0);
         row.props.grid_before = 1;
     }
-    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t)).unwrap();
+    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t))
+        .unwrap();
     let l = lay(&d);
     assert!(l.pages.len() >= 2, "pages {}", l.pages.len());
     let column1 = cell_rect(&l, 0, 0, 1).unwrap().x;
     for (pi, p) in l.pages.iter().enumerate() {
-        assert!(cell_rect(&l, pi, 0, 1).is_some_and(|r| (r.x - column1).abs() < 0.01), "no header on page {pi}");
+        assert!(
+            cell_rect(&l, pi, 0, 1).is_some_and(|r| (r.x - column1).abs() < 0.01),
+            "no header on page {pi}"
+        );
         for i in &p.items {
-            if let Placed::Cell { rect, row, cell: 0, .. } = i
+            if let Placed::Cell {
+                rect, row, cell: 0, ..
+            } = i
                 && *row > 0
             {
-                assert!((rect.x - column1).abs() < 0.01, "row {row} on page {pi} starts at {}", rect.x);
+                assert!(
+                    (rect.x - column1).abs() < 0.01,
+                    "row {row} on page {pi} starts at {}",
+                    rect.x
+                );
             }
         }
     }
@@ -2365,20 +3724,33 @@ fn grid_before_rows_stay_shifted_across_pages() {
 fn table_own_border_overrides_only_that_side() {
     let mut d = Document::from_text("before\nafter");
     let mut t = Table::new(2, 2, 468.0);
-    t.props.borders = Some(Borders { top: Some(Border::single(2.0)), ..Default::default() });
-    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t)).unwrap();
+    t.props.borders = Some(Borders {
+        top: Some(Border::single(2.0)),
+        ..Default::default()
+    });
+    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t))
+        .unwrap();
     let l = lay(&d);
     let w = rules_on_page0(&l);
     assert!(w.contains(&2.0), "own top missing: {w:?}");
-    assert!(w.iter().filter(|x| (**x - 0.5).abs() < 1e-6).count() >= 6, "style sides missing: {w:?}");
+    assert!(
+        w.iter().filter(|x| (**x - 0.5).abs() < 1e-6).count() >= 6,
+        "style sides missing: {w:?}"
+    );
 }
 
 #[test]
 fn table_nil_border_hides_style_side() {
     let mut d = Document::from_text("before\nafter");
     let mut t = Table::new(1, 1, 468.0); // 1×1: no inside edges
-    t.props.borders = Some(Borders::all(Border { style: BorderStyle::None, width: 0.0, color: None, space: 0.0 }));
-    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t)).unwrap();
+    t.props.borders = Some(Borders::all(Border {
+        style: BorderStyle::None,
+        width: 0.0,
+        color: None,
+        space: 0.0,
+    }));
+    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t))
+        .unwrap();
     assert!(rules_on_page0(&lay(&d)).is_empty());
 }
 
@@ -2388,7 +3760,8 @@ fn table_without_style_stays_borderless() {
     let mut t = Table::new(2, 2, 468.0);
     t.props.style = None;
     t.props.borders = Some(Borders::default());
-    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t)).unwrap();
+    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t))
+        .unwrap();
     assert!(rules_on_page0(&lay(&d)).is_empty());
 }
 
@@ -2398,7 +3771,14 @@ fn headers_and_page_fields() {
     let mut hp = ew_doc::Paragraph::new();
     hp.insert_object(
         0,
-        InlineObject::Field { instr: "PAGE".into(), result: String::new(), locked: false, dirty: false, code: false, form: String::new() },
+        InlineObject::Field {
+            instr: "PAGE".into(),
+            result: String::new(),
+            locked: false,
+            dirty: false,
+            code: false,
+            form: String::new(),
+        },
         &Default::default(),
     )
     .unwrap();
@@ -2408,10 +3788,25 @@ fn headers_and_page_fields() {
     assert!(l.pages.len() >= 2);
     for (i, p) in l.pages.iter().enumerate() {
         assert_eq!(p.footer_story, Some(id));
-        let label = p.footer.iter().find_map(|it| if let Placed::Lines { para, .. } = it { Some(para.clusters.len()) } else { None });
+        let label = p.footer.iter().find_map(|it| {
+            if let Placed::Lines { para, .. } = it {
+                Some(para.clusters.len())
+            } else {
+                None
+            }
+        });
         assert!(label.is_some(), "page {i}");
     }
-    let c = l.caret_on(&Pos { story: StoryRef::Part(id), path: Path::top(0), off: 0 }, 1).unwrap();
+    let c = l
+        .caret_on(
+            &Pos {
+                story: StoryRef::Part(id),
+                path: Path::top(0),
+                off: 0,
+            },
+            1,
+        )
+        .unwrap();
     assert_eq!(c.page, 1);
     assert!(c.top > 700.0);
 }
@@ -2429,21 +3824,50 @@ fn caret_after_hanging_spaces_stays_at_the_margin() {
             let pos = if header {
                 let id = d.add_part(ew_doc::PartKind::Header, vec![ew_doc::para_block(p)]);
                 d.last_section.headers.default = Some(id);
-                Pos { story: StoryRef::Part(id), path: Path::top(0), off: text.len() }
+                Pos {
+                    story: StoryRef::Part(id),
+                    path: Path::top(0),
+                    off: text.len(),
+                }
             } else {
                 d.body = vec![ew_doc::para_block(p)];
                 Pos::body(0, text.len())
             };
             let right = d.last_section.page_w - d.last_section.margin_right;
             let l = lay(&d);
-            let items = if header { &l.pages[0].header } else { &l.pages[0].items };
-            let lines = items.iter().find_map(|it| if let Placed::Lines { para, .. } = it { Some(para.lines.len()) } else { None }).unwrap();
+            let items = if header {
+                &l.pages[0].header
+            } else {
+                &l.pages[0].items
+            };
+            let lines = items
+                .iter()
+                .find_map(|it| {
+                    if let Placed::Lines { para, .. } = it {
+                        Some(para.lines.len())
+                    } else {
+                        None
+                    }
+                })
+                .unwrap();
             let c = l.caret(&pos).unwrap();
             let typed = text.ends_with('b');
-            assert_eq!(lines, if typed { 2 } else { 1 }, "header {header}, letter typed {typed}");
-            assert!(c.x <= right + 0.5, "header {header}, letter typed {typed}: caret at {} past the margin at {right}", c.x);
+            assert_eq!(
+                lines,
+                if typed { 2 } else { 1 },
+                "header {header}, letter typed {typed}"
+            );
+            assert!(
+                c.x <= right + 0.5,
+                "header {header}, letter typed {typed}: caret at {} past the margin at {right}",
+                c.x
+            );
             if !typed {
-                assert!(c.x >= right - 0.5, "header {header}: the caret sits at the margin, after the spaces ({})", c.x);
+                assert!(
+                    c.x >= right - 0.5,
+                    "header {header}: the caret sits at the margin, after the spaces ({})",
+                    c.x
+                );
             }
         }
     }
@@ -2452,7 +3876,9 @@ fn caret_after_hanging_spaces_stays_at_the_margin() {
 #[test]
 fn tall_first_page_header_pushes_body_down() {
     let mut d = Document::from_text(&"para\n".repeat(120));
-    let tall: Vec<_> = (0..12).map(|_| ew_doc::para_block(ew_doc::Paragraph::new())).collect();
+    let tall: Vec<_> = (0..12)
+        .map(|_| ew_doc::para_block(ew_doc::Paragraph::new()))
+        .collect();
     let id = d.add_part(ew_doc::PartKind::Header, tall);
     d.last_section.headers.first = Some(id);
     d.last_section.title_page = true;
@@ -2461,7 +3887,10 @@ fn tall_first_page_header_pushes_body_down() {
     assert!(first.top > d.last_section.margin_top + 50.0, "{first:?}");
     // The first paragraph on page 2 (which has no header) sits higher than page 1's first line,
     // whatever the installed fonts do to pagination.
-    let later = (0..120).filter_map(|i| l.caret(&Pos::body(i, 0))).find(|c| c.page == 1).unwrap();
+    let later = (0..120)
+        .filter_map(|i| l.caret(&Pos::body(i, 0)))
+        .find(|c| c.page == 1)
+        .unwrap();
     assert!(later.top < first.top, "{later:?}");
 }
 
@@ -2472,7 +3901,8 @@ fn cache_reuses_unchanged_paragraphs() {
     layout(&d, &mut c, &LayoutOptions::default());
     let misses = c.misses;
     let mut d2 = d.clone();
-    d2.insert_text(&Pos::body(10, 0), "x", &Default::default()).unwrap();
+    d2.insert_text(&Pos::body(10, 0), "x", &Default::default())
+        .unwrap();
     layout(&d2, &mut c, &LayoutOptions::default());
     assert_eq!(c.misses, misses + 1);
 }
@@ -2483,21 +3913,44 @@ fn cache_reuses_unchanged_paragraphs() {
 #[test]
 fn kept_headings_measure_the_next_paragraph_through_the_cache() {
     let mut d = Document::new();
-    let kept = ParaProps { keep_next: Some(true), ..Default::default() };
+    let kept = ParaProps {
+        keep_next: Some(true),
+        ..Default::default()
+    };
     for i in 0..40 {
-        let mut heading = ew_doc::Paragraph::with_text(&format!("Heading {i}"), Default::default());
+        let mut heading =
+            ew_doc::Paragraph::with_text(&format!("Heading {i}"), Default::default());
         heading.props = kept.clone();
         d.body.push(ew_doc::para_block(heading));
         let body = format!("Body text {i} under its heading, long enough to wrap onto a second line in the column. ").repeat(3);
-        d.body.push(ew_doc::para_block(ew_doc::Paragraph::with_text(&body, Default::default())));
+        d.body
+            .push(ew_doc::para_block(ew_doc::Paragraph::with_text(
+                &body,
+                Default::default(),
+            )));
     }
     let mut c = LayoutCache::new();
     let l = layout(&d, &mut c, &LayoutOptions::default());
     assert!(l.pages.len() > 2, "{}", l.pages.len());
     assert_eq!(c.len(), d.body.len(), "one layout per paragraph");
-    assert_eq!(c.misses, d.body.len() as u64, "each paragraph laid out once");
-    let proofed = layout(&d, &mut LayoutCache::new(), &LayoutOptions { proofing: true, ..Default::default() });
-    let starts = |l: &DocLayout| (0..d.body.len()).map(|i| l.caret(&Pos::body(i, 0)).map(|c| (c.page, c.top.to_bits()))).collect::<Vec<_>>();
+    assert_eq!(
+        c.misses,
+        d.body.len() as u64,
+        "each paragraph laid out once"
+    );
+    let proofed = layout(
+        &d,
+        &mut LayoutCache::new(),
+        &LayoutOptions {
+            proofing: true,
+            ..Default::default()
+        },
+    );
+    let starts = |l: &DocLayout| {
+        (0..d.body.len())
+            .map(|i| l.caret(&Pos::body(i, 0)).map(|c| (c.page, c.top.to_bits())))
+            .collect::<Vec<_>>()
+    };
     assert_eq!(starts(&l), starts(&proofed));
 }
 
@@ -2510,16 +3963,21 @@ fn cache_keeps_one_layout_per_table_cell() {
     let mut t = Table::new(4, 3, 468.0);
     for (r, row) in t.rows.iter_mut().enumerate() {
         for (k, cell) in row.cells.iter_mut().enumerate() {
-            cell.blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(&format!("row {r} cell {k}"), Default::default()))];
+            cell.blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+                &format!("row {r} cell {k}"),
+                Default::default(),
+            ))];
         }
     }
     assert!(!t.props.fixed);
-    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t)).unwrap();
+    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t))
+        .unwrap();
     let mut c = LayoutCache::new();
     layout(&d, &mut c, &LayoutOptions::default());
     assert_eq!(c.len(), 2 + 12);
     let misses = c.misses;
-    d.insert_text(&Pos::body(0, 0), "x", &Default::default()).unwrap();
+    d.insert_text(&Pos::body(0, 0), "x", &Default::default())
+        .unwrap();
     layout(&d, &mut c, &LayoutOptions::default());
     assert_eq!(c.misses, misses + 1);
 }
@@ -2540,43 +3998,129 @@ fn column_segments_take_the_same_x_range_on_every_line() {
     let left = l.caret(&Pos::body(0, 2)).unwrap().x;
     let right = l.caret(&Pos::body(0, 4)).unwrap().x;
     let (start, end) = (Pos::body(2, 2), Pos::body(0, 2));
-    let segs = l.column_segments(&d, hit::ColumnSelection { start: &start, end: &end, left: right, right: left, page_hint: 0, max_lines: 100 });
-    let offs: Vec<(u32, usize, usize)> = segs.iter().map(|(a, b)| (a.path.0[0], a.off, b.off)).collect();
+    let segs = l.column_segments(
+        &d,
+        hit::ColumnSelection {
+            start: &start,
+            end: &end,
+            left: right,
+            right: left,
+            page_hint: 0,
+            max_lines: 100,
+        },
+    );
+    let offs: Vec<(u32, usize, usize)> = segs
+        .iter()
+        .map(|(a, b)| (a.path.0[0], a.off, b.off))
+        .collect();
     assert_eq!(offs, vec![(0, 2, 4), (1, 2, 4), (2, 2, 2)]);
     // Capped, and junk x gives nothing.
-    assert_eq!(l.column_segments(&d, hit::ColumnSelection { start: &start, end: &end, left, right, page_hint: 0, max_lines: 2 }).len(), 2);
-    assert!(l.column_segments(&d, hit::ColumnSelection { start: &start, end: &end, left: f32::NAN, right, page_hint: 0, max_lines: 100 }).is_empty());
+    assert_eq!(
+        l.column_segments(
+            &d,
+            hit::ColumnSelection {
+                start: &start,
+                end: &end,
+                left,
+                right,
+                page_hint: 0,
+                max_lines: 2
+            }
+        )
+        .len(),
+        2
+    );
+    assert!(
+        l.column_segments(
+            &d,
+            hit::ColumnSelection {
+                start: &start,
+                end: &end,
+                left: f32::NAN,
+                right,
+                page_hint: 0,
+                max_lines: 100
+            }
+        )
+        .is_empty()
+    );
 }
 
 #[test]
 fn display_has_glyphs_and_marks() {
     let mut d = Document::from_text("Hello\tworld");
-    d.format_range(&Pos::body(0, 0), &Pos::body(0, 5), &|c| c.underline = Some(ew_doc::props::Underline::Single)).unwrap();
+    d.format_range(&Pos::body(0, 0), &Pos::body(0, 5), &|c| {
+        c.underline = Some(ew_doc::props::Underline::Single)
+    })
+    .unwrap();
     let l = lay(&d);
-    let items = display::page_display(&d, &l.pages[0], &display::DisplayOptions { marks: true, ..Default::default() });
-    assert!(items.iter().any(|i| matches!(i, display::Draw::Glyphs { .. })));
-    assert!(items.iter().any(|i| matches!(i, display::Draw::Line { .. })));
-    assert!(items.iter().any(|i| matches!(i, display::Draw::Mark { ch: '¶', .. })));
-    assert!(items.iter().any(|i| matches!(i, display::Draw::Mark { ch: '→', .. })));
+    let items = display::page_display(
+        &d,
+        &l.pages[0],
+        &display::DisplayOptions {
+            marks: true,
+            ..Default::default()
+        },
+    );
+    assert!(
+        items
+            .iter()
+            .any(|i| matches!(i, display::Draw::Glyphs { .. }))
+    );
+    assert!(
+        items
+            .iter()
+            .any(|i| matches!(i, display::Draw::Line { .. }))
+    );
+    assert!(
+        items
+            .iter()
+            .any(|i| matches!(i, display::Draw::Mark { ch: '¶', .. }))
+    );
+    assert!(
+        items
+            .iter()
+            .any(|i| matches!(i, display::Draw::Mark { ch: '→', .. }))
+    );
 }
 
 #[test]
 fn a_tracked_paragraph_mark_shows_in_its_authors_colour() {
     let mut d = Document::from_text("Split\nhere");
-    d.revisions.push(ew_doc::Revision {
+    d.add_revision(ew_doc::Revision {
         kind: ew_doc::RevisionKind::Insert,
         author: "Ana".into(),
         date: String::new(),
         move_name: None,
         tag: None,
     });
-    d.para_mut(ew_doc::StoryRef::Body, &ew_doc::Path::top(0)).unwrap().mark.ins = Some(0);
+    d.para_mut(ew_doc::StoryRef::Body, &ew_doc::Path::top(0))
+        .unwrap()
+        .mark
+        .ins = Some(0);
     let l = lay(&d);
     let marks = |markup: bool| -> Vec<Option<ew_doc::props::Rgb>> {
-        display::page_display(&d, &l.pages[0], &display::DisplayOptions { marks: true, markup, ..Default::default() })
-            .into_iter()
-            .filter_map(|i| if let display::Draw::Mark { ch: '¶', color, .. } = i { Some(color) } else { None })
-            .collect()
+        display::page_display(
+            &d,
+            &l.pages[0],
+            &display::DisplayOptions {
+                marks: true,
+                markup,
+                ..Default::default()
+            },
+        )
+        .into_iter()
+        .filter_map(|i| {
+            if let display::Draw::Mark {
+                ch: '¶', color, ..
+            } = i
+            {
+                Some(color)
+            } else {
+                None
+            }
+        })
+        .collect()
     };
     assert_eq!(marks(true), [Some(display::revision_color(0)), None]);
     assert_eq!(marks(false), [None, None]);
@@ -2588,24 +4132,57 @@ fn section_breaks_show_with_formatting_marks() {
     // Two sections: "One" ends the first; the second starts as `start`.
     let doc = |start: SectionStart| {
         let mut d = Document::from_text("One\nTwo");
-        d.para_mut(ew_doc::StoryRef::Body, &ew_doc::Path::top(0)).unwrap().section = Some(Box::new(SectionProps::default()));
+        d.para_mut(ew_doc::StoryRef::Body, &ew_doc::Path::top(0))
+            .unwrap()
+            .section = Some(Box::new(SectionProps::default()));
         d.last_section.start = start;
         d
     };
     let labels = |d: &Document, marks: bool| -> (Vec<String>, usize) {
         let l = lay(d);
-        let items = display::page_display(d, &l.pages[0], &display::DisplayOptions { marks, ..Default::default() });
-        let texts = items.iter().filter_map(|i| if let display::Draw::MarkText { text, .. } = i { Some(text.clone()) } else { None }).collect();
-        let pilcrows = items.iter().filter(|i| matches!(i, display::Draw::Mark { ch: '¶', .. })).count();
+        let items = display::page_display(
+            d,
+            &l.pages[0],
+            &display::DisplayOptions {
+                marks,
+                ..Default::default()
+            },
+        );
+        let texts = items
+            .iter()
+            .filter_map(|i| {
+                if let display::Draw::MarkText { text, .. } = i {
+                    Some(text.clone())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let pilcrows = items
+            .iter()
+            .filter(|i| matches!(i, display::Draw::Mark { ch: '¶', .. }))
+            .count();
         (texts, pilcrows)
     };
     let d = doc(SectionStart::Continuous);
     // The break replaces the first paragraph's ¶; the last paragraph keeps its own.
-    assert_eq!(labels(&d, true), (vec!["Section Break (Continuous)".to_string()], 1));
+    assert_eq!(
+        labels(&d, true),
+        (vec!["Section Break (Continuous)".to_string()], 1)
+    );
     assert_eq!(labels(&d, false), (vec![], 0));
-    assert_eq!(labels(&doc(SectionStart::NextPage), true).0, ["Section Break (Next Page)"]);
-    assert_eq!(labels(&doc(SectionStart::EvenPage), true).0, ["Section Break (Even Page)"]);
-    assert_eq!(labels(&doc(SectionStart::OddPage), true).0, ["Section Break (Odd Page)"]);
+    assert_eq!(
+        labels(&doc(SectionStart::NextPage), true).0,
+        ["Section Break (Next Page)"]
+    );
+    assert_eq!(
+        labels(&doc(SectionStart::EvenPage), true).0,
+        ["Section Break (Even Page)"]
+    );
+    assert_eq!(
+        labels(&doc(SectionStart::OddPage), true).0,
+        ["Section Break (Odd Page)"]
+    );
     // A document with one section has no break.
     assert_eq!(labels(&Document::from_text("One\nTwo"), true), (vec![], 2));
 }
@@ -2615,24 +4192,50 @@ fn section_breaks_show_with_formatting_marks() {
 #[test]
 fn a_kept_together_paragraph_counts_its_border_room() {
     use ew_doc::props::LineSpacing;
-    let plain = ParaProps { space_before: Some(0.0), space_after: Some(0.0), line_spacing: Some(LineSpacing::Exactly(12.0)), ..Default::default() };
+    let plain = ParaProps {
+        space_before: Some(0.0),
+        space_after: Some(0.0),
+        line_spacing: Some(LineSpacing::Exactly(12.0)),
+        ..Default::default()
+    };
     let doc = |filler: f32| {
         let mut d = Document::from_text(&format!("Filler\n{}", "word ".repeat(200)));
-        d.para_mut(StoryRef::Body, &Path::top(0)).unwrap().props = ParaProps { line_spacing: Some(LineSpacing::Exactly(filler)), ..plain.clone() };
-        let top = Some(Border { space: 20.0, ..Border::single(4.0) });
-        d.para_mut(StoryRef::Body, &Path::top(1)).unwrap().props =
-            ParaProps { keep_lines: Some(true), borders: Some(Borders { top, ..Borders::default() }), ..plain.clone() };
+        d.para_mut(StoryRef::Body, &Path::top(0)).unwrap().props = ParaProps {
+            line_spacing: Some(LineSpacing::Exactly(filler)),
+            ..plain.clone()
+        };
+        let top = Some(Border {
+            space: 20.0,
+            ..Border::single(4.0)
+        });
+        d.para_mut(StoryRef::Body, &Path::top(1)).unwrap().props = ParaProps {
+            keep_lines: Some(true),
+            borders: Some(Borders {
+                top,
+                ..Borders::default()
+            }),
+            ..plain.clone()
+        };
         d
     };
     let lines = |l: &DocLayout| -> Vec<usize> {
         l.pages
             .iter()
             .enumerate()
-            .flat_map(|(pi, p)| p.items.iter().filter(|i| matches!(i, Placed::Lines { path, .. } if path.0 == [1])).map(move |_| pi))
+            .flat_map(|(pi, p)| {
+                p.items
+                    .iter()
+                    .filter(|i| matches!(i, Placed::Lines { path, .. } if path.0 == [1]))
+                    .map(move |_| pi)
+            })
             .collect()
     };
     let l = lay(&doc(12.0));
-    let Some(Placed::Lines { para, .. }) = l.pages[0].items.iter().find(|i| matches!(i, Placed::Lines { path, .. } if path.0 == [1])) else {
+    let Some(Placed::Lines { para, .. }) = l.pages[0]
+        .items
+        .iter()
+        .find(|i| matches!(i, Placed::Lines { path, .. } if path.0 == [1]))
+    else {
         panic!()
     };
     let h = para.height;
@@ -2650,8 +4253,17 @@ fn a_bottom_border_stays_with_a_closing_page_break() {
     let top = |border: bool| {
         let mut d = Document::from_text(&format!("First{brk}\nNext"));
         if border {
-            let bottom = Some(Border { space: 10.0, ..Border::single(4.0) });
-            d.para_mut(StoryRef::Body, &Path::top(0)).unwrap().props.borders = Some(Borders { bottom, ..Borders::default() });
+            let bottom = Some(Border {
+                space: 10.0,
+                ..Border::single(4.0)
+            });
+            d.para_mut(StoryRef::Body, &Path::top(0))
+                .unwrap()
+                .props
+                .borders = Some(Borders {
+                bottom,
+                ..Borders::default()
+            });
         }
         let l = lay(&d);
         let c = l.caret(&Pos::body(1, 0)).unwrap();
@@ -2660,7 +4272,10 @@ fn a_bottom_border_stays_with_a_closing_page_break() {
     let (plain, bordered) = (top(false), top(true));
     assert_eq!(plain.0, 1);
     assert_eq!(bordered.0, 1);
-    assert!((bordered.1 - plain.1).abs() < 0.05, "{bordered:?} vs {plain:?}");
+    assert!(
+        (bordered.1 - plain.1).abs() < 0.05,
+        "{bordered:?} vs {plain:?}"
+    );
 }
 
 /// In Outline view a paragraph's borders take their room as well: the next paragraph starts
@@ -2670,18 +4285,47 @@ fn outline_view_makes_room_for_paragraph_borders() {
     let lines = |border: bool| {
         let mut d = Document::from_text("One\nTwo");
         if border {
-            let b = Some(Border { space: 4.0, ..Border::single(2.0) });
-            d.para_mut(StoryRef::Body, &Path::top(0)).unwrap().props.borders = Some(Borders { top: b, bottom: b, ..Borders::default() });
+            let b = Some(Border {
+                space: 4.0,
+                ..Border::single(2.0)
+            });
+            d.para_mut(StoryRef::Body, &Path::top(0))
+                .unwrap()
+                .props
+                .borders = Some(Borders {
+                top: b,
+                bottom: b,
+                ..Borders::default()
+            });
         }
-        let opts = LayoutOptions { view: ViewMode::Outline, ..Default::default() };
+        let opts = LayoutOptions {
+            view: ViewMode::Outline,
+            ..Default::default()
+        };
         let l = layout(&d, &mut LayoutCache::new(), &opts);
-        let ys: Vec<f32> = l.pages[0].items.iter().filter_map(|i| if let Placed::Lines { y, .. } = i { Some(*y) } else { None }).collect();
+        let ys: Vec<f32> = l.pages[0]
+            .items
+            .iter()
+            .filter_map(|i| {
+                if let Placed::Lines { y, .. } = i {
+                    Some(*y)
+                } else {
+                    None
+                }
+            })
+            .collect();
         (ys[0], ys[1])
     };
     let (plain, bordered) = (lines(false), lines(true));
     // Its line moves down by the top border's room, the next one by both borders' rooms.
-    assert!((bordered.0 - plain.0 - 6.0).abs() < 0.05, "{bordered:?} vs {plain:?}");
-    assert!((bordered.1 - plain.1 - 12.0).abs() < 0.05, "{bordered:?} vs {plain:?}");
+    assert!(
+        (bordered.0 - plain.0 - 6.0).abs() < 0.05,
+        "{bordered:?} vs {plain:?}"
+    );
+    assert!(
+        (bordered.1 - plain.1 - 12.0).abs() < 0.05,
+        "{bordered:?} vs {plain:?}"
+    );
 }
 
 /// Shaded paragraphs with a bar on the left (a call-out box): the top border's room pushes the
@@ -2690,25 +4334,66 @@ fn outline_view_makes_room_for_paragraph_borders() {
 /// first, with its top border) is a box of its own (Word).
 #[test]
 fn paragraphs_with_the_same_borders_join_in_one_shaded_box() {
-    let fill = ew_doc::props::Rgb(0xFF, 0xF2, 0xCC);
-    let bar = Some(Border { width: 2.5, space: 8.0, ..Border::single(2.5) });
-    let top = Some(Border { color: Some(fill), space: 6.0, ..Border::single(0.25) });
+    let fill = ew_doc::props::Rgb(0xff, 0xf2, 0xcc);
+    let bar = Some(Border {
+        width: 2.5,
+        space: 8.0,
+        ..Border::single(2.5)
+    });
+    let top = Some(Border {
+        color: Some(fill),
+        space: 6.0,
+        ..Border::single(0.25)
+    });
     let mut d = Document::from_text("Before\nTitle\nOne\nTwo\nAfter");
     for i in 1..4 {
         let p = d.para_mut(StoryRef::Body, &Path::top(i)).unwrap();
-        p.props.borders = Some(Borders { top: if i == 1 { top } else { None }, left: bar, ..Borders::default() });
+        p.props.borders = Some(Borders {
+            top: if i == 1 { top } else { None },
+            left: bar,
+            ..Borders::default()
+        });
         p.props.shading = Some(fill);
         (p.props.space_before, p.props.space_after) = (Some(6.0), Some(6.0));
     }
     let l = lay(&d);
     let items = &l.pages[0].items;
-    let line_y: Vec<f32> = items.iter().filter_map(|i| if let Placed::Lines { y, .. } = i { Some(*y) } else { None }).collect();
-    let fills: Vec<Rect> = items.iter().filter_map(|i| if let Placed::Fill { rect, .. } = i { Some(*rect) } else { None }).collect();
-    let bars: Vec<(f32, f32)> =
-        items.iter().filter_map(|i| if let Placed::Rule { x0, x1, y0, y1, .. } = i { (x0 == x1).then_some((*y0, *y1)) } else { None }).collect();
+    let line_y: Vec<f32> = items
+        .iter()
+        .filter_map(|i| {
+            if let Placed::Lines { y, .. } = i {
+                Some(*y)
+            } else {
+                None
+            }
+        })
+        .collect();
+    let fills: Vec<Rect> = items
+        .iter()
+        .filter_map(|i| {
+            if let Placed::Fill { rect, .. } = i {
+                Some(*rect)
+            } else {
+                None
+            }
+        })
+        .collect();
+    let bars: Vec<(f32, f32)> = items
+        .iter()
+        .filter_map(|i| {
+            if let Placed::Rule { x0, x1, y0, y1, .. } = i {
+                (x0 == x1).then_some((*y0, *y1))
+            } else {
+                None
+            }
+        })
+        .collect();
     assert_eq!(fills.len(), 3, "{fills:?}");
     // The title: shaded from the top border's outer edge, its line below the border's room.
-    assert!((line_y[1] - fills[0].y - 6.25).abs() < 0.01, "{line_y:?} {fills:?}");
+    assert!(
+        (line_y[1] - fills[0].y - 6.25).abs() < 0.01,
+        "{line_y:?} {fills:?}"
+    );
     assert!((bars[0].0 - fills[0].y).abs() < 0.01, "{bars:?}");
     // Its box ends at its text: the space below it is not shaded (the next paragraph's borders differ).
     assert!(fills[1].y - fills[0].bottom() > 5.9, "{fills:?}");
@@ -2723,12 +4408,27 @@ fn space_between_paragraphs_is_the_larger_of_after_and_before() {
     let gap = |after: f32, before: f32, contextual: bool| -> f32 {
         let mut d = Document::from_text("One\nTwo");
         for (i, (a, b)) in [(after, 0.0), (0.0, before)].into_iter().enumerate() {
-            let p = d.para_mut(ew_doc::StoryRef::Body, &ew_doc::Path::top(i)).unwrap();
-            (p.props.space_after, p.props.space_before, p.props.contextual_spacing) = (Some(a), Some(b), Some(contextual));
+            let p = d
+                .para_mut(ew_doc::StoryRef::Body, &ew_doc::Path::top(i))
+                .unwrap();
+            (
+                p.props.space_after,
+                p.props.space_before,
+                p.props.contextual_spacing,
+            ) = (Some(a), Some(b), Some(contextual));
         }
         let l = lay(&d);
-        let ys: Vec<(f32, f32)> =
-            l.pages[0].items.iter().filter_map(|i| if let Placed::Lines { y, para, .. } = i { Some((*y, para.height)) } else { None }).collect();
+        let ys: Vec<(f32, f32)> = l.pages[0]
+            .items
+            .iter()
+            .filter_map(|i| {
+                if let Placed::Lines { y, para, .. } = i {
+                    Some((*y, para.height))
+                } else {
+                    None
+                }
+            })
+            .collect();
         ys[1].0 - (ys[0].0 + ys[0].1)
     };
     // Word's output for docxide-pdf's clean_energy_regulator_guidelines: 6pt after and 6pt before
@@ -2754,14 +4454,17 @@ fn space_between_paragraphs_is_their_sum_when_html_auto_spacing_is_off() {
         }
         let mut t = Table::new(1, 1, 468.0);
         t.rows[0].cells[0].blocks = d.body.clone();
-        d.insert_block(StoryRef::Body, &Path::top(2), ew_doc::Block::Table(t)).unwrap();
+        d.insert_block(StoryRef::Body, &Path::top(2), ew_doc::Block::Table(t))
+            .unwrap();
         let l = lay(&d);
         let tops = |cell: bool| -> Vec<(f32, f32)> {
             l.pages[0]
                 .items
                 .iter()
                 .filter_map(|it| match it {
-                    Placed::Lines { path, y, para, .. } if (path.0.len() == 4) == cell => Some((*y, para.height)),
+                    Placed::Lines { path, y, para, .. } if (path.0.len() == 4) == cell => {
+                        Some((*y, para.height))
+                    }
                     _ => None,
                 })
                 .collect()
@@ -2783,24 +4486,33 @@ fn space_between_paragraphs_in_a_cell_follows_the_body_rule() {
         t.rows[0].cells[0].blocks = (0..3)
             .map(|k| {
                 let mut p = ew_doc::Paragraph::with_text(&format!("p{k}"), Default::default());
-                (p.props.space_after, p.props.space_before, p.props.contextual_spacing) = (Some(6.0), Some(6.0), Some(contextual));
+                (
+                    p.props.space_after,
+                    p.props.space_before,
+                    p.props.contextual_spacing,
+                ) = (Some(6.0), Some(6.0), Some(contextual));
                 ew_doc::para_block(p)
             })
             .collect();
-        d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t)).unwrap();
+        d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t))
+            .unwrap();
         let l = lay(&d);
         let mut ys: Vec<(u32, f32, f32)> = l.pages[0]
             .items
             .iter()
             .filter_map(|it| match it {
-                Placed::Lines { path, y, para, .. } if path.0.len() == 4 => Some((path.0[3], *y, para.height)),
+                Placed::Lines { path, y, para, .. } if path.0.len() == 4 => {
+                    Some((path.0[3], *y, para.height))
+                }
                 _ => None,
             })
             .collect();
         ys.sort_by_key(|v| v.0);
         ys.windows(2).map(|w| w[1].1 - (w[0].1 + w[0].2)).collect()
     };
-    let near = |got: Vec<f32>, want: [f32; 2]| got.len() == 2 && got.iter().zip(want).all(|(g, w)| (g - w).abs() < 0.01);
+    let near = |got: Vec<f32>, want: [f32; 2]| {
+        got.len() == 2 && got.iter().zip(want).all(|(g, w)| (g - w).abs() < 0.01)
+    };
     // The larger of after and before, not their sum.
     assert!(near(gaps(false), [6.0, 6.0]), "{:?}", gaps(false));
     // Contextual spacing drops the space between every pair, not just the first.
@@ -2813,24 +4525,51 @@ fn sections_land_on_the_side_their_break_and_numbering_ask_for() {
     // "One" ends the first section on page 1; the second section starts as `start`.
     let pages = |start: SectionStart, restart: Option<u32>, even_odd: bool| -> Vec<(usize, u32)> {
         let mut d = Document::from_text("One\nTwo");
-        d.para_mut(ew_doc::StoryRef::Body, &ew_doc::Path::top(0)).unwrap().section = Some(Box::new(SectionProps::default()));
+        d.para_mut(ew_doc::StoryRef::Body, &ew_doc::Path::top(0))
+            .unwrap()
+            .section = Some(Box::new(SectionProps::default()));
         d.last_section.start = start;
         d.last_section.page_num_start = restart;
         d.settings.even_odd_headers = even_odd;
-        lay(&d).pages.iter().map(|p| (p.section, p.number)).collect()
+        lay(&d)
+            .pages
+            .iter()
+            .map(|p| (p.section, p.number))
+            .collect()
     };
     // An odd-page break after page 1 leaves page 2 blank; the blank page ends the first section.
-    assert_eq!(pages(SectionStart::OddPage, None, false), [(0, 1), (0, 2), (1, 3)]);
+    assert_eq!(
+        pages(SectionStart::OddPage, None, false),
+        [(0, 1), (0, 2), (1, 3)]
+    );
     assert_eq!(pages(SectionStart::EvenPage, None, false), [(0, 1), (1, 2)]);
     // Restarting at 1 needs no blank page unless both sides print; at 2 it takes the next number.
-    assert_eq!(pages(SectionStart::OddPage, Some(1), false), [(0, 1), (1, 1)]);
-    assert_eq!(pages(SectionStart::OddPage, Some(2), false), [(0, 1), (1, 3)]);
-    assert_eq!(pages(SectionStart::OddPage, Some(1), true), [(0, 1), (0, 2), (1, 1)]);
+    assert_eq!(
+        pages(SectionStart::OddPage, Some(1), false),
+        [(0, 1), (1, 1)]
+    );
+    assert_eq!(
+        pages(SectionStart::OddPage, Some(2), false),
+        [(0, 1), (1, 3)]
+    );
+    assert_eq!(
+        pages(SectionStart::OddPage, Some(1), true),
+        [(0, 1), (0, 2), (1, 1)]
+    );
     // With different odd and even headers, a next-page break restarting at 1 starts on an odd
     // sheet (Word's output for docxide-pdf's bush_fires_act_comparison).
-    assert_eq!(pages(SectionStart::NextPage, Some(1), true), [(0, 1), (0, 2), (1, 1)]);
-    assert_eq!(pages(SectionStart::NextPage, Some(2), true), [(0, 1), (1, 2)]);
-    assert_eq!(pages(SectionStart::NextPage, Some(1), false), [(0, 1), (1, 1)]);
+    assert_eq!(
+        pages(SectionStart::NextPage, Some(1), true),
+        [(0, 1), (0, 2), (1, 1)]
+    );
+    assert_eq!(
+        pages(SectionStart::NextPage, Some(2), true),
+        [(0, 1), (1, 2)]
+    );
+    assert_eq!(
+        pages(SectionStart::NextPage, Some(1), false),
+        [(0, 1), (1, 1)]
+    );
     assert_eq!(pages(SectionStart::NextPage, None, true), [(0, 1), (1, 2)]);
 }
 
@@ -2838,29 +4577,63 @@ fn sections_land_on_the_side_their_break_and_numbering_ask_for() {
 fn paragraph_marks_sit_past_text_running_the_other_way() {
     // A left-to-right paragraph ending in Hebrew, and a right-to-left one ending in Latin: the
     // logically last letters are at the wrong edge, but the ¶ still goes past every glyph.
-    let mut d = Document::from_text("Hello \u{5e9}\u{5dc}\u{5d5}\u{5dd}\n\u{5e9}\u{5dc}\u{5d5}\u{5dd} abc");
+    let mut d =
+        Document::from_text("Hello \u{5e9}\u{5dc}\u{5d5}\u{5dd}\n\u{5e9}\u{5dc}\u{5d5}\u{5dd} abc");
     let at = Pos::body(1, 0);
-    d.format_paragraphs(&at, &at, &|p: &mut ParaProps| p.bidi = Some(true)).unwrap();
+    d.format_paragraphs(&at, &at, &|p: &mut ParaProps| p.bidi = Some(true))
+        .unwrap();
     let l = lay(&d);
     // Leftmost and rightmost glyph edges (page x) of each paragraph's single line.
     let extents: Vec<(f32, f32)> = l.pages[0]
         .items
         .iter()
-        .filter_map(|it| if let Placed::Lines { para, x, .. } = it { Some((para, *x)) } else { None })
+        .filter_map(|it| {
+            if let Placed::Lines { para, x, .. } = it {
+                Some((para, *x))
+            } else {
+                None
+            }
+        })
         .map(|(pl, x)| {
             let ln = &pl.lines[0];
             let edges = (ln.c0..ln.c1).filter_map(|k| Some((ln.cl_left(k)?, ln.cl_right(k)?)));
-            edges.fold((f32::MAX, f32::MIN), |(a, b), (l, r)| (a.min(x + l), b.max(x + r)))
+            edges.fold((f32::MAX, f32::MIN), |(a, b), (l, r)| {
+                (a.min(x + l), b.max(x + r))
+            })
         })
         .collect();
-    let marks: Vec<(f32, f32)> = display::page_display(&d, &l.pages[0], &display::DisplayOptions { marks: true, ..Default::default() })
-        .into_iter()
-        .filter_map(|i| if let display::Draw::Mark { ch: '¶', x, size, .. } = i { Some((x, size)) } else { None })
-        .collect();
+    let marks: Vec<(f32, f32)> = display::page_display(
+        &d,
+        &l.pages[0],
+        &display::DisplayOptions {
+            marks: true,
+            ..Default::default()
+        },
+    )
+    .into_iter()
+    .filter_map(|i| {
+        if let display::Draw::Mark {
+            ch: '¶', x, size, ..
+        } = i
+        {
+            Some((x, size))
+        } else {
+            None
+        }
+    })
+    .collect();
     assert_eq!((extents.len(), marks.len()), (2, 2));
     let ((ltr_x, _), (rtl_x, size)) = (marks[0], marks[1]);
-    assert!(ltr_x >= extents[0].1, "LTR ¶ at {ltr_x} should be right of all glyphs {:?}", extents[0]);
-    assert!(rtl_x + size * 0.5 <= extents[1].0, "RTL ¶ at {rtl_x} should be left of all glyphs {:?}", extents[1]);
+    assert!(
+        ltr_x >= extents[0].1,
+        "LTR ¶ at {ltr_x} should be right of all glyphs {:?}",
+        extents[0]
+    );
+    assert!(
+        rtl_x + size * 0.5 <= extents[1].0,
+        "RTL ¶ at {rtl_x} should be left of all glyphs {:?}",
+        extents[1]
+    );
 }
 
 fn border_lines(d: &Document) -> Vec<(f32, f32, f32, f32)> {
@@ -2870,7 +4643,13 @@ fn border_lines(d: &Document) -> Vec<(f32, f32, f32, f32)> {
 fn border_lines_in(d: &Document, l: &DocLayout) -> Vec<(f32, f32, f32, f32)> {
     display::page_display(d, &l.pages[0], &display::DisplayOptions::default())
         .into_iter()
-        .filter_map(|i| if let display::Draw::Line { x0, y0, x1, y1, .. } = i { Some((x0, y0, x1, y1)) } else { None })
+        .filter_map(|i| {
+            if let display::Draw::Line { x0, y0, x1, y1, .. } = i {
+                Some((x0, y0, x1, y1))
+            } else {
+                None
+            }
+        })
         .collect()
 }
 
@@ -2879,30 +4658,55 @@ fn character_border_draws_one_box_around_run() {
     use ew_doc::props::Border;
     let mut d = Document::from_text("Hello world");
     assert!(border_lines(&d).is_empty());
-    d.format_range(&Pos::body(0, 0), &Pos::body(0, 5), &|c| c.border = Some(Border::single(0.5))).unwrap();
+    d.format_range(&Pos::body(0, 0), &Pos::body(0, 5), &|c| {
+        c.border = Some(Border::single(0.5))
+    })
+    .unwrap();
     // One layout for both the draw list and the expected geometry: the background font scan can change metrics between layouts.
     let l = lay(&d);
     let lines = border_lines_in(&d, &l);
     assert_eq!(lines.len(), 4, "{lines:?}");
-    let Some(Placed::Lines { para, x, y, .. }) = l.pages[0].items.iter().find(|i| matches!(i, Placed::Lines { .. })) else { panic!() };
+    let Some(Placed::Lines { para, x, y, .. }) = l.pages[0]
+        .items
+        .iter()
+        .find(|i| matches!(i, Placed::Lines { .. }))
+    else {
+        panic!()
+    };
     let (gx0, gx1) = (x + para.x_of(0, 0).unwrap(), x + para.x_of(0, 5).unwrap());
     let (top, bottom) = (*y, y + para.lines[0].height);
     let horiz: Vec<_> = lines.iter().filter(|l| l.1 == l.3).collect();
     let vert: Vec<_> = lines.iter().filter(|l| l.0 == l.2).collect();
     assert_eq!(horiz.len(), 2);
     assert_eq!(vert.len(), 2);
-    assert!(horiz.iter().any(|h| (h.1 - top).abs() < 0.01) && horiz.iter().any(|h| (h.1 - bottom).abs() < 0.01), "{lines:?}");
-    assert!(horiz.iter().all(|h| (h.0 - gx0).abs() < 0.01 && (h.2 - gx1).abs() < 0.01), "{lines:?} {gx0} {gx1}");
+    assert!(
+        horiz.iter().any(|h| (h.1 - top).abs() < 0.01)
+            && horiz.iter().any(|h| (h.1 - bottom).abs() < 0.01),
+        "{lines:?}"
+    );
+    assert!(
+        horiz
+            .iter()
+            .all(|h| (h.0 - gx0).abs() < 0.01 && (h.2 - gx1).abs() < 0.01),
+        "{lines:?} {gx0} {gx1}"
+    );
 }
 
 #[test]
 fn equal_adjacent_borders_share_a_box() {
     use ew_doc::props::Border;
     let mut d = Document::from_text("ab");
-    d.format_range(&Pos::body(0, 0), &Pos::body(0, 2), &|c| c.border = Some(Border::single(0.5))).unwrap();
-    d.format_range(&Pos::body(0, 1), &Pos::body(0, 2), &|c| c.bold = Some(true)).unwrap();
+    d.format_range(&Pos::body(0, 0), &Pos::body(0, 2), &|c| {
+        c.border = Some(Border::single(0.5))
+    })
+    .unwrap();
+    d.format_range(&Pos::body(0, 1), &Pos::body(0, 2), &|c| c.bold = Some(true))
+        .unwrap();
     assert_eq!(border_lines(&d).len(), 4);
-    d.format_range(&Pos::body(0, 1), &Pos::body(0, 2), &|c| c.border = Some(Border::single(1.0))).unwrap();
+    d.format_range(&Pos::body(0, 1), &Pos::body(0, 2), &|c| {
+        c.border = Some(Border::single(1.0))
+    })
+    .unwrap();
     assert_eq!(border_lines(&d).len(), 8);
 }
 
@@ -2912,7 +4716,10 @@ fn wrapped_border_boxes_each_line() {
     let text = "boxed ".repeat(20);
     let mut d = Document::from_text(text.trim_end());
     let n = d.para_at(&Pos::body(0, 0)).unwrap().len();
-    d.format_range(&Pos::body(0, 0), &Pos::body(0, n), &|c| c.border = Some(Border::single(0.5))).unwrap();
+    d.format_range(&Pos::body(0, 0), &Pos::body(0, n), &|c| {
+        c.border = Some(Border::single(0.5))
+    })
+    .unwrap();
     assert_eq!(lines_of(&lay(&d)), 2);
     assert_eq!(border_lines(&d).len(), 8);
 }
@@ -2920,26 +4727,50 @@ fn wrapped_border_boxes_each_line() {
 #[test]
 fn runs_differing_only_in_link_or_decoration_keep_their_own_style() {
     let mut d = Document::from_text("Alpha Beta Gamma Delta");
-    let set = |d: &mut Document, a: usize, b: usize, f: &dyn Fn(&mut ew_doc::props::CharProps)| {
-        d.format_range(&Pos::body(0, a), &Pos::body(0, b), f).unwrap();
-    };
-    set(&mut d, 0, 5, &|c| c.link = Some("https://a.example/".into()));
-    set(&mut d, 6, 10, &|c| c.link = Some("https://b.example/".into()));
+    let set =
+        |d: &mut Document, a: usize, b: usize, f: &dyn Fn(&mut ew_doc::props::CharProps)| {
+            d.format_range(&Pos::body(0, a), &Pos::body(0, b), f)
+                .unwrap();
+        };
+    set(&mut d, 0, 5, &|c| {
+        c.link = Some("https://a.example/".into())
+    });
+    set(&mut d, 6, 10, &|c| {
+        c.link = Some("https://b.example/".into())
+    });
     set(&mut d, 11, 16, &|c| c.strike = Some(true));
     set(&mut d, 17, 22, &|c| c.double_strike = Some(true));
     let l = lay(&d);
     let items = display::page_display(&d, &l.pages[0], &display::DisplayOptions::default());
     let link_of = |word: &str| {
-        items.iter().find_map(|i| if let display::Draw::Glyphs { text, link, .. } = i { text.contains(word).then(|| link.clone()) } else { None })
+        items.iter().find_map(|i| {
+            if let display::Draw::Glyphs { text, link, .. } = i {
+                text.contains(word).then(|| link.clone())
+            } else {
+                None
+            }
+        })
     };
     assert_eq!(link_of("Alpha"), Some(Some("https://a.example/".into())));
     assert_eq!(link_of("Beta"), Some(Some("https://b.example/".into())));
-    let strokes: Vec<_> = items.iter().filter_map(|i| if let display::Draw::Line { stroke, .. } = i { Some(*stroke) } else { None }).collect();
-    assert!(strokes.contains(&display::Stroke::Solid) && strokes.contains(&display::Stroke::Double), "{strokes:?}");
+    let strokes: Vec<_> = items
+        .iter()
+        .filter_map(|i| {
+            if let display::Draw::Line { stroke, .. } = i {
+                Some(*stroke)
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert!(
+        strokes.contains(&display::Stroke::Solid) && strokes.contains(&display::Stroke::Double),
+        "{strokes:?}"
+    );
     // Underline colour is per run too.
     let mut d = Document::from_text("Red Blue");
-    let red = ew_doc::props::Rgb(0xFF, 0, 0);
-    let blue = ew_doc::props::Rgb(0, 0, 0xFF);
+    let red = ew_doc::props::Rgb(0xff, 0, 0);
+    let blue = ew_doc::props::Rgb(0, 0, 0xff);
     for (a, b, c) in [(0, 3, red), (4, 8, blue)] {
         d.format_range(&Pos::body(0, a), &Pos::body(0, b), &|p| {
             p.underline = Some(ew_doc::props::Underline::Single);
@@ -2949,15 +4780,35 @@ fn runs_differing_only_in_link_or_decoration_keep_their_own_style() {
     }
     let l = lay(&d);
     let items = display::page_display(&d, &l.pages[0], &display::DisplayOptions::default());
-    let colors: Vec<_> = items.iter().filter_map(|i| if let display::Draw::Line { color, .. } = i { Some(*color) } else { None }).collect();
-    assert!(colors.contains(&red) && colors.contains(&blue), "{colors:?}");
+    let colors: Vec<_> = items
+        .iter()
+        .filter_map(|i| {
+            if let display::Draw::Line { color, .. } = i {
+                Some(*color)
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert!(
+        colors.contains(&red) && colors.contains(&blue),
+        "{colors:?}"
+    );
 }
 
 #[test]
 fn web_view_is_one_page() {
     let d = Document::from_text(&"text ".repeat(3000));
     let mut c = LayoutCache::new();
-    let l = layout(&d, &mut c, &LayoutOptions { view: ViewMode::Web, web_width: 800.0, ..Default::default() });
+    let l = layout(
+        &d,
+        &mut c,
+        &LayoutOptions {
+            view: ViewMode::Web,
+            web_width: 800.0,
+            ..Default::default()
+        },
+    );
     assert_eq!(l.pages.len(), 1);
     assert!(l.pages[0].h > 800.0);
 }
@@ -2966,7 +4817,12 @@ fn web_view_is_one_page() {
 fn hostile_props_do_not_panic() {
     let mut d = Document::from_text("x\ny");
     d.format_paragraphs(&Pos::body(0, 0), &Pos::body(1, 0), &|p| {
-        *p = ParaProps { indent_left: Some(1e9), indent_right: Some(1e9), indent_first: Some(-1e9), ..Default::default() }
+        *p = ParaProps {
+            indent_left: Some(1e9),
+            indent_right: Some(1e9),
+            indent_first: Some(-1e9),
+            ..Default::default()
+        }
     })
     .unwrap();
     d.last_section.page_w = 1.0;
@@ -2984,18 +4840,25 @@ fn layout_is_fast() {
     let l = layout(&d, &mut c, &LayoutOptions::default());
     let cold = now_ms() - t0;
     let mut d2 = d.clone();
-    d2.insert_text(&Pos::body(1500, 0), "x", &Default::default()).unwrap();
+    d2.insert_text(&Pos::body(1500, 0), "x", &Default::default())
+        .unwrap();
     let t1 = now_ms();
     let _ = layout(&d2, &mut c, &LayoutOptions::default());
     let warm = now_ms() - t1;
-    eprintln!("3000 paragraphs, {} pages: cold {cold:.1} ms, warm {warm:.1} ms", l.pages.len());
+    eprintln!(
+        "3000 paragraphs, {} pages: cold {cold:.1} ms, warm {warm:.1} ms",
+        l.pages.len()
+    );
     assert!(warm < cold);
 }
 
 #[test]
 fn empty_center_tab_then_right_tab() {
     let mut d = Document::from_text("left\t\tright");
-    d.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 0), &|p| p.style = Some("Header".into())).unwrap();
+    d.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 0), &|p| {
+        p.style = Some("Header".into())
+    })
+    .unwrap();
     let l = lay(&d);
     let end = l.caret(&Pos::body(0, 11)).unwrap().x;
     assert!((end - (72.0 + 468.0)).abs() < 1.0, "{end}");
@@ -3004,36 +4867,84 @@ fn empty_center_tab_then_right_tab() {
 #[test]
 fn footnotes_sit_at_page_bottom() {
     let mut d = Document::from_text(&"Body text line.\n".repeat(30));
-    let mut note = ew_doc::Paragraph::with_text("The note text.", Default::default()).styled("FootnoteText");
+    let mut note = ew_doc::Paragraph::with_text("The note text.", Default::default())
+        .styled("FootnoteText");
     note.props.space_after = Some(0.0);
-    let id = d.add_part(ew_doc::PartKind::Footnote, vec![ew_doc::para_block(note)]);
+    let id = d.add_part(
+        ew_doc::PartKind::Footnote,
+        vec![ew_doc::para_block(note)],
+    );
     d.insert_object(
         &Pos::body(3, 4),
-        InlineObject::NoteRef { kind: ew_doc::para::NoteKind::Footnote, id, custom: String::new() },
+        InlineObject::NoteRef {
+            kind: ew_doc::para::NoteKind::Footnote,
+            id,
+            custom: String::new(),
+        },
         &Default::default(),
     )
     .unwrap();
     let eid = d.add_part(
         ew_doc::PartKind::Endnote,
-        vec![ew_doc::para_block(ew_doc::Paragraph::with_text("An endnote.", Default::default()))],
+        vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+            "An endnote.",
+            Default::default(),
+        ))],
     );
     d.insert_object(
         &Pos::body(5, 2),
-        InlineObject::NoteRef { kind: ew_doc::para::NoteKind::Endnote, id: eid, custom: String::new() },
+        InlineObject::NoteRef {
+            kind: ew_doc::para::NoteKind::Endnote,
+            id: eid,
+            custom: String::new(),
+        },
         &Default::default(),
     )
     .unwrap();
     let l = lay(&d);
-    let c = l.caret_on(&Pos { story: StoryRef::Part(id), path: Path::top(0), off: 0 }, 0).unwrap();
+    let c = l
+        .caret_on(
+            &Pos {
+                story: StoryRef::Part(id),
+                path: Path::top(0),
+                off: 0,
+            },
+            0,
+        )
+        .unwrap();
     assert_eq!(c.page, 0);
     assert!(c.top > 650.0 && c.top < 720.0, "{c:?}");
     let body_bottom = l.pages[0]
         .items
         .iter()
-        .filter_map(|it| if let Placed::Lines { story: StoryRef::Body, y, para, l0, l1, .. } = it { item_bottom(*y, para, *l0, *l1) } else { None })
+        .filter_map(|it| {
+            if let Placed::Lines {
+                story: StoryRef::Body,
+                y,
+                para,
+                l0,
+                l1,
+                ..
+            } = it
+            {
+                item_bottom(*y, para, *l0, *l1)
+            } else {
+                None
+            }
+        })
         .fold(0.0f32, f32::max);
     assert!(body_bottom < c.top, "{body_bottom} {}", c.top);
-    assert!(l.caret_on(&Pos { story: StoryRef::Part(eid), path: Path::top(0), off: 0 }, 0).is_some());
+    assert!(
+        l.caret_on(
+            &Pos {
+                story: StoryRef::Part(eid),
+                path: Path::top(0),
+                off: 0
+            },
+            0
+        )
+        .is_some()
+    );
 }
 
 #[test]
@@ -3047,30 +4958,73 @@ fn deleted_note_anchors_take_no_number_and_print_no_note() {
         (10, NoteKind::Footnote, ew_doc::PartKind::Footnote),
         (5, NoteKind::Footnote, ew_doc::PartKind::Footnote),
     ] {
-        let id = d.add_part(part, vec![ew_doc::para_block(ew_doc::Paragraph::with_text("A note.", Default::default()))]);
-        d.insert_object(&Pos::body(0, off), InlineObject::NoteRef { kind, id, custom: String::new() }, &Default::default()).unwrap();
+        let id = d.add_part(
+            part,
+            vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+                "A note.",
+                Default::default(),
+            ))],
+        );
+        d.insert_object(
+            &Pos::body(0, off),
+            InlineObject::NoteRef {
+                kind,
+                id,
+                custom: String::new(),
+            },
+            &Default::default(),
+        )
+        .unwrap();
         ids.push(id);
     }
-    let [end_id, second, first] = ids[..] else { panic!() };
+    let [end_id, second, first] = ids[..] else {
+        panic!()
+    };
     // Track-delete the first footnote's anchor and the endnote's anchor.
     let obj = ew_doc::para::OBJ.len_utf8();
-    d.format_range(&Pos::body(0, 5), &Pos::body(0, 5 + obj), &|c| c.del = Some(0)).unwrap();
+    d.format_range(&Pos::body(0, 5), &Pos::body(0, 5 + obj), &|c| {
+        c.del = Some(0)
+    })
+    .unwrap();
     let end = d.para(StoryRef::Body, &Path::top(0)).unwrap().len();
-    d.format_range(&Pos::body(0, end - obj), &Pos::body(0, end), &|c| c.del = Some(0)).unwrap();
+    d.format_range(&Pos::body(0, end - obj), &Pos::body(0, end), &|c| {
+        c.del = Some(0)
+    })
+    .unwrap();
     // The glyphs of each note mark in the body, and whether the endnote's text is placed.
     let marks = |hide_deleted: bool| {
-        let l = layout(&d, &mut LayoutCache::new(), &LayoutOptions { hide_deleted, ..Default::default() });
+        let l = layout(
+            &d,
+            &mut LayoutCache::new(),
+            &LayoutOptions {
+                hide_deleted,
+                ..Default::default()
+            },
+        );
         let items: Vec<&Placed> = l.pages.iter().flat_map(|p| p.items.iter()).collect();
         let mut marks = HashMap::new();
         for it in &items {
-            if let Placed::Lines { story: StoryRef::Body, para, .. } = it {
+            if let Placed::Lines {
+                story: StoryRef::Body,
+                para,
+                ..
+            } = it
+            {
                 for (ci, id) in &para.notes {
                     let c = &para.clusters[*ci];
-                    marks.insert(*id, para.glyphs[c.g0 as usize..c.g1 as usize].iter().map(|g| g.gid).collect::<Vec<_>>());
+                    marks.insert(
+                        *id,
+                        para.glyphs[c.g0 as usize..c.g1 as usize]
+                            .iter()
+                            .map(|g| g.gid)
+                            .collect::<Vec<_>>(),
+                    );
                 }
             }
         }
-        let endnote = items.iter().any(|i| matches!(i, Placed::Lines { story: StoryRef::Part(p), .. } if *p == end_id));
+        let endnote = items
+            .iter()
+            .any(|i| matches!(i, Placed::Lines { story: StoryRef::Part(p), .. } if *p == end_id));
         (marks, endnote)
     };
     // Markup: footnotes 1 and 2, and the endnote prints.
@@ -3078,7 +5032,11 @@ fn deleted_note_anchors_take_no_number_and_print_no_note() {
     assert!(full[&first] != full[&second] && endnote, "{full:?}");
     // Final text: the surviving footnote is number 1, and the deleted endnote anchor prints no note.
     let (fin, endnote) = marks(true);
-    assert_eq!(fin.get(&second), full.get(&first), "the surviving footnote keeps number 2");
+    assert_eq!(
+        fin.get(&second),
+        full.get(&first),
+        "the surviving footnote keeps number 2"
+    );
     assert!(!endnote, "the endnote of a deleted anchor is printed");
 }
 
@@ -3094,38 +5052,93 @@ fn hidden_note_anchors_keep_their_number_and_their_note() {
         (10, NoteKind::Footnote, ew_doc::PartKind::Footnote),
         (5, NoteKind::Footnote, ew_doc::PartKind::Footnote),
     ] {
-        let id = d.add_part(part, vec![ew_doc::para_block(ew_doc::Paragraph::with_text("A note.", Default::default()))]);
-        d.insert_object(&Pos::body(0, off), InlineObject::NoteRef { kind, id, custom: String::new() }, &Default::default()).unwrap();
+        let id = d.add_part(
+            part,
+            vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+                "A note.",
+                Default::default(),
+            ))],
+        );
+        d.insert_object(
+            &Pos::body(0, off),
+            InlineObject::NoteRef {
+                kind,
+                id,
+                custom: String::new(),
+            },
+            &Default::default(),
+        )
+        .unwrap();
         ids.push(id);
     }
-    let [end_id, second, first] = ids[..] else { panic!() };
+    let [end_id, second, first] = ids[..] else {
+        panic!()
+    };
     // Hide the first footnote's anchor and the endnote's anchor.
     let obj = ew_doc::para::OBJ.len_utf8();
-    d.format_range(&Pos::body(0, 5), &Pos::body(0, 5 + obj), &|c| c.hidden = Some(true)).unwrap();
+    d.format_range(&Pos::body(0, 5), &Pos::body(0, 5 + obj), &|c| {
+        c.hidden = Some(true)
+    })
+    .unwrap();
     let end = d.para(StoryRef::Body, &Path::top(0)).unwrap().len();
-    d.format_range(&Pos::body(0, end - obj), &Pos::body(0, end), &|c| c.hidden = Some(true)).unwrap();
+    d.format_range(&Pos::body(0, end - obj), &Pos::body(0, end), &|c| {
+        c.hidden = Some(true)
+    })
+    .unwrap();
     // The glyphs of each visible note mark in the body, and which notes' text is placed.
     let marks = |show_hidden: bool| {
-        let l = layout(&d, &mut LayoutCache::new(), &LayoutOptions { show_hidden, ..Default::default() });
+        let l = layout(
+            &d,
+            &mut LayoutCache::new(),
+            &LayoutOptions {
+                show_hidden,
+                ..Default::default()
+            },
+        );
         let items: Vec<&Placed> = l.pages.iter().flat_map(|p| p.items.iter()).collect();
         let mut marks = HashMap::new();
         for it in &items {
-            if let Placed::Lines { story: StoryRef::Body, para, .. } = it {
+            if let Placed::Lines {
+                story: StoryRef::Body,
+                para,
+                ..
+            } = it
+            {
                 for (ci, id) in &para.notes {
                     let c = &para.clusters[*ci];
-                    marks.insert(*id, para.glyphs[c.g0 as usize..c.g1 as usize].iter().map(|g| g.gid).collect::<Vec<_>>());
+                    marks.insert(
+                        *id,
+                        para.glyphs[c.g0 as usize..c.g1 as usize]
+                            .iter()
+                            .map(|g| g.gid)
+                            .collect::<Vec<_>>(),
+                    );
                 }
             }
         }
-        let printed = |id: u32| items.iter().any(|i| matches!(i, Placed::Lines { story: StoryRef::Part(p), .. } if *p == id));
+        let printed = |id: u32| {
+            items
+                .iter()
+                .any(|i| matches!(i, Placed::Lines { story: StoryRef::Part(p), .. } if *p == id))
+        };
         (marks, [first, second, end_id].map(printed))
     };
     let (shown, printed) = marks(true);
-    assert!(shown[&first] != shown[&second] && printed == [true; 3], "{shown:?} {printed:?}");
+    assert!(
+        shown[&first] != shown[&second] && printed == [true; 3],
+        "{shown:?} {printed:?}"
+    );
     // Not shown: the visible footnote is still number 2, and every note is printed.
     let (fin, printed) = marks(false);
-    assert_eq!(fin.get(&second), shown.get(&second), "the visible footnote is renumbered");
-    assert_eq!(printed, [true; 3], "a note whose reference is hidden is not printed");
+    assert_eq!(
+        fin.get(&second),
+        shown.get(&second),
+        "the visible footnote is renumbered"
+    );
+    assert_eq!(
+        printed, [true; 3],
+        "a note whose reference is hidden is not printed"
+    );
 }
 
 #[test]
@@ -3140,73 +5153,112 @@ fn text_wraps_around_square_float() {
         dist: 9.0,
         ..Default::default()
     };
-    let shape = InlineObject::Shape {
+    let shape = ew_doc::shape::Legacy {
         kind: ew_doc::para::ShapeKind::Rectangle,
-        w: 144.0,
-        h: 100.0,
-        fill: None,
-        stroke: None,
         stroke_width: 1.0,
-        float,
-        story: None,
-        freeform: None,
-        effects: Default::default(),
-        extra: Default::default(),
-    };
-    d.insert_object(&Pos::body(0, 0), shape, &Default::default()).unwrap();
+        ..Default::default()
+    }
+    .into_object(144.0, 100.0, float, None);
+    d.insert_object(&Pos::body(0, 0), shape, &Default::default())
+        .unwrap();
     let l = lay(&d);
-    let Placed::Lines { para, x, .. } = l.pages[0].items.iter().find(|i| matches!(i, Placed::Lines { .. })).unwrap() else { panic!() };
+    let Placed::Lines { para, x, .. } = l.pages[0]
+        .items
+        .iter()
+        .find(|i| matches!(i, Placed::Lines { .. }))
+        .unwrap()
+    else {
+        panic!()
+    };
     let first = &para.lines[0];
-    assert!(first.left >= 144.0, "first line starts beside the float: {}", first.left);
+    assert!(
+        first.left >= 144.0,
+        "first line starts beside the float: {}",
+        first.left
+    );
     let later = para.lines.iter().find(|ln| ln.top > 120.0).unwrap();
-    assert!(later.left < 1.0, "lines below the float use the full width: {}", later.left);
+    assert!(
+        later.left < 1.0,
+        "lines below the float use the full width: {}",
+        later.left
+    );
     assert!(x + first.left > 72.0 + 144.0);
-    assert!(l.pages[0].items.iter().any(|i| matches!(i, Placed::Shape { .. })));
+    assert!(
+        l.pages[0]
+            .items
+            .iter()
+            .any(|i| matches!(i, Placed::Shape { .. }))
+    );
 }
 
 #[test]
 fn freeform_arrow_end_draws_at_the_last_point() {
-    use std::sync::Arc;
-    use ew_doc::connector::ShapeExtra;
     use ew_doc::freeform::{FreePath, Freeform};
     use ew_doc::graphic::PathSeg;
     use ew_doc::para::{Float, ShapeKind};
     use ew_doc::props::Rgb;
 
-    let shape = InlineObject::Shape {
+    let shape = ew_doc::shape::Legacy {
         kind: ShapeKind::Freeform,
-        w: 60.0,
-        h: 40.0,
-        fill: None,
         stroke: Some(Rgb::BLACK),
         stroke_width: 1.0,
-        float: Float::default(),
-        story: None,
-        freeform: Some(Arc::new(Freeform {
+        freeform: Some(Freeform {
             w: 60.0,
             h: 40.0,
-            paths: vec![FreePath { pts: vec![[0.0, 40.0], [60.0, 0.0]], closed: false }],
+            paths: vec![FreePath {
+                pts: vec![[0.0, 40.0], [60.0, 0.0]],
+                closed: false,
+            }],
             ..Default::default()
-        })),
-        effects: Default::default(),
-        extra: ShapeExtra { arrow_end: true, ..Default::default() },
-    };
+        }),
+        extra: ew_doc::shape::LegacyExtra {
+            arrow_end: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+    .into_object(60.0, 40.0, Float::default(), None);
     let mut doc = Document::from_text("Scan");
-    doc.insert_object(&Pos::body(0, 0), shape, &Default::default()).unwrap();
+    doc.insert_object(&Pos::body(0, 0), shape, &Default::default())
+        .unwrap();
 
-    let draws = flat(display::page_display(&doc, &lay(&doc).pages[0], &Default::default()));
+    let draws = flat(display::page_display(
+        &doc,
+        &lay(&doc).pages[0],
+        &Default::default(),
+    ));
+    // An open path with a flat cap is a path with that cap; ink is an ink stroke.
     let endpoint = draws.iter().find_map(|draw| match draw {
-        display::Draw::Ink { pts, color: Rgb::BLACK, .. } => pts.last().copied(),
+        display::Draw::Ink {
+            pts,
+            color: Rgb::BLACK,
+            ..
+        } => pts.last().copied(),
+        display::Draw::Path {
+            segs,
+            stroke: Some(Rgb::BLACK),
+            ..
+        } => match segs.last() {
+            Some(PathSeg::Line(x, y)) => Some((*x, *y)),
+            _ => None,
+        },
         _ => None,
     });
     let arrow_tip = draws.iter().find_map(|draw| match draw {
-        display::Draw::Path { fill: Some(display::Paint::Solid(Rgb::BLACK, _)), segs, .. } if segs.len() == 4 => match segs.first() {
+        display::Draw::Path {
+            fill: Some(display::Paint::Solid(Rgb::BLACK, _)),
+            segs,
+            ..
+        } if segs.len() == 4 => match segs.first() {
             Some(PathSeg::Move(x, y)) => Some((*x, *y)),
             _ => None,
         },
         _ => None,
     });
-    assert_eq!(arrow_tip, endpoint, "the arrowhead tip meets the custom path's final point");
+    assert_eq!(
+        arrow_tip, endpoint,
+        "the arrowhead tip meets the custom path's final point"
+    );
 }
 
 #[test]
@@ -3221,28 +5273,92 @@ fn hidden_drawings_are_neither_drawn_nor_take_room() {
         hidden: true,
         ..Default::default()
     };
-    let inline = ew_doc::para::Float { hidden: true, ..Default::default() };
-    d.insert_object(&Pos::body(0, 0), picture(200.0, 200.0, inline), &Default::default()).unwrap();
-    d.insert_object(&Pos::body(0, 0), picture(144.0, 100.0, float), &Default::default()).unwrap();
+    let inline = ew_doc::para::Float {
+        hidden: true,
+        ..Default::default()
+    };
+    d.insert_object(
+        &Pos::body(0, 0),
+        picture(200.0, 200.0, inline),
+        &Default::default(),
+    )
+    .unwrap();
+    d.insert_object(
+        &Pos::body(0, 0),
+        picture(144.0, 100.0, float),
+        &Default::default(),
+    )
+    .unwrap();
     let l = lay(&d);
-    let Placed::Lines { para, .. } = l.pages[0].items.iter().find(|i| matches!(i, Placed::Lines { .. })).unwrap() else { panic!() };
+    let Placed::Lines { para, .. } = l.pages[0]
+        .items
+        .iter()
+        .find(|i| matches!(i, Placed::Lines { .. }))
+        .unwrap()
+    else {
+        panic!()
+    };
     let first = &para.lines[0];
-    assert!(first.left < 1.0, "the first line uses the full width: {}", first.left);
-    assert!(first.baseline - first.top < 20.0, "the hidden inline shape doesn't raise the line: {first:?}");
-    assert!(!l.pages[0].items.iter().any(|i| matches!(i, Placed::Shape { .. } | Placed::Object { .. })));
+    assert!(
+        first.left < 1.0,
+        "the first line uses the full width: {}",
+        first.left
+    );
+    assert!(
+        first.baseline - first.top < 20.0,
+        "the hidden inline shape doesn't raise the line: {first:?}"
+    );
+    assert!(
+        !l.pages[0]
+            .items
+            .iter()
+            .any(|i| matches!(i, Placed::Shape { .. } | Placed::Object { .. }))
+    );
     let draws = flat(display::page_display(&d, &l.pages[0], &Default::default()));
-    assert!(!draws.iter().any(|x| matches!(x, display::Draw::Shape { .. })), "nothing drawn");
+    assert!(
+        !draws
+            .iter()
+            .any(|x| matches!(x, display::Draw::Shape { .. })),
+        "nothing drawn"
+    );
     // Showing hidden text doesn't show hidden drawings.
-    let shown = layout(&d, &mut LayoutCache::new(), &LayoutOptions { show_hidden: true, ..Default::default() });
-    let Placed::Lines { para, .. } = shown.pages[0].items.iter().find(|i| matches!(i, Placed::Lines { .. })).unwrap() else { panic!() };
-    assert!(para.lines[0].left < 1.0 && !shown.pages[0].items.iter().any(|i| matches!(i, Placed::Shape { .. } | Placed::Object { .. })));
+    let shown = layout(
+        &d,
+        &mut LayoutCache::new(),
+        &LayoutOptions {
+            show_hidden: true,
+            ..Default::default()
+        },
+    );
+    let Placed::Lines { para, .. } = shown.pages[0]
+        .items
+        .iter()
+        .find(|i| matches!(i, Placed::Lines { .. }))
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert!(
+        para.lines[0].left < 1.0
+            && !shown.pages[0]
+                .items
+                .iter()
+                .any(|i| matches!(i, Placed::Shape { .. } | Placed::Object { .. }))
+    );
 
     // A group draws its members but a hidden one.
     let mut d = Document::from_text("");
     let member = |hidden: bool, x: f32| ew_doc::para::GroupChild {
         x,
         y: 0.0,
-        obj: picture(50.0, 50.0, ew_doc::para::Float { hidden, ..Default::default() }),
+        obj: picture(
+            50.0,
+            50.0,
+            ew_doc::para::Float {
+                hidden,
+                ..Default::default()
+            },
+        ),
     };
     let group = InlineObject::Group {
         w: 100.0,
@@ -3253,10 +5369,18 @@ fn hidden_drawings_are_neither_drawn_nor_take_room() {
         children: vec![member(true, 0.0), member(false, 50.0)],
         canvas: None,
     };
-    d.insert_object(&Pos::body(0, 0), group, &Default::default()).unwrap();
+    d.insert_object(&Pos::body(0, 0), group, &Default::default())
+        .unwrap();
     let l = lay(&d);
     let draws = flat(display::page_display(&d, &l.pages[0], &Default::default()));
-    assert_eq!(draws.iter().filter(|x| matches!(x, display::Draw::Shape { .. })).count(), 1, "{draws:?}");
+    assert_eq!(
+        draws
+            .iter()
+            .filter(|x| matches!(x, display::Draw::Shape { .. }))
+            .count(),
+        1,
+        "{draws:?}"
+    );
 }
 
 #[test]
@@ -3275,28 +5399,37 @@ fn deleted_float_leaves_no_wrap_area_without_markup() {
         dist_bottom: 9.0,
         ..Default::default()
     };
-    let shape = InlineObject::Shape {
+    let shape = ew_doc::shape::Legacy {
         kind: ew_doc::para::ShapeKind::Rectangle,
-        w: 144.0,
-        h: 100.0,
-        fill: None,
-        stroke: None,
         stroke_width: 1.0,
-        float,
-        story: None,
-        freeform: None,
-        effects: Default::default(),
-        extra: Default::default(),
-    };
-    d.insert_object(&Pos::body(0, 0), shape, &Default::default()).unwrap();
+        ..Default::default()
+    }
+    .into_object(144.0, 100.0, float, None);
+    d.insert_object(&Pos::body(0, 0), shape, &Default::default())
+        .unwrap();
     let obj = ew_doc::para::OBJ.len_utf8();
-    d.format_range(&Pos::body(0, 0), &Pos::body(0, obj), &|c| c.del = Some(0)).unwrap();
+    d.format_range(&Pos::body(0, 0), &Pos::body(0, obj), &|c| c.del = Some(0))
+        .unwrap();
     // Where the first line starts, and whether the shape is placed.
     let first = |hide_deleted: bool| {
-        let l = layout(&d, &mut LayoutCache::new(), &LayoutOptions { hide_deleted, ..Default::default() });
+        let l = layout(
+            &d,
+            &mut LayoutCache::new(),
+            &LayoutOptions {
+                hide_deleted,
+                ..Default::default()
+            },
+        );
         let p = &l.pages[0];
-        let Some(Placed::Lines { para, .. }) = p.items.iter().find(|i| matches!(i, Placed::Lines { .. })) else { panic!() };
-        (para.lines[0].left, p.items.iter().any(|i| matches!(i, Placed::Shape { .. })))
+        let Some(Placed::Lines { para, .. }) =
+            p.items.iter().find(|i| matches!(i, Placed::Lines { .. }))
+        else {
+            panic!()
+        };
+        (
+            para.lines[0].left,
+            p.items.iter().any(|i| matches!(i, Placed::Shape { .. })),
+        )
     };
     // With markup the deleted shape is shown and the text flows beside it.
     let (left, shown) = first(false);
@@ -3315,7 +5448,10 @@ fn hidden_float_leaves_no_wrap_area_when_hidden_text_is_not_shown() {
         id: "Secret".into(),
         name: "Secret".into(),
         kind: ew_doc::StyleKind::Character,
-        chr: ew_doc::CharProps { hidden: Some(true), ..Default::default() },
+        chr: ew_doc::CharProps {
+            hidden: Some(true),
+            ..Default::default()
+        },
         ..Default::default()
     });
     let float = ew_doc::para::Float {
@@ -3329,28 +5465,39 @@ fn hidden_float_leaves_no_wrap_area_when_hidden_text_is_not_shown() {
         dist_bottom: 9.0,
         ..Default::default()
     };
-    let shape = InlineObject::Shape {
+    let shape = ew_doc::shape::Legacy {
         kind: ew_doc::para::ShapeKind::Rectangle,
-        w: 144.0,
-        h: 100.0,
-        fill: None,
-        stroke: None,
         stroke_width: 1.0,
-        float,
-        story: None,
-        freeform: None,
-        effects: Default::default(),
-        extra: Default::default(),
-    };
-    d.insert_object(&Pos::body(0, 0), shape, &Default::default()).unwrap();
+        ..Default::default()
+    }
+    .into_object(144.0, 100.0, float, None);
+    d.insert_object(&Pos::body(0, 0), shape, &Default::default())
+        .unwrap();
     let obj = ew_doc::para::OBJ.len_utf8();
-    d.format_range(&Pos::body(0, 0), &Pos::body(0, obj), &|c| c.style = Some("Secret".into())).unwrap();
+    d.format_range(&Pos::body(0, 0), &Pos::body(0, obj), &|c| {
+        c.style = Some("Secret".into())
+    })
+    .unwrap();
     // Where the first line starts, and whether the shape is placed.
     let first = |show_hidden: bool| {
-        let l = layout(&d, &mut LayoutCache::new(), &LayoutOptions { show_hidden, ..Default::default() });
+        let l = layout(
+            &d,
+            &mut LayoutCache::new(),
+            &LayoutOptions {
+                show_hidden,
+                ..Default::default()
+            },
+        );
         let p = &l.pages[0];
-        let Some(Placed::Lines { para, .. }) = p.items.iter().find(|i| matches!(i, Placed::Lines { .. })) else { panic!() };
-        (para.lines[0].left, p.items.iter().any(|i| matches!(i, Placed::Shape { .. })))
+        let Some(Placed::Lines { para, .. }) =
+            p.items.iter().find(|i| matches!(i, Placed::Lines { .. }))
+        else {
+            panic!()
+        };
+        (
+            para.lines[0].left,
+            p.items.iter().any(|i| matches!(i, Placed::Shape { .. })),
+        )
     };
     // Hidden text shown: the shape is placed and the text flows beside it.
     let (left, shown) = first(true);
@@ -3370,7 +5517,10 @@ fn extreme_page_and_line_number_starts_do_not_overflow() {
         }
     }
     d.last_section.page_num_start = Some(u32::MAX);
-    d.last_section.line_numbers = Some(ew_doc::section::LineNumbering { start: u32::MAX, ..Default::default() });
+    d.last_section.line_numbers = Some(ew_doc::section::LineNumbering {
+        start: u32::MAX,
+        ..Default::default()
+    });
     let l = lay(&d);
     assert!(l.pages.len() >= 3, "{} pages", l.pages.len());
 }
@@ -3379,50 +5529,91 @@ fn extreme_page_and_line_number_starts_do_not_overflow() {
 fn line_numbers_borders_text_boxes() {
     let mut d = Document::from_text("one\ntwo\nthree");
     d.last_section.line_numbers = Some(Default::default());
-    d.last_section.page_borders = Some(ew_doc::props::Borders::box_(ew_doc::props::Border::single(1.0)));
+    d.last_section.page_borders = Some(ew_doc::props::Borders::box_(
+        ew_doc::props::Border::single(1.0),
+    ));
     let id = d.add_part(
         ew_doc::PartKind::TextBox,
-        vec![ew_doc::para_block(ew_doc::Paragraph::with_text("inside the box", Default::default()))],
+        vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+            "inside the box",
+            Default::default(),
+        ))],
     );
-    let tb = InlineObject::Shape {
+    let tb = ew_doc::shape::Legacy {
         kind: ew_doc::para::ShapeKind::TextBox,
-        w: 144.0,
-        h: 72.0,
-        fill: None,
-        stroke: None,
         stroke_width: 1.0,
-        float: Default::default(),
-        story: Some(id),
-        freeform: None,
-        effects: Default::default(),
-        extra: Default::default(),
-    };
-    d.insert_object(&Pos::body(2, 5), tb, &Default::default()).unwrap();
+        ..Default::default()
+    }
+    .into_object(144.0, 72.0, Default::default(), Some(id));
+    d.insert_object(&Pos::body(2, 5), tb, &Default::default())
+        .unwrap();
     let l = lay(&d);
     let p = &l.pages[0];
-    let numbers = p.items.iter().filter(|i| matches!(i, Placed::Lines { story: StoryRef::Part(u32::MAX), .. })).count();
+    let numbers = p
+        .items
+        .iter()
+        .filter(|i| {
+            matches!(
+                i,
+                Placed::Lines {
+                    story: StoryRef::Part(u32::MAX),
+                    ..
+                }
+            )
+        })
+        .count();
     assert_eq!(numbers, 3);
-    assert!(p.items.iter().filter(|i| matches!(i, Placed::Rule { .. })).count() >= 4);
-    assert!(l.caret(&Pos { story: StoryRef::Part(id), path: Path::top(0), off: 0 }).is_some());
+    assert!(
+        p.items
+            .iter()
+            .filter(|i| matches!(i, Placed::Rule { .. }))
+            .count()
+            >= 4
+    );
+    assert!(
+        l.caret(&Pos {
+            story: StoryRef::Part(id),
+            path: Path::top(0),
+            off: 0
+        })
+        .is_some()
+    );
 }
 
 #[test]
 fn tall_rows_split_across_pages() {
     let mut d = Document::from_text("before\nafter");
     let mut t = Table::new(2, 2, 468.0);
-    let long = "Row text that keeps going and going so the cell grows taller than a page. ".repeat(120);
-    t.rows[0].cells[0].blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(&long, Default::default()))];
-    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t.clone())).unwrap();
+    let long =
+        "Row text that keeps going and going so the cell grows taller than a page. ".repeat(120);
+    t.rows[0].cells[0].blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+        &long,
+        Default::default(),
+    ))];
+    d.insert_block(
+        StoryRef::Body,
+        &Path::top(1),
+        ew_doc::Block::Table(t.clone()),
+    )
+    .unwrap();
     let l = lay(&d);
     assert!(l.pages.len() >= 2, "pages {}", l.pages.len());
     // The cell's lines start on page 1 (row split, not moved) and continue on page 2.
-    let cell_lines = |p: &Page| p.items.iter().filter(|i| matches!(i, Placed::Lines { path, .. } if path.0 == vec![1, 0, 0, 0])).count();
+    let cell_lines = |p: &Page| {
+        p.items
+            .iter()
+            .filter(|i| matches!(i, Placed::Lines { path, .. } if path.0 == vec![1, 0, 0, 0]))
+            .count()
+    };
     assert!(cell_lines(&l.pages[0]) > 0);
     assert!(cell_lines(&l.pages[1]) > 0);
     // Nothing runs past the bottom margin.
     for p in &l.pages[..l.pages.len() - 1] {
         for it in &p.items {
-            if let Placed::Lines { y, para, l0, l1, .. } = it {
+            if let Placed::Lines {
+                y, para, l0, l1, ..
+            } = it
+            {
                 let b = item_bottom(*y, para, *l0, *l1).unwrap_or(0.0);
                 assert!(b <= 792.0 - 72.0 + 0.5, "line bottom {b}");
             }
@@ -3433,19 +5624,32 @@ fn tall_rows_split_across_pages() {
         .pages
         .iter()
         .flat_map(|p| p.items.iter())
-        .filter_map(|i| if let Placed::Lines { path, l0, l1, .. } = i { (path.0 == vec![1, 0, 0, 0]).then_some(l1 - l0) } else { None })
+        .filter_map(|i| {
+            if let Placed::Lines { path, l0, l1, .. } = i {
+                (path.0 == vec![1, 0, 0, 0]).then_some(l1 - l0)
+            } else {
+                None
+            }
+        })
         .sum();
     let n = l
         .pages
         .iter()
         .flat_map(|p| p.items.iter())
-        .find_map(|i| if let Placed::Lines { path, para, .. } = i { (path.0 == vec![1, 0, 0, 0]).then_some(para.lines.len()) } else { None })
+        .find_map(|i| {
+            if let Placed::Lines { path, para, .. } = i {
+                (path.0 == vec![1, 0, 0, 0]).then_some(para.lines.len())
+            } else {
+                None
+            }
+        })
         .unwrap_or(0);
     assert_eq!(total, n);
     // "Can't split" rows move whole instead.
     let mut d2 = Document::from_text("before\nafter");
     t.rows[0].props.cant_split = true;
-    d2.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t)).unwrap();
+    d2.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t))
+        .unwrap();
     let l2 = lay(&d2);
     assert!(l2.pages.len() >= 2);
 }
@@ -3453,7 +5657,11 @@ fn tall_rows_split_across_pages() {
 /// A table row that starts `push` points lower on a page: one cell with a 4pt bottom margin
 /// holding `paras` (text, space after) with no space before. Returns the layout and each cell
 /// paragraph's lines per page.
-fn row_at_page_bottom(push: f32, paras: &[(&str, f32)], widow: bool) -> (DocLayout, Vec<Vec<usize>>) {
+fn row_at_page_bottom(
+    push: f32,
+    paras: &[(&str, f32)],
+    widow: bool,
+) -> (DocLayout, Vec<Vec<usize>>) {
     let mut d = Document::from_text("Filler");
     if let Some(ew_doc::Block::Para(p)) = d.body.first_mut().map(std::sync::Arc::make_mut) {
         p.props.space_before = Some(push);
@@ -3471,7 +5679,8 @@ fn row_at_page_bottom(push: f32, paras: &[(&str, f32)], widow: bool) -> (DocLayo
             ew_doc::para_block(p)
         })
         .collect();
-    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t)).unwrap();
+    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t))
+        .unwrap();
     let l = lay(&d);
     let per_page = (0..paras.len())
         .map(|i| {
@@ -3481,7 +5690,11 @@ fn row_at_page_bottom(push: f32, paras: &[(&str, f32)], widow: bool) -> (DocLayo
                     pg.items
                         .iter()
                         .filter_map(|it| match it {
-                            Placed::Lines { path, l0, l1, .. } if path.0 == vec![1, 0, 0, i as u32] => Some(l1 - l0),
+                            Placed::Lines { path, l0, l1, .. }
+                                if path.0 == vec![1, 0, 0, i as u32] =>
+                            {
+                                Some(l1 - l0)
+                            }
                             _ => None,
                         })
                         .sum()
@@ -3498,7 +5711,14 @@ fn cell_line_bottoms(paras: &[(&str, f32)], i: usize) -> Vec<f32> {
     let (l, _) = row_at_page_bottom(0.0, paras, true);
     let mut out = Vec::new();
     for it in &l.pages[0].items {
-        if let Placed::Lines { path, para, l0, l1, y, .. } = it
+        if let Placed::Lines {
+            path,
+            para,
+            l0,
+            l1,
+            y,
+            ..
+        } = it
             && path.0 == vec![1, 0, 0, i as u32]
         {
             for k in *l0..*l1 {
@@ -3524,7 +5744,11 @@ fn a_split_row_keeps_its_bottom_margin_and_widow_control() {
     let (_, lines) = row_at_page_bottom(push, &paras, true);
     assert_eq!(lines[0], vec![n - 2, 2], "widow control: two lines move on");
     let (_, lines) = row_at_page_bottom(push, &paras, false);
-    assert_eq!(lines[0], vec![n - 1, 1], "without widow control only the last line moves on");
+    assert_eq!(
+        lines[0],
+        vec![n - 1, 1],
+        "without widow control only the last line moves on"
+    );
     // With the margin room to spare, the whole row stays.
     let (_, lines) = row_at_page_bottom(push - 3.0, &paras, true);
     assert_eq!(lines[0], vec![n], "the row fits with its margin");
@@ -3532,7 +5756,13 @@ fn a_split_row_keeps_its_bottom_margin_and_widow_control() {
     let push = 720.0 - 4.0 - 1.0 - bottoms[0];
     let (l, lines) = row_at_page_bottom(push, &paras, true);
     assert_eq!(lines[0], vec![0, n], "orphan control moves the paragraph");
-    assert!(l.pages[0].items.iter().all(|it| !matches!(it, Placed::Cell { .. })), "and the row with it");
+    assert!(
+        l.pages[0]
+            .items
+            .iter()
+            .all(|it| !matches!(it, Placed::Cell { .. })),
+        "and the row with it"
+    );
 }
 
 /// When widow/orphan control leaves a cell of a row split across pages with nothing on the page,
@@ -3545,8 +5775,12 @@ fn a_cell_emptied_by_widow_control_takes_its_row_to_the_next_page() {
     // Letter, 1 inch margins: 648 pt of text. `filler` lines of exactly 14 pt, then a row whose
     // second cell holds one paragraph of `lines` lines, 14 pt each.
     let pages_of = |filler: usize, lines: usize, widow: bool| {
-        let exact =
-            ParaProps { line_spacing: Some(LineSpacing::Exactly(14.0)), space_before: Some(0.0), space_after: Some(0.0), ..Default::default() };
+        let exact = ParaProps {
+            line_spacing: Some(LineSpacing::Exactly(14.0)),
+            space_before: Some(0.0),
+            space_after: Some(0.0),
+            ..Default::default()
+        };
         let text: Vec<String> = (0..filler).map(|i| format!("Filler {i}")).collect();
         let mut d = Document::from_text(&format!("{}\nAfter", text.join("\n")));
         for i in 0..=filler {
@@ -3556,13 +5790,22 @@ fn a_cell_emptied_by_widow_control_takes_its_row_to_the_next_page() {
         t.props.cell_margins = Some([0.0, 5.4, 0.0, 5.4]);
         let cell_para = |s: &str| {
             let mut p = ew_doc::Paragraph::with_text(s, Default::default());
-            p.props = ParaProps { widow_control: Some(widow), ..exact.clone() };
+            p.props = ParaProps {
+                widow_control: Some(widow),
+                ..exact.clone()
+            };
             ew_doc::para_block(p)
         };
         t.rows[0].cells[0].blocks = vec![cell_para("A1")];
         let b: Vec<String> = (1..=lines).map(|i| format!("B{i}")).collect();
-        t.rows[0].cells[1].blocks = vec![cell_para(&b.join(&ew_doc::para::LINE_BREAK.to_string()))];
-        d.insert_block(StoryRef::Body, &Path::top(filler), ew_doc::Block::Table(t)).unwrap();
+        t.rows[0].cells[1].blocks =
+            vec![cell_para(&b.join(&ew_doc::para::LINE_BREAK.to_string()))];
+        d.insert_block(
+            StoryRef::Body,
+            &Path::top(filler),
+            ew_doc::Block::Table(t),
+        )
+        .unwrap();
         let l = lay(&d);
         // Lines of each cell per page: (first cell, second cell).
         l.pages
@@ -3572,7 +5815,11 @@ fn a_cell_emptied_by_widow_control_takes_its_row_to_the_next_page() {
                     p.items
                         .iter()
                         .filter_map(|i| {
-                            if let Placed::Lines { path, l0, l1, .. } = i { (path.0 == [filler as u32, 0, cell, 0]).then_some(l1 - l0) } else { None }
+                            if let Placed::Lines { path, l0, l1, .. } = i {
+                                (path.0 == [filler as u32, 0, cell, 0]).then_some(l1 - l0)
+                            } else {
+                                None
+                            }
                         })
                         .sum::<usize>()
                 };
@@ -3581,24 +5828,49 @@ fn a_cell_emptied_by_widow_control_takes_its_row_to_the_next_page() {
             .collect::<Vec<_>>()
     };
     // 44 filler lines leave 32 pt: two lines fit.
-    assert_eq!(pages_of(44, 4, true)[..2], [(1, 2), (0, 2)], "four lines split two and two");
-    assert_eq!(pages_of(44, 3, true)[..2], [(0, 0), (1, 3)], "two and a widow: the whole row moves");
-    assert_eq!(pages_of(44, 3, false)[..2], [(1, 2), (0, 1)], "without widow control it splits where it falls");
+    assert_eq!(
+        pages_of(44, 4, true)[..2],
+        [(1, 2), (0, 2)],
+        "four lines split two and two"
+    );
+    assert_eq!(
+        pages_of(44, 3, true)[..2],
+        [(0, 0), (1, 3)],
+        "two and a widow: the whole row moves"
+    );
+    assert_eq!(
+        pages_of(44, 3, false)[..2],
+        [(1, 2), (0, 1)],
+        "without widow control it splits where it falls"
+    );
     // 45 filler lines leave 18 pt: one line fits, an orphan.
-    assert_eq!(pages_of(45, 4, true)[..2], [(0, 0), (1, 4)], "an orphan: the whole row moves");
+    assert_eq!(
+        pages_of(45, 4, true)[..2],
+        [(0, 0), (1, 4)],
+        "an orphan: the whole row moves"
+    );
 }
 
 // Use real paragraph and table layout to distinguish content from trailing spacing.
 fn row_content_pieces(text: &str, props: ParaProps, room: f32) -> Vec<(usize, usize)> {
     use ew_doc::props::LineSpacing;
 
-    let exact = ParaProps { line_spacing: Some(LineSpacing::Exactly(14.0)), space_before: Some(0.0), space_after: Some(0.0), ..Default::default() };
+    let exact = ParaProps {
+        line_spacing: Some(LineSpacing::Exactly(14.0)),
+        space_before: Some(0.0),
+        space_after: Some(0.0),
+        ..Default::default()
+    };
     let mut d = Document::from_text("Filler");
-    *para_props(&mut d, 0) = ParaProps { line_spacing: Some(LineSpacing::Exactly(d.last_section.text_height() - room)), ..exact.clone() };
+    *para_props(&mut d, 0) = ParaProps {
+        line_spacing: Some(LineSpacing::Exactly(d.last_section.text_height() - room)),
+        ..exact.clone()
+    };
     let mut table = Table::new(1, 2, 400.0);
     table.props.style = None;
     table.props.cell_margins = Some([0.0; 4]);
-    let neighbor = ["First", "Second", "Third", "Fourth"].join(&ew_doc::para::LINE_BREAK.to_string());
+    let neighbor =
+        ["First", "Second", "Third", "Fourth"].join(&ew_doc::para::LINE_BREAK.to_string());
     for (cell, text) in [text, neighbor.as_str()].into_iter().enumerate() {
         let mut p = Paragraph::with_text(text, Default::default());
         p.props = exact.clone();
@@ -3619,7 +5891,9 @@ fn row_content_pieces(text: &str, props: ParaProps, room: f32) -> Vec<(usize, us
                 page.items
                     .iter()
                     .filter_map(|item| match item {
-                        Placed::Lines { path, l0, l1, .. } if path.0 == [1, 0, cell, 0] => Some(l1 - l0),
+                        Placed::Lines { path, l0, l1, .. } if path.0 == [1, 0, cell, 0] => {
+                            Some(l1 - l0)
+                        }
                         _ => None,
                     })
                     .sum::<usize>()
@@ -3632,9 +5906,20 @@ fn row_content_pieces(text: &str, props: ParaProps, room: f32) -> Vec<(usize, us
 #[test]
 fn row_split_ignores_afterspace() {
     let two = ["Top", "Bottom"].join(&ew_doc::para::LINE_BREAK.to_string());
-    for (text, room, expected) in [("Label", 18.0, vec![(0, 1), (1, 3)]), (two.as_str(), 32.0, vec![(0, 2), (2, 2)])] {
-        let props = ParaProps { space_after: Some(8.0), widow_control: Some(true), ..Default::default() };
-        assert_eq!(row_content_pieces(text, props, room), expected, "text={text:?}, room={room}");
+    for (text, room, expected) in [
+        ("Label", 18.0, vec![(0, 1), (1, 3)]),
+        (two.as_str(), 32.0, vec![(0, 2), (2, 2)]),
+    ] {
+        let props = ParaProps {
+            space_after: Some(8.0),
+            widow_control: Some(true),
+            ..Default::default()
+        };
+        assert_eq!(
+            row_content_pieces(text, props, room),
+            expected,
+            "text={text:?}, room={room}"
+        );
     }
 }
 
@@ -3648,8 +5933,16 @@ fn row_split_respects_widows() {
         (three.as_str(), true, 32.0, vec![(0, 0), (3, 4)]),
         (three.as_str(), false, 32.0, vec![(2, 2), (1, 2)]),
     ] {
-        let props = ParaProps { space_after: Some(0.0), widow_control: Some(widow), ..Default::default() };
-        assert_eq!(row_content_pieces(text, props, room), expected, "text={text:?}, widow={widow}, room={room}");
+        let props = ParaProps {
+            space_after: Some(0.0),
+            widow_control: Some(widow),
+            ..Default::default()
+        };
+        assert_eq!(
+            row_content_pieces(text, props, room),
+            expected,
+            "text={text:?}, widow={widow}, room={room}"
+        );
     }
 }
 
@@ -3663,7 +5956,11 @@ fn a_split_row_keeps_the_last_paragraphs_space_after() {
     // The empty paragraph's line ends 6pt above the page bottom (720): 8pt after + 4pt margin
     // don't fit.
     let (_, lines) = row_at_page_bottom(720.0 - 6.0 - bottom, &paras, true);
-    assert_eq!(lines, vec![vec![1, 0], vec![0, 1]], "split between the paragraphs");
+    assert_eq!(
+        lines,
+        vec![vec![1, 0], vec![0, 1]],
+        "split between the paragraphs"
+    );
 }
 
 /// Each cell of a split row goes on at the top of the continuation: widow control moves two
@@ -3690,20 +5987,25 @@ fn split_row_cells_each_continue_at_the_top() {
         };
         t.rows[0].cells[0].blocks = vec![para(&text)];
         t.rows[0].cells[1].blocks = (0..singles).map(|i| para(&format!("Item {i}"))).collect();
-        d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t)).unwrap();
+        d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t))
+            .unwrap();
         lay(&d)
     };
     // The long paragraph's line bottoms with the row at the top of the page; the neighbour gets
     // as many one-line paragraphs.
     let l = row(0.0, 1);
     let Some((y, para, n)) = l.pages[0].items.iter().find_map(|it| match it {
-        Placed::Lines { path, y, para, l1, .. } if path.0 == vec![1, 0, 0, 0] => Some((*y, para.clone(), *l1)),
+        Placed::Lines {
+            path, y, para, l1, ..
+        } if path.0 == vec![1, 0, 0, 0] => Some((*y, para.clone(), *l1)),
         _ => None,
     }) else {
         panic!("no cell text")
     };
     assert!(n >= 6, "{n} lines");
-    let bottoms: Vec<f32> = (1..=n).map(|k| item_bottom(y, &para, 0, k).unwrap()).collect();
+    let bottoms: Vec<f32> = (1..=n)
+        .map(|k| item_bottom(y, &para, 0, k).unwrap())
+        .collect();
     let line = bottoms[1] - bottoms[0];
     // The last lines end 2pt above the page bottom (720): the 4pt margin under them doesn't fit.
     let l = row(720.0 - 2.0 - bottoms[n - 1], n);
@@ -3712,18 +6014,42 @@ fn split_row_cells_each_continue_at_the_top() {
         .items
         .iter()
         .filter_map(|it| match it {
-            Placed::Lines { path, l1, l0, y, .. } if path.0.len() == 4 => Some((l1 - l0, path.0[2], *y)),
+            Placed::Lines {
+                path, l1, l0, y, ..
+            } if path.0.len() == 4 => Some((l1 - l0, path.0[2], *y)),
             _ => None,
         })
         .collect();
-    assert_eq!(tops.iter().map(|t| (t.0, t.1)).collect::<Vec<_>>(), vec![(2, 0), (1, 1)], "{tops:?}");
-    assert!((tops[0].2 - tops[1].2).abs() < 0.01, "both cells go on at the top: {tops:?}");
-    let cells: Vec<Rect> = l.pages[1].items.iter().filter_map(|it| if let Placed::Cell { rect, .. } = it { Some(*rect) } else { None }).collect();
+    assert_eq!(
+        tops.iter().map(|t| (t.0, t.1)).collect::<Vec<_>>(),
+        vec![(2, 0), (1, 1)],
+        "{tops:?}"
+    );
+    assert!(
+        (tops[0].2 - tops[1].2).abs() < 0.01,
+        "both cells go on at the top: {tops:?}"
+    );
+    let cells: Vec<Rect> = l.pages[1]
+        .items
+        .iter()
+        .filter_map(|it| {
+            if let Placed::Cell { rect, .. } = it {
+                Some(*rect)
+            } else {
+                None
+            }
+        })
+        .collect();
     assert_eq!(cells.len(), 2);
     for c in &cells {
         assert!((c.y - (tops[0].2 - 0.5)).abs() < 0.01, "{cells:?} {tops:?}");
         // Two lines, a 0.5pt top border and the 4pt bottom margin plus its border band.
-        assert!(c.h >= 2.0 * line + 5.0 - 0.05 && c.h <= 2.0 * line + 5.0 + 0.05, "{} vs {}", c.h, 2.0 * line + 5.0);
+        assert!(
+            c.h >= 2.0 * line + 5.0 - 0.05 && c.h <= 2.0 * line + 5.0 + 0.05,
+            "{} vs {}",
+            c.h,
+            2.0 * line + 5.0
+        );
     }
 }
 
@@ -3746,14 +6072,21 @@ fn exact_rows_move_on_whole() {
         let mut p = ew_doc::Paragraph::with_text(&text, Default::default());
         p.props.space_after = Some(0.0);
         t.rows[0].cells[0].blocks = vec![ew_doc::para_block(p)];
-        d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t)).unwrap();
+        d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t))
+            .unwrap();
         let l = lay(&d);
         l.pages
             .iter()
             .map(|pg| {
                 pg.items
                     .iter()
-                    .filter_map(|it| if let Placed::Lines { path, l0, l1, .. } = it { (path.0.len() == 4).then_some(l1 - l0) } else { None })
+                    .filter_map(|it| {
+                        if let Placed::Lines { path, l0, l1, .. } = it {
+                            (path.0.len() == 4).then_some(l1 - l0)
+                        } else {
+                            None
+                        }
+                    })
                     .sum()
             })
             .collect::<Vec<usize>>()
@@ -3762,8 +6095,14 @@ fn exact_rows_move_on_whole() {
     assert_eq!(exact.len(), 2);
     assert_eq!(exact[0], 0, "the exact row moves on whole: {exact:?}");
     let at_least = lay_row(ew_doc::props::HeightRule::AtLeast);
-    assert_eq!(at_least[0], 0, "less than the minimum height remains: {at_least:?}");
-    assert!(at_least.get(1).is_some_and(|n| *n > 0), "the at-least row moves: {at_least:?}");
+    assert_eq!(
+        at_least[0], 0,
+        "less than the minimum height remains: {at_least:?}"
+    );
+    assert!(
+        at_least.get(1).is_some_and(|n| *n > 0),
+        "the at-least row moves: {at_least:?}"
+    );
 }
 
 /// A nested table's cell the page bottom cuts through goes on at the top of the next page with
@@ -3782,29 +6121,62 @@ fn a_nested_cell_cut_by_the_page_bottom_keeps_its_rest() {
     inner.rows[0].props.height_rule = ew_doc::props::HeightRule::Exact;
     let mut t = Table::new(1, 2, 400.0);
     let text = "Dotted leader lines to fill in by hand later on. ".repeat(40);
-    t.rows[0].cells[0].blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(&text, Default::default()))];
-    t.rows[0].cells[1].blocks =
-        vec![std::sync::Arc::new(Block::Table(inner)), ew_doc::para_block(ew_doc::Paragraph::with_text("After", Default::default()))];
-    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t)).unwrap();
+    t.rows[0].cells[0].blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+        &text,
+        Default::default(),
+    ))];
+    t.rows[0].cells[1].blocks = vec![
+        std::sync::Arc::new(Block::Table(inner)),
+        ew_doc::para_block(ew_doc::Paragraph::with_text("After", Default::default())),
+    ];
+    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t))
+        .unwrap();
     let l = lay(&d);
     assert!(l.pages.len() >= 2);
     let nested = |pg: usize| {
-        l.pages[pg].items.iter().find_map(|it| if let Placed::Cell { rect, table, .. } = it { (table.0.len() > 1).then_some(*rect) } else { None })
+        l.pages[pg].items.iter().find_map(|it| {
+            if let Placed::Cell { rect, table, .. } = it {
+                (table.0.len() > 1).then_some(*rect)
+            } else {
+                None
+            }
+        })
     };
-    let (Some(a), Some(b)) = (nested(0), nested(1)) else { panic!("the nested cell is on both pages") };
-    assert!((a.bottom() - 720.0).abs() < 0.5, "cut at the page bottom: {a:?}");
-    assert!(a.h + b.h >= 300.0 - 0.5 && a.h + b.h <= 300.0 + 2.5, "the nested cell keeps its height: {a:?} + {b:?}");
+    let (Some(a), Some(b)) = (nested(0), nested(1)) else {
+        panic!("the nested cell is on both pages")
+    };
+    assert!(
+        (a.bottom() - 720.0).abs() < 0.5,
+        "cut at the page bottom: {a:?}"
+    );
+    assert!(
+        a.h + b.h >= 300.0 - 0.5 && a.h + b.h <= 300.0 + 2.5,
+        "the nested cell keeps its height: {a:?} + {b:?}"
+    );
     let after = l.pages[1].items.iter().find_map(|it| match it {
         Placed::Lines { path, y, .. } if path.0 == vec![1, 0, 1, 1] => Some(*y),
         _ => None,
     });
-    assert!(after.is_some_and(|y| y >= b.bottom() - 0.01), "the paragraph after it follows it: {after:?} {b:?}");
+    assert!(
+        after.is_some_and(|y| y >= b.bottom() - 0.01),
+        "the paragraph after it follows it: {after:?} {b:?}"
+    );
     // The neighbour's text goes on at the top too, every line once.
     let lines: usize = l
         .pages
         .iter()
         .flat_map(|pg| &pg.items)
-        .map(|it| if let Placed::Lines { path, l0, l1, .. } = it { if path.0 == vec![1, 0, 0, 0] { l1 - l0 } else { 0 } } else { 0 })
+        .map(|it| {
+            if let Placed::Lines { path, l0, l1, .. } = it {
+                if path.0 == vec![1, 0, 0, 0] {
+                    l1 - l0
+                } else {
+                    0
+                }
+            } else {
+                0
+            }
+        })
         .sum();
     let total = l.pages[0].items.iter().find_map(|it| match it {
         Placed::Lines { path, para, .. } if path.0 == vec![1, 0, 0, 0] => Some(para.lines.len()),
@@ -3824,14 +6196,24 @@ fn a_split_at_least_row_keeps_its_height() {
     t.rows[0].props.height = Some(1200.0);
     t.rows[0].props.height_rule = ew_doc::props::HeightRule::AtLeast;
     let text = "Dotted leader lines to fill in by hand later on. ".repeat(80);
-    t.rows[0].cells[0].blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(&text, Default::default()))];
-    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t)).unwrap();
+    t.rows[0].cells[0].blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+        &text,
+        Default::default(),
+    ))];
+    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t))
+        .unwrap();
     let l = lay(&d);
     let parts: Vec<f32> = l
         .pages
         .iter()
         .flat_map(|pg| &pg.items)
-        .filter_map(|it| if let Placed::Cell { rect, table, .. } = it { (table.0.len() == 1).then_some(rect.h) } else { None })
+        .filter_map(|it| {
+            if let Placed::Cell { rect, table, .. } = it {
+                (table.0.len() == 1).then_some(rect.h)
+            } else {
+                None
+            }
+        })
         .collect();
     assert_eq!(parts.len(), 2, "{parts:?}");
     // 1200pt and the 0.5pt top and bottom border bands.
@@ -3846,16 +6228,36 @@ fn split_row_rejects_a_hostile_cut() {
     use crate::table::{CellPart, RowLayout, split_row};
     let d = Document::from_text("Line");
     let l = lay(&d);
-    let Some(Placed::Lines { story, path, para, .. }) = l.pages[0].items.iter().find(|i| matches!(i, Placed::Lines { .. })).cloned() else {
+    let Some(Placed::Lines {
+        story, path, para, ..
+    }) = l.pages[0]
+        .items
+        .iter()
+        .find(|i| matches!(i, Placed::Lines { .. }))
+        .cloned()
+    else {
         panic!("no line")
     };
-    let line = |y: f32| Placed::Lines { story, path: path.clone(), para: para.clone(), l0: 0, l1: 1, x: 0.0, y, turn: TextDirection::Horizontal };
+    let line = |y: f32| Placed::Lines {
+        story,
+        path: path.clone(),
+        para: para.clone(),
+        l0: 0,
+        l1: 1,
+        x: 0.0,
+        y,
+        turn: TextDirection::Horizontal,
+    };
     let row = |height: f32, bottom: f32| RowLayout {
         edge: 0.0,
         height,
         items: vec![line(0.0), line(150.0)],
         bottom,
-        cells: vec![CellPart { top: 2.0, items: 0..2, end: Some(170.0) }],
+        cells: vec![CellPart {
+            top: 2.0,
+            items: 0..2,
+            end: Some(170.0),
+        }],
     };
     for cut in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.0, -1.0, 200.0] {
         assert!(split_row(&row(200.0, 4.0), cut).is_none(), "{cut}");
@@ -3869,8 +6271,16 @@ fn split_row_rejects_a_hostile_cut() {
     }
     // Cell ranges past the items are ignored.
     let mut r = row(200.0, 4.0);
-    r.cells.push(CellPart { top: 2.0, items: 5..9, end: None });
-    r.cells.push(CellPart { top: 2.0, items: std::ops::Range { start: 2, end: 1 }, end: None });
+    r.cells.push(CellPart {
+        top: 2.0,
+        items: 5..9,
+        end: None,
+    });
+    r.cells.push(CellPart {
+        top: 2.0,
+        items: std::ops::Range { start: 2, end: 1 },
+        end: None,
+    });
     assert!(split_row(&r, 100.0).is_some());
 }
 
@@ -3880,11 +6290,23 @@ fn repeated_header_is_followed_by_the_next_row_even_when_it_overflows() {
     // the table rows on each page, in order.
     let rows_per_page = |t: Table| -> Vec<Vec<usize>> {
         let mut d = Document::new();
-        d.insert_block(StoryRef::Body, &Path::top(0), ew_doc::Block::Table(t)).unwrap();
+        d.insert_block(StoryRef::Body, &Path::top(0), ew_doc::Block::Table(t))
+            .unwrap();
         let l = lay(&d);
         l.pages
             .iter()
-            .map(|p| p.items.iter().filter_map(|i| if let Placed::Cell { row, cell: 0, .. } = i { Some(*row) } else { None }).collect())
+            .map(|p| {
+                p.items
+                    .iter()
+                    .filter_map(|i| {
+                        if let Placed::Cell { row, cell: 0, .. } = i {
+                            Some(*row)
+                        } else {
+                            None
+                        }
+                    })
+                    .collect()
+            })
             .collect()
     };
     // A header row of `header` points and body rows of `rows` points (at least), one line of text each.
@@ -3898,21 +6320,46 @@ fn repeated_header_is_followed_by_the_next_row_even_when_it_overflows() {
         t
     };
     // Header and row fit together: one row per page, under the header.
-    assert_eq!(rows_per_page(table(100.0, &[400.0; 3])), vec![vec![0, 1], vec![0, 2], vec![0, 3]]);
+    assert_eq!(
+        rows_per_page(table(100.0, &[400.0; 3])),
+        vec![vec![0, 1], vec![0, 2], vec![0, 3]]
+    );
     // A 300 pt header and 400 pt rows never fit together. As in Word, the first row moves to a new
     // page, goes under the repeated header and runs into the bottom margin; so does every later row.
-    assert_eq!(rows_per_page(table(300.0, &[400.0; 4])), vec![vec![0], vec![0, 1], vec![0, 2], vec![0, 3], vec![0, 4], vec![]]);
+    assert_eq!(
+        rows_per_page(table(300.0, &[400.0; 4])),
+        vec![
+            vec![0],
+            vec![0, 1],
+            vec![0, 2],
+            vec![0, 3],
+            vec![0, 4],
+            vec![]
+        ]
+    );
     // A header that almost fills the page still repeats, with one row under it on each page.
-    assert_eq!(rows_per_page(table(640.0, &[100.0; 3])), vec![vec![0], vec![0, 1], vec![0, 2], vec![0, 3], vec![]]);
+    assert_eq!(
+        rows_per_page(table(640.0, &[100.0; 3])),
+        vec![vec![0], vec![0, 1], vec![0, 2], vec![0, 3], vec![]]
+    );
     // A 20-row table under a 640 pt header: one page per row, never a runaway.
     assert_eq!(rows_per_page(table(640.0, &[12.0; 19])).len(), 21);
     // A row of text that is taller than the room under the header still splits across pages.
     let mut t = table(100.0, &[12.0]);
-    let long = "Row text that keeps going and going so the cell grows taller than a page. ".repeat(120);
-    t.rows[1].cells[0].blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(&long, Default::default()))];
+    let long =
+        "Row text that keeps going and going so the cell grows taller than a page. ".repeat(120);
+    t.rows[1].cells[0].blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+        &long,
+        Default::default(),
+    ))];
     let pages = rows_per_page(t);
     assert!(pages.len() >= 3, "{pages:?}");
-    assert!(pages.iter().all(|p| p.first() == Some(&0) && p.contains(&1)), "{pages:?}");
+    assert!(
+        pages
+            .iter()
+            .all(|p| p.first() == Some(&0) && p.contains(&1)),
+        "{pages:?}"
+    );
     // An ordinary header still repeats on every page the table reaches.
     let mut t = Table::new(80, 2, 468.0);
     t.rows[0].props.header = true;
@@ -3927,18 +6374,33 @@ fn repeated_header_moves_with_the_first_row_that_does_not_fit() {
     // 20 pt header row and 40 pt one-line rows. Returns the table rows on each page.
     let rows_per_page = |room: f32| -> Vec<Vec<usize>> {
         let mut d = Document::from_text("Text above the table");
-        d.para_mut(StoryRef::Body, &Path::top(0)).unwrap().props.space_after = Some(648.0 - room - 14.0);
+        d.para_mut(StoryRef::Body, &Path::top(0))
+            .unwrap()
+            .props
+            .space_after = Some(648.0 - room - 14.0);
         let mut t = Table::new(3, 1, 468.0);
         t.rows[0].props.header = true;
         for (row, h) in t.rows.iter_mut().zip([20.0, 40.0, 40.0]) {
             row.props.height = Some(h);
             row.props.height_rule = ew_doc::props::HeightRule::AtLeast;
         }
-        d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t)).unwrap();
+        d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t))
+            .unwrap();
         lay(&d)
             .pages
             .iter()
-            .map(|p| p.items.iter().filter_map(|i| if let Placed::Cell { row, cell: 0, .. } = i { Some(*row) } else { None }).collect())
+            .map(|p| {
+                p.items
+                    .iter()
+                    .filter_map(|i| {
+                        if let Placed::Cell { row, cell: 0, .. } = i {
+                            Some(*row)
+                        } else {
+                            None
+                        }
+                    })
+                    .collect()
+            })
             .collect()
     };
     // Header and first row fit: the table starts on the first page.
@@ -3965,12 +6427,66 @@ fn a_repeated_header_is_never_left_alone_when_the_table_starts_mid_page() {
         header_rows: usize,
     }
     let geos = [
-        (Geo { header: 100.0, body: 400.0, body_cant_split: false, body_exact: false, header_rows: 1 }, 1usize),
-        (Geo { header: 300.0, body: 100.0, body_cant_split: false, body_exact: false, header_rows: 1 }, 4),
-        (Geo { header: 50.0, body: 250.0, body_cant_split: false, body_exact: false, header_rows: 1 }, 4),
-        (Geo { header: 100.0, body: 400.0, body_cant_split: true, body_exact: false, header_rows: 1 }, 4),
-        (Geo { header: 100.0, body: 400.0, body_cant_split: false, body_exact: true, header_rows: 1 }, 4),
-        (Geo { header: 100.0, body: 400.0, body_cant_split: false, body_exact: false, header_rows: 2 }, 4),
+        (
+            Geo {
+                header: 100.0,
+                body: 400.0,
+                body_cant_split: false,
+                body_exact: false,
+                header_rows: 1,
+            },
+            1usize,
+        ),
+        (
+            Geo {
+                header: 300.0,
+                body: 100.0,
+                body_cant_split: false,
+                body_exact: false,
+                header_rows: 1,
+            },
+            4,
+        ),
+        (
+            Geo {
+                header: 50.0,
+                body: 250.0,
+                body_cant_split: false,
+                body_exact: false,
+                header_rows: 1,
+            },
+            4,
+        ),
+        (
+            Geo {
+                header: 100.0,
+                body: 400.0,
+                body_cant_split: true,
+                body_exact: false,
+                header_rows: 1,
+            },
+            4,
+        ),
+        (
+            Geo {
+                header: 100.0,
+                body: 400.0,
+                body_cant_split: false,
+                body_exact: true,
+                header_rows: 1,
+            },
+            4,
+        ),
+        (
+            Geo {
+                header: 100.0,
+                body: 400.0,
+                body_cant_split: false,
+                body_exact: false,
+                header_rows: 2,
+            },
+            4,
+        ),
     ];
     // The table, after `fillers` paragraphs: the same table in every configuration.
     let table_doc = |fillers: usize, geo: &Geo| -> Document {
@@ -3983,7 +6499,11 @@ fn a_repeated_header_is_never_left_alone_when_the_table_starts_mid_page() {
         let mut t = Table::new(geo.header_rows + 2, 1, 468.0);
         for (ri, row) in t.rows.iter_mut().enumerate() {
             row.props.header = ri < geo.header_rows;
-            row.props.height = Some(if ri < geo.header_rows { geo.header } else { geo.body });
+            row.props.height = Some(if ri < geo.header_rows {
+                geo.header
+            } else {
+                geo.body
+            });
             row.props.height_rule = ew_doc::props::HeightRule::AtLeast;
             if ri >= geo.header_rows && geo.body_cant_split {
                 row.props.cant_split = true;
@@ -3992,14 +6512,30 @@ fn a_repeated_header_is_never_left_alone_when_the_table_starts_mid_page() {
                 row.props.height_rule = ew_doc::props::HeightRule::Exact;
             }
         }
-        d.insert_block(StoryRef::Body, &Path::top(d.body.len()), ew_doc::Block::Table(t)).unwrap();
+        d.insert_block(
+            StoryRef::Body,
+            &Path::top(d.body.len()),
+            ew_doc::Block::Table(t),
+        )
+        .unwrap();
         d
     };
     let pages_with = |fillers: usize, geo: &Geo| -> Vec<Vec<usize>> {
         let l = lay(&table_doc(fillers, geo));
         l.pages
             .iter()
-            .map(|p| p.items.iter().filter_map(|i| if let Placed::Cell { row, cell: 0, .. } = i { Some(*row) } else { None }).collect())
+            .map(|p| {
+                p.items
+                    .iter()
+                    .filter_map(|i| {
+                        if let Placed::Cell { row, cell: 0, .. } = i {
+                            Some(*row)
+                        } else {
+                            None
+                        }
+                    })
+                    .collect()
+            })
             .collect()
     };
     // The same table, with the geometry: the (row, frame) of each row's first cell per page,
@@ -4013,7 +6549,9 @@ fn a_repeated_header_is_never_left_alone_when_the_table_starts_mid_page() {
                     .items
                     .iter()
                     .filter_map(|i| match i {
-                        Placed::Cell { rect, row, cell: 0, .. } => Some((*row, *rect)),
+                        Placed::Cell {
+                            rect, row, cell: 0, ..
+                        } => Some((*row, *rect)),
                         _ => None,
                     })
                     .collect();
@@ -4036,8 +6574,13 @@ fn a_repeated_header_is_never_left_alone_when_the_table_starts_mid_page() {
                 }
             }
             // No configuration drops rows: every row of the table is placed somewhere.
-            let placed: std::collections::HashSet<usize> = pages.iter().flatten().copied().collect();
-            assert_eq!(placed.len(), geo.header_rows + 2, "fillers {fillers}, geo {geo:?}: rows placed: {pages:?}");
+            let placed: std::collections::HashSet<usize> =
+                pages.iter().flatten().copied().collect();
+            assert_eq!(
+                placed.len(),
+                geo.header_rows + 2,
+                "fillers {fillers}, geo {geo:?}: rows placed: {pages:?}"
+            );
         }
     }
     // Room for the header and the first body row together keeps them on the page, and keeps
@@ -4049,7 +6592,9 @@ fn a_repeated_header_is_never_left_alone_when_the_table_starts_mid_page() {
     for fillers in 1..60 {
         let geo = &geos[0].0;
         let geom = pages_geom(fillers, geo);
-        let Some((first_cells, body)) = geom.first() else { continue };
+        let Some((first_cells, body)) = geom.first() else {
+            continue;
+        };
         let Some((_, header_rect)) = first_cells.iter().find(|(r, _)| *r == 0) else {
             // The header itself moved to a later page: there is nothing to pair it with here.
             continue;
@@ -4057,7 +6602,12 @@ fn a_repeated_header_is_never_left_alone_when_the_table_starts_mid_page() {
         // The room left on the first page under the header.
         let room = body.bottom() - header_rect.bottom();
         // The body row's own height, wherever it was placed.
-        let body_h = geom.iter().flat_map(|(cells, _)| cells.iter()).find(|(r, _)| *r == geo.header_rows).map(|(_, rect)| rect.h).unwrap_or(geo.body);
+        let body_h = geom
+            .iter()
+            .flat_map(|(cells, _)| cells.iter())
+            .find(|(r, _)| *r == geo.header_rows)
+            .map(|(_, rect)| rect.h)
+            .unwrap_or(geo.body);
         if room >= body_h {
             assert!(
                 first_cells.iter().any(|(r, _)| *r == geo.header_rows),
@@ -4067,20 +6617,32 @@ fn a_repeated_header_is_never_left_alone_when_the_table_starts_mid_page() {
             paired += 1;
         }
     }
-    assert!(paired > 0, "no configuration left room for the header and a body row together");
+    assert!(
+        paired > 0,
+        "no configuration left room for the header and a body row together"
+    );
 }
 
 /// A drop-cap paragraph in a font larger than 1000 pt used to panic in layout (`clamp` with min > max).
 #[test]
 fn drop_cap_with_a_huge_font_lays_out() {
     for size in [999.0, 1000.0, 1001.0, 1638.0] {
-        let cp = ew_doc::CharProps { size: Some(size), ..Default::default() };
+        let cp = ew_doc::CharProps {
+            size: Some(size),
+            ..Default::default()
+        };
         let mut p = ew_doc::Paragraph::with_text("Hello drop cap world", cp);
         p.props.drop_cap = Some(3);
         let mut d = Document::from_text("x");
         d.body = vec![ew_doc::para_block(p)];
         let l = lay(&d);
-        let Some(pl) = l.pages[0].items.iter().find_map(|i| if let Placed::Lines { para, .. } = i { Some(para.clone()) } else { None }) else {
+        let Some(pl) = l.pages[0].items.iter().find_map(|i| {
+            if let Placed::Lines { para, .. } = i {
+                Some(para.clone())
+            } else {
+                None
+            }
+        }) else {
             panic!("no lines at size {size}")
         };
         let (nc, lines, _) = pl.drop_cap.unwrap_or((0, 0, 0.0));
@@ -4090,13 +6652,21 @@ fn drop_cap_with_a_huge_font_lays_out() {
 
 #[test]
 fn drop_cap_indents_its_lines() {
-    let mut p =
-        ew_doc::Paragraph::with_text(&"Every line of this paragraph wraps around a large first letter. ".repeat(6), Default::default());
+    let mut p = ew_doc::Paragraph::with_text(
+        &"Every line of this paragraph wraps around a large first letter. ".repeat(6),
+        Default::default(),
+    );
     p.props.drop_cap = Some(3);
     let mut d = Document::from_text("x");
     d.body = vec![ew_doc::para_block(p)];
     let l = lay(&d);
-    let Some(pl) = l.pages[0].items.iter().find_map(|i| if let Placed::Lines { para, .. } = i { Some(para.clone()) } else { None }) else {
+    let Some(pl) = l.pages[0].items.iter().find_map(|i| {
+        if let Placed::Lines { para, .. } = i {
+            Some(para.clone())
+        } else {
+            None
+        }
+    }) else {
         panic!("no lines")
     };
     let (nc, lines, w) = pl.drop_cap.unwrap_or((0, 0, 0.0));
@@ -4117,15 +6687,25 @@ fn drop_cap_indents_its_lines() {
 }
 
 /// The first laid-out paragraph of a one-paragraph document with a drop cap set by `set`.
-fn drop_cap_layout(set: impl Fn(&mut ew_doc::props::ParaProps)) -> std::sync::Arc<crate::para::ParaLayout> {
-    let mut p =
-        ew_doc::Paragraph::with_text(&"Every line of this paragraph wraps around a large first letter. ".repeat(6), Default::default());
+fn drop_cap_layout(
+    set: impl Fn(&mut ew_doc::props::ParaProps),
+) -> std::sync::Arc<crate::para::ParaLayout> {
+    let mut p = ew_doc::Paragraph::with_text(
+        &"Every line of this paragraph wraps around a large first letter. ".repeat(6),
+        Default::default(),
+    );
     p.props.drop_cap = Some(3);
     set(&mut p.props);
     let mut d = Document::from_text("x");
     d.body = vec![ew_doc::para_block(p)];
     let l = lay(&d);
-    let Some(pl) = l.pages[0].items.iter().find_map(|i| if let Placed::Lines { para, .. } = i { Some(para.clone()) } else { None }) else {
+    let Some(pl) = l.pages[0].items.iter().find_map(|i| {
+        if let Placed::Lines { para, .. } = i {
+            Some(para.clone())
+        } else {
+            None
+        }
+    }) else {
         panic!("no lines")
     };
     pl
@@ -4136,36 +6716,82 @@ fn drop_cap_layout(set: impl Fn(&mut ew_doc::props::ParaProps)) -> std::sync::Ar
 /// letter left of it, the distance away; the letter takes the chosen font.
 #[test]
 fn drop_cap_options_place_the_letter() {
-    let x0 = |pl: &crate::para::ParaLayout, k: usize| pl.lines.get(k).and_then(|l| l.xs.first().copied()).unwrap_or(f32::NAN);
-    let letter_x = |pl: &crate::para::ParaLayout| x0(pl, 0) + pl.glyphs.first().map(|g| g.dx).unwrap_or(f32::NAN);
+    let x0 = |pl: &crate::para::ParaLayout, k: usize| {
+        pl.lines
+            .get(k)
+            .and_then(|l| l.xs.first().copied())
+            .unwrap_or(f32::NAN)
+    };
+    let letter_x = |pl: &crate::para::ParaLayout| {
+        x0(pl, 0) + pl.glyphs.first().map(|g| g.dx).unwrap_or(f32::NAN)
+    };
 
     let plain = drop_cap_layout(|_| {});
     let w = plain.drop_cap_w;
     assert!(w > 20.0, "letter width {w}");
-    assert!((letter_x(&plain)).abs() < 0.5, "a dropped letter sits at the indent: {}", letter_x(&plain));
+    assert!(
+        (letter_x(&plain)).abs() < 0.5,
+        "a dropped letter sits at the indent: {}",
+        letter_x(&plain)
+    );
 
     let far = drop_cap_layout(|p| p.drop_cap_distance = Some(18.0));
     for k in 0..3 {
-        assert!((x0(&far, k) - (w + 18.0)).abs() < 0.5, "dropped line {k} at {} (letter {w} + 18)", x0(&far, k));
+        assert!(
+            (x0(&far, k) - (w + 18.0)).abs() < 0.5,
+            "dropped line {k} at {} (letter {w} + 18)",
+            x0(&far, k)
+        );
     }
-    assert!(x0(&far, 3).abs() < 0.5, "line 4 is back at the indent: {}", x0(&far, 3));
-    assert!((letter_x(&far)).abs() < 0.5, "the letter stays at the indent: {}", letter_x(&far));
+    assert!(
+        x0(&far, 3).abs() < 0.5,
+        "line 4 is back at the indent: {}",
+        x0(&far, 3)
+    );
+    assert!(
+        (letter_x(&far)).abs() < 0.5,
+        "the letter stays at the indent: {}",
+        letter_x(&far)
+    );
 
     let margin = drop_cap_layout(|p| {
         p.drop_cap_margin = Some(true);
         p.drop_cap_distance = Some(9.0);
     });
     for k in 0..4 {
-        assert!(x0(&margin, k).abs() < 0.5, "in margin, line {k} is not indented: {}", x0(&margin, k));
+        assert!(
+            x0(&margin, k).abs() < 0.5,
+            "in margin, line {k} is not indented: {}",
+            x0(&margin, k)
+        );
     }
-    assert!((letter_x(&margin) + margin.drop_cap_w + 9.0).abs() < 0.5, "the letter hangs left of the text: {}", letter_x(&margin));
-    assert!(margin.glyphs.first().is_some_and(|g| g.dy < -20.0), "still dropped toward the third line");
+    assert!(
+        (letter_x(&margin) + margin.drop_cap_w + 9.0).abs() < 0.5,
+        "the letter hangs left of the text: {}",
+        letter_x(&margin)
+    );
+    assert!(
+        margin.glyphs.first().is_some_and(|g| g.dy < -20.0),
+        "still dropped toward the third line"
+    );
 
     let font = drop_cap_layout(|p| p.drop_cap_font = Some("Liberation Mono".into()));
-    let cap_style = font.clusters.first().and_then(|c| font.styles.get(c.style as usize)).map(|s| s.rc.font.clone());
+    let cap_style = font
+        .clusters
+        .first()
+        .and_then(|c| font.styles.get(c.style as usize))
+        .map(|s| s.rc.font.clone());
     assert_eq!(cap_style.as_deref(), Some("Liberation Mono"));
-    let text_style = font.clusters.get(1).and_then(|c| font.styles.get(c.style as usize)).map(|s| s.rc.font.clone());
-    assert_ne!(text_style.as_deref(), Some("Liberation Mono"), "only the letter");
+    let text_style = font
+        .clusters
+        .get(1)
+        .and_then(|c| font.styles.get(c.style as usize))
+        .map(|s| s.rc.font.clone());
+    assert_ne!(
+        text_style.as_deref(),
+        Some("Liberation Mono"),
+        "only the letter"
+    );
 }
 
 #[test]
@@ -4177,7 +6803,13 @@ fn auto_hyphenation_breaks_long_words() {
         l.pages[0]
             .items
             .iter()
-            .filter_map(|i| if let Placed::Lines { para, .. } = i { Some(para.lines.iter().filter(|x| x.hyphen.is_some()).count()) } else { None })
+            .filter_map(|i| {
+                if let Placed::Lines { para, .. } = i {
+                    Some(para.lines.iter().filter(|x| x.hyphen.is_some()).count())
+                } else {
+                    None
+                }
+            })
             .sum::<usize>()
     };
     assert_eq!(hyphens(&off), 0);
@@ -4188,7 +6820,12 @@ fn auto_hyphenation_breaks_long_words() {
     for it in &on.pages[0].items {
         if let Placed::Lines { para, .. } = it {
             for l in para.lines.iter().filter(|l| l.hyphen.is_some()) {
-                assert!(l.xs.last().copied().unwrap_or(0.0) <= l.right + 0.5, "{} > {}", l.xs.last().copied().unwrap_or(0.0), l.right);
+                assert!(
+                    l.xs.last().copied().unwrap_or(0.0) <= l.right + 0.5,
+                    "{} > {}",
+                    l.xs.last().copied().unwrap_or(0.0),
+                    l.right
+                );
             }
         }
     }
@@ -4209,7 +6846,16 @@ fn hyphenation_options_limit_hyphens_and_spare_capitals() {
             .items
             .iter()
             .filter_map(|i| {
-                if let Placed::Lines { para, .. } = i { Some(para.lines.iter().map(|x| x.hyphen.is_some()).collect::<Vec<_>>()) } else { None }
+                if let Placed::Lines { para, .. } = i {
+                    Some(
+                        para.lines
+                            .iter()
+                            .map(|x| x.hyphen.is_some())
+                            .collect::<Vec<_>>(),
+                    )
+                } else {
+                    None
+                }
             })
             .flatten()
             .collect()
@@ -4218,11 +6864,17 @@ fn hyphenation_options_limit_hyphens_and_spare_capitals() {
     d.settings.auto_hyphenation = true;
     d.settings.consecutive_hyphen_limit = 1;
     let hy = lines(&d);
-    assert!(hy.windows(2).all(|w| !(w[0] && w[1])), "two hyphenated lines in a row: {hy:?}");
+    assert!(
+        hy.windows(2).all(|w| !(w[0] && w[1])),
+        "two hyphenated lines in a row: {hy:?}"
+    );
     let mut caps = Document::from_text(&text.to_uppercase());
     caps.settings.auto_hyphenation = true;
     caps.settings.hyphenate_caps = false;
-    assert!(lines(&caps).iter().all(|h| !h), "a word in capitals was hyphenated");
+    assert!(
+        lines(&caps).iter().all(|h| !h),
+        "a word in capitals was hyphenated"
+    );
 }
 
 /// A table of `rows` x 2 with text in every cell, after a "before" paragraph.
@@ -4232,15 +6884,29 @@ fn styled_table_doc(style: Option<&str>, rows: usize) -> Document {
     t.props.style = style.map(str::to_string);
     for (r, row) in t.rows.iter_mut().enumerate() {
         for (c, cell) in row.cells.iter_mut().enumerate() {
-            cell.blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(&format!("R{r} C{c}"), Default::default()))];
+            cell.blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+                &format!("R{r} C{c}"),
+                Default::default(),
+            ))];
         }
     }
-    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t)).unwrap();
+    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t))
+        .unwrap();
     d
 }
 
 fn row_height(l: &DocLayout, row: usize) -> f32 {
-    l.pages[0].items.iter().find_map(|i| if let Placed::Cell { rect, row: r, .. } = i { (*r == row).then_some(rect.h) } else { None }).unwrap()
+    l.pages[0]
+        .items
+        .iter()
+        .find_map(|i| {
+            if let Placed::Cell { rect, row: r, .. } = i {
+                (*r == row).then_some(rect.h)
+            } else {
+                None
+            }
+        })
+        .unwrap()
 }
 
 /// The laid-out paragraph in cell (row, col) of the table at body index 1.
@@ -4248,7 +6914,13 @@ fn cell_para(l: &DocLayout, row: u32, col: u32) -> Arc<ParaLayout> {
     l.pages[0]
         .items
         .iter()
-        .find_map(|i| if let Placed::Lines { path, para, .. } = i { (path.0 == vec![1, row, col, 0]).then(|| para.clone()) } else { None })
+        .find_map(|i| {
+            if let Placed::Lines { path, para, .. } = i {
+                (path.0 == vec![1, row, col, 0]).then(|| para.clone())
+            } else {
+                None
+            }
+        })
         .unwrap()
 }
 
@@ -4261,9 +6933,15 @@ fn table_style_paragraph_props_beat_document_defaults() {
     let plain = styled_table_doc(None, 3);
     let (lg, lp) = (lay(&d), lay(&plain));
     let p = cell_para(&lg, 1, 0);
-    assert_eq!((p.rp.space_after, p.rp.line_spacing), (0.0, ew_doc::props::LineSpacing::Multiple(1.0)));
+    assert_eq!(
+        (p.rp.space_after, p.rp.line_spacing),
+        (0.0, ew_doc::props::LineSpacing::Multiple(1.0))
+    );
     let q = cell_para(&lp, 1, 0);
-    assert_eq!((q.rp.space_after, q.rp.line_spacing), (8.0, ew_doc::props::LineSpacing::Multiple(1.15)));
+    assert_eq!(
+        (q.rp.space_after, q.rp.line_spacing),
+        (8.0, ew_doc::props::LineSpacing::Multiple(1.15))
+    );
     let (g, n) = (row_height(&lg, 1), row_height(&lp, 1));
     assert!(g + 8.0 < n, "Table Grid row {g}, unstyled row {n}");
     assert!(g < 18.0, "one 12 pt line, single spaced: {g}");
@@ -4274,27 +6952,63 @@ fn table_style_paragraph_props_beat_document_defaults() {
 /// first and third body rows shade.
 #[test]
 fn row_bands_shade_only_with_a_band_size() {
-    let band = ew_doc::props::Rgb(0xC1, 0xE4, 0xF5);
+    let band = ew_doc::props::Rgb(0xc1, 0xe4, 0xf5);
     let shaded_rows = |d: &Document| {
         let l = lay(d);
-        let cells: Vec<(usize, ew_geom::Rect)> =
-            l.pages[0].items.iter().filter_map(|i| if let Placed::Cell { rect, row, .. } = i { Some((*row, *rect)) } else { None }).collect();
+        let cells: Vec<(usize, ew_geom::Rect)> = l.pages[0]
+            .items
+            .iter()
+            .filter_map(|i| {
+                if let Placed::Cell { rect, row, .. } = i {
+                    Some((*row, *rect))
+                } else {
+                    None
+                }
+            })
+            .collect();
         let mut rows: Vec<usize> = l.pages[0]
             .items
             .iter()
-            .filter_map(|i| if let Placed::Fill { rect, color } = i { (*color == band).then_some(*rect) } else { None })
-            .filter_map(|f| cells.iter().find(|(_, c)| c.y <= f.y + f.h / 2.0 && f.y + f.h / 2.0 <= c.bottom()).map(|(r, _)| *r))
+            .filter_map(|i| {
+                if let Placed::Fill { rect, color } = i {
+                    (*color == band).then_some(*rect)
+                } else {
+                    None
+                }
+            })
+            .filter_map(|f| {
+                cells
+                    .iter()
+                    .find(|(_, c)| c.y <= f.y + f.h / 2.0 && f.y + f.h / 2.0 <= c.bottom())
+                    .map(|(r, _)| *r)
+            })
             .collect();
         rows.dedup();
         rows
     };
     let mut d = styled_table_doc(Some("GridTable4AccentBlue"), 5);
-    assert_eq!(shaded_rows(&d), vec![1, 3], "Grid Table 4 bands one row at a time");
-    if let Some(t) = d.styles_mut().get_mut("GridTable4AccentBlue").and_then(|s| s.table.as_mut()) {
+    assert_eq!(
+        shaded_rows(&d),
+        vec![1, 3],
+        "Grid Table 4 bands one row at a time"
+    );
+    if let Some(t) = d
+        .styles_mut()
+        .get_mut("GridTable4AccentBlue")
+        .and_then(|s| s.table.as_mut())
+    {
         t.band_size = None;
     }
-    assert_eq!(shaded_rows(&d), Vec::<usize>::new(), "no band size, no bands");
-    if let Some(t) = d.styles_mut().get_mut("GridTable4AccentBlue").and_then(|s| s.table.as_mut()) {
+    assert_eq!(
+        shaded_rows(&d),
+        Vec::<usize>::new(),
+        "no band size, no bands"
+    );
+    if let Some(t) = d
+        .styles_mut()
+        .get_mut("GridTable4AccentBlue")
+        .and_then(|s| s.table.as_mut())
+    {
         t.band_size = Some(2);
     }
     assert_eq!(shaded_rows(&d), vec![1, 2], "bands of two rows");
@@ -4309,25 +7023,48 @@ fn paragraph_style_and_direct_formatting_beat_table_style() {
         id: "Spaced".into(),
         name: "Spaced".into(),
         based_on: Some("Normal".into()),
-        para: ParaProps { space_after: Some(12.0), ..Default::default() },
+        para: ParaProps {
+            space_after: Some(12.0),
+            ..Default::default()
+        },
         ..Default::default()
     });
     d.format_paragraphs(
-        &Pos { story: StoryRef::Body, path: Path(vec![1, 0, 0, 0]), off: 0 },
-        &Pos { story: StoryRef::Body, path: Path(vec![1, 0, 0, 0]), off: 0 },
+        &Pos {
+            story: StoryRef::Body,
+            path: Path(vec![1, 0, 0, 0]),
+            off: 0,
+        },
+        &Pos {
+            story: StoryRef::Body,
+            path: Path(vec![1, 0, 0, 0]),
+            off: 0,
+        },
         &|p| p.style = Some("Spaced".into()),
     )
     .unwrap();
     d.format_paragraphs(
-        &Pos { story: StoryRef::Body, path: Path(vec![1, 1, 0, 0]), off: 0 },
-        &Pos { story: StoryRef::Body, path: Path(vec![1, 1, 0, 0]), off: 0 },
+        &Pos {
+            story: StoryRef::Body,
+            path: Path(vec![1, 1, 0, 0]),
+            off: 0,
+        },
+        &Pos {
+            story: StoryRef::Body,
+            path: Path(vec![1, 1, 0, 0]),
+            off: 0,
+        },
         &|p| p.space_after = Some(3.0),
     )
     .unwrap();
     let l = lay(&d);
     let styled = cell_para(&l, 0, 0);
     assert_eq!(styled.rp.space_after, 12.0, "paragraph style");
-    assert_eq!(styled.rp.line_spacing, ew_doc::props::LineSpacing::Multiple(1.0), "unset by the style: from the table style");
+    assert_eq!(
+        styled.rp.line_spacing,
+        ew_doc::props::LineSpacing::Multiple(1.0),
+        "unset by the style: from the table style"
+    );
     assert_eq!(cell_para(&l, 1, 0).rp.space_after, 3.0, "direct formatting");
     assert_eq!(cell_para(&l, 2, 0).rp.space_after, 0.0, "table style");
     // Normal setting its own spacing wins too, even where it equals nothing in the defaults.
@@ -4342,57 +7079,96 @@ fn paragraph_style_and_direct_formatting_beat_table_style() {
 #[test]
 fn derived_table_style_merges_its_base() {
     use ew_doc::styles::TableStyleParts;
-    let red = ew_doc::Rgb(0xC0, 0, 0);
+    let red = ew_doc::Rgb(0xc0, 0, 0);
     let mut d = styled_table_doc(Some("RedGrid"), 3);
     d.styles_mut().upsert(ew_doc::Style {
         id: "RedGrid".into(),
         name: "Red Grid".into(),
         kind: ew_doc::StyleKind::Table,
         based_on: Some("TableGrid".into()),
-        chr: CharProps { bold: Some(true), color: Some(ew_doc::TextColor::Rgb(red)), ..Default::default() },
-        table: Some(TableStyleParts { header_chr: CharProps { italic: Some(true), ..Default::default() }, ..Default::default() }),
+        chr: CharProps {
+            bold: Some(true),
+            color: Some(ew_doc::TextColor::Rgb(red)),
+            ..Default::default()
+        },
+        table: Some(TableStyleParts {
+            header_chr: CharProps {
+                italic: Some(true),
+                ..Default::default()
+            },
+            ..Default::default()
+        }),
         ..Default::default()
     });
     let l = lay(&d);
-    let rules = l.pages[0].items.iter().filter(|i| matches!(i, Placed::Rule { .. })).count();
+    let rules = l.pages[0]
+        .items
+        .iter()
+        .filter(|i| matches!(i, Placed::Rule { .. }))
+        .count();
     assert!(rules >= 18, "Table Grid's borders: {rules}");
     let body = cell_para(&l, 1, 1);
     let rc = &body.styles[0].rc;
     assert!(rc.bold && !rc.italic, "{rc:?}");
     assert_eq!(rc.color, ew_doc::TextColor::Rgb(red));
-    assert_eq!(body.rp.space_after, 0.0, "Table Grid's paragraph formatting");
+    assert_eq!(
+        body.rp.space_after, 0.0,
+        "Table Grid's paragraph formatting"
+    );
     let head = &cell_para(&l, 0, 0).styles[0].rc;
     assert!(head.bold && head.italic, "{head:?}");
     // Direct formatting still wins over the table style.
     let mut d2 = d.clone();
     let path = Path(vec![1, 2, 0, 0]);
-    d2.format_range(&Pos { story: StoryRef::Body, path: path.clone(), off: 0 }, &Pos { story: StoryRef::Body, path, off: 5 }, &|c| {
-        c.bold = Some(false)
-    })
+    d2.format_range(
+        &Pos {
+            story: StoryRef::Body,
+            path: path.clone(),
+            off: 0,
+        },
+        &Pos {
+            story: StoryRef::Body,
+            path,
+            off: 5,
+        },
+        &|c| c.bold = Some(false),
+    )
     .unwrap();
     assert!(!cell_para(&lay(&d2), 2, 0).styles[0].rc.bold);
 }
 
-fn text_box(d: &mut Document, at: usize, text: &str, w: f32, h: f32, float: ew_doc::para::Float) -> u32 {
+fn text_box(
+    d: &mut Document,
+    at: usize,
+    text: &str,
+    w: f32,
+    h: f32,
+    float: ew_doc::para::Float,
+) -> u32 {
     text_box_at(d, &Pos::body(0, at), text, w, h, float)
 }
 
-fn text_box_at(d: &mut Document, pos: &Pos, text: &str, w: f32, h: f32, float: ew_doc::para::Float) -> u32 {
-    let id =
-        d.add_part(ew_doc::PartKind::TextBox, vec![ew_doc::para_block(ew_doc::Paragraph::with_text(text, Default::default()))]);
-    let shape = InlineObject::Shape {
+fn text_box_at(
+    d: &mut Document,
+    pos: &Pos,
+    text: &str,
+    w: f32,
+    h: f32,
+    float: ew_doc::para::Float,
+) -> u32 {
+    let id = d.add_part(
+        ew_doc::PartKind::TextBox,
+        vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+            text,
+            Default::default(),
+        ))],
+    );
+    let shape = ew_doc::shape::Legacy {
         kind: ew_doc::para::ShapeKind::TextBox,
-        w,
-        h,
-        fill: None,
-        stroke: None,
         stroke_width: 0.75,
-        float,
-        story: Some(id),
-        freeform: None,
-        effects: Default::default(),
-        extra: Default::default(),
-    };
+        ..Default::default()
+    }
+    .into_object(w, h, float, Some(id));
     d.insert_object(pos, shape, &Default::default()).unwrap();
     id
 }
@@ -4401,7 +7177,13 @@ fn box_rect(l: &DocLayout, id: u32) -> ew_geom::Rect {
     l.pages[0]
         .items
         .iter()
-        .find_map(|i| if let Placed::Object { rect, text_box, .. } = i { (*text_box == Some(id)).then_some(*rect) } else { None })
+        .find_map(|i| {
+            if let Placed::Object { rect, text_box, .. } = i {
+                (*text_box == Some(id)).then_some(*rect)
+            } else {
+                None
+            }
+        })
         .unwrap()
 }
 
@@ -4411,7 +7193,10 @@ fn clicks_inside_a_text_box_hit_its_story() {
     let id = text_box(&mut d, 7, "Inside the box", 144.0, 72.0, Default::default());
     let l = lay(&d);
     let r = box_rect(&l, id);
-    assert!((r.w - 144.0).abs() < 0.5 && (r.h - 72.0).abs() < 0.5, "{r:?}");
+    assert!(
+        (r.w - 144.0).abs() < 0.5 && (r.h - 72.0).abs() < 0.5,
+        "{r:?}"
+    );
     let box_story = StoryRef::Part(id);
     // Anywhere inside the box, even below its text, is the box.
     for (x, y) in [(r.x + 20.0, r.y + 10.0), (r.x + r.w - 4.0, r.y + r.h - 4.0)] {
@@ -4421,11 +7206,23 @@ fn clicks_inside_a_text_box_hit_its_story() {
     // The body text beside it is the body; so is the margin just right of the box, although the
     // box's own lines are within reach there.
     let c = l.caret(&Pos::body(0, 2)).unwrap();
-    assert_eq!(l.story_at(0, c.x, c.top + c.height / 2.0), Some(StoryRef::Body));
+    assert_eq!(
+        l.story_at(0, c.x, c.top + c.height / 2.0),
+        Some(StoryRef::Body)
+    );
     assert_ne!(l.story_at(0, r.right() + 8.0, r.y + 10.0), Some(box_story));
     // The caret in the box sits inside it.
-    let bc = l.caret(&Pos { story: box_story, path: Path::top(0), off: 0 }).unwrap();
-    assert!(r.contains(ew_geom::Point::new(bc.x, bc.top)), "{bc:?} outside {r:?}");
+    let bc = l
+        .caret(&Pos {
+            story: box_story,
+            path: Path::top(0),
+            off: 0,
+        })
+        .unwrap();
+    assert!(
+        r.contains(ew_geom::Point::new(bc.x, bc.top)),
+        "{bc:?} outside {r:?}"
+    );
 }
 
 #[test]
@@ -4444,40 +7241,52 @@ fn body_text_wins_over_a_text_box_behind_it() {
     let l = lay(&d);
     let r = box_rect(&l, id);
     let c = l.caret(&Pos::body(0, 0)).unwrap();
-    assert!(r.contains(ew_geom::Point::new(c.x + 2.0, c.top + 2.0)), "box covers the text: {r:?} {c:?}");
-    assert_eq!(l.story_at(0, c.x + 2.0, c.top + c.height / 2.0), Some(StoryRef::Body));
-    assert_eq!(l.story_at(0, r.right() - 10.0, r.bottom() - 10.0), Some(StoryRef::Part(id)));
+    assert!(
+        r.contains(ew_geom::Point::new(c.x + 2.0, c.top + 2.0)),
+        "box covers the text: {r:?} {c:?}"
+    );
+    assert_eq!(
+        l.story_at(0, c.x + 2.0, c.top + c.height / 2.0),
+        Some(StoryRef::Body)
+    );
+    assert_eq!(
+        l.story_at(0, r.right() - 10.0, r.bottom() - 10.0),
+        Some(StoryRef::Part(id))
+    );
 }
 
 #[test]
 fn presses_grab_pictures_anywhere_and_text_boxes_by_their_border() {
     let mut d = Document::from_text("Words before the objects.");
     let id = text_box(&mut d, 0, "Inside", 144.0, 72.0, Default::default());
-    let shape = InlineObject::Shape {
+    let shape = ew_doc::shape::Legacy {
         kind: ew_doc::para::ShapeKind::Rectangle,
-        w: 60.0,
-        h: 40.0,
-        fill: None,
-        stroke: None,
         stroke_width: 1.0,
-        float: Default::default(),
-        story: None,
-        freeform: None,
-        effects: Default::default(),
-        extra: Default::default(),
-    };
-    d.insert_object(&Pos::body(0, 0), shape, &Default::default()).unwrap();
+        ..Default::default()
+    }
+    .into_object(60.0, 40.0, Default::default(), None);
+    d.insert_object(&Pos::body(0, 0), shape, &Default::default())
+        .unwrap();
     let l = lay(&d);
     let b = box_rect(&l, id);
     // The text box: its border grabs it, inside is its text.
     let edge = l.object_at(0, b.x + 1.0, b.y + b.h / 2.0, 4.0).unwrap();
     assert_eq!(edge.text_box, Some(id));
     assert_eq!(l.object(&edge.pos(), 0).map(|o| o.rect), Some(b));
-    assert_eq!(l.text_box(id, 5).map(|o| o.rect), Some(b), "a bad hint still finds it");
-    assert!(l.object_at(0, b.x + b.w / 2.0, b.y + b.h / 2.0, 4.0).is_none());
+    assert_eq!(
+        l.text_box(id, 5).map(|o| o.rect),
+        Some(b),
+        "a bad hint still finds it"
+    );
+    assert!(
+        l.object_at(0, b.x + b.w / 2.0, b.y + b.h / 2.0, 4.0)
+            .is_none()
+    );
     // The shape: anywhere on it.
     let s = l.find_object(0, |o| o.text_box.is_none()).unwrap();
-    let hit = l.object_at(0, s.rect.x + s.rect.w / 2.0, s.rect.y + s.rect.h / 2.0, 4.0).unwrap();
+    let hit = l
+        .object_at(0, s.rect.x + s.rect.w / 2.0, s.rect.y + s.rect.h / 2.0, 4.0)
+        .unwrap();
     assert_eq!((hit.off, hit.text_box, hit.floating()), (0, None, false));
     // Plain text: nothing.
     let c = l.caret(&Pos::body(0, 10)).unwrap();
@@ -4489,7 +7298,14 @@ fn box_lines(l: &DocLayout, id: u32) -> (usize, usize, ew_geom::Rect) {
     let mut shown = 0;
     let mut total = 0;
     for it in &l.pages[0].items {
-        if let Placed::Lines { story: StoryRef::Part(p), para, l0, l1, y, .. } = it
+        if let Placed::Lines {
+            story: StoryRef::Part(p),
+            para,
+            l0,
+            l1,
+            y,
+            ..
+        } = it
             && *p == id
         {
             shown += l1 - l0;
@@ -4498,7 +7314,11 @@ fn box_lines(l: &DocLayout, id: u32) -> (usize, usize, ew_geom::Rect) {
             let last = &para.lines[l1 - 1];
             let bottom = y + last.top + last.height - first.top;
             let r = box_rect(l, id);
-            assert!(bottom <= r.bottom() + 0.5 || shown == 1, "a placed line overflows: {bottom} > {}", r.bottom());
+            assert!(
+                bottom <= r.bottom() + 0.5 || shown == 1,
+                "a placed line overflows: {bottom} > {}",
+                r.bottom()
+            );
         }
     }
     (shown, total, box_rect(l, id))
@@ -4510,10 +7330,16 @@ fn text_box_hides_text_that_does_not_fit() {
     let mut d = Document::from_text("Body");
     let id = text_box(&mut d, 0, &long, 144.0, 72.0, Default::default());
     let (shown, total, r) = box_lines(&lay(&d), id);
-    assert!(shown >= 2 && shown < total, "{shown} of {total} lines shown in {r:?}");
+    assert!(
+        shown >= 2 && shown < total,
+        "{shown} of {total} lines shown in {r:?}"
+    );
     // Nothing below the box belongs to it.
     let l = lay(&d);
-    assert_ne!(l.story_at(0, r.x + 20.0, r.bottom() + 6.0), Some(StoryRef::Part(id)));
+    assert_ne!(
+        l.story_at(0, r.x + 20.0, r.bottom() + 6.0),
+        Some(StoryRef::Part(id))
+    );
     // A taller box shows more; a tiny one still shows its first line.
     let mut d2 = Document::from_text("Body");
     let id2 = text_box(&mut d2, 0, &long, 144.0, 1500.0, Default::default());
@@ -4540,35 +7366,85 @@ fn square_wrap_flows_text_on_both_sides() {
     let id = text_box(&mut d, 0, "Middle", 144.0, 100.0, float(160.0));
     let l = lay(&d);
     let r = box_rect(&l, id);
-    let Placed::Lines { para, x, y, .. } = l.pages[0].items.iter().find(|i| matches!(i, Placed::Lines { story: StoryRef::Body, .. })).unwrap() else {
+    let Placed::Lines { para, x, y, .. } = l.pages[0]
+        .items
+        .iter()
+        .find(|i| {
+            matches!(
+                i,
+                Placed::Lines {
+                    story: StoryRef::Body,
+                    ..
+                }
+            )
+        })
+        .unwrap()
+    else {
         panic!()
     };
     let beside: Vec<&para::Line> = para.lines.iter().filter(|ln| ln.beside).collect();
-    assert!(beside.len() >= 4, "{} rows have text on the far side", beside.len());
+    assert!(
+        beside.len() >= 4,
+        "{} rows have text on the far side",
+        beside.len()
+    );
     for (k, ln) in para.lines.iter().enumerate().filter(|(_, ln)| ln.beside) {
         let prev = &para.lines[k - 1];
         assert_eq!((prev.top, prev.height), (ln.top, ln.height), "one row");
-        assert!(x + ink_end(para, prev) <= r.x + 0.01, "left part stops before the box");
+        assert!(
+            x + ink_end(para, prev) <= r.x + 0.01,
+            "left part stops before the box"
+        );
         assert!(x + ln.xs[0] >= r.right(), "right part starts after it");
         assert_eq!(prev.stop, ln.start, "text runs left part, then right part");
     }
     // Below the box: full-width rows again.
-    let below = para.lines.iter().find(|ln| y + ln.top > r.bottom() + 10.0).unwrap();
+    let below = para
+        .lines
+        .iter()
+        .find(|ln| y + ln.top > r.bottom() + 10.0)
+        .unwrap();
     assert!(!below.beside && below.right - below.left > 400.0);
     // The right-hand part is hittable and has a caret.
     let ln = beside[0];
-    let pos = l.hit(0, x + ln.xs[1], y + ln.top + 2.0, StoryRef::Body).unwrap();
+    let pos = l
+        .hit(0, x + ln.xs[1], y + ln.top + 2.0, StoryRef::Body)
+        .unwrap();
     assert!(pos.off >= ln.start && pos.off <= ln.stop, "{pos:?}");
     assert!(l.caret(&pos).unwrap().x >= r.right());
     // A gap too narrow for text stays empty.
     let mut d2 = Document::from_text(&text);
-    let id2 = text_box(&mut d2, 0, "Edge", 144.0, 100.0, float(468.0 - 144.0 - 20.0));
+    let id2 = text_box(
+        &mut d2,
+        0,
+        "Edge",
+        144.0,
+        100.0,
+        float(468.0 - 144.0 - 20.0),
+    );
     let l2 = lay(&d2);
     let r2 = box_rect(&l2, id2);
-    let Placed::Lines { para, x, .. } = l2.pages[0].items.iter().find(|i| matches!(i, Placed::Lines { story: StoryRef::Body, .. })).unwrap() else {
+    let Placed::Lines { para, x, .. } = l2.pages[0]
+        .items
+        .iter()
+        .find(|i| {
+            matches!(
+                i,
+                Placed::Lines {
+                    story: StoryRef::Body,
+                    ..
+                }
+            )
+        })
+        .unwrap()
+    else {
         panic!()
     };
-    assert!(para.lines.iter().all(|ln| !ln.beside && ink_end(para, ln) <= (r2.x - x).max(ln.right) + 0.01));
+    assert!(
+        para.lines
+            .iter()
+            .all(|ln| !ln.beside && ink_end(para, ln) <= (r2.x - x).max(ln.right) + 0.01)
+    );
 }
 
 /// #1376: a word too long for the strip beside a square-wrapped object moves on whole (to the
@@ -4581,47 +7457,91 @@ fn a_word_too_wide_for_the_strip_beside_a_float_moves_on_whole() {
     // line: (top, left, beside the object's far side, ends inside a word, where its text ends).
     let lines = |text: &str, x: f32, w: f32| {
         let mut d = Document::from_text(&text.repeat(6));
-        let float = Float { wrap: Wrap::Square, h_rel: Anchor::Column, v_rel: Anchor::Paragraph, x, ..Default::default() };
-        let shape = InlineObject::Shape {
-            kind: ShapeKind::Rectangle,
-            w,
-            h: 150.0,
-            fill: None,
-            stroke: None,
-            stroke_width: 1.0,
-            float,
-            story: None,
-            effects: Default::default(),
-            freeform: None,
-            extra: Default::default(),
+        let float = Float {
+            wrap: Wrap::Square,
+            h_rel: Anchor::Column,
+            v_rel: Anchor::Paragraph,
+            x,
+            ..Default::default()
         };
-        d.insert_object(&Pos::body(0, 0), shape, &Default::default()).unwrap();
+        let shape = ew_doc::shape::Legacy {
+            kind: ShapeKind::Rectangle,
+            stroke_width: 1.0,
+            ..Default::default()
+        }
+        .into_object(w, 150.0, float, None);
+        d.insert_object(&Pos::body(0, 0), shape, &Default::default())
+            .unwrap();
         let l = lay(&d);
-        let Some(Placed::Lines { para, .. }) = l.pages[0].items.iter().find(|i| matches!(i, Placed::Lines { story: StoryRef::Body, .. })) else {
+        let Some(Placed::Lines { para, .. }) = l.pages[0].items.iter().find(|i| {
+            matches!(
+                i,
+                Placed::Lines {
+                    story: StoryRef::Body,
+                    ..
+                }
+            )
+        }) else {
             panic!()
         };
-        let split = |ln: &para::Line| ln.end == para::LineEnd::Wrap && ln.c1 > ln.c0 && !para.clusters[ln.c1 - 1].break_after;
-        para.lines.iter().map(|ln| (ln.top, ln.left, ln.beside, split(ln), ink_end(para, ln))).collect::<Vec<_>>()
+        let split = |ln: &para::Line| {
+            ln.end == para::LineEnd::Wrap && ln.c1 > ln.c0 && !para.clusters[ln.c1 - 1].break_after
+        };
+        para.lines
+            .iter()
+            .map(|ln| (ln.top, ln.left, ln.beside, split(ln), ink_end(para, ln)))
+            .collect::<Vec<_>>()
     };
     let long = "La presente procedura descrive le modalità della documentazione sanitaria del reparto e delle responsabilità degli operatori. ";
     // The strip right of the object, after the text on its left.
     let right = lines(long, 468.0 - 150.0 - 32.0, 150.0);
     assert!(right.iter().all(|l| !l.3 && l.4 <= 468.01), "{right:?}");
-    let short = lines("It is so, as it is to be, if we go on. ", 468.0 - 150.0 - 32.0, 150.0);
-    assert!(short.iter().any(|l| l.2) && short.iter().all(|l| !l.3), "{short:?}");
+    let short = lines(
+        "It is so, as it is to be, if we go on. ",
+        468.0 - 150.0 - 32.0,
+        150.0,
+    );
+    assert!(
+        short.iter().any(|l| l.2) && short.iter().all(|l| !l.3),
+        "{short:?}"
+    );
     // The strip is the row's only span: long words go below the object.
     let only = lines(long, 0.0, 468.0 - 32.0);
-    assert!(only.iter().all(|l| !l.3 && (l.0 >= 150.0 - 0.01 || l.1 >= 468.0 - 32.0 - 0.01)), "{only:?}");
-    assert!(only.iter().any(|l| l.0 >= 150.0 - 0.01 && l.1 < 1.0), "{only:?}");
+    assert!(
+        only.iter()
+            .all(|l| !l.3 && (l.0 >= 150.0 - 0.01 || l.1 >= 468.0 - 32.0 - 0.01)),
+        "{only:?}"
+    );
+    assert!(
+        only.iter().any(|l| l.0 >= 150.0 - 0.01 && l.1 < 1.0),
+        "{only:?}"
+    );
     // A word wider than the whole line breaks where it is, beside the object.
-    let huge = lines(&format!("{} ", "x".repeat(120)), 468.0 - 150.0 - 32.0, 150.0);
+    let huge = lines(
+        &format!("{} ", "x".repeat(120)),
+        468.0 - 150.0 - 32.0,
+        150.0,
+    );
     assert!(huge[0].0 < 1.0 && huge.iter().any(|l| l.3), "{huge:?}");
     // The strip left of the object: a skipped strip leaves the row's other span its first line.
     let left = lines(long, 32.0, 150.0);
-    assert!(left.iter().all(|l| !l.3) && left.iter().any(|l| l.0 < 150.0 && l.1 >= 182.0 - 0.01 && !l.2), "{left:?}");
+    assert!(
+        left.iter().all(|l| !l.3)
+            && left
+                .iter()
+                .any(|l| l.0 < 150.0 && l.1 >= 182.0 - 0.01 && !l.2),
+        "{left:?}"
+    );
     // Rows go down the page, and a line beside the object shares its row with the line before it.
     for ls in [&right, &short, &only, &huge, &left] {
-        assert!(ls.windows(2).all(|w| if w[1].2 { w[1].0 == w[0].0 } else { w[1].0 > w[0].0 }), "{ls:?}");
+        assert!(
+            ls.windows(2).all(|w| if w[1].2 {
+                w[1].0 == w[0].0
+            } else {
+                w[1].0 > w[0].0
+            }),
+            "{ls:?}"
+        );
     }
 }
 
@@ -4637,10 +7557,23 @@ fn ink_end(pl: &ParaLayout, ln: &para::Line) -> f32 {
 }
 
 fn footnote(d: &mut Document, pos: &Pos, text: &str) -> u32 {
-    let id =
-        d.add_part(ew_doc::PartKind::Footnote, vec![ew_doc::para_block(ew_doc::Paragraph::with_text(text, Default::default()))]);
-    d.insert_object(pos, InlineObject::NoteRef { kind: ew_doc::para::NoteKind::Footnote, id, custom: String::new() }, &Default::default())
-        .unwrap();
+    let id = d.add_part(
+        ew_doc::PartKind::Footnote,
+        vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+            text,
+            Default::default(),
+        ))],
+    );
+    d.insert_object(
+        pos,
+        InlineObject::NoteRef {
+            kind: ew_doc::para::NoteKind::Footnote,
+            id,
+            custom: String::new(),
+        },
+        &Default::default(),
+    )
+    .unwrap();
     id
 }
 
@@ -4660,55 +7593,129 @@ fn page_float(x: f32, y: f32) -> ew_doc::para::Float {
 fn text_boxes_show_in_headers_footers_cells_and_notes() {
     let mut d = Document::from_text(&"Body paragraph.\n".repeat(4));
     // Header: an inline box and a box placed on the page.
-    let hid =
-        d.add_part(ew_doc::PartKind::Header, vec![ew_doc::para_block(ew_doc::Paragraph::with_text("Head", Default::default()))]);
+    let hid = d.add_part(
+        ew_doc::PartKind::Header,
+        vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+            "Head",
+            Default::default(),
+        ))],
+    );
     d.last_section.headers.default = Some(hid);
     let e = d.end_of(StoryRef::Part(hid));
-    let inline = text_box_at(&mut d, &e, "Inline in header", 100.0, 30.0, Default::default());
+    let inline = text_box_at(
+        &mut d,
+        &e,
+        "Inline in header",
+        100.0,
+        30.0,
+        Default::default(),
+    );
     let e = d.end_of(StoryRef::Part(hid));
-    let placed = text_box_at(&mut d, &e, "On the page", 100.0, 40.0, page_float(400.0, 20.0));
+    let placed = text_box_at(
+        &mut d,
+        &e,
+        "On the page",
+        100.0,
+        40.0,
+        page_float(400.0, 20.0),
+    );
     // Footer: a box placed on the page (the footer is laid out twice to find it).
-    let fid =
-        d.add_part(ew_doc::PartKind::Footer, vec![ew_doc::para_block(ew_doc::Paragraph::with_text("Foot", Default::default()))]);
+    let fid = d.add_part(
+        ew_doc::PartKind::Footer,
+        vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+            "Foot",
+            Default::default(),
+        ))],
+    );
     d.last_section.footers.default = Some(fid);
     let e = d.end_of(StoryRef::Part(fid));
-    let in_footer = text_box_at(&mut d, &e, "Footer box", 100.0, 30.0, page_float(300.0, 740.0));
+    let in_footer = text_box_at(
+        &mut d,
+        &e,
+        "Footer box",
+        100.0,
+        30.0,
+        page_float(300.0, 740.0),
+    );
     // A table cell and a footnote.
-    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(ew_doc::Table::new(1, 1, 300.0))).unwrap();
-    let cell = Pos { story: StoryRef::Body, path: Path(vec![1, 0, 0, 0]), off: 0 };
+    d.insert_block(
+        StoryRef::Body,
+        &Path::top(1),
+        ew_doc::Block::Table(ew_doc::Table::new(1, 1, 300.0)),
+    )
+    .unwrap();
+    let cell = Pos {
+        story: StoryRef::Body,
+        path: Path(vec![1, 0, 0, 0]),
+        off: 0,
+    };
     let in_cell = text_box_at(&mut d, &cell, "In a cell", 120.0, 30.0, Default::default());
     let note = footnote(&mut d, &Pos::body(0, 4), "Note: ");
     let e = d.end_of(StoryRef::Part(note));
     let in_note = text_box_at(&mut d, &e, "In a note", 120.0, 30.0, Default::default());
     let l = lay(&d);
     let p = &l.pages[0];
-    let shows =
-        |id: u32| p.header.iter().chain(&p.footer).chain(&p.items).any(|i| matches!(i, Placed::Lines { story: StoryRef::Part(s), .. } if *s == id));
-    for (name, id) in
-        [("inline header box", inline), ("page header box", placed), ("footer box", in_footer), ("cell box", in_cell), ("note box", in_note)]
-    {
+    let shows = |id: u32| {
+        p.header
+            .iter()
+            .chain(&p.footer)
+            .chain(&p.items)
+            .any(|i| matches!(i, Placed::Lines { story: StoryRef::Part(s), .. } if *s == id))
+    };
+    for (name, id) in [
+        ("inline header box", inline),
+        ("page header box", placed),
+        ("footer box", in_footer),
+        ("cell box", in_cell),
+        ("note box", in_note),
+    ] {
         assert!(shows(id), "{name}: no text");
-        assert!(l.caret(&d.start_of(StoryRef::Part(id))).is_some(), "{name}: no caret");
+        assert!(
+            l.caret(&d.start_of(StoryRef::Part(id))).is_some(),
+            "{name}: no caret"
+        );
     }
     // Page-anchored boxes land where they say, header and footer alike; their shapes are drawn.
-    assert_eq!(l.text_box(placed, 0).map(|o| (o.rect.x, o.rect.y)), Some((400.0, 20.0)));
-    assert_eq!(l.text_box(in_footer, 0).map(|o| (o.rect.x, o.rect.y)), Some((300.0, 740.0)));
-    assert!(p.header.iter().any(|i| matches!(i, Placed::Shape { rect, .. } if rect.x == 400.0)));
+    assert_eq!(
+        l.text_box(placed, 0).map(|o| (o.rect.x, o.rect.y)),
+        Some((400.0, 20.0))
+    );
+    assert_eq!(
+        l.text_box(in_footer, 0).map(|o| (o.rect.x, o.rect.y)),
+        Some((300.0, 740.0))
+    );
+    assert!(
+        p.header
+            .iter()
+            .any(|i| matches!(i, Placed::Shape { rect, .. } if rect.x == 400.0))
+    );
     // Header boxes are found for clicks while editing the header.
     let r = l.text_box(inline, 0).unwrap().rect;
-    assert_eq!(l.header_footer_text_box_at(0, r.x + 5.0, r.y + 5.0), Some(inline));
+    assert_eq!(
+        l.header_footer_text_box_at(0, r.x + 5.0, r.y + 5.0),
+        Some(inline)
+    );
 }
 
 #[test]
 fn footnotes_inside_text_boxes_are_numbered_and_placed() {
     let mut d = Document::from_text(&"Body text line.\n".repeat(30));
-    let id = text_box_at(&mut d, &Pos::body(2, 0), "Box text", 144.0, 40.0, Default::default());
+    let id = text_box_at(
+        &mut d,
+        &Pos::body(2, 0),
+        "Box text",
+        144.0,
+        40.0,
+        Default::default(),
+    );
     let e = d.end_of(StoryRef::Part(id));
     let in_box = footnote(&mut d, &e, "Note from the box.");
     let after = footnote(&mut d, &Pos::body(5, 4), "Note from the body.");
     let l = lay(&d);
     // Both notes are at the bottom of page 1, the box's first (reading order).
-    let a = l.caret(&d.start_of(StoryRef::Part(in_box))).expect("the box's footnote is placed");
+    let a = l
+        .caret(&d.start_of(StoryRef::Part(in_box)))
+        .expect("the box's footnote is placed");
     let b = l.caret(&d.start_of(StoryRef::Part(after))).unwrap();
     assert_eq!((a.page, b.page), (0, 0));
     assert!(a.top > 600.0 && a.top < b.top, "{a:?} {b:?}");
@@ -4725,30 +7732,37 @@ fn box_fan_out(levels: usize, fan: usize) -> Document {
         .map(|k| {
             d.add_part(
                 ew_doc::PartKind::TextBox,
-                vec![ew_doc::para_block(ew_doc::Paragraph::with_text(&format!("Level {k}"), Default::default()))],
+                vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+                    &format!("Level {k}"),
+                    Default::default(),
+                ))],
             )
         })
         .collect();
-    let shape = |story| InlineObject::Shape {
-        kind: ew_doc::para::ShapeKind::TextBox,
-        w,
-        h,
-        fill: None,
-        stroke: None,
-        stroke_width: 0.0,
-        float: Default::default(),
-        story: Some(story),
-        freeform: None,
-        effects: Default::default(),
-        extra: Default::default(),
+    let shape = |story| {
+        ew_doc::shape::Legacy {
+            kind: ew_doc::para::ShapeKind::TextBox,
+            ..Default::default()
+        }
+        .into_object(w, h, Default::default(), Some(story))
     };
     for (k, id) in ids.iter().enumerate() {
         let next = *ids.get(k + 1).unwrap_or(id);
         for _ in 0..fan {
-            d.insert_object(&Pos { story: StoryRef::Part(*id), path: Path::top(0), off: 0 }, shape(next), &Default::default()).unwrap();
+            d.insert_object(
+                &Pos {
+                    story: StoryRef::Part(*id),
+                    path: Path::top(0),
+                    off: 0,
+                },
+                shape(next),
+                &Default::default(),
+            )
+            .unwrap();
         }
     }
-    d.insert_object(&Pos::body(0, 0), shape(ids[0]), &Default::default()).unwrap();
+    d.insert_object(&Pos::body(0, 0), shape(ids[0]), &Default::default())
+        .unwrap();
     d
 }
 
@@ -4759,7 +7773,11 @@ fn self_showing_and_fanned_out_text_boxes_stay_bounded() {
     // Chains of boxes each showing the next 30 times (30^4 expansions unbounded).
     let d = box_fan_out(5, 30);
     let l = lay(&d);
-    assert!(l.text_boxes <= 1 + ew_doc::BoxBudget::MAX_NESTED, "{} boxes laid out", l.text_boxes);
+    assert!(
+        l.text_boxes <= 1 + ew_doc::BoxBudget::MAX_NESTED,
+        "{} boxes laid out",
+        l.text_boxes
+    );
     // Footnote numbering's walk is bounded the same way.
     let mut visits = 0usize;
     d.objects_in_reading_order(&mut |_| visits += 1);
@@ -4775,19 +7793,40 @@ fn many_text_boxes_and_a_header_box_all_show() {
         let end = d.end_of(StoryRef::Body);
         d.split_paragraph(&end).unwrap();
     }
-    let ids: Vec<u32> = (0..400).map(|k| text_box_at(&mut d, &Pos::body(k, 0), &format!("Box {k}"), 100.0, 30.0, Default::default())).collect();
-    let hid =
-        d.add_part(ew_doc::PartKind::Header, vec![ew_doc::para_block(ew_doc::Paragraph::with_text("Head", Default::default()))]);
+    let ids: Vec<u32> = (0..400)
+        .map(|k| {
+            text_box_at(
+                &mut d,
+                &Pos::body(k, 0),
+                &format!("Box {k}"),
+                100.0,
+                30.0,
+                Default::default(),
+            )
+        })
+        .collect();
+    let hid = d.add_part(
+        ew_doc::PartKind::Header,
+        vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+            "Head",
+            Default::default(),
+        ))],
+    );
     d.last_section.headers.default = Some(hid);
     let e = d.end_of(StoryRef::Part(hid));
     let in_header = text_box_at(&mut d, &e, "Header box", 100.0, 30.0, Default::default());
     let l = lay(&d);
     assert!(l.pages.len() >= 10, "{} pages", l.pages.len());
     for id in ids {
-        assert!(l.caret(&d.start_of(StoryRef::Part(id))).is_some(), "box {id} has no text");
+        assert!(
+            l.caret(&d.start_of(StoryRef::Part(id))).is_some(),
+            "box {id} has no text"
+        );
     }
     for (i, p) in l.pages.iter().enumerate() {
-        let shown = p.header.iter().any(|it| matches!(it, Placed::Lines { story: StoryRef::Part(s), .. } if *s == in_header));
+        let shown = p.header.iter().any(
+            |it| matches!(it, Placed::Lines { story: StoryRef::Part(s), .. } if *s == in_header),
+        );
         assert!(shown, "page {i}: the header box has no text");
     }
 }
@@ -4800,23 +7839,19 @@ fn a_text_box_inside_a_text_box_still_shows_its_text() {
     let inner = text_box_at(&mut d, &e, "Inner", 120.0, 40.0, Default::default());
     let l = lay(&d);
     assert_eq!(l.text_boxes, 2);
-    assert!(l.caret(&d.start_of(StoryRef::Part(inner))).is_some(), "the inner box's text is laid out");
+    assert!(
+        l.caret(&d.start_of(StoryRef::Part(inner))).is_some(),
+        "the inner box's text is laid out"
+    );
 }
 
 fn picture(w: f32, h: f32, float: ew_doc::para::Float) -> InlineObject {
-    InlineObject::Shape {
+    ew_doc::shape::Legacy {
         kind: ew_doc::para::ShapeKind::Rectangle,
-        w,
-        h,
-        fill: None,
-        stroke: None,
         stroke_width: 1.0,
-        float,
-        story: None,
-        freeform: None,
-        effects: Default::default(),
-        extra: Default::default(),
+        ..Default::default()
     }
+    .into_object(w, h, float, None)
 }
 
 #[test]
@@ -4825,16 +7860,34 @@ fn line_spacing_does_not_scale_pictures() {
     let mut d = Document::from_text("");
     if let Some(ew_doc::Block::Para(p)) = d.body.get_mut(0).map(std::sync::Arc::make_mut) {
         p.props.line_spacing = Some(LineSpacing::Multiple(1.15));
-        p.insert_object(0, picture(144.0, 144.0, Default::default()), &Default::default()).unwrap();
+        p.insert_object(
+            0,
+            picture(144.0, 144.0, Default::default()),
+            &Default::default(),
+        )
+        .unwrap();
     }
     let l = lay(&d);
-    let Some(Placed::Lines { para, .. }) = l.pages[0].items.iter().find(|i| matches!(i, Placed::Lines { .. })) else { panic!() };
+    let Some(Placed::Lines { para, .. }) = l.pages[0]
+        .items
+        .iter()
+        .find(|i| matches!(i, Placed::Lines { .. }))
+    else {
+        panic!()
+    };
     let line = &para.lines[0];
     let single = para.styles[0].ascent + para.styles[0].descent;
     // EasyWriter, from Word probes (.smoke-data/word/fixture/walk/picline_docx.py): a line of only a picture takes the
     // picture and the Multiple's share of the font's single line under it, no descent; not (picture + descent) x 1.15.
-    assert!((line.height - (144.0 + 0.15 * single)).abs() < 0.01, "line {} for a 144pt picture (single {single})", line.height);
-    assert!((line.baseline - line.top - 144.0).abs() < 0.01, "the picture stands on the baseline");
+    assert!(
+        (line.height - (144.0 + 0.15 * single)).abs() < 0.01,
+        "line {} for a 144pt picture (single {single})",
+        line.height
+    );
+    assert!(
+        (line.baseline - line.top - 144.0).abs() < 0.01,
+        "the picture stands on the baseline"
+    );
 }
 
 #[test]
@@ -4845,27 +7898,55 @@ fn a_picture_beside_text_keeps_the_descent_and_the_multiples_share() {
     let mut d = Document::from_text("Label ");
     if let Some(ew_doc::Block::Para(p)) = d.body.get_mut(0).map(std::sync::Arc::make_mut) {
         p.props.line_spacing = Some(LineSpacing::Multiple(1.16));
-        p.insert_object(6, picture(60.0, 37.45, Default::default()), &Default::default()).unwrap();
+        p.insert_object(
+            6,
+            picture(60.0, 37.45, Default::default()),
+            &Default::default(),
+        )
+        .unwrap();
     }
     let l = lay(&d);
-    let Some(Placed::Lines { para, .. }) = l.pages[0].items.iter().find(|i| matches!(i, Placed::Lines { .. })) else { panic!() };
+    let Some(Placed::Lines { para, .. }) = l.pages[0]
+        .items
+        .iter()
+        .find(|i| matches!(i, Placed::Lines { .. }))
+    else {
+        panic!()
+    };
     let (line, st) = (&para.lines[0], &para.styles[0]);
     let want = 37.45 + st.descent + 0.16 * (st.ascent + st.descent);
-    assert!((line.height - want).abs() < 0.01, "line {} against {want}", line.height);
-    assert!((line.baseline - line.top - 37.45).abs() < 0.01, "the share goes under the text");
+    assert!(
+        (line.height - want).abs() < 0.01,
+        "line {} against {want}",
+        line.height
+    );
+    assert!(
+        (line.baseline - line.top - 37.45).abs() < 0.01,
+        "the share goes under the text"
+    );
 }
 
 #[test]
 fn multiple_line_spacing_adds_its_leading_below_the_text() {
     use ew_doc::props::LineSpacing;
     // (spacing, expected baseline below the line top as a share of the ascent)
-    for (spacing, share) in [(LineSpacing::Multiple(1.15), 1.0), (LineSpacing::Multiple(2.0), 1.0), (LineSpacing::Multiple(0.8), 0.8)] {
+    for (spacing, share) in [
+        (LineSpacing::Multiple(1.15), 1.0),
+        (LineSpacing::Multiple(2.0), 1.0),
+        (LineSpacing::Multiple(0.8), 0.8),
+    ] {
         let mut d = Document::from_text(&"Several words wrap onto more lines. ".repeat(30));
         if let Some(ew_doc::Block::Para(p)) = d.body.get_mut(0).map(std::sync::Arc::make_mut) {
             p.props.line_spacing = Some(spacing);
         }
         let l = lay(&d);
-        let Some(Placed::Lines { para, .. }) = l.pages[0].items.iter().find(|i| matches!(i, Placed::Lines { .. })) else { panic!() };
+        let Some(Placed::Lines { para, .. }) = l.pages[0]
+            .items
+            .iter()
+            .find(|i| matches!(i, Placed::Lines { .. }))
+        else {
+            panic!()
+        };
         let asc = para.styles[0].ascent;
         assert!(para.lines.len() > 1);
         for line in &para.lines {
@@ -4884,7 +7965,13 @@ fn multiple_line_spacing_adds_its_leading_below_the_text() {
         p.props.line_spacing = Some(LineSpacing::Exactly(30.0));
     }
     let l = lay(&d);
-    let Some(Placed::Lines { para, .. }) = l.pages[0].items.iter().find(|i| matches!(i, Placed::Lines { .. })) else { panic!() };
+    let Some(Placed::Lines { para, .. }) = l.pages[0]
+        .items
+        .iter()
+        .find(|i| matches!(i, Placed::Lines { .. }))
+    else {
+        panic!()
+    };
     let line = &para.lines[0];
     assert!((line.top + line.height - line.baseline - para.styles[0].descent).abs() < 0.01);
 }
@@ -4899,15 +7986,34 @@ fn list_label_does_not_inflate_an_inline_picture_floor() {
         let p = d.para_mut(StoryRef::Body, &Path::top(0)).unwrap();
         p.props.line_spacing = Some(spacing);
         p.props.numbering = Some(NumRef { num: id, level: 0 });
-        p.insert_object(0, picture(144.0, 144.0, Default::default()), &Default::default()).unwrap();
+        p.insert_object(
+            0,
+            picture(144.0, 144.0, Default::default()),
+            &Default::default(),
+        )
+        .unwrap();
         let l = lay(&d);
-        let Some(Placed::Lines { para, .. }) = l.pages[0].items.iter().find(|i| matches!(i, Placed::Lines { .. })) else { panic!() };
+        let Some(Placed::Lines { para, .. }) = l.pages[0]
+            .items
+            .iter()
+            .find(|i| matches!(i, Placed::Lines { .. }))
+        else {
+            panic!()
+        };
         let line = &para.lines[0];
         let st = &para.styles[para.clusters[0].style as usize];
         // EasyWriter: no text sits beside the picture (the label's descent never counts), so no descent under it, and
         // Multiple adds its share of the picture's font's single line (see `line_spacing_does_not_scale_pictures`).
-        let extra = if let LineSpacing::Multiple(m) = spacing { (m - 1.0) * (st.ascent + st.descent) } else { 0.0 };
-        assert!((line.height - (144.0 + extra)).abs() < 0.01, "{spacing:?}: {}", line.height);
+        let extra = if let LineSpacing::Multiple(m) = spacing {
+            (m - 1.0) * (st.ascent + st.descent)
+        } else {
+            0.0
+        };
+        assert!(
+            (line.height - (144.0 + extra)).abs() < 0.01,
+            "{spacing:?}: {}",
+            line.height
+        );
         assert!((line.baseline - line.top - 144.0).abs() < 0.01);
     }
 }
@@ -4916,30 +8022,80 @@ fn list_label_does_not_inflate_an_inline_picture_floor() {
 fn body_starts_right_below_a_tall_header() {
     let mut d = Document::from_text("Body");
     let mut hp = ew_doc::Paragraph::with_text("", Default::default());
-    hp.insert_object(0, picture(100.0, 80.0, Default::default()), &Default::default()).unwrap();
+    hp.insert_object(
+        0,
+        picture(100.0, 80.0, Default::default()),
+        &Default::default(),
+    )
+    .unwrap();
     hp.props.space_after = Some(0.0);
     let id = d.add_part(ew_doc::PartKind::Header, vec![ew_doc::para_block(hp)]);
     d.last_section.headers.default = Some(id);
     let l = lay(&d);
-    let Some(Placed::Lines { para, y, .. }) = l.pages[0].header.iter().find(|i| matches!(i, Placed::Lines { .. })) else { panic!() };
+    let Some(Placed::Lines { para, y, .. }) = l.pages[0]
+        .header
+        .iter()
+        .find(|i| matches!(i, Placed::Lines { .. }))
+    else {
+        panic!()
+    };
     let header_bottom = y + para.height;
-    assert!(header_bottom > d.last_section.margin_top, "the header reaches past the top margin");
+    assert!(
+        header_bottom > d.last_section.margin_top,
+        "the header reaches past the top margin"
+    );
     // No gap: the body's first paragraph starts where the header ends (Word).
-    let body = l.pages[0].items.iter().find_map(|i| if let Placed::Lines { y, story: StoryRef::Body, .. } = i { Some(*y) } else { None }).unwrap();
-    assert!((body - header_bottom).abs() < 0.01, "body at {body}, header ends at {header_bottom}");
+    let body = l.pages[0]
+        .items
+        .iter()
+        .find_map(|i| {
+            if let Placed::Lines {
+                y,
+                story: StoryRef::Body,
+                ..
+            } = i
+            {
+                Some(*y)
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    assert!(
+        (body - header_bottom).abs() < 0.01,
+        "body at {body}, header ends at {header_bottom}"
+    );
 }
 
 #[test]
 fn inline_picture_keeps_room_for_its_effects() {
     let mut d = Document::from_text("");
-    let shadow = ew_doc::para::Float { effect: [6.0, 12.0, 18.0, 27.0], ..Default::default() };
+    let shadow = ew_doc::para::Float {
+        effect: [6.0, 12.0, 18.0, 27.0],
+        ..Default::default()
+    };
     if let Some(ew_doc::Block::Para(p)) = d.body.get_mut(0).map(std::sync::Arc::make_mut) {
-        p.insert_object(0, picture(100.0, 50.0, shadow.clone()), &Default::default()).unwrap();
+        p.insert_object(0, picture(100.0, 50.0, shadow.clone()), &Default::default())
+            .unwrap();
     }
     let l = lay(&d);
-    let Some(Placed::Lines { para, .. }) = l.pages[0].items.iter().find(|i| matches!(i, Placed::Lines { .. })) else { panic!() };
-    let c = para.clusters.iter().find(|c| matches!(c.kind, para::ClKind::Object(_))).unwrap();
-    assert_eq!((c.adv, c.obj_h), (124.0, 89.0), "picture plus effect extents");
+    let Some(Placed::Lines { para, .. }) = l.pages[0]
+        .items
+        .iter()
+        .find(|i| matches!(i, Placed::Lines { .. }))
+    else {
+        panic!()
+    };
+    let c = para
+        .clusters
+        .iter()
+        .find(|c| matches!(c.kind, para::ClKind::Object(_)))
+        .unwrap();
+    assert_eq!(
+        (c.adv, c.obj_h),
+        (124.0, 89.0),
+        "picture plus effect extents"
+    );
     // Drawn inside that room.
     let obj = picture(100.0, 50.0, shadow);
     let r = display::inline_rect(Some(&obj), 10.0, 200.0, c.adv, c.obj_h);
@@ -4948,28 +8104,66 @@ fn inline_picture_keeps_room_for_its_effects() {
 
 /// Tops of the body text lines drawn on page one, in order.
 fn line_tops(l: &DocLayout) -> Vec<f32> {
-    l.pages[0].items.iter().filter_map(|i| if let Placed::Lines { y, story: StoryRef::Body, .. } = i { Some(*y) } else { None }).collect()
+    l.pages[0]
+        .items
+        .iter()
+        .filter_map(|i| {
+            if let Placed::Lines {
+                y,
+                story: StoryRef::Body,
+                ..
+            } = i
+            {
+                Some(*y)
+            } else {
+                None
+            }
+        })
+        .collect()
 }
 
 #[test]
 fn at_least_rows_add_cell_margins_and_border_bands() {
     use ew_doc::props::{Border, BorderStyle, Borders, HeightRule};
     let mut d = Document::from_text("");
-    let line = Some(Border { style: BorderStyle::Single, width: 0.5, color: None, space: 0.0 });
+    let line = Some(Border {
+        style: BorderStyle::Single,
+        width: 0.5,
+        color: None,
+        space: 0.0,
+    });
     let mut t = Table::new(2, 1, 200.0);
-    t.props.borders = Some(Borders { top: line, left: line, bottom: line, right: line, between: line, inside_v: line });
+    t.props.borders = Some(Borders {
+        top: line,
+        left: line,
+        bottom: line,
+        right: line,
+        between: line,
+        inside_v: line,
+    });
     t.props.cell_margins = Some([5.0, 5.4, 5.0, 5.4]);
     for (r, text) in t.rows.iter_mut().zip(["one", "two"]) {
         r.props.height = Some(30.0);
         r.props.height_rule = HeightRule::AtLeast;
-        r.cells[0].blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(text, Default::default()))];
+        r.cells[0].blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+            text,
+            Default::default(),
+        ))];
     }
     d.body = vec![std::sync::Arc::new(ew_doc::Block::Table(t))];
     let tops = line_tops(&lay(&d));
     // Word: a 30pt at-least row with 5pt margins and 0.5pt borders steps 40.5pt, and the text
     // starts below the top border and the top margin.
-    assert!((tops[1] - tops[0] - 40.5).abs() < 0.01, "row pitch {}", tops[1] - tops[0]);
-    assert!((tops[0] - (72.0 + 0.5 + 5.0)).abs() < 0.01, "first cell text at {}", tops[0]);
+    assert!(
+        (tops[1] - tops[0] - 40.5).abs() < 0.01,
+        "row pitch {}",
+        tops[1] - tops[0]
+    );
+    assert!(
+        (tops[0] - (72.0 + 0.5 + 5.0)).abs() < 0.01,
+        "first cell text at {}",
+        tops[0]
+    );
 }
 
 /// Word gives every cell in a row the row's largest top and bottom margins: a cell without its
@@ -4983,14 +8177,23 @@ fn a_row_shares_its_largest_top_and_bottom_margins() {
     t.rows[0].cells[1].props.margins = Some([2.0, 5.4, 7.0, 5.4]);
     for (ri, row) in t.rows.iter_mut().enumerate() {
         for (c, text) in row.cells.iter_mut().zip(["one", "two"]) {
-            c.blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(&format!("{text}{ri}"), Default::default()))];
+            c.blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+                &format!("{text}{ri}"),
+                Default::default(),
+            ))];
         }
     }
     d.body = vec![std::sync::Arc::new(ew_doc::Block::Table(t))];
     let tops = line_tops(&lay(&d));
     assert_eq!(tops.len(), 6, "{tops:?}");
-    assert!((tops[0] - tops[1]).abs() < 0.01, "both cells start 6pt down: {tops:?}");
-    assert!((tops[0] - (72.0 + 0.5 + 6.0)).abs() < 0.01, "below the 0.5pt top border: {tops:?}");
+    assert!(
+        (tops[0] - tops[1]).abs() < 0.01,
+        "both cells start 6pt down: {tops:?}"
+    );
+    assert!(
+        (tops[0] - (72.0 + 0.5 + 6.0)).abs() < 0.01,
+        "below the 0.5pt top border: {tops:?}"
+    );
     // The rows below have no margins: the second is one line tall, and the first is a line plus
     // 6pt above and 7pt below it.
     let line = tops[4] - tops[2];
@@ -5008,12 +8211,23 @@ fn exact_rows_add_only_the_bottom_margin() {
     for (r, text) in t.rows.iter_mut().zip(["one", "two"]) {
         r.props.height = Some(35.0);
         r.props.height_rule = HeightRule::Exact;
-        r.cells[0].blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(text, Default::default()))];
+        r.cells[0].blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+            text,
+            Default::default(),
+        ))];
     }
     d.body = vec![std::sync::Arc::new(ew_doc::Block::Table(t))];
     let tops = line_tops(&lay(&d));
-    assert!((tops[1] - tops[0] - 39.0).abs() < 0.01, "row pitch {}", tops[1] - tops[0]);
-    assert!((tops[0] - (72.0 + 0.5 + 4.0)).abs() < 0.01, "first cell text at {}", tops[0]);
+    assert!(
+        (tops[1] - tops[0] - 39.0).abs() < 0.01,
+        "row pitch {}",
+        tops[1] - tops[0]
+    );
+    assert!(
+        (tops[0] - (72.0 + 0.5 + 4.0)).abs() < 0.01,
+        "first cell text at {}",
+        tops[0]
+    );
 }
 
 /// A 63.6 pt exact row moves whole to page two with only 50 pt left and stays on page one with
@@ -5026,7 +8240,12 @@ fn exact_row_moves_whole() {
     t.rows[0].props.height_rule = HeightRule::Exact;
     for height in [40.0, 50.0] {
         let mut p = ew_doc::Paragraph::with_text("", Default::default());
-        p.insert_object(0, picture(30.0, height, Default::default()), &Default::default()).unwrap();
+        p.insert_object(
+            0,
+            picture(30.0, height, Default::default()),
+            &Default::default(),
+        )
+        .unwrap();
         t.rows[0].cells[0].blocks.push(ew_doc::para_block(p));
     }
     // The same intact row moves with only 50pt left, and stays when 90pt is available.
@@ -5034,14 +8253,23 @@ fn exact_row_moves_whole() {
         assert_eq!(room < 63.6, expected_page == 1);
         let mut d = pagination_filler_leaving(room);
         let end = d.body.len();
-        d.insert_block(StoryRef::Body, &Path::top(end), ew_doc::Block::Table(t.clone())).unwrap();
+        d.insert_block(
+            StoryRef::Body,
+            &Path::top(end),
+            ew_doc::Block::Table(t.clone()),
+        )
+        .unwrap();
         let l = lay(&d);
         assert_pagination_fixture_font(&l);
         let row_pages: Vec<_> = l
             .pages
             .iter()
             .enumerate()
-            .flat_map(|(page, p)| p.items.iter().filter_map(move |i| matches!(i, Placed::Cell { row: 0, .. }).then_some(page)))
+            .flat_map(|(page, p)| {
+                p.items
+                    .iter()
+                    .filter_map(move |i| matches!(i, Placed::Cell { row: 0, .. }).then_some(page))
+            })
             .collect();
         assert_eq!(
             row_pages,
@@ -5061,12 +8289,23 @@ fn cell_margins_are_where_cell_text_starts() {
     t.props.cell_margins = Some([0.0, 9.0, 0.0, 3.0]);
     t.rows[0].cells[1].props.margins = Some([0.0, 20.0, 0.0, 4.0]);
     for (c, text) in t.rows[0].cells.iter_mut().zip(["one", "two"]) {
-        c.blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(text, Default::default()))];
+        c.blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+            text,
+            Default::default(),
+        ))];
     }
     assert_eq!(cell_margins(&d, &t, 0, 0), [0.0, 9.0, 0.0, 3.0]);
     assert_eq!(cell_margins(&d, &t, 0, 1), [0.0, 20.0, 0.0, 4.0]);
-    assert_eq!(cell_margins(&d, &t, 5, 9), [0.0, 9.0, 0.0, 3.0], "no such cell: the table's");
-    assert_eq!(cell_margins(&d, &Table::new(1, 1, 100.0), 0, 0), [0.0, 5.4, 0.0, 5.4], "Word's");
+    assert_eq!(
+        cell_margins(&d, &t, 5, 9),
+        [0.0, 9.0, 0.0, 3.0],
+        "no such cell: the table's"
+    );
+    assert_eq!(
+        cell_margins(&d, &Table::new(1, 1, 100.0), 0, 0),
+        [0.0, 5.4, 0.0, 5.4],
+        "Word's"
+    );
     d.body = vec![std::sync::Arc::new(ew_doc::Block::Table(t.clone()))];
     let l = lay(&d);
     let items = &l.pages[0].items;
@@ -5080,7 +8319,11 @@ fn cell_margins_are_where_cell_text_starts() {
             _ => None,
         });
         let (boxed, text_x) = (boxed.unwrap(), text_x.unwrap());
-        assert!((text_x - boxed.x - cell_margins(&d, &t, 0, c)[1]).abs() < 0.01, "cell {c}: text at {text_x}, cell at {}", boxed.x);
+        assert!(
+            (text_x - boxed.x - cell_margins(&d, &t, 0, c)[1]).abs() < 0.01,
+            "cell {c}: text at {text_x}, cell at {}",
+            boxed.x
+        );
     }
 }
 
@@ -5090,16 +8333,28 @@ fn cell_margins_are_where_cell_text_starts() {
 fn justified_lines(text: &str, compat_mode: u32, align: Align) -> (usize, Vec<f32>) {
     // EasyWriter: a bundled font, so the line count does not depend on the machine's (with Office's Aptos installed the
     // default font's words happened to fit both modes in 35 lines; engine-fidelity-2).
-    let chr = ew_doc::CharProps { font: Some("Source Sans 3".into()), size: Some(12.0), ..Default::default() };
+    let chr = ew_doc::CharProps {
+        font: Some("Source Sans 3".into()),
+        size: Some(12.0),
+        ..Default::default()
+    };
     let mut d = Document::new();
-    d.body = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(text, chr))];
+    d.body = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+        text, chr,
+    ))];
     d.settings.compat_mode = compat_mode;
-    d.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 0), &|p| p.align = Some(align)).unwrap();
+    d.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 0), &|p| {
+        p.align = Some(align)
+    })
+    .unwrap();
     let l = lay(&d);
     let mut ends = Vec::new();
     for p in &l.pages {
         for it in &p.items {
-            if let Placed::Lines { para, l0, l1, x, .. } = it {
+            if let Placed::Lines {
+                para, l0, l1, x, ..
+            } = it
+            {
                 for li in *l0..*l1 {
                     let line = &para.lines[li];
                     let content = text[line.start..line.stop].trim_end().len();
@@ -5113,10 +8368,15 @@ fn justified_lines(text: &str, compat_mode: u32, align: Align) -> (usize, Vec<f3
 
 #[test]
 fn justified_lines_shrink_spaces_in_word_2013_mode() {
-    let text = "We tie the spend to a pipe and to the books, so it is in an ad hoc view of all of it. ".repeat(40);
+    let text =
+        "We tie the spend to a pipe and to the books, so it is in an ad hoc view of all of it. "
+            .repeat(40);
     let (modern, ends) = justified_lines(&text, 15, Align::Justify);
     let (legacy, legacy_ends) = justified_lines(&text, 14, Align::Justify);
-    assert!(modern < legacy, "mode 15 fits more per line: {modern} vs {legacy} lines");
+    assert!(
+        modern < legacy,
+        "mode 15 fits more per line: {modern} vs {legacy} lines"
+    );
     // Shrinking only ever pulls a line back inside the margin.
     for e in ends.iter().chain(&legacy_ends) {
         assert!(*e <= 540.0 + 0.05, "line ends past the right margin: {e}");
@@ -5135,28 +8395,58 @@ fn justified_lines_shrink_spaces_in_word_2013_mode() {
 /// early and short ones too late.
 #[test]
 fn justified_spaces_shrink_a_quarter_at_most_and_by_the_word() {
-    let chr = ew_doc::CharProps { font: Some("Source Sans 3".into()), size: Some(12.0), ..Default::default() };
+    let chr = ew_doc::CharProps {
+        font: Some("Source Sans 3".into()),
+        size: Some(12.0),
+        ..Default::default()
+    };
     let para = |text: &str, align: Align, right: f32| {
         let mut d = Document::new();
         d.settings.compat_mode = 15;
         let mut p = ew_doc::Paragraph::with_text(text, chr.clone());
-        p.props = ParaProps { align: Some(align), indent_right: Some(right), ..Default::default() };
+        p.props = ParaProps {
+            align: Some(align),
+            indent_right: Some(right),
+            ..Default::default()
+        };
         d.body = vec![ew_doc::para_block(p)];
         d
     };
     // Words on the first line.
     let first = |d: &Document| {
         let l = lay(d);
-        let para = l.pages[0].items.iter().find_map(|it| if let Placed::Lines { para, .. } = it { Some(para) } else { None }).unwrap();
+        let para = l.pages[0]
+            .items
+            .iter()
+            .find_map(|it| {
+                if let Placed::Lines { para, .. } = it {
+                    Some(para)
+                } else {
+                    None
+                }
+            })
+            .unwrap();
         let line = &para.lines[0];
-        d.para(StoryRef::Body, &Path::top(0)).unwrap().text[line.start..line.stop].split_whitespace().count()
+        d.para(StoryRef::Body, &Path::top(0)).unwrap().text[line.start..line.stop]
+            .split_whitespace()
+            .count()
     };
     let n = 12;
     for word in ["nn", "nnnn", "nnnnnnnn"] {
         // The word's and the space's widths, from a left-aligned line.
         let probe = para(&format!("{word} {word}"), Align::Left, 0.0);
         let l = lay(&probe);
-        let pl = l.pages[0].items.iter().find_map(|it| if let Placed::Lines { para, .. } = it { Some(para) } else { None }).unwrap();
+        let pl = l.pages[0]
+            .items
+            .iter()
+            .find_map(|it| {
+                if let Placed::Lines { para, .. } = it {
+                    Some(para)
+                } else {
+                    None
+                }
+            })
+            .unwrap();
         let w = pl.x_of(0, word.len()).unwrap() - pl.x_of(0, 0).unwrap();
         let sw = pl.x_of(0, word.len() + 1).unwrap() - pl.x_of(0, word.len()).unwrap();
         let spaces = n as f32 * sw;
@@ -5166,18 +8456,32 @@ fn justified_spaces_shrink_a_quarter_at_most_and_by_the_word() {
         let full = probe.last_section.text_width();
         for (overrun, words) in [(room - 0.1, n + 1), (room + 0.1, n)] {
             let d = para(&text, Align::Justify, full - width(overrun));
-            assert_eq!(first(&d), words, "'{word}': overrun {overrun:.2} of {room:.2} allowed");
+            assert_eq!(
+                first(&d),
+                words,
+                "'{word}': overrun {overrun:.2} of {room:.2} allowed"
+            );
         }
         // Left-aligned text never shrinks.
-        assert_eq!(first(&para(&text, Align::Left, full - width(0.1))), n, "'{word}' left-aligned");
+        assert_eq!(
+            first(&para(&text, Align::Left, full - width(0.1))),
+            n,
+            "'{word}' left-aligned"
+        );
     }
 }
 
 #[test]
 fn space_shrinking_is_only_for_justified_text() {
-    let text = "We tie the spend to a pipe and to the books, so it is in an ad hoc view of all of it. ".repeat(40);
+    let text =
+        "We tie the spend to a pipe and to the books, so it is in an ad hoc view of all of it. "
+            .repeat(40);
     for align in [Align::Left, Align::Center, Align::Right] {
-        assert_eq!(justified_lines(&text, 15, align).0, justified_lines(&text, 14, align).0, "{align:?}");
+        assert_eq!(
+            justified_lines(&text, 15, align).0,
+            justified_lines(&text, 14, align).0,
+            "{align:?}"
+        );
     }
 }
 
@@ -5190,13 +8494,19 @@ fn justified_line_ending_in_line_break_is_stretched() {
         let mut d = Document::from_text("");
         d.settings.do_not_expand_shift_return = no_expand;
         let mut p = ew_doc::Paragraph::with_text(text, Default::default());
-        p.props = ParaProps { align: Some(Align::Justify), ..Default::default() };
+        p.props = ParaProps {
+            align: Some(Align::Justify),
+            ..Default::default()
+        };
         d.body = vec![ew_doc::para_block(p)];
         let l = lay(&d);
         let mut out = Vec::new();
         for pg in &l.pages {
             for it in &pg.items {
-                if let Placed::Lines { para, l0, l1, x, .. } = it {
+                if let Placed::Lines {
+                    para, l0, l1, x, ..
+                } = it
+                {
                     for li in *l0..*l1 {
                         let line = &para.lines[li];
                         let content = text[line.start..line.stop].trim_end().len();
@@ -5209,11 +8519,23 @@ fn justified_line_ending_in_line_break_is_stretched() {
     };
     let stretched = ends(false);
     assert_eq!(stretched.len(), 2, "{stretched:?}");
-    assert!((stretched[0] - 540.0).abs() < 0.05, "the line before the break ends at {}", stretched[0]);
-    assert!(stretched[1] < 400.0, "the last line stays short: {}", stretched[1]);
+    assert!(
+        (stretched[0] - 540.0).abs() < 0.05,
+        "the line before the break ends at {}",
+        stretched[0]
+    );
+    assert!(
+        stretched[1] < 400.0,
+        "the last line stays short: {}",
+        stretched[1]
+    );
     let kept = ends(true);
     assert_eq!(kept.len(), 2, "{kept:?}");
-    assert!(kept[0] < 400.0, "doNotExpandShiftReturn keeps the line before the break short: {}", kept[0]);
+    assert!(
+        kept[0] < 400.0,
+        "doNotExpandShiftReturn keeps the line before the break short: {}",
+        kept[0]
+    );
 }
 
 #[test]
@@ -5229,61 +8551,134 @@ fn lines_with_tabs_never_shrink() {
 }
 
 pub(super) fn rect_shape(w: f32, h: f32, float: ew_doc::para::Float) -> InlineObject {
-    InlineObject::Shape {
+    ew_doc::shape::Legacy {
         kind: ew_doc::para::ShapeKind::Rectangle,
-        w,
-        h,
-        fill: None,
-        stroke: None,
         stroke_width: 1.0,
-        float,
-        story: None,
-        freeform: None,
-        effects: Default::default(),
-        extra: Default::default(),
+        ..Default::default()
     }
+    .into_object(w, h, float, None)
 }
 
 pub(super) fn shapes(items: &[Placed]) -> Vec<Rect> {
-    items.iter().filter_map(|i| if let Placed::Shape { rect, .. } = i { Some(*rect) } else { None }).collect()
+    items
+        .iter()
+        .filter_map(|i| {
+            if let Placed::Shape { rect, .. } = i {
+                Some(*rect)
+            } else {
+                None
+            }
+        })
+        .collect()
 }
 
 /// Top of the first body line drawn on a page.
 fn first_line_top(items: &[Placed]) -> f32 {
-    items.iter().find_map(|i| if let Placed::Lines { y, story: StoryRef::Body, .. } = i { Some(*y) } else { None }).unwrap()
+    items
+        .iter()
+        .find_map(|i| {
+            if let Placed::Lines {
+                y,
+                story: StoryRef::Body,
+                ..
+            } = i
+            {
+                Some(*y)
+            } else {
+                None
+            }
+        })
+        .unwrap()
 }
 
 #[test]
 fn floats_align_within_their_reference_area() {
     use ew_doc::para::{Anchor, Float, FloatAlign, Wrap};
     let mut d = Document::from_text("Some text beside the pictures.");
-    let centred = Float { wrap: Wrap::InFrontOfText, h_rel: Anchor::Margin, h_align: Some(FloatAlign::Center), x: 999.0, ..Default::default() };
-    let right = Float { wrap: Wrap::InFrontOfText, h_rel: Anchor::Page, h_align: Some(FloatAlign::End), ..Default::default() };
-    let in_left_margin = Float { wrap: Wrap::InFrontOfText, h_rel: Anchor::LeftMargin, x: 10.0, ..Default::default() };
-    let bottom = Float { wrap: Wrap::InFrontOfText, v_rel: Anchor::BottomMargin, v_align: Some(FloatAlign::Start), ..Default::default() };
+    let centred = Float {
+        wrap: Wrap::InFrontOfText,
+        h_rel: Anchor::Margin,
+        h_align: Some(FloatAlign::Center),
+        x: 999.0,
+        ..Default::default()
+    };
+    let right = Float {
+        wrap: Wrap::InFrontOfText,
+        h_rel: Anchor::Page,
+        h_align: Some(FloatAlign::End),
+        ..Default::default()
+    };
+    let in_left_margin = Float {
+        wrap: Wrap::InFrontOfText,
+        h_rel: Anchor::LeftMargin,
+        x: 10.0,
+        ..Default::default()
+    };
+    let bottom = Float {
+        wrap: Wrap::InFrontOfText,
+        v_rel: Anchor::BottomMargin,
+        v_align: Some(FloatAlign::Start),
+        ..Default::default()
+    };
     for f in [centred, right, in_left_margin, bottom] {
-        d.insert_object(&Pos::body(0, 0), rect_shape(100.0, 50.0, f), &Default::default()).unwrap();
+        d.insert_object(
+            &Pos::body(0, 0),
+            rect_shape(100.0, 50.0, f),
+            &Default::default(),
+        )
+        .unwrap();
     }
     let l = lay(&d);
     // Objects are inserted at the start, so they come out in reverse order.
     let r = shapes(&l.pages[0].items);
     assert_eq!(r.len(), 4, "{r:?}");
-    assert!((r[3].x - (72.0 + (468.0 - 100.0) / 2.0)).abs() < 0.01, "centred in the margins: {:?}", r[3]);
-    assert!((r[2].right() - 612.0).abs() < 0.01, "right edge of the page: {:?}", r[2]);
-    assert!((r[1].x - 10.0).abs() < 0.01, "measured from the page's left edge: {:?}", r[1]);
-    assert!((r[0].y - (792.0 - 72.0)).abs() < 0.01, "top of the bottom margin: {:?}", r[0]);
+    assert!(
+        (r[3].x - (72.0 + (468.0 - 100.0) / 2.0)).abs() < 0.01,
+        "centred in the margins: {:?}",
+        r[3]
+    );
+    assert!(
+        (r[2].right() - 612.0).abs() < 0.01,
+        "right edge of the page: {:?}",
+        r[2]
+    );
+    assert!(
+        (r[1].x - 10.0).abs() < 0.01,
+        "measured from the page's left edge: {:?}",
+        r[1]
+    );
+    assert!(
+        (r[0].y - (792.0 - 72.0)).abs() < 0.01,
+        "top of the bottom margin: {:?}",
+        r[0]
+    );
 }
 
 #[test]
 fn top_and_bottom_float_pushes_its_own_first_line_down() {
     use ew_doc::para::{Anchor, Float, Wrap};
     let mut d = Document::from_text(&"Text that starts below the picture. ".repeat(10));
-    let f = Float { wrap: Wrap::TopAndBottom, h_rel: Anchor::Column, v_rel: Anchor::Paragraph, dist_bottom: 6.0, ..Default::default() };
-    d.insert_object(&Pos::body(0, 0), rect_shape(144.0, 100.0, f), &Default::default()).unwrap();
+    let f = Float {
+        wrap: Wrap::TopAndBottom,
+        h_rel: Anchor::Column,
+        v_rel: Anchor::Paragraph,
+        dist_bottom: 6.0,
+        ..Default::default()
+    };
+    d.insert_object(
+        &Pos::body(0, 0),
+        rect_shape(144.0, 100.0, f),
+        &Default::default(),
+    )
+    .unwrap();
     let l = lay(&d);
     let r = shapes(&l.pages[0].items)[0];
     let top = first_line_top(&l.pages[0].items);
-    assert!(top >= r.bottom() + 6.0 - 0.01, "first line {top} drawn under the picture ending at {}", r.bottom());
+    assert!(
+        top >= r.bottom() + 6.0 - 0.01,
+        "first line {top} drawn under the picture ending at {}",
+        r.bottom()
+    );
     // The caret agrees with what is drawn.
     let c = l.caret(&Pos::body(0, 4)).unwrap();
     assert!((c.top - top).abs() < 2.0, "{c:?} vs {top}");
@@ -5292,9 +8687,23 @@ fn top_and_bottom_float_pushes_its_own_first_line_down() {
 #[test]
 fn float_follows_its_paragraph_to_the_next_page() {
     use ew_doc::para::{Anchor, Float, Wrap};
-    let mut d = Document::from_text(&format!("First page.\n{}", "Text beside the picture on page two. ".repeat(20)));
-    let f = Float { wrap: Wrap::Square, h_rel: Anchor::Column, v_rel: Anchor::Paragraph, dist: 9.0, ..Default::default() };
-    d.insert_object(&Pos::body(1, 0), rect_shape(144.0, 100.0, f), &Default::default()).unwrap();
+    let mut d = Document::from_text(&format!(
+        "First page.\n{}",
+        "Text beside the picture on page two. ".repeat(20)
+    ));
+    let f = Float {
+        wrap: Wrap::Square,
+        h_rel: Anchor::Column,
+        v_rel: Anchor::Paragraph,
+        dist: 9.0,
+        ..Default::default()
+    };
+    d.insert_object(
+        &Pos::body(1, 0),
+        rect_shape(144.0, 100.0, f),
+        &Default::default(),
+    )
+    .unwrap();
     if let Some(ew_doc::Block::Para(p)) = d.body.get_mut(1).map(std::sync::Arc::make_mut) {
         p.props.page_break_before = Some(true);
     }
@@ -5303,8 +8712,19 @@ fn float_follows_its_paragraph_to_the_next_page() {
     assert!(shapes(&l.pages[0].items).is_empty());
     let r = shapes(&l.pages[1].items)[0];
     assert!((r.y - 72.0).abs() < 0.5, "at the top of page two: {r:?}");
-    let Placed::Lines { para, .. } = l.pages[1].items.iter().find(|i| matches!(i, Placed::Lines { .. })).unwrap() else { panic!() };
-    assert!(para.lines[0].left >= 144.0, "text wraps beside it: {}", para.lines[0].left);
+    let Placed::Lines { para, .. } = l.pages[1]
+        .items
+        .iter()
+        .find(|i| matches!(i, Placed::Lines { .. }))
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert!(
+        para.lines[0].left >= 144.0,
+        "text wraps beside it: {}",
+        para.lines[0].left
+    );
 }
 
 /// A floating object belongs to its paragraph, not to the line holding its anchor: Word draws
@@ -5313,13 +8733,25 @@ fn float_follows_its_paragraph_to_the_next_page() {
 #[test]
 fn a_float_anchored_after_a_page_break_stays_on_its_paragraph_s_first_page() {
     let mut d = Document::from_text(&format!("{}\nAfter the cover", ew_doc::para::PAGE_BREAK));
-    d.insert_object(&Pos::body(0, 1), rect_shape(200.0, 100.0, page_float(100.0, 300.0)), &Default::default()).unwrap();
+    d.insert_object(
+        &Pos::body(0, 1),
+        rect_shape(200.0, 100.0, page_float(100.0, 300.0)),
+        &Default::default(),
+    )
+    .unwrap();
     let l = lay(&d);
     assert_eq!(l.pages.len(), 2);
     let on_cover = shapes(&l.pages[0].items);
-    assert_eq!(on_cover.len(), 1, "the shape is drawn on the cover: {on_cover:?}");
+    assert_eq!(
+        on_cover.len(),
+        1,
+        "the shape is drawn on the cover: {on_cover:?}"
+    );
     assert!((on_cover[0].y - 300.0).abs() < 0.5, "{:?}", on_cover[0]);
-    assert!(shapes(&l.pages[1].items).is_empty(), "and not again on page two");
+    assert!(
+        shapes(&l.pages[1].items).is_empty(),
+        "and not again on page two"
+    );
 }
 
 /// Floating objects are drawn in their stacking order (`relativeHeight`), not in the order of
@@ -5327,73 +8759,138 @@ fn a_float_anchored_after_a_page_break_stays_on_its_paragraph_s_first_page() {
 /// drawn first so the box stays visible over it. Objects without an order keep theirs.
 #[test]
 fn floats_are_drawn_in_their_stacking_order() {
-    let at = |x: f32, z: u32| rect_shape(50.0, 50.0, ew_doc::para::Float { z, ..page_float(x, 100.0) });
+    let at = |x: f32, z: u32| {
+        rect_shape(
+            50.0,
+            50.0,
+            ew_doc::para::Float {
+                z,
+                ..page_float(x, 100.0)
+            },
+        )
+    };
     let mut d = Document::from_text("Text");
     for (x, z) in [(100.0, 30), (200.0, 10), (300.0, 20)] {
-        d.insert_object(&Pos::body(0, 4), at(x, z), &Default::default()).unwrap();
+        d.insert_object(&Pos::body(0, 4), at(x, z), &Default::default())
+            .unwrap();
     }
-    let xs: Vec<f32> = shapes(&lay(&d).pages[0].items).iter().map(|r| r.x).collect();
+    let xs: Vec<f32> = shapes(&lay(&d).pages[0].items)
+        .iter()
+        .map(|r| r.x)
+        .collect();
     assert_eq!(xs, [200.0, 300.0, 100.0], "lowest first");
     let mut d = Document::from_text("Text");
     for (i, x) in [100.0, 200.0].into_iter().enumerate() {
         let off = 4 + i * ew_doc::para::OBJ.len_utf8();
-        d.insert_object(&Pos::body(0, off), at(x, 0), &Default::default()).unwrap();
+        d.insert_object(&Pos::body(0, off), at(x, 0), &Default::default())
+            .unwrap();
     }
-    let xs: Vec<f32> = shapes(&lay(&d).pages[0].items).iter().map(|r| r.x).collect();
+    let xs: Vec<f32> = shapes(&lay(&d).pages[0].items)
+        .iter()
+        .map(|r| r.x)
+        .collect();
     assert_eq!(xs, [100.0, 200.0], "no order: as anchored");
     // Behind the text too: the higher one comes first in the XML and stays on top.
     let behind = |x: f32, z: u32| {
-        rect_shape(50.0, 50.0, ew_doc::para::Float { z, wrap: ew_doc::para::Wrap::BehindText, ..page_float(x, 100.0) })
+        rect_shape(
+            50.0,
+            50.0,
+            ew_doc::para::Float {
+                z,
+                wrap: ew_doc::para::Wrap::BehindText,
+                ..page_float(x, 100.0)
+            },
+        )
     };
     let mut d = Document::from_text("Text");
     for (i, (x, z)) in [(100.0, 20), (200.0, 10)].into_iter().enumerate() {
         let off = 4 + i * ew_doc::para::OBJ.len_utf8();
-        d.insert_object(&Pos::body(0, off), behind(x, z), &Default::default()).unwrap();
+        d.insert_object(&Pos::body(0, off), behind(x, z), &Default::default())
+            .unwrap();
     }
-    let xs: Vec<f32> = shapes(&lay(&d).pages[0].items).iter().map(|r| r.x).collect();
+    let xs: Vec<f32> = shapes(&lay(&d).pages[0].items)
+        .iter()
+        .map(|r| r.x)
+        .collect();
     assert_eq!(xs, [200.0, 100.0], "behind the text: lowest first");
     // One without an order, anchored after ordered ones, is drawn above them.
     let mut d = Document::from_text("Text");
-    for (i, (x, z)) in [(100.0, 30), (200.0, 10), (300.0, 0)].into_iter().enumerate() {
+    for (i, (x, z)) in [(100.0, 30), (200.0, 10), (300.0, 0)]
+        .into_iter()
+        .enumerate()
+    {
         let off = 4 + i * ew_doc::para::OBJ.len_utf8();
-        d.insert_object(&Pos::body(0, off), at(x, z), &Default::default()).unwrap();
+        d.insert_object(&Pos::body(0, off), at(x, z), &Default::default())
+            .unwrap();
     }
-    let xs: Vec<f32> = shapes(&lay(&d).pages[0].items).iter().map(|r| r.x).collect();
-    assert_eq!(xs, [200.0, 100.0, 300.0], "no order after ordered ones: drawn last");
+    let xs: Vec<f32> = shapes(&lay(&d).pages[0].items)
+        .iter()
+        .map(|r| r.x)
+        .collect();
+    assert_eq!(
+        xs,
+        [200.0, 100.0, 300.0],
+        "no order after ordered ones: drawn last"
+    );
 }
 
 #[test]
 fn floats_in_headers_and_table_cells_are_drawn() {
     use ew_doc::para::{Anchor, Float, Wrap};
     let mut d = Document::from_text("Body text.");
-    let logo = Float { wrap: Wrap::BehindText, h_rel: Anchor::Page, v_rel: Anchor::Page, x: 400.0, y: 20.0, ..Default::default() };
+    let logo = Float {
+        wrap: Wrap::BehindText,
+        h_rel: Anchor::Page,
+        v_rel: Anchor::Page,
+        x: 400.0,
+        y: 20.0,
+        ..Default::default()
+    };
     let mut hp = ew_doc::Paragraph::with_text("Header", Default::default());
-    hp.insert_object(0, rect_shape(120.0, 60.0, logo), &Default::default()).unwrap();
+    hp.insert_object(0, rect_shape(120.0, 60.0, logo), &Default::default())
+        .unwrap();
     let id = d.add_part(ew_doc::PartKind::Header, vec![ew_doc::para_block(hp)]);
     d.last_section.headers.default = Some(id);
     let mut t = Table::new(1, 2, 468.0);
     let mut cp = ew_doc::Paragraph::with_text("cell", Default::default());
-    let in_cell = Float { wrap: Wrap::Square, h_rel: Anchor::Column, v_rel: Anchor::Paragraph, x: 5.0, ..Default::default() };
-    cp.insert_object(0, rect_shape(40.0, 20.0, in_cell), &Default::default()).unwrap();
+    let in_cell = Float {
+        wrap: Wrap::Square,
+        h_rel: Anchor::Column,
+        v_rel: Anchor::Paragraph,
+        x: 5.0,
+        ..Default::default()
+    };
+    cp.insert_object(0, rect_shape(40.0, 20.0, in_cell), &Default::default())
+        .unwrap();
     t.rows[0].cells[0].blocks = vec![ew_doc::para_block(cp)];
-    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t)).unwrap();
+    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t))
+        .unwrap();
     let l = lay(&d);
     let h = shapes(&l.pages[0].header);
     assert_eq!(h.len(), 1, "header float drawn");
-    assert!((h[0].x - 400.0).abs() < 0.01 && (h[0].y - 20.0).abs() < 0.01, "page coordinates: {:?}", h[0]);
-    assert!(matches!(l.pages[0].header.first(), Some(Placed::Shape { .. })), "behind the header text");
+    assert!(
+        (h[0].x - 400.0).abs() < 0.01 && (h[0].y - 20.0).abs() < 0.01,
+        "page coordinates: {:?}",
+        h[0]
+    );
+    assert!(
+        matches!(l.pages[0].header.first(), Some(Placed::Shape { .. })),
+        "behind the header text"
+    );
     let c = shapes(&l.pages[0].items);
     assert_eq!(c.len(), 1, "cell float drawn");
-    assert!(c[0].x > 72.0 && c[0].x < 72.0 + 234.0, "inside the first cell: {:?}", c[0]);
+    assert!(
+        c[0].x > 72.0 && c[0].x < 72.0 + 234.0,
+        "inside the first cell: {:?}",
+        c[0]
+    );
 }
 
 /// Paragraph anchors exclude space-before; line and frameless page/margin anchors retain it.
 #[test]
 fn box_float_origins_respect_vertical_anchor_with_space_before() {
-    use ew_doc::{
-        PartKind,
-        para::{Anchor, Float, Wrap},
-    };
+    use ew_doc::PartKind;
+    use ew_doc::para::{Anchor, Float, Wrap};
     for context in ["header", "footer", "cell", "textbox"] {
         for anchor in [
             Anchor::Paragraph,
@@ -5405,18 +8902,30 @@ fn box_float_origins_respect_vertical_anchor_with_space_before() {
             Anchor::InsideMargin,
             Anchor::OutsideMargin,
         ] {
-            if matches!(context, "header" | "footer") && !matches!(anchor, Anchor::Paragraph | Anchor::Line) {
+            if matches!(context, "header" | "footer")
+                && !matches!(anchor, Anchor::Paragraph | Anchor::Line)
+            {
                 continue;
             }
             let gap = |before| {
                 let mut d = Document::from_text("Body");
                 let mut p = ew_doc::Paragraph::with_text("Anchor", Default::default());
                 p.props.space_before = Some(before);
-                let float = Float { wrap: Wrap::BehindText, v_rel: anchor, y: 7.0, ..Default::default() };
-                p.insert_object(0, rect_shape(37.0, 9.0, float), &Default::default()).unwrap();
+                let float = Float {
+                    wrap: Wrap::BehindText,
+                    v_rel: anchor,
+                    y: 7.0,
+                    ..Default::default()
+                };
+                p.insert_object(0, rect_shape(37.0, 9.0, float), &Default::default())
+                    .unwrap();
                 let story = match context {
                     "header" | "footer" => {
-                        let kind = if context == "header" { PartKind::Header } else { PartKind::Footer };
+                        let kind = if context == "header" {
+                            PartKind::Header
+                        } else {
+                            PartKind::Footer
+                        };
                         let id = d.add_part(kind, vec![ew_doc::para_block(p)]);
                         if context == "header" {
                             d.last_section.headers.default = Some(id);
@@ -5428,7 +8937,8 @@ fn box_float_origins_respect_vertical_anchor_with_space_before() {
                     "cell" => {
                         let mut t = Table::new(1, 1, 468.0);
                         t.rows[0].cells[0].blocks = vec![ew_doc::para_block(p)];
-                        d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t)).unwrap();
+                        d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t))
+                            .unwrap();
                         StoryRef::Body
                     }
                     _ => {
@@ -5447,15 +8957,27 @@ fn box_float_origins_respect_vertical_anchor_with_space_before() {
                 let y = items
                     .iter()
                     .find_map(|i| match i {
-                        Placed::Lines { story: s, y, path, .. } if *s == story && (context != "cell" || path.0.len() > 1) => Some(*y),
+                        Placed::Lines {
+                            story: s, y, path, ..
+                        } if *s == story && (context != "cell" || path.0.len() > 1) => Some(*y),
                         _ => None,
                     })
                     .unwrap();
-                let r = shapes(items).into_iter().find(|r| (r.w - 37.0).abs() < 0.01).unwrap();
+                let r = shapes(items)
+                    .into_iter()
+                    .find(|r| (r.w - 37.0).abs() < 0.01)
+                    .unwrap();
                 r.y - y
             };
-            let expected = if anchor == Anchor::Paragraph { -24.0 } else { 0.0 };
-            assert!((gap(24.0) - gap(0.0) - expected).abs() < 0.01, "{context} {anchor:?}: float/text gap must change by {expected}");
+            let expected = if anchor == Anchor::Paragraph {
+                -24.0
+            } else {
+                0.0
+            };
+            assert!(
+                (gap(24.0) - gap(0.0) - expected).abs() < 0.01,
+                "{context} {anchor:?}: float/text gap must change by {expected}"
+            );
         }
     }
 }
@@ -5470,7 +8992,9 @@ fn automatic_text_in_a_styled_text_box_takes_the_box_s_colour() {
         let id = text_box(&mut d, 4, "Auto", 200.0, 60.0, page_float(100.0, 300.0));
         if let Some(p) = d.parts.get_mut(&id) {
             p.body.auto_color = auto_color;
-            if let Some(ew_doc::Block::Para(q)) = p.blocks.first_mut().map(std::sync::Arc::make_mut) {
+            if let Some(ew_doc::Block::Para(q)) =
+                p.blocks.first_mut().map(std::sync::Arc::make_mut)
+            {
                 let mut own = ew_doc::Paragraph::with_text("Green", Default::default());
                 own.runs[0].props.color = Some(ew_doc::props::TextColor::Rgb(Rgb(0, 0x80, 0)));
                 q.text.push_str(&own.text);
@@ -5480,13 +9004,25 @@ fn automatic_text_in_a_styled_text_box_takes_the_box_s_colour() {
         let l = lay(&d);
         let items = display::page_display(&d, &l.pages[0], &display::DisplayOptions::default());
         let color_of = |want: &str| {
-            items.iter().find_map(|i| if let display::Draw::Glyphs { text, color, .. } = i { text.contains(want).then_some(*color) } else { None })
+            items.iter().find_map(|i| {
+                if let display::Draw::Glyphs { text, color, .. } = i {
+                    text.contains(want).then_some(*color)
+                } else {
+                    None
+                }
+            })
         };
         (color_of("Body"), color_of("Auto"), color_of("Green"))
     };
-    let white = Rgb(0xFF, 0xFF, 0xFF);
-    assert_eq!(glyph_colors(Some(white)), (Some(Rgb::BLACK), Some(white), Some(Rgb(0, 0x80, 0))));
-    assert_eq!(glyph_colors(None), (Some(Rgb::BLACK), Some(Rgb::BLACK), Some(Rgb(0, 0x80, 0))));
+    let white = Rgb(0xff, 0xff, 0xff);
+    assert_eq!(
+        glyph_colors(Some(white)),
+        (Some(Rgb::BLACK), Some(white), Some(Rgb(0, 0x80, 0)))
+    );
+    assert_eq!(
+        glyph_colors(None),
+        (Some(Rgb::BLACK), Some(Rgb::BLACK), Some(Rgb(0, 0x80, 0)))
+    );
 }
 
 /// Issue #1775: a picture watermark anchored in a header that starts with a table sits in a cell;
@@ -5509,11 +9045,19 @@ fn header_cell_float_placed_on_the_page() {
     let header = |d: &mut Document, outside_cell: bool| {
         let mut t = Table::new(1, 2, 468.0);
         let mut cp = ew_doc::Paragraph::with_text("Right cell", Default::default());
-        cp.insert_object(0, rect_shape(360.0, 288.0, wm(outside_cell)), &Default::default()).unwrap();
+        cp.insert_object(
+            0,
+            rect_shape(360.0, 288.0, wm(outside_cell)),
+            &Default::default(),
+        )
+        .unwrap();
         t.rows[0].cells[1].blocks = vec![ew_doc::para_block(cp)];
         let id = d.add_part(
             ew_doc::PartKind::Header,
-            vec![std::sync::Arc::new(ew_doc::Block::Table(t)), ew_doc::para_block(Default::default())],
+            vec![
+                std::sync::Arc::new(ew_doc::Block::Table(t)),
+                ew_doc::para_block(Default::default()),
+            ],
         );
         d.last_section.headers.default = Some(id);
     };
@@ -5525,18 +9069,45 @@ fn header_cell_float_placed_on_the_page() {
     for (n, page) in l.pages.iter().enumerate() {
         let s = shapes(&page.header);
         assert_eq!(s.len(), 1, "page {n}: {s:?}");
-        assert!((s[0].x - x).abs() < 0.01 && (s[0].y - y).abs() < 0.01, "page {n}: centred on the page, not in the cell: {:?}", s[0]);
-        assert!(matches!(page.header.first(), Some(Placed::Shape { .. })), "page {n}: behind the header text");
-        let o = page.header.iter().find_map(|i| if let Placed::Object { rect, .. } = i { Some(*rect) } else { None }).unwrap();
-        assert!((o.x - x).abs() < 0.01 && (o.y - y).abs() < 0.01, "page {n}: its area for selection: {o:?}");
-        assert!(first_line_top(&page.items) < 80.0, "page {n}: the body isn't pushed down");
+        assert!(
+            (s[0].x - x).abs() < 0.01 && (s[0].y - y).abs() < 0.01,
+            "page {n}: centred on the page, not in the cell: {:?}",
+            s[0]
+        );
+        assert!(
+            matches!(page.header.first(), Some(Placed::Shape { .. })),
+            "page {n}: behind the header text"
+        );
+        let o = page
+            .header
+            .iter()
+            .find_map(|i| {
+                if let Placed::Object { rect, .. } = i {
+                    Some(*rect)
+                } else {
+                    None
+                }
+            })
+            .unwrap();
+        assert!(
+            (o.x - x).abs() < 0.01 && (o.y - y).abs() < 0.01,
+            "page {n}: its area for selection: {o:?}"
+        );
+        assert!(
+            first_line_top(&page.items) < 80.0,
+            "page {n}: the body isn't pushed down"
+        );
     }
     // Laid out in the cell: it stays centred on the right cell (centre x 72 + 234 + 117), at the
     // top of the page.
     header(&mut d, false);
     let s = shapes(&lay(&d).pages[0].header);
     assert_eq!(s.len(), 1);
-    assert!((s[0].x + 180.0 - 423.0).abs() < 1.0 && s[0].y < 72.0, "in the cell: {:?}", s[0]);
+    assert!(
+        (s[0].x + 180.0 - 423.0).abs() < 1.0 && s[0].y < 72.0,
+        "in the cell: {:?}",
+        s[0]
+    );
 }
 
 #[test]
@@ -5546,36 +9117,84 @@ fn a_centred_float_in_a_cell_is_not_pushed_above_its_anchor_line() {
         let mut d = Document::from_text("Before.");
         let mut t = Table::new(1, 1, 468.0);
         let mut cp = ew_doc::Paragraph::with_text("cell", Default::default());
-        let f = Float { wrap: Wrap::Square, h_rel: Anchor::Column, v_rel: Anchor::Margin, v_align: Some(align), ..Default::default() };
-        cp.insert_object(0, rect_shape(100.0, 200.0, f), &Default::default()).unwrap();
+        let f = Float {
+            wrap: Wrap::Square,
+            h_rel: Anchor::Column,
+            v_rel: Anchor::Margin,
+            v_align: Some(align),
+            ..Default::default()
+        };
+        cp.insert_object(0, rect_shape(100.0, 200.0, f), &Default::default())
+            .unwrap();
         t.rows[0].cells[0].blocks = vec![ew_doc::para_block(cp)];
-        d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t)).unwrap();
+        d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t))
+            .unwrap();
         let l = lay(&d);
         let c = shapes(&l.pages[0].items);
         assert_eq!(c.len(), 1, "cell float drawn");
         // The first line sits at the top margin (72 pt); the table is below the "Before." line.
-        assert!(c[0].y >= 72.0 + 10.0, "{align:?}: float not above the anchor line: {:?}", c[0]);
+        assert!(
+            c[0].y >= 72.0 + 10.0,
+            "{align:?}: float not above the anchor line: {:?}",
+            c[0]
+        );
     }
 }
 
 #[test]
 fn wrap_area_uses_each_distance() {
     use ew_doc::para::{Float, Wrap};
-    let f = Float { wrap: Wrap::Square, dist: 9.0, dist_top: 0.0, dist_bottom: 4.0, ..Default::default() };
+    let f = Float {
+        wrap: Wrap::Square,
+        dist: 9.0,
+        dist_top: 0.0,
+        dist_bottom: 4.0,
+        ..Default::default()
+    };
     let (r, tb, ..) = wrap_area(Rect::new(10.0, 20.0, 100.0, 50.0), &f, None).unwrap();
     assert_eq!((r.x, r.y, r.w, r.h, tb), (1.0, 20.0, 118.0, 54.0, false));
-    let hostile = Float { wrap: Wrap::TopAndBottom, dist: f32::NAN, dist_top: -5.0, dist_bottom: f32::INFINITY, ..Default::default() };
+    let hostile = Float {
+        wrap: Wrap::TopAndBottom,
+        dist: f32::NAN,
+        dist_top: -5.0,
+        dist_bottom: f32::INFINITY,
+        ..Default::default()
+    };
     let (r, tb, ..) = wrap_area(Rect::new(0.0, 0.0, 10.0, 10.0), &hostile, None).unwrap();
     assert!(r.w.is_finite() && r.h.is_finite() && tb, "{r:?}");
-    assert!(wrap_area(Rect::new(0.0, 0.0, 10.0, 10.0), &Float { wrap: Wrap::BehindText, ..Default::default() }, None).is_none());
+    assert!(
+        wrap_area(
+            Rect::new(0.0, 0.0, 10.0, 10.0),
+            &Float {
+                wrap: Wrap::BehindText,
+                ..Default::default()
+            },
+            None
+        )
+        .is_none()
+    );
 }
 
 #[test]
 fn float_moved_to_a_new_page_sits_at_its_paragraph_top() {
     use ew_doc::para::{Anchor, Float, Wrap};
-    let mut d = Document::from_text(&format!("First page.\n{}", "Text beside the picture on page two. ".repeat(20)));
-    let f = Float { wrap: Wrap::Square, h_rel: Anchor::Column, v_rel: Anchor::Paragraph, dist: 9.0, ..Default::default() };
-    d.insert_object(&Pos::body(1, 0), rect_shape(144.0, 100.0, f), &Default::default()).unwrap();
+    let mut d = Document::from_text(&format!(
+        "First page.\n{}",
+        "Text beside the picture on page two. ".repeat(20)
+    ));
+    let f = Float {
+        wrap: Wrap::Square,
+        h_rel: Anchor::Column,
+        v_rel: Anchor::Paragraph,
+        dist: 9.0,
+        ..Default::default()
+    };
+    d.insert_object(
+        &Pos::body(1, 0),
+        rect_shape(144.0, 100.0, f),
+        &Default::default(),
+    )
+    .unwrap();
     if let Some(ew_doc::Block::Para(p)) = d.body.get_mut(1).map(std::sync::Arc::make_mut) {
         p.props.page_break_before = Some(true);
         p.props.space_before = Some(24.0);
@@ -5586,7 +9205,11 @@ fn float_moved_to_a_new_page_sits_at_its_paragraph_top() {
     // The picture sits at the paragraph's start, above its space before, as in Word (`plan/word`
     // R22); the text starts below the space before.
     let body_top = d.last_section.margin_top;
-    assert!((r.y - body_top).abs() < 0.5 && top >= body_top, "picture at {} but its paragraph starts at {body_top}", r.y);
+    assert!(
+        (r.y - body_top).abs() < 0.5 && top >= body_top,
+        "picture at {} but its paragraph starts at {body_top}",
+        r.y
+    );
 }
 
 #[test]
@@ -5594,9 +9217,17 @@ fn page_relative_header_float_wraps_where_it_is_drawn() {
     use ew_doc::para::{Anchor, Float, Wrap};
     let body_top = |wrap| {
         let mut d = Document::from_text("Body text.");
-        let logo = Float { wrap, h_rel: Anchor::Page, v_rel: Anchor::Page, x: 72.0, y: 0.0, ..Default::default() };
+        let logo = Float {
+            wrap,
+            h_rel: Anchor::Page,
+            v_rel: Anchor::Page,
+            x: 72.0,
+            y: 0.0,
+            ..Default::default()
+        };
         let mut hp = ew_doc::Paragraph::with_text("Header", Default::default());
-        hp.insert_object(0, rect_shape(400.0, 20.0, logo), &Default::default()).unwrap();
+        hp.insert_object(0, rect_shape(400.0, 20.0, logo), &Default::default())
+            .unwrap();
         let id = d.add_part(ew_doc::PartKind::Header, vec![ew_doc::para_block(hp)]);
         d.last_section.headers.default = Some(id);
         first_line_top(&lay(&d).pages[0].items)
@@ -5604,7 +9235,10 @@ fn page_relative_header_float_wraps_where_it_is_drawn() {
     // The logo sits at the top edge of the page, above the header text, so wrapping text around
     // it must not make the header taller (and push the body down) compared with no wrapping.
     let (wrapped, in_front) = (body_top(Wrap::TopAndBottom), body_top(Wrap::InFrontOfText));
-    assert!((wrapped - in_front).abs() < 0.5, "body starts at {wrapped} with wrapping, {in_front} without");
+    assert!(
+        (wrapped - in_front).abs() < 0.5,
+        "body starts at {wrapped} with wrapping, {in_front} without"
+    );
 }
 
 /// Issue #149: a tall text box floating behind the text in the header (placed relative to the
@@ -5613,7 +9247,9 @@ fn page_relative_header_float_wraps_where_it_is_drawn() {
 #[test]
 fn floating_header_text_box_leaves_the_body_at_the_top_margin() {
     use ew_doc::para::{Anchor, Float, ShapeKind, Wrap};
-    let body: Vec<String> = (1..=40).map(|i| format!("Body paragraph {i}: synthetic public test content.")).collect();
+    let body: Vec<String> = (1..=40)
+        .map(|i| format!("Body paragraph {i}: synthetic public test content."))
+        .collect();
     let make = |float: Option<Float>| {
         let mut d = Document::from_text(&body.join("\n"));
         // The header starts 18pt from the top, so its two lines end well above the 72pt top
@@ -5621,43 +9257,68 @@ fn floating_header_text_box_leaves_the_body_at_the_top_margin() {
         // installed fonts and the bundled fallback: a header at 36pt overflows the margin there).
         d.last_section.header = 18.0;
         // A label, then the paragraph the box is anchored to (empty in the control).
-        let tight = ParaProps { space_before: Some(0.0), space_after: Some(0.0), ..Default::default() };
+        let tight = ParaProps {
+            space_before: Some(0.0),
+            space_after: Some(0.0),
+            ..Default::default()
+        };
         let mut label = ew_doc::Paragraph::with_text("Header label", Default::default());
         label.props = tight.clone();
-        let mut anchor = ew_doc::Paragraph { props: tight, ..Default::default() };
+        let mut anchor = ew_doc::Paragraph {
+            props: tight,
+            ..Default::default()
+        };
         if let Some(float) = float {
             let text = ew_doc::Paragraph::with_text("WATERMARK", Default::default());
-            let story = d.add_part(ew_doc::PartKind::TextBox, vec![ew_doc::para_block(text)]);
-            let tb = InlineObject::Shape {
+            let story = d.add_part(
+                ew_doc::PartKind::TextBox,
+                vec![ew_doc::para_block(text)],
+            );
+            let tb = ew_doc::shape::Legacy {
                 kind: ShapeKind::TextBox,
-                w: 405.0,
-                h: 491.4,
-                fill: None,
-                stroke: None,
                 stroke_width: 0.75,
-                float,
-                story: Some(story),
-                freeform: None,
-                effects: Default::default(),
-                extra: Default::default(),
-            };
+                ..Default::default()
+            }
+            .into_object(405.0, 491.4, float, Some(story));
             anchor.insert_object(0, tb, &Default::default()).unwrap();
         }
-        let id = d.add_part(ew_doc::PartKind::Header, vec![ew_doc::para_block(label), ew_doc::para_block(anchor)]);
+        let id = d.add_part(
+            ew_doc::PartKind::Header,
+            vec![ew_doc::para_block(label), ew_doc::para_block(anchor)],
+        );
         d.last_section.headers.default = Some(id);
         let l = lay(&d);
         (l.pages.len(), first_line_top(&l.pages[0].items))
     };
     let (control_pages, control_top) = make(None);
-    let behind = Float { wrap: Wrap::BehindText, h_rel: Anchor::Page, v_rel: Anchor::Page, x: 0.0, y: 80.0, ..Default::default() };
+    let behind = Float {
+        wrap: Wrap::BehindText,
+        h_rel: Anchor::Page,
+        v_rel: Anchor::Page,
+        x: 0.0,
+        y: 80.0,
+        ..Default::default()
+    };
     let (pages, top) = make(Some(behind));
-    assert!(control_pages > 1, "the control needs more than one page: {control_pages}");
-    assert!((control_top - 72.0).abs() < 0.5, "control body starts at the top margin: {control_top}");
-    assert!((top - control_top).abs() < 0.5, "body starts at {top} with the floating box, {control_top} without");
+    assert!(
+        control_pages > 1,
+        "the control needs more than one page: {control_pages}"
+    );
+    assert!(
+        (control_top - 72.0).abs() < 0.5,
+        "control body starts at the top margin: {control_top}"
+    );
+    assert!(
+        (top - control_top).abs() < 0.5,
+        "body starts at {top} with the floating box, {control_top} without"
+    );
     assert_eq!(pages, control_pages);
     // The same box inline does take room in the header, which is what the reader used to make of it.
     let (inline_pages, inline_top) = make(Some(Float::default()));
-    assert!(inline_top > 400.0 && inline_pages > control_pages, "inline box: body at {inline_top}, {inline_pages} pages");
+    assert!(
+        inline_top > 400.0 && inline_pages > control_pages,
+        "inline box: body at {inline_top}, {inline_pages} pages"
+    );
 }
 
 /// List labels drawn, in page order (each paragraph's first line).
@@ -5665,7 +9326,13 @@ fn labels(l: &DocLayout) -> Vec<String> {
     l.pages
         .iter()
         .flat_map(|p| &p.items)
-        .filter_map(|i| if let Placed::Lines { para, l0: 0, .. } = i { para.label.as_ref().map(|lb| lb.text.clone()) } else { None })
+        .filter_map(|i| {
+            if let Placed::Lines { para, l0: 0, .. } = i {
+                para.label.as_ref().map(|lb| lb.text.clone())
+            } else {
+                None
+            }
+        })
         .collect()
 }
 
@@ -5675,7 +9342,10 @@ fn numbered(d: &mut Document, texts: &[&str], props: ParaProps) -> Vec<ew_doc::P
         .iter()
         .map(|t| {
             let mut p = ew_doc::Paragraph::with_text(t, Default::default());
-            p.props = ParaProps { numbering: Some(ew_doc::props::NumRef { num, level: 0 }), ..props.clone() };
+            p.props = ParaProps {
+                numbering: Some(ew_doc::props::NumRef { num, level: 0 }),
+                ..props.clone()
+            };
             p
         })
         .collect()
@@ -5685,7 +9355,11 @@ fn numbered(d: &mut Document, texts: &[&str], props: ParaProps) -> Vec<ew_doc::P
 fn list_items_are_counted_once_when_laid_out_again() {
     // Contextual spacing drops the space before, so each item's top differs from the first guess.
     let mut d = Document::new();
-    let props = ParaProps { space_before: Some(6.0), contextual_spacing: Some(true), ..Default::default() };
+    let props = ParaProps {
+        space_before: Some(6.0),
+        contextual_spacing: Some(true),
+        ..Default::default()
+    };
     let mut items = numbered(&mut d, &["one", "two", "three"], props);
     // A page break before moves the last item after its first layout.
     items[2].props.page_break_before = Some(true);
@@ -5699,13 +9373,25 @@ fn list_items_are_counted_once_when_laid_out_again() {
 fn list_items_beside_a_float_in_a_cell_are_counted_once() {
     use ew_doc::para::{Anchor, Float, Wrap};
     let mut d = Document::from_text("Body.");
-    let mut items = numbered(&mut d, &["first item", "second item", "third item"], ParaProps::default());
+    let mut items = numbered(
+        &mut d,
+        &["first item", "second item", "third item"],
+        ParaProps::default(),
+    );
     // The float makes the cell's paragraphs wrap, so they are laid out a second time.
-    let f = Float { wrap: Wrap::Square, h_rel: Anchor::Column, v_rel: Anchor::Paragraph, ..Default::default() };
-    items[0].insert_object(0, rect_shape(40.0, 60.0, f), &Default::default()).unwrap();
+    let f = Float {
+        wrap: Wrap::Square,
+        h_rel: Anchor::Column,
+        v_rel: Anchor::Paragraph,
+        ..Default::default()
+    };
+    items[0]
+        .insert_object(0, rect_shape(40.0, 60.0, f), &Default::default())
+        .unwrap();
     let mut t = Table::new(1, 1, 468.0);
     t.rows[0].cells[0].blocks = items.into_iter().map(ew_doc::para_block).collect();
-    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t)).unwrap();
+    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t))
+        .unwrap();
     assert_eq!(labels(&lay(&d)), ["1.", "2.", "3."]);
 }
 
@@ -5715,17 +9401,46 @@ fn compatibility_mode_decides_where_a_table_s_edge_sits() {
     let cell_text_x = |mode: u32| {
         let mut d = Document::from_text("");
         d.settings.compat_mode = mode;
-        let line = Some(Border { style: BorderStyle::Single, width: 0.5, color: None, space: 0.0 });
+        let line = Some(Border {
+            style: BorderStyle::Single,
+            width: 0.5,
+            color: None,
+            space: 0.0,
+        });
         let mut t = Table::new(1, 1, 200.0);
-        t.props.borders = Some(Borders { top: line, left: line, bottom: line, right: line, between: line, inside_v: line });
-        t.rows[0].cells[0].blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text("cell", Default::default()))];
+        t.props.borders = Some(Borders {
+            top: line,
+            left: line,
+            bottom: line,
+            right: line,
+            between: line,
+            inside_v: line,
+        });
+        t.rows[0].cells[0].blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+            "cell",
+            Default::default(),
+        ))];
         d.body = vec![std::sync::Arc::new(ew_doc::Block::Table(t))];
         let l = lay(&d);
-        l.pages[0].items.iter().find_map(|i| if let Placed::Lines { x, .. } = i { Some(*x) } else { None }).unwrap()
+        l.pages[0]
+            .items
+            .iter()
+            .find_map(|i| {
+                if let Placed::Lines { x, .. } = i {
+                    Some(*x)
+                } else {
+                    None
+                }
+            })
+            .unwrap()
     };
     // Word 2013+: the border at the margin (moved in by half its width), the text a cell margin
     // inside it. Earlier modes: the text at the margin, the border a cell margin outside it.
-    assert!((cell_text_x(15) - (72.0 + 0.25 + 5.4)).abs() < 0.01, "{}", cell_text_x(15));
+    assert!(
+        (cell_text_x(15) - (72.0 + 0.25 + 5.4)).abs() < 0.01,
+        "{}",
+        cell_text_x(15)
+    );
     assert!((cell_text_x(12) - 72.0).abs() < 0.01, "{}", cell_text_x(12));
 }
 
@@ -5735,32 +9450,72 @@ fn floating_tables_take_no_room_and_text_wraps_beside_them() {
     use ew_doc::props::TableFloat;
     let mut d = Document::from_text("Body text beside the narrow table.");
     let cell = |t: &mut Table, text: &str| {
-        t.rows[0].cells[0].blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(text, Default::default()))]
+        t.rows[0].cells[0].blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+            text,
+            Default::default(),
+        ))]
     };
     let mut wide = Table::new(1, 1, 468.0);
     cell(&mut wide, "Wide");
-    wide.props.float = Some(TableFloat { h_rel: Anchor::Margin, v_rel: Anchor::Paragraph, overlap: false, ..Default::default() });
+    wide.props.float = Some(TableFloat {
+        h_rel: Anchor::Margin,
+        v_rel: Anchor::Paragraph,
+        overlap: false,
+        ..Default::default()
+    });
     let mut narrow = Table::new(1, 1, 200.0);
     cell(&mut narrow, "Narrow");
-    narrow.props.float =
-        Some(TableFloat { h_rel: Anchor::Column, v_rel: Anchor::Paragraph, dist: [9.0, 0.0, 9.0, 0.0], overlap: false, ..Default::default() });
-    d.insert_block(StoryRef::Body, &Path::top(0), ew_doc::Block::Table(wide)).unwrap();
-    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(narrow)).unwrap();
+    narrow.props.float = Some(TableFloat {
+        h_rel: Anchor::Column,
+        v_rel: Anchor::Paragraph,
+        dist: [9.0, 0.0, 9.0, 0.0],
+        overlap: false,
+        ..Default::default()
+    });
+    d.insert_block(StoryRef::Body, &Path::top(0), ew_doc::Block::Table(wide))
+        .unwrap();
+    d.insert_block(
+        StoryRef::Body,
+        &Path::top(1),
+        ew_doc::Block::Table(narrow),
+    )
+    .unwrap();
     let l = lay(&d);
     let lines: Vec<(f32, f32, f32)> = l.pages[0]
         .items
         .iter()
-        .filter_map(|i| if let Placed::Lines { x, y, para, .. } = i { Some((*x, *y, para.lines[0].left)) } else { None })
+        .filter_map(|i| {
+            if let Placed::Lines { x, y, para, .. } = i {
+                Some((*x, *y, para.lines[0].left))
+            } else {
+                None
+            }
+        })
         .collect();
-    let [(wx, wy, _), (nx, ny, _), (bx, by, bleft)] = lines.as_slice() else { panic!("{lines:?}") };
+    let [(wx, wy, _), (nx, ny, _), (bx, by, bleft)] = lines.as_slice() else {
+        panic!("{lines:?}")
+    };
     // The wide table stands where the text is; the narrow one may not overlap it, so it goes
     // right below, keeping its 9pt from the text's left edge.
     assert!(*wy >= 72.0 && *wy < 80.0, "wide at {wy}");
-    assert!(*ny > *wy + 10.0, "narrow at {ny}, below the wide table at {wy}");
-    assert!((nx - wx - 9.0).abs() < 0.01, "narrow text at {nx}, wide text at {wx}");
+    assert!(
+        *ny > *wy + 10.0,
+        "narrow at {ny}, below the wide table at {wy}"
+    );
+    assert!(
+        (nx - wx - 9.0).abs() < 0.01,
+        "narrow text at {nx}, wide text at {wx}"
+    );
     // The paragraph doesn't wait below them: it runs beside the narrow table, level with it.
-    assert!((by - ny).abs() < 2.0, "body at {by}, narrow table text at {ny}");
-    assert!(bx + bleft > nx + 200.0, "body text at {}, right of the narrow table", bx + bleft);
+    assert!(
+        (by - ny).abs() < 2.0,
+        "body at {by}, narrow table text at {ny}"
+    );
+    assert!(
+        bx + bleft > nx + 200.0,
+        "body text at {}, right of the narrow table",
+        bx + bleft
+    );
 }
 
 /// A margin-anchored floating table is placed from the anchor page's margin even when a body
@@ -5773,8 +9528,13 @@ fn a_floating_table_ignores_a_paragraphs_empty_lines() {
 
     let mut doc = pagination_fixture_document(&[""; 9].join("\n"));
     // Visible's line breaks belong inside its paragraph, not separate body paragraphs.
-    doc.body.push(ew_doc::para_block(ew_doc::Paragraph::with_text("Visible\n\n\n", Default::default())));
-    doc.body.extend((0..14).map(|_| ew_doc::para_block(ew_doc::Paragraph::new())));
+    doc.body
+        .push(ew_doc::para_block(ew_doc::Paragraph::with_text(
+            "Visible\n\n\n",
+            Default::default(),
+        )));
+    doc.body
+        .extend((0..14).map(|_| ew_doc::para_block(ew_doc::Paragraph::new())));
     for block in &mut doc.body {
         if let Block::Para(para) = Arc::make_mut(block) {
             para.props.line_spacing = Some(ew_doc::props::LineSpacing::Exactly(14.0));
@@ -5785,28 +9545,61 @@ fn a_floating_table_ignores_a_paragraphs_empty_lines() {
     let before_table = lay(&doc);
     assert_pagination_fixture_font(&before_table);
     assert_eq!(doc.body.len(), 24, "all original body paragraphs remain");
-    assert_eq!(before_table.pages.len(), 1, "the table's preceding body/anchor must be on page zero");
+    assert_eq!(
+        before_table.pages.len(),
+        1,
+        "the table's preceding body/anchor must be on page zero"
+    );
     let preceding: Vec<_> = before_table.pages[0]
         .items
         .iter()
         .filter_map(|it| match it {
-            Placed::Lines { story: StoryRef::Body, path, para, y, .. } if path.0.len() == 1 => Some((path.0[0], *y + para.height)),
+            Placed::Lines {
+                story: StoryRef::Body,
+                path,
+                para,
+                y,
+                ..
+            } if path.0.len() == 1 => Some((path.0[0], *y + para.height)),
             _ => None,
         })
         .collect();
-    assert_eq!(preceding.iter().map(|(block, _)| *block).collect::<Vec<_>>(), (0..24).collect::<Vec<_>>());
-    assert!(preceding.last().unwrap().1 < before_table.pages[0].body.bottom(), "the final preceding paragraph actually fits the anchor page");
+    assert_eq!(
+        preceding
+            .iter()
+            .map(|(block, _)| *block)
+            .collect::<Vec<_>>(),
+        (0..24).collect::<Vec<_>>()
+    );
+    assert!(
+        preceding.last().unwrap().1 < before_table.pages[0].body.bottom(),
+        "the final preceding paragraph actually fits the anchor page"
+    );
     assert!(
         before_table.pages[0].items.iter().any(|it| matches!(it, Placed::Lines { path, para, .. } if path.0 == [9] && para.lines.len() == 4)),
         "the visible paragraph retains all three trailing empty lines"
     );
     let mut table = Table::new(12, 1, 300.0);
     for (i, row) in table.rows.iter_mut().enumerate() {
-        row.cells[0].blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(&format!("Approval {i}"), Default::default()))];
+        row.cells[0].blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+            &format!("Approval {i}"),
+            Default::default(),
+        ))];
     }
-    table.props.float = Some(TableFloat { h_rel: Anchor::Margin, v_rel: Anchor::Margin, x: 100.0, y: 50.0, ..Default::default() });
+    table.props.float = Some(TableFloat {
+        h_rel: Anchor::Margin,
+        v_rel: Anchor::Margin,
+        x: 100.0,
+        y: 50.0,
+        ..Default::default()
+    });
     let at = doc.body.len();
-    doc.insert_block(StoryRef::Body, &Path::top(at), ew_doc::Block::Table(table)).unwrap();
+    doc.insert_block(
+        StoryRef::Body,
+        &Path::top(at),
+        ew_doc::Block::Table(table),
+    )
+    .unwrap();
 
     let layout = lay(&doc);
     assert_pagination_fixture_font(&layout);
@@ -5819,15 +9612,26 @@ fn a_floating_table_ignores_a_paragraphs_empty_lines() {
             _ => None,
         })
         .collect();
-    assert_eq!(cells.iter().map(|(row, _)| *row).collect::<Vec<_>>(), (0..12).collect::<Vec<_>>(), "every floating row remains once");
-    assert!((cells[0].1.y - (before_table.pages[0].body.y + 50.0)).abs() < 0.01, "the table keeps its margin-relative 50pt anchor");
+    assert_eq!(
+        cells.iter().map(|(row, _)| *row).collect::<Vec<_>>(),
+        (0..12).collect::<Vec<_>>(),
+        "every floating row remains once"
+    );
+    assert!(
+        (cells[0].1.y - (before_table.pages[0].body.y + 50.0)).abs() < 0.01,
+        "the table keeps its margin-relative 50pt anchor"
+    );
     let table_pages: Vec<usize> = layout
         .pages
         .iter()
         .enumerate()
         .flat_map(|(page, p)| {
             p.items.iter().filter_map(move |item| match item {
-                Placed::Lines { story: StoryRef::Body, path, .. } if path.0.len() > 1 => Some(page),
+                Placed::Lines {
+                    story: StoryRef::Body,
+                    path,
+                    ..
+                } if path.0.len() > 1 => Some(page),
                 _ => None,
             })
         })
@@ -5835,7 +9639,11 @@ fn a_floating_table_ignores_a_paragraphs_empty_lines() {
     assert!(
         !table_pages.is_empty() && table_pages.iter().all(|page| *page == 0),
         "table rows on pages {table_pages:?}; table_block={at} margin_anchor_y=50{}",
-        pagination_fixture_diagnostics("a_floating_table_ignores_a_paragraphs_empty_lines", Some(&doc), &layout)
+        pagination_fixture_diagnostics(
+            "a_floating_table_ignores_a_paragraphs_empty_lines",
+            Some(&doc),
+            &layout
+        )
     );
 }
 
@@ -5846,10 +9654,20 @@ fn a_floating_table_taller_than_a_page_runs_across_pages() {
     let mut d = Document::from_text("After the table.");
     let mut t = Table::new(80, 1, 300.0);
     for (i, r) in t.rows.iter_mut().enumerate() {
-        r.cells[0].blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(&format!("Row {i}"), Default::default()))];
+        r.cells[0].blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+            &format!("Row {i}"),
+            Default::default(),
+        ))];
     }
-    t.props.float = Some(TableFloat { h_rel: Anchor::Margin, v_rel: Anchor::Paragraph, x: -30.0, overlap: false, ..Default::default() });
-    d.insert_block(StoryRef::Body, &Path::top(0), ew_doc::Block::Table(t)).unwrap();
+    t.props.float = Some(TableFloat {
+        h_rel: Anchor::Margin,
+        v_rel: Anchor::Paragraph,
+        x: -30.0,
+        overlap: false,
+        ..Default::default()
+    });
+    d.insert_block(StoryRef::Body, &Path::top(0), ew_doc::Block::Table(t))
+        .unwrap();
     let l = lay(&d);
     assert!(l.pages.len() >= 2, "{} page(s)", l.pages.len());
     // Every row is drawn on a page, none past a page's bottom margin, and all from the table's
@@ -5857,12 +9675,24 @@ fn a_floating_table_taller_than_a_page_runs_across_pages() {
     let mut rows = 0;
     for p in &l.pages {
         for it in &p.items {
-            if let Placed::Lines { x, y, story: StoryRef::Body, path, .. } = it
+            if let Placed::Lines {
+                x,
+                y,
+                story: StoryRef::Body,
+                path,
+                ..
+            } = it
                 && path.0.len() > 1
             {
                 rows += 1;
-                assert!(*y < 792.0 - 72.0, "row drawn at {y}, below the bottom margin");
-                assert!(*x < 72.0, "row text at {x}, not from the table's edge 30pt left of the margin");
+                assert!(
+                    *y < 792.0 - 72.0,
+                    "row drawn at {y}, below the bottom margin"
+                );
+                assert!(
+                    *x < 72.0,
+                    "row text at {x}, not from the table's edge 30pt left of the margin"
+                );
             }
         }
     }
@@ -5875,27 +9705,53 @@ fn a_floating_table_taller_than_a_page_runs_across_pages() {
 fn a_page_anchored_floating_table_after_a_full_page_moves_to_the_next() {
     use ew_doc::para::Anchor;
     use ew_doc::props::TableFloat;
-    let text: Vec<String> = (0..24).map(|i| format!("Paragraph {i} before the table.")).collect();
+    let text: Vec<String> = (0..24)
+        .map(|i| format!("Paragraph {i} before the table."))
+        .collect();
     let mut d = Document::from_text(&(text.join("\n") + "\nAfter the table."));
     let mut t = Table::new(15, 1, 300.0);
     for (i, r) in t.rows.iter_mut().enumerate() {
-        r.cells[0].blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(&format!("Row {i}"), Default::default()))];
+        r.cells[0].blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+            &format!("Row {i}"),
+            Default::default(),
+        ))];
     }
-    t.props.float = Some(TableFloat { h_rel: Anchor::Page, v_rel: Anchor::Page, x: 70.0, y: 71.0, ..Default::default() });
-    d.insert_block(StoryRef::Body, &Path::top(24), ew_doc::Block::Table(t)).unwrap();
+    t.props.float = Some(TableFloat {
+        h_rel: Anchor::Page,
+        v_rel: Anchor::Page,
+        x: 70.0,
+        y: 71.0,
+        ..Default::default()
+    });
+    d.insert_block(StoryRef::Body, &Path::top(24), ew_doc::Block::Table(t))
+        .unwrap();
     let l = lay(&d);
     let page_of = |want: &dyn Fn(&Path) -> bool| -> Vec<usize> {
         l.pages
             .iter()
             .enumerate()
             .flat_map(|(i, p)| p.items.iter().map(move |it| (i, it)))
-            .filter_map(|(i, it)| if let Placed::Lines { story: StoryRef::Body, path, .. } = it { want(path).then_some(i) } else { None })
+            .filter_map(|(i, it)| {
+                if let Placed::Lines {
+                    story: StoryRef::Body,
+                    path,
+                    ..
+                } = it
+                {
+                    want(path).then_some(i)
+                } else {
+                    None
+                }
+            })
             .collect()
     };
     // The text before the table fills page 1; the table and the text after it are on page 2.
     assert_eq!(page_of(&|p| p.0 == [23]), vec![0]);
     let rows = page_of(&|p| p.0.first() == Some(&24) && p.0.len() > 1);
-    assert!(rows.len() == 15 && rows.iter().all(|pg| *pg == 1), "table rows on pages {rows:?}");
+    assert!(
+        rows.len() == 15 && rows.iter().all(|pg| *pg == 1),
+        "table rows on pages {rows:?}"
+    );
     assert_eq!(page_of(&|p| p.0 == [25]), vec![1]);
 }
 
@@ -5904,7 +9760,12 @@ fn a_page_anchored_floating_table_after_a_full_page_moves_to_the_next() {
 #[test]
 fn a_page_break_at_the_bottom_of_a_full_page_leaves_no_blank_page() {
     use ew_doc::props::LineSpacing;
-    let props = ParaProps { line_spacing: Some(LineSpacing::Exactly(24.0)), space_before: Some(0.0), space_after: Some(0.0), ..Default::default() };
+    let props = ParaProps {
+        line_spacing: Some(LineSpacing::Exactly(24.0)),
+        space_before: Some(0.0),
+        space_after: Some(0.0),
+        ..Default::default()
+    };
     let para = |text: &str| {
         let mut p = ew_doc::Paragraph::with_text(text, Default::default());
         p.props = props.clone();
@@ -5916,7 +9777,10 @@ fn a_page_break_at_the_bottom_of_a_full_page_leaves_no_blank_page() {
     d.body.push(para("\u{000C}Next page"));
     let l = lay(&d);
     assert_eq!(l.pages.len(), 2, "pages: {}", l.pages.len());
-    let last_on_2 = l.pages[1].items.iter().any(|it| matches!(it, Placed::Lines { path, .. } if path.0 == [27]));
+    let last_on_2 = l.pages[1]
+        .items
+        .iter()
+        .any(|it| matches!(it, Placed::Lines { path, .. } if path.0 == [27]));
     assert!(last_on_2, "the text after the break is on page 2");
 }
 
@@ -5932,9 +9796,27 @@ fn character_indents_use_the_paragraph_mark_size() {
     let mut d = Document::from_text("");
     d.body = vec![ew_doc::para_block(p)];
     let l = lay(&d);
-    let para = l.pages[0].items.iter().find_map(|it| if let Placed::Lines { para, .. } = it { Some(para.clone()) } else { None }).unwrap();
-    assert!((para.lines[0].left - 60.0).abs() < 0.01, "first line at {}", para.lines[0].left);
-    assert!((para.lines[1].left - 20.0).abs() < 0.01, "second line at {}", para.lines[1].left);
+    let para = l.pages[0]
+        .items
+        .iter()
+        .find_map(|it| {
+            if let Placed::Lines { para, .. } = it {
+                Some(para.clone())
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    assert!(
+        (para.lines[0].left - 60.0).abs() < 0.01,
+        "first line at {}",
+        para.lines[0].left
+    );
+    assert!(
+        (para.lines[1].left - 20.0).abs() < 0.01,
+        "second line at {}",
+        para.lines[1].left
+    );
 }
 
 #[test]
@@ -5949,7 +9831,11 @@ fn no_line_break_right_after_a_slash() {
             if let Placed::Lines { para, l0, l1, .. } = it {
                 for line in &para.lines[*l0..*l1] {
                     lines += 1;
-                    assert!(!text[..line.start].ends_with('/'), "line starts after a slash: {:?}", &text[line.start..line.stop]);
+                    assert!(
+                        !text[..line.start].ends_with('/'),
+                        "line starts after a slash: {:?}",
+                        &text[line.start..line.stop]
+                    );
                 }
             }
         }
@@ -5962,15 +9848,31 @@ fn no_line_break_right_after_a_slash() {
 /// "and/or" whole), so the slash word had no break before it and split between two letters.
 #[test]
 fn a_word_after_a_slash_wraps_whole() {
-    let (head, slash, tail) = ("ЖСН енгізілмеген жағдайда толтырылады", " /", "заполняется в случае неприсвоения ИИН");
+    let (head, slash, tail) = (
+        "ЖСН енгізілмеген жағдайда толтырылады",
+        " /",
+        "заполняется в случае неприсвоения ИИН",
+    );
     let text = format!("{head}{slash}{tail}");
-    let italic = ew_doc::CharProps { italic: Some(true), ..Default::default() };
+    let italic = ew_doc::CharProps {
+        italic: Some(true),
+        ..Default::default()
+    };
     let mut p = ew_doc::Paragraph::new();
     p.text = text.clone();
     p.runs = vec![
-        ew_doc::Run { len: head.len(), props: italic.clone() },
-        ew_doc::Run { len: slash.len(), props: Default::default() },
-        ew_doc::Run { len: tail.len(), props: italic },
+        ew_doc::Run {
+            len: head.len(),
+            props: italic.clone(),
+        },
+        ew_doc::Run {
+            len: slash.len(),
+            props: Default::default(),
+        },
+        ew_doc::Run {
+            len: tail.len(),
+            props: italic,
+        },
     ];
     let mut wrapped = 0;
     // Down to the width where the longest word still fits on a line: from there on, a line may
@@ -5985,7 +9887,12 @@ fn a_word_after_a_slash_wraps_whole() {
             .iter()
             .filter_map(|it| {
                 if let Placed::Lines { para, l0, l1, .. } = it {
-                    Some(para.lines[*l0..*l1].iter().map(|line| text[line.start..line.stop].to_string()).collect::<Vec<_>>())
+                    Some(
+                        para.lines[*l0..*l1]
+                            .iter()
+                            .map(|line| text[line.start..line.stop].to_string())
+                            .collect::<Vec<_>>(),
+                    )
                 } else {
                     None
                 }
@@ -5997,7 +9904,10 @@ fn a_word_after_a_slash_wraps_whole() {
         }
         wrapped += 1;
         let (last, rest) = lines.split_last().expect("lines");
-        assert!(rest.iter().all(|l| l.ends_with(' ')), "a word is split at margin {m}: {lines:?}");
+        assert!(
+            rest.iter().all(|l| l.ends_with(' ')),
+            "a word is split at margin {m}: {lines:?}"
+        );
         assert!(!last.is_empty());
     }
     assert!(wrapped > 100, "{wrapped} widths wrapped");
@@ -6006,15 +9916,31 @@ fn a_word_after_a_slash_wraps_whole() {
 /// #2963 happened in a fixed-width table cell: the cell's own width is the line width there.
 #[test]
 fn a_word_after_a_slash_wraps_whole_in_a_fixed_cell() {
-    let (head, slash, tail) = ("ЖСН енгізілмеген жағдайда толтырылады", " /", "заполняется в случае неприсвоения ИИН");
+    let (head, slash, tail) = (
+        "ЖСН енгізілмеген жағдайда толтырылады",
+        " /",
+        "заполняется в случае неприсвоения ИИН",
+    );
     let text = format!("{head}{slash}{tail}");
-    let italic = ew_doc::CharProps { italic: Some(true), ..Default::default() };
+    let italic = ew_doc::CharProps {
+        italic: Some(true),
+        ..Default::default()
+    };
     let mut p = ew_doc::Paragraph::new();
     p.text = text.clone();
     p.runs = vec![
-        ew_doc::Run { len: head.len(), props: italic.clone() },
-        ew_doc::Run { len: slash.len(), props: Default::default() },
-        ew_doc::Run { len: tail.len(), props: italic },
+        ew_doc::Run {
+            len: head.len(),
+            props: italic.clone(),
+        },
+        ew_doc::Run {
+            len: slash.len(),
+            props: Default::default(),
+        },
+        ew_doc::Run {
+            len: tail.len(),
+            props: italic,
+        },
     ];
     let mut wrapped = 0;
     // From the width where the longest word fits in the cell.
@@ -6032,7 +9958,12 @@ fn a_word_after_a_slash_wraps_whole_in_a_fixed_cell() {
             .iter()
             .filter_map(|it| {
                 if let Placed::Lines { para, l0, l1, .. } = it {
-                    Some(para.lines[*l0..*l1].iter().map(|line| text[line.start..line.stop].to_string()).collect::<Vec<_>>())
+                    Some(
+                        para.lines[*l0..*l1]
+                            .iter()
+                            .map(|line| text[line.start..line.stop].to_string())
+                            .collect::<Vec<_>>(),
+                    )
                 } else {
                     None
                 }
@@ -6044,7 +9975,10 @@ fn a_word_after_a_slash_wraps_whole_in_a_fixed_cell() {
         }
         wrapped += 1;
         let (_, rest) = lines.split_last().expect("lines");
-        assert!(rest.iter().all(|l| l.ends_with(' ')), "a word is split at cell width {width}: {lines:?}");
+        assert!(
+            rest.iter().all(|l| l.ends_with(' ')),
+            "a word is split at cell width {width}: {lines:?}"
+        );
     }
     assert!(wrapped > 100, "{wrapped} widths wrapped");
 }
@@ -6055,7 +9989,9 @@ fn a_word_after_a_slash_wraps_whole_in_a_fixed_cell() {
 fn a_no_break_space_before_a_slash_still_holds() {
     let starts = |nb: char| -> (usize, usize) {
         // Varying word lengths, so the lines end at different places in the pattern.
-        let text: String = (0..80).map(|i| format!("caption{nb}/word {} ", "w".repeat(1 + i % 5))).collect();
+        let text: String = (0..80)
+            .map(|i| format!("caption{nb}/word {} ", "w".repeat(1 + i % 5)))
+            .collect();
         let l = lay(&Document::from_text(&text));
         let (mut lines, mut at_slash) = (0, 0);
         for p in &l.pages {
@@ -6071,7 +10007,10 @@ fn a_no_break_space_before_a_slash_still_holds() {
         (lines, at_slash)
     };
     let (lines, at_slash) = starts(' ');
-    assert!(lines > 10 && at_slash > 0, "control: {at_slash} of {lines} lines start at a slash word");
+    assert!(
+        lines > 10 && at_slash > 0,
+        "control: {at_slash} of {lines} lines start at a slash word"
+    );
     for nb in ['\u{a0}', '\u{2007}', '\u{202f}'] {
         let (lines, at_slash) = starts(nb);
         assert!(lines > 10, "{lines} lines");
@@ -6089,7 +10028,11 @@ fn unequal_formats_lay_out_in_linear_time() {
         p.runs = (0..n)
             .map(|i| ew_doc::Run {
                 len: 3,
-                props: ew_doc::CharProps { spacing: Some(f32::NAN), bold: Some(i % 2 == 0), ..Default::default() },
+                props: ew_doc::CharProps {
+                    spacing: Some(f32::NAN),
+                    bold: Some(i % 2 == 0),
+                    ..Default::default()
+                },
             })
             .collect();
         let mut d = Document::from_text("");
@@ -6098,7 +10041,10 @@ fn unequal_formats_lay_out_in_linear_time() {
     };
     let (t1, tk, ratio) = layout_time_ratio(doc, 5_000, &LayoutOptions::default());
     eprintln!("t(n) {t1:.4} s, t(8n) {tk:.4} s, ratio {ratio:.1}");
-    assert!(ratio < 24.0, "8x the runs took {ratio:.1}x the time ({t1:.4} s → {tk:.4} s): not linear");
+    assert!(
+        ratio < 24.0,
+        "8x the runs took {ratio:.1}x the time ({t1:.4} s → {tk:.4} s): not linear"
+    );
 }
 
 #[test]
@@ -6114,20 +10060,38 @@ fn formats_past_65536_in_a_paragraph_keep_their_own_style() {
     };
     let mut p = ew_doc::Paragraph::with_text("", Default::default());
     p.text = "ab ".repeat(n);
-    p.runs = (0..n).map(|i| ew_doc::Run { len: 3, props: props(i) }).collect();
+    p.runs = (0..n)
+        .map(|i| ew_doc::Run {
+            len: 3,
+            props: props(i),
+        })
+        .collect();
     let mut d = Document::from_text("");
     d.body = vec![ew_doc::para_block(p)];
     let l = lay(&d);
-    let Some(Placed::Lines { para, .. }) = l.pages.iter().flat_map(|pg| pg.items.iter()).find(|i| matches!(i, Placed::Lines { .. })) else {
+    let Some(Placed::Lines { para, .. }) = l
+        .pages
+        .iter()
+        .flat_map(|pg| pg.items.iter())
+        .find(|i| matches!(i, Placed::Lines { .. }))
+    else {
         panic!("no lines")
     };
-    assert!(para.styles.len() > n, "{} styles for {n} formats", para.styles.len());
+    assert!(
+        para.styles.len() > n,
+        "{} styles for {n} formats",
+        para.styles.len()
+    );
     let mut last = 0;
     for c in &para.clusters {
         let i = c.start / 3;
         let rc = &para.styles[c.style as usize].rc;
         let want = props(i);
-        assert_eq!((&rc.link, rc.del, rc.size), (&want.link, want.del, want.size.unwrap()), "run {i}");
+        assert_eq!(
+            (&rc.link, rc.del, rc.size),
+            (&want.link, want.del, want.size.unwrap()),
+            "run {i}"
+        );
         last = last.max(i);
     }
     assert_eq!(last, n - 1);
@@ -6139,24 +10103,54 @@ fn hidden_float_in_a_table_cell_takes_no_room() {
     // A square-wrapped shape anchored in hidden text inside a table cell, beside wrapping text.
     let mut d = Document::from_text("Body text.");
     let mut t = Table::new(1, 2, 468.0);
-    let mut cp = ew_doc::Paragraph::with_text(&"Cell words wrap around it. ".repeat(8), Default::default());
-    let f = Float { wrap: Wrap::Square, h_rel: Anchor::Column, v_rel: Anchor::Paragraph, dist: 9.0, ..Default::default() };
-    let hidden = ew_doc::CharProps { hidden: Some(true), ..Default::default() };
-    cp.insert_object(0, rect_shape(60.0, 40.0, f), &hidden).unwrap();
+    let mut cp = ew_doc::Paragraph::with_text(
+        &"Cell words wrap around it. ".repeat(8),
+        Default::default(),
+    );
+    let f = Float {
+        wrap: Wrap::Square,
+        h_rel: Anchor::Column,
+        v_rel: Anchor::Paragraph,
+        dist: 9.0,
+        ..Default::default()
+    };
+    let hidden = ew_doc::CharProps {
+        hidden: Some(true),
+        ..Default::default()
+    };
+    cp.insert_object(0, rect_shape(60.0, 40.0, f), &hidden)
+        .unwrap();
     t.rows[0].cells[0].blocks = vec![ew_doc::para_block(cp)];
-    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t)).unwrap();
+    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t))
+        .unwrap();
     // (shapes placed, the cell text's widest first-line indent)
     let run = |show_hidden: bool| {
-        let l = layout(&d, &mut LayoutCache::new(), &LayoutOptions { show_hidden, ..Default::default() });
+        let l = layout(
+            &d,
+            &mut LayoutCache::new(),
+            &LayoutOptions {
+                show_hidden,
+                ..Default::default()
+            },
+        );
         let items = &l.pages[0].items;
         let left = items
             .iter()
-            .filter_map(|i| if let Placed::Lines { para, .. } = i { para.lines.first().map(|l| l.left) } else { None })
+            .filter_map(|i| {
+                if let Placed::Lines { para, .. } = i {
+                    para.lines.first().map(|l| l.left)
+                } else {
+                    None
+                }
+            })
             .fold(0.0f32, f32::max);
         (shapes(items).len(), left)
     };
     let (n, left) = run(true);
-    assert!(n == 1 && left >= 60.0, "shown: placed and wrapped around ({n}, {left})");
+    assert!(
+        n == 1 && left >= 60.0,
+        "shown: placed and wrapped around ({n}, {left})"
+    );
     assert_eq!(run(false), (0, 0.0), "hidden: not placed, no wrap area");
 }
 
@@ -6164,12 +10158,35 @@ fn hidden_float_in_a_table_cell_takes_no_room() {
 fn objects_left_out_through_the_table_style_formatting() {
     // The table style's character formatting sits under the runs' own, as the cell is laid out.
     let mut p = ew_doc::Paragraph::with_text("ab", Default::default());
-    p.insert_object(1, rect_shape(10.0, 10.0, Default::default()), &Default::default()).unwrap();
+    p.insert_object(
+        1,
+        rect_shape(10.0, 10.0, Default::default()),
+        &Default::default(),
+    )
+    .unwrap();
     let d = Document::from_text("");
-    let hidden = ew_doc::CharProps { hidden: Some(true), ..Default::default() };
-    assert!(!left_out_objects(&d, &p, None, false, &HideDeleted::default())(0));
-    assert!(left_out_objects(&d, &p, Some(&hidden), false, &HideDeleted::default())(0));
-    assert!(!left_out_objects(&d, &p, Some(&hidden), true, &HideDeleted::default())(0), "hidden text shown");
+    let hidden = ew_doc::CharProps {
+        hidden: Some(true),
+        ..Default::default()
+    };
+    assert!(!left_out_objects(
+        &d,
+        &p,
+        None,
+        false,
+        &HideDeleted::default()
+    )(0));
+    assert!(left_out_objects(
+        &d,
+        &p,
+        Some(&hidden),
+        false,
+        &HideDeleted::default()
+    )(0));
+    assert!(
+        !left_out_objects(&d, &p, Some(&hidden), true, &HideDeleted::default())(0),
+        "hidden text shown"
+    );
 }
 
 #[test]
@@ -6178,30 +10195,85 @@ fn hidden_float_in_a_text_box_is_not_placed() {
     // A shape anchored in hidden text inside a text box: no drawing, no hit area.
     let mut d = Document::from_text("Body text.");
     let id = text_box(&mut d, 0, "Box words.", 200.0, 120.0, Default::default());
-    let f = Float { wrap: Wrap::Square, h_rel: Anchor::Column, v_rel: Anchor::Paragraph, ..Default::default() };
-    let hidden = ew_doc::CharProps { hidden: Some(true), ..Default::default() };
-    let at = Pos { story: StoryRef::Part(id), path: Path::top(0), off: 0 };
-    d.insert_object(&at, rect_shape(30.0, 20.0, f), &hidden).unwrap();
+    let f = Float {
+        wrap: Wrap::Square,
+        h_rel: Anchor::Column,
+        v_rel: Anchor::Paragraph,
+        ..Default::default()
+    };
+    let hidden = ew_doc::CharProps {
+        hidden: Some(true),
+        ..Default::default()
+    };
+    let at = Pos {
+        story: StoryRef::Part(id),
+        path: Path::top(0),
+        off: 0,
+    };
+    d.insert_object(&at, rect_shape(30.0, 20.0, f), &hidden)
+        .unwrap();
     let count = |show_hidden: bool| {
-        let l = layout(&d, &mut LayoutCache::new(), &LayoutOptions { show_hidden, ..Default::default() });
+        let l = layout(
+            &d,
+            &mut LayoutCache::new(),
+            &LayoutOptions {
+                show_hidden,
+                ..Default::default()
+            },
+        );
         let items = &l.pages[0].items;
-        let areas = items.iter().filter(|i| matches!(i, Placed::Object { story: StoryRef::Part(_), .. })).count();
+        let areas = items
+            .iter()
+            .filter(|i| {
+                matches!(
+                    i,
+                    Placed::Object {
+                        story: StoryRef::Part(_),
+                        ..
+                    }
+                )
+            })
+            .count();
         (shapes(items).len(), areas)
     };
     let (shown, shown_areas) = count(true);
     let (hidden_n, hidden_areas) = count(false);
-    assert_eq!((shown - hidden_n, shown_areas - hidden_areas), (1, 1), "shown {shown}/{shown_areas}, hidden {hidden_n}/{hidden_areas}");
+    assert_eq!(
+        (shown - hidden_n, shown_areas - hidden_areas),
+        (1, 1),
+        "shown {shown}/{shown_areas}, hidden {hidden_n}/{hidden_areas}"
+    );
 }
 
 #[test]
 fn inline_graphic_reserves_its_height() {
     let mut d = Document::from_text("Chart\nAfter");
-    let obj = InlineObject::Graphic { w: 216.0, h: 144.0, alt: String::new(), float: Default::default(), graphic: Arc::new(Default::default()) };
-    d.insert_object(&Pos::body(0, 0), obj, &Default::default()).unwrap();
+    let obj = InlineObject::Graphic {
+        w: 216.0,
+        h: 144.0,
+        alt: String::new(),
+        float: Default::default(),
+        graphic: Arc::new(Default::default()),
+    };
+    d.insert_object(&Pos::body(0, 0), obj, &Default::default())
+        .unwrap();
     let l = lay(&d);
-    let tops: Vec<f32> = l.pages[0].items.iter().filter_map(|i| if let Placed::Lines { y, .. } = i { Some(*y) } else { None }).collect();
+    let tops: Vec<f32> = l.pages[0]
+        .items
+        .iter()
+        .filter_map(|i| {
+            if let Placed::Lines { y, .. } = i {
+                Some(*y)
+            } else {
+                None
+            }
+        })
+        .collect();
     assert_eq!(tops.len(), 2);
-    assert!(tops[1] - tops[0] >= 144.0, "the next paragraph starts below the chart: {tops:?}");
+    assert!(
+        tops[1] - tops[0] >= 144.0,
+        "the next paragraph starts below the chart: {tops:?}"
+    );
 }
 
 #[test]
@@ -6217,7 +10289,11 @@ fn graphic_items_draw_inside_the_object() {
             stroke_width: 0.0,
         },
         GraphicItem::Path {
-            segs: vec![PathSeg::Move(1.0, 2.0), PathSeg::Line(30.0, 40.0), PathSeg::Close],
+            segs: vec![
+                PathSeg::Move(1.0, 2.0),
+                PathSeg::Line(30.0, 40.0),
+                PathSeg::Close,
+            ],
             fill: None,
             stroke: Some(Rgb::BLACK),
             stroke_width: 0.0,
@@ -6233,18 +10309,53 @@ fn graphic_items_draw_inside_the_object() {
         },
     ];
     let mut d = Document::from_text("Chart");
-    let graphic = Graphic { kind: GraphicKind::Chart, items, ..Default::default() };
-    let obj = InlineObject::Graphic { w: 216.0, h: 144.0, alt: String::new(), float: Default::default(), graphic: Arc::new(graphic) };
-    d.insert_object(&Pos::body(0, 0), obj, &Default::default()).unwrap();
+    let graphic = Graphic {
+        kind: GraphicKind::Chart,
+        items,
+        ..Default::default()
+    };
+    let obj = InlineObject::Graphic {
+        w: 216.0,
+        h: 144.0,
+        alt: String::new(),
+        float: Default::default(),
+        graphic: Arc::new(graphic),
+    };
+    d.insert_object(&Pos::body(0, 0), obj, &Default::default())
+        .unwrap();
     let l = lay(&d);
     // The chart's draws sit inside its figure.
     let draws = flat(display::page_display(&d, &l.pages[0], &Default::default()));
-    let shape = draws.iter().find_map(|x| if let display::Draw::Shape { rect, .. } = x { Some(*rect) } else { None }).expect("a shape");
-    let first = draws.iter().find_map(|x| if let display::Draw::Path { segs, .. } = x { segs.first().copied() } else { None }).expect("a path");
-    let PathSeg::Move(mx, my) = first else { panic!("{first:?}") };
+    let shape = draws
+        .iter()
+        .find_map(|x| {
+            if let display::Draw::Shape { rect, .. } = x {
+                Some(*rect)
+            } else {
+                None
+            }
+        })
+        .expect("a shape");
+    let first = draws
+        .iter()
+        .find_map(|x| {
+            if let display::Draw::Path { segs, .. } = x {
+                segs.first().copied()
+            } else {
+                None
+            }
+        })
+        .expect("a path");
+    let PathSeg::Move(mx, my) = first else {
+        panic!("{first:?}")
+    };
     // Path points are page coordinates, moved with the object like the shape's rectangle.
     assert_eq!((mx - shape.x, my - shape.y), (1.0 - 10.0, 2.0 - 5.0));
-    assert!(draws.iter().any(|x| matches!(x, display::Draw::Glyphs { text, .. } if text == "Q1")));
+    assert!(
+        draws
+            .iter()
+            .any(|x| matches!(x, display::Draw::Glyphs { text, .. } if text == "Q1"))
+    );
 }
 
 #[test]
@@ -6260,18 +10371,50 @@ fn graphic_text_in_a_degenerate_rectangle_is_not_drawn() {
         align: TextAlign::Center,
         font: None,
     };
-    let items = vec![text([f32::NAN, 0.0, 10.0, 10.0], 10.0), text([0.0, 0.0, f32::INFINITY, 10.0], 10.0), text([0.0, 0.0, 10.0, 10.0], f32::NAN)];
-    let graphic = Graphic { kind: GraphicKind::Diagram, items, ..Default::default() };
-    let obj = InlineObject::Graphic { w: 216.0, h: 144.0, alt: String::new(), float: Default::default(), graphic: Arc::new(graphic) };
+    let items = vec![
+        text([f32::NAN, 0.0, 10.0, 10.0], 10.0),
+        text([0.0, 0.0, f32::INFINITY, 10.0], 10.0),
+        text([0.0, 0.0, 10.0, 10.0], f32::NAN),
+    ];
+    let graphic = Graphic {
+        kind: GraphicKind::Diagram,
+        items,
+        ..Default::default()
+    };
+    let obj = InlineObject::Graphic {
+        w: 216.0,
+        h: 144.0,
+        alt: String::new(),
+        float: Default::default(),
+        graphic: Arc::new(graphic),
+    };
     let mut d = Document::from_text("Chart");
-    d.insert_object(&Pos::body(0, 0), obj, &Default::default()).unwrap();
-    let draws = flat(display::page_display(&d, &lay(&d).pages[0], &Default::default()));
-    assert!(!draws.iter().any(|x| matches!(x, display::Draw::Glyphs { text, .. } if text == "Q1")));
+    d.insert_object(&Pos::body(0, 0), obj, &Default::default())
+        .unwrap();
+    let draws = flat(display::page_display(
+        &d,
+        &lay(&d).pages[0],
+        &Default::default(),
+    ));
+    assert!(
+        !draws
+            .iter()
+            .any(|x| matches!(x, display::Draw::Glyphs { text, .. } if text == "Q1"))
+    );
 }
 
 /// The draws with figures opened up.
 fn flat(draws: Vec<display::Draw>) -> Vec<display::Draw> {
-    draws.into_iter().flat_map(|x| if let display::Draw::Figure { draws, .. } = x { draws } else { vec![x] }).collect()
+    draws
+        .into_iter()
+        .flat_map(|x| {
+            if let display::Draw::Figure { draws, .. } = x {
+                draws
+            } else {
+                vec![x]
+            }
+        })
+        .collect()
 }
 
 #[test]
@@ -6284,12 +10427,29 @@ fn inline_chart_is_a_figure_with_its_alt_text() {
         stroke: Some(Rgb::BLACK),
         stroke_width: 1.0,
     }];
-    let graphic = Graphic { kind: GraphicKind::Chart, items, ..Default::default() };
-    let obj = InlineObject::Graphic { w: 216.0, h: 144.0, alt: "Sales by quarter".into(), float: Default::default(), graphic: Arc::new(graphic) };
+    let graphic = Graphic {
+        kind: GraphicKind::Chart,
+        items,
+        ..Default::default()
+    };
+    let obj = InlineObject::Graphic {
+        w: 216.0,
+        h: 144.0,
+        alt: "Sales by quarter".into(),
+        float: Default::default(),
+        graphic: Arc::new(graphic),
+    };
     let mut d = Document::from_text("Chart");
-    d.insert_object(&Pos::body(0, 0), obj, &Default::default()).unwrap();
+    d.insert_object(&Pos::body(0, 0), obj, &Default::default())
+        .unwrap();
     let draws = display::page_display(&d, &lay(&d).pages[0], &Default::default());
-    let figure = draws.iter().find_map(|x| if let display::Draw::Figure { alt, draws, .. } = x { Some((alt.clone(), draws.len())) } else { None });
+    let figure = draws.iter().find_map(|x| {
+        if let display::Draw::Figure { alt, draws, .. } = x {
+            Some((alt.clone(), draws.len()))
+        } else {
+            None
+        }
+    });
     assert_eq!(figure, Some(("Sales by quarter".to_string(), 1)));
 }
 
@@ -6308,15 +10468,46 @@ fn graphic_paths_drop_segments_that_cannot_be_drawn() {
         PathSeg::Close,
         PathSeg::Line(9.0, 9.0),
     ];
-    let items = vec![GraphicItem::Path { segs, fill: None, stroke: Some(Rgb::BLACK), stroke_width: 1.0 }];
-    let graphic = Graphic { kind: GraphicKind::Chart, items, ..Default::default() };
-    let obj = InlineObject::Graphic { w: 216.0, h: 144.0, alt: String::new(), float: Default::default(), graphic: Arc::new(graphic) };
+    let items = vec![GraphicItem::Path {
+        segs,
+        fill: None,
+        stroke: Some(Rgb::BLACK),
+        stroke_width: 1.0,
+    }];
+    let graphic = Graphic {
+        kind: GraphicKind::Chart,
+        items,
+        ..Default::default()
+    };
+    let obj = InlineObject::Graphic {
+        w: 216.0,
+        h: 144.0,
+        alt: String::new(),
+        float: Default::default(),
+        graphic: Arc::new(graphic),
+    };
     let mut d = Document::from_text("Chart");
-    d.insert_object(&Pos::body(0, 0), obj, &Default::default()).unwrap();
-    let draws = flat(display::page_display(&d, &lay(&d).pages[0], &Default::default()));
-    let segs: Vec<PathSeg> =
-        draws.iter().find_map(|x| if let display::Draw::Path { segs, .. } = x { Some(segs.clone()) } else { None }).expect("a path");
-    assert!(matches!(segs.as_slice(), [PathSeg::Move(x, y), PathSeg::Line(..), PathSeg::Close] if x.is_finite() && y.is_finite()), "{segs:?}");
+    d.insert_object(&Pos::body(0, 0), obj, &Default::default())
+        .unwrap();
+    let draws = flat(display::page_display(
+        &d,
+        &lay(&d).pages[0],
+        &Default::default(),
+    ));
+    let segs: Vec<PathSeg> = draws
+        .iter()
+        .find_map(|x| {
+            if let display::Draw::Path { segs, .. } = x {
+                Some(segs.clone())
+            } else {
+                None
+            }
+        })
+        .expect("a path");
+    assert!(
+        matches!(segs.as_slice(), [PathSeg::Move(x, y), PathSeg::Line(..), PathSeg::Close] if x.is_finite() && y.is_finite()),
+        "{segs:?}"
+    );
 }
 
 #[test]
@@ -6331,16 +10522,47 @@ fn graphic_items_scale_with_their_frame() {
         stroke: Some(Rgb::BLACK),
         stroke_width: 4.0,
     }];
-    let graphic = Graphic { kind: GraphicKind::Chart, items, w: 1000.0, h: 500.0, source: None, chart: None, smart_art: None };
-    let obj = InlineObject::Graphic { w: 500.0, h: 250.0, alt: String::new(), float: Default::default(), graphic: Arc::new(graphic) };
+    let graphic = Graphic {
+        kind: GraphicKind::Chart,
+        items,
+        w: 1000.0,
+        h: 500.0,
+        source: None,
+        chart: None,
+        smart_art: None,
+    };
+    let obj = InlineObject::Graphic {
+        w: 500.0,
+        h: 250.0,
+        alt: String::new(),
+        float: Default::default(),
+        graphic: Arc::new(graphic),
+    };
     let mut d = Document::from_text("Chart");
-    d.insert_object(&Pos::body(0, 0), obj, &Default::default()).unwrap();
-    let draws = flat(display::page_display(&d, &lay(&d).pages[0], &Default::default()));
+    d.insert_object(&Pos::body(0, 0), obj, &Default::default())
+        .unwrap();
+    let draws = flat(display::page_display(
+        &d,
+        &lay(&d).pages[0],
+        &Default::default(),
+    ));
     let (r, stroke) = draws
         .iter()
-        .find_map(|x| if let display::Draw::Shape { rect, stroke_width, .. } = x { Some((*rect, *stroke_width)) } else { None })
+        .find_map(|x| {
+            if let display::Draw::Shape {
+                rect, stroke_width, ..
+            } = x
+            {
+                Some((*rect, *stroke_width))
+            } else {
+                None
+            }
+        })
         .expect("a shape");
-    assert!((r.w - 500.0).abs() < 1e-3 && (r.h - 250.0).abs() < 1e-3, "{r:?}");
+    assert!(
+        (r.w - 500.0).abs() < 1e-3 && (r.h - 250.0).abs() < 1e-3,
+        "{r:?}"
+    );
     assert!((stroke - 2.0).abs() < 1e-5, "stroke {stroke}");
 }
 
@@ -6350,32 +10572,40 @@ fn inline_picture_wider_than_a_text_box_is_fitted_to_it() {
     // is fitted to the box's 129.6 pt inside its margins instead of spilling over the page.
     let mut d = Document::from_text("Before");
     let mut p = ew_doc::Paragraph::with_text("", Default::default());
-    p.insert_object(0, picture(400.0, 100.0, Default::default()), &Default::default()).unwrap();
+    p.insert_object(
+        0,
+        picture(400.0, 100.0, Default::default()),
+        &Default::default(),
+    )
+    .unwrap();
     let id = d.add_part(ew_doc::PartKind::TextBox, vec![ew_doc::para_block(p)]);
-    let shape = InlineObject::Shape {
+    let shape = ew_doc::shape::Legacy {
         kind: ew_doc::para::ShapeKind::TextBox,
-        w: 144.0,
-        h: 72.0,
-        fill: None,
-        stroke: None,
         stroke_width: 0.75,
-        float: Default::default(),
-        story: Some(id),
-        freeform: None,
-        effects: Default::default(),
-        extra: Default::default(),
-    };
-    d.insert_object(&Pos::body(0, 0), shape, &Default::default()).unwrap();
+        ..Default::default()
+    }
+    .into_object(144.0, 72.0, Default::default(), Some(id));
+    d.insert_object(&Pos::body(0, 0), shape, &Default::default())
+        .unwrap();
     let l = lay(&d);
     let draws = flat(display::page_display(&d, &l.pages[0], &Default::default()));
+    // Both are rectangles: the text box's frame is drawn before what it holds.
     let r = draws
         .iter()
+        .rev()
         .find_map(|x| match x {
-            display::Draw::Shape { rect, kind: ew_doc::para::ShapeKind::Rectangle, .. } => Some(*rect),
+            display::Draw::Shape {
+                rect,
+                kind: ew_doc::para::ShapeKind::Rectangle,
+                ..
+            } => Some(*rect),
             _ => None,
         })
         .expect("the picture");
-    assert!((r.w - 129.6).abs() < 0.1 && (r.h - 32.4).abs() < 0.1, "{r:?}");
+    assert!(
+        (r.w - 129.6).abs() < 0.1 && (r.h - 32.4).abs() < 0.1,
+        "{r:?}"
+    );
 }
 
 #[test]
@@ -6384,15 +10614,41 @@ fn inline_picture_wider_than_the_text_keeps_its_size() {
     // page edge clips it; the line is as tall as the picture (docxide-pdf's case179).
     let mut d = Document::from_text("");
     if let Some(ew_doc::Block::Para(p)) = d.body.get_mut(0).map(std::sync::Arc::make_mut) {
-        p.insert_object(0, picture(1000.0, 100.0, Default::default()), &Default::default()).unwrap();
+        p.insert_object(
+            0,
+            picture(1000.0, 100.0, Default::default()),
+            &Default::default(),
+        )
+        .unwrap();
     }
     let l = lay(&d);
-    let Some(Placed::Lines { para, .. }) = l.pages[0].items.iter().find(|i| matches!(i, Placed::Lines { .. })) else { panic!() };
+    let Some(Placed::Lines { para, .. }) = l.pages[0]
+        .items
+        .iter()
+        .find(|i| matches!(i, Placed::Lines { .. }))
+    else {
+        panic!()
+    };
     let line = &para.lines[0];
-    assert!((line.baseline - line.top - 100.0).abs() < 0.01, "the picture keeps its height: {line:?}");
+    assert!(
+        (line.baseline - line.top - 100.0).abs() < 0.01,
+        "the picture keeps its height: {line:?}"
+    );
     let draws = flat(display::page_display(&d, &l.pages[0], &Default::default()));
-    let r = draws.iter().find_map(|x| if let display::Draw::Shape { rect, .. } = x { Some(*rect) } else { None }).expect("the picture");
-    assert!((r.w - 1000.0).abs() < 0.01 && (r.h - 100.0).abs() < 0.01, "{r:?}");
+    let r = draws
+        .iter()
+        .find_map(|x| {
+            if let display::Draw::Shape { rect, .. } = x {
+                Some(*rect)
+            } else {
+                None
+            }
+        })
+        .expect("the picture");
+    assert!(
+        (r.w - 1000.0).abs() < 0.01 && (r.h - 100.0).abs() < 0.01,
+        "{r:?}"
+    );
 }
 
 /// A floating object's anchor takes no room on a line: an inline picture a little wider than the
@@ -6404,10 +10660,21 @@ fn a_float_anchor_does_not_push_a_wide_picture_to_a_second_line() {
         let mut d = Document::from_text("");
         let mut at = Pos::body(0, 0);
         if with_anchor {
-            at = d.insert_object(&at, rect_shape(50.0, 30.0, page_float(300.0, 300.0)), &Default::default()).unwrap();
+            at = d
+                .insert_object(
+                    &at,
+                    rect_shape(50.0, 30.0, page_float(300.0, 300.0)),
+                    &Default::default(),
+                )
+                .unwrap();
         }
         // 480 pt wide on a 468 pt line.
-        d.insert_object(&at, picture(480.0, 100.0, ew_doc::para::Float::default()), &Default::default()).unwrap();
+        d.insert_object(
+            &at,
+            picture(480.0, 100.0, ew_doc::para::Float::default()),
+            &Default::default(),
+        )
+        .unwrap();
         let l = lay(&d);
         para_at(&l, &[0])[0].2
     };
@@ -6422,15 +10689,31 @@ fn a_picture_too_wide_after_a_content_control_start_stays_on_the_first_line() {
     // still the line's first item and stays there instead of leaving an empty line above it.
     let mut d = Document::from_text("");
     if let Some(ew_doc::Block::Para(p)) = d.body.get_mut(0).map(std::sync::Arc::make_mut) {
-        p.insert_object(0, picture(500.0, 100.0, Default::default()), &Default::default()).unwrap();
-        let start = InlineObject::ControlStart { control: Box::default() };
+        p.insert_object(
+            0,
+            picture(500.0, 100.0, Default::default()),
+            &Default::default(),
+        )
+        .unwrap();
+        let start = InlineObject::ControlStart {
+            control: Box::default(),
+        };
         p.insert_object(0, start, &Default::default()).unwrap();
     }
     let l = lay(&d);
-    let Some(Placed::Lines { para, .. }) = l.pages[0].items.iter().find(|i| matches!(i, Placed::Lines { .. })) else { panic!() };
+    let Some(Placed::Lines { para, .. }) = l.pages[0]
+        .items
+        .iter()
+        .find(|i| matches!(i, Placed::Lines { .. }))
+    else {
+        panic!()
+    };
     assert_eq!(para.lines.len(), 1, "{:?}", para.lines);
     let line = &para.lines[0];
-    assert!((line.baseline - line.top - 100.0).abs() < 0.01, "the picture is on the first line: {line:?}");
+    assert!(
+        (line.baseline - line.top - 100.0).abs() < 0.01,
+        "the picture is on the first line: {line:?}"
+    );
 }
 
 /// The paragraph at `path` on page 0: its first line's x, its y and its line count.
@@ -6439,7 +10722,17 @@ fn para_at(l: &DocLayout, path: &[u32]) -> Vec<(f32, f32, usize)> {
         .items
         .iter()
         .filter_map(|it| match it {
-            Placed::Lines { x, y, para, path: p, .. } if p.0 == path => Some((*x + para.lines.first().map_or(0.0, |l| l.left), *y, para.lines.len())),
+            Placed::Lines {
+                x,
+                y,
+                para,
+                path: p,
+                ..
+            } if p.0 == path => Some((
+                *x + para.lines.first().map_or(0.0, |l| l.left),
+                *y,
+                para.lines.len(),
+            )),
             _ => None,
         })
         .collect()
@@ -6449,27 +10742,50 @@ fn para_at(l: &DocLayout, path: &[u32]) -> Vec<(f32, f32, usize)> {
 fn a_floating_table_in_a_cell_takes_no_room_and_the_cell_holds_it() {
     use ew_doc::para::Anchor;
     use ew_doc::props::TableFloat;
-    let text = |s: &str| ew_doc::para_block(ew_doc::Paragraph::with_text(s, Default::default()));
+    let text =
+        |s: &str| ew_doc::para_block(ew_doc::Paragraph::with_text(s, Default::default()));
     let mut inner = Table::new(3, 1, 200.0);
     for (i, r) in inner.rows.iter_mut().enumerate() {
         r.cells[0].blocks = vec![text(&format!("Inner {i}"))];
     }
-    inner.props.float = Some(TableFloat { h_rel: Anchor::Margin, v_rel: Anchor::Paragraph, dist: [9.0, 0.0, 9.0, 0.0], ..Default::default() });
+    inner.props.float = Some(TableFloat {
+        h_rel: Anchor::Margin,
+        v_rel: Anchor::Paragraph,
+        dist: [9.0, 0.0, 9.0, 0.0],
+        ..Default::default()
+    });
     let mut outer = Table::new(1, 1, 468.0);
-    outer.rows[0].cells[0].blocks = vec![std::sync::Arc::new(ew_doc::Block::Table(inner)), text("Beside")];
+    outer.rows[0].cells[0].blocks = vec![
+        std::sync::Arc::new(ew_doc::Block::Table(inner)),
+        text("Beside"),
+    ];
     let mut d = Document::from_text("Below");
-    d.insert_block(StoryRef::Body, &Path::top(0), ew_doc::Block::Table(outer)).unwrap();
+    d.insert_block(
+        StoryRef::Body,
+        &Path::top(0),
+        ew_doc::Block::Table(outer),
+    )
+    .unwrap();
     let l = lay(&d);
-    let (&[(ix, iy, _)], &[(_, last_y, _)], &[(bx, by, _)], &[(_, below_y, _)]) =
-        (&para_at(&l, &[0, 0, 0, 0, 0, 0, 0])[..], &para_at(&l, &[0, 0, 0, 0, 2, 0, 0])[..], &para_at(&l, &[0, 0, 0, 1])[..], &para_at(&l, &[1])[..])
-    else {
+    let (&[(ix, iy, _)], &[(_, last_y, _)], &[(bx, by, _)], &[(_, below_y, _)]) = (
+        &para_at(&l, &[0, 0, 0, 0, 0, 0, 0])[..],
+        &para_at(&l, &[0, 0, 0, 0, 2, 0, 0])[..],
+        &para_at(&l, &[0, 0, 0, 1])[..],
+        &para_at(&l, &[1])[..],
+    ) else {
         panic!("lines missing")
     };
     // The paragraph after the floating table runs beside it, level with its top.
     assert!((by - iy).abs() < 2.0, "beside at {by}, inner table at {iy}");
-    assert!(bx > ix + 200.0, "beside text at {bx}, inner table text at {ix}");
+    assert!(
+        bx > ix + 200.0,
+        "beside text at {bx}, inner table text at {ix}"
+    );
     // The cell grows to hold the whole floating table.
-    assert!(below_y > last_y + 10.0, "text below the outer table at {below_y}, the inner table's last row at {last_y}");
+    assert!(
+        below_y > last_y + 10.0,
+        "text below the outer table at {below_y}, the inner table's last row at {last_y}"
+    );
 }
 
 /// A floating (anchored, non-inline) picture in a cell grows the row to hold it too, the same
@@ -6482,15 +10798,31 @@ fn a_floating_picture_in_a_cell_grows_the_row_to_hold_it() {
     let mut cp = ew_doc::Paragraph::with_text("Caption", Default::default());
     // Short text alone would need one line (well under 100pt); the floated picture is much
     // taller than that, so only its own height should set the row's height.
-    let picture = Float { wrap: Wrap::Square, h_rel: Anchor::Margin, v_rel: Anchor::Margin, x: 0.0, y: 0.0, ..Default::default() };
-    cp.insert_object(0, rect_shape(200.0, 300.0, picture), &Default::default()).unwrap();
+    let picture = Float {
+        wrap: Wrap::Square,
+        h_rel: Anchor::Margin,
+        v_rel: Anchor::Margin,
+        x: 0.0,
+        y: 0.0,
+        ..Default::default()
+    };
+    cp.insert_object(0, rect_shape(200.0, 300.0, picture), &Default::default())
+        .unwrap();
     t.rows[0].cells[0].blocks = vec![ew_doc::para_block(cp)];
     let mut d = Document::from_text("Below the table");
-    d.insert_block(StoryRef::Body, &Path::top(0), ew_doc::Block::Table(t)).unwrap();
+    d.insert_block(StoryRef::Body, &Path::top(0), ew_doc::Block::Table(t))
+        .unwrap();
     let l = lay(&d);
-    let [(_, row_y, _)] = para_at(&l, &[0, 0, 0, 0])[..] else { panic!("cell text line missing") };
-    let [(_, below_y, _)] = para_at(&l, &[1])[..] else { panic!("line after the table missing") };
-    assert!(below_y - row_y > 290.0, "text after the table at {below_y}, the row's text at {row_y}: the row didn't grow for the 300pt picture");
+    let [(_, row_y, _)] = para_at(&l, &[0, 0, 0, 0])[..] else {
+        panic!("cell text line missing")
+    };
+    let [(_, below_y, _)] = para_at(&l, &[1])[..] else {
+        panic!("line after the table missing")
+    };
+    assert!(
+        below_y - row_y > 290.0,
+        "text after the table at {below_y}, the row's text at {row_y}: the row didn't grow for the 300pt picture"
+    );
 }
 
 #[test]
@@ -6501,21 +10833,35 @@ fn a_rotated_floating_picture_grows_the_row_by_its_rotated_extent() {
     // Unrotated this shape's own `rect.bottom()` is only 40pt down. Rotated 90° about its centre
     // (`Spin::bounds`: width and height swap), its drawn bottom moves to (w+h)/2 = 220pt down —
     // using the unrotated rect here would undergrow the row to a fraction of that.
-    let picture = Float { wrap: Wrap::Square, h_rel: Anchor::Margin, v_rel: Anchor::Margin, x: 0.0, y: 0.0, rot: 90.0, ..Default::default() };
-    cp.insert_object(0, rect_shape(400.0, 40.0, picture), &Default::default()).unwrap();
+    let picture = Float {
+        wrap: Wrap::Square,
+        h_rel: Anchor::Margin,
+        v_rel: Anchor::Margin,
+        x: 0.0,
+        y: 0.0,
+        rot: 90.0,
+        ..Default::default()
+    };
+    cp.insert_object(0, rect_shape(400.0, 40.0, picture), &Default::default())
+        .unwrap();
     t.rows[0].cells[0].blocks = vec![ew_doc::para_block(cp)];
     let mut d = Document::from_text("Below the table");
-    d.insert_block(StoryRef::Body, &Path::top(0), ew_doc::Block::Table(t)).unwrap();
+    d.insert_block(StoryRef::Body, &Path::top(0), ew_doc::Block::Table(t))
+        .unwrap();
     let l = lay(&d);
-    let [(_, row_y, _)] = para_at(&l, &[0, 0, 0, 0])[..] else { panic!("cell text line missing") };
-    let [(_, below_y, _)] = para_at(&l, &[1])[..] else { panic!("line after the table missing") };
+    let [(_, row_y, _)] = para_at(&l, &[0, 0, 0, 0])[..] else {
+        panic!("cell text line missing")
+    };
+    let [(_, below_y, _)] = para_at(&l, &[1])[..] else {
+        panic!("line after the table missing")
+    };
     assert!(
         below_y - row_y > 150.0,
         "text after the table at {below_y}, the row's text at {row_y}: the row didn't grow for the picture's rotated extent (unrotated bottom is only 40pt, rotated should reach ~220pt)"
     );
 }
 
-/// #3108 review: only floats that take part in the text flow grow the row. A behind-text (or
+/// Only floats that take part in the text flow grow the row. A behind-text (or
 /// in-front-of-text) picture taller than the cell's text leaves the row at the text's height, as
 /// in Word — a page-anchored logo or watermark behind a cell must not stretch its row.
 #[test]
@@ -6524,57 +10870,93 @@ fn a_behind_or_in_front_of_text_picture_in_a_cell_leaves_the_row_alone() {
     let row_gap = |wrap: Wrap| {
         let mut t = Table::new(1, 1, 468.0);
         let mut cp = ew_doc::Paragraph::with_text("Caption", Default::default());
-        let picture = Float { wrap, h_rel: Anchor::Margin, v_rel: Anchor::Margin, x: 0.0, y: 0.0, ..Default::default() };
-        cp.insert_object(0, rect_shape(200.0, 300.0, picture), &Default::default()).unwrap();
+        let picture = Float {
+            wrap,
+            h_rel: Anchor::Margin,
+            v_rel: Anchor::Margin,
+            x: 0.0,
+            y: 0.0,
+            ..Default::default()
+        };
+        cp.insert_object(0, rect_shape(200.0, 300.0, picture), &Default::default())
+            .unwrap();
         t.rows[0].cells[0].blocks = vec![ew_doc::para_block(cp)];
         let mut d = Document::from_text("Below the table");
-        d.insert_block(StoryRef::Body, &Path::top(0), ew_doc::Block::Table(t)).unwrap();
+        d.insert_block(StoryRef::Body, &Path::top(0), ew_doc::Block::Table(t))
+            .unwrap();
         let l = lay(&d);
-        let [(_, row_y, _)] = para_at(&l, &[0, 0, 0, 0])[..] else { panic!("cell text line missing") };
-        let [(_, below_y, _)] = para_at(&l, &[1])[..] else { panic!("line after the table missing") };
+        let [(_, row_y, _)] = para_at(&l, &[0, 0, 0, 0])[..] else {
+            panic!("cell text line missing")
+        };
+        let [(_, below_y, _)] = para_at(&l, &[1])[..] else {
+            panic!("line after the table missing")
+        };
         below_y - row_y
     };
     for wrap in [Wrap::BehindText, Wrap::InFrontOfText] {
         let gap = row_gap(wrap);
-        assert!(gap < 60.0, "{wrap:?}: text after the table is {gap}pt below the cell's text; the 300pt picture grew the row");
+        assert!(
+            gap < 60.0,
+            "{wrap:?}: text after the table is {gap}pt below the cell's text; the 300pt picture grew the row"
+        );
     }
 }
 
 #[test]
 fn autofit_sizes_columns_by_their_content() {
-    let text = |s: &str| ew_doc::para_block(ew_doc::Paragraph::with_text(s, Default::default()));
+    let text =
+        |s: &str| ew_doc::para_block(ew_doc::Paragraph::with_text(s, Default::default()));
     // No width anywhere: the columns come from their content.
     let mut t = Table::new(1, 2, 468.0);
     t.rows[0].cells[0].blocks = vec![text("Short")];
-    t.rows[0].cells[1].blocks = vec![text(&"A long cell that needs most of the width. ".repeat(4))];
-    t.rows[0].cells.iter_mut().for_each(|c| c.props.width = None);
+    t.rows[0].cells[1].blocks = vec![text(
+        &"A long cell that needs most of the width. ".repeat(4),
+    )];
+    t.rows[0]
+        .cells
+        .iter_mut()
+        .for_each(|c| c.props.width = None);
     let mut d = Document::from_text("After");
-    d.insert_block(StoryRef::Body, &Path::top(0), ew_doc::Block::Table(t)).unwrap();
+    d.insert_block(StoryRef::Body, &Path::top(0), ew_doc::Block::Table(t))
+        .unwrap();
     let l = lay(&d);
-    let (&[(sx, _, _)], &[(lx, _, _)]) = (&para_at(&l, &[0, 0, 0, 0])[..], &para_at(&l, &[0, 0, 1, 0])[..]) else { panic!("lines missing") };
+    let (&[(sx, _, _)], &[(lx, _, _)]) = (
+        &para_at(&l, &[0, 0, 0, 0])[..],
+        &para_at(&l, &[0, 0, 1, 0])[..],
+    ) else {
+        panic!("lines missing")
+    };
     assert!(lx - sx < 80.0, "the short column is {}pt wide", lx - sx);
     // A grid column narrower than its longest word grows; the others give up the difference.
     let mut t = Table::new(1, 3, 468.0);
     t.grid = vec![400.0, 20.0, 48.0];
     t.rows[0].cells[1].blocks = vec![text("Unbreakable")];
     let mut d = Document::from_text("After");
-    d.insert_block(StoryRef::Body, &Path::top(0), ew_doc::Block::Table(t)).unwrap();
+    d.insert_block(StoryRef::Body, &Path::top(0), ew_doc::Block::Table(t))
+        .unwrap();
     let l = lay(&d);
-    let [(_, _, n)] = para_at(&l, &[0, 0, 1, 0])[..] else { panic!("line missing") };
+    let [(_, _, n)] = para_at(&l, &[0, 0, 1, 0])[..] else {
+        panic!("line missing")
+    };
     assert_eq!(n, 1, "the word is broken over {n} lines");
 }
 
 #[test]
 fn autofit_handles_spanning_cells_long_words_and_empty_tables() {
-    let text = |s: &str| ew_doc::para_block(ew_doc::Paragraph::with_text(s, Default::default()));
+    let text =
+        |s: &str| ew_doc::para_block(ew_doc::Paragraph::with_text(s, Default::default()));
     let table_x = |t: Table, path: &[u32]| {
         let mut d = Document::from_text("After");
-        d.insert_block(StoryRef::Body, &Path::top(0), ew_doc::Block::Table(t)).unwrap();
+        d.insert_block(StoryRef::Body, &Path::top(0), ew_doc::Block::Table(t))
+            .unwrap();
         para_at(&lay(&d), path)
     };
     let automatic = |rows: usize, cols: usize| {
         let mut t = Table::new(rows, cols, 468.0);
-        t.rows.iter_mut().flat_map(|r| r.cells.iter_mut()).for_each(|c| c.props.width = None);
+        t.rows
+            .iter_mut()
+            .flat_map(|r| r.cells.iter_mut())
+            .for_each(|c| c.props.width = None);
         t
     };
     // A title cell spanning both columns needs its width shared between them: it stays on one line.
@@ -6584,16 +10966,25 @@ fn autofit_handles_spanning_cells_long_words_and_empty_tables() {
     t.rows[0].cells[0].blocks = vec![text("A title that spans both columns")];
     t.rows[1].cells[0].blocks = vec![text("A")];
     t.rows[1].cells[1].blocks = vec![text("B")];
-    let [(_, _, n)] = table_x(t, &[0, 0, 0, 0])[..] else { panic!("title missing") };
+    let [(_, _, n)] = table_x(t, &[0, 0, 0, 0])[..] else {
+        panic!("title missing")
+    };
     assert_eq!(n, 1, "the title wraps over {n} lines");
     // An unbreakable string longer than the page doesn't widen the table past it.
     let mut t = automatic(1, 2);
     t.rows[0].cells[0].blocks = vec![text(&"x".repeat(300))];
     t.rows[0].cells[1].blocks = vec![text("Second")];
-    let [(x, _, _)] = table_x(t, &[0, 0, 1, 0])[..] else { panic!("second cell missing") };
-    assert!(x < 72.0 + 468.0, "the second column starts at {x}, past the margin");
+    let [(x, _, _)] = table_x(t, &[0, 0, 1, 0])[..] else {
+        panic!("second cell missing")
+    };
+    assert!(
+        x < 72.0 + 468.0,
+        "the second column starts at {x}, past the margin"
+    );
     // A table of empty cells keeps its grid.
-    let [(x, _, _)] = table_x(automatic(1, 2), &[0, 0, 1, 0])[..] else { panic!("second cell missing") };
+    let [(x, _, _)] = table_x(automatic(1, 2), &[0, 0, 1, 0])[..] else {
+        panic!("second cell missing")
+    };
     assert!(x > 72.0 + 200.0, "the second empty column starts at {x}");
     // Cells asking for a share of the table's width keep their grid too.
     let mut t = automatic(1, 2);
@@ -6601,7 +10992,9 @@ fn autofit_handles_spanning_cells_long_words_and_empty_tables() {
         c.props.width_pct = Some(50.0);
         c.blocks = vec![text(s)];
     }
-    let [(x, _, _)] = table_x(t, &[0, 0, 1, 0])[..] else { panic!("second cell missing") };
+    let [(x, _, _)] = table_x(t, &[0, 0, 1, 0])[..] else {
+        panic!("second cell missing")
+    };
     assert!(x > 72.0 + 200.0, "the second 50% column starts at {x}");
 }
 
@@ -6615,10 +11008,14 @@ fn an_inherited_footer_sizes_its_percentage_table_by_its_own_section() {
         let mut d = Document::from_text("Portrait\nLandscape");
         let mut t = Table::new(1, 2, 100.0);
         t.props.width_pct = Some(100.0);
-        let footer = d.add_part(ew_doc::PartKind::Footer, vec![std::sync::Arc::new(ew_doc::Block::Table(t))]);
+        let footer = d.add_part(
+            ew_doc::PartKind::Footer,
+            vec![std::sync::Arc::new(ew_doc::Block::Table(t))],
+        );
         let mut portrait = SectionProps::default();
         portrait.footers.default = Some(footer);
-        d.para_mut(StoryRef::Body, &Path::top(0)).unwrap().section = Some(Box::new(portrait.clone()));
+        d.para_mut(StoryRef::Body, &Path::top(0)).unwrap().section =
+            Some(Box::new(portrait.clone()));
         let mut landscape = portrait.clone();
         (landscape.page_w, landscape.page_h) = (portrait.page_h, portrait.page_w);
         if !landscape_names_it {
@@ -6626,14 +11023,32 @@ fn an_inherited_footer_sizes_its_percentage_table_by_its_own_section() {
         }
         d.last_section = landscape;
         let l = lay(&d);
-        let cells: Vec<Rect> = l.pages[1].footer.iter().filter_map(|i| if let Placed::Cell { rect, .. } = i { Some(*rect) } else { None }).collect();
-        let (x0, x1) = cells.iter().fold((f32::MAX, f32::MIN), |(a, b), r| (a.min(r.x), b.max(r.right())));
+        let cells: Vec<Rect> = l.pages[1]
+            .footer
+            .iter()
+            .filter_map(|i| {
+                if let Placed::Cell { rect, .. } = i {
+                    Some(*rect)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let (x0, x1) = cells.iter().fold((f32::MAX, f32::MIN), |(a, b), r| {
+            (a.min(r.x), b.max(r.right()))
+        });
         (x1 - x0, portrait.text_width(), d.last_section.text_width())
     };
     let (inherited, portrait_w, _) = table_width(false);
-    assert!((inherited - portrait_w).abs() < 1.0, "inherited: {inherited} wide, portrait text {portrait_w}");
+    assert!(
+        (inherited - portrait_w).abs() < 1.0,
+        "inherited: {inherited} wide, portrait text {portrait_w}"
+    );
     let (own, _, landscape_w) = table_width(true);
-    assert!((own - landscape_w).abs() < 1.0, "own footer: {own} wide, landscape text {landscape_w}");
+    assert!(
+        (own - landscape_w).abs() < 1.0,
+        "own footer: {own} wide, landscape text {landscape_w}"
+    );
 }
 
 /// With exactly 50 pt left, an eight-paragraph row without a minimum splits on page one, while
@@ -6649,10 +11064,17 @@ fn a_row_with_less_room_than_its_minimum_height_moves_on_whole() {
         let mut t = Table::new(1, 1, 400.0);
         t.rows[0].props.height = min;
         t.rows[0].props.height_rule = HeightRule::AtLeast;
-        t.rows[0].cells[0].blocks =
-            (1..=8).map(|k| ew_doc::para_block(ew_doc::Paragraph::with_text(&format!("Row line {k}"), Default::default()))).collect();
+        t.rows[0].cells[0].blocks = (1..=8)
+            .map(|k| {
+                ew_doc::para_block(ew_doc::Paragraph::with_text(
+                    &format!("Row line {k}"),
+                    Default::default(),
+                ))
+            })
+            .collect();
         let end = d.body.len();
-        d.insert_block(StoryRef::Body, &Path::top(end), ew_doc::Block::Table(t)).unwrap();
+        d.insert_block(StoryRef::Body, &Path::top(end), ew_doc::Block::Table(t))
+            .unwrap();
         let l = lay(&d);
         assert_pagination_fixture_font(&l);
         let row_lines: Vec<_> = l
@@ -6661,16 +11083,27 @@ fn a_row_with_less_room_than_its_minimum_height_moves_on_whole() {
             .enumerate()
             .flat_map(|(page, p)| {
                 p.items.iter().filter_map(move |i| match i {
-                    Placed::Lines { path, l0, l1, .. } if path.0.first() == Some(&(end as u32)) => Some((page, l1 - l0)),
+                    Placed::Lines { path, l0, l1, .. } if path.0.first() == Some(&(end as u32)) => {
+                        Some((page, l1 - l0))
+                    }
                     _ => None,
                 })
             })
             .collect();
-        assert_eq!(row_lines.iter().map(|(_, count)| count).sum::<usize>(), 8, "all eight row paragraphs remain");
+        assert_eq!(
+            row_lines.iter().map(|(_, count)| count).sum::<usize>(),
+            8,
+            "all eight row paragraphs remain"
+        );
         (row_lines.first().map(|(page, _)| *page), d, l)
     };
     let (page, d, l) = first_row_line_page(None);
-    assert_eq!(page, Some(0), "a row without a minimum height splits{}", pagination_fixture_diagnostics("at_least_row/no_minimum", Some(&d), &l));
+    assert_eq!(
+        page,
+        Some(0),
+        "a row without a minimum height splits{}",
+        pagination_fixture_diagnostics("at_least_row/no_minimum", Some(&d), &l)
+    );
     let (page, d, l) = first_row_line_page(Some(63.6));
     assert_eq!(
         page,
@@ -6684,7 +11117,10 @@ fn a_row_with_less_room_than_its_minimum_height_moves_on_whole() {
 fn at_least_rows_filler(room: f32) -> (Document, usize) {
     let mut d = pagination_fixture_document("Text above the table");
     let at = if room >= 648.0 { 0 } else { 1 };
-    d.para_mut(StoryRef::Body, &Path::top(0)).unwrap().props.space_after = Some(if at == 0 { 0.0 } else { 648.0 - room - 14.0 });
+    d.para_mut(StoryRef::Body, &Path::top(0))
+        .unwrap()
+        .props
+        .space_after = Some(if at == 0 { 0.0 } else { 648.0 - room - 14.0 });
     let before_table = lay(&d);
     assert_pagination_fixture_font(&before_table);
     assert_eq!(before_table.pages.len(), 1);
@@ -6693,12 +11129,21 @@ fn at_least_rows_filler(room: f32) -> (Document, usize) {
             .items
             .iter()
             .find_map(|it| match it {
-                Placed::Lines { story: StoryRef::Body, path, para, y, .. } if path.0 == [0] => Some((para, *y)),
+                Placed::Lines {
+                    story: StoryRef::Body,
+                    path,
+                    para,
+                    y,
+                    ..
+                } if path.0 == [0] => Some((para, *y)),
                 _ => None,
             })
             .unwrap();
         let remaining = before_table.pages[0].body.bottom() - y - para.height - para.rp.space_after;
-        assert!((remaining - room).abs() < 0.02, "the measured filler leaves {remaining}pt, expected {room}pt");
+        assert!(
+            (remaining - room).abs() < 0.02,
+            "the measured filler leaves {remaining}pt, expected {room}pt"
+        );
     }
     (d, at)
 }
@@ -6725,7 +11170,11 @@ fn at_least_rows_trailing(l: &DocLayout, at: usize) -> Vec<usize> {
         .enumerate()
         .flat_map(|(page, p)| {
             p.items.iter().filter_map(move |it| match it {
-                Placed::Lines { story: StoryRef::Body, path, .. } if path.0 == [if at == 0 { 1 } else { 0 }] => Some(page),
+                Placed::Lines {
+                    story: StoryRef::Body,
+                    path,
+                    ..
+                } if path.0 == [if at == 0 { 1 } else { 0 }] => Some(page),
                 _ => None,
             })
         })
@@ -6742,9 +11191,19 @@ fn assert_at_least_table_at_page_top(l: &DocLayout, trailing: &[usize]) {
             _ => None,
         })
         .unwrap();
-    assert!((first_cell.y - l.pages[0].body.y).abs() < 0.01, "the tested table really begins at the page top");
-    let last_table_page = l.pages.iter().rposition(|p| p.items.iter().any(|it| matches!(it, Placed::Cell { .. }))).unwrap();
-    assert!(trailing[0] >= last_table_page, "the retained paragraph follows the table");
+    assert!(
+        (first_cell.y - l.pages[0].body.y).abs() < 0.01,
+        "the tested table really begins at the page top"
+    );
+    let last_table_page = l
+        .pages
+        .iter()
+        .rposition(|p| p.items.iter().any(|it| matches!(it, Placed::Cell { .. })))
+        .unwrap();
+    assert!(
+        trailing[0] >= last_table_page,
+        "the retained paragraph follows the table"
+    );
 }
 
 /// The table rows that have a cell on each page.
@@ -6752,8 +11211,17 @@ fn at_least_rows_pages(l: &DocLayout) -> Vec<Vec<usize>> {
     l.pages
         .iter()
         .map(|p| {
-            let mut rows: Vec<usize> =
-                p.items.iter().filter_map(|i| if let Placed::Cell { row, cell: 0, .. } = i { Some(*row) } else { None }).collect();
+            let mut rows: Vec<usize> = p
+                .items
+                .iter()
+                .filter_map(|i| {
+                    if let Placed::Cell { row, cell: 0, .. } = i {
+                        Some(*row)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
             rows.dedup();
             rows
         })
@@ -6764,17 +11232,31 @@ fn at_least_rows_pages(l: &DocLayout) -> Vec<Vec<usize>> {
 /// `build` shapes (one 468 pt column, `rows` rows of one short line each); with `room` 648 the
 /// table comes first, at the top of the page. Returns the layout and, per page, the table rows
 /// that have a cell there.
-fn at_least_rows(room: f32, rows: usize, build: impl Fn(&mut Table)) -> (DocLayout, Vec<Vec<usize>>) {
+fn at_least_rows(
+    room: f32,
+    rows: usize,
+    build: impl Fn(&mut Table),
+) -> (DocLayout, Vec<Vec<usize>>) {
     let (mut d, at) = at_least_rows_filler(room);
     let mut t = Table::new(rows, 1, 468.0);
     build(&mut t);
     set_at_least_row_spacing(&mut t);
-    d.insert_block(StoryRef::Body, &Path::top(at), ew_doc::Block::Table(t)).unwrap();
+    d.insert_block(StoryRef::Body, &Path::top(at), ew_doc::Block::Table(t))
+        .unwrap();
     let l = lay(&d);
     assert_pagination_fixture_font(&l);
     let trailing = at_least_rows_trailing(&l, at);
-    assert_eq!(trailing.len(), 1, "the real paragraph before/after the table is retained exactly once");
-    assert_eq!(d.para(StoryRef::Body, &Path::top(if at == 0 { 1 } else { 0 })).unwrap().text, "Text above the table");
+    assert_eq!(
+        trailing.len(),
+        1,
+        "the real paragraph before/after the table is retained exactly once"
+    );
+    assert_eq!(
+        d.para(StoryRef::Body, &Path::top(if at == 0 { 1 } else { 0 }))
+            .unwrap()
+            .text,
+        "Text above the table"
+    );
     if at == 0 {
         assert_at_least_table_at_page_top(&l, &trailing);
     }
@@ -6783,7 +11265,14 @@ fn at_least_rows(room: f32, rows: usize, build: impl Fn(&mut Table)) -> (DocLayo
 }
 
 fn lines_in_cell(n: usize, what: &str) -> Vec<std::sync::Arc<ew_doc::Block>> {
-    (1..=n).map(|k| ew_doc::para_block(ew_doc::Paragraph::with_text(&format!("{what} {k}"), Default::default()))).collect()
+    (1..=n)
+        .map(|k| {
+            ew_doc::para_block(ew_doc::Paragraph::with_text(
+                &format!("{what} {k}"),
+                Default::default(),
+            ))
+        })
+        .collect()
 }
 
 #[test]
@@ -6814,19 +11303,41 @@ fn an_at_least_row_with_centred_lines_moves_whole_and_centres_them_in_its_height
     });
     assert_eq!(pages, vec![vec![0], vec![1]]);
     let page = &l.pages[1];
-    let Some(cell) = page.items.iter().find_map(|i| if let Placed::Cell { rect, row: 1, .. } = i { Some(*rect) } else { None }) else {
+    let Some(cell) = page.items.iter().find_map(|i| {
+        if let Placed::Cell { rect, row: 1, .. } = i {
+            Some(*rect)
+        } else {
+            None
+        }
+    }) else {
         panic!("no cell on page 2")
     };
-    assert!(cell.h >= 226.8 - 0.01 && cell.h < 226.8 + 1.5, "the row keeps its minimum height: {}", cell.h);
+    assert!(
+        cell.h >= 226.8 - 0.01 && cell.h < 226.8 + 1.5,
+        "the row keeps its minimum height: {}",
+        cell.h
+    );
     let ys: Vec<f32> = page
         .items
         .iter()
-        .filter_map(|i| if let Placed::Lines { y, path, .. } = i { (path.0.first() == Some(&1)).then_some(*y) } else { None })
+        .filter_map(|i| {
+            if let Placed::Lines { y, path, .. } = i {
+                (path.0.first() == Some(&1)).then_some(*y)
+            } else {
+                None
+            }
+        })
         .collect();
     assert_eq!(ys.len(), 10, "all ten lines on page 2: {ys:?}");
-    let (top, bottom) = (ys.iter().cloned().fold(f32::MAX, f32::min), ys.iter().cloned().fold(f32::MIN, f32::max));
+    let (top, bottom) = (
+        ys.iter().cloned().fold(f32::MAX, f32::min),
+        ys.iter().cloned().fold(f32::MIN, f32::max),
+    );
     let (above, below) = (top - cell.y, cell.y + cell.h - bottom);
-    assert!(above > 30.0 && below > 30.0, "the lines are centred in the row: {above} above, {below} below the line tops");
+    assert!(
+        above > 30.0 && below > 30.0,
+        "the lines are centred in the row: {above} above, {below} below the line tops"
+    );
 }
 
 #[test]
@@ -6839,8 +11350,15 @@ fn an_at_least_row_taller_than_a_page_splits_from_the_top_of_the_next_page() {
         t.rows[0].props.height_rule = HeightRule::AtLeast;
         t.rows[0].cells[0].blocks = lines_in_cell(80, "Line");
     });
-    assert_eq!(pages.first(), Some(&vec![]), "nothing of the row under the text: {pages:?}");
-    assert!(pages.len() >= 3 && pages[1..].iter().all(|p| p == &vec![0]), "it splits from page 2 on: {pages:?}");
+    assert_eq!(
+        pages.first(),
+        Some(&vec![]),
+        "nothing of the row under the text: {pages:?}"
+    );
+    assert!(
+        pages.len() >= 3 && pages[1..].iter().all(|p| p == &vec![0]),
+        "it splits from page 2 on: {pages:?}"
+    );
 }
 
 /// An at-least row taller than the page splits from the top of a fresh page instead of moving
@@ -6867,15 +11385,28 @@ fn an_at_least_row_at_the_top_of_a_page_splits_instead_of_moving_on() {
             .iter()
             .flat_map(|p| &p.items)
             .filter_map(|it| match it {
-                Placed::Lines { story: StoryRef::Body, path, l0, l1, .. } if path.0.len() == 4 && path.0[..3] == [0, row, 0] => {
+                Placed::Lines {
+                    story: StoryRef::Body,
+                    path,
+                    l0,
+                    l1,
+                    ..
+                } if path.0.len() == 4 && path.0[..3] == [0, row, 0] => {
                     paragraphs.insert(path.0[3]);
                     Some(l1 - l0)
                 }
                 _ => None,
             })
             .sum::<usize>();
-        assert_eq!(paragraphs.into_iter().collect::<Vec<_>>(), (0..80).collect::<Vec<_>>(), "all eighty original cell paragraphs remain");
-        assert_eq!(count, 80, "every short cell paragraph is drawn exactly once");
+        assert_eq!(
+            paragraphs.into_iter().collect::<Vec<_>>(),
+            (0..80).collect::<Vec<_>>(),
+            "all eighty original cell paragraphs remain"
+        );
+        assert_eq!(
+            count, 80,
+            "every short cell paragraph is drawn exactly once"
+        );
     };
     data_lines(&l, 0);
     // A 100 pt header row, then a row at least 600 pt with 80 lines: under the header only 548 pt
@@ -6895,7 +11426,17 @@ fn an_at_least_row_at_the_top_of_a_page_splits_instead_of_moving_on() {
     );
     data_lines(&l, 1);
     for p in &l.pages {
-        let bottom = p.items.iter().filter_map(|i| if let Placed::Cell { rect, .. } = i { Some(rect.y + rect.h) } else { None }).fold(0.0, f32::max);
+        let bottom = p
+            .items
+            .iter()
+            .filter_map(|i| {
+                if let Placed::Cell { rect, .. } = i {
+                    Some(rect.y + rect.h)
+                } else {
+                    None
+                }
+            })
+            .fold(0.0, f32::max);
         assert!(
             bottom <= 720.0 + 0.5,
             "a row part runs past the bottom margin to {bottom}{}",
@@ -6928,21 +11469,30 @@ fn text_overflowing_an_exact_row_is_clipped_to_it() {
     let mut t = Table::new(2, 1, 200.0);
     t.rows[0].props.height = Some(12.0);
     t.rows[0].props.height_rule = HeightRule::Exact;
-    t.rows[0].cells[0].blocks =
-        ["one", "two", "three"].iter().map(|s| ew_doc::para_block(ew_doc::Paragraph::with_text(s, Default::default()))).collect();
-    t.rows[1].cells[0].blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text("below", Default::default()))];
+    t.rows[0].cells[0].blocks = ["one", "two", "three"]
+        .iter()
+        .map(|s| ew_doc::para_block(ew_doc::Paragraph::with_text(s, Default::default())))
+        .collect();
+    t.rows[1].cells[0].blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+        "below",
+        Default::default(),
+    ))];
     let mut d = Document::from_text("After");
-    d.insert_block(StoryRef::Body, &Path::top(0), ew_doc::Block::Table(t)).unwrap();
+    d.insert_block(StoryRef::Body, &Path::top(0), ew_doc::Block::Table(t))
+        .unwrap();
     let draws = display::page_display(&d, &lay(&d).pages[0], &Default::default());
     let clipped = |want: &str| {
         draws.iter().any(|x| match x {
-            display::Draw::Clip { items, .. } => {
-                flat(items.clone()).iter().any(|i| matches!(i, display::Draw::Glyphs { text, .. } if text.contains(want)))
-            }
+            display::Draw::Clip { items, .. } => flat(items.clone())
+                .iter()
+                .any(|i| matches!(i, display::Draw::Glyphs { text, .. } if text.contains(want))),
             _ => false,
         })
     };
-    assert!(clipped("three"), "the overflowing row's text is drawn inside a clip");
+    assert!(
+        clipped("three"),
+        "the overflowing row's text is drawn inside a clip"
+    );
     assert!(!clipped("below"), "a row that fits isn't clipped");
 }
 
@@ -6954,11 +11504,17 @@ fn a_percentage_width_past_the_text_column_is_kept() {
     t.props.width_pct = Some(131.28);
     t.props.indent = Some(-72.0);
     for (c, s) in t.rows[0].cells.iter_mut().zip(["Left", "Right"]) {
-        c.blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(s, Default::default()))];
+        c.blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+            s,
+            Default::default(),
+        ))];
     }
     let mut d = Document::from_text("After");
-    d.insert_block(StoryRef::Body, &Path::top(0), ew_doc::Block::Table(t)).unwrap();
-    let [(x, _, _)] = para_at(&lay(&d), &[0, 0, 1, 0])[..] else { panic!("second cell missing") };
+    d.insert_block(StoryRef::Body, &Path::top(0), ew_doc::Block::Table(t))
+        .unwrap();
+    let [(x, _, _)] = para_at(&lay(&d), &[0, 0, 1, 0])[..] else {
+        panic!("second cell missing")
+    };
     // Two equal columns of 614.4 pt from x = 0: the second starts past the middle of the page.
     assert!(x > 307.0, "the second column starts at {x}");
 }
@@ -6970,21 +11526,47 @@ fn a_floating_table_in_the_footer_leaves_the_footer_where_it_is() {
     let footer_y = |float: bool| {
         let mut d = Document::from_text("Body");
         let mut t = Table::new(1, 1, 100.0);
-        t.rows[0].cells[0].blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text("Float", Default::default()))];
+        t.rows[0].cells[0].blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+            "Float",
+            Default::default(),
+        ))];
         if float {
-            t.props.float = Some(TableFloat { h_rel: Anchor::Page, v_rel: Anchor::Page, y: 720.0, ..Default::default() });
+            t.props.float = Some(TableFloat {
+                h_rel: Anchor::Page,
+                v_rel: Anchor::Page,
+                y: 720.0,
+                ..Default::default()
+            });
         }
         let blocks = vec![
-            ew_doc::para_block(ew_doc::Paragraph::with_text("Footer", Default::default())),
+            ew_doc::para_block(ew_doc::Paragraph::with_text(
+                "Footer",
+                Default::default(),
+            )),
             std::sync::Arc::new(ew_doc::Block::Table(t)),
         ];
         let id = d.add_part(ew_doc::PartKind::Footer, blocks);
         d.last_section.footers.default = Some(id);
         let l = lay(&d);
-        l.pages[0].footer.iter().find_map(|it| if let Placed::Lines { y, path, .. } = it { (path.0 == [0]).then_some(*y) } else { None }).unwrap()
+        l.pages[0]
+            .footer
+            .iter()
+            .find_map(|it| {
+                if let Placed::Lines { y, path, .. } = it {
+                    (path.0 == [0]).then_some(*y)
+                } else {
+                    None
+                }
+            })
+            .unwrap()
     };
     // A floating table in the footer doesn't push the footer's text up.
-    assert!(footer_y(true) >= footer_y(false) - 0.01, "footer text at {} with the float, {} without", footer_y(true), footer_y(false));
+    assert!(
+        footer_y(true) >= footer_y(false) - 0.01,
+        "footer text at {} with the float, {} without",
+        footer_y(true),
+        footer_y(false)
+    );
 }
 
 #[test]
@@ -6993,29 +11575,77 @@ fn a_split_row_moves_shading_below_the_cut_with_it() {
     let line_row = |y: f32| {
         let d = Document::from_text("Line");
         let l = lay(&d);
-        let Some(Placed::Lines { story, path, para, .. }) = l.pages[0].items.iter().find(|i| matches!(i, Placed::Lines { .. })).cloned() else {
+        let Some(Placed::Lines {
+            story, path, para, ..
+        }) = l.pages[0]
+            .items
+            .iter()
+            .find(|i| matches!(i, Placed::Lines { .. }))
+            .cloned()
+        else {
             panic!("no line")
         };
-        Placed::Lines { story, path, para, l0: 0, l1: 1, x: 0.0, y, turn: TextDirection::Horizontal }
+        Placed::Lines {
+            story,
+            path,
+            para,
+            l0: 0,
+            l1: 1,
+            x: 0.0,
+            y,
+            turn: TextDirection::Horizontal,
+        }
     };
-    let fill = |y: f32, h: f32| Placed::Fill { rect: ew_geom::Rect::new(0.0, y, 100.0, h), color: ew_doc::props::Rgb(200, 0, 0) };
+    let fill = |y: f32, h: f32| Placed::Fill {
+        rect: ew_geom::Rect::new(0.0, y, 100.0, h),
+        color: ew_doc::props::Rgb(200, 0, 0),
+    };
     // The row's own shading (from its top) and a nested cell's shading starting below the cut.
     let row = RowLayout {
         edge: 0.0,
         height: 200.0,
-        items: vec![line_row(0.0), line_row(150.0), fill(0.0, 200.0), fill(150.0, 50.0)],
+        items: vec![
+            line_row(0.0),
+            line_row(150.0),
+            fill(0.0, 200.0),
+            fill(150.0, 50.0),
+        ],
         bottom: 0.0,
-        cells: vec![CellPart { top: 2.0, items: 0..4, end: None }],
+        cells: vec![CellPart {
+            top: 2.0,
+            items: 0..4,
+            end: None,
+        }],
     };
     let (a, b) = split_row(&row, 100.0).expect("splits");
     let fills = |r: &RowLayout| {
-        r.items.iter().filter_map(|i| if let Placed::Fill { rect, .. } = i { Some((rect.y, rect.h)) } else { None }).collect::<Vec<_>>()
+        r.items
+            .iter()
+            .filter_map(|i| {
+                if let Placed::Fill { rect, .. } = i {
+                    Some((rect.y, rect.h))
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>()
     };
-    assert_eq!(fills(&a), vec![(0.0, 100.0)], "only the row's shading above the cut stays");
+    assert_eq!(
+        fills(&a),
+        vec![(0.0, 100.0)],
+        "only the row's shading above the cut stays"
+    );
     let moved = fills(&b);
-    assert_eq!(moved.first().map(|f| f.0), Some(0.0), "the row's shading starts the continuation: {moved:?}");
+    assert_eq!(
+        moved.first().map(|f| f.0),
+        Some(0.0),
+        "the row's shading starts the continuation: {moved:?}"
+    );
     let nested = moved.get(1).copied().unwrap_or_default();
-    assert!(nested.0 > 0.0 && (nested.1 - 50.0).abs() < 0.01, "the nested shading keeps its place and size: {moved:?}");
+    assert!(
+        nested.0 > 0.0 && (nested.1 - 50.0).abs() < 0.01,
+        "the nested shading keeps its place and size: {moved:?}"
+    );
 }
 
 #[test]
@@ -7024,20 +11654,30 @@ fn kinsoku_keeps_a_manual_line_break_before_a_closing_bracket() {
     // before one still ends the line there.
     let text = "日本語\n」テスト";
     let mut d = Document::from_text("");
-    d.body = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(text, Default::default()))];
+    d.body = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+        text,
+        Default::default(),
+    ))];
     let l = lay(&d);
     let mut lines = Vec::new();
     for p in &l.pages {
         for it in &p.items {
             if let Placed::Lines { para, l0, l1, .. } = it {
-                lines.extend(para.lines[*l0..*l1].iter().map(|line| (line.start, line.end)));
+                lines.extend(
+                    para.lines[*l0..*l1]
+                        .iter()
+                        .map(|line| (line.start, line.end)),
+                );
             }
         }
     }
     let bracket = text.find('」').unwrap();
     assert_eq!(lines.len(), 2, "{lines:?}");
     assert_eq!(lines[0].1, LineEnd::LineBreak, "{lines:?}");
-    assert_eq!(lines[1].0, bracket, "the second line starts at the bracket: {lines:?}");
+    assert_eq!(
+        lines[1].0, bracket,
+        "the second line starts at the bracket: {lines:?}"
+    );
 }
 
 /// #332: a rotated floating shape keeps text clear of its rotated bounds (it reaches further at
@@ -7057,41 +11697,50 @@ fn rotated_float_wraps_around_its_rotated_bounds() {
             rot,
             ..Default::default()
         };
-        let shape = InlineObject::Shape {
+        let shape = ew_doc::shape::Legacy {
             kind: ew_doc::para::ShapeKind::Rectangle,
-            w: 144.0,
-            h: 40.0,
-            fill: None,
-            stroke: None,
             stroke_width: 1.0,
-            float,
-            story: None,
-            freeform: None,
-            effects: Default::default(),
-            extra: Default::default(),
-        };
-        d.insert_object(&Pos::body(0, 0), shape, &Default::default()).unwrap();
+            ..Default::default()
+        }
+        .into_object(144.0, 40.0, float, None);
+        d.insert_object(&Pos::body(0, 0), shape, &Default::default())
+            .unwrap();
         let l = layout(&d, &mut LayoutCache::new(), &LayoutOptions::default());
         let p = &l.pages[0];
-        let Some(Placed::Lines { para, .. }) = p.items.iter().find(|i| matches!(i, Placed::Lines { .. })) else { panic!() };
+        let Some(Placed::Lines { para, .. }) =
+            p.items.iter().find(|i| matches!(i, Placed::Lines { .. }))
+        else {
+            panic!()
+        };
         // The widest indent of a line beside the shape.
         let left = para.lines.iter().map(|l| l.left).fold(0.0f32, f32::max);
         let hit = l.object(&Pos::body(0, 0), 0).unwrap();
-        let drawn = crate::display::page_display(&d, p, &Default::default()).iter().any(|d| matches!(d, crate::display::Draw::Rotated { .. }));
+        let drawn = crate::display::page_display(&d, p, &Default::default())
+            .iter()
+            .any(|d| matches!(d, crate::display::Draw::Rotated { .. }));
         (left, hit, drawn, l)
     };
     let (flat, frame, flat_drawn, _) = place(0.0);
     let (turned, hit, drawn, l) = place(30.0);
     // 144 × 40 turned 30° is 144.7 wide: 0.36 pt further out on each side, the centre kept.
     let bounds = hit.bounds();
-    assert!((bounds.w - (144.0 * 30f32.to_radians().cos() + 40.0 * 0.5)).abs() < 0.01, "{bounds:?}");
+    assert!(
+        (bounds.w - (144.0 * 30f32.to_radians().cos() + 40.0 * 0.5)).abs() < 0.01,
+        "{bounds:?}"
+    );
     assert_eq!(hit.rect, frame.rect);
-    assert!(turned > flat && turned >= bounds.right() - hit.origin.x, "{flat} → {turned} ({bounds:?})");
+    assert!(
+        turned > flat && turned >= bounds.right() - hit.origin.x,
+        "{flat} → {turned} ({bounds:?})"
+    );
     assert!(drawn && !flat_drawn);
     // Its frame's top-right corner turns away from where it was: no longer on the shape.
     let r = hit.rect;
     assert!(l.object_at(0, r.right() - 2.0, r.y + 2.0, 0.0).is_none());
-    assert!(l.object_at(0, r.x + r.w / 2.0, r.y + r.h / 2.0, 0.0).is_some());
+    assert!(
+        l.object_at(0, r.x + r.w / 2.0, r.y + r.h / 2.0, 0.0)
+            .is_some()
+    );
 }
 
 /// #332: a group turns as a whole: each member's centre is carried round the group's centre and
@@ -7102,32 +11751,62 @@ fn rotated_float_wraps_around_its_rotated_bounds() {
 fn rotated_group_turns_its_members_and_their_shadows() {
     use ew_doc::effects::{Shadow, ShapeEffects};
     use ew_doc::para::{Anchor, Float, GroupChild, ShapeKind, Wrap};
-    let member = |rot_with_shape: bool, rot: f32| InlineObject::Shape {
-        kind: ShapeKind::Rectangle,
-        w: 60.0,
-        h: 40.0,
-        fill: Some(Fill::solid(ew_doc::props::Rgb(1, 2, 3))),
-        stroke: None,
-        stroke_width: 0.0,
-        float: Float { rot, ..Default::default() },
-        story: None,
-        freeform: None,
-        effects: ShapeEffects { shadow: Some(Shadow { angle: 0.0, rot_with_shape, ..Default::default() }), ..Default::default() },
-        extra: Default::default(),
+    let member = |rot_with_shape: bool, rot: f32| {
+        ew_doc::shape::Legacy {
+            kind: ShapeKind::Rectangle,
+            fill: Some(Fill::solid(ew_doc::props::Rgb(1, 2, 3))),
+            effects: ShapeEffects {
+                shadow: Some(Shadow {
+                    angle: 0.0,
+                    rot_with_shape,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+        .into_object(
+            60.0,
+            40.0,
+            Float {
+                rot,
+                ..Default::default()
+            },
+            None,
+        )
     };
-    let float =
-        Float { wrap: Wrap::InFrontOfText, h_rel: Anchor::Column, v_rel: Anchor::Paragraph, x: 100.0, y: 100.0, rot: 90.0, ..Default::default() };
+    let float = Float {
+        wrap: Wrap::InFrontOfText,
+        h_rel: Anchor::Column,
+        v_rel: Anchor::Paragraph,
+        x: 100.0,
+        y: 100.0,
+        rot: 90.0,
+        ..Default::default()
+    };
     let group = InlineObject::Group {
         w: 120.0,
         h: 40.0,
         float,
         ch_w: 120.0,
         ch_h: 40.0,
-        children: vec![GroupChild { x: 0.0, y: 0.0, obj: member(false, 0.0) }, GroupChild { x: 60.0, y: 0.0, obj: member(true, 10.0) }],
+        children: vec![
+            GroupChild {
+                x: 0.0,
+                y: 0.0,
+                obj: member(false, 0.0),
+            },
+            GroupChild {
+                x: 60.0,
+                y: 0.0,
+                obj: member(true, 10.0),
+            },
+        ],
         canvas: None,
     };
     let mut d = Document::from_text("Text under the group.");
-    d.insert_object(&Pos::body(0, 0), group, &Default::default()).unwrap();
+    d.insert_object(&Pos::body(0, 0), group, &Default::default())
+        .unwrap();
     let l = lay(&d);
     let p = &l.pages[0];
     let hit = l.object(&Pos::body(0, 0), 0).unwrap();
@@ -7135,12 +11814,24 @@ fn rotated_group_turns_its_members_and_their_shadows() {
     let (cx, cy) = (g.x + g.w / 2.0, g.y + g.h / 2.0);
     assert_eq!(hit.spin.deg, 90.0);
     // Turned a quarter clockwise, the left member is now above the centre, the right one below.
-    let shapes: Vec<(Rect, Spin)> =
-        p.items.iter().filter_map(|i| if let Placed::Shape { rect, spin, .. } = i { Some((*rect, *spin)) } else { None }).collect();
+    let shapes: Vec<(Rect, Spin)> = p
+        .items
+        .iter()
+        .filter_map(|i| {
+            if let Placed::Shape { rect, spin, .. } = i {
+                Some((*rect, *spin))
+            } else {
+                None
+            }
+        })
+        .collect();
     assert_eq!(shapes.len(), 2, "{shapes:?}");
     let centre = |r: Rect| (r.x + r.w / 2.0, r.y + r.h / 2.0);
     let near = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 0.01 && (a.1 - b.1).abs() < 0.01;
-    assert!(near(centre(shapes[0].0), (cx, cy - 30.0)), "{shapes:?} about ({cx}, {cy})");
+    assert!(
+        near(centre(shapes[0].0), (cx, cy - 30.0)),
+        "{shapes:?} about ({cx}, {cy})"
+    );
     assert!(near(centre(shapes[1].0), (cx, cy + 30.0)), "{shapes:?}");
     assert_eq!((shapes[0].1.deg, shapes[1].1.deg), (90.0, 100.0));
     // Drawn turned: the page-fixed shadow still falls to the right on the page (270° in the
@@ -7156,7 +11847,10 @@ fn rotated_group_turns_its_members_and_their_shadows() {
         })
         .collect();
     assert_eq!(shadows.len(), 2, "{shadows:?}");
-    assert!((shadows[0] - 270.0).abs() < 0.01 && shadows[1].abs() < 0.01, "{shadows:?}");
+    assert!(
+        (shadows[0] - 270.0).abs() < 0.01 && shadows[1].abs() < 0.01,
+        "{shadows:?}"
+    );
     // Grabbed on the turned group: its frame's left end is empty now, above the centre isn't.
     assert!(l.object_at(0, g.x + 5.0, cy, 0.0).is_none());
     assert!(l.object_at(0, cx, cy - 50.0, 0.0).is_some());
@@ -7167,7 +11861,13 @@ fn note_pieces(l: &DocLayout, id: u32) -> Vec<(usize, usize, usize, f32)> {
     let mut v = Vec::new();
     for (pi, p) in l.pages.iter().enumerate() {
         for it in &p.items {
-            if let Placed::Lines { story: StoryRef::Part(s), l0, l1, y, .. } = it
+            if let Placed::Lines {
+                story: StoryRef::Part(s),
+                l0,
+                l1,
+                y,
+                ..
+            } = it
                 && *s == id
             {
                 v.push((pi, *l0, *l1, *y));
@@ -7182,14 +11882,24 @@ fn rules_below(l: &DocLayout, pi: usize, y: f32) -> Vec<f32> {
     l.pages[pi]
         .items
         .iter()
-        .filter_map(|it| if let Placed::Rule { x0, y0, x1, y1, .. } = it { (*y0 == *y1 && *y0 > y).then_some(x1 - x0) } else { None })
+        .filter_map(|it| {
+            if let Placed::Rule { x0, y0, x1, y1, .. } = it {
+                (*y0 == *y1 && *y0 > y).then_some(x1 - x0)
+            } else {
+                None
+            }
+        })
         .collect()
 }
 
 #[test]
 fn long_footnotes_continue_on_the_next_page() {
     let mut d = Document::from_text(&"Body text line.\n".repeat(16));
-    let long = footnote(&mut d, &Pos::body(4, 4), &"A long footnote that runs on and on. ".repeat(100));
+    let long = footnote(
+        &mut d,
+        &Pos::body(4, 4),
+        &"A long footnote that runs on and on. ".repeat(100),
+    );
     let own = footnote(&mut d, &Pos::body(14, 4), "The second page's own note.");
     let l = lay(&d);
     let refs = l.caret(&Pos::body(4, 4)).unwrap();
@@ -7205,7 +11915,18 @@ fn long_footnotes_continue_on_the_next_page() {
     let para = l.pages[0]
         .items
         .iter()
-        .find_map(|it| if let Placed::Lines { story: StoryRef::Part(s), para, .. } = it { (*s == long).then(|| para.lines.len()) } else { None })
+        .find_map(|it| {
+            if let Placed::Lines {
+                story: StoryRef::Part(s),
+                para,
+                ..
+            } = it
+            {
+                (*s == long).then(|| para.lines.len())
+            } else {
+                None
+            }
+        })
         .unwrap();
     assert_eq!(lines, para);
     // Page 1: the note fills the space under the text, which ends above it.
@@ -7213,27 +11934,54 @@ fn long_footnotes_continue_on_the_next_page() {
         l.pages[pi]
             .items
             .iter()
-            .filter_map(
-                |it| if let Placed::Lines { story: StoryRef::Body, y, para, l0, l1, .. } = it { item_bottom(*y, para, *l0, *l1) } else { None },
-            )
+            .filter_map(|it| {
+                if let Placed::Lines {
+                    story: StoryRef::Body,
+                    y,
+                    para,
+                    l0,
+                    l1,
+                    ..
+                } = it
+                {
+                    item_bottom(*y, para, *l0, *l1)
+                } else {
+                    None
+                }
+            })
             .fold(0.0f32, f32::max)
     };
     assert!(body_bottom(0) <= p0.3, "{} {}", body_bottom(0), p0.3);
-    assert_eq!(rules_below(&l, 0, body_bottom(0)), vec![144.0], "a normal separator on page 1");
+    assert_eq!(
+        rules_below(&l, 0, body_bottom(0)),
+        vec![144.0],
+        "a normal separator on page 1"
+    );
     // Page 2: the continuation separator spans the text width, the rest of the long note comes
     // first and the page's own note follows it.
     assert!(body_bottom(1) <= p1.3, "{} {}", body_bottom(1), p1.3);
-    assert_eq!(rules_below(&l, 1, body_bottom(1)), vec![468.0], "continuation separator");
+    assert_eq!(
+        rules_below(&l, 1, body_bottom(1)),
+        vec![468.0],
+        "continuation separator"
+    );
     let own_ref = l.caret(&Pos::body(14, 4)).unwrap();
     let own_note = l.caret(&d.start_of(StoryRef::Part(own))).unwrap();
     assert_eq!((own_ref.page, own_note.page), (1, 1));
-    assert!(own_note.top > p1.3, "own note after the continued one: {own_note:?} {p1:?}");
+    assert!(
+        own_note.top > p1.3,
+        "own note after the continued one: {own_note:?} {p1:?}"
+    );
 }
 
 #[test]
 fn short_footnotes_stay_whole() {
     let mut d = Document::from_text(&"Body text line.\n".repeat(60));
-    let id = footnote(&mut d, &Pos::body(10, 4), "A short note, two lines long. ".repeat(4).as_str());
+    let id = footnote(
+        &mut d,
+        &Pos::body(10, 4),
+        "A short note, two lines long. ".repeat(4).as_str(),
+    );
     let l = lay(&d);
     let pieces = note_pieces(&l, id);
     assert_eq!(pieces.len(), 1, "{pieces:?}");
@@ -7244,28 +11992,72 @@ fn short_footnotes_stay_whole() {
 fn footnote_longer_than_pages_ends() {
     // A note several pages long after a one-line body: it continues on pages of its own.
     let mut d = Document::from_text("Body");
-    let id = footnote(&mut d, &Pos::body(0, 4), &"Words in a very long note. ".repeat(1500));
+    let id = footnote(
+        &mut d,
+        &Pos::body(0, 4),
+        &"Words in a very long note. ".repeat(1500),
+    );
     let l = lay(&d);
     let pieces = note_pieces(&l, id);
-    assert!(pieces.len() >= 3 && l.pages.len() == pieces.len(), "{} pages, {pieces:?}", l.pages.len());
-    assert!(pieces.windows(2).all(|w| w[0].2 == w[1].1 && w[1].0 == w[0].0 + 1), "{pieces:?}");
+    assert!(
+        pieces.len() >= 3 && l.pages.len() == pieces.len(),
+        "{} pages, {pieces:?}",
+        l.pages.len()
+    );
+    assert!(
+        pieces
+            .windows(2)
+            .all(|w| w[0].2 == w[1].1 && w[1].0 == w[0].0 + 1),
+        "{pieces:?}"
+    );
 }
 
 /// A comment by `author` saying `text` on body paragraph `para`, bytes `a..b`; its id.
-fn comment_on(d: &mut Document, para: usize, a: usize, b: usize, author: &str, text: &str, parent: Option<u32>) -> u32 {
-    let part = d.add_part(ew_doc::PartKind::Comment, vec![ew_doc::para_block(Paragraph::with_text(text, CharProps::default()))]);
+fn comment_on(
+    d: &mut Document,
+    para: usize,
+    a: usize,
+    b: usize,
+    author: &str,
+    text: &str,
+    parent: Option<u32>,
+) -> u32 {
+    let part = d.add_part(
+        ew_doc::PartKind::Comment,
+        vec![ew_doc::para_block(Paragraph::with_text(
+            text,
+            CharProps::default(),
+        ))],
+    );
     let id = d.comments.keys().next_back().map_or(0, |k| k + 1);
-    d.comments.insert(id, ew_doc::Comment { author: author.into(), part, parent, ..Default::default() });
+    d.comments.insert(
+        id,
+        ew_doc::Comment {
+            author: author.into(),
+            part,
+            parent,
+            ..Default::default()
+        },
+    );
     if parent.is_none() {
         let p = CharProps::default();
-        d.insert_object(&Pos::body(para, b), InlineObject::CommentEnd { id }, &p).unwrap();
-        d.insert_object(&Pos::body(para, a), InlineObject::CommentStart { id }, &p).unwrap();
+        d.insert_object(&Pos::body(para, b), InlineObject::CommentEnd { id }, &p)
+            .unwrap();
+        d.insert_object(&Pos::body(para, a), InlineObject::CommentStart { id }, &p)
+            .unwrap();
     }
     id
 }
 
 fn balloon_layout(d: &Document) -> DocLayout {
-    layout(d, &mut LayoutCache::new(), &LayoutOptions { comment_balloons: true, ..Default::default() })
+    layout(
+        d,
+        &mut LayoutCache::new(),
+        &LayoutOptions {
+            comment_balloons: true,
+            ..Default::default()
+        },
+    )
 }
 
 /// The comment text lines placed on page `pi` (story, top-left).
@@ -7274,7 +12066,12 @@ fn comment_lines(l: &DocLayout, pi: usize) -> Vec<(StoryRef, f32, f32)> {
         .items
         .iter()
         .filter_map(|it| match it {
-            Placed::Lines { story: s @ StoryRef::Part(_), x, y, .. } => Some((*s, *x, *y)),
+            Placed::Lines {
+                story: s @ StoryRef::Part(_),
+                x,
+                y,
+                ..
+            } => Some((*s, *x, *y)),
             _ => None,
         })
         .collect()
@@ -7284,7 +12081,8 @@ fn comment_lines(l: &DocLayout, pi: usize) -> Vec<(StoryRef, f32, f32)> {
 /// reply are laid out there beside the line they comment on.
 #[test]
 fn comment_balloons_widen_pages_beside_their_anchors() {
-    let mut d = Document::from_text("Intro line.\nThe quarterly figures look strong.\nClosing line.");
+    let mut d =
+        Document::from_text("Intro line.\nThe quarterly figures look strong.\nClosing line.");
     let id = comment_on(&mut d, 1, 4, 13, "Ada Reviewer", "Check the totals", None);
     comment_on(&mut d, 0, 0, 0, "Ben Editor", "Totals checked", Some(id));
     let plain = lay(&d);
@@ -7298,10 +12096,16 @@ fn comment_balloons_widen_pages_beside_their_anchors() {
     let lines = comment_lines(&l, 0);
     assert_eq!(lines.len(), 4, "{lines:?}");
     assert!(lines.iter().all(|(_, x, _)| *x > pw && *x < w), "{lines:?}");
-    assert!(lines.windows(2).all(|p| p[0].2 < p[1].2), "stacked top to bottom: {lines:?}");
+    assert!(
+        lines.windows(2).all(|p| p[0].2 < p[1].2),
+        "stacked top to bottom: {lines:?}"
+    );
     // The card sits by the commented line.
     let anchor = l.caret(&Pos::body(1, 5)).unwrap();
-    assert!((lines[0].2 - anchor.top).abs() < 30.0, "{lines:?} vs {anchor:?}");
+    assert!(
+        (lines[0].2 - anchor.top).abs() < 30.0,
+        "{lines:?} vs {anchor:?}"
+    );
     // The body is laid out exactly as without balloons.
     assert_eq!(lines_of(&plain), lines_of(&l) - 4);
     // The leader starts at the anchor.
@@ -7317,7 +12121,12 @@ fn no_balloons_without_anchored_comments() {
     // A web view never gets a markup area.
     let mut d = Document::from_text("Hello there.");
     comment_on(&mut d, 0, 0, 5, "A", "x", None);
-    let opts = LayoutOptions { view: ViewMode::Web, web_width: 500.0, comment_balloons: true, ..Default::default() };
+    let opts = LayoutOptions {
+        view: ViewMode::Web,
+        web_width: 500.0,
+        comment_balloons: true,
+        ..Default::default()
+    };
     let l = layout(&d, &mut LayoutCache::new(), &opts);
     assert_eq!(l.pages[0].markup, 0.0);
 }
@@ -7329,7 +12138,15 @@ fn comment_balloons_survive_hostile_comments() {
     let mut d = Document::from_text(&"Commented words here. ".repeat(20));
     let mut ids = Vec::new();
     for i in 0..120 {
-        ids.push(comment_on(&mut d, 0, 0, 9, &format!("Author {i}"), &"A long remark that wraps over lines. ".repeat(4), None));
+        ids.push(comment_on(
+            &mut d,
+            0,
+            0,
+            9,
+            &format!("Author {i}"),
+            &"A long remark that wraps over lines. ".repeat(4),
+            None,
+        ));
     }
     // A reply cycle and a comment whose text part is gone.
     let a = comment_on(&mut d, 0, 0, 0, "R", "one", Some(ids[0]));
@@ -7351,29 +12168,41 @@ fn comment_balloons_survive_hostile_comments() {
 
 /// The first paragraph's lines on page one: (top, bottom, left, right), relative to its column.
 fn line_spans(l: &DocLayout) -> Vec<(f32, f32, f32, f32)> {
-    let Some(Placed::Lines { para, .. }) = l.pages[0].items.iter().find(|i| matches!(i, Placed::Lines { .. })) else { return Vec::new() };
-    para.lines.iter().map(|ln| (ln.top, ln.top + ln.height, ln.left, ln.right)).collect()
+    let Some(Placed::Lines { para, .. }) = l.pages[0]
+        .items
+        .iter()
+        .find(|i| matches!(i, Placed::Lines { .. }))
+    else {
+        return Vec::new();
+    };
+    para.lines
+        .iter()
+        .map(|ln| (ln.top, ln.top + ln.height, ln.left, ln.right))
+        .collect()
 }
 
 /// A shape floating at the column's top-left with `wrap`, beside a long paragraph.
-fn wrapped_shape_doc(kind: ew_doc::para::ShapeKind, w: f32, h: f32, float: ew_doc::para::Float) -> Document {
+fn wrapped_shape_doc(
+    kind: ew_doc::para::ShapeKind,
+    w: f32,
+    h: f32,
+    float: ew_doc::para::Float,
+) -> Document {
     let mut d = Document::from_text(&"Words flow around the shape here. ".repeat(40));
-    let float =
-        ew_doc::para::Float { h_rel: ew_doc::para::Anchor::Column, v_rel: ew_doc::para::Anchor::Paragraph, dist: 9.0, ..float };
-    let shape = InlineObject::Shape {
-        kind,
-        w,
-        h,
-        fill: None,
-        stroke: None,
-        stroke_width: 1.0,
-        float,
-        story: None,
-        effects: Default::default(),
-        freeform: None,
-        extra: Default::default(),
+    let float = ew_doc::para::Float {
+        h_rel: ew_doc::para::Anchor::Column,
+        v_rel: ew_doc::para::Anchor::Paragraph,
+        dist: 9.0,
+        ..float
     };
-    d.insert_object(&Pos::body(0, 0), shape, &Default::default()).unwrap();
+    let shape = ew_doc::shape::Legacy {
+        kind,
+        stroke_width: 1.0,
+        ..Default::default()
+    }
+    .into_object(w, h, float, None);
+    d.insert_object(&Pos::body(0, 0), shape, &Default::default())
+        .unwrap();
     d
 }
 
@@ -7381,13 +12210,31 @@ fn wrapped_shape_doc(kind: ew_doc::para::ShapeKind, w: f32, h: f32, float: ew_do
 fn tight_wrap_follows_an_ellipse() {
     use ew_doc::para::{Float, ShapeKind, Wrap};
     let spans = |wrap| {
-        let mut d = wrapped_shape_doc(ShapeKind::Ellipse, 160.0, 160.0, Float { wrap, ..Default::default() });
+        let mut d = wrapped_shape_doc(
+            ShapeKind::Ellipse,
+            160.0,
+            160.0,
+            Float {
+                wrap,
+                ..Default::default()
+            },
+        );
         d.styles_mut().default_chr.font = Some(WRAP_TEST_FONT.into());
         line_spans(&lay(&d))
     };
-    let (square, tight, through) = (spans(Wrap::Square), spans(Wrap::Tight), spans(Wrap::Through));
+    let (square, tight, through) = (
+        spans(Wrap::Square),
+        spans(Wrap::Tight),
+        spans(Wrap::Through),
+    );
     // Square: every line beside the shape starts past its frame and distance from text.
-    assert!(square.iter().filter(|l| l.0 < 160.0).all(|l| l.2 >= 169.0 - 0.01), "{square:?}");
+    assert!(
+        square
+            .iter()
+            .filter(|l| l.0 < 160.0)
+            .all(|l| l.2 >= 169.0 - 0.01),
+        "{square:?}"
+    );
     // Tight: no line runs into the ellipse (a 160pt circle at 80, 80) or its distance from text.
     // Where a line from `top` to `bottom` meets the circle plus that distance: (left, right) edges.
     let contour = |top: f32, bottom: f32| {
@@ -7403,19 +12250,131 @@ fn tight_wrap_follows_an_ellipse() {
     };
     for &(top, bottom, left, right) in tight.iter().filter(|l| l.0 < 160.0) {
         let (a, b) = contour(top, bottom);
-        assert!(right <= a + 1.5 || left >= b - 1.5, "line {top}..{bottom} at {left}..{right} runs into {a}..{b}: {tight:?}");
+        assert!(
+            right <= a + 1.5 || left >= b - 1.5,
+            "line {top}..{bottom} at {left}..{right} runs into {a}..{b}: {tight:?}"
+        );
     }
     // Lines near the ellipse's top and bottom start at the curve, well inside its frame; beside
     // the middle they don't. Measured against each line's own contour edge, so the check holds
     // with the explicit test font, independent of installed system fonts.
-    let line = |pred: &dyn Fn(f32) -> bool| *tight.iter().find(|l| pred(l.0) && l.2 > 60.0).unwrap();
-    for (what, l) in [("first line", line(&|top| top < 1.0)), ("near the bottom", line(&|top| top > 140.0 && top < 160.0))] {
+    let line =
+        |pred: &dyn Fn(f32) -> bool| *tight.iter().find(|l| pred(l.0) && l.2 > 60.0).unwrap();
+    for (what, l) in [
+        ("first line", line(&|top| top < 1.0)),
+        ("near the bottom", line(&|top| top > 140.0 && top < 160.0)),
+    ] {
         let edge = contour(l.0, l.1).1;
-        assert!(l.2 <= edge + 3.0 && l.2 < 169.0 - 10.0, "{what} hugs the curve at {edge}: {l:?} in {tight:?}");
+        assert!(
+            l.2 <= edge + 3.0 && l.2 < 169.0 - 10.0,
+            "{what} hugs the curve at {edge}: {l:?} in {tight:?}"
+        );
     }
-    assert!(line(&|top| top > 65.0 && top < 80.0).2 >= 160.0, "beside the widest part: {tight:?}");
+    assert!(
+        line(&|top| top > 65.0 && top < 80.0).2 >= 160.0,
+        "beside the widest part: {tight:?}"
+    );
     // A convex shape has no gaps for Through to use: it wraps as Tight.
     assert_eq!(through, tight);
+}
+
+/// How far a polygon of `pts` (points in the shape's frame) reaches left and right between `top` and `bottom`, widened by
+/// `dist` on each side; `None` where it does not reach that band.
+fn polygon_contour(pts: &[(f32, f32)], top: f32, bottom: f32, dist: f32) -> Option<(f32, f32)> {
+    let mut reach: Option<(f32, f32)> = None;
+    for (i, &a) in pts.iter().enumerate() {
+        let b = pts[(i + 1) % pts.len()];
+        let (y0, y1) = (a.1.min(b.1).max(top), a.1.max(b.1).min(bottom));
+        if y0 > y1 {
+            continue;
+        }
+        let x_at = |y: f32| {
+            if (b.1 - a.1).abs() < 1e-6 {
+                [a.0, b.0]
+            } else {
+                let x = a.0 + (b.0 - a.0) * (y - a.1) / (b.1 - a.1);
+                [x, x]
+            }
+        };
+        for x in x_at(y0).into_iter().chain(x_at(y1)) {
+            reach = Some(reach.map_or((x, x), |(l, r)| (l.min(x), r.max(x))));
+        }
+    }
+    reach.map(|(l, r)| (l - dist, r + dist))
+}
+
+/// Text wrapped tight round a five-point star and round a right arrow thicker than it is long follows the figures their
+/// preset definitions draw: no line beside the shape runs into the outline or its distance from text, and the lines beside
+/// the star's lower points and beside the arrow's head come up to the outline.
+#[test]
+fn tight_wrap_follows_a_star_and_a_right_arrow_as_their_definitions_draw_them() {
+    use ew_doc::para::{Float, ShapeKind, Wrap};
+    // `star5` at its defaults in a 300 pt square: the regular star with inner ratio 0.38196 stretched to its box.
+    let star: Vec<(f32, f32)> = [
+        (0.0, 0.381_966),
+        (0.381_966, 0.381_966),
+        (0.5, 0.0),
+        (0.618_034, 0.381_966),
+        (1.0, 0.381_966),
+        (0.690_983, 0.618_034),
+        (0.809_017, 1.0),
+        (0.5, 0.763_932),
+        (0.190_983, 1.0),
+        (0.309_017, 0.618_034),
+    ]
+    .iter()
+    .map(|(x, y)| (x * 300.0, y * 300.0))
+    .collect();
+    // `rightArrow` at its defaults, 100 pt long and 200 pt thick: the shaft half the thickness, the head half the shorter
+    // side long.
+    let arrow = vec![
+        (0.0, 50.0),
+        (50.0, 50.0),
+        (50.0, 0.0),
+        (100.0, 100.0),
+        (50.0, 200.0),
+        (50.0, 150.0),
+        (0.0, 150.0),
+    ];
+    for (kind, (w, h), outline, near) in [
+        (ShapeKind::Star, (300.0, 300.0), star, 272.0..300.0),
+        (ShapeKind::Arrow, (100.0, 200.0), arrow, 0.0..1.0),
+    ] {
+        let mut d = wrapped_shape_doc(
+            kind,
+            w,
+            h,
+            Float {
+                wrap: Wrap::Tight,
+                ..Default::default()
+            },
+        );
+        d.styles_mut().default_chr.font = Some(WRAP_TEST_FONT.into());
+        let lines: Vec<_> = line_spans(&lay(&d))
+            .into_iter()
+            .filter(|l| l.0 < h)
+            .collect();
+        for &(top, bottom, left, right) in &lines {
+            if let Some((a, b)) = polygon_contour(&outline, top, bottom, 9.0) {
+                assert!(
+                    right <= a + 1.5 || left >= b - 1.5,
+                    "{kind:?}: line {top}..{bottom} at {left}..{right} runs into {a}..{b}: {lines:?}"
+                );
+            }
+        }
+        let gaps: Vec<f32> = lines
+            .iter()
+            .filter(|l| near.contains(&l.0))
+            .filter_map(|&(top, bottom, left, _)| {
+                let (_, b) = polygon_contour(&outline, top, bottom, 9.0)?;
+                (left >= b - 1.5).then_some(left - b)
+            })
+            .collect();
+        assert!(
+            !gaps.is_empty() && gaps.iter().all(|g| *g <= 3.0),
+            "{kind:?}: lines beside the outline come up to it: {gaps:?} in {lines:?}"
+        );
+    }
 }
 
 #[test]
@@ -7423,12 +12382,27 @@ fn contour_wrap_turns_with_the_object() {
     use ew_doc::para::{Float, ShapeKind, Wrap};
     use ew_doc::wrap::WrapPolygon;
     // A wrap polygon covering the left half of a 200 × 100 frame.
-    let poly = WrapPolygon::new(true, [(0, 0), (10_800, 0), (10_800, 21_600), (0, 21_600)]).map(Arc::new);
+    let poly =
+        WrapPolygon::new(true, [(0, 0), (10_800, 0), (10_800, 21_600), (0, 21_600)]).map(Arc::new);
     // Where text goes on the first row: (left, right) of each line there.
     let first_row = |wrap: Wrap, rot: f32, flip_h: bool| {
-        let f = Float { wrap, rot, flip_h, wrap_polygon: poly.clone(), ..Default::default() };
-        let l = line_spans(&lay(&wrapped_shape_doc(ShapeKind::Rectangle, 200.0, 100.0, f)));
-        l.iter().filter(|s| s.0 < 1.0).map(|s| (s.2.round(), s.3.round())).collect::<Vec<_>>()
+        let f = Float {
+            wrap,
+            rot,
+            flip_h,
+            wrap_polygon: poly.clone(),
+            ..Default::default()
+        };
+        let l = line_spans(&lay(&wrapped_shape_doc(
+            ShapeKind::Rectangle,
+            200.0,
+            100.0,
+            f,
+        )));
+        l.iter()
+            .filter(|s| s.0 < 1.0)
+            .map(|s| (s.2.round(), s.3.round()))
+            .collect::<Vec<_>>()
     };
     // Unturned, text comes up to the polygon (half the frame) plus the distance from text.
     assert_eq!(first_row(Wrap::Tight, 0.0, false)[0].0, 109.0);
@@ -7436,7 +12410,11 @@ fn contour_wrap_turns_with_the_object() {
     // its left and past the frame.
     for (rot, flip) in [(180.0, false), (0.0, true)] {
         let row = first_row(Wrap::Tight, rot, flip);
-        assert_eq!((row[0].0, row[0].1, row[1].0), (0.0, 91.0, 209.0), "{rot} {flip}");
+        assert_eq!(
+            (row[0].0, row[0].1, row[1].0),
+            (0.0, 91.0, 209.0),
+            "{rot} {flip}"
+        );
     }
     // Square wrapping ignores the polygon.
     assert_eq!(first_row(Wrap::Square, 0.0, false)[0].0, 209.0);
@@ -7450,53 +12428,114 @@ fn enclosed_characters_draw_a_shape_around_the_text() {
     use ew_doc::eq::{EncloseShape, EncloseStyle, Enclosure};
     let draw = |shape: EncloseShape, style: EncloseStyle| {
         let mut d = Document::from_text("a  b");
-        let e = Enclosure { shape, style, text: "A".into() };
+        let e = Enclosure {
+            shape,
+            style,
+            text: "A".into(),
+        };
         d.insert_object(
             &Pos::body(0, 2),
-            InlineObject::Field { instr: e.instr(), result: "A".into(), locked: false, dirty: false, code: false, form: String::new() },
+            InlineObject::Field {
+                instr: e.instr(),
+                result: "A".into(),
+                locked: false,
+                dirty: false,
+                code: false,
+                form: String::new(),
+            },
             &Default::default(),
         )
         .unwrap();
         let l = lay(&d);
         let items = display::page_display(&d, &l.pages[0], &Default::default());
-        let shape = items
-            .iter()
-            .find_map(|i| if let display::Draw::Shape { rect, kind, stroke, .. } = i { Some((*rect, *kind, stroke.is_some())) } else { None });
+        let shape = items.iter().find_map(|i| {
+            if let display::Draw::Shape {
+                rect, kind, stroke, ..
+            } = i
+            {
+                Some((*rect, *kind, stroke.is_some()))
+            } else {
+                None
+            }
+        });
         // Each glyph's character, size and x.
         let mut chars = Vec::new();
         for i in &items {
-            if let display::Draw::Glyphs { text, size, glyphs, ranges, .. } = i {
+            if let display::Draw::Glyphs {
+                text,
+                size,
+                glyphs,
+                ranges,
+                ..
+            } = i
+            {
                 for (g, r) in glyphs.iter().zip(ranges) {
                     chars.push((text.get(r.clone()).unwrap_or("").to_string(), *size, g.1));
                 }
             }
         }
-        let at = |c: &str| chars.iter().find(|x| x.0 == c).map(|x| (x.1, x.2)).unwrap_or_else(|| panic!("{c}: {items:?}"));
+        let at = |c: &str| {
+            chars
+                .iter()
+                .find(|x| x.0 == c)
+                .map(|x| (x.1, x.2))
+                .unwrap_or_else(|| panic!("{c}: {items:?}"))
+        };
         (shape.expect("a shape"), at("A"), at("b"))
     };
-    let ((rect, kind, stroked), (size, gx), (base, bx)) = draw(EncloseShape::Circle, EncloseStyle::Shrink);
+    let ((rect, kind, stroked), (size, gx), (base, bx)) =
+        draw(EncloseShape::Circle, EncloseStyle::Shrink);
     assert_eq!(kind, ew_doc::para::ShapeKind::Ellipse);
     assert!(stroked);
     assert!(size < base * 0.8, "the text shrinks: {size} vs {base}");
-    assert!((rect.h - base * 1.05).abs() < 0.1 && (rect.w - rect.h).abs() < 0.1, "{rect:?}");
-    assert!(gx > rect.x && gx < rect.x + rect.w, "the text is inside: {gx} {rect:?}");
-    assert!(bx >= rect.x + rect.w, "the next text follows the shape: {bx} {rect:?}");
-    let ((rect, kind, _), (size, _), (base, _)) = draw(EncloseShape::Diamond, EncloseStyle::Enlarge);
+    assert!(
+        (rect.h - base * 1.05).abs() < 0.1 && (rect.w - rect.h).abs() < 0.1,
+        "{rect:?}"
+    );
+    assert!(
+        gx > rect.x && gx < rect.x + rect.w,
+        "the text is inside: {gx} {rect:?}"
+    );
+    assert!(
+        bx >= rect.x + rect.w,
+        "the next text follows the shape: {bx} {rect:?}"
+    );
+    let ((rect, kind, _), (size, _), (base, _)) =
+        draw(EncloseShape::Diamond, EncloseStyle::Enlarge);
     assert_eq!(kind, ew_doc::para::ShapeKind::Diamond);
-    assert!((size - base).abs() < 0.01 && rect.h > base * 1.5, "the shape grows: {rect:?}");
+    assert!(
+        (size - base).abs() < 0.01 && rect.h > base * 1.5,
+        "the shape grows: {rect:?}"
+    );
 
     // A general overstrike: both arguments at the same place, no shape.
     let mut d = Document::from_text("x");
     d.insert_object(
         &Pos::body(0, 1),
-        InlineObject::Field { instr: "eq \\o(=,/)".into(), result: String::new(), locked: false, dirty: false, code: false, form: String::new() },
+        InlineObject::Field {
+            instr: "eq \\o(=,/)".into(),
+            result: String::new(),
+            locked: false,
+            dirty: false,
+            code: false,
+            form: String::new(),
+        },
         &Default::default(),
     )
     .unwrap();
     let l = lay(&d);
     let items = display::page_display(&d, &l.pages[0], &Default::default());
-    assert!(!items.iter().any(|i| matches!(i, display::Draw::Shape { .. })));
-    assert!(items.iter().any(|i| matches!(i, display::Draw::Glyphs { text, .. } if text.contains("=/"))), "{items:?}");
+    assert!(
+        !items
+            .iter()
+            .any(|i| matches!(i, display::Draw::Shape { .. }))
+    );
+    assert!(
+        items
+            .iter()
+            .any(|i| matches!(i, display::Draw::Glyphs { text, .. } if text.contains("=/"))),
+        "{items:?}"
+    );
 }
 
 #[test]
@@ -7516,23 +12555,53 @@ fn superscript_and_subscript_lines_are_as_tall_as_full_size_text() {
                 position: Some(*position),
                 ..Default::default()
             };
-            p.runs.push(ew_doc::para::Run { len: text.len(), props: props.clone() });
+            p.runs.push(ew_doc::para::Run {
+                len: text.len(),
+                props: props.clone(),
+            });
             p.text.push_str(text);
             p.mark = props;
         }
         let mut d = Document::new();
         d.body = vec![ew_doc::para_block(p)];
         let l = lay(&d);
-        l.pages[0].items.iter().find_map(|it| if let Placed::Lines { para, .. } = it { para.lines.first().map(|x| x.height) } else { None }).unwrap()
+        l.pages[0]
+            .items
+            .iter()
+            .find_map(|it| {
+                if let Placed::Lines { para, .. } = it {
+                    para.lines.first().map(|x| x.height)
+                } else {
+                    None
+                }
+            })
+            .unwrap()
     };
     let plain = height(&[("Hxg", 11.0, VertAlign::Baseline, 0.0)]);
     for va in [VertAlign::Subscript, VertAlign::Superscript] {
-        assert_eq!(height(&[("Hxg ", 11.0, VertAlign::Baseline, 0.0), ("max", 11.0, va, 0.0)]), plain, "{va:?} beside text");
+        assert_eq!(
+            height(&[
+                ("Hxg ", 11.0, VertAlign::Baseline, 0.0),
+                ("max", 11.0, va, 0.0)
+            ]),
+            plain,
+            "{va:?} beside text"
+        );
         assert_eq!(height(&[("Hxg", 11.0, va, 0.0)]), plain, "{va:?} alone");
-        assert_eq!(height(&[("Hxg", 24.0, va, 0.0)]), height(&[("Hxg", 24.0, VertAlign::Baseline, 0.0)]), "24pt {va:?}");
+        assert_eq!(
+            height(&[("Hxg", 24.0, va, 0.0)]),
+            height(&[("Hxg", 24.0, VertAlign::Baseline, 0.0)]),
+            "24pt {va:?}"
+        );
     }
-    let lowered = height(&[("Hxg ", 11.0, VertAlign::Baseline, 0.0), ("max", 11.0, VertAlign::Subscript, -6.0)]);
-    assert!((lowered - plain - 6.0).abs() < 0.01, "lowered {lowered} vs plain {plain}");
+    let lowered = height(&[
+        ("Hxg ", 11.0, VertAlign::Baseline, 0.0),
+        ("max", 11.0, VertAlign::Subscript, -6.0),
+    ]);
+    assert!(
+        (lowered - plain - 6.0).abs() < 0.01,
+        "lowered {lowered} vs plain {plain}"
+    );
 }
 
 #[test]
@@ -7550,16 +12619,34 @@ fn ruby_text_sits_over_its_base_and_the_line_grows_to_fit() {
         lang: String::new(),
         props: Default::default(),
     };
-    d.insert_object(&Pos::body(0, 6), ruby, &Default::default()).unwrap();
+    d.insert_object(&Pos::body(0, 6), ruby, &Default::default())
+        .unwrap();
     let height = |l: &DocLayout| {
-        l.pages[0].items.iter().find_map(|it| if let Placed::Lines { para, .. } = it { para.lines.first().map(|x| x.height) } else { None }).unwrap()
+        l.pages[0]
+            .items
+            .iter()
+            .find_map(|it| {
+                if let Placed::Lines { para, .. } = it {
+                    para.lines.first().map(|x| x.height)
+                } else {
+                    None
+                }
+            })
+            .unwrap()
     };
     let (lp, lr) = (lay(&plain), lay(&d));
-    assert!(height(&lr) > height(&lp) + 3.0, "ruby line {} vs plain {}", height(&lr), height(&lp));
+    assert!(
+        height(&lr) > height(&lp) + 3.0,
+        "ruby line {} vs plain {}",
+        height(&lr),
+        height(&lp)
+    );
     let items = display::page_display(&d, &lr.pages[0], &Default::default());
     let glyphs_of = |want: &str| {
         items.iter().find_map(|i| match i {
-            display::Draw::Glyphs { text, glyphs, size, .. } if text.contains(want) => Some((*size, glyphs.clone())),
+            display::Draw::Glyphs {
+                text, glyphs, size, ..
+            } if text.contains(want) => Some((*size, glyphs.clone())),
             _ => None,
         })
     };
@@ -7571,10 +12658,19 @@ fn ruby_text_sits_over_its_base_and_the_line_grows_to_fit() {
     assert_eq!(size, 6.0);
     assert!((w.2 - over[0].2 - 12.0).abs() < 0.01, "{w:?} {over:?}");
     let slot = lr.caret(&Pos::body(0, 6)).unwrap().x;
-    assert!((over[0].1 - slot).abs() < 0.5 && w.1 > slot + 1.0, "{slot} {w:?} {over:?}");
+    assert!(
+        (over[0].1 - slot).abs() < 0.5 && w.1 > slot + 1.0,
+        "{slot} {w:?} {over:?}"
+    );
     // The plain text reads the base, and the caret steps over the ruby as one character.
-    assert_eq!(d.body[0].as_para().unwrap().plain_text(), "Plain words here");
-    let (a, b) = (lr.caret(&Pos::body(0, 6)).unwrap(), lr.caret(&Pos::body(0, 9)).unwrap());
+    assert_eq!(
+        d.body[0].as_para().unwrap().plain_text(),
+        "Plain words here"
+    );
+    let (a, b) = (
+        lr.caret(&Pos::body(0, 6)).unwrap(),
+        lr.caret(&Pos::body(0, 9)).unwrap(),
+    );
     assert!(b.x - a.x > 30.0, "{a:?} {b:?}");
 }
 
@@ -7585,35 +12681,66 @@ fn wrap_text_keeps_text_on_one_side() {
     use ew_doc::para::{Float, ShapeKind, Wrap, WrapText};
     // A 100pt shape at `x` in the 468pt column; the lines beside it.
     let beside = |kind, wrap, x: f32, side| {
-        let f = Float { wrap, wrap_text: side, x, ..Default::default() };
-        line_spans(&lay(&wrapped_shape_doc(kind, 100.0, 100.0, f))).into_iter().filter(|l| l.0 < 100.0).collect::<Vec<_>>()
+        let f = Float {
+            wrap,
+            wrap_text: side,
+            x,
+            ..Default::default()
+        };
+        line_spans(&lay(&wrapped_shape_doc(kind, 100.0, 100.0, f)))
+            .into_iter()
+            .filter(|l| l.0 < 100.0)
+            .collect::<Vec<_>>()
     };
-    for (kind, wrap) in [(ShapeKind::Rectangle, Wrap::Square), (ShapeKind::Ellipse, Wrap::Tight)] {
+    for (kind, wrap) in [
+        (ShapeKind::Rectangle, Wrap::Square),
+        (ShapeKind::Ellipse, Wrap::Tight),
+    ] {
         let both = beside(kind, wrap, 184.0, WrapText::BothSides);
-        assert!(both.iter().any(|l| l.2 < 1.0) && both.iter().any(|l| l.2 > 200.0), "{both:?}");
+        assert!(
+            both.iter().any(|l| l.2 < 1.0) && both.iter().any(|l| l.2 > 200.0),
+            "{both:?}"
+        );
         let left = beside(kind, wrap, 184.0, WrapText::Left);
         // Nothing right of the object (Tight: lines come up to the outline, short of its middle).
         let mid = if wrap == Wrap::Square { 175.0 } else { 234.0 };
-        assert!(!left.is_empty() && left.iter().all(|l| l.2 < 1.0 && l.3 <= mid + 0.01), "{wrap:?}: {left:?}");
+        assert!(
+            !left.is_empty() && left.iter().all(|l| l.2 < 1.0 && l.3 <= mid + 0.01),
+            "{wrap:?}: {left:?}"
+        );
         let right = beside(kind, wrap, 184.0, WrapText::Right);
         let mid = if wrap == Wrap::Square { 293.0 } else { 234.0 };
-        assert!(!right.is_empty() && right.iter().all(|l| l.2 >= mid - 0.01), "{wrap:?}: {right:?}");
+        assert!(
+            !right.is_empty() && right.iter().all(|l| l.2 >= mid - 0.01),
+            "{wrap:?}: {right:?}"
+        );
     }
     // Nearer the left edge the right side is wider, nearer the right edge the left.
     let near_left = beside(ShapeKind::Rectangle, Wrap::Square, 100.0, WrapText::Largest);
-    assert!(!near_left.is_empty() && near_left.iter().all(|l| l.2 >= 209.0 - 0.01), "{near_left:?}");
+    assert!(
+        !near_left.is_empty() && near_left.iter().all(|l| l.2 >= 209.0 - 0.01),
+        "{near_left:?}"
+    );
     let near_right = beside(ShapeKind::Rectangle, Wrap::Square, 268.0, WrapText::Largest);
-    assert!(!near_right.is_empty() && near_right.iter().all(|l| l.2 < 1.0 && l.3 <= 259.0 + 0.01), "{near_right:?}");
+    assert!(
+        !near_right.is_empty() && near_right.iter().all(|l| l.2 < 1.0 && l.3 <= 259.0 + 0.01),
+        "{near_right:?}"
+    );
 }
 
 #[test]
 fn document_note_separators_and_continuation_notice() {
     let mut d = Document::from_text(&"Body text line.\n".repeat(16));
-    let long = footnote(&mut d, &Pos::body(4, 4), &"A long footnote that runs on and on. ".repeat(100));
+    let long = footnote(
+        &mut d,
+        &Pos::body(4, 4),
+        &"A long footnote that runs on and on. ".repeat(100),
+    );
     let sep = |cont: bool| {
         let mut p = ew_doc::Paragraph::new();
         p.props.space_after = Some(0.0);
-        p.insert_object(0, InlineObject::note_separator(cont), &Default::default()).unwrap();
+        p.insert_object(0, InlineObject::note_separator(cont), &Default::default())
+            .unwrap();
         Some(vec![ew_doc::para_block(p)])
     };
     let mut notice = ew_doc::Paragraph::with_text("(continued)", Default::default());
@@ -7625,7 +12752,10 @@ fn document_note_separators_and_continuation_notice() {
     };
     let l = lay(&d);
     let pieces = note_pieces(&l, long);
-    assert!(pieces.len() >= 2 && (pieces[0].0, pieces[1].0) == (0, 1), "{pieces:?}");
+    assert!(
+        pieces.len() >= 2 && (pieces[0].0, pieces[1].0) == (0, 1),
+        "{pieces:?}"
+    );
     // The document's separators are paragraphs: their lines are drawn across the separator's
     // place, short on page 1 and across the text on page 2.
     let decor = |pi: usize| -> Vec<(f32, f32)> {
@@ -7633,13 +12763,24 @@ fn document_note_separators_and_continuation_notice() {
             .items
             .iter()
             .filter_map(|it| match it {
-                Placed::Lines { story, y, para, l0, l1, .. } if *story == DECOR_STORY => Some((*y, item_bottom(*y, para, *l0, *l1).unwrap())),
+                Placed::Lines {
+                    story,
+                    y,
+                    para,
+                    l0,
+                    l1,
+                    ..
+                } if *story == DECOR_STORY => Some((*y, item_bottom(*y, para, *l0, *l1).unwrap())),
                 _ => None,
             })
             .collect()
     };
     let (d0, d1) = (decor(0), decor(1));
-    assert_eq!((d0.len(), d1.len()), (2, 1), "separator and notice on page 1, continuation separator on page 2");
+    assert_eq!(
+        (d0.len(), d1.len()),
+        (2, 1),
+        "separator and notice on page 1, continuation separator on page 2"
+    );
     assert_eq!(rules_below(&l, 0, 0.0), vec![144.0]);
     assert_eq!(rules_below(&l, 1, 0.0), vec![468.0]);
     // The notice sits right under the part of the note on page 1, inside the page.
@@ -7647,12 +12788,22 @@ fn document_note_separators_and_continuation_notice() {
         .items
         .iter()
         .filter_map(|it| match it {
-            Placed::Lines { story: StoryRef::Part(s), y, para, l0, l1, .. } if *s == long => item_bottom(*y, para, *l0, *l1),
+            Placed::Lines {
+                story: StoryRef::Part(s),
+                y,
+                para,
+                l0,
+                l1,
+                ..
+            } if *s == long => item_bottom(*y, para, *l0, *l1),
             _ => None,
         })
         .fold(0.0f32, f32::max);
     let (ny, nb) = d0[1];
-    assert!((ny - note_bottom).abs() < 0.01, "notice at {ny}, note ends at {note_bottom}");
+    assert!(
+        (ny - note_bottom).abs() < 0.01,
+        "notice at {ny}, note ends at {note_bottom}"
+    );
     assert!(nb <= 720.01, "notice inside the page: {nb}");
     // The separators and notice aren't text anyone clicks into.
     assert_ne!(l.story_at(0, 80.0, ny + 2.0), Some(DECOR_STORY));
@@ -7665,37 +12816,52 @@ fn document_note_separators_and_continuation_notice() {
 fn rotated_canvas_draws_its_clipped_members_inside_the_turn() {
     use crate::display::Draw;
     use ew_doc::para::{Anchor, CanvasStyle, Float, GroupChild, ShapeKind, Wrap};
-    let member = InlineObject::Shape {
+    let member = ew_doc::shape::Legacy {
         kind: ShapeKind::Rectangle,
-        w: 60.0,
-        h: 40.0,
         fill: Some(Fill::solid(ew_doc::props::Rgb(1, 2, 3))),
-        stroke: None,
-        stroke_width: 0.0,
-        float: Float { rot: 10.0, ..Default::default() },
-        story: None,
-        effects: Default::default(),
-        freeform: None,
-        extra: Default::default(),
-    };
+        ..Default::default()
+    }
+    .into_object(
+        60.0,
+        40.0,
+        Float {
+            rot: 10.0,
+            ..Default::default()
+        },
+        None,
+    );
     let canvas = |float: Float| InlineObject::Group {
         w: 200.0,
         h: 100.0,
         float,
         ch_w: 200.0,
         ch_h: 100.0,
-        children: vec![GroupChild { x: 20.0, y: 30.0, obj: member.clone() }],
-        canvas: Some(CanvasStyle { fill: Some(Fill::solid(ew_doc::props::Rgb(0xF0, 0xF4, 0xFF))), stroke: None, stroke_width: 0.0 }),
+        children: vec![GroupChild {
+            x: 20.0,
+            y: 30.0,
+            obj: member.clone(),
+        }],
+        canvas: Some(CanvasStyle {
+            fill: Some(Fill::solid(ew_doc::props::Rgb(0xf0, 0xf4, 0xff))),
+            stroke: None,
+            stroke_width: 0.0,
+        }),
     };
     // Turned draws: (turn, background rect, clip rect, member rect and its own turn).
     let turned = |draws: &[Draw]| -> (Vec<f32>, Vec<Rect>, Vec<(Rect, Vec<(Rect, f32)>)>) {
         let (mut turns, mut bgs, mut clips) = (Vec::new(), Vec::new(), Vec::new());
         for d in draws {
-            let Draw::Rotated { spin, items, .. } = d else { continue };
+            let Draw::Rotated { spin, items, .. } = d else {
+                continue;
+            };
             turns.push(spin.deg);
             for i in items {
                 match i {
-                    Draw::Shape { rect, fill: Some(display::Paint::Solid(c, _)), .. } if c.0 == 0xF0 => bgs.push(*rect),
+                    Draw::Shape {
+                        rect,
+                        fill: Some(display::Paint::Solid(c, _)),
+                        ..
+                    } if c.0 == 0xf0 => bgs.push(*rect),
                     Draw::Clip { rect, items, .. } => {
                         let members = items
                             .iter()
@@ -7717,12 +12883,24 @@ fn rotated_canvas_draws_its_clipped_members_inside_the_turn() {
     };
     for floating in [true, false] {
         let float = if floating {
-            Float { wrap: Wrap::InFrontOfText, h_rel: Anchor::Column, v_rel: Anchor::Paragraph, x: 100.0, y: 100.0, rot: 90.0, ..Default::default() }
+            Float {
+                wrap: Wrap::InFrontOfText,
+                h_rel: Anchor::Column,
+                v_rel: Anchor::Paragraph,
+                x: 100.0,
+                y: 100.0,
+                rot: 90.0,
+                ..Default::default()
+            }
         } else {
-            Float { rot: 90.0, ..Default::default() }
+            Float {
+                rot: 90.0,
+                ..Default::default()
+            }
         };
         let mut d = Document::from_text("Text by the canvas.");
-        d.insert_object(&Pos::body(0, 0), canvas(float), &Default::default()).unwrap();
+        d.insert_object(&Pos::body(0, 0), canvas(float), &Default::default())
+            .unwrap();
         let l = lay(&d);
         let p = &l.pages[0];
         let hit = l.object(&Pos::body(0, 0), 0).unwrap();
@@ -7733,13 +12911,24 @@ fn rotated_canvas_draws_its_clipped_members_inside_the_turn() {
         // Background and clip are the canvas's unturned frame; the member sits in it, unturned
         // but for its own 10°.
         assert_eq!(bgs.len(), 1, "floating {floating}");
-        assert!((bgs[0].x - f.x).abs() < 0.01 && (bgs[0].w - 200.0).abs() < 0.01, "{bgs:?} vs {f:?}");
+        assert!(
+            (bgs[0].x - f.x).abs() < 0.01 && (bgs[0].w - 200.0).abs() < 0.01,
+            "{bgs:?} vs {f:?}"
+        );
         assert_eq!(clips.len(), 1, "floating {floating}");
         let (clip, members) = &clips[0];
-        assert!((clip.x - bgs[0].x).abs() < 0.01 && (clip.y - bgs[0].y).abs() < 0.01 && (clip.h - 100.0).abs() < 0.01, "{clip:?}");
+        assert!(
+            (clip.x - bgs[0].x).abs() < 0.01
+                && (clip.y - bgs[0].y).abs() < 0.01
+                && (clip.h - 100.0).abs() < 0.01,
+            "{clip:?}"
+        );
         assert_eq!(members.len(), 1, "{members:?}");
         let (m, own) = members[0];
-        assert!((m.x - (clip.x + 20.0)).abs() < 0.01 && (m.y - (clip.y + 30.0)).abs() < 0.01, "{m:?} in {clip:?}");
+        assert!(
+            (m.x - (clip.x + 20.0)).abs() < 0.01 && (m.y - (clip.y + 30.0)).abs() < 0.01,
+            "{m:?} in {clip:?}"
+        );
         assert_eq!(own, 10.0);
         if floating {
             // Turned a quarter, the canvas's frame's left end is empty; above its centre isn't.
@@ -7760,21 +12949,34 @@ fn mirror_indents_swap_sides_on_even_pages() {
         p.mirror_indents = Some(true);
     })
     .unwrap();
-    d.format_paragraphs(&last, &last, &|p| p.page_break_before = Some(true)).unwrap();
+    d.format_paragraphs(&last, &last, &|p| p.page_break_before = Some(true))
+        .unwrap();
     let l = lay(&d);
     assert_eq!(l.pages.len(), 2);
     let odd = l.caret(&Pos::body(0, 0)).unwrap();
     let even = l.caret(&last).unwrap();
     assert_eq!(even.page, 1);
-    assert!((odd.x - 144.0).abs() < 0.5, "odd page: inside indent on the left, {odd:?}");
-    assert!((even.x - 72.0).abs() < 0.5, "even page: the left side has the outside indent (0), {even:?}");
+    assert!(
+        (odd.x - 144.0).abs() < 0.5,
+        "odd page: inside indent on the left, {odd:?}"
+    );
+    assert!(
+        (even.x - 72.0).abs() < 0.5,
+        "even page: the left side has the outside indent (0), {even:?}"
+    );
 }
 
 /// Ten short paragraphs in a two-column section (`widths`: unequal columns), then one paragraph
 /// in a one-column section starting `start`.
-fn two_column_section(start: ew_doc::section::SectionStart, widths: Vec<(f32, f32)>) -> Document {
+fn two_column_section(
+    start: ew_doc::section::SectionStart,
+    widths: Vec<(f32, f32)>,
+) -> Document {
     use ew_doc::section::SectionProps;
-    let text: Vec<String> = (0..10).map(|i| format!("Short paragraph {i}")).chain(["After the break".to_string()]).collect();
+    let text: Vec<String> = (0..10)
+        .map(|i| format!("Short paragraph {i}"))
+        .chain(["After the break".to_string()])
+        .collect();
     let mut d = Document::from_text(&text.join("\n"));
     let mut s = SectionProps::default();
     s.columns.count = 2;
@@ -7789,16 +12991,33 @@ fn para_boxes(l: &DocLayout) -> Vec<(usize, f32, f32, f32)> {
     let mut v: Vec<(usize, usize, f32, f32, f32)> = Vec::new();
     for (pi, p) in l.pages.iter().enumerate() {
         for it in &p.items {
-            if let Placed::Lines { story: StoryRef::Body, path, para, l0, l1, x, y, .. } = it
+            if let Placed::Lines {
+                story: StoryRef::Body,
+                path,
+                para,
+                l0,
+                l1,
+                x,
+                y,
+                ..
+            } = it
                 && let [b] = path.0[..]
                 && !v.iter().any(|e| e.0 == b as usize)
             {
-                v.push((b as usize, pi, *x, *y, item_bottom(*y, para, *l0, *l1).unwrap()));
+                v.push((
+                    b as usize,
+                    pi,
+                    *x,
+                    *y,
+                    item_bottom(*y, para, *l0, *l1).unwrap(),
+                ));
             }
         }
     }
     v.sort_by_key(|e| e.0);
-    v.into_iter().map(|(_, pi, x, t, b)| (pi, x, t, b)).collect()
+    v.into_iter()
+        .map(|(_, pi, x, t, b)| (pi, x, t, b))
+        .collect()
 }
 
 /// Bottoms of the two columns (paragraphs 0–9 by their x) and the top of paragraph 10.
@@ -7807,21 +13026,36 @@ fn column_bottoms(l: &DocLayout) -> (usize, f32, usize, f32, (usize, f32)) {
     let x0 = b[0].1;
     let (left, right): (Vec<_>, Vec<_>) = b[..10].iter().partition(|e| (e.1 - x0).abs() < 1.0);
     let bottom = |v: &[&(usize, f32, f32, f32)]| v.iter().map(|e| e.3).fold(0.0f32, f32::max);
-    (left.len(), bottom(&left), right.len(), bottom(&right), (b[10].0, b[10].2))
+    (
+        left.len(),
+        bottom(&left),
+        right.len(),
+        bottom(&right),
+        (b[10].0, b[10].2),
+    )
 }
 
 #[test]
 fn columns_before_a_continuous_break_are_balanced() {
     use ew_doc::section::SectionStart;
     for widths in [vec![], vec![(150.0, 36.0), (282.0, 0.0)]] {
-        let l = lay(&two_column_section(SectionStart::Continuous, widths.clone()));
+        let l = lay(&two_column_section(
+            SectionStart::Continuous,
+            widths.clone(),
+        ));
         let (nl, bl, nr, br, (page, after)) = column_bottoms(&l);
         // Filled left to right, level: five paragraphs each (the left one may hold one more).
         assert!(nl == 5 || nl == 6, "{widths:?}: {nl} left, {nr} right");
-        assert!(bl >= br - 0.5 && bl - br < 20.0, "{widths:?}: columns end at {bl} and {br}");
+        assert!(
+            bl >= br - 0.5 && bl - br < 20.0,
+            "{widths:?}: columns end at {bl} and {br}"
+        );
         // The next section starts right below, on the same page.
         assert_eq!(page, 0);
-        assert!(after >= bl - 0.5 && after < bl + 30.0, "{widths:?}: next section at {after}, columns end at {bl}");
+        assert!(
+            after >= bl - 0.5 && after < bl + 30.0,
+            "{widths:?}: next section at {after}, columns end at {bl}"
+        );
     }
 }
 
@@ -7836,22 +13070,41 @@ fn columns_before_a_page_break_or_a_column_break_are_not_balanced() {
     let mut d = two_column_section(SectionStart::Continuous, vec![]);
     let p = d.para_mut(StoryRef::Body, &Path::top(1)).unwrap();
     let end = p.text.len();
-    p.insert_text(end, &ew_doc::para::COLUMN_BREAK.to_string(), &Default::default()).unwrap();
+    p.insert_text(
+        end,
+        &ew_doc::para::COLUMN_BREAK.to_string(),
+        &Default::default(),
+    )
+    .unwrap();
     let l = lay(&d);
     let (nl, bl, nr, br, (page, after)) = column_bottoms(&l);
     assert_eq!((nl, nr, page), (2, 8, 0));
     // The next section starts below the taller column.
-    assert!(br > bl + 50.0 && after >= br - 0.5, "columns end at {bl} and {br}, next section at {after}");
+    assert!(
+        br > bl + 50.0 && after >= br - 0.5,
+        "columns end at {bl} and {br}, next section at {after}"
+    );
 }
 
 /// The glyphs of each note reference mark in the body, by note id.
 fn note_marks(l: &DocLayout) -> HashMap<u32, Vec<u32>> {
     let mut marks = HashMap::new();
     for it in l.pages.iter().flat_map(|p| p.items.iter()) {
-        if let Placed::Lines { story: StoryRef::Body, para, .. } = it {
+        if let Placed::Lines {
+            story: StoryRef::Body,
+            para,
+            ..
+        } = it
+        {
             for (ci, id) in &para.notes {
                 let c = &para.clusters[*ci];
-                marks.insert(*id, para.glyphs[c.g0 as usize..c.g1 as usize].iter().map(|g| g.gid).collect::<Vec<_>>());
+                marks.insert(
+                    *id,
+                    para.glyphs[c.g0 as usize..c.g1 as usize]
+                        .iter()
+                        .map(|g| g.gid)
+                        .collect::<Vec<_>>(),
+                );
             }
         }
     }
@@ -7867,18 +13120,29 @@ fn footnotes_restart_on_each_page_and_section() {
     let c = footnote(&mut d, &Pos::body(110, 4), "A later page's note.");
     let l = lay(&d);
     let page = |l: &DocLayout, id: u32| l.caret(&d.start_of(StoryRef::Part(id))).unwrap().page;
-    assert!(page(&l, c) > page(&l, a), "the third note is on a later page");
+    assert!(
+        page(&l, c) > page(&l, a),
+        "the third note is on a later page"
+    );
     let marks = note_marks(&l);
     assert_ne!(marks[&c], marks[&a], "numbered on: 3 is not 1");
     // Restart each page: the later page's note is 1 again; the first page counts 1, 2.
-    d.settings.footnote_pr = NoteProps { num_restart: Some(NoteRestart::EachPage), ..Default::default() };
+    d.settings.footnote_pr = NoteProps {
+        num_restart: Some(NoteRestart::EachPage),
+        ..Default::default()
+    };
     let marks = note_marks(&lay(&d));
     assert_eq!(marks[&c], marks[&a]);
     assert_ne!(marks[&b], marks[&a]);
     // Restart each section, starting at 5, in a second section that starts at paragraph 50.
     d.settings.footnote_pr = NoteProps::default();
-    d.para_mut(StoryRef::Body, &Path::top(49)).unwrap().section = Some(Box::new(SectionProps::default()));
-    d.last_section.footnote_pr = NoteProps { num_restart: Some(NoteRestart::EachSect), num_start: Some(5), ..Default::default() };
+    d.para_mut(StoryRef::Body, &Path::top(49)).unwrap().section =
+        Some(Box::new(SectionProps::default()));
+    d.last_section.footnote_pr = NoteProps {
+        num_restart: Some(NoteRestart::EachSect),
+        num_start: Some(5),
+        ..Default::default()
+    };
     let nums = note_numbers(&d, &HideDeleted::default());
     assert_eq!((nums[&a], nums[&b], nums[&c]), (1, 2, 5));
 }
@@ -7889,31 +13153,59 @@ fn endnotes_at_section_end_and_footnotes_below_text() {
     let mut d = Document::from_text("Alpha\nBeta\nGamma\nDelta");
     let eid = d.add_part(
         ew_doc::PartKind::Endnote,
-        vec![ew_doc::para_block(ew_doc::Paragraph::with_text("An endnote.", Default::default()))],
+        vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+            "An endnote.",
+            Default::default(),
+        ))],
     );
     d.insert_object(
         &Pos::body(0, 5),
-        InlineObject::NoteRef { kind: ew_doc::para::NoteKind::Endnote, id: eid, custom: String::new() },
+        InlineObject::NoteRef {
+            kind: ew_doc::para::NoteKind::Endnote,
+            id: eid,
+            custom: String::new(),
+        },
         &Default::default(),
     )
     .unwrap();
     // Two sections, the second on a new page.
-    d.para_mut(StoryRef::Body, &Path::top(1)).unwrap().section = Some(Box::new(SectionProps::default()));
+    d.para_mut(StoryRef::Body, &Path::top(1)).unwrap().section =
+        Some(Box::new(SectionProps::default()));
     let end_page = |d: &Document| {
         let l = lay(d);
-        (l.caret(&d.start_of(StoryRef::Part(eid))).unwrap().page, l.caret(&Pos::body(2, 0)).unwrap().page)
+        (
+            l.caret(&d.start_of(StoryRef::Part(eid))).unwrap().page,
+            l.caret(&Pos::body(2, 0)).unwrap().page,
+        )
     };
-    assert_eq!(end_page(&d), (1, 1), "end of document: after the second section's text");
-    d.settings.endnote_pr = NoteProps { pos: Some(NotePos::SectEnd), ..Default::default() };
-    assert_eq!(end_page(&d), (0, 1), "end of section: on the first section's page");
+    assert_eq!(
+        end_page(&d),
+        (1, 1),
+        "end of document: after the second section's text"
+    );
+    d.settings.endnote_pr = NoteProps {
+        pos: Some(NotePos::SectEnd),
+        ..Default::default()
+    };
+    assert_eq!(
+        end_page(&d),
+        (0, 1),
+        "end of section: on the first section's page"
+    );
     // A footnote below the text sits right under the last line, above where it'd be at the bottom.
     let fid = footnote(&mut d, &Pos::body(0, 2), "A footnote.");
     let top = |d: &Document| lay(d).caret(&d.start_of(StoryRef::Part(fid))).unwrap().top;
     let bottom = top(&d);
-    d.settings.footnote_pr = NoteProps { pos: Some(NotePos::BeneathText), ..Default::default() };
+    d.settings.footnote_pr = NoteProps {
+        pos: Some(NotePos::BeneathText),
+        ..Default::default()
+    };
     let below = top(&d);
     let text = lay(&d).caret(&Pos::body(1, 0)).unwrap();
-    assert!(below > text.top + text.height && below < bottom - 100.0, "{below} {bottom} {text:?}");
+    assert!(
+        below > text.top + text.height && below < bottom - 100.0,
+        "{below} {bottom} {text:?}"
+    );
 }
 
 /// Each run is hyphenated and proofed in its own language (`w:lang`, resolved through the
@@ -7921,31 +13213,85 @@ fn endnotes_at_section_end_and_footnotes_below_text() {
 #[test]
 fn hyphenation_and_proofing_follow_each_runs_language() {
     // A tiny synthetic Polish dictionary (real ones are installed on the system, not bundled).
-    ew_proof::pl::install_dictionary("SET UTF-8\nSFX B Y 1\nSFX B y ego y\n", "2\nkonstytucyjny/B\npłynie\n").unwrap();
+    ew_proof::pl::install_dictionary(
+        "SET UTF-8\nSFX B Y 1\nSFX B y ego y\n",
+        "2\nkonstytucyjny/B\npłynie\n",
+    )
+    .unwrap();
     let text = "Konstytucyjnego żeka typography beautifull";
     let mut d = Document::from_text(text);
     d.settings.auto_hyphenation = true;
     let eng = text.find("typography").unwrap();
-    d.format_range(&Pos::body(0, 0), &Pos::body(0, eng), &|c| c.lang = Some("pl-PL".into())).unwrap();
-    d.format_range(&Pos::body(0, eng), &Pos::body(0, text.len()), &|c| c.lang = Some("en-US".into())).unwrap();
+    d.format_range(&Pos::body(0, 0), &Pos::body(0, eng), &|c| {
+        c.lang = Some("pl-PL".into())
+    })
+    .unwrap();
+    d.format_range(&Pos::body(0, eng), &Pos::body(0, text.len()), &|c| {
+        c.lang = Some("en-US".into())
+    })
+    .unwrap();
     let mut c = LayoutCache::new();
-    let l = layout(&d, &mut c, &LayoutOptions { proofing: true, ..LayoutOptions::default() });
-    let para = l.pages[0].items.iter().find_map(|i| if let Placed::Lines { para, .. } = i { Some(para.clone()) } else { None }).expect("a paragraph");
+    let l = layout(
+        &d,
+        &mut c,
+        &LayoutOptions {
+            proofing: true,
+            ..LayoutOptions::default()
+        },
+    );
+    let para = l.pages[0]
+        .items
+        .iter()
+        .find_map(|i| {
+            if let Placed::Lines { para, .. } = i {
+                Some(para.clone())
+            } else {
+                None
+            }
+        })
+        .expect("a paragraph");
     // Byte offsets after which a hyphen may go.
-    let ends: Vec<usize> = para.hyph_after.iter().filter_map(|&k| para.clusters.get(k as usize).map(|c| c.end)).collect();
+    let ends: Vec<usize> = para
+        .hyph_after
+        .iter()
+        .filter_map(|&k| para.clusters.get(k as usize).map(|c| c.end))
+        .collect();
     for prefix in ["Kon", "Konsty", "Konstytu", "Konstytucyj", "Konstytucyjne"] {
-        assert!(ends.contains(&prefix.len()), "Polish kon-sty-tu-cyj-ne-go: no break after {prefix:?} in {ends:?}");
+        assert!(
+            ends.contains(&prefix.len()),
+            "Polish kon-sty-tu-cyj-ne-go: no break after {prefix:?} in {ends:?}"
+        );
     }
     for prefix in ["ty", "typog", "typogra"] {
-        assert!(ends.contains(&(eng + prefix.len())), "English ty-pog-ra-phy: no break after {prefix:?} in {ends:?}");
+        assert!(
+            ends.contains(&(eng + prefix.len())),
+            "English ty-pog-ra-phy: no break after {prefix:?} in {ends:?}"
+        );
     }
     // Spelling: the Polish misspelling and the English one; Polish words aren't English errors.
-    let flagged: Vec<&str> = para.issues.iter().filter(|i| !i.2).map(|i| &text[i.0..i.1]).collect();
+    let flagged: Vec<&str> = para
+        .issues
+        .iter()
+        .filter(|i| !i.2)
+        .map(|i| &text[i.0..i.1])
+        .collect();
     assert_eq!(flagged, ["żeka", "beautifull"]);
     // The layout and the Review commands report the same issues.
     let p = d.para(StoryRef::Body, &Path::top(0)).unwrap();
-    let issues = para::paragraph_issues(p, &para::proof_runs(&d, p, None), &Default::default(), true, false);
-    assert_eq!(issues.iter().map(|i| (i.start, i.end, i.kind == ew_proof::IssueKind::Grammar)).collect::<Vec<_>>(), para.issues);
+    let issues = para::paragraph_issues(
+        p,
+        &para::proof_runs(&d, p, None),
+        &Default::default(),
+        true,
+        false,
+    );
+    assert_eq!(
+        issues
+            .iter()
+            .map(|i| (i.start, i.end, i.kind == ew_proof::IssueKind::Grammar))
+            .collect::<Vec<_>>(),
+        para.issues
+    );
     assert_eq!(issues[0].lang, ew_proof::ProofLang::Pl);
     assert_eq!(issues[1].lang, ew_proof::ProofLang::En);
 }
@@ -7956,16 +13302,32 @@ fn hyphenation_and_proofing_follow_each_runs_language() {
 #[test]
 fn list_item_first_word_gets_no_capital_squiggle() {
     use ew_doc::props::NumRef;
-    let opts = LayoutOptions { proofing: true, ..LayoutOptions::default() };
+    let opts = LayoutOptions {
+        proofing: true,
+        ..LayoutOptions::default()
+    };
     let grammar_squiggles = |d: &Document| -> usize {
         let l = layout(d, &mut LayoutCache::new(), &opts);
-        l.pages[0].items.iter().map(|i| if let Placed::Lines { para, .. } = i { para.issues.iter().filter(|x| x.2).count() } else { 0 }).sum()
+        l.pages[0]
+            .items
+            .iter()
+            .map(|i| {
+                if let Placed::Lines { para, .. } = i {
+                    para.issues.iter().filter(|x| x.2).count()
+                } else {
+                    0
+                }
+            })
+            .sum()
     };
     let mut d = Document::from_text("item one");
     let id = d.numbering_mut().add_list(ew_doc::ListKind::Bullet);
     assert_eq!(grammar_squiggles(&d), 1, "plain paragraph");
     // Direct numbering.
-    d.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 0), &|p| p.numbering = Some(NumRef { num: id, level: 0 })).unwrap();
+    d.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 0), &|p| {
+        p.numbering = Some(NumRef { num: id, level: 0 })
+    })
+    .unwrap();
     assert_eq!(grammar_squiggles(&d), 0, "own numbering");
     // Numbering from the paragraph style.
     d.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 0), &|p| {
@@ -7977,12 +13339,18 @@ fn list_item_first_word_gets_no_capital_squiggle() {
         id: "Bullets".into(),
         name: "Bullets".into(),
         kind: ew_doc::StyleKind::Paragraph,
-        para: ParaProps { numbering: Some(NumRef { num: id, level: 0 }), ..Default::default() },
+        para: ParaProps {
+            numbering: Some(NumRef { num: id, level: 0 }),
+            ..Default::default()
+        },
         ..Default::default()
     });
     assert_eq!(grammar_squiggles(&d), 0, "style numbering");
     // `num: 0` over the style's list.
-    d.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 0), &|p| p.numbering = Some(NumRef { num: 0, level: 0 })).unwrap();
+    d.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 0), &|p| {
+        p.numbering = Some(NumRef { num: 0, level: 0 })
+    })
+    .unwrap();
     assert_eq!(grammar_squiggles(&d), 1, "list switched off");
 }
 
@@ -7991,22 +13359,47 @@ fn list_item_first_word_gets_no_capital_squiggle() {
 #[test]
 fn unproofed_languages_and_no_proof_runs_are_not_marked() {
     // A tiny synthetic Polish dictionary (real ones are installed on the system, not bundled).
-    ew_proof::pl::install_dictionary("SET UTF-8\nSFX B Y 1\nSFX B y ego y\n", "2\nkonstytucyjny/B\npłynie\n").unwrap();
-    let opts = LayoutOptions { proofing: true, ..LayoutOptions::default() };
+    ew_proof::pl::install_dictionary(
+        "SET UTF-8\nSFX B Y 1\nSFX B y ego y\n",
+        "2\nkonstytucyjny/B\npłynie\n",
+    )
+    .unwrap();
+    let opts = LayoutOptions {
+        proofing: true,
+        ..LayoutOptions::default()
+    };
     let issues = |d: &Document| -> usize {
         let l = layout(d, &mut LayoutCache::new(), &opts);
-        l.pages[0].items.iter().map(|i| if let Placed::Lines { para, .. } = i { para.issues.len() } else { 0 }).sum()
+        l.pages[0]
+            .items
+            .iter()
+            .map(|i| {
+                if let Placed::Lines { para, .. } = i {
+                    para.issues.len()
+                } else {
+                    0
+                }
+            })
+            .sum()
     };
     let text = "Nous écrivons beaucoup aujourd'hui.";
     let mut d = Document::from_text(text);
-    assert!(issues(&d) > 0, "French words are English misspellings in an English document");
+    assert!(
+        issues(&d) > 0,
+        "French words are English misspellings in an English document"
+    );
     d.styles_mut().default_chr.lang = Some("fr-FR".into());
     assert_eq!(issues(&d), 0, "no French dictionary: no marks");
     d.styles_mut().default_chr.lang = Some("pl-PL".into());
     let mut pl = Document::from_text("Płynie żeka.");
     pl.styles_mut().default_chr.lang = Some("pl-PL".into());
     assert_eq!(issues(&pl), 1);
-    pl.format_range(&Pos::body(0, 0), &Pos::body(0, "Płynie żeka.".len()), &|c| c.no_proof = Some(true)).unwrap();
+    pl.format_range(
+        &Pos::body(0, 0),
+        &Pos::body(0, "Płynie żeka.".len()),
+        &|c| c.no_proof = Some(true),
+    )
+    .unwrap();
     assert_eq!(issues(&pl), 0);
 }
 
@@ -8034,9 +13427,14 @@ fn shared_section_page_totals() {
         };
         let mut footer = Paragraph::new();
         for instr in ["PAGE", "SECTIONPAGES"] {
-            footer.insert_object(footer.len(), field(instr), &Default::default()).unwrap();
+            footer
+                .insert_object(footer.len(), field(instr), &Default::default())
+                .unwrap();
         }
-        let id = doc.add_part(ew_doc::PartKind::Footer, vec![ew_doc::para_block(footer)]);
+        let id = doc.add_part(
+            ew_doc::PartKind::Footer,
+            vec![ew_doc::para_block(footer)],
+        );
         for index in 0..4 {
             let p = doc.para_mut(StoryRef::Body, &Path::top(index)).unwrap();
             p.props.line_spacing = Some(LineSpacing::Exactly(12.0));
@@ -8045,25 +13443,36 @@ fn shared_section_page_totals() {
             p.props.page_break_before = Some(index == 2);
             if matches!(place, FieldPlace::BodyAndFooter) {
                 for instr in ["PAGE", "SECTIONPAGES"] {
-                    p.insert_object(p.len(), field(instr), &Default::default()).unwrap();
+                    p.insert_object(p.len(), field(instr), &Default::default())
+                        .unwrap();
                 }
             }
         }
         for (index, start) in [(0, SectionStart::NextPage), (2, SectionStart::Continuous)] {
-            let mut section = SectionProps { start, ..Default::default() };
+            let mut section = SectionProps {
+                start,
+                ..Default::default()
+            };
             section.footers.default = Some(id);
-            doc.para_mut(StoryRef::Body, &Path::top(index)).unwrap().section = Some(Box::new(section));
+            doc.para_mut(StoryRef::Body, &Path::top(index))
+                .unwrap()
+                .section = Some(Box::new(section));
         }
         doc.last_section.start = SectionStart::NextPage;
         doc.last_section.footers.default = Some(id);
         let laid = lay(&doc);
         assert_eq!(laid.pages.len(), 3);
-        assert_eq!(laid.pages.iter().map(|p| p.section).collect::<Vec<_>>(), [0, 1, 2]);
+        assert_eq!(
+            laid.pages.iter().map(|p| p.section).collect::<Vec<_>>(),
+            [0, 1, 2]
+        );
         let shown = |items: &[Placed]| {
             items
                 .iter()
                 .flat_map(|item| match item {
-                    Placed::Lines { para, .. } => para.shown.iter().map(|s| s.1.clone()).collect::<Vec<_>>(),
+                    Placed::Lines { para, .. } => {
+                        para.shown.iter().map(|s| s.1.clone()).collect::<Vec<_>>()
+                    }
                     _ => Vec::new(),
                 })
                 .collect::<Vec<_>>()
@@ -8072,7 +13481,11 @@ fn shared_section_page_totals() {
             assert_eq!(shown(&page.footer), expected);
         }
         if matches!(place, FieldPlace::BodyAndFooter) {
-            for (page, expected) in laid.pages.iter().zip([vec!["1", "1", "1", "2"], vec!["2", "2"], vec!["3", "1"]]) {
+            for (page, expected) in
+                laid.pages
+                    .iter()
+                    .zip([vec!["1", "1", "1", "2"], vec!["2", "2"], vec!["3", "1"]])
+            {
                 assert_eq!(shown(&page.items), expected);
             }
         }
@@ -8082,18 +13495,27 @@ fn shared_section_page_totals() {
 #[test]
 fn body_page_totals_count_every_page() {
     let mut d = Document::from_text("Body-1\nBody-2\nBody-3");
-    let field =
-        |instr: &str| InlineObject::Field { instr: instr.into(), result: "9".into(), locked: false, dirty: false, code: false, form: String::new() };
+    let field = |instr: &str| InlineObject::Field {
+        instr: instr.into(),
+        result: "9".into(),
+        locked: false,
+        dirty: false,
+        code: false,
+        form: String::new(),
+    };
     for i in 0..3 {
         let p = d.para_mut(StoryRef::Body, &Path::top(i)).unwrap();
         p.props.page_break_before = Some(i > 0);
         let n = p.len();
-        p.insert_object(n, field("NUMPAGES"), &Default::default()).unwrap();
+        p.insert_object(n, field("NUMPAGES"), &Default::default())
+            .unwrap();
         let n = p.len();
-        p.insert_object(n, field("SECTIONPAGES"), &Default::default()).unwrap();
+        p.insert_object(n, field("SECTIONPAGES"), &Default::default())
+            .unwrap();
     }
     let mut fp = ew_doc::Paragraph::new();
-    fp.insert_object(0, field("NUMPAGES"), &Default::default()).unwrap();
+    fp.insert_object(0, field("NUMPAGES"), &Default::default())
+        .unwrap();
     let id = d.add_part(ew_doc::PartKind::Footer, vec![ew_doc::para_block(fp)]);
     d.last_section.footers.default = Some(id);
     let l = lay(&d);
@@ -8101,7 +13523,13 @@ fn body_page_totals_count_every_page() {
     let shown = |items: &[Placed]| -> Vec<String> {
         items
             .iter()
-            .flat_map(|it| if let Placed::Lines { para, .. } = it { para.shown.iter().map(|s| s.1.clone()).collect() } else { vec![] })
+            .flat_map(|it| {
+                if let Placed::Lines { para, .. } = it {
+                    para.shown.iter().map(|s| s.1.clone()).collect()
+                } else {
+                    vec![]
+                }
+            })
             .collect()
     };
     for (i, p) in l.pages.iter().enumerate() {
@@ -8111,7 +13539,8 @@ fn body_page_totals_count_every_page() {
     // One page: one pass, total 1.
     let mut d1 = Document::from_text("Only");
     let p = d1.para_mut(StoryRef::Body, &Path::top(0)).unwrap();
-    p.insert_object(4, field("NUMPAGES"), &Default::default()).unwrap();
+    p.insert_object(4, field("NUMPAGES"), &Default::default())
+        .unwrap();
     assert_eq!(shown(&lay(&d1).pages[0].items), ["1"]);
 }
 
@@ -8120,16 +13549,40 @@ fn body_page_totals_count_every_page() {
 #[test]
 fn table_cell_footnotes_are_placed() {
     let mut d = Document::from_text("After the table.");
-    d.insert_block(StoryRef::Body, &Path::top(0), ew_doc::Block::Table(ew_doc::Table::new(1, 1, 300.0))).unwrap();
-    let cell = Pos { story: StoryRef::Body, path: Path(vec![0, 0, 0, 0]), off: 0 };
-    d.para_mut(StoryRef::Body, &cell.path).unwrap().insert_text(0, "Table reference", &Default::default()).unwrap();
-    let id = footnote(&mut d, &Pos { off: "Table reference".len(), ..cell }, "Table note payload.");
+    d.insert_block(
+        StoryRef::Body,
+        &Path::top(0),
+        ew_doc::Block::Table(ew_doc::Table::new(1, 1, 300.0)),
+    )
+    .unwrap();
+    let cell = Pos {
+        story: StoryRef::Body,
+        path: Path(vec![0, 0, 0, 0]),
+        off: 0,
+    };
+    d.para_mut(StoryRef::Body, &cell.path)
+        .unwrap()
+        .insert_text(0, "Table reference", &Default::default())
+        .unwrap();
+    let id = footnote(
+        &mut d,
+        &Pos {
+            off: "Table reference".len(),
+            ..cell
+        },
+        "Table note payload.",
+    );
     let l = lay(&d);
     assert_eq!(l.pages.len(), 1);
-    let c = l.caret(&d.start_of(StoryRef::Part(id))).expect("the cell's footnote is placed");
+    let c = l
+        .caret(&d.start_of(StoryRef::Part(id)))
+        .expect("the cell's footnote is placed");
     assert_eq!(c.page, 0);
     let body = l.caret(&Pos::body(1, 0)).unwrap();
-    assert!(c.top > body.top + 100.0, "at the page bottom: {c:?} {body:?}");
+    assert!(
+        c.top > body.top + 100.0,
+        "at the page bottom: {c:?} {body:?}"
+    );
 }
 
 #[test]
@@ -8137,7 +13590,9 @@ fn east_asian_text_takes_the_asian_font_and_latin_text_the_latin_font() {
     // #505: one run with a Latin font and an Asian font (w:eastAsia) of its own sets each script in
     // its font. Prefer an installed CJK font other than the one fallback would pick anyway.
     let resolve = |f: &str| ew_fonts::word::resolve(f, false, false);
-    let fallback = ew_fonts::FontDb::global().fallback_for('你', 0).map(|f| f.family.clone());
+    let fallback = ew_fonts::FontDb::global()
+        .fallback_for('你', 0)
+        .map(|f| f.family.clone());
     let mut fonts: Vec<String> = ew_fonts::FontDb::global()
         .east_asian_families()
         .into_iter()
@@ -8160,14 +13615,39 @@ fn east_asian_text_takes_the_asian_font_and_latin_text_the_latin_font() {
     })
     .unwrap();
     let l = lay(&d);
-    let para =
-        l.pages.iter().flat_map(|p| p.items.iter()).find_map(|it| if let Placed::Lines { para, .. } = it { Some(para) } else { None }).unwrap();
+    let para = l
+        .pages
+        .iter()
+        .flat_map(|p| p.items.iter())
+        .find_map(|it| {
+            if let Placed::Lines { para, .. } = it {
+                Some(para)
+            } else {
+                None
+            }
+        })
+        .unwrap();
     let (latin_face, asian_face) = (resolve(latin).face.id(), resolve(&asian).face.id());
     for c in &para.clusters {
-        let Some(ch) = text.get(c.start..c.end).and_then(|s| s.chars().next()).filter(|ch| !ch.is_whitespace()) else { continue };
+        let Some(ch) = text
+            .get(c.start..c.end)
+            .and_then(|s| s.chars().next())
+            .filter(|ch| !ch.is_whitespace())
+        else {
+            continue;
+        };
         let face = para.styles[c.style as usize].face.id();
-        let want = if ch.is_ascii() { latin_face } else { asian_face };
-        assert_eq!(face, want, "{ch:?} in {}", if ch.is_ascii() { latin } else { &asian });
+        let want = if ch.is_ascii() {
+            latin_face
+        } else {
+            asian_face
+        };
+        assert_eq!(
+            face,
+            want,
+            "{ch:?} in {}",
+            if ch.is_ascii() { latin } else { &asian }
+        );
     }
 }
 
@@ -8175,11 +13655,20 @@ fn east_asian_text_takes_the_asian_font_and_latin_text_the_latin_font() {
 /// the body lay out a second time; one in the body still does.
 #[test]
 fn footer_page_total_needs_one_body_pass() {
-    let field =
-        || InlineObject::Field { instr: "NUMPAGES".into(), result: "9".into(), locked: false, dirty: false, code: false, form: String::new() };
+    let field = || InlineObject::Field {
+        instr: "NUMPAGES".into(),
+        result: "9".into(),
+        locked: false,
+        dirty: false,
+        code: false,
+        form: String::new(),
+    };
     let mut d = Document::from_text("Body-1\nBody-2\nBody-3");
     for i in 1..3 {
-        d.para_mut(StoryRef::Body, &Path::top(i)).unwrap().props.page_break_before = Some(true);
+        d.para_mut(StoryRef::Body, &Path::top(i))
+            .unwrap()
+            .props
+            .page_break_before = Some(true);
     }
     let mut fp = ew_doc::Paragraph::new();
     fp.insert_object(0, field(), &Default::default()).unwrap();
@@ -8187,9 +13676,20 @@ fn footer_page_total_needs_one_body_pass() {
     d.last_section.footers.default = Some(id);
     let first = |d: &Document| {
         let totals = Totals::first_guess(d.sections().len());
-        layout_pass(d, &mut LayoutCache::new(), &LayoutOptions::default(), &HashMap::new(), &totals, true, (&EarlyFloats::new(), true))
+        layout_pass(
+            d,
+            &mut LayoutCache::new(),
+            &LayoutOptions::default(),
+            &HashMap::new(),
+            &totals,
+            true,
+            (&EarlyFloats::new(), true),
+        )
     };
-    assert!(matches!(first(&d), Pass::Done(l) if l.pages.len() == 3), "the footer's total asked for another pass");
+    assert!(
+        matches!(first(&d), Pass::Done(l) if l.pages.len() == 3),
+        "the footer's total asked for another pass"
+    );
     // The same field in the body is only known once every page is laid out.
     let p = d.para_mut(StoryRef::Body, &Path::top(0)).unwrap();
     let n = p.len();
@@ -8211,8 +13711,13 @@ fn bulgarian_text_is_hyphenated_by_its_own_rules() {
                     let before = text.get(..end).unwrap_or_default();
                     let word_start = before.rfind(' ').map_or(0, |i| i + 1);
                     let after = text.get(end..).unwrap_or_default();
-                    let word_end = after.find(|c: char| !c.is_alphabetic()).unwrap_or(after.len());
-                    out.push((text[word_start..end].to_string(), after[..word_end].to_string()));
+                    let word_end = after
+                        .find(|c: char| !c.is_alphabetic())
+                        .unwrap_or(after.len());
+                    out.push((
+                        text[word_start..end].to_string(),
+                        after[..word_end].to_string(),
+                    ));
                 }
             }
         }
@@ -8220,15 +13725,26 @@ fn bulgarian_text_is_hyphenated_by_its_own_rules() {
     };
     let mut d = Document::from_text(&text);
     d.settings.auto_hyphenation = true;
-    assert!(hyphenated(&d).is_empty(), "Cyrillic in an English run: {:?}", hyphenated(&d));
-    d.format_range(&Pos::body(0, 0), &Pos::body(0, text.len()), &|c| c.lang = Some("bg-BG".into())).unwrap();
+    assert!(
+        hyphenated(&d).is_empty(),
+        "Cyrillic in an English run: {:?}",
+        hyphenated(&d)
+    );
+    d.format_range(&Pos::body(0, 0), &Pos::body(0, text.len()), &|c| {
+        c.lang = Some("bg-BG".into())
+    })
+    .unwrap();
     let splits = hyphenated(&d);
     assert!(!splits.is_empty(), "no hyphenated lines");
     let lim = ew_proof::hyphen::Limits::default();
     for (head, tail) in &splits {
         let word = format!("{head}{tail}");
         let at = head.chars().count();
-        assert!(ew_proof::hyphen::hyphen_points_in(&word, &lim, ew_proof::ProofLang::Bg).contains(&at), "{head}-{tail}");
+        assert!(
+            ew_proof::hyphen::hyphen_points_in(&word, &lim, ew_proof::ProofLang::Bg)
+                .contains(&at),
+            "{head}-{tail}"
+        );
     }
 }
 
@@ -8239,8 +13755,14 @@ fn bulgarian_text_is_hyphenated_by_its_own_rules() {
 #[test]
 fn spaces_and_tabs_do_not_make_a_line_taller() {
     use ew_doc::props::CharProps;
-    let small = CharProps { size: Some(9.0), ..Default::default() };
-    let big = CharProps { size: Some(20.0), ..Default::default() };
+    let small = CharProps {
+        size: Some(9.0),
+        ..Default::default()
+    };
+    let big = CharProps {
+        size: Some(20.0),
+        ..Default::default()
+    };
     let pitch = |middle: &str, middle_props: &CharProps| {
         let mut d = Document::new();
         d.body = (0..3)
@@ -8250,7 +13772,11 @@ fn spaces_and_tabs_do_not_make_a_line_taller() {
                 p.insert_text(n, middle, middle_props).unwrap();
                 let n = p.len();
                 p.insert_text(n, "B", &small).unwrap();
-                p.props = ParaProps { space_before: Some(0.0), space_after: Some(0.0), ..Default::default() };
+                p.props = ParaProps {
+                    space_before: Some(0.0),
+                    space_after: Some(0.0),
+                    ..Default::default()
+                };
                 p.mark = small.clone();
                 ew_doc::para_block(p)
             })
@@ -8259,11 +13785,26 @@ fn spaces_and_tabs_do_not_make_a_line_taller() {
         l.caret(&Pos::body(1, 0)).unwrap().top - l.caret(&Pos::body(0, 0)).unwrap().top
     };
     let plain = pitch(" ", &small);
-    for (what, middle) in [("a tab", "\t"), ("a space", " "), ("two spaces", "  "), ("an ideographic space", "\u{3000}")] {
-        assert!((pitch(middle, &big) - plain).abs() < 0.01, "{what} at 20 pt: {} vs {plain}", pitch(middle, &big));
+    for (what, middle) in [
+        ("a tab", "\t"),
+        ("a space", " "),
+        ("two spaces", "  "),
+        ("an ideographic space", "\u{3000}"),
+    ] {
+        assert!(
+            (pitch(middle, &big) - plain).abs() < 0.01,
+            "{what} at 20 pt: {} vs {plain}",
+            pitch(middle, &big)
+        );
     }
-    assert!(pitch("x", &big) > plain + 5.0, "a 20 pt letter does make it taller");
-    assert!(pitch("\u{A0}", &big) > plain + 5.0, "so does a no-break space");
+    assert!(
+        pitch("x", &big) > plain + 5.0,
+        "a 20 pt letter does make it taller"
+    );
+    assert!(
+        pitch("\u{A0}", &big) > plain + 5.0,
+        "so does a no-break space"
+    );
 }
 
 /// A list label taller than its text makes the first line taller above the baseline only: Word
@@ -8281,20 +13822,41 @@ fn a_list_label_adds_ascent_but_not_descent() {
                 l.chr.size = label_size;
             }
         }
-        let ten = ew_doc::props::CharProps { size: Some(10.0), ..Default::default() };
+        let ten = ew_doc::props::CharProps {
+            size: Some(10.0),
+            ..Default::default()
+        };
         let mut p = ew_doc::Paragraph::with_text("Item", ten.clone());
         p.props.numbering = Some(ew_doc::props::NumRef { num, level: 0 });
         p.mark = ten;
         p.props.line_spacing = Some(ew_doc::props::LineSpacing::Multiple(1.0));
         d.body = vec![ew_doc::para_block(p)];
         let l = lay(&d);
-        l.pages[0].items.iter().find_map(|it| if let Placed::Lines { para, .. } = it { para.lines.first().cloned() } else { None }).unwrap()
+        l.pages[0]
+            .items
+            .iter()
+            .find_map(|it| {
+                if let Placed::Lines { para, .. } = it {
+                    para.lines.first().cloned()
+                } else {
+                    None
+                }
+            })
+            .unwrap()
     };
     let plain = first_line(None);
     let big = first_line(Some(30.0));
     let below = |l: &crate::para::Line| l.top + l.height - l.baseline;
-    assert!(big.baseline - big.top > plain.baseline - plain.top + 5.0, "the big label raises the baseline");
-    assert!((below(&big) - below(&plain)).abs() < 0.01, "the text's descent: {} vs {}", below(&big), below(&plain));
+    assert!(
+        big.baseline - big.top > plain.baseline - plain.top + 5.0,
+        "the big label raises the baseline"
+    );
+    assert!(
+        (below(&big) - below(&plain)).abs() < 0.01,
+        "the text's descent: {} vs {}",
+        below(&big),
+        below(&plain)
+    );
 }
 
 /// A cell's hidden end-of-cell mark (`w:hideMark`), measured in Word for Windows (`plan/word`
@@ -8308,47 +13870,84 @@ fn a_hidden_cell_mark_takes_no_room() {
         let mut t = Table::new(3, 2, 300.0);
         for (r, text) in [(0, "R1"), (2, "R3")] {
             for c in 0..2 {
-                t.rows[r].cells[c].blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(text, Default::default()))];
+                t.rows[r].cells[c].blocks = vec![ew_doc::para_block(
+                    ew_doc::Paragraph::with_text(text, Default::default()),
+                )];
             }
         }
         for (cell, hide) in t.rows[1].cells.iter_mut().zip(hide) {
             cell.props.hide_mark = hide;
             let mut blocks = Vec::new();
             if let Some(text) = second {
-                blocks.push(ew_doc::para_block(ew_doc::Paragraph::with_text(text, Default::default())));
+                blocks.push(ew_doc::para_block(ew_doc::Paragraph::with_text(
+                    text,
+                    Default::default(),
+                )));
             }
             let mut mark = ew_doc::Paragraph::with_text("", Default::default());
             mark.props.space_before = Some(10.0);
             blocks.push(ew_doc::para_block(mark));
             cell.blocks = blocks;
         }
-        d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t)).unwrap();
+        d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t))
+            .unwrap();
         let l = lay(&d);
-        let at = |r: u32| l.caret(&Pos { story: StoryRef::Body, path: Path(vec![1, r, 0, 0]), off: 0 }).unwrap().top;
+        let at = |r: u32| {
+            l.caret(&Pos {
+                story: StoryRef::Body,
+                path: Path(vec![1, r, 0, 0]),
+                off: 0,
+            })
+            .unwrap()
+            .top
+        };
         // Rows 1 and 2 together.
         at(2) - at(0)
     };
     // Row 1 is one line of text; row 2's height is what's left.
-    let line = {
-        let both = row3_top([false, false], Some("Tx"));
-        let mut d = Document::from_text("Above");
-        let mut t = Table::new(2, 1, 300.0);
-        t.rows[0].cells[0].blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text("R1", Default::default()))];
-        t.rows[1].cells[0].blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text("R3", Default::default()))];
-        d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t)).unwrap();
-        let l = lay(&d);
-        let at = |r: u32| l.caret(&Pos { story: StoryRef::Body, path: Path(vec![1, r, 0, 0]), off: 0 }).unwrap().top;
-        assert!(both > at(1) - at(0));
-        at(1) - at(0)
-    };
+    let line =
+        {
+            let both = row3_top([false, false], Some("Tx"));
+            let mut d = Document::from_text("Above");
+            let mut t = Table::new(2, 1, 300.0);
+            t.rows[0].cells[0].blocks = vec![ew_doc::para_block(
+                ew_doc::Paragraph::with_text("R1", Default::default()),
+            )];
+            t.rows[1].cells[0].blocks = vec![ew_doc::para_block(
+                ew_doc::Paragraph::with_text("R3", Default::default()),
+            )];
+            d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t))
+                .unwrap();
+            let l = lay(&d);
+            let at = |r: u32| {
+                l.caret(&Pos {
+                    story: StoryRef::Body,
+                    path: Path(vec![1, r, 0, 0]),
+                    off: 0,
+                })
+                .unwrap()
+                .top
+            };
+            assert!(both > at(1) - at(0));
+            at(1) - at(0)
+        };
     let row2 = |hide: [bool; 2], second: Option<&str>| row3_top(hide, second) - line;
     let hidden = row2([true, true], None);
-    assert!(hidden < 1.5, "a row of hidden marks is only its borders: {hidden} vs a line of {line}");
+    assert!(
+        hidden < 1.5,
+        "a row of hidden marks is only its borders: {hidden} vs a line of {line}"
+    );
     let mixed = row2([true, false], None);
     let plain = row2([false, false], None);
-    assert!(plain > 5.0 && (mixed - plain).abs() < 0.01, "an ordinary empty cell keeps the row: {mixed} vs {plain}");
+    assert!(
+        plain > 5.0 && (mixed - plain).abs() < 0.01,
+        "an ordinary empty cell keeps the row: {mixed} vs {plain}"
+    );
     let text = row2([true, true], Some("Tx"));
-    assert!((text - line).abs() < 0.5, "text stays, the empty mark after it goes: {text} vs {line}");
+    assert!(
+        (text - line).abs() < 0.5,
+        "text stays, the empty mark after it goes: {text} vs {line}"
+    );
 }
 
 /// A text frame in a header, footer or cell (NIH's footers put the page number in one, centred,
@@ -8370,12 +13969,30 @@ fn a_text_frame_in_a_cell_floats_beside_the_text() {
     });
     let text = ew_doc::Paragraph::with_text("Cell text", Default::default());
     t.rows[0].cells[0].blocks = vec![ew_doc::para_block(framed), ew_doc::para_block(text)];
-    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t)).unwrap();
+    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t))
+        .unwrap();
     let l = lay(&d);
-    let at = |i: u32| l.caret(&Pos { story: StoryRef::Body, path: Path(vec![1, 0, 0, i]), off: 0 }).unwrap();
+    let at = |i: u32| {
+        l.caret(&Pos {
+            story: StoryRef::Body,
+            path: Path(vec![1, 0, 0, i]),
+            off: 0,
+        })
+        .unwrap()
+    };
     let (frame, text) = (at(0), at(1));
-    assert!((frame.top - text.top).abs() < 0.5, "the frame takes no room: {} vs {}", frame.top, text.top);
-    assert!(frame.x > text.x + 200.0, "right-aligned in the cell: {} vs {}", frame.x, text.x);
+    assert!(
+        (frame.top - text.top).abs() < 0.5,
+        "the frame takes no room: {} vs {}",
+        frame.top,
+        text.top
+    );
+    assert!(
+        frame.x > text.x + 200.0,
+        "right-aligned in the cell: {} vs {}",
+        frame.x,
+        text.x
+    );
 }
 
 /// Word has no frames inside a text box: a paragraph there whose style carries a frame (a
@@ -8387,18 +14004,43 @@ fn a_frame_inside_a_text_box_flows_with_its_text() {
     use ew_doc::props::TextFrame;
     let mut d = Document::from_text("Body");
     let id = text_box(&mut d, 0, "", 150.0, 120.0, Default::default());
-    let frame = TextFrame { x: 27.3, y: 7.05, h_anchor: "page".into(), v_anchor: "text".into(), wrap: "notBeside".into(), ..Default::default() };
+    let frame = TextFrame {
+        x: 27.3,
+        y: 7.05,
+        h_anchor: "page".into(),
+        v_anchor: "text".into(),
+        wrap: "notBeside".into(),
+        ..Default::default()
+    };
     let para = |text: &str, framed: bool| {
         let mut p = ew_doc::Paragraph::with_text(text, Default::default());
         p.props.frame = framed.then(|| frame.clone());
         ew_doc::para_block(p)
     };
-    d.parts.get_mut(&id).unwrap().blocks = vec![para("Name", true), para("Secretary", true), para("Commissioner", false)];
+    d.parts.get_mut(&id).unwrap().blocks = vec![
+        para("Name", true),
+        para("Secretary", true),
+        para("Commissioner", false),
+    ];
     let l = lay(&d);
-    let top = |i: usize| l.caret(&Pos { story: StoryRef::Part(id), path: Path::top(i), off: 0 }).unwrap().top;
+    let top = |i: usize| {
+        l.caret(&Pos {
+            story: StoryRef::Part(id),
+            path: Path::top(i),
+            off: 0,
+        })
+        .unwrap()
+        .top
+    };
     let (name, secretary, commissioner) = (top(0), top(1), top(2));
-    assert!(secretary > name + 5.0, "the second framed paragraph goes under the first: {secretary} vs {name}");
-    assert!(commissioner > secretary + 5.0, "the text after them follows: {commissioner} vs {secretary}");
+    assert!(
+        secretary > name + 5.0,
+        "the second framed paragraph goes under the first: {secretary} vs {name}"
+    );
+    assert!(
+        commissioner > secretary + 5.0,
+        "the text after them follows: {commissioner} vs {secretary}"
+    );
 }
 
 /// Where a list paragraph's text starts when its style has indents of its own (measured in Word,
@@ -8422,31 +14064,93 @@ fn list_indents_and_style_indents_combine_like_word() {
             para,
             ..Default::default()
         };
-        let list = ParaProps { numbering: Some(NumRef { num, level: 0 }), ..Default::default() };
-        let ind = ParaProps { indent_left: Some(64.8), ..Default::default() };
+        let list = ParaProps {
+            numbering: Some(NumRef { num, level: 0 }),
+            ..Default::default()
+        };
+        let ind = ParaProps {
+            indent_left: Some(64.8),
+            ..Default::default()
+        };
         // List and indent in one style; list in the base, indent in the derived one; the reverse.
-        d.styles_mut().upsert(style_of("Both", None, ParaProps { indent_left: Some(64.8), ..list.clone() }));
-        d.styles_mut().upsert(style_of("ListBase", None, list.clone()));
-        d.styles_mut().upsert(style_of("IndentOnList", Some("ListBase"), ind.clone()));
+        d.styles_mut().upsert(style_of(
+            "Both",
+            None,
+            ParaProps {
+                indent_left: Some(64.8),
+                ..list.clone()
+            },
+        ));
+        d.styles_mut()
+            .upsert(style_of("ListBase", None, list.clone()));
+        d.styles_mut()
+            .upsert(style_of("IndentOnList", Some("ListBase"), ind.clone()));
         d.styles_mut().upsert(style_of("IndentBase", None, ind));
-        d.styles_mut().upsert(style_of("ListOnIndent", Some("IndentBase"), list.clone()));
-        let own =
-            ParaProps { style: Some(style.into()), numbering: own.numbering.map(|n| NumRef { num: if n.num == 0 { 0 } else { num }, ..n }), ..own };
+        d.styles_mut()
+            .upsert(style_of("ListOnIndent", Some("IndentBase"), list.clone()));
+        let own = ParaProps {
+            style: Some(style.into()),
+            numbering: own.numbering.map(|n| NumRef {
+                num: if n.num == 0 { 0 } else { num },
+                ..n
+            }),
+            ..own
+        };
         let mut p = ew_doc::Paragraph::with_text("Text", Default::default());
         p.props = own;
         d.body = vec![ew_doc::para_block(p)];
         lay(&d).caret(&Pos::body(0, 0)).unwrap().x
     };
-    let listed = || ParaProps { numbering: Some(NumRef { num: 1, level: 0 }), ..Default::default() };
-    let off = || ParaProps { numbering: Some(NumRef { num: 0, level: 0 }), ..Default::default() };
+    let listed = || ParaProps {
+        numbering: Some(NumRef { num: 1, level: 0 }),
+        ..Default::default()
+    };
+    let off = || ParaProps {
+        numbering: Some(NumRef { num: 0, level: 0 }),
+        ..Default::default()
+    };
     let cases = [
-        ("the style's own indent beats its list's", text_x("Both", ParaProps::default()), 72.0 + 64.8),
-        ("a style based on the list's style wins too", text_x("IndentOnList", ParaProps::default()), 72.0 + 64.8),
-        ("the list's style beats its base style", text_x("ListOnIndent", ParaProps::default()), 108.0),
-        ("the paragraph's own list beats every style", text_x("Both", listed()), 108.0),
-        ("list off: the style's indent goes too", text_x("Both", off()), 72.0),
-        ("list off drops an indent from any style", text_x("IndentBase", off()), 72.0),
-        ("list off keeps the paragraph's own indent", text_x("Both", ParaProps { indent_left: Some(10.0), ..off() }), 82.0),
+        (
+            "the style's own indent beats its list's",
+            text_x("Both", ParaProps::default()),
+            72.0 + 64.8,
+        ),
+        (
+            "a style based on the list's style wins too",
+            text_x("IndentOnList", ParaProps::default()),
+            72.0 + 64.8,
+        ),
+        (
+            "the list's style beats its base style",
+            text_x("ListOnIndent", ParaProps::default()),
+            108.0,
+        ),
+        (
+            "the paragraph's own list beats every style",
+            text_x("Both", listed()),
+            108.0,
+        ),
+        (
+            "list off: the style's indent goes too",
+            text_x("Both", off()),
+            72.0,
+        ),
+        (
+            "list off drops an indent from any style",
+            text_x("IndentBase", off()),
+            72.0,
+        ),
+        (
+            "list off keeps the paragraph's own indent",
+            text_x(
+                "Both",
+                ParaProps {
+                    indent_left: Some(10.0),
+                    ..off()
+                },
+            ),
+            82.0,
+        ),
     ];
     for (what, got, want) in cases {
         assert!((got - want).abs() < 0.5, "{what}: {got} vs {want}");
@@ -8471,10 +14175,16 @@ fn keep_with_next_moves_a_paragraph_only_when_it_would_fit() {
         };
         let para = |text: &str, p: &ParaProps| {
             let mut x = ew_doc::Paragraph::with_text(text, Default::default());
-            x.props = ParaProps { keep_next: p.keep_next, keep_lines: p.keep_lines, ..plain.clone() };
+            x.props = ParaProps {
+                keep_next: p.keep_next,
+                keep_lines: p.keep_lines,
+                ..plain.clone()
+            };
             ew_doc::para_block(x)
         };
-        d.body = (0..fillers).map(|i| para(&format!("F{i}"), &plain)).collect();
+        d.body = (0..fillers)
+            .map(|i| para(&format!("F{i}"), &plain))
+            .collect();
         d.body.push(para("Ka\nKb\nKc\nKd\nKe", &kept));
         d.body.push(para("NX", &next));
         d.body.push(para("NY", &plain));
@@ -8487,16 +14197,43 @@ fn keep_with_next_moves_a_paragraph_only_when_it_would_fit() {
             .collect::<Vec<_>>()
     };
     let none = ParaProps::default();
-    let kn = ParaProps { keep_next: Some(true), ..Default::default() };
-    let kl = ParaProps { keep_lines: Some(true), ..kn.clone() };
+    let kn = ParaProps {
+        keep_next: Some(true),
+        ..Default::default()
+    };
+    let kl = ParaProps {
+        keep_lines: Some(true),
+        ..kn.clone()
+    };
     // Find where the kept paragraph just fits: its last line on page 1, the next one's on page 2.
-    let fit = (20..80).find(|n| pages(*n, none.clone(), none.clone()) == [0, 0, 0, 0, 0, 1]).expect("a filler count that fills the page");
-    assert_eq!(pages(fit, kn.clone(), none.clone()), [1, 1, 1, 1, 1, 1], "fits by itself: moves with the next");
+    let fit = (20..80)
+        .find(|n| pages(*n, none.clone(), none.clone()) == [0, 0, 0, 0, 0, 1])
+        .expect("a filler count that fills the page");
+    assert_eq!(
+        pages(fit, kn.clone(), none.clone()),
+        [1, 1, 1, 1, 1, 1],
+        "fits by itself: moves with the next"
+    );
     let split = pages(fit + 1, none.clone(), none.clone());
-    assert!(split[0] == 0 && split[4] == 1, "one more line splits it: {split:?}");
-    assert_eq!(pages(fit + 1, kn.clone(), none.clone()), split, "doesn't fit anyway: breaks as usual");
-    assert_eq!(pages(fit + 1, kl.clone(), none.clone()), [1, 1, 1, 1, 1, 1], "with keep lines together it moves whole");
-    assert_eq!(pages(fit - 1, kn.clone(), kn.clone()), [1, 1, 1, 1, 1, 1], "a kept chain moves together");
+    assert!(
+        split[0] == 0 && split[4] == 1,
+        "one more line splits it: {split:?}"
+    );
+    assert_eq!(
+        pages(fit + 1, kn.clone(), none.clone()),
+        split,
+        "doesn't fit anyway: breaks as usual"
+    );
+    assert_eq!(
+        pages(fit + 1, kl.clone(), none.clone()),
+        [1, 1, 1, 1, 1, 1],
+        "with keep lines together it moves whole"
+    );
+    assert_eq!(
+        pages(fit - 1, kn.clone(), kn.clone()),
+        [1, 1, 1, 1, 1, 1],
+        "a kept chain moves together"
+    );
 }
 
 /// A kept heading goes with the paragraph after it when that paragraph cannot start on its
@@ -8521,9 +14258,14 @@ fn keep_with_next_carries_the_heading_when_widow_control_moves_the_next_paragrap
             x.props = p.clone();
             ew_doc::para_block(x)
         };
-        d.body = (0..fillers).map(|i| para(&format!("F{i}"), &plain)).collect();
+        d.body = (0..fillers)
+            .map(|i| para(&format!("F{i}"), &plain))
+            .collect();
         let mut heading = ew_doc::Paragraph::with_text("HEADING", Default::default());
-        heading.props = ParaProps { keep_next: Some(true), ..plain.clone() };
+        heading.props = ParaProps {
+            keep_next: Some(true),
+            ..plain.clone()
+        };
         d.body.push(ew_doc::para_block(heading));
         d.body.push(para("Bb\nBc\nBd\nBe\nBf", &plain));
         let l = lay(&d);
@@ -8536,13 +14278,27 @@ fn keep_with_next_carries_the_heading_when_widow_control_moves_the_next_paragrap
     };
     // Find the page edge that leaves the heading room for exactly one line of the paragraph
     // after it: with the control off it starts there and the rest goes over.
-    let fit = (20..100).find(|n| pages(*n, false) == [0, 0, 1, 1]).expect("a filler count that leaves room for one line after the heading");
-    assert_eq!(pages(fit, false), [0, 0, 1, 1], "without the control one line stays: {fit}");
+    let fit = (20..100)
+        .find(|n| pages(*n, false) == [0, 0, 1, 1])
+        .expect("a filler count that leaves room for one line after the heading");
+    assert_eq!(
+        pages(fit, false),
+        [0, 0, 1, 1],
+        "without the control one line stays: {fit}"
+    );
     // With widow/orphan control the paragraph moves over whole, and the heading goes with it.
-    assert_eq!(pages(fit, true), [1, 1, 1, 1], "the heading follows the paragraph: {fit}");
+    assert_eq!(
+        pages(fit, true),
+        [1, 1, 1, 1],
+        "the heading follows the paragraph: {fit}"
+    );
     // One line more of room holds both of its first lines below the heading, under either
     // setting.
-    assert_eq!(pages(fit - 1, true), [0, 0, 0, 1], "two lines below the heading hold it");
+    assert_eq!(
+        pages(fit - 1, true),
+        [0, 0, 0, 1],
+        "two lines below the heading hold it"
+    );
     assert_eq!(pages(fit - 1, false), [0, 0, 0, 1]);
 }
 
@@ -8564,8 +14320,13 @@ fn keep_with_next_chain_carries_over_when_the_last_paragraph_cannot_start() {
             x.props = p.clone();
             ew_doc::para_block(x)
         };
-        d.body = (0..fillers).map(|i| para(&format!("F{i}"), &plain)).collect();
-        let kept = ParaProps { keep_next: Some(true), ..plain.clone() };
+        d.body = (0..fillers)
+            .map(|i| para(&format!("F{i}"), &plain))
+            .collect();
+        let kept = ParaProps {
+            keep_next: Some(true),
+            ..plain.clone()
+        };
         d.body.push(para("HEADING", &kept));
         d.body.push(para("MID", &kept));
         d.body.push(para("Bb\nBc\nBd\nBe\nBf", &plain));
@@ -8580,11 +14341,21 @@ fn keep_with_next_chain_carries_over_when_the_last_paragraph_cannot_start() {
     };
     // The page edge that leaves the heading and the kept middle room for one line of the long
     // paragraph after them.
-    let fit = (20..100).find(|n| pages(*n, false) == [0, 0, 0, 1]).expect("a filler count that leaves room for one line after the chain");
+    let fit = (20..100)
+        .find(|n| pages(*n, false) == [0, 0, 0, 1])
+        .expect("a filler count that leaves room for one line after the chain");
     // With widow/orphan control the long paragraph cannot start there, so the whole chain
     // moves over.
-    assert_eq!(pages(fit, true), [1, 1, 1, 1], "the chain follows the paragraph: {fit}");
-    assert_eq!(pages(fit, false), [0, 0, 0, 1], "without the control one line stays: {fit}");
+    assert_eq!(
+        pages(fit, true),
+        [1, 1, 1, 1],
+        "the chain follows the paragraph: {fit}"
+    );
+    assert_eq!(
+        pages(fit, false),
+        [0, 0, 0, 1],
+        "without the control one line stays: {fit}"
+    );
 }
 
 /// Keep lines together on the paragraph after a kept heading: when the whole paragraph does
@@ -8606,11 +14377,19 @@ fn keep_with_next_carries_the_heading_when_keep_lines_moves_the_next_paragraph()
             x.props = p.clone();
             ew_doc::para_block(x)
         };
-        d.body = (0..fillers).map(|i| para(&format!("F{i}"), &plain)).collect();
+        d.body = (0..fillers)
+            .map(|i| para(&format!("F{i}"), &plain))
+            .collect();
         let mut heading = ew_doc::Paragraph::with_text("HEADING", Default::default());
-        heading.props = ParaProps { keep_next: Some(true), ..plain.clone() };
+        heading.props = ParaProps {
+            keep_next: Some(true),
+            ..plain.clone()
+        };
         d.body.push(ew_doc::para_block(heading));
-        let body = ParaProps { keep_lines: Some(kept_lines), ..plain.clone() };
+        let body = ParaProps {
+            keep_lines: Some(kept_lines),
+            ..plain.clone()
+        };
         d.body.push(para("Bb\nBc\nBd", &body));
         let l = lay(&d);
         // Pages of the heading and of the paragraph's first two lines.
@@ -8622,10 +14401,20 @@ fn keep_with_next_carries_the_heading_when_keep_lines_moves_the_next_paragraph()
     };
     // The page edge that leaves the heading room for exactly one line of the three-line
     // paragraph after it.
-    let fit = (20..100).find(|n| pages(*n, false) == [0, 0, 1]).expect("a filler count that leaves room for one line after the heading");
+    let fit = (20..100)
+        .find(|n| pages(*n, false) == [0, 0, 1])
+        .expect("a filler count that leaves room for one line after the heading");
     // With keep lines together the paragraph moves over whole, and the heading goes with it.
-    assert_eq!(pages(fit, true), [1, 1, 1], "the heading follows the paragraph: {fit}");
-    assert_eq!(pages(fit, false), [0, 0, 1], "without it the paragraph splits: {fit}");
+    assert_eq!(
+        pages(fit, true),
+        [1, 1, 1],
+        "the heading follows the paragraph: {fit}"
+    );
+    assert_eq!(
+        pages(fit, false),
+        [0, 0, 1],
+        "without it the paragraph splits: {fit}"
+    );
 }
 
 #[test]
@@ -8640,7 +14429,10 @@ fn section_mark_hidden_styles() {
             id: "HiddenMark".into(),
             name: "Hidden mark".into(),
             kind: kind.unwrap_or(StyleKind::Character),
-            chr: CharProps { hidden: Some(true), ..Default::default() },
+            chr: CharProps {
+                hidden: Some(true),
+                ..Default::default()
+            },
             ..Default::default()
         });
         for index in 0..2 {
@@ -8658,17 +14450,34 @@ fn section_mark_hidden_styles() {
             _ => panic!("expected a character or paragraph style"),
         }
         let p = doc.para(StoryRef::Body, &Path::top(0)).unwrap();
-        assert!(doc.styles.resolve_char(p.props.style.as_deref(), &p.mark).hidden);
+        assert!(
+            doc.styles
+                .resolve_char(p.props.style.as_deref(), &p.mark)
+                .hidden
+        );
         doc.last_section.start = SectionStart::Continuous;
-        let laid = layout(&doc, &mut LayoutCache::new(), &LayoutOptions { show_hidden, ..Default::default() });
+        let laid = layout(
+            &doc,
+            &mut LayoutCache::new(),
+            &LayoutOptions {
+                show_hidden,
+                ..Default::default()
+            },
+        );
         laid.caret(&Pos::body(1, 0)).unwrap().top
     };
     for show_hidden in [false, true] {
         let direct = position(None, show_hidden);
         let character = position(Some(StyleKind::Character), show_hidden);
         let paragraph = position(Some(StyleKind::Paragraph), show_hidden);
-        assert!((character - direct).abs() < 0.01, "show_hidden={show_hidden}: direct={direct}, character={character}");
-        assert!((paragraph - direct).abs() < 0.01, "show_hidden={show_hidden}: direct={direct}, paragraph={paragraph}");
+        assert!(
+            (character - direct).abs() < 0.01,
+            "show_hidden={show_hidden}: direct={direct}, character={character}"
+        );
+        assert!(
+            (paragraph - direct).abs() < 0.01,
+            "show_hidden={show_hidden}: direct={direct}, paragraph={paragraph}"
+        );
     }
     assert!((position(None, true) - position(None, false) - 12.0).abs() < 0.01);
 }
@@ -8676,24 +14485,43 @@ fn section_mark_hidden_styles() {
 #[test]
 fn empty_page_section_keeps_line() {
     use ew_doc::section::{SectionProps, SectionStart};
-    let mut doc = Document::from_text("\nAfter empty section\n\nReference prefix\n\nAfter middle mark");
+    let mut doc =
+        Document::from_text("\nAfter empty section\n\nReference prefix\n\nAfter middle mark");
     for index in 0..6 {
         let para = doc.para_mut(StoryRef::Body, &Path::top(index)).unwrap();
         para.props.line_spacing = Some(ew_doc::props::LineSpacing::Exactly(12.0));
         para.props.space_before = Some(0.0);
         para.props.space_after = Some(0.0);
     }
-    for (index, start) in [(0, SectionStart::NextPage), (2, SectionStart::Continuous), (4, SectionStart::NextPage)] {
-        doc.para_mut(StoryRef::Body, &Path::top(index)).unwrap().section = Some(Box::new(SectionProps { start, ..Default::default() }));
+    for (index, start) in [
+        (0, SectionStart::NextPage),
+        (2, SectionStart::Continuous),
+        (4, SectionStart::NextPage),
+    ] {
+        doc.para_mut(StoryRef::Body, &Path::top(index))
+            .unwrap()
+            .section = Some(Box::new(SectionProps {
+            start,
+            ..Default::default()
+        }));
     }
     doc.last_section.start = SectionStart::Continuous;
     let laid = lay(&doc);
     let after_empty = laid.caret(&Pos::body(1, 0)).unwrap();
     let prefix = laid.caret(&Pos::body(3, 0)).unwrap();
     let after_middle = laid.caret(&Pos::body(5, 0)).unwrap();
-    assert_eq!([after_empty.page, prefix.page, after_middle.page], [0, 1, 1]);
-    assert!((after_empty.top - prefix.top - 12.0).abs() < 0.01, "empty page section: {after_empty:?}, reference: {prefix:?}");
-    assert!((after_middle.top - prefix.top - 12.0).abs() < 0.01, "middle mark: {after_middle:?}, reference: {prefix:?}");
+    assert_eq!(
+        [after_empty.page, prefix.page, after_middle.page],
+        [0, 1, 1]
+    );
+    assert!(
+        (after_empty.top - prefix.top - 12.0).abs() < 0.01,
+        "empty page section: {after_empty:?}, reference: {prefix:?}"
+    );
+    assert!(
+        (after_middle.top - prefix.top - 12.0).abs() < 0.01,
+        "middle mark: {after_middle:?}, reference: {prefix:?}"
+    );
 }
 
 /// An empty paragraph that only carries a section break before a continuous section takes no
@@ -8709,9 +14537,14 @@ fn an_empty_continuous_section_mark_takes_no_room() {
     // columns, then "Pd" after a second break.
     let tops = |mark: &str, cols: u32, start: SectionStart| {
         let mut d = Document::from_text(&format!("Pa\n{mark}\nPb\nPc\n\nPd"));
-        d.para_mut(StoryRef::Body, &Path::top(1)).unwrap().section =
-            Some(Box::new(SectionProps { start: SectionStart::Continuous, ..Default::default() }));
-        let mut s = SectionProps { start, ..Default::default() };
+        d.para_mut(StoryRef::Body, &Path::top(1)).unwrap().section = Some(Box::new(SectionProps {
+            start: SectionStart::Continuous,
+            ..Default::default()
+        }));
+        let mut s = SectionProps {
+            start,
+            ..Default::default()
+        };
         s.columns.count = cols;
         d.para_mut(StoryRef::Body, &Path::top(4)).unwrap().section = Some(Box::new(s));
         d.last_section.start = SectionStart::Continuous;
@@ -8723,16 +14556,37 @@ fn an_empty_continuous_section_mark_takes_no_room() {
     };
     let one = tops("", 1, SectionStart::Continuous);
     let line = one[2].1 - one[1].1;
-    assert!((one[1].1 - one[0].1 - line).abs() < 0.15, "Pb right under Pa: {one:?}");
-    assert!((one[3].1 - one[2].1 - line).abs() < 0.15, "Pd right under Pc: {one:?}");
+    assert!(
+        (one[1].1 - one[0].1 - line).abs() < 0.15,
+        "Pb right under Pa: {one:?}"
+    );
+    assert!(
+        (one[3].1 - one[2].1 - line).abs() < 0.15,
+        "Pd right under Pc: {one:?}"
+    );
     let text = tops("Mark", 1, SectionStart::Continuous);
-    assert!((text[1].1 - text[0].1 - 2.0 * line).abs() < 0.15, "a mark with text keeps its line: {text:?}");
+    assert!(
+        (text[1].1 - text[0].1 - 2.0 * line).abs() < 0.15,
+        "a mark with text keeps its line: {text:?}"
+    );
     let two = tops("", 2, SectionStart::Continuous);
-    assert_eq!(two[1].1, two[2].1, "balanced: Pb and Pc side by side: {two:?}");
-    assert!(two[2].2 > two[1].2 + 100.0, "Pc in the second column: {two:?}");
-    assert!((two[3].1 - two[1].1 - line).abs() < 0.15, "Pd a line below them: {two:?}");
+    assert_eq!(
+        two[1].1, two[2].1,
+        "balanced: Pb and Pc side by side: {two:?}"
+    );
+    assert!(
+        two[2].2 > two[1].2 + 100.0,
+        "Pc in the second column: {two:?}"
+    );
+    assert!(
+        (two[3].1 - two[1].1 - line).abs() < 0.15,
+        "Pd a line below them: {two:?}"
+    );
     let new_page = tops("", 1, SectionStart::NextPage);
-    assert_eq!(new_page[1].0, 1, "a next-page section starts a page: {new_page:?}");
+    assert_eq!(
+        new_page[1].0, 1,
+        "a next-page section starts a page: {new_page:?}"
+    );
 }
 
 /// Empty marks closing continuous sections one after another each keep their line while it
@@ -8746,27 +14600,48 @@ fn a_run_of_empty_continuous_section_marks_keeps_a_line_each() {
         let mut d = Document::from_text(&format!("Start\n{}End", "\n".repeat(marks)));
         for i in 1..=marks {
             let p = d.para_mut(StoryRef::Body, &Path::top(i)).unwrap();
-            p.section = Some(Box::new(SectionProps { start: SectionStart::Continuous, ..Default::default() }));
+            p.section = Some(Box::new(SectionProps {
+                start: SectionStart::Continuous,
+                ..Default::default()
+            }));
             p.mark.size = size;
         }
         d.last_section.start = SectionStart::Continuous;
         let l = lay(&d);
-        let (start, end) = (l.caret(&Pos::body(0, 0)).unwrap(), l.caret(&Pos::body(marks + 1, 0)).unwrap());
+        let (start, end) = (
+            l.caret(&Pos::body(0, 0)).unwrap(),
+            l.caret(&Pos::body(marks + 1, 0)).unwrap(),
+        );
         (end.page, end.top - start.top)
     };
     let tops = |marks: usize| tops_sized(marks, None);
     let (_, one) = tops(1);
     let (_, three) = tops(3);
     let line = three - one;
-    assert!(line > 0.0, "marks after the first take room: one {one}, three {three}");
+    assert!(
+        line > 0.0,
+        "marks after the first take room: one {one}, three {three}"
+    );
     let (_, five) = tops(5);
-    assert!((five - three - line).abs() < 0.15, "a line per extra mark: three {three}, five {five}");
+    assert!(
+        (five - three - line).abs() < 0.15,
+        "a line per extra mark: three {three}, five {five}"
+    );
     let (fifty, two_hundred) = (tops(50), tops(200));
-    assert_eq!(fifty.0, 1, "50 marks fill page 1, End starts page 2: {fifty:?}, line {line}");
-    assert!((fifty.1 - two_hundred.1).abs() < 0.01 && two_hundred.0 == 1, "more marks stay on page 1: {fifty:?} {two_hundred:?}");
+    assert_eq!(
+        fifty.0, 1,
+        "50 marks fill page 1, End starts page 2: {fifty:?}, line {line}"
+    );
+    assert!(
+        (fifty.1 - two_hundred.1).abs() < 0.01 && two_hundred.0 == 1,
+        "more marks stay on page 1: {fifty:?} {two_hundred:?}"
+    );
     // Large marks too: the run ends at the bottom, so a smaller line after it still starts page 2.
     let big = tops_sized(100, Some(24.0));
-    assert!(big.0 == 1 && (big.1 - fifty.1).abs() < 0.01, "24 pt marks: {big:?}, small: {fifty:?}");
+    assert!(
+        big.0 == 1 && (big.1 - fifty.1).abs() < 0.01,
+        "24 pt marks: {big:?}, small: {fifty:?}"
+    );
 }
 
 /// A floating object positioned relative to its paragraph is measured from the paragraph's start
@@ -8783,27 +14658,31 @@ fn paragraph_relative_floats_start_above_the_space_before() {
             y,
             ..Default::default()
         };
-        let shape = InlineObject::Shape {
+        let shape = ew_doc::shape::Legacy {
             kind: ew_doc::para::ShapeKind::Rectangle,
-            w: 20.0,
-            h: 20.0,
-            fill: None,
-            stroke: None,
             stroke_width: 1.0,
-            float,
-            story: None,
-            freeform: None,
-            effects: Default::default(),
-            extra: Default::default(),
+            ..Default::default()
+        }
+        .into_object(20.0, 20.0, float, None);
+        let plain = ParaProps {
+            space_before: Some(0.0),
+            space_after: Some(prev_after),
+            ..Default::default()
         };
-        let plain = ParaProps { space_before: Some(0.0), space_after: Some(prev_after), ..Default::default() };
         let mut first = ew_doc::Paragraph::with_text("First", Default::default());
         first.props = plain;
         let mut p = ew_doc::Paragraph::with_text("Text ", Default::default());
         p.text.push(ew_doc::para::OBJ);
         p.objects = vec![shape];
-        p.runs = vec![ew_doc::Run { len: p.text.len(), props: Default::default() }];
-        p.props = ParaProps { space_before: Some(before), space_after: Some(0.0), ..Default::default() };
+        p.runs = vec![ew_doc::Run {
+            len: p.text.len(),
+            props: Default::default(),
+        }];
+        p.props = ParaProps {
+            space_before: Some(before),
+            space_after: Some(0.0),
+            ..Default::default()
+        };
         let mut d = Document::from_text("");
         d.body = vec![ew_doc::para_block(first), ew_doc::para_block(p)];
         let l = lay(&d);
@@ -8811,21 +14690,40 @@ fn paragraph_relative_floats_start_above_the_space_before() {
             .items
             .iter()
             .find_map(|i| match i {
-                Placed::Lines { path, para, l0, y, .. } if *path == Path::top(0) => para.lines.get(*l0).map(|ln| y + ln.height),
+                Placed::Lines {
+                    path, para, l0, y, ..
+                } if *path == Path::top(0) => para.lines.get(*l0).map(|ln| y + ln.height),
                 _ => None,
             })
             .unwrap();
-        let top = l.pages[0].items.iter().find_map(|i| if let Placed::Shape { rect, .. } = i { Some(rect.y) } else { None }).unwrap();
+        let top = l.pages[0]
+            .items
+            .iter()
+            .find_map(|i| {
+                if let Placed::Shape { rect, .. } = i {
+                    Some(rect.y)
+                } else {
+                    None
+                }
+            })
+            .unwrap();
         (top, first_bottom)
     };
     for before in [0.0, 10.0, 20.0] {
         for y in [0.0, -7.2] {
             let (top, first_bottom) = shape_top(before, 0.0, y);
-            assert!((top - (first_bottom + y)).abs() < 1.0, "{before} pt before, offset {y}: {top} vs {}", first_bottom + y);
+            assert!(
+                (top - (first_bottom + y)).abs() < 1.0,
+                "{before} pt before, offset {y}: {top} vs {}",
+                first_bottom + y
+            );
         }
     }
     let (top, first_bottom) = shape_top(0.0, 10.0, 0.0);
-    assert!((top - (first_bottom + 10.0)).abs() < 1.0, "below the previous paragraph's space after: {top} vs {first_bottom}");
+    assert!(
+        (top - (first_bottom + 10.0)).abs() < 1.0,
+        "below the previous paragraph's space after: {top} vs {first_bottom}"
+    );
 }
 
 /// Unequal columns (a narrow label column and a wide text column, as in NIH's SARP form): text
@@ -8834,16 +14732,41 @@ fn paragraph_relative_floats_start_above_the_space_before() {
 #[test]
 fn text_after_a_column_break_takes_the_new_column_s_width() {
     let mut d = Document::new();
-    d.last_section.columns = ew_doc::section::Columns { count: 2, space: 36.0, separator: false, widths: vec![(67.0, 52.0), (348.0, 0.0)] };
+    d.last_section.columns = ew_doc::section::Columns {
+        count: 2,
+        space: 36.0,
+        separator: false,
+        widths: vec![(67.0, 52.0), (348.0, 0.0)],
+    };
     let brk = ew_doc::para::COLUMN_BREAK;
-    let text = format!("Label{brk}Provide a description of the planned recruitment methods including use of contact lists and databases.");
-    d.body = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(&text, Default::default()))];
+    let text = format!(
+        "Label{brk}Provide a description of the planned recruitment methods including use of contact lists and databases."
+    );
+    d.body = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+        &text,
+        Default::default(),
+    ))];
     let l = lay(&d);
-    let lines: Vec<(f32, usize)> =
-        l.pages[0].items.iter().filter_map(|it| if let Placed::Lines { x, l0, l1, .. } = it { Some((*x, l1 - l0)) } else { None }).collect();
+    let lines: Vec<(f32, usize)> = l.pages[0]
+        .items
+        .iter()
+        .filter_map(|it| {
+            if let Placed::Lines { x, l0, l1, .. } = it {
+                Some((*x, l1 - l0))
+            } else {
+                None
+            }
+        })
+        .collect();
     let (wide_x, wide_lines) = lines.last().copied().unwrap();
-    assert!(wide_x > 72.0 + 67.0, "the text is in the second column: {lines:?}");
-    assert!(wide_lines <= 3, "broken for the 348 pt column, not the 67 pt one: {lines:?}");
+    assert!(
+        wide_x > 72.0 + 67.0,
+        "the text is in the second column: {lines:?}"
+    );
+    assert!(
+        wide_lines <= 3,
+        "broken for the 348 pt column, not the 67 pt one: {lines:?}"
+    );
 }
 
 /// Space before at the top of a page, measured in Word for Windows (32 cases): a paragraph that
@@ -8855,7 +14778,12 @@ fn text_after_a_column_break_takes_the_new_column_s_width() {
 fn space_before_at_the_top_of_a_page_like_word() {
     let para = |text: &str, before: f32, pbb: bool| {
         let mut p = ew_doc::Paragraph::with_text(text, Default::default());
-        p.props = ParaProps { space_before: Some(before), space_after: Some(0.0), page_break_before: Some(pbb), ..Default::default() };
+        p.props = ParaProps {
+            space_before: Some(before),
+            space_after: Some(0.0),
+            page_break_before: Some(pbb),
+            ..Default::default()
+        };
         ew_doc::para_block(p)
     };
     let probe_top = |blocks: Vec<std::sync::Arc<ew_doc::Block>>, mode: u32| {
@@ -8867,28 +14795,54 @@ fn space_before_at_the_top_of_a_page_like_word() {
         let c = l.caret(&Pos::body(n - 1, 0)).unwrap();
         (c.page, c.top)
     };
-    let plain_top = probe_top(vec![para("first", 0.0, false), para("PROBE", 0.0, true)], 15).1;
+    let plain_top = probe_top(
+        vec![para("first", 0.0, false), para("PROBE", 0.0, true)],
+        15,
+    )
+    .1;
     let brk = ew_doc::para::PAGE_BREAK;
     // A paragraph ending with a page break, then one with 24 pt before: no space, in both modes.
     for mode in [12, 15] {
-        let (page, top) = probe_top(vec![para(&format!("first{brk}"), 0.0, false), para("PROBE", 24.0, false)], mode);
+        let (page, top) = probe_top(
+            vec![
+                para(&format!("first{brk}"), 0.0, false),
+                para("PROBE", 24.0, false),
+            ],
+            mode,
+        );
         assert_eq!(page, 1, "mode {mode}");
-        assert!((top - plain_top).abs() < 0.05, "mode {mode}: the mark stays with the break and the space goes: {top} vs {plain_top}");
+        assert!(
+            (top - plain_top).abs() < 0.05,
+            "mode {mode}: the mark stays with the break and the space goes: {top} vs {plain_top}"
+        );
     }
     // Its space after stays behind too (modes 12 to 15), also when it holds only the break: the next
     // paragraph, one with a page break before (no blank page) or a table starts at the top.
     let after = |text: &str| {
         let mut p = ew_doc::Paragraph::with_text(text, Default::default());
-        p.props = ParaProps { space_before: Some(0.0), space_after: Some(12.4), ..Default::default() };
+        p.props = ParaProps {
+            space_before: Some(0.0),
+            space_after: Some(12.4),
+            ..Default::default()
+        };
         ew_doc::para_block(p)
     };
     let table_top = |blocks: Vec<std::sync::Arc<ew_doc::Block>>| {
         let mut d = Document::new();
         d.body = blocks;
-        d.body.push(std::sync::Arc::new(ew_doc::Block::Table(Table::new(1, 1, 468.0))));
+        d.body
+            .push(std::sync::Arc::new(ew_doc::Block::Table(Table::new(
+                1, 1, 468.0,
+            ))));
         let l = lay(&d);
         let page = l.pages.len() - 1;
-        let y = l.pages[page].items.iter().find_map(|i| if let Placed::Cell { rect, .. } = i { Some(rect.y) } else { None });
+        let y = l.pages[page].items.iter().find_map(|i| {
+            if let Placed::Cell { rect, .. } = i {
+                Some(rect.y)
+            } else {
+                None
+            }
+        });
         (page, y)
     };
     let (_, alone) = table_top(vec![]);
@@ -8897,36 +14851,84 @@ fn space_before_at_the_top_of_a_page_like_word() {
             for (before, pbb) in [(0.0, false), (24.0, false), (0.0, true)] {
                 let (page, top) = probe_top(vec![after(&text), para("PROBE", before, pbb)], mode);
                 assert_eq!(page, 1, "mode {mode} {text:?} page break before {pbb}");
-                assert!((top - plain_top).abs() < 0.05, "mode {mode} {text:?} before {before}: {top} vs {plain_top}");
+                assert!(
+                    (top - plain_top).abs() < 0.05,
+                    "mode {mode} {text:?} before {before}: {top} vs {plain_top}"
+                );
             }
         }
-        assert_eq!(table_top(vec![after(&text)]), (1, alone), "{text:?}: a table after the break");
+        assert_eq!(
+            table_top(vec![after(&text)]),
+            (1, alone),
+            "{text:?}: a table after the break"
+        );
     }
     // A paragraph starting with a page break: its space before on the new page.
     let mut d = Document::new();
-    d.body = vec![para("first", 0.0, false), para(&format!("{brk}PROBE"), 24.0, false)];
+    d.body = vec![
+        para("first", 0.0, false),
+        para(&format!("{brk}PROBE"), 24.0, false),
+    ];
     let l = lay(&d);
     let c = l.caret(&Pos::body(1, brk.len_utf8())).unwrap();
     assert_eq!(c.page, 1);
-    assert!((c.top - plain_top - 24.0).abs() < 0.05, "{} vs {}", c.top, plain_top + 24.0);
+    assert!(
+        (c.top - plain_top - 24.0).abs() < 0.05,
+        "{} vs {}",
+        c.top,
+        plain_top + 24.0
+    );
     // Page break before: kept up to mode 14, dropped in 15.
-    let (_, kept) = probe_top(vec![para("first", 0.0, false), para("PROBE", 24.0, true)], 14);
-    let (_, dropped) = probe_top(vec![para("first", 0.0, false), para("PROBE", 24.0, true)], 15);
-    assert!((kept - plain_top - 24.0).abs() < 0.05 && (dropped - plain_top).abs() < 0.05, "{kept} {dropped} {plain_top}");
+    let (_, kept) = probe_top(
+        vec![para("first", 0.0, false), para("PROBE", 24.0, true)],
+        14,
+    );
+    let (_, dropped) = probe_top(
+        vec![para("first", 0.0, false), para("PROBE", 24.0, true)],
+        15,
+    );
+    assert!(
+        (kept - plain_top - 24.0).abs() < 0.05 && (dropped - plain_top).abs() < 0.05,
+        "{kept} {dropped} {plain_top}"
+    );
     // After a page break before (mode 14) the previous paragraph's space after comes off: 24 - 10.
     let mut first = ew_doc::Paragraph::with_text("first", Default::default());
-    first.props = ParaProps { space_before: Some(0.0), space_after: Some(10.0), ..Default::default() };
-    let (_, top) = probe_top(vec![ew_doc::para_block(first.clone()), para("PROBE", 24.0, true)], 14);
-    assert!((top - plain_top - 14.0).abs() < 0.05, "{top} vs {}", plain_top + 14.0);
+    first.props = ParaProps {
+        space_before: Some(0.0),
+        space_after: Some(10.0),
+        ..Default::default()
+    };
+    let (_, top) = probe_top(
+        vec![
+            ew_doc::para_block(first.clone()),
+            para("PROBE", 24.0, true),
+        ],
+        14,
+    );
+    assert!(
+        (top - plain_top - 14.0).abs() < 0.05,
+        "{top} vs {}",
+        plain_top + 14.0
+    );
     // More after than before: nothing left.
     first.props.space_after = Some(30.0);
-    let (_, top) = probe_top(vec![ew_doc::para_block(first), para("PROBE", 24.0, true)], 14);
+    let (_, top) = probe_top(
+        vec![ew_doc::para_block(first), para("PROBE", 24.0, true)],
+        14,
+    );
     assert!((top - plain_top).abs() < 0.05, "{top} vs {plain_top}");
     // The caret can still reach the end of a paragraph whose mark stayed with its page break.
     let mut d = Document::new();
-    d.body = vec![para(&format!("first{brk}"), 0.0, false), para("next", 0.0, false)];
+    d.body = vec![
+        para(&format!("first{brk}"), 0.0, false),
+        para("next", 0.0, false),
+    ];
     let l = lay(&d);
-    assert!(l.caret(&Pos::body(0, "first".len() + brk.len_utf8())).is_some(), "caret after the break");
+    assert!(
+        l.caret(&Pos::body(0, "first".len() + brk.len_utf8()))
+            .is_some(),
+        "caret after the break"
+    );
 }
 
 /// Word kerns a run only when Kerning for fonts (`w:kern`) is set and the font is at least that
@@ -8938,21 +14940,44 @@ fn kerning_follows_kerning_for_fonts_like_word() {
     use ew_doc::props::CharProps;
     let width = |kern: Option<f32>| {
         let mut d = Document::new();
-        let chr = CharProps { size: Some(14.0), kern, ..Default::default() };
-        d.body = vec![ew_doc::para_block(ew_doc::Paragraph::with_text("AVAVAV To Wo Ty Yo AWAY", chr))];
+        let chr = CharProps {
+            size: Some(14.0),
+            kern,
+            ..Default::default()
+        };
+        d.body = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+            "AVAVAV To Wo Ty Yo AWAY",
+            chr,
+        ))];
         let l = lay(&d);
         let end = d.para_at(&Pos::body(0, 0)).map_or(0, |p| p.len());
         l.caret(&Pos::body(0, end)).unwrap().x - l.caret(&Pos::body(0, 0)).unwrap().x
     };
     let plain = width(Some(0.0));
-    assert!(width(Some(1.0)) < plain - 1.0, "kerned from 1 pt: {} vs {plain}", width(Some(1.0)));
-    assert!((width(Some(14.0)) - width(Some(1.0))).abs() < 0.01, "a threshold equal to the size kerns");
-    assert!((width(Some(15.0)) - plain).abs() < 0.01, "a threshold above the size doesn't kern");
+    assert!(
+        width(Some(1.0)) < plain - 1.0,
+        "kerned from 1 pt: {} vs {plain}",
+        width(Some(1.0))
+    );
+    assert!(
+        (width(Some(14.0)) - width(Some(1.0))).abs() < 0.01,
+        "a threshold equal to the size kerns"
+    );
+    assert!(
+        (width(Some(15.0)) - plain).abs() < 0.01,
+        "a threshold above the size doesn't kern"
+    );
     // A new document kerns from 1 pt, like Word's Normal template.
-    assert!((width(None) - width(Some(1.0))).abs() < 0.01, "new documents kern");
+    assert!(
+        (width(None) - width(Some(1.0))).abs() < 0.01,
+        "new documents kern"
+    );
     let mut d = Document::new();
     d.styles_mut().default_chr.kern = None;
-    assert!(d.styles.resolve_char(None, &Default::default()).kern == 0.0, "no Kerning for fonts: not kerned");
+    assert!(
+        d.styles.resolve_char(None, &Default::default()).kern == 0.0,
+        "no Kerning for fonts: not kerned"
+    );
 }
 
 /// The ligatures a document asks for (`w14:ligatures`, Word's Font ▸ Advanced ▸ Ligatures) are
@@ -8964,34 +14989,69 @@ fn ligatures_follow_w14_ligatures() {
     use ew_doc::styles::{Style, StyleKind};
     let text = "office affinity";
     let face = ew_fonts::word::resolve("Source Serif 4", false, false).face;
-    assert_eq!(ew_fonts::shape(&face, "fi", &[], |c| c).len(), 1, "the test font draws fi as one glyph");
+    assert_eq!(
+        ew_fonts::shape(&face, "fi", &[], |c| c).len(),
+        1,
+        "the test font draws fi as one glyph"
+    );
     let glyphs = |style: Option<Ligatures>, run: Option<Ligatures>| {
         let mut d = Document::new();
         d.styles_mut().upsert(Style {
             id: "Plain".into(),
             name: "Plain".into(),
             kind: StyleKind::Character,
-            chr: CharProps { ligatures: style, ..Default::default() },
+            chr: CharProps {
+                ligatures: style,
+                ..Default::default()
+            },
             ..Default::default()
         });
-        let chr =
-            CharProps { style: Some("Plain".into()), font: Some("Source Serif 4".into()), size: Some(14.0), ligatures: run, ..Default::default() };
-        d.body = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(text, chr))];
+        let chr = CharProps {
+            style: Some("Plain".into()),
+            font: Some("Source Serif 4".into()),
+            size: Some(14.0),
+            ligatures: run,
+            ..Default::default()
+        };
+        d.body = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+            text, chr,
+        ))];
         let l = lay(&d);
         l.pages
             .iter()
             .flat_map(|p| &p.items)
-            .map(|it| if let Placed::Lines { story: StoryRef::Body, para, .. } = it { para.glyphs.len() } else { 0 })
+            .map(|it| {
+                if let Placed::Lines {
+                    story: StoryRef::Body,
+                    para,
+                    ..
+                } = it
+                {
+                    para.glyphs.len()
+                } else {
+                    0
+                }
+            })
             .sum::<usize>()
     };
     let letters = text.chars().count();
     let none = Ligatures::from_ooxml("none");
     let standard = Ligatures::from_ooxml("standard");
-    assert!(glyphs(None, None) < letters, "the engine's default draws ligatures");
+    assert!(
+        glyphs(None, None) < letters,
+        "the engine's default draws ligatures"
+    );
     assert_eq!(glyphs(None, none), letters, "none: one glyph per letter");
     assert_eq!(glyphs(none, None), letters, "none from the character style");
-    assert!(glyphs(none, standard) < letters, "standard over a style with none draws them again");
-    assert_eq!(glyphs(None, Ligatures::from_ooxml("contextual")), letters, "fi is a standard ligature, not a contextual one");
+    assert!(
+        glyphs(none, standard) < letters,
+        "standard over a style with none draws them again"
+    );
+    assert_eq!(
+        glyphs(None, Ligatures::from_ooxml("contextual")),
+        letters,
+        "fi is a standard ligature, not a contextual one"
+    );
 }
 
 /// Each flag of `w14:ligatures` sets its OpenType feature: standard `liga`, contextual `clig`,
@@ -9000,10 +15060,24 @@ fn ligatures_follow_w14_ligatures() {
 fn ligature_flags_map_to_opentype_features() {
     use ew_doc::props::Ligatures;
     let f = |t: &[u8; 4], v: u32| ew_fonts::feature_value(t, v);
-    let hd = Ligatures { historical: true, discretional: true, ..Default::default() };
-    assert_eq!(para::ligature_features(hd), [f(b"liga", 0), f(b"clig", 0), f(b"hlig", 1), f(b"dlig", 1)]);
-    let sc = Ligatures { standard: true, contextual: true, ..Default::default() };
-    assert_eq!(para::ligature_features(sc), [f(b"liga", 1), f(b"clig", 1), f(b"hlig", 0), f(b"dlig", 0)]);
+    let hd = Ligatures {
+        historical: true,
+        discretional: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        para::ligature_features(hd),
+        [f(b"liga", 0), f(b"clig", 0), f(b"hlig", 1), f(b"dlig", 1)]
+    );
+    let sc = Ligatures {
+        standard: true,
+        contextual: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        para::ligature_features(sc),
+        [f(b"liga", 1), f(b"clig", 1), f(b"hlig", 0), f(b"dlig", 0)]
+    );
 }
 
 /// Word's automatic (HTML-style) paragraph spacing, measured in Word for Windows: 14 pt at any
@@ -9018,7 +15092,11 @@ fn automatic_paragraph_spacing_like_word() {
         space_after_auto: after.then_some(true),
         ..Default::default()
     };
-    let plain = ParaProps { space_before: Some(0.0), space_after: Some(0.0), ..Default::default() };
+    let plain = ParaProps {
+        space_before: Some(0.0),
+        space_after: Some(0.0),
+        ..Default::default()
+    };
     let tops = |props: [ParaProps; 3]| {
         let mut d = Document::new();
         d.body = ["FIRST", "SECOND", "THIRD"]
@@ -9041,16 +15119,25 @@ fn automatic_paragraph_spacing_like_word() {
     assert!(near(t[2] - t[1], line + 14.0), "{t:?}");
     // Space before: 14 pt, but none for the document's first paragraph.
     let t = tops([auto(true, false), auto(true, false), plain.clone()]);
-    assert!(near(t[0], base[0]), "no automatic space at the top of the document");
+    assert!(
+        near(t[0], base[0]),
+        "no automatic space at the top of the document"
+    );
     assert!(near(t[1] - t[0], line + 14.0), "{t:?}");
     // Two automatic spaces meet: 14 pt, not 28; an automatic one beside 10 pt: 14.
     let t = tops([plain.clone(), auto(true, true), auto(true, true)]);
     assert!(near(t[2] - t[1], line + 14.0), "{t:?}");
-    let ten = ParaProps { space_before: Some(10.0), ..plain.clone() };
+    let ten = ParaProps {
+        space_before: Some(10.0),
+        ..plain.clone()
+    };
     let t = tops([plain.clone(), auto(false, true), ten]);
     assert!(near(t[2] - t[1], line + 14.0), "{t:?}");
     // Explicitly off: the measured spacing again.
-    let off = ParaProps { space_after_auto: Some(false), ..auto(false, false) };
+    let off = ParaProps {
+        space_after_auto: Some(false),
+        ..auto(false, false)
+    };
     let t = tops([plain.clone(), off, plain.clone()]);
     assert!(near(t[2] - t[1], line + 5.0), "{t:?}");
 }
@@ -9075,18 +15162,44 @@ fn automatic_paragraph_spacing_drops_at_cell_edges() {
                 ew_doc::para_block(p)
             })
             .collect();
-        d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t)).unwrap();
-        d.insert_block(StoryRef::Body, &Path::top(2), ew_doc::Block::Para(ew_doc::Paragraph::with_text("Below", Default::default())))
+        d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t))
             .unwrap();
+        d.insert_block(
+            StoryRef::Body,
+            &Path::top(2),
+            ew_doc::Block::Para(ew_doc::Paragraph::with_text("Below", Default::default())),
+        )
+        .unwrap();
         let l = lay(&d);
-        let in_cell = |i: u32| l.caret(&Pos { story: StoryRef::Body, path: Path(vec![1, 0, 0, i]), off: 0 }).unwrap().top;
-        (in_cell(0), in_cell(1), l.caret(&Pos::body(2, 0)).unwrap().top)
+        let in_cell = |i: u32| {
+            l.caret(&Pos {
+                story: StoryRef::Body,
+                path: Path(vec![1, 0, 0, i]),
+                off: 0,
+            })
+            .unwrap()
+            .top
+        };
+        (
+            in_cell(0),
+            in_cell(1),
+            l.caret(&Pos::body(2, 0)).unwrap().top,
+        )
     };
     let (a0, a1, a_below) = cell_tops(true);
     let (p0, p1, p_below) = cell_tops(false);
-    assert!((a0 - p0).abs() < 0.05, "no automatic space at the top of the cell");
-    assert!((a1 - a0 - (p1 - p0) - 14.0).abs() < 0.05, "14 pt between the cell's paragraphs");
-    assert!((a_below - a1 - (p_below - p1)).abs() < 0.05, "none after the cell's last paragraph");
+    assert!(
+        (a0 - p0).abs() < 0.05,
+        "no automatic space at the top of the cell"
+    );
+    assert!(
+        (a1 - a0 - (p1 - p0) - 14.0).abs() < 0.05,
+        "14 pt between the cell's paragraphs"
+    );
+    assert!(
+        (a_below - a1 - (p_below - p1)).abs() < 0.05,
+        "none after the cell's last paragraph"
+    );
 }
 
 /// Automatic spacing inside a list, measured in Word for Windows (`plan/word` R17, 16 cases): none
@@ -9104,7 +15217,11 @@ fn automatic_spacing_drops_between_list_items() {
         space_after_auto: Some(true),
         ..Default::default()
     };
-    let plain = ParaProps { space_before: Some(0.0), space_after: Some(0.0), ..Default::default() };
+    let plain = ParaProps {
+        space_before: Some(0.0),
+        space_after: Some(0.0),
+        ..Default::default()
+    };
     let tops = |items: [ParaProps; 3], in_cell: bool| {
         let mut d = Document::new();
         let num = d.numbering_mut().add_list(ew_doc::ListKind::Numbered);
@@ -9125,7 +15242,8 @@ fn automatic_spacing_drops_between_list_items() {
             .chain(std::iter::once(plain.clone()))
             .enumerate()
             .map(|(i, p)| {
-                let mut para = ew_doc::Paragraph::with_text(&format!("P{i}"), Default::default());
+                let mut para =
+                    ew_doc::Paragraph::with_text(&format!("P{i}"), Default::default());
                 para.props = p;
                 ew_doc::para_block(para)
             })
@@ -9137,30 +15255,82 @@ fn automatic_spacing_drops_between_list_items() {
         } else {
             d.body = paras;
         }
-        let at = |i: u32| if in_cell { Pos { story: StoryRef::Body, path: Path(vec![0, 0, 0, i]), off: 0 } } else { Pos::body(i as usize, 0) };
+        let at = |i: u32| {
+            if in_cell {
+                Pos {
+                    story: StoryRef::Body,
+                    path: Path(vec![0, 0, 0, i]),
+                    off: 0,
+                }
+            } else {
+                Pos::body(i as usize, 0)
+            }
+        };
         let l = lay(&d);
         [0, 1, 2, 3, 4].map(|i| l.caret(&at(i)).unwrap().top)
     };
-    let item = |num: u32, level: u8, p: &ParaProps| ParaProps { numbering: Some(NumRef { num, level }), ..p.clone() };
+    let item = |num: u32, level: u8, p: &ParaProps| ParaProps {
+        numbering: Some(NumRef { num, level }),
+        ..p.clone()
+    };
     for in_cell in [false, true] {
         let base = tops([plain.clone(), plain.clone(), plain.clone()], in_cell);
         let line = base[1] - base[0];
-        let gaps = |t: [f32; 5]| [1, 2, 3, 4].map(|i| ((t[i] - t[i - 1] - line) * 10.0).round() / 10.0);
+        let gaps =
+            |t: [f32; 5]| [1, 2, 3, 4].map(|i| ((t[i] - t[i - 1] - line) * 10.0).round() / 10.0);
         let one = item(1, 0, &auto);
         let cases = [
-            ("one list", [one.clone(), one.clone(), one.clone()], [14.0, 0.0, 0.0, 14.0]),
-            ("two lists", [one.clone(), item(2, 0, &auto), item(2, 0, &auto)], [14.0, 0.0, 0.0, 14.0]),
-            ("two levels", [one.clone(), item(1, 1, &auto), one.clone()], [14.0, 0.0, 0.0, 14.0]),
-            ("a plain item between", [one.clone(), item(1, 0, &plain), one.clone()], [14.0, 0.0, 0.0, 14.0]),
-            ("list off between", [one.clone(), item(0, 0, &auto), one.clone()], [14.0, 14.0, 14.0, 14.0]),
-            ("no list", [auto.clone(), auto.clone(), auto.clone()], [14.0, 14.0, 14.0, 14.0]),
+            (
+                "one list",
+                [one.clone(), one.clone(), one.clone()],
+                [14.0, 0.0, 0.0, 14.0],
+            ),
+            (
+                "two lists",
+                [one.clone(), item(2, 0, &auto), item(2, 0, &auto)],
+                [14.0, 0.0, 0.0, 14.0],
+            ),
+            (
+                "two levels",
+                [one.clone(), item(1, 1, &auto), one.clone()],
+                [14.0, 0.0, 0.0, 14.0],
+            ),
+            (
+                "a plain item between",
+                [one.clone(), item(1, 0, &plain), one.clone()],
+                [14.0, 0.0, 0.0, 14.0],
+            ),
+            (
+                "list off between",
+                [one.clone(), item(0, 0, &auto), one.clone()],
+                [14.0, 14.0, 14.0, 14.0],
+            ),
+            (
+                "no list",
+                [auto.clone(), auto.clone(), auto.clone()],
+                [14.0, 14.0, 14.0, 14.0],
+            ),
         ];
         for (what, items, want) in cases {
-            assert_eq!(gaps(tops(items, in_cell)), want, "{what} (in a cell: {in_cell})");
+            assert_eq!(
+                gaps(tops(items, in_cell)),
+                want,
+                "{what} (in a cell: {in_cell})"
+            );
         }
-        let fourteen = ParaProps { space_before: Some(14.0), ..plain.clone() };
+        let fourteen = ParaProps {
+            space_before: Some(14.0),
+            ..plain.clone()
+        };
         assert_eq!(
-            gaps(tops([item(1, 0, &fourteen), item(1, 0, &fourteen), item(1, 0, &fourteen)], in_cell)),
+            gaps(tops(
+                [
+                    item(1, 0, &fourteen),
+                    item(1, 0, &fourteen),
+                    item(1, 0, &fourteen)
+                ],
+                in_cell
+            )),
             [14.0, 14.0, 14.0, 0.0],
             "measured spacing stays"
         );
@@ -9179,7 +15349,13 @@ fn automatic_hyphenation_leaves_vietnamese_whole() {
     let hyphens: usize = lay(&d).pages[0]
         .items
         .iter()
-        .filter_map(|i| if let Placed::Lines { para, .. } = i { Some(para.lines.iter().filter(|x| x.hyphen.is_some()).count()) } else { None })
+        .filter_map(|i| {
+            if let Placed::Lines { para, .. } = i {
+                Some(para.lines.iter().filter(|x| x.hyphen.is_some()).count())
+            } else {
+                None
+            }
+        })
         .sum();
     assert_eq!(hyphens, 0);
 }
@@ -9189,41 +15365,92 @@ fn automatic_hyphenation_leaves_vietnamese_whole() {
 #[test]
 fn highlight_fill_is_marked_as_a_text_background() {
     use ew_doc::props::Highlight;
-    let cp = ew_doc::CharProps { highlight: Some(Highlight::Yellow), ..Default::default() };
+    let cp = ew_doc::CharProps {
+        highlight: Some(Highlight::Yellow),
+        ..Default::default()
+    };
     let mut p = ew_doc::Paragraph::with_text("Marked", cp);
-    p.props.shading = Some(ew_doc::Rgb(0xDD, 0xEE, 0xFF));
+    p.props.shading = Some(ew_doc::Rgb(0xdd, 0xee, 0xff));
     let plain = ew_doc::Paragraph::with_text("Plain", Default::default());
     let mut d = Document::from_text("x");
     d.body = vec![ew_doc::para_block(p), ew_doc::para_block(plain)];
     let l = lay(&d);
     let items = display::page_display(&d, &l.pages[0], &display::DisplayOptions::default());
-    let fills: Vec<(ew_doc::Rgb, bool)> =
-        items.iter().filter_map(|i| if let display::Draw::Fill { color, text_bg, .. } = i { Some((*color, *text_bg)) } else { None }).collect();
-    assert!(fills.contains(&(ew_doc::Rgb(255, 255, 0), true)), "highlight is a text background: {fills:?}");
-    assert!(fills.contains(&(ew_doc::Rgb(0xDD, 0xEE, 0xFF), false)), "paragraph shading is not: {fills:?}");
+    let fills: Vec<(ew_doc::Rgb, bool)> = items
+        .iter()
+        .filter_map(|i| {
+            if let display::Draw::Fill { color, text_bg, .. } = i {
+                Some((*color, *text_bg))
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert!(
+        fills.contains(&(ew_doc::Rgb(255, 255, 0), true)),
+        "highlight is a text background: {fills:?}"
+    );
+    assert!(
+        fills.contains(&(ew_doc::Rgb(0xdd, 0xee, 0xff), false)),
+        "paragraph shading is not: {fills:?}"
+    );
     let yellow = Some(ew_doc::Rgb(255, 255, 0));
     let glyphs: Vec<(String, Option<ew_doc::Rgb>)> = items
         .iter()
-        .filter_map(|i| if let display::Draw::Glyphs { text, text_bg, .. } = i { Some((text.clone(), *text_bg)) } else { None })
+        .filter_map(|i| {
+            if let display::Draw::Glyphs { text, text_bg, .. } = i {
+                Some((text.clone(), *text_bg))
+            } else {
+                None
+            }
+        })
         .collect();
-    assert!(glyphs.iter().any(|(t, bg)| t.contains("Marked") && *bg == yellow), "{glyphs:?}");
-    assert!(glyphs.iter().any(|(t, bg)| t.contains("Plain") && bg.is_none()), "{glyphs:?}");
+    assert!(
+        glyphs
+            .iter()
+            .any(|(t, bg)| t.contains("Marked") && *bg == yellow),
+        "{glyphs:?}"
+    );
+    assert!(
+        glyphs
+            .iter()
+            .any(|(t, bg)| t.contains("Plain") && bg.is_none()),
+        "{glyphs:?}"
+    );
 }
 
-/// #1252 review: an underline and strikethrough on a highlighted run carry the highlight, like
+/// An underline and strikethrough on a highlighted run carry the highlight, like
 /// its glyphs; other lines (here a paragraph border) don't.
 #[test]
 fn underline_on_a_highlight_carries_the_text_background() {
     use ew_doc::props::{Highlight, Underline};
-    let cp =
-        ew_doc::CharProps { highlight: Some(Highlight::Teal), underline: Some(Underline::Single), strike: Some(true), ..Default::default() };
+    let cp = ew_doc::CharProps {
+        highlight: Some(Highlight::Teal),
+        underline: Some(Underline::Single),
+        strike: Some(true),
+        ..Default::default()
+    };
     let mut d = Document::from_text("x");
-    d.body = vec![ew_doc::para_block(ew_doc::Paragraph::with_text("Marked", cp))];
+    d.body = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+        "Marked", cp,
+    ))];
     let l = lay(&d);
     let items = display::page_display(&d, &l.pages[0], &display::DisplayOptions::default());
-    let lines: Vec<Option<ew_doc::Rgb>> =
-        items.iter().filter_map(|i| if let display::Draw::Line { text_bg, .. } = i { Some(*text_bg) } else { None }).collect();
-    assert_eq!(lines, vec![Some(ew_doc::Rgb(0, 128, 128)); 2], "underline and strikethrough");
+    let lines: Vec<Option<ew_doc::Rgb>> = items
+        .iter()
+        .filter_map(|i| {
+            if let display::Draw::Line { text_bg, .. } = i {
+                Some(*text_bg)
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(
+        lines,
+        vec![Some(ew_doc::Rgb(0, 128, 128)); 2],
+        "underline and strikethrough"
+    );
 }
 
 /// #1352 helpers: a body paragraph with a PAGE field after each piece of `pieces` (a piece may
@@ -9243,7 +15470,14 @@ fn page_field_doc(before: usize, pieces: &[&str]) -> Document {
         let n = p.len();
         p.insert_object(
             n,
-            InlineObject::Field { instr: "PAGE".into(), result: String::new(), locked: false, dirty: false, code: false, form: String::new() },
+            InlineObject::Field {
+                instr: "PAGE".into(),
+                result: String::new(),
+                locked: false,
+                dirty: false,
+                code: false,
+                form: String::new(),
+            },
             &Default::default(),
         )
         .unwrap();
@@ -9262,12 +15496,32 @@ fn shown_and_ranges(l: &DocLayout, block: u32) -> (Vec<Vec<String>>, Vec<std::op
     for page in &l.pages {
         let mut on = Vec::new();
         for it in &page.items {
-            let Placed::Lines { story: StoryRef::Body, path, para, l0, l1, .. } = it else { continue };
+            let Placed::Lines {
+                story: StoryRef::Body,
+                path,
+                para,
+                l0,
+                l1,
+                ..
+            } = it
+            else {
+                continue;
+            };
             if path.0 != [block] {
                 continue;
             }
-            let (Some(f), Some(e)) = (para.lines.get(*l0), l1.checked_sub(1).and_then(|k| para.lines.get(k))) else { continue };
-            on.extend(para.shown.iter().filter(|s| s.0 >= f.c0 && s.0 < e.c1).map(|s| s.1.clone()));
+            let (Some(f), Some(e)) = (
+                para.lines.get(*l0),
+                l1.checked_sub(1).and_then(|k| para.lines.get(k)),
+            ) else {
+                continue;
+            };
+            on.extend(
+                para.shown
+                    .iter()
+                    .filter(|s| s.0 >= f.c0 && s.0 < e.c1)
+                    .map(|s| s.1.clone()),
+            );
             ranges.push(f.start..e.stop);
         }
         shown.push(on);
@@ -9279,7 +15533,10 @@ fn shown_and_ranges(l: &DocLayout, block: u32) -> (Vec<Vec<String>>, Vec<std::op
 fn assert_contiguous(ranges: &[std::ops::Range<usize>], len: usize) {
     let mut at = 0;
     for r in ranges {
-        assert_eq!(r.start, at, "piece {r:?} doesn't follow on from {at}: {ranges:?}");
+        assert_eq!(
+            r.start, at,
+            "piece {r:?} doesn't follow on from {at}: {ranges:?}"
+        );
         at = r.end;
     }
     assert_eq!(at, len, "the text up to {len} is placed: {ranges:?}");
@@ -9307,7 +15564,12 @@ fn page_field_in_a_split_paragraph_tail_shows_its_page() {
     assert_eq!(shown.first().unwrap(), &["1"]);
     let last = l.pages.len().to_string();
     assert_eq!(shown.last().unwrap(), &[last]);
-    assert_contiguous(&ranges, d.para(StoryRef::Body, &Path::top(0)).map(|p| p.len()).unwrap_or(0));
+    assert_contiguous(
+        &ranges,
+        d.para(StoryRef::Body, &Path::top(0))
+            .map(|p| p.len())
+            .unwrap_or(0),
+    );
 }
 
 /// #1352: from page 9 to page 10 every field gets a digit wider; the lines on page 10 are broken
@@ -9322,21 +15584,57 @@ fn page_fields_from_page_nine_to_ten_rebreak_the_rest() {
     let (shown, ranges) = shown_and_ranges(&l, 8);
     let nine = shown.get(8).unwrap();
     let ten = shown.get(9).unwrap();
-    assert!(!nine.is_empty() && nine.iter().all(|s| s == "9"), "page 9: {nine:?}");
-    assert!(!ten.is_empty() && ten.iter().all(|s| s == "10"), "page 10: {ten:?}");
-    assert_eq!(shown.iter().map(Vec::len).sum::<usize>(), 900, "every field drawn once");
-    assert_contiguous(&ranges, d.para(StoryRef::Body, &Path::top(8)).map(|p| p.len()).unwrap_or(0));
+    assert!(
+        !nine.is_empty() && nine.iter().all(|s| s == "9"),
+        "page 9: {nine:?}"
+    );
+    assert!(
+        !ten.is_empty() && ten.iter().all(|s| s == "10"),
+        "page 10: {ten:?}"
+    );
+    assert_eq!(
+        shown.iter().map(Vec::len).sum::<usize>(),
+        900,
+        "every field drawn once"
+    );
+    assert_contiguous(
+        &ranges,
+        d.para(StoryRef::Body, &Path::top(8))
+            .map(|p| p.len())
+            .unwrap_or(0),
+    );
     // No line overflows its column with the wider results: each ends with the space after a field
     // (which may hang), so the field before it ends within the line's right edge.
     for (pi, page) in l.pages.iter().enumerate() {
         for it in &page.items {
-            let Placed::Lines { story: StoryRef::Body, path, para, l0, l1, .. } = it else { continue };
+            let Placed::Lines {
+                story: StoryRef::Body,
+                path,
+                para,
+                l0,
+                l1,
+                ..
+            } = it
+            else {
+                continue;
+            };
             if path.0 != [8] {
                 continue;
             }
             for line in para.lines.get(*l0..*l1).unwrap_or(&[]) {
-                let ink = line.xs.len().checked_sub(2).and_then(|k| line.xs.get(k)).copied().unwrap_or(0.0);
-                assert!(ink <= line.right + 0.5, "page {}: a line runs to {ink} past its right edge {}", pi + 1, line.right);
+                let ink = line
+                    .xs
+                    .len()
+                    .checked_sub(2)
+                    .and_then(|k| line.xs.get(k))
+                    .copied()
+                    .unwrap_or(0.0);
+                assert!(
+                    ink <= line.right + 0.5,
+                    "page {}: a line runs to {ink} past its right edge {}",
+                    pi + 1,
+                    line.right
+                );
             }
         }
     }
@@ -9352,15 +15650,33 @@ fn footnote_page_field_from_a_split_paragraph_shows_its_page() {
     // A custom mark, so the note marks aren't mistaken for page numbers.
     let id = d.add_part(
         ew_doc::PartKind::Footnote,
-        vec![ew_doc::para_block(ew_doc::Paragraph::with_text("Note on page ", Default::default()))],
+        vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+            "Note on page ",
+            Default::default(),
+        ))],
     );
-    d.insert_object(&end, InlineObject::NoteRef { kind: ew_doc::para::NoteKind::Footnote, id, custom: "*".into() }, &Default::default())
-        .unwrap();
+    d.insert_object(
+        &end,
+        InlineObject::NoteRef {
+            kind: ew_doc::para::NoteKind::Footnote,
+            id,
+            custom: "*".into(),
+        },
+        &Default::default(),
+    )
+    .unwrap();
     let note = d.para_mut(StoryRef::Part(id), &Path::top(0)).unwrap();
     let n = note.len();
     note.insert_object(
         n,
-        InlineObject::Field { instr: "PAGE".into(), result: String::new(), locked: false, dirty: false, code: false, form: String::new() },
+        InlineObject::Field {
+            instr: "PAGE".into(),
+            result: String::new(),
+            locked: false,
+            dirty: false,
+            code: false,
+            form: String::new(),
+        },
         &Default::default(),
     )
     .unwrap();
@@ -9371,22 +15687,48 @@ fn footnote_page_field_from_a_split_paragraph_shows_its_page() {
         let mut out = Vec::new();
         for (pi, page) in l.pages.iter().enumerate() {
             for it in page.items.iter().chain(page.footer.iter()) {
-                let Placed::Lines { story: s, para, l0, l1, .. } = it else { continue };
-                let (Some(f), Some(e)) = (para.lines.get(*l0), l1.checked_sub(1).and_then(|k| para.lines.get(k))) else { continue };
+                let Placed::Lines {
+                    story: s,
+                    para,
+                    l0,
+                    l1,
+                    ..
+                } = it
+                else {
+                    continue;
+                };
+                let (Some(f), Some(e)) = (
+                    para.lines.get(*l0),
+                    l1.checked_sub(1).and_then(|k| para.lines.get(k)),
+                ) else {
+                    continue;
+                };
                 if *s != story {
                     continue;
                 }
-                out.extend(para.shown.iter().filter(|x| x.0 >= f.c0 && x.0 < e.c1 && x.1 != "*").map(|x| (pi, x.1.clone())));
+                out.extend(
+                    para.shown
+                        .iter()
+                        .filter(|x| x.0 >= f.c0 && x.0 < e.c1 && x.1 != "*")
+                        .map(|x| (pi, x.1.clone())),
+                );
             }
         }
         out
     };
     let body = fields_in(StoryRef::Body);
     assert_eq!(body.first(), Some(&(0, "1".to_string())), "{body:?}");
-    assert!(body.iter().all(|(pi, t)| *t == (pi + 1).to_string()), "{body:?}");
+    assert!(
+        body.iter().all(|(pi, t)| *t == (pi + 1).to_string()),
+        "{body:?}"
+    );
     assert_eq!(body.last().map(|x| x.0), Some(1), "{body:?}");
     let in_note = fields_in(StoryRef::Part(id));
-    assert_eq!(in_note, [(1, "2".to_string())], "the note is on page 2 and says so");
+    assert_eq!(
+        in_note,
+        [(1, "2".to_string())],
+        "the note is on page 2 and says so"
+    );
 }
 
 /// The automatic equation numbers drawn in each body paragraph (from the layout of its last
@@ -9394,7 +15736,12 @@ fn footnote_page_field_from_a_split_paragraph_shows_its_page() {
 fn equation_numbers(l: &DocLayout) -> Vec<String> {
     let mut last: Vec<(u32, Arc<ParaLayout>)> = Vec::new();
     for it in l.pages.iter().flat_map(|p| p.items.iter()) {
-        if let Placed::Lines { story: StoryRef::Body, path, para, .. } = it
+        if let Placed::Lines {
+            story: StoryRef::Body,
+            path,
+            para,
+            ..
+        } = it
             && let [b] = path.0[..]
         {
             match last.iter_mut().find(|e| e.0 == b) {
@@ -9407,8 +15754,17 @@ fn equation_numbers(l: &DocLayout) -> Vec<String> {
     let mut out = Vec::new();
     for (_, pl) in last {
         for (_, m) in &pl.maths {
-            let all: String =
-                m.items.iter().filter_map(|it| if let crate::math::MItem::Glyphs { text, .. } = it { Some(text.as_str()) } else { None }).collect();
+            let all: String = m
+                .items
+                .iter()
+                .filter_map(|it| {
+                    if let crate::math::MItem::Glyphs { text, .. } = it {
+                        Some(text.as_str())
+                    } else {
+                        None
+                    }
+                })
+                .collect();
             if let Some(at) = all.rfind('(') {
                 out.push(all[at..].to_string());
             }
@@ -9422,19 +15778,40 @@ fn equation_numbers(l: &DocLayout) -> Vec<String> {
 #[test]
 fn an_equations_box_spans_its_width_and_its_line() {
     let mut d = Document::from_text("Inline  and text after it.");
-    let math = ew_doc::math::Math { nodes: ew_doc::math::parse_linear("x=(a+b)/c"), ..Default::default() };
+    let math = ew_doc::math::Math {
+        nodes: ew_doc::math::parse_linear("x=(a+b)/c"),
+        ..Default::default()
+    };
     let p = d.para_mut(StoryRef::Body, &Path::top(0)).unwrap();
-    p.insert_object(7, InlineObject::Equation { linear: "x=(a+b)/c".into(), display: false, math }, &Default::default()).unwrap();
+    p.insert_object(
+        7,
+        InlineObject::Equation {
+            linear: "x=(a+b)/c".into(),
+            display: false,
+            math,
+        },
+        &Default::default(),
+    )
+    .unwrap();
     let l = lay(&d);
     let b = l.equation_box(&Pos::body(0, 7), 0).unwrap();
     let before = l.caret(&Pos::body(0, 6)).unwrap();
     // The equation's U+FFFC takes three bytes.
     let after = l.caret(&Pos::body(0, 10)).unwrap();
     // It starts where the equation starts and ends where the text after it starts.
-    assert!((b.x - before.x).abs() > 0.1 && (b.x + b.math.width - after.x).abs() < 0.5, "{b:?} {before:?} {after:?}");
+    assert!(
+        (b.x - before.x).abs() > 0.1 && (b.x + b.math.width - after.x).abs() < 0.5,
+        "{b:?} {before:?} {after:?}"
+    );
     // It holds the fraction, from the line's top to its bottom.
-    assert!(b.top <= b.base - b.math.ascent && b.bottom >= b.base + b.math.descent, "{b:?}");
-    assert!((b.top - after.top).abs() < 0.5 && b.bottom >= after.top + after.height, "{b:?} {after:?}");
+    assert!(
+        b.top <= b.base - b.math.ascent && b.bottom >= b.base + b.math.descent,
+        "{b:?}"
+    );
+    assert!(
+        (b.top - after.top).abs() < 0.5 && b.bottom >= after.top + after.height,
+        "{b:?} {after:?}"
+    );
     assert!(l.equation_box(&Pos::body(0, 6), 0).is_none());
 }
 
@@ -9445,12 +15822,16 @@ fn relaid_paragraphs_keep_their_equation_numbers() {
     let eq = |s: &str| InlineObject::Equation {
         linear: s.into(),
         display: true,
-        math: ew_doc::math::Math { nodes: ew_doc::math::parse_linear(s), ..Default::default() },
+        math: ew_doc::math::Math {
+            nodes: ew_doc::math::parse_linear(s),
+            ..Default::default()
+        },
     };
     let mut d = Document::from_text("Before\n\nTail");
     // Paragraph 1: a numbered equation on a new page (laid out again there).
     let p1 = d.para_mut(StoryRef::Body, &Path::top(1)).unwrap();
-    p1.insert_object(0, eq("a=b#"), &Default::default()).unwrap();
+    p1.insert_object(0, eq("a=b#"), &Default::default())
+        .unwrap();
     p1.props.page_break_before = Some(true);
     // Paragraph 2: long, with a PAGE field, running onto the next page (the rest laid out again
     // there), then a numbered equation.
@@ -9460,16 +15841,26 @@ fn relaid_paragraphs_keep_their_equation_numbers() {
     let n = p2.len();
     p2.insert_object(
         n,
-        InlineObject::Field { instr: "PAGE".into(), result: String::new(), locked: false, dirty: false, code: false, form: String::new() },
+        InlineObject::Field {
+            instr: "PAGE".into(),
+            result: String::new(),
+            locked: false,
+            dirty: false,
+            code: false,
+            form: String::new(),
+        },
         &Default::default(),
     )
     .unwrap();
     let n = p2.len();
-    p2.insert_object(n, eq("c=d#"), &Default::default()).unwrap();
+    p2.insert_object(n, eq("c=d#"), &Default::default())
+        .unwrap();
     // Paragraph 3: one more.
-    d.body.push(ew_doc::para_block(ew_doc::Paragraph::new()));
+    d.body
+        .push(ew_doc::para_block(ew_doc::Paragraph::new()));
     let p3 = d.para_mut(StoryRef::Body, &Path::top(3)).unwrap();
-    p3.insert_object(0, eq("e=f#"), &Default::default()).unwrap();
+    p3.insert_object(0, eq("e=f#"), &Default::default())
+        .unwrap();
     let l = lay(&d);
     assert!(l.pages.len() >= 3, "{} pages", l.pages.len());
     assert_eq!(equation_numbers(&l), ["(1)", "(2)", "(3)"]);
@@ -9478,7 +15869,11 @@ fn relaid_paragraphs_keep_their_equation_numbers() {
 /// #1116: a document of a top paragraph with `before` points of space before, filler lines, a
 /// paragraph of several lines (block `t`) with 6 pt after and, when `note`, a footnote on its last line.
 fn space_after_doc(before: f32, note: bool) -> (Document, usize, Option<u32>) {
-    let text = format!("Top.\n{}{}\nAfter.", "Body text line.\n".repeat(14), "Words in a paragraph that wraps. ".repeat(14));
+    let text = format!(
+        "Top.\n{}{}\nAfter.",
+        "Body text line.\n".repeat(14),
+        "Words in a paragraph that wraps. ".repeat(14)
+    );
     let mut d = Document::from_text(&text);
     let t = 15;
     if let Some(ew_doc::Block::Para(p)) = d.body.get_mut(0).map(std::sync::Arc::make_mut) {
@@ -9488,7 +15883,10 @@ fn space_after_doc(before: f32, note: bool) -> (Document, usize, Option<u32>) {
         p.props.space_after = Some(6.0);
         p.props.widow_control = Some(true);
     }
-    let len = d.para(StoryRef::Body, &Path(vec![t as u32])).map(|p| p.text.len()).unwrap();
+    let len = d
+        .para(StoryRef::Body, &Path(vec![t as u32]))
+        .map(|p| p.text.len())
+        .unwrap();
     let id = note.then(|| footnote(&mut d, &Pos::body(t, len), "The note."));
     (d, t, id)
 }
@@ -9499,7 +15897,15 @@ fn para_pieces(l: &DocLayout, t: usize) -> (Vec<(usize, usize, usize, f32)>, usi
     let mut n = 0;
     for (pi, p) in l.pages.iter().enumerate() {
         for it in &p.items {
-            if let Placed::Lines { story: StoryRef::Body, path, para, l0, l1, y, .. } = it
+            if let Placed::Lines {
+                story: StoryRef::Body,
+                path,
+                para,
+                l0,
+                l1,
+                y,
+                ..
+            } = it
                 && path.0 == [t as u32]
             {
                 n = para.lines.len();
@@ -9524,14 +15930,24 @@ fn space_after_stays_clear_of_the_footnote_separator() {
         let &(page, _, l1, bottom) = pieces.last().unwrap();
         assert_eq!(l1, n);
         let note = note_pieces(&l, id.unwrap());
-        assert_eq!(note.first().map(|p| p.0), Some(page), "before {before}: the note is on its reference's page");
+        assert_eq!(
+            note.first().map(|p| p.0),
+            Some(page),
+            "before {before}: the note is on its reference's page"
+        );
         // The separator's area (default separator: NOTE_SEP high, its rule half way down) sits
         // right above the note.
         let sep_top = note[0].3 - NOTE_SEP;
-        assert!(sep_top - bottom >= 6.0 - 0.01, "before {before}: last line ends at {bottom}, the separator starts at {sep_top}");
+        assert!(
+            sep_top - bottom >= 6.0 - 0.01,
+            "before {before}: last line ends at {bottom}, the separator starts at {sep_top}"
+        );
         if pieces.len() > 1 {
             assert_eq!(pieces.len(), 2, "{pieces:?}");
-            assert!(pieces[0].2 - pieces[0].1 >= 2 && pieces[1].2 - pieces[1].1 >= 2, "widow/orphan control: {pieces:?}");
+            assert!(
+                pieces[0].2 - pieces[0].1 >= 2 && pieces[1].2 - pieces[1].1 >= 2,
+                "widow/orphan control: {pieces:?}"
+            );
             moved += 1;
         }
     }
@@ -9555,20 +15971,32 @@ fn space_after_may_overflow_the_bottom_margin_without_notes() {
             .items
             .iter()
             .find_map(|it| match it {
-                Placed::Lines { story: StoryRef::Body, path, para, .. } if path.0 == [t as u32] => {
-                    para.lines.get(l1 - 1).map(|ln| ln.height - (ln.baseline - ln.top + ln.text_desc))
-                }
+                Placed::Lines {
+                    story: StoryRef::Body,
+                    path,
+                    para,
+                    ..
+                } if path.0 == [t as u32] => para
+                    .lines
+                    .get(l1 - 1)
+                    .map(|ln| ln.height - (ln.baseline - ln.top + ln.text_desc)),
                 _ => None,
             })
             .unwrap()
             .max(0.0);
         let bottom = bottom - leading;
-        assert!(bottom <= bottom_margin + 0.01, "before {before}: the last line's text ends at {bottom}");
+        assert!(
+            bottom <= bottom_margin + 0.01,
+            "before {before}: the last line's text ends at {bottom}"
+        );
         if bottom > bottom_margin - 6.0 {
             tight += 1;
         }
     }
-    assert!(tight > 0, "some step leaves less than the space after below the last line");
+    assert!(
+        tight > 0,
+        "some step leaves less than the space after below the last line"
+    );
 }
 
 /// #1116: the sweep of `space_after_stays_clear_of_the_footnote_separator` with paragraphs `t`
@@ -9581,9 +16009,16 @@ fn space_after_clear_with(tweak: impl Fn(&mut Document, usize), need: f32) {
         let (pieces, _) = para_pieces(&l, t);
         let &(page, _, _, bottom) = pieces.last().unwrap();
         let note = note_pieces(&l, id.unwrap());
-        assert_eq!(note.first().map(|p| p.0), Some(page), "before {before}: the note is on its reference's page");
+        assert_eq!(
+            note.first().map(|p| p.0),
+            Some(page),
+            "before {before}: the note is on its reference's page"
+        );
         let sep_top = note[0].3 - NOTE_SEP;
-        assert!(sep_top - bottom >= need - 0.01, "before {before}: last line ends at {bottom}, the separator starts at {sep_top}");
+        assert!(
+            sep_top - bottom >= need - 0.01,
+            "before {before}: last line ends at {bottom}, the separator starts at {sep_top}"
+        );
     }
 }
 
@@ -9598,7 +16033,10 @@ fn para_props(d: &mut Document, i: usize) -> &mut ParaProps {
 fn space_after_stays_clear_when_only_the_next_paragraph_has_contextual_spacing() {
     // Contextual spacing on the next paragraph alone drops its space before, not this one's space
     // after (as the spacing between them): the space after still stays clear of the separator.
-    space_after_clear_with(|d, t| para_props(d, t + 1).contextual_spacing = Some(true), 6.0);
+    space_after_clear_with(
+        |d, t| para_props(d, t + 1).contextual_spacing = Some(true),
+        6.0,
+    );
 }
 
 #[test]
@@ -9612,7 +16050,10 @@ fn space_after_stays_clear_before_a_numbered_paragraph_without_a_label() {
             let p = para_props(d, t);
             p.numbering = Some(NumRef { num, level: 0 });
             p.space_after_auto = Some(true);
-            para_props(d, t + 1).numbering = Some(NumRef { num: 9999, level: 0 });
+            para_props(d, t + 1).numbering = Some(NumRef {
+                num: 9999,
+                level: 0,
+            });
         },
         ew_doc::resolve::AUTO_SPACING,
     );
@@ -9627,8 +16068,27 @@ fn shape_fills_paint_their_frame() {
     use ew_doc::fill::{Gradient, GradientFlip, GradientKind, PathShape};
     use ew_doc::wordart::GradStop;
     let frame = Rect::new(10.0, 20.0, 100.0, 50.0);
-    let stops = vec![GradStop { pos: 0.0, color: Rgb::BLACK, transparency: 0.0 }, GradStop { pos: 100.0, color: Rgb::WHITE, transparency: 40.0 }];
-    let grad = |kind| Fill::Gradient(Arc::new(Gradient { stops: stops.clone(), kind, tile: None, rot_with_shape: true, flip: GradientFlip::None }));
+    let stops = vec![
+        GradStop {
+            pos: 0.0,
+            color: Rgb::BLACK,
+            transparency: 0.0,
+        },
+        GradStop {
+            pos: 100.0,
+            color: Rgb::WHITE,
+            transparency: 40.0,
+        },
+    ];
+    let grad = |kind| {
+        Fill::Gradient(Arc::new(Gradient {
+            stops: stops.clone(),
+            kind,
+            tile: None,
+            rot_with_shape: true,
+            flip: GradientFlip::None,
+        }))
+    };
     let ends = |p: Option<Paint>| match p {
         Some(Paint::Linear { p0, p1, stops }) => {
             assert_eq!(stops, [(0.0, Rgb::BLACK, 1.0), (1.0, Rgb::WHITE, 0.6)]);
@@ -9637,28 +16097,89 @@ fn shape_fills_paint_their_frame() {
         o => panic!("{o:?}"),
     };
     // 0°: left to right; 90°: top to bottom.
-    assert_eq!(ends(paint_for(&grad(GradientKind::Linear { angle: 0.0, scaled: false }), frame)), [10.0, 45.0, 110.0, 45.0]);
-    assert_eq!(ends(paint_for(&grad(GradientKind::Linear { angle: 90.0, scaled: false }), frame)), [60.0, 20.0, 60.0, 70.0]);
+    assert_eq!(
+        ends(paint_for(
+            &grad(GradientKind::Linear {
+                angle: 0.0,
+                scaled: false
+            }),
+            frame
+        )),
+        [10.0, 45.0, 110.0, 45.0]
+    );
+    assert_eq!(
+        ends(paint_for(
+            &grad(GradientKind::Linear {
+                angle: 90.0,
+                scaled: false
+            }),
+            frame
+        )),
+        [60.0, 20.0, 60.0, 70.0]
+    );
     // Scaled 45°: corner to corner of the frame's diagonal direction across the stretched square.
-    let [x0, y0, x1, y1] = ends(paint_for(&grad(GradientKind::Linear { angle: 45.0, scaled: true }), frame));
-    assert!(x0 < 60.0 && y0 < 45.0 && x1 > 60.0 && y1 > 45.0 && (x1 - x0) < (y1 - y0) * 2.0 + 1.0, "{x0} {y0} {x1} {y1}");
+    let [x0, y0, x1, y1] = ends(paint_for(
+        &grad(GradientKind::Linear {
+            angle: 45.0,
+            scaled: true,
+        }),
+        frame,
+    ));
+    assert!(
+        x0 < 60.0 && y0 < 45.0 && x1 > 60.0 && y1 > 45.0 && (x1 - x0) < (y1 - y0) * 2.0 + 1.0,
+        "{x0} {y0} {x1} {y1}"
+    );
     // A circle from the centre reaches the corners.
-    match paint_for(&grad(GradientKind::Path { shape: PathShape::Circle, focus: [50.0; 4] }), frame) {
-        Some(Paint::Radial { c, r, .. }) => assert_eq!((c, (r * 100.0).round()), ((60.0, 45.0), (50f32.hypot(25.0) * 100.0).round())),
+    match paint_for(
+        &grad(GradientKind::Path {
+            shape: PathShape::Circle,
+            focus: [50.0; 4],
+        }),
+        frame,
+    ) {
+        Some(Paint::Radial { c, r, .. }) => assert_eq!(
+            (c, (r * 100.0).round()),
+            ((60.0, 45.0), (50f32.hypot(25.0) * 100.0).round())
+        ),
         o => panic!("{o:?}"),
     }
     // From the top-left corner (a rectangular path, drawn circular).
-    match paint_for(&grad(GradientKind::Path { shape: PathShape::Rect, focus: [0.0, 0.0, 100.0, 100.0] }), frame) {
+    match paint_for(
+        &grad(GradientKind::Path {
+            shape: PathShape::Rect,
+            focus: [0.0, 0.0, 100.0, 100.0],
+        }),
+        frame,
+    ) {
         Some(Paint::Radial { c, .. }) => assert_eq!(c, (10.0, 20.0)),
         o => panic!("{o:?}"),
     }
-    assert_eq!(paint_for(&Fill::Solid { color: Rgb::WHITE, transparency: 70.0 }, frame), Some(Paint::Solid(Rgb::WHITE, 1.0 - 0.7)));
+    assert_eq!(
+        paint_for(
+            &Fill::Solid {
+                color: Rgb::WHITE,
+                transparency: 70.0
+            },
+            frame
+        ),
+        Some(Paint::Solid(Rgb::WHITE, 1.0 - 0.7))
+    );
     // The colour at a point (what the caret contrasts with): ends padded, the middle blended.
-    let down = paint_for(&grad(GradientKind::Linear { angle: 90.0, scaled: false }), frame).unwrap();
+    let down = paint_for(
+        &grad(GradientKind::Linear {
+            angle: 90.0,
+            scaled: false,
+        }),
+        frame,
+    )
+    .unwrap();
     assert_eq!(down.at(60.0, 0.0), (Rgb::BLACK, 1.0));
     assert_eq!(down.at(60.0, 999.0), (Rgb::WHITE, 0.6));
     let (c, a) = down.at(60.0, 45.0);
-    assert!((c.0 as i32 - 128).abs() <= 1 && (a - 0.8).abs() < 1e-3, "{c:?} {a}");
+    assert!(
+        (c.0 as i32 - 128).abs() <= 1 && (a - 0.8).abs() < 1e-3,
+        "{c:?} {a}"
+    );
 }
 
 #[test]
@@ -9670,15 +16191,25 @@ fn cell_widths_override_grid() {
         for row in &mut t.rows {
             for (cell, width) in row.cells.iter_mut().zip([50.0, 60.0, 340.0]) {
                 cell.props.width = Some(width);
-                cell.blocks = vec![ew_doc::para_block(Paragraph::with_text("A", Default::default()))];
+                cell.blocks = vec![ew_doc::para_block(Paragraph::with_text(
+                    "A",
+                    Default::default(),
+                ))];
             }
         }
         let mut d = Document::from_text("After");
-        d.insert_block(StoryRef::Body, &Path::top(0), ew_doc::Block::Table(t)).unwrap();
+        d.insert_block(StoryRef::Body, &Path::top(0), ew_doc::Block::Table(t))
+            .unwrap();
         let l = lay(&d);
-        let [(x0, _, _)] = para_at(&l, &[0, 0, 0, 0])[..] else { panic!("cell missing") };
-        let [(x1, _, _)] = para_at(&l, &[0, 0, 1, 0])[..] else { panic!("cell missing") };
-        let [(x2, _, _)] = para_at(&l, &[0, 0, 2, 0])[..] else { panic!("cell missing") };
+        let [(x0, _, _)] = para_at(&l, &[0, 0, 0, 0])[..] else {
+            panic!("cell missing")
+        };
+        let [(x1, _, _)] = para_at(&l, &[0, 0, 1, 0])[..] else {
+            panic!("cell missing")
+        };
+        let [(x2, _, _)] = para_at(&l, &[0, 0, 2, 0])[..] else {
+            panic!("cell missing")
+        };
         assert!((x1 - x0 - 50.0).abs() < 0.01);
         assert!((x2 - x0 - 110.0).abs() < 0.01);
     }
@@ -9691,7 +16222,10 @@ fn ambiguous_widths_keep_grid() {
     for row in &mut t.rows {
         for (cell, width) in row.cells.iter_mut().zip([50.0, 60.0, 340.0]) {
             cell.props.width = Some(width);
-            cell.blocks = vec![ew_doc::para_block(Paragraph::with_text("A", Default::default()))];
+            cell.blocks = vec![ew_doc::para_block(Paragraph::with_text(
+                "A",
+                Default::default(),
+            ))];
         }
     }
     let mut conflicting = t.clone();
@@ -9701,16 +16235,28 @@ fn ambiguous_widths_keep_grid() {
     let mut invalid = t.clone();
     invalid.rows[0].cells[0].props.width = Some(f32::NAN);
     let mut different_total = t.clone();
-    different_total.rows.iter_mut().for_each(|r| r.cells[0].props.width = Some(60.0));
+    different_total
+        .rows
+        .iter_mut()
+        .for_each(|r| r.cells[0].props.width = Some(60.0));
     let mut spanned = t;
     spanned.rows[0].cells.remove(1);
     spanned.rows[0].cells[0].props.span = 2;
     for table in [conflicting, percentage, invalid, different_total, spanned] {
         let mut d = Document::from_text("After");
-        d.insert_block(StoryRef::Body, &Path::top(0), ew_doc::Block::Table(table)).unwrap();
+        d.insert_block(
+            StoryRef::Body,
+            &Path::top(0),
+            ew_doc::Block::Table(table),
+        )
+        .unwrap();
         let l = lay(&d);
-        let [(x0, _, _)] = para_at(&l, &[0, 1, 0, 0])[..] else { panic!("cell missing") };
-        let [(x1, _, _)] = para_at(&l, &[0, 1, 1, 0])[..] else { panic!("cell missing") };
+        let [(x0, _, _)] = para_at(&l, &[0, 1, 0, 0])[..] else {
+            panic!("cell missing")
+        };
+        let [(x1, _, _)] = para_at(&l, &[0, 1, 1, 0])[..] else {
+            panic!("cell missing")
+        };
         assert!((x1 - x0 - 40.0).abs() < 0.01);
     }
 }
@@ -9718,20 +16264,21 @@ fn ambiguous_widths_keep_grid() {
 /// #1374 helpers: a page-anchored, square-wrapped rectangle `w`×`h` at (`x`, `y`) on the page.
 fn page_shape(x: f32, y: f32, w: f32, h: f32) -> InlineObject {
     use ew_doc::para::{Anchor, Float, ShapeKind, Wrap};
-    let float = Float { wrap: Wrap::Square, h_rel: Anchor::Page, v_rel: Anchor::Page, x, y, dist: 9.0, ..Default::default() };
-    InlineObject::Shape {
+    let float = Float {
+        wrap: Wrap::Square,
+        h_rel: Anchor::Page,
+        v_rel: Anchor::Page,
+        x,
+        y,
+        dist: 9.0,
+        ..Default::default()
+    };
+    ew_doc::shape::Legacy {
         kind: ShapeKind::Rectangle,
-        w,
-        h,
-        fill: None,
-        stroke: None,
         stroke_width: 1.0,
-        float,
-        story: None,
-        freeform: None,
-        effects: Default::default(),
-        extra: Default::default(),
+        ..Default::default()
     }
+    .into_object(w, h, float, None)
 }
 
 /// #1374: a two-column (`cols`) document: paragraph 0 holds `shape` (if any), paragraph 1 is
@@ -9741,7 +16288,8 @@ fn column_wrap_doc(cols: u32, shape: Option<InlineObject>, words: usize) -> Docu
     let mut d = Document::from_text(&format!("Anchor\n{}", text.trim_end()));
     d.last_section.columns.count = cols;
     if let Some(s) = shape {
-        d.insert_object(&Pos::body(0, 0), s, &Default::default()).unwrap();
+        d.insert_object(&Pos::body(0, 0), s, &Default::default())
+            .unwrap();
     }
     d
 }
@@ -9751,7 +16299,19 @@ fn column_wrap_doc(cols: u32, shape: Option<InlineObject>, words: usize) -> Docu
 fn line_boxes(l: &DocLayout, page: usize, block: u32, col_x: f32) -> Vec<(f32, f32, f32, f32)> {
     let mut v = Vec::new();
     for it in &l.pages[page].items {
-        let Placed::Lines { story: StoryRef::Body, path, para, l0, l1, x, y, .. } = it else { continue };
+        let Placed::Lines {
+            story: StoryRef::Body,
+            path,
+            para,
+            l0,
+            l1,
+            x,
+            y,
+            ..
+        } = it
+        else {
+            continue;
+        };
         if path.0 != [block] || (x - col_x).abs() > 1.0 {
             continue;
         }
@@ -9772,9 +16332,15 @@ fn assert_clear_of(lines: &[(f32, f32, f32, f32)], r: Rect, what: &str) {
             continue;
         }
         beside += 1;
-        assert!(l >= r.right() + 8.5 || rt <= r.x - 8.5, "{what}: line {l}..{rt} at {t}..{b} runs through the shape {r:?}");
+        assert!(
+            l >= r.right() + 8.5 || rt <= r.x - 8.5,
+            "{what}: line {l}..{rt} at {t}..{b} runs through the shape {r:?}"
+        );
     }
-    assert!(beside > 0, "{what}: some lines are beside the shape: {lines:?}");
+    assert!(
+        beside > 0,
+        "{what}: some lines are beside the shape: {lines:?}"
+    );
 }
 
 /// #1374: a paragraph that runs on from column 1 into column 2 wraps around a shape in column 2.
@@ -9784,9 +16350,17 @@ fn paragraph_continued_into_next_column_wraps_around_a_shape_there() {
     let d = column_wrap_doc(2, Some(page_shape(r.x, r.y, r.w, r.h)), 450);
     let l = lay(&d);
     let (_, ranges) = shown_and_ranges(&l, 1);
-    assert_contiguous(&ranges, d.para(StoryRef::Body, &Path::top(1)).map(|p| p.len()).unwrap_or(0));
+    assert_contiguous(
+        &ranges,
+        d.para(StoryRef::Body, &Path::top(1))
+            .map(|p| p.len())
+            .unwrap_or(0),
+    );
     let col2 = l.pages[0].body.x + d.last_section.column_boxes()[1].0;
-    assert!(ranges.len() >= 2, "the paragraph runs into column 2: {ranges:?}");
+    assert!(
+        ranges.len() >= 2,
+        "the paragraph runs into column 2: {ranges:?}"
+    );
     assert_clear_of(&line_boxes(&l, 0, 1, col2), r, "column 2");
 }
 
@@ -9799,7 +16373,12 @@ fn paragraph_continued_into_next_column_ignores_shapes_well_clear_of_it() {
     let l = lay(&d);
     assert_eq!(WRAP_RELAYS.with(|c| c.get()), 0, "no wrap relay");
     let (_, ranges) = shown_and_ranges(&l, 1);
-    assert_contiguous(&ranges, d.para(StoryRef::Body, &Path::top(1)).map(|p| p.len()).unwrap_or(0));
+    assert_contiguous(
+        &ranges,
+        d.para(StoryRef::Body, &Path::top(1))
+            .map(|p| p.len())
+            .unwrap_or(0),
+    );
 }
 
 /// #1374: lines continued onto a new page are broken for that page: a shape on the page before
@@ -9811,14 +16390,22 @@ fn paragraph_continued_onto_next_page_is_broken_for_that_page() {
     let l = lay(&d);
     assert!(l.pages.len() >= 2, "{} pages", l.pages.len());
     let (_, ranges) = shown_and_ranges(&l, 1);
-    assert_contiguous(&ranges, d.para(StoryRef::Body, &Path::top(1)).map(|p| p.len()).unwrap_or(0));
+    assert_contiguous(
+        &ranges,
+        d.para(StoryRef::Body, &Path::top(1))
+            .map(|p| p.len())
+            .unwrap_or(0),
+    );
     // Page 1's lines beside the shape keep clear of it; page 2 has nothing to wrap around.
     let page1 = line_boxes(&l, 0, 1, 72.0);
     assert_clear_of(&page1, Rect::new(72.0, 640.0, 150.0, 150.0), "page 1");
     let page2 = line_boxes(&l, 1, 1, 72.0);
     assert!(!page2.is_empty());
     for (left, top, ..) in page2 {
-        assert!(left < 72.5, "page 2: the line at {top} starts at {left}, beside a shape that isn't on this page");
+        assert!(
+            left < 72.5,
+            "page 2: the line at {top} starts at {left}, beside a shape that isn't on this page"
+        );
     }
 }
 
@@ -9834,12 +16421,20 @@ fn paragraph_continued_into_next_column_without_shapes_is_not_laid_out_again() {
         .items
         .iter()
         .filter_map(|it| match it {
-            Placed::Lines { story: StoryRef::Body, path, para, .. } if path.0 == [1] => Some(para),
+            Placed::Lines {
+                story: StoryRef::Body,
+                path,
+                para,
+                ..
+            } if path.0 == [1] => Some(para),
             _ => None,
         })
         .collect();
     assert_eq!(pieces.len(), 2, "one piece per column");
-    assert!(Arc::ptr_eq(pieces[0], pieces[1]), "the second column reuses the first column's layout");
+    assert!(
+        Arc::ptr_eq(pieces[0], pieces[1]),
+        "the second column reuses the first column's layout"
+    );
 }
 
 /// #1374: the paragraph's own floating object stays where it was placed (at its start, in column 1)
@@ -9849,21 +16444,21 @@ fn paragraph_own_float_is_not_replaced_when_its_rest_wraps_in_the_next_column() 
     use ew_doc::para::{Anchor, Float, ShapeKind, Wrap};
     let r = Rect::new(340.0, 300.0, 100.0, 100.0);
     let mut d = column_wrap_doc(2, Some(page_shape(r.x, r.y, r.w, r.h)), 450);
-    let own = Float { wrap: Wrap::Square, h_rel: Anchor::Column, v_rel: Anchor::Paragraph, dist: 9.0, ..Default::default() };
-    let own = InlineObject::Shape {
-        kind: ShapeKind::Rectangle,
-        w: 80.0,
-        h: 60.0,
-        fill: None,
-        stroke: None,
-        stroke_width: 1.0,
-        float: own,
-        story: None,
-        freeform: None,
-        effects: Default::default(),
-        extra: Default::default(),
+    let own = Float {
+        wrap: Wrap::Square,
+        h_rel: Anchor::Column,
+        v_rel: Anchor::Paragraph,
+        dist: 9.0,
+        ..Default::default()
     };
-    d.insert_object(&Pos::body(1, 0), own, &Default::default()).unwrap();
+    let own = ew_doc::shape::Legacy {
+        kind: ShapeKind::Rectangle,
+        stroke_width: 1.0,
+        ..Default::default()
+    }
+    .into_object(80.0, 60.0, own, None);
+    d.insert_object(&Pos::body(1, 0), own, &Default::default())
+        .unwrap();
     let l = lay(&d);
     let owns: Vec<(usize, Rect)> = l
         .pages
@@ -9881,18 +16476,38 @@ fn paragraph_own_float_is_not_replaced_when_its_rest_wraps_in_the_next_column() 
     let (pi, own_rect) = owns[0];
     assert_eq!(pi, 0);
     assert!((own_rect.x - 72.0).abs() < 0.5, "in column 1: {own_rect:?}");
-    assert!((own_rect.y - boxes[1].2).abs() < 20.0, "at the paragraph's top {}: {own_rect:?}", boxes[1].2);
+    assert!(
+        (own_rect.y - boxes[1].2).abs() < 20.0,
+        "at the paragraph's top {}: {own_rect:?}",
+        boxes[1].2
+    );
     let (_, ranges) = shown_and_ranges(&l, 1);
-    assert_contiguous(&ranges, d.para(StoryRef::Body, &Path::top(1)).map(|p| p.len()).unwrap_or(0));
+    assert_contiguous(
+        &ranges,
+        d.para(StoryRef::Body, &Path::top(1))
+            .map(|p| p.len())
+            .unwrap_or(0),
+    );
     assert_clear_of(&line_boxes(&l, 0, 1, col2), r, "column 2");
 }
 
 /// "Straße" laid out with `f` applied to all of it: its first line's layout.
 fn strasse_with(f: &dyn Fn(&mut ew_doc::props::CharProps)) -> ParaLayout {
     let mut d = Document::from_text("Straße");
-    d.format_range(&Pos::body(0, 0), &Pos::body(0, "Straße".len()), f).unwrap();
+    d.format_range(&Pos::body(0, 0), &Pos::body(0, "Straße".len()), f)
+        .unwrap();
     let l = lay(&d);
-    l.pages[0].items.iter().find_map(|it| if let Placed::Lines { para, .. } = it { Some((**para).clone()) } else { None }).expect("a laid-out line")
+    l.pages[0]
+        .items
+        .iter()
+        .find_map(|it| {
+            if let Placed::Lines { para, .. } = it {
+                Some((**para).clone())
+            } else {
+                None
+            }
+        })
+        .expect("a laid-out line")
 }
 
 /// Text clusters of the first line: (start, end, glyph ids, left x, advance).
@@ -9902,7 +16517,10 @@ fn text_clusters(pl: &ParaLayout) -> Vec<(usize, usize, Vec<u32>, f32, f32)> {
         .filter(|&k| pl.clusters[k].kind == para::ClKind::Text)
         .map(|k| {
             let c = &pl.clusters[k];
-            let gids = pl.glyphs[c.g0 as usize..c.g1 as usize].iter().map(|g| g.gid).collect();
+            let gids = pl.glyphs[c.g0 as usize..c.g1 as usize]
+                .iter()
+                .map(|g| g.gid)
+                .collect();
             (c.start, c.end, gids, line.cl_left(k).unwrap(), c.adv)
         })
         .collect()
@@ -9916,7 +16534,17 @@ fn caps_draw_sharp_s_as_two_capitals_in_one_cluster() {
     let plain_strase = {
         let d = Document::from_text("STRASE");
         let l = lay(&d);
-        let pl = l.pages[0].items.iter().find_map(|it| if let Placed::Lines { para, .. } = it { Some((**para).clone()) } else { None }).unwrap();
+        let pl = l.pages[0]
+            .items
+            .iter()
+            .find_map(|it| {
+                if let Placed::Lines { para, .. } = it {
+                    Some((**para).clone())
+                } else {
+                    None
+                }
+            })
+            .unwrap();
         width(&pl)
     };
     let caps: &dyn Fn(&mut ew_doc::props::CharProps) = &|c| c.caps = Some(true);
@@ -9926,27 +16554,50 @@ fn caps_draw_sharp_s_as_two_capitals_in_one_cluster() {
         let cl = text_clusters(&pl);
         let glyphs: usize = cl.iter().map(|c| c.2.len()).sum();
         assert_eq!(glyphs, 7, "{name}: S T R A S S E is seven glyphs: {cl:?}");
-        assert_eq!(cl.len(), 6, "{name}: six source characters, six clusters: {cl:?}");
+        assert_eq!(
+            cl.len(),
+            6,
+            "{name}: six source characters, six clusters: {cl:?}"
+        );
         let ss = cl.iter().find(|c| c.0 == 4).expect("a cluster for ß");
         assert_eq!(ss.1, 6, "{name}: the ß cluster covers exactly the ß");
         // Both glyphs drawn for ß are the S that starts the word.
         let s_gid = cl.first().and_then(|c| c.2.first().copied());
         assert_eq!(ss.2.len(), 2, "{name}: ß draws two glyphs");
-        assert!(ss.2.iter().all(|g| Some(*g) == s_gid), "{name}: both glyphs are S");
+        assert!(
+            ss.2.iter().all(|g| Some(*g) == s_gid),
+            "{name}: both glyphs are S"
+        );
         if name == "All Caps" {
-            assert!(width(&pl) > plain_strase + 1.0, "All Caps: STRASSE is wider than STRASE: {} vs {plain_strase}", width(&pl));
+            assert!(
+                width(&pl) > plain_strase + 1.0,
+                "All Caps: STRASSE is wider than STRASE: {} vs {plain_strase}",
+                width(&pl)
+            );
         }
         // Caret stops: one before each source character, and the end; none inside ß.
         assert_eq!(pl.line_offsets(0), vec![0, 1, 2, 3, 4, 6, 7], "{name}");
         // A click on the first S lands before the ß, on the second S after it.
-        assert_eq!(pl.off_at_x(0, ss.3 + ss.4 * 0.25), 4, "{name}: click on the first S");
-        assert_eq!(pl.off_at_x(0, ss.3 + ss.4 * 0.75), 6, "{name}: click on the second S");
+        assert_eq!(
+            pl.off_at_x(0, ss.3 + ss.4 * 0.25),
+            4,
+            "{name}: click on the first S"
+        );
+        assert_eq!(
+            pl.off_at_x(0, ss.3 + ss.4 * 0.75),
+            6,
+            "{name}: click on the second S"
+        );
         if name == "Small Caps" {
             // The ß is a lowercase letter: drawn at the small-caps size, like the "t", not
             // at the size of the capital S that starts the word.
             let style = |off: usize| pl.clusters.iter().find(|c| c.start == off).map(|c| c.style);
             assert_eq!(style(4), style(1), "Small Caps: ß is scaled like t");
-            assert_ne!(style(4), style(0), "Small Caps: ß is not the size of the first S");
+            assert_ne!(
+                style(4),
+                style(0),
+                "Small Caps: ß is not the size of the first S"
+            );
         }
     }
     // Without caps, ß is one glyph of its own.
@@ -9965,8 +16616,15 @@ fn caps_in_a_symbol_font_never_expand_characters() {
     });
     let cl = text_clusters(&pl);
     assert_eq!(cl.len(), 6, "{cl:?}");
-    let ss = cl.iter().find(|c| c.0 == 4).expect("a cluster for the ß code");
-    assert_eq!((ss.1, ss.2.len()), (6, 1), "the ß code is one symbol: {cl:?}");
+    let ss = cl
+        .iter()
+        .find(|c| c.0 == 4)
+        .expect("a cluster for the ß code");
+    assert_eq!(
+        (ss.1, ss.2.len()),
+        (6, 1),
+        "the ß code is one symbol: {cl:?}"
+    );
 }
 
 /// #1320: a section's vertical alignment (`w:vAlign`, ECMA-376 §17.6.23). Justified shares the
@@ -9979,7 +16637,11 @@ fn section_vertical_alignment_top_center_justify_bottom() {
     use ew_doc::section::PageVAlign;
     let para = |text: &str| {
         let mut p = ew_doc::Paragraph::with_text(text, Default::default());
-        p.props = ParaProps { space_before: Some(0.0), space_after: Some(0.0), ..Default::default() };
+        p.props = ParaProps {
+            space_before: Some(0.0),
+            space_after: Some(0.0),
+            ..Default::default()
+        };
         ew_doc::para_block(p)
     };
     let laid = |texts: &[&str], va: PageVAlign| {
@@ -9994,47 +16656,94 @@ fn section_vertical_alignment_top_center_justify_bottom() {
     let (body_top, body_bottom) = (body.y, body.y + body.h);
     let t = para_boxes(&top);
     let h: f32 = t[2].3 - t[0].2;
-    assert!((t[0].2 - body_top).abs() < 0.5, "top: at the top margin {t:?} {body:?}");
+    assert!(
+        (t[0].2 - body_top).abs() < 0.5,
+        "top: at the top margin {t:?} {body:?}"
+    );
     let c = para_boxes(&laid(&three, PageVAlign::Center));
     let room = body_bottom - body_top - h;
-    assert!((c[0].2 - (body_top + room / 2.0)).abs() < 0.5, "center: {c:?}");
-    assert!((c[1].2 - c[0].3).abs() < 0.05 && (c[2].2 - c[1].3).abs() < 0.05, "center keeps the blocks together: {c:?}");
+    assert!(
+        (c[0].2 - (body_top + room / 2.0)).abs() < 0.5,
+        "center: {c:?}"
+    );
+    assert!(
+        (c[1].2 - c[0].3).abs() < 0.05 && (c[2].2 - c[1].3).abs() < 0.05,
+        "center keeps the blocks together: {c:?}"
+    );
     let b = para_boxes(&laid(&three, PageVAlign::Bottom));
     assert!((b[2].3 - body_bottom).abs() < 0.5, "bottom: {b:?} {body:?}");
     // Justified: first at the top, last on the bottom margin, equal gaps.
     let j = para_boxes(&laid(&three, PageVAlign::Justify));
-    assert!((j[0].2 - body_top).abs() < 0.5, "justify: first line at the top margin {j:?}");
-    assert!((j[2].3 - body_bottom).abs() < 0.5, "justify: last line on the bottom margin {j:?} {body:?}");
+    assert!(
+        (j[0].2 - body_top).abs() < 0.5,
+        "justify: first line at the top margin {j:?}"
+    );
+    assert!(
+        (j[2].3 - body_bottom).abs() < 0.5,
+        "justify: last line on the bottom margin {j:?} {body:?}"
+    );
     let (g1, g2) = (j[1].2 - j[0].3, j[2].2 - j[1].3);
-    assert!(g1 > 100.0 && (g1 - g2).abs() < 0.05, "justify: equal gaps {g1} {g2}");
+    assert!(
+        g1 > 100.0 && (g1 - g2).abs() < 0.05,
+        "justify: equal gaps {g1} {g2}"
+    );
     // One block on the page stays at the top.
     let one = para_boxes(&laid(&["Only"], PageVAlign::Justify));
-    assert!((one[0].2 - body_top).abs() < 0.5, "a single block stays at the top: {one:?}");
+    assert!(
+        (one[0].2 - body_top).abs() < 0.5,
+        "a single block stays at the top: {one:?}"
+    );
     // A manual page break: its paragraph is page 1's last block; "Four" alone on page 2 stays up.
     let brk = ew_doc::para::PAGE_BREAK.to_string();
-    let p = para_boxes(&laid(&["One", "Two", "Three", &brk, "Four"], PageVAlign::Justify));
-    assert_eq!(p.iter().map(|e| e.0).collect::<Vec<_>>(), vec![0, 0, 0, 0, 1], "{p:?}");
+    let p = para_boxes(&laid(
+        &["One", "Two", "Three", &brk, "Four"],
+        PageVAlign::Justify,
+    ));
+    assert_eq!(
+        p.iter().map(|e| e.0).collect::<Vec<_>>(),
+        vec![0, 0, 0, 0, 1],
+        "{p:?}"
+    );
     assert!((p[0].2 - body_top).abs() < 0.5, "{p:?}");
-    assert!((p[3].3 - body_bottom).abs() < 0.5, "the break's paragraph sits on the bottom margin: {p:?}");
+    assert!(
+        (p[3].3 - body_bottom).abs() < 0.5,
+        "the break's paragraph sits on the bottom margin: {p:?}"
+    );
     let gaps: Vec<f32> = (1..4).map(|i| p[i].2 - p[i - 1].3).collect();
-    assert!(gaps.iter().all(|g| (g - gaps[0]).abs() < 0.05 && *g > 50.0), "{gaps:?}");
-    assert!((p[4].2 - body_top).abs() < 0.5, "Four keeps to the top of page 2: {p:?}");
+    assert!(
+        gaps.iter().all(|g| (g - gaps[0]).abs() < 0.05 && *g > 50.0),
+        "{gaps:?}"
+    );
+    assert!(
+        (p[4].2 - body_top).abs() < 0.5,
+        "Four keeps to the top of page 2: {p:?}"
+    );
 }
 
-/// #1320 review: a section's last page takes that section's vertical alignment, not the next
+/// A section's last page takes that section's vertical alignment, not the next
 /// section's (Justified then Top: spread; Top then Justified: stays at the top).
 #[test]
 fn a_sections_last_page_keeps_its_own_vertical_alignment() {
     use ew_doc::section::{PageVAlign, SectionProps};
     let para = |text: &str| {
         let mut p = ew_doc::Paragraph::with_text(text, Default::default());
-        p.props = ParaProps { space_before: Some(0.0), space_after: Some(0.0), ..Default::default() };
+        p.props = ParaProps {
+            space_before: Some(0.0),
+            space_after: Some(0.0),
+            ..Default::default()
+        };
         ew_doc::para_block(p)
     };
     let laid = |first: PageVAlign, second: PageVAlign| {
         let mut d = Document::new();
-        d.body = ["One", "Two", "Three", "Next section"].iter().map(|t| para(t)).collect();
-        d.para_mut(StoryRef::Body, &Path::top(2)).unwrap().section = Some(Box::new(SectionProps { valign: first, ..Default::default() }));
+        d.body = ["One", "Two", "Three", "Next section"]
+            .iter()
+            .map(|t| para(t))
+            .collect();
+        d.para_mut(StoryRef::Body, &Path::top(2)).unwrap().section = Some(Box::new(SectionProps {
+            valign: first,
+            ..Default::default()
+        }));
         d.last_section.valign = second;
         lay(&d)
     };
@@ -10042,10 +16751,16 @@ fn a_sections_last_page_keeps_its_own_vertical_alignment() {
     let body = l.pages[0].body;
     let b = para_boxes(&l);
     assert_eq!(b.iter().map(|e| e.0).collect::<Vec<_>>(), vec![0, 0, 0, 1]);
-    assert!((b[0].2 - body.y).abs() < 0.5 && (b[2].3 - (body.y + body.h)).abs() < 0.5, "section 1 justified: {b:?} {body:?}");
+    assert!(
+        (b[0].2 - body.y).abs() < 0.5 && (b[2].3 - (body.y + body.h)).abs() < 0.5,
+        "section 1 justified: {b:?} {body:?}"
+    );
     assert!((b[3].2 - body.y).abs() < 0.5, "section 2 at the top: {b:?}");
     let b = para_boxes(&laid(PageVAlign::Top, PageVAlign::Justify));
-    assert!((b[1].2 - b[0].3).abs() < 0.05 && (b[2].2 - b[1].3).abs() < 0.05, "section 1 stays at the top: {b:?}");
+    assert!(
+        (b[1].2 - b[0].3).abs() < 0.05 && (b[2].2 - b[1].3).abs() < 0.05,
+        "section 1 stays at the top: {b:?}"
+    );
 }
 
 /// Word for Mac 16.113.4 (user-checked, #1320): a justified page keeps its last paragraph's space
@@ -10058,7 +16773,11 @@ fn justified_page_keeps_the_last_paragraphs_space_after() {
         .enumerate()
         .map(|(i, t)| {
             let mut p = ew_doc::Paragraph::with_text(t, Default::default());
-            p.props = ParaProps { space_before: Some(0.0), space_after: Some(if i == 2 { 72.0 } else { 0.0 }), ..Default::default() };
+            p.props = ParaProps {
+                space_before: Some(0.0),
+                space_after: Some(if i == 2 { 72.0 } else { 0.0 }),
+                ..Default::default()
+            };
             ew_doc::para_block(p)
         })
         .collect();
@@ -10067,8 +16786,14 @@ fn justified_page_keeps_the_last_paragraphs_space_after() {
     let body = l.pages[0].body;
     let b = para_boxes(&l);
     assert!((b[0].2 - body.y).abs() < 0.5, "{b:?}");
-    assert!((body.y + body.h - b[2].3 - 72.0).abs() < 0.5, "72 pt left under Three: {b:?} {body:?}");
-    assert!((b[1].2 - b[0].3 - (b[2].2 - b[1].3)).abs() < 0.05, "equal gaps: {b:?}");
+    assert!(
+        (body.y + body.h - b[2].3 - 72.0).abs() < 0.5,
+        "72 pt left under Three: {b:?} {body:?}"
+    );
+    assert!(
+        (b[1].2 - b[0].3 - (b[2].2 - b[1].3)).abs() < 0.05,
+        "equal gaps: {b:?}"
+    );
 }
 
 /// #1320: a justified page with several newspaper columns stays at the top (not spread).
@@ -10076,7 +16801,12 @@ fn justified_page_keeps_the_last_paragraphs_space_after() {
 fn justified_multi_column_pages_stay_at_the_top() {
     let laid = |va| {
         let mut d = two_column_section(ew_doc::section::SectionStart::NextPage, Vec::new());
-        d.para_mut(StoryRef::Body, &Path::top(9)).unwrap().section.as_mut().unwrap().valign = va;
+        d.para_mut(StoryRef::Body, &Path::top(9))
+            .unwrap()
+            .section
+            .as_mut()
+            .unwrap()
+            .valign = va;
         para_boxes(&lay(&d))
     };
     use ew_doc::section::PageVAlign;
@@ -10091,43 +16821,99 @@ fn justified_multi_column_pages_stay_at_the_top() {
     assert_eq!(last(PageVAlign::Justify), last(PageVAlign::Top));
 }
 
-/// Gap #5 review: a paragraph deleted whole (text and mark) takes no room in the final text, and
+/// A paragraph deleted whole (text and mark) takes no room in the final text, and
 /// neither does moved-away text marked Hidden; the paragraph after it sits where it would without
 /// it, and a deletion that isn't left out keeps its line.
 #[test]
 fn a_paragraph_left_out_whole_takes_no_room() {
     let mut d = Document::from_text("One\nGone\nThree");
-    d.format_range(&Pos::body(1, 0), &Pos::body(2, 0), &|c| c.del = Some(0)).unwrap();
-    let three_top =
-        |d: &Document, opts: &LayoutOptions, block: usize| layout(d, &mut LayoutCache::new(), opts).caret(&Pos::body(block, 0)).unwrap().top;
-    let without = three_top(&Document::from_text("One\nThree"), &LayoutOptions::default(), 1);
-    let fin = LayoutOptions { hide_deleted: true, ..Default::default() };
-    assert!((three_top(&d, &fin, 2) - without).abs() < 0.01, "no blank line in the final text");
-    assert!(three_top(&d, &LayoutOptions::default(), 2) > without + 1.0, "with markup it keeps its line");
+    d.format_range(&Pos::body(1, 0), &Pos::body(2, 0), &|c| c.del = Some(0))
+        .unwrap();
+    let three_top = |d: &Document, opts: &LayoutOptions, block: usize| {
+        layout(d, &mut LayoutCache::new(), opts)
+            .caret(&Pos::body(block, 0))
+            .unwrap()
+            .top
+    };
+    let without = three_top(
+        &Document::from_text("One\nThree"),
+        &LayoutOptions::default(),
+        1,
+    );
+    let fin = LayoutOptions {
+        hide_deleted: true,
+        ..Default::default()
+    };
+    assert!(
+        (three_top(&d, &fin, 2) - without).abs() < 0.01,
+        "no blank line in the final text"
+    );
+    assert!(
+        three_top(&d, &LayoutOptions::default(), 2) > without + 1.0,
+        "with markup it keeps its line"
+    );
     // Only moved-away text hidden: an ordinary deletion keeps its line.
-    let moves = LayoutOptions { hide_marked: HideDeleted { plain: false, moved_from: true, people: None, inserted: false }, ..Default::default() };
+    let moves = LayoutOptions {
+        hide_marked: HideDeleted {
+            plain: false,
+            moved_from: true,
+            people: None,
+            inserted: false,
+        },
+        ..Default::default()
+    };
     assert!(three_top(&d, &moves, 2) > without + 1.0);
-    let plain = LayoutOptions { hide_marked: HideDeleted { plain: true, moved_from: false, people: None, inserted: false }, ..Default::default() };
+    let plain = LayoutOptions {
+        hide_marked: HideDeleted {
+            plain: true,
+            moved_from: false,
+            people: None,
+            inserted: false,
+        },
+        ..Default::default()
+    };
     assert!((three_top(&d, &plain, 2) - without).abs() < 0.01);
 }
 
-/// Gap #5 review: a paragraph left out whole draws no shading and no borders (they would be
+/// A paragraph left out whole draws no shading and no borders (they would be
 /// lines across the page at its zero height).
 #[test]
 fn a_paragraph_left_out_whole_draws_no_borders_or_shading() {
     let mut d = Document::from_text("One\nGone\nThree");
     let line = Some(Border::single(1.0));
     d.format_paragraphs(&Pos::body(1, 0), &Pos::body(1, 0), &|p| {
-        p.borders = Some(Borders { top: line, left: line, bottom: line, right: line, ..Borders::default() });
-        p.shading = Some(ew_doc::Rgb(0xEE, 0xEE, 0xEE));
+        p.borders = Some(Borders {
+            top: line,
+            left: line,
+            bottom: line,
+            right: line,
+            ..Borders::default()
+        });
+        p.shading = Some(ew_doc::Rgb(0xee, 0xee, 0xee));
     })
     .unwrap();
-    d.format_range(&Pos::body(1, 0), &Pos::body(2, 0), &|c| c.del = Some(0)).unwrap();
+    d.format_range(&Pos::body(1, 0), &Pos::body(2, 0), &|c| c.del = Some(0))
+        .unwrap();
     let decorations = |hide_deleted: bool| {
-        let l = layout(&d, &mut LayoutCache::new(), &LayoutOptions { hide_deleted, ..Default::default() });
-        l.pages[0].items.iter().filter(|i| matches!(i, Placed::Fill { .. } | Placed::Rule { .. })).count()
+        let l = layout(
+            &d,
+            &mut LayoutCache::new(),
+            &LayoutOptions {
+                hide_deleted,
+                ..Default::default()
+            },
+        );
+        l.pages[0]
+            .items
+            .iter()
+            .filter(|i| matches!(i, Placed::Fill { .. } | Placed::Rule { .. }))
+            .count()
     };
-    assert_eq!(decorations(false), 5, "shading and four borders with markup");
+    assert_eq!(
+        decorations(false),
+        5,
+        "shading and four borders with markup"
+    );
     assert_eq!(decorations(true), 0, "none in the final text");
 }
 
@@ -10136,10 +16922,16 @@ fn row_borders_stay_on_row() {
     let mut d = Document::from_text("before\nafter");
     let mut t = Table::new(2, 2, 200.0);
     t.props.style = None;
-    t.rows[0].props.exceptions =
-        Some(Box::new(ew_doc::props::TableProps { borders: Some(Borders::all(Border::single(1.0))), ..Default::default() }));
-    t.rows[0].cells[0].props.borders = Some(Borders { top: Some(Border::single(2.0)), ..Default::default() });
-    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t)).unwrap();
+    t.rows[0].props.exceptions = Some(Box::new(ew_doc::props::TableProps {
+        borders: Some(Borders::all(Border::single(1.0))),
+        ..Default::default()
+    }));
+    t.rows[0].cells[0].props.borders = Some(Borders {
+        top: Some(Border::single(2.0)),
+        ..Default::default()
+    });
+    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t))
+        .unwrap();
     let rules = rules_on_page0(&lay(&d));
     assert_eq!(rules.len(), 8);
     assert_eq!(rules.iter().filter(|w| **w == 2.0).count(), 1);
@@ -10152,16 +16944,49 @@ fn triple_table_borders_draw_triple_lines() {
     let mut d = Document::from_text("before\nafter");
     let mut t = Table::new(1, 1, 200.0);
     t.props.style = None;
-    let triple = Border { style: BorderStyle::Triple, width: 0.5, color: None, space: 0.0 };
-    let double = Border { style: BorderStyle::Double, width: 0.5, color: None, space: 0.0 };
-    t.props.borders =
-        Some(Borders { top: Some(triple), bottom: Some(double), left: Some(triple), right: Some(Border::single(0.5)), ..Default::default() });
-    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t)).unwrap();
+    let triple = Border {
+        style: BorderStyle::Triple,
+        width: 0.5,
+        color: None,
+        space: 0.0,
+    };
+    let double = Border {
+        style: BorderStyle::Double,
+        width: 0.5,
+        color: None,
+        space: 0.0,
+    };
+    t.props.borders = Some(Borders {
+        top: Some(triple),
+        bottom: Some(double),
+        left: Some(triple),
+        right: Some(Border::single(0.5)),
+        ..Default::default()
+    });
+    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t))
+        .unwrap();
     let l = lay(&d);
     let items = display::page_display(&d, &l.pages[0], &display::DisplayOptions::default());
-    let mut strokes: Vec<_> = items.iter().filter_map(|i| if let display::Draw::Line { stroke, .. } = i { Some(*stroke) } else { None }).collect();
+    let mut strokes: Vec<_> = items
+        .iter()
+        .filter_map(|i| {
+            if let display::Draw::Line { stroke, .. } = i {
+                Some(*stroke)
+            } else {
+                None
+            }
+        })
+        .collect();
     strokes.sort_by_key(|s| format!("{s:?}"));
-    assert_eq!(strokes, vec![display::Stroke::Double, display::Stroke::Solid, display::Stroke::Triple, display::Stroke::Triple]);
+    assert_eq!(
+        strokes,
+        vec![
+            display::Stroke::Double,
+            display::Stroke::Solid,
+            display::Stroke::Triple,
+            display::Stroke::Triple
+        ]
+    );
 }
 
 #[test]
@@ -10169,11 +16994,20 @@ fn row_nil_overrides_style() {
     let mut d = Document::from_text("before\nafter");
     let mut t = Table::new(1, 1, 200.0);
     t.rows[0].props.exceptions = Some(Box::new(ew_doc::props::TableProps {
-        borders: Some(Borders::all(Border { style: BorderStyle::None, width: 0.0, color: None, space: 0.0 })),
+        borders: Some(Borders::all(Border {
+            style: BorderStyle::None,
+            width: 0.0,
+            color: None,
+            space: 0.0,
+        })),
         ..Default::default()
     }));
-    t.rows[0].cells[0].props.borders = Some(Borders { right: Some(Border::single(2.0)), ..Default::default() });
-    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t)).unwrap();
+    t.rows[0].cells[0].props.borders = Some(Borders {
+        right: Some(Border::single(2.0)),
+        ..Default::default()
+    });
+    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t))
+        .unwrap();
     assert_eq!(rules_on_page0(&lay(&d)), vec![2.0]);
 }
 
@@ -10181,7 +17015,14 @@ fn row_nil_overrides_style() {
 #[test]
 fn split_cell_reuses_top_inset() {
     use ew_doc::props::{HeightRule, LineSpacing};
-    for (width, margin) in [(0.0, 0.0), (0.5, 0.0), (2.0, 0.0), (0.0, 6.0), (0.5, 6.0), (2.0, 6.0)] {
+    for (width, margin) in [
+        (0.0, 0.0),
+        (0.5, 0.0),
+        (2.0, 0.0),
+        (0.0, 6.0),
+        (0.5, 6.0),
+        (2.0, 6.0),
+    ] {
         for spacing in [LineSpacing::Exactly(10.0), LineSpacing::AtLeast(10.0)] {
             let mut d = Document::new();
             d.last_section.page_h = 360.0;
@@ -10189,13 +17030,32 @@ fn split_cell_reuses_top_inset() {
             d.last_section.margin_bottom = 36.0;
             let mut t = Table::new(1, 1, 300.0);
             t.rows[0].cells[0].props.margins = Some([margin, 5.4, 0.0, 5.4]);
-            let edge = Some(Border { width, style: if width > 0.0 { BorderStyle::Single } else { BorderStyle::None }, ..Default::default() });
-            t.props.borders = Some(Borders { top: edge, bottom: edge, left: edge, right: edge, between: edge, inside_v: edge });
+            let edge = Some(Border {
+                width,
+                style: if width > 0.0 {
+                    BorderStyle::Single
+                } else {
+                    BorderStyle::None
+                },
+                ..Default::default()
+            });
+            t.props.borders = Some(Borders {
+                top: edge,
+                bottom: edge,
+                left: edge,
+                right: edge,
+                between: edge,
+                inside_v: edge,
+            });
             t.rows[0].props.height = Some(100.0);
             t.rows[0].props.height_rule = HeightRule::AtLeast;
             let mut p = Paragraph::with_text(
                 &["Line"; 35].join("\n"),
-                ew_doc::CharProps { font: Some("Arial".into()), size: Some(9.0), ..Default::default() },
+                ew_doc::CharProps {
+                    font: Some("Arial".into()),
+                    size: Some(9.0),
+                    ..Default::default()
+                },
             );
             p.props.line_spacing = Some(spacing);
             p.props.space_before = Some(0.0);
@@ -10222,7 +17082,10 @@ fn split_cell_reuses_top_inset() {
                         _ => None,
                     })
                     .unwrap();
-                assert!((top - cell.y - width - margin).abs() < 0.01, "width={width}, margin={margin}, top={top}, cell={cell:?}");
+                assert!(
+                    (top - cell.y - width - margin).abs() < 0.01,
+                    "width={width}, margin={margin}, top={top}, cell={cell:?}"
+                );
             }
         }
     }
@@ -10263,20 +17126,30 @@ fn split_cell_moves_image_frame() {
             bottom: 4.0,
             edge: 0.0,
             items: vec![kept, image, frame],
-            cells: vec![CellPart { top, items: 0..3, end: Some(170.0) }],
+            cells: vec![CellPart {
+                top,
+                items: 0..3,
+                end: Some(170.0),
+            }],
         };
         let (first, rest) = split_row(&row, 100.0).unwrap();
         assert_eq!(first.items.len(), 1);
-        assert!(matches!(&first.items[0], Placed::Image { rect, .. } if *rect == Rect::new(7.0, top, 20.0, 20.0)));
+        assert!(
+            matches!(&first.items[0], Placed::Image { rect, .. } if *rect == Rect::new(7.0, top, 20.0, 20.0))
+        );
         assert_eq!(rest.items.len(), 2);
         for item in &rest.items {
             let moved = match item {
-                Placed::Image { rect, crop, media, .. } => {
+                Placed::Image {
+                    rect, crop, media, ..
+                } => {
                     assert_eq!(*crop, [0.1, 0.2, 0.3, 0.4]);
                     assert_eq!(media, "synthetic");
                     *rect
                 }
-                Placed::Object { rect, origin, wrap, .. } => {
+                Placed::Object {
+                    rect, origin, wrap, ..
+                } => {
                     assert_eq!(*wrap, Wrap::Square);
                     assert!((origin.y - (top - 5.0)).abs() < 0.01);
                     assert_eq!(origin.x, 3.0);
@@ -10314,7 +17187,11 @@ fn row_keep_doc() -> Document {
     d.styles_mut().upsert(ew_doc::Style {
         id: "KeptRow".into(),
         name: "Kept row".into(),
-        para: ParaProps { keep_next: Some(true), keep_lines: Some(true), ..Default::default() },
+        para: ParaProps {
+            keep_next: Some(true),
+            keep_lines: Some(true),
+            ..Default::default()
+        },
         ..Default::default()
     });
     let mut t = Table::new(2, 1, 328.0);
@@ -10322,11 +17199,29 @@ fn row_keep_doc() -> Document {
     t.props.cell_margins = Some([0.0; 4]);
     t.rows[0].props.height = Some(24.0);
     t.rows[0].props.height_rule = HeightRule::Exact;
-    t.rows[0].cells[0].blocks = vec![para("Heading", ParaProps { style: Some("KeptRow".into()), ..plain.clone() })];
+    t.rows[0].cells[0].blocks = vec![para(
+        "Heading",
+        ParaProps {
+            style: Some("KeptRow".into()),
+            ..plain.clone()
+        },
+    )];
     t.rows[1].props.height = Some(180.0);
     t.rows[1].props.height_rule = HeightRule::AtLeast;
-    t.rows[1].cells[0].blocks = vec![para("", plain.clone()), para("Following row", plain.clone())];
-    d.body = vec![para("Filler", ParaProps { line_spacing: Some(LineSpacing::Exactly(190.0)), ..plain }), Arc::new(Block::Table(t))];
+    t.rows[1].cells[0].blocks = vec![
+        para("", plain.clone()),
+        para("Following row", plain.clone()),
+    ];
+    d.body = vec![
+        para(
+            "Filler",
+            ParaProps {
+                line_spacing: Some(LineSpacing::Exactly(190.0)),
+                ..plain
+            },
+        ),
+        Arc::new(Block::Table(t)),
+    ];
     d
 }
 
@@ -10346,12 +17241,23 @@ fn row_keep_pages(d: &Document) -> Vec<usize> {
 
 #[test]
 fn kept_row_moves_with_next() {
-    for rule in [ew_doc::props::HeightRule::AtLeast, ew_doc::props::HeightRule::Exact] {
+    for rule in [
+        ew_doc::props::HeightRule::AtLeast,
+        ew_doc::props::HeightRule::Exact,
+    ] {
         let mut d = row_keep_doc();
-        d.table_mut(StoryRef::Body, &Path::top(1)).unwrap().rows[1].props.height_rule = rule;
-        d.para_mut(StoryRef::Body, &Path(vec![1, 0, 0, 0])).unwrap().props.keep_next = Some(false);
+        d.table_mut(StoryRef::Body, &Path::top(1)).unwrap().rows[1]
+            .props
+            .height_rule = rule;
+        d.para_mut(StoryRef::Body, &Path(vec![1, 0, 0, 0]))
+            .unwrap()
+            .props
+            .keep_next = Some(false);
         assert_eq!(row_keep_pages(&d), [0, 1], "unkept control, {rule:?}");
-        d.para_mut(StoryRef::Body, &Path(vec![1, 0, 0, 0])).unwrap().props.keep_next = None;
+        d.para_mut(StoryRef::Body, &Path(vec![1, 0, 0, 0]))
+            .unwrap()
+            .props
+            .keep_next = None;
         assert_eq!(row_keep_pages(&d), [1, 1], "inherited keep, {rule:?}");
     }
 }
@@ -10371,7 +17277,10 @@ fn kept_row_allows_next_split() {
 #[test]
 fn kept_rows_move_as_chain() {
     let mut d = row_keep_doc();
-    d.para_mut(StoryRef::Body, &Path::top(0)).unwrap().props.line_spacing = Some(ew_doc::props::LineSpacing::Exactly(170.0));
+    d.para_mut(StoryRef::Body, &Path::top(0))
+        .unwrap()
+        .props
+        .line_spacing = Some(ew_doc::props::LineSpacing::Exactly(170.0));
     let t = d.table_mut(StoryRef::Body, &Path::top(1)).unwrap();
     let mut middle = t.rows[0].clone();
     middle.props.height = Some(80.0);
@@ -10381,17 +17290,26 @@ fn kept_rows_move_as_chain() {
     middle.cells[0].blocks = vec![ew_doc::para_block(p)];
     t.rows.insert(1, middle);
     assert_eq!(row_keep_pages(&d), [1, 1, 1]);
-    d.para_mut(StoryRef::Body, &Path(vec![1, 0, 0, 0])).unwrap().props.keep_next = Some(false);
+    d.para_mut(StoryRef::Body, &Path(vec![1, 0, 0, 0]))
+        .unwrap()
+        .props
+        .keep_next = Some(false);
     assert_eq!(row_keep_pages(&d), [0, 1, 1]);
 }
 
 #[test]
 fn oversized_kept_rows_finish() {
     let mut d = row_keep_doc();
-    d.table_mut(StoryRef::Body, &Path::top(1)).unwrap().rows[1].props.height = Some(400.0);
+    d.table_mut(StoryRef::Body, &Path::top(1)).unwrap().rows[1]
+        .props
+        .height = Some(400.0);
     let l = lay(&d);
     assert!(l.pages.len() <= 4, "{} pages", l.pages.len());
-    assert_eq!(row_keep_pages(&d), [1, 2], "Word starts the oversized kept group on a fresh page");
+    assert_eq!(
+        row_keep_pages(&d),
+        [1, 2],
+        "Word starts the oversized kept group on a fresh page"
+    );
 }
 
 #[test]
@@ -10411,7 +17329,12 @@ fn kept_row_can_split_itself() {
 
 #[test]
 fn first_cell_controls_keep() {
-    for (first, last, pages) in [(true, false, [1, 1]), (false, true, [0, 1]), (true, true, [1, 1]), (false, false, [0, 1])] {
+    for (first, last, pages) in [
+        (true, false, [1, 1]),
+        (false, true, [0, 1]),
+        (true, true, [1, 1]),
+        (false, false, [0, 1]),
+    ] {
         let mut d = row_keep_doc();
         let t = d.table_mut(StoryRef::Body, &Path::top(1)).unwrap();
         t.grid = vec![164.0, 164.0];
@@ -10439,18 +17362,40 @@ fn row_page_break_before_starts_the_row_on_a_new_page() {
     for (r, row) in t.rows.iter_mut().enumerate() {
         for (c, cell) in row.cells.iter_mut().enumerate() {
             cell.blocks = vec![
-                ew_doc::para_block(Paragraph::with_text(&format!("r{r}c{c}"), Default::default())),
-                ew_doc::para_block(Paragraph::with_text(&format!("r{r}c{c} second"), Default::default())),
+                ew_doc::para_block(Paragraph::with_text(
+                    &format!("r{r}c{c}"),
+                    Default::default(),
+                )),
+                ew_doc::para_block(Paragraph::with_text(
+                    &format!("r{r}c{c} second"),
+                    Default::default(),
+                )),
             ];
         }
     }
-    d.body = vec![ew_doc::para_block(Paragraph::with_text("Before", Default::default())), Arc::new(Block::Table(t))];
-    let flag = |d: &mut Document, path: &[u32]| d.para_mut(StoryRef::Body, &Path(path.to_vec())).unwrap().props.page_break_before = Some(true);
-    assert_eq!(row_keep_pages(&d), [0, 0, 0], "all three rows fit on the first page");
+    d.body = vec![
+        ew_doc::para_block(Paragraph::with_text("Before", Default::default())),
+        Arc::new(Block::Table(t)),
+    ];
+    let flag = |d: &mut Document, path: &[u32]| {
+        d.para_mut(StoryRef::Body, &Path(path.to_vec()))
+            .unwrap()
+            .props
+            .page_break_before = Some(true)
+    };
+    assert_eq!(
+        row_keep_pages(&d),
+        [0, 0, 0],
+        "all three rows fit on the first page"
+    );
     // The first paragraph of a row's first cell.
     let mut with_row = d.clone();
     flag(&mut with_row, &[1, 1, 0, 0]);
-    assert_eq!(row_keep_pages(&with_row), [0, 1, 1], "row 2 starts page 2 and row 3 follows it");
+    assert_eq!(
+        row_keep_pages(&with_row),
+        [0, 1, 1],
+        "row 2 starts page 2 and row 3 follows it"
+    );
     // The table's first row: the table starts a new page.
     let mut with_table = d.clone();
     flag(&mut with_table, &[1, 0, 0, 0]);
@@ -10476,25 +17421,58 @@ fn row_page_break_before_leaves_the_column_for_the_next_page() {
     d.last_section.columns.count = 2;
     let mut t = Table::new(3, 1, 140.0);
     for (r, row) in t.rows.iter_mut().enumerate() {
-        row.cells[0].blocks = vec![ew_doc::para_block(Paragraph::with_text(&format!("row {r}"), Default::default()))];
+        row.cells[0].blocks = vec![ew_doc::para_block(Paragraph::with_text(
+            &format!("row {r}"),
+            Default::default(),
+        ))];
     }
-    d.body = vec![ew_doc::para_block(Paragraph::with_text("Before", Default::default())), Arc::new(Block::Table(t))];
+    d.body = vec![
+        ew_doc::para_block(Paragraph::with_text("Before", Default::default())),
+        Arc::new(Block::Table(t)),
+    ];
     assert_eq!(row_keep_pages(&d), [0, 0, 0], "the rows fit one column");
-    d.para_mut(StoryRef::Body, &Path(vec![1, 1, 0, 0])).unwrap().props.page_break_before = Some(true);
-    assert_eq!(row_keep_pages(&d), [0, 1, 1], "row 2 starts the next page, not the second column");
+    d.para_mut(StoryRef::Body, &Path(vec![1, 1, 0, 0]))
+        .unwrap()
+        .props
+        .page_break_before = Some(true);
+    assert_eq!(
+        row_keep_pages(&d),
+        [0, 1, 1],
+        "row 2 starts the next page, not the second column"
+    );
 }
 
 #[test]
 fn first_para_controls_row_keep() {
     let mut d = row_keep_doc();
     let mut p = Paragraph::with_text("Last paragraph", Default::default());
-    p.props = d.para(StoryRef::Body, &Path(vec![1, 0, 0, 0])).unwrap().props.clone();
+    p.props = d
+        .para(StoryRef::Body, &Path(vec![1, 0, 0, 0]))
+        .unwrap()
+        .props
+        .clone();
     p.props.keep_next = Some(false);
-    d.table_mut(StoryRef::Body, &Path::top(1)).unwrap().rows[0].cells[0].blocks.push(ew_doc::para_block(p));
-    assert_eq!(row_keep_pages(&d), [1, 1], "Word honors the first paragraph even when the last opts out");
-    d.para_mut(StoryRef::Body, &Path(vec![1, 0, 0, 0])).unwrap().props.keep_next = Some(false);
-    d.para_mut(StoryRef::Body, &Path(vec![1, 0, 0, 1])).unwrap().props.keep_next = Some(true);
-    assert_eq!(row_keep_pages(&d), [0, 1], "a later paragraph cannot keep its row");
+    d.table_mut(StoryRef::Body, &Path::top(1)).unwrap().rows[0].cells[0]
+        .blocks
+        .push(ew_doc::para_block(p));
+    assert_eq!(
+        row_keep_pages(&d),
+        [1, 1],
+        "Word honors the first paragraph even when the last opts out"
+    );
+    d.para_mut(StoryRef::Body, &Path(vec![1, 0, 0, 0]))
+        .unwrap()
+        .props
+        .keep_next = Some(false);
+    d.para_mut(StoryRef::Body, &Path(vec![1, 0, 0, 1]))
+        .unwrap()
+        .props
+        .keep_next = Some(true);
+    assert_eq!(
+        row_keep_pages(&d),
+        [0, 1],
+        "a later paragraph cannot keep its row"
+    );
 }
 
 #[test]
@@ -10519,7 +17497,11 @@ fn kept_prefix_stays_together() {
     middle.props.height = Some(80.0);
     middle.props.height_rule = ew_doc::props::HeightRule::AtLeast;
     t.rows.insert(1, middle);
-    assert_eq!(row_keep_pages(&d), [1, 1, 2], "an oversized follower cannot separate an already placed kept prefix");
+    assert_eq!(
+        row_keep_pages(&d),
+        [1, 1, 2],
+        "an oversized follower cannot separate an already placed kept prefix"
+    );
 }
 
 /// Word and Adobe: a behind-text frame participates in a cell's vertical alignment,
@@ -10538,23 +17520,53 @@ fn cell_frame_centres_empty() {
         let mut p = ew_doc::Paragraph::with_text("", Default::default());
         p.props.space_before = Some(0.0);
         p.props.space_after = Some(0.0);
-        let float = Float { wrap: Wrap::BehindText, h_rel: Anchor::Column, v_rel: Anchor::Paragraph, y: -12.75, ..Default::default() };
-        p.insert_object(0, picture(231.0, 180.75, float), &Default::default()).unwrap();
+        let float = Float {
+            wrap: Wrap::BehindText,
+            h_rel: Anchor::Column,
+            v_rel: Anchor::Paragraph,
+            y: -12.75,
+            ..Default::default()
+        };
+        p.insert_object(0, picture(231.0, 180.75, float), &Default::default())
+            .unwrap();
         if ci == 0 {
-            p.insert_object(p.text.len(), picture(207.0, 155.25, Default::default()), &Default::default()).unwrap();
+            p.insert_object(
+                p.text.len(),
+                picture(207.0, 155.25, Default::default()),
+                &Default::default(),
+            )
+            .unwrap();
         }
         cell.blocks = vec![ew_doc::para_block(p)];
     }
-    d.insert_block(StoryRef::Body, &Path::top(0), ew_doc::Block::Table(t)).unwrap();
+    d.insert_block(StoryRef::Body, &Path::top(0), ew_doc::Block::Table(t))
+        .unwrap();
     let l = lay(&d);
     let frames: Vec<_> = l.pages[0]
         .items
         .iter()
-        .filter_map(|item| if let Placed::Object { rect, wrap: Wrap::BehindText, .. } = item { Some(rect) } else { None })
+        .filter_map(|item| {
+            if let Placed::Object {
+                rect,
+                wrap: Wrap::BehindText,
+                ..
+            } = item
+            {
+                Some(rect)
+            } else {
+                None
+            }
+        })
         .collect();
     assert_eq!(frames.len(), 2);
-    assert!((frames[0].y - frames[1].y).abs() < 0.01, "frames must align: {frames:?}");
-    assert!((frames[0].y - 66.5).abs() < 0.5, "Word frame top: {frames:?}");
+    assert!(
+        (frames[0].y - frames[1].y).abs() < 0.01,
+        "frames must align: {frames:?}"
+    );
+    assert!(
+        (frames[0].y - 66.5).abs() < 0.5,
+        "Word frame top: {frames:?}"
+    );
 }
 
 #[test]
@@ -10577,7 +17589,10 @@ fn section_start_summed_spacing() {
             })
             .unwrap();
         let gap = if summed { 24.0 } else { 14.0 };
-        assert!((top - d.last_section.margin_top - gap).abs() < 0.01, "summed={summed}: {top}");
+        assert!(
+            (top - d.last_section.margin_top - gap).abs() < 0.01,
+            "summed={summed}: {top}"
+        );
     }
 }
 
@@ -10616,11 +17631,19 @@ fn partial_margins_inherit() {
 fn exact_math_keeps_run_baseline() {
     use ew_doc::props::LineSpacing;
     for display in [false, true] {
-        for spacing in [LineSpacing::Exactly(12.0), LineSpacing::AtLeast(12.0), LineSpacing::Multiple(1.0)] {
+        for spacing in [
+            LineSpacing::Exactly(12.0),
+            LineSpacing::AtLeast(12.0),
+            LineSpacing::Multiple(1.0),
+        ] {
             let mut baseline = Vec::new();
             let mut following = Vec::new();
             for equation in [None, Some("a/(b/c)")] {
-                let chr = ew_doc::CharProps { font: Some(ew_doc::styles::BODY_FONT.into()), size: Some(12.0), ..Default::default() };
+                let chr = ew_doc::CharProps {
+                    font: Some(ew_doc::styles::BODY_FONT.into()),
+                    size: Some(12.0),
+                    ..Default::default()
+                };
                 let mut p = ew_doc::Paragraph::new();
                 p.props.line_spacing = Some(spacing);
                 match equation {
@@ -10633,7 +17656,10 @@ fn exact_math_keeps_run_baseline() {
                             InlineObject::Equation {
                                 linear: text.into(),
                                 display,
-                                math: ew_doc::math::Math { nodes: ew_doc::math::parse_linear(text), ..Default::default() },
+                                math: ew_doc::math::Math {
+                                    nodes: ew_doc::math::parse_linear(text),
+                                    ..Default::default()
+                                },
                             },
                             &chr,
                         )
@@ -10646,7 +17672,9 @@ fn exact_math_keeps_run_baseline() {
                     .items
                     .iter()
                     .find_map(|it| match it {
-                        Placed::Lines { path, y, para, .. } if *path == Path::top(0) => Some((*y, para)),
+                        Placed::Lines { path, y, para, .. } if *path == Path::top(0) => {
+                            Some((*y, para))
+                        }
                         _ => None,
                     })
                     .unwrap();
@@ -10655,10 +17683,19 @@ fn exact_math_keeps_run_baseline() {
             }
             match spacing {
                 LineSpacing::Exactly(_) => {
-                    assert!((baseline[0] - baseline[1]).abs() < 0.01, "display={display}: {baseline:?}");
-                    assert!((following[0] - following[1]).abs() < 0.01, "fixed pitch: {following:?}");
+                    assert!(
+                        (baseline[0] - baseline[1]).abs() < 0.01,
+                        "display={display}: {baseline:?}"
+                    );
+                    assert!(
+                        (following[0] - following[1]).abs() < 0.01,
+                        "fixed pitch: {following:?}"
+                    );
                 }
-                _ => assert!(following[1] > following[0], "minimum pitch grows for math: {following:?}"),
+                _ => assert!(
+                    following[1] > following[0],
+                    "minimum pitch grows for math: {following:?}"
+                ),
             }
         }
     }
@@ -10670,11 +17707,29 @@ fn float_font_keeps_line_height() {
     use ew_doc::para::{Float, Wrap};
 
     let pitch = |wrap, size| {
-        let small = CharProps { size: Some(9.0), ..Default::default() };
+        let small = CharProps {
+            size: Some(9.0),
+            ..Default::default()
+        };
         let mut p = ew_doc::Paragraph::with_text("Anchor", small.clone());
         p.mark = small;
         p.props.space_after = Some(0.0);
-        p.insert_object(0, picture(1.0, 1.0, Float { wrap, ..Default::default() }), &CharProps { size: Some(size), ..Default::default() }).unwrap();
+        p.insert_object(
+            0,
+            picture(
+                1.0,
+                1.0,
+                Float {
+                    wrap,
+                    ..Default::default()
+                },
+            ),
+            &CharProps {
+                size: Some(size),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         let mut d = Document::from_text("After");
         d.body.insert(0, ew_doc::para_block(p));
         let l = lay(&d);
@@ -10682,7 +17737,10 @@ fn float_font_keeps_line_height() {
     };
 
     for wrap in [Wrap::BehindText, Wrap::InFrontOfText] {
-        assert!((pitch(wrap, 40.0) - pitch(wrap, 9.0)).abs() < 0.01, "{wrap:?}");
+        assert!(
+            (pitch(wrap, 40.0) - pitch(wrap, 9.0)).abs() < 0.01,
+            "{wrap:?}"
+        );
     }
     assert!(pitch(Wrap::Inline, 40.0) > pitch(Wrap::Inline, 9.0));
 }
@@ -10694,13 +17752,22 @@ fn ink_member_of_a_group_draws_its_fallback_picture() {
     use std::sync::Arc;
     use ew_doc::graphic::{Graphic, GraphicItem, GraphicKind};
     use ew_doc::para::{Float, GroupChild};
-    let items = vec![GraphicItem::Image { rect: [0.0, 0.0, 60.0, 30.0], media: "preview".into() }];
+    let items = vec![GraphicItem::Image {
+        rect: [0.0, 0.0, 60.0, 30.0],
+        media: "preview".into(),
+    }];
     let ink = InlineObject::Graphic {
         w: 60.0,
         h: 30.0,
         alt: String::new(),
         float: Float::default(),
-        graphic: Arc::new(Graphic { kind: GraphicKind::Ink, items, w: 60.0, h: 30.0, ..Default::default() }),
+        graphic: Arc::new(Graphic {
+            kind: GraphicKind::Ink,
+            items,
+            w: 60.0,
+            h: 30.0,
+            ..Default::default()
+        }),
     };
     let group = InlineObject::Group {
         w: 200.0,
@@ -10708,11 +17775,16 @@ fn ink_member_of_a_group_draws_its_fallback_picture() {
         float: Float::default(),
         ch_w: 200.0,
         ch_h: 100.0,
-        children: vec![GroupChild { x: 20.0, y: 30.0, obj: ink }],
+        children: vec![GroupChild {
+            x: 20.0,
+            y: 30.0,
+            obj: ink,
+        }],
         canvas: None,
     };
     let mut d = Document::from_text("Text by the group.");
-    d.insert_object(&Pos::body(0, 0), group, &Default::default()).unwrap();
+    d.insert_object(&Pos::body(0, 0), group, &Default::default())
+        .unwrap();
     let l = lay(&d);
     let frame = l.object(&Pos::body(0, 0), 0).unwrap().rect;
     fn images(draws: &[Draw], out: &mut Vec<Rect>) {
@@ -10726,10 +17798,21 @@ fn ink_member_of_a_group_draws_its_fallback_picture() {
         }
     }
     let mut found = Vec::new();
-    images(&crate::display::page_display(&d, &l.pages[0], &Default::default()), &mut found);
-    let [r] = found.as_slice() else { panic!("ink preview not drawn: {found:?}") };
-    assert!((r.x - (frame.x + 20.0)).abs() < 0.01 && (r.y - (frame.y + 30.0)).abs() < 0.01, "{r:?} in {frame:?}");
-    assert!((r.w - 60.0).abs() < 0.01 && (r.h - 30.0).abs() < 0.01, "{r:?}");
+    images(
+        &crate::display::page_display(&d, &l.pages[0], &Default::default()),
+        &mut found,
+    );
+    let [r] = found.as_slice() else {
+        panic!("ink preview not drawn: {found:?}")
+    };
+    assert!(
+        (r.x - (frame.x + 20.0)).abs() < 0.01 && (r.y - (frame.y + 30.0)).abs() < 0.01,
+        "{r:?} in {frame:?}"
+    );
+    assert!(
+        (r.w - 60.0).abs() < 0.01 && (r.h - 30.0).abs() < 0.01,
+        "{r:?}"
+    );
 }
 
 /// The word being typed gets no spelling squiggle until the caret leaves it (#1552): only in the
@@ -10744,29 +17827,73 @@ fn the_word_being_typed_has_no_spelling_squiggle() {
             .items
             .iter()
             .filter_map(|i| match i {
-                Placed::Lines { para, path, .. } if *path == Path::top(0) => {
-                    Some(para.issues.iter().filter(|i| i.2 == grammar).map(|i| "helo wrld"[i.0..i.1].to_string()).collect::<Vec<_>>())
-                }
+                Placed::Lines { para, path, .. } if *path == Path::top(0) => Some(
+                    para.issues
+                        .iter()
+                        .filter(|i| i.2 == grammar)
+                        .map(|i| "helo wrld"[i.0..i.1].to_string())
+                        .collect::<Vec<_>>(),
+                ),
                 _ => None,
             })
             .flatten()
             .collect()
     };
     let mut c = LayoutCache::new();
-    let opts = LayoutOptions { proofing: true, ..LayoutOptions::default() };
+    let opts = LayoutOptions {
+        proofing: true,
+        ..LayoutOptions::default()
+    };
     let both = layout(&d, &mut c, &opts);
     assert_eq!(marks(&both, false), ["helo", "wrld"]);
     let misses = c.misses;
     // "wrld" is being typed: only "helo" is marked; grammar is as before.
-    let typing = layout(&d, &mut c, &LayoutOptions { typing_word: Some(TypingWord { rev, start: 5, end: 9 }), ..opts.clone() });
+    let typing = layout(
+        &d,
+        &mut c,
+        &LayoutOptions {
+            typing_word: Some(TypingWord {
+                rev,
+                start: 5,
+                end: 9,
+            }),
+            ..opts.clone()
+        },
+    );
     assert_eq!(marks(&typing, false), ["helo"]);
     assert_eq!(marks(&typing, true), marks(&both, true));
-    assert_eq!(c.misses, misses + 1, "only the paragraph with the word is laid out again");
+    assert_eq!(
+        c.misses,
+        misses + 1,
+        "only the paragraph with the word is laid out again"
+    );
     // A range overlapping the word counts too (the checker's word may be longer than the caret's).
-    let typing = layout(&d, &mut c, &LayoutOptions { typing_word: Some(TypingWord { rev, start: 7, end: 9 }), ..opts.clone() });
+    let typing = layout(
+        &d,
+        &mut c,
+        &LayoutOptions {
+            typing_word: Some(TypingWord {
+                rev,
+                start: 7,
+                end: 9,
+            }),
+            ..opts.clone()
+        },
+    );
     assert_eq!(marks(&typing, false), ["helo"]);
     // A different paragraph revision leaves everything marked.
-    let other = layout(&d, &mut c, &LayoutOptions { typing_word: Some(TypingWord { rev: rev.wrapping_add(1), start: 5, end: 9 }), ..opts.clone() });
+    let other = layout(
+        &d,
+        &mut c,
+        &LayoutOptions {
+            typing_word: Some(TypingWord {
+                rev: rev.wrapping_add(1),
+                start: 5,
+                end: 9,
+            }),
+            ..opts.clone()
+        },
+    );
     assert_eq!(marks(&other, false), ["helo", "wrld"]);
     // The caret left the word: the layout without the exemption comes back from the cache.
     let misses = c.misses;
@@ -10781,12 +17908,22 @@ fn cell_break_doc(text: &str) -> Document {
     d.last_section.page_w = 344.0;
     d.last_section.margin_left = 72.0;
     d.last_section.margin_right = 72.0;
-    let mut p = Paragraph::with_text(text, CharProps { size: Some(11.0), ..Default::default() });
+    let mut p = Paragraph::with_text(
+        text,
+        CharProps {
+            size: Some(11.0),
+            ..Default::default()
+        },
+    );
     p.props.line_spacing = Some(LineSpacing::Exactly(12.0));
     p.props.space_before = Some(3.0);
     p.props.space_after = Some(3.0);
-    let prefix = text.bytes().take_while(|&c| c == ew_doc::para::PAGE_BREAK as u8 || c == b'\n').count();
-    p.format(0, prefix, &|props| props.size = Some(3.0)).unwrap();
+    let prefix = text
+        .bytes()
+        .take_while(|&c| c == ew_doc::para::PAGE_BREAK as u8 || c == b'\n')
+        .count();
+    p.format(0, prefix, &|props| props.size = Some(3.0))
+        .unwrap();
     let mut t = Table::new(1, 1, 200.0);
     t.props.cell_margins = Some([0.0; 4]);
     t.rows[0].props.height = Some(20.0);
@@ -10810,9 +17947,19 @@ fn cell_breaks_take_no_height() {
             .unwrap()
     };
     let plain = height(&cell_break_doc("Heading"));
-    for text in ["\u{000c}Heading", "\u{000c}\u{000c}\u{000c}Heading", "Head\u{000c}ing", "Heading\u{000c}\u{000c}\u{000c}", "é\u{000c}界"] {
+    for text in [
+        "\u{000c}Heading",
+        "\u{000c}\u{000c}\u{000c}Heading",
+        "Head\u{000c}ing",
+        "Heading\u{000c}\u{000c}\u{000c}",
+        "é\u{000c}界",
+    ] {
         let d = cell_break_doc(text);
-        assert_eq!(height(&d), plain, "cell page breaks take no height: {text:?}");
+        assert_eq!(
+            height(&d),
+            plain,
+            "cell page breaks take no height: {text:?}"
+        );
         let l = lay(&d);
         let para = l.pages[0]
             .items
@@ -10823,36 +17970,69 @@ fn cell_breaks_take_no_height() {
             })
             .unwrap();
         assert_eq!(para.lines.len(), 1);
-        assert!(!para.clusters.iter().any(|c| c.kind == para::ClKind::PageBreak));
+        assert!(
+            !para
+                .clusters
+                .iter()
+                .any(|c| c.kind == para::ClKind::PageBreak)
+        );
         for c in &para.clusters {
             assert!(text.is_char_boundary(c.start) && text.is_char_boundary(c.end));
             if text.get(c.start..c.end) == Some("\u{000c}") {
                 assert_eq!(c.kind, para::ClKind::Marker);
             }
         }
-        let starts: Vec<_> = para.clusters.iter().filter(|c| c.kind == para::ClKind::Text).map(|c| c.start).collect();
-        let expected: Vec<_> = text.char_indices().filter_map(|(i, c)| (c != '\u{000c}').then_some(i)).collect();
+        let starts: Vec<_> = para
+            .clusters
+            .iter()
+            .filter(|c| c.kind == para::ClKind::Text)
+            .map(|c| c.start)
+            .collect();
+        let expected: Vec<_> = text
+            .char_indices()
+            .filter_map(|(i, c)| (c != '\u{000c}').then_some(i))
+            .collect();
         assert_eq!(starts, expected, "visible clusters retain source offsets");
     }
-    assert!(height(&cell_break_doc("\n\n\nHeading")) > plain, "ordinary line breaks retain their lines");
+    assert!(
+        height(&cell_break_doc("\n\n\nHeading")) > plain,
+        "ordinary line breaks retain their lines"
+    );
 }
 
 #[test]
 fn cell_break_cache_is_scoped() {
     let mut d = cell_break_doc("\u{000c}Heading");
-    let Block::Table(t) = &*d.body[0] else { panic!("table") };
+    let Block::Table(t) = &*d.body[0] else {
+        panic!("table")
+    };
     let p = t.rows[0].cells[0].blocks[0].clone();
     d.body.push(p);
-    assert_eq!(lay(&d).pages.len(), 2, "a reused paragraph's body page break still starts a page");
+    assert_eq!(
+        lay(&d).pages.len(),
+        2,
+        "a reused paragraph's body page break still starts a page"
+    );
 }
 
 #[test]
 fn cell_breaks_with_bookmarks() {
     for offset in [0, 1, 3] {
         let mut d = cell_break_doc("\u{000c}\u{000c}\u{000c}Heading");
-        let Block::Table(t) = Arc::make_mut(&mut d.body[0]) else { panic!("table") };
-        let Block::Para(p) = Arc::make_mut(&mut t.rows[0].cells[0].blocks[0]) else { panic!("paragraph") };
-        p.insert_object(offset, InlineObject::BookmarkStart { name: "control".into() }, &Default::default()).unwrap();
+        let Block::Table(t) = Arc::make_mut(&mut d.body[0]) else {
+            panic!("table")
+        };
+        let Block::Para(p) = Arc::make_mut(&mut t.rows[0].cells[0].blocks[0]) else {
+            panic!("paragraph")
+        };
+        p.insert_object(
+            offset,
+            InlineObject::BookmarkStart {
+                name: "control".into(),
+            },
+            &Default::default(),
+        )
+        .unwrap();
         let original = p.clone();
         let l = lay(&d);
         let para = l.pages[0]
@@ -10863,12 +18043,31 @@ fn cell_breaks_with_bookmarks() {
                 _ => None,
             })
             .unwrap();
-        assert!(!para.clusters.iter().any(|c| c.kind == para::ClKind::PageBreak));
+        assert!(
+            !para
+                .clusters
+                .iter()
+                .any(|c| c.kind == para::ClKind::PageBreak)
+        );
         assert_eq!(para.lines.len(), 1);
-        assert_eq!(para.clusters.iter().find(|c| c.kind == para::ClKind::Text).unwrap().start, 6);
-        let Block::Table(t) = &*d.body[0] else { panic!("table") };
-        let Block::Para(p) = &*t.rows[0].cells[0].blocks[0] else { panic!("paragraph") };
-        assert_eq!(p, &original, "layout preserves bookmark objects and source bytes");
+        assert_eq!(
+            para.clusters
+                .iter()
+                .find(|c| c.kind == para::ClKind::Text)
+                .unwrap()
+                .start,
+            6
+        );
+        let Block::Table(t) = &*d.body[0] else {
+            panic!("table")
+        };
+        let Block::Para(p) = &*t.rows[0].cells[0].blocks[0] else {
+            panic!("paragraph")
+        };
+        assert_eq!(
+            p, &original,
+            "layout preserves bookmark objects and source bytes"
+        );
     }
 }
 
@@ -10911,7 +18110,10 @@ fn subpoint_grid_keeps_widths() {
                 _ => None,
             })
             .unwrap();
-        assert!((width - (300.0 - gap)).abs() < 0.001, "gap {gap}: cell width {width}");
+        assert!(
+            (width - (300.0 - gap)).abs() < 0.001,
+            "gap {gap}: cell width {width}"
+        );
     }
 }
 
@@ -10965,7 +18167,10 @@ fn tiny_grid_scales_to_width() {
             let first = 300.0 / (1.0 + ratio);
             assert_eq!(widths.len(), 2);
             for (width, want) in widths.iter().zip([first, 300.0 - first]) {
-                assert!(width.is_finite() && (width - want).abs() < 0.001, "unit {unit}, ratio {ratio}: {widths:?}");
+                assert!(
+                    width.is_finite() && (width - want).abs() < 0.001,
+                    "unit {unit}, ratio {ratio}: {widths:?}"
+                );
             }
         }
     }
@@ -10974,14 +18179,27 @@ fn tiny_grid_scales_to_width() {
 fn absolute_footer(text: &str, height: f32) -> Document {
     use ew_doc::para::Anchor;
     use ew_doc::props::TableFloat;
-    let para = |text| ew_doc::para_block(ew_doc::Paragraph::with_text(text, Default::default()));
+    let para =
+        |text| ew_doc::para_block(ew_doc::Paragraph::with_text(text, Default::default()));
     let mut table = Table::new(1, 1, 468.0);
-    table.props.float = Some(TableFloat { y: 650.0, h_rel: Anchor::Page, v_rel: Anchor::Page, ..Default::default() });
+    table.props.float = Some(TableFloat {
+        y: 650.0,
+        h_rel: Anchor::Page,
+        v_rel: Anchor::Page,
+        ..Default::default()
+    });
     table.rows[0].props.height = Some(height);
     table.rows[0].props.height_rule = ew_doc::props::HeightRule::AtLeast;
     table.rows[0].cells[0].blocks = vec![para(text)];
     let mut doc = Document::from_text("Body");
-    let id = doc.add_part(ew_doc::PartKind::Footer, vec![para("Footer label"), Arc::new(Block::Table(table)), para("")]);
+    let id = doc.add_part(
+        ew_doc::PartKind::Footer,
+        vec![
+            para("Footer label"),
+            Arc::new(Block::Table(table)),
+            para(""),
+        ],
+    );
     doc.last_section.footers.default = Some(id);
     doc
 }
@@ -11007,7 +18225,10 @@ fn footer_absolute_height() {
         for height in [20.0, 60.0, 100.0] {
             let doc = absolute_footer(text, height);
             let actual = footer_y(&doc);
-            assert!((actual - expected).abs() < 0.01, "{text:?}, height {height}: {actual}, expected {expected}");
+            assert!(
+                (actual - expected).abs() < 0.01,
+                "{text:?}, height {height}: {actual}, expected {expected}"
+            );
             let layout = lay(&doc);
             let top = layout.pages[0]
                 .footer
@@ -11017,7 +18238,10 @@ fn footer_absolute_height() {
                     _ => None,
                 })
                 .unwrap();
-            assert!((top - 650.0).abs() < 0.01, "absolute position must survive: {top}");
+            assert!(
+                (top - 650.0).abs() < 0.01,
+                "absolute position must survive: {top}"
+            );
         }
     }
 }
@@ -11031,13 +18255,18 @@ fn footer_float_wraps_body() {
         for height in [20.0, 60.0, 100.0] {
             let mut doc = absolute_footer(text, height);
             let id = doc.last_section.footers.default.unwrap();
-            let Block::Table(table) = Arc::make_mut(&mut doc.parts.get_mut(&id).unwrap().blocks[1]) else { panic!("table") };
+            let Block::Table(table) = Arc::make_mut(&mut doc.parts.get_mut(&id).unwrap().blocks[1])
+            else {
+                panic!("table")
+            };
             table.props.float.as_mut().unwrap().y = FLOAT_TOP;
             table.props.float.as_mut().unwrap().x = 0.0;
             doc.body = (0..17)
                 .map(|i| {
-                    let mut p =
-                        ew_doc::Paragraph::with_text(&format!("Body row {i:02}: original footer wrapping control."), Default::default());
+                    let mut p = ew_doc::Paragraph::with_text(
+                        &format!("Body row {i:02}: original footer wrapping control."),
+                        Default::default(),
+                    );
                     p.props = ParaProps {
                         space_before: Some(0.0),
                         space_after: Some(0.0),
@@ -11048,18 +18277,28 @@ fn footer_float_wraps_body() {
                 })
                 .collect();
             let layout = lay(&doc);
-            assert_eq!(layout.pages.len(), 1, "a page float must not cap every body's bottom");
+            assert_eq!(
+                layout.pages.len(),
+                1,
+                "a page float must not cap every body's bottom"
+            );
             for i in 0..17 {
                 let lines = line_boxes(&layout, 0, i, doc.last_section.margin_left);
                 assert!(!lines.is_empty(), "body row {i} vanished");
                 for &(left, top, right, bottom) in &lines {
                     if bottom > FLOAT_TOP + 0.01 && top < FLOAT_TOP + height - 0.01 {
-                        assert!(left >= FLOAT_RIGHT - 0.01 || right <= 0.01, "body crosses footer table: {lines:?}");
+                        assert!(
+                            left >= FLOAT_RIGHT - 0.01 || right <= 0.01,
+                            "body crosses footer table: {lines:?}"
+                        );
                     }
                 }
             }
             let after = layout.caret(&Pos::body(16, 0)).unwrap();
-            assert!((after.x - doc.last_section.margin_left).abs() < 0.01, "body must return below the float");
+            assert!(
+                (after.x - doc.last_section.margin_left).abs() < 0.01,
+                "body must return below the float"
+            );
             assert!(after.top > FLOAT_TOP + height);
         }
     }
@@ -11074,25 +18313,50 @@ fn footer_table_wrap_bounds() {
     const TABLE_WIDTH: f32 = 468.0;
     let mut doc = Document::from_text(&format!("Anchor\n{}", "Original body words ".repeat(60)));
     for block in &mut doc.body {
-        let Block::Para(p) = Arc::make_mut(block) else { panic!("paragraph") };
-        p.props = ParaProps { space_before: Some(0.0), space_after: Some(0.0), line_spacing: Some(LineSpacing::Exactly(24.0)), ..Default::default() };
+        let Block::Para(p) = Arc::make_mut(block) else {
+            panic!("paragraph")
+        };
+        p.props = ParaProps {
+            space_before: Some(0.0),
+            space_after: Some(0.0),
+            line_spacing: Some(LineSpacing::Exactly(24.0)),
+            ..Default::default()
+        };
     }
     let mut table = Table::new(2, 2, TABLE_WIDTH);
     table.props.cell_margins = Some([0.0; 4]);
-    table.props.float = Some(TableFloat { y: FLOAT_TOP, h_rel: Anchor::Page, v_rel: Anchor::Page, ..Default::default() });
+    table.props.float = Some(TableFloat {
+        y: FLOAT_TOP,
+        h_rel: Anchor::Page,
+        v_rel: Anchor::Page,
+        ..Default::default()
+    });
     for row in &mut table.rows {
         row.props.height = Some(ROW_HEIGHT);
         row.props.height_rule = HeightRule::AtLeast;
     }
     table.rows[1].cells.truncate(1);
     table.rows[1].props.grid_after = 1;
-    let id = doc.add_part(ew_doc::PartKind::Footer, vec![Arc::new(Block::Table(table))]);
+    let id = doc.add_part(
+        ew_doc::PartKind::Footer,
+        vec![Arc::new(Block::Table(table))],
+    );
     doc.last_section.footers.default = Some(id);
     let layout = lay(&doc);
     let lines = line_boxes(&layout, 0, 1, doc.last_section.margin_left);
-    let beside: Vec<_> = lines.iter().filter(|(_, top, _, bottom)| *bottom > FLOAT_TOP + ROW_HEIGHT && *top < FLOAT_TOP + ROW_HEIGHT * 2.0).collect();
+    let beside: Vec<_> = lines
+        .iter()
+        .filter(|(_, top, _, bottom)| {
+            *bottom > FLOAT_TOP + ROW_HEIGHT && *top < FLOAT_TOP + ROW_HEIGHT * 2.0
+        })
+        .collect();
     assert!(!beside.is_empty());
-    assert!(beside.iter().all(|(left, _, _, _)| *left >= TABLE_WIDTH - 0.01), "omitted cells must not open a hole in table wrapping: {beside:?}");
+    assert!(
+        beside
+            .iter()
+            .all(|(left, _, _, _)| *left >= TABLE_WIDTH - 0.01),
+        "omitted cells must not open a hole in table wrapping: {beside:?}"
+    );
 }
 
 #[test]
@@ -11106,12 +18370,22 @@ fn header_table_collision() {
         let table = |y, height| {
             let mut t = Table::new(1, 2, 300.0);
             t.props.cell_margins = Some([0.0; 4]);
-            t.props.float = Some(TableFloat { h_rel: Anchor::Page, v_rel: Anchor::Page, x: 72.0, y, overlap, ..Default::default() });
+            t.props.float = Some(TableFloat {
+                h_rel: Anchor::Page,
+                v_rel: Anchor::Page,
+                x: 72.0,
+                y,
+                overlap,
+                ..Default::default()
+            });
             t.rows[0].props.height = Some(height);
             t.rows[0].props.height_rule = HeightRule::Exact;
             t
         };
-        let id = doc.add_part(ew_doc::PartKind::Header, vec![Arc::new(Block::Table(table(60.0, 80.0)))]);
+        let id = doc.add_part(
+            ew_doc::PartKind::Header,
+            vec![Arc::new(Block::Table(table(60.0, 80.0)))],
+        );
         doc.last_section.headers.default = Some(id);
         doc.body = vec![Arc::new(Block::Table(table(100.0, 48.0)))];
         let laid = lay(&doc);
@@ -11127,7 +18401,11 @@ fn header_table_collision() {
                     .fold(f32::MAX, f32::min)
             };
             assert!((top(&page.header) - 60.0).abs() < 0.01);
-            assert!((top(&page.items) - expected).abs() < 0.01, "overlap={overlap}: body top {} expected {expected}", top(&page.items));
+            assert!(
+                (top(&page.items) - expected).abs() < 0.01,
+                "overlap={overlap}: body top {} expected {expected}",
+                top(&page.items)
+            );
         }
     }
 }
@@ -11142,7 +18420,12 @@ enum KeepAfter {
 
 fn band_row_table(top: Option<Border>) -> Table {
     use ew_doc::props::{HeightRule, LineSpacing};
-    let line = Border { style: BorderStyle::Single, width: SHARED_BAND, color: None, space: 0.0 };
+    let line = Border {
+        style: BorderStyle::Single,
+        width: SHARED_BAND,
+        color: None,
+        space: 0.0,
+    };
     let mut table = Table::new(4, 1, 200.0);
     table.props.style = None;
     table.props.borders = Some(Borders::default());
@@ -11151,10 +18434,18 @@ fn band_row_table(top: Option<Border>) -> Table {
         row.props.height = Some(20.0);
         row.props.height_rule = HeightRule::AtLeast;
         row.props.cant_split = true;
-        row.cells[0].props.borders = Some(Borders { top: if i == 0 { Some(line) } else { top }, bottom: Some(line), ..Default::default() });
+        row.cells[0].props.borders = Some(Borders {
+            top: if i == 0 { Some(line) } else { top },
+            bottom: Some(line),
+            ..Default::default()
+        });
         let mut para = Paragraph::with_text("Original cell", Default::default());
-        para.props =
-            ParaProps { space_before: Some(0.0), space_after: Some(0.0), line_spacing: Some(LineSpacing::Exactly(10.0)), ..Default::default() };
+        para.props = ParaProps {
+            space_before: Some(0.0),
+            space_after: Some(0.0),
+            line_spacing: Some(LineSpacing::Exactly(10.0)),
+            ..Default::default()
+        };
         row.cells[0].blocks = vec![ew_doc::para_block(para)];
     }
     table
@@ -11162,8 +18453,18 @@ fn band_row_table(top: Option<Border>) -> Table {
 
 #[test]
 fn shared_band_row_minimum() {
-    let hidden = Border { style: BorderStyle::None, width: 0.0, color: None, space: 0.0 };
-    let shown = Border { style: BorderStyle::Single, width: SHARED_BAND, color: None, space: 0.0 };
+    let hidden = Border {
+        style: BorderStyle::None,
+        width: 0.0,
+        color: None,
+        space: 0.0,
+    };
+    let shown = Border {
+        style: BorderStyle::Single,
+        width: SHARED_BAND,
+        color: None,
+        space: 0.0,
+    };
     // The previous row already paints the shared edge. Its band still clears the next cell.
     for top in [None, Some(hidden), Some(shown)] {
         let mut doc = Document::new();
@@ -11216,7 +18517,12 @@ fn shared_band_carries_heading() {
         let laid = lay(&doc);
         assert_eq!(laid.pages.len(), 2);
         assert_eq!(laid.caret(&Pos::body(2, 0)).unwrap().page, heading_page);
-        assert!(laid.pages[1].items.iter().any(|it| matches!(it, Placed::Cell { table, .. } if *table == Path::top(4))));
+        assert!(
+            laid.pages[1]
+                .items
+                .iter()
+                .any(|it| matches!(it, Placed::Cell { table, .. } if *table == Path::top(4)))
+        );
     }
 }
 
@@ -11258,7 +18564,12 @@ fn shared_band_borderless() {
         })
         .collect();
     assert_eq!(heights, [20.0; 4]);
-    assert!(!laid.pages[0].items.iter().any(|it| matches!(it, Placed::Rule { .. })));
+    assert!(
+        !laid.pages[0]
+            .items
+            .iter()
+            .any(|it| matches!(it, Placed::Rule { .. }))
+    );
 }
 
 #[test]
@@ -11274,11 +18585,21 @@ fn shared_band_merge_boundary() {
         .items
         .iter()
         .filter_map(|it| match it {
-            Placed::Cell { rect, row, covered, .. } => Some((*row, rect.h, *covered)),
+            Placed::Cell {
+                rect, row, covered, ..
+            } => Some((*row, rect.h, *covered)),
             _ => None,
         })
         .collect();
-    assert_eq!(cells, [(0, 42.0, false), (1, 20.0, true), (2, 22.0, false), (3, 24.0, false)]);
+    assert_eq!(
+        cells,
+        [
+            (0, 42.0, false),
+            (1, 20.0, true),
+            (2, 22.0, false),
+            (3, 24.0, false)
+        ]
+    );
 }
 
 #[test]
@@ -11293,7 +18614,12 @@ fn shared_band_grid_spans() {
     for cell in &mut table.rows[0].cells {
         cell.props.width = Some(100.0);
     }
-    table.rows[0].cells[1].props.borders.as_mut().unwrap().bottom = Some(Border::single(6.0));
+    table.rows[0].cells[1]
+        .props
+        .borders
+        .as_mut()
+        .unwrap()
+        .bottom = Some(Border::single(6.0));
     table.merge_right(0, 1, 1);
     let mut cell = table.rows[1].cells[0].clone();
     cell.props.width = Some(100.0);
@@ -11320,16 +18646,30 @@ fn caret_height_ignores_line_spacing() {
     use ew_doc::props::LineSpacing;
     let caret_height = |spacing: Option<LineSpacing>| {
         let mut d = Document::new();
-        let chr = ew_doc::CharProps { font: Some("Source Sans 3".into()), size: Some(12.0), ..Default::default() };
+        let chr = ew_doc::CharProps {
+            font: Some("Source Sans 3".into()),
+            size: Some(12.0),
+            ..Default::default()
+        };
         let mut p = ew_doc::Paragraph::with_text("Alpha probe", chr);
-        p.props = ParaProps { line_spacing: spacing, ..Default::default() };
+        p.props = ParaProps {
+            line_spacing: spacing,
+            ..Default::default()
+        };
         d.body = vec![ew_doc::para_block(p)];
         lay(&d).caret(&Pos::body(0, 3)).unwrap().height
     };
     let single = caret_height(Some(LineSpacing::Multiple(1.0)));
-    for spacing in [LineSpacing::Multiple(2.0), LineSpacing::AtLeast(40.0), LineSpacing::Exactly(40.0)] {
+    for spacing in [
+        LineSpacing::Multiple(2.0),
+        LineSpacing::AtLeast(40.0),
+        LineSpacing::Exactly(40.0),
+    ] {
         let wide = caret_height(Some(spacing));
-        assert!((single - wide).abs() < 0.01, "{spacing:?}: single {single}, wide {wide}");
+        assert!(
+            (single - wide).abs() < 0.01,
+            "{spacing:?}: single {single}, wide {wide}"
+        );
     }
 }
 
@@ -11354,7 +18694,13 @@ fn banner_layout(width: SpanWidth) -> DocLayout {
     t.rows[0].cells[0].props.width = t.props.width;
     let mut banner = ew_doc::Paragraph::new();
     if !matches!(width, SpanWidth::TextOnly) {
-        banner.insert_object(0, picture(300.0, 30.0, Default::default()), &Default::default()).unwrap();
+        banner
+            .insert_object(
+                0,
+                picture(300.0, 30.0, Default::default()),
+                &Default::default(),
+            )
+            .unwrap();
     }
     t.rows[0].cells[0].blocks = vec![ew_doc::para_block(banner)];
     for (i, cell) in t.rows[1].cells.iter_mut().enumerate() {
@@ -11362,9 +18708,13 @@ fn banner_layout(width: SpanWidth) -> DocLayout {
             SpanWidth::Preferred => Some(widths[i]),
             SpanWidth::Automatic | SpanWidth::TextOnly => None,
         };
-        cell.blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text("A", Default::default()))];
+        cell.blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+            "A",
+            Default::default(),
+        ))];
     }
-    d.insert_block(StoryRef::Body, &Path::top(0), ew_doc::Block::Table(t)).unwrap();
+    d.insert_block(StoryRef::Body, &Path::top(0), ew_doc::Block::Table(t))
+        .unwrap();
     lay(&d)
 }
 
@@ -11379,23 +18729,52 @@ fn spanning_banner_uses_weights() {
             _ => None,
         })
         .unwrap();
-    let widths = [150.0 - minimum, 100.0 - minimum / 3.0, 25.0 + 2.0 * minimum / 3.0, 25.0 + 2.0 * minimum / 3.0];
+    let widths = [
+        150.0 - minimum,
+        100.0 - minimum / 3.0,
+        25.0 + 2.0 * minimum / 3.0,
+        25.0 + 2.0 * minimum / 3.0,
+    ];
     let l = banner_layout(SpanWidth::Preferred);
-    let actual: Vec<_> =
-        l.pages[0].items.iter().filter_map(|it| if let Placed::Cell { rect, row: 1, .. } = it { Some(rect.w) } else { None }).collect();
+    let actual: Vec<_> = l.pages[0]
+        .items
+        .iter()
+        .filter_map(|it| {
+            if let Placed::Cell { rect, row: 1, .. } = it {
+                Some(rect.w)
+            } else {
+                None
+            }
+        })
+        .collect();
     assert_eq!(actual.len(), widths.len());
     for (got, want) in actual.iter().zip(widths) {
-        assert!((got - want).abs() < 0.01, "spanning banner changed columns: {actual:?}");
+        assert!(
+            (got - want).abs() < 0.01,
+            "spanning banner changed columns: {actual:?}"
+        );
     }
 }
 
 #[test]
 fn automatic_banner_shares_width() {
     let l = banner_layout(SpanWidth::Automatic);
-    let widths: Vec<_> =
-        l.pages[0].items.iter().filter_map(|it| if let Placed::Cell { rect, row: 1, .. } = it { Some(rect.w) } else { None }).collect();
+    let widths: Vec<_> = l.pages[0]
+        .items
+        .iter()
+        .filter_map(|it| {
+            if let Placed::Cell { rect, row: 1, .. } = it {
+                Some(rect.w)
+            } else {
+                None
+            }
+        })
+        .collect();
     assert_eq!(widths.len(), 4);
-    assert!(widths.iter().all(|w| (w - 75.0).abs() < 0.01), "automatic widths: {widths:?}");
+    assert!(
+        widths.iter().all(|w| (w - 75.0).abs() < 0.01),
+        "automatic widths: {widths:?}"
+    );
 }
 
 #[test]
@@ -11417,7 +18796,12 @@ fn nested_spans_use_grid_weights() {
                 row.cells[0].props.span = 2;
                 row.cells[0].props.width = None;
                 let mut p = Paragraph::new();
-                p.insert_object(0, picture(IMAGE_WIDTH, 10.0, Default::default()), &Default::default()).unwrap();
+                p.insert_object(
+                    0,
+                    picture(IMAGE_WIDTH, 10.0, Default::default()),
+                    &Default::default(),
+                )
+                .unwrap();
                 row.cells[0].blocks = vec![ew_doc::para_block(p)];
             }
             let mut outer = Table::new(1, 1, OUTER_WIDTH);
@@ -11437,8 +18821,14 @@ fn nested_spans_use_grid_weights() {
                 .unwrap()
         })
         .collect();
-    assert!(widths[1] > OUTER_WIDTH + 0.5, "overlapping spans must expand the outer table: {widths:?}");
-    assert!((widths[0] - widths[1]).abs() < 0.01, "equivalent nested grids changed outer fitting: {widths:?}");
+    assert!(
+        widths[1] > OUTER_WIDTH + 0.5,
+        "overlapping spans must expand the outer table: {widths:?}"
+    );
+    assert!(
+        (widths[0] - widths[1]).abs() < 0.01,
+        "equivalent nested grids changed outer fitting: {widths:?}"
+    );
 }
 
 /// #2048: a picture anchored in a later paragraph but placed higher up the page (fixed on the
@@ -11449,24 +18839,59 @@ fn a_float_placed_above_its_anchor_wraps_the_paragraphs_before_it() {
     use ew_doc::para::{Anchor, Float, Wrap};
     let text = "Earlier text flows beside the picture placed above its anchor. ".repeat(3);
     for (v_rel, y) in [(Anchor::Page, 72.0), (Anchor::Paragraph, -200.0)] {
-        let mut d = Document::from_text(&format!("{text}\n{text}\n{text}\n\nThe anchor paragraph."));
-        let f = Float { wrap: Wrap::Square, h_rel: Anchor::Column, v_rel, x: 0.0, y, dist: 9.0, ..Default::default() };
-        d.insert_object(&Pos::body(4, 0), rect_shape(150.0, 260.0, f), &Default::default()).unwrap();
+        let mut d =
+            Document::from_text(&format!("{text}\n{text}\n{text}\n\nThe anchor paragraph."));
+        let f = Float {
+            wrap: Wrap::Square,
+            h_rel: Anchor::Column,
+            v_rel,
+            x: 0.0,
+            y,
+            dist: 9.0,
+            ..Default::default()
+        };
+        d.insert_object(
+            &Pos::body(4, 0),
+            rect_shape(150.0, 260.0, f),
+            &Default::default(),
+        )
+        .unwrap();
         let l = lay(&d);
         let r = shapes(&l.pages[0].items)[0];
-        assert!(r.y < 150.0, "{v_rel:?}: the picture is above its anchor: {r:?}");
+        assert!(
+            r.y < 150.0,
+            "{v_rel:?}: the picture is above its anchor: {r:?}"
+        );
         let mut checked = 0;
         for it in &l.pages[0].items {
-            let Placed::Lines { story: StoryRef::Body, path, para, l0, l1, x, y: top, .. } = it else { continue };
+            let Placed::Lines {
+                story: StoryRef::Body,
+                path,
+                para,
+                l0,
+                l1,
+                x,
+                y: top,
+                ..
+            } = it
+            else {
+                continue;
+            };
             for ln in &para.lines[*l0..*l1] {
                 let (lt, lb) = (top + ln.top, top + ln.top + ln.height);
                 if lb > r.y + 0.5 && lt < r.bottom() - 0.5 && ln.c1 > ln.c0 {
                     checked += 1;
-                    assert!(x + ln.left >= r.right() - 0.5, "{v_rel:?}: paragraph {path:?}, line at {lt}, runs under the picture {r:?}");
+                    assert!(
+                        x + ln.left >= r.right() - 0.5,
+                        "{v_rel:?}: paragraph {path:?}, line at {lt}, runs under the picture {r:?}"
+                    );
                 }
             }
         }
-        assert!(checked >= 6, "{v_rel:?}: {checked} lines beside the picture");
+        assert!(
+            checked >= 6,
+            "{v_rel:?}: {checked} lines beside the picture"
+        );
     }
 }
 
@@ -11477,11 +18902,32 @@ fn text_under_shapes(l: &DocLayout) -> (Option<String>, usize) {
         for r in shapes(&page.items) {
             seen += 1;
             for it in &page.items {
-                let Placed::Lines { story: StoryRef::Body, path, para, l0, l1, x, y: top, .. } = it else { continue };
+                let Placed::Lines {
+                    story: StoryRef::Body,
+                    path,
+                    para,
+                    l0,
+                    l1,
+                    x,
+                    y: top,
+                    ..
+                } = it
+                else {
+                    continue;
+                };
                 for ln in &para.lines[*l0..*l1] {
                     let (lt, lb) = (top + ln.top, top + ln.top + ln.height);
-                    if lb > r.y + 0.5 && lt < r.bottom() - 0.5 && ln.c1 > ln.c0 && x + ln.left < r.right() - 0.5 {
-                        return (Some(format!("page {pi}: paragraph {path:?}, line at {lt}, runs under the picture {r:?}")), seen);
+                    if lb > r.y + 0.5
+                        && lt < r.bottom() - 0.5
+                        && ln.c1 > ln.c0
+                        && x + ln.left < r.right() - 0.5
+                    {
+                        return (
+                            Some(format!(
+                                "page {pi}: paragraph {path:?}, line at {lt}, runs under the picture {r:?}"
+                            )),
+                            seen,
+                        );
                     }
                 }
             }
@@ -11494,9 +18940,25 @@ fn text_under_shapes(l: &DocLayout) -> (Option<String>, usize) {
 /// (at `anchor`) after paragraphs of `text`.
 fn picture_above_anchor(text: &str, anchor: usize, y: f32) -> Document {
     use ew_doc::para::{Anchor, Float, Wrap};
-    let mut d = Document::from_text(&format!("{}The anchor paragraph.", format!("{text}\n").repeat(anchor)));
-    let f = Float { wrap: Wrap::Square, h_rel: Anchor::Column, v_rel: Anchor::Page, x: 0.0, y, dist: 9.0, ..Default::default() };
-    d.insert_object(&Pos::body(anchor, 0), rect_shape(150.0, 260.0, f), &Default::default()).unwrap();
+    let mut d = Document::from_text(&format!(
+        "{}The anchor paragraph.",
+        format!("{text}\n").repeat(anchor)
+    ));
+    let f = Float {
+        wrap: Wrap::Square,
+        h_rel: Anchor::Column,
+        v_rel: Anchor::Page,
+        x: 0.0,
+        y,
+        dist: 9.0,
+        ..Default::default()
+    };
+    d.insert_object(
+        &Pos::body(anchor, 0),
+        rect_shape(150.0, 260.0, f),
+        &Default::default(),
+    )
+    .unwrap();
     d
 }
 
@@ -11523,7 +18985,10 @@ fn early_float_wrap_stays_valid_wherever_the_page_breaks() {
     for count in 4..=18 {
         let (under, n) = text_under_shapes(&lay(&picture_above_anchor(&text, count, 72.0)));
         assert_eq!(under, None, "{count} paragraphs before the anchor");
-        assert_eq!(n, 1, "{count} paragraphs before the anchor: the picture is placed once");
+        assert_eq!(
+            n, 1,
+            "{count} paragraphs before the anchor: the picture is placed once"
+        );
     }
 }
 
@@ -11532,11 +18997,25 @@ fn early_float_wrap_stays_valid_wherever_the_page_breaks() {
 /// moves down to its paragraph rather than over that text.
 #[test]
 fn last_rewrap_pass_keeps_early_floats_clear_of_text() {
-    let one_page = picture_above_anchor(&"Earlier text flows beside the picture placed above its anchor. ".repeat(3), 4, 72.0);
+    let one_page = picture_above_anchor(
+        &"Earlier text flows beside the picture placed above its anchor. ".repeat(3),
+        4,
+        72.0,
+    );
     for d in [one_page, early_float_across_pages()] {
         let totals = Totals::first_guess(d.sections().len());
-        let pass = layout_pass(&d, &mut LayoutCache::new(), &LayoutOptions::default(), &HashMap::new(), &totals, false, (&EarlyFloats::new(), false));
-        let Pass::Done(l) = pass else { panic!("a last pass is done") };
+        let pass = layout_pass(
+            &d,
+            &mut LayoutCache::new(),
+            &LayoutOptions::default(),
+            &HashMap::new(),
+            &totals,
+            false,
+            (&EarlyFloats::new(), false),
+        );
+        let Pass::Done(l) = pass else {
+            panic!("a last pass is done")
+        };
         let (under, n) = text_under_shapes(&l);
         assert_eq!(under, None);
         assert_eq!(n, 1);
@@ -11546,11 +19025,12 @@ fn last_rewrap_pass_keeps_early_floats_clear_of_text() {
 /// Two unequal columns (260 and 172 pt): `before` paragraphs of earlier text, a paragraph
 /// ending in a column break first when `skip_first_column`, then an anchor paragraph holding a
 /// 100 x 200 picture (wrapped `wrap`) fixed on the page at the column's top, and a column break
-/// into the other column (#2048 review).
+/// into the other column.
 fn early_float_with_column_break(skip_first_column: bool, wrap: ew_doc::para::Wrap) -> Document {
     use ew_doc::para::{Anchor, Float};
     let brk = ew_doc::para::COLUMN_BREAK;
-    let earlier = "Earlier text in this column flows beside the picture above its anchor. ".repeat(2);
+    let earlier =
+        "Earlier text in this column flows beside the picture above its anchor. ".repeat(2);
     let after = "Text after the column break is broken for the width of its own column. ".repeat(4);
     let mut paras = Vec::new();
     if skip_first_column {
@@ -11560,9 +19040,27 @@ fn early_float_with_column_break(skip_first_column: bool, wrap: ew_doc::para::Wr
     paras.push(format!("The anchor paragraph.{brk}{after}"));
     let anchor = paras.len() - 1;
     let mut d = Document::from_text(&paras.join("\n"));
-    d.last_section.columns = ew_doc::section::Columns { count: 2, space: 36.0, separator: false, widths: vec![(260.0, 36.0), (172.0, 0.0)] };
-    let f = Float { wrap, h_rel: Anchor::Column, v_rel: Anchor::Page, x: 0.0, y: 72.0, dist: 9.0, ..Default::default() };
-    d.insert_object(&Pos::body(anchor, 0), rect_shape(100.0, 200.0, f), &Default::default()).unwrap();
+    d.last_section.columns = ew_doc::section::Columns {
+        count: 2,
+        space: 36.0,
+        separator: false,
+        widths: vec![(260.0, 36.0), (172.0, 0.0)],
+    };
+    let f = Float {
+        wrap,
+        h_rel: Anchor::Column,
+        v_rel: Anchor::Page,
+        x: 0.0,
+        y: 72.0,
+        dist: 9.0,
+        ..Default::default()
+    };
+    d.insert_object(
+        &Pos::body(anchor, 0),
+        rect_shape(100.0, 200.0, f),
+        &Default::default(),
+    )
+    .unwrap();
     d
 }
 
@@ -11570,10 +19068,25 @@ fn early_float_with_column_break(skip_first_column: bool, wrap: ew_doc::para::Wr
 fn line_spots(l: &DocLayout, page: usize, min_x: f32) -> Vec<(i32, i32, usize)> {
     let mut v = Vec::new();
     for it in &l.pages[page].items {
-        let Placed::Lines { story: StoryRef::Body, para, l0, l1, x, y, .. } = it else { continue };
+        let Placed::Lines {
+            story: StoryRef::Body,
+            para,
+            l0,
+            l1,
+            x,
+            y,
+            ..
+        } = it
+        else {
+            continue;
+        };
         for ln in &para.lines[*l0..*l1] {
             if x + ln.left >= min_x {
-                v.push(((x + ln.left).round() as i32, (y + ln.top).round() as i32, ln.c1 - ln.c0));
+                v.push((
+                    (x + ln.left).round() as i32,
+                    (y + ln.top).round() as i32,
+                    ln.c1 - ln.c0,
+                ));
             }
         }
     }
@@ -11591,26 +19104,60 @@ fn early_float_survives_a_column_break_into_another_width() {
     for (skip, page, min_x) in [(false, 0, 72.0 + 260.0 + 36.0), (true, 1, 72.0)] {
         let l = lay(&early_float_with_column_break(skip, Wrap::Square));
         let drawn: Vec<Rect> = l.pages.iter().flat_map(|pg| shapes(&pg.items)).collect();
-        let [r] = drawn[..] else { panic!("second column first: {skip}: the picture is placed once: {drawn:?}") };
-        assert_eq!(shapes(&l.pages[0].items), vec![r], "second column first: {skip}: on the first page");
+        let [r] = drawn[..] else {
+            panic!("second column first: {skip}: the picture is placed once: {drawn:?}")
+        };
+        assert_eq!(
+            shapes(&l.pages[0].items),
+            vec![r],
+            "second column first: {skip}: on the first page"
+        );
         // The lines in the picture's column (they start right of the other one) beside it start
         // right of it.
         let mut beside = 0;
         for it in &l.pages[0].items {
-            let Placed::Lines { story: StoryRef::Body, path, para, l0, l1, x, y, .. } = it else { continue };
+            let Placed::Lines {
+                story: StoryRef::Body,
+                path,
+                para,
+                l0,
+                l1,
+                x,
+                y,
+                ..
+            } = it
+            else {
+                continue;
+            };
             for ln in &para.lines[*l0..*l1] {
                 let (lt, lb) = (y + ln.top, y + ln.top + ln.height);
-                if lb > r.y + 0.5 && lt < r.bottom() - 0.5 && ln.c1 > ln.c0 && x + ln.left > r.x - 1.0 {
+                if lb > r.y + 0.5
+                    && lt < r.bottom() - 0.5
+                    && ln.c1 > ln.c0
+                    && x + ln.left > r.x - 1.0
+                {
                     beside += 1;
-                    assert!(x + ln.left >= r.right() - 0.5, "second column first: {skip}: {path:?}, line at {lt}, runs under the picture {r:?}");
+                    assert!(
+                        x + ln.left >= r.right() - 0.5,
+                        "second column first: {skip}: {path:?}, line at {lt}, runs under the picture {r:?}"
+                    );
                 }
             }
         }
-        assert!(beside >= 6, "second column first: {skip}: {beside} lines beside the picture");
+        assert!(
+            beside >= 6,
+            "second column first: {skip}: {beside} lines beside the picture"
+        );
         let plain = lay(&early_float_with_column_break(skip, Wrap::InFrontOfText));
         let (got, want) = (line_spots(&l, page, min_x), line_spots(&plain, page, min_x));
-        assert!(!want.is_empty(), "second column first: {skip}: text after the break");
-        assert_eq!(got, want, "second column first: {skip}: the text after the break wraps around nothing");
+        assert!(
+            !want.is_empty(),
+            "second column first: {skip}: text after the break"
+        );
+        assert_eq!(
+            got, want,
+            "second column first: {skip}: the text after the break wraps around nothing"
+        );
     }
 }
 
@@ -11618,23 +19165,33 @@ fn early_float_survives_a_column_break_into_another_width() {
 /// without is still squeezed to the margins.
 #[test]
 fn table_with_its_own_width_is_not_squeezed_to_the_margins() {
-    let text = |s: &str| ew_doc::para_block(ew_doc::Paragraph::with_text(s, Default::default()));
+    let text =
+        |s: &str| ew_doc::para_block(ew_doc::Paragraph::with_text(s, Default::default()));
     let second_column_x = |own: Option<f32>| {
         let mut t = Table::new(1, 3, 936.0);
         t.props.width = own;
         t.rows[0].cells[1].blocks = vec![text("Address")];
         let mut d = Document::from_text("After");
-        d.insert_block(StoryRef::Body, &Path::top(0), ew_doc::Block::Table(t)).unwrap();
+        d.insert_block(StoryRef::Body, &Path::top(0), ew_doc::Block::Table(t))
+            .unwrap();
         let l = lay(&d);
-        let [(x, _, _)] = para_at(&l, &[0, 0, 1, 0])[..] else { panic!("second cell missing") };
+        let [(x, _, _)] = para_at(&l, &[0, 0, 1, 0])[..] else {
+            panic!("second cell missing")
+        };
         x
     };
     // 936pt (twice the 468pt of text) of its own: the columns stay 312pt wide, past the margin.
     let x = second_column_x(Some(936.0));
-    assert!(x > 72.0 + 300.0, "the second column starts at {x}, squeezed");
+    assert!(
+        x > 72.0 + 300.0,
+        "the second column starts at {x}, squeezed"
+    );
     // The same columns with an automatic table width are squeezed to 156pt each.
     let x = second_column_x(None);
-    assert!(x < 72.0 + 200.0, "the second column starts at {x}, not squeezed");
+    assert!(
+        x < 72.0 + 200.0,
+        "the second column starts at {x}, not squeezed"
+    );
 }
 
 /// Cut marks: page-anchored rules thinner than a point keep their height (Word draws a 0.25 pt
@@ -11642,29 +19199,59 @@ fn table_with_its_own_width_is_not_squeezed_to_the_margins() {
 #[test]
 fn anchored_objects_thinner_than_a_point_keep_their_size() {
     use ew_doc::para::{Anchor, Float, ShapeKind, Wrap};
-    let float = |y: f32| Float { wrap: Wrap::InFrontOfText, h_rel: Anchor::Page, v_rel: Anchor::Page, x: 72.0, y, ..Default::default() };
+    let float = |y: f32| Float {
+        wrap: Wrap::InFrontOfText,
+        h_rel: Anchor::Page,
+        v_rel: Anchor::Page,
+        x: 72.0,
+        y,
+        ..Default::default()
+    };
     let mut d = Document::from_text("Rules");
     for (i, h) in [0.25f32, 0.5, 1.0, 2.0].into_iter().enumerate() {
-        d.insert_object(&Pos::body(0, 0), rect_shape(200.0, h, float(100.0 + 20.0 * i as f32)), &Default::default()).unwrap();
+        d.insert_object(
+            &Pos::body(0, 0),
+            rect_shape(200.0, h, float(100.0 + 20.0 * i as f32)),
+            &Default::default(),
+        )
+        .unwrap();
     }
-    let line = |w: f32, h: f32, y: f32| InlineObject::Shape {
-        kind: ShapeKind::Line,
-        w,
-        h,
-        fill: None,
-        stroke: Some(Rgb::BLACK),
-        stroke_width: 0.25,
-        float: float(y),
-        story: None,
-        freeform: None,
-        effects: Default::default(),
-        extra: Default::default(),
+    let line = |w: f32, h: f32, y: f32| {
+        ew_doc::shape::Legacy {
+            kind: ShapeKind::Line,
+            stroke: Some(Rgb::BLACK),
+            stroke_width: 0.25,
+            ..Default::default()
+        }
+        .into_object(w, h, float(y), None)
     };
-    d.insert_object(&Pos::body(0, 0), line(200.0, 0.0, 220.0), &Default::default()).unwrap();
-    d.insert_object(&Pos::body(0, 0), line(0.0, 100.0, 300.0), &Default::default()).unwrap();
-    let draws = flat(display::page_display(&d, &lay(&d).pages[0], &Default::default()));
-    let mut rects: Vec<(ShapeKind, Rect)> =
-        draws.iter().filter_map(|x| if let display::Draw::Shape { rect, kind, .. } = x { Some((*kind, *rect)) } else { None }).collect();
+    d.insert_object(
+        &Pos::body(0, 0),
+        line(200.0, 0.0, 220.0),
+        &Default::default(),
+    )
+    .unwrap();
+    d.insert_object(
+        &Pos::body(0, 0),
+        line(0.0, 100.0, 300.0),
+        &Default::default(),
+    )
+    .unwrap();
+    let draws = flat(display::page_display(
+        &d,
+        &lay(&d).pages[0],
+        &Default::default(),
+    ));
+    let mut rects: Vec<(ShapeKind, Rect)> = draws
+        .iter()
+        .filter_map(|x| {
+            if let display::Draw::Shape { rect, kind, .. } = x {
+                Some((*kind, *rect))
+            } else {
+                None
+            }
+        })
+        .collect();
     rects.sort_by(|a, b| a.1.y.total_cmp(&b.1.y));
     let got: Vec<(f32, f32, f32, f32)> = rects.iter().map(|(_, r)| (r.x, r.y, r.w, r.h)).collect();
     let want = [
@@ -11677,7 +19264,13 @@ fn anchored_objects_thinner_than_a_point_keep_their_size() {
     ];
     assert_eq!(got.len(), want.len(), "{rects:?}");
     for (g, w) in got.iter().zip(want) {
-        assert!((g.0 - w.0).abs() < 1e-3 && (g.1 - w.1).abs() < 1e-3 && (g.2 - w.2).abs() < 1e-3 && (g.3 - w.3).abs() < 1e-3, "{g:?} != {w:?}");
+        assert!(
+            (g.0 - w.0).abs() < 1e-3
+                && (g.1 - w.1).abs() < 1e-3
+                && (g.2 - w.2).abs() < 1e-3
+                && (g.3 - w.3).abs() < 1e-3,
+            "{g:?} != {w:?}"
+        );
     }
 }
 
@@ -11703,19 +19296,52 @@ fn keep_next_counts_list_indent() {
         ..Default::default()
     };
     let para = |text: &str, props: ParaProps| {
-        let mut p =
-            Paragraph::with_text(text, ew_doc::CharProps { font: Some("Source Sans 3".into()), size: Some(12.0), ..Default::default() });
+        let mut p = Paragraph::with_text(
+            text,
+            ew_doc::CharProps {
+                font: Some("Source Sans 3".into()),
+                size: Some(12.0),
+                ..Default::default()
+            },
+        );
         p.props = props;
         ew_doc::para_block(p)
     };
     doc.body = vec![
-        para("Filler", ParaProps { line_spacing: Some(LineSpacing::Exactly(136.0)), ..props.clone() }),
-        para("Heading", ParaProps { keep_next: Some(true), keep_lines: Some(true), ..props.clone() }),
-        para("Alpha beta gamma delta", ParaProps { numbering: Some(NumRef { num: id, level: 0 }), ..props }),
+        para(
+            "Filler",
+            ParaProps {
+                line_spacing: Some(LineSpacing::Exactly(136.0)),
+                ..props.clone()
+            },
+        ),
+        para(
+            "Heading",
+            ParaProps {
+                keep_next: Some(true),
+                keep_lines: Some(true),
+                ..props.clone()
+            },
+        ),
+        para(
+            "Alpha beta gamma delta",
+            ParaProps {
+                numbering: Some(NumRef { num: id, level: 0 }),
+                ..props
+            },
+        ),
     ];
     let layout = lay(&doc);
-    assert_eq!(layout.caret(&Pos::body(2, 0)).unwrap().page, 1, "the indented list cannot start below the heading");
-    assert_eq!(layout.caret(&Pos::body(1, 0)).unwrap().page, 1, "the kept heading must follow it");
+    assert_eq!(
+        layout.caret(&Pos::body(2, 0)).unwrap().page,
+        1,
+        "the indented list cannot start below the heading"
+    );
+    assert_eq!(
+        layout.caret(&Pos::body(1, 0)).unwrap().page,
+        1,
+        "the kept heading must follow it"
+    );
     let labels: Vec<_> = layout
         .pages
         .iter()
@@ -11746,7 +19372,12 @@ fn a_hyphen_before_digits_is_a_break_opportunity_like_word() {
                 .iter()
                 .filter_map(|it| {
                     if let Placed::Lines { para, l0, l1, .. } = it {
-                        Some(para.lines[*l0..*l1].iter().map(|line| text[line.start..line.stop].to_string()).collect::<Vec<_>>())
+                        Some(
+                            para.lines[*l0..*l1]
+                                .iter()
+                                .map(|line| text[line.start..line.stop].to_string())
+                                .collect::<Vec<_>>(),
+                        )
                     } else {
                         None
                     }
@@ -11758,7 +19389,10 @@ fn a_hyphen_before_digits_is_a_break_opportunity_like_word() {
         if lines.len() < 2 {
             continue; // still fits on one line at this width
         }
-        assert_eq!(lines[0], "Deed 2016-", "the first wrap breaks after the hyphen: {lines:?}");
+        assert_eq!(
+            lines[0], "Deed 2016-",
+            "the first wrap breaks after the hyphen: {lines:?}"
+        );
         assert_eq!(lines[1], "2022", "the range continues after it: {lines:?}");
         return;
     }
@@ -11769,7 +19403,10 @@ fn a_hyphen_before_digits_is_a_break_opportunity_like_word() {
 /// (U+2212) gain no break, so the first wrap moves the range whole, breaking at the space.
 #[test]
 fn a_non_breaking_hyphen_and_a_minus_sign_stay_unbreakable() {
-    for (token, hyphen) in [("2016\u{2011}2022", '\u{2011}'), ("2016\u{2212}2022", '\u{2212}')] {
+    for (token, hyphen) in [
+        ("2016\u{2011}2022", '\u{2011}'),
+        ("2016\u{2212}2022", '\u{2212}'),
+    ] {
         let text = format!("Deed {token}");
         for m in 100..=540 {
             let mut d = Document::from_text(&text);
@@ -11780,7 +19417,12 @@ fn a_non_breaking_hyphen_and_a_minus_sign_stay_unbreakable() {
                 .iter()
                 .filter_map(|it| {
                     if let Placed::Lines { para, l0, l1, .. } = it {
-                        Some(para.lines[*l0..*l1].iter().map(|line| text[line.start..line.stop].to_string()).collect::<Vec<_>>())
+                        Some(
+                            para.lines[*l0..*l1]
+                                .iter()
+                                .map(|line| text[line.start..line.stop].to_string())
+                                .collect::<Vec<_>>(),
+                        )
                     } else {
                         None
                     }
@@ -11793,7 +19435,10 @@ fn a_non_breaking_hyphen_and_a_minus_sign_stay_unbreakable() {
             // The first wrap breaks at the space: the protected hyphen is not a break. (Narrower
             // widths fall into the break-anywhere fallback that splits too-long words between
             // characters, which the sweep leaves out, as the issue does.)
-            assert_eq!(lines[0], "Deed ", "the only break is at the space, not after {hyphen}: {lines:?}");
+            assert_eq!(
+                lines[0], "Deed ",
+                "the only break is at the space, not after {hyphen}: {lines:?}"
+            );
             assert_eq!(lines[1], token, "the range stays whole: {lines:?}");
             break;
         }
@@ -11806,7 +19451,14 @@ fn layout_cache_invalidates_on_changed_filename() {
     let mut p = Paragraph::new();
     p.insert_object(
         0,
-        InlineObject::Field { instr: "FILENAME".into(), result: String::new(), locked: false, dirty: false, code: false, form: String::new() },
+        InlineObject::Field {
+            instr: "FILENAME".into(),
+            result: String::new(),
+            locked: false,
+            dirty: false,
+            code: false,
+            form: String::new(),
+        },
         &Default::default(),
     )
     .unwrap();
@@ -11816,20 +19468,37 @@ fn layout_cache_invalidates_on_changed_filename() {
         l.pages[0]
             .items
             .iter()
-            .find_map(|it| if let Placed::Lines { para, .. } = it { para.shown.first().map(|s| s.1.clone()) } else { None })
+            .find_map(|it| {
+                if let Placed::Lines { para, .. } = it {
+                    para.shown.first().map(|s| s.1.clone())
+                } else {
+                    None
+                }
+            })
             .unwrap_or_default()
     };
 
     let mut cache = LayoutCache::new();
-    let opts_a = LayoutOptions { filename: Some(Arc::from("a.docx")), filepath: Some(Arc::from("/docs/a.docx")), ..Default::default() };
+    let opts_a = LayoutOptions {
+        filename: Some(Arc::from("a.docx")),
+        filepath: Some(Arc::from("/docs/a.docx")),
+        ..Default::default()
+    };
     let l_a = layout(&doc, &mut cache, &opts_a);
     let text_a = shown(&l_a);
     assert_eq!(text_a, "a.docx", "first layout shows a.docx");
 
-    let opts_b = LayoutOptions { filename: Some(Arc::from("b.docx")), filepath: Some(Arc::from("/docs/b.docx")), ..Default::default() };
+    let opts_b = LayoutOptions {
+        filename: Some(Arc::from("b.docx")),
+        filepath: Some(Arc::from("/docs/b.docx")),
+        ..Default::default()
+    };
     let l_b = layout(&doc, &mut cache, &opts_b);
     let text_b = shown(&l_b);
-    assert_eq!(text_b, "b.docx", "second layout with same cache shows b.docx");
+    assert_eq!(
+        text_b, "b.docx",
+        "second layout with same cache shows b.docx"
+    );
 }
 
 #[test]
@@ -11838,7 +19507,14 @@ fn layout_cache_invalidates_on_changed_filepath() {
     let mut p = Paragraph::new();
     p.insert_object(
         0,
-        InlineObject::Field { instr: r"FILENAME \p".into(), result: String::new(), locked: false, dirty: false, code: false, form: String::new() },
+        InlineObject::Field {
+            instr: r"FILENAME \p".into(),
+            result: String::new(),
+            locked: false,
+            dirty: false,
+            code: false,
+            form: String::new(),
+        },
         &Default::default(),
     )
     .unwrap();
@@ -11848,20 +19524,40 @@ fn layout_cache_invalidates_on_changed_filepath() {
         l.pages[0]
             .items
             .iter()
-            .find_map(|it| if let Placed::Lines { para, .. } = it { para.shown.first().map(|s| s.1.clone()) } else { None })
+            .find_map(|it| {
+                if let Placed::Lines { para, .. } = it {
+                    para.shown.first().map(|s| s.1.clone())
+                } else {
+                    None
+                }
+            })
             .unwrap_or_default()
     };
 
     let mut cache = LayoutCache::new();
-    let opts_a = LayoutOptions { filename: Some(Arc::from("a.docx")), filepath: Some(Arc::from("/path/one/a.docx")), ..Default::default() };
+    let opts_a = LayoutOptions {
+        filename: Some(Arc::from("a.docx")),
+        filepath: Some(Arc::from("/path/one/a.docx")),
+        ..Default::default()
+    };
     let l_a = layout(&doc, &mut cache, &opts_a);
     let text_a = shown(&l_a);
-    assert_eq!(text_a, "/path/one/a.docx", "first layout shows /path/one/a.docx");
+    assert_eq!(
+        text_a, "/path/one/a.docx",
+        "first layout shows /path/one/a.docx"
+    );
 
-    let opts_b = LayoutOptions { filename: Some(Arc::from("a.docx")), filepath: Some(Arc::from("/path/two/a.docx")), ..Default::default() };
+    let opts_b = LayoutOptions {
+        filename: Some(Arc::from("a.docx")),
+        filepath: Some(Arc::from("/path/two/a.docx")),
+        ..Default::default()
+    };
     let l_b = layout(&doc, &mut cache, &opts_b);
     let text_b = shown(&l_b);
-    assert_eq!(text_b, "/path/two/a.docx", "second layout with same cache shows /path/two/a.docx");
+    assert_eq!(
+        text_b, "/path/two/a.docx",
+        "second layout with same cache shows /path/two/a.docx"
+    );
 }
 
 /// Keep with next takes the same 0.01 pt of slack as the other fit checks: a kept paragraph and
@@ -11869,16 +19565,31 @@ fn layout_cache_invalidates_on_changed_filepath() {
 #[test]
 fn keep_with_next_fits_to_the_hundredth_of_a_point() {
     use ew_doc::props::LineSpacing;
-    let exact =
-        |h: f32| ParaProps { space_before: Some(0.0), space_after: Some(0.0), line_spacing: Some(LineSpacing::Exactly(h)), ..Default::default() };
+    let exact = |h: f32| ParaProps {
+        space_before: Some(0.0),
+        space_after: Some(0.0),
+        line_spacing: Some(LineSpacing::Exactly(h)),
+        ..Default::default()
+    };
     let mut d = Document::from_text("Filler\nKept\nNext");
     let body = d.last_section.page_h - d.last_section.margin_top - d.last_section.margin_bottom;
     d.para_mut(StoryRef::Body, &Path::top(0)).unwrap().props = exact(body - 24.0 + 0.005);
-    d.para_mut(StoryRef::Body, &Path::top(1)).unwrap().props = ParaProps { keep_next: Some(true), ..exact(12.0) };
+    d.para_mut(StoryRef::Body, &Path::top(1)).unwrap().props = ParaProps {
+        keep_next: Some(true),
+        ..exact(12.0)
+    };
     d.para_mut(StoryRef::Body, &Path::top(2)).unwrap().props = exact(12.0);
     let l = lay(&d);
-    assert_eq!(l.caret(&Pos::body(1, 0)).unwrap().page, 0, "the kept paragraph stays on the first page");
-    assert_eq!(l.caret(&Pos::body(2, 0)).unwrap().page, 0, "and so does the next one's first line");
+    assert_eq!(
+        l.caret(&Pos::body(1, 0)).unwrap().page,
+        0,
+        "the kept paragraph stays on the first page"
+    );
+    assert_eq!(
+        l.caret(&Pos::body(2, 0)).unwrap().page,
+        0,
+        "and so does the next one's first line"
+    );
 }
 
 /// A table of `rows` one-line rows with `border`-wide borders after `fill` filler lines.
@@ -11888,9 +19599,13 @@ fn ruled_table(fill: usize, rows: usize, border: f32) -> Document {
     t.props.style = None;
     t.props.borders = Some(Borders::all(Border::single(border)));
     for row in &mut t.rows {
-        row.cells[0].blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text("row", Default::default()))];
+        row.cells[0].blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+            "row",
+            Default::default(),
+        ))];
     }
-    d.insert_block(StoryRef::Body, &Path::top(fill), ew_doc::Block::Table(t)).unwrap();
+    d.insert_block(StoryRef::Body, &Path::top(fill), ew_doc::Block::Table(t))
+        .unwrap();
     d
 }
 
@@ -11908,15 +19623,24 @@ fn a_row_leaves_room_for_the_border_below_it() {
             let end = l.pages[0]
                 .items
                 .iter()
-                .filter_map(|it| if let Placed::Cell { rect, .. } = it { Some(rect.bottom()) } else { None })
+                .filter_map(|it| {
+                    if let Placed::Cell { rect, .. } = it {
+                        Some(rect.bottom())
+                    } else {
+                        None
+                    }
+                })
                 .fold(0.0f32, f32::max);
-            assert!(end + border <= bottom + 0.02, "border {border}, {fill} filler lines: the last row ends at {end}, the margin at {bottom}");
+            assert!(
+                end + border <= bottom + 0.02,
+                "border {border}, {fill} filler lines: the last row ends at {end}, the margin at {bottom}"
+            );
         }
     }
 }
 
 /// A kept-together paragraph starting a continuous section low on a page, with room there for
-/// one of its lines, moves whole to the next page, where it fits (#3907 review).
+/// one of its lines, moves whole to the next page, where it fits.
 #[test]
 fn kept_lines_at_a_low_continuous_section_move_to_the_next_page() {
     use ew_doc::props::LineSpacing;
@@ -11930,8 +19654,12 @@ fn kept_lines_at_a_low_continuous_section_move_to_the_next_page() {
         p.props.space_before = Some(0.0);
         p.props.space_after = Some(0.0);
     }
-    d.para_mut(StoryRef::Body, &Path::top(fill - 1)).unwrap().section =
-        Some(Box::new(SectionProps { start: SectionStart::Continuous, ..Default::default() }));
+    d.para_mut(StoryRef::Body, &Path::top(fill - 1))
+        .unwrap()
+        .section = Some(Box::new(SectionProps {
+        start: SectionStart::Continuous,
+        ..Default::default()
+    }));
     d.last_section.start = SectionStart::Continuous;
     let kept = d.para_mut(StoryRef::Body, &Path::top(fill)).unwrap();
     kept.props.keep_lines = Some(true);
@@ -11966,14 +19694,23 @@ fn kept_lines_below_a_tall_first_page_header_move_whole_to_page_two() {
     let h = end.top + 12.0 - pl.caret(&Pos::body(0, 0)).unwrap().top;
     let mut d = Document::from_text(&format!("x\n{kept_text}"));
     let s = d.last_section.clone();
-    let (bottom, full) = (s.page_h - s.margin_bottom, s.page_h - s.margin_bottom - s.margin_top);
-    assert!(h > 120.0 && h + 12.0 < full, "kept paragraph {h} fits a plain page of {full}");
+    let (bottom, full) = (
+        s.page_h - s.margin_bottom,
+        s.page_h - s.margin_bottom - s.margin_top,
+    );
+    assert!(
+        h > 120.0 && h + 12.0 < full,
+        "kept paragraph {h} fits a plain page of {full}"
+    );
     // The first section's first-page header leaves page 1, below the 12 pt filler, room for all
     // but 36 pt of the kept paragraph.
     let header_h = bottom - 12.0 - (h - 36.0) - s.header;
     let mut head = ew_doc::Paragraph::with_text("Title", Default::default());
     exact(&mut head, header_h);
-    let id = d.add_part(ew_doc::PartKind::Header, vec![ew_doc::para_block(head)]);
+    let id = d.add_part(
+        ew_doc::PartKind::Header,
+        vec![ew_doc::para_block(head)],
+    );
     let mut first_sect = s.clone();
     first_sect.title_page = true;
     first_sect.headers.first = Some(id);
@@ -11987,9 +19724,19 @@ fn kept_lines_below_a_tall_first_page_header_move_whole_to_page_two() {
     let l = lay(&d);
     let filler = l.caret(&Pos::body(0, 0)).unwrap();
     assert_eq!(filler.page, 0, "{filler:?}");
-    assert!(filler.top > s.margin_top + 100.0, "the tall header pushes page 1's body down: {filler:?}");
-    let (first, last) = (l.caret(&Pos::body(1, 0)).unwrap(), l.caret(&Pos::body(1, kept_text.len())).unwrap());
-    assert_eq!((first.page, last.page), (1, 1), "kept paragraph whole on page 2: {first:?} .. {last:?}");
+    assert!(
+        filler.top > s.margin_top + 100.0,
+        "the tall header pushes page 1's body down: {filler:?}"
+    );
+    let (first, last) = (
+        l.caret(&Pos::body(1, 0)).unwrap(),
+        l.caret(&Pos::body(1, kept_text.len())).unwrap(),
+    );
+    assert_eq!(
+        (first.page, last.page),
+        (1, 1),
+        "kept paragraph whole on page 2: {first:?} .. {last:?}"
+    );
 }
 
 /// Sections starting continuously one after another still go onto new pages: a paragraph that
@@ -12002,18 +19749,26 @@ fn continuous_sections_running_off_a_page_go_onto_the_next() {
     let text = format!("Start\n{}End", "x\n".repeat(marks));
     let mut d = Document::from_text(&text);
     for i in 1..=marks {
-        d.para_mut(StoryRef::Body, &Path::top(i)).unwrap().section =
-            Some(Box::new(SectionProps { start: SectionStart::Continuous, ..Default::default() }));
+        d.para_mut(StoryRef::Body, &Path::top(i)).unwrap().section = Some(Box::new(SectionProps {
+            start: SectionStart::Continuous,
+            ..Default::default()
+        }));
     }
     d.last_section.start = SectionStart::Continuous;
     let end = lay(&d).caret(&Pos::body(marks + 1, 0)).unwrap();
-    let plain = lay(&Document::from_text(&text)).caret(&Pos::body(marks + 1, 0)).unwrap();
+    let plain = lay(&Document::from_text(&text))
+        .caret(&Pos::body(marks + 1, 0))
+        .unwrap();
     assert!(end.page > 0, "End past the first page: {end:?}");
-    assert_eq!((end.page, (end.top * 10.0).round()), (plain.page, (plain.top * 10.0).round()), "sections {end:?}, plain {plain:?}");
+    assert_eq!(
+        (end.page, (end.top * 10.0).round()),
+        (plain.page, (plain.top * 10.0).round()),
+        "sections {end:?}, plain {plain:?}"
+    );
 }
 
 /// Bulleted empty marks past a full page's bottom draw nothing there, not even their bullets;
-/// those that fit keep theirs (#3907 review: a stray bullet below the column).
+/// those that fit keep theirs (a stray bullet below the column).
 #[test]
 fn stacked_marks_past_the_bottom_draw_no_label() {
     use ew_doc::ListKind;
@@ -12023,7 +19778,10 @@ fn stacked_marks_past_the_bottom_draw_no_label() {
     let id = d.numbering_mut().add_list(ListKind::Bullet);
     for i in 1..=marks {
         let p = d.para_mut(StoryRef::Body, &Path::top(i)).unwrap();
-        p.section = Some(Box::new(SectionProps { start: SectionStart::Continuous, ..Default::default() }));
+        p.section = Some(Box::new(SectionProps {
+            start: SectionStart::Continuous,
+            ..Default::default()
+        }));
         p.props.numbering = Some(ew_doc::props::NumRef { num: id, level: 0 });
     }
     d.last_section.start = SectionStart::Continuous;
@@ -12032,16 +19790,27 @@ fn stacked_marks_past_the_bottom_draw_no_label() {
     let bottom = page.body.y + page.body.h;
     let (mut inside, mut below) = (0, 0);
     for it in &page.items {
-        let Placed::Lines { para, y, .. } = it else { continue };
+        let Placed::Lines { para, y, .. } = it else {
+            continue;
+        };
         if para.label.is_none() {
             continue;
         }
-        if *y < bottom - 0.01 { inside += 1 } else { below += 1 }
+        if *y < bottom - 0.01 {
+            inside += 1
+        } else {
+            below += 1
+        }
     }
     assert!(inside > 10, "marks that fit keep their bullets: {inside}");
     // Nor their line numbers (CodeRabbit).
     for i in 1..=marks {
-        if let Some(s) = d.para_mut(StoryRef::Body, &Path::top(i)).unwrap().section.as_mut() {
+        if let Some(s) = d
+            .para_mut(StoryRef::Body, &Path::top(i))
+            .unwrap()
+            .section
+            .as_mut()
+        {
             s.line_numbers = Some(Default::default());
         }
     }
@@ -12049,20 +19818,40 @@ fn stacked_marks_past_the_bottom_draw_no_label() {
     let numbered = lay(&d);
     let page = &numbered.pages[0];
     let low = page.items.iter().filter(|it| matches!(it, Placed::Lines { story, y, .. } if *story == DECOR_STORY && *y >= bottom - 0.01)).count();
-    assert_eq!(low, 0, "no line number at or below the body's bottom ({bottom})");
-    assert!(page.items.iter().any(|it| matches!(it, Placed::Lines { story, .. } if *story == DECOR_STORY)), "the marks that fit are numbered");
-    assert_eq!(below, 0, "no bullet at or below the body's bottom ({bottom})");
-    assert_eq!(l.caret(&Pos::body(marks + 1, 0)).unwrap().page, 1, "End still starts page 2");
+    assert_eq!(
+        low, 0,
+        "no line number at or below the body's bottom ({bottom})"
+    );
+    assert!(
+        page.items
+            .iter()
+            .any(|it| matches!(it, Placed::Lines { story, .. } if *story == DECOR_STORY)),
+        "the marks that fit are numbered"
+    );
+    assert_eq!(
+        below, 0,
+        "no bullet at or below the body's bottom ({bottom})"
+    );
+    assert_eq!(
+        l.caret(&Pos::body(marks + 1, 0)).unwrap().page,
+        1,
+        "End still starts page 2"
+    );
 }
 
 /// An empty mark after a text paragraph that itself closes a continuous section takes no room,
-/// as after any text: only marks after an empty mark stack (#3907 review).
+/// as after any text: only marks after an empty mark stack.
 #[test]
 fn an_empty_mark_after_a_text_section_mark_stays_quiet() {
     use ew_doc::section::{SectionProps, SectionStart};
     let gap = |text_closes: bool| {
         let mut d = Document::from_text("Start\n\nEnd");
-        let cont = || Some(Box::new(SectionProps { start: SectionStart::Continuous, ..Default::default() }));
+        let cont = || {
+            Some(Box::new(SectionProps {
+                start: SectionStart::Continuous,
+                ..Default::default()
+            }))
+        };
         if text_closes {
             d.para_mut(StoryRef::Body, &Path::top(0)).unwrap().section = cont();
         }
@@ -12071,10 +19860,15 @@ fn an_empty_mark_after_a_text_section_mark_stays_quiet() {
         let l = lay(&d);
         l.caret(&Pos::body(2, 0)).unwrap().top - l.caret(&Pos::body(0, 0)).unwrap().top
     };
-    assert!((gap(true) - gap(false)).abs() < 0.01, "text closing a section: {}, plain text: {}", gap(true), gap(false));
+    assert!(
+        (gap(true) - gap(false)).abs() < 0.01,
+        "text closing a section: {}, plain text: {}",
+        gap(true),
+        gap(false)
+    );
 }
 
-/// dpkruse's Genuine Steps Certificate (#3907 review): a bulleted text paragraph closes a
+/// dpkruse's Genuine Steps Certificate: a bulleted text paragraph closes a
 /// two-column continuous section, then an empty bulleted paragraph closes another. Word draws no
 /// bullet for the empty one wherever the text above ends, down to the foot of the page.
 #[test]
@@ -12082,9 +19876,15 @@ fn an_empty_bulleted_mark_after_a_bulleted_section_closer_draws_no_bullet() {
     use ew_doc::ListKind;
     use ew_doc::section::{SectionProps, SectionStart};
     for filler in (40..140).step_by(3) {
-        let mut d = Document::from_text(&format!("{}file this form\n\nFailure to comply", "Instructions\n".repeat(filler)));
+        let mut d = Document::from_text(&format!(
+            "{}file this form\n\nFailure to comply",
+            "Instructions\n".repeat(filler)
+        ));
         let id = d.numbering_mut().add_list(ListKind::Bullet);
-        let mut two = SectionProps { start: SectionStart::Continuous, ..Default::default() };
+        let mut two = SectionProps {
+            start: SectionStart::Continuous,
+            ..Default::default()
+        };
         two.columns.count = 2;
         for i in [filler, filler + 1] {
             let p = d.para_mut(StoryRef::Body, &Path::top(i)).unwrap();
@@ -12099,13 +19899,19 @@ fn an_empty_bulleted_mark_after_a_bulleted_section_closer_draws_no_bullet() {
             .flat_map(|page| &page.items)
             .filter(|it| matches!(it, Placed::Lines { path, para, .. } if *path == Path::top(filler + 1) && para.label.is_some()))
             .count();
-        assert_eq!(bullets, 0, "{filler} lines above: the empty mark draws no bullet");
+        assert_eq!(
+            bullets, 0,
+            "{filler} lines above: the empty mark draws no bullet"
+        );
         let text = l
             .pages
             .iter()
             .flat_map(|page| &page.items)
             .any(|it| matches!(it, Placed::Lines { path, para, .. } if *path == Path::top(filler) && para.label.is_some()));
-        assert!(text, "{filler} lines above: the text closer keeps its bullet");
+        assert!(
+            text,
+            "{filler} lines above: the text closer keeps its bullet"
+        );
     }
 }
 
@@ -12118,24 +19924,59 @@ fn fit_text_spreads_and_squeezes_the_run_to_its_width() {
     for width in [144.0f32, 20.0] {
         let mut d = Document::from_text("ABCDEFGH tail");
         let fit = ew_doc::props::FitText { width, id: Some(1) };
-        d.format_range(&Pos::body(0, 0), &Pos::body(0, 8), &|c| c.fit_text = Some(fit)).unwrap();
+        d.format_range(&Pos::body(0, 0), &Pos::body(0, 8), &|c| {
+            c.fit_text = Some(fit)
+        })
+        .unwrap();
         let l = lay(&d);
-        let (a, b) = (l.caret(&Pos::body(0, 0)).unwrap(), l.caret(&Pos::body(0, 8)).unwrap());
-        assert!((b.x - a.x - width).abs() < 0.5, "width {width}: {} to {}", a.x, b.x);
+        let (a, b) = (
+            l.caret(&Pos::body(0, 0)).unwrap(),
+            l.caret(&Pos::body(0, 8)).unwrap(),
+        );
+        assert!(
+            (b.x - a.x - width).abs() < 0.5,
+            "width {width}: {} to {}",
+            a.x,
+            b.x
+        );
         if width > 100.0 {
             let g = l.caret(&Pos::body(0, 7)).unwrap().x;
-            assert!((b.x - g - h).abs() < 0.1, "the last character takes no extra: {} against {h}", b.x - g);
+            assert!(
+                (b.x - g - h).abs() < 0.1,
+                "the last character takes no extra: {} against {h}",
+                b.x - g
+            );
         } else {
             // Squeezed, the glyphs draw narrower rather than overlap; the text after the stretch keeps its own width.
             let draws = flat(display::page_display(&d, &l.pages[0], &Default::default()));
-            let scale = |t: &str| draws.iter().find_map(|x| match x { display::Draw::Glyphs { text, x_scale, .. } if text.contains(t) => Some(*x_scale), _ => None });
-            assert!(scale("ABC").is_some_and(|k| k < 0.5), "the squeezed glyphs: {:?}", scale("ABC"));
+            let scale = |t: &str| {
+                draws.iter().find_map(|x| match x {
+                    display::Draw::Glyphs { text, x_scale, .. } if text.contains(t) => {
+                        Some(*x_scale)
+                    }
+                    _ => None,
+                })
+            };
+            assert!(
+                scale("ABC").is_some_and(|k| k < 0.5),
+                "the squeezed glyphs: {:?}",
+                scale("ABC")
+            );
             assert_eq!(scale("tail"), Some(1.0));
         }
         // A bold word inside the stretch fits with it: the stretch still takes the width once.
-        d.format_range(&Pos::body(0, 2), &Pos::body(0, 4), &|c| c.bold = Some(true)).unwrap();
+        d.format_range(&Pos::body(0, 2), &Pos::body(0, 4), &|c| c.bold = Some(true))
+            .unwrap();
         let l = lay(&d);
-        let (a, b) = (l.caret(&Pos::body(0, 0)).unwrap(), l.caret(&Pos::body(0, 8)).unwrap());
-        assert!((b.x - a.x - width).abs() < 0.5, "width {width} with a bold word: {} to {}", a.x, b.x);
+        let (a, b) = (
+            l.caret(&Pos::body(0, 0)).unwrap(),
+            l.caret(&Pos::body(0, 8)).unwrap(),
+        );
+        assert!(
+            (b.x - a.x - width).abs() < 0.5,
+            "width {width} with a bold word: {} to {}",
+            a.x,
+            b.x
+        );
     }
 }

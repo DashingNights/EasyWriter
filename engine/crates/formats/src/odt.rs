@@ -27,7 +27,10 @@ use ew_doc::props::VAlign;
 use ew_doc::section::{Columns, SectionStart};
 use ew_doc::{Align, Document, RevisionKind, Rgb, SectionProps};
 
-use crate::model::{self, Cell, FBlock, FTable, Flow, Fmt, Inline, Kind, ListInfo, Meta, Para, RevMark, make_img, mime_of};
+use crate::model::{
+    self, Cell, FBlock, FTable, Flow, Fmt, Inline, Kind, ListInfo, Meta, Para, RevMark, make_img,
+    mime_of,
+};
 
 mod body;
 mod import;

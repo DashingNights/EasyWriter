@@ -12,8 +12,10 @@ use serde_json::{Value, json};
 use ew_doc::graphic::{Graphic, GraphicKind};
 use ew_doc::para::{Float, InlineObject};
 use ew_doc::props::Rgb;
+use ew_doc::shape::PresetName;
 use ew_doc::smart_art::{
-    ItemLook, MAX_ITEMS, MAX_LEVEL, MAX_LINE, MAX_SCALE, MIN_SCALE, PRESETS, SmartArtColors, SmartArtItem, SmartArtLayout, SmartArtSpec, clean_text,
+    ItemLook, MAX_ITEMS, MAX_LEVEL, MAX_LINE, MAX_SCALE, MIN_SCALE, SmartArtColors, SmartArtItem,
+    SmartArtLayout, SmartArtSpec, clean_text,
 };
 
 use super::delete_selection;
@@ -26,7 +28,8 @@ pub const DEFAULT_H: f32 = 252.0;
 
 const LAYOUTS: &str = "basicList|process|cycle|hierarchy|pyramid|radial|matrix|venn";
 const COLORS: &str = "accent1|accent2|accent3|accent4|accent5|accent6|colorful";
-const ITEMS: &str = r#"[string | {"text": string, "level"?: 0-7}] (a string's leading tabs are its level)"#;
+const ITEMS: &str =
+    r#"[string | {"text": string, "level"?: 0-7}] (a string's leading tabs are its level)"#;
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
@@ -176,13 +179,26 @@ fn apply(c: Option<PaintChange>, colour: &mut Option<Rgb>, none: &mut bool) {
 }
 
 /// A numeric param `k`: null clears it; a number is `n * factor` rounded and clamped to `lo..=hi`. None when it is left out.
-fn number_of(v: &Value, k: &str, factor: f64, lo: f64, hi: f64) -> Result<Option<Option<u16>>, CmdError> {
+fn number_of(
+    v: &Value,
+    k: &str,
+    factor: f64,
+    lo: f64,
+    hi: f64,
+) -> Result<Option<Option<u16>>, CmdError> {
     match v.get(k) {
         None => Ok(None),
         Some(Value::Null) => Ok(Some(None)),
         Some(x) => {
-            let n = x.as_f64().ok_or_else(|| CmdError::Params(format!("`{k}` takes a number")))? * factor;
-            let n = if n.is_finite() { n.round().clamp(lo, hi) } else { lo };
+            let n = x
+                .as_f64()
+                .ok_or_else(|| CmdError::Params(format!("`{k}` takes a number")))?
+                * factor;
+            let n = if n.is_finite() {
+                n.round().clamp(lo, hi)
+            } else {
+                lo
+            };
             Ok(Some(Some(n as u16)))
         }
     }
@@ -190,12 +206,20 @@ fn number_of(v: &Value, k: &str, factor: f64, lo: f64, hi: f64) -> Result<Option
 
 /// `fill`, `line` or `textColor` of the params as a change, if given.
 fn paint_of(v: &Value, k: &str, allow_none: bool) -> Result<Option<PaintChange>, CmdError> {
-    let bad: &str = if allow_none { "`fill` and `line` take `RRGGBB`, `none` or null" } else { "`textColor` takes `RRGGBB` or null" };
+    let bad: &str = if allow_none {
+        "`fill` and `line` take `RRGGBB`, `none` or null"
+    } else {
+        "`textColor` takes `RRGGBB` or null"
+    };
     match v.get(k) {
         None => Ok(None),
         Some(Value::Null) => Ok(Some(PaintChange::Clear)),
-        Some(Value::String(s)) if allow_none && s.eq_ignore_ascii_case("none") => Ok(Some(PaintChange::None)),
-        Some(Value::String(s)) => Rgb::parse(s).map(|c| Some(PaintChange::Rgb(c))).ok_or_else(|| CmdError::Params(bad.into())),
+        Some(Value::String(s)) if allow_none && s.eq_ignore_ascii_case("none") => {
+            Ok(Some(PaintChange::None))
+        }
+        Some(Value::String(s)) => Rgb::parse(s)
+            .map(|c| Some(PaintChange::Rgb(c)))
+            .ok_or_else(|| CmdError::Params(bad.into())),
         Some(_) => Err(CmdError::Params(bad.into())),
     }
 }
@@ -209,8 +233,12 @@ fn look(s: &mut Session, v: &Value) -> CmdResult {
     let shape = match v.get("shape") {
         None => None,
         Some(Value::Null) => Some(None),
-        Some(Value::String(p)) if PRESETS.contains(&p.as_str()) => Some(Some(p.clone())),
-        Some(_) => return Err(CmdError::Params("`shape`: a diagram shape preset, such as `rect`, `roundRect` or `ellipse`".into())),
+        Some(Value::String(p)) if PresetName::new(p).is_some() => Some(Some(p.clone())),
+        Some(_) => {
+            return Err(CmdError::Params(
+                "`shape`: a preset shape name of 1 to 40 letters and digits, such as `roundRect` or `cloud`".into(),
+            ));
+        }
     };
     let scale = number_of(v, "scale", 1.0, f64::from(MIN_SCALE), f64::from(MAX_SCALE))?;
     let items = match v.get("items") {
@@ -219,13 +247,19 @@ fn look(s: &mut Session, v: &Value) -> CmdResult {
             let mut out = Vec::with_capacity(a.len());
             for x in a {
                 let Some(n) = x.as_u64().and_then(|n| usize::try_from(n).ok()) else {
-                    return Err(CmdError::Params("`items`: item indexes (0 is the first)".into()));
+                    return Err(CmdError::Params(
+                        "`items`: item indexes (0 is the first)".into(),
+                    ));
                 };
                 out.push(n);
             }
             Some(out)
         }
-        Some(_) => return Err(CmdError::Params("`items`: item indexes (0 is the first)".into())),
+        Some(_) => {
+            return Err(CmdError::Params(
+                "`items`: item indexes (0 is the first)".into(),
+            ));
+        }
     };
     edit(s, move |g| {
         let n = g.items.len();
@@ -234,7 +268,9 @@ fn look(s: &mut Session, v: &Value) -> CmdResult {
             Some(a) => {
                 for &i in a {
                     if i >= n {
-                        return Err(CmdError::Params("`items`: an index past the graphic's last item".into()));
+                        return Err(CmdError::Params(
+                            "`items`: an index past the graphic's last item".into(),
+                        ));
                     }
                     targets.push(i);
                 }
@@ -246,7 +282,9 @@ fn look(s: &mut Session, v: &Value) -> CmdResult {
             }
         }
         for &i in &targets {
-            let Some(it) = g.items.get_mut(i) else { continue };
+            let Some(it) = g.items.get_mut(i) else {
+                continue;
+            };
             let mut l = ItemLook::parse(it.look.as_deref().unwrap_or(""));
             apply(fill, &mut l.fill, &mut l.no_fill);
             apply(line, &mut l.line, &mut l.no_line);
@@ -281,7 +319,9 @@ pub fn selected_smart_art(s: &Session) -> Option<Arc<SmartArtSpec>> {
 fn has_smart_art(s: &Session) -> Option<&'static str> {
     match selected(s) {
         Some((_, InlineObject::Graphic { graphic, .. })) if graphic.smart_art.is_some() => None,
-        Some((_, InlineObject::Graphic { graphic, .. })) if graphic.kind == GraphicKind::Diagram => {
+        Some((_, InlineObject::Graphic { graphic, .. }))
+            if graphic.kind == GraphicKind::Diagram =>
+        {
             Some("this SmartArt was made in another program: EasyWriter shows it but can't edit it")
         }
         _ => Some("select a SmartArt graphic first"),
@@ -292,7 +332,15 @@ fn has_smart_art(s: &Session) -> Option<&'static str> {
 pub fn smart_art_graphic(spec: SmartArtSpec, theme: &[Rgb], w: f32, h: f32) -> Graphic {
     let spec = spec.sanitized();
     let items = ew_docx::smart_art_items(&spec, theme, w, h);
-    Graphic { kind: GraphicKind::Diagram, items, w, h, source: None, chart: None, smart_art: Some(Arc::new(spec)) }
+    Graphic {
+        kind: GraphicKind::Diagram,
+        items,
+        w,
+        h,
+        source: None,
+        chart: None,
+        smart_art: Some(Arc::new(spec)),
+    }
 }
 
 /// Lay the SmartArt graphic of `o` out again at its current size (after a resize), if it has a model.
@@ -308,9 +356,9 @@ pub fn redraw(o: &mut InlineObject, theme: &[Rgb]) {
 fn layout_of(v: &Value) -> Result<Option<SmartArtLayout>, CmdError> {
     match v.get("layout") {
         None | Some(Value::Null) => Ok(None),
-        Some(Value::String(id)) => {
-            SmartArtLayout::from_id(id).map(Some).ok_or_else(|| CmdError::Params(format!("unknown layout `{}`: {LAYOUTS}", clean_text(id))))
-        }
+        Some(Value::String(id)) => SmartArtLayout::from_id(id).map(Some).ok_or_else(|| {
+            CmdError::Params(format!("unknown layout `{}`: {LAYOUTS}", clean_text(id)))
+        }),
         Some(_) => Err(CmdError::Params(format!("`layout`: {LAYOUTS}"))),
     }
 }
@@ -319,9 +367,9 @@ fn layout_of(v: &Value) -> Result<Option<SmartArtLayout>, CmdError> {
 fn colors_of(v: &Value) -> Result<Option<SmartArtColors>, CmdError> {
     match v.get("variant").or_else(|| v.get("colors")) {
         None | Some(Value::Null) => Ok(None),
-        Some(Value::String(id)) => {
-            SmartArtColors::from_id(id).map(Some).ok_or_else(|| CmdError::Params(format!("unknown colours `{}`: {COLORS}", clean_text(id))))
-        }
+        Some(Value::String(id)) => SmartArtColors::from_id(id).map(Some).ok_or_else(|| {
+            CmdError::Params(format!("unknown colours `{}`: {COLORS}", clean_text(id)))
+        }),
         Some(_) => Err(CmdError::Params(format!("`variant`: {COLORS}"))),
     }
 }
@@ -338,25 +386,37 @@ fn index(v: &Value, k: &str) -> Result<Option<usize>, CmdError> {
 
 /// Item `i` of `g` (default: the last).
 fn item_at(g: &SmartArtSpec, i: Option<usize>) -> Result<usize, CmdError> {
-    let last = g.items.len().checked_sub(1).ok_or_else(|| CmdError::Failed("the graphic has no items".into()))?;
+    let last = g
+        .items
+        .len()
+        .checked_sub(1)
+        .ok_or_else(|| CmdError::Failed("the graphic has no items".into()))?;
     match i {
         None => Ok(last),
         Some(i) if i <= last => Ok(i),
-        Some(i) => Err(CmdError::Params(format!("no item {i}: the graphic has {} items", last + 1))),
+        Some(i) => Err(CmdError::Params(format!(
+            "no item {i}: the graphic has {} items",
+            last + 1
+        ))),
     }
 }
 
 /// Items from JSON (at most [`MAX_ITEMS`]): strings (leading tabs give the level) or
 /// `{"text", "level"}` objects.
 fn items_of(v: &Value) -> Result<Vec<SmartArtItem>, CmdError> {
-    let a = v.as_array().ok_or_else(|| CmdError::Params(format!("`items`: {ITEMS}")))?;
+    let a = v
+        .as_array()
+        .ok_or_else(|| CmdError::Params(format!("`items`: {ITEMS}")))?;
     let items = a
         .iter()
         .take(MAX_ITEMS)
         .map(|it| match it {
             Value::String(t) => {
                 let tabs = t.chars().take_while(|c| *c == '\t').count();
-                Ok(SmartArtItem::new(clean_text(t), u8::try_from(tabs).unwrap_or(MAX_LEVEL).min(MAX_LEVEL)))
+                Ok(SmartArtItem::new(
+                    clean_text(t),
+                    u8::try_from(tabs).unwrap_or(MAX_LEVEL).min(MAX_LEVEL),
+                ))
             }
             Value::Object(_) => {
                 let text = match it.get("text") {
@@ -393,24 +453,49 @@ fn insert(s: &mut Session, v: &Value) -> CmdResult {
         spec.colors = c;
     }
     // Fitted to the text width, as a new graphic is.
-    let max_w = s.doc.sections().first().map(|(_, sp)| sp.text_width()).unwrap_or(468.0).max(36.0);
-    let w = p::f32(v, "width").unwrap_or(DEFAULT_W).clamp(36.0, 2000.0).min(max_w);
+    let max_w = s
+        .doc
+        .sections()
+        .first()
+        .map(|(_, sp)| sp.text_width())
+        .unwrap_or(468.0)
+        .max(36.0);
+    let w = p::f32(v, "width")
+        .unwrap_or(DEFAULT_W)
+        .clamp(36.0, 2000.0)
+        .min(max_w);
     let h = p::f32(v, "height").unwrap_or(DEFAULT_H).clamp(36.0, 2000.0);
     let graphic = smart_art_graphic(spec, &s.doc.settings.theme_colors, w, h);
     let out = json!({"smartArt": graphic.smart_art.as_deref(), "width": w, "height": h});
     let props = s.typing_props();
     let at = delete_selection(s)?;
-    let obj = InlineObject::Graphic { w, h, alt: String::new(), float: Float::default(), graphic: Arc::new(graphic) };
+    let obj = InlineObject::Graphic {
+        w,
+        h,
+        alt: String::new(),
+        float: Float::default(),
+        graphic: Arc::new(graphic),
+    };
     let end = s.doc.insert_object(&at, obj, &props)?;
-    s.sel = Selection { anchor: at, focus: end };
+    s.sel = Selection {
+        anchor: at,
+        focus: end,
+    };
     Ok(out)
 }
 
 /// Change the selected graphic's model with `f`, then lay it out again at its size.
 fn edit(s: &mut Session, f: impl Fn(&mut SmartArtSpec) -> Result<(), CmdError>) -> CmdResult {
-    let (pos, obj) = selected(s).ok_or_else(|| CmdError::Disabled("select a SmartArt graphic first".into()))?;
-    let InlineObject::Graphic { w, h, graphic, .. } = obj else { return Err(CmdError::Disabled("select a SmartArt graphic first".into())) };
-    let mut spec = graphic.smart_art.as_deref().cloned().ok_or_else(|| CmdError::Disabled("this SmartArt graphic can't be edited".into()))?;
+    let (pos, obj) =
+        selected(s).ok_or_else(|| CmdError::Disabled("select a SmartArt graphic first".into()))?;
+    let InlineObject::Graphic { w, h, graphic, .. } = obj else {
+        return Err(CmdError::Disabled("select a SmartArt graphic first".into()));
+    };
+    let mut spec = graphic
+        .smart_art
+        .as_deref()
+        .cloned()
+        .ok_or_else(|| CmdError::Disabled("this SmartArt graphic can't be edited".into()))?;
     f(&mut spec)?;
     let next = Arc::new(smart_art_graphic(spec, &s.doc.settings.theme_colors, w, h));
     let out = json!({"smartArt": next.smart_art.as_deref()});

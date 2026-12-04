@@ -11,8 +11,12 @@ fn docx(body: &str) -> Vec<u8> {
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{body}</w:body></w:document>"#
     );
     let mut zw = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    for (name, bytes) in [("_rels/.rels", root.as_bytes()), ("word/document.xml", doc.as_bytes())] {
-        zw.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+    for (name, bytes) in [
+        ("_rels/.rels", root.as_bytes()),
+        ("word/document.xml", doc.as_bytes()),
+    ] {
+        zw.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
         zw.write_all(bytes).unwrap();
     }
     zw.finish().unwrap().into_inner()
@@ -21,7 +25,10 @@ fn docx(body: &str) -> Vec<u8> {
 fn document_xml(bytes: &[u8]) -> String {
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
     let mut s = String::new();
-    z.by_name("word/document.xml").unwrap().read_to_string(&mut s).unwrap();
+    z.by_name("word/document.xml")
+        .unwrap()
+        .read_to_string(&mut s)
+        .unwrap();
     s
 }
 
@@ -39,14 +46,42 @@ fn section_vertical_alignment_round_trips_with_justified() {
     );
     let d = ew_docx::read(&docx(&body)).unwrap();
     let got: Vec<PageVAlign> = d.sections().iter().map(|(_, s)| s.valign).collect();
-    let want = vec![PageVAlign::Justify, PageVAlign::Center, PageVAlign::Bottom, PageVAlign::Top, PageVAlign::Top];
+    let want = vec![
+        PageVAlign::Justify,
+        PageVAlign::Center,
+        PageVAlign::Bottom,
+        PageVAlign::Top,
+        PageVAlign::Top,
+    ];
     assert_eq!(got, want);
     let out = ew_docx::write(&d).unwrap();
     let xml = document_xml(&out);
-    assert_eq!(xml.matches(r#"<w:vAlign w:val="both"/>"#).count(), 1, "{xml}");
-    assert_eq!(xml.matches(r#"<w:vAlign w:val="center"/>"#).count(), 1, "{xml}");
-    assert_eq!(xml.matches(r#"<w:vAlign w:val="bottom"/>"#).count(), 1, "{xml}");
-    assert_eq!(xml.matches("w:vAlign").count(), 3, "top writes nothing: {xml}");
+    assert_eq!(
+        xml.matches(r#"<w:vAlign w:val="both"/>"#).count(),
+        1,
+        "{xml}"
+    );
+    assert_eq!(
+        xml.matches(r#"<w:vAlign w:val="center"/>"#).count(),
+        1,
+        "{xml}"
+    );
+    assert_eq!(
+        xml.matches(r#"<w:vAlign w:val="bottom"/>"#).count(),
+        1,
+        "{xml}"
+    );
+    assert_eq!(
+        xml.matches("w:vAlign").count(),
+        3,
+        "top writes nothing: {xml}"
+    );
     let back = ew_docx::read(&out).unwrap();
-    assert_eq!(back.sections().iter().map(|(_, s)| s.valign).collect::<Vec<_>>(), want);
+    assert_eq!(
+        back.sections()
+            .iter()
+            .map(|(_, s)| s.valign)
+            .collect::<Vec<_>>(),
+        want
+    );
 }

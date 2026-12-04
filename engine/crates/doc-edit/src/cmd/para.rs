@@ -3,7 +3,10 @@
 use serde_json::{Value, json};
 use ew_doc::collate::{SortKey, sort_key};
 use ew_doc::numbering::ListKind;
-use ew_doc::props::{Align, Border, BorderStyle, Borders, LineSpacing, NumRef, ParaProps, Rgb, TabAlign, TabLeader, TabStop};
+use ew_doc::props::{
+    Align, Border, BorderStyle, Borders, LineSpacing, NumRef, ParaProps, Rgb, TabAlign, TabLeader,
+    TabStop,
+};
 use ew_doc::styles::{Style, StyleKind};
 use ew_doc::{Block, CharProps, Pos};
 
@@ -18,14 +21,19 @@ mod style_get;
 mod styles;
 mod tabs_borders;
 
-use format::{align, asian_typography, cur, direction, line_spacing, ls, set_align, set_props, tog};
+use format::{
+    align, asian_typography, cur, direction, line_spacing, ls, set_align, set_props, tog,
+};
 pub use format::{fmt, indent, outdent};
 pub use lists::{ListButtons, list_buttons, manage_list, touch_all};
-pub(crate) use style_get::ensure_style;
 use lists::{continue_numbering, list, restart_numbering};
 pub(crate) use outline::{ensure_heading_style, set_heading};
 use outline::{move_paras, outline_step, sort};
-use styles::{apply_style, apply_styles, create_style, delete_style, modify_style, set_visibility, style_id, style_separator, update_to_match};
+pub(crate) use style_get::ensure_style;
+use styles::{
+    apply_style, apply_styles, create_style, delete_style, modify_style, set_visibility, style_id,
+    style_separator, update_to_match,
+};
 pub use tabs_borders::border_sides;
 use tabs_borders::{borders, tabs};
 
@@ -162,9 +170,9 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("para.heading1", "Heading 1", "Home › Styles", |s, _| apply_style(s, &json!({"style": "Heading1"}))).key("Mod+Alt+1"),
         CommandSpec::new("para.heading2", "Heading 2", "Home › Styles", |s, _| apply_style(s, &json!({"style": "Heading2"}))).key("Mod+Alt+2"),
         CommandSpec::new("para.heading3", "Heading 3", "Home › Styles", |s, _| apply_style(s, &json!({"style": "Heading3"}))).key("Mod+Alt+3"),
-        CommandSpec::new("para.bullets", "Bullets", "Home › Paragraph", |s, v| list(s, v, ListKind::Bullet)).params(r#"{"kind"?: "bullet" | single char, "off"?: bool}"#).key("Mod+Shift+L"),
+        CommandSpec::new("para.bullets", "Bullets", "Home › Paragraph", |s, v| list(s, v, ListKind::Bullet)).params(r#"{"kind"?: "bullet" | single char, "off"?: bool, "on"?: bool (slide text), "level"?: {"format", "text", "font"?} (slide text)}"#).key("Mod+Shift+L"),
         CommandSpec::new("para.numbering", "Numbering", "Home › Paragraph", |s, v| list(s, v, ListKind::Numbered))
-            .params(r#"{"kind"?: "numbered|numberedParen|upperLetter|lowerLetter|lowerRoman|outline", "off"?: bool}"#),
+            .params(r#"{"kind"?: "numbered|numberedParen|upperLetter|lowerLetter|lowerRoman|outline", "off"?: bool, "on"?: bool (slide text), "level"?: {"format", "text"} (slide text)}"#),
         CommandSpec::new("para.multilevel", "Multilevel List", "Home › Paragraph", |s, v| list(s, v, ListKind::Legal)).params(r#"{"kind"?: "legal|outline"}"#),
         CommandSpec::new("para.listLevel", "Change List Level", "Home › Paragraph › Bullets", |s, v| {
             let lvl = p::u64(v, "level").unwrap_or(0).min(8) as u8;

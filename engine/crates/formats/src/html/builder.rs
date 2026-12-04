@@ -1,6 +1,9 @@
 use super::css::{apply_style, css_len_pt};
 use super::import::collapse_ws;
-use super::{Align, Arc, Cell, FBlock, FTable, Flow, Fmt, Inline, Kind, ListInfo, Meta, Para, VAlign, data_uri, make_img, model, parse_color};
+use super::{
+    Align, Arc, Cell, FBlock, FTable, Flow, Fmt, Inline, Kind, ListInfo, Meta, Para, VAlign,
+    data_uri, make_img, model, parse_color,
+};
 
 /// Open elements kept at most (deeper start tags are ignored).
 const MAX_STACK: usize = 256;
@@ -63,7 +66,9 @@ fn apply_font_attributes(attrs: &[(String, String)], fmt: &mut Fmt) {
             fmt.font = model::kept_font(&family).or(fmt.font.take());
         }
     }
-    let Some(size) = attr(attrs, "size") else { return };
+    let Some(size) = attr(attrs, "size") else {
+        return;
+    };
     let size = size.trim();
     let points = if let Some(rest) = size.strip_prefix('+') {
         rest.parse::<i32>().ok().map(|delta| 3 + delta)
@@ -73,24 +78,46 @@ fn apply_font_attributes(attrs: &[(String, String)], fmt: &mut Fmt) {
         size.parse::<i32>().ok()
     };
     if let Some(size) = points {
-        fmt.size = Some([7.5, 10.0, 12.0, 13.5, 18.0, 24.0, 36.0].get((size.clamp(1, 7) - 1) as usize).copied().unwrap_or(12.0));
+        fmt.size = Some(
+            [7.5, 10.0, 12.0, 13.5, 18.0, 24.0, 36.0]
+                .get((size.clamp(1, 7) - 1) as usize)
+                .copied()
+                .unwrap_or(12.0),
+        );
     }
 }
 
 /// Whether an element's `border` attribute or `style` declares a visible border.
 fn declares_border(attrs: &[(String, String)], is_table: bool) -> bool {
-    if is_table && attr(attrs, "border").is_some_and(|b| b.trim().parse::<u32>().map(|n| n > 0).unwrap_or(b.trim().is_empty())) {
+    if is_table
+        && attr(attrs, "border").is_some_and(|b| {
+            b.trim()
+                .parse::<u32>()
+                .map(|n| n > 0)
+                .unwrap_or(b.trim().is_empty())
+        })
+    {
         return true;
     }
-    let Some(style) = attr(attrs, "style") else { return false };
+    let Some(style) = attr(attrs, "style") else {
+        return false;
+    };
     style.split(';').any(|decl| {
-        let Some((name, value)) = decl.split_once(':') else { return false };
+        let Some((name, value)) = decl.split_once(':') else {
+            return false;
+        };
         let name = name.trim().to_ascii_lowercase();
-        if !matches!(name.as_str(), "border" | "border-top" | "border-right" | "border-bottom" | "border-left") {
+        if !matches!(
+            name.as_str(),
+            "border" | "border-top" | "border-right" | "border-bottom" | "border-left"
+        ) {
             return false;
         }
         let value = value.trim().to_ascii_lowercase();
-        !value.is_empty() && !value.split_whitespace().any(|tok| matches!(tok, "none" | "hidden" | "0" | "0px" | "0pt"))
+        !value.is_empty()
+            && !value
+                .split_whitespace()
+                .any(|tok| matches!(tok, "none" | "hidden" | "0" | "0px" | "0pt"))
     })
 }
 
@@ -142,10 +169,13 @@ fn is_void(n: &str) -> bool {
 
 pub(super) fn block_kind(n: &str) -> Option<ElKind> {
     Some(match n {
-        "p" | "div" | "section" | "article" | "header" | "footer" | "main" | "nav" | "aside" | "figure" | "figcaption" | "address" | "dl" | "dt"
-        | "dd" | "center" | "form" | "fieldset" | "body" | "html" | "caption" | "thead" | "tbody" | "tfoot" | "details" | "summary" | "legend"
-        | "hgroup" => ElKind::Block,
-        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => ElKind::Heading(n.get(1..2).and_then(|d| d.parse().ok()).unwrap_or(1)),
+        "p" | "div" | "section" | "article" | "header" | "footer" | "main" | "nav" | "aside"
+        | "figure" | "figcaption" | "address" | "dl" | "dt" | "dd" | "center" | "form"
+        | "fieldset" | "body" | "html" | "caption" | "thead" | "tbody" | "tfoot" | "details"
+        | "summary" | "legend" | "hgroup" => ElKind::Block,
+        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+            ElKind::Heading(n.get(1..2).and_then(|d| d.parse().ok()).unwrap_or(1))
+        }
         "blockquote" => ElKind::Quote,
         "pre" | "listing" | "xmp" | "plaintext" => ElKind::Pre,
         "ul" | "menu" | "dir" => ElKind::List(false),
@@ -197,7 +227,10 @@ fn closes_p(n: &str) -> bool {
 }
 
 fn attr<'a>(attrs: &'a [(String, String)], name: &str) -> Option<&'a str> {
-    attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+    attrs
+        .iter()
+        .find(|(k, _)| k == name)
+        .map(|(_, v)| v.as_str())
 }
 
 impl<'r> Builder<'r> {
@@ -255,7 +288,9 @@ impl<'r> Builder<'r> {
                         break;
                     }
                     ElKind::Table => break,
-                    ElKind::Heading(n) if p.kind == Kind::Normal => p.kind = Kind::Heading(n.clamp(1, 6)),
+                    ElKind::Heading(n) if p.kind == Kind::Normal => {
+                        p.kind = Kind::Heading(n.clamp(1, 6))
+                    }
                     ElKind::Pre if p.kind == Kind::Normal => p.kind = Kind::Code,
                     ElKind::Quote if p.kind == Kind::Normal => p.kind = Kind::Quote,
                     ElKind::Li if li_at.is_none() => li_at = Some(i),
@@ -272,7 +307,11 @@ impl<'r> Builder<'r> {
                 }
             }
             if let (Some((o, _)), Some(li)) = (list_level, li_at) {
-                p.list = Some(ListInfo { ordered: o, level: lists.saturating_sub(1).min(8) as u8, start: 1 });
+                p.list = Some(ListInfo {
+                    ordered: o,
+                    level: lists.saturating_sub(1).min(8) as u8,
+                    start: 1,
+                });
                 self.para_cont = self.stack.get(li).is_some_and(|e| e.used);
                 if let Some(e) = self.stack.get_mut(li) {
                     e.used = true;
@@ -280,7 +319,12 @@ impl<'r> Builder<'r> {
             } else {
                 self.para_cont = false;
             }
-            let pb_before = self.stack.iter_mut().rev().take_while(|e| e.kind != ElKind::Cell).any(|e| std::mem::take(&mut e.page_break));
+            let pb_before = self
+                .stack
+                .iter_mut()
+                .rev()
+                .take_while(|e| e.kind != ElKind::Cell)
+                .any(|e| std::mem::take(&mut e.page_break));
             p.page_break = pb_before || std::mem::take(&mut self.pending_page_break);
             self.para = Some(p);
         }
@@ -296,14 +340,22 @@ impl<'r> Builder<'r> {
     }
 
     fn flush(&mut self) {
-        let Some(mut p) = self.para.take() else { return };
-        let (pre_lead, pre_tail) = (self.pre_lead.take().unwrap_or(false), std::mem::take(&mut self.pre_tail));
+        let Some(mut p) = self.para.take() else {
+            return;
+        };
+        let (pre_lead, pre_tail) = (
+            self.pre_lead.take().unwrap_or(false),
+            std::mem::take(&mut self.pre_tail),
+        );
         if p.kind != Kind::Code {
             // Preserved white space keeps its spaces and tabs at the edges; line breaks there
             // (source formatting) still go.
             const ALL: &[char] = &[' ', '\t', '\r', '\n'];
             const BREAKS: &[char] = &['\r', '\n'];
-            p.trim_with(if pre_lead { BREAKS } else { ALL }, if pre_tail { BREAKS } else { ALL });
+            p.trim_with(
+                if pre_lead { BREAKS } else { ALL },
+                if pre_tail { BREAKS } else { ALL },
+            );
             if p.text().trim().is_empty() {
                 // Only white space (indentation between blocks): nothing to keep.
                 p.trim();
@@ -346,7 +398,11 @@ impl<'r> Builder<'r> {
             return;
         }
         let inside_table_only = matches!(
-            self.stack.iter().rev().find(|e| matches!(e.kind, ElKind::Table | ElKind::Tr | ElKind::Cell)).map(|e| e.kind),
+            self.stack
+                .iter()
+                .rev()
+                .find(|e| matches!(e.kind, ElKind::Table | ElKind::Tr | ElKind::Cell))
+                .map(|e| e.kind),
             Some(ElKind::Table | ElKind::Tr)
         );
         if inside_table_only && t.trim().is_empty() {
@@ -359,7 +415,8 @@ impl<'r> Builder<'r> {
             for line in t.split('\n') {
                 if !first {
                     // A newline right after <pre> is ignored.
-                    let empty_start = self.para.as_ref().is_none_or(|p| p.inlines.is_empty()) && self.pre_fresh();
+                    let empty_start =
+                        self.para.as_ref().is_none_or(|p| p.inlines.is_empty()) && self.pre_fresh();
                     if !empty_start {
                         self.start_para();
                         self.flush();
@@ -368,7 +425,13 @@ impl<'r> Builder<'r> {
                 first = false;
                 let line = line.trim_end_matches('\r');
                 if !line.is_empty() {
-                    self.start_para().push_text(line, &Fmt { code: false, ..f.clone() });
+                    self.start_para().push_text(
+                        line,
+                        &Fmt {
+                            code: false,
+                            ..f.clone()
+                        },
+                    );
                     self.mark_pre_used();
                 }
             }
@@ -417,18 +480,31 @@ impl<'r> Builder<'r> {
     /// the text it held is never lost.
     pub(super) fn push_ruby(&mut self, base: &str, ruby: &str) {
         let preserve = self.preserve();
-        let text = |s: &str| if preserve { s.to_string() } else { collapse_ws(s) };
+        let text = |s: &str| {
+            if preserve {
+                s.to_string()
+            } else {
+                collapse_ws(s)
+            }
+        };
         let (base, ruby) = (text(base), text(ruby));
         let f = self.fmt();
         if base.is_empty() || ruby.is_empty() {
-            self.start_para().push_text(if base.is_empty() { &ruby } else { &base }, &f);
+            self.start_para()
+                .push_text(if base.is_empty() { &ruby } else { &base }, &f);
             return;
         }
-        self.start_para().inlines.push(Inline::Ruby { base, ruby, fmt: f });
+        self.start_para()
+            .inlines
+            .push(Inline::Ruby { base, ruby, fmt: f });
     }
 
     fn pre_fresh(&self) -> bool {
-        self.stack.iter().rev().find(|e| e.kind == ElKind::Pre).is_some_and(|e| !e.used)
+        self.stack
+            .iter()
+            .rev()
+            .find(|e| e.kind == ElKind::Pre)
+            .is_some_and(|e| !e.used)
     }
 
     fn mark_pre_used(&mut self) {
@@ -455,7 +531,11 @@ impl<'r> Builder<'r> {
         match e.kind {
             ElKind::Cell => {
                 self.flush();
-                let blocks = if self.containers.len() > 1 { self.containers.pop().unwrap_or_default() } else { Vec::new() };
+                let blocks = if self.containers.len() > 1 {
+                    self.containers.pop().unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
                 let mut cell = self.cells.pop().unwrap_or_default();
                 cell.blocks = blocks;
                 if let Some(t) = self.tables.last_mut() {
@@ -477,8 +557,17 @@ impl<'r> Builder<'r> {
                     let borderless = !t.bordered;
                     // Keep at most MAX_ROWS rows (the model drops the rest anyway): bounds the
                     // O(rows × rowspan) work of `insert_covered` on a table of millions of `<tr>`.
-                    let rows: Vec<_> = t.rows.into_iter().filter(|r| !r.is_empty()).take(ew_doc::table::MAX_ROWS).collect();
-                    let mut ft = FTable { rows, widths: Vec::new(), borderless };
+                    let rows: Vec<_> = t
+                        .rows
+                        .into_iter()
+                        .filter(|r| !r.is_empty())
+                        .take(ew_doc::table::MAX_ROWS)
+                        .collect();
+                    let mut ft = FTable {
+                        rows,
+                        widths: Vec::new(),
+                        borderless,
+                    };
                     if !ft.rows.is_empty() {
                         ft.insert_covered();
                         self.container().push(FBlock::Table(ft));
@@ -508,7 +597,19 @@ impl<'r> Builder<'r> {
         // A body-content start tag implicitly ends an omitted </head>.
         if !matches!(
             name,
-            "html" | "head" | "base" | "basefont" | "bgsound" | "link" | "meta" | "noframes" | "noscript" | "script" | "style" | "template" | "title"
+            "html"
+                | "head"
+                | "base"
+                | "basefont"
+                | "bgsound"
+                | "link"
+                | "meta"
+                | "noframes"
+                | "noscript"
+                | "script"
+                | "style"
+                | "template"
+                | "title"
         ) && let Some(k) = self.find_open(|e| e.kind == ElKind::Head, |_| false)
         {
             self.pop_to(k);
@@ -537,36 +638,65 @@ impl<'r> Builder<'r> {
 
     fn close_implicitly(&mut self, name: &str, is_table_part: bool) {
         if closes_p(name)
-            && let Some(k) = self.find_open(|e| e.name == "p", |e| matches!(e.kind, ElKind::Cell | ElKind::Table | ElKind::Li | ElKind::Quote))
+            && let Some(k) = self.find_open(
+                |e| e.name == "p",
+                |e| {
+                    matches!(
+                        e.kind,
+                        ElKind::Cell | ElKind::Table | ElKind::Li | ElKind::Quote
+                    )
+                },
+            )
         {
             self.pop_to(k);
         }
-        if matches!(name, "h1" | "h2" | "h3" | "h4" | "h5" | "h6") && self.stack.last().is_some_and(|e| matches!(e.kind, ElKind::Heading(_))) {
+        if matches!(name, "h1" | "h2" | "h3" | "h4" | "h5" | "h6")
+            && self
+                .stack
+                .last()
+                .is_some_and(|e| matches!(e.kind, ElKind::Heading(_)))
+        {
             let k = self.stack.len() - 1;
             self.pop_to(k);
         }
         if name == "li"
-            && let Some(k) = self.find_open(|e| e.kind == ElKind::Li, |e| matches!(e.kind, ElKind::List(_) | ElKind::Table | ElKind::Cell))
+            && let Some(k) = self.find_open(
+                |e| e.kind == ElKind::Li,
+                |e| matches!(e.kind, ElKind::List(_) | ElKind::Table | ElKind::Cell),
+            )
         {
             self.pop_to(k);
         }
         if matches!(name, "dt" | "dd")
-            && let Some(k) =
-                self.find_open(|e| e.name == "dt" || e.name == "dd", |e| matches!(e.kind, ElKind::Table | ElKind::Cell) || e.name == "dl")
+            && let Some(k) = self.find_open(
+                |e| e.name == "dt" || e.name == "dd",
+                |e| matches!(e.kind, ElKind::Table | ElKind::Cell) || e.name == "dl",
+            )
         {
             self.pop_to(k);
         }
         if is_table_part && !self.tables.is_empty() {
             if matches!(name, "td" | "th")
-                && let Some(k) = self.find_open(|e| e.kind == ElKind::Cell, |e| matches!(e.kind, ElKind::Table | ElKind::Tr))
+                && let Some(k) = self.find_open(
+                    |e| e.kind == ElKind::Cell,
+                    |e| matches!(e.kind, ElKind::Table | ElKind::Tr),
+                )
             {
                 self.pop_to(k);
             }
             if name == "tr"
-                && let Some(k) = self.find_open(|e| matches!(e.kind, ElKind::Tr | ElKind::Cell), |e| e.kind == ElKind::Table)
+                && let Some(k) = self.find_open(
+                    |e| matches!(e.kind, ElKind::Tr | ElKind::Cell),
+                    |e| e.kind == ElKind::Table,
+                )
             {
                 let mut kk = k;
-                while kk > 0 && self.stack.get(kk - 1).is_some_and(|e| matches!(e.kind, ElKind::Tr | ElKind::Cell)) {
+                while kk > 0
+                    && self
+                        .stack
+                        .get(kk - 1)
+                        .is_some_and(|e| matches!(e.kind, ElKind::Tr | ElKind::Cell))
+                {
                     kk -= 1;
                 }
                 self.pop_to(kk);
@@ -595,7 +725,11 @@ impl<'r> Builder<'r> {
             }
             "img" => {
                 let alt = attr(attrs, "alt").unwrap_or("").to_string();
-                let dim = |key: &str| attr(attrs, key).and_then(|v| v.trim().trim_end_matches("px").trim().parse::<f32>().ok()).map(|p| p * 0.75);
+                let dim = |key: &str| {
+                    attr(attrs, key)
+                        .and_then(|v| v.trim().trim_end_matches("px").trim().parse::<f32>().ok())
+                        .map(|p| p * 0.75)
+                };
                 let mut width = dim("width");
                 let mut height = dim("height");
                 if let Some(style) = attr(attrs, "style") {
@@ -610,7 +744,13 @@ impl<'r> Builder<'r> {
                     }
                 }
                 let image = attr(attrs, "src")
-                    .and_then(|src| if src.trim_start().starts_with("data:") { data_uri(src).map(Arc::new) } else { (self.images)(src.trim()) })
+                    .and_then(|src| {
+                        if src.trim_start().starts_with("data:") {
+                            data_uri(src).map(Arc::new)
+                        } else {
+                            (self.images)(src.trim())
+                        }
+                    })
                     .and_then(|data| make_img(data, width, height, &alt));
                 let fmt = self.fmt();
                 match image {
@@ -643,7 +783,8 @@ impl<'r> Builder<'r> {
             "mark" => fmt.background = Some(ew_doc::Rgb(255, 255, 0)),
             "font" => apply_font_attributes(attrs, &mut fmt),
             "a" => {
-                if let Some(href) = attr(attrs, "href").filter(|h| ew_doc::link::is_safe_href(h)) {
+                if let Some(href) = attr(attrs, "href").filter(|h| ew_doc::link::is_safe_href(h))
+                {
                     fmt.link = model::kept_link(href.trim());
                 }
             }
@@ -662,12 +803,25 @@ impl<'r> Builder<'r> {
             align = Some(Align::Center);
         }
         if let Some(style) = attr(attrs, "style") {
-            apply_style(style, &mut fmt, &mut align, &mut preserve, &mut page_break, &mut page_break_after);
+            apply_style(
+                style,
+                &mut fmt,
+                &mut align,
+                &mut preserve,
+                &mut page_break,
+                &mut page_break_after,
+            );
         }
         if kind == ElKind::Pre {
             preserve = true;
         }
-        ElementStyle { fmt, align, preserve, page_break, page_break_after }
+        ElementStyle {
+            fmt,
+            align,
+            preserve,
+            page_break,
+            page_break_after,
+        }
     }
 
     pub(super) fn start(&mut self, name: &str, attrs: &[(String, String)], self_close: bool) {
@@ -679,14 +833,20 @@ impl<'r> Builder<'r> {
         self.close_implicitly(name, is_table_part);
         if name == "a"
             && !self.in_head()
-            && let Some(id) = attr(attrs, "id").or_else(|| attr(attrs, "name")).filter(|s| !s.is_empty())
+            && let Some(id) = attr(attrs, "id")
+                .or_else(|| attr(attrs, "name"))
+                .filter(|s| !s.is_empty())
         {
-            self.start_para().inlines.push(Inline::Anchor(id.to_string()));
+            self.start_para()
+                .inlines
+                .push(Inline::Anchor(id.to_string()));
         }
         if self.start_special(name, attrs) {
             return;
         }
-        if is_void(name) || self_close && block_kind(name).is_none() && !matches!(name, "a" | "span") {
+        if is_void(name)
+            || self_close && block_kind(name).is_none() && !matches!(name, "a" | "span")
+        {
             return;
         }
         if self.stack.len() >= MAX_STACK {
@@ -702,9 +862,19 @@ impl<'r> Builder<'r> {
         if kind != ElKind::Inline {
             self.flush();
         }
-        let ElementStyle { mut fmt, align, preserve, page_break, page_break_after } = self.element_style(name, attrs, kind);
+        let ElementStyle {
+            mut fmt,
+            align,
+            preserve,
+            page_break,
+            page_break_after,
+        } = self.element_style(name, attrs, kind);
         match kind {
-            ElKind::Table => self.tables.push(TableB { rows: Vec::new(), row: None, bordered: declares_border(attrs, true) }),
+            ElKind::Table => self.tables.push(TableB {
+                rows: Vec::new(),
+                row: None,
+                bordered: declares_border(attrs, true),
+            }),
             ElKind::Tr => {
                 if let Some(t) = self.tables.last_mut()
                     && let Some(r) = t.row.take()
@@ -713,7 +883,9 @@ impl<'r> Builder<'r> {
                 }
             }
             ElKind::Cell => {
-                let tb = self.find_open(|e| e.kind == ElKind::Tr, |e| e.kind == ElKind::Table).is_none();
+                let tb = self
+                    .find_open(|e| e.kind == ElKind::Tr, |e| e.kind == ElKind::Table)
+                    .is_none();
                 if let Some(t) = self.tables.last_mut()
                     && declares_border(attrs, false)
                 {
@@ -726,13 +898,21 @@ impl<'r> Builder<'r> {
                     }
                     t.row = Some(Vec::new());
                 }
-                let num = |k: &str| attr(attrs, k).and_then(|v| v.trim().parse::<u32>().ok()).map(|v| v.clamp(1, 63));
-                let shading = attr(attrs, "bgcolor").and_then(parse_color).or(fmt.background);
-                let mut valign = attr(attrs, "valign").and_then(|v| match v.trim().to_ascii_lowercase().as_str() {
-                    "top" => Some(VAlign::Top),
-                    "middle" | "center" => Some(VAlign::Center),
-                    "bottom" => Some(VAlign::Bottom),
-                    _ => None,
+                let num = |k: &str| {
+                    attr(attrs, k)
+                        .and_then(|v| v.trim().parse::<u32>().ok())
+                        .map(|v| v.clamp(1, 63))
+                };
+                let shading = attr(attrs, "bgcolor")
+                    .and_then(parse_color)
+                    .or(fmt.background);
+                let mut valign = attr(attrs, "valign").and_then(|v| {
+                    match v.trim().to_ascii_lowercase().as_str() {
+                        "top" => Some(VAlign::Top),
+                        "middle" | "center" => Some(VAlign::Center),
+                        "bottom" => Some(VAlign::Bottom),
+                        _ => None,
+                    }
                 });
                 if let Some(st) = attr(attrs, "style") {
                     for decl in st.split(';') {
@@ -751,7 +931,10 @@ impl<'r> Builder<'r> {
                 self.cells.push(Cell {
                     blocks: Vec::new(),
                     colspan: num("colspan").unwrap_or(1),
-                    rowspan: attr(attrs, "rowspan").and_then(|v| v.trim().parse::<u32>().ok()).map(|v| v.clamp(1, 1000)).unwrap_or(1),
+                    rowspan: attr(attrs, "rowspan")
+                        .and_then(|v| v.trim().parse::<u32>().ok())
+                        .map(|v| v.clamp(1, 1000))
+                        .unwrap_or(1),
                     covered: false,
                     header: name == "th",
                     shading,
@@ -763,7 +946,16 @@ impl<'r> Builder<'r> {
             }
             _ => {}
         }
-        self.stack.push(El { name: name.to_string(), kind, fmt, align, preserve, page_break, page_break_after, used: false });
+        self.stack.push(El {
+            name: name.to_string(),
+            kind,
+            fmt,
+            align,
+            preserve,
+            page_break,
+            page_break_after,
+            used: false,
+        });
     }
 
     pub(super) fn end(&mut self, name: &str) {
@@ -779,7 +971,10 @@ impl<'r> Builder<'r> {
         } else if name == "tr" {
             self.find_open(|e| e.kind == ElKind::Tr, |e| e.kind == ElKind::Table)
         } else {
-            self.find_open(|e| e.name == name, |e| !crosses && matches!(e.kind, ElKind::Table | ElKind::Cell))
+            self.find_open(
+                |e| e.name == name,
+                |e| !crosses && matches!(e.kind, ElKind::Table | ElKind::Cell),
+            )
         };
         if let Some(k) = target {
             self.pop_to(k);
@@ -798,6 +993,9 @@ impl<'r> Builder<'r> {
         if let Some(t) = self.title.take() {
             self.meta.title = t;
         }
-        Flow { blocks, meta: self.meta }
+        Flow {
+            blocks,
+            meta: self.meta,
+        }
     }
 }

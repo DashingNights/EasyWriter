@@ -53,14 +53,27 @@ pub(crate) fn from_source_type(st: &str) -> String {
 /// The document's citation style, APA when it has none, and a style sheet file name made from
 /// it (`\APA.XSL`, `\MLA.XSL`).
 fn bib_style(doc: &Document) -> (&str, String) {
-    let name = doc.settings.bib_style.as_deref().map(str::trim).filter(|n| !n.is_empty()).unwrap_or("APA");
+    let name = doc
+        .settings
+        .bib_style
+        .as_deref()
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .unwrap_or("APA");
     let file: String = name.chars().filter(char::is_ascii_alphanumeric).collect();
-    (name, format!("\\{}.XSL", if file.is_empty() { "APA" } else { &file }))
+    (
+        name,
+        format!("\\{}.XSL", if file.is_empty() { "APA" } else { &file }),
+    )
 }
 
 fn write_name_list(w: &mut W, names: &str) {
     w.open("b:NameList", &[]);
-    let persons: Vec<_> = names.split(';').map(str::trim).filter(|s| !s.is_empty()).collect();
+    let persons: Vec<_> = names
+        .split(';')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
     for a in persons {
         w.open("b:Person", &[]);
         // Parse "Last, First" or "Last, First Middle"
@@ -113,8 +126,14 @@ pub(super) fn bibliography_xml(doc: &Document) -> Vec<u8> {
         &[
             ("SelectedStyle", selected.as_str()),
             ("StyleName", style_name),
-            ("xmlns:b", "http://schemas.openxmlformats.org/officeDocument/2006/bibliography"),
-            ("xmlns", "http://schemas.openxmlformats.org/officeDocument/2006/bibliography"),
+            (
+                "xmlns:b",
+                "http://schemas.openxmlformats.org/officeDocument/2006/bibliography",
+            ),
+            (
+                "xmlns",
+                "http://schemas.openxmlformats.org/officeDocument/2006/bibliography",
+            ),
         ],
     );
     for src in &doc.sources {
@@ -199,10 +218,22 @@ pub(super) fn bibliography_props_xml() -> Vec<u8> {
     let mut w = W::new();
     w.open(
         "ds:datastoreItem",
-        &[("xmlns:ds", "http://schemas.openxmlformats.org/officeDocument/2006/customXml"), ("ds:itemID", "{3315B9A8-2323-4554-B8B2-1234567890AB}")],
+        &[
+            (
+                "xmlns:ds",
+                "http://schemas.openxmlformats.org/officeDocument/2006/customXml",
+            ),
+            ("ds:itemID", "{3315B9A8-2323-4554-B8B2-1234567890AB}"),
+        ],
     );
     w.open("ds:schemaRefs", &[]);
-    w.empty("ds:schemaRef", &[("ds:uri", "http://schemas.openxmlformats.org/officeDocument/2006/bibliography")]);
+    w.empty(
+        "ds:schemaRef",
+        &[(
+            "ds:uri",
+            "http://schemas.openxmlformats.org/officeDocument/2006/bibliography",
+        )],
+    );
     w.close("ds:schemaRefs");
     w.close("ds:datastoreItem");
     w.into_bytes()

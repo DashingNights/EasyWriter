@@ -81,7 +81,9 @@ impl<'a> VisibleParagraph<'a> {
             }
             *next = next.saturating_add(1);
         }
-        self.deleted.get(*next).is_some_and(|r| r.start <= off && off < r.end)
+        self.deleted
+            .get(*next)
+            .is_some_and(|r| r.start <= off && off < r.end)
     }
 
     /// Call `f` for every visible piece: `(stored byte start, piece, stored byte len)`.
@@ -105,7 +107,11 @@ impl<'a> VisibleParagraph<'a> {
                 continue;
             }
             let keep_going = if is_object {
-                let piece = self.para.objects.get(object - 1).map_or("", |o| o.plain_text());
+                let piece = self
+                    .para
+                    .objects
+                    .get(object - 1)
+                    .map_or("", |o| o.plain_text());
                 f(i, piece, OBJ.len_utf8())
             } else {
                 let mut buf = [0u8; 4];
@@ -154,7 +160,11 @@ impl<'a> VisibleParagraph<'a> {
                 continue;
             }
             if is_object {
-                let piece = self.para.objects.get(object - 1).map_or("", |o| o.plain_text());
+                let piece = self
+                    .para
+                    .objects
+                    .get(object - 1)
+                    .map_or("", |o| o.plain_text());
                 visible = visible.saturating_add(piece.len());
             } else {
                 visible = visible.saturating_add(c.len_utf8());
@@ -191,7 +201,14 @@ impl<'a> VisibleParagraph<'a> {
             if self.is_deleted_at(&mut deleted, i) {
                 continue;
             }
-            let piece_len = if is_object { self.para.objects.get(object - 1).map_or(0, |o| o.plain_text().len()) } else { c.len_utf8() };
+            let piece_len = if is_object {
+                self.para
+                    .objects
+                    .get(object - 1)
+                    .map_or(0, |o| o.plain_text().len())
+            } else {
+                c.len_utf8()
+            };
             if visible == acc {
                 answer = Some(i);
                 break;
@@ -225,7 +242,14 @@ impl<'a> VisibleParagraph<'a> {
             if self.is_deleted_at(&mut deleted, i) {
                 continue;
             }
-            let piece_len = if is_object { self.para.objects.get(object - 1).map_or(0, |o| o.plain_text().len()) } else { c.len_utf8() };
+            let piece_len = if is_object {
+                self.para
+                    .objects
+                    .get(object - 1)
+                    .map_or(0, |o| o.plain_text().len())
+            } else {
+                c.len_utf8()
+            };
             if visible == acc && piece_len > 0 {
                 return Some(i);
             }
@@ -255,7 +279,14 @@ impl<'a> VisibleParagraph<'a> {
             if self.is_deleted_at(&mut deleted, i) {
                 continue;
             }
-            let piece_len = if is_object { self.para.objects.get(object - 1).map_or(0, |o| o.plain_text().len()) } else { c.len_utf8() };
+            let piece_len = if is_object {
+                self.para
+                    .objects
+                    .get(object - 1)
+                    .map_or(0, |o| o.plain_text().len())
+            } else {
+                c.len_utf8()
+            };
             if visible < acc.saturating_add(piece_len) {
                 return None;
             }
@@ -317,7 +348,8 @@ impl<'a> VisibleParagraph<'a> {
         let before = (max_bytes - selection_len) / 2;
         let window_start = sel_start.saturating_sub(before);
         let window_end = window_start.saturating_add(max_bytes);
-        let mut text = String::with_capacity(window_end.saturating_sub(window_start).min(max_bytes));
+        let mut text =
+            String::with_capacity(window_end.saturating_sub(window_start).min(max_bytes));
         let mut first_kept = None;
         let mut acc = 0usize;
         self.for_each_piece_while(|_, piece, _| {
@@ -339,9 +371,17 @@ impl<'a> VisibleParagraph<'a> {
         });
         let Some(first) = first_kept else {
             // An empty document is an available empty context, never unavailable.
-            return (cursor == 0 && anchor == 0).then_some(ImeWindow { text: String::new(), cursor: 0, anchor: 0 });
+            return (cursor == 0 && anchor == 0).then_some(ImeWindow {
+                text: String::new(),
+                cursor: 0,
+                anchor: 0,
+            });
         };
-        Some(ImeWindow { text, cursor: cursor.saturating_sub(first), anchor: anchor.saturating_sub(first) })
+        Some(ImeWindow {
+            text,
+            cursor: cursor.saturating_sub(first),
+            anchor: anchor.saturating_sub(first),
+        })
     }
 }
 
@@ -349,7 +389,12 @@ impl Document {
     /// Bounded visible logical text around `cursor`/`anchor` in one paragraph.
     ///
     /// A selection across paragraphs or blocks is unrepresentable and returns `None`.
-    pub fn ime_surrounding(&self, cursor: &Pos, anchor: &Pos, max_bytes: usize) -> Option<ImeWindow> {
+    pub fn ime_surrounding(
+        &self,
+        cursor: &Pos,
+        anchor: &Pos,
+        max_bytes: usize,
+    ) -> Option<ImeWindow> {
         if cursor.story != anchor.story || cursor.path != anchor.path {
             return None;
         }
@@ -368,7 +413,14 @@ impl Document {
     /// Character counts clamp at the paragraph's ends, as the web text agent's do. A range that
     /// cannot be represented in stored text returns `None` instead of guessing; so does a
     /// request with nothing to erase (`0` on both sides).
-    pub fn ime_delete_surrounding(&self, cursor: &Pos, anchor: &Pos, before: usize, after: usize, unit: DeleteUnit) -> Option<ImeDelete> {
+    pub fn ime_delete_surrounding(
+        &self,
+        cursor: &Pos,
+        anchor: &Pos,
+        before: usize,
+        after: usize,
+        unit: DeleteUnit,
+    ) -> Option<ImeDelete> {
         if cursor.story != anchor.story || cursor.path != anchor.path {
             return None;
         }
@@ -389,7 +441,10 @@ impl Document {
                 if before > sel_start || after > total - sel_end {
                     return None;
                 }
-                (view.ceil_boundary(sel_start.saturating_sub(before)), view.floor_boundary(sel_end.saturating_add(after)))
+                (
+                    view.ceil_boundary(sel_start.saturating_sub(before)),
+                    view.floor_boundary(sel_end.saturating_add(after)),
+                )
             }
             DeleteUnit::Chars => char_boundaries(&view, sel_start, sel_end, before, after)?,
         };
@@ -402,7 +457,12 @@ impl Document {
         let after_end = view.stored_offset_before(after_end)?;
         let before_range = (before_start < before_end).then_some(before_start..before_end);
         let after_range = (after_start < after_end).then_some(after_start..after_end);
-        Some(ImeDelete { before: before_range, after: after_range, anchor: anchor.off, focus: cursor.off })
+        Some(ImeDelete {
+            before: before_range,
+            after: after_range,
+            anchor: anchor.off,
+            focus: cursor.off,
+        })
     }
 }
 
@@ -412,7 +472,13 @@ impl Document {
 /// Two walks and constant memory replace the old per-character `Vec` that held every boundary
 /// (a hostile count could make it allocate the whole paragraph). Character counts clamp at the
 /// paragraph's ends; `None` when either selection end is not a boundary of the visible text.
-fn char_boundaries(view: &VisibleParagraph<'_>, sel_start: usize, sel_end: usize, before: usize, after: usize) -> Option<(usize, usize)> {
+fn char_boundaries(
+    view: &VisibleParagraph<'_>,
+    sel_start: usize,
+    sel_end: usize,
+    before: usize,
+    after: usize,
+) -> Option<(usize, usize)> {
     let mut acc = 0usize;
     let mut chars = 0usize;
     let mut start_index = None;
@@ -483,7 +549,10 @@ mod tests {
                 props.del = Some(0);
             }
             p.text.push_str(text);
-            p.runs.push(Run { len: text.len(), props });
+            p.runs.push(Run {
+                len: text.len(),
+                props,
+            });
         }
         p
     }
@@ -496,7 +565,11 @@ mod tests {
         let view = VisibleParagraph::new(&p);
         assert_eq!(view.visible_len(), 4);
         assert_eq!(view.visible_offset(0), Some(0));
-        assert_eq!(view.visible_offset(2), Some(2), "the start of a deleted run is a visible caret position");
+        assert_eq!(
+            view.visible_offset(2),
+            Some(2),
+            "the start of a deleted run is a visible caret position"
+        );
         assert_eq!(view.visible_offset(3), None, "inside a tracked deletion");
         assert_eq!(view.visible_offset(5), Some(2));
         assert_eq!(view.visible_offset(7), Some(4));
@@ -511,8 +584,15 @@ mod tests {
     fn objects_contribute_their_plain_text_and_split_mapping_stops() {
         let mut p = Paragraph::new();
         p.text = format!("a{OBJ}b");
-        p.runs = vec![Run { len: p.text.len(), props: CharProps::default() }];
-        p.objects.push(InlineObject::Equation { linear: "x+y".into(), display: false, math: Default::default() });
+        p.runs = vec![Run {
+            len: p.text.len(),
+            props: CharProps::default(),
+        }];
+        p.objects.push(InlineObject::Equation {
+            linear: "x+y".into(),
+            display: false,
+            math: Default::default(),
+        });
         let view = VisibleParagraph::new(&p);
         assert_eq!(view.visible_len(), 5);
         assert_eq!(view.visible_offset(1), Some(1));
@@ -528,10 +608,14 @@ mod tests {
     fn an_empty_document_is_available_and_empty() {
         let p = Paragraph::new();
         let view = VisibleParagraph::new(&p);
-        let w = view.window(0, 0, MAX_IME_TEXT_BYTES).expect("an available empty context");
+        let w = view
+            .window(0, 0, MAX_IME_TEXT_BYTES)
+            .expect("an available empty context");
         assert_eq!((w.text.as_str(), w.cursor, w.anchor), ("", 0, 0));
         let doc = Document::new();
-        let w = doc.ime_surrounding(&Pos::body(0, 0), &Pos::body(0, 0), MAX_IME_TEXT_BYTES).expect("available");
+        let w = doc
+            .ime_surrounding(&Pos::body(0, 0), &Pos::body(0, 0), MAX_IME_TEXT_BYTES)
+            .expect("available");
         assert_eq!(w.text, "");
     }
 
@@ -541,7 +625,9 @@ mod tests {
     fn bounded_window_keeps_the_selection_and_rejects_too_wide_ones() {
         let p = Paragraph::with_text(&"a".repeat(10_000), CharProps::default());
         let view = VisibleParagraph::new(&p);
-        let w = view.window(5000, 5000, MAX_IME_TEXT_BYTES).expect("a bounded window");
+        let w = view
+            .window(5000, 5000, MAX_IME_TEXT_BYTES)
+            .expect("a bounded window");
         assert!(w.text.len() <= MAX_IME_TEXT_BYTES);
         assert_eq!(w.cursor, w.anchor);
         assert!(w.cursor <= w.text.len());
@@ -554,17 +640,29 @@ mod tests {
     fn byte_deletion_rounds_inward_and_leaves_partial_scalars_whole() {
         let doc = Document::from_text("aé👍b");
         let caret = Pos::body(0, 8);
-        let one = doc.ime_delete_surrounding(&caret, &caret, 1, 0, DeleteUnit::Bytes).expect("b");
+        let one = doc
+            .ime_delete_surrounding(&caret, &caret, 1, 0, DeleteUnit::Bytes)
+            .expect("b");
         assert_eq!(one.before, Some(7..8));
         // Two bytes start inside the emoji: it is left whole, only `b` goes.
-        let two = doc.ime_delete_surrounding(&caret, &caret, 2, 0, DeleteUnit::Bytes).expect("b");
+        let two = doc
+            .ime_delete_surrounding(&caret, &caret, 2, 0, DeleteUnit::Bytes)
+            .expect("b");
         assert_eq!(two.before, Some(7..8));
         // Six bytes start inside `é`: it stays whole, the emoji and `b` go.
-        let six = doc.ime_delete_surrounding(&caret, &caret, 6, 0, DeleteUnit::Bytes).expect("emoji and b");
+        let six = doc
+            .ime_delete_surrounding(&caret, &caret, 6, 0, DeleteUnit::Bytes)
+            .expect("emoji and b");
         assert_eq!(six.before, Some(3..8));
         // A count beyond the paragraph is refused, not clipped to delete a whole side.
-        assert!(doc.ime_delete_surrounding(&caret, &caret, 0, 1, DeleteUnit::Bytes).is_none());
-        assert!(doc.ime_delete_surrounding(&caret, &caret, 99, 0, DeleteUnit::Bytes).is_none());
+        assert!(
+            doc.ime_delete_surrounding(&caret, &caret, 0, 1, DeleteUnit::Bytes)
+                .is_none()
+        );
+        assert!(
+            doc.ime_delete_surrounding(&caret, &caret, 99, 0, DeleteUnit::Bytes)
+                .is_none()
+        );
     }
 
     /// Surrounding deletion skips the selected range on both sides and returns the selection's
@@ -574,10 +672,24 @@ mod tests {
         let doc = Document::from_text("abcd");
         let cursor = Pos::body(0, 1);
         let anchor = Pos::body(0, 3);
-        let del = doc.ime_delete_surrounding(&cursor, &anchor, 1, 1, DeleteUnit::Bytes).expect("a deletion");
-        assert_eq!(del.before, Some(0..1), "only the character before the selection");
-        assert_eq!(del.after, Some(3..4), "only the character after the selection");
-        assert_eq!((del.anchor, del.focus), (3, 1), "the reversed selection is preserved");
+        let del = doc
+            .ime_delete_surrounding(&cursor, &anchor, 1, 1, DeleteUnit::Bytes)
+            .expect("a deletion");
+        assert_eq!(
+            del.before,
+            Some(0..1),
+            "only the character before the selection"
+        );
+        assert_eq!(
+            del.after,
+            Some(3..4),
+            "only the character after the selection"
+        );
+        assert_eq!(
+            (del.anchor, del.focus),
+            (3, 1),
+            "the reversed selection is preserved"
+        );
     }
 
     /// Tracked deletions are absent from windows and skipped when deleting around a caret, so an IME
@@ -590,7 +702,9 @@ mod tests {
         let view = VisibleParagraph::new(doc.para_at(&Pos::body(0, 0)).expect("paragraph"));
         assert_eq!(view.window(2, 2, 100).map(|w| w.text), Some("abcd".into()));
         let caret = Pos::body(0, 7);
-        let del = doc.ime_delete_surrounding(&caret, &caret, 1, 0, DeleteUnit::Bytes).expect("c");
+        let del = doc
+            .ime_delete_surrounding(&caret, &caret, 1, 0, DeleteUnit::Bytes)
+            .expect("c");
         assert_eq!(del.before, Some(6..7), "the stored deletion run is skipped");
     }
 
@@ -601,8 +715,14 @@ mod tests {
         let doc = Document::from_text("one\ntwo");
         let cursor = Pos::body(0, 1);
         let anchor = Pos::body(1, 1);
-        assert!(doc.ime_surrounding(&cursor, &anchor, MAX_IME_TEXT_BYTES).is_none());
-        assert!(doc.ime_delete_surrounding(&cursor, &anchor, 1, 0, DeleteUnit::Chars).is_none());
+        assert!(
+            doc.ime_surrounding(&cursor, &anchor, MAX_IME_TEXT_BYTES)
+                .is_none()
+        );
+        assert!(
+            doc.ime_delete_surrounding(&cursor, &anchor, 1, 0, DeleteUnit::Chars)
+                .is_none()
+        );
     }
 
     /// An object's plain-text result stands for the object in the visible text; a deletion
@@ -612,21 +732,39 @@ mod tests {
         let mut doc = Document::from_text("");
         let mut p = Paragraph::new();
         p.text = format!("a{OBJ}b");
-        p.runs = vec![Run { len: p.text.len(), props: CharProps::default() }];
-        p.objects.push(InlineObject::Equation { linear: "x+y".into(), display: false, math: Default::default() });
+        p.runs = vec![Run {
+            len: p.text.len(),
+            props: CharProps::default(),
+        }];
+        p.objects.push(InlineObject::Equation {
+            linear: "x+y".into(),
+            display: false,
+            math: Default::default(),
+        });
         doc.body = vec![std::sync::Arc::new(crate::Block::Para(p))];
         let caret = Pos::body(0, 5);
         // Two bytes before the caret end inside `x+y` (`y` is the last byte): the start rounds
         // forward past the object, so only `b` goes.
-        let two = doc.ime_delete_surrounding(&caret, &caret, 2, 0, DeleteUnit::Bytes).expect("b only");
-        assert_eq!(two.before, Some(4..5), "stored UTF-8 offsets keep the object whole");
+        let two = doc
+            .ime_delete_surrounding(&caret, &caret, 2, 0, DeleteUnit::Bytes)
+            .expect("b only");
+        assert_eq!(
+            two.before,
+            Some(4..5),
+            "stored UTF-8 offsets keep the object whole"
+        );
         let mut remaining = format!("a{OBJ}b");
         remaining.replace_range(two.before.clone().unwrap(), "");
         assert_eq!(remaining, format!("a{OBJ}"));
         // A character that lands inside the expansion has no stored boundary: refused.
-        assert!(doc.ime_delete_surrounding(&caret, &caret, 2, 0, DeleteUnit::Chars).is_none());
+        assert!(
+            doc.ime_delete_surrounding(&caret, &caret, 2, 0, DeleteUnit::Chars)
+                .is_none()
+        );
         // A count reaching before the object erases the object as a whole.
-        let five = doc.ime_delete_surrounding(&caret, &caret, 5, 0, DeleteUnit::Bytes).expect("object and b");
+        let five = doc
+            .ime_delete_surrounding(&caret, &caret, 5, 0, DeleteUnit::Bytes)
+            .expect("object and b");
         assert_eq!(five.before, Some(0..5));
     }
 
@@ -636,7 +774,9 @@ mod tests {
     fn trailing_character_deletion_clamps_at_the_paragraph_end() {
         let doc = Document::from_text("ab\ncd");
         let caret = Pos::body(0, 1);
-        let del = doc.ime_delete_surrounding(&caret, &caret, 0, 99, DeleteUnit::Chars).expect("b only");
+        let del = doc
+            .ime_delete_surrounding(&caret, &caret, 0, 99, DeleteUnit::Chars)
+            .expect("b only");
         assert_eq!(del.after, Some(1..2));
         let empty = doc.ime_delete_surrounding(&caret, &caret, 0, 0, DeleteUnit::Chars);
         assert!(empty.is_none(), "nothing to erase");
@@ -647,8 +787,18 @@ mod tests {
     #[test]
     fn alternating_tracked_revisions_map_correctly() {
         // Equal-length visible/deleted pieces, so the expected visible byte count is exact.
-        let parts: Vec<(String, bool)> =
-            (0..2000).map(|i| (if i % 2 == 0 { format!("v{i:04};") } else { format!("D{i:04};") }, i % 2 == 1)).collect();
+        let parts: Vec<(String, bool)> = (0..2000)
+            .map(|i| {
+                (
+                    if i % 2 == 0 {
+                        format!("v{i:04};")
+                    } else {
+                        format!("D{i:04};")
+                    },
+                    i % 2 == 1,
+                )
+            })
+            .collect();
         let parts: Vec<(&str, bool)> = parts.iter().map(|(t, d)| (t.as_str(), *d)).collect();
         let p = para_with_runs(&parts);
         let view = VisibleParagraph::new(&p);
@@ -667,7 +817,9 @@ mod tests {
         let w = view.window(0, 0, usize::MAX).expect("a bounded window");
         assert_eq!(w.text.len(), MAX_IME_TEXT_BYTES);
         let doc = Document::from_text(&"a".repeat(10_000));
-        let w = doc.ime_surrounding(&Pos::body(0, 0), &Pos::body(0, 0), usize::MAX).expect("bounded");
+        let w = doc
+            .ime_surrounding(&Pos::body(0, 0), &Pos::body(0, 0), usize::MAX)
+            .expect("bounded");
         assert_eq!(w.text.len(), MAX_IME_TEXT_BYTES);
     }
 
@@ -676,12 +828,26 @@ mod tests {
     fn table_cell_paragraph_maps_inside_its_cell() {
         let mut doc = Document::from_text("outside");
         let mut table = crate::Table::new(1, 1, 100.0);
-        table.rows[0].cells[0].blocks = vec![crate::para_block(Paragraph::with_text("cell", CharProps::default()))];
-        doc.body.push(std::sync::Arc::new(crate::Block::Table(table)));
+        table.rows[0].cells[0].blocks = vec![crate::para_block(Paragraph::with_text(
+            "cell",
+            CharProps::default(),
+        ))];
+        doc.body
+            .push(std::sync::Arc::new(crate::Block::Table(table)));
         let path = crate::Path(vec![1, 0, 0, 0]);
-        let cursor = Pos { story: StoryRef::Body, path: path.clone(), off: 4 };
-        let anchor = Pos { story: StoryRef::Body, path, off: 2 };
-        let w = doc.ime_surrounding(&cursor, &anchor, MAX_IME_TEXT_BYTES).expect("the cell text");
+        let cursor = Pos {
+            story: StoryRef::Body,
+            path: path.clone(),
+            off: 4,
+        };
+        let anchor = Pos {
+            story: StoryRef::Body,
+            path,
+            off: 2,
+        };
+        let w = doc
+            .ime_surrounding(&cursor, &anchor, MAX_IME_TEXT_BYTES)
+            .expect("the cell text");
         assert_eq!(w.text, "cell");
         assert_eq!(w.cursor, 4);
         assert_eq!(w.anchor, 2);
@@ -695,18 +861,33 @@ mod tests {
         use crate::control::{ContentControl, ControlKind};
         let mut p = Paragraph::new();
         p.text = format!("pre{OBJ}Ada{OBJ}X");
-        p.runs = vec![Run { len: p.text.len(), props: CharProps::default() }];
+        p.runs = vec![Run {
+            len: p.text.len(),
+            props: CharProps::default(),
+        }];
         let mut ctl = ContentControl::new(ControlKind::RichText);
         ctl.placeholder_text = "Enter name".into();
-        p.objects.push(InlineObject::ControlStart { control: Box::new(ctl) });
+        p.objects.push(InlineObject::ControlStart {
+            control: Box::new(ctl),
+        });
         p.objects.push(InlineObject::ControlEnd);
         let mut doc = Document::new();
         doc.body = vec![std::sync::Arc::new(crate::Block::Para(p))];
         // Stored positions are UTF-8 byte offsets; each OBJ marker occupies three bytes.
         let cursor = Pos::body(0, 9);
-        let del = doc.ime_delete_surrounding(&cursor, &cursor, 3, 1, DeleteUnit::Bytes).expect("a deletion");
-        assert_eq!(del.before, Some(6..9), "the control-start marker and `pre` stay outside");
-        assert_eq!(del.after, Some(12..13), "the control-end marker stays outside; only `X` goes");
+        let del = doc
+            .ime_delete_surrounding(&cursor, &cursor, 3, 1, DeleteUnit::Bytes)
+            .expect("a deletion");
+        assert_eq!(
+            del.before,
+            Some(6..9),
+            "the control-start marker and `pre` stay outside"
+        );
+        assert_eq!(
+            del.after,
+            Some(12..13),
+            "the control-end marker stays outside; only `X` goes"
+        );
         assert_eq!((del.anchor, del.focus), (9, 9));
     }
 }

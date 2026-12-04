@@ -59,8 +59,15 @@ static NONE: MailMerge = MailMerge {
 };
 
 /// Preview Results and the record it shows: Word takes no undo step for them, and Undo and Redo leave them as they are.
-pub(crate) const PREVIEW_IDS: [&str; 7] =
-    ["mailings.preview", "mailings.next", "mailings.previous", "mailings.first", "mailings.last", "mailings.goToRecord", "mailings.findRecipient"];
+pub(crate) const PREVIEW_IDS: [&str; 7] = [
+    "mailings.preview",
+    "mailings.next",
+    "mailings.previous",
+    "mailings.first",
+    "mailings.last",
+    "mailings.goToRecord",
+    "mailings.findRecipient",
+];
 
 /// What Preview Results shows, for [`keep_preview`].
 pub(crate) fn preview_of(s: &Session) -> (bool, u32) {
@@ -70,7 +77,9 @@ pub(crate) fn preview_of(s: &Session) -> (bool, u32) {
 /// Puts back what Preview Results showed after Undo or Redo swapped the document in, so the snapshots' own preview does not
 /// come back with them. A restored document with no recipients keeps none.
 pub(crate) fn keep_preview(s: &mut Session, (preview, record): (bool, u32)) {
-    let Some(m) = s.doc.settings.mail_merge.as_mut() else { return };
+    let Some(m) = s.doc.settings.mail_merge.as_mut() else {
+        return;
+    };
     let preview = preview && !m.active.is_empty();
     let record = record.min(m.active.len().saturating_sub(1) as u32);
     if (m.preview, m.record) != (preview, record) {
@@ -86,23 +95,39 @@ pub(crate) fn mm(s: &Session) -> &MailMerge {
 
 /// The document's merge, made when it has none.
 fn mm_mut(s: &mut Session) -> &mut MailMerge {
-    s.doc.settings.mail_merge.get_or_insert_with(Default::default)
+    s.doc
+        .settings
+        .mail_merge
+        .get_or_insert_with(Default::default)
 }
 
 /// Drops a merge that holds nothing, so a document that never merged saves as before.
 fn tidy(s: &mut Session) {
-    if s.doc.settings.mail_merge.as_ref().is_some_and(MailMerge::is_empty) {
+    if s.doc
+        .settings
+        .mail_merge
+        .as_ref()
+        .is_some_and(MailMerge::is_empty)
+    {
         s.doc.settings.mail_merge = None;
     }
 }
 
 fn has_recipients(s: &Session) -> Option<&'static str> {
-    if mm(s).active.is_empty() { Some("select recipients first") } else { None }
+    if mm(s).active.is_empty() {
+        Some("select recipients first")
+    } else {
+        None
+    }
 }
 
 /// Edit Recipient List needs a list to edit (fields, even with no entries yet).
 fn has_list(s: &Session) -> Option<&'static str> {
-    if mm(s).has_list() { None } else { Some("select recipients first") }
+    if mm(s).has_list() {
+        None
+    } else {
+        Some("select recipients first")
+    }
 }
 
 /// The kind of merge Start Mail Merge set: `normal` for none.
@@ -131,16 +156,47 @@ fn list(s: &Session) -> Value {
     })
 }
 
+/// `mailings.duplicates`: Find Duplicates' groups, each the record numbers (1 = the first of `records`) of records whose values
+/// are equal in every field, compared with surrounding spaces trimmed and case ignored. Groups go in the order of their first
+/// record, and a record that has no copy is in none.
+fn duplicates(records: &[Vec<String>]) -> Vec<Vec<u32>> {
+    let mut groups: Vec<Vec<u32>> = Vec::new();
+    let mut seen: std::collections::HashMap<Vec<String>, usize> = std::collections::HashMap::new();
+    let width = records.iter().map(Vec::len).max().unwrap_or(0);
+    for (i, r) in records.iter().enumerate() {
+        let key: Vec<String> = (0..width)
+            .map(|c| r.get(c).map_or("", |v| v.trim()).to_lowercase())
+            .collect();
+        let at = *seen.entry(key).or_insert_with(|| {
+            groups.push(Vec::new());
+            groups.len() - 1
+        });
+        groups[at].push(i as u32 + 1);
+    }
+    groups.retain(|g| g.len() > 1);
+    groups
+}
+
 /// The kinds of document Start Mail Merge makes. `normal` is an ordinary document again; only
 /// `directory` changes how Finish & Merge joins the records (no page break between them).
-pub const MERGE_KINDS: [&str; 6] = ["letters", "emails", "envelopes", "labels", "directory", "normal"];
+pub const MERGE_KINDS: [&str; 6] = [
+    "letters",
+    "emails",
+    "envelopes",
+    "labels",
+    "directory",
+    "normal",
+];
 
 /// Edited records keep the list's filter and sort (rules on removed fields drop); the ticks follow the records they were on
 /// when the list keeps its length, else go.
 fn edit_recipients(s: &mut Session, v: &Value) -> CmdResult {
     if v.get("rows").and_then(Value::as_array).is_some() {
         let before = mm(s).clone();
-        recipients(s, &json!({"rows": v.get("rows"), "fields": v.get("fields"), "name": v.get("name")}))?;
+        recipients(
+            s,
+            &json!({"rows": v.get("rows"), "fields": v.get("fields"), "name": v.get("name")}),
+        )?;
         let m = mm_mut(s);
         if !v.get("name").is_some_and(Value::is_string) {
             m.source = before.source;
@@ -152,9 +208,17 @@ fn edit_recipients(s: &mut Session, v: &Value) -> CmdResult {
     }
     if let Some(ticks) = v.get("include").and_then(Value::as_array) {
         let n = mm(s).records.len();
-        mm_mut(s).excluded = (0..n.min(ticks.len())).filter(|i| ticks[*i] == json!(false)).map(|i| i as u32).collect();
+        mm_mut(s).excluded = (0..n.min(ticks.len()))
+            .filter(|i| ticks[*i] == json!(false))
+            .map(|i| i as u32)
+            .collect();
     } else if let Some(out) = v.get("exclude").and_then(Value::as_array) {
-        mm_mut(s).excluded = out.iter().filter_map(Value::as_u64).filter(|n| *n >= 1).map(|n| (n - 1) as u32).collect();
+        mm_mut(s).excluded = out
+            .iter()
+            .filter_map(Value::as_u64)
+            .filter(|n| *n >= 1)
+            .map(|n| (n - 1) as u32)
+            .collect();
     }
     let m = mm_mut(s);
     m.reselect();
@@ -171,7 +235,9 @@ fn match_fields(s: &mut Session, v: &Value) -> CmdResult {
         for (k, col) in map {
             let col = col.as_str().map(str::trim).unwrap_or("");
             if !col.is_empty() && !fields.iter().any(|f| f == col) {
-                return Err(CmdError::Params(format!("no field named `{col}` in the recipient list")));
+                return Err(CmdError::Params(format!(
+                    "no field named `{col}` in the recipient list"
+                )));
             }
             out.insert(k.clone(), col.to_string());
         }
@@ -193,7 +259,11 @@ fn make_document(s: &mut Session, v: &Value) -> CmdResult {
         "labels" => labels::label_document(s, v)?,
         "envelope" => labels::envelope_document(s, v)?,
         "errors" => (errors_report(s), json!({})),
-        other => return Err(CmdError::Params(format!("`of` must be merge, labels, envelope or errors, not `{other}`"))),
+        other => {
+            return Err(CmdError::Params(format!(
+                "`of` must be merge, labels, envelope or errors, not `{other}`"
+            )));
+        }
     };
     // The JSON file form's writer: a compact writer of its own here would add a second copy of the whole model's serialiser
     // to the .wasm (about 250 KB). The app's open reads either.
@@ -204,7 +274,10 @@ fn make_document(s: &mut Session, v: &Value) -> CmdResult {
 
 /// The merge fields that name a column the list does not have.
 fn unknown_fields(s: &Session) -> Vec<String> {
-    merge_fields(&s.doc).into_iter().filter(|f| mm(s).column(f).is_none()).collect()
+    merge_fields(&s.doc)
+        .into_iter()
+        .filter(|f| mm(s).column(f).is_none())
+        .collect()
 }
 
 /// Check for Errors' report (Simulate the merge and report errors in a new document): a heading and one line per merge field
@@ -215,7 +288,10 @@ fn errors_report(s: &Session) -> Document {
     h.props.align = Some(Align::Left);
     d.body = std::iter::once(para_block(h))
         .chain(unknown_fields(s).into_iter().map(|f| {
-            para_block(Paragraph::with_text(&format!("The merge field «{f}» names a column the recipient list does not have."), CharProps::default()))
+            para_block(Paragraph::with_text(
+                &format!("The merge field «{f}» names a column the recipient list does not have."),
+                CharProps::default(),
+            ))
         }))
         .collect();
     d.ensure_nonempty();
@@ -265,6 +341,13 @@ pub fn specs() -> Vec<CommandSpec> {
         .params(r#"{"rows"?: [{field: value}] | [[value]], "fields"?: [string], "include"?: [bool] (a tick per record, in the list's order), "exclude"?: [n] (record numbers left out, 1 = the first)} (no params: the list as {headers, rows (every record), records (how many merge), rules, sort})"#)
         .key(super::non_mac("Alt+Shift+E"))
         .when(has_list),
+        CommandSpec::new("mailings.duplicates", "Find Duplicates", "Mailings › Start Mail Merge › Edit Recipient List", |s, v| {
+            let given: Option<Vec<Vec<String>>> = v.get("records").map(|r| serde_json::from_value(r.clone())).transpose()
+                .map_err(|_| CmdError::Params("`records` must be rows of strings".into()))?;
+            Ok(json!({"groups": duplicates(given.as_deref().unwrap_or(&mm(s).records))}))
+        })
+        .params(r#"{"records"?: [[string]] (rows to look in, as a dialog holds them; default the list's)} → {"groups": [[n]]} (record numbers, 1 = the first, of records equal in every field with surrounding spaces trimmed and case ignored)"#)
+        .pure(),
         CommandSpec::new("mailings.filterRecipients", "Filter Recipients", "Mailings › Start Mail Merge › Edit Recipient List", |s, v| {
             let fields = mm(s).fields.clone();
             let filter = parse_rules(&fields, v.get("rules"))?;
@@ -396,12 +479,17 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("mailings.labels", "Labels", "Mailings › Create", labels).params(
             r#"{"text"?: string, "product"?: "letter-3x10|letter-2x10|letter-2x7|letter-2x5|letter-4x20|a4-3x7|a4-2x7|a4-3x8|a4-2x4", "label"?: {"w", "h", "across", "down", "top", "side", "vPitch", "hPitch", "page": {"w", "h"}} (a sheet by its sizes, points), "rows"?: n, "cols"?: n, "fromRecipients"?: bool (one label per selected recipient, continuing across sheets), "single"?: {"row": n, "col": n}}"#,
         ),
+        CommandSpec::new("mailings.labelFit", "Label Details", "Mailings › Create › Labels", |_, v| Ok(labels::label_fit(v.get("label").unwrap_or(&Value::Null))))
+            .params(r#"{"label": {"w", "h", "across", "down", "top", "side", "vPitch", "hPitch", "page": {"w", "h"}}} → {} when the labels fit the page, else {"field": "w|h|across|down|top|side|vPitch|hPitch|pageW|pageH", "reason": string}"#)
+            .pure(),
     ]
 }
 
 /// `code` from the dialog, which must be a `kind` field, or the bare field.
 fn field_code(v: &Value, kind: &str) -> Result<String, CmdError> {
-    let Some(code) = p::str(v, "code").map(str::trim).filter(|c| !c.is_empty()) else { return Ok(kind.into()) };
+    let Some(code) = p::str(v, "code").map(str::trim).filter(|c| !c.is_empty()) else {
+        return Ok(kind.into());
+    };
     let head = code.split_whitespace().next().unwrap_or("");
     if !head.eq_ignore_ascii_case(kind) {
         return Err(CmdError::Params(format!("`code` must be a {kind} field")));
@@ -410,7 +498,11 @@ fn field_code(v: &Value, kind: &str) -> Result<String, CmdError> {
 }
 
 fn quote(f: &str) -> String {
-    if f.contains(' ') { format!("\"{f}\"") } else { f.to_string() }
+    if f.contains(' ') {
+        format!("\"{f}\"")
+    } else {
+        f.to_string()
+    }
 }
 
 fn insert_field(s: &mut Session, instr: &str, placeholder: &str) -> CmdResult {

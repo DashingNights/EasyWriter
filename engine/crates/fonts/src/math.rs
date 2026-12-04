@@ -146,7 +146,11 @@ fn coverage(b: &[u8], at: usize) -> Vec<u32> {
             let n = u16_at(b, at + 2).unwrap_or(0) as usize;
             for i in 0..n {
                 let r = at + 4 + i * 6;
-                let (Some(s), Some(e), Some(idx)) = (u16_at(b, r), u16_at(b, r + 2), u16_at(b, r + 4)) else { break };
+                let (Some(s), Some(e), Some(idx)) =
+                    (u16_at(b, r), u16_at(b, r + 2), u16_at(b, r + 4))
+                else {
+                    break;
+                };
                 if e < s {
                     continue;
                 }
@@ -185,26 +189,42 @@ fn value_map(b: &[u8], at: usize) -> HashMap<u32, f32> {
     m
 }
 
-fn constructions(b: &[u8], variants: usize, cov_at: usize, count: usize, offsets_at: usize) -> HashMap<u32, Construction> {
+fn constructions(
+    b: &[u8],
+    variants: usize,
+    cov_at: usize,
+    count: usize,
+    offsets_at: usize,
+) -> HashMap<u32, Construction> {
     let mut m = HashMap::new();
-    let Some(cov) = sub(b, variants, cov_at) else { return m };
+    let Some(cov) = sub(b, variants, cov_at) else {
+        return m;
+    };
     let glyphs = coverage(b, cov);
     for (i, g) in glyphs.iter().enumerate().take(count) {
-        let Some(c) = sub(b, variants, offsets_at + i * 2) else { continue };
+        let Some(c) = sub(b, variants, offsets_at + i * 2) else {
+            continue;
+        };
         let mut con = Construction::default();
         let nv = u16_at(b, c + 2).unwrap_or(0) as usize;
         for k in 0..nv.min(256) {
             let r = c + 4 + k * 4;
-            let (Some(vg), Some(adv)) = (u16_at(b, r), u16_at(b, r + 2)) else { break };
+            let (Some(vg), Some(adv)) = (u16_at(b, r), u16_at(b, r + 2)) else {
+                break;
+            };
             con.variants.push((vg as u32, adv as f32));
         }
         if let Some(a) = sub(b, c, c) {
             let np = u16_at(b, a + 4).unwrap_or(0) as usize;
             for k in 0..np.min(64) {
                 let r = a + 6 + k * 10;
-                let (Some(pg), Some(s), Some(e), Some(full), Some(fl)) =
-                    (u16_at(b, r), u16_at(b, r + 2), u16_at(b, r + 4), u16_at(b, r + 6), u16_at(b, r + 8))
-                else {
+                let (Some(pg), Some(s), Some(e), Some(full), Some(fl)) = (
+                    u16_at(b, r),
+                    u16_at(b, r + 2),
+                    u16_at(b, r + 4),
+                    u16_at(b, r + 6),
+                    u16_at(b, r + 8),
+                ) else {
                     break;
                 };
                 con.parts.push(GlyphPart {
@@ -260,15 +280,25 @@ pub fn parse(b: &[u8]) -> Option<MathTable> {
 pub fn table(face: &FontFace) -> Option<Arc<MathTable>> {
     static CACHE: OnceLock<Mutex<HashMap<u32, Option<Arc<MathTable>>>>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(t) = cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&face.id()) {
+    if let Some(t) = cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&face.id())
+    {
         return t.clone();
     }
     let t = face
         .skrifa()
-        .and_then(|f| f.table_data(skrifa::raw::types::Tag::new(b"MATH")).map(|d| d.as_bytes().to_vec()))
+        .and_then(|f| {
+            f.table_data(skrifa::raw::types::Tag::new(b"MATH"))
+                .map(|d| d.as_bytes().to_vec())
+        })
         .and_then(|bytes| parse(&bytes))
         .map(Arc::new);
-    cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(face.id(), t.clone());
+    cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(face.id(), t.clone());
     t
 }
 
@@ -359,13 +389,19 @@ mod tests {
     use super::*;
 
     fn cached(family: &str) -> bool {
-        math_cache().lock().unwrap_or_else(|e| e.into_inner()).1.contains_key(family)
+        math_cache()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .1
+            .contains_key(family)
     }
 
     /// `font` (an sfnt) with a minimal valid `MATH` table added: enough for `parse` to accept.
     fn with_math_table(font: &[u8]) -> Vec<u8> {
         let n = u16::from_be_bytes([font[4], font[5]]) as usize;
-        let mut dir: Vec<[u8; 16]> = (0..n).map(|i| font[12 + i * 16..28 + i * 16].try_into().unwrap()).collect();
+        let mut dir: Vec<[u8; 16]> = (0..n)
+            .map(|i| font[12 + i * 16..28 + i * 16].try_into().unwrap())
+            .collect();
         let mut math = vec![0u8, 1, 0, 0, 0, 10, 0, 0, 0, 0];
         math.resize(10 + 8 + VALUE_COUNT * 4 + 2, 0);
         let data_start = 12 + (n + 1) * 16;
@@ -378,7 +414,10 @@ mod tests {
         entry[..4].copy_from_slice(b"MATH");
         entry[8..12].copy_from_slice(&(end as u32).to_be_bytes());
         entry[12..16].copy_from_slice(&(math.len() as u32).to_be_bytes());
-        let at = dir.iter().position(|e| e[..4] > entry[..4]).unwrap_or(dir.len());
+        let at = dir
+            .iter()
+            .position(|e| e[..4] > entry[..4])
+            .unwrap_or(dir.len());
         dir.insert(at, entry);
         let mut out = font[..12].to_vec();
         out[4..6].copy_from_slice(&((n + 1) as u16).to_be_bytes());
@@ -408,10 +447,17 @@ mod tests {
         let font = with_math_table(&renamed("SourceSans3-Regular.ttf", fam));
         db.install_font("ZzMathGen.ttf", &font).unwrap();
         let (face, table) = resolve_math(fam);
-        assert_eq!(face.family, fam, "a math font added after the first lookup must be used");
+        assert_eq!(
+            face.family, fam,
+            "a math font added after the first lookup must be used"
+        );
         assert!(table.is_some());
         db.remove_user_font(fam).unwrap();
-        assert_ne!(resolve_math(fam).0.family, fam, "a removed font must stop being used");
+        assert_ne!(
+            resolve_math(fam).0.family,
+            fam,
+            "a removed font must stop being used"
+        );
     }
 
     #[test]
@@ -419,7 +465,14 @@ mod tests {
         for i in 0..(MATH_CACHE_MAX + 50) {
             let _ = resolve_math(&format!("Zz Bound Probe {i}"));
         }
-        assert!(math_cache().lock().unwrap_or_else(|e| e.into_inner()).1.len() <= MATH_CACHE_MAX);
+        assert!(
+            math_cache()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .1
+                .len()
+                <= MATH_CACHE_MAX
+        );
         let long = "L".repeat(10_000);
         let _ = resolve_math(&long);
         assert!(!cached(&long), "absurdly long names must not be cached");
@@ -433,7 +486,9 @@ mod tests {
         b.resize(40, 0xff);
         let _ = parse(&b);
         for n in 0..64u8 {
-            let b: Vec<u8> = (0..300u32).map(|i| (i as u8).wrapping_mul(n).wrapping_add(7)).collect();
+            let b: Vec<u8> = (0..300u32)
+                .map(|i| (i as u8).wrapping_mul(n).wrapping_add(7))
+                .collect();
             let mut b = b;
             b[0] = 0;
             b[1] = 1;
@@ -451,7 +506,11 @@ mod tests {
             assert!(t.get(C::AxisHeight) > 0.0, "{}", face.family);
             assert!(t.get(C::FractionRuleThickness) > 0.0);
             let paren = face.glyph_for('(');
-            assert!(t.vert.get(&paren).is_some_and(|c| !c.variants.is_empty()), "paren variants in {}", face.family);
+            assert!(
+                t.vert.get(&paren).is_some_and(|c| !c.variants.is_empty()),
+                "paren variants in {}",
+                face.family
+            );
         }
     }
 }

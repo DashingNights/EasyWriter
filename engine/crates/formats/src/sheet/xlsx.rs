@@ -1,6 +1,7 @@
 use super::date::{DateKind, builtin_date, custom_date, iso_datetime, serial_date};
 use super::{
-    BTreeMap, Ev, Grid, HashMap, MAX_CELLS, MAX_COLS, MAX_ROWS, MAX_SHARED, MAX_SHEETS, MAX_XFS, Package, TextBudget, attr, push_capped, walk,
+    BTreeMap, Ev, Grid, HashMap, MAX_CELLS, MAX_COLS, MAX_ROWS, MAX_SHARED, MAX_SHEETS, MAX_XFS,
+    Package, TextBudget, attr, push_capped, walk,
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -24,7 +25,11 @@ pub(super) fn relationships(xml: &[u8], dir: &str) -> Vec<Rel> {
                 return;
             }
             let target = attr(e, b"Target").unwrap_or_default();
-            v.push(Rel { id: attr(e, b"Id").unwrap_or_default(), kind: attr(e, b"Type").unwrap_or_default(), target: join(dir, &target) });
+            v.push(Rel {
+                id: attr(e, b"Id").unwrap_or_default(),
+                kind: attr(e, b"Type").unwrap_or_default(),
+                target: join(dir, &target),
+            });
         }
     });
     v
@@ -32,7 +37,11 @@ pub(super) fn relationships(xml: &[u8], dir: &str) -> Vec<Rel> {
 
 /// A relative part name resolved against `dir` (`/` = package root).
 fn join(dir: &str, target: &str) -> String {
-    let mut parts: Vec<&str> = if target.starts_with('/') { Vec::new() } else { dir.split('/').filter(|p| !p.is_empty()).collect() };
+    let mut parts: Vec<&str> = if target.starts_with('/') {
+        Vec::new()
+    } else {
+        dir.split('/').filter(|p| !p.is_empty()).collect()
+    };
     for seg in target.split('/') {
         match seg {
             "" | "." => {}
@@ -71,14 +80,23 @@ struct Workbook {
 fn workbook(pkg: &mut Package<'_>) -> Result<Workbook, String> {
     let path = pkg.workbook_path().ok_or("the workbook part is missing")?;
     let xml = pkg.read(&path)?;
-    let rels = pkg.read(&rels_of(&path)).map(|r| relationships(&r, dir_of(&path))).unwrap_or_default();
+    let rels = pkg
+        .read(&rels_of(&path))
+        .map(|r| relationships(&r, dir_of(&path)))
+        .unwrap_or_default();
     let mut listed: Vec<(String, String)> = Vec::new();
     let mut date1904 = false;
     walk(&xml, |ev| {
         if let Ev::Start(e) = ev {
             match e.local_name().as_ref() {
-                b"sheet" if listed.len() < MAX_SHEETS => listed.push((attr(e, b"name").unwrap_or_default(), attr(e, b"id").unwrap_or_default())),
-                b"workbookPr" => date1904 = attr(e, b"date1904").is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true")),
+                b"sheet" if listed.len() < MAX_SHEETS => listed.push((
+                    attr(e, b"name").unwrap_or_default(),
+                    attr(e, b"id").unwrap_or_default(),
+                )),
+                b"workbookPr" => {
+                    date1904 = attr(e, b"date1904")
+                        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                }
                 _ => {}
             }
         }
@@ -87,12 +105,26 @@ fn workbook(pkg: &mut Package<'_>) -> Result<Workbook, String> {
         .into_iter()
         .filter_map(|(name, id)| {
             // Worksheets only: chart and dialog sheets hold no cells.
-            let r = rels.iter().find(|r| r.id == id && r.kind.ends_with("/worksheet"))?;
-            Some(SheetRef { name, path: r.target.clone() })
+            let r = rels
+                .iter()
+                .find(|r| r.id == id && r.kind.ends_with("/worksheet"))?;
+            Some(SheetRef {
+                name,
+                path: r.target.clone(),
+            })
         })
         .collect();
-    let part = |suffix: &str| rels.iter().find(|r| r.kind.ends_with(suffix)).map(|r| r.target.clone());
-    Ok(Workbook { sheets, date1904, shared: part("/sharedStrings"), styles: part("/styles") })
+    let part = |suffix: &str| {
+        rels.iter()
+            .find(|r| r.kind.ends_with(suffix))
+            .map(|r| r.target.clone())
+    };
+    Ok(Workbook {
+        sheets,
+        date1904,
+        shared: part("/sharedStrings"),
+        styles: part("/styles"),
+    })
 }
 
 pub(super) fn xlsx_sheets(pkg: &mut Package<'_>) -> Result<Vec<SheetRef>, String> {
@@ -149,13 +181,19 @@ fn cell_formats(xml: &[u8]) -> Vec<Option<DateKind>> {
                 }
             }
             b"cellXfs" => in_xfs = true,
-            b"xf" if in_xfs && xfs.len() < MAX_XFS => xfs.push(attr(e, b"numFmtId").and_then(|v| v.trim().parse().ok()).unwrap_or(0)),
+            b"xf" if in_xfs && xfs.len() < MAX_XFS => xfs.push(
+                attr(e, b"numFmtId")
+                    .and_then(|v| v.trim().parse().ok())
+                    .unwrap_or(0),
+            ),
             _ => {}
         },
         Ev::End(n) if n.as_slice() == b"cellXfs" => in_xfs = false,
         _ => {}
     });
-    xfs.into_iter().map(|id| custom.get(&id).copied().unwrap_or_else(|| builtin_date(id))).collect()
+    xfs.into_iter()
+        .map(|id| custom.get(&id).copied().unwrap_or_else(|| builtin_date(id)))
+        .collect()
 }
 
 /// A cell reference's 0-based column (`C5` → 2); `None` when it isn't one.
@@ -187,11 +225,23 @@ struct XCell {
 
 pub(super) fn xlsx_rows(pkg: &mut Package<'_>, path: &str) -> Result<Vec<Vec<String>>, String> {
     let wb = workbook(pkg)?;
-    let shared = match wb.shared.as_deref().or(pkg.has("xl/sharedStrings.xml").then_some("xl/sharedStrings.xml")).map(str::to_string) {
+    let shared = match wb
+        .shared
+        .as_deref()
+        .or(pkg
+            .has("xl/sharedStrings.xml")
+            .then_some("xl/sharedStrings.xml"))
+        .map(str::to_string)
+    {
         Some(p) => shared_strings(&pkg.read(&p)?),
         None => Vec::new(),
     };
-    let formats = match wb.styles.as_deref().or(pkg.has("xl/styles.xml").then_some("xl/styles.xml")).map(str::to_string) {
+    let formats = match wb
+        .styles
+        .as_deref()
+        .or(pkg.has("xl/styles.xml").then_some("xl/styles.xml"))
+        .map(str::to_string)
+    {
         Some(p) => cell_formats(&pkg.read(&p)?),
         None => Vec::new(),
     };
@@ -207,7 +257,9 @@ pub(super) fn xlsx_rows(pkg: &mut Package<'_>, path: &str) -> Result<Vec<Vec<Str
         Ev::Start(e) => match e.local_name().as_ref() {
             b"sheetData" => in_data = true,
             b"row" if in_data => {
-                row_no = attr(e, b"r").and_then(|v| v.trim().parse().ok()).unwrap_or(row_no.saturating_add(1));
+                row_no = attr(e, b"r")
+                    .and_then(|v| v.trim().parse().ok())
+                    .unwrap_or(row_no.saturating_add(1));
                 next_col = 0;
             }
             b"c" if in_data => {
@@ -217,8 +269,15 @@ pub(super) fn xlsx_rows(pkg: &mut Package<'_>, path: &str) -> Result<Vec<Vec<Str
                     None => next_col,
                 };
                 next_col = col.saturating_add(1);
-                let style = attr(e, b"s").and_then(|v| v.trim().parse().ok()).unwrap_or(0);
-                cell = Some(XCell { col, kind: attr(e, b"t").unwrap_or_default(), style, ..Default::default() });
+                let style = attr(e, b"s")
+                    .and_then(|v| v.trim().parse().ok())
+                    .unwrap_or(0);
+                cell = Some(XCell {
+                    col,
+                    kind: attr(e, b"t").unwrap_or_default(),
+                    style,
+                    ..Default::default()
+                });
             }
             b"v" => in_v = cell.is_some(),
             b"t" => in_is_t = cell.is_some(),
@@ -274,23 +333,43 @@ pub(super) fn xlsx_rows(pkg: &mut Package<'_>, path: &str) -> Result<Vec<Vec<Str
     Ok(grid.rows)
 }
 
-fn xlsx_value(c: &XCell, shared: &[String], formats: &[Option<DateKind>], date1904: bool) -> String {
+fn xlsx_value(
+    c: &XCell,
+    shared: &[String],
+    formats: &[Option<DateKind>],
+    date1904: bool,
+) -> String {
     let v = c.value.trim();
     let kind = c.kind.trim();
     if kind.eq_ignore_ascii_case("s") {
-        v.parse::<usize>().ok().and_then(|i| shared.get(i)).cloned().unwrap_or_default()
+        v.parse::<usize>()
+            .ok()
+            .and_then(|i| shared.get(i))
+            .cloned()
+            .unwrap_or_default()
     } else if kind.eq_ignore_ascii_case("inlineStr") {
-        if c.inline.is_empty() { c.value.clone() } else { c.inline.clone() }
+        if c.inline.is_empty() {
+            c.value.clone()
+        } else {
+            c.inline.clone()
+        }
     } else if kind.eq_ignore_ascii_case("str") || kind.eq_ignore_ascii_case("e") {
         c.value.clone()
     } else if kind.eq_ignore_ascii_case("b") {
-        if v == "1" || v.eq_ignore_ascii_case("true") { "TRUE" } else { "FALSE" }.into()
+        if v == "1" || v.eq_ignore_ascii_case("true") {
+            "TRUE"
+        } else {
+            "FALSE"
+        }
+        .into()
     } else if kind.eq_ignore_ascii_case("d") {
         iso_datetime(v).unwrap_or_else(|| v.to_string())
     } else if v.is_empty() {
         c.inline.clone()
     } else {
-        let Ok(x) = v.parse::<f64>() else { return v.to_string() };
+        let Ok(x) = v.parse::<f64>() else {
+            return v.to_string();
+        };
         match formats.get(c.style).copied().flatten() {
             Some(kind) => serial_date(x, date1904, kind).unwrap_or_else(|| number(x)),
             None => number(x),
@@ -309,5 +388,9 @@ pub(super) fn number(x: f64) -> String {
         return format!("{:.0}", x + 0.0);
     }
     let rounded: f64 = format!("{x:.14e}").parse().unwrap_or(x);
-    if rounded.abs() >= 1e15 || rounded.abs() < 1e-9 { format!("{rounded:E}") } else { rounded.to_string() }
+    if rounded.abs() >= 1e15 || rounded.abs() < 1e-9 {
+        format!("{rounded:E}")
+    } else {
+        rounded.to_string()
+    }
 }

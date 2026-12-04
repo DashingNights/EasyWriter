@@ -110,7 +110,10 @@ pub fn sheet_names(bytes: &[u8]) -> Result<Vec<String>, String> {
         return xls::sheet_names(bytes);
     }
     let mut pkg = Package::open(bytes)?;
-    match pkg.kind().ok_or("not an Excel or OpenDocument spreadsheet")? {
+    match pkg
+        .kind()
+        .ok_or("not an Excel or OpenDocument spreadsheet")?
+    {
         Kind::Xlsx => Ok(xlsx_sheets(&mut pkg)?.into_iter().map(|s| s.name).collect()),
         Kind::Ods => Ok(ods_read(&pkg.read("content.xml")?, None)?.0),
         Kind::Xls => xls::sheet_names(bytes),
@@ -124,7 +127,10 @@ pub fn read_rows(bytes: &[u8], pick: Pick<'_>) -> Result<(Vec<String>, Vec<Vec<S
         return xls::read_rows(bytes, pick);
     }
     let mut pkg = Package::open(bytes)?;
-    match pkg.kind().ok_or("not an Excel or OpenDocument spreadsheet")? {
+    match pkg
+        .kind()
+        .ok_or("not an Excel or OpenDocument spreadsheet")?
+    {
         Kind::Xlsx => {
             let sheets = xlsx_sheets(&mut pkg)?;
             let names: Vec<String> = sheets.iter().map(|s| s.name.clone()).collect();
@@ -182,7 +188,11 @@ fn resolve(names: &[String], pick: Pick<'_>) -> Result<usize, String> {
     }
     match pick {
         Pick::Index(i) if i < names.len() => Ok(i),
-        Pick::Index(i) => Err(format!("the workbook has {} sheets; there is no sheet {}", names.len(), i.saturating_add(1))),
+        Pick::Index(i) => Err(format!(
+            "the workbook has {} sheets; there is no sheet {}",
+            names.len(),
+            i.saturating_add(1)
+        )),
         Pick::Name(n) => names
             .iter()
             .position(|s| s == n)
@@ -201,7 +211,8 @@ struct Package<'a> {
 
 impl<'a> Package<'a> {
     fn open(bytes: &'a [u8]) -> Result<Self, String> {
-        let zip = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("not a valid spreadsheet package ({e})"))?;
+        let zip = zip::ZipArchive::new(Cursor::new(bytes))
+            .map_err(|e| format!("not a valid spreadsheet package ({e})"))?;
         Ok(Package { zip, total: 0 })
     }
 
@@ -211,12 +222,17 @@ impl<'a> Package<'a> {
 
     /// Inflate an entry, refusing ones (or a workbook) larger than the caps.
     fn read(&mut self, name: &str) -> Result<Vec<u8>, String> {
-        let f = self.zip.by_name(name).map_err(|_| format!("{name} is missing"))?;
+        let f = self
+            .zip
+            .by_name(name)
+            .map_err(|_| format!("{name} is missing"))?;
         if f.size() > MAX_ENTRY {
             return Err(format!("{name} is too large"));
         }
         let mut out = Vec::new();
-        f.take(MAX_ENTRY + 1).read_to_end(&mut out).map_err(|e| format!("{name}: {e}"))?;
+        f.take(MAX_ENTRY + 1)
+            .read_to_end(&mut out)
+            .map_err(|e| format!("{name}: {e}"))?;
         let len = out.len() as u64;
         self.total = self.total.saturating_add(len);
         if len > MAX_ENTRY || self.total > MAX_TOTAL {
@@ -231,7 +247,9 @@ impl<'a> Package<'a> {
         }
         if self.has("content.xml") {
             let ods = match self.read("mimetype") {
-                Ok(m) => String::from_utf8_lossy(&m).trim().starts_with("application/vnd.oasis.opendocument.spreadsheet"),
+                Ok(m) => String::from_utf8_lossy(&m)
+                    .trim()
+                    .starts_with("application/vnd.oasis.opendocument.spreadsheet"),
                 // No mimetype entry: only a package without a text document is taken as one.
                 Err(_) => !self.has("word/document.xml"),
             };
@@ -247,12 +265,16 @@ impl<'a> Package<'a> {
     fn workbook_path(&mut self) -> Option<String> {
         if let Ok(rels) = self.read("_rels/.rels") {
             for r in relationships(&rels, "") {
-                if r.kind.ends_with("/officeDocument") && r.target.to_ascii_lowercase().contains("workbook") && self.has(&r.target) {
+                if r.kind.ends_with("/officeDocument")
+                    && r.target.to_ascii_lowercase().contains("workbook")
+                    && self.has(&r.target)
+                {
                     return Some(r.target);
                 }
             }
         }
-        self.has("xl/workbook.xml").then(|| "xl/workbook.xml".to_string())
+        self.has("xl/workbook.xml")
+            .then(|| "xl/workbook.xml".to_string())
     }
 }
 
@@ -296,8 +318,12 @@ fn walk(xml: &[u8], mut f: impl FnMut(Ev<'_>)) {
                 }
                 depth = depth.saturating_sub(1);
             }
-            Ok(Event::Text(t)) if depth <= MAX_XML_DEPTH => f(Ev::Text(t.decode().map(|c| c.into_owned()).unwrap_or_default())),
-            Ok(Event::CData(t)) if depth <= MAX_XML_DEPTH => f(Ev::Text(String::from_utf8_lossy(&t).into_owned())),
+            Ok(Event::Text(t)) if depth <= MAX_XML_DEPTH => f(Ev::Text(
+                t.decode().map(|c| c.into_owned()).unwrap_or_default(),
+            )),
+            Ok(Event::CData(t)) if depth <= MAX_XML_DEPTH => {
+                f(Ev::Text(String::from_utf8_lossy(&t).into_owned()))
+            }
             Ok(Event::GeneralRef(g)) if depth <= MAX_XML_DEPTH => {
                 let s = match &g[..] {
                     b"amp" => "&".to_string(),
@@ -305,7 +331,12 @@ fn walk(xml: &[u8], mut f: impl FnMut(Ev<'_>)) {
                     b"gt" => ">".to_string(),
                     b"quot" => "\"".to_string(),
                     b"apos" => "'".to_string(),
-                    _ => g.resolve_char_ref().ok().flatten().map(|c| c.to_string()).unwrap_or_default(),
+                    _ => g
+                        .resolve_char_ref()
+                        .ok()
+                        .flatten()
+                        .map(|c| c.to_string())
+                        .unwrap_or_default(),
                 };
                 f(Ev::Text(s));
             }
@@ -317,9 +348,16 @@ fn walk(xml: &[u8], mut f: impl FnMut(Ev<'_>)) {
 
 /// An attribute's value by local name.
 fn attr(e: &BytesStart<'_>, name: &[u8]) -> Option<String> {
-    e.attributes().with_checks(false).flatten().take(64).find(|a| a.key.local_name().as_ref() == name).map(|a| {
-        a.normalized_value(XmlVersion::Explicit1_0).map(|c| c.into_owned()).unwrap_or_else(|_| String::from_utf8_lossy(&a.value).into_owned())
-    })
+    e.attributes()
+        .with_checks(false)
+        .flatten()
+        .take(64)
+        .find(|a| a.key.local_name().as_ref() == name)
+        .map(|a| {
+            a.normalized_value(XmlVersion::Explicit1_0)
+                .map(|c| c.into_owned())
+                .unwrap_or_else(|_| String::from_utf8_lossy(&a.value).into_owned())
+        })
 }
 
 /// `s` + `t`, keeping `s` at most [`MAX_CELL_CHARS`] characters.
@@ -368,7 +406,9 @@ impl Grid {
     fn refuse(&mut self) {
         if !self.refused {
             self.refused = true;
-            log::warn!("sheet: rows with more text than the {MAX_TEXT_BYTES} byte budget has left are left out of the recipient list");
+            log::warn!(
+                "sheet: rows with more text than the {MAX_TEXT_BYTES} byte budget has left are left out of the recipient list"
+            );
         }
     }
 
@@ -408,7 +448,8 @@ mod tests {
 
     fn zip(entries: &[(&str, &str)]) -> Vec<u8> {
         let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let o = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        let o = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
         for (name, body) in entries {
             z.start_file(*name, o).unwrap();
             z.write_all(body.as_bytes()).unwrap();
@@ -440,11 +481,15 @@ mod tests {
     fn xlsx_shared_strings_cannot_blow_up_memory() {
         let wb = r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>"#;
         let wb_rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/></Relationships>"#;
-        let sst =
-            format!(r#"<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>{}</t></si></sst>"#, "x".repeat(MAX_CELL_CHARS));
+        let sst = format!(
+            r#"<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>{}</t></si></sst>"#,
+            "x".repeat(MAX_CELL_CHARS)
+        );
         let mut sheet = String::from("<worksheet><sheetData>");
         for r in 1..=4_000 {
-            sheet.push_str(&format!(r#"<row r="{r}"><c r="A{r}" t="s"><v>0</v></c></row>"#));
+            sheet.push_str(&format!(
+                r#"<row r="{r}"><c r="A{r}" t="s"><v>0</v></c></row>"#
+            ));
         }
         sheet.push_str("</sheetData></worksheet>");
         let book = zip(&[
@@ -457,7 +502,11 @@ mod tests {
         let (_, rows) = read_rows(&book, Pick::Index(0)).unwrap();
         let total: usize = rows.iter().flatten().map(String::len).sum();
         assert!(total <= MAX_TEXT_BYTES, "{total} bytes of cell text");
-        assert!(rows.len() > 1_000, "the budget still keeps a real list: {}", rows.len());
+        assert!(
+            rows.len() > 1_000,
+            "the budget still keeps a real list: {}",
+            rows.len()
+        );
     }
 
     #[test]
@@ -470,14 +519,28 @@ mod tests {
         </sheetData><mergeCells count="1"><mergeCell ref="A4:B4"/></mergeCells></worksheet>"#;
         let book = xlsx(sheet);
         assert_eq!(detect(&book), Some(Kind::Xlsx));
-        assert_eq!(sheet_names(&book).unwrap(), ["People", "Notes"], "chart sheets aren't listed");
+        assert_eq!(
+            sheet_names(&book).unwrap(),
+            ["People", "Notes"],
+            "chart sheets aren't listed"
+        );
         let (names, rows) = read_rows(&book, Pick::Index(0)).unwrap();
         assert_eq!(names.len(), 2);
-        assert_eq!(rows.len(), 3, "blank rows (2, and 5 with nothing readable) are dropped: {rows:?}");
+        assert_eq!(
+            rows.len(),
+            3,
+            "blank rows (2, and 5 with nothing readable) are dropped: {rows:?}"
+        );
         assert_eq!(rows[0], ["Name", "Born", "", "Name", "Name"]);
-        assert_eq!(field_names(&rows[0]), ["Name", "Born", "Column 3", "Name 2", "Name 3"]);
+        assert_eq!(
+            field_names(&rows[0]),
+            ["Name", "Born", "Column 3", "Name 2", "Name 3"]
+        );
         assert_eq!(rows[1], ["Ada Lovelace", "2024-03-05", "", "0.3", "TRUE"]);
-        assert_eq!(rows[2], ["Alan", "1900-01-01", "12", "Alan!", "2024-03-05 12:00"]);
+        assert_eq!(
+            rows[2],
+            ["Alan", "1900-01-01", "12", "Alan!", "2024-03-05 12:00"]
+        );
         let (_, notes) = read_rows(&book, Pick::Name("notes")).unwrap();
         assert_eq!(notes, [["x"]]);
         assert!(read_rows(&book, Pick::Index(5)).is_err());
@@ -494,13 +557,19 @@ mod tests {
               <table:table-row table:number-rows-repeated="2"><table:table-cell office:value-type="string" table:number-columns-spanned="2"><text:p>Ada<text:s text:c="2"/>L</text:p><text:p>x</text:p><office:annotation><text:p>note</text:p></office:annotation></table:table-cell><table:covered-table-cell office:value-type="string"><text:p>hidden</text:p></table:covered-table-cell><table:table-cell office:value-type="float" office:value="3.50"><text:p>3,5</text:p></table:table-cell><table:table-cell office:value-type="date" office:date-value="2024-03-05T00:00:00"/><table:table-cell office:value-type="boolean" office:boolean-value="false"/><table:table-cell office:value-type="time" office:time-value="PT13H45M00S"/></table:table-row>
               <table:table-row table:number-rows-repeated="1048570"><table:table-cell table:number-columns-repeated="1024"/></table:table-row>
             </table:table></office:spreadsheet></office:body></office:document-content>"#;
-        let book = zip(&[("mimetype", "application/vnd.oasis.opendocument.spreadsheet"), ("content.xml", content)]);
+        let book = zip(&[
+            ("mimetype", "application/vnd.oasis.opendocument.spreadsheet"),
+            ("content.xml", content),
+        ]);
         assert_eq!(detect(&book), Some(Kind::Ods));
         assert_eq!(sheet_names(&book).unwrap(), ["First", "Guests"]);
         let (_, rows) = read_rows(&book, Pick::Name("Guests")).unwrap();
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[0], ["Name", "", "", "When", "Tag", "Tag"]);
-        assert_eq!(rows[1], ["Ada  L\nx", "", "3.5", "2024-03-05", "FALSE", "13:45"]);
+        assert_eq!(
+            rows[1],
+            ["Ada  L\nx", "", "3.5", "2024-03-05", "FALSE", "13:45"]
+        );
         assert_eq!(rows[1], rows[2]);
     }
 
@@ -511,15 +580,25 @@ mod tests {
         let content = format!(
             r#"<office:document-content xmlns:office="o" xmlns:table="t" xmlns:text="x"><office:body><office:spreadsheet><table:table table:name="S">{row}</table:table></office:spreadsheet></office:body></office:document-content>"#
         );
-        let book = zip(&[("mimetype", "application/vnd.oasis.opendocument.spreadsheet"), ("content.xml", &content)]);
+        let book = zip(&[
+            ("mimetype", "application/vnd.oasis.opendocument.spreadsheet"),
+            ("content.xml", &content),
+        ]);
         let (_, rows) = read_rows(&book, Pick::Index(0)).unwrap();
         assert!(rows.len() <= MAX_ROWS && rows.iter().all(|r| r.len() <= MAX_COLS));
         assert!(rows.iter().map(Vec::len).sum::<usize>() <= MAX_CELLS);
         // A zip bomb: a tiny entry that inflates past the entry cap is refused.
         let big = "<a>".to_string() + &"x".repeat((MAX_ENTRY + 10) as usize) + "</a>";
-        let bomb = zip(&[("mimetype", "application/vnd.oasis.opendocument.spreadsheet"), ("content.xml", &big)]);
+        let bomb = zip(&[
+            ("mimetype", "application/vnd.oasis.opendocument.spreadsheet"),
+            ("content.xml", &big),
+        ]);
         assert!(bomb.len() < 1 << 20, "the bomb is small: {}", bomb.len());
-        assert!(read_rows(&bomb, Pick::Index(0)).unwrap_err().contains("too large"));
+        assert!(
+            read_rows(&bomb, Pick::Index(0))
+                .unwrap_err()
+                .contains("too large")
+        );
         // Huge cell references, long strings and junk.
         let long = "y".repeat(MAX_CELL_CHARS + 50);
         let sheet = format!(
@@ -527,8 +606,20 @@ mod tests {
         );
         let (_, rows) = read_rows(&xlsx(&sheet), Pick::Index(0)).unwrap();
         assert_eq!(rows[0][0].chars().count(), MAX_CELL_CHARS);
-        assert_eq!(rows[0], [long[..MAX_CELL_CHARS].to_string(), String::new(), "1E308".to_string()]);
-        for junk in [&b""[..], b"PK\x03\x04junk", b"not a zip", &zip(&[("content.xml", "<<<")])] {
+        assert_eq!(
+            rows[0],
+            [
+                long[..MAX_CELL_CHARS].to_string(),
+                String::new(),
+                "1E308".to_string()
+            ]
+        );
+        for junk in [
+            &b""[..],
+            b"PK\x03\x04junk",
+            b"not a zip",
+            &zip(&[("content.xml", "<<<")]),
+        ] {
             let _ = sheet_names(junk);
             let _ = read_rows(junk, Pick::Index(0));
         }
@@ -541,14 +632,29 @@ mod tests {
         assert_eq!(custom_date("\"days\" 0.00"), None);
         assert_eq!(custom_date("General"), None);
         assert_eq!(custom_date("[Red]#,##0.00"), None);
-        assert_eq!(serial_date(61.0, false, DateKind::Date).as_deref(), Some("1900-03-01"));
-        assert_eq!(serial_date(0.0, true, DateKind::Date).as_deref(), Some("1904-01-01"));
-        assert_eq!(serial_date(0.75, false, DateKind::Time).as_deref(), Some("18:00"));
+        assert_eq!(
+            serial_date(61.0, false, DateKind::Date).as_deref(),
+            Some("1900-03-01")
+        );
+        assert_eq!(
+            serial_date(0.0, true, DateKind::Date).as_deref(),
+            Some("1904-01-01")
+        );
+        assert_eq!(
+            serial_date(0.75, false, DateKind::Time).as_deref(),
+            Some("18:00")
+        );
         assert_eq!(serial_date(-1.0, false, DateKind::Date), None);
         assert_eq!(number(1234567.0), "1234567");
         assert_eq!(number(0.1 + 0.2), "0.3");
-        assert_eq!(iso_datetime("2024-03-05T13:45:30-05:00").as_deref(), Some("2024-03-05 13:45:30"));
-        assert_eq!(iso_datetime("2024-03-5T13:45:00").as_deref(), Some("2024-03-05 13:45"));
+        assert_eq!(
+            iso_datetime("2024-03-05T13:45:30-05:00").as_deref(),
+            Some("2024-03-05 13:45:30")
+        );
+        assert_eq!(
+            iso_datetime("2024-03-5T13:45:00").as_deref(),
+            Some("2024-03-05 13:45")
+        );
         assert_eq!(iso_datetime("2024-3-1").as_deref(), Some("2024-03-01"));
         assert_eq!(iso_datetime("2024-03-05Z").as_deref(), Some("2024-03-05"));
     }
@@ -583,7 +689,10 @@ mod tests {
                     <table:table-cell office:value-type="time" office:time-value="14:30:00"/>
                 </table:table-row>
             </table:table></office:spreadsheet></office:body></office:document-content>"#;
-        let book = zip(&[("mimetype", "application/vnd.oasis.opendocument.spreadsheet"), ("content.xml", content)]);
+        let book = zip(&[
+            ("mimetype", "application/vnd.oasis.opendocument.spreadsheet"),
+            ("content.xml", content),
+        ]);
         let (_, rows) = read_rows(&book, Pick::Index(0)).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0], vec!["Hello", "0.15", "42", "14:30"]);
@@ -607,20 +716,41 @@ mod tests {
         let t = std::time::Instant::now();
         let names = field_names(&row);
         // Milliseconds; the old numbering ran past 6 minutes.
-        assert!(t.elapsed() < std::time::Duration::from_secs(10), "{:?}", t.elapsed());
+        assert!(
+            t.elapsed() < std::time::Duration::from_secs(10),
+            "{:?}",
+            t.elapsed()
+        );
         assert_eq!(names.len(), 5_000);
         assert_eq!(names[0], "Name");
         assert_eq!(names[4_999], "Name 5000");
         // Names a header already has stay collision-free, ignoring case.
-        let row: Vec<String> = ["Name", "Name 2", "Name", "name", "", "Column 5", "NAME 2"].iter().map(|s| s.to_string()).collect();
-        assert_eq!(field_names(&row), ["Name", "Name 2", "Name 3", "name 4", "Column 5", "Column 5 2", "NAME 2 2"]);
+        let row: Vec<String> = ["Name", "Name 2", "Name", "name", "", "Column 5", "NAME 2"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(
+            field_names(&row),
+            [
+                "Name",
+                "Name 2",
+                "Name 3",
+                "name 4",
+                "Column 5",
+                "Column 5 2",
+                "NAME 2 2"
+            ]
+        );
     }
 
     fn ods(rows: &str) -> Vec<u8> {
         let content = format!(
             r#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:spreadsheet><table:table table:name="Sheet1">{rows}</table:table></office:spreadsheet></office:body></office:document-content>"#
         );
-        zip(&[("mimetype", "application/vnd.oasis.opendocument.spreadsheet"), ("content.xml", &content)])
+        zip(&[
+            ("mimetype", "application/vnd.oasis.opendocument.spreadsheet"),
+            ("content.xml", &content),
+        ])
     }
 
     #[test]
@@ -642,10 +772,18 @@ mod tests {
         let book = ods(&format!(
             r#"<table:table-row><table:table-cell office:value-type="string" office:string-value="{wide}" table:number-columns-repeated="1000"/></table:table-row><table:table-row><table:table-cell><text:p>next</text:p></table:table-cell></table:table-row>"#
         ));
-        let ((_, rows), warned) = crate::test_log::warnings(|| read_rows(&book, Pick::Index(0)).unwrap());
+        let ((_, rows), warned) =
+            crate::test_log::warnings(|| read_rows(&book, Pick::Index(0)).unwrap());
         assert_eq!(rows, vec![vec!["next".to_string()]]);
         // The row left out is said to be (review of #3873).
-        assert_eq!(warned.iter().filter(|w| w.contains("are left out of the recipient list")).count(), 1, "{warned:?}");
+        assert_eq!(
+            warned
+                .iter()
+                .filter(|w| w.contains("are left out of the recipient list"))
+                .count(),
+            1,
+            "{warned:?}"
+        );
     }
 
     #[test]
@@ -654,11 +792,23 @@ mod tests {
         let over = format!(
             r#"<table:table-row><table:table-cell office:value-type="string" office:string-value="{wide}" table:number-columns-repeated="1000"/></table:table-row>"#
         );
-        let book = ods(&format!("{over}{over}{over}<table:table-row><table:table-cell><text:p>next</text:p></table:table-cell></table:table-row>"));
-        let ((_, rows), warned) = crate::test_log::warnings(|| read_rows(&book, Pick::Index(0)).unwrap());
+        let book = ods(&format!(
+            "{over}{over}{over}<table:table-row><table:table-cell><text:p>next</text:p></table:table-cell></table:table-row>"
+        ));
+        let ((_, rows), warned) =
+            crate::test_log::warnings(|| read_rows(&book, Pick::Index(0)).unwrap());
         assert_eq!(rows, vec![vec!["next".to_string()]]);
-        assert_eq!(warned.iter().filter(|w| w.contains("recipient list")).count(), 1, "one warning, not one per row: {warned:?}");
-        let book = ods("<table:table-row><table:table-cell><text:p>fine</text:p></table:table-cell></table:table-row>");
+        assert_eq!(
+            warned
+                .iter()
+                .filter(|w| w.contains("recipient list"))
+                .count(),
+            1,
+            "one warning, not one per row: {warned:?}"
+        );
+        let book = ods(
+            "<table:table-row><table:table-cell><text:p>fine</text:p></table:table-cell></table:table-row>",
+        );
         let (_, warned) = crate::test_log::warnings(|| read_rows(&book, Pick::Index(0)).unwrap());
         assert!(warned.is_empty(), "{warned:?}");
     }

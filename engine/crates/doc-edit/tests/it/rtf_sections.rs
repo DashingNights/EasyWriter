@@ -30,7 +30,10 @@ const RTF: &str = r"{\rtf1\ansi\ansicpg1252\deff0{\fonttbl{\f0 Times New Roman;}
 fn document_xml(docx: &[u8]) -> String {
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(docx)).unwrap();
     let mut xml = String::new();
-    zip.by_name("word/document.xml").unwrap().read_to_string(&mut xml).unwrap();
+    zip.by_name("word/document.xml")
+        .unwrap()
+        .read_to_string(&mut xml)
+        .unwrap();
     xml
 }
 
@@ -40,27 +43,55 @@ fn rtf_sections_convert_to_one_docx_section_each() {
     assert_eq!(doc.sections().len(), 4);
     let xml = document_xml(&io::save_bytes("sections.docx", &doc).unwrap());
     // One sectPr per section, in order.
-    let secs: Vec<&str> = xml.split("<w:sectPr").skip(1).map(|s| s.split("</w:sectPr>").next().unwrap_or("")).collect();
+    let secs: Vec<&str> = xml
+        .split("<w:sectPr")
+        .skip(1)
+        .map(|s| s.split("</w:sectPr>").next().unwrap_or(""))
+        .collect();
     assert_eq!(secs.len(), 4, "{xml}");
-    let orient: Vec<bool> = secs.iter().map(|s| s.contains(r#"w:orient="landscape""#)).collect();
+    let orient: Vec<bool> = secs
+        .iter()
+        .map(|s| s.contains(r#"w:orient="landscape""#))
+        .collect();
     assert_eq!(orient, [false, true, true, false]);
     // A4 both ways.
-    assert!(secs[0].contains(r#"w:w="11906""#) && secs[0].contains(r#"w:h="16838""#), "{}", secs[0]);
-    assert!(secs[1].contains(r#"w:w="16838""#) && secs[1].contains(r#"w:h="11906""#), "{}", secs[1]);
+    assert!(
+        secs[0].contains(r#"w:w="11906""#) && secs[0].contains(r#"w:h="16838""#),
+        "{}",
+        secs[0]
+    );
+    assert!(
+        secs[1].contains(r#"w:w="16838""#) && secs[1].contains(r#"w:h="11906""#),
+        "{}",
+        secs[1]
+    );
     // Section 3: continuous, two columns with a line between.
-    assert!(secs[2].contains(r#"<w:type w:val="continuous""#), "{}", secs[2]);
+    assert!(
+        secs[2].contains(r#"<w:type w:val="continuous""#),
+        "{}",
+        secs[2]
+    );
     assert!(secs[2].contains(r#"w:num="2""#), "{}", secs[2]);
     assert!(!secs[0].contains(r#"w:num="2""#) && !secs[3].contains(r#"w:num="2""#));
     // Numbering restarts at 1 in sections 2-4, not in 1.
     assert!(!secs[0].contains(r#"w:start="#), "{}", secs[0]);
     for s in &secs[1..] {
-        assert!(s.contains("<w:pgNumType") && s.contains(r#"w:start="1""#), "{s}");
+        assert!(
+            s.contains("<w:pgNumType") && s.contains(r#"w:start="1""#),
+            "{s}"
+        );
     }
     // Sections 1 and 2 have their own header and footer; 3 and 4 link to the previous.
     for s in &secs[..2] {
-        assert!(s.contains("<w:headerReference") && s.contains("<w:footerReference"), "{s}");
+        assert!(
+            s.contains("<w:headerReference") && s.contains("<w:footerReference"),
+            "{s}"
+        );
     }
     for s in &secs[2..] {
-        assert!(!s.contains("<w:headerReference") && !s.contains("<w:footerReference"), "{s}");
+        assert!(
+            !s.contains("<w:headerReference") && !s.contains("<w:footerReference"),
+            "{s}"
+        );
     }
 }

@@ -81,7 +81,8 @@ pub fn int(s: &str) -> Option<i64> {
         return Some(v);
     }
     let v: f64 = t.parse().ok()?;
-    v.is_finite().then(|| v.round().clamp(i64::MIN as f64, i64::MAX as f64) as i64)
+    v.is_finite()
+        .then(|| v.round().clamp(i64::MIN as f64, i64::MAX as f64) as i64)
 }
 
 pub fn u32_of(s: &str) -> Option<u32> {

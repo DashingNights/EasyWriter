@@ -1,18 +1,24 @@
 use super::bidi::{Dir, bidi_levels, visual_order};
-use ew_doc::para::TEXT_WRAP_BREAK;
 use super::builder::{Builder, left_out, overstrike};
-use super::chars::caps_char;
+use super::chars::{caps_char, lookup_family};
 use super::grid::{auto_space, snap_chars};
 use super::justify::hyphenation_points;
 use super::lines::break_lines;
-use super::model::{ClKind, Cluster, Dec, Enclosed, Glyph, Label, LabelRun, ParaEnv, RubyLayout, undrawable_bullet};
+use super::model::{
+    ClKind, Cluster, Dec, Enclosed, Glyph, Label, LabelRun, ParaEnv, RubyLayout, undrawable_bullet,
+};
 use super::proof::{ProofRun, is_list_item, proof_issues};
 use super::{
-    Arc, COLUMN_BREAK, CharProps, Document, FIELD_SHADING, InlineObject, LINE_BREAK, NoteKind, OBJ, PAGE_BREAK, PTabAlign, PTabBase, ParaLayout,
-    Paragraph, ResolvedChar, ResolvedPara, TabLeader, field_code_text, field_text_on, reference_link,
+    Arc, COLUMN_BREAK, CharProps, Document, FIELD_SHADING, InlineObject, LINE_BREAK, NoteKind, OBJ,
+    PAGE_BREAK, PTabAlign, PTabBase, ParaLayout, Paragraph, ResolvedChar, ResolvedPara, TabLeader,
+    field_code_text, field_text_on, reference_link,
 };
+use ew_doc::para::TEXT_WRAP_BREAK;
+use ew_doc::section::NumFormat;
+use ew_fonts::FaceRef;
 
 /// A run's formatting resolved in the paragraph's style and table.
+#[derive(Clone, Copy)]
 struct Resolver<'a> {
     doc: &'a Document,
     style: Option<&'a str>,
@@ -20,18 +26,66 @@ struct Resolver<'a> {
     /// Display for Review › Original: a run with a tracked formatting change draws in its formatting before the change.
     /// ponytail: runs only; paragraph, table and section changes still draw as changed (stage2/gaps.md open items).
     original: bool,
+    /// What every text size is drawn at, a share of its resolved size: a shrunk slide text body's font scale.
+    scale: Option<f32>,
 }
 
 impl Resolver<'_> {
     fn char(&self, c: &CharProps) -> Arc<ResolvedChar> {
-        if self.original
+        let mut rc = if self.original
             && let Some(ch) = &c.fmt_change
         {
-            let old = CharProps { link: c.link.clone(), ins: c.ins, del: c.del, fmt_change: c.fmt_change.clone(), ..ch.old.formatting() };
-            return Arc::new(self.doc.styles.resolve_char_in(self.style, self.table, &old));
+            let old = CharProps {
+                link: c.link.clone(),
+                ins: c.ins,
+                del: c.del,
+                fmt_change: c.fmt_change.clone(),
+                ..ch.old.formatting()
+            };
+            self.doc
+                .styles
+                .resolve_char_in(self.style, self.table, &old)
+        } else {
+            self.doc.styles.resolve_char_in(self.style, self.table, c)
+        };
+        if let Some(k) = self.scale {
+            rc.size *= k;
+            rc.size_cs *= k;
         }
-        Arc::new(self.doc.styles.resolve_char_in(self.style, self.table, c))
+        Arc::new(rc)
     }
+}
+
+/// One part per hundred thousand: the unit of DrawingML's font scale, line reduction and bullet size.
+const DRAWING_FULL: f32 = 100_000.0;
+
+/// PowerPoint's line is 1.2 times the tallest text size on it, times the paragraph's line spacing (basic.json: 24 pt at 100 % is
+/// 28.80 pt, 44 pt at 90 % is 47.52 pt).
+const POWERPOINT_LINE: f32 = 1.2;
+
+/// A `Multiple` line spacing of a paragraph in a box with DrawingML's text rules as the height PowerPoint gives each line:
+/// [`POWERPOINT_LINE`] times the paragraph's tallest drawn text size (its mark's when it has no runs), times the multiple, less
+/// the box's line reduction.
+fn powerpoint_line(
+    rp: &mut ResolvedPara,
+    p: &Paragraph,
+    res: &Resolver,
+    d: ew_doc::DrawingText,
+) {
+    let ew_doc::props::LineSpacing::Multiple(m) = rp.line_spacing else {
+        return;
+    };
+    let tallest = if p.runs.is_empty() {
+        res.char(&p.mark).size
+    } else {
+        p.runs
+            .iter()
+            .map(|r| res.char(&r.props).size)
+            .fold(0.0, f32::max)
+    };
+    let reduced = 1.0 - d.line_reduction as f32 / DRAWING_FULL;
+    rp.line_spacing =
+        ew_doc::props::LineSpacing::Exactly(POWERPOINT_LINE * tallest * m * reduced);
 }
 
 /// What is the same all through laying a paragraph out.
@@ -110,21 +164,36 @@ struct Shaped<'a> {
 }
 
 fn is_special(c: char) -> bool {
-    matches!(c, '\t' | LINE_BREAK | PAGE_BREAK | COLUMN_BREAK | OBJ | '\r' | TEXT_WRAP_BREAK)
+    matches!(
+        c,
+        '\t' | LINE_BREAK | PAGE_BREAK | COLUMN_BREAK | OBJ | '\r' | TEXT_WRAP_BREAK
+    )
 }
 
 /// The paragraph's formatting: its style's, the table's and the list level's indents.
 fn paragraph_props(p: &Paragraph, env: &ParaEnv) -> ResolvedPara {
     let doc = env.doc;
-    let mut rp = doc.styles.resolve_para_in(&p.props, env.table.map(|t| &t.para));
-    if let Some(spacing) = env.read_line_spacing.filter(|s| s.is_finite() && (1.0..=2.0).contains(s)) {
+    let mut rp = doc
+        .styles
+        .resolve_para_in(&p.props, env.table.map(|t| &t.para));
+    if let Some(spacing) = env
+        .read_line_spacing
+        .filter(|s| s.is_finite() && (1.0..=2.0).contains(s))
+    {
         rp.line_spacing = ew_doc::props::LineSpacing::Multiple(spacing);
     }
     // Indents in characters are measured in the paragraph mark's font size.
     if rp.indent_chars.iter().any(|c| *c != 0.0) {
-        rp.set_char_unit(doc.styles.resolve_char_in(p.props.style.as_deref(), env.table.map(|t| &t.chr), &p.mark).size);
+        rp.set_char_unit(
+            doc.styles
+                .resolve_char_in(p.props.style.as_deref(), env.table.map(|t| &t.chr), &p.mark)
+                .size,
+        );
     }
-    list_indents(&mut rp, p, env);
+    // A slide's paragraph keeps its own indents: its list's are never used, and a paragraph with no bullet keeps its style's.
+    if env.drawing.is_none() {
+        list_indents(&mut rp, p, env);
+    }
     rp
 }
 
@@ -149,11 +218,18 @@ fn joined_props(mut rp: ResolvedPara, env: &ParaEnv) -> (ResolvedPara, Option<Ar
 /// the style giving the list (or one based on it) does (`indents_over_list`). A paragraph
 /// that switches its style's list off (`num: 0`) drops the styles' indents, as Word does.
 fn list_indents(rp: &mut ResolvedPara, p: &Paragraph, env: &ParaEnv) {
-    let own_left = p.props.indent_left.is_some() || p.props.indent_left_chars.is_some_and(|c| c != 0.0);
-    let own_first = p.props.indent_first.is_some() || p.props.indent_first_chars.is_some_and(|c| c != 0.0);
+    let own_left =
+        p.props.indent_left.is_some() || p.props.indent_left_chars.is_some_and(|c| c != 0.0);
+    let own_first =
+        p.props.indent_first.is_some() || p.props.indent_first_chars.is_some_and(|c| c != 0.0);
     if let Some((_, lvl)) = &env.label {
-        let (style_left, style_first) =
-            if p.props.numbering.is_some() { (false, false) } else { env.doc.styles.indents_over_list(p.props.style.as_deref().unwrap_or("Normal")) };
+        let (style_left, style_first) = if p.props.numbering.is_some() {
+            (false, false)
+        } else {
+            env.doc
+                .styles
+                .indents_over_list(p.props.style.as_deref().unwrap_or("Normal"))
+        };
         if !own_left && !style_left {
             rp.indent_left = lvl.indent;
         }
@@ -175,7 +251,12 @@ fn drop_cap_char(p: &Paragraph, rp: &ResolvedPara) -> Option<char> {
     (rp.drop_cap > 0)
         .then(|| p.text.chars().next())
         .flatten()
-        .filter(|c| !matches!(*c, '\t' | LINE_BREAK | PAGE_BREAK | COLUMN_BREAK | OBJ | '\r' | ' ' | TEXT_WRAP_BREAK))
+        .filter(|c| {
+            !matches!(
+                *c,
+                '\t' | LINE_BREAK | PAGE_BREAK | COLUMN_BREAK | OBJ | '\r' | ' ' | TEXT_WRAP_BREAK
+            )
+        })
         .filter(|c| p.text.len() > c.len_utf8())
 }
 
@@ -226,16 +307,56 @@ impl<'a> Shaped<'a> {
     fn run(&mut self, cx: &Cx, range: std::ops::Range<usize>, props: &CharProps) {
         let rc = cx.res.char(props);
         self.runs.push(ProofRun::of(range.clone(), &rc));
-        let Some(text) = cx.p.text.get(range.clone()) else { return };
-        if left_out(cx.env.doc, &rc, self.b.env.show_hidden, &self.b.env.hide_deleted) {
+        let Some(text) = cx.p.text.get(range.clone()) else {
+            return;
+        };
+        if left_out(
+            cx.env.doc,
+            &rc,
+            self.b.env.show_hidden,
+            &self.b.env.hide_deleted,
+        ) {
             self.left_out_run(cx, &rc, &range, text);
+        } else if let Some(old) = self.old_box_at_end(cx, &range, props) {
+            // The old half of a box pair takes no room outside Original; the new half shows the change.
+            if old > range.start {
+                self.visible_run(
+                    cx,
+                    (&rc, props),
+                    &(range.start..old),
+                    &text[..old - range.start],
+                );
+            }
+            self.left_out_run(cx, &rc, &(old..range.end), &text[old - range.start..]);
         } else {
             self.visible_run(cx, (&rc, props), &range, text);
         }
     }
 
+    /// Where the old half of a box pair (`Paragraph::box_replacement`) sits when it ends this run, except in Original, which
+    /// leaves the insertions out instead. Only a deleted run that ends in an object gets past the first checks, so a paragraph
+    /// with no pair lays out as before.
+    fn old_box_at_end(
+        &self,
+        cx: &Cx,
+        range: &std::ops::Range<usize>,
+        props: &CharProps,
+    ) -> Option<usize> {
+        if props.del.is_none() || self.b.env.hide_deleted.inserted {
+            return None;
+        }
+        let old = range.end.checked_sub(OBJ.len_utf8())?;
+        (old >= range.start && cx.p.box_replacement(old).is_some()).then_some(old)
+    }
+
     /// A run left out of the layout: markers for its characters, so offsets stay.
-    fn left_out_run(&mut self, cx: &Cx, rc: &Arc<ResolvedChar>, range: &std::ops::Range<usize>, text: &str) {
+    fn left_out_run(
+        &mut self,
+        cx: &Cx,
+        rc: &Arc<ResolvedChar>,
+        range: &std::ops::Range<usize>,
+        text: &str,
+    ) {
         match self.left.last_mut() {
             Some(last) if last.end == range.start => last.end = range.end,
             _ => self.left.push(range.clone()),
@@ -244,7 +365,11 @@ impl<'a> Shaped<'a> {
         let g = self.b.glyphs.len() as u32;
         // Word still prints the note of a hidden reference mark (and numbers it); a deleted
         // reference is gone from the final text, note and all.
-        let keeps_notes = !self.b.env.hide_deleted.hides_change(cx.env.doc, rc.ins, rc.del);
+        let keeps_notes = !self
+            .b
+            .env
+            .hide_deleted
+            .hides_change(cx.env.doc, rc.ins, rc.del);
         for (i, c) in text.char_indices() {
             let mut note = None;
             if c == OBJ {
@@ -258,13 +383,24 @@ impl<'a> Shaped<'a> {
             if let Some(id) = note {
                 self.notes.push((self.b.clusters.len(), id));
             }
-            let slot = Slot { start: range.start + i, end: range.start + i + c.len_utf8(), style: si, g };
+            let slot = Slot {
+                start: range.start + i,
+                end: range.start + i + c.len_utf8(),
+                style: si,
+                g,
+            };
             self.push(slot, ClKind::Marker, 0.0, 0.0);
         }
     }
 
     /// A run shown: its text, with the breaks and objects in it as clusters of their own.
-    fn visible_run(&mut self, cx: &Cx, (rc, props): (&Arc<ResolvedChar>, &CharProps), range: &std::ops::Range<usize>, text: &str) {
+    fn visible_run(
+        &mut self,
+        cx: &Cx,
+        (rc, props): (&Arc<ResolvedChar>, &CharProps),
+        range: &std::ops::Range<usize>,
+        text: &str,
+    ) {
         if self.east_asian_run(cx, rc, range, text) {
             return;
         }
@@ -278,7 +414,12 @@ impl<'a> Shaped<'a> {
             }
             seg = i + c.len_utf8();
             let style = self.b.style(rc, None, false);
-            let slot = Slot { start: range.start + i, end: range.start + i + c.len_utf8(), style, g: self.b.glyphs.len() as u32 };
+            let slot = Slot {
+                start: range.start + i,
+                end: range.start + i + c.len_utf8(),
+                style,
+                g: self.b.glyphs.len() as u32,
+            };
             self.special(cx, c, slot, (rc, props));
         }
         if let Some(s) = text.get(seg..) {
@@ -288,30 +429,59 @@ impl<'a> Shaped<'a> {
 
     /// EasyWriter engine-gaps-rest: a run of plain text in Two Lines in One or Horizontal in Vertical, laid out as one unit
     /// (`east_asian`) → whether it was. A run holding tabs, breaks or objects, or the drop cap's letter, lays out as text.
-    fn east_asian_run(&mut self, cx: &Cx, rc: &Arc<ResolvedChar>, range: &std::ops::Range<usize>, text: &str) -> bool {
-        let Some(l) = rc.east_asian_layout.as_ref() else { return false };
+    fn east_asian_run(
+        &mut self,
+        cx: &Cx,
+        rc: &Arc<ResolvedChar>,
+        range: &std::ops::Range<usize>,
+        text: &str,
+    ) -> bool {
+        let Some(l) = rc.east_asian_layout.as_ref() else {
+            return false;
+        };
         let (combine, vert) = (l.combine == Some(true), l.vert == Some(true));
-        if !(combine || vert) || text.is_empty() || text.chars().any(is_special) || (range.start == 0 && cx.drop_first.is_some()) {
+        if !(combine || vert)
+            || text.is_empty()
+            || text.chars().any(is_special)
+            || (range.start == 0 && cx.drop_first.is_some())
+        {
             return false;
         }
         let span = (range.start, range.end);
-        let run = if combine { self.b.two_lines(text, span, rc, l.combine_brackets) } else { self.b.horizontal_in_vertical(text, span, rc, l.vert_compress == Some(true)) };
+        let run = if combine {
+            self.b.two_lines(text, span, rc, l.combine_brackets)
+        } else {
+            self.b
+                .horizontal_in_vertical(text, span, rc, l.vert_compress == Some(true))
+        };
         self.ea_runs.push(run);
         true
     }
 
     /// Drop cap: the first character, sized so its capital spans `lines` lines. Returns how much
     /// of the run's text it took.
-    fn drop_cap_letter(&mut self, cx: &Cx, rc: &Arc<ResolvedChar>, text: &str, start: usize) -> usize {
+    fn drop_cap_letter(
+        &mut self,
+        cx: &Cx,
+        rc: &Arc<ResolvedChar>,
+        text: &str,
+        start: usize,
+    ) -> usize {
         let rp = cx.rp;
-        let Some(c) = cx.drop_first.filter(|_| start == 0) else { return 0 };
-        let Some(first) = text.get(..c.len_utf8()) else { return 0 };
+        let Some(c) = cx.drop_first.filter(|_| start == 0) else {
+            return 0;
+        };
+        let Some(first) = text.get(..c.len_utf8()) else {
+            return 0;
+        };
         let line_h = (rc.size * 1.2).max(1.0);
         let lines = rp.drop_cap as f32;
         // Capital height is ~0.7 em: the letter's cap spans from line 1's caps to line N's baseline.
         let mut big = (**rc).clone();
         // `clamp` would panic here when the text itself is larger than 1000 pt.
-        big.size = (((lines - 1.0) * line_h + rc.size * 0.7) / 0.7).min(1000.0).max(rc.size);
+        big.size = (((lines - 1.0) * line_h + rc.size * 0.7) / 0.7)
+            .min(1000.0)
+            .max(rc.size);
         // EasyWriter: a letter already larger than the paragraph's text keeps its size, as Word writes it (the Word fixture's
         // 3-line T at 64.5 pt beside 12 pt text, 30.84 pt wide, and its 10-line T at 245.5 pt, 117.5 pt wide, Word pages 97
         // and 98). Its lowering is Word's frame paragraph's own: the letter hangs from line N's baseline.
@@ -325,10 +495,19 @@ impl<'a> Shaped<'a> {
         }
         let before = self.b.clusters.len();
         self.b.shape(first, 0, &Arc::new(big), None);
-        let w: f32 = self.b.clusters.get(before..).map(|c| c.iter().map(|c| c.adv).sum()).unwrap_or(0.0);
+        let w: f32 = self
+            .b
+            .clusters
+            .get(before..)
+            .map(|c| c.iter().map(|c| c.adv).sum())
+            .unwrap_or(0.0);
         // Dropped: the first lines step aside by the letter and its distance from the text.
         // In margin: they keep their indent and the letter hangs left of them.
-        let indent = if rp.drop_cap_margin { 0.0 } else { w + rp.drop_cap_distance };
+        let indent = if rp.drop_cap_margin {
+            0.0
+        } else {
+            w + rp.drop_cap_distance
+        };
         self.drop_cap = Some((self.b.clusters.len() - before, rp.drop_cap, indent));
         self.drop_cap_w = w;
         // The letter hangs beside the text; lines flow at the indent `break_lines` adds.
@@ -339,7 +518,13 @@ impl<'a> Shaped<'a> {
     }
 
     /// The cluster for the special character `c` (a tab, a break or an object).
-    fn special(&mut self, cx: &Cx, c: char, slot: Slot, (rc, props): (&Arc<ResolvedChar>, &CharProps)) {
+    fn special(
+        &mut self,
+        cx: &Cx,
+        c: char,
+        slot: Slot,
+        (rc, props): (&Arc<ResolvedChar>, &CharProps),
+    ) {
         match c {
             '\t' => self.push(slot, ClKind::Tab, 0.0, 0.0),
             LINE_BREAK | '\r' | TEXT_WRAP_BREAK => self.push(slot, ClKind::LineBreak, 0.0, 0.0),
@@ -356,7 +541,13 @@ impl<'a> Shaped<'a> {
     }
 
     /// The cluster for the object `k`.
-    fn object(&mut self, cx: &Cx, k: usize, slot: Slot, (rc, props): (&Arc<ResolvedChar>, &CharProps)) {
+    fn object(
+        &mut self,
+        cx: &Cx,
+        k: usize,
+        slot: Slot,
+        (rc, props): (&Arc<ResolvedChar>, &CharProps),
+    ) {
         let Some(o) = cx.p.objects.get(k) else {
             self.bare_marker(slot);
             return;
@@ -364,13 +555,30 @@ impl<'a> Shaped<'a> {
         match o {
             _ if o.is_drawing() => self.drawing(cx, (k, o), slot),
             InlineObject::Field { .. } => self.field(cx, (k, o), slot, rc),
-            InlineObject::NoteRef { kind, id, custom } => self.note_ref(cx, (*kind, *id, custom), slot, rc),
-            InlineObject::Equation { linear, display, math } => self.equation(cx, k, slot, rc, (linear, *display, math)),
+            InlineObject::NoteRef { kind, id, custom } => {
+                self.note_ref(cx, (*kind, *id, custom), slot, rc)
+            }
+            InlineObject::Equation {
+                linear,
+                display,
+                math,
+            } => self.equation(cx, k, slot, rc, (linear, *display, math)),
             // A note separator's line: a short one, or one across the column.
             _ if o.as_note_separator().is_some() => {
                 let cont = o.as_note_separator() == Some(true);
-                let maxw = (cx.env.width - cx.rp.indent_left.max(0.0) - cx.rp.indent_right.max(0.0)).max(1.0);
-                self.push(slot, ClKind::Object(k), if cont { maxw } else { crate::NOTE_SEP_W.min(maxw) }, 0.0);
+                let maxw =
+                    (cx.env.width - cx.rp.indent_left.max(0.0) - cx.rp.indent_right.max(0.0))
+                        .max(1.0);
+                self.push(
+                    slot,
+                    ClKind::Object(k),
+                    if cont {
+                        maxw
+                    } else {
+                        crate::NOTE_SEP_W.min(maxw)
+                    },
+                    0.0,
+                );
             }
             InlineObject::Ruby { .. } => self.ruby(cx, o, slot, (rc, props)),
             InlineObject::ControlStart { control } => {
@@ -384,10 +592,18 @@ impl<'a> Shaped<'a> {
                 Some(true) => self.tag(k, slot, None),
                 _ => self.bare_marker(slot),
             },
-            InlineObject::Opaque { text, .. } => self.b.shape_atomic_pieces(text, (slot.start, slot.end), rc, false),
-            InlineObject::PositionalTab { align, relative_to, leader } => {
+            InlineObject::Opaque { text, .. } => {
+                self.b
+                    .shape_atomic_pieces(text, (slot.start, slot.end), rc, false)
+            }
+            InlineObject::PositionalTab {
+                align,
+                relative_to,
+                leader,
+            } => {
                 self.push(slot, ClKind::Tab, 0.0, 0.0);
-                self.ptabs.push((self.b.clusters.len() - 1, *align, *relative_to, *leader));
+                self.ptabs
+                    .push((self.b.clusters.len() - 1, *align, *relative_to, *leader));
             }
             _ => self.bare_marker(slot),
         }
@@ -397,7 +613,11 @@ impl<'a> Shaped<'a> {
     /// [`super::tag_width`] makes it, and room on the line for the chip, unscaled by the line spacing as an EQ field's.
     fn tag(&mut self, k: usize, slot: Slot, title: Option<String>) {
         let w = super::tag_width(title.as_deref());
-        self.b.clusters.push(slot.cluster(ClKind::Object(k), w, (super::TAG_ROOM.0, super::TAG_ROOM.1)));
+        self.b.clusters.push(slot.cluster(
+            ClKind::Object(k),
+            w,
+            (super::TAG_ROOM.0, super::TAG_ROOM.1),
+        ));
         self.tags.push((k, title));
     }
 
@@ -416,37 +636,75 @@ impl<'a> Shaped<'a> {
         {
             // A picture wider than the line keeps its size, as in Word: it runs past
             // the margin and the page edge clips it (see `ParaEnv::fit_objects`).
-            let maxw = (env.width - cx.rp.indent_left.max(0.0) - cx.rp.indent_right.max(0.0)).max(18.0);
-            let h = env.fitted.iter().find(|(i, _)| *i == k).map_or(saved_h, |(_, h)| *h);
+            let maxw =
+                (env.width - cx.rp.indent_left.max(0.0) - cx.rp.indent_right.max(0.0)).max(18.0);
+            let h = env
+                .fitted
+                .iter()
+                .find(|(i, _)| *i == k)
+                .map_or(saved_h, |(_, h)| *h);
             let (w, h) = (w.clamp(1.0, 4000.0), h.clamp(1.0, 4000.0));
-            let s = if env.fit_objects && w > maxw { maxw / w } else { 1.0 };
+            let s = if env.fit_objects && w > maxw {
+                maxw / w
+            } else {
+                1.0
+            };
             // The line makes room for effects (shadows) around the picture too, and
             // for a rotated one's bounds, as Word does.
             let [el, et, er, eb] = float.effect_extent();
             let (px, py) = float.spin_pad(w * s, h * s);
-            self.push(slot, ClKind::Object(k), w * s + el + er + 2.0 * px, h * s + et + eb + 2.0 * py);
+            self.push(
+                slot,
+                ClKind::Object(k),
+                w * s + el + er + 2.0 * px,
+                h * s + et + eb + 2.0 * py,
+            );
         } else {
             self.push(slot, ClKind::Object(k), 0.0, 0.0);
         }
     }
 
     /// A field: a legacy form field, its code in braces, or its result.
-    fn field(&mut self, cx: &Cx, (k, o): (usize, &InlineObject), slot: Slot, rc: &Arc<ResolvedChar>) {
-        let InlineObject::Field { instr, result, code, .. } = o else { return };
+    fn field(
+        &mut self,
+        cx: &Cx,
+        (k, o): (usize, &InlineObject),
+        slot: Slot,
+        rc: &Arc<ResolvedChar>,
+    ) {
+        let InlineObject::Field {
+            instr,
+            result,
+            code,
+            ..
+        } = o
+        else {
+            return;
+        };
         let env = cx.env;
-        let form = if env.field_codes != *code { None } else { o.legacy_form() };
+        let form = if env.field_codes != *code {
+            None
+        } else {
+            o.legacy_form()
+        };
         if let Some(ew_doc::legacy_form::LegacyForm::CheckBox { size, .. }) = form {
             self.check_box((k, slot), rc, size);
         } else if let Some(text) = form.as_ref().and_then(|f| f.shown_text()) {
             // A drop-down shows its selected entry, whatever result was saved.
-            self.b.shape_atomic_pieces(text, (slot.start, slot.end), rc, false);
+            self.b
+                .shape_atomic_pieces(text, (slot.start, slot.end), rc, false);
         } else if env.field_codes != *code {
             // The code in braces on grey, like Word's field shading.
             let mut shaded = (**rc).clone();
             if shaded.highlight.is_none() && shaded.shading.is_none() {
                 shaded.shading = Some(FIELD_SHADING);
             }
-            self.b.shape_atomic_pieces(&field_code_text(instr), (slot.start, slot.end), &Arc::new(shaded), false);
+            self.b.shape_atomic_pieces(
+                &field_code_text(instr),
+                (slot.start, slot.end),
+                &Arc::new(shaded),
+                false,
+            );
         } else {
             self.field_result(cx, (k, instr, result), slot, rc);
         }
@@ -456,33 +714,61 @@ impl<'a> Shaped<'a> {
     /// descent), scaled to an explicit size, and takes that much room on the line (see
     /// `display::check_box`).
     fn check_box(&mut self, (k, slot): (usize, Slot), rc: &Arc<ResolvedChar>, size: Option<f32>) {
-        let (a, d) = self.b.styles.get(slot.style as usize).map_or((rc.size * 0.8, rc.size * 0.2), |s| (s.ascent, s.descent));
+        let (a, d) = self
+            .b
+            .styles
+            .get(slot.style as usize)
+            .map_or((rc.size * 0.8, rc.size * 0.2), |s| (s.ascent, s.descent));
         let scale = size.map_or(1.0, |sz| sz / rc.size.max(0.5));
         let (a, d) = (a * scale, d * scale);
-        self.b.clusters.push(slot.cluster(ClKind::Object(k), a + d, (a.max(0.01), d)));
+        self.b
+            .clusters
+            .push(slot.cluster(ClKind::Object(k), a + d, (a.max(0.01), d)));
     }
 
-    fn field_result(&mut self, cx: &Cx, (k, instr, result): (usize, &str, &str), slot: Slot, rc: &Arc<ResolvedChar>) {
+    fn field_result(
+        &mut self,
+        cx: &Cx,
+        (k, instr, result): (usize, &str, &str),
+        slot: Slot,
+        rc: &Arc<ResolvedChar>,
+    ) {
         let (start, end) = (slot.start, slot.end);
         // EasyWriter engine-gaps-rest: Combine Characters' rows (`\o(\s\up ..(..),\s\do ..(..))`) are raised and lowered, which
         // the EQ layout below draws; plain overstruck text (enclosed characters) stays one cluster.
-        match ew_doc::eq::parse_overstrike(instr).filter(|_| ew_doc::eq::Combined::parse(instr).is_none()) {
+        match ew_doc::eq::parse_overstrike(instr)
+            .filter(|_| ew_doc::eq::Combined::parse(instr).is_none())
+        {
             Some(o) => overstrike(&mut self.b, &o, instr, start, end, rc, &mut self.enclosures),
             // EasyWriter: the EQ field laid out as Word draws it (`eq_box`), in the field's font; a code Word cannot read
             // shows its bold error text.
             None if let Some(st) = self.b.styles.get(slot.style as usize)
-                && let Some(eq) = super::eq_box::layout(instr, (st.face, rc.size, rc.scale / 100.0), (st.ascent, st.descent), text_color(rc)) =>
+                && let Some(eq) = super::eq_box::layout(
+                    instr,
+                    (st.face, rc.size, rc.scale / 100.0),
+                    (st.ascent, st.descent),
+                    text_color(rc),
+                ) =>
             {
                 let (a, d) = (st.ascent, st.descent);
                 match eq {
                     Ok(ml) => {
-                        self.b.clusters.push(slot.cluster(ClKind::Object(k), ml.width, (ml.ascent.max(a).max(0.01), ml.descent.max(d))));
+                        self.b.clusters.push(slot.cluster(
+                            ClKind::Object(k),
+                            ml.width,
+                            (ml.ascent.max(a).max(0.01), ml.descent.max(d)),
+                        ));
                         self.eq_fields.push((k, Arc::new(ml)));
                     }
                     Err(()) => {
                         let mut bold = (**rc).clone();
                         bold.bold = true;
-                        self.b.shape_atomic_pieces(super::eq_box::EQ_ERROR, (start, end), &Arc::new(bold), false);
+                        self.b.shape_atomic_pieces(
+                            super::eq_box::EQ_ERROR,
+                            (start, end),
+                            &Arc::new(bold),
+                            false,
+                        );
                     }
                 }
             }
@@ -490,7 +776,12 @@ impl<'a> Shaped<'a> {
             // shows Word's error text.
             None if let Some(code) = super::barcode::barcode(instr) => match code {
                 Ok(b) => {
-                    self.push(slot, ClKind::Object(k), b.w.clamp(1.0, 4000.0), b.h.clamp(1.0, 4000.0));
+                    self.push(
+                        slot,
+                        ClKind::Object(k),
+                        b.w.clamp(1.0, 4000.0),
+                        b.h.clamp(1.0, 4000.0),
+                    );
                     self.barcodes.push((k, Arc::new(b)));
                 }
                 Err(msg) => self.b.shape_atomic_pieces(msg, (start, end), rc, false),
@@ -505,23 +796,35 @@ impl<'a> Shaped<'a> {
                     (r.size, r.size_cs) = (z, z);
                 }
                 let before = self.b.clusters.len();
-                self.b.shape_atomic_pieces(&s.text, (start, end), &Arc::new(r), false);
+                self.b
+                    .shape_atomic_pieces(&s.text, (start, end), &Arc::new(r), false);
                 if s.flat {
                     self.flat.extend(before..self.b.clusters.len());
                 }
             }
             None => {
-                let (t, page_dep) = field_text_on(instr, result, cx.env.fields, cx.env.fields.page_at(start));
+                let (t, page_dep) =
+                    field_text_on(instr, result, cx.env.fields, cx.env.fields.page_at(start));
                 self.has_page_fields |= page_dep;
                 // engine-fidelity-4: a FORMTEXT result breaks at its spaces, as Word's (the fixture's Word 176).
-                let words = instr.trim_start().get(..8).is_some_and(|w| w.eq_ignore_ascii_case("FORMTEXT"));
-                self.b.shape_atomic_pieces(&t, (start, end), &linked(rc, instr), words);
+                let words = instr
+                    .trim_start()
+                    .get(..8)
+                    .is_some_and(|w| w.eq_ignore_ascii_case("FORMTEXT"));
+                self.b
+                    .shape_atomic_pieces(&t, (start, end), &linked(rc, instr), words);
             }
         }
     }
 
     /// A footnote or endnote reference: its mark, raised.
-    fn note_ref(&mut self, cx: &Cx, (kind, id, custom): (NoteKind, u32, &str), slot: Slot, rc: &Arc<ResolvedChar>) {
+    fn note_ref(
+        &mut self,
+        cx: &Cx,
+        (kind, id, custom): (NoteKind, u32, &str),
+        slot: Slot,
+        rc: &Arc<ResolvedChar>,
+    ) {
         let doc = cx.env.doc;
         let num = if custom.is_empty() {
             let fmt = match kind {
@@ -534,30 +837,89 @@ impl<'a> Shaped<'a> {
         };
         let mut sup = (**rc).clone();
         sup.vert_align = ew_doc::props::VertAlign::Superscript;
-        self.b.shape_atomic_pieces(&num, (slot.start, slot.end), &Arc::new(sup), false);
-        self.notes.push((self.b.clusters.len().saturating_sub(1), id));
+        self.b
+            .shape_atomic_pieces(&num, (slot.start, slot.end), &Arc::new(sup), false);
+        self.notes
+            .push((self.b.clusters.len().saturating_sub(1), id));
     }
 
-    fn equation(&mut self, cx: &Cx, k: usize, slot: Slot, rc: &Arc<ResolvedChar>, (linear, display, math): (&str, bool, &ew_doc::math::Math)) {
-        let avail = (cx.env.width - cx.rp.indent_left.max(0.0) - cx.rp.indent_right.max(0.0)).max(12.0);
-        let ml = crate::math::layout_equation(math, linear, rc, display, avail, &cx.math_props, &mut self.eq_counter);
+    fn equation(
+        &mut self,
+        cx: &Cx,
+        k: usize,
+        slot: Slot,
+        rc: &Arc<ResolvedChar>,
+        (linear, display, math): (&str, bool, &ew_doc::math::Math),
+    ) {
+        let avail =
+            (cx.env.width - cx.rp.indent_left.max(0.0) - cx.rp.indent_right.max(0.0)).max(12.0);
+        let ml = crate::math::layout_equation(
+            math,
+            linear,
+            rc,
+            display,
+            avail,
+            &cx.math_props,
+            &mut self.eq_counter,
+        );
         // The line is at least as tall as the text around it.
-        let (a, d) = self.b.styles.get(slot.style as usize).map(|s| (s.ascent, s.descent)).unwrap_or((0.0, 0.0));
-        self.b.clusters.push(slot.cluster(ClKind::Object(k), ml.width, (ml.ascent.max(a).max(0.01), ml.descent.max(d))));
+        let (a, d) = self
+            .b
+            .styles
+            .get(slot.style as usize)
+            .map(|s| (s.ascent, s.descent))
+            .unwrap_or((0.0, 0.0));
+        self.b.clusters.push(slot.cluster(
+            ClKind::Object(k),
+            ml.width,
+            (ml.ascent.max(a).max(0.01), ml.descent.max(d)),
+        ));
         if display {
             self.displays.push((self.b.clusters.len() - 1, math.jc));
         }
         self.maths.push((k, Arc::new(ml)));
     }
 
-    fn ruby(&mut self, cx: &Cx, o: &InlineObject, slot: Slot, (rc, props): (&Arc<ResolvedChar>, &CharProps)) {
-        let InlineObject::Ruby { base, ruby, align, size, raise, props: ruby_props, .. } = o else { return };
+    fn ruby(
+        &mut self,
+        cx: &Cx,
+        o: &InlineObject,
+        slot: Slot,
+        (rc, props): (&Arc<ResolvedChar>, &CharProps),
+    ) {
+        let InlineObject::Ruby {
+            base,
+            ruby,
+            align,
+            size,
+            raise,
+            props: ruby_props,
+            ..
+        } = o
+        else {
+            return;
+        };
         let mut rr = (*cx.res.char(&props.clone().overlaid(ruby_props))).clone();
-        let size = if size.is_finite() { size.clamp(1.0, 1584.0) } else { rc.size * 0.5 };
+        let size = if size.is_finite() {
+            size.clamp(1.0, 1584.0)
+        } else {
+            rc.size * 0.5
+        };
         (rr.size, rr.size_cs, rr.position) = (size, size, 0.0);
         rr.vert_align = ew_doc::props::VertAlign::Baseline;
-        let raise = if raise.is_finite() { raise.clamp(0.0, 1584.0) } else { rc.size };
-        if let Some(r) = self.b.ruby(base, ruby, *align, raise, (slot.start, slot.end), (rc, &Arc::new(rr))) {
+        let raise = if raise.is_finite() {
+            raise.clamp(0.0, 1584.0)
+        } else {
+            rc.size
+        };
+        if let Some(r) = self.b.ruby(
+            base,
+            ruby,
+            *align,
+            raise,
+            (slot.start, slot.end),
+            (rc, &Arc::new(rr)),
+        ) {
             self.rubies.push(r);
         }
     }
@@ -579,26 +941,50 @@ impl<'a> BreakText<'a> {
     fn new(source: &'a str, mut skip: Vec<std::ops::Range<usize>>) -> Self {
         skip.sort_unstable_by_key(|range| range.start);
         let (text, ends) = break_text(source, &skip);
-        BreakText { text, ends, skipped: !skip.is_empty() }
+        BreakText {
+            text,
+            ends,
+            skipped: !skip.is_empty(),
+        }
     }
 
     /// The offset in the paragraph of the offset `i` in the text.
     fn to_para(&self, i: usize) -> Option<usize> {
-        if self.skipped { self.ends.binary_search_by_key(&i, |end| end.0).ok().and_then(|k| self.ends.get(k)).map(|end| end.1) } else { Some(i) }
+        if self.skipped {
+            self.ends
+                .binary_search_by_key(&i, |end| end.0)
+                .ok()
+                .and_then(|k| self.ends.get(k))
+                .map(|end| end.1)
+        } else {
+            Some(i)
+        }
     }
 }
 
 /// Mark the clusters a line may break after.
-fn mark_break_opportunities(clusters: &mut [Cluster], bt: &BreakText, rp: &ResolvedPara) {
-    let opps: std::collections::HashSet<usize> = break_positions(&bt.text, rp).into_iter().filter_map(|i| bt.to_para(i)).collect();
+fn mark_break_opportunities(
+    clusters: &mut [Cluster],
+    bt: &BreakText,
+    rp: &ResolvedPara,
+    level: &ew_doc::Kinsoku,
+) {
+    let opps: std::collections::HashSet<usize> = break_positions(&bt.text, rp, level)
+        .into_iter()
+        .filter_map(|i| bt.to_para(i))
+        .collect();
     for k in 0..clusters.len() {
         // engine-fidelity-4: the pieces of one object's text (`Builder::shape_atomic_pieces`) share its range and break
         // apart only where the builder said.
-        let piece = clusters.get(k + 1).zip(clusters.get(k)).is_some_and(|(n, c)| (n.start, n.end) == (c.start, c.end) && c.kind != ClKind::Marker);
+        let piece = clusters
+            .get(k + 1)
+            .zip(clusters.get(k))
+            .is_some_and(|(n, c)| (n.start, n.end) == (c.start, c.end) && c.kind != ClKind::Marker);
         if let Some(c) = clusters.get_mut(k)
             && !piece
         {
-            c.break_after = opps.contains(&c.end) || matches!(c.kind, ClKind::Object(_) | ClKind::Tab);
+            c.break_after =
+                opps.contains(&c.end) || matches!(c.kind, ClKind::Object(_) | ClKind::Tab);
         }
     }
 }
@@ -607,9 +993,18 @@ fn mark_break_opportunities(clusters: &mut [Cluster], bt: &BreakText, rp: &Resol
 /// word before the end tag goes to the next line with it): none after a start tag, none before an end tag.
 fn glue_tags(clusters: &mut [Cluster], tags: &[(usize, Option<String>)]) {
     for (k, title) in tags {
-        let Some(i) = clusters.iter().position(|c| c.kind == ClKind::Object(*k)) else { continue };
-        let at = if title.is_some() { Some(i) } else { i.checked_sub(1) };
-        if let Some(c) = at.and_then(|j| clusters.get_mut(j)).filter(|c| c.kind != ClKind::Space) {
+        let Some(i) = clusters.iter().position(|c| c.kind == ClKind::Object(*k)) else {
+            continue;
+        };
+        let at = if title.is_some() {
+            Some(i)
+        } else {
+            i.checked_sub(1)
+        };
+        if let Some(c) = at
+            .and_then(|j| clusters.get_mut(j))
+            .filter(|c| c.kind != ClKind::Space)
+        {
             c.break_after = false;
         }
     }
@@ -619,20 +1014,34 @@ fn glue_tags(clusters: &mut [Cluster], tags: &[(usize, Option<String>)]) {
 /// The list counter has already advanced, so the following item keeps its number.
 fn list_label(cx: &Cx, b: &mut Builder, mark_style: u32) -> Option<Label> {
     let (p, rp) = (cx.p, cx.rp);
-    let break_only =
-        b.clusters.iter().any(|c| c.kind == ClKind::PageBreak) && b.clusters.iter().all(|c| matches!(c.kind, ClKind::PageBreak | ClKind::Marker));
+    let break_only = b.clusters.iter().any(|c| c.kind == ClKind::PageBreak)
+        && b.clusters
+            .iter()
+            .all(|c| matches!(c.kind, ClKind::PageBreak | ClKind::Marker));
     let (text, lvl) = cx.env.label.as_ref().filter(|_| !break_only)?;
-    let rc = cx.res.char(&p.mark.clone().overlaid(&lvl.chr));
+    let chr = match cx.env.drawing {
+        Some(_) => drawn_label_chr(cx, lvl),
+        None => lvl.chr.clone(),
+    };
+    let rc = cx.res.char(&p.mark.clone().overlaid(&chr));
     // A bullet no installed font can draw would come from whatever icon font has its
     // private-use code (Font Awesome's Twitter logo at U+F081, #1683): it shows the level's
     // default bullet instead.
-    let fixed = undrawable_bullet(text, lvl, &rc)
-        .then(|| ew_doc::numbering::default_bullet(usize::from(rp.numbering.map_or(0, |n| n.level))).to_string());
+    let fixed = undrawable_bullet(text, lvl, &rc).then(|| {
+        ew_doc::numbering::default_bullet(usize::from(rp.numbering.map_or(0, |n| n.level)))
+            .to_string()
+    });
     let text: &str = fixed.as_deref().unwrap_or(text);
     // A Symbol/Wingdings bullet (U+F0B7…) is drawn as its Unicode equivalent when the font
     // isn't installed (shaping maps it); the label's text reads as that character too.
     let shown = |t: &str| -> String { ew_doc::symbol_fonts::map_text(&rc.font, t) };
-    let cl = shape_label(b, text, &rc, rp.bidi);
+    let cl = shape_label(
+        b,
+        text,
+        &rc,
+        rp.bidi,
+        label_face(cx.env.doc, lvl.format, text, &rc),
+    );
     let mut glyphs = Vec::new();
     let mut runs: Vec<LabelRun> = Vec::new();
     let mut ascent = 0.0f32;
@@ -644,21 +1053,84 @@ fn list_label(cx: &Cx, b: &mut Builder, mark_style: u32) -> Option<Label> {
             ascent = ascent.max(st.ascent + st.shift.max(0.0));
         }
         let g0 = glyphs.len();
-        for g in cl.glyphs.get(c.g0 as usize..c.g1 as usize).into_iter().flatten() {
+        for g in cl
+            .glyphs
+            .get(c.g0 as usize..c.g1 as usize)
+            .into_iter()
+            .flatten()
+        {
             glyphs.push(Glyph { dx: g.dx + x, ..*g });
         }
         // A label in an All Caps paragraph reads as the capitals drawn (#1473).
-        let chars: String = shown(text.get(c.start..c.end).unwrap_or("")).chars().map(|ch| caps_char(&rc, ch)).collect();
+        let chars: String = shown(text.get(c.start..c.end).unwrap_or(""))
+            .chars()
+            .map(|ch| caps_char(&rc, ch))
+            .collect();
         match runs.last_mut() {
             Some(r) if r.style == c.style => {
                 r.glyphs.end = glyphs.len();
                 r.text.push_str(&chars);
             }
-            _ => runs.push(LabelRun { style: c.style, glyphs: g0..glyphs.len(), text: chars }),
+            _ => runs.push(LabelRun {
+                style: c.style,
+                glyphs: g0..glyphs.len(),
+                text: chars,
+            }),
         }
         x += c.adv;
     }
-    Some(Label { text: shown(text), ascent, style, glyphs, runs, x: 0.0, width: x })
+    Some(Label {
+        text: shown(text),
+        ascent,
+        style,
+        glyphs,
+        runs,
+        x: 0.0,
+        width: x,
+    })
+}
+
+/// A label's formatting in a box with DrawingML's text rules: the level's own, its unset font, size and colour the first run's
+/// (the mark's with no run), the size times the level's bullet size.
+fn drawn_label_chr(cx: &Cx, lvl: &ew_doc::numbering::Level) -> CharProps {
+    let first = cx.p.runs.first().map_or(&cx.p.mark, |r| &r.props);
+    let first = Resolver {
+        scale: None,
+        ..cx.res
+    }
+    .char(first);
+    let share = lvl.size_pct.map_or(1.0, |v| v as f32 / DRAWING_FULL);
+    CharProps {
+        font: lvl.chr.font.clone().or_else(|| Some(first.font.clone())),
+        size: lvl.chr.size.or(Some(first.size * share)),
+        color: lvl.chr.color.or(Some(first.color)),
+        ..lvl.chr.clone()
+    }
+}
+
+/// The face Word draws the label `text` of a list level in `format` in, before any fallback: Mangal for a Hindi number format and
+/// Angsana New for a Thai one, letters and period (docs/plans/engine/font-resolution.md, "What Word does" and "Structure" 4), with
+/// the label's complex-script bold and italic, where that family is installed and has every character of `text`. None for other
+/// formats, where the family is missing, and where the label run's own complex-script font is installed and has every character
+/// of `text`: as `chinese_fallback` (builder.rs) does, the rule fills only what the run's own font lacks, and Word was probed
+/// with Arial runs only.
+fn label_face(doc: &Document, format: NumFormat, text: &str, rc: &ResolvedChar) -> Option<FaceRef> {
+    let family = match format {
+        NumFormat::HindiVowels
+        | NumFormat::HindiConsonants
+        | NumFormat::HindiNumbers
+        | NumFormat::HindiCounting => "Mangal",
+        NumFormat::ThaiLetters | NumFormat::ThaiNumbers | NumFormat::ThaiCounting => "Angsana New",
+        _ => return None,
+    };
+    let cs = rc.complex();
+    // The lookup `shape_in` makes for the label's complex-script text, so it notes no family the document does not name.
+    let own = ew_fonts::word::resolve(lookup_family(doc, &cs.font), cs.bold, cs.italic);
+    if !own.substituted && text.chars().all(|c| own.face.covers(c)) {
+        return None;
+    }
+    ew_fonts::word::installed_face(family, cs.bold, cs.italic)
+        .filter(|f| text.chars().all(|c| f.covers(c)))
 }
 
 /// A label's clusters (in visual order) and the glyphs they index, shaped and taken back out of
@@ -670,20 +1142,52 @@ struct LabelShape {
 
 /// Shape a label's `text`. A right-to-left paragraph's label reads right to left too ("1." shows
 /// as ".1"), and its brackets are mirrored (UAX #9 L4), which the shaper does for the runs the
-/// levels report as right to left ("(" drawn as ")"), so "(1)" reads "(1)" and not ")1(".
-fn shape_label(b: &mut Builder, text: &str, rc: &Arc<ResolvedChar>, bidi: bool) -> LabelShape {
-    let lv = if bidi { bidi_levels(text, true) } else { Vec::new() };
+/// levels report as right to left ("(" drawn as ")"), so "(1)" reads "(1)" and not ")1(". `face` draws the characters it has
+/// ([`label_face`]).
+fn shape_label(
+    b: &mut Builder,
+    text: &str,
+    rc: &Arc<ResolvedChar>,
+    bidi: bool,
+    face: Option<FaceRef>,
+) -> LabelShape {
+    let lv = if bidi {
+        bidi_levels(text, true)
+    } else {
+        Vec::new()
+    };
     let before_c = b.clusters.len();
     let before_g = b.glyphs.len();
-    b.shape_with(text, 0, rc, None, if lv.is_empty() { Dir::Guess } else { Dir::Own(&lv) });
+    b.shape_in(
+        text,
+        0,
+        rc,
+        None,
+        if lv.is_empty() {
+            Dir::Guess
+        } else {
+            Dir::Own(&lv)
+        },
+        face,
+    );
     let mut clusters: Vec<Cluster> = b.clusters.drain(before_c..).collect();
     if !lv.is_empty() {
-        let cl_lv: Vec<u8> = clusters.iter().map(|c| lv.get(c.start).copied().unwrap_or(1)).collect();
+        let cl_lv: Vec<u8> = clusters
+            .iter()
+            .map(|c| lv.get(c.start).copied().unwrap_or(1))
+            .collect();
         let order = visual_order(&cl_lv);
-        clusters = order.iter().filter_map(|&i| clusters.get(i).cloned()).collect();
+        clusters = order
+            .iter()
+            .filter_map(|&i| clusters.get(i).cloned())
+            .collect();
     }
     // The clusters index glyphs by position in the builder: keep the label's, with them rebased.
-    let glyphs: Vec<Glyph> = b.glyphs.get(before_g..).map(<[Glyph]>::to_vec).unwrap_or_default();
+    let glyphs: Vec<Glyph> = b
+        .glyphs
+        .get(before_g..)
+        .map(<[Glyph]>::to_vec)
+        .unwrap_or_default();
     for c in &mut clusters {
         c.g0 = c.g0.saturating_sub(before_g as u32);
         c.g1 = c.g1.saturating_sub(before_g as u32);
@@ -701,8 +1205,13 @@ fn joined_cluster_starts(p: &Paragraph, clusters: &[Cluster]) -> Vec<usize> {
         return Vec::new();
     }
     let boundaries = ew_doc::cluster::cluster_starts(&p.text);
-    let mut joined: Vec<usize> =
-        clusters.iter().filter_map(|c| (c.start < p.text.len() && boundaries.binary_search(&c.start).is_err()).then_some(c.start)).collect();
+    let mut joined: Vec<usize> = clusters
+        .iter()
+        .filter_map(|c| {
+            (c.start < p.text.len() && boundaries.binary_search(&c.start).is_err())
+                .then_some(c.start)
+        })
+        .collect();
     joined.sort_unstable();
     joined.dedup();
     joined
@@ -711,11 +1220,35 @@ fn joined_cluster_starts(p: &Paragraph, clusters: &[Cluster]) -> Vec<usize> {
 /// Lay out one paragraph.
 pub fn layout_para(p: &Paragraph, env: &ParaEnv) -> ParaLayout {
     let doc = env.doc;
-    let (rp, run_head) = joined_props(paragraph_props(p, env), env);
-    let res = Resolver { doc, style: p.props.style.as_deref(), table: env.table.map(|t| &t.chr), original: env.hide_deleted.inserted };
+    let (mut rp, run_head) = joined_props(paragraph_props(p, env), env);
+    let res = Resolver {
+        doc,
+        style: p.props.style.as_deref(),
+        table: env.table.map(|t| &t.chr),
+        original: env.hide_deleted.inserted,
+        scale: env.drawing.map(|d| d.font_scale as f32 / DRAWING_FULL),
+    };
+    if let Some(d) = env.drawing {
+        powerpoint_line(&mut rp, p, &res, d);
+    }
     let levels = bidi_levels(&p.text, rp.bidi);
-    let b = Builder { env, styles: Vec::new(), style_index: Default::default(), glyphs: Vec::new(), clusters: Vec::new(), levels, shown: Vec::new() };
-    let cx = Cx { p, env, rp: &rp, res, math_props: doc.settings.math.clone().unwrap_or_default(), drop_first: drop_cap_char(p, &rp) };
+    let b = Builder {
+        env,
+        styles: Vec::new(),
+        style_index: Default::default(),
+        glyphs: Vec::new(),
+        clusters: Vec::new(),
+        levels,
+        shown: Vec::new(),
+    };
+    let cx = Cx {
+        p,
+        env,
+        rp: &rp,
+        res,
+        math_props: doc.settings.math.clone().unwrap_or_default(),
+        drop_first: drop_cap_char(p, &rp),
+    };
     let mut sh = Shaped::new(b, env.eq_number);
     let mark_rc = cx.res.char(&p.mark);
     let mark_style = sh.b.style(&mark_rc, None, false);
@@ -727,16 +1260,38 @@ pub fn layout_para(p: &Paragraph, env: &ParaEnv) -> ParaLayout {
         snap_chars(&mut sh.b, &p.text, &env.grid);
     }
     // Text on a character grid keeps to its cells.
-    let auto_space =
-        if rp.snap_to_grid && env.grid.chars.is_some() { Vec::new() } else { auto_space(&mut sh.b, &p.text, rp.auto_space_de, rp.auto_space_dn) };
+    let auto_space = if rp.snap_to_grid && env.grid.chars.is_some() {
+        Vec::new()
+    } else {
+        auto_space(&mut sh.b, &p.text, rp.auto_space_de, rp.auto_space_dn)
+    };
     let mut skip = sh.left.clone();
     skip.extend(sh.bare.iter().cloned());
     let bt = BreakText::new(&p.text, skip);
-    mark_break_opportunities(&mut sh.b.clusters, &bt, &rp);
+    mark_break_opportunities(&mut sh.b.clusters, &bt, &rp, &doc.settings.kinsoku);
     glue_tags(&mut sh.b.clusters, &sh.tags);
     let label = list_label(&cx, &mut sh.b, mark_style);
     let joined_cluster_starts = joined_cluster_starts(p, &sh.b.clusters);
-    let Shaped { b, has_page_fields, notes, drop_cap, drop_cap_w, maths, eq_fields, barcodes, tags, flat, enclosures, rubies, ea_runs, displays, ptabs, left, runs, .. } = sh;
+    let Shaped {
+        b,
+        has_page_fields,
+        notes,
+        drop_cap,
+        drop_cap_w,
+        maths,
+        eq_fields,
+        barcodes,
+        tags,
+        flat,
+        enclosures,
+        rubies,
+        ea_runs,
+        displays,
+        ptabs,
+        left,
+        runs,
+        ..
+    } = sh;
     let mut pl = ParaLayout {
         rp,
         styles: b.styles,
@@ -750,7 +1305,10 @@ pub fn layout_para(p: &Paragraph, env: &ParaEnv) -> ParaLayout {
         joined_cluster_starts,
         has_page_fields,
         notes,
-        issues: env.proofing.map(|o| proof_issues(p, &runs, &o, env.typing_word, is_list_item(doc, p))).unwrap_or_default(),
+        issues: env
+            .proofing
+            .map(|o| proof_issues(p, &runs, &o, env.typing_word, is_list_item(doc, p)))
+            .unwrap_or_default(),
         drop_cap,
         hyph_after: Vec::new(),
         bidi_levels: b.levels,
@@ -776,19 +1334,39 @@ pub fn layout_para(p: &Paragraph, env: &ParaEnv) -> ParaLayout {
         .clusters
         .iter()
         .enumerate()
-        .filter(|(_, c)| c.kind == ClKind::LineBreak && p.text.get(c.start..).is_some_and(|t| t.starts_with(TEXT_WRAP_BREAK)))
+        .filter(|(_, c)| {
+            c.kind == ClKind::LineBreak
+                && p.text
+                    .get(c.start..)
+                    .is_some_and(|t| t.starts_with(TEXT_WRAP_BREAK))
+        })
         .map(|(i, _)| i)
         .collect();
     let auto = env.doc.settings.auto_hyphenation && !pl.rp.suppress_hyphens;
-    pl.hyph_after = hyphenation_points(&bt.text, |i| bt.to_para(i), &pl, auto, env.doc.settings.hyphenate_caps, &runs);
+    pl.hyph_after = hyphenation_points(
+        &bt.text,
+        |i| bt.to_para(i),
+        &pl,
+        auto,
+        env.doc.settings.hyphenate_caps,
+        &runs,
+    );
     if let Some(r) = env.reader {
-        reader_text(&mut pl, r, |pl| hyphenation_points(&bt.text, |i| bt.to_para(i), pl, true, true, &runs));
+        reader_text(&mut pl, r, |pl| {
+            hyphenation_points(&bt.text, |i| bt.to_para(i), pl, true, true, &runs)
+        });
     }
     // A paragraph whose text and mark are all a deletion the layout leaves out (a deleted
     // paragraph in the final text, or moved-away text marked Hidden) is gone: it takes no room.
     // So is one whose mark is hidden and whose text is empty or hidden too: Word shows nothing of
     // it, not even its list number, though the number is counted (#3982).
-    let gone = gone(p, doc, env.table.map(|t| &t.chr), env.show_hidden, &env.hide_deleted);
+    let gone = gone(
+        p,
+        doc,
+        env.table.map(|t| &t.chr),
+        env.show_hidden,
+        &env.hide_deleted,
+    );
     pl.left_out = left;
     keep_graphemes_whole(&mut pl);
     break_lines(&mut pl, env, mark_style, env.label.as_ref().map(|(_, l)| l));
@@ -802,8 +1380,20 @@ pub fn layout_para(p: &Paragraph, env: &ParaEnv) -> ParaLayout {
 /// Whether `p` takes no room: its mark is left out of the layout ([`left_out`]) and so is all its text, if it has any.
 /// `table` is the character formatting of the table cell it is in. The paragraphs joined by style separators pass over
 /// such a paragraph ([`crate::run_in`]), so they and [`layout_para`] decide it here.
-pub(crate) fn gone(p: &Paragraph, doc: &Document, table: Option<&CharProps>, show_hidden: bool, hide_deleted: &crate::HideDeleted) -> bool {
-    let res = Resolver { doc, style: p.props.style.as_deref(), table, original: hide_deleted.inserted };
+pub(crate) fn gone(
+    p: &Paragraph,
+    doc: &Document,
+    table: Option<&CharProps>,
+    show_hidden: bool,
+    hide_deleted: &crate::HideDeleted,
+) -> bool {
+    let res = Resolver {
+        doc,
+        style: p.props.style.as_deref(),
+        table,
+        original: hide_deleted.inserted,
+        scale: None,
+    };
     let left = |c: &CharProps| left_out(doc, &res.char(c), show_hidden, hide_deleted);
     left(&p.mark) && p.run_ranges().all(|(r, c)| r.is_empty() || left(c))
 }
@@ -812,7 +1402,11 @@ pub(crate) fn gone(p: &Paragraph, doc: &Document, table: Option<&CharProps>, sho
 /// ([`crate::READER_LETTER_EM`], [`crate::READER_WORD_EM`]); Syllables adds a dot's room after the last letter of each syllable
 /// inside a word, at the word's hyphenation points (`points`, cluster indices), and notes those clusters in `pl.syllables`.
 /// The room is part of each cluster's advance, as character spacing is, so lines, carets and hits follow it.
-fn reader_text(pl: &mut ParaLayout, r: crate::ReaderText, points: impl FnOnce(&ParaLayout) -> Vec<u32>) {
+fn reader_text(
+    pl: &mut ParaLayout,
+    r: crate::ReaderText,
+    points: impl FnOnce(&ParaLayout) -> Vec<u32>,
+) {
     if r.syllables {
         pl.syllables = points(pl).into_iter().map(|k| k as usize).collect();
     }
@@ -835,7 +1429,11 @@ fn keep_graphemes_whole(pl: &mut ParaLayout) {
     for c in &mut pl.clusters {
         c.break_after &= pl.joined_cluster_starts.binary_search(&c.end).is_err();
     }
-    pl.hyph_after.retain(|&k| pl.clusters.get(k as usize).is_some_and(|c| pl.joined_cluster_starts.binary_search(&c.end).is_err()));
+    pl.hyph_after.retain(|&k| {
+        pl.clusters
+            .get(k as usize)
+            .is_some_and(|c| pl.joined_cluster_starts.binary_search(&c.end).is_err())
+    });
     for k in pl.hyph_after.clone() {
         if let Some(c) = pl.clusters.get_mut(k as usize) {
             c.break_after = true;
@@ -870,7 +1468,11 @@ pub(crate) fn word_widths(clusters: &[Cluster], hyph_after: &[u32]) -> Vec<f32> 
         let adv = if c.kind == ClKind::Space { 0.0 } else { c.adv };
         // The word ends at a break opportunity. A hyphenation point isn't one: the break there
         // is optional, so the word runs on to the next.
-        width[k] = if c.break_after && hyph_after.binary_search(&(k as u32)).is_err() { adv } else { adv + width[k + 1] };
+        width[k] = if c.break_after && hyph_after.binary_search(&(k as u32)).is_err() {
+            adv
+        } else {
+            adv + width[k + 1]
+        };
     }
     width
 }
@@ -892,7 +1494,10 @@ fn collapse(pl: &mut ParaLayout) {
     pl.rp.borders = None;
 }
 
-fn break_text<'a>(source: &'a str, skip: &[std::ops::Range<usize>]) -> (std::borrow::Cow<'a, str>, Vec<(usize, usize)>) {
+fn break_text<'a>(
+    source: &'a str,
+    skip: &[std::ops::Range<usize>],
+) -> (std::borrow::Cow<'a, str>, Vec<(usize, usize)>) {
     // The text and, for each char of it, its end there and in the paragraph.
     if skip.is_empty() {
         (source.into(), Vec::new())
@@ -912,13 +1517,20 @@ fn break_text<'a>(source: &'a str, skip: &[std::ops::Range<usize>]) -> (std::bor
     }
 }
 
-fn break_positions(text: &str, rp: &ew_doc::resolve::ResolvedPara) -> Vec<usize> {
+fn break_positions(
+    text: &str,
+    rp: &ew_doc::resolve::ResolvedPara,
+    level: &ew_doc::Kinsoku,
+) -> Vec<usize> {
     let mut found = Vec::new();
     for (i, o) in unicode_linebreak::linebreaks(text) {
         // Word keeps "and/or" and web addresses whole: no break right after a slash (a word
         // too long for the line still breaks anywhere).
-        let after_slash =
-            text.get(..i).is_some_and(|t| t.ends_with('/')) && text.get(i..).and_then(|t| t.chars().next()).is_some_and(char::is_alphanumeric);
+        let after_slash = text.get(..i).is_some_and(|t| t.ends_with('/'))
+            && text
+                .get(i..)
+                .and_then(|t| t.chars().next())
+                .is_some_and(char::is_alphanumeric);
         if (o == unicode_linebreak::BreakOpportunity::Allowed || i < text.len()) && !after_slash {
             found.push(i);
         }
@@ -929,8 +1541,15 @@ fn break_positions(text: &str, rp: &ew_doc::resolve::ResolvedPara) -> Vec<usize>
     let before_slash: Vec<usize> = text
         .match_indices('/')
         .filter(|&(i, _)| {
-            text.get(..i).and_then(|t| t.chars().next_back()).is_some_and(|c| c.is_whitespace() && !matches!(c, '\u{a0}' | '\u{2007}' | '\u{202f}'))
-                && text.get(i + 1..).and_then(|t| t.chars().next()).is_some_and(char::is_alphanumeric)
+            text.get(..i)
+                .and_then(|t| t.chars().next_back())
+                .is_some_and(|c| {
+                    c.is_whitespace() && !matches!(c, '\u{a0}' | '\u{2007}' | '\u{202f}')
+                })
+                && text
+                    .get(i + 1..)
+                    .and_then(|t| t.chars().next())
+                    .is_some_and(char::is_alphanumeric)
         })
         .map(|(i, _)| i)
         .collect();
@@ -946,7 +1565,10 @@ fn break_positions(text: &str, rp: &ew_doc::resolve::ResolvedPara) -> Vec<usize>
         .match_indices('-')
         .filter_map(|(pos, _)| {
             let i = pos + 1;
-            text.get(i..).and_then(|t| t.chars().next()).is_some_and(|n| n.is_ascii_digit()).then_some(i)
+            text.get(i..)
+                .and_then(|t| t.chars().next())
+                .is_some_and(|n| n.is_ascii_digit())
+                .then_some(i)
         })
         .collect();
     if !hyphen_breaks.is_empty() {
@@ -955,12 +1577,15 @@ fn break_positions(text: &str, rp: &ew_doc::resolve::ResolvedPara) -> Vec<usize>
         found.dedup();
     }
     // Myanmar has no spaces between words: it wraps between syllables.
-    if text.chars().any(|c| matches!(u32::from(c), 0x1000..=0x109F | 0xA9E0..=0xA9FF | 0xAA60..=0xAA7F)) {
+    if text
+        .chars()
+        .any(|c| matches!(u32::from(c), 0x1000..=0x109F | 0xA9E0..=0xA9FF | 0xAA60..=0xAA7F))
+    {
         found.extend(ew_doc::cluster::myanmar_breaks(text));
         found.sort_unstable();
         found.dedup();
     }
     // Asian typography: kinsoku and breaking Latin words anywhere.
-    crate::kinsoku::apply(text, &mut found, rp.kinsoku, rp.word_wrap);
+    crate::kinsoku::apply(text, &mut found, level, rp.kinsoku, rp.word_wrap);
     found
 }

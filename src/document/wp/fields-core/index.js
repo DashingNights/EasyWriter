@@ -17,6 +17,7 @@ const FIELDS = fieldTypes(parseField);
 /** On mount: a Document with dirty fields or settings.updateFields asks before refreshing them (Word asks the same on open), and a
  * change of the shading setting redraws the field shading. */
 function setup(editor) {
+  if (!editor) return undefined;
   let dirty = !!editor.state.doc.attrs.settings?.updateFields;
   editor.state.doc.descendants((n) => {
     if (dirty) return false;

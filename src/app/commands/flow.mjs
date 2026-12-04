@@ -12,7 +12,7 @@ import {
 } from '../../whiteboard.js';
 import { validate } from '../schema.mjs';
 import { endSide } from '../assistant/attach.mjs';
-import { grouped, itemDefaults, patched, placeAt, ungrouped } from './board.mjs';
+import { grouped, itemDefaults, patched, placeAt, svgExport, ungrouped } from './board.mjs';
 import { connectorOf, endBoxes, straightPatch } from './connectors.mjs';
 import { define, fail } from './define.mjs';
 import { contrastWarnings, styledText } from './item-style.mjs';
@@ -235,6 +235,22 @@ export const defs = [
       const board = a.format === 'brief' ? { w, h, bg, items: items.map((i) => briefItem(i, byId)) } : ctx.lib.stripImages({ w, h, frame, bg, items });
       return { flowId: r.id, title: r.title, rev: r.rev, board };
     },
+  }),
+  define({
+    id: 'flow.svg',
+    title: 'Export a library flowchart as SVG with no background',
+    brief: 'Use it to hand a flowchart to another app as a vector picture: shapes and lines as paths, text as <text>, pictures inlined.',
+    notFor: 'canvases in a draft. Use board_svg',
+    group: GROUP,
+    risk: 'read',
+    undo: 'none',
+    args: {
+      type: 'object', required: ['flowId'], additionalProperties: false,
+      properties: { flowId: FLOW_ID, ids: { ...IDS, description: 'Only these items. Omit it for all' } },
+    },
+    result: { type: 'object', required: ['svg', 'width', 'height'] },
+    examples: [{ args: { flowId: EX } }, { args: { flowId: EX, ids: ['a1b2c3d'] } }],
+    run: async (ctx, a) => svgExport((await recordOf(ctx, a.flowId)).board, a.ids, themeOf(ctx)),
   }),
   define({
     id: 'flow.find',

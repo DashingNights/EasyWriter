@@ -15,17 +15,28 @@ use crate::{CmdError, CmdResult, CommandSpec, ImeEditOutcome, MathEdit, Selectio
 /// `equation.options`: the document's equation options patched with `v` (keys as MathProps writes them).
 fn options(s: &mut Session, v: &Value) -> crate::CmdResult {
     use ew_doc::math::MathProps;
-    let Value::Object(patch) = v else { return Err(CmdError::Params("an object of equation options".into())) };
-    let mut now = serde_json::to_value(s.doc.settings.math.clone().unwrap_or_default()).unwrap_or(Value::Null);
+    let Value::Object(patch) = v else {
+        return Err(CmdError::Params("an object of equation options".into()));
+    };
+    let mut now = serde_json::to_value(s.doc.settings.math.clone().unwrap_or_default())
+        .unwrap_or(Value::Null);
     for (k, x) in patch {
         if now.get(k).is_none() {
             return Err(CmdError::Params(format!("unknown equation option `{k}`")));
         }
         now[k] = x.clone();
     }
-    let mut m: MathProps = serde_json::from_value(now).map_err(|e| CmdError::Params(format!("equation options: {e}")))?;
-    let len = |x: f32| if x.is_finite() { x.clamp(0.0, 1584.0) } else { 0.0 };
-    (m.l_margin, m.r_margin, m.wrap_indent) = (len(m.l_margin), len(m.r_margin), len(m.wrap_indent));
+    let mut m: MathProps = serde_json::from_value(now)
+        .map_err(|e| CmdError::Params(format!("equation options: {e}")))?;
+    let len = |x: f32| {
+        if x.is_finite() {
+            x.clamp(0.0, 1584.0)
+        } else {
+            0.0
+        }
+    };
+    (m.l_margin, m.r_margin, m.wrap_indent) =
+        (len(m.l_margin), len(m.r_margin), len(m.wrap_indent));
     m.math_font = m.math_font.trim().chars().take(64).collect();
     if m.math_font.is_empty() {
         m.math_font = MathProps::default().math_font;
@@ -37,11 +48,19 @@ fn options(s: &mut Session, v: &Value) -> crate::CmdResult {
 }
 
 fn editing(s: &Session) -> Option<&'static str> {
-    if s.math.is_none() { Some("not editing an equation") } else { None }
+    if s.math.is_none() {
+        Some("not editing an equation")
+    } else {
+        None
+    }
 }
 
 fn near_equation(s: &Session) -> Option<&'static str> {
-    if s.math.is_some() || equation_at_caret(s).is_some() { None } else { Some("no equation at the caret") }
+    if s.math.is_some() || equation_at_caret(s).is_some() {
+        None
+    } else {
+        Some("no equation at the caret")
+    }
 }
 
 /// Builds the equation command table: insert, edit and exit, typing, structures, symbols, caret
@@ -73,7 +92,8 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("equation.enter", "Enter in Equation", "Equation", enter).when(editing),
         CommandSpec::new("equation.convert", "Convert", "Equation › Conversions", convert)
             .when(near_equation_or_all)
-            .params(r#"{"to": "professional|linear", "all"?: bool}"#),
+            .params(r#"{"to": "professional|linear", "all"?: bool}"#)
+            .state(|s| (json!(built_up_at_caret(s)), Value::Null)),
         CommandSpec::new("equation.inputFormat", "Input Format", "Equation › Conversions", |s, v| {
             if let Some(f) = p::str(v, "format") {
                 s.math_latex = f.eq_ignore_ascii_case("latex");
@@ -130,7 +150,10 @@ fn equation_at_caret(s: &Session) -> Option<Pos> {
     }
     let before = f.off.checked_sub(OBJ.len_utf8())?;
     if is_eq(before) {
-        return Some(Pos { off: before, ..f.clone() });
+        return Some(Pos {
+            off: before,
+            ..f.clone()
+        });
     }
     // A selection holding exactly one equation.
     let (a, b) = s.sel.ordered();
@@ -138,6 +161,17 @@ fn equation_at_caret(s: &Session) -> Option<Pos> {
         return Some(a);
     }
     None
+}
+
+/// Whether the equation at the caret is shown built up (professional), not linear: false with no equation there.
+fn built_up_at_caret(s: &Session) -> bool {
+    let Some(at) = equation_at_caret(s) else {
+        return false;
+    };
+    matches!(
+        s.doc.para_at(&at).and_then(|p| p.object_at(at.off)),
+        Some(InlineObject::Equation { math, .. }) if !math.linear
+    )
 }
 
 /// What one equation edit changed. `content_changed` gates an IME receipt; `state_changed`
@@ -171,7 +205,10 @@ fn apply_effect(s: &mut Session, effect: EquationEffect, transformed: bool) {
 /// Records a classified IME outcome with no content or state change, distinguishing a real
 /// no-op from a command that never classified its edit.
 fn classified_noop(s: &mut Session) {
-    s.set_ime_edit_outcome(ImeEditOutcome { classified: true, ..ImeEditOutcome::default() });
+    s.set_ime_edit_outcome(ImeEditOutcome {
+        classified: true,
+        ..ImeEditOutcome::default()
+    });
 }
 
 /// Run `f` on the equation at `at`; keeps its linear text in step and drops the source OMML
@@ -179,9 +216,18 @@ fn classified_noop(s: &mut Session) {
 ///
 /// The logical before-state is captured *after* lazy `nodes` materialization: an imported
 /// equation that only gets normalized is a state change, never an IME content change.
-fn with_eq<R>(s: &mut Session, at: &Pos, f: impl FnOnce(&mut Math, &mut bool) -> R) -> Result<(R, EquationEffect), CmdError> {
+fn with_eq<R>(
+    s: &mut Session,
+    at: &Pos,
+    f: impl FnOnce(&mut Math, &mut bool) -> R,
+) -> Result<(R, EquationEffect), CmdError> {
     let para = s.doc.para_mut(at.story, &at.path)?;
-    let Some(InlineObject::Equation { linear, display, math }) = para.object_at_mut(at.off) else {
+    let Some(InlineObject::Equation {
+        linear,
+        display,
+        math,
+    }) = para.object_at_mut(at.off)
+    else {
         return Err(CmdError::Failed("no equation there".into()));
     };
     let normalized = math.nodes.is_empty() && !linear.is_empty() && !math.linear;
@@ -195,7 +241,11 @@ fn with_eq<R>(s: &mut Session, at: &Pos, f: impl FnOnce(&mut Math, &mut bool) ->
     let cached_linear_before = linear.clone();
     let omml_before_nonempty = !math.omml.is_empty();
     let r = f(math, display);
-    let new_linear = if math.linear { plain(&math.nodes) } else { to_linear(&math.nodes) };
+    let new_linear = if math.linear {
+        plain(&math.nodes)
+    } else {
+        to_linear(&math.nodes)
+    };
     let content_changed = math.nodes != nodes_before || math.linear != linear_mode_before;
     let state_changed = normalized
         || content_changed
@@ -206,7 +256,13 @@ fn with_eq<R>(s: &mut Session, at: &Pos, f: impl FnOnce(&mut Math, &mut bool) ->
     *linear = new_linear;
     math.omml.clear();
     para.touch();
-    Ok((r, EquationEffect { content_changed, state_changed }))
+    Ok((
+        r,
+        EquationEffect {
+            content_changed,
+            state_changed,
+        },
+    ))
 }
 
 /// All the text of an equation's runs (its linear form while shown linear).
@@ -221,13 +277,22 @@ fn plain(nodes: &[MNode]) -> String {
 }
 
 fn result(s: &Session) -> CmdResult {
-    let Some(m) = &s.math else { return sel_result(s) };
-    let info = s.doc.para_at(&m.at).and_then(|p| match p.object_at(m.at.off) {
-        Some(InlineObject::Equation { linear, display, .. }) => Some((linear.clone(), *display)),
-        _ => None,
-    });
+    let Some(m) = &s.math else {
+        return sel_result(s);
+    };
+    let info = s
+        .doc
+        .para_at(&m.at)
+        .and_then(|p| match p.object_at(m.at.off) {
+            Some(InlineObject::Equation {
+                linear, display, ..
+            }) => Some((linear.clone(), *display)),
+            _ => None,
+        });
     let (linear, display) = info.unwrap_or_default();
-    Ok(json!({"editing": true, "linear": linear, "display": display, "pos": serde_json::to_value(&m.pos).unwrap_or(Value::Null)}))
+    Ok(
+        json!({"editing": true, "linear": linear, "display": display, "pos": serde_json::to_value(&m.pos).unwrap_or(Value::Null)}),
+    )
 }
 
 /// Nodes from `linear`, `latex` or a gallery `id` / `builtin` parameter.
@@ -236,7 +301,10 @@ fn nodes_from(v: &Value) -> Option<Arg> {
         return crate::math_gallery::template(id).map(|t| t.nodes());
     }
     if let Some(b) = p::str(v, "builtin") {
-        return crate::math_gallery::BUILT_INS.iter().find(|(id, _, _)| *id == b).map(|(_, _, lin)| parse_linear(lin));
+        return crate::math_gallery::BUILT_INS
+            .iter()
+            .find(|(id, _, _)| *id == b)
+            .map(|(_, _, lin)| parse_linear(lin));
     }
     if let Some(l) = p::str(v, "latex") {
         return Some(parse_latex(l));
@@ -245,10 +313,16 @@ fn nodes_from(v: &Value) -> Option<Arg> {
 }
 
 fn insert(s: &mut Session, v: &Value) -> CmdResult {
-    let selected = if s.sel.is_collapsed() { String::new() } else { s.selected_text() };
+    let selected = if s.sel.is_collapsed() {
+        String::new()
+    } else {
+        s.selected_text()
+    };
     let nodes = match nodes_from(v) {
         Some(n) => n,
-        None if p::str(v, "id").is_some() || p::str(v, "builtin").is_some() => return Err(CmdError::Params("unknown equation".into())),
+        None if p::str(v, "id").is_some() || p::str(v, "builtin").is_some() => {
+            return Err(CmdError::Params("unknown equation".into()));
+        }
         // Selected text becomes the equation (Word converts it).
         None => parse_linear(selected.trim()),
     };
@@ -270,14 +344,27 @@ fn insert_nodes_as_equation(s: &mut Session, nodes: Arg, v: &Value) -> CmdResult
         Some(p) if !nodes.is_empty() => p,
         _ => MathPos::new(Vec::new(), me::units(&nodes)),
     };
-    let obj = InlineObject::Equation { linear, display, math: Math { nodes, ..Default::default() } };
+    let obj = InlineObject::Equation {
+        linear,
+        display,
+        math: Math {
+            nodes,
+            ..Default::default()
+        },
+    };
     let end = s.doc.insert_object(&at, obj, &props)?;
     if p::bool(v, "edit").unwrap_or(true) {
         let Some(session) = crate::next_math_session() else {
-            return Err(CmdError::Failed("no equation editing session available".into()));
+            return Err(CmdError::Failed(
+                "no equation editing session available".into(),
+            ));
         };
         s.sel = Selection::caret(at.clone());
-        s.math = Some(MathEdit { at, pos: caret, session });
+        s.math = Some(MathEdit {
+            at,
+            pos: caret,
+            session,
+        });
     } else {
         s.sel = Selection::caret(end);
     }
@@ -295,7 +382,8 @@ fn insert_nodes_as_equation(s: &mut Session, nodes: Arg, v: &Value) -> CmdResult
 /// Starts editing the equation at the caret, materializing lazy nodes and clamping the requested
 /// position, and returns the equation and caret.
 fn edit(s: &mut Session, v: &Value) -> CmdResult {
-    let at = equation_at_caret(s).ok_or_else(|| CmdError::Disabled("no equation at the caret".into()))?;
+    let at = equation_at_caret(s)
+        .ok_or_else(|| CmdError::Disabled("no equation at the caret".into()))?;
     let nodes = match s.doc.para_at(&at).and_then(|p| p.object_at(at.off)) {
         Some(InlineObject::Equation { math, linear, .. }) => {
             if math.nodes.is_empty() && !math.linear {
@@ -306,27 +394,41 @@ fn edit(s: &mut Session, v: &Value) -> CmdResult {
         }
         _ => return Err(CmdError::Failed("no equation there".into())),
     };
-    let pos =
-        v.get("pos").and_then(|p| serde_json::from_value::<MathPos>(p.clone()).ok()).unwrap_or_else(|| MathPos::new(Vec::new(), me::units(&nodes)));
+    let pos = v
+        .get("pos")
+        .and_then(|p| serde_json::from_value::<MathPos>(p.clone()).ok())
+        .unwrap_or_else(|| MathPos::new(Vec::new(), me::units(&nodes)));
     let Some(session) = crate::next_math_session() else {
-        return Err(CmdError::Failed("no equation editing session available".into()));
+        return Err(CmdError::Failed(
+            "no equation editing session available".into(),
+        ));
     };
     s.sel = Selection::caret(at.clone());
-    s.math = Some(MathEdit { pos: me::clamp(&nodes, &pos), at, session });
+    s.math = Some(MathEdit {
+        pos: me::clamp(&nodes, &pos),
+        at,
+        session,
+    });
     result(s)
 }
 
 fn exit(s: &mut Session, v: &Value) -> CmdResult {
     if let Some(m) = s.math.take() {
         let before = p::bool(v, "before").unwrap_or(false);
-        let off = if before { m.at.off } else { m.at.off + OBJ.len_utf8() };
+        let off = if before {
+            m.at.off
+        } else {
+            m.at.off + OBJ.len_utf8()
+        };
         s.sel = Selection::caret(Pos { off, ..m.at });
     }
     sel_result(s)
 }
 
 fn current(s: &Session) -> Result<MathEdit, CmdError> {
-    s.math.clone().ok_or_else(|| CmdError::Disabled("not editing an equation".into()))
+    s.math
+        .clone()
+        .ok_or_else(|| CmdError::Disabled("not editing an equation".into()))
 }
 
 /// Caps typing at `MAX_EQUATION_TYPE_CHARS`; empty text is a classified no-op. Linear form
@@ -341,7 +443,9 @@ fn type_text(s: &mut Session, v: &Value) -> CmdResult {
         return result(s);
     }
     let latex = s.math_latex;
-    let style = TypeStyle { nor: s.math_normal_text };
+    let style = TypeStyle {
+        nor: s.math_normal_text,
+    };
     let mut pos = m.pos.clone();
     let mut transformed = false;
     let (_, effect) = with_eq(s, &m.at, |math, _| {
@@ -392,7 +496,8 @@ fn set_literal(nodes: &mut Arg) {
 /// Inserts a gallery, linear or LaTeX structure: a new equation when none is being edited,
 /// literal text in linear form, or nodes at the caret in built-up form.
 fn insert_structure(s: &mut Session, v: &Value) -> CmdResult {
-    let nodes = nodes_from(v).ok_or_else(|| CmdError::Params("give an id, linear or latex".into()))?;
+    let nodes =
+        nodes_from(v).ok_or_else(|| CmdError::Params("give an id, linear or latex".into()))?;
     let Some(m) = s.math.clone() else {
         // Outside an equation: a new equation holding the structure.
         return insert_nodes_as_equation(s, nodes, &json!({}));
@@ -400,7 +505,12 @@ fn insert_structure(s: &mut Session, v: &Value) -> CmdResult {
     let mut pos = m.pos.clone();
     let (_, effect) = with_eq(s, &m.at, |math, _| {
         if math.linear {
-            pos = me::insert_text(&mut math.nodes, &pos, &to_linear(&nodes), TypeStyle::default());
+            pos = me::insert_text(
+                &mut math.nodes,
+                &pos,
+                &to_linear(&nodes),
+                TypeStyle::default(),
+            );
             set_literal(&mut math.nodes);
         } else {
             pos = me::insert_nodes(&mut math.nodes, &pos, nodes);
@@ -424,7 +534,9 @@ fn insert_symbol(s: &mut Session, v: &Value) -> CmdResult {
         return insert_nodes_as_equation(s, parse_linear(&c), &json!({}));
     };
     let mut pos = m.pos.clone();
-    let style = TypeStyle { nor: s.math_normal_text };
+    let style = TypeStyle {
+        nor: s.math_normal_text,
+    };
     let (_, effect) = with_eq(s, &m.at, |math, _| {
         pos = me::insert_text(&mut math.nodes, &pos, &c, style);
         if math.linear {
@@ -441,7 +553,11 @@ fn insert_symbol(s: &mut Session, v: &Value) -> CmdResult {
 fn nodes_of(s: &Session, at: &Pos) -> Option<Arg> {
     match s.doc.para_at(at)?.object_at(at.off)? {
         InlineObject::Equation { math, linear, .. } => {
-            Some(if math.nodes.is_empty() && !math.linear { parse_linear(linear) } else { math.nodes.clone() })
+            Some(if math.nodes.is_empty() && !math.linear {
+                parse_linear(linear)
+            } else {
+                math.nodes.clone()
+            })
         }
         _ => None,
     }
@@ -452,7 +568,10 @@ fn nodes_of(s: &Session, at: &Pos) -> Option<Arg> {
 fn move_caret(s: &mut Session, v: &Value) -> CmdResult {
     let m = current(s)?;
     let dir = p::str(v, "dir").unwrap_or("right");
-    if !matches!(dir, "left" | "right" | "up" | "down" | "home" | "end" | "next" | "prev") {
+    if !matches!(
+        dir,
+        "left" | "right" | "up" | "down" | "home" | "end" | "next" | "prev"
+    ) {
         return Err(CmdError::Params(format!("unknown direction {dir}")));
     }
     // Leaving a slot finishes what was typed there (AutoCorrect names, build-up). That is worked
@@ -463,7 +582,8 @@ fn move_caret(s: &mut Session, v: &Value) -> CmdResult {
         s.doc.para_at(&m.at).and_then(|p| p.object_at(m.at.off)),
         Some(InlineObject::Equation { math, .. }) if math.linear
     );
-    let mut nodes = nodes_of(s, &m.at).ok_or_else(|| CmdError::Failed("no equation there".into()))?;
+    let mut nodes =
+        nodes_of(s, &m.at).ok_or_else(|| CmdError::Failed("no equation there".into()))?;
     let mut pos = m.pos.clone();
     if !s.math_normal_text && !shown_linear {
         let latex = s.math_latex;
@@ -498,7 +618,9 @@ fn move_caret(s: &mut Session, v: &Value) -> CmdResult {
         "down" => Some(me::move_vertical(&nodes, &pos, false).unwrap_or(pos.clone())),
         "home" => Some(me::home_end(&nodes, &pos, false)),
         "end" => Some(me::home_end(&nodes, &pos, true)),
-        "next" | "prev" => Some(me::next_placeholder(&nodes, &pos, dir == "prev").unwrap_or(pos.clone())),
+        "next" | "prev" => {
+            Some(me::next_placeholder(&nodes, &pos, dir == "prev").unwrap_or(pos.clone()))
+        }
         other => return Err(CmdError::Params(format!("unknown direction {other}"))),
     };
     match next {
@@ -520,7 +642,13 @@ fn delete(s: &mut Session, back: bool) -> CmdResult {
     // An empty equation goes away entirely: removing the object is a content change.
     if nodes.is_empty() {
         s.math = None;
-        s.sel = Selection { anchor: m.at.clone(), focus: Pos { off: m.at.off + OBJ.len_utf8(), ..m.at.clone() } };
+        s.sel = Selection {
+            anchor: m.at.clone(),
+            focus: Pos {
+                off: m.at.off + OBJ.len_utf8(),
+                ..m.at.clone()
+            },
+        };
         let at = delete_selection(s)?;
         s.sel = Selection::caret(at);
         s.set_ime_edit_outcome(ImeEditOutcome {
@@ -534,7 +662,11 @@ fn delete(s: &mut Session, back: bool) -> CmdResult {
     }
     let mut pos = m.pos.clone();
     let (_, effect) = with_eq(s, &m.at, |math, _| {
-        pos = if back { me::delete_back(&mut math.nodes, &pos) } else { me::delete_forward(&mut math.nodes, &pos) };
+        pos = if back {
+            me::delete_back(&mut math.nodes, &pos)
+        } else {
+            me::delete_forward(&mut math.nodes, &pos)
+        };
     })?;
     if let Some(m) = s.math.as_mut() {
         m.pos = pos;
@@ -550,15 +682,23 @@ fn delete(s: &mut Session, back: bool) -> CmdResult {
 /// single command and a single undo step.
 fn delete_surrounding(s: &mut Session, v: &Value) -> CmdResult {
     let m = current(s)?;
-    let before = p::u64(v, "before").and_then(|n| usize::try_from(n).ok()).unwrap_or(usize::MAX);
-    let after = p::u64(v, "after").and_then(|n| usize::try_from(n).ok()).unwrap_or(usize::MAX);
+    let before = p::u64(v, "before")
+        .and_then(|n| usize::try_from(n).ok())
+        .unwrap_or(usize::MAX);
+    let after = p::u64(v, "after")
+        .and_then(|n| usize::try_from(n).ok())
+        .unwrap_or(usize::MAX);
     if before.saturating_add(after) == 0 {
         return Err(CmdError::Params("nothing to delete".into()));
     }
     if before > crate::MAX_EQUATION_DELETE_UNITS || after > crate::MAX_EQUATION_DELETE_UNITS {
-        return Err(CmdError::Params(format!("at most {} units on each side", crate::MAX_EQUATION_DELETE_UNITS)));
+        return Err(CmdError::Params(format!(
+            "at most {} units on each side",
+            crate::MAX_EQUATION_DELETE_UNITS
+        )));
     }
-    let mut nodes = nodes_of(s, &m.at).ok_or_else(|| CmdError::Failed("no equation there".into()))?;
+    let mut nodes =
+        nodes_of(s, &m.at).ok_or_else(|| CmdError::Failed("no equation there".into()))?;
     let mut pos = m.pos.clone();
     for _ in 0..before {
         let prev_nodes = nodes.clone();
@@ -627,7 +767,10 @@ fn enter(s: &mut Session, _: &Value) -> CmdResult {
     }
     // Nothing to build: Enter ends the equation and starts a new paragraph.
     s.math = None;
-    let after = Pos { off: m.at.off + OBJ.len_utf8(), ..m.at };
+    let after = Pos {
+        off: m.at.off + OBJ.len_utf8(),
+        ..m.at
+    };
     let new = split_para(s, &after)?;
     s.sel = Selection::caret(new);
     s.set_ime_edit_outcome(ImeEditOutcome {
@@ -645,12 +788,24 @@ fn convert_math(math: &mut Math, professional: bool, latex: bool) {
     if professional {
         if math.linear {
             let text = plain(&math.nodes);
-            math.nodes = if latex { parse_latex(&text) } else { parse_linear(&text) };
+            math.nodes = if latex {
+                parse_latex(&text)
+            } else {
+                parse_linear(&text)
+            };
             math.linear = false;
         }
     } else if !math.linear {
-        let text = if latex { to_latex(&math.nodes) } else { to_linear(&math.nodes) };
-        math.nodes = vec![MNode::Run(ew_doc::math::MRun { text, lit: true, ..Default::default() })];
+        let text = if latex {
+            to_latex(&math.nodes)
+        } else {
+            to_linear(&math.nodes)
+        };
+        math.nodes = vec![MNode::Run(ew_doc::math::MRun {
+            text,
+            lit: true,
+            ..Default::default()
+        })];
         math.linear = true;
     }
 }
@@ -658,23 +813,38 @@ fn convert_math(math: &mut Math, professional: bool, latex: bool) {
 /// Converts one equation or all equations between built-up and linear form, honoring LaTeX mode,
 /// merging every effect and resetting the math caret.
 fn convert(s: &mut Session, v: &Value) -> CmdResult {
-    let professional = p::str(v, "to").map(|t| !t.eq_ignore_ascii_case("linear")).unwrap_or(true);
+    let professional = p::str(v, "to")
+        .map(|t| !t.eq_ignore_ascii_case("linear"))
+        .unwrap_or(true);
     let latex = s.math_latex;
     if p::bool(v, "all").unwrap_or(false) {
         let mut n = 0;
         let mut effect = EquationEffect::default();
-        let stories: Vec<ew_doc::StoryRef> =
-            std::iter::once(ew_doc::StoryRef::Body).chain(s.doc.parts.keys().map(|k| ew_doc::StoryRef::Part(*k))).collect();
+        let stories: Vec<ew_doc::StoryRef> = std::iter::once(ew_doc::StoryRef::Body)
+            .chain(s.doc.parts.keys().map(|k| ew_doc::StoryRef::Part(*k)))
+            .collect();
         for story in stories {
             for path in s.doc.para_paths(story) {
                 let offs: Vec<usize> = s
                     .doc
                     .para(story, &path)
-                    .map(|p| p.object_offsets().into_iter().filter(|o| matches!(p.object_at(*o), Some(InlineObject::Equation { .. }))).collect())
+                    .map(|p| {
+                        p.object_offsets()
+                            .into_iter()
+                            .filter(|o| {
+                                matches!(p.object_at(*o), Some(InlineObject::Equation { .. }))
+                            })
+                            .collect()
+                    })
                     .unwrap_or_default();
                 for off in offs {
-                    let at = Pos { story, path: path.clone(), off };
-                    let (_, one) = with_eq(s, &at, |math, _| convert_math(math, professional, latex))?;
+                    let at = Pos {
+                        story,
+                        path: path.clone(),
+                        off,
+                    };
+                    let (_, one) =
+                        with_eq(s, &at, |math, _| convert_math(math, professional, latex))?;
                     effect.merge(one);
                     n += 1;
                 }
@@ -687,7 +857,8 @@ fn convert(s: &mut Session, v: &Value) -> CmdResult {
         apply_effect(s, effect, false);
         return Ok(json!({"converted": n}));
     }
-    let at = equation_at_caret(s).ok_or_else(|| CmdError::Disabled("no equation at the caret".into()))?;
+    let at = equation_at_caret(s)
+        .ok_or_else(|| CmdError::Disabled("no equation at the caret".into()))?;
     let mut end = 0;
     let (_, effect) = with_eq(s, &at, |math, _| {
         convert_math(math, professional, latex);
@@ -702,8 +873,11 @@ fn convert(s: &mut Session, v: &Value) -> CmdResult {
 
 /// Toggles or sets the equation's inline or display mode.
 fn set_display(s: &mut Session, v: &Value) -> CmdResult {
-    let at = equation_at_caret(s).ok_or_else(|| CmdError::Disabled("no equation at the caret".into()))?;
-    let (_, effect) = with_eq(s, &at, |_, display| *display = p::bool(v, "value").unwrap_or(!*display))?;
+    let at = equation_at_caret(s)
+        .ok_or_else(|| CmdError::Disabled("no equation at the caret".into()))?;
+    let (_, effect) = with_eq(s, &at, |_, display| {
+        *display = p::bool(v, "value").unwrap_or(!*display)
+    })?;
     apply_effect(s, effect, false);
     result(s)
 }
@@ -711,7 +885,8 @@ fn set_display(s: &mut Session, v: &Value) -> CmdResult {
 /// Maps `jc` to the math justification, with unknown values falling back to center-group, and
 /// forces display mode.
 fn justify(s: &mut Session, v: &Value) -> CmdResult {
-    let at = equation_at_caret(s).ok_or_else(|| CmdError::Disabled("no equation at the caret".into()))?;
+    let at = equation_at_caret(s)
+        .ok_or_else(|| CmdError::Disabled("no equation at the caret".into()))?;
     let jc = match p::str(v, "jc").unwrap_or("centerGroup") {
         "left" => MathJc::Left,
         "right" => MathJc::Right,
@@ -728,7 +903,8 @@ fn justify(s: &mut Session, v: &Value) -> CmdResult {
 
 /// Add (or remove) an automatic equation number: `#` with nothing after it.
 fn number(s: &mut Session, v: &Value) -> CmdResult {
-    let at = equation_at_caret(s).ok_or_else(|| CmdError::Disabled("no equation at the caret".into()))?;
+    let at = equation_at_caret(s)
+        .ok_or_else(|| CmdError::Disabled("no equation at the caret".into()))?;
     let mut pos_reset = false;
     let (_, effect) = with_eq(s, &at, |math, display| {
         let numbered = matches!(math.nodes.as_slice(), [MNode::EqArr { rows }] if rows.iter().any(|r| ew_doc::math::has_number_mark(r)));
@@ -743,8 +919,15 @@ fn number(s: &mut Session, v: &Value) -> CmdResult {
             // Every row loses its number; a single row stands alone again, several stay an
             // array (#444).
             if let [MNode::EqArr { rows }] = math.nodes.as_mut_slice() {
-                let mut rows: Vec<Arg> = std::mem::take(rows).into_iter().map(without_number).collect();
-                math.nodes = if rows.len() == 1 { rows.pop().unwrap_or_default() } else { vec![MNode::EqArr { rows }] };
+                let mut rows: Vec<Arg> = std::mem::take(rows)
+                    .into_iter()
+                    .map(without_number)
+                    .collect();
+                math.nodes = if rows.len() == 1 {
+                    rows.pop().unwrap_or_default()
+                } else {
+                    vec![MNode::EqArr { rows }]
+                };
             }
             pos_reset = true;
         }
@@ -780,7 +963,8 @@ fn without_number(row: Arg) -> Arg {
 /// Replaces the equation's nodes from linear or LaTeX input, forces built-up form, and puts the
 /// caret at the new end.
 fn set(s: &mut Session, v: &Value) -> CmdResult {
-    let at = equation_at_caret(s).ok_or_else(|| CmdError::Disabled("no equation at the caret".into()))?;
+    let at = equation_at_caret(s)
+        .ok_or_else(|| CmdError::Disabled("no equation at the caret".into()))?;
     let nodes = nodes_from(v).ok_or_else(|| CmdError::Params("give linear or latex".into()))?;
     let end = me::units(&nodes);
     let (_, effect) = with_eq(s, &at, |math, _| {
@@ -795,11 +979,21 @@ fn set(s: &mut Session, v: &Value) -> CmdResult {
 }
 
 fn get(s: &mut Session, _: &Value) -> CmdResult {
-    let at = equation_at_caret(s).ok_or_else(|| CmdError::Disabled("no equation at the caret".into()))?;
-    let Some(InlineObject::Equation { linear, display, math }) = s.doc.para_at(&at).and_then(|p| p.object_at(at.off)) else {
+    let at = equation_at_caret(s)
+        .ok_or_else(|| CmdError::Disabled("no equation at the caret".into()))?;
+    let Some(InlineObject::Equation {
+        linear,
+        display,
+        math,
+    }) = s.doc.para_at(&at).and_then(|p| p.object_at(at.off))
+    else {
         return Err(CmdError::Failed("no equation there".into()));
     };
-    let nodes = if math.nodes.is_empty() && !math.linear { parse_linear(linear) } else { math.nodes.clone() };
+    let nodes = if math.nodes.is_empty() && !math.linear {
+        parse_linear(linear)
+    } else {
+        math.nodes.clone()
+    };
     Ok(json!({
         "linear": linear,
         "latex": to_latex(&nodes),
@@ -814,8 +1008,10 @@ fn get(s: &mut Session, _: &Value) -> CmdResult {
 fn structure_actions(s: &mut Session, _: &Value) -> CmdResult {
     let m = current(s)?;
     let nodes = nodes_of(s, &m.at).ok_or_else(|| CmdError::Failed("no equation there".into()))?;
-    let acts: Vec<Value> =
-        me::structure_actions(&nodes, &m.pos).into_iter().map(|(l, a, label)| json!({"level": l, "action": a, "label": label})).collect();
+    let acts: Vec<Value> = me::structure_actions(&nodes, &m.pos)
+        .into_iter()
+        .map(|(l, a, label)| json!({"level": l, "action": a, "label": label}))
+        .collect();
     Ok(json!({"actions": acts}))
 }
 
@@ -834,7 +1030,9 @@ fn structure(s: &mut Session, v: &Value) -> CmdResult {
             .ok_or_else(|| CmdError::Params(format!("{action} doesn't apply here")))?,
     };
     let mut pos = None;
-    let (_, effect) = with_eq(s, &m.at, |math, _| pos = me::apply_structure(&mut math.nodes, &m.pos, level, &action))?;
+    let (_, effect) = with_eq(s, &m.at, |math, _| {
+        pos = me::apply_structure(&mut math.nodes, &m.pos, level, &action)
+    })?;
     let pos = pos.ok_or_else(|| CmdError::Params(format!("{action} doesn't apply here")))?;
     if let Some(m) = s.math.as_mut() {
         m.pos = pos;
@@ -857,8 +1055,14 @@ fn gallery(_: &mut Session, _: &Value) -> CmdResult {
             })
         })
         .collect();
-    let symbols: Vec<Value> = crate::math_gallery::SYMBOL_SETS.iter().map(|(n, chars)| json!({"name": n, "chars": chars})).collect();
-    let builtins: Vec<Value> = crate::math_gallery::BUILT_INS.iter().map(|(id, l, lin)| json!({"id": id, "label": l, "linear": lin})).collect();
+    let symbols: Vec<Value> = crate::math_gallery::SYMBOL_SETS
+        .iter()
+        .map(|(n, chars)| json!({"name": n, "chars": chars}))
+        .collect();
+    let builtins: Vec<Value> = crate::math_gallery::BUILT_INS
+        .iter()
+        .map(|(id, l, lin)| json!({"id": id, "label": l, "linear": lin}))
+        .collect();
     Ok(json!({"structures": structures, "symbols": symbols, "builtins": builtins}))
 }
 

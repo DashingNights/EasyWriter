@@ -1,7 +1,7 @@
 use super::tagged::reread;
 use super::{Arc, Container, Deserialize, Paragraph, Serialize, Table};
-use serde::de::{self, Deserializer, MapAccess, Visitor};
 use serde::de::value::MapAccessDeserializer;
+use serde::de::{self, Deserializer, MapAccess, Visitor};
 
 /// A block in a story. (Blocks are always behind an `Arc`, so the size difference is fine.)
 #[allow(clippy::large_enum_variant)]
@@ -35,7 +35,9 @@ impl<'de> Visitor<'de> for BlockVisitor {
     }
 
     fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Block, M::Error> {
-        let first = map.next_key::<String>()?.ok_or_else(|| de::Error::missing_field("kind"))?;
+        let first = map
+            .next_key::<String>()?
+            .ok_or_else(|| de::Error::missing_field("kind"))?;
         if first != "kind" {
             return reread(first, map, "kind");
         }
@@ -43,7 +45,9 @@ impl<'de> Visitor<'de> for BlockVisitor {
         match kind.as_str() {
             "para" => Paragraph::deserialize(MapAccessDeserializer::new(map)).map(Block::Para),
             "table" => Table::deserialize(MapAccessDeserializer::new(map)).map(Block::Table),
-            "container" => Container::deserialize(MapAccessDeserializer::new(map)).map(Block::Container),
+            "container" => {
+                Container::deserialize(MapAccessDeserializer::new(map)).map(Block::Container)
+            }
             other => Err(de::Error::unknown_variant(other, KINDS)),
         }
     }
@@ -106,7 +110,12 @@ impl Block {
     pub fn lists_mut(&mut self) -> Vec<&mut Blocks> {
         match self {
             Block::Para(_) => Vec::new(),
-            Block::Table(t) => t.rows.iter_mut().flat_map(|r| r.cells.iter_mut()).map(|c| &mut c.blocks).collect(),
+            Block::Table(t) => t
+                .rows
+                .iter_mut()
+                .flat_map(|r| r.cells.iter_mut())
+                .map(|c| &mut c.blocks)
+                .collect(),
             Block::Container(x) => {
                 if x.title.is_empty() {
                     vec![&mut x.blocks]

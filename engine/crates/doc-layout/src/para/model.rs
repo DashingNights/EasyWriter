@@ -1,5 +1,8 @@
 use super::grid::{Exclusion, Grid};
-use super::{Arc, CharProps, Document, FaceRef, FieldCtx, Level, NumFormat, NumeralMode, ParaProps, ResolvedChar, TabLeader};
+use super::{
+    Arc, CharProps, Document, FaceRef, FieldCtx, Level, NumFormat, NumeralMode, ParaProps,
+    ResolvedChar, TabLeader,
+};
 
 /// How a run set in one of Word's symbol fonts (Symbol, Wingdings, Wingdings 2/3, Webdings)
 /// shows its characters. Those fonts are proprietary and usually missing: a substitute has other
@@ -15,7 +18,11 @@ pub(super) struct SymbolRun<'a> {
 
 impl<'a> SymbolRun<'a> {
     pub(super) fn of(family: &'a str, r: &ew_fonts::word::Resolved) -> Option<Self> {
-        ew_doc::symbol_fonts::is_symbol_font(family).then_some(SymbolRun { family, installed: !r.substituted, face: r.face })
+        ew_doc::symbol_fonts::is_symbol_font(family).then_some(SymbolRun {
+            family,
+            installed: !r.substituted,
+            face: r.face,
+        })
     }
 
     /// The character drawn for `c`.
@@ -25,13 +32,18 @@ impl<'a> SymbolRun<'a> {
                 return c;
             }
             // A plain 8-bit code in the installed font: its glyph sits at the private-use code.
-            if let Some(p) = (0x20..=0xFF).contains(&u32::from(c)).then(|| char::from_u32(0xF000 + u32::from(c))).flatten()
+            if let Some(p) = (0x20..=0xff)
+                .contains(&u32::from(c))
+                .then(|| char::from_u32(0xf000 + u32::from(c)))
+                .flatten()
                 && self.face.covers(p)
             {
                 return p;
             }
         }
-        let Some(u) = ew_doc::symbol_fonts::symbol_char(self.family, c) else { return c };
+        let Some(u) = ew_doc::symbol_fonts::symbol_char(self.family, c) else {
+            return c;
+        };
         // A few list bullets have common look-alikes in far more fonts: use one when no face
         // has the exact character.
         let alt = match u {
@@ -40,7 +52,12 @@ impl<'a> SymbolRun<'a> {
             '\u{2B9A}' => Some('\u{27A2}'),
             _ => None,
         };
-        let has = |ch: char| self.face.covers(ch) || ew_fonts::FontDb::global().fallback_for(ch, self.face.id()).is_some();
+        let has = |ch: char| {
+            self.face.covers(ch)
+                || ew_fonts::FontDb::global()
+                    .fallback_for(ch, self.face.id())
+                    .is_some()
+        };
         match alt {
             Some(a) if !has(u) && has(a) => a,
             _ => u,
@@ -88,11 +105,22 @@ impl StyleRun {
         let k = if draw > 0.0 { self.rc.size / draw } else { 1.0 };
         let raise = self.rc.position;
         let (a, d) = (self.ascent * k, self.descent * k);
-        let (above, below) = self.rc.text_effects.as_deref().map_or((0.0, 0.0), |fx| effect_room(fx, self.rc.size, a, d));
+        let (above, below) = self
+            .rc
+            .text_effects
+            .as_deref()
+            .map_or((0.0, 0.0), |fx| effect_room(fx, self.rc.size, a, d));
         // EasyWriter: an emphasis mark adds 0.292 of the size under the line, wherever the mark is drawn (the Word fixture's
         // four marks at 12 pt and 1.16 lines: each line 3.9 to 4.2 pt taller below; Word page 33). ponytail: one size probed.
-        let em = if self.rc.em.is_some() { EM_ROOM * self.rc.size } else { 0.0 };
-        (a + raise.max(0.0) + above, d + (-raise).max(0.0) + below + em)
+        let em = if self.rc.em.is_some() {
+            EM_ROOM * self.rc.size
+        } else {
+            0.0
+        };
+        (
+            a + raise.max(0.0) + above,
+            d + (-raise).max(0.0) + below + em,
+        )
     }
 }
 
@@ -104,14 +132,21 @@ pub(crate) const EM_ROOM: f32 = 0.292;
 /// `d` its font's ascent and descent at that size. The room belongs to the run, so the line spacing rule then applies to the
 /// grown box (a multiple scales it, At least is never less, Exactly ignores it). The 0.7 power and 0.2646 are Word's
 /// behaviour as measured, not a published rule.
-pub(crate) fn effect_room(fx: &ew_doc::wordart::TextEffects, size: f32, a: f32, d: f32) -> (f32, f32) {
+pub(crate) fn effect_room(
+    fx: &ew_doc::wordart::TextEffects,
+    size: f32,
+    a: f32,
+    d: f32,
+) -> (f32, f32) {
     let k = (size.max(0.0) / 72.0).powf(0.7);
     let glow = fx.glow.map_or(0.0, |g| 0.75 * k * g.size.max(0.0));
     let (shadow_above, shadow_below) = fx.shadow.map_or((0.0, 0.0), |s| {
         let dy = s.distance * s.angle.to_radians().sin();
         (k * (s.blur - dy).max(0.0), k * (s.blur + dy).max(0.0))
     });
-    let reflection = fx.reflection.map_or(0.0, |r| (a - d).max(0.0) + 0.2646 * d * r.distance.max(0.0));
+    let reflection = fx
+        .reflection
+        .map_or(0.0, |r| (a - d).max(0.0) + 0.2646 * d * r.distance.max(0.0));
     (glow + shadow_above, glow + shadow_below.max(reflection))
 }
 
@@ -239,11 +274,19 @@ impl VisCl {
     }
     /// The edge a caret before this cluster sits at (right edge of right-to-left text).
     pub fn leading(&self) -> f32 {
-        if self.is_rtl() { self.x + self.w } else { self.x }
+        if self.is_rtl() {
+            self.x + self.w
+        } else {
+            self.x
+        }
     }
     /// The edge a caret after this cluster sits at.
     pub fn trailing(&self) -> f32 {
-        if self.is_rtl() { self.x } else { self.x + self.w }
+        if self.is_rtl() {
+            self.x
+        } else {
+            self.x + self.w
+        }
     }
 }
 
@@ -255,16 +298,26 @@ impl Line {
     /// Left edge of cluster `k` (a paragraph cluster index on this line).
     pub fn cl_left(&self, k: usize) -> Option<f32> {
         let i = k.checked_sub(self.c0)?;
-        if self.vis.is_empty() { self.xs.get(i).copied() } else { self.vis.get(i).map(|v| v.x) }
+        if self.vis.is_empty() {
+            self.xs.get(i).copied()
+        } else {
+            self.vis.get(i).map(|v| v.x)
+        }
     }
     /// Right edge of cluster `k`.
     pub fn cl_right(&self, k: usize) -> Option<f32> {
         let i = k.checked_sub(self.c0)?;
-        if self.vis.is_empty() { self.xs.get(i + 1).copied() } else { self.vis.get(i).map(|v| v.x + v.w) }
+        if self.vis.is_empty() {
+            self.xs.get(i + 1).copied()
+        } else {
+            self.vis.get(i).map(|v| v.x + v.w)
+        }
     }
     /// Is cluster `k` right-to-left text?
     pub fn cl_rtl(&self, k: usize) -> bool {
-        k.checked_sub(self.c0).and_then(|i| self.vis.get(i)).is_some_and(VisCl::is_rtl)
+        k.checked_sub(self.c0)
+            .and_then(|i| self.vis.get(i))
+            .is_some_and(VisCl::is_rtl)
     }
     /// Caret x after the line's last cluster (its logical end), hyphen included.
     pub fn end_x(&self) -> f32 {
@@ -281,14 +334,21 @@ impl Line {
     /// runs the other way (Hebrew ending a left-to-right paragraph, Latin ending a right-to-left one).
     pub fn visual_end_x(&self) -> f32 {
         let end = self.end_x();
-        if self.rtl { self.vis.iter().map(|v| v.x).fold(end, f32::min) } else { self.vis.iter().map(|v| v.x + v.w).fold(end, f32::max) }
+        if self.rtl {
+            self.vis.iter().map(|v| v.x).fold(end, f32::min)
+        } else {
+            self.vis.iter().map(|v| v.x + v.w).fold(end, f32::max)
+        }
     }
     /// The box of the mark ending the line (its paragraph mark or line break) as its left edge and
     /// width: [`PARA_MARK_WIDTH`] at the line's visual end, past the text in a left-to-right
     /// paragraph and before it in a right-to-left one.
     pub fn mark_box(&self) -> (f32, f32) {
         let x = self.visual_end_x();
-        (if self.rtl { x - PARA_MARK_WIDTH } else { x }, PARA_MARK_WIDTH)
+        (
+            if self.rtl { x - PARA_MARK_WIDTH } else { x },
+            PARA_MARK_WIDTH,
+        )
     }
     /// x where the hyphen of a hyphenated line (advance `adv`) is drawn.
     pub fn hyphen_x(&self, adv: f32) -> f32 {
@@ -306,13 +366,22 @@ impl Line {
             return Vec::new();
         }
         if self.vis.is_empty() {
-            return match (self.cl_left(k0), self.cl_left(k1).or_else(|| self.xs.last().copied())) {
+            return match (
+                self.cl_left(k0),
+                self.cl_left(k1).or_else(|| self.xs.last().copied()),
+            ) {
                 (Some(a), Some(b)) => vec![(a, b)],
                 _ => Vec::new(),
             };
         }
-        let mut boxes: Vec<(f32, f32)> =
-            self.vis.get(k0 - self.c0..k1 - self.c0).unwrap_or(&[]).iter().filter(|v| v.w > 0.0).map(|v| (v.x, v.x + v.w)).collect();
+        let mut boxes: Vec<(f32, f32)> = self
+            .vis
+            .get(k0 - self.c0..k1 - self.c0)
+            .unwrap_or(&[])
+            .iter()
+            .filter(|v| v.w > 0.0)
+            .map(|v| (v.x, v.x + v.w))
+            .collect();
         boxes.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut out: Vec<(f32, f32)> = Vec::new();
         for (a, b) in boxes {
@@ -451,6 +520,9 @@ pub struct ParaEnv<'a> {
     /// EasyWriter engine-style-separator: the paragraph ends in a style separator; its last line is laid out flush left for
     /// the next paragraph to run on in.
     pub runs_on: bool,
+    /// The DrawingML text rules of the text box the paragraph is in ([`ew_doc::TextBody::drawing`]): its text sizes and
+    /// line heights follow PowerPoint's, its indents are its own and its label takes the first run's look.
+    pub drawing: Option<ew_doc::DrawingText>,
 }
 
 #[cfg(test)]
@@ -462,16 +534,36 @@ mod effect_room_tests {
     /// adds 15.0 pt above and below, a 20 pt shadow straight down 20.04 pt below, and the room follows (size / 72)^0.7.
     #[test]
     fn text_effects_grow_the_line_as_word_measures() {
-        let glow = TextEffects { glow: Some(Glow { size: 20.0, ..Default::default() }), ..Default::default() };
+        let glow = TextEffects {
+            glow: Some(Glow {
+                size: 20.0,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
         let (a, b) = super::effect_room(&glow, 72.0, 60.0, 15.0);
         assert!((a - 15.0).abs() < 0.1 && (b - 15.0).abs() < 0.1, "{a} {b}");
         let (a6, _) = super::effect_room(&glow, 6.0, 5.0, 1.25);
         assert!((a6 - 2.63).abs() < 0.15, "{a6}");
-        let down = TextEffects { shadow: Some(Shadow { blur: 0.0, distance: 20.0, angle: 90.0, ..Default::default() }), ..Default::default() };
+        let down = TextEffects {
+            shadow: Some(Shadow {
+                blur: 0.0,
+                distance: 20.0,
+                angle: 90.0,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
         let (a, b) = super::effect_room(&down, 72.0, 60.0, 15.0);
         assert!(a.abs() < 0.01 && (b - 20.0).abs() < 0.1, "{a} {b}");
         // A reflection reaches the text's height below it, plus a share of the descent per point of distance.
-        let refl = TextEffects { reflection: Some(Reflection { distance: 0.0, ..Default::default() }), ..Default::default() };
+        let refl = TextEffects {
+            reflection: Some(Reflection {
+                distance: 0.0,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
         let (a, b) = super::effect_room(&refl, 22.0, 18.0, 6.0);
         assert!(a.abs() < 0.01 && (b - 12.0).abs() < 0.01, "{a} {b}");
     }

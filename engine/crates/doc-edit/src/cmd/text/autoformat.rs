@@ -1,7 +1,7 @@
 use super::enter_tab::insert_paragraphs;
 use super::{
-    Block, Border, BorderStyle, CmdError, CmdResult, ListKind, NumRef, OBJ, Path, Pos, Selection, Session, StoryRef, Table, Value, delete_selection,
-    p, sel_result, split_para, type_text_effect,
+    Block, Border, BorderStyle, CmdError, CmdResult, ListKind, NumRef, OBJ, Path, Pos, Selection,
+    Session, StoryRef, Table, Value, delete_selection, p, sel_result, split_para, type_text_effect,
 };
 
 /// Smart quotes and AutoFormat-as-you-type (lists from "* " / "1. ", dashes).
@@ -50,12 +50,25 @@ pub(super) fn typing_options(s: &mut Session, text: &str) {
         return;
     }
     let f = s.sel.focus.clone();
-    let Some(rest) = s.doc.para_at(&f).and_then(|p| p.text.get(f.off..)) else { return };
+    let Some(rest) = s.doc.para_at(&f).and_then(|p| p.text.get(f.off..)) else {
+        return;
+    };
     let n = text.chars().count();
-    let len: usize = rest.chars().take(n).take_while(|c| *c != OBJ).map(char::len_utf8).sum();
+    let len: usize = rest
+        .chars()
+        .take(n)
+        .take_while(|c| *c != OBJ)
+        .map(char::len_utf8)
+        .sum();
     if len > 0 {
         // The caret (focus) stays where typing happens; the characters after it are selected.
-        s.sel = Selection { anchor: Pos { off: f.off + len, ..f.clone() }, focus: f };
+        s.sel = Selection {
+            anchor: Pos {
+                off: f.off + len,
+                ..f.clone()
+            },
+            focus: f,
+        };
     }
 }
 
@@ -72,7 +85,11 @@ pub(super) fn insert(s: &mut Session, v: &Value) -> CmdResult {
     typing_options(s, text);
     // A forum post's typing takes StarterKit's Markdown rules, not Word's AutoFormat (stage3-forum.md section 3, B2).
     let post = s.doc.settings.profile.as_deref() == Some(ew_doc::post::PROFILE);
-    let smart_quote = if raw || post { None } else { autoformat(s, text) };
+    let smart_quote = if raw || post {
+        None
+    } else {
+        autoformat(s, text)
+    };
     let was_collapsed = s.sel.is_collapsed();
     let effect = type_text_effect(s, smart_quote.as_deref().unwrap_or(text))?;
     let mut outcome = crate::ImeEditOutcome {
@@ -89,7 +106,8 @@ pub(super) fn insert(s: &mut Session, v: &Value) -> CmdResult {
         s.set_ime_edit_outcome(outcome);
         return sel_result(s);
     }
-    let trigger = text.chars().count() == 1 && text.chars().all(|c| c == ' ' || ",.;:!?".contains(c));
+    let trigger =
+        text.chars().count() == 1 && text.chars().all(|c| c == ' ' || ",.;:!?".contains(c));
     if raw || !trigger {
         s.set_ime_edit_outcome(outcome);
         return sel_result(s);
@@ -108,13 +126,21 @@ pub(super) fn insert(s: &mut Session, v: &Value) -> CmdResult {
         && s.prefs.autocorrect.enabled
         && s.prefs.autocorrect.dashes
         && dash_autoformat(s).inspect_err(|_| s.autocap = None)?;
-    if !post && text == " " && !listed && was_collapsed && s.prefs.autocorrect.enabled && s.prefs.autocorrect.double_space_period {
+    if !post
+        && text == " "
+        && !listed
+        && was_collapsed
+        && s.prefs.autocorrect.enabled
+        && s.prefs.autocorrect.double_space_period
+    {
         double_space_period(s)?;
     }
     // Compare the paragraph with the one exactly as typed. This is the actual effect of
     // AutoCorrect (including formatting-only superscripts and links), not an undo label that
     // may have been left by an earlier step. It also covers the double-space period.
-    let rewritten = typed.as_ref().is_some_and(|(para, _)| s.doc.para_at(&f) != Some(para));
+    let rewritten = typed
+        .as_ref()
+        .is_some_and(|(para, _)| s.doc.para_at(&f) != Some(para));
     if listed || dashed || rewritten {
         outcome.content_changed = true;
         outcome.state_changed = true;
@@ -145,14 +171,23 @@ pub(super) fn insert(s: &mut Session, v: &Value) -> CmdResult {
 /// not only when the trigger is the paragraph's entire content — #3352).
 fn list_autoformat(s: &mut Session) -> Result<bool, CmdError> {
     let f = s.sel.focus.clone();
-    let Some(para) = s.doc.para_at(&f) else { return Ok(false) };
+    let Some(para) = s.doc.para_at(&f) else {
+        return Ok(false);
+    };
     // A style-linked list (a heading-linked Multilevel List preset, #1793) numbers the paragraph
     // without `props.numbering` itself being set: resolve it, so autoformat doesn't paper over an
     // already-numbered heading with a fresh bullet.
-    if s.doc.styles.resolve_para(&para.props).numbering.is_some_and(|n| n.num != 0) {
+    if s.doc
+        .styles
+        .resolve_para(&para.props)
+        .numbering
+        .is_some_and(|n| n.num != 0)
+    {
         return Ok(false);
     }
-    let Some(prefix) = para.text.get(..f.off) else { return Ok(false) };
+    let Some(prefix) = para.text.get(..f.off) else {
+        return Ok(false);
+    };
     let kind = match prefix {
         "* " => ListKind::Bullet,
         "- " => ListKind::BulletChar('-'),
@@ -170,12 +205,20 @@ fn list_autoformat(s: &mut Session) -> Result<bool, CmdError> {
         _ => return Ok(false),
     };
     let ac = &s.prefs.autocorrect;
-    if !(if kind.is_bullet() { ac.bullets } else { ac.numbering }) {
+    if !(if kind.is_bullet() {
+        ac.bullets
+    } else {
+        ac.numbering
+    }) {
         return Ok(false);
     }
     // Bullets join an existing bullet list; typing "1. " always starts numbering again at 1,
     // as in Word.
-    let found = if kind.is_bullet() { s.doc.numbering.find_kind(kind) } else { None };
+    let found = if kind.is_bullet() {
+        s.doc.numbering.find_kind(kind)
+    } else {
+        None
+    };
     let num = match found {
         Some(n) => n,
         None => s.doc.numbering_mut().try_add_list(kind)?,
@@ -196,10 +239,18 @@ fn list_autoformat(s: &mut Session) -> Result<bool, CmdError> {
 /// paragraph, after a tab, or for a third space (the text before them ends in a period by then).
 fn double_space_period(s: &mut Session) -> Result<(), CmdError> {
     let f = s.sel.focus.clone();
-    let Some(para) = s.doc.para_at(&f) else { return Ok(()) };
-    let Some(before) = para.text.get(..f.off) else { return Ok(()) };
-    let Some(word) = before.strip_suffix("  ") else { return Ok(()) };
-    if !word.chars().next_back().is_some_and(|c| c.is_alphanumeric() || ")]}\"'\u{201D}\u{2019}\u{00BB}\u{203A}".contains(c)) {
+    let Some(para) = s.doc.para_at(&f) else {
+        return Ok(());
+    };
+    let Some(before) = para.text.get(..f.off) else {
+        return Ok(());
+    };
+    let Some(word) = before.strip_suffix("  ") else {
+        return Ok(());
+    };
+    if !word.chars().next_back().is_some_and(|c| {
+        c.is_alphanumeric() || ")]}\"'\u{201D}\u{2019}\u{00BB}\u{203A}".contains(c)
+    }) {
         return Ok(());
     }
     // The period takes the formatting of the space it replaces.
@@ -215,18 +266,28 @@ fn double_space_period(s: &mut Session) -> Result<(), CmdError> {
 /// "word -- word" → en dash, "word--word" → em dash (on the space after).
 fn dash_autoformat(s: &mut Session) -> Result<bool, CmdError> {
     let f = s.sel.focus.clone();
-    let Some(para) = s.doc.para_at(&f) else { return Ok(false) };
-    let Some(before) = para.text.get(..f.off) else { return Ok(false) };
+    let Some(para) = s.doc.para_at(&f) else {
+        return Ok(false);
+    };
+    let Some(before) = para.text.get(..f.off) else {
+        return Ok(false);
+    };
     if before.ends_with(' ')
         && let Some(i) = before.trim_end().rfind(" -- ")
-        && before.trim_end().get(i + 4..).is_some_and(|w| !w.is_empty() && !w.contains(' '))
+        && before
+            .trim_end()
+            .get(i + 4..)
+            .is_some_and(|w| !w.is_empty() && !w.contains(' '))
     {
         // "word -- word" → "word – word" once the next word is typed.
         let p = s.doc.para_mut(f.story, &f.path)?;
         let props = p.props_at(i + 1).clone().without_symbol();
         p.delete(i + 1, i + 3)?;
         p.insert_text(i + 1, "\u{2013}", &props)?;
-        s.sel = Selection::caret(Pos { off: f.off + 1, ..f });
+        s.sel = Selection::caret(Pos {
+            off: f.off + 1,
+            ..f
+        });
         return Ok(true);
     } else if before.ends_with(' ')
         && let Some(i) = before.trim_end().rfind(" - ")
@@ -236,18 +297,27 @@ fn dash_autoformat(s: &mut Session) -> Result<bool, CmdError> {
         let props = p.props_at(i + 1).clone().without_symbol();
         p.delete(i + 1, i + 2)?;
         p.insert_text(i + 1, "\u{2013}", &props)?;
-        s.sel = Selection::caret(Pos { off: f.off + 2, ..f });
+        s.sel = Selection::caret(Pos {
+            off: f.off + 2,
+            ..f
+        });
         return Ok(true);
     } else if before.ends_with(' ')
         && let Some(i) = before.trim_end().rfind("--")
         && i > 0
-        && before.trim_end()[..i].chars().next_back().is_some_and(|c| c != ' ')
+        && before.trim_end()[..i]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c != ' ')
     {
         let p = s.doc.para_mut(f.story, &f.path)?;
         let props = p.props_at(i).clone().without_symbol();
         p.delete(i, i + 2)?;
         p.insert_text(i, "\u{2014}", &props)?;
-        s.sel = Selection::caret(Pos { off: f.off + 1, ..f });
+        s.sel = Selection::caret(Pos {
+            off: f.off + 1,
+            ..f
+        });
         return Ok(true);
     }
     Ok(false)
@@ -269,12 +339,18 @@ pub(super) fn border_line(s: &Session, at: &Pos) -> Option<Border> {
     let para = s.doc.para_at(at)?;
     let text = para.text.as_str();
     let c = text.chars().next()?;
+    // A slide's text (a document with level styles) has no paragraph border for a typed rule to become.
     if !s.prefs.autocorrect.enabled
         || !s.prefs.autocorrect.border_lines
+        || !s.doc.settings.level_styles.is_empty()
         || at.off != text.len()
         || text.len() < 3
         || !text.chars().all(|x| x == c)
-        || s.doc.styles.resolve_para(&para.props).numbering.is_some_and(|n| n.num != 0)
+        || s.doc
+            .styles
+            .resolve_para(&para.props)
+            .numbering
+            .is_some_and(|n| n.num != 0)
         || para.run_ranges().any(|(_, r)| r.del.is_some())
     {
         return None;
@@ -288,7 +364,12 @@ pub(super) fn border_line(s: &Session, at: &Pos) -> Option<Border> {
         '#' => (BorderStyle::Triple, 0.75),
         _ => return None,
     };
-    Some(Border { style, width, color: None, space: 1.0 })
+    Some(Border {
+        style,
+        width,
+        color: None,
+        space: 1.0,
+    })
 }
 
 /// AutoFormat tables: a body paragraph that is exactly "+---+-----+" (plus signs around runs
@@ -301,7 +382,11 @@ pub(super) fn table_line(s: &Session, at: &Pos) -> Option<Vec<usize>> {
         || at.story != StoryRef::Body
         || at.path.0.len() != 1
         || at.off != text.len()
-        || s.doc.styles.resolve_para(&para.props).numbering.is_some_and(|n| n.num != 0)
+        || s.doc
+            .styles
+            .resolve_para(&para.props)
+            .numbering
+            .is_some_and(|n| n.num != 0)
         || para.run_ranges().any(|(_, c)| c.del.is_some())
     {
         return None;
@@ -309,7 +394,10 @@ pub(super) fn table_line(s: &Session, at: &Pos) -> Option<Vec<usize>> {
     let inner = text.strip_prefix('+')?.strip_suffix('+')?;
     let mut cols = Vec::new();
     for run in inner.split('+') {
-        if run.is_empty() || !run.bytes().all(|b| b == b'-') || cols.len() >= ew_doc::table::MAX_COLS {
+        if run.is_empty()
+            || !run.bytes().all(|b| b == b'-')
+            || cols.len() >= ew_doc::table::MAX_COLS
+        {
             return None;
         }
         cols.push(run.len());
@@ -325,14 +413,24 @@ pub(super) fn heading_line(s: &Session, at: &Pos) -> Option<u8> {
     let ac = &s.prefs.autocorrect;
     let cur = s.doc.para_at(at)?;
     let i = at.path.last();
-    if !ac.enabled || !ac.heading_styles || at.story != StoryRef::Body || at.path.0.len() != 1 || i == 0 || !cur.is_empty() {
+    if !ac.enabled
+        || !ac.heading_styles
+        || at.story != StoryRef::Body
+        || at.path.0.len() != 1
+        || i == 0
+        || !cur.is_empty()
+    {
         return None;
     }
-    let Some(Block::Para(prev)) = s.doc.block(at.story, &at.path.with_last(i - 1)) else { return None };
+    let Some(Block::Para(prev)) = s.doc.block(at.story, &at.path.with_last(i - 1)) else {
+        return None;
+    };
     // Normal and outside a list, also one the style sheet gives (a numbered Normal style).
     let plain = |p: &ew_doc::Paragraph| {
         let r = s.doc.styles.resolve_para(&p.props);
-        p.props.style.as_deref().is_none_or(|st| st == "Normal") && r.numbering.is_none_or(|n| n.num == 0) && r.outline_level.is_none_or(|l| l >= 9)
+        p.props.style.as_deref().is_none_or(|st| st == "Normal")
+            && r.numbering.is_none_or(|n| n.num == 0)
+            && r.outline_level.is_none_or(|l| l >= 9)
     };
     let text = prev.text.trim_start_matches('\t');
     let tabs = prev.text.len() - text.len();
@@ -352,7 +450,10 @@ pub(super) fn heading_line(s: &Session, at: &Pos) -> Option<u8> {
     let level = tabs as u8 + 1;
     // Formatting limited to the document's styles: a locked heading style isn't applied.
     let id = format!("Heading{level}");
-    if crate::cmd::protect::enforced(&s.doc) && s.doc.settings.protect_formatting && s.doc.styles.get(&id).is_some_and(|st| st.locked) {
+    if crate::cmd::protect::enforced(&s.doc)
+        && s.doc.settings.protect_formatting
+        && s.doc.styles.get(&id).is_some_and(|st| st.locked)
+    {
         return None;
     }
     Some(level)
@@ -363,17 +464,28 @@ pub(super) fn heading_line(s: &Session, at: &Pos) -> Option<u8> {
 /// (or removed, when this author typed them) and the style change is a formatting revision.
 pub(super) fn apply_heading_line(s: &mut Session, at: &Pos, level: u8) -> Result<(), CmdError> {
     let prev = at.path.with_last(at.path.last().saturating_sub(1));
-    let Some(before) = s.doc.para(at.story, &prev).cloned() else { return Ok(()) };
+    let Some(before) = s.doc.para(at.story, &prev).cloned() else {
+        return Ok(());
+    };
     let tabs = before.text.len() - before.text.trim_start_matches('\t').len();
-    let start = Pos { story: at.story, path: prev.clone(), off: 0 };
-    s.sel = Selection { anchor: start.clone(), focus: Pos { off: tabs, ..start } };
+    let start = Pos {
+        story: at.story,
+        path: prev.clone(),
+        off: 0,
+    };
+    s.sel = Selection {
+        anchor: start.clone(),
+        focus: Pos { off: tabs, ..start },
+    };
     delete_selection(s)?;
     crate::cmd::para::set_heading(s, at.story, &prev, Some(level))?;
     // Removed tabs change the text, and the formatting comparison after the command only looks
     // at paragraphs that keep theirs, so the style change is recorded here.
     if s.doc.settings.track_changes
         && s.prefs.markup.track_formatting
-        && s.doc.para(at.story, &prev).is_some_and(|p| p.text != before.text && p.props.fmt_change.is_none())
+        && s.doc
+            .para(at.story, &prev)
+            .is_some_and(|p| p.text != before.text && p.props.fmt_change.is_none())
     {
         let rev = crate::cmd::new_revision(s, ew_doc::RevisionKind::Format);
         let p = s.doc.para_mut(at.story, &prev)?;
@@ -395,7 +507,11 @@ pub(super) fn apply_border_line(s: &mut Session, at: &Pos, line: Border) -> Resu
         p.touch();
     };
     let i = at.path.last();
-    let prev = if i > 0 { Some(at.path.with_last(i - 1)) } else { None };
+    let prev = if i > 0 {
+        Some(at.path.with_last(i - 1))
+    } else {
+        None
+    };
     let end = delete_typed_line(s, at)?;
     match prev.filter(|q| matches!(s.doc.block(at.story, q), Some(Block::Para(_)))) {
         Some(q) => {
@@ -431,10 +547,22 @@ pub(super) fn apply_border_line(s: &mut Session, at: &Pos, line: Border) -> Resu
 /// Returns the end of what is left: the paragraph's end, after any characters marked deleted.
 fn delete_typed_line(s: &mut Session, at: &Pos) -> Result<Pos, CmdError> {
     let len = s.doc.para(at.story, &at.path).map_or(0, |p| p.len());
-    s.sel = Selection { anchor: Pos { off: 0, ..at.clone() }, focus: Pos { off: len, ..at.clone() } };
+    s.sel = Selection {
+        anchor: Pos {
+            off: 0,
+            ..at.clone()
+        },
+        focus: Pos {
+            off: len,
+            ..at.clone()
+        },
+    };
     delete_selection(s)?;
     let left = s.doc.para(at.story, &at.path).map_or(0, |p| p.len());
-    Ok(Pos { off: left, ..at.clone() })
+    Ok(Pos {
+        off: left,
+        ..at.clone()
+    })
 }
 
 /// Replace the "+---+" characters with a one-row table across the text width, each column as
@@ -445,7 +573,13 @@ fn delete_typed_line(s: &mut Session, at: &Pos) -> Result<Pos, CmdError> {
 pub(super) fn apply_table_line(s: &mut Session, at: &Pos, cols: &[usize]) -> Result<(), CmdError> {
     let total = cols.iter().sum::<usize>().max(1) as f32;
     let block = at.path.0.first().copied().unwrap_or(0) as usize;
-    let width = s.doc.sections().get(s.doc.section_index_of(block)).map(|(_, sp)| sp.text_width()).unwrap_or(468.0).max(36.0);
+    let width = s
+        .doc
+        .sections()
+        .get(s.doc.section_index_of(block))
+        .map(|(_, sp)| sp.text_width())
+        .unwrap_or(468.0)
+        .max(36.0);
     let mut t = Table::new(1, cols.len(), width);
     for (i, d) in cols.iter().enumerate() {
         let w = (width * *d as f32 / total).max(6.0);
@@ -460,6 +594,10 @@ pub(super) fn apply_table_line(s: &mut Session, at: &Pos, cols: &[usize]) -> Res
     s.doc.insert_block(at.story, &at.path, Block::Table(t))?;
     let mut first = at.path.0.clone();
     first.extend([0, 0, 0]);
-    s.sel = Selection::caret(Pos { story: at.story, path: Path(first), off: 0 });
+    s.sel = Selection::caret(Pos {
+        story: at.story,
+        path: Path(first),
+        off: 0,
+    });
     Ok(())
 }

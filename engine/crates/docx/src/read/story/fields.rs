@@ -1,4 +1,6 @@
-use super::{CharProps, FieldState, InlineObject, Item, MAX_FIELD_DEPTH, PB, Phase, Reader, StoryCtx};
+use super::{
+    CharProps, FieldState, InlineObject, Item, MAX_FIELD_DEPTH, PB, Phase, Reader, StoryCtx,
+};
 
 /// Enclosed characters (`eq \o\ac(○,字)`), with their style from the code's font sizes: Word
 /// enlarges the symbol (bigger than the text, which keeps the field's size) or shrinks the text
@@ -6,12 +8,29 @@ use super::{CharProps, FieldState, InlineObject, Item, MAX_FIELD_DEPTH, PB, Phas
 fn enclosure(f: &FieldState) -> Option<ew_doc::eq::Enclosure> {
     use ew_doc::eq::{EncloseShape, EncloseStyle, Enclosure};
     let mut e = Enclosure::parse(&f.instr)?;
-    let size_at = |at: usize| f.sizes.iter().rev().find(|(start, _)| *start <= at).and_then(|(_, s)| *s);
-    let sym = f.instr.char_indices().find(|(_, c)| EncloseShape::from_symbol(&c.to_string()) == Some(e.shape)).map(|(i, _)| i)?;
-    let txt = e.text.chars().next().and_then(|c| f.instr.get(sym..)?.find(c).map(|i| i + sym)).unwrap_or(sym);
+    let size_at = |at: usize| {
+        f.sizes
+            .iter()
+            .rev()
+            .find(|(start, _)| *start <= at)
+            .and_then(|(_, s)| *s)
+    };
+    let sym = f
+        .instr
+        .char_indices()
+        .find(|(_, c)| EncloseShape::from_symbol(&c.to_string()) == Some(e.shape))
+        .map(|(i, _)| i)?;
+    let txt = e
+        .text
+        .chars()
+        .next()
+        .and_then(|c| f.instr.get(sym..)?.find(c).map(|i| i + sym))
+        .unwrap_or(sym);
     let base = f.props.size;
     e.style = match (size_at(sym), size_at(txt)) {
-        (Some(s), Some(t)) if s > t + 0.01 && base.is_none_or(|b| t >= b - 0.01) => EncloseStyle::Enlarge,
+        (Some(s), Some(t)) if s > t + 0.01 && base.is_none_or(|b| t >= b - 0.01) => {
+            EncloseStyle::Enlarge
+        }
         (Some(s), None) if base.is_none_or(|b| s > b + 0.01) => EncloseStyle::Enlarge,
         _ => EncloseStyle::Shrink,
     };
@@ -24,8 +43,17 @@ fn combined(f: &FieldState) -> Option<(CharProps, String)> {
     let c = ew_doc::eq::Combined::parse(&f.instr)?;
     // The first row starts after the bracket that follows `\up`.
     let up = f.instr.to_ascii_lowercase().find(r"\up").unwrap_or(0);
-    let at = f.instr.get(up..).and_then(|s| s.find('(')).map_or(0, |i| up + i + 1);
-    let piece = |v: &[(usize, Option<f32>)]| v.iter().rev().find(|(start, _)| *start <= at).and_then(|(_, s)| *s);
+    let at = f
+        .instr
+        .get(up..)
+        .and_then(|s| s.find('('))
+        .map_or(0, |i| up + i + 1);
+    let piece = |v: &[(usize, Option<f32>)]| {
+        v.iter()
+            .rev()
+            .find(|(start, _)| *start <= at)
+            .and_then(|(_, s)| *s)
+    };
     let mut props = f.props.clone();
     props.size = piece(&f.sizes).or(props.size);
     props.scale = piece(&f.scales).or(props.scale);
@@ -35,19 +63,30 @@ fn combined(f: &FieldState) -> Option<(CharProps, String)> {
 /// Fields kept as ranges: those whose result another program writes, with formatting and often
 /// several paragraphs (TOCs and citation managers' `ADDIN` fields).
 fn is_range_instr(instr: &str) -> bool {
-    crate::read::is_toc(instr) || instr.trim_start().get(..5).is_some_and(|k| k.eq_ignore_ascii_case("ADDIN"))
+    crate::read::is_toc(instr)
+        || instr
+            .trim_start()
+            .get(..5)
+            .is_some_and(|k| k.eq_ignore_ascii_case("ADDIN"))
 }
 
 /// Where a `HYPERLINK` field goes, as a `w:hyperlink` reads: `url`, `url#bookmark` (`\l`) or
 /// `#bookmark`. None for any other field, or one with no target.
 fn hyperlink_target(instr: &str) -> Option<String> {
     // Only a `HYPERLINK` code is split up (a field's code may run to megabytes).
-    if !instr.split_whitespace().next().is_some_and(|k| k.eq_ignore_ascii_case("HYPERLINK")) {
+    if !instr
+        .split_whitespace()
+        .next()
+        .is_some_and(|k| k.eq_ignore_ascii_case("HYPERLINK"))
+    {
         return None;
     }
     let args = field_args(instr);
     let mut args = args.iter();
-    if !args.next().is_some_and(|(k, quoted)| !quoted && k.eq_ignore_ascii_case("HYPERLINK")) {
+    if !args
+        .next()
+        .is_some_and(|(k, quoted)| !quoted && k.eq_ignore_ascii_case("HYPERLINK"))
+    {
         return None;
     }
     let (mut url, mut anchor) = (None, None);
@@ -57,12 +96,17 @@ fn hyperlink_target(instr: &str) -> Option<String> {
             continue;
         }
         // `\l` names a bookmark, `\o` a tooltip and `\t` a target frame; `\m` and `\n` take none.
-        let value = matches!(a.to_ascii_lowercase().as_str(), "\\l" | "\\o" | "\\t").then(|| args.next()).flatten();
+        let value = matches!(a.to_ascii_lowercase().as_str(), "\\l" | "\\o" | "\\t")
+            .then(|| args.next())
+            .flatten();
         if a.eq_ignore_ascii_case("\\l") {
             anchor = value.map(|(v, _)| v.as_str());
         }
     }
-    let (url, anchor) = (url.map(str::trim).filter(|u| !u.is_empty()), anchor.map(str::trim).filter(|a| !a.is_empty()));
+    let (url, anchor) = (
+        url.map(str::trim).filter(|u| !u.is_empty()),
+        anchor.map(str::trim).filter(|a| !a.is_empty()),
+    );
     match (url, anchor) {
         (Some(u), Some(a)) => Some(format!("{u}#{a}")),
         (Some(u), None) => Some(u.to_string()),
@@ -104,7 +148,15 @@ fn field_args(instr: &str) -> Vec<(String, bool)> {
 impl Reader<'_> {
     // ---- fields ----
 
-    pub(super) fn begin_field(&mut self, sc: &mut StoryCtx, props: CharProps, instr: String, locked: bool, dirty: bool, form: String) {
+    pub(super) fn begin_field(
+        &mut self,
+        sc: &mut StoryCtx,
+        props: CharProps,
+        instr: String,
+        locked: bool,
+        dirty: bool,
+        form: String,
+    ) {
         if sc.fields.len() >= MAX_FIELD_DEPTH || sc.ignored_begins > 0 {
             sc.ignored_begins += 1;
             return;
@@ -129,7 +181,11 @@ impl Reader<'_> {
     /// in another's code contributes text to that code, never content).
     fn parent_in_instr(sc: &StoryCtx) -> bool {
         let n = sc.fields.len();
-        n >= 2 && sc.fields.get(n - 2).is_some_and(|p| !p.spilled && !p.range && p.phase == Phase::Instr)
+        n >= 2
+            && sc
+                .fields
+                .get(n - 2)
+                .is_some_and(|p| !p.spilled && !p.range && p.phase == Phase::Instr)
     }
 
     /// `separate`: the code is complete; a range field starts its result here.
@@ -138,14 +194,23 @@ impl Reader<'_> {
             return;
         }
         let nested_in_instr = Self::parent_in_instr(sc);
-        let Some(f) = sc.fields.last_mut() else { return };
+        let Some(f) = sc.fields.last_mut() else {
+            return;
+        };
         if f.range {
             return;
         }
         f.phase = Phase::Result;
         if !f.spilled && !nested_in_instr && is_range_instr(&f.instr) {
             f.range = true;
-            let (obj, props) = (InlineObject::FieldStart { instr: f.instr.trim().to_string(), locked: f.locked, dirty: f.dirty }, f.props.clone());
+            let (obj, props) = (
+                InlineObject::FieldStart {
+                    instr: f.instr.trim().to_string(),
+                    locked: f.locked,
+                    dirty: f.dirty,
+                },
+                f.props.clone(),
+            );
             self.emit_obj(sc, pb, obj, &props);
         }
     }
@@ -166,7 +231,16 @@ impl Reader<'_> {
         }
         if f.phase == Phase::Instr && !nested_in_instr && is_range_instr(&f.instr) {
             // A range field with no result yet.
-            self.emit_obj(sc, pb, InlineObject::FieldStart { instr: f.instr.trim().to_string(), locked: f.locked, dirty: f.dirty }, &f.props);
+            self.emit_obj(
+                sc,
+                pb,
+                InlineObject::FieldStart {
+                    instr: f.instr.trim().to_string(),
+                    locked: f.locked,
+                    dirty: f.dirty,
+                },
+                &f.props,
+            );
             self.emit_obj(sc, pb, InlineObject::FieldEnd, &f.props);
             return;
         }
@@ -189,9 +263,26 @@ impl Reader<'_> {
         // A tracked insertion or deletion inside the result (one the field itself isn't wrapped
         // in) keeps the field a range too: a cached text result has one revision at most, so
         // each piece stays an ordinary run with its own `w:ins` / `w:del` (#1037).
-        let tracked_inside = f.buf.iter().any(|(_, p)| (p.ins, p.del) != (f.props.ins, f.props.del));
-        if !nested_in_instr && (tracked_inside || f.buf.iter().any(|(it, _)| matches!(it, Item::Obj(o) if o.frame().is_some()))) {
-            self.emit_obj(sc, pb, InlineObject::FieldStart { instr: f.instr.trim().to_string(), locked: f.locked, dirty: f.dirty }, &f.props);
+        let tracked_inside = f
+            .buf
+            .iter()
+            .any(|(_, p)| (p.ins, p.del) != (f.props.ins, f.props.del));
+        if !nested_in_instr
+            && (tracked_inside
+                || f.buf
+                    .iter()
+                    .any(|(it, _)| matches!(it, Item::Obj(o) if o.frame().is_some())))
+        {
+            self.emit_obj(
+                sc,
+                pb,
+                InlineObject::FieldStart {
+                    instr: f.instr.trim().to_string(),
+                    locked: f.locked,
+                    dirty: f.dirty,
+                },
+                &f.props,
+            );
             for (it, p) in f.buf {
                 match it {
                     Item::Text(t) => self.emit_text(sc, pb, &t, &p),
@@ -230,7 +321,14 @@ impl Reader<'_> {
             .unwrap_or(&f.props)
             .clone();
         let props = combined.map_or(props, |(p, _)| p);
-        let obj = InlineObject::Field { instr, result, locked: f.locked, dirty: f.dirty, code: false, form: f.form };
+        let obj = InlineObject::Field {
+            instr,
+            result,
+            locked: f.locked,
+            dirty: f.dirty,
+            code: false,
+            form: f.form,
+        };
         if let Some(parent) = sc.fields.last_mut()
             && !parent.spilled
             && parent.phase == Phase::Instr
@@ -251,7 +349,14 @@ impl Reader<'_> {
             f.spilled = true;
             let form = std::mem::take(&mut f.form);
             pb.push_obj(
-                InlineObject::Field { instr: f.instr.trim().to_string(), result: String::new(), locked: f.locked, dirty: f.dirty, code: false, form },
+                InlineObject::Field {
+                    instr: f.instr.trim().to_string(),
+                    result: String::new(),
+                    locked: f.locked,
+                    dirty: f.dirty,
+                    code: false,
+                    form,
+                },
                 &f.props,
             );
             for (it, p) in f.buf.drain(..) {

@@ -1,6 +1,6 @@
 use super::{
-    Align, Block, Border, Borders, CharProps, CmdError, CmdResult, InlineObject, Paragraph, PartKind, Selection, Session, StoryRef, Table, Value,
-    json, p, para_block,
+    Align, Block, Border, Borders, CharProps, CmdError, CmdResult, InlineObject, Paragraph,
+    PartKind, Selection, Session, StoryRef, Table, Value, json, p, para_block,
 };
 
 /// The header (or footer) of the caret's section in the slot the caret's page uses (first page,
@@ -9,9 +9,19 @@ use super::{
 pub(super) fn hf_part(s: &mut Session, header: bool) -> u32 {
     let block = s.sel.focus.path.0.first().copied().unwrap_or(0) as usize;
     let layout = s.layout();
-    let page = if s.sel.focus.story == StoryRef::Body { layout.page_of(&s.sel.focus) } else { Some(s.page_hint) };
-    let slot = page.and_then(|pg| layout.pages.get(pg)).map(|pg| pg.hf_slot).unwrap_or_default();
-    fn slot_of(slot: ew_doc_layout::HfSlot, set: &mut ew_doc::section::HeaderSet) -> &mut Option<u32> {
+    let page = if s.sel.focus.story == StoryRef::Body {
+        layout.page_of(&s.sel.focus)
+    } else {
+        Some(s.page_hint)
+    };
+    let slot = page
+        .and_then(|pg| layout.pages.get(pg))
+        .map(|pg| pg.hf_slot)
+        .unwrap_or_default();
+    fn slot_of(
+        slot: ew_doc_layout::HfSlot,
+        set: &mut ew_doc::section::HeaderSet,
+    ) -> &mut Option<u32> {
         match slot {
             ew_doc_layout::HfSlot::First => &mut set.first,
             ew_doc_layout::HfSlot::Even => &mut set.even,
@@ -19,14 +29,35 @@ pub(super) fn hf_part(s: &mut Session, header: bool) -> u32 {
         }
     }
     let mut sect = s.doc.section_mut(block).clone();
-    let existing = *slot_of(slot, if header { &mut sect.headers } else { &mut sect.footers });
+    let existing = *slot_of(
+        slot,
+        if header {
+            &mut sect.headers
+        } else {
+            &mut sect.footers
+        },
+    );
     if let Some(id) = existing.filter(|id| s.doc.parts.contains_key(id)) {
         return id;
     }
     let style = if header { "Header" } else { "Footer" };
-    let id = s.doc.add_part(if header { PartKind::Header } else { PartKind::Footer }, vec![para_block(Paragraph::new().styled(style))]);
+    let id = s.doc.add_part(
+        if header {
+            PartKind::Header
+        } else {
+            PartKind::Footer
+        },
+        vec![para_block(Paragraph::new().styled(style))],
+    );
     let sect = s.doc.section_mut(block);
-    *slot_of(slot, if header { &mut sect.headers } else { &mut sect.footers }) = Some(id);
+    *slot_of(
+        slot,
+        if header {
+            &mut sect.headers
+        } else {
+            &mut sect.footers
+        },
+    ) = Some(id);
     id
 }
 
@@ -35,8 +66,15 @@ fn three_column_hf(s: &Session, style: &str) -> ew_doc::Blocks {
     let block = s.sel.focus.path.0.first().copied().unwrap_or(0) as usize;
     // The section `section_mut` would pick, read without making anything unique.
     let sections = s.doc.sections();
-    let own = sections.iter().position(|(end, _)| block <= *end).filter(|i| i + 1 < sections.len()).and_then(|i| sections.get(i));
-    let width = own.map_or_else(|| s.doc.last_section.text_width(), |(_, sec)| sec.text_width());
+    let own = sections
+        .iter()
+        .position(|(end, _)| block <= *end)
+        .filter(|i| i + 1 < sections.len())
+        .and_then(|i| sections.get(i));
+    let width = own.map_or_else(
+        || s.doc.last_section.text_width(),
+        |(_, sec)| sec.text_width(),
+    );
     let mut table = Table::new(1, 3, width);
     table.props.style = Some("TableNormal".into());
     table.props.width = Some(width);
@@ -44,14 +82,21 @@ fn three_column_hf(s: &Session, style: &str) -> ew_doc::Blocks {
     // Explicit nil borders also override borders inherited from the document's table style.
     table.props.borders = Some(Borders::all(Border::default()));
     for row in &mut table.rows {
-        for (cell, align) in row.cells.iter_mut().zip([Align::Left, Align::Center, Align::Right]) {
+        for (cell, align) in row
+            .cells
+            .iter_mut()
+            .zip([Align::Left, Align::Center, Align::Right])
+        {
             let mut para = Paragraph::new().styled(style);
             para.props.align = Some(align);
             cell.blocks = vec![para_block(para)];
         }
     }
     // Keep a trailing paragraph so the story can also be edited after the table.
-    vec![std::sync::Arc::new(Block::Table(table)), para_block(Paragraph::new().styled(style))]
+    vec![
+        std::sync::Arc::new(Block::Table(table)),
+        para_block(Paragraph::new().styled(style)),
+    ]
 }
 
 /// The gallery's title placeholder.
@@ -59,14 +104,24 @@ const TITLE: &str = "[Document title]";
 
 /// A PAGE field showing 1 until the layout numbers it.
 pub(super) fn page_field() -> InlineObject {
-    InlineObject::Field { instr: "PAGE".into(), result: "1".into(), locked: false, dirty: false, code: false, form: String::new() }
+    InlineObject::Field {
+        instr: "PAGE".into(),
+        result: "1".into(),
+        locked: false,
+        dirty: false,
+        code: false,
+        form: String::new(),
+    }
 }
 
 pub(super) fn header_footer(s: &mut Session, v: &Value, header: bool) -> CmdResult {
     let id = hf_part(s, header);
     let style = if header { "Header" } else { "Footer" };
     if let Some(text) = p::str(v, "text") {
-        let blocks = text.split('\n').map(|l| para_block(Paragraph::with_text(l, CharProps::default()).styled(style))).collect();
+        let blocks = text
+            .split('\n')
+            .map(|l| para_block(Paragraph::with_text(l, CharProps::default()).styled(style)))
+            .collect();
         s.doc.set_story(StoryRef::Part(id), blocks)?;
     } else if p::str(v, "preset") == Some("blankThree") {
         let blocks = three_column_hf(s, style);
@@ -75,15 +130,38 @@ pub(super) fn header_footer(s: &mut Session, v: &Value, header: bool) -> CmdResu
         let mut para = Paragraph::new().styled(style);
         match preset {
             "title" => {
-                para.insert_text(0, if s.doc.core.title.is_empty() { "[Document title]" } else { &s.doc.core.title }, &CharProps::default())?;
+                para.insert_text(
+                    0,
+                    if s.doc.core.title.is_empty() {
+                        "[Document title]"
+                    } else {
+                        &s.doc.core.title
+                    },
+                    &CharProps::default(),
+                )?;
                 para.props.align = Some(Align::Center);
             }
             // The gallery's Title over a rule: the title on a hairline (under it in a header, over it in a footer), as the DOM
             // editor's headers-footers/model.mjs galleryBlocks gives it.
             "titleRule" => {
                 para.insert_text(0, TITLE, &CharProps::default())?;
-                let rule = Some(Border { style: ew_doc::props::BorderStyle::Single, width: 0.75, color: None, space: 1.0 });
-                para.props.borders = Some(if header { Borders { bottom: rule, ..Default::default() } } else { Borders { top: rule, ..Default::default() } });
+                let rule = Some(Border {
+                    style: ew_doc::props::BorderStyle::Single,
+                    width: 0.75,
+                    color: None,
+                    space: 1.0,
+                });
+                para.props.borders = Some(if header {
+                    Borders {
+                        bottom: rule,
+                        ..Default::default()
+                    }
+                } else {
+                    Borders {
+                        top: rule,
+                        ..Default::default()
+                    }
+                });
             }
             // Title and page number: the title, then the page number at the style's right tab stop.
             "titleNumber" => {
@@ -99,7 +177,8 @@ pub(super) fn header_footer(s: &mut Session, v: &Value, header: bool) -> CmdResu
                 para.insert_text(0, "[Type here]", &CharProps::default())?;
             }
         }
-        s.doc.set_story(StoryRef::Part(id), vec![para_block(para)])?;
+        s.doc
+            .set_story(StoryRef::Part(id), vec![para_block(para)])?;
     }
     s.sel = Selection::caret(s.doc.start_of(StoryRef::Part(id)));
     Ok(json!({"story": id}))
@@ -122,13 +201,23 @@ pub(super) fn edit_hf(s: &mut Session, v: &Value, header: bool) -> CmdResult {
                 .into_iter()
                 .find(|(end, _)| block <= *end)
                 .or_else(|| s.doc.sections().pop())
-                .map(|(_, sp)| if header { sp.headers.default } else { sp.footers.default });
+                .map(|(_, sp)| {
+                    if header {
+                        sp.headers.default
+                    } else {
+                        sp.footers.default
+                    }
+                });
             set.flatten().filter(|id| s.doc.parts.contains_key(id))
         }
     };
     let Some(id) = shown else {
         // None yet: made by the mutating command, so it is an undo step and protection applies.
-        let cmd = if header { "insert.createHeader" } else { "insert.createFooter" };
+        let cmd = if header {
+            "insert.createHeader"
+        } else {
+            "insert.createFooter"
+        };
         let params = page.map_or_else(|| json!({}), |page| json!({ "page": page }));
         return s.run(cmd, &params);
     };
@@ -143,8 +232,15 @@ pub(super) fn edit_hf(s: &mut Session, v: &Value, header: bool) -> CmdResult {
 /// The header (or footer) page `page` shows, if any; an error for a page that isn't there.
 fn shown_hf(s: &mut Session, page: usize, header: bool) -> Result<Option<u32>, CmdError> {
     let layout = s.layout();
-    let pg = layout.pages.get(page).ok_or_else(|| CmdError::Params(format!("no page {page}")))?;
-    let shown = if header { pg.header_story } else { pg.footer_story };
+    let pg = layout
+        .pages
+        .get(page)
+        .ok_or_else(|| CmdError::Params(format!("no page {page}")))?;
+    let shown = if header {
+        pg.header_story
+    } else {
+        pg.footer_story
+    };
     Ok(shown.filter(|id| s.doc.parts.contains_key(id)))
 }
 
@@ -177,14 +273,29 @@ fn page_hf_part(s: &mut Session, page: usize, header: bool) -> Result<u32, CmdEr
         return Ok(id);
     }
     let layout = s.layout();
-    let slot = layout.pages.get(page).map(|pg| pg.hf_slot).unwrap_or_default();
+    let slot = layout
+        .pages
+        .get(page)
+        .map(|pg| pg.hf_slot)
+        .unwrap_or_default();
     // The page shows none, so no section up to its own has this slot: the first section's is
     // inherited all the way to it.
     let block = s.doc.sections().first().map(|(end, _)| *end).unwrap_or(0);
     let style = if header { "Header" } else { "Footer" };
-    let id = s.doc.add_part(if header { PartKind::Header } else { PartKind::Footer }, vec![para_block(Paragraph::new().styled(style))]);
+    let id = s.doc.add_part(
+        if header {
+            PartKind::Header
+        } else {
+            PartKind::Footer
+        },
+        vec![para_block(Paragraph::new().styled(style))],
+    );
     let sect = s.doc.section_mut(block);
-    let set = if header { &mut sect.headers } else { &mut sect.footers };
+    let set = if header {
+        &mut sect.headers
+    } else {
+        &mut sect.footers
+    };
     match slot {
         ew_doc_layout::HfSlot::First => set.first = Some(id),
         ew_doc_layout::HfSlot::Even => set.even = Some(id),
@@ -238,7 +349,9 @@ pub(super) fn strip_headers(doc: &mut ew_doc::Document, ids: &[u32]) -> bool {
     clear(&mut doc.last_section.headers);
     clear(&mut doc.last_section.footers);
     for path in doc.para_paths(StoryRef::Body) {
-        if doc.para(StoryRef::Body, &path).is_some_and(|p| p.section.is_some())
+        if doc
+            .para(StoryRef::Body, &path)
+            .is_some_and(|p| p.section.is_some())
             && let Ok(p) = doc.para_mut(StoryRef::Body, &path)
             && let Some(sec) = p.section.as_mut()
         {

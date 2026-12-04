@@ -24,7 +24,14 @@ pub(super) fn space_room(spaces: f32, word: f32) -> f32 {
 
 /// Take `-slack` (an overflow) out of the line's inner spaces, in proportion to their widths and
 /// never more than [`MAX_SPACE_SHRINK`] of them. Trailing spaces hang and are left alone.
-pub(super) fn shrink_line_spaces(pl: &ParaLayout, xs: &mut [f32], c0: usize, c1: usize, content_end: f32, slack: f32) {
+pub(super) fn shrink_line_spaces(
+    pl: &ParaLayout,
+    xs: &mut [f32],
+    c0: usize,
+    c1: usize,
+    content_end: f32,
+    slack: f32,
+) {
     let spaces: Vec<(usize, f32)> = (c0..c1)
         .filter_map(|k| {
             let c = pl.clusters.get(k).filter(|c| c.kind == ClKind::Space)?;
@@ -52,7 +59,11 @@ pub(super) fn shrink_line_spaces(pl: &ParaLayout, xs: &mut [f32], c0: usize, c1:
 }
 
 /// The hyphen glyph and advance in a style (cached per paragraph).
-pub(super) fn hyphen_glyph(pl: &ParaLayout, style: u32, cache: &mut Vec<(u32, u32, f32)>) -> (u32, u32, f32) {
+pub(super) fn hyphen_glyph(
+    pl: &ParaLayout,
+    style: u32,
+    cache: &mut Vec<(u32, u32, f32)>,
+) -> (u32, u32, f32) {
     if let Some(h) = cache.iter().find(|h| h.0 == style) {
         return *h;
     }
@@ -60,7 +71,9 @@ pub(super) fn hyphen_glyph(pl: &ParaLayout, style: u32, cache: &mut Vec<(u32, u3
         .styles
         .get(style as usize)
         .and_then(|st| {
-            let g = ew_fonts::shape(&st.face, "-", &[], |c| c).into_iter().next()?;
+            let g = ew_fonts::shape(&st.face, "-", &[], |c| c)
+                .into_iter()
+                .next()?;
             let k = st.size / st.face.upem.max(1.0) as f32 * st.rc.scale / 100.0;
             Some((style, g.gid, g.x_advance as f32 * k))
         })
@@ -82,20 +95,31 @@ pub(super) fn hyphenation_points(
     caps: bool,
     runs: &[ProofRun],
 ) -> Vec<u32> {
-    let mut bytes: Vec<usize> = text.char_indices().filter(|(_, c)| *c == SOFT_HYPHEN).map(|(i, c)| i + c.len_utf8()).collect();
+    let mut bytes: Vec<usize> = text
+        .char_indices()
+        .filter(|(_, c)| *c == SOFT_HYPHEN)
+        .map(|(i, c)| i + c.len_utf8())
+        .collect();
     // Vietnamese words are single syllables and never take a hyphen: no automatic hyphenation in
     // a Vietnamese paragraph, nor in a word written with a Vietnamese-only letter (`Nguyễn`).
     if auto && !ew_proof::vi::looks_vietnamese(text) {
         let lim = ew_proof::hyphen::Limits::default();
         let mut start: Option<usize> = None;
-        for (i, c) in text.char_indices().chain(std::iter::once((text.len(), ' '))) {
+        for (i, c) in text
+            .char_indices()
+            .chain(std::iter::once((text.len(), ' ')))
+        {
             let word_char = c.is_alphabetic() || c == '\'' || c == '\u{2019}';
             match (start, word_char) {
                 (None, true) => start = Some(i),
                 (Some(a), false) => {
                     // The patterns are for Latin-script languages: never hyphenate Persian/Arabic words.
                     // Words in capitals (`NASA`, `README`) only when the document allows it.
-                    let all_caps = |w: &str| w.chars().filter(|c| c.is_alphabetic()).all(char::is_uppercase);
+                    let all_caps = |w: &str| {
+                        w.chars()
+                            .filter(|c| c.is_alphabetic())
+                            .all(char::is_uppercase)
+                    };
                     if let Some(w) = text.get(a..i)
                         && w.chars().count() >= lim.min_word
                         && !w.chars().any(ew_fonts::is_rtl)
@@ -104,7 +128,9 @@ pub(super) fn hyphenation_points(
                     {
                         // The word's language: its first letter's run, found by its place in `p.text`.
                         let first = w.chars().next().map_or(1, char::len_utf8);
-                        let lang = to_para(a + first).map(|e| lang_at(runs, e.saturating_sub(first))).unwrap_or_default();
+                        let lang = to_para(a + first)
+                            .map(|e| lang_at(runs, e.saturating_sub(first)))
+                            .unwrap_or_default();
                         let offs: Vec<usize> = w.char_indices().map(|(o, _)| o).collect();
                         for pt in ew_proof::hyphen::hyphen_points_in(w, &lim, lang) {
                             if let Some(o) = offs.get(pt) {
@@ -127,7 +153,9 @@ pub(super) fn hyphenation_points(
         .clusters
         .iter()
         .enumerate()
-        .filter(|(_, c)| matches!(c.kind, ClKind::Text | ClKind::Marker) && bytes.binary_search(&c.end).is_ok())
+        .filter(|(_, c)| {
+            matches!(c.kind, ClKind::Text | ClKind::Marker) && bytes.binary_search(&c.end).is_ok()
+        })
         .map(|(i, _)| i as u32)
         .collect();
     out.dedup();

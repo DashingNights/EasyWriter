@@ -113,8 +113,14 @@ pub enum RubyAlign {
 }
 
 impl RubyAlign {
-    pub const ALL: [RubyAlign; 6] =
-        [RubyAlign::Center, RubyAlign::DistributeLetter, RubyAlign::DistributeSpace, RubyAlign::Left, RubyAlign::Right, RubyAlign::RightVertical];
+    pub const ALL: [RubyAlign; 6] = [
+        RubyAlign::Center,
+        RubyAlign::DistributeLetter,
+        RubyAlign::DistributeSpace,
+        RubyAlign::Left,
+        RubyAlign::Right,
+        RubyAlign::RightVertical,
+    ];
 
     /// The OOXML name (`center`, `distributeLetter`…), also used by commands.
     pub fn ooxml(self) -> &'static str {

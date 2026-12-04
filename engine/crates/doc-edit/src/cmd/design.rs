@@ -1,10 +1,14 @@
 //! Design tab: themes, style sets, colours, fonts, paragraph spacing, watermark, page colour, borders.
 
+use std::collections::HashSet;
+
 use serde_json::{Value, json};
+use ew_doc::numbering::{Num, Numbering};
 use ew_doc::props::{Border, BorderStyle, Borders, CharProps, LineSpacing, Rgb, TextColor};
-use ew_doc::{Watermark, styles};
+use ew_doc::{Document, StyleSheet, Watermark, styles};
 
 use super::sel_result;
+use super::templates::{apply_template_styles, copy_styles};
 use crate::{CmdError, CmdResult, CommandSpec, Session, p};
 
 /// Our own themes: (name, heading font, body font, accent colours).
@@ -13,37 +17,79 @@ pub const THEMES: &[(&str, &str, &str, [Rgb; 6])] = &[
         "Craft",
         styles::HEADING_FONT,
         styles::BODY_FONT,
-        [Rgb(0x15, 0x60, 0x82), Rgb(0xE9, 0x71, 0x32), Rgb(0x19, 0x6B, 0x24), Rgb(0x0F, 0x9E, 0xD5), Rgb(0xA0, 0x2B, 0x93), Rgb(0x4E, 0xA7, 0x2E)],
+        [
+            Rgb(0x15, 0x60, 0x82),
+            Rgb(0xe9, 0x71, 0x32),
+            Rgb(0x19, 0x6b, 0x24),
+            Rgb(0x0f, 0x9e, 0xd5),
+            Rgb(0xa0, 0x2b, 0x93),
+            Rgb(0x4e, 0xa7, 0x2e),
+        ],
     ),
     (
         "Studio",
         "Georgia",
         "Georgia",
-        [Rgb(0x8C, 0x2F, 0x39), Rgb(0xC9, 0x8B, 0x2E), Rgb(0x3E, 0x5C, 0x76), Rgb(0x6B, 0x8F, 0x71), Rgb(0x9A, 0x6F, 0xB0), Rgb(0x4A, 0x4A, 0x4A)],
+        [
+            Rgb(0x8c, 0x2f, 0x39),
+            Rgb(0xc9, 0x8b, 0x2e),
+            Rgb(0x3e, 0x5c, 0x76),
+            Rgb(0x6b, 0x8f, 0x71),
+            Rgb(0x9a, 0x6f, 0xb0),
+            Rgb(0x4a, 0x4a, 0x4a),
+        ],
     ),
     (
         "Gallery",
         "Helvetica Neue",
         "Helvetica Neue",
-        [Rgb(0x22, 0x22, 0x22), Rgb(0xE6, 0x39, 0x46), Rgb(0x45, 0x7B, 0x9D), Rgb(0x1D, 0x35, 0x57), Rgb(0xA8, 0xDA, 0xDC), Rgb(0xF4, 0xA2, 0x61)],
+        [
+            Rgb(0x22, 0x22, 0x22),
+            Rgb(0xe6, 0x39, 0x46),
+            Rgb(0x45, 0x7b, 0x9d),
+            Rgb(0x1d, 0x35, 0x57),
+            Rgb(0xa8, 0xda, 0xdc),
+            Rgb(0xf4, 0xa2, 0x61),
+        ],
     ),
     (
         "Atelier",
         "Palatino",
         "Palatino",
-        [Rgb(0x6D, 0x59, 0x7A), Rgb(0xB5, 0x65, 0x76), Rgb(0xE5, 0x6B, 0x6F), Rgb(0xEA, 0xAC, 0x8B), Rgb(0x35, 0x50, 0x70), Rgb(0x8E, 0x9A, 0xAF)],
+        [
+            Rgb(0x6d, 0x59, 0x7a),
+            Rgb(0xb5, 0x65, 0x76),
+            Rgb(0xe5, 0x6b, 0x6f),
+            Rgb(0xea, 0xac, 0x8b),
+            Rgb(0x35, 0x50, 0x70),
+            Rgb(0x8e, 0x9a, 0xaf),
+        ],
     ),
     (
         "Darkroom",
         "Futura",
         "Avenir Next",
-        [Rgb(0x26, 0x46, 0x53), Rgb(0x2A, 0x9D, 0x8F), Rgb(0xE9, 0xC4, 0x6A), Rgb(0xF4, 0xA2, 0x61), Rgb(0xE7, 0x6F, 0x51), Rgb(0x5E, 0x54, 0x8E)],
+        [
+            Rgb(0x26, 0x46, 0x53),
+            Rgb(0x2a, 0x9d, 0x8f),
+            Rgb(0xe9, 0xc4, 0x6a),
+            Rgb(0xf4, 0xa2, 0x61),
+            Rgb(0xe7, 0x6f, 0x51),
+            Rgb(0x5e, 0x54, 0x8e),
+        ],
     ),
     (
         "Sketchbook",
         "Gill Sans",
         "Gill Sans",
-        [Rgb(0x58, 0x81, 0x57), Rgb(0x3A, 0x5A, 0x40), Rgb(0xA3, 0xB1, 0x8A), Rgb(0xDA, 0xD7, 0xCD), Rgb(0x34, 0x4E, 0x41), Rgb(0xBC, 0x6C, 0x25)],
+        [
+            Rgb(0x58, 0x81, 0x57),
+            Rgb(0x3a, 0x5a, 0x40),
+            Rgb(0xa3, 0xb1, 0x8a),
+            Rgb(0xda, 0xd7, 0xcd),
+            Rgb(0x34, 0x4e, 0x41),
+            Rgb(0xbc, 0x6c, 0x25),
+        ],
     ),
 ];
 
@@ -73,7 +119,27 @@ pub fn specs() -> Vec<CommandSpec> {
         .params(r#"{"name": string} | {"colors": ["RRGGBB" × 12]} (explicit: the theme's twelve colours in the engine's order)"#)
         .state(|s| (Value::Null, json!(s.doc.settings.theme_colors.iter().map(|c| c.hex()).collect::<Vec<_>>()))),
         CommandSpec::new("design.styleSet", "Style Set", "Design › Document Formatting", style_set)
-            .params(r#"{"name": "default|basic|lines|shaded|casual|centered|minimalist|title"}"#),
+            .params(r#"{"name": "default|basic|lines|shaded|casual|centered|minimalist|title"} | {"sheet": style sheet, "numbering"?: lists} (a saved style set, design.currentStyleSet's answer: its styles and document defaults go in as a template's do)"#),
+        CommandSpec::new("design.currentTheme", "Save Current Theme", "Design › Document Formatting", |s, _| Ok(theme_payload(&s.doc)))
+            .params(r#"{} → {"v": 1, "name", "colors": ["RRGGBB" × 12], "major": font, "minor": font} (what design.theme takes)"#)
+            .pure(),
+        CommandSpec::new("design.currentStyleSet", "Save as a New Style Set", "Design › Document Formatting", |s, _| {
+            let mut set = style_set_payload(&s.doc);
+            if let Some(o) = set.as_object_mut() {
+                o.insert("v".into(), json!(1));
+            }
+            Ok(set)
+        })
+        .params(r#"{} → {"v": 1, "sheet", "numbering"} (the document's styles and defaults, with only the lists they number with: what design.styleSet takes)"#)
+        .pure(),
+        CommandSpec::new("design.defaultsWith", "Defaults for New Documents", "Design › Document Formatting", defaults_with)
+            .params(r#"{"defaults": {"v": 1, "theme": theme|null, "styles": {"sheet", "numbering"}|null} | null, "styles"?: [name or id], "docDefaults"?: bool} → the defaults given (a blank document's styles when they hold none), with those styles of this document copied in and, with docDefaults, its document defaults taken over"#)
+            .pure(),
+        CommandSpec::new("design.themeFromTemplate", "Reset to Theme from Template", "Design › Document Formatting", |s, v| {
+            let template = super::templates::named_template(s, v)?;
+            theme(s, &theme_payload(&template))
+        })
+        .params(r#"{"path"?: string (default: the attached template), "data"?: base64 (the template's bytes; required for a saved template "super:template/<uuid>", as its engine form)} (the template's theme, as design.theme applies it)"#),
         CommandSpec::new("design.paragraphSpacing", "Paragraph Spacing", "Design › Document Formatting", para_spacing)
             .params(r#"{"value": "default|none|compact|tight|open|relaxed|double"}"#)
             .state(|s| (Value::Null, json!(spacing_name(s)))),
@@ -132,7 +198,9 @@ fn set_fonts(s: &mut Session, heading: &str, body: &str) {
 
 fn set_accent(s: &mut Session, accent: Rgb) {
     for st in &mut s.doc.styles_mut().styles {
-        if st.id.starts_with("Heading") && st.id.len() == 8 && st.id.as_bytes().get(7).is_some_and(|d| *d <= b'5')
+        if st.id.starts_with("Heading")
+            && st.id.len() == 8
+            && st.id.as_bytes().get(7).is_some_and(|d| *d <= b'5')
             || st.id == "IntenseQuote"
             || st.id == "IntenseEmphasis"
             || st.id == "IntenseReference"
@@ -152,8 +220,13 @@ fn set_accent(s: &mut Session, accent: Rgb) {
 
 /// Twelve theme colours from `list` (an array of "RRGGBB" in Settings.themeColors' order).
 fn theme_colors(list: &Value) -> Result<Vec<Rgb>, CmdError> {
-    let out: Option<Vec<Rgb>> = list.as_array().map(|a| a.iter().filter_map(|c| c.as_str().and_then(Rgb::parse)).collect());
-    out.filter(|c| c.len() == 12).ok_or_else(|| CmdError::Params("`colors` is twelve \"RRGGBB\" colours".into()))
+    let out: Option<Vec<Rgb>> = list.as_array().map(|a| {
+        a.iter()
+            .filter_map(|c| c.as_str().and_then(Rgb::parse))
+            .collect()
+    });
+    out.filter(|c| c.len() == 12)
+        .ok_or_else(|| CmdError::Params("`colors` is twelve \"RRGGBB\" colours".into()))
 }
 
 /// The theme's colours: the twelve slots, and the accent the headings show.
@@ -173,17 +246,30 @@ fn spacing_name(s: &Session) -> Option<&'static str> {
         _ => return None,
     };
     let (b, a) = (d.space_before.unwrap_or(0.0), d.space_after.unwrap_or(0.0));
-    [("none", 0.0, 0.0, 1.0), ("compact", 0.0, 4.0, 1.0), ("tight", 0.0, 6.0, 1.15), ("open", 0.0, 10.0, 1.15), ("relaxed", 0.0, 6.0, 1.5), ("double", 0.0, 8.0, 2.0), ("default", 0.0, 8.0, 1.15)]
-        .into_iter()
-        .find(|(_, pb, pa, pl)| (b - pb).abs() < 0.05 && (a - pa).abs() < 0.05 && (line - pl).abs() < 0.005)
-        .map(|(n, ..)| n)
+    [
+        ("none", 0.0, 0.0, 1.0),
+        ("compact", 0.0, 4.0, 1.0),
+        ("tight", 0.0, 6.0, 1.15),
+        ("open", 0.0, 10.0, 1.15),
+        ("relaxed", 0.0, 6.0, 1.5),
+        ("double", 0.0, 8.0, 2.0),
+        ("default", 0.0, 8.0, 1.15),
+    ]
+    .into_iter()
+    .find(|(_, pb, pa, pl)| {
+        (b - pb).abs() < 0.05 && (a - pa).abs() < 0.05 && (line - pl).abs() < 0.005
+    })
+    .map(|(n, ..)| n)
 }
 
 fn theme(s: &mut Session, v: &Value) -> CmdResult {
     let name = p::req_str(v, "name")?;
     if let Some(list) = v.get("colors") {
         let colors = theme_colors(list)?;
-        let (major, minor) = (p::str(v, "major").map(str::to_string), p::str(v, "minor").map(str::to_string));
+        let (major, minor) = (
+            p::str(v, "major").map(str::to_string),
+            p::str(v, "minor").map(str::to_string),
+        );
         if major.is_some() || minor.is_some() {
             let heading = major.unwrap_or_else(|| s.doc.settings.major_font.clone());
             let body = minor.unwrap_or_else(|| s.doc.settings.minor_font.clone());
@@ -193,7 +279,10 @@ fn theme(s: &mut Session, v: &Value) -> CmdResult {
         s.doc.settings.theme_name = name.chars().take(200).collect();
         return sel_result(s);
     }
-    let t = THEMES.iter().find(|t| t.0.eq_ignore_ascii_case(name)).ok_or_else(|| CmdError::Params(format!("unknown theme `{name}`")))?;
+    let t = THEMES
+        .iter()
+        .find(|t| t.0.eq_ignore_ascii_case(name))
+        .ok_or_else(|| CmdError::Params(format!("unknown theme `{name}`")))?;
     set_fonts(s, t.1, t.2);
     set_accent(s, t.3[0]);
     s.doc.settings.theme_name = t.0.into();
@@ -207,11 +296,112 @@ fn theme(s: &mut Session, v: &Value) -> CmdResult {
     sel_result(s)
 }
 
+/// `doc`'s theme as `design.theme` takes it.
+fn theme_payload(doc: &Document) -> Value {
+    let t = &doc.settings;
+    let colors: Vec<String> = t.theme_colors.iter().map(|c| c.hex()).collect();
+    json!({"v": 1, "name": t.theme_name, "colors": colors, "major": t.major_font, "minor": t.minor_font})
+}
+
+/// `doc`'s styles and defaults, with only the lists its styles number with and their abstract lists.
+fn style_set_payload(doc: &Document) -> Value {
+    let used: HashSet<u32> = doc
+        .styles
+        .styles
+        .iter()
+        .filter_map(|st| st.para.numbering)
+        .map(|n| n.num)
+        .collect();
+    let nums: Vec<Num> = doc
+        .numbering
+        .nums
+        .iter()
+        .filter(|n| used.contains(&n.id))
+        .cloned()
+        .collect();
+    let abstracts = doc
+        .numbering
+        .abstracts
+        .iter()
+        .filter(|a| nums.iter().any(|n| n.abstract_id == a.id))
+        .cloned()
+        .collect();
+    json!({"sheet": &*doc.styles, "numbering": Numbering { abstracts, nums }})
+}
+
+/// The document a saved style set stands for: `{"sheet", "numbering"?}` as [`style_set_payload`]
+/// gives them.
+fn style_set_document(v: &Value) -> Result<Document, CmdError> {
+    let sheet: StyleSheet = serde_json::from_value(v.get("sheet").cloned().unwrap_or_default())
+        .map_err(|e| CmdError::Params(format!("`sheet` is not a style sheet: {e}")))?;
+    let numbering: Numbering = match v.get("numbering") {
+        None | Some(Value::Null) => Numbering::default(),
+        Some(n) => serde_json::from_value(n.clone())
+            .map_err(|e| CmdError::Params(format!("`numbering` is not a list set: {e}")))?,
+    };
+    let mut doc = Document::new();
+    *doc.styles_mut() = sheet;
+    *doc.numbering_mut() = numbering;
+    Ok(doc)
+}
+
+fn defaults_with(s: &mut Session, v: &Value) -> CmdResult {
+    let defaults = v.get("defaults").filter(|d| !d.is_null());
+    let mut base = match defaults
+        .and_then(|d| d.get("styles"))
+        .filter(|x| !x.is_null())
+    {
+        Some(styles) => style_set_document(styles)?,
+        None => Document::new(),
+    };
+    let names: Vec<&str> = v
+        .get("styles")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let mut ids = Vec::with_capacity(names.len());
+    for name in names {
+        let st = s
+            .doc
+            .styles
+            .find(name)
+            .ok_or_else(|| CmdError::Params(format!("no style `{name}`")))?;
+        ids.push(st.id.clone());
+    }
+    copy_styles(&mut base, &s.doc, &ids);
+    if p::bool(v, "docDefaults").unwrap_or(false) {
+        let sheet = base.styles_mut();
+        sheet.default_chr = s.doc.styles.default_chr.clone();
+        sheet.default_para = s.doc.styles.default_para.clone();
+    }
+    let theme = defaults
+        .and_then(|d| d.get("theme"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    Ok(json!({"v": 1, "theme": theme, "styles": style_set_payload(&base)}))
+}
+
 fn style_set(s: &mut Session, v: &Value) -> CmdResult {
+    if v.get("sheet").is_some() {
+        let src = style_set_document(v)?;
+        apply_template_styles(&mut s.doc, &src);
+        return sel_result(s);
+    }
     let name = p::req_str(v, "name")?;
-    let accent = s.doc.settings.theme_colors.get(4).copied().unwrap_or(styles::HEADING_BLUE);
+    let accent = s
+        .doc
+        .settings
+        .theme_colors
+        .get(4)
+        .copied()
+        .unwrap_or(styles::HEADING_BLUE);
     let mut fresh = ew_doc::StyleSheet::builtin();
-    let line = Border { style: BorderStyle::Single, width: 0.75, color: Some(accent), space: 1.0 };
+    let line = Border {
+        style: BorderStyle::Single,
+        width: 0.75,
+        color: Some(accent),
+        space: 1.0,
+    };
     for st in &mut fresh.styles {
         let heading = st.id.starts_with("Heading") || st.id == "Title";
         match name {
@@ -219,7 +409,12 @@ fn style_set(s: &mut Session, v: &Value) -> CmdResult {
                 st.chr.color = Some(TextColor::Rgb(Rgb(0x26, 0x26, 0x26)));
                 st.chr.bold = Some(true);
             }
-            "lines" if st.id == "Heading1" || st.id == "Title" => st.para.borders = Some(Borders { bottom: Some(line), ..Default::default() }),
+            "lines" if st.id == "Heading1" || st.id == "Title" => {
+                st.para.borders = Some(Borders {
+                    bottom: Some(line),
+                    ..Default::default()
+                })
+            }
             "shaded" if st.id == "Heading1" => {
                 st.para.shading = Some(accent);
                 st.chr.color = Some(TextColor::Rgb(Rgb::WHITE));
@@ -248,7 +443,10 @@ fn style_set(s: &mut Session, v: &Value) -> CmdResult {
             None => s.doc.styles_mut().styles.push(st),
         }
     }
-    let (h, b) = (s.doc.settings.major_font.clone(), s.doc.settings.minor_font.clone());
+    let (h, b) = (
+        s.doc.settings.major_font.clone(),
+        s.doc.settings.minor_font.clone(),
+    );
     set_fonts(s, &h, &b);
     set_accent(s, accent);
     sel_result(s)
@@ -276,29 +474,52 @@ fn para_spacing(s: &mut Session, v: &Value) -> CmdResult {
 fn scale_font_sizes(s: &mut Session, v: &Value) -> CmdResult {
     let (delta, percent) = (p::f32(v, "delta"), p::f32(v, "percent"));
     // A field that is present but not a number is an error, not "absent".
-    if (v.get("delta").is_some() && delta.is_none()) || (v.get("percent").is_some() && percent.is_none()) {
-        return Err(CmdError::Params("`delta` and `percent` must be numbers".into()));
+    if (v.get("delta").is_some() && delta.is_none())
+        || (v.get("percent").is_some() && percent.is_none())
+    {
+        return Err(CmdError::Params(
+            "`delta` and `percent` must be numbers".into(),
+        ));
     }
     if delta.is_some() == percent.is_some() {
-        return Err(CmdError::Params("give exactly one of `delta` (points) or `percent`".into()));
+        return Err(CmdError::Params(
+            "give exactly one of `delta` (points) or `percent`".into(),
+        ));
     }
-    if delta.is_some_and(|d| !(-1638.0..=1638.0).contains(&d) || d == 0.0) || percent.is_some_and(|x| !(-99.0..=1000.0).contains(&x) || x == 0.0) {
-        return Err(CmdError::Params("`delta` must be non-zero within ±1638 pt and `percent` non-zero within -99..1000".into()));
+    if delta.is_some_and(|d| !(-1638.0..=1638.0).contains(&d) || d == 0.0)
+        || percent.is_some_and(|x| !(-99.0..=1000.0).contains(&x) || x == 0.0)
+    {
+        return Err(CmdError::Params(
+            "`delta` must be non-zero within ±1638 pt and `percent` non-zero within -99..1000"
+                .into(),
+        ));
     }
     let factor = 1.0 + percent.unwrap_or(0.0) / 100.0;
-    let scale = |size: f32| ((size * factor + delta.unwrap_or(0.0)).clamp(1.0, 1638.0) * 2.0).round() / 2.0;
+    let scale =
+        |size: f32| ((size * factor + delta.unwrap_or(0.0)).clamp(1.0, 1638.0) * 2.0).round() / 2.0;
     let scale_chr = |c: &mut CharProps| {
         c.size = c.size.map(scale);
         c.size_cs = c.size_cs.map(scale);
     };
     let st = s.doc.styles_mut();
     // An unset document default resolves to the fallback size; make it explicit so inheriting styles follow.
-    st.default_chr.size = Some(scale(st.default_chr.size.unwrap_or(ew_doc::props::DEFAULT_FONT_SIZE)));
+    st.default_chr.size = Some(scale(
+        st.default_chr
+            .size
+            .unwrap_or(ew_doc::props::DEFAULT_FONT_SIZE),
+    ));
     st.default_chr.size_cs = st.default_chr.size_cs.map(scale);
     for style in &mut st.styles {
         scale_chr(&mut style.chr);
         if let Some(t) = style.table.as_mut() {
-            for c in [&mut t.header_chr, &mut t.band_chr, &mut t.first_col_chr, &mut t.last_col_chr, &mut t.total_chr, &mut t.col_band_chr] {
+            for c in [
+                &mut t.header_chr,
+                &mut t.band_chr,
+                &mut t.first_col_chr,
+                &mut t.last_col_chr,
+                &mut t.total_chr,
+                &mut t.col_band_chr,
+            ] {
                 scale_chr(c);
             }
             for part in t.regions.values_mut() {
@@ -326,7 +547,11 @@ fn watermark(s: &mut Session, v: &Value) -> CmdResult {
         }
     }
     if let Some(l) = v.get("lang") {
-        wm.lang = l.as_str().map(str::trim).filter(|l| !l.is_empty() && l.len() <= 85).map(str::to_string);
+        wm.lang = l
+            .as_str()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && l.len() <= 85)
+            .map(str::to_string);
     }
     if let Some(t) = p::str(v, "text") {
         wm.text = t.chars().take(200).collect();
@@ -346,7 +571,10 @@ fn watermark(s: &mut Session, v: &Value) -> CmdResult {
     // A size in points is the box the text fills at that size (gap G44); null is Auto. A new text or font keeps the size.
     let size = match v.get("size") {
         Some(Value::Null) => None,
-        Some(x) => x.as_f64().filter(|f| f.is_finite() && *f > 0.0).map(|f| f as f32),
+        Some(x) => x
+            .as_f64()
+            .filter(|f| f.is_finite() && *f > 0.0)
+            .map(|f| f as f32),
         None => wm.size.map(|b| b[1]),
     };
     if ["size", "text", "font"].iter().any(|k| v.get(*k).is_some()) {
@@ -359,41 +587,73 @@ fn watermark(s: &mut Session, v: &Value) -> CmdResult {
 /// EasyWriter engine-gaps-rest: Printed Watermark's Picture watermark: the picture (`data`, else the one there now) at `scale`
 /// percent of its own size, or fitted to the first section's margins (Auto), washed out unless `washout` is false.
 fn picture_watermark(s: &mut Session, pv: &Value) -> CmdResult {
-    let old = s.doc.settings.watermark.as_ref().and_then(|w| w.picture.clone());
+    let old = s
+        .doc
+        .settings
+        .watermark
+        .as_ref()
+        .and_then(|w| w.picture.clone());
     let media = match p::str(pv, "data") {
         Some(d) => {
-            let bytes = super::insert::base64_decode(d).ok_or_else(|| CmdError::Params("picture.data: bad base64".into()))?;
+            let bytes = super::insert::base64_decode(d)
+                .ok_or_else(|| CmdError::Params("picture.data: bad base64".into()))?;
             if bytes.len() > 200 << 20 {
                 return Err(CmdError::Failed("the picture is larger than 200 MB".into()));
             }
             let ext = super::insert::image_ext(&bytes);
             s.doc.add_media(bytes, ext)
         }
-        None => old.as_ref().map(|p| p.media.clone()).ok_or_else(|| CmdError::Params("picture.data: the picture".into()))?,
+        None => old
+            .as_ref()
+            .map(|p| p.media.clone())
+            .ok_or_else(|| CmdError::Params("picture.data: the picture".into()))?,
     };
     // Its own size: pixels at 96 ppi, or a metafile's frame, as Insert › Pictures takes it.
     let bytes = s.doc.media.get(&media).cloned().unwrap_or_default();
     let (nw, nh) = match ew_geom::picture::probe(&bytes) {
         Ok(pic) => (pic.width as f32 * 0.75, pic.height as f32 * 0.75),
-        Err(_) => ew_scene::metafile_size(&bytes).map(|(w, h, _)| (w, h)).ok_or_else(|| CmdError::Failed("not a supported image".into()))?,
+        Err(_) => ew_scene::metafile_size(&bytes)
+            .map(|(w, h, _)| (w, h))
+            .ok_or_else(|| CmdError::Failed("not a supported image".into()))?,
     };
     let scale = match pv.get("scale") {
         Some(Value::Null) => None,
-        Some(x) => x.as_f64().filter(|f| f.is_finite() && *f > 0.0).map(|f| (f as f32).min(5000.0)),
+        Some(x) => x
+            .as_f64()
+            .filter(|f| f.is_finite() && *f > 0.0)
+            .map(|f| (f as f32).min(5000.0)),
         None => old.as_ref().and_then(|p| p.scale),
     };
     let size = match scale {
         Some(pct) => [nw * pct / 100.0, nh * pct / 100.0],
         None => {
-            let (tw, th) = s.doc.sections().first().map(|(_, sp)| (sp.text_width(), sp.page_h - sp.margin_top - sp.margin_bottom)).unwrap_or((468.0, 648.0));
+            let (tw, th) = s
+                .doc
+                .sections()
+                .first()
+                .map(|(_, sp)| {
+                    (
+                        sp.text_width(),
+                        sp.page_h - sp.margin_top - sp.margin_bottom,
+                    )
+                })
+                .unwrap_or((468.0, 648.0));
             let k = (tw / nw.max(1.0)).min(th.max(1.0) / nh.max(1.0));
             [nw * k, nh * k]
         }
     };
     let washout = p::bool(pv, "washout").unwrap_or(old.as_ref().is_none_or(|p| p.washout));
     let base = s.doc.settings.watermark.clone().unwrap_or_default();
-    s.doc.settings.watermark =
-        Some(ew_doc::Watermark { picture: Some(ew_doc::WatermarkPicture { media, size, washout, scale }), text: String::new(), ..base });
+    s.doc.settings.watermark = Some(ew_doc::Watermark {
+        picture: Some(ew_doc::WatermarkPicture {
+            media,
+            size,
+            washout,
+            scale,
+        }),
+        text: String::new(),
+        ..base
+    });
     sel_result(s)
 }
 
@@ -403,10 +663,22 @@ fn page_borders(s: &mut Session, v: &Value) -> CmdResult {
         Some(sides) => Some(page_sides(sides)?).filter(Borders::any_visible),
         None => {
             let kind = p::str(v, "kind").unwrap_or("box");
-            let style = p::str(v, "style").map(BorderStyle::from_ooxml).unwrap_or(BorderStyle::Single);
-            let width = p::f32(v, "width").unwrap_or(1.0).clamp(if style.is_art() { 1.0 } else { 0.25 }, if style.is_art() { 31.0 } else { 6.0 });
+            let style = p::str(v, "style")
+                .map(BorderStyle::from_ooxml)
+                .unwrap_or(BorderStyle::Single);
+            let width = p::f32(v, "width").unwrap_or(1.0).clamp(
+                if style.is_art() { 1.0 } else { 0.25 },
+                if style.is_art() { 31.0 } else { 6.0 },
+            );
             let color = p::str(v, "color").and_then(Rgb::parse);
-            (kind != "none").then(|| Borders::box_(Border { style, width, color, space: 24.0 }))
+            (kind != "none").then(|| {
+                Borders::box_(Border {
+                    style,
+                    width,
+                    color,
+                    space: 24.0,
+                })
+            })
         }
     };
     let focus = s.sel.focus.path.0.first().copied().unwrap_or(0) as usize;
@@ -421,14 +693,22 @@ fn page_borders(s: &mut Session, v: &Value) -> CmdResult {
         Some("text") => Some(true),
         Some("edge") => Some(false),
         None => None,
-        Some(x) => return Err(CmdError::Params(format!("unknown `measureFrom` `{x}` (text|edge)"))),
+        Some(x) => {
+            return Err(CmdError::Params(format!(
+                "unknown `measureFrom` `{x}` (text|edge)"
+            )));
+        }
     };
     let first_page = match p::str(v, "display") {
         Some("all") => Some(None),
         Some("firstPage") => Some(Some(true)),
         Some("notFirstPage") => Some(Some(false)),
         None => None,
-        Some(x) => return Err(CmdError::Params(format!("unknown `display` `{x}` (all|firstPage|notFirstPage)"))),
+        Some(x) => {
+            return Err(CmdError::Params(format!(
+                "unknown `display` `{x}` (all|firstPage|notFirstPage)"
+            )));
+        }
     };
     let behind = p::bool(v, "behind");
     for block in blocks {
@@ -451,16 +731,38 @@ fn page_borders(s: &mut Session, v: &Value) -> CmdResult {
 /// Word's art widths, 1 to 31 points, and every side its distance, 0 to 31 points (24 when not given, Word's default from the
 /// page edge).
 fn page_sides(v: &Value) -> Result<Borders, CmdError> {
-    let obj = v.as_object().ok_or_else(|| CmdError::Params("`sides` is an object".into()))?;
+    let obj = v
+        .as_object()
+        .ok_or_else(|| CmdError::Params("`sides` is an object".into()))?;
     let side = |k: &str| -> Option<Border> {
         let x = obj.get(k).filter(|x| x.is_object())?;
-        let style = p::str(x, "style").map(BorderStyle::from_ooxml).unwrap_or(BorderStyle::Single);
-        let (lo, hi) = if style.is_art() { (1.0, 31.0) } else { (0.25, 6.0) };
-        let width = p::f32(x, "width").unwrap_or(if style.is_art() { 16.0 } else { 0.5 }).clamp(lo, hi);
+        let style = p::str(x, "style")
+            .map(BorderStyle::from_ooxml)
+            .unwrap_or(BorderStyle::Single);
+        let (lo, hi) = if style.is_art() {
+            (1.0, 31.0)
+        } else {
+            (0.25, 6.0)
+        };
+        let width = p::f32(x, "width")
+            .unwrap_or(if style.is_art() { 16.0 } else { 0.5 })
+            .clamp(lo, hi);
         let space = p::f32(x, "space").unwrap_or(24.0).clamp(0.0, 31.0);
-        Some(Border { style, width, color: p::str(x, "color").and_then(Rgb::parse), space })
+        Some(Border {
+            style,
+            width,
+            color: p::str(x, "color").and_then(Rgb::parse),
+            space,
+        })
     };
-    Ok(Borders { top: side("top"), left: side("left"), bottom: side("bottom"), right: side("right"), between: None, inside_v: None })
+    Ok(Borders {
+        top: side("top"),
+        left: side("left"),
+        bottom: side("bottom"),
+        right: side("right"),
+        between: None,
+        inside_v: None,
+    })
 }
 
 /// The page borders of the section holding the selection and where they sit (design.pageBorders' state): {sides, measureFrom,
@@ -468,7 +770,13 @@ fn page_sides(v: &Value) -> Result<Borders, CmdError> {
 fn page_borders_state(s: &Session) -> Value {
     let block = s.sel.focus.path.0.first().copied().unwrap_or(0) as usize;
     let sections = s.doc.sections();
-    let Some((_, sect)) = sections.iter().find(|(end, _)| block <= *end).or(sections.last()) else { return Value::Null };
+    let Some((_, sect)) = sections
+        .iter()
+        .find(|(end, _)| block <= *end)
+        .or(sections.last())
+    else {
+        return Value::Null;
+    };
     let place = sect.page_border_place;
     json!({
         "sides": sect.page_borders,
@@ -480,10 +788,147 @@ fn page_borders_state(s: &Session) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-    use ew_doc::props::BorderStyle;
+    use serde_json::{Value, json};
+    use ew_doc::Document;
+    use ew_doc::numbering::{Level, ListKind};
+    use ew_doc::props::{BorderStyle, NumRef, Rgb, TextColor};
 
     use crate::Session;
+
+    /// The levels of the list `num` of `doc` numbers with.
+    fn levels(doc: &Document, num: u32) -> Vec<Level> {
+        let n = doc
+            .numbering
+            .nums
+            .iter()
+            .find(|n| n.id == num)
+            .expect("the list is in the document");
+        let a = doc
+            .numbering
+            .abstracts
+            .iter()
+            .find(|a| a.id == n.abstract_id)
+            .expect("its abstract list");
+        a.levels.clone()
+    }
+
+    /// A document whose Heading 1 is dark red and numbered, with a bulleted list no style uses.
+    fn numbered_headings() -> (Session, u32) {
+        let mut s = Session::new(Document::new());
+        let num = s.doc.numbering_mut().add_list(ListKind::Numbered);
+        s.doc.numbering_mut().add_list(ListKind::Bullet);
+        let h = s.doc.styles_mut().get_mut("Heading1").expect("Heading 1");
+        h.chr.color = Some(TextColor::Rgb(Rgb(0xc0, 0, 0)));
+        h.para.numbering = Some(NumRef { num, level: 0 });
+        (s, num)
+    }
+
+    fn heading_list(doc: &Document) -> u32 {
+        doc.styles
+            .get("Heading1")
+            .and_then(|h| h.para.numbering)
+            .expect("Heading 1 is numbered")
+            .num
+    }
+
+    /// A style set saved from a document whose Heading 1 is numbered, applied to a blank document,
+    /// numbers Heading 1 with a list that document holds, with the same levels; it carries only the
+    /// lists its styles number with, and applied back to the document it came from it changes nothing.
+    #[test]
+    fn a_saved_style_set_brings_the_lists_its_styles_number_with() {
+        let (mut a, num) = numbered_headings();
+        let set = a.run("design.currentStyleSet", &json!({})).unwrap();
+        assert_eq!(set["v"], 1);
+        assert_eq!(
+            set["numbering"]["nums"].as_array().map(Vec::len),
+            Some(1),
+            "only Heading 1's list"
+        );
+        let size = set.to_string().len();
+        println!("style set of a blank document with one list: {size} bytes");
+        assert!(
+            size < 1 << 20,
+            "a style set fits the store's 1 MiB: {size} bytes"
+        );
+        let mut b = Session::new(Document::new());
+        b.run("design.styleSet", &set).unwrap();
+        assert_eq!(levels(&b.doc, heading_list(&b.doc)), levels(&a.doc, num));
+        let before = a.doc.clone();
+        a.run("design.styleSet", &set).unwrap();
+        assert!(a.doc.same_content(&before), "applied back, nothing changes");
+    }
+
+    /// The theme a document answers applies back to it with no change and gives a blank document
+    /// the same theme; Reset to Theme from Template gives the theme of the template's form.
+    #[test]
+    fn a_theme_payload_and_a_templates_theme_apply_as_they_read() {
+        let mut a = Session::new(Document::new());
+        a.run("design.theme", &json!({"name": "Studio"})).unwrap();
+        let theme = a.run("design.currentTheme", &json!({})).unwrap();
+        assert_eq!(
+            (
+                theme["name"].as_str(),
+                theme["major"].as_str(),
+                theme["minor"].as_str()
+            ),
+            (Some("Studio"), Some("Georgia"), Some("Georgia"))
+        );
+        assert_eq!(theme["colors"].as_array().map(Vec::len), Some(12));
+        let before = a.doc.clone();
+        a.run("design.theme", &theme).unwrap();
+        assert!(a.doc.same_content(&before), "applied back, nothing changes");
+        let mut b = Session::new(Document::new());
+        b.run("design.theme", &theme).unwrap();
+        assert_eq!(b.run("design.currentTheme", &json!({})).unwrap(), theme);
+
+        let form = serde_json::to_vec(&a.doc).expect("the engine form");
+        let data = crate::cmd::insert::base64_encode(&form);
+        let mut c = Session::new(Document::new());
+        c.run(
+            "tools.attachTemplate",
+            &json!({"path": "super:template/6f1c2a8e-3b4d-4c5e-9f60-718293a4b5c6"}),
+        )
+        .unwrap();
+        assert!(
+            c.run("design.themeFromTemplate", &json!({})).is_err(),
+            "a saved template needs its data"
+        );
+        c.run("design.themeFromTemplate", &json!({"data": data}))
+            .unwrap();
+        assert_eq!(c.run("design.currentTheme", &json!({})).unwrap(), theme);
+    }
+
+    /// Defaults for new documents take this document's Heading 1 (with its list) and its document
+    /// defaults in and keep the theme they were given; a blank document given them has that Heading
+    /// 1, and asking again with what came back changes nothing.
+    #[test]
+    fn defaults_take_the_documents_styles_and_its_defaults() {
+        let (mut a, num) = numbered_headings();
+        a.doc.styles_mut().default_chr.font = Some("Georgia".into());
+        let theme = json!({"v": 1, "name": "Mine"});
+        let ask = |defaults: &Value| json!({"defaults": defaults, "styles": ["heading 1"], "docDefaults": true});
+        let d = a
+            .run(
+                "design.defaultsWith",
+                &ask(&json!({"v": 1, "theme": theme, "styles": null})),
+            )
+            .unwrap();
+        assert_eq!(d["theme"], theme);
+        let mut b = Session::new(Document::new());
+        b.run("design.styleSet", &d["styles"]).unwrap();
+        let h1 = b.doc.styles.get("Heading1").unwrap();
+        assert_eq!(h1.chr.color, Some(TextColor::Rgb(Rgb(0xc0, 0, 0))));
+        assert_eq!(levels(&b.doc, heading_list(&b.doc)), levels(&a.doc, num));
+        assert_eq!(b.doc.styles.default_chr.font.as_deref(), Some("Georgia"));
+        assert_eq!(a.run("design.defaultsWith", &ask(&d)).unwrap(), d);
+        assert!(
+            a.run(
+                "design.defaultsWith",
+                &json!({"defaults": null, "styles": ["No Such Style"]})
+            )
+            .is_err()
+        );
+    }
 
     /// Borders and Shading's Page Border tab: an art border measured from the text on the first page only, behind the text,
     /// and the state the dialog reads back.
@@ -502,10 +947,29 @@ mod tests {
         assert_eq!((top.width, top.space), (20.0, 4.0));
         assert!(sect.page_border_place.from_text && sect.page_border_place.behind);
         assert_eq!(sect.page_border_place.first_page, Some(true));
-        let (_, v) = (s.registry.get("design.pageBorders").and_then(|x| x.state).expect("a state reader"))(&s);
-        assert_eq!((v["measureFrom"].clone(), v["display"].clone(), v["sides"]["top"]["style"].clone()), (json!("text"), json!("firstPage"), json!({"art": "apples"})), "{v}");
-        s.run("design.pageBorders", &json!({"kind": "none", "display": "all"})).unwrap();
-        assert!(s.doc.last_section.page_borders.is_none() && s.doc.last_section.page_border_place.first_page.is_none());
+        let (_, v) = (s
+            .registry
+            .get("design.pageBorders")
+            .and_then(|x| x.state)
+            .expect("a state reader"))(&s);
+        assert_eq!(
+            (
+                v["measureFrom"].clone(),
+                v["display"].clone(),
+                v["sides"]["top"]["style"].clone()
+            ),
+            (json!("text"), json!("firstPage"), json!({"art": "apples"})),
+            "{v}"
+        );
+        s.run(
+            "design.pageBorders",
+            &json!({"kind": "none", "display": "all"}),
+        )
+        .unwrap();
+        assert!(
+            s.doc.last_section.page_borders.is_none()
+                && s.doc.last_section.page_border_place.first_page.is_none()
+        );
     }
 }
 
@@ -517,7 +981,9 @@ mod watermark_tests {
 
     fn png(w: u32, h: u32) -> String {
         let mut out = Vec::new();
-        image::RgbImage::new(w, h).write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).unwrap();
+        image::RgbImage::new(w, h)
+            .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+            .unwrap();
         crate::cmd::insert::base64_encode(&out)
     }
 
@@ -526,21 +992,64 @@ mod watermark_tests {
     #[test]
     fn picture_and_language_watermarks_round_trip() {
         let mut s = Session::new(Document::from_text("Body"));
-        s.run("design.watermark", &json!({"picture": {"data": png(96, 48)}})).unwrap();
-        let p = s.doc.settings.watermark.as_ref().and_then(|w| w.picture.clone()).expect("a picture watermark");
+        s.run(
+            "design.watermark",
+            &json!({"picture": {"data": png(96, 48)}}),
+        )
+        .unwrap();
+        let p = s
+            .doc
+            .settings
+            .watermark
+            .as_ref()
+            .and_then(|w| w.picture.clone())
+            .expect("a picture watermark");
         assert!(p.washout && p.scale.is_none());
-        assert!((p.size[0] / p.size[1] - 2.0).abs() < 0.01 && p.size[0] > 300.0, "fitted to the margins: {:?}", p.size);
-        s.run("design.watermark", &json!({"picture": {"scale": 200, "washout": false}})).unwrap();
-        let p = s.doc.settings.watermark.as_ref().and_then(|w| w.picture.clone()).unwrap();
-        assert_eq!((p.size, p.washout), ([144.0, 72.0], false), "96 x 48 px at 96 ppi, doubled");
+        assert!(
+            (p.size[0] / p.size[1] - 2.0).abs() < 0.01 && p.size[0] > 300.0,
+            "fitted to the margins: {:?}",
+            p.size
+        );
+        s.run(
+            "design.watermark",
+            &json!({"picture": {"scale": 200, "washout": false}}),
+        )
+        .unwrap();
+        let p = s
+            .doc
+            .settings
+            .watermark
+            .as_ref()
+            .and_then(|w| w.picture.clone())
+            .unwrap();
+        assert_eq!(
+            (p.size, p.washout),
+            ([144.0, 72.0], false),
+            "96 x 48 px at 96 ppi, doubled"
+        );
         let back = ew_docx::read(&ew_docx::write(&s.doc).unwrap()).unwrap();
-        let q = back.settings.watermark.as_ref().and_then(|w| w.picture.clone()).expect("read back");
+        let q = back
+            .settings
+            .watermark
+            .as_ref()
+            .and_then(|w| w.picture.clone())
+            .expect("read back");
         assert_eq!((q.size, q.washout), (p.size, false));
-        assert_eq!(back.media.get(&q.media).map(|b| b.len()), s.doc.media.get(&p.media).map(|b| b.len()));
-        s.run("design.watermark", &json!({"text": "CONFIDENTIAL", "lang": "zh-HK"})).unwrap();
+        assert_eq!(
+            back.media.get(&q.media).map(|b| b.len()),
+            s.doc.media.get(&p.media).map(|b| b.len())
+        );
+        s.run(
+            "design.watermark",
+            &json!({"text": "CONFIDENTIAL", "lang": "zh-HK"}),
+        )
+        .unwrap();
         let w = s.doc.settings.watermark.clone().unwrap();
         assert!(w.picture.is_none() && w.lang.as_deref() == Some("zh-HK"));
         let back = ew_docx::read(&ew_docx::write(&s.doc).unwrap()).unwrap();
-        assert_eq!(back.settings.watermark.and_then(|w| w.lang).as_deref(), Some("zh-HK"));
+        assert_eq!(
+            back.settings.watermark.and_then(|w| w.lang).as_deref(),
+            Some("zh-HK")
+        );
     }
 }

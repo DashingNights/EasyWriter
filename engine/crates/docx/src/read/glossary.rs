@@ -13,8 +13,8 @@ use ew_doc::{Blocks, BuildingBlock};
 use super::Reader;
 use super::story::StoryCtx;
 use crate::package::{
-    ContentTypes, GLOSSARY_BEHAVIORS, GLOSSARY_CONTENT_TYPE, GLOSSARY_READ, GLOSSARY_TYPES, MAX_GLOSSARY_ENTRIES, Rels, glossary_fingerprint, rel_is,
-    rt,
+    ContentTypes, GLOSSARY_BEHAVIORS, GLOSSARY_CONTENT_TYPE, GLOSSARY_READ, GLOSSARY_TYPES,
+    MAX_GLOSSARY_ENTRIES, Rels, glossary_fingerprint, rel_is, rt,
 };
 use crate::xml::El;
 
@@ -24,7 +24,11 @@ const MAX_FIELD: usize = 1024;
 /// The known values of `parent`'s `tag` children, each once, in file order.
 fn listed(parent: Option<&El>, tag: &str, known: &[&str]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for v in parent.into_iter().flat_map(|p| p.children(tag)).filter_map(|e| e.attr("w:val")) {
+    for v in parent
+        .into_iter()
+        .flat_map(|p| p.children(tag))
+        .filter_map(|e| e.attr("w:val"))
+    {
         if known.contains(&v) && !out.iter().any(|o| o == v) {
             out.push(v.to_string());
         }
@@ -38,11 +42,21 @@ impl Reader<'_> {
     /// glossary, or a missing one gives no entries. Entries without a name or a body are skipped.
     pub(super) fn read_glossary(&mut self, document: &Rels) {
         // The first internal one, as `keep_unmodelled` keeps.
-        let Some(rel) = document.list.iter().find(|r| !r.external && rel_is(&r.kind, rt::GLOSSARY)) else { return };
+        let Some(rel) = document
+            .list
+            .iter()
+            .find(|r| !r.external && rel_is(&r.kind, rt::GLOSSARY))
+        else {
+            return;
+        };
         let mut entries = Vec::new();
         if !rel.target.eq_ignore_ascii_case(&self.main) {
             let pkg = self.pkg;
-            let ct = self.content_types.get_or_insert_with(|| ContentTypes::read(pkg)).of(&rel.target).map(str::to_string);
+            let ct = self
+                .content_types
+                .get_or_insert_with(|| ContentTypes::read(pkg))
+                .of(&rel.target)
+                .map(str::to_string);
             let root = match self.xml(&rel.target) {
                 Ok(r) => r,
                 Err(e) => {
@@ -51,14 +65,19 @@ impl Reader<'_> {
                 }
             };
             // Without content types (a converted package) the root element alone decides.
-            if let Some(root) = root.filter(|r| r.name == "w:glossaryDocument" && ct.as_deref().is_none_or(|t| t == GLOSSARY_CONTENT_TYPE)) {
+            if let Some(root) = root.filter(|r| {
+                r.name == "w:glossaryDocument"
+                    && ct.as_deref().is_none_or(|t| t == GLOSSARY_CONTENT_TYPE)
+            }) {
                 let rels = self.pkg.rels(&rel.target);
                 entries = self.doc_parts(&root, &rels);
             }
         }
         self.doc.glossary = entries;
         let print = glossary_fingerprint(&self.doc.glossary);
-        self.doc.passthrough.insert(GLOSSARY_READ.into(), Arc::new(print.into_bytes()));
+        self.doc
+            .passthrough
+            .insert(GLOSSARY_READ.into(), Arc::new(print.into_bytes()));
     }
 
     /// The building blocks of a `w:glossaryDocument`, read with the glossary's relationships.
@@ -73,15 +92,29 @@ impl Reader<'_> {
         let perms = std::mem::take(&mut self.perms);
         let moves = std::mem::take(&mut self.moves);
         let mut out = Vec::new();
-        for part in root.child("w:docParts").into_iter().flat_map(|d| d.children("w:docPart")) {
+        for part in root
+            .child("w:docParts")
+            .into_iter()
+            .flat_map(|d| d.children("w:docPart"))
+        {
             if out.len() >= MAX_GLOSSARY_ENTRIES {
-                log::warn!("docx: glossary has more than {MAX_GLOSSARY_ENTRIES} entries; the rest are dropped");
+                log::warn!(
+                    "docx: glossary has more than {MAX_GLOSSARY_ENTRIES} entries; the rest are dropped"
+                );
                 break;
             }
             let pr = part.child("w:docPartPr");
-            let val = |e: Option<&El>| e.and_then(|e| e.attr("w:val")).unwrap_or("").chars().take(MAX_FIELD).collect::<String>();
+            let val = |e: Option<&El>| {
+                e.and_then(|e| e.attr("w:val"))
+                    .unwrap_or("")
+                    .chars()
+                    .take(MAX_FIELD)
+                    .collect::<String>()
+            };
             let name = val(pr.and_then(|p| p.child("w:name")));
-            let Some(body) = part.child("w:docPartBody").filter(|_| !name.is_empty()) else { continue };
+            let Some(body) = part.child("w:docPartBody").filter(|_| !name.is_empty()) else {
+                continue;
+            };
             let category = pr.and_then(|p| p.child("w:category"));
             let mut sc = StoryCtx::default();
             let mut blocks = Blocks::new();
@@ -97,8 +130,16 @@ impl Reader<'_> {
                 description: val(pr.and_then(|p| p.child("w:description"))),
                 guid: val(pr.and_then(|p| p.child("w:guid"))),
                 style: val(pr.and_then(|p| p.child("w:style"))),
-                types: listed(pr.and_then(|p| p.child("w:types")), "w:type", &GLOSSARY_TYPES),
-                behaviors: listed(pr.and_then(|p| p.child("w:behaviors")), "w:behavior", &GLOSSARY_BEHAVIORS),
+                types: listed(
+                    pr.and_then(|p| p.child("w:types")),
+                    "w:type",
+                    &GLOSSARY_TYPES,
+                ),
+                behaviors: listed(
+                    pr.and_then(|p| p.child("w:behaviors")),
+                    "w:behavior",
+                    &GLOSSARY_BEHAVIORS,
+                ),
                 blocks,
             });
         }

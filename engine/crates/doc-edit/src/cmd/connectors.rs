@@ -22,7 +22,9 @@ const MAX_OFFSET: f32 = 4000.0;
 
 fn has_connector(s: &Session) -> Option<&'static str> {
     match super::objects::selected(s) {
-        Some((_, InlineObject::Shape { kind, .. })) if kind.is_connector() => None,
+        Some((_, InlineObject::Shape { shape, .. })) if shape.geometry.kind().is_connector() => {
+            None
+        }
         _ => Some("select a connector first"),
     }
 }
@@ -49,45 +51,58 @@ fn glued(s: &Session) -> bool {
 /// `shape.reroute`: Word's Reroute Connectors. Each glued end goes to its shape's site that makes the connector shortest:
 /// with both ends glued, the nearest pair of sites; with one, the site nearest the free end.
 fn reroute_selected(s: &mut Session, _: &Value) -> CmdResult {
-    let (pos, obj) = super::objects::selected(s).ok_or_else(|| CmdError::Disabled("select a connector first".into()))?;
-    let InlineObject::Shape { extra, float, .. } = &obj else { return Err(CmdError::Disabled("select a connector first".into())) };
+    let (pos, obj) = super::objects::selected(s)
+        .ok_or_else(|| CmdError::Disabled("select a connector first".into()))?;
+    let InlineObject::Shape { extra, float, .. } = &obj else {
+        return Err(CmdError::Disabled("select a connector first".into()));
+    };
     let (start, end, fh, fv) = (extra.start, extra.end, float.flip_h, float.flip_v);
     let (ids, _, _) = scan(s);
     let layout = s.layout();
-    let hit = layout.object(&pos, s.page_hint).ok_or_else(|| CmdError::Failed("the connector isn't laid out".into()))?;
+    let hit = layout
+        .object(&pos, s.page_hint)
+        .ok_or_else(|| CmdError::Failed("the connector isn't laid out".into()))?;
     // A glued end's shape: its kind, frame and spin on the connector's page.
     let shape_of = |e: Option<ConnEnd>| -> Option<(u32, ShapeKind, [f32; 4], ew_geom::Spin)> {
         let e = e?;
         let at = ids.get(&e.id)?;
         let h = layout.object(at, hit.page).filter(|h| h.page == hit.page)?;
-        let kind = match s.doc.para_at(at)?.object_at(at.off)? {
-            InlineObject::Shape { kind, .. } => *kind,
-            _ => return None,
-        };
+        let kind = s.doc.para_at(at)?.object_at(at.off)?.shape_kind()?;
         Some((e.id, kind, [h.rect.x, h.rect.y, h.rect.w, h.rect.h], h.spin))
     };
     let (a, b) = (shape_of(start), shape_of(end));
     let r = hit.rect;
     let (p0, p1) = ends(r.x, r.y, r.w, r.h, fh, fv);
-    let n = |k: ShapeKind, rect: [f32; 4]| ew_doc::connector::sites(k, rect[2], rect[3]).len() as u32;
+    let n = |k: ShapeKind, rect: [f32; 4]| {
+        ew_doc::connector::sites(k, rect[2], rect[3]).len() as u32
+    };
     let (sa, sb) = match (a, b) {
         (Some((_, ka, ra, spa)), Some((_, kb, rb, spb))) => {
             let mut best: Option<(u32, u32, f32)> = None;
             for i in 0..n(ka, ra) {
                 for j in 0..n(kb, rb) {
-                    let (Some(x), Some(y)) = (site_point(ka, ra, spa, i), site_point(kb, rb, spb, j)) else { continue };
+                    let (Some(x), Some(y)) =
+                        (site_point(ka, ra, spa, i), site_point(kb, rb, spb, j))
+                    else {
+                        continue;
+                    };
                     let d = (x.0 - y.0).hypot(x.1 - y.1);
                     if best.is_none_or(|q| d < q.2 - 0.01) {
                         best = Some((i, j, d));
                     }
                 }
             }
-            let (i, j, _) = best.ok_or_else(|| CmdError::Failed("the shapes have no connection sites".into()))?;
+            let (i, j, _) =
+                best.ok_or_else(|| CmdError::Failed("the shapes have no connection sites".into()))?;
             (Some(i), Some(j))
         }
         (Some((_, ka, ra, spa)), None) => (nearest_site(ka, ra, spa, p1).map(|q| q.0), None),
         (None, Some((_, kb, rb, spb))) => (None, nearest_site(kb, rb, spb, p0).map(|q| q.0)),
-        (None, None) => return Err(CmdError::Disabled("the connector isn't glued to a shape on its page".into())),
+        (None, None) => {
+            return Err(CmdError::Disabled(
+                "the connector isn't glued to a shape on its page".into(),
+            ));
+        }
     };
     let para = s.doc.para_mut(pos.story, &pos.path)?;
     if let Some(InlineObject::Shape { extra, .. }) = para.object_at_mut(pos.off) {
@@ -101,34 +116,48 @@ fn reroute_selected(s: &mut Session, _: &Value) -> CmdResult {
     }
     s.touch();
     reroute(s);
-    let o = s.doc.para_at(&pos).and_then(|p| p.object_at(pos.off)).cloned();
+    let o = s
+        .doc
+        .para_at(&pos)
+        .and_then(|p| p.object_at(pos.off))
+        .cloned();
     Ok(json!({"object": serde_json::to_value(o).unwrap_or(Value::Null)}))
 }
 
 /// Commands after which glued connectors are re-routed: those that move, resize, turn, add or
 /// change drawings.
 pub fn reroutes_after(id: &str) -> bool {
-    id.starts_with("arrange.") || id.starts_with("shape.") || id.starts_with("picture.") || id == "insert.shape" || id.starts_with("draw.")
+    id.starts_with("arrange.")
+        || id.starts_with("shape.")
+        || id.starts_with("picture.")
+        || id == "insert.shape"
+        || id.starts_with("draw.")
 }
 
 /// The body's floating drawings with an id (by id) and its glued connectors.
 fn scan(s: &Session) -> (HashMap<u32, Pos>, Vec<Pos>, Vec<Pos>) {
     let (mut ids, mut conns, mut groups) = (HashMap::new(), Vec::new(), Vec::new());
     for path in s.doc.para_paths(StoryRef::Body) {
-        let Some(para) = s.doc.para(StoryRef::Body, &path) else { continue };
+        let Some(para) = s.doc.para(StoryRef::Body, &path) else {
+            continue;
+        };
         for off in para.object_offsets() {
-            let pos = Pos { story: StoryRef::Body, path: path.clone(), off };
+            let pos = Pos {
+                story: StoryRef::Body,
+                path: path.clone(),
+                off,
+            };
             match para.object_at(off) {
-                Some(InlineObject::Shape { kind, extra, float, .. }) => {
+                Some(InlineObject::Shape { shape, extra, float, .. }) => {
                     if extra.id != 0 {
                         ids.entry(extra.id).or_insert(pos.clone());
                     }
-                    if kind.is_connector() && float.wrap != Wrap::Inline && (extra.start.is_some() || extra.end.is_some()) {
+                    if shape.geometry.kind().is_connector() && float.wrap != Wrap::Inline && (extra.start.is_some() || extra.end.is_some()) {
                         conns.push(pos);
                     }
                 }
                 Some(InlineObject::Group { children, .. })
-                    if children.iter().any(|c| matches!(&c.obj, InlineObject::Shape { kind, extra, .. } if kind.is_connector() && (extra.start.is_some() || extra.end.is_some()))) =>
+                    if children.iter().any(|c| matches!(&c.obj, InlineObject::Shape { shape, extra, .. } if shape.geometry.kind().is_connector() && (extra.start.is_some() || extra.end.is_some()))) =>
                 {
                     groups.push(pos)
                 }
@@ -163,19 +192,32 @@ pub fn reroute(s: &mut Session) -> bool {
         let e = e?;
         let target = ids.get(&e.id)?;
         let hit = layout.object(target, page)?;
-        let kind = match s.doc.para_at(target)?.object_at(target.off)? {
-            InlineObject::Shape { kind, .. } => *kind,
-            _ => return None,
-        };
-        (hit.page == page).then(|| site_point(kind, [hit.rect.x, hit.rect.y, hit.rect.w, hit.rect.h], hit.spin, e.site))?
+        let kind = s.doc.para_at(target)?.object_at(target.off)?.shape_kind()?;
+        (hit.page == page).then(|| {
+            site_point(
+                kind,
+                [hit.rect.x, hit.rect.y, hit.rect.w, hit.rect.h],
+                hit.spin,
+                e.site,
+            )
+        })?
     };
     let mut plans = Vec::new();
     for pos in conns {
-        let Some(hit) = layout.object(&pos, s.page_hint) else { continue };
-        let Some(InlineObject::Shape { extra, float, .. }) = s.doc.para_at(&pos).and_then(|p| p.object_at(pos.off)) else { continue };
+        let Some(hit) = layout.object(&pos, s.page_hint) else {
+            continue;
+        };
+        let Some(InlineObject::Shape { extra, float, .. }) =
+            s.doc.para_at(&pos).and_then(|p| p.object_at(pos.off))
+        else {
+            continue;
+        };
         let r = hit.rect;
         let (s0, e0) = ends(r.x, r.y, r.w, r.h, float.flip_h, float.flip_v);
-        let to = route(site(extra.start, hit.page).unwrap_or(s0), site(extra.end, hit.page).unwrap_or(e0));
+        let to = route(
+            site(extra.start, hit.page).unwrap_or(s0),
+            site(extra.end, hit.page).unwrap_or(e0),
+        );
         plans.push((pos, to, (r.x, r.y), (hit.origin.x, hit.origin.y)));
     }
     for (pos, to, at, origin) in plans {
@@ -187,8 +229,12 @@ pub fn reroute(s: &mut Session) -> bool {
 /// Put the floating connector at `pos` (now with its frame's top-left at page point `at`, its
 /// anchor's origin at `origin`) in frame `to`. Returns whether it changed.
 fn place(s: &mut Session, pos: &Pos, to: Frame, at: (f32, f32), origin: (f32, f32)) -> bool {
-    let Ok(para) = s.doc.para_mut(pos.story, &pos.path) else { return false };
-    let Some(InlineObject::Shape { w, h, float, .. }) = para.object_at_mut(pos.off) else { return false };
+    let Ok(para) = s.doc.para_mut(pos.story, &pos.path) else {
+        return false;
+    };
+    let Some(InlineObject::Shape { w, h, float, .. }) = para.object_at_mut(pos.off) else {
+        return false;
+    };
     let near = |a: f32, b: f32| (a - b).abs() < 0.01;
     if near(to.x, at.0)
         && near(to.y, at.1)
@@ -225,47 +271,76 @@ fn place(s: &mut Session, pos: &Pos, to: Frame, at: (f32, f32), origin: (f32, f3
 
 /// A body position from `{"path": [..], "off": n}` (or any form `parse_pos` reads).
 fn body_pos(e: &Value) -> Option<Pos> {
-    let path: Option<Vec<u32>> =
-        e.get("path").and_then(Value::as_array).map(|a| a.iter().take(64).filter_map(Value::as_u64).filter_map(|x| u32::try_from(x).ok()).collect());
+    let path: Option<Vec<u32>> = e.get("path").and_then(Value::as_array).map(|a| {
+        a.iter()
+            .take(64)
+            .filter_map(Value::as_u64)
+            .filter_map(|x| u32::try_from(x).ok())
+            .collect()
+    });
     match (path, p::u64(e, "off").and_then(|o| usize::try_from(o).ok())) {
-        (Some(path), Some(off)) if !path.is_empty() => Some(Pos { story: StoryRef::Body, path: ew_doc::Path(path), off }),
+        (Some(path), Some(off)) if !path.is_empty() => Some(Pos {
+            story: StoryRef::Body,
+            path: ew_doc::Path(path),
+            off,
+        }),
         _ => super::parse_pos(e).filter(|t| t.story == StoryRef::Body),
     }
 }
 
 /// Give the drawing at `pos` a drawing id if it has none; returns it.
 fn ensure_id(s: &mut Session, pos: &Pos) -> Result<u32, CmdError> {
-    let next = s.doc.next_shape_id();
-    let para = s.doc.para_mut(pos.story, &pos.path)?;
-    let (id, fresh) = match para.object_at_mut(pos.off) {
-        Some(InlineObject::Shape { extra, kind, .. }) if !kind.is_connector() => {
-            let fresh = extra.id == 0;
-            if fresh {
-                extra.id = next;
-            }
-            (extra.id, fresh)
+    let has = match s
+        .doc
+        .para(pos.story, &pos.path)
+        .and_then(|p| p.object_at(pos.off))
+    {
+        Some(InlineObject::Shape { extra, shape, .. }) if !shape.geometry.kind().is_connector() => {
+            extra.id
         }
-        _ => return Err(CmdError::Params("connectors glue to shapes and text boxes".into())),
+        _ => {
+            return Err(CmdError::Params(
+                "connectors glue to shapes and text boxes".into(),
+            ));
+        }
     };
-    if fresh {
-        para.touch();
+    if has != 0 {
+        return Ok(has);
     }
+    // A live session takes the next leased number no shape uses (collab design 2.1); otherwise one past the largest.
+    let doc = &s.doc;
+    let id = doc
+        .id_source()
+        .take_free(|n| doc.shape_id_in_use(n))
+        .unwrap_or_else(|| doc.next_shape_id());
+    let para = s.doc.para_mut(pos.story, &pos.path)?;
+    if let Some(InlineObject::Shape { extra, .. }) = para.object_at_mut(pos.off) {
+        extra.id = id;
+    }
+    para.touch();
     Ok(id)
 }
 
 /// `shape.connect`: glue, move or unglue the selected connector's ends.
 fn connect(s: &mut Session, v: &Value) -> CmdResult {
-    let (pos, obj) = super::objects::selected(s).ok_or_else(|| CmdError::Disabled("select a connector first".into()))?;
-    let InlineObject::Shape { kind, float, .. } = &obj else { return Err(CmdError::Disabled("select a connector first".into())) };
-    if !kind.is_connector() {
+    let (pos, obj) = super::objects::selected(s)
+        .ok_or_else(|| CmdError::Disabled("select a connector first".into()))?;
+    let InlineObject::Shape { shape, float, .. } = &obj else {
+        return Err(CmdError::Disabled("select a connector first".into()));
+    };
+    if !shape.geometry.kind().is_connector() {
         return Err(CmdError::Disabled("select a connector first".into()));
     }
     if pos.story != StoryRef::Body || float.wrap == Wrap::Inline {
-        return Err(CmdError::Disabled("only floating connectors in the body text can be glued".into()));
+        return Err(CmdError::Disabled(
+            "only floating connectors in the body text can be glued".into(),
+        ));
     }
     let (fh, fv) = (float.flip_h, float.flip_v);
     let layout = s.layout();
-    let hit = layout.object(&pos, s.page_hint).ok_or_else(|| CmdError::Failed("the connector isn't laid out".into()))?;
+    let hit = layout
+        .object(&pos, s.page_hint)
+        .ok_or_else(|| CmdError::Failed("the connector isn't laid out".into()))?;
     let r = hit.rect;
     let (mut p0, mut p1) = ends(r.x, r.y, r.w, r.h, fh, fv);
     let mut glue: [Option<Option<ConnEnd>>; 2] = [None, None];
@@ -277,14 +352,23 @@ fn connect(s: &mut Session, v: &Value) -> CmdResult {
         }
         let here = if i == 0 { p0 } else { p1 };
         let (target, site) = if e.get("path").is_some() {
-            let at = body_pos(e).ok_or_else(|| CmdError::Params(format!("`{key}`: no shape there")))?;
+            let at =
+                body_pos(e).ok_or_else(|| CmdError::Params(format!("`{key}`: no shape there")))?;
             let th = layout
                 .object(&at, hit.page)
                 .filter(|t| t.page == hit.page)
                 .ok_or_else(|| CmdError::Params(format!("`{key}`: no shape there on this page")))?;
             let tkind = match s.doc.para_at(&at).and_then(|p| p.object_at(at.off)) {
-                Some(InlineObject::Shape { kind, .. }) if !kind.is_connector() => *kind,
-                _ => return Err(CmdError::Params(format!("`{key}`: connectors glue to shapes and text boxes"))),
+                Some(o @ InlineObject::Shape { shape, .. })
+                    if !shape.geometry.kind().is_connector() =>
+                {
+                    o.shape_kind().unwrap_or_default()
+                }
+                _ => {
+                    return Err(CmdError::Params(format!(
+                        "`{key}`: connectors glue to shapes and text boxes"
+                    )));
+                }
             };
             let rect = [th.rect.x, th.rect.y, th.rect.w, th.rect.h];
             let site = match p::u64(e, "site") {
@@ -292,30 +376,63 @@ fn connect(s: &mut Session, v: &Value) -> CmdResult {
                     .ok()
                     .filter(|n| site_point(tkind, rect, th.spin, *n).is_some())
                     .ok_or_else(|| CmdError::Params(format!("`{key}`: no such connection site")))?,
-                None => nearest_site(tkind, rect, th.spin, here).map(|(n, ..)| n).unwrap_or(0),
+                None => nearest_site(tkind, rect, th.spin, here)
+                    .map(|(n, ..)| n)
+                    .unwrap_or(0),
             };
             (Some(at), site)
         } else {
-            let (x, y) = (p::f32(e, "x").ok_or_else(|| CmdError::Params(format!("`{key}`: a shape or a point")))?, p::f32(e, "y").unwrap_or(here.1));
-            let page = p::u64(e, "page").map_or(hit.page, |n| usize::try_from(n).unwrap_or(usize::MAX));
+            let (x, y) = (
+                p::f32(e, "x")
+                    .ok_or_else(|| CmdError::Params(format!("`{key}`: a shape or a point")))?,
+                p::f32(e, "y").unwrap_or(here.1),
+            );
+            let page =
+                p::u64(e, "page").map_or(hit.page, |n| usize::try_from(n).unwrap_or(usize::MAX));
             if page != hit.page {
-                return Err(CmdError::Params("a connector's ends stay on its page".into()));
+                return Err(CmdError::Params(
+                    "a connector's ends stay on its page".into(),
+                ));
             }
             // The nearest site of a shape (not a connector) within reach.
             let mut best: Option<(Pos, u32, f32)> = None;
             if let Some(pg) = layout.pages.get(page) {
                 for it in &pg.items {
-                    let ew_doc_layout::Placed::Object { rect, spin, story: StoryRef::Body, path, off, .. } = it else { continue };
-                    let Some(path) = pg.ids.doc_path(StoryRef::Body, path) else { continue };
-                    let at = Pos { story: StoryRef::Body, path, off: *off };
+                    let ew_doc_layout::Placed::Object {
+                        rect,
+                        spin,
+                        story: StoryRef::Body,
+                        path,
+                        off,
+                        ..
+                    } = it
+                    else {
+                        continue;
+                    };
+                    let Some(path) = pg.ids.doc_path(StoryRef::Body, path) else {
+                        continue;
+                    };
+                    let at = Pos {
+                        story: StoryRef::Body,
+                        path,
+                        off: *off,
+                    };
                     if at == pos {
                         continue;
                     }
-                    let Some(InlineObject::Shape { kind, .. }) = s.doc.para_at(&at).and_then(|p| p.object_at(at.off)) else { continue };
+                    let Some(kind) = s
+                        .doc
+                        .para_at(&at)
+                        .and_then(|p| p.object_at(at.off))
+                        .and_then(InlineObject::shape_kind)
+                    else {
+                        continue;
+                    };
                     if kind.is_connector() {
                         continue;
                     }
-                    if let Some((n, _, d)) = nearest_site(*kind, [rect.x, rect.y, rect.w, rect.h], *spin, (x, y))
+                    if let Some((n, _, d)) =
+                        nearest_site(kind, [rect.x, rect.y, rect.w, rect.h], *spin, (x, y))
                         && d <= SNAP
                         && best.as_ref().is_none_or(|b| d < b.2)
                     {
@@ -353,33 +470,54 @@ fn connect(s: &mut Session, v: &Value) -> CmdResult {
         }
         para.touch();
     }
-    place(s, &pos, route(p0, p1), (r.x, r.y), (hit.origin.x, hit.origin.y));
+    place(
+        s,
+        &pos,
+        route(p0, p1),
+        (r.x, r.y),
+        (hit.origin.x, hit.origin.y),
+    );
     s.touch();
     reroute(s);
-    let o = s.doc.para_at(&pos).and_then(|p| p.object_at(pos.off)).cloned();
+    let o = s
+        .doc
+        .para_at(&pos)
+        .and_then(|p| p.object_at(pos.off))
+        .cloned();
     Ok(json!({"object": serde_json::to_value(o).unwrap_or(Value::Null)}))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ew_doc::connector::ShapeExtra;
     use ew_doc::para::{Float, GroupChild};
+    use ew_doc::shape::LegacyExtra;
 
     /// Reroute Connectors moves a glued end to the site of its shape nearest the other shape (engine-page-tools).
     #[test]
     fn reroute_picks_the_nearest_sites_of_the_two_shapes() {
         let mut s = Session::new(ew_doc::Document::new());
-        s.run("text.insert", &json!({"text": "Shapes and a connector."})).unwrap();
+        s.run("text.insert", &json!({"text": "Shapes and a connector."}))
+            .unwrap();
         let mut at = Vec::new();
         for (kind, x, y) in [("rectangle", 100.0, 300.0), ("rectangle", 300.0, 300.0)] {
-            s.run("insert.shape", &json!({"kind": kind, "width": 60, "height": 40})).unwrap();
-            s.run("arrange.bounds", &json!({"page": 0, "x": x, "y": y})).unwrap();
+            s.run(
+                "insert.shape",
+                &json!({"kind": kind, "width": 60, "height": 40}),
+            )
+            .unwrap();
+            s.run("arrange.bounds", &json!({"page": 0, "x": x, "y": y}))
+                .unwrap();
             s.run("select.collapse", &json!({"end": true})).unwrap();
             at.push((x, y));
         }
-        s.run("insert.shape", &json!({"kind": "straightConnector", "width": 50, "height": 50})).unwrap();
-        s.run("arrange.bounds", &json!({"page": 0, "x": 150, "y": 200})).unwrap();
+        s.run(
+            "insert.shape",
+            &json!({"kind": "straightConnector", "width": 50, "height": 50}),
+        )
+        .unwrap();
+        s.run("arrange.bounds", &json!({"page": 0, "x": 150, "y": 200}))
+            .unwrap();
         let l = s.layout();
         let a = l.object_at(0, 130.0, 320.0, 1.0).unwrap().pos();
         let b = l.object_at(0, 330.0, 320.0, 1.0).unwrap().pos();
@@ -389,36 +527,44 @@ mod tests {
         sa["site"] = json!(0);
         let mut sb = path(&b);
         sb["site"] = json!(2);
-        s.run("shape.connect", &json!({"start": sa, "end": sb})).unwrap();
+        s.run("shape.connect", &json!({"start": sa, "end": sb}))
+            .unwrap();
         let (_, before) = super::super::objects::selected(&s).unwrap();
-        let InlineObject::Shape { w: w0, .. } = before else { panic!() };
+        let InlineObject::Shape { w: w0, .. } = before else {
+            panic!()
+        };
         s.run("shape.reroute", &json!({})).unwrap();
         let (_, after) = super::super::objects::selected(&s).unwrap();
-        let InlineObject::Shape { extra, w, h, .. } = after else { panic!() };
+        let InlineObject::Shape { extra, w, h, .. } = after else {
+            panic!()
+        };
         // Rectangle sites: 0 top, 1 left, 2 bottom, 3 right. The nearest pair faces each other: right of A, left of B.
-        assert_eq!((extra.start.unwrap().site, extra.end.unwrap().site), (3, 1), "{extra:?}");
-        assert!((w - 140.0).abs() < 0.5 && h < 0.5 && w0 > 0.0, "a straight 140 pt run between the facing sides: {w} x {h}");
+        assert_eq!(
+            (extra.start.unwrap().site, extra.end.unwrap().site),
+            (3, 1),
+            "{extra:?}"
+        );
+        assert!(
+            (w - 140.0).abs() < 0.5 && h < 0.5 && w0 > 0.0,
+            "a straight 140 pt run between the facing sides: {w} x {h}"
+        );
         s.run("edit.undo", &json!({})).unwrap();
         let (_, undone) = super::super::objects::selected(&s).unwrap();
-        let InlineObject::Shape { extra, .. } = undone else { panic!() };
+        let InlineObject::Shape { extra, .. } = undone else {
+            panic!()
+        };
         assert_eq!(extra.start.unwrap().site, 0, "one undo step");
         let _ = at;
     }
 
-    fn shape(kind: ShapeKind, extra: ShapeExtra, float: Float) -> InlineObject {
-        InlineObject::Shape {
+    fn shape(kind: ShapeKind, extra: LegacyExtra, float: Float) -> InlineObject {
+        ew_doc::shape::Legacy {
             kind,
-            w: 40.0,
-            h: 20.0,
-            fill: None,
-            stroke: None,
             stroke_width: 1.0,
-            float,
-            story: None,
-            freeform: None,
-            effects: Default::default(),
             extra,
+            ..Default::default()
         }
+        .into_object(40.0, 20.0, float, None)
     }
 
     /// The per-case shape/geometry of one scaled-group reroute case.
@@ -433,19 +579,30 @@ mod tests {
 
     impl ScaledGroupSpec {
         fn new(w: f32, h: f32, kind: ShapeKind, rot: f32, flip_h: bool, flip_v: bool) -> Self {
-            Self { w, h, kind, rot, flip_h, flip_v }
+            Self {
+                w,
+                h,
+                kind,
+                rot,
+                flip_h,
+                flip_v,
+            }
         }
     }
 
     fn visual_ends(group: &InlineObject) -> ((f32, f32), (f32, f32)) {
-        let InlineObject::Group { w, h, float, .. } = group else { panic!("group") };
+        let InlineObject::Group { w, h, float, .. } = group else {
+            panic!("group")
+        };
         let rects = group.group_rects(0.0, 0.0, *w, *h);
         let ([x, y, w, h], obj) = rects[1];
         let own = obj.frame().unwrap().2.spin();
         let outer = float.spin();
         let turn = |(x, y)| {
             let (x, y) = own.apply(rects[1].0[0] + w / 2.0, rects[1].0[1] + h / 2.0, x, y);
-            let InlineObject::Group { w, h, .. } = group else { panic!("group") };
+            let InlineObject::Group { w, h, .. } = group else {
+                panic!("group")
+            };
             outer.apply(*w / 2.0, *h / 2.0, x, y)
         };
         (turn((x, y)), turn((x + w, y + h)))
@@ -454,23 +611,51 @@ mod tests {
     /// One scaled-group case: rerouting keeps the visual free end and the resolved sites.
     fn assert_scaled_group_reroute(spec: ScaledGroupSpec, free: Option<ConnEnd>, free_start: bool) {
         let attached = Some(ConnEnd { id: 7, site: 3 });
-        let (start, end) = if free_start { (free, attached) } else { (attached, free) };
+        let (start, end) = if free_start {
+            (free, attached)
+        } else {
+            (attached, free)
+        };
         let group = InlineObject::Group {
             w: spec.w,
             h: spec.h,
             ch_w: 200.0,
             ch_h: 300.0,
-            float: Float { rot: 25.0, flip_h: true, ..Default::default() },
+            float: Float {
+                rot: 25.0,
+                flip_h: true,
+                ..Default::default()
+            },
             canvas: None,
             children: vec![
-                GroupChild { x: 100.0, y: 200.0, obj: shape(ShapeKind::Rectangle, ShapeExtra { id: 7, ..Default::default() }, Float::default()) },
+                GroupChild {
+                    x: 100.0,
+                    y: 200.0,
+                    obj: shape(
+                        ShapeKind::Rectangle,
+                        LegacyExtra {
+                            id: 7,
+                            ..Default::default()
+                        },
+                        Float::default(),
+                    ),
+                },
                 GroupChild {
                     x: 10.0,
                     y: 30.0,
                     obj: shape(
                         spec.kind,
-                        ShapeExtra { start, end, ..Default::default() },
-                        Float { rot: spec.rot, flip_h: spec.flip_h, flip_v: spec.flip_v, ..Default::default() },
+                        LegacyExtra {
+                            start,
+                            end,
+                            ..Default::default()
+                        },
+                        Float {
+                            rot: spec.rot,
+                            flip_h: spec.flip_h,
+                            flip_v: spec.flip_v,
+                            ..Default::default()
+                        },
                     ),
                 },
             ],
@@ -480,7 +665,11 @@ mod tests {
         let expected = if free_start { before.0 } else { before.1 };
         let mut s = Session::new(ew_doc::Document::new());
         let pos = s.doc.start_of(StoryRef::Body);
-        s.doc.para_mut(pos.story, &pos.path).unwrap().insert_object(pos.off, group, &Default::default()).unwrap();
+        s.doc
+            .para_mut(pos.story, &pos.path)
+            .unwrap()
+            .insert_object(pos.off, group, &Default::default())
+            .unwrap();
         assert!(reroute(&mut s));
         let group = s.doc.para_at(&pos).unwrap().object_at(pos.off).unwrap();
         let after = visual_ends(group);
@@ -498,23 +687,45 @@ mod tests {
             actual,
             expected
         );
-        let InlineObject::Group { children, .. } = group else { panic!("group") };
+        let InlineObject::Group { children, .. } = group else {
+            panic!("group")
+        };
         let c = &children[1];
-        let InlineObject::Shape { w, h, float, .. } = &c.obj else { panic!("connector") };
+        let InlineObject::Shape { w, h, float, .. } = &c.obj else {
+            panic!("connector")
+        };
         let routed = ends(c.x, c.y, *w, *h, float.flip_h, float.flip_v);
-        assert_eq!(if free_start { routed.1 } else { routed.0 }, (140.0, 210.0), "resolved sites stay in child coordinates");
+        assert_eq!(
+            if free_start { routed.1 } else { routed.0 },
+            (140.0, 210.0),
+            "resolved sites stay in child coordinates"
+        );
         assert_eq!(float.rot, 0.0);
         assert!(!reroute(&mut s), "rerouting must settle");
     }
     #[test]
     fn rerouting_scaled_group_preserves_visual_free_and_unresolved_ends() {
         for (w, h) in [(200.0, 300.0), (400.0, 600.0), (400.0, 150.0)] {
-            for kind in [ShapeKind::StraightConnector, ShapeKind::ElbowConnector, ShapeKind::CurvedConnector] {
+            for kind in [
+                ShapeKind::StraightConnector,
+                ShapeKind::ElbowConnector,
+                ShapeKind::CurvedConnector,
+            ] {
                 for rot in [30.0, 90.0] {
-                    for (flip_h, flip_v) in [(false, false), (true, false), (false, true), (true, true)] {
-                        for free in [None, Some(ConnEnd { id: 404, site: 0 }), Some(ConnEnd { id: 7, site: 99 })] {
+                    for (flip_h, flip_v) in
+                        [(false, false), (true, false), (false, true), (true, true)]
+                    {
+                        for free in [
+                            None,
+                            Some(ConnEnd { id: 404, site: 0 }),
+                            Some(ConnEnd { id: 7, site: 99 }),
+                        ] {
                             for free_start in [false, true] {
-                                assert_scaled_group_reroute(ScaledGroupSpec::new(w, h, kind, rot, flip_h, flip_v), free, free_start);
+                                assert_scaled_group_reroute(
+                                    ScaledGroupSpec::new(w, h, kind, rot, flip_h, flip_v),
+                                    free,
+                                    free_start,
+                                );
                             }
                         }
                     }

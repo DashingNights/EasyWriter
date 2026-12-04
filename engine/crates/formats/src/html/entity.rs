@@ -14,7 +14,7 @@ pub fn decode_entity(name: &str) -> Option<String> {
         let v = u32::from_str_radix(digits, radix).ok()?;
         let c = match v {
             0 => '\u{FFFD}',
-            0x80..=0x9F => crate::txt::cp1252(v as u8),
+            0x80..=0x9f => crate::txt::cp1252(v as u8),
             _ => char::from_u32(v).unwrap_or('\u{FFFD}'),
         };
         return Some(c.to_string());
@@ -264,20 +264,29 @@ pub fn unescape(s: &str) -> String {
 }
 
 fn sniff_charset(head: &str) -> Option<&str> {
-    let (i, n) = head.find("charset").map(|i| (i, 7)).or_else(|| head.find("encoding").map(|i| (i, 8)))?;
+    let (i, n) = head
+        .find("charset")
+        .map(|i| (i, 7))
+        .or_else(|| head.find("encoding").map(|i| (i, 8)))?;
     let after = head.get(i + n..)?.trim_start().strip_prefix('=')?;
     let trimmed = after.trim_start().trim_start_matches(['"', '\'']);
-    let end = trimmed.find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ';' | '>' | '/')).unwrap_or(trimmed.len());
+    let end = trimmed
+        .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ';' | '>' | '/'))
+        .unwrap_or(trimmed.len());
     let label = trimmed[..end].trim();
     if label.is_empty() { None } else { Some(label) }
 }
 
 /// Decode HTML bytes: BOM, then a `charset` in the first 2 KB, else UTF-8 with a legacy fallback.
 pub fn decode(b: &[u8]) -> String {
-    if b.starts_with(&[0xFF, 0xFE]) || b.starts_with(&[0xFE, 0xFF]) || b.starts_with(&[0xEF, 0xBB, 0xBF]) {
+    if b.starts_with(&[0xff, 0xfe])
+        || b.starts_with(&[0xfe, 0xff])
+        || b.starts_with(&[0xef, 0xbb, 0xbf])
+    {
         return crate::txt::decode(b);
     }
-    let head = String::from_utf8_lossy(b.get(..b.len().min(2048)).unwrap_or(b)).to_ascii_lowercase();
+    let head =
+        String::from_utf8_lossy(b.get(..b.len().min(2048)).unwrap_or(b)).to_ascii_lowercase();
     if let Some(label) = sniff_charset(&head)
         && let Some(s) = crate::txt::decode_as(b, label)
     {

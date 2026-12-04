@@ -12,8 +12,12 @@ fn docx(body: &str) -> Vec<u8> {
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{body}</w:body></w:document>"#
     );
     let mut zw = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    for (name, bytes) in [("_rels/.rels", root.as_bytes()), ("word/document.xml", doc.as_bytes())] {
-        zw.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+    for (name, bytes) in [
+        ("_rels/.rels", root.as_bytes()),
+        ("word/document.xml", doc.as_bytes()),
+    ] {
+        zw.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
         zw.write_all(bytes).unwrap();
     }
     zw.finish().unwrap().into_inner()
@@ -22,12 +26,17 @@ fn docx(body: &str) -> Vec<u8> {
 fn document_xml(bytes: &[u8]) -> String {
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
     let mut s = String::new();
-    z.by_name("word/document.xml").unwrap().read_to_string(&mut s).unwrap();
+    z.by_name("word/document.xml")
+        .unwrap()
+        .read_to_string(&mut s)
+        .unwrap();
     s
 }
 
 fn ptab(relative_to: &str, alignment: &str, leader: &str) -> String {
-    format!(r#"<w:r><w:ptab w:relativeTo="{relative_to}" w:alignment="{alignment}" w:leader="{leader}"/></w:r>"#)
+    format!(
+        r#"<w:r><w:ptab w:relativeTo="{relative_to}" w:alignment="{alignment}" w:leader="{leader}"/></w:r>"#
+    )
 }
 
 #[test]
@@ -44,14 +53,31 @@ fn positional_tabs_keep_their_alignment_base_and_leader() {
     assert_eq!(
         p.objects,
         vec![
-            InlineObject::PositionalTab { align: PTabAlign::Right, relative_to: PTabBase::Margin, leader: TabLeader::Dot },
-            InlineObject::PositionalTab { align: PTabAlign::Center, relative_to: PTabBase::Indent, leader: TabLeader::None },
-            InlineObject::PositionalTab { align: PTabAlign::Left, relative_to: PTabBase::Margin, leader: TabLeader::Underscore },
+            InlineObject::PositionalTab {
+                align: PTabAlign::Right,
+                relative_to: PTabBase::Margin,
+                leader: TabLeader::Dot
+            },
+            InlineObject::PositionalTab {
+                align: PTabAlign::Center,
+                relative_to: PTabBase::Indent,
+                leader: TabLeader::None
+            },
+            InlineObject::PositionalTab {
+                align: PTabAlign::Left,
+                relative_to: PTabBase::Margin,
+                leader: TabLeader::Underscore
+            },
         ]
     );
     let xml = document_xml(&ew_docx::write(&d).unwrap());
-    for (rel, align, leader) in [("margin", "right", "dot"), ("indent", "center", "none"), ("margin", "left", "underscore")] {
-        let want = format!(r#"<w:ptab w:relativeTo="{rel}" w:alignment="{align}" w:leader="{leader}"/>"#);
+    for (rel, align, leader) in [
+        ("margin", "right", "dot"),
+        ("indent", "center", "none"),
+        ("margin", "left", "underscore"),
+    ] {
+        let want =
+            format!(r#"<w:ptab w:relativeTo="{rel}" w:alignment="{align}" w:leader="{leader}"/>"#);
         assert!(xml.contains(&want), "{want} missing from {xml}");
     }
     assert!(!xml.contains("<w:tab/>"), "{xml}");
@@ -60,7 +86,10 @@ fn positional_tabs_keep_their_alignment_base_and_leader() {
 /// A positional tab whose alignment or base isn't one the spec defines stays an ordinary tab.
 #[test]
 fn a_positional_tab_with_an_unknown_alignment_is_a_plain_tab() {
-    let body = format!(r#"<w:p><w:r><w:t>A</w:t></w:r>{}<w:r><w:t>B</w:t></w:r></w:p>"#, ptab("margin", "decimal", "none"));
+    let body = format!(
+        r#"<w:p><w:r><w:t>A</w:t></w:r>{}<w:r><w:t>B</w:t></w:r></w:p>"#,
+        ptab("margin", "decimal", "none")
+    );
     let d = ew_docx::read(&docx(&body)).unwrap();
     let p = d.body.iter().find_map(|b| b.as_para()).unwrap();
     assert_eq!(p.plain_text(), "A\tB");

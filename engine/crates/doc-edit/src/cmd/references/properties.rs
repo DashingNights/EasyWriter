@@ -27,7 +27,10 @@ pub(super) fn set_summary_property(core: &mut ew_doc::CoreProps, field: &str, va
 /// name (`SUBJECT "Quarterly report"`, or one word without quotes: `SUBJECT Draft`), at most 255
 /// characters as Word allows.
 pub(super) fn new_property_value(instr: &str) -> Option<String> {
-    FieldCode::parse(instr).args.first().map(|a| a.chars().take(255).collect())
+    FieldCode::parse(instr)
+        .args
+        .first()
+        .map(|a| a.chars().take(255).collect())
 }
 
 /// A count (NUMWORDS, NUMCHARS, REVNUM) in the field's `\*` number format, digits without one or
@@ -60,7 +63,11 @@ pub(super) fn doc_property_arg(instr: &str) -> Option<String> {
 /// The value of a document property under the name a `DOCPROPERTY` field uses: a custom property
 /// when one has this name, else the built-in property (English names, case-insensitively, as
 /// Word's field accepts) from `core`. `None` for a name this application doesn't know.
-pub(super) fn doc_property(doc: &ew_doc::Document, core: &ew_doc::CoreProps, name: &str) -> Option<String> {
+pub(super) fn doc_property(
+    doc: &ew_doc::Document,
+    core: &ew_doc::CoreProps,
+    name: &str,
+) -> Option<String> {
     if let Some(v) = doc.custom_prop(name) {
         return Some(v.to_string());
     }
@@ -72,7 +79,9 @@ pub(super) fn doc_property(doc: &ew_doc::Document, core: &ew_doc::CoreProps, nam
         "keywords" => c.keywords.clone(),
         "comments" | "description" => c.description.clone(),
         "category" => c.category.clone(),
-        "lastmodifiedby" | "last modified by" | "lastsavedby" | "last saved by" => c.last_modified_by.clone(),
+        "lastmodifiedby" | "last modified by" | "lastsavedby" | "last saved by" => {
+            c.last_modified_by.clone()
+        }
         "revisionnumber" | "revision number" | "revision" => c.revision.to_string(),
         _ => return None,
     })
@@ -98,5 +107,16 @@ pub fn bookmark_text(doc: &ew_doc::Document, name: &str) -> Option<String> {
         .into_iter()
         .find(|o| *o > start.off && matches!(para.object_at(*o), Some(InlineObject::BookmarkEnd { name: n }) if n == name))
         .unwrap_or(para.len());
-    Some(doc.copy_range(&start, &Pos { off: end, ..start.clone() }).plain_text().trim().to_string())
+    Some(
+        doc.copy_range(
+            &start,
+            &Pos {
+                off: end,
+                ..start.clone()
+            },
+        )
+        .plain_text()
+        .trim()
+        .to_string(),
+    )
 }

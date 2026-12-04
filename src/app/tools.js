@@ -391,7 +391,7 @@ const SUGGEST = [
   { id: 'provider-search', label: 'Let the provider search the web itself', group: 'App', icon: h(Globe), toggle: true, headless: false,
     also: () => Object.hasOwn(PROVIDER_SEARCH, assistantSettings().provider), active: () => providerSearch(assistantSettings()),
     run: () => saveAssistant({ providerSearch: assistantSettings().providerSearch !== true }),
-    keywords: ['web search', 'search the web', 'internet', 'provider search', 'claude code', 'codex', 'qwen', 'websearch', 'webfetch', 'browse'] },
+    keywords: ['web search', 'search the web', 'internet', 'provider search', 'claude code', 'codex', 'antigravity', 'agy', 'qwen', 'websearch', 'webfetch', 'browse'] },
 ];
 
 const TEXT_IDS = ['connector-label']; // flowchart mode's Text section (the shape kinds and board.text have their category)

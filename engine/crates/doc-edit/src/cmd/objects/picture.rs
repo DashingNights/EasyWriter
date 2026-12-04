@@ -1,22 +1,34 @@
 use ew_doc::adjust::{Artistic, PictureAdjust, Recolor, WASHOUT, sepia};
 
 use super::select::{obj_size, selected, with_obj};
-use super::{CmdError, CmdResult, InlineObject, Rgb, Session, Value, Wrap, json, p};
+use super::{CmdError, CmdResult, InlineObject, Rgb, Session, Spin, Value, Wrap, json, p};
 
 // EasyWriter engine-pictures-3: the one way to change a picture's bitmap.
-mod bitmap;
 mod artistic;
-use bitmap::{reset, restore, set_adjust};
+mod bitmap;
 #[cfg(test)]
 use bitmap::readable;
 pub(super) use bitmap::{Change, Drawn, edit_pixels, source};
+use bitmap::{clear_runs, color_at, reset, restore, set_adjust};
+#[cfg(test)]
+mod color_at_tests;
+#[cfg(test)]
+mod turned_crop_tests;
 
 /// `picture.crop`: the crop, and optionally the new display size, as one edit. With a size, a
-/// floating picture positioned by offsets moves by what the crop on its left/top side on the page
-/// trims (or restores) — for a flipped picture that's the source's right/bottom — so what stays
-/// visible keeps its place on the page: a crop handle drop is one command.
+/// floating picture positioned by offsets moves so what stays visible keeps its place on the page,
+/// as Word keeps the sides not cropped: a crop handle drop is one command. The frame is mirrored
+/// and then turned about its centre (`Spin`), so the kept part's centre, turned about the old
+/// centre, is where the new frame's centre goes. An inline picture has no offsets: it keeps its
+/// place in the line, and the line takes its new size, as in Word.
 pub(super) fn crop(s: &mut Session, v: &Value) -> CmdResult {
-    let mut c = [p::f32(v, "left"), p::f32(v, "top"), p::f32(v, "right"), p::f32(v, "bottom")].map(|x| x.unwrap_or(0.0).clamp(0.0, 0.95));
+    let mut c = [
+        p::f32(v, "left"),
+        p::f32(v, "top"),
+        p::f32(v, "right"),
+        p::f32(v, "bottom"),
+    ]
+    .map(|x| x.unwrap_or(0.0).clamp(0.0, 0.95));
     // The two sides of an axis keep at least 5% of the source between them, as the renderer
     // draws it: the second side stops where the first one already left less than that.
     c[2] = c[2].min(0.95 - c[0]);
@@ -24,23 +36,34 @@ pub(super) fn crop(s: &mut Session, v: &Value) -> CmdResult {
     let size = |k: &str| p::f32(v, k).map(|x| x.clamp(1.0, 4000.0));
     let (nw, nh) = (size("width"), size("height"));
     with_obj(s, |o| {
-        if let InlineObject::Image { crop, w, h, float, .. } = o {
+        if let InlineObject::Image {
+            crop, w, h, float, ..
+        } = o
+        {
             // The source's full size at the new display size (the visible part is 1-lo-hi of it).
             let full = |len: f32, lo: f32, hi: f32| len / (1.0 - lo - hi).max(0.05);
-            // Flipped, the source's right (bottom) edge is the one on the page's left (top).
-            let (left, top) = (if float.flip_h { 2 } else { 0 }, if float.flip_v { 3 } else { 1 });
-            if let Some(nw) = nw {
-                if float.wrap != Wrap::Inline && float.h_align.is_none() {
-                    float.x += (c[left] - crop[left]) * full(nw, c[0], c[2]);
+            // Flipped, the source's right (bottom) edge is the one on the frame's left (top) before the turn.
+            let (left, top) = (
+                if float.flip_h { 2 } else { 0 },
+                if float.flip_v { 3 } else { 1 },
+            );
+            // How far the frame's left and top move in its own unturned axes; a side whose size is not given stays.
+            let dx = nw.map_or(0.0, |nw| (c[left] - crop[left]) * full(nw, c[0], c[2]));
+            let dy = nh.map_or(0.0, |nh| (c[top] - crop[top]) * full(nh, c[1], c[3]));
+            let sized = nw.is_some() || nh.is_some();
+            let (nw, nh) = (nw.unwrap_or(*w), nh.unwrap_or(*h));
+            if sized && float.wrap != Wrap::Inline {
+                let (cx, cy) = (float.x + *w / 2.0, float.y + *h / 2.0);
+                let turn = Spin::new(float.rot, false, false);
+                let (kx, ky) = turn.apply(cx, cy, float.x + dx + nw / 2.0, float.y + dy + nh / 2.0);
+                if float.h_align.is_none() {
+                    float.x = kx - nw / 2.0;
                 }
-                *w = nw;
-            }
-            if let Some(nh) = nh {
-                if float.wrap != Wrap::Inline && float.v_align.is_none() {
-                    float.y += (c[top] - crop[top]) * full(nh, c[1], c[3]);
+                if float.v_align.is_none() {
+                    float.y = ky - nh / 2.0;
                 }
-                *h = nh;
             }
+            (*w, *h) = (nw, nh);
             *crop = c;
         }
     })
@@ -64,7 +87,11 @@ pub fn original_size(s: &Session, media: &str) -> Option<OriginalSize> {
     let key = s.originals.get(media).map_or(media, String::as_str);
     let bytes = s.doc.media.get(key).or_else(|| s.doc.media.get(media))?;
     if let Some((pw, ph)) = ew_scene::image_size(bytes) {
-        return Some(OriginalSize { w: pw as f32 * 0.75, h: ph as f32 * 0.75, pixels: Some((pw, ph)) });
+        return Some(OriginalSize {
+            w: pw as f32 * 0.75,
+            h: ph as f32 * 0.75,
+            pixels: Some((pw, ph)),
+        });
     }
     let (w, h, _) = ew_scene::metafile_size(bytes)?;
     Some(OriginalSize { w, h, pixels: None })
@@ -73,10 +100,15 @@ pub fn original_size(s: &Session, media: &str) -> Option<OriginalSize> {
 /// What a picture's crop leaves of its original size: the size Reset gives back and what a scale
 /// of the original counts from. None for anything but a picture whose image can be read.
 pub fn cropped_original_size(s: &Session, o: &InlineObject) -> Option<(f32, f32)> {
-    let InlineObject::Image { media, crop, .. } = o else { return None };
+    let InlineObject::Image { media, crop, .. } = o else {
+        return None;
+    };
     let orig = original_size(s, media)?;
     let part = |lo: f32, hi: f32| (1.0 - lo - hi).max(0.05);
-    Some((orig.w * part(crop[0], crop[2]), orig.h * part(crop[1], crop[3])))
+    Some((
+        orig.w * part(crop[0], crop[2]),
+        orig.h * part(crop[1], crop[3]),
+    ))
 }
 
 /// Size: `scale` is a percentage of the current size, or with `original` of what the crop leaves
@@ -88,8 +120,9 @@ pub(super) fn size(s: &mut Session, v: &Value) -> CmdResult {
     let (mut w, mut h) = obj_size(&o);
     let scale = p::f32(v, "scale");
     if p::bool(v, "original").unwrap_or(false) {
-        let (ow, oh) =
-            cropped_original_size(s, &o).ok_or_else(|| CmdError::Disabled("only a picture whose image can be read has an original size".into()))?;
+        let (ow, oh) = cropped_original_size(s, &o).ok_or_else(|| {
+            CmdError::Disabled("only a picture whose image can be read has an original size".into())
+        })?;
         let k = scale.unwrap_or(100.0) / 100.0;
         (w, h) = (ow * k, oh * k);
     } else if let Some(sc) = scale {
@@ -137,7 +170,13 @@ pub(super) fn size(s: &mut Session, v: &Value) -> CmdResult {
 /// 1 that brings them within the limits, so the proportions hold; a shape too long and thin for any
 /// such factor is clamped side by side.
 pub fn fit_size(w: f32, h: f32, keep: bool) -> (f32, f32) {
-    let side = |x: f32| if x.is_nan() { 1.0 } else { x.clamp(1.0, 4000.0) };
+    let side = |x: f32| {
+        if x.is_nan() {
+            1.0
+        } else {
+            x.clamp(1.0, 4000.0)
+        }
+    };
     if keep && w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0 {
         let (lo, hi) = ((1.0 / w).max(1.0 / h), (4000.0 / w).min(4000.0 / h));
         if lo <= hi {
@@ -156,12 +195,18 @@ pub fn fit_size(w: f32, h: f32, keep: bool) -> (f32, f32) {
 
 /// Apply an image operation to the selected picture's source, the bitmap under Word 2010's corrections (stored as a new PNG);
 /// the corrections are drawn on it again. `change`: what the operation changes ([`edit_pixels`]).
-pub(super) fn adjust(s: &mut Session, change: Change, f: impl FnOnce(image::DynamicImage) -> Result<image::DynamicImage, CmdError>) -> CmdResult {
+pub(super) fn adjust(
+    s: &mut Session,
+    change: Change,
+    f: impl FnOnce(image::DynamicImage) -> Result<image::DynamicImage, CmdError>,
+) -> CmdResult {
     let (pos, o) = selected(s).ok_or_else(|| CmdError::Disabled("no picture".into()))?;
     if !matches!(o, InlineObject::Image { .. }) {
         return Err(CmdError::Disabled("not a picture".into()));
     }
-    edit_pixels(&mut *s, &pos, None, change, |_, img, crop| Ok(Some((png(&f(img)?)?, "png", crop))))?;
+    edit_pixels(&mut *s, &pos, None, change, |_, img, crop| {
+        Ok(Some((png(&f(img)?)?, "png", crop)))
+    })?;
     let (_, o) = selected(s).ok_or_else(|| CmdError::Failed("object vanished".into()))?;
     Ok(json!({"object": serde_json::to_value(o).unwrap_or(Value::Null)}))
 }
@@ -211,35 +256,50 @@ pub struct PictureLook {
 /// under them (effect, then style, then border).
 pub(super) fn relook(s: &mut Session, change: impl FnOnce(&mut PictureLook)) -> CmdResult {
     let (pos, o) = selected(s).ok_or_else(|| CmdError::Disabled("no picture".into()))?;
-    let InlineObject::Image { media, float, .. } = o else { return Err(CmdError::Disabled("not a picture".into())) };
+    let InlineObject::Image { media, float, .. } = o else {
+        return Err(CmdError::Disabled("not a picture".into()));
+    };
     // Kept under the bitmap below Word 2010's corrections, so a correction leaves the look in place.
     let media = source(s, &media, &float);
     let cur = s.doc.media.get(&media).cloned();
     let mut look = s
         .picture_looks
         .get(&media)
-        .filter(|l| cur.as_ref().is_some_and(|c| std::sync::Arc::ptr_eq(c, &l.drawn)) && s.doc.media.contains_key(&l.base))
+        .filter(|l| {
+            cur.as_ref()
+                .is_some_and(|c| std::sync::Arc::ptr_eq(c, &l.drawn))
+                && s.doc.media.contains_key(&l.base)
+        })
         .cloned()
-        .unwrap_or_else(|| PictureLook { base: media.clone(), ..Default::default() });
+        .unwrap_or_else(|| PictureLook {
+            base: media.clone(),
+            ..Default::default()
+        });
     change(&mut look);
     if look.effect.is_none() && look.style.is_none() && look.border.is_none() {
         // Nothing left on it: the bitmap as it was.
         return restore(s, &pos, &look.base);
     }
     let l = look.clone();
-    let key = edit_pixels(&mut *s, &pos, Some(&look.base), Change::Pixels, move |_, img, crop| {
-        let mut img = match l.effect.as_deref().and_then(artistic_of) {
-            Some(e) => artistic_effect(img, &e),
-            None => img,
-        };
-        if let Some(st) = &l.style {
-            img = picture_style(img, st)?;
-        }
-        if let Some((c, w)) = l.border {
-            img = frame(img, w, [c.0, c.1, c.2, 255])?;
-        }
-        Ok(Some((png(&img)?, "png", crop)))
-    })?;
+    let key = edit_pixels(
+        &mut *s,
+        &pos,
+        Some(&look.base),
+        Change::Pixels,
+        move |_, img, crop| {
+            let mut img = match l.effect.as_deref().and_then(artistic_of) {
+                Some(e) => artistic_effect(img, &e),
+                None => img,
+            };
+            if let Some(st) = &l.style {
+                img = picture_style(img, st)?;
+            }
+            if let Some((c, w)) = l.border {
+                img = frame(img, w, [c.0, c.1, c.2, 255])?;
+            }
+            Ok(Some((png(&img)?, "png", crop)))
+        },
+    )?;
     if let Some(key) = key
         && let Some(drawn) = s.doc.media.get(&key).cloned()
     {
@@ -258,9 +318,15 @@ fn artistic_effect(img: image::DynamicImage, e: &Artistic) -> image::DynamicImag
     match e.effect.as_str() {
         "Blur" => {
             let sigma = attr("radius").unwrap_or(10.0).clamp(0.0, 100.0) * side / 1000.0;
-            if sigma.is_normal() { img.blur(sigma) } else { img }
+            if sigma.is_normal() {
+                img.blur(sigma)
+            } else {
+                img
+            }
         }
-        "PencilGrayscale" | "PencilSketch" | "LineDrawing" | "ChalkSketch" | "Photocopy" => sketch(img, side, e.effect == "Photocopy"),
+        "PencilGrayscale" | "PencilSketch" | "LineDrawing" | "ChalkSketch" | "Photocopy" => {
+            sketch(img, side, e.effect == "Photocopy")
+        }
         "Invert" => {
             let mut i = img;
             i.invert();
@@ -277,7 +343,12 @@ fn artistic_effect(img: image::DynamicImage, e: &Artistic) -> image::DynamicImag
         }
         "Pixelate" => {
             let (w, h) = (img.width().max(1), img.height().max(1));
-            img.resize_exact((w / 12).max(1), (h / 12).max(1), image::imageops::FilterType::Nearest).resize_exact(w, h, image::imageops::FilterType::Nearest)
+            img.resize_exact(
+                (w / 12).max(1),
+                (h / 12).max(1),
+                image::imageops::FilterType::Nearest,
+            )
+            .resize_exact(w, h, image::imageops::FilterType::Nearest)
         }
         name => artistic::stylise(img, name),
     }
@@ -287,10 +358,15 @@ fn artistic_effect(img: image::DynamicImage, e: &Artistic) -> image::DynamicImag
 /// photocopy, black where the picture is darker than its surroundings.
 fn sketch(img: image::DynamicImage, side: f32, photocopy: bool) -> image::DynamicImage {
     let grey = img.to_luma8();
-    let soft = image::DynamicImage::ImageLuma8(grey.clone()).blur((side / 200.0).max(1.0)).to_luma8();
+    let soft = image::DynamicImage::ImageLuma8(grey.clone())
+        .blur((side / 200.0).max(1.0))
+        .to_luma8();
     let mut rgba = img.to_rgba8();
     for (x, y, px) in rgba.enumerate_pixels_mut() {
-        let (g, s) = (f32::from(grey.get_pixel(x, y).0[0]), f32::from(soft.get_pixel(x, y).0[0]));
+        let (g, s) = (
+            f32::from(grey.get_pixel(x, y).0[0]),
+            f32::from(soft.get_pixel(x, y).0[0]),
+        );
         let v = if photocopy {
             if g + 12.0 < s { 0.0 } else { 255.0 }
         } else {
@@ -320,9 +396,17 @@ pub(super) fn in_pixels(img: image::DynamicImage, a: &PictureAdjust) -> image::D
     let mut rgba = img.to_rgba8();
     for px in rgba.pixels_mut() {
         let [r, g, bl, al] = px.0;
-        let toned = [f32::from(r) * gains[0], f32::from(g) * gains[1], f32::from(bl) * gains[2]];
+        let toned = [
+            f32::from(r) * gains[0],
+            f32::from(g) * gains[1],
+            f32::from(bl) * gains[2],
+        ];
         let l = 0.299 * toned[0] + 0.587 * toned[1] + 0.114 * toned[2];
-        let out = toned.map(|v| ew_doc::adjust::lum(l + (v - l) * sat, b, c).round().clamp(0.0, 255.0) as u8);
+        let out = toned.map(|v| {
+            ew_doc::adjust::lum(l + (v - l) * sat, b, c)
+                .round()
+                .clamp(0.0, 255.0) as u8
+        });
         px.0 = [out[0], out[1], out[2], al];
     }
     image::DynamicImage::ImageRgba8(rgba)
@@ -331,8 +415,16 @@ pub(super) fn in_pixels(img: image::DynamicImage, a: &PictureAdjust) -> image::D
 /// RGB of a black body at `k` kelvin (Tanner Helland's fit), 0..255 per channel, as picture-format/pictures.mjs has it.
 fn kelvin_rgb(k: f32) -> [f32; 3] {
     let t = k / 100.0;
-    let r = if t <= 66.0 { 255.0 } else { 329.698_73 * (t - 60.0).powf(-0.133_204_76) };
-    let g = if t <= 66.0 { 99.470_8 * t.ln() - 161.119_57 } else { 288.122_16 * (t - 60.0).powf(-0.075_514_85) };
+    let r = if t <= 66.0 {
+        255.0
+    } else {
+        329.698_73 * (t - 60.0).powf(-0.133_204_76)
+    };
+    let g = if t <= 66.0 {
+        99.470_8 * t.ln() - 161.119_57
+    } else {
+        288.122_16 * (t - 60.0).powf(-0.075_514_85)
+    };
     let b = if t >= 66.0 {
         255.0
     } else if t <= 19.0 {
@@ -353,7 +445,9 @@ fn tone_gains(k: f32) -> [f32; 3] {
 
 /// `picture.color`'s mode as the change it makes: Recolor, Washout, saturation or tone, each kept apart from the others.
 fn color_change(a: &mut PictureAdjust, mode: &str, v: &Value) {
-    let color = p::str(v, "color").and_then(Rgb::parse).unwrap_or(Rgb(0x15, 0x60, 0x82));
+    let color = p::str(v, "color")
+        .and_then(Rgb::parse)
+        .unwrap_or(Rgb(0x15, 0x60, 0x82));
     match mode {
         "saturation" => a.saturation = Some(p::f32(v, "saturation").unwrap_or(100.0)),
         "tone" => a.temperature = Some(p::f32(v, "temperature").unwrap_or(6500.0)),
@@ -369,10 +463,12 @@ fn color_change(a: &mut PictureAdjust, mode: &str, v: &Value) {
             a.recolor = match mode {
                 "grayscale" => Some(Recolor::Grayscale),
                 "sepia" => Some(Recolor::Duotone(Rgb::BLACK, sepia())),
-                "blackAndWhite" => Some(Recolor::BlackWhite(p::f32(v, "threshold").unwrap_or(50.0))),
+                "blackAndWhite" => {
+                    Some(Recolor::BlackWhite(p::f32(v, "threshold").unwrap_or(50.0)))
+                }
                 "dark" => Some(Recolor::Duotone(Rgb::BLACK, color)),
                 "light" => Some(Recolor::Duotone(color, Rgb::WHITE)),
-                "tint" => Some(Recolor::Duotone(Rgb::BLACK, Rgb(0x3B, 0x5B, 0xDB))),
+                "tint" => Some(Recolor::Duotone(Rgb::BLACK, Rgb(0x3b, 0x5b, 0xdb))),
                 _ => None,
             };
         }
@@ -406,11 +502,21 @@ pub(super) fn adjust_json(a: &PictureAdjust) -> Value {
 /// older names; `none` is none.
 fn artistic_of(name: &str) -> Option<Artistic> {
     let mut cs = name.chars();
-    let effect: String = cs.next().map(|c| c.to_ascii_uppercase()).into_iter().chain(cs).filter(char::is_ascii_alphanumeric).collect();
+    let effect: String = cs
+        .next()
+        .map(|c| c.to_ascii_uppercase())
+        .into_iter()
+        .chain(cs)
+        .filter(char::is_ascii_alphanumeric)
+        .collect();
     if effect.is_empty() || effect == "None" {
         return None;
     }
-    let attrs = if effect == "Blur" { vec![("radius".to_string(), 10)] } else { Vec::new() };
+    let attrs = if effect == "Blur" {
+        vec![("radius".to_string(), 10)]
+    } else {
+        Vec::new()
+    };
     Some(Artistic { effect, attrs })
 }
 
@@ -426,12 +532,20 @@ pub(super) fn remove_background(img: image::DynamicImage, tol: f32) -> image::Dy
 /// pixel filled (#3647). Returns the most seeds it held.
 pub(super) fn clear_background(rgba: &mut image::RgbaImage, tol: f32) -> usize {
     let (w, h) = rgba.dimensions();
-    let Some(bg) = rgba.get_pixel_checked(0, 0).map(|p| p.0) else { return 0 };
-    let close = |p: [u8; 4]| (0..3).map(|i| (p[i] as f32 - bg[i] as f32).abs()).fold(0.0f32, f32::max) <= tol;
+    let Some(bg) = rgba.get_pixel_checked(0, 0).map(|p| p.0) else {
+        return 0;
+    };
+    let close = |p: [u8; 4]| {
+        (0..3)
+            .map(|i| (p[i] as f32 - bg[i] as f32).abs())
+            .fold(0.0f32, f32::max)
+            <= tol
+    };
     let at = |x: u32, y: u32| y as usize * w as usize + x as usize;
     // Not cleared yet, and close to the corner colour.
     let open = |rgba: &image::RgbaImage, seen: &[bool], x: u32, y: u32| {
-        !seen.get(at(x, y)).copied().unwrap_or(true) && rgba.get_pixel_checked(x, y).is_some_and(|p| close(p.0))
+        !seen.get(at(x, y)).copied().unwrap_or(true)
+            && rgba.get_pixel_checked(x, y).is_some_and(|p| close(p.0))
     };
     let mut seen = vec![false; (w as usize) * (h as usize)];
     let mut stack = border_pixels(w, h);
@@ -449,7 +563,10 @@ pub(super) fn clear_background(rgba: &mut image::RgbaImage, tol: f32) -> usize {
                 p.0[3] = 0;
             }
         }
-        for ny in [y.checked_sub(1), y.checked_add(1).filter(|&n| n < h)].into_iter().flatten() {
+        for ny in [y.checked_sub(1), y.checked_add(1).filter(|&n| n < h)]
+            .into_iter()
+            .flatten()
+        {
             push_open_runs(&mut stack, x0, x1, ny, |xi, yi| open(rgba, &seen, xi, yi));
         }
         most = most.max(stack.len());
@@ -484,7 +601,13 @@ fn run_span(x: u32, y: u32, w: u32, open: impl Fn(u32, u32) -> bool) -> (u32, u3
 }
 
 /// Queues the first pixel of each open run in row `ny` between `x0` and `x1`.
-fn push_open_runs(stack: &mut Vec<(u32, u32)>, x0: u32, x1: u32, ny: u32, open: impl Fn(u32, u32) -> bool) {
+fn push_open_runs(
+    stack: &mut Vec<(u32, u32)>,
+    x0: u32,
+    x1: u32,
+    ny: u32,
+    open: impl Fn(u32, u32) -> bool,
+) {
     let mut xi = x0;
     while xi <= x1 {
         if open(xi, ny) {
@@ -498,29 +621,48 @@ fn push_open_runs(stack: &mut Vec<(u32, u32)>, x0: u32, x1: u32, ny: u32, open: 
     }
 }
 
-fn frame(img: image::DynamicImage, border: u32, color: [u8; 4]) -> Result<image::DynamicImage, CmdError> {
+fn frame(
+    img: image::DynamicImage,
+    border: u32,
+    color: [u8; 4],
+) -> Result<image::DynamicImage, CmdError> {
     let (w, h) = grown(img.width(), img.height(), border).ok_or_else(too_large)?;
     let mut out = canvas(w, h, color)?;
     image::imageops::overlay(&mut out, &img.to_rgba8(), border as i64, border as i64);
     Ok(image::DynamicImage::ImageRgba8(out))
 }
 
-pub(super) fn picture_style(img: image::DynamicImage, style: &str) -> Result<image::DynamicImage, CmdError> {
+pub(super) fn picture_style(
+    img: image::DynamicImage,
+    style: &str,
+) -> Result<image::DynamicImage, CmdError> {
     let m = (img.width().max(img.height()) / 40).max(4);
     Ok(match style {
-        "thickFrame" => frame(frame(img, m * 2, [255, 255, 255, 255])?, m / 2, [40, 40, 40, 255])?,
+        "thickFrame" => frame(
+            frame(img, m * 2, [255, 255, 255, 255])?,
+            m / 2,
+            [40, 40, 40, 255],
+        )?,
         "rounded" | "softEdge" => {
             let mut rgba = img.to_rgba8();
             let (w, h) = rgba.dimensions();
             let r = (w.min(h) as f32) * if style == "rounded" { 0.12 } else { 0.0 };
-            let feather = if style == "softEdge" { (w.min(h) as f32 * 0.08).max(2.0) } else { 1.5 };
+            let feather = if style == "softEdge" {
+                (w.min(h) as f32 * 0.08).max(2.0)
+            } else {
+                1.5
+            };
             for y in 0..h {
                 for x in 0..w {
                     let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
                     let dx = (r - fx).max(fx - (w as f32 - r)).max(0.0);
                     let dy = (r - fy).max(fy - (h as f32 - r)).max(0.0);
                     let edge = (fx.min(w as f32 - fx)).min(fy.min(h as f32 - fy));
-                    let inside = if r > 0.0 && dx > 0.0 && dy > 0.0 { r - (dx * dx + dy * dy).sqrt() } else { edge };
+                    let inside = if r > 0.0 && dx > 0.0 && dy > 0.0 {
+                        r - (dx * dx + dy * dy).sqrt()
+                    } else {
+                        edge
+                    };
                     let k = (inside / feather).clamp(0.0, 1.0);
                     let p = rgba.get_pixel_mut(x, y);
                     p.0[3] = (p.0[3] as f32 * k) as u8;
@@ -537,9 +679,13 @@ pub(super) fn picture_style(img: image::DynamicImage, style: &str) -> Result<ima
             // blur is the product of its sides' blurs along each axis, so it is drawn from two
             // profiles, not by blurring every pixel with a kernel that grows with the picture (#3647).
             let (sigma, start) = (off as f32 / 2.0, off + off / 2);
-            let (xs, ys) = (blurred_span(pw, start, w, sigma), blurred_span(ph, start, h, sigma));
+            let (xs, ys) = (
+                blurred_span(pw, start, w, sigma),
+                blurred_span(ph, start, h, sigma),
+            );
             for (x, y, p) in out.enumerate_pixels_mut() {
-                let k = xs.get(x as usize).copied().unwrap_or(0.0) * ys.get(y as usize).copied().unwrap_or(0.0);
+                let k = xs.get(x as usize).copied().unwrap_or(0.0)
+                    * ys.get(y as usize).copied().unwrap_or(0.0);
                 p.0[3] = (90.0 * k).round() as u8;
             }
             image::imageops::overlay(&mut out, &img.to_rgba8(), 0, 0);
@@ -562,14 +708,18 @@ fn blurred_span(n: u32, start: u32, len: u32, sigma: f32) -> Vec<f32> {
     let sum_to = |k: i64| sums.get(k.clamp(0, size) as usize).copied().unwrap_or(0.0);
     let (start, end) = (i64::from(start), i64::from(start) + i64::from(len));
     // Position i takes weight k from i + k - r, inside the span for k in [start - i + r, end - i + r).
-    (0..i64::from(n)).map(|i| sum_to(end - i + r) - sum_to(start - i + r)).collect()
+    (0..i64::from(n))
+        .map(|i| sum_to(end - i + r) - sum_to(start - i + r))
+        .collect()
 }
 
 /// The normalized kernel `image::imageops::blur` (0.25) uses for `sigma`: odd, about 6.7 σ wide.
 fn gaussian_kernel(sigma: f32) -> Vec<f32> {
     let size = ((((sigma - 0.8) / 0.3 + 1.0) * 2.0 + 1.0).max(3.0) as usize) | 1;
     let mean = (size / 2) as f32;
-    let weights: Vec<f32> = (0..size).map(|x| (-0.5 * ((x as f32 - mean) / sigma).powi(2)).exp()).collect();
+    let weights: Vec<f32> = (0..size)
+        .map(|x| (-0.5 * ((x as f32 - mean) / sigma).powi(2)).exp())
+        .collect();
     let total: f32 = weights.iter().sum();
     weights.into_iter().map(|v| v / total).collect()
 }
@@ -581,7 +731,9 @@ fn shown(bytes: &[u8], a: &PictureAdjust) -> Option<Vec<u8>> {
     if live.is_empty() {
         return None;
     }
-    let mut rgba = ew_geom::picture::decode(bytes, ew_geom::MAX_DECODED_BYTES).ok()?.to_rgba8();
+    let mut rgba = ew_geom::picture::decode(bytes, ew_geom::MAX_DECODED_BYTES)
+        .ok()?
+        .to_rgba8();
     for px in rgba.pixels_mut() {
         px.0 = live.apply(px.0);
     }
@@ -615,23 +767,45 @@ const PICTURED_PX: f32 = 2.0;
 // ponytail: a text box's text is left out of its picture (object_display needs the box's laid-out page); lay the document
 // out first when an export needs it.
 pub fn drawings_as_pictures(doc: &ew_doc::Document) -> Option<ew_doc::Document> {
-    let drawing = |o: &InlineObject| matches!(o, InlineObject::Shape { .. } | InlineObject::Group { .. } | InlineObject::Graphic { .. });
+    let drawing = |o: &InlineObject| {
+        matches!(
+            o,
+            InlineObject::Shape { .. } | InlineObject::Group { .. } | InlineObject::Graphic { .. }
+        )
+    };
     let mut out = doc.clone();
     let mut media: Vec<(String, Vec<u8>)> = Vec::new();
     let opts = ew_doc_layout::display::RenderOptions::default();
     let mut taken = 0;
     out.objects_mut(&drawing, &mut |o| {
-        let Some((w, h, float)) = o.frame() else { return };
+        let Some((w, h, float)) = o.frame() else {
+            return;
+        };
         let rect = ew_geom::Rect::new(0.0, 0.0, w.max(1.0), h.max(1.0));
         let page = ew_doc_layout::Page::default();
-        let draws = ew_doc_layout::display::object_display(doc, &page, o, rect, None, &opts.display);
-        let png = ew_doc_layout::display::render_items(doc, &draws, rect, PICTURED_PX, &opts).to_png();
+        let draws =
+            ew_doc_layout::display::object_display(doc, &page, o, rect, None, &opts.display);
+        let png =
+            ew_doc_layout::display::render_items(doc, &draws, rect, PICTURED_PX, &opts).to_png();
         if png.is_empty() {
             return;
         }
         let key = free_key(doc, &mut taken, "pictured");
-        let float = ew_doc::para::Float { fx: Default::default(), outline: None, crop_shape: None, ..float.clone() };
-        *o = ew_doc::para::Picture { media: key.clone(), w, h, alt: o.alt_text().to_string(), float, ..Default::default() }.build();
+        let float = ew_doc::para::Float {
+            fx: Default::default(),
+            outline: None,
+            crop_shape: None,
+            ..float.clone()
+        };
+        *o = ew_doc::para::Picture {
+            media: key.clone(),
+            w,
+            h,
+            alt: o.alt_text().to_string(),
+            float,
+            ..Default::default()
+        }
+        .build();
         media.push((key, png));
     });
     if media.is_empty() {
@@ -652,8 +826,19 @@ pub fn shown_pictures(doc: &ew_doc::Document) -> Option<ew_doc::Document> {
     let mut media: Vec<(String, Vec<u8>)> = Vec::new();
     let mut taken = 0;
     out.objects_mut(&live, &mut |o| {
-        let InlineObject::Image { media: m, float, .. } = o else { return };
-        let Some(png) = doc.media.get(m.as_str()).and_then(|b| shown(b, float.adjust())) else { return };
+        let InlineObject::Image {
+            media: m, float, ..
+        } = o
+        else {
+            return;
+        };
+        let Some(png) = doc
+            .media
+            .get(m.as_str())
+            .and_then(|b| shown(b, float.adjust()))
+        else {
+            return;
+        };
         let key = free_key(doc, &mut taken, "shown");
         o.draw_live_in(key.clone());
         media.push((key, png));
@@ -722,6 +907,15 @@ pub(super) fn specs() -> Vec<super::CommandSpec> {
         })
         .params(r#"{"color": "RRGGBB" | null} (replaces the picture's transparent colour; Word's a:clrChange)"#)
         .when(has_picture),
+        // What Set Transparent Color's press on the page reads, and where its checker shows.
+        CommandSpec::new("picture.colorAt", "Colour at a Point", "Picture Format › Adjust › Color", color_at)
+            .params(r#"{"page": n, "x": pt, "y": pt} → "RRGGBB" | null  (the selected picture's own pixel under the page point, its crop, turn and mirror undone, before its colour settings; null off it)"#)
+            .pure()
+            .when(has_picture),
+        CommandSpec::new("picture.clearRuns", "Clear Cells", "Picture Format › Adjust › Color", clear_runs)
+            .params(r#"{"cols": 1..256, "rows": 1..256} → {runs: [[row, from, to]]}  (the cells of a grid over the selected picture's frame, before its turn and mirror, whose centre pixel shows clear: transparent, or its transparent colour)"#)
+            .pure()
+            .when(has_picture),
         CommandSpec::new("picture.iconColor", "Icon Color", "Picture Format › Adjust", |s, v| {
             let c = p::str(v, "color").and_then(Rgb::parse).ok_or_else(|| CmdError::Params("`color` (RRGGBB) is required".into()))?;
             // One colour everywhere, transparency kept: recolours an inserted icon or other
@@ -835,33 +1029,67 @@ mod engine_pictures_2 {
     const SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="160" height="100" viewBox="0 0 320 200"><rect width="160" height="100" fill="#FF0000"/><circle cx="240" cy="150" r="40" fill="#0000FF" stroke="#000000" stroke-width="4"/></svg>"##;
 
     fn png() -> Vec<u8> {
-        let img = image::RgbaImage::from_fn(20, 10, |x, _| if x < 10 { image::Rgba([200, 30, 30, 255]) } else { image::Rgba([90, 160, 220, 255]) });
+        let img = image::RgbaImage::from_fn(20, 10, |x, _| {
+            if x < 10 {
+                image::Rgba([200, 30, 30, 255])
+            } else {
+                image::Rgba([90, 160, 220, 255])
+            }
+        });
         let mut b = Vec::new();
-        image::DynamicImage::ImageRgba8(img).write_to(&mut std::io::Cursor::new(&mut b), image::ImageFormat::Png).unwrap();
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut std::io::Cursor::new(&mut b), image::ImageFormat::Png)
+            .unwrap();
         b
     }
 
     fn with_picture(bytes: &[u8]) -> Session {
         let mut s = Session::new(ew_doc::Document::from_text("A picture: "));
         s.sel = crate::Selection::caret(s.doc.end_of(ew_doc::StoryRef::Body));
-        s.run("insert.picture", &json!({"data": base64_encode(bytes)})).unwrap();
+        s.run("insert.picture", &json!({"data": base64_encode(bytes)}))
+            .unwrap();
         s
     }
 
     fn picture(d: &ew_doc::Document) -> InlineObject {
-        let p = d.body.iter().find_map(|b| b.as_para().filter(|p| !p.objects.is_empty())).unwrap();
-        p.objects.iter().find(|o| matches!(o, InlineObject::Image { .. })).unwrap().clone()
+        let p = d
+            .body
+            .iter()
+            .find_map(|b| b.as_para().filter(|p| !p.objects.is_empty()))
+            .unwrap();
+        p.objects
+            .iter()
+            .find(|o| matches!(o, InlineObject::Image { .. }))
+            .unwrap()
+            .clone()
     }
 
     fn parts(o: &InlineObject) -> (String, ew_doc::para::PictureFloat) {
-        let InlineObject::Image { media, float, .. } = o else { panic!("a picture") };
+        let InlineObject::Image { media, float, .. } = o else {
+            panic!("a picture")
+        };
         (media.to_string(), float.clone())
     }
 
     /// The picture at `pos` as a Word file holds it, `change`d: a picture no edit makes, built as a file reader builds one.
-    pub(super) fn as_in_file(s: &mut Session, pos: &ew_doc::Pos, change: impl Fn(&mut ew_doc::para::Picture)) {
+    pub(super) fn as_in_file(
+        s: &mut Session,
+        pos: &ew_doc::Pos,
+        change: impl Fn(&mut ew_doc::para::Picture),
+    ) {
         super::super::select::edit_obj(s, pos, |o| {
-            let InlineObject::Image { media, w, h, alt, float, crop, ole } = o.clone() else { panic!("a picture") };
+            let InlineObject::Image {
+                media,
+                w,
+                h,
+                alt,
+                float,
+                crop,
+                ole,
+            } = o.clone()
+            else {
+                panic!("a picture")
+            };
             let mut p = ew_doc::para::Picture {
                 media: media.into(),
                 w,
@@ -891,7 +1119,7 @@ mod engine_pictures_2 {
                     Draw::Figure { draws, .. } => flat(draws, out),
                     Draw::Group(g) => {
                         out.push(Draw::Group(g.clone()));
-                        flat(g.items, out);
+                        flat(g.items.clone(), out);
                     }
                     x => out.push(x),
                 }
@@ -899,7 +1127,10 @@ mod engine_pictures_2 {
         }
         let l = s.layout();
         let mut out = Vec::new();
-        flat(page_display(&s.doc, &l.pages[0], &DisplayOptions::default()), &mut out);
+        flat(
+            page_display(&s.doc, &l.pages[0], &DisplayOptions::default()),
+            &mut out,
+        );
         out
     }
 
@@ -914,47 +1145,84 @@ mod engine_pictures_2 {
         let o = s.run("object.get", &json!({})).unwrap();
         assert_eq!(o["picture"]["svg"], true, "{o}");
         // Its CSS pixels at 96 ppi: 160 × 100 px is 120 × 75 pt.
-        assert_eq!((o["w"].as_f64(), o["h"].as_f64()), (Some(120.0), Some(75.0)));
+        assert_eq!(
+            (o["w"].as_f64(), o["h"].as_f64()),
+            (Some(120.0), Some(75.0))
+        );
         let (media, float) = parts(&picture(&s.doc));
         assert!(media.ends_with(".svg") && s.doc.media[&media].starts_with(b"<svg"));
         let copy = &s.doc.media[float.fallback().unwrap()];
-        assert!(copy.starts_with(b"\x89PNG"), "a PNG copy for readers without SVG");
+        assert!(
+            copy.starts_with(b"\x89PNG"),
+            "a PNG copy for readers without SVG"
+        );
         // Drawn as vector paths, not decoded to pixels.
-        assert!(ew_scene::vector_picture(&s.doc.media[&media]).is_some_and(|p| p.items.len() == 2));
+        assert!(
+            ew_scene::vector_picture(&s.doc.media[&media]).is_some_and(|p| p.items.len() == 2)
+        );
 
         let docx = crate::io::save_bytes("p.docx", &s.doc).unwrap();
         let xml = document_xml(&docx);
-        assert!(xml.contains("asvg:svgBlip") && xml.contains(ew_docx_svg_uri()), "{xml}");
+        assert!(
+            xml.contains("asvg:svgBlip") && xml.contains(super_docx_svg_uri()),
+            "{xml}"
+        );
         let back = ew_docx::read(&docx).unwrap();
         let (m2, f2) = parts(&picture(&back));
-        assert_eq!(back.media[&m2].as_slice(), SVG.as_bytes(), "the SVG itself comes back");
+        assert_eq!(
+            back.media[&m2].as_slice(),
+            SVG.as_bytes(),
+            "the SVG itself comes back"
+        );
         assert!(back.media[f2.fallback().unwrap()].starts_with(b"\x89PNG"));
 
         // Without its PNG copy (the SVG could not be drawn), the blip holds no picture rather than the SVG itself, and the
         // SVG still comes back.
         let mut bare = s.doc.clone();
-        bare.objects_mut(&|o: &InlineObject| matches!(o, InlineObject::Image { .. }), &mut |o| {
-            let (key, float) = parts(o);
-            let src = ew_doc::para::Source { key, hd: None, fallback: None };
-            o.set_bitmap(src, float.adjust().clone(), None, |_, _| Err("nothing to draw")).unwrap();
-        });
+        bare.objects_mut(
+            &|o: &InlineObject| matches!(o, InlineObject::Image { .. }),
+            &mut |o| {
+                let (key, float) = parts(o);
+                let src = ew_doc::para::Source {
+                    key,
+                    hd: None,
+                    fallback: None,
+                };
+                o.set_bitmap(src, float.adjust().clone(), None, |_, _| {
+                    Err("nothing to draw")
+                })
+                .unwrap();
+            },
+        );
         let docx = crate::io::save_bytes("p.docx", &bare).unwrap();
         let xml = document_xml(&docx);
-        let blip = xml.split("<a:blip").nth(1).and_then(|b| b.split('>').next()).unwrap_or_default();
-        assert!(!blip.contains("r:embed") && xml.contains("asvg:svgBlip"), "{xml}");
+        let blip = xml
+            .split("<a:blip")
+            .nth(1)
+            .and_then(|b| b.split('>').next())
+            .unwrap_or_default();
+        assert!(
+            !blip.contains("r:embed") && xml.contains("asvg:svgBlip"),
+            "{xml}"
+        );
         let back = ew_docx::read(&docx).unwrap();
         let (m2, f2) = parts(&picture(&back));
         assert!(back.media[&m2].as_slice() == SVG.as_bytes() && f2.fallback().is_none());
 
         // Change Picture to another SVG draws a new copy; to a PNG drops it.
-        s.run("picture.change", &json!({"data": base64_encode(SVG.replace("FF0000", "00FF00").as_bytes())})).unwrap();
+        s.run(
+            "picture.change",
+            &json!({"data": base64_encode(SVG.replace("FF0000", "00FF00").as_bytes())}),
+        )
+        .unwrap();
         let (_, f3) = parts(&picture(&s.doc));
         assert!(f3.fallback().is_some() && f3.fallback() != float.fallback());
-        s.run("picture.change", &json!({"data": base64_encode(&png())})).unwrap();
+        s.run("picture.change", &json!({"data": base64_encode(&png())}))
+            .unwrap();
         assert!(parts(&picture(&s.doc)).1.fallback().is_none());
     }
 
-    fn ew_docx_svg_uri() -> &'static str {
+    fn super_docx_svg_uri() -> &'static str {
         "{96DAC541-7B7A-43D3-8B79-37D633B846F1}"
     }
 
@@ -962,32 +1230,67 @@ mod engine_pictures_2 {
     fn corrections_and_colour_are_settings_kept_through_a_reload() {
         let original = png();
         let mut s = with_picture(&original);
-        s.run("picture.corrections", &json!({"brightness": 20, "contrast": -10, "sharpen": 25})).unwrap();
-        s.run("picture.color", &json!({"mode": "saturation", "saturation": 150})).unwrap();
-        s.run("picture.color", &json!({"mode": "grayscale"})).unwrap();
-        s.run("picture.transparency", &json!({"percent": 30})).unwrap();
-        s.run("picture.transparentColor", &json!({"color": "5AA0DC"})).unwrap();
+        s.run(
+            "picture.corrections",
+            &json!({"brightness": 20, "contrast": -10, "sharpen": 25}),
+        )
+        .unwrap();
+        s.run(
+            "picture.color",
+            &json!({"mode": "saturation", "saturation": 150}),
+        )
+        .unwrap();
+        s.run("picture.color", &json!({"mode": "grayscale"}))
+            .unwrap();
+        s.run("picture.transparency", &json!({"percent": 30}))
+            .unwrap();
+        s.run("picture.transparentColor", &json!({"color": "5AA0DC"}))
+            .unwrap();
         // A second change replaces the first, drawn again from the original, so nothing stacks.
-        s.run("picture.corrections", &json!({"brightness": 40, "contrast": -10, "sharpen": 25})).unwrap();
+        s.run(
+            "picture.corrections",
+            &json!({"brightness": 40, "contrast": -10, "sharpen": 25}),
+        )
+        .unwrap();
         let want = json!({"brightness": 40.0, "contrast": -10.0, "sharpness": 25.0, "saturation": 150.0, "temperature": 6500.0, "recolor": "grayscale",
             "recolorColor": null, "threshold": null, "transparency": 30.0, "transparentColor": "5AA0DC", "artistic": null});
-        assert_eq!(s.run("object.get", &json!({})).unwrap()["picture"]["adjust"], want);
+        assert_eq!(
+            s.run("object.get", &json!({})).unwrap()["picture"]["adjust"],
+            want
+        );
         let (media, float) = parts(&picture(&s.doc));
         let layer = float.layer().unwrap().to_string();
-        assert_eq!(s.doc.media[&layer].as_slice(), original.as_slice(), "the original's pixels are kept as they were");
-        assert_ne!(media, layer, "the picture shows a copy with Word 2010's corrections in it");
+        assert_eq!(
+            s.doc.media[&layer].as_slice(),
+            original.as_slice(),
+            "the original's pixels are kept as they were"
+        );
+        assert_ne!(
+            media, layer,
+            "the picture shows a copy with Word 2010's corrections in it"
+        );
 
         // Through a Word file, as Word writes them.
         let docx = crate::io::save_bytes("p.docx", &s.doc).unwrap();
         let xml = document_xml(&docx);
-        for part in [r#"<a14:brightnessContrast bright="40000" contrast="-10000"/>"#, r#"<a14:sharpenSoften amount="25000"/>"#, r#"<a14:saturation sat="150000"/>"#,
-            "<a:grayscl/>", r#"<a:alphaModFix amt="70000"/>"#, "<a:clrChange>", "a14:imgLayer r:embed="] {
+        for part in [
+            r#"<a14:brightnessContrast bright="40000" contrast="-10000"/>"#,
+            r#"<a14:sharpenSoften amount="25000"/>"#,
+            r#"<a14:saturation sat="150000"/>"#,
+            "<a:grayscl/>",
+            r#"<a:alphaModFix amt="70000"/>"#,
+            "<a:clrChange>",
+            "a14:imgLayer r:embed=",
+        ] {
             assert!(xml.contains(part), "{part} in {xml}");
         }
         let back = ew_docx::read(&docx).unwrap();
         let (m2, f2) = parts(&picture(&back));
         assert_eq!(f2.adjust(), float.adjust());
-        assert_eq!(back.media[f2.layer().unwrap()].as_slice(), original.as_slice());
+        assert_eq!(
+            back.media[f2.layer().unwrap()].as_slice(),
+            original.as_slice()
+        );
         assert_eq!(back.media[&m2], s.doc.media[&media]);
         // And through the engine's own form.
         let json = serde_json::to_string(&s.doc).unwrap();
@@ -1011,16 +1314,32 @@ mod engine_pictures_2 {
         // Word 2007's Washout and a transparency over it.
         let mut s = with_picture(&png());
         s.run("picture.color", &json!({"mode": "washout"})).unwrap();
-        s.run("picture.color", &json!({"mode": "tone", "temperature": 4700})).unwrap();
-        s.run("picture.effects", &json!({"effect": "pencilSketch"})).unwrap();
+        s.run(
+            "picture.color",
+            &json!({"mode": "tone", "temperature": 4700}),
+        )
+        .unwrap();
+        s.run("picture.effects", &json!({"effect": "pencilSketch"}))
+            .unwrap();
         let docx = crate::io::save_bytes("p.docx", &s.doc).unwrap();
         let xml = document_xml(&docx);
-        assert!(xml.contains(r#"<a:lum bright="70000" contrast="-70000"/>"#) && xml.contains(r#"<a14:colorTemperature colorTemp="4700"/>"#)
-            && xml.contains("<a14:artisticPencilSketch/>"), "{xml}");
+        assert!(
+            xml.contains(r#"<a:lum bright="70000" contrast="-70000"/>"#)
+                && xml.contains(r#"<a14:colorTemperature colorTemp="4700"/>"#)
+                && xml.contains("<a14:artisticPencilSketch/>"),
+            "{xml}"
+        );
         let back = ew_docx::read(&docx).unwrap();
         let a = parts(&picture(&back)).1.adjust().clone();
         let o = adjust_json(&a);
-        assert_eq!((o["recolor"].as_str(), o["temperature"].as_f64(), o["artistic"].as_str()), (Some("washout"), Some(4700.0), Some("PencilSketch")));
+        assert_eq!(
+            (
+                o["recolor"].as_str(),
+                o["temperature"].as_f64(),
+                o["artistic"].as_str()
+            ),
+            (Some("washout"), Some(4700.0), Some("PencilSketch"))
+        );
     }
 
     #[test]
@@ -1028,57 +1347,120 @@ mod engine_pictures_2 {
         let mut s = with_picture(SVG.as_bytes());
         let r = s.run("graphic.convertToShape", &json!({})).unwrap();
         assert_eq!(r["shapes"], 2);
-        let p = s.doc.body.iter().find_map(|b| b.as_para().filter(|p| !p.objects.is_empty())).unwrap();
-        let InlineObject::Group { w, h, children, .. } = &p.objects[0] else { panic!("a group: {:?}", p.objects[0]) };
+        let p = s
+            .doc
+            .body
+            .iter()
+            .find_map(|b| b.as_para().filter(|p| !p.objects.is_empty()))
+            .unwrap();
+        let InlineObject::Group { w, h, children, .. } = &p.objects[0] else {
+            panic!("a group: {:?}", p.objects[0])
+        };
         assert_eq!((*w, *h), (120.0, 75.0));
-        let InlineObject::Shape { fill: Some(ew_doc::fill::Fill::Solid { color, .. }), w: rw, .. } = &children[0].obj else { panic!("the rectangle") };
+        let InlineObject::Shape { shape, w: rw, .. } = &children[0].obj else {
+            panic!("the rectangle")
+        };
+        let Some(ew_doc::fill::Fill::Solid { color, .. }) =
+            ew_doc::shape::top_paint(&shape.fills)
+        else {
+            panic!("the rectangle's fill")
+        };
         // The rectangle is half the graphic's width, red.
         assert_eq!((*color, (*rw - 60.0).abs() < 0.5), (Rgb(255, 0, 0), true));
-        let InlineObject::Shape { stroke, stroke_width, .. } = &children[1].obj else { panic!("the circle") };
-        assert!(stroke.is_some() && (*stroke_width - 1.5).abs() < 0.01, "a 4 px stroke at 0.375 pt a pixel: {stroke_width}");
+        let InlineObject::Shape { shape, .. } = &children[1].obj else {
+            panic!("the circle")
+        };
+        let stroke_width = shape.stroke.width as f32;
+        assert!(
+            ew_doc::shape::top_paint(&shape.stroke.paints).is_some()
+                && (stroke_width - 1.5).abs() < 0.01,
+            "a 4 px stroke at 0.375 pt a pixel: {stroke_width}"
+        );
         s.run("edit.undo", &json!({})).unwrap();
-        assert!(matches!(picture(&s.doc), InlineObject::Image { .. }), "one undo step");
+        assert!(
+            matches!(picture(&s.doc), InlineObject::Image { .. }),
+            "one undo step"
+        );
         let mut png_pic = with_picture(&png());
-        assert!(png_pic.run("graphic.convertToShape", &json!({})).is_err(), "a bitmap has no shapes");
+        assert!(
+            png_pic.run("graphic.convertToShape", &json!({})).is_err(),
+            "a bitmap has no shapes"
+        );
     }
 
     #[test]
     fn the_html_export_has_the_pictures() {
         let mut s = with_picture(&png());
         s.run("select.collapse", &json!({"end": true})).unwrap();
-        s.run("insert.picture", &json!({"data": base64_encode(SVG.as_bytes())})).unwrap();
+        s.run(
+            "insert.picture",
+            &json!({"data": base64_encode(SVG.as_bytes())}),
+        )
+        .unwrap();
         let html = String::from_utf8(crate::io::save_bytes("p.html", &s.doc).unwrap()).unwrap();
-        assert!(html.contains("<img src=\"data:image/png;base64,") && html.contains("<img src=\"data:image/svg+xml;base64,"), "{html}");
+        assert!(
+            html.contains("<img src=\"data:image/png;base64,")
+                && html.contains("<img src=\"data:image/svg+xml;base64,"),
+            "{html}"
+        );
         let _ = base64_decode;
         // A box (a smart canvas) and a group of shapes, floating.
         let mut b = Session::new(ew_doc::Document::from_text("Boxes"));
         b.sel = crate::Selection::caret(b.doc.end_of(ew_doc::StoryRef::Body));
-        b.run("box.insert", &json!({"kind": "canvas", "data": "{}", "fallback": base64_encode(&png())})).unwrap();
+        b.run(
+            "box.insert",
+            &json!({"kind": "canvas", "data": "{}", "fallback": base64_encode(&png())}),
+        )
+        .unwrap();
         b.run("arrange.wrap", &json!({"wrap": "square"})).unwrap();
         b.run("select.collapse", &json!({"end": true})).unwrap();
-        b.run("insert.shape", &json!({"kind": "rectangle"})).unwrap();
+        b.run("insert.shape", &json!({"kind": "rectangle"}))
+            .unwrap();
         let html = String::from_utf8(crate::io::save_bytes("p.html", &b.doc).unwrap()).unwrap();
-        assert_eq!(html.matches("<img src=\"data:image/png;base64,").count(), 2, "the box and the shape: {html}");
+        assert_eq!(
+            html.matches("<img src=\"data:image/png;base64,").count(),
+            2,
+            "the box and the shape: {html}"
+        );
         let xhtml = String::from_utf8(crate::io::save_bytes("p.xhtml", &b.doc).unwrap()).unwrap();
-        assert_eq!(xhtml.matches("<img src=\"data:image/png;base64,").count(), 2, "XHTML as HTML: {xhtml}");
+        assert_eq!(
+            xhtml.matches("<img src=\"data:image/png;base64,").count(),
+            2,
+            "XHTML as HTML: {xhtml}"
+        );
     }
 
     #[test]
     fn exports_without_colour_settings_have_the_picture_as_shown() {
         let original = png();
         let mut s = with_picture(&original);
-        s.run("picture.color", &json!({"mode": "grayscale"})).unwrap();
-        s.run("picture.transparency", &json!({"percent": 60})).unwrap();
+        s.run("picture.color", &json!({"mode": "grayscale"}))
+            .unwrap();
+        s.run("picture.transparency", &json!({"percent": 60}))
+            .unwrap();
         let stored = base64_encode(&original);
         let html = String::from_utf8(crate::io::save_bytes("p.html", &s.doc).unwrap()).unwrap();
-        assert!(html.contains("<img src=\"data:image/png;base64,") && !html.contains(&stored), "{html}");
-        let shown = s.run("picture.data", &json!({})).unwrap()["base64"].as_str().unwrap().to_string();
-        assert!(html.contains(&shown), "the picture as picture.data shows it");
+        assert!(
+            html.contains("<img src=\"data:image/png;base64,") && !html.contains(&stored),
+            "{html}"
+        );
+        let shown = s.run("picture.data", &json!({})).unwrap()["base64"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(
+            html.contains(&shown),
+            "the picture as picture.data shows it"
+        );
         for ext in ["odt", "rtf"] {
             let bytes = crate::io::save_bytes(&format!("p.{ext}"), &s.doc).unwrap();
             let back = crate::io::open_bytes(&format!("p.{ext}"), &bytes).unwrap();
             let (m, _) = parts(&picture(&back));
-            assert_ne!(back.media[&m].as_slice(), original.as_slice(), "{ext} has the picture as shown");
+            assert_ne!(
+                back.media[&m].as_slice(),
+                original.as_slice(),
+                "{ext} has the picture as shown"
+            );
         }
     }
 
@@ -1097,14 +1479,26 @@ mod engine_pictures_2 {
         s.doc = ew_docx::read(&docx).unwrap();
         let (shown, f) = parts(&picture(&s.doc));
         let layer = f.layer().unwrap().to_string();
-        assert!(!readable(&s, &layer) && s.doc.media[&shown].as_slice() == word_copy.as_slice(), "{f:?}");
+        assert!(
+            !readable(&s, &layer) && s.doc.media[&shown].as_slice() == word_copy.as_slice(),
+            "{f:?}"
+        );
 
         // A correction draws from the picture Word showed, and the HD Photo is kept to write back.
-        s.run("picture.corrections", &json!({"brightness": 10})).unwrap();
-        s.run("picture.corrections", &json!({"brightness": 20})).unwrap();
+        s.run("picture.corrections", &json!({"brightness": 10}))
+            .unwrap();
+        s.run("picture.corrections", &json!({"brightness": 20}))
+            .unwrap();
         let (m, f) = parts(&picture(&s.doc));
-        assert_eq!((f.layer(), s.originals.get(&m)), (Some(layer.as_str()), Some(&shown)), "drawn from Word's copy, not stacked");
-        assert_eq!(s.run("picture.data", &json!({"stored": true})).unwrap()["mime"], "image/png");
+        assert_eq!(
+            (f.layer(), s.originals.get(&m)),
+            (Some(layer.as_str()), Some(&shown)),
+            "drawn from Word's copy, not stacked"
+        );
+        assert_eq!(
+            s.run("picture.data", &json!({"stored": true})).unwrap()["mime"],
+            "image/png"
+        );
         let xml = document_xml(&crate::io::save_bytes("p.docx", &s.doc).unwrap());
         assert!(xml.contains("a14:imgLayer r:embed="), "{xml}");
         let bright20 = s.doc.media[&m].clone();
@@ -1114,81 +1508,176 @@ mod engine_pictures_2 {
         let json = serde_json::to_string(&s.doc).unwrap();
         s.doc = serde_json::from_str(&json).unwrap();
         s.originals.clear();
-        s.run("picture.corrections", &json!({"brightness": 30})).unwrap();
-        s.run("picture.corrections", &json!({"brightness": 20})).unwrap();
+        s.run("picture.corrections", &json!({"brightness": 30}))
+            .unwrap();
+        s.run("picture.corrections", &json!({"brightness": 20}))
+            .unwrap();
         let (m, _) = parts(&picture(&s.doc));
-        assert!(s.doc.media[&m] == bright20, "corrections do not stack over a reload");
+        assert!(
+            s.doc.media[&m] == bright20,
+            "corrections do not stack over a reload"
+        );
 
         // Sharpness back to none: the engine can't draw the HD Photo, so the least it shows is Word's picture, and the pane
         // says so (Word's sharpness -100); the HD Photo stays for Word.
-        s.run("picture.corrections", &json!({"brightness": 0, "sharpen": 0})).unwrap();
+        s.run(
+            "picture.corrections",
+            &json!({"brightness": 0, "sharpen": 0}),
+        )
+        .unwrap();
         let (m, f) = parts(&picture(&s.doc));
-        assert!(m == shown && f.layer() == Some(layer.as_str()) && f.adjust().sharpen == -100.0 && f.adjust().brightness == 0.0, "{m} {f:?}");
+        assert!(
+            m == shown
+                && f.layer() == Some(layer.as_str())
+                && f.adjust().sharpen == -100.0
+                && f.adjust().brightness == 0.0,
+            "{m} {f:?}"
+        );
 
         // Reset Picture: the picture Word showed with Word's settings, and the HD Photo kept, so the file Word opens is
         // the one Word wrote.
         s.doc = ew_docx::read(&docx).unwrap();
         s.originals.clear();
-        s.run("picture.corrections", &json!({"contrast": 30})).unwrap();
-        s.run("picture.color", &json!({"mode": "grayscale"})).unwrap();
+        s.run("picture.corrections", &json!({"contrast": 30}))
+            .unwrap();
+        s.run("picture.color", &json!({"mode": "grayscale"}))
+            .unwrap();
         s.run("picture.reset", &json!({})).unwrap();
         let (m, f) = parts(&picture(&s.doc));
-        assert!(s.doc.media[&m].as_slice() == word_copy.as_slice() && f.layer() == Some(layer.as_str()), "{m} {f:?}");
+        assert!(
+            s.doc.media[&m].as_slice() == word_copy.as_slice() && f.layer() == Some(layer.as_str()),
+            "{m} {f:?}"
+        );
         assert_eq!(adjust_json(f.adjust())["sharpness"], -100.0);
-        assert!(f.adjust().live().is_empty() && f.adjust().contrast == 0.0, "the user's settings are gone: {f:?}");
+        assert!(
+            f.adjust().live().is_empty() && f.adjust().contrast == 0.0,
+            "the user's settings are gone: {f:?}"
+        );
         let xml = document_xml(&crate::io::save_bytes("p.docx", &s.doc).unwrap());
-        assert!(xml.contains(r#"<a14:sharpenSoften amount="-100000"/>"#) && xml.contains("a14:imgLayer r:embed="), "{xml}");
-        assert_eq!(s.run("picture.data", &json!({})).unwrap()["mime"], "image/png");
+        assert!(
+            xml.contains(r#"<a14:sharpenSoften amount="-100000"/>"#)
+                && xml.contains("a14:imgLayer r:embed="),
+            "{xml}"
+        );
+        assert_eq!(
+            s.run("picture.data", &json!({})).unwrap()["mime"],
+            "image/png"
+        );
     }
 
     #[test]
     fn a_pixel_edit_between_corrections_stays_through_the_next_one_and_a_word_file() {
         // A white picture with a coloured middle: Remove Background clears the white.
-        let img = image::RgbaImage::from_fn(20, 20, |x, y| if (5..15).contains(&x) && (5..15).contains(&y) { image::Rgba([200, 30, 30, 255]) } else { image::Rgba([255, 255, 255, 255]) });
+        let img = image::RgbaImage::from_fn(20, 20, |x, y| {
+            if (5..15).contains(&x) && (5..15).contains(&y) {
+                image::Rgba([200, 30, 30, 255])
+            } else {
+                image::Rgba([255, 255, 255, 255])
+            }
+        });
         let mut bytes = Vec::new();
-        image::DynamicImage::ImageRgba8(img).write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png).unwrap();
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(
+                &mut std::io::Cursor::new(&mut bytes),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
         let mut s = with_picture(&bytes);
-        let corner = |d: &ew_doc::Document, key: &str| ew_geom::picture::decode(&d.media[key], ew_geom::MAX_DECODED_BYTES).unwrap().to_rgba8().get_pixel(0, 0).0[3];
-        s.run("picture.corrections", &json!({"brightness": 20})).unwrap();
+        let corner = |d: &ew_doc::Document, key: &str| {
+            ew_geom::picture::decode(&d.media[key], ew_geom::MAX_DECODED_BYTES)
+                .unwrap()
+                .to_rgba8()
+                .get_pixel(0, 0)
+                .0[3]
+        };
+        s.run("picture.corrections", &json!({"brightness": 20}))
+            .unwrap();
         s.run("picture.removeBackground", &json!({})).unwrap();
-        s.run("picture.corrections", &json!({"brightness": 20, "contrast": -10})).unwrap();
+        s.run(
+            "picture.corrections",
+            &json!({"brightness": 20, "contrast": -10}),
+        )
+        .unwrap();
         let (media, float) = parts(&picture(&s.doc));
-        assert_eq!((float.adjust().brightness, float.adjust().contrast), (20.0, -10.0));
-        assert_eq!(corner(&s.doc, &media), 0, "the removed background stays removed after the next correction");
+        assert_eq!(
+            (float.adjust().brightness, float.adjust().contrast),
+            (20.0, -10.0)
+        );
+        assert_eq!(
+            corner(&s.doc, &media),
+            0,
+            "the removed background stays removed after the next correction"
+        );
         // Word draws the corrections again from the layer, so the layer has the edit too.
         let back = ew_docx::read(&crate::io::save_bytes("p.docx", &s.doc).unwrap()).unwrap();
         let (m2, f2) = parts(&picture(&back));
-        assert_eq!((corner(&back, &m2), corner(&back, f2.layer().unwrap())), (0, 0));
+        assert_eq!(
+            (corner(&back, &m2), corner(&back, f2.layer().unwrap())),
+            (0, 0)
+        );
 
         // A picture style over the corrections stays through the next one, and a second style replaces the first.
-        s.run("picture.style", &json!({"style": "thickFrame"})).unwrap();
-        s.run("picture.corrections", &json!({"brightness": 0, "contrast": -10})).unwrap();
-        s.run("picture.style", &json!({"style": "thickFrame"})).unwrap();
+        s.run("picture.style", &json!({"style": "thickFrame"}))
+            .unwrap();
+        s.run(
+            "picture.corrections",
+            &json!({"brightness": 0, "contrast": -10}),
+        )
+        .unwrap();
+        s.run("picture.style", &json!({"style": "thickFrame"}))
+            .unwrap();
         let (m3, _) = parts(&picture(&s.doc));
-        let side = |d: &ew_doc::Document, k: &str| ew_geom::picture::decode(&d.media[k], ew_geom::MAX_DECODED_BYTES).unwrap().width();
+        let side = |d: &ew_doc::Document, k: &str| {
+            ew_geom::picture::decode(&d.media[k], ew_geom::MAX_DECODED_BYTES)
+                .unwrap()
+                .width()
+        };
         let mut plain = with_picture(&bytes);
-        plain.run("picture.style", &json!({"style": "thickFrame"})).unwrap();
-        assert_eq!(side(&s.doc, &m3), side(&plain.doc, &parts(&picture(&plain.doc)).0), "one frame, not two");
-        assert_eq!(s.run("object.get", &json!({})).unwrap()["picture"]["style"], "thickFrame");
+        plain
+            .run("picture.style", &json!({"style": "thickFrame"}))
+            .unwrap();
+        assert_eq!(
+            side(&s.doc, &m3),
+            side(&plain.doc, &parts(&picture(&plain.doc)).0),
+            "one frame, not two"
+        );
+        assert_eq!(
+            s.run("object.get", &json!({})).unwrap()["picture"]["style"],
+            "thickFrame"
+        );
     }
 
     #[test]
     fn exports_give_each_shown_picture_its_own_key() {
         // The document already has a picture named shown2.png: three pictures with colour settings still get three keys.
         let mut s = with_picture(&png());
-        s.run("picture.color", &json!({"mode": "grayscale"})).unwrap();
-        s.doc.media.insert("shown2.png".into(), std::sync::Arc::new(png()));
+        s.run("picture.color", &json!({"mode": "grayscale"}))
+            .unwrap();
+        s.doc
+            .media
+            .insert("shown2.png".into(), std::sync::Arc::new(png()));
         for _ in 0..2 {
             s.run("select.collapse", &json!({"end": true})).unwrap();
-            s.run("insert.picture", &json!({"data": base64_encode(&png())})).unwrap();
-            s.run("picture.transparency", &json!({"percent": 50})).unwrap();
+            s.run("insert.picture", &json!({"data": base64_encode(&png())}))
+                .unwrap();
+            s.run("picture.transparency", &json!({"percent": 50}))
+                .unwrap();
         }
         let out = shown_pictures(&s.doc).unwrap();
-        let keys: Vec<String> = out.body.iter().filter_map(|b| b.as_para()).flat_map(|p| p.objects.iter()).filter_map(|o| match o {
-            InlineObject::Image { media, .. } => Some(media.to_string()),
-            _ => None,
-        }).collect();
+        let keys: Vec<String> = out
+            .body
+            .iter()
+            .filter_map(|b| b.as_para())
+            .flat_map(|p| p.objects.iter())
+            .filter_map(|o| match o {
+                InlineObject::Image { media, .. } => Some(media.to_string()),
+                _ => None,
+            })
+            .collect();
         let distinct: std::collections::HashSet<_> = keys.iter().collect();
-        assert!(keys.len() == 3 && distinct.len() == 3 && !keys.iter().any(|k| k == "shown2.png"), "{keys:?}");
+        assert!(
+            keys.len() == 3 && distinct.len() == 3 && !keys.iter().any(|k| k == "shown2.png"),
+            "{keys:?}"
+        );
     }
 }

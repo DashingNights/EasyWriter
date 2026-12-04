@@ -5,8 +5,8 @@ use super::flow::again;
 use super::page::{PageBuilder, PageFrame, page_border_rules};
 use super::placed::{HfSlot, Placed};
 use super::{
-    Arc, Document, HashMap, HashSet, HeaderSet, InlineObject, Page, Path, Rect, SectionProps, SectionStart, StoryRef, ViewMode, fields, styleref,
-    work,
+    Arc, Document, HashMap, HashSet, HeaderSet, InlineObject, Page, Path, Rect, SectionProps,
+    SectionStart, StoryRef, ViewMode, fields, styleref, work,
 };
 
 /// Whether a section that starts on a new page needs a blank page first so it lands on the right
@@ -19,17 +19,34 @@ use super::{
 ///   (even) number starts on an odd (even) sheet.
 ///
 /// (Word's output for docxide-pdf's fixtures: bush_fires_act_comparison has a blank page 2.)
-pub(crate) fn section_side(start: SectionStart, restart: Option<u32>, last: u32, pages: usize, even_odd: bool, mirror: bool) -> (bool, Option<u32>) {
+pub(crate) fn section_side(
+    start: SectionStart,
+    restart: Option<u32>,
+    last: u32,
+    pages: usize,
+    even_odd: bool,
+    mirror: bool,
+) -> (bool, Option<u32>) {
     match start {
         SectionStart::OddPage | SectionStart::EvenPage => {
             let want_odd = start == SectionStart::OddPage;
             let continuing_odd = last.saturating_add(1) % 2 == 1;
-            let filler = pages > 0 && continuing_odd != want_odd && (restart.is_none() || even_odd || mirror);
-            let restart = restart.map(|n| if (n % 2 == 1) == want_odd { n } else { n.saturating_add(1) });
+            let filler = pages > 0
+                && continuing_odd != want_odd
+                && (restart.is_none() || even_odd || mirror);
+            let restart = restart.map(|n| {
+                if (n % 2 == 1) == want_odd {
+                    n
+                } else {
+                    n.saturating_add(1)
+                }
+            });
             (filler, restart)
         }
         SectionStart::NextPage => {
-            let filler = even_odd && pages > 0 && restart.is_some_and(|n| (n % 2 == 1) != ((pages + 1) % 2 == 1));
+            let filler = even_odd
+                && pages > 0
+                && restart.is_some_and(|n| (n % 2 == 1) != ((pages + 1) % 2 == 1));
             (filler, restart)
         }
         SectionStart::Continuous | SectionStart::NextColumn => (false, restart),
@@ -49,7 +66,11 @@ impl<'a> HfLinks<'a> {
     pub(crate) fn new(sections: Vec<(usize, &'a SectionProps)>) -> Self {
         let heads = Linked::new(&sections, |s| s.headers);
         let feet = Linked::new(&sections, |s| s.footers);
-        HfLinks { sections, heads, feet }
+        HfLinks {
+            sections,
+            heads,
+            feet,
+        }
     }
 
     /// The text width of the section that defines header (or, `footer`, footer) `id`, when
@@ -61,13 +82,20 @@ impl<'a> HfLinks<'a> {
         work::steps(1);
         let linked = if footer { &self.feet } else { &self.heads };
         let own = self.sections.get(si)?.1;
-        if linked.own.get(si).is_some_and(|h| [h.default, h.first, h.even].contains(&Some(id))) {
+        if linked
+            .own
+            .get(si)
+            .is_some_and(|h| [h.default, h.first, h.even].contains(&Some(id)))
+        {
             return None;
         }
         // The last section before `si` naming it.
         let namers = linked.namers.get(&id)?;
         let k = *namers.get(namers.partition_point(|&k| k < si).checked_sub(1)?)?;
-        self.sections.get(k).map(|(_, s)| s.text_width()).filter(|w| (w - own.text_width()).abs() > 0.01)
+        self.sections
+            .get(k)
+            .map(|(_, s)| s.text_width())
+            .filter(|w| (w - own.text_width()).abs() > 0.01)
     }
 }
 
@@ -88,7 +116,11 @@ impl Linked {
         let mut prev = HeaderSet::default();
         for (si, o) in own.iter().enumerate() {
             work::steps(1);
-            prev = HeaderSet { default: o.default.or(prev.default), first: o.first.or(prev.first), even: o.even.or(prev.even) };
+            prev = HeaderSet {
+                default: o.default.or(prev.default),
+                first: o.first.or(prev.first),
+                even: o.even.or(prev.even),
+            };
             linked.push(prev);
             for id in [o.default, o.first, o.even].into_iter().flatten() {
                 let v = namers.entry(id).or_default();
@@ -97,7 +129,11 @@ impl Linked {
                 }
             }
         }
-        Linked { own, linked, namers }
+        Linked {
+            own,
+            linked,
+            namers,
+        }
     }
 
     /// Section `si`'s headers (or footers), those it leaves out inherited.
@@ -120,14 +156,23 @@ pub(crate) fn header_table_areas(ctx: &mut Ctx, pb: &PageBuilder) -> Vec<Rect> {
     if pb.web || ctx.opts.view == ViewMode::Read {
         return Vec::new();
     }
-    let Some(page) = pb.pages.last() else { return Vec::new() };
-    let first = pb.pages.iter().rev().nth(1).is_none_or(|prev| prev.section != page.section);
+    let Some(page) = pb.pages.last() else {
+        return Vec::new();
+    };
+    let first = pb
+        .pages
+        .iter()
+        .rev()
+        .nth(1)
+        .is_none_or(|prev| prev.section != page.section);
     let key = (page.section, page.number, first);
     if let Some(areas) = ctx.header_tables.get(&key) {
         return areas.clone();
     }
     let hf = Arc::clone(&ctx.hf);
-    let Some((_, sect)) = hf.sections.get(page.section) else { return Vec::new() };
+    let Some((_, sect)) = hf.sections.get(page.section) else {
+        return Vec::new();
+    };
     if sect.text_direction.is_turned() {
         return Vec::new();
     }
@@ -140,10 +185,17 @@ pub(crate) fn header_table_areas(ctx: &mut Ctx, pb: &PageBuilder) -> Vec<Rect> {
         set.default
     };
     let Some(id) = id else { return Vec::new() };
-    let Some(part) = ctx.doc.parts.get(&id) else { return Vec::new() };
+    let Some(part) = ctx.doc.parts.get(&id) else {
+        return Vec::new();
+    };
     let blocks = part.blocks.clone();
     let x = sect.margin_left + sect.gutter;
-    let frame = PageFrame { sect, origin: (x, sect.header), number: page.number, mirror: ctx.mirror };
+    let frame = PageFrame {
+        sect,
+        origin: (x, sect.header),
+        number: page.number,
+        mirror: ctx.mirror,
+    };
     let base = hf.defining_width(false, page.section, Some(id));
     let counters = std::mem::take(&mut ctx.counters);
     let boxes = std::mem::take(&mut ctx.boxes);
@@ -153,7 +205,19 @@ pub(crate) fn header_table_areas(ctx: &mut Ctx, pb: &PageBuilder) -> Vec<Rect> {
     let track = std::mem::replace(&mut ctx.track_totals, false);
     ctx.fields.page = page.number;
     let mut areas = again(ctx, 0, |ctx| {
-        with_pct_base(ctx, base, |ctx| layout_box(ctx, BoxInput::other(StoryRef::Part(id), &blocks, sect.text_width(), 0, Some(frame)))).table_areas
+        with_pct_base(ctx, base, |ctx| {
+            layout_box(
+                ctx,
+                BoxInput::other(
+                    StoryRef::Part(id),
+                    &blocks,
+                    sect.text_width(),
+                    0,
+                    Some(frame),
+                ),
+            )
+        })
+        .table_areas
     });
     ctx.counters = counters;
     ctx.boxes = boxes;
@@ -184,7 +248,11 @@ pub(crate) fn headers_footers_refer_to_pages(doc: &Document) -> bool {
 
 /// Where each bookmark in the body starts: the number and number format of the page it is placed
 /// on (with two of the same name, the first in the document).
-pub(crate) fn bookmark_pages(doc: &Document, pages: &[Page], sections: &[(usize, &SectionProps)]) -> fields::BookmarkPages {
+pub(crate) fn bookmark_pages(
+    doc: &Document,
+    pages: &[Page],
+    sections: &[(usize, &SectionProps)],
+) -> fields::BookmarkPages {
     // Each paragraph's bookmarks: name, offset, and its line in the paragraph layout last looked
     // up (the pieces of a paragraph usually share one).
     let mut wanted: HashMap<Path, Vec<(String, usize, Option<(usize, usize)>)>> = HashMap::new();
@@ -192,8 +260,14 @@ pub(crate) fn bookmark_pages(doc: &Document, pages: &[Page], sections: &[(usize,
     // By the paths the pages' items use (which name blocks by id).
     let ids = pages.first().map(|p| p.ids.clone()).unwrap_or_default();
     for path in doc.para_paths(StoryRef::Body) {
-        let Some(p) = doc.para(StoryRef::Body, &path) else { continue };
-        if !p.objects.iter().any(|o| matches!(o, InlineObject::BookmarkStart { .. })) {
+        let Some(p) = doc.para(StoryRef::Body, &path) else {
+            continue;
+        };
+        if !p
+            .objects
+            .iter()
+            .any(|o| matches!(o, InlineObject::BookmarkStart { .. }))
+        {
             continue;
         }
         for (off, o) in p.object_offsets().into_iter().zip(&p.objects) {
@@ -201,7 +275,10 @@ pub(crate) fn bookmark_pages(doc: &Document, pages: &[Page], sections: &[(usize,
                 && seen.insert(name.as_str())
                 && let Some(at) = ids.layout_path(StoryRef::Body, &path)
             {
-                wanted.entry(at).or_default().push((name.clone(), off, None));
+                wanted
+                    .entry(at)
+                    .or_default()
+                    .push((name.clone(), off, None));
             }
         }
     }
@@ -210,10 +287,25 @@ pub(crate) fn bookmark_pages(doc: &Document, pages: &[Page], sections: &[(usize,
         if wanted.is_empty() {
             break;
         }
-        let format = sections.get(page.section).map(|(_, s)| s.page_num_format).unwrap_or_default();
+        let format = sections
+            .get(page.section)
+            .map(|(_, s)| s.page_num_format)
+            .unwrap_or_default();
         for it in &page.items {
-            let Placed::Lines { story: StoryRef::Body, path, para, l0, l1, .. } = it else { continue };
-            let Some(marks) = wanted.get_mut(path) else { continue };
+            let Placed::Lines {
+                story: StoryRef::Body,
+                path,
+                para,
+                l0,
+                l1,
+                ..
+            } = it
+            else {
+                continue;
+            };
+            let Some(marks) = wanted.get_mut(path) else {
+                continue;
+            };
             let layout = Arc::as_ptr(para) as usize;
             marks.retain_mut(|(name, off, line)| {
                 let li = match *line {
@@ -279,11 +371,18 @@ pub(crate) fn headers_footers_where(
             first_of_section.insert(i);
         }
     }
-    for (i, page) in pages.iter_mut().enumerate().take(range.end).skip(range.start) {
+    for (i, page) in pages
+        .iter_mut()
+        .enumerate()
+        .take(range.end)
+        .skip(range.start)
+    {
         if !only(i) {
             continue;
         }
-        let Some((_, sect)) = sections.get(page.section) else { continue };
+        let Some((_, sect)) = sections.get(page.section) else {
+            continue;
+        };
         // Inherit header/footer references from earlier sections (Word's "link to previous").
         let pick = |linked: &Linked| -> Option<u32> {
             let set = linked.set(page.section);
@@ -315,7 +414,11 @@ pub(crate) fn headers_footers_where(
                 .items
                 .iter()
                 .filter_map(|it| match it {
-                    Placed::Lines { story: StoryRef::Body, path, .. } => page.ids.doc_path(StoryRef::Body, path),
+                    Placed::Lines {
+                        story: StoryRef::Body,
+                        path,
+                        ..
+                    } => page.ids.doc_path(StoryRef::Body, path),
                     _ => None,
                 })
                 .collect();
@@ -328,10 +431,21 @@ pub(crate) fn headers_footers_where(
             && let Some(part) = ctx.doc.parts.get(&id)
         {
             let blocks = part.blocks.clone();
-            let frame = PageFrame { sect, origin: (x, sect.header), number: page.number, mirror: ctx.mirror };
+            let frame = PageFrame {
+                sect,
+                origin: (x, sect.header),
+                number: page.number,
+                mirror: ctx.mirror,
+            };
             let base = hf.defining_width(false, page.section, hid);
             let (mut items, behind, front) = with_pin(ctx, id, sect, page.number, |ctx| {
-                with_pct_base(ctx, base, |c| layout_box(c, BoxInput::other(StoryRef::Part(id), &blocks, w, 0, Some(frame))).items)
+                with_pct_base(ctx, base, |c| {
+                    layout_box(
+                        c,
+                        BoxInput::other(StoryRef::Part(id), &blocks, w, 0, Some(frame)),
+                    )
+                    .items
+                })
             });
             for it in &mut items {
                 it.translate(x, sect.header);
@@ -346,11 +460,24 @@ pub(crate) fn headers_footers_where(
             let base = hf.defining_width(true, page.section, fid);
             // The footer's height fixes where it sits, which page-relative floats need.
             let (h, ..) = with_pin(ctx, id, sect, page.number, |ctx| {
-                with_pct_base(ctx, base, |c| layout_box(c, BoxInput::other(StoryRef::Part(id), &blocks, w, 0, None)).height)
+                with_pct_base(ctx, base, |c| {
+                    layout_box(c, BoxInput::other(StoryRef::Part(id), &blocks, w, 0, None)).height
+                })
             });
-            let frame = PageFrame { sect, origin: (x, sect.page_h - sect.footer - h), number: page.number, mirror: ctx.mirror };
+            let frame = PageFrame {
+                sect,
+                origin: (x, sect.page_h - sect.footer - h),
+                number: page.number,
+                mirror: ctx.mirror,
+            };
             let (mut items, behind, front) = with_pin(ctx, id, sect, page.number, |ctx| {
-                with_pct_base(ctx, base, |c| layout_box(c, BoxInput::other(StoryRef::Part(id), &blocks, w, 0, Some(frame))).items)
+                with_pct_base(ctx, base, |c| {
+                    layout_box(
+                        c,
+                        BoxInput::other(StoryRef::Part(id), &blocks, w, 0, Some(frame)),
+                    )
+                    .items
+                })
             });
             for it in &mut items {
                 it.translate(x, sect.page_h - sect.footer - h);
@@ -371,21 +498,37 @@ pub(crate) fn mirror_even_pages(pages: &mut [Page], sections: &[(usize, &Section
 
 /// [`mirror_even_pages`] for pages that follow a page of section `prev_section` (engine-open's pages shown a few at a time),
 /// so the first of them knows whether it starts its section.
-pub(crate) fn mirror_even_pages_after(pages: &mut [Page], sections: &[(usize, &SectionProps)], mut prev_section: Option<usize>) {
+pub(crate) fn mirror_even_pages_after(
+    pages: &mut [Page],
+    sections: &[(usize, &SectionProps)],
+    mut prev_section: Option<usize>,
+) {
     for page in pages.iter_mut() {
         let first = prev_section != Some(page.section);
         prev_section = Some(page.section);
         if page.number % 2 != 0 {
             continue;
         }
-        let Some((_, s)) = sections.get(page.section) else { continue };
+        let Some((_, s)) = sections.get(page.section) else {
+            continue;
+        };
         let dx = s.margin_right - s.margin_left - s.gutter;
         if dx.abs() < 0.001 || !dx.is_finite() {
             continue;
         }
         // EasyWriter: page borders measured from the text move with it; those from the page edge stay.
-        let borders = if s.page_border_place.from_text { 0 } else { page_border_rules(s, first).len() };
-        for it in page.items.iter_mut().skip(borders).chain(page.header.iter_mut()).chain(page.footer.iter_mut()) {
+        let borders = if s.page_border_place.from_text {
+            0
+        } else {
+            page_border_rules(s, first).len()
+        };
+        for it in page
+            .items
+            .iter_mut()
+            .skip(borders)
+            .chain(page.header.iter_mut())
+            .chain(page.footer.iter_mut())
+        {
             it.translate(dx, 0.0);
         }
         page.body.x += dx;

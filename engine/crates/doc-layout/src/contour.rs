@@ -40,8 +40,19 @@ impl Contour {
     /// [`MAX_WRAP_POINTS`]) kept `pad_x` from text at the sides and `pad_top` / `pad_bottom`
     /// above and below. Returns the wrap area (the outline's bounds grown by the distances)
     /// and the contour relative to its top-left; `None` without at least three points.
-    pub fn new(pts: &[(f32, f32)], pad_x: f32, pad_top: f32, pad_bottom: f32, through: bool) -> Option<(Rect, Contour)> {
-        let pts: Vec<(f32, f32)> = pts.iter().copied().filter(|(x, y)| x.is_finite() && y.is_finite()).take(MAX_WRAP_POINTS).collect();
+    pub fn new(
+        pts: &[(f32, f32)],
+        pad_x: f32,
+        pad_top: f32,
+        pad_bottom: f32,
+        through: bool,
+    ) -> Option<(Rect, Contour)> {
+        let pts: Vec<(f32, f32)> = pts
+            .iter()
+            .copied()
+            .filter(|(x, y)| x.is_finite() && y.is_finite())
+            .take(MAX_WRAP_POINTS)
+            .collect();
         if pts.len() < 3 {
             return None;
         }
@@ -51,18 +62,48 @@ impl Contour {
         for (x, y) in &pts {
             (x0, y0, x1, y1) = (x0.min(*x), y0.min(*y), x1.max(*x), y1.max(*y));
         }
-        let area = Rect::new(x0 - pad_x, y0 - pad_top, x1 - x0 + 2.0 * pad_x, y1 - y0 + pad_top + pad_bottom);
-        let pts: Vec<(f32, f32)> = pts.into_iter().map(|(x, y)| (x - area.x, y - area.y)).collect();
-        Some((area, Contour::with_id(pts, pad_x, pad_top, pad_bottom, through)))
+        let area = Rect::new(
+            x0 - pad_x,
+            y0 - pad_top,
+            x1 - x0 + 2.0 * pad_x,
+            y1 - y0 + pad_top + pad_bottom,
+        );
+        let pts: Vec<(f32, f32)> = pts
+            .into_iter()
+            .map(|(x, y)| (x - area.x, y - area.y))
+            .collect();
+        Some((
+            area,
+            Contour::with_id(pts, pad_x, pad_top, pad_bottom, through),
+        ))
     }
 
-    fn with_id(pts: Vec<(f32, f32)>, pad_x: f32, pad_top: f32, pad_bottom: f32, through: bool) -> Contour {
+    fn with_id(
+        pts: Vec<(f32, f32)>,
+        pad_x: f32,
+        pad_top: f32,
+        pad_bottom: f32,
+        through: bool,
+    ) -> Contour {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         for (x, y) in &pts {
             (x.to_bits(), y.to_bits()).hash(&mut h);
         }
-        (pad_x.to_bits(), pad_top.to_bits(), pad_bottom.to_bits(), through).hash(&mut h);
-        Contour { pts, pad_x, pad_top, pad_bottom, through, id: h.finish() }
+        (
+            pad_x.to_bits(),
+            pad_top.to_bits(),
+            pad_bottom.to_bits(),
+            through,
+        )
+            .hash(&mut h);
+        Contour {
+            pts,
+            pad_x,
+            pad_top,
+            pad_bottom,
+            through,
+            id: h.finish(),
+        }
     }
 
     /// This contour mirrored left to right in a wrap area `width` wide (right-to-left text).
@@ -88,7 +129,9 @@ impl Contour {
         // the band's top and bottom lines where they're inside it: what those cover across is
         // what the outline covers.
         for (i, &(ax, ay)) in self.pts.iter().enumerate() {
-            let Some(&(bx, by)) = self.pts.get((i + 1) % n) else { continue };
+            let Some(&(bx, by)) = self.pts.get((i + 1) % n) else {
+                continue;
+            };
             let (lo, hi) = (ay.min(by), ay.max(by));
             if hi < y0 || lo > y1 {
                 continue;
@@ -104,7 +147,9 @@ impl Contour {
         for y in [y0, y1] {
             let mut xs: Vec<f32> = Vec::new();
             for (i, &(ax, ay)) in self.pts.iter().enumerate() {
-                let Some(&(bx, by)) = self.pts.get((i + 1) % n) else { continue };
+                let Some(&(bx, by)) = self.pts.get((i + 1) % n) else {
+                    continue;
+                };
                 if (ay <= y) != (by <= y) {
                     xs.push(ax + (bx - ax) * (y - ay) / (by - ay));
                 }
@@ -116,7 +161,10 @@ impl Contour {
             return spans;
         }
         // Distance from text at the sides widens each piece; pieces that then touch merge.
-        let mut spans: Vec<(f32, f32)> = spans.into_iter().map(|(a, b)| (a - self.pad_x, b + self.pad_x)).collect();
+        let mut spans: Vec<(f32, f32)> = spans
+            .into_iter()
+            .map(|(a, b)| (a - self.pad_x, b + self.pad_x))
+            .collect();
         spans.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut merged: Vec<(f32, f32)> = Vec::with_capacity(spans.len());
         for (a, b) in spans {
@@ -126,7 +174,10 @@ impl Contour {
             }
         }
         if !self.through && merged.len() > 1 {
-            let (a, b) = (merged.first().map_or(0.0, |s| s.0), merged.last().map_or(0.0, |s| s.1));
+            let (a, b) = (
+                merged.first().map_or(0.0, |s| s.0),
+                merged.last().map_or(0.0, |s| s.1),
+            );
             return vec![(a, b)];
         }
         merged
@@ -137,7 +188,10 @@ impl Contour {
 /// follow around `o`: its wrap polygon, a shape's geometry, or a picture's opaque pixels.
 /// `None`: its rectangle (or it isn't wrapped that way). `picture` works out a picture's
 /// outline from its media key and crop.
-pub fn wrap_outline(o: &InlineObject, picture: impl FnOnce(&str, [f32; 4]) -> Option<Arc<Vec<(f32, f32)>>>) -> Option<Arc<Vec<(f32, f32)>>> {
+pub fn wrap_outline(
+    o: &InlineObject,
+    picture: impl FnOnce(&str, [f32; 4]) -> Option<Arc<Vec<(f32, f32)>>>,
+) -> Option<Arc<Vec<(f32, f32)>>> {
     let (w, h, float) = o.frame()?;
     if !matches!(float.wrap, Wrap::Tight | Wrap::Through) {
         return None;
@@ -146,7 +200,13 @@ pub fn wrap_outline(o: &InlineObject, picture: impl FnOnce(&str, [f32; 4]) -> Op
         return Some(Arc::new(p.unit()));
     }
     match o {
-        InlineObject::Shape { kind, extra, .. } => shape_outline(*kind, w, h, extra.corner).map(Arc::new),
+        InlineObject::Shape { shape, .. } => shape_outline(
+            shape.geometry.kind(),
+            w,
+            h,
+            shape.geometry.round_rect_corner(),
+        )
+        .map(Arc::new),
         InlineObject::Image { media, crop, .. } => picture(media, *crop),
         _ => None,
     }
@@ -155,11 +215,27 @@ pub fn wrap_outline(o: &InlineObject, picture: impl FnOnce(&str, [f32; 4]) -> Op
 /// The wrap area of a Tight or Through object at `r` (its unrotated frame) following `outline`
 /// (unit coordinates), turned and mirrored as the object is.
 pub fn contour_area(r: Rect, float: &Float, outline: &[(f32, f32)]) -> Option<(Rect, Contour)> {
-    let d = |v: f32| if v.is_finite() { v.clamp(0.0, 1584.0) } else { 0.0 };
+    let d = |v: f32| {
+        if v.is_finite() {
+            v.clamp(0.0, 1584.0)
+        } else {
+            0.0
+        }
+    };
     let spin = float.spin();
     let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
-    let pts: Vec<(f32, f32)> = outline.iter().take(MAX_WRAP_POINTS).map(|(u, v)| spin.apply(cx, cy, r.x + u * r.w, r.y + v * r.h)).collect();
-    Contour::new(&pts, d(float.dist), d(float.dist_top), d(float.dist_bottom), float.wrap == Wrap::Through)
+    let pts: Vec<(f32, f32)> = outline
+        .iter()
+        .take(MAX_WRAP_POINTS)
+        .map(|(u, v)| spin.apply(cx, cy, r.x + u * r.w, r.y + v * r.h))
+        .collect();
+    Contour::new(
+        &pts,
+        d(float.dist),
+        d(float.dist_top),
+        d(float.dist_bottom),
+        float.wrap == Wrap::Through,
+    )
 }
 
 /// Largest picture (each side, pixels) whose transparency is looked at.
@@ -217,7 +293,11 @@ impl Alphas {
     /// fractions), in unit coordinates of the cropped picture. `None` for pictures without
     /// transparency (or that don't decode), and [`OverBudget`] past the budget: their rectangle
     /// is their outline.
-    pub(crate) fn outline(&mut self, bytes: &[u8], crop: [f32; 4]) -> Result<Option<Vec<(f32, f32)>>, OverBudget> {
+    pub(crate) fn outline(
+        &mut self,
+        bytes: &[u8],
+        crop: [f32; 4],
+    ) -> Result<Option<Vec<(f32, f32)>>, OverBudget> {
         let key = (bytes.as_ptr() as usize, bytes.len());
         let alpha = match self.seen.get(&key) {
             Some(alpha) => alpha.clone(),
@@ -240,9 +320,14 @@ impl Alphas {
 /// past [`MAX_DECODED_PIXELS`]. Pictures whose header says they're opaque cost nothing.
 fn decode_alpha(bytes: &[u8], decoded: &mut u64) -> Result<Option<Alpha>, OverBudget> {
     use image::ImageDecoder;
-    let Ok(pic) = ew_geom::picture::probe(bytes) else { return Ok(None) };
+    let Ok(pic) = ew_geom::picture::probe(bytes) else {
+        return Ok(None);
+    };
     // Formats that can't be transparent aren't decoded.
-    if pic.format == image::ImageFormat::Jpeg || pic.width > MAX_PICTURE_SIDE || pic.height > MAX_PICTURE_SIDE {
+    if pic.format == image::ImageFormat::Jpeg
+        || pic.width > MAX_PICTURE_SIDE
+        || pic.height > MAX_PICTURE_SIDE
+    {
         return Ok(None);
     }
     // Only the header is read here (a PNG's `tRNS` counts as transparency).
@@ -253,11 +338,20 @@ fn decode_alpha(bytes: &[u8], decoded: &mut u64) -> Result<Option<Alpha>, OverBu
         return Ok(None);
     }
     let pixels = u64::from(pic.width) * u64::from(pic.height);
-    *decoded = decoded.checked_add(pixels).filter(|t| *t <= MAX_DECODED_PIXELS).ok_or(OverBudget)?;
-    let Ok(img) = pic.decode(ew_geom::MAX_DECODED_BYTES) else { return Ok(None) };
+    *decoded = decoded
+        .checked_add(pixels)
+        .filter(|t| *t <= MAX_DECODED_PIXELS)
+        .ok_or(OverBudget)?;
+    let Ok(img) = pic.decode(ew_geom::MAX_DECODED_BYTES) else {
+        return Ok(None);
+    };
     let img = img.into_rgba8();
     let (w, h) = img.dimensions();
-    Ok(Some(Alpha { w, h, a: img.pixels().map(|p| p.0[3]).collect() }))
+    Ok(Some(Alpha {
+        w,
+        h,
+        a: img.pixels().map(|p| p.0[3]).collect(),
+    }))
 }
 
 /// The outline of `img`'s opaque pixels within `crop`: see [`Alphas::outline`].
@@ -281,15 +375,27 @@ fn alpha_in_crop(img: &Alpha, crop: [f32; 4]) -> Option<Vec<(f32, f32)>> {
     let opaque = |gx: usize, gy: usize| {
         let (px0, py0) = (x0 + gx as u32 * cell, y0 + gy as u32 * cell);
         let (px1, py1) = ((px0 + cell).min(x1), (py0 + cell).min(y1));
-        (py0..py1).step_by(step as usize).any(|y| (px0..px1).step_by(step as usize).any(|x| img.opaque(x, y)))
+        (py0..py1)
+            .step_by(step as usize)
+            .any(|y| (px0..px1).step_by(step as usize).any(|x| img.opaque(x, y)))
     };
     let pts = alpha_outline(gw as usize, gh as usize, opaque)?;
     // Grid points onto the picture as the renderers draw the window, whose edges fall within
     // pixels (crop fractions are f32 too: 0.7 is 0.69999…). The grid may reach a little past the
     // pixels (its last cells are partial).
-    let place =
-        |g: f32, cells: u32, p0: u32, lo: f64, len: f64| ((f64::from(p0) + f64::from(g) * f64::from(cells * cell) - lo) / len).clamp(0.0, 1.0) as f32;
-    Some(pts.into_iter().map(|(x, y)| (place(x, gw, x0, fw * cl, fw * vw), place(y, gh, y0, fh * ct, fh * vh))).collect())
+    let place = |g: f32, cells: u32, p0: u32, lo: f64, len: f64| {
+        ((f64::from(p0) + f64::from(g) * f64::from(cells * cell) - lo) / len).clamp(0.0, 1.0) as f32
+    };
+    Some(
+        pts.into_iter()
+            .map(|(x, y)| {
+                (
+                    place(x, gw, x0, fw * cl, fw * vw),
+                    place(y, gh, y0, fh * ct, fh * vh),
+                )
+            })
+            .collect(),
+    )
 }
 
 #[cfg(test)]
@@ -301,7 +407,15 @@ mod tests {
     }
 
     fn diamond(through: bool) -> Contour {
-        Contour::new(&[(50.0, 0.0), (100.0, 50.0), (50.0, 100.0), (0.0, 50.0)], 0.0, 0.0, 0.0, through).unwrap().1
+        Contour::new(
+            &[(50.0, 0.0), (100.0, 50.0), (50.0, 100.0), (0.0, 50.0)],
+            0.0,
+            0.0,
+            0.0,
+            through,
+        )
+        .unwrap()
+        .1
     }
 
     #[test]
@@ -309,19 +423,42 @@ mod tests {
         let c = diamond(false);
         let s = c.occupied(0.0, 10.0);
         assert_eq!(s.len(), 1);
-        assert!((s[0].0 - 40.0).abs() < 0.01 && (s[0].1 - 60.0).abs() < 0.01, "{s:?}");
+        assert!(
+            (s[0].0 - 40.0).abs() < 0.01 && (s[0].1 - 60.0).abs() < 0.01,
+            "{s:?}"
+        );
         let s = c.occupied(45.0, 55.0);
-        assert!((s[0].0 - 0.0).abs() < 0.01 && (s[0].1 - 100.0).abs() < 0.01, "{s:?}");
+        assert!(
+            (s[0].0 - 0.0).abs() < 0.01 && (s[0].1 - 100.0).abs() < 0.01,
+            "{s:?}"
+        );
         assert!(c.occupied(120.0, 130.0).is_empty());
         // A band wholly inside the outline.
-        let big = Contour::new(&[(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)], 5.0, 0.0, 0.0, false).unwrap().1;
+        let big = Contour::new(
+            &[(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)],
+            5.0,
+            0.0,
+            0.0,
+            false,
+        )
+        .unwrap()
+        .1;
         assert_eq!(big.occupied(40.0, 50.0), vec![(0.0, 110.0)]);
     }
 
     #[test]
     fn through_keeps_interior_gaps() {
         // A U: two prongs joined at the bottom.
-        let u = [(0.0, 0.0), (20.0, 0.0), (20.0, 80.0), (80.0, 80.0), (80.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)];
+        let u = [
+            (0.0, 0.0),
+            (20.0, 0.0),
+            (20.0, 80.0),
+            (80.0, 80.0),
+            (80.0, 0.0),
+            (100.0, 0.0),
+            (100.0, 100.0),
+            (0.0, 100.0),
+        ];
         let (_, tight) = Contour::new(&u, 0.0, 0.0, 0.0, false).unwrap();
         let (_, through) = Contour::new(&u, 0.0, 0.0, 0.0, true).unwrap();
         assert_eq!(tight.occupied(10.0, 20.0).len(), 1);
@@ -333,7 +470,8 @@ mod tests {
     fn pictures_wrap_around_their_opaque_pixels() {
         let png = |img: image::DynamicImage| {
             let mut buf = Vec::new();
-            img.write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Png).unwrap();
+            img.write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Png)
+                .unwrap();
             buf
         };
         // An opaque disc in the middle of a transparent 64 × 64 picture.
@@ -343,7 +481,11 @@ mod tests {
         });
         let pts = picture_outline(&png(disc.clone().into()), [0.0; 4]).unwrap();
         assert!(pts.len() >= 8 && pts.len() <= ew_doc::wrap::MAX_DERIVED_POINTS);
-        assert!(pts.iter().all(|(x, y)| (0.15..=0.85).contains(x) && (0.15..=0.85).contains(y)), "{pts:?}");
+        assert!(
+            pts.iter()
+                .all(|(x, y)| (0.15..=0.85).contains(x) && (0.15..=0.85).contains(y)),
+            "{pts:?}"
+        );
         // Cropped to its left half, the disc reaches the right edge.
         let half = picture_outline(&png(disc.into()), [0.0, 0.0, 0.5, 0.0]).unwrap();
         assert!(half.iter().any(|(x, _)| *x > 0.99), "{half:?}");
@@ -352,21 +494,39 @@ mod tests {
         // #1899: the sliver the renderers draw (0.5% of the axis, when two sides overlap or keep
         // less) has an outline too. Only the bottom-right quarter is opaque, so a column or a row
         // through it is opaque in its second half.
-        let quarter = png(image::RgbaImage::from_fn(100, 100, |x, y| image::Rgba([0, 0, 0, if x >= 50 && y >= 50 { 255 } else { 0 }])).into());
-        for (crop, column) in [([0.6, 0.0, 0.6, 0.0], true), ([0.6, 0.0, 0.398, 0.0], true), ([0.0, 0.6, 0.0, 0.6], false)] {
+        let quarter = png(image::RgbaImage::from_fn(100, 100, |x, y| {
+            image::Rgba([0, 0, 0, if x >= 50 && y >= 50 { 255 } else { 0 }])
+        })
+        .into());
+        for (crop, column) in [
+            ([0.6, 0.0, 0.6, 0.0], true),
+            ([0.6, 0.0, 0.398, 0.0], true),
+            ([0.0, 0.6, 0.0, 0.6], false),
+        ] {
             let pts = picture_outline(&quarter, crop).unwrap_or_default();
             let across = |p: &(f32, f32)| if column { p.1 } else { p.0 };
             // The grid's cells are 3 pixels, so the half starts a little before 0.5.
-            assert!(pts.len() >= 3 && pts.iter().all(|p| across(p) > 0.4), "{crop:?}: {pts:?}");
+            assert!(
+                pts.len() >= 3 && pts.iter().all(|p| across(p) > 0.4),
+                "{crop:?}: {pts:?}"
+            );
         }
         // Crop fractions are f32 (0.7 is 0.69999…), so an edge on a whole pixel comes out a hair
         // off it: the outline neither takes in the neighbouring column nor drops the last one. Only
         // the top half of the 30 columns each crop keeps (of 100) is opaque, so it spans 0–1 across.
-        for (crop, kept) in [([0.7, 0.0, 0.0, 0.0], 70..100), ([0.0, 0.0, 0.7, 0.0], 0..30)] {
-            let img = image::RgbaImage::from_fn(100, 20, |x, y| image::Rgba([0, 0, 0, if kept.contains(&x) && y < 10 { 255 } else { 0 }]));
+        for (crop, kept) in [
+            ([0.7, 0.0, 0.0, 0.0], 70..100),
+            ([0.0, 0.0, 0.7, 0.0], 0..30),
+        ] {
+            let img = image::RgbaImage::from_fn(100, 20, |x, y| {
+                image::Rgba([0, 0, 0, if kept.contains(&x) && y < 10 { 255 } else { 0 }])
+            });
             let pts = picture_outline(&png(img.into()), crop).unwrap_or_default();
             let xs = pts.iter().map(|p| p.0);
-            let (lo, hi) = (xs.clone().fold(f32::MAX, f32::min), xs.fold(f32::MIN, f32::max));
+            let (lo, hi) = (
+                xs.clone().fold(f32::MAX, f32::min),
+                xs.fold(f32::MIN, f32::max),
+            );
             assert!(lo < 1e-6 && hi > 1.0 - 1e-6, "{crop:?}: {pts:?}");
         }
         // A window whose edges fall within pixels (2.5–5.5 of 10) is placed as the renderers draw
@@ -377,16 +537,35 @@ mod tests {
                 let (a, b) = if down { (y, x) } else { (x, y) };
                 image::Rgba([0, 0, 0, if a == 2 && b < 5 { 255 } else { 0 }])
             });
-            let crop = if down { [0.0, 0.25, 0.0, 0.45] } else { [0.25, 0.0, 0.45, 0.0] };
+            let crop = if down {
+                [0.0, 0.25, 0.0, 0.45]
+            } else {
+                [0.25, 0.0, 0.45, 0.0]
+            };
             let pts = picture_outline(&png(img.into()), crop).unwrap_or_default();
-            let far = pts.iter().map(|p| if down { p.1 } else { p.0 }).fold(f32::MIN, f32::max);
-            assert!(pts.len() >= 3 && (far - 1.0 / 6.0).abs() < 1e-3, "{crop:?}: {pts:?}");
+            let far = pts
+                .iter()
+                .map(|p| if down { p.1 } else { p.0 })
+                .fold(f32::MIN, f32::max);
+            assert!(
+                pts.len() >= 3 && (far - 1.0 / 6.0).abs() < 1e-3,
+                "{crop:?}: {pts:?}"
+            );
         }
     }
 
     #[test]
     fn hostile_points_are_dropped() {
-        assert!(Contour::new(&[(f32::NAN, 0.0), (1.0, 1.0), (f32::INFINITY, 2.0)], 0.0, 0.0, 0.0, false).is_none());
+        assert!(
+            Contour::new(
+                &[(f32::NAN, 0.0), (1.0, 1.0), (f32::INFINITY, 2.0)],
+                0.0,
+                0.0,
+                0.0,
+                false
+            )
+            .is_none()
+        );
         let c = diamond(true);
         assert!(c.occupied(f32::NAN, 1.0).is_empty());
         assert!(picture_outline(b"not a picture", [0.0; 4]).is_none());

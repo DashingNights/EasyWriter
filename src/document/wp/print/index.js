@@ -11,7 +11,7 @@ const toPages = (ctx) => ctx.view !== 'print' && ctx.view !== 'focus' && ctx.run
  * a view without pages. */
 const afterPages = (ctx, fn, tries = 60) => requestAnimationFrame(() => (
   geometryOf(ctx.ed.view.state)?.pages.length || tries <= 0 ? fn() : afterPages(ctx, fn, tries - 1)));
-const hasDoc = (ctx) => !!ctx.ed?.view;
+const hasDoc = (ctx) => !!(ctx.ed?.view || ctx.engine);
 const QUICK = { copies: 1, printer: null, what: 'all', text: '', odd: false, even: false, sides: 'one', collate: true, perSheet: 1 };
 
 export default {

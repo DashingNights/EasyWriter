@@ -47,11 +47,18 @@ pub struct Names {
 #[derive(Clone, Copy, Debug)]
 pub enum Cite {
     /// `(Who<year_sep>Year<pages_sep>Pages)`.
-    AuthorDate { year_sep: &'static str, pages_sep: &'static str },
+    AuthorDate {
+        year_sep: &'static str,
+        pages_sep: &'static str,
+    },
     /// `(Who Pages)`.
     AuthorPage,
     /// `<open>n<close>`; pages follow `pages_sep` inside the brackets (left out when `None`).
-    Number { open: &'static str, close: &'static str, pages_sep: Option<&'static str> },
+    Number {
+        open: &'static str,
+        close: &'static str,
+        pages_sep: Option<&'static str>,
+    },
 }
 
 /// A citation and bibliography style, as data. Entry templates fill `{n}`, `{names}`, `{year}`,
@@ -86,11 +93,28 @@ impl CiteStyle {
     }
 }
 
-const fn names(first: Name, rest: Name, sep: &'static str, two: &'static str, last: &'static str) -> Names {
-    Names { first, rest, sep, two, last, max: 0, et_al: "" }
+const fn names(
+    first: Name,
+    rest: Name,
+    sep: &'static str,
+    two: &'static str,
+    last: &'static str,
+) -> Names {
+    Names {
+        first,
+        rest,
+        sep,
+        two,
+        last,
+        max: 0,
+        et_al: "",
+    }
 }
 
-const AUTHOR_DATE: Cite = Cite::AuthorDate { year_sep: " ", pages_sep: ", p. " };
+const AUTHOR_DATE: Cite = Cite::AuthorDate {
+    year_sep: " ",
+    pages_sep: ", p. ",
+};
 
 /// Every style, in picker order (alphabetical). Formats follow the published style guides'
 /// rules for the source types EasyWriter records, written in our own words.
@@ -98,7 +122,10 @@ pub static STYLES: [CiteStyle; 12] = [
     CiteStyle {
         name: "APA",
         aliases: &["apa"],
-        cite: Cite::AuthorDate { year_sep: ", ", pages_sep: ", p. " },
+        cite: Cite::AuthorDate {
+            year_sep: ", ",
+            pages_sep: ", p. ",
+        },
         and: "&",
         et_al_from: 3,
         order: Order::Author,
@@ -110,7 +137,10 @@ pub static STYLES: [CiteStyle; 12] = [
     CiteStyle {
         name: "Chicago",
         aliases: &["chicago"],
-        cite: Cite::AuthorDate { year_sep: " ", pages_sep: ", " },
+        cite: Cite::AuthorDate {
+            year_sep: " ",
+            pages_sep: ", ",
+        },
         and: "and",
         et_al_from: 3,
         order: Order::Author,
@@ -124,11 +154,25 @@ pub static STYLES: [CiteStyle; 12] = [
     CiteStyle {
         name: "GB/T 7714",
         aliases: &["gb"],
-        cite: Cite::Number { open: "[", close: "]", pages_sep: Some(", ") },
+        cite: Cite::Number {
+            open: "[",
+            close: "]",
+            pages_sep: Some(", "),
+        },
         and: "and",
         et_al_from: 3,
         order: Order::Cited,
-        names: Names { max: 3, et_al: ", et al.", ..names(Name::UpperLastBareInitials, Name::UpperLastBareInitials, ", ", ", ", ", ") },
+        names: Names {
+            max: 3,
+            et_al: ", et al.",
+            ..names(
+                Name::UpperLastBareInitials,
+                Name::UpperLastBareInitials,
+                ", ",
+                ", ",
+                ", ",
+            )
+        },
         book: "[{n}] ⟦{names}. ⟧{title}[{type}].⟦ {pub},⟧ {year}.⟦ {url}.⟧",
         article: "[{n}] ⟦{names}. ⟧{title}[{type}]. {journal}, {year}⟦, {volume}⟧⟦: {pages}⟧.⟦ {url}.⟧",
         bib_title: "References",
@@ -138,11 +182,21 @@ pub static STYLES: [CiteStyle; 12] = [
     CiteStyle {
         name: "GOST (name sort)",
         aliases: &["gost", "gostname"],
-        cite: Cite::Number { open: "[", close: "]", pages_sep: Some(", p. ") },
+        cite: Cite::Number {
+            open: "[",
+            close: "]",
+            pages_sep: Some(", p. "),
+        },
         and: "and",
         et_al_from: 3,
         order: Order::Author,
-        names: names(Name::LastSpaceInitials, Name::LastSpaceInitials, ", ", ", ", ", "),
+        names: names(
+            Name::LastSpaceInitials,
+            Name::LastSpaceInitials,
+            ", ",
+            ", ",
+            ", ",
+        ),
         book: GOST_BOOK,
         article: GOST_ARTICLE,
         bib_title: "References",
@@ -150,11 +204,21 @@ pub static STYLES: [CiteStyle; 12] = [
     CiteStyle {
         name: "GOST (title sort)",
         aliases: &["gosttitle"],
-        cite: Cite::Number { open: "[", close: "]", pages_sep: Some(", p. ") },
+        cite: Cite::Number {
+            open: "[",
+            close: "]",
+            pages_sep: Some(", p. "),
+        },
         and: "and",
         et_al_from: 3,
         order: Order::Title,
-        names: names(Name::LastSpaceInitials, Name::LastSpaceInitials, ", ", ", ", ", "),
+        names: names(
+            Name::LastSpaceInitials,
+            Name::LastSpaceInitials,
+            ", ",
+            ", ",
+            ", ",
+        ),
         book: GOST_BOOK,
         article: GOST_ARTICLE,
         bib_title: "References",
@@ -163,11 +227,20 @@ pub static STYLES: [CiteStyle; 12] = [
     CiteStyle {
         name: "Harvard (Anglia)",
         aliases: &["harvard"],
-        cite: Cite::AuthorDate { year_sep: ", ", pages_sep: ", p. " },
+        cite: Cite::AuthorDate {
+            year_sep: ", ",
+            pages_sep: ", p. ",
+        },
         and: "and",
         et_al_from: 4,
         order: Order::Author,
-        names: names(Name::LastInitials, Name::LastInitials, ", ", " and ", " and "),
+        names: names(
+            Name::LastInitials,
+            Name::LastInitials,
+            ", ",
+            " and ",
+            " and ",
+        ),
         book: "⟦{names}, ⟧{year}. {title}.⟦ {pub}.⟧⟦ Available at: <{url}>.⟧",
         article: "⟦{names}, ⟧{year}. {title}. {journal}⟦, {volume}⟧⟦, pp. {pages}⟧.⟦ Available at: <{url}>.⟧",
         bib_title: "References",
@@ -175,7 +248,12 @@ pub static STYLES: [CiteStyle; 12] = [
     CiteStyle {
         name: "IEEE",
         aliases: &["ieee"],
-        cite: Cite::Number { open: "[", close: "]", pages_sep: None },
+        // Word's IEEE cites pages as "[1, p. 12]" (test/fixtures/word/refs/citations.json).
+        cite: Cite::Number {
+            open: "[",
+            close: "]",
+            pages_sep: Some(", p. "),
+        },
         and: "and",
         et_al_from: 3,
         order: Order::Cited,
@@ -192,7 +270,13 @@ pub static STYLES: [CiteStyle; 12] = [
         and: "and",
         et_al_from: 4,
         order: Order::Author,
-        names: names(Name::UpperLastFirst, Name::UpperLastFirst, ", ", " and ", " and "),
+        names: names(
+            Name::UpperLastFirst,
+            Name::UpperLastFirst,
+            ", ",
+            " and ",
+            " and ",
+        ),
         book: "⟦{names}, ⟧{year}. {title}.⟦ {pub}.⟧⟦ Available from: {url}⟧",
         article: "⟦{names}, ⟧{year}. {title}. {journal}⟦, {volume}⟧⟦, {pages}⟧.⟦ Available from: {url}⟧",
         bib_title: "References",
@@ -201,11 +285,21 @@ pub static STYLES: [CiteStyle; 12] = [
     CiteStyle {
         name: "ISO 690 (numerical)",
         aliases: &["iso690num", "iso690nmerical"],
-        cite: Cite::Number { open: "(", close: ")", pages_sep: Some(", p. ") },
+        cite: Cite::Number {
+            open: "(",
+            close: ")",
+            pages_sep: Some(", p. "),
+        },
         and: "and",
         et_al_from: 4,
         order: Order::Cited,
-        names: names(Name::UpperLastFirst, Name::UpperLastFirst, ", ", " and ", " and "),
+        names: names(
+            Name::UpperLastFirst,
+            Name::UpperLastFirst,
+            ", ",
+            " and ",
+            " and ",
+        ),
         book: "{n}. ⟦{names}. ⟧{title}.⟦ {pub},⟧ {year}.⟦ Available from: {url}⟧",
         article: "{n}. ⟦{names}. ⟧{title}. {journal}. {year}⟦, {volume}⟧⟦, {pages}⟧.⟦ Available from: {url}⟧",
         bib_title: "References",
@@ -217,7 +311,11 @@ pub static STYLES: [CiteStyle; 12] = [
         and: "and",
         et_al_from: 3,
         order: Order::Author,
-        names: Names { max: 1, et_al: ", et al.", ..names(Name::LastFirst, Name::LastFirst, ", ", ", ", ", ") },
+        names: Names {
+            max: 1,
+            et_al: ", et al.",
+            ..names(Name::LastFirst, Name::LastFirst, ", ", ", ", ", ")
+        },
         book: "⟦{names}. ⟧“{title}.”⟦ {publisher},⟧ {year}.⟦ {url}⟧",
         article: "⟦{names}. ⟧“{title}.” {journal}⟦, {volume}⟧⟦, {pages}⟧, {year}.⟦ {url}⟧",
         bib_title: "Works Cited",
@@ -226,7 +324,11 @@ pub static STYLES: [CiteStyle; 12] = [
     CiteStyle {
         name: "SIST02",
         aliases: &["sist"],
-        cite: Cite::Number { open: "(", close: ")", pages_sep: Some(", p. ") },
+        cite: Cite::Number {
+            open: "(",
+            close: ")",
+            pages_sep: Some(", p. "),
+        },
         and: "and",
         et_al_from: 3,
         order: Order::Cited,
@@ -239,7 +341,10 @@ pub static STYLES: [CiteStyle; 12] = [
     CiteStyle {
         name: "Turabian",
         aliases: &["turabian"],
-        cite: Cite::AuthorDate { year_sep: " ", pages_sep: ", " },
+        cite: Cite::AuthorDate {
+            year_sep: " ",
+            pages_sep: ", ",
+        },
         and: "and",
         et_al_from: 4,
         order: Order::Author,
@@ -250,17 +355,25 @@ pub static STYLES: [CiteStyle; 12] = [
     },
 ];
 
-const GOST_BOOK: &str = "{n}. ⟦{names} ⟧{title}. –⟦ {city} :⟧⟦ {publisher},⟧ {year}.⟦ – URL: {url}.⟧";
+const GOST_BOOK: &str =
+    "{n}. ⟦{names} ⟧{title}. –⟦ {city} :⟧⟦ {publisher},⟧ {year}.⟦ – URL: {url}.⟧";
 
 const GOST_ARTICLE: &str = "{n}. ⟦{names} ⟧{title} // {journal}. – {year}.⟦ – Vol. {volume}.⟧⟦ – P. {pages}.⟧⟦ – URL: {url}.⟧";
 
 /// The style called `name`: one of ours (any case), or Word's style name or style-sheet file
 /// name (`Harvard - Anglia`, `\GostTitle.XSL`).
 pub fn find_style(name: &str) -> Option<&'static CiteStyle> {
-    if let Some(st) = STYLES.iter().find(|x| x.name.eq_ignore_ascii_case(name.trim())) {
+    if let Some(st) = STYLES
+        .iter()
+        .find(|x| x.name.eq_ignore_ascii_case(name.trim()))
+    {
         return Some(st);
     }
-    let key: String = name.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_lowercase()).collect();
+    let key: String = name
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
     let key = key.strip_suffix("xsl").unwrap_or(&key);
     STYLES
         .iter()

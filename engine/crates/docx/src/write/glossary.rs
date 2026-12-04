@@ -5,12 +5,18 @@
 use ew_doc::{Document, QUICK_PARTS_GALLERY};
 
 use super::{CT_WML, PartRels, Writer, numbering_xml, push_part, styles_xml};
-use crate::package::{GLOSSARY_BEHAVIORS, GLOSSARY_CONTENT_TYPE, GLOSSARY_READ, GLOSSARY_TYPES, glossary_fingerprint, rt};
+use crate::package::{
+    GLOSSARY_BEHAVIORS, GLOSSARY_CONTENT_TYPE, GLOSSARY_READ, GLOSSARY_TYPES, glossary_fingerprint,
+    rt,
+};
 use crate::xml::{self, W};
 
 /// `values` known to `known`, as `parent` with one `tag` child each (nothing when none are).
 fn listed(w: &mut W, parent: &str, tag: &str, values: &[String], known: &[&str]) {
-    let mut values = values.iter().filter(|v| known.contains(&v.as_str())).peekable();
+    let mut values = values
+        .iter()
+        .filter(|v| known.contains(&v.as_str()))
+        .peekable();
     if values.peek().is_none() {
         return;
     }
@@ -34,13 +40,27 @@ impl Writer<'_> {
     /// Write the glossary part from the model, with a styles part of its own (the document's
     /// styles), related from the main document's `rels`. Its parts live in `word/`, beside the
     /// main document, so the relationships its stories add resolve as theirs do.
-    pub(super) fn glossary(&mut self, entries: &mut Vec<(String, Vec<u8>)>, overrides: &mut Vec<(String, String)>, rels: &mut PartRels) {
+    pub(super) fn glossary(
+        &mut self,
+        entries: &mut Vec<(String, Vec<u8>)>,
+        overrides: &mut Vec<(String, String)>,
+        rels: &mut PartRels,
+    ) {
         let doc = self.doc;
         if doc.glossary.is_empty() {
             return;
         }
-        let names = self.embeds.fresh_set(&["word/glossary", "word/glossaryStyles", "word/glossaryNumbering"], ".xml");
-        let [part, styles, numbering] = names.as_slice() else { return };
+        let names = self.embeds.fresh_set(
+            &[
+                "word/glossary",
+                "word/glossaryStyles",
+                "word/glossaryNumbering",
+            ],
+            ".xml",
+        );
+        let [part, styles, numbering] = names.as_slice() else {
+            return;
+        };
         let ns = xml::body_ns();
         let ns_refs: Vec<(&str, &str)> = ns.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         let mut prels = PartRels::default();
@@ -55,11 +75,37 @@ impl Writer<'_> {
                 w.empty("w:style", &[("w:val", &e.style)]);
             }
             w.open("w:category", &[]);
-            w.empty("w:name", &[("w:val", if e.category.is_empty() { "General" } else { &e.category })]);
-            w.empty("w:gallery", &[("w:val", if e.gallery.is_empty() { QUICK_PARTS_GALLERY } else { &e.gallery })]);
+            w.empty(
+                "w:name",
+                &[(
+                    "w:val",
+                    if e.category.is_empty() {
+                        "General"
+                    } else {
+                        &e.category
+                    },
+                )],
+            );
+            w.empty(
+                "w:gallery",
+                &[(
+                    "w:val",
+                    if e.gallery.is_empty() {
+                        QUICK_PARTS_GALLERY
+                    } else {
+                        &e.gallery
+                    },
+                )],
+            );
             w.close("w:category");
             listed(&mut w, "w:types", "w:type", &e.types, &GLOSSARY_TYPES);
-            listed(&mut w, "w:behaviors", "w:behavior", &e.behaviors, &GLOSSARY_BEHAVIORS);
+            listed(
+                &mut w,
+                "w:behaviors",
+                "w:behavior",
+                &e.behaviors,
+                &GLOSSARY_BEHAVIORS,
+            );
             if !e.description.is_empty() {
                 w.empty("w:description", &[("w:val", &e.description)]);
             }
@@ -86,10 +132,31 @@ impl Writer<'_> {
             prels.add(rt::NUMBERING, &file(numbering), false);
         }
         rels.add(rt::GLOSSARY, &file(part), false);
-        push_part(entries, overrides, part, w.into_bytes(), GLOSSARY_CONTENT_TYPE, prels);
-        push_part(entries, overrides, styles, styles_xml(doc), &format!("{CT_WML}styles+xml"), PartRels::default());
+        push_part(
+            entries,
+            overrides,
+            part,
+            w.into_bytes(),
+            GLOSSARY_CONTENT_TYPE,
+            prels,
+        );
+        push_part(
+            entries,
+            overrides,
+            styles,
+            styles_xml(doc),
+            &format!("{CT_WML}styles+xml"),
+            PartRels::default(),
+        );
         if lists {
-            push_part(entries, overrides, numbering, numbering_xml(doc), &format!("{CT_WML}numbering+xml"), PartRels::default());
+            push_part(
+                entries,
+                overrides,
+                numbering,
+                numbering_xml(doc),
+                &format!("{CT_WML}numbering+xml"),
+                PartRels::default(),
+            );
         }
     }
 }

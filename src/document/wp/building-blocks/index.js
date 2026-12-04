@@ -195,8 +195,9 @@ export default {
   // AutoComplete is a behaviour; the Header & Footer tab's Quick Parts runs insert.text.quickParts (index.json same).
   implements: ['editing.autoComplete', 'headerFooter.insert.quickParts'],
   setup(editor) {
-    setSchema(editor.schema);
     reload();
+    if (!editor) return undefined;
+    setSchema(editor.schema);
     const again = () => reload();
     editor.on('focus', again);
     return () => editor.off('focus', again);

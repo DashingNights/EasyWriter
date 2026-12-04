@@ -1,4 +1,7 @@
-use super::{Align, Document, FBlock, FTable, Flow, Fmt, Inline, Kind, Para, VAlign, base64_encode, mime_of, model};
+use super::{
+    Align, Document, FBlock, FTable, Flow, Fmt, Inline, Kind, Para, VAlign, base64_encode, mime_of,
+    model,
+};
 
 // ---------------------------------------------------------------------------------------------
 // Export
@@ -53,7 +56,11 @@ fn fmt_tags(f: &Fmt) -> (String, Vec<&'static str>) {
     let mut open = String::new();
     let mut close: Vec<&str> = Vec::new();
     // A script or other non-web target is written as plain text (`is_safe_href`).
-    if let Some(l) = f.link.as_deref().filter(|l| ew_doc::link::is_safe_href(l)) {
+    if let Some(l) = f
+        .link
+        .as_deref()
+        .filter(|l| ew_doc::link::is_safe_href(l))
+    {
         open.push_str(&format!("<a href=\"{}\">", esc(l)));
         close.push("</a>");
     }
@@ -121,7 +128,11 @@ pub fn inlines_html(inlines: &[Inline]) -> String {
                 let (open, close) = fmt_tags(fmt);
                 let at_start = o.is_empty();
                 o.push_str(&open);
-                o.push_str(&format!("<ruby>{}<rt>{}</rt></ruby>", text_html(base, at_start), text_html(ruby, false)));
+                o.push_str(&format!(
+                    "<ruby>{}<rt>{}</rt></ruby>",
+                    text_html(base, at_start),
+                    text_html(ruby, false)
+                ));
                 for c in close.iter().rev() {
                     o.push_str(c);
                 }
@@ -140,7 +151,9 @@ pub fn inlines_html(inlines: &[Inline]) -> String {
             // No picture to show: the browser shows the alt text in its place.
             Inline::Figure(alt) => o.push_str(&format!("<img alt=\"{}\">", esc(alt))),
             // MathML, which browsers, Word and LibreOffice show as an equation (#816).
-            Inline::Equation { linear, display } => o.push_str(&crate::mathml::linear_to_mathml(linear, *display)),
+            Inline::Equation { linear, display } => {
+                o.push_str(&crate::mathml::linear_to_mathml(linear, *display))
+            }
         }
     }
     o
@@ -159,7 +172,11 @@ fn para_attrs(p: &Para) -> String {
     if p.page_break {
         css.push("break-before:page;page-break-before:always");
     }
-    if css.is_empty() { String::new() } else { format!(" style=\"{}\"", css.join(";")) }
+    if css.is_empty() {
+        String::new()
+    } else {
+        format!(" style=\"{}\"", css.join(";"))
+    }
 }
 
 fn para_html(p: &Para) -> String {
@@ -203,7 +220,11 @@ fn table_html(t: &FTable, out: &mut String, depth: usize) {
                 css.push(format!("background-color:#{}", s.hex()));
             }
             let single = match c.blocks.as_slice() {
-                [FBlock::Para(p)] if p.kind == Kind::Normal && p.list.is_none() && !p.page_break => Some(p),
+                [FBlock::Para(p)]
+                    if p.kind == Kind::Normal && p.list.is_none() && !p.page_break =>
+                {
+                    Some(p)
+                }
                 _ => None,
             };
             if let Some(a) = single.and_then(|p| align_css(p.align)) {
@@ -294,7 +315,10 @@ fn blocks_html(blocks: &[FBlock], out: &mut String, depth: usize) {
                     if q.kind != Kind::Quote || q.list.is_some() {
                         break;
                     }
-                    out.push_str(&para_html(&Para { kind: Kind::Normal, ..q.clone() }));
+                    out.push_str(&para_html(&Para {
+                        kind: Kind::Normal,
+                        ..q.clone()
+                    }));
                     out.push('\n');
                     i += 1;
                 }
@@ -321,7 +345,10 @@ fn close_list(stack: &mut Vec<(bool, bool)>, out: &mut String) {
 /// A complete HTML document.
 pub fn export(doc: &Document) -> String {
     let flow = model::from_doc(doc);
-    export_flow(&flow, doc.styles.default_chr.lang.as_deref().unwrap_or("en"))
+    export_flow(
+        &flow,
+        doc.styles.default_chr.lang.as_deref().unwrap_or("en"),
+    )
 }
 
 /// `doc`'s content as an HTML fragment (no head or style sheet): what a copy puts on the system
@@ -337,10 +364,21 @@ pub fn export_flow(flow: &Flow, lang: &str) -> String {
     let m = &flow.meta;
     let mut out = String::new();
     out.push_str("<!DOCTYPE html>\n");
-    out.push_str(&format!("<html lang=\"{}\">\n<head>\n<meta charset=\"utf-8\">\n", esc(lang)));
-    out.push_str(&format!("<meta name=\"generator\" content=\"{}\">\n", esc(&ew_doc::app::name_version(" "))));
+    out.push_str(&format!(
+        "<html lang=\"{}\">\n<head>\n<meta charset=\"utf-8\">\n",
+        esc(lang)
+    ));
+    out.push_str(&format!(
+        "<meta name=\"generator\" content=\"{}\">\n",
+        esc(&ew_doc::app::name_version(" "))
+    ));
     out.push_str(&format!("<title>{}</title>\n", esc(&m.title)));
-    for (k, v) in [("author", &m.author), ("description", &m.description), ("keywords", &m.keywords), ("subject", &m.subject)] {
+    for (k, v) in [
+        ("author", &m.author),
+        ("description", &m.description),
+        ("keywords", &m.keywords),
+        ("subject", &m.subject),
+    ] {
         if !v.is_empty() {
             out.push_str(&format!("<meta name=\"{k}\" content=\"{}\">\n", esc(v)));
         }

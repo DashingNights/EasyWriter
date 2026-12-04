@@ -52,7 +52,11 @@ pub(super) fn parse_color(model: Option<&str>, spec: &str) -> Option<Rgb> {
     match model.map(str::trim) {
         Some("HTML") => crate::model::parse_color(&format!("#{spec}")),
         Some("RGB") => {
-            let v: Vec<u8> = spec.split(',').filter_map(|x| x.trim().parse::<f32>().ok()).map(|x| x.clamp(0.0, 255.0) as u8).collect();
+            let v: Vec<u8> = spec
+                .split(',')
+                .filter_map(|x| x.trim().parse::<f32>().ok())
+                .map(|x| x.clamp(0.0, 255.0) as u8)
+                .collect();
             match v.as_slice() {
                 [r, g, b] => Some(Rgb(*r, *g, *b)),
                 _ => None,
@@ -84,12 +88,18 @@ pub(super) fn parse_color(model: Option<&str>, spec: &str) -> Option<Rgb> {
 /// A TeX length in points (`3cm`, `0.4\linewidth`), if it is one.
 pub(super) fn length_pt(s: &str) -> Option<f32> {
     let s = s.trim().strip_prefix('+').unwrap_or(s.trim());
-    let split = s.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-')).unwrap_or(s.len());
+    let split = s
+        .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))
+        .unwrap_or(s.len());
     let (n, unit) = s.split_at(split);
     let n: f32 = if n.is_empty() { 1.0 } else { n.parse().ok()? };
     let unit = unit.trim();
     // Macro names are case-sensitive (`\TEXTWIDTH` is not `\textwidth`); unit keywords are not.
-    let unit = if unit.starts_with('\\') { unit.to_owned() } else { unit.to_ascii_lowercase() };
+    let unit = if unit.starts_with('\\') {
+        unit.to_owned()
+    } else {
+        unit.to_ascii_lowercase()
+    };
     let k = match unit.as_str() {
         "pt" => 1.0,
         "bp" => 72.27 / 72.0,
@@ -109,7 +119,14 @@ pub(super) fn length_pt(s: &str) -> Option<f32> {
 /// Column widths of a `tabular` column spec, when every column has one (`p{3cm}`).
 pub(super) fn spec_widths(spec: &str) -> (usize, Vec<f32>) {
     let (cols, widths) = spec_widths_at(spec, 0);
-    (cols.min(ew_doc::table::MAX_COLS), if widths.len() == cols { widths } else { Vec::new() })
+    (
+        cols.min(ew_doc::table::MAX_COLS),
+        if widths.len() == cols {
+            widths
+        } else {
+            Vec::new()
+        },
+    )
 }
 
 /// [`spec_widths`] at nesting `depth` of `*{n}{…}` repeats. The column count saturates and the
@@ -181,5 +198,12 @@ fn spec_widths_at(spec: &str, depth: usize) -> (usize, Vec<f32>) {
         }
         i += 1;
     }
-    (cols, if all && widths.len() == cols { widths } else { Vec::new() })
+    (
+        cols,
+        if all && widths.len() == cols {
+            widths
+        } else {
+            Vec::new()
+        },
+    )
 }

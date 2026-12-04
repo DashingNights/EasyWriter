@@ -13,8 +13,15 @@ pub(crate) fn footer_table_wraps(ctx: &mut Ctx, pb: &PageBuilder) -> Vec<WrapAre
     if pb.web || ctx.opts.view == ViewMode::Read {
         return Vec::new();
     }
-    let Some(page) = pb.pages.last() else { return Vec::new() };
-    let first = pb.pages.iter().rev().nth(1).is_none_or(|prev| prev.section != page.section);
+    let Some(page) = pb.pages.last() else {
+        return Vec::new();
+    };
+    let first = pb
+        .pages
+        .iter()
+        .rev()
+        .nth(1)
+        .is_none_or(|prev| prev.section != page.section);
     let key = (page.section, page.number, first);
     if let Some(areas) = ctx.footer_wraps.get(&key) {
         return areas.clone();
@@ -22,7 +29,9 @@ pub(crate) fn footer_table_wraps(ctx: &mut Ctx, pb: &PageBuilder) -> Vec<WrapAre
     ctx.footer_wraps.insert(key, Vec::new());
     let doc = ctx.doc;
     let hf = Arc::clone(&ctx.hf);
-    let Some((_, sect)) = hf.sections.get(page.section) else { return Vec::new() };
+    let Some((_, sect)) = hf.sections.get(page.section) else {
+        return Vec::new();
+    };
     if sect.text_direction.is_turned() {
         return Vec::new();
     }
@@ -35,7 +44,9 @@ pub(crate) fn footer_table_wraps(ctx: &mut Ctx, pb: &PageBuilder) -> Vec<WrapAre
         set.default
     };
     let Some(id) = id else { return Vec::new() };
-    let Some(part) = doc.parts.get(&id) else { return Vec::new() };
+    let Some(part) = doc.parts.get(&id) else {
+        return Vec::new();
+    };
     let blocks = part.blocks.clone();
     let x = sect.margin_left + sect.gutter;
     let base = hf.defining_width(true, page.section, Some(id));
@@ -49,10 +60,23 @@ pub(crate) fn footer_table_wraps(ctx: &mut Ctx, pb: &PageBuilder) -> Vec<WrapAre
     let areas = again(ctx, 0, |ctx| {
         with_pct_base(ctx, base, |ctx| {
             let story = StoryRef::Part(id);
-            let h = layout_box(ctx, BoxInput::other(story, &blocks, sect.text_width(), 0, None)).height;
+            let h = layout_box(
+                ctx,
+                BoxInput::other(story, &blocks, sect.text_width(), 0, None),
+            )
+            .height;
             let y = sect.page_h - sect.footer - h;
-            let frame = PageFrame { sect, origin: (x, y), number: page.number, mirror: ctx.mirror };
-            let mut areas = layout_box(ctx, BoxInput::other(story, &blocks, sect.text_width(), 0, Some(frame))).page_table_wraps;
+            let frame = PageFrame {
+                sect,
+                origin: (x, y),
+                number: page.number,
+                mirror: ctx.mirror,
+            };
+            let mut areas = layout_box(
+                ctx,
+                BoxInput::other(story, &blocks, sect.text_width(), 0, Some(frame)),
+            )
+            .page_table_wraps;
             for (rect, ..) in &mut areas {
                 rect.x += x;
                 rect.y += y;
@@ -72,7 +96,10 @@ pub(crate) fn footer_table_wraps(ctx: &mut Ctx, pb: &PageBuilder) -> Vec<WrapAre
 
 /// The layout of the first paragraph of a row's first cell, where Word reads the row's keep and page break flags.
 fn row_first_para(row: &table::RowLayout) -> Option<&crate::ParaLayout> {
-    let items = row.cells.first().and_then(|cell| row.items.get(cell.items.clone()))?;
+    let items = row
+        .cells
+        .first()
+        .and_then(|cell| row.items.get(cell.items.clone()))?;
     let (depth, story) = items
         .iter()
         .filter_map(|item| match item {
@@ -81,7 +108,12 @@ fn row_first_para(row: &table::RowLayout) -> Option<&crate::ParaLayout> {
         })
         .min_by_key(|(depth, _)| *depth)?;
     items.iter().find_map(|item| match item {
-        Placed::Lines { path, story: own, para, .. } if path.0.len() == depth && path.0.last() == Some(&0) && *own == story => Some(&**para),
+        Placed::Lines {
+            path,
+            story: own,
+            para,
+            ..
+        } if path.0.len() == depth && path.0.last() == Some(&0) && *own == story => Some(&**para),
         _ => None,
     })
 }
@@ -96,27 +128,50 @@ fn row_breaks_before(row: &table::RowLayout) -> bool {
     row_first_para(row).is_some_and(|para| para.rp.page_break_before)
 }
 
-fn row_can_start(row: &ew_doc::Row, laid: &table::RowLayout, room: f32, page_height: f32) -> bool {
+fn row_can_start(
+    row: &ew_doc::Row,
+    laid: &table::RowLayout,
+    room: f32,
+    page_height: f32,
+) -> bool {
     if laid.height <= room + 0.01 {
         return true;
     }
-    if row.props.header || row.props.cant_split || (row.props.height_rule == HeightRule::Exact && row.props.height.is_some_and(|h| h > 0.0)) {
+    if row.props.header
+        || row.props.cant_split
+        || (row.props.height_rule == HeightRule::Exact && row.props.height.is_some_and(|h| h > 0.0))
+    {
         return false;
     }
-    if row.props.height_rule == HeightRule::AtLeast && row.props.height.is_some_and(|h| h > room + 0.01 && h <= page_height + 0.01) {
+    if row.props.height_rule == HeightRule::AtLeast
+        && row
+            .props
+            .height
+            .is_some_and(|h| h > room + 0.01 && h <= page_height + 0.01)
+    {
         return false;
     }
     table::split_row(laid, room).is_some()
 }
 
-pub(crate) fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &ew_doc::Table, block: usize, body_top: f32) {
+pub(crate) fn place_table(
+    ctx: &mut Ctx,
+    pb: &mut PageBuilder,
+    t: &ew_doc::Table,
+    block: usize,
+    body_top: f32,
+) {
     pb.prev = None;
     let width = pb.col_w();
     let mut tl = table::layout_table(ctx, StoryRef::Body, t, &[ctx.key(block)], width, 1);
     if let Some(f) = t.props.float.filter(|_| !pb.web) {
         // Before Word 2013 layout (compatibility mode 15) an offset places the first cell's text,
         // so the edge sits a cell margin further out.
-        let legacy = if ctx.doc.settings.compat_mode < 15 { table::first_cell_left_margin(ctx, t) } else { 0.0 };
+        let legacy = if ctx.doc.settings.compat_mode < 15 {
+            table::first_cell_left_margin(ctx, t)
+        } else {
+            0.0
+        };
         let h: f32 = tl.rows.iter().map(|r| r.height).sum();
         if h <= pb.uncapped_bottom() - pb.top + 0.01 {
             place_floating_table(ctx, pb, &tl, &f, legacy, block, body_top);
@@ -128,11 +183,17 @@ pub(crate) fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &ew_doc::Table
     }
     // A table in the text flow starts below the floating objects in its way.
     below_floats(ctx, pb, pb.col_x() + tl.x, pb.col_x() + tl.x + tl.width);
-    let header_rows: Vec<usize> = (0..t.rows.len()).take_while(|r| t.rows.get(*r).is_some_and(|row| row.props.header)).collect();
+    let header_rows: Vec<usize> = (0..t.rows.len())
+        .take_while(|r| t.rows.get(*r).is_some_and(|row| row.props.header))
+        .collect();
     // Items repeated so far, and what one more repeat of the header rows costs (see
     // `MAX_HEADER_ITEMS`).
     let mut header_repeats = 0usize;
-    let header_cost = header_rows.iter().filter_map(|i| tl.rows.get(*i)).map(|r| r.items.len().max(1)).fold(0, usize::saturating_add);
+    let header_cost = header_rows
+        .iter()
+        .filter_map(|i| tl.rows.get(*i))
+        .map(|r| r.items.len().max(1))
+        .fold(0, usize::saturating_add);
     // Resolve kept chains once; nested paragraphs cannot keep their enclosing row.
     let mut kept: Vec<(usize, f32)> = (0..tl.rows.len()).map(|i| (i, 0.0)).collect();
     for i in (0..tl.rows.len().saturating_sub(1)).rev() {
@@ -140,12 +201,18 @@ pub(crate) fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &ew_doc::Table
         if i < header_rows.len() || !row_keeps_next(row) {
             continue;
         }
-        let Some((end, height)) = kept.get(i + 1).copied() else { continue };
+        let Some((end, height)) = kept.get(i + 1).copied() else {
+            continue;
+        };
         if let Some(group) = kept.get_mut(i) {
             *group = (end, row.height + height);
         }
     }
-    let repeated_height: f32 = header_rows.iter().filter_map(|i| tl.rows.get(*i)).map(|r| r.height).sum();
+    let repeated_height: f32 = header_rows
+        .iter()
+        .filter_map(|i| tl.rows.get(*i))
+        .map(|r| r.height)
+        .sum();
     let place = |pb: &mut PageBuilder, row: &table::RowLayout| {
         let (x, y) = (pb.col_x() + tl.x, pb.y);
         if let Some(pg) = pb.page() {
@@ -162,7 +229,10 @@ pub(crate) fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &ew_doc::Table
     // than that is left on a page that already holds something, the row starts the next page
     // whole; a row taller than a page then splits from the top of that page.
     let short_of_min = |ri: usize, room: f32| {
-        t.rows.get(ri).is_some_and(|r| r.props.height_rule == HeightRule::AtLeast && r.props.height.is_some_and(|h| h > room + 0.01))
+        t.rows.get(ri).is_some_and(|r| {
+            r.props.height_rule == HeightRule::AtLeast
+                && r.props.height.is_some_and(|h| h > room + 0.01)
+        })
     };
     // Like Word, repeated header rows don't stay alone at the bottom of a page: when the first row
     // after them can't start under them there, the table starts on the next page.
@@ -173,7 +243,9 @@ pub(crate) fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &ew_doc::Table
     {
         let room = pb.bottom - pb.y - tl.rows.iter().take(first).map(|r| r.height).sum::<f32>();
         let splittable = !t.rows.get(first).is_some_and(|r| r.props.cant_split);
-        if row.height + row.edge > room + 0.01 && (short_of_min(first, room) || !(splittable && table::split_row(row, room).is_some())) {
+        if row.height + row.edge > room + 0.01
+            && (short_of_min(first, room) || !(splittable && table::split_row(row, room).is_some()))
+        {
             pb.advance(block, body_top);
         }
     }
@@ -182,10 +254,11 @@ pub(crate) fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &ew_doc::Table
     for (ri, row) in tl.rows.iter().map(|r| &**r).enumerate() {
         // Word never splits a row of an exact height: it moves on whole.
         let splittable = !header_rows.contains(&ri)
-            && !t
-                .rows
-                .get(ri)
-                .is_some_and(|r| r.props.cant_split || (r.props.height_rule == HeightRule::Exact && r.props.height.is_some_and(|h| h > 0.0)));
+            && !t.rows.get(ri).is_some_and(|r| {
+                r.props.cant_split
+                    || (r.props.height_rule == HeightRule::Exact
+                        && r.props.height.is_some_and(|h| h > 0.0))
+            });
         let mut rest: Option<table::RowLayout> = None;
         // On a new page holding only the repeated header rows.
         let mut fresh = false;
@@ -213,14 +286,20 @@ pub(crate) fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &ew_doc::Table
                 && !pb.at_top()
                 && !fresh
                 && rest.is_none()
-                && ri.checked_sub(1).and_then(|prev| kept.get(prev)).is_none_or(|&(end, _)| end < ri)
+                && ri
+                    .checked_sub(1)
+                    .and_then(|prev| kept.get(prev))
+                    .is_none_or(|&(end, _)| end < ri)
                 && kept.get(ri).is_some_and(|&(end, height)| {
                     if end == ri {
                         return false;
                     }
-                    let (Some(next), Some(laid)) = (t.rows.get(end), tl.rows.get(end)) else { return false };
+                    let (Some(next), Some(laid)) = (t.rows.get(end), tl.rows.get(end)) else {
+                        return false;
+                    };
                     let page_height = pb.bottom - body_top - repeated_height;
-                    height <= page_height + 0.01 && !row_can_start(next, laid, pb.bottom - pb.y - height, page_height)
+                    height <= page_height + 0.01
+                        && !row_can_start(next, laid, pb.bottom - pb.y - height, page_height)
                 });
             // A row another row follows needs room for the border below it too (measured in Word).
             if pb.y + cur.height + cur.edge <= pb.bottom + 0.01 && !defer_kept {
@@ -229,8 +308,16 @@ pub(crate) fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &ew_doc::Table
             // An at-least row with less room than its minimum moves on whole, unless nothing
             // is above it on this page (moving on would gain nothing).
             let room = pb.bottom - pb.y;
-            let moves_on = rest.is_none() && !pb.at_top() && !fresh && !under_top_headers && short_of_min(ri, room);
-            let mut split = if splittable && !moves_on && !defer_kept { table::split_row(cur, room) } else { None };
+            let moves_on = rest.is_none()
+                && !pb.at_top()
+                && !fresh
+                && !under_top_headers
+                && short_of_min(ri, room);
+            let mut split = if splittable && !moves_on && !defer_kept {
+                table::split_row(cur, room)
+            } else {
+                None
+            };
             // Nothing fits even on an empty page: its first lines stay there. Not for a row that fits and only its bottom
             // border does not: Word places that one whole.
             if split.is_none() && splittable && (pb.at_top() || fresh) && cur.height > room + 0.01 {
@@ -249,7 +336,9 @@ pub(crate) fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &ew_doc::Table
             }
             pb.advance(block, body_top);
             // Repeat header rows, up to this table's cap.
-            if !header_rows.contains(&ri) && header_repeats.saturating_add(header_cost) <= MAX_HEADER_ITEMS {
+            if !header_rows.contains(&ri)
+                && header_repeats.saturating_add(header_cost) <= MAX_HEADER_ITEMS
+            {
                 header_repeats += header_cost;
                 for h in header_rows.iter().filter_map(|hr| tl.rows.get(*hr)) {
                     place(pb, h);
@@ -264,15 +353,34 @@ pub(crate) fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &ew_doc::Table
 }
 
 /// A quote, code block or box in the text flow: its throwaway one-column table, then the space below it.
-pub(crate) fn place_container(ctx: &mut Ctx, pb: &mut PageBuilder, c: &ew_doc::Container, block: usize, body_top: f32) {
+pub(crate) fn place_container(
+    ctx: &mut Ctx,
+    pb: &mut PageBuilder,
+    c: &ew_doc::Container,
+    block: usize,
+    body_top: f32,
+) {
     place_table(ctx, pb, &c.frame(pb.col_w()), block, body_top);
     pb.y += c.space_after;
 }
 
 /// Place floating table `tl` (`w:tblpPr`): at its own position, which takes no room in the text
 /// flow; the text after it wraps around it.
-fn place_floating_table(ctx: &mut Ctx, pb: &mut PageBuilder, tl: &table::TableLayout, f: &TableFloat, legacy: f32, block: usize, body_top: f32) {
-    let h: f32 = tl.rows.iter().map(|r| r.height).sum::<f32>().clamp(0.0, 100_000.0);
+fn place_floating_table(
+    ctx: &mut Ctx,
+    pb: &mut PageBuilder,
+    tl: &table::TableLayout,
+    f: &TableFloat,
+    legacy: f32,
+    block: usize,
+    body_top: f32,
+) {
+    let h: f32 = tl
+        .rows
+        .iter()
+        .map(|r| r.height)
+        .sum::<f32>()
+        .clamp(0.0, 100_000.0);
     let w = tl.width.clamp(1.0, 100_000.0);
     let [dl, dt, dr, db] = f.dist_from_text();
     for attempt in 0..2 {
@@ -285,16 +393,28 @@ fn place_floating_table(ctx: &mut Ctx, pb: &mut PageBuilder, tl: &table::TableLa
             _ => (pb.y, 0.0),
         };
         let x = float_table_x(pb, w, f, legacy, ctx.mirror);
-        let mut obstacles = if f.overlap { Vec::new() } else { header_table_areas(ctx, pb) };
+        let mut obstacles = if f.overlap {
+            Vec::new()
+        } else {
+            header_table_areas(ctx, pb)
+        };
         obstacles.extend_from_slice(&pb.float_tables);
-        let r = clear_of_float_tables(Rect::new(x, align_in(v_area, f.y, h, f.v_align), w, h), f, legacy, h_area.0, &obstacles);
+        let r = clear_of_float_tables(
+            Rect::new(x, align_in(v_area, f.y, h, f.v_align), w, h),
+            f,
+            legacy,
+            h_area.0,
+            &obstacles,
+        );
         // Like Word, a table that doesn't fit below the text before it moves to the next page with
         // its anchor: one placed relative to the paragraph when it would run off the page, one
         // placed on the page or margin when it would also cover the text already on the page.
         let moves = if f.v_rel == Anchor::Paragraph {
             r.bottom() > pb.bottom + 0.01
         } else {
-            let covers_text = pb.page().is_some_and(|page| page.items.iter().any(|item| placed_intersects(item, &r)));
+            let covers_text = pb
+                .page()
+                .is_some_and(|page| page.items.iter().any(|item| placed_intersects(item, &r)));
             covers_text && pb.y + h > pb.bottom + 0.01
         };
         if attempt == 0 && moves && !pb.at_top() {
@@ -322,23 +442,39 @@ fn place_floating_table(ctx: &mut Ctx, pb: &mut PageBuilder, tl: &table::TableLa
 
 fn placed_intersects(item: &Placed, rect: &Rect) -> bool {
     match item {
-        Placed::Lines { para, l0, l1, x, y, .. } => para.lines.get(*l0..*l1).is_some_and(|lines| {
+        Placed::Lines {
+            para, l0, l1, x, y, ..
+        } => para.lines.get(*l0..*l1).is_some_and(|lines| {
             lines.iter().enumerate().any(|(offset, line)| {
                 if para.label.is_some() && *l0 + offset == 0 {
-                    return Rect::new(x + line.left, y + line.top, line.right - line.left, line.height).intersects(rect);
+                    return Rect::new(
+                        x + line.left,
+                        y + line.top,
+                        line.right - line.left,
+                        line.height,
+                    )
+                    .intersects(rect);
                 }
                 para.clusters.get(line.c0..line.c1).is_some_and(|clusters| {
                     clusters.iter().enumerate().any(|(index, cluster)| {
                         if !matches!(
                             cluster.kind,
-                            crate::para::ClKind::Text | crate::para::ClKind::Space | crate::para::ClKind::Tab | crate::para::ClKind::Object(_)
+                            crate::para::ClKind::Text
+                                | crate::para::ClKind::Space
+                                | crate::para::ClKind::Tab
+                                | crate::para::ClKind::Object(_)
                         ) {
                             return false;
                         }
                         let ci = line.c0 + index;
-                        let Some(left) = line.cl_left(ci) else { return false };
-                        let Some(right) = line.cl_right(ci) else { return false };
-                        Rect::new(x + left, y + line.top, right - left, line.height).intersects(rect)
+                        let Some(left) = line.cl_left(ci) else {
+                            return false;
+                        };
+                        let Some(right) = line.cl_right(ci) else {
+                            return false;
+                        };
+                        Rect::new(x + left, y + line.top, right - left, line.height)
+                            .intersects(rect)
                     })
                 })
             })
@@ -350,7 +486,9 @@ fn placed_intersects(item: &Placed, rect: &Rect) -> bool {
         | Placed::Cell { rect: bounds, .. }
         | Placed::Object { rect: bounds, .. }
         | Placed::Clip { rect: bounds, .. } => bounds.intersects(rect),
-        Placed::Rule { x0, y0, x1, y1, .. } => Rect::new(x0.min(*x1), y0.min(*y1), (x1 - x0).abs(), (y1 - y0).abs()).intersects(rect),
+        Placed::Rule { x0, y0, x1, y1, .. } => {
+            Rect::new(x0.min(*x1), y0.min(*y1), (x1 - x0).abs(), (y1 - y0).abs()).intersects(rect)
+        }
     }
 }
 
@@ -384,8 +522,12 @@ fn below_floats(ctx: &mut Ctx, pb: &mut PageBuilder, x0: f32, x1: f32) {
 /// starts there.
 pub(crate) fn below(excl: &[WrapArea], mut y: f32, x0: f32, x1: f32) -> f32 {
     for _ in 0..64 {
-        let in_the_way = excl.iter().filter(|(r, ..)| r.y <= y + 0.01 && r.bottom() > y && r.x < x1 && r.right() > x0);
-        let Some(bottom) = in_the_way.map(|(r, ..)| r.bottom()).reduce(f32::max) else { break };
+        let in_the_way = excl
+            .iter()
+            .filter(|(r, ..)| r.y <= y + 0.01 && r.bottom() > y && r.x < x1 && r.right() > x0);
+        let Some(bottom) = in_the_way.map(|(r, ..)| r.bottom()).reduce(f32::max) else {
+            break;
+        };
         y = bottom;
     }
     y

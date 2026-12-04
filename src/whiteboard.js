@@ -108,11 +108,17 @@ function saveTools() {
   } catch { /* not persisted */ }
 }
 export const ink = () => inkOn(null, pageTheme()); // text / line colour chosen by theme at creation
+/** Font weights a text, shape label or connector label takes ([weight, name], Figma's names). An item's weight: its own `weight`,
+ * else 700 when `bold`, else 400; a change of either keeps `bold` as weight >= 600 (the B button, Word's bold). `italic` beside it. */
+export const WEIGHTS = [[100, 'Thin'], [200, 'Extra Light'], [300, 'Light'], [400, 'Regular'], [500, 'Medium'], [600, 'Semi Bold'], [700, 'Bold'],
+  [800, 'Extra Bold'], [900, 'Black']];
+export const weightOf = (s) => s?.weight ?? (s?.bold ? 700 : 400);
+export const validWeight = (v) => WEIGHTS.some(([w]) => w === v);
 // The fields a ribbon change sets on each selected item of a type when several are selected (setItems); LINE_TYPES share colour,
 // width and line style.
 export const GROUP_FIT = {
-  text: ['color', 'size', 'bold', 'align', 'bg', 'font'],
-  shape: ['color', 'width', 'opacity', 'fill', 'fillColor', 'size', 'textColor', 'bold', 'align', 'valign', 'shape', 'font'],
+  text: ['color', 'size', 'bold', 'weight', 'italic', 'align', 'bg', 'font'],
+  shape: ['color', 'width', 'opacity', 'fill', 'fillColor', 'size', 'textColor', 'bold', 'weight', 'italic', 'align', 'valign', 'shape', 'font'],
   connector: ['color', 'width', 'opacity', 'dash', 'route', 'corner', 'heads', 'jump'],
   stroke: ['color', 'width', 'opacity'],
 };
@@ -174,9 +180,9 @@ export function scaleItem(item, k) {
 let itemClipboard = null; // { token, items }
 // Copied style (Ctrl+Shift+C / V, §6d), shared by all boards: the visual keys of one item; sizes in board px of `unit`.
 const STYLE_KEYS = {
-  shape: ['color', 'width', 'opacity', 'fill', 'fillColor', 'size', 'textColor', 'bold', 'align', 'valign', 'font'],
+  shape: ['color', 'width', 'opacity', 'fill', 'fillColor', 'size', 'textColor', 'bold', 'weight', 'italic', 'align', 'valign', 'font'],
   connector: ['route', 'corner', 'heads', 'color', 'width', 'opacity', 'dash', 'jump'],
-  text: ['size', 'color', 'bold', 'align', 'bg', 'font'],
+  text: ['size', 'color', 'bold', 'weight', 'italic', 'align', 'bg', 'font'],
   stroke: ['color', 'width', 'opacity'],
 };
 let styleClipboard = null; // { unit, style: {key: value}, labels: {slot: {size, textColor, bold}} }
@@ -288,7 +294,7 @@ export function smartArtboard(frame, size, c, floor = 0) {
 // Shape label fields (§6d): a value of the wrong kind is dropped (the renderer then uses LABEL / the kind's default).
 const LABEL_CHECKS = {
   html: (v) => typeof v === 'string', size: (v) => Number.isFinite(v) && v > 0, textColor: (v) => typeof v === 'string',
-  bold: (v) => typeof v === 'boolean', align: (v) => ['left', 'center', 'right'].includes(v), valign: (v) => ['top', 'middle', 'bottom'].includes(v),
+  bold: (v) => typeof v === 'boolean', weight: (v) => validWeight(v), italic: (v) => typeof v === 'boolean', align: (v) => ['left', 'center', 'right'].includes(v), valign: (v) => ['top', 'middle', 'bottom'].includes(v),
 };
 
 // Drops an invalid crop; a canvas item gets a valid frame and bg and its own items filtered like a board's (never a canvas),
@@ -561,7 +567,8 @@ function styleText(text, item, theme = pageTheme(), board = boardSurface('post',
     fontFamily: fontOf(item.font),
     fontSize: `${item.size}px`,
     lineHeight: String(TEXT_LINE),
-    fontWeight: item.bold ? '700' : '400',
+    fontWeight: String(weightOf(item)),
+    fontStyle: item.italic ? 'italic' : 'normal',
     fontVariantLigatures: 'none',
     color: item.color || (item.bg ? inkOn(surfaceOf({ type: 'text', bg: item.bg }, board), theme) : `var(--wb-ink,${inkOn(null, theme)})`),
     textAlign: item.align,
@@ -771,7 +778,7 @@ function shapeLabel(item, theme, board) {
 function styleLabel(text, item, theme = pageTheme(), board = boardSurface('post', theme)) {
   const k = kindOf(item.shape);
   const [align, valign] = [item.align ?? k?.align ?? LABEL.align, item.valign ?? k?.valign ?? LABEL.valign];
-  styleText(text, { size: item.size ?? LABEL.size, color: labelInk(item, theme, board), bold: !!item.bold, align, bg: null, font: item.font }, theme);
+  styleText(text, { size: item.size ?? LABEL.size, color: labelInk(item, theme, board), bold: !!item.bold, weight: item.weight, italic: item.italic, align, bg: null, font: item.font }, theme);
   Object.assign(text.style, { padding: item.inset ? '0' : '2px 4px', maxWidth: '100%' });
   Object.assign(text.parentElement.style, { justifyContent: FLEX[align], alignItems: FLEX[valign] });
 }
@@ -830,7 +837,7 @@ function connectorParts(el, item, theme) {
     if (!p) continue;
     const text = make('div', 'wb-text', { innerHTML: l.html });
     text.dataset.slot = slot;
-    styleText(text, { size: l.size ?? 14, color: l.textColor, bold: !!l.bold, align: 'center', bg: null }, theme);
+    styleText(text, { size: l.size ?? 14, color: l.textColor, bold: !!l.bold, weight: l.weight, italic: l.italic, font: l.font, align: 'center', bg: null }, theme);
     Object.assign(text.style, {
       position: 'absolute', left: `${p.x}px`, top: `${p.y}px`, transform: 'translate(-50%, -50%)', whiteSpace: 'pre',
       padding: `${LABEL_PAD.y}px ${LABEL_PAD.x}px`, background: 'var(--wb-bg, transparent)',
@@ -1144,7 +1151,7 @@ function updateActive() {
   const focus = document.activeElement;
   if (isChrome(focus) && active && !active.destroyed) return; // chrome in use keeps serving its board
   const list = [...boards];
-  const next = list.find((b) => b.owns(focus)) ?? list.find((b) => b.mode) ?? null;
+  const next = list.find((b) => b.owns(focus)) ?? list.find((b) => b.mode) ?? list.find((b) => b.host?.sticky) ?? null;
   if (next === active) return;
   active = next;
   for (const fn of activeListeners) fn();
@@ -2350,7 +2357,7 @@ export class Board {
     const keys = item && STYLE_KEYS[item.type] && styleKeys(item, STYLE_KEYS[item.type]);
     if (!keys) return;
     const style = structuredClone(Object.fromEntries(keys.filter((k) => item[k] !== undefined).map((k) => [k, item[k]])));
-    const labels = Object.fromEntries(Object.entries(item.labels ?? {}).map(([s, l]) => [s, { size: l.size, textColor: l.textColor, bold: l.bold }]));
+    const labels = Object.fromEntries(Object.entries(item.labels ?? {}).map(([s, l]) => [s, { size: l.size, textColor: l.textColor, bold: l.bold, weight: l.weight, italic: l.italic, font: l.font }]));
     styleClipboard = { unit: this.unit, style, labels };
   }
 
@@ -2597,7 +2604,7 @@ export class Board {
     const next = { ...l, ...patch, ...('size' in patch && { size: r2(patch.size * this.unit) }) };
     const text = c.id === this.editingId && slot === this.editingSlot ? this.editText() : null;
     if (text) {
-      styleText(text, { size: next.size, color: next.textColor, bold: !!next.bold, align: 'center', bg: null });
+      styleText(text, { size: next.size, color: next.textColor, bold: !!next.bold, weight: next.weight, italic: next.italic, font: next.font, align: 'center', bg: null });
       Object.assign(text.style, { whiteSpace: 'pre', padding: `${LABEL_PAD.y}px ${LABEL_PAD.x}px`, background: 'var(--wb-bg, transparent)' });
       next.html = labelHtml(text) || l.html;
     }
@@ -3237,9 +3244,10 @@ export class Board {
     boardMenu.open(this, { x: e.clientX, y: e.clientY });
   };
 
-  // Keep focus on the editor (not the board) when the empty board area is clicked.
+  // Keep focus on the board (and out of any enclosing EditContext host) unless an inline text edit is active.
   onMouseDown = (e) => {
-    if (e.target === this.dom || e.target === this.layer) e.preventDefault();
+    if (this.editingId && this.editText()?.contains(e.target)) return;
+    e.preventDefault();
   };
 
   // Gestures work in board px from the pointer's board position at the start (p0), so scrolling or zooming during a
@@ -3759,6 +3767,7 @@ export class Board {
       'board.duplicate': () => this.duplicate(),
       'board.copy': () => this.copyItem(),
       'board.cut': () => this.copyItem(true),
+      'board.copySvg': () => copyPicture(this, 'svg'),
       'board.copyStyle': () => this.copyStyle(), // style (§6d)
       'board.pasteStyle': () => this.pasteStyle(),
       'board.forward': () => this.arrange('forward'),
@@ -3945,5 +3954,187 @@ export async function rasterizeWhiteboard(attrs, { width, theme, scale = exportD
     return { blob, width, height };
   } finally {
     host.remove();
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Copy as SVG / PNG
+
+const XLINK = 'http://www.w3.org/1999/xlink';
+const PICTURE_PAD = 8; // px around a copied picture: line caps, arrowheads and text overhang reach past the measured boxes
+let clipIds = 0;
+const painted = (c) => !!c && c !== 'transparent' && !/^rgba\(.*,\s*0\)$/.test(c);
+let measureCtx = null;
+
+// Text node `node` (inside item element `root`) as one <text> per line it wraps to, each where the board lays it out.
+function textLines(node, root, o, g) {
+  if (!node.data.trim()) return;
+  const el = node.parentElement;
+  const cs = getComputedStyle(el);
+  let deco = '';
+  for (let p = el; p && p !== root.parentElement; p = p.parentElement) {
+    const t = getComputedStyle(p).textDecorationLine;
+    if (t !== 'none') deco += ` ${t}`;
+  }
+  measureCtx ??= document.createElement('canvas').getContext('2d');
+  measureCtx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+  const r = document.createRange();
+  const lines = [];
+  for (let i = 0; i < node.data.length;) {
+    const n = node.data.codePointAt(i) > 0xffff ? 2 : 1;
+    r.setStart(node, i);
+    r.setEnd(node, i + n);
+    const b = [...r.getClientRects()].find((q) => q.width > 0);
+    const last = lines.at(-1);
+    if (b && last && Math.abs(b.top - last.top) < 1 && b.left >= last.right - 1) {
+      last.text += node.data.slice(i, i + n);
+      last.right = b.right;
+    } else if (b) lines.push({ text: node.data.slice(i, i + n), left: b.left, right: b.right, top: b.top, height: b.height });
+    i += n;
+  }
+  for (const l of lines) {
+    if (!l.text.trim()) continue;
+    const m = measureCtx.measureText(l.text);
+    const [asc, desc] = [m.fontBoundingBoxAscent, m.fontBoundingBoxDescent];
+    const t = svgEl('text', {
+      x: +(l.left - o.left).toFixed(2), y: +(l.top - o.top + (l.height - asc - desc) / 2 + asc).toFixed(2),
+      'font-family': cs.fontFamily, 'font-size': cs.fontSize, 'font-weight': cs.fontWeight, fill: cs.color, 'xml:space': 'preserve',
+      style: 'white-space:pre',
+      ...(cs.fontStyle !== 'normal' && { 'font-style': cs.fontStyle }),
+      ...(cs.letterSpacing !== 'normal' && { 'letter-spacing': cs.letterSpacing }),
+      ...(deco && { 'text-decoration': deco.trim() }),
+    });
+    t.textContent = l.text;
+    g.append(t);
+  }
+}
+
+// An item's <svg> as a group of its paths where it is drawn (its viewBox and mirror folded into one matrix), without the
+// transparent hit paths; a non-scaling stroke gets the width it shows.
+function svgGroup(svg, o) {
+  const m = svg.getScreenCTM();
+  const g = svgEl('g', { transform: `matrix(${[m.a, m.b, m.c, m.d, m.e - o.left, m.f - o.top].map((v) => +v.toFixed(4)).join(' ')})` });
+  const op = getComputedStyle(svg).opacity;
+  if (op !== '1') g.setAttribute('opacity', op);
+  const copy = svg.cloneNode(true);
+  const [src, dst] = [[...svg.querySelectorAll('*')], [...copy.querySelectorAll('*')]];
+  const k = Math.sqrt(Math.abs(m.a * m.d - m.b * m.c)) || 1;
+  src.forEach((s, i) => {
+    const d = dst[i];
+    if (d.getAttribute('stroke') === 'transparent') return void d.remove();
+    for (const a of [...d.attributes]) if (a.value.includes('var(')) d.setAttribute(a.name, getComputedStyle(s).getPropertyValue(a.name));
+    if (d.getAttribute('vector-effect') === 'non-scaling-stroke') {
+      d.removeAttribute('vector-effect');
+      const w = parseFloat(d.getAttribute('stroke-width'));
+      if (Number.isFinite(w)) d.setAttribute('stroke-width', +(w / k).toFixed(3));
+    }
+    d.removeAttribute('pointer-events');
+    if (d.tagName === 'image') d.setAttributeNS(XLINK, 'xlink:href', d.getAttribute('href'));
+  });
+  g.append(...copy.childNodes);
+  return g;
+}
+
+// A picture item's <img> as an <image> clipped to its crop box, its file inlined (a pasted copy cannot reach the app's files).
+async function imageEl(img, o) {
+  const [c, b] = [img.parentElement.getBoundingClientRect(), img.getBoundingClientRect()];
+  const href = img.src.startsWith('data:') ? img.src : await fetch(img.src).then((r) => r.blob()).then(dataUrlOf).catch(() => null);
+  if (!href) return null;
+  const id = `wbclip-${++clipIds}`;
+  const clip = svgEl('clipPath', { id });
+  clip.append(svgEl('rect', { x: c.left - o.left, y: c.top - o.top, width: c.width, height: c.height }));
+  const image = svgEl('image', { href, x: b.left - o.left, y: b.top - o.top, width: b.width, height: b.height, preserveAspectRatio: 'none', 'clip-path': `url(#${id})` });
+  image.setAttributeNS(XLINK, 'xlink:href', href);
+  const g = svgEl('g', {});
+  g.append(clip, image);
+  return g;
+}
+
+// The parts of item element `root` under `node` into SVG group `g`, in paint order: backgrounds, shapes and lines, then text.
+async function itemParts(node, root, o, g) {
+  for (const n of node.childNodes) {
+    if (n.nodeType === Node.TEXT_NODE) textLines(n, root, o, g);
+    if (n.nodeType !== Node.ELEMENT_NODE) continue;
+    const cs = getComputedStyle(n);
+    if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+    if (n.tagName.toLowerCase() === 'svg') g.append(svgGroup(n, o));
+    else if (n.tagName === 'IMG') {
+      const im = await imageEl(n, o);
+      if (im) g.append(im);
+    } else {
+      const r = n.getBoundingClientRect();
+      if (painted(cs.backgroundColor) && r.width && r.height) {
+        g.append(svgEl('rect', { x: +(r.left - o.left).toFixed(2), y: +(r.top - o.top).toFixed(2), width: +r.width.toFixed(2), height: +r.height.toFixed(2), fill: cs.backgroundColor }));
+      }
+      await itemParts(n, root, o, g);
+    }
+  }
+}
+
+/** Items `items` as a standalone SVG on no background, drawn as board `bg` shows them in `theme` (a connector label still masks
+ * its line with that colour): shapes and lines as paths, text as <text> lines where the board wraps it, pictures inlined, cropped
+ * to the drawing. → {svg (markup), w, h} | null when nothing shows. */
+export async function boardSvg(items, { bg = 'post', theme = pageTheme() } = {}) {
+  const shown = routed(items).filter((i) => !i.hidden);
+  if (!shown.length) return null;
+  injectStyle();
+  const host = document.createElement('div');
+  host.style.cssText = 'position:fixed;left:-100000px;top:0;pointer-events:none';
+  const board = document.createElement('div');
+  board.style.cssText = 'position:relative;width:0;height:0';
+  setBoardVars(board, bg, theme);
+  const els = shown.map((i) => itemElement(i, theme, boardSurface(bg, theme)));
+  board.append(...els);
+  host.append(board);
+  document.body.append(host);
+  try {
+    await Promise.all([...board.querySelectorAll('img')].map((img) => img.decode().catch(() => {})));
+    const o = board.getBoundingClientRect();
+    const rel = (r) => ({ x: r.left - o.left, y: r.top - o.top, w: r.width, h: r.height });
+    const box = groupBox([...els, ...board.querySelectorAll('svg *, .wb-text')].map((e) => rel(e.getBoundingClientRect())).filter((b) => b.w || b.h));
+    if (!box) return null;
+    const [x, y] = [Math.floor(box.x - PICTURE_PAD), Math.floor(box.y - PICTURE_PAD)];
+    const [w, h] = [Math.ceil(box.x + box.w + PICTURE_PAD) - x, Math.ceil(box.y + box.h + PICTURE_PAD) - y];
+    const root = svgEl('svg', { width: w, height: h, viewBox: `${x} ${y} ${w} ${h}` });
+    root.setAttributeNS('http://www.w3.org/2000/xmlns/', 'xmlns:xlink', XLINK);
+    for (const [k, el] of els.entries()) {
+      // Measured unturned; the group turns about the item's centre as the board turns it.
+      const turn = el.style.transform;
+      el.style.transform = '';
+      const r = rel(el.getBoundingClientRect());
+      const g = svgEl('g', rotOf(shown[k]) ? { transform: `rotate(${shown[k].rot} ${+(r.x + r.w / 2).toFixed(2)} ${+(r.y + r.h / 2).toFixed(2)})` } : {});
+      await itemParts(el, el, o, g);
+      el.style.transform = turn;
+      if (g.childNodes.length) root.append(g);
+    }
+    return { svg: new XMLSerializer().serializeToString(root), w, h };
+  } finally {
+    host.remove();
+  }
+}
+
+/** Copy as SVG / Copy as PNG (Ctrl+Shift+C, the board menu, tool search): the selected items, else the whole board, as a picture
+ * with no background on the clipboard. 'svg' puts the vector picture there with a PNG beside it for apps that take pictures only. */
+export async function copyPicture(board, kind = 'svg') {
+  board.finishEdit();
+  const items = board.sel.size ? board.selectedItems() : board.items;
+  try {
+    const r = await boardSvg(items, { bg: board.bg, theme: pageTheme() });
+    if (!r) return void toast('Nothing to copy.');
+    const img = new Image();
+    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(r.svg)}`;
+    await img.decode();
+    const scale = Math.min(exportDensity('clipboard'), 16384 / Math.max(r.w, r.h));
+    const canvas = document.createElement('canvas');
+    [canvas.width, canvas.height] = [Math.round(r.w * scale), Math.round(r.h * scale)];
+    canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+    const png = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+    await navigator.clipboard.write([new ClipboardItem({
+      ...(kind === 'svg' && { 'image/svg+xml': new Blob([r.svg], { type: 'image/svg+xml' }) }),
+      'image/png': png,
+    })]);
+    toast(kind === 'svg' ? 'Copied as SVG.' : 'Copied as PNG.');
+  } catch (e) {
+    toast.error(`Could not copy the picture: ${e.message || e}`);
   }
 }

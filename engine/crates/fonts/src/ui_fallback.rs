@@ -43,9 +43,20 @@ pub fn is_cjk(c: char) -> bool {
 /// maps, in code point order. A craft-fonts face may lack characters the interface catalogs use
 /// (an older or subset file), and those would draw as boxes or `?` (#486).
 pub fn ui_uncovered_cjk(texts: &[&str], embedded: &[&CraftFont]) -> Vec<char> {
-    let faces: Vec<_> = embedded.iter().filter_map(|f| skrifa::FontRef::from_index(f.bytes, 0).ok()).map(|f| f.charmap()).collect();
-    let chars: std::collections::BTreeSet<char> = texts.iter().flat_map(|t| t.chars()).filter(|c| is_cjk(*c)).collect();
-    chars.into_iter().filter(|c| !faces.iter().any(|m| m.map(*c).is_some())).collect()
+    let faces: Vec<_> = embedded
+        .iter()
+        .filter_map(|f| skrifa::FontRef::from_index(f.bytes, 0).ok())
+        .map(|f| f.charmap())
+        .collect();
+    let chars: std::collections::BTreeSet<char> = texts
+        .iter()
+        .flat_map(|t| t.chars())
+        .filter(|c| is_cjk(*c))
+        .collect();
+    chars
+        .into_iter()
+        .filter(|c| !faces.iter().any(|m| m.map(*c).is_some()))
+        .collect()
 }
 
 /// Do the embedded interface faces (`ui_cjk_fonts`) leave CJK characters of `texts` (the
@@ -84,11 +95,19 @@ impl Region {
 
     fn rank(self, family: &str) -> u8 {
         match self {
-            Region::Hans => u8::from(family.ends_with(" SC") || family.ends_with(" GB") || family.contains("YaHei")),
+            Region::Hans => u8::from(
+                family.ends_with(" SC") || family.ends_with(" GB") || family.contains("YaHei"),
+            ),
             Region::Hant => {
-                let taiwan =
-                    [" TC", " TW"].iter().any(|s| family.ends_with(s)) || ["JhengHei", "CNS", "LiHei", "MingLiU"].iter().any(|s| family.contains(s));
-                if taiwan { 2 } else { u8::from(family.ends_with(" HK")) }
+                let taiwan = [" TC", " TW"].iter().any(|s| family.ends_with(s))
+                    || ["JhengHei", "CNS", "LiHei", "MingLiU"]
+                        .iter()
+                        .any(|s| family.contains(s));
+                if taiwan {
+                    2
+                } else {
+                    u8::from(family.ends_with(" HK"))
+                }
             }
             Region::Other => 1,
         }
@@ -110,7 +129,13 @@ fn probe(hans: bool, korean: bool) -> char {
 fn candidates(hans: bool, korean: bool) -> Vec<&'static str> {
     let (zh, ja, ko): (&[&str], &[&str], &[&str]) = if cfg!(windows) {
         (
-            &["Deng.ttf", "msyh.ttc", "simhei.ttf", "simsun.ttc", "NotoSansSC-VF.ttf"],
+            &[
+                "Deng.ttf",
+                "msyh.ttc",
+                "simhei.ttf",
+                "simsun.ttc",
+                "NotoSansSC-VF.ttf",
+            ],
             &["YuGothR.ttc", "meiryo.ttc", "msgothic.ttc"],
             &["malgun.ttf", "malgunsl.ttf", "gulim.ttc", "batang.ttc"],
         )
@@ -126,7 +151,10 @@ fn candidates(hans: bool, korean: bool) -> Vec<&'static str> {
                 "/System/Library/PrivateFrameworks/FontServices.framework/Resources/Reserved/PingFangUI.ttc",
             ],
             &["ヒラギノ角ゴシック W3.ttc", "Hiragino Sans W3.ttc"],
-            &["/System/Library/Fonts/AppleSDGothicNeo.ttc", "/System/Library/Fonts/Supplemental/AppleGothic.ttf"],
+            &[
+                "/System/Library/Fonts/AppleSDGothicNeo.ttc",
+                "/System/Library/Fonts/Supplemental/AppleGothic.ttf",
+            ],
         )
     } else {
         (
@@ -144,7 +172,10 @@ fn candidates(hans: bool, korean: bool) -> Vec<&'static str> {
                 "truetype/wqy/wqy-zenhei.ttc",
                 "truetype/droid/DroidSansFallbackFull.ttf",
             ],
-            &["noto-cjk/NotoSansCJKjp-Regular.otf", "opentype/noto/NotoSansCJKjp-Regular.otf"],
+            &[
+                "noto-cjk/NotoSansCJKjp-Regular.otf",
+                "opentype/noto/NotoSansCJKjp-Regular.otf",
+            ],
             &[
                 "noto-cjk/NotoSansCJKkr-Regular.otf",
                 "opentype/noto/NotoSansCJKkr-Regular.otf",
@@ -196,12 +227,17 @@ fn hant_candidates() -> &'static [&'static str] {
 
 pub fn system_hant_ui_font(needed: &[char]) -> Option<SystemUiFont> {
     let probe = ['體'];
-    let needed = if needed.is_empty() { &probe[..] } else { needed.get(..MAX_NEEDED).unwrap_or(needed) };
+    let needed = if needed.is_empty() {
+        &probe[..]
+    } else {
+        needed.get(..MAX_NEEDED).unwrap_or(needed)
+    };
     hant_font_in(&with_asset_data(crate::system_font_dirs()), needed)
 }
 
 fn hant_font_in(dirs: &[std::path::PathBuf], needed: &[char]) -> Option<SystemUiFont> {
-    find_ui_font(dirs, hant_candidates(), needed, Region::Hant).filter(|f| Region::Hant.rank(&f.family) > 0)
+    find_ui_font(dirs, hant_candidates(), needed, Region::Hant)
+        .filter(|f| Region::Hant.rank(&f.family) > 0)
 }
 
 /// The installed CJK font for a Chinese (`hans`) or other interface that best covers `needed`
@@ -214,8 +250,17 @@ pub fn system_cjk_ui_font(hans: bool, needed: &[char]) -> Option<SystemUiFont> {
 /// The installed CJK font for a Chinese, Korean or Japanese interface.
 pub fn system_cjk_ui_font_for(hans: bool, korean: bool, needed: &[char]) -> Option<SystemUiFont> {
     let probe = [probe(hans, korean)];
-    let needed = if needed.is_empty() { &probe[..] } else { needed.get(..MAX_NEEDED).unwrap_or(needed) };
-    find_ui_font(&with_asset_data(crate::system_font_dirs()), &candidates(hans, korean), needed, Region::from_hans(hans))
+    let needed = if needed.is_empty() {
+        &probe[..]
+    } else {
+        needed.get(..MAX_NEEDED).unwrap_or(needed)
+    };
+    find_ui_font(
+        &with_asset_data(crate::system_font_dirs()),
+        &candidates(hans, korean),
+        needed,
+        Region::from_hans(hans),
+    )
 }
 
 /// `dirs` and, for each macOS font asset folder among them (`com_apple_MobileAsset_Font<N>`),
@@ -225,10 +270,17 @@ pub fn system_cjk_ui_font_for(hans: bool, korean: bool, needed: &[char]) -> Opti
 pub(crate) fn with_asset_data(dirs: Vec<std::path::PathBuf>) -> Vec<std::path::PathBuf> {
     let mut out = Vec::with_capacity(dirs.len());
     for d in dirs {
-        let assets = d.file_name().is_some_and(|n| n.to_string_lossy().starts_with("com_apple_MobileAsset_Font"));
+        let assets = d.file_name().is_some_and(|n| {
+            n.to_string_lossy()
+                .starts_with("com_apple_MobileAsset_Font")
+        });
         if assets && let Ok(entries) = std::fs::read_dir(&d) {
-            let mut found: Vec<_> =
-                entries.flatten().take(MAX_ASSETS).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "asset")).collect();
+            let mut found: Vec<_> = entries
+                .flatten()
+                .take(MAX_ASSETS)
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|x| x == "asset"))
+                .collect();
             found.sort();
             out.extend(found.into_iter().map(|p| p.join("AssetData")));
         }
@@ -240,26 +292,59 @@ pub(crate) fn with_asset_data(dirs: Vec<std::path::PathBuf>) -> Vec<std::path::P
 /// The font file among `names` (tried in order, each in every folder of `dirs`) whose best face
 /// maps all of `needed`, or failing that the one mapping the most of them (the earliest on a
 /// tie). A file that maps none of them is never chosen.
-pub(crate) fn find_ui_font(dirs: &[std::path::PathBuf], names: &[&str], needed: &[char], region: Region) -> Option<SystemUiFont> {
+pub(crate) fn find_ui_font(
+    dirs: &[std::path::PathBuf],
+    names: &[&str],
+    needed: &[char],
+    region: Region,
+) -> Option<SystemUiFont> {
     let mut tried = std::collections::HashSet::new();
     let mut best: Option<((u8, usize), SystemUiFont)> = None;
-    for path in names.iter().flat_map(|n| dirs.iter().map(move |d| d.join(n))) {
+    for path in names
+        .iter()
+        .flat_map(|n| dirs.iter().map(move |d| d.join(n)))
+    {
         if !tried.insert(path.clone()) {
             continue;
         }
-        let Some(size) = std::fs::metadata(&path).ok().filter(std::fs::Metadata::is_file).map(|m| m.len()) else { continue };
+        let Some(size) = std::fs::metadata(&path)
+            .ok()
+            .filter(std::fs::Metadata::is_file)
+            .map(|m| m.len())
+        else {
+            continue;
+        };
         if size > MAX_FILE {
             continue;
         }
-        let Ok(bytes) = std::fs::read(&path) else { continue };
-        let Some((index, family, covered)) = pick_face(&bytes, needed, region) else { continue };
-        let fit = if region == Region::Hant { region.rank(&family) } else { 0 };
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        let Some((index, family, covered)) = pick_face(&bytes, needed, region) else {
+            continue;
+        };
+        let fit = if region == Region::Hant {
+            region.rank(&family)
+        } else {
+            0
+        };
         if best.as_ref().is_some_and(|(b, _)| *b >= (fit, covered)) {
             continue;
         }
-        log::debug!("interface CJK fallback: {family} ({}), {covered} of {} characters", path.display(), needed.len());
+        log::debug!(
+            "interface CJK fallback: {family} ({}), {covered} of {} characters",
+            path.display(),
+            needed.len()
+        );
         let done = covered >= needed.len() && (region != Region::Hant || fit == 2);
-        best = Some(((fit, covered), SystemUiFont { family, bytes, index }));
+        best = Some((
+            (fit, covered),
+            SystemUiFont {
+                family,
+                bytes,
+                index,
+            },
+        ));
         if done {
             break;
         }
@@ -272,7 +357,11 @@ pub(crate) fn find_ui_font(dirs: &[std::path::PathBuf], names: &[&str], needed: 
 /// family (`… SC`, `… GB`, as in a pan-CJK collection). Faces with none of the
 /// [`OUTLINE_TABLES`] are skipped. `None` if the header isn't a font's or no face with outlines
 /// maps any of `needed`.
-pub(crate) fn pick_face(data: &[u8], needed: &[char], region: Region) -> Option<(u32, String, usize)> {
+pub(crate) fn pick_face(
+    data: &[u8],
+    needed: &[char],
+    region: Region,
+) -> Option<(u32, String, usize)> {
     let magic = data.get(..4)?;
     if ![&[0, 1, 0, 0][..], b"OTTO", b"ttcf"].contains(&magic) {
         return None;
@@ -283,8 +372,13 @@ pub(crate) fn pick_face(data: &[u8], needed: &[char], region: Region) -> Option<
     };
     let mut best: Option<((u8, usize, bool, u8), u32, String)> = None;
     for i in 0..count {
-        let Ok(f) = skrifa::FontRef::from_index(data, i) else { continue };
-        if !OUTLINE_TABLES.iter().any(|t| f.table_data(skrifa::Tag::new(t)).is_some()) {
+        let Ok(f) = skrifa::FontRef::from_index(data, i) else {
+            continue;
+        };
+        if !OUTLINE_TABLES
+            .iter()
+            .any(|t| f.table_data(skrifa::Tag::new(t)).is_some())
+        {
             continue;
         }
         let charmap = f.charmap();
@@ -292,7 +386,9 @@ pub(crate) fn pick_face(data: &[u8], needed: &[char], region: Region) -> Option<
         if covered == 0 {
             continue;
         }
-        let Some((family, style, _)) = crate::fontdb::face_names(&f) else { continue };
+        let Some((family, style, _)) = crate::fontdb::face_names(&f) else {
+            continue;
+        };
         let rank = region.rank(&family);
         let first = if region == Region::Hant { rank } else { 0 };
         let score = (first, covered, style.eq_ignore_ascii_case("Regular"), rank);
@@ -338,10 +434,25 @@ mod tests {
             })
         );
         let face = |family| renamed_to("SourceSans3-Regular.ttf", family);
-        let pan = collection(&[face("Probe Sans JP"), face("Probe Sans KR"), face("Probe Sans SC"), face("Probe Sans TC"), face("Probe Sans HK")]);
-        assert_eq!(pick_face(&pan, &['A'], Region::Hant), Some((3, "Probe Sans TC".to_string(), 1)));
-        assert_eq!(pick_face(&pan, &['A'], Region::Hans), Some((2, "Probe Sans SC".to_string(), 1)));
-        assert_eq!(pick_face(&pan, &['A'], Region::Other), Some((0, "Probe Sans JP".to_string(), 1)));
+        let pan = collection(&[
+            face("Probe Sans JP"),
+            face("Probe Sans KR"),
+            face("Probe Sans SC"),
+            face("Probe Sans TC"),
+            face("Probe Sans HK"),
+        ]);
+        assert_eq!(
+            pick_face(&pan, &['A'], Region::Hant),
+            Some((3, "Probe Sans TC".to_string(), 1))
+        );
+        assert_eq!(
+            pick_face(&pan, &['A'], Region::Hans),
+            Some((2, "Probe Sans SC".to_string(), 1))
+        );
+        assert_eq!(
+            pick_face(&pan, &['A'], Region::Other),
+            Some((0, "Probe Sans JP".to_string(), 1))
+        );
         let hk = collection(&[face("Probe Sans SC"), face("Probe Sans HK")]);
         assert_eq!(pick_face(&hk, &['A'], Region::Hant).map(|f| f.0), Some(1));
         assert_eq!(Region::Hant.rank("Microsoft JhengHei"), 2);
@@ -351,25 +462,48 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let names = ["missing.ttc", "damaged.ttc", "sc.ttc", "pan.ttc"];
         std::fs::write(dir.join("damaged.ttc"), b"ttcf\0\x01\0\0\xff\xff\xff\xff").unwrap();
-        std::fs::write(dir.join("sc.ttc"), collection(&[face("Probe Sans SC"), face("Probe Sans JP")])).unwrap();
+        std::fs::write(
+            dir.join("sc.ttc"),
+            collection(&[face("Probe Sans SC"), face("Probe Sans JP")]),
+        )
+        .unwrap();
         std::fs::write(dir.join("pan.ttc"), &pan).unwrap();
         let found = find_ui_font(std::slice::from_ref(&dir), &names, &['A'], Region::Hant).unwrap();
         assert_eq!((found.family.as_str(), found.index), ("Probe Sans TC", 3));
-        assert_eq!(find_ui_font(std::slice::from_ref(&dir), &names, &['A'], Region::Hans).unwrap().family, "Probe Sans SC");
+        assert_eq!(
+            find_ui_font(std::slice::from_ref(&dir), &names, &['A'], Region::Hans)
+                .unwrap()
+                .family,
+            "Probe Sans SC"
+        );
         let only_sc = dir.join("only-sc");
         std::fs::create_dir_all(only_sc.join("noto-cjk")).unwrap();
-        std::fs::write(only_sc.join("noto-cjk/NotoSansCJK-Regular.ttc"), collection(&[face("Probe Sans SC")])).unwrap();
+        std::fs::write(
+            only_sc.join("noto-cjk/NotoSansCJK-Regular.ttc"),
+            collection(&[face("Probe Sans SC")]),
+        )
+        .unwrap();
         assert!(hant_font_in(std::slice::from_ref(&only_sc), &['A']).is_none());
         std::fs::write(only_sc.join("noto-cjk/NotoSansCJK-Regular.ttc"), &pan).unwrap();
         if !cfg!(windows) && !cfg!(target_os = "macos") {
-            assert_eq!(hant_font_in(std::slice::from_ref(&only_sc), &['A']).map(|f| f.index), Some(3));
+            assert_eq!(
+                hant_font_in(std::slice::from_ref(&only_sc), &['A']).map(|f| f.index),
+                Some(3)
+            );
         }
         assert!(hant_font_in(std::slice::from_ref(&only_sc), &['體']).is_none());
         let user = dir.join("user-fonts");
         std::fs::create_dir_all(&user).unwrap();
-        std::fs::write(user.join("NotoSansCJKtc-Regular.otf"), face("Probe Sans TC")).unwrap();
+        std::fs::write(
+            user.join("NotoSansCJKtc-Regular.otf"),
+            face("Probe Sans TC"),
+        )
+        .unwrap();
         if !cfg!(windows) && !cfg!(target_os = "macos") {
-            assert_eq!(hant_font_in(std::slice::from_ref(&user), &['A']).map(|f| f.family), Some("Probe Sans TC".to_string()));
+            assert_eq!(
+                hant_font_in(std::slice::from_ref(&user), &['A']).map(|f| f.family),
+                Some("Probe Sans TC".to_string())
+            );
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -377,14 +511,27 @@ mod tests {
     #[test]
     fn needs_system_cjk_when_an_embedded_face_lacks_an_interface_character() {
         // A face without CJK glyphs stands in for a craft-fonts face that lacks some (#486).
-        let latin = CraftFont { family: "Source Sans 3", style: "Regular", scripts: &["Hans"], bytes: crate::bundled()[0] };
-        assert_eq!(ui_uncovered_cjk(&["选项 Options", "選項：选项"], &[&latin]), ['选', '選', '項', '项', '：']);
+        let latin = CraftFont {
+            family: "Source Sans 3",
+            style: "Regular",
+            scripts: &["Hans"],
+            bytes: crate::bundled()[0],
+        };
+        assert_eq!(
+            ui_uncovered_cjk(&["选项 Options", "選項：选项"], &[&latin]),
+            ['选', '選', '項', '项', '：']
+        );
         assert!(ui_needs_system_cjk(&["简体中文"], &[]));
         assert!(ui_needs_system_cjk(&["Save", "开"], &[&latin]));
         // Latin, Cyrillic and symbols are the Latin faces' business.
         assert!(!ui_needs_system_cjk(&["Українська Español → ¶"], &[]));
         // A damaged embedded face counts as covering nothing; it never panics.
-        let broken = CraftFont { family: "x", style: "Regular", scripts: &["Hans"], bytes: b"OTTO" };
+        let broken = CraftFont {
+            family: "x",
+            style: "Regular",
+            scripts: &["Hans"],
+            bytes: b"OTTO",
+        };
         assert!(ui_needs_system_cjk(&["页"], &[&broken]));
         // The real faces, when built with craft-fonts: the Chinese face covers simplified and
         // traditional hanzi the Japanese one lacks (#241, #486).
@@ -409,7 +556,10 @@ mod tests {
         std::fs::write(dir.join("sub/good.ttf"), sans).unwrap();
         let names = ["missing.ttf", "Deng.ttf", "msyh.ttc", "sub/good.ttf"];
         let found = find_ui_font(std::slice::from_ref(&dir), &names, &['A'], Region::Hans).unwrap();
-        assert_eq!((found.family.as_str(), found.index, found.bytes.len()), ("Source Sans 3", 0, sans.len()));
+        assert_eq!(
+            (found.family.as_str(), found.index, found.bytes.len()),
+            ("Source Sans 3", 0, sans.len())
+        );
         // No candidate maps a CJK character: nothing is chosen.
         assert!(find_ui_font(std::slice::from_ref(&dir), &names, &['页'], Region::Hans).is_none());
         assert!(pick_face(b"OTT", &['A'], Region::Other).is_none());
@@ -417,12 +567,25 @@ mod tests {
         std::fs::write(assets.join("0a1b.asset/AssetData/PingFang.ttc"), sans).unwrap();
         std::fs::write(assets.join("not-an-asset/AssetData/Hidden.ttc"), sans).unwrap();
         let dirs = with_asset_data(vec![dir.clone(), assets.clone()]);
-        assert_eq!(dirs, [dir.clone(), assets.join("0a1b.asset/AssetData"), assets.clone()]);
+        assert_eq!(
+            dirs,
+            [
+                dir.clone(),
+                assets.join("0a1b.asset/AssetData"),
+                assets.clone()
+            ]
+        );
         let found = find_ui_font(&dirs, &["PingFang.ttc"], &['A'], Region::Hans).unwrap();
         assert_eq!(found.family, "Source Sans 3");
         assert!(find_ui_font(&dirs, &["Hidden.ttc"], &['A'], Region::Hans).is_none());
         // No file maps every needed character: the one mapping the most is used.
-        let found = find_ui_font(&dirs, &["sub/good.ttf", "PingFang.ttc"], &['A', '页'], Region::Hans).unwrap();
+        let found = find_ui_font(
+            &dirs,
+            &["sub/good.ttf", "PingFang.ttc"],
+            &['A', '页'],
+            Region::Hans,
+        )
+        .unwrap();
         assert_eq!(found.family, "Source Sans 3");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -434,20 +597,47 @@ mod tests {
         let sans = crate::bundled()[0];
         let mut hvgl = sans.to_vec();
         let tables = u16::from_be_bytes([hvgl[4], hvgl[5]]) as usize;
-        let glyf = (0..tables).map(|r| 12 + r * 16).find(|&at| &hvgl[at..at + 4] == b"glyf").unwrap();
+        let glyf = (0..tables)
+            .map(|r| 12 + r * 16)
+            .find(|&at| &hvgl[at..at + 4] == b"glyf")
+            .unwrap();
         hvgl[glyf..glyf + 4].copy_from_slice(b"hvgl");
-        assert!(skrifa::FontRef::new(&hvgl).unwrap().charmap().map('A').is_some());
+        assert!(
+            skrifa::FontRef::new(&hvgl)
+                .unwrap()
+                .charmap()
+                .map('A')
+                .is_some()
+        );
         assert!(pick_face(&hvgl, &['A'], Region::Hans).is_none());
-        assert_eq!(pick_face(sans, &['A'], Region::Hans), Some((0, "Source Sans 3".to_string(), 1)));
+        assert_eq!(
+            pick_face(sans, &['A'], Region::Hans),
+            Some((0, "Source Sans 3".to_string(), 1))
+        );
         // `find_ui_font` uses the next file, and returns `None` when no other file is listed.
-        let dir = std::env::temp_dir().join(format!("wc-uifallback-outlines-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("wc-uifallback-outlines-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("hvgl.ttf"), &hvgl).unwrap();
         std::fs::write(dir.join("glyf.ttf"), sans).unwrap();
-        let found = find_ui_font(std::slice::from_ref(&dir), &["hvgl.ttf", "glyf.ttf"], &['A'], Region::Hans).unwrap();
+        let found = find_ui_font(
+            std::slice::from_ref(&dir),
+            &["hvgl.ttf", "glyf.ttf"],
+            &['A'],
+            Region::Hans,
+        )
+        .unwrap();
         assert!(found.bytes == sans);
-        assert!(find_ui_font(std::slice::from_ref(&dir), &["hvgl.ttf"], &['A'], Region::Hans).is_none());
+        assert!(
+            find_ui_font(
+                std::slice::from_ref(&dir),
+                &["hvgl.ttf"],
+                &['A'],
+                Region::Hans
+            )
+            .is_none()
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1,6 +1,7 @@
 use super::{
-    Arc, Blocks, ContentTypes, DocxError, El, MAX_FONT_NAME, MAX_HF_DEPTH, MAX_PARTS, MAX_TABLE_FONTS, MAX_VBA_RELATED, PartKind, Reader, Rels,
-    Revision, RevisionKind, Rgb, StoryCtx, VBA_PROJECT_PART, VBA_RELATED, props, shape_style,
+    Arc, Blocks, ContentTypes, DocxError, El, MAX_FONT_NAME, MAX_HF_DEPTH, MAX_PARTS,
+    MAX_TABLE_FONTS, MAX_VBA_RELATED, PartKind, Reader, Rels, Revision, RevisionKind, Rgb,
+    StoryCtx, VBA_PROJECT_PART, VBA_RELATED, props,
 };
 
 impl Reader<'_> {
@@ -9,7 +10,9 @@ impl Reader<'_> {
     /// itself and missing targets are skipped (logged); at most [`MAX_VBA_RELATED`] are kept.
     pub(super) fn read_vba_related(&mut self, project: &str) {
         let pkg = self.pkg;
-        let types = self.content_types.get_or_insert_with(|| ContentTypes::read(pkg));
+        let types = self
+            .content_types
+            .get_or_insert_with(|| ContentTypes::read(pkg));
         let mut manifest = String::new();
         let mut kept = 0usize;
         for rel in self.pkg.rels(project).list.iter().filter(|r| !r.external) {
@@ -17,7 +20,9 @@ impl Reader<'_> {
             // stores as `word/x`.
             let target = rel.target.as_str();
             let path = match (target.get(..5), target.get(5..)) {
-                (Some(dir), Some(rest)) if dir.eq_ignore_ascii_case("word/") => format!("word/{rest}"),
+                (Some(dir), Some(rest)) if dir.eq_ignore_ascii_case("word/") => {
+                    format!("word/{rest}")
+                }
                 _ => target.to_string(),
             };
             let path = path.as_str();
@@ -26,31 +31,44 @@ impl Reader<'_> {
                 && !path.to_ascii_lowercase().ends_with(".rels")
                 && !path.eq_ignore_ascii_case(project)
                 && !path.eq_ignore_ascii_case(VBA_PROJECT_PART)
-                && ![rel.kind.as_str(), path, ct].iter().any(|f| f.is_empty() || f.contains(['\t', '\r', '\n']));
+                && ![rel.kind.as_str(), path, ct]
+                    .iter()
+                    .any(|f| f.is_empty() || f.contains(['\t', '\r', '\n']));
             if !usable {
                 log::warn!("docx: not carrying VBA-related part {path:?}");
                 continue;
             }
             let Some(bytes) = self.pkg.get_shared(path) else {
-                log::warn!("docx: VBA-related part {path} is missing; keeping the project without it");
+                log::warn!(
+                    "docx: VBA-related part {path} is missing; keeping the project without it"
+                );
                 continue;
             };
             if kept >= MAX_VBA_RELATED {
-                log::warn!("docx: more than {MAX_VBA_RELATED} VBA-related parts; the rest are dropped");
+                log::warn!(
+                    "docx: more than {MAX_VBA_RELATED} VBA-related parts; the rest are dropped"
+                );
                 break;
             }
             kept += 1;
             manifest.push_str(&format!("{}\t{path}\t{ct}\n", rel.kind));
-            self.doc.passthrough.entry(path.to_string()).or_insert_with(|| bytes.clone());
+            self.doc
+                .passthrough
+                .entry(path.to_string())
+                .or_insert_with(|| bytes.clone());
         }
         if !manifest.is_empty() {
-            self.doc.passthrough.insert(VBA_RELATED.into(), Arc::new(manifest.into_bytes()));
+            self.doc
+                .passthrough
+                .insert(VBA_RELATED.into(), Arc::new(manifest.into_bytes()));
         }
     }
 
     /// The fonts the font table classes as roman (`w:font/w:family w:val="roman"`).
     pub(super) fn read_font_families(&mut self, path: &str) {
-        let Ok(Some(table)) = self.xml(path) else { return };
+        let Ok(Some(table)) = self.xml(path) else {
+            return;
+        };
         self.doc.settings.roman_fonts = table
             .children("w:font")
             .filter(|f| f.child("w:family").and_then(|v| v.attr("w:val")) == Some("roman"))
@@ -69,9 +87,24 @@ impl Reader<'_> {
         self.revision_named(kind, e, None)
     }
 
-    pub(super) fn revision_named(&mut self, kind: RevisionKind, e: &El, move_name: Option<String>) -> u32 {
-        let author = e.attr("w:author").unwrap_or("").chars().take(256).collect::<String>();
-        let date = e.attr("w:date").unwrap_or("").chars().take(64).collect::<String>();
+    pub(super) fn revision_named(
+        &mut self,
+        kind: RevisionKind,
+        e: &El,
+        move_name: Option<String>,
+    ) -> u32 {
+        let author = e
+            .attr("w:author")
+            .unwrap_or("")
+            .chars()
+            .take(256)
+            .collect::<String>();
+        let date = e
+            .attr("w:date")
+            .unwrap_or("")
+            .chars()
+            .take(64)
+            .collect::<String>();
         let k = match kind {
             RevisionKind::Insert => 0,
             RevisionKind::Delete => 1,
@@ -81,15 +114,22 @@ impl Reader<'_> {
         if let Some(i) = self.revs.get(&key) {
             return *i;
         }
-        let i = self.doc.revisions.len() as u32;
-        self.doc.revisions.push(Revision { kind, author, date, move_name, tag: None });
+        let i = self.doc.add_revision(Revision {
+            kind,
+            author,
+            date,
+            move_name,
+            tag: None,
+        });
         self.revs.insert(key, i);
         i
     }
 
     /// EasyWriter engine-fidelity-4: the target of an external relationship (a linked picture's file), as written.
     pub fn link_for(rels: &Rels, id: &str) -> Option<String> {
-        rels.by_id(id).filter(|r| r.external && !r.target.is_empty()).map(|r| r.target.chars().take(2048).collect())
+        rels.by_id(id)
+            .filter(|r| r.external && !r.target.is_empty())
+            .map(|r| r.target.chars().take(2048).collect())
     }
 
     /// Media key for an image relationship (loads the bytes once).
@@ -98,13 +138,27 @@ impl Reader<'_> {
         if rel.external {
             return None;
         }
-        if let Some(k) = self.media_by_path.get(&rel.target) {
+        self.media_at(&rel.target)
+    }
+
+    /// The media key of the picture at package path `target`, the bytes taken into the document's media once.
+    pub fn media_at(&mut self, target: &str) -> Option<String> {
+        if let Some(k) = self.media_by_path.get(target) {
             return Some(k.clone());
         }
-        let bytes = self.pkg.get_shared(&rel.target)?;
-        let base: String =
-            rel.target.rsplit('/').next().unwrap_or("image").chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')).collect();
-        let base = if base.is_empty() || base.starts_with('.') { format!("image{base}") } else { base };
+        let bytes = self.pkg.get_shared(target)?;
+        let base: String = target
+            .rsplit('/')
+            .next()
+            .unwrap_or("image")
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+            .collect();
+        let base = if base.is_empty() || base.starts_with('.') {
+            format!("image{base}")
+        } else {
+            base
+        };
         let mut key = base.clone();
         let mut n = 1;
         while self.doc.media.contains_key(&key) {
@@ -115,7 +169,7 @@ impl Reader<'_> {
             };
         }
         self.doc.media.insert(key.clone(), bytes.clone());
-        self.media_by_path.insert(rel.target.clone(), key.clone());
+        self.media_by_path.insert(target.to_string(), key.clone());
         Some(key)
     }
 
@@ -137,7 +191,11 @@ impl Reader<'_> {
             return None;
         }
         // Reserve the id first so a (malformed) self-reference can't recurse.
-        let kind = if footer { PartKind::Footer } else { PartKind::Header };
+        let kind = if footer {
+            PartKind::Footer
+        } else {
+            PartKind::Header
+        };
         let id = self.doc.add_part(kind, Blocks::new());
         self.hf_by_path.insert(path.to_string(), id);
         let root = match self.xml(path) {
@@ -162,57 +220,36 @@ impl Reader<'_> {
 
     pub(super) fn read_theme(&mut self, path: &str) {
         let Ok(Some(t)) = self.xml(path) else { return };
-        if let Some(n) = t.attr("name").filter(|n| !n.is_empty()) {
-            self.doc.settings.theme_name = n.to_string();
+        let theme = crate::drawingml::theme_of(&t);
+        if let Some(n) = theme.name {
+            self.doc.settings.theme_name = n;
         }
-        let Some(el) = t.child("a:themeElements") else { return };
-        if let Some(cs) = el.child("a:clrScheme") {
-            let names = ["dk1", "lt1", "dk2", "lt2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink"];
+        let Some(el) = theme.elements else { return };
+        if let Some(slots) = el.colors {
             let mut colors = self.doc.settings.theme_colors.clone();
             colors.resize(12, Rgb::BLACK);
-            for (i, n) in names.iter().enumerate() {
-                let Some(c) = cs.child(&format!("a:{n}")) else { continue };
-                let rgb = c
-                    .child("a:srgbClr")
-                    .and_then(|x| x.attr("val"))
-                    .and_then(Rgb::parse)
-                    .or_else(|| c.child("a:sysClr").and_then(|x| x.attr("lastClr")).and_then(Rgb::parse));
-                if let (Some(rgb), Some(slot)) = (rgb, colors.get_mut(i)) {
-                    *slot = rgb;
+            for (slot, c) in colors.iter_mut().zip(slots) {
+                if let Some(c) = c {
+                    *slot = c;
                 }
             }
             self.pc.theme_colors = colors.clone();
             self.doc.settings.theme_colors = colors;
         }
-        self.theme_fills = shape_style::ThemeFills::read(el.child("a:fmtScheme"));
-        if let Some(fs) = el.child("a:fontScheme") {
-            let face =
-                |n: &str| fs.child(n).and_then(|f| f.child("a:latin")).and_then(|l| l.attr("typeface")).filter(|t| !t.is_empty()).map(str::to_string);
-            if let Some(f) = face("a:majorFont") {
+        self.theme_fills = el.fills;
+        if let Some(fs) = el.fonts {
+            if let Some(f) = fs.major.latin {
                 self.doc.settings.major_font = f;
             }
-            if let Some(f) = face("a:minorFont") {
+            if let Some(f) = fs.minor.latin {
                 self.doc.settings.minor_font = f;
             }
-            let cs = |n: &str| fs.child(n).and_then(|f| f.child("a:cs")).and_then(|c| c.attr("typeface")).unwrap_or_default().to_string();
-            self.pc.major_cs = cs("a:majorFont");
-            self.pc.minor_cs = cs("a:minorFont");
-            let ea = |n: &str| fs.child(n).and_then(|f| f.child("a:ea")).and_then(|c| c.attr("typeface")).unwrap_or_default().to_string();
-            self.pc.major_ea = ea("a:majorFont");
-            self.pc.minor_ea = ea("a:minorFont");
-            // Per-script fonts (`a:font script="Arab"`); Office's themes list about 30.
-            let scripts = |n: &str| -> Vec<(String, String)> {
-                let Some(f) = fs.child(n) else { return Vec::new() };
-                f.els()
-                    .filter(|e| e.name == "a:font")
-                    .filter_map(|e| Some((e.attr("script")?, e.attr("typeface")?)))
-                    .filter(|(s, t)| s.len() <= 8 && !t.is_empty() && t.len() < 256)
-                    .take(256)
-                    .map(|(s, t)| (s.to_string(), t.to_string()))
-                    .collect()
-            };
-            self.pc.major_scripts = scripts("a:majorFont");
-            self.pc.minor_scripts = scripts("a:minorFont");
+            self.pc.major_cs = fs.major.cs;
+            self.pc.minor_cs = fs.minor.cs;
+            self.pc.major_ea = fs.major.ea;
+            self.pc.minor_ea = fs.minor.ea;
+            self.pc.major_scripts = fs.major.scripts;
+            self.pc.minor_scripts = fs.minor.scripts;
         }
         self.pc.major_font = self.doc.settings.major_font.clone();
         self.pc.minor_font = self.doc.settings.minor_font.clone();
@@ -222,10 +259,22 @@ impl Reader<'_> {
     /// `w:settings/w:clrSchemeMapping`: which scheme colour text1, background1… stand for. Also
     /// `w:themeFontLang/@w:bidi`, the language whose script picks the `…Bidi` theme fonts.
     pub(super) fn read_color_mapping(&mut self, path: &str) {
-        let Ok(Some(root)) = self.xml(path) else { return };
-        self.pc.bidi_script = root.child("w:themeFontLang").and_then(|l| l.attr("w:bidi")).filter(|v| !v.trim().is_empty()).map(props::lang_script);
-        self.pc.ea_script = root.child("w:themeFontLang").and_then(|l| l.attr("w:eastAsia")).filter(|v| !v.trim().is_empty()).map(props::lang_script);
-        let Some(m) = root.child("w:clrSchemeMapping") else { return };
+        let Ok(Some(root)) = self.xml(path) else {
+            return;
+        };
+        self.pc.bidi_script = root
+            .child("w:themeFontLang")
+            .and_then(|l| l.attr("w:bidi"))
+            .filter(|v| !v.trim().is_empty())
+            .map(props::lang_script);
+        self.pc.ea_script = root
+            .child("w:themeFontLang")
+            .and_then(|l| l.attr("w:eastAsia"))
+            .filter(|v| !v.trim().is_empty())
+            .map(props::lang_script);
+        let Some(m) = root.child("w:clrSchemeMapping") else {
+            return;
+        };
         let names = [
             "dark1",
             "light1",

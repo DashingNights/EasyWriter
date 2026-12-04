@@ -5,7 +5,12 @@ use crate::*;
 
 fn lay(margin: f32) -> DocLayout {
     let d = Document::from_text("Text.");
-    let opts = LayoutOptions { view: ViewMode::Web, web_width: 2000.0, web_margin: margin, ..Default::default() };
+    let opts = LayoutOptions {
+        view: ViewMode::Web,
+        web_width: 2000.0,
+        web_margin: margin,
+        ..Default::default()
+    };
     layout(&d, &mut LayoutCache::new(), &opts)
 }
 
@@ -14,15 +19,29 @@ fn first(l: &DocLayout) -> (f32, f32, f32) {
     l.pages[0]
         .items
         .iter()
-        .find_map(|it| if let Placed::Lines { x, y, para, l0, .. } = it { Some((*x, *y, para.lines[*l0].height)) } else { None })
+        .find_map(|it| {
+            if let Placed::Lines { x, y, para, l0, .. } = it {
+                Some((*x, *y, para.lines[*l0].height))
+            } else {
+                None
+            }
+        })
         .expect("a line")
 }
 
 #[test]
 fn the_web_view_leaves_the_margin_the_view_asks_for() {
-    assert_eq!((LayoutOptions::default().web_margin, WEB_MARGIN), (18.0, 18.0), "Word's Web Layout margin");
+    assert_eq!(
+        (LayoutOptions::default().web_margin, WEB_MARGIN),
+        (18.0, 18.0),
+        "Word's Web Layout margin"
+    );
     let (x, y, _) = first(&lay(WEB_MARGIN));
-    assert_eq!((x, y), (18.0, 18.0), "the text starts a margin in, from the top too");
+    assert_eq!(
+        (x, y),
+        (18.0, 18.0),
+        "the text starts a margin in, from the top too"
+    );
     let wide = lay(40.0);
     let (x, y, h) = first(&wide);
     assert_eq!((x, y), (40.0, 40.0), "a wider margin moves the text in");

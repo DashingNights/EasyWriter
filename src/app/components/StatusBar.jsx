@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { cn } from 'cn';
 import { SpellCheck } from 'lucide-react';
-import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Combobox } from '@/components/ui/combobox';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -10,7 +9,6 @@ import { openSettings, refocusEditor, saveSettings, setZoom } from '../actions.j
 import { SuggestionsSlot } from '../../suggest/Review.jsx';
 import { Slot } from '../../integrations/ui.js';
 import { activeSurface } from '../../tooling/surface.js';
-import { on } from '../commands.js';
 import { getState, useStore } from '../store.js';
 import { Tip } from './Tip.jsx';
 
@@ -25,14 +23,10 @@ export function toggleSpellCheck() {
 }
 
 /** The agents slot (SPEC §8): empty while nothing is connected; "Agent: <name>" (two or more: "Agents: N") with a popover
- * listing each connection {name, since} and its Disconnect. Connects and disconnects show a toast. */
+ * listing each connection {name, since} and its Disconnect. */
 function Agents() {
   // The in-app assistant's own turn is not shown here (the chat panel shows it): only outside agents are news.
   const connections = useStore((s) => s.agent.connections).filter((c) => c.name !== 'assistant');
-  useEffect(() => {
-    const offs = [on('agent.connected', ({ name }) => toast(`${name} connected`)), on('agent.disconnected', ({ name }) => toast(`${name} disconnected`))];
-    return () => offs.forEach((off) => off());
-  }, []);
   if (!connections.length) return null;
   return (
     <Popover>

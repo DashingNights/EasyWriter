@@ -1,5 +1,8 @@
 use super::format::fmt;
-use super::{Border, BorderStyle, Borders, CmdError, CmdResult, ParaProps, Rgb, Session, TabAlign, TabLeader, TabStop, Value, p, sel_result};
+use super::{
+    Border, BorderStyle, Borders, CmdError, CmdResult, ParaProps, Rgb, Session, TabAlign,
+    TabLeader, TabStop, Value, p, sel_result,
+};
 
 /// Most tab stops a paragraph keeps.
 const MAX_TABS: usize = 64;
@@ -8,13 +11,21 @@ const MAX_TABS: usize = 64;
 /// one step. Clearing a stop the paragraph style defines records a clear stop over it.
 pub(super) fn tabs(s: &mut Session, v: &Value) -> CmdResult {
     let stops = |k: &str| -> Result<Option<Vec<TabStop>>, CmdError> {
-        let Some(x) = v.get(k).filter(|x| !x.is_null()) else { return Ok(None) };
-        let list: Vec<TabStop> = serde_json::from_value(x.clone()).map_err(|e| CmdError::Params(format!("`{k}`: {e}")))?;
+        let Some(x) = v.get(k).filter(|x| !x.is_null()) else {
+            return Ok(None);
+        };
+        let list: Vec<TabStop> = serde_json::from_value(x.clone())
+            .map_err(|e| CmdError::Params(format!("`{k}`: {e}")))?;
         if list.len() > MAX_TABS {
             return Err(CmdError::Params(format!("at most {MAX_TABS} tab stops")));
         }
-        if list.iter().any(|t| !t.pos.is_finite() || t.pos.abs() > 1584.0) {
-            return Err(CmdError::Params("tab positions are points within ±1584".into()));
+        if list
+            .iter()
+            .any(|t| !t.pos.is_finite() || t.pos.abs() > 1584.0)
+        {
+            return Err(CmdError::Params(
+                "tab positions are points within ±1584".into(),
+            ));
         }
         Ok(Some(list))
     };
@@ -23,9 +34,12 @@ pub(super) fn tabs(s: &mut Session, v: &Value) -> CmdResult {
     let clear: Vec<f32> = match v.get("clear").filter(|x| !x.is_null()) {
         None => Vec::new(),
         Some(x) => {
-            let list: Vec<f32> = serde_json::from_value(x.clone()).map_err(|e| CmdError::Params(format!("`clear`: {e}")))?;
+            let list: Vec<f32> = serde_json::from_value(x.clone())
+                .map_err(|e| CmdError::Params(format!("`clear`: {e}")))?;
             if list.len() > MAX_TABS || list.iter().any(|p| !p.is_finite()) {
-                return Err(CmdError::Params(format!("`clear` is at most {MAX_TABS} positions in points")));
+                return Err(CmdError::Params(format!(
+                    "`clear` is at most {MAX_TABS} positions in points"
+                )));
             }
             list
         }
@@ -41,12 +55,23 @@ pub(super) fn tabs(s: &mut Session, v: &Value) -> CmdResult {
     let near = |a: f32, b: f32| (a - b).abs() < ew_doc::props::TAB_POS_EPS;
     fmt(s, &|p| {
         // The stops the paragraph inherits from its style.
-        let inherited = styles.resolve_para(&ParaProps { tabs: None, ..p.clone() }).tabs;
-        let mut list = replace.clone().unwrap_or_else(|| p.tabs.clone().unwrap_or_default());
+        let inherited = styles
+            .resolve_para(&ParaProps {
+                tabs: None,
+                ..p.clone()
+            })
+            .tabs;
+        let mut list = replace
+            .clone()
+            .unwrap_or_else(|| p.tabs.clone().unwrap_or_default());
         let clear_at = |list: &mut Vec<TabStop>, pos: f32| {
             list.retain(|t| !near(t.pos, pos));
             if inherited.iter().any(|t| near(t.pos, pos)) {
-                list.push(TabStop { pos, align: TabAlign::Clear, leader: TabLeader::None });
+                list.push(TabStop {
+                    pos,
+                    align: TabAlign::Clear,
+                    leader: TabLeader::None,
+                });
             }
         };
         if clear_all {
@@ -70,14 +95,23 @@ pub(super) fn tabs(s: &mut Session, v: &Value) -> CmdResult {
 
 /// A `sides` object: exactly the sides it names, each `{"style", "width", "color"}`.
 pub fn border_sides(v: &Value, space_tb: f32, space_lr: f32) -> Result<Borders, CmdError> {
-    let obj = v.as_object().ok_or_else(|| CmdError::Params("`sides` is an object".into()))?;
+    let obj = v
+        .as_object()
+        .ok_or_else(|| CmdError::Params("`sides` is an object".into()))?;
     let side = |k: &str, space: f32| -> Option<Border> {
         let x = obj.get(k).filter(|x| x.is_object())?;
-        let style = p::str(x, "style").map(BorderStyle::from_ooxml).unwrap_or(BorderStyle::Single);
+        let style = p::str(x, "style")
+            .map(BorderStyle::from_ooxml)
+            .unwrap_or(BorderStyle::Single);
         let width = p::f32(x, "width").unwrap_or(0.5).clamp(0.25, 6.0);
         // Borders and Shading's Options give each side its distance from the text (Word's 0 to 31 points).
         let space = p::f32(x, "space").map_or(space, |d| d.clamp(0.0, 31.0));
-        Some(Border { style, width, color: p::str(x, "color").and_then(Rgb::parse), space })
+        Some(Border {
+            style,
+            width,
+            color: p::str(x, "color").and_then(Rgb::parse),
+            space,
+        })
     };
     Ok(Borders {
         top: side("top", space_tb),
@@ -98,11 +132,27 @@ pub(super) fn borders(s: &mut Session, v: &Value) -> CmdResult {
     let kind = p::str(v, "kind").unwrap_or("bottom");
     let width = p::f32(v, "width").unwrap_or(0.5).clamp(0.25, 6.0);
     let color = p::str(v, "color").and_then(Rgb::parse);
-    let style = p::str(v, "style").map(BorderStyle::from_ooxml).unwrap_or(BorderStyle::Single);
-    let b = Border { style, width, color, space: if kind == "left" || kind == "right" { 4.0 } else { 1.0 } };
+    let style = p::str(v, "style")
+        .map(BorderStyle::from_ooxml)
+        .unwrap_or(BorderStyle::Single);
+    let b = Border {
+        style,
+        width,
+        color,
+        space: if kind == "left" || kind == "right" {
+            4.0
+        } else {
+            1.0
+        },
+    };
     if kind == "horizontalLine" {
         // A paragraph with a bottom border, like Word's Horizontal Line.
-        return fmt(s, &|p| p.borders = Some(Borders { bottom: Some(Border { width: 1.5, ..b }), ..Default::default() }));
+        return fmt(s, &|p| {
+            p.borders = Some(Borders {
+                bottom: Some(Border { width: 1.5, ..b }),
+                ..Default::default()
+            })
+        });
     }
     fmt(s, &|p| {
         let mut cur = p.borders.unwrap_or_default();
@@ -116,12 +166,40 @@ pub(super) fn borders(s: &mut Session, v: &Value) -> CmdResult {
                 cur.right = Some(b);
             }
             "inside" => cur.between = Some(b),
-            "top" => cur.top = if cur.top.is_some_and(|x| x.is_visible()) { None } else { Some(b) },
-            "bottom" => cur.bottom = if cur.bottom.is_some_and(|x| x.is_visible()) { None } else { Some(b) },
-            "left" => cur.left = if cur.left.is_some_and(|x| x.is_visible()) { None } else { Some(b) },
-            "right" => cur.right = if cur.right.is_some_and(|x| x.is_visible()) { None } else { Some(b) },
+            "top" => {
+                cur.top = if cur.top.is_some_and(|x| x.is_visible()) {
+                    None
+                } else {
+                    Some(b)
+                }
+            }
+            "bottom" => {
+                cur.bottom = if cur.bottom.is_some_and(|x| x.is_visible()) {
+                    None
+                } else {
+                    Some(b)
+                }
+            }
+            "left" => {
+                cur.left = if cur.left.is_some_and(|x| x.is_visible()) {
+                    None
+                } else {
+                    Some(b)
+                }
+            }
+            "right" => {
+                cur.right = if cur.right.is_some_and(|x| x.is_visible()) {
+                    None
+                } else {
+                    Some(b)
+                }
+            }
             _ => {}
         }
-        p.borders = if cur.any_visible() { Some(cur) } else { Some(Borders::default()) };
+        p.borders = if cur.any_visible() {
+            Some(cur)
+        } else {
+            Some(Borders::default())
+        };
     })
 }

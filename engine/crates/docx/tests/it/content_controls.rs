@@ -14,8 +14,12 @@ const ROOT_RELS: &str = r#"<Relationships xmlns="http://schemas.openxmlformats.o
 fn package(body: &str) -> Vec<u8> {
     let doc = format!(r#"<w:document {NS}><w:body>{body}</w:body></w:document>"#);
     let mut zw = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    for (name, bytes) in [("_rels/.rels", ROOT_RELS.as_bytes()), ("word/document.xml", doc.as_bytes())] {
-        zw.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+    for (name, bytes) in [
+        ("_rels/.rels", ROOT_RELS.as_bytes()),
+        ("word/document.xml", doc.as_bytes()),
+    ] {
+        zw.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
         zw.write_all(bytes).unwrap();
     }
     zw.finish().unwrap().into_inner()
@@ -38,12 +42,19 @@ fn cell(text: &str) -> String {
 fn form() -> Vec<u8> {
     let block = sdt(
         r#"<w:rPr><w:b/></w:rPr><w:alias w:val="Intro"/><w:tag w:val="intro"/><w:id w:val="-1201"/><w:lock w:val="sdtLocked"/><w:placeholder><w:docPart w:val="DefaultPlaceholder_1"/></w:placeholder><w:showingPlcHdr/><w15:appearance w15:val="tags"/>"#,
-        &format!("{}{}", p(&t("Write the introduction.")), p(&t("Second paragraph"))),
+        &format!(
+            "{}{}",
+            p(&t("Write the introduction.")),
+            p(&t("Second paragraph"))
+        ),
     );
     let inline = p(&format!(
         "{}{}{}{}{}{}",
         t("Name: "),
-        sdt(r#"<w:alias w:val="Name"/><w:id w:val="7"/><w:text w:multiLine="1"/>"#, &t("Ada")),
+        sdt(
+            r#"<w:alias w:val="Name"/><w:id w:val="7"/><w:text w:multiLine="1"/>"#,
+            &t("Ada")
+        ),
         t(" Agree: "),
         sdt(
             r#"<w:id w:val="8"/><w14:checkbox><w14:checked w14:val="1"/><w14:checkedState w14:val="2612" w14:font="Symbola"/><w14:uncheckedState w14:val="2610" w14:font="Symbola"/></w14:checkbox>"#,
@@ -61,9 +72,16 @@ fn form() -> Vec<u8> {
     // A combo box holding a nested rich text control.
     let nested = p(&sdt(
         r#"<w:id w:val="11"/><w:comboBox><w:listItem w:displayText="One" w:value="1"/></w:comboBox>"#,
-        &format!("{}{}", t("Pick "), sdt(r#"<w:id w:val="12"/><w:richText/>"#, &t("inner"))),
+        &format!(
+            "{}{}",
+            t("Pick "),
+            sdt(r#"<w:id w:val="12"/><w:richText/>"#, &t("inner"))
+        ),
     ));
-    let gallery = sdt(r#"<w:id w:val="13"/><w:docPartObj><w:docPartGallery w:val="Cover Pages"/><w:docPartUnique/></w:docPartObj>"#, &p(&t("Cover")));
+    let gallery = sdt(
+        r#"<w:id w:val="13"/><w:docPartObj><w:docPartGallery w:val="Cover Pages"/><w:docPartUnique/></w:docPartObj>"#,
+        &p(&t("Cover")),
+    );
     // A repeating section around table rows, each row an item; a control around one cell; a
     // picture control holding nothing but a paragraph mark's worth of text.
     let row = |a: &str, b: &str| format!("<w:tr>{}{}</w:tr>", cell(a), cell(b));
@@ -73,10 +91,17 @@ fn form() -> Vec<u8> {
             r#"<w:id w:val="20"/><w15:repeatingSection><w15:sectionTitle w:val="Items"/></w15:repeatingSection>"#,
             &format!(
                 "{}{}",
-                sdt(r#"<w:id w:val="21"/><w15:repeatingSectionItem/>"#, &row("x", "y")),
+                sdt(
+                    r#"<w:id w:val="21"/><w15:repeatingSectionItem/>"#,
+                    &row("x", "y")
+                ),
                 sdt(
                     r#"<w:id w:val="22"/><w15:repeatingSectionItem/>"#,
-                    &format!("<w:tr>{}{}</w:tr>", cell("z"), sdt(r#"<w:id w:val="23"/><w:picture/>"#, &cell("pic")))
+                    &format!(
+                        "<w:tr>{}{}</w:tr>",
+                        cell("z"),
+                        sdt(r#"<w:id w:val="23"/><w:picture/>"#, &cell("pic"))
+                    )
                 )
             )
         )
@@ -84,9 +109,15 @@ fn form() -> Vec<u8> {
     // A block control whose content is a table.
     let around_table = sdt(
         r#"<w:id w:val="30"/><w:tag w:val="grid"/>"#,
-        &format!("<w:tbl><w:tblGrid><w:gridCol w:w=\"2000\"/></w:tblGrid>{}</w:tbl>", format_args!("<w:tr>{}</w:tr>", cell("t"))),
+        &format!(
+            "<w:tbl><w:tblGrid><w:gridCol w:w=\"2000\"/></w:tblGrid>{}</w:tbl>",
+            format_args!("<w:tr>{}</w:tr>", cell("t"))
+        ),
     );
-    package(&format!("{block}{inline}{nested}{gallery}{table}{around_table}{}", p(&t("End"))))
+    package(&format!(
+        "{block}{inline}{nested}{gallery}{table}{around_table}{}",
+        p(&t("End"))
+    ))
 }
 
 fn document_xml(docx: &[u8]) -> String {
@@ -103,7 +134,10 @@ fn controls(d: &Document) -> Vec<ContentControl> {
 }
 
 fn by_id(d: &Document, id: i64) -> ContentControl {
-    controls(d).into_iter().find(|c| c.id == Some(id)).unwrap_or_else(|| panic!("control {id}"))
+    controls(d)
+        .into_iter()
+        .find(|c| c.id == Some(id))
+        .unwrap_or_else(|| panic!("control {id}"))
 }
 
 #[test]
@@ -115,16 +149,28 @@ fn every_kind_reads_with_its_properties() {
 }
 
 fn assert_intro_control(d: &Document) {
-    let intro = controls(d).into_iter().find(|c| c.title == "Intro").unwrap();
+    let intro = controls(d)
+        .into_iter()
+        .find(|c| c.title == "Intro")
+        .unwrap();
     assert!(intro.block && intro.showing_placeholder);
-    assert_eq!((intro.tag.as_str(), intro.id, intro.lock), ("intro", Some(-1201), ControlLock::SdtLocked));
+    assert_eq!(
+        (intro.tag.as_str(), intro.id, intro.lock),
+        ("intro", Some(-1201), ControlLock::SdtLocked)
+    );
     assert_eq!(intro.placeholder, "DefaultPlaceholder_1");
     assert_eq!(intro.placeholder_text, "Write the introduction.");
     assert!(intro.rpr_xml.contains("w:b"));
-    assert_eq!(intro.extra, vec![r#"<w15:appearance w15:val="tags"/>"#.to_string()]);
+    assert_eq!(
+        intro.extra,
+        vec![r#"<w15:appearance w15:val="tags"/>"#.to_string()]
+    );
     let ranges = d.control_ranges(StoryRef::Body);
     let r = ranges.iter().find(|r| r.control.title == "Intro").unwrap();
-    assert_eq!(d.control_text(r), "Write the introduction.\nSecond paragraph");
+    assert_eq!(
+        d.control_text(r),
+        "Write the introduction.\nSecond paragraph"
+    );
 }
 
 fn assert_control_kinds(d: &Document) {
@@ -138,7 +184,16 @@ fn assert_control_kinds(d: &Document) {
     assert_eq!(
         dd.kind,
         ControlKind::DropDown {
-            items: vec![ListItem { display: "Alpha".into(), value: "a".into() }, ListItem { display: "Beta".into(), value: "b".into() }],
+            items: vec![
+                ListItem {
+                    display: "Alpha".into(),
+                    value: "a".into()
+                },
+                ListItem {
+                    display: "Beta".into(),
+                    value: "b".into()
+                }
+            ],
             last_value: "b".into()
         }
     );
@@ -147,8 +202,12 @@ fn assert_control_kinds(d: &Document) {
     );
     assert_eq!(by_id(d, 10).extra.len(), 1, "data binding kept");
     assert_eq!(by_id(d, 12).kind, ControlKind::RichText);
-    assert!(matches!(by_id(d, 13).kind, ControlKind::Gallery { list: false, ref gallery, unique: true, .. } if gallery == "Cover Pages"));
-    assert!(matches!(by_id(d, 20).kind, ControlKind::RepeatingSection { ref title, .. } if title == "Items"));
+    assert!(
+        matches!(by_id(d, 13).kind, ControlKind::Gallery { list: false, ref gallery, unique: true, .. } if gallery == "Cover Pages")
+    );
+    assert!(
+        matches!(by_id(d, 20).kind, ControlKind::RepeatingSection { ref title, .. } if title == "Items")
+    );
     assert_eq!(by_id(d, 21).kind, ControlKind::RepeatingSectionItem);
     assert_eq!(by_id(d, 23).kind, ControlKind::Picture);
 }
@@ -158,13 +217,24 @@ fn assert_table_controls(d: &Document) {
     let tables: Vec<_> = d.body.iter().filter_map(|b| b.as_table()).collect();
     assert_eq!(tables.len(), 2);
     let rows = &tables[0].rows;
-    assert_eq!(rows[0].controls.open.iter().map(|c| c.id).collect::<Vec<_>>(), vec![Some(20), Some(21)]);
+    assert_eq!(
+        rows[0]
+            .controls
+            .open
+            .iter()
+            .map(|c| c.id)
+            .collect::<Vec<_>>(),
+        vec![Some(20), Some(21)]
+    );
     assert_eq!((rows[0].controls.close, rows[1].controls.close), (1, 2));
     assert_eq!(rows[1].cells[1].controls.open[0].id, Some(23));
     assert_eq!(tables[1].controls.open[0].tag, "grid");
     assert_eq!(tables[1].controls.close, 1);
     // The text reads as before.
-    assert!(d.plain_text(StoryRef::Body).contains("Name: Ada Agree: \u{2612}Beta11.10.2026"));
+    assert!(
+        d.plain_text(StoryRef::Body)
+            .contains("Name: Ada Agree: \u{2612}Beta11.10.2026")
+    );
 }
 
 #[test]
@@ -173,10 +243,21 @@ fn controls_round_trip() {
     let bytes = write(&d).unwrap();
     let back = read(&bytes).unwrap();
     assert_eq!(controls(&back), controls(&d));
-    assert_eq!(back.plain_text(StoryRef::Body), d.plain_text(StoryRef::Body));
+    assert_eq!(
+        back.plain_text(StoryRef::Body),
+        d.plain_text(StoryRef::Body)
+    );
     assert_eq!(back.body.len(), d.body.len());
-    let names: Vec<_> = back.control_ranges(StoryRef::Body).iter().map(|r| (r.control.id, r.start.path.clone(), r.end.path.clone())).collect();
-    let before: Vec<_> = d.control_ranges(StoryRef::Body).iter().map(|r| (r.control.id, r.start.path.clone(), r.end.path.clone())).collect();
+    let names: Vec<_> = back
+        .control_ranges(StoryRef::Body)
+        .iter()
+        .map(|r| (r.control.id, r.start.path.clone(), r.end.path.clone()))
+        .collect();
+    let before: Vec<_> = d
+        .control_ranges(StoryRef::Body)
+        .iter()
+        .map(|r| (r.control.id, r.start.path.clone(), r.end.path.clone()))
+        .collect();
     assert_eq!(names, before);
     // Written in schema order, with the extension elements the file had.
     let xml = document_xml(&bytes);
@@ -195,10 +276,24 @@ fn edited_documents_still_write_whole_controls() {
     // Merge the block control's first paragraph into the one before nothing: delete across the
     // start of the inline name control and the end of the block control.
     let ranges = d.control_ranges(StoryRef::Body);
-    let name = ranges.iter().find(|r| r.control.id == Some(7)).unwrap().clone();
-    let intro = ranges.iter().find(|r| r.control.title == "Intro").unwrap().clone();
-    let from = ew_doc::Pos { off: 3, ..intro.end.clone() };
-    let to = ew_doc::Pos { off: name.start.off + 4, ..name.start.clone() };
+    let name = ranges
+        .iter()
+        .find(|r| r.control.id == Some(7))
+        .unwrap()
+        .clone();
+    let intro = ranges
+        .iter()
+        .find(|r| r.control.title == "Intro")
+        .unwrap()
+        .clone();
+    let from = ew_doc::Pos {
+        off: 3,
+        ..intro.end.clone()
+    };
+    let to = ew_doc::Pos {
+        off: name.start.off + 4,
+        ..name.start.clone()
+    };
     d.delete_range(&from, &to).unwrap();
     // Both controls are still there, emptied where the deletion went through them.
     let after = d.control_ranges(StoryRef::Body);
@@ -207,7 +302,13 @@ fn edited_documents_still_write_whole_controls() {
     let back = read(&write(&d).unwrap()).unwrap();
     assert_eq!(controls(&back).len(), controls(&d).len());
     // An orphan marker (a table carrying an open that lost its table) is dropped on save.
-    if let Some(Block::Table(t)) = d.body.iter_mut().rev().find(|b| b.as_table().is_some()).map(std::sync::Arc::make_mut) {
+    if let Some(Block::Table(t)) = d
+        .body
+        .iter_mut()
+        .rev()
+        .find(|b| b.as_table().is_some())
+        .map(std::sync::Arc::make_mut)
+    {
         t.controls.close = 0;
     }
     assert!(d.has_unbalanced_controls());
@@ -247,14 +348,23 @@ fn a_controls_run_properties_are_read_and_kept() {
     let docx = package(&p(&format!(
         "{}{}",
         t("Name: "),
-        sdt(r#"<w:rPr><w:rStyle w:val="Eingabe"/><w:sz w:val="20"/></w:rPr><w:id w:val="11"/><w:showingPlcHdr/>"#, &t("Eingabe"))
+        sdt(
+            r#"<w:rPr><w:rStyle w:val="Eingabe"/><w:sz w:val="20"/></w:rPr><w:id w:val="11"/><w:showingPlcHdr/>"#,
+            &t("Eingabe")
+        )
     )));
     let d = read(&docx).unwrap();
     let c = by_id(&d, 11);
     let rp = c.run_props.expect("run properties read");
-    assert_eq!((rp.style.as_deref(), rp.size), (Some("Eingabe"), Some(10.0)));
+    assert_eq!(
+        (rp.style.as_deref(), rp.size),
+        (Some("Eingabe"), Some(10.0))
+    );
     let out = document_xml(&write(&d).unwrap());
-    assert!(out.contains(r#"<w:rPr><w:rStyle w:val="Eingabe"/><w:sz w:val="20"/></w:rPr>"#), "{out}");
+    assert!(
+        out.contains(r#"<w:rPr><w:rStyle w:val="Eingabe"/><w:sz w:val="20"/></w:rPr>"#),
+        "{out}"
+    );
 }
 
 /// Word's Table of Contents control (`w:docPartObj`, #2427) around a TOC the engine's
@@ -269,7 +379,13 @@ fn toc_gallery_around_a_free_form_toc_round_trips() {
         t("1")
     );
     let end = r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#;
-    let body = format!("<w:sdt>{pr}{}{}{}</w:sdtContent></w:sdt>{}", p(&t("Contents")), p(&field), p(end), p(&t("Chapter One")));
+    let body = format!(
+        "<w:sdt>{pr}{}{}{}</w:sdtContent></w:sdt>{}",
+        p(&t("Contents")),
+        p(&field),
+        p(end),
+        p(&t("Chapter One"))
+    );
     let mut bytes = package(&body);
     for pass in 0..2 {
         let d = read(&bytes).unwrap();
@@ -278,9 +394,15 @@ fn toc_gallery_around_a_free_form_toc_round_trips() {
         assert_eq!(xml.matches("<w:sdt>").count(), 1, "pass {pass}: {xml}");
         let open = xml.find(pr).unwrap_or_else(|| panic!("pass {pass}: {xml}"));
         let close = xml.find("</w:sdtContent></w:sdt>").unwrap();
-        let (contents, fend) = (xml.find(">Contents<").unwrap(), xml.find(r#"w:fldCharType="end""#).unwrap());
+        let (contents, fend) = (
+            xml.find(">Contents<").unwrap(),
+            xml.find(r#"w:fldCharType="end""#).unwrap(),
+        );
         assert!(open < contents && fend < close, "pass {pass}: {xml}");
-        assert!(close < xml.rfind(">Chapter One<").unwrap(), "the body paragraph stays outside: {xml}");
+        assert!(
+            close < xml.rfind(">Chapter One<").unwrap(),
+            "the body paragraph stays outside: {xml}"
+        );
     }
 }
 
@@ -289,7 +411,9 @@ fn toc_gallery_around_a_free_form_toc_round_trips() {
 /// field opens in the heading as References › Update Table expects.
 #[test]
 fn toc_gallery_around_the_engine_form_goes_to_the_toc() {
-    let style = |s: &str, inner: &str| format!(r#"<w:p><w:pPr><w:pStyle w:val="{s}"/></w:pPr>{inner}</w:p>"#);
+    let style = |s: &str, inner: &str| {
+        format!(r#"<w:p><w:pPr><w:pStyle w:val="{s}"/></w:pPr>{inner}</w:p>"#)
+    };
     let begin = r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> TOC \o "1-3" \h \z \u </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>"#;
     let end = r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#;
     let content = format!(
@@ -308,8 +432,14 @@ fn toc_gallery_around_the_engine_form_goes_to_the_toc() {
         bytes = write(&d).unwrap();
         let xml = document_xml(&bytes);
         assert_eq!(xml.matches("<w:sdt>").count(), 1, "pass {pass}: {xml}");
-        assert!(xml.contains(r#"<w:docPartGallery w:val="Table of Contents"/>"#), "pass {pass}: {xml}");
-        assert!(xml.find("</w:sdt>").unwrap() < xml.rfind(">Chapter One<").unwrap(), "pass {pass}: {xml}");
+        assert!(
+            xml.contains(r#"<w:docPartGallery w:val="Table of Contents"/>"#),
+            "pass {pass}: {xml}"
+        );
+        assert!(
+            xml.find("</w:sdt>").unwrap() < xml.rfind(">Chapter One<").unwrap(),
+            "pass {pass}: {xml}"
+        );
     }
 }
 
@@ -318,14 +448,20 @@ fn toc_gallery_around_the_engine_form_goes_to_the_toc() {
 /// already in a block control, so the outer one is kept as read rather than lost on save.
 #[test]
 fn toc_gallery_around_a_toc_whose_heading_is_in_a_block_control_round_trips() {
-    let style = |s: &str, inner: &str| format!(r#"<w:p><w:pPr><w:pStyle w:val="{s}"/></w:pPr>{inner}</w:p>"#);
+    let style = |s: &str, inner: &str| {
+        format!(r#"<w:p><w:pPr><w:pStyle w:val="{s}"/></w:pPr>{inner}</w:p>"#)
+    };
     let begin = r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> TOC \o "1-3" \h \z \u </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>"#;
     let end = r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#;
     let content = format!(
         "{}{}",
         sdt(
             r#"<w:id w:val="31"/><w:richText/>"#,
-            &format!("{}{}", style("TOCHeading", &t("Contents")), style("TOC1", &format!("{begin}{}", t("Chapter One\t1"))))
+            &format!(
+                "{}{}",
+                style("TOCHeading", &t("Contents")),
+                style("TOC1", &format!("{begin}{}", t("Chapter One\t1")))
+            )
         ),
         style("TOC2", &format!("{}{end}", t("Section\t2")))
     );
@@ -336,9 +472,18 @@ fn toc_gallery_around_a_toc_whose_heading_is_in_a_block_control_round_trips() {
         bytes = write(&d).unwrap();
         let xml = document_xml(&bytes);
         assert_eq!(xml.matches("<w:sdt>").count(), 2, "pass {pass}: {xml}");
-        let (gallery, rich) =
-            (xml.find(&format!("<w:sdtPr>{pr}")).unwrap_or_else(|| panic!("pass {pass}: {xml}")), xml.find(r#"<w:id w:val="31"/>"#).unwrap());
-        assert!(gallery < rich && rich < xml.find(">Contents<").unwrap(), "pass {pass}: {xml}");
-        assert!(xml.rfind("</w:sdt>").unwrap() < xml.rfind(">Chapter One<").unwrap(), "pass {pass}: {xml}");
+        let (gallery, rich) = (
+            xml.find(&format!("<w:sdtPr>{pr}"))
+                .unwrap_or_else(|| panic!("pass {pass}: {xml}")),
+            xml.find(r#"<w:id w:val="31"/>"#).unwrap(),
+        );
+        assert!(
+            gallery < rich && rich < xml.find(">Contents<").unwrap(),
+            "pass {pass}: {xml}"
+        );
+        assert!(
+            xml.rfind("</w:sdt>").unwrap() < xml.rfind(">Chapter One<").unwrap(),
+            "pass {pass}: {xml}"
+        );
     }
 }

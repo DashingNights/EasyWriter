@@ -4,7 +4,11 @@ use super::{DateTime, Document, Metadata};
 pub(crate) fn metadata(doc: &Document, opts: &PdfOptions) -> Metadata {
     let c = &doc.core;
     let app = ew_doc::app::name_version(" ");
-    let mut m = Metadata { creator: app.clone(), producer: app, ..Default::default() };
+    let mut m = Metadata {
+        creator: app.clone(),
+        producer: app,
+        ..Default::default()
+    };
     let title = opts.title.clone().unwrap_or_else(|| c.title.clone());
     if !title.trim().is_empty() {
         m.title = Some(title);
@@ -18,14 +22,27 @@ pub(crate) fn metadata(doc: &Document, opts: &PdfOptions) -> Metadata {
     } else if !c.description.trim().is_empty() {
         m.description = Some(c.description.clone());
     }
-    let kw: Vec<String> = c.keywords.split([',', ';']).map(|k| k.trim().to_string()).filter(|k| !k.is_empty()).collect();
+    let kw: Vec<String> = c
+        .keywords
+        .split([',', ';'])
+        .map(|k| k.trim().to_string())
+        .filter(|k| !k.is_empty())
+        .collect();
     if !kw.is_empty() {
         m.keywords = kw;
     }
     let date = parse_iso(&c.created).or_else(|| now_unix().map(civil));
     if let Some((y, mo, d, h, mi, s)) = date {
-        m.created =
-            Some(DateTime::new(y.clamp(0, 9999) as u16).month(mo).day(d).hour(h).minute(mi).second(s).utc_offset_hour(0).utc_offset_minute(0));
+        m.created = Some(
+            DateTime::new(y.clamp(0, 9999) as u16)
+                .month(mo)
+                .day(d)
+                .hour(h)
+                .minute(mi)
+                .second(s)
+                .utc_offset_hour(0)
+                .utc_offset_minute(0),
+        );
     }
     m
 }
@@ -75,12 +92,26 @@ pub(crate) fn civil(t: i64) -> Civil {
     let (days, secs) = (t.div_euclid(86_400), t.rem_euclid(86_400));
     let (cycles, rest) = (days.div_euclid(146_097), days.rem_euclid(146_097));
     // `rest + 719_163` is 719_163..865_259, always a valid CE day.
-    let (y, m, d) = match i32::try_from(rest + 719_163).ok().and_then(chrono::NaiveDate::from_num_days_from_ce_opt) {
+    let (y, m, d) = match i32::try_from(rest + 719_163)
+        .ok()
+        .and_then(chrono::NaiveDate::from_num_days_from_ce_opt)
+    {
         Some(date) => {
             let y = i128::from(date.year()) + i128::from(cycles) * 400;
-            (i64::try_from(y).unwrap_or(if y < 0 { i64::MIN } else { i64::MAX }), date.month() as u8, date.day() as u8)
+            (
+                i64::try_from(y).unwrap_or(if y < 0 { i64::MIN } else { i64::MAX }),
+                date.month() as u8,
+                date.day() as u8,
+            )
         }
         None => (1970, 1, 1), // unreachable
     };
-    (y, m, d, (secs / 3600) as u8, (secs / 60 % 60) as u8, (secs % 60) as u8)
+    (
+        y,
+        m,
+        d,
+        (secs / 3600) as u8,
+        (secs / 60 % 60) as u8,
+        (secs % 60) as u8,
+    )
 }

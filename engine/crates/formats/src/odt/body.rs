@@ -1,8 +1,13 @@
 use super::import::Pages;
-use super::limits::{MAX_INFO_CHARS, MAX_OPEN_INSERTIONS, MAX_REGIONS, MAX_SECTIONS, MAX_XML_DEPTH};
+use super::limits::{
+    MAX_INFO_CHARS, MAX_OPEN_INSERTIONS, MAX_REGIONS, MAX_SECTIONS, MAX_XML_DEPTH,
+};
 use super::styles::Styles;
 use super::xml::{Attrs, Ev, events, get, length, local};
-use super::{Cell, FBlock, FTable, Fmt, HashMap, Inline, Kind, ListInfo, Para, RevMark, RevisionKind, SectionProps, SectionStart, make_img, model};
+use super::{
+    Cell, FBlock, FTable, Fmt, HashMap, Inline, Kind, ListInfo, Para, RevMark, RevisionKind,
+    SectionProps, SectionStart, make_img, model,
+};
 
 /// An embedded ODF formula sub-document's `content.xml`, read for its `math:math` element
 /// (ODF 1.3 §10.4.3.2 wraps it in `office:document-content`/`office:body`/`office:math`, but
@@ -30,7 +35,11 @@ fn read_formula(xml: &[u8]) -> Option<(String, bool)> {
                     return;
                 }
                 if stack.len() < ew_doc::math::MAX_DEPTH {
-                    stack.push(El { name: q, attrs: a, children: Vec::new() });
+                    stack.push(El {
+                        name: q,
+                        attrs: a,
+                        children: Vec::new(),
+                    });
                 } else {
                     over += 1;
                 }
@@ -72,8 +81,16 @@ struct TableB {
 impl TableB {
     fn finish(self) -> FTable {
         // A column without a width leaves the whole grid to the equal split.
-        let widths = if self.widths.iter().all(|w| *w > 0.0) { self.widths } else { Vec::new() };
-        FTable { rows: self.rows, widths, borderless: false }
+        let widths = if self.widths.iter().all(|w| *w > 0.0) {
+            self.widths
+        } else {
+            Vec::new()
+        };
+        FTable {
+            rows: self.rows,
+            widths,
+            borderless: false,
+        }
     }
 }
 
@@ -91,7 +108,11 @@ struct Region {
 
 impl Region {
     fn mark(&self) -> RevMark {
-        RevMark { author: self.author.trim().to_string(), date: self.date.trim().to_string(), id: Some(self.id) }
+        RevMark {
+            author: self.author.trim().to_string(),
+            date: self.date.trim().to_string(),
+            id: Some(self.id),
+        }
     }
 }
 
@@ -128,7 +149,13 @@ pub(super) struct Body<'a> {
     skip: usize,
     depth: usize,
     /// `(width, height, picture bytes, alt text, equation read from an embedded `draw:object`)`.
-    frame: Option<(Option<f32>, Option<f32>, Option<Vec<u8>>, String, Option<(String, bool)>)>,
+    frame: Option<(
+        Option<f32>,
+        Option<f32>,
+        Option<Vec<u8>>,
+        String,
+        Option<(String, bool)>,
+    )>,
     in_desc: bool,
     /// The master pages' page setups.
     pages: &'a Pages,
@@ -160,7 +187,11 @@ pub(super) struct Body<'a> {
 }
 
 impl<'a> Body<'a> {
-    pub(super) fn new(styles: &'a Styles, pages: &'a Pages, zip: &'a mut dyn FnMut(&str) -> Option<Vec<u8>>) -> Self {
+    pub(super) fn new(
+        styles: &'a Styles,
+        pages: &'a Pages,
+        zip: &'a mut dyn FnMut(&str) -> Option<Vec<u8>>,
+    ) -> Self {
         let page = pages.first.clone().unwrap_or_default();
         Body {
             styles,
@@ -260,7 +291,9 @@ impl Body<'_> {
         if !self.in_body() {
             return false;
         }
-        let Some(body) = self.containers.first_mut() else { return false };
+        let Some(body) = self.containers.first_mut() else {
+            return false;
+        };
         if body.len() <= self.sec_from {
             let restart = self.sec.page_num_start;
             self.sec = next;
@@ -297,13 +330,18 @@ impl Body<'_> {
         let restart = number.flatten();
         let page = master.and_then(|m| self.pages.masters.get(m))?.clone();
         self.page = page.clone();
-        Some(SectionProps { start: SectionStart::NextPage, page_num_start: restart, ..page })
+        Some(SectionProps {
+            start: SectionStart::NextPage,
+            page_num_start: restart,
+            ..page
+        })
     }
 
     fn start_para(&mut self, style: Option<&str>, heading: Option<u8>) {
         self.end_para();
-        let (mut kind, align, mut pb, rule, keep_next, base) =
-            style.map(|s| self.styles.para(s)).unwrap_or((Kind::Normal, None, false, false, false, Fmt::default()));
+        let (mut kind, align, mut pb, rule, keep_next, base) = style
+            .map(|s| self.styles.para(s))
+            .unwrap_or((Kind::Normal, None, false, false, false, Fmt::default()));
         // The section break starts the new page; no page break besides.
         if let Some(next) = style.and_then(|s| self.page_section(s))
             && self.break_section(next)
@@ -313,7 +351,13 @@ impl Body<'_> {
         if let Some(h) = heading {
             kind = Kind::Heading(h.clamp(1, 6));
         }
-        let mut p = Para { kind, align, page_break: pb, keep_next, ..Default::default() };
+        let mut p = Para {
+            kind,
+            align,
+            page_break: pb,
+            keep_next,
+            ..Default::default()
+        };
         if rule && kind == Kind::Normal {
             p.kind = Kind::Rule;
         }
@@ -321,8 +365,15 @@ impl Body<'_> {
             && self.lists.last().is_some_and(|l| l.1)
         {
             let style = self.lists.iter().rev().find_map(|l| l.0.clone());
-            let ordered = style.and_then(|s| self.styles.lists.get(&s)).and_then(|v| v.get(lv.min(9)).copied()).unwrap_or(false);
-            p.list = Some(ListInfo { ordered, level: lv.min(8) as u8, start: 1 });
+            let ordered = style
+                .and_then(|s| self.styles.lists.get(&s))
+                .and_then(|v| v.get(lv.min(9)).copied())
+                .unwrap_or(false);
+            p.list = Some(ListInfo {
+                ordered,
+                level: lv.min(8) as u8,
+                start: 1,
+            });
             self.para_cont = self.item_used.last().copied().unwrap_or(false);
             if let Some(u) = self.item_used.last_mut() {
                 *u = true;
@@ -335,7 +386,9 @@ impl Body<'_> {
     }
 
     fn end_para(&mut self) {
-        let Some(mut p) = self.para.take() else { return };
+        let Some(mut p) = self.para.take() else {
+            return;
+        };
         self.fmt.pop();
         // A paragraph ending inside an open insertion has an inserted mark. (Paragraphs that
         // `place_deletion` splits off keep only the marks read inside their region.)
@@ -360,7 +413,9 @@ impl Body<'_> {
         let tracked = self.del.is_some()
             || p.mark_ins.is_some()
             || p.mark_del.is_some()
-            || p.inlines.iter().any(|i| matches!(i, Inline::Text(_, f) if f.ins.is_some() || f.del.is_some()));
+            || p.inlines
+                .iter()
+                .any(|i| matches!(i, Inline::Text(_, f) if f.ins.is_some() || f.del.is_some()));
         // Leading XML whitespace is never read (see `text`); a trailing one is trimmed here.
         // Explicit `text:s` spaces and tabs stay.
         let xml_space_end = std::mem::take(&mut self.xml_space_end);
@@ -467,6 +522,10 @@ impl Body<'_> {
         }
     }
 
+    #[expect(
+        clippy::cognitive_complexity,
+        reason = "one arm per ODF element the reader accepts, so a new element is a visible line"
+    )]
     fn start(&mut self, q: &str, a: &Attrs) {
         self.depth += 1;
         if q == "office:text" {
@@ -496,7 +555,11 @@ impl Body<'_> {
         }
         match local(q) {
             "tracked-changes" => {
-                if self.para.is_none() && self.tables.is_empty() && self.cells.is_empty() && self.frame.is_none() {
+                if self.para.is_none()
+                    && self.tables.is_empty()
+                    && self.cells.is_empty()
+                    && self.frame.is_none()
+                {
                     self.in_tc = true;
                     self.track = Some(get(a, "text:track-changes") != Some("false"));
                 } else {
@@ -505,14 +568,22 @@ impl Body<'_> {
             }
             "change" => {
                 if let Some(id) = get(a, "text:change-id")
-                    && self.regions.get(id).is_some_and(|r| r.kind == Some(RevisionKind::Delete))
+                    && self
+                        .regions
+                        .get(id)
+                        .is_some_and(|r| r.kind == Some(RevisionKind::Delete))
                     && let Some(r) = self.regions.remove(id)
                 {
                     let mark = r.mark();
                     self.place_deletion(r.blocks, mark);
                 }
             }
-            "change-start" | "change-end" => change_mark(&self.regions, &mut self.active_ins, local(q) == "change-start", a),
+            "change-start" | "change-end" => change_mark(
+                &self.regions,
+                &mut self.active_ins,
+                local(q) == "change-start",
+                a,
+            ),
             "note"
             | "annotation"
             | "text-box"
@@ -526,21 +597,29 @@ impl Body<'_> {
             }
             // Drawing shapes (ODF 1.3 §10.3), with their text, until shapes are read (#1654).
             // Groups are walked, so the pictures in them still are.
-            "rect" | "line" | "polyline" | "polygon" | "regular-polygon" | "path" | "circle" | "ellipse" | "connector" | "caption" | "measure"
-            | "custom-shape"
+            "rect" | "line" | "polyline" | "polygon" | "regular-polygon" | "path" | "circle"
+            | "ellipse" | "connector" | "caption" | "measure" | "custom-shape"
                 if q.starts_with("draw:") =>
             {
                 self.skip = 1;
             }
             "p" | "h" if !self.in_desc => {
-                let h =
-                    if local(q) == "h" { Some(get(a, "text:outline-level").and_then(|v| v.trim().parse::<u8>().ok()).unwrap_or(1)) } else { None };
+                let h = if local(q) == "h" {
+                    Some(
+                        get(a, "text:outline-level")
+                            .and_then(|v| v.trim().parse::<u8>().ok())
+                            .unwrap_or(1),
+                    )
+                } else {
+                    None
+                };
                 self.start_para(get(a, "text:style-name"), h);
             }
             "list" => {
                 self.end_para();
                 if self.lists.len() < 64 {
-                    self.lists.push((get(a, "text:style-name").map(String::from), false));
+                    self.lists
+                        .push((get(a, "text:style-name").map(String::from), false));
                     self.item_used.push(false);
                 } else {
                     self.skip = 1;
@@ -564,11 +643,21 @@ impl Body<'_> {
                     self.skip = 1;
                     return;
                 }
-                self.tables.push(TableB { rows: Vec::new(), row: Vec::new(), hcover: 0, widths: Vec::new() });
+                self.tables.push(TableB {
+                    rows: Vec::new(),
+                    row: Vec::new(),
+                    hcover: 0,
+                    widths: Vec::new(),
+                });
             }
             "table-column" => {
-                let w = get(a, "table:style-name").and_then(|n| self.styles.column_width(n)).unwrap_or(0.0);
-                let n = get(a, "table:number-columns-repeated").and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(1).max(1);
+                let w = get(a, "table:style-name")
+                    .and_then(|n| self.styles.column_width(n))
+                    .unwrap_or(0.0);
+                let n = get(a, "table:number-columns-repeated")
+                    .and_then(|v| v.trim().parse::<usize>().ok())
+                    .unwrap_or(1)
+                    .max(1);
                 if let Some(t) = self.tables.last_mut() {
                     let room = ew_doc::table::MAX_COLS.saturating_sub(t.widths.len());
                     t.widths.extend(std::iter::repeat_n(w, n.min(room)));
@@ -582,23 +671,42 @@ impl Body<'_> {
             }
             "table-cell" => {
                 self.end_para();
-                let span = get(a, "table:number-columns-spanned").and_then(|v| v.trim().parse::<u32>().ok()).unwrap_or(1).clamp(1, 63);
-                let rows = get(a, "table:number-rows-spanned").and_then(|v| v.trim().parse::<u32>().ok()).unwrap_or(1).clamp(1, 1000);
-                let shading = get(a, "table:style-name").and_then(|s| self.styles.cell_background(s));
+                let span = get(a, "table:number-columns-spanned")
+                    .and_then(|v| v.trim().parse::<u32>().ok())
+                    .unwrap_or(1)
+                    .clamp(1, 63);
+                let rows = get(a, "table:number-rows-spanned")
+                    .and_then(|v| v.trim().parse::<u32>().ok())
+                    .unwrap_or(1)
+                    .clamp(1, 1000);
+                let shading =
+                    get(a, "table:style-name").and_then(|s| self.styles.cell_background(s));
                 let valign = get(a, "table:style-name").and_then(|s| self.styles.cell_valign(s));
                 if let Some(t) = self.tables.last_mut() {
                     t.hcover = span as usize - 1;
                 }
-                self.cells.push(Cell { colspan: span, rowspan: rows, shading, valign, ..Default::default() });
+                self.cells.push(Cell {
+                    colspan: span,
+                    rowspan: rows,
+                    shading,
+                    valign,
+                    ..Default::default()
+                });
                 self.containers.push(Vec::new());
-                self.lists_saved.push((std::mem::take(&mut self.lists), std::mem::take(&mut self.item_used)));
+                self.lists_saved.push((
+                    std::mem::take(&mut self.lists),
+                    std::mem::take(&mut self.item_used),
+                ));
             }
             "covered-table-cell" => {
                 if let Some(t) = self.tables.last_mut() {
                     if t.hcover > 0 {
                         t.hcover -= 1;
                     } else if t.row.len() < 63 {
-                        t.row.push(Cell { covered: true, ..Default::default() });
+                        t.row.push(Cell {
+                            covered: true,
+                            ..Default::default()
+                        });
                     }
                 }
             }
@@ -625,7 +733,10 @@ impl Body<'_> {
                     && let Some(fr) = &mut self.frame
                     && fr.4.is_none()
                 {
-                    let path = format!("{}/content.xml", href.trim_start_matches("./").trim_end_matches('/'));
+                    let path = format!(
+                        "{}/content.xml",
+                        href.trim_start_matches("./").trim_end_matches('/')
+                    );
                     if let Some(xml) = (self.zip)(&path) {
                         fr.4 = read_formula(&xml);
                     }
@@ -641,9 +752,17 @@ impl Body<'_> {
                         .and_then(|s| self.styles.columns(s))
                         // A section whose columns match the open section's (a plain one-column
                         // section in a one-column page) is no new section.
-                        .filter(|c| c.count != self.sec.columns.count || (c.count > 1 && *c != self.sec.columns))
+                        .filter(|c| {
+                            c.count != self.sec.columns.count
+                                || (c.count > 1 && *c != self.sec.columns)
+                        })
                 {
-                    let next = SectionProps { start: SectionStart::Continuous, page_num_start: None, columns, ..self.page.clone() };
+                    let next = SectionProps {
+                        start: SectionStart::Continuous,
+                        page_num_start: None,
+                        columns,
+                        ..self.page.clone()
+                    };
                     self.break_section(next);
                     self.cols_at = Some(self.depth);
                 }
@@ -657,11 +776,16 @@ impl Body<'_> {
         match local(q) {
             "changed-region" if self.region.is_none() && self.region_count < MAX_REGIONS => {
                 let id = get(a, "text:id").unwrap_or_default().to_string();
-                let r = Region { id: self.region_count as u32, ..Default::default() };
+                let r = Region {
+                    id: self.region_count as u32,
+                    ..Default::default()
+                };
                 self.region_count += 1;
                 self.region = Some((id, r));
             }
-            "insertion" | "deletion" | "format-change" if self.region.as_ref().is_some_and(|(_, r)| r.kind.is_none()) => {
+            "insertion" | "deletion" | "format-change"
+                if self.region.as_ref().is_some_and(|(_, r)| r.kind.is_none()) =>
+            {
                 let kind = match local(q) {
                     "insertion" => RevisionKind::Insert,
                     "deletion" => RevisionKind::Delete,
@@ -697,7 +821,13 @@ impl Body<'_> {
         self.end_para();
         let Some(d) = self.del.take() else { return };
         let base = d.containers.saturating_sub(1).min(self.containers.len());
-        let blocks: Vec<FBlock> = self.containers.split_off(base).into_iter().flatten().filter(|b| matches!(b, FBlock::Para(_))).collect();
+        let blocks: Vec<FBlock> = self
+            .containers
+            .split_off(base)
+            .into_iter()
+            .flatten()
+            .filter(|b| matches!(b, FBlock::Para(_)))
+            .collect();
         if self.containers.is_empty() {
             self.containers.push(Vec::new());
         }
@@ -723,7 +853,8 @@ impl Body<'_> {
         for b in blocks {
             let FBlock::Para(mut p) = b else { continue };
             // Pictures and other objects carry no revision mark: leave them out.
-            p.inlines.retain(|i| matches!(i, Inline::Text(..) | Inline::Anchor(_)));
+            p.inlines
+                .retain(|i| matches!(i, Inline::Text(..) | Inline::Anchor(_)));
             for i in &mut p.inlines {
                 if let Inline::Text(_, f) = i {
                     f.del = Some(mark.clone());
@@ -758,7 +889,12 @@ impl Body<'_> {
             self.para = Some(cur);
             return;
         }
-        let mut rest = Para { kind: cur.kind, list: cur.list, align: cur.align, ..Default::default() };
+        let mut rest = Para {
+            kind: cur.kind,
+            list: cur.list,
+            align: cur.align,
+            ..Default::default()
+        };
         // The host paragraph now ends at the first deleted paragraph's mark.
         cur.mark_del = Some(Box::new(mark.clone()));
         cur.mark_ins = first_mark_ins;
@@ -793,7 +929,15 @@ impl Body<'_> {
             }
             return true;
         }
-        if matches!(local(q), "tracked-changes" | "changed-region" | "insertion" | "deletion" | "format-change" | "change") {
+        if matches!(
+            local(q),
+            "tracked-changes"
+                | "changed-region"
+                | "insertion"
+                | "deletion"
+                | "format-change"
+                | "change"
+        ) {
             self.skip = 1;
             return true;
         }
@@ -808,7 +952,8 @@ impl Body<'_> {
         match local(q) {
             "span" => {
                 let base = self.cur_fmt();
-                let fmt = get(a, "text:style-name").map_or_else(|| base.clone(), |s| self.styles.text_fmt(s, &base));
+                let fmt = get(a, "text:style-name")
+                    .map_or_else(|| base.clone(), |s| self.styles.text_fmt(s, &base));
                 self.fmt.push(fmt);
             }
             "a" => {
@@ -822,7 +967,10 @@ impl Body<'_> {
                 self.fmt.push(fmt);
             }
             "s" => {
-                let count = get(a, "text:c").and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(1).clamp(1, 1000);
+                let count = get(a, "text:c")
+                    .and_then(|v| v.trim().parse::<usize>().ok())
+                    .unwrap_or(1)
+                    .clamp(1, 1000);
                 self.push_text(&" ".repeat(count));
             }
             "tab" => self.push_text("\t"),
@@ -842,6 +990,10 @@ impl Body<'_> {
         true
     }
 
+    #[expect(
+        clippy::cognitive_complexity,
+        reason = "one arm per ODF element the reader closes, mirroring start"
+    )]
     fn end(&mut self, q: &str) {
         self.depth = self.depth.saturating_sub(1);
         if q == "office:text" {
@@ -915,7 +1067,11 @@ impl Body<'_> {
             }
             "table-cell" => {
                 self.end_para();
-                let blocks = if self.containers.len() > 1 { self.containers.pop().unwrap_or_default() } else { Vec::new() };
+                let blocks = if self.containers.len() > 1 {
+                    self.containers.pop().unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
                 (self.lists, self.item_used) = self.lists_saved.pop().unwrap_or_default();
                 let mut cell = self.cells.pop().unwrap_or_default();
                 cell.blocks = blocks;
@@ -954,14 +1110,20 @@ impl Body<'_> {
             "section" if q.starts_with("text:") && self.cols_at == Some(self.depth + 1) => {
                 self.end_para();
                 self.cols_at = None;
-                let next = SectionProps { start: SectionStart::Continuous, page_num_start: None, ..self.page.clone() };
+                let next = SectionProps {
+                    start: SectionStart::Continuous,
+                    page_num_start: None,
+                    ..self.page.clone()
+                };
                 self.break_section(next);
             }
             "frame" => {
                 if let Some((w, h, img, alt, eq)) = self.frame.take() {
                     let inline = match eq {
                         Some((linear, display)) => Some(Inline::Equation { linear, display }),
-                        None => img.and_then(|data| make_img(data, w, h, alt.trim())).map(Inline::Image),
+                        None => img
+                            .and_then(|data| make_img(data, w, h, alt.trim()))
+                            .map(Inline::Image),
                     };
                     if let Some(inline) = inline {
                         if self.para.is_none() {
@@ -981,15 +1143,24 @@ impl Body<'_> {
 
 /// A `text:change-start` (`start`) or `text:change-end` (attributes `a`) among the insertions
 /// `open`: unknown ids, ends without a start and starts past [`MAX_OPEN_INSERTIONS`] are ignored.
-fn change_mark(regions: &HashMap<String, Region>, open: &mut Vec<(String, RevMark)>, start: bool, a: &Attrs) {
-    let Some(id) = get(a, "text:change-id") else { return };
+fn change_mark(
+    regions: &HashMap<String, Region>,
+    open: &mut Vec<(String, RevMark)>,
+    start: bool,
+    a: &Attrs,
+) {
+    let Some(id) = get(a, "text:change-id") else {
+        return;
+    };
     if !start {
         if let Some(k) = open.iter().position(|(o, _)| o == id) {
             open.remove(k);
         }
         return;
     }
-    if let Some(r) = regions.get(id).filter(|r| r.kind == Some(RevisionKind::Insert))
+    if let Some(r) = regions
+        .get(id)
+        .filter(|r| r.kind == Some(RevisionKind::Insert))
         && open.len() < MAX_OPEN_INSERTIONS
         && !open.iter().any(|(o, _)| o == id)
     {

@@ -17,3 +17,5 @@ brotli-decompressor = { workspace = true }
 unicode-bidi = { workspace = true }
 unicode-script = { workspace = true }
 log = { workspace = true }
+# The SHA-256 a catalogue file must have before it is added (catalogue.rs, `Entry::check`).
+sha2 = { workspace = true }

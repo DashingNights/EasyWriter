@@ -1,6 +1,7 @@
 //! The post reader: docs/plans/engine/stage3-forum.md section 2's model mapping, from the post's ProseMirror JSON to the engine
 //! model. CSS pixels times 0.75 are points; the forum's typography comes from `ew_doc::post`'s style sheet.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -8,12 +9,13 @@ use serde_json::Value;
 use ew_doc::edit::Fragment;
 use ew_doc::numbering::{Num, Numbering};
 use ew_doc::para::{Float, OBJ, ObjectBox, Picture};
-use ew_doc::post;
-use ew_doc::props::{CellProps, NumRef, RowProps, TableLook, TableProps, Underline, VertAlign, VMerge};
+use ew_doc::props::{
+    CellProps, NumRef, RowProps, TableLook, TableProps, Underline, VMerge, VertAlign,
+};
 use ew_doc::table::MAX_TABLE_DEPTH;
 use ew_doc::{
-    Align, Block, Blocks, Cell, CharProps, Container, ContainerRole, Document, Id, InlineObject, ParaProps, Paragraph, Revision, RevisionKind,
-    Row, Run, Table, TextColor, para_block,
+    Align, Block, Blocks, Cell, CharProps, Container, ContainerRole, Document, Id, InlineObject,
+    ParaProps, Paragraph, Revision, RevisionKind, Row, Run, Table, TextColor, para_block, post,
 };
 
 /// The forum page's width and padding when the post says neither (src/formats.mjs `DEFAULT_PAGE_WIDTH`, the forum manifest).
@@ -50,13 +52,19 @@ pub fn read(json: &str) -> Result<Document, String> {
         None => return Err("post: the post is not a JSON object".into()),
     };
     let base = root.get("base");
-    let font = base.and_then(|b| b.get("font")).and_then(Value::as_str).unwrap_or_default();
-    let pct = base.and_then(|b| b.get("size")).and_then(percent).unwrap_or(100);
+    let font = base
+        .and_then(|b| b.get("font"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let pct = base
+        .and_then(|b| b.get("size"))
+        .and_then(percent)
+        .unwrap_or(100);
     let avail = avail_pt(&root);
     let nodes = content(node);
 
     let mut numbering = post::numbering();
-    let mut revisions = Vec::new();
+    let mut revisions = BTreeMap::new();
     prescan(nodes, 0, &mut numbering, &mut revisions);
 
     let mut doc = Document::new();
@@ -85,16 +93,27 @@ pub fn read_blocks(doc: &Document, avail_pt: f32, blocks: &Value) -> Result<Frag
     let mut out = Vec::with_capacity(blocks.len());
     for block in blocks {
         // The story's Arcs are the reader's own, so this never needs a copy of a block.
-        let Some(block) = Arc::into_inner(block) else { return Err("post: a block of the story is shared".into()) };
+        let Some(block) = Arc::into_inner(block) else {
+            return Err("post: a block of the story is shared".into());
+        };
         out.push(block);
     }
-    Ok(Fragment { blocks: out, parts: Default::default() })
+    Ok(Fragment {
+        blocks: out,
+        parts: Default::default(),
+    })
 }
 
 /// A block list read as a story: at the top, a deletion that climbed past it has no wrapper left to sit beside, so it stays
 /// at the end rather than being lost.
 fn story(doc: &Document, avail_pt: f32, nodes: &[Value]) -> Result<Blocks, String> {
-    let scope = Scope { avail: avail_pt.max(18.0), level: 0, depth: 0, tables: 0, plain: false };
+    let scope = Scope {
+        avail: avail_pt.max(18.0),
+        level: 0,
+        depth: 0,
+        tables: 0,
+        plain: false,
+    };
     let (mut blocks, pass) = Reader { doc, num: 1 }.block_list(nodes, scope)?;
     for d in pass {
         blocks.extend(d.blocks);
@@ -108,7 +127,11 @@ const MAX_PAGE_PT: f32 = 4000.0;
 /// The width the post's text has, points: `width` less `pad` on each side, at 0.75 points a pixel.
 fn avail_pt(root: &Value) -> f32 {
     let number = |key: &str, default: f32| {
-        root.get(key).and_then(Value::as_f64).filter(|n| n.is_finite()).map(|n| n as f32).unwrap_or(default)
+        root.get(key)
+            .and_then(Value::as_f64)
+            .filter(|n| n.is_finite())
+            .map(|n| n as f32)
+            .unwrap_or(default)
     };
     let width = number("width", DEFAULT_WIDTH_PX);
     let pad = number("pad", DEFAULT_PAD_PX);
@@ -117,11 +140,16 @@ fn avail_pt(root: &Value) -> f32 {
 
 /// A node's child nodes.
 fn content(node: &Value) -> &[Value] {
-    node.get("content").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[])
+    node.get("content")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
 }
 
 fn node_type(node: &Value) -> Result<&str, String> {
-    node.get("type").and_then(Value::as_str).ok_or_else(|| "post: a node has no type".to_string())
+    node.get("type")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "post: a node has no type".to_string())
 }
 
 /// Whether `v` is the post document's root node.
@@ -134,18 +162,37 @@ fn attr<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
 }
 
 fn percent(v: &Value) -> Option<u16> {
-    v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())).and_then(|n| u16::try_from(n).ok())
+    v.as_u64()
+        .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+        .and_then(|n| u16::try_from(n).ok())
 }
 
 /// A suggestion's `at` (Unix milliseconds) as an ISO 8601 stamp, as a revision dates its change (`doc-edit`'s
 /// `iso_from_unix_secs`): the date from chrono, the clock worked out here, so the engine's copy of chrono keeps no formatter.
 fn iso_at(at: Option<&Value>) -> String {
     use chrono::Datelike;
-    let Some(ms) = at.and_then(Value::as_i64) else { return String::new() };
-    let Ok(secs) = u64::try_from(ms.div_euclid(1000)) else { return String::new() };
+    let Some(ms) = at.and_then(Value::as_i64) else {
+        return String::new();
+    };
+    let Ok(secs) = u64::try_from(ms.div_euclid(1000)) else {
+        return String::new();
+    };
     let t = secs % 86_400;
-    let Some(d) = i64::try_from(secs).ok().and_then(|s| chrono::DateTime::from_timestamp(s, 0)) else { return String::new() };
-    format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z", d.year(), d.month(), d.day(), t / 3600, t / 60 % 60, t % 60)
+    let Some(d) = i64::try_from(secs)
+        .ok()
+        .and_then(|s| chrono::DateTime::from_timestamp(s, 0))
+    else {
+        return String::new();
+    };
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
+        d.year(),
+        d.month(),
+        d.day(),
+        t / 3600,
+        t / 60 % 60,
+        t % 60
+    )
 }
 
 fn suggestion_author(rec: &Value) -> &str {
@@ -158,58 +205,153 @@ fn suggestion_tag(rec: &Value) -> Option<&str> {
 
 /// The revision a suggestion record is, which `read` has already put in the document.
 fn find_revision(doc: &Document, kind: RevisionKind, rec: &Value) -> Result<u32, String> {
-    let (author, date, tag) = (suggestion_author(rec), iso_at(rec.get("at")), suggestion_tag(rec));
+    let (author, date, tag) = (
+        suggestion_author(rec),
+        iso_at(rec.get("at")),
+        suggestion_tag(rec),
+    );
     doc.revisions
         .iter()
-        .position(|r| r.kind == kind && r.author == author && r.date == date && r.tag.as_deref() == tag)
-        .and_then(|i| u32::try_from(i).ok())
-        .ok_or_else(|| format!("post: the suggestion `{}` has no revision in this document", tag.unwrap_or("")))
+        .find(|(_, r)| {
+            r.kind == kind && r.author == author && r.date == date && r.tag.as_deref() == tag
+        })
+        .map(|(key, _)| *key)
+        .ok_or_else(|| {
+            format!(
+                "post: the suggestion `{}` has no revision in this document",
+                tag.unwrap_or("")
+            )
+        })
 }
 
 /// Put every numbering instance and revision the post's lists and suggestions need into `numbering` and `revisions`. The
 /// numbering instances come in the order `read_blocks` asks for them: a list's own instance first, then its items' content,
 /// then the blocks a suggestion on the same node removed.
-fn prescan(nodes: &[Value], level: usize, numbering: &mut Numbering, revisions: &mut Vec<Revision>) {
+fn prescan(
+    nodes: &[Value],
+    level: usize,
+    numbering: &mut Numbering,
+    revisions: &mut BTreeMap<u32, Revision>,
+) {
     for node in nodes {
         let Ok(ty) = node_type(node) else { continue };
         let list = matches!(ty, "bulletList" | "orderedList");
         if list {
             let bullet = ty == "bulletList";
-            let start = if bullet { 1 } else { attr(node, "start").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).unwrap_or(1) };
+            let start = if bullet {
+                1
+            } else {
+                attr(node, "start")
+                    .and_then(Value::as_u64)
+                    .and_then(|n| u32::try_from(n).ok())
+                    .unwrap_or(1)
+            };
             let id = u32::try_from(numbering.nums.len()).unwrap_or(0) + 1;
             numbering.nums.push(Num {
                 id,
-                abstract_id: if bullet { post::BULLET_ABSTRACT } else { post::NUMBER_ABSTRACT },
-                start_overrides: if start == 1 { Vec::new() } else { vec![(level.min(8) as u8, start)] },
+                abstract_id: if bullet {
+                    post::BULLET_ABSTRACT
+                } else {
+                    post::NUMBER_ABSTRACT
+                },
+                start_overrides: if start == 1 {
+                    Vec::new()
+                } else {
+                    vec![(level.min(8) as u8, start)]
+                },
                 level_overrides: Vec::new(),
             });
         }
-        prescan(content(node), if list { level + 1 } else { level }, numbering, revisions);
+        prescan(
+            content(node),
+            if list { level + 1 } else { level },
+            numbering,
+            revisions,
+        );
         // Only a block node's own suggestion is read (not a list item's, a row's or a box part's), and after its content.
-        if !matches!(ty, "paragraph" | "heading" | "blockquote" | "codeBlock" | "box" | "horizontalRule" | "bulletList" | "orderedList" | "table" | "canvas" | "planChart" | "media") {
+        if !matches!(
+            ty,
+            "paragraph"
+                | "heading"
+                | "blockquote"
+                | "codeBlock"
+                | "box"
+                | "horizontalRule"
+                | "bulletList"
+                | "orderedList"
+                | "table"
+                | "canvas"
+                | "planChart"
+                | "media"
+        ) {
             continue;
         }
-        let Some(suggest) = attr(node, "suggest") else { continue };
+        let Some(suggest) = attr(node, "suggest") else {
+            continue;
+        };
         if let Some(ins) = suggest.get("ins").filter(|v| v.is_object()) {
             push_revision(revisions, RevisionKind::Insert, ins);
-            if ins.get("old").and_then(Value::as_array).is_some_and(|a| !a.is_empty()) {
+            if ins
+                .get("old")
+                .and_then(Value::as_array)
+                .is_some_and(|a| !a.is_empty())
+            {
                 push_revision(revisions, RevisionKind::Delete, ins);
-                prescan(ins.get("old").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]), level, numbering, revisions);
+                prescan(
+                    ins.get("old")
+                        .and_then(Value::as_array)
+                        .map(Vec::as_slice)
+                        .unwrap_or(&[]),
+                    level,
+                    numbering,
+                    revisions,
+                );
             }
         }
-        for d in suggest.get("del").and_then(Value::as_array).into_iter().flatten() {
+        for d in suggest
+            .get("del")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
             push_revision(revisions, RevisionKind::Delete, d);
-            prescan(d.get("old").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]), level, numbering, revisions);
+            prescan(
+                d.get("old")
+                    .and_then(Value::as_array)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]),
+                level,
+                numbering,
+                revisions,
+            );
         }
     }
 }
 
-fn push_revision(revisions: &mut Vec<Revision>, kind: RevisionKind, rec: &Value) {
-    let (author, date, tag) = (suggestion_author(rec), iso_at(rec.get("at")), suggestion_tag(rec));
-    if revisions.iter().any(|r| r.kind == kind && r.author == author && r.date == date && r.tag.as_deref() == tag) {
+fn push_revision(revisions: &mut BTreeMap<u32, Revision>, kind: RevisionKind, rec: &Value) {
+    let (author, date, tag) = (
+        suggestion_author(rec),
+        iso_at(rec.get("at")),
+        suggestion_tag(rec),
+    );
+    if revisions
+        .values()
+        .any(|r| r.kind == kind && r.author == author && r.date == date && r.tag.as_deref() == tag)
+    {
         return;
     }
-    revisions.push(Revision { kind, author: author.to_string(), date, move_name: None, tag: tag.map(str::to_string) });
+    // Keys 0 up: a post is read apart from any live session.
+    ew_doc::add_revision_to(
+        revisions,
+        &ew_doc::IdSource::default(),
+        Revision {
+            kind,
+            author: author.to_string(),
+            date,
+            move_name: None,
+            tag: tag.map(str::to_string),
+        },
+    );
 }
 
 /// Where a block list stands: its width, the list level a nested list takes, the containers and tables open, and whether it is
@@ -279,16 +421,28 @@ impl Reader<'_> {
         let (mut blocks, mut dels) = match ty {
             "paragraph" => (self.paragraph(node, scope, None)?, Vec::new()),
             "heading" => {
-                let level = attr(node, "level").and_then(Value::as_u64).unwrap_or(1).clamp(1, 6);
-                (self.paragraph(node, scope, Some(post::HEADINGS[level as usize - 1]))?, Vec::new())
+                let level = attr(node, "level")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(1)
+                    .clamp(1, 6);
+                (
+                    self.paragraph(node, scope, Some(post::HEADINGS[level as usize - 1]))?,
+                    Vec::new(),
+                )
             }
             "blockquote" => self.container(node, scope, ContainerRole::Quote)?,
             "codeBlock" => self.code_block(node, scope)?,
             "box" => self.boxed(node, scope)?,
-            "horizontalRule" => (vec![para_block(Paragraph::new().styled(post::RULE))], Vec::new()),
+            "horizontalRule" => (
+                vec![para_block(Paragraph::new().styled(post::RULE))],
+                Vec::new(),
+            ),
             "bulletList" | "orderedList" => self.list(node, scope)?,
             "table" => self.table(node, scope)?,
-            "canvas" | "planChart" | "media" => (vec![para_block(self.object_paragraph(node, scope)?)], Vec::new()),
+            "canvas" | "planChart" | "media" => (
+                vec![para_block(self.object_paragraph(node, scope)?)],
+                Vec::new(),
+            ),
             _ => return Err(["post: unknown node `", ty, "`"].concat()),
         };
         if !scope.plain {
@@ -298,8 +452,17 @@ impl Reader<'_> {
     }
 
     /// A paragraph or heading: its text and marks, split at any object it holds.
-    fn paragraph(&mut self, node: &Value, scope: Scope, style: Option<&str>) -> Result<Blocks, String> {
-        let props = ParaProps { style: style.map(str::to_string), align: attach_align(node), ..ParaProps::default() };
+    fn paragraph(
+        &mut self,
+        node: &Value,
+        scope: Scope,
+        style: Option<&str>,
+    ) -> Result<Blocks, String> {
+        let props = ParaProps {
+            style: style.map(str::to_string),
+            align: attach_align(node),
+            ..ParaProps::default()
+        };
         let base = self.style_size(style);
         self.inlines(content(node), &props, base, scope)
     }
@@ -313,7 +476,13 @@ impl Reader<'_> {
             .unwrap_or(BASE_PT)
     }
 
-    fn inlines(&mut self, nodes: &[Value], props: &ParaProps, base: f32, scope: Scope) -> Result<Blocks, String> {
+    fn inlines(
+        &mut self,
+        nodes: &[Value],
+        props: &ParaProps,
+        base: f32,
+        scope: Scope,
+    ) -> Result<Blocks, String> {
         let mut out = Blocks::new();
         let mut cur = Paragraph::new();
         cur.props = props.clone();
@@ -364,7 +533,10 @@ impl Reader<'_> {
         let mut props = CharProps::default();
         let mut code = false;
         for mark in marks {
-            let ty = mark.get("type").and_then(Value::as_str).ok_or_else(|| "post: a mark has no type".to_string())?;
+            let ty = mark
+                .get("type")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "post: a mark has no type".to_string())?;
             if !post::MARKS.contains(&ty) {
                 return Err(["post: unknown mark `", ty, "`"].concat());
             }
@@ -377,7 +549,10 @@ impl Reader<'_> {
                 "superscript" => props.vert_align = Some(VertAlign::Superscript),
                 "code" => code = true,
                 "link" => {
-                    if let Some(href) = attr(mark, "href").and_then(Value::as_str).filter(|h| !h.is_empty()) {
+                    if let Some(href) = attr(mark, "href")
+                        .and_then(Value::as_str)
+                        .filter(|h| !h.is_empty())
+                    {
                         props.link = Some(href.to_string());
                         props.style = Some(post::LINK.to_string());
                     }
@@ -393,12 +568,18 @@ impl Reader<'_> {
                     }
                 }
                 "highlight" => {
-                    if let Some(hue) = attr(mark, "color").and_then(Value::as_str).and_then(highlight_hue) {
+                    if let Some(hue) = attr(mark, "color")
+                        .and_then(Value::as_str)
+                        .and_then(highlight_hue)
+                    {
                         props.shading = Some(post::blend(hue, post::PAPER));
                     }
                 }
                 "fontFamily" => {
-                    if let Some(font) = attr(mark, "font").and_then(Value::as_str).filter(|f| post::FONTS.contains(f)) {
+                    if let Some(font) = attr(mark, "font")
+                        .and_then(Value::as_str)
+                        .filter(|f| post::FONTS.contains(f))
+                    {
                         props.font = Some(font.to_string());
                     }
                 }
@@ -406,22 +587,37 @@ impl Reader<'_> {
             }
         }
         if code {
-            return Ok(CharProps { style: Some(post::CODE.to_string()), ..CharProps::default() });
+            return Ok(CharProps {
+                style: Some(post::CODE.to_string()),
+                ..CharProps::default()
+            });
         }
         Ok(props)
     }
 
-    fn container(&mut self, node: &Value, scope: Scope, role: ContainerRole) -> Result<(Blocks, Vec<Del>), String> {
+    fn container(
+        &mut self,
+        node: &Value,
+        scope: Scope,
+        role: ContainerRole,
+    ) -> Result<(Blocks, Vec<Del>), String> {
         let ty = node_type(node)?;
         if scope.depth >= MAX_CONTAINERS {
-            return Err(format!("post: this {ty} is nested more than {MAX_CONTAINERS} containers deep"));
+            return Err(format!(
+                "post: this {ty} is nested more than {MAX_CONTAINERS} containers deep"
+            ));
         }
         let pad = match role {
             ContainerRole::Quote => QUOTE_PAD,
             ContainerRole::Code => CODE_BLOCK_PAD,
             ContainerRole::Box => BOX_PAD,
         };
-        let inner = Scope { depth: scope.depth + 1, avail: (scope.avail - 2.0 * pad).max(1.0), plain: scope.plain, ..scope };
+        let inner = Scope {
+            depth: scope.depth + 1,
+            avail: (scope.avail - 2.0 * pad).max(1.0),
+            plain: scope.plain,
+            ..scope
+        };
         let style = match role {
             ContainerRole::Quote => post::QUOTE,
             ContainerRole::Code => post::CODE_BLOCK,
@@ -434,7 +630,10 @@ impl Reader<'_> {
             for child in content(node) {
                 match node_type(child)? {
                     "boxTitle" => {
-                        let props = ParaProps { style: Some(post::BOX_TITLE.to_string()), ..ParaProps::default() };
+                        let props = ParaProps {
+                            style: Some(post::BOX_TITLE.to_string()),
+                            ..ParaProps::default()
+                        };
                         let base = self.style_size(Some(post::BOX_TITLE));
                         title = self.inlines(content(child), &props, base, inner)?;
                     }
@@ -462,7 +661,11 @@ impl Reader<'_> {
             id: Id(0),
             role,
             style: Some(style.to_string()),
-            language: if role == ContainerRole::Code { code_language(node) } else { None },
+            language: if role == ContainerRole::Code {
+                code_language(node)
+            } else {
+                None
+            },
             space_after: post::CONTAINER_GAP,
             indent: 0.0,
             title,
@@ -476,13 +679,20 @@ impl Reader<'_> {
         let mut text = String::new();
         for child in content(node) {
             match node_type(child)? {
-                "text" => text.push_str(child.get("text").and_then(Value::as_str).unwrap_or_default()),
+                "text" => text.push_str(
+                    child
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default(),
+                ),
                 "hardBreak" => text.push('\n'),
                 other => return Err(["post: unknown node `", other, "` in a code block"].concat()),
             }
         }
         if scope.depth >= MAX_CONTAINERS {
-            return Err(format!("post: a codeBlock is nested more than {MAX_CONTAINERS} containers deep"));
+            return Err(format!(
+                "post: a codeBlock is nested more than {MAX_CONTAINERS} containers deep"
+            ));
         }
         let mut blocks = Blocks::new();
         for line in text.split('\n') {
@@ -521,13 +731,19 @@ impl Reader<'_> {
             if ity != "listItem" {
                 return Err(["post: `", ty, "` holds a `", ity, "`"].concat());
             }
-            let item_scope = Scope { level: scope.level + 1, ..scope };
+            let item_scope = Scope {
+                level: scope.level + 1,
+                ..scope
+            };
             let (mut blocks, mut dels) = self.block_list(content(item), item_scope)?;
             pass.append(&mut dels);
             if let Some(p) = blocks.first_mut().and_then(para_mut)
                 && p.props.numbering.is_none()
             {
-                p.props.numbering = Some(NumRef { num, level: level as u8 });
+                p.props.numbering = Some(NumRef {
+                    num,
+                    level: level as u8,
+                });
                 if p.props.style.as_deref().is_none_or(|s| s == "Normal") {
                     p.props.space_after = Some(0.0);
                 }
@@ -539,13 +755,17 @@ impl Reader<'_> {
             let marker = post::LIST_INDENT * (level + 1) as f32;
             for block in blocks.iter_mut().skip(1) {
                 match Arc::get_mut(block) {
-                    Some(Block::Para(p)) if p.props.numbering.is_none() && p.props.indent_left.is_none() => {
+                    Some(Block::Para(p))
+                        if p.props.numbering.is_none() && p.props.indent_left.is_none() =>
+                    {
                         p.props.style = Some(post::LIST_MORE.to_string());
                         p.props.indent_left = Some(marker);
                         p.props.space_after = Some(0.0);
                     }
                     Some(Block::Container(c)) if c.indent == 0.0 => c.indent = marker,
-                    Some(Block::Table(t)) if t.props.indent.is_none() => t.props.indent = Some(marker),
+                    Some(Block::Table(t)) if t.props.indent.is_none() => {
+                        t.props.indent = Some(marker)
+                    }
                     _ => {}
                 }
             }
@@ -561,7 +781,9 @@ impl Reader<'_> {
 
     fn table(&mut self, node: &Value, scope: Scope) -> Result<(Blocks, Vec<Del>), String> {
         if scope.tables >= MAX_TABLE_DEPTH {
-            return Err(format!("post: a table is nested more than {MAX_TABLE_DEPTH} deep"));
+            return Err(format!(
+                "post: a table is nested more than {MAX_TABLE_DEPTH} deep"
+            ));
         }
         let rows = content(node);
         if rows.is_empty() {
@@ -592,7 +814,11 @@ impl Reader<'_> {
             0.0
         } else {
             let free = (scope.avail - set).max(0.0);
-            if free > 0.0 { free / missing as f32 } else { scope.avail / cols.max(1) as f32 }
+            if free > 0.0 {
+                free / missing as f32
+            } else {
+                scope.avail / cols.max(1) as f32
+            }
         };
         let grid: Vec<f32> = grid.into_iter().map(|w| w.unwrap_or(fill)).collect();
         let total: f32 = grid.iter().sum();
@@ -604,7 +830,12 @@ impl Reader<'_> {
             for p in row {
                 match *p {
                     Placed::Continue { start, span } => out_cells.push(Cell {
-                        props: CellProps { span: span as u32, width: Some(width(&grid, start, span)), vmerge: VMerge::Continue, ..CellProps::default() },
+                        props: CellProps {
+                            span,
+                            width: Some(width(&grid, start, span)),
+                            vmerge: VMerge::Continue,
+                            ..CellProps::default()
+                        },
                         blocks: vec![para_block(Paragraph::new())],
                         controls: Default::default(),
                     }),
@@ -613,8 +844,18 @@ impl Reader<'_> {
                         let w = width(&grid, start, span);
                         // The cell's own width only when the post gave a colwidth for every column it spans; a column the
                         // post left blank is written back blank, not as the split the layout made for it.
-                        let given = c.width.iter().take(span as usize).filter(|w| w.is_some()).count() == span as usize;
-                        let inner = Scope { avail: (w - 2.0 * CELL_PAD).max(1.0), tables: scope.tables + 1, ..scope };
+                        let given = c
+                            .width
+                            .iter()
+                            .take(span as usize)
+                            .filter(|w| w.is_some())
+                            .count()
+                            == span as usize;
+                        let inner = Scope {
+                            avail: (w - 2.0 * CELL_PAD).max(1.0),
+                            tables: scope.tables + 1,
+                            ..scope
+                        };
                         let (mut blocks, dels) = self.block_list(c.content, inner)?;
                         pass.extend(dels);
                         for b in blocks.iter_mut() {
@@ -628,9 +869,13 @@ impl Reader<'_> {
                         }
                         out_cells.push(Cell {
                             props: CellProps {
-                                span: span as u32,
+                                span,
                                 width: given.then_some(w),
-                                vmerge: if c.rowspan > 1 { VMerge::Restart } else { VMerge::None },
+                                vmerge: if c.rowspan > 1 {
+                                    VMerge::Restart
+                                } else {
+                                    VMerge::None
+                                },
                                 ..CellProps::default()
                             },
                             blocks: close(blocks),
@@ -640,7 +885,14 @@ impl Reader<'_> {
                 }
             }
             let header = cells[r].iter().any(|c| c.header) && !out_cells.is_empty();
-            out_rows.push(Row { props: RowProps { header, ..RowProps::default() }, cells: out_cells, controls: Default::default() });
+            out_rows.push(Row {
+                props: RowProps {
+                    header,
+                    ..RowProps::default()
+                },
+                cells: out_cells,
+                controls: Default::default(),
+            });
         }
 
         // `table { margin-bottom: 1em }` with `td > p { margin: 0 }`: the gap below a table is its last row's last paragraphs'
@@ -660,7 +912,10 @@ impl Reader<'_> {
                 style: Some(post::TABLE.to_string()),
                 width: Some(total),
                 fixed: true,
-                look: TableLook { header_row: has_header, ..no_look() },
+                look: TableLook {
+                    header_row: has_header,
+                    ..no_look()
+                },
                 ..TableProps::default()
             },
             grid,
@@ -687,11 +942,21 @@ impl Reader<'_> {
         }
         let attrs = node.get("attrs").and_then(Value::as_object);
         let file = if ty == "media" {
-            attrs.and_then(|m| m.get("src")).and_then(Value::as_str).unwrap_or_default().to_string()
+            attrs
+                .and_then(|m| m.get("src"))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
         } else {
             String::new()
         };
-        let hint = |k: &str| attrs.and_then(|m| m.get(k)).and_then(Value::as_f64).map(|n| n as f32).filter(|n| n.is_finite() && *n > 0.0);
+        let hint = |k: &str| {
+            attrs
+                .and_then(|m| m.get(k))
+                .and_then(Value::as_f64)
+                .map(|n| n as f32)
+                .filter(|n| n.is_finite() && *n > 0.0)
+        };
         let (nw, nh, ch, dw) = (hint("nw"), hint("nh"), hint("ch"), hint("dw"));
         let avail = scope.avail.max(1.0);
         let (w, h) = match ty {
@@ -699,7 +964,9 @@ impl Reader<'_> {
                 let natural = hint("w").unwrap_or(0.0);
                 let w0 = dw.or((natural > 0.0).then_some(natural)).unwrap_or(MEDIA_W);
                 let w = w0.min(avail);
-                let h = hint("h").map(|h| if natural > 0.0 { h * w / natural } else { h }).unwrap_or(MEDIA_H);
+                let h = hint("h")
+                    .map(|h| if natural > 0.0 { h * w / natural } else { h })
+                    .unwrap_or(MEDIA_H);
                 (w, h)
             }
             "planChart" => {
@@ -717,40 +984,92 @@ impl Reader<'_> {
             }
         };
         // The hints are the reader's, not the post's; a media object's source is its file.
-        let skip: &[&str] = if ty == "media" { &["nw", "nh", "ch", "src"] } else { &["nw", "nh", "ch"] };
-        let mut float = Float::default();
-        float.r#box = Some(Arc::new(ObjectBox { kind: ty.to_string(), data: without(attrs, skip), file }));
-        Ok(Picture { w: w.max(1.0), h: h.max(1.0), float, ..Picture::default() }.build())
+        let skip: &[&str] = if ty == "media" {
+            &["nw", "nh", "ch", "src"]
+        } else {
+            &["nw", "nh", "ch"]
+        };
+        let float = Float {
+            r#box: Some(Arc::new(ObjectBox {
+                kind: ty.to_string(),
+                data: without(attrs, skip),
+                file,
+            })),
+            ..Float::default()
+        };
+        Ok(Picture {
+            w: w.max(1.0),
+            h: h.max(1.0),
+            float,
+            ..Picture::default()
+        }
+        .build())
     }
 
     /// A node's suggestion: its blocks become tracked insertions, and the blocks it replaced or removed tracked deletions.
-    fn suggest(&mut self, node: &Value, blocks: &mut Blocks, dels: &mut Vec<Del>, scope: Scope) -> Result<(), String> {
-        let Some(suggest) = attr(node, "suggest") else { return Ok(()) };
+    fn suggest(
+        &mut self,
+        node: &Value,
+        blocks: &mut Blocks,
+        dels: &mut Vec<Del>,
+        scope: Scope,
+    ) -> Result<(), String> {
+        let Some(suggest) = attr(node, "suggest") else {
+            return Ok(());
+        };
         if let Some(ins) = suggest.get("ins").filter(|v| v.is_object()) {
             let rid = find_revision(self.doc, RevisionKind::Insert, ins)?;
             stamp(blocks, Track::Ins, rid);
-            let old = ins.get("old").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
+            let old = ins
+                .get("old")
+                .and_then(Value::as_array)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
             if !old.is_empty() {
                 let rid = find_revision(self.doc, RevisionKind::Delete, ins)?;
                 let mut removed = self.old_blocks(old, scope)?;
                 stamp(&mut removed, Track::Del, rid);
-                dels.push(Del { side: Side::Before, up: 0, blocks: removed });
+                dels.push(Del {
+                    side: Side::Before,
+                    up: 0,
+                    blocks: removed,
+                });
             }
         }
-        for d in suggest.get("del").and_then(Value::as_array).into_iter().flatten() {
+        for d in suggest
+            .get("del")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
             let rid = find_revision(self.doc, RevisionKind::Delete, d)?;
-            let old = d.get("old").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
+            let old = d
+                .get("old")
+                .and_then(Value::as_array)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
             let mut removed = self.old_blocks(old, scope)?;
             stamp(&mut removed, Track::Del, rid);
-            let side = if d.get("side").and_then(Value::as_str) == Some("before") { Side::Before } else { Side::After };
+            let side = if d.get("side").and_then(Value::as_str) == Some("before") {
+                Side::Before
+            } else {
+                Side::After
+            };
             let up = d.get("up").and_then(Value::as_u64).unwrap_or(0) as usize;
-            dels.push(Del { side, up, blocks: removed });
+            dels.push(Del {
+                side,
+                up,
+                blocks: removed,
+            });
         }
         Ok(())
     }
 
     fn old_blocks(&mut self, nodes: &[Value], scope: Scope) -> Result<Blocks, String> {
-        let scope = Scope { plain: true, ..scope };
+        let scope = Scope {
+            plain: true,
+            ..scope
+        };
         let (blocks, _) = self.block_list(nodes, scope)?;
         Ok(blocks)
     }
@@ -772,14 +1091,21 @@ fn empty_para(props: &ParaProps) -> Paragraph {
 
 /// Append one text node's text to a paragraph the reader is building: its own run, as the post gives it.
 fn push_text(p: &mut Paragraph, text: &str, props: &CharProps) {
-    let clean: std::borrow::Cow<'_, str> = if text.contains(OBJ) { text.chars().filter(|c| *c != OBJ).collect() } else { text.into() };
+    let clean: std::borrow::Cow<'_, str> = if text.contains(OBJ) {
+        text.chars().filter(|c| *c != OBJ).collect()
+    } else {
+        text.into()
+    };
     if clean.is_empty() {
         return;
     }
     p.text.push_str(&clean);
     match p.runs.last_mut() {
         Some(last) if last.props == *props => last.len += clean.len(),
-        _ => p.runs.push(Run { len: clean.len(), props: props.clone() }),
+        _ => p.runs.push(Run {
+            len: clean.len(),
+            props: props.clone(),
+        }),
     }
 }
 
@@ -787,29 +1113,43 @@ fn push_text(p: &mut Paragraph, text: &str, props: &CharProps) {
 fn push_object(p: &mut Paragraph, obj: InlineObject, props: &CharProps) {
     p.text.push(OBJ);
     p.objects.push(obj);
-    p.runs.push(Run { len: OBJ.len_utf8(), props: props.clone() });
+    p.runs.push(Run {
+        len: OBJ.len_utf8(),
+        props: props.clone(),
+    });
 }
 
 fn attach_align(node: &Value) -> Option<Align> {
-    attr(node, "textAlign").and_then(Value::as_str).and_then(|s| match s {
-        "left" | "start" => Some(Align::Left),
-        "center" => Some(Align::Center),
-        "right" | "end" => Some(Align::Right),
-        "justify" => Some(Align::Justify),
-        _ => None,
-    })
+    attr(node, "textAlign")
+        .and_then(Value::as_str)
+        .and_then(|s| match s {
+            "left" | "start" => Some(Align::Left),
+            "center" => Some(Align::Center),
+            "right" | "end" => Some(Align::Right),
+            "justify" => Some(Align::Justify),
+            _ => None,
+        })
 }
 
 fn colour(key: &str) -> Option<ew_doc::Rgb> {
-    post::COLORS.iter().find(|(k, _, _)| *k == key).map(|(_, dark, _)| *dark)
+    post::COLORS
+        .iter()
+        .find(|(k, _, _)| *k == key)
+        .map(|(_, dark, _)| *dark)
 }
 
 fn highlight_hue(key: &str) -> Option<ew_doc::Rgb> {
-    post::HIGHLIGHT_HUES.iter().find(|(k, _)| *k == key).map(|(_, c)| *c)
+    post::HIGHLIGHT_HUES
+        .iter()
+        .find(|(k, _)| *k == key)
+        .map(|(_, c)| *c)
 }
 
 fn code_language(node: &Value) -> Option<String> {
-    attr(node, "language").and_then(Value::as_str).filter(|l| !l.is_empty()).map(str::to_string)
+    attr(node, "language")
+        .and_then(Value::as_str)
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
 }
 
 fn round3(v: f32) -> f32 {
@@ -817,11 +1157,20 @@ fn round3(v: f32) -> f32 {
 }
 
 fn no_look() -> TableLook {
-    TableLook { header_row: false, total_row: false, banded_rows: false, first_column: false, last_column: false, banded_columns: false }
+    TableLook {
+        header_row: false,
+        total_row: false,
+        banded_rows: false,
+        first_column: false,
+        last_column: false,
+        banded_columns: false,
+    }
 }
 
 fn width(grid: &[f32], start: usize, span: u32) -> f32 {
-    grid.get(start..start + span as usize).map(|w| w.iter().sum()).unwrap_or(0.0)
+    grid.get(start..start + span as usize)
+        .map(|w| w.iter().sum())
+        .unwrap_or(0.0)
 }
 
 /// A JSON object's entries but `skip`, as compact JSON (sorted, as the model writes it): an object's data without the hints.
@@ -869,15 +1218,37 @@ fn raw_cells(row: &Value) -> Result<Vec<RawCell<'_>>, String> {
         if !matches!(ty, "tableCell" | "tableHeader") {
             return Err(["post: unknown node `", ty, "` in a table row"].concat());
         }
-        let span = attr(cell, "colspan").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).unwrap_or(1).clamp(1, 63);
-        let rowspan = attr(cell, "rowspan").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).unwrap_or(1).clamp(1, 32_767);
+        let span = attr(cell, "colspan")
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+            .unwrap_or(1)
+            .clamp(1, 63);
+        let rowspan = attr(cell, "rowspan")
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+            .unwrap_or(1)
+            .clamp(1, 32_767);
         // One entry per column, as the app gives them: a null or zero entry is that column's own width unknown, never the next
         // columns' widths moved left.
         let width = attr(cell, "colwidth")
             .and_then(Value::as_array)
-            .map(|a| a.iter().map(|v| v.as_f64().map(|n| n as f32).filter(|n| n.is_finite() && *n > 0.0)).collect())
+            .map(|a| {
+                a.iter()
+                    .map(|v| {
+                        v.as_f64()
+                            .map(|n| n as f32)
+                            .filter(|n| n.is_finite() && *n > 0.0)
+                    })
+                    .collect()
+            })
             .unwrap_or_default();
-        out.push(RawCell { span, rowspan, width, header: ty == "tableHeader", content: content(cell) });
+        out.push(RawCell {
+            span,
+            rowspan,
+            width,
+            header: ty == "tableHeader",
+            content: content(cell),
+        });
     }
     Ok(out)
 }
@@ -894,8 +1265,15 @@ struct Merge {
 /// A cell's place on a row's grid.
 #[derive(Clone, Copy)]
 enum Placed {
-    Cell { index: usize, start: usize, span: u32 },
-    Continue { start: usize, span: u32 },
+    Cell {
+        index: usize,
+        start: usize,
+        span: u32,
+    },
+    Continue {
+        start: usize,
+        span: u32,
+    },
 }
 
 /// Every row's cells on the grid, with the continuation cells of vertical merges, and the grid's column count.
@@ -904,28 +1282,50 @@ fn place(rows: &[Vec<RawCell>]) -> (usize, Vec<Vec<Placed>>) {
     let mut plans = Vec::new();
     let mut ongoing: Vec<Merge> = Vec::new();
     for cells in rows {
-        let end = ongoing.iter().map(|m| m.start + m.span as usize).max().unwrap_or(0);
+        let end = ongoing
+            .iter()
+            .map(|m| m.start + m.span as usize)
+            .max()
+            .unwrap_or(0);
         let mut placed = Vec::new();
         let mut g = 0;
         let mut i = 0;
         while i < cells.len() || g < end {
             if let Some(m) = ongoing.iter().find(|m| m.start == g) {
-                placed.push(Placed::Continue { start: g, span: m.span });
+                placed.push(Placed::Continue {
+                    start: g,
+                    span: m.span,
+                });
                 g += m.span as usize;
                 continue;
             }
             let Some(c) = cells.get(i) else { break };
             i += 1;
-            placed.push(Placed::Cell { index: i - 1, start: g, span: c.span });
+            placed.push(Placed::Cell {
+                index: i - 1,
+                start: g,
+                span: c.span,
+            });
             g += c.span as usize;
         }
         cols = cols.max(g);
-        let mut next: Vec<Merge> = ongoing.iter().filter(|m| m.left > 1).map(|m| Merge { left: m.left - 1, ..*m }).collect();
+        let mut next: Vec<Merge> = ongoing
+            .iter()
+            .filter(|m| m.left > 1)
+            .map(|m| Merge {
+                left: m.left - 1,
+                ..*m
+            })
+            .collect();
         for p in &placed {
             if let Placed::Cell { index, start, span } = *p
                 && cells[index].rowspan > 1
             {
-                next.push(Merge { start, span, left: cells[index].rowspan - 1 });
+                next.push(Merge {
+                    start,
+                    span,
+                    left: cells[index].rowspan - 1,
+                });
             }
         }
         ongoing = next;
@@ -938,7 +1338,9 @@ fn place(rows: &[Vec<RawCell>]) -> (usize, Vec<Vec<Placed>>) {
 /// reader's own, built just above, so each Arc is unique and needs no copy.
 fn stamp(blocks: &mut Blocks, track: Track, rid: u32) {
     for block in blocks {
-        let Some(b) = Arc::get_mut(block) else { continue };
+        let Some(b) = Arc::get_mut(block) else {
+            continue;
+        };
         match b {
             Block::Para(p) => {
                 for r in &mut p.runs {

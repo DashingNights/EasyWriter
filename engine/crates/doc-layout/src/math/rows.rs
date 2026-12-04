@@ -5,7 +5,13 @@ use super::{Arg, BrkBin, BrkBinSub, Ctx, MNode, MRun, MSty, MathProps, split_num
 impl Ctx {
     /// Rows stacked and centred on the math axis; `gap`: least space between rows, `min_skip`:
     /// least baseline-to-baseline distance.
-    pub(super) fn stack_rows(&self, rows: Vec<(Bx, f32)>, st: St, gap: f32, min_skip: f32) -> (Bx, Vec<f32>) {
+    pub(super) fn stack_rows(
+        &self,
+        rows: Vec<(Bx, f32)>,
+        st: St,
+        gap: f32,
+        min_skip: f32,
+    ) -> (Bx, Vec<f32>) {
         // (row box, x) → baselines going down.
         let mut ys = Vec::with_capacity(rows.len());
         let mut y = 0.0f32;
@@ -45,7 +51,11 @@ impl Ctx {
         for (ri, r) in rows.iter().take(1000).enumerate() {
             self.path.push((me, ri));
             row_paths.push(self.path.clone());
-            let atoms = if r.is_empty() { vec![(self.placeholder(st), 0)] } else { self.row(r, st, d, 0) };
+            let atoms = if r.is_empty() {
+                vec![(self.placeholder(st), 0)]
+            } else {
+                self.row(r, st, d, 0)
+            };
             self.path.pop();
             let n = atoms.iter().map(|(_, s)| *s + 1).max().unwrap_or(1).min(64);
             let all: Vec<Bx> = atoms.iter().map(|(b, _)| b.clone()).collect();
@@ -55,7 +65,14 @@ impl Ctx {
                 // Keep the spacing before an atom with the atom.
                 let g = gaps.get(i).copied().unwrap_or(0.0);
                 if g > 0.0 {
-                    let mut wrapped = Bx { w: g + b.w, a: b.a, d: b.d, first: b.first, last: b.last, ..Default::default() };
+                    let mut wrapped = Bx {
+                        w: g + b.w,
+                        a: b.a,
+                        d: b.d,
+                        first: b.first,
+                        last: b.last,
+                        ..Default::default()
+                    };
                     wrapped.put(b, g, 0.0);
                     b = wrapped;
                 }
@@ -109,8 +126,11 @@ impl Ctx {
     /// number at the right margin. Automatic numbers (`#` alone) count up from `counter`.
     pub(super) fn numbered(&mut self, rows: &[Arg], st: St, avail: f32, counter: &mut u32) -> Bx {
         let em = self.em(st);
-        let parts: Vec<(Arg, Arg, usize)> =
-            rows.iter().take(1000).map(|r| split_number(r).unwrap_or_else(|| (r.clone(), Vec::new(), usize::MAX))).collect();
+        let parts: Vec<(Arg, Arg, usize)> = rows
+            .iter()
+            .take(1000)
+            .map(|r| split_number(r).unwrap_or_else(|| (r.clone(), Vec::new(), usize::MAX)))
+            .collect();
         self.node_stack.push(0);
         let eq_rows: Vec<Arg> = parts.iter().map(|(e, _, _)| e.clone()).collect();
         let (eq, bases) = self.eq_rows(&eq_rows, st, 1);
@@ -126,14 +146,26 @@ impl Ctx {
             // Every numbered equation counts; `#` alone shows the count.
             *counter = counter.saturating_add(1);
             let b = if num.is_empty() {
-                let r = MRun { text: format!("({counter})"), sty: Some(MSty::Plain), ..Default::default() };
+                let r = MRun {
+                    text: format!("({counter})"),
+                    sty: Some(MSty::Plain),
+                    ..Default::default()
+                };
                 let mut b = compose(
-                    self.run_atoms(&r, St { upright: true, ..st }, 0, &path)
-                        .into_iter()
-                        .map(|p| match p {
-                            RunPart::Atom(b) | RunPart::Align(b) => b,
-                        })
-                        .collect(),
+                    self.run_atoms(
+                        &r,
+                        St {
+                            upright: true,
+                            ..st
+                        },
+                        0,
+                        &path,
+                    )
+                    .into_iter()
+                    .map(|p| match p {
+                        RunPart::Atom(b) | RunPart::Align(b) => b,
+                    })
+                    .collect(),
                     st,
                     em,
                 );
@@ -159,7 +191,10 @@ impl Ctx {
             x_eq = (avail - num_w - gap - eq.w).max(0.0);
         }
         let width = avail.max(x_eq + eq.w + gap + num_w);
-        let mut out = Bx { w: width, ..Default::default() };
+        let mut out = Bx {
+            w: width,
+            ..Default::default()
+        };
         out.put(eq, x_eq, 0.0);
         for (b, y) in nums.into_iter().zip(bases) {
             if let Some(b) = b {
@@ -190,15 +225,24 @@ impl Ctx {
         let cls = classes(&atoms);
         let n = atoms.len();
         let is_op = |i: usize| -> bool {
-            atoms.get(i).is_some_and(|b| b.glyph.is_some() && !b.transparent)
-                && cls.get(i).is_some_and(|c| matches!(c.0, Cls::Bin | Cls::Rel) && c.0 == c.1)
+            atoms
+                .get(i)
+                .is_some_and(|b| b.glyph.is_some() && !b.transparent)
+                && cls
+                    .get(i)
+                    .is_some_and(|c| matches!(c.0, Cls::Bin | Cls::Rel) && c.0 == c.1)
         };
         // Chunk starts (after the first): the atom index → forced (`Some(alnAt)`) and the
         // operator repeated at the start of the line it begins.
-        let mut starts: std::collections::BTreeMap<usize, (Option<u8>, Option<usize>)> = std::collections::BTreeMap::new();
+        let mut starts: std::collections::BTreeMap<usize, (Option<u8>, Option<usize>)> =
+            std::collections::BTreeMap::new();
         for i in 1..n {
             let op = is_op(i);
-            let at = if op && mp.brk_bin != BrkBin::Before { i + 1 } else { i };
+            let at = if op && mp.brk_bin != BrkBin::Before {
+                i + 1
+            } else {
+                i
+            };
             if at == 0 || at >= n {
                 continue;
             }
@@ -219,7 +263,16 @@ impl Ctx {
         bounds.extend(starts.keys().copied());
         bounds.push(n);
         let width_of = |s: usize, e: usize| -> f32 {
-            (s..e).map(|i| atoms.get(i).map_or(0.0, |b| b.w) + if i > s { gaps.get(i).copied().unwrap_or(0.0) } else { 0.0 }).sum()
+            (s..e)
+                .map(|i| {
+                    atoms.get(i).map_or(0.0, |b| b.w)
+                        + if i > s {
+                            gaps.get(i).copied().unwrap_or(0.0)
+                        } else {
+                            0.0
+                        }
+                })
+                .sum()
         };
         // The operator glyphs a repeated operator shows at the end of one line and the start of
         // the next.
@@ -237,24 +290,44 @@ impl Ctx {
                     Some(c) => (c, c),
                     None => return None,
                 };
-                let end = (Some(end) != op_char(b)).then(|| self.op_glyph(b, end, st)).flatten();
+                let end = (Some(end) != op_char(b))
+                    .then(|| self.op_glyph(b, end, st))
+                    .flatten();
                 Some((i, (end, self.op_glyph(b, start, st)?)))
             })
             .collect();
-        let indent = if mp.wrap_indent.is_finite() { mp.wrap_indent.clamp(0.0, 1584.0) } else { 0.0 }.min(avail * 0.5);
+        let indent = if mp.wrap_indent.is_finite() {
+            mp.wrap_indent.clamp(0.0, 1584.0)
+        } else {
+            0.0
+        }
+        .min(avail * 0.5);
         // Greedy fill: lines as lists of chunks (index into `bounds`).
         let mut lines: Vec<(usize, usize)> = Vec::new();
         let mut cur_w = 0.0f32;
         let mut auto = false;
         for c in 0..bounds.len().saturating_sub(1) {
-            let (s, e) = (bounds.get(c).copied().unwrap_or(0), bounds.get(c + 1).copied().unwrap_or(n));
+            let (s, e) = (
+                bounds.get(c).copied().unwrap_or(0),
+                bounds.get(c + 1).copied().unwrap_or(n),
+            );
             let w = width_of(s, e);
             let lead = gaps.get(s).copied().unwrap_or(0.0);
             let info = starts.get(&s).copied();
-            let copy_w = info.and_then(|v| v.1).and_then(|i| repeats.get(&i)).map_or(0.0, |r| r.1.w + lead);
-            let line_avail = if lines.len() <= 1 || mp.wrap_right { avail } else { avail - indent };
+            let copy_w = info
+                .and_then(|v| v.1)
+                .and_then(|i| repeats.get(&i))
+                .map_or(0.0, |r| r.1.w + lead);
+            let line_avail = if lines.len() <= 1 || mp.wrap_right {
+                avail
+            } else {
+                avail - indent
+            };
             match lines.last_mut() {
-                Some(l) if info.is_some_and(|v| v.0.is_none()) && cur_w + lead + w <= line_avail + 0.01 => {
+                Some(l)
+                    if info.is_some_and(|v| v.0.is_none())
+                        && cur_w + lead + w <= line_avail + 0.01 =>
+                {
                     l.1 = c + 1;
                     cur_w += lead + w;
                 }
@@ -276,12 +349,22 @@ impl Ctx {
         let mut boxes: Vec<(Bx, Option<u8>)> = Vec::with_capacity(lines.len());
         let mut ops_x: Vec<f32> = Vec::new();
         for (li, &(c0, c1)) in lines.iter().enumerate() {
-            let (s, e) = (bounds.get(c0).copied().unwrap_or(0), bounds.get(c1).copied().unwrap_or(n));
+            let (s, e) = (
+                bounds.get(c0).copied().unwrap_or(0),
+                bounds.get(c1).copied().unwrap_or(n),
+            );
             let info = starts.get(&s).copied();
-            let next = lines.get(li + 1).and_then(|l| bounds.get(l.0)).and_then(|s| starts.get(s)).and_then(|v| v.1);
+            let next = lines
+                .get(li + 1)
+                .and_then(|l| bounds.get(l.0))
+                .and_then(|s| starts.get(s))
+                .and_then(|v| v.1);
             let mut row = Bx::default();
             let mut x = 0.0f32;
-            let copy = info.and_then(|v| v.1).and_then(|i| repeats.get(&i)).map(|r| r.1.clone());
+            let copy = info
+                .and_then(|v| v.1)
+                .and_then(|i| repeats.get(&i))
+                .map(|r| r.1.clone());
             let has_copy = copy.is_some();
             if let Some(cb) = copy {
                 let w = cb.w;
@@ -289,7 +372,9 @@ impl Ctx {
                 x = w;
             }
             for i in s..e {
-                let Some(mut b) = atoms.get_mut(i).and_then(Option::take) else { continue };
+                let Some(mut b) = atoms.get_mut(i).and_then(Option::take) else {
+                    continue;
+                };
                 if i > s || has_copy {
                     x += gaps.get(i).copied().unwrap_or(0.0);
                 }
@@ -324,7 +409,10 @@ impl Ctx {
         for (li, (b, aln)) in boxes.into_iter().enumerate() {
             let x = if li == 0 {
                 0.0
-            } else if let Some(ax) = aln.filter(|a| *a > 0).and_then(|a| ops_x.get(a as usize - 1)) {
+            } else if let Some(ax) = aln
+                .filter(|a| *a > 0)
+                .and_then(|a| ops_x.get(a as usize - 1))
+            {
                 *ax
             } else if mp.wrap_right {
                 (right - b.w).max(0.0)

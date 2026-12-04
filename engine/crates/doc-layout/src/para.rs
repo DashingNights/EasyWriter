@@ -6,7 +6,10 @@ use std::sync::Arc;
 
 use ew_doc::math::MathJc;
 use ew_doc::numbering::{Level, LevelSuffix};
-use ew_doc::para::{COLUMN_BREAK, InlineObject, LINE_BREAK, NoteKind, OBJ, PAGE_BREAK, PTabAlign, PTabBase, RubyAlign, SOFT_HYPHEN, WrapText};
+use ew_doc::para::{
+    COLUMN_BREAK, InlineObject, LINE_BREAK, NoteKind, OBJ, PAGE_BREAK, PTabAlign, PTabBase,
+    RubyAlign, SOFT_HYPHEN, WrapText,
+};
 use ew_doc::props::{Align, CharProps, LineSpacing, ParaProps, TabAlign, TabLeader, TabStop};
 use ew_doc::resolve::{ResolvedChar, ResolvedPara};
 use ew_doc::section::NumFormat;
@@ -22,13 +25,13 @@ mod builder;
 mod chars;
 mod east_asian;
 mod eq_box;
-mod symbol;
 mod grid;
 mod justify;
 mod lines;
 mod model;
 mod paragraph;
 mod proof;
+mod symbol;
 mod tabs;
 
 pub use bidi::{bidi_levels, visual_order};
@@ -41,9 +44,12 @@ pub(crate) use chars::{ligature_features, remap_range, thai_run_face};
 pub use grid::{Exclusion, Grid, is_east_asian};
 #[cfg(test)]
 use lines::break_lines;
-pub use model::{CellText, ClKind, Cluster, Dec, EaRun, Enclosed, Glyph, Label, LabelRun, Line, LineEnd, PARA_MARK_WIDTH, ParaEnv, RubyLayout, StyleRun, VisCl};
-pub use paragraph::layout_para;
+pub use model::{
+    CellText, ClKind, Cluster, Dec, EaRun, Enclosed, Glyph, Label, LabelRun, Line, LineEnd,
+    PARA_MARK_WIDTH, ParaEnv, RubyLayout, StyleRun, VisCl,
+};
 pub(crate) use paragraph::gone;
+pub use paragraph::layout_para;
 #[cfg(test)]
 pub(crate) use paragraph::word_widths;
 pub use proof::{ProofRun, is_list_item, paragraph_issues, proof_runs, proof_text};
@@ -148,7 +154,10 @@ pub(crate) fn tag_width(title: Option<&str>) -> f32 {
 pub(crate) fn tag_title_width(title: &str) -> f32 {
     let face = ew_fonts::word::resolve(TAG_FONT.0, false, false).face;
     let k = TAG_FONT.1 / face.upem.max(1.0) as f32;
-    ew_fonts::shape(&face, title, &[], |c| c).iter().map(|g| g.x_advance as f32 * k).sum()
+    ew_fonts::shape(&face, title, &[], |c| c)
+        .iter()
+        .map(|g| g.x_advance as f32 * k)
+        .sum()
 }
 
 impl ParaLayout {
@@ -161,7 +170,9 @@ impl ParaLayout {
     /// At a legal group start, include every following drawing segment of that grapheme.
     /// Interior segments keep their own advance; they are never independent wrap candidates.
     fn atomic_advance(&self, k: usize) -> f32 {
-        let Some(c) = self.clusters.get(k) else { return 0.0 };
+        let Some(c) = self.clusters.get(k) else {
+            return 0.0;
+        };
         let mut advance = c.adv;
         if self.joined_cluster_starts.is_empty() || !self.is_edit_boundary(c.start) {
             return advance;
@@ -177,7 +188,11 @@ impl ParaLayout {
 
     /// The automatic space in cluster `k`'s advance ([`auto_space`]), 0 without one.
     fn auto_space_after(&self, k: usize) -> f32 {
-        self.auto_space.binary_search_by_key(&k, |a| a.0).ok().and_then(|i| self.auto_space.get(i)).map_or(0.0, |a| a.1)
+        self.auto_space
+            .binary_search_by_key(&k, |a| a.0)
+            .ok()
+            .and_then(|i| self.auto_space.get(i))
+            .map_or(0.0, |a| a.1)
     }
     /// The line the list label is drawn on: the first, unless the paragraph opens with a page
     /// break, when Word draws it with the text on the next page.
@@ -185,7 +200,10 @@ impl ParaLayout {
         let opens_with_break = self.lines.len() > 1
             && self.lines.first().is_some_and(|l| {
                 l.end == LineEnd::PageBreak
-                    && self.clusters.get(l.c0..l.c1).is_some_and(|cs| cs.iter().all(|c| matches!(c.kind, ClKind::PageBreak | ClKind::Marker)))
+                    && self.clusters.get(l.c0..l.c1).is_some_and(|cs| {
+                        cs.iter()
+                            .all(|c| matches!(c.kind, ClKind::PageBreak | ClKind::Marker))
+                    })
             });
         usize::from(opens_with_break)
     }
@@ -197,7 +215,13 @@ impl ParaLayout {
         } else {
             // Explicit offsets at a font boundary inside a grapheme use its leading edge too.
             let k = self.clusters.partition_point(|c| c.start < off);
-            self.clusters.get(..k).into_iter().flatten().rev().find(|c| self.is_edit_boundary(c.start)).map_or(0, |c| c.start)
+            self.clusters
+                .get(..k)
+                .into_iter()
+                .flatten()
+                .rev()
+                .find(|c| self.is_edit_boundary(c.start))
+                .map_or(0, |c| c.start)
         };
         let mut from = l.c0;
         self.x_from(l, off, &mut from)
@@ -223,7 +247,9 @@ impl ParaLayout {
     }
     /// Each caret offset on line `li` ([`Self::line_offsets`]) with its x ([`Self::x_of`]).
     pub fn line_carets(&self, li: usize) -> Vec<(usize, Option<f32>)> {
-        let Some(l) = self.lines.get(li) else { return Vec::new() };
+        let Some(l) = self.lines.get(li) else {
+            return Vec::new();
+        };
         let (mut from, mut last) = (l.c0, 0);
         self.line_offsets(li)
             .into_iter()
@@ -244,7 +270,11 @@ impl ParaLayout {
         if !l.vis.is_empty() {
             return None;
         }
-        let ink = (l.c0..l.c1).rev().find(|&k| self.clusters.get(k).is_some_and(|c| c.kind != ClKind::Space));
+        let ink = (l.c0..l.c1).rev().find(|&k| {
+            self.clusters
+                .get(k)
+                .is_some_and(|c| c.kind != ClKind::Space)
+        });
         let end = match ink {
             Some(k) => l.xs.get(k + 1 - l.c0).copied(),
             None => l.xs.first().copied(),
@@ -260,7 +290,11 @@ impl ParaLayout {
                 Some(_) => {}
                 None => return i,
             }
-            if matches!(l.end, LineEnd::LineBreak | LineEnd::PageBreak | LineEnd::ColumnBreak) && off < l.stop {
+            if matches!(
+                l.end,
+                LineEnd::LineBreak | LineEnd::PageBreak | LineEnd::ColumnBreak
+            ) && off < l.stop
+            {
                 return i;
             }
         }
@@ -273,7 +307,9 @@ impl ParaLayout {
     fn x_of_bidi(&self, l: &Line, off: usize, from: &mut usize) -> Option<f32> {
         let k = (*from..l.c1).find(|&k| {
             crate::work::steps(1);
-            self.clusters.get(k).is_some_and(|c| off < c.end || off <= c.start)
+            self.clusters
+                .get(k)
+                .is_some_and(|c| off < c.end || off <= c.start)
         });
         *from = k.unwrap_or(l.c1);
         let Some(k) = k else { return Some(l.end_x()) };
@@ -283,20 +319,32 @@ impl ParaLayout {
             return Some(here.leading());
         }
         let prev = l.vis.get(k - 1 - l.c0)?;
-        Some(if prev.level > here.level { prev.trailing() } else { here.leading() })
+        Some(if prev.level > here.level {
+            prev.trailing()
+        } else {
+            here.leading()
+        })
     }
 
     /// Visual extents, left to right, of the text between byte offsets `from..to` on line `li`
     /// (one span unless bidirectional text splits the range).
     pub fn x_spans(&self, li: usize, from: usize, to: usize) -> Vec<(f32, f32)> {
-        let Some(l) = self.lines.get(li) else { return Vec::new() };
+        let Some(l) = self.lines.get(li) else {
+            return Vec::new();
+        };
         if l.vis.is_empty() {
             return match (self.x_of(li, from), self.x_of(li, to)) {
                 (Some(a), Some(b)) => vec![(a, b)],
                 _ => Vec::new(),
             };
         }
-        let ks: Vec<usize> = (l.c0..l.c1).filter(|&k| self.clusters.get(k).is_some_and(|c| c.start < to && c.end > from)).collect();
+        let ks: Vec<usize> = (l.c0..l.c1)
+            .filter(|&k| {
+                self.clusters
+                    .get(k)
+                    .is_some_and(|c| c.start < to && c.end > from)
+            })
+            .collect();
         match (ks.first(), ks.last()) {
             (Some(&a), Some(&b)) => l.spans(a, b + 1),
             _ => Vec::new(),
@@ -306,11 +354,24 @@ impl ParaLayout {
     /// Caret offsets a click or arrow key can reach on line `li`: whole-grapheme starts and the
     /// line end, except after a line-ending break or past a wrapped line's trailing space.
     pub fn line_offsets(&self, li: usize) -> Vec<usize> {
-        let Some(l) = self.lines.get(li) else { return Vec::new() };
-        let mut v: Vec<usize> =
-            (l.c0..l.c1).filter_map(|k| self.clusters.get(k).filter(|c| self.is_edit_boundary(c.start)).map(|c| c.start)).collect();
-        let last_break =
-            l.c1 > l.c0 && self.clusters.get(l.c1 - 1).is_some_and(|c| matches!(c.kind, ClKind::LineBreak | ClKind::PageBreak | ClKind::ColumnBreak));
+        let Some(l) = self.lines.get(li) else {
+            return Vec::new();
+        };
+        let mut v: Vec<usize> = (l.c0..l.c1)
+            .filter_map(|k| {
+                self.clusters
+                    .get(k)
+                    .filter(|c| self.is_edit_boundary(c.start))
+                    .map(|c| c.start)
+            })
+            .collect();
+        let last_break = l.c1 > l.c0
+            && self.clusters.get(l.c1 - 1).is_some_and(|c| {
+                matches!(
+                    c.kind,
+                    ClKind::LineBreak | ClKind::PageBreak | ClKind::ColumnBreak
+                )
+            });
         let wrapped = l.c1 > l.c0 && l.end == LineEnd::Wrap && self.lines.get(li + 1).is_some();
         if !last_break && !wrapped || l.c1 == l.c0 {
             v.push(l.stop);
@@ -320,7 +381,9 @@ impl ParaLayout {
 
     /// Byte offset closest to x on line `li`.
     pub fn off_at_x(&self, li: usize, x: f32) -> usize {
-        let Some(l) = self.lines.get(li) else { return self.text_len };
+        let Some(l) = self.lines.get(li) else {
+            return self.text_len;
+        };
         if !l.vis.is_empty() {
             let mut best = (l.start, f32::MAX);
             for (off, cx) in self.line_carets(li) {
@@ -335,14 +398,23 @@ impl ParaLayout {
         let mut bestd = f32::MAX;
         for k in l.c0..=l.c1 {
             let Some(cx) = l.xs.get(k - l.c0) else { break };
-            let off = if k < l.c1 { self.clusters.get(k).map(|c| c.start).unwrap_or(l.stop) } else { l.stop };
+            let off = if k < l.c1 {
+                self.clusters.get(k).map(|c| c.start).unwrap_or(l.stop)
+            } else {
+                l.stop
+            };
             if !self.is_edit_boundary(off) {
                 continue;
             }
             // Don't place the caret after a line-ending break or wrap-trailing space on a wrapped line.
             if k == l.c1 && k > l.c0 {
                 let lastc = self.clusters.get(k - 1);
-                if lastc.is_some_and(|c| matches!(c.kind, ClKind::LineBreak | ClKind::PageBreak | ClKind::ColumnBreak)) {
+                if lastc.is_some_and(|c| {
+                    matches!(
+                        c.kind,
+                        ClKind::LineBreak | ClKind::PageBreak | ClKind::ColumnBreak
+                    )
+                }) {
                     continue;
                 }
                 if l.end == LineEnd::Wrap && self.lines.get(li + 1).is_some() {
@@ -359,8 +431,13 @@ impl ParaLayout {
     }
     /// The caret's ascent/descent on a line: the text's own, without line-spacing leading, kept inside the line box.
     pub fn caret_metrics(&self, li: usize) -> (f32, f32) {
-        let Some(l) = self.lines.get(li) else { return (10.0, 3.0) };
-        (l.text_asc.min(l.baseline - l.top), l.text_desc.min(l.top + l.height - l.baseline))
+        let Some(l) = self.lines.get(li) else {
+            return (10.0, 3.0);
+        };
+        (
+            l.text_asc.min(l.baseline - l.top),
+            l.text_desc.min(l.top + l.height - l.baseline),
+        )
     }
 }
 
@@ -372,10 +449,23 @@ mod label_spacing_tests {
 
     // Inject measured metric pairs after shaping so these regressions do not depend on
     // the fonts installed on the test host. Word for Mac 16.113.3, original Roboto probes.
-    fn measured_label_lines(spacing: LineSpacing, label_metrics: (f32, f32), label_ascent: f32, wrap: bool, text_metrics: (f32, f32)) -> Vec<Line> {
+    fn measured_label_lines(
+        spacing: LineSpacing,
+        label_metrics: (f32, f32),
+        label_ascent: f32,
+        wrap: bool,
+        text_metrics: (f32, f32),
+    ) -> Vec<Line> {
         let doc = Document::new();
         let fields = FieldCtx::default();
-        let level = Level { chr: CharProps { size: Some(24.0), ..Default::default() }, suffix: LevelSuffix::Nothing, ..Default::default() };
+        let level = Level {
+            chr: CharProps {
+                size: Some(24.0),
+                ..Default::default()
+            },
+            suffix: LevelSuffix::Nothing,
+            ..Default::default()
+        };
         let env = ParaEnv {
             doc: &doc,
             fields: &fields,
@@ -397,15 +487,27 @@ mod label_spacing_tests {
             fitted: &[],
             run_in: None,
             runs_on: false,
+            drawing: None,
         };
-        let mut p = Paragraph::with_text(if wrap { "Alpha probe synthetic business text repeated" } else { "Alpha probe" }, Default::default());
+        let mut p = Paragraph::with_text(
+            if wrap {
+                "Alpha probe synthetic business text repeated"
+            } else {
+                "Alpha probe"
+            },
+            Default::default(),
+        );
         p.props.line_spacing = Some(spacing);
         let mut pl = layout_para(&p, &env);
         let label = pl.label.as_mut().unwrap();
         label.ascent = label_ascent;
         let label_style = label.style;
         for (i, st) in pl.styles.iter_mut().enumerate() {
-            (st.ascent, st.descent) = if i == label_style as usize { label_metrics } else { text_metrics };
+            (st.ascent, st.descent) = if i == label_style as usize {
+                label_metrics
+            } else {
+                text_metrics
+            };
         }
         let mark_style = pl.clusters[0].style;
         break_lines(&mut pl, &env, mark_style, Some(&level));
@@ -415,8 +517,20 @@ mod label_spacing_tests {
     #[test]
     fn fallback_label_ascent() {
         let body = (1921.0 / 2048.0 * 11.0, 434.0 / 2048.0 * 11.0);
-        let low = measured_label_lines(LineSpacing::Multiple(1.15), (9.802246, 2.379395), 9.802246, false, body);
-        let tall = measured_label_lines(LineSpacing::Multiple(1.15), (11.0, 3.586), 11.0, false, body);
+        let low = measured_label_lines(
+            LineSpacing::Multiple(1.15),
+            (9.802246, 2.379395),
+            9.802246,
+            false,
+            body,
+        );
+        let tall = measured_label_lines(
+            LineSpacing::Multiple(1.15),
+            (11.0, 3.586),
+            11.0,
+            false,
+            body,
+        );
         assert!((low[0].height - 14.546265).abs() < 0.001);
         assert!((tall[0].height - low[0].height - 0.682129).abs() < 0.001);
     }
@@ -424,18 +538,41 @@ mod label_spacing_tests {
     #[test]
     fn large_label_overflow_is_not_multiplied() {
         for (multiple, expected) in [(1.0, 25.20), (1.25, 28.80), (2.0, 39.36)] {
-            let lines = measured_label_lines(LineSpacing::Multiple(multiple), (22.265625, 5.859375), 22.265625, false, ROBOTO_METRICS);
-            assert!((lines[0].height - expected).abs() <= 0.25, "{multiple}: {} vs {expected}", lines[0].height);
+            let lines = measured_label_lines(
+                LineSpacing::Multiple(multiple),
+                (22.265625, 5.859375),
+                22.265625,
+                false,
+                ROBOTO_METRICS,
+            );
+            assert!(
+                (lines[0].height - expected).abs() <= 0.25,
+                "{multiple}: {} vs {expected}",
+                lines[0].height
+            );
             if multiple == 1.0 {
-                assert!((lines[0].height - lines[0].baseline - 2.9296875).abs() < 0.001, "label descent must not move the text baseline");
+                assert!(
+                    (lines[0].height - lines[0].baseline - 2.9296875).abs() < 0.001,
+                    "label descent must not move the text baseline"
+                );
             }
         }
     }
 
     #[test]
     fn small_label_descent_does_not_inflate_text_spacing() {
-        let lines = measured_label_lines(LineSpacing::Multiple(1.25), (8.499023, 3.5009766), 9.0, false, ROBOTO_METRICS);
-        assert!((lines[0].height - 17.52).abs() <= 0.25, "{}", lines[0].height);
+        let lines = measured_label_lines(
+            LineSpacing::Multiple(1.25),
+            (8.499023, 3.5009766),
+            9.0,
+            false,
+            ROBOTO_METRICS,
+        );
+        assert!(
+            (lines[0].height - 17.52).abs() <= 0.25,
+            "{}",
+            lines[0].height
+        );
     }
 
     #[test]
@@ -443,32 +580,69 @@ mod label_spacing_tests {
         // Apple Symbols 24 pt: full leading gives an 18 pt label ascent. The text
         // pitch is still Roboto 12 pt. A shorter final fallback run must not hide it.
         for metrics in [(16.998047, 7.001953), (8.0, 3.0)] {
-            let lines = measured_label_lines(LineSpacing::Multiple(1.25), metrics, 18.0, false, ROBOTO_METRICS);
-            assert!((lines[0].height - 24.48).abs() <= 0.25, "{}", lines[0].height);
+            let lines = measured_label_lines(
+                LineSpacing::Multiple(1.25),
+                metrics,
+                18.0,
+                false,
+                ROBOTO_METRICS,
+            );
+            assert!(
+                (lines[0].height - 24.48).abs() <= 0.25,
+                "{}",
+                lines[0].height
+            );
         }
     }
 
     #[test]
     fn minimum_spacing_keeps_text_descent_and_label_leading() {
-        for (metrics, ascent, expected) in
-            [((22.265625, 5.859375), 22.265625, 25.20), ((8.499023, 3.5009766), 9.0, 13.92), ((16.998047, 7.001953), 18.0, 20.88)]
-        {
-            let lines = measured_label_lines(LineSpacing::AtLeast(12.0), metrics, ascent, false, ROBOTO_METRICS);
-            assert!((lines[0].height - expected).abs() <= 0.25, "{}", lines[0].height);
+        for (metrics, ascent, expected) in [
+            ((22.265625, 5.859375), 22.265625, 25.20),
+            ((8.499023, 3.5009766), 9.0, 13.92),
+            ((16.998047, 7.001953), 18.0, 20.88),
+        ] {
+            let lines = measured_label_lines(
+                LineSpacing::AtLeast(12.0),
+                metrics,
+                ascent,
+                false,
+                ROBOTO_METRICS,
+            );
+            assert!(
+                (lines[0].height - expected).abs() <= 0.25,
+                "{}",
+                lines[0].height
+            );
         }
     }
 
     #[test]
     fn labels_keep_fixed_and_minimum_spacing_rules() {
-        for (spacing, expected) in [(LineSpacing::Exactly(24.0), 24.0), (LineSpacing::AtLeast(30.0), 30.0)] {
-            let lines = measured_label_lines(spacing, (22.265625, 5.859375), 22.265625, false, ROBOTO_METRICS);
+        for (spacing, expected) in [
+            (LineSpacing::Exactly(24.0), 24.0),
+            (LineSpacing::AtLeast(30.0), 30.0),
+        ] {
+            let lines = measured_label_lines(
+                spacing,
+                (22.265625, 5.859375),
+                22.265625,
+                false,
+                ROBOTO_METRICS,
+            );
             assert!((lines[0].height - expected).abs() < 0.001);
         }
     }
 
     #[test]
     fn label_overflow_only_affects_the_first_wrapped_line() {
-        let lines = measured_label_lines(LineSpacing::Multiple(1.25), (22.265625, 5.859375), 22.265625, true, ROBOTO_METRICS);
+        let lines = measured_label_lines(
+            LineSpacing::Multiple(1.25),
+            (22.265625, 5.859375),
+            22.265625,
+            true,
+            ROBOTO_METRICS,
+        );
         assert!(lines.len() > 1);
         assert!((lines[0].height - 28.80).abs() <= 0.25);
         for line in &lines[1..] {
@@ -493,14 +667,23 @@ mod tests {
                 _ => None,
             };
             assert_eq!(bidi::strong_rtl(c), strong, "{:04x}", c as u32);
-            assert_eq!(chars::is_mark(c), matches!(class, NSM | BN) && !c.is_control(), "{:04x}", c as u32);
+            assert_eq!(
+                chars::is_mark(c),
+                matches!(class, NSM | BN) && !c.is_control(),
+                "{:04x}",
+                c as u32
+            );
         }
     }
 
     #[test]
     fn symbols_ignore_roman_hint() {
         let mut d = Document::new();
-        d.settings.roman_fonts = vec!["Symbol (PCL6)".into(), "Wingdings".into(), "No Such Roman Font".into()];
+        d.settings.roman_fonts = vec![
+            "Symbol (PCL6)".into(),
+            "Wingdings".into(),
+            "No Such Roman Font".into(),
+        ];
         for family in ["Symbol (PCL6)", "Wingdings"] {
             assert_eq!(lookup_family(&d, family), family);
         }

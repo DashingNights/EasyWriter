@@ -11,11 +11,19 @@ pub const MAX_ENTRIES: usize = 64;
 pub enum LegacyForm {
     /// A check box: `checked` is its state (`w:checked`, else `w:default`), `size` its explicit
     /// size in points (`w:size`), `None` when it follows the text (`w:sizeAuto`).
-    CheckBox { name: String, checked: bool, size: Option<f32> },
+    CheckBox {
+        name: String,
+        checked: bool,
+        size: Option<f32>,
+    },
     /// A text field; its text is the field's result.
     Text { name: String, max_len: Option<u32> },
     /// A drop-down list showing entry `selected` (`w:result`, else `w:default`, else the first).
-    DropDown { name: String, entries: Vec<String>, selected: usize },
+    DropDown {
+        name: String,
+        entries: Vec<String>,
+        selected: usize,
+    },
 }
 
 impl LegacyForm {
@@ -29,19 +37,37 @@ impl LegacyForm {
                 Some(t) => attr_in(t).is_none_or(|v| on(&v)),
                 None => default,
             };
-            let size =
-                attr_of(cb, "w:size").and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| v.is_finite() && *v > 0.0).map(|v| (v / 2.0).min(1584.0));
-            return Some(LegacyForm::CheckBox { name, checked, size });
+            let size = attr_of(cb, "w:size")
+                .and_then(|v| v.trim().parse::<f32>().ok())
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .map(|v| (v / 2.0).min(1584.0));
+            return Some(LegacyForm::CheckBox {
+                name,
+                checked,
+                size,
+            });
         }
         if let Some(dd) = element(ff_data, "w:ddList") {
-            let entries: Vec<String> = tags(dd, "w:listEntry").filter_map(attr_in).take(MAX_ENTRIES).collect();
+            let entries: Vec<String> = tags(dd, "w:listEntry")
+                .filter_map(attr_in)
+                .take(MAX_ENTRIES)
+                .collect();
             let pick = |n: &str| attr_of(dd, n).and_then(|v| v.trim().parse::<usize>().ok());
-            let selected = pick("w:result").or_else(|| pick("w:default")).filter(|i| *i < entries.len()).unwrap_or(0);
-            return Some(LegacyForm::DropDown { name, entries, selected });
+            let selected = pick("w:result")
+                .or_else(|| pick("w:default"))
+                .filter(|i| *i < entries.len())
+                .unwrap_or(0);
+            return Some(LegacyForm::DropDown {
+                name,
+                entries,
+                selected,
+            });
         }
         if ff_data.contains("<w:textInput") {
-            let max_len =
-                element(ff_data, "w:textInput").and_then(|t| attr_of(t, "w:maxLength")).and_then(|v| v.trim().parse::<u32>().ok()).filter(|n| *n > 0);
+            let max_len = element(ff_data, "w:textInput")
+                .and_then(|t| attr_of(t, "w:maxLength"))
+                .and_then(|v| v.trim().parse::<u32>().ok())
+                .filter(|n| *n > 0);
             return Some(LegacyForm::Text { name, max_len });
         }
         None
@@ -50,7 +76,9 @@ impl LegacyForm {
     /// The text a drop-down shows (its selected entry); `None` for other kinds or an empty list.
     pub fn shown_text(&self) -> Option<&str> {
         match self {
-            LegacyForm::DropDown { entries, selected, .. } => entries.get(*selected).map(String::as_str),
+            LegacyForm::DropDown {
+                entries, selected, ..
+            } => entries.get(*selected).map(String::as_str),
             _ => None,
         }
     }
@@ -58,7 +86,9 @@ impl LegacyForm {
     /// The field's bookmark-style name (`w:name`), possibly empty.
     pub fn name(&self) -> &str {
         match self {
-            LegacyForm::CheckBox { name, .. } | LegacyForm::Text { name, .. } | LegacyForm::DropDown { name, .. } => name,
+            LegacyForm::CheckBox { name, .. }
+            | LegacyForm::Text { name, .. }
+            | LegacyForm::DropDown { name, .. } => name,
         }
     }
 }
@@ -95,7 +125,11 @@ fn tags<'a>(xml: &'a str, name: &str) -> impl Iterator<Item = &'a str> + use<'a>
             let after = at + pat.len();
             from = after;
             // `<w:checkBox` must not match `<w:checkBoxes`: the name ends at a space, `/` or `>`.
-            if xml.get(after..).and_then(|s| s.chars().next()).is_some_and(|c| c == ' ' || c == '/' || c == '>') {
+            if xml
+                .get(after..)
+                .and_then(|s| s.chars().next())
+                .is_some_and(|c| c == ' ' || c == '/' || c == '>')
+            {
                 let end = after + xml.get(after..)?.find('>')? + 1;
                 return xml.get(at..end);
             }
@@ -121,7 +155,11 @@ fn attr_in(tag: &str) -> Option<String> {
 }
 
 fn unescape(s: &str) -> String {
-    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+    s.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
 }
 
 #[cfg(test)]
@@ -130,13 +168,22 @@ mod tests {
 
     #[test]
     fn check_boxes_text_fields_and_drop_downs() {
-        let cb = |inner: &str| format!(r#"<w:ffData><w:name w:val="Box1"/><w:enabled/><w:checkBox>{inner}</w:checkBox></w:ffData>"#);
+        let cb = |inner: &str| {
+            format!(
+                r#"<w:ffData><w:name w:val="Box1"/><w:enabled/><w:checkBox>{inner}</w:checkBox></w:ffData>"#
+            )
+        };
         assert_eq!(
             LegacyForm::parse(&cb(r#"<w:sizeAuto/><w:default w:val="0"/>"#)),
-            Some(LegacyForm::CheckBox { name: "Box1".into(), checked: false, size: None })
+            Some(LegacyForm::CheckBox {
+                name: "Box1".into(),
+                checked: false,
+                size: None
+            })
         );
         assert_eq!(
-            LegacyForm::parse(&cb(r#"<w:sizeAuto/><w:default w:val="1"/>"#)).map(|f| matches!(f, LegacyForm::CheckBox { checked: true, .. })),
+            LegacyForm::parse(&cb(r#"<w:sizeAuto/><w:default w:val="1"/>"#))
+                .map(|f| matches!(f, LegacyForm::CheckBox { checked: true, .. })),
             Some(true)
         );
         // `w:checked` wins over `w:default`; without a value it means checked.
@@ -144,20 +191,40 @@ mod tests {
             LegacyForm::parse(&cb(r#"<w:default w:val="1"/><w:checked w:val="0"/>"#)),
             Some(LegacyForm::CheckBox { checked: false, .. })
         ));
-        assert!(matches!(LegacyForm::parse(&cb(r#"<w:default w:val="0"/><w:checked/>"#)), Some(LegacyForm::CheckBox { checked: true, .. })));
+        assert!(matches!(
+            LegacyForm::parse(&cb(r#"<w:default w:val="0"/><w:checked/>"#)),
+            Some(LegacyForm::CheckBox { checked: true, .. })
+        ));
         assert!(matches!(
             LegacyForm::parse(&cb(r#"<w:size w:val="30"/><w:default w:val="0"/>"#)),
-            Some(LegacyForm::CheckBox { size: Some(15.0), .. })
+            Some(LegacyForm::CheckBox {
+                size: Some(15.0),
+                ..
+            })
         ));
         let dd = r#"<w:ffData><w:name w:val="List1"/><w:ddList><w:result w:val="1"/><w:listEntry w:val="Alpha"/><w:listEntry w:val="B &amp; C"/></w:ddList></w:ffData>"#;
         let f = LegacyForm::parse(dd).unwrap();
         assert_eq!(f.shown_text(), Some("B & C"));
         assert_eq!(f.name(), "List1");
         let dd0 = r#"<w:ffData><w:ddList><w:listEntry w:val="Only"/></w:ddList></w:ffData>"#;
-        assert_eq!(LegacyForm::parse(dd0).and_then(|f| f.shown_text().map(str::to_string)).as_deref(), Some("Only"));
+        assert_eq!(
+            LegacyForm::parse(dd0)
+                .and_then(|f| f.shown_text().map(str::to_string))
+                .as_deref(),
+            Some("Only")
+        );
         let tx = r#"<w:ffData><w:name w:val="Name1"/><w:textInput><w:maxLength w:val="40"/></w:textInput></w:ffData>"#;
-        assert_eq!(LegacyForm::parse(tx), Some(LegacyForm::Text { name: "Name1".into(), max_len: Some(40) }));
+        assert_eq!(
+            LegacyForm::parse(tx),
+            Some(LegacyForm::Text {
+                name: "Name1".into(),
+                max_len: Some(40)
+            })
+        );
         assert_eq!(LegacyForm::parse(""), None);
-        assert_eq!(LegacyForm::parse("<w:ffData><w:name w:val=\"x\"/></w:ffData>"), None);
+        assert_eq!(
+            LegacyForm::parse("<w:ffData><w:name w:val=\"x\"/></w:ffData>"),
+            None
+        );
     }
 }

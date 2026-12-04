@@ -12,25 +12,24 @@ fn lay(doc: &Document) -> DocLayout {
 
 /// A text box `w` × `h` showing `text`, inline at the end of body paragraph `para`; its story id.
 fn text_box(d: &mut Document, para: usize, text: &str, w: f32, h: f32, body: TextBody) -> u32 {
-    let id = d.add_part(PartKind::TextBox, vec![para_block(Paragraph::with_text(text, Default::default()))]);
+    let id = d.add_part(
+        PartKind::TextBox,
+        vec![para_block(Paragraph::with_text(text, Default::default()))],
+    );
     if let Some(p) = d.parts.get_mut(&id) {
         p.body = body;
     }
-    let shape = InlineObject::Shape {
+    let shape = ew_doc::shape::Legacy {
         kind: ew_doc::para::ShapeKind::TextBox,
-        w,
-        h,
-        fill: None,
-        stroke: None,
         stroke_width: 1.0,
-        float: Default::default(),
-        story: Some(id),
-        effects: Default::default(),
-        freeform: None,
-        extra: Default::default(),
-    };
-    let off = d.para(StoryRef::Body, &Path::top(para)).map_or(0, |p| p.len());
-    d.insert_object(&Pos::body(para, off), shape, &Default::default()).unwrap();
+        ..Default::default()
+    }
+    .into_object(w, h, Default::default(), Some(id));
+    let off = d
+        .para(StoryRef::Body, &Path::top(para))
+        .map_or(0, |p| p.len());
+    d.insert_object(&Pos::body(para, off), shape, &Default::default())
+        .unwrap();
     id
 }
 
@@ -40,7 +39,15 @@ fn lines(l: &DocLayout, id: u32) -> Vec<(f32, f32, TextDirection, usize, usize)>
         .items
         .iter()
         .filter_map(|it| match it {
-            Placed::Lines { story: StoryRef::Part(s), x, y, turn, l0, l1, .. } if *s == id => Some((*x, *y, *turn, *l0, *l1)),
+            Placed::Lines {
+                story: StoryRef::Part(s),
+                x,
+                y,
+                turn,
+                l0,
+                l1,
+                ..
+            } if *s == id => Some((*x, *y, *turn, *l0, *l1)),
             _ => None,
         })
         .collect()
@@ -60,21 +67,59 @@ fn align_text_and_text_direction_place_the_text_in_the_box() {
     };
     let ((_, top, turn, ..), r) = at(TextBody::default());
     assert_eq!(turn, TextDirection::Horizontal);
-    assert!((top - (r.y + BOX_INSET_Y)).abs() < 1.0, "top-aligned text starts under the top inset: {top} in {r:?}");
-    let ((_, mid, ..), _) = at(TextBody { anchor: VAlign::Center, ..Default::default() });
-    let ((_, bottom, ..), _) = at(TextBody { anchor: VAlign::Bottom, ..Default::default() });
-    assert!(mid > top + 40.0 && bottom > mid + 40.0, "{top} {mid} {bottom}");
-    assert!(bottom < r.bottom() - BOX_INSET_Y, "the line stays inside the box");
+    assert!(
+        (top - (r.y + BOX_INSET_Y)).abs() < 1.0,
+        "top-aligned text starts under the top inset: {top} in {r:?}"
+    );
+    let ((_, mid, ..), _) = at(TextBody {
+        anchor: VAlign::Center,
+        ..Default::default()
+    });
+    let ((_, bottom, ..), _) = at(TextBody {
+        anchor: VAlign::Bottom,
+        ..Default::default()
+    });
+    assert!(
+        mid > top + 40.0 && bottom > mid + 40.0,
+        "{top} {mid} {bottom}"
+    );
+    assert!(
+        bottom < r.bottom() - BOX_INSET_Y,
+        "the line stays inside the box"
+    );
     // Rotated 90°: lines run down from the top right corner; 270°: up from the bottom left.
-    let ((x, y, turn, ..), r) = at(TextBody { vert: TextVert::Vert, ..Default::default() });
+    let ((x, y, turn, ..), r) = at(TextBody {
+        vert: TextVert::Vert,
+        ..Default::default()
+    });
     assert_eq!(turn, TextDirection::Rotate90);
-    assert!((x - (r.right() - BOX_INSET_X)).abs() < 1.0 && (y - (r.y + BOX_INSET_Y)).abs() < 1.0, "{x},{y} in {r:?}");
-    let ((x, y, turn, ..), r) = at(TextBody { vert: TextVert::Vert270, anchor: VAlign::Bottom, ..Default::default() });
+    assert!(
+        (x - (r.right() - BOX_INSET_X)).abs() < 1.0 && (y - (r.y + BOX_INSET_Y)).abs() < 1.0,
+        "{x},{y} in {r:?}"
+    );
+    let ((x, y, turn, ..), r) = at(TextBody {
+        vert: TextVert::Vert270,
+        anchor: VAlign::Bottom,
+        ..Default::default()
+    });
     assert_eq!(turn, TextDirection::Up);
-    assert!(x > r.x + 100.0 && (y - (r.bottom() - BOX_INSET_Y)).abs() < 1.0, "bottom-aligned turned text sits at the far side: {x},{y} in {r:?}");
+    assert!(
+        x > r.x + 100.0 && (y - (r.bottom() - BOX_INSET_Y)).abs() < 1.0,
+        "bottom-aligned turned text sits at the far side: {x},{y} in {r:?}"
+    );
     // Stacked: one letter to a line, upright.
     let mut d = Document::from_text("x");
-    let id = text_box(&mut d, 0, "Hi", 144.0, 144.0, TextBody { vert: TextVert::Stacked, ..Default::default() });
+    let id = text_box(
+        &mut d,
+        0,
+        "Hi",
+        144.0,
+        144.0,
+        TextBody {
+            vert: TextVert::Stacked,
+            ..Default::default()
+        },
+    );
     let l = lay(&d);
     let (.., l0, l1) = lines(&l, id)[0];
     assert_eq!(l1 - l0, 2, "two letters, two lines");
@@ -87,7 +132,12 @@ fn linked_boxes_continue_the_text() {
     let a = text_box(&mut d, 0, &text, 144.0, 48.0, TextBody::default());
     let b = text_box(&mut d, 1, "", 144.0, 400.0, TextBody::default());
     let unlinked = lay(&d);
-    let shown = |l: &DocLayout| lines(l, a).iter().map(|(.., l0, l1)| l1 - l0).sum::<usize>();
+    let shown = |l: &DocLayout| {
+        lines(l, a)
+            .iter()
+            .map(|(.., l0, l1)| l1 - l0)
+            .sum::<usize>()
+    };
     let in_a = shown(&unlinked);
     d.parts.get_mut(&a).unwrap().body.next = Some(b);
     let l = lay(&d);
@@ -96,7 +146,11 @@ fn linked_boxes_continue_the_text() {
         .items
         .iter()
         .filter_map(|it| match it {
-            Placed::Object { rect, text_box: Some(s), .. } if *s == a => Some(*rect),
+            Placed::Object {
+                rect,
+                text_box: Some(s),
+                ..
+            } if *s == a => Some(*rect),
             _ => None,
         })
         .collect();
@@ -104,15 +158,26 @@ fn linked_boxes_continue_the_text() {
     let rb = frames[1];
     let ls = lines(&l, a);
     // The first box shows what fits; the second picks up at the next line, at its top.
-    let (first, rest): (Vec<(f32, f32, TextDirection, usize, usize)>, Vec<_>) = ls.iter().partition(|(_, y, ..)| *y < rb.y);
-    assert_eq!(first.iter().map(|(.., l0, l1)| l1 - l0).sum::<usize>(), in_a);
+    let (first, rest): (Vec<(f32, f32, TextDirection, usize, usize)>, Vec<_>) =
+        ls.iter().partition(|(_, y, ..)| *y < rb.y);
+    assert_eq!(
+        first.iter().map(|(.., l0, l1)| l1 - l0).sum::<usize>(),
+        in_a
+    );
     let (_, y, _, l0, _) = rest[0];
-    assert_eq!(l0, in_a, "continues with the first line the first box couldn't show");
+    assert_eq!(
+        l0, in_a,
+        "continues with the first line the first box couldn't show"
+    );
     assert!((y - (rb.y + BOX_INSET_Y)).abs() < 1.0);
     // Every line shows once.
     let total = ls.iter().map(|(.., l0, l1)| l1 - l0).sum::<usize>();
     let all = l.pages[0].items.iter().find_map(|it| match it {
-        Placed::Lines { story: StoryRef::Part(s), para, .. } if *s == a => Some(para.lines.len()),
+        Placed::Lines {
+            story: StoryRef::Part(s),
+            para,
+            ..
+        } if *s == a => Some(para.lines.len()),
         _ => None,
     });
     assert_eq!(Some(total), all);
@@ -142,25 +207,43 @@ fn own_margins_and_resize_to_fit_keep_the_text_in_view() {
     let two = |h: f32, body: TextBody| {
         let mut d = Document::from_text("x");
         let id = text_box(&mut d, 0, "One", 144.0, h, body);
-        d.parts.get_mut(&id).unwrap().blocks =
-            vec![para_block(Paragraph::with_text("One", Default::default())), para_block(Paragraph::with_text("Two", Default::default()))];
+        d.parts.get_mut(&id).unwrap().blocks = vec![
+            para_block(Paragraph::with_text("One", Default::default())),
+            para_block(Paragraph::with_text("Two", Default::default())),
+        ];
         let l = lay(&d);
         let shown: usize = lines(&l, id).iter().map(|(.., l0, l1)| l1 - l0).sum();
-        (shown, lines(&l, id).first().map(|(x, y, ..)| (*x, *y)), frame_of(&l, id))
+        (
+            shown,
+            lines(&l, id).first().map(|(x, y, ..)| (*x, *y)),
+            frame_of(&l, id),
+        )
     };
     // How deep the two lines reach without margins, from a box with room to spare.
-    let zero = TextBody { inset: Some([0; 4]), ..Default::default() };
+    let zero = TextBody {
+        inset: Some([0; 4]),
+        ..Default::default()
+    };
     let mut d = Document::from_text("x");
     let id = text_box(&mut d, 0, "One", 144.0, 400.0, zero);
-    d.parts.get_mut(&id).unwrap().blocks =
-        vec![para_block(Paragraph::with_text("One", Default::default())), para_block(Paragraph::with_text("Two", Default::default()))];
+    d.parts.get_mut(&id).unwrap().blocks = vec![
+        para_block(Paragraph::with_text("One", Default::default())),
+        para_block(Paragraph::with_text("Two", Default::default())),
+    ];
     let l = lay(&d);
     let r = frame_of(&l, id);
     let need = l.pages[0]
         .items
         .iter()
         .filter_map(|it| match it {
-            Placed::Lines { story: StoryRef::Part(s), para, l0, l1, y, .. } if *s == id => {
+            Placed::Lines {
+                story: StoryRef::Part(s),
+                para,
+                l0,
+                l1,
+                y,
+                ..
+            } if *s == id => {
                 let (first, last) = (para.lines.get(*l0)?, para.lines.get(l1.checked_sub(1)?)?);
                 Some(y + last.top + last.height - first.top - r.y)
             }
@@ -171,12 +254,31 @@ fn own_margins_and_resize_to_fit_keep_the_text_in_view() {
     let (shown, at, r) = two(need + 1.0, zero);
     assert_eq!(shown, 2, "both lines fit without margins");
     let (x, y) = at.unwrap();
-    assert!((x - r.x).abs() < 0.5 && (y - r.y).abs() < 0.5, "text starts at the box's corner: {x},{y} in {r:?}");
-    assert_eq!(two(need + 1.0, TextBody::default()).0, 1, "Word's default margins cut the second line");
-    let (shown, ..) = two(need / 2.0, TextBody { auto_fit: true, ..Default::default() });
+    assert!(
+        (x - r.x).abs() < 0.5 && (y - r.y).abs() < 0.5,
+        "text starts at the box's corner: {x},{y} in {r:?}"
+    );
+    assert_eq!(
+        two(need + 1.0, TextBody::default()).0,
+        1,
+        "Word's default margins cut the second line"
+    );
+    let (shown, ..) = two(
+        need / 2.0,
+        TextBody {
+            auto_fit: true,
+            ..Default::default()
+        },
+    );
     assert_eq!(shown, 2, "a box that resizes to fit its text shows it all");
     // Hostile margins wider than the box still lay out.
-    let (shown, ..) = two(20.0, TextBody { inset: Some([u32::MAX; 4]), ..Default::default() });
+    let (shown, ..) = two(
+        20.0,
+        TextBody {
+            inset: Some([u32::MAX; 4]),
+            ..Default::default()
+        },
+    );
     assert!(shown >= 1);
 }
 
@@ -190,10 +292,16 @@ fn inline_box_that_resizes_to_fit_takes_its_texts_height() {
     let brk = ew_doc::para::PAGE_BREAK;
     let doc = |auto_fit: bool| {
         let filler: Vec<String> = (1..=FILLER).map(|i| format!("Filler line {i}")).collect();
-        let mut d = super::pagination_fixture_document(&format!("{}\n\n\n{brk}\nSecond page text.", filler.join("\n")));
+        let mut d = super::pagination_fixture_document(&format!(
+            "{}\n\n\n{brk}\nSecond page text.",
+            filler.join("\n")
+        ));
         // Exact spacing is only for the filler/short text. The object paragraph must retain
         // automatic spacing so its inline box really contributes its physical height.
-        d.para_mut(StoryRef::Body, &Path::top(FILLER)).unwrap().props.line_spacing = Some(ew_doc::props::LineSpacing::Multiple(1.15));
+        d.para_mut(StoryRef::Body, &Path::top(FILLER))
+            .unwrap()
+            .props
+            .line_spacing = Some(ew_doc::props::LineSpacing::Multiple(1.15));
         let probe = lay(&d);
         super::assert_pagination_fixture_font(&probe);
         let body_para = |layout: &DocLayout, index: usize| {
@@ -203,7 +311,13 @@ fn inline_box_that_resizes_to_fit_takes_its_texts_height() {
                 .enumerate()
                 .find_map(|(page, p)| {
                     p.items.iter().find_map(|it| match it {
-                        Placed::Lines { story: StoryRef::Body, path, para, y, .. } if path.0 == [index as u32] => {
+                        Placed::Lines {
+                            story: StoryRef::Body,
+                            path,
+                            para,
+                            y,
+                            ..
+                        } if path.0 == [index as u32] => {
                             Some((page, *y, para.height, para.rp.space_after))
                         }
                         _ => None,
@@ -212,14 +326,38 @@ fn inline_box_that_resizes_to_fit_takes_its_texts_height() {
                 .unwrap()
         };
         let (anchor_page, anchor_y, _, _) = body_para(&probe, FILLER);
-        assert_eq!(anchor_page, 0, "all twenty-two original filler paragraphs must precede the box on page one");
-        assert_eq!(d.body.len(), FILLER + 4, "all original blank, break and following paragraphs remain");
-        assert_eq!(d.para(StoryRef::Body, &Path::top(FILLER + 1)).unwrap().text, "");
-        assert_eq!(d.para(StoryRef::Body, &Path::top(FILLER + 2)).unwrap().text, brk.to_string());
+        assert_eq!(
+            anchor_page, 0,
+            "all twenty-two original filler paragraphs must precede the box on page one"
+        );
+        assert_eq!(
+            d.body.len(),
+            FILLER + 4,
+            "all original blank, break and following paragraphs remain"
+        );
+        assert_eq!(
+            d.para(StoryRef::Body, &Path::top(FILLER + 1)).unwrap().text,
+            ""
+        );
+        assert_eq!(
+            d.para(StoryRef::Body, &Path::top(FILLER + 2)).unwrap().text,
+            brk.to_string()
+        );
         let available = probe.pages[0].body.bottom() - anchor_y;
         let (_, _, blank_h, blank_after) = body_para(&probe, FILLER + 1);
         let (_, _, break_h, break_after) = body_para(&probe, FILLER + 2);
-        let id = text_box(&mut d, FILLER, "", 453.5, 283.46, TextBody { auto_fit, anchor: VAlign::Center, ..Default::default() });
+        let id = text_box(
+            &mut d,
+            FILLER,
+            "",
+            453.5,
+            283.46,
+            TextBody {
+                auto_fit,
+                anchor: VAlign::Center,
+                ..Default::default()
+            },
+        );
         d.parts.get_mut(&id).unwrap().blocks = (1..=3)
             .map(|i| {
                 let mut p = Paragraph::with_text(&format!("Text box line {i}"), Default::default());
@@ -237,33 +375,74 @@ fn inline_box_that_resizes_to_fit_takes_its_texts_height() {
             .enumerate()
             .find_map(|(page, p)| {
                 p.items.iter().find_map(|it| match it {
-                    Placed::Object { rect, text_box: Some(s), .. } if *s == id => Some((page, *rect)),
+                    Placed::Object {
+                        rect,
+                        text_box: Some(s),
+                        ..
+                    } if *s == id => Some((page, *rect)),
                     _ => None,
                 })
             })
             .unwrap();
         let (_, _, object_line_h, object_after) = body_para(&l, FILLER);
         let needed = object_line_h + object_after + blank_h + blank_after + break_h + break_after;
-        assert!(available > 0.0, "the box anchor must have measured space available");
+        assert!(
+            available > 0.0,
+            "the box anchor must have measured space available"
+        );
         if auto_fit {
-            assert!(needed < available - 1.0, "auto-fit box plus blank and break need {needed}pt, only {available}pt available");
+            assert!(
+                needed < available - 1.0,
+                "auto-fit box plus blank and break need {needed}pt, only {available}pt available"
+            );
         } else {
-            assert!(r.h > available + 1.0, "the fixed 10cm box itself must exceed the {available}pt remaining");
+            assert!(
+                r.h > available + 1.0,
+                "the fixed 10cm box itself must exceed the {available}pt remaining"
+            );
         }
         let shown: Vec<_> = l
             .pages
             .iter()
             .flat_map(|p| &p.items)
             .filter_map(|it| match it {
-                Placed::Lines { story: StoryRef::Part(s), path, l0, l1, .. } if *s == id => Some((path.0.clone(), l1 - l0)),
+                Placed::Lines {
+                    story: StoryRef::Part(s),
+                    path,
+                    l0,
+                    l1,
+                    ..
+                } if *s == id => Some((path.0.clone(), l1 - l0)),
                 _ => None,
             })
             .collect();
-        assert_eq!(shown.iter().map(|(_, count)| count).sum::<usize>(), 3, "all three original text-box paragraphs remain visible");
-        assert_eq!(shown.iter().map(|(path, _)| path.clone()).collect::<Vec<_>>(), vec![vec![0], vec![1], vec![2]]);
-        assert_eq!(object_page, usize::from(!auto_fit), "the real inline box moves only when its saved height cannot fit");
-        assert_eq!(body_para(&l, FILLER + 2).0, usize::from(!auto_fit), "the explicit page break follows the box on its page");
-        assert_eq!(body_para(&l, FILLER + 3).0, if auto_fit { 1 } else { 2 }, "the following text stays after the explicit break");
+        assert_eq!(
+            shown.iter().map(|(_, count)| count).sum::<usize>(),
+            3,
+            "all three original text-box paragraphs remain visible"
+        );
+        assert_eq!(
+            shown
+                .iter()
+                .map(|(path, _)| path.clone())
+                .collect::<Vec<_>>(),
+            vec![vec![0], vec![1], vec![2]]
+        );
+        assert_eq!(
+            object_page,
+            usize::from(!auto_fit),
+            "the real inline box moves only when its saved height cannot fit"
+        );
+        assert_eq!(
+            body_para(&l, FILLER + 2).0,
+            usize::from(!auto_fit),
+            "the explicit page break follows the box on its page"
+        );
+        assert_eq!(
+            body_para(&l, FILLER + 3).0,
+            if auto_fit { 1 } else { 2 },
+            "the following text stays after the explicit break"
+        );
         (l.pages.len(), r, d, l)
     };
     let (pages, r, d, l) = doc(true);

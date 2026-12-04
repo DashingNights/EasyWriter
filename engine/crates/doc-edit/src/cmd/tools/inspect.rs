@@ -1,4 +1,7 @@
-use super::{Block, CmdError, CmdResult, Document, InlineObject, Paragraph, Pos, Session, StoryRef, Value, json};
+use super::{
+    Block, CmdError, CmdResult, Document, InlineObject, Paragraph, Pos, Session, StoryRef, Value,
+    json,
+};
 
 pub(super) fn accessibility(s: &mut Session, _: &Value) -> CmdResult {
     let issues = crate::cmd::accessibility::check(&s.doc);
@@ -6,14 +9,23 @@ pub(super) fn accessibility(s: &mut Session, _: &Value) -> CmdResult {
 }
 
 pub(super) fn inspect_doc(s: &mut Session, v: &Value) -> CmdResult {
-    let remove: Vec<String> =
-        v.get("remove").and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+    let remove: Vec<String> = v
+        .get("remove")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
     // The removals aren't tracked: they delete straight from the document, so on a document that
     // tracks changes the text would go with no revision to show for it, and the revision trail
     // would be broken behind the user's back. Refuse the whole removal instead of quietly
     // untracking it. Reading the document (no `remove`) is always allowed.
     if !remove.is_empty() && s.doc.settings.track_changes {
-        return Err(CmdError::Disabled("the document tracks changes: stop tracking before removing content".into()));
+        return Err(CmdError::Disabled(
+            "the document tracks changes: stop tracking before removing content".into(),
+        ));
     }
     let hidden = hidden_text(&s.doc);
     let report = json!({
@@ -59,18 +71,30 @@ pub(super) fn inspect_doc(s: &mut Session, v: &Value) -> CmdResult {
     s.clamp_selection();
     // What a removal couldn't reach: hidden text still there, or kept in objects we don't model.
     let residual: Vec<Value> = if remove.iter().any(|r| r == "hidden") {
-        let mut v: Vec<Value> = hidden_text(&s.doc).iter().take(MAX_HIDDEN_LISTED).map(|h| h.report(&s.doc)).collect();
+        let mut v: Vec<Value> = hidden_text(&s.doc)
+            .iter()
+            .take(MAX_HIDDEN_LISTED)
+            .map(|h| h.report(&s.doc))
+            .collect();
         v.extend(unsupported_hidden(&s.doc));
         v
     } else {
         Vec::new()
     };
-    Ok(json!({"found": report, "removed": remove, "residual": residual, "removedNotes": removed_notes}))
+    Ok(
+        json!({"found": report, "removed": remove, "residual": residual, "removedNotes": removed_notes}),
+    )
 }
 
 /// The body paragraphs set Collapsed by default.
 fn collapsed_paths(doc: &Document) -> Vec<ew_doc::Path> {
-    doc.para_paths(StoryRef::Body).into_iter().filter(|p| doc.para(StoryRef::Body, p).is_some_and(|x| x.props.collapsed == Some(true))).collect()
+    doc.para_paths(StoryRef::Body)
+        .into_iter()
+        .filter(|p| {
+            doc.para(StoryRef::Body, p)
+                .is_some_and(|x| x.props.collapsed == Some(true))
+        })
+        .collect()
 }
 
 /// Most hidden pieces (and removed notes) `file.inspect` lists (the count is always exact).
@@ -112,7 +136,9 @@ fn remove_hidden(doc: &mut Document) -> Result<Vec<Value>, CmdError> {
     let mut kept = std::collections::BTreeSet::new();
     for story in all_stories(doc) {
         for path in doc.para_paths(story) {
-            let Some(p) = doc.para(story, &path) else { continue };
+            let Some(p) = doc.para(story, &path) else {
+                continue;
+            };
             for off in p.object_offsets() {
                 if let Some(InlineObject::NoteRef { id, .. }) = p.object_at(off)
                     && story != StoryRef::Part(*id)
@@ -127,14 +153,27 @@ fn remove_hidden(doc: &mut Document) -> Result<Vec<Value>, CmdError> {
     let mut out = Vec::new();
     for id in refs {
         if kept.contains(&id)
-            || !doc.parts.get(&id).is_some_and(|p| matches!(p.kind, ew_doc::PartKind::Footnote | ew_doc::PartKind::Endnote))
+            || !doc.parts.get(&id).is_some_and(|p| {
+                matches!(
+                    p.kind,
+                    ew_doc::PartKind::Footnote | ew_doc::PartKind::Endnote
+                )
+            })
         {
             continue;
         }
         // Only the echo is capped; every such note goes.
         if out.len() < MAX_HIDDEN_LISTED {
-            let text: String = doc.plain_text(StoryRef::Part(id)).replace('\u{FFFC}', "").trim().chars().take(MAX_NOTE_TEXT).collect();
-            out.push(json!({"kind": story_kind(doc, StoryRef::Part(id)), "part": id, "text": text}));
+            let text: String = doc
+                .plain_text(StoryRef::Part(id))
+                .replace('\u{FFFC}', "")
+                .trim()
+                .chars()
+                .take(MAX_NOTE_TEXT)
+                .collect();
+            out.push(
+                json!({"kind": story_kind(doc, StoryRef::Part(id)), "part": id, "text": text}),
+            );
         }
         doc.parts.remove(&id);
     }
@@ -146,19 +185,31 @@ fn remove_hidden(doc: &mut Document) -> Result<Vec<Value>, CmdError> {
 /// markers (their partners may be elsewhere), or sits between two tables (they'd join on reopen).
 fn removable(doc: &Document, story: StoryRef, path: &ew_doc::Path, p: &Paragraph) -> bool {
     let i = path.last();
-    let Some(c) = doc.container(story, path) else { return false };
-    let is_table = |j: Option<usize>| j.and_then(|j| c.get(j)).is_some_and(|b| b.as_para().is_none());
+    let Some(c) = doc.container(story, path) else {
+        return false;
+    };
+    let is_table = |j: Option<usize>| {
+        j.and_then(|j| c.get(j))
+            .is_some_and(|b| b.as_para().is_none())
+    };
     i + 1 < c.len()
         && p.section.is_none()
-        && !p.object_offsets().into_iter().any(|o| matches!(p.object_at(o), Some(InlineObject::ControlStart { .. } | InlineObject::ControlEnd)))
+        && !p.object_offsets().into_iter().any(|o| {
+            matches!(
+                p.object_at(o),
+                Some(InlineObject::ControlStart { .. } | InlineObject::ControlEnd)
+            )
+        })
         && !(is_table(i.checked_sub(1)) && is_table(i.checked_add(1)))
 }
 
 /// Whether `range` of `p` holds text or an object, not only zero-width markers.
 fn has_content(p: &Paragraph, range: &std::ops::Range<usize>) -> bool {
-    p.text
-        .get(range.clone())
-        .is_some_and(|t| t.char_indices().any(|(i, ch)| ch != '\u{FFFC}' || p.object_at(range.start + i).is_some_and(|o| !o.is_marker())))
+    p.text.get(range.clone()).is_some_and(|t| {
+        t.char_indices().any(|(i, ch)| {
+            ch != '\u{FFFC}' || p.object_at(range.start + i).is_some_and(|o| !o.is_marker())
+        })
+    })
 }
 
 /// Delete one hidden piece. Within a paragraph: straight in the paragraph, unless a content
@@ -167,11 +218,16 @@ fn has_content(p: &Paragraph, range: &std::ops::Range<usize>) -> bool {
 /// goes and it stays, empty, its mark still hidden: invisible and holding no text, so it isn't
 /// reported again.
 fn remove_piece(doc: &mut Document, h: &Hidden) -> Result<(), CmdError> {
-    let Some(p) = doc.para(h.story, &h.path) else { return Ok(()) };
-    let has_control = p
-        .object_offsets()
-        .into_iter()
-        .any(|o| h.range.contains(&o) && matches!(p.object_at(o), Some(InlineObject::ControlStart { .. } | InlineObject::ControlEnd)));
+    let Some(p) = doc.para(h.story, &h.path) else {
+        return Ok(());
+    };
+    let has_control = p.object_offsets().into_iter().any(|o| {
+        h.range.contains(&o)
+            && matches!(
+                p.object_at(o),
+                Some(InlineObject::ControlStart { .. } | InlineObject::ControlEnd)
+            )
+    });
     if h.whole && removable(doc, h.story, &h.path, p) {
         let i = h.path.last();
         let blocks = doc.container_mut(h.story, &h.path)?;
@@ -182,10 +238,15 @@ fn remove_piece(doc: &mut Document, h: &Hidden) -> Result<(), CmdError> {
     }
     if !h.range.is_empty() {
         if has_control {
-            let at = |off| Pos { story: h.story, path: h.path.clone(), off };
+            let at = |off| Pos {
+                story: h.story,
+                path: h.path.clone(),
+                off,
+            };
             doc.delete_range(&at(h.range.start), &at(h.range.end))?;
         } else {
-            doc.para_mut(h.story, &h.path)?.delete(h.range.start, h.range.end)?;
+            doc.para_mut(h.story, &h.path)?
+                .delete(h.range.start, h.range.end)?;
         }
     }
     Ok(())
@@ -193,7 +254,10 @@ fn remove_piece(doc: &mut Document, h: &Hidden) -> Result<(), CmdError> {
 
 impl Hidden {
     fn report(&self, doc: &Document) -> Value {
-        let text = doc.para(self.story, &self.path).and_then(|p| p.text.get(self.range.clone())).unwrap_or("");
+        let text = doc
+            .para(self.story, &self.path)
+            .and_then(|p| p.text.get(self.range.clone()))
+            .unwrap_or("");
         let mut v = json!({"story": story_kind(doc, self.story), "text": text});
         if let (StoryRef::Part(id), Value::Object(m)) = (self.story, &mut v) {
             m.insert("part".into(), json!(id));
@@ -204,7 +268,9 @@ impl Hidden {
 
 /// Every story of the document: the body, then headers, footers, notes, comments and text boxes.
 fn all_stories(doc: &Document) -> Vec<StoryRef> {
-    std::iter::once(StoryRef::Body).chain(doc.parts.keys().map(|k| StoryRef::Part(*k))).collect()
+    std::iter::once(StoryRef::Body)
+        .chain(doc.parts.keys().map(|k| StoryRef::Part(*k)))
+        .collect()
 }
 
 /// What the inspector calls a story.
@@ -232,7 +298,9 @@ fn hidden_text(doc: &Document) -> Vec<Hidden> {
     let mut out = Vec::new();
     for story in all_stories(doc) {
         for path in doc.para_paths(story) {
-            let Some(p) = doc.para(story, &path) else { continue };
+            let Some(p) = doc.para(story, &path) else {
+                continue;
+            };
             let style = p.props.style.as_deref();
             let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
             let mut all_hidden = true;
@@ -252,13 +320,23 @@ fn hidden_text(doc: &Document) -> Vec<Hidden> {
             if all_hidden && doc.styles.resolve_char(style, &p.mark).hidden {
                 // An empty hidden paragraph that has to stay is invisible and holds no text.
                 if removable(doc, story, &path, p) || has_content(p, &(0..p.len())) {
-                    out.push(Hidden { story, path: path.clone(), range: 0..p.len(), whole: true });
+                    out.push(Hidden {
+                        story,
+                        path: path.clone(),
+                        range: 0..p.len(),
+                        whole: true,
+                    });
                 }
                 continue;
             }
             for range in ranges {
                 if has_content(p, &range) {
-                    out.push(Hidden { story, path: path.clone(), range, whole: false });
+                    out.push(Hidden {
+                        story,
+                        path: path.clone(),
+                        range,
+                        whole: false,
+                    });
                 }
             }
         }
@@ -272,7 +350,9 @@ fn unsupported_hidden(doc: &Document) -> Vec<Value> {
     let mut out = Vec::new();
     for story in all_stories(doc) {
         for path in doc.para_paths(story) {
-            let Some(p) = doc.para(story, &path) else { continue };
+            let Some(p) = doc.para(story, &path) else {
+                continue;
+            };
             let style = p.props.style.as_deref();
             for off in p.object_offsets() {
                 if let Some(InlineObject::Opaque { format, xml, .. }) = p.object_at(off)
@@ -292,7 +372,13 @@ fn unsupported_hidden(doc: &Document) -> Vec<Value> {
 
 /// Tables whose table style (or one of its conditional parts: header row, bands, first or last
 /// column, total row) hides text. The inspector doesn't resolve table styles, so it lists them.
-fn tables_hiding_text(doc: &Document, story: StoryRef, blocks: &ew_doc::Blocks, depth: usize, out: &mut Vec<Value>) {
+fn tables_hiding_text(
+    doc: &Document,
+    story: StoryRef,
+    blocks: &ew_doc::Blocks,
+    depth: usize,
+    out: &mut Vec<Value>,
+) {
     if depth > 32 {
         return;
     }
@@ -312,9 +398,17 @@ fn tables_hiding_text(doc: &Document, story: StoryRef, blocks: &ew_doc::Blocks, 
             && let Some(ts) = doc.styles.table_style(id)
         {
             let q = &ts.parts;
-            if [&ts.chr, &q.header_chr, &q.band_chr, &q.col_band_chr, &q.first_col_chr, &q.last_col_chr, &q.total_chr]
-                .iter()
-                .any(|c| c.hidden == Some(true))
+            if [
+                &ts.chr,
+                &q.header_chr,
+                &q.band_chr,
+                &q.col_band_chr,
+                &q.first_col_chr,
+                &q.last_col_chr,
+                &q.total_chr,
+            ]
+            .iter()
+            .any(|c| c.hidden == Some(true))
             {
                 out.push(json!({"story": story_kind(doc, story), "object": "table", "style": id, "reason": "text hidden by a table style isn't inspected or removed"}));
             }

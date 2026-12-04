@@ -30,11 +30,17 @@ const NAMES: &[&str] = &["tr_TR", "tr-TR", "tr"];
 /// The Turkish dictionary: the installed Hunspell `tr_TR` (read on first use), one given with
 /// [`install_dictionary`], or an empty one when none is available.
 pub fn dictionary() -> Arc<TrDict> {
-    if let Some(d) = DICT.read().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
+    if let Some(d) = DICT
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+    {
         return d.clone();
     }
     let loaded = Arc::new(load_installed());
-    let mut slot = DICT.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut slot = DICT
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     slot.get_or_insert(loaded).clone()
 }
 
@@ -53,20 +59,27 @@ fn load_installed() -> TrDict {
 /// Read a Turkish Hunspell pair from disk: size-capped and decoded per the `.aff`'s `SET` line,
 /// like the other languages' dictionaries (#3661).
 pub(crate) fn load(aff: &std::path::Path, dic: &std::path::Path) -> Result<TrDict, String> {
-    let (aff_text, dic_text) = crate::hunspell::decode(&crate::hunspell::read_capped(aff)?, &crate::hunspell::read_capped(dic)?)?;
+    let (aff_text, dic_text) = crate::hunspell::decode(
+        &crate::hunspell::read_capped(aff)?,
+        &crate::hunspell::read_capped(dic)?,
+    )?;
     TrDict::from_hunspell(&aff_text, &dic_text)
 }
 
 /// Use this Turkish dictionary from now on.
 pub fn install_dictionary(aff: &str, dic: &str) -> Result<(), String> {
     let d = TrDict::from_hunspell(aff, dic)?;
-    *DICT.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(d));
+    *DICT
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(d));
     Ok(())
 }
 
 /// Reload the dictionary on next check.
 pub fn reload_dictionary() {
-    *DICT.write().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    *DICT
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
 }
 
 /// The `.dic` file of the Hunspell `tr_TR` dictionary found in the dictionaries folder or the
@@ -98,7 +111,9 @@ pub fn is_correct_with(d: &TrDict, word: &str) -> bool {
         return true;
     }
     // Check user dictionary first
-    if crate::in_user_dictionary(&suggest::turkish_to_lower(w)) || crate::in_user_dictionary(&w.to_lowercase()) {
+    if crate::in_user_dictionary(&suggest::turkish_to_lower(w))
+        || crate::in_user_dictionary(&w.to_lowercase())
+    {
         return true;
     }
 
@@ -119,7 +134,10 @@ pub fn is_correct_with(d: &TrDict, word: &str) -> bool {
     }
 
     // Compound words separated by hyphens (e.g., `afyon-karahisar`)
-    if w.contains('-') && w.split('-').all(|part| part.is_empty() || is_correct_with(d, part)) {
+    if w.contains('-')
+        && w.split('-')
+            .all(|part| part.is_empty() || is_correct_with(d, part))
+    {
         return true;
     }
 

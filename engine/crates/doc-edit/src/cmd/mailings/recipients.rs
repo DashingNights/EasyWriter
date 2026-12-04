@@ -14,7 +14,10 @@ fn csv_separator(text: &str) -> char {
             unquoted.push(c);
         }
     }
-    [',', ';', '\t'].into_iter().max_by_key(|c| unquoted.matches(*c).count()).unwrap_or(',')
+    [',', ';', '\t']
+        .into_iter()
+        .max_by_key(|c| unquoted.matches(*c).count())
+        .unwrap_or(',')
 }
 
 /// Ends the current row: kept when it has any non-empty field, otherwise dropped.
@@ -82,12 +85,21 @@ pub(super) fn cell(x: &Value) -> String {
 
 /// A recipient table from `rows` (objects keyed by field, or arrays in `fields` order). Without
 /// `fields`, the columns are the objects' keys.
-fn table_from_rows(fields: Option<&Vec<Value>>, arr: &[Value]) -> Result<(Vec<String>, Vec<Vec<String>>), CmdError> {
+fn table_from_rows(
+    fields: Option<&Vec<Value>>,
+    arr: &[Value],
+) -> Result<(Vec<String>, Vec<Vec<String>>), CmdError> {
     let headers: Vec<String> = match fields {
-        Some(f) => f.iter().take(MAX_FIELDS).map(|h| cell(h).trim().to_string()).collect(),
+        Some(f) => f
+            .iter()
+            .take(MAX_FIELDS)
+            .map(|h| cell(h).trim().to_string())
+            .collect(),
         None => {
             if arr.iter().any(Value::is_array) {
-                return Err(CmdError::Params("`fields` is required when `rows` are arrays".into()));
+                return Err(CmdError::Params(
+                    "`fields` is required when `rows` are arrays".into(),
+                ));
             }
             let mut headers: Vec<String> = Vec::new();
             for o in arr.iter().filter_map(Value::as_object) {
@@ -104,8 +116,17 @@ fn table_from_rows(fields: Option<&Vec<Value>>, arr: &[Value]) -> Result<(Vec<St
         .iter()
         .take(MAX_RECORDS)
         .filter_map(|r| match r {
-            Value::Array(cells) => Some((0..headers.len()).map(|i| cells.get(i).map(cell).unwrap_or_default()).collect()),
-            Value::Object(o) => Some(headers.iter().map(|h| o.get(h).map(cell).unwrap_or_default()).collect()),
+            Value::Array(cells) => Some(
+                (0..headers.len())
+                    .map(|i| cells.get(i).map(cell).unwrap_or_default())
+                    .collect(),
+            ),
+            Value::Object(o) => Some(
+                headers
+                    .iter()
+                    .map(|h| o.get(h).map(cell).unwrap_or_default())
+                    .collect(),
+            ),
             _ => None,
         })
         .collect();
@@ -121,16 +142,21 @@ pub(super) fn recipients(s: &mut Session, v: &Value) -> CmdResult {
             parse_csv(c)
         } else {
             let (bytes, ext) = if let Some(d) = p::str(v, "data") {
-                let b = crate::cmd::insert::base64_decode(d.trim()).ok_or_else(|| CmdError::Params("`data` isn't valid base64".into()))?;
+                let b = crate::cmd::insert::base64_decode(d.trim())
+                    .ok_or_else(|| CmdError::Params("`data` isn't valid base64".into()))?;
                 (b, p::str(v, "path").and_then(extension))
             } else if let Some(path) = p::str(v, "path") {
                 (read_file(path)?, extension(path))
             } else {
-                return Err(CmdError::Params("`csv`, `path`, `data` or `rows` required".into()));
+                return Err(CmdError::Params(
+                    "`csv`, `path`, `data` or `rows` required".into(),
+                ));
             };
             // A spreadsheet by its contents, or by its name unless it is really text (a CSV or tab-
             // separated export named .xls, as some programs write).
-            let named = ext.as_deref().is_some_and(ew_formats::sheet::is_extension);
+            let named = ext
+                .as_deref()
+                .is_some_and(ew_formats::sheet::is_extension);
             let text = ew_formats::txt::is_text(&bytes);
             let spreadsheet = ew_formats::sheet::detect(&bytes).is_some() || (named && !text);
             if named && !spreadsheet {
@@ -153,9 +179,10 @@ pub(super) fn recipients(s: &mut Session, v: &Value) -> CmdResult {
                 use ew_formats::sheet::{Pick, read_rows, sheet_names};
                 let pick = match v.get("sheet") {
                     Some(Value::String(n)) => Pick::Name(n.as_str()),
-                    Some(x) if x.as_u64().is_some_and(|n| n >= 1) => {
-                        Pick::Index(usize::try_from(x.as_u64().unwrap_or(1).saturating_sub(1)).unwrap_or(usize::MAX))
-                    }
+                    Some(x) if x.as_u64().is_some_and(|n| n >= 1) => Pick::Index(
+                        usize::try_from(x.as_u64().unwrap_or(1).saturating_sub(1))
+                            .unwrap_or(usize::MAX),
+                    ),
                     Some(Value::Null) | None => {
                         let names = sheet_names(&bytes).map_err(CmdError::Failed)?;
                         if names.len() > 1 {
@@ -163,14 +190,20 @@ pub(super) fn recipients(s: &mut Session, v: &Value) -> CmdResult {
                         }
                         Pick::Index(0)
                     }
-                    Some(_) => return Err(CmdError::Params("`sheet` must be a sheet name or number".into())),
+                    Some(_) => {
+                        return Err(CmdError::Params(
+                            "`sheet` must be a sheet name or number".into(),
+                        ));
+                    }
                 };
                 let (names, rows) = read_rows(&bytes, pick).map_err(CmdError::Failed)?;
                 let chosen = match pick {
                     Pick::Index(i) => names.get(i).cloned(),
-                    Pick::Name(n) => {
-                        names.iter().find(|s| s.as_str() == n).or_else(|| names.iter().find(|s| s.eq_ignore_ascii_case(n.trim()))).cloned()
-                    }
+                    Pick::Name(n) => names
+                        .iter()
+                        .find(|s| s.as_str() == n)
+                        .or_else(|| names.iter().find(|s| s.eq_ignore_ascii_case(n.trim())))
+                        .cloned(),
                 };
                 sheet = json!(chosen);
                 rows
@@ -183,7 +216,9 @@ pub(super) fn recipients(s: &mut Session, v: &Value) -> CmdResult {
     // The list's name: the one given, else the file's (Word's data source), else Type a New List's.
     let name = p::str(v, "name")
         .map(str::to_string)
-        .or_else(|| p::str(v, "path").map(|f| f.rsplit(['/', '\\']).next().unwrap_or(f).to_string()))
+        .or_else(|| {
+            p::str(v, "path").map(|f| f.rsplit(['/', '\\']).next().unwrap_or(f).to_string())
+        })
         .unwrap_or_else(|| "Recipients".into());
     let m = mm_mut(s);
     (m.fields, m.records, m.source) = (headers, rows, name);
@@ -208,8 +243,12 @@ pub(super) fn recipients(s: &mut Session, v: &Value) -> CmdResult {
 /// `big5`, `shift_jis`, `utf-16le`, `windows-1251`), else as detected (UTF-8 or UTF-16 by BOM or
 /// shape, else the legacy encoding the bytes look like: GBK, Big5, Shift_JIS, Windows-1252…).
 fn decode(bytes: &[u8], v: &Value) -> Result<String, CmdError> {
-    match p::str(v, "encoding").map(str::trim).filter(|e| !e.is_empty()) {
-        Some(label) => ew_formats::txt::decode_as(bytes, label).ok_or_else(|| CmdError::Params(format!("unknown `encoding` `{label}`"))),
+    match p::str(v, "encoding")
+        .map(str::trim)
+        .filter(|e| !e.is_empty())
+    {
+        Some(label) => ew_formats::txt::decode_as(bytes, label)
+            .ok_or_else(|| CmdError::Params(format!("unknown `encoding` `{label}`"))),
         None => Ok(crate::io::decode_text(bytes)),
     }
 }
@@ -219,12 +258,16 @@ pub const RECIPIENT_EXTENSIONS: &[&str] = &["csv", "tsv", "txt", "xlsx", "xlsm",
 
 /// Whether a file name is a spreadsheet read as a recipient list (.xlsx, .xlsm, .xls, .ods).
 pub fn is_spreadsheet_name(name: &str) -> bool {
-    std::path::Path::new(name).extension().is_some_and(|e| ew_formats::sheet::is_extension(&e.to_string_lossy()))
+    std::path::Path::new(name)
+        .extension()
+        .is_some_and(|e| ew_formats::sheet::is_extension(&e.to_string_lossy()))
 }
 
 /// A file's extension, lower case.
 fn extension(path: &str) -> Option<String> {
-    std::path::Path::new(path).extension().map(|e| e.to_string_lossy().to_ascii_lowercase())
+    std::path::Path::new(path)
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
 }
 
 fn read_file(path: &str) -> Result<Vec<u8>, CmdError> {
@@ -234,7 +277,10 @@ fn read_file(path: &str) -> Result<Vec<u8>, CmdError> {
 /// Field names and records from a table's rows: with `headers`, the first row names the fields
 /// (blank names become `Column N`, repeats are numbered); otherwise every row is a record and
 /// the fields are `Column 1`…`Column N`. Records are padded or cut to the fields, and capped.
-fn header_split(mut all: Vec<Vec<String>>, headers: bool) -> Result<(Vec<String>, Vec<Vec<String>>), CmdError> {
+fn header_split(
+    mut all: Vec<Vec<String>>,
+    headers: bool,
+) -> Result<(Vec<String>, Vec<Vec<String>>), CmdError> {
     if all.is_empty() {
         return Err(CmdError::Failed("the recipient list is empty".into()));
     }

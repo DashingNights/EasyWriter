@@ -90,7 +90,9 @@ pub fn level_from(mut l: Level, i: usize, v: &Value) -> Level {
     }
     match v.get("style") {
         Some(Value::Null) => l.style = None,
-        Some(Value::String(s)) => l.style = Some(s.chars().take(253).collect()).filter(|s: &String| !s.is_empty()),
+        Some(Value::String(s)) => {
+            l.style = Some(s.chars().take(253).collect()).filter(|s: &String| !s.is_empty())
+        }
         _ => {}
     }
     if let Some(a) = p::str(v, "align") {
@@ -119,7 +121,10 @@ pub fn level_from(mut l: Level, i: usize, v: &Value) -> Level {
     }
     match v.get("font") {
         Some(Value::Null) => l.chr.font = None,
-        Some(Value::String(s)) => l.chr.font = Some(s.chars().take(64).collect()).filter(|s: &String| !s.trim().is_empty()),
+        Some(Value::String(s)) => {
+            l.chr.font =
+                Some(s.chars().take(64).collect()).filter(|s: &String| !s.trim().is_empty())
+        }
         _ => {}
     }
     if let Some(b) = p::bool(v, "bold") {
@@ -142,32 +147,58 @@ pub fn level_from(mut l: Level, i: usize, v: &Value) -> Level {
 /// The caret's list, if it is in one.
 pub fn caret_list(s: &Session) -> Option<u32> {
     let para = s.doc.para_at(&s.sel.focus)?;
-    para.props.numbering.or_else(|| s.doc.styles.resolve_para(&para.props).numbering).filter(|n| n.num != 0).map(|n| n.num)
+    para.props
+        .numbering
+        .or_else(|| s.doc.styles.resolve_para(&para.props).numbering)
+        .filter(|n| n.num != 0)
+        .map(|n| n.num)
 }
 
 /// The nine levels list `num` shows (its own level definitions over its abstract list's).
 pub fn levels_of(s: &Session, num: u32) -> Option<Vec<Level>> {
     s.doc.numbering.num(num)?;
-    Some((0..LEVELS).map(|i| s.doc.numbering.level(num, i as u8).cloned().unwrap_or_else(|| default_level(i))).collect())
+    Some(
+        (0..LEVELS)
+            .map(|i| {
+                s.doc
+                    .numbering
+                    .level(num, i as u8)
+                    .cloned()
+                    .unwrap_or_else(|| default_level(i))
+            })
+            .collect(),
+    )
 }
 
 /// Level `i` of a new multilevel list: 1. a. i.
 fn default_level(i: usize) -> Level {
-    levels_for(ListKind::Numbered).into_iter().nth(i).unwrap_or_default()
+    levels_for(ListKind::Numbered)
+        .into_iter()
+        .nth(i)
+        .unwrap_or_default()
 }
 
 fn get(s: &mut Session, v: &Value) -> CmdResult {
-    let num =
-        p::u64(v, "num").map(|n| n.min(u32::MAX as u64) as u32).or_else(|| caret_list(s)).ok_or_else(|| CmdError::Failed("not in a list".into()))?;
+    let num = p::u64(v, "num")
+        .map(|n| n.min(u32::MAX as u64) as u32)
+        .or_else(|| caret_list(s))
+        .ok_or_else(|| CmdError::Failed("not in a list".into()))?;
     let levels = levels_of(s, num).ok_or_else(|| CmdError::Params("no such list".into()))?;
     Ok(json!({"num": num, "levels": levels.iter().map(level_json).collect::<Vec<_>>()}))
 }
 
 fn define(s: &mut Session, v: &Value) -> CmdResult {
-    let given = v.get("levels").and_then(Value::as_array).ok_or_else(|| CmdError::Params("`levels` (array) is required".into()))?;
-    let style_name = p::str(v, "listStyle").map(str::trim).filter(|n| !n.is_empty());
+    let given = v
+        .get("levels")
+        .and_then(Value::as_array)
+        .ok_or_else(|| CmdError::Params("`levels` (array) is required".into()))?;
+    let style_name = p::str(v, "listStyle")
+        .map(str::trim)
+        .filter(|n| !n.is_empty());
     if let Some(n) = style_name.filter(|n| s.doc.styles.find(n).is_some()) {
-        return Err(CmdError::Failed(format!("a style named `{n}` already exists")));
+        return Err(CmdError::Failed(format!(
+            "a style named `{n}` already exists"
+        )));
     }
     let target = p::u64(v, "num").map(|n| n.min(u32::MAX as u64) as u32);
     let base = match target {
@@ -182,12 +213,25 @@ fn define(s: &mut Session, v: &Value) -> CmdResult {
             _ => l,
         })
         .collect();
-    let name = p::str(v, "name").map(|n| n.chars().take(64).collect::<String>()).filter(|n| !n.trim().is_empty());
+    let name = p::str(v, "name")
+        .map(|n| n.chars().take(64).collect::<String>())
+        .filter(|n| !n.trim().is_empty());
     let num = match target {
         Some(n) => {
             // Change the list in place: every list sharing its definition follows.
-            let aid = s.doc.numbering.num(n).map(|x| x.abstract_id).ok_or_else(|| CmdError::Params("no such list".into()))?;
-            if let Some(a) = s.doc.numbering_mut().abstracts.iter_mut().find(|a| a.id == aid) {
+            let aid = s
+                .doc
+                .numbering
+                .num(n)
+                .map(|x| x.abstract_id)
+                .ok_or_else(|| CmdError::Params("no such list".into()))?;
+            if let Some(a) = s
+                .doc
+                .numbering_mut()
+                .abstracts
+                .iter_mut()
+                .find(|a| a.id == aid)
+            {
                 a.levels = levels.clone();
                 if name.is_some() {
                     a.name = name;
@@ -196,7 +240,14 @@ fn define(s: &mut Session, v: &Value) -> CmdResult {
             if let Some(x) = s.doc.numbering_mut().nums.iter_mut().find(|x| x.id == n) {
                 x.level_overrides.clear();
             }
-            let sharing: Vec<u32> = s.doc.numbering.nums.iter().filter(|x| x.abstract_id == aid).map(|x| x.id).collect();
+            let sharing: Vec<u32> = s
+                .doc
+                .numbering
+                .nums
+                .iter()
+                .filter(|x| x.abstract_id == aid)
+                .map(|x| x.id)
+                .collect();
             touch_lists(s, &sharing)?;
             n
         }
@@ -205,9 +256,20 @@ fn define(s: &mut Session, v: &Value) -> CmdResult {
     // Levels linked to a paragraph style number every paragraph in that style.
     let mut linked = Vec::new();
     for (i, l) in levels.iter().enumerate() {
-        let Some(id) = l.style.as_deref().map(|st| s.doc.styles.find(st).map(|x| x.id.clone()).unwrap_or_else(|| st.to_string())) else { continue };
+        let Some(id) = l.style.as_deref().map(|st| {
+            s.doc
+                .styles
+                .find(st)
+                .map(|x| x.id.clone())
+                .unwrap_or_else(|| st.to_string())
+        }) else {
+            continue;
+        };
         if let Some(st) = s.doc.styles_mut().get_mut(&id) {
-            st.para.numbering = Some(NumRef { num, level: i as u8 });
+            st.para.numbering = Some(NumRef {
+                num,
+                level: i as u8,
+            });
             linked.push(id);
         }
     }
@@ -222,7 +284,10 @@ fn define(s: &mut Session, v: &Value) -> CmdResult {
                 id: id.clone(),
                 name: n.chars().take(253).collect(),
                 kind: ew_doc::styles::StyleKind::Numbering,
-                para: ew_doc::props::ParaProps { numbering: Some(NumRef { num, level: 0 }), ..Default::default() },
+                para: ew_doc::props::ParaProps {
+                    numbering: Some(NumRef { num, level: 0 }),
+                    ..Default::default()
+                },
                 priority: Some(99),
                 ..Default::default()
             });
@@ -233,7 +298,11 @@ fn define(s: &mut Session, v: &Value) -> CmdResult {
     if p::bool(v, "apply").unwrap_or(true) {
         super::para::fmt(s, &|pp| {
             // Paragraphs already in a list keep their level.
-            let level = pp.numbering.filter(|n| n.num != 0).map(|n| n.level).unwrap_or(0);
+            let level = pp
+                .numbering
+                .filter(|n| n.num != 0)
+                .map(|n| n.level)
+                .unwrap_or(0);
             pp.numbering = Some(NumRef { num, level });
             pp.indent_left = None;
             pp.indent_first = None;
@@ -260,14 +329,34 @@ fn preset_levels(preset: &str) -> Option<Vec<Level>> {
         .map(|i| {
             let n = i + 1;
             // Numbers start at the margin; each level's text a little further in.
-            let at = |indent: f32| Level { indent, hanging: indent, style: Some(format!("Heading{n}")), ..Level::default() };
+            let at = |indent: f32| Level {
+                indent,
+                hanging: indent,
+                style: Some(format!("Heading{n}")),
+                ..Level::default()
+            };
             let (format, text, indent) = match preset {
-                "headings" => (F::Decimal, (1..=n).map(|k| format!("%{k}")).collect::<Vec<_>>().join("."), 21.6 + 7.2 * i as f32),
+                "headings" => (
+                    F::Decimal,
+                    (1..=n)
+                        .map(|k| format!("%{k}"))
+                        .collect::<Vec<_>>()
+                        .join("."),
+                    21.6 + 7.2 * i as f32,
+                ),
                 "article" => match i {
                     0 => (F::UpperRoman, "Article %1.".to_string(), 0.0),
                     1 => (F::DecimalZero, "Section %1.%2".to_string(), 0.0),
                     _ => {
-                        let f = [F::LowerLetter, F::LowerRoman, F::Decimal, F::LowerLetter, F::LowerRoman, F::LowerLetter, F::LowerRoman];
+                        let f = [
+                            F::LowerLetter,
+                            F::LowerRoman,
+                            F::Decimal,
+                            F::LowerLetter,
+                            F::LowerRoman,
+                            F::LowerLetter,
+                            F::LowerRoman,
+                        ];
                         let t = if i < 4 {
                             format!("(%{n})")
                         } else if i < 7 {
@@ -275,7 +364,11 @@ fn preset_levels(preset: &str) -> Option<Vec<Level>> {
                         } else {
                             format!("%{n}.")
                         };
-                        (f.get(i - 2).copied().unwrap_or(F::Decimal), t, 36.0 + 7.2 * (i - 2) as f32)
+                        (
+                            f.get(i - 2).copied().unwrap_or(F::Decimal),
+                            t,
+                            36.0 + 7.2 * (i - 2) as f32,
+                        )
                     }
                 },
                 "outlineHeadings" => {
@@ -302,7 +395,12 @@ fn preset_levels(preset: &str) -> Option<Vec<Level>> {
                 _ => return None,
             };
             // "Section 1.01" shows the article number in digits (legal numbering).
-            Some(Level { format, text, legal: preset == "article" && i == 1, ..at(indent) })
+            Some(Level {
+                format,
+                text,
+                legal: preset == "article" && i == 1,
+                ..at(indent)
+            })
         })
         .collect::<Option<Vec<_>>>()?;
     Some(levels)
@@ -314,7 +412,9 @@ fn preset_levels(preset: &str) -> Option<Vec<Level>> {
 /// Quote, Title…) becomes Heading 1, as in Word.
 fn preset(s: &mut Session, v: &Value) -> CmdResult {
     let id = p::req_str(v, "preset")?;
-    let levels = preset_levels(id).ok_or_else(|| CmdError::Params("`preset` must be headings, article, outlineHeadings or chapter".into()))?;
+    let levels = preset_levels(id).ok_or_else(|| {
+        CmdError::Params("`preset` must be headings, article, outlineHeadings or chapter".into())
+    })?;
     let num = s.doc.numbering_mut().try_add_levels(None, levels)?;
     let mut linked = Vec::new();
     for n in 1..=LEVELS as u8 {
@@ -344,17 +444,23 @@ fn preset(s: &mut Session, v: &Value) -> CmdResult {
 
 /// Lay out again every paragraph in one of `nums`.
 fn touch_lists(s: &mut Session, nums: &[u32]) -> Result<(), CmdError> {
-    touch_where(s, &|p| p.props.numbering.is_some_and(|n| nums.contains(&n.num)))
+    touch_where(s, &|p| {
+        p.props.numbering.is_some_and(|n| nums.contains(&n.num))
+    })
 }
 
 /// Lay out again every paragraph in one of `styles`.
 fn touch_styles(s: &mut Session, styles: &[String]) -> Result<(), CmdError> {
-    touch_where(s, &|p| p.props.style.as_ref().is_some_and(|st| styles.contains(st)))
+    touch_where(s, &|p| {
+        p.props.style.as_ref().is_some_and(|st| styles.contains(st))
+    })
 }
 
 /// Lay out again every paragraph, in every story, that `f` picks.
 fn touch_where(s: &mut Session, f: &dyn Fn(&ew_doc::Paragraph) -> bool) -> Result<(), CmdError> {
-    let stories: Vec<StoryRef> = std::iter::once(StoryRef::Body).chain(s.doc.parts.keys().map(|k| StoryRef::Part(*k))).collect();
+    let stories: Vec<StoryRef> = std::iter::once(StoryRef::Body)
+        .chain(s.doc.parts.keys().map(|k| StoryRef::Part(*k)))
+        .collect();
     for story in stories {
         for path in s.doc.para_paths(story) {
             if s.doc.para(story, &path).is_some_and(f) {
@@ -363,6 +469,106 @@ fn touch_where(s: &mut Session, f: &dyn Fn(&ew_doc::Paragraph) -> bool) -> Resul
         }
     }
     Ok(())
+}
+
+/// Commands that were registered with the tools' (cmd/tools/specs.rs) and belong to this file's area: the Stage 2.0
+/// scaffold moved them (docs/plans/engine/stage2.md) so each file has one owner. cmd.rs registers them where they were.
+pub fn more_specs() -> Vec<CommandSpec> {
+    vec![
+        CommandSpec::new(
+            "para.setNumberingValue",
+            "Set Numbering Value",
+            "Home › Paragraph › Numbering",
+            |s, v| {
+                let value = p::u64(v, "value").unwrap_or(1).clamp(0, 100_000) as u32;
+                let f = super::levels::first_numbered(s).unwrap_or_else(|| s.sel.focus.clone());
+                if super::levels::restart(s, &f, Some(value))? {
+                    return sel_result(s);
+                }
+                let n = s
+                    .doc
+                    .para_at(&f)
+                    .and_then(|x| x.props.numbering)
+                    .filter(|n| n.num != 0)
+                    .ok_or_else(|| CmdError::Failed("not in a numbered list".into()))?;
+                let new = s
+                    .doc
+                    .numbering_mut()
+                    .restart(n.num)
+                    .ok_or_else(|| CmdError::Failed("bad list".into()))?;
+                if let Some(num) = s.doc.numbering_mut().nums.iter_mut().find(|x| x.id == new) {
+                    num.start_overrides = vec![(n.level, value)];
+                }
+                let paths: Vec<_> = s
+                    .doc
+                    .para_paths(f.story)
+                    .into_iter()
+                    .filter(|q| *q >= f.path)
+                    .collect();
+                for path in paths {
+                    let para = s.doc.para_mut(f.story, &path)?;
+                    match para.props.numbering {
+                        Some(x) if x.num == n.num => {
+                            para.props.numbering = Some(NumRef {
+                                num: new,
+                                level: x.level,
+                            })
+                        }
+                        _ => break,
+                    }
+                    para.touch();
+                }
+                sel_result(s)
+            },
+        )
+        .params(r#"{"value": n}"#),
+        CommandSpec::new(
+            "para.defineBullet",
+            "Define New Bullet",
+            "Home › Paragraph › Bullets",
+            |s, v| {
+                s.run(
+                    "para.bullets",
+                    &json!({"kind": p::str(v, "char").unwrap_or("★")}),
+                )
+            },
+        )
+        .params(r#"{"char": string}"#),
+        CommandSpec::new(
+            "para.defineNumber",
+            "Define New Number Format",
+            "Home › Paragraph › Numbering",
+            |s, v| {
+                let fmt = ew_doc::section::NumFormat::from_ooxml(
+                    p::str(v, "format").unwrap_or("decimal"),
+                );
+                let text = p::str(v, "text").unwrap_or("%1.").to_string();
+                let start = p::u64(v, "start").unwrap_or(1).min(100_000) as u32;
+                let id = s
+                    .doc
+                    .numbering_mut()
+                    .try_add_list(ew_doc::ListKind::Numbered)?;
+                if let Some(a) = s.doc.numbering.abstract_of(id).map(|a| a.id)
+                    && let Some(abs) = s
+                        .doc
+                        .numbering_mut()
+                        .abstracts
+                        .iter_mut()
+                        .find(|x| x.id == a)
+                    && let Some(l) = abs.levels.first_mut()
+                {
+                    l.format = fmt;
+                    l.text = text;
+                    l.start = start;
+                }
+                crate::cmd::para::fmt(s, &|pp| {
+                    pp.numbering = Some(NumRef { num: id, level: 0 });
+                    pp.style = Some("ListParagraph".into());
+                })
+            },
+        )
+        .params(r#"{"format": "decimal|upperRoman|lowerLetter…", "text"?: "%1.", "start"?: n}"#),
+    ]
 }
 
 #[cfg(test)]
@@ -378,7 +584,13 @@ mod tests {
         l.pages
             .iter()
             .flat_map(|p| &p.items)
-            .filter_map(|i| if let Placed::Lines { para, l0: 0, .. } = i { para.label.as_ref().map(|lb| lb.text.clone()) } else { None })
+            .filter_map(|i| {
+                if let Placed::Lines { para, l0: 0, .. } = i {
+                    para.label.as_ref().map(|lb| lb.text.clone())
+                } else {
+                    None
+                }
+            })
             .collect()
     }
 
@@ -392,9 +604,18 @@ mod tests {
         let id = r["style"].as_str().unwrap().to_string();
         let st = s.doc.styles.get(&id).unwrap();
         assert_eq!(st.kind, ew_doc::styles::StyleKind::Numbering);
-        assert_eq!(st.para.numbering.map(|n| n.num), r["num"].as_u64().map(|n| n as u32));
+        assert_eq!(
+            st.para.numbering.map(|n| n.num),
+            r["num"].as_u64().map(|n| n as u32)
+        );
         assert_eq!(labels(&mut s), ["I."]);
-        assert!(s.run("list.define", &json!({"levels": [{}], "listStyle": "my list"})).is_err());
+        assert!(
+            s.run(
+                "list.define",
+                &json!({"levels": [{}], "listStyle": "my list"})
+            )
+            .is_err()
+        );
     }
 
     /// Continue Numbering (stage 2 G16): a list restarted at 1 joins the list before it again and counts on.
@@ -436,12 +657,17 @@ mod tests {
             {"format": "decimal", "text": "%1.%2.", "alignedAt": 18, "indentAt": 45, "follow": "space", "restartAfter": 1},
             {"format": "lowerLetter", "text": "%3)", "start": 1, "align": "right", "alignedAt": 54, "indentAt": 72, "follow": "nothing", "restartAfter": 0, "style": "Heading3"},
         ]);
-        let r = s.run("list.define", &json!({"levels": levels, "name": "Spec"})).unwrap();
+        let r = s
+            .run("list.define", &json!({"levels": levels, "name": "Spec"}))
+            .unwrap();
         let num = r["num"].as_u64().unwrap() as u32;
         // Second and third paragraphs one and two levels down.
         let paths = s.doc.para_paths(ew_doc::StoryRef::Body);
         for (k, lvl) in [(1usize, 1u8), (2, 2)] {
-            let p = s.doc.para_mut(ew_doc::StoryRef::Body, &paths[k]).unwrap();
+            let p = s
+                .doc
+                .para_mut(ew_doc::StoryRef::Body, &paths[k])
+                .unwrap();
             p.props.numbering = Some(ew_doc::props::NumRef { num, level: lvl });
             p.touch();
         }
@@ -453,11 +679,35 @@ mod tests {
         assert_eq!(labels(&mut b), ["1.", "1.1.", "a)"]);
         let got = b.run("list.get", &json!({"num": num})).unwrap();
         let want = s.run("list.get", &json!({"num": num})).unwrap();
-        assert_eq!(got["levels"], want["levels"], "every level setting round-trips");
+        assert_eq!(
+            got["levels"], want["levels"],
+            "every level setting round-trips"
+        );
         let l = &got["levels"];
-        assert_eq!((l[0]["tabAt"].as_f64(), l[0]["font"].as_str(), l[0]["bold"].as_bool()), (Some(24.0), Some("Arial"), Some(true)));
-        assert_eq!((l[1]["follow"].as_str(), l[1]["alignedAt"].as_f64(), l[1]["indentAt"].as_f64()), (Some("space"), Some(18.0), Some(45.0)));
-        assert_eq!((l[2]["restartAfter"].as_u64(), l[2]["align"].as_str(), l[2]["style"].as_str()), (Some(0), Some("right"), Some("Heading3")));
+        assert_eq!(
+            (
+                l[0]["tabAt"].as_f64(),
+                l[0]["font"].as_str(),
+                l[0]["bold"].as_bool()
+            ),
+            (Some(24.0), Some("Arial"), Some(true))
+        );
+        assert_eq!(
+            (
+                l[1]["follow"].as_str(),
+                l[1]["alignedAt"].as_f64(),
+                l[1]["indentAt"].as_f64()
+            ),
+            (Some("space"), Some(18.0), Some(45.0))
+        );
+        assert_eq!(
+            (
+                l[2]["restartAfter"].as_u64(),
+                l[2]["align"].as_str(),
+                l[2]["style"].as_str()
+            ),
+            (Some(0), Some("right"), Some("Heading3"))
+        );
         assert_eq!(l[2]["follow"], "nothing");
         // Programmatic calls without levels are an error, not a dialog.
         assert!(s.run("list.define", &json!({})).is_err());
@@ -470,9 +720,20 @@ mod tests {
             .pages
             .iter()
             .flat_map(|p| &p.items)
-            .filter_map(|i| if let Placed::Lines { para, l0: 0, .. } = i { Some(para.label.as_ref().map(|lb| lb.text.clone())) } else { None })
+            .filter_map(|i| {
+                if let Placed::Lines { para, l0: 0, .. } = i {
+                    Some(para.label.as_ref().map(|lb| lb.text.clone()))
+                } else {
+                    None
+                }
+            })
             .collect();
-        let styles = s.doc.body.iter().filter_map(|b| b.as_para()).map(|p| p.props.style.clone().unwrap_or_else(|| "Normal".into()));
+        let styles = s
+            .doc
+            .body
+            .iter()
+            .filter_map(|b| b.as_para())
+            .map(|p| p.props.style.clone().unwrap_or_else(|| "Normal".into()));
         labels.into_iter().zip(styles).collect()
     }
 
@@ -483,7 +744,10 @@ mod tests {
     /// Paragraphs "One" (Heading 1), "Two" (Heading 2), "Three" (`third`), the caret in "One".
     fn headings(third: &str) -> Session {
         let mut s = Session::new(Document::new());
-        for (i, (t, st)) in [("One", "Heading1"), ("Two", "Heading2"), ("Three", third)].iter().enumerate() {
+        for (i, (t, st)) in [("One", "Heading1"), ("Two", "Heading2"), ("Three", third)]
+            .iter()
+            .enumerate()
+        {
             if i > 0 {
                 s.run("text.newParagraph", &json!({})).unwrap();
             }
@@ -499,14 +763,31 @@ mod tests {
     #[test]
     fn a_heading_preset_numbers_headings_and_keeps_their_styles() {
         let mut s = headings("Heading1");
-        s.run("list.multilevelPreset", &json!({"preset": "headings"})).unwrap();
-        let want = [n(Some("1"), "Heading1"), n(Some("1.1"), "Heading2"), n(Some("2"), "Heading1")];
+        s.run("list.multilevelPreset", &json!({"preset": "headings"}))
+            .unwrap();
+        let want = [
+            n(Some("1"), "Heading1"),
+            n(Some("1.1"), "Heading2"),
+            n(Some("2"), "Heading1"),
+        ];
         assert_eq!(numbered(&mut s), want);
         // The number comes from the style, so a heading added later is numbered too.
-        let h2 = s.doc.styles.get("Heading2").and_then(|st| st.para.numbering).unwrap();
+        let h2 = s
+            .doc
+            .styles
+            .get("Heading2")
+            .and_then(|st| st.para.numbering)
+            .unwrap();
         assert_eq!(h2.level, 1);
         let back = ew_docx::read(&ew_docx::write(&s.doc).unwrap()).unwrap();
-        assert_eq!(back.styles.get("Heading2").and_then(|st| st.para.numbering).map(|x| x.level), Some(1), "numPr on the style");
+        assert_eq!(
+            back.styles
+                .get("Heading2")
+                .and_then(|st| st.para.numbering)
+                .map(|x| x.level),
+            Some(1),
+            "numPr on the style"
+        );
         let mut b = Session::new(back);
         assert_eq!(numbered(&mut b), want);
     }
@@ -516,17 +797,24 @@ mod tests {
     fn every_heading_preset_numbers_three_heading_levels() {
         for (preset, want) in [
             ("headings", [Some("1"), Some("1.1"), Some("1.1.1")]),
-            ("article", [Some("Article I."), Some("Section 1.01"), Some("(a)")]),
+            (
+                "article",
+                [Some("Article I."), Some("Section 1.01"), Some("(a)")],
+            ),
             ("outlineHeadings", [Some("I."), Some("A."), Some("1.")]),
             ("chapter", [Some("Chapter 1"), None, None]),
         ] {
             let mut s = headings("Heading3");
-            s.run("list.multilevelPreset", &json!({"preset": preset})).unwrap();
+            s.run("list.multilevelPreset", &json!({"preset": preset}))
+                .unwrap();
             let got: Vec<Option<String>> = numbered(&mut s).into_iter().map(|x| x.0).collect();
             assert_eq!(got, want.map(|x| x.map(str::to_string)), "{preset}");
         }
         let mut s = headings("Heading3");
-        assert!(s.run("list.multilevelPreset", &json!({"preset": "nope"})).is_err());
+        assert!(
+            s.run("list.multilevelPreset", &json!({"preset": "nope"}))
+                .is_err()
+        );
         assert!(s.run("list.multilevelPreset", &json!({})).is_err());
     }
 
@@ -541,11 +829,14 @@ mod tests {
             s.run("para.style", &json!({"style": st})).unwrap();
         }
         let end = paras.get(to).map_or(0, |p| p.0.len());
-        s.sel = crate::Selection { anchor: ew_doc::Pos::body(from, 0), focus: ew_doc::Pos::body(to, end) };
+        s.sel = crate::Selection {
+            anchor: ew_doc::Pos::body(from, 0),
+            focus: ew_doc::Pos::body(to, end),
+        };
         s
     }
 
-    /// #1793 (Word for Mac 16.113.4, 2026-10-16): with a caret or a selection, a heading preset
+    /// #1793 (Word for Mac 16.113.4): with a caret or a selection, a heading preset
     /// leaves paragraphs already in a Heading style at their own style and level; every other
     /// selected paragraph (Normal, Quote, Title…) becomes Heading 1.
     #[test]
@@ -553,22 +844,63 @@ mod tests {
         let (h1, h2, h3) = ("Heading1", "Heading2", "Heading3");
         let cases: Vec<(Vec<(&str, &str)>, usize, usize, Vec<(Option<&str>, &str)>)> = vec![
             // All selected.
-            (vec![("One", h1), ("Two", h2), ("Three", h3)], 0, 2, vec![(Some("1"), h1), (Some("1.1"), h2), (Some("1.1.1"), h3)]),
+            (
+                vec![("One", h1), ("Two", h2), ("Three", h3)],
+                0,
+                2,
+                vec![(Some("1"), h1), (Some("1.1"), h2), (Some("1.1.1"), h3)],
+            ),
             // No Heading 1 above.
-            (vec![("Two", h2), ("Three", h3)], 0, 1, vec![(Some("1.1"), h2), (Some("1.1.1"), h3)]),
-            (vec![("Body", "Normal"), ("Three", h3)], 0, 1, vec![(Some("1"), h1), (Some("1.1.1"), h3)]),
-            (vec![("One", h1), ("Body", "Normal"), ("Two", h2)], 0, 2, vec![(Some("1"), h1), (Some("2"), h1), (Some("2.1"), h2)]),
-            (vec![("One", h1), ("Two", h2), ("Body", "Normal")], 0, 2, vec![(Some("1"), h1), (Some("1.1"), h2), (Some("2"), h1)]),
+            (
+                vec![("Two", h2), ("Three", h3)],
+                0,
+                1,
+                vec![(Some("1.1"), h2), (Some("1.1.1"), h3)],
+            ),
+            (
+                vec![("Body", "Normal"), ("Three", h3)],
+                0,
+                1,
+                vec![(Some("1"), h1), (Some("1.1.1"), h3)],
+            ),
+            (
+                vec![("One", h1), ("Body", "Normal"), ("Two", h2)],
+                0,
+                2,
+                vec![(Some("1"), h1), (Some("2"), h1), (Some("2.1"), h2)],
+            ),
+            (
+                vec![("One", h1), ("Two", h2), ("Body", "Normal")],
+                0,
+                2,
+                vec![(Some("1"), h1), (Some("1.1"), h2), (Some("2"), h1)],
+            ),
             // The caret in Two.
-            (vec![("One", h1), ("Two", h2), ("Three", h3)], 1, 1, vec![(Some("1"), h1), (Some("1.1"), h2), (Some("1.1.1"), h3)]),
-            (vec![("Quote", "Quote"), ("Two", h2)], 0, 1, vec![(Some("1"), h1), (Some("1.1"), h2)]),
+            (
+                vec![("One", h1), ("Two", h2), ("Three", h3)],
+                1,
+                1,
+                vec![(Some("1"), h1), (Some("1.1"), h2), (Some("1.1.1"), h3)],
+            ),
+            (
+                vec![("Quote", "Quote"), ("Two", h2)],
+                0,
+                1,
+                vec![(Some("1"), h1), (Some("1.1"), h2)],
+            ),
             (vec![("Title", "Title")], 0, 0, vec![(Some("1"), h1)]),
             // Body text after the selection stays unnumbered.
-            (vec![("One", h1), ("After", "Normal")], 0, 0, vec![(Some("1"), h1), (None, "Normal")]),
+            (
+                vec![("One", h1), ("After", "Normal")],
+                0,
+                0,
+                vec![(Some("1"), h1), (None, "Normal")],
+            ),
         ];
         for (paras, from, to, want) in cases {
             let mut s = doc(&paras, from, to);
-            s.run("list.multilevelPreset", &json!({"preset": "headings"})).unwrap();
+            s.run("list.multilevelPreset", &json!({"preset": "headings"}))
+                .unwrap();
             let want: Vec<_> = want.into_iter().map(|(l, st)| n(l, st)).collect();
             assert_eq!(numbered(&mut s), want, "{paras:?} {from}..={to}");
         }
@@ -579,7 +911,8 @@ mod tests {
     fn a_heading_preset_on_a_lone_normal_paragraph_makes_it_heading_1() {
         let mut s = doc(&[("Body", "Normal")], 0, 0);
         s.sel = crate::Selection::caret(ew_doc::Pos::body(0, 2));
-        s.run("list.multilevelPreset", &json!({"preset": "headings"})).unwrap();
+        s.run("list.multilevelPreset", &json!({"preset": "headings"}))
+            .unwrap();
         assert_eq!(numbered(&mut s), [n(Some("1"), "Heading1")]);
     }
 
@@ -588,67 +921,20 @@ mod tests {
     fn undo_takes_a_heading_preset_back_in_one_step() {
         let mut s = doc(&[("Body", "Normal"), ("Two", "Heading2")], 0, 1);
         let before = numbered(&mut s);
-        s.run("list.multilevelPreset", &json!({"preset": "headings"})).unwrap();
+        s.run("list.multilevelPreset", &json!({"preset": "headings"}))
+            .unwrap();
         assert_ne!(numbered(&mut s), before);
         s.run("edit.undo", &json!({})).unwrap();
         assert_eq!(numbered(&mut s), before);
         for n in 1..=9 {
-            assert_eq!(s.doc.styles.get(&format!("Heading{n}")).and_then(|st| st.para.numbering), None, "Heading{n}");
+            assert_eq!(
+                s.doc
+                    .styles
+                    .get(&format!("Heading{n}"))
+                    .and_then(|st| st.para.numbering),
+                None,
+                "Heading{n}"
+            );
         }
     }
-}
-
-/// Commands that were registered with the tools' (cmd/tools/specs.rs) and belong to this file's area: the Stage 2.0
-/// scaffold moved them (docs/plans/engine/stage2.md) so each file has one owner. cmd.rs registers them where they were.
-pub fn more_specs() -> Vec<CommandSpec> {
-    vec![
-        CommandSpec::new("para.setNumberingValue", "Set Numbering Value", "Home › Paragraph › Numbering", |s, v| {
-            let value = p::u64(v, "value").unwrap_or(1).clamp(0, 100_000) as u32;
-            let f = s.sel.focus.clone();
-            let n = s
-                .doc
-                .para_at(&f)
-                .and_then(|x| x.props.numbering)
-                .filter(|n| n.num != 0)
-                .ok_or_else(|| CmdError::Failed("not in a numbered list".into()))?;
-            let new = s.doc.numbering_mut().restart(n.num).ok_or_else(|| CmdError::Failed("bad list".into()))?;
-            if let Some(num) = s.doc.numbering_mut().nums.iter_mut().find(|x| x.id == new) {
-                num.start_overrides = vec![(n.level, value)];
-            }
-            let paths: Vec<_> = s.doc.para_paths(f.story).into_iter().filter(|q| *q >= f.path).collect();
-            for path in paths {
-                let para = s.doc.para_mut(f.story, &path)?;
-                match para.props.numbering {
-                    Some(x) if x.num == n.num => para.props.numbering = Some(NumRef { num: new, level: x.level }),
-                    _ => break,
-                }
-                para.touch();
-            }
-            sel_result(s)
-        })
-        .params(r#"{"value": n}"#),
-        CommandSpec::new("para.defineBullet", "Define New Bullet", "Home › Paragraph › Bullets", |s, v| {
-            s.run("para.bullets", &json!({"kind": p::str(v, "char").unwrap_or("★")}))
-        })
-        .params(r#"{"char": string}"#),
-        CommandSpec::new("para.defineNumber", "Define New Number Format", "Home › Paragraph › Numbering", |s, v| {
-            let fmt = ew_doc::section::NumFormat::from_ooxml(p::str(v, "format").unwrap_or("decimal"));
-            let text = p::str(v, "text").unwrap_or("%1.").to_string();
-            let start = p::u64(v, "start").unwrap_or(1).min(100_000) as u32;
-            let id = s.doc.numbering_mut().try_add_list(ew_doc::ListKind::Numbered)?;
-            if let Some(a) = s.doc.numbering.abstract_of(id).map(|a| a.id)
-                && let Some(abs) = s.doc.numbering_mut().abstracts.iter_mut().find(|x| x.id == a)
-                && let Some(l) = abs.levels.first_mut()
-            {
-                l.format = fmt;
-                l.text = text;
-                l.start = start;
-            }
-            crate::cmd::para::fmt(s, &|pp| {
-                pp.numbering = Some(NumRef { num: id, level: 0 });
-                pp.style = Some("ListParagraph".into());
-            })
-        })
-        .params(r#"{"format": "decimal|upperRoman|lowerLetter…", "text"?: "%1.", "start"?: n}"#),
-    ]
 }

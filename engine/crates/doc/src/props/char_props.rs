@@ -50,14 +50,18 @@ impl Underline {
         }
     }
     pub fn from_ooxml(s: &str) -> Underline {
-        Underline::ALL.iter().copied().find(|u| u.ooxml() == s).unwrap_or(match s {
-            "thickDash" | "dashLong" | "dashedHeavy" | "dashLongHeavy" => Underline::Dash,
-            "dottedHeavy" => Underline::Dotted,
-            "wavyHeavy" => Underline::Wave,
-            "dashDotHeavy" => Underline::DotDash,
-            "dashDotDotHeavy" => Underline::DotDotDash,
-            _ => Underline::Single,
-        })
+        Underline::ALL
+            .iter()
+            .copied()
+            .find(|u| u.ooxml() == s)
+            .unwrap_or(match s {
+                "thickDash" | "dashLong" | "dashedHeavy" | "dashLongHeavy" => Underline::Dash,
+                "dottedHeavy" => Underline::Dotted,
+                "wavyHeavy" => Underline::Wave,
+                "dashDotHeavy" => Underline::DotDash,
+                "dashDotDotHeavy" => Underline::DotDotDash,
+                _ => Underline::Single,
+            })
     }
 }
 
@@ -75,23 +79,40 @@ pub struct Ligatures {
 impl Ligatures {
     /// Every combination of the four flags.
     pub fn all() -> impl Iterator<Item = Ligatures> {
-        (0u8..16).map(|b| Ligatures { standard: b & 1 != 0, contextual: b & 2 != 0, historical: b & 4 != 0, discretional: b & 8 != 0 })
+        (0u8..16).map(|b| Ligatures {
+            standard: b & 1 != 0,
+            contextual: b & 2 != 0,
+            historical: b & 4 != 0,
+            discretional: b & 8 != 0,
+        })
     }
     /// The `w14:ligatures/@w14:val` name: `none`, `all`, or the set flags joined in camelCase
     /// (`standardContextual`).
     pub fn ooxml(self) -> String {
-        let on: Vec<&str> =
-            [(self.standard, "standard"), (self.contextual, "contextual"), (self.historical, "historical"), (self.discretional, "discretional")]
-                .into_iter()
-                .filter_map(|(on, n)| on.then_some(n))
-                .collect();
+        let on: Vec<&str> = [
+            (self.standard, "standard"),
+            (self.contextual, "contextual"),
+            (self.historical, "historical"),
+            (self.discretional, "discretional"),
+        ]
+        .into_iter()
+        .filter_map(|(on, n)| on.then_some(n))
+        .collect();
         match on.len() {
             0 => "none".into(),
             4 => "all".into(),
             _ => on
                 .iter()
                 .enumerate()
-                .flat_map(|(i, n)| n.chars().enumerate().map(move |(j, c)| if i > 0 && j == 0 { c.to_ascii_uppercase() } else { c }))
+                .flat_map(|(i, n)| {
+                    n.chars().enumerate().map(move |(j, c)| {
+                        if i > 0 && j == 0 {
+                            c.to_ascii_uppercase()
+                        } else {
+                            c
+                        }
+                    })
+                })
                 .collect(),
         }
     }
@@ -121,7 +142,9 @@ impl NumForm {
         }
     }
     pub fn from_ooxml(s: &str) -> Option<NumForm> {
-        [NumForm::Default, NumForm::Lining, NumForm::OldStyle].into_iter().find(|n| n.ooxml() == s)
+        [NumForm::Default, NumForm::Lining, NumForm::OldStyle]
+            .into_iter()
+            .find(|n| n.ooxml() == s)
     }
 }
 
@@ -145,7 +168,13 @@ impl NumSpacing {
         }
     }
     pub fn from_ooxml(s: &str) -> Option<NumSpacing> {
-        [NumSpacing::Default, NumSpacing::Proportional, NumSpacing::Tabular].into_iter().find(|n| n.ooxml() == s)
+        [
+            NumSpacing::Default,
+            NumSpacing::Proportional,
+            NumSpacing::Tabular,
+        ]
+        .into_iter()
+        .find(|n| n.ooxml() == s)
     }
 }
 
@@ -203,6 +232,25 @@ pub enum VertAlign {
     Baseline,
     Superscript,
     Subscript,
+}
+
+impl VertAlign {
+    /// The part of the run's size its glyphs are drawn at: a superscript or subscript shrinks to about two thirds, as Word draws it.
+    pub fn draw_scale(self) -> f32 {
+        match self {
+            VertAlign::Baseline => 1.0,
+            VertAlign::Superscript | VertAlign::Subscript => 0.65,
+        }
+    }
+
+    /// How far the baseline moves, in ems of the run's own size, positive up.
+    pub fn rise_em(self) -> f32 {
+        match self {
+            VertAlign::Baseline => 0.0,
+            VertAlign::Superscript => 0.33,
+            VertAlign::Subscript => -0.14,
+        }
+    }
 }
 
 /// Word's 16 highlighter colours (plus none).
@@ -293,7 +341,11 @@ impl Highlight {
         }
     }
     pub fn from_ooxml(s: &str) -> Highlight {
-        Highlight::ALL.iter().copied().find(|h| h.ooxml() == s).unwrap_or(Highlight::None)
+        Highlight::ALL
+            .iter()
+            .copied()
+            .find(|h| h.ooxml() == s)
+            .unwrap_or(Highlight::None)
     }
     pub fn name(self) -> &'static str {
         match self {
@@ -460,10 +512,10 @@ pub struct CharProps {
     /// Hyperlink target: a URL, or `#bookmark` for an internal link.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
-    /// Tracked insertion: index into `Document::revisions`.
+    /// Tracked insertion: key in `Document::revisions`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ins: Option<u32>,
-    /// Tracked deletion: index into `Document::revisions`.
+    /// Tracked deletion: key in `Document::revisions`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub del: Option<u32>,
     /// Tracked formatting change (`w:rPrChange`): the formatting before it.
@@ -507,8 +559,13 @@ pub enum CombineBrackets {
 }
 
 impl CombineBrackets {
-    pub const ALL: [CombineBrackets; 5] =
-        [CombineBrackets::None, CombineBrackets::Round, CombineBrackets::Square, CombineBrackets::Angle, CombineBrackets::Curly];
+    pub const ALL: [CombineBrackets; 5] = [
+        CombineBrackets::None,
+        CombineBrackets::Round,
+        CombineBrackets::Square,
+        CombineBrackets::Angle,
+        CombineBrackets::Curly,
+    ];
     /// OOXML `w:combineBrackets` value.
     pub fn ooxml(self) -> &'static str {
         match self {
@@ -531,7 +588,7 @@ impl CombineBrackets {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PropChange<T> {
-    /// Index into `Document::revisions`.
+    /// Key in `Document::revisions`.
     pub rev: u32,
     /// The properties before the change (formatting only: no revision or link marks).
     pub old: T,
@@ -548,7 +605,7 @@ impl<T> PropChange<T> {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
 pub struct NumChange {
-    /// Index into `Document::revisions`.
+    /// Key in `Document::revisions`.
     pub rev: u32,
     pub original: String,
 }
@@ -595,7 +652,9 @@ impl CharProps {
         self.overlay_script_style(patch);
         self.overlay_document_marks(patch);
         if let Some(p) = &patch.text_effects {
-            self.text_effects.get_or_insert_with(Default::default).overlay(p);
+            self.text_effects
+                .get_or_insert_with(Default::default)
+                .overlay(p);
         }
     }
 
@@ -621,7 +680,10 @@ impl CharProps {
     /// The font a character of this run is shown in: the symbol's own font when it has one
     /// ([`Self::sym_font`]), else the run's font.
     pub fn shown_font(&self) -> Option<&str> {
-        self.sym_font.as_deref().filter(|f| !f.trim().is_empty()).or(self.font.as_deref())
+        self.sym_font
+            .as_deref()
+            .filter(|f| !f.trim().is_empty())
+            .or(self.font.as_deref())
     }
     /// The same formatting for text typed or painted next to a symbol: without the symbol's own
     /// font.
@@ -647,6 +709,12 @@ impl CharProps {
     }
     /// Just the formatting: without the link, revision marks and tracked formatting change.
     pub fn formatting(&self) -> CharProps {
-        CharProps { link: None, ins: None, del: None, fmt_change: None, ..self.clone() }
+        CharProps {
+            link: None,
+            ins: None,
+            del: None,
+            fmt_change: None,
+            ..self.clone()
+        }
     }
 }

@@ -3,9 +3,24 @@
 // row (hooks.pasteMenu), opens its menu; a pick runs paste.optionsButton with that choice, so the engine pastes again in one undo
 // step. Letters pick while the menu is open; Esc closes it.
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { cn } from 'cn';
+import { ChevronDown, Clipboard, ClipboardList, ClipboardPaste, ClipboardType, Columns3, Image, ListOrdered, Rows3, Table2 } from 'lucide-react';
+import { Tip } from '../../../app/components/Tip.jsx';
 import { ctxOf, run, useWordValue } from '../../../tooling/registry.js';
 import { REPASTE, hooks } from '../../canvas/rows/home.mjs';
 import { LABELS, LETTERS } from './modes.mjs';
+
+const PASTE_ICONS = {
+  keepSourceFormatting: ClipboardPaste,
+  mergeFormatting: Clipboard,
+  keepTextOnly: ClipboardType,
+  picture: Image,
+  nestTable: Table2,
+  insertAsNewRows: Rows3,
+  overwriteCells: Columns3,
+  continue: ListOrdered,
+  new: ClipboardList,
+};
 
 const MORE = { nestTable: ['Nest Table', 'N'], insertAsNewRows: ['Insert as New Rows', 'R'], overwriteCells: ['Overwrite Cells', 'O'],
   continue: ['Continue List', 'C'], new: ['New List', 'N'] };
@@ -79,18 +94,29 @@ export function CanvasPasteButton({ session, page, k }) {
   return (
     <div data-paste-options="" className="absolute flex flex-col items-start" style={{ left: at.x * k + 2, top: (at.y + at.h) * k + 2, pointerEvents: 'auto' }}>
       <button type="button" aria-label="Paste Options" aria-haspopup="menu" aria-expanded={open} title="Paste Options (Ctrl)"
-        className="flex h-5 items-center rounded-sm border bg-card px-1 text-xs text-card-foreground shadow-sm hover:bg-accent"
-        onMouseDown={(ev) => ev.preventDefault()} onClick={() => setOpen(!open)}>Paste Options</button>
+        className="inline-flex h-6 items-center gap-0.5 rounded-sm border border-border bg-popover px-1 text-popover-foreground shadow-sm outline-none hover:bg-accent focus-visible:border-ring"
+        onMouseDown={(ev) => ev.preventDefault()} onClick={() => setOpen(!open)}>
+        <ClipboardPaste className="size-4" />
+        <ChevronDown className="size-3" />
+      </button>
       {open && (
-        <div role="menu" aria-label="Paste Options" className="mt-0.5 flex min-w-52 flex-col rounded-md border bg-popover p-1 text-sm text-popover-foreground shadow-lg">
-          {rows.map((r) => (
-            <button key={r.id} type="button" role="menuitem" data-item={r.id} data-letter={r.letter}
-              aria-checked={MENU_ID[lp.option] === r.id || lp.option === r.id}
-              className="flex items-center justify-between gap-4 rounded-sm px-2 py-1 text-left hover:bg-accent"
-              onMouseDown={(ev) => ev.preventDefault()} onClick={() => (setOpen(false), run('paste.optionsButton', r.id))}>
-              <span>{r.label}</span><kbd className="text-xs text-muted-foreground">{r.letter}</kbd>
-            </button>
-          ))}
+        <div role="menu" aria-label="Paste Options" data-word-paste-menu=""
+          className="mt-0.5 flex gap-0.5 rounded-island border bg-popover p-1 text-popover-foreground shadow-lg">
+          {rows.map((r) => {
+            const Icon = PASTE_ICONS[r.id] ?? ClipboardPaste;
+            const active = MENU_ID[lp.option] === r.id || lp.option === r.id;
+            return (
+              <Tip key={r.id} title={`${r.label} (${r.letter})`} side="bottom">
+                <button type="button" role="menuitem" data-item={r.id} data-letter={r.letter} aria-label={r.label}
+                  aria-checked={active || undefined}
+                  className={cn('inline-flex size-8 items-center justify-center rounded-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none',
+                    active && 'bg-accent')}
+                  onMouseDown={(ev) => ev.preventDefault()} onClick={() => (setOpen(false), run('paste.optionsButton', r.id))}>
+                  <Icon className="size-4" />
+                </button>
+              </Tip>
+            );
+          })}
         </div>
       )}
     </div>

@@ -3,11 +3,13 @@
 
 use std::sync::Arc;
 
-use ew_doc::Rgb;
 use ew_doc::para::Paragraph;
-use ew_doc::props::{Align, Border, BorderStyle, Borders, CellProps, HeightRule, RowProps, TableProps, VAlign, VMerge};
+use ew_doc::props::{
+    Align, Border, BorderStyle, Borders, CellProps, HeightRule, RowProps, TableProps, VAlign,
+    VMerge,
+};
 use ew_doc::table::{Cell, Row, Table};
-use ew_doc::{Block, Blocks, para_block};
+use ew_doc::{Block, Blocks, Rgb, para_block};
 
 use crate::fmt;
 use crate::sprm::{self, Prl};
@@ -20,30 +22,30 @@ const P_ITAP: u16 = 0x6649;
 
 // Table sprms ([MS-DOC] §2.6.3).
 const T_JC: u16 = 0x5400;
-const T_JC_90: u16 = 0x548A;
+const T_JC_90: u16 = 0x548a;
 const T_DXA_LEFT: u16 = 0x9601;
 const T_DXA_GAP_HALF: u16 = 0x9602;
 const T_TABLE_HEADER: u16 = 0x3404;
-const T_TABLE_BORDERS_80: u16 = 0xD605;
+const T_TABLE_BORDERS_80: u16 = 0xd605;
 const T_ROW_HEIGHT: u16 = 0x9407;
-const T_DEF_TABLE: u16 = 0xD608;
-const T_DEF_TABLE_SHD_80: u16 = 0xD609;
+const T_DEF_TABLE: u16 = 0xd608;
+const T_DEF_TABLE_SHD_80: u16 = 0xd609;
 /// `sprmTDefTableShd` / `Shd2nd` / `Shd3rd`: 10-byte `Shd`s for cells 0-21, 22-43, 44-62.
-const T_DEF_TABLE_SHD: u16 = 0xD612;
-const T_DEF_TABLE_SHD_2ND: u16 = 0xD616;
-const T_DEF_TABLE_SHD_3RD: u16 = 0xD60C;
+const T_DEF_TABLE_SHD: u16 = 0xd612;
+const T_DEF_TABLE_SHD_2ND: u16 = 0xd616;
+const T_DEF_TABLE_SHD_3RD: u16 = 0xd60c;
 /// `sprmTDefTableShdRaw` / `Raw2nd` / `Raw3rd`: the same `Shd` arrays over the same cell
 /// ranges, which Word 2007+ writes next to the above.
-const T_DEF_TABLE_SHD_RAW: u16 = 0xD670;
-const T_DEF_TABLE_SHD_RAW_2ND: u16 = 0xD671;
-const T_DEF_TABLE_SHD_RAW_3RD: u16 = 0xD672;
+const T_DEF_TABLE_SHD_RAW: u16 = 0xd670;
+const T_DEF_TABLE_SHD_RAW_2ND: u16 = 0xd671;
+const T_DEF_TABLE_SHD_RAW_3RD: u16 = 0xd672;
 const T_CANT_SPLIT_90: u16 = 0x3403;
 const T_MERGE: u16 = 0x5624;
-const T_VERT_MERGE: u16 = 0xD62B;
-const T_VERT_ALIGN: u16 = 0xD62C;
-const T_SET_SHD: u16 = 0xD62D;
+const T_VERT_MERGE: u16 = 0xd62b;
+const T_VERT_ALIGN: u16 = 0xd62c;
+const T_SET_SHD: u16 = 0xd62d;
 const T_CANT_SPLIT: u16 = 0x3466;
-const T_CELL_WIDTH: u16 = 0xD635;
+const T_CELL_WIDTH: u16 = 0xd635;
 
 /// Most grid columns we build from a `sprmTDefTable` (the model's own cap is 63; one more
 /// edge is fine but merged rows can sum spans slightly over, so clamp when assembling).
@@ -92,7 +94,10 @@ impl RowInfo {
     /// The fill cell `i` ends up with (the last shading entry for it wins), for tests.
     #[cfg(test)]
     pub(crate) fn shading_of(&self, i: u8) -> Option<Rgb> {
-        self.shading.iter().rfind(|(k, _)| *k == i).and_then(|(_, s)| *s)
+        self.shading
+            .iter()
+            .rfind(|(k, _)| *k == i)
+            .and_then(|(_, s)| *s)
     }
 
     /// The width cell `i` ends up with, for tests.
@@ -104,7 +109,10 @@ impl RowInfo {
     /// The width percentage cell `i` ends up with, for tests.
     #[cfg(test)]
     pub(crate) fn width_pct_of(&self, i: u8) -> Option<f32> {
-        self.width_pcts.iter().rfind(|(k, _)| *k == i).map(|(_, w)| *w)
+        self.width_pcts
+            .iter()
+            .rfind(|(k, _)| *k == i)
+            .map(|(_, w)| *w)
     }
 }
 
@@ -121,7 +129,9 @@ pub(crate) fn decode(papx: &[u8]) -> RowInfo {
             P_ITAP => r.depth = i32_of(&prl).unwrap_or(0).max(0) as u32,
             T_DEF_TABLE => r.edges = def_table_edges(prl.operand),
             T_TABLE_HEADER => r.header = prl.operand.first().copied().unwrap_or(0) != 0,
-            T_CANT_SPLIT | T_CANT_SPLIT_90 => r.cant_split = prl.operand.first().copied().unwrap_or(0) != 0,
+            T_CANT_SPLIT | T_CANT_SPLIT_90 => {
+                r.cant_split = prl.operand.first().copied().unwrap_or(0) != 0
+            }
             T_ROW_HEIGHT => {
                 if let Some(v) = s16(&prl) {
                     if v < 0 {
@@ -180,7 +190,12 @@ pub(crate) fn decode(papx: &[u8]) -> RowInfo {
                     }
                 }
             }
-            T_DEF_TABLE_SHD | T_DEF_TABLE_SHD_RAW | T_DEF_TABLE_SHD_2ND | T_DEF_TABLE_SHD_RAW_2ND | T_DEF_TABLE_SHD_3RD | T_DEF_TABLE_SHD_RAW_3RD => {
+            T_DEF_TABLE_SHD
+            | T_DEF_TABLE_SHD_RAW
+            | T_DEF_TABLE_SHD_2ND
+            | T_DEF_TABLE_SHD_RAW_2ND
+            | T_DEF_TABLE_SHD_3RD
+            | T_DEF_TABLE_SHD_RAW_3RD => {
                 // Each array covers its own cell range (0-21, 22-43, 44-62); extra entries
                 // are ignored so an over-long array can't override the next range.
                 let (first, lim) = match prl.op {
@@ -189,11 +204,20 @@ pub(crate) fn decode(papx: &[u8]) -> RowInfo {
                     _ => (0, 22),
                 };
                 let cells = prl.operand.get(1..).unwrap_or(&[]);
-                let raw = matches!(prl.op, T_DEF_TABLE_SHD_RAW | T_DEF_TABLE_SHD_RAW_2ND | T_DEF_TABLE_SHD_RAW_3RD);
-                for (i, b) in cells.as_chunks::<10>().0.iter().take(lim - first).enumerate() {
+                let raw = matches!(
+                    prl.op,
+                    T_DEF_TABLE_SHD_RAW | T_DEF_TABLE_SHD_RAW_2ND | T_DEF_TABLE_SHD_RAW_3RD
+                );
+                for (i, b) in cells
+                    .as_chunks::<10>()
+                    .0
+                    .iter()
+                    .take(lim - first)
+                    .enumerate()
+                {
                     // In the Raw arrays a nil Shd (ipat 0xFFFF) means "as the table style
                     // shades it", so it leaves any earlier fill alone.
-                    if raw && b.get(8..10) == Some(&[0xFF, 0xFF]) {
+                    if raw && b.get(8..10) == Some(&[0xff, 0xff]) {
                         continue;
                     }
                     r.shading.push(((first + i) as u8, shd_rgb(b)));
@@ -267,7 +291,14 @@ pub(crate) fn assemble(paras: Vec<ParaOut>) -> Blocks {
         if blocks.is_empty() {
             blocks.push(para_block(Paragraph::new()));
         }
-        cells.push(Cell { props: CellProps { span: 1, ..Default::default() }, blocks, controls: Default::default() });
+        cells.push(Cell {
+            props: CellProps {
+                span: 1,
+                ..Default::default()
+            },
+            blocks,
+            controls: Default::default(),
+        });
     }
     fn build_row(mut cells: Vec<Cell>, info: &RowInfo) -> Row {
         // Per-cell overrides first (sprm cell indices count pre-merge cells), then merges.
@@ -297,9 +328,19 @@ pub(crate) fn assemble(paras: Vec<ParaOut>) -> Blocks {
                 if let Some(first) = cells.get_mut(a) {
                     first.props.span = ((b - a) as u32).min(63);
                     for c in removed {
-                        first.blocks.extend(c.blocks.into_iter().filter(|x| x.as_para().is_none_or(|p| !p.is_empty())));
+                        first.blocks.extend(
+                            c.blocks
+                                .into_iter()
+                                .filter(|x| x.as_para().is_none_or(|p| !p.is_empty())),
+                        );
                     }
-                    if first.blocks.len() > 1 && first.blocks.first().and_then(|x| x.as_para()).is_some_and(Paragraph::is_empty) {
+                    if first.blocks.len() > 1
+                        && first
+                            .blocks
+                            .first()
+                            .and_then(|x| x.as_para())
+                            .is_some_and(Paragraph::is_empty)
+                    {
                         first.blocks.remove(0);
                     }
                 }
@@ -317,7 +358,15 @@ pub(crate) fn assemble(paras: Vec<ParaOut>) -> Blocks {
             controls: Default::default(),
         }
     }
-    fn flush_table(out: &mut Blocks, rows: &mut Vec<Row>, cells: &mut Vec<Cell>, cell: &mut Blocks, grid: &[f32], props: &TableProps, nested: bool) {
+    fn flush_table(
+        out: &mut Blocks,
+        rows: &mut Vec<Row>,
+        cells: &mut Vec<Cell>,
+        cell: &mut Blocks,
+        grid: &[f32],
+        props: &TableProps,
+        nested: bool,
+    ) {
         if !cells.is_empty() || !cell.is_empty() {
             flush_cell(cells, cell);
             // A stray trailing row (no TTP of its own): size its cells from the grid.
@@ -356,7 +405,15 @@ pub(crate) fn assemble(paras: Vec<ParaOut>) -> Blocks {
         let is_table = info.in_table || info.ttp || info.cell_mark;
         if !is_table {
             if open {
-                flush_table(&mut out, &mut rows, &mut cells, &mut cell, &grid, &props, depth_seen > 1);
+                flush_table(
+                    &mut out,
+                    &mut rows,
+                    &mut cells,
+                    &mut cell,
+                    &grid,
+                    &props,
+                    depth_seen > 1,
+                );
                 grid.clear();
                 // Table props are per-table (first row carrying the sprm wins within the
                 // table): reset the accumulator so one table's borders, align, indent and
@@ -376,7 +433,12 @@ pub(crate) fn assemble(paras: Vec<ParaOut>) -> Blocks {
         depth_seen = depth_seen.max(info.depth);
         if grid.is_empty() {
             // Column widths from the table's first `sprmTDefTable`.
-            grid = info.edges.windows(2).take(MAX_COLS).map(|w| (w[1] - w[0]).max(0.0)).collect();
+            grid = info
+                .edges
+                .windows(2)
+                .take(MAX_COLS)
+                .map(|w| (w[1] - w[0]).max(0.0))
+                .collect();
         }
         if info.borders.is_some() && props.borders.is_none() {
             props.borders = info.borders;
@@ -398,7 +460,11 @@ pub(crate) fn assemble(paras: Vec<ParaOut>) -> Blocks {
             // column over. A TTP mark with content, or one short of the TDefTable's
             // columns, still ends a real cell (rows without a TDefTable keep today's
             // shape: the count is unknowable, so the mark always flushes).
-            let row_end_only = info.ttp && p.para.text.is_empty() && cell.is_empty() && !info.edges.is_empty() && cells.len() + 1 >= info.edges.len();
+            let row_end_only = info.ttp
+                && p.para.text.is_empty()
+                && cell.is_empty()
+                && !info.edges.is_empty()
+                && cells.len() + 1 >= info.edges.len();
             // ...but a row-end mark with no cells before it still makes a (one-cell) row.
             let row_end_only = row_end_only && !cells.is_empty();
             if !p.para.text.is_empty() {
@@ -416,7 +482,15 @@ pub(crate) fn assemble(paras: Vec<ParaOut>) -> Blocks {
         }
     }
     if open {
-        flush_table(&mut out, &mut rows, &mut cells, &mut cell, &grid, &props, depth_seen > 1);
+        flush_table(
+            &mut out,
+            &mut rows,
+            &mut cells,
+            &mut cell,
+            &grid,
+            &props,
+            depth_seen > 1,
+        );
     }
     out
 }
@@ -444,7 +518,14 @@ fn def_table_edges(operand: &[u8]) -> Vec<f32> {
 /// left, bottom, right, inside-horizontal, inside-vertical.
 fn table_borders(operand: &[u8]) -> Option<Borders> {
     let b = |i: usize| operand.get(1 + i * 4..1 + i * 4 + 4).and_then(brc80);
-    Some(Borders { top: b(0), left: b(1), bottom: b(2), right: b(3), between: b(4), inside_v: b(5) })
+    Some(Borders {
+        top: b(0),
+        left: b(1),
+        bottom: b(2),
+        right: b(3),
+        between: b(4),
+        inside_v: b(5),
+    })
 }
 
 /// One Brc80: width in 1/8 pt, type, palette colour, space/flags byte.
@@ -457,14 +538,19 @@ fn brc80(b: &[u8]) -> Option<Border> {
         0x04 | 0x05 => BorderStyle::Dotted,
         0x06 | 0x07 => BorderStyle::Dashed,
         0x08 | 0x09 => BorderStyle::DotDash,
-        0x0A | 0x18 => BorderStyle::Wave,
+        0x0a | 0x18 => BorderStyle::Wave,
         0x11 => BorderStyle::Triple,
         _ => BorderStyle::Single,
     };
     if *ty == 0 && *w == 0 {
         return None;
     }
-    Some(Border { style, width: (*w as f32 / 8.0).clamp(0.25, 12.0), color: fmt::ico(*ico), space: (flags & 0x1F) as f32 })
+    Some(Border {
+        style,
+        width: (*w as f32 / 8.0).clamp(0.25, 12.0),
+        color: fmt::ico(*ico),
+        space: (flags & 0x1f) as f32,
+    })
 }
 
 /// Background colour from a 10-byte `Shd`: cvFore, cvBack (COLORREFs), ipat. Solid patterns
@@ -473,14 +559,14 @@ fn brc80(b: &[u8]) -> Option<Border> {
 fn shd_rgb(b: &[u8]) -> Option<Rgb> {
     let cv = |b: &[u8]| -> Option<Rgb> {
         match b {
-            [_, _, _, 0xFF] => None, // fAuto
+            [_, _, _, 0xff] => None, // fAuto
             [r, g, bl, _] => Some(Rgb(*r, *g, *bl)),
             _ => None,
         }
     };
     let ipat = b.get(8..10).map(|x| u16::from_le_bytes([x[0], x[1]]))?;
     match ipat {
-        0xFFFF => None,
+        0xffff => None,
         1 => cv(b.get(0..4)?),
         _ => cv(b.get(4..8)?),
     }
@@ -491,10 +577,10 @@ fn shd_rgb(b: &[u8]) -> Option<Rgb> {
 /// 97 writes a plain fill; ico 0 is automatic (no fill).
 fn shd80_rgb(b: &[u8]) -> Option<Rgb> {
     let v = u16::from_le_bytes([*b.first()?, *b.get(1)?]);
-    let fore = v & 0x1F;
-    let back = (v >> 5) & 0x1F;
+    let fore = v & 0x1f;
+    let back = (v >> 5) & 0x1f;
     let ipat = v >> 10;
-    if fore == 0x1F && back == 0x1F {
+    if fore == 0x1f && back == 0x1f {
         return None;
     }
     fmt::ico(if ipat == 1 { fore as u8 } else { back as u8 })

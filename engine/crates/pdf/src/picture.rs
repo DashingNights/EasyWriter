@@ -1,7 +1,8 @@
 use super::exporter::Exporter;
 use super::paint::{append_path, norm};
 use super::{
-    Arc, Fill, FillRule, Image, LineCap, LineJoin, NormalizedF32, Path, PathBuilder, Picture, PlacedItem, Rect, Size, Stroke, Surface, Transform, rgb,
+    Arc, Fill, FillRule, Image, LineCap, LineJoin, NormalizedF32, Path, PathBuilder, Picture,
+    PlacedItem, Rect, Size, Stroke, Surface, Transform, rgb,
 };
 
 /// Largest picture side we embed (pixels).
@@ -20,13 +21,23 @@ pub(crate) fn build_vector(bytes: &[u8]) -> Option<Vector> {
     if !pic.has_size() {
         return None;
     }
-    let images = pic.items.iter_mut().map(|it| it.take_pixels().map(|(w, h, px)| Image::from_rgba8(px, w, h))).collect();
+    let images = pic
+        .items
+        .iter_mut()
+        .map(|it| {
+            it.take_pixels()
+                .map(|(w, h, px)| Image::from_rgba8(px, w, h))
+        })
+        .collect();
     Some(Vector { pic, images })
 }
 
 /// A straight RGBA colour as a krilla colour and opacity.
 pub(crate) fn paint_of(c: [u8; 4]) -> (rgb::Color, NormalizedF32) {
-    (rgb::Color::new(c[0], c[1], c[2]), norm(f32::from(c[3]) / 255.0))
+    (
+        rgb::Color::new(c[0], c[1], c[2]),
+        norm(f32::from(c[3]) / 255.0),
+    )
 }
 
 /// Narrowest metafile stroke in points. Cosmetic (width 0) pens get it rather than PDF's 0-width
@@ -38,8 +49,21 @@ const HAIRLINE: f64 = 0.25;
 /// space (strokes keep their width under non-uniform scaling), bitmaps stretched, all faded by `alpha`.
 /// Every path sets its fill and stroke, so none carries over; strokes have round caps and joins. Text
 /// runs are drawn as text.
-pub(crate) fn vector_picture(ex: &mut Exporter, s: &mut Surface, v: &Vector, r: &Rect, crop: &[f32; 4], clip: &Path, alpha: f32) {
-    let target = kurbo::Rect::new(f64::from(r.x), f64::from(r.y), f64::from(r.x + r.w), f64::from(r.y + r.h));
+pub(crate) fn vector_picture(
+    ex: &mut Exporter,
+    s: &mut Surface,
+    v: &Vector,
+    r: &Rect,
+    crop: &[f32; 4],
+    clip: &Path,
+    alpha: f32,
+) {
+    let target = kurbo::Rect::new(
+        f64::from(r.x),
+        f64::from(r.y),
+        f64::from(r.x + r.w),
+        f64::from(r.y + r.h),
+    );
     let fade = alpha < 0.999;
     if fade {
         s.push_opacity(norm(alpha));
@@ -47,12 +71,26 @@ pub(crate) fn vector_picture(ex: &mut Exporter, s: &mut Surface, v: &Vector, r: 
     s.push_clip_path(clip, &FillRule::NonZero);
     for it in v.pic.place(target, *crop) {
         match it {
-            PlacedItem::Path { path, fill, stroke, even_odd, .. } => {
+            PlacedItem::Path {
+                path,
+                fill,
+                stroke,
+                even_odd,
+                ..
+            } => {
                 let Some(p) = path_from(&path) else { continue };
                 let fill = fill.map(|c| {
                     let (paint, opacity) = paint_of(c);
-                    let rule = if even_odd { FillRule::EvenOdd } else { FillRule::NonZero };
-                    Fill { paint: paint.into(), opacity, rule }
+                    let rule = if even_odd {
+                        FillRule::EvenOdd
+                    } else {
+                        FillRule::NonZero
+                    };
+                    Fill {
+                        paint: paint.into(),
+                        opacity,
+                        rule,
+                    }
                 });
                 let stroke = stroke.map(|(c, w)| {
                     let (paint, opacity) = paint_of(c);
@@ -70,8 +108,12 @@ pub(crate) fn vector_picture(ex: &mut Exporter, s: &mut Surface, v: &Vector, r: 
                 s.draw_path(&p);
             }
             PlacedItem::Bitmap { index, rect, .. } => {
-                let Some(Some(img)) = v.images.get(index) else { continue };
-                let Some(size) = Size::from_wh(rect.width() as f32, rect.height() as f32) else { continue };
+                let Some(Some(img)) = v.images.get(index) else {
+                    continue;
+                };
+                let Some(size) = Size::from_wh(rect.width() as f32, rect.height() as f32) else {
+                    continue;
+                };
                 s.push_transform(&Transform::from_translate(rect.x0 as f32, rect.y0 as f32));
                 s.draw_image(img.clone(), size);
                 s.pop();
@@ -144,7 +186,9 @@ fn load(data: &Arc<Vec<u8>>, budget: u64, live: Option<&ew_doc::adjust::Live>) -
         return None;
     }
     let Some(live) = live else {
-        if fmt == image::ImageFormat::Jpeg && matches!(dec.color(), image::ColorType::L8 | image::ColorType::Rgb8) {
+        if fmt == image::ImageFormat::Jpeg
+            && matches!(dec.color(), image::ColorType::L8 | image::ColorType::Rgb8)
+        {
             return Image::from_jpeg(data.clone().into(), true).ok();
         }
         return Some(Image::from_rgba8(dec.into_rgba8().into_raw(), w, h));

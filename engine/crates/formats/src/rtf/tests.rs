@@ -6,7 +6,17 @@ fn texts(f: &Flow) -> Vec<String> {
         .map(|b| match b {
             FBlock::Para(p) => format!("{:?}:{}", p.kind, p.text()),
             FBlock::Table(t) => {
-                format!("table{}x{}:{}", t.rows.len(), t.cols(), t.rows.iter().flatten().map(|c| c.text()).collect::<Vec<_>>().join("|"))
+                format!(
+                    "table{}x{}:{}",
+                    t.rows.len(),
+                    t.cols(),
+                    t.rows
+                        .iter()
+                        .flatten()
+                        .map(|c| c.text())
+                        .collect::<Vec<_>>()
+                        .join("|")
+                )
             }
         })
         .collect()
@@ -30,10 +40,22 @@ fn basic_reader() {
     assert_eq!(t[2], "Normal:link");
     assert_eq!(t[3], "table1x2:a|b");
     assert_eq!(t[4], "Normal:after");
-    let FBlock::Para(p) = &f.blocks[1] else { panic!() };
-    assert!(p.inlines.iter().any(|i| matches!(i, Inline::Text(t, f) if t == "bold" && f.bold)));
-    assert!(p.inlines.iter().any(|i| matches!(i, Inline::Text(t, f) if t == "red" && f.color == Some(Rgb(255, 0, 0)))));
-    let FBlock::Para(l) = &f.blocks[2] else { panic!() };
+    let FBlock::Para(p) = &f.blocks[1] else {
+        panic!()
+    };
+    assert!(
+        p.inlines
+            .iter()
+            .any(|i| matches!(i, Inline::Text(t, f) if t == "bold" && f.bold))
+    );
+    assert!(
+        p.inlines.iter().any(
+            |i| matches!(i, Inline::Text(t, f) if t == "red" && f.color == Some(Rgb(255, 0, 0)))
+        )
+    );
+    let FBlock::Para(l) = &f.blocks[2] else {
+        panic!()
+    };
     assert!(matches!(&l.inlines[0], Inline::Text(_, f) if f.link.as_deref() == Some("http://a.b")));
 }
 
@@ -46,30 +68,76 @@ fn paragraph_borders() {
 \pard\brdrt\brdrdb\brdrl\brdrs\brdrr\brdrs Boxed\par
 \pard\brdrb\brdrs\par}";
     let f = parse(rtf).unwrap();
-    let paras: Vec<&Para> = f.blocks.iter().filter_map(|b| if let FBlock::Para(p) = b { Some(p) } else { None }).collect();
+    let paras: Vec<&Para> = f
+        .blocks
+        .iter()
+        .filter_map(|b| {
+            if let FBlock::Para(p) = b {
+                Some(p)
+            } else {
+                None
+            }
+        })
+        .collect();
     let b = paras[0].borders.unwrap();
     let bottom = b.bottom.unwrap();
-    assert_eq!((bottom.width, bottom.color), (0.5, Some(Rgb(216, 216, 216))));
+    assert_eq!(
+        (bottom.width, bottom.color),
+        (0.5, Some(Rgb(216, 216, 216)))
+    );
     assert!(b.top.is_none());
     assert_eq!(paras[0].kind, Kind::Normal);
     // \pard resets them.
     assert!(paras[1].borders.is_none());
     let b = paras[2].borders.unwrap();
-    assert_eq!(b.top.map(|x| x.style), Some(ew_doc::props::BorderStyle::Double));
+    assert_eq!(
+        b.top.map(|x| x.style),
+        Some(ew_doc::props::BorderStyle::Double)
+    );
     assert!(b.left.is_some() && b.right.is_some() && b.bottom.is_none());
     // An empty paragraph with only a bottom border is still a rule.
     assert_eq!(paras[3].kind, Kind::Rule);
     // The document's paragraph carries them.
     let d = import(rtf).unwrap();
-    let first = d.body.iter().find_map(|b| if let ew_doc::Block::Para(p) = &**b { Some(p) } else { None }).unwrap();
+    let first = d
+        .body
+        .iter()
+        .find_map(|b| {
+            if let ew_doc::Block::Para(p) = &**b {
+                Some(p)
+            } else {
+                None
+            }
+        })
+        .unwrap();
     assert!(first.props.borders.and_then(|b| b.bottom).is_some());
     // Paragraph borders round-trip through export and import.
     let exported = export(&d);
-    assert!(exported.contains("\\brdrb\\brdrs\\brdrw10\\brdrcf1"), "{exported}");
+    assert!(
+        exported.contains("\\brdrb\\brdrs\\brdrw10\\brdrcf1"),
+        "{exported}"
+    );
     let back = import(exported.as_bytes()).unwrap();
-    let first = back.body.iter().find_map(|b| if let ew_doc::Block::Para(p) = &**b { Some(p) } else { None }).unwrap();
+    let first = back
+        .body
+        .iter()
+        .find_map(|b| {
+            if let ew_doc::Block::Para(p) = &**b {
+                Some(p)
+            } else {
+                None
+            }
+        })
+        .unwrap();
     let b = first.props.borders.unwrap().bottom.unwrap();
-    assert_eq!((b.style, b.width, b.color), (ew_doc::props::BorderStyle::Single, 0.5, Some(Rgb(216, 216, 216))));
+    assert_eq!(
+        (b.style, b.width, b.color),
+        (
+            ew_doc::props::BorderStyle::Single,
+            0.5,
+            Some(Rgb(216, 216, 216))
+        )
+    );
 }
 
 #[test]
@@ -88,7 +156,13 @@ fn headers_and_footers() {
         let p = id.and_then(|id| d.parts.get(&id)).unwrap();
         p.blocks
             .iter()
-            .filter_map(|b| if let ew_doc::Block::Para(p) = &**b { Some(p.text.clone()) } else { None })
+            .filter_map(|b| {
+                if let ew_doc::Block::Para(p) = &**b {
+                    Some(p.text.clone())
+                } else {
+                    None
+                }
+            })
             .collect::<Vec<_>>()
             .join("|")
     };
@@ -116,11 +190,24 @@ fn paragraph_spacing_and_indents() {
 \pard\sl300\slmult0 c\par
 \pard d\par}";
     let f = parse(rtf).unwrap();
-    let sp: Vec<model::Spacing> = f.blocks.iter().filter_map(|b| if let FBlock::Para(p) = b { Some(p.spacing) } else { None }).collect();
+    let sp: Vec<model::Spacing> = f
+        .blocks
+        .iter()
+        .filter_map(|b| {
+            if let FBlock::Para(p) = b {
+                Some(p.spacing)
+            } else {
+                None
+            }
+        })
+        .collect();
     assert_eq!(sp[0].before, Some(6.0));
     assert_eq!(sp[0].after, Some(7.5));
     assert_eq!(sp[0].line, Some(LineSpacing::Multiple(1.5)));
-    assert_eq!((sp[0].left, sp[0].right, sp[0].first), (Some(36.0), Some(18.0), Some(-18.0)));
+    assert_eq!(
+        (sp[0].left, sp[0].right, sp[0].first),
+        (Some(36.0), Some(18.0), Some(-18.0))
+    );
     assert_eq!(sp[1].line, Some(LineSpacing::Exactly(14.0)));
     assert_eq!(sp[2].line, Some(LineSpacing::AtLeast(15.0)));
     // \pard resets them.
@@ -128,8 +215,21 @@ fn paragraph_spacing_and_indents() {
     // The document's defaults are RTF's: single, no space after; the paragraph's own win.
     let d = import(rtf).unwrap();
     assert_eq!(d.styles.default_para.space_after, Some(0.0));
-    assert_eq!(d.styles.default_para.line_spacing, Some(LineSpacing::Multiple(1.0)));
-    let first = d.body.iter().find_map(|b| if let ew_doc::Block::Para(p) = &**b { Some(p) } else { None }).unwrap();
+    assert_eq!(
+        d.styles.default_para.line_spacing,
+        Some(LineSpacing::Multiple(1.0))
+    );
+    let first = d
+        .body
+        .iter()
+        .find_map(|b| {
+            if let ew_doc::Block::Para(p) = &**b {
+                Some(p)
+            } else {
+                None
+            }
+        })
+        .unwrap();
     assert_eq!(first.props.space_after, Some(7.5));
     assert_eq!(first.props.indent_first, Some(-18.0));
 }
@@ -137,22 +237,42 @@ fn paragraph_spacing_and_indents() {
 #[test]
 fn default_font_is_deff_or_font_zero() {
     // Text that never selects a font is in the default font: \deff, else font 0.
-    let d = import(br"{\rtf1\ansi{\fonttbl{\f0\fnil Times New Roman Cyr;}{\f1 Arial;}}\plain x\par}").unwrap();
-    assert_eq!(d.styles.default_chr.font.as_deref(), Some("Times New Roman Cyr"));
-    let d = import(br"{\rtf1\ansi\deff1{\fonttbl{\f0 Times New Roman;}{\f1 Arial;}} x\par}").unwrap();
+    let d =
+        import(br"{\rtf1\ansi{\fonttbl{\f0\fnil Times New Roman Cyr;}{\f1 Arial;}}\plain x\par}")
+            .unwrap();
+    assert_eq!(
+        d.styles.default_chr.font.as_deref(),
+        Some("Times New Roman Cyr")
+    );
+    let d =
+        import(br"{\rtf1\ansi\deff1{\fonttbl{\f0 Times New Roman;}{\f1 Arial;}} x\par}").unwrap();
     assert_eq!(d.styles.default_chr.font.as_deref(), Some("Arial"));
     // No font table: our default stays.
     let d = import(br"{\rtf1\ansi x\par}").unwrap();
-    assert_eq!(d.styles.default_chr.font, ew_doc::StyleSheet::builtin().default_chr.font);
+    assert_eq!(
+        d.styles.default_chr.font,
+        ew_doc::StyleSheet::builtin().default_chr.font
+    );
 }
 
 #[test]
 fn unicode_escapes_in_font_names() {
     // Ordinary fallback, hex fallback and \uc0 all give "Café Sans"; the fallback is not kept.
-    for name in [r"Caf\u233? Sans", r"Caf\u233\'e9 Sans", r"\uc0 Caf\u233  Sans", r"\uc2 Caf\u233\'e9\'e9 Sans"] {
-        let rtf = format!(r"{{\rtf1\ansi\deff0{{\fonttbl{{\f0 {name};}}{{\f1 \u923?ambda;}}}}\plain x {{\f1 y}}\par}}");
+    for name in [
+        r"Caf\u233? Sans",
+        r"Caf\u233\'e9 Sans",
+        r"\uc0 Caf\u233  Sans",
+        r"\uc2 Caf\u233\'e9\'e9 Sans",
+    ] {
+        let rtf = format!(
+            r"{{\rtf1\ansi\deff0{{\fonttbl{{\f0 {name};}}{{\f1 \u923?ambda;}}}}\plain x {{\f1 y}}\par}}"
+        );
         let d = import(rtf.as_bytes()).unwrap();
-        assert_eq!(d.styles.default_chr.font.as_deref(), Some("Café Sans"), "{name}");
+        assert_eq!(
+            d.styles.default_chr.font.as_deref(),
+            Some("Café Sans"),
+            "{name}"
+        );
         // A body run in a Unicode-named font keeps that name.
         let f = parse(rtf.as_bytes()).unwrap();
         let y_font = f.blocks.iter().find_map(|b| match b {
@@ -165,21 +285,36 @@ fn unicode_escapes_in_font_names() {
         assert_eq!(y_font.as_deref(), Some("Λambda"), "{name}");
         // Our export writes font names as `\uN?`; reading it back gives the same name.
         let back = import(export(&d).as_bytes()).unwrap();
-        assert_eq!(back.styles.default_chr.font.as_deref(), Some("Café Sans"), "{name}");
+        assert_eq!(
+            back.styles.default_chr.font.as_deref(),
+            Some("Café Sans"),
+            "{name}"
+        );
     }
 }
 
 #[test]
 fn page_size_and_margins() {
-    let d = import(br"{\rtf1\ansi\paperw11906\paperh16838\margl1134\margr850\margt1134\margb1134 x\par}").unwrap();
+    let d = import(
+        br"{\rtf1\ansi\paperw11906\paperh16838\margl1134\margr850\margt1134\margb1134 x\par}",
+    )
+    .unwrap();
     let s = &d.last_section;
-    assert!((s.page_w - 595.3).abs() < 0.1 && (s.page_h - 841.9).abs() < 0.1, "{} x {}", s.page_w, s.page_h);
+    assert!(
+        (s.page_w - 595.3).abs() < 0.1 && (s.page_h - 841.9).abs() < 0.1,
+        "{} x {}",
+        s.page_w,
+        s.page_h
+    );
     assert!((s.margin_left - 56.7).abs() < 0.1 && (s.margin_right - 42.5).abs() < 0.1);
     assert!(!s.landscape);
     let d = import(br"{\rtf1\ansi\paperw11906\paperh16838\landscape x\par}").unwrap();
     assert!(d.last_section.landscape && d.last_section.page_w > d.last_section.page_h);
     let exported = export(&d);
-    assert!(exported.contains("\\landscape"), "exported RTF must include \\landscape: {exported}");
+    assert!(
+        exported.contains("\\landscape"),
+        "exported RTF must include \\landscape: {exported}"
+    );
     // Nonsense keeps Word's defaults.
     let d = import(br"{\rtf1\ansi\paperw0\margl99999 x\par}").unwrap();
     assert_eq!(d.last_section, ew_doc::SectionProps::default());
@@ -193,50 +328,110 @@ fn table_grid_from_cell_edges_and_borders() {
 \trowd\cellx3000\cellx9000 \pard\intbl c\cell d\cell\row
 \pard after\par}";
     let f = parse(rtf).unwrap();
-    let FBlock::Table(t) = &f.blocks[0] else { panic!() };
+    let FBlock::Table(t) = &f.blocks[0] else {
+        panic!()
+    };
     assert_eq!(t.widths, [100.0, 50.0, 300.0]);
-    assert_eq!(t.rows[0].iter().map(|c| c.colspan).collect::<Vec<_>>(), [1, 2]);
-    assert_eq!(t.rows[1].iter().map(|c| c.colspan).collect::<Vec<_>>(), [2, 1]);
+    assert_eq!(
+        t.rows[0].iter().map(|c| c.colspan).collect::<Vec<_>>(),
+        [1, 2]
+    );
+    assert_eq!(
+        t.rows[1].iter().map(|c| c.colspan).collect::<Vec<_>>(),
+        [2, 1]
+    );
     assert_eq!(t.cols(), 3);
     // RTF tables have no grid style: each cell draws the borders it names, nothing else.
     assert!(t.borderless);
     assert!(t.rows.iter().flatten().all(|c| c.borders.is_none()));
     // A rule under a cell (a letterhead's line): the bottom side only, its width and colour.
     let f = parse(br"{\rtf1\ansi{\colortbl;\red174\green174\blue174;}\trowd\clbrdrb\brdrs\brdrw15\brdrcf1\cellx2000\pard\intbl a\cell\row}").unwrap();
-    let FBlock::Table(t) = &f.blocks[0] else { panic!() };
+    let FBlock::Table(t) = &f.blocks[0] else {
+        panic!()
+    };
     let b = t.rows[0][0].borders.unwrap();
     assert!(b.top.is_none() && b.left.is_none() && b.right.is_none());
     let bottom = b.bottom.unwrap();
-    assert_eq!((bottom.style, bottom.width, bottom.color), (ew_doc::props::BorderStyle::Single, 0.75, Some(Rgb(174, 174, 174))));
+    assert_eq!(
+        (bottom.style, bottom.width, bottom.color),
+        (
+            ew_doc::props::BorderStyle::Single,
+            0.75,
+            Some(Rgb(174, 174, 174))
+        )
+    );
     // Every side, in different styles, per cell.
     let f = parse(
         br"{\rtf1\ansi\trowd\clbrdrt\brdrdb\clbrdrl\brdrs\brdrw10\clbrdrb\brdrdot\clbrdrr\brdrth\cellx2000\cellx4000\pard\intbl a\cell b\cell\row}",
     )
     .unwrap();
-    let FBlock::Table(t) = &f.blocks[0] else { panic!() };
+    let FBlock::Table(t) = &f.blocks[0] else {
+        panic!()
+    };
     let b = t.rows[0][0].borders.unwrap();
     use ew_doc::props::BorderStyle as S;
     assert_eq!(
-        [b.top.map(|x| x.style), b.left.map(|x| x.style), b.bottom.map(|x| x.style), b.right.map(|x| x.style)],
-        [Some(S::Double), Some(S::Single), Some(S::Dotted), Some(S::Thick)]
+        [
+            b.top.map(|x| x.style),
+            b.left.map(|x| x.style),
+            b.bottom.map(|x| x.style),
+            b.right.map(|x| x.style)
+        ],
+        [
+            Some(S::Double),
+            Some(S::Single),
+            Some(S::Dotted),
+            Some(S::Thick)
+        ]
     );
     assert_eq!(b.left.map(|x| x.width), Some(0.5));
-    assert!(t.rows[0][1].borders.is_none(), "the second cell names no borders");
+    assert!(
+        t.rows[0][1].borders.is_none(),
+        "the second cell names no borders"
+    );
     // A border side set to none isn't a border.
     let f = parse(br"{\rtf1\ansi\trowd\clbrdrl\brdrnone\cellx2000\pard\intbl a\cell\row}").unwrap();
-    let FBlock::Table(t) = &f.blocks[0] else { panic!() };
+    let FBlock::Table(t) = &f.blocks[0] else {
+        panic!()
+    };
     assert!(t.rows[0][0].borders.is_none());
     // The document's cells carry them.
     let d = import(br"{\rtf1\ansi\trowd\clbrdrb\brdrs\cellx2000\pard\intbl a\cell\row}").unwrap();
-    let t = d.body.iter().find_map(|b| if let ew_doc::Block::Table(t) = &**b { Some(t) } else { None }).unwrap();
+    let t = d
+        .body
+        .iter()
+        .find_map(|b| {
+            if let ew_doc::Block::Table(t) = &**b {
+                Some(t)
+            } else {
+                None
+            }
+        })
+        .unwrap();
     assert!(t.props.style.is_none());
-    assert!(t.rows[0].cells[0].props.borders.and_then(|b| b.bottom).is_some());
+    assert!(
+        t.rows[0].cells[0]
+            .props
+            .borders
+            .and_then(|b| b.bottom)
+            .is_some()
+    );
     // Borderless tables export without cell borders and round-trip borderless.
     let d = import(br"{\rtf1\ansi\trowd\cellx2000\pard\intbl a\cell\row}").unwrap();
     let exported = export(&d);
     assert!(!exported.contains("\\clbrdr"), "{exported}");
     let back = import(exported.as_bytes()).unwrap();
-    let tb = back.body.iter().find_map(|b| if let ew_doc::Block::Table(t) = &**b { Some(t) } else { None }).unwrap();
+    let tb = back
+        .body
+        .iter()
+        .find_map(|b| {
+            if let ew_doc::Block::Table(t) = &**b {
+                Some(t)
+            } else {
+                None
+            }
+        })
+        .unwrap();
     assert!(tb.props.style.is_none());
     assert!(tb.rows[0].cells[0].props.borders.is_none());
 
@@ -244,15 +439,45 @@ fn table_grid_from_cell_edges_and_borders() {
     let d =
         import(br"{\rtf1\ansi{\colortbl;\red174\green174\blue174;}\trowd\clbrdrb\brdrdb\brdrw15\brdrcf1\cellx2000\pard\intbl a\cell\row}").unwrap();
     let exported = export(&d);
-    assert!(exported.contains("\\clbrdrb\\brdrdb\\brdrw15\\brdrcf1"), "{exported}");
+    assert!(
+        exported.contains("\\clbrdrb\\brdrdb\\brdrw15\\brdrcf1"),
+        "{exported}"
+    );
     let back = import(exported.as_bytes()).unwrap();
-    let tb = back.body.iter().find_map(|b| if let ew_doc::Block::Table(t) = &**b { Some(t) } else { None }).unwrap();
+    let tb = back
+        .body
+        .iter()
+        .find_map(|b| {
+            if let ew_doc::Block::Table(t) = &**b {
+                Some(t)
+            } else {
+                None
+            }
+        })
+        .unwrap();
     let b = tb.rows[0].cells[0].props.borders.unwrap().bottom.unwrap();
-    assert_eq!((b.style, b.width, b.color), (ew_doc::props::BorderStyle::Double, 0.75, Some(Rgb(174, 174, 174))));
+    assert_eq!(
+        (b.style, b.width, b.color),
+        (
+            ew_doc::props::BorderStyle::Double,
+            0.75,
+            Some(Rgb(174, 174, 174))
+        )
+    );
 
     // The table sizes to the document's page, not Letter.
     let d = import(br"{\rtf1\ansi\paperw11906\margl1134\margr1134\trowd\cellx4818\cellx9638\pard\intbl a\cell b\cell\row}").unwrap();
-    let t = d.body.iter().find_map(|b| if let ew_doc::Block::Table(t) = &**b { Some(t) } else { None }).unwrap();
+    let t = d
+        .body
+        .iter()
+        .find_map(|b| {
+            if let ew_doc::Block::Table(t) = &**b {
+                Some(t)
+            } else {
+                None
+            }
+        })
+        .unwrap();
     assert_eq!(t.grid, [240.9, 241.0]);
 }
 
@@ -277,7 +502,10 @@ fn code_pages_from_ansicpg_and_font_charsets() {
     assert_eq!(texts(&f), ["Normal:Дом"]);
     // #1653: a Macintosh document (LibreOffice's fdo85889-mac.rtf) is Mac OS Roman, and so is
     // a font with the Mac charset in a Windows document.
-    let f = parse(br"{\rtf1\mac \deff0{\fonttbl{\f0\fmodern Helvetica;}}\pard\f0\fs20 \'f1\'f2\'f3\par}").unwrap();
+    let f = parse(
+        br"{\rtf1\mac \deff0{\fonttbl{\f0\fmodern Helvetica;}}\pard\f0\fs20 \'f1\'f2\'f3\par}",
+    )
+    .unwrap();
     assert_eq!(texts(&f), ["Normal:ÒÚÛ"]);
     let f = parse(br"{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}{\f1\fcharset77 Geneva;}}caf\'e9 {\f1 caf\'8e \'d2ok\'d3}\par}").unwrap();
     assert_eq!(texts(&f), ["Normal:café café “ok”"]);
@@ -287,13 +515,17 @@ fn code_pages_from_ansicpg_and_font_charsets() {
     // DOS documents: `\pc` is code page 437, `\pca` 850; a font can name one with `\cpg`.
     let f = parse(br"{\rtf1\pc\deff0{\fonttbl{\f0 Courier;}}caf\'82 \'a0 la carte\par}").unwrap();
     assert_eq!(texts(&f), ["Normal:café á la carte"]);
-    let f = parse(br"{\rtf1\pca\deff0{\fonttbl{\f0 Courier;}{\f1\cpg437 Courier;}}\'9d {\f1 \'9d}\par}").unwrap();
+    let f = parse(
+        br"{\rtf1\pca\deff0{\fonttbl{\f0 Courier;}{\f1\cpg437 Courier;}}\'9d {\f1 \'9d}\par}",
+    )
+    .unwrap();
     assert_eq!(texts(&f), ["Normal:Ø ¥"]);
     // A code page number out of range is ignored, not truncated to another one.
     let f = parse(br"{\rtf1\ansi\ansicpg65973 caf\'e9\par}").unwrap();
     assert_eq!(texts(&f), ["Normal:café"]);
     // The OEM charset (255) is DOS code page 437, like 254.
-    let f = parse(br"{\rtf1\ansi\deff0{\fonttbl{\f0\fcharset255 Courier New;}}\f0 caf\'82\par}").unwrap();
+    let f = parse(br"{\rtf1\ansi\deff0{\fonttbl{\f0\fcharset255 Courier New;}}\f0 caf\'82\par}")
+        .unwrap();
     assert_eq!(texts(&f), ["Normal:café"]);
 }
 
@@ -355,7 +587,7 @@ fn a_bom_like_byte_triple_is_text_in_a_multibyte_code_page() {
 
 /// A multibyte run longer than any fixed buffer keeps every character: the streaming decoder
 /// holds a lead byte and its trail byte together across decode steps instead of cutting the
-/// character at a buffer size (the review's finding on the byte-capped flush).
+/// character at a buffer size, as a flush capped in bytes did.
 #[test]
 fn a_long_multibyte_run_never_splits_a_character() {
     let mut bytes = b"{\\rtf1\\ansi\\ansicpg932 ".to_vec();
@@ -363,11 +595,13 @@ fn a_long_multibyte_run_never_splits_a_character() {
     // 2048 × あ (CP932 82 a0) is 4096 bytes after the one ASCII byte: a fixed 4096-byte buffer
     // would flush with the last あ's lead byte in one step and its trail byte in the next.
     for _ in 0..2048 {
-        bytes.extend_from_slice(&[0x82, 0xA0]);
+        bytes.extend_from_slice(&[0x82, 0xa0]);
     }
     bytes.extend_from_slice(b"\\par}");
     let f = parse(&bytes).unwrap();
-    let expected: String = std::iter::once('A').chain((0..2048).map(|_| 'あ')).collect();
+    let expected: String = std::iter::once('A')
+        .chain((0..2048).map(|_| 'あ'))
+        .collect();
     assert_eq!(texts(&f), [format!("Normal:{expected}")]);
 }
 
@@ -405,7 +639,8 @@ fn multibyte_code_page_switches_flush_pending_bytes() {
 /// A Windows-1252 document (the default) reads exactly as before: high bytes one at a time.
 #[test]
 fn windows_1252_text_is_unchanged() {
-    let f = parse(b"{\\rtf1\\ansi\\ansicpg1252 caf\xe9 na\xefve \x93quoted\x94 \\'80 5\\'b0\\par}").unwrap();
+    let f = parse(b"{\\rtf1\\ansi\\ansicpg1252 caf\xe9 na\xefve \x93quoted\x94 \\'80 5\\'b0\\par}")
+        .unwrap();
     assert_eq!(texts(&f), ["Normal:café naïve “quoted” € 5°"]);
     // No `\ansicpg`: the default is 1252; the byte values of an East Asian code page keep
     // their 1252 meaning.
@@ -417,13 +652,18 @@ fn windows_1252_text_is_unchanged() {
 fn shppict_imports_one_image_and_skips_legacy_duplicate() -> Result<(), String> {
     let pixels = image::RgbaImage::from_pixel(1, 1, image::Rgba([40, 80, 160, 255]));
     let mut png = Vec::new();
-    pixels.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|e| e.to_string())?;
+    pixels
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .map_err(|e| e.to_string())?;
     let hex: String = png.iter().map(|b| format!("{b:02x}")).collect();
     let pict = format!("{{\\pict\\pngblip\\picwgoal1440\\pichgoal720 {hex}}}");
     // Also use a supported PNG as the legacy duplicate: it must still be skipped.
     for legacy in [format!("{{\\pict\\wmetafile8 {hex}}}"), pict.clone()] {
         for picture in [format!("{{\\*\\shppict{pict}}}"), pict.clone()] {
-            let f = parse(format!("{{\\rtf1\\ansi Before{picture}{{\\nonshppict{legacy}}}After\\par}}").as_bytes())?;
+            let f = parse(
+                format!("{{\\rtf1\\ansi Before{picture}{{\\nonshppict{legacy}}}After\\par}}")
+                    .as_bytes(),
+            )?;
             let images: Vec<_> = f
                 .blocks
                 .iter()
@@ -447,7 +687,9 @@ fn shppict_imports_one_image_and_skips_legacy_duplicate() -> Result<(), String> 
     }
     // Recognizing shppict must not resurrect pictures inside skipped destinations.
     for dest in ["nonshppict", "unknown"] {
-        let f = parse(format!("{{\\rtf1{{\\*\\{dest}{{\\*\\shppict{pict}}}}}Before\\par}}").as_bytes())?;
+        let f = parse(
+            format!("{{\\rtf1{{\\*\\{dest}{{\\*\\shppict{pict}}}}}Before\\par}}").as_bytes(),
+        )?;
         assert_eq!(texts(&f), vec!["Normal:Before"]);
         assert!(f.blocks.iter().all(|b| match b {
             FBlock::Para(p) => p.inlines.iter().all(|i| !matches!(i, Inline::Image(_))),
@@ -464,8 +706,22 @@ fn unicode_in_info_bookmarks_and_field_instructions() {
     let f = parse(rtf).unwrap();
     assert_eq!(f.meta.title, "Café");
     assert_eq!(f.meta.author, "Café");
-    let inl: Vec<&Inline> = f.blocks.iter().flat_map(|b| if let FBlock::Para(p) = b { p.inlines.iter().collect() } else { vec![] }).collect();
-    assert!(inl.iter().any(|i| matches!(i, Inline::Anchor(n) if n == "café")), "{inl:?}");
+    let inl: Vec<&Inline> = f
+        .blocks
+        .iter()
+        .flat_map(|b| {
+            if let FBlock::Para(p) = b {
+                p.inlines.iter().collect()
+            } else {
+                vec![]
+            }
+        })
+        .collect();
+    assert!(
+        inl.iter()
+            .any(|i| matches!(i, Inline::Anchor(n) if n == "café")),
+        "{inl:?}"
+    );
     assert!(inl.iter().any(|i| matches!(i, Inline::Text(t, f) if t == "link" && f.link.as_deref() == Some("https://example.test/café"))), "{inl:?}");
     assert_eq!(texts(&f).last().map(String::as_str), Some("Normal:Café"));
 }
@@ -482,14 +738,22 @@ type Stamp = (String, String);
 fn tracked_runs(doc: &Document) -> Vec<(String, Option<Stamp>, Option<Stamp>)> {
     let rev = |i: Option<u32>, kind: ew_doc::RevisionKind| {
         i.map(|i| {
-            let r = doc.revisions.get(i as usize).unwrap();
+            let r = doc.revisions.get(&i).unwrap();
             assert_eq!(r.kind, kind);
             (r.author.clone(), r.date.clone())
         })
     };
-    let Some(ew_doc::Block::Para(p)) = doc.body.first().map(|b| &**b) else { panic!("no paragraph") };
+    let Some(ew_doc::Block::Para(p)) = doc.body.first().map(|b| &**b) else {
+        panic!("no paragraph")
+    };
     p.run_ranges()
-        .map(|(r, cp)| (p.text[r].to_string(), rev(cp.ins, ew_doc::RevisionKind::Insert), rev(cp.del, ew_doc::RevisionKind::Delete)))
+        .map(|(r, cp)| {
+            (
+                p.text[r].to_string(),
+                rev(cp.ins, ew_doc::RevisionKind::Insert),
+                rev(cp.del, ew_doc::RevisionKind::Delete),
+            )
+        })
         .collect()
 }
 
@@ -519,8 +783,14 @@ fn tracked_changes_import_with_authors_and_dates() {
 fn tracked_changes_survive_export_and_import() {
     let doc = import(TRACKED).unwrap();
     let rtf = export(&doc);
-    assert!(rtf.contains("{\\*\\revtbl {Unknown;}{Alice;}{Bob;}}"), "{rtf}");
-    assert!(rtf.contains("\\deleted\\revauthdel2\\revdttmdel-2016341499"), "{rtf}");
+    assert!(
+        rtf.contains("{\\*\\revtbl {Unknown;}{Alice;}{Bob;}}"),
+        "{rtf}"
+    );
+    assert!(
+        rtf.contains("\\deleted\\revauthdel2\\revdttmdel-2016341499"),
+        "{rtf}"
+    );
     let back = import(rtf.as_bytes()).unwrap();
     assert_eq!(tracked_runs(&back), expected_tracked());
 }
@@ -535,11 +805,28 @@ fn plain_text_export_still_drops_deleted_text() {
 
 #[test]
 fn dttm_converts_to_and_from_iso() {
-    assert_eq!(dttm_to_iso(-1480361314i32 as u32).as_deref(), Some("2024-03-15T10:30:00Z"));
-    assert_eq!(dttm_to_iso(-2016341499i32 as u32).as_deref(), Some("2025-01-02T08:05:00Z"));
-    assert_eq!(iso_to_dttm("2024-03-15T10:30:00Z"), Some(-1480361314i32 as u32));
-    assert_eq!(iso_to_dttm("2025-01-02T08:05:59.123+02:00"), Some(-2016341499i32 as u32));
-    assert_eq!(iso_to_dttm("2000-02-29T00:00:00Z").and_then(dttm_to_iso).as_deref(), Some("2000-02-29T00:00:00Z"));
+    assert_eq!(
+        dttm_to_iso(-1480361314i32 as u32).as_deref(),
+        Some("2024-03-15T10:30:00Z")
+    );
+    assert_eq!(
+        dttm_to_iso(-2016341499i32 as u32).as_deref(),
+        Some("2025-01-02T08:05:00Z")
+    );
+    assert_eq!(
+        iso_to_dttm("2024-03-15T10:30:00Z"),
+        Some(-1480361314i32 as u32)
+    );
+    assert_eq!(
+        iso_to_dttm("2025-01-02T08:05:59.123+02:00"),
+        Some(-2016341499i32 as u32)
+    );
+    assert_eq!(
+        iso_to_dttm("2000-02-29T00:00:00Z")
+            .and_then(dttm_to_iso)
+            .as_deref(),
+        Some("2000-02-29T00:00:00Z")
+    );
     // Zero, out-of-range fields and impossible days are no date.
     assert_eq!(dttm_to_iso(0), None);
     assert_eq!(dttm_to_iso(13 << 16 | 1 << 11 | 100 << 20), None);
@@ -549,7 +836,10 @@ fn dttm_converts_to_and_from_iso() {
     assert_eq!(iso_to_dttm("1899-12-31T00:00:00Z"), None);
     assert_eq!(iso_to_dttm("2024-02-30T00:00:00Z"), None);
     assert_eq!(iso_to_dttm("2024-1é-01T00:00:00Z"), None);
-    assert_eq!(iso_to_dttm("2024-03-15"), iso_to_dttm("2024-03-15T00:00:00Z"));
+    assert_eq!(
+        iso_to_dttm("2024-03-15"),
+        iso_to_dttm("2024-03-15T00:00:00Z")
+    );
 }
 
 #[test]
@@ -558,9 +848,18 @@ fn hostile_revision_tables_and_indices() {
     let rtf = br"{\rtf1{\*\revtbl {Unknown;}{Ann}{;}{\b;}}{\revised\revauth99999999 a}{\deleted\revauthdel-5\revdttmdel4294967295 b}{\revised\revauth1 c}\par}";
     let doc = import(rtf).unwrap();
     let runs = tracked_runs(&doc);
-    assert_eq!(runs.first().and_then(|r| r.1.clone()), Some(("Unknown".to_string(), String::new())));
-    assert_eq!(runs.get(1).and_then(|r| r.2.clone()), Some(("Unknown".to_string(), String::new())));
-    assert_eq!(runs.get(2).and_then(|r| r.1.clone()), Some(("Ann".to_string(), String::new())));
+    assert_eq!(
+        runs.first().and_then(|r| r.1.clone()),
+        Some(("Unknown".to_string(), String::new()))
+    );
+    assert_eq!(
+        runs.get(1).and_then(|r| r.2.clone()),
+        Some(("Unknown".to_string(), String::new()))
+    );
+    assert_eq!(
+        runs.get(2).and_then(|r| r.1.clone()),
+        Some(("Ann".to_string(), String::new()))
+    );
     // A huge table is capped, and indices past the cap are "Unknown".
     let mut rtf = String::from("{\\rtf1{\\*\\revtbl ");
     for i in 0..20_000 {
@@ -569,10 +868,26 @@ fn hostile_revision_tables_and_indices() {
     rtf.push_str("}{\\revised\\revauth15000 x}{\\revised\\revauth9999 y}\\par}");
     let doc = import(rtf.as_bytes()).unwrap();
     let runs = tracked_runs(&doc);
-    assert_eq!(runs.first().and_then(|r| r.1.clone()).map(|a| a.0).as_deref(), Some("Unknown"));
-    assert_eq!(runs.get(1).and_then(|r| r.1.clone()).map(|a| a.0).as_deref(), Some("A9999"));
+    assert_eq!(
+        runs.first()
+            .and_then(|r| r.1.clone())
+            .map(|a| a.0)
+            .as_deref(),
+        Some("Unknown")
+    );
+    assert_eq!(
+        runs.get(1)
+            .and_then(|r| r.1.clone())
+            .map(|a| a.0)
+            .as_deref(),
+        Some("A9999")
+    );
     // Unterminated table and revision words outside the body never panic.
-    for bad in [&br"{\rtf1{\*\revtbl {Al"[..], br"{\rtf1{\*\revtbl \revised\deleted{x}}y\par}", br"{\rtf1\revauth\revdttm\deleted"] {
+    for bad in [
+        &br"{\rtf1{\*\revtbl {Al"[..],
+        br"{\rtf1{\*\revtbl \revised\deleted{x}}y\par}",
+        br"{\rtf1\revauth\revdttm\deleted",
+    ] {
         let _ = import(bad);
     }
 }
@@ -581,8 +896,16 @@ fn hostile_revision_tables_and_indices() {
 fn unicode_author_names_survive_import_and_round_trip() {
     // `\uN` in the author table: "José" and "Дмитрий" (not "Jos?" / "???????").
     let rtf = br"{\rtf1\uc1{\*\revtbl {Unknown;}{Jos\u233?;}{\u1044?\u1084?\u1080?\u1090?\u1088?\u1080?\u1081?;}}{\revised\revauth1 a}{\deleted\revauthdel2 b}\par}";
-    let authors = |d: &Document| tracked_runs(d).into_iter().map(|r| (r.1.map(|a| a.0), r.2.map(|a| a.0))).collect::<Vec<_>>();
-    let want = vec![(Some("José".to_string()), None), (None, Some("Дмитрий".to_string()))];
+    let authors = |d: &Document| {
+        tracked_runs(d)
+            .into_iter()
+            .map(|r| (r.1.map(|a| a.0), r.2.map(|a| a.0)))
+            .collect::<Vec<_>>()
+    };
+    let want = vec![
+        (Some("José".to_string()), None),
+        (None, Some("Дмитрий".to_string())),
+    ];
     let doc = import(rtf).unwrap();
     assert_eq!(authors(&doc), want);
     let back = import(export(&doc).as_bytes()).unwrap();
@@ -594,10 +917,15 @@ fn pard_keeps_revision_marks() {
     // Revision marks are character formatting: `\pard` resets paragraph formatting only.
     let rtf = br"{\rtf1{\*\revtbl {Unknown;}{Bob;}}\deleted\revauthdel1 gone\par\pard more\par}";
     let doc = import(rtf).unwrap();
-    let Some(ew_doc::Block::Para(p)) = doc.body.get(1).map(|b| &**b) else { panic!("no second paragraph") };
+    let Some(ew_doc::Block::Para(p)) = doc.body.get(1).map(|b| &**b) else {
+        panic!("no second paragraph")
+    };
     assert_eq!(p.text, "more");
-    let del = p.props_of_char(0).del.and_then(|i| doc.revisions.get(i as usize));
-    assert_eq!(del.map(|r| (r.kind, r.author.as_str())), Some((ew_doc::RevisionKind::Delete, "Bob")));
+    let del = p.props_of_char(0).del.and_then(|i| doc.revisions.get(&i));
+    assert_eq!(
+        del.map(|r| (r.kind, r.author.as_str())),
+        Some((ew_doc::RevisionKind::Delete, "Bob"))
+    );
 }
 
 /// The body's paragraphs.
@@ -615,13 +943,16 @@ fn doc_paras(doc: &Document) -> Vec<&ew_doc::Paragraph> {
 fn doc_with(paras: Vec<ew_doc::Paragraph>, revisions: Vec<ew_doc::Revision>) -> Document {
     let mut doc = Document::new();
     doc.body = paras.into_iter().map(ew_doc::para_block).collect();
-    doc.revisions = revisions;
+    for r in revisions {
+        doc.add_revision(r);
+    }
     doc
 }
 
 /// Kind, author and date of revision `i`.
 fn rev_of(doc: &Document, i: Option<u32>) -> Option<(ew_doc::RevisionKind, String, String)> {
-    i.and_then(|i| doc.revisions.get(i as usize)).map(|r| (r.kind, r.author.clone(), r.date.clone()))
+    i.and_then(|i| doc.revisions.get(&i))
+        .map(|r| (r.kind, r.author.clone(), r.date.clone()))
 }
 
 #[test]
@@ -629,10 +960,23 @@ fn character_formatting_change_round_trips() {
     use ew_doc::props::{CharProps, PropChange};
     use ew_doc::{Revision, RevisionKind};
     // "Bold" was made bold by Alice; before, it was plain italic.
-    let old = CharProps { italic: Some(true), ..Default::default() };
-    let cp = CharProps { bold: Some(true), fmt_change: PropChange::boxed(0, old), ..Default::default() };
-    let doc =
-        doc_with(vec![ew_doc::Paragraph::with_text("Bold", cp)], vec![Revision::new(RevisionKind::Format, "Alice", "2024-03-15T10:30:00Z")]);
+    let old = CharProps {
+        italic: Some(true),
+        ..Default::default()
+    };
+    let cp = CharProps {
+        bold: Some(true),
+        fmt_change: PropChange::boxed(0, old),
+        ..Default::default()
+    };
+    let doc = doc_with(
+        vec![ew_doc::Paragraph::with_text("Bold", cp)],
+        vec![Revision::new(
+            RevisionKind::Format,
+            "Alice",
+            "2024-03-15T10:30:00Z",
+        )],
+    );
     let rtf = export(&doc);
     assert!(rtf.contains("\\crauth1\\crdate-1480361314"), "{rtf}");
     assert!(rtf.contains("{\\*\\oldcprops"), "{rtf}");
@@ -642,8 +986,18 @@ fn character_formatting_change_round_trips() {
     assert_eq!(p.text, "Bold");
     let cp = p.props_of_char(0);
     assert_eq!(cp.bold, Some(true));
-    let change = cp.fmt_change.as_deref().expect("formatting change read back");
-    assert_eq!(rev_of(&back, Some(change.rev)), Some((RevisionKind::Format, "Alice".into(), "2024-03-15T10:30:00Z".into())));
+    let change = cp
+        .fmt_change
+        .as_deref()
+        .expect("formatting change read back");
+    assert_eq!(
+        rev_of(&back, Some(change.rev)),
+        Some((
+            RevisionKind::Format,
+            "Alice".into(),
+            "2024-03-15T10:30:00Z".into()
+        ))
+    );
     assert_eq!(change.old.italic, Some(true));
     assert_ne!(change.old.bold, Some(true));
 }
@@ -655,8 +1009,21 @@ fn paragraph_formatting_change_round_trips() {
     // Bob centred a right-aligned paragraph.
     let mut p = ew_doc::Paragraph::with_text("Centred", CharProps::default());
     p.props.align = Some(Align::Center);
-    p.props.fmt_change = PropChange::boxed(0, ParaProps { align: Some(Align::Right), ..Default::default() });
-    let doc = doc_with(vec![p], vec![Revision::new(RevisionKind::Format, "Bob", "2025-01-02T08:05:00Z")]);
+    p.props.fmt_change = PropChange::boxed(
+        0,
+        ParaProps {
+            align: Some(Align::Right),
+            ..Default::default()
+        },
+    );
+    let doc = doc_with(
+        vec![p],
+        vec![Revision::new(
+            RevisionKind::Format,
+            "Bob",
+            "2025-01-02T08:05:00Z",
+        )],
+    );
     let rtf = export(&doc);
     assert!(rtf.contains("{\\*\\oldpprops"), "{rtf}");
     assert!(rtf.contains("\\prauth1\\prdate-2016341499"), "{rtf}");
@@ -665,8 +1032,19 @@ fn paragraph_formatting_change_round_trips() {
     let p = paras.first().unwrap();
     assert_eq!(p.text, "Centred");
     assert_eq!(p.props.align, Some(Align::Center));
-    let change = p.props.fmt_change.as_deref().expect("paragraph formatting change read back");
-    assert_eq!(rev_of(&back, Some(change.rev)), Some((RevisionKind::Format, "Bob".into(), "2025-01-02T08:05:00Z".into())));
+    let change = p
+        .props
+        .fmt_change
+        .as_deref()
+        .expect("paragraph formatting change read back");
+    assert_eq!(
+        rev_of(&back, Some(change.rev)),
+        Some((
+            RevisionKind::Format,
+            "Bob".into(),
+            "2025-01-02T08:05:00Z".into()
+        ))
+    );
     assert_eq!(change.old.align, Some(Align::Right));
 }
 
@@ -692,12 +1070,30 @@ fn paragraph_mark_revisions_round_trip() {
     let paras = doc_paras(&back);
     let texts: Vec<&str> = paras.iter().map(|p| p.text.as_str()).collect();
     assert_eq!(texts.get(..3), Some(&["One", "Two", "Three"][..]), "{rtf}");
-    let marks: Vec<_> = paras.iter().take(3).map(|p| (rev_of(&back, p.mark.ins), rev_of(&back, p.mark.del))).collect();
+    let marks: Vec<_> = paras
+        .iter()
+        .take(3)
+        .map(|p| (rev_of(&back, p.mark.ins), rev_of(&back, p.mark.del)))
+        .collect();
     assert_eq!(
         marks,
         vec![
-            (None, Some((RevisionKind::Delete, "Bob".into(), "2025-01-02T08:05:00Z".into()))),
-            (Some((RevisionKind::Insert, "Alice".into(), "2024-03-15T10:30:00Z".into())), None),
+            (
+                None,
+                Some((
+                    RevisionKind::Delete,
+                    "Bob".into(),
+                    "2025-01-02T08:05:00Z".into()
+                ))
+            ),
+            (
+                Some((
+                    RevisionKind::Insert,
+                    "Alice".into(),
+                    "2024-03-15T10:30:00Z".into()
+                )),
+                None
+            ),
             (None, None),
         ],
         "{rtf}"
@@ -720,17 +1116,38 @@ fn formatting_revisions_read_as_the_spec_writes_them() {
     let p = paras.first().unwrap();
     assert_eq!(p.props.align, Some(Align::Center));
     let pc = p.props.fmt_change.as_deref().expect("paragraph change");
-    assert_eq!(rev_of(&doc, Some(pc.rev)), Some((RevisionKind::Format, "Bob".into(), "2025-01-02T08:05:00Z".into())));
+    assert_eq!(
+        rev_of(&doc, Some(pc.rev)),
+        Some((
+            RevisionKind::Format,
+            "Bob".into(),
+            "2025-01-02T08:05:00Z".into()
+        ))
+    );
     assert_eq!(pc.old.align, Some(Align::Left));
     assert!(p.props_of_char(0).fmt_change.is_none());
     let cp = p.props_of_char(6);
     assert_eq!(cp.bold, Some(true));
     let cc = cp.fmt_change.as_deref().expect("character change");
-    assert_eq!(rev_of(&doc, Some(cc.rev)), Some((RevisionKind::Format, "Alice".into(), "2024-03-15T10:30:00Z".into())));
+    assert_eq!(
+        rev_of(&doc, Some(cc.rev)),
+        Some((
+            RevisionKind::Format,
+            "Alice".into(),
+            "2024-03-15T10:30:00Z".into()
+        ))
+    );
     assert_eq!(cc.old.italic, Some(true));
     assert_ne!(cc.old.bold, Some(true));
     let next = paras.get(1).unwrap();
-    assert_eq!(rev_of(&doc, next.mark.ins), Some((RevisionKind::Insert, "Alice".into(), "2024-03-15T10:30:00Z".into())));
+    assert_eq!(
+        rev_of(&doc, next.mark.ins),
+        Some((
+            RevisionKind::Insert,
+            "Alice".into(),
+            "2024-03-15T10:30:00Z".into()
+        ))
+    );
     assert!(paras.first().unwrap().mark.ins.is_none());
     assert!(paras.get(2).unwrap().mark.ins.is_none());
 }
@@ -739,19 +1156,46 @@ fn formatting_revisions_read_as_the_spec_writes_them() {
 fn list_item_with_a_formatting_change_keeps_its_list_on_reject() {
     use model::{FmtChange, ListInfo};
     // A numbered item Alice centred (it was left-aligned), and a second plain item.
-    let li = Some(ListInfo { ordered: true, level: 0, start: 1 });
-    let mark = RevMark { author: "Alice".into(), date: "2024-03-15T10:30:00Z".into(), id: None };
-    let old = Para { list: li, align: Some(Align::Left), ..Default::default() };
-    let mut item = Para { list: li, align: Some(Align::Center), fmt_change: Some(Box::new(FmtChange { mark, old })), ..Default::default() };
+    let li = Some(ListInfo {
+        ordered: true,
+        level: 0,
+        start: 1,
+    });
+    let mark = RevMark {
+        author: "Alice".into(),
+        date: "2024-03-15T10:30:00Z".into(),
+        id: None,
+    };
+    let old = Para {
+        list: li,
+        align: Some(Align::Left),
+        ..Default::default()
+    };
+    let mut item = Para {
+        list: li,
+        align: Some(Align::Center),
+        fmt_change: Some(Box::new(FmtChange { mark, old })),
+        ..Default::default()
+    };
     item.push_text("Item", &Fmt::default());
-    let mut next = Para { list: li, ..Default::default() };
+    let mut next = Para {
+        list: li,
+        ..Default::default()
+    };
     next.push_text("Next", &Fmt::default());
-    let flow = Flow { blocks: vec![FBlock::Para(item), FBlock::Para(next)], meta: Meta::default() };
+    let flow = Flow {
+        blocks: vec![FBlock::Para(item), FBlock::Para(next)],
+        meta: Meta::default(),
+    };
     let check = |doc: &Document, what: &str| {
         let paras = doc_paras(doc);
         let p = paras.first().unwrap();
         assert!(p.props.numbering.is_some(), "{what}: the item is in a list");
-        let change = p.props.fmt_change.as_deref().unwrap_or_else(|| panic!("{what}: change kept"));
+        let change = p
+            .props
+            .fmt_change
+            .as_deref()
+            .unwrap_or_else(|| panic!("{what}: change kept"));
         assert_eq!(change.old.align, Some(Align::Left), "{what}");
         // Reject puts the old properties back: the item stays in its list, with its style.
         let rejected = change.old.formatting();
@@ -761,43 +1205,87 @@ fn list_item_with_a_formatting_change_keeps_its_list_on_reject() {
     let doc = model::to_doc(&flow);
     check(&doc, "flow to document");
     let rtf = export(&doc);
-    check(&import(rtf.as_bytes()).unwrap(), &format!("RTF round trip\n{rtf}"));
+    check(
+        &import(rtf.as_bytes()).unwrap(),
+        &format!("RTF round trip\n{rtf}"),
+    );
 }
 
 #[test]
 fn paragraph_that_was_a_list_item_gets_its_old_list_back_on_reject() {
     use model::{FmtChange, ListInfo};
     // Alice took the paragraph out of a numbered list: it is no list item now, but was one.
-    let mark = RevMark { author: "Alice".into(), date: "2024-03-15T10:30:00Z".into(), id: None };
-    let old = Para { list: Some(ListInfo { ordered: true, level: 0, start: 1 }), ..Default::default() };
-    let mut item = Para { fmt_change: Some(Box::new(FmtChange { mark, old })), ..Default::default() };
+    let mark = RevMark {
+        author: "Alice".into(),
+        date: "2024-03-15T10:30:00Z".into(),
+        id: None,
+    };
+    let old = Para {
+        list: Some(ListInfo {
+            ordered: true,
+            level: 0,
+            start: 1,
+        }),
+        ..Default::default()
+    };
+    let mut item = Para {
+        fmt_change: Some(Box::new(FmtChange { mark, old })),
+        ..Default::default()
+    };
     item.push_text("Item", &Fmt::default());
-    let flow = Flow { blocks: vec![FBlock::Para(item)], meta: Meta::default() };
+    let flow = Flow {
+        blocks: vec![FBlock::Para(item)],
+        meta: Meta::default(),
+    };
     let doc = model::to_doc(&flow);
     let paras = doc_paras(&doc);
     let p = paras.first().unwrap();
     assert!(p.props.numbering.is_none());
     let change = p.props.fmt_change.as_deref().expect("change kept");
-    assert!(change.old.formatting().numbering.is_some(), "Reject restores the list");
+    assert!(
+        change.old.formatting().numbering.is_some(),
+        "Reject restores the list"
+    );
 }
 
 #[test]
 fn numbered_item_made_bulleted_gets_its_numbered_list_back_on_reject() {
     use model::{FmtChange, ListInfo};
-    let mark = RevMark { author: "Alice".into(), date: "2024-03-15T10:30:00Z".into(), id: None };
-    let old = Para { list: Some(ListInfo { ordered: true, level: 0, start: 1 }), ..Default::default() };
+    let mark = RevMark {
+        author: "Alice".into(),
+        date: "2024-03-15T10:30:00Z".into(),
+        id: None,
+    };
+    let old = Para {
+        list: Some(ListInfo {
+            ordered: true,
+            level: 0,
+            start: 1,
+        }),
+        ..Default::default()
+    };
     let mut item = Para {
-        list: Some(ListInfo { ordered: false, level: 0, start: 1 }),
+        list: Some(ListInfo {
+            ordered: false,
+            level: 0,
+            start: 1,
+        }),
         fmt_change: Some(Box::new(FmtChange { mark, old })),
         ..Default::default()
     };
     item.push_text("Item", &Fmt::default());
-    let flow = Flow { blocks: vec![FBlock::Para(item)], meta: Meta::default() };
+    let flow = Flow {
+        blocks: vec![FBlock::Para(item)],
+        meta: Meta::default(),
+    };
     let doc = model::to_doc(&flow);
     let paras = doc_paras(&doc);
     let p = paras.first().unwrap();
     let change = p.props.fmt_change.as_deref().expect("change kept");
-    let (now, was) = (p.props.numbering.unwrap(), change.old.formatting().numbering.unwrap());
+    let (now, was) = (
+        p.props.numbering.unwrap(),
+        change.old.formatting().numbering.unwrap(),
+    );
     assert_ne!(now.num, was.num, "the old list is a list of its own");
 }
 
@@ -809,7 +1297,11 @@ fn heading_formatting_change_has_no_style_formatting_in_the_old_formatting() {
     let doc = import(rtf).unwrap();
     let paras = doc_paras(&doc);
     let cp = paras.first().unwrap().props_of_char(0);
-    let old = cp.fmt_change.as_deref().map(|c| c.old.clone()).expect("change kept");
+    let old = cp
+        .fmt_change
+        .as_deref()
+        .map(|c| c.old.clone())
+        .expect("change kept");
     assert_eq!((old.bold, old.size), (cp.bold, cp.size));
 }
 
@@ -825,20 +1317,34 @@ fn word_oldcprops_hold_only_the_changed_properties() {
     let paras = doc_paras(&doc);
     let p = paras.first().unwrap();
     assert_eq!(p.text, "alpha beta gamma");
-    let word_rev = Some((RevisionKind::Format, "Alice".to_string(), "2026-10-15T22:08:00Z".to_string()));
+    let word_rev = Some((
+        RevisionKind::Format,
+        "Alice".to_string(),
+        "2026-10-15T22:08:00Z".to_string(),
+    ));
     // beta: Reject takes the bold off; font and size stay.
     let beta = p.props_of_char(6);
     assert_eq!(beta.bold, Some(true));
     let old = beta.fmt_change.as_deref().expect("beta's change");
     assert_eq!(rev_of(&doc, Some(old.rev)), word_rev);
     assert_ne!(old.old.bold, Some(true), "{:?}", old.old);
-    assert_eq!((old.old.font.as_deref(), old.old.size), (beta.font.as_deref(), Some(12.0)), "{:?}", old.old);
+    assert_eq!(
+        (old.old.font.as_deref(), old.old.size),
+        (beta.font.as_deref(), Some(12.0)),
+        "{:?}",
+        old.old
+    );
     // gamma: Reject puts 12 pt back; bold and font stay.
     let gamma = p.props_of_char(11);
     assert_eq!(gamma.size, Some(16.0));
     let old = gamma.fmt_change.as_deref().expect("gamma's change");
     assert_eq!(rev_of(&doc, Some(old.rev)), word_rev);
-    assert_eq!((old.old.bold, old.old.font.as_deref(), old.old.size), (Some(true), gamma.font.as_deref(), Some(12.0)), "{:?}", old.old);
+    assert_eq!(
+        (old.old.bold, old.old.font.as_deref(), old.old.size),
+        (Some(true), gamma.font.as_deref(), Some(12.0)),
+        "{:?}",
+        old.old
+    );
     assert_eq!(gamma.font.as_deref(), Some("Arial"));
 }
 
@@ -855,7 +1361,14 @@ fn word_oldpprops_hold_the_full_old_paragraph_formatting() {
     assert_eq!(p.text, "Centred");
     assert_eq!(p.props.align, Some(Align::Center));
     let c = p.props.fmt_change.as_deref().expect("paragraph change");
-    assert_eq!(rev_of(&doc, Some(c.rev)), Some((RevisionKind::Format, "Alice".into(), "2026-10-15T22:08:00Z".into())));
+    assert_eq!(
+        rev_of(&doc, Some(c.rev)),
+        Some((
+            RevisionKind::Format,
+            "Alice".into(),
+            "2026-10-15T22:08:00Z".into()
+        ))
+    );
     assert_eq!(c.old.align, Some(Align::Left));
     assert_eq!(c.old.space_after, p.props.space_after);
     assert_eq!(c.old.line_spacing, p.props.line_spacing);
@@ -866,13 +1379,34 @@ fn word_oldpprops_hold_the_full_old_paragraph_formatting() {
 fn oldcprops_are_written_as_the_differences() {
     use ew_doc::props::{CharProps, PropChange};
     use ew_doc::{Revision, RevisionKind};
-    let rev = || vec![Revision::new(RevisionKind::Format, "Alice", "2024-03-15T10:30:00Z")];
+    let rev = || {
+        vec![Revision::new(
+            RevisionKind::Format,
+            "Alice",
+            "2024-03-15T10:30:00Z",
+        )]
+    };
     // Made bold: the group holds `\b0` and who changed it, nothing else.
-    let old = CharProps { font: Some("Arial".into()), size: Some(14.0), ..Default::default() };
-    let cp =
-        CharProps { bold: Some(true), font: Some("Arial".into()), size: Some(14.0), fmt_change: PropChange::boxed(0, old), ..Default::default() };
-    let rtf = export(&doc_with(vec![ew_doc::Paragraph::with_text("Bold", cp)], rev()));
-    assert!(rtf.contains("{\\*\\oldcprops \\b0\\crauth1\\crdate-1480361314}"), "{rtf}");
+    let old = CharProps {
+        font: Some("Arial".into()),
+        size: Some(14.0),
+        ..Default::default()
+    };
+    let cp = CharProps {
+        bold: Some(true),
+        font: Some("Arial".into()),
+        size: Some(14.0),
+        fmt_change: PropChange::boxed(0, old),
+        ..Default::default()
+    };
+    let rtf = export(&doc_with(
+        vec![ew_doc::Paragraph::with_text("Bold", cp)],
+        rev(),
+    ));
+    assert!(
+        rtf.contains("{\\*\\oldcprops \\b0\\crauth1\\crdate-1480361314}"),
+        "{rtf}"
+    );
     // Several changes, on and off, round-trip.
     let red = ew_doc::props::TextColor::Rgb(ew_doc::props::Rgb(255, 0, 0));
     let old = CharProps {
@@ -890,7 +1424,10 @@ fn oldcprops_are_written_as_the_differences() {
         fmt_change: PropChange::boxed(0, old.clone()),
         ..Default::default()
     };
-    let rtf = export(&doc_with(vec![ew_doc::Paragraph::with_text("Mixed", cp)], rev()));
+    let rtf = export(&doc_with(
+        vec![ew_doc::Paragraph::with_text("Mixed", cp)],
+        rev(),
+    ));
     let back = import(rtf.as_bytes()).unwrap();
     let paras = doc_paras(&back);
     let cp = paras.first().unwrap().props_of_char(0);
@@ -898,8 +1435,20 @@ fn oldcprops_are_written_as_the_differences() {
     let got = &cp.fmt_change.as_deref().expect("change read back").old;
     assert_ne!(got.bold, Some(true), "{rtf}");
     assert_eq!(
-        (got.italic, got.underline, got.size, got.color, got.font.as_deref()),
-        (old.italic, old.underline, old.size, old.color, old.font.as_deref()),
+        (
+            got.italic,
+            got.underline,
+            got.size,
+            got.color,
+            got.font.as_deref()
+        ),
+        (
+            old.italic,
+            old.underline,
+            old.size,
+            old.color,
+            old.font.as_deref()
+        ),
         "{rtf}"
     );
 }
@@ -907,28 +1456,61 @@ fn oldcprops_are_written_as_the_differences() {
 #[test]
 fn old_formatting_in_styled_paragraphs_is_the_styles() {
     use model::{FmtChange, Kind};
-    let mark = || RevMark { author: "Alice".into(), date: "2024-03-15T10:30:00Z".into(), id: None };
+    let mark = || RevMark {
+        author: "Alice".into(),
+        date: "2024-03-15T10:30:00Z".into(),
+        id: None,
+    };
     // A heading 2 run grown to 20 pt and a code run grown to 14 pt, both from no direct
     // formatting: Reject gives back the style's size, not RTF's default 12 pt. (A code run's
     // own font doesn't reach the flow from a document, so the code font is checked below.)
-    let mut head = Para { kind: Kind::Heading(2), ..Default::default() };
+    let mut head = Para {
+        kind: Kind::Heading(2),
+        ..Default::default()
+    };
     head.push_text(
         "Head",
-        &Fmt { size: Some(20.0), fmt_change: Some(Box::new(FmtChange { mark: mark(), old: Fmt::default() })), ..Default::default() },
+        &Fmt {
+            size: Some(20.0),
+            fmt_change: Some(Box::new(FmtChange {
+                mark: mark(),
+                old: Fmt::default(),
+            })),
+            ..Default::default()
+        },
     );
-    let mut code = Para { kind: Kind::Code, ..Default::default() };
+    let mut code = Para {
+        kind: Kind::Code,
+        ..Default::default()
+    };
     code.push_text(
         "let x",
-        &Fmt { size: Some(14.0), fmt_change: Some(Box::new(FmtChange { mark: mark(), old: Fmt::default() })), ..Default::default() },
+        &Fmt {
+            size: Some(14.0),
+            fmt_change: Some(Box::new(FmtChange {
+                mark: mark(),
+                old: Fmt::default(),
+            })),
+            ..Default::default()
+        },
     );
-    let flow = Flow { blocks: vec![FBlock::Para(head), FBlock::Para(code)], meta: Meta::default() };
+    let flow = Flow {
+        blocks: vec![FBlock::Para(head), FBlock::Para(code)],
+        meta: Meta::default(),
+    };
     let rtf = export(&model::to_doc(&flow));
     let back = parse(rtf.as_bytes()).unwrap();
     let runs: Vec<&Fmt> = back
         .blocks
         .iter()
         .filter_map(|b| match b {
-            FBlock::Para(p) => p.inlines.first().and_then(|i| if let Inline::Text(_, f) = i { Some(f) } else { None }),
+            FBlock::Para(p) => p.inlines.first().and_then(|i| {
+                if let Inline::Text(_, f) = i {
+                    Some(f)
+                } else {
+                    None
+                }
+            }),
             _ => None,
         })
         .collect();
@@ -949,11 +1531,31 @@ fn old_formatting_in_styled_paragraphs_is_the_styles() {
 fn old_formatting_in_a_code_paragraph_has_the_code_font() {
     use model::{FmtChange, Kind};
     // A code run set in Arial from no direct font: the old font written is the code font.
-    let mark = RevMark { author: "Alice".into(), date: String::new(), id: None };
-    let mut p = Para { kind: Kind::Code, ..Default::default() };
-    p.push_text("x", &Fmt { font: Some("Arial".into()), fmt_change: Some(Box::new(FmtChange { mark, old: Fmt::default() })), ..Default::default() });
+    let mark = RevMark {
+        author: "Alice".into(),
+        date: String::new(),
+        id: None,
+    };
+    let mut p = Para {
+        kind: Kind::Code,
+        ..Default::default()
+    };
+    p.push_text(
+        "x",
+        &Fmt {
+            font: Some("Arial".into()),
+            fmt_change: Some(Box::new(FmtChange {
+                mark,
+                old: Fmt::default(),
+            })),
+            ..Default::default()
+        },
+    );
     let mut w = Writer {
-        t: Tables { fonts: vec!["Aptos".into()], colors: Vec::new() },
+        t: Tables {
+            fonts: vec!["Aptos".into()],
+            colors: Vec::new(),
+        },
         lists: Vec::new(),
         authors: None,
         base: Fmt::default(),
@@ -963,7 +1565,10 @@ fn old_formatting_in_a_code_paragraph_has_the_code_font() {
     let mut out = String::new();
     w.para(&p, false, None, "\\par", &mut out);
     let mono = w.t.font(model::MONO_FONT);
-    assert!(out.contains(&format!("{{\\*\\oldcprops \\f{mono}\\crauth1}}")), "{out}");
+    assert!(
+        out.contains(&format!("{{\\*\\oldcprops \\f{mono}\\crauth1}}")),
+        "{out}"
+    );
 }
 
 /// The text runs of `rtf`'s paragraphs, in order, with their formatting.
@@ -971,15 +1576,30 @@ fn text_runs(rtf: &[u8]) -> Vec<(String, Fmt)> {
     let f = parse(rtf).unwrap();
     f.blocks
         .iter()
-        .filter_map(|b| if let FBlock::Para(p) = b { Some(p) } else { None })
+        .filter_map(|b| {
+            if let FBlock::Para(p) = b {
+                Some(p)
+            } else {
+                None
+            }
+        })
         .flat_map(|p| p.inlines.iter())
-        .filter_map(|i| if let Inline::Text(t, f) = i { Some((t.clone(), f.clone())) } else { None })
+        .filter_map(|i| {
+            if let Inline::Text(t, f) = i {
+                Some((t.clone(), f.clone()))
+            } else {
+                None
+            }
+        })
         .collect()
 }
 
 /// The formatting of the run whose text is `t`.
 fn run_fmt<'a>(runs: &'a [(String, Fmt)], t: &str) -> &'a Fmt {
-    runs.iter().find(|r| r.0 == t).map(|r| &r.1).unwrap_or_else(|| panic!("no run {t:?} in {runs:?}"))
+    runs.iter()
+        .find(|r| r.0 == t)
+        .map(|r| &r.1)
+        .unwrap_or_else(|| panic!("no run {t:?} in {runs:?}"))
 }
 
 #[test]
@@ -998,10 +1618,16 @@ fn heading_and_code_runs_take_their_style_formatting_on_import() {
     let small = run_fmt(&runs, "Small");
     assert_eq!((small.size, small.bold), (Some(13.0), false));
     let code = run_fmt(&runs, "code");
-    assert_eq!((code.size, code.bold, code.font.as_deref(), code.code), (None, false, None, false));
+    assert_eq!(
+        (code.size, code.bold, code.font.as_deref(), code.code),
+        (None, false, None, false)
+    );
     // Arial isn't the code font: set by hand.
     let arial = run_fmt(&runs, "arial");
-    assert_eq!((arial.size, arial.font.as_deref(), arial.code), (None, Some("Arial"), false));
+    assert_eq!(
+        (arial.size, arial.font.as_deref(), arial.code),
+        (None, Some("Arial"), false)
+    );
 }
 
 #[test]
@@ -1041,10 +1667,16 @@ fn style_formatting_is_resolved_through_sbasedon() {
     let bolded = run_fmt(&runs, "Bolded");
     assert_eq!((bolded.size, bolded.bold), (None, true));
     let base = run_fmt(&runs, "base");
-    assert_eq!((base.size, base.font.as_deref(), base.code), (None, None, false));
+    assert_eq!(
+        (base.size, base.font.as_deref(), base.code),
+        (None, None, false)
+    );
     // Code's font is Iosevka here, so Courier New was set by hand.
     let courier = run_fmt(&runs, "courier");
-    assert_eq!((courier.size, courier.font.as_deref(), courier.code), (None, None, true));
+    assert_eq!(
+        (courier.size, courier.font.as_deref(), courier.code),
+        (None, None, true)
+    );
 }
 
 #[test]
@@ -1054,9 +1686,15 @@ fn code_runs_in_the_files_code_font_have_no_direct_font() {
 \pard\s9\f2\fs21 arial\par}";
     let runs = text_runs(rtf);
     let mono = run_fmt(&runs, "mono");
-    assert_eq!((mono.size, mono.font.as_deref(), mono.code), (None, None, false));
+    assert_eq!(
+        (mono.size, mono.font.as_deref(), mono.code),
+        (None, None, false)
+    );
     let arial = run_fmt(&runs, "arial");
-    assert_eq!((arial.size, arial.font.as_deref(), arial.code), (None, Some("Arial"), false));
+    assert_eq!(
+        (arial.size, arial.font.as_deref(), arial.code),
+        (None, Some("Arial"), false)
+    );
 }
 
 #[test]
@@ -1065,7 +1703,11 @@ fn hostile_sbasedon_chains_are_harmless() {
     // s100 (heading 5) based on s101 … s139, the last one not bold: past the bound, so
     // heading 5 takes EasyWriter's bold.
     for i in 100..140 {
-        let name = if i == 100 { "heading 5".to_string() } else { format!("x{i}") };
+        let name = if i == 100 {
+            "heading 5".to_string()
+        } else {
+            format!("x{i}")
+        };
         let b0 = if i == 139 { "\\b0" } else { "" };
         chain.push_str(&format!("{{\\s{i}\\sbasedon{}{b0} {name};}}", i + 1));
     }
@@ -1082,12 +1724,21 @@ fn hostile_sbasedon_chains_are_harmless() {
     );
     let runs = text_runs(rtf.as_bytes());
     // Self-based heading 1: EasyWriter's values.
-    assert_eq!((run_fmt(&runs, "one").size, run_fmt(&runs, "one").bold), (None, false));
+    assert_eq!(
+        (run_fmt(&runs, "one").size, run_fmt(&runs, "one").bold),
+        (None, false)
+    );
     // A loop between heading 3 and 4: both take heading 3's `\b0`.
     assert!(run_fmt(&runs, "three").bold);
     assert!(run_fmt(&runs, "four").bold);
-    assert_eq!((run_fmt(&runs, "six").size, run_fmt(&runs, "six").bold), (None, false));
-    assert_eq!((run_fmt(&runs, "two").size, run_fmt(&runs, "two").bold), (None, false));
+    assert_eq!(
+        (run_fmt(&runs, "six").size, run_fmt(&runs, "six").bold),
+        (None, false)
+    );
+    assert_eq!(
+        (run_fmt(&runs, "two").size, run_fmt(&runs, "two").bold),
+        (None, false)
+    );
     assert!(!run_fmt(&runs, "five").bold);
     let _ = run_fmt(&runs, "title");
 }
@@ -1132,13 +1783,23 @@ fn a_style_chain_without_a_size_has_rtfs_default_size() {
 fn a_code_paragraph_round_trips_without_a_direct_code_font() {
     // EasyWriter's Code entry has no `\f` (the code font is on the paragraph): the code font
     // stands in for the style's.
-    let mut code = Para { kind: Kind::Code, ..Default::default() };
+    let mut code = Para {
+        kind: Kind::Code,
+        ..Default::default()
+    };
     code.push_text("let x", &Fmt::default());
-    let flow = Flow { blocks: vec![FBlock::Para(code)], meta: Meta::default() };
+    let flow = Flow {
+        blocks: vec![FBlock::Para(code)],
+        meta: Meta::default(),
+    };
     let rtf = export(&model::to_doc(&flow));
     let runs = text_runs(rtf.as_bytes());
     let f = run_fmt(&runs, "let x");
-    assert_eq!((f.size, f.bold, f.code, f.font.as_deref()), (None, false, false, None), "{rtf}");
+    assert_eq!(
+        (f.size, f.bold, f.code, f.font.as_deref()),
+        (None, false, false, None),
+        "{rtf}"
+    );
 }
 
 #[test]
@@ -1173,44 +1834,93 @@ fn a_heading_size_set_by_hand_survives_in_the_old_formatting() {
 
 #[test]
 fn pard_inside_oldcprops_keeps_the_words_before_it() {
-    let doc = import(br"{\rtf1{\*\revtbl {Unknown;}{Alice;}}{\b{\*\oldcprops \i\crauth1\pard\b0}x}\par}").unwrap();
+    let doc =
+        import(br"{\rtf1{\*\revtbl {Unknown;}{Alice;}}{\b{\*\oldcprops \i\crauth1\pard\b0}x}\par}")
+            .unwrap();
     let paras = doc_paras(&doc);
     let cp = paras.first().unwrap().props_of_char(0);
     let c = cp.fmt_change.as_deref().expect("change kept");
     assert_eq!(c.old.italic, Some(true));
     assert_ne!(c.old.bold, Some(true));
-    assert_eq!(rev_of(&doc, Some(c.rev)).map(|r| r.1).as_deref(), Some("Alice"));
+    assert_eq!(
+        rev_of(&doc, Some(c.rev)).map(|r| r.1).as_deref(),
+        Some("Alice")
+    );
 }
 
 #[test]
 fn a_section_break_under_a_deletion_has_a_deleted_mark() {
-    let rtf = br"{\rtf1{\*\revtbl {Unknown;}{Bob;}}\deleted\revauthdel1 one\sect\pard\plain two\par}";
+    let rtf =
+        br"{\rtf1{\*\revtbl {Unknown;}{Bob;}}\deleted\revauthdel1 one\sect\pard\plain two\par}";
     let doc = import(rtf).unwrap();
     let paras = doc_paras(&doc);
     assert_eq!(paras.first().map(|p| p.text.as_str()), Some("one"));
-    assert_eq!(rev_of(&doc, paras.first().and_then(|p| p.mark.del)).map(|r| r.1).as_deref(), Some("Bob"));
+    assert_eq!(
+        rev_of(&doc, paras.first().and_then(|p| p.mark.del))
+            .map(|r| r.1)
+            .as_deref(),
+        Some("Bob")
+    );
 }
 
 #[test]
 fn hostile_formatting_revisions_never_panic() {
-    let text = |rtf: &[u8]| import(rtf).map(|d| doc_paras(&d).iter().map(|p| p.text.clone()).collect::<Vec<_>>());
+    let text = |rtf: &[u8]| {
+        import(rtf).map(|d| {
+            doc_paras(&d)
+                .iter()
+                .map(|p| p.text.clone())
+                .collect::<Vec<_>>()
+        })
+    };
     // Old properties without an author: the text is kept and nothing else appears.
-    assert_eq!(text(br"{\rtf1{\*\oldcprops \b}x\par}").unwrap().first().map(String::as_str), Some("x"));
+    assert_eq!(
+        text(br"{\rtf1{\*\oldcprops \b}x\par}")
+            .unwrap()
+            .first()
+            .map(String::as_str),
+        Some("x")
+    );
     // Huge and negative indices and dates.
     let doc =
         import(br"{\rtf1{\b\crauth2147483647\crdate4294967295{\*\oldcprops \i}x}\pard\prauth-5\prdate4294967295{\*\oldpprops \qc}y\par}").unwrap();
     let paras = doc_paras(&doc);
     let author = |i: Option<u32>| rev_of(&doc, i).map(|r| r.1);
     assert_eq!(paras.first().map(|p| p.text.as_str()), Some("xy"));
-    assert_eq!(author(paras.first().and_then(|p| p.props_of_char(0).fmt_change.as_deref().map(|c| c.rev))).as_deref(), Some("Unknown"));
+    assert_eq!(
+        author(
+            paras
+                .first()
+                .and_then(|p| p.props_of_char(0).fmt_change.as_deref().map(|c| c.rev))
+        )
+        .as_deref(),
+        Some("Unknown")
+    );
     // Structure inside old properties is ignored: no paragraphs, cells or text come from it.
-    assert_eq!(text(br"{\rtf1\pard{\*\oldpprops \pard\qc\par\cell\row\trowd\cellx100 junk}z\par}").unwrap().first().map(String::as_str), Some("z"));
-    assert_eq!(text(br"{\rtf1{\b\crauth1{\*\oldcprops {\*\oldcprops \i}\par x}y}\par}").unwrap().first().map(String::as_str), Some("y"));
+    assert_eq!(
+        text(br"{\rtf1\pard{\*\oldpprops \pard\qc\par\cell\row\trowd\cellx100 junk}z\par}")
+            .unwrap()
+            .first()
+            .map(String::as_str),
+        Some("z")
+    );
+    assert_eq!(
+        text(br"{\rtf1{\b\crauth1{\*\oldcprops {\*\oldcprops \i}\par x}y}\par}")
+            .unwrap()
+            .first()
+            .map(String::as_str),
+        Some("y")
+    );
     // Border words in old properties don't edit the cell border being defined.
     let f = parse(br"{\rtf1\ansi\trowd\clbrdrt\brdrs\brdrw10{\*\oldpprops \brdrdb\brdrw120\brdrcf1}\cellx2000\pard\intbl a\cell\row}").unwrap();
-    let FBlock::Table(t) = &f.blocks[0] else { panic!() };
+    let FBlock::Table(t) = &f.blocks[0] else {
+        panic!()
+    };
     let top = t.rows[0][0].borders.and_then(|b| b.top).unwrap();
-    assert_eq!((top.style, top.width, top.color), (ew_doc::props::BorderStyle::Single, 0.5, None));
+    assert_eq!(
+        (top.style, top.width, top.color),
+        (ew_doc::props::BorderStyle::Single, 0.5, None)
+    );
     // Unterminated groups and deep nesting.
     for bad in [
         &br"{\rtf1\pard\prauth1\prdate5{\*\oldpprops \pard\qc"[..],
@@ -1263,7 +1973,12 @@ fn assert_section_geometry(s: &[&ew_doc::SectionProps]) {
     for (i, land) in [(0, false), (1, true), (2, true), (3, false)] {
         assert_eq!(s[i].landscape, land, "section {i}");
         let (w, h) = if land { (841.9, 595.3) } else { (595.3, 841.9) };
-        assert!((s[i].page_w - w).abs() < 0.1 && (s[i].page_h - h).abs() < 0.1, "section {i}: {} x {}", s[i].page_w, s[i].page_h);
+        assert!(
+            (s[i].page_w - w).abs() < 0.1 && (s[i].page_h - h).abs() < 0.1,
+            "section {i}: {} x {}",
+            s[i].page_w,
+            s[i].page_h
+        );
         assert!((s[i].margin_left - 56.7).abs() < 0.1, "section {i}");
         assert!((s[i].header - 35.4).abs() < 0.1, "section {i}");
     }
@@ -1273,7 +1988,12 @@ fn assert_section_breaks_and_layout(s: &[&ew_doc::SectionProps]) {
     use ew_doc::section::{NumFormat, SectionStart};
     assert_eq!(
         s.iter().map(|s| s.start).collect::<Vec<_>>(),
-        [SectionStart::NextPage, SectionStart::NextPage, SectionStart::Continuous, SectionStart::OddPage]
+        [
+            SectionStart::NextPage,
+            SectionStart::NextPage,
+            SectionStart::Continuous,
+            SectionStart::OddPage
+        ]
     );
     // Columns.
     assert_eq!(s[2].columns.count, 2);
@@ -1281,7 +2001,10 @@ fn assert_section_breaks_and_layout(s: &[&ew_doc::SectionProps]) {
     assert_eq!(s[0].columns.count, 1);
     assert_eq!(s[3].columns.count, 1);
     // Page numbering: restart at 1 (lower roman) in 2 and 3; section 4 carries on.
-    assert_eq!(s.iter().map(|s| s.page_num_start).collect::<Vec<_>>(), [None, Some(1), Some(1), None]);
+    assert_eq!(
+        s.iter().map(|s| s.page_num_start).collect::<Vec<_>>(),
+        [None, Some(1), Some(1), None]
+    );
     assert_eq!(s[1].page_num_format, NumFormat::LowerRoman);
     assert_eq!(s[0].page_num_format, NumFormat::Decimal);
     assert!(!s[0].title_page && s[1].title_page && !s[3].title_page);
@@ -1292,7 +2015,13 @@ fn assert_section_headers_and_footers(d: &ew_doc::Document, s: &[&ew_doc::Sectio
         let p = id.and_then(|id| d.parts.get(&id)).unwrap();
         p.blocks
             .iter()
-            .filter_map(|b| if let ew_doc::Block::Para(p) = &**b { Some(p.text.clone()) } else { None })
+            .filter_map(|b| {
+                if let ew_doc::Block::Para(p) = &**b {
+                    Some(p.text.clone())
+                } else {
+                    None
+                }
+            })
             .collect::<Vec<_>>()
             .join("|")
     };
@@ -1303,11 +2032,18 @@ fn assert_section_headers_and_footers(d: &ew_doc::Document, s: &[&ew_doc::Sectio
     assert_eq!(text(s[1].footers.default), "Two foot");
     assert!(s[0].headers.first.is_none());
     for i in [2, 3] {
-        assert_eq!((s[i].headers, s[i].footers), Default::default(), "section {i}");
+        assert_eq!(
+            (s[i].headers, s[i].footers),
+            Default::default(),
+            "section {i}"
+        );
     }
 }
 
-fn assert_section_body_boundaries(d: &ew_doc::Document, secs: &[(usize, &ew_doc::SectionProps)]) {
+fn assert_section_body_boundaries(
+    d: &ew_doc::Document,
+    secs: &[(usize, &ew_doc::SectionProps)],
+) {
     // Each section ends on its own paragraph, after the text it holds.
     let body_text = |i: usize| match d.body.get(i).map(|b| &**b) {
         Some(ew_doc::Block::Para(p)) => p.text.clone(),
@@ -1324,8 +2060,16 @@ fn assert_section_page_defaults() {
     let d = import(br"{\rtf1\ansi\paperw16838\paperh11906\landscape\sectd a\sect\sectd\pgwsxn11906\pghsxn16838 b\par}").unwrap();
     let secs = d.sections();
     assert_eq!(secs.len(), 2);
-    assert!(secs[0].1.landscape && secs[0].1.page_w > secs[0].1.page_h, "{:?}", secs[0].1);
-    assert!(!secs[1].1.landscape && secs[1].1.page_w < secs[1].1.page_h, "{:?}", secs[1].1);
+    assert!(
+        secs[0].1.landscape && secs[0].1.page_w > secs[0].1.page_h,
+        "{:?}",
+        secs[0].1
+    );
+    assert!(
+        !secs[1].1.landscape && secs[1].1.page_w < secs[1].1.page_h,
+        "{:?}",
+        secs[1].1
+    );
 }
 
 #[test]
@@ -1333,14 +2077,29 @@ fn export_writes_every_section() {
     use ew_doc::section::{NumFormat, SectionStart};
     use ew_doc::{Block, SectionProps};
     let mut d = ew_doc::Document::from_text("one\ntwo\nthree");
-    let s1 = SectionProps { margin_left: 90.0, header: 30.0, footer: 40.0, ..Default::default() };
-    let mut s2 = SectionProps { start: SectionStart::Continuous, page_w: 792.0, page_h: 612.0, landscape: true, ..Default::default() };
+    let s1 = SectionProps {
+        margin_left: 90.0,
+        header: 30.0,
+        footer: 40.0,
+        ..Default::default()
+    };
+    let mut s2 = SectionProps {
+        start: SectionStart::Continuous,
+        page_w: 792.0,
+        page_h: 612.0,
+        landscape: true,
+        ..Default::default()
+    };
     s2.columns.count = 2;
     s2.columns.space = 18.0;
     s2.columns.separator = true;
     s2.page_num_start = Some(3);
     s2.page_num_format = NumFormat::LowerRoman;
-    let mut s3 = SectionProps { start: SectionStart::OddPage, title_page: true, ..Default::default() };
+    let mut s3 = SectionProps {
+        start: SectionStart::OddPage,
+        title_page: true,
+        ..Default::default()
+    };
     s3.page_num_format = NumFormat::UpperLetter;
     for (i, s) in [(0usize, s1.clone()), (1, s2.clone())] {
         if let Some(Block::Para(p)) = d.body.get_mut(i).map(std::sync::Arc::make_mut) {
@@ -1349,7 +2108,11 @@ fn export_writes_every_section() {
     }
     d.last_section = s3.clone();
     let rtf = export(&d);
-    assert_eq!(rtf.matches("\\sect\n").count() + rtf.matches("\\sect\\").count(), 2, "{rtf}");
+    assert_eq!(
+        rtf.matches("\\sect\n").count() + rtf.matches("\\sect\\").count(),
+        2,
+        "{rtf}"
+    );
     let back = import(rtf.as_bytes()).unwrap();
     let secs = back.sections();
     assert_eq!(secs.len(), 3, "{rtf}");
@@ -1378,14 +2141,20 @@ fn export_writes_every_section() {
     assert_eq!(secs.iter().map(|(i, _)| *i).collect::<Vec<_>>(), [0, 1, 2]);
     // One section: no section break.
     let one = export(&ew_doc::Document::from_text("a\nb"));
-    assert!(!one.contains("\\sect\n") && !one.contains("\\sect\\"), "{one}");
+    assert!(
+        !one.contains("\\sect\n") && !one.contains("\\sect\\"),
+        "{one}"
+    );
 }
 
 #[test]
 fn export_keeps_a_single_sections_formatting() {
     use ew_doc::SectionProps;
     let mut d = ew_doc::Document::from_text("a\nb");
-    d.last_section = SectionProps { title_page: true, ..Default::default() };
+    d.last_section = SectionProps {
+        title_page: true,
+        ..Default::default()
+    };
     d.last_section.columns.count = 2;
     d.last_section.columns.space = 20.0;
     let back = import(export(&d).as_bytes()).unwrap();
@@ -1398,7 +2167,12 @@ fn export_keeps_a_single_sections_formatting() {
 fn export_keeps_a_section_that_ends_the_body() {
     use ew_doc::{Block, SectionProps};
     let mut d = ew_doc::Document::from_text("a\nb");
-    let s1 = SectionProps { landscape: true, page_w: 792.0, page_h: 612.0, ..Default::default() };
+    let s1 = SectionProps {
+        landscape: true,
+        page_w: 792.0,
+        page_h: 612.0,
+        ..Default::default()
+    };
     if let Some(Block::Para(p)) = d.body.get_mut(1).map(std::sync::Arc::make_mut) {
         p.section = Some(Box::new(s1));
     }
@@ -1415,14 +2189,23 @@ fn export_writes_no_section_break_inside_a_table() {
     use ew_doc::{Block, SectionProps};
     let mut d = ew_doc::Document::from_text("a");
     let mut t = ew_doc::Table::new(1, 1, 400.0);
-    if let Some(Block::Para(p)) =
-        t.rows.first_mut().and_then(|r| r.cells.first_mut()).and_then(|c| c.blocks.first_mut()).map(std::sync::Arc::make_mut)
+    if let Some(Block::Para(p)) = t
+        .rows
+        .first_mut()
+        .and_then(|r| r.cells.first_mut())
+        .and_then(|c| c.blocks.first_mut())
+        .map(std::sync::Arc::make_mut)
     {
         p.section = Some(Box::new(SectionProps::default()));
     }
     d.body.push(std::sync::Arc::new(Block::Table(t)));
     let rtf = export(&d);
-    assert!(!rtf.contains("\\sect\n") && !rtf.contains("\\sect\\") && rtf.matches("\\sectd").count() == 1, "{rtf}");
+    assert!(
+        !rtf.contains("\\sect\n")
+            && !rtf.contains("\\sect\\")
+            && rtf.matches("\\sectd").count() == 1,
+        "{rtf}"
+    );
     assert_eq!(import(rtf.as_bytes()).unwrap().sections().len(), 1);
 }
 
@@ -1444,7 +2227,9 @@ fn sections_are_capped_and_a_trailing_sect_adds_no_empty_section() {
     assert_eq!(secs.len(), MAX_SECTIONS);
     // Each section keeps its own header and footer; the ones past the cap replace the last's.
     assert!(d.parts.len() <= 2 * MAX_SECTIONS, "{}", d.parts.len());
-    assert!(secs.iter().all(|(_, s)| s.columns.count <= 45 && s.columns.space >= 0.0 && s.page_num_start == Some(0)));
+    assert!(secs.iter().all(|(_, s)| s.columns.count <= 45
+        && s.columns.space >= 0.0
+        && s.page_num_start == Some(0)));
 }
 
 #[test]
@@ -1455,7 +2240,10 @@ fn rejects_non_rtf() {
 
 #[test]
 fn escapes() {
-    assert_eq!(esc("a{b}\\c\té😀"), "a\\{b\\}\\\\c\\tab \\u233?\\u-10179?\\u-8704?");
+    assert_eq!(
+        esc("a{b}\\c\té😀"),
+        "a\\{b\\}\\\\c\\tab \\u233?\\u-10179?\\u-8704?"
+    );
     assert_eq!(esc("col1\u{000E}col2"), "col1\\column col2");
 }
 
@@ -1467,11 +2255,26 @@ fn column_break_import() {
 
 #[test]
 fn hyperlink_field_targets() {
-    assert_eq!(hyperlink(r#"HYPERLINK "http://example.com" \l "heading""#), Some("http://example.com#heading".into()));
-    assert_eq!(hyperlink(r#"HYPERLINK \l "heading""#), Some("#heading".into()));
-    assert_eq!(hyperlink(r#"Hyperlink "http://example.com""#), Some("http://example.com".into()));
-    assert_eq!(hyperlink(r#"HYPERLINK "http://example.com/path\latest""#), Some("http://example.com/path\\latest".into()));
-    assert_eq!(hyperlink(r#"HYPERLINK "http://example.com" \o "Help text""#), Some("http://example.com".into()));
+    assert_eq!(
+        hyperlink(r#"HYPERLINK "http://example.com" \l "heading""#),
+        Some("http://example.com#heading".into())
+    );
+    assert_eq!(
+        hyperlink(r#"HYPERLINK \l "heading""#),
+        Some("#heading".into())
+    );
+    assert_eq!(
+        hyperlink(r#"Hyperlink "http://example.com""#),
+        Some("http://example.com".into())
+    );
+    assert_eq!(
+        hyperlink(r#"HYPERLINK "http://example.com/path\latest""#),
+        Some("http://example.com/path\\latest".into())
+    );
+    assert_eq!(
+        hyperlink(r#"HYPERLINK "http://example.com" \o "Help text""#),
+        Some("http://example.com".into())
+    );
 }
 
 #[test]
@@ -1499,7 +2302,9 @@ fn distributed_alignment_round_trips() {
 fn table_cell_vertical_alignment() {
     let rtf = br"{\rtf1\ansi\trowd\clvertalt\cellx1000\clvertalc\cellx2000\clvertalb\cellx3000\intbl top\cell center\cell bottom\cell\row}";
     let doc = import(rtf).unwrap();
-    let ew_doc::Block::Table(t) = &*doc.body[0] else { panic!() };
+    let ew_doc::Block::Table(t) = &*doc.body[0] else {
+        panic!()
+    };
     assert_eq!(t.rows[0].cells[0].props.valign, Some(VAlign::Top));
     assert_eq!(t.rows[0].cells[1].props.valign, Some(VAlign::Center));
     assert_eq!(t.rows[0].cells[2].props.valign, Some(VAlign::Bottom));

@@ -1,4 +1,7 @@
-use super::{Arc, Block, Blocks, ControlEvent, ControlKind, Document, HashSet, InlineObject, OBJ, StyleKind, control_events, pair_events};
+use super::{
+    Arc, Block, Blocks, ControlEvent, ControlKind, Document, HashSet, InlineObject, OBJ, StyleKind,
+    control_events, pair_events,
+};
 
 /// Word draws a table of contents' entry links without the Hyperlink character style (no blue,
 /// no underline) though the entries carry it (measured in Word for Windows: a Hyperlink-styled run
@@ -70,7 +73,9 @@ pub(super) fn toc_control_to_toc(body: &mut Blocks) {
     // The entry before Word's paragraph holding nothing but the field's end, and that end's format.
     let end_only = e.checked_sub(1).filter(|&l| l > s).and_then(|l| {
         let p = engine.get(e)?.as_para()?;
-        let only = p.section.is_none() && p.len() == OBJ.len_utf8() && matches!(p.object_at(0), Some(InlineObject::FieldEnd));
+        let only = p.section.is_none()
+            && p.len() == OBJ.len_utf8()
+            && matches!(p.object_at(0), Some(InlineObject::FieldEnd));
         only.then(|| (l, p.props_of_char(0).clone()))
     });
     if let Some((l, props)) = end_only {
@@ -83,7 +88,11 @@ pub(super) fn toc_control_to_toc(body: &mut Blocks) {
     }
     // An empty paragraph opening the control takes the field. It may end a section, as above
     // entries in columns (#3889).
-    if engine.get(s).and_then(|b| b.as_para()).is_some_and(|p| p.is_empty()) {
+    if engine
+        .get(s)
+        .and_then(|b| b.as_para())
+        .is_some_and(|p| p.is_empty())
+    {
         field_to_heading(&mut engine, s + 1);
     } else {
         toc_field_to_heading(&mut engine);
@@ -97,7 +106,10 @@ pub(super) fn toc_control_to_toc(body: &mut Blocks) {
 /// reproduce exactly. Other imported TOCs keep their explicit boundaries, independent of styles.
 pub(super) fn toc_field_to_heading(body: &mut Blocks) {
     for i in 1..body.len() {
-        if body[i - 1].as_para().is_some_and(|p| p.props.style.as_deref() == Some("TOCHeading")) {
+        if body[i - 1]
+            .as_para()
+            .is_some_and(|p| p.props.style.as_deref() == Some("TOCHeading"))
+        {
             field_to_heading(body, i);
         }
     }
@@ -107,17 +119,36 @@ pub(super) fn toc_field_to_heading(body: &mut Blocks) {
 /// field) to the end of paragraph `i - 1`, the engine's TOC heading, unless that one has a TOC
 /// field already.
 fn field_to_heading(body: &mut Blocks, i: usize) {
-    let has_toc = |o: &InlineObject| matches!(o, InlineObject::Field { instr, .. } if is_toc(instr));
-    if i == 0 || body.get(i - 1).and_then(|b| b.as_para()).is_none_or(|h| h.objects.iter().any(has_toc)) {
+    let has_toc =
+        |o: &InlineObject| matches!(o, InlineObject::Field { instr, .. } if is_toc(instr));
+    if i == 0
+        || body
+            .get(i - 1)
+            .and_then(|b| b.as_para())
+            .is_none_or(|h| h.objects.iter().any(has_toc))
+    {
         return;
     }
     let Some((field, props, end)) = body.get(i).and_then(|b| b.as_para()).and_then(|p| {
         let (field, end) = match p.object_at(0) {
-            Some(InlineObject::FieldStart { instr, locked, dirty }) if is_toc(instr) => (
-                InlineObject::Field { instr: instr.clone(), result: String::new(), locked: *locked, dirty: *dirty, code: false, form: String::new() },
+            Some(InlineObject::FieldStart {
+                instr,
+                locked,
+                dirty,
+            }) if is_toc(instr) => (
+                InlineObject::Field {
+                    instr: instr.clone(),
+                    result: String::new(),
+                    locked: *locked,
+                    dirty: *dirty,
+                    code: false,
+                    form: String::new(),
+                },
                 Some(toc_range_end(body, i)?),
             ),
-            Some(f @ InlineObject::Field { result, .. }) if result.is_empty() && has_toc(f) => (f.clone(), None),
+            Some(f @ InlineObject::Field { result, .. }) if result.is_empty() && has_toc(f) => {
+                (f.clone(), None)
+            }
             _ => return None,
         };
         Some((field, p.props_of_char(0).clone(), end))
@@ -139,14 +170,22 @@ fn field_to_heading(body: &mut Blocks, i: usize) {
 }
 
 pub(super) fn is_toc(instr: &str) -> bool {
-    instr.split_whitespace().next().is_some_and(|k| k.eq_ignore_ascii_case("TOC"))
+    instr
+        .split_whitespace()
+        .next()
+        .is_some_and(|k| k.eq_ignore_ascii_case("TOC"))
 }
 
 /// The actual matching end must also be the end the styled writer would choose: at the end
 /// of the last contiguous TOC entry, with no section break or trailing content outside it.
 fn toc_range_end(body: &Blocks, start: usize) -> Option<usize> {
-    let entry =
-        |p: &ew_doc::Paragraph| p.section.is_none() && p.props.style.as_deref().is_some_and(|s| s.starts_with("TOC") && s != "TOCHeading");
+    let entry = |p: &ew_doc::Paragraph| {
+        p.section.is_none()
+            && p.props
+                .style
+                .as_deref()
+                .is_some_and(|s| s.starts_with("TOC") && s != "TOCHeading")
+    };
     let mut depth = 0_usize;
     for (i, b) in body.iter().enumerate().skip(start) {
         let p = b.as_para().filter(|p| entry(p))?;
@@ -156,8 +195,11 @@ fn toc_range_end(body: &Blocks, start: usize) -> Option<usize> {
                 InlineObject::FieldEnd => {
                     depth = depth.checked_sub(1)?;
                     if depth == 0 {
-                        let following_entry = body.get(i + 1).and_then(|b| b.as_para()).is_some_and(entry);
-                        return (off.checked_add(OBJ.len_utf8()) == Some(p.len()) && !following_entry).then_some(i);
+                        let following_entry =
+                            body.get(i + 1).and_then(|b| b.as_para()).is_some_and(entry);
+                        return (off.checked_add(OBJ.len_utf8()) == Some(p.len())
+                            && !following_entry)
+                            .then_some(i);
                     }
                 }
                 _ => {}

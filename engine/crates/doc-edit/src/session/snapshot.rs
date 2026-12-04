@@ -15,6 +15,7 @@ impl Session {
         self.bib_style = doc_bib_style(&doc);
         self.view.opens(&doc);
         self.doc = doc;
+        self.attach_live();
         self.doc.ensure_nonempty();
         self.password = None;
         self.file_name = None;
@@ -87,6 +88,8 @@ impl Session {
             page_hint: _,
             registry: _,
             author: _,
+            // The person's AutoCaption rules: the app's, shared by every open document.
+            auto_captions: _,
             initials: _,
             painter: _,
             status: _,
@@ -122,6 +125,12 @@ impl Session {
             versions: _,
             building_blocks: _,
             autosave: _,
+            // The session's co-editing mode and role, like `autosave`: not an edit to the document.
+            live: _,
+            id_source: _,
+            ids_needed: _,
+            read_only: _,
+            repair_due: _,
             bib_style: _,
             merge: _,
             ui_requests: _,
@@ -135,6 +144,8 @@ impl Session {
             untitled_count: _,
             // Only while one assistant call runs.
             track_as: _,
+            // Only while one command runs.
+            in_step: _,
             ime_body_epoch,
             // The IME revision and its caret token are process-global evidence, not document
             // state: a rollback must not reuse a revision.
@@ -149,9 +160,9 @@ impl Session {
             prefs: _,
             system_region: _,
             #[cfg(not(target_arch = "wasm32"))]
-            keymap: _,
+                keymap: _,
             #[cfg(not(target_arch = "wasm32"))]
-            ribbon: _,
+                ribbon: _,
             // A preference for new documents, like `prefs`: not part of this document.
             editing_lang: _,
             // Equation editing mode, like `view`: not part of the document or its history.
@@ -175,7 +186,11 @@ impl Session {
             edit_marks: _,
             go_back_step: _,
         } = self;
-        let head = if history.len() + SNAPSHOT_HEAD > MAX_UNDO { history.iter().take(SNAPSHOT_HEAD).cloned().collect() } else { Vec::new() };
+        let head = if history.len() + SNAPSHOT_HEAD > MAX_UNDO {
+            history.iter().take(SNAPSHOT_HEAD).cloned().collect()
+        } else {
+            Vec::new()
+        };
         EditSnapshot {
             doc: doc.clone(),
             sel: sel.clone(),
@@ -243,17 +258,25 @@ impl Session {
         if let Some(m) = self.multi.as_mut().filter(|m| m.sel == before) {
             m.sel = self.sel.clone();
             let doc = &self.doc;
-            let clamp = |r: &Selection| Selection { anchor: doc.clamp(&r.anchor), focus: doc.clamp(&r.focus) };
+            let clamp = |r: &Selection| Selection {
+                anchor: doc.clamp(&r.anchor),
+                focus: doc.clamp(&r.focus),
+            };
             if m.others.iter().any(|r| clamp(r) != *r) {
                 m.others = std::sync::Arc::new(m.others.iter().map(clamp).collect());
             }
         }
         // The equation being edited must still be there (undo, edits elsewhere).
         if let Some(m) = &self.math {
-            let eq = self.doc.para_at(&m.at).and_then(|p| match p.object_at(m.at.off) {
-                Some(ew_doc::InlineObject::Equation { math, .. }) => Some(ew_doc::math_edit::clamp(&math.nodes, &m.pos)),
-                _ => None,
-            });
+            let eq = self
+                .doc
+                .para_at(&m.at)
+                .and_then(|p| match p.object_at(m.at.off) {
+                    Some(ew_doc::InlineObject::Equation { math, .. }) => {
+                        Some(ew_doc::math_edit::clamp(&math.nodes, &m.pos))
+                    }
+                    _ => None,
+                });
             match eq {
                 Some(pos) => {
                     if let Some(m) = self.math.as_mut() {
@@ -269,7 +292,13 @@ impl Session {
     /// Restrict Editing refuses outright. `None` when it can run (or doesn't exist).
     pub fn why_disabled(&self, id: &str) -> Option<&'static str> {
         let spec = self.registry.get(id)?;
-        (spec.enabled)(self).or_else(|| if spec.mutates { crate::cmd::protect::greyed_out(self, id, || self.protect_facts()) } else { None })
+        (spec.enabled)(self).or_else(|| {
+            if spec.mutates {
+                crate::cmd::protect::greyed_out(self, id, || self.protect_facts())
+            } else {
+                None
+            }
+        })
     }
 
     /// Put the revision back to `rev` after a command that changed nothing or failed. What the
@@ -285,10 +314,18 @@ impl Session {
                 *slot = None;
             }
         }
-        if self.find.highlights.as_ref().is_some_and(|(r, ..)| *r != rev) {
+        if self
+            .find
+            .highlights
+            .as_ref()
+            .is_some_and(|(r, ..)| *r != rev)
+        {
             self.find.highlights = None;
         }
-        let facts = self.protect_facts.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let facts = self
+            .protect_facts
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if facts.as_ref().is_some_and(|((_, r, _), _)| *r != rev) {
             *facts = None;
         }
@@ -297,7 +334,10 @@ impl Session {
     /// [`crate::cmd::protect::Facts`] for the document as it is now, cached per revision.
     fn protect_facts(&self) -> crate::cmd::protect::Facts {
         let key = (self.document_id, self.rev, self.author.clone());
-        let mut cache = self.protect_facts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut cache = self
+            .protect_facts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some((k, f)) = cache.as_ref()
             && *k == key
         {

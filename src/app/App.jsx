@@ -33,6 +33,8 @@ import { Dictation } from './dictation/Dictation.jsx';
 import { Setup } from './setup/Setup.jsx';
 import { SuggestionCards } from '../suggest/Review.jsx';
 import { Backstage, openBackstage } from '../document/ribbon/Backstage.jsx';
+import { OpenPasswordDialog } from '../document/wp/backstage/EncryptPasswordDialog.jsx';
+import { FocusIsland } from '../document/wp/views/FocusIsland.jsx';
 import { iconOf as wordIcon } from '../document/ribbon/icons.jsx';
 import * as WORD_SPEC from '../document/ribbon/spec.mjs';
 import { FontBox, SizeBox } from '../document/Ribbon.jsx';
@@ -71,27 +73,33 @@ function usePageLeft(board) {
   useLayoutEffect(() => {
     if (!board) return setLeft(null);
     const area = document.querySelector('main > div');
-    const scroller = document.getElementById('editor-area');
-    const pageOf = () => board.dom?.closest?.('.page') ?? scroller?.querySelector('.page');
+    const scroller = board.dom?.closest?.('[data-viewport]') ?? document.getElementById('editor-area');
+    const pageOf = () => board.dom?.closest?.('[data-surface], .page') ?? scroller?.querySelector('[data-surface], .page');
     let raf = 0;
     const measure = () => {
       cancelAnimationFrame(raf);
       raf = requestAnimationFrame(() => {
         if (afterSlide(measure)) return;
         const page = pageOf();
-        const at = area.getBoundingClientRect().left;
-        setLeft(page ? { page: page.getBoundingClientRect().left - at, inset: Math.max(0, viewportRect().left - at) } : null);
+        const ar = area.getBoundingClientRect();
+        const vr = viewportRect();
+        setLeft(page ? { page: page.getBoundingClientRect().left - ar.left, inset: Math.max(0, vr.left - ar.left), top: Math.max(0, vr.top - ar.top) } : null);
       });
     };
     measure();
     const ro = new ResizeObserver(measure);
-    for (const el of [area, scroller, pageOf()]) if (el) ro.observe(el);
+    const page = pageOf();
+    const plane = page?.closest?.('[data-plane="world"]');
+    for (const el of [area, scroller, page]) if (el) ro.observe(el);
+    const mo = new MutationObserver(measure);
+    for (const el of [page, plane]) if (el) mo.observe(el, { attributes: true, attributeFilter: ['style'] });
     scroller?.addEventListener('scroll', measure, { passive: true });
     addEventListener('zoompreview', measure);
     addEventListener('viewportinset', measure);
     return () => {
       cancelAnimationFrame(raf);
       ro.disconnect();
+      mo.disconnect();
       scroller?.removeEventListener('scroll', measure);
       removeEventListener('zoompreview', measure);
       removeEventListener('viewportinset', measure);
@@ -143,13 +151,13 @@ function Rail({ ui }) {
   if (!(can('view.editor', ui) || flows) || (isDocument && !board) || boardHud === 'document') return null;
   if (dock) {
     return (
-      <div data-rail-dock={beside ? 'page' : 'edge'} className="pointer-events-none absolute inset-y-0 left-0"
-        style={{ width: beside ? dock.page : dock.inset + RAIL_ROOM, transition: glide ? `width ${motion('islands')}ms ease-out` : undefined }}>
-        <BoardRail end layers={dock.page - dock.inset >= LAYERS_ROOM ? 'before' : 'after'} className="max-h-[calc(100%-8rem)] pointer-events-auto" />
+      <div data-rail-dock={beside ? 'page' : 'edge'} className="pointer-events-none absolute bottom-0 left-0"
+        style={{ top: dock.top, width: beside ? dock.page : dock.inset + RAIL_ROOM, transition: glide ? `width ${motion('islands')}ms ease-out` : undefined }}>
+        <BoardRail end layers={dock.page - dock.inset >= LAYERS_ROOM ? 'before' : 'after'} bottomGap={beside ? '0.5rem' : '4.5rem'} className="pointer-events-auto" />
       </div>
     );
   }
-  const rail = <BoardRail className={cn('max-h-[calc(100%-8rem)]', (flows || pane) && 'pointer-events-auto')} />;
+  const rail = <BoardRail bottomGap={flows ? '0.5rem' : '4.5rem'} className={cn((flows || pane) && 'pointer-events-auto')} />;
   // In the library editor (and beside a Document's left pane) the rail's positioned ancestor is the whole column: a box over
   // the board's view ([data-viewport], right of the shape panel, following its width and collapse) puts the rail at the
   // view's left edge and centres it there.
@@ -191,18 +199,19 @@ function useWordChrome() {
 
 /** The ribbon at the top of the editor column, then the belowRibbon slots (also while the ribbon is hidden). Hidden in Read
  * Mode; in Focus and full-screen mode it is drawn over the page only while the pointer is within 8 px of the column's top. */
-function WordRibbon({ titleBar }) {
+function WordRibbon() {
   // A document on a board is always print layout: Read Mode and the other views are a Document's own (bd-hud).
   const view = useStore((s) => (s.boardHud === 'document' ? 'print' : s.word.view));
   const full = useStore((s) => wordSettings(s.settings).ribbon.display === 'fullscreen');
   const developer = useStore((s) => !!wordSettings(s.settings).ribbon.developer);
   const opts = useStore((s) => wordSettings(s.settings).ribbon);
   const quick = opts.qatHidden ? NO_QAT : [...opts.qat, CUSTOMIZE_QAT];
+  const bottom = opts.layout === 'bottom';
   return (
-    <header data-word-chrome="" className="relative z-20 shrink-0">
+    <header data-word-chrome="" className={bottom ? 'min-w-0 w-full shrink-0' : 'relative z-20 min-w-0 w-full shrink-0'}>
       {view !== 'read' && (
         <Ribbon spec={SPEC} icons={wordIcon} boxes={BOXES} show={developer ? ['developer'] : []} autoHide={full || view === 'focus'}
-          qat={quick} onFile={() => openBackstage()} titleBar={titleBar} lead={titleBar && <SidebarButton side="bottom" />} />
+          qat={quick} onFile={() => openBackstage()} />
       )}
       {BELOW.map(([id, Slot]) => <Slot key={id} />)}
     </header>
@@ -219,7 +228,7 @@ function PageHold({ on }) {
     const area = document.getElementById('editor-area');
     const wrap = document.getElementById('page-wrap');
     if (!area || !wrap) return undefined;
-    const side = (s) => document.querySelector(`[data-pane-side="${s}"]`)?.offsetWidth ?? 0;
+    const side = (s) => [...document.querySelectorAll(`[data-pane-side="${s}"]:not([data-pane-floating])`)].reduce((w, el) => w + el.offsetWidth, 0);
     const hold = () => {
       if (afterSlide(hold)) return; // the sidebar's slide: once it ends (sliding.js)
       const want = on ? (side('right') - side('left')) / 2 : 0;
@@ -368,14 +377,8 @@ export function App() {
   // areaOpens: post.js), so a post in the DOM editor gets none of Word's chrome.
   const slots = useStore((s) => s.view.type === 'editor' && (s.draft?.format === 'document' || areaOpens(s)));
   const word = useWordChrome();
-  // The ribbon's tab row is the title row while the ribbon shows in place. In full-screen mode (settings.word.ribbon.display),
-  // Focus and Read Mode the title strip takes its place: without it the window controls would draw over the page and the window
-  // would have no drag region.
-  const wordView = useStore((s) => (s.boardHud === 'document' ? 'print' : s.word.view));
-  const fullRibbon = useStore((s) => wordSettings(s.settings).ribbon.display === 'fullscreen');
-  const ribbonTitle = word && !fullRibbon && wordView !== 'read' && wordView !== 'focus';
   const palette = useStore((s) => s.settings?.palette);
-  useWindowControls([dark, palette, ribbonTitle]);
+  useWindowControls([dark, palette, false]);
   return (
     <TooltipProvider delayDuration={300}>
       <div data-app-grid="" className={cn('grid h-screen grid-rows-[1fr_auto]', collapsed ? 'grid-cols-[40px_1fr]' : 'grid-cols-[290px_1fr]')}>
@@ -393,10 +396,10 @@ export function App() {
         )}
         {/* --side-w: the title row reaches left over the sidebar's empty top strip to the window's edge (app.css .titlebar), so the
             sidebar button and the tabs start there whether the sidebar shows or not */}
-        <main className="col-start-2 flex min-h-0 min-w-0 flex-col" style={{ '--side-w': collapsed ? '40px' : '290px' }}>
-          {!ribbonTitle && <TitleBar />}
-          {word && <WordRibbon titleBar={ribbonTitle} />}
-          <div className="relative flex min-h-0 flex-1 flex-col">
+        <main className="relative col-start-2 flex min-h-0 min-w-0 flex-col" style={{ '--side-w': collapsed ? '40px' : '290px' }}>
+          <TitleBar />
+          {word && <WordRibbon />}
+          <div className="relative flex min-h-0 flex-1 flex-col" style={{ anchorName: '--editor' }}>
             <div className="flex min-h-0 flex-1">
               {word && <PaneHost side="left" />}
               <EditorPage inert={!editor} />
@@ -410,6 +413,7 @@ export function App() {
             <WordMarkers on={word} />
             <PageHold on={word} />
             {slots && <ViewportSlots />}
+            {word && <FocusIsland />}
             {editor && <BoardSlot />}
             {/* §7i Background drafts: the hidden editors of the assistant's background sessions mount here (assistant/sessions.js) */}
             <div id="sessions" aria-hidden inert />
@@ -447,6 +451,7 @@ export function App() {
       {/* the tutorial's dim, light, card and pointer, over the dialogs (Tutorial.jsx) */}
       <Tutorial />
       {word && <Backstage spec={SPEC} />}
+      <OpenPasswordDialog />
       <ToolSearch />
       <AgentAsk />
       <Toasts dark={dark} />

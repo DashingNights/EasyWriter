@@ -119,8 +119,9 @@ const ALLOWED_REPEATS: &[&str] = &[
 
 /// Turkish abbreviations that end with a period and after which lower case may continue.
 const ABBREVIATIONS: &[&str] = &[
-    "vb", "vs", "vd", "bkz", "bknz", "ör", "örnek", "mad", "md", "s", "sf", "sn", "dk", "sa", "yy", "m", "km", "cm", "mm", "gr", "kg", "mg", "dr",
-    "prof", "doç", "yrd", "av", "ist", "ank", "izm", "cad", "sok", "mah", "apt", "no", "tel", "faks", "tl", "kr", "krş", "a.ş", "ltd", "şti", "t.c",
+    "vb", "vs", "vd", "bkz", "bknz", "ör", "örnek", "mad", "md", "s", "sf", "sn", "dk", "sa", "yy",
+    "m", "km", "cm", "mm", "gr", "kg", "mg", "dr", "prof", "doç", "yrd", "av", "ist", "ank", "izm",
+    "cad", "sok", "mah", "apt", "no", "tel", "faks", "tl", "kr", "krş", "a.ş", "ltd", "şti", "t.c",
     "tbmm", "meb", "möt", "mö", "ms",
 ];
 
@@ -128,7 +129,9 @@ const ABBREVIATIONS: &[&str] = &[
 const CONJUNCTIONS_NO_PRE_COMMA: &[&str] = &["ve", "veya", "yahut", "velev", "veyahut", "de", "da"];
 
 /// Conjunctions that must not be followed by a comma.
-const CONJUNCTIONS_NO_POST_COMMA: &[&str] = &["ve", "veya", "yahut", "veyahut", "hem", "ne", "ya", "gerek", "ister", "de", "da"];
+const CONJUNCTIONS_NO_POST_COMMA: &[&str] = &[
+    "ve", "veya", "yahut", "veyahut", "hem", "ne", "ya", "gerek", "ister", "de", "da",
+];
 
 /// Check grammar and punctuation in a Turkish text block.
 pub fn check(text: &str) -> Vec<Issue> {
@@ -143,7 +146,10 @@ pub fn check_with(text: &str, capital_first: bool) -> Vec<Issue> {
 
     // 1. Repeated words (`kelime kelime`)
     for pair in ws.windows(2) {
-        let (w1, w2) = match (text.get(pair[0].0..pair[0].1), text.get(pair[1].0..pair[1].1)) {
+        let (w1, w2) = match (
+            text.get(pair[0].0..pair[0].1),
+            text.get(pair[1].0..pair[1].1),
+        ) {
             (Some(a), Some(b)) => (a, b),
             _ => continue,
         };
@@ -186,7 +192,11 @@ pub fn check_with(text: &str, capital_first: bool) -> Vec<Issue> {
             }
         }
         // Double space
-        if c == ' ' && i + 1 < chars.len() && chars[i + 1].1 == ' ' && (i == 0 || chars[i - 1].1 != ' ') {
+        if c == ' '
+            && i + 1 < chars.len()
+            && chars[i + 1].1 == ' '
+            && (i == 0 || chars[i - 1].1 != ' ')
+        {
             let mut end = idx + 1;
             while end < text.len() && text.as_bytes().get(end) == Some(&b' ') {
                 end += 1;
@@ -294,7 +304,9 @@ pub fn check_with(text: &str, capital_first: bool) -> Vec<Issue> {
 /// Capitalize according to Turkish rules (`i` -> `İ`, `ı` -> `I`).
 pub fn turkish_capitalize(s: &str) -> String {
     let mut chars = s.chars();
-    let Some(first) = chars.next() else { return String::new() };
+    let Some(first) = chars.next() else {
+        return String::new();
+    };
     let first_cap = match first {
         'i' => 'İ',
         'ı' => 'I',
@@ -333,7 +345,10 @@ mod tests {
         let text = "Merhaba , dünya!";
         let issues = check(text);
         assert_eq!(issues.len(), 1);
-        assert_eq!(issues[0].message, "Noktalama işaretinden önce boşluk bırakılmaz");
+        assert_eq!(
+            issues[0].message,
+            "Noktalama işaretinden önce boşluk bırakılmaz"
+        );
     }
 
     #[test]
@@ -346,7 +361,11 @@ mod tests {
         let text2 = "Bana kalırsa bu mesele de, haklı olan taraf bizdik.";
         let issues2 = check(text2);
         assert_eq!(issues2.len(), 1);
-        assert!(issues2[0].message.contains("'de' bağlacından sonra virgül konulmaz"));
+        assert!(
+            issues2[0]
+                .message
+                .contains("'de' bağlacından sonra virgül konulmaz")
+        );
     }
 
     #[test]

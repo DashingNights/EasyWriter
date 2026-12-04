@@ -5,8 +5,10 @@ use ew_doc::edit::Fragment;
 use ew_doc::{Path, Pos, StoryRef};
 
 use super::{delete_selection, find_pattern, pos_json, sel_result};
+use crate::session::FindDirection;
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 
+mod find_format;
 mod find_objects;
 mod paste_options;
 mod shrink_move;
@@ -14,13 +16,17 @@ mod shrink_move;
 /// Undo several steps at once: the Undo button's list (#701). `count` is validated here and
 /// clamped to the undo depth, so hostile numbers never reach the stack.
 fn undo_to(s: &mut Session, v: &Value) -> CmdResult {
-    let n = p::u64(v, "count").ok_or_else(|| CmdError::Params("`count` (whole number, 1 or more) is required".into()))?;
+    let n = p::u64(v, "count")
+        .ok_or_else(|| CmdError::Params("`count` (whole number, 1 or more) is required".into()))?;
     if n == 0 {
         return Err(CmdError::Params("`count` must be 1 or more".into()));
     }
     let n = usize::try_from(n).unwrap_or(usize::MAX).min(s.undo_depth());
+    s.history_refusal()?;
     if s.step_lifts_protection(false) {
-        return Err(CmdError::Disabled("edit.undoTo: use Stop Protection to lift the document's protection".into()));
+        return Err(CmdError::Disabled(
+            "use Stop Protection to lift the document's protection".into(),
+        ));
     }
     let undone = s.undo_steps(n);
     let mut r = sel_result(s)?;
@@ -33,19 +39,28 @@ fn undo_to(s: &mut Session, v: &Value) -> CmdResult {
 
 /// Something the Spike can collect: text (it doesn't take empty cells).
 fn has_text_sel(s: &Session) -> Option<&'static str> {
-    if s.sel.is_collapsed() { Some("nothing is selected") } else { None }
+    if s.sel.is_collapsed() {
+        Some("nothing is selected")
+    } else {
+        None
+    }
 }
 
 /// Something to cut: text, or whole table cells (an empty cell's selection has no length, #1744).
 fn has_sel(s: &Session) -> Option<&'static str> {
-    if s.sel.is_collapsed() && s.cell_range().is_none() { Some("nothing is selected") } else { None }
+    if s.sel.is_collapsed() && s.cell_range().is_none() {
+        Some("nothing is selected")
+    } else {
+        None
+    }
 }
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("edit.undo", "Undo", "Quick Access Toolbar", |s, _| {
+            s.history_refusal()?;
             if s.step_lifts_protection(false) {
-                return Err(CmdError::Disabled("edit.undo: use Stop Protection to lift the document's protection".into()));
+                return Err(CmdError::Disabled("use Stop Protection to lift the document's protection".into()));
             }
             s.undo();
             sel_result(s)
@@ -61,8 +76,9 @@ pub fn specs() -> Vec<CommandSpec> {
         })
         .pure(),
         CommandSpec::new("edit.redo", "Redo", "Quick Access Toolbar", |s, _| {
+            s.history_refusal()?;
             if s.step_lifts_protection(true) {
-                return Err(CmdError::Disabled("edit.redo: use Stop Protection to lift the document's protection".into()));
+                return Err(CmdError::Disabled("use Stop Protection to lift the document's protection".into()));
             }
             s.redo();
             sel_result(s)
@@ -126,17 +142,11 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("edit.advancedFind", "Advanced Find", "Home › Editing › Find", advanced_find)
             .params(r#"{"text"?: string, …options of edit.find, "in"?: "main|selection|headers|footnotes|endnotes|comments|textBoxes" (edit.findInPlaces), "highlight"?: bool, "select"?: bool (Find In: every match becomes a range of the selection)} → {count, matches, highlight, comment?, inComment?}"#)
             .pure(),
-        CommandSpec::new("edit.findNext", "Find Next", "Home › Editing › Find", |s, v| {
-            read_opts(s, v);
-            step(s, 1)
-        })
+        CommandSpec::new("edit.findNext", "Find Next", "Home › Editing › Find", |s, v| find_step(s, v, Way::Next))
         .key("Mod+G / F3 / Shift+F4 / Mod+PageDown")
-        .params(r#"{"text"?: string, "matchCase"?: bool, "wholeWord"?: bool, "regex"?: bool}"#)
+        .params(r#"{"text"?: string, …options of edit.find, "direction"?: "all|down|up" (Up searches back; Down and Up stop at the story's end or start), "wrap"?: bool (go on from the other end this once)} → {index, count}, or at the end {count, wrapped: false, atEnd: true}"#)
         .pure(),
-        CommandSpec::new("edit.findPrevious", "Find Previous", "Home › Editing › Find", |s, v| {
-            read_opts(s, v);
-            step(s, -1)
-        })
+        CommandSpec::new("edit.findPrevious", "Find Previous", "Home › Editing › Find", |s, v| find_step(s, v, Way::Previous))
         // Elsewhere Ctrl+Shift+G is Word Count; Ctrl+Page Up/Down browse the find results.
         .key(super::mac_or("Mod+Shift+G / Mod+PageUp", "Mod+PageUp"))
         .params(r#"{"text"?: string, "matchCase"?: bool, "wholeWord"?: bool, "regex"?: bool}"#)
@@ -158,6 +168,10 @@ pub fn specs() -> Vec<CommandSpec> {
         .pure(),
         CommandSpec::new("edit.replaceAll", "Replace All", "Home › Editing › Replace", replace_all)
             .params(r#"{"text": string, "with": string (^p ^t ^& ^c …; \\1 with wildcards; with regex also $1 ${n} ${name} $0 $$ \\1 \\n (paragraph mark) \\t), …options of edit.find}"#),
+        // Find and Replace's Format menu and No Formatting: the formatting Find looks for and Replace gives (find_format.rs).
+        CommandSpec::new("edit.findFormat", "Find Format", "Home › Editing › Replace", find_format::find_format)
+            .params(r#"{"which"?: "find|replace", "chr"?: CharProps, "para"?: ParaProps, "style"?: string (a style id), "clear"?: bool (empty the side first)} → the side's format {chr?, para?, style?, styleName?}; no args changes nothing → {find, replace}"#)
+            .pure(),
         CommandSpec::new("edit.findObjects", "Find Objects", "Navigation › Find", find_objects::find_objects)
             .params(r#"{"kind"?: "graphic|table|equation|note|comment"} → [{kind, pos, object? (graphic), note? and id (note), id (comment), block (table)}] in document order"#)
             .pure(),
@@ -280,17 +294,22 @@ fn spike(s: &mut Session, _: &Value) -> CmdResult {
     let (a, b) = s.sel.ordered();
     // Column selection collapses the selection before the command runs.
     if a == b {
-        return Err(CmdError::Disabled("edit.spike: nothing is selected".into()));
+        return Err(CmdError::Disabled("nothing is selected".into()));
     }
     let piece = s.doc.copy_range(&a, &b);
     if piece.blocks.is_empty() {
-        return Err(CmdError::Disabled("edit.spike: this selection can't be collected".into()));
+        return Err(CmdError::Disabled(
+            "this selection can't be collected".into(),
+        ));
     }
     let text = piece.clipboard_text();
     let html = ew_formats::html::export_fragment(&piece.to_document());
     delete_selection(s)?;
     super::controls::restore_placeholder(s)?;
-    s.building_blocks.entry(SPIKE.to_string()).or_default().append_piece(piece);
+    s.building_blocks
+        .entry(SPIKE.to_string())
+        .or_default()
+        .append_piece(piece, s.doc.id_source());
     let mut r = sel_result(s)?;
     r["text"] = json!(text);
     r["html"] = json!(html);
@@ -299,7 +318,11 @@ fn spike(s: &mut Session, _: &Value) -> CmdResult {
 
 /// Ctrl+Shift+F3: insert everything the Spike collected, in order, and empty it.
 fn insert_spike(s: &mut Session, _: &Value) -> CmdResult {
-    let frag = s.building_blocks.get(SPIKE).cloned().ok_or_else(|| CmdError::Disabled("edit.insertSpike: the Spike is empty".into()))?;
+    let frag = s
+        .building_blocks
+        .get(SPIKE)
+        .cloned()
+        .ok_or_else(|| CmdError::Disabled("the Spike is empty".into()))?;
     super::paste::insert(s, frag)?;
     s.building_blocks.remove(SPIKE);
     sel_result(s)
@@ -312,13 +335,13 @@ fn paste(s: &mut Session, v: &Value) -> CmdResult {
     let start = paste_options::mark(s);
     match super::paste::paste_content(s, v)? {
         super::paste::Pasted::Fragment(frag) => {
-            let kinds = paste_options::kinds(&frag);
+            let kinds = paste_options::Kinds::of_fragment(&frag);
             super::paste::insert(s, frag)?;
             paste_options::record(s, start, v, "keepSource", kinds);
         }
         super::paste::Pasted::Text(text) => {
             super::paste::insert_text(s, &text)?;
-            paste_options::record(s, start, v, "keepSource", (false, false));
+            paste_options::record(s, start, v, "keepSource", paste_options::Kinds::PLAIN);
         }
     }
     sel_result(s)
@@ -327,9 +350,16 @@ fn paste(s: &mut Session, v: &Value) -> CmdResult {
 /// Merge Formatting: the pasted text takes the destination's formatting, keeping its emphasis.
 fn paste_merge(s: &mut Session, v: &Value) -> CmdResult {
     let start = paste_options::mark(s);
-    let mut frag = super::paste::paste_fragment(s, v)?;
+    let (mut frag, rich) = match super::paste::paste_content(s, v)? {
+        super::paste::Pasted::Fragment(frag) => (frag, true),
+        super::paste::Pasted::Text(text) => (Fragment::from_text(&text), false),
+    };
     super::paste::merge_formatting(s, &mut frag);
-    let kinds = paste_options::kinds(&frag);
+    let kinds = if rich {
+        paste_options::Kinds::of_fragment(&frag)
+    } else {
+        paste_options::Kinds::of_plain_fragment(&frag)
+    };
     super::paste::insert(s, frag)?;
     paste_options::record(s, start, v, "merge", kinds);
     sel_result(s)
@@ -357,7 +387,10 @@ pub struct ClipItem {
 impl ClipItem {
     /// One line of the item's text for a list: whitespace runs become one space, objects drop out.
     pub fn preview(&self) -> String {
-        let words = self.text.split(|c: char| c.is_whitespace() || c == ew_doc::para::OBJ).filter(|w| !w.is_empty());
+        let words = self
+            .text
+            .split(|c: char| c.is_whitespace() || c == ew_doc::para::OBJ)
+            .filter(|w| !w.is_empty());
         let mut out = String::new();
         let mut n = 0;
         for w in words {
@@ -400,18 +433,39 @@ impl ClipHistory {
 
     pub(crate) fn push(&mut self, f: &Fragment, text: &str) {
         // Text plus per-paragraph overhead; pictures are references into the document.
-        let paras = text.matches('\n').count().saturating_add(f.blocks.len()).saturating_add(f.parts.len()).saturating_add(1);
-        let bytes = text.len().saturating_mul(2).saturating_add(paras.saturating_mul(256));
+        let paras = text
+            .matches('\n')
+            .count()
+            .saturating_add(f.blocks.len())
+            .saturating_add(f.parts.len())
+            .saturating_add(1);
+        let bytes = text
+            .len()
+            .saturating_mul(2)
+            .saturating_add(paras.saturating_mul(256));
         if bytes > CLIP_ITEM_BYTES || f.blocks.is_empty() {
             return;
         }
         // Copying the same thing again doesn't add a second item.
-        if self.items.first().is_some_and(|i| i.text == text && i.fragment == *f) {
+        if self
+            .items
+            .first()
+            .is_some_and(|i| i.text == text && i.fragment == *f)
+        {
             return;
         }
-        self.items.insert(0, ClipItem { fragment: f.clone(), text: text.to_string(), bytes });
+        self.items.insert(
+            0,
+            ClipItem {
+                fragment: f.clone(),
+                text: text.to_string(),
+                bytes,
+            },
+        );
         self.items.truncate(CLIP_MAX_ITEMS);
-        while self.items.len() > 1 && self.items.iter().map(|i| i.bytes).sum::<usize>() > CLIP_TOTAL_BYTES {
+        while self.items.len() > 1
+            && self.items.iter().map(|i| i.bytes).sum::<usize>() > CLIP_TOTAL_BYTES
+        {
             self.items.pop();
         }
     }
@@ -436,15 +490,25 @@ impl ClipHistory {
 }
 
 fn has_clips(s: &Session) -> Option<&'static str> {
-    if s.clip_history.is_empty() { Some("the Clipboard pane is empty") } else { None }
+    if s.clip_history.is_empty() {
+        Some("the Clipboard pane is empty")
+    } else {
+        None
+    }
 }
 
 fn clip_index(s: &Session, v: &Value) -> Result<usize, CmdError> {
-    let i = p::u64(v, "index").ok_or_else(|| CmdError::Params("`index` (number, 0 = newest) is required".into()))?;
+    let i = p::u64(v, "index")
+        .ok_or_else(|| CmdError::Params("`index` (number, 0 = newest) is required".into()))?;
     usize::try_from(i)
         .ok()
         .filter(|i| *i < s.clip_history.len())
-        .ok_or_else(|| CmdError::Params(format!("no clipboard item {i} (there are {})", s.clip_history.len())))
+        .ok_or_else(|| {
+            CmdError::Params(format!(
+                "no clipboard item {i} (there are {})",
+                s.clip_history.len()
+            ))
+        })
 }
 
 /// Paste a collected item through the normal paste path. The clipboard itself stays as it was.
@@ -457,13 +521,24 @@ fn paste_clip(s: &mut Session, f: Fragment) -> CmdResult {
 
 fn paste_clip_item(s: &mut Session, v: &Value) -> CmdResult {
     let i = clip_index(s, v)?;
-    let f = s.clip_history.items.get(i).map(|x| x.fragment.clone()).ok_or_else(|| CmdError::Params("no such clipboard item".into()))?;
+    let f = s
+        .clip_history
+        .items
+        .get(i)
+        .map(|x| x.fragment.clone())
+        .ok_or_else(|| CmdError::Params("no such clipboard item".into()))?;
     paste_clip(s, f)
 }
 
 /// Every collected item, in the order they were copied (one undo step).
 fn paste_all_clips(s: &mut Session, _: &Value) -> CmdResult {
-    let all: Vec<Fragment> = s.clip_history.items.iter().rev().map(|x| x.fragment.clone()).collect();
+    let all: Vec<Fragment> = s
+        .clip_history
+        .items
+        .iter()
+        .rev()
+        .map(|x| x.fragment.clone())
+        .collect();
     let mut r = sel_result(s)?;
     for f in all {
         r = paste_clip(s, f)?;
@@ -474,14 +549,18 @@ fn paste_all_clips(s: &mut Session, _: &Value) -> CmdResult {
 fn paste_text(s: &mut Session, v: &Value) -> CmdResult {
     let text = match p::str(v, "text") {
         Some(t) => t.to_string(),
-        None => s.clipboard.as_ref().map(Fragment::plain_text).unwrap_or_default(),
+        None => s
+            .clipboard
+            .as_ref()
+            .map(Fragment::plain_text)
+            .unwrap_or_default(),
     };
     if text.is_empty() {
         return Err(CmdError::Failed("the clipboard is empty".into()));
     }
     let start = paste_options::mark(s);
     super::paste_text(s, &text.replace("\r\n", "\r").replace('\n', "\r"))?;
-    paste_options::record(s, start, v, "text", (false, false));
+    paste_options::record(s, start, v, "text", paste_options::Kinds::PLAIN);
     sel_result(s)
 }
 
@@ -514,8 +593,15 @@ pub(crate) fn search(s: &Session, story: StoryRef) -> Result<Vec<(Pos, Pos)>, Cm
 /// [`search`] in the paragraphs from `span`'s first to its last only (those a view shows), or in the whole story without one.
 /// A pattern that can match a paragraph mark (`^p`) searches the whole story still: its match can start or end outside the
 /// span while part of it shows, and Word highlights that part.
-pub(crate) fn search_in(s: &Session, story: StoryRef, span: Option<(&Pos, &Pos)>) -> Result<Vec<(Pos, Pos)>, CmdError> {
-    Ok(search_full(s, story, false, span)?.into_iter().map(|f| (f.a, f.b)).collect())
+pub(crate) fn search_in(
+    s: &Session,
+    story: StoryRef,
+    span: Option<(&Pos, &Pos)>,
+) -> Result<Vec<(Pos, Pos)>, CmdError> {
+    Ok(search_full(s, story, false, span)?
+        .into_iter()
+        .map(|f| (f.a, f.b))
+        .collect())
 }
 
 /// Whether the find state's pattern can match a paragraph mark (`^p`): [`search_in`] then reads the whole story, whatever span
@@ -541,11 +627,22 @@ fn find_opts(f: &crate::session::FindState) -> find_pattern::Opts {
 /// [`search`], with the Replace with text of each match when `with_rep` (special codes, `^&`,
 /// wildcard groups). A pattern that can match a paragraph mark (`^p`) reads runs of sibling
 /// paragraphs as one text with a mark between them; otherwise each paragraph is read alone. `span`: as [`search_in`] takes it.
-pub(crate) fn search_full(s: &Session, story: StoryRef, with_rep: bool, span: Option<(&Pos, &Pos)>) -> Result<Vec<Found>, CmdError> {
-    use regex_automata::{Input, meta, util::syntax};
+pub(crate) fn search_full(
+    s: &Session,
+    story: StoryRef,
+    with_rep: bool,
+    span: Option<(&Pos, &Pos)>,
+) -> Result<Vec<Found>, CmdError> {
+    use regex_automata::util::syntax;
+    use regex_automata::{Input, meta};
     let f = &s.find;
+    let formatted = !f.format.is_empty();
     if f.query.is_empty() {
-        return Ok(Vec::new());
+        return Ok(if formatted {
+            format_only(s, story, with_rep, span)
+        } else {
+            Vec::new()
+        });
     }
     let opts = find_opts(f);
     let c = find_pattern::compile(&f.query, &opts).map_err(CmdError::Params)?;
@@ -555,7 +652,10 @@ pub(crate) fn search_full(s: &Session, story: StoryRef, with_rep: bool, span: Op
         .build(&c.pattern)
         .map_err(|e| CmdError::Params(format!("bad pattern: {e}")))?;
     let pieces = with_rep.then(|| {
-        let index = |name: &str| re.group_info().to_index(regex_automata::PatternID::ZERO, name);
+        let index = |name: &str| {
+            re.group_info()
+                .to_index(regex_automata::PatternID::ZERO, name)
+        };
         find_pattern::resolve_names(find_pattern::parse_replace(&f.replace, &opts), &index)
     });
     let paths = match span {
@@ -565,8 +665,12 @@ pub(crate) fn search_full(s: &Session, story: StoryRef, with_rep: bool, span: Op
     // Paragraphs read as one text: consecutive siblings when the pattern spans paragraphs.
     let mut chunks: Vec<std::ops::Range<usize>> = Vec::new();
     for i in 0..paths.len() {
-        let joins =
-            c.spans_paras && i > 0 && paths.get(i - 1).zip(paths.get(i)).is_some_and(|(x, y)| x.parent() == y.parent() && x.last() + 1 == y.last());
+        let joins = c.spans_paras
+            && i > 0
+            && paths
+                .get(i - 1)
+                .zip(paths.get(i))
+                .is_some_and(|(x, y)| x.parent() == y.parent() && x.last() + 1 == y.last());
         match chunks.last_mut() {
             Some(r) if joins => r.end = i + 1,
             _ => chunks.push(i..i + 1),
@@ -587,7 +691,9 @@ pub(crate) fn search_full(s: &Session, story: StoryRef, with_rep: bool, span: Op
             };
             let mut expect = 0;
             for (r, ch) in p.run_ranges() {
-                let Some(t) = p.text.get(r.clone()).filter(|_| ch.del.is_none()) else { continue };
+                let Some(t) = p.text.get(r.clone()).filter(|_| ch.del.is_none()) else {
+                    continue;
+                };
                 if t.is_empty() {
                     continue;
                 }
@@ -595,8 +701,16 @@ pub(crate) fn search_full(s: &Session, story: StoryRef, with_rep: bool, span: Op
                     cuts.push(hay.len());
                 }
                 match segs.last_mut() {
-                    Some(sg) if !sg.mark && sg.para == i && sg.raw + sg.len == r.start => sg.len += t.len(),
-                    _ => segs.push(Seg { hay: hay.len(), para: i, raw: r.start, len: t.len(), mark: false }),
+                    Some(sg) if !sg.mark && sg.para == i && sg.raw + sg.len == r.start => {
+                        sg.len += t.len()
+                    }
+                    _ => segs.push(Seg {
+                        hay: hay.len(),
+                        para: i,
+                        raw: r.start,
+                        len: t.len(),
+                        mark: false,
+                    }),
                 }
                 hay.push_str(t);
                 expect = r.end;
@@ -605,21 +719,45 @@ pub(crate) fn search_full(s: &Session, story: StoryRef, with_rep: bool, span: Op
                 if expect != p.text.len() {
                     cuts.push(hay.len());
                 }
-                segs.push(Seg { hay: hay.len(), para: i, raw: p.text.len(), len: 1, mark: true });
-                hay.push(if p.section.is_some() { find_pattern::SECT_MARK } else { find_pattern::PARA_MARK });
+                segs.push(Seg {
+                    hay: hay.len(),
+                    para: i,
+                    raw: p.text.len(),
+                    len: 1,
+                    mark: true,
+                });
+                hay.push(if p.section.is_some() {
+                    find_pattern::SECT_MARK
+                } else {
+                    find_pattern::PARA_MARK
+                });
             }
         }
         let pos_of = |x: usize, end: bool| -> Option<Pos> {
-            let k = segs.partition_point(|sg| if end { sg.hay + sg.len < x } else { sg.hay + sg.len <= x });
+            let k = segs.partition_point(|sg| {
+                if end {
+                    sg.hay + sg.len < x
+                } else {
+                    sg.hay + sg.len <= x
+                }
+            });
             let sg = segs.get(k)?;
             if (end && sg.hay >= x) || (!end && sg.hay > x) {
                 return None;
             }
             if sg.mark && x > sg.hay {
                 let path = paths.get(sg.para)?;
-                return Some(Pos { story, path: path.with_last(path.last() + 1), off: 0 });
+                return Some(Pos {
+                    story,
+                    path: path.with_last(path.last() + 1),
+                    off: 0,
+                });
             }
-            Some(Pos { story, path: paths.get(sg.para)?.clone(), off: sg.raw + (x - sg.hay) })
+            Some(Pos {
+                story,
+                path: paths.get(sg.para)?.clone(),
+                off: sg.raw + (x - sg.hay),
+            })
         };
         cuts.push(hay.len());
         let mut from = 0;
@@ -634,7 +772,9 @@ pub(crate) fn search_full(s: &Session, story: StoryRef, with_rep: bool, span: Op
                 let Some(m) = caps.get_match() else { break };
                 // Step past an empty match so the search moves on.
                 let next = if m.is_empty() {
-                    hay.get(m.end()..).and_then(|t| t.chars().next()).map_or(m.end() + 1, |c| m.end() + c.len_utf8())
+                    hay.get(m.end()..)
+                        .and_then(|t| t.chars().next())
+                        .map_or(m.end() + 1, |c| m.end() + c.len_utf8())
                 } else {
                     m.end()
                 };
@@ -645,10 +785,24 @@ pub(crate) fn search_full(s: &Session, story: StoryRef, with_rep: bool, span: Op
                 if m.is_empty() {
                     continue;
                 }
-                let (Some(a), Some(b)) = (pos_of(m.start(), false), pos_of(m.end(), true)) else { continue };
+                let (Some(a), Some(b)) = (pos_of(m.start(), false), pos_of(m.end(), true)) else {
+                    continue;
+                };
+                if formatted && !find_format::range_meets(s, &a, &b) {
+                    continue;
+                }
                 let rep = pieces.as_ref().map(|pc| {
-                    let group = |n: usize| caps.get_group(n).and_then(|g| hay.get(g.range())).map(str::to_string);
-                    find_pattern::expand(pc, hay.get(m.range()).unwrap_or(""), &group, &s.clipboard_text)
+                    let group = |n: usize| {
+                        caps.get_group(n)
+                            .and_then(|g| hay.get(g.range()))
+                            .map(str::to_string)
+                    };
+                    find_pattern::expand(
+                        pc,
+                        hay.get(m.range()).unwrap_or(""),
+                        &group,
+                        &s.clipboard_text,
+                    )
                 });
                 out.push(Found { a, b, rep });
                 if out.len() >= 100_000 {
@@ -660,9 +814,51 @@ pub(crate) fn search_full(s: &Session, story: StoryRef, with_rep: bool, span: Op
     Ok(out)
 }
 
-fn read_opts(s: &mut Session, v: &Value) {
+/// [`search_full`] with a format and no Find what text: each stretch of text with the format ([`find_format::stretches`]), with the
+/// Replace with text of each when `with_rep` (`^&` is the stretch's text).
+fn format_only(
+    s: &Session,
+    story: StoryRef,
+    with_rep: bool,
+    span: Option<(&Pos, &Pos)>,
+) -> Vec<Found> {
+    let paths = match span {
+        Some((a, b)) if a.story == story => s.doc.paths_between(a, b),
+        _ => s.doc.para_paths(story),
+    };
+    let opts = find_opts(&s.find);
+    let pieces = with_rep.then(|| {
+        find_pattern::resolve_names(find_pattern::parse_replace(&s.find.replace, &opts), &|_| {
+            None
+        })
+    });
+    find_format::stretches(s, story, &paths)
+        .into_iter()
+        .map(|(a, b)| {
+            let rep = pieces.as_ref().map(|pc| {
+                let found = s.doc.copy_range(&a, &b).plain_text();
+                find_pattern::expand(pc, &found, &|_| None, &s.clipboard_text)
+            });
+            Found { a, b, rep }
+        })
+        .collect()
+}
+
+fn read_opts(s: &mut Session, v: &Value) -> Result<(), CmdError> {
     // A new search changes what Reading Highlight marks.
     s.find.highlights = None;
+    if let Some(d) = p::str(v, "direction") {
+        s.find.direction = match d {
+            "all" => FindDirection::All,
+            "down" => FindDirection::Down,
+            "up" => FindDirection::Up,
+            other => {
+                return Err(CmdError::Params(format!(
+                    "`direction` is all, down or up, not `{other}`"
+                )));
+            }
+        };
+    }
     if let Some(t) = p::str(v, "text") {
         s.find.query = t.to_string();
     }
@@ -696,10 +892,11 @@ fn read_opts(s: &mut Session, v: &Value) {
     if let Some(t) = p::str(v, "with") {
         s.find.replace = t.to_string();
     }
+    Ok(())
 }
 
 fn find(s: &mut Session, v: &Value) -> CmdResult {
-    read_opts(s, v);
+    read_opts(s, v)?;
     if p::str(v, "text").is_none() {
         // Word's Ctrl+F: the Navigation pane with its search box ready to type in (#712); the
         // Find and Replace dialog is Advanced Find.
@@ -711,10 +908,18 @@ fn find(s: &mut Session, v: &Value) -> CmdResult {
     s.find.results = search(s, story)?;
     // Select the first match after the caret.
     let caret = s.sel.focus.clone();
-    let idx = s.find.results.iter().position(|(a, _)| *a >= caret).unwrap_or(0);
+    let idx = s
+        .find
+        .results
+        .iter()
+        .position(|(a, _)| *a >= caret)
+        .unwrap_or(0);
     s.find.current = idx;
     if let Some((a, b)) = s.find.results.get(idx).cloned() {
-        s.sel = Selection { anchor: a, focus: b };
+        s.sel = Selection {
+            anchor: a,
+            focus: b,
+        };
     }
     // EasyWriter: the Navigation pane's Results tab shows each match in its words (`snippets`).
     let snippets = p::bool(v, "snippets") == Some(true);
@@ -733,10 +938,18 @@ fn find(s: &mut Session, v: &Value) -> CmdResult {
 /// The words around a match at bytes `a..b` of `text`: {before, term, after}, about 40 characters each side.
 fn snippet(text: &str, a: usize, b: usize) -> Value {
     let clean = |t: &str| t.replace('\u{FFFC}', "").replace(['\n', '\t'], " ");
-    let at = |i: usize| (0..=i.min(text.len())).rev().find(|j| text.is_char_boundary(*j)).unwrap_or(0);
+    let at = |i: usize| {
+        (0..=i.min(text.len()))
+            .rev()
+            .find(|j| text.is_char_boundary(*j))
+            .unwrap_or(0)
+    };
     let (a, b) = (at(a), at(b.max(a)));
     let from = text[..a].char_indices().rev().nth(39).map_or(0, |(i, _)| i);
-    let to = text[b..].char_indices().nth(40).map_or(text.len(), |(i, _)| b + i);
+    let to = text[b..]
+        .char_indices()
+        .nth(40)
+        .map_or(text.len(), |(i, _)| b + i);
     json!({"before": clean(&text[from..a]), "term": clean(&text[a..b]), "after": clean(&text[b..to])})
 }
 
@@ -744,7 +957,7 @@ fn snippet(text: &str, a: usize, b: usize) -> Value {
 /// or the selection (`edit.find` selects the first match). A find bar refreshing its count while the user types runs this, so
 /// nothing there moves the text out from under a keystroke or an input method.
 fn find_count(s: &mut Session, v: &Value) -> CmdResult {
-    read_opts(s, v);
+    read_opts(s, v)?;
     let story = s.sel.focus.story;
     let found = search(s, story)?;
     let count = found.len();
@@ -758,7 +971,7 @@ fn advanced_find(s: &mut Session, v: &Value) -> CmdResult {
         s.push_ui_request(json!({"open": "find"}));
         return Ok(json!({"count": s.find.results.len()}));
     }
-    read_opts(s, v);
+    read_opts(s, v)?;
     if let Some(h) = p::bool(v, "highlight") {
         s.find.highlight = h;
         s.find.highlights = None;
@@ -767,69 +980,146 @@ fn advanced_find(s: &mut Session, v: &Value) -> CmdResult {
     super::multi::find_in(s, v)
 }
 
-fn step(s: &mut Session, dir: i64) -> CmdResult {
+/// Which command asked for the next match: Find Next follows the Search direction, Find Previous always searches back.
+#[derive(Clone, Copy)]
+enum Way {
+    Next,
+    Previous,
+}
+
+/// `edit.findNext` and `edit.findPrevious`: the search options, then the next match the way `way` and the direction say. Down and
+/// Up stop at the story's end or start, unless `wrap` asks to go on from the other end this once.
+fn find_step(s: &mut Session, v: &Value, way: Way) -> CmdResult {
+    read_opts(s, v)?;
+    let wrap = s.find.direction == FindDirection::All || p::bool(v, "wrap") == Some(true);
+    let back = matches!(way, Way::Previous) || s.find.direction == FindDirection::Up;
+    step(s, if back { Dir::Back } else { Dir::Forward }, wrap)
+}
+
+/// Which way a search goes from the selection.
+#[derive(Clone, Copy, PartialEq)]
+enum Dir {
+    Forward,
+    Back,
+}
+
+/// Selects the next match from the selection the way `dir` says. Past the last one it goes on from the story's other end when
+/// `wrap`, else it leaves the selection as it is and answers `atEnd`, as Word's Down and Up stop (format.json "directions").
+fn step(s: &mut Session, dir: Dir, wrap: bool) -> CmdResult {
     let story = s.sel.focus.story;
     s.find.results = search(s, story)?;
     let n = s.find.results.len();
     if n == 0 {
         return Err(CmdError::Failed("no matches".into()));
     }
-    let caret = if dir > 0 { s.sel.ordered().1 } else { s.sel.ordered().0 };
-    let idx = if dir > 0 {
-        s.find.results.iter().position(|(a, _)| *a >= caret).unwrap_or(0)
-    } else {
-        s.find.results.iter().rposition(|(_, b)| *b <= caret).unwrap_or(n - 1)
+    let (start, end) = s.sel.ordered();
+    let next = match dir {
+        Dir::Forward => s.find.results.iter().position(|(a, _)| *a >= end),
+        Dir::Back => s.find.results.iter().rposition(|(_, b)| *b <= start),
+    };
+    let idx = match next {
+        Some(idx) => idx,
+        None if wrap => match dir {
+            Dir::Forward => 0,
+            Dir::Back => n - 1,
+        },
+        None => return Ok(json!({"count": n, "wrapped": false, "atEnd": true})),
     };
     s.find.current = idx;
     if let Some((a, b)) = s.find.results.get(idx).cloned() {
-        s.sel = Selection { anchor: a, focus: b };
+        s.sel = Selection {
+            anchor: a,
+            focus: b,
+        };
     }
     Ok(json!({"index": idx, "count": n}))
 }
 
-/// Replace needs something to look for: the `text` given, or the last search's (Find then Replace
-/// with just a `with`). Neither is a call that would silently replace nothing (a misspelt `text`).
+/// Replace needs something to look for: the `text` given, the last search's (Find then Replace with just a `with`), or a format
+/// to find. None is a call that would silently replace nothing (a misspelt `text`).
 fn need_query(s: &Session, v: &Value) -> Result<(), CmdError> {
-    if p::str(v, "text").is_none() && s.find.query.is_empty() {
+    if p::str(v, "text").is_none() && s.find.query.is_empty() && s.find.format.is_empty() {
         return Err(CmdError::Params("`text` (string) is required".into()));
     }
     Ok(())
 }
 
+/// Whether Replace keeps the found text and only formats it: an empty Replace with and a format to give, as Word does
+/// (format.json "cat-empty-bold").
+fn formats_only(s: &Session, with: &str) -> bool {
+    with.is_empty() && !s.find.replace_format.is_empty()
+}
+
 fn replace(s: &mut Session, v: &Value) -> CmdResult {
     need_query(s, v)?;
-    read_opts(s, v);
+    read_opts(s, v)?;
     let story = s.sel.focus.story;
     let results = search_full(s, story, true, None)?;
     let (a, b) = s.sel.ordered();
+    let back = s.find.direction == FindDirection::Up;
     // Replace the current match if selected, then move to the next.
     if let Some(f) = results.into_iter().find(|f| f.a == a && f.b == b) {
-        super::paste_text(s, &f.rep.unwrap_or_default())?;
+        let with = f.rep.unwrap_or_default();
+        let end = if formats_only(s, &with) {
+            b
+        } else {
+            super::paste_text(s, &with)?;
+            s.sel.focus.clone()
+        };
+        find_format::apply(s, &a, &end)?;
+        // The next search starts past the replaced text, before it when searching up, so a replacement that still matches
+        // (a format given to the found text) is not found again.
+        s.sel = Selection::caret(if back { a } else { end });
     }
-    let _ = step(s, 1);
-    Ok(json!({"remaining": search(s, story)?.len()}))
+    let moved = step(
+        s,
+        if back { Dir::Back } else { Dir::Forward },
+        s.find.direction == FindDirection::All,
+    );
+    let mut out = json!({"remaining": search(s, story)?.len()});
+    if let Ok(moved) = moved
+        && moved.get("atEnd").is_some()
+    {
+        out["atEnd"] = json!(true);
+    }
+    Ok(out)
 }
 
 /// Every match replaced, last first so earlier positions stay valid (one undo step). A `\r` in
 /// the replacement (`^p`) splits the paragraph.
 fn replace_all(s: &mut Session, v: &Value) -> CmdResult {
     need_query(s, v)?;
-    read_opts(s, v);
+    read_opts(s, v)?;
     let story = s.sel.focus.story;
     let results = search_full(s, story, true, None)?;
     let n = results.len();
     super::controls::check_deletions(s, story, results.iter().map(|f| (&f.a, &f.b)))?;
     for Found { a, b, rep } in results.into_iter().rev() {
         let with = rep.unwrap_or_default();
+        if formats_only(s, &with) {
+            find_format::apply(s, &a, &b)?;
+            continue;
+        }
         if s.doc.settings.track_changes {
             // Same path as a single replace, so the change is a reviewable revision.
-            s.sel = Selection { anchor: a, focus: b };
+            s.sel = Selection {
+                anchor: a.clone(),
+                focus: b,
+            };
             super::paste_text(s, &with)?;
+            let end = s.sel.focus.clone();
+            // ponytail: the replace format is direct formatting here, not a tracked formatting change; track it if reviewers ask.
+            find_format::apply(s, &a, &end)?;
             continue;
         }
         // Replacing a symbol gives the new text the symbol's formatting, not its own font.
-        let props = s.doc.para_at(&a).map(|p| p.props_of_char(a.off).clone().without_symbol()).unwrap_or_default();
+        let props = s
+            .doc
+            .para_at(&a)
+            .map(|p| p.props_of_char(a.off).clone().without_symbol())
+            .unwrap_or_default();
         let mut at = s.doc.delete_range(&a, &b)?;
+        let start = at.clone();
         for (k, part) in with.split(['\r', '\u{2029}']).enumerate() {
             if k > 0 {
                 at = s.doc.split_paragraph(&at)?;
@@ -838,6 +1128,8 @@ fn replace_all(s: &mut Session, v: &Value) -> CmdResult {
                 at = s.doc.insert_text(&at, part, &props)?;
             }
         }
+        // In the same undo step as the replacement, as the command is one.
+        find_format::apply(s, &start, &at)?;
     }
     s.status = format!("All done. We made {n} replacements.");
     Ok(json!({"replaced": n}))
@@ -847,7 +1139,10 @@ fn goto(s: &mut Session, v: &Value) -> CmdResult {
     // Relative pages, Go To's "+2" / "-1": from the page the caret is on.
     let by = v.get("pageBy").and_then(Value::as_i64);
     let rel = by.map(|by| {
-        let here = s.layout().caret_on(&s.sel.focus, s.page_hint).map_or(0, |c| c.page) as i64;
+        let here = s
+            .layout()
+            .caret_on(&s.sel.focus, s.page_hint)
+            .map_or(0, |c| c.page) as i64;
         (here + 1).saturating_add(by).max(1) as u64
     });
     if let Some(pg) = rel.or_else(|| p::u64(v, "page")) {
@@ -855,9 +1150,19 @@ fn goto(s: &mut Session, v: &Value) -> CmdResult {
         let idx = (pg.max(1) as usize - 1).min(l.pages.len().saturating_sub(1));
         let target = l.pages.get(idx).and_then(|page| {
             page.items.iter().find_map(|it| match it {
-                ew_doc_layout::Placed::Lines { story, path, para, l0, .. } if *story == StoryRef::Body => {
-                    para.lines.get(*l0).and_then(|ln| Some(Pos { story: *story, path: page.ids.doc_path(*story, path)?, off: ln.start }))
-                }
+                ew_doc_layout::Placed::Lines {
+                    story,
+                    path,
+                    para,
+                    l0,
+                    ..
+                } if *story == StoryRef::Body => para.lines.get(*l0).and_then(|ln| {
+                    Some(Pos {
+                        story: *story,
+                        path: page.ids.doc_path(*story, path)?,
+                        off: ln.start,
+                    })
+                }),
                 _ => None,
             })
         });
@@ -875,14 +1180,22 @@ fn goto(s: &mut Session, v: &Value) -> CmdResult {
             return sel_result(s);
         }
         // As in Word, the bookmark's text is selected (a caret for an empty bookmark).
-        let (from, to) = super::insert::bookmark_range(&s.doc, name).ok_or_else(|| CmdError::Failed(format!("no bookmark `{name}`")))?;
-        s.sel = Selection { anchor: from, focus: to };
+        let (from, to) = super::insert::bookmark_range(&s.doc, name)
+            .ok_or_else(|| CmdError::Failed(format!("no bookmark `{name}`")))?;
+        s.sel = Selection {
+            anchor: from,
+            focus: to,
+        };
         return sel_result(s);
     }
     if let Some(n) = p::u64(v, "paragraph") {
         let paths = s.doc.para_paths(StoryRef::Body);
         if let Some(path) = paths.get((n.max(1) - 1) as usize) {
-            s.sel = Selection::caret(Pos { story: StoryRef::Body, path: path.clone(), off: 0 });
+            s.sel = Selection::caret(Pos {
+                story: StoryRef::Body,
+                path: path.clone(),
+                off: 0,
+            });
         }
         return sel_result(s);
     }
@@ -893,8 +1206,16 @@ fn goto(s: &mut Session, v: &Value) -> CmdResult {
 fn painter_pick(s: &mut Session) {
     let f = s.sel.ordered().0;
     // A symbol's own font isn't formatting to paint onto text.
-    let chr = s.doc.para_at(&f).map(|p| p.props_of_char(f.off).clone().without_symbol()).unwrap_or_default();
-    let para = s.doc.para_at(&f).map(|p| p.props.clone()).unwrap_or_default();
+    let chr = s
+        .doc
+        .para_at(&f)
+        .map(|p| p.props_of_char(f.off).clone().without_symbol())
+        .unwrap_or_default();
+    let para = s
+        .doc
+        .para_at(&f)
+        .map(|p| p.props.clone())
+        .unwrap_or_default();
     s.painter = Some((chr, para, false));
 }
 
@@ -921,14 +1242,26 @@ fn painter(s: &mut Session, v: &Value) -> CmdResult {
 
 /// Apply the format painter's formatting to the selection.
 fn paste_format(s: &mut Session, _: &Value) -> CmdResult {
-    let Some((chr, para, sticky)) = s.painter.clone() else { return Err(CmdError::Failed("no formatting copied".into())) };
+    let Some((chr, para, sticky)) = s.painter.clone() else {
+        return Err(CmdError::Failed("no formatting copied".into()));
+    };
     let (a, b) = s.sel.ordered();
     if a == b {
         // No selection: apply paragraph formatting (and word formatting like Word).
         let f = s.sel.focus.clone();
         if let Some(pp) = s.doc.para_at(&f) {
             let (x, y) = pp.word_at(f.off);
-            s.doc.format_range(&Pos { off: x, ..f.clone() }, &Pos { off: y, ..f.clone() }, &|c| *c = chr.cleared().overlaid(&chr))?;
+            s.doc.format_range(
+                &Pos {
+                    off: x,
+                    ..f.clone()
+                },
+                &Pos {
+                    off: y,
+                    ..f.clone()
+                },
+                &|c| *c = chr.cleared().overlaid(&chr),
+            )?;
         }
         s.doc.format_paragraphs(&a, &b, &|p| *p = para.clone())?;
     } else {

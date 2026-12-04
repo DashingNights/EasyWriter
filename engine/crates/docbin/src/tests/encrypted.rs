@@ -6,20 +6,29 @@ use std::io::Read;
 use sha1::{Digest, Sha1};
 
 use super::{Piece, body_texts, cfb_file, text_doc};
-use crate::DocbinError;
 use crate::crypt::{F_ENCRYPTED, F_OBFUSCATED, Rc4, md5, xor_array, xor_verifier};
-use crate::{is_encrypted, read, read_with_password};
+use crate::{DocbinError, is_encrypted, read, read_with_password};
 
 const TEXT: &str = "Secret \u{20ac} plans";
 /// Where the piece table's pair lives in the FIB: `fcClx` of pair 33.
-const CLX_PAIR: usize = 0x9A + 33 * 8;
+const CLX_PAIR: usize = 0x9a + 33 * 8;
 
 fn plain() -> (Vec<u8>, Vec<u8>) {
-    let f = text_doc(&[Piece { compressed: false, text: format!("{TEXT}\r") }], &[], 0);
+    let f = text_doc(
+        &[Piece {
+            compressed: false,
+            text: format!("{TEXT}\r"),
+        }],
+        &[],
+        0,
+    );
     let mut comp = cfb::CompoundFile::open(std::io::Cursor::new(f)).unwrap();
     let mut get = |n: &str| {
         let mut v = Vec::new();
-        comp.open_stream(format!("/{n}")).unwrap().read_to_end(&mut v).unwrap();
+        comp.open_stream(format!("/{n}"))
+            .unwrap()
+            .read_to_end(&mut v)
+            .unwrap();
         v
     };
     (get("WordDocument"), get("0Table"))
@@ -61,10 +70,16 @@ fn rc4_stream(data: &mut [u8], skip: usize, key: &dyn Fn(u32) -> Vec<u8>) {
 }
 
 /// Put `header` in front of the table and set the FIB's encryption fields.
-fn assemble(mut word: Vec<u8>, table: &[u8], header: &[u8], flags: u16, lkey: u32) -> (Vec<u8>, Vec<u8>) {
-    let fl = u16::from_le_bytes([word[0x0A], word[0x0B]]) | flags;
-    put16(&mut word, 0x0A, fl);
-    put32(&mut word, 0x0E, lkey);
+fn assemble(
+    mut word: Vec<u8>,
+    table: &[u8],
+    header: &[u8],
+    flags: u16,
+    lkey: u32,
+) -> (Vec<u8>, Vec<u8>) {
+    let fl = u16::from_le_bytes([word[0x0a], word[0x0b]]) | flags;
+    put16(&mut word, 0x0a, fl);
+    put32(&mut word, 0x0e, lkey);
     let fc = u32::from_le_bytes(word[CLX_PAIR..CLX_PAIR + 4].try_into().unwrap());
     put32(&mut word, CLX_PAIR, fc + header.len() as u32);
     ([word].concat(), [header, table].concat())
@@ -72,7 +87,13 @@ fn assemble(mut word: Vec<u8>, table: &[u8], header: &[u8], flags: u16, lkey: u3
 
 fn xor_file(pw: &[u8]) -> Vec<u8> {
     let (word, table) = plain();
-    let (mut word, mut table) = assemble(word, &table, &[], F_ENCRYPTED | F_OBFUSCATED, xor_verifier(pw));
+    let (mut word, mut table) = assemble(
+        word,
+        &table,
+        &[],
+        F_ENCRYPTED | F_OBFUSCATED,
+        xor_verifier(pw),
+    );
     let arr = xor_array(pw);
     for (data, skip) in [(&mut word, 68), (&mut table, 0)] {
         for (i, b) in data.iter_mut().enumerate().skip(skip) {
@@ -87,9 +108,12 @@ fn xor_file(pw: &[u8]) -> Vec<u8> {
 fn rc4_header(pw: &str) -> (Vec<u8>, Box<dyn Fn(u32) -> Vec<u8>>) {
     let salt = [7u8; 16];
     let h0 = md5(&utf16(pw));
-    let h1 = md5(&(0..16).flat_map(|_| [&h0[..5], &salt[..]].concat()).collect::<Vec<u8>>());
+    let h1 = md5(&(0..16)
+        .flat_map(|_| [&h0[..5], &salt[..]].concat())
+        .collect::<Vec<u8>>());
     let trunc = h1[..5].to_vec();
-    let key: Box<dyn Fn(u32) -> Vec<u8>> = Box::new(move |b| md5(&[trunc.as_slice(), &b.to_le_bytes()].concat()).to_vec());
+    let key: Box<dyn Fn(u32) -> Vec<u8>> =
+        Box::new(move |b| md5(&[trunc.as_slice(), &b.to_le_bytes()].concat()).to_vec());
     let verifier = *b"0123456789abcdef";
     let mut enc = [verifier.to_vec(), md5(&verifier).to_vec()].concat();
     Rc4::new(&key(0)).apply(&mut enc);
@@ -148,8 +172,14 @@ fn capi_file(pw: &str, bits: u32) -> Vec<u8> {
 fn check(f: &[u8], pw: &str, wrong: &str) {
     assert!(is_encrypted(f));
     assert_eq!(read(f).unwrap_err(), DocbinError::PasswordRequired);
-    assert_eq!(read_with_password(f, Some(wrong)).unwrap_err(), DocbinError::WrongPassword);
-    assert_eq!(read_with_password(f, Some("")).unwrap_err(), DocbinError::WrongPassword);
+    assert_eq!(
+        read_with_password(f, Some(wrong)).unwrap_err(),
+        DocbinError::WrongPassword
+    );
+    assert_eq!(
+        read_with_password(f, Some("")).unwrap_err(),
+        DocbinError::WrongPassword
+    );
     let doc = read_with_password(f, Some(pw)).unwrap();
     assert_eq!(body_texts(&doc), [TEXT]);
 }
@@ -159,29 +189,50 @@ fn xor_obfuscation_round_trip() {
     check(&xor_file(b"hunter2"), "hunter2", "hunter3");
     // Longer than 15 characters: only the first 15 count, as in the format.
     let long = xor_file(b"abcdefghijklmno");
-    assert_eq!(body_texts(&read_with_password(&long, Some("abcdefghijklmnopqrst")).unwrap()), [TEXT]);
+    assert_eq!(
+        body_texts(&read_with_password(&long, Some("abcdefghijklmnopqrst")).unwrap()),
+        [TEXT]
+    );
     // A non-ASCII (Latin-1) password.
-    check(&xor_file(&[b'p', 0xE4, b's', b's']), "p\u{e4}ss", "pass");
+    check(&xor_file(&[b'p', 0xe4, b's', b's']), "p\u{e4}ss", "pass");
 }
 
 #[test]
 fn rc4_round_trip() {
     check(&rc4_file("correct horse"), "correct horse", "Correct horse");
-    check(&rc4_file("p\u{e4}ssw\u{f6}rd \u{1f511}"), "p\u{e4}ssw\u{f6}rd \u{1f511}", "password");
+    check(
+        &rc4_file("p\u{e4}ssw\u{f6}rd \u{1f511}"),
+        "p\u{e4}ssw\u{f6}rd \u{1f511}",
+        "password",
+    );
 }
 
 #[test]
 fn rc4_crypto_api_round_trip() {
-    check(&capi_file("battery staple", 128), "battery staple", "battery stapl");
+    check(
+        &capi_file("battery staple", 128),
+        "battery staple",
+        "battery stapl",
+    );
     // 40-bit keys are zero-padded to 128 bits.
     check(&capi_file("battery staple", 40), "battery staple", "x");
 }
 
 #[test]
 fn unencrypted_files_ignore_the_password() {
-    let f = text_doc(&[Piece { compressed: false, text: "Plain\r".into() }], &[], 0);
+    let f = text_doc(
+        &[Piece {
+            compressed: false,
+            text: "Plain\r".into(),
+        }],
+        &[],
+        0,
+    );
     assert!(!is_encrypted(&f));
-    assert_eq!(body_texts(&read_with_password(&f, Some("whatever")).unwrap()), ["Plain"]);
+    assert_eq!(
+        body_texts(&read_with_password(&f, Some("whatever")).unwrap()),
+        ["Plain"]
+    );
 }
 
 #[test]
@@ -189,7 +240,10 @@ fn a_tampered_verifier_is_a_wrong_password_never_a_garbled_document() {
     let (h, k) = rc4_header("pw");
     let mut bad = h.clone();
     bad[40] ^= 1; // inside the encrypted verifier hash
-    assert_eq!(read_with_password(&rc4_file_with(bad, &*k), Some("pw")).unwrap_err(), DocbinError::WrongPassword);
+    assert_eq!(
+        read_with_password(&rc4_file_with(bad, &*k), Some("pw")).unwrap_err(),
+        DocbinError::WrongPassword
+    );
 }
 
 #[test]
@@ -200,12 +254,19 @@ fn unsupported_variants_say_so() {
         let e = read_with_password(&rc4_file_with(h, &*k), Some("pw")).unwrap_err();
         assert!(matches!(e, DocbinError::Encryption(_)), "{e:?}");
         if hflags & 0x20 != 0 {
-            assert!(e.to_string().contains("only defined for the newer encrypted-package format"), "{e}");
+            assert!(
+                e.to_string()
+                    .contains("only defined for the newer encrypted-package format"),
+                "{e}"
+            );
         }
     }
     let (mut h, k) = rc4_header("pw");
     h[0] = 9;
-    assert!(matches!(read_with_password(&rc4_file_with(h, &*k), Some("pw")), Err(DocbinError::Encryption(_))));
+    assert!(matches!(
+        read_with_password(&rc4_file_with(h, &*k), Some("pw")),
+        Err(DocbinError::Encryption(_))
+    ));
 }
 
 #[test]
@@ -217,7 +278,10 @@ fn damaged_headers_are_errors_never_panics() {
             let mut comp = cfb::CompoundFile::open(std::io::Cursor::new(&full)).unwrap();
             let mut get = |n: &str| {
                 let mut v = Vec::new();
-                comp.open_stream(format!("/{n}")).unwrap().read_to_end(&mut v).unwrap();
+                comp.open_stream(format!("/{n}"))
+                    .unwrap()
+                    .read_to_end(&mut v)
+                    .unwrap();
                 v
             };
             (get("WordDocument"), get("0Table"))
@@ -230,7 +294,7 @@ fn damaged_headers_are_errors_never_panics() {
         // Every header byte garbled.
         for at in 0..h.len() {
             let mut t = table.clone();
-            t[at] ^= 0xFF;
+            t[at] ^= 0xff;
             let _ = read_with_password(&rewrap(&word, &t), Some("pw"));
         }
     }

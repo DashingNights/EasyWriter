@@ -9,6 +9,7 @@ description = "EasyWriter engine: session, selection, undo, the command registry
 workspace = true
 
 [features]
+super-fixtures = []
 # Front-end producer tests need to simulate a globally exhausted IME revision allocator. It only
 # ever makes receipt classification fail closed. Never enable this for a production build; the
 # UI's dev-dependencies enable it for its tests.
@@ -20,6 +21,7 @@ ew-doc = { workspace = true }
 ew-fonts = { workspace = true }
 ew-doc-layout = { workspace = true }
 ew-scene = { workspace = true }
+ew-shape = { workspace = true }
 ew-proof = { workspace = true }
 ew-docx = { workspace = true }
 ew-docbin = { workspace = true }

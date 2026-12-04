@@ -32,11 +32,17 @@ const NAMES: &[&str] = &["pt_BR", "pt-BR", "pt"];
 /// [`install_dictionary`], or an empty one when none is available (Portuguese spelling is off
 /// then; see [`has_dictionary`]).
 pub fn dictionary() -> Arc<AffixDict> {
-    if let Some(d) = DICT.read().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
+    if let Some(d) = DICT
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+    {
         return d.clone();
     }
     let loaded = Arc::new(load_installed());
-    let mut slot = DICT.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut slot = DICT
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     // Another thread (or an install) may have filled it meanwhile: that one wins.
     slot.get_or_insert(loaded).clone()
 }
@@ -47,24 +53,30 @@ fn load_installed() -> AffixDict {
         log::info!("Portuguese spelling: no Hunspell pt_BR dictionary installed");
         return AffixDict::default();
     };
-    crate::hunspell::note_load(NAMES[0], &dic, crate::hunspell::load(&aff, &dic)).unwrap_or_else(|e| {
-        log::warn!("Portuguese spelling: {e}");
-        AffixDict::default()
-    })
+    crate::hunspell::note_load(NAMES[0], &dic, crate::hunspell::load(&aff, &dic)).unwrap_or_else(
+        |e| {
+            log::warn!("Portuguese spelling: {e}");
+            AffixDict::default()
+        },
+    )
 }
 
 /// Use this Portuguese dictionary from now on (Hunspell `.aff` and `.dic` text, decoded to
 /// UTF-8), for example one the user picked. On error the current dictionary stays.
 pub fn install_dictionary(aff: &str, dic: &str) -> Result<(), String> {
     let d = AffixDict::from_hunspell(aff, dic, &[])?;
-    *DICT.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(d));
+    *DICT
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(d));
     Ok(())
 }
 
 /// Forget the loaded dictionary, so the next check looks for an installed one again (after
 /// [`crate::hunspell::set_dictionary_dir`] or a dictionary was installed).
 pub fn reload_dictionary() {
-    *DICT.write().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    *DICT
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
 }
 
 /// The `.dic` file of the installed Portuguese dictionary, searching the dictionaries folder and
@@ -111,7 +123,10 @@ fn check(d: &AffixDict, word: &str, opts: &crate::Options) -> bool {
     let w = word.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'' && c != '’');
     let w = w.trim_matches(['\'', '’']);
     let n = w.chars().count();
-    if n <= 1 || (opts.ignore_numbers && w.chars().any(|c| c.is_ascii_digit())) || !w.chars().any(char::is_alphabetic) {
+    if n <= 1
+        || (opts.ignore_numbers && w.chars().any(|c| c.is_ascii_digit()))
+        || !w.chars().any(char::is_alphabetic)
+    {
         return true;
     }
     if opts.ignore_uppercase && w.chars().all(|c| !c.is_lowercase()) && n <= 6 {
@@ -151,7 +166,10 @@ mod tests {
         for w in ["coraçao", "saude", "xqzv", ""] {
             assert!(is_correct_with(&none, w), "{w}");
         }
-        assert!(install_dictionary("FLAG long\n", "1\nkot\n").is_err(), "unsupported files are refused");
+        assert!(
+            install_dictionary("FLAG long\n", "1\nkot\n").is_err(),
+            "unsupported files are refused"
+        );
     }
 
     #[test]
@@ -199,7 +217,16 @@ mod tests {
     #[test]
     fn misspellings_are_flagged() {
         test_dict::install();
-        for w in ["coraçao", "saude", "trbalho", "excrever", "prsidente", "frequencia", "amnha", "cantaando"] {
+        for w in [
+            "coraçao",
+            "saude",
+            "trbalho",
+            "excrever",
+            "prsidente",
+            "frequencia",
+            "amnha",
+            "cantaando",
+        ] {
             assert!(!is_correct(w), "{w}");
         }
     }
@@ -208,7 +235,9 @@ mod tests {
     fn forbidden_words_are_rejected() {
         test_dict::install();
         // `frequencia/F` is listed with FORBIDDENWORD: the old spelling, never correct.
-        assert!(!is_correct("frequencia") && !is_correct("Frequencia") && !is_correct("FREQUENCIA"));
+        assert!(
+            !is_correct("frequencia") && !is_correct("Frequencia") && !is_correct("FREQUENCIA")
+        );
         assert!(is_correct("frequência"));
     }
 
@@ -224,7 +253,11 @@ mod tests {
     fn user_dictionary_accepts_a_hyphenated_word_whole() {
         test_dict::install();
         let text = "Ele disse que está na Unigranrio-RJ.";
-        assert_eq!(crate::check_spelling_in(text, crate::ProofLang::Pt).len(), 1, "Unigranrio isn't in the dictionary");
+        assert_eq!(
+            crate::check_spelling_in(text, crate::ProofLang::Pt).len(),
+            1,
+            "Unigranrio isn't in the dictionary"
+        );
         // Added as the context menu adds it, hyphen and all (#2082).
         crate::add_word("Unigranrio-RJ");
         assert!(crate::check_spelling_in(text, crate::ProofLang::Pt).is_empty());
@@ -237,14 +270,26 @@ mod tests {
         test_dict::install();
         let lang = crate::ProofLang::Pt;
         let defaults = crate::Options::default();
-        let check_caps = crate::Options { ignore_uppercase: false, ..defaults };
-        let check_digits = crate::Options { ignore_numbers: false, ..defaults };
-        assert!(crate::is_correct_in_with("PRAYA", lang, &defaults), "short capitals are acronyms by default");
+        let check_caps = crate::Options {
+            ignore_uppercase: false,
+            ..defaults
+        };
+        let check_digits = crate::Options {
+            ignore_numbers: false,
+            ..defaults
+        };
+        assert!(
+            crate::is_correct_in_with("PRAYA", lang, &defaults),
+            "short capitals are acronyms by default"
+        );
         assert!(!crate::is_correct_in_with("PRAYA", lang, &check_caps));
         assert!(crate::is_correct_in_with("PRAIA", lang, &check_caps));
         assert!(crate::is_correct_in_with("praya2", lang, &defaults));
         assert!(!crate::is_correct_in_with("praya2", lang, &check_digits));
-        assert!(crate::is_correct_in_with("2026", lang, &check_digits), "numbers alone stay correct");
+        assert!(
+            crate::is_correct_in_with("2026", lang, &check_digits),
+            "numbers alone stay correct"
+        );
         assert!(is_correct("PRAYA"), "direct checks keep the defaults");
     }
 }

@@ -22,7 +22,10 @@ type Store = BTreeMap<String, Arc<Vec<u8>>>;
 struct Encoded<'a>(&'a str, &'a [u8]);
 
 /// Extensions of the parts written as data URLs.
-const PICTURES: &[&str] = &["png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff", "emf", "wmf", "svg", "webp", "ico", "wdp", "jxr"];
+const PICTURES: &[&str] = &[
+    "png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff", "emf", "wmf", "svg", "webp", "ico", "wdp",
+    "jxr",
+];
 
 fn picture_ext(name: &str) -> Option<String> {
     let ext = name.rsplit_once('.')?.1.to_ascii_lowercase();
@@ -51,7 +54,11 @@ pub fn current_key(name: String) -> String {
 }
 
 pub(crate) fn serialize<S: Serializer>(store: &Store, s: S) -> Result<S::Ok, S::Error> {
-    s.collect_map(store.iter().map(|(name, bytes)| (name, Encoded(name, bytes))))
+    s.collect_map(
+        store
+            .iter()
+            .map(|(name, bytes)| (name, Encoded(name, bytes))),
+    )
 }
 
 pub(crate) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Store, D::Error> {
@@ -99,7 +106,9 @@ impl<'de> Visitor<'de> for BytesVisitor {
             Some(url) => url.split_once(";base64,").map_or(text, |(_, b64)| b64),
             None => text,
         };
-        STANDARD.decode(text).map_err(|e| E::custom(format!("bytes are not valid base64: {e}")))
+        STANDARD
+            .decode(text)
+            .map_err(|e| E::custom(format!("bytes are not valid base64: {e}")))
     }
 
     fn visit_bytes<E: de::Error>(self, bytes: &[u8]) -> Result<Vec<u8>, E> {
@@ -128,7 +137,12 @@ mod tests {
     }
 
     fn parts(entries: &[(&str, &[u8])]) -> Parts {
-        Parts { media: entries.iter().map(|(n, b)| ((*n).to_string(), Arc::new(b.to_vec()))).collect() }
+        Parts {
+            media: entries
+                .iter()
+                .map(|(n, b)| ((*n).to_string(), Arc::new(b.to_vec())))
+                .collect(),
+        }
     }
 
     #[test]
@@ -139,32 +153,55 @@ mod tests {
             let text = serde_json::to_string(&p).unwrap();
             assert_eq!(serde_json::from_str::<Parts>(&text).unwrap(), p, "{n}");
         }
-        assert_eq!(serde_json::to_string(&parts(&[("m", b"Man"), ("ma", b"Ma")])).unwrap(), r#"{"media":{"m":"TWFu","ma":"TWE="}}"#);
+        assert_eq!(
+            serde_json::to_string(&parts(&[("m", b"Man"), ("ma", b"Ma")])).unwrap(),
+            r#"{"media":{"m":"TWFu","ma":"TWE="}}"#
+        );
     }
 
     #[test]
     fn pictures_are_written_as_data_urls_and_read_back() {
         let p = parts(&[("word/media/a.PNG", b"Man"), ("item.xml", b"Ma")]);
         let text = serde_json::to_string(&p).unwrap();
-        assert_eq!(text, r#"{"media":{"item.xml":"TWE=","word/media/a.PNG":"data:image/png;base64,TWFu"}}"#);
+        assert_eq!(
+            text,
+            r#"{"media":{"item.xml":"TWE=","word/media/a.PNG":"data:image/png;base64,TWFu"}}"#
+        );
         assert_eq!(serde_json::from_str::<Parts>(&text).unwrap(), p);
     }
 
     #[test]
     fn number_arrays_written_before_still_read() {
         let old = r#"{"media":{"a.png":[0,1,127,128,254,255],"empty":[]}}"#;
-        assert_eq!(serde_json::from_str::<Parts>(old).unwrap(), parts(&[("a.png", &[0, 1, 127, 128, 254, 255]), ("empty", &[])]));
+        assert_eq!(
+            serde_json::from_str::<Parts>(old).unwrap(),
+            parts(&[("a.png", &[0, 1, 127, 128, 254, 255]), ("empty", &[])])
+        );
     }
 
     #[test]
     fn bookkeeping_keys_written_before_the_rename_read_under_their_new_names() {
         let old = r#"{"media":{"wordcraft:app.kept":"TWFu","item.xml":"TWE="}}"#;
-        assert_eq!(serde_json::from_str::<Parts>(old).unwrap(), parts(&[("easywriter:app.kept", b"Man"), ("item.xml", b"Ma")]));
+        assert_eq!(
+            serde_json::from_str::<Parts>(old).unwrap(),
+            parts(&[("easywriter:app.kept", b"Man"), ("item.xml", b"Ma")])
+        );
     }
 
     #[test]
     fn hostile_values_are_errors_not_panics() {
-        for bad in [r#""T""#, r#""TWFu!""#, r#""-_""#, r#""TQ=x""#, "[256]", "[-1]", "[1.5]", "true", "{}", r#"["a"]"#] {
+        for bad in [
+            r#""T""#,
+            r#""TWFu!""#,
+            r#""-_""#,
+            r#""TQ=x""#,
+            "[256]",
+            "[-1]",
+            "[1.5]",
+            "true",
+            "{}",
+            r#"["a"]"#,
+        ] {
             let text = format!(r#"{{"media":{{"a.png":{bad}}}}}"#);
             assert!(serde_json::from_str::<Parts>(&text).is_err(), "{bad}");
         }

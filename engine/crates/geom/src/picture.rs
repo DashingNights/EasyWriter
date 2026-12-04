@@ -26,9 +26,13 @@ pub enum Refusal {
 impl std::fmt::Display for Refusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Refusal::NotAPicture => f.write_str("not a supported picture (PNG, JPEG, GIF, WebP, BMP or TIFF)"),
+            Refusal::NotAPicture => {
+                f.write_str("not a supported picture (PNG, JPEG, GIF, WebP, BMP or TIFF)")
+            }
             Refusal::Unsupported(what) => f.write_str(what),
-            Refusal::TooLarge { width, height } => write!(f, "the picture is too large ({width} × {height} pixels)"),
+            Refusal::TooLarge { width, height } => {
+                write!(f, "the picture is too large ({width} × {height} pixels)")
+            }
             Refusal::Broken(why) => write!(f, "the picture is damaged ({why})"),
         }
     }
@@ -66,15 +70,26 @@ pub fn probe(bytes: &[u8]) -> Result<Probe<'_>, Refusal> {
         ImageFormat::Jpeg => jpeg_coefficients(bytes),
         ImageFormat::Tiff => {
             if !tiff_compression(bytes).is_some_and(|c| TIFF_COMPRESSIONS.contains(&c)) {
-                return Err(Refusal::Unsupported("TIFF pictures with JPEG or an unknown compression can't be read"));
+                return Err(Refusal::Unsupported(
+                    "TIFF pictures with JPEG or an unknown compression can't be read",
+                ));
             }
             0
         }
         _ => return Err(Refusal::NotAPicture),
     };
-    let decoder = image::ImageReader::with_format(Cursor::new(bytes), format).into_decoder().map_err(broken)?;
+    let decoder = image::ImageReader::with_format(Cursor::new(bytes), format)
+        .into_decoder()
+        .map_err(broken)?;
     let (width, height, peak) = measure(&decoder, held)?;
-    Ok(Probe { bytes: Cow::Borrowed(bytes), dib: false, format, width, height, peak })
+    Ok(Probe {
+        bytes: Cow::Borrowed(bytes),
+        dib: false,
+        format,
+        width,
+        height,
+        peak,
+    })
 }
 
 /// Read a DIB's header: a BMP without its 14-byte file header, as the Windows clipboard holds
@@ -83,10 +98,19 @@ pub fn probe(bytes: &[u8]) -> Result<Probe<'_>, Refusal> {
 pub fn probe_dib(dib: Vec<u8>) -> Result<Probe<'static>, Refusal> {
     let dib = dib_layout(dib);
     let (width, height, peak) = {
-        let decoder = image::codecs::bmp::BmpDecoder::new_without_file_header(Cursor::new(dib.as_slice())).map_err(broken)?;
+        let decoder =
+            image::codecs::bmp::BmpDecoder::new_without_file_header(Cursor::new(dib.as_slice()))
+                .map_err(broken)?;
         measure(&decoder, 0)?
     };
-    Ok(Probe { bytes: Cow::Owned(dib), dib: true, format: ImageFormat::Bmp, width, height, peak })
+    Ok(Probe {
+        bytes: Cow::Owned(dib),
+        dib: true,
+        format: ImageFormat::Bmp,
+        width,
+        height,
+        peak,
+    })
 }
 
 /// A decoder's size and the peak bytes of decoding it, `held` bytes kept beside its output.
@@ -96,7 +120,8 @@ fn measure(decoder: &impl ImageDecoder, held: u64) -> Result<(u32, u32, u64), Re
         return Err(Refusal::Broken("it has no pixels".into()));
     }
     let native = u64::from(decoder.color_type().bytes_per_pixel());
-    let peak = peak_bytes(width, height, native, held).ok_or(Refusal::TooLarge { width, height })?;
+    let peak =
+        peak_bytes(width, height, native, held).ok_or(Refusal::TooLarge { width, height })?;
     Ok((width, height, peak))
 }
 
@@ -115,14 +140,19 @@ impl Probe<'_> {
     /// decoder is held to the header's size and to `budget` as well.
     pub fn decode(&self, budget: u64) -> Result<DynamicImage, Refusal> {
         if !self.fits(budget) {
-            return Err(Refusal::TooLarge { width: self.width, height: self.height });
+            return Err(Refusal::TooLarge {
+                width: self.width,
+                height: self.height,
+            });
         }
         let mut limits = image::Limits::default();
         limits.max_image_width = Some(self.width);
         limits.max_image_height = Some(self.height);
         limits.max_alloc = Some(budget);
         if self.dib {
-            let mut decoder = image::codecs::bmp::BmpDecoder::new_without_file_header(Cursor::new(&*self.bytes)).map_err(broken)?;
+            let mut decoder =
+                image::codecs::bmp::BmpDecoder::new_without_file_header(Cursor::new(&*self.bytes))
+                    .map_err(broken)?;
             decoder.set_limits(limits).map_err(broken)?;
             return DynamicImage::from_decoder(decoder).map_err(broken);
         }
@@ -144,7 +174,11 @@ pub fn decode(bytes: &[u8], budget: u64) -> Result<DynamicImage, Refusal> {
 
 /// A reader over `bytes` held to `limits`: of `format`, or of the format the bytes start with when it is None, as
 /// `ImageReader::new(..).with_guessed_format()` finds it.
-fn reader(bytes: &[u8], format: Option<ImageFormat>, limits: image::Limits) -> image::ImageResult<image::ImageReader<Cursor<&[u8]>>> {
+fn reader(
+    bytes: &[u8],
+    format: Option<ImageFormat>,
+    limits: image::Limits,
+) -> image::ImageResult<image::ImageReader<Cursor<&[u8]>>> {
     let mut r = match format {
         Some(f) => image::ImageReader::with_format(Cursor::new(bytes), f),
         None => image::ImageReader::new(Cursor::new(bytes)).with_guessed_format()?,
@@ -154,18 +188,44 @@ fn reader(bytes: &[u8], format: Option<ImageFormat>, limits: image::Limits) -> i
 }
 
 /// `ImageReader::into_decoder` over `bytes` (see [`reader`]): the header read, no pixels.
-pub fn decoder(bytes: &[u8], format: Option<ImageFormat>, limits: image::Limits) -> image::ImageResult<Box<dyn ImageDecoder + '_>> {
+pub fn decoder(
+    bytes: &[u8],
+    format: Option<ImageFormat>,
+    limits: image::Limits,
+) -> image::ImageResult<Box<dyn ImageDecoder + '_>> {
     Ok(Box::new(reader(bytes, format, limits)?.into_decoder()?))
 }
 
 /// `ImageReader::decode` of `bytes` (see [`reader`]).
-pub fn read(bytes: &[u8], format: Option<ImageFormat>, limits: image::Limits) -> image::ImageResult<DynamicImage> {
+pub fn read(
+    bytes: &[u8],
+    format: Option<ImageFormat>,
+    limits: image::Limits,
+) -> image::ImageResult<DynamicImage> {
     reader(bytes, format, limits)?.decode()
 }
 
 /// The pixel size the header of `bytes` gives, in the format they start with and with the default limits.
 pub fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
-    reader(bytes, None, image::Limits::default()).ok()?.into_dimensions().ok()
+    reader(bytes, None, image::Limits::default())
+        .ok()?
+        .into_dimensions()
+        .ok()
+}
+
+/// The media extension of an encoded image by its magic bytes, as the picture probe accepted it (TIFF included when its
+/// compression is one the `image` crate decodes within limits). Bytes that start with no magic read as "png". Word and the deck
+/// editor both name a stored picture by it.
+pub fn image_ext(bytes: &[u8]) -> &'static str {
+    match bytes.get(..4) {
+        Some([0x89, b'P', b'N', b'G']) => "png",
+        Some([0xff, 0xd8, ..]) => "jpeg",
+        Some([b'G', b'I', b'F', _]) => "gif",
+        Some([b'R', b'I', b'F', b'F']) => "webp",
+        Some([b'B', b'M', ..]) => "bmp",
+        Some([b'I', b'I', 0x2a, 0x00]) | Some([b'M', b'M', 0x00, 0x2a]) => "tiff",
+        _ => "png",
+    }
 }
 
 /// `img` as PNG bytes, as `DynamicImage::write_to` writes them.
@@ -181,7 +241,12 @@ pub fn jpeg(rgb: &[u8], width: u32, height: u32, quality: u8) -> image::ImageRes
     use image::ImageEncoder;
     let mut out = Vec::new();
     let mut w = Cursor::new(&mut out);
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut w, quality).write_image(rgb, width, height, image::ExtendedColorType::Rgb8)?;
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut w, quality).write_image(
+        rgb,
+        width,
+        height,
+        image::ExtendedColorType::Rgb8,
+    )?;
     Ok(out)
 }
 
@@ -204,29 +269,35 @@ fn jpeg_coefficients(bytes: &[u8]) -> u64 {
     let mut at = 2;
     let mut most = 0u64;
     loop {
-        if bytes.get(at) != Some(&0xFF) {
+        if bytes.get(at) != Some(&0xff) {
             return worst_coefficients(bytes).max(most);
         }
-        while bytes.get(at) == Some(&0xFF) {
+        while bytes.get(at) == Some(&0xff) {
             at += 1;
         }
-        let Some(&code) = bytes.get(at) else { return worst_coefficients(bytes).max(most) };
+        let Some(&code) = bytes.get(at) else {
+            return worst_coefficients(bytes).max(most);
+        };
         at += 1;
         match code {
             // Markers without a length: start of image, TEM, restarts.
-            0xD8 | 0x01 | 0xD0..=0xD7 => continue,
+            0xd8 | 0x01 | 0xd0..=0xd7 => continue,
             // End of image, start of scan: every frame header is behind.
-            0xD9 | 0xDA => return most,
+            0xd9 | 0xda => return most,
             _ => {}
         }
         let len = match (bytes.get(at), bytes.get(at + 1)) {
             (Some(&hi), Some(&lo)) => usize::from(u16::from_be_bytes([hi, lo])),
             _ => 0,
         };
-        let Some(segment) = bytes.get(at + 2..at + len).filter(|_| len >= 2) else { return worst_coefficients(bytes).max(most) };
+        let Some(segment) = bytes.get(at + 2..at + len).filter(|_| len >= 2) else {
+            return worst_coefficients(bytes).max(most);
+        };
         // SOF2, SOF6, SOF10 and SOF14 are the progressive frames.
-        if matches!(code, 0xC2 | 0xC6 | 0xCA | 0xCE) {
-            let Some(held) = frame_coefficients(segment) else { return worst_coefficients(bytes).max(most) };
+        if matches!(code, 0xc2 | 0xc6 | 0xca | 0xce) {
+            let Some(held) = frame_coefficients(segment) else {
+                return worst_coefficients(bytes).max(most);
+            };
             most = most.max(held);
         }
         at += len;
@@ -239,17 +310,32 @@ fn frame_coefficients(sof: &[u8]) -> Option<u64> {
     let height = u64::from(u16::from_be_bytes([*sof.get(1)?, *sof.get(2)?]));
     let width = u64::from(u16::from_be_bytes([*sof.get(3)?, *sof.get(4)?]));
     let n = usize::from(*sof.get(5)?);
-    let sampling: Vec<(u64, u64)> =
-        sof.get(6..6 + 3 * n)?.as_chunks::<3>().0.iter().map(|&[_, s, _]| (u64::from(s >> 4).clamp(1, 4), u64::from(s & 15).clamp(1, 4))).collect();
-    let (h_max, v_max) = sampling.iter().fold((1, 1), |(h, v), &(a, b)| (h.max(a), v.max(b)));
-    let mcus = width.div_ceil(8 * h_max).checked_mul(height.div_ceil(8 * v_max))?;
-    sampling.iter().try_fold(0u64, |sum, &(h, v)| sum.checked_add(mcus.checked_mul(2 * 64 * h * v)?))
+    let sampling: Vec<(u64, u64)> = sof
+        .get(6..6 + 3 * n)?
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|&[_, s, _]| (u64::from(s >> 4).clamp(1, 4), u64::from(s & 15).clamp(1, 4)))
+        .collect();
+    let (h_max, v_max) = sampling
+        .iter()
+        .fold((1, 1), |(h, v), &(a, b)| (h.max(a), v.max(b)));
+    let mcus = width
+        .div_ceil(8 * h_max)
+        .checked_mul(height.div_ceil(8 * v_max))?;
+    sampling.iter().try_fold(0u64, |sum, &(h, v)| {
+        sum.checked_add(mcus.checked_mul(2 * 64 * h * v)?)
+    })
 }
 
 /// The coefficients of the costliest progressive frame of the size the image crate reads from
 /// `bytes`: four components, each sampled 4 × 4, in MCUs of 32 pixels a side.
 fn worst_coefficients(bytes: &[u8]) -> u64 {
-    let Ok((w, h)) = image::ImageReader::with_format(Cursor::new(bytes), ImageFormat::Jpeg).into_dimensions() else { return 0 };
+    let Ok((w, h)) =
+        image::ImageReader::with_format(Cursor::new(bytes), ImageFormat::Jpeg).into_dimensions()
+    else {
+        return 0;
+    };
     let mcus = u64::from(w).div_ceil(32) * u64::from(h).div_ceil(32);
     mcus.saturating_mul(2 * 64 * 16 * 4)
 }
@@ -264,11 +350,19 @@ fn tiff_compression(bytes: &[u8]) -> Option<u16> {
     };
     let u16_at = |at: usize| -> Option<u16> {
         let b = [*bytes.get(at)?, *bytes.get(at.checked_add(1)?)?];
-        Some(if le { u16::from_le_bytes(b) } else { u16::from_be_bytes(b) })
+        Some(if le {
+            u16::from_le_bytes(b)
+        } else {
+            u16::from_be_bytes(b)
+        })
     };
     let u32_at = |at: usize| -> Option<u32> {
         let b: [u8; 4] = bytes.get(at..at.checked_add(4)?)?.try_into().ok()?;
-        Some(if le { u32::from_le_bytes(b) } else { u32::from_be_bytes(b) })
+        Some(if le {
+            u32::from_le_bytes(b)
+        } else {
+            u32::from_be_bytes(b)
+        })
     };
     let ifd = usize::try_from(u32_at(4)?).ok()?;
     for i in 0..usize::from(u16_at(ifd)?) {
@@ -294,19 +388,31 @@ fn tiff_compression(bytes: &[u8]) -> Option<u16> {
 /// same change. Bit fields then need the colour masks after the header too, where Windows puts a
 /// copy and the decoder skips them; a DIB without that copy (arboard writes one) gets it.
 fn dib_layout(mut dib: Vec<u8>) -> Vec<u8> {
-    let u32_at = |d: &[u8], at: usize| d.get(at..at + 4).and_then(|b| b.try_into().ok()).map(u32::from_le_bytes);
-    let Some(size) = u32_at(&dib, 0).filter(|&s| s >= 108).and_then(|s| usize::try_from(s).ok()) else { return dib };
+    let u32_at = |d: &[u8], at: usize| {
+        d.get(at..at + 4)
+            .and_then(|b| b.try_into().ok())
+            .map(u32::from_le_bytes)
+    };
+    let Some(size) = u32_at(&dib, 0)
+        .filter(|&s| s >= 108)
+        .and_then(|s| usize::try_from(s).ok())
+    else {
+        return dib;
+    };
     let put = |d: &mut Vec<u8>, at: usize, v: u32| {
         if let Some(b) = d.get_mut(at..at + 4) {
             b.copy_from_slice(&v.to_le_bytes());
         }
     };
-    if dib.get(14..16) == Some(&[32, 0]) && u32_at(&dib, 16) == Some(0) && u32_at(&dib, 52) == Some(0xFF00_0000) {
+    if dib.get(14..16) == Some(&[32, 0])
+        && u32_at(&dib, 16) == Some(0)
+        && u32_at(&dib, 52) == Some(0xff00_0000)
+    {
         put(&mut dib, 16, 3);
         if (40..52).step_by(4).all(|at| u32_at(&dib, at) == Some(0)) {
-            put(&mut dib, 40, 0x00FF_0000);
-            put(&mut dib, 44, 0x0000_FF00);
-            put(&mut dib, 48, 0x0000_00FF);
+            put(&mut dib, 40, 0x00ff_0000);
+            put(&mut dib, 44, 0x0000_ff00);
+            put(&mut dib, 48, 0x0000_00ff);
         }
     }
     if u32_at(&dib, 16) == Some(3)
@@ -325,7 +431,9 @@ mod tests {
 
     fn encode(img: impl Into<DynamicImage>, format: ImageFormat) -> Vec<u8> {
         let mut out = Vec::new();
-        img.into().write_to(&mut Cursor::new(&mut out), format).unwrap();
+        img.into()
+            .write_to(&mut Cursor::new(&mut out), format)
+            .unwrap();
         out
     }
 
@@ -341,27 +449,75 @@ mod tests {
     }
 
     fn crc32(data: &[u8]) -> u32 {
-        let mut c = 0xFFFF_FFFFu32;
+        let mut c = 0xffff_ffffu32;
         for &b in data {
             c ^= u32::from(b);
             for _ in 0..8 {
-                c = if c & 1 == 1 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+                c = if c & 1 == 1 {
+                    0xedb8_8320 ^ (c >> 1)
+                } else {
+                    c >> 1
+                };
             }
         }
         !c
     }
 
+    /// Each magic doc-edit's `image_ext` knew, and its answer for bytes with none.
+    #[test]
+    fn image_ext_names_each_magic_and_reads_unknown_bytes_as_png() {
+        let cases: [(&[u8], &str); 8] = [
+            (&[0x89, b'P', b'N', b'G', 0x0d, 0x0a], "png"),
+            (&[0xff, 0xd8, 0xff, 0xe0], "jpeg"),
+            (b"GIF89a", "gif"),
+            (b"RIFF   WEBP", "webp"),
+            (b"BM6   ", "bmp"),
+            (&[b'I', b'I', 0x2a, 0x00, 8, 0], "tiff"),
+            (&[b'M', b'M', 0x00, 0x2a, 0, 8], "tiff"),
+            (b"%PDF-1.7", "png"),
+        ];
+        for (bytes, want) in cases {
+            assert_eq!(image_ext(bytes), want, "{bytes:?}");
+        }
+        assert_eq!(image_ext(&[0x89, b'P']), "png", "fewer than four bytes");
+        assert_eq!(image_ext(&[]), "png", "no bytes");
+    }
+
     #[test]
     fn small_pictures_decode_and_peaks_count_every_buffer() {
-        let png = encode(image::RgbaImage::from_pixel(16, 8, image::Rgba([1, 2, 3, 4])), ImageFormat::Png);
+        let png = encode(
+            image::RgbaImage::from_pixel(16, 8, image::Rgba([1, 2, 3, 4])),
+            ImageFormat::Png,
+        );
         let p = probe(&png).unwrap();
         assert_eq!((p.format, p.width, p.height), (ImageFormat::Png, 16, 8));
-        assert_eq!(p.peak_bytes(), 16 * 8 * 8, "RGBA8: the decode beside its premultiplied copy");
+        assert_eq!(
+            p.peak_bytes(),
+            16 * 8 * 8,
+            "RGBA8: the decode beside its premultiplied copy"
+        );
         assert!(p.fits(1024) && !p.fits(1023));
-        assert_eq!(p.decode(1 << 20).unwrap().to_rgba8().get_pixel(3, 3).0, [1, 2, 3, 4]);
-        assert_eq!(p.decode(1023), Err(Refusal::TooLarge { width: 16, height: 8 }));
-        assert_eq!(peak_bytes(16, 8, 8, 0), Some(16 * 8 * 12), "RGBA16 beside its RGBA8 conversion");
-        assert_eq!(peak_bytes(16, 8, 3, 16 * 8 * 8), Some(16 * 8 * 11), "coefficients beside the RGB output");
+        assert_eq!(
+            p.decode(1 << 20).unwrap().to_rgba8().get_pixel(3, 3).0,
+            [1, 2, 3, 4]
+        );
+        assert_eq!(
+            p.decode(1023),
+            Err(Refusal::TooLarge {
+                width: 16,
+                height: 8
+            })
+        );
+        assert_eq!(
+            peak_bytes(16, 8, 8, 0),
+            Some(16 * 8 * 12),
+            "RGBA16 beside its RGBA8 conversion"
+        );
+        assert_eq!(
+            peak_bytes(16, 8, 3, 16 * 8 * 8),
+            Some(16 * 8 * 11),
+            "coefficients beside the RGB output"
+        );
         assert_eq!(peak_bytes(u32::MAX, u32::MAX, 8, 0), None);
         for bytes in [&b"not a picture"[..], b"", b"\x89PNG"] {
             assert!(probe(bytes).is_err(), "{bytes:?}");
@@ -372,15 +528,31 @@ mod tests {
     #[test]
     fn shared_readers_and_writers_match_the_image_crate() {
         use image::ImageEncoder;
-        let rgba = image::RgbaImage::from_fn(9, 5, |x, y| image::Rgba([x as u8 * 20, y as u8 * 40, 7, 200]));
+        let rgba = image::RgbaImage::from_fn(9, 5, |x, y| {
+            image::Rgba([x as u8 * 20, y as u8 * 40, 7, 200])
+        });
         let mut direct = Vec::new();
-        rgba.write_to(&mut Cursor::new(&mut direct), ImageFormat::Png).unwrap();
+        rgba.write_to(&mut Cursor::new(&mut direct), ImageFormat::Png)
+            .unwrap();
         let png = png(&DynamicImage::ImageRgba8(rgba.clone())).unwrap();
-        assert_eq!(png, direct, "an RGBA image's PNG, as ImageBuffer::write_to wrote it");
+        assert_eq!(
+            png, direct,
+            "an RGBA image's PNG, as ImageBuffer::write_to wrote it"
+        );
         assert_eq!(dimensions(&png), Some((9, 5)));
         assert_eq!(dimensions(b"not a picture"), None);
-        assert_eq!(read(&png, None, image::Limits::default()).unwrap().to_rgba8(), rgba);
-        assert!(decoder(&png, Some(ImageFormat::Png), image::Limits::default()).unwrap().color_type().has_alpha());
+        assert_eq!(
+            read(&png, None, image::Limits::default())
+                .unwrap()
+                .to_rgba8(),
+            rgba
+        );
+        assert!(
+            decoder(&png, Some(ImageFormat::Png), image::Limits::default())
+                .unwrap()
+                .color_type()
+                .has_alpha()
+        );
         let rgb = DynamicImage::ImageRgba8(rgba).to_rgb8();
         let mut direct = Vec::new();
         image::codecs::jpeg::JpegEncoder::new_with_quality(&mut direct, 85)
@@ -395,22 +567,31 @@ mod tests {
         let p = probe(&png).unwrap();
         assert_eq!((p.width, p.height), (60_000, 60_000));
         assert!(!p.fits(crate::MAX_DECODED_BYTES));
-        assert_eq!(decode(&png, crate::MAX_DECODED_BYTES).unwrap_err(), Refusal::TooLarge { width: 60_000, height: 60_000 });
+        assert_eq!(
+            decode(&png, crate::MAX_DECODED_BYTES).unwrap_err(),
+            Refusal::TooLarge {
+                width: 60_000,
+                height: 60_000
+            }
+        );
     }
 
     /// A baseline JPEG turned progressive in its headers (SOF2, a DC-only first scan), `w` × `h`
     /// with its three components unsubsampled.
     fn progressive_header(w: u16, h: u16) -> Vec<u8> {
-        let mut jpeg = encode(image::RgbImage::from_pixel(16, 16, image::Rgb([200, 30, 30])), ImageFormat::Jpeg);
-        let sof = jpeg.windows(2).position(|m| m == [0xFF, 0xC0]).unwrap();
-        jpeg[sof + 1] = 0xC2;
+        let mut jpeg = encode(
+            image::RgbImage::from_pixel(16, 16, image::Rgb([200, 30, 30])),
+            ImageFormat::Jpeg,
+        );
+        let sof = jpeg.windows(2).position(|m| m == [0xff, 0xc0]).unwrap();
+        jpeg[sof + 1] = 0xc2;
         jpeg[sof + 5..sof + 7].copy_from_slice(&h.to_be_bytes());
         jpeg[sof + 7..sof + 9].copy_from_slice(&w.to_be_bytes());
         assert_eq!(jpeg[sof + 9], 3);
         for c in 0..3 {
             jpeg[sof + 11 + 3 * c] = 0x11;
         }
-        let sos = jpeg.windows(2).position(|m| m == [0xFF, 0xDA]).unwrap();
+        let sos = jpeg.windows(2).position(|m| m == [0xff, 0xda]).unwrap();
         let n = usize::from(jpeg[sos + 4]);
         jpeg[sos + 6 + 2 * n] = 0;
         jpeg
@@ -442,18 +623,32 @@ mod tests {
             s
         };
         // Four components, no subsampling: 2 bytes a coefficient, 8 a pixel.
-        assert_eq!(frame_coefficients(&sof(64, 64, &[1, 0x11, 0, 2, 0x11, 0, 3, 0x11, 0, 4, 0x11, 0])), Some(64 * 64 * 8));
+        assert_eq!(
+            frame_coefficients(&sof(
+                64,
+                64,
+                &[1, 0x11, 0, 2, 0x11, 0, 3, 0x11, 0, 4, 0x11, 0]
+            )),
+            Some(64 * 64 * 8)
+        );
         // 4:2:0: MCUs of 16 × 16 holding 4 + 1 + 1 blocks; a 1-pixel-wide picture still takes one.
-        assert_eq!(frame_coefficients(&sof(1, 16, &[1, 0x22, 0, 2, 0x11, 0, 3, 0x11, 0])), Some(128 * 6));
+        assert_eq!(
+            frame_coefficients(&sof(1, 16, &[1, 0x22, 0, 2, 0x11, 0, 3, 0x11, 0])),
+            Some(128 * 6)
+        );
         let mut short = sof(1, 16, &[1, 0x22, 0, 2, 0x11, 0]);
         short[5] = 3;
-        assert_eq!(frame_coefficients(&short), None, "three components declared, two there");
+        assert_eq!(
+            frame_coefficients(&short),
+            None,
+            "three components declared, two there"
+        );
         // A marker walk over SOI, an APP0 segment, SOF2, then the scan.
-        let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xE0, 0, 4, 0, 0, 0xFF, 0xC2];
+        let mut jpeg = vec![0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0xff, 0xc2];
         let f = sof(64, 64, &[1, 0x11, 0]);
         jpeg.extend(((f.len() + 2) as u16).to_be_bytes());
         jpeg.extend(&f);
-        jpeg.extend([0xFF, 0xDA]);
+        jpeg.extend([0xff, 0xda]);
         assert_eq!(jpeg_coefficients(&jpeg), 64 * 64 * 2);
     }
 
@@ -473,21 +668,47 @@ mod tests {
     #[test]
     fn tiffs_with_jpeg_strips_are_never_decoded() {
         assert_eq!(tiff_compression(&tiff_with_compression(7)), Some(7));
-        assert!(matches!(probe(&tiff_with_compression(7)), Err(Refusal::Unsupported(_))));
-        assert!(matches!(probe(&tiff_with_compression(6)), Err(Refusal::Unsupported(_))), "old-style JPEG");
+        assert!(matches!(
+            probe(&tiff_with_compression(7)),
+            Err(Refusal::Unsupported(_))
+        ));
+        assert!(
+            matches!(
+                probe(&tiff_with_compression(6)),
+                Err(Refusal::Unsupported(_))
+            ),
+            "old-style JPEG"
+        );
         let mut be = b"MM\0*\0\0\0\x08\0\x01\x01\x03\0\x03\0\0\0\x01\0\x07\0\0".to_vec();
-        assert_eq!(tiff_compression(&be), Some(7), "big-endian: the short is left-justified");
+        assert_eq!(
+            tiff_compression(&be),
+            Some(7),
+            "big-endian: the short is left-justified"
+        );
         be.truncate(12);
         assert_eq!(tiff_compression(&be), None, "cut short");
         // An uncompressed TIFF reads as before.
-        let tiff = encode(image::RgbImage::from_pixel(5, 3, image::Rgb([9, 8, 7])), ImageFormat::Tiff);
+        let tiff = encode(
+            image::RgbImage::from_pixel(5, 3, image::Rgb([9, 8, 7])),
+            ImageFormat::Tiff,
+        );
         assert_eq!(tiff_compression(&tiff), Some(1));
-        assert_eq!(decode(&tiff, 1 << 20).unwrap().to_rgb8().get_pixel(4, 2).0, [9, 8, 7]);
+        assert_eq!(
+            decode(&tiff, 1 << 20).unwrap().to_rgb8().get_pixel(4, 2).0,
+            [9, 8, 7]
+        );
     }
 
     /// A BITMAPV5HEADER DIB of 32-bit pixels, bottom-up, with `alpha_mask`: `BI_RGB`, or with
     /// `bitfields` the usual masks and `BI_BITFIELDS`, their copy after the header when `copy`.
-    fn dib(w: i32, h: i32, alpha_mask: u32, bitfields: bool, copy: bool, pixels: &[[u8; 4]]) -> Vec<u8> {
+    fn dib(
+        w: i32,
+        h: i32,
+        alpha_mask: u32,
+        bitfields: bool,
+        copy: bool,
+        pixels: &[[u8; 4]],
+    ) -> Vec<u8> {
         let mut d = vec![0u8; 124];
         d[0..4].copy_from_slice(&124u32.to_le_bytes());
         d[4..8].copy_from_slice(&w.to_le_bytes());
@@ -497,7 +718,7 @@ mod tests {
         d[52..56].copy_from_slice(&alpha_mask.to_le_bytes());
         if bitfields {
             d[16..20].copy_from_slice(&3u32.to_le_bytes());
-            for (at, m) in [(40, 0x00FF_0000u32), (44, 0x0000_FF00), (48, 0x0000_00FF)] {
+            for (at, m) in [(40, 0x00ff_0000u32), (44, 0x0000_ff00), (48, 0x0000_00ff)] {
                 d[at..at + 4].copy_from_slice(&m.to_le_bytes());
             }
             if copy {
@@ -518,28 +739,42 @@ mod tests {
         // `BI_RGB` with an alpha mask (Windows programs); bit fields without the masks' copy
         // after the header (arboard), and with it (Windows).
         for (bitfields, copy) in [(false, false), (true, false), (true, true)] {
-            let p = probe_dib(dib(2, 1, 0xFF00_0000, bitfields, copy, &px)).unwrap();
+            let p = probe_dib(dib(2, 1, 0xff00_0000, bitfields, copy, &px)).unwrap();
             assert_eq!((p.format, p.width, p.height), (ImageFormat::Bmp, 2, 1));
             let rgba = p.decode(1 << 20).unwrap().to_rgba8();
-            assert_eq!(rgba.get_pixel(0, 0).0, [255, 0, 0, 128], "{bitfields} {copy}");
-            assert_eq!(rgba.get_pixel(1, 0).0, [0, 0, 255, 255], "{bitfields} {copy}");
+            assert_eq!(
+                rgba.get_pixel(0, 0).0,
+                [255, 0, 0, 128],
+                "{bitfields} {copy}"
+            );
+            assert_eq!(
+                rgba.get_pixel(1, 0).0,
+                [0, 0, 255, 255],
+                "{bitfields} {copy}"
+            );
         }
         // Without an alpha mask, `BI_RGB` pixels are opaque.
         let p = probe_dib(dib(2, 1, 0, false, false, &px)).unwrap();
-        assert_eq!(p.decode(1 << 20).unwrap().to_rgba8().get_pixel(0, 0).0, [255, 0, 0, 255]);
+        assert_eq!(
+            p.decode(1 << 20).unwrap().to_rgba8().get_pixel(0, 0).0,
+            [255, 0, 0, 255]
+        );
     }
 
     #[test]
     fn huge_or_damaged_clipboard_dibs_are_refused() {
-        let p = probe_dib(dib(60_000, 60_000, 0xFF00_0000, false, false, &[])).unwrap();
+        let p = probe_dib(dib(60_000, 60_000, 0xff00_0000, false, false, &[])).unwrap();
         assert_eq!((p.width, p.height), (60_000, 60_000));
         assert!(!p.fits(crate::MAX_DECODED_BYTES));
-        assert!(matches!(p.decode(crate::MAX_DECODED_BYTES), Err(Refusal::TooLarge { .. })));
+        assert!(matches!(
+            p.decode(crate::MAX_DECODED_BYTES),
+            Err(Refusal::TooLarge { .. })
+        ));
         assert!(probe_dib(vec![0; 8]).is_err());
         // Cut short or lying about its header: no pixels come out, and nothing panics.
-        let mut short = dib(2, 1, 0xFF00_0000, true, false, &[]);
+        let mut short = dib(2, 1, 0xff00_0000, true, false, &[]);
         short.truncate(100);
-        let mut lying = dib(2, 1, 0xFF00_0000, true, false, &[[0; 4], [0; 4]]);
+        let mut lying = dib(2, 1, 0xff00_0000, true, false, &[[0; 4], [0; 4]]);
         lying[0..4].copy_from_slice(&u32::MAX.to_le_bytes());
         for d in [short, lying] {
             assert!(probe_dib(d).and_then(|p| p.decode(1 << 20)).is_err());

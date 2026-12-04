@@ -17,9 +17,9 @@ use super::super::compare_parts::{Honour, anchor, object_text};
 use super::{Differ, MAX_CHAR_DIFF, Op, collapse_noise_matches, lcs_ops};
 
 /// A byte range of its side's text; an object's token is its one U+FFFC (`object`: the object's index).
-struct Token {
-    at: Range<usize>,
-    object: Option<usize>,
+pub(super) struct Token {
+    pub(super) at: Range<usize>,
+    pub(super) object: Option<usize>,
 }
 
 /// One paragraph of the pair with its comment marks taken out: they anchor comments rather than being content, so they neither
@@ -33,25 +33,56 @@ struct Side {
 
 impl Side {
     fn new(p: &Paragraph, characters: bool) -> Side {
-        let comment = |o: &InlineObject| matches!(o, InlineObject::CommentStart { .. } | InlineObject::CommentEnd { .. });
-        let found: Vec<(usize, InlineObject, CharProps)> =
-            p.objects_with_offsets().filter(|(_, o)| comment(o)).map(|(off, o)| (off, o.clone(), p.props_of_char(off).clone())).collect();
+        let comment = |o: &InlineObject| {
+            matches!(
+                o,
+                InlineObject::CommentStart { .. } | InlineObject::CommentEnd { .. }
+            )
+        };
+        let found: Vec<(usize, InlineObject, CharProps)> = p
+            .objects_with_offsets()
+            .filter(|(_, o)| comment(o))
+            .map(|(off, o)| (off, o.clone(), p.props_of_char(off).clone()))
+            .collect();
         let mut p = p.clone();
         for (off, _, _) in found.iter().rev() {
             let _ = p.delete(*off, off + OBJ.len_utf8());
         }
         // Each mark's offset once the marks before it are out.
-        let marks = found.into_iter().enumerate().map(|(n, (off, o, c))| (off - n * OBJ.len_utf8(), o, c)).collect();
+        let marks = found
+            .into_iter()
+            .enumerate()
+            .map(|(n, (off, o, c))| (off - n * OBJ.len_utf8(), o, c))
+            .collect();
         let runs = p.run_ranges().map(|(r, c)| (r, c.clone())).collect();
         let tokens = tokens(&p.text, characters);
-        Side { p, runs, tokens, marks }
+        Side {
+            p,
+            runs,
+            tokens,
+            marks,
+        }
     }
 
     /// Pushes the runs over `at` to `out`, cut to it, their formatting through `f`.
-    fn push_runs(&self, at: &Range<usize>, f: &dyn Fn(&CharProps) -> CharProps, out: &mut Vec<Run>) {
+    fn push_runs(
+        &self,
+        at: &Range<usize>,
+        f: &dyn Fn(&CharProps) -> CharProps,
+        out: &mut Vec<Run>,
+    ) {
         let from = self.runs.partition_point(|(r, _)| r.end <= at.start);
-        for (r, c) in self.runs.get(from..).unwrap_or_default().iter().take_while(|(r, _)| r.start < at.end) {
-            out.push(Run { len: r.end.min(at.end) - r.start.max(at.start), props: f(c) });
+        for (r, c) in self
+            .runs
+            .get(from..)
+            .unwrap_or_default()
+            .iter()
+            .take_while(|(r, _)| r.start < at.end)
+        {
+            out.push(Run {
+                len: r.end.min(at.end) - r.start.max(at.start),
+                props: f(c),
+            });
         }
     }
 
@@ -65,25 +96,37 @@ impl Side {
 }
 
 /// `text`'s tokens in order, covering it.
-fn tokens(text: &str, characters: bool) -> Vec<Token> {
+pub(super) fn tokens(text: &str, characters: bool) -> Vec<Token> {
     let mut out = Vec::new();
     let (mut start, mut k) = (0, 0);
     for (i, c) in text.char_indices() {
         let end = i + c.len_utf8();
         if c == OBJ {
             if start < i {
-                out.push(Token { at: start..i, object: None });
+                out.push(Token {
+                    at: start..i,
+                    object: None,
+                });
             }
-            out.push(Token { at: i..end, object: Some(k) });
+            out.push(Token {
+                at: i..end,
+                object: Some(k),
+            });
             k += 1;
             start = end;
         } else if characters || c == ' ' {
-            out.push(Token { at: start..end, object: None });
+            out.push(Token {
+                at: start..end,
+                object: None,
+            });
             start = end;
         }
     }
     if start < text.len() {
-        out.push(Token { at: start..text.len(), object: None });
+        out.push(Token {
+            at: start..text.len(),
+            object: None,
+        });
     }
     out
 }
@@ -91,7 +134,9 @@ fn tokens(text: &str, characters: bool) -> Vec<Token> {
 /// A hash of the bytes `doc` holds under media key `key`: the same bytes under two keys hash the same. A key `doc` holds no
 /// bytes for is itself, so it matches only the same key.
 fn bytes_hash(doc: &Document, key: &str) -> String {
-    let Some(bytes) = doc.media.get(key) else { return format!("missing\u{1}{key}") };
+    let Some(bytes) = doc.media.get(key) else {
+        return format!("missing\u{1}{key}");
+    };
     let mut hash = DefaultHasher::new();
     bytes.hash(&mut hash);
     format!("{:x}", hash.finish())
@@ -137,7 +182,12 @@ fn same_object(doc: &Document, a: &InlineObject, b: &InlineObject, h: &Honour) -
 /// The revised document's formatting without its tracked changes: their revisions are that document's, and the comparison's
 /// own take their place.
 fn revised(c: &CharProps) -> CharProps {
-    CharProps { ins: None, del: None, fmt_change: None, ..c.clone() }
+    CharProps {
+        ins: None,
+        del: None,
+        fmt_change: None,
+        ..c.clone()
+    }
 }
 
 /// The result as it is built, and `before`: runs over the same text with the formatting the original gave it (where the
@@ -157,7 +207,8 @@ impl Built {
         self.objects.extend(side.object(t).cloned());
         let from = self.runs.len();
         side.push_runs(&t.at, f, &mut self.runs);
-        self.before.extend(self.runs.get(from..).unwrap_or_default().iter().cloned());
+        self.before
+            .extend(self.runs.get(from..).unwrap_or_default().iter().cloned());
     }
 
     /// Token `ta` of the original matched with token `tb` of the revised, both objects or both words. An object is the
@@ -167,8 +218,14 @@ impl Built {
         if let Some(o) = sa.object(ta) {
             self.text.push(OBJ);
             self.objects.push(o.clone());
-            self.runs.push(Run { len: OBJ.len_utf8(), props: revised(sb.p.props_of_char(tb.at.start)) });
-            self.before.push(Run { len: OBJ.len_utf8(), props: sa.p.props_of_char(ta.at.start).clone() });
+            self.runs.push(Run {
+                len: OBJ.len_utf8(),
+                props: revised(sb.p.props_of_char(tb.at.start)),
+            });
+            self.before.push(Run {
+                len: OBJ.len_utf8(),
+                props: sa.p.props_of_char(ta.at.start).clone(),
+            });
             return;
         }
         let text = sb.text(tb);
@@ -179,7 +236,10 @@ impl Built {
         if sa.text(ta) == text {
             sa.push_runs(&ta.at, &CharProps::clone, &mut self.before);
         } else {
-            self.before.push(Run { len: text.len(), props: sa.p.props_of_char(ta.at.start).clone() });
+            self.before.push(Run {
+                len: text.len(),
+                props: sa.p.props_of_char(ta.at.start).clone(),
+            });
         }
     }
 }
@@ -187,7 +247,10 @@ impl Built {
 /// `p`'s characters: each one's offset, the character, and whether it is an anchor's (compare_parts::anchor).
 fn content(p: &Paragraph) -> Vec<(usize, char, bool)> {
     let mut objects = p.objects.iter();
-    p.text.char_indices().map(|(i, c)| (i, c, c == OBJ && objects.next().is_some_and(anchor))).collect()
+    p.text
+        .char_indices()
+        .map(|(i, c)| (i, c, c == OBJ && objects.next().is_some_and(anchor)))
+        .collect()
 }
 
 /// Where offset `x` of a side's text lands in the result, from that side's (token, result) ranges in order: as far into its
@@ -222,7 +285,14 @@ impl Differ<'_> {
     /// has its story compared as a paragraph's text is (Differ::box_stories).
     fn token_key(&self, doc: &Document, side: &Side, t: &Token) -> String {
         match side.object(t) {
-            Some(o) => self.opts.key(&object_key(doc, o, &Honour { text_boxes: false, ..*self.honour })),
+            Some(o) => self.opts.key(&object_key(
+                doc,
+                o,
+                &Honour {
+                    text_boxes: false,
+                    ..*self.honour
+                },
+            )),
             None => self.opts.key(side.text(t)),
         }
     }
@@ -233,9 +303,14 @@ impl Differ<'_> {
         let mut out = Vec::with_capacity(ops.len());
         let (mut i, mut j) = (0, 0);
         for &op in ops {
-            let pair = (sa.tokens.get(i).and_then(|t| sa.object(t)), sb.tokens.get(j).and_then(|t| sb.object(t)));
+            let pair = (
+                sa.tokens.get(i).and_then(|t| sa.object(t)),
+                sb.tokens.get(j).and_then(|t| sb.object(t)),
+            );
             match (op, pair) {
-                (Op::Same, (Some(a), Some(b))) if !same_object(doc, a, b, self.honour) => out.extend([Op::Del, Op::Ins]),
+                (Op::Same, (Some(a), Some(b))) if !same_object(doc, a, b, self.honour) => {
+                    out.extend([Op::Del, Op::Ins])
+                }
                 _ => out.push(op),
             }
             i += usize::from(op != Op::Ins);
@@ -247,9 +322,15 @@ impl Differ<'_> {
     /// Whether paragraphs `a` and `b` of `doc`, whose keys matched, hold an object that changed in what the key leaves out
     /// ([`same_object`]): then they are a changed pair, so the change is tracked. Anchors are left out, as the key leaves them out.
     pub(super) fn objects_changed(&self, doc: &Document, a: &Paragraph, b: &Paragraph) -> bool {
-        let objects = |p: &Paragraph| -> Vec<InlineObject> { p.objects.iter().filter(|o| !anchor(o)).cloned().collect() };
+        let objects = |p: &Paragraph| -> Vec<InlineObject> {
+            p.objects.iter().filter(|o| !anchor(o)).cloned().collect()
+        };
         let (oa, ob) = (objects(a), objects(b));
-        oa.len() == ob.len() && oa.iter().zip(&ob).any(|(x, y)| !same_object(doc, x, y, self.honour))
+        oa.len() == ob.len()
+            && oa
+                .iter()
+                .zip(&ob)
+                .any(|(x, y)| !same_object(doc, x, y, self.honour))
     }
 
     /// `b`'s text with the formatting `a` gives each character, for paragraphs whose keys matched ([`Self::para_key`]: their
@@ -257,8 +338,15 @@ impl Differ<'_> {
     /// both over the same text. An anchor of `b` keeps its own formatting; spacing the key collapses takes the original's.
     pub(super) fn lined_up(&self, a: &Paragraph, b: &Paragraph) -> Paragraph {
         let space = |c: char| !self.opts.white_space && c.is_whitespace();
-        let from: Vec<(usize, char)> = content(a).into_iter().filter(|(_, _, x)| !x).map(|(i, c, _)| (i, c)).collect();
-        let props = |k: usize| from.get(k.min(from.len().saturating_sub(1))).map_or_else(|| a.mark.clone(), |(i, _)| a.props_of_char(*i).clone());
+        let from: Vec<(usize, char)> = content(a)
+            .into_iter()
+            .filter(|(_, _, x)| !x)
+            .map(|(i, c, _)| (i, c))
+            .collect();
+        let props = |k: usize| {
+            from.get(k.min(from.len().saturating_sub(1)))
+                .map_or_else(|| a.mark.clone(), |(i, _)| a.props_of_char(*i).clone())
+        };
         let mut k = 0;
         let mut runs = Vec::new();
         for (i, c, anchored) in content(b) {
@@ -266,7 +354,11 @@ impl Differ<'_> {
                 b.props_of_char(i).clone()
             } else if space(c) {
                 // A space for a space while the original has one; past its spaces, the formatting of the last.
-                let at = if from.get(k).is_some_and(|(_, x)| space(*x)) { k } else { k.saturating_sub(1) };
+                let at = if from.get(k).is_some_and(|(_, x)| space(*x)) {
+                    k
+                } else {
+                    k.saturating_sub(1)
+                };
                 k = at + 1;
                 props(at)
             } else {
@@ -276,7 +368,10 @@ impl Differ<'_> {
                 k += 1;
                 props(k - 1)
             };
-            runs.push(Run { len: c.len_utf8(), props });
+            runs.push(Run {
+                len: c.len_utf8(),
+                props,
+            });
         }
         let mut p = Paragraph::new();
         (p.text, p.runs, p.props, p.mark) = (b.text.clone(), runs, a.props.clone(), a.mark.clone());
@@ -286,15 +381,34 @@ impl Differ<'_> {
 
     /// The changed pair `a` and `b`, both referring to `doc` (compare_parts::prepare) → the result paragraph, deletions and
     /// insertions tracked as `self.del` and `self.ins`, formatting changes (when compared) added to `revisions`.
-    pub(super) fn changed_para(&mut self, revisions: &mut Vec<Revision>, doc: &Document, a: &Paragraph, b: &Paragraph) -> Paragraph {
-        let chars = self.opts.characters && a.text.chars().count().max(b.text.chars().count()) <= MAX_CHAR_DIFF;
+    pub(super) fn changed_para(
+        &mut self,
+        revisions: &mut std::collections::BTreeMap<u32, Revision>,
+        doc: &Document,
+        a: &Paragraph,
+        b: &Paragraph,
+    ) -> Paragraph {
+        let chars = self.opts.characters
+            && a.text.chars().count().max(b.text.chars().count()) <= MAX_CHAR_DIFF;
         let (sa, sb) = (Side::new(a, chars), Side::new(b, chars));
-        let ka: Vec<String> = sa.tokens.iter().map(|t| self.token_key(doc, &sa, t)).collect();
-        let kb: Vec<String> = sb.tokens.iter().map(|t| self.token_key(doc, &sb, t)).collect();
+        let ka: Vec<String> = sa
+            .tokens
+            .iter()
+            .map(|t| self.token_key(doc, &sa, t))
+            .collect();
+        let kb: Vec<String> = sb
+            .tokens
+            .iter()
+            .map(|t| self.token_key(doc, &sb, t))
+            .collect();
         let ops = lcs_ops(&ka, &kb, &mut self.budget);
         // Only at character level: a matched whole word almost never happens by coincidence, but a matched single character
         // very often does (digits, punctuation), so only there does a short interior match need folding into its edit.
-        let ops = if chars { collapse_noise_matches(&ops) } else { ops };
+        let ops = if chars {
+            collapse_noise_matches(&ops)
+        } else {
+            ops
+        };
         let ops = self.split_changed_objects(doc, &ops, &sa, &sb);
         let (ins, del) = (self.ins, self.del);
         let mut out = Built::default();
@@ -312,8 +426,14 @@ impl Differ<'_> {
                     }
                     out.same((&sa, ta), (&sb, tb))
                 }
-                (Op::Del, Some(ta), _) => out.take(&sa, ta, &|c| CharProps { del: Some(del), ..c.clone() }),
-                (Op::Ins, _, Some(tb)) => out.take(&sb, tb, &|c| CharProps { ins: Some(ins), ..revised(c) }),
+                (Op::Del, Some(ta), _) => out.take(&sa, ta, &|c| CharProps {
+                    del: Some(del),
+                    ..c.clone()
+                }),
+                (Op::Ins, _, Some(tb)) => out.take(&sb, tb, &|c| CharProps {
+                    ins: Some(ins),
+                    ..revised(c)
+                }),
                 _ => break,
             }
             let at = start..out.text.len();
@@ -330,27 +450,50 @@ impl Differ<'_> {
                 j += 1;
             }
         }
-        let Built { text, runs, before, objects } = out;
+        let Built {
+            text,
+            runs,
+            before,
+            objects,
+        } = out;
         let mut p = Paragraph::new();
         (p.text, p.runs, p.objects) = (text, runs, objects);
-        p.props = ParaProps { fmt_change: None, ..b.props.clone() };
+        p.props = ParaProps {
+            fmt_change: None,
+            ..b.props.clone()
+        };
         p.mark = revised(&b.mark);
         // The original's section break: its headers and footers are this document's.
         p.section = a.section.clone();
         p.normalize();
         if self.opts.formatting {
             let mut old = Paragraph::new();
-            (old.text, old.runs, old.props, old.mark) = (p.text.clone(), before, a.props.clone(), a.mark.clone());
+            (old.text, old.runs, old.props, old.mark) =
+                (p.text.clone(), before, a.props.clone(), a.mark.clone());
             old.normalize();
-            crate::cmd::fmt_revisions::compare_formatting(&old, &mut p, revisions, self.author, self.date);
+            crate::cmd::fmt_revisions::compare_formatting(
+                &old,
+                &mut p,
+                (revisions, self.id_source),
+                self.author,
+                self.date,
+            );
         }
         // Both documents' comment marks back on their text (the original's only when comments are compared, as for a paragraph
         // both hold; the revised document's are gone already when they are not), the original's first where they meet.
         let mut marks: Vec<(usize, InlineObject, CharProps)> = Vec::new();
         if self.honour.comments {
-            marks.extend(sa.marks.into_iter().map(|(x, o, c)| (place(&segs_a, x), o, c)));
+            marks.extend(
+                sa.marks
+                    .into_iter()
+                    .map(|(x, o, c)| (place(&segs_a, x), o, c)),
+            );
         }
-        marks.extend(sb.marks.into_iter().map(|(x, o, c)| (place(&segs_b, x), o, revised(&c))));
+        marks.extend(
+            sb.marks
+                .into_iter()
+                .map(|(x, o, c)| (place(&segs_b, x), o, revised(&c))),
+        );
         marks.sort_by_key(|m| m.0);
         // Last first, so the places still to fill keep their offsets.
         for (at, o, c) in marks.into_iter().rev() {

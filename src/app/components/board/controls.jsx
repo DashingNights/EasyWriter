@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { Select, SelectButton, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Select, SelectButton, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Toggle } from '@/components/ui/toggle';
 import { fontLabel, fontsNow, listFonts } from '../../../document/fonts.js';
 import { FONTS } from '../../../format.mjs';
@@ -16,7 +16,7 @@ import { fontStack } from '../../../office.mjs';
 import { HEADS } from '../../../flow/model.mjs';
 import { headPath, headTrim } from '../../../flow/route.mjs';
 import { SHAPE_SECTIONS, stylePresets } from '../../../flow/shapes.mjs';
-import { bindColors, ColorPick } from '../../../tooling/kit/ColorPick.jsx';
+import { bindColors, CHECKER, ColorPick } from '../../../tooling/kit/ColorPick.jsx';
 import { ColorSwatch as KitSwatch, recentColors, saveRecentColors } from '../../../tooling/kit/ColorPicker.jsx';
 import { Spin } from '../../../tooling/kit/controls.jsx';
 import { FontPick, SizePick } from '../../../tooling/kit/FontPick.jsx';
@@ -25,7 +25,7 @@ import { run } from '../../../tooling/registry.js';
 import { kindEntry, LINE_KINDS, lineSection, lineSlug, shapeName } from '../../../tooling/shape-picker.mjs';
 import { ShapeIcon, ShapeList } from '../../../tooling/ShapePicker.jsx';
 import {
-  activeBoard, fillable, FILLS, NOTE_COLORS, PEN_STYLES, PEN_WIDTHS, resolveBg, TEXT_SIZES, validFont,
+  activeBoard, fillable, FILLS, NOTE_COLORS, PEN_STYLES, PEN_WIDTHS, resolveBg, TEXT_SIZES, validFont, WEIGHTS, weightOf,
 } from '../../../whiteboard.js';
 import {
   armPrefab, createPrefab, customOrder, dropShape, duplicatePrefab, prefabList, prefabTile, removePrefab, renamePrefab, resetShapeSection,
@@ -496,7 +496,6 @@ export function BoardShapeList({ board, current, tools, openAt, pick, close, pan
   );
 }
 
-const CHECKER = 'repeating-conic-gradient(#8a8ca0 0 25%, #d0d0da 0 50%) 0 0 / 6px 6px'; // transparent
 
 /** The 10 style presets (§6d) as paired swatches (fill inside, line around): a click gives a shape the preset's flat fill with no
  * line, its line colour kept for a line added later, and its label colour (the transparent pair: no fill, a line in its colour), or
@@ -650,15 +649,44 @@ export const ALIGNS = [['left', 'Align left', AlignLeft], ['center', 'Align cent
 const VALIGNS = [['top', 'Top', AlignVerticalJustifyStart], ['middle', 'Middle', AlignVerticalJustifyCenter], ['bottom', 'Bottom', AlignVerticalJustifyEnd]];
 export const BOLD = [[true, 'Bold', Bold]];
 
-/** A label's size (post px), text colour and bold; with `align`, a shape label's font, alignment and vertical alignment too
+const STYLE_NAME = (w, italic) => (italic ? (w === 400 ? 'Italic' : `${WEIGHTS.find(([x]) => x === w)[1]} Italic`) : WEIGHTS.find(([x]) => x === w)[1]);
+
+/** The font style of text or a label (`value`): its weight (whiteboard.js weightOf) and italic, in one menu as Figma's (the weights,
+ * then each in italic), and the B button beside it. Both set `weight`, `bold` and, from the menu, `italic`. */
+export function WeightControls({ board, value, set }) {
+  const w = weightOf(value);
+  const it = !!value.italic;
+  const pick = (v) => {
+    const n = parseInt(v, 10);
+    set({ weight: n, bold: n >= 600, italic: v.endsWith('i') });
+  };
+  const items = (italic) => WEIGHTS.map(([x]) => <SelectItem key={`${x}${italic ? 'i' : ''}`} value={`${x}${italic ? 'i' : ''}`}>{STYLE_NAME(x, italic)}</SelectItem>);
+  return (
+    <>
+      <Select value={`${w}${it ? 'i' : ''}`} onValueChange={pick}>
+        <Tip title="Font style" {...CHROME}>
+          <SelectTrigger size="sm" aria-label="Font style" className="w-36"><SelectValue /></SelectTrigger>
+        </Tip>
+        <SelectContent {...CHROME} onCloseAutoFocus={refocus(board)}>
+          {items(false)}
+          <SelectSeparator />
+          {items(true)}
+        </SelectContent>
+      </Select>
+      <Toggles label="Bold" items={BOLD} value={w >= 600} onChange={() => set({ weight: w >= 600 ? 400 : 700, bold: w < 600 })} />
+    </>
+  );
+}
+
+/** A label's size (post px), text colour, font and font style; with `align`, a shape label's alignment and vertical alignment too
  * (`mixed`: the fields a multi-selection differs in). */
 export function LabelControls({ board, value, set, align, mixed = [] }) {
   return (
     <>
       <SizeSelect board={board} title="Label size" className="w-22" value={value.size} onChange={(size) => set({ size })} />
       <BoardColor board={board} title="Label colour" icon={<Baseline />} value={value.textColor} byTheme onChange={(textColor) => set({ textColor })} />
-      {align && <BoardFont board={board} value={value.font} mixed={mixed.includes('font')} onChange={(font) => set({ font })} />}
-      <Toggles label="Bold" items={BOLD} value={!!value.bold} onChange={() => set({ bold: !value.bold })} />
+      <BoardFont board={board} value={value.font} mixed={mixed.includes('font')} onChange={(font) => set({ font })} />
+      <WeightControls board={board} value={value} set={set} />
       {align && <Toggles label="Alignment" items={ALIGNS} value={value.align} onChange={(a) => set({ align: a })} />}
       {align && <Toggles label="Vertical alignment" items={VALIGNS} value={value.valign} onChange={(valign) => set({ valign })} />}
     </>

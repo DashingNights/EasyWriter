@@ -1,9 +1,16 @@
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+
+use ew_geom::Spin;
+
 use super::page::MOVE_COLOR;
-use super::{Document, Placed, Rgb, StoryRef};
+use super::{Document, Draw, Placed, Rgb, StoryRef};
 
 /// Formatting marks shown even while Show/Hide ¶ is off (File › Options › Display, "Always show
 /// these formatting marks"). Show/Hide ¶ on shows them all.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 #[serde(default, rename_all = "camelCase")]
 pub struct FormattingMarks {
     /// Tab characters (→).
@@ -17,7 +24,12 @@ pub struct FormattingMarks {
 }
 
 impl FormattingMarks {
-    pub const ALL: FormattingMarks = FormattingMarks { tabs: true, spaces: true, paragraphs: true, hidden: true };
+    pub const ALL: FormattingMarks = FormattingMarks {
+        tabs: true,
+        spaces: true,
+        paragraphs: true,
+        hidden: true,
+    };
 
     /// The marks on screen: all of them with Show/Hide ¶ on, else the chosen ones.
     pub fn shown(self, show_all: bool) -> FormattingMarks {
@@ -65,6 +77,102 @@ pub struct DisplayOptions {
     pub show_document_text: bool,
     /// Mailings › Highlight Merge Fields: merge fields on Word's grey field shading.
     pub merge_fields: bool,
+    /// An assistant's suggestion (a revision with a tag) draws in the suggestion look: the screen's only (doc-edit's
+    /// `display_options`). Print, PDF and picture exports draw it as the tracked change it is.
+    pub suggestions: bool,
+    /// The smart canvases' finished draws: a box with an entry paints them in place of its fallback picture.
+    pub boxes: BoxDraws,
+    /// The spin the whole page is drawn inside: a board item's turn and flips, which its stamp gives the page's draws as one
+    /// group. Every item on the page is drawn inside it, so a shadow that keeps its direction on the page is turned back by it
+    /// as well. The identity for a page of a document or a deck.
+    pub page_spin: Spin,
+}
+
+/// Finished draws of EasyWriter's own objects by the drawing's stable id, made outside the layout (a smart canvas's items, which
+/// the host stamps from the box's board form), and the pictures they name. None: no box has draws, so every box paints its
+/// fallback picture.
+#[derive(Clone, Debug, Default)]
+pub struct BoxDraws(pub Option<Arc<BoxSet>>);
+
+/// The boxes [`BoxDraws`] holds.
+#[derive(Default)]
+pub struct BoxSet {
+    pub placed: HashMap<u32, Arc<BoxPlaced>>,
+    /// The bytes of the pictures the draws name, by key. A board's key is the SHA-256 of the bytes, so a key the document's media
+    /// holds too names the same bytes.
+    pub media: BTreeMap<String, Arc<Vec<u8>>>,
+}
+
+impl std::fmt::Debug for BoxSet {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BoxSet")
+            .field("placed", &self.placed)
+            .field("media", &self.media.keys().collect::<Vec<_>>())
+            .finish()
+    }
+}
+
+/// One box's draws: in the frame's points, (0, 0) its top left, `w` by `h` the frame, which the box's rect is filled with.
+#[derive(Debug)]
+pub struct BoxPlaced {
+    pub w: f32,
+    pub h: f32,
+    pub draws: Vec<Draw>,
+    /// For the new canvas of a pair, its items that changed against the old canvas, drawn while the markup
+    /// shows the insertion.
+    pub marks: Vec<BoxMark>,
+}
+
+/// An item of a pair's new canvas that changed against the old canvas, in the frame's points.
+#[derive(Debug)]
+pub struct BoxMark {
+    pub kind: BoxMarkKind,
+    pub rect: super::Rect,
+    /// A removed item's draws, in the frame's points.
+    pub ghost: Vec<Draw>,
+}
+
+impl BoxMark {
+    /// A mark of `kind` on the item whose box in the frame is `x`, `y`, `w` by `h` points.
+    pub fn new(kind: BoxMarkKind, [x, y, w, h]: [f32; 4], ghost: Vec<Draw>) -> BoxMark {
+        BoxMark {
+            kind,
+            rect: super::Rect::new(x, y, w, h),
+            ghost,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoxMarkKind {
+    Added,
+    Changed,
+    Removed,
+}
+
+impl BoxDraws {
+    /// The draws of the box whose drawing has stable id `id`.
+    pub fn get(&self, id: u32) -> Option<&BoxPlaced> {
+        self.0.as_ref()?.placed.get(&id).map(Arc::as_ref)
+    }
+}
+
+impl ew_scene::Media for BoxDraws {
+    fn bytes(&self, key: &str) -> Option<&Arc<Vec<u8>>> {
+        self.0.as_ref()?.media.get(key)
+    }
+}
+
+/// A document's pictures, then its smart canvases' ([`BoxDraws`]): what pages holding a canvas are painted and printed with.
+pub struct WithBoxes<M> {
+    pub doc: M,
+    pub boxes: BoxDraws,
+}
+
+impl<M: ew_scene::Media> ew_scene::Media for WithBoxes<M> {
+    fn bytes(&self, key: &str) -> Option<&Arc<Vec<u8>>> {
+        self.doc.bytes(key).or_else(|| self.boxes.bytes(key))
+    }
 }
 
 impl Default for DisplayOptions {
@@ -89,6 +197,9 @@ impl Default for DisplayOptions {
             edit_regions: false,
             show_document_text: true,
             merge_fields: false,
+            suggestions: false,
+            boxes: BoxDraws::default(),
+            page_spin: Spin::default(),
         }
     }
 }
@@ -108,19 +219,42 @@ impl Hidden {
         let boxes = doc
             .para(object.story, &object.path)
             .and_then(|p| p.object_at(object.off))
-            .map(|o| o.text_boxes().into_iter().map(|id| doc.text_box_chain(id).and_then(|c| c.first().copied()).unwrap_or(id)).collect())
+            .map(|o| {
+                o.text_boxes()
+                    .into_iter()
+                    .map(|id| {
+                        doc.text_box_chain(id)
+                            .and_then(|c| c.first().copied())
+                            .unwrap_or(id)
+                    })
+                    .collect()
+            })
             .unwrap_or_default();
-        Hidden { object: ids.layout_pos(object).unwrap_or_else(|| object.clone()), boxes }
+        Hidden {
+            object: ids.layout_pos(object).unwrap_or_else(|| object.clone()),
+            boxes,
+        }
     }
 
     pub(super) fn hides(&self, it: &Placed) -> bool {
         let me = &self.object;
         match it {
-            Placed::Object { story, path, off, .. } | Placed::Image { story, path, off, .. } | Placed::Graphic { story, path, off, .. } => {
-                *story == me.story && *path == me.path && *off == me.off
+            Placed::Object {
+                story, path, off, ..
             }
-            Placed::Shape { object: Some(pos), .. } => pos == me,
-            Placed::Lines { story: StoryRef::Part(id), .. } => self.boxes.contains(id),
+            | Placed::Image {
+                story, path, off, ..
+            }
+            | Placed::Graphic {
+                story, path, off, ..
+            } => *story == me.story && *path == me.path && *off == me.off,
+            Placed::Shape {
+                object: Some(pos), ..
+            } => pos == me,
+            Placed::Lines {
+                story: StoryRef::Part(id),
+                ..
+            } => self.boxes.contains(id),
             _ => false,
         }
     }
@@ -284,13 +418,22 @@ impl MarkupOptions {
     /// (Word for Mac's behaviour for that combination is unverified: this is the one place to
     /// change it).
     pub fn hides_deletion(&self, moved_from: bool) -> bool {
-        let mark = if moved_from { self.move_from_mark } else { self.delete_mark };
+        let mark = if moved_from {
+            self.move_from_mark
+        } else {
+            self.delete_mark
+        };
         !self.insertions_deletions || mark == DeleteMark::Hidden
     }
 
     /// The deletions the layout leaves out with markup shown ([`crate::LayoutOptions::hide_marked`]).
     pub fn hidden_deletions(&self) -> crate::HideDeleted {
-        crate::HideDeleted { plain: self.hides_deletion(false), moved_from: self.hides_deletion(true), people: self.people.as_deref().map(Into::into), inserted: false }
+        crate::HideDeleted {
+            plain: self.hides_deletion(false),
+            moved_from: self.hides_deletion(true),
+            people: self.people.as_deref().map(Into::into),
+            inserted: false,
+        }
     }
 
     /// Whether revision `rev`'s changes show under Specific People.

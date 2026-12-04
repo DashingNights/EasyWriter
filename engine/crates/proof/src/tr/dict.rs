@@ -41,9 +41,14 @@ impl TrDict {
             let parts: Vec<&str> = line.split_whitespace().collect();
             // SFX <flag_num> <strip> <add> [<cond>]
             if parts.len() >= 4 && parts[0] == "SFX" {
-                let Ok(flag) = parts[1].parse::<u16>() else { continue };
+                let Ok(flag) = parts[1].parse::<u16>() else {
+                    continue;
+                };
                 // Skip header line: `SFX <flag> Y/N <count>`
-                if parts.len() == 4 && (parts[2] == "Y" || parts[2] == "N") && parts[3].parse::<usize>().is_ok() {
+                if parts.len() == 4
+                    && (parts[2] == "Y" || parts[2] == "N")
+                    && parts[3].parse::<usize>().is_ok()
+                {
                     continue;
                 }
                 let strip = if parts[2] == "0" { "" } else { parts[2] };
@@ -52,7 +57,11 @@ impl TrDict {
 
                 max_suffix_len = max_suffix_len.max(add.chars().count());
 
-                rules.entry(flag).or_default().push(TrSuffixRule { strip: strip.into(), add: add.into(), cond: cond.into() });
+                rules.entry(flag).or_default().push(TrSuffixRule {
+                    strip: strip.into(),
+                    add: add.into(),
+                    cond: cond.into(),
+                });
             }
         }
 
@@ -60,7 +69,10 @@ impl TrDict {
         for (&flag, r_list) in &rules {
             for (idx, r) in r_list.iter().enumerate() {
                 if let Ok(idx_u16) = u16::try_from(idx) {
-                    suffix_index.entry(r.add.to_string()).or_default().push((flag, idx_u16));
+                    suffix_index
+                        .entry(r.add.to_string())
+                        .or_default()
+                        .push((flag, idx_u16));
                 }
             }
         }
@@ -75,14 +87,22 @@ impl TrDict {
                 continue;
             }
             if let Some((word, flags_part)) = line.split_once('/') {
-                let flags: Vec<u16> = flags_part.split(',').filter_map(|f| f.parse::<u16>().ok()).collect();
+                let flags: Vec<u16> = flags_part
+                    .split(',')
+                    .filter_map(|f| f.parse::<u16>().ok())
+                    .collect();
                 stems.insert(word.to_string(), flags.into_boxed_slice());
             } else {
                 stems.insert(line.to_string(), Box::new([]));
             }
         }
 
-        Ok(TrDict { stems, rules, suffix_index, max_suffix_len })
+        Ok(TrDict {
+            stems,
+            rules,
+            suffix_index,
+            max_suffix_len,
+        })
     }
 
     /// Check if word is correct (stem or affixed).
@@ -103,22 +123,34 @@ impl TrDict {
 
         // Check each possible suffix length up to max_suffix_len
         for cut_chars in 0..=self.max_suffix_len.min(word_len) {
-            let byte_idx = if cut_chars == 0 { word.len() } else { char_indices[word_len - cut_chars].0 };
+            let byte_idx = if cut_chars == 0 {
+                word.len()
+            } else {
+                char_indices[word_len - cut_chars].0
+            };
 
             let add = &word[byte_idx..];
             let base = &word[..byte_idx];
 
             if let Some(matches) = self.suffix_index.get(add) {
                 for &(flag, rule_idx) in matches {
-                    let Some(rule_list) = self.rules.get(&flag) else { continue };
-                    let Some(rule) = rule_list.get(rule_idx as usize) else { continue };
+                    let Some(rule_list) = self.rules.get(&flag) else {
+                        continue;
+                    };
+                    let Some(rule) = rule_list.get(rule_idx as usize) else {
+                        continue;
+                    };
 
                     // Check condition on root
                     let mut candidate = String::with_capacity(base.len() + rule.strip.len());
                     candidate.push_str(base);
                     candidate.push_str(&rule.strip);
 
-                    if self.stems.get(&candidate).is_some_and(|f_list| f_list.contains(&flag)) {
+                    if self
+                        .stems
+                        .get(&candidate)
+                        .is_some_and(|f_list| f_list.contains(&flag))
+                    {
                         return true;
                     }
                 }

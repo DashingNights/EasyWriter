@@ -42,12 +42,18 @@ fn para_id(v: &Value, key: &str) -> Option<u32> {
 
 /// The path of body paragraph `id`, or refused as stale: the caller read the document before that paragraph went.
 fn para_path(s: &Session, id: u32) -> Result<Path, CmdError> {
-    (id != 0).then(|| s.doc.para_path_by_id(id)).flatten().ok_or_else(|| CmdError::Params(format!("stale: no paragraph {id} in the body")))
+    (id != 0)
+        .then(|| s.doc.para_path_by_id(id))
+        .flatten()
+        .ok_or_else(|| CmdError::Params(format!("stale: no paragraph {id} in the body")))
 }
 
 /// The UTF-16 offset of byte `byte` of `text`.
 fn u16_at(text: &str, byte: usize) -> usize {
-    text.char_indices().take_while(|(i, _)| *i < byte).map(|(_, c)| c.len_utf16()).sum()
+    text.char_indices()
+        .take_while(|(i, _)| *i < byte)
+        .map(|(_, c)| c.len_utf16())
+        .sum()
 }
 
 /// The byte offset of UTF-16 offset `u` in `text` (a character's start; its end past the text).
@@ -66,15 +72,24 @@ fn byte_at(text: &str, u: u64) -> usize {
 /// `toPara` (or of `para`) when `whole` or `toPara` is given, else `from` (a caret).
 pub(crate) fn range(s: &mut Session, v: &Value, whole: bool) -> Result<(Pos, Pos), CmdError> {
     s.note_ids();
-    let id = para_id(v, "para").ok_or_else(|| CmdError::Params("`para`: a paragraph id (document.outline)".into()))?;
+    let id = para_id(v, "para")
+        .ok_or_else(|| CmdError::Params("`para`: a paragraph id (document.outline)".into()))?;
     let pa = para_path(s, id)?;
     let to_para = para_id(v, "toPara");
     let pb = match to_para {
         Some(t) => para_path(s, t)?,
         None => pa.clone(),
     };
-    let text = |path: &Path| s.doc.para(StoryRef::Body, path).map_or("", |p| p.text.as_str());
-    let a = Pos::new(StoryRef::Body, pa.clone(), byte_at(text(&pa), p::u64(v, "from").unwrap_or(0)));
+    let text = |path: &Path| {
+        s.doc
+            .para(StoryRef::Body, path)
+            .map_or("", |p| p.text.as_str())
+    };
+    let a = Pos::new(
+        StoryRef::Body,
+        pa.clone(),
+        byte_at(text(&pa), p::u64(v, "from").unwrap_or(0)),
+    );
     let off = match p::u64(v, "to") {
         Some(u) => byte_at(text(&pb), u),
         None if whole || to_para.is_some() => text(&pb).len(),
@@ -86,14 +101,25 @@ pub(crate) fn range(s: &mut Session, v: &Value, whole: bool) -> Result<(Pos, Pos
 /// The revisions paragraph `p` holds: its text's, its mark's and its formatting's.
 pub(crate) fn revisions_of(p: &Paragraph) -> std::collections::BTreeSet<u32> {
     let mut out = std::collections::BTreeSet::new();
-    let mut char_props = |c: &CharProps| out.extend([c.ins, c.del, c.fmt_change.as_ref().map(|f| f.rev)].into_iter().flatten());
+    let mut char_props = |c: &CharProps| {
+        out.extend(
+            [c.ins, c.del, c.fmt_change.as_ref().map(|f| f.rev)]
+                .into_iter()
+                .flatten(),
+        )
+    };
     for r in &p.runs {
         char_props(&r.props);
     }
     char_props(&p.mark);
     out.extend(p.props.fmt_change.as_ref().map(|c| c.rev));
     out.extend(p.props.num_change.as_ref().map(|c| c.rev));
-    out.extend(p.section.as_ref().and_then(|x| x.fmt_change.as_ref()).map(|c| c.rev));
+    out.extend(
+        p.section
+            .as_ref()
+            .and_then(|x| x.fmt_change.as_ref())
+            .map(|c| c.rev),
+    );
     out
 }
 
@@ -102,11 +128,19 @@ fn outline(s: &mut Session, _: &Value) -> CmdResult {
     let doc = &s.doc;
     let mut out = Vec::new();
     for path in doc.para_paths(StoryRef::Body) {
-        let Some(p) = doc.para(StoryRef::Body, &path) else { continue };
+        let Some(p) = doc.para(StoryRef::Body, &path) else {
+            continue;
+        };
         let id = p.props.style.as_deref().unwrap_or("Normal");
         let style = doc.styles.get(id).map_or(id, |st| st.name.as_str());
-        let mut o = json!({"para": p.id.0.to_string(), "path": path.0, "style": style, "text": p.text});
-        if let Some(l) = doc.styles.resolve_para(&p.props).outline_level.filter(|l| *l < 9) {
+        let mut o =
+            json!({"para": p.id.0.to_string(), "path": path.0, "style": style, "text": p.text});
+        if let Some(l) = doc
+            .styles
+            .resolve_para(&p.props)
+            .outline_level
+            .filter(|l| *l < 9)
+        {
             o["level"] = json!(l + 1);
         }
         if let Some(n) = p.props.numbering.filter(|n| n.num != 0) {
@@ -114,7 +148,10 @@ fn outline(s: &mut Session, _: &Value) -> CmdResult {
         }
         let revs = revisions_of(p);
         if !revs.is_empty() {
-            let tags: std::collections::BTreeSet<&str> = revs.iter().filter_map(|r| doc.revisions.get(*r as usize)?.tag.as_deref()).collect();
+            let tags: std::collections::BTreeSet<&str> = revs
+                .iter()
+                .filter_map(|r| doc.revisions.get(r)?.tag.as_deref())
+                .collect();
             if !tags.is_empty() {
                 o["tags"] = json!(tags);
             }
@@ -144,7 +181,10 @@ fn find(s: &mut Session, v: &Value) -> CmdResult {
     s.find = user;
     let found = found?;
     let doc = &s.doc;
-    let end = |pos: &Pos| doc.para(StoryRef::Body, &pos.path).map(|p| (p.id.0.to_string(), u16_at(&p.text, pos.off)));
+    let end = |pos: &Pos| {
+        doc.para(StoryRef::Body, &pos.path)
+            .map(|p| (p.id.0.to_string(), u16_at(&p.text, pos.off)))
+    };
     let matches: Vec<Value> = found
         .iter()
         .take(MAX_MATCHES)
@@ -177,12 +217,22 @@ fn select_at(s: &mut Session, v: &Value) -> CmdResult {
 /// before the first difference keeps its offset, text after the last keeps its distance from the end, and an offset inside
 /// the changed part goes to its end.
 fn map_offset(old: &str, new: &str, off: usize) -> usize {
-    let mut pre = old.bytes().zip(new.bytes()).take_while(|(x, y)| x == y).count();
+    let mut pre = old
+        .bytes()
+        .zip(new.bytes())
+        .take_while(|(x, y)| x == y)
+        .count();
     while !old.is_char_boundary(pre) {
         pre -= 1;
     }
     let room = old.len().min(new.len()) - pre;
-    let suf = old.bytes().rev().zip(new.bytes().rev()).take(room).take_while(|(x, y)| x == y).count();
+    let suf = old
+        .bytes()
+        .rev()
+        .zip(new.bytes().rev())
+        .take(room)
+        .take_while(|(x, y)| x == y)
+        .count();
     let mut at = if off <= pre {
         off
     } else if old.len() - off.min(old.len()) <= suf {
@@ -205,20 +255,34 @@ struct End {
 
 impl End {
     fn of(s: &Session, pos: &Pos) -> End {
-        let p = (pos.story == StoryRef::Body).then(|| s.doc.para(StoryRef::Body, &pos.path)).flatten();
-        End { pos: pos.clone(), id: p.map_or(0, |p| p.id.0), text: p.map(|p| p.text.clone()).unwrap_or_default() }
+        let p = (pos.story == StoryRef::Body)
+            .then(|| s.doc.para(StoryRef::Body, &pos.path))
+            .flatten();
+        End {
+            pos: pos.clone(),
+            id: p.map_or(0, |p| p.id.0),
+            text: p.map(|p| p.text.clone()).unwrap_or_default(),
+        }
     }
 
     /// Where it is now: in its paragraph wherever that went, at the same place in the text.
     fn now(&self, s: &Session) -> Pos {
-        let at = |path: &Path| s.doc.para(StoryRef::Body, path).filter(|p| p.id.0 == self.id);
+        let at = |path: &Path| {
+            s.doc
+                .para(StoryRef::Body, path)
+                .filter(|p| p.id.0 == self.id)
+        };
         let path = match at(&self.pos.path) {
             Some(_) => Some(self.pos.path.clone()),
             None if self.id != 0 => s.doc.para_path_by_id(self.id),
             None => None,
         };
         match path.and_then(|path| Some((at(&path)?.text.as_str(), path))) {
-            Some((text, path)) => Pos::new(StoryRef::Body, path, map_offset(&self.text, text, self.pos.off)),
+            Some((text, path)) => Pos::new(
+                StoryRef::Body,
+                path,
+                map_offset(&self.text, text, self.pos.off),
+            ),
             None => s.doc.clamp(&self.pos),
         }
     }
@@ -235,12 +299,19 @@ pub(crate) struct Kept {
 impl Kept {
     pub(crate) fn of(s: &mut Session) -> Kept {
         s.note_ids();
-        Kept { anchor: End::of(s, &s.sel.anchor), focus: End::of(s, &s.sel.focus), pending: s.pending.clone() }
+        Kept {
+            anchor: End::of(s, &s.sel.anchor),
+            focus: End::of(s, &s.sel.focus),
+            pending: s.pending.clone(),
+        }
     }
 
     pub(crate) fn restore(self, s: &mut Session) {
         s.note_ids();
-        s.sel = Selection { anchor: self.anchor.now(s), focus: self.focus.now(s) };
+        s.sel = Selection {
+            anchor: self.anchor.now(s),
+            focus: self.focus.now(s),
+        };
         s.pending = self.pending;
         s.clamp_selection();
     }

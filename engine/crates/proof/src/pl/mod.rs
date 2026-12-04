@@ -33,11 +33,17 @@ const NAMES: &[&str] = &["pl_PL", "pl-PL", "pl"];
 /// [`install_dictionary`], or an empty one when none is available (Polish spelling is off then;
 /// see [`has_dictionary`]).
 pub fn dictionary() -> Arc<AffixDict> {
-    if let Some(d) = DICT.read().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
+    if let Some(d) = DICT
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+    {
         return d.clone();
     }
     let loaded = Arc::new(load_installed());
-    let mut slot = DICT.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut slot = DICT
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     // Another thread (or an install) may have filled it meanwhile: that one wins.
     slot.get_or_insert(loaded).clone()
 }
@@ -48,24 +54,30 @@ fn load_installed() -> AffixDict {
         log::info!("Polish spelling: no Hunspell pl_PL dictionary installed");
         return AffixDict::default();
     };
-    crate::hunspell::note_load(NAMES[0], &dic, crate::hunspell::load(&aff, &dic)).unwrap_or_else(|e| {
-        log::warn!("Polish spelling: {e}");
-        AffixDict::default()
-    })
+    crate::hunspell::note_load(NAMES[0], &dic, crate::hunspell::load(&aff, &dic)).unwrap_or_else(
+        |e| {
+            log::warn!("Polish spelling: {e}");
+            AffixDict::default()
+        },
+    )
 }
 
 /// Use this Polish dictionary from now on (Hunspell `.aff` and `.dic` text, decoded to UTF-8),
 /// for example one the user picked. On error the current dictionary stays.
 pub fn install_dictionary(aff: &str, dic: &str) -> Result<(), String> {
     let d = AffixDict::from_hunspell(aff, dic, &[])?;
-    *DICT.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(d));
+    *DICT
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(d));
     Ok(())
 }
 
 /// Forget the loaded dictionary, so the next check looks for an installed one again (after
 /// [`crate::hunspell::set_dictionary_dir`] or a dictionary was installed).
 pub fn reload_dictionary() {
-    *DICT.write().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    *DICT
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
 }
 
 /// The `.dic` file of the installed Polish dictionary, searching the dictionaries folder and
@@ -82,7 +94,10 @@ pub fn has_dictionary() -> bool {
 
 /// Endings Polish adds after an apostrophe to foreign names whose last letter isn't pronounced
 /// (`Kennedy'ego`, `Wilde'a`, `Shakespeare'owi`).
-const APOSTROPHE_ENDINGS: &[&str] = &["a", "ach", "ami", "e", "ego", "em", "emu", "i", "m", "om", "owi", "owie", "u", "y", "ów", "ą", "ę"];
+const APOSTROPHE_ENDINGS: &[&str] = &[
+    "a", "ach", "ami", "e", "ego", "em", "emu", "i", "m", "om", "owi", "owie", "u", "y", "ów", "ą",
+    "ę",
+];
 
 /// Is `c` a letter of the Latin script (the only one the Polish dictionary covers)?
 fn is_latin_letter(c: char) -> bool {
@@ -116,7 +131,10 @@ fn check(d: &AffixDict, word: &str, opts: &crate::Options) -> bool {
     let w = word.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'' && c != '’');
     let w = w.trim_matches(['\'', '’']);
     let n = w.chars().count();
-    if n <= 1 || (opts.ignore_numbers && w.chars().any(|c| c.is_ascii_digit())) || !w.chars().any(char::is_alphabetic) {
+    if n <= 1
+        || (opts.ignore_numbers && w.chars().any(|c| c.is_ascii_digit()))
+        || !w.chars().any(char::is_alphabetic)
+    {
         return true;
     }
     if opts.ignore_uppercase && w.chars().all(|c| !c.is_lowercase()) && n <= 6 {
@@ -139,7 +157,9 @@ fn known(d: &AffixDict, w: &str) -> bool {
         return true;
     }
     if let Some((stem, ending)) = w.split_once('\'') {
-        return stem.chars().next().is_some_and(char::is_uppercase) && stem.chars().count() >= 2 && APOSTROPHE_ENDINGS.contains(&ending);
+        return stem.chars().next().is_some_and(char::is_uppercase)
+            && stem.chars().count() >= 2
+            && APOSTROPHE_ENDINGS.contains(&ending);
     }
     false
 }
@@ -165,7 +185,10 @@ mod tests {
             assert!(is_correct_with(&none, w), "{w}");
         }
         assert!(suggest::suggest_in(&none, "żeka", 5).is_empty());
-        assert!(install_dictionary("FLAG long\n", "1\nkot\n").is_err(), "unsupported files are refused");
+        assert!(
+            install_dictionary("FLAG long\n", "1\nkot\n").is_err(),
+            "unsupported files are refused"
+        );
     }
 
     #[test]
@@ -209,7 +232,19 @@ mod tests {
     #[test]
     fn misspellings_are_flagged() {
         test_dict::install();
-        for w in ["żeka", "kturzy", "napewno", "wogóle", "zolw", "chuśtawka", "bżoza", "warszawa", "niewiem", "pszyjaciel", "Kennedy'xyz"] {
+        for w in [
+            "żeka",
+            "kturzy",
+            "napewno",
+            "wogóle",
+            "zolw",
+            "chuśtawka",
+            "bżoza",
+            "warszawa",
+            "niewiem",
+            "pszyjaciel",
+            "Kennedy'xyz",
+        ] {
             assert!(!is_correct(w), "{w}");
         }
     }
@@ -229,14 +264,26 @@ mod tests {
         test_dict::install();
         let lang = crate::ProofLang::Pl;
         let defaults = crate::Options::default();
-        let check_caps = crate::Options { ignore_uppercase: false, ..defaults };
-        let check_digits = crate::Options { ignore_numbers: false, ..defaults };
-        assert!(crate::is_correct_in_with("ŻEKA", lang, &defaults), "short capitals are acronyms by default");
+        let check_caps = crate::Options {
+            ignore_uppercase: false,
+            ..defaults
+        };
+        let check_digits = crate::Options {
+            ignore_numbers: false,
+            ..defaults
+        };
+        assert!(
+            crate::is_correct_in_with("ŻEKA", lang, &defaults),
+            "short capitals are acronyms by default"
+        );
         assert!(!crate::is_correct_in_with("ŻEKA", lang, &check_caps));
         assert!(crate::is_correct_in_with("RZEKA", lang, &check_caps));
         assert!(crate::is_correct_in_with("żeka2", lang, &defaults));
         assert!(!crate::is_correct_in_with("żeka2", lang, &check_digits));
-        assert!(crate::is_correct_in_with("2026", lang, &check_digits), "numbers alone stay correct");
+        assert!(
+            crate::is_correct_in_with("2026", lang, &check_digits),
+            "numbers alone stay correct"
+        );
         assert!(is_correct("ŻEKA"), "direct checks keep the defaults");
     }
 }

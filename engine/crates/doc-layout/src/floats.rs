@@ -3,8 +3,9 @@ use super::page::{PageBuilder, PageFrame};
 use super::placed::{Layer, Placed};
 use super::table_flow::footer_table_wraps;
 use super::{
-    Anchor, Arc, CharProps, Document, Float, FloatAlign, HashMap, HideDeleted, InlineObject, Level, ParaLayout, Paragraph, Path, Point, Rect,
-    SectionProps, Spin, StoryRef, Wrap, WrapText, contour, display, para, textbox,
+    Anchor, Arc, CharProps, Document, Float, FloatAlign, HashMap, HideDeleted, InlineObject, Level,
+    ParaLayout, Paragraph, Path, Point, Rect, SectionProps, Spin, StoryRef, Wrap, WrapText,
+    contour, display, para, textbox,
 };
 
 /// Which of `p`'s objects (by index) the layout leaves out ([`para::left_out`]): anchored in hidden
@@ -47,8 +48,25 @@ pub(crate) fn left_out_objects<'p>(
             left.push(l);
         }
     }
+    // The old half of a box pair takes no room outside Original, which leaves the insertions out instead.
+    let mut old_halves = Vec::new();
+    if !hide_deleted.inserted {
+        for (k, (off, o)) in p.objects_with_offsets().enumerate() {
+            let boxed = o.frame().is_some_and(|(_, _, f)| f.r#box.is_some());
+            if boxed && p.box_replacement(off).is_some() {
+                old_halves.push(k);
+            }
+        }
+    }
     // A hidden drawing is left out whatever is shown (Word shows it in no view).
-    move |k| left.get(k).copied().unwrap_or(false) || p.objects.get(k).and_then(InlineObject::frame).is_some_and(|(_, _, f)| f.hidden)
+    move |k| {
+        left.get(k).copied().unwrap_or(false)
+            || old_halves.contains(&k)
+            || p.objects
+                .get(k)
+                .and_then(InlineObject::frame)
+                .is_some_and(|(_, _, f)| f.hidden)
+    }
 }
 
 /// A floating (not inline) picture, chart or shape: its size and placement.
@@ -60,10 +78,20 @@ pub(crate) fn floating(o: &InlineObject) -> Option<(f32, f32, &Float)> {
 /// `col` is the column (or cell) left edge and width, `y0` the anchor paragraph's top. Without a
 /// frame (table cells, text boxes, notes) positions relative to the page or margins fall back
 /// to the box itself.
-pub(crate) fn float_rect(frame: Option<PageFrame>, col: (f32, f32), y0: f32, w: f32, h: f32, float: &Float) -> Rect {
+pub(crate) fn float_rect(
+    frame: Option<PageFrame>,
+    col: (f32, f32),
+    y0: f32,
+    w: f32,
+    h: f32,
+    float: &Float,
+) -> Rect {
     let (w, h) = frame.map_or((w, h), |f| relative_size(&f, w, h, float));
     // Thinner than a point stays thin (a 0.25 pt rule, a flat line): Word keeps the size.
-    let (w, h) = (ew_geom::finite(w).clamp(0.0, 4000.0), ew_geom::finite(h).clamp(0.0, 4000.0));
+    let (w, h) = (
+        ew_geom::finite(w).clamp(0.0, 4000.0),
+        ew_geom::finite(h).clamp(0.0, 4000.0),
+    );
     // Each axis: the reference area's start and extent, in page coordinates. Across, as laid out
     // before an even page is mirrored (less the shift it then gets).
     let page_x = |f: &PageFrame| {
@@ -85,16 +113,27 @@ pub(crate) fn float_rect(frame: Option<PageFrame>, col: (f32, f32), y0: f32, w: 
         Anchor::Page => Some((0.0, s.page_h)),
         Anchor::Margin => Some((s.margin_top, s.page_h - s.margin_top - s.margin_bottom)),
         Anchor::TopMargin | Anchor::InsideMargin => Some((0.0, s.margin_top)),
-        Anchor::BottomMargin | Anchor::OutsideMargin => Some((s.page_h - s.margin_bottom, s.margin_bottom)),
+        Anchor::BottomMargin | Anchor::OutsideMargin => {
+            Some((s.page_h - s.margin_bottom, s.margin_bottom))
+        }
         _ => None,
     };
-    let hx = frame.and_then(|f| page_x(&f).map(|(a, e)| (a - f.origin.0, e))).unwrap_or(col);
-    let vy = frame.and_then(|f| page_y(f.sect).map(|(a, e)| (a - f.origin.1, e))).unwrap_or((y0, 0.0));
+    let hx = frame
+        .and_then(|f| page_x(&f).map(|(a, e)| (a - f.origin.0, e)))
+        .unwrap_or(col);
+    let vy = frame
+        .and_then(|f| page_y(f.sect).map(|(a, e)| (a - f.origin.1, e)))
+        .unwrap_or((y0, 0.0));
     let h_align = PageFrame::h_align(frame.as_ref(), float.h_align);
     // Without a frame (a cell) `vy` has no height to align in: the object starts at the anchor
     // line instead of being pushed up by half its height or more.
     let v_align = if frame.is_none() { None } else { float.v_align };
-    Rect::new(align_in(hx, float.x, w, h_align), align_in(vy, float.y, h, v_align), w, h)
+    Rect::new(
+        align_in(hx, float.x, w, h_align),
+        align_in(vy, float.y, h, v_align),
+        w,
+        h,
+    )
 }
 
 /// EasyWriter engine-fidelity-3: the frame (`w`, `h`) of a drawing sized relative to a page area on the page `f` places it
@@ -138,9 +177,21 @@ fn fit_picture(rect: Rect, (w, h): (f32, f32), float: &Float) -> Rect {
 
 /// Where an object of `size` starts on one axis of `area` (start, extent): at `offset` from the
 /// area's start, or aligned in it when `align` is set.
-pub(crate) fn align_in((start, extent): (f32, f32), offset: f32, size: f32, align: Option<FloatAlign>) -> f32 {
+pub(crate) fn align_in(
+    (start, extent): (f32, f32),
+    offset: f32,
+    size: f32,
+    align: Option<FloatAlign>,
+) -> f32 {
     match align {
-        None => start + if offset.is_finite() { offset.clamp(-31_680.0, 31_680.0) } else { 0.0 },
+        None => {
+            start
+                + if offset.is_finite() {
+                    offset.clamp(-31_680.0, 31_680.0)
+                } else {
+                    0.0
+                }
+        }
         Some(FloatAlign::Start | FloatAlign::Inside) => start,
         Some(FloatAlign::Center) => start + (extent - size) / 2.0,
         Some(FloatAlign::End | FloatAlign::Outside) => start + extent - size,
@@ -168,8 +219,14 @@ pub(crate) const MAX_REWRAP_PASSES: usize = 3;
 /// in the same place.
 fn covers(seed: &WrapArea, area: &WrapArea) -> bool {
     let (s, r) = (seed.0, area.0);
-    let inside = r.x >= s.x - 0.5 && r.y >= s.y - 0.5 && r.right() <= s.right() + 0.5 && r.bottom() <= s.bottom() + 0.5;
-    let same_place = (r.x - s.x).abs() < 0.5 && (r.y - s.y).abs() < 0.5 && (r.w - s.w).abs() < 0.5 && (r.h - s.h).abs() < 0.5;
+    let inside = r.x >= s.x - 0.5
+        && r.y >= s.y - 0.5
+        && r.right() <= s.right() + 0.5
+        && r.bottom() <= s.bottom() + 0.5;
+    let same_place = (r.x - s.x).abs() < 0.5
+        && (r.y - s.y).abs() < 0.5
+        && (r.w - s.w).abs() < 0.5
+        && (r.h - s.h).abs() < 0.5;
     let outline = seed.2.is_none() || (same_place && seed.2 == area.2);
     seed.4 == area.4 && (seed.3 == area.3 || seed.1) && (seed.1 || !area.1) && inside && outline
 }
@@ -186,18 +243,27 @@ fn settle_early(
     top: f32,
     wrap: impl Fn(Rect) -> Option<WrapArea>,
 ) -> (Rect, Option<WrapArea>) {
-    let Some(a) = area.as_ref().filter(|a| a.0.y < top - 0.5) else { return (r, area) };
+    let Some(a) = area.as_ref().filter(|a| a.0.y < top - 0.5) else {
+        return (r, area);
+    };
     if seed.is_some_and(|s| covers(s, a)) {
         return (r, area);
     }
     if let Some(s) = seed {
-        let moved = Rect { x: r.x + (s.0.x - a.0.x), y: r.y + (s.0.y - a.0.y), ..r };
+        let moved = Rect {
+            x: r.x + (s.0.x - a.0.x),
+            y: r.y + (s.0.y - a.0.y),
+            ..r
+        };
         let moved_area = wrap(moved);
         if moved_area.as_ref().is_some_and(|m| covers(s, m)) {
             return (moved, moved_area);
         }
     }
-    let down = Rect { y: r.y + (top - a.0.y), ..r };
+    let down = Rect {
+        y: r.y + (top - a.0.y),
+        ..r
+    };
     (down, wrap(down))
 }
 
@@ -205,7 +271,12 @@ fn settle_early(
 /// each inside the area the page started with for it.
 pub(crate) fn early_covered(found: &EarlyFloats, early: &EarlyFloats) -> bool {
     found.iter().all(|(page, v)| {
-        v.iter().all(|(b, k, area)| early.get(page).is_some_and(|w| w.iter().any(|(eb, ek, seed)| (eb, ek) == (b, k) && covers(seed, area))))
+        v.iter().all(|(b, k, area)| {
+            early.get(page).is_some_and(|w| {
+                w.iter()
+                    .any(|(eb, ek, seed)| (eb, ek) == (b, k) && covers(seed, area))
+            })
+        })
     })
 }
 
@@ -235,8 +306,15 @@ pub(crate) fn merge_early(early: &mut EarlyFloats, found: EarlyFloats) {
 /// distances from text; Tight and Through: around `outline`, unit coordinates across `r`, when
 /// it has one), and whether text may only go above and below it. `None` when text flows over
 /// or under the object.
-pub(crate) fn wrap_area(r: Rect, float: &Float, outline: Option<&[(f32, f32)]>) -> Option<WrapArea> {
-    if matches!(float.wrap, Wrap::Inline | Wrap::BehindText | Wrap::InFrontOfText) {
+pub(crate) fn wrap_area(
+    r: Rect,
+    float: &Float,
+    outline: Option<&[(f32, f32)]>,
+) -> Option<WrapArea> {
+    if matches!(
+        float.wrap,
+        Wrap::Inline | Wrap::BehindText | Wrap::InFrontOfText
+    ) {
         return None;
     }
     if matches!(float.wrap, Wrap::Tight | Wrap::Through)
@@ -244,11 +322,23 @@ pub(crate) fn wrap_area(r: Rect, float: &Float, outline: Option<&[(f32, f32)]>) 
     {
         return Some((area, false, Some(Arc::new(c)), float.wrap_text, false));
     }
-    let d = |v: f32| if v.is_finite() { v.clamp(0.0, 1584.0) } else { 0.0 };
+    let d = |v: f32| {
+        if v.is_finite() {
+            v.clamp(0.0, 1584.0)
+        } else {
+            0.0
+        }
+    };
     let (side, top, bottom) = (d(float.dist), d(float.dist_top), d(float.dist_bottom));
     // A rotated object keeps text clear of its rotated bounds.
     let r = float.spin().bounds(r);
-    Some((Rect::new(r.x - side, r.y - top, r.w + side * 2.0, r.h + top + bottom), float.wrap == Wrap::TopAndBottom, None, float.wrap_text, false))
+    Some((
+        Rect::new(r.x - side, r.y - top, r.w + side * 2.0, r.h + top + bottom),
+        float.wrap == Wrap::TopAndBottom,
+        None,
+        float.wrap_text,
+        false,
+    ))
 }
 
 /// Wrap areas relative to a paragraph whose column starts at `x0` and whose top is `y0`.
@@ -270,35 +360,70 @@ pub(crate) fn rel_exclusions(excl: &[WrapArea], x0: f32, y0: f32) -> Vec<para::E
 
 /// The items drawing floating object `o` at `rect` (a group: its members), turned by its own
 /// spin inside `outer` (its group's, about `outer`'s centre point).
-fn float_items(o: &InlineObject, rect: Rect, outer: (Spin, Point), story: StoryRef, path: &[u32], off: usize) -> Vec<Placed> {
+fn float_items(
+    o: &InlineObject,
+    rect: Rect,
+    outer: (Spin, Point),
+    story: StoryRef,
+    path: &[u32],
+    off: usize,
+) -> Vec<Placed> {
     let own = o.frame().map(|(_, _, f)| f.spin()).unwrap_or_default();
     let (ospin, oc) = outer;
     let rect = carried(rect, ospin, oc);
     let spin = own.within(ospin);
     match o {
-        InlineObject::Image { media, crop, float, w, h, .. } => {
+        InlineObject::Image {
+            media,
+            crop,
+            float,
+            w,
+            h,
+            ..
+        } => {
             let rect = fit_picture(rect, (*w, *h), float);
             let shape = float.crop_shape.clone();
-            vec![Placed::Image { rect, media: media.to_string(), crop: *crop, story, path: Path(path.to_vec()), off, spin, shape }]
+            vec![Placed::Image {
+                rect,
+                media: media.to_string(),
+                crop: *crop,
+                story,
+                path: Path(path.to_vec()),
+                off,
+                spin,
+                shape,
+            }]
         }
-        InlineObject::Shape { kind, fill, stroke, stroke_width, effects, freeform, extra, .. } => {
-            let object = ew_doc::Pos { story, path: Path(path.to_vec()), off };
+        InlineObject::Shape {
+            shape,
+            opacity,
+            story: text_box,
+            ..
+        } => {
+            let object = ew_doc::Pos {
+                story,
+                path: Path(path.to_vec()),
+                off,
+            };
             vec![Placed::Shape {
                 rect,
-                kind: *kind,
-                fill: fill.clone(),
-                stroke: *stroke,
-                stroke_width: *stroke_width,
-                effects: *effects,
-                freeform: freeform.clone(),
+                shape: shape.clone(),
+                opacity: *opacity,
+                text_box: *text_box,
                 spin,
-                extra: extra.clone(),
                 object: Some(object),
                 alt: shape_figure_alt(o).unwrap_or_default().to_string(),
             }]
         }
         InlineObject::Graphic { graphic, .. } => {
-            vec![Placed::Graphic { rect, graphic: graphic.clone(), story, path: Path(path.to_vec()), off, spin }]
+            vec![Placed::Graphic {
+                rect,
+                graphic: graphic.clone(),
+                story,
+                path: Path(path.to_vec()),
+                off,
+                spin,
+            }]
         }
         InlineObject::Group { .. } => {
             let centre = Point::new(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
@@ -309,26 +434,35 @@ fn float_items(o: &InlineObject, rect: Rect, outer: (Spin, Point), story: StoryR
                 Some(c) => {
                     let members = group_members(o, rect)
                         .into_iter()
-                        .flat_map(|(r, m)| float_items(m, r, (Spin::default(), centre), story, path, off))
+                        .flat_map(|(r, m)| {
+                            float_items(m, r, (Spin::default(), centre), story, path, off)
+                        })
                         .collect();
                     vec![
                         Placed::Shape {
                             rect,
-                            kind: ew_doc::para::ShapeKind::Rectangle,
-                            fill: c.fill.clone(),
-                            stroke: c.stroke,
-                            stroke_width: c.stroke_width,
-                            effects: Default::default(),
-                            freeform: None,
+                            shape: Arc::new(canvas_shape(c)),
+                            opacity: 1.0,
+                            text_box: None,
                             spin,
-                            extra: Default::default(),
-                            object: Some(ew_doc::Pos { story, path: Path(path.to_vec()), off }),
+                            object: Some(ew_doc::Pos {
+                                story,
+                                path: Path(path.to_vec()),
+                                off,
+                            }),
                             alt: String::new(),
                         },
-                        Placed::Clip { rect, spin, items: members },
+                        Placed::Clip {
+                            rect,
+                            spin,
+                            items: members,
+                        },
                     ]
                 }
-                None => group_members(o, rect).into_iter().flat_map(|(r, c)| float_items(c, r, (spin, centre), story, path, off)).collect(),
+                None => group_members(o, rect)
+                    .into_iter()
+                    .flat_map(|(r, c)| float_items(c, r, (spin, centre), story, path, off))
+                    .collect(),
             }
         }
         _ => Vec::new(),
@@ -340,9 +474,25 @@ fn float_items(o: &InlineObject, rect: Rect, outer: (Spin, Point), story: StoryR
 /// skip, and a text box's text is read as text, so its description isn't used.
 pub fn shape_figure_alt(o: &InlineObject) -> Option<&str> {
     match o {
-        InlineObject::Shape { story: None, float, .. } if !float.alt.decorative && !float.alt.text.trim().is_empty() => Some(&float.alt.text),
+        InlineObject::Shape {
+            story: None, float, ..
+        } if !float.alt.decorative && !float.alt.text.trim().is_empty() => Some(&float.alt.text),
         _ => None,
     }
+}
+
+/// A Drawing Canvas's background and outline as a shape.
+fn canvas_shape(c: &ew_doc::para::CanvasStyle) -> ew_doc::shape::Shape {
+    let (shape, _) = ew_doc::shape::Shape::from_legacy(
+        ew_doc::para::ShapeKind::Rectangle,
+        c.fill.as_ref(),
+        c.stroke,
+        c.stroke_width,
+        None,
+        Default::default(),
+        &Default::default(),
+    );
+    shape
 }
 
 /// A group's members, each with its rectangle when the group is at `rect`.
@@ -376,7 +526,15 @@ pub(crate) fn anchor_floats(
     pb: &mut PageBuilder,
     anchor: FloatAnchor,
 ) -> (HashMap<usize, Rect>, Arc<ParaLayout>, Vec<para::Exclusion>) {
-    let FloatAnchor { p, block, y0, before, excl_mark, label, place } = anchor;
+    let FloatAnchor {
+        p,
+        block,
+        y0,
+        before,
+        excl_mark,
+        label,
+        place,
+    } = anchor;
     ctx.fields.page = pb.number;
     let (col_x, width) = (pb.col_x(), pb.col_w());
     let mut rects = HashMap::new();
@@ -388,12 +546,19 @@ pub(crate) fn anchor_floats(
         // The paragraph's top, and whether text was placed before it on the page.
         let top = y0 - before;
         let text_before = top > pb.top + 0.5 || pb.col > 0;
-        let frame = PageFrame { sect: pb.sect, origin: (0.0, 0.0), number: pb.number, mirror: ctx.mirror };
+        let frame = PageFrame {
+            sect: pb.sect,
+            origin: (0.0, 0.0),
+            number: pb.number,
+            mirror: ctx.mirror,
+        };
         // An object left out of the layout (hidden, or deleted in the final text) is not placed, so
         // it takes no room either.
         let left_out = left_out_objects(ctx.doc, p, None, ctx.opts.show_hidden, &ctx.hide_deleted);
         for (oi, o) in p.objects.iter().enumerate() {
-            let Some((w, h, float)) = floating(o) else { continue };
+            let Some((w, h, float)) = floating(o) else {
+                continue;
+            };
             if left_out(oi) {
                 continue;
             }
@@ -403,16 +568,24 @@ pub(crate) fn anchor_floats(
             let outline = outline.as_deref().map(Vec::as_slice);
             let mut area = wrap_area(r, float, outline);
             if pb.settle && text_before {
-                let seed = early.and_then(|v| v.iter().find(|(b, k, _)| (*b, *k) == (block, oi))).map(|(_, _, a)| a);
+                let seed = early
+                    .and_then(|v| v.iter().find(|(b, k, _)| (*b, *k) == (block, oi)))
+                    .map(|(_, _, a)| a);
                 (r, area) = settle_early(r, area, seed, top, |r| wrap_area(r, float, outline));
             }
             rects.insert(oi, r);
             // Above the paragraph, beside text laid out before it: the page is laid out again
             // with it known from the start (#2048).
-            let above = area.as_ref().filter(|a| text_before && a.0.y < top - 0.5).map(|a| (page, a.clone()));
+            let above = area
+                .as_ref()
+                .filter(|a| text_before && a.0.y < top - 0.5)
+                .map(|a| (page, a.clone()));
             ctx.floats_above.insert((block, oi), above);
             if let Some(area) = area {
-                match early.and_then(|v| v.iter().position(|(b, k, _)| (*b, *k) == (block, oi))).filter(|k| *k < pb.seeded) {
+                match early
+                    .and_then(|v| v.iter().position(|(b, k, _)| (*b, *k) == (block, oi)))
+                    .filter(|k| *k < pb.seeded)
+                {
                     Some(k) => {
                         if let Some(slot) = pb.excl.get_mut(k) {
                             *slot = area;
@@ -483,7 +656,17 @@ pub(crate) struct ObjectPlacement<'a> {
 /// selection) and text boxes' text. Floating rects come from `floats` (by object index) or are
 /// worked out from `at`. Returns what goes behind the text, and what goes in front.
 pub(crate) fn place_objects(ctx: &mut Ctx, req: &ObjectPlacement) -> (Vec<Placed>, Vec<Placed>) {
-    let ObjectPlacement { story, path, p, pl, lines: (l0, l1), origin: (x, y), at, floats, depth } = *req;
+    let ObjectPlacement {
+        story,
+        path,
+        p,
+        pl,
+        lines: (l0, l1),
+        origin: (x, y),
+        at,
+        floats,
+        depth,
+    } = *req;
     // Each object's items (behind the text, in front), with its stacking order: drawn lowest
     // first once all are placed, as Word stacks floating objects by `relativeHeight`, not by
     // their order in the paragraph. Inline objects and objects without one keep their order.
@@ -491,10 +674,17 @@ pub(crate) fn place_objects(ctx: &mut Ctx, req: &ObjectPlacement) -> (Vec<Placed
     // The highest order so far: an object without one (inserted here) stacks above the objects
     // before it, as the writer gives it the next order up on save.
     let mut z_top = 0u32;
-    let Some(fl) = pl.lines.get(l0) else { return (Vec::new(), Vec::new()) };
+    let Some(fl) = pl.lines.get(l0) else {
+        return (Vec::new(), Vec::new());
+    };
     // Objects left out of the layout (hidden, or deleted in the final text) aren't placed. Worked out (a walk of the
     // paragraph's text) only once a line here holds an object, so a long paragraph's later pages don't each walk it.
-    let (doc, show_hidden, hide_deleted, mut left_out) = (ctx.doc, ctx.opts.show_hidden, ctx.hide_deleted.clone(), None);
+    let (doc, show_hidden, hide_deleted, mut left_out) = (
+        ctx.doc,
+        ctx.opts.show_hidden,
+        ctx.hide_deleted.clone(),
+        None,
+    );
     // A floating object belongs to its paragraph, not to its line: Word puts it on the page the
     // paragraph starts on (a cover page is a paragraph holding a page break and then the text
     // box with the title; the box stays on the cover). So the paragraph's first piece places
@@ -506,36 +696,74 @@ pub(crate) fn place_objects(ctx: &mut Ctx, req: &ObjectPlacement) -> (Vec<Placed
         if !in_piece && !first {
             continue;
         }
-        let Some(line) = pl.lines.get(li) else { continue };
+        let Some(line) = pl.lines.get(li) else {
+            continue;
+        };
         for k in line.c0..line.c1 {
-            let Some(c) = pl.clusters.get(k) else { continue };
-            let para::ClKind::Object(oi) = c.kind else { continue };
-            if left_out.get_or_insert_with(|| left_out_objects(doc, p, at.table_chr, show_hidden, &hide_deleted))(oi) {
+            let Some(c) = pl.clusters.get(k) else {
+                continue;
+            };
+            let para::ClKind::Object(oi) = c.kind else {
+                continue;
+            };
+            if left_out.get_or_insert_with(|| {
+                left_out_objects(doc, p, at.table_chr, show_hidden, &hide_deleted)
+            })(oi)
+            {
                 continue;
             }
-            let Some(obj) = p.objects.get(oi) else { continue };
-            let Some((w, h, float)) = obj.frame() else { continue };
+            let Some(obj) = p.objects.get(oi) else {
+                continue;
+            };
+            let Some((w, h, float)) = obj.frame() else {
+                continue;
+            };
             let floating = float.wrap != Wrap::Inline;
             if if floating { !first } else { !in_piece } {
                 continue;
             }
-            let pinned = at.pinned.and_then(|m| m.get(&oi)).copied().filter(|_| floating);
+            let pinned = at
+                .pinned
+                .and_then(|m| m.get(&oi))
+                .copied()
+                .filter(|_| floating);
             let rect = if let Some(r) = pinned {
                 r
             } else if floating {
-                floats.get(&oi).copied().unwrap_or_else(|| float_rect(at.page, at.col, at.para_y, w, h, float))
+                floats
+                    .get(&oi)
+                    .copied()
+                    .unwrap_or_else(|| float_rect(at.page, at.col, at.para_y, w, h, float))
             } else {
                 let cx = x + line.cl_left(k).unwrap_or(0.0);
                 display::inline_rect(Some(obj), cx, y + (line.baseline - fl.top), c.adv, c.obj_h)
             };
             let (mut behind, mut front) = (Vec::new(), Vec::new());
-            let layer = if float.wrap == Wrap::BehindText { &mut behind } else { &mut front };
+            let layer = if float.wrap == Wrap::BehindText {
+                &mut behind
+            } else {
+                &mut front
+            };
             // Floating ones are drawn here; inline ones with their line.
             if floating {
-                layer.extend(float_items(obj, rect, (Spin::default(), Point::default()), story, path, c.start));
+                layer.extend(float_items(
+                    obj,
+                    rect,
+                    (Spin::default(), Point::default()),
+                    story,
+                    path,
+                    c.start,
+                ));
             }
             let text_box = match obj {
-                InlineObject::Shape { story: Some(id), .. } if ctx.doc.parts.get(id).is_some_and(|p| p.kind == ew_doc::PartKind::TextBox) => {
+                InlineObject::Shape {
+                    story: Some(id), ..
+                } if ctx
+                    .doc
+                    .parts
+                    .get(id)
+                    .is_some_and(|p| p.kind == ew_doc::PartKind::TextBox) =>
+                {
                     Some(*id)
                 }
                 _ => None,
@@ -563,23 +791,37 @@ pub(crate) fn place_objects(ctx: &mut Ctx, req: &ObjectPlacement) -> (Vec<Placed
                     .into_iter()
                     .filter_map(|(r, c)| {
                         c.text_box()
-                            .filter(|id| ctx.doc.parts.get(id).is_some_and(|p| p.kind == ew_doc::PartKind::TextBox))
+                            .filter(|id| {
+                                ctx.doc
+                                    .parts
+                                    .get(id)
+                                    .is_some_and(|p| p.kind == ew_doc::PartKind::TextBox)
+                            })
                             .map(|id| (id, carried(r, float.spin(), centre)))
                     })
                     .collect(),
                 _ => text_box.map(|id| (id, rect)).into_iter().collect(),
             };
             let line = match obj {
-                InlineObject::Shape { stroke: Some(_), stroke_width, .. } => *stroke_width,
+                InlineObject::Shape { shape, .. } => shape.stroke.shown_width(),
                 _ => 0.0,
             };
             for (id, rect) in boxes {
                 let items = textbox::box_items(ctx, id, rect, depth, line);
-                let layer = if float.wrap == Wrap::BehindText { &mut behind } else { &mut front };
+                let layer = if float.wrap == Wrap::BehindText {
+                    &mut behind
+                } else {
+                    &mut front
+                };
                 layer.extend(items);
             }
             let n = |k: usize| u32::try_from(k).unwrap_or(u32::MAX);
-            let drawn = Layer { z: float.z, before: n(mark), after: n(front.len().saturating_sub(mark + 1)), behind: n(behind.len()) };
+            let drawn = Layer {
+                z: float.z,
+                before: n(mark),
+                after: n(front.len().saturating_sub(mark + 1)),
+                behind: n(behind.len()),
+            };
             if floating && let Some(Placed::Object { layer, .. }) = front.get_mut(mark) {
                 *layer = drawn;
             }
@@ -619,12 +861,28 @@ pub(crate) fn place_objects(ctx: &mut Ctx, req: &ObjectPlacement) -> (Vec<Placed
 /// whole outline, so it may change a line before, and the paragraph is then not broken again).
 /// Areas well clear of the column (outside `-width..2 * width`, room for negative indents) can't
 /// touch its lines and are left out.
-pub(crate) fn continued_exclusions(rel: &[para::Exclusion], excl: &[WrapArea], x0: f32, y: f32, t: f32, width: f32) -> Vec<para::Exclusion> {
-    let before = rel.iter().filter(|e| e.top < t).map(|e| para::Exclusion { bottom: e.bottom.min(t), ..e.clone() });
+pub(crate) fn continued_exclusions(
+    rel: &[para::Exclusion],
+    excl: &[WrapArea],
+    x0: f32,
+    y: f32,
+    t: f32,
+    width: f32,
+) -> Vec<para::Exclusion> {
+    let before = rel.iter().filter(|e| e.top < t).map(|e| para::Exclusion {
+        bottom: e.bottom.min(t),
+        ..e.clone()
+    });
     let here = rel_exclusions(excl, x0, y - t)
         .into_iter()
         .filter(|e| e.bottom > t && e.right > -width && e.left < 2.0 * width)
-        .map(|e| if e.top < t && e.contour.is_none() { para::Exclusion { top: t, ..e } } else { e });
+        .map(|e| {
+            if e.top < t && e.contour.is_none() {
+                para::Exclusion { top: t, ..e }
+            } else {
+                e
+            }
+        });
     before.chain(here).collect()
 }
 
@@ -639,14 +897,27 @@ pub fn stacked(items: &[Placed]) -> Option<Vec<usize>> {
     let (mut front, mut back): (Vec<Run>, Vec<Run>) = (Vec::new(), Vec::new());
     let mut top = 0u32;
     for (i, it) in items.iter().enumerate() {
-        let Placed::Object { story: StoryRef::Body, wrap, layer, path, off, .. } = it else { continue };
+        let Placed::Object {
+            story: StoryRef::Body,
+            wrap,
+            layer,
+            path,
+            off,
+            ..
+        } = it
+        else {
+            continue;
+        };
         if *wrap == Wrap::Inline {
             continue;
         }
         let z = if layer.z > 0 { layer.z } else { top };
         top = top.max(z);
         let end = i + 1 + layer.after as usize;
-        front.push((z, i.checked_sub(layer.before as usize)?..end.min(items.len())));
+        front.push((
+            z,
+            i.checked_sub(layer.before as usize)?..end.min(items.len()),
+        ));
         if layer.behind > 0 {
             // Its behind-the-text run starts at its first picture, shape or chart item (the only items naming it).
             let at = items.iter().position(|d| draws(d, path, *off))?;
@@ -670,7 +941,10 @@ pub fn stacked(items: &[Placed]) -> Option<Vec<usize>> {
             return Vec::new();
         }
         runs.sort_by_key(|(z, r)| (*z, r.start));
-        runs.iter().flat_map(|(_, r)| r.clone()).inspect(|&i| moved[i] = true).collect()
+        runs.iter()
+            .flat_map(|(_, r)| r.clone())
+            .inspect(|&i| moved[i] = true)
+            .collect()
     };
     let (first, last) = (take(&mut back, move_back), take(&mut front, move_front));
     let rest: Vec<usize> = (0..items.len()).filter(|&i| !moved[i]).collect();
@@ -680,10 +954,21 @@ pub fn stacked(items: &[Placed]) -> Option<Vec<usize>> {
 /// Does `it` draw the body object at byte `off` of paragraph `path` (a picture, shape, chart or a group's member)?
 fn draws(it: &Placed, at: &Path, at_off: usize) -> bool {
     match it {
-        Placed::Image { story: StoryRef::Body, path, off, .. } | Placed::Graphic { story: StoryRef::Body, path, off, .. } => {
-            path == at && *off == at_off
+        Placed::Image {
+            story: StoryRef::Body,
+            path,
+            off,
+            ..
         }
-        Placed::Shape { object: Some(o), .. } => o.story == StoryRef::Body && o.path == *at && o.off == at_off,
+        | Placed::Graphic {
+            story: StoryRef::Body,
+            path,
+            off,
+            ..
+        } => path == at && *off == at_off,
+        Placed::Shape {
+            object: Some(o), ..
+        } => o.story == StoryRef::Body && o.path == *at && o.off == at_off,
         _ => false,
     }
 }

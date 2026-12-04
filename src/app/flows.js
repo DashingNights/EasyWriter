@@ -474,7 +474,7 @@ export async function saveToLibrary(cv) {
   cv.view.dispatch(cv.view.state.tr.setNodeMarkup(pos, undefined, { ...cv.node.attrs, flow: { id: r.id, rev: r.rev } }));
 }
 
-// --- diagrams: Mermaid import and Copy as Mermaid, auto-layout, Copy as PNG (roadmap C3; SPEC §6d Formats, §7 Import diagram) ---
+// --- diagrams: Mermaid import and Copy as Mermaid, auto-layout (Copy as SVG / PNG: whiteboard.js copyPicture) (roadmap C3; SPEC §6d Formats, §7 Import diagram) ---
 
 const theme = () => (document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
 const MARGIN = 40; // post px around a diagram placed by an import
@@ -588,20 +588,6 @@ export function copyMermaid(board) {
   const notes = warnings.map((w) => w.message);
   if (board.items.some((c) => c.type === 'connector' && !graph.edges.some((e) => e.id === c.id))) notes.push('Connectors that do not join two shapes were left out.');
   navigator.clipboard.writeText(text).then(() => toast('Copied as Mermaid.', notes.length ? { description: notes.join(' ') } : {}), (e) => toast.error(String(e)));
-}
-
-/** Copy as PNG (tool search): the whole board as a picture on the clipboard, at its size times the clipboard's export density. */
-export async function copyPng(board) {
-  board.finishEdit();
-  const { w, h } = board.size();
-  try {
-    const scale = exportDensity('clipboard');
-    const { blob } = await rasterizeWhiteboard({ height: h, bg: board.bg, items: board.items }, { width: w, theme: state.settings.theme, scale });
-    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-    toast('Copied as PNG.');
-  } catch (e) {
-    toast.error(`Could not copy the picture: ${e.message || e}`);
-  }
 }
 
 // Smoke check of the connector live / commit path (flowchart plan §9 Phase 1a), run after window.__smoke(): edits the

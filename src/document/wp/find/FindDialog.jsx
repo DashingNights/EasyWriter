@@ -153,7 +153,6 @@ export function FindDialog({ tab: first = 'find', seed, onClose }) {
   const [more, setMore] = useState(false);
   const [searched, setSearched] = useState(false);
   const [status, setStatus] = useState('');
-  const [stylePick, setStylePick] = useState(null);
   const [target, setTarget] = useState(last.target);
   const [box, setBox] = useState('');
   // On a canvas draft the engine says where Find In can look (edit.findInPlaces), read again each time the menu opens.
@@ -216,8 +215,10 @@ export function FindDialog({ tab: first = 'find', seed, onClose }) {
   // ---------- Format, Special, No Formatting ----------
   const setBoxFormat = (fn) => (focused.current === 'replace' && tab === 'replace' ? setReplaceFormat(fn) : setFormat(fn));
   const pickFormat = async (id) => {
+    const toReplace = focused.current === 'replace' && tab === 'replace';
     if (id === 'style') {
-      setStylePick(focused.current === 'replace' && tab === 'replace' ? 'replace' : 'find');
+      const v = await now().dialog('findStyle', { side: toReplace ? 'replace' : 'find', value: (toReplace ? replaceFormat : format)?.style ?? '' });
+      if (v) (toReplace ? setReplaceFormat : setFormat)((f) => ({ ...f, style: v }));
       return;
     }
     if (id === 'highlight') {
@@ -229,7 +230,6 @@ export function FindDialog({ tab: first = 'find', seed, onClose }) {
       now().toast(`The ${FORMAT_DIALOGS.find(([x]) => x === id)[1].replace('...', '')} dialog is not built yet.`);
       return;
     }
-    const toReplace = focused.current === 'replace' && tab === 'replace';
     const v = await now().dialog(id, { mode: 'value', value: formatValue(toReplace ? replaceFormat : format, id) });
     if (v) (toReplace ? setReplaceFormat : setFormat)((f) => mergeFormat(f, id, v));
   };
@@ -266,15 +266,6 @@ export function FindDialog({ tab: first = 'find', seed, onClose }) {
           </>
         ) : <div aria-hidden className="col-span-2 mt-2 h-6" /> /* Word's Find tab keeps the Replace row's room, so its buttons sit where Replace's do */}
       </div>
-      {stylePick && (
-        <div className="flex items-center gap-2">
-          <span>Find Style:</span>
-          <Pick value="" options={[['', 'Pick a style'], ...styles.map((id) => [id, id])]} onChange={(v) => {
-            if (v) (stylePick === 'replace' ? setReplaceFormat : setFormat)((f) => ({ ...f, style: v }));
-            setStylePick(null);
-          }} />
-        </div>
-      )}
     </>
   );
   const moreButton = <Btn label={more ? '<< &Less' : '&More >>'} onClick={() => setMore(!more)} />;

@@ -1,12 +1,13 @@
 use super::from_doc::uses_kind;
 use super::types::{
-    CODE_STYLE, Cell, Dropped, FBlock, FTable, Flow, Fmt, Inline, Kind, ListInfo, MAX_DEPTH, MAX_RUN_STRINGS, MONO_FONT, Para, RUBY_BASE_SIZE,
-    RevMark, clean_text, dropped, ruby_object,
+    CODE_STYLE, Cell, Dropped, FBlock, FTable, Flow, Fmt, Inline, Kind, ListInfo, MAX_DEPTH,
+    MAX_RUN_STRINGS, MONO_FONT, Para, RUBY_BASE_SIZE, RevMark, clean_text, dropped, ruby_object,
 };
 use super::{
-    AbstractNum, Arc, Block, Blocks, Border, BorderStyle, Borders, CellProps, CharProps, Document, InlineObject, Level, ListKind, Num, NumRef, OBJ,
-    ParaProps, Paragraph, PropChange, Revision, RevisionKind, Rgb, RowProps, Run, Style, StyleKind, Table, TextColor, Underline, VMerge, VertAlign,
-    levels_for, para_block,
+    AbstractNum, Arc, Block, Blocks, Border, BorderStyle, Borders, CellProps, CharProps, Document,
+    InlineObject, Level, ListKind, Num, NumRef, OBJ, ParaProps, Paragraph, PropChange, Revision,
+    RevisionKind, Rgb, RowProps, Run, Style, StyleKind, Table, TextColor, Underline, VMerge,
+    VertAlign, levels_for, para_block,
 };
 
 pub fn char_props(f: &Fmt) -> CharProps {
@@ -14,7 +15,11 @@ pub fn char_props(f: &Fmt) -> CharProps {
     CharProps {
         bold: on(f.bold),
         italic: on(f.italic),
-        underline: if f.underline { Some(Underline::Single) } else { None },
+        underline: if f.underline {
+            Some(Underline::Single)
+        } else {
+            None
+        },
         strike: on(f.strike),
         vert_align: if f.sup {
             Some(VertAlign::Superscript)
@@ -23,10 +28,23 @@ pub fn char_props(f: &Fmt) -> CharProps {
         } else {
             None
         },
-        link: f.link.as_deref().filter(|l| !l.is_empty()).map(str::to_string),
+        link: f
+            .link
+            .as_deref()
+            .filter(|l| !l.is_empty())
+            .map(str::to_string),
         color: f.color.map(TextColor::Rgb),
-        size: f.size.filter(|s| s.is_finite() && *s >= 1.0 && *s <= 1638.0),
-        font: if f.code { Some(MONO_FONT.to_string()) } else { f.font.as_deref().filter(|s| !s.is_empty()).map(str::to_string) },
+        size: f
+            .size
+            .filter(|s| s.is_finite() && *s >= 1.0 && *s <= 1638.0),
+        font: if f.code {
+            Some(MONO_FONT.to_string())
+        } else {
+            f.font
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        },
         shading: f.background,
         ..Default::default()
     }
@@ -38,20 +56,44 @@ fn code_style() -> Style {
         name: CODE_STYLE.into(),
         kind: StyleKind::Paragraph,
         based_on: Some("Normal".into()),
-        para: ParaProps { space_after: Some(0.0), space_before: Some(0.0), line_spacing: Some(Default::default()), ..Default::default() },
-        chr: CharProps { font: Some(MONO_FONT.into()), size: Some(10.0), ..Default::default() },
+        para: ParaProps {
+            space_after: Some(0.0),
+            space_before: Some(0.0),
+            line_spacing: Some(Default::default()),
+            ..Default::default()
+        },
+        chr: CharProps {
+            font: Some(MONO_FONT.into()),
+            size: Some(10.0),
+            ..Default::default()
+        },
         quick: false,
         ..Default::default()
     }
 }
 
 fn rule_borders() -> Borders {
-    Borders { bottom: Some(Border { style: BorderStyle::Single, width: 0.75, color: Some(Rgb(0xA0, 0xA0, 0xA0)), space: 1.0 }), ..Default::default() }
+    Borders {
+        bottom: Some(Border {
+            style: BorderStyle::Single,
+            width: 0.75,
+            color: Some(Rgb(0xa0, 0xa0, 0xa0)),
+            space: 1.0,
+        }),
+        ..Default::default()
+    }
 }
 
 /// Append text (without object characters) or one inline object to the end of `p`.
 fn append(p: &mut Paragraph, text: &str, props: &CharProps, obj: Option<InlineObject>) {
-    let text: std::borrow::Cow<str> = if text.contains(OBJ) { text.chars().filter(|c| *c != OBJ).collect::<String>().into() } else { text.into() };
+    let text: std::borrow::Cow<str> = if text.contains(OBJ) {
+        text.chars()
+            .filter(|c| *c != OBJ)
+            .collect::<String>()
+            .into()
+    } else {
+        text.into()
+    };
     let piece = match obj {
         Some(o) => {
             p.objects.push(o);
@@ -65,7 +107,10 @@ fn append(p: &mut Paragraph, text: &str, props: &CharProps, obj: Option<InlineOb
     p.text.push_str(&piece);
     match p.runs.last_mut() {
         Some(last) if last.props == *props => last.len += piece.len(),
-        _ => p.runs.push(Run { len: piece.len(), props: props.clone() }),
+        _ => p.runs.push(Run {
+            len: piece.len(),
+            props: props.clone(),
+        }),
     }
 }
 
@@ -90,7 +135,10 @@ fn para_props(p: &Para, list_num: Option<u32>) -> ParaProps {
         if out.style.is_none() {
             out.style = Some("ListParagraph".into());
         }
-        out.numbering = Some(NumRef { num, level: li.level.min(8) });
+        out.numbering = Some(NumRef {
+            num,
+            level: li.level.min(8),
+        });
     }
     out.align = p.align;
     let sp = p.spacing;
@@ -125,13 +173,21 @@ fn rev_key(kind: RevisionKind) -> u8 {
 impl<'a> Builder<'a> {
     fn new(doc: &'a mut Document) -> Builder<'a> {
         let mut revs = std::collections::HashMap::new();
-        for (i, r) in doc.revisions.iter().enumerate() {
+        for (key, r) in &doc.revisions {
             if r.move_name.is_none() {
-                let mark = RevMark { author: r.author.clone(), date: r.date.clone(), id: None };
-                revs.entry((rev_key(r.kind), mark)).or_insert(i as u32);
+                let mark = RevMark {
+                    author: r.author.clone(),
+                    date: r.date.clone(),
+                    id: None,
+                };
+                revs.entry((rev_key(r.kind), mark)).or_insert(*key);
             }
         }
-        Builder { doc, revs, run_strings: 0 }
+        Builder {
+            doc,
+            revs,
+            run_strings: 0,
+        }
     }
 
     /// The document revision for a tracked change, added the first time it is seen.
@@ -140,8 +196,9 @@ impl<'a> Builder<'a> {
         if let Some(i) = self.revs.get(&key) {
             return *i;
         }
-        let i = u32::try_from(self.doc.revisions.len()).unwrap_or(u32::MAX);
-        self.doc.revisions.push(Revision::new(kind, m.author.clone(), m.date.clone()));
+        let i = self
+            .doc
+            .add_revision(Revision::new(kind, m.author.clone(), m.date.clone()));
         self.revs.insert(key, i);
         i
     }
@@ -149,8 +206,16 @@ impl<'a> Builder<'a> {
     /// `cp` as a run may keep it: without its link and font once the runs' copies of them are
     /// over budget.
     fn budget(&mut self, mut cp: CharProps) -> CharProps {
-        let n = cp.link.as_ref().map_or(0, String::len).saturating_add(cp.font.as_ref().map_or(0, String::len));
-        match self.run_strings.checked_add(n).filter(|&t| t <= MAX_RUN_STRINGS) {
+        let n = cp
+            .link
+            .as_ref()
+            .map_or(0, String::len)
+            .saturating_add(cp.font.as_ref().map_or(0, String::len));
+        match self
+            .run_strings
+            .checked_add(n)
+            .filter(|&t| t <= MAX_RUN_STRINGS)
+        {
             Some(t) => self.run_strings = t,
             None => {
                 if cp.link.is_some() || cp.font.is_some() {
@@ -175,7 +240,8 @@ impl<'a> Builder<'a> {
                 _ => None,
             };
             let old = para_props(&c.old, old_num);
-            out.props.fmt_change = PropChange::boxed(self.revision(RevisionKind::Format, &c.mark), old);
+            out.props.fmt_change =
+                PropChange::boxed(self.revision(RevisionKind::Format, &c.mark), old);
         }
         if p.keep_next {
             out.props.keep_next = Some(true);
@@ -188,11 +254,18 @@ impl<'a> Builder<'a> {
                 Inline::Text(t, f) => {
                     let t = clean_text(t);
                     let mut cp = self.budget(char_props(f));
-                    cp.ins = f.ins.as_ref().map(|m| self.revision(RevisionKind::Insert, m));
-                    cp.del = f.del.as_ref().map(|m| self.revision(RevisionKind::Delete, m));
+                    cp.ins = f
+                        .ins
+                        .as_ref()
+                        .map(|m| self.revision(RevisionKind::Insert, m));
+                    cp.del = f
+                        .del
+                        .as_ref()
+                        .map(|m| self.revision(RevisionKind::Delete, m));
                     if let Some(c) = &f.fmt_change {
                         let old = self.budget(char_props(&c.old));
-                        cp.fmt_change = PropChange::boxed(self.revision(RevisionKind::Format, &c.mark), old);
+                        cp.fmt_change =
+                            PropChange::boxed(self.revision(RevisionKind::Format, &c.mark), old);
                     }
                     if p.kind == Kind::Code {
                         // Code's font comes from its style, before a change as after it.
@@ -209,19 +282,43 @@ impl<'a> Builder<'a> {
                 }
                 Inline::Image(img) => {
                     let key = self.doc.add_media(img.data.to_vec(), &img.ext);
-                    let (w, h) = (finite_or(img.w, 72.0).clamp(1.0, 1584.0), finite_or(img.h, 72.0).clamp(1.0, 1584.0));
-                    let obj = ew_doc::para::Picture { media: key, w, h, alt: img.alt.clone(), ..Default::default() }.build();
+                    let (w, h) = (
+                        finite_or(img.w, 72.0).clamp(1.0, 1584.0),
+                        finite_or(img.h, 72.0).clamp(1.0, 1584.0),
+                    );
+                    let obj = ew_doc::para::Picture {
+                        media: key,
+                        w,
+                        h,
+                        alt: img.alt.clone(),
+                        ..Default::default()
+                    }
+                    .build();
                     append(&mut out, "", &CharProps::default(), Some(obj));
                 }
                 Inline::Anchor(name) => {
-                    append(&mut out, "", &CharProps::default(), Some(InlineObject::BookmarkStart { name: name.clone() }));
-                    append(&mut out, "", &CharProps::default(), Some(InlineObject::BookmarkEnd { name: name.clone() }));
+                    append(
+                        &mut out,
+                        "",
+                        &CharProps::default(),
+                        Some(InlineObject::BookmarkStart { name: name.clone() }),
+                    );
+                    append(
+                        &mut out,
+                        "",
+                        &CharProps::default(),
+                        Some(InlineObject::BookmarkEnd { name: name.clone() }),
+                    );
                 }
                 Inline::Figure(_) => {}
                 Inline::Equation { linear, display } => {
                     let linear = clean_text(linear);
                     if !linear.is_empty() {
-                        let obj = InlineObject::Equation { linear, display: *display, math: Default::default() };
+                        let obj = InlineObject::Equation {
+                            linear,
+                            display: *display,
+                            math: Default::default(),
+                        };
                         append(&mut out, "", &CharProps::default(), Some(obj));
                     }
                 }
@@ -231,7 +328,12 @@ impl<'a> Builder<'a> {
                     // A source without a base or without a reading (malformed markup) is just its
                     // text: a guide that annotates nothing is no guide.
                     if base.is_empty() || ruby.is_empty() {
-                        append(&mut out, if base.is_empty() { &ruby } else { &base }, &cp, None);
+                        append(
+                            &mut out,
+                            if base.is_empty() { &ruby } else { &base },
+                            &cp,
+                            None,
+                        );
                     } else {
                         // Ruby attributes a format without them doesn't state (HTML): the
                         // Phonetic Guide's defaults for a new guide over this run's text.
@@ -241,8 +343,14 @@ impl<'a> Builder<'a> {
                 }
             }
         }
-        out.mark.ins = p.mark_ins.as_deref().map(|m| self.revision(RevisionKind::Insert, m));
-        out.mark.del = p.mark_del.as_deref().map(|m| self.revision(RevisionKind::Delete, m));
+        out.mark.ins = p
+            .mark_ins
+            .as_deref()
+            .map(|m| self.revision(RevisionKind::Insert, m));
+        out.mark.del = p
+            .mark_del
+            .as_deref()
+            .map(|m| self.revision(RevisionKind::Delete, m));
         out.normalize();
         out.touch();
         out
@@ -282,10 +390,30 @@ impl<'a> Builder<'a> {
             })
             .collect();
         let numbering = self.doc.numbering_mut();
-        let aid = numbering.abstracts.iter().map(|a| a.id + 1).max().unwrap_or(0);
-        numbering.abstracts.push(AbstractNum { id: aid, name: None, levels, ..Default::default() });
-        let nid = numbering.nums.iter().map(|n| n.id + 1).max().unwrap_or(1).max(1);
-        numbering.nums.push(Num { id: nid, abstract_id: aid, ..Default::default() });
+        let aid = numbering
+            .abstracts
+            .iter()
+            .map(|a| a.id + 1)
+            .max()
+            .unwrap_or(0);
+        numbering.abstracts.push(AbstractNum {
+            id: aid,
+            name: None,
+            levels,
+            ..Default::default()
+        });
+        let nid = numbering
+            .nums
+            .iter()
+            .map(|n| n.id + 1)
+            .max()
+            .unwrap_or(1)
+            .max(1);
+        numbering.nums.push(Num {
+            id: nid,
+            abstract_id: aid,
+            ..Default::default()
+        });
         nid
     }
 
@@ -341,7 +469,12 @@ impl<'a> Builder<'a> {
     }
 
     fn table(&mut self, t: &FTable, depth: usize) -> Option<Table> {
-        let rows: Vec<&Vec<Cell>> = t.rows.iter().filter(|r| !r.is_empty()).take(ew_doc::table::MAX_ROWS).collect();
+        let rows: Vec<&Vec<Cell>> = t
+            .rows
+            .iter()
+            .filter(|r| !r.is_empty())
+            .take(ew_doc::table::MAX_ROWS)
+            .collect();
         if rows.is_empty() {
             return None;
         }
@@ -359,15 +492,24 @@ impl<'a> Builder<'a> {
         }
         tb.rows.clear();
         for r in rows {
-            let mut row = ew_doc::Row { props: RowProps::default(), cells: Vec::new(), controls: Default::default() };
+            let mut row = ew_doc::Row {
+                props: RowProps::default(),
+                cells: Vec::new(),
+                controls: Default::default(),
+            };
             row.props.header = !r.is_empty() && r.iter().all(|c| c.header);
             let mut g = 0usize;
             for c in r.iter().take(ew_doc::table::MAX_COLS) {
                 let span = (c.colspan.clamp(1, 63) as usize).min(cols.saturating_sub(g).max(1));
-                let w: f32 = tb.grid.get(g..(g + span).min(tb.grid.len())).map(|s| s.iter().sum()).unwrap_or(72.0);
+                let w: f32 = tb
+                    .grid
+                    .get(g..(g + span).min(tb.grid.len()))
+                    .map(|s| s.iter().sum())
+                    .unwrap_or(72.0);
                 g += span;
                 let mut blocks = self.blocks(&c.blocks, depth + 1);
-                if blocks.is_empty() || matches!(blocks.last().map(|b| &**b), Some(Block::Table(_))) {
+                if blocks.is_empty() || matches!(blocks.last().map(|b| &**b), Some(Block::Table(_)))
+                {
                     blocks.push(para_block(Paragraph::new()));
                 }
                 let vmerge = if c.covered {

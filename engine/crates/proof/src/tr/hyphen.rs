@@ -17,7 +17,24 @@
 
 /// Is `c` a Turkish vowel?
 pub fn is_vowel(c: char) -> bool {
-    matches!(c, 'a' | 'e' | 'ı' | 'i' | 'o' | 'ö' | 'u' | 'ü' | 'A' | 'E' | 'I' | 'İ' | 'O' | 'Ö' | 'U' | 'Ü')
+    matches!(
+        c,
+        'a' | 'e'
+            | 'ı'
+            | 'i'
+            | 'o'
+            | 'ö'
+            | 'u'
+            | 'ü'
+            | 'A'
+            | 'E'
+            | 'I'
+            | 'İ'
+            | 'O'
+            | 'Ö'
+            | 'U'
+            | 'Ü'
+    )
 }
 
 /// Is `c` a Turkish letter?

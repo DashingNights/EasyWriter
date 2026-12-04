@@ -11,7 +11,12 @@ fn texts(f: &Flow) -> Vec<String> {
     f.blocks
         .iter()
         .map(|b| match b {
-            FBlock::Para(p) => format!("{:?}{:?}:{}", p.kind, p.list.map(|l| (l.ordered, l.level)), p.text()),
+            FBlock::Para(p) => format!(
+                "{:?}{:?}:{}",
+                p.kind,
+                p.list.map(|l| (l.ordered, l.level)),
+                p.text()
+            ),
             FBlock::Table(t) => format!("table{}x{}", t.rows.len(), t.cols()),
         })
         .collect()
@@ -27,12 +32,30 @@ fn table_style(html: &str) -> Option<String> {
 
 #[test]
 fn borderless_tables_get_no_grid_style() {
-    assert_eq!(table_style("<table><tr><td>a<td>b</table>").as_deref(), Some(""));
-    assert_eq!(table_style("<table style='border:none'><tr><td style='border:0'>a</table>").as_deref(), Some(""));
-    assert_eq!(table_style("<table border=0><tr><td style='border: 0px none'>a</table>").as_deref(), Some(""));
-    assert_eq!(table_style("<table border=1><tr><td>a</table>").as_deref(), Some("TableGrid"));
-    assert_eq!(table_style("<table style='border:1px solid #000'><tr><td>a</table>").as_deref(), Some("TableGrid"));
-    assert_eq!(table_style("<table><tr><td style='border:1px solid #999'>a</table>").as_deref(), Some("TableGrid"));
+    assert_eq!(
+        table_style("<table><tr><td>a<td>b</table>").as_deref(),
+        Some("")
+    );
+    assert_eq!(
+        table_style("<table style='border:none'><tr><td style='border:0'>a</table>").as_deref(),
+        Some("")
+    );
+    assert_eq!(
+        table_style("<table border=0><tr><td style='border: 0px none'>a</table>").as_deref(),
+        Some("")
+    );
+    assert_eq!(
+        table_style("<table border=1><tr><td>a</table>").as_deref(),
+        Some("TableGrid")
+    );
+    assert_eq!(
+        table_style("<table style='border:1px solid #000'><tr><td>a</table>").as_deref(),
+        Some("TableGrid")
+    );
+    assert_eq!(
+        table_style("<table><tr><td style='border:1px solid #999'>a</table>").as_deref(),
+        Some("TableGrid")
+    );
 }
 
 #[test]
@@ -45,7 +68,11 @@ fn borderless_tables_export_without_cell_borders() {
     ] {
         let out = export(&crate::model::to_doc(&parse(src)));
         assert_eq!(out.contains("border:1px"), grid, "{src}: {out}");
-        assert_eq!(table_style(&out).as_deref(), Some(if grid { "TableGrid" } else { "" }), "{src}");
+        assert_eq!(
+            table_style(&out).as_deref(),
+            Some(if grid { "TableGrid" } else { "" }),
+            "{src}"
+        );
         assert!(out.contains(">A</td>") && out.contains(">B</td>"), "{out}");
     }
 }
@@ -57,7 +84,15 @@ fn css_preformatted_paragraphs_keep_edge_spaces() {
     let f = parse(
         "<p style=\"white-space:pre\">  Alpha  Beta  </p><p style=\"white-space:pre-wrap\">\n  Gamma  \n</p><pre>  Alpha  </pre><p>  Alpha  Beta  </p>",
     );
-    assert_eq!(texts(&f), vec!["NormalNone:  Alpha  Beta  ", "NormalNone:  Gamma  ", "CodeNone:  Alpha  ", "NormalNone:Alpha Beta"]);
+    assert_eq!(
+        texts(&f),
+        vec![
+            "NormalNone:  Alpha  Beta  ",
+            "NormalNone:  Gamma  ",
+            "CodeNone:  Alpha  ",
+            "NormalNone:Alpha Beta"
+        ]
+    );
 }
 
 #[test]
@@ -81,15 +116,22 @@ fn tag_soup() {
             "CodeNone:l2",
         ]
     );
-    let FBlock::Para(p) = &f.blocks[1] else { panic!() };
+    let FBlock::Para(p) = &f.blocks[1] else {
+        panic!()
+    };
     assert!(matches!(&p.inlines[1], Inline::Text(t, f) if t == "bold" && f.bold));
 }
 
 #[test]
 fn omitted_head_keeps_body_text() {
-    let f = parse("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>T</title>\n<body><p>Hello world</p><p>Second</p></body></html>");
+    let f = parse(
+        "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>T</title>\n<body><p>Hello world</p><p>Second</p></body></html>",
+    );
     assert_eq!(f.meta.title, "T");
-    assert_eq!(texts(&f), vec!["NormalNone:Hello world", "NormalNone:Second"]);
+    assert_eq!(
+        texts(&f),
+        vec!["NormalNone:Hello world", "NormalNone:Second"]
+    );
 
     for body in [
         "<p>Hello world</p>",
@@ -110,29 +152,59 @@ fn omitted_head_keeps_body_text() {
 
 #[test]
 fn styles_and_links() {
-    let f = parse("<p style='text-align:center'><span style=\"color:#ff0000;font-weight:700\">red</span> <a href=\"http://x\">l</a><br>n</p>");
-    let FBlock::Para(p) = &f.blocks[0] else { panic!() };
+    let f = parse(
+        "<p style='text-align:center'><span style=\"color:#ff0000;font-weight:700\">red</span> <a href=\"http://x\">l</a><br>n</p>",
+    );
+    let FBlock::Para(p) = &f.blocks[0] else {
+        panic!()
+    };
     assert_eq!(p.align, Some(Align::Center));
-    assert!(matches!(&p.inlines[0], Inline::Text(t, f) if t == "red" && f.bold && f.color == Some(ew_doc::Rgb(255,0,0))));
-    assert!(p.inlines.iter().any(|i| matches!(i, Inline::Text(t, f) if t == "l" && f.link.as_deref() == Some("http://x"))));
+    assert!(
+        matches!(&p.inlines[0], Inline::Text(t, f) if t == "red" && f.bold && f.color == Some(ew_doc::Rgb(255,0,0)))
+    );
+    assert!(p.inlines.iter().any(
+        |i| matches!(i, Inline::Text(t, f) if t == "l" && f.link.as_deref() == Some("http://x"))
+    ));
     assert!(p.text().ends_with("l\nn"));
 }
 
 /// The paragraphs of every cell of the first table, row by row.
 fn cell_paras(f: &Flow) -> Vec<Vec<Vec<Para>>> {
-    let Some(FBlock::Table(t)) = f.blocks.iter().find(|b| matches!(b, FBlock::Table(_))) else { panic!("no table") };
+    let Some(FBlock::Table(t)) = f.blocks.iter().find(|b| matches!(b, FBlock::Table(_))) else {
+        panic!("no table")
+    };
     t.rows
         .iter()
-        .map(|r| r.iter().map(|c| c.blocks.iter().filter_map(|b| if let FBlock::Para(p) = b { Some(p.clone()) } else { None }).collect()).collect())
+        .map(|r| {
+            r.iter()
+                .map(|c| {
+                    c.blocks
+                        .iter()
+                        .filter_map(|b| {
+                            if let FBlock::Para(p) = b {
+                                Some(p.clone())
+                            } else {
+                                None
+                            }
+                        })
+                        .collect()
+                })
+                .collect()
+        })
         .collect()
 }
 
 fn all_bold(p: &Para) -> bool {
-    !p.inlines.is_empty() && p.inlines.iter().all(|i| matches!(i, Inline::Text(_, f) if f.bold))
+    !p.inlines.is_empty()
+        && p.inlines
+            .iter()
+            .all(|i| matches!(i, Inline::Text(_, f) if f.bold))
 }
 
 fn any_bold(p: &Para) -> bool {
-    p.inlines.iter().any(|i| matches!(i, Inline::Text(_, f) if f.bold))
+    p.inlines
+        .iter()
+        .any(|i| matches!(i, Inline::Text(_, f) if f.bold))
 }
 
 #[test]
@@ -160,7 +232,11 @@ fn cell_text_align_reaches_the_cell_paragraphs() {
     let rows = cell_paras(&f);
     assert_eq!(rows[0][0][0].align, Some(Align::Right), "td style");
     assert_eq!(rows[0][1][0].align, Some(Align::Right), "from tr");
-    assert_eq!(rows[0][2][0].align, Some(Align::Center), "own paragraph wins");
+    assert_eq!(
+        rows[0][2][0].align,
+        Some(Align::Center),
+        "own paragraph wins"
+    );
     assert_eq!(rows[0][3][0].align, Some(Align::Right), "align attribute");
     assert_eq!(rows[1][0][0].align, Some(Align::Justify), "from tbody");
     assert_eq!(rows[2][0][0].align, Some(Align::Center), "from table");
@@ -176,35 +252,70 @@ fn reporter_sample_header_bold_and_right_aligned_cells() {
         "<table border=\"1\" style=\"width:100%;border-collapse:collapse;\">\n<thead><tr style=\"background-color:#e8f0fa;\"><th>Indicatore</th><th>Valore atteso</th></tr></thead>\n<tbody>\n<tr><td>Audit</td><td style=\"text-align:right;\">4</td></tr>\n</tbody></table>",
     );
     let rows = cell_paras(&f);
-    assert!(all_bold(&rows[0][0][0]) && all_bold(&rows[0][1][0]), "{:?}", rows[0]);
+    assert!(
+        all_bold(&rows[0][0][0]) && all_bold(&rows[0][1][0]),
+        "{:?}",
+        rows[0]
+    );
     assert_eq!(rows[1][1][0].align, Some(Align::Right));
     assert_eq!(rows[1][0][0].align, None);
 }
 
 #[test]
 fn entities() {
-    assert_eq!(unescape("a &lt;b&gt; &#65;&#x42; &bogus; &"), "a <b> AB &bogus; &");
-    assert_eq!(unescape("&minus; &COPY; &EURO; &TRADE; &frac12; &frac34;"), "− © € ™ ½ ¾");
-    assert_eq!(unescape("&theta; &lambda; &Delta; &nabla; &sum; &radic; &ne; &le; &ge; &hearts;"), "θ λ Δ ∇ ∑ √ ≠ ≤ ≥ ♥");
+    assert_eq!(
+        unescape("a &lt;b&gt; &#65;&#x42; &bogus; &"),
+        "a <b> AB &bogus; &"
+    );
+    assert_eq!(
+        unescape("&minus; &COPY; &EURO; &TRADE; &frac12; &frac34;"),
+        "− © € ™ ½ ¾"
+    );
+    assert_eq!(
+        unescape("&theta; &lambda; &Delta; &nabla; &sum; &radic; &ne; &le; &ge; &hearts;"),
+        "θ λ Δ ∇ ∑ √ ≠ ≤ ≥ ♥"
+    );
 }
 
 #[test]
 fn wbr_word_break_opportunity() {
     let f = parse("<p>Super<wbr>cali<wbr>fragilistic</p>");
-    let Some(FBlock::Para(p)) = f.blocks.first() else { panic!("expected para") };
+    let Some(FBlock::Para(p)) = f.blocks.first() else {
+        panic!("expected para")
+    };
     assert_eq!(p.text(), "Super\u{200B}cali\u{200B}fragilistic");
 }
 
 #[test]
 fn page_break_after_and_before() {
     let f = parse("<p style='page-break-after: always'>First</p><p>Second</p>");
-    let paras: Vec<_> = f.blocks.iter().filter_map(|b| if let FBlock::Para(p) = b { Some(p) } else { None }).collect();
+    let paras: Vec<_> = f
+        .blocks
+        .iter()
+        .filter_map(|b| {
+            if let FBlock::Para(p) = b {
+                Some(p)
+            } else {
+                None
+            }
+        })
+        .collect();
     assert_eq!(paras.len(), 2);
     assert!(!paras[0].page_break);
     assert!(paras[1].page_break);
 
     let f2 = parse("<div style='break-after: page'><p>Part 1</p></div><p>Part 2</p>");
-    let paras2: Vec<_> = f2.blocks.iter().filter_map(|b| if let FBlock::Para(p) = b { Some(p) } else { None }).collect();
+    let paras2: Vec<_> = f2
+        .blocks
+        .iter()
+        .filter_map(|b| {
+            if let FBlock::Para(p) = b {
+                Some(p)
+            } else {
+                None
+            }
+        })
+        .collect();
     assert_eq!(paras2.len(), 2);
     assert!(!paras2[0].page_break);
     assert!(paras2[1].page_break);
@@ -212,7 +323,9 @@ fn page_break_after_and_before() {
 
 #[test]
 fn font_size_relative_and_absolute() {
-    let f = parse("<font size=\"+1\">larger</font><font size=\"-1\">smaller</font><font size=\"5\">huge</font>");
+    let f = parse(
+        "<font size=\"+1\">larger</font><font size=\"-1\">smaller</font><font size=\"5\">huge</font>",
+    );
     let inls = match &f.blocks[0] {
         FBlock::Para(p) => &p.inlines,
         _ => panic!("expected para"),
@@ -244,7 +357,9 @@ fn decode_with_charset_declarations() {
 
 #[test]
 fn raw_text_elements_skip_only_matching_end_tag() {
-    let f = parse("<script>var a = \"</scripted>\"; var b = \"<b>malicious</b>\";</script><p>Hello</p>");
+    let f = parse(
+        "<script>var a = \"</scripted>\"; var b = \"<b>malicious</b>\";</script><p>Hello</p>",
+    );
     assert_eq!(f.blocks.len(), 1);
     let p = match &f.blocks[0] {
         FBlock::Para(p) => p,
@@ -267,7 +382,10 @@ fn leading_space_survives_round_trip() {
     let html = export(&doc);
     assert!(!html.contains("<p> lead"), "{html}");
     let back = import(&html);
-    assert_eq!(back.plain_text(Default::default()).replace('\u{a0}', " "), " lead");
+    assert_eq!(
+        back.plain_text(Default::default()).replace('\u{a0}', " "),
+        " lead"
+    );
 }
 
 /// A document that reads "I read " then a phonetic guide over `base`, then " daily.".
@@ -275,7 +393,12 @@ fn ruby_doc(base: &str, ruby: &str) -> Document {
     let props = ew_doc::CharProps::default();
     let mut p = ew_doc::Paragraph::with_text("I read ", props.clone());
     let n = p.len();
-    p.insert_object(n, crate::model::ruby_object(base.into(), ruby.into(), 20.0), &props).unwrap();
+    p.insert_object(
+        n,
+        crate::model::ruby_object(base.into(), ruby.into(), 20.0),
+        &props,
+    )
+    .unwrap();
     let n = p.len();
     p.insert_text(n, " daily.", &props).unwrap();
     let mut d = Document::new();
@@ -309,7 +432,13 @@ fn doc_ruby(d: &Document) -> Option<(String, String)> {
 fn doc_ruby_attrs(d: &Document) -> Option<(f32, f32, f32, ew_doc::para::RubyAlign)> {
     d.body.iter().find_map(|b| match &**b {
         ew_doc::Block::Para(p) => p.objects.iter().find_map(|o| match o {
-            ew_doc::InlineObject::Ruby { base_size, size, raise, align, .. } => Some((*base_size, *size, *raise, *align)),
+            ew_doc::InlineObject::Ruby {
+                base_size,
+                size,
+                raise,
+                align,
+                ..
+            } => Some((*base_size, *size, *raise, *align)),
             _ => None,
         }),
         _ => None,
@@ -320,7 +449,10 @@ fn doc_ruby_attrs(d: &Document) -> Option<(f32, f32, f32, ew_doc::para::RubyAlig
 fn ruby_exports_as_ruby_markup() {
     // #1681: the base text with its reading in `<rt>`, not plain base text.
     let out = export(&ruby_doc("漢字", "かんじ"));
-    assert!(out.contains("<p>I read <ruby>漢字<rt>かんじ</rt></ruby> daily.</p>"), "{out}");
+    assert!(
+        out.contains("<p>I read <ruby>漢字<rt>かんじ</rt></ruby> daily.</p>"),
+        "{out}"
+    );
     // The base and the reading are escaped like any other text.
     let out = export(&ruby_doc("A&B", "x<y"));
     assert!(out.contains("<ruby>A&amp;B<rt>x&lt;y</rt></ruby>"), "{out}");
@@ -331,11 +463,24 @@ fn ruby_imports_with_its_surrounding_text() {
     let f = parse("<p>I read <ruby>漢字<rt>かんじ</rt></ruby> daily.</p>");
     assert_eq!(ruby_of(&f), Some(("漢字".into(), "かんじ".into())));
     assert_eq!(texts(&f), vec!["NormalNone:I read 漢字 daily."]);
-    let FBlock::Para(p) = &f.blocks[0] else { panic!() };
-    assert!(matches!(&p.inlines[0], Inline::Text(t, _) if t == "I read "), "{:?}", p.inlines);
-    assert!(matches!(p.inlines.last(), Some(Inline::Text(t, _)) if t == " daily."), "{:?}", p.inlines);
+    let FBlock::Para(p) = &f.blocks[0] else {
+        panic!()
+    };
+    assert!(
+        matches!(&p.inlines[0], Inline::Text(t, _) if t == "I read "),
+        "{:?}",
+        p.inlines
+    );
+    assert!(
+        matches!(p.inlines.last(), Some(Inline::Text(t, _)) if t == " daily."),
+        "{:?}",
+        p.inlines
+    );
     // One document object, holding the base text and the reading.
-    assert_eq!(doc_ruby(&crate::model::to_doc(&f)), Some(("漢字".into(), "かんじ".into())));
+    assert_eq!(
+        doc_ruby(&crate::model::to_doc(&f)),
+        Some(("漢字".into(), "かんじ".into()))
+    );
 }
 
 #[test]
@@ -345,7 +490,10 @@ fn ruby_rb_and_rp_fallbacks_import_as_one_guide() {
     let f = parse("<p><ruby><rb>漢</rb><rb>字</rb><rp>(</rp><rt>かんじ</rt><rp>)</rp></ruby></p>");
     assert_eq!(ruby_of(&f), Some(("漢字".into(), "かんじ".into())));
     assert_eq!(texts(&f), vec!["NormalNone:漢字"]);
-    assert_eq!(doc_ruby(&crate::model::to_doc(&f)), Some(("漢字".into(), "かんじ".into())));
+    assert_eq!(
+        doc_ruby(&crate::model::to_doc(&f)),
+        Some(("漢字".into(), "かんじ".into()))
+    );
 }
 
 #[test]
@@ -353,12 +501,16 @@ fn ruby_import_uses_the_phonetic_guide_defaults() {
     // HTML states no alignment, size or raise: the Phonetic Guide's own defaults over a
     // 20 pt run (half the base size, raised clear of the base text, centred)…
     let d = crate::html::import("<p style='font-size:20pt'><ruby>漢字<rt>かんじ</rt></ruby></p>");
-    let Some((base_size, size, raise, align)) = doc_ruby_attrs(&d) else { panic!("no ruby") };
+    let Some((base_size, size, raise, align)) = doc_ruby_attrs(&d) else {
+        panic!("no ruby")
+    };
     assert_eq!((base_size, size, align.ooxml()), (20.0, 10.0, "center"));
     assert!((raise - 18.0).abs() < 0.001, "{raise}");
     // …and the guide's 10.5 pt fallback base size when the source states none.
     let d = crate::html::import("<p><ruby>漢字<rt>かんじ</rt></ruby></p>");
-    let Some((base_size, size, raise, _)) = doc_ruby_attrs(&d) else { panic!("no ruby") };
+    let Some((base_size, size, raise, _)) = doc_ruby_attrs(&d) else {
+        panic!("no ruby")
+    };
     assert_eq!((base_size, size), (10.5, 5.0));
     assert!((raise - 9.4).abs() < 0.001, "{raise}");
 }
@@ -366,7 +518,10 @@ fn ruby_import_uses_the_phonetic_guide_defaults() {
 #[test]
 fn ruby_survives_an_html_round_trip() {
     let html = export(&ruby_doc("漢字", "かんじ"));
-    assert_eq!(ruby_of(&parse(&html)), Some(("漢字".into(), "かんじ".into())));
+    assert_eq!(
+        ruby_of(&parse(&html)),
+        Some(("漢字".into(), "かんじ".into()))
+    );
     let back = crate::html::import(&html);
     assert_eq!(doc_ruby(&back), Some(("漢字".into(), "かんじ".into())));
     assert_eq!(back.plain_text(Default::default()), "I read 漢字 daily.");
@@ -374,17 +529,35 @@ fn ruby_survives_an_html_round_trip() {
 
 #[test]
 fn ruby_keeps_the_run_formatting() {
-    let props = ew_doc::CharProps { bold: Some(true), ..Default::default() };
+    let props = ew_doc::CharProps {
+        bold: Some(true),
+        ..Default::default()
+    };
     let mut p = ew_doc::Paragraph::with_text("I read ", props.clone());
     let n = p.len();
-    p.insert_object(n, crate::model::ruby_object("漢字".into(), "かんじ".into(), 20.0), &props).unwrap();
+    p.insert_object(
+        n,
+        crate::model::ruby_object("漢字".into(), "かんじ".into(), 20.0),
+        &props,
+    )
+    .unwrap();
     let mut d = Document::new();
     d.body = vec![ew_doc::para_block(p)];
-    assert!(export(&d).contains("<strong><ruby>漢字<rt>かんじ</rt></ruby></strong>"), "{}", export(&d));
+    assert!(
+        export(&d).contains("<strong><ruby>漢字<rt>かんじ</rt></ruby></strong>"),
+        "{}",
+        export(&d)
+    );
     // Importing it back keeps the formatting for the base text and the reading.
     let f = parse("<p><strong><ruby>漢字<rt>かんじ</rt></ruby></strong></p>");
-    let FBlock::Para(p) = &f.blocks[0] else { panic!() };
-    assert!(matches!(&p.inlines[0], Inline::Ruby { fmt, .. } if fmt.bold), "{:?}", p.inlines);
+    let FBlock::Para(p) = &f.blocks[0] else {
+        panic!()
+    };
+    assert!(
+        matches!(&p.inlines[0], Inline::Ruby { fmt, .. } if fmt.bold),
+        "{:?}",
+        p.inlines
+    );
 }
 
 #[test]
@@ -393,18 +566,35 @@ fn malformed_ruby_keeps_its_text() {
     // closing it: none of them panics, and the text inside is kept.
     let cases: [(&str, &[&str]); 7] = [
         ("<p>a <ruby>漢字</ruby> b</p>", &["NormalNone:a 漢字 b"]),
-        ("<p>a <ruby>漢字<rt></rt></ruby> b</p>", &["NormalNone:a 漢字 b"]),
-        ("<p>a <ruby><rt>かんじ</rt></ruby> b</p>", &["NormalNone:a かんじ b"]),
+        (
+            "<p>a <ruby>漢字<rt></rt></ruby> b</p>",
+            &["NormalNone:a 漢字 b"],
+        ),
+        (
+            "<p>a <ruby><rt>かんじ</rt></ruby> b</p>",
+            &["NormalNone:a かんじ b"],
+        ),
         ("<p>a <ruby><rt></rt></ruby> b</p>", &["NormalNone:a b"]),
         ("<ruby>", &[]),
-        ("<p>a <ruby>漢字<rt>かんじ</rt> b</p><p>next</p>", &["NormalNone:a 漢字 b", "NormalNone:next"]),
-        ("<p>a <ruby>漢字<rt>かんじ</rt></p><p>next</p>", &["NormalNone:a 漢字", "NormalNone:next"]),
+        (
+            "<p>a <ruby>漢字<rt>かんじ</rt> b</p><p>next</p>",
+            &["NormalNone:a 漢字 b", "NormalNone:next"],
+        ),
+        (
+            "<p>a <ruby>漢字<rt>かんじ</rt></p><p>next</p>",
+            &["NormalNone:a 漢字", "NormalNone:next"],
+        ),
     ];
     for (src, want) in cases {
         assert_eq!(texts(&parse(src)), want, "{src}");
     }
     // Ruby in ruby: the inner element's text joins the outer guide's.
-    assert_eq!(ruby_of(&parse("<p><ruby>漢字<ruby>字<rt>じ</rt></ruby><rt>かんじ</rt></ruby></p>")), Some(("漢字字".into(), "じかんじ".into())));
+    assert_eq!(
+        ruby_of(&parse(
+            "<p><ruby>漢字<ruby>字<rt>じ</rt></ruby><rt>かんじ</rt></ruby></p>"
+        )),
+        Some(("漢字字".into(), "じかんじ".into()))
+    );
 }
 
 #[test]
@@ -412,7 +602,9 @@ fn small_big_and_css_font_sizes() {
     let f = parse(
         "<p><small>small</small> <big>big</big> <span style=\"font-size: xxx-large\">huge</span> <span style=\"font-size: smaller\">tiny</span></p>",
     );
-    let FBlock::Para(p) = &f.blocks[0] else { panic!() };
+    let FBlock::Para(p) = &f.blocks[0] else {
+        panic!()
+    };
     let sz = |i: usize| match &p.inlines[i] {
         Inline::Text(_, f) => f.size,
         _ => None,
@@ -436,7 +628,7 @@ fn css_important_casing_and_spacing() {
     assert_eq!(p.align, Some(Align::Center));
     match &p.inlines[0] {
         Inline::Text(_, fmt) => {
-            assert_eq!(fmt.color, Some(ew_doc::props::Rgb(0xFF, 0x00, 0x00)));
+            assert_eq!(fmt.color, Some(ew_doc::props::Rgb(0xff, 0x00, 0x00)));
             assert_eq!(fmt.size, Some(16.0));
             assert!(fmt.bold);
         }
@@ -446,13 +638,19 @@ fn css_important_casing_and_spacing() {
 
 #[test]
 fn table_cell_vertical_alignment() {
-    let f = parse("<table><tr><td valign=top>top</td><td valign=\"center\">mid</td><td style=\"vertical-align: bottom\">bot</td></tr></table>");
-    let FBlock::Table(t) = &f.blocks[0] else { panic!() };
+    let f = parse(
+        "<table><tr><td valign=top>top</td><td valign=\"center\">mid</td><td style=\"vertical-align: bottom\">bot</td></tr></table>",
+    );
+    let FBlock::Table(t) = &f.blocks[0] else {
+        panic!()
+    };
     assert_eq!(t.rows[0][0].valign, Some(VAlign::Top));
     assert_eq!(t.rows[0][1].valign, Some(VAlign::Center));
     assert_eq!(t.rows[0][2].valign, Some(VAlign::Bottom));
     let doc = crate::model::to_doc(&f);
-    let ew_doc::Block::Table(dt) = &*doc.body[0] else { panic!() };
+    let ew_doc::Block::Table(dt) = &*doc.body[0] else {
+        panic!()
+    };
     assert_eq!(dt.rows[0].cells[0].props.valign, Some(VAlign::Top));
     assert_eq!(dt.rows[0].cells[1].props.valign, Some(VAlign::Center));
     assert_eq!(dt.rows[0].cells[2].props.valign, Some(VAlign::Bottom));
@@ -470,7 +668,21 @@ fn many_formatted_leading_breaks_trim_quickly() {
     let t = std::time::Instant::now();
     let f = parse(&html);
     // About a second on a loaded machine; trimming one span at a time ran past 6 minutes.
-    assert!(t.elapsed() < std::time::Duration::from_secs(20), "{:?}", t.elapsed());
-    let texts: Vec<String> = f.blocks.iter().filter_map(|b| if let FBlock::Para(p) = b { Some(p.text()) } else { None }).collect();
+    assert!(
+        t.elapsed() < std::time::Duration::from_secs(20),
+        "{:?}",
+        t.elapsed()
+    );
+    let texts: Vec<String> = f
+        .blocks
+        .iter()
+        .filter_map(|b| {
+            if let FBlock::Para(p) = b {
+                Some(p.text())
+            } else {
+                None
+            }
+        })
+        .collect();
     assert_eq!(texts, ["x"]);
 }

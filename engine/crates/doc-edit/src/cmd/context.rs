@@ -6,11 +6,10 @@
 //! [`Scope`]); the command itself (a right-click menu's `exec` or `query`) looks through the whole story.
 
 use serde_json::{Value, json};
-use ew_doc::PartKind;
 use ew_doc::graphic::GraphicKind;
 use ew_doc::para::InlineObject;
 use ew_doc::section::NumFormat;
-use ew_doc::{Pos, StoryRef};
+use ew_doc::{PartKind, Pos, StoryRef};
 
 use super::{parse_pos, pos_json};
 use crate::{CmdError, CommandSpec, Selection, Session};
@@ -27,7 +26,7 @@ pub fn specs() -> Vec<CommandSpec> {
             Ok(out)
         })
         .params(
-            r#"{"pos"?: Pos} → {story: {kind: "body|header|footer|footnote|endnote|comment|textbox", id: n|null}, table: {path, row, cell}|null, container: {path, role, language, title}|null, object: {kind: "picture|graphic|shape|textbox|box|chart|smartArt|group|drawingCanvas|ink", pos}|null, equation, field: {type, instr, pos}|null, control: {id, tag, kind}|null, comments: [id], revision: "insert|delete|format|paragraph"|null, link: {url}|{bookmark}|null, heading: 1..9|null, note: id|null, list: {num, level, numbered}|null, paraStart, compatMode: n}  (at the selection, or at a caret at `pos`)"#,
+            r#"{"pos"?: Pos} → {story: {kind: "body|header|footer|footnote|endnote|comment|textbox", id: n|null}, table: {path, row, cell, cells (how many cells are selected)}|null, container: {path, role, language, title}|null, object: {kind: "picture|graphic|shape|textbox|box|chart|smartArt|group|drawingCanvas|ink", pos}|null, equation, field: {type, instr, pos}|null, control: {id, tag, kind}|null, comments: [id], revision: "insert|delete|format|paragraph"|null, link: {url}|{bookmark}|null, heading: 1..9|null, note: id|null, list: {num, level, numbered, bulleted}|null, paraStart, compatMode: n}  (at the selection, or at a caret at `pos`)"#,
         )
         .pure()
         .state(|s| (Value::Null, context(s, true, Scope::Paragraph))),
@@ -78,21 +77,33 @@ fn context(s: &Session, math: bool, scope: Scope) -> Value {
             Some(id),
         ),
     };
-    let table = doc.cell_of(f.story, &f.path).map(|(t, row, cell)| json!({"path": t.0, "row": row, "cell": cell}));
+    let table = doc
+        .cell_of(f.story, &f.path)
+        .map(|(t, row, cell)| {
+            json!({"path": t.0, "row": row, "cell": cell, "cells": crate::cmd::table::selected_cells(s).len()})
+        });
     let container = doc
         .container_of(f.story, &f.path)
         .map(|(p, _, c)| json!({"path": p.0, "role": c.role.as_str(), "language": c.language, "title": !c.title.is_empty()}));
-    let object = crate::cmd::objects::object_selection(s).map(|(pos, o)| json!({"kind": object_kind(doc, o), "pos": pos_json(&pos)}));
+    let object = crate::cmd::objects::object_selection(s)
+        .map(|(pos, o)| json!({"kind": object_kind(doc, o), "pos": pos_json(&pos)}));
     // Editing inside an equation, or the equation itself selected.
     let (a, b) = s.sel.ordered();
     let one = a.path == b.path && b.off == a.off + ew_doc::para::OBJ.len_utf8();
-    let equation = (math && s.math.is_some()) || (one && matches!(doc.para_at(&a).and_then(|p| p.object_at(a.off)), Some(InlineObject::Equation { .. })));
+    let equation = (math && s.math.is_some())
+        || (one
+            && matches!(
+                doc.para_at(&a).and_then(|p| p.object_at(a.off)),
+                Some(InlineObject::Equation { .. })
+            ));
     let para = doc.para_at(f);
     let run = para.map(|p| p.props_at(f.off));
-    let link = run.and_then(|c| c.link.as_deref()).map(|l| match l.strip_prefix('#') {
-        Some(b) => json!({"bookmark": b}),
-        None => json!({"url": l}),
-    });
+    let link = run
+        .and_then(|c| c.link.as_deref())
+        .map(|l| match l.strip_prefix('#') {
+            Some(b) => json!({"bookmark": b}),
+            None => json!({"url": l}),
+        });
     let revision = run
         .and_then(|c| {
             if c.ins.is_some() {
@@ -103,24 +114,47 @@ fn context(s: &Session, math: bool, scope: Scope) -> Value {
                 c.fmt_change.as_ref().map(|_| "format")
             }
         })
-        .or_else(|| para.and_then(|p| p.props.fmt_change.as_ref()).map(|_| "paragraph"));
+        .or_else(|| {
+            para.and_then(|p| p.props.fmt_change.as_ref())
+                .map(|_| "paragraph")
+        });
     let field = match scope {
         Scope::Story => crate::cmd::fields::selected(s).into_iter().next().map(|x| (x.instr, x.at)),
         Scope::Paragraph => para.and_then(|p| field_in(p, &a)),
     }
     .map(|(instr, at)| json!({"type": instr.split_whitespace().next().unwrap_or("").to_ascii_uppercase(), "instr": instr, "pos": pos_json(&at)}));
-    let marked = para.is_some_and(|p| p.objects.iter().any(|o| matches!(o, InlineObject::ControlStart { .. } | InlineObject::ControlEnd)));
+    let marked = para.is_some_and(|p| {
+        p.objects.iter().any(|o| {
+            matches!(
+                o,
+                InlineObject::ControlStart { .. } | InlineObject::ControlEnd
+            )
+        })
+    });
     let control = (scope == Scope::Story || marked)
         .then(|| doc.control_at(f))
         .flatten()
         .map(|r| json!({"id": r.control.id, "tag": r.control.tag, "kind": r.control.kind}));
     let resolved = para.map(|p| doc.styles.resolve_para(&p.props));
-    let heading = resolved.as_ref().and_then(|r| r.outline_level).filter(|l| *l < 9).map(|l| l + 1);
-    let list = resolved.as_ref().and_then(|r| r.numbering).filter(|n| n.num != 0).map(|n| {
-        let numbered = doc.numbering.level(n.num, n.level).is_some_and(|l| !matches!(l.format, NumFormat::Bullet | NumFormat::None));
-        json!({"num": n.num, "level": n.level, "numbered": numbered})
-    });
-    let note = matches!(story, "footnote" | "endnote").then_some(id).flatten();
+    let heading = resolved
+        .as_ref()
+        .and_then(|r| r.outline_level)
+        .filter(|l| *l < 9)
+        .map(|l| l + 1);
+    let list = resolved
+        .as_ref()
+        .and_then(|r| r.numbering)
+        .filter(|n| n.num != 0)
+        .map(|n| {
+            let format = doc.numbering.level(n.num, n.level).map(|l| l.format);
+            let numbered =
+                format.is_some_and(|f| !matches!(f, NumFormat::Bullet | NumFormat::None));
+            let bulleted = format == Some(NumFormat::Bullet);
+            json!({"num": n.num, "level": n.level, "numbered": numbered, "bulleted": bulleted})
+        });
+    let note = matches!(story, "footnote" | "endnote")
+        .then_some(id)
+        .flatten();
     json!({
         "story": {"kind": story, "id": id},
         "table": table,
@@ -146,11 +180,21 @@ fn object_kind(doc: &ew_doc::Document, o: &InlineObject) -> &'static str {
         return "box"; // EasyWriter's own object (a smart canvas, a plan chart) over its fallback picture
     }
     match o {
-        InlineObject::Image { media, .. } if media.to_ascii_lowercase().ends_with(".svg") || doc.media.get(media.as_str()).is_some_and(|b| b.starts_with(b"<svg")) => {
+        InlineObject::Image { media, .. }
+            if media.to_ascii_lowercase().ends_with(".svg")
+                || doc
+                    .media
+                    .get(media.as_str())
+                    .is_some_and(|b| b.starts_with(b"<svg")) =>
+        {
             "graphic"
         }
         InlineObject::Image { .. } => "picture",
-        InlineObject::Graphic { graphic, .. } if graphic.smart_art.is_some() || graphic.kind == GraphicKind::Diagram => "smartArt",
+        InlineObject::Graphic { graphic, .. }
+            if graphic.smart_art.is_some() || graphic.kind == GraphicKind::Diagram =>
+        {
+            "smartArt"
+        }
         InlineObject::Graphic { graphic, .. } if graphic.kind == GraphicKind::Ink => "ink",
         InlineObject::Graphic { .. } => "chart",
         InlineObject::Shape { story: Some(_), .. } => "textbox",
@@ -167,7 +211,11 @@ fn field_in(p: &ew_doc::Paragraph, at: &Pos) -> Option<(String, Pos)> {
         Some(InlineObject::Field { instr, .. }) => Some((instr.clone(), Pos { off, ..at.clone() })),
         _ => None,
     };
-    if let Some(f) = simple(at.off).or_else(|| at.off.checked_sub(ew_doc::para::OBJ.len_utf8()).and_then(simple)) {
+    if let Some(f) = simple(at.off).or_else(|| {
+        at.off
+            .checked_sub(ew_doc::para::OBJ.len_utf8())
+            .and_then(simple)
+    }) {
         return Some(f);
     }
     let mut open = Vec::new();
@@ -176,7 +224,9 @@ fn field_in(p: &ew_doc::Paragraph, at: &Pos) -> Option<(String, Pos)> {
             break;
         }
         match p.object_at(off) {
-            Some(InlineObject::FieldStart { instr, .. }) => open.push((instr.clone(), Pos { off, ..at.clone() })),
+            Some(InlineObject::FieldStart { instr, .. }) => {
+                open.push((instr.clone(), Pos { off, ..at.clone() }))
+            }
             Some(InlineObject::FieldEnd) => {
                 open.pop();
             }
@@ -188,7 +238,9 @@ fn field_in(p: &ew_doc::Paragraph, at: &Pos) -> Option<(String, Pos)> {
 
 /// The comments whose range holds `at`, outermost first (their anchors in its paragraph).
 fn comments_at(s: &Session, at: &Pos) -> Vec<u32> {
-    let Some(p) = s.doc.para_at(at) else { return Vec::new() };
+    let Some(p) = s.doc.para_at(at) else {
+        return Vec::new();
+    };
     let mut open = Vec::new();
     for off in p.object_offsets() {
         if off > at.off {
@@ -224,12 +276,17 @@ mod tests {
         assert_eq!(c["table"], Value::Null);
         assert_eq!(c["object"], Value::Null);
 
-        s.run("insert.table", &json!({"rows": 2, "cols": 2})).unwrap();
+        s.run("insert.table", &json!({"rows": 2, "cols": 2}))
+            .unwrap();
         let c = ctx(&mut s);
-        assert!(c["table"].is_object(), "the caret lands in the new table: {c}");
+        assert!(
+            c["table"].is_object(),
+            "the caret lands in the new table: {c}"
+        );
 
         s.run("caret.docEnd", &json!({})).unwrap();
-        s.run("insert.shape", &json!({"kind": "rectangle"})).unwrap();
+        s.run("insert.shape", &json!({"kind": "rectangle"}))
+            .unwrap();
         s.run("select.objects", &json!({"index": 0})).unwrap();
         let c = ctx(&mut s);
         assert_eq!(c["object"]["kind"], "shape", "{c}");
@@ -241,18 +298,45 @@ mod tests {
         let id = c["story"]["id"].as_u64().unwrap();
 
         // Back to the body, then into the header by a JSON Pos, as a story move sends it.
-        s.run("caret.set", &json!({"pos": {"story": "body", "path": [0], "off": 0}})).unwrap();
+        s.run(
+            "caret.set",
+            &json!({"pos": {"story": "body", "path": [0], "off": 0}}),
+        )
+        .unwrap();
         assert_eq!(ctx(&mut s)["story"]["kind"], "body");
         let pos = json!({"story": {"part": id}, "path": [0], "off": 1});
         s.run("caret.set", &json!({"pos": pos})).unwrap();
         assert_eq!(s.sel.focus.story, head.story);
         assert_eq!(s.sel.focus.off, 1);
-        s.run("select.range", &json!({"anchor": {"story": {"part": id}, "path": [0], "off": 0}, "focus": pos})).unwrap();
-        assert_eq!((s.sel.anchor.story, s.sel.anchor.off, s.sel.focus.off), (head.story, 0, 1));
+        s.run(
+            "select.range",
+            &json!({"anchor": {"story": {"part": id}, "path": [0], "off": 0}, "focus": pos}),
+        )
+        .unwrap();
+        assert_eq!(
+            (s.sel.anchor.story, s.sel.anchor.off, s.sel.focus.off),
+            (head.story, 0, 1)
+        );
         // A `pos` asks about another place without moving the selection.
-        let body = s.run("document.context", &json!({"pos": {"story": "body", "path": [0], "off": 0}})).unwrap();
+        let body = s
+            .run(
+                "document.context",
+                &json!({"pos": {"story": "body", "path": [0], "off": 0}}),
+            )
+            .unwrap();
         assert_eq!(body["story"]["kind"], "body");
         assert_eq!(s.sel.focus.story, head.story);
+    }
+
+    /// The right-click menu shows Merge Cells for several selected cells and Split Cells for one.
+    #[test]
+    fn context_counts_the_selected_cells() {
+        let mut s = Session::new(ew_doc::Document::new());
+        s.run("insert.table", &json!({"rows": 2, "cols": 2}))
+            .unwrap();
+        assert_eq!(ctx(&mut s)["table"]["cells"], 1);
+        s.run("table.selectRow", &json!({})).unwrap();
+        assert_eq!(ctx(&mut s)["table"]["cells"], 2);
     }
 
     #[test]
@@ -300,7 +384,11 @@ mod tests {
         assert!(v.get("protectHash").is_none());
         assert!(v.get("themeColors").is_some_and(Value::is_array));
         let spec = s.registry.get("document.settings").unwrap();
-        assert_eq!((spec.state.unwrap())(&s).1, v, "the ribbon's state read gives the same");
+        assert_eq!(
+            (spec.state.unwrap())(&s).1,
+            v,
+            "the ribbon's state read gives the same"
+        );
     }
 
     /// Several commands as one undo step; a failing step takes the steps before it back.
@@ -309,14 +397,21 @@ mod tests {
         let mut s = Session::new(ew_doc::Document::new());
         s.run("text.insert", &json!({"text": "One"})).unwrap();
         let depth = s.undo_depth();
-        let steps = vec![("text.newParagraph".to_string(), json!({})), ("text.insert".to_string(), json!({"text": "Two"})), ("para.heading1".to_string(), json!({}))];
+        let steps = vec![
+            ("text.newParagraph".to_string(), json!({})),
+            ("text.insert".to_string(), json!({"text": "Two"})),
+            ("para.heading1".to_string(), json!({})),
+        ];
         s.run_many(&steps).unwrap();
         assert_eq!(s.undo_depth(), depth + 1);
         assert_eq!(s.doc.plain_text(ew_doc::StoryRef::Body), "One\nTwo");
         s.run("edit.undo", &json!({})).unwrap();
         assert_eq!(s.doc.plain_text(ew_doc::StoryRef::Body), "One");
 
-        let bad = vec![("text.insert".to_string(), json!({"text": " more"})), ("no.such".to_string(), json!({}))];
+        let bad = vec![
+            ("text.insert".to_string(), json!({"text": " more"})),
+            ("no.such".to_string(), json!({})),
+        ];
         let (i, _) = s.run_many(&bad).unwrap_err();
         assert_eq!(i, 1);
         assert_eq!(s.doc.plain_text(ew_doc::StoryRef::Body), "One");

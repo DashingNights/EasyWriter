@@ -8,7 +8,11 @@ fn hsl_to_rgb(h: f64, s: f64, l: f64) -> Rgb {
         let v = (l * 255.0).round().clamp(0.0, 255.0) as u8;
         return Rgb(v, v, v);
     }
-    let q = if l < 0.5 { l * (1.0 + s) } else { l + s - l * s };
+    let q = if l < 0.5 {
+        l * (1.0 + s)
+    } else {
+        l + s - l * s
+    };
     let p = 2.0 * l - q;
     let hue_to_rgb = |mut t: f64| -> f64 {
         if t < 0.0 {
@@ -28,9 +32,13 @@ fn hsl_to_rgb(h: f64, s: f64, l: f64) -> Rgb {
         }
         p
     };
-    let r = (hue_to_rgb(h + 1.0 / 3.0) * 255.0).round().clamp(0.0, 255.0) as u8;
+    let r = (hue_to_rgb(h + 1.0 / 3.0) * 255.0)
+        .round()
+        .clamp(0.0, 255.0) as u8;
     let g = (hue_to_rgb(h) * 255.0).round().clamp(0.0, 255.0) as u8;
-    let b = (hue_to_rgb(h - 1.0 / 3.0) * 255.0).round().clamp(0.0, 255.0) as u8;
+    let b = (hue_to_rgb(h - 1.0 / 3.0) * 255.0)
+        .round()
+        .clamp(0.0, 255.0) as u8;
     Rgb(r, g, b)
 }
 
@@ -39,7 +47,11 @@ pub fn parse_color(s: &str) -> Option<Rgb> {
     let s = s.trim().to_ascii_lowercase();
     if let Some(h) = s.strip_prefix('#') {
         if (h.len() == 3 || h.len() == 4) && h.is_ascii() {
-            let d = |i: usize| h.get(i..i + 1).and_then(|x| u8::from_str_radix(x, 16).ok()).map(|v| v * 17);
+            let d = |i: usize| {
+                h.get(i..i + 1)
+                    .and_then(|x| u8::from_str_radix(x, 16).ok())
+                    .map(|v| v * 17)
+            };
             return Some(Rgb(d(0)?, d(1)?, d(2)?));
         }
         if h.len() == 8 && h.is_ascii() {
@@ -51,16 +63,25 @@ pub fn parse_color(s: &str) -> Option<Rgb> {
     if let Some(inner) = s.strip_prefix("rgb(").or_else(|| s.strip_prefix("rgba(")) {
         let inner = inner.trim_end_matches(')').trim();
         let before_slash = inner.split('/').next().unwrap_or(inner);
-        let parts: Vec<&str> = if before_slash.contains(',') { before_slash.split(',').collect() } else { before_slash.split_whitespace().collect() };
+        let parts: Vec<&str> = if before_slash.contains(',') {
+            before_slash.split(',').collect()
+        } else {
+            before_slash.split_whitespace().collect()
+        };
         let v: Vec<u8> = parts
             .iter()
             .take(3)
             .filter_map(|x| {
                 let x = x.trim();
                 if let Some(p) = x.strip_suffix('%') {
-                    p.trim().parse::<f32>().ok().map(|f| (f.clamp(0.0, 100.0) * 2.55).round() as u8)
+                    p.trim()
+                        .parse::<f32>()
+                        .ok()
+                        .map(|f| (f.clamp(0.0, 100.0) * 2.55).round() as u8)
                 } else {
-                    x.parse::<f32>().ok().map(|f| f.clamp(0.0, 255.0).round() as u8)
+                    x.parse::<f32>()
+                        .ok()
+                        .map(|f| f.clamp(0.0, 255.0).round() as u8)
                 }
             })
             .collect();
@@ -72,7 +93,11 @@ pub fn parse_color(s: &str) -> Option<Rgb> {
     if let Some(inner) = s.strip_prefix("hsl(").or_else(|| s.strip_prefix("hsla(")) {
         let inner = inner.trim_end_matches(')').trim();
         let before_slash = inner.split('/').next().unwrap_or(inner);
-        let parts: Vec<&str> = if before_slash.contains(',') { before_slash.split(',').collect() } else { before_slash.split_whitespace().collect() };
+        let parts: Vec<&str> = if before_slash.contains(',') {
+            before_slash.split(',').collect()
+        } else {
+            before_slash.split_whitespace().collect()
+        };
         if parts.len() < 3 {
             return None;
         }

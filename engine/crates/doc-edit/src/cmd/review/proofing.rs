@@ -4,10 +4,18 @@ pub(super) fn word_count(s: &mut Session, v: &Value) -> CmdResult {
     if let Some(b) = p::bool(v, "includeTextBoxes") {
         s.prefs.count_notes = b;
     }
-    let stories = if s.prefs.count_notes { s.doc.counted_stories() } else { vec![StoryRef::Body] };
+    let stories = if s.prefs.count_notes {
+        s.doc.counted_stories()
+    } else {
+        vec![StoryRef::Body]
+    };
     // A selected picture, shape or text box isn't a text selection: count the document.
     let text = if s.sel.is_collapsed() || crate::cmd::objects::object_selection(s).is_some() {
-        stories.iter().map(|st| s.doc.plain_text(*st)).collect::<Vec<_>>().join("\n")
+        stories
+            .iter()
+            .map(|st| s.doc.plain_text(*st))
+            .collect::<Vec<_>>()
+            .join("\n")
     } else {
         s.selected_text()
     };
@@ -44,23 +52,60 @@ pub(super) fn word_count(s: &mut Session, v: &Value) -> CmdResult {
 
 /// Issues (spelling + grammar) in one paragraph as positions, each in its run's language and
 /// skipping text left unchecked — the same issues the layout underlines.
-fn para_issues(s: &Session, story: StoryRef, path: &ew_doc::Path) -> Vec<(Pos, Pos, ew_proof::Issue)> {
-    let Some(p) = s.doc.para(story, path) else { return Vec::new() };
+fn para_issues(
+    s: &Session,
+    story: StoryRef,
+    path: &ew_doc::Path,
+) -> Vec<(Pos, Pos, ew_proof::Issue)> {
+    let Some(p) = s.doc.para(story, path) else {
+        return Vec::new();
+    };
     let runs = ew_doc_layout::para::proof_runs(&s.doc, p, None);
-    ew_doc_layout::para::paragraph_issues(p, &runs, &s.prefs.spelling(), true, ew_doc_layout::para::is_list_item(&s.doc, p))
-        .into_iter()
-        .map(|i| (Pos { story, path: path.clone(), off: i.start }, Pos { story, path: path.clone(), off: i.end }, i))
-        .collect()
+    ew_doc_layout::para::paragraph_issues(
+        p,
+        &runs,
+        &s.prefs.spelling(),
+        true,
+        ew_doc_layout::para::is_list_item(&s.doc, p),
+    )
+    .into_iter()
+    .map(|i| {
+        (
+            Pos {
+                story,
+                path: path.clone(),
+                off: i.start,
+            },
+            Pos {
+                story,
+                path: path.clone(),
+                off: i.end,
+            },
+            i,
+        )
+    })
+    .collect()
 }
 
 /// The issue under a position.
 pub(super) fn issue_at(s: &Session, at: &Pos) -> Option<(Pos, Pos, ew_proof::Issue)> {
-    para_issues(s, at.story, &at.path).into_iter().find(|(a, b, _)| a.off <= at.off && at.off <= b.off)
+    para_issues(s, at.story, &at.path)
+        .into_iter()
+        .find(|(a, b, _)| a.off <= at.off && at.off <= b.off)
 }
 
 fn issue_json(s: &Session, a: &Pos, b: &Pos, i: &ew_proof::Issue) -> Value {
-    let word = s.doc.para_at(a).and_then(|p| p.text.get(a.off..b.off)).unwrap_or("").to_string();
-    let sugg = if i.kind == ew_proof::IssueKind::Spelling { ew_proof::suggest_in(&word, 6, i.lang) } else { i.suggestions.clone() };
+    let word = s
+        .doc
+        .para_at(a)
+        .and_then(|p| p.text.get(a.off..b.off))
+        .unwrap_or("")
+        .to_string();
+    let sugg = if i.kind == ew_proof::IssueKind::Spelling {
+        ew_proof::suggest_in(&word, 6, i.lang)
+    } else {
+        i.suggestions.clone()
+    };
     json!({
         "start": pos_json(a), "end": pos_json(b), "text": word,
         "kind": if i.kind == ew_proof::IssueKind::Spelling { "spelling" } else { "grammar" },
@@ -68,20 +113,37 @@ fn issue_json(s: &Session, a: &Pos, b: &Pos, i: &ew_proof::Issue) -> Value {
     })
 }
 
-/// F7: select the next issue after the caret and return it with suggestions.
-pub(super) fn next_issue(s: &mut Session, _: &Value) -> CmdResult {
-    let caret = s.sel.ordered().1;
+/// F7: select the next issue after the caret and return it with suggestions. The search runs from the caret to the end of
+/// the story, wraps to its start and stops at the caret, as Word's Editor does. `{"kind": "spelling"}` skips grammar
+/// issues, as the Spelling item does.
+pub(super) fn next_issue(s: &mut Session, v: &Value) -> CmdResult {
+    let spelling_only = p::str(v, "kind") == Some("spelling");
+    let (selection_start, caret) = s.sel.ordered();
     let story = caret.story;
     let paths = s.doc.para_paths(story);
     let start = paths.iter().position(|p| *p == caret.path).unwrap_or(0);
-    for k in 0..paths.len() {
-        let Some(path) = paths.get((start + k) % paths.len().max(1)) else { break };
+    // One step past the paragraph count comes back to the caret's paragraph for the part before the caret.
+    for k in 0..=paths.len() {
+        let Some(path) = paths.get((start + k) % paths.len().max(1)) else {
+            break;
+        };
+        let wrapped = k == paths.len();
         for (a, b, i) in para_issues(s, story, path) {
-            if k == 0 && a.off < caret.off && start + k < paths.len() && paths.len() > 1 {
+            if spelling_only && i.kind == ew_proof::IssueKind::Grammar {
+                continue;
+            }
+            if k == 0 && a.off < caret.off {
+                continue;
+            }
+            // The issue already selected (F7 pressed again) is not found again after the wrap.
+            if wrapped && (a.off >= caret.off || (a == selection_start && b == caret)) {
                 continue;
             }
             let r = issue_json(s, &a, &b, &i);
-            s.sel = Selection { anchor: a, focus: b };
+            s.sel = Selection {
+                anchor: a,
+                focus: b,
+            };
             return Ok(r);
         }
     }
@@ -107,7 +169,10 @@ pub(super) fn all_issues(s: &mut Session, v: &Value) -> CmdResult {
 }
 
 pub(super) fn suggestions(s: &mut Session, v: &Value) -> CmdResult {
-    let at = v.get("pos").and_then(crate::cmd::parse_pos).unwrap_or_else(|| s.sel.focus.clone());
+    let at = v
+        .get("pos")
+        .and_then(crate::cmd::parse_pos)
+        .unwrap_or_else(|| s.sel.focus.clone());
     match issue_at(s, &at) {
         Some((a, b, i)) => Ok(issue_json(s, &a, &b, &i)),
         None => Ok(Value::Null),

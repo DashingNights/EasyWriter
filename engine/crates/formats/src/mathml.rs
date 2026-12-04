@@ -11,8 +11,8 @@
 //! limits, tables, fences); both bound their nesting and size.
 
 use ew_doc::math::{
-    Arg, ColJc, FracKind, LimLoc, MAX_DEPTH, MClass, MNode, MRun, MScr, MSty, ScriptKind, is_integral, is_nary_char, math_alnum, math_class,
-    to_linear,
+    Arg, ColJc, FracKind, LimLoc, MAX_DEPTH, MClass, MNode, MRun, MScr, MSty, ScriptKind,
+    is_integral, is_nary_char, math_alnum, math_class, to_linear,
 };
 use ew_doc::math_linear::FUNCTION_NAMES;
 
@@ -37,9 +37,16 @@ pub fn to_mathml(nodes: &[MNode], display: bool, linear: &str) -> String {
     o.push_str("><semantics><mrow>");
     arg(nodes, &mut o, 0, false);
     o.push_str("</mrow>");
-    let linear = if linear.is_empty() { to_linear(nodes) } else { linear.to_string() };
+    let linear = if linear.is_empty() {
+        to_linear(nodes)
+    } else {
+        linear.to_string()
+    };
     if !linear.is_empty() {
-        o.push_str(&format!("<annotation encoding=\"{UNICODEMATH}\">{}</annotation>", esc(&linear)));
+        o.push_str(&format!(
+            "<annotation encoding=\"{UNICODEMATH}\">{}</annotation>",
+            esc(&linear)
+        ));
     }
     o.push_str("</semantics></math>");
     o
@@ -73,7 +80,10 @@ fn mo(c: char, attrs: &str, o: &mut String) {
 }
 
 fn run(r: &MRun, o: &mut String, eq_arr: bool) {
-    let color = r.color.map(|c| format!(" mathcolor=\"#{}\"", c.hex())).unwrap_or_default();
+    let color = r
+        .color
+        .map(|c| format!(" mathcolor=\"#{}\"", c.hex()))
+        .unwrap_or_default();
     if r.nor {
         if !r.text.is_empty() {
             o.push_str(&format!("<mtext{color}>{}</mtext>", esc(&r.text)));
@@ -90,13 +100,21 @@ fn run(r: &MRun, o: &mut String, eq_arr: bool) {
     while let Some(&c) = cs.get(i) {
         if c.is_ascii_digit() || (c == '.' && cs.get(i + 1).is_some_and(char::is_ascii_digit)) {
             let mut num = String::new();
-            while let Some(&d) =
-                cs.get(i).filter(|d| d.is_ascii_digit() || **d == '.' || **d == ',' && cs.get(i + 1).is_some_and(char::is_ascii_digit))
-            {
+            while let Some(&d) = cs.get(i).filter(|d| {
+                d.is_ascii_digit()
+                    || **d == '.'
+                    || **d == ',' && cs.get(i + 1).is_some_and(char::is_ascii_digit)
+            }) {
                 num.push(d);
                 i += 1;
             }
-            let num: String = if bold { num.chars().map(|d| math_alnum(d, true, false, MScr::Roman)).collect() } else { num };
+            let num: String = if bold {
+                num.chars()
+                    .map(|d| math_alnum(d, true, false, MScr::Roman))
+                    .collect()
+            } else {
+                num
+            };
             o.push_str(&format!("<mn{color}>{}</mn>", esc(&num)));
             continue;
         }
@@ -107,12 +125,19 @@ fn run(r: &MRun, o: &mut String, eq_arr: bool) {
         if c.is_alphabetic() {
             if bold || r.scr != MScr::Roman {
                 let m = math_alnum(c, bold, italic, r.scr);
-                let plain = if m == c && !italic { " mathvariant=\"normal\"" } else { "" };
+                let plain = if m == c && !italic {
+                    " mathvariant=\"normal\""
+                } else {
+                    ""
+                };
                 o.push_str(&format!("<mi{plain}{color}>{}</mi>", esc(&m.to_string())));
             } else if italic {
                 o.push_str(&format!("<mi{color}>{}</mi>", esc(&c.to_string())));
             } else {
-                o.push_str(&format!("<mi mathvariant=\"normal\"{color}>{}</mi>", esc(&c.to_string())));
+                o.push_str(&format!(
+                    "<mi mathvariant=\"normal\"{color}>{}</mi>",
+                    esc(&c.to_string())
+                ));
             }
         } else if math_class(c) == MClass::Ord && !c.is_ascii_punctuation() && c != '\u{2061}' {
             // ∞, ∂, ∅, ℏ…: identifiers, not operators.
@@ -126,7 +151,9 @@ fn run(r: &MRun, o: &mut String, eq_arr: bool) {
 /// A function name (`sin`, `lim`): one upright identifier when it's plain text.
 fn func_name(name: &[MNode], o: &mut String, depth: usize) {
     match name {
-        [MNode::Run(r)] if !r.nor && r.text.chars().all(char::is_alphabetic) && !r.text.is_empty() => {
+        [MNode::Run(r)]
+            if !r.nor && r.text.chars().all(char::is_alphabetic) && !r.text.is_empty() =>
+        {
             o.push_str(&format!("<mi>{}</mi>", esc(&r.text)));
         }
         _ => group(name, o, depth),
@@ -136,7 +163,11 @@ fn func_name(name: &[MNode], o: &mut String, depth: usize) {
 fn fraction(kind: FracKind, num: &[MNode], den: &[MNode], o: &mut String, depth: usize) {
     match kind {
         FracKind::Bar | FracKind::NoBar => {
-            o.push_str(if kind == FracKind::NoBar { "<mfrac linethickness=\"0\">" } else { "<mfrac>" });
+            o.push_str(if kind == FracKind::NoBar {
+                "<mfrac linethickness=\"0\">"
+            } else {
+                "<mfrac>"
+            });
             group(num, o, depth);
             group(den, o, depth);
             o.push_str("</mfrac>");
@@ -151,7 +182,14 @@ fn fraction(kind: FracKind, num: &[MNode], den: &[MNode], o: &mut String, depth:
     }
 }
 
-fn script(kind: ScriptKind, base: &[MNode], sub: &[MNode], sup: &[MNode], o: &mut String, depth: usize) {
+fn script(
+    kind: ScriptKind,
+    base: &[MNode],
+    sub: &[MNode],
+    sup: &[MNode],
+    o: &mut String,
+    depth: usize,
+) {
     match kind {
         ScriptKind::Sup => {
             o.push_str("<msup>");
@@ -192,7 +230,19 @@ fn script(kind: ScriptKind, base: &[MNode], sub: &[MNode], sup: &[MNode], o: &mu
 }
 
 fn write_nary(n: &MNode, o: &mut String, depth: usize) {
-    let MNode::Nary { chr, lim_loc, sub_hide, sup_hide, sub, sup, e, .. } = n else { return };
+    let MNode::Nary {
+        chr,
+        lim_loc,
+        sub_hide,
+        sup_hide,
+        sub,
+        sup,
+        e,
+        ..
+    } = n
+    else {
+        return;
+    };
     let under_over = match lim_loc {
         Some(l) => *l == LimLoc::UndOvr,
         None => !is_integral(*chr),
@@ -227,20 +277,42 @@ fn write_nary(n: &MNode, o: &mut String, depth: usize) {
 }
 
 fn delimiters(n: &MNode, o: &mut String, depth: usize) {
-    let MNode::Delim { beg, end, sep, grow, elems, .. } = n else { return };
+    let MNode::Delim {
+        beg,
+        end,
+        sep,
+        grow,
+        elems,
+        ..
+    } = n
+    else {
+        return;
+    };
     let stretchy = if *grow { "" } else { " stretchy=\"false\"" };
     o.push_str("<mrow>");
     if let Some(begin) = beg {
-        mo(*begin, &format!(" fence=\"true\" form=\"prefix\"{stretchy}"), o);
+        mo(
+            *begin,
+            &format!(" fence=\"true\" form=\"prefix\"{stretchy}"),
+            o,
+        );
     }
     for (i, element) in elems.iter().enumerate() {
         if i > 0 {
-            mo(sep.unwrap_or('|'), &format!(" separator=\"true\"{stretchy}"), o);
+            mo(
+                sep.unwrap_or('|'),
+                &format!(" separator=\"true\"{stretchy}"),
+                o,
+            );
         }
         group(element, o, depth);
     }
     if let Some(close) = end {
-        mo(*close, &format!(" fence=\"true\" form=\"postfix\"{stretchy}"), o);
+        mo(
+            *close,
+            &format!(" fence=\"true\" form=\"postfix\"{stretchy}"),
+            o,
+        );
     }
     o.push_str("</mrow>");
 }
@@ -249,7 +321,12 @@ fn node(n: &MNode, o: &mut String, depth: usize, eq_arr: bool) {
     match n {
         MNode::Run(r) => run(r, o, eq_arr),
         MNode::Frac { kind, num, den } => fraction(*kind, num, den, o, depth),
-        MNode::Script { kind, base, sub, sup } => script(*kind, base, sub, sup, o, depth),
+        MNode::Script {
+            kind,
+            base,
+            sub,
+            sup,
+        } => script(*kind, base, sub, sup, o, depth),
         MNode::Rad { deg, deg_hide, e } => {
             if *deg_hide || deg.is_empty() {
                 o.push_str("<msqrt>");
@@ -307,7 +384,12 @@ fn node(n: &MNode, o: &mut String, depth: usize, eq_arr: bool) {
             if notation.len() == 4 {
                 notation = vec!["box"];
             }
-            for (s, name) in strike.iter().zip(["horizontalstrike", "verticalstrike", "updiagonalstrike", "downdiagonalstrike"]) {
+            for (s, name) in strike.iter().zip([
+                "horizontalstrike",
+                "verticalstrike",
+                "updiagonalstrike",
+                "downdiagonalstrike",
+            ]) {
                 if *s {
                     notation.push(name);
                 }
@@ -351,9 +433,19 @@ fn node(n: &MNode, o: &mut String, depth: usize, eq_arr: bool) {
             }
             o.push_str("</mtable>");
         }
-        MNode::Phant { show, zero_wid, zero_asc, zero_desc, e } => {
+        MNode::Phant {
+            show,
+            zero_wid,
+            zero_asc,
+            zero_desc,
+            e,
+        } => {
             let mut pad = String::new();
-            for (z, a) in [(zero_wid, "width"), (zero_asc, "height"), (zero_desc, "depth")] {
+            for (z, a) in [
+                (zero_wid, "width"),
+                (zero_asc, "height"),
+                (zero_desc, "depth"),
+            ] {
                 if *z {
                     pad.push_str(&format!(" {a}=\"0\""));
                 }
@@ -393,7 +485,11 @@ const ACCENTS: &[(char, char)] = &[
 ];
 
 fn spacing_accent(c: char) -> char {
-    ACCENTS.iter().find(|(comb, _)| *comb == c).map(|(_, s)| *s).unwrap_or(c)
+    ACCENTS
+        .iter()
+        .find(|(comb, _)| *comb == c)
+        .map(|(_, s)| *s)
+        .unwrap_or(c)
 }
 
 fn combining_accent(c: char) -> Option<char> {
@@ -429,7 +525,10 @@ pub enum Item {
 
 impl El {
     fn attr(&self, name: &str) -> Option<&str> {
-        self.attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+        self.attrs
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
     }
     fn els(&self) -> impl Iterator<Item = &El> {
         self.children.iter().filter_map(|c| match c {
@@ -465,8 +564,12 @@ pub fn local(name: &str) -> &str {
 /// The linear format of a `<math>` element, and whether it's a display equation. `None` when it
 /// holds nothing.
 pub fn read(math: &El) -> Option<(String, bool)> {
-    let display =
-        math.attr("display").is_some_and(|d| d.eq_ignore_ascii_case("block")) || math.attr("mode").is_some_and(|d| d.eq_ignore_ascii_case("display"));
+    let display = math
+        .attr("display")
+        .is_some_and(|d| d.eq_ignore_ascii_case("block"))
+        || math
+            .attr("mode")
+            .is_some_and(|d| d.eq_ignore_ascii_case("display"));
     let linear = linear_of(math);
     let linear: String = linear.chars().filter(|c| !c.is_control()).collect();
     let linear = linear.trim().to_string();
@@ -479,7 +582,10 @@ fn linear_of(math: &El) -> String {
         let ann = |enc: &dyn Fn(&str) -> bool| {
             sem.els()
                 .filter(|e| local(&e.name) == "annotation")
-                .find(|e| e.attr("encoding").is_some_and(|v| enc(&v.to_ascii_lowercase())))
+                .find(|e| {
+                    e.attr("encoding")
+                        .is_some_and(|v| enc(&v.to_ascii_lowercase()))
+                })
                 .map(El::text)
                 .filter(|t| !t.trim().is_empty())
         };
@@ -526,7 +632,10 @@ fn seq(els: &[&El], depth: usize, budget: &mut usize) -> Arg {
             if FUNCTION_NAMES.contains(&t) && *budget > 0 {
                 *budget -= 1;
                 i += 1;
-                out.push(MNode::Func { name: vec![MNode::Run(MRun::plain(t))], e: elem(next, depth + 1, budget) });
+                out.push(MNode::Func {
+                    name: vec![MNode::Run(MRun::plain(t))],
+                    e: elem(next, depth + 1, budget),
+                });
                 continue;
             }
         }
@@ -545,7 +654,10 @@ fn seq(els: &[&El], depth: usize, budget: &mut usize) -> Arg {
 
 /// The `k`th child element as an argument.
 fn nth(e: &El, k: usize, depth: usize, budget: &mut usize) -> Arg {
-    e.els().nth(k).map(|c| elem(c, depth, budget)).unwrap_or_default()
+    e.els()
+        .nth(k)
+        .map(|c| elem(c, depth, budget))
+        .unwrap_or_default()
 }
 
 /// A lone operator character (`<mo>∑</mo>`).
@@ -565,6 +677,11 @@ fn word(a: &[MNode]) -> bool {
     matches!(a, [MNode::Run(r)] if r.text.chars().count() > 1 && r.text.chars().all(char::is_alphabetic))
 }
 
+// One arm per MathML element, in the spec's grouping.
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "one arm per MathML element, in the spec's grouping"
+)]
 fn elem(e: &El, depth: usize, budget: &mut usize) -> Arg {
     if depth > MAX_DEPTH || *budget == 0 {
         return Vec::new();
@@ -579,7 +696,10 @@ fn elem(e: &El, depth: usize, budget: &mut usize) -> Arg {
                 return Vec::new();
             }
             let mut r = MRun::new(t);
-            if local(&e.name) == "mi" && e.attr("mathvariant") == Some("normal") && t.chars().count() == 1 {
+            if local(&e.name) == "mi"
+                && e.attr("mathvariant") == Some("normal")
+                && t.chars().count() == 1
+            {
                 r.sty = Some(MSty::Plain);
             }
             vec![MNode::Run(r)]
@@ -589,24 +709,46 @@ fn elem(e: &El, depth: usize, budget: &mut usize) -> Arg {
             if t.trim().is_empty() {
                 return Vec::new();
             }
-            vec![MNode::Run(MRun { text: t, nor: true, ..Default::default() })]
+            vec![MNode::Run(MRun {
+                text: t,
+                nor: true,
+                ..Default::default()
+            })]
         }
         "mfrac" => {
             let thin = e.attr("linethickness").is_some_and(|t| {
                 let s = t.trim();
-                s.eq_ignore_ascii_case("none") || s.trim_end_matches(|c: char| c.is_alphabetic() || c == '%').trim() == "0"
+                s.eq_ignore_ascii_case("none")
+                    || s.trim_end_matches(|c: char| c.is_alphabetic() || c == '%')
+                        .trim()
+                        == "0"
             });
-            let kind = if e.attr("bevelled").is_some_and(|b| b.eq_ignore_ascii_case("true")) {
+            let kind = if e
+                .attr("bevelled")
+                .is_some_and(|b| b.eq_ignore_ascii_case("true"))
+            {
                 FracKind::Skewed
             } else if thin {
                 FracKind::NoBar
             } else {
                 FracKind::Bar
             };
-            vec![MNode::Frac { kind, num: nth(e, 0, d, budget), den: nth(e, 1, d, budget) }]
+            vec![MNode::Frac {
+                kind,
+                num: nth(e, 0, d, budget),
+                den: nth(e, 1, d, budget),
+            }]
         }
-        "msqrt" => vec![MNode::Rad { deg: Vec::new(), deg_hide: true, e: children(e, d, budget) }],
-        "mroot" => vec![MNode::Rad { deg: nth(e, 1, d, budget), deg_hide: false, e: nth(e, 0, d, budget) }],
+        "msqrt" => vec![MNode::Rad {
+            deg: Vec::new(),
+            deg_hide: true,
+            e: children(e, d, budget),
+        }],
+        "mroot" => vec![MNode::Rad {
+            deg: nth(e, 1, d, budget),
+            deg_hide: false,
+            e: nth(e, 0, d, budget),
+        }],
         "msup" | "msub" | "msubsup" => {
             let name = local(&e.name);
             let base = nth(e, 0, d, budget);
@@ -623,7 +765,12 @@ fn elem(e: &El, depth: usize, budget: &mut usize) -> Arg {
                 "msub" => ScriptKind::Sub,
                 _ => ScriptKind::SubSup,
             };
-            vec![MNode::Script { kind, base, sub, sup }]
+            vec![MNode::Script {
+                kind,
+                base,
+                sub,
+                sup,
+            }]
         }
         "munder" | "mover" | "munderover" => {
             let name = local(&e.name);
@@ -637,32 +784,69 @@ fn elem(e: &El, depth: usize, budget: &mut usize) -> Arg {
                 return vec![nary(c, LimLoc::UndOvr, under, over)];
             }
             if name == "munderover" {
-                let inner = MNode::Lim { upper: false, e: base, lim: under };
-                return vec![MNode::Lim { upper: true, e: vec![inner], lim: over }];
+                let inner = MNode::Lim {
+                    upper: false,
+                    e: base,
+                    lim: under,
+                };
+                return vec![MNode::Lim {
+                    upper: true,
+                    e: vec![inner],
+                    lim: over,
+                }];
             }
             let upper = name == "mover";
-            let mark = if upper { lone_char(&over) } else { lone_char(&under) };
+            let mark = if upper {
+                lone_char(&over)
+            } else {
+                lone_char(&under)
+            };
             match mark {
                 Some('\u{203E}' | '¯' | '‾') if upper => vec![MNode::Bar { top: true, e: base }],
-                Some('_' | '\u{203E}' | '¯') if !upper => vec![MNode::Bar { top: false, e: base }],
-                Some(c @ ('⏞' | '⏟' | '⏜' | '⏝' | '⎴' | '⎵' | '←' | '→' | '↔' | '⇐' | '⇒' | '⇔')) if !word(&base) => {
-                    vec![MNode::GroupChr { chr: c, top: upper, e: base }]
+                Some('_' | '\u{203E}' | '¯') if !upper => vec![MNode::Bar {
+                    top: false,
+                    e: base,
+                }],
+                Some(
+                    c @ ('⏞' | '⏟' | '⏜' | '⏝' | '⎴' | '⎵' | '←' | '→' | '↔' | '⇐' | '⇒' | '⇔'),
+                ) if !word(&base) => {
+                    vec![MNode::GroupChr {
+                        chr: c,
+                        top: upper,
+                        e: base,
+                    }]
                 }
-                Some(c) if upper && combining_accent(c).is_some() => vec![MNode::Acc { chr: combining_accent(c).unwrap_or(c), e: base }],
-                _ => vec![MNode::Lim { upper, e: base, lim: if upper { over } else { under } }],
+                Some(c) if upper && combining_accent(c).is_some() => vec![MNode::Acc {
+                    chr: combining_accent(c).unwrap_or(c),
+                    e: base,
+                }],
+                _ => vec![MNode::Lim {
+                    upper,
+                    e: base,
+                    lim: if upper { over } else { under },
+                }],
             }
         }
         "mmultiscripts" => {
             let els: Vec<&El> = e.els().collect();
             let base = els.first().map(|b| elem(b, d, budget)).unwrap_or_default();
             let pre_at = els.iter().position(|c| local(&c.name) == "mprescripts");
-            let script =
-                |k: usize, budget: &mut usize| els.get(k).filter(|c| local(&c.name) != "none").map(|c| elem(c, d, budget)).unwrap_or_default();
+            let script = |k: usize, budget: &mut usize| {
+                els.get(k)
+                    .filter(|c| local(&c.name) != "none")
+                    .map(|c| elem(c, d, budget))
+                    .unwrap_or_default()
+            };
             match pre_at {
                 Some(p) => {
                     let sub = script(p + 1, budget);
                     let sup = script(p + 2, budget);
-                    let pre_node = MNode::Script { kind: ScriptKind::Pre, base, sub, sup };
+                    let pre_node = MNode::Script {
+                        kind: ScriptKind::Pre,
+                        base,
+                        sub,
+                        sup,
+                    };
                     if p > 1 {
                         let post_sub = script(1, budget);
                         let post_sup = script(2, budget);
@@ -672,7 +856,12 @@ fn elem(e: &El, depth: usize, budget: &mut usize) -> Arg {
                             (true, false) => ScriptKind::Sup,
                             (false, false) => ScriptKind::SubSup,
                         };
-                        vec![MNode::Script { kind, base: vec![pre_node], sub: post_sub, sup: post_sup }]
+                        vec![MNode::Script {
+                            kind,
+                            base: vec![pre_node],
+                            sub: post_sub,
+                            sup: post_sup,
+                        }]
                     } else {
                         vec![pre_node]
                     }
@@ -686,31 +875,65 @@ fn elem(e: &El, depth: usize, budget: &mut usize) -> Arg {
                         (true, false) => ScriptKind::Sup,
                         (false, false) => ScriptKind::SubSup,
                     };
-                    vec![MNode::Script { kind, base, sub, sup }]
+                    vec![MNode::Script {
+                        kind,
+                        base,
+                        sub,
+                        sup,
+                    }]
                 }
             }
         }
         "mfenced" => {
-            let first = |a: &str, dflt: char| e.attr(a).map(|v| v.trim().chars().next()).unwrap_or(Some(dflt));
+            let first = |a: &str, dflt: char| {
+                e.attr(a)
+                    .map(|v| v.trim().chars().next())
+                    .unwrap_or(Some(dflt))
+            };
             let beg = first("open", '(');
             let end = first("close", ')');
             let sep = first("separators", ',');
             let elems: Vec<Arg> = e.els().map(|c| elem(c, d, budget)).collect();
-            vec![MNode::Delim { beg, end, sep, grow: true, shp_match: false, elems }]
+            vec![MNode::Delim {
+                beg,
+                end,
+                sep,
+                grow: true,
+                shp_match: false,
+                elems,
+            }]
         }
         "mtable" => {
-            let mtr_list: Vec<&El> = e.els().filter(|r| matches!(local(&r.name), "mtr" | "mlabeledtr")).take(256).collect();
-            let rows: Vec<Vec<Arg>> =
-                mtr_list.iter().map(|r| r.els().filter(|c| local(&c.name) == "mtd").take(256).map(|c| children(c, d, budget)).collect()).collect();
+            let mtr_list: Vec<&El> = e
+                .els()
+                .filter(|r| matches!(local(&r.name), "mtr" | "mlabeledtr"))
+                .take(256)
+                .collect();
+            let rows: Vec<Vec<Arg>> = mtr_list
+                .iter()
+                .map(|r| {
+                    r.els()
+                        .filter(|c| local(&c.name) == "mtd")
+                        .take(256)
+                        .map(|c| children(c, d, budget))
+                        .collect()
+                })
+                .collect();
             if rows.is_empty() {
                 return Vec::new();
             }
             // One column is an equation array only when marked as one (`displaystyle`, alignment
             // marks, labelled rows, as TeX's align and our own writer give); else a column vector.
-            let marked =
-                e.attr("displaystyle").is_some_and(|v| v.trim() == "true") || e.els().any(|r| local(&r.name) == "mlabeledtr") || has_align_mark(e, 0);
+            let marked = e.attr("displaystyle").is_some_and(|v| v.trim() == "true")
+                || e.els().any(|r| local(&r.name) == "mlabeledtr")
+                || has_align_mark(e, 0);
             if marked && rows.iter().all(|r| r.len() <= 1) {
-                return vec![MNode::EqArr { rows: rows.into_iter().map(|mut r| r.pop().unwrap_or_default()).collect() }];
+                return vec![MNode::EqArr {
+                    rows: rows
+                        .into_iter()
+                        .map(|mut r| r.pop().unwrap_or_default())
+                        .collect(),
+                }];
             }
             let mut col_jc: Vec<ColJc> = e
                 .attr("columnalign")
@@ -749,28 +972,54 @@ fn elem(e: &El, depth: usize, budget: &mut usize) -> Arg {
             let ch = children(e, d, budget);
             if zero_wid || zero_asc || zero_desc {
                 if let [MNode::Phant { show, e, .. }] = ch.as_slice() {
-                    vec![MNode::Phant { show: *show, zero_wid, zero_asc, zero_desc, e: e.clone() }]
+                    vec![MNode::Phant {
+                        show: *show,
+                        zero_wid,
+                        zero_asc,
+                        zero_desc,
+                        e: e.clone(),
+                    }]
                 } else {
-                    vec![MNode::Phant { show: true, zero_wid, zero_asc, zero_desc, e: ch }]
+                    vec![MNode::Phant {
+                        show: true,
+                        zero_wid,
+                        zero_asc,
+                        zero_desc,
+                        e: ch,
+                    }]
                 }
             } else {
                 ch
             }
         }
-        "mphantom" => vec![MNode::Phant { show: false, zero_wid: false, zero_asc: false, zero_desc: false, e: children(e, d, budget) }],
+        "mphantom" => vec![MNode::Phant {
+            show: false,
+            zero_wid: false,
+            zero_asc: false,
+            zero_desc: false,
+            e: children(e, d, budget),
+        }],
         "menclose" => {
             let n = e.attr("notation").unwrap_or("longdiv");
             let has = |k: &str| n.split_whitespace().any(|w| w.eq_ignore_ascii_case(k));
             if has("radical") {
-                return vec![MNode::Rad { deg: Vec::new(), deg_hide: true, e: children(e, d, budget) }];
+                return vec![MNode::Rad {
+                    deg: Vec::new(),
+                    deg_hide: true,
+                    e: children(e, d, budget),
+                }];
             }
             // An actuarial symbol is the top and right edges.
             let actuarial = has("actuarial");
             let is_box = has("box") || has("roundedbox") || has("circle");
             let (top, right) = (has("top") || actuarial, has("right") || actuarial);
             let has_border = is_box || top || has("bottom") || has("left") || right;
-            let strike =
-                [has("horizontalstrike"), has("verticalstrike"), has("updiagonalstrike") || has("cross"), has("downdiagonalstrike") || has("cross")];
+            let strike = [
+                has("horizontalstrike"),
+                has("verticalstrike"),
+                has("updiagonalstrike") || has("cross"),
+                has("downdiagonalstrike") || has("cross"),
+            ];
             if has_border || strike.iter().any(|&s| s) {
                 let hide = if is_box {
                     [false; 4]
@@ -779,25 +1028,52 @@ fn elem(e: &El, depth: usize, budget: &mut usize) -> Arg {
                 } else {
                     [true; 4]
                 };
-                return vec![MNode::BorderBox { hide, strike, e: children(e, d, budget) }];
+                return vec![MNode::BorderBox {
+                    hide,
+                    strike,
+                    e: children(e, d, budget),
+                }];
             }
             children(e, d, budget)
         }
         // The first child of `semantics` is the presentation; annotations aren't content.
-        "semantics" => e.els().next().map(|c| elem(c, d, budget)).unwrap_or_default(),
-        "annotation" | "annotation-xml" | "mspace" | "none" | "mprescripts" | "maligngroup" | "malignmark" => Vec::new(),
+        "semantics" => e
+            .els()
+            .next()
+            .map(|c| elem(c, d, budget))
+            .unwrap_or_default(),
+        "annotation" | "annotation-xml" | "mspace" | "none" | "mprescripts" | "maligngroup"
+        | "malignmark" => Vec::new(),
         _ => children(e, d, budget),
     }
 }
 
 /// Whether `e` holds a `maligngroup` or `malignmark` near the top (in a cell or a row inside it).
 fn has_align_mark(e: &El, depth: usize) -> bool {
-    depth <= 4 && e.els().any(|c| matches!(local(&c.name), "maligngroup" | "malignmark") || has_align_mark(c, depth + 1))
+    depth <= 4
+        && e.els().any(|c| {
+            matches!(local(&c.name), "maligngroup" | "malignmark") || has_align_mark(c, depth + 1)
+        })
 }
 
 fn nary(chr: char, lim_loc: LimLoc, sub: Arg, sup: Arg) -> MNode {
-    let lim_loc = Some(lim_loc).filter(|l| *l != if is_integral(chr) { LimLoc::SubSup } else { LimLoc::UndOvr });
-    MNode::Nary { chr, lim_loc, grow: false, sub_hide: sub.is_empty(), sup_hide: sup.is_empty(), sub, sup, e: Vec::new() }
+    let lim_loc = Some(lim_loc).filter(|l| {
+        *l != if is_integral(chr) {
+            LimLoc::SubSup
+        } else {
+            LimLoc::UndOvr
+        }
+    });
+    MNode::Nary {
+        chr,
+        lim_loc,
+        grow: false,
+        sub_hide: sub.is_empty(),
+        sup_hide: sup.is_empty(),
+        sub,
+        sup,
+        e: Vec::new(),
+    }
 }
 
 #[cfg(test)]
@@ -812,57 +1088,178 @@ mod tests {
     #[test]
     fn runs_split_into_identifiers_numbers_and_operators() {
         let m = ml("y=2x");
-        assert!(m.starts_with("<math xmlns=\"http://www.w3.org/1998/Math/MathML\">"), "{m}");
-        assert!(m.contains("<mi>y</mi><mo>=</mo><mn>2</mn><mi>x</mi>"), "{m}");
-        assert!(m.contains("<annotation encoding=\"application/x-unicodemath\">y=2x</annotation>"), "{m}");
+        assert!(
+            m.starts_with("<math xmlns=\"http://www.w3.org/1998/Math/MathML\">"),
+            "{m}"
+        );
+        assert!(
+            m.contains("<mi>y</mi><mo>=</mo><mn>2</mn><mi>x</mi>"),
+            "{m}"
+        );
+        assert!(
+            m.contains("<annotation encoding=\"application/x-unicodemath\">y=2x</annotation>"),
+            "{m}"
+        );
         assert!(to_mathml(&parse_linear("x"), true, "").contains("display=\"block\""));
     }
 
     #[test]
     fn structures_become_their_elements() {
         for (linear, want) in [
-            ("a/b", "<mfrac><mrow><mi>a</mi></mrow><mrow><mi>b</mi></mrow></mfrac>"),
-            ("x^2", "<msup><mrow><mi>x</mi></mrow><mrow><mn>2</mn></mrow></msup>"),
-            ("x_s", "<msub><mrow><mi>x</mi></mrow><mrow><mi>s</mi></mrow></msub>"),
+            (
+                "a/b",
+                "<mfrac><mrow><mi>a</mi></mrow><mrow><mi>b</mi></mrow></mfrac>",
+            ),
+            (
+                "x^2",
+                "<msup><mrow><mi>x</mi></mrow><mrow><mn>2</mn></mrow></msup>",
+            ),
+            (
+                "x_s",
+                "<msub><mrow><mi>x</mi></mrow><mrow><mi>s</mi></mrow></msub>",
+            ),
             ("x_i^2", "<msubsup>"),
             ("√x", "<msqrt><mi>x</mi></msqrt>"),
-            ("√(3&x)", "<mroot><mrow><mi>x</mi></mrow><mrow><mn>3</mn></mrow></mroot>"),
-            ("∑_(i=1)^n▒i", "<munderover><mo largeop=\"true\" movablelimits=\"false\">∑</mo>"),
-            ("∫_0^1▒x", "<msubsup><mo largeop=\"true\" movablelimits=\"false\">∫</mo>"),
+            (
+                "√(3&x)",
+                "<mroot><mrow><mi>x</mi></mrow><mrow><mn>3</mn></mrow></mroot>",
+            ),
+            (
+                "∑_(i=1)^n▒i",
+                "<munderover><mo largeop=\"true\" movablelimits=\"false\">∑</mo>",
+            ),
+            (
+                "∫_0^1▒x",
+                "<msubsup><mo largeop=\"true\" movablelimits=\"false\">∫</mo>",
+            ),
             ("(a+b)", "<mo fence=\"true\" form=\"prefix\">(</mo>"),
             ("sin⁡x", "<mi>sin</mi><mo>\u{2061}</mo>"),
-            ("■(a&b@c&d)", "<mtable><mtr><mtd><mi>a</mi></mtd><mtd><mi>b</mi></mtd></mtr>"),
+            (
+                "■(a&b@c&d)",
+                "<mtable><mtr><mtd><mi>a</mi></mtd><mtd><mi>b</mi></mtd></mtr>",
+            ),
         ] {
             let m = ml(linear);
             assert!(m.contains(want), "{linear}: {m}");
         }
-        let acc = to_mathml(&[MNode::Acc { chr: '\u{0302}', e: parse_linear("a") }], false, "");
-        assert!(acc.contains("<mover accent=\"true\"><mrow><mi>a</mi></mrow><mo>^</mo></mover>"), "{acc}");
-        let bar = to_mathml(&[MNode::Bar { top: true, e: parse_linear("a") }], false, "");
+        let acc = to_mathml(
+            &[MNode::Acc {
+                chr: '\u{0302}',
+                e: parse_linear("a"),
+            }],
+            false,
+            "",
+        );
+        assert!(
+            acc.contains("<mover accent=\"true\"><mrow><mi>a</mi></mrow><mo>^</mo></mover>"),
+            "{acc}"
+        );
+        let bar = to_mathml(
+            &[MNode::Bar {
+                top: true,
+                e: parse_linear("a"),
+            }],
+            false,
+            "",
+        );
         assert!(bar.contains("<mo>\u{203E}</mo></mover>"), "{bar}");
-        let lim = to_mathml(&[MNode::Lim { upper: false, e: parse_linear("lim"), lim: parse_linear("n→∞") }], false, "");
-        assert!(lim.contains("<munder><mi>lim</mi><mrow><mi>n</mi><mo>→</mo><mi>∞</mi></mrow></munder>"), "{lim}");
-        let bb = to_mathml(&[MNode::BorderBox { hide: [false; 4], strike: [false; 4], e: parse_linear("a") }], false, "");
+        let lim = to_mathml(
+            &[MNode::Lim {
+                upper: false,
+                e: parse_linear("lim"),
+                lim: parse_linear("n→∞"),
+            }],
+            false,
+            "",
+        );
+        assert!(
+            lim.contains(
+                "<munder><mi>lim</mi><mrow><mi>n</mi><mo>→</mo><mi>∞</mi></mrow></munder>"
+            ),
+            "{lim}"
+        );
+        let bb = to_mathml(
+            &[MNode::BorderBox {
+                hide: [false; 4],
+                strike: [false; 4],
+                e: parse_linear("a"),
+            }],
+            false,
+            "",
+        );
         assert!(bb.contains("<menclose notation=\"box\">"), "{bb}");
-        let gc = to_mathml(&[MNode::GroupChr { chr: '⏟', top: false, e: parse_linear("a") }], false, "");
-        assert!(gc.contains("<munder><mrow><mi>a</mi></mrow><mo stretchy=\"true\">⏟</mo></munder>"), "{gc}");
-        let pre = to_mathml(&[MNode::Script { kind: ScriptKind::Pre, base: parse_linear("C"), sub: parse_linear("n"), sup: vec![] }], false, "");
-        assert!(pre.contains("<mprescripts/>") && pre.contains("<none/>"), "{pre}");
-        let eq = to_mathml(&[MNode::EqArr { rows: vec![parse_linear("x&=1"), parse_linear("y&=2")] }], false, "");
-        assert!(eq.contains("<mtd><mi>x</mi><mo>=</mo><mn>1</mn></mtd>") && !eq.contains("<mo>&amp;</mo>"), "{eq}");
-        let ph = to_mathml(&[MNode::Phant { show: false, zero_wid: true, zero_asc: false, zero_desc: false, e: parse_linear("a") }], false, "");
+        let gc = to_mathml(
+            &[MNode::GroupChr {
+                chr: '⏟',
+                top: false,
+                e: parse_linear("a"),
+            }],
+            false,
+            "",
+        );
+        assert!(
+            gc.contains("<munder><mrow><mi>a</mi></mrow><mo stretchy=\"true\">⏟</mo></munder>"),
+            "{gc}"
+        );
+        let pre = to_mathml(
+            &[MNode::Script {
+                kind: ScriptKind::Pre,
+                base: parse_linear("C"),
+                sub: parse_linear("n"),
+                sup: vec![],
+            }],
+            false,
+            "",
+        );
+        assert!(
+            pre.contains("<mprescripts/>") && pre.contains("<none/>"),
+            "{pre}"
+        );
+        let eq = to_mathml(
+            &[MNode::EqArr {
+                rows: vec![parse_linear("x&=1"), parse_linear("y&=2")],
+            }],
+            false,
+            "",
+        );
+        assert!(
+            eq.contains("<mtd><mi>x</mi><mo>=</mo><mn>1</mn></mtd>")
+                && !eq.contains("<mo>&amp;</mo>"),
+            "{eq}"
+        );
+        let ph = to_mathml(
+            &[MNode::Phant {
+                show: false,
+                zero_wid: true,
+                zero_asc: false,
+                zero_desc: false,
+                e: parse_linear("a"),
+            }],
+            false,
+            "",
+        );
         assert!(ph.contains("<mpadded width=\"0\"><mphantom>"), "{ph}");
         let styled = to_mathml(
             &[
-                MNode::Run(MRun { text: "R".into(), scr: MScr::DoubleStruck, ..Default::default() }),
+                MNode::Run(MRun {
+                    text: "R".into(),
+                    scr: MScr::DoubleStruck,
+                    ..Default::default()
+                }),
                 MNode::Run(MRun::plain("d")),
-                MNode::Run(MRun { text: "speed".into(), nor: true, ..Default::default() }),
+                MNode::Run(MRun {
+                    text: "speed".into(),
+                    nor: true,
+                    ..Default::default()
+                }),
             ],
             false,
             "",
         );
         assert!(
-            styled.contains("<mi>ℝ</mi>") && styled.contains("<mi mathvariant=\"normal\">d</mi>") && styled.contains("<mtext>speed</mtext>"),
+            styled.contains("<mi>ℝ</mi>")
+                && styled.contains("<mi mathvariant=\"normal\">d</mi>")
+                && styled.contains("<mtext>speed</mtext>"),
             "{styled}"
         );
         // Text is escaped.
@@ -886,42 +1283,84 @@ mod tests {
 
     #[test]
     fn html_export_round_trips_equations() {
-        for (linear, display) in [("y=2x_s", false), ("x=(-b±√(b^2-4ac))/2a", true), ("∑_(k=1)^n▒k", false), ("■(a&b@c&d)", false)] {
-            let html = crate::html::inlines_html(&[crate::model::Inline::Equation { linear: linear.into(), display }]);
+        for (linear, display) in [
+            ("y=2x_s", false),
+            ("x=(-b±√(b^2-4ac))/2a", true),
+            ("∑_(k=1)^n▒k", false),
+            ("■(a&b@c&d)", false),
+        ] {
+            let html = crate::html::inlines_html(&[crate::model::Inline::Equation {
+                linear: linear.into(),
+                display,
+            }]);
             assert!(html.starts_with("<math"), "{html}");
-            assert_eq!(pasted(&format!("<p>Before {html} after</p>")), vec![(linear.to_string(), display)], "{html}");
+            assert_eq!(
+                pasted(&format!("<p>Before {html} after</p>")),
+                vec![(linear.to_string(), display)],
+                "{html}"
+            );
         }
     }
 
     #[test]
     fn foreign_mathml_is_read_from_its_elements() {
         let cases = [
-            ("<math><mi>y</mi><mo>=</mo><mn>2</mn><msub><mi>x</mi><mi>s</mi></msub></math>", "y=2x_s"),
-            ("<math display='block'><mfrac><mi>a</mi><mrow><mi>b</mi><mo>+</mo><mn>1</mn></mrow></mfrac></math>", "a/(b+1)"),
+            (
+                "<math><mi>y</mi><mo>=</mo><mn>2</mn><msub><mi>x</mi><mi>s</mi></msub></math>",
+                "y=2x_s",
+            ),
+            (
+                "<math display='block'><mfrac><mi>a</mi><mrow><mi>b</mi><mo>+</mo><mn>1</mn></mrow></mfrac></math>",
+                "a/(b+1)",
+            ),
             ("<math><msqrt><mi>x</mi></msqrt></math>", "√x"),
-            ("<math><munderover><mo>∑</mo><mrow><mi>k</mi><mo>=</mo><mn>1</mn></mrow><mi>n</mi></munderover><mi>k</mi></math>", "∑_(k=1)^n▒k"),
-            ("<mml:math><mml:msup><mml:mi>e</mml:mi><mml:mi>x</mml:mi></mml:msup></mml:math>", "e^x"),
+            (
+                "<math><munderover><mo>∑</mo><mrow><mi>k</mi><mo>=</mo><mn>1</mn></mrow><mi>n</mi></munderover><mi>k</mi></math>",
+                "∑_(k=1)^n▒k",
+            ),
+            (
+                "<mml:math><mml:msup><mml:mi>e</mml:mi><mml:mi>x</mml:mi></mml:msup></mml:math>",
+                "e^x",
+            ),
             // A TeX annotation is used when the presentation is empty.
-            ("<math><semantics><mrow></mrow><annotation encoding='application/x-tex'>\\frac{1}{2}</annotation></semantics></math>", "1/2"),
+            (
+                "<math><semantics><mrow></mrow><annotation encoding='application/x-tex'>\\frac{1}{2}</annotation></semantics></math>",
+                "1/2",
+            ),
         ];
         for (html, want) in cases {
             let got = pasted(html);
             assert_eq!(got.first().map(|g| g.0.as_str()), Some(want), "{html}");
         }
-        assert!(pasted("<math display=\"block\"><mi>x</mi></math>").first().is_some_and(|g| g.1));
+        assert!(
+            pasted("<math display=\"block\"><mi>x</mi></math>")
+                .first()
+                .is_some_and(|g| g.1)
+        );
         // Text after the equation still arrives; an unclosed element ends with the input.
         let f = crate::html::parse("<p><math><mi>x</mi></math> tail</p>");
-        assert!(crate::model::to_doc(&f).plain_text(ew_doc::StoryRef::Body).contains("tail"));
+        assert!(
+            crate::model::to_doc(&f)
+                .plain_text(ew_doc::StoryRef::Body)
+                .contains("tail")
+        );
         assert!(!pasted("<p><math><mfrac><mi>x").is_empty());
         // Hostile nesting is bounded.
-        let deep = format!("<math>{}<mi>x</mi>{}</math>", "<mrow>".repeat(5000), "</mrow>".repeat(5000));
+        let deep = format!(
+            "<math>{}<mi>x</mi>{}</math>",
+            "<mrow>".repeat(5000),
+            "</mrow>".repeat(5000)
+        );
         assert!(pasted(&deep).len() <= 1);
     }
 
     #[test]
     fn math_over_the_token_cap_is_skipped_to_its_end() {
         // Past the cap, the rest of the element is dropped, not read as body text.
-        let html = format!("<p><math>{}<mrow><mi>z</mi></mrow></math> tail</p>", "<mi>y</mi>".repeat(MAX_NODES * 2));
+        let html = format!(
+            "<p><math>{}<mrow><mi>z</mi></mrow></math> tail</p>",
+            "<mi>y</mi>".repeat(MAX_NODES * 2)
+        );
         let flow = crate::html::parse(&html);
         let mut text = String::new();
         for b in &flow.blocks {
@@ -940,19 +1379,37 @@ mod tests {
     fn function_names_apply_without_the_invisible_operator() {
         let cases = [
             ("<math><mi>sin</mi><mi>x</mi></math>", "sin\u{2061}x"),
-            ("<math><mi>log</mi><mrow><mi>a</mi><mi>b</mi></mrow></math>", "log\u{2061}ab"),
-            ("<math><mi>cos</mi><mo>\u{2061}</mo><mi>x</mi></math>", "cos\u{2061}x"),
+            (
+                "<math><mi>log</mi><mrow><mi>a</mi><mi>b</mi></mrow></math>",
+                "log\u{2061}ab",
+            ),
+            (
+                "<math><mi>cos</mi><mo>\u{2061}</mo><mi>x</mi></math>",
+                "cos\u{2061}x",
+            ),
             ("<math><mi>ab</mi><mi>x</mi></math>", "abx"),
         ];
         for (html, want) in cases {
-            assert_eq!(pasted(html).first().map(|g| g.0.as_str()), Some(want), "{html}");
+            assert_eq!(
+                pasted(html).first().map(|g| g.0.as_str()),
+                Some(want),
+                "{html}"
+            );
         }
         let tree = to_tree(&El {
             name: "math".into(),
             attrs: vec![],
             children: vec![
-                Item::El(El { name: "mi".into(), attrs: vec![], children: vec![Item::Text("sin".into())] }),
-                Item::El(El { name: "mi".into(), attrs: vec![], children: vec![Item::Text("x".into())] }),
+                Item::El(El {
+                    name: "mi".into(),
+                    attrs: vec![],
+                    children: vec![Item::Text("sin".into())],
+                }),
+                Item::El(El {
+                    name: "mi".into(),
+                    attrs: vec![],
+                    children: vec![Item::Text("x".into())],
+                }),
             ],
         });
         assert!(matches!(tree.as_slice(), [MNode::Func { .. }]), "{tree:?}");
@@ -961,20 +1418,37 @@ mod tests {
     #[test]
     fn one_column_tables_are_column_vectors_unless_marked() {
         let tree = |html: &str| {
-            let linear = pasted(html).first().map(|g| g.0.clone()).unwrap_or_default();
+            let linear = pasted(html)
+                .first()
+                .map(|g| g.0.clone())
+                .unwrap_or_default();
             ew_doc::math::parse_linear(&linear)
         };
-        let vector = tree("<math><mtable><mtr><mtd><mi>a</mi></mtd></mtr><mtr><mtd><mi>b</mi></mtd></mtr></mtable></math>");
-        assert!(matches!(vector.as_slice(), [MNode::Matrix { rows, .. }] if rows.len() == 2), "{vector:?}");
+        let vector = tree(
+            "<math><mtable><mtr><mtd><mi>a</mi></mtd></mtr><mtr><mtd><mi>b</mi></mtd></mtr></mtable></math>",
+        );
+        assert!(
+            matches!(vector.as_slice(), [MNode::Matrix { rows, .. }] if rows.len() == 2),
+            "{vector:?}"
+        );
         for marked in [
             "<math><mtable displaystyle='true'><mtr><mtd><mi>a</mi></mtd></mtr><mtr><mtd><mi>b</mi></mtd></mtr></mtable></math>",
             "<math><mtable><mtr><mtd><mi>a</mi><maligngroup/><mo>=</mo><mn>1</mn></mtd></mtr><mtr><mtd><mi>b</mi></mtd></mtr></mtable></math>",
         ] {
             let t = tree(marked);
-            assert!(matches!(t.as_slice(), [MNode::EqArr { rows }] if rows.len() == 2), "{marked}: {t:?}");
+            assert!(
+                matches!(t.as_slice(), [MNode::EqArr { rows }] if rows.len() == 2),
+                "{marked}: {t:?}"
+            );
         }
         // Our own equation arrays read back as equation arrays from their elements alone.
-        let ml = to_mathml(&[MNode::EqArr { rows: vec![parse_linear("x=1"), parse_linear("y=2")] }], false, "");
+        let ml = to_mathml(
+            &[MNode::EqArr {
+                rows: vec![parse_linear("x=1"), parse_linear("y=2")],
+            }],
+            false,
+            "",
+        );
         let ml = ml.replace("application/x-unicodemath", "x-ignored");
         let t = tree(&ml);
         assert!(matches!(t.as_slice(), [MNode::EqArr { .. }]), "{ml}: {t:?}");
@@ -984,9 +1458,13 @@ mod tests {
     fn mmultiscripts_and_borderbox_round_trip() {
         let html = "<math><mmultiscripts><mi>X</mi><mn>1</mn><none/><mprescripts/><none/><mn>2</mn></mmultiscripts></math>";
         let p = pasted(html);
-        assert!(!p.is_empty(), "should parse mmultiscripts with pre and post scripts");
+        assert!(
+            !p.is_empty(),
+            "should parse mmultiscripts with pre and post scripts"
+        );
 
-        let html_box = "<math><menclose notation='top bottom horizontalstrike'><mi>x</mi></menclose></math>";
+        let html_box =
+            "<math><menclose notation='top bottom horizontalstrike'><mi>x</mi></menclose></math>";
         let p_box = pasted(html_box);
         assert!(!p_box.is_empty(), "should parse menclose");
 
@@ -1003,7 +1481,11 @@ mod tests {
     fn deep_nesting_is_bounded() {
         let mut n = parse_linear("x");
         for _ in 0..500 {
-            n = vec![MNode::Frac { kind: FracKind::Bar, num: n, den: parse_linear("y") }];
+            n = vec![MNode::Frac {
+                kind: FracKind::Bar,
+                num: n,
+                den: parse_linear("y"),
+            }];
         }
         let m = to_mathml(&n, false, "z");
         assert!(m.ends_with("</math>"));
@@ -1015,39 +1497,89 @@ mod tests {
             name: "mfrac".into(),
             attrs: vec![("linethickness".into(), "none".into())],
             children: vec![
-                Item::El(El { name: "mi".into(), attrs: vec![], children: vec![Item::Text("n".into())] }),
-                Item::El(El { name: "mi".into(), attrs: vec![], children: vec![Item::Text("k".into())] }),
+                Item::El(El {
+                    name: "mi".into(),
+                    attrs: vec![],
+                    children: vec![Item::Text("n".into())],
+                }),
+                Item::El(El {
+                    name: "mi".into(),
+                    attrs: vec![],
+                    children: vec![Item::Text("k".into())],
+                }),
             ],
         };
         let mut budget = MAX_NODES;
         let tree_frac = elem(&el_frac, 0, &mut budget);
-        assert!(matches!(tree_frac.as_slice(), [MNode::Frac { kind: FracKind::NoBar, .. }]), "{tree_frac:?}");
+        assert!(
+            matches!(
+                tree_frac.as_slice(),
+                [MNode::Frac {
+                    kind: FracKind::NoBar,
+                    ..
+                }]
+            ),
+            "{tree_frac:?}"
+        );
 
         let el_strike = El {
             name: "menclose".into(),
             attrs: vec![("notation".into(), "horizontalstrike".into())],
-            children: vec![Item::El(El { name: "mi".into(), attrs: vec![], children: vec![Item::Text("x".into())] })],
+            children: vec![Item::El(El {
+                name: "mi".into(),
+                attrs: vec![],
+                children: vec![Item::Text("x".into())],
+            })],
         };
         let mut budget = MAX_NODES;
         let tree_strike = elem(&el_strike, 0, &mut budget);
-        assert!(matches!(tree_strike.as_slice(), [MNode::BorderBox { strike: [true, false, false, false], .. }]), "{tree_strike:?}");
+        assert!(
+            matches!(
+                tree_strike.as_slice(),
+                [MNode::BorderBox {
+                    strike: [true, false, false, false],
+                    ..
+                }]
+            ),
+            "{tree_strike:?}"
+        );
 
         let el_cross = El {
             name: "menclose".into(),
             attrs: vec![("notation".into(), "cross".into())],
-            children: vec![Item::El(El { name: "mi".into(), attrs: vec![], children: vec![Item::Text("x".into())] })],
+            children: vec![Item::El(El {
+                name: "mi".into(),
+                attrs: vec![],
+                children: vec![Item::Text("x".into())],
+            })],
         };
         let mut budget = MAX_NODES;
         let tree_cross = elem(&el_cross, 0, &mut budget);
-        assert!(matches!(tree_cross.as_slice(), [MNode::BorderBox { strike: [false, false, true, true], .. }]), "{tree_cross:?}");
+        assert!(
+            matches!(
+                tree_cross.as_slice(),
+                [MNode::BorderBox {
+                    strike: [false, false, true, true],
+                    ..
+                }]
+            ),
+            "{tree_cross:?}"
+        );
 
         let el_rad = El {
             name: "menclose".into(),
             attrs: vec![("notation".into(), "radical".into())],
-            children: vec![Item::El(El { name: "mi".into(), attrs: vec![], children: vec![Item::Text("x".into())] })],
+            children: vec![Item::El(El {
+                name: "mi".into(),
+                attrs: vec![],
+                children: vec![Item::Text("x".into())],
+            })],
         };
         let mut budget = MAX_NODES;
         let tree_rad = elem(&el_rad, 0, &mut budget);
-        assert!(matches!(tree_rad.as_slice(), [MNode::Rad { deg_hide: true, .. }]), "{tree_rad:?}");
+        assert!(
+            matches!(tree_rad.as_slice(), [MNode::Rad { deg_hide: true, .. }]),
+            "{tree_rad:?}"
+        );
     }
 }

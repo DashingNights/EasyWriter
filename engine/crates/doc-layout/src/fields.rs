@@ -61,17 +61,30 @@ impl FieldCtx {
     }
     /// The page a field at text offset `off` of the paragraph being laid out is on.
     pub fn page_at(&self, off: usize) -> u32 {
-        self.page_from.iter().rev().find(|(from, _)| *from <= off).map_or(self.page, |(_, page)| *page)
+        self.page_from
+            .iter()
+            .rev()
+            .find(|(from, _)| *from <= off)
+            .map_or(self.page, |(_, page)| *page)
     }
     /// A key for caches: the parts of the context a page-dependent paragraph depends on.
     pub fn page_key(&self) -> (u32, u32, u32, u32, u64, NumFormat) {
-        (self.page, self.pages, self.section_pages, self.section, self.bookmarks_key, self.page_format)
+        (
+            self.page,
+            self.pages,
+            self.section_pages,
+            self.section,
+            self.bookmarks_key,
+            self.page_format,
+        )
     }
     /// A key for caches of paragraph `p` with STYLEREF fields (0 when they show their stored
     /// result): a hash of the results its STYLEREF fields have on this page, so an edit to body
     /// text that no STYLEREF shows leaves header paragraphs cached.
     pub fn styleref_key(&self, p: &ew_doc::Paragraph) -> u64 {
-        let Some((ix, at)) = &self.styleref else { return 0 };
+        let Some((ix, at)) = &self.styleref else {
+            return 0;
+        };
         let mut h = std::collections::hash_map::DefaultHasher::new();
         for o in &p.objects {
             if let ew_doc::para::InlineObject::Field { instr, .. } = o
@@ -86,7 +99,12 @@ impl FieldCtx {
 
 /// The field's name (first word of the instruction, upper-cased).
 pub fn field_name(instr: &str) -> String {
-    instr.split_whitespace().next().unwrap_or("").trim_start_matches('=').to_ascii_uppercase()
+    instr
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .trim_start_matches('=')
+        .to_ascii_uppercase()
 }
 
 /// REF's hyperlink switch links its cached result without updating that result.
@@ -100,7 +118,9 @@ pub(crate) fn reference_link(instr: &str) -> Option<String> {
         let end = quoted.find('"')?;
         (quoted.get(..end)?, quoted.get(end + 1..)?)
     } else {
-        let end = args.find(|c: char| c.is_whitespace() || c == '\\').unwrap_or(args.len());
+        let end = args
+            .find(|c: char| c.is_whitespace() || c == '\\')
+            .unwrap_or(args.len());
         (args.get(..end)?, args.get(end..)?)
     };
     if target.is_empty() {
@@ -182,7 +202,8 @@ fn case_switches(instr: &str) -> Vec<CaseSwitch> {
                 chars.next();
                 while chars.next_if(|c| c.is_whitespace()).is_some() {}
                 let mut word = String::new();
-                while let Some(c) = chars.next_if(|c| !c.is_whitespace() && *c != '\\' && *c != '"') {
+                while let Some(c) = chars.next_if(|c| !c.is_whitespace() && *c != '\\' && *c != '"')
+                {
                     word.push(c);
                 }
                 let case = match word.to_ascii_lowercase().as_str() {
@@ -246,7 +267,11 @@ fn apply_case(text: String, case: CaseSwitch) -> String {
 /// shows "Twenty-one").
 pub fn field_number(instr: &str, fmt: NumFormat, n: u32) -> String {
     let text = match fmt {
-        NumFormat::CardinalText | NumFormat::OrdinalText | NumFormat::DollarText if n > MAX_TEXT_NUMBER => n.to_string(),
+        NumFormat::CardinalText | NumFormat::OrdinalText | NumFormat::DollarText
+            if n > MAX_TEXT_NUMBER =>
+        {
+            n.to_string()
+        }
         NumFormat::CardinalText | NumFormat::OrdinalText => fmt.format(n).to_lowercase(),
         NumFormat::DollarText => dollar_text(f64::from(n)).unwrap_or_else(|| n.to_string()),
         NumFormat::Hex => format!("{n:X}"),
@@ -268,11 +293,15 @@ pub fn dollar_text(value: f64) -> Option<String> {
         return None;
     }
     let cents = cents as u32;
-    Some(format!("{} and {:02}/100", NumFormat::CardinalText.format(cents / 100).to_lowercase(), cents % 100))
+    Some(format!(
+        "{} and {:02}/100",
+        NumFormat::CardinalText.format(cents / 100).to_lowercase(),
+        cents % 100
+    ))
 }
 
 /// The light grey behind a field shown as its code.
-pub const FIELD_SHADING: ew_doc::props::Rgb = ew_doc::props::Rgb(0xD9, 0xD9, 0xD9);
+pub const FIELD_SHADING: ew_doc::props::Rgb = ew_doc::props::Rgb(0xd9, 0xd9, 0xd9);
 
 /// What a field shows in code view: its instruction in braces, `{ PAGE }`.
 pub fn field_code_text(instr: &str) -> String {
@@ -289,10 +318,22 @@ pub fn field_text_on(instr: &str, result: &str, ctx: &FieldCtx, page: u32) -> (S
     let name = field_name(instr);
     let fmt = format_switch(instr);
     match name.as_str() {
-        "PAGE" => (field_number(instr, format_switch(instr).unwrap_or(ctx.page_format), page), true),
-        "NUMPAGES" => (field_number(instr, fmt.unwrap_or(NumFormat::Decimal), ctx.pages), true),
-        "SECTIONPAGES" => (field_number(instr, fmt.unwrap_or(NumFormat::Decimal), ctx.section_pages), true),
-        "SECTION" => (field_number(instr, fmt.unwrap_or(NumFormat::Decimal), ctx.section), true),
+        "PAGE" => (
+            field_number(instr, format_switch(instr).unwrap_or(ctx.page_format), page),
+            true,
+        ),
+        "NUMPAGES" => (
+            field_number(instr, fmt.unwrap_or(NumFormat::Decimal), ctx.pages),
+            true,
+        ),
+        "SECTIONPAGES" => (
+            field_number(instr, fmt.unwrap_or(NumFormat::Decimal), ctx.section_pages),
+            true,
+        ),
+        "SECTION" => (
+            field_number(instr, fmt.unwrap_or(NumFormat::Decimal), ctx.section),
+            true,
+        ),
         "PAGEREF" => match pageref_page(instr, ctx) {
             Some((n, page_format)) => (field_number(instr, fmt.unwrap_or(page_format), n), true),
             None => (result.to_string(), false),
@@ -353,7 +394,8 @@ fn pageref_page(instr: &str, ctx: &FieldCtx) -> Option<(u32, NumFormat)> {
 fn has_switch(instr: &str, sw: char) -> bool {
     instr.split('\\').skip(1).any(|s| {
         let mut chars = s.chars();
-        chars.next().is_some_and(|c| c.eq_ignore_ascii_case(&sw)) && chars.next().is_none_or(|c| !c.is_alphanumeric())
+        chars.next().is_some_and(|c| c.eq_ignore_ascii_case(&sw))
+            && chars.next().is_none_or(|c| !c.is_alphanumeric())
     })
 }
 
@@ -366,27 +408,62 @@ mod tests {
         for instr in [r"REF mark\w\h", r#" REF "mark" \h"#, "REF\tmark \\H"] {
             assert_eq!(reference_link(instr).as_deref(), Some("#mark"), "{instr}");
         }
-        for instr in ["", "REF", r"REF \h", r#"REF "" \h"#, r#"REF "mark \h"#, r"REF mark \hidden", r"NOTEREF mark \h", r#"REF mark \d "\h""#] {
+        for instr in [
+            "",
+            "REF",
+            r"REF \h",
+            r#"REF "" \h"#,
+            r#"REF "mark \h"#,
+            r"REF mark \hidden",
+            r"NOTEREF mark \h",
+            r#"REF mark \d "\h""#,
+        ] {
             assert_eq!(reference_link(instr), None, "{instr}");
         }
     }
 
     #[test]
     fn filename_field() {
-        let ctx = FieldCtx { filename: "report.docx".into(), filepath: "/home/user/docs/report.docx".into(), ..Default::default() };
-        assert_eq!(field_text("FILENAME", "", &ctx), ("report.docx".into(), false));
-        assert_eq!(field_text(r"FILENAME \p", "", &ctx), ("/home/user/docs/report.docx".into(), false));
-        assert_eq!(field_text(r"FILENAME \* MERGEFORMAT", "", &ctx), ("report.docx".into(), false));
-        assert_eq!(field_text("FILENAME", "cached.docx", &ctx), ("cached.docx".into(), false));
+        let ctx = FieldCtx {
+            filename: "report.docx".into(),
+            filepath: "/home/user/docs/report.docx".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            field_text("FILENAME", "", &ctx),
+            ("report.docx".into(), false)
+        );
+        assert_eq!(
+            field_text(r"FILENAME \p", "", &ctx),
+            ("/home/user/docs/report.docx".into(), false)
+        );
+        assert_eq!(
+            field_text(r"FILENAME \* MERGEFORMAT", "", &ctx),
+            ("report.docx".into(), false)
+        );
+        assert_eq!(
+            field_text("FILENAME", "cached.docx", &ctx),
+            ("cached.docx".into(), false)
+        );
 
         let def_ctx = FieldCtx::default();
-        assert_eq!(field_text("FILENAME", "", &def_ctx), ("Document1".into(), false));
-        assert_eq!(field_text(r"FILENAME \p", "", &def_ctx), ("Document1".into(), false));
+        assert_eq!(
+            field_text("FILENAME", "", &def_ctx),
+            ("Document1".into(), false)
+        );
+        assert_eq!(
+            field_text(r"FILENAME \p", "", &def_ctx),
+            ("Document1".into(), false)
+        );
     }
 
     #[test]
     fn page_fields() {
-        let ctx = FieldCtx { page: 4, pages: 12, ..Default::default() };
+        let ctx = FieldCtx {
+            page: 4,
+            pages: 12,
+            ..Default::default()
+        };
         assert_eq!(field_text("PAGE", "", &ctx), ("4".into(), true));
         assert_eq!(field_text(" PAGE \\* ROMAN ", "", &ctx).0, "IV");
         assert_eq!(field_text("PAGE \\*roman", "", &ctx).0, "iv");
@@ -394,7 +471,10 @@ mod tests {
         assert_eq!(field_text("NUMPAGES \\* CardText", "", &ctx).0, "twelve");
         assert_eq!(field_text("NUMPAGES \\* CHINESENUM1", "", &ctx).0, "十二");
         assert_eq!(field_text("PAGE \\* ChineseNum2", "", &ctx).0, "肆");
-        assert_eq!(field_text("DATE \\@ \"M/d/yyyy\"", "1/2/2026", &ctx), ("1/2/2026".into(), false));
+        assert_eq!(
+            field_text("DATE \\@ \"M/d/yyyy\"", "1/2/2026", &ctx),
+            ("1/2/2026".into(), false)
+        );
         assert_eq!(field_name("=SUM(ABOVE)"), "SUM(ABOVE)");
         assert_eq!(field_code_text(" PAGE \\* ROMAN "), "{ PAGE \\* ROMAN }");
         assert_eq!(field_code_text(""), "{  }");
@@ -414,26 +494,46 @@ mod tests {
         };
         let text = |instr: &str| field_text(instr, "", &ctx).0;
         assert_eq!(text(r"NUMPAGES \* CardText"), "seven hundred ninety");
-        assert_eq!(text(r"NUMPAGES \* CardText \* Caps"), "Seven Hundred Ninety");
+        assert_eq!(
+            text(r"NUMPAGES \* CardText \* Caps"),
+            "Seven Hundred Ninety"
+        );
         assert_eq!(text(r"PAGE \* OrdText"), "twenty-first");
         assert_eq!(text(r"PAGE \* OrdText \* FirstCap"), "Twenty-first");
         assert_eq!(text(r"PAGE \* CardText \* Upper"), "TWENTY-ONE");
         assert_eq!(text(r"PAGE \* roman \* upper"), "XXI");
-        assert_eq!(text(r"TITLE \* FirstCap \* MERGEFORMAT"), "Weekly report on sales");
+        assert_eq!(
+            text(r"TITLE \* FirstCap \* MERGEFORMAT"),
+            "Weekly report on sales"
+        );
         assert_eq!(text(r"TITLE \*Caps"), "Weekly Report On Sales");
         assert_eq!(text(r"FILENAME \* Lower"), "weekly sales report.doc");
         assert_eq!(text(r"AUTHOR \* Upper"), "");
         for (title, caps, first_cap) in [
-            ("\"weekly report\"", "\"Weekly Report\"", "\"Weekly report\""),
+            (
+                "\"weekly report\"",
+                "\"Weekly Report\"",
+                "\"Weekly report\"",
+            ),
             ("(weekly) report", "(Weekly) Report", "(Weekly) report"),
             ("  q3 - final", "  Q3 - Final", "  Q3 - final"),
         ] {
-            let ctx = FieldCtx { title: title.into(), ..Default::default() };
+            let ctx = FieldCtx {
+                title: title.into(),
+                ..Default::default()
+            };
             assert_eq!(field_text(r"TITLE \* Caps", "", &ctx).0, caps);
             assert_eq!(field_text(r"TITLE \* FirstCap", "", &ctx).0, first_cap);
         }
-        assert_eq!(field_text(r#"TITLE "x \* Upper""#, "", &ctx).0, "weekly report on sales");
-        assert_eq!(field_text(r"REF mark \* Upper", "stored", &ctx).0, "stored", "a stored result shows as it is");
+        assert_eq!(
+            field_text(r#"TITLE "x \* Upper""#, "", &ctx).0,
+            "weekly report on sales"
+        );
+        assert_eq!(
+            field_text(r"REF mark \* Upper", "stored", &ctx).0,
+            "stored",
+            "a stored result shows as it is"
+        );
     }
 
     /// `\* DollarText` writes lowercase cardinal text with "and 00/100", `\* Hex` uppercase
@@ -441,48 +541,111 @@ mod tests {
     /// stop at 999,999; a larger number keeps its digits.
     #[test]
     fn dollar_text_hex_and_arabic_dash_switches() {
-        let ctx = FieldCtx { page: 31, pages: 458, section: 790, ..Default::default() };
+        let ctx = FieldCtx {
+            page: 31,
+            pages: 458,
+            section: 790,
+            ..Default::default()
+        };
         let text = |instr: &str| field_text(instr, "", &ctx).0;
         assert_eq!(text(r"PAGE \* ArabicDash"), "- 31 -");
         assert_eq!(text(r"PAGE \*arabicdash \* MERGEFORMAT"), "- 31 -");
-        assert_eq!(text(r"NUMPAGES \* ArabicDash"), "- 458 -", "any number field reads ArabicDash");
-        assert_eq!(text(r"NUMPAGES \* ArabicDash \* roman"), "- 458 -", "the first format switch counts");
+        assert_eq!(
+            text(r"NUMPAGES \* ArabicDash"),
+            "- 458 -",
+            "any number field reads ArabicDash"
+        );
+        assert_eq!(
+            text(r"NUMPAGES \* ArabicDash \* roman"),
+            "- 458 -",
+            "the first format switch counts"
+        );
         assert_eq!(text(r"NUMPAGES \* Hex"), "1CA");
         assert_eq!(text(r"NUMPAGES \* hex \* Lower"), "1ca");
         assert_eq!(text(r"PAGE \* Hex"), "1F");
-        assert_eq!(text(r"SECTION \* DollarText"), "seven hundred ninety and 00/100");
-        assert_eq!(text(r"SECTION \* DollarText \* Upper"), "SEVEN HUNDRED NINETY AND 00/100");
-        assert_eq!(text(r"PAGE \* DollarText \* FirstCap"), "Thirty-one and 00/100");
-        assert_eq!(dollar_text(9.20 + 5.35).as_deref(), Some("fourteen and 55/100"));
-        assert_eq!(dollar_text(0.999).as_deref(), Some("one and 00/100"), "the decimals round");
-        assert_eq!(dollar_text(999_999.99).as_deref(), Some("nine hundred ninety-nine thousand nine hundred ninety-nine and 99/100"));
+        assert_eq!(
+            text(r"SECTION \* DollarText"),
+            "seven hundred ninety and 00/100"
+        );
+        assert_eq!(
+            text(r"SECTION \* DollarText \* Upper"),
+            "SEVEN HUNDRED NINETY AND 00/100"
+        );
+        assert_eq!(
+            text(r"PAGE \* DollarText \* FirstCap"),
+            "Thirty-one and 00/100"
+        );
+        assert_eq!(
+            dollar_text(9.20 + 5.35).as_deref(),
+            Some("fourteen and 55/100")
+        );
+        assert_eq!(
+            dollar_text(0.999).as_deref(),
+            Some("one and 00/100"),
+            "the decimals round"
+        );
+        assert_eq!(
+            dollar_text(999_999.99).as_deref(),
+            Some("nine hundred ninety-nine thousand nine hundred ninety-nine and 99/100")
+        );
         assert_eq!(dollar_text(999_999.995), None);
         assert_eq!(dollar_text(-1.0), None);
-        assert_eq!(dollar_text(-0.004).as_deref(), Some("zero and 00/100"), "a value that rounds to 0 is not below 0");
+        assert_eq!(
+            dollar_text(-0.004).as_deref(),
+            Some("zero and 00/100"),
+            "a value that rounds to 0 is not below 0"
+        );
         assert_eq!(dollar_text(f64::NAN), None);
-        for fmt in [NumFormat::CardinalText, NumFormat::OrdinalText, NumFormat::DollarText] {
-            assert_eq!(field_number(r"SEQ x \* Upper", fmt, 1_000_140), "1000140", "{fmt:?}");
+        for fmt in [
+            NumFormat::CardinalText,
+            NumFormat::OrdinalText,
+            NumFormat::DollarText,
+        ] {
+            assert_eq!(
+                field_number(r"SEQ x \* Upper", fmt, 1_000_140),
+                "1000140",
+                "{fmt:?}"
+            );
         }
-        assert_eq!(field_number("SEQ x", NumFormat::CardinalText, 999_999), "nine hundred ninety-nine thousand nine hundred ninety-nine");
+        assert_eq!(
+            field_number("SEQ x", NumFormat::CardinalText, 999_999),
+            "nine hundred ninety-nine thousand nine hundred ninety-nine"
+        );
     }
 
     /// Several capitalization switches apply in the order they appear.
     #[test]
     fn capitalization_switches_apply_in_order() {
-        let ctx = FieldCtx { title: "WEEKLY REPORT".into(), ..Default::default() };
+        let ctx = FieldCtx {
+            title: "WEEKLY REPORT".into(),
+            ..Default::default()
+        };
         let text = |instr: &str| field_text(instr, "", &ctx).0;
         assert_eq!(text(r"TITLE \* Lower \* Caps"), "Weekly Report");
         assert_eq!(text(r"TITLE \* Lower \* FirstCap"), "Weekly report");
         assert_eq!(text(r"TITLE \* Caps \* Lower"), "weekly report");
-        assert_eq!(text(r"TITLE \* Lower \* MERGEFORMAT \* Upper"), "WEEKLY REPORT");
+        assert_eq!(
+            text(r"TITLE \* Lower \* MERGEFORMAT \* Upper"),
+            "WEEKLY REPORT"
+        );
     }
 
     /// #1765: ASK and SET only assign text to a bookmark; they show nothing, whatever result is stored.
     #[test]
     fn ask_and_set_show_nothing() {
         let ctx = FieldCtx::default();
-        assert_eq!(field_text(r#" ASK Nominativo "Inserire nome" \d "«NOME»" "#, "«NOME» «COGNOME»", &ctx), (String::new(), false));
-        assert_eq!(field_text(r#"SET Codice "COD""#, "COD", &ctx), (String::new(), false));
+        assert_eq!(
+            field_text(
+                r#" ASK Nominativo "Inserire nome" \d "«NOME»" "#,
+                "«NOME» «COGNOME»",
+                &ctx
+            ),
+            (String::new(), false)
+        );
+        assert_eq!(
+            field_text(r#"SET Codice "COD""#, "COD", &ctx),
+            (String::new(), false)
+        );
         assert_eq!(field_text("set Codice COD", "COD", &ctx).0, "");
         // Other fields still show their stored result.
         assert_eq!(field_text("MERGEFIELD NOME", "«NOME»", &ctx).0, "«NOME»");
@@ -495,8 +658,15 @@ mod tests {
             ("Intro".to_string(), (4, NumFormat::LowerRoman)),
             ("Chapter One".to_string(), (7, NumFormat::Decimal)),
         ]);
-        let ctx = FieldCtx { bookmark_pages: Arc::new(pages), bookmarks_key: 1, ..Default::default() };
-        assert_eq!(field_text("PAGEREF End_1 \\* Arabic \\* MERGEFORMAT", "9", &ctx), ("3".into(), true));
+        let ctx = FieldCtx {
+            bookmark_pages: Arc::new(pages),
+            bookmarks_key: 1,
+            ..Default::default()
+        };
+        assert_eq!(
+            field_text("PAGEREF End_1 \\* Arabic \\* MERGEFORMAT", "9", &ctx),
+            ("3".into(), true)
+        );
         assert_eq!(field_text(" PAGEREF End_1 \\h ", "9", &ctx).0, "3");
         assert_eq!(field_text("PAGEREF End_1\\h", "9", &ctx).0, "3");
         // The page's own format, unless a switch says otherwise.
@@ -506,13 +676,32 @@ mod tests {
         assert_eq!(field_text("PAGEREF \"Chapter One\" \\h", "9", &ctx).0, "7");
         assert_eq!(field_text("PAGEREF \"Chapter One\"\\h", "9", &ctx).0, "7");
         // Unknown bookmarks, "above"/"below" (\p) and a context without pages keep the result.
-        assert_eq!(field_text("PAGEREF Missing", "9", &ctx), ("9".into(), false));
-        for instr in ["PAGEREF End_1 \\p", "PAGEREF End_1 \\P", "PAGEREF End_1 \\p\\h", "PAGEREF End_1\\h\\p"] {
-            assert_eq!(field_text(instr, "above", &ctx), ("above".into(), false), "{instr}");
+        assert_eq!(
+            field_text("PAGEREF Missing", "9", &ctx),
+            ("9".into(), false)
+        );
+        for instr in [
+            "PAGEREF End_1 \\p",
+            "PAGEREF End_1 \\P",
+            "PAGEREF End_1 \\p\\h",
+            "PAGEREF End_1\\h\\p",
+        ] {
+            assert_eq!(
+                field_text(instr, "above", &ctx),
+                ("above".into(), false),
+                "{instr}"
+            );
         }
-        assert_eq!(field_text("PAGEREF End_1 \\* MERGEFORMAT", "9", &ctx).0, "3", "\\* isn't \\p");
+        assert_eq!(
+            field_text("PAGEREF End_1 \\* MERGEFORMAT", "9", &ctx).0,
+            "3",
+            "\\* isn't \\p"
+        );
         assert_eq!(field_text("PAGEREF \\h", "9", &ctx), ("9".into(), false));
         assert_eq!(field_text("PAGEREF", "9", &ctx), ("9".into(), false));
-        assert_eq!(field_text("PAGEREF End_1", "9", &FieldCtx::default()), ("9".into(), false));
+        assert_eq!(
+            field_text("PAGEREF End_1", "9", &FieldCtx::default()),
+            ("9".into(), false)
+        );
     }
 }

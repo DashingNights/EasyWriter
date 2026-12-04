@@ -1,9 +1,16 @@
 use super::format::fmt;
 use super::lists::touch_all;
-use super::{CharProps, CmdError, CmdResult, ParaProps, Pos, Session, Style, StyleKind, Value, json, p, sel_result};
+use super::{
+    CharProps, CmdError, CmdResult, ParaProps, Pos, Session, Style, StyleKind, Value, json, p,
+    sel_result,
+};
 
 pub(super) fn style_id(s: &Session, name: &str) -> Result<String, CmdError> {
-    s.doc.styles.find(name).map(|x| x.id.clone()).ok_or_else(|| CmdError::Params(format!("no style `{name}`")))
+    s.doc
+        .styles
+        .find(name)
+        .map(|x| x.id.clone())
+        .ok_or_else(|| CmdError::Params(format!("no style `{name}`")))
 }
 
 /// Apply Styles. Pure itself: with a `style` it runs `para.style` as its own command (so undo,
@@ -15,9 +22,13 @@ pub(super) fn apply_styles(s: &mut Session, v: &Value) -> CmdResult {
             s.view.styles_pane = true;
             Ok(json!({"pane": true}))
         }
-        Some(Value::String(name)) if !name.trim().is_empty() => s.run("para.style", &json!({"style": name})),
+        Some(Value::String(name)) if !name.trim().is_empty() => {
+            s.run("para.style", &json!({"style": name}))
+        }
         Some(Value::String(_)) => Err(CmdError::Params("`style` must not be empty".into())),
-        Some(_) => Err(CmdError::Params("`style` must be a string (name or id)".into())),
+        Some(_) => Err(CmdError::Params(
+            "`style` must be a string (name or id)".into(),
+        )),
     }
 }
 
@@ -32,12 +43,23 @@ pub(super) fn apply_style(s: &mut Session, v: &Value) -> CmdResult {
     // Every range of a multiple selection, each read as one selection.
     let ranges = s.multi_ranges().unwrap_or_else(|| vec![s.sel.ordered()]);
     // A style linked to a list level (a heading in a numbered-headings list) brings its number.
-    let numbered = s.doc.styles.resolve_para(&ParaProps { style: Some(id.clone()), ..Default::default() }).numbering.is_some();
+    let numbered = s
+        .doc
+        .styles
+        .resolve_para(&ParaProps {
+            style: Some(id.clone()),
+            ..Default::default()
+        })
+        .numbering
+        .is_some();
     fmt(s, &|p| {
         p.style = Some(id.clone());
         // Applying a heading or Normal removes direct list numbering (except list styles); a
         // numbered style's own number replaces any direct numbering, even numbering switched off.
-        if numbered || ((id.starts_with("Heading") || id == "Title" || id == "Normal") && p.numbering.is_some_and(|n| n.num != 0)) {
+        if numbered
+            || ((id.starts_with("Heading") || id == "Title" || id == "Normal")
+                && p.numbering.is_some_and(|n| n.num != 0))
+        {
             p.numbering = None;
         }
     })?;
@@ -73,10 +95,14 @@ pub(super) fn create_style(s: &mut Session, v: &Value) -> CmdResult {
         return Err(CmdError::Params("name is empty".into()));
     }
     if s.doc.styles.find(&name).is_some() {
-        return Err(CmdError::Failed(format!("a style named `{name}` already exists")));
+        return Err(CmdError::Failed(format!(
+            "a style named `{name}` already exists"
+        )));
     }
     let id = s.doc.styles.new_id(&name);
-    let based = p::str(v, "basedOn").and_then(|b| s.doc.styles.find(b).map(|x| x.id.clone())).or(Some("Normal".into()));
+    let based = p::str(v, "basedOn")
+        .and_then(|b| s.doc.styles.find(b).map(|x| x.id.clone()))
+        .or(Some("Normal".into()));
     let mut st = Style {
         id: id.clone(),
         name,
@@ -109,12 +135,23 @@ pub(super) fn create_style(s: &mut Session, v: &Value) -> CmdResult {
 
 pub(super) fn modify_style(s: &mut Session, v: &Value) -> CmdResult {
     let id = style_id(s, p::req_str(v, "style")?)?;
-    let chr: Option<CharProps> = v.get("chr").map(|c| serde_json::from_value(c.clone())).transpose().map_err(|e| CmdError::Params(e.to_string()))?;
-    let para: Option<ParaProps> =
-        v.get("para").map(|c| serde_json::from_value(c.clone())).transpose().map_err(|e| CmdError::Params(e.to_string()))?;
+    let chr: Option<CharProps> = v
+        .get("chr")
+        .map(|c| serde_json::from_value(c.clone()))
+        .transpose()
+        .map_err(|e| CmdError::Params(e.to_string()))?;
+    let para: Option<ParaProps> = v
+        .get("para")
+        .map(|c| serde_json::from_value(c.clone()))
+        .transpose()
+        .map_err(|e| CmdError::Params(e.to_string()))?;
     let next = p::str(v, "next").map(str::to_string);
     let name = p::str(v, "name").map(str::to_string);
-    let st = s.doc.styles_mut().get_mut(&id).ok_or_else(|| CmdError::Params("no such style".into()))?;
+    let st = s
+        .doc
+        .styles_mut()
+        .get_mut(&id)
+        .ok_or_else(|| CmdError::Params("no such style".into()))?;
     if let Some(c) = chr {
         st.chr.overlay(&c);
     }
@@ -139,18 +176,31 @@ pub(super) fn modify_style(s: &mut Session, v: &Value) -> CmdResult {
 /// a bold word say, stays). The style keeps its outline level and list numbering.
 pub(super) fn update_to_match(s: &mut Session, v: &Value) -> CmdResult {
     let (a, b) = s.sel.ordered();
-    let Some(para) = s.doc.para_at(&a).cloned() else { return sel_result(s) };
+    let Some(para) = s.doc.para_at(&a).cloned() else {
+        return sel_result(s);
+    };
     let id = match p::str(v, "style") {
         Some(n) => style_id(s, n)?,
         None => para.props.style.clone().unwrap_or_else(|| "Normal".into()),
     };
     let sheet = &s.doc.styles;
-    let Some(target) = sheet.get(&id).cloned() else { return Err(CmdError::Params(format!("no style `{id}`"))) };
+    let Some(target) = sheet.get(&id).cloned() else {
+        return Err(CmdError::Params(format!("no style `{id}`")));
+    };
     if !matches!(target.kind, StyleKind::Paragraph | StyleKind::Character) {
-        return Err(CmdError::Failed(format!("`{}` can't be updated to match the selection", target.name)));
+        return Err(CmdError::Failed(format!(
+            "`{}` can't be updated to match the selection",
+            target.name
+        )));
     }
     // A symbol's own font is the symbol's, not the style's.
-    let direct = if s.sel.is_collapsed() { para.props_at(a.off) } else { para.props_of_char(a.off) }.clone().without_symbol();
+    let direct = if s.sel.is_collapsed() {
+        para.props_at(a.off)
+    } else {
+        para.props_of_char(a.off)
+    }
+    .clone()
+    .without_symbol();
     let para_style = para.props.style.clone().unwrap_or_else(|| "Normal".into());
     // How the selection looks: document defaults, its paragraph style chain, its character
     // style chain, direct formatting (the resolve order, before defaults are filled in).
@@ -163,8 +213,15 @@ pub(super) fn update_to_match(s: &mut Session, v: &Value) -> CmdResult {
         }
     };
     char_chain(&mut want_c, direct.style.as_deref());
-    want_c.overlay(&CharProps { style: None, ..direct.formatting() });
-    want_p.overlay(&ParaProps { style: None, numbering: None, ..para.props.formatting() });
+    want_c.overlay(&CharProps {
+        style: None,
+        ..direct.formatting()
+    });
+    want_p.overlay(&ParaProps {
+        style: None,
+        numbering: None,
+        ..para.props.formatting()
+    });
     // How the style looks now, in the same terms.
     let (have_p, have_c) = match target.kind {
         StyleKind::Character => {
@@ -175,7 +232,11 @@ pub(super) fn update_to_match(s: &mut Session, v: &Value) -> CmdResult {
         _ => sheet.para_style_props(&id),
     };
     let chr = retarget(&target.chr, &have_c, &want_c, CHAR_KEEP)?;
-    let pp = if target.kind == StyleKind::Paragraph { retarget(&target.para, &have_p, &want_p, PARA_KEEP)? } else { target.para.clone() };
+    let pp = if target.kind == StyleKind::Paragraph {
+        retarget(&target.para, &have_p, &want_p, PARA_KEEP)?
+    } else {
+        target.para.clone()
+    };
     if let Some(st) = s.doc.styles_mut().get_mut(&id) {
         st.chr = chr;
         st.para = pp;
@@ -202,7 +263,13 @@ const CHAR_KEEP: &[&str] = &["style", "link", "ins", "del", "fmtChange"];
 
 /// Paragraph properties Update to Match leaves alone: the style, its outline level (a heading
 /// stays a heading), list numbering and revisions.
-const PARA_KEEP: &[&str] = &["style", "outlineLevel", "numbering", "numChange", "fmtChange"];
+const PARA_KEEP: &[&str] = &[
+    "style",
+    "outlineLevel",
+    "numbering",
+    "numChange",
+    "fmtChange",
+];
 
 fn props_map<T: serde::Serialize>(t: &T) -> serde_json::Map<String, Value> {
     match serde_json::to_value(t) {
@@ -214,7 +281,12 @@ fn props_map<T: serde::Serialize>(t: &T) -> serde_json::Map<String, Value> {
 /// A style's own properties `own`, changed so that its chain gives `want` where it gave `have`:
 /// a property that differs is set to the wanted value, or dropped (inherited again) when the
 /// selection doesn't set it at all.
-fn retarget<T: serde::Serialize + serde::de::DeserializeOwned>(own: &T, have: &T, want: &T, keep: &[&str]) -> Result<T, CmdError> {
+fn retarget<T: serde::Serialize + serde::de::DeserializeOwned>(
+    own: &T,
+    have: &T,
+    want: &T,
+    keep: &[&str],
+) -> Result<T, CmdError> {
     let (mut out, have, want) = (props_map(own), props_map(have), props_map(want));
     let keys: std::collections::BTreeSet<&String> = have.keys().chain(want.keys()).collect();
     for k in keys {
@@ -230,7 +302,11 @@ fn retarget<T: serde::Serialize + serde::de::DeserializeOwned>(own: &T, have: &T
 }
 
 /// `direct` without the properties that have the same value in `inherited` (outside `keep`).
-fn strip_matching<T: serde::Serialize + serde::de::DeserializeOwned + Clone>(direct: &T, inherited: &T, keep: &[&str]) -> T {
+fn strip_matching<T: serde::Serialize + serde::de::DeserializeOwned + Clone>(
+    direct: &T,
+    inherited: &T,
+    keep: &[&str],
+) -> T {
     let (mut out, inherited) = (props_map(direct), props_map(inherited));
     out.retain(|k, v| keep.contains(&k.as_str()) || inherited.get(k) != Some(v));
     serde_json::from_value(Value::Object(out)).unwrap_or_else(|_| direct.clone())
@@ -241,7 +317,9 @@ fn strip_matching<T: serde::Serialize + serde::de::DeserializeOwned + Clone>(dir
 /// goes with it. Built-in styles are refused.
 pub(super) fn delete_style(s: &mut Session, v: &Value) -> CmdResult {
     let id = style_id(s, p::req_str(v, "style")?)?;
-    let Some(st) = s.doc.styles.get(&id).cloned() else { return Err(CmdError::Params(format!("no style `{id}`"))) };
+    let Some(st) = s.doc.styles.get(&id).cloned() else {
+        return Err(CmdError::Params(format!("no style `{id}`")));
+    };
     // Table styles: their tables take Table Grid and styles based on them keep their look.
     if st.kind == StyleKind::Table {
         let mut out = crate::cmd::table_style::delete(s, &id)?;
@@ -253,7 +331,10 @@ pub(super) fn delete_style(s: &mut Session, v: &Value) -> CmdResult {
         return Ok(out);
     }
     if st.builtin {
-        return Err(CmdError::Failed(format!("`{}` is a built-in style and can't be deleted", st.name)));
+        return Err(CmdError::Failed(format!(
+            "`{}` is a built-in style and can't be deleted",
+            st.name
+        )));
     }
     let mut gone = vec![st.clone()];
     if let Some(partner) = st.linked.as_deref().and_then(|l| s.doc.styles.get(l))
@@ -266,11 +347,16 @@ pub(super) fn delete_style(s: &mut Session, v: &Value) -> CmdResult {
     for g in &gone {
         s.doc.styles_mut().remove(&g.id);
         // Fall back to the base only while it is a style of the same kind that still exists.
-        let base = g.based_on.clone().filter(|b| s.doc.styles.get(b).is_some_and(|x| x.kind == g.kind));
+        let base = g
+            .based_on
+            .clone()
+            .filter(|b| s.doc.styles.get(b).is_some_and(|x| x.kind == g.kind));
         changed += s.doc.restyle(&g.id, base);
     }
     touch_all(s);
-    Ok(json!({"deleted": gone.iter().map(|g| g.id.clone()).collect::<Vec<_>>(), "restyled": changed}))
+    Ok(
+        json!({"deleted": gone.iter().map(|g| g.id.clone()).collect::<Vec<_>>(), "restyled": changed}),
+    )
 }
 
 /// Styles gallery and style list visibility (`w:qFormat` / `w:semiHidden`).
@@ -280,7 +366,11 @@ pub(super) fn set_visibility(s: &mut Session, v: &Value) -> CmdResult {
     if gallery.is_none() && hidden.is_none() {
         return Err(CmdError::Params("give `gallery` and/or `hidden`".into()));
     }
-    let st = s.doc.styles_mut().get_mut(&id).ok_or_else(|| CmdError::Params(format!("no style `{id}`")))?;
+    let st = s
+        .doc
+        .styles_mut()
+        .get_mut(&id)
+        .ok_or_else(|| CmdError::Params(format!("no style `{id}`")))?;
     if let Some(h) = hidden {
         st.hidden = h;
     }
@@ -311,23 +401,45 @@ pub(super) fn set_visibility(s: &mut Session, v: &Value) -> CmdResult {
 /// Enter's is, and formatting the author's own insertion is no change of its own.
 pub(super) fn style_separator(s: &mut Session, _: &Value) -> CmdResult {
     let (at, _) = s.sel.ordered();
-    let Some(para) = s.doc.para_at(&at) else { return Err(CmdError::Failed("no paragraph at the caret".into())) };
+    let Some(para) = s.doc.para_at(&at) else {
+        return Err(CmdError::Failed("no paragraph at the caret".into()));
+    };
     let at_end = !s.sel.is_collapsed() || at.off >= para.len();
     let next = if at_end {
         let (story, path) = (at.story, at.path.clone());
-        let next = Pos { story, path: path.with_last(path.last() + 1), off: 0 };
+        let next = Pos {
+            story,
+            path: path.with_last(path.last() + 1),
+            off: 0,
+        };
         let spaced = para.text.ends_with(char::is_whitespace);
-        let joined = s.doc.para_at(&next).filter(|p| !spaced && !p.text.is_empty() && !p.text.starts_with(char::is_whitespace));
+        let joined = s
+            .doc
+            .para_at(&next)
+            .filter(|p| !spaced && !p.text.is_empty() && !p.text.starts_with(char::is_whitespace));
         if let Some(mut props) = joined.map(|p| p.props_at(0).clone()) {
             // New text, so with Track Changes on it is a tracked insertion, as typed text is (`insert_text`).
-            props.ins = s.doc.settings.track_changes.then(|| crate::cmd::new_revision(s, ew_doc::RevisionKind::Insert));
+            props.ins = s
+                .doc
+                .settings
+                .track_changes
+                .then(|| crate::cmd::new_revision(s, ew_doc::RevisionKind::Insert));
             (props.del, props.fmt_change) = (None, None);
-            s.doc.para_mut(story, &next.path)?.insert_text(0, " ", &props)?;
+            s.doc
+                .para_mut(story, &next.path)?
+                .insert_text(0, " ", &props)?;
         }
         let p = s.doc.para_mut(story, &path)?;
         (p.mark.hidden, p.mark.spec_vanish) = (Some(true), Some(true));
         p.touch();
-        if s.doc.para_at(&next).is_some() { next } else { Pos { off: p_len(s, &at), ..at } }
+        if s.doc.para_at(&next).is_some() {
+            next
+        } else {
+            Pos {
+                off: p_len(s, &at),
+                ..at
+            }
+        }
     } else {
         // As Enter splits, so with Track Changes on the new mark is a tracked insertion.
         let next = crate::cmd::split_para(s, &at)?;
@@ -344,11 +456,10 @@ fn p_len(s: &Session, at: &Pos) -> usize {
     s.doc.para_at(at).map_or(0, |p| p.len())
 }
 
-
 #[cfg(test)]
 mod separator_tests {
-    use ew_doc::{Path, Pos, StoryRef};
     use serde_json::json;
+    use ew_doc::{Path, Pos, StoryRef};
 
     use crate::{Selection, Session};
 
@@ -357,93 +468,171 @@ mod separator_tests {
     }
 
     fn texts(s: &Session) -> Vec<(String, bool)> {
-        s.doc.body.iter().filter_map(|b| b.as_para()).map(|p| (p.text.clone(), p.is_style_separator(&s.doc.styles))).collect()
+        s.doc
+            .body
+            .iter()
+            .filter_map(|b| b.as_para())
+            .map(|p| (p.text.clone(), p.is_style_separator(&s.doc.styles)))
+            .collect()
     }
 
     /// At the end of a paragraph its mark becomes the separator and the next paragraph comes up, a space between them (the
     /// Word fixture's styles.styleSeparator case); undo puts it back.
     #[test]
     fn at_a_paragraphs_end_its_mark_becomes_the_separator() {
-        let mut s = Session::new(ew_doc::Document::from_text("Run-in heading.\nBody text."));
+        let mut s = Session::new(ew_doc::Document::from_text(
+            "Run-in heading.\nBody text.",
+        ));
         s.sel = Selection::caret(at(0, "Run-in heading.".len()));
         s.run("para.styleSeparator", &json!({})).unwrap();
-        assert_eq!(texts(&s), vec![("Run-in heading.".into(), true), (" Body text.".into(), false)]);
+        assert_eq!(
+            texts(&s),
+            vec![
+                ("Run-in heading.".into(), true),
+                (" Body text.".into(), false)
+            ]
+        );
         assert_eq!(s.sel, Selection::caret(at(1, 0)));
         s.run("edit.undo", &json!({})).unwrap();
-        assert_eq!(texts(&s), vec![("Run-in heading.".into(), false), ("Body text.".into(), false)]);
+        assert_eq!(
+            texts(&s),
+            vec![
+                ("Run-in heading.".into(), false),
+                ("Body text.".into(), false)
+            ]
+        );
     }
 
     /// A run-in heading keeps its own contents level: the table of contents lists the heading's text alone, at its level,
     /// and the text after the separator not at all (the brief's TOC levels; Word's reason for the separator).
     #[test]
     fn a_run_in_heading_keeps_its_contents_level() {
-        let mut s = Session::new(ew_doc::Document::from_text("Intro
+        let mut s = Session::new(ew_doc::Document::from_text(
+            "Intro
 Run-in heading.
 Body text after it.
-Part"));
-        for (text, style) in [("Intro", "Heading 1"), ("Run-in heading.", "Heading 2"), ("Part", "Heading 1")] {
+Part",
+        ));
+        for (text, style) in [
+            ("Intro", "Heading 1"),
+            ("Run-in heading.", "Heading 2"),
+            ("Part", "Heading 1"),
+        ] {
             s.run("select.text", &json!({"text": text})).unwrap();
             s.run("styles.apply", &json!({"style": style})).unwrap();
         }
         s.sel = Selection::caret(at(1, "Run-in heading.".len()));
         s.run("para.styleSeparator", &json!({})).unwrap();
         s.run("caret.docStart", &json!({})).unwrap();
-        s.run("references.toc", &json!({"pageNumbers": false, "hyperlinks": false})).unwrap();
+        s.run(
+            "references.toc",
+            &json!({"pageNumbers": false, "hyperlinks": false}),
+        )
+        .unwrap();
         let entries: Vec<(String, String)> = s
             .doc
             .body
             .iter()
             .filter_map(|b| b.as_para())
-            .filter(|p| p.props.style.as_deref().is_some_and(|st| st.starts_with("TOC") && st != "TOCHeading"))
+            .filter(|p| {
+                p.props
+                    .style
+                    .as_deref()
+                    .is_some_and(|st| st.starts_with("TOC") && st != "TOCHeading")
+            })
             .map(|p| (p.props.style.clone().unwrap(), p.plain_text()))
             .collect();
-        assert_eq!(entries, [("TOC1", "Intro"), ("TOC2", "Run-in heading."), ("TOC1", "Part")].map(|(a, b)| (a.to_string(), b.to_string())));
+        assert_eq!(
+            entries,
+            [
+                ("TOC1", "Intro"),
+                ("TOC2", "Run-in heading."),
+                ("TOC1", "Part")
+            ]
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+        );
     }
 
     /// Enter at the end of a run-in heading whose style has a next style (every built-in heading's) keeps the separator: it is
     /// the mark at the paragraph's end, so it goes with the new paragraph in the next style, and the body still runs on.
     #[test]
     fn enter_at_a_run_in_headings_end_keeps_the_separator() {
-        let mut s = Session::new(ew_doc::Document::from_text("Run-in heading.
-Body text."));
-        s.run("select.text", &json!({"text": "Run-in heading."})).unwrap();
-        s.run("styles.apply", &json!({"style": "Heading 2"})).unwrap();
+        let mut s = Session::new(ew_doc::Document::from_text(
+            "Run-in heading.
+Body text.",
+        ));
+        s.run("select.text", &json!({"text": "Run-in heading."}))
+            .unwrap();
+        s.run("styles.apply", &json!({"style": "Heading 2"}))
+            .unwrap();
         s.sel = Selection::caret(at(0, "Run-in heading.".len()));
         s.run("para.styleSeparator", &json!({})).unwrap();
         s.sel = Selection::caret(at(0, "Run-in heading.".len()));
         s.run("text.newParagraph", &json!({})).unwrap();
-        assert_eq!(texts(&s), vec![("Run-in heading.".into(), false), ("".into(), true), (" Body text.".into(), false)]);
+        assert_eq!(
+            texts(&s),
+            vec![
+                ("Run-in heading.".into(), false),
+                ("".into(), true),
+                (" Body text.".into(), false)
+            ]
+        );
         let new = s.doc.body[1].as_para().unwrap();
-        assert_ne!(new.props.style.as_deref(), Some("Heading2"), "the new paragraph takes the next style");
+        assert_ne!(
+            new.props.style.as_deref(),
+            Some("Heading2"),
+            "the new paragraph takes the next style"
+        );
     }
 
     /// With Track Changes on, the space at the join is a tracked insertion, as typed text is.
     #[test]
     fn the_space_at_the_join_is_tracked() {
-        let mut s = Session::new(ew_doc::Document::from_text("Run-in heading.
-Body text."));
+        let mut s = Session::new(ew_doc::Document::from_text(
+            "Run-in heading.
+Body text.",
+        ));
         s.doc.settings.track_changes = true;
         s.sel = Selection::caret(at(0, "Run-in heading.".len()));
         s.run("para.styleSeparator", &json!({})).unwrap();
         let body = s.doc.body[1].as_para().unwrap();
         assert_eq!(body.text, " Body text.");
-        assert!(body.props_at(0).ins.is_some() && body.props_at(3).ins.is_none(), "{:?}", body.runs);
+        assert!(
+            body.props_at(0).ins.is_some() && body.props_at(3).ins.is_none(),
+            "{:?}",
+            body.runs
+        );
     }
 
     /// With Track Changes on, the mark turning into a separator is tracked too, as Word records formatting on a paragraph
     /// mark (`w:rPrChange` in the mark's `w:rPr`, ECMA-376 §17.13.5.31): Reject All puts back two paragraphs as they were.
     #[test]
     fn the_separator_is_tracked() {
-        let mut s = Session::new(ew_doc::Document::from_text("Run-in heading.
-Body text."));
+        let mut s = Session::new(ew_doc::Document::from_text(
+            "Run-in heading.
+Body text.",
+        ));
         s.doc.settings.track_changes = true;
         s.sel = Selection::caret(at(0, "Run-in heading.".len()));
         s.run("para.styleSeparator", &json!({})).unwrap();
         let mark = &s.doc.body[0].as_para().unwrap().mark;
-        let old = mark.fmt_change.as_ref().map(|c| (c.old.hidden, c.old.spec_vanish));
-        assert_eq!(old, Some((None, None)), "the mark's formatting before it is kept: {mark:?}");
+        let old = mark
+            .fmt_change
+            .as_ref()
+            .map(|c| (c.old.hidden, c.old.spec_vanish));
+        assert_eq!(
+            old,
+            Some((None, None)),
+            "the mark's formatting before it is kept: {mark:?}"
+        );
         s.run("review.rejectAll", &json!({})).unwrap();
-        assert_eq!(texts(&s), vec![("Run-in heading.".into(), false), ("Body text.".into(), false)]);
+        assert_eq!(
+            texts(&s),
+            vec![
+                ("Run-in heading.".into(), false),
+                ("Body text.".into(), false)
+            ]
+        );
     }
 
     /// Inside a paragraph with Track Changes on, the new mark is a tracked insertion, as Enter's is: Reject All joins the
@@ -454,7 +643,10 @@ Body text."));
         s.doc.settings.track_changes = true;
         s.sel = Selection::caret(at(0, "Heading.".len()));
         s.run("para.styleSeparator", &json!({})).unwrap();
-        assert!(s.doc.body[0].as_para().unwrap().mark.ins.is_some(), "the new mark is inserted");
+        assert!(
+            s.doc.body[0].as_para().unwrap().mark.ins.is_some(),
+            "the new mark is inserted"
+        );
         s.run("review.rejectAll", &json!({})).unwrap();
         assert_eq!(texts(&s), vec![("Heading. Body".into(), false)]);
     }
@@ -463,7 +655,10 @@ Body text."));
     fn hidden_middle(mark: &ew_doc::CharProps, middle: &ew_doc::CharProps) -> Session {
         let mut s = Session::new(ew_doc::Document::from_text("Hello secret world"));
         let p = s.doc.para_mut(StoryRef::Body, &Path::top(0)).unwrap();
-        p.format("Hello ".len(), "Hello secret".len(), &|c| *c = middle.clone()).unwrap();
+        p.format("Hello ".len(), "Hello secret".len(), &|c| {
+            *c = middle.clone()
+        })
+        .unwrap();
         p.mark = mark.clone();
         s
     }
@@ -473,14 +668,32 @@ Body text."));
     /// paragraph's mark at its end).
     #[test]
     fn enter_after_hidden_text_keeps_the_plain_mark_at_the_end() {
-        let hidden = ew_doc::CharProps { hidden: Some(true), ..Default::default() };
+        let hidden = ew_doc::CharProps {
+            hidden: Some(true),
+            ..Default::default()
+        };
         let mut s = hidden_middle(&ew_doc::CharProps::default(), &hidden);
         s.sel = Selection::caret(at(0, "Hello secret".len()));
         s.run("text.newParagraph", &json!({})).unwrap();
-        let (head, tail) = (s.doc.body[0].as_para().unwrap(), s.doc.body[1].as_para().unwrap());
-        assert_eq!((head.text.as_str(), tail.text.as_str()), ("Hello secret", " world"));
-        assert_eq!(tail.mark, ew_doc::CharProps::default(), "the tail keeps the paragraph's mark");
-        assert_eq!(head.mark_hidden(&s.doc.styles, None), (true, false), "the head's new mark is hidden: {:?}", head.mark);
+        let (head, tail) = (
+            s.doc.body[0].as_para().unwrap(),
+            s.doc.body[1].as_para().unwrap(),
+        );
+        assert_eq!(
+            (head.text.as_str(), tail.text.as_str()),
+            ("Hello secret", " world")
+        );
+        assert_eq!(
+            tail.mark,
+            ew_doc::CharProps::default(),
+            "the tail keeps the paragraph's mark"
+        );
+        assert_eq!(
+            head.mark_hidden(&s.doc.styles, None),
+            (true, false),
+            "the head's new mark is hidden: {:?}",
+            head.mark
+        );
     }
 
     /// Enter then Backspace gives back the paragraph's mark whatever it is (plain, hidden, a style separator, a character
@@ -488,16 +701,38 @@ Body text."));
     #[test]
     fn enter_then_backspace_gives_back_the_mark() {
         use ew_doc::CharProps;
-        let hidden = CharProps { hidden: Some(true), ..Default::default() };
-        let strong = CharProps { style: Some("Strong".into()), ..Default::default() };
+        let hidden = CharProps {
+            hidden: Some(true),
+            ..Default::default()
+        };
+        let strong = CharProps {
+            style: Some("Strong".into()),
+            ..Default::default()
+        };
         let marks = [
             CharProps::default(),
             hidden.clone(),
-            CharProps { hidden: Some(true), spec_vanish: Some(true), ..Default::default() },
+            CharProps {
+                hidden: Some(true),
+                spec_vanish: Some(true),
+                ..Default::default()
+            },
             strong.clone(),
-            CharProps { bold: Some(true), size: Some(20.0), ..Default::default() },
+            CharProps {
+                bold: Some(true),
+                size: Some(20.0),
+                ..Default::default()
+            },
         ];
-        let middles = [hidden, strong, CharProps { italic: Some(true), size: Some(8.0), ..Default::default() }];
+        let middles = [
+            hidden,
+            strong,
+            CharProps {
+                italic: Some(true),
+                size: Some(8.0),
+                ..Default::default()
+            },
+        ];
         let len = "Hello secret world".len();
         for mark in &marks {
             for middle in &middles {
@@ -508,8 +743,16 @@ Body text."));
                     s.run("text.newParagraph", &json!({})).unwrap();
                     s.run("text.backspace", &json!({})).unwrap();
                     let p = s.doc.body[0].as_para().unwrap();
-                    assert_eq!(s.doc.body.len(), 1, "joined again: mark {mark:?}, text {middle:?}, at {off}");
-                    assert_eq!((&p.text, &p.runs, &p.mark), (&before.text, &before.runs, &before.mark), "mark {mark:?}, text {middle:?}, at {off}");
+                    assert_eq!(
+                        s.doc.body.len(),
+                        1,
+                        "joined again: mark {mark:?}, text {middle:?}, at {off}"
+                    );
+                    assert_eq!(
+                        (&p.text, &p.runs, &p.mark),
+                        (&before.text, &before.runs, &before.mark),
+                        "mark {mark:?}, text {middle:?}, at {off}"
+                    );
                 }
             }
         }
@@ -521,7 +764,10 @@ Body text."));
         let mut s = Session::new(ew_doc::Document::from_text("Heading. Body"));
         s.sel = Selection::caret(at(0, "Heading.".len()));
         s.run("para.styleSeparator", &json!({})).unwrap();
-        assert_eq!(texts(&s), vec![("Heading.".into(), true), (" Body".into(), false)]);
+        assert_eq!(
+            texts(&s),
+            vec![("Heading.".into(), true), (" Body".into(), false)]
+        );
         assert_eq!(s.sel, Selection::caret(at(1, 0)));
     }
 }

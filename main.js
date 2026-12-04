@@ -1,11 +1,12 @@
 'use strict';
-const { app, BrowserWindow, clipboard, ClipboardItem, desktopCapturer, dialog, ipcMain, Menu, nativeTheme, net, session, shell } = require('electron');
+const { app, BrowserWindow, clipboard, ClipboardItem, desktopCapturer, dialog, ipcMain, Menu, nativeTheme, net, screen, session, shell } = require('electron');
 const path = require('path');
 const fs = require('fs/promises');
 const { pathToFileURL } = require('url');
 const { externalize, fileFamily, inline, isPlainObject, readJson, serialized, setAside, verifySha512, writeJsonAtomic } = require('./src/file-family.js');
 const dictation = require('./src/dictation-main.js');
 const assistant = require('./src/assistant-main.js');
+const { normalizeAssistant } = require('./src/assistant/profiles.js');
 const computer = require('./src/computer-main.js');
 const { recordMarks } = require('./src/draft-marks.js');
 const chromeSignIn = require('./src/chrome-signin.js');
@@ -155,7 +156,8 @@ async function getSettings() {
   // A smoke run (--smoke, the sample and every --script) counts as onboarded unless its profile says otherwise: the first
   // start's setup would cover the app its steps drive.
   // The assistant providers' keys come from provider-keys.json (src/provider-keys.js).
-  return providerKeys.reveal({ ...structuredClone(DEFAULT_SETTINGS), paper: localPaper(), ...(SMOKE && { onboarded: true }), ...structuredClone(DEFAULTS), ...(isPlainObject(stored) ? migrateSettings(stored) : {}) });
+  const revealed = await providerKeys.reveal({ ...structuredClone(DEFAULT_SETTINGS), paper: localPaper(), ...(SMOKE && { onboarded: true }), ...structuredClone(DEFAULTS), ...(isPlainObject(stored) ? migrateSettings(stored) : {}) });
+  return { ...revealed, assistant: normalizeAssistant(revealed.assistant) };
 }
 
 function setSettings(partial) {
@@ -170,6 +172,7 @@ function setSettings(partial) {
     if ('integrations' in partial) partial = { ...partial, integrations: { ...current.integrations, ...partial.integrations } };
     // word merges by key too (docs/plans/word plan.md §1.12): two saveWord calls in flight each send only their keys, and both stay.
     if (isPlainObject(partial.word)) partial = { ...partial, word: { ...(isPlainObject(current.word) ? current.word : {}), ...partial.word } };
+    if (isPlainObject(partial.assistant)) partial = { ...partial, assistant: normalizeAssistant(partial.assistant) };
     const merged = { ...current, ...partial };
     await writeJsonAtomic(settingsFile(), await providerKeys.hide(merged));
     if ('integrations' in partial && !enabled(merged, 'forum')) forum.stop();
@@ -560,13 +563,25 @@ ipcMain.on('word.docText', (event, on, list) => {
   if (!mainWin || event.sender !== mainWin.webContents) return;
   docText = { on: !!on, chords: new Set(Array.isArray(list) ? list.filter((c) => typeof c === 'string') : []) };
 });
+// Minimum window size at 100 % UI scale: keeps the collapsed sidebar, vertically centred left rail, bottom toolbar,
+// corner islands, status bar, and title bar controls clear of each other while still permitting narrow (< 990 px) layouts.
+const MIN_WINDOW = { width: 860, height: 600 };
 // Window zoom (settings.uiScale): a Chromium zoom level in Electron's old View menu steps of 0.5, -3…5 (0 = 100 %). The window
-// controls scale with the title strip (Windows; the Mac's traffic lights keep their place).
+// controls and minimum size scale with the title strip (Windows; the Mac's traffic lights keep their place).
 const zoomLevel = (v) => Math.max(-3, Math.min(5, Math.round(Number(v) * 2) / 2 || 0));
 function applyUiScale(win, level) {
   if (!win || win.isDestroyed()) return;
-  win.webContents.setZoomLevel(zoomLevel(level));
-  if (process.platform !== 'darwin') win.setTitleBarOverlay({ height: Math.round(TITLE_BAR.height * win.webContents.getZoomFactor()) });
+  const z = zoomLevel(level);
+  win.webContents.setZoomLevel(z);
+  const zoom = win.webContents.getZoomFactor();
+  if (process.platform !== 'darwin') win.setTitleBarOverlay({ height: Math.round(TITLE_BAR.height * zoom) });
+  const scale = Math.max(1, zoom);
+  const area = screen.getDisplayMatching(win.getBounds()).workArea;
+  const minW = Math.min(Math.round(MIN_WINDOW.width * scale), area.width);
+  const minH = Math.min(Math.round(MIN_WINDOW.height * scale), area.height);
+  win.setMinimumSize(minW, minH);
+  const [w, h] = win.getSize();
+  if (w < minW || h < minH) win.setSize(Math.max(w, minW), Math.max(h, minH));
 }
 // dir 1 in, -1 out, 0 reset: the renderer sends it for Ctrl+= / Ctrl+- / Ctrl+0 (the main window has no menu). Saved as
 // settings.uiScale, so Settings shows it and the next start opens at it. → the new settings.
@@ -840,9 +855,8 @@ function createMainWindow() {
   const win = new BrowserWindow({
     width: 1600,
     height: 1000,
-    // The narrowest window keeps the window controls (three 46 px buttons on Windows, the traffic lights on a Mac) and the
-    // sidebar button left of them: the sidebar hides by itself under 990 px (actions.js NARROW).
-    minWidth: 200,
+    minWidth: MIN_WINDOW.width,
+    minHeight: MIN_WINDOW.height,
     show: false,
     title: 'EasyWriter',
     icon: ICON,

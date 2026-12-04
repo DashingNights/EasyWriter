@@ -1,7 +1,10 @@
 use super::generated::update_generated;
-use super::render::{authors, cite};
+use super::render::{Suppress, authors, cite, entry};
 use super::styles::{CiteStyle, Order, style};
-use super::{CmdError, CmdResult, Document, InlineObject, Selection, Session, Source, StoryRef, Value, delete_selection, json, p, sort_key};
+use super::{
+    CmdError, CmdResult, Document, FieldCode, InlineObject, Pos, Selection, Session, Source,
+    StoryRef, Value, delete_selection, json, p, sort_key,
+};
 
 /// The tag a new source gets, as Word makes it: the first three letters of the first author's
 /// name and the last two digits of the year (`Smi20`), with `1`, `2`… added while it is taken.
@@ -11,24 +14,45 @@ fn auto_tag(doc: &Document, src: &Source) -> String {
     if !taken(&base) {
         return base;
     }
-    (1u32..).map(|n| format!("{base}{n}")).find(|t| !taken(t)).unwrap_or(base)
+    (1u32..)
+        .map(|n| format!("{base}{n}"))
+        .find(|t| !taken(t))
+        .unwrap_or(base)
 }
 
 /// The author of a source for matching untagged entries: the editor when there is no author.
 #[cfg(not(target_arch = "wasm32"))]
 fn by_author(x: &Source) -> &str {
-    if x.author.is_empty() { x.editor.as_str() } else { x.author.as_str() }
+    if x.author.is_empty() {
+        x.editor.as_str()
+    } else {
+        x.author.as_str()
+    }
 }
 
 /// The stem of a new source's tag, before `1`, `2`… are added while it is taken: the first three
 /// alphanumerics of the first author's name (nothing of the author's, `Src`) and the last two
 /// digits of the year.
 fn auto_tag_base(src: &Source) -> String {
-    let name: String =
-        authors(&src.author).first().map(|x| x.0.clone()).unwrap_or_default().chars().filter(|c| c.is_alphanumeric()).take(3).collect();
-    let name = if name.is_empty() { "Src".to_string() } else { name };
+    let name: String = authors(&src.author)
+        .first()
+        .map(|x| x.0.clone())
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .take(3)
+        .collect();
+    let name = if name.is_empty() {
+        "Src".to_string()
+    } else {
+        name
+    };
     let digits: Vec<char> = src.year.chars().filter(char::is_ascii_digit).collect();
-    let year: String = digits.get(digits.len().saturating_sub(2)..).unwrap_or_default().iter().collect();
+    let year: String = digits
+        .get(digits.len().saturating_sub(2)..)
+        .unwrap_or_default()
+        .iter()
+        .collect();
     format!("{name}{year}")
 }
 
@@ -36,7 +60,8 @@ fn auto_tag_base(src: &Source) -> String {
 /// document's sources. `import` reads a Word bibliography file (`b:Sources`, #2640).
 pub(super) fn sources(s: &mut Session, v: &Value) -> CmdResult {
     if let Some(a) = v.get("add") {
-        let mut src: Source = serde_json::from_value(a.clone()).map_err(|e| CmdError::Params(e.to_string()))?;
+        let mut src: Source =
+            serde_json::from_value(a.clone()).map_err(|e| CmdError::Params(e.to_string()))?;
         // A new source's tag is made from its author and year; an edit keeps the tag it has.
         if src.tag.is_empty() {
             src.tag = auto_tag(&s.doc, &src);
@@ -74,20 +99,28 @@ fn import_sources(s: &mut Session, path: &str) -> Result<(), CmdError> {
     #[cfg(target_arch = "wasm32")]
     {
         let _ = (s, path);
-        return Err(CmdError::Failed("reading files by path isn't available on the web".into()));
+        return Err(CmdError::Failed(
+            "reading files by path isn't available on the web".into(),
+        ));
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
         // Through `io`, which keeps automation inside its read root (#769).
-        let bytes = crate::io::read_file_capped(path, MAX_SOURCES_FILE, "sources file").map_err(CmdError::Failed)?;
+        let bytes = crate::io::read_file_capped(path, MAX_SOURCES_FILE, "sources file")
+            .map_err(CmdError::Failed)?;
         let file = ew_docx::read_sources(&bytes).map_err(|e| CmdError::Failed(e.to_string()))?;
         let mut added = false;
         // The tags and (title, author-or-editor) keys already here, once: an import of thousands
         // of untagged sources must not rescan the list per source. Tags follow `auto_tag`: the
         // stem, then 1, 2… while taken.
-        let mut tags: std::collections::HashSet<String> = s.doc.sources.iter().map(|x| x.tag.clone()).collect();
-        let mut keys: std::collections::HashSet<(String, String)> =
-            s.doc.sources.iter().map(|x| (x.title.clone(), by_author(x).to_string())).collect();
+        let mut tags: std::collections::HashSet<String> =
+            s.doc.sources.iter().map(|x| x.tag.clone()).collect();
+        let mut keys: std::collections::HashSet<(String, String)> = s
+            .doc
+            .sources
+            .iter()
+            .map(|x| (x.title.clone(), by_author(x).to_string()))
+            .collect();
         let mut next: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
         for mut src in file.sources {
             if s.doc.sources.len() >= ew_docx::MAX_SOURCES {
@@ -102,7 +135,11 @@ fn import_sources(s: &mut Session, path: &str) -> Result<(), CmdError> {
                 }
                 let base = auto_tag_base(&src);
                 let n = next.entry(base.clone()).or_insert(0);
-                let mut tag = if *n == 0 { base.clone() } else { format!("{base}{}", *n) };
+                let mut tag = if *n == 0 {
+                    base.clone()
+                } else {
+                    format!("{base}{}", *n)
+                };
                 while tags.contains(&tag) {
                     *n += 1;
                     tag = format!("{base}{}", *n);
@@ -124,6 +161,31 @@ fn import_sources(s: &mut Session, path: &str) -> Result<(), CmdError> {
     }
 }
 
+/// Source Manager's preview: the citation and the bibliography entry `source` gets in the document's
+/// style, numbered as the document would number it.
+pub(super) fn preview(s: &mut Session, v: &Value) -> CmdResult {
+    let src: Source = serde_json::from_value(v.get("source").cloned().unwrap_or(Value::Null))
+        .map_err(|e| CmdError::Params(format!("source: {e}")))?;
+    let st = style(&s.bib_style);
+    let n = number_of(
+        &s.doc,
+        &bib_order(&s.doc, st, crate::cmd::default_lang(s)),
+        &src.tag,
+    );
+    Ok(
+        json!({"citation": cite(&src, st.name, n, "", Suppress::default()), "entry": entry(&src, st.name, n)}),
+    )
+}
+
+/// The sources of a Word bibliography file given as base64 (Source Manager's Browse): what `import` would read from it, through
+/// the same parser, and nothing added anywhere.
+pub(super) fn read_sources(_s: &mut Session, v: &Value) -> CmdResult {
+    let bytes = crate::cmd::insert::base64_decode(p::req_str(v, "data")?)
+        .ok_or_else(|| CmdError::Params("data is not base64".into()))?;
+    let file = ew_docx::read_sources(&bytes).map_err(|e| CmdError::Failed(e.to_string()))?;
+    Ok(serde_json::to_value(&file.sources).unwrap_or(Value::Null))
+}
+
 pub(super) fn citation(s: &mut Session, v: &Value) -> CmdResult {
     if v.get("source").is_some() {
         sources(s, &json!({"add": v.get("source")}))?;
@@ -131,20 +193,46 @@ pub(super) fn citation(s: &mut Session, v: &Value) -> CmdResult {
     let tag = match p::str(v, "tag") {
         Some(t) => t.to_string(),
         None => match v.get("source") {
-            Some(_) => s.doc.sources.last().map(|x| x.tag.clone()).unwrap_or_default(),
+            Some(_) => s
+                .doc
+                .sources
+                .last()
+                .map(|x| x.tag.clone())
+                .unwrap_or_default(),
             None => return Err(CmdError::Params("give `tag` or `source`".into())),
         },
     };
-    let src = s.doc.sources.iter().find(|x| x.tag == tag).cloned().ok_or_else(|| CmdError::Params(format!("no source `{tag}`")))?;
+    let src = s
+        .doc
+        .sources
+        .iter()
+        .find(|x| x.tag == tag)
+        .cloned()
+        .ok_or_else(|| CmdError::Params(format!("no source `{tag}`")))?;
     let pages = p::str(v, "pages").unwrap_or("").to_string();
     let st = style(&s.bib_style);
-    let n = number_of(&s.doc, &bib_order(&s.doc, st, crate::cmd::default_lang(s)), &tag);
+    let n = number_of(
+        &s.doc,
+        &bib_order(&s.doc, st, crate::cmd::default_lang(s)),
+        &tag,
+    );
     let props = s.typing_props();
     let at = delete_selection(s)?;
-    let instr = if pages.is_empty() { format!("CITATION {tag}") } else { format!("CITATION {tag} \\p {pages}") };
+    let instr = if pages.is_empty() {
+        format!("CITATION {tag}")
+    } else {
+        format!("CITATION {tag} \\p {pages}")
+    };
     let end = s.doc.insert_object(
         &at,
-        InlineObject::Field { instr, result: cite(&src, st.name, n, &pages), locked: false, dirty: false, code: false, form: String::new() },
+        InlineObject::Field {
+            instr,
+            result: cite(&src, st.name, n, &pages, Suppress::default()),
+            locked: false,
+            dirty: false,
+            code: false,
+            form: String::new(),
+        },
         &props,
     )?;
     s.sel = Selection::caret(end);
@@ -155,15 +243,135 @@ pub(super) fn citation(s: &mut Session, v: &Value) -> CmdResult {
     Ok(json!({"tag": tag}))
 }
 
-/// The tag and `\p` pages of a CITATION field instruction.
-fn citation_field(instr: &str) -> Option<(&str, &str)> {
-    let mut words = instr.split_whitespace();
-    if words.next()? != "CITATION" {
+/// A CITATION field's instruction, read: the tag, the pages (`\p`), what it leaves out (`\n`, `\y`, `\t`), and its other
+/// switches as written (`\l 1033`), which an edit keeps.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CitationField {
+    pub(crate) tag: String,
+    pub(crate) pages: String,
+    pub(crate) suppress: Suppress,
+    pub(crate) others: Vec<(char, Option<String>)>,
+}
+
+impl CitationField {
+    /// The instruction: the tag, the other switches, the pages and the switches of what it leaves out. An argument with a space
+    /// is quoted.
+    pub(crate) fn instr(&self) -> String {
+        let arg = |a: &str| {
+            if a.chars().any(char::is_whitespace) {
+                format!("\"{a}\"")
+            } else {
+                a.to_string()
+            }
+        };
+        let mut out = format!("CITATION {}", self.tag);
+        for (c, a) in &self.others {
+            out.push_str(&format!(" \\{c}"));
+            if let Some(a) = a {
+                out.push(' ');
+                out.push_str(&arg(a));
+            }
+        }
+        if !self.pages.is_empty() {
+            out.push_str(&format!(" \\p {}", arg(&self.pages)));
+        }
+        for (on, c) in [
+            (self.suppress.author, 'n'),
+            (self.suppress.year, 'y'),
+            (self.suppress.title, 't'),
+        ] {
+            if on {
+                out.push_str(&format!(" \\{c}"));
+            }
+        }
+        out
+    }
+}
+
+/// The parts of a CITATION field instruction; None for any other field.
+pub(crate) fn citation_field(instr: &str) -> Option<CitationField> {
+    let f = FieldCode::parse(instr);
+    if f.name != "CITATION" {
         return None;
     }
-    let tag = words.next()?;
-    let pages = instr.split("\\p").nth(1).map(str::trim).unwrap_or("");
-    Some((tag, pages))
+    let tag = f.args.first()?.clone();
+    let pages = f.arg('p').map(str::trim).unwrap_or_default().to_string();
+    let suppress = Suppress {
+        author: f.has('n'),
+        year: f.has('y'),
+        title: f.has('t'),
+    };
+    let others = f
+        .switches
+        .into_iter()
+        .filter(|(c, _)| !matches!(c, 'p' | 'n' | 'y' | 't'))
+        .collect();
+    Some(CitationField {
+        tag,
+        pages,
+        suppress,
+        others,
+    })
+}
+
+/// The CITATION field at the selection, as `fields::selected` finds it (the first when several are selected): where it is and
+/// its parts.
+pub(crate) fn citation_at(s: &Session) -> Option<(Pos, CitationField)> {
+    crate::cmd::fields::selected(s)
+        .into_iter()
+        .find(|f| f.end.is_none())
+        .and_then(|f| Some((f.at, citation_field(&f.instr)?)))
+}
+
+fn no_citation() -> CmdError {
+    CmdError::Failed("there is no citation at the selection".into())
+}
+
+/// `references.citationField`: the parts of the citation at the selection, for Edit Citation.
+pub(super) fn citation_field_at(s: &mut Session, _: &Value) -> CmdResult {
+    let (_, field) = citation_at(s).ok_or_else(no_citation)?;
+    Ok(json!({
+        "tag": field.tag,
+        "pages": field.pages,
+        "author": field.suppress.author,
+        "year": field.suppress.year,
+        "title": field.suppress.title,
+    }))
+}
+
+/// Edit Citation's OK: the citation at the selection takes the pages and what it leaves out; its other switches stay, and its
+/// result follows, in one undo step.
+pub(super) fn edit_citation(s: &mut Session, v: &Value) -> CmdResult {
+    let (at, mut field) = citation_at(s).ok_or_else(no_citation)?;
+    let pages = p::str(v, "pages").unwrap_or("").trim().to_string();
+    if pages.contains(['\\', '"']) {
+        return Err(CmdError::Params(
+            "pages have no quotes or backslashes".into(),
+        ));
+    }
+    field.pages = pages;
+    field.suppress = Suppress {
+        author: p::bool(v, "author").unwrap_or(false),
+        year: p::bool(v, "year").unwrap_or(false),
+        title: p::bool(v, "title").unwrap_or(false),
+    };
+    let code = field.instr();
+    let para = s.doc.para_mut(at.story, &at.path)?;
+    if let Some(InlineObject::Field { instr, .. }) = para.object_at_mut(at.off) {
+        *instr = code.clone();
+    }
+    para.touch();
+    refresh_citations(s)?;
+    let result = s
+        .doc
+        .para(at.story, &at.path)
+        .and_then(|p| p.object_at(at.off))
+        .and_then(|o| match o {
+            InlineObject::Field { result, .. } => Some(result.clone()),
+            _ => None,
+        })
+        .unwrap_or_default();
+    Ok(json!({"instr": code, "result": result}))
 }
 
 /// Tags cited in the body, in order of first citation.
@@ -171,13 +379,15 @@ pub(super) fn cited_tags(doc: &Document) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     for path in doc.para_paths(StoryRef::Body) {
-        let Some(p) = doc.para(StoryRef::Body, &path) else { continue };
+        let Some(p) = doc.para(StoryRef::Body, &path) else {
+            continue;
+        };
         for o in &p.objects {
             if let InlineObject::Field { instr, .. } = o
-                && let Some((tag, _)) = citation_field(instr)
-                && seen.insert(tag.to_string())
+                && let Some(field) = citation_field(instr)
+                && seen.insert(field.tag.clone())
             {
-                out.push(tag.to_string());
+                out.push(field.tag);
             }
         }
     }
@@ -185,7 +395,10 @@ pub(super) fn cited_tags(doc: &Document) -> Vec<String> {
 }
 
 fn author_key(src: &Source) -> String {
-    authors(&src.author).first().map(|a| a.0.to_lowercase()).unwrap_or_else(|| src.title.to_lowercase())
+    authors(&src.author)
+        .first()
+        .map(|a| a.0.to_lowercase())
+        .unwrap_or_else(|| src.title.to_lowercase())
 }
 
 /// Indices into `doc.sources` in bibliography order: the cited sources (every source while
@@ -195,14 +408,34 @@ pub(super) fn bib_order(doc: &Document, st: &CiteStyle, lang: Option<String>) ->
     let mut idx: Vec<usize> = if cited.is_empty() {
         (0..doc.sources.len()).collect()
     } else if st.order == Order::Cited {
-        cited.iter().filter_map(|t| doc.sources.iter().position(|x| &x.tag == t)).collect()
+        cited
+            .iter()
+            .filter_map(|t| doc.sources.iter().position(|x| &x.tag == t))
+            .collect()
     } else {
         let cited: std::collections::HashSet<&str> = cited.iter().map(String::as_str).collect();
-        doc.sources.iter().enumerate().filter(|(_, x)| cited.contains(x.tag.as_str())).map(|(i, _)| i).collect()
+        doc.sources
+            .iter()
+            .enumerate()
+            .filter(|(_, x)| cited.contains(x.tag.as_str()))
+            .map(|(i, _)| i)
+            .collect()
     };
     // Sorted in the document's language (Polish authors `Łukasiewicz` before `Mazur`).
     let key = |i: &usize, by_title: bool| {
-        sort_key(&doc.sources.get(*i).map(|x| if by_title { x.title.clone() } else { author_key(x) }).unwrap_or_default(), lang.as_deref())
+        sort_key(
+            &doc.sources
+                .get(*i)
+                .map(|x| {
+                    if by_title {
+                        x.title.clone()
+                    } else {
+                        author_key(x)
+                    }
+                })
+                .unwrap_or_default(),
+            lang.as_deref(),
+        )
     };
     match st.order {
         Order::Author => idx.sort_by_cached_key(|i| key(i, false)),
@@ -214,7 +447,11 @@ pub(super) fn bib_order(doc: &Document, st: &CiteStyle, lang: Option<String>) ->
 
 /// A source's number in a numbered style: its place in the bibliography order.
 fn number_of(doc: &Document, order: &[usize], tag: &str) -> usize {
-    order.iter().position(|&i| doc.sources.get(i).is_some_and(|x| x.tag == tag)).unwrap_or(order.len()).saturating_add(1)
+    order
+        .iter()
+        .position(|&i| doc.sources.get(i).is_some_and(|x| x.tag == tag))
+        .unwrap_or(order.len())
+        .saturating_add(1)
 }
 
 /// Refresh CITATION results and generated lists.
@@ -234,16 +471,19 @@ fn refresh_citations(s: &mut Session) -> Result<(), CmdError> {
     let st = style(&s.bib_style);
     let order = bib_order(&s.doc, st, crate::cmd::default_lang(s));
     for path in s.doc.para_paths(StoryRef::Body) {
-        let Some(p) = s.doc.para(StoryRef::Body, &path) else { continue };
+        let Some(p) = s.doc.para(StoryRef::Body, &path) else {
+            continue;
+        };
         let updates: Vec<(usize, String)> = p
             .objects
             .iter()
             .enumerate()
             .filter_map(|(k, o)| match o {
                 InlineObject::Field { instr, .. } => {
-                    let (tag, pages) = citation_field(instr)?;
-                    let src = s.doc.sources.iter().find(|x| x.tag == tag)?;
-                    Some((k, cite(src, st.name, number_of(&s.doc, &order, tag), pages)))
+                    let field = citation_field(instr)?;
+                    let src = s.doc.sources.iter().find(|x| x.tag == field.tag)?;
+                    let n = number_of(&s.doc, &order, &field.tag);
+                    Some((k, cite(src, st.name, n, &field.pages, field.suppress)))
                 }
                 _ => None,
             })

@@ -1,17 +1,22 @@
 //! Character formatting (Home › Font).
 
+use std::sync::Arc;
+
 use serde_json::{Value, json};
 use ew_doc::eq::{COMBINE_MAX, Combined, EncloseShape, EncloseStyle, Enclosure};
 use ew_doc::props::{Border, CharProps, Highlight, Rgb, TextColor, Underline, VertAlign};
 use ew_doc::resolve::ResolvedChar;
-use ew_doc::{InlineObject, PartKind, Pos, RevisionKind, StoryRef};
+use ew_doc::{InlineObject, PartKind, Pos, RevisionKind, SizeLadder, StoryRef};
 
 use super::sel_result;
 use super::tools::{is_turkic, lower_char, upper_char};
 use crate::{CmdError, CmdResult, CommandSpec, Session, p};
 
 /// Word's font size list.
-pub const SIZES: [f32; 17] = [8.0, 9.0, 10.0, 10.5, 11.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 24.0, 26.0, 28.0, 36.0, 48.0, 72.0];
+pub const SIZES: [f32; 17] = [
+    8.0, 9.0, 10.0, 10.5, 11.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 24.0, 26.0, 28.0, 36.0, 48.0,
+    72.0,
+];
 
 /// Register character-formatting commands, their parameters and keyboard bindings.
 pub fn specs() -> Vec<CommandSpec> {
@@ -174,8 +179,18 @@ fn target(s: &Session) -> Option<(Pos, Pos)> {
     if before.is_some_and(is_w) && after.is_some_and(is_w) {
         let (x, y) = p.word_at(a.off);
         // word_at includes trailing spaces; Word formats just the word.
-        let word_end = p.text.get(x..y).map(|w| x + w.trim_end().len()).unwrap_or(y);
-        return Some((Pos { off: x, ..a.clone() }, Pos { off: word_end, ..a }));
+        let word_end = p
+            .text
+            .get(x..y)
+            .map(|w| x + w.trim_end().len())
+            .unwrap_or(y);
+        return Some((
+            Pos {
+                off: x,
+                ..a.clone()
+            },
+            Pos { off: word_end, ..a },
+        ));
     }
     None
 }
@@ -183,9 +198,21 @@ fn target(s: &Session) -> Option<(Pos, Pos)> {
 /// A text box selected as an object (its frame, not text in it): all its text, which Word's Font
 /// group formats then, instead of the box's anchor in the text around it.
 fn selected_text_box(s: &Session) -> Option<(Pos, Pos)> {
-    let (_, InlineObject::Shape { story: Some(id), .. }) = super::objects::object_selection(s)? else { return None };
+    let (
+        _,
+        InlineObject::Shape {
+            story: Some(id), ..
+        },
+    ) = super::objects::object_selection(s)?
+    else {
+        return None;
+    };
     let story = StoryRef::Part(*id);
-    s.doc.parts.get(id).filter(|p| p.kind == PartKind::TextBox).map(|_| (s.doc.start_of(story), s.doc.end_of(story)))
+    s.doc
+        .parts
+        .get(id)
+        .filter(|p| p.kind == PartKind::TextBox)
+        .map(|_| (s.doc.start_of(story), s.doc.end_of(story)))
 }
 
 /// The non-empty rows of a column selection, if one is active. Of whole cells, every paragraph:
@@ -206,7 +233,11 @@ fn column_rows(s: &Session) -> Option<Vec<(Pos, Pos)>> {
 /// The ranges of a multiple selection that hold text, in document order; `None` for one range, or when every range is empty
 /// (the selection then formats like a caret at the active one).
 fn multi_spans(s: &Session) -> Option<Vec<(Pos, Pos)>> {
-    let spans: Vec<(Pos, Pos)> = s.multi_ranges()?.into_iter().filter(|(a, b)| a != b).collect();
+    let spans: Vec<(Pos, Pos)> = s
+        .multi_ranges()?
+        .into_iter()
+        .filter(|(a, b)| a != b)
+        .collect();
     (!spans.is_empty()).then_some(spans)
 }
 
@@ -216,10 +247,6 @@ pub fn apply(s: &mut Session, f: &dyn Fn(&mut CharProps)) -> CmdResult {
     if let Some(rows) = column_rows(s) {
         for (a, b) in rows {
             s.doc.format_range(&a, &b, f)?;
-            // An empty cell's paragraph only had its mark formatted: lay it out again.
-            if a == b {
-                s.doc.para_mut(a.story, &a.path)?.touch();
-            }
         }
         return sel_result(s);
     }
@@ -282,7 +309,11 @@ pub(crate) fn resolved(s: &Session) -> Vec<ResolvedChar> {
             let Some(span) = selected_text_box(s).or_else(|| target(s)) else {
                 let f = &s.sel.focus;
                 let style = s.doc.para_at(f).and_then(|p| p.props.style.clone());
-                out.push(s.doc.styles.resolve_char(style.as_deref(), &s.typing_props()));
+                out.push(
+                    s.doc
+                        .styles
+                        .resolve_char(style.as_deref(), &s.typing_props()),
+                );
                 return out;
             };
             vec![span]
@@ -290,7 +321,9 @@ pub(crate) fn resolved(s: &Session) -> Vec<ResolvedChar> {
     };
     'spans: for (a, b) in &spans {
         for path in s.doc.paths_between(a, b) {
-            let Some(p) = s.doc.para(a.story, &path) else { continue };
+            let Some(p) = s.doc.para(a.story, &path) else {
+                continue;
+            };
             let from = if path == a.path { a.off } else { 0 };
             let to = if path == b.path { b.off } else { p.len() };
             for (r, c) in p.run_ranges() {
@@ -309,12 +342,21 @@ pub(crate) fn resolved(s: &Session) -> Vec<ResolvedChar> {
         let style = p.and_then(|p| p.props.style.clone());
         // An empty selected text box has only its paragraph mark, which is what gets formatted.
         let empty_box = selected_text_box(s).and(p).map(|p| &p.mark);
-        out.push(s.doc.styles.resolve_char(style.as_deref(), empty_box.unwrap_or(&s.typing_props())));
+        out.push(
+            s.doc
+                .styles
+                .resolve_char(style.as_deref(), empty_box.unwrap_or(&s.typing_props())),
+        );
     }
     out
 }
 
-fn toggle(s: &mut Session, v: &Value, get: fn(&ResolvedChar) -> bool, set: fn(&mut CharProps, bool)) -> CmdResult {
+fn toggle(
+    s: &mut Session,
+    v: &Value,
+    get: fn(&ResolvedChar) -> bool,
+    set: fn(&mut CharProps, bool),
+) -> CmdResult {
     let on = match p::bool(v, "value") {
         Some(b) => b,
         None => !resolved(s).iter().all(get),
@@ -329,7 +371,11 @@ fn underline(s: &mut Session, v: &Value) -> CmdResult {
         (None, Some(_)) => true,
         (None, None) => !resolved(s).iter().all(|r| r.underline != Underline::None),
     };
-    let u = if on { style.unwrap_or(Underline::Single) } else { Underline::None };
+    let u = if on {
+        style.unwrap_or(Underline::Single)
+    } else {
+        Underline::None
+    };
     apply(s, &|c| c.underline = Some(u))
 }
 
@@ -346,7 +392,9 @@ fn font(s: &mut Session, v: &Value) -> CmdResult {
     };
     let (name, east_asia) = (arg("name")?, arg("eastAsia")?);
     if name.is_none() && east_asia.is_none() {
-        return Err(CmdError::Params("`name` or `eastAsia` (string) is required".into()));
+        return Err(CmdError::Params(
+            "`name` or `eastAsia` (string) is required".into(),
+        ));
     }
     // The font applies to Persian/Arabic text in the selection too (its complex-script font). A
     // Chinese, Japanese or Korean font is the East Asian text's font as well (`w:eastAsia`), as in
@@ -386,11 +434,23 @@ fn current_size(s: &Session) -> f32 {
 }
 
 fn step_size(s: &mut Session, dir: i32) -> CmdResult {
+    if s.doc.settings.size_ladder == SizeLadder::PowerPoint {
+        return step_powerpoint(s, dir > 0);
+    }
     let cur = current_size(s);
     let next = if dir > 0 {
-        SIZES.iter().copied().find(|x| *x > cur + 0.01).unwrap_or(((cur / 10.0).floor() + 1.0) * 10.0)
+        SIZES
+            .iter()
+            .copied()
+            .find(|x| *x > cur + 0.01)
+            .unwrap_or(((cur / 10.0).floor() + 1.0) * 10.0)
     } else {
-        SIZES.iter().rev().copied().find(|x| *x < cur - 0.01).unwrap_or(1.0)
+        SIZES
+            .iter()
+            .rev()
+            .copied()
+            .find(|x| *x < cur - 0.01)
+            .unwrap_or(1.0)
     };
     let next = next.clamp(1.0, 1638.0);
     // Each run steps from its own size when the selection mixes sizes.
@@ -398,6 +458,56 @@ fn step_size(s: &mut Session, dir: i32) -> CmdResult {
         c.size = Some(next);
         c.size_cs = Some(next);
     })
+}
+
+/// Grow Font and Shrink Font on PowerPoint's ladder: each run, and the mark of each paragraph selected whole, steps from its own
+/// resolved size; with nothing selected, the caret's formatting does.
+fn step_powerpoint(s: &mut Session, up: bool) -> CmdResult {
+    let styles = Arc::clone(&s.doc.styles);
+    let stepped = |style: Option<&str>, c: &mut CharProps| {
+        let from = f64::from(styles.resolve_char(style, c).size);
+        let to = if up {
+            SizeLadder::powerpoint_up(from)
+        } else {
+            SizeLadder::powerpoint_down(from)
+        };
+        if let Some(to) = to {
+            c.size = Some(to as f32);
+        }
+    };
+    let spans = column_rows(s).or_else(|| multi_spans(s)).or_else(|| {
+        selected_text_box(s)
+            .or_else(|| target(s))
+            .map(|span| vec![span])
+    });
+    let Some(spans) = spans else {
+        let style = s
+            .doc
+            .para_at(&s.sel.focus)
+            .and_then(|p| p.props.style.clone());
+        return apply(s, &|c| stepped(style.as_deref(), c));
+    };
+    for (a, b) in spans {
+        let (a, b) = if a <= b { (a, b) } else { (b, a) };
+        for path in s.doc.paths_between(&a, &b) {
+            let Some(p) = s.doc.para(a.story, &path) else {
+                continue;
+            };
+            let style = p.props.style.clone();
+            let from = Pos {
+                story: a.story,
+                path: path.clone(),
+                off: if path == a.path { a.off } else { 0 },
+            };
+            let to = Pos {
+                off: if path == b.path { b.off } else { p.len() },
+                ..from.clone()
+            };
+            s.doc
+                .format_range(&from, &to, &|c| stepped(style.as_deref(), c))?;
+        }
+    }
+    sel_result(s)
 }
 
 fn nudge_size(s: &mut Session, d: f32) -> CmdResult {
@@ -410,7 +520,8 @@ fn nudge_size(s: &mut Session, d: f32) -> CmdResult {
 
 fn color(s: &mut Session, v: &Value) -> CmdResult {
     let c = p::req_str(v, "color")?;
-    let tc = TextColor::parse(c).ok_or_else(|| CmdError::Params("color must be RRGGBB or auto".into()))?;
+    let tc = TextColor::parse(c)
+        .ok_or_else(|| CmdError::Params("color must be RRGGBB or auto".into()))?;
     apply(s, &|x| x.color = Some(tc))
 }
 
@@ -418,7 +529,9 @@ fn color(s: &mut Session, v: &Value) -> CmdResult {
 /// underline follows the text colour again. The underline style is left as it is.
 fn underline_color(s: &mut Session, v: &Value) -> CmdResult {
     let c = p::req_str(v, "color")?;
-    let rgb = match TextColor::parse(c).ok_or_else(|| CmdError::Params("color must be RRGGBB or auto".into()))? {
+    let rgb = match TextColor::parse(c)
+        .ok_or_else(|| CmdError::Params("color must be RRGGBB or auto".into()))?
+    {
         TextColor::Auto => None,
         TextColor::Rgb(rgb) => Some(rgb),
     };
@@ -428,7 +541,9 @@ fn underline_color(s: &mut Session, v: &Value) -> CmdResult {
 /// Test the entire highlight target without the formatting-state query's run cap.
 /// Resolve one run at a time and stop at the first mismatch, without collecting them.
 fn target_has_highlight(s: &Session, h: Highlight) -> bool {
-    let matches = |style: Option<&str>, props: &CharProps| s.doc.styles.resolve_char(style, props).highlight == h.rgb();
+    let matches = |style: Option<&str>, props: &CharProps| {
+        s.doc.styles.resolve_char(style, props).highlight == h.rgb()
+    };
     let mut seen = false;
     if let Some(rows) = column_rows(s) {
         for (a, b) in rows {
@@ -444,7 +559,9 @@ fn target_has_highlight(s: &Session, h: Highlight) -> bool {
     }
     if let Some((a, b)) = selected_text_box(s).or_else(|| target(s)) {
         for path in s.doc.paths_between(&a, &b) {
-            let Some(p) = s.doc.para(a.story, &path) else { continue };
+            let Some(p) = s.doc.para(a.story, &path) else {
+                continue;
+            };
             let from = if path == a.path { a.off } else { 0 };
             let to = if path == b.path { b.off } else { p.len() };
             // Match format_range: fully selected paragraphs include their mark.
@@ -497,7 +614,9 @@ fn highlight(s: &mut Session, v: &Value) -> CmdResult {
             .copied()
             .find(|h| {
                 h.ooxml().eq_ignore_ascii_case(c)
-                    || h.name().replace(['-', ' ', '%'], "").eq_ignore_ascii_case(&c.replace(['-', ' ', '%'], ""))
+                    || h.name()
+                        .replace(['-', ' ', '%'], "")
+                        .eq_ignore_ascii_case(&c.replace(['-', ' ', '%'], ""))
                     || format!("{h:?}").eq_ignore_ascii_case(c)
             })
             .ok_or_else(|| CmdError::Params(format!("unknown highlight colour `{c}`")))?,
@@ -516,7 +635,11 @@ fn change_case(s: &mut Session, v: &Value) -> CmdResult {
         Some(all) => all,
         None => {
             let (a, b) = s.sel.ordered();
-            if a == b { target(s).unwrap_or((a, b)) } else { (a, b) }
+            if a == b {
+                target(s).unwrap_or((a, b))
+            } else {
+                (a, b)
+            }
         }
     };
     if a == b {
@@ -534,15 +657,24 @@ fn change_case(s: &mut Session, v: &Value) -> CmdResult {
             let p = s.doc.para(a.story, path)?;
             let from = if *path == a.path { a.off } else { 0 };
             let to = if *path == b.path { b.off } else { p.len() };
-            Some(live_chars(p, from, to).into_iter().map(|(_, c)| c).collect::<String>())
+            Some(
+                live_chars(p, from, to)
+                    .into_iter()
+                    .map(|(_, c)| c)
+                    .collect::<String>(),
+            )
         })
         .collect::<Vec<_>>()
         .join("\n");
-    let mode = p::str(v, "mode").map(str::to_string).unwrap_or_else(|| next_case(&text).into());
+    let mode = p::str(v, "mode")
+        .map(str::to_string)
+        .unwrap_or_else(|| next_case(&text).into());
     for path in s.doc.paths_between(&a, &b) {
         // Changed stretches of one run each: (start, end, replacement), in text order.
         let groups = {
-            let Some(p) = s.doc.para(a.story, &path) else { continue };
+            let Some(p) = s.doc.para(a.story, &path) else {
+                continue;
+            };
             let from = if path == a.path { a.off } else { 0 };
             let to = if path == b.path { b.off } else { p.len() };
             let chars = live_chars(p, from, to);
@@ -552,7 +684,11 @@ fn change_case(s: &mut Session, v: &Value) -> CmdResult {
             let turkic: Vec<bool> = chars
                 .iter()
                 .map(|(off, _)| {
-                    let lang = s.doc.styles.resolve_char(p.props.style.as_deref(), p.props_of_char(*off)).lang;
+                    let lang = s
+                        .doc
+                        .styles
+                        .resolve_char(p.props.style.as_deref(), p.props_of_char(*off))
+                        .lang;
                     is_turkic(lang.as_deref().or(s.editing_lang.as_deref()))
                 })
                 .collect();
@@ -567,18 +703,30 @@ fn change_case(s: &mut Session, v: &Value) -> CmdResult {
         // deleted isn't in the stretches.
         let tracked = s.doc.settings.track_changes;
         let kinds: Vec<Tracked> = {
-            let Some(p) = s.doc.para(a.story, &path) else { continue };
+            let Some(p) = s.doc.para(a.story, &path) else {
+                continue;
+            };
             groups
                 .iter()
                 .map(|(start, _, _)| {
                     let c = p.props_of_char(*start);
-                    let own = c.ins.and_then(|i| s.doc.revisions.get(i as usize)).is_some_and(|rv| rv.author == s.author);
-                    if tracked && !own { Tracked::Replace } else { Tracked::No }
+                    let own = c
+                        .ins
+                        .and_then(|i| s.doc.revisions.get(&i))
+                        .is_some_and(|rv| rv.author == s.author);
+                    if tracked && !own {
+                        Tracked::Replace
+                    } else {
+                        Tracked::No
+                    }
                 })
                 .collect()
         };
         let revs = if kinds.contains(&Tracked::Replace) {
-            Some((super::new_revision(s, RevisionKind::Delete), super::new_revision(s, RevisionKind::Insert)))
+            Some((
+                super::new_revision(s, RevisionKind::Delete),
+                super::new_revision(s, RevisionKind::Insert),
+            ))
         } else {
             None
         };
@@ -648,7 +796,11 @@ fn live_chars(p: &ew_doc::Paragraph, from: usize, to: usize) -> Vec<(usize, char
 /// Group the characters `chars` (offsets in `p`) whose converted form `conv` differs into
 /// stretches of adjacent characters that stay inside one run: `(start, end, replacement)`, in
 /// text order.
-fn case_groups(p: &ew_doc::Paragraph, chars: &[(usize, char)], conv: &[String]) -> Vec<(usize, usize, String)> {
+fn case_groups(
+    p: &ew_doc::Paragraph,
+    chars: &[(usize, char)],
+    conv: &[String],
+) -> Vec<(usize, usize, String)> {
     let runs: Vec<std::ops::Range<usize>> = p.run_ranges().map(|(r, _)| r).collect();
     let run_of = |off: usize| runs.iter().position(|r| r.contains(&off));
     let mut out: Vec<(usize, usize, String, Option<usize>)> = Vec::new();
@@ -676,7 +828,9 @@ fn map_offset(spans: &[(usize, usize, usize)], off: usize) -> usize {
     let mut out = off;
     for &(start, end, new_len) in spans {
         if end <= off {
-            out = out.saturating_sub(end.saturating_sub(start)).saturating_add(new_len);
+            out = out
+                .saturating_sub(end.saturating_sub(start))
+                .saturating_add(new_len);
         } else if start < off {
             out = out.saturating_sub(off - start).saturating_add(new_len);
         }
@@ -688,7 +842,10 @@ fn map_offset(spans: &[(usize, usize, usize)], off: usize) -> usize {
 /// lowercase becomes Capitalize Each Word, or Sentence case when it holds a sentence end; all capitals become lowercase; anything
 /// else (a capital first, mixed case) becomes UPPERCASE.
 fn next_case(text: &str) -> &'static str {
-    let (lower, upper) = (text.chars().any(char::is_lowercase), text.chars().any(char::is_uppercase));
+    let (lower, upper) = (
+        text.chars().any(char::is_lowercase),
+        text.chars().any(char::is_uppercase),
+    );
     match (lower, upper) {
         (false, true) => "lower",
         (true, false) if text.contains(['.', '!', '?']) => "sentence",
@@ -702,7 +859,7 @@ fn next_case(text: &str) -> &'static str {
 fn full_width(c: char) -> char {
     match c {
         ' ' => '\u{3000}',
-        '!'..='~' => char::from_u32(c as u32 + 0xFEE0).unwrap_or(c),
+        '!'..='~' => char::from_u32(c as u32 + 0xfee0).unwrap_or(c),
         _ => c,
     }
 }
@@ -710,7 +867,7 @@ fn full_width(c: char) -> char {
 fn half_width(c: char) -> char {
     match c {
         '\u{3000}' => ' ',
-        '\u{FF01}'..='\u{FF5E}' => char::from_u32(c as u32 - 0xFEE0).unwrap_or(c),
+        '\u{FF01}'..='\u{FF5E}' => char::from_u32(c as u32 - 0xfee0).unwrap_or(c),
         _ => c,
     }
 }
@@ -721,7 +878,13 @@ fn convert(src: &str, mode: &str, para_start: bool) -> String {
     convert_chars(src, mode, para_start, &turkic).concat()
 }
 
-fn convert_title_char(c: char, i: usize, up: &mut bool, upper: impl Fn(char) -> String, lower: impl Fn(usize, char) -> String) -> String {
+fn convert_title_char(
+    c: char,
+    i: usize,
+    up: &mut bool,
+    upper: impl Fn(char) -> String,
+    lower: impl Fn(usize, char) -> String,
+) -> String {
     let n = if *up && c.is_alphabetic() {
         *up = false;
         upper(c)
@@ -749,7 +912,9 @@ fn convert_sentence_char(
         lower(i, c)
     };
     let is_decimal = c == '.'
-        && i.checked_sub(1).and_then(|j| chars.get(j)).is_some_and(char::is_ascii_digit)
+        && i.checked_sub(1)
+            .and_then(|j| chars.get(j))
+            .is_some_and(char::is_ascii_digit)
         && chars.get(i + 1).is_some_and(char::is_ascii_digit);
     if matches!(c, '!' | '?') || (c == '.' && !is_decimal) {
         *up = true;
@@ -764,7 +929,10 @@ fn convert_chars(src: &str, mode: &str, para_start: bool, turkic: &[bool]) -> Ve
     let chars: Vec<char> = src.chars().collect();
     // Greek capital sigma lowers to the final form at the end of a word (as `str::to_lowercase`).
     let lower = |i: usize, c: char| -> String {
-        let prev = i.checked_sub(1).and_then(|j| chars.get(j)).is_some_and(|p| p.is_alphabetic());
+        let prev = i
+            .checked_sub(1)
+            .and_then(|j| chars.get(j))
+            .is_some_and(|p| p.is_alphabetic());
         let next = chars.get(i + 1).is_some_and(|n| n.is_alphabetic());
         if c == 'Σ' && prev && !next {
             "ς".to_string()
@@ -816,7 +984,8 @@ fn clear(s: &mut Session, _: &Value) -> CmdResult {
         None => {
             s.pending = Some(CharProps::default());
             let f = s.sel.focus.clone();
-            s.doc.format_paragraphs(&f, &f, &|p| *p = Default::default())?;
+            s.doc
+                .format_paragraphs(&f, &f, &|p| *p = Default::default())?;
         }
     }
     sel_result(s)
@@ -825,7 +994,12 @@ fn clear(s: &mut Session, _: &Value) -> CmdResult {
 /// Remove direct character formatting, keeping the paragraph and any character style.
 fn reset_char(s: &mut Session, _: &Value) -> CmdResult {
     match selected_text_box(s).or_else(|| target(s)) {
-        Some((a, b)) => s.doc.format_range(&a, &b, &|c| *c = CharProps { style: c.style.clone(), ..c.cleared() })?,
+        Some((a, b)) => s.doc.format_range(&a, &b, &|c| {
+            *c = CharProps {
+                style: c.style.clone(),
+                ..c.cleared()
+            }
+        })?,
         None => s.pending = Some(CharProps::default()),
     }
     sel_result(s)
@@ -839,7 +1013,9 @@ fn char_style(s: &mut Session, v: &Value) -> CmdResult {
 }
 
 fn set(s: &mut Session, v: &Value) -> CmdResult {
-    let mut props: CharProps = serde_json::from_value(v.get("props").cloned().unwrap_or(Value::Null)).map_err(|e| CmdError::Params(e.to_string()))?;
+    let mut props: CharProps =
+        serde_json::from_value(v.get("props").cloned().unwrap_or(Value::Null))
+            .map_err(|e| CmdError::Params(e.to_string()))?;
     // The font dialog and callers supplying one value format both scripts. Explicit
     // complex-script values still take precedence; importing a DOCX never uses this command.
     props.size_cs = props.size_cs.or(props.size);
@@ -855,12 +1031,25 @@ pub fn state(s: &Session) -> Value {
     let same = |f: &dyn Fn(&ResolvedChar) -> Value| -> Value {
         let Some(r) = &first else { return Value::Null };
         let v0 = f(r);
-        if all.iter().all(|r| f(r) == v0) { v0 } else { Value::Null }
+        if all.iter().all(|r| f(r) == v0) {
+            v0
+        } else {
+            Value::Null
+        }
     };
     // A selected text box shows its own (first) paragraph's style, like its text's formatting.
     let at = selected_text_box(s).map_or_else(|| s.sel.focus.clone(), |(a, _)| a);
-    let style = s.doc.para_at(&at).and_then(|p| p.props.style.clone()).unwrap_or_else(|| "Normal".into());
-    let style_name = s.doc.styles.get(&style).map(|st| st.name.clone()).unwrap_or(style.clone());
+    let style = s
+        .doc
+        .para_at(&at)
+        .and_then(|p| p.props.style.clone())
+        .unwrap_or_else(|| "Normal".into());
+    let style_name = s
+        .doc
+        .styles
+        .get(&style)
+        .map(|st| st.name.clone())
+        .unwrap_or(style.clone());
     // The toggles some of the selection has and some not: the Font dialog shows them mixed, where the ribbon's booleans above
     // show them off.
     type Toggle = (&'static str, fn(&ResolvedChar) -> bool);
@@ -935,9 +1124,24 @@ pub fn state(s: &Session) -> Value {
         m.insert("numForm".into(), same(&|r| json!(r.num_form)));
         m.insert("numSpacing".into(), same(&|r| json!(r.num_spacing)));
         m.insert("stylisticSet".into(), same(&|r| json!(r.stylistic_set)));
-        m.insert("contextualAlternates".into(), same(&|r| json!(r.contextual_alternates)));
-        m.insert("eastAsianLayout".into(), same(&|r| json!(r.east_asian_layout)));
+        m.insert(
+            "contextualAlternates".into(),
+            same(&|r| json!(r.contextual_alternates)),
+        );
+        m.insert(
+            "eastAsianLayout".into(),
+            same(&|r| json!(r.east_asian_layout)),
+        );
         m.insert("fitText".into(), same(&|r| json!(r.fit_text)));
+        // Whether every character draws a shadow of its text effects, whatever else its effects hold.
+        m.insert(
+            "textShadow".into(),
+            json!(all.iter().all(|r| {
+                r.text_effects
+                    .as_ref()
+                    .is_some_and(|fx| fx.shadow.is_some())
+            })),
+        );
     }
     out
 }
@@ -960,16 +1164,26 @@ pub fn enclose_target(s: &Session) -> Result<EncloseTarget, CmdError> {
     use ew_doc::para::OBJ;
     let (a, b) = s.sel.ordered();
     if a.story != b.story || a.path != b.path {
-        return Err(CmdError::Failed("select characters within one paragraph".into()));
+        return Err(CmdError::Failed(
+            "select characters within one paragraph".into(),
+        ));
     }
-    let para = s.doc.para_at(&a).ok_or_else(|| CmdError::Failed("no paragraph at the selection".into()))?;
+    let para = s
+        .doc
+        .para_at(&a)
+        .ok_or_else(|| CmdError::Failed("no paragraph at the selection".into()))?;
     let enclosed = |off: usize| -> Option<EncloseTarget> {
-        let Some(ew_doc::InlineObject::Field { instr, .. }) = para.object_at(off) else { return None };
+        let Some(ew_doc::InlineObject::Field { instr, .. }) = para.object_at(off) else {
+            return None;
+        };
         let e = Enclosure::parse(instr)?;
         let end = off + OBJ.len_utf8();
         Some(EncloseTarget {
             from: Pos { off, ..a.clone() },
-            to: Pos { off: end, ..a.clone() },
+            to: Pos {
+                off: end,
+                ..a.clone()
+            },
             text: e.text.clone(),
             props: para.props_at(end).clone(),
             current: Some(e),
@@ -977,40 +1191,68 @@ pub fn enclose_target(s: &Session) -> Result<EncloseTarget, CmdError> {
     };
     if a.off == b.off {
         // A caret just after (or before) enclosed characters.
-        let before = para.text.get(..a.off).and_then(|t| t.chars().next_back()).filter(|c| *c == OBJ).map(|c| a.off - c.len_utf8());
-        return before.and_then(enclosed).or_else(|| enclosed(a.off)).ok_or_else(|| CmdError::Failed("select the characters to enclose".into()));
+        let before = para
+            .text
+            .get(..a.off)
+            .and_then(|t| t.chars().next_back())
+            .filter(|c| *c == OBJ)
+            .map(|c| a.off - c.len_utf8());
+        return before
+            .and_then(enclosed)
+            .or_else(|| enclosed(a.off))
+            .ok_or_else(|| CmdError::Failed("select the characters to enclose".into()));
     }
-    let text = para.text.get(a.off..b.off).ok_or_else(|| CmdError::Failed("bad selection".into()))?;
+    let text = para
+        .text
+        .get(a.off..b.off)
+        .ok_or_else(|| CmdError::Failed("bad selection".into()))?;
     if text == OBJ.to_string()
         && let Some(t) = enclosed(a.off)
     {
         return Ok(t);
     }
     if !ew_doc::eq::fits_enclosure(text) {
-        return Err(CmdError::Failed("select one full-width character or up to two half-width characters".into()));
+        return Err(CmdError::Failed(
+            "select one full-width character or up to two half-width characters".into(),
+        ));
     }
     let first = text.chars().next().map(char::len_utf8).unwrap_or(0);
-    Ok(EncloseTarget { from: a.clone(), to: b, text: text.to_string(), props: para.props_at(a.off + first).clone(), current: None })
+    Ok(EncloseTarget {
+        from: a.clone(),
+        to: b,
+        text: text.to_string(),
+        props: para.props_at(a.off + first).clone(),
+        current: None,
+    })
 }
 
 /// Home › Font › Enclose Characters: put the selected character(s) in a circle, square, triangle
 /// or diamond (an `EQ \o` field, see [`ew_doc::eq`]), or (`shape: null`) take them out.
 fn enclose(s: &mut Session, v: &Value) -> CmdResult {
     let shape = match v.get("shape") {
-        None => return Err(CmdError::Params("`shape` is required: circle, square, triangle, diamond, or null to remove".into())),
-        Some(Value::Null) => None,
-        Some(x) => {
-            Some(x.as_str().and_then(EncloseShape::parse).ok_or_else(|| CmdError::Params("shape: circle|square|triangle|diamond|null".into()))?)
+        None => {
+            return Err(CmdError::Params(
+                "`shape` is required: circle, square, triangle, diamond, or null to remove".into(),
+            ));
         }
+        Some(Value::Null) => None,
+        Some(x) => Some(x.as_str().and_then(EncloseShape::parse).ok_or_else(|| {
+            CmdError::Params("shape: circle|square|triangle|diamond|null".into())
+        })?),
     };
     let style = match p::str(v, "style") {
-        Some(x) => Some(EncloseStyle::parse(x).ok_or_else(|| CmdError::Params("style: shrink|enlarge".into()))?),
+        Some(x) => Some(
+            EncloseStyle::parse(x)
+                .ok_or_else(|| CmdError::Params("style: shrink|enlarge".into()))?,
+        ),
         None => None,
     };
     // Text typed in the dialog replaces the selection's (or goes in at the caret).
     let given = match p::str(v, "text") {
         Some(t) if shape.is_some() && !ew_doc::eq::fits_enclosure(t) => {
-            return Err(CmdError::Params("text: one full-width character or up to two half-width characters".into()));
+            return Err(CmdError::Params(
+                "text: one full-width character or up to two half-width characters".into(),
+            ));
         }
         Some(t) if shape.is_some() => Some(t.to_string()),
         _ => None,
@@ -1020,19 +1262,36 @@ fn enclose(s: &mut Session, v: &Value) -> CmdResult {
         (Ok(t), Some(text)) => EncloseTarget { text, ..t },
         (Err(_), Some(text)) if s.sel.anchor == s.sel.focus => {
             let at = s.sel.focus.clone();
-            EncloseTarget { from: at.clone(), to: at, text, props: s.typing_props(), current: None }
+            EncloseTarget {
+                from: at.clone(),
+                to: at,
+                text,
+                props: s.typing_props(),
+                current: None,
+            }
         }
         (Err(e), _) => return Err(e),
     };
     if shape.is_none() && t.current.is_none() {
-        return Err(CmdError::Failed("no enclosed characters at the selection".into()));
+        return Err(CmdError::Failed(
+            "no enclosed characters at the selection".into(),
+        ));
     }
-    s.sel = crate::Selection { anchor: t.from.clone(), focus: t.to.clone() };
+    s.sel = crate::Selection {
+        anchor: t.from.clone(),
+        focus: t.to.clone(),
+    };
     let at = super::delete_selection(s)?;
     let end = match shape {
         Some(shape) => {
-            let style = style.or(t.current.as_ref().map(|e| e.style)).unwrap_or_default();
-            let e = Enclosure { shape, style, text: t.text.clone() };
+            let style = style
+                .or(t.current.as_ref().map(|e| e.style))
+                .unwrap_or_default();
+            let e = Enclosure {
+                shape,
+                style,
+                text: t.text.clone(),
+            };
             let obj = ew_doc::InlineObject::Field {
                 instr: e.instr(),
                 result: t.text,
@@ -1045,7 +1304,10 @@ fn enclose(s: &mut Session, v: &Value) -> CmdResult {
         }
         None => s.doc.insert_text(&at, &t.text, &t.props)?,
     };
-    s.sel = crate::Selection { anchor: at, focus: end };
+    s.sel = crate::Selection {
+        anchor: at,
+        focus: end,
+    };
     sel_result(s)
 }
 
@@ -1059,24 +1321,52 @@ fn combined_at(s: &Session) -> Option<(Pos, Combined, CharProps)> {
     }
     let para = s.doc.para_at(&a)?;
     let at = |off: usize| match para.object_at(off) {
-        Some(InlineObject::Field { instr, .. }) => Combined::parse(instr).map(|c| (Pos { off, ..a.clone() }, c, para.props_at(off + OBJ.len_utf8()).clone())),
+        Some(InlineObject::Field { instr, .. }) => Combined::parse(instr).map(|c| {
+            (
+                Pos { off, ..a.clone() },
+                c,
+                para.props_at(off + OBJ.len_utf8()).clone(),
+            )
+        }),
         _ => None,
     };
-    let before = para.text.get(..a.off).and_then(|t| t.chars().next_back()).filter(|c| *c == OBJ).map(|c| a.off - c.len_utf8());
-    at(a.off).or_else(|| if a.off == b.off { before.and_then(at) } else { None })
+    let before = para
+        .text
+        .get(..a.off)
+        .and_then(|t| t.chars().next_back())
+        .filter(|c| *c == OBJ)
+        .map(|c| a.off - c.len_utf8());
+    at(a.off).or_else(|| {
+        if a.off == b.off {
+            before.and_then(at)
+        } else {
+            None
+        }
+    })
 }
 
 /// The selection's text Combine Characters takes (its first six characters in one paragraph, inline objects and control
 /// characters skipped), the byte ranges those characters fill, and that text's formatting. One walk finds both, so what is
 /// combined is exactly what is taken out: the objects, tabs and breaks between the characters stay.
-fn combine_source(s: &Session) -> Result<(Pos, Vec<std::ops::Range<usize>>, String, CharProps), CmdError> {
+fn combine_source(
+    s: &Session,
+) -> Result<(Pos, Vec<std::ops::Range<usize>>, String, CharProps), CmdError> {
     use ew_doc::para::OBJ;
     let (a, b) = s.sel.ordered();
     if a.story != b.story || a.path != b.path || a.off == b.off {
-        return Err(CmdError::Failed("select up to six characters within one paragraph".into()));
+        return Err(CmdError::Failed(
+            "select up to six characters within one paragraph".into(),
+        ));
     }
-    let para = s.doc.para_at(&a).ok_or_else(|| CmdError::Failed("no paragraph at the selection".into()))?;
-    let taken: Vec<(usize, char)> = para.text.get(a.off..b.off).unwrap_or("").char_indices()
+    let para = s
+        .doc
+        .para_at(&a)
+        .ok_or_else(|| CmdError::Failed("no paragraph at the selection".into()))?;
+    let taken: Vec<(usize, char)> = para
+        .text
+        .get(a.off..b.off)
+        .unwrap_or("")
+        .char_indices()
         .filter(|(_, c)| *c != OBJ && !c.is_control())
         .take(COMBINE_MAX)
         .map(|(i, c)| (a.off + i, c))
@@ -1089,13 +1379,28 @@ fn combine_source(s: &Session) -> Result<(Pos, Vec<std::ops::Range<usize>>, Stri
         }
     }
     let first = taken.first().map_or(a.off, |(i, _)| *i);
-    Ok((Pos { off: first, ..a }, cut, taken.iter().map(|(_, c)| c).collect(), para.props_of_char(first).clone()))
+    Ok((
+        Pos { off: first, ..a },
+        cut,
+        taken.iter().map(|(_, c)| c).collect(),
+        para.props_of_char(first).clone(),
+    ))
 }
 
 /// The size of text with `props` in the paragraph at `at`, points.
 fn text_size(s: &Session, at: &Pos, props: &CharProps) -> f32 {
     let style = s.doc.para_at(at).and_then(|p| p.props.style.clone());
-    s.doc.styles.resolve_char(style.as_deref(), &CharProps { size: None, scale: None, ..props.clone() }).size
+    s.doc
+        .styles
+        .resolve_char(
+            style.as_deref(),
+            &CharProps {
+                size: None,
+                scale: None,
+                ..props.clone()
+            },
+        )
+        .size
 }
 
 /// The dialog's view of Combine Characters at the selection: the field there (its text, font and size) or the selection's
@@ -1119,27 +1424,63 @@ fn combine_state(s: &Session) -> Value {
 /// back into its text.
 fn combine(s: &mut Session, v: &Value) -> CmdResult {
     if p::bool(v, "remove") == Some(true) {
-        let (at, c, props) = combined_at(s).ok_or_else(|| CmdError::Failed("no combined characters at the selection".into()))?;
-        let end = Pos { off: at.off + ew_doc::para::OBJ.len_utf8(), ..at.clone() };
-        s.sel = crate::Selection { anchor: at, focus: end };
+        let (at, c, props) = combined_at(s)
+            .ok_or_else(|| CmdError::Failed("no combined characters at the selection".into()))?;
+        let end = Pos {
+            off: at.off + ew_doc::para::OBJ.len_utf8(),
+            ..at.clone()
+        };
+        s.sel = crate::Selection {
+            anchor: at,
+            focus: end,
+        };
         let at = super::delete_selection(s)?;
-        let end = s.doc.insert_text(&at, &format!("{}{}", c.top, c.bottom), &CharProps { size: None, size_cs: None, scale: None, ..props })?;
-        s.sel = crate::Selection { anchor: at, focus: end };
+        let end = s.doc.insert_text(
+            &at,
+            &format!("{}{}", c.top, c.bottom),
+            &CharProps {
+                size: None,
+                size_cs: None,
+                scale: None,
+                ..props
+            },
+        )?;
+        s.sel = crate::Selection {
+            anchor: at,
+            focus: end,
+        };
         return sel_result(s);
     }
     let (from, cut, text, mut props) = match combined_at(s) {
         Some((at, c, props)) => {
-            let cut = vec![at.off..at.off + ew_doc::para::OBJ.len_utf8()];
-            (at, cut, format!("{}{}", c.top, c.bottom), CharProps { size: None, size_cs: None, scale: None, ..props })
+            let cut = std::iter::once(at.off..at.off + ew_doc::para::OBJ.len_utf8()).collect();
+            (
+                at,
+                cut,
+                format!("{}{}", c.top, c.bottom),
+                CharProps {
+                    size: None,
+                    size_cs: None,
+                    scale: None,
+                    ..props
+                },
+            )
         }
         None => combine_source(s)?,
     };
-    let text: String = p::str(v, "text").map_or(text, str::to_string).chars().filter(|c| !c.is_control()).take(COMBINE_MAX).collect();
+    let text: String = p::str(v, "text")
+        .map_or(text, str::to_string)
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(COMBINE_MAX)
+        .collect();
     if text.is_empty() {
         return Err(CmdError::Params("text: up to six characters".into()));
     }
     let base = text_size(s, &from, &props);
-    let size = p::f32(v, "size").filter(|z| z.is_finite()).map_or(((base / 2.0) * 2.0).round() / 2.0, |z| z.clamp(1.0, 1638.0));
+    let size = p::f32(v, "size")
+        .filter(|z| z.is_finite())
+        .map_or(((base / 2.0) * 2.0).round() / 2.0, |z| z.clamp(1.0, 1638.0));
     if let Some(f) = p::str(v, "font").map(str::trim).filter(|f| !f.is_empty()) {
         (props.font, props.font_ea) = (Some(f.to_string()), Some(f.to_string()));
     }
@@ -1148,12 +1489,31 @@ fn combine(s: &mut Session, v: &Value) -> CmdResult {
     // The characters go last first, so the earlier ranges stay where they were; the field takes the first one's place.
     let mut at = from.clone();
     for r in cut.iter().rev() {
-        s.sel = crate::Selection { anchor: Pos { off: r.start, ..from.clone() }, focus: Pos { off: r.end, ..from.clone() } };
+        s.sel = crate::Selection {
+            anchor: Pos {
+                off: r.start,
+                ..from.clone()
+            },
+            focus: Pos {
+                off: r.end,
+                ..from.clone()
+            },
+        };
         at = super::delete_selection(s)?;
     }
-    let obj = InlineObject::Field { instr: c.instr(), result: format!("{}{}", c.top, c.bottom), locked: false, dirty: false, code: false, form: String::new() };
+    let obj = InlineObject::Field {
+        instr: c.instr(),
+        result: format!("{}{}", c.top, c.bottom),
+        locked: false,
+        dirty: false,
+        code: false,
+        form: String::new(),
+    };
     let end = s.doc.insert_object(&at, obj, &props)?;
-    s.sel = crate::Selection { anchor: at, focus: end };
+    s.sel = crate::Selection {
+        anchor: at,
+        focus: end,
+    };
     sel_result(s)
 }
 
@@ -1163,7 +1523,10 @@ mod tests {
 
     #[test]
     fn case_conversions() {
-        assert_eq!(convert("hello world. again", "sentence", true), "Hello world. Again");
+        assert_eq!(
+            convert("hello world. again", "sentence", true),
+            "Hello world. Again"
+        );
         assert_eq!(convert("hello WORLD", "title", true), "Hello World");
         assert_eq!(convert("Hello", "toggle", true), "hELLO");
         assert_eq!(convert("straße", "upper", true), "STRASSE");
@@ -1190,8 +1553,10 @@ mod tests {
         let mut s = Session::new(ew_doc::Document::new());
         s.run("text.insert", &json!({"text": "word"})).unwrap();
         s.run("select.all", &json!({})).unwrap();
-        s.run("format.underline", &json!({"style": "dotted"})).unwrap();
-        s.run("format.highlight", &json!({"color": "brightGreen"})).unwrap();
+        s.run("format.underline", &json!({"style": "dotted"}))
+            .unwrap();
+        s.run("format.highlight", &json!({"color": "brightGreen"}))
+            .unwrap();
         s.run("format.doubleStrikethrough", &json!({})).unwrap();
         s.run("format.scale", &json!({"percent": 150})).unwrap();
         let f = s.run("format.state", &json!({})).unwrap();
@@ -1200,7 +1565,11 @@ mod tests {
         assert_eq!(f["doubleStrike"], true, "{f}");
         assert_eq!(f["scale"], 150.0, "{f}");
         // The ribbon reads it through state(): its value is the same object.
-        let read = s.registry.get("format.state").and_then(|c| c.state).unwrap();
+        let read = s
+            .registry
+            .get("format.state")
+            .and_then(|c| c.state)
+            .unwrap();
         assert_eq!(read(&s).1, f);
         assert_eq!(f["mixed"], json!([]), "{f}");
         // Bold on part of the selection is mixed for the Font dialog and off for the ribbon.
@@ -1212,8 +1581,12 @@ mod tests {
         assert_eq!(m["bold"], false, "{m}");
         assert_eq!(m["mixed"], json!(["bold"]), "{m}");
         // White is one of Word's 16 highlight colours (the survey listed it as missing).
-        s.run("format.highlight", &json!({"color": "white"})).unwrap();
-        assert_eq!(s.run("format.state", &json!({})).unwrap()["highlightName"], "white");
+        s.run("format.highlight", &json!({"color": "white"}))
+            .unwrap();
+        assert_eq!(
+            s.run("format.state", &json!({})).unwrap()["highlightName"],
+            "white"
+        );
     }
 
     #[test]
@@ -1221,13 +1594,15 @@ mod tests {
         use crate::Session;
         use serde_json::json;
         let mut s = Session::new(ew_doc::Document::new());
-        s.run("document.setText", &json!({"text": "ab\ncd"})).unwrap();
+        s.run("document.setText", &json!({"text": "ab\ncd"}))
+            .unwrap();
         s.run("caret.docStart", &json!({})).unwrap();
         s.run("para.alignCenter", &json!({})).unwrap();
         s.run("edit.formatPainter", &json!({})).unwrap();
         // A drag from the second paragraph's start that stops before its mark: character formatting only (Word).
         let at = |off: usize| json!({"block": 1, "off": off});
-        s.run("select.range", &json!({"anchor": at(0), "focus": at(1)})).unwrap();
+        s.run("select.range", &json!({"anchor": at(0), "focus": at(1)}))
+            .unwrap();
         s.run("edit.pasteFormat", &json!({})).unwrap();
         assert_ne!(s.run("para.state", &json!({})).unwrap()["align"], "center");
     }
@@ -1235,8 +1610,14 @@ mod tests {
     #[test]
     fn sentence_case_ignores_decimal_points() {
         // #3485: A period between two digits is a decimal point, not a sentence boundary.
-        assert_eq!(convert("one 3.14 apples and two 2.5 pears.", "sentence", true), "One 3.14 apples and two 2.5 pears.");
-        assert_eq!(convert("pi is 3.14. next sentence.", "sentence", true), "Pi is 3.14. Next sentence.");
+        assert_eq!(
+            convert("one 3.14 apples and two 2.5 pears.", "sentence", true),
+            "One 3.14 apples and two 2.5 pears."
+        );
+        assert_eq!(
+            convert("pi is 3.14. next sentence.", "sentence", true),
+            "Pi is 3.14. Next sentence."
+        );
     }
 }
 
@@ -1251,7 +1632,8 @@ mod combine_tests {
     fn field(doc: &Document) -> Option<(Combined, Option<f32>, Option<f32>)> {
         let p = doc.body.first()?.as_para()?;
         p.objects_with_offsets().find_map(|(off, o)| match o {
-            InlineObject::Field { instr, .. } => Combined::parse(instr).map(|c| (c, p.props_at(off + 3).size, p.props_at(off + 3).scale)),
+            InlineObject::Field { instr, .. } => Combined::parse(instr)
+                .map(|c| (c, p.props_at(off + 3).size, p.props_at(off + 3).scale)),
             _ => None,
         })
     }
@@ -1261,21 +1643,45 @@ mod combine_tests {
     #[test]
     fn combine_characters_makes_words_field_and_takes_it_off() {
         let mut s = Session::new(Document::from_text("x ABCDEFGH y"));
-        s.sel = Selection { anchor: Pos::body(0, 2), focus: Pos::body(0, 10) };
+        s.sel = Selection {
+            anchor: Pos::body(0, 2),
+            focus: Pos::body(0, 10),
+        };
         let st = s.run("format.combineState", &json!({})).unwrap();
-        assert_eq!((st["current"].as_bool(), st["text"].as_str()), (Some(false), Some("ABCDEF")));
+        assert_eq!(
+            (st["current"].as_bool(), st["text"].as_str()),
+            (Some(false), Some("ABCDEF"))
+        );
         s.run("format.combineCharacters", &json!({})).unwrap();
         let (c, size, scale) = field(&s.doc).expect("a combined field");
-        assert_eq!((c.top.as_str(), c.bottom.as_str(), c.up, c.down), ("ABC", "DEF", 6.0, 2.0));
+        assert_eq!(
+            (c.top.as_str(), c.bottom.as_str(), c.up, c.down),
+            ("ABC", "DEF", 6.0, 2.0)
+        );
         assert_eq!((size, scale), (Some(6.0), Some(66.0)));
-        assert_eq!(s.doc.body[0].as_para().unwrap().plain_text(), "x ABCDEFGH y", "the rest of the selection stays");
+        assert_eq!(
+            s.doc.body[0].as_para().unwrap().plain_text(),
+            "x ABCDEFGH y",
+            "the rest of the selection stays"
+        );
         let back = ew_docx::read(&ew_docx::write(&s.doc).unwrap()).unwrap();
         assert_eq!(field(&back), field(&s.doc), "read back from .docx");
         let st = s.run("format.combineState", &json!({})).unwrap();
-        assert_eq!((st["current"].as_bool(), st["text"].as_str(), st["size"].as_f64()), (Some(true), Some("ABCDEF"), Some(6.0)));
-        s.run("format.combineCharacters", &json!({"remove": true})).unwrap();
+        assert_eq!(
+            (
+                st["current"].as_bool(),
+                st["text"].as_str(),
+                st["size"].as_f64()
+            ),
+            (Some(true), Some("ABCDEF"), Some(6.0))
+        );
+        s.run("format.combineCharacters", &json!({"remove": true}))
+            .unwrap();
         assert!(field(&s.doc).is_none());
-        assert_eq!(s.doc.body[0].as_para().unwrap().plain_text(), "x ABCDEFGH y");
+        assert_eq!(
+            s.doc.body[0].as_para().unwrap().plain_text(),
+            "x ABCDEFGH y"
+        );
     }
 
     /// engine-fixes-edit: a selection holding an inline object and a tab combines its first six characters and takes out
@@ -1284,17 +1690,39 @@ mod combine_tests {
     fn combine_characters_takes_out_only_the_characters_it_combines() {
         let mut doc = Document::from_text("x AB\tCDEFGH y");
         let mut p = doc.body[0].as_para().unwrap().clone();
-        p.insert_object(3, InlineObject::BookmarkStart { name: "kept".into() }, &Default::default()).unwrap();
+        p.insert_object(
+            3,
+            InlineObject::BookmarkStart {
+                name: "kept".into(),
+            },
+            &Default::default(),
+        )
+        .unwrap();
         doc.body[0] = std::sync::Arc::new(ew_doc::Block::Para(p));
         let end = doc.body[0].as_para().unwrap().text.len() - 2;
         let mut s = Session::new(doc);
-        s.sel = Selection { anchor: Pos::body(0, 2), focus: Pos::body(0, end) };
-        assert_eq!(s.run("format.combineState", &json!({})).unwrap()["text"].as_str(), Some("ABCDEF"));
+        s.sel = Selection {
+            anchor: Pos::body(0, 2),
+            focus: Pos::body(0, end),
+        };
+        assert_eq!(
+            s.run("format.combineState", &json!({})).unwrap()["text"].as_str(),
+            Some("ABCDEF")
+        );
         s.run("format.combineCharacters", &json!({})).unwrap();
         let (c, ..) = field(&s.doc).expect("a combined field");
         assert_eq!((c.top.as_str(), c.bottom.as_str()), ("ABC", "DEF"));
         let p = s.doc.body[0].as_para().unwrap();
-        assert_eq!(p.plain_text(), "x ABCDEF\tGH y", "the tab and the rest stay once each");
-        assert!(p.objects.iter().any(|o| matches!(o, InlineObject::BookmarkStart { name } if name == "kept")), "the object stays");
+        assert_eq!(
+            p.plain_text(),
+            "x ABCDEF\tGH y",
+            "the tab and the rest stay once each"
+        );
+        assert!(
+            p.objects
+                .iter()
+                .any(|o| matches!(o, InlineObject::BookmarkStart { name } if name == "kept")),
+            "the object stays"
+        );
     }
 }

@@ -87,9 +87,9 @@ function canvasHit(c) {
   if (!c) return {};
   const rev = typeof c.revision === 'string' ? { kind: c.revision, op: null } : c.revision ?? null;
   return {
-    list: !!c.list, numbered: !!c.list?.numbered, table: !!c.table, cells: 1,
-    picture: c.object?.kind === 'picture' || c.object?.kind === 'graphic', shape: c.object?.kind === 'textBox',
+    list: !!c.list, numbered: !!c.list?.numbered, table: !!c.table, cells: c.table?.cells ?? 1,
+    picture: c.object?.kind === 'picture' || c.object?.kind === 'graphic', shape: ['textBox', 'textbox', 'shape'].includes(c.object?.kind),
     link: !!c.link, field: !!c.field, comment: !!c.comments?.length, revision: rev, heading: c.heading != null,
-    note: c.story?.kind === 'footnote' || c.story?.kind === 'endnote' ? c.story.kind : null, equation: !!c.equation, selection: false, word: null,
+    note: c.story?.kind === 'footnote' || c.story?.kind === 'endnote' ? c.story.kind : null, equation: !!c.equation, selection: !!c.selection, word: null,
   };
 }

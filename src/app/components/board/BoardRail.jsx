@@ -362,59 +362,48 @@ function BoardSlots({ board }) {
   );
 }
 
-// Tallest rail seen (px). The rail's top is placed as if a rail of this height were centred, so the anchored zone at the
-// top never moves when the mode changes; only the bottom edge does. Kept across sessions so it is stable from the start.
-const RAIL_KEY = 'daf-writer.railHeight';
-let tallest = 0;
-try {
-  tallest = Number(localStorage.getItem(RAIL_KEY)) || 0;
-} catch {}
+const TOP_GAP = '0.5rem';
 
 /** §6c tool rail ("island") with its flyouts, at the left edge of the closest positioned ancestor (the editor area),
- * around its vertical centre; it scrolls (wheel, no scrollbar) when that ancestor is shorter than the rail. Serves the
- * active board of the document (also a canvas being edited); with none it is in text mode. It is always shown, and the
- * anchored zone (Undo, Redo, Add image) starts both modes; a board's adds Add canvas. Its height follows the mode's
- * slots with a quick transition. `className` can cap its height further (App: room for the sidebar button below it). The
- * layers panel (§6c) docks right of it, level with its top and down to its cap's end; with `end` the rail is at the ancestor's
+ * vertically centred around 50 % of that ancestor and clamped between TOP_GAP and `bottomGap`; it scrolls (wheel, no
+ * scrollbar) when the ancestor is shorter than the rail. Serves the active board of the document (also a canvas being
+ * edited); with none it is in text mode. Its height and top transition smoothly when switching modes. The layers panel
+ * (§6c) docks beside it, level with its top and capped at the same bottom gap; with `end` the rail sits at the ancestor's
  * right edge instead (beside a Document's page) and `layers` puts the panel 'before' (left of) or 'after' (right of) it. */
-export function BoardRail({ className, end = false, layers = 'after' }) {
+export function BoardRail({ className, end = false, layers = 'after', bottomGap = '0.5rem' }) {
   const board = useBoard();
   const inner = useRef(null);
   const [size, setSize] = useState(null); // px along the rail, border included
-  const [cap, setCap] = useState('100% - 1rem'); // its max-height (`className` may lower it)
   useLayoutEffect(() => {
     const el = inner.current;
-    const max = getComputedStyle(el.parentElement).maxHeight;
-    if (max !== 'none') setCap(max);
-    const measure = () => {
-      const s = el.offsetHeight + 2; // + the 1 px border on both ends
-      setSize(s);
-      if (s > tallest) {
-        tallest = s;
-        try {
-          localStorage.setItem(RAIL_KEY, String(s));
-        } catch {}
-      }
-    };
+    const measure = () => setSize(el.offsetHeight + 2); // + the 1 px border on both ends
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  // Centred as the tallest rail, but never so low that the tallest would end below its cap's end (0.5rem + cap: in a short
-  // area the buttons App keeps below it would cover the last slots).
-  const x = Math.max(tallest, size ?? 0);
-  const style = { top: `max(0.5rem, min(calc(50% - ${x / 2}px), calc(0.5rem + ${cap} - ${x}px)))`, height: size ?? undefined };
+  // Centred at 50 % of the viewport based on the rail's actual height, clamped inside [TOP_GAP, 100% - bottomGap] so it
+  // stays clear of the top edge and any bottom corner island (BrowserIsland) without a sticky height watermark.
+  const maxHeight = `calc(100% - ${TOP_GAP} - ${bottomGap})`;
+  const top = size == null
+    ? '50%'
+    : `max(${TOP_GAP}, min(calc(50% - ${size / 2}px), calc(100% - ${bottomGap} - ${size}px)))`;
+  const style = size == null
+    ? { top, maxHeight, transform: 'translateY(-50%)' }
+    : { top, height: size, maxHeight };
+  const layersStyle = size == null
+    ? { top, maxHeight, transform: 'translateY(-50%)' }
+    : { top, maxHeight: `calc(100% - ${bottomGap} - ${top})` };
   return (
     <RailLayout.Provider value={VERTICAL}>
       <div {...CHROME} role="toolbar" aria-label={board ? 'Board tools' : 'Text tools'} aria-orientation="vertical"
         onMouseDown={keepFocus} style={style}
-        className={cn('absolute z-30 max-h-[calc(100%-1rem)]', end ? 'right-2' : 'left-2', 'overflow-y-auto rounded-island border bg-island shadow-xl transition-[height] duration-(--motion-islands) ease-out [scrollbar-width:none]', className)}>
+        className={cn('absolute z-30', end ? 'right-2' : 'left-2', 'overflow-y-auto rounded-island border bg-island shadow-xl transition-[top,height] duration-(--motion-islands) ease-out [scrollbar-width:none]', className)}>
         <div ref={inner} className="flex flex-col items-center gap-0.5 p-1">
           {board ? <BoardTools board={board} /> : <TextRail />}
         </div>
       </div>
-      <LayersPanel board={board} side={end ? layers : 'rail'} className={className} style={{ top: style.top, maxHeight: `calc(0.5rem + ${cap} - ${style.top})` }} />
+      <LayersPanel board={board} side={end ? layers : 'rail'} className={className} style={layersStyle} />
     </RailLayout.Provider>
   );
 }

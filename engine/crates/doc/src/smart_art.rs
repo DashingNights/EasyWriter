@@ -13,6 +13,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::props::Rgb;
+use crate::shape::PresetName;
 
 /// Most items in a SmartArt graphic.
 pub const MAX_ITEMS: usize = 100;
@@ -20,10 +21,33 @@ pub const MAX_ITEMS: usize = 100;
 pub const MAX_TEXT: usize = 255;
 /// Deepest item level (0 is the top).
 pub const MAX_LEVEL: u8 = 7;
-/// The presets a diagram shape can take: the ones the drawing reader draws (`ew_docx`'s read/diagram.rs).
-pub const PRESETS: [&str; 24] = ["rect", "roundRect", "ellipse", "triangle", "rtTriangle", "diamond", "parallelogram", "trapezoid",
-    "pentagon", "hexagon", "homePlate", "chevron", "rightArrow", "leftArrow", "upArrow", "downArrow", "leftRightArrow", "upDownArrow",
-    "heart", "star4", "star5", "star6", "pie", "blockArc"];
+/// The presets SmartArt's picker shows first. A diagram shape takes any preset by name.
+pub const PRESETS: [&str; 24] = [
+    "rect",
+    "roundRect",
+    "ellipse",
+    "triangle",
+    "rtTriangle",
+    "diamond",
+    "parallelogram",
+    "trapezoid",
+    "pentagon",
+    "hexagon",
+    "homePlate",
+    "chevron",
+    "rightArrow",
+    "leftArrow",
+    "upArrow",
+    "downArrow",
+    "leftRightArrow",
+    "upDownArrow",
+    "heart",
+    "star4",
+    "star5",
+    "star6",
+    "pie",
+    "blockArc",
+];
 /// An item's size against its laid-out size, percent.
 pub const MIN_SCALE: u16 = 50;
 pub const MAX_SCALE: u16 = 300;
@@ -82,11 +106,17 @@ impl SmartArtLayout {
     /// The layout an id names (any ASCII case, ignoring hyphens, underscores and spaces;
     /// `list` is the basic list; `basic process` or `process` is process, etc.).
     pub fn from_id(id: &str) -> Option<SmartArtLayout> {
-        let norm = id.chars().filter(|c| !c.is_whitespace() && *c != '-' && *c != '_').collect::<String>();
+        let norm = id
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != '-' && *c != '_')
+            .collect::<String>();
         if norm.eq_ignore_ascii_case("list") {
             return Some(SmartArtLayout::BasicList);
         }
-        SmartArtLayout::ALL.into_iter().find(|l| l.id().eq_ignore_ascii_case(&norm) || l.label().replace(' ', "").eq_ignore_ascii_case(&norm))
+        SmartArtLayout::ALL.into_iter().find(|l| {
+            l.id().eq_ignore_ascii_case(&norm)
+                || l.label().replace(' ', "").eq_ignore_ascii_case(&norm)
+        })
     }
 
     /// The name shown for it.
@@ -120,11 +150,17 @@ impl SmartArtLayout {
     pub fn description(self) -> &'static str {
         match self {
             SmartArtLayout::BasicList => "Shows items of equal weight as blocks in rows.",
-            SmartArtLayout::Process => "Shows steps in order, left to right, with arrows between them.",
+            SmartArtLayout::Process => {
+                "Shows steps in order, left to right, with arrows between them."
+            }
             SmartArtLayout::Cycle => "Shows steps that repeat, around a circle.",
             SmartArtLayout::Hierarchy => "Shows a tree: each item below the item it belongs to.",
-            SmartArtLayout::Pyramid => "Shows parts that build on each other, largest at the bottom.",
-            SmartArtLayout::Radial => "Shows items around a central idea: the first item is the centre.",
+            SmartArtLayout::Pyramid => {
+                "Shows parts that build on each other, largest at the bottom."
+            }
+            SmartArtLayout::Radial => {
+                "Shows items around a central idea: the first item is the centre."
+            }
             SmartArtLayout::Matrix => "Shows parts of a whole as quadrants.",
             SmartArtLayout::Venn => "Shows overlapping ideas as overlapping circles.",
         }
@@ -171,8 +207,14 @@ impl SmartArtColors {
     }
 
     pub fn from_id(id: &str) -> Option<SmartArtColors> {
-        let norm = id.chars().filter(|c| !c.is_whitespace() && *c != '-' && *c != '_').collect::<String>();
-        SmartArtColors::ALL.into_iter().find(|c| c.id().eq_ignore_ascii_case(&norm) || c.label().replace(' ', "").eq_ignore_ascii_case(&norm))
+        let norm = id
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != '-' && *c != '_')
+            .collect::<String>();
+        SmartArtColors::ALL.into_iter().find(|c| {
+            c.id().eq_ignore_ascii_case(&norm)
+                || c.label().replace(' ', "").eq_ignore_ascii_case(&norm)
+        })
     }
 
     /// The name shown for it.
@@ -214,7 +256,7 @@ pub struct ItemLook {
     /// Hundredths of a point.
     pub line_width: Option<u16>,
     pub text_color: Option<Rgb>,
-    /// One of [`PRESETS`].
+    /// A preset name ([`PresetName`]).
     pub shape: Option<String>,
     /// Percent; 100 is the laid-out size.
     pub scale: Option<u16>,
@@ -282,9 +324,16 @@ impl ItemLook {
     }
 
     fn sanitize(&mut self) {
-        self.scale = self.scale.map(|v| v.clamp(MIN_SCALE, MAX_SCALE)).filter(|v| *v != 100);
+        self.scale = self
+            .scale
+            .map(|v| v.clamp(MIN_SCALE, MAX_SCALE))
+            .filter(|v| *v != 100);
         self.line_width = self.line_width.map(|v| v.min(MAX_LINE));
-        if self.shape.as_deref().is_some_and(|p| !PRESETS.contains(&p)) {
+        if self
+            .shape
+            .as_deref()
+            .is_some_and(|p| PresetName::new(p).is_none())
+        {
             self.shape = None;
         }
         if self.no_fill {
@@ -329,7 +378,11 @@ pub struct SmartArtItem {
 
 impl SmartArtItem {
     pub fn new(text: impl Into<String>, level: u8) -> SmartArtItem {
-        SmartArtItem { text: text.into(), level, look: None }
+        SmartArtItem {
+            text: text.into(),
+            level,
+            look: None,
+        }
     }
 }
 
@@ -363,12 +416,25 @@ impl SmartArtSpec {
                 v.extend(["Plan", "Build", "Test", "Ship"].map(|t| SmartArtItem::new(t, 1)));
                 v
             }
-            SmartArtLayout::Process | SmartArtLayout::Cycle => ["Plan", "Build", "Test", "Ship"].map(|t| SmartArtItem::new(t, 0)).to_vec(),
-            SmartArtLayout::Pyramid | SmartArtLayout::Venn => ["People", "Process", "Tools"].map(|t| SmartArtItem::new(t, 0)).to_vec(),
-            SmartArtLayout::Matrix => ["Strengths", "Weaknesses", "Chances", "Risks"].map(|t| SmartArtItem::new(t, 0)).to_vec(),
-            SmartArtLayout::BasicList => ["Ideas", "Notes", "Drafts", "Edits", "Final"].map(|t| SmartArtItem::new(t, 0)).to_vec(),
+            SmartArtLayout::Process | SmartArtLayout::Cycle => ["Plan", "Build", "Test", "Ship"]
+                .map(|t| SmartArtItem::new(t, 0))
+                .to_vec(),
+            SmartArtLayout::Pyramid | SmartArtLayout::Venn => ["People", "Process", "Tools"]
+                .map(|t| SmartArtItem::new(t, 0))
+                .to_vec(),
+            SmartArtLayout::Matrix => ["Strengths", "Weaknesses", "Chances", "Risks"]
+                .map(|t| SmartArtItem::new(t, 0))
+                .to_vec(),
+            SmartArtLayout::BasicList => ["Ideas", "Notes", "Drafts", "Edits", "Final"]
+                .map(|t| SmartArtItem::new(t, 0))
+                .to_vec(),
         };
-        SmartArtSpec { layout, items, colors: SmartArtColors::default(), rtl: false }
+        SmartArtSpec {
+            layout,
+            items,
+            colors: SmartArtColors::default(),
+            rtl: false,
+        }
     }
 
     /// Make the graphic safe to store and draw: at most [`MAX_ITEMS`] items, text cut to
@@ -414,9 +480,16 @@ impl SmartArtSpec {
 
     /// The items that belong to item `i` (directly or deeper): the run after it at deeper levels.
     pub fn descendants(&self, i: usize) -> std::ops::Range<usize> {
-        let Some(level) = self.items.get(i).map(|it| it.level) else { return 0..0 };
+        let Some(level) = self.items.get(i).map(|it| it.level) else {
+            return 0..0;
+        };
         let start = i + 1;
-        let end = self.items.iter().skip(start).position(|it| it.level <= level).map_or(self.items.len(), |p| start + p);
+        let end = self
+            .items
+            .iter()
+            .skip(start)
+            .position(|it| it.level <= level)
+            .map_or(self.items.len(), |p| start + p);
         start..end
     }
 }
@@ -424,7 +497,11 @@ impl SmartArtSpec {
 /// `s` as item text: control characters as spaces, ends trimmed, at most [`MAX_TEXT`] characters.
 pub fn clean_text(s: &str) -> String {
     let trimmed = s.trim_start_matches(|c: char| c.is_whitespace() || c.is_control());
-    let s: String = trimmed.chars().take(MAX_TEXT).map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let s: String = trimmed
+        .chars()
+        .take(MAX_TEXT)
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
     s.trim_end().to_string()
 }
 
@@ -435,7 +512,14 @@ mod tests {
     #[test]
     fn sanitize_caps_items_text_and_levels() {
         let mut s = SmartArtSpec {
-            items: (0..MAX_ITEMS + 20).map(|i| SmartArtItem::new(format!("{}\n{i}", "x".repeat(400)), if i == 0 { 5 } else { 200 })).collect(),
+            items: (0..MAX_ITEMS + 20)
+                .map(|i| {
+                    SmartArtItem::new(
+                        format!("{}\n{i}", "x".repeat(400)),
+                        if i == 0 { 5 } else { 200 },
+                    )
+                })
+                .collect(),
             ..Default::default()
         };
         s.sanitize();
@@ -448,21 +532,68 @@ mod tests {
     }
 
     #[test]
+    fn a_look_keeps_any_preset_name_and_drops_what_is_none() {
+        let look = |shape: &str| {
+            let mut s = SmartArtSpec::sample(SmartArtLayout::Process);
+            s.items[0].look = Some(
+                ItemLook {
+                    shape: Some(shape.into()),
+                    ..ItemLook::default()
+                }
+                .text(),
+            );
+            s.sanitized().items[0]
+                .look
+                .as_deref()
+                .map(|t| ItemLook::parse(t).shape)
+        };
+        assert_eq!(look("cloud"), Some(Some("cloud".to_string())));
+        assert_eq!(look("no such!"), None);
+    }
+
+    #[test]
     fn parents_and_descendants_follow_levels() {
         let s = SmartArtSpec::sample(SmartArtLayout::Hierarchy).sanitized();
-        assert_eq!(s.parents(), vec![None, Some(0), Some(1), Some(0), Some(3), Some(3)]);
+        assert_eq!(
+            s.parents(),
+            vec![None, Some(0), Some(1), Some(0), Some(3), Some(3)]
+        );
         assert_eq!(s.descendants(0), 1..6);
         assert_eq!(s.descendants(1), 2..3);
         assert_eq!(s.descendants(5), 6..6);
         assert_eq!(s.descendants(99), 0..0);
         assert_eq!(SmartArtLayout::from_id("VENN"), Some(SmartArtLayout::Venn));
-        assert_eq!(SmartArtLayout::from_id("basic-list"), Some(SmartArtLayout::BasicList));
-        assert_eq!(SmartArtLayout::from_id("Basic Process"), Some(SmartArtLayout::Process));
-        assert_eq!(SmartArtLayout::from_id("basic_cycle"), Some(SmartArtLayout::Cycle));
-        assert_eq!(SmartArtLayout::from_id("list"), Some(SmartArtLayout::BasicList));
-        assert_eq!(SmartArtColors::from_id("colorful"), Some(SmartArtColors::Colorful));
-        assert_eq!(SmartArtColors::from_id("Accent 2"), Some(SmartArtColors::Accent2));
-        assert_eq!(SmartArtColors::from_id("accent-4"), Some(SmartArtColors::Accent4));
-        assert_eq!(clean_text(&format!("{}Valid Text", " ".repeat(1500))), "Valid Text");
+        assert_eq!(
+            SmartArtLayout::from_id("basic-list"),
+            Some(SmartArtLayout::BasicList)
+        );
+        assert_eq!(
+            SmartArtLayout::from_id("Basic Process"),
+            Some(SmartArtLayout::Process)
+        );
+        assert_eq!(
+            SmartArtLayout::from_id("basic_cycle"),
+            Some(SmartArtLayout::Cycle)
+        );
+        assert_eq!(
+            SmartArtLayout::from_id("list"),
+            Some(SmartArtLayout::BasicList)
+        );
+        assert_eq!(
+            SmartArtColors::from_id("colorful"),
+            Some(SmartArtColors::Colorful)
+        );
+        assert_eq!(
+            SmartArtColors::from_id("Accent 2"),
+            Some(SmartArtColors::Accent2)
+        );
+        assert_eq!(
+            SmartArtColors::from_id("accent-4"),
+            Some(SmartArtColors::Accent4)
+        );
+        assert_eq!(
+            clean_text(&format!("{}Valid Text", " ".repeat(1500))),
+            "Valid Text"
+        );
     }
 }

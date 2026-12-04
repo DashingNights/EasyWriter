@@ -56,7 +56,11 @@ impl OutlineState {
             if let Block::Para(p) = &**b
                 && let Some(&c) = self.folds.get(&p.id.0)
             {
-                if c { v.collapsed.insert(i) } else { v.expanded.insert(i) };
+                if c {
+                    v.collapsed.insert(i)
+                } else {
+                    v.expanded.insert(i)
+                };
             }
         }
         Some(v)
@@ -229,19 +233,24 @@ pub fn specs() -> Vec<CommandSpec> {
         // The body's headings for the Navigation pane and the triangles, in document order.
         CommandSpec::new("nav.headings", "Headings", "Navigation", nav_headings)
             .params(r#"{"folded"?: bool (only the folded headings, cheaply)} → [{"id": stable id, "block": index, "level": 1-9, "text", "pos", "folded": bool (what is under it is hidden), "byDefault": bool (collapsed by default), "children": bool}]"#)
+            .state(|s| (Value::Null, headings(s)))
             .pure(),
     ]
 }
 
 /// Whether the caret's paragraph is collapsed by default.
 fn caret_collapsed(s: &Session) -> bool {
-    s.doc.para_at(&s.sel.focus).is_some_and(|p| p.props.collapsed == Some(true))
+    s.doc
+        .para_at(&s.sel.focus)
+        .is_some_and(|p| p.props.collapsed == Some(true))
 }
 
 /// The outline level of the paragraph that holds the caret (1-9, or [`BODY`]), when it is in the body text.
 fn caret_level(s: &Session) -> Option<u8> {
     let f = &s.sel.focus;
-    (f.story == StoryRef::Body).then(|| s.doc.para_at(f).map(|p| ol::para_level(&s.doc, p))).flatten()
+    (f.story == StoryRef::Body)
+        .then(|| s.doc.para_at(f).map(|p| ol::para_level(&s.doc, p)))
+        .flatten()
 }
 
 /// The top-level body blocks the selection touches (none outside the body text or in a table).
@@ -268,23 +277,36 @@ fn targets(s: &Session, v: &Value) -> Vec<usize> {
         let b = usize::try_from(b).unwrap_or(usize::MAX);
         return if heading(b) { vec![b] } else { Vec::new() };
     }
-    let Some((i0, i1)) = selected_blocks(s) else { return Vec::new() };
-    let sel: Vec<usize> = (i0..=i1.min(levels.len().saturating_sub(1))).filter(|i| heading(*i)).collect();
+    let Some((i0, i1)) = selected_blocks(s) else {
+        return Vec::new();
+    };
+    let sel: Vec<usize> = (i0..=i1.min(levels.len().saturating_sub(1)))
+        .filter(|i| heading(*i))
+        .collect();
     if !sel.is_empty() {
         return sel;
     }
-    (0..=i0.min(levels.len().saturating_sub(1))).rev().find(|i| heading(*i)).into_iter().collect()
+    (0..=i0.min(levels.len().saturating_sub(1)))
+        .rev()
+        .find(|i| heading(*i))
+        .into_iter()
+        .collect()
 }
 
 fn text_hash(doc: &Document, i: usize) -> Option<u64> {
-    let Some(Block::Para(p)) = doc.body.get(i).map(|b| &**b) else { return None };
+    let Some(Block::Para(p)) = doc.body.get(i).map(|b| &**b) else {
+        return None;
+    };
     let mut h = std::collections::hash_map::DefaultHasher::new();
     p.text.hash(&mut h);
     Some(h.finish())
 }
 
 fn set_collapsed(s: &mut Session, set: &BTreeSet<usize>) {
-    s.view.outline.collapsed = set.iter().filter_map(|i| text_hash(&s.doc, *i).map(|h| (*i, h))).collect();
+    s.view.outline.collapsed = set
+        .iter()
+        .filter_map(|i| text_hash(&s.doc, *i).map(|h| (*i, h)))
+        .collect();
 }
 
 /// Show Level turned into collapsed headings, so single headings can then be expanded or
@@ -297,9 +319,14 @@ fn settle_show_level(s: &mut Session) -> BTreeSet<usize> {
         let levels = ol::levels(&s.doc);
         let hidden = ol::hidden(&levels, &s.view.outline.view());
         for (i, l) in levels.iter().enumerate() {
-            if *l < BODY && *l <= n && !hidden.get(i).copied().unwrap_or(true) && ol::has_children(&levels, i) {
+            if *l < BODY
+                && *l <= n
+                && !hidden.get(i).copied().unwrap_or(true)
+                && ol::has_children(&levels, i)
+            {
                 // A heading whose next shown paragraph is deeper keeps that open.
-                let deeper_shown = (i + 1..ol::subtree_end(&levels, i)).any(|j| !hidden.get(j).copied().unwrap_or(true));
+                let deeper_shown = (i + 1..ol::subtree_end(&levels, i))
+                    .any(|j| !hidden.get(j).copied().unwrap_or(true));
                 if !deeper_shown {
                     set.insert(i);
                 }
@@ -325,8 +352,16 @@ fn expand(s: &mut Session, v: &Value, all: bool) -> CmdResult {
         if set.remove(&h) {
             continue;
         }
-        let hidden = ol::hidden(&levels, &OutlineView { collapsed: set.clone(), ..Default::default() });
-        let open: Vec<usize> = (h + 1..end).filter(|j| set.contains(j) && !hidden.get(*j).copied().unwrap_or(true)).collect();
+        let hidden = ol::hidden(
+            &levels,
+            &OutlineView {
+                collapsed: set.clone(),
+                ..Default::default()
+            },
+        );
+        let open: Vec<usize> = (h + 1..end)
+            .filter(|j| set.contains(j) && !hidden.get(*j).copied().unwrap_or(true))
+            .collect();
         if let Some(top) = open.iter().filter_map(|j| levels.get(*j)).min().copied() {
             for j in open {
                 if levels.get(j) == Some(&top) {
@@ -353,7 +388,13 @@ fn collapse(s: &mut Session, v: &Value, all: bool) -> CmdResult {
             set.insert(h);
             continue;
         }
-        let hidden = ol::hidden(&levels, &OutlineView { collapsed: set.clone(), ..Default::default() });
+        let hidden = ol::hidden(
+            &levels,
+            &OutlineView {
+                collapsed: set.clone(),
+                ..Default::default()
+            },
+        );
         let open: Vec<usize> = (h + 1..ol::subtree_end(&levels, h))
             .filter(|j| {
                 levels.get(*j).is_some_and(|l| *l < BODY)
@@ -398,10 +439,14 @@ fn select_subtree(s: &mut Session, v: &Value) -> CmdResult {
     let levels = ol::levels(&s.doc);
     let start = match v.get("block").and_then(Value::as_u64) {
         Some(b) => usize::try_from(b).unwrap_or(usize::MAX),
-        None => selected_blocks(s).map(|(i, _)| i).ok_or_else(|| CmdError::Failed("put the caret in the body text".into()))?,
+        None => selected_blocks(s)
+            .map(|(i, _)| i)
+            .ok_or_else(|| CmdError::Failed("put the caret in the body text".into()))?,
     };
     if start >= levels.len() {
-        return Err(CmdError::Params("`block` is past the end of the document".into()));
+        return Err(CmdError::Params(
+            "`block` is past the end of the document".into(),
+        ));
     }
     let end = ol::subtree_end(&levels, start).max(start + 1);
     let anchor = s.doc.clamp(&Pos::body(start, 0));
@@ -416,7 +461,9 @@ fn set_levels(s: &mut Session, level: Option<u8>) -> CmdResult {
     let (a, b) = s.sel.ordered();
     let paths = s.doc.paths_between(&a, &b);
     if paths.is_empty() {
-        return Err(CmdError::Failed("select paragraphs to change their level".into()));
+        return Err(CmdError::Failed(
+            "select paragraphs to change their level".into(),
+        ));
     }
     for path in paths {
         super::para::set_heading(s, a.story, &path, level)?;
@@ -430,7 +477,9 @@ pub(crate) fn hidden_subheadings(s: &Session) -> Vec<(usize, u8)> {
     if s.view.mode != ViewMode::Outline || s.view.outline.collapsed.is_empty() {
         return Vec::new();
     }
-    let Some((i0, i1)) = selected_blocks(s) else { return Vec::new() };
+    let Some((i0, i1)) = selected_blocks(s) else {
+        return Vec::new();
+    };
     let levels = ol::levels(&s.doc);
     let hidden = ol::hidden(&levels, &s.view.outline.view());
     let mut out = Vec::new();
@@ -458,7 +507,11 @@ pub(crate) fn move_shown(s: &mut Session, up: bool) -> Option<CmdResult> {
         return None;
     }
     let (a, b) = s.sel.ordered();
-    if a.story != StoryRef::Body || b.story != StoryRef::Body || a.path.0.len() != 1 || b.path.0.len() != 1 {
+    if a.story != StoryRef::Body
+        || b.story != StoryRef::Body
+        || a.path.0.len() != 1
+        || b.path.0.len() != 1
+    {
         return None;
     }
     let (i0, i1) = selected_blocks(s)?;
@@ -471,7 +524,9 @@ pub(crate) fn move_shown(s: &mut Session, up: bool) -> Option<CmdResult> {
     }
     let len = s.doc.body.len();
     let (lo, hi, shift): (usize, usize, isize) = if up {
-        let Some(v) = (0..i0).rev().find(|j| !is_hidden(*j)) else { return Some(Err(CmdError::Failed("already at the top".into()))) };
+        let Some(v) = (0..i0).rev().find(|j| !is_hidden(*j)) else {
+            return Some(Err(CmdError::Failed("already at the top".into())));
+        };
         (v, r1, -((i0 - v) as isize))
     } else {
         let w = r1 + 1;
@@ -488,9 +543,16 @@ pub(crate) fn move_shown(s: &mut Session, up: bool) -> Option<CmdResult> {
         Ok(b) => b,
         Err(e) => return Some(Err(e.into())),
     };
-    let Some(slice) = blocks.get_mut(lo..=hi) else { return Some(Err(CmdError::Failed("bad range".into()))) };
-    if slice.iter().any(|b| b.as_para().is_some_and(|p| p.section.is_some())) {
-        return Some(Err(CmdError::Failed("paragraphs don't move across a section break".into())));
+    let Some(slice) = blocks.get_mut(lo..=hi) else {
+        return Some(Err(CmdError::Failed("bad range".into())));
+    };
+    if slice
+        .iter()
+        .any(|b| b.as_para().is_some_and(|p| p.section.is_some()))
+    {
+        return Some(Err(CmdError::Failed(
+            "paragraphs don't move across a section break".into(),
+        )));
     }
     if up {
         slice.rotate_left(i0 - lo);
@@ -502,7 +564,10 @@ pub(crate) fn move_shown(s: &mut Session, up: bool) -> Option<CmdResult> {
     let map = |p: &Pos| -> Pos {
         let i = p.path.last();
         if (i0..=r1).contains(&i) {
-            Pos { path: p.path.with_last(i.saturating_add_signed(shift)), ..p.clone() }
+            Pos {
+                path: p.path.with_last(i.saturating_add_signed(shift)),
+                ..p.clone()
+            }
         } else if new_r1 + 1 < len {
             Pos::body(new_r1 + 1, 0)
         } else {
@@ -510,7 +575,10 @@ pub(crate) fn move_shown(s: &mut Session, up: bool) -> Option<CmdResult> {
         }
     };
     let (anchor, focus) = (map(&s.sel.anchor), map(&s.sel.focus));
-    s.sel = Selection { anchor: s.doc.clamp(&anchor), focus: s.doc.clamp(&focus) };
+    s.sel = Selection {
+        anchor: s.doc.clamp(&anchor),
+        focus: s.doc.clamp(&focus),
+    };
     s.goal_x = None;
     Some(sel_result(s))
 }
@@ -518,7 +586,9 @@ pub(crate) fn move_shown(s: &mut Session, up: bool) -> Option<CmdResult> {
 /// Keeps collapsed headings collapsed after an edit: each one moves to the nearest heading with the
 /// same text that is still free.
 fn remap_collapsed_headings(s: &mut Session) {
-    let hashes: Vec<Option<u64>> = (0..s.doc.body.len()).map(|i| text_hash(&s.doc, i)).collect();
+    let hashes: Vec<Option<u64>> = (0..s.doc.body.len())
+        .map(|i| text_hash(&s.doc, i))
+        .collect();
     let levels = ol::levels(&s.doc);
     // The headings not yet taken, by text hash.
     let mut by_hash: HashMap<u64, BTreeSet<usize>> = HashMap::new();
@@ -532,7 +602,9 @@ fn remap_collapsed_headings(s: &mut Session) {
     let mut used = BTreeSet::new();
     let mut out = Vec::new();
     for (i, h) in std::mem::take(&mut s.view.outline.collapsed) {
-        let free = |j: usize, used: &BTreeSet<usize>| levels.get(j).is_some_and(|l| *l < BODY) && !used.contains(&j);
+        let free = |j: usize, used: &BTreeSet<usize>| {
+            levels.get(j).is_some_and(|l| *l < BODY) && !used.contains(&j)
+        };
         let same = |j: usize| hashes.get(j).copied().flatten() == Some(h);
         let found = if free(i, &used) && same(i) {
             Some(i)
@@ -550,7 +622,12 @@ fn remap_collapsed_headings(s: &mut Session) {
         };
         if let Some(j) = found {
             used.insert(j);
-            if let Some(set) = hashes.get(j).copied().flatten().and_then(|hj| by_hash.get_mut(&hj)) {
+            if let Some(set) = hashes
+                .get(j)
+                .copied()
+                .flatten()
+                .and_then(|hj| by_hash.get_mut(&hj))
+            {
                 set.remove(&j);
             }
             out.push((j, hashes.get(j).copied().flatten().unwrap_or(h)));
@@ -570,23 +647,37 @@ pub(crate) fn after_command(s: &mut Session, before: &Selection, changed: bool) 
         remap_collapsed_headings(s);
     }
     // A move into text a folded heading hides (Find, Go To, a Navigation pane result) opens the headings over it, as Word does.
-    if !changed && s.sel.focus != before.focus && s.view.mode != ViewMode::Outline && s.sel.focus.story == StoryRef::Body {
+    if !changed
+        && s.sel.focus != before.focus
+        && s.view.mode != ViewMode::Outline
+        && s.sel.focus.story == StoryRef::Body
+    {
         reveal_folded(s);
     }
-    if s.view.mode != ViewMode::Outline || !s.sel.is_collapsed() || s.sel.focus.story != StoryRef::Body {
+    if s.view.mode != ViewMode::Outline
+        || !s.sel.is_collapsed()
+        || s.sel.focus.story != StoryRef::Body
+    {
         return;
     }
     if s.layout().caret(&s.sel.focus).is_some() {
         return;
     }
-    let Some(&block) = s.sel.focus.path.0.first() else { return };
+    let Some(&block) = s.sel.focus.path.0.first() else {
+        return;
+    };
     let block = block as usize;
     let levels = ol::levels(&s.doc);
     let hidden = ol::hidden(&levels, &s.view.outline.view());
     let layout = s.layout();
-    let shown_para = |j: usize| !hidden.get(j).copied().unwrap_or(true) && matches!(s.doc.body.get(j).map(|b| &**b), Some(Block::Para(_)));
+    let shown_para = |j: usize| {
+        !hidden.get(j).copied().unwrap_or(true)
+            && matches!(s.doc.body.get(j).map(|b| &**b), Some(Block::Para(_)))
+    };
     let forward = before.focus <= s.sel.focus;
-    let next = (block + 1..levels.len()).find(|j| shown_para(*j)).map(|j| Pos::body(j, 0));
+    let next = (block + 1..levels.len())
+        .find(|j| shown_para(*j))
+        .map(|j| Pos::body(j, 0));
     let prev = || {
         if shown_para(block) {
             return Some(Pos::body(block, 0));
@@ -594,9 +685,17 @@ pub(crate) fn after_command(s: &mut Session, before: &Selection, changed: bool) 
         // The end of the paragraph before, if it shows (not past a first line).
         let j = (0..block).rev().find(|j| shown_para(*j))?;
         let end = block_end(&s.doc, j);
-        Some(if layout.caret(&end).is_some() { end } else { Pos::body(j, 0) })
+        Some(if layout.caret(&end).is_some() {
+            end
+        } else {
+            Pos::body(j, 0)
+        })
     };
-    let target = if forward { next.or_else(prev) } else { prev().or(next) };
+    let target = if forward {
+        next.or_else(prev)
+    } else {
+        prev().or(next)
+    };
     if let Some(t) = target {
         let t = s.doc.clamp(&t);
         s.sel = Selection::caret(t);
@@ -607,7 +706,9 @@ pub(crate) fn after_command(s: &mut Session, before: &Selection, changed: bool) 
 
 /// The heading at body index `i`: its paragraph's stable id and whether it is collapsed by default.
 fn heading_at(doc: &Document, i: usize) -> Option<(u32, bool)> {
-    let Some(Block::Para(p)) = doc.body.get(i).map(|b| &**b) else { return None };
+    let Some(Block::Para(p)) = doc.body.get(i).map(|b| &**b) else {
+        return None;
+    };
     Some((p.id.0, ol::para_collapsed_by_default(doc, p)))
 }
 
@@ -618,7 +719,9 @@ fn folded_now(s: &Session, i: usize) -> bool {
 
 /// Folds (`on`) or opens heading `i`; a heading set as its default says is no longer recorded.
 fn set_fold(s: &mut Session, i: usize, on: bool) {
-    let Some((id, d)) = heading_at(&s.doc, i) else { return };
+    let Some((id, d)) = heading_at(&s.doc, i) else {
+        return;
+    };
     if on == d {
         s.view.outline.folds.remove(&id);
     } else {
@@ -633,15 +736,26 @@ fn heading_collapse(s: &mut Session, v: &Value) -> CmdResult {
     let levels = ol::levels(&s.doc);
     let heading = |i: usize| levels.get(i).is_some_and(|l| *l < BODY);
     let heads: Vec<usize> = match op {
-        "collapseAll" | "expandAll" => (0..levels.len()).filter(|i| heading(*i) && ol::has_children(&levels, *i)).collect(),
+        "collapseAll" | "expandAll" => (0..levels.len())
+            .filter(|i| heading(*i) && ol::has_children(&levels, *i))
+            .collect(),
         "toggle" | "collapse" | "expand" => {
-            let by_id = p::u64(v, "id").map(|id| s.doc.body.iter().position(|b| matches!(&**b, Block::Para(p) if u64::from(p.id.0) == id)));
+            let by_id = p::u64(v, "id").map(|id| {
+                s.doc
+                    .body
+                    .iter()
+                    .position(|b| matches!(&**b, Block::Para(p) if u64::from(p.id.0) == id))
+            });
             match by_id {
                 Some(found) => found.filter(|i| heading(*i)).into_iter().collect(),
                 None => targets(s, v).into_iter().take(1).collect(),
             }
         }
-        other => return Err(CmdError::Params(format!("unknown `op` {other:?}: toggle, collapse, expand, collapseAll or expandAll"))),
+        other => {
+            return Err(CmdError::Params(format!(
+                "unknown `op` {other:?}: toggle, collapse, expand, collapseAll or expandAll"
+            )));
+        }
     };
     if heads.is_empty() && !op.ends_with("All") {
         return Err(CmdError::Disabled("no heading here".into()));
@@ -655,14 +769,28 @@ fn heading_collapse(s: &mut Session, v: &Value) -> CmdResult {
         set_fold(s, h, on);
     }
     // A caret the fold hides goes to the end of the heading that hides it.
-    if let Some(&b) = s.sel.focus.path.0.first().filter(|_| s.sel.focus.story == StoryRef::Body) {
+    if let Some(&b) = s
+        .sel
+        .focus
+        .path
+        .0
+        .first()
+        .filter(|_| s.sel.focus.story == StoryRef::Body)
+    {
         let b = b as usize;
-        if let Some(h) = heads.iter().copied().filter(|h| folded_now(s, *h) && *h < b && b < ol::subtree_end(&levels, *h)).min() {
+        if let Some(h) = heads
+            .iter()
+            .copied()
+            .filter(|h| folded_now(s, *h) && *h < b && b < ol::subtree_end(&levels, *h))
+            .min()
+        {
             s.sel = Selection::caret(block_end(&s.doc, h));
         }
     }
-    let folded: Vec<u32> =
-        (0..levels.len()).filter(|i| heading(*i) && folded_now(s, *i)).filter_map(|i| heading_at(&s.doc, i).map(|h| h.0)).collect();
+    let folded: Vec<u32> = (0..levels.len())
+        .filter(|i| heading(*i) && folded_now(s, *i))
+        .filter_map(|i| heading_at(&s.doc, i).map(|h| h.0))
+        .collect();
     Ok(json!({"folded": folded}))
 }
 
@@ -671,20 +799,34 @@ fn nav_headings(s: &mut Session, v: &Value) -> CmdResult {
     if p::bool(v, "folded") == Some(true) {
         return Ok(folded_headings(s));
     }
+    Ok(headings(s))
+}
+
+/// Every heading of the body, in document order, as `nav.headings` lists them. Its state is the same list; a state reads the
+/// session without `&mut`, so it leaves out the `note_ids` the command runs first (the host runs it after every command that
+/// changed the document).
+fn headings(s: &Session) -> Value {
     let levels = ol::levels(&s.doc);
     let mut out = Vec::new();
     for (i, l) in levels.iter().enumerate() {
         if *l >= BODY {
             continue;
         }
-        let Some(Block::Para(p)) = s.doc.body.get(i).map(|b| &**b) else { continue };
-        let text: String = p.plain_text().chars().filter(|c| *c != '\u{FFFC}').take(255).collect();
+        let Some(Block::Para(p)) = s.doc.body.get(i).map(|b| &**b) else {
+            continue;
+        };
+        let text: String = p
+            .plain_text()
+            .chars()
+            .filter(|c| *c != '\u{FFFC}')
+            .take(255)
+            .collect();
         out.push(json!({
             "id": p.id.0, "block": i, "level": l, "text": text.trim(), "pos": super::pos_json(&Pos::body(i, 0)),
             "folded": folded_now(s, i), "byDefault": ol::para_collapsed_by_default(&s.doc, p), "children": ol::has_children(&levels, i),
         }));
     }
-    Ok(Value::Array(out))
+    Value::Array(out)
 }
 
 /// `nav.headings {folded: true}`: only the folded headings, for the triangles after each edit. It reads each block's own flag and
@@ -695,7 +837,14 @@ fn folded_headings(s: &Session) -> Value {
     for (i, b) in s.doc.body.iter().enumerate() {
         let Block::Para(p) = &**b else { continue };
         let by_default = ol::collapsed_by_default(p, &by_style);
-        if !s.view.outline.folds.get(&p.id.0).copied().unwrap_or(by_default) {
+        if !s
+            .view
+            .outline
+            .folds
+            .get(&p.id.0)
+            .copied()
+            .unwrap_or(by_default)
+        {
             continue;
         }
         let level = ol::para_level(&s.doc, p);
@@ -713,11 +862,18 @@ fn folded_headings(s: &Session) -> Value {
 fn reveal_folded(s: &mut Session) {
     let may_fold = s.view.outline.folds.values().any(|c| *c) || {
         let by_style = ol::collapsed_styles(&s.doc);
-        s.doc.body.iter().any(|b| matches!(&**b, Block::Para(p) if ol::collapsed_by_default(p, &by_style)))
+        s.doc
+            .body
+            .iter()
+            .any(|b| matches!(&**b, Block::Para(p) if ol::collapsed_by_default(p, &by_style)))
     };
-    let Some(&b) = s.sel.focus.path.0.first() else { return };
+    let Some(&b) = s.sel.focus.path.0.first() else {
+        return;
+    };
     // The paragraph that ends a section shows under a fold, so its section keeps its pages (outline::folded).
-    if !may_fold || matches!(s.doc.body.get(b as usize).map(|x| &**x), Some(Block::Para(p)) if p.section.is_some()) {
+    if !may_fold
+        || matches!(s.doc.body.get(b as usize).map(|x| &**x), Some(Block::Para(p)) if p.section.is_some())
+    {
         return;
     }
     let level = |s: &Session, j: usize| match s.doc.body.get(j).map(|x| &**x) {

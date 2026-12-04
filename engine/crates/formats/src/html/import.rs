@@ -20,14 +20,20 @@ pub fn parse_with(s: &str, images: ImageLoader) -> Flow {
         }
         match t {
             Tok::Text(t) => b.text(&t),
-            Tok::Start { name, attrs, self_close } => {
+            Tok::Start {
+                name,
+                attrs,
+                self_close,
+            } => {
                 b.close_head_for_start(&name);
                 if crate::mathml::local(&name) == "math" && !self_close {
                     let el = read_math(&mut lx, name, attrs);
                     if !b.in_head()
                         && let Some((linear, display)) = crate::mathml::read(&el)
                     {
-                        b.start_para().inlines.push(Inline::Equation { linear, display });
+                        b.start_para()
+                            .inlines
+                            .push(Inline::Equation { linear, display });
                     }
                     continue;
                 }
@@ -38,7 +44,11 @@ pub fn parse_with(s: &str, images: ImageLoader) -> Flow {
                     }
                     continue;
                 }
-                if matches!(name.as_str(), "script" | "style" | "noscript" | "template" | "textarea") && !self_close {
+                if matches!(
+                    name.as_str(),
+                    "script" | "style" | "noscript" | "template" | "textarea"
+                ) && !self_close
+                {
                     lx.skip_past_end_tag(&name);
                     continue;
                 }

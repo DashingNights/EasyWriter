@@ -7,11 +7,15 @@ use std::sync::Arc;
 use ew_doc::numbering::{AbstractNum, Level, ListKind, Num, levels_for};
 use ew_doc::para::{InlineObject, OBJ, PAGE_BREAK, RubyAlign, Run, ruby_raise};
 use ew_doc::props::{
-    Border, BorderStyle, Borders, CellProps, CharProps, NumRef, ParaProps, PropChange, RowProps, TextColor, Underline, VAlign, VMerge, VertAlign,
+    Border, BorderStyle, Borders, CellProps, CharProps, NumRef, ParaProps, PropChange, RowProps,
+    TextColor, Underline, VAlign, VMerge, VertAlign,
 };
 use ew_doc::section::NumFormat;
 use ew_doc::styles::{Style, StyleKind};
-use ew_doc::{Align, Block, Blocks, ContainerRole, Document, Paragraph, Revision, RevisionKind, Rgb, Table, para_block};
+use ew_doc::{
+    Align, Block, Blocks, ContainerRole, Document, Paragraph, Revision, RevisionKind, Rgb, Table,
+    para_block,
+};
 
 mod color;
 mod from_doc;
@@ -21,11 +25,15 @@ mod types;
 
 pub use color::parse_color;
 pub use from_doc::{ListCounter, flow_paras, from_doc, from_doc_tracked, is_mono, para_kind};
-pub use media::{base64_decode, base64_encode, data_uri, decode_bounded, image_px, make_img, mime_of, percent_decode, sniff_image};
+pub use media::{
+    base64_decode, base64_encode, data_uri, decode_bounded, image_px, make_img, mime_of,
+    percent_decode, sniff_image,
+};
 pub use to_doc::{char_props, part_blocks, to_doc, to_doc_in};
 pub use types::{
-    CODE_STYLE, Cell, FBlock, FTable, Flow, Fmt, FmtChange, Img, Inline, Kind, ListInfo, MAX_DEPTH, MAX_FONT_NAME, MAX_LINK, MONO_FONT, Meta, Para,
-    RUBY_BASE_SIZE, RevMark, Spacing, clean_text, equations_as_text, kept_font, kept_link, ruby_as_text, ruby_object,
+    CODE_STYLE, Cell, FBlock, FTable, Flow, Fmt, FmtChange, Img, Inline, Kind, ListInfo, MAX_DEPTH,
+    MAX_FONT_NAME, MAX_LINK, MONO_FONT, Meta, Para, RUBY_BASE_SIZE, RevMark, Spacing, clean_text,
+    equations_as_text, kept_font, kept_link, ruby_as_text, ruby_object,
 };
 pub(crate) use types::{Dropped, begin_import, dropped};
 
@@ -52,15 +60,37 @@ mod tests {
     fn insert_covered_is_bounded_on_hostile_rowspan() {
         // Many rows each carrying the maximum rowspan would be O(rows × rowspan) covered cells;
         // the work cap must keep insertion bounded (and quick) instead of exhausting memory.
-        let mut t =
-            FTable { rows: (0..20_000).map(|_| vec![Cell { rowspan: 1000, ..Default::default() }]).collect(), widths: Vec::new(), borderless: false };
+        let mut t = FTable {
+            rows: (0..20_000)
+                .map(|_| {
+                    vec![Cell {
+                        rowspan: 1000,
+                        ..Default::default()
+                    }]
+                })
+                .collect(),
+            widths: Vec::new(),
+            borderless: false,
+        };
         t.insert_covered();
-        assert!(t.rows.iter().all(|r| r.len() <= 64), "a row grew past the column cap");
+        assert!(
+            t.rows.iter().all(|r| r.len() <= 64),
+            "a row grew past the column cap"
+        );
     }
 
     #[test]
     fn base64_round_trip() {
-        for data in [&b""[..], b"f", b"fo", b"foo", b"foob", b"fooba", b"foobar", &[0, 255, 128, 7]] {
+        for data in [
+            &b""[..],
+            b"f",
+            b"fo",
+            b"foo",
+            b"foob",
+            b"fooba",
+            b"foobar",
+            &[0, 255, 128, 7],
+        ] {
             let e = base64_encode(data);
             assert_eq!(base64_decode(&e).unwrap(), data, "{e}");
         }
@@ -80,7 +110,10 @@ mod tests {
         assert_eq!(parse_color("rgb(1 2 3 / 50%)"), Some(Rgb(1, 2, 3)));
         assert_eq!(parse_color("hsl(0, 100%, 50%)"), Some(Rgb(255, 0, 0)));
         assert_eq!(parse_color("hsl(120deg 100% 50%)"), Some(Rgb(0, 255, 0)));
-        assert_eq!(parse_color("hsla(240, 100%, 50%, 0.8)"), Some(Rgb(0, 0, 255)));
+        assert_eq!(
+            parse_color("hsla(240, 100%, 50%, 0.8)"),
+            Some(Rgb(0, 0, 255))
+        );
         assert_eq!(parse_color("navy"), Some(Rgb(0, 0, 128)));
         assert_eq!(parse_color("#zz"), None);
         assert_eq!(parse_color("rgb(1)"), None);
@@ -89,18 +122,38 @@ mod tests {
     #[test]
     fn list_labels() {
         let mut c = ListCounter::default();
-        let o = |level| ListInfo { ordered: true, level, start: 1 };
+        let o = |level| ListInfo {
+            ordered: true,
+            level,
+            start: 1,
+        };
         assert_eq!(c.label(o(0)), "1.");
         assert_eq!(c.label(o(1)), "a.");
         assert_eq!(c.label(o(1)), "b.");
         assert_eq!(c.label(o(0)), "2.");
-        assert_eq!(c.label(ListInfo { ordered: false, level: 0, start: 1 }), "•");
+        assert_eq!(
+            c.label(ListInfo {
+                ordered: false,
+                level: 0,
+                start: 1
+            }),
+            "•"
+        );
     }
 
     #[test]
     fn covered_cells_inserted() {
         let mut t = FTable {
-            rows: vec![vec![Cell { rowspan: 2, ..Default::default() }, Cell::default()], vec![Cell::default()]],
+            rows: vec![
+                vec![
+                    Cell {
+                        rowspan: 2,
+                        ..Default::default()
+                    },
+                    Cell::default(),
+                ],
+                vec![Cell::default()],
+            ],
             widths: vec![],
             borderless: false,
         };
@@ -114,7 +167,16 @@ mod tests {
         // Separately formatted line breaks don't merge; each used to be removed with
         // `Vec::remove(0)`, shifting all the rest (quadratic).
         let mut p = Para::default();
-        let (b, i) = (Fmt { bold: true, ..Default::default() }, Fmt { italic: true, ..Default::default() });
+        let (b, i) = (
+            Fmt {
+                bold: true,
+                ..Default::default()
+            },
+            Fmt {
+                italic: true,
+                ..Default::default()
+            },
+        );
         for _ in 0..200_000 {
             p.push_text("\n", &b);
             p.push_text(" ", &i);
@@ -123,7 +185,11 @@ mod tests {
         let t = std::time::Instant::now();
         p.trim();
         // A fraction of a second; `Vec::remove(0)` per span ran past 6 minutes.
-        assert!(t.elapsed() < std::time::Duration::from_secs(10), "{:?}", t.elapsed());
+        assert!(
+            t.elapsed() < std::time::Duration::from_secs(10),
+            "{:?}",
+            t.elapsed()
+        );
         assert_eq!(p.inlines, vec![Inline::Text("x".into(), Fmt::default())]);
         // The first span left keeps its formatting and loses only its leading blanks.
         let mut p = Para::default();
@@ -131,6 +197,9 @@ mod tests {
         p.push_text(" a ", &i);
         p.push_text("b ", &b);
         p.trim();
-        assert_eq!(p.inlines, vec![Inline::Text("a ".into(), i), Inline::Text("b".into(), b)]);
+        assert_eq!(
+            p.inlines,
+            vec![Inline::Text("a ".into(), i), Inline::Text("b".into(), b)]
+        );
     }
 }

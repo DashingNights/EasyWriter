@@ -46,7 +46,12 @@ mod tests {
     #[test]
     fn spanish_suggestions_use_runtime_tables_and_case() {
         crate::es::test_dict::install();
-        for lang in [ProofLang::Es, ProofLang::EsMx, ProofLang::Es419, ProofLang::EsUy] {
+        for lang in [
+            ProofLang::Es,
+            ProofLang::EsMx,
+            ProofLang::Es419,
+            ProofLang::EsUy,
+        ] {
             for (word, want) in [
                 ("tambien", "también"),
                 ("cancion", "canción"),
@@ -58,19 +63,43 @@ mod tests {
                 ("corector", "corrector"),
                 ("estoes", "esto es"),
             ] {
-                assert!(suggest(word, 8, lang).contains(&want.into()), "{lang:?} {word}: {:?}", suggest(word, 8, lang));
+                assert!(
+                    suggest(word, 8, lang).contains(&want.into()),
+                    "{lang:?} {word}: {:?}",
+                    suggest(word, 8, lang)
+                );
             }
         }
         // The first suggestion for a missing accent is the accented word.
-        assert_eq!(suggest("tambien", 4, ProofLang::Es).first().map(String::as_str), Some("también"));
+        assert_eq!(
+            suggest("tambien", 4, ProofLang::Es)
+                .first()
+                .map(String::as_str),
+            Some("también")
+        );
     }
 
     #[test]
     fn uruguayan_vos_forms_get_their_accent_back_first() {
         crate::es::test_dict::install();
-        for (word, want) in [("veni", "vení"), ("tenes", "tenés"), ("Veni", "Vení"), ("TENES", "TENÉS"), ("queres", "querés")] {
-            assert_eq!(suggest(word, 4, ProofLang::EsUy).first().map(String::as_str), Some(want), "{word}");
-            assert!(!suggest(word, 8, ProofLang::Es419).contains(&want.into()), "{word}: no vos forms outside Uruguay");
+        for (word, want) in [
+            ("veni", "vení"),
+            ("tenes", "tenés"),
+            ("Veni", "Vení"),
+            ("TENES", "TENÉS"),
+            ("queres", "querés"),
+        ] {
+            assert_eq!(
+                suggest(word, 4, ProofLang::EsUy)
+                    .first()
+                    .map(String::as_str),
+                Some(want),
+                "{word}"
+            );
+            assert!(
+                !suggest(word, 8, ProofLang::Es419).contains(&want.into()),
+                "{word}: no vos forms outside Uruguay"
+            );
         }
     }
 
@@ -92,6 +121,8 @@ mod tests {
 
     #[test]
     fn nosuggest_stems_and_forms_are_never_offered() {
-        crate::affix::tests::assert_nosuggest_is_honoured(|d, w, max| suggest_in(d, w, max, ProofLang::Es));
+        crate::affix::tests::assert_nosuggest_is_honoured(|d, w, max| {
+            suggest_in(d, w, max, ProofLang::Es)
+        });
     }
 }

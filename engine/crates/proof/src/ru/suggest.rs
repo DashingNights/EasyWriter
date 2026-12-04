@@ -23,7 +23,9 @@ use std::collections::{HashMap, HashSet};
 use crate::affix::{AffixDict, Casing, capitalize, casing};
 
 /// Letters confused with each other: a slip inside a group is cheaper than another typo.
-const MAP: &[&str] = &["её", "оа", "еия", "зс", "дт", "бп", "вф", "гк", "жш", "ьъ", "еэ", "ыи"];
+const MAP: &[&str] = &[
+    "её", "оа", "еия", "зс", "дт", "бп", "вф", "гк", "жш", "ьъ", "еэ", "ыи",
+];
 
 /// Common confusions: a written sequence and what was meant.
 const REP: &[(&str, &str)] = &[
@@ -116,8 +118,8 @@ const LEADING_WORDS: &[&str] = &[
 ];
 /// Prepositions among [`LEADING_WORDS`].
 const PREPOSITIONS: &[&str] = &[
-    "в", "во", "на", "с", "со", "к", "ко", "о", "об", "обо", "от", "ото", "до", "из", "изо", "за", "по", "под", "над", "при", "про", "без", "для",
-    "у",
+    "в", "во", "на", "с", "со", "к", "ко", "о", "об", "обо", "от", "ото", "до", "из", "изо", "за",
+    "по", "под", "над", "при", "про", "без", "для", "у",
 ];
 /// Short words often run into the one before (`мог бы`, `он же`, `так ли`).
 const TRAILING_WORDS: &[&str] = &["ли", "же", "бы", "ж", "б", "что"];
@@ -193,7 +195,12 @@ impl Collector<'_> {
 
 /// The other members of each [`MAP`] group holding `c`.
 fn alternatives(c: char) -> Vec<char> {
-    let mut out: Vec<char> = MAP.iter().filter(|g| g.contains(c)).flat_map(|g| g.chars()).filter(|&x| x != c).collect();
+    let mut out: Vec<char> = MAP
+        .iter()
+        .filter(|g| g.contains(c))
+        .flat_map(|g| g.chars())
+        .filter(|&x| x != c)
+        .collect();
     out.sort_unstable();
     out.dedup();
     out
@@ -202,11 +209,23 @@ fn alternatives(c: char) -> Vec<char> {
 /// The cost of changing letter `from` to its group relative `to`: `е`/`ё` is the cheapest slip
 /// (`ё` is optional in ordinary writing).
 fn map_cost(from: char, to: char) -> u32 {
-    if matches!((from, to), ('е', 'ё') | ('ё', 'е')) { COST_YO } else { COST_MAP }
+    if matches!((from, to), ('е', 'ё') | ('ё', 'е')) {
+        COST_YO
+    } else {
+        COST_MAP
+    }
 }
 
 /// Every way of changing up to [`MAX_MAP_CHANGES`] letters to a group relative, with its cost.
-fn map_variants(chars: &[char], alts: &[Vec<char>], i: usize, changes: usize, cost: u32, buf: &mut Vec<char>, out: &mut Vec<(String, u32)>) {
+fn map_variants(
+    chars: &[char],
+    alts: &[Vec<char>],
+    i: usize,
+    changes: usize,
+    cost: u32,
+    buf: &mut Vec<char>,
+    out: &mut Vec<(String, u32)>,
+) {
     if out.len() >= MAX_MAP_VARIANTS {
         return;
     }
@@ -222,7 +241,15 @@ fn map_variants(chars: &[char], alts: &[Vec<char>], i: usize, changes: usize, co
     if changes < MAX_MAP_CHANGES {
         for &a in alts.get(i).map(Vec::as_slice).unwrap_or_default() {
             buf.push(a);
-            map_variants(chars, alts, i + 1, changes + 1, cost + map_cost(c, a), buf, out);
+            map_variants(
+                chars,
+                alts,
+                i + 1,
+                changes + 1,
+                cost + map_cost(c, a),
+                buf,
+                out,
+            );
             buf.pop();
         }
     }
@@ -232,7 +259,10 @@ fn map_variants(chars: &[char], alts: &[Vec<char>], i: usize, changes: usize, co
 /// `з` → `з`, `с` → `з`.
 fn fold(c: char) -> char {
     let l = c.to_lowercase().next().unwrap_or(c);
-    MAP.iter().find(|g| g.contains(l)).and_then(|g| g.chars().next()).unwrap_or(l)
+    MAP.iter()
+        .find(|g| g.contains(l))
+        .and_then(|g| g.chars().next())
+        .unwrap_or(l)
 }
 
 /// Optimal string alignment distance where a slip within a letter group costs 1 and any other
@@ -257,7 +287,9 @@ fn weighted_distance(a: &[char], b: &[char], limit: u32) -> u32 {
                 2
             };
             let at = |v: &[u32], k: usize| v.get(k).copied().unwrap_or(u32::MAX / 4);
-            let mut v = (at(&prev, j + 1) + 2).min(at(&cur, j) + 2).min(at(&prev, j) + sub);
+            let mut v = (at(&prev, j + 1) + 2)
+                .min(at(&cur, j) + 2)
+                .min(at(&prev, j) + sub);
             if i > 0 && j > 0 && a.get(i - 1) == Some(&bj) && b.get(j - 1) == Some(&ai) {
                 v = v.min(at(&prev2, j - 1) + 2);
             }
@@ -290,7 +322,13 @@ pub fn suggest_in(d: &AffixDict, word: &str, max: usize) -> Vec<String> {
     let case = casing(word);
     let input = word.to_lowercase();
     let chars: Vec<char> = input.chars().collect();
-    let mut col = Collector { d, input: input.clone(), tested: HashSet::new(), found: HashMap::new(), seq: 0 };
+    let mut col = Collector {
+        d,
+        input: input.clone(),
+        tested: HashSet::new(),
+        found: HashMap::new(),
+        seq: 0,
+    };
     // 1. Letter case.
     if d.contains(&input) && word != input {
         col.keep(input.clone(), COST_CASE);
@@ -300,7 +338,15 @@ pub fn suggest_in(d: &AffixDict, word: &str, max: usize) -> Vec<String> {
     // 2. Slips within a letter group.
     let alts: Vec<Vec<char>> = chars.iter().map(|&c| alternatives(c)).collect();
     let mut variants = Vec::new();
-    map_variants(&chars, &alts, 0, 0, 0, &mut Vec::with_capacity(n), &mut variants);
+    map_variants(
+        &chars,
+        &alts,
+        0,
+        0,
+        0,
+        &mut Vec::with_capacity(n),
+        &mut variants,
+    );
     variants.sort_by_key(|v| v.1);
     for (v, cost) in &variants {
         col.offer(v, *cost);
@@ -316,7 +362,9 @@ pub fn suggest_in(d: &AffixDict, word: &str, max: usize) -> Vec<String> {
     // 4. A missing space: cheap after a short leading word or before a short trailing one,
     //    dearer between two longer words, never leaving a stray short half.
     for (i, _) in input.char_indices().skip(1) {
-        let (Some(a), Some(b)) = (input.get(..i), input.get(i..)) else { continue };
+        let (Some(a), Some(b)) = (input.get(..i), input.get(i..)) else {
+            continue;
+        };
         let long = |p: &str| p.chars().count() >= 3;
         // A preposition takes a noun, not a verb (`с генерировать` isn't a fix for
         // `сгенерировать`); after one or two letters a split is likelier wrong than a typo.
@@ -324,9 +372,12 @@ pub fn suggest_in(d: &AffixDict, word: &str, max: usize) -> Vec<String> {
         if preposition && ["ть", "ться", "ти", "чь"].iter().any(|e| b.ends_with(e)) {
             continue;
         }
-        let cost = if preposition && a.chars().count() <= 2 && LEADING_WORDS.contains(&a) && long(b) {
+        let cost = if preposition && a.chars().count() <= 2 && LEADING_WORDS.contains(&a) && long(b)
+        {
             COST_SPLIT_PREPOSITION
-        } else if (LEADING_WORDS.contains(&a) && long(b)) || (long(a) && TRAILING_WORDS.contains(&b)) {
+        } else if (LEADING_WORDS.contains(&a) && long(b))
+            || (long(a) && TRAILING_WORDS.contains(&b))
+        {
             COST_SPLIT
         } else if long(a) && long(b) {
             COST_SPLIT_RARE
@@ -400,7 +451,10 @@ fn scan(col: &mut Collector, chars: &[char]) {
     let d = col.d;
     let Some(&first) = chars.first() else { return };
     let folded: Vec<char> = chars.iter().map(|&c| fold(c)).collect();
-    let pairs: HashSet<(char, char)> = std::iter::once(' ').chain(folded.iter().copied()).zip(folded.iter().copied()).collect();
+    let pairs: HashSet<(char, char)> = std::iter::once(' ')
+        .chain(folded.iter().copied())
+        .zip(folded.iter().copied())
+        .collect();
     let mut firsts: Vec<char> = std::iter::once(first).chain(alternatives(first)).collect();
     let upper: Vec<char> = firsts.iter().flat_map(|c| c.to_uppercase()).collect();
     firsts.extend(upper);
@@ -412,7 +466,11 @@ fn scan(col: &mut Collector, chars: &[char]) {
         let prefix = f.to_string();
         for stem in d.stems_with_prefix(&prefix) {
             let sf: Vec<char> = stem.chars().map(fold).collect();
-            let shared = std::iter::once(' ').chain(sf.iter().copied()).zip(sf.iter().copied()).filter(|p| pairs.contains(p)).count();
+            let shared = std::iter::once(' ')
+                .chain(sf.iter().copied())
+                .zip(sf.iter().copied())
+                .filter(|p| pairs.contains(p))
+                .count();
             if shared < 2 {
                 continue;
             }
@@ -480,10 +538,19 @@ mod tests {
     #[test]
     fn the_likeliest_fix_comes_first() {
         crate::ru::test_dict::install();
-        assert_eq!(suggest("превет", 3).first().map(String::as_str), Some("привет"));
-        assert_eq!(suggest("незнаю", 3).first().map(String::as_str), Some("не знаю"));
+        assert_eq!(
+            suggest("превет", 3).first().map(String::as_str),
+            Some("привет")
+        );
+        assert_eq!(
+            suggest("незнаю", 3).first().map(String::as_str),
+            Some("не знаю")
+        );
         assert_eq!(suggest("жыть", 3).first().map(String::as_str), Some("жить"));
-        assert_eq!(suggest("зеленый", 3).first().map(String::as_str), Some("зелёный"));
+        assert_eq!(
+            suggest("зеленый", 3).first().map(String::as_str),
+            Some("зелёный")
+        );
     }
 
     #[test]
@@ -512,7 +579,8 @@ mod tests {
         crate::ru::test_dict::install();
         let _ = suggest("дом", 1);
         let t = std::time::Instant::now();
-        for w in ["ыкщзвотрусскогословаааа", "здраствуйте", "краснннного"] {
+        for w in ["ыкщзвотрусскогословаааа", "здраствуйте", "краснннного"]
+        {
             let _ = suggest(w, 6);
         }
         let ms = t.elapsed().as_secs_f64() * 1000.0;

@@ -7,7 +7,10 @@
 //! typing and deleting commands.
 
 use serde_json::{Value, json};
-use ew_doc::control::{ContentControl, ControlKind, ControlLock, ControlRange, ListItem, MAX_CONTROL_TEXT, MAX_LIST_ITEMS};
+use ew_doc::control::{
+    ContentControl, ControlKind, ControlLock, ControlRange, ListItem, MAX_CONTROL_TEXT,
+    MAX_LIST_ITEMS,
+};
 use ew_doc::para::OBJ;
 use ew_doc::props::{CharProps, Rgb, TextColor};
 use ew_doc::styles::{Style, StyleKind};
@@ -89,21 +92,38 @@ const CANT_EDIT: &str = "The contents of this content control can't be edited.";
 
 /// A string param, trimmed to what a control keeps.
 fn short(v: &Value, k: &str) -> Option<String> {
-    p::str(v, k).map(|t| t.chars().filter(|c| !c.is_control() && *c != OBJ).take(MAX_CONTROL_TEXT).collect())
+    p::str(v, k).map(|t| {
+        t.chars()
+            .filter(|c| !c.is_control() && *c != OBJ)
+            .take(MAX_CONTROL_TEXT)
+            .collect()
+    })
 }
 
 /// List entries from `items`: strings, or `{display, value}` objects.
 fn items_param(v: &Value) -> Option<Vec<ListItem>> {
     let arr = v.get("items")?.as_array()?;
-    let clean = |t: &str| -> String { t.chars().filter(|c| !c.is_control() && *c != OBJ).take(MAX_CONTROL_TEXT).collect() };
+    let clean = |t: &str| -> String {
+        t.chars()
+            .filter(|c| !c.is_control() && *c != OBJ)
+            .take(MAX_CONTROL_TEXT)
+            .collect()
+    };
     Some(
         arr.iter()
             .take(MAX_LIST_ITEMS)
             .filter_map(|i| match i {
-                Value::String(t) => Some(ListItem { display: clean(t), value: clean(t) }),
+                Value::String(t) => Some(ListItem {
+                    display: clean(t),
+                    value: clean(t),
+                }),
                 Value::Object(_) => {
                     let display = clean(i.get("display").and_then(Value::as_str)?);
-                    let value = i.get("value").and_then(Value::as_str).map(clean).unwrap_or_else(|| display.clone());
+                    let value = i
+                        .get("value")
+                        .and_then(Value::as_str)
+                        .map(clean)
+                        .unwrap_or_else(|| display.clone());
                     Some(ListItem { display, value })
                 }
                 _ => None,
@@ -125,11 +145,17 @@ fn symbol_param(v: &Value, k: &str) -> Option<char> {
 pub fn parse_date(t: &str) -> Option<(i64, u32, u32)> {
     let t = t.trim();
     // Digits only: `str::parse` would also accept a leading '+'.
-    let field = |r: std::ops::Range<usize>| t.get(r).filter(|s| s.bytes().all(|b| b.is_ascii_digit()));
+    let field =
+        |r: std::ops::Range<usize>| t.get(r).filter(|s| s.bytes().all(|b| b.is_ascii_digit()));
     let y: i64 = field(0..4)?.parse().ok()?;
     let m: u32 = field(5..7)?.parse().ok()?;
     let d: u32 = field(8..10)?.parse().ok()?;
-    if t.get(4..5) != Some("-") || t.get(7..8) != Some("-") || !(1..=9999).contains(&y) || !(1..=12).contains(&m) || d == 0 || d > days_in_month(y, m)
+    if t.get(4..5) != Some("-")
+        || t.get(7..8) != Some("-")
+        || !(1..=9999).contains(&y)
+        || !(1..=12).contains(&m)
+        || d == 0
+        || d > days_in_month(y, m)
     {
         return None;
     }
@@ -141,8 +167,19 @@ pub fn days_in_month(y: i64, m: u32) -> u32 {
     // every 400 years, so the year within its Gregorian cycle (`rem_euclid(400)`) is enough and
     // always fits chrono, for any `y`. An invalid month keeps the old 31-day default.
     let y = y.rem_euclid(400);
-    let first = |y: i64, m: u32| i32::try_from(y).ok().and_then(|y| chrono::NaiveDate::from_ymd_opt(y, m, 1));
-    match (first(y, m), if m == 12 { first(y + 1, 1) } else { first(y, m + 1) }) {
+    let first = |y: i64, m: u32| {
+        i32::try_from(y)
+            .ok()
+            .and_then(|y| chrono::NaiveDate::from_ymd_opt(y, m, 1))
+    };
+    match (
+        first(y, m),
+        if m == 12 {
+            first(y + 1, 1)
+        } else {
+            first(y, m + 1)
+        },
+    ) {
         (Some(a), Some(b)) => u32::try_from((b - a).num_days()).unwrap_or(31),
         _ => 31,
     }
@@ -160,7 +197,8 @@ pub fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
         .ok()
         .and_then(|year| chrono::NaiveDate::from_ymd_opt(year, m, d))
         .and_then(|date| {
-            let days = i128::from(chrono::Datelike::num_days_from_ce(&date)) - 719_163 + cycles * 146_097;
+            let days =
+                i128::from(chrono::Datelike::num_days_from_ce(&date)) - 719_163 + cycles * 146_097;
             i64::try_from(days).ok()
         })
         .unwrap_or(0)
@@ -176,7 +214,9 @@ fn placeholder_style_id(doc: &ew_doc::Document) -> String {
     doc.styles
         .styles
         .iter()
-        .find(|st| st.kind == StyleKind::Character && st.name.eq_ignore_ascii_case(PLACEHOLDER_STYLE_NAME))
+        .find(|st| {
+            st.kind == StyleKind::Character && st.name.eq_ignore_ascii_case(PLACEHOLDER_STYLE_NAME)
+        })
         .map(|st| st.id.clone())
         .unwrap_or_else(|| PLACEHOLDER_STYLE.into())
 }
@@ -189,7 +229,10 @@ fn ensure_placeholder_style(s: &mut Session) {
             name: PLACEHOLDER_STYLE_NAME.into(),
             kind: StyleKind::Character,
             based_on: Some("DefaultParagraphFont".into()),
-            chr: CharProps { color: Some(TextColor::Rgb(Rgb(0x66, 0x66, 0x66))), ..Default::default() },
+            chr: CharProps {
+                color: Some(TextColor::Rgb(Rgb(0x66, 0x66, 0x66))),
+                ..Default::default()
+            },
             priority: Some(99),
             builtin: true,
             ..Default::default()
@@ -200,13 +243,20 @@ fn ensure_placeholder_style(s: &mut Session) {
 /// Formatting for placeholder text based on `base`.
 fn placeholder_props(s: &mut Session, base: &CharProps) -> CharProps {
     ensure_placeholder_style(s);
-    CharProps { style: Some(placeholder_style_id(&s.doc)), link: None, ..base.clone() }
+    CharProps {
+        style: Some(placeholder_style_id(&s.doc)),
+        link: None,
+        ..base.clone()
+    }
 }
 
 /// `base` without the placeholder style (for real content), whatever its localized id.
 fn content_props(doc: &ew_doc::Document, base: &CharProps) -> CharProps {
     let mut p = base.clone();
-    if p.style.as_deref().is_some_and(|id| id == PLACEHOLDER_STYLE || id == placeholder_style_id(doc)) {
+    if p.style
+        .as_deref()
+        .is_some_and(|id| id == PLACEHOLDER_STYLE || id == placeholder_style_id(doc))
+    {
         p.style = None;
     }
     p
@@ -226,6 +276,14 @@ fn new_id(s: &Session) -> i64 {
     for p in s.doc.parts.values() {
         add(&p.blocks);
     }
+    // A live session takes the next leased number no control uses (collab design 2.1).
+    if let Some(n) = s
+        .doc
+        .id_source()
+        .take_free(|n| used.contains(&i64::from(n)))
+    {
+        return i64::from(n);
+    }
     let mut id = 1_000_000 + used.len() as i64;
     while used.contains(&id) {
         id += 1;
@@ -243,11 +301,20 @@ fn control_near(s: &Session, at: &Pos) -> Option<ControlRange> {
     }
     let para = s.doc.para_at(at)?;
     let w = OBJ.len_utf8();
-    if matches!(para.object_at(at.off), Some(InlineObject::ControlStart { .. })) {
-        return s.doc.control_at(&Pos { off: at.off + w, ..at.clone() });
+    if matches!(
+        para.object_at(at.off),
+        Some(InlineObject::ControlStart { .. })
+    ) {
+        return s.doc.control_at(&Pos {
+            off: at.off + w,
+            ..at.clone()
+        });
     }
     if at.off >= w && matches!(para.object_at(at.off - w), Some(InlineObject::ControlEnd)) {
-        return s.doc.control_at(&Pos { off: at.off - w, ..at.clone() });
+        return s.doc.control_at(&Pos {
+            off: at.off - w,
+            ..at.clone()
+        });
     }
     None
 }
@@ -259,20 +326,35 @@ fn target(s: &Session, v: &Value) -> Result<ControlRange, CmdError> {
         let story = s.sel.focus.story;
         let stories = std::iter::once(story).chain(std::iter::once(StoryRef::Body));
         for st in stories {
-            if let Some(r) =
-                s.doc.control_ranges(st).into_iter().filter(|r| r.control.tag == name || r.control.title == name).min_by(|a, b| a.start.cmp(&b.start))
+            if let Some(r) = s
+                .doc
+                .control_ranges(st)
+                .into_iter()
+                .filter(|r| r.control.tag == name || r.control.title == name)
+                .min_by(|a, b| a.start.cmp(&b.start))
             {
                 return Ok(r);
             }
         }
-        return Err(CmdError::Failed(format!("no content control is called {name:?}")));
+        return Err(CmdError::Failed(format!(
+            "no content control is called {name:?}"
+        )));
     }
-    let at = v.get("at").and_then(super::parse_pos).unwrap_or_else(|| s.sel.focus.clone());
-    control_near(s, &at).ok_or_else(|| CmdError::Disabled("the selection isn't in a content control".into()))
+    let at = v
+        .get("at")
+        .and_then(super::parse_pos)
+        .unwrap_or_else(|| s.sel.focus.clone());
+    control_near(s, &at)
+        .ok_or_else(|| CmdError::Disabled("the selection isn't in a content control".into()))
 }
 
 /// Replace a control's content with `text` (one paragraph's worth) in `props`; returns the end.
-fn set_content(s: &mut Session, r: &ControlRange, text: &str, props: &CharProps) -> Result<Pos, CmdError> {
+fn set_content(
+    s: &mut Session,
+    r: &ControlRange,
+    text: &str,
+    props: &CharProps,
+) -> Result<Pos, CmdError> {
     let a = r.content_start();
     s.doc.delete_range(&a, &r.end)?;
     let end = s.doc.insert_text(&a, text, props)?;
@@ -285,7 +367,13 @@ fn content_base(s: &Session, r: &ControlRange) -> CharProps {
     let props = s
         .doc
         .para_at(&a)
-        .map(|p| if r.is_empty() { p.props_of_char(r.start.off).clone() } else { p.props_of_char(a.off).clone() })
+        .map(|p| {
+            if r.is_empty() {
+                p.props_of_char(r.start.off).clone()
+            } else {
+                p.props_of_char(a.off).clone()
+            }
+        })
         .unwrap_or_default();
     content_props(&s.doc, &props)
 }
@@ -296,7 +384,11 @@ fn content_base(s: &Session, r: &ControlRange) -> CharProps {
 /// The innermost control holding `p`, for typing: none without a scan of the story where a typing key's bounded edit knows
 /// no control reaches `p`'s blocks (session/edit_path.rs).
 fn typing_control_at(s: &Session, p: &Pos) -> Option<ControlRange> {
-    if s.outside_controls(p) { None } else { s.doc.control_at(p) }
+    if s.outside_controls(p) {
+        None
+    } else {
+        s.doc.control_at(p)
+    }
 }
 
 /// Before text goes in at the selection: refuse what a locked or list-only control doesn't
@@ -315,13 +407,18 @@ pub fn prepare_edit(s: &mut Session) -> Result<Option<CharProps>, CmdError> {
             break;
         }
         let f = s.sel.focus.clone();
-        let Some(r) = typing_control_at(s, &f) else { break };
+        let Some(r) = typing_control_at(s, &f) else {
+            break;
+        };
         if r.control.lock.can_edit() && r.control.kind.takes_typing() {
             break;
         }
         let w = OBJ.len_utf8();
         if f == r.end {
-            s.sel = Selection::caret(Pos { off: r.end.off + w, ..r.end.clone() });
+            s.sel = Selection::caret(Pos {
+                off: r.end.off + w,
+                ..r.end.clone()
+            });
         } else if f == r.content_start() {
             s.sel = Selection::caret(r.start.clone());
         } else {
@@ -329,13 +426,17 @@ pub fn prepare_edit(s: &mut Session) -> Result<Option<CharProps>, CmdError> {
         }
     }
     let (a, b) = s.sel.ordered();
-    let Some(r) = typing_control_at(s, &a) else { return Ok(None) };
+    let Some(r) = typing_control_at(s, &a) else {
+        return Ok(None);
+    };
     if !r.control.lock.can_edit() {
         return Err(locked(s, CANT_EDIT));
     }
     if !r.control.kind.takes_typing() {
         let msg = match r.control.kind {
-            ControlKind::CheckBox { .. } => "Click the check box (or use Toggle Check Box) to change it.",
+            ControlKind::CheckBox { .. } => {
+                "Click the check box (or use Toggle Check Box) to change it."
+            }
             ControlKind::DropDown { .. } => "Choose an entry from the list.",
             _ => "This content control holds a picture.",
         };
@@ -350,9 +451,15 @@ pub fn prepare_edit(s: &mut Session) -> Result<Option<CharProps>, CmdError> {
     // (Word localizes only the id; another program may localize the name too).
     let props = match &r.control.run_props {
         Some(rp) => content_props(&s.doc, rp),
-        None => CharProps { style: None, ..content_base(s, &r) },
+        None => CharProps {
+            style: None,
+            ..content_base(s, &r)
+        },
     };
-    s.sel = Selection { anchor: r.content_start(), focus: r.end.clone() };
+    s.sel = Selection {
+        anchor: r.content_start(),
+        focus: r.end.clone(),
+    };
     if let Some(c) = s.doc.control_mut(&r.start) {
         c.showing_placeholder = false;
     }
@@ -362,7 +469,12 @@ pub fn prepare_edit(s: &mut Session) -> Result<Option<CharProps>, CmdError> {
 /// Enter in a one-line plain text control does nothing.
 pub fn refuses_paragraph(s: &Session) -> bool {
     typing_control_at(s, &s.sel.focus).is_some_and(|r| {
-        matches!(r.control.kind, ControlKind::Text { multi_line: false } | ControlKind::CheckBox { .. } | ControlKind::DropDown { .. })
+        matches!(
+            r.control.kind,
+            ControlKind::Text { multi_line: false }
+                | ControlKind::CheckBox { .. }
+                | ControlKind::DropDown { .. }
+        )
     })
 }
 
@@ -378,7 +490,11 @@ pub fn check_delete(s: &mut Session, a: &Pos, b: &Pos) -> Result<(), CmdError> {
 
 /// Check a batch before editing, reading the story's control ranges only once. An empty
 /// control list needs no per-match work, including for large Replace All operations.
-pub fn check_deletions<'a>(s: &mut Session, story: StoryRef, deletions: impl IntoIterator<Item = (&'a Pos, &'a Pos)>) -> Result<(), CmdError> {
+pub fn check_deletions<'a>(
+    s: &mut Session,
+    story: StoryRef,
+    deletions: impl IntoIterator<Item = (&'a Pos, &'a Pos)>,
+) -> Result<(), CmdError> {
     let controls = s.doc.control_ranges(story);
     if controls.is_empty() {
         return Ok(());
@@ -389,9 +505,11 @@ pub fn check_deletions<'a>(s: &mut Session, story: StoryRef, deletions: impl Int
             continue;
         }
         for r in &controls {
-            let whole = (&a.path, a.off) <= (&r.start.path, r.start.off) && (&r.end.path, r.end.off + w) <= (&b.path, b.off);
+            let whole = (&a.path, a.off) <= (&r.start.path, r.start.off)
+                && (&r.end.path, r.end.off + w) <= (&b.path, b.off);
             let cs = r.content_start();
-            let touches = (&a.path, a.off) < (&r.end.path, r.end.off) && (&b.path, b.off) > (&cs.path, cs.off);
+            let touches = (&a.path, a.off) < (&r.end.path, r.end.off)
+                && (&b.path, b.off) > (&cs.path, cs.off);
             if whole && !r.control.lock.can_delete() {
                 return Err(locked(s, CANT_DELETE));
             }
@@ -412,15 +530,23 @@ pub fn check_edit(s: &mut Session, a: &Pos, b: &Pos) -> Result<(), CmdError> {
     }
     let refused = s.doc.control_ranges(a.story).into_iter().any(|r| {
         let cs = r.content_start();
-        !r.control.lock.can_edit() && (&a.path, a.off) < (&r.end.path, r.end.off) && (&b.path, b.off) > (&cs.path, cs.off)
+        !r.control.lock.can_edit()
+            && (&a.path, a.off) < (&r.end.path, r.end.off)
+            && (&b.path, b.off) > (&cs.path, cs.off)
     });
-    if refused { Err(locked(s, CANT_EDIT)) } else { Ok(()) }
+    if refused {
+        Err(locked(s, CANT_EDIT))
+    } else {
+        Ok(())
+    }
 }
 
 /// After the user deleted something: a control left empty shows its placeholder again.
 pub fn restore_placeholder(s: &mut Session) -> Result<(), CmdError> {
     let at = s.sel.focus.clone();
-    let Some(r) = typing_control_at(s, &at) else { return Ok(()) };
+    let Some(r) = typing_control_at(s, &at) else {
+        return Ok(());
+    };
     if !r.is_empty() || r.control.showing_placeholder {
         return Ok(());
     }
@@ -468,34 +594,91 @@ fn insert(s: &mut Session, v: &Value, kind: ControlKind) -> CmdResult {
     if a.story != b.story || s.doc.para_at(&a).is_none() || s.doc.para_at(&b).is_none() {
         return Err(CmdError::Failed("no paragraph at the selection".into()));
     }
-    if s.doc.control_at(&a).is_some_and(|r| !r.control.lock.can_edit()) {
+    if s.doc
+        .control_at(&a)
+        .is_some_and(|r| !r.control.lock.can_edit())
+    {
         return Err(locked(s, CANT_EDIT));
     }
-    let whole_para = a.path == b.path && a.off == 0 && s.doc.para_at(&b).is_some_and(|p| !p.is_empty() && b.off == p.len());
-    let block = matches!(ctl.kind, ControlKind::RepeatingSection { .. } | ControlKind::Gallery { .. }) || a.path != b.path || whole_para;
-    if block && matches!(ctl.kind, ControlKind::RichText | ControlKind::RepeatingSection { .. } | ControlKind::Gallery { .. }) {
+    let whole_para = a.path == b.path
+        && a.off == 0
+        && s.doc
+            .para_at(&b)
+            .is_some_and(|p| !p.is_empty() && b.off == p.len());
+    let block = matches!(
+        ctl.kind,
+        ControlKind::RepeatingSection { .. } | ControlKind::Gallery { .. }
+    ) || a.path != b.path
+        || whole_para;
+    if block
+        && matches!(
+            ctl.kind,
+            ControlKind::RichText
+                | ControlKind::RepeatingSection { .. }
+                | ControlKind::Gallery { .. }
+        )
+    {
         return insert_block(s, ctl, &a, &b);
     }
     // An inline control: around the selection (text and pictures), else at the caret with its
     // placeholder or value.
-    let wraps = a != b && a.path == b.path && matches!(ctl.kind, ControlKind::RichText | ControlKind::Text { .. } | ControlKind::Picture);
-    let base = s.doc.para_at(&a).map(|p| content_props(&s.doc, &p.props_of_char(a.off).clone())).unwrap_or_default();
+    let wraps = a != b
+        && a.path == b.path
+        && matches!(
+            ctl.kind,
+            ControlKind::RichText | ControlKind::Text { .. } | ControlKind::Picture
+        );
+    let base = s
+        .doc
+        .para_at(&a)
+        .map(|p| content_props(&s.doc, &p.props_of_char(a.off).clone()))
+        .unwrap_or_default();
     if wraps {
         s.doc.insert_object(&b, InlineObject::ControlEnd, &base)?;
         let start = a.clone();
-        s.doc.insert_object(&start, InlineObject::ControlStart { control: Box::new(ctl) }, &base)?;
+        s.doc.insert_object(
+            &start,
+            InlineObject::ControlStart {
+                control: Box::new(ctl),
+            },
+            &base,
+        )?;
         let w = OBJ.len_utf8();
-        s.sel = Selection { anchor: Pos { off: a.off + w, ..a.clone() }, focus: Pos { off: b.off + w, ..b.clone() } };
+        s.sel = Selection {
+            anchor: Pos {
+                off: a.off + w,
+                ..a.clone()
+            },
+            focus: Pos {
+                off: b.off + w,
+                ..b.clone()
+            },
+        };
         return sel_result(s);
     }
     let at = delete_selection(s)?;
     let at = s.doc.typing_pos(&at);
     let (text, props) = match &mut ctl.kind {
-        ControlKind::CheckBox { checked, checked_char, unchecked_char, .. } => {
-            ((if *checked { *checked_char } else { *unchecked_char }).to_string(), base.clone())
-        }
-        ControlKind::Date { full_date, format, .. } if p::str(v, "date").is_some() => {
-            let (y, m, d) = p::str(v, "date").and_then(parse_date).ok_or_else(|| CmdError::Params("date: YYYY-MM-DD".into()))?;
+        ControlKind::CheckBox {
+            checked,
+            checked_char,
+            unchecked_char,
+            ..
+        } => (
+            (if *checked {
+                *checked_char
+            } else {
+                *unchecked_char
+            })
+            .to_string(),
+            base.clone(),
+        ),
+        ControlKind::Date {
+            full_date, format, ..
+        } if p::str(v, "date").is_some() => {
+            let (y, m, d) = p::str(v, "date")
+                .and_then(parse_date)
+                .ok_or_else(|| CmdError::Params("date: YYYY-MM-DD".into()))?;
             *full_date = format!("{y:04}-{m:02}-{d:02}T00:00:00Z");
             (format_date_value(format, y, m, d), base.clone())
         }
@@ -505,7 +688,13 @@ fn insert(s: &mut Session, v: &Value, kind: ControlKind) -> CmdResult {
             (t, placeholder_props(s, &base))
         }
     };
-    let after_start = s.doc.insert_object(&at, InlineObject::ControlStart { control: Box::new(ctl) }, &base)?;
+    let after_start = s.doc.insert_object(
+        &at,
+        InlineObject::ControlStart {
+            control: Box::new(ctl),
+        },
+        &base,
+    )?;
     let end = s.doc.insert_text(&after_start, &text, &props)?;
     s.doc.insert_object(&end, InlineObject::ControlEnd, &base)?;
     s.sel = Selection::caret(after_start);
@@ -514,13 +703,26 @@ fn insert(s: &mut Session, v: &Value, kind: ControlKind) -> CmdResult {
 }
 
 /// A block-level control around the paragraphs from `a`'s to `b`'s (same block list).
-pub(crate) fn insert_block(s: &mut Session, mut ctl: ContentControl, a: &Pos, b: &Pos) -> CmdResult {
+pub(crate) fn insert_block(
+    s: &mut Session,
+    mut ctl: ContentControl,
+    a: &Pos,
+    b: &Pos,
+) -> CmdResult {
     let story = a.story;
     // Paragraphs in the same block list as `a`'s, up to `b`'s.
-    let last = if b.path.parent() == a.path.parent() { b.path.clone() } else { a.path.clone() };
+    let last = if b.path.parent() == a.path.parent() {
+        b.path.clone()
+    } else {
+        a.path.clone()
+    };
     ctl.block = true;
     let empty = a.path == last && s.doc.para(story, &a.path).is_some_and(|p| p.is_empty());
-    let base = s.doc.para(story, &a.path).map(|p| content_props(&s.doc, &p.props_of_char(0).clone())).unwrap_or_default();
+    let base = s
+        .doc
+        .para(story, &a.path)
+        .map(|p| content_props(&s.doc, &p.props_of_char(0).clone()))
+        .unwrap_or_default();
     let item = matches!(ctl.kind, ControlKind::RepeatingSection { .. }).then(|| {
         let mut i = ContentControl::new(ControlKind::RepeatingSectionItem);
         i.block = true;
@@ -531,19 +733,39 @@ pub(crate) fn insert_block(s: &mut Session, mut ctl: ContentControl, a: &Pos, b:
         ctl.showing_placeholder = true;
         let props = placeholder_props(s, &base);
         let text = ctl.placeholder_shown().to_string();
-        s.doc.insert_text(&Pos::new(story, a.path.clone(), 0), &text, &props)?;
+        s.doc
+            .insert_text(&Pos::new(story, a.path.clone(), 0), &text, &props)?;
     }
     let end_off = s.doc.para(story, &last).map(|p| p.len()).unwrap_or(0);
-    let end_props = s.doc.para(story, &last).map(|p| p.props_at(end_off).clone()).unwrap_or_default();
+    let end_props = s
+        .doc
+        .para(story, &last)
+        .map(|p| p.props_at(end_off).clone())
+        .unwrap_or_default();
     let mut end = Pos::new(story, last.clone(), end_off);
     if item.is_some() {
-        end = s.doc.insert_object(&end, InlineObject::ControlEnd, &end_props)?;
+        end = s
+            .doc
+            .insert_object(&end, InlineObject::ControlEnd, &end_props)?;
     }
-    s.doc.insert_object(&end, InlineObject::ControlEnd, &end_props)?;
+    s.doc
+        .insert_object(&end, InlineObject::ControlEnd, &end_props)?;
     let mut at = Pos::new(story, a.path.clone(), 0);
-    at = s.doc.insert_object(&at, InlineObject::ControlStart { control: Box::new(ctl) }, &base)?;
+    at = s.doc.insert_object(
+        &at,
+        InlineObject::ControlStart {
+            control: Box::new(ctl),
+        },
+        &base,
+    )?;
     if let Some(i) = item {
-        at = s.doc.insert_object(&at, InlineObject::ControlStart { control: Box::new(i) }, &base)?;
+        at = s.doc.insert_object(
+            &at,
+            InlineObject::ControlStart {
+                control: Box::new(i),
+            },
+            &base,
+        )?;
     }
     s.sel = Selection::caret(at);
     s.goal_x = None;
@@ -578,16 +800,29 @@ pub fn describe(s: &Session, r: &ControlRange) -> Value {
     });
     match &c.kind {
         ControlKind::Text { multi_line } => out["multiLine"] = json!(multi_line),
-        ControlKind::CheckBox { checked, checked_char, unchecked_char, .. } => {
+        ControlKind::CheckBox {
+            checked,
+            checked_char,
+            unchecked_char,
+            ..
+        } => {
             out["checked"] = json!(checked);
             out["checkedSymbol"] = json!(checked_char.to_string());
             out["uncheckedSymbol"] = json!(unchecked_char.to_string());
         }
-        ControlKind::ComboBox { items, last_value } | ControlKind::DropDown { items, last_value } => {
-            out["items"] = json!(items.iter().map(|i| json!({"display": i.display, "value": i.value()})).collect::<Vec<_>>());
+        ControlKind::ComboBox { items, last_value }
+        | ControlKind::DropDown { items, last_value } => {
+            out["items"] = json!(
+                items
+                    .iter()
+                    .map(|i| json!({"display": i.display, "value": i.value()}))
+                    .collect::<Vec<_>>()
+            );
             out["value"] = json!(last_value);
         }
-        ControlKind::Date { full_date, format, .. } => {
+        ControlKind::Date {
+            full_date, format, ..
+        } => {
             out["date"] = json!(full_date.get(..10).unwrap_or(""));
             out["format"] = json!(format);
         }
@@ -614,7 +849,9 @@ fn apply_kind_properties(c: &mut ContentControl, v: &Value) -> Option<String> {
                 *items = i;
             }
         }
-        ControlKind::Date { format, full_date, .. } => {
+        ControlKind::Date {
+            format, full_date, ..
+        } => {
             if let Some(f) = short(v, "format").filter(|f| !f.trim().is_empty()) {
                 *format = f;
                 // The shown date follows the new format.
@@ -625,14 +862,26 @@ fn apply_kind_properties(c: &mut ContentControl, v: &Value) -> Option<String> {
                 }
             }
         }
-        ControlKind::CheckBox { checked, checked_char, unchecked_char, .. } => {
+        ControlKind::CheckBox {
+            checked,
+            checked_char,
+            unchecked_char,
+            ..
+        } => {
             if let Some(ch) = symbol_param(v, "checkedSymbol") {
                 *checked_char = ch;
             }
             if let Some(ch) = symbol_param(v, "uncheckedSymbol") {
                 *unchecked_char = ch;
             }
-            content = Some((if *checked { *checked_char } else { *unchecked_char }).to_string());
+            content = Some(
+                (if *checked {
+                    *checked_char
+                } else {
+                    *unchecked_char
+                })
+                .to_string(),
+            );
         }
         _ => {}
     }
@@ -649,7 +898,10 @@ fn properties(s: &mut Session, v: &Value) -> CmdResult {
     if let Some(t) = short(v, "tag") {
         c.tag = t;
     }
-    let (no_delete, no_edit) = (p::bool(v, "lockDelete").unwrap_or(!c.lock.can_delete()), p::bool(v, "lockEdit").unwrap_or(!c.lock.can_edit()));
+    let (no_delete, no_edit) = (
+        p::bool(v, "lockDelete").unwrap_or(!c.lock.can_delete()),
+        p::bool(v, "lockEdit").unwrap_or(!c.lock.can_edit()),
+    );
     c.lock = ControlLock::from_flags(no_delete, no_edit);
     if let Some(t) = p::bool(v, "temporary") {
         c.temporary = t;
@@ -665,7 +917,11 @@ fn properties(s: &mut Session, v: &Value) -> CmdResult {
     }
     if let Some(text) = content {
         let base = content_base(s, &r);
-        let props = if c.showing_placeholder { placeholder_props(s, &base) } else { base };
+        let props = if c.showing_placeholder {
+            placeholder_props(s, &base)
+        } else {
+            base
+        };
         set_content(s, &r, &text, &props)?;
     }
     if let Some(slot) = s.doc.control_mut(&r.start) {
@@ -679,14 +935,27 @@ fn properties(s: &mut Session, v: &Value) -> CmdResult {
 
 fn toggle_check_box(s: &mut Session, v: &Value) -> CmdResult {
     let r = target(s, v)?;
-    let ControlKind::CheckBox { checked, checked_char, checked_font, unchecked_char, unchecked_font } = &r.control.kind else {
-        return Err(CmdError::Disabled("the selection isn't in a check box".into()));
+    let ControlKind::CheckBox {
+        checked,
+        checked_char,
+        checked_font,
+        unchecked_char,
+        unchecked_font,
+    } = &r.control.kind
+    else {
+        return Err(CmdError::Disabled(
+            "the selection isn't in a check box".into(),
+        ));
     };
     if !r.control.lock.can_edit() {
         return Err(locked(s, CANT_EDIT));
     }
     let now = p::bool(v, "value").unwrap_or(!checked);
-    let (ch, font) = if now { (*checked_char, checked_font) } else { (*unchecked_char, unchecked_font) };
+    let (ch, font) = if now {
+        (*checked_char, checked_font)
+    } else {
+        (*unchecked_char, unchecked_font)
+    };
     let mut props = content_base(s, &r);
     if !font.is_empty() {
         props.font = Some(font.clone());
@@ -703,7 +972,11 @@ fn toggle_check_box(s: &mut Session, v: &Value) -> CmdResult {
 
 fn choose_item(s: &mut Session, v: &Value) -> CmdResult {
     let r = target(s, v)?;
-    let Some(items) = r.control.kind.items() else { return Err(CmdError::Disabled("the selection isn't in a combo box or drop-down list".into())) };
+    let Some(items) = r.control.kind.items() else {
+        return Err(CmdError::Disabled(
+            "the selection isn't in a combo box or drop-down list".into(),
+        ));
+    };
     if !r.control.lock.can_edit() {
         return Err(locked(s, CANT_EDIT));
     }
@@ -716,11 +989,15 @@ fn choose_item(s: &mut Session, v: &Value) -> CmdResult {
     } else {
         return Err(CmdError::Params("give index, value or text".into()));
     };
-    let Some(item) = item.cloned() else { return Err(CmdError::Params("no such entry".into())) };
+    let Some(item) = item.cloned() else {
+        return Err(CmdError::Params("no such entry".into()));
+    };
     let props = content_base(s, &r);
     let end = set_content(s, &r, &item.display, &props)?;
     if let Some(c) = s.doc.control_mut(&r.start) {
-        if let ControlKind::ComboBox { last_value, .. } | ControlKind::DropDown { last_value, .. } = &mut c.kind {
+        if let ControlKind::ComboBox { last_value, .. } | ControlKind::DropDown { last_value, .. } =
+            &mut c.kind
+        {
             *last_value = item.value().to_string();
         }
         c.showing_placeholder = false;
@@ -731,11 +1008,17 @@ fn choose_item(s: &mut Session, v: &Value) -> CmdResult {
 
 fn set_date(s: &mut Session, v: &Value) -> CmdResult {
     let r = target(s, v)?;
-    let ControlKind::Date { format, .. } = &r.control.kind else { return Err(CmdError::Disabled("the selection isn't in a date picker".into())) };
+    let ControlKind::Date { format, .. } = &r.control.kind else {
+        return Err(CmdError::Disabled(
+            "the selection isn't in a date picker".into(),
+        ));
+    };
     if !r.control.lock.can_edit() {
         return Err(locked(s, CANT_EDIT));
     }
-    let (y, m, d) = p::str(v, "date").and_then(parse_date).ok_or_else(|| CmdError::Params("date: YYYY-MM-DD".into()))?;
+    let (y, m, d) = p::str(v, "date")
+        .and_then(parse_date)
+        .ok_or_else(|| CmdError::Params("date: YYYY-MM-DD".into()))?;
     let text = format_date_value(format, y, m, d);
     let props = content_base(s, &r);
     let end = set_content(s, &r, &text, &props)?;
@@ -751,7 +1034,10 @@ fn set_date(s: &mut Session, v: &Value) -> CmdResult {
 
 /// Just after the end marker at `end` (the caret leaves a control whose value was chosen).
 fn after(end: &Pos) -> Pos {
-    Pos { off: end.off + OBJ.len_utf8(), ..end.clone() }
+    Pos {
+        off: end.off + OBJ.len_utf8(),
+        ..end.clone()
+    }
 }
 
 fn remove_control(s: &mut Session, v: &Value) -> CmdResult {
@@ -764,9 +1050,17 @@ fn remove_control(s: &mut Session, v: &Value) -> CmdResult {
     if r.control.showing_placeholder {
         s.doc.delete_range(&r.content_start(), &r.end)?;
     }
-    let end = s.doc.control_at(&r.content_start()).map(|x| x.end).unwrap_or(r.end.clone());
-    s.doc.para_mut(end.story, &end.path)?.delete(end.off, end.off + w)?;
-    s.doc.para_mut(r.start.story, &r.start.path)?.delete(r.start.off, r.start.off + w)?;
+    let end = s
+        .doc
+        .control_at(&r.content_start())
+        .map(|x| x.end)
+        .unwrap_or(r.end.clone());
+    s.doc
+        .para_mut(end.story, &end.path)?
+        .delete(end.off, end.off + w)?;
+    s.doc
+        .para_mut(r.start.story, &r.start.path)?
+        .delete(r.start.off, r.start.off + w)?;
     s.sel = Selection::caret(s.doc.clamp(&r.start));
     sel_result(s)
 }
@@ -787,15 +1081,27 @@ mod tests {
         assert_eq!(parse_date("2025-02-29"), None);
         assert_eq!(parse_date("20x6-1-1"), None);
         assert_eq!(parse_date("é"), None);
-        assert_eq!(format_date_value("dddd, MMMM d, yyyy", 2026, 10, 11), "Sunday, October 11, 2026");
+        assert_eq!(
+            format_date_value("dddd, MMMM d, yyyy", 2026, 10, 11),
+            "Sunday, October 11, 2026"
+        );
         assert_eq!(format_date_value("M/d/yyyy", 1970, 1, 1), "1/1/1970");
         assert_eq!(days_from_civil(1970, 1, 1), 0);
-        assert_eq!(super::super::civil_from_days(days_from_civil(2000, 3, 1)), (2000, 3, 1));
+        assert_eq!(
+            super::super::civil_from_days(days_from_civil(2000, 3, 1)),
+            (2000, 3, 1)
+        );
     }
 
     #[test]
     fn parse_date_rejects_signs_and_non_digits() {
-        for bad in ["2024-+1-+5", "+123-01-01", "2024-01-+5", "2024-+1-05", "-024-01-01"] {
+        for bad in [
+            "2024-+1-+5",
+            "+123-01-01",
+            "2024-01-+5",
+            "2024-+1-05",
+            "-024-01-01",
+        ] {
             assert_eq!(parse_date(bad), None, "{bad}");
         }
         assert_eq!(parse_date("2024-01-05"), Some((2024, 1, 5)));
@@ -806,16 +1112,24 @@ mod tests {
     fn days_from_civil_and_days_in_month_exact_beyond_chronos_range() {
         // Past `NaiveDate`'s ±262143 the 400-year cycles carry the result; values from the
         // pre-chrono formula, both directions, both sides of the epoch.
-        for (y, m, d, days) in
-            [(262_144i64, 1u32, 1u32, 95_026_602i64), (273_022, 10, 18, 99_000_000), (-262_145, 3, 1, -96_465_964), (-271_821, 4, 21, -99_999_999)]
-        {
+        for (y, m, d, days) in [
+            (262_144i64, 1u32, 1u32, 95_026_602i64),
+            (273_022, 10, 18, 99_000_000),
+            (-262_145, 3, 1, -96_465_964),
+            (-271_821, 4, 21, -99_999_999),
+        ] {
             assert_eq!(days_from_civil(y, m, d), days, "{y}-{m}-{d}");
             assert_eq!(super::super::civil_from_days(days), (y, m, d), "{days}");
         }
         assert_eq!(days_in_month(272_952, 2), 29, "272952 is a leap year");
         assert_eq!(days_in_month(-269_153, 2), 28);
         // The extremes must not overflow or panic (i128 intermediates / `rem_euclid`).
-        let _ = (days_from_civil(i64::MAX, 12, 31), days_from_civil(i64::MIN, 1, 1), days_in_month(i64::MAX, 2), days_in_month(i64::MIN, 2));
+        let _ = (
+            days_from_civil(i64::MAX, 12, 31),
+            days_from_civil(i64::MIN, 1, 1),
+            days_in_month(i64::MAX, 2),
+            days_in_month(i64::MIN, 2),
+        );
     }
 }
 
@@ -846,43 +1160,104 @@ mod editing_tests {
     fn typing_over_a_localized_placeholder_takes_the_controls_formatting() {
         use ew_doc::props::{CharProps, Rgb, TextColor};
         use ew_doc::styles::{Style, StyleKind};
-        let style =
-            |id: &str, name: &str, chr: CharProps| Style { id: id.into(), name: name.into(), kind: StyleKind::Character, chr, ..Default::default() };
+        let style = |id: &str, name: &str, chr: CharProps| Style {
+            id: id.into(),
+            name: name.into(),
+            kind: StyleKind::Character,
+            chr,
+            ..Default::default()
+        };
         let typed_style = |run_props: Option<CharProps>| {
             let mut s = Session::new(ew_doc::Document::new());
-            let grey = CharProps { color: Some(TextColor::Rgb(Rgb(0x80, 0x80, 0x80))), ..Default::default() };
-            s.doc.styles_mut().styles.push(style("Platzhaltertext", "Placeholder Text", grey));
-            s.doc.styles_mut().styles.push(style("Eingabe", "Eingabe", CharProps { bold: Some(true), ..Default::default() }));
+            let grey = CharProps {
+                color: Some(TextColor::Rgb(Rgb(0x80, 0x80, 0x80))),
+                ..Default::default()
+            };
+            s.doc
+                .styles_mut()
+                .styles
+                .push(style("Platzhaltertext", "Placeholder Text", grey));
+            s.doc.styles_mut().styles.push(style(
+                "Eingabe",
+                "Eingabe",
+                CharProps {
+                    bold: Some(true),
+                    ..Default::default()
+                },
+            ));
             run(&mut s, "text.insert", json!({"text": "Name: "}));
             run(&mut s, "developer.plainText", json!({"tag": "name"}));
             let start = s.doc.control_at(&s.sel.focus).unwrap().start;
             s.doc.control_mut(&start).unwrap().run_props = run_props;
             // The placeholder uses the document's own placeholder style; none is added.
             let r = s.doc.control_at(&s.sel.focus).unwrap();
-            let shown = s.doc.para_at(&r.content_start()).unwrap().props_of_char(r.content_start().off).style.clone();
+            let shown = s
+                .doc
+                .para_at(&r.content_start())
+                .unwrap()
+                .props_of_char(r.content_start().off)
+                .style
+                .clone();
             assert_eq!(shown.as_deref(), Some("Platzhaltertext"));
-            assert_eq!(s.doc.styles.styles.iter().filter(|st| st.name == "Placeholder Text").count(), 1);
+            assert_eq!(
+                s.doc
+                    .styles
+                    .styles
+                    .iter()
+                    .filter(|st| st.name == "Placeholder Text")
+                    .count(),
+                1
+            );
             run(&mut s, "caret.right", json!({}));
             run(&mut s, "text.insert", json!({"text": "Ada"}));
             let r = s.doc.control_at(&s.sel.focus).unwrap();
-            s.doc.para_at(&r.content_start()).unwrap().props_of_char(r.content_start().off).style.clone()
+            s.doc
+                .para_at(&r.content_start())
+                .unwrap()
+                .props_of_char(r.content_start().off)
+                .style
+                .clone()
         };
-        let eingabe = CharProps { style: Some("Eingabe".into()), ..Default::default() };
-        assert_eq!(typed_style(Some(eingabe)).as_deref(), Some("Eingabe"), "the control's run properties");
+        let eingabe = CharProps {
+            style: Some("Eingabe".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            typed_style(Some(eingabe)).as_deref(),
+            Some("Eingabe"),
+            "the control's run properties"
+        );
         assert_eq!(typed_style(None), None, "no placeholder style left");
         // A producer that localizes the style's name as well: the showing placeholder's own
         // style goes all the same.
         let mut s = Session::new(ew_doc::Document::new());
-        let grey = CharProps { color: Some(TextColor::Rgb(Rgb(0x80, 0x80, 0x80))), ..Default::default() };
-        s.doc.styles_mut().styles.push(style("TexteEspaceReserve", "Texte de l'espace réservé", grey));
+        let grey = CharProps {
+            color: Some(TextColor::Rgb(Rgb(0x80, 0x80, 0x80))),
+            ..Default::default()
+        };
+        s.doc.styles_mut().styles.push(style(
+            "TexteEspaceReserve",
+            "Texte de l'espace réservé",
+            grey,
+        ));
         run(&mut s, "text.insert", json!({"text": "Nom : "}));
         run(&mut s, "developer.plainText", json!({"tag": "nom"}));
         let r = s.doc.control_at(&s.sel.focus).unwrap();
-        s.doc.format_range(&r.content_start(), &r.end, &|c| c.style = Some("TexteEspaceReserve".into())).unwrap();
+        s.doc
+            .format_range(&r.content_start(), &r.end, &|c| {
+                c.style = Some("TexteEspaceReserve".into())
+            })
+            .unwrap();
         run(&mut s, "caret.right", json!({}));
         run(&mut s, "text.insert", json!({"text": "Ada"}));
         let r = s.doc.control_at(&s.sel.focus).unwrap();
-        let typed = s.doc.para_at(&r.content_start()).unwrap().props_of_char(r.content_start().off).style.clone();
+        let typed = s
+            .doc
+            .para_at(&r.content_start())
+            .unwrap()
+            .props_of_char(r.content_start().off)
+            .style
+            .clone();
         assert_eq!(typed, None, "a placeholder style localized in id and name");
     }
 
@@ -895,11 +1270,27 @@ mod editing_tests {
         for (multi_line, paragraphs) in [(false, 1), (true, 2)] {
             let mut s = Session::new(ew_doc::Document::new());
             run(&mut s, "text.insert", json!({"text": "Name: "}));
-            run(&mut s, "developer.plainText", json!({"title": "Name", "tag": "name"}));
-            run(&mut s, "developer.properties", json!({"control": "name", "multiLine": multi_line}));
+            run(
+                &mut s,
+                "developer.plainText",
+                json!({"title": "Name", "tag": "name"}),
+            );
+            run(
+                &mut s,
+                "developer.properties",
+                json!({"control": "name", "multiLine": multi_line}),
+            );
             run(&mut s, "caret.right", json!({}));
-            run(&mut s, "text.insert", json!({"text": "Ada\rLovelace", "raw": true}));
-            assert_eq!(s.doc.body.len(), paragraphs, "multi-line control: {multi_line}");
+            run(
+                &mut s,
+                "text.insert",
+                json!({"text": "Ada\rLovelace", "raw": true}),
+            );
+            assert_eq!(
+                s.doc.body.len(),
+                paragraphs,
+                "multi-line control: {multi_line}"
+            );
             let r = s.doc.control_at(&s.sel.focus).unwrap();
             assert_eq!(r.control.tag, "name", "still inside the control");
         }
@@ -909,9 +1300,16 @@ mod editing_tests {
     fn typing_replaces_the_placeholder_and_emptying_brings_it_back() {
         let mut s = Session::new(ew_doc::Document::new());
         run(&mut s, "text.insert", json!({"text": "Name: "}));
-        run(&mut s, "developer.plainText", json!({"title": "Name", "tag": "name"}));
+        run(
+            &mut s,
+            "developer.plainText",
+            json!({"title": "Name", "tag": "name"}),
+        );
         let i = info(&mut s);
-        assert_eq!((i["type"].as_str(), i["showingPlaceholder"].as_bool()), (Some("plainText"), Some(true)));
+        assert_eq!(
+            (i["type"].as_str(), i["showingPlaceholder"].as_bool()),
+            (Some("plainText"), Some(true))
+        );
         let placeholder = i["placeholder"].as_str().unwrap().to_string();
         assert_eq!(text(&s), format!("Name: {placeholder}"));
         // Typing anywhere in the placeholder replaces all of it, in ordinary formatting.
@@ -920,10 +1318,17 @@ mod editing_tests {
         run(&mut s, "text.insert", json!({"text": "da"}));
         assert_eq!(text(&s), "Name: Ada");
         let i = info(&mut s);
-        assert_eq!((i["showingPlaceholder"].as_bool(), i["text"].as_str()), (Some(false), Some("Ada")));
+        assert_eq!(
+            (i["showingPlaceholder"].as_bool(), i["text"].as_str()),
+            (Some(false), Some("Ada"))
+        );
         let r = s.doc.control_at(&s.sel.focus).unwrap();
         let para = s.doc.para_at(&r.content_start()).unwrap();
-        assert_eq!(para.props_of_char(r.content_start().off).style, None, "not placeholder-styled");
+        assert_eq!(
+            para.props_of_char(r.content_start().off).style,
+            None,
+            "not placeholder-styled"
+        );
         // Enter in a one-line control does nothing.
         run(&mut s, "text.newParagraph", json!({}));
         assert_eq!(s.doc.body.len(), 1);
@@ -942,7 +1347,12 @@ mod editing_tests {
         assert_eq!(text(&s), "Name: A");
         // And the file keeps it.
         let back = ew_docx::read(&ew_docx::write(&s.doc).unwrap()).unwrap();
-        assert_eq!(back.control_ranges(StoryRef::Body).first().map(|r| r.control.tag.clone()), Some("name".into()));
+        assert_eq!(
+            back.control_ranges(StoryRef::Body)
+                .first()
+                .map(|r| r.control.tag.clone()),
+            Some("name".into())
+        );
     }
 
     #[test]
@@ -955,24 +1365,48 @@ mod editing_tests {
         assert_eq!(text(&s), "x\u{2610}");
         run(&mut s, "edit.undo", json!({}));
         let r = s.doc.control_ranges(StoryRef::Body)[0].clone();
-        s.sel = crate::Selection { anchor: r.content_start(), focus: r.end.clone() };
+        s.sel = crate::Selection {
+            anchor: r.content_start(),
+            focus: r.end.clone(),
+        };
         assert!(s.run("text.insert", &json!({"text": "x"})).is_err());
-        assert_eq!(run(&mut s, "developer.toggleCheckBox", json!({}))["checked"], true);
+        assert_eq!(
+            run(&mut s, "developer.toggleCheckBox", json!({}))["checked"],
+            true
+        );
         assert_eq!(text(&s), "\u{2612}");
-        assert!(matches!(s.doc.control_ranges(StoryRef::Body)[0].control.kind, ControlKind::CheckBox { checked: true, .. }));
+        assert!(matches!(
+            s.doc.control_ranges(StoryRef::Body)[0].control.kind,
+            ControlKind::CheckBox { checked: true, .. }
+        ));
         // Content locked: no toggling.
-        run(&mut s, "developer.properties", json!({"control": "ok", "lockEdit": true}));
-        assert!(s.run("developer.toggleCheckBox", &json!({"control": "ok"})).is_err());
+        run(
+            &mut s,
+            "developer.properties",
+            json!({"control": "ok", "lockEdit": true}),
+        );
+        assert!(
+            s.run("developer.toggleCheckBox", &json!({"control": "ok"}))
+                .is_err()
+        );
         assert_eq!(text(&s), "\u{2612}");
         // Control locked: selecting it whole and deleting is refused, the document unchanged.
-        run(&mut s, "developer.properties", json!({"control": "ok", "lockEdit": false, "lockDelete": true}));
+        run(
+            &mut s,
+            "developer.properties",
+            json!({"control": "ok", "lockEdit": false, "lockDelete": true}),
+        );
         run(&mut s, "select.all", json!({}));
         let before = s.doc.clone();
         assert!(s.run("text.delete", &json!({})).is_err());
         assert_eq!(s.doc, before);
         assert!(s.status.contains("can't be deleted"));
         // Unlocked, it goes.
-        run(&mut s, "developer.properties", json!({"control": "ok", "lockDelete": false}));
+        run(
+            &mut s,
+            "developer.properties",
+            json!({"control": "ok", "lockDelete": false}),
+        );
         run(&mut s, "select.all", json!({}));
         run(&mut s, "text.delete", json!({}));
         assert!(s.doc.control_ranges(StoryRef::Body).is_empty());
@@ -990,13 +1424,20 @@ mod editing_tests {
     fn replace_all_refuses_locked_content_without_partial_edits() {
         for track_changes in [false, true] {
             let mut s = replacement_control();
-            run(&mut s, "developer.properties", json!({"control": "protected", "lockEdit": true}));
+            run(
+                &mut s,
+                "developer.properties",
+                json!({"control": "protected", "lockEdit": true}),
+            );
             s.doc.settings.track_changes = track_changes;
             let before = s.doc.clone();
             let selection = s.sel.clone();
             let undo_depth = s.undo_depth();
             // The later, unlocked match would be replaced before the locked one.
-            assert!(s.run("edit.replaceAll", &json!({"text": "cat", "with": "fox"})).is_err());
+            assert!(
+                s.run("edit.replaceAll", &json!({"text": "cat", "with": "fox"}))
+                    .is_err()
+            );
             assert!(s.status.contains("can't be edited"));
             assert_eq!(s.doc, before);
             assert_eq!(s.sel, selection);
@@ -1007,14 +1448,31 @@ mod editing_tests {
     #[test]
     fn replace_all_respects_control_delete_locks_but_allows_content_edits() {
         let mut s = replacement_control();
-        run(&mut s, "developer.properties", json!({"control": "protected", "lockDelete": true}));
+        run(
+            &mut s,
+            "developer.properties",
+            json!({"control": "protected", "lockDelete": true}),
+        );
         let before = s.doc.clone();
         // Matching both control markers would delete the control itself.
-        assert!(s.run("edit.replaceAll", &json!({"text": "^gcat^g", "with": "fox"})).is_err());
+        assert!(
+            s.run(
+                "edit.replaceAll",
+                &json!({"text": "^gcat^g", "with": "fox"})
+            )
+            .is_err()
+        );
         assert!(s.status.contains("can't be deleted"));
         assert_eq!(s.doc, before);
         // A deletion lock still permits editing the text inside the control.
-        assert_eq!(run(&mut s, "edit.replaceAll", json!({"text": "cat", "with": "fox"}))["replaced"], 2);
+        assert_eq!(
+            run(
+                &mut s,
+                "edit.replaceAll",
+                json!({"text": "cat", "with": "fox"})
+            )["replaced"],
+            2
+        );
         assert_eq!(text(&s), "fox fox");
         assert_eq!(s.doc.control_ranges(StoryRef::Body).len(), 1);
         run(&mut s, "edit.undo", json!({}));
@@ -1024,13 +1482,35 @@ mod editing_tests {
     #[test]
     fn lists_dates_and_blocks() {
         let mut s = Session::new(ew_doc::Document::new());
-        run(&mut s, "developer.dropDown", json!({"tag": "size", "items": ["Small", {"display": "Large", "value": "L"}]}));
-        run(&mut s, "developer.chooseItem", json!({"control": "size", "value": "L"}));
+        run(
+            &mut s,
+            "developer.dropDown",
+            json!({"tag": "size", "items": ["Small", {"display": "Large", "value": "L"}]}),
+        );
+        run(
+            &mut s,
+            "developer.chooseItem",
+            json!({"control": "size", "value": "L"}),
+        );
         run(&mut s, "text.insert", json!({"text": " on "}));
-        run(&mut s, "developer.datePicker", json!({"tag": "when", "format": "yyyy-MM-dd"}));
-        run(&mut s, "developer.setDate", json!({"control": "when", "date": "2026-10-11"}));
+        run(
+            &mut s,
+            "developer.datePicker",
+            json!({"tag": "when", "format": "yyyy-MM-dd"}),
+        );
+        run(
+            &mut s,
+            "developer.setDate",
+            json!({"control": "when", "date": "2026-10-11"}),
+        );
         assert_eq!(text(&s), "Large on 2026-10-11");
-        assert!(s.run("developer.setDate", &json!({"control": "when", "date": "2026-02-30"})).is_err());
+        assert!(
+            s.run(
+                "developer.setDate",
+                &json!({"control": "when", "date": "2026-02-30"})
+            )
+            .is_err()
+        );
         // A block control around two paragraphs, and a repeating section.
         run(&mut s, "text.newParagraph", json!({}));
         run(&mut s, "text.insert", json!({"text": "Item"}));
@@ -1038,10 +1518,23 @@ mod editing_tests {
         run(&mut s, "developer.richText", json!({"title": "All"}));
         run(&mut s, "developer.repeatingSection", json!({}));
         let doc = ew_docx::read(&ew_docx::write(&s.doc).unwrap()).unwrap();
-        let kinds: Vec<_> = doc.control_ranges(StoryRef::Body).iter().map(|r| (r.control.kind.name(), r.control.block)).collect();
-        for k in [("dropDown", false), ("date", false), ("richText", true), ("repeatingSection", true), ("repeatingSectionItem", true)] {
+        let kinds: Vec<_> = doc
+            .control_ranges(StoryRef::Body)
+            .iter()
+            .map(|r| (r.control.kind.name(), r.control.block))
+            .collect();
+        for k in [
+            ("dropDown", false),
+            ("date", false),
+            ("richText", true),
+            ("repeatingSection", true),
+            ("repeatingSectionItem", true),
+        ] {
             assert!(kinds.contains(&k), "{k:?} in {kinds:?}");
         }
-        assert_eq!(doc.plain_text(StoryRef::Body), s.doc.plain_text(StoryRef::Body));
+        assert_eq!(
+            doc.plain_text(StoryRef::Body),
+            s.doc.plain_text(StoryRef::Body)
+        );
     }
 }

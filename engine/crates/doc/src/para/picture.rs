@@ -13,7 +13,6 @@ use serde::{Deserialize, Serialize};
 
 use super::{Float, InlineObject};
 use crate::adjust::{PictureAdjust, WordCopy};
-use crate::fill::Fill;
 use crate::graphic::GraphicItem;
 
 /// The media key (in `Document::media`) of the picture a picture shows. Read it as a `str`; only this module sets it.
@@ -90,7 +89,13 @@ pub struct PictureFloat {
 
 /// A picture's frame when the stored form has none.
 pub(super) fn no_float() -> PictureFloat {
-    PictureFloat { place: Float::default(), adjust: PictureAdjust::default(), layer: None, word_copy: None, fallback: None }
+    PictureFloat {
+        place: Float::default(),
+        adjust: PictureAdjust::default(),
+        layer: None,
+        word_copy: None,
+        fallback: None,
+    }
 }
 
 impl Deref for PictureFloat {
@@ -176,10 +181,36 @@ impl Picture {
     /// The picture as an object. A layer under no settings in the pixels, or a Word copy beside no layer, is dropped: it
     /// would break the rule ([`in_step`]) an edit then counts on.
     pub fn build(self) -> InlineObject {
-        let Picture { media, w, h, alt, float, crop, ole, adjust, layer, word_copy, fallback } = self;
+        let Picture {
+            media,
+            w,
+            h,
+            alt,
+            float,
+            crop,
+            ole,
+            adjust,
+            layer,
+            word_copy,
+            fallback,
+        } = self;
         let layer = layer.filter(|_| adjust.in_pixels());
         let word_copy = word_copy.filter(|_| layer.is_some());
-        InlineObject::Image { media: Media(media), w, h, alt, float: PictureFloat { place: float, adjust, layer, word_copy, fallback }, crop, ole }
+        InlineObject::Image {
+            media: Media(media),
+            w,
+            h,
+            alt,
+            float: PictureFloat {
+                place: float,
+                adjust,
+                layer,
+                word_copy,
+                fallback,
+            },
+            crop,
+            ole,
+        }
     }
 }
 
@@ -196,7 +227,15 @@ impl InlineObject {
         crop: Option<[f32; 4]>,
         draw: impl FnOnce(&str, &PictureAdjust) -> Result<String, E>,
     ) -> Result<(), E> {
-        let InlineObject::Image { media, float, crop: c, .. } = self else { return Ok(()) };
+        let InlineObject::Image {
+            media,
+            float,
+            crop: c,
+            ..
+        } = self
+        else {
+            return Ok(());
+        };
         let mut adjust = adjust.sanitized();
         if let Some((_, w)) = &src.hd
             && (!adjust.in_pixels() || adjust.same_pixels(w))
@@ -207,10 +246,20 @@ impl InlineObject {
             Some((_, w)) => !adjust.same_pixels(w),
             None => adjust.in_pixels(),
         };
-        media.0 = if drawn { draw(&src.key, &adjust)? } else { src.key.clone() };
+        media.0 = if drawn {
+            draw(&src.key, &adjust)?
+        } else {
+            src.key.clone()
+        };
         let Source { key, hd, fallback } = src;
         (float.layer, float.word_copy) = match hd {
-            Some((hd, w)) => (Some(hd), Some(WordCopy { media: key, adjust: w })),
+            Some((hd, w)) => (
+                Some(hd),
+                Some(WordCopy {
+                    media: key,
+                    adjust: w,
+                }),
+            ),
             None => (drawn.then_some(key), None),
         };
         float.adjust = adjust;
@@ -226,13 +275,19 @@ impl InlineObject {
     pub fn draw_live_in(&mut self, shown: String) {
         if let InlineObject::Image { media, float, .. } = self {
             media.0 = shown;
-            float.adjust = PictureAdjust { lum: None, recolor: None, transparency: 0.0, clear: None, ..float.adjust.clone() };
+            float.adjust = PictureAdjust {
+                lum: None,
+                recolor: None,
+                transparency: 0.0,
+                clear: None,
+                ..float.adjust.clone()
+            };
         }
     }
 
     /// Each media key this object holds renamed by `f`, to a key for the same bytes (another document's, or a hash to compare
-    /// by): a picture's own, the picture its corrections were drawn from, its PNG copy and Word's copy, a picture fill's, a
-    /// chart's pictures and its group members'.
+    /// by): a picture's own, the picture its corrections were drawn from, its PNG copy and Word's copy, a shape's (in any fill
+    /// or stroke paint), a chart's pictures and its group members'.
     pub fn rename_media(&mut self, f: &mut dyn FnMut(&str) -> String) {
         fn set(k: &mut String, f: &mut dyn FnMut(&str) -> String) {
             *k = f(k);
@@ -240,21 +295,40 @@ impl InlineObject {
         match self {
             InlineObject::Image { media, float, .. } => {
                 set(&mut media.0, f);
-                let PictureFloat { layer, word_copy, fallback, .. } = float;
-                for k in layer.iter_mut().chain(fallback.iter_mut()).chain(word_copy.iter_mut().map(|c| &mut c.media)) {
+                let PictureFloat {
+                    layer,
+                    word_copy,
+                    fallback,
+                    ..
+                } = float;
+                for k in layer
+                    .iter_mut()
+                    .chain(fallback.iter_mut())
+                    .chain(word_copy.iter_mut().map(|c| &mut c.media))
+                {
                     set(k, f);
                 }
             }
-            InlineObject::Shape { fill: Some(Fill::Picture(p)), .. } => set(&mut Arc::make_mut(p).media, f),
+            // Copied only when it names a picture: a shape is shared with the undo history.
+            InlineObject::Shape { shape, .. } if shape.media().next().is_some() => {
+                Arc::make_mut(shape).media_mut(&mut |k| set(k, f))
+            }
             // Copied only when it holds a picture: a chart is shared with the document it came from.
-            InlineObject::Graphic { graphic, .. } if graphic.items.iter().any(|i| matches!(i, GraphicItem::Image { .. })) => {
+            InlineObject::Graphic { graphic, .. }
+                if graphic
+                    .items
+                    .iter()
+                    .any(|i| matches!(i, GraphicItem::Image { .. })) =>
+            {
                 for i in &mut Arc::make_mut(graphic).items {
                     if let GraphicItem::Image { media, .. } = i {
                         set(media, f);
                     }
                 }
             }
-            InlineObject::Group { children, .. } => children.iter_mut().for_each(|c| c.obj.rename_media(f)),
+            InlineObject::Group { children, .. } => {
+                children.iter_mut().for_each(|c| c.obj.rename_media(f))
+            }
             _ => {}
         }
     }
@@ -265,11 +339,16 @@ mod tests {
     use super::*;
 
     fn in_pixels() -> PictureAdjust {
-        PictureAdjust { brightness: 40.0, ..Default::default() }
+        PictureAdjust {
+            brightness: 40.0,
+            ..Default::default()
+        }
     }
 
     fn parts(o: &InlineObject) -> (&str, &PictureFloat) {
-        let InlineObject::Image { media, float, .. } = o else { panic!("a picture") };
+        let InlineObject::Image { media, float, .. } = o else {
+            panic!("a picture")
+        };
         (media.as_str(), float)
     }
 
@@ -277,12 +356,18 @@ mod tests {
     /// `float` after its placement.
     #[test]
     fn the_stored_form_keeps_its_shape() {
-        let word = WordCopy { media: "w.png".into(), adjust: in_pixels() };
+        let word = WordCopy {
+            media: "w.png".into(),
+            adjust: in_pixels(),
+        };
         let o = Picture {
             media: "a.png".into(),
             w: 10.0,
             h: 5.0,
-            float: Float { x: 2.0, ..Default::default() },
+            float: Float {
+                x: 2.0,
+                ..Default::default()
+            },
             adjust: in_pixels(),
             layer: Some("o.wdp".into()),
             word_copy: Some(word),
@@ -291,7 +376,11 @@ mod tests {
         }
         .build();
         let json = serde_json::to_string(&o).unwrap();
-        let place = serde_json::to_string(&Float { x: 2.0, ..Default::default() }).unwrap();
+        let place = serde_json::to_string(&Float {
+            x: 2.0,
+            ..Default::default()
+        })
+        .unwrap();
         let place = place.strip_suffix('}').unwrap();
         let want = format!(
             r#"{{"type":"image","media":"a.png","w":10.0,"h":5.0,"alt":"","float":{place},"adjust":{{"brightness":40.0}},"layer":"o.wdp","wordCopy":{{"media":"w.png","adjust":{{"brightness":40.0}}}},"fallback":"f.png"}},"crop":[0.0,0.0,0.0,0.0]}}"#
@@ -299,20 +388,41 @@ mod tests {
         assert_eq!(json, want);
         assert_eq!(serde_json::from_str::<InlineObject>(&want).unwrap(), o);
         // A frame with none of them, and a picture with no frame.
-        let bare: InlineObject = serde_json::from_str(r#"{"type":"image","media":"a.png","w":1.0,"h":1.0}"#).unwrap();
+        let bare: InlineObject =
+            serde_json::from_str(r#"{"type":"image","media":"a.png","w":1.0,"h":1.0}"#).unwrap();
         assert_eq!(parts(&bare).1, &no_float());
     }
 
     #[test]
     fn a_file_s_sources_against_the_rule_are_dropped() {
         let layered = |adjust: PictureAdjust, layer: Option<&str>| {
-            let word = WordCopy { media: "w.png".into(), adjust: in_pixels() };
-            Picture { media: "a.png".into(), adjust, layer: layer.map(String::from), word_copy: Some(word), ..Default::default() }.build()
+            let word = WordCopy {
+                media: "w.png".into(),
+                adjust: in_pixels(),
+            };
+            Picture {
+                media: "a.png".into(),
+                adjust,
+                layer: layer.map(String::from),
+                word_copy: Some(word),
+                ..Default::default()
+            }
+            .build()
         };
         let kept = layered(in_pixels(), Some("o.png"));
-        assert!(parts(&kept).1.in_step() && parts(&kept).1.layer() == Some("o.png") && parts(&kept).1.word_copy().is_some());
+        assert!(
+            parts(&kept).1.in_step()
+                && parts(&kept).1.layer() == Some("o.png")
+                && parts(&kept).1.word_copy().is_some()
+        );
         // Live settings only: nothing was drawn from a layer.
-        let live = layered(PictureAdjust { transparency: 50.0, ..Default::default() }, Some("o.png"));
+        let live = layered(
+            PictureAdjust {
+                transparency: 50.0,
+                ..Default::default()
+            },
+            Some("o.png"),
+        );
         assert!(parts(&live).1.layer().is_none() && parts(&live).1.word_copy().is_none());
         // Word's copy stands only beside an HD Photo layer.
         let alone = layered(in_pixels(), None);
@@ -323,28 +433,76 @@ mod tests {
     /// settings in the pixels need drawing.
     #[test]
     fn an_edit_draws_the_picture_from_its_source() {
-        let mut o = Picture { media: "a.png".into(), ..Default::default() }.build();
-        let src = |key: &str| Source { key: key.into(), hd: None, fallback: None };
+        let mut o = Picture {
+            media: "a.png".into(),
+            ..Default::default()
+        }
+        .build();
+        let src = |key: &str| Source {
+            key: key.into(),
+            hd: None,
+            fallback: None,
+        };
         let drew = std::cell::RefCell::new(Vec::new());
         let draw = |k: &str, _: &PictureAdjust| -> Result<String, ()> {
             drew.borrow_mut().push(k.to_string());
             Ok("drawn.png".into())
         };
-        o.set_bitmap(src("a.png"), in_pixels(), Some([0.1, 0.0, 0.0, 0.0]), draw).unwrap();
-        let InlineObject::Image { crop, .. } = &o else { panic!("a picture") };
-        assert_eq!((parts(&o).0, parts(&o).1.layer(), *crop), ("drawn.png", Some("a.png"), [0.1, 0.0, 0.0, 0.0]));
+        o.set_bitmap(src("a.png"), in_pixels(), Some([0.1, 0.0, 0.0, 0.0]), draw)
+            .unwrap();
+        let InlineObject::Image { crop, .. } = &o else {
+            panic!("a picture")
+        };
+        assert_eq!(
+            (parts(&o).0, parts(&o).1.layer(), *crop),
+            ("drawn.png", Some("a.png"), [0.1, 0.0, 0.0, 0.0])
+        );
         // Settings drawn over the picture only: it shows its source, with no layer.
-        o.set_bitmap(src("a.png"), PictureAdjust { transparency: 20.0, ..Default::default() }, None, draw).unwrap();
+        o.set_bitmap(
+            src("a.png"),
+            PictureAdjust {
+                transparency: 20.0,
+                ..Default::default()
+            },
+            None,
+            draw,
+        )
+        .unwrap();
         assert_eq!((parts(&o).0, parts(&o).1.layer()), ("a.png", None));
         assert_eq!(drew.borrow().len(), 1);
         // Over an HD Photo original: Word's settings need no drawing, and the original and Word's copy stay.
-        let hd = Source { key: "word.png".into(), hd: Some(("o.wdp".into(), in_pixels())), fallback: None };
-        o.set_bitmap(hd.clone(), PictureAdjust::default(), None, draw).unwrap();
+        let hd = Source {
+            key: "word.png".into(),
+            hd: Some(("o.wdp".into(), in_pixels())),
+            fallback: None,
+        };
+        o.set_bitmap(hd.clone(), PictureAdjust::default(), None, draw)
+            .unwrap();
         let (m, f) = parts(&o);
-        assert_eq!((m, f.layer(), f.word_copy().map(|w| w.media.as_str()), f.adjust()), ("word.png", Some("o.wdp"), Some("word.png"), &in_pixels()));
+        assert_eq!(
+            (
+                m,
+                f.layer(),
+                f.word_copy().map(|w| w.media.as_str()),
+                f.adjust()
+            ),
+            ("word.png", Some("o.wdp"), Some("word.png"), &in_pixels())
+        );
         assert!(f.in_step() && drew.borrow().len() == 1);
-        o.set_bitmap(hd, PictureAdjust { brightness: -20.0, ..Default::default() }, None, draw).unwrap();
-        assert_eq!((parts(&o).0, drew.borrow()[1].as_str()), ("drawn.png", "word.png"));
+        o.set_bitmap(
+            hd,
+            PictureAdjust {
+                brightness: -20.0,
+                ..Default::default()
+            },
+            None,
+            draw,
+        )
+        .unwrap();
+        assert_eq!(
+            (parts(&o).0, drew.borrow()[1].as_str()),
+            ("drawn.png", "word.png")
+        );
     }
 
     #[test]
@@ -353,13 +511,24 @@ mod tests {
             media: "a".into(),
             adjust: in_pixels(),
             layer: Some("b".into()),
-            word_copy: Some(WordCopy { media: "c".into(), adjust: in_pixels() }),
+            word_copy: Some(WordCopy {
+                media: "c".into(),
+                adjust: in_pixels(),
+            }),
             fallback: Some("d".into()),
             ..Default::default()
         }
         .build();
         o.rename_media(&mut |k| format!("{k}2"));
         let (m, f) = parts(&o);
-        assert_eq!((m, f.layer(), f.word_copy().map(|w| w.media.as_str()), f.fallback()), ("a2", Some("b2"), Some("c2"), Some("d2")));
+        assert_eq!(
+            (
+                m,
+                f.layer(),
+                f.word_copy().map(|w| w.media.as_str()),
+                f.fallback()
+            ),
+            ("a2", Some("b2"), Some("c2"), Some("d2"))
+        );
     }
 }

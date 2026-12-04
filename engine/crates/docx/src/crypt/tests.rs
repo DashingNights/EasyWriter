@@ -3,30 +3,48 @@ fn protection_password_round_trip() {
     use super::PasswordCheck::*;
     let attrs = super::protection_hash("s3cret", 1000).unwrap();
     assert_eq!(super::check_protection_password(&attrs, "s3cret"), Correct);
-    assert_eq!(super::check_protection_password(&attrs, "S3cret"), Incorrect);
+    assert_eq!(
+        super::check_protection_password(&attrs, "S3cret"),
+        Incorrect
+    );
     // Damaged attributes are refused, never accepted.
     let mut bad = attrs.clone();
     bad.retain(|(k, _)| k != "w:hashValue");
     bad.push(("w:hashValue".into(), "not base64!".into()));
-    assert_eq!(super::check_protection_password(&bad, "s3cret"), Unsupported);
+    assert_eq!(
+        super::check_protection_password(&bad, "s3cret"),
+        Unsupported
+    );
     let mut odd = attrs.clone();
     odd.retain(|(k, _)| k != "w:algorithmName");
     odd.push(("w:algorithmName".into(), "WHIRLPOOL".into()));
-    assert_eq!(super::check_protection_password(&odd, "s3cret"), Unsupported);
-    assert_eq!(super::check_protection_password(&[("w:cryptProviderType".into(), "rsaAES".into())], "x"), NoPassword);
+    assert_eq!(
+        super::check_protection_password(&odd, "s3cret"),
+        Unsupported
+    );
+    assert_eq!(
+        super::check_protection_password(&[("w:cryptProviderType".into(), "rsaAES".into())], "x"),
+        NoPassword
+    );
 }
 
 /// The worked example of ECMA-376 Part 4 §14.8.1: "Example" gives the key 0x64CEED7E, hashed
 /// as "7EEDCE64".
 #[test]
 fn legacy_key_matches_the_specification_example() {
-    assert_eq!(super::legacy_key("Example"), 0x64CE_ED7E);
+    assert_eq!(super::legacy_key("Example"), 0x64ce_ed7e);
     assert_eq!(super::legacy_key_hex("Example").as_str(), "7EEDCE64");
     assert_eq!(super::legacy_key(""), 0);
     // A leading BOM is dropped; only the first 15 characters count.
-    assert_eq!(super::legacy_key("\u{FEFF}Example"), 0x64CE_ED7E);
-    assert_eq!(super::legacy_key("abcdefghijklmnopq"), super::legacy_key("abcdefghijklmno"));
-    assert_ne!(super::legacy_key("abcdefghijklmno"), super::legacy_key("abcdefghijklmn"));
+    assert_eq!(super::legacy_key("\u{FEFF}Example"), 0x64ce_ed7e);
+    assert_eq!(
+        super::legacy_key("abcdefghijklmnopq"),
+        super::legacy_key("abcdefghijklmno")
+    );
+    assert_ne!(
+        super::legacy_key("abcdefghijklmno"),
+        super::legacy_key("abcdefghijklmn")
+    );
 }
 
 /// The legacy form (`w:cryptAlgorithmSid`, `w:hash`, `w:salt`, `w:cryptSpinCount`), as Word
@@ -47,18 +65,36 @@ fn legacy_protection_hash_is_verified() {
     };
     let attrs = legacy("4", KNOWN_LEGACY_SHA1, "100000");
     assert_eq!(super::check_protection_password(&attrs, "Example"), Correct);
-    assert_eq!(super::check_protection_password(&attrs, "example"), Incorrect);
+    assert_eq!(
+        super::check_protection_password(&attrs, "example"),
+        Incorrect
+    );
     assert_eq!(super::check_protection_password(&attrs, ""), Incorrect);
     // MD5 (and the other algorithms EasyWriter lacks), hostile spin counts: refused.
-    assert_eq!(super::check_protection_password(&legacy("3", KNOWN_LEGACY_SHA1, "100000"), "Example"), Unsupported);
-    assert_eq!(super::check_protection_password(&legacy("4", KNOWN_LEGACY_SHA1, "4294967295"), "Example"), Unsupported);
-    assert_eq!(super::check_protection_password(&legacy("4", KNOWN_LEGACY_SHA1, "-1"), "Example"), Unsupported);
+    assert_eq!(
+        super::check_protection_password(&legacy("3", KNOWN_LEGACY_SHA1, "100000"), "Example"),
+        Unsupported
+    );
+    assert_eq!(
+        super::check_protection_password(&legacy("4", KNOWN_LEGACY_SHA1, "4294967295"), "Example"),
+        Unsupported
+    );
+    assert_eq!(
+        super::check_protection_password(&legacy("4", KNOWN_LEGACY_SHA1, "-1"), "Example"),
+        Unsupported
+    );
     let mut ext = attrs.clone();
     ext.push(("w:algIdExt".into(), "0000000A".into()));
-    assert_eq!(super::check_protection_password(&ext, "Example"), Unsupported);
+    assert_eq!(
+        super::check_protection_password(&ext, "Example"),
+        Unsupported
+    );
     // No algorithm named: the very old bare-hash form isn't defined, so it's refused.
     let bare = vec![("w:hash".to_string(), KNOWN_LEGACY_SHA1.to_string())];
-    assert_eq!(super::check_protection_password(&bare, "Example"), Unsupported);
+    assert_eq!(
+        super::check_protection_password(&bare, "Example"),
+        Unsupported
+    );
 }
 
 /// SHA-1 of the salt 00 01 … 0F and "7EEDCE64" as UTF-16LE, iterated 100,000 times.
@@ -81,15 +117,26 @@ fn round_trip_with_a_password() {
     assert!(!is_encrypted(&pkg));
     // The compound file carries the data spaces Word expects.
     let comp = cfb::CompoundFile::open(Cursor::new(&enc)).unwrap();
-    assert!(comp.is_stream("/\u{6}DataSpaces/TransformInfo/StrongEncryptionTransform/\u{6}Primary"));
+    assert!(
+        comp.is_stream("/\u{6}DataSpaces/TransformInfo/StrongEncryptionTransform/\u{6}Primary")
+    );
     assert_eq!(decrypt(&enc, Some("pässwörd 🔑")).unwrap(), pkg);
     let doc = crate::read_with_password(&enc, Some("pässwörd 🔑")).unwrap();
-    assert!(doc.plain_text(ew_doc::StoryRef::Body).contains("Top secret plans"));
+    assert!(
+        doc.plain_text(ew_doc::StoryRef::Body)
+            .contains("Top secret plans")
+    );
     assert_eq!(doc.core.title, "Secret");
     // Without a password, or with the wrong one, it says so instead of opening blank.
     assert_eq!(crate::read(&enc), Err(DocxError::PasswordRequired));
-    assert_eq!(crate::read_with_password(&enc, None), Err(DocxError::PasswordRequired));
-    assert_eq!(decrypt(&enc, Some("Pässwörd 🔑")), Err(DocxError::WrongPassword));
+    assert_eq!(
+        crate::read_with_password(&enc, None),
+        Err(DocxError::PasswordRequired)
+    );
+    assert_eq!(
+        decrypt(&enc, Some("Pässwörd 🔑")),
+        Err(DocxError::WrongPassword)
+    );
     // A package that is a whole number of segments, and an empty one.
     for n in [0usize, SEGMENT, SEGMENT * 2 + 1] {
         let data: Vec<u8> = (0..n).map(|i| (i * 7) as u8).collect();
@@ -105,14 +152,22 @@ fn a_file_without_data_integrity_is_refused() {
     let enc = encrypt_with_spin_count(&zip_package(), "pw", 4).unwrap();
     let mut comp = cfb::CompoundFile::open(Cursor::new(enc)).unwrap();
     let mut info = Vec::new();
-    comp.open_stream("/EncryptionInfo").unwrap().read_to_end(&mut info).unwrap();
+    comp.open_stream("/EncryptionInfo")
+        .unwrap()
+        .read_to_end(&mut info)
+        .unwrap();
     let xml = String::from_utf8(info[8..].to_vec()).unwrap();
     let mut stripped = info[..8].to_vec();
     stripped.extend_from_slice(xml.replacen("<dataIntegrity", "<nothing", 1).as_bytes());
-    comp.create_stream("/EncryptionInfo").unwrap().write_all(&stripped).unwrap();
+    comp.create_stream("/EncryptionInfo")
+        .unwrap()
+        .write_all(&stripped)
+        .unwrap();
     comp.flush().unwrap();
     let enc = comp.into_inner().into_inner();
-    assert!(matches!(decrypt(&enc, Some("pw")), Err(DocxError::Encryption(m)) if m.contains("dataIntegrity")));
+    assert!(
+        matches!(decrypt(&enc, Some("pw")), Err(DocxError::Encryption(m)) if m.contains("dataIntegrity"))
+    );
     assert!(crate::read_with_password(&enc, Some("pw")).is_err());
 }
 
@@ -122,20 +177,34 @@ fn tampered_package_fails_the_integrity_check() {
     let enc = encrypt_with_spin_count(&pkg, "pw", 4).unwrap();
     let mut comp = cfb::CompoundFile::open(Cursor::new(enc)).unwrap();
     let mut data = Vec::new();
-    comp.open_stream("/EncryptedPackage").unwrap().read_to_end(&mut data).unwrap();
+    comp.open_stream("/EncryptedPackage")
+        .unwrap()
+        .read_to_end(&mut data)
+        .unwrap();
     let last = data.len() - 1;
     data[last] ^= 1;
-    comp.create_stream("/EncryptedPackage").unwrap().write_all(&data).unwrap();
+    comp.create_stream("/EncryptedPackage")
+        .unwrap()
+        .write_all(&data)
+        .unwrap();
     comp.flush().unwrap();
     let enc = comp.into_inner().into_inner();
-    assert!(matches!(decrypt(&enc, Some("pw")), Err(DocxError::Encryption(m)) if m.contains("integrity")));
+    assert!(
+        matches!(decrypt(&enc, Some("pw")), Err(DocxError::Encryption(m)) if m.contains("integrity"))
+    );
 }
 
 /// A compound file with the given EncryptionInfo and EncryptedPackage streams.
 fn cfb_with(info: &[u8], package: &[u8]) -> Vec<u8> {
     let mut comp = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
-    comp.create_stream("/EncryptionInfo").unwrap().write_all(info).unwrap();
-    comp.create_stream("/EncryptedPackage").unwrap().write_all(package).unwrap();
+    comp.create_stream("/EncryptionInfo")
+        .unwrap()
+        .write_all(info)
+        .unwrap();
+    comp.create_stream("/EncryptedPackage")
+        .unwrap()
+        .write_all(package)
+        .unwrap();
     comp.flush().unwrap();
     comp.into_inner().into_inner()
 }
@@ -145,9 +214,15 @@ fn hostile_encryption_info_errors_without_panicking() {
     let good = encrypt_with_spin_count(&zip_package(), "pw", 2).unwrap();
     let mut comp = cfb::CompoundFile::open(Cursor::new(&good)).unwrap();
     let mut info = Vec::new();
-    comp.open_stream("/EncryptionInfo").unwrap().read_to_end(&mut info).unwrap();
+    comp.open_stream("/EncryptionInfo")
+        .unwrap()
+        .read_to_end(&mut info)
+        .unwrap();
     let mut package = Vec::new();
-    comp.open_stream("/EncryptedPackage").unwrap().read_to_end(&mut package).unwrap();
+    comp.open_stream("/EncryptedPackage")
+        .unwrap()
+        .read_to_end(&mut package)
+        .unwrap();
     let xml = String::from_utf8(info[8..].to_vec()).unwrap();
     // (EncryptionInfo, EncryptedPackage, must fail). Truncations only must not panic: the
     // XML reader is lenient, so cutting the closing tags still reads.
@@ -164,17 +239,53 @@ fn hostile_encryption_info_errors_without_panicking() {
         v.extend_from_slice(xml.replacen(from, to, 2).as_bytes());
         v
     };
-    cases.push(([3u8, 0, 2, 0, 0x24, 0, 0, 0].to_vec(), package.clone(), true));
+    cases.push((
+        [3u8, 0, 2, 0, 0x24, 0, 0, 0].to_vec(),
+        package.clone(),
+        true,
+    ));
     cases.push(([9u8, 0, 9, 0].to_vec(), package.clone(), true));
-    cases.push((with("spinCount=\"2\"", "spinCount=\"4294967295\""), package.clone(), true));
-    cases.push((with("keyBits=\"256\"", "keyBits=\"8\""), package.clone(), true));
-    cases.push((with("blockSize=\"16\"", "blockSize=\"4096\""), package.clone(), true));
-    cases.push((with("hashSize=\"64\"", "hashSize=\"0\""), package.clone(), true));
-    cases.push((with("saltSize=\"16\"", "saltSize=\"99999999999999999999\""), package.clone(), true));
+    cases.push((
+        with("spinCount=\"2\"", "spinCount=\"4294967295\""),
+        package.clone(),
+        true,
+    ));
+    cases.push((
+        with("keyBits=\"256\"", "keyBits=\"8\""),
+        package.clone(),
+        true,
+    ));
+    cases.push((
+        with("blockSize=\"16\"", "blockSize=\"4096\""),
+        package.clone(),
+        true,
+    ));
+    cases.push((
+        with("hashSize=\"64\"", "hashSize=\"0\""),
+        package.clone(),
+        true,
+    ));
+    cases.push((
+        with("saltSize=\"16\"", "saltSize=\"99999999999999999999\""),
+        package.clone(),
+        true,
+    ));
     cases.push((with("SHA512", "MD5"), package.clone(), true));
-    cases.push((with("ChainingModeCBC", "ChainingModeCFB"), package.clone(), true));
-    cases.push((with("saltValue=\"", "saltValue=\"!!"), package.clone(), true));
-    cases.push((with("encryptedKeyValue=\"", "encryptedKeyValue=\"AAAA"), package.clone(), true));
+    cases.push((
+        with("ChainingModeCBC", "ChainingModeCFB"),
+        package.clone(),
+        true,
+    ));
+    cases.push((
+        with("saltValue=\"", "saltValue=\"!!"),
+        package.clone(),
+        true,
+    ));
+    cases.push((
+        with("encryptedKeyValue=\"", "encryptedKeyValue=\"AAAA"),
+        package.clone(),
+        true,
+    ));
     // Data integrity is mandatory: a file without it is refused, never opened unchecked.
     cases.push((with("<dataIntegrity", "<nothing"), package.clone(), true));
     let mut huge = package.clone();
@@ -201,7 +312,10 @@ fn hostile_encryption_info_errors_without_panicking() {
 /// Word 2007 documents stay pinned, not just spec-derived ones.
 #[test]
 fn standard_key_matches_a_real_world_package() {
-    let salt: [u8; 16] = [0x19, 0xd0, 0xc7, 0xf3, 0x95, 0x28, 0x78, 0x43, 0x6a, 0x49, 0x49, 0xd7, 0xf0, 0xa2, 0xcf, 0x1e];
+    let salt: [u8; 16] = [
+        0x19, 0xd0, 0xc7, 0xf3, 0x95, 0x28, 0x78, 0x43, 0x6a, 0x49, 0x49, 0xd7, 0xf0, 0xa2, 0xcf,
+        0x1e,
+    ];
     const KEY: &str = "8d4d00143a5f2e4918af7e6e7410d46c";
     let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
     assert_eq!(hex(&standard_key(&salt, "tika", 16)), KEY);
@@ -220,16 +334,31 @@ fn standard_key_matches_a_real_world_package() {
 fn standard_key_matches_an_independent_derivation() {
     let salt: Vec<u8> = (0..16).collect();
     let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
-    assert_eq!(hex(&standard_key(&salt, "Password1234_", 16)), "340fc93a8e2154db8304d055df81cebc");
-    assert_eq!(hex(&standard_key(&salt, "Password1234_", 32)), "340fc93a8e2154db8304d055df81cebcef5e89fb8e5eb520efdca76f3330e032");
+    assert_eq!(
+        hex(&standard_key(&salt, "Password1234_", 16)),
+        "340fc93a8e2154db8304d055df81cebc"
+    );
+    assert_eq!(
+        hex(&standard_key(&salt, "Password1234_", 32)),
+        "340fc93a8e2154db8304d055df81cebcef5e89fb8e5eb520efdca76f3330e032"
+    );
     assert_eq!(standard_key(&salt, "Password1234_", 24).len(), 24);
     // AES-ECB against FIPS-197 Appendix C.1 and C.3.
     let pt: Vec<u8> = (0..16u8).map(|i| i * 0x11).collect();
     let k128: Vec<u8> = (0..16).collect();
     let k256: Vec<u8> = (0..32).collect();
-    assert_eq!(hex(&ecb(&k128, &pt, true).unwrap()), "69c4e0d86a7b0430d8cdb78070b4c55a");
-    assert_eq!(hex(&ecb(&k256, &pt, true).unwrap()), "8ea2b7ca516745bfeafc49904b496089");
-    assert_eq!(ecb(&k256, &ecb(&k256, &pt, true).unwrap(), false).unwrap(), pt);
+    assert_eq!(
+        hex(&ecb(&k128, &pt, true).unwrap()),
+        "69c4e0d86a7b0430d8cdb78070b4c55a"
+    );
+    assert_eq!(
+        hex(&ecb(&k256, &pt, true).unwrap()),
+        "8ea2b7ca516745bfeafc49904b496089"
+    );
+    assert_eq!(
+        ecb(&k256, &ecb(&k256, &pt, true).unwrap(), false).unwrap(),
+        pt
+    );
     assert!(ecb(&k128, &pt[..15], false).is_err());
 }
 
@@ -241,18 +370,35 @@ fn standard_encryption_round_trips() {
     for bits in [128, 192, 256] {
         let enc = encrypt_standard_for_tests(&pkg, "pässwörd 🔑", bits).unwrap();
         assert!(is_encrypted(&enc));
-        assert_eq!(decrypt(&enc, Some("pässwörd 🔑")), Ok(pkg.clone()), "AES-{bits}");
+        assert_eq!(
+            decrypt(&enc, Some("pässwörd 🔑")),
+            Ok(pkg.clone()),
+            "AES-{bits}"
+        );
         assert_eq!(decrypt(&enc, None), Err(DocxError::PasswordRequired));
-        assert_eq!(decrypt(&enc, Some("Pässwörd 🔑")), Err(DocxError::WrongPassword));
+        assert_eq!(
+            decrypt(&enc, Some("Pässwörd 🔑")),
+            Err(DocxError::WrongPassword)
+        );
         assert_eq!(crate::read(&enc), Err(DocxError::PasswordRequired));
     }
     let enc = encrypt_standard_for_tests(&pkg, "pw", 128).unwrap();
     let doc = crate::read_with_password(&enc, Some("pw")).unwrap();
-    assert!(doc.plain_text(ew_doc::StoryRef::Body).contains("Top secret plans"));
+    assert!(
+        doc.plain_text(ew_doc::StoryRef::Body)
+            .contains("Top secret plans")
+    );
     // Sizes on and off the block boundary, and empty.
     for n in [0usize, 1, 15, 16, 17, SEGMENT + 3] {
         let data: Vec<u8> = (0..n).map(|i| (i * 7) as u8).collect();
-        assert_eq!(decrypt(&encrypt_standard_for_tests(&data, "x", 256).unwrap(), Some("x")).unwrap(), data);
+        assert_eq!(
+            decrypt(
+                &encrypt_standard_for_tests(&data, "x", 256).unwrap(),
+                Some("x")
+            )
+            .unwrap(),
+            data
+        );
     }
     assert!(encrypt_standard_for_tests(&pkg, "pw", 64).is_err());
     assert!(encrypt_standard_for_tests(&pkg, "", 128).is_err());
@@ -263,17 +409,24 @@ fn standard_encryption_round_trips() {
 /// shared by the encryptor and the reader can't pass. Only the key derivation and AES-ECB
 /// (pinned by `standard_key_matches_an_independent_derivation`) are reused.
 fn hand_built_standard(payload: &[u8], password: &str) -> Vec<u8> {
-    let salt: [u8; 16] = [0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7, 0xA8, 0xA9, 0xAA, 0xAB, 0xAC, 0xAD, 0xAE, 0xAF];
+    let salt: [u8; 16] = [
+        0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xaa, 0xab, 0xac, 0xad, 0xae,
+        0xaf,
+    ];
     let verifier: [u8; 16] = *b"verifier-16bytes";
     let key = standard_key(&salt, password, 16);
     let mut hash = sha1::Sha1::digest(verifier).to_vec();
     hash.resize(32, 0); // the hash, zero-padded to two AES blocks
-    let csp: Vec<u8> = "EasyWriter test provider".encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
+    let csp: Vec<u8> = "EasyWriter test provider"
+        .encode_utf16()
+        .chain([0])
+        .flat_map(u16::to_le_bytes)
+        .collect();
 
     let mut header = Vec::new();
     header.extend_from_slice(&0x24u32.to_le_bytes()); // Flags: fCryptoAPI | fAES
     header.extend_from_slice(&0u32.to_le_bytes()); // SizeExtra
-    header.extend_from_slice(&0x660Eu32.to_le_bytes()); // AlgID: AES-128
+    header.extend_from_slice(&0x660eu32.to_le_bytes()); // AlgID: AES-128
     header.extend_from_slice(&0x8004u32.to_le_bytes()); // AlgIDHash: SHA-1
     header.extend_from_slice(&128u32.to_le_bytes()); // KeySize, in bits
     header.extend_from_slice(&0x18u32.to_le_bytes()); // ProviderType: AES
@@ -297,7 +450,7 @@ fn hand_built_standard(payload: &[u8], password: &str) -> Vec<u8> {
     padded.resize(payload.len().next_multiple_of(16), 0);
     let mut package = (payload.len() as u64).to_le_bytes().to_vec(); // StreamSize
     package.extend_from_slice(&ecb(&key, &padded, true).unwrap());
-    package.extend_from_slice(&[0xEE, 0xEE, 0xEE]); // trailing padding the spec allows
+    package.extend_from_slice(&[0xee, 0xee, 0xee]); // trailing padding the spec allows
     cfb_with(&info, &package)
 }
 
@@ -321,9 +474,15 @@ fn standard_package_built_by_hand_from_the_spec_opens() {
 fn streams(file: &[u8]) -> (Vec<u8>, Vec<u8>) {
     let mut comp = cfb::CompoundFile::open(Cursor::new(file)).unwrap();
     let mut info = Vec::new();
-    comp.open_stream("/EncryptionInfo").unwrap().read_to_end(&mut info).unwrap();
+    comp.open_stream("/EncryptionInfo")
+        .unwrap()
+        .read_to_end(&mut info)
+        .unwrap();
     let mut package = Vec::new();
-    comp.open_stream("/EncryptedPackage").unwrap().read_to_end(&mut package).unwrap();
+    comp.open_stream("/EncryptedPackage")
+        .unwrap()
+        .read_to_end(&mut package)
+        .unwrap();
     (info, package)
 }
 
@@ -389,6 +548,12 @@ fn hostile_standard_encryption_info_errors_without_panicking() {
     p.extend_from_slice(&[1, 2, 3]);
     assert_eq!(decrypt(&cfb_with(&info, &p), Some("pw")).unwrap(), data);
     // AlgID and AlgIDHash 0 mean "from the flags": AES-128 and SHA-1.
-    assert_eq!(decrypt(&cfb_with(&put(20, 0), &package), Some("pw")).unwrap(), data);
-    assert_eq!(decrypt(&cfb_with(&put(24, 0), &package), Some("pw")).unwrap(), data);
+    assert_eq!(
+        decrypt(&cfb_with(&put(20, 0), &package), Some("pw")).unwrap(),
+        data
+    );
+    assert_eq!(
+        decrypt(&cfb_with(&put(24, 0), &package), Some("pw")).unwrap(),
+        data
+    );
 }

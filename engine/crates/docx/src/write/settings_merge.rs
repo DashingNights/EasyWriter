@@ -210,14 +210,26 @@ fn children(xml: &str, root: &str) -> Option<(usize, usize, Vec<Child>)> {
             depth = depth.checked_sub(1)?;
             if depth == 0 {
                 let (name, s) = cur.take()?;
-                out.push(Child { name, start: s, end: gt });
+                out.push(Child {
+                    name,
+                    start: s,
+                    end: gt,
+                });
             }
         } else {
-            let name: String = tag.get(1..)?.chars().take_while(|c| !c.is_whitespace() && *c != '>' && *c != '/').collect();
+            let name: String = tag
+                .get(1..)?
+                .chars()
+                .take_while(|c| !c.is_whitespace() && *c != '>' && *c != '/')
+                .collect();
             let selfclose = tag.ends_with("/>");
             if depth == 0 {
                 if selfclose {
-                    out.push(Child { name, start: at, end: gt });
+                    out.push(Child {
+                        name,
+                        start: at,
+                        end: gt,
+                    });
                 } else {
                     cur = Some((name, at));
                     depth = 1;
@@ -243,11 +255,21 @@ fn merge_compat(orig: &str, generated: &str) -> Option<String> {
         Some((tag_start, tag_end))
     };
     match (mode(orig), mode(generated)) {
-        (Some((a, b)), Some((c, d))) => Some(format!("{}{}{}", orig.get(..a)?, generated.get(c..d)?, orig.get(b..)?)),
+        (Some((a, b)), Some((c, d))) => Some(format!(
+            "{}{}{}",
+            orig.get(..a)?,
+            generated.get(c..d)?,
+            orig.get(b..)?
+        )),
         (None, Some((c, d))) => {
             // No mode in the original: add the generated one before `</w:compat>`, or expand a self-closing `<w:compat/>`.
             if let Some(close) = orig.rfind("</w:compat>") {
-                Some(format!("{}{}{}", orig.get(..close)?, generated.get(c..d)?, orig.get(close..)?))
+                Some(format!(
+                    "{}{}{}",
+                    orig.get(..close)?,
+                    generated.get(c..d)?,
+                    orig.get(close..)?
+                ))
             } else if let Some(slash) = orig.rfind("/>") {
                 let open = orig.get(..slash)?.trim_end();
                 Some(format!("{open}>{}</w:compat>", generated.get(c..d)?))
@@ -262,8 +284,12 @@ fn merge_compat(orig: &str, generated: &str) -> Option<String> {
 /// Does `original` (a settings part) hold anything the model doesn't write? Then the reader keeps
 /// it for [`merge`]. False for parts EasyWriter wrote itself, and for anything it can't scan.
 pub fn has_unowned(original: &[u8]) -> bool {
-    let Some(xml) = std::str::from_utf8(original).ok() else { return false };
-    let Some((_, _, kids)) = children(xml, "w:settings") else { return false };
+    let Some(xml) = std::str::from_utf8(original).ok() else {
+        return false;
+    };
+    let Some((_, _, kids)) = children(xml, "w:settings") else {
+        return false;
+    };
     kids.iter().any(|k| match k.name.as_str() {
         "w:zoom" => false,
         // Anything in `w:compat` beyond its own tag and the compatibility mode.
@@ -284,14 +310,19 @@ pub fn merge(original: &[u8], generated: &[u8]) -> Option<Vec<u8>> {
     // Prefixes the generated children use must be declared by the original root.
     let root_tag = orig.get(..o_open)?;
     for p in ["w", "m", "r"] {
-        if g_kids.iter().any(|k| k.name.starts_with(&format!("{p}:"))) && !root_tag.contains(&format!("xmlns:{p}=")) {
+        if g_kids.iter().any(|k| k.name.starts_with(&format!("{p}:")))
+            && !root_tag.contains(&format!("xmlns:{p}="))
+        {
             return None;
         }
     }
     let g_text = |k: &Child| gen_s.get(k.start..k.end).map(str::to_string);
     let mut used = vec![false; g_kids.len()];
     let mark = |name: &str, used: &mut Vec<bool>| -> Option<usize> {
-        let gi = g_kids.iter().enumerate().position(|(i, g)| g.name == name && !used.get(i).copied().unwrap_or(true))?;
+        let gi = g_kids
+            .iter()
+            .enumerate()
+            .position(|(i, g)| g.name == name && !used.get(i).copied().unwrap_or(true))?;
         if let Some(u) = used.get_mut(gi) {
             *u = true;
         }
@@ -325,7 +356,10 @@ pub fn merge(original: &[u8], generated: &[u8]) -> Option<Vec<u8>> {
             continue;
         }
         let r = rank(&g.name);
-        let at = out.iter().position(|(n, _)| rank(n) > r).unwrap_or(out.len());
+        let at = out
+            .iter()
+            .position(|(n, _)| rank(n) > r)
+            .unwrap_or(out.len());
         out.insert(at, (g.name.clone(), g_text(g)?));
     }
     let mut s = String::with_capacity(orig.len() + 256);
@@ -362,7 +396,13 @@ mod tests {
         }
         assert!(merge(&[0xff, 0xfe], GEN.as_bytes()).is_none());
         // Missing declarations for a prefix the generated part uses: fall back.
-        assert!(merge(br#"<w:settings xmlns:x="x"><w:rsids/></w:settings>"#, GEN.as_bytes()).is_none());
+        assert!(
+            merge(
+                br#"<w:settings xmlns:x="x"><w:rsids/></w:settings>"#,
+                GEN.as_bytes()
+            )
+            .is_none()
+        );
     }
 
     #[test]
@@ -373,7 +413,10 @@ mod tests {
             );
             assert!(has_unowned(orig.as_bytes()), "{v}");
             let out = String::from_utf8(merge(orig.as_bytes(), GEN.as_bytes()).unwrap()).unwrap();
-            assert!(out.contains(r#"w:name="a""#) && out.contains(r#"w:name="b""#), "{v}");
+            assert!(
+                out.contains(r#"w:name="a""#) && out.contains(r#"w:name="b""#),
+                "{v}"
+            );
         }
     }
 
@@ -381,7 +424,10 @@ mod tests {
     fn a_compat_block_without_a_mode_gets_the_generated_one() {
         let orig = r#"<w:settings xmlns:w="w" xmlns:m="m" xmlns:r="r"><w:compat><w:useFELayout/></w:compat></w:settings>"#;
         let out = String::from_utf8(merge(orig.as_bytes(), GEN.as_bytes()).unwrap()).unwrap();
-        assert!(out.contains("<w:useFELayout/>") && out.contains("compatibilityMode"), "{out}");
+        assert!(
+            out.contains("<w:useFELayout/>") && out.contains("compatibilityMode"),
+            "{out}"
+        );
         assert!(has_unowned(orig.as_bytes()));
         assert!(!has_unowned(GEN.as_bytes()));
     }
@@ -390,7 +436,10 @@ mod tests {
     fn a_self_closing_compat_block_gets_the_generated_mode() {
         let orig = r#"<w:settings xmlns:w="w" xmlns:m="m" xmlns:r="r"><w:compat/><w:rsids><w:rsidRoot w:val="00112233"/></w:rsids></w:settings>"#;
         let out = String::from_utf8(merge(orig.as_bytes(), GEN.as_bytes()).unwrap()).unwrap();
-        assert!(out.contains("<w:compat><w:compatSetting") && out.contains("</w:compat>"), "{out}");
+        assert!(
+            out.contains("<w:compat><w:compatSetting") && out.contains("</w:compat>"),
+            "{out}"
+        );
         assert!(out.contains("<w:rsidRoot w:val=\"00112233\"/>"), "{out}");
     }
 }

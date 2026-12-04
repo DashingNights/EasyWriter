@@ -4,7 +4,17 @@
 //! (`format.bold`, `insert.table`), a label, the ribbon/menu location, a default shortcut, a
 //! params description and a `run` function. Menus, ribbon, shortcuts, the command palette, the
 //! CLI, the JSON control channel and the MCP server all call [`Session::run`].
-#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unimplemented,
+        clippy::todo,
+        clippy::unreachable
+    )
+)]
 
 pub mod catalog;
 pub mod cmd;
@@ -47,14 +57,19 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
+pub use cmd::tools::compare::hunks::{
+    CommentMark, Hunk, MAX_CHAR_DIFF, diff_tokens, without_comment_marks,
+};
 pub use io::Password;
 #[cfg(not(target_arch = "wasm32"))]
 pub use keymap::KeyMap;
 #[cfg(not(target_arch = "wasm32"))]
 pub use ribbon::RibbonLayout;
 pub use session::{
-    CellRange, ColumnBlock, DocInfo, DocState, EditSnapshot, FindState, FormSteps, HistoryWriter, MathEdit, Multi, Prefs, Selection, Session, StylesPaneDock,
-    UNDO_LIST_MAX, ViewState, WindowView, blank_document, next_math_session, set_system_locale,
+    CellRange, ColumnBlock, DocInfo, DocState, EditSnapshot, FindDirection, FindFormat, FindState,
+    FormSteps, HistoryWriter, MathEdit, Multi, NO_ROOM, Prefs, Selection, Session, StylesPaneDock,
+    Tracking, UNDO_LIST_MAX, ViewState, WindowView, blank_document, next_math_session,
+    set_system_locale,
 };
 /// The outcome a command reports for IME receipt classification.
 ///
@@ -86,8 +101,8 @@ pub const MAX_EQUATION_TYPE_CHARS: usize = 10_000;
 pub const MAX_EQUATION_DELETE_UNITS: usize = 64;
 
 pub use ew_doc as doc;
-pub use ew_geom::Region;
 pub use ew_doc_layout as layout;
+pub use ew_geom::Region;
 pub use ew_proof as proof;
 pub use ew_scene as render;
 
@@ -95,9 +110,14 @@ pub use ew_scene as render;
 pub enum CmdError {
     #[error("unknown command `{0}`")]
     Unknown(String),
-    #[error("bad parameters: {0}")]
+    #[error("{0}")]
     Params(String),
-    #[error("not available: {0}")]
+    /// The password does not open the document's protection.
+    #[error("the password is incorrect")]
+    WrongPassword,
+    /// The command cannot run now. The text is the reason alone, as the person reads it, with no
+    /// command id in front.
+    #[error("{0}")]
     Disabled(String),
     #[error("{0}")]
     Failed(String),
@@ -136,8 +156,23 @@ fn always(_: &Session) -> Option<&'static str> {
 }
 
 impl CommandSpec {
-    pub const fn new(id: &'static str, label: &'static str, location: &'static str, run: fn(&mut Session, &Value) -> CmdResult) -> Self {
-        CommandSpec { id, label, location, shortcut: "", params: "{}", mutates: true, enabled: always, run, state: None }
+    pub const fn new(
+        id: &'static str,
+        label: &'static str,
+        location: &'static str,
+        run: fn(&mut Session, &Value) -> CmdResult,
+    ) -> Self {
+        CommandSpec {
+            id,
+            label,
+            location,
+            shortcut: "",
+            params: "{}",
+            mutates: true,
+            enabled: always,
+            run,
+            state: None,
+        }
     }
     pub const fn key(mut self, s: &'static str) -> Self {
         self.shortcut = s;
@@ -194,7 +229,9 @@ impl Registry {
     }
     /// The command bound to a shortcut, if any.
     pub fn by_shortcut(&self, key: &str) -> Option<&CommandSpec> {
-        self.specs.iter().find(|s| !s.shortcut.is_empty() && s.shortcut.split(" / ").any(|k| k.eq_ignore_ascii_case(key)))
+        self.specs.iter().find(|s| {
+            !s.shortcut.is_empty() && s.shortcut.split(" / ").any(|k| k.eq_ignore_ascii_case(key))
+        })
     }
 }
 
@@ -211,13 +248,22 @@ pub mod p {
         str(v, k).ok_or_else(|| CmdError::Params(format!("`{k}` (string) is required")))
     }
     pub fn f32(v: &Value, k: &str) -> Option<f32> {
-        v.get(k).and_then(Value::as_f64).map(|x| x as f32).filter(|x| x.is_finite())
+        v.get(k)
+            .and_then(Value::as_f64)
+            .map(|x| x as f32)
+            .filter(|x| x.is_finite())
     }
     pub fn req_f32(v: &Value, k: &str) -> Result<f32, CmdError> {
         f32(v, k).ok_or_else(|| CmdError::Params(format!("`{k}` (number) is required")))
     }
     pub fn u64(v: &Value, k: &str) -> Option<u64> {
-        v.get(k).and_then(|x| x.as_u64().or_else(|| x.as_f64().filter(|f| *f >= 0.0 && f.is_finite()).map(|f| f as u64)))
+        v.get(k).and_then(|x| {
+            x.as_u64().or_else(|| {
+                x.as_f64()
+                    .filter(|f| *f >= 0.0 && f.is_finite())
+                    .map(|f| f as u64)
+            })
+        })
     }
     pub fn bool(v: &Value, k: &str) -> Option<bool> {
         v.get(k).and_then(Value::as_bool)

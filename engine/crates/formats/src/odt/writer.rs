@@ -1,4 +1,6 @@
-use super::{Align, FBlock, FTable, Fmt, HashMap, Inline, Kind, Para, RevMark, Rgb, VAlign, mime_of, model};
+use super::{
+    Align, FBlock, FTable, Fmt, HashMap, Inline, Kind, Para, RevMark, Rgb, VAlign, mime_of, model,
+};
 
 // ---------------------------------------------------------------------------------------------
 // Export
@@ -102,7 +104,10 @@ fn text_props(f: &Fmt) -> String {
         p.push_str(&format!(" fo:color=\"#{}\"", c.hex().to_ascii_lowercase()));
     }
     if let Some(c) = f.background {
-        p.push_str(&format!(" fo:background-color=\"#{}\"", c.hex().to_ascii_lowercase()));
+        p.push_str(&format!(
+            " fo:background-color=\"#{}\"",
+            c.hex().to_ascii_lowercase()
+        ));
     }
     if let Some(s) = f.size {
         p.push_str(&format!(" fo:font-size=\"{}\"", pt(s)));
@@ -110,7 +115,10 @@ fn text_props(f: &Fmt) -> String {
     if f.code {
         p.push_str(&format!(" fo:font-family=\"'{}'\" style:font-family-generic=\"modern\" style:font-pitch=\"fixed\"", model::MONO_FONT));
     } else if let Some(fam) = &f.font {
-        p.push_str(&format!(" fo:font-family=\"'{}'\"", x(&fam.replace('\'', ""))));
+        p.push_str(&format!(
+            " fo:font-family=\"'{}'\"",
+            x(&fam.replace('\'', ""))
+        ));
     }
     p
 }
@@ -156,7 +164,9 @@ impl Writer {
         match p.align {
             Some(Align::Center) => props.push_str(" fo:text-align=\"center\""),
             Some(Align::Right) => props.push_str(" fo:text-align=\"end\""),
-            Some(Align::Justify) | Some(Align::Distribute) => props.push_str(" fo:text-align=\"justify\""),
+            Some(Align::Justify) | Some(Align::Distribute) => {
+                props.push_str(" fo:text-align=\"justify\"")
+            }
             Some(Align::Left) => props.push_str(" fo:text-align=\"start\""),
             None => {}
         }
@@ -188,9 +198,17 @@ impl Writer {
     }
 
     fn picture(&mut self, img: &model::Img) -> String {
-        let ext = if img.ext == "jpeg" { "jpg".to_string() } else { img.ext.clone() };
+        let ext = if img.ext == "jpeg" {
+            "jpg".to_string()
+        } else {
+            img.ext.clone()
+        };
         let name = format!("Pictures/image{}.{}", self.pictures.len() + 1, ext);
-        self.pictures.push((name.clone(), img.data.clone(), mime_of(&img.ext).to_string()));
+        self.pictures.push((
+            name.clone(),
+            img.data.clone(),
+            mime_of(&img.ext).to_string(),
+        ));
         name
     }
 
@@ -198,7 +216,11 @@ impl Writer {
     fn region(&mut self, kind: &str, m: &RevMark, body: &str) -> String {
         let id = format!("ct{}", self.regions.len() + 1);
         // `dc:date` is required: a change without a date is dated now.
-        let date = if m.date.trim().is_empty() { now_iso() } else { m.date.clone() };
+        let date = if m.date.trim().is_empty() {
+            now_iso()
+        } else {
+            m.date.clone()
+        };
         self.regions.push(format!(
             "<text:changed-region text:id=\"{id}\"><text:{kind}><office:change-info><dc:creator>{}</dc:creator><dc:date>{}</dc:date></office:change-info>{body}</text:{kind}></text:changed-region>",
             x(&m.author),
@@ -229,7 +251,12 @@ impl Writer {
     }
 
     /// Inlines with their insertions as change ranges kept in `st`.
-    fn ins_inlines(&mut self, items: &[Item<'_>], st: &mut Option<(RevMark, String)>, out: &mut String) {
+    fn ins_inlines(
+        &mut self,
+        items: &[Item<'_>],
+        st: &mut Option<(RevMark, String)>,
+        out: &mut String,
+    ) {
         let mut k = 0;
         while k < items.len() {
             let ins = items.get(k).and_then(|i| i.marks().0);
@@ -241,7 +268,12 @@ impl Writer {
                 Some(m) => self.ins_open(st, m, out),
                 None => ins_close(st, out),
             }
-            let seg: Vec<Inline> = items.get(k..j).unwrap_or(&[]).iter().filter_map(|i| i.inline().cloned()).collect();
+            let seg: Vec<Inline> = items
+                .get(k..j)
+                .unwrap_or(&[])
+                .iter()
+                .filter_map(|i| i.inline().cloned())
+                .collect();
             self.plain_inlines(&seg, out);
             k = j;
         }
@@ -256,14 +288,26 @@ impl Writer {
         let mut start = 0;
         let mut first = true;
         loop {
-            let end = seg.iter().skip(start).position(|i| matches!(i, Item::Mark(_))).map(|e| start + e);
+            let end = seg
+                .iter()
+                .skip(start)
+                .position(|i| matches!(i, Item::Mark(_)))
+                .map(|e| start + e);
             if !first {
                 self.part += 1;
             }
             first = false;
-            let style = self.chain.get(self.part).cloned().unwrap_or_else(|| self.cur_style.clone());
+            let style = self
+                .chain
+                .get(self.part)
+                .cloned()
+                .unwrap_or_else(|| self.cur_style.clone());
             body.push_str(&format!("<text:p text:style-name=\"{style}\">"));
-            self.ins_inlines(seg.get(start..end.unwrap_or(seg.len())).unwrap_or(&[]), &mut st, &mut body);
+            self.ins_inlines(
+                seg.get(start..end.unwrap_or(seg.len())).unwrap_or(&[]),
+                &mut st,
+                &mut body,
+            );
             // A deleted paragraph mark that had been inserted: the range runs on past it.
             match end.and_then(|e| seg.get(e)).and_then(|i| i.marks().0) {
                 Some(ins) => self.ins_open(&mut st, ins, &mut body),
@@ -321,7 +365,11 @@ impl Writer {
                         if *spaces == 0 {
                             return;
                         }
-                        let (lit, extra) = if prev_space { (0, *spaces) } else { (1, *spaces - 1) };
+                        let (lit, extra) = if prev_space {
+                            (0, *spaces)
+                        } else {
+                            (1, *spaces - 1)
+                        };
                         if lit == 1 {
                             body.push(' ');
                         }
@@ -359,13 +407,24 @@ impl Writer {
                     }
                     // A script, `file:`, UNC or other non-web target is written as plain text, as
                     // the HTML and Markdown exporters do (LibreOffice follows `file:`/UNC hrefs).
-                    let link = f.link.as_deref().filter(|l| ew_doc::link::is_safe_href(l));
+                    let link = f
+                        .link
+                        .as_deref()
+                        .filter(|l| ew_doc::link::is_safe_href(l));
                     if let Some(l) = link {
-                        out.push_str(&format!("<text:a xlink:type=\"simple\" xlink:href=\"{}\">", x(l)));
+                        out.push_str(&format!(
+                            "<text:a xlink:type=\"simple\" xlink:href=\"{}\">",
+                            x(l)
+                        ));
                     }
-                    let fs = Fmt { link: None, ..f.clone() };
+                    let fs = Fmt {
+                        link: None,
+                        ..f.clone()
+                    };
                     match self.text_style(&fs) {
-                        Some(n) => out.push_str(&format!("<text:span text:style-name=\"{n}\">{body}</text:span>")),
+                        Some(n) => out.push_str(&format!(
+                            "<text:span text:style-name=\"{n}\">{body}</text:span>"
+                        )),
                         None => out.push_str(&body),
                     }
                     if link.is_some() {
@@ -386,7 +445,9 @@ impl Writer {
                     out.push_str("</draw:frame>");
                     prev_space = false;
                 }
-                Inline::Anchor(a) => out.push_str(&format!("<text:bookmark text:name=\"{}\"/>", x(a))),
+                Inline::Anchor(a) => {
+                    out.push_str(&format!("<text:bookmark text:name=\"{}\"/>", x(a)))
+                }
                 // Read as its base text by `ruby_as_text` above.
                 Inline::Ruby { .. } => {}
                 Inline::Figure(_) | Inline::Equation { .. } => {}
@@ -399,13 +460,18 @@ impl Writer {
     fn para_in(&mut self, p: &Para, chain: Option<&Vec<Para>>, out: &mut String) {
         let paras: &[Para] = chain.map(Vec::as_slice).unwrap_or(std::slice::from_ref(p));
         let start = self.master.take();
-        self.chain = chain.map(|c| c.iter().map(|q| self.para_style(q)).collect()).unwrap_or_default();
+        self.chain = chain
+            .map(|c| c.iter().map(|q| self.para_style(q)).collect())
+            .unwrap_or_default();
         self.part = 0;
         let style = self.para_style_at(p, start.as_ref());
         self.cur_style = style.clone();
         let tag = match p.kind {
             Kind::Heading(n) => {
-                out.push_str(&format!("<text:h text:style-name=\"{style}\" text:outline-level=\"{}\">", n.clamp(1, 6)));
+                out.push_str(&format!(
+                    "<text:h text:style-name=\"{style}\" text:outline-level=\"{}\">",
+                    n.clamp(1, 6)
+                ));
                 "</text:h>"
             }
             _ => {
@@ -502,7 +568,11 @@ impl Writer {
                                 // preceding list by its xml:id, whatever its style name (ODF 1.3 §19.743).
                                 let prev = self.last_list.clone();
                                 let cont = match prev {
-                                    Some(prev) if depth == 0 && start == 0 && std::mem::take(&mut self.continue_list) => {
+                                    Some(prev)
+                                        if depth == 0
+                                            && start == 0
+                                            && std::mem::take(&mut self.continue_list) =>
+                                    {
                                         format!(" text:continue-list=\"{prev}\"")
                                     }
                                     _ => String::new(),
@@ -510,7 +580,9 @@ impl Writer {
                                 if depth == 0 {
                                     self.last_list = Some(id.clone());
                                 }
-                                out.push_str(&format!("<text:list xml:id=\"{id}\" text:style-name=\"{lname}\"{cont}>"));
+                                out.push_str(&format!(
+                                    "<text:list xml:id=\"{id}\" text:style-name=\"{lname}\"{cont}>"
+                                ));
                             } else {
                                 out.push_str("<text:list>");
                             }
@@ -557,19 +629,29 @@ impl Writer {
     fn table(&mut self, t: &FTable, out: &mut String, depth: usize) {
         self.close_ins(out);
         let cols = t.cols().max(1);
-        let widths: Vec<f32> = if t.widths.len() == cols && t.widths.iter().all(|w| w.is_finite() && *w > 0.0) {
-            t.widths.clone()
-        } else {
-            vec![468.0 / cols as f32; cols]
-        };
+        let widths: Vec<f32> =
+            if t.widths.len() == cols && t.widths.iter().all(|w| w.is_finite() && *w > 0.0) {
+                t.widths.clone()
+            } else {
+                vec![468.0 / cols as f32; cols]
+            };
         self.tables.push(widths);
         self.table_starts.push(self.master.take());
         let tn = self.tables.len();
-        out.push_str(&format!("<table:table table:name=\"Table{tn}\" table:style-name=\"Table{tn}\">"));
+        out.push_str(&format!(
+            "<table:table table:name=\"Table{tn}\" table:style-name=\"Table{tn}\">"
+        ));
         for c in 0..cols {
-            out.push_str(&format!("<table:table-column table:style-name=\"Table{tn}.C{}\"/>", c + 1));
+            out.push_str(&format!(
+                "<table:table-column table:style-name=\"Table{tn}.C{}\"/>",
+                c + 1
+            ));
         }
-        let header_rows = t.rows.iter().take_while(|r| !r.is_empty() && r.iter().all(|c| c.header)).count();
+        let header_rows = t
+            .rows
+            .iter()
+            .take_while(|r| !r.is_empty() && r.iter().all(|c| c.header))
+            .count();
         for (ri, row) in t.rows.iter().enumerate() {
             if ri == 0 && header_rows > 0 {
                 out.push_str("<table:table-header-rows>");
@@ -605,7 +687,9 @@ impl Writer {
                 }
             }
             for _ in g..cols {
-                out.push_str("<table:table-cell office:value-type=\"string\"><text:p/></table:table-cell>");
+                out.push_str(
+                    "<table:table-cell office:value-type=\"string\"><text:p/></table:table-cell>",
+                );
             }
             out.push_str("</table:table-row>");
             if ri + 1 == header_rows {
@@ -621,7 +705,11 @@ impl Writer {
             s.push_str(&format!("<style:style style:name=\"{n}\" style:family=\"text\"><style:text-properties{props}/></style:style>"));
         }
         for ((parent, props, master), n) in &self.para_styles {
-            let master = if master.is_empty() { String::new() } else { format!(" style:master-page-name=\"{}\"", x(master)) };
+            let master = if master.is_empty() {
+                String::new()
+            } else {
+                format!(" style:master-page-name=\"{}\"", x(master))
+            };
             s.push_str(&format!(
                 "<style:style style:name=\"{n}\" style:family=\"paragraph\" style:parent-style-name=\"{parent}\"{master}><style:paragraph-properties{props}/></style:style>"
             ));
@@ -651,9 +739,11 @@ impl Writer {
             let tn = i + 1;
             let total: f32 = widths.iter().sum();
             let (master, number) = match self.table_starts.get(i).and_then(Option::as_ref) {
-                Some((m, n)) => {
-                    (format!(" style:master-page-name=\"{}\"", x(m)), n.map(|n| format!(" style:page-number=\"{n}\"")).unwrap_or_default())
-                }
+                Some((m, n)) => (
+                    format!(" style:master-page-name=\"{}\"", x(m)),
+                    n.map(|n| format!(" style:page-number=\"{n}\""))
+                        .unwrap_or_default(),
+                ),
                 None => (String::new(), String::new()),
             };
             s.push_str(&format!(
@@ -669,7 +759,9 @@ impl Writer {
             }
         }
         for (i, (sh, va)) in self.cell_styles.iter().enumerate() {
-            let bg = sh.map(|c| format!(" fo:background-color=\"#{}\"", c.hex().to_ascii_lowercase())).unwrap_or_default();
+            let bg = sh
+                .map(|c| format!(" fo:background-color=\"#{}\"", c.hex().to_ascii_lowercase()))
+                .unwrap_or_default();
             let va_str = match va {
                 Some(VAlign::Top) => " style:vertical-align=\"top\"",
                 Some(VAlign::Center) => " style:vertical-align=\"middle\"",
@@ -700,7 +792,9 @@ impl Item<'_> {
     /// Its tracked insertion and deletion.
     fn marks(&self) -> (Option<&RevMark>, Option<&RevMark>) {
         match self {
-            Item::Inl(Inline::Text(_, f) | Inline::Ruby { fmt: f, .. }) => (f.ins.as_ref(), f.del.as_ref()),
+            Item::Inl(Inline::Text(_, f) | Inline::Ruby { fmt: f, .. }) => {
+                (f.ins.as_ref(), f.del.as_ref())
+            }
             Item::Inl(_) => (None, None),
             Item::Mark(p) => (p.mark_ins.as_deref(), p.mark_del.as_deref()),
         }
@@ -738,7 +832,10 @@ type JoinedMarks = (Vec<FBlock>, HashMap<usize, Vec<Para>>);
 /// whole run is returned by its index. `None` when nothing is joined. A deleted mark with no
 /// paragraph after it (before a table, at the end) is written as a plain mark.
 fn join_deleted_marks(blocks: &[FBlock]) -> Option<JoinedMarks> {
-    if !blocks.iter().any(|b| matches!(b, FBlock::Para(p) if p.mark_del.is_some())) {
+    if !blocks
+        .iter()
+        .any(|b| matches!(b, FBlock::Para(p) if p.mark_del.is_some()))
+    {
         return None;
     }
     let mut out = Vec::with_capacity(blocks.len());
@@ -773,7 +870,12 @@ fn now_iso() -> String {
     // year) so a clock past chrono's range keeps the proleptic Gregorian date the old hand-rolled
     // code gave, never the epoch. `{y:04}` rather than `%Y`, which writes a `+` before year 10000.
     let (y, m, d) = crate::sheet::civil(days);
-    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", secs / 3600, secs / 60 % 60, secs % 60)
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        secs / 3600,
+        secs / 60 % 60,
+        secs % 60
+    )
 }
 
 /// Seconds since the Unix epoch: the system clock, or the browser's on the web.
@@ -781,12 +883,20 @@ fn now_unix() -> i64 {
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     {
         use std::time::{SystemTime, UNIX_EPOCH};
-        SystemTime::now().duration_since(UNIX_EPOCH).ok().and_then(|d| i64::try_from(d.as_secs()).ok()).unwrap_or(0)
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .and_then(|d| i64::try_from(d.as_secs()).ok())
+            .unwrap_or(0)
     }
     // `SystemTime::now()` panics on wasm32-unknown-unknown, so ask the browser's clock.
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     {
         let ms = js_sys::Date::now();
-        if ms.is_finite() && ms > 0.0 { (ms / 1000.0) as i64 } else { 0 }
+        if ms.is_finite() && ms > 0.0 {
+            (ms / 1000.0) as i64
+        } else {
+            0
+        }
     }
 }

@@ -1,6 +1,6 @@
 use super::{
-    BTreeMap, BTreeSet, CmdError, CmdResult, Comment, InlineObject, Paragraph, PartKind, Pos, Selection, Session, StoryRef, Value, json, now_iso, p,
-    para_block, pos_json, sel_result,
+    BTreeMap, BTreeSet, CmdError, CmdResult, Comment, InlineObject, Paragraph, PartKind, Pos,
+    Selection, Session, StoryRef, Value, json, now_iso, p, para_block, pos_json, sel_result,
 };
 
 pub(super) fn new_comment(s: &mut Session, v: &Value) -> CmdResult {
@@ -11,15 +11,27 @@ pub(super) fn new_comment(s: &mut Session, v: &Value) -> CmdResult {
         match s.doc.para_at(&a) {
             Some(para) if !para.is_empty() => {
                 let (x, y) = para.word_at(a.off);
-                let y = para.text.get(x..y).map(|w| x + w.trim_end().len()).unwrap_or(y);
-                (Pos { off: x, ..a.clone() }, Pos { off: y, ..a })
+                let y = para
+                    .text
+                    .get(x..y)
+                    .map(|w| x + w.trim_end().len())
+                    .unwrap_or(y);
+                (
+                    Pos {
+                        off: x,
+                        ..a.clone()
+                    },
+                    Pos { off: y, ..a },
+                )
             }
             _ => (a.clone(), a),
         }
     } else {
         (a, b)
     };
-    let part = s.doc.try_add_part(PartKind::Comment, blocks_of(v, &text)?)?;
+    let part = s
+        .doc
+        .try_add_part(PartKind::Comment, blocks_of(v, &text)?)?;
     let id = comment_id(s)?;
     let initials = s.user_initials();
     let now = now_iso();
@@ -37,8 +49,10 @@ pub(super) fn new_comment(s: &mut Session, v: &Value) -> CmdResult {
         },
     );
     let props = Default::default();
-    s.doc.insert_object(&b, InlineObject::CommentEnd { id }, &props)?;
-    s.doc.insert_object(&a, InlineObject::CommentStart { id }, &props)?;
+    s.doc
+        .insert_object(&b, InlineObject::CommentEnd { id }, &props)?;
+    s.doc
+        .insert_object(&a, InlineObject::CommentStart { id }, &props)?;
     s.view.comments_pane = true;
     Ok(json!({"id": id, "story": part}))
 }
@@ -60,7 +74,12 @@ fn paras_of(doc: &ew_doc::Document, part: u32) -> Value {
             let runs: Vec<Value> = p
                 .run_ranges()
                 .filter_map(|(r, c)| {
-                    let text: String = p.text.get(r)?.chars().filter(|ch| *ch != '\u{FFFC}').collect();
+                    let text: String = p
+                        .text
+                        .get(r)?
+                        .chars()
+                        .filter(|ch| *ch != '\u{FFFC}')
+                        .collect();
                     if text.is_empty() {
                         return None;
                     }
@@ -68,7 +87,8 @@ fn paras_of(doc: &ew_doc::Document, part: u32) -> Value {
                     let on = [
                         c.bold == Some(true),
                         c.italic == Some(true),
-                        c.underline.is_some_and(|u| u != ew_doc::props::Underline::None),
+                        c.underline
+                            .is_some_and(|u| u != ew_doc::props::Underline::None),
                         c.strike == Some(true),
                     ];
                     for (k, set) in MARKS.iter().zip(on) {
@@ -88,19 +108,39 @@ fn paras_of(doc: &ew_doc::Document, part: u32) -> Value {
 /// The blocks of a comment's text: `paras` when given ([`paras_of`]'s form), else `text`, a paragraph per line.
 fn blocks_of(v: &Value, text: &str) -> Result<Vec<std::sync::Arc<ew_doc::Block>>, CmdError> {
     let Some(paras) = v.get("paras") else {
-        return Ok(text.split('\n').take(10_000).map(|l| para_block(Paragraph::with_text(l.trim_end_matches('\r'), Default::default()))).collect());
+        return Ok(text
+            .split('\n')
+            .take(10_000)
+            .map(|l| {
+                para_block(Paragraph::with_text(
+                    l.trim_end_matches('\r'),
+                    Default::default(),
+                ))
+            })
+            .collect());
     };
-    let bad = || CmdError::Params("`paras` is a list of paragraphs, each a list of runs {text, b?, i?, u?, s?}".into());
+    let bad = || {
+        CmdError::Params(
+            "`paras` is a list of paragraphs, each a list of runs {text, b?, i?, u?, s?}".into(),
+        )
+    };
     let mut out = Vec::new();
     for runs in paras.as_array().ok_or_else(bad)?.iter().take(10_000) {
         let runs = runs.as_array().ok_or_else(bad)?;
-        let text: String = runs.iter().filter_map(|r| r.get("text").and_then(Value::as_str)).collect::<String>().replace(['\n', '\r'], " ");
+        let text: String = runs
+            .iter()
+            .filter_map(|r| r.get("text").and_then(Value::as_str))
+            .collect::<String>()
+            .replace(['\n', '\r'], " ");
         let mut para = Paragraph::with_text(&text, Default::default());
         let mut at = 0;
         for r in runs {
             let t = r.get("text").and_then(Value::as_str).ok_or_else(bad)?;
             let end = at + t.len();
-            let on: Vec<bool> = MARKS.iter().map(|k| r.get(*k).and_then(Value::as_bool) == Some(true)).collect();
+            let on: Vec<bool> = MARKS
+                .iter()
+                .map(|k| r.get(*k).and_then(Value::as_bool) == Some(true))
+                .collect();
             if on.iter().any(|x| *x) {
                 para.format(at, end, &|c| {
                     if on[0] {
@@ -131,19 +171,29 @@ fn blocks_of(v: &Value, text: &str) -> Result<Vec<std::sync::Arc<ew_doc::Block>>
 /// An omitted ID permits caret targeting; an explicit malformed value must not.
 /// Unlike the general numeric parameter helper, comment IDs never coerce floats.
 pub(super) fn validate_comment_id(v: &Value) -> Result<(), CmdError> {
-    if v.get("id").is_some_and(|id| id.as_u64().is_none_or(|n| u32::try_from(n).is_err())) {
-        return Err(CmdError::Params("`id` must be a non-negative 32-bit JSON integer".into()));
+    if v.get("id")
+        .is_some_and(|id| id.as_u64().is_none_or(|n| u32::try_from(n).is_err()))
+    {
+        return Err(CmdError::Params(
+            "`id` must be a non-negative 32-bit JSON integer".into(),
+        ));
     }
     Ok(())
 }
 
 pub(super) fn reply(s: &mut Session, v: &Value) -> CmdResult {
     validate_comment_id(v)?;
-    let parent = p::u64(v, "id").map(|x| x as u32).ok_or_else(|| CmdError::Params("`id` required".into()))?;
+    let parent = p::u64(v, "id")
+        .map(|x| x as u32)
+        .ok_or_else(|| CmdError::Params("`id` required".into()))?;
     if !s.doc.comments.contains_key(&parent) {
         return Err(CmdError::Params("no such comment".into()));
     }
-    let text = if v.get("paras").is_some() { "" } else { p::req_str(v, "text")? };
+    let text = if v.get("paras").is_some() {
+        ""
+    } else {
+        p::req_str(v, "text")?
+    };
     let part = s.doc.try_add_part(PartKind::Comment, blocks_of(v, text)?)?;
     let id = comment_id(s)?;
     let initials = s.user_initials();
@@ -164,10 +214,16 @@ pub(super) fn reply(s: &mut Session, v: &Value) -> CmdResult {
     Ok(json!({"id": id}))
 }
 
-/// An id no comment has: one past the largest, or the lowest free one once a file used `u32::MAX`.
+/// An id no comment has: the next leased one in a live session, else one past the largest, or the lowest free one once a file
+/// used `u32::MAX`.
 fn comment_id(s: &Session) -> Result<u32, CmdError> {
     let ids = &s.doc.comments;
-    ew_doc::free_id(ids.keys().next_back().copied(), ids.keys().copied(), 0).ok_or_else(|| CmdError::Failed("no free comment id".into()))
+    // A live session takes the next leased number, skipping any a remote edit already used.
+    if let Some(id) = s.doc.id_source().take_free(|n| ids.contains_key(&n)) {
+        return Ok(id);
+    }
+    ew_doc::free_id(ids.keys().next_back().copied(), ids.keys().copied(), 0)
+        .ok_or_else(|| CmdError::Failed("no free comment id".into()))
 }
 
 /// Comments can't be written or edited in a document protected as read only or for filling in
@@ -182,9 +238,20 @@ pub(super) fn comments_change(s: &Session) -> Option<&'static str> {
 /// Replace a comment's (or reply's) text; each line becomes a paragraph.
 pub(super) fn edit_comment(s: &mut Session, v: &Value) -> CmdResult {
     validate_comment_id(v)?;
-    let id = p::u64(v, "id").and_then(|x| u32::try_from(x).ok()).ok_or_else(|| CmdError::Params("`id` required".into()))?;
-    let text = if v.get("paras").is_some() { "" } else { p::req_str(v, "text")? };
-    let part = s.doc.comments.get(&id).map(|c| c.part).ok_or_else(|| CmdError::Params("no such comment".into()))?;
+    let id = p::u64(v, "id")
+        .and_then(|x| u32::try_from(x).ok())
+        .ok_or_else(|| CmdError::Params("`id` required".into()))?;
+    let text = if v.get("paras").is_some() {
+        ""
+    } else {
+        p::req_str(v, "text")?
+    };
+    let part = s
+        .doc
+        .comments
+        .get(&id)
+        .map(|c| c.part)
+        .ok_or_else(|| CmdError::Params("no such comment".into()))?;
     s.doc.set_story(StoryRef::Part(part), blocks_of(v, text)?)?;
     Ok(json!({"id": id}))
 }
@@ -212,17 +279,23 @@ pub(super) fn comment_at_caret(s: &Session) -> Option<u32> {
     let f = &s.sel.focus;
     let p = s.doc.para_at(f)?;
     comment_range_at_caret(s).or_else(|| {
-        p.object_offsets().into_iter().find_map(|o| match p.object_at(o) {
-            Some(InlineObject::CommentStart { id }) | Some(InlineObject::CommentEnd { id }) => Some(*id),
-            _ => None,
-        })
+        p.object_offsets()
+            .into_iter()
+            .find_map(|o| match p.object_at(o) {
+                Some(InlineObject::CommentStart { id }) | Some(InlineObject::CommentEnd { id }) => {
+                    Some(*id)
+                }
+                _ => None,
+            })
     })
 }
 
 /// Removes the comments' anchors from every story: the body, headers, footers, notes and text
 /// boxes (#1345).
 fn remove_anchors(s: &mut Session, ids: &BTreeSet<u32>) -> Result<(), CmdError> {
-    let stories: Vec<StoryRef> = std::iter::once(StoryRef::Body).chain(s.doc.parts.keys().map(|k| StoryRef::Part(*k))).collect();
+    let stories: Vec<StoryRef> = std::iter::once(StoryRef::Body)
+        .chain(s.doc.parts.keys().map(|k| StoryRef::Part(*k)))
+        .collect();
     for story in stories {
         for path in s.doc.para_paths(story) {
             let offs: Vec<usize> = s
@@ -275,7 +348,10 @@ pub(super) fn delete_comment(s: &mut Session, v: &Value) -> CmdResult {
     let ids: Vec<u32> = if p::bool(v, "all").unwrap_or(false) {
         s.doc.comments.keys().copied().collect()
     } else {
-        let id = p::u64(v, "id").map(|x| x as u32).or_else(|| comment_at_caret(s)).ok_or_else(|| CmdError::Params("no comment here".into()))?;
+        let id = p::u64(v, "id")
+            .map(|x| x as u32)
+            .or_else(|| comment_at_caret(s))
+            .ok_or_else(|| CmdError::Params("no comment here".into()))?;
         thread_of(s, id)
     };
     remove_anchors(s, &ids.iter().copied().collect())?;
@@ -299,10 +375,19 @@ pub fn comment_list(s: &Session) -> Vec<(u32, Option<Pos>)> {
     }
     for story in s.doc.shown_stories() {
         for path in s.doc.para_paths(story) {
-            let Some(p) = s.doc.para(story, &path) else { continue };
+            let Some(p) = s.doc.para(story, &path) else {
+                continue;
+            };
             for o in p.object_offsets() {
                 if let Some(InlineObject::CommentStart { id }) = p.object_at(o) {
-                    found.push((*id, Some(Pos { story, path: path.clone(), off: o })));
+                    found.push((
+                        *id,
+                        Some(Pos {
+                            story,
+                            path: path.clone(),
+                            off: o,
+                        }),
+                    ));
                 }
             }
         }
@@ -322,7 +407,7 @@ pub(super) fn list_comments(s: &mut Session, _: &Value) -> CmdResult {
             .filter_map(|(id, pos)| {
                 let c = s.doc.comments.get(id)?;
                 Some(json!({
-                    "id": id, "author": c.author, "date": c.date, "resolved": c.resolved, "parent": c.parent,
+                    "id": id, "author": c.author, "date": c.date, "dateUtc": c.date_utc, "resolved": c.resolved, "parent": c.parent,
                     "text": s.doc.plain_text(StoryRef::Part(c.part)),
                     "paras": paras_of(&s.doc, c.part),
                     "anchor": pos.as_ref().map(pos_json),
@@ -336,13 +421,24 @@ pub(super) fn nav_comment(s: &mut Session, dir: i32) -> CmdResult {
     let list: Vec<Pos> = comment_list(s).into_iter().filter_map(|(_, p)| p).collect();
     // Reading order: the story's place in `shown_stories`, then the place in the story. Part ids
     // follow creation, not reading, so `Pos` order won't do across stories.
-    let rank: BTreeMap<StoryRef, usize> = s.doc.shown_stories().into_iter().enumerate().map(|(i, st)| (st, i)).collect();
+    let rank: BTreeMap<StoryRef, usize> = s
+        .doc
+        .shown_stories()
+        .into_iter()
+        .enumerate()
+        .map(|(i, st)| (st, i))
+        .collect();
     let key = |p: &Pos| rank.get(&p.story).map(|i| (*i, p.path.clone(), p.off));
     let caret = key(&s.sel.focus);
     let t = if dir > 0 {
-        list.iter().find(|p| caret.is_some() && key(p) > caret).or(list.first())
+        list.iter()
+            .find(|p| caret.is_some() && key(p) > caret)
+            .or(list.first())
     } else {
-        list.iter().rev().find(|p| caret.is_some() && key(p) < caret).or(list.last())
+        list.iter()
+            .rev()
+            .find(|p| caret.is_some() && key(p) < caret)
+            .or(list.last())
     };
     if let Some(p) = t {
         s.sel = Selection::caret(p.clone());

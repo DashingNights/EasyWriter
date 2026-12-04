@@ -10,8 +10,8 @@ use serde_json::Value;
 use ew_doc::props::{Align, HeightRule, VMerge};
 use ew_doc::table::MAX_COLS;
 use ew_doc::{Cell, Document, Path, StoryRef, Table};
-use ew_geom::Rect;
 use ew_doc_layout::{DocLayout, Placed};
+use ew_geom::Rect;
 
 use super::sel_result;
 use crate::{CmdError, CmdResult, CommandSpec, Session, p};
@@ -62,7 +62,11 @@ pub enum Share {
 /// Whether Shift is held.
 impl From<bool> for Share {
     fn from(shift: bool) -> Share {
-        if shift { Share::LeftOnly } else { Share::Neighbour }
+        if shift {
+            Share::LeftOnly
+        } else {
+            Share::Neighbour
+        }
     }
 }
 
@@ -125,7 +129,10 @@ impl ResizeTarget {
     }
     /// The drawn column widths.
     pub fn widths(&self) -> Vec<f32> {
-        self.cols.windows(2).map(|w| (w[1] - w[0]).max(0.0)).collect()
+        self.cols
+            .windows(2)
+            .map(|w| (w[1] - w[0]).max(0.0))
+            .collect()
     }
     /// The resize handle's square (page points).
     pub fn handle(&self) -> Rect {
@@ -136,17 +143,33 @@ impl ResizeTarget {
     /// `share` says who makes up a column border's move (`true`: Shift is held).
     pub fn plan(&self, dx: f32, dy: f32, share: impl Into<Share>) -> Plan {
         let share = share.into();
-        let (dx, dy) =
-            (if dx.is_finite() { dx.clamp(-MAX_LEN, MAX_LEN) } else { 0.0 }, if dy.is_finite() { dy.clamp(-MAX_LEN, MAX_LEN) } else { 0.0 });
+        let (dx, dy) = (
+            if dx.is_finite() {
+                dx.clamp(-MAX_LEN, MAX_LEN)
+            } else {
+                0.0
+            },
+            if dy.is_finite() {
+                dy.clamp(-MAX_LEN, MAX_LEN)
+            } else {
+                0.0
+            },
+        );
         let mut w = self.widths();
         match self.edge {
             // The table's left edge: the table moves in or out and the first column makes up the
             // difference, so the other borders stay.
             Edge::Column(0) => {
-                let Some(first) = w.first_mut() else { return Plan::default() };
+                let Some(first) = w.first_mut() else {
+                    return Plan::default();
+                };
                 let d = dx.clamp(*first - MAX_LEN, (*first - MIN_COL).max(*first - MAX_LEN));
                 *first -= d;
-                Plan { widths: Some(w), indent_by: Some(d), ..Plan::default() }
+                Plan {
+                    widths: Some(w),
+                    indent_by: Some(d),
+                    ..Plan::default()
+                }
             }
             // A border of selected cells: it moves in their rows only, as far as all of them let
             // it, each row sharing the move out among its own cells.
@@ -156,11 +179,21 @@ impl ResizeTarget {
                     .iter()
                     .filter_map(|(r, lines)| {
                         let i = lines.iter().position(|g| *g == line)?.checked_sub(1)?;
-                        let xs: Vec<f32> = lines.iter().map(|g| self.cols.get(*g).copied()).collect::<Option<_>>()?;
-                        Some((*r, xs.windows(2).map(|x| (x[1] - x[0]).max(0.0)).collect(), i))
+                        let xs: Vec<f32> = lines
+                            .iter()
+                            .map(|g| self.cols.get(*g).copied())
+                            .collect::<Option<_>>()?;
+                        Some((
+                            *r,
+                            xs.windows(2).map(|x| (x[1] - x[0]).max(0.0)).collect(),
+                            i,
+                        ))
                     })
                     .collect();
-                let d = rows.iter().filter_map(|(_, w, i)| share_out(&mut w.clone(), *i, dx, share)).min_by(|a, b| a.abs().total_cmp(&b.abs()));
+                let d = rows
+                    .iter()
+                    .filter_map(|(_, w, i)| share_out(&mut w.clone(), *i, dx, share))
+                    .min_by(|a, b| a.abs().total_cmp(&b.abs()));
                 let Some(d) = d else { return Plan::default() };
                 let cells = rows
                     .into_iter()
@@ -169,27 +202,57 @@ impl ResizeTarget {
                         (r, w)
                     })
                     .collect();
-                Plan { cells, ..Plan::default() }
+                Plan {
+                    cells,
+                    ..Plan::default()
+                }
             }
-            Edge::Column(line) => match line.checked_sub(1).and_then(|i| share_out(&mut w, i, dx, share)) {
-                Some(_) => Plan { widths: Some(w), ..Plan::default() },
+            Edge::Column(line) => match line
+                .checked_sub(1)
+                .and_then(|i| share_out(&mut w, i, dx, share))
+            {
+                Some(_) => Plan {
+                    widths: Some(w),
+                    ..Plan::default()
+                },
                 None => Plan::default(),
             },
             Edge::Row(row) => {
-                let Some(r) = self.rows.iter().find(|r| r.row == row) else { return Plan::default() };
-                Plan { heights: vec![(row, (r.bottom - r.top + dy).clamp(MIN_ROW, MAX_LEN))], ..Plan::default() }
+                let Some(r) = self.rows.iter().find(|r| r.row == row) else {
+                    return Plan::default();
+                };
+                Plan {
+                    heights: vec![(row, (r.bottom - r.top + dy).clamp(MIN_ROW, MAX_LEN))],
+                    ..Plan::default()
+                }
             }
             Edge::Corner => {
                 let (width, height) = (self.right() - self.left(), self.bottom() - self.top());
-                let kx = if width > 1.0 { ((width + dx) / width).clamp(0.01, 100.0) } else { 1.0 };
-                let ky = if height > 1.0 { ((height + dy) / height).clamp(0.01, 100.0) } else { 1.0 };
-                let widths = ((kx - 1.0).abs() > 0.001).then(|| w.iter().map(|x| (x * kx).clamp(MIN_COL, MAX_LEN)).collect());
+                let kx = if width > 1.0 {
+                    ((width + dx) / width).clamp(0.01, 100.0)
+                } else {
+                    1.0
+                };
+                let ky = if height > 1.0 {
+                    ((height + dy) / height).clamp(0.01, 100.0)
+                } else {
+                    1.0
+                };
+                let widths = ((kx - 1.0).abs() > 0.001)
+                    .then(|| w.iter().map(|x| (x * kx).clamp(MIN_COL, MAX_LEN)).collect());
                 let heights = if (ky - 1.0).abs() > 0.001 {
-                    self.rows.iter().map(|r| (r.row, ((r.bottom - r.top) * ky).clamp(MIN_ROW, MAX_LEN))).collect()
+                    self.rows
+                        .iter()
+                        .map(|r| (r.row, ((r.bottom - r.top) * ky).clamp(MIN_ROW, MAX_LEN)))
+                        .collect()
                 } else {
                     Vec::new()
                 };
-                Plan { widths, heights, ..Plan::default() }
+                Plan {
+                    widths,
+                    heights,
+                    ..Plan::default()
+                }
             }
         }
     }
@@ -200,7 +263,11 @@ impl ResizeTarget {
         let left = self.left() + plan.indent_by.unwrap_or(0.0);
         if let Some(r) = row
             && let Some((_, w)) = plan.cells.iter().find(|(c, _)| *c == r)
-            && let Some(k) = self.only.iter().find(|(o, _)| *o == r).and_then(|(_, lines)| lines.iter().position(|g| *g == line))
+            && let Some(k) = self
+                .only
+                .iter()
+                .find(|(o, _)| *o == r)
+                .and_then(|(_, lines)| lines.iter().position(|g| *g == line))
         {
             return left + w.iter().take(k).sum::<f32>();
         }
@@ -218,13 +285,23 @@ impl ResizeTarget {
     /// one cell isn't a cell selection.
     pub fn limit_to_selection(&mut self, s: &Session, y: f32) {
         self.only.clear();
-        let Edge::Column(line) = self.edge else { return };
+        let Edge::Column(line) = self.edge else {
+            return;
+        };
         if line == 0 {
             return;
         }
-        let Some(t) = s.doc.table(self.story, &self.table) else { return };
-        let Some(((r0, r1), (lo, hi))) = self.selected_block(s, t) else { return };
-        let here = self.rows.iter().find(|r| y >= r.top && y <= r.bottom).map(|r| r.row);
+        let Some(t) = s.doc.table(self.story, &self.table) else {
+            return;
+        };
+        let Some(((r0, r1), (lo, hi))) = self.selected_block(s, t) else {
+            return;
+        };
+        let here = self
+            .rows
+            .iter()
+            .find(|r| y >= r.top && y <= r.bottom)
+            .map(|r| r.row);
         if line < lo || line > hi || !here.is_some_and(|r| (r0..=r1).contains(&r)) {
             return;
         }
@@ -236,9 +313,13 @@ impl ResizeTarget {
                 let g = lines.last().copied().unwrap_or(0);
                 let end = g.saturating_add(cell.span());
                 // A merged cell that goes on above or below the selection keeps one width.
-                let below =
-                    || t.cell_at_grid(r + 1, g).and_then(|c| t.rows.get(r + 1)?.cells.get(c)).is_some_and(|c| c.props.vmerge == VMerge::Continue);
-                let past = (r == r0 && cell.props.vmerge == VMerge::Continue) || (r == r1 && cell.props.vmerge != VMerge::None && below());
+                let below = || {
+                    t.cell_at_grid(r + 1, g)
+                        .and_then(|c| t.rows.get(r + 1)?.cells.get(c))
+                        .is_some_and(|c| c.props.vmerge == VMerge::Continue)
+                };
+                let past = (r == r0 && cell.props.vmerge == VMerge::Continue)
+                    || (r == r1 && cell.props.vmerge != VMerge::None && below());
                 if past && (g == line || end == line) {
                     return;
                 }
@@ -254,19 +335,33 @@ impl ResizeTarget {
     /// running from one of its cells into another. `None` for text within one cell.
     fn selected_block(&self, s: &Session, t: &Table) -> Option<((usize, usize), (usize, usize))> {
         let lines = |cells: &[(usize, usize)]| -> Option<(usize, usize)> {
-            let span = |r: usize, c: usize| t.rows.get(r).and_then(|row| row.cells.get(c)).map_or(1, Cell::span);
+            let span = |r: usize, c: usize| {
+                t.rows
+                    .get(r)
+                    .and_then(|row| row.cells.get(c))
+                    .map_or(1, Cell::span)
+            };
             let lo = cells.iter().map(|&(r, c)| t.grid_col(r, c)).min()?;
-            let hi = cells.iter().map(|&(r, c)| t.grid_col(r, c).saturating_add(span(r, c))).max()?;
+            let hi = cells
+                .iter()
+                .map(|&(r, c)| t.grid_col(r, c).saturating_add(span(r, c)))
+                .max()?;
             Some((lo, hi))
         };
-        if let Some(range) = s.cell_range().filter(|c| c.story == self.story && c.table == self.table) {
+        if let Some(range) = s
+            .cell_range()
+            .filter(|c| c.story == self.story && c.table == self.table)
+        {
             return Some((range.rows, lines(&range.cells(t))?));
         }
         let (a, b) = s.sel.ordered();
         if s.sel.is_collapsed() || a.story != self.story || b.story != self.story {
             return None;
         }
-        let ((ra, ca), (rb, cb)) = (cell_in(&self.table, &a.path)?, cell_in(&self.table, &b.path)?);
+        let ((ra, ca), (rb, cb)) = (
+            cell_in(&self.table, &a.path)?,
+            cell_in(&self.table, &b.path)?,
+        );
         if (ra, ca) == (rb, cb) {
             return None;
         }
@@ -289,9 +384,15 @@ fn share_out(w: &mut [f32], i: usize, dx: f32, share: Share) -> Option<f32> {
     };
     let least = MIN_COL - left;
     let d = match share {
-        Share::Neighbour => dx.clamp(least, (w.get(i + 1).copied().unwrap_or(0.0) - MIN_COL).max(least)),
+        Share::Neighbour => dx.clamp(
+            least,
+            (w.get(i + 1).copied().unwrap_or(0.0) - MIN_COL).max(least),
+        ),
         // As far as the narrowest column on the right, shrunk in proportion, stays `MIN_COL`.
-        Share::Proportional => dx.clamp(least, (rest * (1.0 - (MIN_COL / narrowest).min(1.0))).max(least)),
+        Share::Proportional => dx.clamp(
+            least,
+            (rest * (1.0 - (MIN_COL / narrowest).min(1.0))).max(least),
+        ),
         Share::LeftOnly => (left + dx).clamp(MIN_COL, MAX_LEN) - left,
     };
     if let Some(x) = w.get_mut(i) {
@@ -303,7 +404,10 @@ fn share_out(w: &mut [f32], i: usize, dx: f32, share: Share) -> Option<f32> {
                 *x -= d;
             }
         }
-        Share::Proportional => w.iter_mut().skip(i + 1).for_each(|x| *x *= (rest - d) / rest),
+        Share::Proportional => w
+            .iter_mut()
+            .skip(i + 1)
+            .for_each(|x| *x *= (rest - d) / rest),
         Share::LeftOnly => {}
     }
     Some(d)
@@ -328,15 +432,30 @@ pub(crate) struct CellBox {
 }
 
 pub(crate) fn cell_boxes(l: &DocLayout, doc: &Document, page: usize) -> Vec<CellBox> {
-    let Some(pg) = l.pages.get(page) else { return Vec::new() };
+    let Some(pg) = l.pages.get(page) else {
+        return Vec::new();
+    };
     pg.items
         .iter()
         .filter_map(|it| match it {
-            Placed::Cell { rect, table, row, cell, story, .. } => {
+            Placed::Cell {
+                rect,
+                table,
+                row,
+                cell,
+                story,
+                ..
+            } => {
                 // A container's frame table draws as cells too; it is not a table to the table tools.
                 let table = pg.ids.doc_path(*story, table)?;
                 doc.table(*story, &table)?;
-                Some(CellBox { rect: *rect, table, story: *story, row: *row, cell: *cell })
+                Some(CellBox {
+                    rect: *rect,
+                    table,
+                    story: *story,
+                    row: *row,
+                    cell: *cell,
+                })
             }
             _ => None,
         })
@@ -353,7 +472,11 @@ fn geometry(t: &Table, boxes: &[&CellBox]) -> Option<(Vec<f32>, Vec<DrawnRow>)> 
     let mut rows: Vec<DrawnRow> = Vec::new();
     for b in boxes {
         let g = t.grid_col(b.row, b.cell);
-        let span = t.rows.get(b.row).and_then(|r| r.cells.get(b.cell)).map_or(1, ew_doc::Cell::span);
+        let span = t
+            .rows
+            .get(b.row)
+            .and_then(|r| r.cells.get(b.cell))
+            .map_or(1, ew_doc::Cell::span);
         let end = g.saturating_add(span).min(n);
         if let Some(x) = lines.get_mut(g) {
             x.get_or_insert(b.rect.x);
@@ -369,19 +492,35 @@ fn geometry(t: &Table, boxes: &[&CellBox]) -> Option<(Vec<f32>, Vec<DrawnRow>)> 
                 r.bottom = r.bottom.min(b.rect.bottom());
                 r.edges.extend([g, end]);
             }
-            None => rows.push(DrawnRow { row: b.row, top: b.rect.y, bottom: b.rect.bottom(), edges: vec![g, end] }),
+            None => rows.push(DrawnRow {
+                row: b.row,
+                top: b.rect.y,
+                bottom: b.rect.bottom(),
+                edges: vec![g, end],
+            }),
         }
     }
     // A line no cell on this page ends at: between its drawn neighbours, as the grid shares it.
-    let (first, last) = (lines.first().copied().flatten()?, lines.last().copied().flatten()?);
-    let weight = |i: usize| t.grid.get(i).copied().filter(|w| t.grid.len() == n && w.is_finite() && *w > 0.0).unwrap_or(1.0);
+    let (first, last) = (
+        lines.first().copied().flatten()?,
+        lines.last().copied().flatten()?,
+    );
+    let weight = |i: usize| {
+        t.grid
+            .get(i)
+            .copied()
+            .filter(|w| t.grid.len() == n && w.is_finite() && *w > 0.0)
+            .unwrap_or(1.0)
+    };
     let mut cols = Vec::with_capacity(n + 1);
     let mut prev = (0usize, first);
     for i in 0..=n {
         let x = match lines.get(i).copied().flatten() {
             Some(x) => x,
             None => {
-                let next = (i + 1..=n).find_map(|j| lines.get(j).copied().flatten().map(|x| (j, x))).unwrap_or((n, last));
+                let next = (i + 1..=n)
+                    .find_map(|j| lines.get(j).copied().flatten().map(|x| (j, x)))
+                    .unwrap_or((n, last));
                 let span: f32 = (prev.0..next.0).map(weight).sum();
                 let part: f32 = (prev.0..i).map(weight).sum();
                 prev.1 + (next.1 - prev.1) * if span > 0.0 { part / span } else { 0.0 }
@@ -418,44 +557,89 @@ pub(crate) fn tables_on(l: &DocLayout, doc: &Document, page: usize) -> Vec<Resiz
         .into_iter()
         .filter_map(|(story, path)| {
             let t = doc.table(story, path)?;
-            let mine: Vec<&CellBox> = boxes.iter().filter(|b| b.story == story && b.table == *path).collect();
+            let mine: Vec<&CellBox> = boxes
+                .iter()
+                .filter(|b| b.story == story && b.table == *path)
+                .collect();
             let (cols, rows) = geometry(t, &mine)?;
             let ends_here = rows.last().is_some_and(|r| r.row + 1 == t.rows.len());
-            Some(ResizeTarget { edge: Edge::Corner, story, table: path.clone(), cols, rows, ends_here, only: Vec::new() })
+            Some(ResizeTarget {
+                edge: Edge::Corner,
+                story,
+                table: path.clone(),
+                cols,
+                rows,
+                ends_here,
+                only: Vec::new(),
+            })
         })
         .collect()
 }
 
 fn on_handle(t: &ResizeTarget, x: f32, y: f32, reach: f32) -> bool {
     let h = t.handle();
-    t.ends_here && x >= h.x - reach / 2.0 && x <= h.right() + reach / 2.0 && y >= h.y - reach / 2.0 && y <= h.bottom() + reach / 2.0
+    t.ends_here
+        && x >= h.x - reach / 2.0
+        && x <= h.right() + reach / 2.0
+        && y >= h.y - reach / 2.0
+        && y <= h.bottom() + reach / 2.0
 }
 
 /// The innermost table under page point (`x`, `y`) whose resize handle is on this page, or whose
 /// handle is under the point: the one whose handle the app shows.
-pub fn table_under(l: &DocLayout, doc: &Document, page: usize, x: f32, y: f32, reach: f32) -> Option<ResizeTarget> {
+pub fn table_under(
+    l: &DocLayout,
+    doc: &Document,
+    page: usize,
+    x: f32,
+    y: f32,
+    reach: f32,
+) -> Option<ResizeTarget> {
     if !x.is_finite() || !y.is_finite() {
         return None;
     }
-    let reach = if reach.is_finite() { reach.clamp(0.5, 24.0) } else { REACH };
+    let reach = if reach.is_finite() {
+        reach.clamp(0.5, 24.0)
+    } else {
+        REACH
+    };
     tables_on(l, doc, page)
         .into_iter()
-        .filter(|t| t.ends_here && ((x >= t.left() && x <= t.right() && y >= t.top() && y <= t.bottom()) || on_handle(t, x, y, reach)))
+        .filter(|t| {
+            t.ends_here
+                && ((x >= t.left() && x <= t.right() && y >= t.top() && y <= t.bottom())
+                    || on_handle(t, x, y, reach))
+        })
         .max_by_key(|t| t.table.0.len())
 }
 
 /// The table border or resize handle within `reach` points of page point (`x`, `y`): the
 /// nearest, and of nested tables the innermost.
-pub fn resize_target(l: &DocLayout, doc: &Document, page: usize, x: f32, y: f32, reach: f32) -> Option<ResizeTarget> {
+pub fn resize_target(
+    l: &DocLayout,
+    doc: &Document,
+    page: usize,
+    x: f32,
+    y: f32,
+    reach: f32,
+) -> Option<ResizeTarget> {
     if !x.is_finite() || !y.is_finite() {
         return None;
     }
-    let reach = if reach.is_finite() { reach.clamp(0.5, 24.0) } else { REACH };
+    let reach = if reach.is_finite() {
+        reach.clamp(0.5, 24.0)
+    } else {
+        REACH
+    };
     let mut best: Option<(f32, usize, ResizeTarget)> = None;
     for mut target in tables_on(l, doc, page) {
         let depth = target.table.0.len();
         let mut offer = |d: f32, edge: Edge, target: &mut ResizeTarget| {
-            if d <= reach && best.as_ref().is_none_or(|(bd, bdepth, _)| d < *bd - 0.01 || (d <= *bd + 0.01 && depth > *bdepth)) {
+            if d <= reach
+                && best.as_ref().is_none_or(|(bd, bdepth, _)| {
+                    d < *bd - 0.01 || (d <= *bd + 0.01 && depth > *bdepth)
+                })
+            {
                 target.edge = edge;
                 best = Some((d, depth, target.clone()));
             }
@@ -463,12 +647,17 @@ pub fn resize_target(l: &DocLayout, doc: &Document, page: usize, x: f32, y: f32,
         if on_handle(&target, x, y, reach) {
             offer(0.0, Edge::Corner, &mut target);
         }
-        let (left, right, top, bottom) = (target.left(), target.right(), target.top(), target.bottom());
+        let (left, right, top, bottom) =
+            (target.left(), target.right(), target.top(), target.bottom());
         if x < left - reach || x > right + reach || y < top - reach || y > bottom + reach {
             continue;
         }
         // Column borders: in the row under the pointer, only lines that are cell borders there.
-        let row_here = target.rows.iter().find(|r| y >= r.top && y <= r.bottom).cloned();
+        let row_here = target
+            .rows
+            .iter()
+            .find(|r| y >= r.top && y <= r.bottom)
+            .cloned();
         if let Some(r) = &row_here {
             for line in 0..target.cols.len() {
                 // The table's left edge is grabbed from outside it (a point in, for the border's
@@ -492,19 +681,24 @@ pub fn resize_target(l: &DocLayout, doc: &Document, page: usize, x: f32, y: f32,
 }
 
 fn resize_drag(s: &mut Session, v: &Value) -> CmdResult {
-    let page =
-        p::u64(v, "page").map(|n| usize::try_from(n).unwrap_or(usize::MAX)).ok_or_else(|| CmdError::Params("`page` (number) is required".into()))?;
+    let page = p::u64(v, "page")
+        .map(|n| usize::try_from(n).unwrap_or(usize::MAX))
+        .ok_or_else(|| CmdError::Params("`page` (number) is required".into()))?;
     let (x, y) = (p::req_f32(v, "x")?, p::req_f32(v, "y")?);
     let (to_x, to_y) = (p::req_f32(v, "toX")?, p::req_f32(v, "toY")?);
     // Ctrl wins over Shift, as in Word.
-    let share = if p::bool(v, "ctrl").unwrap_or(false) { Share::Proportional } else { Share::from(p::bool(v, "shift").unwrap_or(false)) };
+    let share = if p::bool(v, "ctrl").unwrap_or(false) {
+        Share::Proportional
+    } else {
+        Share::from(p::bool(v, "shift").unwrap_or(false))
+    };
     let reach = p::f32(v, "reach").unwrap_or(REACH);
     let l = s.layout();
     if l.pages.get(page).is_none() {
         return Err(CmdError::Params(format!("no page {page}")));
     }
-    let mut target =
-        resize_target(&l, &s.doc, page, x, y, reach).ok_or_else(|| CmdError::Failed("there's no table border or resize handle there".into()))?;
+    let mut target = resize_target(&l, &s.doc, page, x, y, reach)
+        .ok_or_else(|| CmdError::Failed("there's no table border or resize handle there".into()))?;
     target.limit_to_selection(s, y);
     let plan = target.plan(to_x - x, to_y - y, share);
     if plan.widths.is_none() && plan.heights.is_empty() && plan.cells.is_empty() {
@@ -534,7 +728,10 @@ fn resize_drag(s: &mut Session, v: &Value) -> CmdResult {
         && let Some(got) = drawn_left(&s.layout(), &s.doc, page, &target)
         && (got - (target.left() + d)).abs() > 0.05
     {
-        move_left_edge(s.doc.table_mut(target.story, &target.table)?, target.left() + d - got);
+        move_left_edge(
+            s.doc.table_mut(target.story, &target.table)?,
+            target.left() + d - got,
+        );
         touch(s, &target)?;
     }
     if plan.heights.is_empty() {
@@ -548,9 +745,14 @@ fn resize_drag(s: &mut Session, v: &Value) -> CmdResult {
     let mut fixed = Vec::new();
     let t = s.doc.table_mut(target.story, &target.table)?;
     for (r, want) in &plan.heights {
-        let Some(got) = drawn.iter().find(|(i, _)| i == r).map(|(_, h)| *h) else { continue };
+        let Some(got) = drawn.iter().find(|(i, _)| i == r).map(|(_, h)| *h) else {
+            continue;
+        };
         if let Some(row) = t.rows.get_mut(*r)
-            && matches!(row.props.height_rule, HeightRule::AtLeast | HeightRule::Exact)
+            && matches!(
+                row.props.height_rule,
+                HeightRule::AtLeast | HeightRule::Exact
+            )
             && got > want + 0.05
         {
             row.props.height = Some((want - (got - want)).max(1.0));
@@ -605,34 +807,52 @@ fn regrid(t: &mut Table, cols: &[f32], rows: &[(usize, Vec<f32>)]) -> Result<(),
         .rows
         .iter()
         .enumerate()
-        .map(|(r, row)| match rows.iter().find(|(i, w)| *i == r && w.len() == row.cells.len()) {
-            Some((_, w)) => std::iter::once(0.0)
-                .chain(w.iter().scan(0.0, |x, cw| {
-                    *x += cw;
-                    Some(*x)
-                }))
-                .collect::<Vec<f32>>(),
-            None => std::iter::once(0.0)
-                .chain(row.cells.iter().scan(0usize, |g, c| {
-                    *g = g.saturating_add(c.span());
-                    Some(cols.get((*g).min(last)).copied().unwrap_or(left) - left)
-                }))
-                .collect::<Vec<f32>>(),
+        .map(|(r, row)| {
+            match rows
+                .iter()
+                .find(|(i, w)| *i == r && w.len() == row.cells.len())
+            {
+                Some((_, w)) => std::iter::once(0.0)
+                    .chain(w.iter().scan(0.0, |x, cw| {
+                        *x += cw;
+                        Some(*x)
+                    }))
+                    .collect::<Vec<f32>>(),
+                None => std::iter::once(0.0)
+                    .chain(row.cells.iter().scan(0usize, |g, c| {
+                        *g = g.saturating_add(c.span());
+                        Some(cols.get((*g).min(last)).copied().unwrap_or(left) - left)
+                    }))
+                    .collect::<Vec<f32>>(),
+            }
         })
         .collect();
     let mut lines: Vec<f32> = borders.iter().flatten().copied().collect();
     lines.sort_by(f32::total_cmp);
     lines.dedup_by(|a, b| (*a - *b).abs() < 0.01);
     if lines.len() > MAX_COLS + 1 {
-        return Err(CmdError::Failed(format!("a table can't have more than {MAX_COLS} columns")));
+        return Err(CmdError::Failed(format!(
+            "a table can't have more than {MAX_COLS} columns"
+        )));
     }
-    let line_at = |x: f32| lines.iter().enumerate().min_by(|(_, a), (_, b)| (*a - x).abs().total_cmp(&(*b - x).abs())).map_or(0, |(i, _)| i);
+    let line_at = |x: f32| {
+        lines
+            .iter()
+            .enumerate()
+            .min_by(|(_, a), (_, b)| (*a - x).abs().total_cmp(&(*b - x).abs()))
+            .map_or(0, |(i, _)| i)
+    };
     let mut spans: Vec<Vec<u32>> = Vec::with_capacity(borders.len());
     for b in &borders {
         let at: Vec<usize> = b.iter().map(|x| line_at(*x)).collect();
-        let row: Vec<u32> = at.windows(2).map(|g| g[1].saturating_sub(g[0]) as u32).collect();
+        let row: Vec<u32> = at
+            .windows(2)
+            .map(|g| g[1].saturating_sub(g[0]) as u32)
+            .collect();
         if row.contains(&0) {
-            return Err(CmdError::Failed("the cells there are too narrow to move that border".into()));
+            return Err(CmdError::Failed(
+                "the cells there are too narrow to move that border".into(),
+            ));
         }
         spans.push(row);
     }
@@ -650,7 +870,11 @@ fn regrid(t: &mut Table, cols: &[f32], rows: &[(usize, Vec<f32>)]) -> Result<(),
 
 /// The page x of the target table's left edge on `page`, as drawn.
 fn drawn_left(l: &DocLayout, doc: &Document, page: usize, target: &ResizeTarget) -> Option<f32> {
-    cell_boxes(l, doc, page).iter().filter(|b| b.story == target.story && b.table == target.table).map(|b| b.rect.x).min_by(f32::total_cmp)
+    cell_boxes(l, doc, page)
+        .iter()
+        .filter(|b| b.story == target.story && b.table == target.table)
+        .map(|b| b.rect.x)
+        .min_by(f32::total_cmp)
 }
 
 /// Make `widths` (one per grid column) the table's column widths, as drawn: no preferred table
@@ -665,7 +889,12 @@ pub(crate) fn set_widths(t: &mut Table, widths: Vec<f32>) {
 }
 
 /// The drawn height of each of the target table's rows on `page`.
-fn drawn_heights(l: &DocLayout, doc: &Document, page: usize, target: &ResizeTarget) -> Vec<(usize, f32)> {
+fn drawn_heights(
+    l: &DocLayout,
+    doc: &Document,
+    page: usize,
+    target: &ResizeTarget,
+) -> Vec<(usize, f32)> {
     tables_on(l, doc, page)
         .into_iter()
         .find(|t| t.story == target.story && t.table == target.table)
@@ -676,8 +905,12 @@ fn drawn_heights(l: &DocLayout, doc: &Document, page: usize, target: &ResizeTarg
 /// Mark the table's paragraphs changed, so the layout redoes them.
 pub(crate) fn touch(s: &mut Session, target: &ResizeTarget) -> Result<(), CmdError> {
     let story = target.story;
-    let paths: Vec<Path> =
-        s.doc.para_paths(story).into_iter().filter(|q| q.0.len() > target.table.0.len() && q.0.starts_with(&target.table.0)).collect();
+    let paths: Vec<Path> = s
+        .doc
+        .para_paths(story)
+        .into_iter()
+        .filter(|q| q.0.len() > target.table.0.len() && q.0.starts_with(&target.table.0))
+        .collect();
     for q in paths {
         s.doc.para_mut(story, &q)?.touch();
     }

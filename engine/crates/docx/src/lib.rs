@@ -5,12 +5,20 @@
 //! markup is skipped, bad numbers fall back to defaults) and bounded (zip entry sizes, total
 //! decompressed size, XML depth and element counts are capped), so hostile input yields an
 //! error or a best-effort document, never a panic.
-#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unimplemented,
+    clippy::todo,
+    clippy::unreachable
+)]
 
 mod bibliography;
 mod chart_spec;
 mod crypt;
 mod custom;
+pub mod drawingml;
 mod flat;
 mod fonts;
 mod package;
@@ -28,13 +36,15 @@ mod xml;
 pub use bibliography::{MAX_SOURCES, Sources, read_sources};
 pub use chart_spec::{chart_items, chart_xml};
 pub use crypt::{
-    DEFAULT_SPIN_COUNT, MAX_PASSWORD_CHARS, PasswordCheck, check_password, check_protection_password, decrypt, encrypt, encrypt_standard_for_tests,
+    DEFAULT_SPIN_COUNT, MAX_PASSWORD_CHARS, PasswordCheck, check_password,
+    check_protection_password, decrypt, encrypt, encrypt_standard_for_tests,
     encrypt_with_spin_count, is_encrypted, protection_hash,
 };
 pub use flat::{XmlKind, sniff_xml, write as write_flat};
 pub use fonts::{EmbeddedFont, embedded_fonts};
 // Compare brings another document's embedded objects over, with the parts their manifest lists.
 pub use package::{EMBEDDED_PARTS, EmbeddedManifest, EmbeddedPart, Rel};
+pub use read::chart::{Stays, WordChart, word_chart};
 pub use read::{preset_outline, preset_shape, preset_shape_av, read};
 pub use smart_art::{smart_art_boxes, smart_art_items};
 pub use wordml2003_write::write as write_wordml2003;
@@ -48,7 +58,10 @@ pub const MAX_XML_FILE: usize = 1 << 30;
 /// Any other XML gives [`DocxError::NotWordXml`].
 pub fn read_xml(bytes: &[u8]) -> Result<ew_doc::Document, DocxError> {
     if bytes.len() > MAX_XML_FILE {
-        return Err(DocxError::Limit(format!("XML file of {} bytes", bytes.len())));
+        return Err(DocxError::Limit(format!(
+            "XML file of {} bytes",
+            bytes.len()
+        )));
     }
     match sniff_xml(bytes) {
         XmlKind::FlatOpc => flat::read(bytes),
@@ -61,7 +74,10 @@ pub fn read_xml(bytes: &[u8]) -> Result<ew_doc::Document, DocxError> {
 /// Part 2 §11), trimmed; `None` when the part can't be read or has no title. Only the package's
 /// directory and at most `max_part` bytes of that part are read: for listing templates by name
 /// without reading the whole package.
-pub fn package_title<R: std::io::Read + std::io::Seek>(package: R, max_part: u64) -> Option<String> {
+pub fn package_title<R: std::io::Read + std::io::Seek>(
+    package: R,
+    max_part: u64,
+) -> Option<String> {
     use std::io::Read;
     let mut zip = zip::ZipArchive::new(package).ok()?;
     let part = zip.by_name("docProps/core.xml").ok()?;
@@ -71,6 +87,12 @@ pub fn package_title<R: std::io::Read + std::io::Seek>(package: R, max_part: u64
     let title = root.child("dc:title")?.text();
     let title = title.trim();
     (!title.is_empty()).then(|| title.to_string())
+}
+
+/// Whether an attached template names a template in Super's store (`super:template/<uuid>`), which
+/// no file outside Super can resolve: a .docx leaves it, and the setting that updates from it, out.
+pub fn is_store_template(template: &str) -> bool {
+    template.trim_start().starts_with("super:template/")
 }
 
 /// What [`DocxError::PasswordRequired`] says.
@@ -90,7 +112,10 @@ pub(crate) const SKETCH_URI: &str = "{C807C97D-BFC1-408E-A445-0C87EB9F89A2}";
 /// Read a package that may be password-protected ([`is_encrypted`]): it is decrypted with
 /// `password` first. An encrypted package without a password gives
 /// [`DocxError::PasswordRequired`]; a wrong one, [`DocxError::WrongPassword`].
-pub fn read_with_password(bytes: &[u8], password: Option<&str>) -> Result<ew_doc::Document, DocxError> {
+pub fn read_with_password(
+    bytes: &[u8],
+    password: Option<&str>,
+) -> Result<ew_doc::Document, DocxError> {
     if is_encrypted(bytes) {
         let package = zeroize::Zeroizing::new(decrypt(bytes, password)?);
         return read::read_package(&package);
@@ -128,10 +153,16 @@ impl Flavor {
     /// Content type of the main document part.
     pub fn main_content_type(self) -> &'static str {
         match self {
-            Flavor::Document => "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml",
+            Flavor::Document => {
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"
+            }
             Flavor::MacroDocument => "application/vnd.ms-word.document.macroEnabled.main+xml",
-            Flavor::Template => "application/vnd.openxmlformats-officedocument.wordprocessingml.template.main+xml",
-            Flavor::MacroTemplate => "application/vnd.ms-word.template.macroEnabledTemplate.main+xml",
+            Flavor::Template => {
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.template.main+xml"
+            }
+            Flavor::MacroTemplate => {
+                "application/vnd.ms-word.template.macroEnabledTemplate.main+xml"
+            }
         }
     }
 

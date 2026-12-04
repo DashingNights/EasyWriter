@@ -75,6 +75,70 @@ const SIDES = {
 };
 const PER_SHEET = [1, 2, 4, 6, 8, 16];
 
+/** Live preview of page `page` painted via the Rust engine's `paint(page, scale)`. */
+function EnginePreview({ engine, pages, page, setPage }) {
+  const host = useRef(null);
+  const canvasRef = useRef(null);
+  const [zoom, setZoom] = useState(null);
+  const [fit, setFit] = useState(1);
+  const [typed, setTyped] = useState(null);
+  const n = pages.length;
+  useEffect(() => {
+    let cancelled = false;
+    const el = host.current;
+    const canvas = canvasRef.current;
+    const p = pages[page];
+    if (!el || !canvas || !p) return undefined;
+    const f = Math.min((el.clientWidth - 24) / (p.w || 612), (el.clientHeight - 24) / (p.h || 792));
+    const clampedFit = Math.max(0.1, Math.min(2, f || 0.5));
+    setFit(clampedFit);
+    const scale = (zoom ?? clampedFit) * (window.devicePixelRatio || 1);
+    Promise.resolve(engine.paint(page, scale)).then((r) => {
+      if (cancelled || !r || !canvasRef.current) return;
+      const c = canvasRef.current;
+      c.width = r.width;
+      c.height = r.height;
+      c.style.width = `${Math.round(r.width / (window.devicePixelRatio || 1))}px`;
+      c.style.height = `${Math.round(r.height / (window.devicePixelRatio || 1))}px`;
+      const ctx2d = c.getContext('2d');
+      ctx2d?.putImageData(new ImageData(new Uint8ClampedArray(r.pixels), r.width, r.height), 0, 0);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [engine, pages, page, zoom]);
+  const go = (p) => setPage(Math.max(0, Math.min(n - 1, p)));
+  const pct = Math.round((zoom ?? fit) * 100);
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col rounded-lg border bg-page-area" data-feature="file.print.preview">
+      <div ref={host} tabIndex={0} aria-label="Print preview" data-print-preview=""
+        className="flex min-h-0 flex-1 items-center justify-center overflow-auto p-3 outline-none">
+        <canvas ref={canvasRef} className="bg-white shadow-lg" />
+      </div>
+      <div className="flex items-center gap-2 border-t bg-card px-3 py-1.5 text-xs">
+        <button type="button" aria-label="Previous page" disabled={page <= 0} onClick={() => go(page - 1)} className="rounded-sm p-1 hover:bg-accent disabled:opacity-40">
+          <ChevronLeft className="size-4" />
+        </button>
+        <input aria-label="Current page" className="w-10 rounded-sm border bg-background px-1 text-center" inputMode="numeric"
+          value={typed ?? String(page + 1)} onChange={(e) => setTyped(e.target.value.replace(/\D/g, ''))} onBlur={() => setTyped(null)}
+          onKeyDown={(e) => {
+            if (e.key !== 'Enter' || !typed) return;
+            go(Number(typed) - 1);
+            setTyped(null);
+          }} />
+        <span data-print-count="">of {n}</span>
+        <button type="button" aria-label="Next page" disabled={page >= n - 1} onClick={() => go(page + 1)} className="rounded-sm p-1 hover:bg-accent disabled:opacity-40">
+          <ChevronRight className="size-4" />
+        </button>
+        <span className="flex-1" />
+        <input type="range" aria-label="Zoom" min={10} max={300} value={pct} onChange={(e) => setZoom(Number(e.target.value) / 100)} className="w-24" />
+        <span className="w-10 text-right">{pct}%</span>
+        <button type="button" aria-label="Zoom to Page" title="Zoom to Page" onClick={() => setZoom(null)} className="rounded-sm p-1 hover:bg-accent">
+          <Maximize className="size-4" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /** The preview: page `page` of `view`'s laid-out pages at `zoom` (null fits the page), redrawn after each layout. */
 function Preview({ view, version, page, setPage, n }) {
   const host = useRef(null);
@@ -155,7 +219,24 @@ export function PrintPage({ close }) {
     Object.assign(opts, patch);
     setO({ ...opts });
   };
+  const [enginePages, setEnginePages] = useState([]);
+  const [engineSect, setEngineSect] = useState(null);
   const view = ctx.ed?.view;
+  const engine = !view ? ctx.engine : null;
+
+  useEffect(() => {
+    if (!engine) return undefined;
+    let live = true;
+    Promise.all([
+      Promise.resolve(engine.pages()).catch(() => null),
+      Promise.resolve(engine.query('layout.section')).catch(() => null),
+    ]).then(([pg, sec]) => {
+      if (!live) return;
+      setEnginePages(pg?.pages ?? []);
+      setEngineSect(sec?.ok ? sec.value : null);
+    });
+    return () => { live = false; };
+  }, [engine, version]);
 
   useEffect(() => {
     let live = true;
@@ -179,23 +260,40 @@ export function PrintPage({ close }) {
     if (geo) setPage(Math.min(geo.page ?? 0, geo.pages.length - 1));
   }, [view]);
 
-  if (!view) return <p className="text-sm text-muted-foreground">Open a document to print it.</p>;
-  const geo = geometryOf(view.state);
-  const pages = geo?.pages ?? [];
+  if (!view && !engine) return <p className="text-sm text-muted-foreground">Open a document to print it.</p>;
+  const geo = view ? geometryOf(view.state) : null;
+  const pages = view ? (geo?.pages ?? []) : enginePages;
   const n = pages.length;
   const word = ctx.settings.word.print;
   const custom = o.what === 'custom' || (o.what === 'all' && o.text);
-  const parsed = custom && o.text ? parsePages(o.text, pages) : null;
+  const parsed = custom && o.text && view ? parsePages(o.text, pages) : null;
   const what = WHAT[custom ? 'custom' : o.what] ?? WHAT.all;
   const printer = printers.find((p) => p.name === o.printer);
-  const { T, sect } = ctx;
+  const { T, sect: domSect } = ctx;
+  const sect = view ? domSect : engineSect;
   const m = sect?.margin ?? {};
-  const paperKey = T.paperSize.value;
-  const marginKey = T.margins.value;
+  const paperKey = T?.paperSize?.value ?? 'letter';
+  const marginKey = T?.margins?.value ?? 'normal';
   const len = (pt) => formatLength(pt, unit);
-  const hasSelection = !ctx.state.selection.empty;
+  const hasSelection = !!ctx.state && !ctx.state.selection.empty;
 
   const doPrint = async (extra = {}) => {
+    if (!ctx.ed && engine) {
+      setBusy(true);
+      try {
+        const bytes = await engine.pdf({ print: true });
+        if (bytes && api().printPdf) {
+          const r = await api().printPdf({ data: bytes, ...opts, ...extra });
+          if (r?.ok) close();
+        } else {
+          ctx.run('file.export.pdf');
+          close();
+        }
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     setBusy(true);
     try {
       const r = await printDocument(ctx.ed, { ...opts, ...extra });
@@ -231,7 +329,7 @@ export function PrintPage({ close }) {
     { id: 'file.print.settings.collated.uncollated', title: 'Uncollated', sub: '1,1,1   2,2,2   3,3,3', icon: Rows2, active: !o.collate, pick: () => set({ collate: false }) },
   ];
   const orientItems = [['portrait', 'Portrait Orientation', RectangleVertical], ['landscape', 'Landscape Orientation', RectangleHorizontal]].map(([k, title, icon]) => ({
-    id: `file.print.settings.orientation.${k}`, title, icon, active: T.orientation.value === k, pick: () => ctx.run(`layout.pageSetup.orientation.${k}`),
+    id: `file.print.settings.orientation.${k}`, title, icon, active: (T?.orientation?.value ?? sect?.orient) === k, pick: () => ctx.run(`layout.pageSetup.orientation.${k}`),
   }));
   const paperItems = [
     ...Object.entries(PAPER_SIZES).map(([k, p]) => ({
@@ -261,8 +359,8 @@ export function PrintPage({ close }) {
   ];
 
   return (
-    <div data-print-page="" className="-mt-2 flex h-[calc(100%-3rem)] min-h-[28rem] gap-8 text-[13px]">
-      <div className="w-80 shrink-0 space-y-3 overflow-auto pr-1">
+    <div data-print-page="" className="flex h-full min-h-0 gap-4 text-[13px]">
+      <div className="w-64 shrink-0 space-y-3 overflow-auto pr-1">
         <div className="flex items-center gap-4">
           <button type="button" data-feature="file.print.print" disabled={busy || n === 0} onClick={print}
             className="flex size-20 flex-col items-center justify-center gap-1 rounded-md border hover:bg-accent/60 disabled:opacity-40">
@@ -305,8 +403,8 @@ export function PrintPage({ close }) {
         <Choice feature="file.print.settings.sides" icon={o.sides === 'one' ? FileText : Copy} title={SIDES[o.sides][0]} sub={SIDES[o.sides][1]} items={sideItems} />
         <Choice feature="file.print.settings.collated" icon={Rows2} title={o.collate ? 'Collated' : 'Uncollated'}
           sub={o.collate ? '1,2,3   1,2,3   1,2,3' : '1,1,1   2,2,2   3,3,3'} items={collateItems} />
-        <Choice feature="file.print.settings.orientation" icon={T.orientation.value === 'landscape' ? RectangleHorizontal : RectangleVertical}
-          title={T.orientation.value === 'landscape' ? 'Landscape Orientation' : 'Portrait Orientation'} items={orientItems} />
+        <Choice feature="file.print.settings.orientation" icon={sect?.orient === 'landscape' ? RectangleHorizontal : RectangleVertical}
+          title={sect?.orient === 'landscape' ? 'Landscape Orientation' : 'Portrait Orientation'} items={orientItems} />
         <Choice feature="file.print.settings.paper" icon={FileText} title={PAPER_SIZES[paperKey]?.label ?? 'Custom size'}
           sub={sect ? `${len(sect.w)} x ${len(sect.h)}` : undefined} items={paperItems} />
         <Choice feature="file.print.settings.margins" icon={BookOpen} title={marginKey ? `${MARGIN_PRESETS[marginKey].label} Margins` : 'Custom Margins'}
@@ -316,7 +414,8 @@ export function PrintPage({ close }) {
           Page Setup
         </button>
       </div>
-      {n ? <Preview view={view} version={version} page={Math.min(page, n - 1)} setPage={setPage} n={n} />
+      {n ? (engine ? <EnginePreview engine={engine} pages={pages} page={Math.min(page, n - 1)} setPage={setPage} />
+        : <Preview view={view} version={version} page={Math.min(page, n - 1)} setPage={setPage} n={n} />)
         : <p className="text-sm text-muted-foreground">The pages show in Print Layout.</p>}
     </div>
   );

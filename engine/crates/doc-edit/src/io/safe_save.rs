@@ -58,16 +58,23 @@ fn not_supported(e: &io::Error) -> bool {
     } else {
         &[]
     };
-    e.kind() == io::ErrorKind::Unsupported || e.raw_os_error().is_some_and(|code| CODES.contains(&code))
+    e.kind() == io::ErrorKind::Unsupported
+        || e.raw_os_error().is_some_and(|code| CODES.contains(&code))
 }
 
-fn replace_with(path: &Path, private: bool, prepare: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+fn replace_with(
+    path: &Path,
+    private: bool,
+    prepare: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<()> {
     let mut temp = match Temporary::create(path, private) {
         Ok(temp) => temp,
         // macOS only lets an app write the file picked in the Save panel inside a protected
         // folder (Desktop, Documents, Downloads, iCloud Drive), not a sibling temporary file
         // (#2138); a read-only folder refuses it too.
-        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => return create_directly(path, e, prepare),
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+            return create_directly(path, e, prepare);
+        }
         Err(e) => return Err(e),
     };
     prepare(temp.file()?)?;
@@ -78,7 +85,11 @@ fn replace_with(path: &Path, private: bool, prepare: impl FnOnce(&mut File) -> i
 /// yet is created directly (there is no previous version to lose) and removed again if the save
 /// fails. Anything already at `path` is left untouched: overwriting it in place could destroy the
 /// only copy, so the error says how to save safely instead.
-fn create_directly(path: &Path, refused: io::Error, prepare: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+fn create_directly(
+    path: &Path,
+    refused: io::Error,
+    prepare: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<()> {
     // `create_new` never opens an existing file or follows a link, so it can't touch one.
     let mut file = match OpenOptions::new().write(true).create_new(true).open(path) {
         Ok(file) => file,
@@ -88,7 +99,9 @@ fn create_directly(path: &Path, refused: io::Error, prepare: impl FnOnce(&mut Fi
                 "This folder doesn't let EasyWriter create the temporary file a safe save needs, so the existing file was left unchanged.",
             ));
         }
-        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => return Err(guided(e, "EasyWriter can't create files in this folder.")),
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+            return Err(guided(e, "EasyWriter can't create files in this folder."));
+        }
         Err(e) => return Err(e),
     };
     let Err(failed) = prepare(&mut file) else {
@@ -97,7 +110,10 @@ fn create_directly(path: &Path, refused: io::Error, prepare: impl FnOnce(&mut Fi
     drop(file);
     match fs::remove_file(path) {
         Ok(()) => Err(failed),
-        Err(e) => Err(io::Error::new(failed.kind(), format!("{failed}; removing the incomplete new file also failed ({e})"))),
+        Err(e) => Err(io::Error::new(
+            failed.kind(),
+            format!("{failed}; removing the incomplete new file also failed ({e})"),
+        )),
     }
 }
 
@@ -120,7 +136,12 @@ fn guided(e: io::Error, why: &str) -> io::Error {
     } else {
         "get write access to this folder"
     };
-    io::Error::new(e.kind(), Guided(format!("{e}. {why} Use Save As to save the document in another folder, or {access}, then save again.")))
+    io::Error::new(
+        e.kind(),
+        Guided(format!(
+            "{e}. {why} Use Save As to save the document in another folder, or {access}, then save again."
+        )),
+    )
 }
 
 /// A permission error on macOS usually means its privacy protection keeps EasyWriter out of the
@@ -150,12 +171,16 @@ impl Temporary {
     fn create(destination: &Path, private: bool) -> io::Result<Self> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         if destination.file_name().is_none() {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "save destination needs a file name"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "save destination needs a file name",
+            ));
         }
         // A short name also works beside a destination already at the filename-length limit.
         for _ in 0..128 {
             let id = NEXT.fetch_add(1, Ordering::Relaxed);
-            let path = destination.with_file_name(format!(".easywriter-save-{}-{id}.tmp", std::process::id()));
+            let path = destination
+                .with_file_name(format!(".easywriter-save-{}-{id}.tmp", std::process::id()));
             let mut options = OpenOptions::new();
             options.write(true).create_new(true);
             #[cfg(unix)]
@@ -166,16 +191,27 @@ impl Temporary {
             #[cfg(not(unix))]
             let _ = private;
             match options.open(&path) {
-                Ok(file) => return Ok(Self { path, file: Some(file), committed: false }),
+                Ok(file) => {
+                    return Ok(Self {
+                        path,
+                        file: Some(file),
+                        committed: false,
+                    });
+                }
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(e) => return Err(e),
             }
         }
-        Err(io::Error::new(io::ErrorKind::AlreadyExists, "could not create a save temporary file"))
+        Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "could not create a save temporary file",
+        ))
     }
 
     fn file(&mut self) -> io::Result<&mut File> {
-        self.file.as_mut().ok_or_else(|| io::Error::other("save temporary file is closed"))
+        self.file
+            .as_mut()
+            .ok_or_else(|| io::Error::other("save temporary file is closed"))
     }
 
     fn commit(mut self, destination: &Path) -> io::Result<()> {
@@ -206,8 +242,11 @@ mod tests {
     impl Scratch {
         fn new() -> Self {
             static NEXT: AtomicU64 = AtomicU64::new(0);
-            let path =
-                std::env::temp_dir().join(format!("easywriter-save-owner-test-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+            let path = std::env::temp_dir().join(format!(
+                "easywriter-save-owner-test-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
             fs::create_dir(&path).unwrap();
             Self(path)
         }
@@ -228,7 +267,11 @@ mod tests {
             let path = d.target();
             fs::write(&path, b"Original bytes.").unwrap();
             let err = replace_with(&path, true, |file| {
-                file.write_all(if partial { b"Partial" } else { b"Complete replacement bytes." })?;
+                file.write_all(if partial {
+                    b"Partial"
+                } else {
+                    b"Complete replacement bytes."
+                })?;
                 Err(io::Error::other("injected preparation failure"))
             })
             .unwrap_err();
@@ -246,8 +289,16 @@ mod tests {
         let mut first = Temporary::create(&path, true).unwrap();
         let mut second = Temporary::create(&path, true).unwrap();
         assert_ne!(first.path, second.path);
-        first.file().unwrap().write_all(b"First complete save.").unwrap();
-        second.file().unwrap().write_all(b"Second complete save.").unwrap();
+        first
+            .file()
+            .unwrap()
+            .write_all(b"First complete save.")
+            .unwrap();
+        second
+            .file()
+            .unwrap()
+            .write_all(b"Second complete save.")
+            .unwrap();
         first.file().unwrap().sync_all().unwrap();
         second.file().unwrap().sync_all().unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"Original bytes.");
@@ -322,7 +373,7 @@ mod tests {
         probe.is_err().then_some(out)
     }
 
-    /// #2138 review: where no sibling temporary file may be created (macOS privacy protection,
+    /// Where no sibling temporary file may be created (macOS privacy protection,
     /// or a read-only folder), an existing document is left byte for byte as it was, and the
     /// error says to use Save As or get access to the folder.
     #[cfg(unix)]
@@ -331,12 +382,23 @@ mod tests {
         let d = Scratch::new();
         let path = d.target();
         fs::write(&path, b"Original bytes.").unwrap();
-        let Some(saved) = in_read_only(&d.0, || write(&path, b"Saved bytes.")) else { return };
+        let Some(saved) = in_read_only(&d.0, || write(&path, b"Saved bytes.")) else {
+            return;
+        };
         let err = saved.unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
         let message = err.to_string();
-        assert!(message.contains("left unchanged") && message.contains("Save As") && message.contains("this folder"), "{message}");
-        assert_eq!(message.matches("Privacy & Security").count(), usize::from(cfg!(target_os = "macos")), "{message}");
+        assert!(
+            message.contains("left unchanged")
+                && message.contains("Save As")
+                && message.contains("this folder"),
+            "{message}"
+        );
+        assert_eq!(
+            message.matches("Privacy & Security").count(),
+            usize::from(cfg!(target_os = "macos")),
+            "{message}"
+        );
         assert_eq!(fs::read(&path).unwrap(), b"Original bytes.");
         assert_eq!(fs::read_dir(&d.0).unwrap().count(), 1);
     }
@@ -358,7 +420,11 @@ mod tests {
             return;
         };
         assert!(result.is_err());
-        assert_eq!(fs::read(&path).unwrap(), b"Original bytes.", "failed save must preserve the previous document");
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            b"Original bytes.",
+            "failed save must preserve the previous document"
+        );
         assert_eq!(fs::read_dir(&d.0).unwrap().count(), 1);
     }
 
@@ -369,7 +435,9 @@ mod tests {
     fn a_new_file_in_a_read_only_folder_is_refused_with_guidance() {
         let d = Scratch::new();
         let path = d.target();
-        let Some(saved) = in_read_only(&d.0, || write(&path, b"New document.")) else { return };
+        let Some(saved) = in_read_only(&d.0, || write(&path, b"New document.")) else {
+            return;
+        };
         let message = saved.unwrap_err().to_string();
         assert!(message.contains("Save As"), "{message}");
         assert!(!path.exists());
@@ -417,7 +485,10 @@ mod tests {
         .unwrap_err();
         assert!(!ran);
         assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
-        assert!(err.to_string().contains("Save As") && err.to_string().contains("left unchanged"), "{err}");
+        assert!(
+            err.to_string().contains("Save As") && err.to_string().contains("left unchanged"),
+            "{err}"
+        );
         assert_eq!(fs::read(&path).unwrap(), b"Original bytes.");
     }
 
@@ -427,7 +498,10 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let d = Scratch::new();
         let temp = Temporary::create(&d.target(), true).unwrap();
-        assert_eq!(fs::metadata(&temp.path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            fs::metadata(&temp.path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
     }
 
     /// A new document gets the default mode, as `fs::write` would give it — not 0600; a replaced
@@ -442,10 +516,16 @@ mod tests {
         let default_mode = fs::metadata(&reference).unwrap().permissions().mode() & 0o777;
         let path = d.target();
         write(&path, b"New document.").unwrap();
-        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, default_mode);
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            default_mode
+        );
         fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
         write(&path, b"Saved again.").unwrap();
-        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o640);
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
         assert_eq!(fs::read(&path).unwrap(), b"Saved again.");
     }
 }

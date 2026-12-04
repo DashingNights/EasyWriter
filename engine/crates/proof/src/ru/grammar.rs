@@ -432,7 +432,14 @@ const PREPOSITIONS: &[&str] = &[
 ];
 
 fn issue(start: usize, end: usize, message: String, suggestions: Vec<String>) -> Issue {
-    Issue { start, end, kind: IssueKind::Grammar, message, suggestions, lang: ProofLang::Ru }
+    Issue {
+        start,
+        end,
+        kind: IssueKind::Grammar,
+        message,
+        suggestions,
+        lang: ProofLang::Ru,
+    }
 }
 
 fn capitalize(w: &str) -> String {
@@ -461,14 +468,23 @@ pub fn check_with(text: &str, capital_first: bool) -> Vec<Issue> {
 fn repeated_words(text: &str, ws: &[(usize, usize)], v: &mut Vec<Issue>) {
     for pair in ws.windows(2) {
         let [(a0, b0), (a1, b1)] = pair else { continue };
-        let (Some(w0), Some(w1), Some(gap)) = (text.get(*a0..*b0), text.get(*a1..*b1), text.get(*b0..*a1)) else { continue };
+        let (Some(w0), Some(w1), Some(gap)) =
+            (text.get(*a0..*b0), text.get(*a1..*b1), text.get(*b0..*a1))
+        else {
+            continue;
+        };
         if !gap.is_empty()
             && gap.chars().all(char::is_whitespace)
             && w0.chars().all(char::is_alphabetic)
             && w0.to_lowercase() == w1.to_lowercase()
             && !ALLOWED_REPEATS.contains(&w0.to_lowercase().as_str())
         {
-            v.push(issue(*a0, *b1, format!("Повтор слова: «{w1}»"), vec![w0.to_string()]));
+            v.push(issue(
+                *a0,
+                *b1,
+                format!("Повтор слова: «{w1}»"),
+                vec![w0.to_string()],
+            ));
         }
     }
 }
@@ -489,11 +505,18 @@ fn spaces(text: &str, v: &mut Vec<Issue>) {
             // ` ...` is an ellipsis, ` .5` a number.
             '.' => !matches!(after, Some('.')) && !after.is_some_and(|a| a.is_ascii_digit()),
             // ` :)`, ` :-)`, ` :D` and similar are emoticons; ` ?!` is still a stray space.
-            ':' | '!' | '?' => after.is_none_or(|a| a.is_whitespace() || matches!(a, '"' | '»' | '”' | '’' | '!' | '?')),
+            ':' | '!' | '?' => after.is_none_or(|a| {
+                a.is_whitespace() || matches!(a, '"' | '»' | '”' | '’' | '!' | '?')
+            }),
             _ => false,
         };
         if flag {
-            v.push(issue(i, i + 1 + p.len_utf8(), "Лишний пробел перед знаком препинания".into(), vec![p.to_string()]));
+            v.push(issue(
+                i,
+                i + 1 + p.len_utf8(),
+                "Лишний пробел перед знаком препинания".into(),
+                vec![p.to_string()],
+            ));
         }
     }
     for (i, _) in text.match_indices("  ") {
@@ -509,7 +532,9 @@ fn spaces(text: &str, v: &mut Vec<Issue>) {
 fn abbreviation_or_number(prev: &str) -> bool {
     prev.chars().count() <= 1
         || prev.chars().any(|c| c.is_ascii_digit())
-        || (prev.chars().all(|c| matches!(c, 'I' | 'V' | 'X' | 'L' | 'C' | 'D' | 'M')))
+        || (prev
+            .chars()
+            .all(|c| matches!(c, 'I' | 'V' | 'X' | 'L' | 'C' | 'D' | 'M')))
         || ABBREVIATIONS.contains(&prev.to_lowercase().as_str())
 }
 
@@ -520,14 +545,18 @@ const OPENING: [char; 8] = ['«', '"', '„', '“', '(', '[', '\'', '‚'];
 /// an abbreviation), then space, with nothing but quotes and brackets around?
 fn ends_sentence(gap: &str, prev: &str) -> bool {
     let t = gap.trim_start_matches(CLOSING);
-    let Some(end) = t.chars().next() else { return false };
+    let Some(end) = t.chars().next() else {
+        return false;
+    };
     if !matches!(end, '.' | '!' | '?') || t.starts_with("..") {
         return false;
     }
     if end == '.' && abbreviation_or_number(prev) {
         return false;
     }
-    let rest = t.trim_start_matches(['.', '!', '?']).trim_start_matches(CLOSING);
+    let rest = t
+        .trim_start_matches(['.', '!', '?'])
+        .trim_start_matches(CLOSING);
     rest.starts_with(char::is_whitespace) && rest.trim_start().chars().all(|c| OPENING.contains(&c))
 }
 
@@ -538,29 +567,61 @@ fn sentence_capitals(text: &str, ws: &[(usize, usize)], capital_first: bool, v: 
         let Some(w) = text.get(a..b) else { continue };
         let starts = if k == 0 {
             let before = text.get(..a).unwrap_or("");
-            !list_item && before.chars().all(|c| c.is_whitespace() || OPENING.contains(&c))
+            !list_item
+                && before
+                    .chars()
+                    .all(|c| c.is_whitespace() || OPENING.contains(&c))
         } else {
-            let Some(&(pa, pb)) = ws.get(k - 1) else { continue };
-            ends_sentence(text.get(pb..a).unwrap_or(""), text.get(pa..pb).unwrap_or(""))
+            let Some(&(pa, pb)) = ws.get(k - 1) else {
+                continue;
+            };
+            ends_sentence(
+                text.get(pb..a).unwrap_or(""),
+                text.get(pa..pb).unwrap_or(""),
+            )
         };
-        if starts && w.chars().next().is_some_and(char::is_lowercase) && w.chars().all(char::is_alphabetic) {
-            v.push(issue(a, b, "Предложение начинается со строчной буквы".into(), vec![capitalize(w)]));
+        if starts
+            && w.chars().next().is_some_and(char::is_lowercase)
+            && w.chars().all(char::is_alphabetic)
+        {
+            v.push(issue(
+                a,
+                b,
+                "Предложение начинается со строчной буквы".into(),
+                vec![capitalize(w)],
+            ));
         }
     }
 }
 
 fn missing_commas(text: &str, ws: &[(usize, usize)], v: &mut Vec<Issue>) {
     for k in 1..ws.len() {
-        let (Some(&(pa, pb)), Some(&(a, b))) = (ws.get(k - 1), ws.get(k)) else { continue };
-        let (Some(prev), Some(w), Some(gap)) = (text.get(pa..pb), text.get(a..b), text.get(pb..a)) else { continue };
-        if gap.is_empty() || !gap.chars().all(|c| c == ' ' || c == '\u{a0}') || !prev.chars().all(char::is_alphabetic) {
+        let (Some(&(pa, pb)), Some(&(a, b))) = (ws.get(k - 1), ws.get(k)) else {
+            continue;
+        };
+        let (Some(prev), Some(w), Some(gap)) = (text.get(pa..pb), text.get(a..b), text.get(pb..a))
+        else {
+            continue;
+        };
+        if gap.is_empty()
+            || !gap.chars().all(|c| c == ' ' || c == '\u{a0}')
+            || !prev.chars().all(char::is_alphabetic)
+        {
             continue;
         }
         let lw = w.to_lowercase();
-        let next = ws.get(k + 1).and_then(|&(na, nb)| text.get(na..nb)).map(str::to_lowercase);
-        let next_gap_plain = ws.get(k + 1).and_then(|&(na, _)| text.get(b..na)).is_some_and(|g| g.chars().all(|c| c == ' ' || c == '\u{a0}'));
+        let next = ws
+            .get(k + 1)
+            .and_then(|&(na, nb)| text.get(na..nb))
+            .map(str::to_lowercase);
+        let next_gap_plain = ws
+            .get(k + 1)
+            .and_then(|&(na, _)| text.get(b..na))
+            .is_some_and(|g| g.chars().all(|c| c == ' ' || c == '\u{a0}'));
         // `потому что`, `оттого что`: the comma goes before the first word.
-        let compound = matches!(lw.as_str(), "потому" | "оттого") && next.as_deref() == Some("что") && next_gap_plain;
+        let compound = matches!(lw.as_str(), "потому" | "оттого")
+            && next.as_deref() == Some("что")
+            && next_gap_plain;
         if !compound && !CLAUSE_OPENERS.contains(&lw.as_str()) {
             continue;
         }
@@ -573,7 +634,12 @@ fn missing_commas(text: &str, ws: &[(usize, usize)], v: &mut Vec<Issue>) {
         if NO_COMMA_AFTER.contains(&p) || PREPOSITIONS.contains(&p) {
             continue;
         }
-        v.push(issue(pb, b, format!("Возможно, пропущена запятая перед «{w}»"), vec![format!(", {w}")]));
+        v.push(issue(
+            pb,
+            b,
+            format!("Возможно, пропущена запятая перед «{w}»"),
+            vec![format!(", {w}")],
+        ));
     }
 }
 
@@ -585,7 +651,9 @@ fn doubled_punctuation(text: &str, v: &mut Vec<Issue>) {
             i += 1;
             continue;
         }
-        let run = bytes.get(i..).map_or(0, |r| r.iter().take_while(|&&x| x == b).count());
+        let run = bytes
+            .get(i..)
+            .map_or(0, |r| r.iter().take_while(|&&x| x == b).count());
         let flag = match b {
             b'.' => run == 2,
             _ => run >= 2,
@@ -594,8 +662,14 @@ fn doubled_punctuation(text: &str, v: &mut Vec<Issue>) {
             let end = i + run;
             let suggestions: Vec<String> = match b {
                 // `,,` before a word, after a space: a typed opening quote.
-                b',' if text.get(end..).and_then(|t| t.chars().next()).is_some_and(char::is_alphabetic)
-                    && (i == 0 || text.get(..i).is_some_and(|t| t.ends_with(char::is_whitespace))) =>
+                b',' if text
+                    .get(end..)
+                    .and_then(|t| t.chars().next())
+                    .is_some_and(char::is_alphabetic)
+                    && (i == 0
+                        || text
+                            .get(..i)
+                            .is_some_and(|t| t.ends_with(char::is_whitespace))) =>
                 {
                     vec!["«".into()]
                 }
@@ -613,7 +687,10 @@ mod tests {
     use super::*;
 
     fn messages(t: &str) -> Vec<String> {
-        check(t).into_iter().map(|i| format!("{}@{}", i.message, &t[i.start..i.end])).collect()
+        check(t)
+            .into_iter()
+            .map(|i| format!("{}@{}", i.message, &t[i.start..i.end]))
+            .collect()
     }
 
     fn clean(t: &str) {
@@ -627,28 +704,57 @@ mod tests {
         assert_eq!(v.len(), 2, "{v:?}");
         assert_eq!(v[0].message, "Повтор слова: «в»");
         assert_eq!(v[0].suggestions, ["в"]);
-        assert!(v.iter().all(|i| i.lang == ProofLang::Ru && i.kind == IssueKind::Grammar));
+        assert!(
+            v.iter()
+                .all(|i| i.lang == ProofLang::Ru && i.kind == IssueKind::Grammar)
+        );
         clean("Да да, так так. Ха ха! Очень очень давно.");
     }
 
     #[test]
     fn spaces_and_punctuation() {
         let m = messages("Мы пришли , а он ушёл .  Правда ?");
-        assert!(m.contains(&"Лишний пробел перед знаком препинания@ ,".to_string()), "{m:?}");
-        assert!(m.contains(&"Лишний пробел перед знаком препинания@ .".to_string()), "{m:?}");
-        assert!(m.contains(&"Лишний пробел перед знаком препинания@ ?".to_string()), "{m:?}");
+        assert!(
+            m.contains(&"Лишний пробел перед знаком препинания@ ,".to_string()),
+            "{m:?}"
+        );
+        assert!(
+            m.contains(&"Лишний пробел перед знаком препинания@ .".to_string()),
+            "{m:?}"
+        );
+        assert!(
+            m.contains(&"Лишний пробел перед знаком препинания@ ?".to_string()),
+            "{m:?}"
+        );
         assert!(m.contains(&"Двойной пробел@  ".to_string()), "{m:?}");
         clean("Отлично :) Правда :-) Число .5 и многоточие ...");
         let m = messages("Он сказал ,,да» и ушёл.. Потом;; конец.");
-        assert_eq!(m.iter().filter(|x| x.starts_with("Повтор знака")).count(), 3, "{m:?}");
-        assert_eq!(check("Он сказал ,,да».").iter().find(|i| i.message.starts_with("Повтор знака")).unwrap().suggestions, ["«"]);
+        assert_eq!(
+            m.iter().filter(|x| x.starts_with("Повтор знака")).count(),
+            3,
+            "{m:?}"
+        );
+        assert_eq!(
+            check("Он сказал ,,да».")
+                .iter()
+                .find(|i| i.message.starts_with("Повтор знака"))
+                .unwrap()
+                .suggestions,
+            ["«"]
+        );
         clean("Ждал… и ждал... до утра.");
     }
 
     #[test]
     fn sentence_start_capitals() {
         let m = messages("это первое предложение. а это второе! правда? да.");
-        assert_eq!(m.iter().filter(|x| x.starts_with("Предложение начинается")).count(), 4, "{m:?}");
+        assert_eq!(
+            m.iter()
+                .filter(|x| x.starts_with("Предложение начинается"))
+                .count(),
+            4,
+            "{m:?}"
+        );
         assert_eq!(check("мама мыла раму.")[0].suggestions, ["Мама"]);
         // Abbreviations, initials, numbers, ellipses and dialogue dashes.
         clean("Купили фрукты: яблоки, груши и т. д. и овощи.");
@@ -691,7 +797,9 @@ mod tests {
 
     #[test]
     fn correct_russian_text_is_clean() {
-        clean("Съешь же ещё этих мягких французских булок, да выпей чаю. Мы пришли, когда уже стемнело.");
+        clean(
+            "Съешь же ещё этих мягких французских булок, да выпей чаю. Мы пришли, когда уже стемнело.",
+        );
         clean("Книга, которую я читаю, очень интересная, поэтому я её советую.");
     }
 

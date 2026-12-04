@@ -45,7 +45,9 @@ const MAX_PROLOG_EVENTS: usize = 10_000;
 fn utf8_text(bytes: &[u8]) -> std::borrow::Cow<'_, [u8]> {
     match xml::utf16_to_utf8(bytes) {
         Some(s) => std::borrow::Cow::Owned(s.into_bytes()),
-        None => std::borrow::Cow::Borrowed(bytes.strip_prefix(&[0xEF, 0xBB, 0xBF][..]).unwrap_or(bytes)),
+        None => {
+            std::borrow::Cow::Borrowed(bytes.strip_prefix(&[0xef, 0xbb, 0xbf][..]).unwrap_or(bytes))
+        }
     }
 }
 
@@ -156,12 +158,18 @@ pub(crate) fn unpack(bytes: &[u8]) -> Result<Package, DocxError> {
                 let local = e.local_name().as_ref().to_vec();
                 match depth {
                     1 if !(in_pkg && local == b"package") => {
-                        return Err(DocxError::NotWord("the root element isn't a Flat OPC pkg:package".into()));
+                        return Err(DocxError::NotWord(
+                            "the root element isn't a Flat OPC pkg:package".into(),
+                        ));
                     }
                     2 if in_pkg && local == b"part" => {
                         let name = attr(e, b"name").unwrap_or_default();
                         let content_type = attr(e, b"contentType").unwrap_or_default();
-                        part = Some(Part { name, content_type, data: None });
+                        part = Some(Part {
+                            name,
+                            content_type,
+                            data: None,
+                        });
                     }
                     3 if in_pkg => {
                         if let Some(p) = part.as_mut().filter(|p| p.data.is_none()) {
@@ -202,10 +210,20 @@ pub(crate) fn unpack(bytes: &[u8]) -> Result<Package, DocxError> {
                     let frag = src.get(start..before).unwrap_or_default();
                     // Refused before it's copied when it can't fit.
                     if frag.len() as u64 > room(total) {
-                        return Err(DocxError::Limit(format!("part {} is larger than the size limit", p.name)));
+                        return Err(DocxError::Limit(format!(
+                            "part {} is larger than the size limit",
+                            p.name
+                        )));
                     }
                     let xml = with_scope(frag, &scope);
-                    store(&p.name, &p.content_type, xml, &mut files, &mut types, &mut total)?;
+                    store(
+                        &p.name,
+                        &p.content_type,
+                        xml,
+                        &mut files,
+                        &mut types,
+                        &mut total,
+                    )?;
                 }
                 if depth == 2
                     && let Some(p) = part.take()
@@ -227,8 +245,15 @@ pub(crate) fn unpack(bytes: &[u8]) -> Result<Package, DocxError> {
                 Ok(Some(c)) => add_base64(&mut part, c.encode_utf8(&mut [0; 4]).as_bytes(), total)?,
                 // An entity isn't base64: binary data holding one is broken, not shorter.
                 _ => {
-                    if let Some(Part { name, data: Some(Data::Binary(_)), .. }) = &part {
-                        return Err(DocxError::Xml(format!("part {name} has invalid base64 data")));
+                    if let Some(Part {
+                        name,
+                        data: Some(Data::Binary(_)),
+                        ..
+                    }) = &part
+                    {
+                        return Err(DocxError::Xml(format!(
+                            "part {name} has invalid base64 data"
+                        )));
                     }
                 }
             },
@@ -237,13 +262,24 @@ pub(crate) fn unpack(bytes: &[u8]) -> Result<Package, DocxError> {
         }
     }
     if files.is_empty() {
-        return Err(DocxError::NotWord("the Flat OPC package has no parts".into()));
+        return Err(DocxError::NotWord(
+            "the Flat OPC package has no parts".into(),
+        ));
     }
     if !files.contains_key("[Content_Types].xml") {
         let mut w = W::new();
-        w.open("Types", &[("xmlns", "http://schemas.openxmlformats.org/package/2006/content-types")]);
+        w.open(
+            "Types",
+            &[(
+                "xmlns",
+                "http://schemas.openxmlformats.org/package/2006/content-types",
+            )],
+        );
         for (name, ct) in &types {
-            w.empty("Override", &[("PartName", &format!("/{name}")), ("ContentType", ct)]);
+            w.empty(
+                "Override",
+                &[("PartName", &format!("/{name}")), ("ContentType", ct)],
+            );
         }
         w.close("Types");
         files.insert("[Content_Types].xml".into(), w.into_bytes());
@@ -252,7 +288,12 @@ pub(crate) fn unpack(bytes: &[u8]) -> Result<Package, DocxError> {
 }
 
 /// End of a `pkg:part`: store its binary data (inline XML was stored when it ended).
-fn finish_part(p: Part, files: &mut BTreeMap<String, Vec<u8>>, types: &mut Vec<(String, String)>, total: &mut u64) -> Result<(), DocxError> {
+fn finish_part(
+    p: Part,
+    files: &mut BTreeMap<String, Vec<u8>>,
+    types: &mut Vec<(String, String)>,
+    total: &mut u64,
+) -> Result<(), DocxError> {
     match p.data {
         Some(Data::Binary(b64)) => {
             let bytes = base64::engine::general_purpose::STANDARD_NO_PAD
@@ -268,11 +309,19 @@ fn finish_part(p: Part, files: &mut BTreeMap<String, Vec<u8>>, types: &mut Vec<(
 /// Text (or CDATA) inside a part's `pkg:binaryData`: its base64 without whitespace, checked
 /// against the size limits before it's copied.
 fn add_base64(part: &mut Option<Part>, text: &[u8], total: u64) -> Result<(), DocxError> {
-    let Some(Part { data: Some(Data::Binary(b64)), .. }) = part else { return Ok(()) };
+    let Some(Part {
+        data: Some(Data::Binary(b64)),
+        ..
+    }) = part
+    else {
+        return Ok(());
+    };
     let s = std::str::from_utf8(text).map_err(|e| DocxError::Xml(e.to_string()))?;
     let more = s.bytes().filter(|b| !b.is_ascii_whitespace()).count();
     if b64.len().saturating_add(more) as u64 > max_base64(room(total)) {
-        return Err(DocxError::Limit("a binary part is larger than the size limit".into()));
+        return Err(DocxError::Limit(
+            "a binary part is larger than the size limit".into(),
+        ));
     }
     b64.extend(s.chars().filter(|c| !c.is_ascii_whitespace()));
     Ok(())
@@ -291,11 +340,15 @@ fn store(
     let name = name.trim_start_matches('/');
     let len = bytes.len() as u64;
     if len > MAX_PART {
-        return Err(DocxError::Limit(format!("part {name} is larger than the size limit")));
+        return Err(DocxError::Limit(format!(
+            "part {name} is larger than the size limit"
+        )));
     }
     *total = total.saturating_add(len);
     if *total > MAX_TOTAL {
-        return Err(DocxError::Limit("the package is larger than the size limit".into()));
+        return Err(DocxError::Limit(
+            "the package is larger than the size limit".into(),
+        ));
     }
     if name.is_empty() || files.contains_key(name) {
         return Ok(());
@@ -309,12 +362,16 @@ fn store(
 
 /// An attribute's unescaped value, by local name (any prefix).
 fn attr(e: &BytesStart, local: &[u8]) -> Option<String> {
-    e.attributes().with_checks(false).flatten().find(|a| a.key.local_name().as_ref() == local).map(|a| {
-        match a.normalized_value(quick_xml::XmlVersion::Explicit1_0) {
-            Ok(v) => v.into_owned(),
-            Err(_) => String::from_utf8_lossy(&a.value).into_owned(),
-        }
-    })
+    e.attributes()
+        .with_checks(false)
+        .flatten()
+        .find(|a| a.key.local_name().as_ref() == local)
+        .map(
+            |a| match a.normalized_value(quick_xml::XmlVersion::Explicit1_0) {
+                Ok(v) => v.into_owned(),
+                Err(_) => String::from_utf8_lossy(&a.value).into_owned(),
+            },
+        )
 }
 
 /// The `xmlns` / `xmlns:p` declarations of a start tag, as written (value still escaped).
@@ -324,7 +381,12 @@ fn ns_decls(e: &BytesStart) -> Vec<(String, String)> {
         .flatten()
         .filter(|a| a.key.as_ref() == b"xmlns" || a.key.as_ref().starts_with(b"xmlns:"))
         .filter(|a| !a.value.contains(&b'"'))
-        .map(|a| (String::from_utf8_lossy(a.key.as_ref()).into_owned(), String::from_utf8_lossy(&a.value).into_owned()))
+        .map(|a| {
+            (
+                String::from_utf8_lossy(a.key.as_ref()).into_owned(),
+                String::from_utf8_lossy(&a.value).into_owned(),
+            )
+        })
         .take(256)
         .collect()
 }
@@ -332,13 +394,22 @@ fn ns_decls(e: &BytesStart) -> Vec<(String, String)> {
 /// The inline XML of a part as a document of its own: namespaces it inherits from the package
 /// elements are declared on its root element (unless it declares them itself).
 fn with_scope(frag: &[u8], scope: &[Vec<(String, String)>]) -> Vec<u8> {
-    let decls: Vec<&(String, String)> = scope.iter().flatten().filter(|(k, _)| k != "xmlns:pkg").collect();
-    let Some(open) = root_tag_start(frag) else { return frag.to_vec() };
+    let decls: Vec<&(String, String)> = scope
+        .iter()
+        .flatten()
+        .filter(|(k, _)| k != "xmlns:pkg")
+        .collect();
+    let Some(open) = root_tag_start(frag) else {
+        return frag.to_vec();
+    };
     if decls.is_empty() {
         return frag.get(open..).unwrap_or_default().to_vec();
     }
     let rest = frag.get(open..).unwrap_or_default();
-    let name_end = rest.iter().position(|b| b.is_ascii_whitespace() || *b == b'>' || *b == b'/').unwrap_or(rest.len());
+    let name_end = rest
+        .iter()
+        .position(|b| b.is_ascii_whitespace() || *b == b'>' || *b == b'/')
+        .unwrap_or(rest.len());
     let tag_end = rest.iter().position(|b| *b == b'>').unwrap_or(rest.len());
     let tag = String::from_utf8_lossy(rest.get(1..tag_end).unwrap_or_default());
     let start = BytesStart::from_content(tag.as_ref(), name_end.saturating_sub(1));
@@ -391,16 +462,27 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, DocxError> {
     let types = parts
         .iter()
         .find(|(n, _)| n == "[Content_Types].xml")
-        .map(|(n, b)| ContentTypes::read(&Package::from_parts(BTreeMap::from([(n.clone(), b.clone())]))))
+        .map(|(n, b)| {
+            ContentTypes::read(&Package::from_parts(BTreeMap::from([(
+                n.clone(),
+                b.clone(),
+            )])))
+        })
         .unwrap_or_default();
-    let mut s = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<?mso-application progid=\"Word.Document\"?>\n");
+    let mut s = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<?mso-application progid=\"Word.Document\"?>\n",
+    );
     s.push_str(&format!("<pkg:package xmlns:pkg=\"{PKG_NS}\">"));
     for (name, bytes) in &parts {
         if name == "[Content_Types].xml" {
             continue;
         }
         let ct = types.of(name).unwrap_or("application/octet-stream");
-        s.push_str(&format!("<pkg:part pkg:name=\"/{}\" pkg:contentType=\"{}\"", esc(name), esc(ct)));
+        s.push_str(&format!(
+            "<pkg:part pkg:name=\"/{}\" pkg:contentType=\"{}\"",
+            esc(name),
+            esc(ct)
+        ));
         match xml_fragment(ct, bytes) {
             Some(x) => {
                 s.push_str("><pkg:xmlData>");
@@ -492,7 +574,10 @@ mod tests {
             ),
             XmlKind::FlatOpc
         );
-        assert_eq!(sniff_xml(format!("\u{FEFF}<w:wordDocument xmlns:w=\"{W2003_NS}\"/>").as_bytes()), XmlKind::WordMl2003);
+        assert_eq!(
+            sniff_xml(format!("\u{FEFF}<w:wordDocument xmlns:w=\"{W2003_NS}\"/>").as_bytes()),
+            XmlKind::WordMl2003
+        );
         assert_eq!(sniff_xml(b"<package/>"), XmlKind::Other);
         assert_eq!(sniff_xml(b"<html><body/></html>"), XmlKind::Other);
         assert_eq!(sniff_xml(b"\x00\xff garbage"), XmlKind::Other);
@@ -502,7 +587,10 @@ mod tests {
     #[test]
     fn inline_xml_inherits_namespaces_from_the_package() {
         let frag = b"\n <!-- c --> <w:document><w:body/></w:document>";
-        let scope = vec![vec![("xmlns:pkg".to_string(), PKG_NS.to_string()), ("xmlns:w".to_string(), "urn:w".to_string())]];
+        let scope = vec![vec![
+            ("xmlns:pkg".to_string(), PKG_NS.to_string()),
+            ("xmlns:w".to_string(), "urn:w".to_string()),
+        ]];
         let out = String::from_utf8(with_scope(frag, &scope)).unwrap();
         assert_eq!(out, "<w:document xmlns:w=\"urn:w\"><w:body/></w:document>");
         let own = b"<w:document xmlns:w=\"urn:own\"/>";
@@ -512,8 +600,15 @@ mod tests {
 
     #[test]
     fn inherited_namespaces_do_not_rescan_a_long_root_tag() {
-        let scope = vec![(0..256).map(|i| (format!("xmlns:p{i}"), format!("urn:{i}"))).collect::<Vec<_>>()];
-        let frag = format!("<w:document{}><w:body/></w:document>", " a=\"1\"".repeat(4_000_000));
+        let scope = vec![
+            (0..256)
+                .map(|i| (format!("xmlns:p{i}"), format!("urn:{i}")))
+                .collect::<Vec<_>>(),
+        ];
+        let frag = format!(
+            "<w:document{}><w:body/></w:document>",
+            " a=\"1\"".repeat(4_000_000)
+        );
         let out = with_scope(frag.as_bytes(), &scope);
         let out = String::from_utf8(out).unwrap();
         assert_eq!(out.matches("xmlns:p").count(), 256);
@@ -521,7 +616,8 @@ mod tests {
 
     #[test]
     fn nesting_is_capped_where_the_xml_tree_reader_stops() {
-        let inline = |levels: usize| format!("{}<b/>{}", "<a>".repeat(levels), "</a>".repeat(levels));
+        let inline =
+            |levels: usize| format!("{}<b/>{}", "<a>".repeat(levels), "</a>".repeat(levels));
         let package = |levels: usize| {
             format!(
                 "<pkg:package xmlns:pkg=\"{PKG_NS}\"><pkg:part pkg:name=\"/a.xml\"><pkg:xmlData>{}</pkg:xmlData></pkg:part></pkg:package>",
@@ -530,8 +626,14 @@ mod tests {
         };
         assert!(xml::parse(inline(xml::MAX_DEPTH).as_bytes()).is_ok());
         assert!(unpack(package(xml::MAX_DEPTH).as_bytes()).is_ok());
-        assert!(matches!(xml::parse(inline(xml::MAX_DEPTH + 1).as_bytes()), Err(DocxError::Limit(_))));
-        assert!(matches!(unpack(package(xml::MAX_DEPTH + 1).as_bytes()), Err(DocxError::Limit(_))));
+        assert!(matches!(
+            xml::parse(inline(xml::MAX_DEPTH + 1).as_bytes()),
+            Err(DocxError::Limit(_))
+        ));
+        assert!(matches!(
+            unpack(package(xml::MAX_DEPTH + 1).as_bytes()),
+            Err(DocxError::Limit(_))
+        ));
     }
 
     #[test]
@@ -544,35 +646,62 @@ mod tests {
             "http://schemas.openxmlformats.org/package/2006/metadata/core-properties"
         );
         let w_ns = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"";
-        let rel = |id: &str, kind: &str, target: &str| format!("<Relationship Id=\"{id}\" Type=\"{kind}\" Target=\"{target}\"/>");
+        let rel = |id: &str, kind: &str, target: &str| {
+            format!("<Relationship Id=\"{id}\" Type=\"{kind}\" Target=\"{target}\"/>")
+        };
         let rels = format!(
             "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">{}{}</Relationships>",
             rel("rId1", crate::package::rt::OFFICE_DOC, "word/document.xml"),
-            rel("rId2", crate::package::rt::CUSTOM_XML, "customXml/item1.xml")
+            rel(
+                "rId2",
+                crate::package::rt::CUSTOM_XML,
+                "customXml/item1.xml"
+            )
         );
         let types = "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"xml\" ContentType=\"application/xml\"/></Types>";
         let z = crate::package::zip_entries(&[
             ("[Content_Types].xml".into(), types.as_bytes().to_vec()),
             ("_rels/.rels".into(), rels.into_bytes()),
-            ("word/document.xml".into(), format!("<w:document {w_ns}><w:body><w:p/></w:body></w:document>").into_bytes()),
+            (
+                "word/document.xml".into(),
+                format!("<w:document {w_ns}><w:body><w:p/></w:body></w:document>").into_bytes(),
+            ),
             ("customXml/item1.xml".into(), evil.clone().into_bytes()),
         ])
         .unwrap();
         let mut doc = crate::read(&z).unwrap();
-        assert!(doc.passthrough.values().any(|b| b.as_slice() == evil.as_bytes()), "the part is kept as read");
+        assert!(
+            doc.passthrough
+                .values()
+                .any(|b| b.as_slice() == evil.as_bytes()),
+            "the part is kept as read"
+        );
         doc.core.title = "Real".into();
         let flat = write(&doc).unwrap();
         let text = String::from_utf8_lossy(&flat);
-        assert_eq!(text.matches("pkg:name=\"/docProps/core.xml\"").count(), 1, "{text}");
+        assert_eq!(
+            text.matches("pkg:name=\"/docProps/core.xml\"").count(),
+            1,
+            "{text}"
+        );
         let back = read(&flat).unwrap();
         assert_eq!(back.core.title, "Real");
-        assert!(back.passthrough.values().any(|b| b.as_slice() == evil.as_bytes()), "the part survives, in base64");
+        assert!(
+            back.passthrough
+                .values()
+                .any(|b| b.as_slice() == evil.as_bytes()),
+            "the part survives, in base64"
+        );
     }
 
     #[test]
     fn only_one_well_formed_element_is_inlined() {
         let ct = "application/xml";
-        for ok in ["<a/>", "<?xml version=\"1.0\"?>\n<a x=\"1\"><b>t &amp; <![CDATA[c]]></b></a>\n<!-- end -->", "<!-- c --><a/><?pi x?>"] {
+        for ok in [
+            "<a/>",
+            "<?xml version=\"1.0\"?>\n<a x=\"1\"><b>t &amp; <![CDATA[c]]></b></a>\n<!-- end -->",
+            "<!-- c --><a/><?pi x?>",
+        ] {
             assert!(xml_fragment(ct, ok.as_bytes()).is_some(), "{ok}");
         }
         for bad in [
@@ -603,6 +732,9 @@ mod tests {
         total = MAX_TOTAL - 5;
         assert_eq!(room(total), 5);
         assert_eq!(max_base64(5), 8);
-        assert!(matches!(store("/b.bin", "", vec![0; 6], &mut files, &mut types, &mut total), Err(DocxError::Limit(_))));
+        assert!(matches!(
+            store("/b.bin", "", vec![0; 6], &mut files, &mut types, &mut total),
+            Err(DocxError::Limit(_))
+        ));
     }
 }

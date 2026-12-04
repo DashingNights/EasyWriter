@@ -22,7 +22,15 @@ pub(super) enum Tok {
     End(String),
 }
 
-const VERBATIM_ENVS: &[&str] = &["verbatim", "verbatim*", "Verbatim", "lstlisting", "minted", "alltt", "comment"];
+const VERBATIM_ENVS: &[&str] = &[
+    "verbatim",
+    "verbatim*",
+    "Verbatim",
+    "lstlisting",
+    "minted",
+    "alltt",
+    "comment",
+];
 
 const MATH_ENVS: &[&str] = &[
     "equation",
@@ -124,7 +132,9 @@ impl Lexer<'_> {
                 '\\' => {
                     self.bump();
                     let r = self.rest();
-                    let n = r.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(r.len());
+                    let n = r
+                        .find(|c: char| !c.is_ascii_alphabetic())
+                        .unwrap_or(r.len());
                     if n == 0 {
                         let Some(sym) = self.bump() else { break };
                         match sym {
@@ -236,7 +246,10 @@ impl Lexer<'_> {
                 }
                 _ => {
                     let r = self.rest();
-                    let n = r.find(['\\', '%', '{', '}', '&', '~', '$', '\n', '\r', ' ', '\t']).unwrap_or(r.len()).max(c.len_utf8());
+                    let n = r
+                        .find(['\\', '%', '{', '}', '&', '~', '$', '\n', '\r', ' ', '\t'])
+                        .unwrap_or(r.len())
+                        .max(c.len_utf8());
                     let t = r.get(..n).unwrap_or("").to_string();
                     self.i += n;
                     self.text(&t);
@@ -248,12 +261,23 @@ impl Lexer<'_> {
 }
 
 pub(super) fn tokenize(src: &str) -> Vec<Tok> {
-    Lexer { s: src, i: 0, out: Vec::new() }.run()
+    Lexer {
+        s: src,
+        i: 0,
+        out: Vec::new(),
+    }
+    .run()
 }
 
 /// TeX's text ligatures: dashes and quotes.
 pub(super) fn ligatures(s: &str) -> String {
-    s.replace("---", "—").replace("--", "–").replace("``", "“").replace("''", "”").replace('`', "‘").replace("<<", "«").replace(">>", "»")
+    s.replace("---", "—")
+        .replace("--", "–")
+        .replace("``", "“")
+        .replace("''", "”")
+        .replace('`', "‘")
+        .replace("<<", "«")
+        .replace(">>", "»")
 }
 
 /// Character for a symbol command, if it is one.
@@ -270,8 +294,9 @@ pub(super) fn text_symbol(name: &str) -> Option<&'static str> {
         "," | ";" | ":" | "enspace" | "thinspace" => " ",
         "quad" => "\u{2003}",
         "qquad" => "\u{2003}\u{2003}",
-        "-" | "/" | "@" | "!" | "noindent" | "indent" | "relax" | "protect" | "selectfont" | "nobreak" | "sloppy" | "fussy" | "centering"
-        | "raggedright" | "raggedleft" | "normalfont" | "item" => "",
+        "-" | "/" | "@" | "!" | "noindent" | "indent" | "relax" | "protect" | "selectfont"
+        | "nobreak" | "sloppy" | "fussy" | "centering" | "raggedright" | "raggedleft"
+        | "normalfont" | "item" => "",
         "textbackslash" | "backslash" => "\\",
         "textasciitilde" => "~",
         "textasciicircum" => "^",

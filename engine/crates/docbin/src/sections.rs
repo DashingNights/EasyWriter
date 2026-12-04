@@ -1,8 +1,7 @@
 //! Sections and headers/footers: `PlcfSed` → `Sed` → `Sepx` (grpprls of section sprms) and
 //! the `Plcfhdd` stories of the header subdocument ([MS-DOC] §2.8.25, §2.9.244).
 
-use ew_doc::section::NumFormat;
-use ew_doc::section::{Columns, SectionProps, SectionStart};
+use ew_doc::section::{Columns, NumFormat, SectionProps, SectionStart};
 
 use crate::fib::{Fib, pair};
 use crate::sprm::{self, Prl};
@@ -12,19 +11,19 @@ const MAX_SECTIONS: usize = 1024;
 
 // Section sprms ([MS-DOC] §2.6.4).
 const S_BKC: u16 = 0x3009;
-const S_TITLE_PAGE: u16 = 0x300A; // sprmSFTitlePage
-const S_CCOLUMNS: u16 = 0x500B;
-const S_PGN_START: u16 = 0x300C; // sprmSPgnStart
-const S_ORIENTATION: u16 = 0x301D; // sprmSBOrientation
-const S_HDR_TOP: u16 = 0xB017;
-const S_HDR_BOTTOM: u16 = 0xB018;
-const S_XA_PAGE: u16 = 0xB01F;
-const S_YA_PAGE: u16 = 0xB020;
-const S_DXA_LEFT: u16 = 0xB021;
-const S_DXA_RIGHT: u16 = 0xB022;
+const S_TITLE_PAGE: u16 = 0x300a; // sprmSFTitlePage
+const S_CCOLUMNS: u16 = 0x500b;
+const S_PGN_START: u16 = 0x300c; // sprmSPgnStart
+const S_ORIENTATION: u16 = 0x301d; // sprmSBOrientation
+const S_HDR_TOP: u16 = 0xb017;
+const S_HDR_BOTTOM: u16 = 0xb018;
+const S_XA_PAGE: u16 = 0xb01f;
+const S_YA_PAGE: u16 = 0xb020;
+const S_DXA_LEFT: u16 = 0xb021;
+const S_DXA_RIGHT: u16 = 0xb022;
 const S_DYA_TOP: u16 = 0x9023;
 const S_DYA_BOTTOM: u16 = 0x9024;
-const S_DXA_GUTTER: u16 = 0xB025;
+const S_DXA_GUTTER: u16 = 0xb025;
 
 /// One section: covers paragraphs up to (excluding) `end_cp`, with its properties.
 pub(crate) struct Section {
@@ -34,24 +33,39 @@ pub(crate) struct Section {
 
 /// Parse `PlcfSed` and each section's `Sepx` grpprl.
 pub(crate) fn parse(word: &[u8], table: &[u8], fib: &Fib) -> Vec<Section> {
-    let Some((fc, lcb)) = fib.pair(pair::PLCF_SED) else { return Vec::new() };
-    let Some(plc) = table.get(fc as usize..(fc as usize).saturating_add(lcb as usize)) else { return Vec::new() };
+    let Some((fc, lcb)) = fib.pair(pair::PLCF_SED) else {
+        return Vec::new();
+    };
+    let Some(plc) = table.get(fc as usize..(fc as usize).saturating_add(lcb as usize)) else {
+        return Vec::new();
+    };
     // PlcSed: aCp[n+1] u32s + aSed[n] (Sed = fn 2, fcSepx 4, fnMpr 2, fcMpr 4).
     if plc.len() < 4 || (plc.len() - 4) % 16 != 0 {
         return Vec::new();
     }
     let n = (plc.len() - 4) / 16;
-    let cp_at = |i: usize| -> Option<u32> { plc.get(i * 4..i * 4 + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])) };
+    let cp_at = |i: usize| -> Option<u32> {
+        plc.get(i * 4..i * 4 + 4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    };
     let mut out = Vec::with_capacity(n.min(MAX_SECTIONS));
     for i in 0..n.min(MAX_SECTIONS) {
         let Some(end_cp) = cp_at(i + 1) else { break };
         let sed_at = (n + 1) * 4 + i * 12;
-        let fc_sepx = plc.get(sed_at + 2..sed_at + 6).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).unwrap_or(0xFFFF_FFFF);
+        let fc_sepx = plc
+            .get(sed_at + 2..sed_at + 6)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .unwrap_or(0xffff_ffff);
         let mut props = SectionProps::default();
         // Sepx: cb u16, then a grpprl of section sprms.
         let mut explicit_orient = false;
-        if let Some(grpprl) =
-            word.get(fc_sepx as usize..).and_then(|sepx| sepx.get(..2).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize)).and_then(|cb| {
+        if let Some(grpprl) = word
+            .get(fc_sepx as usize..)
+            .and_then(|sepx| {
+                sepx.get(..2)
+                    .map(|b| u16::from_le_bytes([b[0], b[1]]) as usize)
+            })
+            .and_then(|cb| {
                 let at = (fc_sepx as usize).checked_add(2)?;
                 word.get(at..at.checked_add(cb)?)
             })
@@ -103,7 +117,10 @@ fn apply_section(s: &mut SectionProps, prl: &Prl) {
         S_TITLE_PAGE => s.title_page = prl.operand.first().is_some_and(|&v| v != 0),
         S_CCOLUMNS => {
             if let Some(c) = s16(prl) {
-                s.columns = Columns { count: (c as u32).saturating_add(1).min(44), ..Default::default() };
+                s.columns = Columns {
+                    count: (c as u32).saturating_add(1).min(44),
+                    ..Default::default()
+                };
             }
         }
         S_PGN_START => {
@@ -177,11 +194,18 @@ fn apply_section(s: &mut SectionProps, prl: &Prl) {
 /// read into its own part) is left empty, like a slot linked to the previous section's:
 /// every subdocument CP becomes at most one story.
 pub(crate) fn header_stories(table: &[u8], fib: &Fib) -> Vec<(u32, u32)> {
-    let Some((fc, lcb)) = fib.pair(pair::PLCF_HDD) else { return Vec::new() };
-    let Some(plc) = table.get(fc as usize..(fc as usize).saturating_add(lcb as usize)) else { return Vec::new() };
+    let Some((fc, lcb)) = fib.pair(pair::PLCF_HDD) else {
+        return Vec::new();
+    };
+    let Some(plc) = table.get(fc as usize..(fc as usize).saturating_add(lcb as usize)) else {
+        return Vec::new();
+    };
     // Only the six separator stories and six per section (at most 1024) are ever used.
     let n = (lcb as usize / 4).min(6 + 6 * MAX_SECTIONS + 1);
-    let cp_at = |i: usize| -> Option<u32> { plc.get(i * 4..i * 4 + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])) };
+    let cp_at = |i: usize| -> Option<u32> {
+        plc.get(i * 4..i * 4 + 4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    };
     let mut stories = Vec::with_capacity(n);
     let mut kept_to = 0u32;
     for i in 0..n.saturating_sub(1) {

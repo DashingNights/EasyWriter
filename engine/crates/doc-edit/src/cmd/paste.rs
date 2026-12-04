@@ -71,8 +71,14 @@ fn source(s: &Session, v: &Value, fmt: &str) -> Option<String> {
                 _ => Some(String::new()),
             }
         }
-        "rtf" => p::str(v, "rtf").map(str::to_string).or_else(|| clip_text(s, v).filter(|t| looks_like_rtf(t))).and_then(non_empty),
-        "html" => p::str(v, "html").map(str::to_string).or_else(|| clip_text(s, v).filter(|t| looks_like_html(t))).and_then(non_empty),
+        "rtf" => p::str(v, "rtf")
+            .map(str::to_string)
+            .or_else(|| clip_text(s, v).filter(|t| looks_like_rtf(t)))
+            .and_then(non_empty),
+        "html" => p::str(v, "html")
+            .map(str::to_string)
+            .or_else(|| clip_text(s, v).filter(|t| looks_like_html(t)))
+            .and_then(non_empty),
         "picture" => p::str(v, "picture").map(str::to_string).and_then(non_empty),
         "text" => clip_text(s, v).and_then(non_empty),
         _ => None,
@@ -81,7 +87,11 @@ fn source(s: &Session, v: &Value, fmt: &str) -> Option<String> {
 
 /// Formats the clipboard can be pasted as, best first.
 pub fn available(s: &Session, v: &Value) -> Vec<&'static str> {
-    FORMATS.iter().map(|(id, _)| *id).filter(|id| source(s, v, id).is_some()).collect()
+    FORMATS
+        .iter()
+        .map(|(id, _)| *id)
+        .filter(|id| source(s, v, id).is_some())
+        .collect()
 }
 
 fn formats_json(ids: &[&str]) -> Value {
@@ -91,11 +101,17 @@ fn formats_json(ids: &[&str]) -> Value {
 fn paste_special(s: &mut Session, v: &Value) -> CmdResult {
     for k in ["text", "html", "rtf"] {
         if p::str(v, k).is_some_and(|t| t.len() > MAX_PASTE_BYTES) {
-            return Err(CmdError::Params(format!("`{k}` is larger than {} MB", MAX_PASTE_BYTES >> 20)));
+            return Err(CmdError::Params(format!(
+                "`{k}` is larger than {} MB",
+                MAX_PASTE_BYTES >> 20
+            )));
         }
     }
     if p::str(v, "picture").is_some_and(|t| t.len() > MAX_PICTURE_BYTES) {
-        return Err(CmdError::Params(format!("`picture` is larger than {} MB", MAX_PICTURE_BYTES >> 20)));
+        return Err(CmdError::Params(format!(
+            "`picture` is larger than {} MB",
+            MAX_PICTURE_BYTES >> 20
+        )));
     }
     let ids = available(s, v);
     let Some(fmt) = p::str(v, "as") else {
@@ -117,13 +133,20 @@ fn paste_special(s: &mut Session, v: &Value) -> CmdResult {
         "html" => "html",
         "picture" | "png" | "image" => "picture",
         "text" | "unformatted" | "plain" => "text",
-        other => return Err(CmdError::Params(format!("unknown format `{other}` (formatted, rtf, html, picture or text)"))),
+        other => {
+            return Err(CmdError::Params(format!(
+                "unknown format `{other}` (formatted, rtf, html, picture or text)"
+            )));
+        }
     };
     let Some(src) = source(s, v, fmt) else {
         return Err(CmdError::Failed(if ids.is_empty() {
             "the clipboard is empty".into()
         } else {
-            format!("the clipboard has no {fmt} content (available: {})", ids.join(", "))
+            format!(
+                "the clipboard has no {fmt} content (available: {})",
+                ids.join(", ")
+            )
         }));
     };
     let frag = match fmt {
@@ -138,9 +161,16 @@ fn paste_special(s: &mut Session, v: &Value) -> CmdResult {
             r["pastedAs"] = json!(fmt);
             return Ok(r);
         }
-        "formatted" => s.clipboard.clone().ok_or_else(|| CmdError::Failed("the clipboard is empty".into()))?,
+        "formatted" => s
+            .clipboard
+            .clone()
+            .ok_or_else(|| CmdError::Failed("the clipboard is empty".into()))?,
         "html" => adopt(s, import_html(&src)),
-        _ => adopt(s, ew_formats::rtf::import(src.as_bytes()).map_err(|e| CmdError::Failed(format!("bad RTF: {e}")))?),
+        _ => adopt(
+            s,
+            ew_formats::rtf::import(src.as_bytes())
+                .map_err(|e| CmdError::Failed(format!("bad RTF: {e}")))?,
+        ),
     };
     insert(s, frag)?;
     let mut r = sel_result(s)?;
@@ -184,12 +214,19 @@ fn blockquote_margins(html: &str) -> (f32, f32) {
         let sheet = tag.find('>').and_then(|j| tag.get(j + 1..)).unwrap_or("");
         let end = sheet.find("</style").unwrap_or(sheet.len());
         for rule in sheet.get(..end).unwrap_or("").split('}') {
-            let Some((sel, decls)) = rule.split_once('{') else { continue };
-            if !sel.split(',').any(|s| s.trim().trim_start_matches("<!--").trim() == "blockquote") {
+            let Some((sel, decls)) = rule.split_once('{') else {
+                continue;
+            };
+            if !sel
+                .split(',')
+                .any(|s| s.trim().trim_start_matches("<!--").trim() == "blockquote")
+            {
                 continue;
             }
             for d in decls.split(';') {
-                let Some((name, v)) = d.split_once(':') else { continue };
+                let Some((name, v)) = d.split_once(':') else {
+                    continue;
+                };
                 match name.trim() {
                     "margin-left" => left = len(v).unwrap_or(left),
                     "margin-right" => right = len(v).unwrap_or(right),
@@ -236,7 +273,9 @@ pub fn html_fragment(html: &str) -> &str {
 /// Whether an imported document has anything to paste: text, a table, or a picture it carries.
 fn has_content(d: &Document) -> bool {
     d.body.iter().any(|b| match &**b {
-        Block::Para(p) => !p.text.trim().is_empty() || (!p.objects.is_empty() && !d.media.is_empty()),
+        Block::Para(p) => {
+            !p.text.trim().is_empty() || (!p.objects.is_empty() && !d.media.is_empty())
+        }
         Block::Table(_) | Block::Container(_) => true,
     })
 }
@@ -245,13 +284,16 @@ fn has_content(d: &Document) -> bool {
 /// fragment of this document. `None` when neither is given, either is larger than
 /// [`MAX_PASTE_BYTES`], or it holds nothing to paste (the caller pastes the text then).
 pub fn rich_fragment(s: &mut Session, v: &Value) -> Option<Fragment> {
-    let fits = |k: &str| p::str(v, k).filter(|t| !t.trim().is_empty() && t.len() <= MAX_PASTE_BYTES);
+    let fits =
+        |k: &str| p::str(v, k).filter(|t| !t.trim().is_empty() && t.len() <= MAX_PASTE_BYTES);
     let doc = fits("html").map(import_html);
     let doc = match doc.filter(has_content) {
         Some(d) => d,
         None => {
             let rtf = fits("rtf").filter(|t| looks_like_rtf(t))?;
-            ew_formats::rtf::import(rtf.as_bytes()).ok().filter(has_content)?
+            ew_formats::rtf::import(rtf.as_bytes())
+                .ok()
+                .filter(has_content)?
         }
     };
     Some(adopt(s, doc))
@@ -310,7 +352,11 @@ pub fn merge_formatting(s: &Session, frag: &mut Fragment) {
     base.del = None;
     base.fmt_change = None;
     let (start, _) = s.sel.ordered();
-    let para = s.doc.para_at(&start).map(|p| p.props.clone()).unwrap_or_default();
+    let para = s
+        .doc
+        .para_at(&start)
+        .map(|p| p.props.clone())
+        .unwrap_or_default();
     for b in &mut frag.blocks {
         each_para(b, 0, &mut |p| {
             p.props = para.clone();
@@ -322,7 +368,10 @@ pub fn merge_formatting(s: &Session, frag: &mut Fragment) {
                 if src.italic == Some(true) {
                     run.props.italic = Some(true);
                 }
-                if src.underline.is_some_and(|u| u != ew_doc::props::Underline::None) {
+                if src
+                    .underline
+                    .is_some_and(|u| u != ew_doc::props::Underline::None)
+                {
                     run.props.underline = src.underline;
                 }
                 if src.strike == Some(true) {
@@ -339,11 +388,15 @@ pub fn merge_formatting(s: &Session, frag: &mut Fragment) {
 }
 
 /// Replace the selection with `frag`, marking it as an insertion under Track Changes.
-pub fn insert(s: &mut Session, frag: Fragment) -> Result<(), CmdError> {
+pub fn insert(s: &mut Session, mut frag: Fragment) -> Result<(), CmdError> {
     super::controls::prepare_edit(s)?;
+    // Outside a live session a new record can take the number a gone one had. The names the copy holds are checked before the
+    // paste adds a record, and before it deletes a selection (which adds one): after that a stale name would match the new record.
+    frag.remap_records(&|key| s.doc.revisions.contains_key(&key).then_some(key));
     let at = delete_selection(s)?;
     // A title takes one line, and a code block takes the text, line by line.
     let mut frag = crate::cmd::container::plain_paste(s, frag);
+    super::levels::paste_levels(s, &at, &mut frag);
     let track = s.doc.settings.track_changes;
     let mut rid = None;
     if track {
@@ -410,42 +463,6 @@ pub(crate) fn each_para(b: &mut Block, depth: usize, f: &mut dyn FnMut(&mut Para
     }
 }
 
-/// Point a tracked formatting change at its renumbered revision (dropped when it has none).
-fn remap_change<T>(c: &mut Option<Box<ew_doc::props::PropChange<T>>>, rev: &dyn Fn(&mut Option<u32>)) {
-    let mut r = c.as_ref().map(|c| c.rev);
-    rev(&mut r);
-    match (r, c.as_mut()) {
-        (Some(v), Some(x)) => x.rev = v,
-        _ => *c = None,
-    }
-}
-
-/// [`remap_change`] for the table, row and cell formatting changes in `b` (bounded depth).
-fn remap_table_changes(b: &mut Block, depth: usize, rev: &dyn Fn(&mut Option<u32>)) {
-    if depth > MAX_DEPTH {
-        return;
-    }
-    match b {
-        Block::Para(_) => {}
-        Block::Table(t) => {
-            remap_change(&mut t.props.fmt_change, rev);
-            for row in &mut t.rows {
-                remap_change(&mut row.props.fmt_change, rev);
-                for cell in &mut row.cells {
-                    remap_change(&mut cell.props.fmt_change, rev);
-                }
-            }
-        }
-        // A container has no formatting change of its own; its regions do.
-        Block::Container(_) => {}
-    }
-    for list in b.lists_mut() {
-        for cb in list {
-            remap_table_changes(Arc::make_mut(cb), depth + 1, rev);
-        }
-    }
-}
-
 /// Section breaks brought in from another document keep their page, but their header and
 /// footer ids are that document's: clear them (and the different first page that went with
 /// them) so the sections link to the previous section's headers and footers, as in Word.
@@ -465,79 +482,300 @@ pub(crate) fn unlink_sections(blocks: &mut [Block]) {
 /// lists and styles it refers to (renumbered so they can't collide with ours). Public for
 /// EasyWriter's worker, which pastes one session's copy into another (`pasteFrom`).
 pub fn adopt(s: &mut Session, src: Document) -> Fragment {
-    let mut media = BTreeMap::new();
-    for (key, data) in &src.media {
-        let ext = key.rsplit_once('.').map(|(_, e)| e).unwrap_or("png");
-        media.insert(key.clone(), s.doc.add_media(data.to_vec(), ext));
-    }
-    let next_abs = s.doc.numbering.abstracts.iter().map(|a| a.id.saturating_add(1)).max().unwrap_or(0);
+    let next_abs = s
+        .doc
+        .numbering
+        .abstracts
+        .iter()
+        .map(|a| a.id.saturating_add(1))
+        .max()
+        .unwrap_or(0);
     let mut abs_map = BTreeMap::new();
     for (i, a) in src.numbering.abstracts.iter().enumerate() {
         let id = next_abs.saturating_add(i as u32);
         abs_map.insert(a.id, id);
-        s.doc.numbering_mut().abstracts.push(ew_doc::numbering::AbstractNum { id, ..a.clone() });
+        s.doc
+            .numbering_mut()
+            .abstracts
+            .push(ew_doc::numbering::AbstractNum { id, ..a.clone() });
     }
-    let next_num = s.doc.numbering.nums.iter().map(|n| n.id.saturating_add(1)).max().unwrap_or(1).max(1);
+    let next_num = s
+        .doc
+        .numbering
+        .nums
+        .iter()
+        .map(|n| n.id.saturating_add(1))
+        .max()
+        .unwrap_or(1)
+        .max(1);
     let mut num_map = BTreeMap::new();
     for (i, n) in src.numbering.nums.iter().enumerate() {
         let id = next_num.saturating_add(i as u32);
         num_map.insert(n.id, id);
-        let abstract_id = abs_map.get(&n.abstract_id).copied().unwrap_or(n.abstract_id);
-        s.doc.numbering_mut().nums.push(ew_doc::numbering::Num { id, abstract_id, ..n.clone() });
+        let abstract_id = abs_map
+            .get(&n.abstract_id)
+            .copied()
+            .unwrap_or(n.abstract_id);
+        s.doc.numbering_mut().nums.push(ew_doc::numbering::Num {
+            id,
+            abstract_id,
+            ..n.clone()
+        });
     }
-    for st in &src.styles.styles {
-        if s.doc.styles.get(&st.id).is_none() {
-            s.doc.styles_mut().upsert(st.clone());
+    // In a document with level styles every pasted paragraph takes one of them (`levels::paste_levels`).
+    if s.doc.settings.level_styles.is_empty() {
+        for st in &src.styles.styles {
+            if s.doc.styles.get(&st.id).is_none() {
+                s.doc.styles_mut().upsert(st.clone());
+            }
         }
     }
-    // Tracked changes the source carries (RTF revisions) point at its own revisions: add them
-    // after ours and renumber.
-    let rev_base = u32::try_from(s.doc.revisions.len()).unwrap_or(u32::MAX);
-    let src_revs = src.revisions.len();
-    s.doc.revisions.extend(src.revisions.iter().cloned());
-    let rev = |i: &mut Option<u32>| {
-        *i = i.filter(|v| (*v as usize) < src_revs).and_then(|v| rev_base.checked_add(v));
-    };
+    // Tracked changes the source carries (RTF revisions) point at its own revisions: add them one by one, each under a key
+    // of ours, and renumber.
+    let revs: BTreeMap<u32, u32> = src
+        .revisions
+        .iter()
+        .map(|(key, record)| (*key, s.doc.add_revision(record.clone())))
+        .collect();
     let mut blocks: Vec<Block> = src.body.iter().map(|b| (**b).clone()).collect();
     // Pasted pictures fit our text width, like Insert › Pictures (layout keeps their size).
     let max_w = crate::io::text_width(&s.doc);
     for b in &mut blocks {
         crate::io::fit_block_pictures(b, max_w);
     }
+    // A picture comes over when a pasted paragraph names it, under our key for the same bytes. The source may hold many more
+    // (a copy of one sentence names none), and those stay in the source.
+    let mut media: BTreeMap<String, String> = BTreeMap::new();
+    let mut bring = |key: &str| -> String {
+        if let Some(ours) = media.get(key) {
+            return ours.clone();
+        }
+        let Some(data) = src.media.get(key) else {
+            return key.to_string();
+        };
+        let ext = key.rsplit_once('.').map(|(_, e)| e).unwrap_or("png");
+        let ours = s.doc.add_media(data.to_vec(), ext);
+        media.insert(key.to_string(), ours.clone());
+        ours
+    };
+    // What a pasted paragraph points at in the source (lists, pictures), under ours. The text box stories the shapes show hold
+    // paragraphs too, and point at the same things.
+    let mut fix = |p: &mut Paragraph| {
+        if let Some(n) = p.props.numbering.as_mut()
+            && n.num != 0
+        {
+            n.num = num_map.get(&n.num).copied().unwrap_or(0);
+        }
+        // Every key a picture holds (its layer, Word copy and PNG copy too, as another session's copy has them), a picture
+        // fill's and a group member's, under ours for the same bytes.
+        for o in &mut p.objects {
+            o.rename_media(&mut |key| bring(key));
+        }
+    };
     for b in &mut blocks {
-        each_para(b, 0, &mut |p| {
-            if let Some(n) = p.props.numbering.as_mut()
-                && n.num != 0
-            {
-                n.num = num_map.get(&n.num).copied().unwrap_or(0);
-            }
-            for r in &mut p.runs {
-                rev(&mut r.props.ins);
-                rev(&mut r.props.del);
-                remap_change(&mut r.props.fmt_change, &rev);
-            }
-            rev(&mut p.mark.ins);
-            rev(&mut p.mark.del);
-            remap_change(&mut p.mark.fmt_change, &rev);
-            remap_change(&mut p.props.fmt_change, &rev);
-            let mut n = p.props.num_change.as_ref().map(|c| c.rev);
-            rev(&mut n);
-            match (n, p.props.num_change.as_mut()) {
-                (Some(v), Some(c)) => c.rev = v,
-                _ => p.props.num_change = None,
-            }
-            // Every key a picture holds (its layer, Word copy and PNG copy too, as another session's copy has them), a picture
-            // fill's and a group member's, under ours for the same bytes.
-            for o in &mut p.objects {
-                o.rename_media(&mut |key| media.get(key).cloned().unwrap_or_else(|| key.to_string()));
-            }
-        });
-    }
-    for b in &mut blocks {
-        remap_table_changes(b, 0, &rev);
+        each_para(b, 0, &mut fix);
     }
     unlink_sections(&mut blocks);
     // Text box stories the imported shapes show; pasting gives each a new story of its own.
-    let parts = src.parts.into_iter().filter(|(_, p)| p.kind == ew_doc::PartKind::TextBox).collect();
-    Fragment { blocks, parts }
+    let mut parts: BTreeMap<u32, ew_doc::Part> = src
+        .parts
+        .into_iter()
+        .filter(|(_, p)| p.kind == ew_doc::PartKind::TextBox)
+        .collect();
+    for part in parts.values_mut() {
+        for cb in &mut part.blocks {
+            each_para(Arc::make_mut(cb), 0, &mut fix);
+        }
+    }
+    let mut fragment = Fragment { blocks, parts };
+    fragment.remap_records(&|key| revs.get(&key).copied());
+    fragment
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ew_doc::{IdSource, Revision, RevisionKind};
+
+    fn record(author: &str) -> Revision {
+        Revision::new(RevisionKind::Insert, author, "2026-11-04T00:00:00Z")
+    }
+
+    /// The author of the record `key` names in `doc`.
+    fn author(doc: &Document, key: u32) -> Option<String> {
+        doc.revisions.get(&key).map(|r| r.author.clone())
+    }
+
+    /// A source of two paragraphs that are tracked insertions of its records 0 (Ann) and 1 (Bea).
+    fn tracked_source() -> Document {
+        let mut src = Document::from_text("ab\ncd");
+        for (i, name) in ["Ann", "Bea"].into_iter().enumerate() {
+            let key = src.add_revision(record(name));
+            if let Some(Block::Para(p)) = src.body.get_mut(i).map(Arc::make_mut) {
+                p.runs.iter_mut().for_each(|r| r.props.ins = Some(key));
+            }
+        }
+        src
+    }
+
+    /// Records the pasted text carries are added one by one, so each gets a key no record of the document has (collab 2.1,
+    /// "Revisions"): the next one outside a live session, a leased one in it.
+    #[test]
+    fn pasted_tracked_changes_get_keys_of_their_own_and_keep_their_authors() {
+        for live in [false, true] {
+            let mut target = Document::new();
+            target.add_revision(record("Cy"));
+            let mut s = Session::new(target);
+            if live {
+                s.start_live(IdSource::local(Vec::new()));
+                s.add_id_range(100, 4096);
+            }
+            let fragment = adopt(&mut s, tracked_source());
+            let keys: Vec<u32> = fragment
+                .blocks
+                .iter()
+                .filter_map(|b| b.as_para())
+                .map(|p| p.runs[0].props.ins.expect("a tracked insertion"))
+                .collect();
+            assert_eq!(keys, if live { [100, 101] } else { [1, 2] }, "live: {live}");
+            assert_eq!(
+                keys.iter().map(|k| author(&s.doc, *k)).collect::<Vec<_>>(),
+                [Some("Ann".to_string()), Some("Bea".to_string())],
+                "live: {live}"
+            );
+            assert_eq!(
+                author(&s.doc, 0).as_deref(),
+                Some("Cy"),
+                "the record the document held stays"
+            );
+        }
+    }
+
+    /// Every tracked-change key some run of the body names that the document holds no record for.
+    fn dangling(s: &Session) -> Vec<u32> {
+        let names = s.doc.body.iter().filter_map(|b| b.as_para()).flat_map(|p| {
+            p.runs
+                .iter()
+                .flat_map(|r| [r.props.ins, r.props.del])
+                .flatten()
+        });
+        names.filter(|k| !s.doc.revisions.contains_key(k)).collect()
+    }
+
+    /// Text copied while it is a tracked deletion carries the name of that record. An undo takes the record away, and the paste of
+    /// the copy then must not name it: no text names a record the document lacks (collab 2.1, "Revisions"). In a live session a
+    /// new record never takes a number a gone one had, so the stale name stays unmatched.
+    #[test]
+    fn a_copy_of_deleted_text_pasted_after_its_record_went_names_no_missing_record() {
+        let mut s = Session::new(Document::from_text("Lorem ipsum"));
+        s.start_live(IdSource::local(Vec::new()));
+        s.add_id_range(100, 4096);
+        let range = json!({"anchor": {"block": 0, "off": 0}, "focus": {"block": 0, "off": 5}});
+        s.run("review.trackChanges", &json!({"value": true}))
+            .unwrap();
+        s.run("select.range", &range).unwrap();
+        s.run("text.delete", &json!({})).unwrap();
+        s.run("select.range", &range).unwrap();
+        s.run("edit.copy", &json!({})).unwrap();
+        s.run("edit.undo", &json!({})).unwrap();
+        assert!(s.doc.revisions.is_empty(), "the undo took the record back");
+        s.run("caret.docEnd", &json!({})).unwrap();
+        s.run("edit.paste", &json!({})).unwrap();
+        assert_eq!(
+            s.doc.plain_text(ew_doc::StoryRef::Body),
+            "Lorem ipsumLorem",
+            "the text itself is pasted"
+        );
+        assert_eq!(dangling(&s), Vec::<u32>::new());
+    }
+
+    /// The same copy pasted while the record is still there keeps the deletion: text deleted in the source stays deleted.
+    #[test]
+    fn a_copy_of_deleted_text_pasted_while_its_record_stands_stays_deleted() {
+        let mut s = Session::new(Document::from_text("Lorem ipsum"));
+        s.start_live(IdSource::local(Vec::new()));
+        s.add_id_range(100, 4096);
+        let range = json!({"anchor": {"block": 0, "off": 0}, "focus": {"block": 0, "off": 5}});
+        s.run("review.trackChanges", &json!({"value": true}))
+            .unwrap();
+        s.run("select.range", &range).unwrap();
+        s.run("text.delete", &json!({})).unwrap();
+        s.run("select.range", &range).unwrap();
+        s.run("edit.copy", &json!({})).unwrap();
+        s.run("caret.docEnd", &json!({})).unwrap();
+        s.run("edit.paste", &json!({})).unwrap();
+        let p = s.doc.para_at(&ew_doc::Pos::body(0, 0)).unwrap();
+        let deleted: String = p
+            .run_ranges()
+            .filter(|(_, c)| c.del.is_some())
+            .filter_map(|(r, _)| p.text.get(r))
+            .collect();
+        assert_eq!(deleted, "LoremLorem", "the original and its pasted copy");
+        assert_eq!(dangling(&s), Vec::<u32>::new());
+    }
+
+    /// Outside a live session the record a paste adds takes the lowest free key, which is the number the gone record had. The
+    /// copy's stale name must not match it: the pasted text is an insertion and nothing else.
+    #[test]
+    fn a_copy_of_deleted_text_pasted_outside_a_live_session_is_only_inserted() {
+        let mut s = Session::new(Document::from_text("Lorem ipsum"));
+        let range = json!({"anchor": {"block": 0, "off": 0}, "focus": {"block": 0, "off": 5}});
+        s.run("review.trackChanges", &json!({"value": true}))
+            .unwrap();
+        s.run("select.range", &range).unwrap();
+        s.run("text.delete", &json!({})).unwrap();
+        s.run("select.range", &range).unwrap();
+        s.run("edit.copy", &json!({})).unwrap();
+        s.run("edit.undo", &json!({})).unwrap();
+        assert!(s.doc.revisions.is_empty(), "the undo took the record back");
+        s.run("caret.docEnd", &json!({})).unwrap();
+        s.run("edit.paste", &json!({})).unwrap();
+        let p = s.doc.para_at(&ew_doc::Pos::body(0, 0)).unwrap();
+        let pasted: Vec<_> = p
+            .run_ranges()
+            .filter(|(r, _)| p.text.get(r.clone()) == Some("Lorem") && r.start > 0)
+            .collect();
+        assert_eq!(pasted.len(), 1, "the pasted word is one run");
+        assert!(pasted[0].1.ins.is_some(), "it is a tracked insertion");
+        assert_eq!(
+            pasted[0].1.del, None,
+            "and not also a deletion of the record that insertion made"
+        );
+    }
+
+    /// Pasting over a selection under Track Changes first deletes it, which adds a record of its own. The copy's stale name must
+    /// not match that one either: the pasted word is not a deletion along with the text it replaced.
+    #[test]
+    fn a_copy_of_deleted_text_pasted_over_a_selection_is_only_inserted() {
+        let mut s = Session::new(Document::from_text("Lorem ipsum"));
+        let range = json!({"anchor": {"block": 0, "off": 0}, "focus": {"block": 0, "off": 5}});
+        s.run("review.trackChanges", &json!({"value": true}))
+            .unwrap();
+        s.run("select.range", &range).unwrap();
+        s.run("text.delete", &json!({})).unwrap();
+        s.run("select.range", &range).unwrap();
+        s.run("edit.copy", &json!({})).unwrap();
+        s.run("edit.undo", &json!({})).unwrap();
+        s.run(
+            "select.range",
+            &json!({"anchor": {"block": 0, "off": 6}, "focus": {"block": 0, "off": 11}}),
+        )
+        .unwrap();
+        s.run("edit.paste", &json!({})).unwrap();
+        let p = s.doc.para_at(&ew_doc::Pos::body(0, 0)).unwrap();
+        let runs: Vec<_> = p
+            .run_ranges()
+            .map(|(r, c)| {
+                (
+                    p.text.get(r).unwrap_or("").to_string(),
+                    c.ins.is_some(),
+                    c.del.is_some(),
+                )
+            })
+            .collect();
+        assert!(
+            runs.contains(&("Lorem".to_string(), true, false)),
+            "the pasted word is an insertion only: {runs:?}"
+        );
+    }
 }

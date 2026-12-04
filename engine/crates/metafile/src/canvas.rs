@@ -12,15 +12,15 @@ const MM_ANISOTROPIC: u32 = 8;
 const STOCK: u32 = 0x8000_0000;
 pub(crate) const PS_NULL: u32 = 5;
 /// Pen style bits; the rest of the style word holds end-cap, join and type flags.
-pub(crate) const PS_STYLE_MASK: u32 = 0x0F;
+pub(crate) const PS_STYLE_MASK: u32 = 0x0f;
 const BS_SOLID: u32 = 0;
 pub(crate) const BS_NULL: u32 = 1;
 const WINDING: u32 = 2;
 /// SETROP2 mix mode that leaves the destination alone: outlines and fills draw nothing.
 const R2_NOP: u32 = 11;
-const PATCOPY: u32 = 0x00F0_0021;
+const PATCOPY: u32 = 0x00f0_0021;
 const BLACKNESS: u32 = 0x0000_0042;
-const WHITENESS: u32 = 0x00FF_0062;
+const WHITENESS: u32 = 0x00ff_0062;
 /// SETTEXTALIGN: draw at and update the current point.
 const TA_UPDATECP: u32 = 1;
 /// LogFont lfCharSet of a symbol font, whose ANSI strings are glyph codes.
@@ -86,7 +86,12 @@ pub(crate) enum Obj {
 
 /// Converts a COLORREF (0x00BBGGRR) to opaque RGBA.
 pub(crate) fn colorref(c: u32) -> [u8; 4] {
-    [(c & 0xFF) as u8, ((c >> 8) & 0xFF) as u8, ((c >> 16) & 0xFF) as u8, 255]
+    [
+        (c & 0xff) as u8,
+        ((c >> 8) & 0xff) as u8,
+        ((c >> 16) & 0xff) as u8,
+        255,
+    ]
 }
 
 /// Millimetres per logical unit of the metric map modes (LOMETRIC, HIMETRIC, LOENGLISH, HIENGLISH, TWIPS).
@@ -129,9 +134,15 @@ impl Mapping {
     /// Logical point to device point: world transform, then window to viewport.
     pub fn device(&self, p: P) -> P {
         let w = self.world;
-        let (x, y) = (p.0 * w[0] + p.1 * w[2] + w[4], p.0 * w[1] + p.1 * w[3] + w[5]);
+        let (x, y) = (
+            p.0 * w[0] + p.1 * w[2] + w[4],
+            p.0 * w[1] + p.1 * w[3] + w[5],
+        );
         let (sx, sy) = self.ratios();
-        ((x - self.wo.0) * sx + self.vo.0, (y - self.wo.1) * sy + self.vo.1)
+        (
+            (x - self.wo.0) * sx + self.vo.0,
+            (y - self.wo.1) * sy + self.vo.1,
+        )
     }
 
     /// Window-to-viewport scale per axis. MM_TEXT fixes the scale at 1; the metric modes use a fixed
@@ -178,7 +189,12 @@ impl Mapping {
     pub fn window_rect(&self) -> [f64; 4] {
         let a = self.device(self.wo);
         let b = self.device((self.wo.0 + self.we.0, self.wo.1 + self.we.1));
-        [a.0.min(b.0), a.1.min(b.1), (b.0 - a.0).abs(), (b.1 - a.1).abs()]
+        [
+            a.0.min(b.0),
+            a.1.min(b.1),
+            (b.0 - a.0).abs(),
+            (b.1 - a.1).abs(),
+        ]
     }
 }
 
@@ -188,8 +204,16 @@ fn ratio(num: f64, den: f64) -> f64 {
 
 /// Output of drawing, in device units. Path points are already mapped; `lib.rs` normalises them.
 pub(crate) enum Raw {
-    Path { ops: Vec<Op>, fill: Option<[u8; 4]>, stroke: Option<([u8; 4], f64)>, even_odd: bool },
-    Bitmap { rect: [f64; 4], img: Rgba },
+    Path {
+        ops: Vec<Op>,
+        fill: Option<[u8; 4]>,
+        stroke: Option<([u8; 4], f64)>,
+        even_odd: bool,
+    },
+    Bitmap {
+        rect: [f64; 4],
+        img: Rgba,
+    },
     Text(RawText),
 }
 
@@ -274,8 +298,15 @@ impl Canvas {
             free: std::collections::BTreeSet::new(),
             #[cfg(test)]
             slot_probes: 0,
-            pen: Pen { style: 0, width: 0.0, color: [0, 0, 0, 255] },
-            brush: Brush { style: BS_SOLID, color: [255, 255, 255, 255] },
+            pen: Pen {
+                style: 0,
+                width: 0.0,
+                color: [0, 0, 0, 255],
+            },
+            brush: Brush {
+                style: BS_SOLID,
+                color: [255, 255, 255, 255],
+            },
             even_odd: true,
             nop: false,
             font: None,
@@ -299,9 +330,11 @@ impl Canvas {
             // What is held, capacity and all.
             Raw::Path { ops, .. } => ops.capacity().saturating_mul(std::mem::size_of::<Op>()),
             Raw::Bitmap { img, .. } => img.px.capacity(),
-            Raw::Text(t) => {
-                t.text.capacity().saturating_add(t.font.capacity()).saturating_add(t.dx.capacity().saturating_mul(std::mem::size_of::<f64>()))
-            }
+            Raw::Text(t) => t
+                .text
+                .capacity()
+                .saturating_add(t.font.capacity())
+                .saturating_add(t.dx.capacity().saturating_mul(std::mem::size_of::<f64>())),
         };
         if self.items.len() >= MAX_ITEMS || self.used.saturating_add(cost) > MAX_BYTES {
             self.full = true;
@@ -399,9 +432,15 @@ impl Canvas {
 
     /// Negative `n` pops `-n` levels; positive `n` restores absolute level `n`.
     pub fn restore_dc(&mut self, n: i32) {
-        let idx = if n < 0 { self.saved.len().checked_sub(n.unsigned_abs() as usize) } else { (n as usize).checked_sub(1) };
+        let idx = if n < 0 {
+            self.saved.len().checked_sub(n.unsigned_abs() as usize)
+        } else {
+            (n as usize).checked_sub(1)
+        };
         let Some(idx) = idx else { return };
-        let Some(s) = self.saved.get(idx).cloned() else { return };
+        let Some(s) = self.saved.get(idx).cloned() else {
+            return;
+        };
         self.saved.truncate(idx);
         self.map = s.map;
         self.pen = s.pen;
@@ -469,17 +508,53 @@ impl Canvas {
     fn select_stock(&mut self, i: u32) {
         let white = [255, 255, 255, 255];
         let black = [0, 0, 0, 255];
-        let gray = |v: u8| Brush { style: BS_SOLID, color: [v, v, v, 255] };
+        let gray = |v: u8| Brush {
+            style: BS_SOLID,
+            color: [v, v, v, 255],
+        };
         match i {
-            0 | 18 => self.brush = Brush { style: BS_SOLID, color: white },
+            0 | 18 => {
+                self.brush = Brush {
+                    style: BS_SOLID,
+                    color: white,
+                }
+            }
             1 => self.brush = gray(192),
             2 => self.brush = gray(128),
             3 => self.brush = gray(64),
-            4 => self.brush = Brush { style: BS_SOLID, color: black },
-            5 => self.brush = Brush { style: BS_NULL, color: black },
-            6 => self.pen = Pen { style: 0, width: 0.0, color: white },
-            7 | 19 => self.pen = Pen { style: 0, width: 0.0, color: black },
-            8 => self.pen = Pen { style: PS_NULL, width: 0.0, color: black },
+            4 => {
+                self.brush = Brush {
+                    style: BS_SOLID,
+                    color: black,
+                }
+            }
+            5 => {
+                self.brush = Brush {
+                    style: BS_NULL,
+                    color: black,
+                }
+            }
+            6 => {
+                self.pen = Pen {
+                    style: 0,
+                    width: 0.0,
+                    color: white,
+                }
+            }
+            7 | 19 => {
+                self.pen = Pen {
+                    style: 0,
+                    width: 0.0,
+                    color: black,
+                }
+            }
+            8 => {
+                self.pen = Pen {
+                    style: PS_NULL,
+                    width: 0.0,
+                    color: black,
+                }
+            }
             // The stock fonts (OEM, ANSI, system, device default...): the default font.
             10..=17 => self.font = None,
             _ => {}
@@ -504,7 +579,11 @@ impl Canvas {
             return None;
         }
         // A cosmetic pen (width 0) stays 0: the renderers draw that as a hairline.
-        let w = if self.pen.width == 0.0 { 0.0 } else { self.pen.width.abs() * self.map.scale() };
+        let w = if self.pen.width == 0.0 {
+            0.0
+        } else {
+            self.pen.width.abs() * self.map.scale()
+        };
         Some((self.pen.color, w))
     }
 
@@ -536,7 +615,12 @@ impl Canvas {
             return;
         }
         let even_odd = self.even_odd;
-        self.push(Raw::Path { ops: dev, fill, stroke, even_odd });
+        self.push(Raw::Path {
+            ops: dev,
+            fill,
+            stroke,
+            even_odd,
+        });
     }
 
     pub fn move_to(&mut self, p: P) {
@@ -554,7 +638,11 @@ impl Canvas {
     /// Lines from the current point through `pts` (POLYLINETO), or a polyline from the current point.
     pub fn line_chain(&mut self, pts: &[P], fill: bool, stroke: bool) {
         // Inside an open bracket the path already ends at the current point, so no MoveTo is needed.
-        let mut ops = if self.in_path && !self.path.is_empty() { Vec::new() } else { vec![Op::M(self.pos)] };
+        let mut ops = if self.in_path && !self.path.is_empty() {
+            Vec::new()
+        } else {
+            vec![Op::M(self.pos)]
+        };
         ops.extend(pts.iter().map(|p| Op::L(*p)));
         if let Some(last) = pts.last() {
             self.pos = *last;
@@ -573,7 +661,11 @@ impl Canvas {
     /// points; the current point moves to the last point. Inside an open bracket the path already
     /// ends at the current point, so no MoveTo is needed.
     pub fn bezier_to(&mut self, pts: &[P]) {
-        let mut ops = if self.in_path && !self.path.is_empty() { Vec::new() } else { vec![Op::M(self.pos)] };
+        let mut ops = if self.in_path && !self.path.is_empty() {
+            Vec::new()
+        } else {
+            vec![Op::M(self.pos)]
+        };
         ops.extend(cubics(pts));
         if let Some(last) = pts.last() {
             self.pos = *last;
@@ -618,7 +710,12 @@ impl Canvas {
             return;
         }
         let even_odd = self.even_odd;
-        self.push(Raw::Path { ops, fill, stroke, even_odd });
+        self.push(Raw::Path {
+            ops,
+            fill,
+            stroke,
+            even_odd,
+        });
     }
 
     /// Fills a logical rectangle `[l, t, r, b]` with the current brush (nothing when it is not solid).
@@ -630,8 +727,16 @@ impl Canvas {
 
     /// Fills a logical rectangle `[l, t, r, b]` with a solid colour (ROP fills such as BLACKNESS).
     pub fn fill_rect_with(&mut self, [l, t, r, b]: [f64; 4], color: [u8; 4]) {
-        let dev: Vec<Op> = crate::geom::rect(l, t, r, b).iter().map(|o| self.map_op(*o)).collect();
-        self.push(Raw::Path { ops: dev, fill: Some(color), stroke: None, even_odd: true });
+        let dev: Vec<Op> = crate::geom::rect(l, t, r, b)
+            .iter()
+            .map(|o| self.map_op(*o))
+            .collect();
+        self.push(Raw::Path {
+            ops: dev,
+            fill: Some(color),
+            stroke: None,
+            even_odd: true,
+        });
     }
 
     /// Whether a raster operation draws without a source bitmap (PATCOPY, BLACKNESS, WHITENESS).
@@ -702,12 +807,27 @@ impl Canvas {
         if (text.is_empty() && ansi.is_none()) || self.in_path {
             return;
         }
-        let font = self.font.unwrap_or(Font { height: 0, escapement: 0, weight: 400, italic: false, face: [0; 32], charset: 0 });
-        let at = if self.text_align & TA_UPDATECP != 0 { self.pos } else { at };
+        let font = self.font.unwrap_or(Font {
+            height: 0,
+            escapement: 0,
+            weight: 400,
+            italic: false,
+            face: [0; 32],
+            charset: 0,
+        });
+        let at = if self.text_align & TA_UPDATECP != 0 {
+            self.pos
+        } else {
+            at
+        };
         if self.text_align & TA_UPDATECP != 0 {
             self.pos = (at.0 + dx.iter().sum::<f64>(), at.1);
         }
-        let height = if font.height == 0 { DEFAULT_FONT_HEIGHT } else { f64::from(font.height) };
+        let height = if font.height == 0 {
+            DEFAULT_FONT_HEIGHT
+        } else {
+            f64::from(font.height)
+        };
         let origin = self.map.device(at);
         let len = |v: P| {
             let d = self.map.device((at.0 + v.0, at.1 + v.1));
@@ -728,13 +848,21 @@ impl Canvas {
             cell: height > 0.0,
             angle: if angle.is_finite() { angle } else { 0.0 },
             dx,
-            font: if name.is_empty() { DEFAULT_FONT_FACE.to_string() } else { name.to_string() },
+            font: if name.is_empty() {
+                DEFAULT_FONT_FACE.to_string()
+            } else {
+                name.to_string()
+            },
             bold: font.weight >= 600,
             italic: font.italic,
             color: self.text_color,
             align: self.text_align,
         };
-        if raw.origin.0.is_finite() && raw.origin.1.is_finite() && raw.size.is_finite() && raw.size > 0.0 {
+        if raw.origin.0.is_finite()
+            && raw.origin.1.is_finite()
+            && raw.size.is_finite()
+            && raw.size > 0.0
+        {
             self.push(Raw::Text(raw));
         }
     }
@@ -753,9 +881,26 @@ impl Canvas {
         let dx = dx.get(..bytes.len()).unwrap_or(&[]);
         let charset = self.font.map_or(0, |f| f.charset);
         if let Some(code_page) = code_page(charset) {
-            self.run(at, String::new(), Some(crate::Ansi { code_page, bytes: bytes.to_vec() }), dx);
+            self.run(
+                at,
+                String::new(),
+                Some(crate::Ansi {
+                    code_page,
+                    bytes: bytes.to_vec(),
+                }),
+                dx,
+            );
         } else {
-            let text = bytes.iter().map(|&b| if charset == SYMBOL_CHARSET { char::from(b) } else { cp1252(b) }).collect();
+            let text = bytes
+                .iter()
+                .map(|&b| {
+                    if charset == SYMBOL_CHARSET {
+                        char::from(b)
+                    } else {
+                        cp1252(b)
+                    }
+                })
+                .collect();
             self.run(at, text, None, dx);
         }
     }
@@ -778,7 +923,12 @@ impl Canvas {
         let a = self.map.device((x, y));
         let b = self.map.device((x + w, y + h));
         crate::dib::flip(&mut img, a.0 > b.0, a.1 > b.1);
-        let dev = [a.0.min(b.0), a.1.min(b.1), (b.0 - a.0).abs(), (b.1 - a.1).abs()];
+        let dev = [
+            a.0.min(b.0),
+            a.1.min(b.1),
+            (b.0 - a.0).abs(),
+            (b.1 - a.1).abs(),
+        ];
         self.push(Raw::Bitmap { rect: dev, img });
     }
 }
@@ -810,11 +960,15 @@ fn code_page(charset: u8) -> Option<u16> {
 /// letters (its five unassigned codes stay C1 controls).
 fn cp1252(b: u8) -> char {
     const HIGH: [u16; 32] = [
-        0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008D, 0x017D, 0x008F,
-        0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178,
+        0x20ac, 0x0081, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021, 0x02c6, 0x2030, 0x0160,
+        0x2039, 0x0152, 0x008d, 0x017d, 0x008f, 0x0090, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022,
+        0x2013, 0x2014, 0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0x009d, 0x017e, 0x0178,
     ];
     match b {
-        0x80..=0x9F => HIGH.get(usize::from(b - 0x80)).and_then(|u| char::from_u32(u32::from(*u))).unwrap_or(char::REPLACEMENT_CHARACTER),
+        0x80..=0x9f => HIGH
+            .get(usize::from(b - 0x80))
+            .and_then(|u| char::from_u32(u32::from(*u)))
+            .unwrap_or(char::REPLACEMENT_CHARACTER),
         _ => char::from(b),
     }
 }
@@ -835,7 +989,11 @@ mod object_table_tests {
     use super::*;
 
     fn pen(id: u32) -> Obj {
-        Obj::Pen(Pen { style: 0, width: 0.0, color: [id as u8, (id >> 8) as u8, 0, 255] })
+        Obj::Pen(Pen {
+            style: 0,
+            width: 0.0,
+            color: [id as u8, (id >> 8) as u8, 0, 255],
+        })
     }
 
     fn id_of(o: &Option<Obj>) -> Option<u32> {
@@ -875,7 +1033,7 @@ mod object_table_tests {
 
     #[test]
     fn handle_table_picks_the_same_slots_as_the_first_free_scan() {
-        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
         let mut rnd = move |n: u64| {
             seed ^= seed << 13;
             seed ^= seed >> 7;
@@ -884,7 +1042,11 @@ mod object_table_tests {
         };
         for round in 0..20 {
             // Small tables exercise reuse; some rounds also run past the cap and use explicit EMF slots.
-            let span = if round % 2 == 0 { 12 } else { MAX_OBJECTS as u64 + 50 };
+            let span = if round % 2 == 0 {
+                12
+            } else {
+                MAX_OBJECTS as u64 + 50
+            };
             let (mut cv, mut naive) = (Canvas::new(), Naive(Vec::new()));
             for id in 0..20_000u32 {
                 match rnd(10) {

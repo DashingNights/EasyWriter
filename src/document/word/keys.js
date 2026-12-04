@@ -14,6 +14,8 @@ import { WORD_KEYS } from './keymap.mjs';
 // The Document's chrome, where Word's window-wide rows (when: 'window') also work.
 const CHROME = '[data-ribbon], [data-pane], [data-backstage], [data-statusbar], .titlebar';
 const CONTEXTS = new Set(['table', 'outline', 'header', 'tabContext']);
+const APP_CHORDS = new Set(['Ctrl+Space', 'Ctrl+Tab']);
+const isAppChord = (e) => APP_CHORDS.has(chordOf(e)) || keyIs('app.toolSearch', e) || keyIs('app.quickTools', e);
 
 // A row with a context is tried before the same chord without one; window-wide rows need none.
 const ORDER = [...WORD_DEFS].sort((a, b) => CONTEXTS.has(b.rows[0].when) - CONTEXTS.has(a.rows[0].when));
@@ -44,6 +46,7 @@ const placeholder = (d, e) => !commandOf(d.cmd) && !!d.shadows?.some((id) => key
 /** The row key event `e` runs: in editor `view`, any bind row whose context holds; with `chrome`, only window-wide rows.
  * → {cmd, arg, row, reuse} or null. */
 function wordKeyOf(e, view, chrome = false) {
+  if (isAppChord(e)) return null;
   const live = ORDER.filter((d) => (chrome ? d.rows[0].when === 'window' : holds(d.rows[0].when, view)) && !placeholder(d, e));
   const id = keyAmong(live.map((d) => d.id), e);
   if (id) {
@@ -74,7 +77,7 @@ function handleWordKey(view, e) {
  * holds, with the focus in Document text, on a canvas draft's pages, or on a document focused on a board (bd-hud), whose page
  * area runs the engine's keymap as a canvas draft's does; or a window-wide row's with the focus in the Document's chrome. */
 export function wordKeyWins(e) {
-  if (activeSurface()?.format !== 'document' || !(e.target instanceof Element)) return false;
+  if (activeSurface()?.format !== 'document' || !(e.target instanceof Element) || isAppChord(e)) return false;
   const text = e.target.closest('[data-doc-text]');
   if (text) return !!text.editor && !!wordKeyOf(e, text.editor.view);
   if (e.target.closest(PAGES)) return !!canvasWordKey(e);
@@ -90,6 +93,7 @@ const PAGES = '[data-canvas-pages]';
 const BOARD = '[data-board]';
 /** The Word binding key event `e` takes in the page area, its context (a cell, a header) read from the engine (registry keyHolds). */
 function canvasWordKey(e) {
+  if (isAppChord(e)) return null;
   return keyAmong(ORDER.filter((d) => keyHolds(d.rows[0].when) && !placeholder(d, e)).map((d) => d.id), e);
 }
 

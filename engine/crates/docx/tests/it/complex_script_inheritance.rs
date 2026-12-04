@@ -12,7 +12,9 @@ fn package(run: &str, defaults: &str, styles: &str, paragraph_style: &str) -> Ve
     let document = format!(
         r#"<w:document {ns}><w:body><w:p><w:pPr>{paragraph_style}<w:bidi/></w:pPr><w:r><w:rPr>{run}</w:rPr><w:t>שָׁלוֹם ABC 123</w:t></w:r></w:p></w:body></w:document>"#
     );
-    let styles = format!("<w:styles {ns}><w:docDefaults><w:rPrDefault><w:rPr>{defaults}</w:rPr></w:rPrDefault></w:docDefaults>{styles}</w:styles>");
+    let styles = format!(
+        "<w:styles {ns}><w:docDefaults><w:rPrDefault><w:rPr>{defaults}</w:rPr></w:rPrDefault></w:docDefaults>{styles}</w:styles>"
+    );
     let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     for (name, data) in [
         ("_rels/.rels", root),
@@ -20,7 +22,8 @@ fn package(run: &str, defaults: &str, styles: &str, paragraph_style: &str) -> Ve
         ("word/document.xml", document.as_str()),
         ("word/styles.xml", styles.as_str()),
     ] {
-        z.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        z.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
         z.write_all(data.as_bytes()).unwrap();
     }
     z.finish().unwrap().into_inner()
@@ -61,7 +64,10 @@ fn check_generations(bytes: &[u8], check: impl Fn(&Document)) {
         if generation == 0 {
             // The first save splits the mixed Hebrew/Latin run by direction and names the
             // Hebrew's language (#1543); apart from that nothing changes.
-            assert_eq!(undirected(&paragraph(&next).runs), undirected(&paragraph(&d).runs));
+            assert_eq!(
+                undirected(&paragraph(&next).runs),
+                undirected(&paragraph(&d).runs)
+            );
         } else {
             assert_eq!(paragraph(&next).runs, paragraph(&d).runs);
         }
@@ -75,11 +81,20 @@ fn separate_hebrew_font_size_language_and_flags_survive() {
     let run = r#"<w:rFonts w:ascii="Source Serif 4" w:hAnsi="Source Serif 4" w:cs="Arial Hebrew"/><w:b w:val="0"/><w:bCs/><w:i w:val="0"/><w:iCs/><w:sz w:val="24"/><w:szCs w:val="48"/><w:rtl/><w:cs/><w:lang w:val="en-US" w:bidi="he-IL"/>"#;
     check_generations(&package(run, "", "", ""), |d| {
         let c = &paragraph(d).runs[0].props;
-        assert_eq!((c.font.as_deref(), c.font_cs.as_deref()), (Some("Source Serif 4"), Some("Arial Hebrew")));
+        assert_eq!(
+            (c.font.as_deref(), c.font_cs.as_deref()),
+            (Some("Source Serif 4"), Some("Arial Hebrew"))
+        );
         assert_eq!((c.size, c.size_cs), (Some(12.0), Some(24.0)));
-        assert_eq!((c.bold, c.bold_cs, c.italic, c.italic_cs), (Some(false), Some(true), Some(false), Some(true)));
+        assert_eq!(
+            (c.bold, c.bold_cs, c.italic, c.italic_cs),
+            (Some(false), Some(true), Some(false), Some(true))
+        );
         assert_eq!((c.rtl, c.cs), (Some(true), Some(true)));
-        assert_eq!((c.lang.as_deref(), c.lang_bidi.as_deref()), (Some("en-US"), Some("he-IL")));
+        assert_eq!(
+            (c.lang.as_deref(), c.lang_bidi.as_deref()),
+            (Some("en-US"), Some("he-IL"))
+        );
     });
 }
 
@@ -90,9 +105,16 @@ fn latin_direct_properties_leave_complex_script_defaults_inherited() {
     check_generations(&package(run, defaults, "", ""), |d| {
         let p = paragraph(d);
         let c = &p.runs[0].props;
-        assert_eq!((c.size_cs, c.bold_cs, c.italic_cs), (None, None, None), "Absent direct values must remain absent when saved");
+        assert_eq!(
+            (c.size_cs, c.bold_cs, c.italic_cs),
+            (None, None, None),
+            "Absent direct values must remain absent when saved"
+        );
         let resolved = d.styles.resolve_char(p.props.style.as_deref(), c);
-        assert_eq!((resolved.size, resolved.bold, resolved.italic), (10.0, false, false));
+        assert_eq!(
+            (resolved.size, resolved.bold, resolved.italic),
+            (10.0, false, false)
+        );
         let cs = resolved.complex();
         assert_eq!((cs.size, cs.bold, cs.italic), (18.0, true, true));
     });
@@ -105,14 +127,28 @@ fn latin_style_properties_leave_complex_script_style_chain_inherited() {
 <w:style w:type="paragraph" w:styleId="MixedChild"><w:name w:val="MixedChild"/><w:basedOn w:val="HebrewBase"/><w:rPr><w:sz w:val="24"/><w:b w:val="0"/><w:i w:val="0"/></w:rPr></w:style>
 <w:style w:type="character" w:styleId="LatinOnly"><w:name w:val="LatinOnly"/><w:rPr><w:sz w:val="20"/><w:b w:val="0"/><w:i w:val="0"/></w:rPr></w:style>"#;
     let run = r#"<w:rStyle w:val="LatinOnly"/><w:rFonts w:ascii="Source Serif 4" w:hAnsi="Source Serif 4"/>"#;
-    check_generations(&package(run, "", styles, r#"<w:pStyle w:val="MixedChild"/>"#), |d| {
-        let p = paragraph(d);
-        let c = d.styles.resolve_char(p.props.style.as_deref(), &p.runs[0].props);
-        assert_eq!((c.font.as_str(), c.size, c.bold, c.italic), ("Source Serif 4", 10.0, false, false));
-        let cs = c.complex();
-        assert_eq!((cs.font.as_str(), cs.size, cs.bold, cs.italic), ("Arial Hebrew", 18.0, true, true));
-        assert_eq!(d.styles.get("HebrewBase").unwrap().chr.lang_bidi.as_deref(), Some("he-IL"));
-    });
+    check_generations(
+        &package(run, "", styles, r#"<w:pStyle w:val="MixedChild"/>"#),
+        |d| {
+            let p = paragraph(d);
+            let c = d
+                .styles
+                .resolve_char(p.props.style.as_deref(), &p.runs[0].props);
+            assert_eq!(
+                (c.font.as_str(), c.size, c.bold, c.italic),
+                ("Source Serif 4", 10.0, false, false)
+            );
+            let cs = c.complex();
+            assert_eq!(
+                (cs.font.as_str(), cs.size, cs.bold, cs.italic),
+                ("Arial Hebrew", 18.0, true, true)
+            );
+            assert_eq!(
+                d.styles.get("HebrewBase").unwrap().chr.lang_bidi.as_deref(),
+                Some("he-IL")
+            );
+        },
+    );
 }
 
 #[test]
@@ -122,7 +158,10 @@ fn equal_explicit_complex_script_values_are_not_discarded() {
     check_generations(&package(run, defaults, "", ""), |d| {
         let p = paragraph(d);
         let c = &p.runs[0].props;
-        assert_eq!((c.size_cs, c.bold_cs, c.italic_cs), (Some(10.0), Some(false), Some(false)));
+        assert_eq!(
+            (c.size_cs, c.bold_cs, c.italic_cs),
+            (Some(10.0), Some(false), Some(false))
+        );
         let cs = d.styles.resolve_char(p.props.style.as_deref(), c).complex();
         assert_eq!((cs.size, cs.bold, cs.italic), (10.0, false, false));
     });
@@ -138,7 +177,10 @@ fn complex_script_direct_properties_leave_latin_defaults_inherited() {
         assert_eq!((c.size, c.bold, c.italic), (None, None, None));
         assert_eq!((c.rtl, c.cs), (Some(false), Some(false)));
         let resolved = d.styles.resolve_char(p.props.style.as_deref(), c);
-        assert_eq!((resolved.size, resolved.bold, resolved.italic), (18.0, true, true));
+        assert_eq!(
+            (resolved.size, resolved.bold, resolved.italic),
+            (18.0, true, true)
+        );
         let cs = resolved.complex();
         assert_eq!((cs.size, cs.bold, cs.italic), (10.0, false, false));
     });
@@ -152,9 +194,15 @@ fn tracked_formatting_keeps_independent_complex_script_values() {
         let p = paragraph(d);
         let c = &p.runs[0].props;
         let current = d.styles.resolve_char(None, c).complex();
-        assert_eq!((current.size, current.bold, current.italic), (18.0, true, true));
+        assert_eq!(
+            (current.size, current.bold, current.italic),
+            (18.0, true, true)
+        );
         let change = c.fmt_change.as_ref().unwrap();
-        assert_eq!((change.old.size_cs, change.old.bold_cs, change.old.italic_cs), (Some(10.0), Some(false), Some(false)));
+        assert_eq!(
+            (change.old.size_cs, change.old.bold_cs, change.old.italic_cs),
+            (Some(10.0), Some(false), Some(false))
+        );
         let old = d.styles.resolve_char(None, &change.old).complex();
         assert_eq!((old.size, old.bold, old.italic), (10.0, false, false));
         let mut overlaid = ew_doc::props::CharProps::default();
@@ -166,7 +214,11 @@ fn tracked_formatting_keeps_independent_complex_script_values() {
 /// `(w:rtl, w:lang)` elements of a run's current `w:rPr` and of its `w:rPrChange` "before" copy.
 fn direction_markup(run: &str) -> (String, String) {
     let pick = |rpr: &str| -> String {
-        rpr.split('<').filter(|t| t.starts_with("w:rtl") || t.starts_with("w:lang")).map(|t| format!("<{t}")).collect::<Vec<_>>().join("")
+        rpr.split('<')
+            .filter(|t| t.starts_with("w:rtl") || t.starts_with("w:lang"))
+            .map(|t| format!("<{t}"))
+            .collect::<Vec<_>>()
+            .join("")
     };
     let (now, change) = run.split_once("<w:rPrChange").unwrap_or((run, ""));
     (pick(now), pick(change))
@@ -181,20 +233,39 @@ fn split_runs_add_no_phantom_tracked_formatting() {
     let d = ew_docx::read(&package(run, "", "", "")).unwrap();
     let bytes = ew_docx::write(&d).unwrap();
     let mut xml = String::new();
-    std::io::Read::read_to_string(&mut zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap().by_name("word/document.xml").unwrap(), &mut xml)
-        .unwrap();
-    let runs: Vec<&str> = xml.split("<w:r>").skip(1).map(|r| r.split("</w:r>").next().unwrap()).collect();
+    std::io::Read::read_to_string(
+        &mut zip::ZipArchive::new(std::io::Cursor::new(&bytes))
+            .unwrap()
+            .by_name("word/document.xml")
+            .unwrap(),
+        &mut xml,
+    )
+    .unwrap();
+    let runs: Vec<&str> = xml
+        .split("<w:r>")
+        .skip(1)
+        .map(|r| r.split("</w:r>").next().unwrap())
+        .collect();
     assert!(runs.len() >= 2, "the mixed run is split: {xml}");
     assert!(runs.iter().any(|r| r.contains("<w:rtl/>")), "{xml}");
     for r in runs {
-        assert!(r.contains("<w:rPrChange"), "every piece keeps the tracked change: {r}");
+        assert!(
+            r.contains("<w:rPrChange"),
+            "every piece keeps the tracked change: {r}"
+        );
         let (now, before) = direction_markup(r);
-        assert_eq!(now, before, "no direction or language difference to report: {r}");
+        assert_eq!(
+            now, before,
+            "no direction or language difference to report: {r}"
+        );
     }
     // And EasyWriter reads no difference back either.
     let r = ew_docx::read(&bytes).unwrap();
     for run in &paragraph(&r).runs {
         let old = &run.props.fmt_change.as_ref().unwrap().old;
-        assert_eq!((old.rtl, old.lang_bidi.as_deref()), (run.props.rtl, run.props.lang_bidi.as_deref()));
+        assert_eq!(
+            (old.rtl, old.lang_bidi.as_deref()),
+            (run.props.rtl, run.props.lang_bidi.as_deref())
+        );
     }
 }

@@ -49,16 +49,30 @@ pub(super) fn sheet(s: &Session) -> Value {
 }
 
 fn props<T: DeserializeOwned>(v: &Value, key: &str) -> Result<Option<T>, CmdError> {
-    v.get(key).filter(|x| !x.is_null()).map(|x| serde_json::from_value(x.clone())).transpose().map_err(|e| CmdError::Params(format!("`{key}`: {e}")))
+    v.get(key)
+        .filter(|x| !x.is_null())
+        .map(|x| serde_json::from_value(x.clone()))
+        .transpose()
+        .map_err(|e| CmdError::Params(format!("`{key}`: {e}")))
 }
 
 /// `base` with the properties of `v[key]` over it: a key given replaces that property and a `null` takes it off, so a dialog
 /// sends only what it changed and the properties it does not know (numbering, bidi, text effects) stay.
-fn merged<T: Serialize + DeserializeOwned>(base: &T, v: &Value, key: &str) -> Result<Option<T>, CmdError> {
-    let Some(patch) = v.get(key).filter(|x| !x.is_null()) else { return Ok(None) };
-    let Some(patch) = patch.as_object() else { return Err(CmdError::Params(format!("`{key}` must be an object"))) };
+fn merged<T: Serialize + DeserializeOwned>(
+    base: &T,
+    v: &Value,
+    key: &str,
+) -> Result<Option<T>, CmdError> {
+    let Some(patch) = v.get(key).filter(|x| !x.is_null()) else {
+        return Ok(None);
+    };
+    let Some(patch) = patch.as_object() else {
+        return Err(CmdError::Params(format!("`{key}` must be an object")));
+    };
     let mut out = serde_json::to_value(base).map_err(|e| CmdError::Failed(e.to_string()))?;
-    let o = out.as_object_mut().ok_or_else(|| CmdError::Failed(format!("`{key}` is not an object")))?;
+    let o = out
+        .as_object_mut()
+        .ok_or_else(|| CmdError::Failed(format!("`{key}` is not an object")))?;
     for (k, x) in patch {
         if x.is_null() {
             o.remove(k);
@@ -66,24 +80,39 @@ fn merged<T: Serialize + DeserializeOwned>(base: &T, v: &Value, key: &str) -> Re
             o.insert(k.clone(), x.clone());
         }
     }
-    serde_json::from_value(out).map(Some).map_err(|e| CmdError::Params(format!("`{key}`: {e}")))
+    serde_json::from_value(out)
+        .map(Some)
+        .map_err(|e| CmdError::Params(format!("`{key}`: {e}")))
 }
 
 /// The id of style `name` (name or id), or an error naming it.
 fn id_of(s: &Session, name: &str) -> Result<String, CmdError> {
-    s.doc.styles.find(name).map(|x| x.id.clone()).ok_or_else(|| CmdError::Params(format!("no style `{name}`")))
+    s.doc
+        .styles
+        .find(name)
+        .map(|x| x.id.clone())
+        .ok_or_else(|| CmdError::Params(format!("no style `{name}`")))
 }
 
 /// A `null` or a style reference for `key`: Some(None) clears it, Some(Some(id)) sets it, None leaves it. `own` is the style
 /// being defined, which a new style's Style for following paragraph names before the sheet holds it.
-fn reference(s: &Session, v: &Value, key: &str, own: &Style) -> Result<Option<Option<String>>, CmdError> {
+fn reference(
+    s: &Session,
+    v: &Value,
+    key: &str,
+    own: &Style,
+) -> Result<Option<Option<String>>, CmdError> {
     match v.get(key) {
         None => Ok(None),
         Some(Value::Null) => Ok(Some(None)),
         Some(Value::String(n)) if n.trim().is_empty() => Ok(Some(None)),
-        Some(Value::String(n)) if *n == own.id || n.eq_ignore_ascii_case(&own.name) => Ok(Some(Some(own.id.clone()))),
+        Some(Value::String(n)) if *n == own.id || n.eq_ignore_ascii_case(&own.name) => {
+            Ok(Some(Some(own.id.clone())))
+        }
         Some(Value::String(n)) => id_of(s, n).map(|id| Some(Some(id))),
-        Some(_) => Err(CmdError::Params(format!("`{key}` must be a style name, id or null"))),
+        Some(_) => Err(CmdError::Params(format!(
+            "`{key}` must be a style name, id or null"
+        ))),
     }
 }
 
@@ -95,29 +124,68 @@ fn reference(s: &Session, v: &Value, key: &str, own: &Style) -> Result<Option<Op
 /// One undo step. → {id}.
 pub(super) fn define(s: &mut Session, v: &Value) -> CmdResult {
     let want = p::str(v, "style").map(str::trim).filter(|x| !x.is_empty());
-    let name = p::str(v, "name").map(str::trim).filter(|x| !x.is_empty()).map(str::to_string);
+    let name = p::str(v, "name")
+        .map(str::trim)
+        .filter(|x| !x.is_empty())
+        .map(str::to_string);
     if name.as_ref().is_some_and(|n| n.chars().count() > MAX_NAME) {
-        return Err(CmdError::Params(format!("a style name has at most {MAX_NAME} characters")));
+        return Err(CmdError::Params(format!(
+            "a style name has at most {MAX_NAME} characters"
+        )));
+    }
+    // Modify Style on a latent built-in style (TOC 2 before the document has a table of contents) starts from Word's own
+    // definition, which the document takes first, as applying the style would.
+    if let Some(w) = want
+        && s.doc.styles.find(w).is_none()
+        && super::style_get::latent_def(w).is_some()
+    {
+        super::style_get::ensure_style(s, w)?;
     }
     let existing = want.and_then(|w| s.doc.styles.find(w)).cloned();
     let mut st = match existing {
         Some(st) => st,
         None => {
-            let name = name.clone().ok_or_else(|| CmdError::Params("a new style needs `name`".into()))?;
-            let id = want.filter(|w| s.doc.styles.get(w).is_none()).map_or_else(|| s.doc.styles.new_id(&name), str::to_string);
-            Style { id, name: name.clone(), kind: StyleKind::Paragraph, quick: true, priority: Some(99), ..Style::default() }
+            let name = name
+                .clone()
+                .ok_or_else(|| CmdError::Params("a new style needs `name`".into()))?;
+            let id = want
+                .filter(|w| s.doc.styles.get(w).is_none())
+                .map_or_else(|| s.doc.styles.new_id(&name), str::to_string);
+            Style {
+                id,
+                name: name.clone(),
+                kind: StyleKind::Paragraph,
+                quick: true,
+                priority: Some(99),
+                ..Style::default()
+            }
         }
     };
     if let Some(n) = &name {
         // A built-in style's Rename box shows "Heading 1,Chapter": its own name, then the aliases after the commas.
-        let parts: Vec<&str> = if st.builtin { n.split(',').map(str::trim).filter(|x| !x.is_empty()).collect() } else { vec![n.as_str()] };
-        if let Some(taken) = parts.iter().find(|x| s.doc.styles.find(x).is_some_and(|o| o.id != st.id)) {
-            return Err(CmdError::Failed(format!("a style named `{taken}` already exists")));
+        let parts: Vec<&str> = if st.builtin {
+            n.split(',')
+                .map(str::trim)
+                .filter(|x| !x.is_empty())
+                .collect()
+        } else {
+            vec![n.as_str()]
+        };
+        if let Some(taken) = parts
+            .iter()
+            .find(|x| s.doc.styles.find(x).is_some_and(|o| o.id != st.id))
+        {
+            return Err(CmdError::Failed(format!(
+                "a style named `{taken}` already exists"
+            )));
         }
         if !st.builtin {
             st.name.clone_from(n);
         } else {
-            let aliases: Vec<&str> = parts.into_iter().filter(|x| !x.eq_ignore_ascii_case(&st.name)).collect();
+            let aliases: Vec<&str> = parts
+                .into_iter()
+                .filter(|x| !x.eq_ignore_ascii_case(&st.name))
+                .collect();
             st.aliases = (!aliases.is_empty()).then(|| aliases.join(","));
         }
     }
@@ -135,7 +203,10 @@ pub(super) fn define(s: &mut Session, v: &Value) -> CmdResult {
         }
     };
     if let Some(base) = reference(s, v, "basedOn", &st)? {
-        if base.as_deref().is_some_and(|b| b == st.id || s.doc.styles.chain(b).iter().any(|x| x.id == st.id)) {
+        if base
+            .as_deref()
+            .is_some_and(|b| b == st.id || s.doc.styles.chain(b).iter().any(|x| x.id == st.id))
+        {
             return Err(CmdError::Failed("a style cannot be based on itself".into()));
         }
         st.based_on = base;
@@ -164,7 +235,13 @@ pub(super) fn define(s: &mut Session, v: &Value) -> CmdResult {
     }
     match v.get("priority") {
         Some(Value::Null) => st.priority = None,
-        Some(x) => st.priority = Some(x.as_u64().ok_or_else(|| CmdError::Params("`priority` must be 0 to 99".into()))?.min(99) as u32),
+        Some(x) => {
+            st.priority = Some(
+                x.as_u64()
+                    .ok_or_else(|| CmdError::Params("`priority` must be 0 to 99".into()))?
+                    .min(99) as u32,
+            )
+        }
         None => {}
     }
     if st.kind == StyleKind::Character {
@@ -172,7 +249,15 @@ pub(super) fn define(s: &mut Session, v: &Value) -> CmdResult {
         st.para = ParaProps::default();
     }
     // The character half of a linked style carries its character formatting, as Word's "<name> Char" does.
-    let half = if linked { Some(st.linked.clone().unwrap_or_else(|| s.doc.styles.new_id(&format!("{}Char", st.id)))) } else { None };
+    let half = if linked {
+        Some(
+            st.linked
+                .clone()
+                .unwrap_or_else(|| s.doc.styles.new_id(&format!("{}Char", st.id))),
+        )
+    } else {
+        None
+    };
     if st.kind == StyleKind::Paragraph && !linked {
         st.linked = None;
     }
@@ -184,7 +269,11 @@ pub(super) fn define(s: &mut Session, v: &Value) -> CmdResult {
             id: h.clone(),
             name: format!("{} Char", st.name),
             kind: StyleKind::Character,
-            based_on: s.doc.styles.get("DefaultParagraphFont").map(|_| "DefaultParagraphFont".to_string()),
+            based_on: s
+                .doc
+                .styles
+                .get("DefaultParagraphFont")
+                .map(|_| "DefaultParagraphFont".to_string()),
             priority: st.priority,
             ..Style::default()
         });
@@ -211,7 +300,11 @@ pub(super) fn set_defaults(s: &mut Session, v: &Value) -> CmdResult {
         sh.default_chr.overlay(&CharProps { style: None, ..c });
     }
     if let Some(pp) = para {
-        sh.default_para.overlay(&ParaProps { style: None, numbering: None, ..pp });
+        sh.default_para.overlay(&ParaProps {
+            style: None,
+            numbering: None,
+            ..pp
+        });
         sh.default_para_present = true;
     }
     let out = json!({"chr": sh.default_chr, "para": sh.default_para});
@@ -228,7 +321,8 @@ pub(super) fn usage(s: &Session) -> Value {
         for b in bl.iter().filter(|_| depth <= 16) {
             match &**b {
                 Block::Para(para) => {
-                    *out.entry(para.props.style.as_deref().unwrap_or("Normal")).or_default() += 1;
+                    *out.entry(para.props.style.as_deref().unwrap_or("Normal"))
+                        .or_default() += 1;
                     let mut last: Option<&str> = None;
                     for r in &para.runs {
                         let cs = r.props.style.as_deref();
@@ -268,7 +362,12 @@ mod tests {
     fn reads_the_whole_sheet() {
         let mut s = session();
         let all = s.run("styles.get", &json!({})).unwrap();
-        let h1 = all["styles"].as_array().unwrap().iter().find(|x| x["id"] == json!("Heading1")).unwrap();
+        let h1 = all["styles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["id"] == json!("Heading1"))
+            .unwrap();
         assert_eq!(h1["type"], json!("linked"));
         assert_eq!(h1["chr"]["size"], json!(20.0));
         assert!(all["defaults"]["chr"].is_object(), "{all}");
@@ -285,19 +384,58 @@ mod tests {
             .unwrap();
         let id = r["id"].as_str().unwrap().to_string();
         let st = s.doc.styles.get(&id).unwrap().clone();
-        assert_eq!(st.next.as_deref(), Some(id.as_str()), "a new style can be its own following style");
-        let half = st.linked.clone().expect("a linked style has a character half");
+        assert_eq!(
+            st.next.as_deref(),
+            Some(id.as_str()),
+            "a new style can be its own following style"
+        );
+        let half = st
+            .linked
+            .clone()
+            .expect("a linked style has a character half");
         assert_eq!(s.doc.styles.get(&half).unwrap().chr.bold, Some(true));
         assert_eq!(st.priority, Some(99));
-        s.run("styles.define", &json!({"style": "Note", "chr": {"bold": null}, "priority": 5, "quick": false})).unwrap();
+        s.run(
+            "styles.define",
+            &json!({"style": "Note", "chr": {"bold": null}, "priority": 5, "quick": false}),
+        )
+        .unwrap();
         let st = s.doc.styles.get(&id).unwrap();
-        assert_eq!((st.chr.bold, st.chr.size, st.priority, st.quick), (None, Some(9.0), Some(5), false));
-        s.run("styles.define", &json!({"style": "Note", "basedOn": "Heading 1"})).unwrap();
-        assert!(s.run("styles.define", &json!({"style": "Note", "basedOn": "Note"})).is_err());
-        assert!(s.run("styles.define", &json!({"style": "Normal", "basedOn": "Note"})).is_err(), "a loop through the chain");
-        assert!(s.run("styles.define", &json!({"name": "Heading 1"})).is_err(), "a taken name");
+        assert_eq!(
+            (st.chr.bold, st.chr.size, st.priority, st.quick),
+            (None, Some(9.0), Some(5), false)
+        );
+        s.run(
+            "styles.define",
+            &json!({"style": "Note", "basedOn": "Heading 1"}),
+        )
+        .unwrap();
+        assert!(
+            s.run(
+                "styles.define",
+                &json!({"style": "Note", "basedOn": "Note"})
+            )
+            .is_err()
+        );
+        assert!(
+            s.run(
+                "styles.define",
+                &json!({"style": "Normal", "basedOn": "Note"})
+            )
+            .is_err(),
+            "a loop through the chain"
+        );
+        assert!(
+            s.run("styles.define", &json!({"name": "Heading 1"}))
+                .is_err(),
+            "a taken name"
+        );
         s.run("edit.undo", &json!({})).unwrap();
-        assert_eq!(s.doc.styles.get(&id).unwrap().based_on.as_deref(), Some("Normal"), "one undo step per define");
+        assert_eq!(
+            s.doc.styles.get(&id).unwrap().based_on.as_deref(),
+            Some("Normal"),
+            "one undo step per define"
+        );
     }
 
     /// Modify Style OK sends only what changed, so a numbered, right-to-left heading keeps its numbering and bidi; a built-in
@@ -310,26 +448,94 @@ mod tests {
         h1.para.bidi = Some(true);
         s.run("styles.define", &json!({"style": "Heading1", "name": "Heading 1", "chr": {"italic": true}, "para": {"spaceAfter": 4}})).unwrap();
         let h1 = s.doc.styles.get("Heading1").unwrap();
-        assert_eq!((h1.para.numbering.map(|n| n.num), h1.para.bidi, h1.chr.italic), (Some(1), Some(true), Some(true)));
-        assert_eq!((h1.name.as_str(), h1.aliases.as_deref()), ("Heading 1", None));
-        s.run("styles.define", &json!({"style": "Heading1", "name": "Chapter"})).unwrap();
+        assert_eq!(
+            (
+                h1.para.numbering.map(|n| n.num),
+                h1.para.bidi,
+                h1.chr.italic
+            ),
+            (Some(1), Some(true), Some(true))
+        );
+        assert_eq!(
+            (h1.name.as_str(), h1.aliases.as_deref()),
+            ("Heading 1", None)
+        );
+        s.run(
+            "styles.define",
+            &json!({"style": "Heading1", "name": "Chapter"}),
+        )
+        .unwrap();
         let h1 = s.doc.styles.get("Heading1").unwrap();
-        assert_eq!((h1.name.as_str(), h1.aliases.as_deref()), ("Heading 1", Some("Chapter")), "a built-in style keeps its name");
-        s.run("styles.define", &json!({"style": "Heading1", "hidden": true, "unhideWhenUsed": false})).unwrap();
+        assert_eq!(
+            (h1.name.as_str(), h1.aliases.as_deref()),
+            ("Heading 1", Some("Chapter")),
+            "a built-in style keeps its name"
+        );
+        s.run(
+            "styles.define",
+            &json!({"style": "Heading1", "hidden": true, "unhideWhenUsed": false}),
+        )
+        .unwrap();
         let all = s.run("styles.get", &json!({})).unwrap();
-        let h1 = all["styles"].as_array().unwrap().iter().find(|x| x["id"] == json!("Heading1")).unwrap().clone();
-        assert_eq!((h1["hidden"].clone(), h1["unhideWhenUsed"].clone(), h1["aliases"].clone()), (json!(true), json!(false), json!("Chapter")));
+        let h1 = all["styles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["id"] == json!("Heading1"))
+            .unwrap()
+            .clone();
+        assert_eq!(
+            (
+                h1["hidden"].clone(),
+                h1["unhideWhenUsed"].clone(),
+                h1["aliases"].clone()
+            ),
+            (json!(true), json!(false), json!("Chapter"))
+        );
         // Both survive a .docx round trip (`w:aliases`, `w:semiHidden` without `w:unhideWhenUsed`).
-        let back = crate::io::open_bytes("t.docx", &crate::io::save_bytes("t.docx", &s.doc).unwrap()).unwrap();
+        let back =
+            crate::io::open_bytes("t.docx", &crate::io::save_bytes("t.docx", &s.doc).unwrap())
+                .unwrap();
         let h1 = back.styles.get("Heading1").unwrap();
-        assert_eq!((h1.name.as_str(), h1.aliases.as_deref(), h1.hidden, h1.hidden_always), ("Heading 1", Some("Chapter"), true, true));
+        assert_eq!(
+            (
+                h1.name.as_str(),
+                h1.aliases.as_deref(),
+                h1.hidden,
+                h1.hidden_always
+            ),
+            ("Heading 1", Some("Chapter"), true, true)
+        );
         // An alias is a name in use, and Rename reads the box as "<name>,<aliases>": the built-in name alone clears them.
-        assert!(s.run("styles.define", &json!({"name": "chapter"})).is_err(), "a new style cannot take an alias");
-        assert_eq!(s.doc.styles.find("Chapter").map(|x| x.id.as_str()), Some("Heading1"));
-        s.run("styles.define", &json!({"style": "Heading1", "name": "Heading 1,Chapter,Part"})).unwrap();
-        assert_eq!(s.doc.styles.get("Heading1").unwrap().aliases.as_deref(), Some("Chapter,Part"));
-        assert!(s.run("styles.define", &json!({"style": "Heading1", "name": "Heading 1,Normal"})).is_err());
-        s.run("styles.define", &json!({"style": "Heading1", "name": "Heading 1"})).unwrap();
+        assert!(
+            s.run("styles.define", &json!({"name": "chapter"})).is_err(),
+            "a new style cannot take an alias"
+        );
+        assert_eq!(
+            s.doc.styles.find("Chapter").map(|x| x.id.as_str()),
+            Some("Heading1")
+        );
+        s.run(
+            "styles.define",
+            &json!({"style": "Heading1", "name": "Heading 1,Chapter,Part"}),
+        )
+        .unwrap();
+        assert_eq!(
+            s.doc.styles.get("Heading1").unwrap().aliases.as_deref(),
+            Some("Chapter,Part")
+        );
+        assert!(
+            s.run(
+                "styles.define",
+                &json!({"style": "Heading1", "name": "Heading 1,Normal"})
+            )
+            .is_err()
+        );
+        s.run(
+            "styles.define",
+            &json!({"style": "Heading1", "name": "Heading 1"}),
+        )
+        .unwrap();
         assert_eq!(s.doc.styles.get("Heading1").unwrap().aliases, None);
     }
 
@@ -337,11 +543,19 @@ mod tests {
     #[test]
     fn sets_defaults_and_counts_usage() {
         let mut s = session();
-        s.run("styles.setDefaults", &json!({"chr": {"font": "Georgia", "size": 13}, "para": {"spaceAfter": 6}})).unwrap();
+        s.run(
+            "styles.setDefaults",
+            &json!({"chr": {"font": "Georgia", "size": 13}, "para": {"spaceAfter": 6}}),
+        )
+        .unwrap();
         assert_eq!(s.doc.styles.default_chr.font.as_deref(), Some("Georgia"));
         assert_eq!(s.doc.styles.default_para.space_after, Some(6.0));
         s.run("para.style", &json!({"style": "Heading1"})).unwrap();
         let u = s.run("styles.usage", &json!({})).unwrap();
-        assert_eq!((u["Heading1"].clone(), u["Normal"].clone()), (json!(1), json!(2)), "{u}");
+        assert_eq!(
+            (u["Heading1"].clone(), u["Normal"].clone()),
+            (json!(1), json!(2)),
+            "{u}"
+        );
     }
 }

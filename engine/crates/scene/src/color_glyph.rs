@@ -7,13 +7,15 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use vello_cpu::kurbo::{self, Affine, Point, Rect, Shape};
-use vello_cpu::peniko;
-use vello_cpu::{Pixmap, RenderContext};
+use crate::Canvas;
 use image::ImageDecoder;
 use ew_fonts::FontFace;
-use ew_fonts::color::{BitmapBytes, ColorGlyph, ColorOp, ColorPaint, CompositeMode, Extend, GlyphColor, Stop};
+use ew_fonts::color::{
+    BitmapBytes, ColorGlyph, ColorOp, ColorPaint, CompositeMode, Extend, GlyphColor, Stop,
+};
 use ew_geom::picture;
+use vello_cpu::kurbo::{self, Affine, Point, Rect, Shape};
+use vello_cpu::{Pixmap, peniko};
 
 /// A colour glyph ready to draw: COLR ops, or a decoded bitmap and where it goes (font units, y
 /// down from the pen position).
@@ -26,7 +28,9 @@ impl Drawable {
     fn bytes(&self) -> usize {
         match self {
             Drawable::Layers(ops) => ew_fonts::color::ops_bytes(ops),
-            Drawable::Bitmap { pixmap, .. } => pixmap.width() as usize * pixmap.height() as usize * 4,
+            Drawable::Bitmap { pixmap, .. } => {
+                pixmap.width() as usize * pixmap.height() as usize * 4
+            }
         }
     }
 }
@@ -51,14 +55,23 @@ fn cache() -> &'static Mutex<Cache> {
 /// The strike size asked for at `ppem` device pixels per em: the next power of two, so zooming
 /// doesn't decode a bitmap per zoom step, and a strike at least as big as needed is preferred.
 fn ppem_bucket(ppem: f64) -> u32 {
-    let p = if ppem.is_finite() { ppem.clamp(1.0, 4096.0) } else { 64.0 };
+    let p = if ppem.is_finite() {
+        ppem.clamp(1.0, 4096.0)
+    } else {
+        64.0
+    };
     (p.ceil() as u32).next_power_of_two()
 }
 
 /// Glyph `gid` of `face` in colour at about `ppem` device pixels per em, None when it has no colour
 /// data (draw its outline). `cached` keeps the result in the shared cache (keyed by face id); a face
 /// read just for a preview passes false so nothing outlives it.
-pub(crate) fn drawable(face: &FontFace, gid: u32, ppem: f64, cached: bool) -> Option<Arc<Drawable>> {
+pub(crate) fn drawable(
+    face: &FontFace,
+    gid: u32,
+    ppem: f64,
+    cached: bool,
+) -> Option<Arc<Drawable>> {
     let bucket = ppem_bucket(ppem);
     if !cached {
         return build(face, gid, bucket).map(Arc::new);
@@ -89,7 +102,10 @@ fn build(face: &FontFace, gid: u32, ppem: u32) -> Option<Drawable> {
                 BitmapBytes::Png(png) => decode_png(png, b.width, b.height)?,
                 BitmapBytes::Bgra(bgra) => bgra_pixmap(bgra, b.width, b.height)?,
             };
-            Some(Drawable::Bitmap { pixmap: Arc::new(pixmap), rect: b.rect })
+            Some(Drawable::Bitmap {
+                pixmap: Arc::new(pixmap),
+                rect: b.rect,
+            })
         }
     }
 }
@@ -105,10 +121,16 @@ fn decode_png(png: &[u8], w: u32, h: u32) -> Option<Pixmap> {
         return None;
     }
     let fits = |(iw, ih): (u32, u32)| iw > 0 && ih > 0 && iw <= w && ih <= h;
-    if !fits(picture::decoder(png, Some(image::ImageFormat::Png), glyph_png_limits(w, h)).ok()?.dimensions()) {
+    if !fits(
+        picture::decoder(png, Some(image::ImageFormat::Png), glyph_png_limits(w, h))
+            .ok()?
+            .dimensions(),
+    ) {
         return None;
     }
-    let img = picture::read(png, Some(image::ImageFormat::Png), glyph_png_limits(w, h)).ok()?.to_rgba8();
+    let img = picture::read(png, Some(image::ImageFormat::Png), glyph_png_limits(w, h))
+        .ok()?
+        .to_rgba8();
     let (iw, ih) = img.dimensions();
     if !fits((iw, ih)) {
         return None;
@@ -123,7 +145,12 @@ fn glyph_png_limits(w: u32, h: u32) -> image::Limits {
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(w);
     limits.max_image_height = Some(h);
-    limits.max_alloc = Some(u64::from(w).saturating_mul(u64::from(h)).saturating_mul(8).saturating_add(64 * 1024));
+    limits.max_alloc = Some(
+        u64::from(w)
+            .saturating_mul(u64::from(h))
+            .saturating_mul(8)
+            .saturating_add(64 * 1024),
+    );
     limits
 }
 
@@ -139,18 +166,34 @@ fn bgra_pixmap(bgra: &[u8], w: u32, h: u32) -> Option<Pixmap> {
         .0
         .iter()
         // Premultiplied channels can't exceed alpha; clamp in case the font says otherwise.
-        .map(|p| vello_cpu::color::PremulRgba8 { r: p[2].min(p[3]), g: p[1].min(p[3]), b: p[0].min(p[3]), a: p[3] })
+        .map(|p| vello_cpu::color::PremulRgba8 {
+            r: p[2].min(p[3]),
+            g: p[1].min(p[3]),
+            b: p[0].min(p[3]),
+            a: p[3],
+        })
         .collect();
     Some(Pixmap::from_parts(data, w as u16, h as u16))
 }
 
 /// Draw a colour glyph. `at` maps font units (y down, pen at the origin) to device pixels; `fg` is
 /// the run's text colour for the font's "text colour" entries; `alpha` fades the whole glyph.
-pub(crate) fn draw(ctx: &mut RenderContext, d: &Drawable, at: Affine, upem: f64, fg: peniko::Color, alpha: f32) {
+pub(crate) fn draw(
+    ctx: &mut dyn Canvas,
+    d: &Drawable,
+    at: Affine,
+    upem: f64,
+    fg: peniko::Color,
+    alpha: f32,
+) {
     if !usable(at) {
         return;
     }
-    let alpha = if alpha.is_finite() { alpha.clamp(0.0, 1.0) } else { 1.0 };
+    let alpha = if alpha.is_finite() {
+        alpha.clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
     let faded = alpha < 1.0;
     if faded {
         ctx.push_opacity_layer(alpha);
@@ -159,11 +202,19 @@ pub(crate) fn draw(ctx: &mut RenderContext, d: &Drawable, at: Affine, upem: f64,
         Drawable::Bitmap { pixmap, rect } => {
             let (pw, ph) = (pixmap.width().max(1) as f64, pixmap.height().max(1) as f64);
             ctx.set_transform(at);
-            ctx.set_paint(vello_cpu::Image {
-                image: vello_cpu::ImageSource::Pixmap(pixmap.clone()),
-                sampler: peniko::ImageSampler::default().with_quality(peniko::ImageQuality::Medium),
-            });
-            ctx.set_paint_transform(Affine::translate((rect.x0, rect.y0)) * Affine::scale_non_uniform(rect.width() / pw, rect.height() / ph));
+            let image = ctx.image_source(pixmap);
+            ctx.set_paint(
+                vello_cpu::Image {
+                    image,
+                    sampler: peniko::ImageSampler::default()
+                        .with_quality(peniko::ImageQuality::Medium),
+                }
+                .into(),
+            );
+            ctx.set_paint_transform(
+                Affine::translate((rect.x0, rect.y0))
+                    * Affine::scale_non_uniform(rect.width() / pw, rect.height() / ph),
+            );
             ctx.fill_rect(rect);
             ctx.reset_paint_transform();
         }
@@ -176,8 +227,12 @@ pub(crate) fn draw(ctx: &mut RenderContext, d: &Drawable, at: Affine, upem: f64,
 
 /// Play COLR ops (font units, y up) under `root`. Fills cover a generous box around the em square,
 /// clipped by the glyph's clips. Layers left open by a malformed list are closed at the end.
-fn draw_ops(ctx: &mut RenderContext, ops: &[ColorOp], root: Affine, upem: f64, fg: peniko::Color) {
-    let upem = if upem.is_finite() && upem > 0.0 { upem } else { 1000.0 };
+fn draw_ops(ctx: &mut dyn Canvas, ops: &[ColorOp], root: Affine, upem: f64, fg: peniko::Color) {
+    let upem = if upem.is_finite() && upem > 0.0 {
+        upem
+    } else {
+        1000.0
+    };
     let area = Rect::new(-upem, -upem, upem * 2.0, upem * 2.0);
     let mut transforms = vec![root];
     let mut open = 0usize;
@@ -203,7 +258,7 @@ fn draw_ops(ctx: &mut RenderContext, ops: &[ColorOp], root: Affine, upem: f64, f
                 open += 1;
             }
             ColorOp::PushLayer(mode) => {
-                ctx.push_blend_layer(blend_mode(*mode));
+                ctx.push_layer(None, Some(blend_mode(*mode)), None);
                 open += 1;
             }
             ColorOp::PopClip | ColorOp::PopLayer => {
@@ -221,34 +276,64 @@ fn draw_ops(ctx: &mut RenderContext, ops: &[ColorOp], root: Affine, upem: f64, f
 }
 
 /// Fill `area` (in root space) with `paint` defined in `cur` space.
-fn fill(ctx: &mut RenderContext, paint: &ColorPaint, cur: Affine, root: Affine, area: Rect, fg: peniko::Color) {
+fn fill(
+    ctx: &mut dyn Canvas,
+    paint: &ColorPaint,
+    cur: Affine,
+    root: Affine,
+    area: Rect,
+    fg: peniko::Color,
+) {
     if !usable(cur) {
         return;
     }
     let region = (cur.inverse() * root) * area.to_path(0.1);
-    let solid = |ctx: &mut RenderContext, c: GlyphColor| {
+    let solid = |ctx: &mut dyn Canvas, c: GlyphColor| {
         ctx.set_transform(cur);
-        ctx.set_paint(resolve(c, fg));
+        ctx.set_paint(resolve(c, fg).into());
         ctx.fill_path(&region);
     };
     let (gradient, stops, extend, transform) = match paint {
         ColorPaint::Solid(c) => return solid(ctx, *c),
-        ColorPaint::Linear { p0, p1, stops, extend } => {
+        ColorPaint::Linear {
+            p0,
+            p1,
+            stops,
+            extend,
+        } => {
             if !finite(&[p0.x, p0.y, p1.x, p1.y]) {
                 return;
             }
             (peniko::Gradient::new_linear(*p0, *p1), stops, extend, cur)
         }
-        ColorPaint::Radial { c0, r0, c1, r1, stops, extend } => {
+        ColorPaint::Radial {
+            c0,
+            r0,
+            c1,
+            r1,
+            stops,
+            extend,
+        } => {
             if !finite(&[c0.x, c0.y, c1.x, c1.y, *r0 as f64, *r1 as f64]) || *r1 <= 0.0 {
                 if let Some(s) = stops.last() {
                     solid(ctx, s.color);
                 }
                 return;
             }
-            (peniko::Gradient::new_two_point_radial(*c0, r0.max(0.0), *c1, *r1), stops, extend, cur)
+            (
+                peniko::Gradient::new_two_point_radial(*c0, r0.max(0.0), *c1, *r1),
+                stops,
+                extend,
+                cur,
+            )
         }
-        ColorPaint::Sweep { c0, start_angle, end_angle, stops, extend } => {
+        ColorPaint::Sweep {
+            c0,
+            start_angle,
+            end_angle,
+            stops,
+            extend,
+        } => {
             if !finite(&[c0.x, c0.y, *start_angle as f64, *end_angle as f64]) {
                 return;
             }
@@ -262,7 +347,11 @@ fn fill(ctx: &mut RenderContext, paint: &ColorPaint, cur: Affine, root: Affine, 
             }
             // Peniko sweeps clockwise in y-down space; COLR's (as skrifa reports them) are in this
             // y-up space, so sweep in a flipped frame.
-            let g = peniko::Gradient::new_sweep(Point::new(c0.x, -c0.y), start_angle.to_radians(), end.to_radians());
+            let g = peniko::Gradient::new_sweep(
+                Point::new(c0.x, -c0.y),
+                start_angle.to_radians(),
+                end.to_radians(),
+            );
             (g, stops, extend, cur * Affine::FLIP_Y)
         }
     };
@@ -270,10 +359,15 @@ fn fill(ctx: &mut RenderContext, paint: &ColorPaint, cur: Affine, root: Affine, 
         [] => {}
         [only] => solid(ctx, only.color),
         _ => {
-            let stops: Vec<peniko::ColorStop> = stops.iter().map(|s: &Stop| (s.offset.clamp(-1e6, 1e6), resolve(s.color, fg)).into()).collect();
-            let g = gradient.with_stops(stops.as_slice()).with_extend(peniko_extend(*extend));
+            let stops: Vec<peniko::ColorStop> = stops
+                .iter()
+                .map(|s: &Stop| (s.offset.clamp(-1e6, 1e6), resolve(s.color, fg)).into())
+                .collect();
+            let g = gradient
+                .with_stops(stops.as_slice())
+                .with_extend(peniko_extend(*extend));
             ctx.set_transform(transform);
-            ctx.set_paint(g);
+            ctx.set_paint(g.into());
             let region = transform.inverse() * root * area.to_path(0.1);
             ctx.fill_path(&region);
         }
@@ -292,7 +386,11 @@ fn finite(v: &[f64]) -> bool {
 fn resolve(c: GlyphColor, fg: peniko::Color) -> peniko::Color {
     match c {
         GlyphColor::Rgba([r, g, b, a]) => peniko::Color::from_rgba8(r, g, b, a),
-        GlyphColor::Foreground(a) => fg.multiply_alpha(if a.is_finite() { a.clamp(0.0, 1.0) } else { 1.0 }),
+        GlyphColor::Foreground(a) => fg.multiply_alpha(if a.is_finite() {
+            a.clamp(0.0, 1.0)
+        } else {
+            1.0
+        }),
     }
 }
 
@@ -343,6 +441,7 @@ fn blend_mode(m: CompositeMode) -> peniko::BlendMode {
 mod tests {
     use super::*;
     use ew_fonts::color::{GlyphColor, Stop};
+    use vello_cpu::RenderContext;
 
     fn render(ops: &[ColorOp]) -> crate::Rendered {
         let mut ctx = RenderContext::new(40, 40);
@@ -350,13 +449,24 @@ mod tests {
         ctx.fill_rect(&Rect::new(0.0, 0.0, 40.0, 40.0));
         let d = Drawable::Layers(ops.to_vec());
         // 1000 upem → 20 px, pen at (10, 30).
-        draw(&mut ctx, &d, Affine::translate((10.0, 30.0)) * Affine::scale(0.02), 1000.0, peniko::Color::from_rgba8(0, 128, 0, 255), 1.0);
+        draw(
+            &mut ctx,
+            &d,
+            Affine::translate((10.0, 30.0)) * Affine::scale(0.02),
+            1000.0,
+            peniko::Color::from_rgba8(0, 128, 0, 255),
+            1.0,
+        );
         ctx.flush();
         let mut pixels = vec![0u8; 40 * 40 * 4];
         if let Some(pm) = vello_cpu::PixmapMut::new(40, 40, &mut pixels) {
             ctx.render(pm, &mut vello_cpu::Resources::new());
         }
-        crate::Rendered { width: 40, height: 40, pixels }
+        crate::Rendered {
+            width: 40,
+            height: 40,
+            pixels,
+        }
     }
 
     fn square() -> kurbo::BezPath {
@@ -368,20 +478,49 @@ mod tests {
     #[test]
     fn colr_ops_fill_the_clip_in_palette_colours() {
         let red = GlyphColor::Rgba([255, 0, 0, 255]);
-        let img = render(&[ColorOp::PushClip(square()), ColorOp::Fill(ColorPaint::Solid(red)), ColorOp::PopClip]);
+        let img = render(&[
+            ColorOp::PushClip(square()),
+            ColorOp::Fill(ColorPaint::Solid(red)),
+            ColorOp::PopClip,
+        ]);
         assert_eq!(img.pixel(20, 20), [255, 0, 0, 255], "inside the em box");
-        assert_eq!(img.pixel(20, 35), [255, 255, 255, 255], "below the baseline");
+        assert_eq!(
+            img.pixel(20, 35),
+            [255, 255, 255, 255],
+            "below the baseline"
+        );
         assert_eq!(img.pixel(5, 20), [255, 255, 255, 255], "left of the pen");
-        let img = render(&[ColorOp::PushClip(square()), ColorOp::Fill(ColorPaint::Solid(GlyphColor::Foreground(1.0))), ColorOp::PopClip]);
+        let img = render(&[
+            ColorOp::PushClip(square()),
+            ColorOp::Fill(ColorPaint::Solid(GlyphColor::Foreground(1.0))),
+            ColorOp::PopClip,
+        ]);
         assert_eq!(img.pixel(20, 20), [0, 128, 0, 255]);
     }
 
     #[test]
     fn colr_gradients_paint_and_hostile_ops_never_panic() {
-        let stops =
-            vec![Stop { offset: 0.0, color: GlyphColor::Rgba([255, 0, 0, 255]) }, Stop { offset: 1.0, color: GlyphColor::Rgba([0, 0, 255, 255]) }];
-        let linear = ColorPaint::Linear { p0: Point::new(0.0, 0.0), p1: Point::new(1000.0, 0.0), stops: stops.clone(), extend: Extend::Pad };
-        let img = render(&[ColorOp::PushClip(square()), ColorOp::Fill(linear), ColorOp::PopClip]);
+        let stops = vec![
+            Stop {
+                offset: 0.0,
+                color: GlyphColor::Rgba([255, 0, 0, 255]),
+            },
+            Stop {
+                offset: 1.0,
+                color: GlyphColor::Rgba([0, 0, 255, 255]),
+            },
+        ];
+        let linear = ColorPaint::Linear {
+            p0: Point::new(0.0, 0.0),
+            p1: Point::new(1000.0, 0.0),
+            stops: stops.clone(),
+            extend: Extend::Pad,
+        };
+        let img = render(&[
+            ColorOp::PushClip(square()),
+            ColorOp::Fill(linear),
+            ColorOp::PopClip,
+        ]);
         let (l, r) = (img.pixel(11, 20), img.pixel(29, 20));
         assert!(l[0] > 200 && l[2] < 60, "red at the start: {l:?}");
         assert!(r[2] > 200 && r[0] < 60, "blue at the end: {r:?}");
@@ -393,12 +532,36 @@ mod tests {
             ColorOp::Fill(ColorPaint::Solid(GlyphColor::Foreground(f32::NAN))),
             ColorOp::PopTransform,
             ColorOp::PushTransform(Affine::new([f64::NAN; 6])),
-            ColorOp::Fill(ColorPaint::Radial { c0: c, r0: -5.0, c1: c, r1: f32::INFINITY, stops: stops.clone(), extend: Extend::Pad }),
+            ColorOp::Fill(ColorPaint::Radial {
+                c0: c,
+                r0: -5.0,
+                c1: c,
+                r1: f32::INFINITY,
+                stops: stops.clone(),
+                extend: Extend::Pad,
+            }),
             ColorOp::PopTransform,
             ColorOp::PushLayer(CompositeMode::Multiply),
-            ColorOp::Fill(ColorPaint::Sweep { c0: c, start_angle: 0.0, end_angle: 0.0, stops: stops.clone(), extend: Extend::Pad }),
-            ColorOp::Fill(ColorPaint::Sweep { c0: c, start_angle: 0.0, end_angle: 0.0, stops, extend: Extend::Repeat }),
-            ColorOp::Fill(ColorPaint::Linear { p0: c, p1: c, stops: vec![], extend: Extend::Pad }),
+            ColorOp::Fill(ColorPaint::Sweep {
+                c0: c,
+                start_angle: 0.0,
+                end_angle: 0.0,
+                stops: stops.clone(),
+                extend: Extend::Pad,
+            }),
+            ColorOp::Fill(ColorPaint::Sweep {
+                c0: c,
+                start_angle: 0.0,
+                end_angle: 0.0,
+                stops,
+                extend: Extend::Repeat,
+            }),
+            ColorOp::Fill(ColorPaint::Linear {
+                p0: c,
+                p1: c,
+                stops: vec![],
+                extend: Extend::Pad,
+            }),
             ColorOp::PushTransform(Affine::new([f64::NAN; 6])),
             ColorOp::PushClip(square()),
             ColorOp::Fill(ColorPaint::Solid(GlyphColor::Rgba([255, 0, 0, 255]))),
@@ -434,13 +597,29 @@ mod tests {
     /// smaller one is drawn (CBDT-only fonts have no outline to fall back to).
     #[test]
     fn bitmap_png_larger_than_its_claimed_size_is_refused() {
-        assert_eq!(decode_png(&png(4, 4), 4, 4).map(|p| (p.width(), p.height())), Some((4, 4)));
-        assert_eq!(decode_png(&png(2, 2), 4, 4).map(|p| (p.width(), p.height())), Some((2, 2)), "smaller than claimed");
-        assert!(decode_png(&png(8, 8), 4, 4).is_none(), "wider and taller than claimed");
+        assert_eq!(
+            decode_png(&png(4, 4), 4, 4).map(|p| (p.width(), p.height())),
+            Some((4, 4))
+        );
+        assert_eq!(
+            decode_png(&png(2, 2), 4, 4).map(|p| (p.width(), p.height())),
+            Some((2, 2)),
+            "smaller than claimed"
+        );
+        assert!(
+            decode_png(&png(8, 8), 4, 4).is_none(),
+            "wider and taller than claimed"
+        );
         assert!(decode_png(&png(8, 4), 4, 4).is_none(), "wider than claimed");
-        assert!(decode_png(&png(4, 8), 4, 4).is_none(), "taller than claimed");
+        assert!(
+            decode_png(&png(4, 8), 4, 4).is_none(),
+            "taller than claimed"
+        );
         let side = ew_fonts::color::MAX_BITMAP_SIDE;
-        assert!(decode_png(&png(4, 4), side + 1, 4).is_none(), "past the cap");
+        assert!(
+            decode_png(&png(4, 4), side + 1, 4).is_none(),
+            "past the cap"
+        );
     }
 
     /// A tiny bitmap glyph whose PNG carries a big ICC profile (it compresses to almost nothing):
@@ -452,13 +631,47 @@ mod tests {
         let mut out = vec![];
         let mut enc = image::codecs::png::PngEncoder::new(&mut out);
         image::ImageEncoder::set_icc_profile(&mut enc, vec![0u8; 4 << 20]).unwrap();
-        image::ImageEncoder::write_image(enc, &[200, 0, 0, 255], 1, 1, image::ExtendedColorType::Rgba8).unwrap();
-        assert!(out.len() < 64 * 1024, "the profile compresses: {} bytes", out.len());
+        image::ImageEncoder::write_image(
+            enc,
+            &[200, 0, 0, 255],
+            1,
+            1,
+            image::ExtendedColorType::Rgba8,
+        )
+        .unwrap();
+        assert!(
+            out.len() < 64 * 1024,
+            "the profile compresses: {} bytes",
+            out.len()
+        );
         let png_format = Some(image::ImageFormat::Png);
-        let profile = |limits| picture::decoder(&out, png_format, limits).unwrap().icc_profile().unwrap().map(|p| p.len());
-        assert_eq!(profile(image::Limits::default()), Some(4 << 20), "the default budget inflates the 4 MB profile");
-        assert_eq!(profile(glyph_png_limits(1, 1)), None, "the glyph budget stops it at the header");
-        assert_eq!(decode_png(&out, 1, 1).map(|p| (p.width(), p.height())), Some((1, 1)));
-        assert_eq!(picture::decoder(&png(4, 4), png_format, glyph_png_limits(4, 4)).ok().map(|d| d.dimensions()), Some((4, 4)), "a plain glyph reads");
+        let profile = |limits| {
+            picture::decoder(&out, png_format, limits)
+                .unwrap()
+                .icc_profile()
+                .unwrap()
+                .map(|p| p.len())
+        };
+        assert_eq!(
+            profile(image::Limits::default()),
+            Some(4 << 20),
+            "the default budget inflates the 4 MB profile"
+        );
+        assert_eq!(
+            profile(glyph_png_limits(1, 1)),
+            None,
+            "the glyph budget stops it at the header"
+        );
+        assert_eq!(
+            decode_png(&out, 1, 1).map(|p| (p.width(), p.height())),
+            Some((1, 1))
+        );
+        assert_eq!(
+            picture::decoder(&png(4, 4), png_format, glyph_png_limits(4, 4))
+                .ok()
+                .map(|d| d.dimensions()),
+            Some((4, 4)),
+            "a plain glyph reads"
+        );
     }
 }

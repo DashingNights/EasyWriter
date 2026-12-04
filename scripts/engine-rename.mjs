@@ -21,6 +21,7 @@ const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const CRATES = {
   geom: 'ew-geom', doc: 'ew-doc', fonts: 'ew-fonts', layout: 'ew-doc-layout', docx: 'ew-docx', docbin: 'ew-docbin',
   formats: 'ew-formats', render: 'ew-scene', pdf: 'ew-pdf', proof: 'ew-proof', engine: 'ew-doc-edit', metafile: 'ew-metafile',
+  shape: 'ew-shape', chart: 'ew-chart',
 };
 const lib = (pkg) => pkg.replaceAll('-', '_');
 const LIBS = new Set(Object.values(CRATES).map(lib));

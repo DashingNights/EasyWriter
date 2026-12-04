@@ -145,19 +145,32 @@ pub struct Outline {
 impl Default for Outline {
     /// Word's: black, three quarters of a point, solid.
     fn default() -> Self {
-        Outline { color: crate::props::Rgb::BLACK, width: 0.75, dash: LineDash::Solid, sketch: Sketch::None }
+        Outline {
+            color: crate::props::Rgb::BLACK,
+            width: 0.75,
+            dash: LineDash::Solid,
+            sketch: Sketch::None,
+        }
     }
 }
 
 impl Outline {
     /// The width, finite and within Word's range.
     pub fn width(&self) -> f32 {
-        if self.width.is_finite() { self.width.clamp(0.0, MAX_OUTLINE_WIDTH) } else { 0.75 }
+        if self.width.is_finite() {
+            self.width.clamp(0.0, MAX_OUTLINE_WIDTH)
+        } else {
+            0.75
+        }
     }
 }
 
 fn dash_points(ratio: f32, width: f32) -> f32 {
-    let width = if width.is_finite() { width.clamp(0.25, 200.0) } else { 0.75 };
+    let width = if width.is_finite() {
+        width.clamp(0.25, 200.0)
+    } else {
+        0.75
+    };
     (ratio * width).clamp(MIN_DASH_POINTS, MAX_DASH_POINTS)
 }
 
@@ -169,13 +182,16 @@ mod tests {
     fn dash_units_follow_line_width() {
         assert_eq!(LineDash::Dash.pattern(1.0), [4.0, 3.0]);
         assert_eq!(LineDash::Dash.pattern(2.0), [8.0, 6.0]);
-        assert_eq!(LineDash::Custom(vec![(200_000, 150_000)]).pattern(2.0), [4.0, 3.0]);
+        assert_eq!(
+            LineDash::Custom(vec![(200_000, 150_000)]).pattern(2.0),
+            [4.0, 3.0]
+        );
         assert!(LineDash::Solid.pattern(2.0).is_empty());
     }
 
     #[test]
     fn old_shapes_default_to_solid() {
-        let extra: crate::connector::ShapeExtra = serde_json::from_str("{}").unwrap();
+        let extra: crate::shape::LegacyExtra = serde_json::from_str("{}").unwrap();
         assert!(extra.dash.is_solid());
         assert!(!serde_json::to_string(&extra).unwrap().contains("dash"));
     }
@@ -184,6 +200,10 @@ mod tests {
     fn custom_dashes_are_bounded() {
         let pattern = LineDash::Custom(vec![(0, u32::MAX); MAX_DASH_STOPS + 1]).pattern(f32::NAN);
         assert_eq!(pattern.len(), MAX_DASH_STOPS * 2);
-        assert!(pattern.iter().all(|v| v.is_finite() && *v >= MIN_DASH_POINTS && *v <= MAX_DASH_POINTS));
+        assert!(
+            pattern
+                .iter()
+                .all(|v| v.is_finite() && *v >= MIN_DASH_POINTS && *v <= MAX_DASH_POINTS)
+        );
     }
 }

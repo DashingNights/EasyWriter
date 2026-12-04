@@ -37,7 +37,13 @@ fn paras(s: &Session) -> Vec<(String, Option<u8>, bool)> {
         .body
         .iter()
         .filter_map(|b| b.as_para())
-        .map(|p| (p.text.clone(), p.props.numbering.filter(|n| n.num != 0).map(|n| n.level), p.props.style.as_deref() == Some("ListParagraph")))
+        .map(|p| {
+            (
+                p.text.clone(),
+                p.props.numbering.filter(|n| n.num != 0).map(|n| n.level),
+                p.props.style.as_deref() == Some("ListParagraph"),
+            )
+        })
         .collect()
 }
 
@@ -74,7 +80,14 @@ fn sample_text_formulas_expand_on_enter() {
             assert_eq!(generated.len(), paragraphs + 1, "{name}({args})");
             for text in generated.iter().take(paragraphs) {
                 assert_eq!(text.matches('.').count(), sentences);
-                assert!(text.starts_with(if name == "lorem" { "Lorem ipsum" } else { "A blank page" }), "{name}({args}): {text:?}");
+                assert!(
+                    text.starts_with(if name == "lorem" {
+                        "Lorem ipsum"
+                    } else {
+                        "A blank page"
+                    }),
+                    "{name}({args}): {text:?}"
+                );
             }
             assert_eq!(generated.last().unwrap(), "");
             assert_eq!(s.sel.focus, Pos::body(paragraphs, 0));
@@ -91,18 +104,45 @@ fn sample_text_formulas_expand_on_enter() {
 #[test]
 fn sample_text_invalid_parameters_use_defaults() {
     for name in ["rand", "lorem"] {
-        for args in ["0", "-1", "201", "abc", "1.5", "99999999999999999999999999999", "2,0", "0,4", "2,201", "2,no", "2,", ",4", "1,2,3"] {
+        for args in [
+            "0",
+            "-1",
+            "201",
+            "abc",
+            "1.5",
+            "99999999999999999999999999999",
+            "2,0",
+            "0,4",
+            "2,201",
+            "2,no",
+            "2,",
+            ",4",
+            "1,2,3",
+        ] {
             let s = typed(&format!("={name}({args})\n"));
             let texts = texts(&s);
             assert_eq!(texts.len(), 6, "{name}({args})");
-            assert!(texts.iter().take(5).all(|text| text.matches('.').count() == 3));
+            assert!(
+                texts
+                    .iter()
+                    .take(5)
+                    .all(|text| text.matches('.').count() == 3)
+            );
         }
     }
 }
 
 #[test]
 fn sample_text_requires_an_exact_paragraph_and_caret_at_end() {
-    for formula in [" =rand()", "=rand() ", "prefix =rand()", "=lorem() suffix", "=other()", "=rand(", "=rand(())"] {
+    for formula in [
+        " =rand()",
+        "=rand() ",
+        "prefix =rand()",
+        "=lorem() suffix",
+        "=other()",
+        "=rand(",
+        "=rand(())",
+    ] {
         assert_eq!(texts(&typed(&format!("{formula}\n"))), [formula, ""]);
     }
     let mut s = typed("=rand()");
@@ -110,7 +150,10 @@ fn sample_text_requires_an_exact_paragraph_and_caret_at_end() {
     typ(&mut s, "\n");
     assert_eq!(texts(&s), ["", "=rand()"]);
     let mut s = typed("=rand()suffix");
-    s.sel = crate::Selection { anchor: Pos::body(0, 7), focus: Pos::body(0, 13) };
+    s.sel = crate::Selection {
+        anchor: Pos::body(0, 7),
+        focus: Pos::body(0, 13),
+    };
     typ(&mut s, "\n");
     assert_eq!(texts(&s), ["=rand()", ""]);
 }
@@ -132,7 +175,14 @@ fn sample_text_replacement_tracks_changes() {
     let mut s = typed("=lorem(2,1)");
     run(&mut s, "review.trackChanges", json!({}));
     typ(&mut s, "\n");
-    assert!(s.doc.body.iter().filter_map(|b| b.as_para()).flat_map(|p| &p.runs).any(|r| r.props.ins.is_some()));
+    assert!(
+        s.doc
+            .body
+            .iter()
+            .filter_map(|b| b.as_para())
+            .flat_map(|p| &p.runs)
+            .any(|r| r.props.ins.is_some())
+    );
     run(&mut s, "review.rejectAll", json!({}));
     assert_eq!(texts(&s), ["=lorem(2,1)"]);
     run(&mut s, "edit.undo", json!({}));
@@ -151,16 +201,30 @@ fn enter_twice_after_a_list_item_ends_the_list() {
 fn more_enters_after_a_list_make_blank_paragraphs() {
     // The "stuck Enter" bug: after the list ended, further Enters did nothing.
     let s = typed("* item\n\n\ntext");
-    assert_eq!(paras(&s), vec![para("Item", Some(0)), para("", None), para("text", None)]);
+    assert_eq!(
+        paras(&s),
+        vec![para("Item", Some(0)), para("", None), para("text", None)]
+    );
     let s = typed("1. item\n\n\n\nafter");
-    assert_eq!(paras(&s), vec![para("Item", Some(0)), para("", None), para("", None), para("after", None)]);
+    assert_eq!(
+        paras(&s),
+        vec![
+            para("Item", Some(0)),
+            para("", None),
+            para("", None),
+            para("after", None)
+        ]
+    );
 }
 
 #[test]
 fn the_paragraph_after_a_list_is_normal_text() {
     let mut s = typed("* Apple\nBanana\n\nAfter list");
     let p = s.doc.para_at(&s.sel.focus).unwrap();
-    assert_eq!(p.props.style, None, "back to Normal, not an indented List Paragraph");
+    assert_eq!(
+        p.props.style, None,
+        "back to Normal, not an indented List Paragraph"
+    );
     assert_eq!(p.props.numbering, None);
     // And the next paragraph too.
     typ(&mut s, "\nMore");
@@ -170,15 +234,44 @@ fn the_paragraph_after_a_list_is_normal_text() {
 #[test]
 fn enter_on_an_empty_nested_item_moves_it_up_a_level_first() {
     let s = typed("* a\n\tb\n\ntext");
-    assert_eq!(paras(&s), vec![para("A", Some(0)), para("B", Some(1)), para("text", Some(0))]);
+    assert_eq!(
+        paras(&s),
+        vec![
+            para("A", Some(0)),
+            para("B", Some(1)),
+            para("text", Some(0))
+        ]
+    );
     let s = typed("* a\n\tb\n\n\ntext");
-    assert_eq!(paras(&s), vec![para("A", Some(0)), para("B", Some(1)), para("text", None)]);
+    assert_eq!(
+        paras(&s),
+        vec![para("A", Some(0)), para("B", Some(1)), para("text", None)]
+    );
     let s = typed("* a\n\tb\n\n\n\ntext");
-    assert_eq!(paras(&s), vec![para("A", Some(0)), para("B", Some(1)), para("", None), para("text", None)]);
+    assert_eq!(
+        paras(&s),
+        vec![
+            para("A", Some(0)),
+            para("B", Some(1)),
+            para("", None),
+            para("text", None)
+        ]
+    );
     let s = typed("* a\n\tb\n\tc\n\n\n\ntext");
-    assert_eq!(paras(&s), vec![para("A", Some(0)), para("B", Some(1)), para("C", Some(2)), para("text", None)]);
+    assert_eq!(
+        paras(&s),
+        vec![
+            para("A", Some(0)),
+            para("B", Some(1)),
+            para("C", Some(2)),
+            para("text", None)
+        ]
+    );
     let s = typed("1. a\n\tb\n\n\ntext");
-    assert_eq!(paras(&s), vec![para("A", Some(0)), para("B", Some(1)), para("text", None)]);
+    assert_eq!(
+        paras(&s),
+        vec![para("A", Some(0)), para("B", Some(1)), para("text", None)]
+    );
 }
 
 /// #2143: in a Word file whose list comes from the paragraph styles (List Number, List Number 2
@@ -201,17 +294,33 @@ fn enter_on_an_empty_item_numbered_by_its_style_moves_it_up_a_level() {
     let numbering = format!(
         r#"<w:numbering {w}><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl><w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="lowerLetter"/><w:lvlText w:val="%2."/><w:pPr><w:ind w:left="1440" w:hanging="360"/></w:pPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>"#
     );
-    let p = |st: &str, text: &str| format!(r#"<w:p><w:pPr><w:pStyle w:val="{st}"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#);
-    let body: String =
-        [p("ListNumber", "Lorem"), p("ListNumber", "Ipsum"), p("ListNumber2", "Latin"), p("ListNumber2", "Nonsense"), p("ListNumber2", "")].concat();
+    let p = |st: &str, text: &str| {
+        format!(r#"<w:p><w:pPr><w:pStyle w:val="{st}"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#)
+    };
+    let body: String = [
+        p("ListNumber", "Lorem"),
+        p("ListNumber", "Ipsum"),
+        p("ListNumber2", "Latin"),
+        p("ListNumber2", "Nonsense"),
+        p("ListNumber2", ""),
+    ]
+    .concat();
     let document = format!(r#"<w:document {w}><w:body>{body}</w:body></w:document>"#);
     let rel = |id: &str, kind: &str, target: &str| {
-        format!(r#"<Relationship Id="{id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}" Target="{target}"/>"#)
+        format!(
+            r#"<Relationship Id="{id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}" Target="{target}"/>"#
+        )
     };
     let rels_ns = r#"xmlns="http://schemas.openxmlformats.org/package/2006/relationships""#;
-    let main = format!("<Relationships {rels_ns}>{}</Relationships>", rel("rId1", "officeDocument", "word/document.xml"));
-    let doc_rels =
-        format!("<Relationships {rels_ns}>{}{}</Relationships>", rel("rId1", "styles", "styles.xml"), rel("rId2", "numbering", "numbering.xml"));
+    let main = format!(
+        "<Relationships {rels_ns}>{}</Relationships>",
+        rel("rId1", "officeDocument", "word/document.xml")
+    );
+    let doc_rels = format!(
+        "<Relationships {rels_ns}>{}{}</Relationships>",
+        rel("rId1", "styles", "styles.xml"),
+        rel("rId2", "numbering", "numbering.xml")
+    );
     let ct = r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/></Types>"#;
     let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     let o = zip::write::SimpleFileOptions::default();
@@ -234,7 +343,14 @@ fn enter_on_an_empty_item_numbered_by_its_style_moves_it_up_a_level() {
             .body
             .iter()
             .filter_map(|b| b.as_para())
-            .map(|p| s.doc.styles.resolve_para(&p.props).numbering.filter(|n| n.num != 0).map(|n| n.level))
+            .map(|p| {
+                s.doc
+                    .styles
+                    .resolve_para(&p.props)
+                    .numbering
+                    .filter(|n| n.num != 0)
+                    .map(|n| n.level)
+            })
             .collect()
     };
     assert_eq!(levels(&s), [Some(0), Some(0), Some(1), Some(1), Some(1)]);
@@ -256,7 +372,14 @@ fn shift_tab_and_tab_change_list_levels() {
     typ(&mut s, "Three\n\nDone");
     assert_eq!(
         paras(&s),
-        vec![para("One", Some(0)), para("Two", Some(0)), para("Sub a", Some(1)), para("Sub b", Some(1)), para("Three", Some(0)), para("Done", None)]
+        vec![
+            para("One", Some(0)),
+            para("Two", Some(0)),
+            para("Sub a", Some(1)),
+            para("Sub b", Some(1)),
+            para("Three", Some(0)),
+            para("Done", None)
+        ]
     );
 }
 
@@ -278,7 +401,10 @@ fn backspace_at_the_start_of_an_item_removes_the_number_then_the_indent() {
 #[test]
 fn backspace_on_an_empty_item_keeps_the_paragraph() {
     let s = typed("* One\n\u{8}Z");
-    assert_eq!(paras(&s), vec![para("One", Some(0)), ("Z".to_string(), None, true)]);
+    assert_eq!(
+        paras(&s),
+        vec![para("One", Some(0)), ("Z".to_string(), None, true)]
+    );
 }
 
 #[test]
@@ -288,16 +414,34 @@ fn enter_in_the_middle_or_at_the_start_of_an_item() {
         run(&mut s, "caret.left", json!({}));
     }
     typ(&mut s, "\nX");
-    assert_eq!(paras(&s), vec![para("Hello ", Some(0)), para("Xworld", Some(0))]);
+    assert_eq!(
+        paras(&s),
+        vec![para("Hello ", Some(0)), para("Xworld", Some(0))]
+    );
     let mut s = typed("* first\nsecond");
     run(&mut s, "caret.home", json!({}));
     typ(&mut s, "\nY");
-    assert_eq!(paras(&s), vec![para("First", Some(0)), para("", Some(0)), para("Ysecond", Some(0))]);
+    assert_eq!(
+        paras(&s),
+        vec![
+            para("First", Some(0)),
+            para("", Some(0)),
+            para("Ysecond", Some(0))
+        ]
+    );
 }
 
 fn label_at(s: &Session, i: usize) -> String {
-    let n = s.doc.para_at(&Pos::body(i, 0)).and_then(|p| p.props.numbering).unwrap();
-    s.doc.numbering.level(n.num, n.level).map(|l| l.text.clone()).unwrap_or_default()
+    let n = s
+        .doc
+        .para_at(&Pos::body(i, 0))
+        .and_then(|p| p.props.numbering)
+        .unwrap();
+    s.doc
+        .numbering
+        .level(n.num, n.level)
+        .map(|l| l.text.clone())
+        .unwrap_or_default()
 }
 
 /// #3352 follow-up (CodeRabbit): a heading numbered only through its style's linked Multilevel
@@ -308,15 +452,34 @@ fn list_autoformat_does_not_override_a_style_linked_heading_number() {
     let mut s = s();
     typ(&mut s, "One");
     run(&mut s, "para.heading1", json!({}));
-    run(&mut s, "list.multilevelPreset", json!({"preset": "headings"}));
+    run(
+        &mut s,
+        "list.multilevelPreset",
+        json!({"preset": "headings"}),
+    );
     typ(&mut s, "\nTwo");
     run(&mut s, "para.heading2", json!({}));
-    assert_eq!(numbers(&mut s), [num(Some("1"), "Heading1"), num(Some("1.1"), "Heading2")]);
-    assert_eq!(s.doc.para_at(&Pos::body(1, 0)).unwrap().props.numbering, None, "numbered through the style, not directly");
+    assert_eq!(
+        numbers(&mut s),
+        [num(Some("1"), "Heading1"), num(Some("1.1"), "Heading2")]
+    );
+    assert_eq!(
+        s.doc.para_at(&Pos::body(1, 0)).unwrap().props.numbering,
+        None,
+        "numbered through the style, not directly"
+    );
     run(&mut s, "caret.home", json!({}));
     typ(&mut s, "- ");
-    assert_eq!(numbers(&mut s), [num(Some("1"), "Heading1"), num(Some("1.1"), "Heading2")], "the heading number survives");
-    assert_eq!(paras(&s)[1].0, "- Two", "the trigger stays as typed text, not stripped into a bullet");
+    assert_eq!(
+        numbers(&mut s),
+        [num(Some("1"), "Heading1"), num(Some("1.1"), "Heading2")],
+        "the heading number survives"
+    );
+    assert_eq!(
+        paras(&s)[1].0,
+        "- Two",
+        "the trigger stays as typed text, not stripped into a bullet"
+    );
 }
 
 /// A heading numbered only through its style's linked Multilevel List keeps "---" and "+--+--+"
@@ -324,16 +487,39 @@ fn list_autoformat_does_not_override_a_style_linked_heading_number() {
 /// of the document the heading keeps its number.
 #[test]
 fn border_and_table_lines_stay_text_in_a_style_numbered_heading() {
-    for (above, keys) in [("", "---"), ("Above\n", "---"), ("", "+--+--+"), ("Above\n", "+--+--+")] {
+    for (above, keys) in [
+        ("", "---"),
+        ("Above\n", "---"),
+        ("", "+--+--+"),
+        ("Above\n", "+--+--+"),
+    ] {
         let mut s = s();
         typ(&mut s, &format!("{above}{keys}"));
         run(&mut s, "para.heading1", json!({}));
-        run(&mut s, "list.multilevelPreset", json!({"preset": "headings"}));
+        run(
+            &mut s,
+            "list.multilevelPreset",
+            json!({"preset": "headings"}),
+        );
         let at = Pos::body(s.doc.body.len() - 1, 0);
-        assert_eq!(s.doc.para_at(&at).unwrap().props.numbering, None, "numbered through the style, not directly");
+        assert_eq!(
+            s.doc.para_at(&at).unwrap().props.numbering,
+            None,
+            "numbered through the style, not directly"
+        );
         typ(&mut s, "\nText");
-        assert_eq!(s.doc.plain_text(StoryRef::Body), format!("{above}{keys}\nText"), "{above:?}{keys}");
-        assert!(s.doc.body.iter().all(|b| b.as_para().is_some_and(|p| p.props.borders.is_none())), "{above:?}{keys}");
+        assert_eq!(
+            s.doc.plain_text(StoryRef::Body),
+            format!("{above}{keys}\nText"),
+            "{above:?}{keys}"
+        );
+        assert!(
+            s.doc
+                .body
+                .iter()
+                .all(|b| b.as_para().is_some_and(|p| p.props.borders.is_none())),
+            "{above:?}{keys}"
+        );
         let mut want = vec![num(Some("1"), "Heading1"), num(None, "Normal")];
         if !above.is_empty() {
             want.insert(0, num(None, "Normal"));
@@ -346,19 +532,32 @@ fn border_and_table_lines_stay_text_in_a_style_numbered_heading() {
 fn list_autoformat_triggers() {
     let s = typed("- Item\nNext");
     assert_eq!(label_at(&s, 0), "-");
-    assert_eq!(paras(&s), vec![para("Item", Some(0)), para("Next", Some(0))]);
+    assert_eq!(
+        paras(&s),
+        vec![para("Item", Some(0)), para("Next", Some(0))]
+    );
     let s = typed("1) a\nb");
     assert_eq!(label_at(&s, 0), "%1)");
     let s = typed("a. alpha\nbeta");
-    assert_eq!(paras(&s), vec![para("Alpha", Some(0)), para("beta", Some(0))]);
+    assert_eq!(
+        paras(&s),
+        vec![para("Alpha", Some(0)), para("beta", Some(0))]
+    );
     assert_eq!(label_at(&s, 0), "%1.");
-    let n = s.doc.para_at(&Pos::body(0, 0)).and_then(|p| p.props.numbering).unwrap();
-    assert_eq!(s.doc.numbering.level(n.num, 0).map(|l| l.format), Some(ew_doc::section::NumFormat::LowerLetter));
+    let n = s
+        .doc
+        .para_at(&Pos::body(0, 0))
+        .and_then(|p| p.props.numbering)
+        .unwrap();
+    assert_eq!(
+        s.doc.numbering.level(n.num, 0).map(|l| l.format),
+        Some(ew_doc::section::NumFormat::LowerLetter)
+    );
 }
 
 /// #3352: typing the trigger at the start of an already-written paragraph (not only a fresh,
 /// empty one) still turns it into a list item, keeping the rest of the paragraph's text — as in
-/// Word, confirmed in Word for Windows 2026-10-21.
+/// Word, confirmed in Word for Windows.
 #[test]
 fn list_autoformat_triggers_in_front_of_existing_text() {
     let mut s = s();
@@ -369,13 +568,21 @@ fn list_autoformat_triggers_in_front_of_existing_text() {
     assert_eq!(label_at(&s, 0), "-");
     // Undo right after takes only the AutoFormat back, as for a fresh paragraph.
     run(&mut s, "edit.undo", json!({}));
-    assert_eq!(paras(&s), vec![("- On peut faire mieux".to_string(), None, false)]);
+    assert_eq!(
+        paras(&s),
+        vec![("- On peut faire mieux".to_string(), None, false)]
+    );
 }
 
 #[test]
 fn typing_1_dot_starts_numbering_again() {
     let s = typed("1. a\nb\n\nmid\n1. c\nd");
-    let num = |i: usize| s.doc.para_at(&Pos::body(i, 0)).and_then(|p| p.props.numbering).map(|n| n.num);
+    let num = |i: usize| {
+        s.doc
+            .para_at(&Pos::body(i, 0))
+            .and_then(|p| p.props.numbering)
+            .map(|n| n.num)
+    };
     assert_eq!(num(0), num(1));
     assert_eq!(num(3), num(4));
     assert_ne!(num(0), num(3), "a new list restarts at 1");
@@ -396,20 +603,34 @@ fn undo_right_after_autoformat_undoes_only_the_autoformat() {
 
 #[test]
 fn autocorrect_as_you_type() {
-    let s = typed("teh cat said hello. world (c) \"quoted\" don't -- yes wait... i think so. e.g. this. ");
-    assert_eq!(s.doc.plain_text(StoryRef::Body), "The cat said hello. World © “quoted” don’t – yes wait… I think so. E.g. this. ");
+    let s = typed(
+        "teh cat said hello. world (c) \"quoted\" don't -- yes wait... i think so. e.g. this. ",
+    );
+    assert_eq!(
+        s.doc.plain_text(StoryRef::Body),
+        "The cat said hello. World © “quoted” don’t – yes wait… I think so. E.g. this. "
+    );
     // Abbreviations and initials don't end sentences.
     let s = typed("see e.g. the map. Ask J. smith or Dr. jones ");
-    assert_eq!(s.doc.plain_text(StoryRef::Body), "See e.g. the map. Ask J. smith or Dr. jones ");
+    assert_eq!(
+        s.doc.plain_text(StoryRef::Body),
+        "See e.g. the map. Ask J. smith or Dr. jones "
+    );
     // Fractions; "iPhone" and file names stay as typed.
     let s = typed("1/2 cup. iPhone. see readme.txt ");
-    assert_eq!(s.doc.plain_text(StoryRef::Body), "½ cup. iPhone. See readme.txt ");
+    assert_eq!(
+        s.doc.plain_text(StoryRef::Body),
+        "½ cup. iPhone. See readme.txt "
+    );
 }
 
 #[test]
 fn smart_quotes_nested_and_opening_delimiters() {
     let s = typed("\"'nested'\" '\"inner\"' (\"'parens'\")");
-    assert_eq!(s.doc.plain_text(StoryRef::Body), "“‘nested’” ‘“inner”’ (“‘parens’”)");
+    assert_eq!(
+        s.doc.plain_text(StoryRef::Body),
+        "“‘nested’” ‘“inner”’ (“‘parens’”)"
+    );
     // Empty quotes preserve open then close
     let s = typed("\"\" ''");
     assert_eq!(s.doc.plain_text(StoryRef::Body), "“” ‘’");
@@ -435,18 +656,30 @@ fn double_hyphen_arrow_autocorrect_preserves_typing_scope_and_undo() {
 
 #[test]
 fn double_hyphen_arrow_respects_autocorrect_preferences() {
-    for prefs in [json!({"enabled": false}), json!({"replaceText": false}), json!({"delete": "-->"})] {
+    for prefs in [
+        json!({"enabled": false}),
+        json!({"replaceText": false}),
+        json!({"delete": "-->"}),
+    ] {
         let mut s = s();
         run(&mut s, "tools.autocorrect", prefs);
         typ(&mut s, "go --> here");
         assert!(s.doc.plain_text(StoryRef::Body).ends_with(" --> here"));
     }
     let mut s = s();
-    run(&mut s, "review.language", json!({"lang": "pl-PL", "default": true}));
+    run(
+        &mut s,
+        "review.language",
+        json!({"lang": "pl-PL", "default": true}),
+    );
     typ(&mut s, "go --> here");
     assert_eq!(s.doc.plain_text(StoryRef::Body), "Go → here");
     let mut s = self::s();
-    run(&mut s, "tools.autocorrect", json!({"add": {"from": "-->", "to": "custom"}}));
+    run(
+        &mut s,
+        "tools.autocorrect",
+        json!({"add": {"from": "-->", "to": "custom"}}),
+    );
     typ(&mut s, "go --> here");
     assert_eq!(s.doc.plain_text(StoryRef::Body), "Go custom here");
 }
@@ -457,9 +690,16 @@ fn double_hyphen_arrow_respects_autocorrect_preferences() {
 fn autocorrect_replacement_list_follows_the_texts_language() {
     // Polish as the document's default language.
     let mut s = s();
-    run(&mut s, "review.language", json!({"lang": "pl-PL", "default": true}));
+    run(
+        &mut s,
+        "review.language",
+        json!({"lang": "pl-PL", "default": true}),
+    );
     typ(&mut s, "Ala i kot. kawa i herbata teh (c) ");
-    assert_eq!(s.doc.plain_text(StoryRef::Body), "Ala i kot. Kawa i herbata teh © ");
+    assert_eq!(
+        s.doc.plain_text(StoryRef::Body),
+        "Ala i kot. Kawa i herbata teh © "
+    );
     // Polish on the run only: the word's own language counts.
     let mut s = self::s();
     typ(&mut s, "Ala");
@@ -470,7 +710,11 @@ fn autocorrect_replacement_list_follows_the_texts_language() {
     assert_eq!(s.doc.plain_text(StoryRef::Body), "Ala i kot ");
     // English (any region) and untagged text (the default proofing language is English).
     let mut s = self::s();
-    run(&mut s, "review.language", json!({"lang": "en-GB", "default": true}));
+    run(
+        &mut s,
+        "review.language",
+        json!({"lang": "en-GB", "default": true}),
+    );
     typ(&mut s, "so i think teh end ");
     assert_eq!(s.doc.plain_text(StoryRef::Body), "So I think the end ");
     let s = typed("so i think teh end ");
@@ -480,15 +724,27 @@ fn autocorrect_replacement_list_follows_the_texts_language() {
     let mut s = self::s();
     s.set_editing_language(Some("pl-PL"));
     typ(&mut s, "Ala i kot ");
-    assert_eq!(s.doc.plain_text(StoryRef::Body), "Ala i kot ", "document default from the editing language");
+    assert_eq!(
+        s.doc.plain_text(StoryRef::Body),
+        "Ala i kot ",
+        "document default from the editing language"
+    );
     let mut s = self::s();
     s.set_editing_language(Some("pl-PL"));
     s.doc.styles_mut().default_chr.lang = None;
     typ(&mut s, "Ala i kot ");
-    assert_eq!(s.doc.plain_text(StoryRef::Body), "Ala i kot ", "untagged text in the editing language");
+    assert_eq!(
+        s.doc.plain_text(StoryRef::Body),
+        "Ala i kot ",
+        "untagged text in the editing language"
+    );
     // `eng` is English too, as for proofing.
     let mut s = self::s();
-    run(&mut s, "review.language", json!({"lang": "eng", "default": true}));
+    run(
+        &mut s,
+        "review.language",
+        json!({"lang": "eng", "default": true}),
+    );
     typ(&mut s, "so i think ");
     assert_eq!(s.doc.plain_text(StoryRef::Body), "So I think ");
 }
@@ -497,14 +753,32 @@ fn autocorrect_replacement_list_follows_the_texts_language() {
 fn autocorrect_options_change_what_typing_does() {
     let mut s = s();
     // A user entry, a deleted built-in entry, an added exception; names of days.
-    run(&mut s, "tools.autocorrect", json!({"add": {"from": "wc", "to": "EasyWriter"}}));
+    run(
+        &mut s,
+        "tools.autocorrect",
+        json!({"add": {"from": "wc", "to": "EasyWriter"}}),
+    );
     run(&mut s, "tools.autocorrect", json!({"delete": "teh"}));
-    run(&mut s, "tools.autocorrect", json!({"addException": "approx."}));
-    typ(&mut s, "wc ships on monday. teh end is approx. three weeks ");
-    assert_eq!(s.doc.plain_text(StoryRef::Body), "EasyWriter ships on Monday. Teh end is approx. three weeks ");
+    run(
+        &mut s,
+        "tools.autocorrect",
+        json!({"addException": "approx."}),
+    );
+    typ(
+        &mut s,
+        "wc ships on monday. teh end is approx. three weeks ",
+    );
+    assert_eq!(
+        s.doc.plain_text(StoryRef::Body),
+        "EasyWriter ships on Monday. Teh end is approx. three weeks "
+    );
     // AutoFormat options off: straight quotes, no dashes, no list; sentences not capitalised.
     let mut s = self::s();
-    run(&mut s, "tools.autocorrect", json!({"smartQuotes": false, "dashes": false, "bullets": false, "capSentences": false, "capDays": false}));
+    run(
+        &mut s,
+        "tools.autocorrect",
+        json!({"smartQuotes": false, "dashes": false, "bullets": false, "capSentences": false, "capDays": false}),
+    );
     typ(&mut s, "* \"hi\" a -- b sunday ");
     assert_eq!(s.doc.plain_text(StoryRef::Body), "* \"hi\" a -- b sunday ");
     assert_eq!(paras(&s)[0].1, None);
@@ -523,16 +797,29 @@ fn autocorrect_finds_the_word_after_a_wide_space() {
     let s = typed("a\u{a0}teh x\u{3000}teh ");
     assert_eq!(s.doc.plain_text(StoryRef::Body), "a\u{a0}the x\u{3000}the ");
     let s = typed("end.\u{a0}hello end.\u{3000}world ");
-    assert_eq!(s.doc.plain_text(StoryRef::Body), "End.\u{a0}Hello end.\u{3000}World ");
+    assert_eq!(
+        s.doc.plain_text(StoryRef::Body),
+        "End.\u{a0}Hello end.\u{3000}World "
+    );
     let s = typed("the\u{a0}1st and\u{3000}22nd ");
     let p = s.doc.para_at(&Pos::body(0, 0)).unwrap();
-    let sup = |t: &str| p.props_of_char(p.text.find(t).unwrap() + t.len() - 2).vert_align == Some(VertAlign::Superscript);
+    let sup = |t: &str| {
+        p.props_of_char(p.text.find(t).unwrap() + t.len() - 2)
+            .vert_align
+            == Some(VertAlign::Superscript)
+    };
     assert!(sup("1st") && sup("22nd"));
     let s = typed("see\u{a0}https://example.org/log, and\u{3000}https://example.net/day, then ");
     let p = s.doc.para_at(&Pos::body(0, 0)).unwrap();
     let link = |t: &str| p.props_of_char(p.text.find(t).unwrap()).link.clone();
-    assert_eq!(link("https://example.org").as_deref(), Some("https://example.org/log"));
-    assert_eq!(link("https://example.net").as_deref(), Some("https://example.net/day"));
+    assert_eq!(
+        link("https://example.org").as_deref(),
+        Some("https://example.org/log")
+    );
+    assert_eq!(
+        link("https://example.net").as_deref(),
+        Some("https://example.net/day")
+    );
 }
 
 #[test]
@@ -550,19 +837,36 @@ fn ordinals_become_superscript() {
 #[test]
 fn bold_and_italic_marks_become_formatting() {
     let mut s = s();
-    run(&mut s, "tools.autocorrect", json!({"boldItalic": true, "capSentences": false}));
-    typ(&mut s, "say *very* nice, _quite_ good *two words*. ok\n*end*\nnext");
-    assert_eq!(s.doc.plain_text(StoryRef::Body), "say very nice, quite good two words. ok\nend\nnext");
+    run(
+        &mut s,
+        "tools.autocorrect",
+        json!({"boldItalic": true, "capSentences": false}),
+    );
+    typ(
+        &mut s,
+        "say *very* nice, _quite_ good *two words*. ok\n*end*\nnext",
+    );
+    assert_eq!(
+        s.doc.plain_text(StoryRef::Body),
+        "say very nice, quite good two words. ok\nend\nnext"
+    );
     let p = s.doc.para_at(&Pos::body(0, 0)).unwrap();
     let at = |t: &str| p.props_of_char(p.text.find(t).unwrap());
     assert_eq!((at("very").bold, at("very").italic), (Some(true), None));
     assert_eq!((at("quite").italic, at("quite").bold), (Some(true), None));
     // Complex-script text (Arabic, Hebrew) takes the formatting too.
-    assert_eq!((at("very").bold_cs, at("quite").italic_cs), (Some(true), Some(true)));
+    assert_eq!(
+        (at("very").bold_cs, at("quite").italic_cs),
+        (Some(true), Some(true))
+    );
     assert_eq!(at("two").bold, Some(true));
     assert_eq!(at("words").bold, Some(true));
     for plain in ["say", " nice", ", ", " good", ". ok"] {
-        assert_eq!((at(plain).bold, at(plain).italic), (None, None), "{plain:?}");
+        assert_eq!(
+            (at(plain).bold, at(plain).italic),
+            (None, None),
+            "{plain:?}"
+        );
     }
     // Enter finishes the marked word too, and the next paragraph is not bold.
     let p = s.doc.para_at(&Pos::body(1, 0)).unwrap();
@@ -575,7 +879,12 @@ fn bold_and_italic_marks_become_formatting() {
         run(&mut s, "tools.autocorrect", json!({"boldItalic": true}));
         run(&mut s, "review.trackChanges", json!({"value": true}));
         typ(&mut s, keys);
-        s.doc.body.iter().filter_map(|b| b.as_para()).map(|p| (p.mark.ins.is_some(), p.mark.del.is_some())).collect::<Vec<_>>()
+        s.doc
+            .body
+            .iter()
+            .filter_map(|b| b.as_para())
+            .map(|p| (p.mark.ins.is_some(), p.mark.del.is_some()))
+            .collect::<Vec<_>>()
     };
     assert_eq!(marks("x *end*\n"), marks("x end\n"));
     // After a no-break space too.
@@ -591,7 +900,12 @@ fn bold_and_italic_marks_become_formatting() {
     typ(&mut s, "red");
     run(&mut s, "format.color", json!({"color": "auto"}));
     typ(&mut s, "*\nnext");
-    let red = s.doc.para_at(&Pos::body(0, 0)).unwrap().props_of_char(0).color;
+    let red = s
+        .doc
+        .para_at(&Pos::body(0, 0))
+        .unwrap()
+        .props_of_char(0)
+        .color;
     let p = s.doc.para_at(&Pos::body(1, 0)).unwrap();
     assert!(red.is_some());
     assert_ne!(p.mark.color, red);
@@ -603,7 +917,10 @@ fn bold_and_italic_marks_become_formatting() {
     run(&mut s, "format.bold", json!({}));
     typ(&mut s, "*title*\n");
     let p = s.doc.para_at(&Pos::body(1, 0)).unwrap();
-    assert_eq!((p.props.style.as_deref(), p.mark.bold), (Some("Normal"), None));
+    assert_eq!(
+        (p.props.style.as_deref(), p.mark.bold),
+        (Some("Normal"), None)
+    );
     // Marks typed before Track Changes was turned on stay: removing them would not be tracked.
     let mut s = self::s();
     run(&mut s, "tools.autocorrect", json!({"boldItalic": true}));
@@ -646,12 +963,19 @@ fn bold_and_italic_marks_become_formatting() {
 fn autocorrect_goes_on_after_bold_and_italic_marks() {
     // After a space or punctuation, the word without its marks is replaced and capitalized.
     let mut s = s();
-    run(&mut s, "tools.autocorrect", json!({"boldItalic": true, "add": {"from": "wc", "to": "EasyWriter"}}));
+    run(
+        &mut s,
+        "tools.autocorrect",
+        json!({"boldItalic": true, "add": {"from": "wc", "to": "EasyWriter"}}),
+    );
     typ(&mut s, "*teh* end. _wc_.");
     assert_eq!(s.doc.plain_text(StoryRef::Body), "The end. EasyWriter.");
     let p = s.doc.para_at(&Pos::body(0, 0)).unwrap();
     let at = |t: &str| p.props_of_char(p.text.find(t).unwrap()).clone();
-    assert_eq!((at("The").bold, at("EasyWriter").italic, at(" end").bold), (Some(true), Some(true), None));
+    assert_eq!(
+        (at("The").bold, at("EasyWriter").italic, at(" end").bold),
+        (Some(true), Some(true), None)
+    );
     // One Undo brings the marks back as typed.
     run(&mut s, "edit.undo", json!({}));
     assert_eq!(s.doc.plain_text(StoryRef::Body), "The end. _wc_.");
@@ -661,18 +985,44 @@ fn autocorrect_goes_on_after_bold_and_italic_marks() {
     typ(&mut s, "see *www.example.org* and _www.example.com_ next ");
     let p = s.doc.para_at(&Pos::body(0, 0)).unwrap();
     let at = |t: &str| p.props_of_char(p.text.find(t).unwrap()).clone();
-    assert_eq!((at("www.example.org").bold, at("www.example.org").link.is_some()), (Some(true), true));
-    assert_eq!((at("www.example.com").italic, at("www.example.com").link.is_some()), (Some(true), true));
+    assert_eq!(
+        (
+            at("www.example.org").bold,
+            at("www.example.org").link.is_some()
+        ),
+        (Some(true), true)
+    );
+    assert_eq!(
+        (
+            at("www.example.com").italic,
+            at("www.example.com").link.is_some()
+        ),
+        (Some(true), true)
+    );
     for plain in [" and", " next"] {
-        assert_eq!((at(plain).bold, at(plain).italic, at(plain).link.is_some()), (None, None, false), "{plain:?}");
+        assert_eq!(
+            (at(plain).bold, at(plain).italic, at(plain).link.is_some()),
+            (None, None, false),
+            "{plain:?}"
+        );
     }
     // After Enter too; a longer replacement moves the Enter with it, and Undo keeps the Enter.
     let mut s = self::s();
-    run(&mut s, "tools.autocorrect", json!({"boldItalic": true, "add": {"from": "wc", "to": "EasyWriter"}}));
+    run(
+        &mut s,
+        "tools.autocorrect",
+        json!({"boldItalic": true, "add": {"from": "wc", "to": "EasyWriter"}}),
+    );
     typ(&mut s, "*teh*\nok. *wc*\nnext");
-    assert_eq!(s.doc.plain_text(StoryRef::Body), "The\nOk. EasyWriter\nnext");
+    assert_eq!(
+        s.doc.plain_text(StoryRef::Body),
+        "The\nOk. EasyWriter\nnext"
+    );
     let p = s.doc.para_at(&Pos::body(1, 0)).unwrap();
-    assert_eq!(p.props_of_char(p.text.find("EasyWriter").unwrap()).bold, Some(true));
+    assert_eq!(
+        p.props_of_char(p.text.find("EasyWriter").unwrap()).bold,
+        Some(true)
+    );
     let mut s = self::s();
     run(&mut s, "tools.autocorrect", json!({"boldItalic": true}));
     typ(&mut s, "*teh*\n");
@@ -685,20 +1035,31 @@ fn autocorrect_goes_on_after_bold_and_italic_marks() {
     assert_eq!(s.doc.plain_text(StoryRef::Body), "The end and the rest ");
     let p = s.doc.para_at(&Pos::body(0, 0)).unwrap();
     let at = |t: &str| p.props_of_char(p.text.find(t).unwrap()).clone();
-    assert_eq!((at("The end").bold, at("the rest").italic, at(" and").bold), (Some(true), Some(true), None));
+    assert_eq!(
+        (at("The end").bold, at("the rest").italic, at(" and").bold),
+        (Some(true), Some(true), None)
+    );
 }
 
 #[test]
 fn bold_and_italic_marks_stay_as_typed_unless_they_enclose_words() {
     let mut s = s();
-    run(&mut s, "tools.autocorrect", json!({"boldItalic": true, "capSentences": false}));
+    run(
+        &mut s,
+        "tools.autocorrect",
+        json!({"boldItalic": true, "capSentences": false}),
+    );
     let keys = "2*3* file_name_ * x* *x * ** __ *?!* _-_ ";
     typ(&mut s, keys);
     assert_eq!(s.doc.plain_text(StoryRef::Body), keys);
     // Marks stay while formatting is limited to the document's styles.
     let mut s = self::s();
     run(&mut s, "tools.autocorrect", json!({"boldItalic": true}));
-    run(&mut s, "review.restrict", json!({"mode": "none", "formatting": true}));
+    run(
+        &mut s,
+        "review.restrict",
+        json!({"mode": "none", "formatting": true}),
+    );
     typ(&mut s, "*word* ");
     assert_eq!(s.doc.plain_text(StoryRef::Body), "*word* ");
     // Marks around an object (here a check box content control) stay.
@@ -720,8 +1081,15 @@ fn web_addresses_become_links() {
     let mut s = typed("see https://example.org/log, then ");
     let p = s.doc.para_at(&Pos::body(0, 0)).unwrap();
     let at = p.text.find("https").unwrap();
-    assert_eq!(p.props_of_char(at).link.as_deref(), Some("https://example.org/log"));
-    assert_eq!(p.props_of_char(p.text.find(',').unwrap()).link, None, "trailing comma stays outside");
+    assert_eq!(
+        p.props_of_char(at).link.as_deref(),
+        Some("https://example.org/log")
+    );
+    assert_eq!(
+        p.props_of_char(p.text.find(',').unwrap()).link,
+        None,
+        "trailing comma stays outside"
+    );
     typ(&mut s, "more");
     let p = s.doc.para_at(&Pos::body(0, 0)).unwrap();
     assert_eq!(p.props_of_char(p.text.find("more").unwrap()).link, None);
@@ -730,7 +1098,10 @@ fn web_addresses_become_links() {
 #[test]
 fn dashes() {
     let s = typed("a -- b and c - d and e--f and café--g ");
-    assert_eq!(s.doc.plain_text(StoryRef::Body), "A – b and c – d and e—f and café—g ");
+    assert_eq!(
+        s.doc.plain_text(StoryRef::Body),
+        "A – b and c – d and e—f and café—g "
+    );
 }
 
 /// #2036: a dash AutoFormat makes right after a symbol is text, not the symbol's font.
@@ -738,7 +1109,11 @@ fn dashes() {
 fn a_dash_after_a_symbol_is_not_in_the_symbol_font() {
     let mut s = s();
     typ(&mut s, "e");
-    run(&mut s, "insert.symbol", json!({"char": "\u{F0FC}", "font": "Wingdings"}));
+    run(
+        &mut s,
+        "insert.symbol",
+        json!({"char": "\u{F0FC}", "font": "Wingdings"}),
+    );
     typ(&mut s, "--f ");
     let p = s.doc.para_at(&Pos::body(0, 0)).unwrap();
     let dash = p.text.find('\u{2014}').expect("em dash");
@@ -752,10 +1127,17 @@ fn en_dashes_after_a_symbol_are_not_in_the_symbol_font() {
     for keys in ["-- f ", "- f "] {
         let mut s = s();
         typ(&mut s, "e");
-        run(&mut s, "insert.symbol", json!({"char": "\u{F0FC} ", "font": "Wingdings"}));
+        run(
+            &mut s,
+            "insert.symbol",
+            json!({"char": "\u{F0FC} ", "font": "Wingdings"}),
+        );
         typ(&mut s, keys);
         let p = s.doc.para_at(&Pos::body(0, 0)).unwrap();
-        let dash = p.text.find('\u{2013}').unwrap_or_else(|| panic!("en dash for {keys:?}: {:?}", p.text));
+        let dash = p
+            .text
+            .find('\u{2013}')
+            .unwrap_or_else(|| panic!("en dash for {keys:?}: {:?}", p.text));
         assert_eq!(p.props_of_char(dash).sym_font, None, "{keys:?}");
     }
 }
@@ -764,10 +1146,17 @@ fn en_dashes_after_a_symbol_are_not_in_the_symbol_font() {
 #[test]
 fn an_autocorrect_replacement_of_a_symbol_word_is_not_in_the_symbol_font() {
     let mut s = s();
-    run(&mut s, "insert.symbol", json!({"char": "(", "font": "Symbol"}));
+    run(
+        &mut s,
+        "insert.symbol",
+        json!({"char": "(", "font": "Symbol"}),
+    );
     typ(&mut s, "c) ");
     let p = s.doc.para_at(&Pos::body(0, 0)).unwrap();
-    let c = p.text.find('\u{A9}').unwrap_or_else(|| panic!("(c) → ©: {:?}", p.text));
+    let c = p
+        .text
+        .find('\u{A9}')
+        .unwrap_or_else(|| panic!("(c) → ©: {:?}", p.text));
     assert_eq!(p.props_of_char(c).sym_font, None);
 }
 
@@ -775,22 +1164,40 @@ fn an_autocorrect_replacement_of_a_symbol_word_is_not_in_the_symbol_font() {
 #[test]
 fn a_capitalised_word_after_a_symbol_is_not_in_the_symbol_font() {
     let mut s = s();
-    run(&mut s, "insert.symbol", json!({"char": "m", "font": "Wingdings"}));
+    run(
+        &mut s,
+        "insert.symbol",
+        json!({"char": "m", "font": "Wingdings"}),
+    );
     typ(&mut s, "onday ");
     let p = s.doc.para_at(&Pos::body(0, 0)).unwrap();
-    let m = p.text.find('M').unwrap_or_else(|| panic!("monday → Monday: {:?}", p.text));
+    let m = p
+        .text
+        .find('M')
+        .unwrap_or_else(|| panic!("monday → Monday: {:?}", p.text));
     assert_eq!(p.props_of_char(m).sym_font, None);
 }
 
 /// Whether every character of the body paragraph `i` is marked deleted.
 fn all_deleted(s: &Session, i: usize, text: &str) -> bool {
-    s.doc.para_at(&Pos::body(i, 0)).is_some_and(|p| p.text == text && p.run_ranges().all(|(_, c)| c.del.is_some()))
+    s.doc
+        .para_at(&Pos::body(i, 0))
+        .is_some_and(|p| p.text == text && p.run_ranges().all(|(_, c)| c.del.is_some()))
 }
 
 #[test]
 fn a_tracked_border_line_is_a_deletion_and_a_formatting_change() {
-    let bottom = |s: &Session, i| s.doc.para_at(&Pos::body(i, 0)).and_then(|p| p.props.borders).and_then(|b| b.bottom);
-    let tracked = |s: &Session, i| s.doc.para_at(&Pos::body(i, 0)).is_some_and(|p| p.props.fmt_change.is_some());
+    let bottom = |s: &Session, i| {
+        s.doc
+            .para_at(&Pos::body(i, 0))
+            .and_then(|p| p.props.borders)
+            .and_then(|b| b.bottom)
+    };
+    let tracked = |s: &Session, i| {
+        s.doc
+            .para_at(&Pos::body(i, 0))
+            .is_some_and(|p| p.props.fmt_change.is_some())
+    };
     // Characters that were there before Track Changes was turned on are marked deleted.
     let mut s = typed("Above\n---");
     run(&mut s, "review.trackChanges", json!({"value": true}));
@@ -835,35 +1242,114 @@ fn a_tracked_table_line_keeps_its_characters_as_a_deletion() {
     let mut s = typed("+--+------+");
     run(&mut s, "review.trackChanges", json!({"value": true}));
     typ(&mut s, "\nA");
-    let Some(ew_doc::Block::Table(t)) = s.doc.body.first().map(|b| &**b) else { panic!("no table: {:?}", paras(&s)) };
-    assert_eq!(t.rows[0].cells[0].blocks[0].as_para().map(|p| p.text.as_str()), Some("A"), "the caret is in the first cell");
+    let Some(ew_doc::Block::Table(t)) = s.doc.body.first().map(|b| &**b) else {
+        panic!("no table: {:?}", paras(&s))
+    };
+    assert_eq!(
+        t.rows[0].cells[0].blocks[0]
+            .as_para()
+            .map(|p| p.text.as_str()),
+        Some("A"),
+        "the caret is in the first cell"
+    );
     assert!(all_deleted(&s, 1, "+--+------+"), "{:?}", paras(&s));
     // Enter after the deleted characters makes no second table.
     run(&mut s, "caret.set", json!({"pos": {"block": 1, "off": 11}}));
     typ(&mut s, "\n");
-    assert_eq!(s.doc.body.iter().filter(|b| b.as_para().is_none()).count(), 1, "{:?}", paras(&s));
+    assert_eq!(
+        s.doc.body.iter().filter(|b| b.as_para().is_none()).count(),
+        1,
+        "{:?}",
+        paras(&s)
+    );
     run(&mut s, "edit.undo", json!({}));
     run(&mut s, "review.rejectAll", json!({}));
-    assert!(s.doc.body.get(1).and_then(|b| b.as_para()).is_some_and(|p| p.text == "+--+------+"));
+    assert!(
+        s.doc
+            .body
+            .get(1)
+            .and_then(|b| b.as_para())
+            .is_some_and(|p| p.text == "+--+------+")
+    );
 }
 
 #[test]
 fn border_line_autoformat() {
     let s = typed("Above\n---\nBelow");
     assert_eq!(s.doc.plain_text(StoryRef::Body), "Above\nBelow");
-    let b = s.doc.para_at(&Pos::body(0, 0)).and_then(|p| p.props.borders).and_then(|b| b.bottom).unwrap();
+    let b = s
+        .doc
+        .para_at(&Pos::body(0, 0))
+        .and_then(|p| p.props.borders)
+        .and_then(|b| b.bottom)
+        .unwrap();
     assert_eq!(b.style, BorderStyle::Single);
-    assert!(s.doc.para_at(&Pos::body(1, 0)).unwrap().props.borders.is_none());
-    for (keys, style) in [("===", BorderStyle::Double), ("***", BorderStyle::Dotted), ("___", BorderStyle::Thick)] {
+    assert!(
+        s.doc
+            .para_at(&Pos::body(1, 0))
+            .unwrap()
+            .props
+            .borders
+            .is_none()
+    );
+    for (keys, style) in [
+        ("===", BorderStyle::Double),
+        ("***", BorderStyle::Dotted),
+        ("___", BorderStyle::Thick),
+    ] {
         let s = typed(&format!("x\n{keys}\n"));
-        let b = s.doc.para_at(&Pos::body(0, 0)).and_then(|p| p.props.borders).and_then(|b| b.bottom);
+        let b = s
+            .doc
+            .para_at(&Pos::body(0, 0))
+            .and_then(|p| p.props.borders)
+            .and_then(|b| b.bottom);
         assert_eq!(b.map(|b| b.style), Some(style), "{keys}");
     }
     // At the top of the document the line goes under that paragraph and typing continues below.
     let s = typed("---\nText");
     assert_eq!(s.doc.plain_text(StoryRef::Body), "\nText");
-    assert!(s.doc.para_at(&Pos::body(0, 0)).and_then(|p| p.props.borders).is_some());
-    assert!(s.doc.para_at(&Pos::body(1, 0)).unwrap().props.borders.is_none());
+    assert!(
+        s.doc
+            .para_at(&Pos::body(0, 0))
+            .and_then(|p| p.props.borders)
+            .is_some()
+    );
+    assert!(
+        s.doc
+            .para_at(&Pos::body(1, 0))
+            .unwrap()
+            .props
+            .borders
+            .is_none()
+    );
+}
+
+/// A slide's text (a document whose settings name level styles, as a visit's does) has no paragraph border and no Word character
+/// style for a typed rule or address to become, so what was typed stays as it was typed and the link stays on its run.
+#[test]
+fn a_slides_text_keeps_a_typed_rule_and_gives_an_address_no_word_style() {
+    let mut s = s();
+    s.doc.settings.level_styles = vec!["Normal".into()];
+    typ(&mut s, "Above\n---\nSee https://example.org/log ");
+    assert_eq!(
+        s.doc.plain_text(StoryRef::Body),
+        "Above\n---\nSee https://example.org/log "
+    );
+    assert!(
+        s.doc
+            .body
+            .iter()
+            .filter_map(|b| b.as_para())
+            .all(|p| p.props.borders.is_none()),
+        "no border line"
+    );
+    let p = s.doc.para_at(&Pos::body(2, 0)).unwrap();
+    let at = p.text.find("https").unwrap();
+    assert_eq!(
+        p.props_of_char(at).link.as_deref(),
+        Some("https://example.org/log")
+    );
+    assert_eq!(p.props_of_char(at).style, None, "no Hyperlink style");
 }
 
 #[test]
@@ -873,7 +1359,13 @@ fn undo_right_after_a_border_line_brings_the_characters_back() {
     run(&mut s, "edit.undo", json!({}));
     // The AutoFormat is undone on its own: the characters are back, the Enter stays.
     assert_eq!(s.doc.plain_text(StoryRef::Body), "Above\n---\n");
-    assert!(s.doc.body.iter().filter_map(|b| b.as_para()).all(|p| p.props.borders.is_none()));
+    assert!(
+        s.doc
+            .body
+            .iter()
+            .filter_map(|b| b.as_para())
+            .all(|p| p.props.borders.is_none())
+    );
     assert_eq!(s.sel.focus, Pos::body(2, 0));
     run(&mut s, "edit.undo", json!({}));
     assert_eq!(s.doc.plain_text(StoryRef::Body), "Above\n---");
@@ -913,12 +1405,19 @@ fn tab_and_backspace_at_a_paragraph_start_set_its_indents() {
     run(&mut s, "tools.autocorrect", json!({"tabIndent": true}));
     typ(&mut s, "One\nTwo");
     let second = Pos::body(1, 0);
-    s.doc.para_mut(StoryRef::Body, &second.path).unwrap().props.indent_left_chars = Some(6.0);
+    s.doc
+        .para_mut(StoryRef::Body, &second.path)
+        .unwrap()
+        .props
+        .indent_left_chars = Some(6.0);
     s.sel = crate::Selection::caret(second.clone());
     typ(&mut s, "\u{8}");
     assert_eq!(s.doc.plain_text(StoryRef::Body), "One\nTwo");
     let p = s.doc.para_at(&second).unwrap();
-    assert_eq!((p.props.indent_left, p.props.indent_left_chars), (Some(36.0), Some(0.0)));
+    assert_eq!(
+        (p.props.indent_left, p.props.indent_left_chars),
+        (Some(36.0), Some(0.0))
+    );
     // With formatting limited to the document's styles the option is off: Tab types a tab
     // character at the start of the first line and of a later one, and Backspace at the start
     // keeps the paragraph's left indent.
@@ -927,14 +1426,22 @@ fn tab_and_backspace_at_a_paragraph_start_set_its_indents() {
     typ(&mut s, "One");
     run(&mut s, "text.lineBreak", json!({}));
     typ(&mut s, "Two");
-    run(&mut s, "review.restrict", json!({"mode": "none", "formatting": true}));
+    run(
+        &mut s,
+        "review.restrict",
+        json!({"mode": "none", "formatting": true}),
+    );
     run(&mut s, "caret.home", json!({}));
     typ(&mut s, "\t");
     run(&mut s, "caret.docStart", json!({}));
     typ(&mut s, "\t");
     assert_eq!(s.doc.plain_text(StoryRef::Body), "\tOne\n\tTwo");
     assert_eq!(indents(&s), (None, None));
-    s.doc.para_mut(StoryRef::Body, &Pos::body(0, 0).path).unwrap().props.indent_left = Some(36.0);
+    s.doc
+        .para_mut(StoryRef::Body, &Pos::body(0, 0).path)
+        .unwrap()
+        .props
+        .indent_left = Some(36.0);
     typ(&mut s, "\u{8}\u{8}");
     assert_eq!(s.doc.plain_text(StoryRef::Body), "One\n\tTwo");
     assert_eq!(indents(&s), (Some(36.0), None));
@@ -965,7 +1472,10 @@ fn tab_and_backspace_at_a_paragraph_start_set_its_indents() {
 fn tab_before_a_later_line_of_a_paragraph_indents_the_whole_paragraph() {
     let mut s = s();
     run(&mut s, "tools.autocorrect", json!({"tabIndent": true}));
-    typ(&mut s, &"Words that run on past the end of one line. ".repeat(6));
+    typ(
+        &mut s,
+        &"Words that run on past the end of one line. ".repeat(6),
+    );
     run(&mut s, "caret.docStart", json!({}));
     run(&mut s, "caret.down", json!({}));
     run(&mut s, "caret.home", json!({}));
@@ -1001,8 +1511,17 @@ fn tab_before_a_later_line_of_a_paragraph_indents_the_whole_paragraph() {
     assert_eq!(indents(&s), (None, None));
     // A list level past the last one, from a style or set directly, goes to the last level.
     let mut s = style_inherited_list(ew_doc::numbering::ListKind::Numbered, false);
-    let style = s.doc.styles_mut().styles.iter_mut().find(|x| x.id == "ListBase").unwrap();
-    style.para.numbering = style.para.numbering.map(|n| ew_doc::props::NumRef { level: u8::MAX, ..n });
+    let style = s
+        .doc
+        .styles_mut()
+        .styles
+        .iter_mut()
+        .find(|x| x.id == "ListBase")
+        .unwrap();
+    style.para.numbering = style.para.numbering.map(|n| ew_doc::props::NumRef {
+        level: u8::MAX,
+        ..n
+    });
     run(&mut s, "tools.autocorrect", json!({"tabIndent": true}));
     run(&mut s, "caret.docStart", json!({}));
     run(&mut s, "caret.end", json!({}));
@@ -1010,33 +1529,116 @@ fn tab_before_a_later_line_of_a_paragraph_indents_the_whole_paragraph() {
     typ(&mut s, "More");
     run(&mut s, "caret.home", json!({}));
     typ(&mut s, "\t");
-    assert_eq!(s.doc.para_at(&Pos::body(0, 0)).unwrap().props.numbering.map(|n| n.level), Some(8));
-    let num = s.doc.para_at(&Pos::body(0, 0)).unwrap().props.numbering.unwrap().num;
-    s.doc.para_mut(StoryRef::Body, &Pos::body(1, 0).path).unwrap().props.numbering = Some(ew_doc::props::NumRef { num, level: u8::MAX });
+    assert_eq!(
+        s.doc
+            .para_at(&Pos::body(0, 0))
+            .unwrap()
+            .props
+            .numbering
+            .map(|n| n.level),
+        Some(8)
+    );
+    let num = s
+        .doc
+        .para_at(&Pos::body(0, 0))
+        .unwrap()
+        .props
+        .numbering
+        .unwrap()
+        .num;
+    s.doc
+        .para_mut(StoryRef::Body, &Pos::body(1, 0).path)
+        .unwrap()
+        .props
+        .numbering = Some(ew_doc::props::NumRef {
+        num,
+        level: u8::MAX,
+    });
     s.sel = crate::Selection::caret(Pos::body(1, 0));
     typ(&mut s, "\t");
-    assert_eq!(s.doc.para_at(&Pos::body(1, 0)).unwrap().props.numbering.map(|n| n.level), Some(8));
-    s.doc.para_mut(StoryRef::Body, &Pos::body(0, 0).path).unwrap().props.numbering = Some(ew_doc::props::NumRef { num, level: u8::MAX });
+    assert_eq!(
+        s.doc
+            .para_at(&Pos::body(1, 0))
+            .unwrap()
+            .props
+            .numbering
+            .map(|n| n.level),
+        Some(8)
+    );
+    s.doc
+        .para_mut(StoryRef::Body, &Pos::body(0, 0).path)
+        .unwrap()
+        .props
+        .numbering = Some(ew_doc::props::NumRef {
+        num,
+        level: u8::MAX,
+    });
     run(&mut s, "caret.docStart", json!({}));
     run(&mut s, "caret.down", json!({}));
     run(&mut s, "caret.home", json!({}));
-    assert_eq!((s.sel.focus.path.clone(), s.sel.focus.off), (Pos::body(0, 0).path, 6), "the caret is before \"More\"");
+    assert_eq!(
+        (s.sel.focus.path.clone(), s.sel.focus.off),
+        (Pos::body(0, 0).path, 6),
+        "the caret is before \"More\""
+    );
     typ(&mut s, "\t");
-    assert_eq!(s.doc.para_at(&Pos::body(0, 0)).unwrap().props.numbering.map(|n| n.level), Some(8));
-    s.doc.para_mut(StoryRef::Body, &Pos::body(0, 0).path).unwrap().props.numbering = Some(ew_doc::props::NumRef { num, level: u8::MAX });
+    assert_eq!(
+        s.doc
+            .para_at(&Pos::body(0, 0))
+            .unwrap()
+            .props
+            .numbering
+            .map(|n| n.level),
+        Some(8)
+    );
+    s.doc
+        .para_mut(StoryRef::Body, &Pos::body(0, 0).path)
+        .unwrap()
+        .props
+        .numbering = Some(ew_doc::props::NumRef {
+        num,
+        level: u8::MAX,
+    });
     run(&mut s, "outline.demote", json!({}));
-    assert_eq!(s.doc.para_at(&Pos::body(0, 0)).unwrap().props.numbering.map(|n| n.level), Some(8));
+    assert_eq!(
+        s.doc
+            .para_at(&Pos::body(0, 0))
+            .unwrap()
+            .props
+            .numbering
+            .map(|n| n.level),
+        Some(8)
+    );
 }
 
 #[test]
 fn plus_and_hyphen_line_becomes_a_table() {
     let mut s = typed("+--+------+\nA");
-    let Some(ew_doc::Block::Table(t)) = s.doc.body.first().map(|b| &**b) else { panic!("no table: {:?}", paras(&s)) };
+    let Some(ew_doc::Block::Table(t)) = s.doc.body.first().map(|b| &**b) else {
+        panic!("no table: {:?}", paras(&s))
+    };
     assert_eq!(t.rows.len(), 1);
     assert_eq!(t.grid.len(), 2);
-    assert!((t.grid[1] / t.grid[0] - 3.0).abs() < 0.01, "widths follow the hyphens: {:?}", t.grid);
-    assert_eq!(t.rows[0].cells[0].blocks[0].as_para().map(|p| p.text.as_str()), Some("A"), "the caret is in the first cell");
-    assert!(s.doc.body.get(1).and_then(|b| b.as_para()).is_some_and(|p| p.is_empty()), "a paragraph follows the table");
+    assert!(
+        (t.grid[1] / t.grid[0] - 3.0).abs() < 0.01,
+        "widths follow the hyphens: {:?}",
+        t.grid
+    );
+    assert_eq!(
+        t.rows[0].cells[0].blocks[0]
+            .as_para()
+            .map(|p| p.text.as_str()),
+        Some("A"),
+        "the caret is in the first cell"
+    );
+    assert!(
+        s.doc
+            .body
+            .get(1)
+            .and_then(|b| b.as_para())
+            .is_some_and(|p| p.is_empty()),
+        "a paragraph follows the table"
+    );
     // Undo right after brings the typed characters back, the Enter stays.
     run(&mut s, "edit.undo", json!({}));
     run(&mut s, "edit.undo", json!({}));
@@ -1051,7 +1653,12 @@ fn plus_and_hyphen_line_becomes_a_table() {
 
 /// Body paragraphs as (text, paragraph style).
 fn styled(s: &Session) -> Vec<(String, Option<String>)> {
-    s.doc.body.iter().filter_map(|b| b.as_para()).map(|p| (p.text.clone(), p.props.style.clone())).collect()
+    s.doc
+        .body
+        .iter()
+        .filter_map(|b| b.as_para())
+        .map(|p| (p.text.clone(), p.props.style.clone()))
+        .collect()
 }
 
 fn with_heading_styles(keys: &str) -> Session {
@@ -1066,20 +1673,52 @@ fn two_enters_after_a_short_line_make_it_a_heading() {
     let h = |t: &str, st: Option<&str>| (t.to_string(), st.map(str::to_string));
     // No tab: Heading 1; one or two tabs: Heading 2 or 3, without the tabs. Typing goes on in
     // the paragraph after the heading.
-    for (keys, style) in [("Introduction\n\nText", "Heading1"), ("\tOur methods\n\nText", "Heading2"), ("\t\tStep 2\n\nText", "Heading3")] {
+    for (keys, style) in [
+        ("Introduction\n\nText", "Heading1"),
+        ("\tOur methods\n\nText", "Heading2"),
+        ("\t\tStep 2\n\nText", "Heading3"),
+    ] {
         let s = with_heading_styles(keys);
-        let text = keys.trim_start_matches('\t').split('\n').next().unwrap_or_default();
-        assert_eq!(styled(&s), [h(text, Some(style)), h("Text", None)], "{keys:?}");
+        let text = keys
+            .trim_start_matches('\t')
+            .split('\n')
+            .next()
+            .unwrap_or_default();
+        assert_eq!(
+            styled(&s),
+            [h(text, Some(style)), h("Text", None)],
+            "{keys:?}"
+        );
     }
     // Five words is the most; one Enter only ends the line.
     let s = with_heading_styles("One two three four five\n\n");
-    assert_eq!(s.doc.body.first().and_then(|b| b.as_para()).and_then(|p| p.props.style.as_deref()), Some("Heading1"));
-    assert_eq!(styled(&with_heading_styles("Introduction\nText")), [h("Introduction", None), h("Text", None)]);
+    assert_eq!(
+        s.doc
+            .body
+            .first()
+            .and_then(|b| b.as_para())
+            .and_then(|p| p.props.style.as_deref()),
+        Some("Heading1")
+    );
+    assert_eq!(
+        styled(&with_heading_styles("Introduction\nText")),
+        [h("Introduction", None), h("Text", None)]
+    );
     // Not a heading: six words, a closing punctuation mark, three tabs, a list item, a style.
-    for keys in ["One two three four five six\n\n", "Dear Sir,\n\n", "Is it?\n\n", "\t\t\tDeep\n\n", "* Item\n\n"] {
+    for keys in [
+        "One two three four five six\n\n",
+        "Dear Sir,\n\n",
+        "Is it?\n\n",
+        "\t\t\tDeep\n\n",
+        "* Item\n\n",
+    ] {
         let s = with_heading_styles(keys);
         assert!(
-            s.doc.body.iter().filter_map(|b| b.as_para()).all(|p| p.props.style.as_deref().is_none_or(|st| !st.starts_with("Heading"))),
+            s.doc.body.iter().filter_map(|b| b.as_para()).all(|p| p
+                .props
+                .style
+                .as_deref()
+                .is_none_or(|st| !st.starts_with("Heading"))),
             "{keys:?}: {:?}",
             styled(&s)
         );
@@ -1088,25 +1727,51 @@ fn two_enters_after_a_short_line_make_it_a_heading() {
     run(&mut q, "tools.autocorrect", json!({"headingStyles": true}));
     run(&mut q, "para.style", json!({"style": "Quote"}));
     typ(&mut q, "Quoted\n\n");
-    assert_eq!(q.doc.body.first().and_then(|b| b.as_para()).and_then(|p| p.props.style.as_deref()), Some("Quote"));
+    assert_eq!(
+        q.doc
+            .body
+            .first()
+            .and_then(|b| b.as_para())
+            .and_then(|p| p.props.style.as_deref()),
+        Some("Quote")
+    );
     // A list item numbered by the Normal style is not body text either.
     let mut q = self::s();
     run(&mut q, "tools.autocorrect", json!({"headingStyles": true}));
-    let num = q.doc.numbering_mut().try_add_list(ew_doc::ListKind::Bullet).unwrap();
+    let num = q
+        .doc
+        .numbering_mut()
+        .try_add_list(ew_doc::ListKind::Bullet)
+        .unwrap();
     if let Some(normal) = q.doc.styles_mut().get_mut("Normal") {
         normal.para.numbering = Some(ew_doc::props::NumRef { num, level: 0 });
     }
     typ(&mut q, "Item\n\n");
-    assert!(styled(&q).iter().all(|(_, st)| st.as_deref().is_none_or(|st| !st.starts_with("Heading"))), "{:?}", styled(&q));
+    assert!(
+        styled(&q)
+            .iter()
+            .all(|(_, st)| st.as_deref().is_none_or(|st| !st.starts_with("Heading"))),
+        "{:?}",
+        styled(&q)
+    );
     // Off by default.
     let s = typed("Introduction\n\n");
-    assert_eq!(styled(&s), [h("Introduction", None), h("", None), h("", None)]);
+    assert_eq!(
+        styled(&s),
+        [h("Introduction", None), h("", None), h("", None)]
+    );
 }
 
 #[test]
 fn undo_right_after_a_heading_autoformat_keeps_the_enter() {
     let mut s = with_heading_styles("\tMethods\n\n");
-    assert_eq!(styled(&s), [("Methods".to_string(), Some("Heading2".to_string())), (String::new(), None)]);
+    assert_eq!(
+        styled(&s),
+        [
+            ("Methods".to_string(), Some("Heading2".to_string())),
+            (String::new(), None)
+        ]
+    );
     assert_eq!(s.sel.focus, Pos::body(1, 0));
     run(&mut s, "edit.undo", json!({}));
     // The AutoFormat is undone on its own: the tab and Normal text are back, the Enter stays.
@@ -1123,8 +1788,14 @@ fn a_tracked_heading_autoformat_can_be_rejected() {
     run(&mut s, "review.trackChanges", json!({"value": true}));
     typ(&mut s, "\n");
     let p = s.doc.para_at(&Pos::body(0, 0)).cloned().unwrap_or_default();
-    assert_eq!((p.text.as_str(), p.props.style.as_deref()), ("\tMethods", Some("Heading2")));
-    assert!(p.run_ranges().any(|(r, c)| r.start == 0 && c.del.is_some()), "the tab is marked deleted");
+    assert_eq!(
+        (p.text.as_str(), p.props.style.as_deref()),
+        ("\tMethods", Some("Heading2"))
+    );
+    assert!(
+        p.run_ranges().any(|(r, c)| r.start == 0 && c.del.is_some()),
+        "the tab is marked deleted"
+    );
     assert!(p.props.fmt_change.is_some(), "the style change is tracked");
     run(&mut s, "review.rejectAll", json!({}));
     assert_eq!(styled(&s).first(), Some(&("\tMethods".to_string(), None)));
@@ -1136,7 +1807,10 @@ fn a_tracked_heading_autoformat_can_be_rejected() {
     run(&mut s, "caret.set", json!({"pos": {"block": 1, "off": 0}}));
     typ(&mut s, "\n");
     let p = s.doc.para_at(&Pos::body(0, 0)).cloned().unwrap_or_default();
-    assert_eq!((p.text.as_str(), p.props.style.as_deref()), ("Title", Some("Heading2")));
+    assert_eq!(
+        (p.text.as_str(), p.props.style.as_deref()),
+        ("Title", Some("Heading2"))
+    );
     assert!(p.props.fmt_change.is_some(), "the style change is tracked");
     run(&mut s, "review.rejectAll", json!({}));
     assert_eq!(styled(&s).first(), Some(&("Title".to_string(), None)));
@@ -1147,25 +1821,40 @@ fn a_tracked_heading_autoformat_can_be_rejected() {
     typ(&mut s, "\u{8}\u{8}\u{8}");
     run(&mut s, "caret.set", json!({"pos": {"block": 1, "off": 0}}));
     typ(&mut s, "\n");
-    assert!(styled(&s).iter().all(|(_, st)| st.is_none()), "{:?}", styled(&s));
+    assert!(
+        styled(&s).iter().all(|(_, st)| st.is_none()),
+        "{:?}",
+        styled(&s)
+    );
 }
 
 #[test]
 fn a_locked_heading_style_is_not_applied_as_you_type() {
     let mut s = s();
     run(&mut s, "tools.autocorrect", json!({"headingStyles": true}));
-    run(&mut s, "review.restrict", json!({"mode": "none", "formatting": true, "lockedStyles": ["Heading1"]}));
+    run(
+        &mut s,
+        "review.restrict",
+        json!({"mode": "none", "formatting": true, "lockedStyles": ["Heading1"]}),
+    );
     typ(&mut s, "Locked\n\n\tOpen\n\n");
     let st = styled(&s);
     assert_eq!(st.first(), Some(&("Locked".to_string(), None)), "{st:?}");
-    assert!(st.contains(&("Open".to_string(), Some("Heading2".to_string()))), "{st:?}");
+    assert!(
+        st.contains(&("Open".to_string(), Some("Heading2".to_string()))),
+        "{st:?}"
+    );
 }
 
 #[test]
 fn arrow_bullets() {
     for (keys, bullet) in [("> ", "\u{27A2}"), ("-> ", "\u{2794}"), ("=> ", "\u{21E8}")] {
         let s = typed(&format!("{keys}item\nnext"));
-        assert_eq!(paras(&s), vec![para("Item", Some(0)), para("next", Some(0))], "{keys}");
+        assert_eq!(
+            paras(&s),
+            vec![para("Item", Some(0)), para("next", Some(0))],
+            "{keys}"
+        );
         assert_eq!(label_at(&s, 0), bullet, "{keys}");
     }
     // An arrow list doesn't join a plain bullet list.
@@ -1177,7 +1866,10 @@ fn arrow_bullets() {
 #[test]
 fn smileys_are_replaced_inside_words_too() {
     let s = typed("so ok:) sad:( meh:| :) fine:-) ");
-    assert_eq!(s.doc.plain_text(StoryRef::Body), "So ok\u{263A} sad\u{2639} meh\u{1F610} \u{263A} fine\u{263A} ");
+    assert_eq!(
+        s.doc.plain_text(StoryRef::Body),
+        "So ok\u{263A} sad\u{2639} meh\u{1F610} \u{263A} fine\u{263A} "
+    );
 }
 
 #[test]
@@ -1186,14 +1878,32 @@ fn a_large_mixed_document_types_like_word() {
     let mut s = s();
     let prose = "The keeper's log runs to four hundred pages, and almost every one begins with the weather. ";
     typ(&mut s, &format!("Notes\n{}\n", prose.repeat(20)));
-    typ(&mut s, "The supplies were:\n* Lamp oil, 1/2 barrel\nWicks of the 1st quality\n\tSpare chimneys\nSpare springs\n");
+    typ(
+        &mut s,
+        "The supplies were:\n* Lamp oil, 1/2 barrel\nWicks of the 1st quality\n\tSpare chimneys\nSpare springs\n",
+    );
     run(&mut s, "text.backTab", json!({}));
-    typ(&mut s, "Salt beef\n\nThe schedule:\n1. Signal the boat\nLower the stores\n\tCheck the net\n");
+    typ(
+        &mut s,
+        "Salt beef\n\nThe schedule:\n1. Signal the boat\nLower the stores\n\tCheck the net\n",
+    );
     run(&mut s, "text.backTab", json!({}));
-    typ(&mut s, "Sign the manifest\n\n---\nIn March the storm broke -- and he slept.\n");
+    typ(
+        &mut s,
+        "Sign the manifest\n\n---\nIn March the storm broke -- and he slept.\n",
+    );
     typ(&mut s, "a. Inspect the glass\nReplace the seals\n\n");
-    typ(&mut s, &format!("Afterword. teh keeper retired. {}\n* one more\nsecond\n\n\nFinal.", prose.repeat(10)));
-    let got: Vec<(String, Option<u8>)> = paras(&s).into_iter().map(|(t, l, _)| (t.chars().take(24).collect(), l)).collect();
+    typ(
+        &mut s,
+        &format!(
+            "Afterword. teh keeper retired. {}\n* one more\nsecond\n\n\nFinal.",
+            prose.repeat(10)
+        ),
+    );
+    let got: Vec<(String, Option<u8>)> = paras(&s)
+        .into_iter()
+        .map(|(t, l, _)| (t.chars().take(24).collect(), l))
+        .collect();
     let want: Vec<(&str, Option<u8>)> = vec![
         ("Notes", None),
         ("The keeper’s log runs to", None),
@@ -1217,7 +1927,8 @@ fn a_large_mixed_document_types_like_word() {
         ("", None),
         ("Final.", None),
     ];
-    let want: Vec<(String, Option<u8>)> = want.into_iter().map(|(t, l)| (t.to_string(), l)).collect();
+    let want: Vec<(String, Option<u8>)> =
+        want.into_iter().map(|(t, l)| (t.to_string(), l)).collect();
     assert_eq!(got, want);
     // Every non-list paragraph is Normal (no list indent left behind).
     for (t, l, lp) in paras(&s) {
@@ -1236,7 +1947,10 @@ fn shift_enter_stays_inside_the_list_item() {
     let mut s = typed("* line one");
     run(&mut s, "text.lineBreak", json!({}));
     typ(&mut s, "cont\ntwo");
-    assert_eq!(paras(&s), vec![para("Line one\ncont", Some(0)), para("two", Some(0))]);
+    assert_eq!(
+        paras(&s),
+        vec![para("Line one\ncont", Some(0)), para("two", Some(0))]
+    );
 }
 
 /// Body paragraph texts, lower-cased (AutoCorrect may capitalise a sentence start).
@@ -1265,7 +1979,11 @@ fn tracked_enter_and_backspace_track_the_paragraph_mark() {
     typ(&mut s, "\u{8}");
     assert_eq!(texts(&s), ["one", "two"]);
     assert_eq!(s.sel.focus, Pos::body(0, 3));
-    assert!(s.doc.para_at(&Pos::body(0, 0)).is_some_and(|p| p.mark.del.is_some()));
+    assert!(
+        s.doc
+            .para_at(&Pos::body(0, 0))
+            .is_some_and(|p| p.mark.del.is_some())
+    );
 }
 
 /// Linked text in each body paragraph, and whether its paragraph mark carries a link.
@@ -1275,7 +1993,11 @@ fn links(s: &Session) -> Vec<(String, bool)> {
         .iter()
         .filter_map(|b| b.as_para())
         .map(|p| {
-            let linked = p.run_ranges().filter(|(_, c)| c.link.is_some()).filter_map(|(r, _)| p.text.get(r)).collect();
+            let linked = p
+                .run_ranges()
+                .filter(|(_, c)| c.link.is_some())
+                .filter_map(|(r, _)| p.text.get(r))
+                .collect();
             (linked, p.mark.link.is_some())
         })
         .collect()
@@ -1287,7 +2009,11 @@ fn a_link_covers_only_its_own_text() {
     // the next paragraph and everything typed there (or hovered below it) became the link.
     let mut s = typed("hi\nhello");
     run(&mut s, "select.text", json!({"text": "hello"}));
-    run(&mut s, "insert.link", json!({"url": "https://example.org/"}));
+    run(
+        &mut s,
+        "insert.link",
+        json!({"url": "https://example.org/"}),
+    );
     run(&mut s, "caret.set", json!({"pos": {"block": 1, "off": 5}}));
     typ(&mut s, "\nnext");
     run(&mut s, "caret.set", json!({"pos": {"block": 1, "off": 0}}));
@@ -1296,7 +2022,15 @@ fn a_link_covers_only_its_own_text() {
     typ(&mut s, "above");
     assert_eq!(texts(&s), ["hi", "above", "hello", "next"]);
     let unlinked = (String::new(), false);
-    assert_eq!(links(&s), [unlinked.clone(), unlinked.clone(), ("Hello".into(), false), unlinked]);
+    assert_eq!(
+        links(&s),
+        [
+            unlinked.clone(),
+            unlinked.clone(),
+            ("Hello".into(), false),
+            unlinked
+        ]
+    );
 }
 
 #[test]
@@ -1304,7 +2038,11 @@ fn typing_at_either_end_of_a_link_is_not_linked() {
     // As in Word: a link typed in with Ctrl+K, then text typed after it, at its end later on,
     // at its start, or after Enter, stays outside the link; typing inside it extends it.
     let mut s = typed("see ");
-    run(&mut s, "insert.link", json!({"url": "https://example.org/", "text": "site"}));
+    run(
+        &mut s,
+        "insert.link",
+        json!({"url": "https://example.org/", "text": "site"}),
+    );
     typ(&mut s, " now");
     run(&mut s, "caret.set", json!({"pos": {"block": 0, "off": 8}}));
     typ(&mut s, "!");
@@ -1370,7 +2108,14 @@ fn undoing_bold_at_the_caret_turns_bold_typing_off_again() {
     run(&mut s, "edit.undo", json!({}));
     run(&mut s, "edit.redo", json!({}));
     typ(&mut s, "abc");
-    assert_eq!(s.doc.para_at(&Pos::body(0, 0)).unwrap().props_of_char(0).bold, Some(true));
+    assert_eq!(
+        s.doc
+            .para_at(&Pos::body(0, 0))
+            .unwrap()
+            .props_of_char(0)
+            .bold,
+        Some(true)
+    );
 }
 
 /// Myanmar (#604): typed in memory order (consonant, medial, then the prevowel ေ that is drawn
@@ -1416,13 +2161,21 @@ fn indic_and_khmer_backspace_removes_one_character() {
 
 /// Press a shortcut the way the keyboard does: run the command bound to it.
 fn press(s: &mut Session, combo: &str) -> Result<serde_json::Value, crate::CmdError> {
-    let id = s.registry.by_shortcut(combo).map(|c| c.id).unwrap_or_else(|| panic!("nothing bound to {combo}"));
+    let id = s
+        .registry
+        .by_shortcut(combo)
+        .map(|c| c.id)
+        .unwrap_or_else(|| panic!("nothing bound to {combo}"));
     s.run(id, &json!({}))
 }
 
 /// Word's outline keys: Alt+Shift+arrows, ⌃⇧+arrows on macOS.
 fn outline_key(arrow: &str) -> String {
-    if cfg!(target_os = "macos") { format!("Ctrl+Shift+{arrow}") } else { format!("Alt+Shift+{arrow}") }
+    if cfg!(target_os = "macos") {
+        format!("Ctrl+Shift+{arrow}")
+    } else {
+        format!("Alt+Shift+{arrow}")
+    }
 }
 
 #[test]
@@ -1431,25 +2184,50 @@ fn alt_shift_down_then_up_moves_a_paragraph_and_back_and_undoes() {
     run(&mut s, "caret.docStart", json!({}));
     press(&mut s, &outline_key("Down")).unwrap();
     assert_eq!(texts(&s), ["two", "one", "three"]);
-    assert_eq!(s.sel.focus, Pos::body(1, 0), "the caret moves with the paragraph");
+    assert_eq!(
+        s.sel.focus,
+        Pos::body(1, 0),
+        "the caret moves with the paragraph"
+    );
     press(&mut s, &outline_key("Up")).unwrap();
     assert_eq!(texts(&s), ["one", "two", "three"]);
-    assert!(press(&mut s, &outline_key("Up")).is_err(), "nothing above the first paragraph");
+    assert!(
+        press(&mut s, &outline_key("Up")).is_err(),
+        "nothing above the first paragraph"
+    );
     run(&mut s, "edit.undo", json!({}));
-    assert_eq!(texts(&s), ["two", "one", "three"], "each move is one undo step");
+    assert_eq!(
+        texts(&s),
+        ["two", "one", "three"],
+        "each move is one undo step"
+    );
     run(&mut s, "edit.undo", json!({}));
     assert_eq!(texts(&s), ["one", "two", "three"]);
     // A selected paragraph (with its mark) moves alone; list items keep their list.
     let mut s = typed("1. First\nSecond\n\nAfter");
     run(&mut s, "select.paragraph", json!({}));
     press(&mut s, &outline_key("Up")).unwrap();
-    assert_eq!(paras(&s), vec![para("First", Some(0)), para("After", None), para("Second", Some(0))]);
+    assert_eq!(
+        paras(&s),
+        vec![
+            para("First", Some(0)),
+            para("After", None),
+            para("Second", Some(0))
+        ]
+    );
     assert!(press(&mut s, &outline_key("Down")).is_ok());
-    assert!(press(&mut s, &outline_key("Down")).is_err(), "nothing below the last paragraph");
+    assert!(
+        press(&mut s, &outline_key("Down")).is_err(),
+        "nothing below the last paragraph"
+    );
 }
 
 fn style_of(s: &Session, i: usize) -> Option<String> {
-    s.doc.body.get(i).and_then(|b| b.as_para()).and_then(|p| p.props.style.clone())
+    s.doc
+        .body
+        .get(i)
+        .and_then(|b| b.as_para())
+        .and_then(|p| p.props.style.clone())
 }
 
 #[test]
@@ -1466,12 +2244,18 @@ fn alt_shift_left_and_right_promote_and_demote_headings_and_list_items() {
     press(&mut s, &outline_key("Left")).unwrap();
     press(&mut s, &outline_key("Left")).unwrap();
     assert_eq!(style_of(&s, 1).as_deref(), Some("Heading1"));
-    assert!(press(&mut s, &outline_key("Left")).is_err(), "Heading 1 is the top level");
+    assert!(
+        press(&mut s, &outline_key("Left")).is_err(),
+        "Heading 1 is the top level"
+    );
     for _ in 0..8 {
         press(&mut s, &outline_key("Right")).unwrap();
     }
     assert_eq!(style_of(&s, 1).as_deref(), Some("Heading9"));
-    assert!(press(&mut s, &outline_key("Right")).is_err(), "Heading 9 is the lowest heading");
+    assert!(
+        press(&mut s, &outline_key("Right")).is_err(),
+        "Heading 9 is the lowest heading"
+    );
     // In a list they change the item's level, like Tab and Shift+Tab.
     let mut s = typed("* One\nTwo");
     press(&mut s, &outline_key("Right")).unwrap();
@@ -1511,7 +2295,10 @@ fn down_and_up_from_a_line_start_beside_a_table_go_into_it() {
 #[test]
 fn alt_x_toggles_between_a_character_and_its_code() {
     if !cfg!(target_os = "macos") {
-        assert_eq!(s().registry.by_shortcut("Alt+X").map(|c| c.id), Some("text.toggleUnicode"));
+        assert_eq!(
+            s().registry.by_shortcut("Alt+X").map(|c| c.id),
+            Some("text.toggleUnicode")
+        );
     }
     let mut s = s();
     run(&mut s, "text.insert", json!({"text": "x 00e9"}));
@@ -1532,6 +2319,10 @@ fn alt_x_toggles_between_a_character_and_its_code() {
 }
 
 #[test]
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "one check per case in one fixture, so a missing case is visible"
+)]
 fn alt_numpad_codes_map_like_word_on_windows() {
     use crate::cmd::text::{alt_code_char, oem_code_page};
     let c = |code| alt_code_char(code, 1252, 437);
@@ -1560,7 +2351,21 @@ fn alt_numpad_codes_map_like_word_on_windows() {
     assert_eq!(c("09733"), Some('★'));
     assert_eq!(c("128512"), Some('😀'));
     // Nothing for junk, 0, control characters, surrogates or values past Unicode.
-    for bad in ["", "0", "000", "0009", "0013", "0127", "0129", "x1", "-5", "55296", "1114112", "99999999999999999999", "4294967361"] {
+    for bad in [
+        "",
+        "0",
+        "000",
+        "0009",
+        "0013",
+        "0127",
+        "0129",
+        "x1",
+        "-5",
+        "55296",
+        "1114112",
+        "99999999999999999999",
+        "4294967361",
+    ] {
         assert_eq!(c(bad), None, "{bad:?}");
     }
     assert_eq!(oem_code_page(None), 437);
@@ -1568,7 +2373,11 @@ fn alt_numpad_codes_map_like_word_on_windows() {
     assert_eq!(oem_code_page(Some("en_GB.UTF-8")), 850);
     assert_eq!(oem_code_page(Some("fr-FR")), 850);
     assert_eq!(oem_code_page(Some("de")), 850);
-    assert_eq!(oem_code_page(Some("ru-RU")), 437, "only 437/850 without the shell's code pages");
+    assert_eq!(
+        oem_code_page(Some("ru-RU")),
+        437,
+        "only 437/850 without the shell's code pages"
+    );
 }
 
 #[test]
@@ -1616,13 +2425,30 @@ fn alt_numpad_code_types_one_character() {
     run(&mut s, "edit.undo", json!({}));
     assert_eq!(raw(&s), ["Café Θ "], "one undo step per code");
     assert!(s.run("text.typeCode", &json!({"code": "0"})).is_err());
-    assert!(s.run("text.typeCode", &json!({"code": "65", "oem": 855})).is_err());
-    assert!(s.run("text.typeCode", &json!({"code": "065", "ansi": 932})).is_err());
-    assert!(s.run("text.typeCode", &json!({"code": "065", "ansi": 70000})).is_err());
+    assert!(
+        s.run("text.typeCode", &json!({"code": "65", "oem": 855}))
+            .is_err()
+    );
+    assert!(
+        s.run("text.typeCode", &json!({"code": "065", "ansi": 932}))
+            .is_err()
+    );
+    assert!(
+        s.run("text.typeCode", &json!({"code": "065", "ansi": 70000}))
+            .is_err()
+    );
     assert_eq!(raw(&s), ["Café Θ "]);
     // The system's code pages: Polish Alt+0185 and Alt+165 both type ą.
-    run(&mut s, "text.typeCode", json!({"code": "0185", "ansi": 1250, "oem": 852}));
-    run(&mut s, "text.typeCode", json!({"code": "165", "ansi": 1250, "oem": 852}));
+    run(
+        &mut s,
+        "text.typeCode",
+        json!({"code": "0185", "ansi": 1250, "oem": 852}),
+    );
+    run(
+        &mut s,
+        "text.typeCode",
+        json!({"code": "165", "ansi": 1250, "oem": 852}),
+    );
     run(&mut s, "text.typeCode", json!({"code": "143", "oem": 866}));
     assert_eq!(raw(&s), ["Café Θ ąąП"]);
 }
@@ -1639,7 +2465,12 @@ fn shift_f5_goes_back_through_the_last_edits() {
     assert_eq!(back(), Pos::body(1, 3));
     assert_eq!(back(), Pos::body(0, 3));
     assert_eq!(back(), Pos::body(2, 5), "then round again");
-    assert!(Session::new(ew_doc::Document::new()).run("edit.goBack", &json!({})).is_err(), "nothing edited yet");
+    assert!(
+        Session::new(ew_doc::Document::new())
+            .run("edit.goBack", &json!({}))
+            .is_err(),
+        "nothing edited yet"
+    );
 }
 
 #[test]
@@ -1655,12 +2486,24 @@ fn shift_right_at_the_end_of_a_cell_selects_the_cell_first() {
     };
     assert_eq!(shift_right(&mut s), None, "the letter first");
     assert_eq!((s.sel.anchor.off, s.sel.focus.off), (1, 2));
-    assert_eq!(shift_right(&mut s), Some(((0, 0), (0, 0))), "then the cell alone");
-    assert_eq!(shift_right(&mut s), Some(((0, 0), (0, 1))), "then the next cell with it");
+    assert_eq!(
+        shift_right(&mut s),
+        Some(((0, 0), (0, 0))),
+        "then the cell alone"
+    );
+    assert_eq!(
+        shift_right(&mut s),
+        Some(((0, 0), (0, 1))),
+        "then the next cell with it"
+    );
     // In an empty cell the first press takes it.
     let mut empty = table.0.clone();
     empty.extend([1, 0, 0]);
-    let pos = Pos { story: StoryRef::Body, path: ew_doc::Path(empty), off: 0 };
+    let pos = Pos {
+        story: StoryRef::Body,
+        path: ew_doc::Path(empty),
+        off: 0,
+    };
     run(&mut s, "caret.set", json!({"pos": pos}));
     assert_eq!(shift_right(&mut s), Some(((1, 1), (0, 0))));
 }
@@ -1668,12 +2511,19 @@ fn shift_right_at_the_end_of_a_cell_selects_the_cell_first() {
 #[test]
 fn two_initial_capitals_are_corrected() {
     let s = typed("the WOrd and THe end, not IDs or CDs. TV is fine ");
-    assert_eq!(s.doc.plain_text(StoryRef::Body), "The Word and The end, not IDs or CDs. TV is fine ");
+    assert_eq!(
+        s.doc.plain_text(StoryRef::Body),
+        "The Word and The end, not IDs or CDs. TV is fine "
+    );
     // "TEh" loses its second capital, then the replacement list fixes the typo.
     assert_eq!(typed("TEh ").doc.plain_text(StoryRef::Body), "The ");
     // A user exception.
     let mut s = typed("");
-    run(&mut s, "tools.autocorrect", json!({"addInitialCapsException": "WCraft"}));
+    run(
+        &mut s,
+        "tools.autocorrect",
+        json!({"addInitialCapsException": "WCraft"}),
+    );
     typ(&mut s, "WCraft ");
     assert_eq!(s.doc.plain_text(StoryRef::Body), "WCraft ");
 }
@@ -1681,7 +2531,10 @@ fn two_initial_capitals_are_corrected() {
 #[test]
 fn accidental_caps_lock_is_corrected() {
     let s = typed("a wORD and hELLO there. iOS stays ");
-    assert_eq!(s.doc.plain_text(StoryRef::Body), "A Word and Hello there. iOS stays ");
+    assert_eq!(
+        s.doc.plain_text(StoryRef::Body),
+        "A Word and Hello there. iOS stays "
+    );
 }
 
 #[test]
@@ -1696,7 +2549,11 @@ fn capitalisation_fixes_undo_and_turn_off() {
     run(&mut s, "edit.undo", json!({}));
     assert_eq!(s.doc.plain_text(StoryRef::Body), "X wORD ");
     let mut s = typed("");
-    run(&mut s, "tools.autocorrect", json!({"twoInitialCaps": false, "capsLock": false}));
+    run(
+        &mut s,
+        "tools.autocorrect",
+        json!({"twoInitialCaps": false, "capsLock": false}),
+    );
     typ(&mut s, "x WOrd wORD ");
     assert_eq!(s.doc.plain_text(StoryRef::Body), "X WOrd wORD ");
 }
@@ -1704,7 +2561,16 @@ fn capitalisation_fixes_undo_and_turn_off() {
 #[test]
 fn first_letter_of_a_table_cell_is_capitalised() {
     let cell_text = |s: &Session, c: usize| {
-        s.doc.body.iter().find_map(|b| b.as_table()).and_then(|t| t.rows.first()?.cells.get(c)?.blocks.first()?.as_para().map(|p| p.text.clone()))
+        s.doc.body.iter().find_map(|b| b.as_table()).and_then(|t| {
+            t.rows
+                .first()?
+                .cells
+                .get(c)?
+                .blocks
+                .first()?
+                .as_para()
+                .map(|p| p.text.clone())
+        })
     };
     let mut s = typed("");
     run(&mut s, "insert.table", json!({"rows": 1, "cols": 2}));
@@ -1729,7 +2595,11 @@ fn typing_over_a_selection_follows_the_replace_selection_option() {
     typ(&mut s, "X");
     assert_eq!(s.doc.plain_text(StoryRef::Body), "One X");
     let mut s = typed("One two");
-    run(&mut s, "file.options", json!({"typingReplacesSelection": false}));
+    run(
+        &mut s,
+        "file.options",
+        json!({"typingReplacesSelection": false}),
+    );
     run(&mut s, "select.text", json!({"text": "two"}));
     typ(&mut s, "XY");
     assert_eq!(s.doc.plain_text(StoryRef::Body), "One XYtwo");
@@ -1747,11 +2617,19 @@ fn overtype_replaces_the_characters_after_the_caret() {
     assert_eq!(s.doc.plain_text(StoryRef::Body), "AXYdef\nXy");
     run(&mut s, "caret.set", json!({"pos": Pos::body(0, 5)}));
     typ(&mut s, "123");
-    assert_eq!(s.doc.plain_text(StoryRef::Body), "AXYde123\nXy", "the paragraph mark isn't typed over");
+    assert_eq!(
+        s.doc.plain_text(StoryRef::Body),
+        "AXYde123\nXy",
+        "the paragraph mark isn't typed over"
+    );
     run(&mut s, "text.overtype", json!({}));
     run(&mut s, "caret.set", json!({"pos": Pos::body(0, 0)}));
     typ(&mut s, "Z");
-    assert_eq!(s.doc.plain_text(StoryRef::Body), "ZAXYde123\nXy", "insert mode again");
+    assert_eq!(
+        s.doc.plain_text(StoryRef::Body),
+        "ZAXYde123\nXy",
+        "insert mode again"
+    );
 }
 
 #[test]
@@ -1764,7 +2642,14 @@ fn reject_all_takes_out_the_paragraph_breaks_a_tracked_paste_inserted() {
         run(&mut s, "review.trackChanges", json!({"value": true}));
         run(&mut s, "edit.paste", json!({"text": text}));
         let (head, tail) = text.split_once('\n').unwrap_or_default();
-        assert_eq!(texts(&s), [format!("a{}", head.to_lowercase()), format!("{}b", tail.to_lowercase())], "{text:?}");
+        assert_eq!(
+            texts(&s),
+            [
+                format!("a{}", head.to_lowercase()),
+                format!("{}b", tail.to_lowercase())
+            ],
+            "{text:?}"
+        );
         let pasted = texts(&s);
         run(&mut s, "review.rejectAll", json!({}));
         assert_eq!(texts(&s), ["ab"], "{text:?}");
@@ -1788,7 +2673,11 @@ fn plain_text_paste_keeps_an_empty_paragraph_in_a_list() {
         let mut s = s();
         run(&mut s, "para.bullets", json!({}));
         run(&mut s, id, v);
-        assert_eq!(paras(&s), vec![para("A", Some(0)), para("", Some(0)), para("B", Some(0))], "{id}");
+        assert_eq!(
+            paras(&s),
+            vec![para("A", Some(0)), para("", Some(0)), para("B", Some(0))],
+            "{id}"
+        );
     }
     // Enter twice still ends the list.
     let mut s = s();
@@ -1799,7 +2688,12 @@ fn plain_text_paste_keeps_an_empty_paragraph_in_a_list() {
 
 /// Each body paragraph's text and paragraph formatting.
 fn para_formats(s: &Session) -> Vec<(String, ew_doc::props::ParaProps)> {
-    s.doc.body.iter().filter_map(|b| b.as_para()).map(|p| (p.text.clone(), p.props.clone())).collect()
+    s.doc
+        .body
+        .iter()
+        .filter_map(|b| b.as_para())
+        .map(|p| (p.text.clone(), p.props.clone()))
+        .collect()
 }
 
 /// Plain text from another program pastes as Keep Text Only does, as in Word: every pasted line
@@ -1809,18 +2703,35 @@ fn para_formats(s: &Session) -> Vec<(String, ew_doc::props::ParaProps)> {
 #[test]
 fn plain_text_paste_gives_every_line_the_formatting_of_its_paragraph() {
     let mut s = s();
-    run(&mut s, "text.insert", json!({"text": "بداية نهاية", "raw": true}));
+    run(
+        &mut s,
+        "text.insert",
+        json!({"text": "بداية نهاية", "raw": true}),
+    );
     run(&mut s, "para.rtl", json!({}));
     run(&mut s, "para.indents", json!({"left": 18, "right": 36}));
     run(&mut s, "para.spacing", json!({"after": 12}));
     let before = para_formats(&s);
-    let [(_, props)] = &before[..] else { panic!("{before:?}") };
+    let [(_, props)] = &before[..] else {
+        panic!("{before:?}")
+    };
     assert_eq!(props.bidi, Some(true));
     let off = "بداية ".len();
     for id in ["edit.paste", "edit.pasteText"] {
-        run(&mut s, "caret.set", json!({"pos": {"block": 0, "off": off}}));
-        run(&mut s, id, json!({"text": "سطر أول\r\nسطر ثان\r\nسطر ثالث"}));
-        let want: Vec<(String, _)> = ["بداية سطر أول", "سطر ثان", "سطر ثالثنهاية"].iter().map(|t| (t.to_string(), props.clone())).collect();
+        run(
+            &mut s,
+            "caret.set",
+            json!({"pos": {"block": 0, "off": off}}),
+        );
+        run(
+            &mut s,
+            id,
+            json!({"text": "سطر أول\r\nسطر ثان\r\nسطر ثالث"}),
+        );
+        let want: Vec<(String, _)> = ["بداية سطر أول", "سطر ثان", "سطر ثالثنهاية"]
+            .iter()
+            .map(|t| (t.to_string(), props.clone()))
+            .collect();
         assert_eq!(para_formats(&s), want, "{id}");
         // One undo step takes the whole paste out again.
         run(&mut s, "edit.undo", json!({}));
@@ -1841,13 +2752,37 @@ fn plain_text_paste_keeps_empty_lines_as_paragraphs() {
     run(&mut s, "para.alignCenter", json!({}));
     run(&mut s, "para.spacing", json!({"before": 6, "after": 18}));
     let props = para_formats(&s)[0].1.clone();
-    run(&mut s, "edit.paste", json!({"text": "Alpha one.\n\nAlpha two.\n\n\nAlpha three.\n"}));
+    run(
+        &mut s,
+        "edit.paste",
+        json!({"text": "Alpha one.\n\nAlpha two.\n\n\nAlpha three.\n"}),
+    );
     let got = para_formats(&s);
     let texts: Vec<&str> = got.iter().map(|(t, _)| t.as_str()).collect();
-    assert_eq!(texts, ["Lead Alpha one.", "", "Alpha two.", "", "", "Alpha three.", ""]);
+    assert_eq!(
+        texts,
+        [
+            "Lead Alpha one.",
+            "",
+            "Alpha two.",
+            "",
+            "",
+            "Alpha three.",
+            ""
+        ]
+    );
     assert!(got.iter().all(|(_, p)| *p == props), "{got:?}");
-    assert_eq!(s.sel.focus, Pos::body(6, 0), "the caret ends after the pasted text");
-    let bold = s.doc.body.iter().filter_map(|b| b.as_para()).all(|p| p.runs.iter().all(|r| r.props.bold == Some(true)));
+    assert_eq!(
+        s.sel.focus,
+        Pos::body(6, 0),
+        "the caret ends after the pasted text"
+    );
+    let bold = s
+        .doc
+        .body
+        .iter()
+        .filter_map(|b| b.as_para())
+        .all(|p| p.runs.iter().all(|r| r.props.bold == Some(true)));
     assert!(bold, "the pasted text takes the bold before the caret");
 }
 
@@ -1855,7 +2790,14 @@ fn plain_text_paste_keeps_empty_lines_as_paragraphs() {
 /// already has letters, or whose style sets a direction, keeps its own.
 #[test]
 fn typing_rtl_letters_into_an_empty_paragraph_makes_it_rtl() {
-    let bidi = |s: &Session, i: usize| s.doc.body.iter().filter_map(|b| b.as_para()).nth(i).and_then(|p| p.props.bidi);
+    let bidi = |s: &Session, i: usize| {
+        s.doc
+            .body
+            .iter()
+            .filter_map(|b| b.as_para())
+            .nth(i)
+            .and_then(|p| p.props.bidi)
+    };
     // Empty paragraph: the first Arabic letter flips it, the rest keep it.
     let s = typed("سلام");
     assert_eq!(bidi(&s, 0), Some(true));
@@ -1867,7 +2809,11 @@ fn typing_rtl_letters_into_an_empty_paragraph_makes_it_rtl() {
     assert_eq!(bidi(&s, 0), None);
     // A new paragraph after an RTL one starts its own detection.
     let s = typed("سلام\nHello");
-    assert_eq!(bidi(&s, 1), Some(true), "Enter carries the paragraph's direction on, as in Word");
+    assert_eq!(
+        bidi(&s, 1),
+        Some(true),
+        "Enter carries the paragraph's direction on, as in Word"
+    );
     // A style that sets left-to-right wins.
     let mut doc = Session::new(ew_doc::Document::new());
     if let Some(st) = doc.doc.styles_mut().get_mut("Normal") {
@@ -1883,7 +2829,11 @@ fn typing_rtl_letters_into_an_empty_paragraph_makes_it_rtl() {
         p.props.bidi = None;
         p.touch();
     }
-    let x = doc.layout().caret(&doc.sel.focus).map(|c| c.x).unwrap_or(f32::MAX);
+    let x = doc
+        .layout()
+        .caret(&doc.sel.focus)
+        .map(|c| c.x)
+        .unwrap_or(f32::MAX);
     assert!(x < 300.0, "left-to-right paragraph: caret at {x}");
 }
 
@@ -1910,7 +2860,11 @@ fn select_all_then_delete_removes_tables() {
         assert_eq!(tables(&s), 1);
         select_whole_document(&mut s);
         run(&mut s, key, json!({}));
-        assert_eq!(tables(&s), 0, "{key}: a table at the start of the document goes");
+        assert_eq!(
+            tables(&s),
+            0,
+            "{key}: a table at the start of the document goes"
+        );
         assert_eq!(s.doc.plain_text(StoryRef::Body), "", "{key}");
 
         let mut s = typed("before\n");
@@ -1935,20 +2889,47 @@ fn typing_after_a_citation_goes_outside_its_field() {
     let c = CharProps::default();
     let p = doc.para_mut(StoryRef::Body, &Path::top(0)).unwrap();
     let start = p.len();
-    p.insert_object(start, InlineObject::FieldStart { instr: "ADDIN ZOTERO_ITEM CSL_CITATION {}".into(), locked: false, dirty: false }, &c).unwrap();
+    p.insert_object(
+        start,
+        InlineObject::FieldStart {
+            instr: "ADDIN ZOTERO_ITEM CSL_CITATION {}".into(),
+            locked: false,
+            dirty: false,
+        },
+        &c,
+    )
+    .unwrap();
     let n = p.insert_text(p.len(), "(Smith 2020)", &c).unwrap();
-    p.insert_object(start + 3 + n, InlineObject::FieldEnd, &c).unwrap();
+    p.insert_object(start + 3 + n, InlineObject::FieldEnd, &c)
+        .unwrap();
     let mut s = Session::new(doc);
     let end = Pos::body(0, s.doc.para(StoryRef::Body, &Path::top(0)).unwrap().len());
     let at = s.layout().caret(&end).unwrap();
-    let hit = s.layout().hit(at.page, at.x + 20.0, at.top + at.height / 2.0, StoryRef::Body).unwrap();
+    let hit = s
+        .layout()
+        .hit(
+            at.page,
+            at.x + 20.0,
+            at.top + at.height / 2.0,
+            StoryRef::Body,
+        )
+        .unwrap();
     s.sel = crate::Selection::caret(hit);
     typ(&mut s, ". Dogs bark.");
-    assert_eq!(s.doc.plain_text(StoryRef::Body), "Cats purr (Smith 2020). Dogs bark.");
+    assert_eq!(
+        s.doc.plain_text(StoryRef::Body),
+        "Cats purr (Smith 2020). Dogs bark."
+    );
     let f = s.doc.field_ranges(StoryRef::Body);
     assert_eq!(f.len(), 1);
-    let inside = Pos { off: f[0].start.off + ew_doc::para::OBJ.len_utf8(), ..f[0].start.clone() };
-    assert_eq!(s.doc.copy_range(&inside, &f[0].end).plain_text(), "(Smith 2020)");
+    let inside = Pos {
+        off: f[0].start.off + ew_doc::para::OBJ.len_utf8(),
+        ..f[0].start.clone()
+    };
+    assert_eq!(
+        s.doc.copy_range(&inside, &f[0].end).plain_text(),
+        "(Smith 2020)"
+    );
 }
 
 /// Tab in a table typed in right-to-left text (#2634): like Word, a table inserted in a
@@ -1966,7 +2947,13 @@ fn tab_in_a_table_inserted_in_right_to_left_text_moves_left() {
             .iter()
             .flat_map(|p| p.items.iter())
             .find_map(|it| match it {
-                ew_doc_layout::Placed::Cell { rect, row, cell, covered: false, .. } if *row == r && *cell == c => Some(rect.x),
+                ew_doc_layout::Placed::Cell {
+                    rect,
+                    row,
+                    cell,
+                    covered: false,
+                    ..
+                } if *row == r && *cell == c => Some(rect.x),
                 _ => None,
             })
             .expect("cell laid out");
@@ -1977,14 +2964,30 @@ fn tab_in_a_table_inserted_in_right_to_left_text_moves_left() {
         typ(&mut s, keys);
         run(&mut s, "insert.table", json!({"rows": 1, "cols": 3}));
         let t = s.doc.body.iter().find_map(|b| b.as_table()).expect("table");
-        assert_eq!(t.props.bidi_visual, rtl, "{keys:?}: the table takes the paragraph's direction");
+        assert_eq!(
+            t.props.bidi_visual, rtl,
+            "{keys:?}: the table takes the paragraph's direction"
+        );
         let (c0, x0) = caret_cell_x(&mut s);
         typ(&mut s, "\t");
         let (c1, x1) = caret_cell_x(&mut s);
-        assert_eq!((c0, c1), (0, 1), "{keys:?}: Tab goes to the next cell in reading order");
-        assert_eq!(x1 < x0, rtl, "{keys:?}: Tab moves {} ({x0} -> {x1})", if rtl { "left" } else { "right" });
+        assert_eq!(
+            (c0, c1),
+            (0, 1),
+            "{keys:?}: Tab goes to the next cell in reading order"
+        );
+        assert_eq!(
+            x1 < x0,
+            rtl,
+            "{keys:?}: Tab moves {} ({x0} -> {x1})",
+            if rtl { "left" } else { "right" }
+        );
         run(&mut s, "text.backTab", json!({}));
-        assert_eq!(caret_cell_x(&mut s), (0, x0), "{keys:?}: Shift+Tab comes back");
+        assert_eq!(
+            caret_cell_x(&mut s),
+            (0, x0),
+            "{keys:?}: Shift+Tab comes back"
+        );
     }
 }
 
@@ -1997,9 +3000,19 @@ fn ctrl_tab_inserts_a_tab_inside_a_table_cell() {
     typ(&mut s, "B");
     let (_, r, c) = s.sel.focus.path.step().expect("caret in a cell");
     assert_eq!((r, c), (0, 0), "Ctrl+Tab stays in the cell");
-    assert_eq!(s.doc.para_at(&s.sel.focus).map(|p| p.text.as_str()), Some("A\tB"));
-    let key = if cfg!(target_os = "macos") { "Alt+Tab" } else { "Mod+Tab" };
-    assert_eq!(s.keymap.resolve(&s.registry, key).map(|c| c.id), Some("text.insertTab"));
+    assert_eq!(
+        s.doc.para_at(&s.sel.focus).map(|p| p.text.as_str()),
+        Some("A\tB")
+    );
+    let key = if cfg!(target_os = "macos") {
+        "Alt+Tab"
+    } else {
+        "Mod+Tab"
+    };
+    assert_eq!(
+        s.keymap.resolve(&s.registry, key).map(|c| c.id),
+        Some("text.insertTab")
+    );
 }
 
 /// A .docx of two paragraphs in two sections, as Word writes it: the first section's properties
@@ -2025,7 +3038,8 @@ fn two_section_docx(kind: &str) -> Vec<u8> {
     ];
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     for (name, data) in files {
-        zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        zip.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
         std::io::Write::write_all(&mut zip, data.as_bytes()).unwrap();
     }
     zip.finish().unwrap().into_inner()
@@ -2043,23 +3057,48 @@ fn backspace_and_delete_remove_a_section_break() {
         s
     };
     for source in ["nextPage", "continuous", "made here"] {
-        for (key, caret) in [("text.backspace", Pos::body(1, 0)), ("text.delete", Pos::body(0, 4))] {
+        for (key, caret) in [
+            ("text.backspace", Pos::body(1, 0)),
+            ("text.delete", Pos::body(0, 4)),
+        ] {
             let mut s = match source {
                 "made here" => made_here(),
-                kind => Session::new(crate::io::open_bytes("s.docx", &two_section_docx(kind)).unwrap()),
+                kind => {
+                    Session::new(crate::io::open_bytes("s.docx", &two_section_docx(kind)).unwrap())
+                }
             };
             assert_eq!(s.doc.sections().len(), 2, "{source}");
             assert_eq!(s.doc.plain_text(StoryRef::Body), "One.\nTwo.", "{source}");
-            let after = s.doc.sections().last().map(|(_, sp)| (**sp).clone()).unwrap();
+            let after = s
+                .doc
+                .sections()
+                .last()
+                .map(|(_, sp)| (**sp).clone())
+                .unwrap();
             s.sel = crate::Selection::caret(caret);
             run(&mut s, key, json!({}));
-            assert_eq!(s.doc.plain_text(StoryRef::Body), "One.Two.", "{source} {key}");
+            assert_eq!(
+                s.doc.plain_text(StoryRef::Body),
+                "One.Two.",
+                "{source} {key}"
+            );
             let sections = s.doc.sections();
             assert_eq!(sections.len(), 1, "{source} {key}: the break is gone");
-            assert_eq!(*sections[0].1, after, "{source} {key}: the following section's setup");
+            assert_eq!(
+                *sections[0].1, after,
+                "{source} {key}: the following section's setup"
+            );
             run(&mut s, "edit.undo", json!({}));
-            assert_eq!(s.doc.plain_text(StoryRef::Body), "One.\nTwo.", "{source} {key}: undo");
-            assert_eq!(s.doc.sections().len(), 2, "{source} {key}: undo brings the break back");
+            assert_eq!(
+                s.doc.plain_text(StoryRef::Body),
+                "One.\nTwo.",
+                "{source} {key}: undo"
+            );
+            assert_eq!(
+                s.doc.sections().len(),
+                2,
+                "{source} {key}: undo brings the break back"
+            );
         }
     }
 }
@@ -2072,7 +3111,9 @@ fn backspace_and_delete_remove_a_section_break() {
 fn break_on_the_last_paragraph_docx(then: Option<&str>) -> Vec<u8> {
     const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
     const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-    let then = then.map(|t| format!("<w:p><w:r><w:t>{t}</w:t></w:r></w:p>")).unwrap_or_default();
+    let then = then
+        .map(|t| format!("<w:p><w:r><w:t>{t}</w:t></w:r></w:p>"))
+        .unwrap_or_default();
     let files = [
         (
             "[Content_Types].xml",
@@ -2096,7 +3137,8 @@ fn break_on_the_last_paragraph_docx(then: Option<&str>) -> Vec<u8> {
     ];
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     for (name, data) in files {
-        zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        zip.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
         std::io::Write::write_all(&mut zip, data.as_bytes()).unwrap();
     }
     zip.finish().unwrap().into_inner()
@@ -2109,24 +3151,40 @@ fn break_on_the_last_paragraph_docx(then: Option<&str>) -> Vec<u8> {
 #[test]
 fn delete_removes_a_section_break_on_the_last_paragraph() {
     for then in [None, Some("Two.")] {
-        let mut s = Session::new(crate::io::open_bytes("s.docx", &break_on_the_last_paragraph_docx(then)).unwrap());
+        let mut s = Session::new(
+            crate::io::open_bytes("s.docx", &break_on_the_last_paragraph_docx(then)).unwrap(),
+        );
         let sections = s.doc.sections();
         assert_eq!(sections.len(), 2, "{then:?}");
         let header = sections[0].1.headers.default;
-        assert!(header.is_some() && sections[1].1.headers.default.is_none(), "{then:?}: the header is on the break's section");
+        assert!(
+            header.is_some() && sections[1].1.headers.default.is_none(),
+            "{then:?}: the header is on the break's section"
+        );
         let mut after = sections[1].1.clone();
         after.headers.default = header;
         s.sel = crate::Selection::caret(Pos::body(1, 0));
         run(&mut s, "text.delete", json!({}));
-        let text = if then.is_some() { "One.\nTwo." } else { "One.\n" };
+        let text = if then.is_some() {
+            "One.\nTwo."
+        } else {
+            "One.\n"
+        };
         assert_eq!(s.doc.plain_text(StoryRef::Body), text, "{then:?}");
         let sections = s.doc.sections();
         assert_eq!(sections.len(), 1, "{then:?}: the break is gone");
-        assert_eq!(*sections[0].1, after, "{then:?}: the last section's setup, with the header");
+        assert_eq!(
+            *sections[0].1, after,
+            "{then:?}: the last section's setup, with the header"
+        );
         run(&mut s, "edit.undo", json!({}));
         let sections = s.doc.sections();
         assert_eq!(sections.len(), 2, "{then:?}: undo brings the break back");
-        assert_eq!((sections[0].1.headers.default, sections[1].1.headers.default), (header, None), "{then:?}: undo");
+        assert_eq!(
+            (sections[0].1.headers.default, sections[1].1.headers.default),
+            (header, None),
+            "{then:?}: undo"
+        );
     }
 }
 
@@ -2145,7 +3203,10 @@ fn undoing_a_sentence_capital_adds_a_first_letter_exception() {
     assert_eq!(first_letter_list(&s), ["there."]);
     run(&mut s, "text.newParagraph", json!({}));
     typ(&mut s, "x there. world ");
-    assert_eq!(s.doc.plain_text(StoryRef::Body), "Hello there. world \nX there. world ");
+    assert_eq!(
+        s.doc.plain_text(StoryRef::Body),
+        "Hello there. world \nX there. world "
+    );
 }
 
 #[test]
@@ -2159,13 +3220,24 @@ fn backspacing_a_sentence_capital_and_retyping_adds_a_first_letter_exception() {
 #[test]
 fn automatic_exceptions_can_be_turned_off() {
     let mut s = typed("");
-    run(&mut s, "tools.autocorrect", json!({"autoAddFirstLetter": false}));
+    run(
+        &mut s,
+        "tools.autocorrect",
+        json!({"autoAddFirstLetter": false}),
+    );
     typ(&mut s, "hello there. world ");
     run(&mut s, "edit.undo", json!({}));
     assert!(first_letter_list(&s).is_empty());
     let mut s = typed("");
-    run(&mut s, "tools.autocorrect", json!({"autoAddFirstLetter": false}));
-    typ(&mut s, "hello there. world \u{8}\u{8}\u{8}\u{8}\u{8}\u{8}world ");
+    run(
+        &mut s,
+        "tools.autocorrect",
+        json!({"autoAddFirstLetter": false}),
+    );
+    typ(
+        &mut s,
+        "hello there. world \u{8}\u{8}\u{8}\u{8}\u{8}\u{8}world ",
+    );
     assert_eq!(s.doc.plain_text(StoryRef::Body), "Hello there. World ");
     assert!(first_letter_list(&s).is_empty());
 }
@@ -2199,7 +3271,10 @@ fn undoing_other_edits_after_a_capital_adds_no_exception() {
     run(&mut s, "edit.undo", json!({}));
     assert!(first_letter_list(&s).is_empty());
     run(&mut s, "edit.undo", json!({}));
-    assert!(first_letter_list(&s).is_empty(), "only the Undo that reverses the capital itself counts");
+    assert!(
+        first_letter_list(&s).is_empty(),
+        "only the Undo that reverses the capital itself counts"
+    );
 }
 
 #[test]
@@ -2239,10 +3314,19 @@ fn numbers(s: &mut Session) -> Vec<(Option<String>, String)> {
         .iter()
         .flat_map(|p| &p.items)
         .filter_map(|i| {
-            if let ew_doc_layout::Placed::Lines { para, l0: 0, .. } = i { Some(para.label.as_ref().map(|lb| lb.text.clone())) } else { None }
+            if let ew_doc_layout::Placed::Lines { para, l0: 0, .. } = i {
+                Some(para.label.as_ref().map(|lb| lb.text.clone()))
+            } else {
+                None
+            }
         })
         .collect();
-    let styles = s.doc.body.iter().filter_map(|b| b.as_para()).map(|p| p.props.style.clone().unwrap_or_else(|| "Normal".into()));
+    let styles = s
+        .doc
+        .body
+        .iter()
+        .filter_map(|b| b.as_para())
+        .map(|p| p.props.style.clone().unwrap_or_else(|| "Normal".into()));
     labels.into_iter().zip(styles).collect()
 }
 
@@ -2250,7 +3334,7 @@ fn num(label: Option<&str>, style: &str) -> (Option<String>, String) {
     (label.map(str::to_string), style.to_string())
 }
 
-/// #1793 (Word for Mac, 2026-10-15): after the "1 / 1.1 / 1.1.1" heading list, a new Heading 2
+/// #1793 (Word for Mac): after the "1 / 1.1 / 1.1.1" heading list, a new Heading 2
 /// typed after "Three" is numbered 2.1 on its own; the body text after it stays unnumbered.
 #[test]
 fn a_new_heading_after_a_heading_linked_list_is_numbered() {
@@ -2262,14 +3346,24 @@ fn a_new_heading_after_a_heading_linked_list_is_numbered() {
     typ(&mut s, "\nThree");
     run(&mut s, "para.heading1", json!({}));
     // The caret in "Three" (a Heading 1, the list's first level).
-    run(&mut s, "list.multilevelPreset", json!({"preset": "headings"}));
+    run(
+        &mut s,
+        "list.multilevelPreset",
+        json!({"preset": "headings"}),
+    );
     run(&mut s, "caret.docEnd", json!({}));
     typ(&mut s, "\n");
     run(&mut s, "para.heading2", json!({}));
     typ(&mut s, "Four\nBody");
     assert_eq!(
         numbers(&mut s),
-        [num(Some("1"), "Heading1"), num(Some("1.1"), "Heading2"), num(Some("2"), "Heading1"), num(Some("2.1"), "Heading2"), num(None, "Normal")]
+        [
+            num(Some("1"), "Heading1"),
+            num(Some("1.1"), "Heading2"),
+            num(Some("2"), "Heading1"),
+            num(Some("2.1"), "Heading2"),
+            num(None, "Normal")
+        ]
     );
 }
 
@@ -2290,13 +3384,20 @@ fn applying_a_numbered_heading_style_numbers_the_paragraph() {
     let mut s = s();
     typ(&mut s, "One");
     run(&mut s, "para.heading1", json!({}));
-    run(&mut s, "list.multilevelPreset", json!({"preset": "headings"}));
+    run(
+        &mut s,
+        "list.multilevelPreset",
+        json!({"preset": "headings"}),
+    );
     typ(&mut s, "\nTwo");
     run(&mut s, "para.numbering", json!({}));
     run(&mut s, "para.numbering", json!({"off": true}));
     assert_eq!(numbers(&mut s)[1].0, None);
     run(&mut s, "para.heading2", json!({}));
-    assert_eq!(numbers(&mut s), [num(Some("1"), "Heading1"), num(Some("1.1"), "Heading2")]);
+    assert_eq!(
+        numbers(&mut s),
+        [num(Some("1"), "Heading1"), num(Some("1.1"), "Heading2")]
+    );
 }
 
 /// #1793: "1. " typed at the start of a heading numbers it and keeps the heading style; only
@@ -2308,7 +3409,13 @@ fn typing_1_dot_in_a_heading_keeps_the_heading_style() {
     typ(&mut s, "1. One\n");
     run(&mut s, "para.normal", json!({}));
     typ(&mut s, "1. Body");
-    assert_eq!(numbers(&mut s), [num(Some("1."), "Heading1"), num(Some("1."), "ListParagraph")]);
+    assert_eq!(
+        numbers(&mut s),
+        [
+            num(Some("1."), "Heading1"),
+            num(Some("1."), "ListParagraph")
+        ]
+    );
     for (style, keys) in [("Heading2", "a) Part"), ("Subtitle", "1. Item")] {
         let mut s = self::s();
         run(&mut s, "para.style", json!({"style": style}));
@@ -2330,9 +3437,24 @@ fn table_between(r: u32, c: u32) -> Session {
     typ(&mut s, "a1\tb1\tc1\ta2\tb2\tc2\ta3\tb3\tc3");
     run(&mut s, "caret.docEnd", json!({}));
     typ(&mut s, "after");
-    let shape: Vec<&str> = s.doc.body.iter().map(|b| if b.as_table().is_some() { "table" } else { "para" }).collect();
+    let shape: Vec<&str> = s
+        .doc
+        .body
+        .iter()
+        .map(|b| {
+            if b.as_table().is_some() {
+                "table"
+            } else {
+                "para"
+            }
+        })
+        .collect();
     assert_eq!(shape, ["para", "table", "para"], "setup");
-    run(&mut s, "caret.set", json!({"pos": {"story": "body", "path": [1, r, c, 0], "off": 0}}));
+    run(
+        &mut s,
+        "caret.set",
+        json!({"pos": {"story": "body", "path": [1, r, c, 0], "off": 0}}),
+    );
     s
 }
 
@@ -2349,7 +3471,18 @@ fn table_cells(s: &Session) -> Vec<Vec<String>> {
         .map(|t| {
             t.rows
                 .iter()
-                .map(|r| r.cells.iter().map(|c| c.blocks.iter().filter_map(|b| b.as_para()).map(|p| p.plain_text()).collect()).collect())
+                .map(|r| {
+                    r.cells
+                        .iter()
+                        .map(|c| {
+                            c.blocks
+                                .iter()
+                                .filter_map(|b| b.as_para())
+                                .map(|p| p.plain_text())
+                                .collect()
+                        })
+                        .collect()
+                })
                 .collect()
         })
         .unwrap_or_default()
@@ -2363,12 +3496,22 @@ fn backspace_with_the_whole_table_selected_removes_the_table() {
     assert_eq!(tables(&s), 0, "the table stays: {:?}", table_cells(&s));
     assert_eq!(texts(&s), ["before", "after"]);
     // The caret is in the paragraph that followed the table.
-    assert_eq!(s.sel.focus, Pos { story: StoryRef::Body, path: ew_doc::Path::top(1), off: 0 });
+    assert_eq!(
+        s.sel.focus,
+        Pos {
+            story: StoryRef::Body,
+            path: ew_doc::Path::top(1),
+            off: 0
+        }
+    );
     assert!(s.sel.is_collapsed());
     // One undo brings it back.
     run(&mut s, "edit.undo", json!({}));
     assert_eq!(tables(&s), 1);
-    assert_eq!(table_cells(&s), [["a1", "b1", "c1"], ["a2", "b2", "c2"], ["a3", "b3", "c3"]]);
+    assert_eq!(
+        table_cells(&s),
+        [["a1", "b1", "c1"], ["a2", "b2", "c2"], ["a3", "b3", "c3"]]
+    );
 }
 
 #[test]
@@ -2402,11 +3545,23 @@ fn delete_or_backspace_with_the_paragraph_before_and_the_table_selected_removes_
         for _ in 0..3 {
             run(&mut s, "caret.down", json!({"extend": true}));
         }
-        assert_eq!(s.sel.focus.path.step().map(|(_, r, _)| r), Some(2), "{key}: the selection reaches the last row");
+        assert_eq!(
+            s.sel.focus.path.step().map(|(_, r, _)| r),
+            Some(2),
+            "{key}: the selection reaches the last row"
+        );
         run(&mut s, key, json!({}));
         assert_eq!(tables(&s), 0, "{key}: {:?}", table_cells(&s));
         assert_eq!(texts(&s), ["after"], "{key}");
-        assert_eq!(s.sel.focus, Pos { story: StoryRef::Body, path: ew_doc::Path::top(0), off: 0 }, "{key}");
+        assert_eq!(
+            s.sel.focus,
+            Pos {
+                story: StoryRef::Body,
+                path: ew_doc::Path::top(0),
+                off: 0
+            },
+            "{key}"
+        );
     }
 }
 
@@ -2420,7 +3575,10 @@ fn backspace_deletes_selected_rows_and_delete_clears_them() {
     let mut s = table_between(1, 0);
     run(&mut s, "table.selectRow", json!({}));
     run(&mut s, "text.delete", json!({}));
-    assert_eq!(table_cells(&s), [["a1", "b1", "c1"], ["", "", ""], ["a3", "b3", "c3"]]);
+    assert_eq!(
+        table_cells(&s),
+        [["a1", "b1", "c1"], ["", "", ""], ["a3", "b3", "c3"]]
+    );
 }
 
 #[test]
@@ -2433,18 +3591,34 @@ fn backspace_deletes_selected_columns_and_delete_clears_them() {
     let mut s = table_between(0, 1);
     run(&mut s, "table.selectColumn", json!({}));
     run(&mut s, "text.delete", json!({}));
-    assert_eq!(table_cells(&s), [["a1", "", "c1"], ["a2", "", "c2"], ["a3", "", "c3"]]);
+    assert_eq!(
+        table_cells(&s),
+        [["a1", "", "c1"], ["a2", "", "c2"], ["a3", "", "c3"]]
+    );
 }
 
 /// The first top-level table's cells, row by row, one entry per block: a paragraph's text, or
 /// `<table>` for a nested table.
 fn cell_blocks(s: &Session) -> Vec<Vec<Vec<String>>> {
-    let block = |b: &std::sync::Arc<ew_doc::Block>| b.as_para().map_or_else(|| "<table>".to_string(), |p| p.plain_text());
+    let block = |b: &std::sync::Arc<ew_doc::Block>| {
+        b.as_para()
+            .map_or_else(|| "<table>".to_string(), |p| p.plain_text())
+    };
     s.doc
         .body
         .iter()
         .find_map(|b| b.as_table())
-        .map(|t| t.rows.iter().map(|r| r.cells.iter().map(|c| c.blocks.iter().map(block).collect()).collect()).collect())
+        .map(|t| {
+            t.rows
+                .iter()
+                .map(|r| {
+                    r.cells
+                        .iter()
+                        .map(|c| c.blocks.iter().map(block).collect())
+                        .collect()
+                })
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -2454,24 +3628,60 @@ fn delete_on_whole_cells_leaves_one_empty_paragraph_in_each() {
     // b2 holds a nested table after its text (#2802).
     let setup = || {
         let mut s = table_between(0, 0);
-        run(&mut s, "caret.set", json!({"pos": {"story": "body", "path": [1, 0, 0, 0], "off": 2}}));
+        run(
+            &mut s,
+            "caret.set",
+            json!({"pos": {"story": "body", "path": [1, 0, 0, 0], "off": 2}}),
+        );
         run(&mut s, "para.alignCenter", json!({}));
         typ(&mut s, "\nX\nY");
         run(&mut s, "para.alignRight", json!({}));
-        run(&mut s, "caret.set", json!({"pos": {"story": "body", "path": [1, 1, 1, 0], "off": 2}}));
+        run(
+            &mut s,
+            "caret.set",
+            json!({"pos": {"story": "body", "path": [1, 1, 1, 0], "off": 2}}),
+        );
         run(&mut s, "text.newParagraph", json!({}));
         run(&mut s, "insert.table", json!({"rows": 1, "cols": 2}));
         typ(&mut s, "n");
-        let b2 = |s: &Session| s.doc.body.get(1).and_then(|b| b.as_table()).map(|t| t.rows[1].cells[1].blocks.clone()).unwrap_or_default();
-        let nested = b2(&s).iter().find(|b| b.as_table().is_some()).map(|b| (**b).clone()).expect("setup: a table nested in b2");
-        s.doc.insert_block(StoryRef::Body, &ew_doc::Path(vec![1, 0, 0, 0]), nested).unwrap();
+        let b2 = |s: &Session| {
+            s.doc
+                .body
+                .get(1)
+                .and_then(|b| b.as_table())
+                .map(|t| t.rows[1].cells[1].blocks.clone())
+                .unwrap_or_default()
+        };
+        let nested = b2(&s)
+            .iter()
+            .find(|b| b.as_table().is_some())
+            .map(|b| (**b).clone())
+            .expect("setup: a table nested in b2");
+        s.doc
+            .insert_block(StoryRef::Body, &ew_doc::Path(vec![1, 0, 0, 0]), nested)
+            .unwrap();
         s
     };
     let all: Vec<(usize, usize)> = (0..3).flat_map(|r| (0..3).map(move |c| (r, c))).collect();
     let cases: [(&str, (usize, usize), &str, Vec<(usize, usize)>); 5] = [
-        ("table.selectRow", (0, 0), "text.delete", vec![(0, 0), (0, 1), (0, 2)]),
-        ("table.selectColumn", (0, 0), "text.delete", vec![(0, 0), (1, 0), (2, 0)]),
-        ("table.selectRow", (1, 1), "text.delete", vec![(1, 0), (1, 1), (1, 2)]),
+        (
+            "table.selectRow",
+            (0, 0),
+            "text.delete",
+            vec![(0, 0), (0, 1), (0, 2)],
+        ),
+        (
+            "table.selectColumn",
+            (0, 0),
+            "text.delete",
+            vec![(0, 0), (1, 0), (2, 0)],
+        ),
+        (
+            "table.selectRow",
+            (1, 1),
+            "text.delete",
+            vec![(1, 0), (1, 1), (1, 2)],
+        ),
         ("table.selectTable", (0, 0), "text.delete", all),
         // One cell of several: Backspace clears it too.
         ("table.selectCell", (0, 0), "text.backspace", vec![(0, 0)]),
@@ -2480,10 +3690,18 @@ fn delete_on_whole_cells_leaves_one_empty_paragraph_in_each() {
         let mut s = setup();
         let before = cell_blocks(&s);
         assert_eq!(before[0][0], ["<table>", "a1", "X", "Y"], "setup");
-        assert!(before[1][1].len() > 2 && before[1][1].contains(&"<table>".to_string()), "setup: {:?}", before[1][1]);
+        assert!(
+            before[1][1].len() > 2 && before[1][1].contains(&"<table>".to_string()),
+            "setup: {:?}",
+            before[1][1]
+        );
         // a1's first paragraph is after the nested table.
         let first = usize::from((r, c) == (0, 0));
-        run(&mut s, "caret.set", json!({"pos": {"story": "body", "path": [1, r, c, first], "off": 0}}));
+        run(
+            &mut s,
+            "caret.set",
+            json!({"pos": {"story": "body", "path": [1, r, c, first], "off": 0}}),
+        );
         run(&mut s, select, json!({}));
         run(&mut s, key, json!({}));
         let mut want = before.clone();
@@ -2493,11 +3711,22 @@ fn delete_on_whole_cells_leaves_one_empty_paragraph_in_each() {
         assert_eq!(cell_blocks(&s), want, "{select} {key}");
         // The paragraph left keeps the cell's last paragraph's formatting (its mark ends the cell).
         if cleared.contains(&(0, 0)) {
-            let p = s.doc.para(StoryRef::Body, &ew_doc::Path(vec![1, 0, 0, 0])).map(|p| p.props.align);
-            assert_eq!(p, Some(Some(ew_doc::props::Align::Right)), "{select} {key}");
+            let p = s
+                .doc
+                .para(StoryRef::Body, &ew_doc::Path(vec![1, 0, 0, 0]))
+                .map(|p| p.props.align);
+            assert_eq!(
+                p,
+                Some(Some(ew_doc::props::Align::Right)),
+                "{select} {key}"
+            );
         }
         assert!(s.sel.is_collapsed(), "{select} {key}");
-        assert_eq!(s.sel.focus.path.step().map(|(_, r, c)| (r, c)), cleared.first().copied(), "{select} {key}");
+        assert_eq!(
+            s.sel.focus.path.step().map(|(_, r, c)| (r, c)),
+            cleared.first().copied(),
+            "{select} {key}"
+        );
         // One undo brings everything back.
         run(&mut s, "edit.undo", json!({}));
         assert_eq!(cell_blocks(&s), before, "{select} {key}: undo");
@@ -2507,7 +3736,11 @@ fn delete_on_whole_cells_leaves_one_empty_paragraph_in_each() {
 #[test]
 fn backspace_on_a_selected_nested_table_removes_only_it() {
     let mut s = table_between(1, 1);
-    run(&mut s, "caret.set", json!({"pos": {"story": "body", "path": [1, 1, 1, 0], "off": 2}}));
+    run(
+        &mut s,
+        "caret.set",
+        json!({"pos": {"story": "body", "path": [1, 1, 1, 0], "off": 2}}),
+    );
     run(&mut s, "text.newParagraph", json!({}));
     run(&mut s, "insert.table", json!({"rows": 2, "cols": 2}));
     typ(&mut s, "x");
@@ -2525,7 +3758,10 @@ fn backspace_on_a_selected_nested_table_removes_only_it() {
     assert_eq!(cell_blocks(&s), Some(0), "the nested table stays");
     assert_eq!(tables(&s), 1, "the outer table goes too");
     // The caret is in the cell's paragraph after where the nested table was.
-    assert_eq!(s.sel.focus.path.step().map(|(t, r, c)| (t.0, r, c)), Some((vec![1], 1, 1)));
+    assert_eq!(
+        s.sel.focus.path.step().map(|(t, r, c)| (t.0, r, c)),
+        Some((vec![1], 1, 1))
+    );
     assert!(s.doc.para_at(&s.sel.focus).is_some());
 }
 
@@ -2540,7 +3776,11 @@ fn backspace_on_a_selected_table_that_is_the_only_block_leaves_an_empty_paragrap
     run(&mut s, "text.backspace", json!({}));
     assert_eq!(tables(&s), 0);
     assert_eq!(texts(&s), [""]);
-    assert!(s.doc.para_at(&s.sel.focus).is_some(), "the caret is in a paragraph: {:?}", s.sel.focus);
+    assert!(
+        s.doc.para_at(&s.sel.focus).is_some(),
+        "the caret is in a paragraph: {:?}",
+        s.sel.focus
+    );
 }
 
 #[test]
@@ -2551,10 +3791,19 @@ fn tracked_backspace_on_a_selected_table_marks_its_text_deleted_like_delete_tabl
     run(&mut s, "text.backspace", json!({}));
     // Like Table Layout › Delete Table with tracking on: the structure stays, the text is marked deleted.
     assert_eq!(tables(&s), 1);
-    assert_eq!(table_cells(&s), [["a1", "b1", "c1"], ["a2", "b2", "c2"], ["a3", "b3", "c3"]]);
-    assert_eq!(s.doc.final_text(StoryRef::Body).replace(['\t', '\n'], ""), "Beforeafter");
+    assert_eq!(
+        table_cells(&s),
+        [["a1", "b1", "c1"], ["a2", "b2", "c2"], ["a3", "b3", "c3"]]
+    );
+    assert_eq!(
+        s.doc.final_text(StoryRef::Body).replace(['\t', '\n'], ""),
+        "Beforeafter"
+    );
     run(&mut s, "review.rejectAll", json!({}));
-    assert_eq!(s.doc.final_text(StoryRef::Body).replace(['\t', '\n'], ""), "Beforea1b1c1a2b2c2a3b3c3after");
+    assert_eq!(
+        s.doc.final_text(StoryRef::Body).replace(['\t', '\n'], ""),
+        "Beforea1b1c1a2b2c2a3b3c3after"
+    );
     assert!(s.doc.revisions.is_empty());
 }
 
@@ -2566,11 +3815,18 @@ fn backspace_on_one_selected_cell_of_a_one_row_or_one_column_table_clears_it() {
         let mut s = typed("before\n");
         run(&mut s, "insert.table", json!({"rows": rows, "cols": cols}));
         typ(&mut s, "x\ty\tz");
-        run(&mut s, "caret.set", json!({"pos": {"story": "body", "path": [1, at[0], at[1], 0], "off": 0}}));
+        run(
+            &mut s,
+            "caret.set",
+            json!({"pos": {"story": "body", "path": [1, at[0], at[1], 0], "off": 0}}),
+        );
         run(&mut s, "table.selectCell", json!({}));
         run(&mut s, "text.backspace", json!({}));
-        let want: Vec<Vec<String>> =
-            if rows == 1 { vec![vec!["x".into(), "".into(), "z".into()]] } else { vec![vec!["x".into()], vec!["".into()], vec!["z".into()]] };
+        let want: Vec<Vec<String>> = if rows == 1 {
+            vec![vec!["x".into(), "".into(), "z".into()]]
+        } else {
+            vec![vec!["x".into()], vec!["".into()], vec!["z".into()]]
+        };
         assert_eq!(table_cells(&s), want, "{rows}×{cols}");
     }
 }
@@ -2580,7 +3836,14 @@ fn backspace_on_one_selected_cell_of_a_one_row_or_one_column_table_clears_it() {
 /// after a letter, and ” inside an acronym (צה"ל), not gershayim; ' after a letter is ’.
 #[test]
 fn smart_quotes_in_hebrew_use_logical_order() {
-    let bidi = |s: &Session| s.doc.body.iter().filter_map(|b| b.as_para()).next().and_then(|p| p.props.bidi);
+    let bidi = |s: &Session| {
+        s.doc
+            .body
+            .iter()
+            .filter_map(|b| b.as_para())
+            .next()
+            .and_then(|p| p.props.bidi)
+    };
     let s = typed("הוא אמר \"שלום\" לי");
     assert_eq!(bidi(&s), Some(true), "a right-to-left paragraph");
     assert_eq!(s.doc.plain_text(StoryRef::Body), "הוא אמר “שלום” לי");
@@ -2598,35 +3861,87 @@ fn smart_quotes_in_hebrew_use_logical_order() {
 fn autocorrect_capitalisation_follows_turkic_case_mapping() {
     for tag in ["tr-TR", "az-AZ"] {
         let mut s = s();
-        run(&mut s, "review.language", json!({"lang": tag, "default": true}));
+        run(
+            &mut s,
+            "review.language",
+            json!({"lang": tag, "default": true}),
+        );
         typ(&mut s, "istanbul güzel. ");
-        assert_eq!(s.doc.plain_text(StoryRef::Body), "İstanbul güzel. ", "{tag}: i capitalises to İ");
+        assert_eq!(
+            s.doc.plain_text(StoryRef::Body),
+            "İstanbul güzel. ",
+            "{tag}: i capitalises to İ"
+        );
         let mut s = self::s();
-        run(&mut s, "review.language", json!({"lang": tag, "default": true}));
+        run(
+            &mut s,
+            "review.language",
+            json!({"lang": tag, "default": true}),
+        );
         typ(&mut s, "İNgilizce ");
-        assert_eq!(s.doc.plain_text(StoryRef::Body), "İngilizce ", "{tag}: İ kept, N lowercased, no combining dot");
+        assert_eq!(
+            s.doc.plain_text(StoryRef::Body),
+            "İngilizce ",
+            "{tag}: İ kept, N lowercased, no combining dot"
+        );
         let mut s = self::s();
-        run(&mut s, "review.language", json!({"lang": tag, "default": true}));
+        run(
+            &mut s,
+            "review.language",
+            json!({"lang": tag, "default": true}),
+        );
         typ(&mut s, "ılık ırmak. ");
-        assert_eq!(s.doc.plain_text(StoryRef::Body), "Ilık ırmak. ", "{tag}: ı capitalises to I");
+        assert_eq!(
+            s.doc.plain_text(StoryRef::Body),
+            "Ilık ırmak. ",
+            "{tag}: ı capitalises to I"
+        );
         let mut s = self::s();
-        run(&mut s, "review.language", json!({"lang": tag, "default": true}));
+        run(
+            &mut s,
+            "review.language",
+            json!({"lang": tag, "default": true}),
+        );
         typ(&mut s, "iSTANBUL ");
-        assert_eq!(s.doc.plain_text(StoryRef::Body), "İstanbul ", "{tag}: cAPS LOCK fix");
+        assert_eq!(
+            s.doc.plain_text(StoryRef::Body),
+            "İstanbul ",
+            "{tag}: cAPS LOCK fix"
+        );
         let mut s = self::s();
-        run(&mut s, "review.language", json!({"lang": tag, "default": true}));
+        run(
+            &mut s,
+            "review.language",
+            json!({"lang": tag, "default": true}),
+        );
         typ(&mut s, "kızım. TIklamak ");
-        assert_eq!(s.doc.plain_text(StoryRef::Body), "Kızım. Tıklamak ", "{tag}: TWo INitial CApitals lowercases I to ı");
+        assert_eq!(
+            s.doc.plain_text(StoryRef::Body),
+            "Kızım. Tıklamak ",
+            "{tag}: TWo INitial CApitals lowercases I to ı"
+        );
     }
     // Other languages are unchanged; a stray İ still lowercases to a single "i".
     let mut s = s();
-    run(&mut s, "review.language", json!({"lang": "en-US", "default": true}));
+    run(
+        &mut s,
+        "review.language",
+        json!({"lang": "en-US", "default": true}),
+    );
     typ(&mut s, "istanbul güzel. ");
     assert_eq!(s.doc.plain_text(StoryRef::Body), "Istanbul güzel. ");
     let mut s = self::s();
-    run(&mut s, "review.language", json!({"lang": "en-US", "default": true}));
+    run(
+        &mut s,
+        "review.language",
+        json!({"lang": "en-US", "default": true}),
+    );
     typ(&mut s, "İNgilizce ");
-    assert_eq!(s.doc.plain_text(StoryRef::Body), "İngilizce ", "no combining dot in any language");
+    assert_eq!(
+        s.doc.plain_text(StoryRef::Body),
+        "İngilizce ",
+        "no combining dot in any language"
+    );
 }
 
 /// #3479: Format > Change Case follows the same Turkic case mapping as AutoCorrect, using
@@ -2642,7 +3957,11 @@ fn change_case_follows_turkic_case_mapping() {
             ("toggle", "iI", "İı"),
         ] {
             let mut s = s();
-            run(&mut s, "review.language", json!({"lang": tag, "default": true}));
+            run(
+                &mut s,
+                "review.language",
+                json!({"lang": tag, "default": true}),
+            );
             run(&mut s, "text.insert", json!({"text": input, "raw": true}));
             run(&mut s, "select.all", json!({}));
             run(&mut s, "format.changeCase", json!({"mode": mode}));
@@ -2651,18 +3970,34 @@ fn change_case_follows_turkic_case_mapping() {
     }
     // Other languages keep the Unicode default.
     let mut s = self::s();
-    run(&mut s, "text.insert", json!({"text": "istanbul", "raw": true}));
+    run(
+        &mut s,
+        "text.insert",
+        json!({"text": "istanbul", "raw": true}),
+    );
     run(&mut s, "select.all", json!({}));
     run(&mut s, "format.changeCase", json!({"mode": "title"}));
     assert_eq!(s.doc.plain_text(StoryRef::Body), "Istanbul", "en-US");
     // Mixed runs: each run's own language decides.
     let mut s = self::s();
-    run(&mut s, "text.insert", json!({"text": "IŞIK IŞIK", "raw": true}));
+    run(
+        &mut s,
+        "text.insert",
+        json!({"text": "IŞIK IŞIK", "raw": true}),
+    );
     run(&mut s, "caret.set", json!({"pos": Pos::body(0, 0)}));
-    run(&mut s, "caret.set", json!({"pos": Pos::body(0, 5), "extend": true}));
+    run(
+        &mut s,
+        "caret.set",
+        json!({"pos": Pos::body(0, 5), "extend": true}),
+    );
     run(&mut s, "review.language", json!({"lang": "tr-TR"}));
     run(&mut s, "caret.set", json!({"pos": Pos::body(0, 6)}));
-    run(&mut s, "caret.set", json!({"pos": Pos::body(0, 11), "extend": true}));
+    run(
+        &mut s,
+        "caret.set",
+        json!({"pos": Pos::body(0, 11), "extend": true}),
+    );
     run(&mut s, "review.language", json!({"lang": "en-US"}));
     run(&mut s, "select.all", json!({}));
     run(&mut s, "format.changeCase", json!({"mode": "lower"}));
@@ -2676,15 +4011,28 @@ fn change_case_follows_turkic_case_mapping() {
 /// The words body paragraph `i` has a spelling squiggle under, in order.
 fn squiggles(s: &mut Session, i: usize) -> Vec<String> {
     let path = ew_doc::Path::top(i);
-    let text = s.doc.para(StoryRef::Body, &path).map(|p| p.text.clone()).unwrap_or_default();
+    let text = s
+        .doc
+        .para(StoryRef::Body, &path)
+        .map(|p| p.text.clone())
+        .unwrap_or_default();
     let l = s.layout();
     l.pages
         .iter()
         .flat_map(|pg| pg.items.iter())
         .filter_map(|it| match it {
-            ew_doc_layout::Placed::Lines { para, path: p, l0: 0, .. } if l.ids.doc_path(StoryRef::Body, p).as_ref() == Some(&path) => {
-                Some(para.issues.iter().filter(|i| !i.2).filter_map(|i| text.get(i.0..i.1).map(str::to_string)).collect::<Vec<_>>())
-            }
+            ew_doc_layout::Placed::Lines {
+                para,
+                path: p,
+                l0: 0,
+                ..
+            } if l.ids.doc_path(StoryRef::Body, p).as_ref() == Some(&path) => Some(
+                para.issues
+                    .iter()
+                    .filter(|i| !i.2)
+                    .filter_map(|i| text.get(i.0..i.1).map(str::to_string))
+                    .collect::<Vec<_>>(),
+            ),
             _ => None,
         })
         .flatten()
@@ -2694,13 +4042,23 @@ fn squiggles(s: &mut Session, i: usize) -> Vec<String> {
 /// The misspelled words `review.issues` (the Spelling pane) reports, in order.
 fn reported(s: &mut Session) -> Vec<String> {
     let issues = s.run("review.issues", &json!({})).unwrap();
-    issues.as_array().unwrap().iter().filter(|i| i["kind"] == "spelling").map(|i| i["text"].as_str().unwrap().to_string()).collect()
+    issues
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["kind"] == "spelling")
+        .map(|i| i["text"].as_str().unwrap().to_string())
+        .collect()
 }
 
 #[test]
 fn the_word_being_typed_is_not_marked_until_it_ends() {
     let mut s = typed("The helo");
-    assert_eq!(squiggles(&mut s, 0), Vec::<String>::new(), "no squiggle while the word is typed");
+    assert_eq!(
+        squiggles(&mut s, 0),
+        Vec::<String>::new(),
+        "no squiggle while the word is typed"
+    );
     // F7 and the Spelling pane still see it.
     assert_eq!(reported(&mut s), ["helo"]);
     let next = s.run("review.spelling", &json!({})).unwrap();
@@ -2709,7 +4067,11 @@ fn the_word_being_typed_is_not_marked_until_it_ends() {
     let mut s = typed("The helo ");
     assert_eq!(squiggles(&mut s, 0), ["helo"]);
     typ(&mut s, "wrld");
-    assert_eq!(squiggles(&mut s, 0), ["helo"], "the next word is being typed");
+    assert_eq!(
+        squiggles(&mut s, 0),
+        ["helo"],
+        "the next word is being typed"
+    );
     assert_eq!(reported(&mut s), ["helo", "wrld"]);
     // So does punctuation.
     typ(&mut s, ".");
@@ -2723,7 +4085,12 @@ fn the_word_being_typed_is_not_marked_until_it_ends() {
 
 #[test]
 fn moving_the_caret_out_of_the_typed_word_marks_it() {
-    for key in ["caret.left", "caret.home", "caret.wordLeft", "caret.docStart"] {
+    for key in [
+        "caret.left",
+        "caret.home",
+        "caret.wordLeft",
+        "caret.docStart",
+    ] {
         let mut s = typed("The helo");
         run(&mut s, key, json!({}));
         assert_eq!(squiggles(&mut s, 0), ["helo"], "{key}");
@@ -2746,7 +4113,11 @@ fn a_click_elsewhere_marks_the_typed_word_and_a_click_back_keeps_the_mark() {
     s.sel = crate::Selection::caret(Pos::body(0, 2));
     assert_eq!(squiggles(&mut s, 1), ["helo"]);
     s.sel = crate::Selection::caret(Pos::body(1, 8));
-    assert_eq!(squiggles(&mut s, 1), ["helo"], "an existing misspelled word keeps its squiggle");
+    assert_eq!(
+        squiggles(&mut s, 1),
+        ["helo"],
+        "an existing misspelled word keeps its squiggle"
+    );
     // Typing into it makes it the word being typed again.
     typ(&mut s, "o");
     assert_eq!(s.doc.plain_text(StoryRef::Body), "Fine\nThe heloo");
@@ -2793,7 +4164,11 @@ fn apostrophes_and_hyphens_stay_part_of_the_word_being_typed() {
     // Smart quotes turn the apostrophe into ’, which the spelling check keeps in the word.
     let mut s = typed("It doesn'");
     assert_eq!(s.doc.plain_text(StoryRef::Body), "It doesn’");
-    assert_eq!(reported(&mut s), ["doesn"], "the stem alone is a misspelling");
+    assert_eq!(
+        reported(&mut s),
+        ["doesn"],
+        "the stem alone is a misspelling"
+    );
     assert_eq!(squiggles(&mut s, 0), Vec::<String>::new());
     let mut s = typed("It doesn't ");
     assert_eq!(squiggles(&mut s, 0), Vec::<String>::new());
@@ -2822,7 +4197,11 @@ fn text_commands_that_edit_nothing_leave_an_existing_word_marked() {
     assert_eq!(squiggles(&mut s, 1), ["helo"], "Insert");
     run(&mut s, "text.overtype", json!({}));
     let _ = s.run("text.delete", &json!({}));
-    assert_eq!(squiggles(&mut s, 1), ["helo"], "Delete with nothing after the caret");
+    assert_eq!(
+        squiggles(&mut s, 1),
+        ["helo"],
+        "Delete with nothing after the caret"
+    );
     let _ = s.run("text.backTab", &json!({}));
     assert_eq!(squiggles(&mut s, 1), ["helo"], "Shift+Tab");
     assert_eq!(s.doc.plain_text(StoryRef::Body), "Fine\nThe helo");
@@ -2835,14 +4214,30 @@ fn typing_over_backward_selection_keeps_its_font() {
     for (anchor, focus) in [(6, 11), (11, 6)] {
         let mut s = s();
         typ(&mut s, "Hello world");
-        run(&mut s, "select.range", json!({"anchor": {"block": 0, "off": 6}, "focus": {"block": 0, "off": 11}}));
+        run(
+            &mut s,
+            "select.range",
+            json!({"anchor": {"block": 0, "off": 6}, "focus": {"block": 0, "off": 11}}),
+        );
         run(&mut s, "format.font", json!({"name": "Courier New"}));
-        run(&mut s, "select.range", json!({"anchor": {"block": 0, "off": anchor}, "focus": {"block": 0, "off": focus}}));
+        run(
+            &mut s,
+            "select.range",
+            json!({"anchor": {"block": 0, "off": anchor}, "focus": {"block": 0, "off": focus}}),
+        );
         typ(&mut s, "X");
         let p = s.doc.body.first().and_then(|b| b.as_para()).unwrap();
         assert_eq!(p.text, "Hello X", "anchor={anchor} focus={focus}");
-        assert_eq!(p.props_of_char(6).font.as_deref(), Some("Courier New"), "anchor={anchor} focus={focus}");
-        assert_eq!(p.props_of_char(0).font, None, "anchor={anchor} focus={focus}");
+        assert_eq!(
+            p.props_of_char(6).font.as_deref(),
+            Some("Courier New"),
+            "anchor={anchor} focus={focus}"
+        );
+        assert_eq!(
+            p.props_of_char(0).font,
+            None,
+            "anchor={anchor} focus={focus}"
+        );
     }
 }
 
@@ -2859,7 +4254,10 @@ fn right_arrow_moves_through_a_ligature_one_letter_at_a_time() {
         .iter()
         .flat_map(|p| p.items.iter())
         .any(|it| matches!(it, ew_doc_layout::Placed::Lines { para, .. } if para.glyphs.len() < para.clusters.len()));
-    assert!(drawn_as_one_glyph, "Source Serif 4 should draw ffi as a ligature");
+    assert!(
+        drawn_as_one_glyph,
+        "Source Serif 4 should draw ffi as a ligature"
+    );
     run(&mut s, "caret.home", json!({}));
     let mut xs = Vec::new();
     for _ in 0..4 {
@@ -2869,7 +4267,10 @@ fn right_arrow_moves_through_a_ligature_one_letter_at_a_time() {
     }
     let offs: Vec<usize> = xs.iter().map(|p| p.0).collect();
     assert_eq!(offs, [0, 1, 2, 3]);
-    assert!(xs.windows(2).all(|w| w[0].1 < w[1].1), "caret x after each Right press: {xs:?}");
+    assert!(
+        xs.windows(2).all(|w| w[0].1 < w[1].1),
+        "caret x after each Right press: {xs:?}"
+    );
 }
 
 /// Two original paragraphs whose list comes from a style, optionally through a basedOn chain.
@@ -2881,7 +4282,10 @@ fn style_inherited_list(kind: ew_doc::numbering::ListKind, chain: bool) -> Sessi
     doc.styles_mut().styles.push(Style {
         id: "ListBase".into(),
         name: "Original List".into(),
-        para: ew_doc::ParaProps { numbering: Some(NumRef { num, level: 0 }), ..Default::default() },
+        para: ew_doc::ParaProps {
+            numbering: Some(NumRef { num, level: 0 }),
+            ..Default::default()
+        },
         ..Default::default()
     });
     if chain {
@@ -2893,7 +4297,10 @@ fn style_inherited_list(kind: ew_doc::numbering::ListKind, chain: bool) -> Sessi
         });
     }
     for i in 0..2 {
-        doc.para_mut(StoryRef::Body, &ew_doc::Path::top(i)).unwrap().props.style = Some(if chain { "ListChild" } else { "ListBase" }.into());
+        doc.para_mut(StoryRef::Body, &ew_doc::Path::top(i))
+            .unwrap()
+            .props
+            .style = Some(if chain { "ListChild" } else { "ListBase" }.into());
     }
     Session::new(doc)
 }
@@ -2901,16 +4308,29 @@ fn style_inherited_list(kind: ew_doc::numbering::ListKind, chain: bool) -> Sessi
 #[test]
 fn toggle_style_inherited_list_off_preserves_other_paragraphs_and_round_trips() {
     use ew_doc::numbering::ListKind;
-    for (kind, command) in [(ListKind::Bullet, "para.bullets"), (ListKind::Numbered, "para.numbering")] {
+    for (kind, command) in [
+        (ListKind::Bullet, "para.bullets"),
+        (ListKind::Numbered, "para.numbering"),
+    ] {
         for chain in [false, true] {
             let mut s = style_inherited_list(kind, chain);
             let before = s.doc.clone();
             s.sel = crate::Selection::caret(Pos::body(0, 2));
             run(&mut s, command, json!({}));
             let p = s.doc.para_at(&Pos::body(0, 0)).unwrap();
-            assert_eq!(p.props.numbering.unwrap().num, 0, "{command}, chain={chain}");
-            assert_eq!(p.props.style, before.para_at(&Pos::body(0, 0)).unwrap().props.style);
-            assert_eq!(s.doc.para_at(&Pos::body(1, 0)), before.para_at(&Pos::body(1, 0)));
+            assert_eq!(
+                p.props.numbering.unwrap().num,
+                0,
+                "{command}, chain={chain}"
+            );
+            assert_eq!(
+                p.props.style,
+                before.para_at(&Pos::body(0, 0)).unwrap().props.style
+            );
+            assert_eq!(
+                s.doc.para_at(&Pos::body(1, 0)),
+                before.para_at(&Pos::body(1, 0))
+            );
             assert_eq!(s.doc.styles, before.styles);
             assert_eq!(s.doc.numbering, before.numbering);
             let after = s.doc.clone();
@@ -2924,7 +4344,13 @@ fn toggle_style_inherited_list_off_preserves_other_paragraphs_and_round_trips() 
             let b = saved.para_at(&Pos::body(1, 0)).unwrap();
             assert_eq!(a.props.numbering.unwrap().num, 0);
             assert!(saved.styles.resolve_para(&a.props).numbering.is_none());
-            assert!(saved.styles.resolve_para(&b.props).numbering.is_some_and(|n| n.num != 0));
+            assert!(
+                saved
+                    .styles
+                    .resolve_para(&b.props)
+                    .numbering
+                    .is_some_and(|n| n.num != 0)
+            );
             assert_eq!(a.text, "Alpha");
             assert_eq!(b.text, "Beta");
         }
@@ -2935,19 +4361,46 @@ fn toggle_style_inherited_list_off_preserves_other_paragraphs_and_round_trips() 
 fn explicit_list_off_override_is_not_toggled_off_again() {
     use ew_doc::numbering::ListKind;
     use ew_doc::props::NumRef;
-    for (kind, command) in [(ListKind::Bullet, "para.bullets"), (ListKind::Numbered, "para.numbering")] {
+    for (kind, command) in [
+        (ListKind::Bullet, "para.bullets"),
+        (ListKind::Numbered, "para.numbering"),
+    ] {
         let mut s = style_inherited_list(kind, true);
-        s.doc.para_mut(StoryRef::Body, &ew_doc::Path::top(0)).unwrap().props.numbering = Some(NumRef { num: 0, level: 0 });
+        s.doc
+            .para_mut(StoryRef::Body, &ew_doc::Path::top(0))
+            .unwrap()
+            .props
+            .numbering = Some(NumRef { num: 0, level: 0 });
         s.sel = crate::Selection::caret(Pos::body(0, 2));
         run(&mut s, command, json!({}));
-        assert!(s.doc.para_at(&Pos::body(0, 0)).unwrap().props.numbering.is_some_and(|n| n.num != 0));
+        assert!(
+            s.doc
+                .para_at(&Pos::body(0, 0))
+                .unwrap()
+                .props
+                .numbering
+                .is_some_and(|n| n.num != 0)
+        );
         // A mixed selection must turn the list on, rather than remove the inherited item.
-        s.doc.para_mut(StoryRef::Body, &ew_doc::Path::top(0)).unwrap().props.numbering = Some(NumRef { num: 0, level: 0 });
-        s.sel = crate::Selection { anchor: Pos::body(0, 0), focus: Pos::body(1, 4) };
+        s.doc
+            .para_mut(StoryRef::Body, &ew_doc::Path::top(0))
+            .unwrap()
+            .props
+            .numbering = Some(NumRef { num: 0, level: 0 });
+        s.sel = crate::Selection {
+            anchor: Pos::body(0, 0),
+            focus: Pos::body(1, 4),
+        };
         run(&mut s, command, json!({}));
         for i in 0..2 {
             let p = s.doc.para_at(&Pos::body(i, 0)).unwrap();
-            assert!(s.doc.styles.resolve_para(&p.props).numbering.is_some_and(|n| n.num != 0));
+            assert!(
+                s.doc
+                    .styles
+                    .resolve_para(&p.props)
+                    .numbering
+                    .is_some_and(|n| n.num != 0)
+            );
         }
     }
 }
@@ -2956,21 +4409,44 @@ fn explicit_list_off_override_is_not_toggled_off_again() {
 fn list_toggle_uses_effective_level_and_override() {
     use ew_doc::numbering::{ListKind, levels_for};
     use ew_doc::props::NumRef;
-    for (kind, command, wrong) in [(ListKind::Bullet, "para.bullets", "para.numbering"), (ListKind::Numbered, "para.numbering", "para.bullets")] {
+    for (kind, command, wrong) in [
+        (ListKind::Bullet, "para.bullets", "para.numbering"),
+        (ListKind::Numbered, "para.numbering", "para.bullets"),
+    ] {
         for override_level in [false, true] {
             for explicit_kind in [false, true] {
                 let mut s = style_inherited_list(kind, true);
-                let opposite = if kind == ListKind::Bullet { ListKind::Numbered } else { ListKind::Bullet };
-                let num = s.doc.styles_mut().styles.iter_mut().find(|x| x.id == "ListBase").unwrap().para.numbering.as_mut().unwrap();
+                let opposite = if kind == ListKind::Bullet {
+                    ListKind::Numbered
+                } else {
+                    ListKind::Bullet
+                };
+                let num = s
+                    .doc
+                    .styles_mut()
+                    .styles
+                    .iter_mut()
+                    .find(|x| x.id == "ListBase")
+                    .unwrap()
+                    .para
+                    .numbering
+                    .as_mut()
+                    .unwrap();
                 num.level = 1;
                 let num_id = num.num;
                 s.doc.numbering_mut().abstracts[0].levels[0] = levels_for(opposite)[0].clone();
                 if override_level {
                     s.doc.numbering_mut().abstracts[0].levels[1] = levels_for(opposite)[1].clone();
-                    s.doc.numbering_mut().nums[0].level_overrides.push((1, levels_for(kind)[1].clone()));
+                    s.doc.numbering_mut().nums[0]
+                        .level_overrides
+                        .push((1, levels_for(kind)[1].clone()));
                 }
                 let before = s.doc.clone();
-                let params = if explicit_kind { json!({"kind": if kind == ListKind::Bullet { "bullet" } else { "numbered" }}) } else { json!({}) };
+                let params = if explicit_kind {
+                    json!({"kind": if kind == ListKind::Bullet { "bullet" } else { "numbered" }})
+                } else {
+                    json!({})
+                };
                 run(&mut s, command, params);
                 assert_eq!(
                     s.doc.para_at(&Pos::body(0, 0)).unwrap().props.numbering,
@@ -2979,10 +4455,21 @@ fn list_toggle_uses_effective_level_and_override() {
                 );
                 assert_eq!(s.doc.styles, before.styles);
                 assert_eq!(s.doc.numbering, before.numbering);
-                assert_eq!(s.doc.para_at(&Pos::body(1, 0)), before.para_at(&Pos::body(1, 0)));
+                assert_eq!(
+                    s.doc.para_at(&Pos::body(1, 0)),
+                    before.para_at(&Pos::body(1, 0))
+                );
                 let mut other = Session::new(before);
                 run(&mut other, wrong, json!({}));
-                assert!(other.doc.para_at(&Pos::body(0, 0)).unwrap().props.numbering.is_some_and(|n| n.num != 0));
+                assert!(
+                    other
+                        .doc
+                        .para_at(&Pos::body(0, 0))
+                        .unwrap()
+                        .props
+                        .numbering
+                        .is_some_and(|n| n.num != 0)
+                );
                 assert!(other.doc.numbering.level(num_id, 1).is_some());
             }
         }
@@ -2996,16 +4483,37 @@ fn list_paragraph_style_survives_inherited_toggle_off() {
     use ew_doc::styles::Style;
     for kind in [ListKind::Bullet, ListKind::Numbered] {
         let mut s = style_inherited_list(kind, false);
-        *s.doc.styles_mut().styles.iter_mut().find(|x| x.id == "ListParagraph").unwrap() = Style {
+        *s.doc
+            .styles_mut()
+            .styles
+            .iter_mut()
+            .find(|x| x.id == "ListParagraph")
+            .unwrap() = Style {
             id: "ListParagraph".into(),
             name: "Original formatted list".into(),
             based_on: Some("ListBase".into()),
-            para: ParaProps { align: Some(Align::Right), space_after: Some(17.0), ..Default::default() },
+            para: ParaProps {
+                align: Some(Align::Right),
+                space_after: Some(17.0),
+                ..Default::default()
+            },
             ..Default::default()
         };
-        s.doc.para_mut(StoryRef::Body, &ew_doc::Path::top(0)).unwrap().props.style = Some("ListParagraph".into());
+        s.doc
+            .para_mut(StoryRef::Body, &ew_doc::Path::top(0))
+            .unwrap()
+            .props
+            .style = Some("ListParagraph".into());
         let before = s.doc.clone();
-        run(&mut s, if kind == ListKind::Bullet { "para.bullets" } else { "para.numbering" }, json!({}));
+        run(
+            &mut s,
+            if kind == ListKind::Bullet {
+                "para.bullets"
+            } else {
+                "para.numbering"
+            },
+            json!({}),
+        );
         let p = s.doc.para_at(&Pos::body(0, 0)).unwrap();
         assert_eq!(p.props.style.as_deref(), Some("ListParagraph"));
         let effective = s.doc.styles.resolve_para(&p.props);
@@ -3014,7 +4522,10 @@ fn list_paragraph_style_survives_inherited_toggle_off() {
         assert_eq!(effective.space_after, 17.0);
         assert_eq!(s.doc.styles, before.styles);
         assert_eq!(s.doc.numbering, before.numbering);
-        assert_eq!(s.doc.para_at(&Pos::body(1, 0)), before.para_at(&Pos::body(1, 0)));
+        assert_eq!(
+            s.doc.para_at(&Pos::body(1, 0)),
+            before.para_at(&Pos::body(1, 0))
+        );
         let after = s.doc.clone();
         run(&mut s, "edit.undo", json!({}));
         assert_eq!(s.doc, before);
@@ -3036,7 +4547,15 @@ fn direct_list_toggle_still_clears_the_automatic_list_paragraph_style() {
     for command in ["para.bullets", "para.numbering"] {
         let mut s = Session::new(ew_doc::Document::from_text("Direct list"));
         run(&mut s, command, json!({}));
-        assert_eq!(s.doc.para_at(&Pos::body(0, 0)).unwrap().props.style.as_deref(), Some("ListParagraph"));
+        assert_eq!(
+            s.doc
+                .para_at(&Pos::body(0, 0))
+                .unwrap()
+                .props
+                .style
+                .as_deref(),
+            Some("ListParagraph")
+        );
         run(&mut s, command, json!({}));
         let p = s.doc.para_at(&Pos::body(0, 0)).unwrap();
         assert!(p.props.style.is_none());
@@ -3048,20 +4567,43 @@ fn direct_list_toggle_still_clears_the_automatic_list_paragraph_style() {
 fn a_new_list_uses_the_requested_kind_after_a_mixed_format_list() {
     use ew_doc::numbering::{ListKind, levels_for};
     use ew_doc::props::{NumRef, ParaProps};
-    for (kind, command) in [(ListKind::Bullet, "para.bullets"), (ListKind::Numbered, "para.numbering")] {
+    for (kind, command) in [
+        (ListKind::Bullet, "para.bullets"),
+        (ListKind::Numbered, "para.numbering"),
+    ] {
         let mut s = style_inherited_list(kind, false);
-        let opposite = if kind == ListKind::Bullet { ListKind::Numbered } else { ListKind::Bullet };
+        let opposite = if kind == ListKind::Bullet {
+            ListKind::Numbered
+        } else {
+            ListKind::Bullet
+        };
         s.doc.numbering_mut().abstracts[0].levels[0] = levels_for(opposite)[0].clone();
         let num = s.doc.numbering.nums[0].id;
-        s.doc.para_mut(StoryRef::Body, &ew_doc::Path::top(0)).unwrap().props.numbering = Some(NumRef { num, level: 1 });
-        s.doc.para_mut(StoryRef::Body, &ew_doc::Path::top(1)).unwrap().props = ParaProps::default();
+        s.doc
+            .para_mut(StoryRef::Body, &ew_doc::Path::top(0))
+            .unwrap()
+            .props
+            .numbering = Some(NumRef { num, level: 1 });
+        s.doc
+            .para_mut(StoryRef::Body, &ew_doc::Path::top(1))
+            .unwrap()
+            .props = ParaProps::default();
         let before = s.doc.para_at(&Pos::body(0, 0)).unwrap().clone();
         s.sel = crate::Selection::caret(Pos::body(1, 0));
         run(&mut s, command, json!({}));
-        let n = s.doc.para_at(&Pos::body(1, 0)).unwrap().props.numbering.unwrap();
+        let n = s
+            .doc
+            .para_at(&Pos::body(1, 0))
+            .unwrap()
+            .props
+            .numbering
+            .unwrap();
         assert_eq!(n.level, 0);
         let level = s.doc.numbering.level(n.num, n.level).unwrap();
-        assert_eq!(level.format == ew_doc::section::NumFormat::Bullet, kind == ListKind::Bullet);
+        assert_eq!(
+            level.format == ew_doc::section::NumFormat::Bullet,
+            kind == ListKind::Bullet
+        );
         assert_eq!(s.doc.para_at(&Pos::body(0, 0)).unwrap(), &before);
     }
 }
@@ -3104,21 +4646,43 @@ fn highlight_toggle_handles_mixed_inherited_and_pending_formatting() {
     run(&mut s, "format.highlight", json!({"color":"blue"}));
     run(&mut s, "select.all", json!({}));
     run(&mut s, "format.highlight", json!({}));
-    assert_eq!(s.run("format.state", &json!({})).unwrap()["highlight"], json!("0000FF"));
+    assert_eq!(
+        s.run("format.state", &json!({})).unwrap()["highlight"],
+        json!("0000FF")
+    );
     run(&mut s, "format.highlight", json!({}));
-    assert_eq!(s.run("format.state", &json!({})).unwrap()["highlight"], serde_json::Value::Null);
+    assert_eq!(
+        s.run("format.state", &json!({})).unwrap()["highlight"],
+        serde_json::Value::Null
+    );
     s.doc.styles_mut().default_chr.highlight = Some(ew_doc::props::Highlight::Blue);
     run(&mut s, "format.highlight", json!({"color":"blue"}));
     run(&mut s, "format.highlight", json!({}));
-    assert!(s.doc.body[0].as_para().unwrap().runs.iter().all(|r| r.props.highlight == Some(ew_doc::props::Highlight::None)));
+    assert!(
+        s.doc.body[0]
+            .as_para()
+            .unwrap()
+            .runs
+            .iter()
+            .all(|r| r.props.highlight == Some(ew_doc::props::Highlight::None))
+    );
     run(&mut s, "caret.docEnd", json!({}));
     run(&mut s, "format.highlight", json!({}));
-    assert_eq!(s.pending.as_ref().unwrap().highlight, Some(ew_doc::props::Highlight::Blue));
+    assert_eq!(
+        s.pending.as_ref().unwrap().highlight,
+        Some(ew_doc::props::Highlight::Blue)
+    );
     run(&mut s, "format.highlight", json!({}));
-    assert_eq!(s.pending.as_ref().unwrap().highlight, Some(ew_doc::props::Highlight::None));
+    assert_eq!(
+        s.pending.as_ref().unwrap().highlight,
+        Some(ew_doc::props::Highlight::None)
+    );
     run(&mut s, "text.insert", json!({"text":"X"}));
     run(&mut s, "select.text", json!({"text":"X"}));
-    assert_eq!(s.run("format.state", &json!({})).unwrap()["highlight"], serde_json::Value::Null);
+    assert_eq!(
+        s.run("format.state", &json!({})).unwrap()["highlight"],
+        serde_json::Value::Null
+    );
     let before = serde_json::to_value(&s.doc).unwrap();
     assert!(s.run("format.highlight", &json!({"color":123})).is_err());
     assert_eq!(serde_json::to_value(&s.doc).unwrap(), before);
@@ -3134,32 +4698,77 @@ fn highlight_toggle_checks_past_the_resolved_run_limit() {
     for count in [10_000, 10_001, 10_002] {
         for inherited in [false, true] {
             let mut doc = ew_doc::Document::from_text(&format!("{}\nZ", "x".repeat(count)));
-            doc.para_mut(StoryRef::Body, &Pos::body(0, 0).path).unwrap().runs = (0..count)
-                .map(|i| Run { len: 1, props: CharProps { highlight: Some(Highlight::Blue), bold: Some(i % 2 == 0), ..Default::default() } })
+            doc.para_mut(StoryRef::Body, &Pos::body(0, 0).path)
+                .unwrap()
+                .runs = (0..count)
+                .map(|i| Run {
+                    len: 1,
+                    props: CharProps {
+                        highlight: Some(Highlight::Blue),
+                        bold: Some(i % 2 == 0),
+                        ..Default::default()
+                    },
+                })
                 .collect();
             if inherited {
                 doc.styles_mut().default_chr.highlight = Some(Highlight::Yellow);
             } else {
-                doc.para_mut(StoryRef::Body, &Pos::body(1, 0).path).unwrap().runs[0].props.highlight = Some(Highlight::Yellow);
+                doc.para_mut(StoryRef::Body, &Pos::body(1, 0).path)
+                    .unwrap()
+                    .runs[0]
+                    .props
+                    .highlight = Some(Highlight::Yellow);
             }
-            doc.para_mut(StoryRef::Body, &Pos::body(0, 0).path).unwrap().mark.highlight = Some(Highlight::Blue);
+            doc.para_mut(StoryRef::Body, &Pos::body(0, 0).path)
+                .unwrap()
+                .mark
+                .highlight = Some(Highlight::Blue);
             let original = doc.clone();
             let mut s = Session::new(doc);
             s.last_highlight = Highlight::Blue;
             run(&mut s, "select.all", json!({}));
             press(&mut s, "Mod+Alt+H").unwrap();
             assert!(
-                s.doc.body.iter().filter_map(|b| b.as_para()).flat_map(|p| &p.runs).all(|r| r.props.highlight == Some(Highlight::Blue)),
+                s.doc
+                    .body
+                    .iter()
+                    .filter_map(|b| b.as_para())
+                    .flat_map(|p| &p.runs)
+                    .all(|r| r.props.highlight == Some(Highlight::Blue)),
                 "count={count}, inherited={inherited}"
             );
             press(&mut s, "Mod+Alt+H").unwrap();
-            assert!(s.doc.body.iter().filter_map(|b| b.as_para()).flat_map(|p| &p.runs).all(|r| r.props.highlight == Some(Highlight::None)));
+            assert!(
+                s.doc
+                    .body
+                    .iter()
+                    .filter_map(|b| b.as_para())
+                    .flat_map(|p| &p.runs)
+                    .all(|r| r.props.highlight == Some(Highlight::None))
+            );
             run(&mut s, "edit.undo", json!({}));
-            assert!(s.doc.body[1].as_para().unwrap().runs.iter().all(|r| r.props.highlight == Some(Highlight::Blue)));
+            assert!(
+                s.doc.body[1]
+                    .as_para()
+                    .unwrap()
+                    .runs
+                    .iter()
+                    .all(|r| r.props.highlight == Some(Highlight::Blue))
+            );
             run(&mut s, "edit.undo", json!({}));
-            assert_eq!(serde_json::to_value(&s.doc).unwrap(), serde_json::to_value(&original).unwrap());
+            assert_eq!(
+                serde_json::to_value(&s.doc).unwrap(),
+                serde_json::to_value(&original).unwrap()
+            );
             run(&mut s, "edit.redo", json!({}));
-            assert!(s.doc.body[1].as_para().unwrap().runs.iter().all(|r| r.props.highlight == Some(Highlight::Blue)));
+            assert!(
+                s.doc.body[1]
+                    .as_para()
+                    .unwrap()
+                    .runs
+                    .iter()
+                    .all(|r| r.props.highlight == Some(Highlight::Blue))
+            );
         }
     }
 }
@@ -3175,7 +4784,14 @@ fn highlight_preview_preserves_the_session_colour_and_document() {
     let original = serde_json::to_value(&s.doc).unwrap();
     let depth = s.undo_depth();
     let (preview, _, _) = s.preview_layout("format.highlight", &json!({})).unwrap();
-    assert!(preview.body[0].as_para().unwrap().runs.iter().all(|r| r.props.highlight == Some(Highlight::None)));
+    assert!(
+        preview.body[0]
+            .as_para()
+            .unwrap()
+            .runs
+            .iter()
+            .all(|r| r.props.highlight == Some(Highlight::None))
+    );
     assert_eq!(serde_json::to_value(&s.doc).unwrap(), original);
     assert_eq!(s.last_highlight, Highlight::Blue);
     assert_eq!(s.undo_depth(), depth);
@@ -3203,14 +4819,29 @@ fn highlight_toggle_checks_whole_cell_marks() {
             for row in 0..2 {
                 for col in 0..2 {
                     let p = s.doc.para_mut(StoryRef::Body, &pos(row, col).path).unwrap();
-                    let colour = if col == 0 { Highlight::Blue } else { Highlight::Red };
+                    let colour = if col == 0 {
+                        Highlight::Blue
+                    } else {
+                        Highlight::Red
+                    };
                     *p = Paragraph::with_text(
-                        if empty && row == 1 && col == 0 { "" } else { "AB" },
-                        CharProps { highlight: Some(colour), ..Default::default() },
+                        if empty && row == 1 && col == 0 {
+                            ""
+                        } else {
+                            "AB"
+                        },
+                        CharProps {
+                            highlight: Some(colour),
+                            ..Default::default()
+                        },
                     );
                     p.mark.highlight = Some(colour);
                     if row == 1 && col == 0 {
-                        p.mark.highlight = if inherited { None } else { Some(Highlight::Yellow) };
+                        p.mark.highlight = if inherited {
+                            None
+                        } else {
+                            Some(Highlight::Yellow)
+                        };
                     }
                 }
             }
@@ -3222,23 +4853,43 @@ fn highlight_toggle_checks_whole_cell_marks() {
             run(&mut s, "format.highlight", json!({}));
             for row in 0..2 {
                 let p = s.doc.para_at(&pos(row, 0)).unwrap();
-                assert_eq!(p.mark.highlight, Some(Highlight::Blue), "inherited={inherited}, empty={empty}");
-                assert!(p.runs.iter().all(|r| r.props.highlight == Some(Highlight::Blue)));
+                assert_eq!(
+                    p.mark.highlight,
+                    Some(Highlight::Blue),
+                    "inherited={inherited}, empty={empty}"
+                );
+                assert!(
+                    p.runs
+                        .iter()
+                        .all(|r| r.props.highlight == Some(Highlight::Blue))
+                );
             }
             run(&mut s, "format.highlight", json!({}));
             for row in 0..2 {
                 let p = s.doc.para_at(&pos(row, 0)).unwrap();
                 assert_eq!(p.mark.highlight, Some(Highlight::None));
-                assert!(p.runs.iter().all(|r| r.props.highlight == Some(Highlight::None)));
+                assert!(
+                    p.runs
+                        .iter()
+                        .all(|r| r.props.highlight == Some(Highlight::None))
+                );
                 let other = s.doc.para_at(&pos(row, 1)).unwrap();
                 assert_eq!(other.mark.highlight, Some(Highlight::Red));
-                assert!(other.runs.iter().all(|r| r.props.highlight == Some(Highlight::Red)));
+                assert!(
+                    other
+                        .runs
+                        .iter()
+                        .all(|r| r.props.highlight == Some(Highlight::Red))
+                );
             }
             run(&mut s, "edit.undo", json!({}));
             run(&mut s, "edit.undo", json!({}));
             assert_eq!(serde_json::to_value(&s.doc).unwrap(), original);
             run(&mut s, "edit.redo", json!({}));
-            assert_eq!(s.doc.para_at(&pos(1, 0)).unwrap().mark.highlight, Some(Highlight::Blue));
+            assert_eq!(
+                s.doc.para_at(&pos(1, 0)).unwrap().mark.highlight,
+                Some(Highlight::Blue)
+            );
         }
     }
 }
@@ -3260,7 +4911,10 @@ fn highlight_toggle_checks_ordinary_paragraph_marks() {
             }
         }
         let mismatch = if text == "AB\n\nAB" { 1 } else { 0 };
-        doc.para_mut(StoryRef::Body, &paths[mismatch]).unwrap().mark.highlight = Some(Highlight::Yellow);
+        doc.para_mut(StoryRef::Body, &paths[mismatch])
+            .unwrap()
+            .mark
+            .highlight = Some(Highlight::Yellow);
         let original = serde_json::to_value(&doc).unwrap();
         let mut s = Session::new(doc);
         s.last_highlight = Highlight::Blue;
@@ -3269,10 +4923,16 @@ fn highlight_toggle_checks_ordinary_paragraph_marks() {
         for path in &paths {
             let p = s.doc.para(StoryRef::Body, path).unwrap();
             assert_eq!(p.mark.highlight, Some(Highlight::Blue), "text={text:?}");
-            assert!(p.runs.iter().all(|r| r.props.highlight == Some(Highlight::Blue)));
+            assert!(
+                p.runs
+                    .iter()
+                    .all(|r| r.props.highlight == Some(Highlight::Blue))
+            );
         }
         run(&mut s, "format.highlight", json!({}));
-        assert!(paths.iter().all(|p| s.doc.para(StoryRef::Body, p).unwrap().mark.highlight == Some(Highlight::None)));
+        assert!(paths.iter().all(
+            |p| s.doc.para(StoryRef::Body, p).unwrap().mark.highlight == Some(Highlight::None)
+        ));
         run(&mut s, "edit.undo", json!({}));
         run(&mut s, "edit.undo", json!({}));
         assert_eq!(serde_json::to_value(&s.doc).unwrap(), original);
@@ -3294,7 +4954,11 @@ fn highlight_partial_column_ignores_unselected_marks() {
     }
     let mut s = Session::new(doc);
     s.last_highlight = Highlight::Blue;
-    run(&mut s, "select.column", json!({"anchor":Pos::body(0,0),"focus":Pos::body(1,1)}));
+    run(
+        &mut s,
+        "select.column",
+        json!({"anchor":Pos::body(0,0),"focus":Pos::body(1,1)}),
+    );
     run(&mut s, "format.highlight", json!({}));
     for row in 0..2 {
         let p = s.doc.para_at(&Pos::body(row, 0)).unwrap();
@@ -3332,13 +4996,20 @@ fn tab_with_a_whole_paragraph_selected_undoes_indent_and_selection_together() {
     let selected = s.sel.clone();
     let depth = s.undo_depth();
     run(&mut s, "text.tab", json!({}));
-    assert_eq!(s.doc.plain_text(StoryRef::Body), "Hello world", "Tab indents, it types no tab");
+    assert_eq!(
+        s.doc.plain_text(StoryRef::Body),
+        "Hello world",
+        "Tab indents, it types no tab"
+    );
     assert_eq!(s.sel, selected, "the whole paragraph stays selected");
     assert_eq!(indents(&s), (Some(36.0), None));
     assert_eq!(s.undo_depth(), depth + 1, "one paragraph, one Undo step");
     run(&mut s, "edit.undo", json!({}));
     assert_eq!(indents(&s), (None, None), "Undo takes the indent back");
-    assert_eq!(s.sel, selected, "and restores the selection the indent was applied to");
+    assert_eq!(
+        s.sel, selected,
+        "and restores the selection the indent was applied to"
+    );
     assert_eq!(paras(&s), vec![para("Hello world", None)]);
 }
 
@@ -3350,7 +5021,11 @@ fn tab_with_a_whole_paragraph_selected_undoes_indent_and_selection_together() {
 fn double_space_adds_a_period_when_asked() {
     let with_option = |keys: &str| {
         let mut s = s();
-        run(&mut s, "tools.autocorrect", json!({"doubleSpacePeriod": true}));
+        run(
+            &mut s,
+            "tools.autocorrect",
+            json!({"doubleSpacePeriod": true}),
+        );
         typ(&mut s, keys);
         s
     };
@@ -3362,8 +5037,14 @@ fn double_space_adds_a_period_when_asked() {
     assert_eq!(text(&with_option("Hello  world")), "Hello. world");
     assert_eq!(text(&with_option("Hello  world ")), "Hello. World ");
     assert_eq!(text(&with_option("See page 5  Then")), "See page 5. Then");
-    assert_eq!(text(&with_option("(it is done)  Next")), "(it is done). Next");
-    assert_eq!(text(&with_option("He said \"stop\"  Next")), "He said “stop”. Next");
+    assert_eq!(
+        text(&with_option("(it is done)  Next")),
+        "(it is done). Next"
+    );
+    assert_eq!(
+        text(&with_option("He said \"stop\"  Next")),
+        "He said “stop”. Next"
+    );
     // Undo brings the two spaces back, in one step.
     let mut t = with_option("Hello  ");
     assert_eq!(text(&t), "Hello. ");
@@ -3371,7 +5052,17 @@ fn double_space_adds_a_period_when_asked() {
     assert_eq!(text(&t), "Hello  ");
     // Left alone: other punctuation before the spaces, a lone space, spaces at the start of a
     // paragraph or after a tab, and a third space.
-    for keys in ["Hello.  x", "Hello,  x", "Hello?  x", "Hello;  x", "Hello:  x", "Hello x", "  x", "\n  x", "a\t  x"] {
+    for keys in [
+        "Hello.  x",
+        "Hello,  x",
+        "Hello?  x",
+        "Hello;  x",
+        "Hello:  x",
+        "Hello x",
+        "  x",
+        "\n  x",
+        "a\t  x",
+    ] {
         let want = typed(keys);
         assert_eq!(text(&with_option(keys)), text(&want), "{keys:?}");
     }
@@ -3382,7 +5073,11 @@ fn double_space_adds_a_period_when_asked() {
     run(&mut t, "text.insert", json!({"text": " "}));
     assert_eq!(text(&t), " ");
     let mut t = s();
-    run(&mut t, "tools.autocorrect", json!({"doubleSpacePeriod": true, "enabled": false}));
+    run(
+        &mut t,
+        "tools.autocorrect",
+        json!({"doubleSpacePeriod": true, "enabled": false}),
+    );
     typ(&mut t, "Hello  world");
     assert_eq!(text(&t), "Hello  world");
 }

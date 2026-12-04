@@ -110,23 +110,41 @@ fn code_char(n: u32) -> Option<char> {
 /// an em dash); the five undefined slots and every other code stay as they are.
 fn ansi(n: u32) -> u32 {
     const HIGH: [u32; 32] = [
-        0x20AC, 0x81, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x8D, 0x017D, 0x8F, 0x90, 0x2018,
-        0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x9D, 0x017E, 0x0178,
+        0x20ac, 0x81, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021, 0x02c6, 0x2030, 0x0160,
+        0x2039, 0x0152, 0x8d, 0x017d, 0x8f, 0x90, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013,
+        0x2014, 0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0x9d, 0x017e, 0x0178,
     ];
-    n.checked_sub(128).and_then(|k| HIGH.get(k as usize)).copied().unwrap_or(n)
+    n.checked_sub(128)
+        .and_then(|k| HIGH.get(k as usize))
+        .copied()
+        .unwrap_or(n)
 }
 
 /// Read a numeric code after `^` (`13`, `0151`, `u8212`) starting at `chars[i]`; returns the
 /// character and how many characters it took.
 fn numeric_code(chars: &[char], i: usize) -> Option<(char, usize)> {
-    let (start, max) = if chars.get(i) == Some(&'u') { (i + 1, 5) } else { (i, 4) };
-    let digits: String = chars.get(start..).unwrap_or(&[]).iter().take(max).take_while(|c| c.is_ascii_digit()).collect();
+    let (start, max) = if chars.get(i) == Some(&'u') {
+        (i + 1, 5)
+    } else {
+        (i, 4)
+    };
+    let digits: String = chars
+        .get(start..)
+        .unwrap_or(&[])
+        .iter()
+        .take(max)
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
     if digits.is_empty() {
         return None;
     }
     let n: u32 = digits.parse().ok()?;
     // `^0nnn` is a Windows-1252 (ANSI) code; `^nnn` and `^unnnn` are Unicode.
-    let n = if start == i && digits.starts_with('0') { ansi(n) } else { n };
+    let n = if start == i && digits.starts_with('0') {
+        ansi(n)
+    } else {
+        n
+    };
     Some((code_char(n)?, start - i + digits.chars().count()))
 }
 
@@ -141,7 +159,9 @@ fn lit(c: char) -> String {
 /// Translate Word's Find what text.
 pub fn compile(query: &str, o: &Opts) -> Result<Compiled, String> {
     if query.chars().count() > MAX_PATTERN {
-        return Err(format!("the Find what text is longer than {MAX_PATTERN} characters"));
+        return Err(format!(
+            "the Find what text is longer than {MAX_PATTERN} characters"
+        ));
     }
     let (pat, spans) = if o.regex {
         (query.to_string(), false)
@@ -167,7 +187,11 @@ pub fn compile(query: &str, o: &Opts) -> Result<Compiled, String> {
     };
     // Word's wildcard search always matches case.
     let case_insensitive = !o.match_case && (!o.wildcards || o.regex);
-    Ok(Compiled { pattern: pat, case_insensitive, spans_paras: spans })
+    Ok(Compiled {
+        pattern: pat,
+        case_insensitive,
+        spans_paras: spans,
+    })
 }
 
 /// Normal search: literal text with `^` codes, optionally skipping punctuation and white space.
@@ -210,7 +234,11 @@ fn special(query: &str, o: &Opts) -> (String, bool) {
 }
 
 fn is_punct(c: char) -> bool {
-    c.is_ascii_punctuation() || matches!(c, '\u{2010}'..='\u{2027}' | '\u{00A1}' | '\u{00BF}' | '\u{00AB}' | '\u{00BB}')
+    c.is_ascii_punctuation()
+        || matches!(
+            c,
+            '\u{2010}'..='\u{2027}' | '\u{00A1}' | '\u{00BF}' | '\u{00AB}' | '\u{00BB}'
+        )
 }
 
 fn is_space(c: char) -> bool {
@@ -236,18 +264,28 @@ fn wildcards(query: &str) -> Result<(String, bool), String> {
             '>' => out.push_str(r"\b{end}"),
             '(' | ')' => out.push(c),
             '{' => {
-                let end = chars.get(i..).and_then(|r| r.iter().position(|c| *c == '}')).ok_or("a { needs a closing }")?;
+                let end = chars
+                    .get(i..)
+                    .and_then(|r| r.iter().position(|c| *c == '}'))
+                    .ok_or("a { needs a closing }")?;
                 let body: String = chars.get(i..i + end).unwrap_or(&[]).iter().collect();
                 out.push_str(&count(&body)?);
                 i += end + 1;
             }
             '[' => {
-                let end = chars.get(i..).and_then(|r| r.iter().position(|c| *c == ']')).ok_or("a [ needs a closing ]")?;
+                let end = chars
+                    .get(i..)
+                    .and_then(|r| r.iter().position(|c| *c == ']'))
+                    .ok_or("a [ needs a closing ]")?;
                 out.push_str(&class(chars.get(i..i + end).unwrap_or(&[]))?);
                 i += end + 1;
             }
             '\\' => match chars.get(i) {
-                Some(d) if d.is_ascii_digit() => return Err("back-references (\\1) work in Replace with, not in Find what".into()),
+                Some(d) if d.is_ascii_digit() => {
+                    return Err(
+                        "back-references (\\1) work in Replace with, not in Find what".into(),
+                    );
+                }
                 Some(&n) => {
                     out.push_str(&lit(n));
                     i += 1;
@@ -447,7 +485,11 @@ enum Ref {
 
 /// A group named by its number or name, as the `regex` crate reads it.
 fn group_ref(name: &str) -> Option<Piece> {
-    if name.bytes().all(|b| b.is_ascii_digit()) { name.parse().ok().map(Piece::Group) } else { Some(Piece::Named(name.to_string())) }
+    if name.bytes().all(|b| b.is_ascii_digit()) {
+        name.parse().ok().map(Piece::Group)
+    } else {
+        Some(Piece::Named(name.to_string()))
+    }
 }
 
 /// Read a regex reference or escape after `c` (`$` or `\`) at `chars[i..]`: what it is and how
@@ -460,7 +502,10 @@ fn regex_ref(chars: &[char], i: usize, c: char) -> Option<(Ref, usize)> {
             't' => Some((Ref::Char('\t'), 1)),
             // `\$` and `\^` keep a `$` or `^` as typed (no group, no `^` code).
             '\\' | '$' | '^' => Some((Ref::Char(next), 1)),
-            '1'..='9' => Some((Ref::Group(next.to_digit(10).map(|d| Piece::Group(d as usize))), 1)),
+            '1'..='9' => Some((
+                Ref::Group(next.to_digit(10).map(|d| Piece::Group(d as usize))),
+                1,
+            )),
             _ => None,
         };
     }
@@ -478,7 +523,10 @@ fn regex_ref(chars: &[char], i: usize, c: char) -> Option<(Ref, usize)> {
         return Some((Ref::Group(group_ref(&name)), close + 1));
     }
     // `$name`: the longest run of letters, digits and `_`.
-    let len = rest.iter().take_while(|ch| ch.is_ascii_alphanumeric() || **ch == '_').count();
+    let len = rest
+        .iter()
+        .take_while(|ch| ch.is_ascii_alphanumeric() || **ch == '_')
+        .count();
     if len == 0 {
         return None;
     }
@@ -504,7 +552,12 @@ fn as_inserted(s: &str) -> String {
 }
 
 /// Fill in Replace with text for one match: `found` is the matched text, `group(n)` a group's.
-pub fn expand(pieces: &[Piece], found: &str, group: &dyn Fn(usize) -> Option<String>, clip: &str) -> String {
+pub fn expand(
+    pieces: &[Piece],
+    found: &str,
+    group: &dyn Fn(usize) -> Option<String>,
+    clip: &str,
+) -> String {
     let mut out = String::new();
     for p in pieces {
         match p {
@@ -533,13 +586,27 @@ mod tests {
 
     #[test]
     fn ansi_codes_128_to_159_are_windows_1252() {
-        for (code, ch) in [("^0151", '\u{2014}'), ("^0150", '\u{2013}'), ("^0128", '\u{20AC}'), ("^0145", '\u{2018}')] {
+        for (code, ch) in [
+            ("^0151", '\u{2014}'),
+            ("^0150", '\u{2013}'),
+            ("^0128", '\u{20AC}'),
+            ("^0145", '\u{2018}'),
+        ] {
             let hay = format!("a{ch}b");
             assert!(finds(code, &hay), "{code} should find {ch:?}");
-            assert!(!finds(code, code), "{code} should not match its literal text");
-            let w = Opts { wildcards: true, ..Opts::default() };
+            assert!(
+                !finds(code, code),
+                "{code} should not match its literal text"
+            );
+            let w = Opts {
+                wildcards: true,
+                ..Opts::default()
+            };
             let c = compile(code, &w).unwrap();
-            assert!(regex::Regex::new(&c.pattern).unwrap().is_match(&hay), "wildcard {code} should find {ch:?}");
+            assert!(
+                regex::Regex::new(&c.pattern).unwrap().is_match(&hay),
+                "wildcard {code} should find {ch:?}"
+            );
         }
         assert_eq!(replaced("x^0151y"), "x\u{2014}y");
         assert_eq!(replaced("^0128"), "\u{20AC}");

@@ -11,7 +11,7 @@ import { resolveConnectors } from '../../flow/route.mjs';
 import { kindOf, rotBox, rotOf } from '../../flow/shapes.mjs';
 import { lineOf, shapeName } from '../../tooling/shape-picker.mjs';
 import {
-  boardSurface, columnWidth, exportDensity, groupBox, injectStyle, itemElement, keptSpan, make, parseBoard, rasterizeWhiteboard, smartArtboard, topLevelPos, WB_BG,
+  boardSurface, boardSvg, columnWidth, exportDensity, groupBox, injectStyle, itemElement, keptSpan, make, parseBoard, rasterizeWhiteboard, smartArtboard, topLevelPos, WB_BG,
 } from '../../whiteboard.js';
 import { endSide } from '../assistant/attach.mjs';
 import { keyLabel } from '../keybinds.js';
@@ -228,8 +228,15 @@ function write(ctx, a, edit) {
 /** Item `old` with board.items.update's `patch` merged in: fields replaced, `labels` and `heads` merged per slot (null removes
  * a slot); a connector patched to route straight without points of its own loses its waypoints, which would keep it bent; a
  * picture given a new src loses its metafile. */
+// bold and weight agree (whiteboard.js weightOf): a weight sets bold (>= 600), a bold without a weight drops the old weight.
+function syncWeight(merged, patch) {
+  if ('weight' in patch) merged.bold = patch.weight >= 600;
+  else if ('bold' in patch) delete merged.weight;
+  return merged;
+}
+
 export function patched(old, patch) {
-  const merged = { ...old, ...patch };
+  const merged = syncWeight({ ...old, ...patch }, patch);
   if (old.type === 'connector' && patch.route === 'straight' && !('points' in patch)) merged.points = [];
   // A picture's metafile is the original of the drawing it shows: a new picture leaves it behind, or export would write the old one.
   if ('src' in patch && patch.src !== old.src && !('metafile' in patch)) delete merged.metafile;
@@ -238,7 +245,7 @@ export function patched(old, patch) {
     const slots = { ...(old[key] ?? {}) };
     for (const [s, v] of Object.entries(patch[key])) {
       if (v === null) delete slots[s];
-      else slots[s] = isObject(v) ? { ...slots[s], ...v } : v;
+      else slots[s] = isObject(v) ? (key === 'labels' ? syncWeight({ ...slots[s], ...v }, v) : { ...slots[s], ...v }) : v;
     }
     merged[key] = slots;
   }
@@ -275,6 +282,14 @@ export function ungrouped(items, ids) {
 function mustHave(items, ids) {
   const missing = ids.filter((id) => !items.some((i) => i.id === id));
   if (missing.length) fail('not_found', `No item has the id ${missing.join(', ')} on that board`, { ids: missing });
+}
+
+/** board.svg and flow.svg: `board`'s items (only `ids` when given) as a standalone SVG with no background (whiteboard.js boardSvg). */
+export async function svgExport(board, ids, theme) {
+  if (ids) mustHave(board.items, ids);
+  const r = await boardSvg(ids ? board.items.filter((i) => ids.includes(i.id)) : board.items, { bg: board.bg, theme });
+  if (!r) fail('precondition_failed', 'Nothing to export: every item is hidden or the board is empty');
+  return { svg: r.svg, width: r.w, height: r.h };
 }
 
 const blobBase64 = (blob) => new Promise((resolve, reject) => {
@@ -728,6 +743,23 @@ export const defs = [
     examples: [{ args: { path: [4] } }],
     busy,
     run: (ctx, a) => write(ctx, a, (items) => ({ items, fit: true, result: { path: a.path } })),
+  }),
+  define({
+    id: 'board.svg',
+    title: 'Export a canvas as SVG with no background',
+    brief: 'Use it to hand a diagram to another app as a vector picture: shapes and lines as paths, text as <text>, pictures inlined.',
+    notFor: 'library flowcharts. Use flow_svg',
+    group: 'board',
+    risk: 'read',
+    undo: 'none',
+    needs: BOARD_NEEDS,
+    args: {
+      type: 'object', required: ['path'], additionalProperties: false,
+      properties: { path: BOARD_PATH, ids: { ...IDS, description: 'Only these items. Omit it for all' }, draftId: DRAFT_ID },
+    },
+    result: { type: 'object', required: ['svg', 'width', 'height'] },
+    examples: [{ args: { path: [4] } }, { args: { path: [4], ids: ['a1b2c3d', 'e4f5g6h'] } }],
+    run: (ctx, a) => svgExport(target(ctx, a.path).board, a.ids, themeOf(ctx)),
   }),
   define({
     id: 'board.render',

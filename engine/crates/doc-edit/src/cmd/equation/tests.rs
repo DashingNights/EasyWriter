@@ -9,7 +9,11 @@ fn session() -> Session {
 }
 
 fn linear(s: &Session) -> String {
-    s.math.as_ref().and_then(|m| s.doc.para_at(&m.at).and_then(|p| p.object_at(m.at.off))).map(|o| o.plain_text().to_string()).unwrap_or_default()
+    s.math
+        .as_ref()
+        .and_then(|m| s.doc.para_at(&m.at).and_then(|p| p.object_at(m.at.off)))
+        .map(|o| o.plain_text().to_string())
+        .unwrap_or_default()
 }
 
 #[test]
@@ -18,13 +22,31 @@ fn type_an_equation_like_word() {
     s.run("insert.equation", &json!({})).unwrap();
     assert!(s.math.is_some(), "editing the new equation");
     // An empty line gives a display equation.
-    assert!(matches!(s.doc.para_at(&s.math.as_ref().unwrap().at).unwrap().object_at(0), Some(InlineObject::Equation { display: true, .. })));
-    for t in ["x", "=", "(-b\\pm", " ", "\\sqrt", " ", "(b^2-4ac))/2a", " "] {
+    assert!(matches!(
+        s.doc
+            .para_at(&s.math.as_ref().unwrap().at)
+            .unwrap()
+            .object_at(0),
+        Some(InlineObject::Equation { display: true, .. })
+    ));
+    for t in [
+        "x",
+        "=",
+        "(-b\\pm",
+        " ",
+        "\\sqrt",
+        " ",
+        "(b^2-4ac))/2a",
+        " ",
+    ] {
         s.run("equation.type", &json!({"text": t})).unwrap();
     }
     assert_eq!(linear(&s), "x=(-b±√(b^2-4ac))/2a");
     let nodes = nodes_of(&s, &s.math.as_ref().unwrap().at).unwrap();
-    assert!(matches!(nodes.get(1), Some(MNode::Frac { .. })), "{nodes:#?}");
+    assert!(
+        matches!(nodes.get(1), Some(MNode::Frac { .. })),
+        "{nodes:#?}"
+    );
     // One undo step for the typing.
     s.run("equation.exit", &json!({})).unwrap();
     s.run("edit.undo", &json!({})).unwrap();
@@ -34,13 +56,16 @@ fn type_an_equation_like_word() {
 #[test]
 fn structures_symbols_and_navigation() {
     let mut s = session();
-    s.run("equation.insertStructure", &json!({"id": "frac.stacked"})).unwrap();
+    s.run("equation.insertStructure", &json!({"id": "frac.stacked"}))
+        .unwrap();
     s.run("equation.type", &json!({"text": "1"})).unwrap();
     s.run("equation.move", &json!({"dir": "down"})).unwrap();
-    s.run("equation.insertSymbol", &json!({"char": "π"})).unwrap();
+    s.run("equation.insertSymbol", &json!({"char": "π"}))
+        .unwrap();
     assert_eq!(linear(&s), "1/π");
     s.run("equation.move", &json!({"dir": "right"})).unwrap();
-    s.run("equation.insertStructure", &json!({"id": "nary.sumLimits"})).unwrap();
+    s.run("equation.insertStructure", &json!({"id": "nary.sumLimits"}))
+        .unwrap();
     s.run("equation.type", &json!({"text": "k=1"})).unwrap();
     s.run("equation.move", &json!({"dir": "next"})).unwrap();
     s.run("equation.type", &json!({"text": "n"})).unwrap();
@@ -62,7 +87,8 @@ fn structures_symbols_and_navigation() {
 #[test]
 fn numbering_conversion_and_display() {
     let mut s = session();
-    s.run("insert.equation", &json!({"linear": "E=mc^2"})).unwrap();
+    s.run("insert.equation", &json!({"linear": "E=mc^2"}))
+        .unwrap();
     s.run("equation.type", &json!({"text": "#(1)"})).unwrap();
     s.run("equation.enter", &json!({})).unwrap();
     assert_eq!(linear(&s), "E=mc^2#(1)");
@@ -71,13 +97,15 @@ fn numbering_conversion_and_display() {
     s.run("equation.number", &json!({})).unwrap();
     assert_eq!(linear(&s), "E=mc^2#");
     s.run("equation.convert", &json!({"to": "linear"})).unwrap();
-    s.run("equation.convert", &json!({"to": "professional"})).unwrap();
+    s.run("equation.convert", &json!({"to": "professional"}))
+        .unwrap();
     assert_eq!(linear(&s), "E=mc^2#");
     s.run("equation.display", &json!({"value": false})).unwrap();
     let r = s.run("equation.get", &json!({})).unwrap();
     assert_eq!(r["display"], false);
     // LaTeX input.
-    s.run("equation.set", &json!({"latex": "\\frac{a}{b}"})).unwrap();
+    s.run("equation.set", &json!({"latex": "\\frac{a}{b}"}))
+        .unwrap();
     assert_eq!(linear(&s), "a/b");
     // Backspacing an equation empty, then once more, removes it.
     let mut n = 0;
@@ -97,7 +125,8 @@ fn gallery_lists_everything() {
     assert!(g["symbols"].as_array().unwrap().len() >= 8);
     for b in crate::math_gallery::BUILT_INS {
         let mut s = session();
-        s.run("insert.equation", &json!({"builtin": b.0, "edit": false})).unwrap();
+        s.run("insert.equation", &json!({"builtin": b.0, "edit": false}))
+            .unwrap();
     }
 }
 
@@ -119,7 +148,8 @@ fn imported(math: &str) -> Session {
     ];
     let mut zw = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     for (name, xml) in parts {
-        zw.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        zw.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
         zw.write_all(xml.as_bytes()).unwrap();
     }
     let bytes = zw.finish().unwrap().into_inner();
@@ -133,7 +163,10 @@ fn document_xml(s: &Session) -> String {
     let bytes = ew_docx::write(&s.doc).unwrap();
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
     let mut xml = String::new();
-    z.by_name("word/document.xml").unwrap().read_to_string(&mut xml).unwrap();
+    z.by_name("word/document.xml")
+        .unwrap()
+        .read_to_string(&mut xml)
+        .unwrap();
     xml
 }
 
@@ -142,17 +175,23 @@ fn removing_numbers_keeps_every_row() {
     // #444: a numbered two-row array lost its second row when its numbers were removed.
     for numbered in ["█(a#(1)@b#(2))", "█(a@b#(2))"] {
         let mut s = session();
-        s.run("insert.equation", &json!({"linear": numbered})).unwrap();
+        s.run("insert.equation", &json!({"linear": numbered}))
+            .unwrap();
         s.run("equation.number", &json!({"value": false})).unwrap();
         assert_eq!(linear(&s), "█(a@b)", "{numbered}");
         let mut back = Session::new(ew_docx::read(&ew_docx::write(&s.doc).unwrap()).unwrap());
-        assert_eq!(back.run("equation.get", &json!({})).unwrap()["linear"], "█(a@b)", "{numbered} after save and reopen");
+        assert_eq!(
+            back.run("equation.get", &json!({})).unwrap()["linear"],
+            "█(a@b)",
+            "{numbered} after save and reopen"
+        );
         s.run("edit.undo", &json!({})).unwrap();
         assert_eq!(linear(&s), numbered, "Undo restores the numbers");
     }
     // A single numbered row stands alone again.
     let mut s = session();
-    s.run("insert.equation", &json!({"linear": "a#(1)"})).unwrap();
+    s.run("insert.equation", &json!({"linear": "a#(1)"}))
+        .unwrap();
     s.run("equation.number", &json!({"value": false})).unwrap();
     assert_eq!(linear(&s), "a");
 }
@@ -161,23 +200,38 @@ fn removing_numbers_keeps_every_row() {
 fn colour_survives_save_and_reopen() {
     // #1467: a coloured equation came back black after saving and reopening.
     let mut s = session();
-    s.run("insert.equation", &json!({"linear": "(a+b)/c"})).unwrap();
+    s.run("insert.equation", &json!({"linear": "(a+b)/c"}))
+        .unwrap();
     s.run("equation.exit", &json!({})).unwrap();
     s.run("select.all", &json!({})).unwrap();
     s.run("format.color", &json!({"color": "C00000"})).unwrap();
-    assert!(document_xml(&s).contains(r#"<w:color w:val="C00000"/></w:rPr><m:t"#), "the math runs carry the colour");
+    assert!(
+        document_xml(&s).contains(r#"<w:color w:val="C00000"/></w:rPr><m:t"#),
+        "the math runs carry the colour"
+    );
     let mut back = Session::new(ew_docx::read(&ew_docx::write(&s.doc).unwrap()).unwrap());
     back.run("equation.edit", &json!({})).unwrap();
     let at = back.math.as_ref().unwrap().at.clone();
     let p = back.doc.para_at(&at).unwrap();
     let (_, props) = p.run_ranges().find(|(r, _)| r.contains(&at.off)).unwrap();
-    assert_eq!(props.color, Some(ew_doc::props::TextColor::Rgb(ew_doc::props::Rgb(0xC0, 0, 0))), "the equation's colour is back");
-    let Some(InlineObject::Equation { math, .. }) = p.object_at(at.off) else { panic!() };
+    assert_eq!(
+        props.color,
+        Some(ew_doc::props::TextColor::Rgb(ew_doc::props::Rgb(
+            0xc0, 0, 0
+        ))),
+        "the equation's colour is back"
+    );
+    let Some(InlineObject::Equation { math, .. }) = p.object_at(at.off) else {
+        panic!()
+    };
     let mut nodes = math.nodes.clone();
     let mut runs = 0;
     ew_doc::math_edit::each_run_mut(&mut nodes, &mut |r| {
         runs += 1;
-        assert_eq!(r.color, None, "the colour is the equation's, not stuck on each run");
+        assert_eq!(
+            r.color, None,
+            "the colour is the equation's, not stuck on each run"
+        );
     });
     assert!(runs > 0);
     // Automatic again: no colour written.
@@ -191,13 +245,20 @@ fn imported_colour_keeps_source_omml_until_recoloured() {
     // #1467: lifting a Word equation's colour must not drop the OMML the model can't hold.
     let r = r#"<w:rPr><w:color w:val="FF0000"/></w:rPr>"#;
     let ctrl = r#"<m:ctrlPr><w:rPr><w:color w:val="00FF00"/></w:rPr></m:ctrlPr>"#;
-    let mut s =
-        imported(&format!("<m:f><m:fPr>{ctrl}</m:fPr><m:num><m:r>{r}<m:t>a</m:t></m:r></m:num><m:den><m:r>{r}<m:t>b</m:t></m:r></m:den></m:f>"));
-    assert!(document_xml(&s).contains("00FF00"), "untouched: source OMML written back");
+    let mut s = imported(&format!(
+        "<m:f><m:fPr>{ctrl}</m:fPr><m:num><m:r>{r}<m:t>a</m:t></m:r></m:num><m:den><m:r>{r}<m:t>b</m:t></m:r></m:den></m:f>"
+    ));
+    assert!(
+        document_xml(&s).contains("00FF00"),
+        "untouched: source OMML written back"
+    );
     s.run("select.all", &json!({})).unwrap();
     s.run("format.color", &json!({"color": "0000FF"})).unwrap();
     let xml = document_xml(&s);
-    assert!(xml.contains("0000FF") && !xml.contains("FF0000"), "recoloured: runs rewritten");
+    assert!(
+        xml.contains("0000FF") && !xml.contains("FF0000"),
+        "recoloured: runs rewritten"
+    );
 }
 
 #[test]
@@ -206,7 +267,10 @@ fn navigation_keeps_imported_omml() {
     let red = r#"<m:f><m:fPr><m:ctrlPr><w:rPr><w:color w:val="FF0000"/></w:rPr></m:ctrlPr></m:fPr><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f>"#;
     let mut s = imported(red);
     s.run("equation.move", &json!({"dir": "left"})).unwrap();
-    assert!(document_xml(&s).contains(r#"w:val="FF0000""#), "the control colour survives navigation");
+    assert!(
+        document_xml(&s).contains(r#"w:val="FF0000""#),
+        "the control colour survives navigation"
+    );
     // A genuine edit still writes the new content.
     s.run("equation.type", &json!({"text": "x"})).unwrap();
     assert_eq!(linear(&s), "a/bx");
@@ -226,14 +290,33 @@ fn navigation_build_up_is_an_undoable_edit() {
     s.run("equation.move", &json!({"dir": "left"})).unwrap();
     // Every command replaces the last outcome; sample the edit before the read-only query.
     let outcome = s.ime_edit_outcome();
-    assert_eq!(s.run("equation.get", &json!({})).unwrap()["latex"], "\\frac{a}{b}");
+    assert_eq!(
+        s.run("equation.get", &json!({})).unwrap()["latex"],
+        "\\frac{a}{b}"
+    );
     assert!(s.dirty, "build-up marks the document dirty");
-    assert!(s.rev() > layout_rev, "build-up refreshes the layout revision");
-    assert!(outcome.classified && outcome.content_changed && outcome.state_changed && outcome.transformed, "{outcome:?}");
-    assert!(revision(&mut s) > ime_rev, "build-up advances the unavailable IME revision");
+    assert!(
+        s.rev() > layout_rev,
+        "build-up refreshes the layout revision"
+    );
+    assert!(
+        outcome.classified
+            && outcome.content_changed
+            && outcome.state_changed
+            && outcome.transformed,
+        "{outcome:?}"
+    );
+    assert!(
+        revision(&mut s) > ime_rev,
+        "build-up advances the unavailable IME revision"
+    );
     s.run("edit.undo", &json!({})).unwrap();
     s.run("equation.edit", &json!({})).unwrap();
-    assert_eq!(s.run("equation.get", &json!({})).unwrap()["latex"], "a/b", "Undo restores the plain run");
+    assert_eq!(
+        s.run("equation.get", &json!({})).unwrap()["latex"],
+        "a/b",
+        "Undo restores the plain run"
+    );
     // Plain navigation is no edit.
     let mut s = imported("<m:r><m:t>abc</m:t></m:r>");
     s.run("equation.move", &json!({"dir": "left"})).unwrap();
@@ -244,12 +327,20 @@ fn navigation_build_up_is_an_undoable_edit() {
 #[test]
 fn latex_text_keeps_its_spaces() {
     // #448: `\text{for all x}` came out as `forallx`.
-    for (tex, want) in
-        [("\\text{for all x}", "\\text{for all x}"), ("\\text{a b}", "\\text{a b}"), ("\\text{ab}", "\\text{ab}"), ("x + y", "x+y"), ("x+y", "x+y")]
-    {
+    for (tex, want) in [
+        ("\\text{for all x}", "\\text{for all x}"),
+        ("\\text{a b}", "\\text{a b}"),
+        ("\\text{ab}", "\\text{ab}"),
+        ("x + y", "x+y"),
+        ("x+y", "x+y"),
+    ] {
         let mut s = session();
         s.run("insert.equation", &json!({"latex": tex})).unwrap();
-        assert_eq!(s.run("equation.get", &json!({})).unwrap()["latex"], want, "{tex}");
+        assert_eq!(
+            s.run("equation.get", &json!({})).unwrap()["latex"],
+            want,
+            "{tex}"
+        );
     }
 }
 
@@ -263,28 +354,41 @@ fn typed_multi_letter_scripts_stay_whole() {
         s.run("equation.type", &json!({"text": " "})).unwrap();
         let nodes = nodes_of(&s, &s.math.as_ref().unwrap().at).unwrap();
         assert_eq!(nodes.len(), 1, "{typed}: {nodes:#?}");
-        assert!(matches!(&nodes[0], MNode::Script { sub, .. } if matches!(sub.as_slice(), [MNode::Run(r)] if r.text == "dd")), "{typed}: {nodes:#?}");
+        assert!(
+            matches!(&nodes[0], MNode::Script { sub, .. } if matches!(sub.as_slice(), [MNode::Run(r)] if r.text == "dd")),
+            "{typed}: {nodes:#?}"
+        );
     }
     let mut s = session();
     s.run("insert.equation", &json!({})).unwrap();
     s.run("equation.type", &json!({"text": "x^ab "})).unwrap();
     let nodes = nodes_of(&s, &s.math.as_ref().unwrap().at).unwrap();
-    assert!(matches!(&nodes[0], MNode::Script { sup, .. } if matches!(sup.as_slice(), [MNode::Run(r)] if r.text == "ab")), "{nodes:#?}");
+    assert!(
+        matches!(&nodes[0], MNode::Script { sup, .. } if matches!(sup.as_slice(), [MNode::Run(r)] if r.text == "ab")),
+        "{nodes:#?}"
+    );
 }
 
 #[test]
 fn a_built_script_keeps_the_letter_typed_after_it() {
-    // #1609 review: `x_i y ` built x_{iy}: the letter after a script is its own item.
+    // `x_i y ` built x_{iy}: the letter after a script is its own item.
     let mut s = session();
     s.run("insert.equation", &json!({})).unwrap();
     s.run("equation.type", &json!({"text": "x_i y "})).unwrap();
     let nodes = nodes_of(&s, &s.math.as_ref().unwrap().at).unwrap();
     assert_eq!(nodes.len(), 2, "{nodes:#?}");
-    assert!(matches!(&nodes[0], MNode::Script { sub, .. } if matches!(sub.as_slice(), [MNode::Run(r)] if r.text == "i")), "{nodes:#?}");
-    assert!(matches!(&nodes[1], MNode::Run(r) if r.text.trim() == "y"), "{nodes:#?}");
+    assert!(
+        matches!(&nodes[0], MNode::Script { sub, .. } if matches!(sub.as_slice(), [MNode::Run(r)] if r.text == "i")),
+        "{nodes:#?}"
+    );
+    assert!(
+        matches!(&nodes[1], MNode::Run(r) if r.text.trim() == "y"),
+        "{nodes:#?}"
+    );
     let mut s = session();
     s.run("insert.equation", &json!({})).unwrap();
-    s.run("equation.type", &json!({"text": "a_i b_j "})).unwrap();
+    s.run("equation.type", &json!({"text": "a_i b_j "}))
+        .unwrap();
     let nodes = nodes_of(&s, &s.math.as_ref().unwrap().at).unwrap();
     let subs: Vec<&str> = nodes
         .iter()
@@ -297,7 +401,11 @@ fn a_built_script_keeps_the_letter_typed_after_it() {
         })
         .collect();
     assert_eq!(subs, ["i", "j"], "{nodes:#?}");
-    assert!(nodes.iter().all(|n| matches!(n, MNode::Script { .. }) || matches!(n, MNode::Run(r) if r.text.trim().is_empty())), "{nodes:#?}");
+    assert!(
+        nodes.iter().all(|n| matches!(n, MNode::Script { .. })
+            || matches!(n, MNode::Run(r) if r.text.trim().is_empty())),
+        "{nodes:#?}"
+    );
 }
 
 /// Returns the session's current IME state revision, allocating a new one when the caret state changed.
@@ -309,7 +417,12 @@ fn revision(s: &mut Session) -> u64 {
 /// and lazy state in place.
 fn clear_nodes(s: &mut Session) {
     let at = s.math.as_ref().expect("editing").at.clone();
-    if let Some(InlineObject::Equation { math, .. }) = s.doc.para_mut(at.story, &at.path).expect("paragraph").object_at_mut(at.off) {
+    if let Some(InlineObject::Equation { math, .. }) = s
+        .doc
+        .para_mut(at.story, &at.path)
+        .expect("paragraph")
+        .object_at_mut(at.off)
+    {
         math.nodes.clear();
     }
 }
@@ -325,7 +438,10 @@ fn equation_backspace_at_start_is_a_classified_noop() {
     s.run("equation.backspace", &json!({})).unwrap();
     let outcome = s.ime_edit_outcome();
     assert!(outcome.classified);
-    assert!(!outcome.content_changed && !outcome.state_changed, "{outcome:?}");
+    assert!(
+        !outcome.content_changed && !outcome.state_changed,
+        "{outcome:?}"
+    );
     assert_eq!(revision(&mut s), before, "a no-op allocates no revision");
     assert_eq!(linear(&s), "x+y");
 }
@@ -344,9 +460,18 @@ fn lazy_normalization_is_state_not_content() {
     s.run("equation.backspace", &json!({})).unwrap();
     let outcome = s.ime_edit_outcome();
     assert!(outcome.classified);
-    assert!(!outcome.content_changed, "the normalized tree was already logical content");
-    assert!(outcome.state_changed, "materializing the cached nodes is a state change");
-    assert!(revision(&mut s) > before, "state changes advance the revision");
+    assert!(
+        !outcome.content_changed,
+        "the normalized tree was already logical content"
+    );
+    assert!(
+        outcome.state_changed,
+        "materializing the cached nodes is a state change"
+    );
+    assert!(
+        revision(&mut s) > before,
+        "state changes advance the revision"
+    );
 }
 
 /// Empty typing is a classified no-op in built-up and linear form, without a new revision.
@@ -388,7 +513,10 @@ fn equation_style_changes_are_state_changes_without_content() {
     let before = revision(&mut s);
     s.run("equation.justify", &json!({"jc": "left"})).unwrap();
     let outcome = s.ime_edit_outcome();
-    assert!(outcome.classified && outcome.state_changed && !outcome.content_changed, "{outcome:?}");
+    assert!(
+        outcome.classified && outcome.state_changed && !outcome.content_changed,
+        "{outcome:?}"
+    );
     assert!(revision(&mut s) > before);
     let before = revision(&mut s);
     s.run("equation.display", &json!({"value": false})).unwrap();
@@ -408,9 +536,16 @@ fn convert_all_merges_every_equations_effect() {
     s.run("caret.docEnd", &json!({})).unwrap();
     s.run("insert.equation", &json!({"linear": "c/d"})).unwrap();
     s.run("equation.exit", &json!({})).unwrap();
-    s.run("equation.convert", &json!({"to": "professional", "all": true})).unwrap();
+    s.run(
+        "equation.convert",
+        &json!({"to": "professional", "all": true}),
+    )
+    .unwrap();
     let outcome = s.ime_edit_outcome();
-    assert!(outcome.classified && outcome.content_changed && outcome.state_changed, "{outcome:?}");
+    assert!(
+        outcome.classified && outcome.content_changed && outcome.state_changed,
+        "{outcome:?}"
+    );
 }
 
 /// A bounded deletion around the caret removes the requested units in one undo step and reports
@@ -418,9 +553,14 @@ fn convert_all_merges_every_equations_effect() {
 #[test]
 fn equation_delete_surrounding_is_one_transaction_and_one_undo_step() {
     let mut s = session();
-    s.run("insert.equation", &json!({"linear": "abcd"})).unwrap();
+    s.run("insert.equation", &json!({"linear": "abcd"}))
+        .unwrap();
     let depth = s.undo_depth();
-    s.run("equation.deleteSurrounding", &json!({"before": 2, "after": 0})).unwrap();
+    s.run(
+        "equation.deleteSurrounding",
+        &json!({"before": 2, "after": 0}),
+    )
+    .unwrap();
     assert_eq!(linear(&s), "ab");
     assert_eq!(s.undo_depth(), depth + 1, "one undo step, not one per unit");
     assert!(s.ime_edit_outcome().classified && s.ime_edit_outcome().content_changed);
@@ -435,15 +575,32 @@ fn equation_delete_surrounding_refuses_partial_progress() {
     let session_token = s.math.as_ref().unwrap().session;
     let at = s.math.as_ref().unwrap().at.clone();
     let depth = s.undo_depth();
-    let err = s.run("equation.deleteSurrounding", &json!({"before": 3, "after": 0})).unwrap_err();
+    let err = s
+        .run(
+            "equation.deleteSurrounding",
+            &json!({"before": 3, "after": 0}),
+        )
+        .unwrap_err();
     assert!(err.to_string().contains("cannot delete"), "{err}");
-    assert_eq!(linear(&s), "ab", "the whole request is refused, no prefix applied");
-    assert_eq!(s.undo_depth(), depth, "no undo step for a refused transaction");
+    assert_eq!(
+        linear(&s),
+        "ab",
+        "the whole request is refused, no prefix applied"
+    );
+    assert_eq!(
+        s.undo_depth(),
+        depth,
+        "no undo step for a refused transaction"
+    );
     let m = s.math.as_ref().expect("still editing");
     assert_eq!(m.session, session_token);
     assert_eq!(m.at, at);
     assert!(!s.ime_edit_outcome().classified, "a refusal has no outcome");
-    assert_eq!(s.last_command.as_ref().map(|(id, _)| id.as_str()), Some("equation.deleteSurrounding"), "only the pre-dispatch Repeat record remains");
+    assert_eq!(
+        s.last_command.as_ref().map(|(id, _)| id.as_str()),
+        Some("equation.deleteSurrounding"),
+        "only the pre-dispatch Repeat record remains"
+    );
 }
 
 /// Zero or oversized counts and deletions from an empty equation are refused without mutation;
@@ -452,17 +609,51 @@ fn equation_delete_surrounding_refuses_partial_progress() {
 fn equation_delete_surrounding_bounds_and_empty_equations() {
     let mut s = session();
     s.run("insert.equation", &json!({})).unwrap();
-    assert!(s.run("equation.deleteSurrounding", &json!({"before": 0, "after": 0})).is_err(), "zero counts are refused");
-    assert!(s.run("equation.deleteSurrounding", &json!({"before": 1, "after": 0})).is_err(), "an empty equation refuses");
+    assert!(
+        s.run(
+            "equation.deleteSurrounding",
+            &json!({"before": 0, "after": 0})
+        )
+        .is_err(),
+        "zero counts are refused"
+    );
+    assert!(
+        s.run(
+            "equation.deleteSurrounding",
+            &json!({"before": 1, "after": 0})
+        )
+        .is_err(),
+        "an empty equation refuses"
+    );
     assert!(s.math.is_some(), "the empty equation object stays");
     s.run("equation.type", &json!({"text": "a"})).unwrap();
     let depth = s.undo_depth();
-    assert!(s.run("equation.deleteSurrounding", &json!({"before": 65, "after": 0})).is_err());
-    assert!(s.run("equation.deleteSurrounding", &json!({"before": 0, "after": 65})).is_err());
+    assert!(
+        s.run(
+            "equation.deleteSurrounding",
+            &json!({"before": 65, "after": 0})
+        )
+        .is_err()
+    );
+    assert!(
+        s.run(
+            "equation.deleteSurrounding",
+            &json!({"before": 0, "after": 65})
+        )
+        .is_err()
+    );
     assert_eq!(linear(&s), "a");
     assert_eq!(s.undo_depth(), depth);
-    s.run("equation.deleteSurrounding", &json!({"before": 1, "after": 0})).unwrap();
-    assert_eq!(linear(&s), "", "exactly deleting the last unit leaves the equation object");
+    s.run(
+        "equation.deleteSurrounding",
+        &json!({"before": 1, "after": 0}),
+    )
+    .unwrap();
+    assert_eq!(
+        linear(&s),
+        "",
+        "exactly deleting the last unit leaves the equation object"
+    );
     assert!(s.math.is_some());
 }
 
@@ -471,13 +662,22 @@ fn equation_delete_surrounding_bounds_and_empty_equations() {
 #[test]
 fn equation_delete_surrounding_refuses_a_caret_only_step() {
     let mut s = session();
-    s.run("insert.equation", &json!({"latex": "\\frac{a}{b}"})).unwrap();
+    s.run("insert.equation", &json!({"latex": "\\frac{a}{b}"}))
+        .unwrap();
     // At the end of the numerator a forward delete only steps into the denominator: the
     // tree does not change, so a request that would report progress is refused whole.
-    s.math.as_mut().expect("editing").pos = MathPos { path: vec![(0, 0)], off: 1 };
+    s.math.as_mut().expect("editing").pos = MathPos {
+        path: vec![(0, 0)],
+        off: 1,
+    };
     let before = linear(&s);
     let depth = s.undo_depth();
-    let err = s.run("equation.deleteSurrounding", &json!({"before": 0, "after": 1})).unwrap_err();
+    let err = s
+        .run(
+            "equation.deleteSurrounding",
+            &json!({"before": 0, "after": 1}),
+        )
+        .unwrap_err();
     assert!(err.to_string().contains("no progress"), "{err}");
     assert_eq!(linear(&s), before);
     assert_eq!(s.undo_depth(), depth);
@@ -489,18 +689,39 @@ fn equation_delete_surrounding_refuses_a_caret_only_step() {
 #[test]
 fn equation_delete_surrounding_refuses_a_mixed_caret_only_step() {
     let mut s = session();
-    s.run("insert.equation", &json!({"latex": "\\frac{a}{b}"})).unwrap();
+    s.run("insert.equation", &json!({"latex": "\\frac{a}{b}"}))
+        .unwrap();
     // At the end of the numerator. `before: 1` erases `a`, but `after: 1` would only step
     // into the denominator (the report's mixed-direction reproducer).
-    s.math.as_mut().expect("editing").pos = MathPos { path: vec![(0, 0)], off: 1 };
+    s.math.as_mut().expect("editing").pos = MathPos {
+        path: vec![(0, 0)],
+        off: 1,
+    };
     let before = linear(&s);
     let pos = s.math.as_ref().expect("editing").pos.clone();
     let depth = s.undo_depth();
-    let err = s.run("equation.deleteSurrounding", &json!({"before": 1, "after": 1})).unwrap_err();
+    let err = s
+        .run(
+            "equation.deleteSurrounding",
+            &json!({"before": 1, "after": 1}),
+        )
+        .unwrap_err();
     assert!(err.to_string().contains("no progress"), "{err}");
-    assert_eq!(linear(&s), before, "the successful-looking prefix is not applied");
-    assert_eq!(s.undo_depth(), depth, "no undo step for a refused mixed request");
-    assert_eq!(s.math.as_ref().expect("editing").pos, pos, "the caret stays where the request found it");
+    assert_eq!(
+        linear(&s),
+        before,
+        "the successful-looking prefix is not applied"
+    );
+    assert_eq!(
+        s.undo_depth(),
+        depth,
+        "no undo step for a refused mixed request"
+    );
+    assert_eq!(
+        s.math.as_ref().expect("editing").pos,
+        pos,
+        "the caret stays where the request found it"
+    );
 }
 
 /// Typing more than the cap inserts exactly `MAX_EQUATION_TYPE_CHARS` characters in both linear
@@ -515,7 +736,11 @@ fn equation_type_caps_linear_and_built_up_input() {
         }
         let text = "a".repeat(crate::MAX_EQUATION_TYPE_CHARS + 5);
         s.run("equation.type", &json!({"text": text})).unwrap();
-        assert_eq!(linear(&s).chars().count(), crate::MAX_EQUATION_TYPE_CHARS, "linear={linear_mode}");
+        assert_eq!(
+            linear(&s).chars().count(),
+            crate::MAX_EQUATION_TYPE_CHARS,
+            "linear={linear_mode}"
+        );
     }
 }
 
@@ -526,7 +751,11 @@ fn equation_delete_surrounding_moves_the_caret_for_a_one_step_delete() {
     let mut s = session();
     s.run("insert.equation", &json!({"linear": "abc"})).unwrap();
     s.run("equation.move", &json!({"dir": "home"})).unwrap();
-    s.run("equation.deleteSurrounding", &json!({"after": 1, "before": 0})).unwrap();
+    s.run(
+        "equation.deleteSurrounding",
+        &json!({"after": 1, "before": 0}),
+    )
+    .unwrap();
     assert_eq!(linear(&s), "bc");
     assert_eq!(s.math.as_ref().unwrap().pos, MathPos::new(Vec::new(), 0));
 }

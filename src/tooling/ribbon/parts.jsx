@@ -129,7 +129,7 @@ function useAct(item, st) {
 /** A menu opened from `trigger` (a Face as Radix trigger): the control's MENUS entry drawn by MenuView. A pick runs once the
  * menu has closed and the focus is back in the editor, so a paste lands in the text (the island's SplitMenu pattern). */
 export function MenuButton({ item, st, trigger, align = 'start' }) {
-  const { spec, ctx, done } = useRibbon();
+  const { spec, ctx, done, popupSide = 'bottom' } = useRibbon();
   const [open, setOpen] = useState(false);
   const pending = useRef(null);
   // On close the editor takes the focus at once, after the commit that releases the menu's focus trap: onCloseAutoFocus waits for
@@ -141,7 +141,7 @@ export function MenuButton({ item, st, trigger, align = 'start' }) {
   return (
     <DropdownMenu open={open} onOpenChange={(o) => (o ? !st.off && setOpen(true) : shut())}>
       <DropdownMenuTrigger asChild disabled={st.off}>{trigger}</DropdownMenuTrigger>
-      <DropdownMenuContent align={align} className="max-w-[28rem] min-w-[10rem] has-[[data-long-gallery]]:max-w-[calc(100vw-2rem)]" onCloseAutoFocus={(e) => {
+      <DropdownMenuContent side={popupSide} align={align} className="max-w-[28rem] min-w-[10rem] has-[[data-long-gallery]]:max-w-[calc(100vw-2rem)]" onCloseAutoFocus={(e) => {
         // The editor has the focus since the close; taking it again here would pull it from what opened meanwhile (tool search).
         e.preventDefault();
         const fn = pending.current;
@@ -195,6 +195,7 @@ export function ToggleGroup({ label, items, size = 'small' }) {
  * a function of close() for a panel). `value` draws a colour bar under the icon; `active` presses it (a split toggle). `onDone`
  * takes the focus back when the menu closes (default: the editor); `contentProps` go to the menu (a board's chrome mark). */
 export function SplitButton({ id, label, icon, value, active, off, onClick, size = 'small', onDone = refocusEditor, contentProps, children }) {
+  const { popupSide = 'bottom' } = useRibbon() ?? {};
   const [open, setOpen] = useState(false);
   const st = { label, icon, value };
   const shut = () => {
@@ -203,7 +204,7 @@ export function SplitButton({ id, label, icon, value, active, off, onClick, size
   };
   return (
     <span data-feature={id} aria-label={label} aria-pressed={active} className="group/split inline-flex items-center">
-      <Tip title={label} side="bottom">
+      <Tip title={label} side={popupSide}>
         <Face st={st} size={size} part="main" aria-label={label} aria-pressed={active} aria-disabled={off || undefined} onMouseDown={keepFocus}
           onClick={() => !off && onClick?.()} className="rounded-r-none" />
       </Tip>
@@ -211,7 +212,7 @@ export function SplitButton({ id, label, icon, value, active, off, onClick, size
         <DropdownMenuTrigger asChild disabled={off}>
           <Face st={st} size={size} part="arrow" chevron aria-label={`${label} options`} aria-disabled={off || undefined} onMouseDown={keepFocus} className="min-w-0 px-0.5" />
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="min-w-[10rem]" onCloseAutoFocus={(e) => e.preventDefault()} {...contentProps}>
+        <DropdownMenuContent side={popupSide} align="start" className="min-w-[10rem]" onCloseAutoFocus={(e) => e.preventDefault()} {...contentProps}>
           {typeof children === 'function' ? children(shut) : children}
         </DropdownMenuContent>
       </DropdownMenu>
@@ -226,19 +227,20 @@ const LONG_COMBO = 25;
  * FontPick (a long list, searched as typed) or SizePick; else the fallback box the ribbon was given for its id (FontBox,
  * SizeBox). Typed text runs the command with the text. */
 function ComboControl({ item, st, items, Box }) {
-  const { ctx } = useRibbon();
+  const { ctx, popupSide = 'bottom' } = useRibbon();
   const act = useAct(item, st);
   // The fallback box keeps its own field and tooltip, sized to the ribbon's row.
   if (Box) {
     return (
-      <span {...marks(item, st)} className="inline-flex [&_[data-slot=combobox]]:!w-full [&_input]:!h-[22px] [&_input]:!text-[12px] [&>span]:w-full"
-        style={{ width: `${item.box}rem` }}><Box ctx={ctx} st={st} /></span>
+      <span {...marks(item, st)} data-side={popupSide === 'top' ? 'top' : undefined}
+        className="inline-flex [&_[data-slot=combobox]]:!w-full [&_input]:!h-[22px] [&_input]:!text-[12px] [&>span]:w-full"
+        style={{ width: `${item.box}rem` }}><Box ctx={ctx} st={st} side={popupSide} /></span>
     );
   }
   const Pick = items.length >= LONG_COMBO ? FontPick : SizePick;
   return (
-    <span {...marks(item, st)} className="inline-flex" style={{ width: `${item.box}rem` }}>
-      <Pick aria-label={st.label} disabled={st.off} className="w-full" value={st.value} options={items} onChange={act} contentProps={{ className: 'w-64' }} />
+    <span {...marks(item, st)} data-side={popupSide === 'top' ? 'top' : undefined} className="inline-flex" style={{ width: `${item.box}rem` }}>
+      <Pick aria-label={st.label} disabled={st.off} className="w-full" value={st.value} options={items} onChange={act} contentProps={{ side: popupSide, className: 'w-64' }} />
     </span>
   );
 }
@@ -400,13 +402,13 @@ const at = (e) => (e.clientX ? { x: e.clientX, y: e.clientY } : (({ left, bottom
 
 /** A gallery item's right-click menu or its panel, anchored at the point it was asked for. */
 export function ItemPop({ pop, cmd, close }) {
-  const { ctx, done } = useRibbon() ?? {};
+  const { ctx, done, popupSide = 'bottom' } = useRibbon() ?? {};
   const Panel = pop.kind === 'panel' ? panelOf(pop.it.panel) : null;
   const anchor = useRef({ getBoundingClientRect: () => DOMRect.fromRect({ x: pop.x, y: pop.y, width: 0, height: 0 }) });
   return (
     <Popover open onOpenChange={(o) => !o && close()}>
       <PopoverAnchor virtualRef={anchor} />
-      <PopoverContent align="start" className="w-auto p-1" onOpenAutoFocus={keepFocus} onCloseAutoFocus={refocusEditor}>
+      <PopoverContent side={popupSide} align="start" className="w-auto p-1" onOpenAutoFocus={keepFocus} onCloseAutoFocus={refocusEditor}>
         {Panel ? <Panel ctx={ctx} cmd={cmd} close={close} />
           : <ItemMenu it={pop.it} close={() => { close(); done?.(); }} />}
       </PopoverContent>
@@ -419,7 +421,7 @@ const DRAW = { combo: ComboControl, spinner: SpinnerControl, checkbox: CheckCont
 /** One control of the layout model, wrapped in its tooltip: the label as title, the reason (placeholders, disabled commands)
  * or the control's tip as the body. `size` overrides the control's own, as does the item's `size` (adaptive groups). */
 export function Control({ item, size: forced, caption }) {
-  const { ctx, boxes, spec } = useRibbon();
+  const { ctx, boxes, spec, popupSide = 'bottom' } = useRibbon();
   const size = forced ?? item.size;
   const st = stateOf(item, ctx, spec);
   if (!st) return null;
@@ -433,7 +435,7 @@ export function Control({ item, size: forced, caption }) {
     if (combo.Box) return <Draw item={item} st={st} {...combo} />;
   }
   return (
-    <Tip title={<TipBody label={st.label} body={body} />} side="bottom" wrap={(size ?? item.control.size) === 'large' ? 'h-full' : undefined}>
+    <Tip title={<TipBody label={st.label} body={body} />} side={popupSide} wrap={(size ?? item.control.size) === 'large' ? 'h-full' : undefined}>
       <Draw item={item} st={st} size={size ?? item.control.size} caption={caption} {...combo} />
     </Tip>
   );
@@ -441,13 +443,13 @@ export function Control({ item, size: forced, caption }) {
 
 /** A group's dialog launcher: the small arrow at the group's bottom right. */
 export function Launcher({ item }) {
-  const { ctx } = useRibbon();
+  const { ctx, popupSide = 'bottom' } = useRibbon();
   const st = stateOf(item, ctx);
   const act = useAct(item, st ?? { off: true });
   if (!st) return null;
   return (
-    <Tip title={<TipBody label={st.label} body={st.off ? st.reason : item.control.tip} />} side="bottom" wrap="absolute right-0.5 bottom-0.5">
-      <button type="button" {...marks(item, st)} data-launcher onMouseDown={keepFocus} onClick={() => act()} className={cn(BTN, 'size-[15px] justify-center')}>
+    <Tip title={<TipBody label={st.label} body={st.off ? st.reason : item.control.tip} />} side={popupSide} wrap="absolute right-0.5 bottom-0.5">
+      <button type="button" {...marks(item, st)} data-launcher onMouseDown={keepFocus} onClick={() => act()} className={cn(BTN, 'size-3.5 justify-center text-muted-foreground')}>
         <svg viewBox="0 0 10 10" className="size-2.5" fill="none" stroke="currentColor" strokeWidth="1"><path d="M1 4V1h3M9 6v3H6M3 3l6 6" /></svg>
       </button>
     </Tip>

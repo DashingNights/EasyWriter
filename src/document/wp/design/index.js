@@ -332,6 +332,7 @@ const TemplateStyles = Extension.create({
 /** On a Document's open: reads the saved style sets, and the linked template's styles when it updates styles automatically. */
 function setup(editor) {
   loadSets();
+  if (!editor) return undefined;
   const { settings, props } = editor.state.doc.attrs;
   const id = props?.app?.template;
   if (!settings?.linkStyles || !id) return;

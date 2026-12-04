@@ -29,7 +29,11 @@ pub use arrange::moves_with_text;
 pub(crate) use arrange::{anchor_paragraph, nearest_line};
 #[cfg(test)]
 use group::ungroup;
-pub use picture::{OriginalSize, PictureLook, cropped_original_size, drawings_as_pictures, fit_size, original_size, shown_pictures, svg_fallback};
+pub(crate) use layout::text_wrapping_break;
+pub use picture::{
+    OriginalSize, PictureLook, cropped_original_size, drawings_as_pictures, fit_size,
+    original_size, shown_pictures, svg_fallback,
+};
 #[cfg(test)]
 use picture::{clear_background, grown, picture_style};
 #[cfg(test)]
@@ -40,15 +44,25 @@ use select::{has_group, holds_ink, obj_size};
 pub use select::{min_size, object_selection, picked_objects, selected, selected_all};
 #[cfg(test)]
 use shape::can_link;
-pub(crate) use layout::text_wrapping_break;
-pub(crate) use shape::set_text_body;
 pub use shape::text_box_target;
+pub(crate) use shape::{INK, edit_shapes, set_text_body, shape_edited};
 /// The objects' commands: each file of this folder has its own (one owner per file, docs/plans/engine/stage2.md).
 pub fn specs() -> Vec<CommandSpec> {
-    [picture::specs(), picture_look::specs(), arrange::specs(), select::specs(), shape::specs(), tools::specs(), layout::specs()].concat()
+    [
+        picture::specs(),
+        picture_look::specs(),
+        arrange::specs(),
+        select::specs(),
+        shape::specs(),
+        tools::specs(),
+        layout::specs(),
+    ]
+    .concat()
 }
 
 #[cfg(test)]
-mod tests;
+mod edit_tests;
 #[cfg(test)]
 mod gaps_tests;
+#[cfg(test)]
+mod tests;

@@ -1,16 +1,20 @@
 use super::bibliography::{bibliography_props_xml, bibliography_xml};
 use super::settings::{
-    ANONYMOUS_INITIALS, annotation_author, app_xml, core_xml, note_id_base, notes_part, settings_xml, theme_xml, write_comment_ids,
+    ANONYMOUS_INITIALS, annotation_author, app_xml, core_xml, note_id_base, notes_part,
+    settings_xml, theme_xml, write_comment_ids,
 };
 use super::styles::{numbering_xml, styles_xml};
 use super::{
-    BTreeMap, Blocks, CT_WML, Document, DocxError, Flavor, HashMap, MAX_VBA_RELATED, PartRels, VBA_PROJECT_PART, VBA_RELATED, W, Writer, embed,
-    glossary, rt, settings_merge, watermark, xml,
+    BTreeMap, Blocks, CT_WML, Document, DocxError, Flavor, HashMap, MAX_VBA_RELATED, PartRels,
+    VBA_PROJECT_PART, VBA_RELATED, W, Writer, embed, glossary, rt, settings_merge, watermark, xml,
 };
 
 /// The parts of the package [`write_as`] zips, in order, `[Content_Types].xml` first: (part name
 /// without the leading `/`, bytes).
-pub(crate) fn write_parts(doc: &Document, flavor: Flavor) -> Result<Vec<(String, Vec<u8>)>, DocxError> {
+pub(crate) fn write_parts(
+    doc: &Document,
+    flavor: Flavor,
+) -> Result<Vec<(String, Vec<u8>)>, DocxError> {
     // A range field must be whole in the file: drop markers that lost their partner in editing.
     let balanced;
     let doc = if doc.has_unbalanced_field_ranges() {
@@ -36,7 +40,10 @@ pub(crate) fn write_parts(doc: &Document, flavor: Flavor) -> Result<Vec<(String,
         endnotes: Vec::new(),
         hf: Vec::new(),
         linked_headers: Default::default(),
-        wm_header: (0..=u32::MAX).rev().find(|id| !doc.parts.contains_key(id)).unwrap_or(u32::MAX),
+        wm_header: (0..=u32::MAX)
+            .rev()
+            .find(|id| !doc.parts.contains_key(id))
+            .unwrap_or(u32::MAX),
         pending_watermark: None,
         para_ids: HashMap::new(),
         pending_mark: None,
@@ -55,9 +62,14 @@ pub(crate) fn write_parts(doc: &Document, flavor: Flavor) -> Result<Vec<(String,
             .text_box_chains()
             .iter()
             .enumerate()
-            .flat_map(|(n, c)| c.iter().enumerate().map(move |(seq, id)| (*id, (n as u32 + 1, seq as u32))))
+            .flat_map(|(n, c)| {
+                c.iter()
+                    .enumerate()
+                    .map(move |(seq, id)| (*id, (n as u32 + 1, seq as u32)))
+            })
             .collect(),
         stash: Vec::new(),
+        stash_shapes: Vec::new(),
     };
     wr.assign_media();
     wr.embeds.reserve_media(wr.media_files.values());
@@ -90,15 +102,27 @@ pub(crate) fn write_parts(doc: &Document, flavor: Flavor) -> Result<Vec<(String,
         let mut w = W::new();
         let tag = if footer { "w:ftr" } else { "w:hdr" };
         w.open(tag, &ns_refs);
-        let blocks: Blocks = doc.parts.get(&id).map(|p| p.blocks.clone()).unwrap_or_default();
+        let blocks: Blocks = doc
+            .parts
+            .get(&id)
+            .map(|p| p.blocks.clone())
+            .unwrap_or_default();
         // The watermark goes in every header, at the start of its first paragraph.
         wr.pending_watermark = match &doc.settings.watermark {
             // EasyWriter engine-gaps-rest: a picture watermark's image is the header's relationship.
             Some(wm) if !footer && wm.picture.is_some() => {
-                let pic = wm.picture.as_ref().and_then(|p| wr.media_files.get(&p.media).map(|f| (p.media.clone(), f.clone())));
+                let pic = wm.picture.as_ref().and_then(|p| {
+                    wr.media_files
+                        .get(&p.media)
+                        .map(|f| (p.media.clone(), f.clone()))
+                });
                 pic.and_then(|(key, file)| {
                     wr.used_media.insert(key);
-                    watermark::picture_run(wm, done, &prels.add(rt::IMAGE, &format!("media/{file}"), false))
+                    watermark::picture_run(
+                        wm,
+                        done,
+                        &prels.add(rt::IMAGE, &format!("media/{file}"), false),
+                    )
                 })
             }
             Some(wm) if !footer => watermark::run(wm, done, &doc.last_section),
@@ -122,7 +146,10 @@ pub(crate) fn write_parts(doc: &Document, flavor: Flavor) -> Result<Vec<(String,
     // written from the model (before the notes: references its entries hold are collected too).
     // When the privacy settings ask for changes, its kept parts are written without the names and
     // dates of its tracked changes and comments (#3692), or from the model if they can't be.
-    let (names, dates) = (doc.settings.remove_personal_info, doc.settings.remove_date_time);
+    let (names, dates) = (
+        doc.settings.remove_personal_info,
+        doc.settings.remove_date_time,
+    );
     if glossary::edited(doc)
         || (!doc.glossary.is_empty() && !wr.embeds.kept_glossary())
         || ((names || dates) && !wr.embeds.scrub_glossary(names, dates))
@@ -131,27 +158,66 @@ pub(crate) fn write_parts(doc: &Document, flavor: Flavor) -> Result<Vec<(String,
         wr.glossary(&mut entries, &mut overrides, &mut rels);
     }
 
-    write_notes(doc, &ns_refs, &mut wr, &mut entries, &mut overrides, &mut rels);
+    write_notes(
+        doc,
+        &ns_refs,
+        &mut wr,
+        &mut entries,
+        &mut overrides,
+        &mut rels,
+    );
 
-    write_comments(doc, &comment_paras, &ns_refs, &mut wr, &mut entries, &mut overrides, &mut rels);
+    write_comments(
+        doc,
+        &comment_paras,
+        &ns_refs,
+        &mut wr,
+        &mut entries,
+        &mut overrides,
+        &mut rels,
+    );
 
     rels.add(rt::STYLES, "styles.xml", false);
-    push_part(&mut entries, &mut overrides, "word/styles.xml", styles_xml(doc), &format!("{CT_WML}styles+xml"), PartRels::default());
+    push_part(
+        &mut entries,
+        &mut overrides,
+        "word/styles.xml",
+        styles_xml(doc),
+        &format!("{CT_WML}styles+xml"),
+        PartRels::default(),
+    );
     if !doc.numbering.nums.is_empty() || !doc.numbering.abstracts.is_empty() {
         rels.add(rt::NUMBERING, "numbering.xml", false);
-        push_part(&mut entries, &mut overrides, "word/numbering.xml", numbering_xml(doc), &format!("{CT_WML}numbering+xml"), PartRels::default());
+        push_part(
+            &mut entries,
+            &mut overrides,
+            "word/numbering.xml",
+            numbering_xml(doc),
+            &format!("{CT_WML}numbering+xml"),
+            PartRels::default(),
+        );
     }
     rels.add(rt::SETTINGS, "settings.xml", false);
     // The attached template is an external relationship of the settings part (§17.15.1.6).
     let mut settings_rels = PartRels::default();
-    let template = doc.settings.attached_template.as_deref().map(str::trim).filter(|t| !t.is_empty());
+    let template = doc
+        .settings
+        .attached_template
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty() && !crate::is_store_template(t));
     let template_rel = template.map(|t| settings_rels.add(rt::ATTACHED_TEMPLATE, t, true));
     push_part(
         &mut entries,
         &mut overrides,
         "word/settings.xml",
         {
-            let generated = settings_xml(doc, notes_part(doc, &wr, true), notes_part(doc, &wr, false), template_rel.as_deref());
+            let generated = settings_xml(
+                doc,
+                notes_part(doc, &wr, true),
+                notes_part(doc, &wr, false),
+                template_rel.as_deref(),
+            );
             match doc.passthrough.get(crate::package::SETTINGS_ORIG) {
                 Some(orig) => settings_merge::merge(orig, &generated).unwrap_or(generated),
                 None => generated,
@@ -179,13 +245,21 @@ pub(crate) fn write_parts(doc: &Document, flavor: Flavor) -> Result<Vec<(String,
             continue;
         }
         if let Some(bytes) = doc.media.get(key) {
-            let ext = file.rsplit('.').next().unwrap_or("bin").to_ascii_lowercase();
+            let ext = file
+                .rsplit('.')
+                .next()
+                .unwrap_or("bin")
+                .to_ascii_lowercase();
             media_types.insert(ext, content_type_for(file));
             entries.push((format!("word/media/{file}"), bytes.to_vec()));
         }
     }
     for (file, bytes) in std::mem::take(&mut wr.extra_media) {
-        let ext = file.rsplit('.').next().unwrap_or("bin").to_ascii_lowercase();
+        let ext = file
+            .rsplit('.')
+            .next()
+            .unwrap_or("bin")
+            .to_ascii_lowercase();
         media_types.insert(ext, content_type_for(&file));
         entries.push((format!("word/media/{file}"), bytes));
     }
@@ -201,16 +275,32 @@ pub(crate) fn write_parts(doc: &Document, flavor: Flavor) -> Result<Vec<(String,
 
     // The macro project and the parts it relates to (VBA data, signatures…), verbatim. A
     // macro-free package can't hold them (Word drops them too).
-    if let Some(vba) = doc.passthrough.get(VBA_PROJECT_PART).filter(|b| !b.is_empty()) {
+    if let Some(vba) = doc
+        .passthrough
+        .get(VBA_PROJECT_PART)
+        .filter(|b| !b.is_empty())
+    {
         if flavor.macros() {
             let mut vba_rels = PartRels::default();
-            let manifest = doc.passthrough.get(VBA_RELATED).map(|m| String::from_utf8_lossy(m).into_owned()).unwrap_or_default();
+            let manifest = doc
+                .passthrough
+                .get(VBA_RELATED)
+                .map(|m| String::from_utf8_lossy(m).into_owned())
+                .unwrap_or_default();
             let mut written: Vec<String> = Vec::new();
             for line in manifest.lines().take(MAX_VBA_RELATED) {
                 let mut f = line.split('\t');
-                let (Some(kind), Some(path), Some(ct), None) = (f.next(), f.next(), f.next(), f.next()) else { continue };
-                let Some(target) = path.strip_prefix("word/").filter(|t| !t.is_empty()) else { continue };
-                let Some(bytes) = doc.passthrough.get(path) else { continue };
+                let (Some(kind), Some(path), Some(ct), None) =
+                    (f.next(), f.next(), f.next(), f.next())
+                else {
+                    continue;
+                };
+                let Some(target) = path.strip_prefix("word/").filter(|t| !t.is_empty()) else {
+                    continue;
+                };
+                let Some(bytes) = doc.passthrough.get(path) else {
+                    continue;
+                };
                 let ours = written.iter().any(|w| w.eq_ignore_ascii_case(path));
                 // Never shadow a part this writer produces (a hostile relationship may point at one).
                 let clash = path.eq_ignore_ascii_case("word/document.xml")
@@ -221,15 +311,37 @@ pub(crate) fn write_parts(doc: &Document, flavor: Flavor) -> Result<Vec<(String,
                     continue;
                 }
                 // A relative reference whose first segment has a colon would read as a URI scheme.
-                let target = if target.split('/').next().is_some_and(|seg| seg.contains(':')) { format!("./{target}") } else { target.to_string() };
+                let target = if target
+                    .split('/')
+                    .next()
+                    .is_some_and(|seg| seg.contains(':'))
+                {
+                    format!("./{target}")
+                } else {
+                    target.to_string()
+                };
                 vba_rels.add(kind, &target, false);
                 if !ours {
-                    push_part(&mut entries, &mut overrides, path, bytes.to_vec(), ct, PartRels::default());
+                    push_part(
+                        &mut entries,
+                        &mut overrides,
+                        path,
+                        bytes.to_vec(),
+                        ct,
+                        PartRels::default(),
+                    );
                     written.push(path.to_string());
                 }
             }
             rels.add(rt::VBA_PROJECT, "vbaProject.bin", false);
-            push_part(&mut entries, &mut overrides, VBA_PROJECT_PART, vba.to_vec(), "application/vnd.ms-office.vbaProject", vba_rels);
+            push_part(
+                &mut entries,
+                &mut overrides,
+                VBA_PROJECT_PART,
+                vba.to_vec(),
+                "application/vnd.ms-office.vbaProject",
+                vba_rels,
+            );
         } else {
             log::warn!("docx: {flavor:?} can't hold macros; the VBA project is left out");
         }
@@ -237,7 +349,13 @@ pub(crate) fn write_parts(doc: &Document, flavor: Flavor) -> Result<Vec<(String,
 
     // Main part goes first in the zip after content types.
     entries.insert(0, ("word/document.xml".into(), body));
-    overrides.insert(0, ("/word/document.xml".into(), flavor.main_content_type().into()));
+    overrides.insert(
+        0,
+        (
+            "/word/document.xml".into(),
+            flavor.main_content_type().into(),
+        ),
+    );
     entries.insert(1, ("word/_rels/document.xml.rels".into(), rels.xml()));
 
     // Package-level parts.
@@ -245,13 +363,25 @@ pub(crate) fn write_parts(doc: &Document, flavor: Flavor) -> Result<Vec<(String,
     root.add(rt::CORE, "docProps/core.xml", false);
     root.add(rt::APP, "docProps/app.xml", false);
     entries.push(("docProps/core.xml".into(), core_xml(doc)));
-    overrides.push(("/docProps/core.xml".into(), "application/vnd.openxmlformats-package.core-properties+xml".into()));
+    overrides.push((
+        "/docProps/core.xml".into(),
+        "application/vnd.openxmlformats-package.core-properties+xml".into(),
+    ));
     entries.push(("docProps/app.xml".into(), app_xml(doc)));
-    overrides.push(("/docProps/app.xml".into(), "application/vnd.openxmlformats-officedocument.extended-properties+xml".into()));
+    overrides.push((
+        "/docProps/app.xml".into(),
+        "application/vnd.openxmlformats-officedocument.extended-properties+xml".into(),
+    ));
     if !doc.custom_props.is_empty() {
         root.add(rt::CUSTOM, "docProps/custom.xml", false);
-        entries.push(("docProps/custom.xml".into(), crate::custom::write(&doc.custom_props)));
-        overrides.push(("/docProps/custom.xml".into(), "application/vnd.openxmlformats-officedocument.custom-properties+xml".into()));
+        entries.push((
+            "docProps/custom.xml".into(),
+            crate::custom::write(&doc.custom_props),
+        ));
+        overrides.push((
+            "/docProps/custom.xml".into(),
+            "application/vnd.openxmlformats-officedocument.custom-properties+xml".into(),
+        ));
     }
     if !doc.sources.is_empty() {
         root.add(rt::CUSTOM_XML, "customXml/item1.xml", false);
@@ -276,14 +406,32 @@ pub(crate) fn write_parts(doc: &Document, flavor: Flavor) -> Result<Vec<(String,
     }
     entries.insert(0, ("_rels/.rels".into(), root.xml()));
 
-    if !wr.stash.is_empty() {
+    if !wr.stash.is_empty() || !wr.stash_shapes.is_empty() {
         media_types.insert("json".into(), "application/json"); // the stash's, as export.mjs declares it
     }
     // Content types.
     let mut w = W::new();
-    w.open("Types", &[("xmlns", "http://schemas.openxmlformats.org/package/2006/content-types")]);
-    w.empty("Default", &[("Extension", "rels"), ("ContentType", "application/vnd.openxmlformats-package.relationships+xml")]);
-    w.empty("Default", &[("Extension", "xml"), ("ContentType", "application/xml")]);
+    w.open(
+        "Types",
+        &[(
+            "xmlns",
+            "http://schemas.openxmlformats.org/package/2006/content-types",
+        )],
+    );
+    w.empty(
+        "Default",
+        &[
+            ("Extension", "rels"),
+            (
+                "ContentType",
+                "application/vnd.openxmlformats-package.relationships+xml",
+            ),
+        ],
+    );
+    w.empty(
+        "Default",
+        &[("Extension", "xml"), ("ContentType", "application/xml")],
+    );
     for (ext, ct) in &media_types {
         if ext != "xml" && ext != "rels" {
             w.empty("Default", &[("Extension", ext), ("ContentType", ct)]);
@@ -295,18 +443,31 @@ pub(crate) fn write_parts(doc: &Document, flavor: Flavor) -> Result<Vec<(String,
     w.close("Types");
     entries.insert(0, ("[Content_Types].xml".into(), w.into_bytes()));
     // Last: its hash covers every other part.
-    entries.extend(crate::stash::write(&entries, &wr.stash));
+    entries.extend(crate::stash::write(&entries, &wr.stash, &wr.stash_shapes));
     Ok(entries)
 }
 
-fn write_document_body(doc: &Document, wr: &mut Writer<'_>, rels: &mut PartRels, ns_refs: &[(&str, &str)]) -> Vec<u8> {
+fn write_document_body(
+    doc: &Document,
+    wr: &mut Writer<'_>,
+    rels: &mut PartRels,
+    ns_refs: &[(&str, &str)],
+) -> Vec<u8> {
     let mut w = W::new();
     w.open("w:document", ns_refs);
-    let pic = doc.settings.page_picture.as_ref().filter(|p| wr.media_files.contains_key(&p.media) && doc.media.contains_key(&p.media));
+    let pic = doc
+        .settings
+        .page_picture
+        .as_ref()
+        .filter(|p| wr.media_files.contains_key(&p.media) && doc.media.contains_key(&p.media));
     let fill = doc.settings.page_fill.as_ref();
     if pic.is_some() || fill.is_some() || doc.settings.page_color.is_some() {
         // EasyWriter engine-gaps-shapes: a fill with no page colour names its main colour there.
-        let color = doc.settings.page_color.or_else(|| fill.map(|f| f.main_color())).map(|c| c.hex());
+        let color = doc
+            .settings
+            .page_color
+            .or_else(|| fill.map(|f| f.main_color()))
+            .map(|c| c.hex());
         let attrs: Vec<(&str, &str)> = color.iter().map(|c| ("w:color", c.as_str())).collect();
         w.open("w:background", &attrs);
         if let Some(f) = fill {
@@ -316,7 +477,10 @@ fn write_document_body(doc: &Document, wr: &mut Writer<'_>, rels: &mut PartRels,
         {
             let rid = rels.add(rt::IMAGE, &format!("media/{file}"), false);
             wr.used_media.insert(p.media.clone());
-            w.open("v:background", &[("id", "_x0000_s1025"), ("o:bwmode", "white")]);
+            w.open(
+                "v:background",
+                &[("id", "_x0000_s1025"), ("o:bwmode", "white")],
+            );
             let mut fa: Vec<(&str, &str)> = vec![("r:id", &rid)];
             if !p.fill_type.is_empty() {
                 fa.push(("type", &p.fill_type));
@@ -347,11 +511,19 @@ fn write_notes(
     rels: &mut PartRels,
 ) {
     for foot in [true, false] {
-        let seps = if foot { &doc.footnote_separators } else { &doc.endnote_separators };
+        let seps = if foot {
+            &doc.footnote_separators
+        } else {
+            &doc.endnote_separators
+        };
         if !notes_part(doc, wr, foot) {
             continue;
         }
-        let (root, tag, file) = if foot { ("w:footnotes", "w:footnote", "footnotes.xml") } else { ("w:endnotes", "w:endnote", "endnotes.xml") };
+        let (root, tag, file) = if foot {
+            ("w:footnotes", "w:footnote", "footnotes.xml")
+        } else {
+            ("w:endnotes", "w:endnote", "endnotes.xml")
+        };
         let mut prels = PartRels::default();
         let mut w = W::new();
         w.open(root, ns_refs);
@@ -376,10 +548,20 @@ fn write_notes(
                     w.open(tag, &[("w:type", kind), ("w:id", id)]);
                     w.open("w:p", &[]);
                     w.open("w:pPr", &[]);
-                    w.empty("w:spacing", &[("w:after", "0"), ("w:line", "240"), ("w:lineRule", "auto")]);
+                    w.empty(
+                        "w:spacing",
+                        &[("w:after", "0"), ("w:line", "240"), ("w:lineRule", "auto")],
+                    );
                     w.close("w:pPr");
                     w.open("w:r", &[]);
-                    w.empty(if kind == "separator" { "w:separator" } else { "w:continuationSeparator" }, &[]);
+                    w.empty(
+                        if kind == "separator" {
+                            "w:separator"
+                        } else {
+                            "w:continuationSeparator"
+                        },
+                        &[],
+                    );
                     w.close("w:r");
                     w.close("w:p");
                     w.close(tag);
@@ -389,11 +571,18 @@ fn write_notes(
         }
         let base = note_id_base(doc, foot);
         let mut k = 0;
-        while let Some(pid) = (if foot { &wr.footnotes } else { &wr.endnotes }).get(k).copied() {
+        while let Some(pid) = (if foot { &wr.footnotes } else { &wr.endnotes })
+            .get(k)
+            .copied()
+        {
             let nid = (k + base).to_string();
             k += 1;
             w.open(tag, &[("w:id", &nid)]);
-            let blocks: Blocks = doc.parts.get(&pid).map(|p| p.blocks.clone()).unwrap_or_default();
+            let blocks: Blocks = doc
+                .parts
+                .get(&pid)
+                .map(|p| p.blocks.clone())
+                .unwrap_or_default();
             wr.note_blocks(&mut w, &blocks, &mut prels, foot, pid);
             w.close(tag);
         }
@@ -405,7 +594,10 @@ fn write_notes(
             overrides,
             &format!("word/{file}"),
             w.into_bytes(),
-            &format!("{CT_WML}{}+xml", if foot { "footnotes" } else { "endnotes" }),
+            &format!(
+                "{CT_WML}{}+xml",
+                if foot { "footnotes" } else { "endnotes" }
+            ),
             prels,
         );
     }
@@ -437,34 +629,70 @@ fn write_comments(
                 a.push(("w:initials", c.initials.as_str()));
             }
             w.open("w:comment", &a);
-            let blocks: Blocks = doc.parts.get(&c.part).map(|p| p.blocks.clone()).unwrap_or_default();
+            let blocks: Blocks = doc
+                .parts
+                .get(&c.part)
+                .map(|p| p.blocks.clone())
+                .unwrap_or_default();
             wr.blocks(&mut w, &blocks, &mut prels, false, 0);
             w.close("w:comment");
         }
         w.close("w:comments");
         rels.add(rt::COMMENTS, "comments.xml", false);
-        push_part(entries, overrides, "word/comments.xml", w.into_bytes(), &format!("{CT_WML}comments+xml"), prels);
+        push_part(
+            entries,
+            overrides,
+            "word/comments.xml",
+            w.into_bytes(),
+            &format!("{CT_WML}comments+xml"),
+            prels,
+        );
 
         let mut w = W::new();
         w.open(
             "w15:commentsEx",
             &[
-                ("xmlns:w15", "http://schemas.microsoft.com/office/word/2012/wordml"),
-                ("xmlns:mc", "http://schemas.openxmlformats.org/markup-compatibility/2006"),
+                (
+                    "xmlns:w15",
+                    "http://schemas.microsoft.com/office/word/2012/wordml",
+                ),
+                (
+                    "xmlns:mc",
+                    "http://schemas.openxmlformats.org/markup-compatibility/2006",
+                ),
             ],
         );
-        let pid_of = |cid: u32| comment_paras.iter().find(|(c, _)| *c == cid).map(|(_, p)| p.clone());
+        let pid_of = |cid: u32| {
+            comment_paras
+                .iter()
+                .find(|(c, _)| *c == cid)
+                .map(|(_, p)| p.clone())
+        };
         for (cid, c) in &doc.comments {
             let Some(pid) = pid_of(*cid) else { continue };
             let done = if c.resolved { "1" } else { "0" };
             match c.parent.and_then(pid_of) {
-                Some(parent) => w.empty("w15:commentEx", &[("w15:paraId", &pid), ("w15:paraIdParent", &parent), ("w15:done", done)]),
+                Some(parent) => w.empty(
+                    "w15:commentEx",
+                    &[
+                        ("w15:paraId", &pid),
+                        ("w15:paraIdParent", &parent),
+                        ("w15:done", done),
+                    ],
+                ),
                 None => w.empty("w15:commentEx", &[("w15:paraId", &pid), ("w15:done", done)]),
             }
         }
         w.close("w15:commentsEx");
         rels.add(rt::COMMENTS_EX, "commentsExtended.xml", false);
-        push_part(entries, overrides, "word/commentsExtended.xml", w.into_bytes(), &format!("{CT_WML}commentsExtended+xml"), PartRels::default());
+        push_part(
+            entries,
+            overrides,
+            "word/commentsExtended.xml",
+            w.into_bytes(),
+            &format!("{CT_WML}commentsExtended+xml"),
+            PartRels::default(),
+        );
         write_comment_ids(doc, comment_paras, entries, overrides, rels);
     }
 }
@@ -487,7 +715,13 @@ pub(super) fn push_part(
 
 /// Content type by file extension (or sniffed name).
 pub(super) fn content_type_for(file: &str) -> &'static str {
-    match file.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str() {
+    match file
+        .rsplit('.')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
         "png" => "image/png",
         "jpg" | "jpeg" | "jpe" => "image/jpeg",
         "gif" => "image/gif",
@@ -508,7 +742,7 @@ pub(super) fn content_type_for(file: &str) -> &'static str {
 pub(super) fn sniff(bytes: &[u8]) -> &'static str {
     if bytes.starts_with(b"\x89PNG") {
         "png"
-    } else if bytes.starts_with(&[0xFF, 0xD8]) {
+    } else if bytes.starts_with(&[0xff, 0xd8]) {
         "jpeg"
     } else if bytes.starts_with(b"GIF8") {
         "gif"
@@ -518,11 +752,11 @@ pub(super) fn sniff(bytes: &[u8]) -> &'static str {
         "webp"
     } else if bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*") {
         "tiff"
-    } else if bytes.starts_with(&[0xD7, 0xCD, 0xC6, 0x9A]) {
+    } else if bytes.starts_with(&[0xd7, 0xcd, 0xc6, 0x9a]) {
         "wmf"
     } else if bytes.get(40..44) == Some(b" EMF") {
         "emf"
-    } else if bytes.starts_with(&[b'I', b'I', 0xBC]) {
+    } else if bytes.starts_with(&[b'I', b'I', 0xbc]) {
         "wdp"
     } else if bytes.starts_with(b"<svg") || bytes.starts_with(b"<?xml") {
         "svg"

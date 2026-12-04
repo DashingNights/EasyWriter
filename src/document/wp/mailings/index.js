@@ -59,6 +59,7 @@ export default {
     'mailings.finish.finishMerge', 'keys.mailMergeKeys', ...MERGE_NAMES.map((n) => `fields.${n}`),
   ],
   setup(editor) {
+    if (!editor) return undefined;
     // A reopened merge previews where it was left (merge.preview); another draft starts without a preview.
     const kept = editor.state.doc.attrs.merge?.preview ?? null;
     setPreview(kept != null && sourceOf() ? kept : null);

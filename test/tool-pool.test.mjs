@@ -15,8 +15,8 @@ const entry = (id) => toolEntries().find((t) => t.id === id);
 
 test('activeSurface covers the Document, the forum post, the page, the flowchart view and the plan page', () => {
   open('document');
-  assert.deepEqual({ ...activeSurface(), editor: !!activeSurface().editor, profile: activeSurface().profile.grants },
-    { kind: 'document', editor: true, format: 'document', profile: '*', story: null });
+  assert.deepEqual({ ...activeSurface(), profile: activeSurface().profile.grants },
+    { kind: 'document', editor: null, format: 'document', profile: '*', session: null, story: null });
   open('forum-post');
   assert.equal(activeSurface().kind, 'text');
   assert.equal(activeSurface().format, 'forum-post');

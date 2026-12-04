@@ -18,15 +18,18 @@ mod summary;
 mod toc;
 
 use fields::caption;
-pub use fields::{CHAPTER_SEPARATORS, refresh_date_fields, seq_format, update_fields, update_fields_in, update_seq};
+pub use fields::{
+    CHAPTER_SEPARATORS, refresh_date_fields, seq_format, update_fields, update_fields_in,
+    update_seq,
+};
+pub use manual::toc_blocks_at;
 pub(super) use notes::note_options;
 use notes::{note, note_refs};
 pub use properties::{bookmark_text, date_picture};
 #[cfg(test)]
 use toc::cached_toc_tabs;
 pub use toc::{caret_in_toc, leader, level_range, toc_instr, update_toc};
-pub use manual::toc_blocks_at;
-pub(crate) use toc::{headings, toc_bookmark};
+pub(crate) use toc::{headings, hidden_bookmark_name, toc_bookmark};
 use toc::{insert_toc, remove_toc, toc_range};
 
 /// Why Insert Footnote and Insert Endnote are off: as in Word, a note goes in the main text, never in a note, a header or a
@@ -76,7 +79,14 @@ fn note_id_at(s: &Session, p: &Pos) -> Option<u32> {
 /// The note part the caret is in, if it is in a footnote or an endnote.
 fn caret_note(s: &Session) -> Option<u32> {
     match s.sel.focus.story {
-        StoryRef::Part(id) if s.doc.parts.get(&id).is_some_and(|p| matches!(p.kind, PartKind::Footnote | PartKind::Endnote)) => Some(id),
+        StoryRef::Part(id)
+            if s.doc
+                .parts
+                .get(&id)
+                .is_some_and(|p| matches!(p.kind, PartKind::Footnote | PartKind::Endnote)) =>
+        {
+            Some(id)
+        }
         _ => None,
     }
 }
@@ -87,13 +97,27 @@ fn next_note(s: &mut Session, v: &Value) -> CmdResult {
     let kind = match p::str(v, "kind") {
         None | Some("footnote") => NoteKind::Footnote,
         Some("endnote") => NoteKind::Endnote,
-        Some(k) => return Err(CmdError::Params(format!("unknown `kind` {k:?}; use footnote or endnote"))),
+        Some(k) => {
+            return Err(CmdError::Params(format!(
+                "unknown `kind` {k:?}; use footnote or endnote"
+            )));
+        }
     };
     let back = p::bool(v, "back").unwrap_or(false);
     let inside = caret_note(s);
-    let caret = inside.and_then(|id| note_refs(s, None).into_iter().find(|p| note_id_at(s, p) == Some(id))).unwrap_or_else(|| s.sel.focus.clone());
+    let caret = inside
+        .and_then(|id| {
+            note_refs(s, None)
+                .into_iter()
+                .find(|p| note_id_at(s, p) == Some(id))
+        })
+        .unwrap_or_else(|| s.sel.focus.clone());
     let refs = note_refs(s, Some(kind));
-    let hit = if back { refs.iter().rev().find(|p| **p < caret).or(refs.last()) } else { refs.iter().find(|p| **p > caret).or(refs.first()) };
+    let hit = if back {
+        refs.iter().rev().find(|p| **p < caret).or(refs.last())
+    } else {
+        refs.iter().find(|p| **p > caret).or(refs.first())
+    };
     if let Some(p) = hit {
         s.sel = Selection::caret(p.clone());
     }
@@ -105,7 +129,12 @@ fn next_note(s: &mut Session, v: &Value) -> CmdResult {
 fn show_note(s: &mut Session, v: &Value) -> CmdResult {
     if let Some(id) = p::u64(v, "id") {
         let id = u32::try_from(id).map_err(|_| CmdError::Params("bad note `id`".into()))?;
-        if !s.doc.parts.get(&id).is_some_and(|p| matches!(p.kind, PartKind::Footnote | PartKind::Endnote)) {
+        if !s
+            .doc
+            .parts
+            .get(&id)
+            .is_some_and(|p| matches!(p.kind, PartKind::Footnote | PartKind::Endnote))
+        {
             return Err(CmdError::Params(format!("no note {id}")));
         }
         s.sel = Selection::caret(s.doc.end_of(StoryRef::Part(id)));
@@ -113,14 +142,30 @@ fn show_note(s: &mut Session, v: &Value) -> CmdResult {
     }
     let refs = note_refs(s, None);
     if let Some(id) = caret_note(s) {
-        let p = refs.iter().find(|p| note_id_at(s, p) == Some(id)).ok_or_else(|| CmdError::Failed("the note has no reference".into()))?;
-        s.sel = Selection::caret(Pos { off: p.off + OBJ.len_utf8(), ..p.clone() });
+        let p = refs
+            .iter()
+            .find(|p| note_id_at(s, p) == Some(id))
+            .ok_or_else(|| CmdError::Failed("the note has no reference".into()))?;
+        s.sel = Selection::caret(Pos {
+            off: p.off + OBJ.len_utf8(),
+            ..p.clone()
+        });
         return sel_result(s);
     }
     let c = s.sel.focus.clone();
-    let beside = |p: &&Pos| p.story == c.story && p.path == c.path && (p.off == c.off || p.off + OBJ.len_utf8() == c.off);
-    let at = refs.iter().find(beside).or_else(|| refs.iter().find(|p| **p >= c)).or(refs.first());
-    let id = at.and_then(|p| note_id_at(s, p)).ok_or_else(|| CmdError::Disabled("the document has no notes".into()))?;
+    let beside = |p: &&Pos| {
+        p.story == c.story
+            && p.path == c.path
+            && (p.off == c.off || p.off + OBJ.len_utf8() == c.off)
+    };
+    let at = refs
+        .iter()
+        .find(beside)
+        .or_else(|| refs.iter().find(|p| **p >= c))
+        .or(refs.first());
+    let id = at
+        .and_then(|p| note_id_at(s, p))
+        .ok_or_else(|| CmdError::Disabled("the document has no notes".into()))?;
     s.sel = Selection::caret(s.doc.end_of(StoryRef::Part(id)));
     sel_result(s)
 }
@@ -255,10 +300,19 @@ impl FieldCode {
             }
         }
         let mut words = words.into_iter().peekable();
-        let mut f =
-            FieldCode { name: words.next().map(|(w, _)| w.trim_start_matches('=').to_ascii_uppercase()).unwrap_or_default(), ..Default::default() };
+        let mut f = FieldCode {
+            name: words
+                .next()
+                .map(|(w, _)| w.trim_start_matches('=').to_ascii_uppercase())
+                .unwrap_or_default(),
+            ..Default::default()
+        };
         while let Some((w, quoted)) = words.next() {
-            let sw = if quoted { None } else { w.strip_prefix('\\').and_then(|r| r.chars().next()) };
+            let sw = if quoted {
+                None
+            } else {
+                w.strip_prefix('\\').and_then(|r| r.chars().next())
+            };
             match sw {
                 Some(c) => {
                     let arg = match words.peek() {
@@ -284,7 +338,10 @@ impl FieldCode {
 
     /// The argument of switch `c`, if the switch is there with one.
     pub fn arg(&self, c: char) -> Option<&str> {
-        self.switches.iter().find(|(k, _)| *k == c).and_then(|(_, a)| a.as_deref())
+        self.switches
+            .iter()
+            .find(|(k, _)| *k == c)
+            .and_then(|(_, a)| a.as_deref())
     }
 }
 

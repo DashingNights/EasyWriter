@@ -11,10 +11,10 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 // Item 5: a freeform's Edit Points paths are stored, so a change to their fields, keys or point types must change the field
 // list agent-guards compares (scripts/schema-fields.mjs). Their JSON was written by hand, which the list could not read.
-test('the stored form\'s field list holds the Edit Points paths, their points and point types', () => {
+test('the stored form\'s field list holds the unified shape geometry, fills and stroke types', () => {
   const list = storedForm(root);
-  for (const line of ['EditPath.nodes Vec<EditNode>', 'EditPath.closed bool', 'EditNode rename_all=camelCase', 'EditNode.at [f32; 2]',
-    'EditNode.c_in Option<[f32; 2]>', 'EditNode.kind NodeKind', 'NodeKind rename_all=lowercase', 'NodeKind::Smooth']) {
-    assert.ok(list.includes(line), `${line} is in the field list: ${list.filter((l) => /Edit|NodeKind/.test(l)).join(' | ')}`);
+  for (const line of ['Stored rename_all=camelCase', 'Stored.corners Corners', 'Stored.effects ShapeEffects', 'Stored.fills Vec<Layer>',
+    'Stored.geometry Geometry', 'Stored.stroke Stroke', 'Geometry rename_all=camelCase tag=type', 'Geometry::Lines(Lines)', 'Geometry::Network(Network)']) {
+    assert.ok(list.includes(line), `${line} is in the field list: ${list.filter((l) => /Stored|Geometry/.test(l)).join(' | ')}`);
   }
 });

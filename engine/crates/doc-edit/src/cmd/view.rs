@@ -103,6 +103,7 @@ pub fn specs() -> Vec<CommandSpec> {
         // The drawing grid over the page (screen only; never printed or exported).
         CommandSpec::new("view.gridlines", "Gridlines", "View › Show", |s, v| toggle(s, v, |x| &mut x.gridlines))
             .params(r#"{"value"?: bool}"#)
+            .state(|s| (json!(s.view.gridlines), Value::Null))
             .pure(),
         // Outlines of table cells (screen only; never printed or exported).
         CommandSpec::new("table.viewGridlines", "View Gridlines", "Table Layout › Table", |s, v| toggle(s, v, |x| &mut x.table_gridlines))
@@ -249,7 +250,11 @@ fn mode(s: &mut Session, m: ViewMode, read: bool) -> CmdResult {
 
 /// A Reader text option (Immersive Reader's, and Read Mode's View menu): toggled, or set to `value`; the view lays its text out
 /// again.
-fn reader_toggle(s: &mut Session, v: &Value, f: fn(&mut crate::ViewState) -> &mut bool) -> CmdResult {
+fn reader_toggle(
+    s: &mut Session,
+    v: &Value,
+    f: fn(&mut crate::ViewState) -> &mut bool,
+) -> CmdResult {
     let r = toggle(s, v, f)?;
     if s.view.immersive || s.view.read_mode {
         s.relayout();
@@ -259,17 +264,32 @@ fn reader_toggle(s: &mut Session, v: &Value, f: fn(&mut crate::ViewState) -> &mu
 
 /// `view.window`: the room the continuous views flow to (see its spec). Lengths are clamped as the layout clamps a page.
 fn window(s: &mut Session, v: &Value) -> CmdResult {
-    let len = |x: &Value| x.as_f64().filter(|n| n.is_finite()).map(|n| (n as f32).clamp(144.0, 20_000.0));
-    let bad = || CmdError::Params("view.window: web, reader and margin are points, read is [width, height] in points".into());
+    let len = |x: &Value| {
+        x.as_f64()
+            .filter(|n| n.is_finite())
+            .map(|n| (n as f32).clamp(144.0, 20_000.0))
+    };
+    let bad = || {
+        CmdError::Params(
+            "view.window: web, reader and margin are points, read is [width, height] in points"
+                .into(),
+        )
+    };
     if let Some(x) = v.get("web") {
         s.view.web_width = len(x).ok_or_else(bad)?;
     }
     // The room round the text, 0 to 144 points (two inches).
     if let Some(x) = v.get("margin") {
-        s.view.web_margin = x.as_f64().filter(|n| n.is_finite()).map(|n| (n as f32).clamp(0.0, 144.0)).ok_or_else(bad)?;
+        s.view.web_margin = x
+            .as_f64()
+            .filter(|n| n.is_finite())
+            .map(|n| (n as f32).clamp(0.0, 144.0))
+            .ok_or_else(bad)?;
     }
     if let Some(x) = v.get("read") {
-        let (Some(w), Some(h)) = (x.get(0).and_then(len), x.get(1).and_then(len)) else { return Err(bad()) };
+        let (Some(w), Some(h)) = (x.get(0).and_then(len), x.get(1).and_then(len)) else {
+            return Err(bad());
+        };
         (s.view.read_width, s.view.read_height) = (w, h);
     }
     match v.get("reader") {
@@ -281,7 +301,9 @@ fn window(s: &mut Session, v: &Value) -> CmdResult {
         s.view.wrap_to_window = w;
     }
     let v = &s.view;
-    Ok(json!({"web": v.web_width, "read": [v.read_width, v.read_height], "reader": v.reader_width, "margin": v.web_margin, "wrap": v.wrap_to_window}))
+    Ok(
+        json!({"web": v.web_width, "read": [v.read_width, v.read_height], "reader": v.reader_width, "margin": v.web_margin, "wrap": v.wrap_to_window}),
+    )
 }
 
 fn styles_pane_dock(s: &mut Session, v: &Value) -> CmdResult {
@@ -301,7 +323,11 @@ fn read_column_width(s: &mut Session, v: &Value) -> CmdResult {
         Some("medium") => Some(240.0),
         Some("wide") => Some(350.0),
         Some("page") => Some(612.0),
-        _ => return Err(CmdError::Params("column width must be auto, narrow, medium, wide, or page".into())),
+        _ => {
+            return Err(CmdError::Params(
+                "column width must be auto, narrow, medium, wide, or page".into(),
+            ));
+        }
     };
     s.view.read_column_width = width;
     Ok(json!({"width": width}))
@@ -309,7 +335,9 @@ fn read_column_width(s: &mut Session, v: &Value) -> CmdResult {
 
 fn read_text_size(s: &mut Session, v: &Value) -> CmdResult {
     let Some(pct) = v.get("value").and_then(Value::as_f64) else {
-        return Err(CmdError::Params("reading text size must be a percentage".into()));
+        return Err(CmdError::Params(
+            "reading text size must be a percentage".into(),
+        ));
     };
     if !pct.is_finite() || !(75.0..=150.0).contains(&pct) {
         return Err(CmdError::Params("reading text size must be 75–150%".into()));
@@ -322,8 +350,14 @@ fn read_line_spacing(s: &mut Session, v: &Value) -> CmdResult {
     let value = v.get("value");
     let spacing = match value {
         Some(Value::String(s)) if s == "document" => None,
-        Some(Value::Number(n)) if matches!(n.as_f64(), Some(1.0 | 1.25 | 1.5 | 2.0)) => n.as_f64().map(|n| n as f32),
-        _ => return Err(CmdError::Params("reading line spacing must be document, 1, 1.25, 1.5, or 2".into())),
+        Some(Value::Number(n)) if matches!(n.as_f64(), Some(1.0 | 1.25 | 1.5 | 2.0)) => {
+            n.as_f64().map(|n| n as f32)
+        }
+        _ => {
+            return Err(CmdError::Params(
+                "reading line spacing must be document, 1, 1.25, 1.5, or 2".into(),
+            ));
+        }
     };
     s.view.read_line_spacing = spacing;
     Ok(json!({"spacing": spacing}))
@@ -331,7 +365,9 @@ fn read_line_spacing(s: &mut Session, v: &Value) -> CmdResult {
 
 /// Read Mode › View › Page Color, as in Word. Screen only: the document and its own page color
 /// are unchanged.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum ReadPageColor {
     /// White paper; the document's page color and page picture are not shown.
@@ -348,7 +384,11 @@ fn read_page_color(s: &mut Session, v: &Value) -> CmdResult {
         Some("none") => ReadPageColor::None,
         Some("sepia") => ReadPageColor::Sepia,
         Some("inverse") => ReadPageColor::Inverse,
-        _ => return Err(CmdError::Params("reading page color must be none, sepia, or inverse".into())),
+        _ => {
+            return Err(CmdError::Params(
+                "reading page color must be none, sepia, or inverse".into(),
+            ));
+        }
     };
     s.view.read_page_color = color;
     Ok(json!({"pageColor": color}))
@@ -362,7 +402,11 @@ pub(crate) fn saved_zoom(v: &crate::ViewState) -> Option<Zoom> {
         "textWidth" => Some(ZoomFit::TextWidth),
         _ => None,
     };
-    let percent = if v.zoom.is_finite() { (v.zoom * 100.0).round().clamp(10.0, 500.0) as u32 } else { 100 };
+    let percent = if v.zoom.is_finite() {
+        (v.zoom * 100.0).round().clamp(10.0, 500.0) as u32
+    } else {
+        100
+    };
     Some(Zoom { percent, fit }).filter(|z| z.percent != 100 || z.fit.is_some())
 }
 
@@ -382,13 +426,18 @@ pub(crate) fn restore_zoom(s: &mut Session, z: Zoom) {
 
 fn zoom(s: &mut Session, v: &Value) -> CmdResult {
     match v.get("value") {
-        Some(Value::String(f)) if ["pageWidth", "onePage", "multiplePages", "textWidth"].contains(&f.as_str()) => {
+        Some(Value::String(f))
+            if ["pageWidth", "onePage", "multiplePages", "textWidth"].contains(&f.as_str()) =>
+        {
             s.view.fit = f.clone();
             s.view.multi_page = f == "multiplePages";
             s.view.single_column = f == "onePage" || f == "pageWidth";
         }
         Some(x) => {
-            let pct = x.as_f64().ok_or_else(|| CmdError::Params("zoom percent or fit mode".into()))? as f32;
+            let pct = x
+                .as_f64()
+                .ok_or_else(|| CmdError::Params("zoom percent or fit mode".into()))?
+                as f32;
             if !(10.0..=500.0).contains(&pct) {
                 return Err(CmdError::Params("zoom must be 10–500%".into()));
             }
@@ -406,7 +455,9 @@ fn zoom(s: &mut Session, v: &Value) -> CmdResult {
 /// View › Window › Switch Windows: the open documents, or make one of them active.
 fn switch_windows(s: &mut Session, v: &Value) -> CmdResult {
     if let Some(x) = v.get("id").filter(|x| !x.is_null()) {
-        let id = x.as_u64().ok_or_else(|| CmdError::Params("`id` must be an open document's id".into()))?;
+        let id = x
+            .as_u64()
+            .ok_or_else(|| CmdError::Params("`id` must be an open document's id".into()))?;
         s.activate(id)?;
     }
     Ok(json!({"documents": s.documents()}))
@@ -427,6 +478,7 @@ pub fn display_options(s: &Session) -> ew_doc_layout::display::DisplayOptions {
         revisions: s.prefs.markup.clone(),
         merge_fields: s.merge.highlight,
         hide_ink: s.view.hide_ink || s.view.draw.replay,
+        suggestions: true,
         ..Default::default()
     }
 }

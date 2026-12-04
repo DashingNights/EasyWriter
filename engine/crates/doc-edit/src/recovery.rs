@@ -22,7 +22,11 @@ impl Session {
     /// The desktop host supplies the profile folder and a thread-safe wakeup.
     /// Headless sessions and the browser never write recovery files implicitly.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn enable_recovery(&mut self, root: std::path::PathBuf, wake: std::sync::Arc<dyn Fn() + Send + Sync>) -> Result<(), String> {
+    pub fn enable_recovery(
+        &mut self,
+        root: std::path::PathBuf,
+        wake: std::sync::Arc<dyn Fn() + Send + Sync>,
+    ) -> Result<(), String> {
         self.recovery = Some(Recovery::start(root, wake)?);
         Ok(())
     }
@@ -31,8 +35,17 @@ impl Session {
     pub fn recovery_documents(&self) -> Vec<RecoveryInfo> {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(r) = &self.recovery {
-            let held = |id: &str| self.recovery_slots().any(|(_, _, s)| s.id.as_deref() == Some(id)) || r.closing().any(|c| c == id);
-            return r.documents.iter().filter(|d| !held(&d.id)).cloned().collect();
+            let held = |id: &str| {
+                self.recovery_slots()
+                    .any(|(_, _, s)| s.id.as_deref() == Some(id))
+                    || r.closing().any(|c| c == id)
+            };
+            return r
+                .documents
+                .iter()
+                .filter(|d| !held(&d.id))
+                .cloned()
+                .collect();
         }
         Vec::new()
     }
@@ -64,7 +77,9 @@ impl Session {
     pub fn recovery_tick(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let Some(mut r) = self.recovery.take() else { return };
+            let Some(mut r) = self.recovery.take() else {
+                return;
+            };
             if let Some(e) = r.receive(false) {
                 self.apply_recovery(&mut r, e);
             }
@@ -102,18 +117,27 @@ impl Session {
     fn open_held_restore(&mut self, r: &mut Recovery) {
         let Some((_, request)) = &r.held else { return };
         let request = *request;
-        if request.replace && self.is_open(request.document) && request.document != self.document_id() {
+        if request.replace
+            && self.is_open(request.document)
+            && request.document != self.document_id()
+        {
             return;
         }
-        let Some((snapshot, _)) = r.held.take() else { return };
+        let Some((snapshot, _)) = r.held.take() else {
+            return;
+        };
         let id = snapshot.info.id.clone();
         if !request.replace {
             self.add_document(snapshot.document);
-        } else if request.document == self.document_id() && request.revision == self.rev() && self.password.is_none() {
+        } else if request.document == self.document_id()
+            && request.revision == self.rev()
+            && self.password.is_none()
+        {
             self.set_document(snapshot.document);
             self.path = None;
         } else {
-            r.error = Some("Recovery cancelled: the document changed while the copy was loading.".into());
+            r.error =
+                Some("Recovery cancelled: the document changed while the copy was loading.".into());
             return;
         }
         self.dirty = true;
@@ -139,8 +163,13 @@ impl Session {
             if let Some(e) = r.receive(true) {
                 self.apply_recovery(&mut r, e);
             }
-            let mut discards: Vec<(String, Option<u64>)> = r.take_closed().into_iter().map(|id| (id, None)).collect();
-            discards.extend(self.recovery_docs().filter(|d| !d.wants_copy).filter_map(|d| d.slot.id.clone().map(|id| (id, Some(d.id)))));
+            let mut discards: Vec<(String, Option<u64>)> =
+                r.take_closed().into_iter().map(|id| (id, None)).collect();
+            discards.extend(
+                self.recovery_docs()
+                    .filter(|d| !d.wants_copy)
+                    .filter_map(|d| d.slot.id.clone().map(|id| (id, Some(d.id)))),
+            );
             for (id, document) in discards {
                 match r.discard_now(&id, document) {
                     Ok(e) => self.apply_recovery(&mut r, e),
@@ -182,11 +211,16 @@ impl Session {
         if let Some(e) = r.receive(true) {
             self.apply_recovery(r, e);
         }
-        let Some(id) = self.recovery_slot.id.clone() else { return Ok(()) };
+        let Some(id) = self.recovery_slot.id.clone() else {
+            return Ok(());
+        };
         let e = r.discard_now(&id, Some(self.document_id()))?;
         self.apply_recovery(r, e);
         if self.recovery_slot.id.is_some() {
-            return Err(r.error.clone().unwrap_or_else(|| "the recovery copy could not be removed".into()));
+            return Err(r
+                .error
+                .clone()
+                .unwrap_or_else(|| "the recovery copy could not be removed".into()));
         }
         self.recovery_slot.revision = None;
         Ok(())
@@ -200,19 +234,31 @@ impl Session {
         if restore.is_some() || discard.is_some() || v.get("refresh").is_some() {
             #[cfg(not(target_arch = "wasm32"))]
             {
-                let request =
-                    Request { document: self.document_id(), revision: self.rev(), replace: self.is_untouched_blank() && self.password.is_none() };
+                let request = Request {
+                    document: self.document_id(),
+                    revision: self.rev(),
+                    replace: self.is_untouched_blank() && self.password.is_none(),
+                };
                 // Only listed copies: never one an open document keeps.
                 let listed = self.recovery_documents();
                 let known = |id: Option<&str>, what: &str| -> Result<String, CmdError> {
-                    let id = id.ok_or_else(|| CmdError::Params(format!("{what} must be a recovery id")))?;
-                    if listed.iter().any(|d| d.id == id) { Ok(id.to_string()) } else { Err(CmdError::Failed("no such recovery copy".into())) }
+                    let id = id
+                        .ok_or_else(|| CmdError::Params(format!("{what} must be a recovery id")))?;
+                    if listed.iter().any(|d| d.id == id) {
+                        Ok(id.to_string())
+                    } else {
+                        Err(CmdError::Failed("no such recovery copy".into()))
+                    }
                 };
-                let r = self.recovery.as_mut().ok_or_else(|| CmdError::Disabled("local recovery requires the desktop host".into()))?;
+                let r = self.recovery.as_mut().ok_or_else(|| {
+                    CmdError::Disabled("local recovery requires the desktop host".into())
+                })?;
                 if let Some(id) = restore {
-                    r.restore(&known(id.as_str(), "restore")?, request).map_err(CmdError::Failed)?;
+                    r.restore(&known(id.as_str(), "restore")?, request)
+                        .map_err(CmdError::Failed)?;
                 } else if let Some(id) = discard {
-                    r.discard(&known(id.as_str(), "discard")?).map_err(CmdError::Failed)?;
+                    r.discard(&known(id.as_str(), "discard")?)
+                        .map_err(CmdError::Failed)?;
                 } else if v.get("refresh").and_then(Value::as_bool) == Some(true) {
                     r.refresh().map_err(CmdError::Failed)?;
                 } else {
@@ -220,7 +266,9 @@ impl Session {
                 }
             }
             #[cfg(target_arch = "wasm32")]
-            return Err(CmdError::Disabled("local recovery is available on desktop only".into()));
+            return Err(CmdError::Disabled(
+                "local recovery is available on desktop only".into(),
+            ));
         }
         Ok(
             json!({"enabled": self.recovery_ready(), "busy": self.recovery_busy(), "documents": self.recovery_documents(), "error": self.recovery_error()}),

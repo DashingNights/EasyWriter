@@ -5,7 +5,10 @@ use ew_doc::para::{COLUMN_BREAK, NB_HYPHEN, NBSP, OBJ, PAGE_BREAK, SOFT_HYPHEN};
 use ew_doc::props::{Border, BorderStyle, NumRef};
 use ew_doc::{Block, ListKind, Path, Pos, StoryRef, Table};
 
-use super::{delete_selection, delete_selection_effect, non_mac, sel_result, split_para, type_text, type_text_effect};
+use super::{
+    delete_selection, delete_selection_effect, non_mac, sel_result, split_para, type_text,
+    type_text_effect,
+};
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 
 mod autoformat;
@@ -18,7 +21,9 @@ use autoformat::insert;
 use delete::{backspace, delete, delete_word_back, delete_word_fwd};
 pub use enter_tab::MAX_TYPED_PARAGRAPHS;
 use enter_tab::{back_tab, new_paragraph, tab};
-pub use unicode::{alt_code_char, oem_code_page, system_code_pages, system_oem_code_page, windows_code_pages};
+pub use unicode::{
+    alt_code_char, oem_code_page, system_code_pages, system_oem_code_page, windows_code_pages,
+};
 use unicode::{ins_char, insert_code, toggle_unicode};
 
 /// The text-entry commands: typing, Enter, breaks, Tab, deleting and typed symbols.
@@ -28,9 +33,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("text.newParagraph", "New Paragraph", "Editing", new_paragraph).key("Enter"),
         CommandSpec::new("text.lineBreak", "Line Break", "Editing", |s, _| ins_char(s, '\n')).key("Shift+Enter"),
         // In a table cell it splits the table there, as Word does.
-        CommandSpec::new("text.pageBreak", "Page Break", "Insert › Pages", |s, _| {
-            if s.doc.cell_of(s.sel.focus.story, &s.sel.focus.path).is_some() { super::table::page_break_in_cell(s) } else { ins_char(s, PAGE_BREAK) }
-        })
+        CommandSpec::new("text.pageBreak", "Page Break", "Insert › Pages", |s, _| page_break(s))
         .when(super::table::page_break_off)
         .key("Mod+Enter"),
         CommandSpec::new("text.columnBreak", "Column Break", "Layout › Breaks", |s, _| ins_char(s, COLUMN_BREAK)).key("Mod+Shift+Enter"),
@@ -65,4 +68,43 @@ pub fn specs() -> Vec<CommandSpec> {
     .into_iter()
     .chain(gaps::specs())
     .collect()
+}
+
+/// A page break outside a table, as Word 16 makes it (measured through COM):
+/// the break replaces the selection in a plain Normal paragraph of its own, the caret's paragraph is split at the caret unless the
+/// caret is at its start, and the part after the break keeps its style and formatting. The caret starts that part, on the next
+/// page. Typed into the paragraph instead, a break at its end had the paragraph's mark beside it on the old page, where Word
+/// draws such a mark, and the caret stayed there until a typed character went to the new page.
+pub(super) fn page_break(s: &mut Session) -> CmdResult {
+    if let Some(why) = super::table::page_break_off(s) {
+        return Err(CmdError::Disabled(why.into()));
+    }
+    if s.doc
+        .cell_of(s.sel.focus.story, &s.sel.focus.path)
+        .is_some()
+    {
+        return super::table::page_break_in_cell(s);
+    }
+    type_text(s, PAGE_BREAK.encode_utf8(&mut [0; 4]))?;
+    let after = s.sel.focus.clone();
+    let off = after
+        .off
+        .checked_sub(PAGE_BREAK.len_utf8())
+        .ok_or_else(|| CmdError::Failed("the page break did not go in".into()))?;
+    let mut at = Pos { off, ..after };
+    if at.off > 0 {
+        at = super::split_para_keep(s, &at)?;
+    }
+    let rest = super::split_para_keep(
+        s,
+        &Pos {
+            off: PAGE_BREAK.len_utf8(),
+            ..at.clone()
+        },
+    )?;
+    let p = s.doc.para_mut(at.story, &at.path)?;
+    p.props = Default::default();
+    p.touch();
+    s.sel = Selection::caret(rest);
+    sel_result(s)
 }

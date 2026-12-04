@@ -2,11 +2,11 @@
 //! size comes from the opcode's `spra` field (with two variable-length exceptions).
 
 /// `sprmPChgTabs`: custom tab stops added and removed ([MS-DOC] §2.6.3, PChgTabsOperand).
-pub(crate) const P_CHG_TABS: u16 = 0xC615;
+pub(crate) const P_CHG_TABS: u16 = 0xc615;
 /// `sprmPChgTabsPapx`: the same for paragraph and style formatting (PChgTabsPapxOperand).
-pub(crate) const P_CHG_TABS_PAPX: u16 = 0xC60D;
+pub(crate) const P_CHG_TABS_PAPX: u16 = 0xc60d;
 /// `sprmTDefTable`: table cell borders and widths.
-const T_DEF_TABLE: u16 = 0xD608;
+const T_DEF_TABLE: u16 = 0xd608;
 
 /// One decoded Prl: an opcode plus its operand bytes.
 #[derive(Clone, Copy, Debug)]
@@ -46,7 +46,9 @@ pub(crate) fn iter(grpprl: &[u8]) -> impl Iterator<Item = Prl<'_>> {
             },
             // TDefTableOperand.cb counts the bytes after cb, incremented by 1, so the
             // operand is one byte longer than cb.
-            (_, T_DEF_TABLE) => after.get(..2).map(|b| 1 + u16::from_le_bytes([b[0], b[1]]) as usize),
+            (_, T_DEF_TABLE) => after
+                .get(..2)
+                .map(|b| 1 + u16::from_le_bytes([b[0], b[1]]) as usize),
             (0, _) | (1, _) => Some(1),
             (2, _) | (4, _) | (5, _) => Some(2),
             (3, _) => Some(4),
@@ -86,17 +88,17 @@ pub(crate) fn from_prm0(isprm: u8) -> Option<u16> {
         0x09 => 0x2407, // sprmPFPageBreakBefore
         0x33 => 0x2435, // sprmPWidowControl (low byte of the operand is the value)
         0x78 => 0x2640, // sprmPOutLvl
-        0x4D => 0x2A0C, // sprmCHighlight
+        0x4d => 0x2a0c, // sprmCHighlight
         0x55 => 0x0835, // sprmCFBold
         0x56 => 0x0836, // sprmCFItalic
         0x57 => 0x0837, // sprmCFStrike
         0x58 => 0x0838, // sprmCFOutline
         0x59 => 0x0839, // sprmCFShadow
-        0x5A => 0x083A, // sprmCFSmallCaps
-        0x5B => 0x083B, // sprmCFCaps
-        0x5C => 0x083C, // sprmCFVanish
-        0x5E => 0x2A3E, // sprmCKul
-        0x62 => 0x2A42, // sprmCIco
+        0x5a => 0x083a, // sprmCFSmallCaps
+        0x5b => 0x083b, // sprmCFCaps
+        0x5c => 0x083c, // sprmCFVanish
+        0x5e => 0x2a3e, // sprmCKul
+        0x62 => 0x2a42, // sprmCIco
         0x74 => 0x0854, // sprmCFImprint
         0x75 => 0x0855, // sprmCFSpec
         _ => return None,

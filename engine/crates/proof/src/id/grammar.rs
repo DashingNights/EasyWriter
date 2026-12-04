@@ -6,7 +6,14 @@
 use crate::{Issue, IssueKind, ProofLang, words};
 
 fn issue(start: usize, end: usize, message: String, suggestions: Vec<String>) -> Issue {
-    Issue { start, end, kind: IssueKind::Grammar, message, suggestions, lang: ProofLang::Id }
+    Issue {
+        start,
+        end,
+        kind: IssueKind::Grammar,
+        message,
+        suggestions,
+        lang: ProofLang::Id,
+    }
 }
 
 pub fn check(text: &str) -> Vec<Issue> {
@@ -20,9 +27,22 @@ pub fn check(text: &str) -> Vec<Issue> {
 fn repeated_words(text: &str, ws: &[(usize, usize)], v: &mut Vec<Issue>) {
     for pair in ws.windows(2) {
         let [(a0, b0), (a1, b1)] = pair else { continue };
-        let (Some(w0), Some(w1), Some(gap)) = (text.get(*a0..*b0), text.get(*a1..*b1), text.get(*b0..*a1)) else { continue };
-        if !gap.is_empty() && gap.chars().all(char::is_whitespace) && w0.chars().all(char::is_alphabetic) && w0.to_lowercase() == w1.to_lowercase() {
-            v.push(issue(*a0, *b1, format!("Kata berulang: “{w1}”"), vec![format!("{w0}-{w1}"), w0.to_string()]));
+        let (Some(w0), Some(w1), Some(gap)) =
+            (text.get(*a0..*b0), text.get(*a1..*b1), text.get(*b0..*a1))
+        else {
+            continue;
+        };
+        if !gap.is_empty()
+            && gap.chars().all(char::is_whitespace)
+            && w0.chars().all(char::is_alphabetic)
+            && w0.to_lowercase() == w1.to_lowercase()
+        {
+            v.push(issue(
+                *a0,
+                *b1,
+                format!("Kata berulang: “{w1}”"),
+                vec![format!("{w0}-{w1}"), w0.to_string()],
+            ));
         }
     }
 }
@@ -38,7 +58,10 @@ fn spaces(text: &str, v: &mut Vec<Issue>) {
         let after = it.next();
         // A ratio/score keeps the spaces in digit-space-colon-space-digit.
         let ratio = p == ':'
-            && text.get(..i).and_then(|before| before.chars().next_back()).is_some_and(|c| c.is_ascii_digit())
+            && text
+                .get(..i)
+                .and_then(|before| before.chars().next_back())
+                .is_some_and(|c| c.is_ascii_digit())
             && after == Some(' ')
             && it.next().is_some_and(|c| c.is_ascii_digit());
         let flag = !ratio
@@ -49,11 +72,17 @@ fn spaces(text: &str, v: &mut Vec<Issue>) {
                 // ` ...` is an ellipsis, ` .5` a number.
                 '.' => !matches!(after, Some('.')) && !after.is_some_and(|a| a.is_ascii_digit()),
                 // ` :)`, ` :-)`, ` :D` and similar are emoticons; ` ?!` is still a stray space.
-                ':' | '!' | '?' => after.is_none_or(|a| a.is_whitespace() || matches!(a, '"' | '”' | '’' | '!' | '?')),
+                ':' | '!' | '?' => after
+                    .is_none_or(|a| a.is_whitespace() || matches!(a, '"' | '”' | '’' | '!' | '?')),
                 _ => false,
             };
         if flag {
-            v.push(issue(i, i + 1 + p.len_utf8(), "Spasi sebelum tanda baca".into(), vec![p.to_string()]));
+            v.push(issue(
+                i,
+                i + 1 + p.len_utf8(),
+                "Spasi sebelum tanda baca".into(),
+                vec![p.to_string()],
+            ));
         }
     }
     for (i, _) in text.match_indices("  ") {
@@ -75,10 +104,25 @@ mod tests {
         assert_eq!(issues.len(), 3, "{issues:?}");
         assert_eq!(issues[0].message, "Kata berulang: “anak”");
         assert_eq!(issues[0].suggestions, ["Anak-anak", "Anak"]);
-        assert!(issues.iter().any(|i| i.message == "Spasi sebelum tanda baca" && &text[i.start..i.end] == " ,"));
+        assert!(
+            issues
+                .iter()
+                .any(|i| i.message == "Spasi sebelum tanda baca" && &text[i.start..i.end] == " ,")
+        );
         assert!(issues.iter().any(|i| i.message == "Spasi ganda"));
-        assert!(issues.iter().all(|i| i.lang == ProofLang::Id && i.kind == IssueKind::Grammar));
-        for text in ["anak-anak bermain", "rumah. Sekolah", "Dr. Budi", "Anak, anak!", "Senyum :) Angka .5 dan titik ...", "kupu-kupu"] {
+        assert!(
+            issues
+                .iter()
+                .all(|i| i.lang == ProofLang::Id && i.kind == IssueKind::Grammar)
+        );
+        for text in [
+            "anak-anak bermain",
+            "rumah. Sekolah",
+            "Dr. Budi",
+            "Anak, anak!",
+            "Senyum :) Angka .5 dan titik ...",
+            "kupu-kupu",
+        ] {
             assert!(check(text).is_empty(), "{text}: {:?}", check(text));
         }
     }
@@ -89,7 +133,12 @@ mod tests {
             assert!(check(text).is_empty(), "{text}: {:?}", check(text));
         }
         for text in ["Kata : lain", "3 : kata", "3 :"] {
-            assert!(check(text).iter().any(|i| i.message == "Spasi sebelum tanda baca"), "{text}");
+            assert!(
+                check(text)
+                    .iter()
+                    .any(|i| i.message == "Spasi sebelum tanda baca"),
+                "{text}"
+            );
         }
     }
 

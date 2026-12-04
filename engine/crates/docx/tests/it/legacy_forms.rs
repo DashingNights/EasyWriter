@@ -13,8 +13,12 @@ const ROOT_RELS: &str = r#"<Relationships xmlns="http://schemas.openxmlformats.o
 fn package(body: &str) -> Vec<u8> {
     let doc = format!(r#"<w:document {NS}><w:body>{body}</w:body></w:document>"#);
     let mut zw = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    for (name, bytes) in [("_rels/.rels", ROOT_RELS.as_bytes()), ("word/document.xml", doc.as_bytes())] {
-        zw.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+    for (name, bytes) in [
+        ("_rels/.rels", ROOT_RELS.as_bytes()),
+        ("word/document.xml", doc.as_bytes()),
+    ] {
+        zw.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
         zw.write_all(bytes).unwrap();
     }
     zw.finish().unwrap().into_inner()
@@ -52,7 +56,10 @@ fn text_input(name: &str, text: &str) -> String {
 /// The `w:ffData` of each field begin, in document order.
 fn ff_data(xml: &str) -> Vec<&str> {
     xml.match_indices("<w:ffData>")
-        .filter_map(|(at, _)| xml.get(at..).and_then(|s| s.find("</w:ffData>").and_then(|end| s.get(..end + 11))))
+        .filter_map(|(at, _)| {
+            xml.get(at..)
+                .and_then(|s| s.find("</w:ffData>").and_then(|end| s.get(..end + 11)))
+        })
         .collect()
 }
 
@@ -71,15 +78,31 @@ fn form_fields_keep_their_ff_data() {
     let ff = ff_data(&xml);
     assert_eq!(ff.len(), 3, "{xml}");
     assert!(
-        ff[0].contains(r#"<w:name w:val="Yes1"/>"#) && ff[0].contains(r#"<w:checkBox><w:sizeAuto/><w:default w:val="1"/></w:checkBox>"#),
+        ff[0].contains(r#"<w:name w:val="Yes1"/>"#)
+            && ff[0].contains(r#"<w:checkBox><w:sizeAuto/><w:default w:val="1"/></w:checkBox>"#),
         "{}",
         ff[0]
     );
-    assert!(ff[1].contains(r#"<w:name w:val="No1"/>"#) && ff[1].contains(r#"<w:default w:val="0"/>"#), "{}", ff[1]);
-    assert!(ff[2].contains(r#"<w:name w:val="Name1"/>"#) && ff[2].contains(r#"<w:maxLength w:val="40"/>"#), "{}", ff[2]);
+    assert!(
+        ff[1].contains(r#"<w:name w:val="No1"/>"#) && ff[1].contains(r#"<w:default w:val="0"/>"#),
+        "{}",
+        ff[1]
+    );
+    assert!(
+        ff[2].contains(r#"<w:name w:val="Name1"/>"#)
+            && ff[2].contains(r#"<w:maxLength w:val="40"/>"#),
+        "{}",
+        ff[2]
+    );
     // Each definition stays inside its own field's begin, ahead of its code.
-    let begin = xml.find(r#"w:fldCharType="begin"><w:ffData><w:name w:val="Name1"/>"#).expect("ffData inside fldChar");
-    assert!(xml.get(begin..).is_some_and(|s| s.find("FORMTEXT") < s.find("Example Ltd")), "{xml}");
+    let begin = xml
+        .find(r#"w:fldCharType="begin"><w:ffData><w:name w:val="Name1"/>"#)
+        .expect("ffData inside fldChar");
+    assert!(
+        xml.get(begin..)
+            .is_some_and(|s| s.find("FORMTEXT") < s.find("Example Ltd")),
+        "{xml}"
+    );
 }
 
 #[test]
@@ -92,8 +115,15 @@ fn fields_without_ff_data_write_none() {
 #[test]
 fn rows_keep_their_skipped_grid_columns() {
     let tc = |w: u32, span: u32, s: &str| {
-        let gs = if span > 1 { format!(r#"<w:gridSpan w:val="{span}"/>"#) } else { String::new() };
-        format!(r#"<w:tc><w:tcPr><w:tcW w:w="{w}" w:type="dxa"/>{gs}</w:tcPr><w:p>{}</w:p></w:tc>"#, t(s))
+        let gs = if span > 1 {
+            format!(r#"<w:gridSpan w:val="{span}"/>"#)
+        } else {
+            String::new()
+        };
+        format!(
+            r#"<w:tc><w:tcPr><w:tcW w:w="{w}" w:type="dxa"/>{gs}</w:tcPr><w:p>{}</w:p></w:tc>"#,
+            t(s)
+        )
     };
     let body = format!(
         concat!(
@@ -110,17 +140,36 @@ fn rows_keep_their_skipped_grid_columns() {
         tc(300, 1, "x"),
     );
     let d = read(&package(&body)).unwrap();
-    let Some(Block::Table(tb)) = d.body.first().map(|b| b.as_ref()) else { panic!("table") };
+    let Some(Block::Table(tb)) = d.body.first().map(|b| b.as_ref()) else {
+        panic!("table")
+    };
     let (r1, r2) = (&tb.rows[1].props, &tb.rows[2].props);
-    assert_eq!((r1.grid_before, r1.w_before, r1.grid_after, r1.w_after), (1, Some(15.0), 0, None));
-    assert_eq!((r2.grid_before, r2.w_before, r2.grid_after, r2.w_after), (0, None, 2, Some(435.0)));
+    assert_eq!(
+        (r1.grid_before, r1.w_before, r1.grid_after, r1.w_after),
+        (1, Some(15.0), 0, None)
+    );
+    assert_eq!(
+        (r2.grid_before, r2.w_before, r2.grid_after, r2.w_after),
+        (0, None, 2, Some(435.0))
+    );
     assert_eq!(tb.rows[0].props, Default::default());
 
     let xml = document_xml(&write(&d).unwrap());
     assert_eq!(xml.matches("<w:gridBefore ").count(), 1, "{xml}");
-    assert!(xml.contains(r#"<w:gridBefore w:val="1"/><w:wBefore w:w="300" w:type="dxa"/>"#), "{xml}");
-    assert!(xml.contains(r#"<w:gridAfter w:val="2"/><w:wAfter w:w="8700" w:type="dxa"/>"#), "{xml}");
+    assert!(
+        xml.contains(r#"<w:gridBefore w:val="1"/><w:wBefore w:w="300" w:type="dxa"/>"#),
+        "{xml}"
+    );
+    assert!(
+        xml.contains(r#"<w:gridAfter w:val="2"/><w:wAfter w:w="8700" w:type="dxa"/>"#),
+        "{xml}"
+    );
     let again = read(&write(&d).unwrap()).unwrap();
-    let Some(Block::Table(tb2)) = again.body.first().map(|b| b.as_ref()) else { panic!("table") };
-    assert_eq!(tb2.rows.iter().map(|r| r.props.clone()).collect::<Vec<_>>(), tb.rows.iter().map(|r| r.props.clone()).collect::<Vec<_>>());
+    let Some(Block::Table(tb2)) = again.body.first().map(|b| b.as_ref()) else {
+        panic!("table")
+    };
+    assert_eq!(
+        tb2.rows.iter().map(|r| r.props.clone()).collect::<Vec<_>>(),
+        tb.rows.iter().map(|r| r.props.clone()).collect::<Vec<_>>()
+    );
 }

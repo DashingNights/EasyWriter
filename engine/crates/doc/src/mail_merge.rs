@@ -74,7 +74,12 @@ impl FilterOp {
     /// An id, a symbol (`=`, `<>`, `<`, `>`, `<=`, `>=`) or a spelled-out alias, any case. The app's Filter and Sort dialog
     /// names them `eq`, `ne`, `lt`, `gt`, `le`, `ge`, `blank`, `nonblank`, `contains` and `notContains`.
     pub fn parse(t: &str) -> Option<FilterOp> {
-        let k: String = t.trim().chars().filter(|c| !matches!(c, ' ' | '_' | '-')).collect::<String>().to_ascii_lowercase();
+        let k: String = t
+            .trim()
+            .chars()
+            .filter(|c| !matches!(c, ' ' | '_' | '-'))
+            .collect::<String>()
+            .to_ascii_lowercase();
         Some(match k.as_str() {
             "equal" | "equals" | "equalto" | "=" | "==" | "eq" => FilterOp::Equal,
             "notequal" | "notequalto" | "<>" | "!=" | "ne" => FilterOp::NotEqual,
@@ -163,7 +168,9 @@ pub struct MailMerge {
 impl MailMerge {
     /// Whether this is a merge at all: a kind other than a normal document, or a list.
     pub fn is_empty(&self) -> bool {
-        (self.kind.is_empty() || self.kind == "normal") && self.fields.is_empty() && self.records.is_empty()
+        (self.kind.is_empty() || self.kind == "normal")
+            && self.fields.is_empty()
+            && self.records.is_empty()
     }
 
     /// Whether a list is attached (fields, even with no records yet).
@@ -174,12 +181,17 @@ impl MailMerge {
     /// The column of `field` (any case).
     pub fn column(&self, field: &str) -> Option<usize> {
         let f = field.trim();
-        self.fields.iter().position(|h| h == f).or_else(|| self.fields.iter().position(|h| h.eq_ignore_ascii_case(f)))
+        self.fields
+            .iter()
+            .position(|h| h == f)
+            .or_else(|| self.fields.iter().position(|h| h.eq_ignore_ascii_case(f)))
     }
 
     /// The record at position `at` of the merge (`active`), when there is one.
     pub fn row(&self, at: usize) -> Option<&Vec<String>> {
-        self.active.get(at).and_then(|i| self.records.get(*i as usize))
+        self.active
+            .get(at)
+            .and_then(|i| self.records.get(*i as usize))
     }
 
     /// Field `field` of the record at position `at` of the merge; empty when either is missing.
@@ -194,8 +206,16 @@ impl MailMerge {
     /// go), and keeps the record shown inside it.
     pub fn reselect(&mut self) {
         let fields = &self.fields;
-        self.filter.retain(|r| fields.iter().any(|h| h.eq_ignore_ascii_case(r.field.trim())));
-        self.sort.retain(|k| fields.iter().any(|h| h.eq_ignore_ascii_case(k.field.trim())));
+        self.filter.retain(|r| {
+            fields
+                .iter()
+                .any(|h| h.eq_ignore_ascii_case(r.field.trim()))
+        });
+        self.sort.retain(|k| {
+            fields
+                .iter()
+                .any(|h| h.eq_ignore_ascii_case(k.field.trim()))
+        });
         let n = self.records.len();
         self.excluded.retain(|i| (*i as usize) < n);
         self.excluded.sort_unstable();
@@ -255,9 +275,22 @@ fn rule_holds(r: &FilterRule, cell: &str) -> bool {
 
 /// The records (indices into `rows`) that `filter` keeps, in `sort` order (stable: ties keep the
 /// list's order). Rules and keys naming a field that isn't in `headers` are ignored.
-pub fn select_records(headers: &[String], rows: &[Vec<String>], filter: &[FilterRule], sort: &[SortKey]) -> Vec<usize> {
-    let col = |f: &str| headers.iter().position(|h| h.eq_ignore_ascii_case(f.trim()));
-    let rules: Vec<(Option<usize>, &FilterRule)> = filter.iter().map(|r| (col(&r.field), r)).filter(|(c, _)| c.is_some()).collect();
+pub fn select_records(
+    headers: &[String],
+    rows: &[Vec<String>],
+    filter: &[FilterRule],
+    sort: &[SortKey],
+) -> Vec<usize> {
+    let col = |f: &str| {
+        headers
+            .iter()
+            .position(|h| h.eq_ignore_ascii_case(f.trim()))
+    };
+    let rules: Vec<(Option<usize>, &FilterRule)> = filter
+        .iter()
+        .map(|r| (col(&r.field), r))
+        .filter(|(c, _)| c.is_some())
+        .collect();
     let keep = |row: &Vec<String>| {
         if rules.is_empty() {
             return true;
@@ -275,12 +308,25 @@ pub fn select_records(headers: &[String], rows: &[Vec<String>], filter: &[Filter
         }
         any || all
     };
-    let mut out: Vec<usize> = rows.iter().enumerate().filter(|(_, r)| keep(r)).map(|(i, _)| i).collect();
-    let keys: Vec<(usize, bool)> = sort.iter().filter_map(|k| col(&k.field).map(|c| (c, k.descending))).collect();
+    let mut out: Vec<usize> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| keep(r))
+        .map(|(i, _)| i)
+        .collect();
+    let keys: Vec<(usize, bool)> = sort
+        .iter()
+        .filter_map(|k| col(&k.field).map(|c| (c, k.descending)))
+        .collect();
     if !keys.is_empty() {
         out.sort_by(|a, b| {
             for (c, desc) in &keys {
-                let get = |i: &usize| rows.get(*i).and_then(|r| r.get(*c)).map(String::as_str).unwrap_or("");
+                let get = |i: &usize| {
+                    rows.get(*i)
+                        .and_then(|r| r.get(*c))
+                        .map(String::as_str)
+                        .unwrap_or("")
+                };
                 let o = compare_cells(get(a), get(b));
                 let o = if *desc { o.reverse() } else { o };
                 if o != std::cmp::Ordering::Equal {
@@ -301,7 +347,11 @@ mod tests {
         MailMerge {
             kind: "letters".into(),
             fields: vec!["Name".into(), "City".into()],
-            records: vec![vec!["Ana".into(), "Rome".into()], vec!["Ben".into(), "Oslo".into()], vec!["Cy".into(), "Rome".into()]],
+            records: vec![
+                vec!["Ana".into(), "Rome".into()],
+                vec!["Ben".into(), "Oslo".into()],
+                vec!["Cy".into(), "Rome".into()],
+            ],
             ..Default::default()
         }
     }
@@ -312,14 +362,30 @@ mod tests {
         m.reselect();
         assert_eq!(m.active, [0, 1, 2]);
         m.excluded = vec![2, 2, 9];
-        m.filter = vec![FilterRule { field: "city".into(), op: FilterOp::Equal, value: "rome".into(), or: false }];
+        m.filter = vec![FilterRule {
+            field: "city".into(),
+            op: FilterOp::Equal,
+            value: "rome".into(),
+            or: false,
+        }];
         m.reselect();
-        assert_eq!((m.active.as_slice(), m.excluded.as_slice()), ([0u32].as_slice(), [2u32].as_slice()), "a tick out and a filter; 9 is no record");
+        assert_eq!(
+            (m.active.as_slice(), m.excluded.as_slice()),
+            ([0u32].as_slice(), [2u32].as_slice()),
+            "a tick out and a filter; 9 is no record"
+        );
         m.excluded.clear();
-        m.sort = vec![SortKey { field: "Name".into(), descending: true }];
+        m.sort = vec![SortKey {
+            field: "Name".into(),
+            descending: true,
+        }];
         m.record = 5;
         m.reselect();
-        assert_eq!((m.active.clone(), m.record), (vec![2, 0], 1), "Cy before Ana; the record shown stays in the list");
+        assert_eq!(
+            (m.active.clone(), m.record),
+            (vec![2, 0], 1),
+            "Cy before Ana; the record shown stays in the list"
+        );
         assert_eq!(m.value(0, "city"), "Rome");
     }
 
@@ -327,10 +393,18 @@ mod tests {
     fn a_merge_round_trips_through_json() {
         let mut m = people();
         m.map.insert("first".into(), "Name".into());
-        m.filter = vec![FilterRule { field: "City".into(), op: FilterOp::NotBlank, value: String::new(), or: true }];
+        m.filter = vec![FilterRule {
+            field: "City".into(),
+            op: FilterOp::NotBlank,
+            value: String::new(),
+            or: true,
+        }];
         m.reselect();
         let text = serde_json::to_string(&m).unwrap_or_default();
-        assert!(text.contains("\"notBlank\"") && !text.contains("\"preview\""), "{text}");
+        assert!(
+            text.contains("\"notBlank\"") && !text.contains("\"preview\""),
+            "{text}"
+        );
         assert_eq!(serde_json::from_str::<MailMerge>(&text).ok(), Some(m));
         assert!(MailMerge::default().is_empty() && !people().is_empty());
     }

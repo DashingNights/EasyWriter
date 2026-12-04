@@ -144,7 +144,9 @@ impl<'de> Visitor<'de> for ItemVisitor {
     }
 
     fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<GraphicItem, M::Error> {
-        let first = map.next_key::<String>()?.ok_or_else(|| de::Error::missing_field("type"))?;
+        let first = map
+            .next_key::<String>()?
+            .ok_or_else(|| de::Error::missing_field("type"))?;
         if first != "type" {
             return reread(first, map, "type");
         }

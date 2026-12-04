@@ -14,7 +14,8 @@ use ew_doc::para::Float;
 
 use super::PartRels;
 use crate::package::{
-    CUSTOM_XML_ROOTS, EMBEDDED_PARTS, EmbeddedManifest, MAX_EMBEDDED_PARTS, MAX_EMBEDDED_RELS, VBA_PROJECT_PART, VBA_RELATED, rel_is, relative, rt,
+    CUSTOM_XML_ROOTS, EMBEDDED_PARTS, EmbeddedManifest, MAX_EMBEDDED_PARTS, MAX_EMBEDDED_RELS,
+    VBA_PROJECT_PART, VBA_RELATED, rel_is, relative, rt,
 };
 use crate::units::{MAX_LEN_PT, emu, int};
 use crate::xml::{self, El, MAX_DEPTH};
@@ -55,7 +56,11 @@ pub(crate) struct EmbedWriter<'d> {
 
 impl<'d> EmbedWriter<'d> {
     pub fn new(doc: &'d ew_doc::Document) -> EmbedWriter<'d> {
-        let manifest = doc.passthrough.get(EMBEDDED_PARTS).map(|m| EmbeddedManifest::parse(m)).unwrap_or_default();
+        let manifest = doc
+            .passthrough
+            .get(EMBEDDED_PARTS)
+            .map(|m| EmbeddedManifest::parse(m))
+            .unwrap_or_default();
         let mut taken: HashSet<String> = [
             "word/document.xml",
             "word/styles.xml",
@@ -76,7 +81,10 @@ impl<'d> EmbedWriter<'d> {
         taken.insert(VBA_PROJECT_PART.to_ascii_lowercase());
         // The bibliography writer uses these names when sources are present (#532).
         if !doc.sources.is_empty() {
-            taken.extend(["customxml/item1.xml".into(), "customxml/itemprops1.xml".into()]);
+            taken.extend([
+                "customxml/item1.xml".into(),
+                "customxml/itemprops1.xml".into(),
+            ]);
         }
         // The macro project's parts keep their names (see `write_as`).
         if let Some(m) = doc.passthrough.get(VBA_RELATED) {
@@ -104,7 +112,10 @@ impl<'d> EmbedWriter<'d> {
     /// Write the font table kept from a file, with the fonts it embeds, relating it from `rels`.
     pub fn font_table(&mut self, rels: &mut PartRels) {
         let mut written = Vec::new();
-        let Some(root) = crate::package::font_table_key(self.passthrough).map(str::to_string) else { return };
+        let Some(root) = crate::package::font_table_key(self.passthrough).map(str::to_string)
+        else {
+            return;
+        };
         if let Some(name) = self.copy_tree(&root, &mut HashMap::new(), &mut written) {
             rels.add(rt::FONT_TABLE, &relative(STORY_PART, &name), false);
         }
@@ -113,7 +124,8 @@ impl<'d> EmbedWriter<'d> {
     /// Reserve the names of the media files this writer writes.
     pub fn reserve_media<'a>(&mut self, files: impl Iterator<Item = &'a String>) {
         for f in files {
-            self.taken.insert(format!("word/media/{f}").to_ascii_lowercase());
+            self.taken
+                .insert(format!("word/media/{f}").to_ascii_lowercase());
         }
     }
 
@@ -122,7 +134,8 @@ impl<'d> EmbedWriter<'d> {
         lower.ends_with(".rels")
             || (lower.starts_with("docprops/") && !lower.starts_with("docprops/thumbnail."))
             || lower.starts_with("_rels/")
-            || ((lower.starts_with("word/header") || lower.starts_with("word/footer")) && lower.ends_with(".xml"))
+            || ((lower.starts_with("word/header") || lower.starts_with("word/footer"))
+                && lower.ends_with(".xml"))
     }
 
     /// A free part name for (a copy of) `orig`: `orig` itself if free, else `stem_N.ext`.
@@ -131,7 +144,11 @@ impl<'d> EmbedWriter<'d> {
         let orig = clean.as_str();
         // Suffixes cannot escape reserved directories or a .rels extension. Such a kept
         // part needs a different base name, otherwise every candidate would be reserved.
-        let orig = if Self::reserved(&orig.to_ascii_lowercase()) { "word/embeddings/part.xml" } else { orig };
+        let orig = if Self::reserved(&orig.to_ascii_lowercase()) {
+            "word/embeddings/part.xml"
+        } else {
+            orig
+        };
         let lower = orig.to_ascii_lowercase();
         if !Self::reserved(&lower) && self.taken.insert(lower) {
             return orig.to_string();
@@ -190,12 +207,19 @@ impl<'d> EmbedWriter<'d> {
 
     /// Reattach implicit custom XML roots, sharing their kept parts across both owners.
     pub fn custom_xml_rels(&mut self, owner: &str, rels: &mut PartRels) {
-        let Some(roots) = self.passthrough.get(CUSTOM_XML_ROOTS).cloned() else { return };
+        let Some(roots) = self.passthrough.get(CUSTOM_XML_ROOTS).cloned() else {
+            return;
+        };
         let mut memo = std::mem::take(&mut self.first);
         let mut written = Vec::new();
-        for line in String::from_utf8_lossy(&roots).lines().take(MAX_EMBEDDED_RELS * 2) {
+        for line in String::from_utf8_lossy(&roots)
+            .lines()
+            .take(MAX_EMBEDDED_RELS * 2)
+        {
             let fields: Vec<&str> = line.split('\t').collect();
-            let [source, kind, target] = fields.as_slice() else { continue };
+            let [source, kind, target] = fields.as_slice() else {
+                continue;
+            };
             if *source != owner || !rel_is(kind, rt::CUSTOM_XML) {
                 continue;
             }
@@ -210,13 +234,26 @@ impl<'d> EmbedWriter<'d> {
     /// Reattach the parts kept by `keep_unmodelled` (`UNMODELLED_ROOTS`) to their owner: the
     /// package (`P`) or the main document (`D`).
     pub fn unmodelled_rels(&mut self, owner: &str, rels: &mut PartRels) {
-        let Some(roots) = self.passthrough.get(crate::package::UNMODELLED_ROOTS).cloned() else { return };
+        let Some(roots) = self
+            .passthrough
+            .get(crate::package::UNMODELLED_ROOTS)
+            .cloned()
+        else {
+            return;
+        };
         let mut memo = std::mem::take(&mut self.first);
         let mut written = Vec::new();
-        for line in String::from_utf8_lossy(&roots).lines().take(MAX_EMBEDDED_RELS * 2) {
+        for line in String::from_utf8_lossy(&roots)
+            .lines()
+            .take(MAX_EMBEDDED_RELS * 2)
+        {
             let fields: Vec<&str> = line.split('\t').collect();
-            let [source, kind, target] = fields.as_slice() else { continue };
-            if *source != owner || (self.drop_glossary && owner == "D" && rel_is(kind, rt::GLOSSARY)) {
+            let [source, kind, target] = fields.as_slice() else {
+                continue;
+            };
+            if *source != owner
+                || (self.drop_glossary && owner == "D" && rel_is(kind, rt::GLOSSARY))
+            {
                 continue;
             }
             if let Some(name) = self.copy_tree(target, &mut memo, &mut written) {
@@ -229,7 +266,9 @@ impl<'d> EmbedWriter<'d> {
 
     /// Whether `unmodelled_rels("D", …)` can write the main document's kept glossary back.
     pub fn kept_glossary(&self) -> bool {
-        let Some(roots) = self.passthrough.get(crate::package::UNMODELLED_ROOTS) else { return false };
+        let Some(roots) = self.passthrough.get(crate::package::UNMODELLED_ROOTS) else {
+            return false;
+        };
         String::from_utf8_lossy(roots).lines().take(MAX_EMBEDDED_RELS * 2).any(|line| {
             let fields: Vec<&str> = line.split('\t').collect();
             matches!(fields.as_slice(), [source, kind, target] if *source == "D" && rel_is(kind, rt::GLOSSARY) && (self.first.contains_key(*target) || self.available(target)))
@@ -240,22 +279,36 @@ impl<'d> EmbedWriter<'d> {
     /// personal information (`names`) and dates the privacy settings remove (#3692). False when a
     /// part's markup can't be rewritten: the glossary is then written from the model.
     pub fn scrub_glossary(&mut self, names: bool, dates: bool) -> bool {
-        let Some(roots) = self.passthrough.get(crate::package::UNMODELLED_ROOTS) else { return true };
+        let Some(roots) = self.passthrough.get(crate::package::UNMODELLED_ROOTS) else {
+            return true;
+        };
         let mut todo: Vec<String> = String::from_utf8_lossy(roots)
             .lines()
             .take(MAX_EMBEDDED_RELS * 2)
-            .filter_map(|line| match line.split('\t').collect::<Vec<_>>().as_slice() {
-                [source, kind, target] if *source == "D" && rel_is(kind, rt::GLOSSARY) => Some(target.to_string()),
-                _ => None,
-            })
+            .filter_map(
+                |line| match line.split('\t').collect::<Vec<_>>().as_slice() {
+                    [source, kind, target] if *source == "D" && rel_is(kind, rt::GLOSSARY) => {
+                        Some(target.to_string())
+                    }
+                    _ => None,
+                },
+            )
             .collect();
         let mut seen: HashSet<String> = HashSet::new();
         while let Some(p) = todo.pop() {
             if seen.len() >= MAX_EMBEDDED_PARTS || !seen.insert(p.clone()) {
                 continue;
             }
-            let (Some(info), Some(bytes)) = (self.manifest.parts.get(&p), self.passthrough.get(&p)) else { continue };
-            todo.extend(info.rels.iter().filter(|r| !r.external).map(|r| r.target.clone()));
+            let (Some(info), Some(bytes)) = (self.manifest.parts.get(&p), self.passthrough.get(&p))
+            else {
+                continue;
+            };
+            todo.extend(
+                info.rels
+                    .iter()
+                    .filter(|r| !r.external)
+                    .map(|r| r.target.clone()),
+            );
             if !(info.content_type.ends_with("xml") || p.to_ascii_lowercase().ends_with(".xml")) {
                 continue;
             }
@@ -283,9 +336,16 @@ impl<'d> EmbedWriter<'d> {
             if !seen.insert(p) || seen.len() > MAX_EMBEDDED_PARTS {
                 continue;
             }
-            cost = cost.saturating_add(self.passthrough.get(p).map_or(0, |b| b.len() as u64)).saturating_add(PART_COST);
+            cost = cost
+                .saturating_add(self.passthrough.get(p).map_or(0, |b| b.len() as u64))
+                .saturating_add(PART_COST);
             if let Some(info) = self.manifest.parts.get(p) {
-                todo.extend(info.rels.iter().filter(|r| !r.external).map(|r| r.target.as_str()));
+                todo.extend(
+                    info.rels
+                        .iter()
+                        .filter(|r| !r.external)
+                        .map(|r| r.target.as_str()),
+                );
             }
         }
         cost
@@ -294,7 +354,12 @@ impl<'d> EmbedWriter<'d> {
     /// Write part `root` and the parts it reaches, naming them through `memo` (original → written
     /// name; parts already in it aren't written again). Returns `root`'s written name and adds
     /// the indices of the parts written to `written`.
-    fn copy_tree(&mut self, root: &str, memo: &mut HashMap<String, String>, written: &mut Vec<usize>) -> Option<String> {
+    fn copy_tree(
+        &mut self,
+        root: &str,
+        memo: &mut HashMap<String, String>,
+        written: &mut Vec<usize>,
+    ) -> Option<String> {
         if let Some(n) = memo.get(root) {
             return Some(n.clone());
         }
@@ -305,8 +370,15 @@ impl<'d> EmbedWriter<'d> {
         memo.insert(root.to_string(), name.clone());
         let mut todo = vec![root.to_string()];
         while let Some(orig) = todo.pop() {
-            let (Some(info), Some(bytes)) = (self.manifest.parts.get(&orig).cloned(), self.passthrough.get(&orig)) else { continue };
-            let Some(new) = memo.get(&orig).cloned() else { continue };
+            let (Some(info), Some(bytes)) = (
+                self.manifest.parts.get(&orig).cloned(),
+                self.passthrough.get(&orig),
+            ) else {
+                continue;
+            };
+            let Some(new) = memo.get(&orig).cloned() else {
+                continue;
+            };
             let mut rels = PartRels::default();
             for r in &info.rels {
                 if r.external {
@@ -326,8 +398,16 @@ impl<'d> EmbedWriter<'d> {
                 };
                 rels.add_with_id(&r.id, &r.kind, &relative(&new, &target), false);
             }
-            let ct = if info.content_type.is_empty() { "application/octet-stream".to_string() } else { info.content_type };
-            let bytes = self.scrubbed.get(&orig).cloned().unwrap_or_else(|| bytes.to_vec());
+            let ct = if info.content_type.is_empty() {
+                "application/octet-stream".to_string()
+            } else {
+                info.content_type
+            };
+            let bytes = self
+                .scrubbed
+                .get(&orig)
+                .cloned()
+                .unwrap_or_else(|| bytes.to_vec());
             written.push(self.parts.len());
             self.parts.push((new, bytes, ct, rels));
         }
@@ -340,13 +420,24 @@ impl super::Writer<'_> {
     /// story part's) and the parts it needs queued for writing. `resize`, for an OLE object, writes
     /// the object's current size and position into its own markup (a chart or diagram's frame is
     /// written by the caller). `None` when it can't be written back (its parts are gone).
-    pub(super) fn embedded_xml(&mut self, src: &Embedded, rels: &mut PartRels, resize: Option<(f32, f32, &Float, &str)>) -> Option<String> {
-        self.embedded_tree(src, rels, resize).map(|root| root.to_xml())
+    pub(super) fn embedded_xml(
+        &mut self,
+        src: &Embedded,
+        rels: &mut PartRels,
+        resize: Option<(f32, f32, &Float, &str)>,
+    ) -> Option<String> {
+        self.embedded_tree(src, rels, resize)
+            .map(|root| root.to_xml())
     }
 
     /// The same bounded preservation operation, retaining the parsed tree for a caller that
     /// must rebuild an ink AlternateContent drawing frame without reparsing unbound prefixes.
-    pub(super) fn embedded_tree(&mut self, src: &Embedded, rels: &mut PartRels, resize: Option<(f32, f32, &Float, &str)>) -> Option<El> {
+    pub(super) fn embedded_tree(
+        &mut self,
+        src: &Embedded,
+        rels: &mut PartRels,
+        resize: Option<(f32, f32, &Float, &str)>,
+    ) -> Option<El> {
         let Some(left) = self.embeds.markup_bytes.checked_sub(src.xml.len() as u64) else {
             log::warn!("docx: too much embedded-object markup; the rest is left out");
             return None;
@@ -356,27 +447,46 @@ impl super::Writer<'_> {
         let mut used = Vec::new();
         rel_attr_values(&root, &mut used, 0);
         // Every relationship the markup uses must be writable, or the object would be broken.
-        let writable = |id: &String| src.refs.iter().any(|r| r.id == *id && (r.external || self.embeds.available(&r.target)));
+        let writable = |id: &String| {
+            src.refs
+                .iter()
+                .any(|r| r.id == *id && (r.external || self.embeds.available(&r.target)))
+        };
         if !used.iter().all(writable) {
             log::warn!("docx: an embedded object's parts are missing; it is left out");
             return None;
         }
-        let roots: Vec<&str> = src.refs.iter().filter(|r| !r.external).map(|r| r.target.as_str()).collect();
+        let roots: Vec<&str> = src
+            .refs
+            .iter()
+            .filter(|r| !r.external)
+            .map(|r| r.target.as_str())
+            .collect();
         // Written before (a copy of this object): give this one its own parts while the budget lasts.
         let again = roots.iter().any(|r| self.embeds.first.contains_key(*r));
-        let cost = if again { self.embeds.tree_cost(&roots) } else { 0 };
+        let cost = if again {
+            self.embeds.tree_cost(&roots)
+        } else {
+            0
+        };
         let fresh = again && cost <= self.embeds.copy_bytes;
         if fresh {
             self.embeds.copy_bytes -= cost;
         }
-        let mut memo = if fresh { HashMap::new() } else { std::mem::take(&mut self.embeds.first) };
+        let mut memo = if fresh {
+            HashMap::new()
+        } else {
+            std::mem::take(&mut self.embeds.first)
+        };
         let mut written = Vec::new();
         let mut ids: HashMap<String, String> = HashMap::new();
         for r in &src.refs {
             let new_id = if r.external {
                 Some(rels.add(&r.kind, &r.target, true))
             } else {
-                self.embeds.copy_tree(&r.target, &mut memo, &mut written).map(|name| rels.add(&r.kind, &relative(STORY_PART, &name), false))
+                self.embeds
+                    .copy_tree(&r.target, &mut memo, &mut written)
+                    .map(|name| rels.add(&r.kind, &relative(STORY_PART, &name), false))
             };
             if let Some(id) = new_id {
                 ids.insert(r.id.clone(), id);
@@ -407,37 +517,93 @@ impl super::Writer<'_> {
     /// The `a:graphic` of a SmartArt graphic written from its model, laid out `w` × `h` points:
     /// new diagram parts (`word/diagrams/{data,layout,quickStyle,colors,drawing}N.xml`) related
     /// from the story part through `rels`.
-    pub(super) fn smart_art_graphic(&mut self, spec: &ew_doc::smart_art::SmartArtSpec, w: f32, h: f32, rels: &mut PartRels) -> String {
+    pub(super) fn smart_art_graphic(
+        &mut self,
+        spec: &ew_doc::smart_art::SmartArtSpec,
+        w: f32,
+        h: f32,
+        rels: &mut PartRels,
+    ) -> String {
         use crate::package::rt;
         use crate::smart_art as sa;
         let names = self.embeds.fresh_set(
-            &["word/diagrams/data", "word/diagrams/layout", "word/diagrams/quickStyle", "word/diagrams/colors", "word/diagrams/drawing"],
+            &[
+                "word/diagrams/data",
+                "word/diagrams/layout",
+                "word/diagrams/quickStyle",
+                "word/diagrams/colors",
+                "word/diagrams/drawing",
+            ],
             ".xml",
         );
-        let [data, layout, style, colors, drawing] = names.as_slice() else { return String::new() };
+        let [data, layout, style, colors, drawing] = names.as_slice() else {
+            return String::new();
+        };
         // The drawing first: the data part names it by the story part's relationship id.
         let drawing_id = rels.add(rt::DIAGRAM_DRAWING, &relative(STORY_PART, drawing), false);
         let parts = [
-            (data, sa::data_xml(spec, &drawing_id), sa::DATA_CT, rt::DIAGRAM_DATA),
-            (layout, sa::layout_xml(spec.layout), sa::LAYOUT_CT, rt::DIAGRAM_LAYOUT),
-            (style, sa::quick_style_xml(), sa::STYLE_CT, rt::DIAGRAM_QUICK_STYLE),
-            (colors, sa::colors_xml(spec.colors), sa::COLORS_CT, rt::DIAGRAM_COLORS),
-            (drawing, sa::drawing_xml(spec, w, h), sa::DRAWING_CT, rt::DIAGRAM_DRAWING),
+            (
+                data,
+                sa::data_xml(spec, &drawing_id),
+                sa::DATA_CT,
+                rt::DIAGRAM_DATA,
+            ),
+            (
+                layout,
+                sa::layout_xml(spec.layout),
+                sa::LAYOUT_CT,
+                rt::DIAGRAM_LAYOUT,
+            ),
+            (
+                style,
+                sa::quick_style_xml(),
+                sa::STYLE_CT,
+                rt::DIAGRAM_QUICK_STYLE,
+            ),
+            (
+                colors,
+                sa::colors_xml(spec.colors),
+                sa::COLORS_CT,
+                rt::DIAGRAM_COLORS,
+            ),
+            (
+                drawing,
+                sa::drawing_xml(spec, w, h),
+                sa::DRAWING_CT,
+                rt::DIAGRAM_DRAWING,
+            ),
         ];
         let mut ids = Vec::new();
         for (name, xml, ct, kind) in parts {
-            self.embeds.parts.push((name.clone(), xml.into_bytes(), ct.to_string(), PartRels::default()));
+            self.embeds.parts.push((
+                name.clone(),
+                xml.into_bytes(),
+                ct.to_string(),
+                PartRels::default(),
+            ));
             ids.push(rels.add(kind, &relative(STORY_PART, name), false));
         }
         let id = |i: usize| ids.get(i).cloned().unwrap_or_default();
         let mut x = xml::W::default();
-        x.open("a:graphic", &[("xmlns:a", "http://schemas.openxmlformats.org/drawingml/2006/main")]);
+        x.open(
+            "a:graphic",
+            &[(
+                "xmlns:a",
+                "http://schemas.openxmlformats.org/drawingml/2006/main",
+            )],
+        );
         x.open("a:graphicData", &[("uri", sa::DIAGRAM_URI)]);
         x.empty(
             "dgm:relIds",
             &[
-                ("xmlns:dgm", "http://schemas.openxmlformats.org/drawingml/2006/diagram"),
-                ("xmlns:r", "http://schemas.openxmlformats.org/officeDocument/2006/relationships"),
+                (
+                    "xmlns:dgm",
+                    "http://schemas.openxmlformats.org/drawingml/2006/diagram",
+                ),
+                (
+                    "xmlns:r",
+                    "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+                ),
                 ("r:dm", &id(0)),
                 ("r:lo", &id(1)),
                 ("r:qs", &id(2)),
@@ -451,24 +617,51 @@ impl super::Writer<'_> {
 
     /// The `a:graphic` of a chart written from its model: a new chart part (`word/charts/chartN.xml`)
     /// related from the story part through `rels`.
-    pub(super) fn chart_graphic(&mut self, spec: &ew_doc::chart::ChartSpec, rels: &mut PartRels) -> String {
+    pub(super) fn chart_graphic(
+        &mut self,
+        spec: &ew_doc::chart::ChartSpec,
+        rels: &mut PartRels,
+    ) -> String {
         let name = self.embeds.fresh("word/charts/chart", ".xml");
         let (xml, cut) = crate::chart_spec::chart_part(spec);
         if cut && !self.embeds.chart_cut {
             self.embeds.chart_cut = true;
-            log::warn!("docx: a chart has more series or points than a chart part holds; the rest are left out of the file");
+            log::warn!(
+                "docx: a chart has more series or points than a chart part holds; the rest are left out of the file"
+            );
         }
         let bytes = xml.into_bytes();
-        self.embeds.parts.push((name.clone(), bytes, crate::chart_spec::CHART_CT.to_string(), PartRels::default()));
-        let id = rels.add(crate::package::rt::CHART, &relative(STORY_PART, &name), false);
+        self.embeds.parts.push((
+            name.clone(),
+            bytes,
+            crate::chart_spec::CHART_CT.to_string(),
+            PartRels::default(),
+        ));
+        let id = rels.add(
+            crate::package::rt::CHART,
+            &relative(STORY_PART, &name),
+            false,
+        );
         let mut w = xml::W::default();
-        w.open("a:graphic", &[("xmlns:a", "http://schemas.openxmlformats.org/drawingml/2006/main")]);
+        w.open(
+            "a:graphic",
+            &[(
+                "xmlns:a",
+                "http://schemas.openxmlformats.org/drawingml/2006/main",
+            )],
+        );
         w.open("a:graphicData", &[("uri", crate::chart_spec::CHART_URI)]);
         w.empty(
             "c:chart",
             &[
-                ("xmlns:c", "http://schemas.openxmlformats.org/drawingml/2006/chart"),
-                ("xmlns:r", "http://schemas.openxmlformats.org/officeDocument/2006/relationships"),
+                (
+                    "xmlns:c",
+                    "http://schemas.openxmlformats.org/drawingml/2006/chart",
+                ),
+                (
+                    "xmlns:r",
+                    "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+                ),
                 ("r:id", &id),
             ],
         );
@@ -480,7 +673,15 @@ impl super::Writer<'_> {
     /// Write an OLE object's size (and position, when floating), rotation and flips into its VML
     /// shape and DrawingML picture, with the effect extent covering the rotated bounds as for
     /// other drawings, its alt text into both, and give its drawing a fresh `wp:docPr` id.
-    fn resize_object(&mut self, e: &mut El, w: f32, h: f32, float: &Float, alt: &str, depth: usize) {
+    fn resize_object(
+        &mut self,
+        e: &mut El,
+        w: f32,
+        h: f32,
+        float: &Float,
+        alt: &str,
+        depth: usize,
+    ) {
         if depth > MAX_DEPTH {
             return;
         }
@@ -493,9 +694,22 @@ impl super::Writer<'_> {
             }
             "wp:extent" => set_size_attrs(e, w, h),
             // A turned object needs an effect extent (filled in below) right after its extent.
-            "wp:inline" | "wp:anchor" if !e.els().any(|c| c.name == "wp:effectExtent") && float.spin().deg != 0.0 => {
-                if let Some(at) = e.kids.iter().position(|k| matches!(k, xml::Node::El(c) if c.name == "wp:extent")) {
-                    e.kids.insert(at + 1, xml::Node::El(El { name: "wp:effectExtent".to_string(), attrs: Vec::new(), kids: Vec::new() }));
+            "wp:inline" | "wp:anchor"
+                if !e.els().any(|c| c.name == "wp:effectExtent") && float.spin().deg != 0.0 =>
+            {
+                if let Some(at) = e
+                    .kids
+                    .iter()
+                    .position(|k| matches!(k, xml::Node::El(c) if c.name == "wp:extent"))
+                {
+                    e.kids.insert(
+                        at + 1,
+                        xml::Node::El(El {
+                            name: "wp:effectExtent".to_string(),
+                            attrs: Vec::new(),
+                            kids: Vec::new(),
+                        }),
+                    );
                 }
             }
             "wp:effectExtent" => {
@@ -503,14 +717,16 @@ impl super::Writer<'_> {
                 let (px, py) = float.spin_pad(w, h);
                 let [el, et, er, eb] = float.effect_extent();
                 let ext = [el + px, et + py, er + px, eb + py].map(emu);
-                e.attrs.retain(|(k, _)| !matches!(k.as_str(), "l" | "t" | "r" | "b"));
+                e.attrs
+                    .retain(|(k, _)| !matches!(k.as_str(), "l" | "t" | "r" | "b"));
                 for (k, v) in ["l", "t", "r", "b"].into_iter().zip(ext) {
                     e.attrs.push((k.to_string(), v));
                 }
             }
             // The picture's own frame (`pic:spPr`): its size and the object's rotation and flips.
             "a:xfrm" => {
-                e.attrs.retain(|(k, _)| !matches!(k.as_str(), "rot" | "flipH" | "flipV"));
+                e.attrs
+                    .retain(|(k, _)| !matches!(k.as_str(), "rot" | "flipH" | "flipV"));
                 for (k, v) in super::story::spin_attrs(float.spin()) {
                     e.attrs.push((k.to_string(), v));
                 }
@@ -541,16 +757,29 @@ impl super::Writer<'_> {
 
     /// Ink's own transform need not fill its outer drawing frame. Scale its original offsets
     /// and extents proportionally; an unrelated edit must not stretch the preserved strokes.
-    pub(super) fn ink_transform(e: &mut El, from: (f32, f32), to: (f32, f32), float: &Float, depth: usize) {
+    pub(super) fn ink_transform(
+        e: &mut El,
+        from: (f32, f32),
+        to: (f32, f32),
+        float: &Float,
+        depth: usize,
+    ) {
         if depth > MAX_DEPTH {
             return;
         }
         if e.name == "w14:xfrm" {
-            e.attrs.retain(|(k, _)| !matches!(k.as_str(), "rot" | "flipH" | "flipV"));
+            e.attrs
+                .retain(|(k, _)| !matches!(k.as_str(), "rot" | "flipH" | "flipV"));
             for (k, v) in super::story::spin_attrs(float.spin()) {
                 e.attrs.push((k.to_string(), v));
             }
-            let scale = |old: f32, new: f32| if old.is_finite() && old > 0.0 && new.is_finite() { (new.max(0.0) / old) as f64 } else { 1.0 };
+            let scale = |old: f32, new: f32| {
+                if old.is_finite() && old > 0.0 && new.is_finite() {
+                    (new.max(0.0) / old) as f64
+                } else {
+                    1.0
+                }
+            };
             let (sx, sy) = (scale(from.0, to.0), scale(from.1, to.1));
             let max = MAX_LEN_PT as f64 * 12_700.0;
             for c in e.kids.iter_mut().filter_map(|k| match k {
@@ -595,17 +824,28 @@ impl super::Writer<'_> {
             return;
         }
         if matches!(e.name.as_str(), "w14:xfrm" | "a:xfrm") {
-            e.attrs.retain(|(k, _)| !matches!(k.as_str(), "rot" | "flipH" | "flipV"));
+            e.attrs
+                .retain(|(k, _)| !matches!(k.as_str(), "rot" | "flipH" | "flipV"));
             for (k, v) in super::story::spin_attrs(float.spin()) {
                 e.attrs.push((k.to_string(), v));
             }
             let [x, y, w, h] = frame.map(|v| v.clamp(-MAX_LEN_PT, MAX_LEN_PT));
-            e.kids.retain(|k| !matches!(k, xml::Node::El(c) if matches!(c.name.as_str(), "a:off" | "a:ext")));
+            e.kids.retain(
+                |k| !matches!(k, xml::Node::El(c) if matches!(c.name.as_str(), "a:off" | "a:ext")),
+            );
             let el = |name: &str, attrs: [(&str, String); 2]| {
-                xml::Node::El(El { name: name.to_string(), attrs: attrs.map(|(k, v)| (k.to_string(), v)).to_vec(), kids: Vec::new() })
+                xml::Node::El(El {
+                    name: name.to_string(),
+                    attrs: attrs.map(|(k, v)| (k.to_string(), v)).to_vec(),
+                    kids: Vec::new(),
+                })
             };
-            e.kids.insert(0, el("a:ext", [("cx", emu(w.max(0.0))), ("cy", emu(h.max(0.0)))]));
-            e.kids.insert(0, el("a:off", [("x", emu(x)), ("y", emu(y))]));
+            e.kids.insert(
+                0,
+                el("a:ext", [("cx", emu(w.max(0.0))), ("cy", emu(h.max(0.0)))]),
+            );
+            e.kids
+                .insert(0, el("a:off", [("x", emu(x)), ("y", emu(y))]));
             return;
         }
         for c in e.kids.iter_mut().filter_map(|k| match k {
@@ -709,10 +949,11 @@ fn scrub_private(bytes: &[u8], names: bool, dates: bool) -> Option<Vec<u8>> {
     const WML_STRICT: &[u8] = b"http://purl.oclc.org/ooxml/wordprocessingml/main";
     const W15: &[u8] = b"http://schemas.microsoft.com/office/word/2012/wordml";
     // UTF-16 (or other wide encodings) would pass through unread.
-    if bytes.contains(&0) || bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) {
+    if bytes.contains(&0) || bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]) {
         return None;
     }
-    let ns_is = |r: &ResolveResult, ns: &[u8]| matches!(r, ResolveResult::Bound(n) if n.as_ref() == ns);
+    let ns_is =
+        |r: &ResolveResult, ns: &[u8]| matches!(r, ResolveResult::Bound(n) if n.as_ref() == ns);
     let wml = |r: &ResolveResult| ns_is(r, WML) || ns_is(r, WML_STRICT);
     let mut r = NsReader::from_reader(bytes);
     r.config_mut().check_end_names = false;
@@ -725,7 +966,9 @@ fn scrub_private(bytes: &[u8], names: bool, dates: bool) -> Option<Vec<u8>> {
         let (in_wml, in_w15) = (wml(&res), ns_is(&res, W15));
         let ev = match ev {
             Event::Eof => break,
-            Event::Start(ref e) | Event::Empty(ref e) if names && in_w15 && e.local_name().as_ref() == b"presenceInfo" => {
+            Event::Start(ref e) | Event::Empty(ref e)
+                if names && in_w15 && e.local_name().as_ref() == b"presenceInfo" =>
+            {
                 if matches!(ev, Event::Start(_)) {
                     let end = e.name().as_ref().to_vec();
                     r.read_to_end_into(QName(&end), &mut skip).ok()?;
@@ -742,8 +985,12 @@ fn scrub_private(bytes: &[u8], names: bool, dates: bool) -> Option<Vec<u8>> {
                     // An unprefixed attribute of a WordprocessingML element is read as its own.
                     let wml_attr = wml(&ares) || (matches!(ares, ResolveResult::Unbound) && in_wml);
                     let value: Option<&[u8]> = match local.as_ref() {
-                        b"author" if names && (wml_attr || ns_is(&ares, W15)) => Some(super::ANONYMOUS_AUTHOR.as_bytes()),
-                        b"initials" if names && wml_attr => Some(super::ANONYMOUS_INITIALS.as_bytes()),
+                        b"author" if names && (wml_attr || ns_is(&ares, W15)) => {
+                            Some(super::ANONYMOUS_AUTHOR.as_bytes())
+                        }
+                        b"initials" if names && wml_attr => {
+                            Some(super::ANONYMOUS_INITIALS.as_bytes())
+                        }
                         b"date" if dates && wml_attr => None,
                         b"dateUtc" if dates => None,
                         _ => {
@@ -770,10 +1017,17 @@ fn scrub_private(bytes: &[u8], names: bool, dates: bool) -> Option<Vec<u8>> {
                         }
                     };
                     if let Some(v) = value {
-                        el.push_attribute(Attribute { key: a.key, value: Cow::Borrowed(v) });
+                        el.push_attribute(Attribute {
+                            key: a.key,
+                            value: Cow::Borrowed(v),
+                        });
                     }
                 }
-                if matches!(ev, Event::Start(_)) { Event::Start(el) } else { Event::Empty(el) }
+                if matches!(ev, Event::Start(_)) {
+                    Event::Start(el)
+                } else {
+                    Event::Empty(el)
+                }
             }
             ev => ev,
         };
@@ -788,14 +1042,21 @@ fn vml_style_with(style: &str, w: f32, h: f32, float: &Float) -> String {
     let absolute = style
         .split(';')
         .filter_map(|d| d.split_once(':'))
-        .any(|(k, v)| k.trim().eq_ignore_ascii_case("position") && v.trim().eq_ignore_ascii_case("absolute"));
+        .any(|(k, v)| {
+            k.trim().eq_ignore_ascii_case("position") && v.trim().eq_ignore_ascii_case("absolute")
+        });
     let mut out: Vec<String> = style
         .split(';')
         .filter(|d| {
-            let key = d.split_once(':').map_or("", |(k, _)| k).trim().to_ascii_lowercase();
+            let key = d
+                .split_once(':')
+                .map_or("", |(k, _)| k)
+                .trim()
+                .to_ascii_lowercase();
             !(d.trim().is_empty()
                 || matches!(key.as_str(), "width" | "height" | "rotation" | "flip")
-                || (absolute && matches!(key.as_str(), "left" | "top" | "margin-left" | "margin-top")))
+                || (absolute
+                    && matches!(key.as_str(), "left" | "top" | "margin-left" | "margin-top")))
         })
         .map(|d| d.trim().to_string())
         .collect();
@@ -810,7 +1071,11 @@ fn vml_style_with(style: &str, w: f32, h: f32, float: &Float) -> String {
     if spin.deg != 0.0 {
         out.push(format!("rotation:{}", pt(spin.deg)));
     }
-    let flip: Vec<&str> = [(spin.flip_h, "x"), (spin.flip_v, "y")].into_iter().filter(|(on, _)| *on).map(|(_, f)| f).collect();
+    let flip: Vec<&str> = [(spin.flip_h, "x"), (spin.flip_v, "y")]
+        .into_iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, f)| f)
+        .collect();
     if !flip.is_empty() {
         out.push(format!("flip:{}", flip.join(" ")));
     }
@@ -844,7 +1109,11 @@ fn valid_part_name(name: &str) -> String {
         }
         out.push(seg);
     }
-    if out.is_empty() { "word/embeddings/part.xml".to_string() } else { out.join("/") }
+    if out.is_empty() {
+        "word/embeddings/part.xml".to_string()
+    } else {
+        out.join("/")
+    }
 }
 
 #[cfg(test)]
@@ -863,43 +1132,93 @@ mod tests {
             let spec = ChartSpec {
                 kind: ChartType::Column,
                 categories: vec!["a".into(), "b".into()],
-                series: (0..series).map(|i| ChartSeries { name: format!("S{i}"), values: vec![Some(1.0); 2] }).collect(),
+                series: (0..series)
+                    .map(|i| ChartSeries {
+                        name: format!("S{i}"),
+                        values: vec![Some(1.0); 2],
+                    })
+                    .collect(),
                 title: None,
                 legend: None,
                 data_labels: false,
                 look: String::new(),
             };
-            let graphic = Graphic { kind: GraphicKind::Chart, w: 100.0, h: 100.0, chart: Some(Arc::new(spec)), ..Default::default() };
-            InlineObject::Graphic { w: 100.0, h: 100.0, alt: String::new(), float: Default::default(), graphic: Arc::new(graphic) }
+            let graphic = Graphic {
+                kind: GraphicKind::Chart,
+                w: 100.0,
+                h: 100.0,
+                chart: Some(Arc::new(spec)),
+                ..Default::default()
+            };
+            InlineObject::Graphic {
+                w: 100.0,
+                h: 100.0,
+                alt: String::new(),
+                float: Default::default(),
+                graphic: Arc::new(graphic),
+            }
         };
         let save = |charts: Vec<InlineObject>| {
             let mut doc = ew_doc::Document::new();
             for c in charts {
-                doc.insert_object(&Pos::body(0, 0), c, &CharProps::default()).unwrap();
+                doc.insert_object(&Pos::body(0, 0), c, &CharProps::default())
+                    .unwrap();
             }
             crate::test_log::warnings(|| crate::write(&doc).unwrap()).1
         };
         let cut = |w: &Vec<String>| w.iter().filter(|w| w.contains("chart")).count();
         let warned = save(vec![chart(MAX_SERIES + 1), chart(MAX_SERIES + 5), chart(2)]);
-        assert_eq!(cut(&warned), 1, "one warning for the save, not one per chart: {warned:?}");
+        assert_eq!(
+            cut(&warned),
+            1,
+            "one warning for the save, not one per chart: {warned:?}"
+        );
         let warned = save(vec![chart(3)]);
         assert_eq!(cut(&warned), 0, "nothing left out: {warned:?}");
     }
 
     #[test]
     fn data_part_drawing_ids_are_rewritten_once() {
-        let ids: HashMap<String, String> = [("rId9".to_string(), "rId2".to_string()), ("rId2".to_string(), "rId3".to_string())].into_iter().collect();
-        let out = patch_rel_ids(br#"<x relId="rId9"/><y relId="rId2"/><z relId="rId7"/><w relId="unterminated"#, &ids);
-        assert_eq!(String::from_utf8(out).unwrap(), r#"<x relId="rId2"/><y relId="rId3"/><z relId="rId7"/><w relId="unterminated"#);
+        let ids: HashMap<String, String> = [
+            ("rId9".to_string(), "rId2".to_string()),
+            ("rId2".to_string(), "rId3".to_string()),
+        ]
+        .into_iter()
+        .collect();
+        let out = patch_rel_ids(
+            br#"<x relId="rId9"/><y relId="rId2"/><z relId="rId7"/><w relId="unterminated"#,
+            &ids,
+        );
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            r#"<x relId="rId2"/><y relId="rId3"/><z relId="rId7"/><w relId="unterminated"#
+        );
     }
 
     #[test]
     fn vml_style_takes_the_new_size_and_offset() {
-        let inline = vml_style_with("width:100pt;height:50pt;mso-wrap-style:square", 120.5, 60.0, &Float::default());
+        let inline = vml_style_with(
+            "width:100pt;height:50pt;mso-wrap-style:square",
+            120.5,
+            60.0,
+            &Float::default(),
+        );
         assert_eq!(inline, "mso-wrap-style:square;width:120.5pt;height:60pt");
-        let float = Float { x: 10.0, y: 20.25, ..Float::default() };
-        let abs = vml_style_with("position:absolute;left:5pt;margin-left:3pt;top:1pt;width:1pt;height:1pt", 2.0, 3.0, &float);
-        assert_eq!(abs, "position:absolute;margin-left:10pt;margin-top:20.25pt;width:2pt;height:3pt");
+        let float = Float {
+            x: 10.0,
+            y: 20.25,
+            ..Float::default()
+        };
+        let abs = vml_style_with(
+            "position:absolute;left:5pt;margin-left:3pt;top:1pt;width:1pt;height:1pt",
+            2.0,
+            3.0,
+            &float,
+        );
+        assert_eq!(
+            abs,
+            "position:absolute;margin-left:10pt;margin-top:20.25pt;width:2pt;height:3pt"
+        );
         assert_eq!(pt(f32::NAN), "0");
     }
 
@@ -907,21 +1226,43 @@ mod tests {
     fn vml_style_takes_the_rotation_and_flips() {
         let mut float = Float::default();
         float.set_spin(ew_geom::Spin::new(-30.5, true, true));
-        let s = vml_style_with("width:1pt;rotation:10;flip:x;height:1pt;z-index:3", 2.0, 3.0, &float);
+        let s = vml_style_with(
+            "width:1pt;rotation:10;flip:x;height:1pt;z-index:3",
+            2.0,
+            3.0,
+            &float,
+        );
         assert_eq!(s, "z-index:3;width:2pt;height:3pt;rotation:329.5;flip:x y");
         // Unturned: no rotation or flip left behind.
-        assert_eq!(vml_style_with("rotation:90;flip:y;width:1pt", 2.0, 3.0, &Float::default()), "width:2pt;height:3pt");
+        assert_eq!(
+            vml_style_with("rotation:90;flip:y;width:1pt", 2.0, 3.0, &Float::default()),
+            "width:2pt;height:3pt"
+        );
     }
 
     #[test]
     fn kept_part_names_are_valid_opc_names() {
         let doc = ew_doc::Document::default();
         let mut w = EmbedWriter::new(&doc);
-        for orig in ["word/a\\b.bin", "word/..\\..\\x.bin", "word/a/../b%2Fc.bin", "word/a//./b%5Cc.bin", "word/a./b.bin", "word/a..."] {
+        for orig in [
+            "word/a\\b.bin",
+            "word/..\\..\\x.bin",
+            "word/a/../b%2Fc.bin",
+            "word/a//./b%5Cc.bin",
+            "word/a./b.bin",
+            "word/a...",
+        ] {
             let name = w.alloc(orig);
             assert!(!name.contains('\\'), "{name}");
-            assert!(!name.to_ascii_lowercase().contains("%2f") && !name.to_ascii_lowercase().contains("%5c"), "{name}");
-            assert!(name.split('/').all(|s| !s.is_empty() && !s.ends_with('.')), "{name}");
+            assert!(
+                !name.to_ascii_lowercase().contains("%2f")
+                    && !name.to_ascii_lowercase().contains("%5c"),
+                "{name}"
+            );
+            assert!(
+                name.split('/').all(|s| !s.is_empty() && !s.ends_with('.')),
+                "{name}"
+            );
         }
     }
 }

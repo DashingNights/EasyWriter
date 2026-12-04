@@ -56,7 +56,10 @@ pub(crate) struct Missing<E> {
 
 impl<E> Missing<E> {
     pub(crate) fn new(key: &'static str) -> Self {
-        Missing { key, error: PhantomData }
+        Missing {
+            key,
+            error: PhantomData,
+        }
     }
 }
 
@@ -97,7 +100,10 @@ where
     while let Some(k) = map.next_key::<String>()? {
         entries.push((k, map.next_value()?));
     }
-    let at = entries.iter().position(|(k, _)| k == tag).ok_or_else(|| de::Error::missing_field(tag))?;
+    let at = entries
+        .iter()
+        .position(|(k, _)| k == tag)
+        .ok_or_else(|| de::Error::missing_field(tag))?;
     let tagged = entries.remove(at);
     entries.insert(0, tagged);
     let d = serde::de::value::MapDeserializer::<'_, _, serde_json::Error>::new(entries.into_iter());

@@ -31,7 +31,16 @@ fn line(w: &mut W, o: &Outline) {
         w.open("a:extLst", &[]);
         w.open("a:ext", &[("uri", crate::SKETCH_URI)]);
         // `sd` seeds Word's hand-drawn wobble; any number draws.
-        w.open("ask:lineSketchStyleProps", &[("xmlns:ask", "http://schemas.microsoft.com/office/drawing/2018/sketchyshapes"), ("sd", "1219033472")]);
+        w.open(
+            "ask:lineSketchStyleProps",
+            &[
+                (
+                    "xmlns:ask",
+                    "http://schemas.microsoft.com/office/drawing/2018/sketchyshapes",
+                ),
+                ("sd", "1219033472"),
+            ],
+        );
         w.open("a:prstGeom", &[("prst", "rect")]);
         w.empty("a:avLst", &[]);
         w.close("a:prstGeom");
@@ -64,7 +73,10 @@ fn three_d(w: &mut W, fx: &ShapeEffects) {
     match angles {
         Some([lat, lon, rev]) => {
             w.open("a:camera", &attrs);
-            w.empty("a:rot", &[("lat", &deg(lat)), ("lon", &deg(lon)), ("rev", &deg(rev))]);
+            w.empty(
+                "a:rot",
+                &[("lat", &deg(lat)), ("lon", &deg(lon)), ("rev", &deg(rev))],
+            );
             w.close("a:camera");
         }
         None => w.empty("a:camera", &attrs),
@@ -73,7 +85,14 @@ fn three_d(w: &mut W, fx: &ShapeEffects) {
     w.close("a:scene3d");
     if let Some(b) = fx.bevel {
         w.open("a:sp3d", &[]);
-        w.empty("a:bevelT", &[("w", &emu(b.width)), ("h", &emu(b.height)), ("prst", b.kind.ooxml())]);
+        w.empty(
+            "a:bevelT",
+            &[
+                ("w", &emu(b.width)),
+                ("h", &emu(b.height)),
+                ("prst", b.kind.ooxml()),
+            ],
+        );
         w.close("a:sp3d");
     }
 }
@@ -86,7 +105,14 @@ pub(super) const HDPHOTO: &str = "http://schemas.microsoft.com/office/2007/relat
 /// (the relationship of the picture they were drawn from; the shown one when the file gave none), and the SVG picture
 /// `svg` the blip is the PNG copy of; EasyWriter's `copy` (the relationship of the picture Word showed over an HD Photo
 /// original, the settings Word drew into it and the byte length of the blip's own picture) after them.
-pub(super) fn blip(w: &mut W, attrs: &[(&str, &str)], a: &PictureAdjust, layer: Option<&str>, svg: Option<&str>, copy: Option<(&str, &PictureAdjust, &[u8])>) {
+pub(super) fn blip(
+    w: &mut W,
+    attrs: &[(&str, &str)],
+    a: &PictureAdjust,
+    layer: Option<&str>,
+    svg: Option<&str>,
+    copy: Option<(&str, &PictureAdjust, &[u8])>,
+) {
     let main = attrs.iter().find(|(k, _)| *k == "r:embed").map(|(_, v)| *v);
     let layer = layer.or(main).filter(|_| a.in_pixels());
     let live = a.lum.is_some() || a.recolor.is_some() || a.transparency > 0.0 || a.clear.is_some();
@@ -134,7 +160,13 @@ pub(super) fn blip(w: &mut W, attrs: &[(&str, &str)], a: &PictureAdjust, layer: 
         w.open("a:extLst", &[]);
         if let Some(l) = layer {
             w.open("a:ext", &[("uri", IMG_PROPS_URI)]);
-            w.open("a14:imgProps", &[("xmlns:a14", "http://schemas.microsoft.com/office/drawing/2010/main")]);
+            w.open(
+                "a14:imgProps",
+                &[(
+                    "xmlns:a14",
+                    "http://schemas.microsoft.com/office/drawing/2010/main",
+                )],
+            );
             w.open("a14:imgLayer", &[("r:embed", l)]);
             img_effects(w, a);
             w.close("a14:imgLayer");
@@ -143,13 +175,33 @@ pub(super) fn blip(w: &mut W, attrs: &[(&str, &str)], a: &PictureAdjust, layer: 
         }
         if let Some(s) = svg {
             w.open("a:ext", &[("uri", SVG_URI)]);
-            w.empty("asvg:svgBlip", &[("xmlns:asvg", "http://schemas.microsoft.com/office/drawing/2016/SVG/main"), ("r:embed", s)]);
+            w.empty(
+                "asvg:svgBlip",
+                &[
+                    (
+                        "xmlns:asvg",
+                        "http://schemas.microsoft.com/office/drawing/2016/SVG/main",
+                    ),
+                    ("r:embed", s),
+                ],
+            );
             w.close("a:ext");
         }
         if let (Some((rid, word, shown)), Some(_)) = (copy, layer) {
             w.open("a:ext", &[("uri", WORD_COPY_URI)]);
             let shown = shown_digest(shown);
-            w.open("ew:wordCopy", &[("xmlns:ew", EW_DRAWING_NS), ("xmlns:a14", "http://schemas.microsoft.com/office/drawing/2010/main"), ("r:embed", rid), ("sha256", &shown)]);
+            w.open(
+                "ew:wordCopy",
+                &[
+                    ("xmlns:ew", EW_DRAWING_NS),
+                    (
+                        "xmlns:a14",
+                        "http://schemas.microsoft.com/office/drawing/2010/main",
+                    ),
+                    ("r:embed", rid),
+                    ("sha256", &shown),
+                ],
+            );
             img_effects(w, word);
             w.close("ew:wordCopy");
             w.close("a:ext");
@@ -166,7 +218,11 @@ fn pct(v: f32) -> String {
 
 /// Empty element `name` with the shares in `vals` that are not zero, in thousandths of a percent.
 fn empty_with(w: &mut W, name: &str, vals: &[(&str, f32)]) {
-    let vals: Vec<(&str, String)> = vals.iter().filter(|(_, v)| *v != 0.0).map(|(k, v)| (*k, pct(*v))).collect();
+    let vals: Vec<(&str, String)> = vals
+        .iter()
+        .filter(|(_, v)| *v != 0.0)
+        .map(|(k, v)| (*k, pct(*v)))
+        .collect();
     let attrs: Vec<(&str, &str)> = vals.iter().map(|(k, v)| (*k, v.as_str())).collect();
     w.empty(name, &attrs);
 }
@@ -188,7 +244,10 @@ fn img_effects(w: &mut W, a: &PictureAdjust) {
     }
     if let Some(t) = a.temperature {
         open(w);
-        w.empty("a14:colorTemperature", &[("colorTemp", &n(t.round() as i64))]);
+        w.empty(
+            "a14:colorTemperature",
+            &[("colorTemp", &n(t.round() as i64))],
+        );
         w.close("a14:imgEffect");
     }
     if let Some(s) = a.saturation {
@@ -198,7 +257,11 @@ fn img_effects(w: &mut W, a: &PictureAdjust) {
     }
     if a.brightness != 0.0 || a.contrast != 0.0 {
         open(w);
-        empty_with(w, "a14:brightnessContrast", &[("bright", a.brightness), ("contrast", a.contrast)]);
+        empty_with(
+            w,
+            "a14:brightnessContrast",
+            &[("bright", a.brightness), ("contrast", a.contrast)],
+        );
         w.close("a14:imgEffect");
     }
 }

@@ -38,14 +38,22 @@ pub(super) fn run(wm: &Watermark, n: usize, page: &SectionProps) -> Option<Strin
             c => font.push(c),
         }
     }
-    let font = if font.trim().is_empty() { Watermark::default().font } else { font };
+    let font = if font.trim().is_empty() {
+        Watermark::default().font
+    } else {
+        font
+    };
     let rotation = if wm.diagonal { "rotation:315;" } else { "" };
     let style = format!(
         "position:absolute;margin-left:0;margin-top:0;width:{width:.1}pt;height:{height:.1}pt;{rotation}z-index:-251654144;\
          mso-position-horizontal:center;mso-position-horizontal-relative:margin;\
          mso-position-vertical:center;mso-position-vertical-relative:margin"
     );
-    let fill = if wm.semitransparent { r#"<v:fill opacity=".5"/>"# } else { "" };
+    let fill = if wm.semitransparent {
+        r#"<v:fill opacity=".5"/>"#
+    } else {
+        ""
+    };
     Some(format!(
         concat!(
             r#"<w:r>{rpr}<w:pict>"#,
@@ -68,7 +76,11 @@ pub(super) fn run(wm: &Watermark, n: usize, page: &SectionProps) -> Option<Strin
 
 /// EasyWriter engine-gaps-rest: the watermark run's properties: no proofing, and the text's language (the dialog's Language).
 fn rpr(wm: &Watermark) -> String {
-    let lang = wm.lang.as_deref().map(str::trim).filter(|l| !l.is_empty() && l.len() <= 85);
+    let lang = wm
+        .lang
+        .as_deref()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && l.len() <= 85);
     match lang {
         Some(l) => format!(r#"<w:rPr><w:noProof/><w:lang w:val="{}"/></w:rPr>"#, esc(l)),
         None => "<w:rPr><w:noProof/></w:rPr>".to_string(),
@@ -99,7 +111,11 @@ pub(super) fn picture_run(wm: &Watermark, n: usize, rid: &str) -> Option<String>
          mso-position-horizontal:center;mso-position-horizontal-relative:margin;\
          mso-position-vertical:center;mso-position-vertical-relative:margin"
     );
-    let washout = if p.washout { r#" gain="19661f" blacklevel="22938f""# } else { "" };
+    let washout = if p.washout {
+        r#" gain="19661f" blacklevel="22938f""#
+    } else {
+        ""
+    };
     Some(format!(
         r##"<w:r>{rpr}<w:pict>{st}<v:shape id="WordPictureWatermark{n}" type="#_x0000_t75" style="{style}" o:allowincell="f"><v:imagedata r:id="{rid}" o:title=""{washout}/></v:shape></w:pict></w:r>"##,
         rpr = rpr(wm),

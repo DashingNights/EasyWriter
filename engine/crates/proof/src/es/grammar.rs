@@ -10,8 +10,21 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::{Issue, IssueKind, ProofLang, words};
 
-fn issue(start: usize, end: usize, message: String, suggestions: Vec<String>, lang: ProofLang) -> Issue {
-    Issue { start, end, kind: IssueKind::Grammar, message, suggestions, lang }
+fn issue(
+    start: usize,
+    end: usize,
+    message: String,
+    suggestions: Vec<String>,
+    lang: ProofLang,
+) -> Issue {
+    Issue {
+        start,
+        end,
+        kind: IssueKind::Grammar,
+        message,
+        suggestions,
+        lang,
+    }
 }
 
 /// Grammar issues in a paragraph of Spanish text; `lang` is the variety (they explain the same in
@@ -28,13 +41,30 @@ pub fn check(text: &str, lang: ProofLang) -> Vec<Issue> {
 fn repeated_words(text: &str, ws: &[(usize, usize)], lang: ProofLang, v: &mut Vec<Issue>) {
     // Letters and the combining marks of a decomposed word (`tambie\u{301}n`); a composed and a
     // decomposed spelling of one word are the same word.
-    let letters = |w: &str| w.chars().all(|c| c.is_alphabetic() || unicode_normalization::char::is_combining_mark(c));
+    let letters = |w: &str| {
+        w.chars()
+            .all(|c| c.is_alphabetic() || unicode_normalization::char::is_combining_mark(c))
+    };
     let folded = |w: &str| w.nfc().collect::<String>().to_lowercase();
     for pair in ws.windows(2) {
         let [(a0, b0), (a1, b1)] = pair else { continue };
-        let (Some(w0), Some(w1), Some(gap)) = (text.get(*a0..*b0), text.get(*a1..*b1), text.get(*b0..*a1)) else { continue };
-        if !gap.is_empty() && gap.chars().all(char::is_whitespace) && letters(w0) && folded(w0) == folded(w1) {
-            v.push(issue(*a0, *b1, format!("Palabra repetida: «{w1}»"), vec![w0.to_string()], lang));
+        let (Some(w0), Some(w1), Some(gap)) =
+            (text.get(*a0..*b0), text.get(*a1..*b1), text.get(*b0..*a1))
+        else {
+            continue;
+        };
+        if !gap.is_empty()
+            && gap.chars().all(char::is_whitespace)
+            && letters(w0)
+            && folded(w0) == folded(w1)
+        {
+            v.push(issue(
+                *a0,
+                *b1,
+                format!("Palabra repetida: «{w1}»"),
+                vec![w0.to_string()],
+                lang,
+            ));
         }
     }
 }
@@ -43,9 +73,21 @@ fn spaces(text: &str, lang: ProofLang, v: &mut Vec<Issue>) {
     for (i, c) in text.char_indices() {
         // A space after an opening mark: `¿ Vienes?`.
         if matches!(c, '¿' | '¡')
-            && text.get(i + c.len_utf8()..).is_some_and(|r| r.starts_with(' ') && r.trim_start().chars().next().is_some_and(char::is_alphanumeric))
+            && text.get(i + c.len_utf8()..).is_some_and(|r| {
+                r.starts_with(' ')
+                    && r.trim_start()
+                        .chars()
+                        .next()
+                        .is_some_and(char::is_alphanumeric)
+            })
         {
-            v.push(issue(i, i + c.len_utf8() + 1, "Espacio después de un signo de apertura".into(), vec![c.to_string()], lang));
+            v.push(issue(
+                i,
+                i + c.len_utf8() + 1,
+                "Espacio después de un signo de apertura".into(),
+                vec![c.to_string()],
+                lang,
+            ));
             continue;
         }
         if c != ' ' {
@@ -57,7 +99,10 @@ fn spaces(text: &str, lang: ProofLang, v: &mut Vec<Issue>) {
         let after = it.next();
         // A ratio/score keeps the spaces in digit-space-colon-space-digit.
         let ratio = p == ':'
-            && text.get(..i).and_then(|before| before.chars().next_back()).is_some_and(|c| c.is_ascii_digit())
+            && text
+                .get(..i)
+                .and_then(|before| before.chars().next_back())
+                .is_some_and(|c| c.is_ascii_digit())
             && after == Some(' ')
             && it.next().is_some_and(|c| c.is_ascii_digit());
         let flag = !ratio
@@ -68,18 +113,32 @@ fn spaces(text: &str, lang: ProofLang, v: &mut Vec<Issue>) {
                 // ` ...` is an ellipsis, ` .5` a number.
                 '.' => !matches!(after, Some('.')) && !after.is_some_and(|a| a.is_ascii_digit()),
                 // ` :)`, ` :-)`, ` :D` and similar are emoticons; ` ?!` is still a stray space.
-                ':' | '!' | '?' => after.is_none_or(|a| a.is_whitespace() || matches!(a, '"' | '”' | '’' | '»' | '!' | '?')),
+                ':' | '!' | '?' => after.is_none_or(|a| {
+                    a.is_whitespace() || matches!(a, '"' | '”' | '’' | '»' | '!' | '?')
+                }),
                 _ => false,
             };
         if flag {
-            v.push(issue(i, i + 1 + p.len_utf8(), "Espacio antes de un signo de puntuación".into(), vec![p.to_string()], lang));
+            v.push(issue(
+                i,
+                i + 1 + p.len_utf8(),
+                "Espacio antes de un signo de puntuación".into(),
+                vec![p.to_string()],
+                lang,
+            ));
         }
     }
     for (i, _) in text.match_indices("  ") {
         if i > 0 && text.get(..i).is_some_and(|t| t.ends_with(' ')) {
             continue;
         }
-        v.push(issue(i, i + 2, "Espacio doble".into(), vec![" ".into()], lang));
+        v.push(issue(
+            i,
+            i + 2,
+            "Espacio doble".into(),
+            vec![" ".into()],
+            lang,
+        ));
     }
 }
 
@@ -92,14 +151,35 @@ fn ends_clause(text: &str, addresses: &[(usize, usize)], j: usize, b: char) -> b
     if let Some((_, end)) = address_at(addresses, j) {
         return matches!(b, '?' | '!' | '.') && end == after;
     }
-    let inside_word = matches!(b, '.' | ':' | ';') && text.get(after..).and_then(|r| r.chars().next()).is_some_and(char::is_alphanumeric);
-    !inside_word && matches!(b, '.' | '?' | '!' | '…' | ':' | ';' | '\n' | '\r' | '\t' | '«' | '“' | '"' | '(' | '[' | '—')
+    let inside_word = matches!(b, '.' | ':' | ';')
+        && text
+            .get(after..)
+            .and_then(|r| r.chars().next())
+            .is_some_and(char::is_alphanumeric);
+    !inside_word
+        && matches!(
+            b,
+            '.' | '?'
+                | '!'
+                | '…'
+                | ':'
+                | ';'
+                | '\n'
+                | '\r'
+                | '\t'
+                | '«'
+                | '“'
+                | '"'
+                | '('
+                | '['
+                | '—'
+        )
 }
 
 /// The one of the `addresses` ([`address_ranges`]) that byte `j` is inside, if any. The ranges come
 /// in text order and never overlap, so this is a binary search, O(log m) for m addresses: a paragraph
-/// of thousands of addresses costs O(n log m) when every character before a question mark asks
-/// (#3562 review), not the O(n m) of a scan per character.
+/// of thousands of addresses costs O(n log m) when every character before a question mark asks,
+/// not the O(n m) of a scan per character.
 fn address_at(addresses: &[(usize, usize)], j: usize) -> Option<(usize, usize)> {
     let after_start = addresses.partition_point(|&(s, _)| s <= j);
     let (s, e) = *addresses.get(after_start.checked_sub(1)?)?;
@@ -112,7 +192,10 @@ fn address_ranges(text: &str) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     let mut start = None;
     // A final space ends the last token.
-    for (i, c) in text.char_indices().chain(std::iter::once((text.len(), ' '))) {
+    for (i, c) in text
+        .char_indices()
+        .chain(std::iter::once((text.len(), ' ')))
+    {
         if !c.is_whitespace() {
             start = start.or(Some(i));
         } else if let Some(s) = start.take()
@@ -164,16 +247,29 @@ fn opening_marks(text: &str, lang: ProofLang, v: &mut Vec<Issue>) {
             open -= 1;
             continue;
         }
-        let from = before.char_indices().rev().find(|&(j, b)| matches!(b, '¿' | '¡') || ends_clause(text, &addresses, j, b));
+        let from = before
+            .char_indices()
+            .rev()
+            .find(|&(j, b)| matches!(b, '¿' | '¡') || ends_clause(text, &addresses, j, b));
         let start = from.map_or(0, |(j, b)| j + b.len_utf8());
-        let Some(sentence) = text.get(start..i) else { continue };
+        let Some(sentence) = text.get(start..i) else {
+            continue;
+        };
         let lead = sentence.len() - sentence.trim_start().len();
         let start = start + lead;
-        let Some(sentence) = text.get(start..i + 1) else { continue };
+        let Some(sentence) = text.get(start..i + 1) else {
+            continue;
+        };
         if !sentence.chars().any(char::is_alphabetic) {
             continue;
         }
-        v.push(issue(start, i + 1, message.into(), vec![format!("{opener}{sentence}")], lang));
+        v.push(issue(
+            start,
+            i + 1,
+            message.into(),
+            vec![format!("{opener}{sentence}")],
+            lang,
+        ));
     }
 }
 
@@ -182,7 +278,10 @@ mod tests {
     use super::*;
 
     fn messages(text: &str) -> Vec<(String, String)> {
-        check(text, ProofLang::Es).into_iter().map(|i| (text[i.start..i.end].to_string(), i.message)).collect()
+        check(text, ProofLang::Es)
+            .into_iter()
+            .map(|i| (text[i.start..i.end].to_string(), i.message))
+            .collect()
     }
 
     /// The missing-opening-mark issues of `text`: the flagged text and the suggestions offered.
@@ -201,19 +300,54 @@ mod tests {
         assert_eq!(issues.len(), 3, "{issues:?}");
         assert_eq!(issues[0].message, "Palabra repetida: «es»");
         assert_eq!(issues[0].suggestions, ["Es"]);
-        assert!(issues.iter().any(|i| i.message == "Espacio antes de un signo de puntuación" && &text[i.start..i.end] == " ,"));
+        assert!(
+            issues
+                .iter()
+                .any(|i| i.message == "Espacio antes de un signo de puntuación"
+                    && &text[i.start..i.end] == " ,")
+        );
         assert!(issues.iter().any(|i| i.message == "Espacio doble"));
-        assert!(issues.iter().all(|i| i.lang == ProofLang::EsMx && i.kind == IssueKind::Grammar));
-        for text in ["La casa. Es grande", "Sr. García", "No, no lo sé", "Hola :) número .5 y puntos ...", "3 : 1", "teórico-práctico"] {
-            assert!(check(text, ProofLang::Es).is_empty(), "{text}: {:?}", check(text, ProofLang::Es));
+        assert!(
+            issues
+                .iter()
+                .all(|i| i.lang == ProofLang::EsMx && i.kind == IssueKind::Grammar)
+        );
+        for text in [
+            "La casa. Es grande",
+            "Sr. García",
+            "No, no lo sé",
+            "Hola :) número .5 y puntos ...",
+            "3 : 1",
+            "teórico-práctico",
+        ] {
+            assert!(
+                check(text, ProofLang::Es).is_empty(),
+                "{text}: {:?}",
+                check(text, ProofLang::Es)
+            );
         }
     }
 
     #[test]
     fn questions_and_exclamations_need_their_opening_mark() {
-        assert_eq!(messages("Vienes mañana?"), [("Vienes mañana?".into(), "Falta el signo de interrogación de apertura (¿)".into())]);
-        assert_eq!(check("Vienes mañana?", ProofLang::Es)[0].suggestions, ["¿Vienes mañana?"]);
-        assert_eq!(messages("Llegó. Qué bien!"), [("Qué bien!".into(), "Falta el signo de exclamación de apertura (¡)".into())]);
+        assert_eq!(
+            messages("Vienes mañana?"),
+            [(
+                "Vienes mañana?".into(),
+                "Falta el signo de interrogación de apertura (¿)".into()
+            )]
+        );
+        assert_eq!(
+            check("Vienes mañana?", ProofLang::Es)[0].suggestions,
+            ["¿Vienes mañana?"]
+        );
+        assert_eq!(
+            messages("Llegó. Qué bien!"),
+            [(
+                "Qué bien!".into(),
+                "Falta el signo de exclamación de apertura (¡)".into()
+            )]
+        );
         assert_eq!(messages("Le preguntó: vienes?")[0].0, "vienes?");
         assert_eq!(messages("Dijo «vienes?»")[0].0, "vienes?");
         assert_eq!(messages("Hola!!!").len(), 1);
@@ -232,7 +366,11 @@ mod tests {
             "",
             "?",
         ] {
-            assert!(messages(text).iter().all(|(_, m)| !m.starts_with("Falta")), "{text}: {:?}", messages(text));
+            assert!(
+                messages(text).iter().all(|(_, m)| !m.starts_with("Falta")),
+                "{text}: {:?}",
+                messages(text)
+            );
         }
     }
 
@@ -252,12 +390,31 @@ mod tests {
         }
         assert_eq!(
             missing("Mirá https://example.com/ y decime si vienes?"),
-            [("Mirá https://example.com/ y decime si vienes?".to_string(), vec!["¿Mirá https://example.com/ y decime si vienes?".to_string()])]
+            [(
+                "Mirá https://example.com/ y decime si vienes?".to_string(),
+                vec!["¿Mirá https://example.com/ y decime si vienes?".to_string()]
+            )]
         );
-        assert_eq!(missing("Mirá example.com y decime si vienes?")[0].0, "Mirá example.com y decime si vienes?");
-        assert_eq!(missing("Son las 10:30, vienes?")[0].0, "Son las 10:30, vienes?");
-        assert_eq!(missing("Ver https://example.com/? Vienes mañana?"), [("Vienes mañana?".to_string(), vec!["¿Vienes mañana?".to_string()])]);
-        assert_eq!(missing("Llegó. Vienes?")[0].0, "Vienes?", "a full stop before a space still ends a sentence");
+        assert_eq!(
+            missing("Mirá example.com y decime si vienes?")[0].0,
+            "Mirá example.com y decime si vienes?"
+        );
+        assert_eq!(
+            missing("Son las 10:30, vienes?")[0].0,
+            "Son las 10:30, vienes?"
+        );
+        assert_eq!(
+            missing("Ver https://example.com/? Vienes mañana?"),
+            [(
+                "Vienes mañana?".to_string(),
+                vec!["¿Vienes mañana?".to_string()]
+            )]
+        );
+        assert_eq!(
+            missing("Llegó. Vienes?")[0].0,
+            "Vienes?",
+            "a full stop before a space still ends a sentence"
+        );
     }
 
     /// Maintainer review on #3562: a correctly opened question or exclamation is never flagged,
@@ -308,14 +465,30 @@ mod tests {
             ("Le preguntó: vienes?", "vienes?", "¿vienes?"),
             ("Dijo «vienes?»", "vienes?", "¿vienes?"),
             ("Qué bien!", "Qué bien!", "¡Qué bien!"),
-            ("¿Vienes? No sé qué hacer?", "No sé qué hacer?", "¿No sé qué hacer?"),
-            ("¿Viene el Sr. García? Llegó tarde!", "Llegó tarde!", "¡Llegó tarde!"),
+            (
+                "¿Vienes? No sé qué hacer?",
+                "No sé qué hacer?",
+                "¿No sé qué hacer?",
+            ),
+            (
+                "¿Viene el Sr. García? Llegó tarde!",
+                "Llegó tarde!",
+                "¡Llegó tarde!",
+            ),
             ("¡¡Hola!! Qué bien!", "Qué bien!", "¡Qué bien!"),
-            ("¿Qué?! No sé qué decir!", "No sé qué decir!", "¡No sé qué decir!"),
+            (
+                "¿Qué?! No sé qué decir!",
+                "No sé qué decir!",
+                "¡No sé qué decir!",
+            ),
         ] {
             let found = missing(text);
             assert_eq!(found.len(), 1, "{text:?}: {found:?}");
-            assert_eq!((found[0].0.as_str(), found[0].1.first().map(String::as_str)), (flagged, Some(offered)), "{text:?}");
+            assert_eq!(
+                (found[0].0.as_str(), found[0].1.first().map(String::as_str)),
+                (flagged, Some(offered)),
+                "{text:?}"
+            );
         }
     }
 
@@ -324,10 +497,21 @@ mod tests {
         let ranges = [(2, 5), (7, 8), (10, 20)];
         let inside = |j| address_at(&ranges, j);
         assert_eq!([0, 1].map(inside), [None, None], "before the first");
-        assert_eq!([2, 3, 4].map(inside), [Some((2, 5)); 3], "the start is inside, the end is not");
+        assert_eq!(
+            [2, 3, 4].map(inside),
+            [Some((2, 5)); 3],
+            "the start is inside, the end is not"
+        );
         assert_eq!([5, 6].map(inside), [None, None], "between ranges");
-        assert_eq!([7, 10, 19].map(inside), [Some((7, 8)), Some((10, 20)), Some((10, 20))]);
-        assert_eq!([8, 9, 20, 99].map(inside), [None; 4], "after a range, and after the last");
+        assert_eq!(
+            [7, 10, 19].map(inside),
+            [Some((7, 8)), Some((10, 20)), Some((10, 20))]
+        );
+        assert_eq!(
+            [8, 9, 20, 99].map(inside),
+            [None; 4],
+            "after a range, and after the last"
+        );
         assert_eq!(address_at(&[], 3), None);
     }
 
@@ -338,9 +522,11 @@ mod tests {
     /// since a clock bound (75 ms) failed while another build kept the machine busy.
     #[test]
     fn many_addresses_before_a_question_are_checked_quickly() {
-        for (unit, ending, whole_paragraph) in
-            [("https://x/ ", "Vienes?", true), ("https://x/? ", "Vienes?", false), ("www.x.com ", "Qué bien!", true)]
-        {
+        for (unit, ending, whole_paragraph) in [
+            ("https://x/ ", "Vienes?", true),
+            ("https://x/? ", "Vienes?", false),
+            ("www.x.com ", "Qué bien!", true),
+        ] {
             // As many as fit in about 99 KB: 9,000 of the first, as in the review.
             let text_of = |n: usize| format!("{}{ending}", unit.repeat(n / unit.len()));
             let (small, text) = (text_of(99_000 / 8), text_of(99_000));
@@ -354,14 +540,28 @@ mod tests {
                     check(&text, ProofLang::Es);
                 },
             );
-            assert!(ratio < 24.0, "{unit:?}: 8x the text took {ratio:.1}x the time ({t1:.4} s → {t8:.4} s): not linear");
+            assert!(
+                ratio < 24.0,
+                "{unit:?}: 8x the text took {ratio:.1}x the time ({t1:.4} s → {t8:.4} s): not linear"
+            );
             let issues = check(&text, ProofLang::Es);
-            let missing: Vec<&Issue> = issues.iter().filter(|i| i.message.starts_with("Falta")).collect();
+            let missing: Vec<&Issue> = issues
+                .iter()
+                .filter(|i| i.message.starts_with("Falta"))
+                .collect();
             assert_eq!(missing.len(), 1, "{unit:?}: {missing:?}");
             // The mark's sentence is the whole paragraph when the addresses don't end with a mark
             // of their own, and only the last question when they do.
-            let want_start = if whole_paragraph { 0 } else { text.len() - ending.len() };
-            assert_eq!((missing[0].start, missing[0].end), (want_start, text.len()), "{unit:?}");
+            let want_start = if whole_paragraph {
+                0
+            } else {
+                text.len() - ending.len()
+            };
+            assert_eq!(
+                (missing[0].start, missing[0].end),
+                (want_start, text.len()),
+                "{unit:?}"
+            );
         }
     }
 
@@ -379,10 +579,16 @@ mod tests {
     fn a_space_after_an_opening_mark_is_flagged() {
         let text = "¿ Vienes? ¡ Hola!";
         let issues = check(text, ProofLang::EsUy);
-        let spaced: Vec<&str> =
-            issues.iter().filter(|i| i.message == "Espacio después de un signo de apertura").map(|i| &text[i.start..i.end]).collect();
+        let spaced: Vec<&str> = issues
+            .iter()
+            .filter(|i| i.message == "Espacio después de un signo de apertura")
+            .map(|i| &text[i.start..i.end])
+            .collect();
         assert_eq!(spaced, ["¿ ", "¡ "], "{issues:?}");
-        assert!(issues.iter().all(|i| !i.message.starts_with("Falta")), "{issues:?}");
+        assert!(
+            issues.iter().all(|i| !i.message.starts_with("Falta")),
+            "{issues:?}"
+        );
         assert!(check("¿ ", ProofLang::Es).is_empty());
     }
 

@@ -9,6 +9,7 @@ const { app } = require('electron');
 const agentServer = require('./agent-server.js');
 const { advanced } = require('./assistant/advanced.js');
 const cli = require('./assistant/cli.js');
+const { normalizeAssistant, setResolvedPath } = require('./assistant/profiles.js');
 const { props, streamChat } = require('./assistant/runtime.js');
 const { providerSearch, searchFields } = require('./assistant/search.js');
 const QWEN_MODELS = require('./assistant/qwen-models.json'); // [{id, label, ctx}], also the Settings checklist
@@ -24,11 +25,12 @@ const googleWindows = new Map(); // `${model}|${key}` → its inputTokenLimit (o
 // enable_thinking and thinking_budget, one tool call per reply unless parallel_tool_calls.
 const CLOUD = {
   qwen: { url: 'https://maas.qwencloudapi.com/compatible-mode/v1', model: 'qwen3.7-plus', key: 'qwenKey', modelField: 'qwenModel', label: 'Qwen Cloud', ctx: 1000000 },
-  google: { url: GOOGLE_URL, model: 'gemini-3.8-flash', key: 'googleKey', modelField: 'googleModel', label: 'Google AI', ctx: GOOGLE_CTX },
+  google: { url: GOOGLE_URL, model: 'gemini-3.8-flash', key: 'googleKey', modelField: 'googleModel', label: 'Google (Gemini API)', ctx: GOOGLE_CTX },
   deepseek: { url: 'https://api.deepseek.com/v1', model: 'deepseek-flash', key: 'deepseekKey', modelField: 'deepseekModel', label: 'DeepSeek', ctx: 1000000 },
 };
 
 let getSettings = null;
+let saveSettings = null;
 let getWin = null;
 const chats = new Map(); // rid → AbortController
 const runs = new Map(); // rid → a CLI run's {kill}
@@ -61,7 +63,7 @@ function send(payload) {
  * googleModel, key, url}: a cloud provider (CLOUD; Google AI unless it says DeepSeek), or the OpenAI-compatible server in serverUrl
  * when the provider names none (the eval's stub). */
 async function config(over = {}) {
-  const a = { ...(await getSettings()).assistant, ...over };
+  const a = normalizeAssistant({ ...(await getSettings()).assistant, ...over });
   const str = (v) => (typeof v === 'string' ? v.trim() : '');
   const server = /^https?:\/\/\S+$/.test(str(a.serverUrl)) ? str(a.serverUrl).replace(/\/+$/, '') : '';
   const provider = Object.hasOwn(CLOUD, a.provider) ? a.provider : server ? null : 'qwen';
@@ -74,14 +76,27 @@ async function config(over = {}) {
 /** {ready (a cloud provider: its key), provider ('qwen' | 'google' | 'deepseek' | 'server'), providerLabel, ctx (the context window), url,
  * missing: [], server: {state: 'ready'}, model: {label, file, bytes}} for settings.assistant + `over`. */
 async function status(over) {
-  const a = { ...(await getSettings()).assistant, ...over };
+  const a = normalizeAssistant({ ...(await getSettings()).assistant, ...over });
   if (cli.isCli(a.provider)) {
-    // Claude Code or Codex: {state: ready | not_found | signed_out, cli: cli.js probe()}; over.fresh asks the CLI again.
-    const p = await cli.probe(a.provider, a, over?.fresh === true);
-    const model = String(a[cli.CLIS[p.id].modelField] ?? '').trim();
+    // Claude Code, Codex, or Antigravity: {state: ready | not_found | signed_out, cli: cli.js probe()}; over.fresh asks the CLI again.
+    const agyHome = path.join(app.getPath('userData'), 'assistant-cli', 'agy-home');
+    const p = await cli.probe(a.provider, a, over?.fresh === true, { agyHome });
+    const customPath = String(a[cli.CLIS[p.id].pathField] ?? '').trim();
+    if (saveSettings && !customPath) {
+      const stored = normalizeAssistant((await getSettings()).assistant);
+      const nextCached = p.state !== 'not_found' && p.path ? p.path : '';
+      const extra = p.id === 'agy' && p.state === 'ready'
+        ? { version: p.version, models: p.models, efforts: p.efforts, modelEfforts: p.modelEfforts, modelSlugs: p.modelSlugs }
+        : p.id === 'agy' ? { version: '', models: [] } : null;
+      const updated = setResolvedPath(stored, p.id, nextCached, extra);
+      if (updated !== stored) saveSettings({ assistant: updated }).catch(() => {});
+    }
+    const rawModel = String(a[cli.CLIS[p.id].modelField] ?? '').trim();
+    const model = p.id === 'agy' && cli.isAgyOrchestrator(rawModel) ? '' : rawModel;
+    const modelLabel = p.models?.find(([id]) => id === model)?.[1] || model || 'Default';
     return {
       ready: p.state === 'ready', provider: p.id, providerLabel: p.label, state: p.state, cli: p, ctx: null, url: null, missing: [],
-      server: { state: 'ready', sleeping: false }, model: { label: model || 'Default', file: model, bytes: 0 },
+      server: { state: 'ready', sleeping: false }, model: { label: modelLabel, file: model, bytes: 0 },
     };
   }
   const c = await config(over);
@@ -187,25 +202,38 @@ const killRuns = () => [...runs.keys()].forEach(cancelChat);
  * through a file (Claude) or -c (Codex), `session` (the previous turn's done.session) resumed. Runs in userData/assistant-cli, an
  * empty folder, so the CLI sees none of the user's files. Every event → `emit`. */
 async function startRun({ prompt, system, session }, emit, over = {}) {
-  const a = { ...(await getSettings()).assistant, ...over };
+  const a = normalizeAssistant({ ...(await getSettings()).assistant, ...over });
   const id = a.provider;
   if (!cli.isCli(id)) throw new Error('The assistant does not run on Claude Code or Codex');
-  const p = await cli.probe(id, a);
+  const cwd = path.join(app.getPath('userData'), 'assistant-cli');
+  const p = await cli.probe(id, a, false, { agyHome: path.join(cwd, 'agy-home') });
   if (p.state !== 'ready') {
     emit({ type: 'error', code: p.state, message: p.hint });
     return { kill() {} };
   }
   const c = cli.CLIS[id];
-  const cwd = path.join(app.getPath('userData'), 'assistant-cli');
   fs.mkdirSync(cwd, { recursive: true });
   agentServer.startPipe(); // Settings' Test can run before the provider that opens it is saved
   const link = agentServer.assistantLink();
-  const opts = { link, model: String(a[c.modelField] ?? '').trim(), effort: String(a[c.effortField] ?? '').trim(), resume: session || '', search: providerSearch(a) };
+  const opts = {
+    link,
+    model: id === 'agy' && cli.isAgyOrchestrator(a[c.modelField]) ? '' : String(a[c.modelField] ?? '').trim(),
+    effort: String(a[c.effortField] ?? '').trim(),
+    resume: session || '',
+    search: providerSearch(a),
+  };
   let args;
   if (id === 'claude') {
     const systemFile = system ? path.join(cwd, 'system-prompt.txt') : '';
     if (system) fs.writeFileSync(systemFile, system);
     args = cli.claudeArgs({ ...opts, systemFile });
+  } else if (id === 'agy') {
+    const agyDir = path.join(cwd, '.agents');
+    fs.mkdirSync(path.join(agyDir, 'agents'), { recursive: true });
+    fs.writeFileSync(path.join(agyDir, 'mcp_config.json'), JSON.stringify(cli.agyMcpConfig(link, link.key), null, 2));
+    fs.writeFileSync(path.join(agyDir, 'agents', 'easywriter.md'), cli.agyAgentDoc({ system, search: opts.search }));
+    fs.rmSync(path.join(agyDir, 'rules', 'easywriter.md'), { force: true });
+    args = cli.agyArgs({ ...opts, modelSlugs: p.modelSlugs, modelEfforts: p.modelEfforts });
   } else args = cli.codexArgs({ ...opts, system });
   return cli.run({ id, file: p.path, args, cwd, prompt, key: link.key, emit });
 }
@@ -253,20 +281,31 @@ function cliTest(over = {}) {
   });
 }
 
-/** The setup's Save (docs/plans/onboarding.md helpers): whether `key` works for the cloud provider `provider`, asked through its
- * OpenAI-compatible models list, which spends no tokens → {ok, message}. */
-async function checkKey({ provider, key } = {}) {
+const keyChecks = new Map(); // `${provider}|${key}` → { ok, message?, at }
+
+/** The setup's Save (docs/plans/onboarding.md helpers) and Settings auto-validation: whether `key` works for `provider`, asked
+ * through its OpenAI-compatible models list (0 tokens spent) → {ok, message}. Cached 60 s unless `fresh`. */
+async function checkKey({ provider, key, fresh = false } = {}) {
   if (!Object.hasOwn(CLOUD, provider)) return { ok: false, message: 'This provider has no API key.' };
   const { url, label } = CLOUD[provider];
   const k = typeof key === 'string' ? key.trim() : '';
   if (!k) return { ok: false, message: `Add your ${label} API key.` };
+  const cacheKey = `${provider}|${k}`;
+  const cached = keyChecks.get(cacheKey);
+  if (!fresh && cached && cached.at > Date.now() - 60000) return cached.result;
   try {
     const res = await fetch(`${url}/models`, { headers: { Authorization: `Bearer ${k}` }, signal: AbortSignal.timeout(15000) });
-    if (res.ok) return { ok: true };
+    if (res.ok) {
+      const result = { ok: true };
+      keyChecks.set(cacheKey, { at: Date.now(), result });
+      return result;
+    }
     const body = await res.json().catch(() => null);
-    const said = String((Array.isArray(body) ? body[0] : body)?.error?.message ?? '').trim(); // Google AI answers with a list
+    const said = String((Array.isArray(body) ? body[0] : body)?.error?.message ?? '').trim(); // Google answers with a list
     const why = res.status === 401 || res.status === 403 ? `${label} did not accept this key.` : `${label} answered HTTP ${res.status}.`;
-    return { ok: false, message: said ? `${why} ${said}` : why };
+    const result = { ok: false, message: said ? `${why} ${said}` : why };
+    keyChecks.set(cacheKey, { at: Date.now(), result });
+    return result;
   } catch (e) {
     return { ok: false, message: `${label} could not be reached. ${e.message}` };
   }
@@ -279,8 +318,9 @@ const GUIDE = path.join(__dirname, 'assistant', 'human-writing.md');
 const writingGuide = () => fs.promises.readFile(GUIDE, 'utf8');
 
 /** Registers the assistant.* channels through main.js's handle(). */
-function register(handle, settings, win) {
+function register(handle, settings, win, save) {
   getSettings = settings;
+  saveSettings = save ?? null;
   getWin = win;
   handle('assistant.status', status);
   handle('assistant.writingGuide', writingGuide);

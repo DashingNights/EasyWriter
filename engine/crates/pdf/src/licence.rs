@@ -31,11 +31,23 @@ pub(crate) fn may_embed(fs_type: u16, print_job: bool) -> bool {
 
 /// `face`'s OS/2 fsType; a face without an OS/2 table states no restriction (0).
 pub(crate) fn fs_type(face: &FaceRef) -> u16 {
-    face.skrifa().and_then(|f| f.os2().ok()).map_or(0, |o| o.fs_type())
+    face.skrifa()
+        .and_then(|f| f.os2().ok())
+        .map_or(0, |o| o.fs_type())
 }
 
 /// `face` named well enough to find its file: family, style, the engine's face id, the file's size and font revision.
 pub(crate) fn describe(face: &FaceRef) -> String {
-    let revision = face.skrifa().and_then(|f| f.head().ok()).map_or(0.0, |h| h.font_revision().to_f64());
-    format!("{} {} (face {}, {} bytes, revision {revision:.3}, fsType {:#06x})", face.family, face.style, face.id(), face.data().len(), fs_type(face))
+    let revision = face
+        .skrifa()
+        .and_then(|f| f.head().ok())
+        .map_or(0.0, |h| h.font_revision().to_f64());
+    format!(
+        "{} {} (face {}, {} bytes, revision {revision:.3}, fsType {:#06x})",
+        face.family,
+        face.style,
+        face.id(),
+        face.data().len(),
+        fs_type(face)
+    )
 }

@@ -13,32 +13,32 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::Cursor;
 
 use super::{
-    DateKind, Grid, MAX_CELL_CHARS, MAX_CELLS, MAX_COLS, MAX_ENTRY, MAX_ROWS, MAX_SHARED, MAX_SHEETS, MAX_XFS, TextBudget, builtin_date, custom_date,
-    number, serial_date,
+    DateKind, Grid, MAX_CELL_CHARS, MAX_CELLS, MAX_COLS, MAX_ENTRY, MAX_ROWS, MAX_SHARED,
+    MAX_SHEETS, MAX_XFS, TextBudget, builtin_date, custom_date, number, serial_date,
 };
 
 /// The compound-file signature every `.xls` (and `.doc`) starts with.
-pub const MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+pub const MAGIC: [u8; 8] = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 
 const BOF: u16 = 0x0809;
-const EOF: u16 = 0x000A;
-const CONTINUE: u16 = 0x003C;
-const FILEPASS: u16 = 0x002F;
+const EOF: u16 = 0x000a;
+const CONTINUE: u16 = 0x003c;
+const FILEPASS: u16 = 0x002f;
 const DATEMODE: u16 = 0x0022;
-const FORMAT: u16 = 0x041E;
-const XF: u16 = 0x00E0;
+const FORMAT: u16 = 0x041e;
+const XF: u16 = 0x00e0;
 const BOUNDSHEET: u16 = 0x0085;
-const SST: u16 = 0x00FC;
-const LABELSST: u16 = 0x00FD;
+const SST: u16 = 0x00fc;
+const LABELSST: u16 = 0x00fd;
 const LABEL: u16 = 0x0204;
-const RSTRING: u16 = 0x00D6;
+const RSTRING: u16 = 0x00d6;
 const NUMBER: u16 = 0x0203;
-const RK: u16 = 0x027E;
-const MULRK: u16 = 0x00BD;
+const RK: u16 = 0x027e;
+const MULRK: u16 = 0x00bd;
 const BOOLERR: u16 = 0x0205;
 const FORMULA: u16 = 0x0006;
 const STRING: u16 = 0x0207;
-const SHRFMLA: u16 = 0x04BC;
+const SHRFMLA: u16 = 0x04bc;
 const ARRAY: u16 = 0x0221;
 const TABLE: u16 = 0x0236;
 
@@ -47,17 +47,26 @@ pub fn is_xls(bytes: &[u8]) -> bool {
     if !bytes.starts_with(&MAGIC) || ew_doc::cfb_guard::check(bytes).is_err() {
         return false;
     }
-    let Ok(comp) = ew_doc::cfb_file::Compound::open(bytes) else { return false };
+    let Ok(comp) = ew_doc::cfb_file::Compound::open(bytes) else {
+        return false;
+    };
     comp.is_stream("/Workbook") || comp.is_stream("/Book")
 }
 
 /// The worksheet names, in workbook order.
 pub fn sheet_names(bytes: &[u8]) -> Result<Vec<String>, String> {
-    Ok(globals(&workbook_stream(bytes)?)?.sheets.into_iter().map(|s| s.0).collect())
+    Ok(globals(&workbook_stream(bytes)?)?
+        .sheets
+        .into_iter()
+        .map(|s| s.0)
+        .collect())
 }
 
 /// One worksheet's non-blank rows, with the workbook's worksheet names.
-pub fn read_rows(bytes: &[u8], pick: super::Pick<'_>) -> Result<(Vec<String>, Vec<Vec<String>>), String> {
+pub fn read_rows(
+    bytes: &[u8],
+    pick: super::Pick<'_>,
+) -> Result<(Vec<String>, Vec<Vec<String>>), String> {
     let stream = workbook_stream(bytes)?;
     let g = globals(&stream)?;
     let names: Vec<String> = g.sheets.iter().map(|s| s.0.clone()).collect();
@@ -68,15 +77,19 @@ pub fn read_rows(bytes: &[u8], pick: super::Pick<'_>) -> Result<(Vec<String>, Ve
 }
 
 fn workbook_stream(bytes: &[u8]) -> Result<Vec<u8>, String> {
-    ew_doc::cfb_guard::check(bytes).map_err(|e| format!("not a valid Excel 97–2003 workbook ({e})"))?;
-    let mut comp = ew_doc::cfb_file::Compound::open(bytes).map_err(|e| format!("not a valid Excel 97–2003 workbook ({e})"))?;
+    ew_doc::cfb_guard::check(bytes)
+        .map_err(|e| format!("not a valid Excel 97–2003 workbook ({e})"))?;
+    let mut comp = ew_doc::cfb_file::Compound::open(bytes)
+        .map_err(|e| format!("not a valid Excel 97–2003 workbook ({e})"))?;
     if !comp.is_stream("/Workbook") {
         if comp.is_stream("/Book") {
             return Err("this is an Excel 5.0/95 workbook, which isn't supported; save it as .xlsx (Excel Workbook) and select it again".into());
         }
         return Err("not an Excel workbook (no Workbook stream)".into());
     }
-    let v = comp.read("/Workbook", MAX_ENTRY).map_err(|e| format!("the Workbook stream can't be read ({e})"))?;
+    let v = comp
+        .read("/Workbook", MAX_ENTRY)
+        .map_err(|e| format!("the Workbook stream can't be read ({e})"))?;
     if v.len() as u64 > MAX_ENTRY {
         return Err("the workbook is too large".into());
     }
@@ -100,7 +113,12 @@ fn u16_at(d: &[u8], i: usize) -> Option<u16> {
 }
 
 fn u32_at(d: &[u8], i: usize) -> Option<u32> {
-    Some(u32::from_le_bytes([*d.get(i)?, *d.get(i + 1)?, *d.get(i + 2)?, *d.get(i + 3)?]))
+    Some(u32::from_le_bytes([
+        *d.get(i)?,
+        *d.get(i + 1)?,
+        *d.get(i + 2)?,
+        *d.get(i + 3)?,
+    ]))
 }
 
 fn f64_at(d: &[u8], i: usize) -> Option<f64> {
@@ -120,7 +138,11 @@ struct Pieces<'a> {
 
 impl<'a> Pieces<'a> {
     fn new(parts: Vec<&'a [u8]>) -> Self {
-        Pieces { parts, part: 0, at: 0 }
+        Pieces {
+            parts,
+            part: 0,
+            at: 0,
+        }
     }
 
     /// Move past exhausted parts; false at the end.
@@ -149,7 +171,12 @@ impl<'a> Pieces<'a> {
     }
 
     fn u32(&mut self) -> Option<u32> {
-        Some(u32::from_le_bytes([self.byte()?, self.byte()?, self.byte()?, self.byte()?]))
+        Some(u32::from_le_bytes([
+            self.byte()?,
+            self.byte()?,
+            self.byte()?,
+            self.byte()?,
+        ]))
     }
 
     fn skip(&mut self, mut n: usize) -> Option<()> {
@@ -182,7 +209,11 @@ impl<'a> Pieces<'a> {
                     continue;
                 }
             }
-            let u = if high { self.u16()? } else { u16::from(self.byte()?) };
+            let u = if high {
+                self.u16()?
+            } else {
+                u16::from(self.byte()?)
+            };
             if units.len() < MAX_CELL_CHARS {
                 units.push(u);
             }
@@ -195,8 +226,16 @@ impl<'a> Pieces<'a> {
     fn rich_string(&mut self) -> Option<String> {
         let cch = usize::from(self.u16()?);
         let flags = self.byte()?;
-        let runs = if flags & 0x08 != 0 { usize::from(self.u16()?) } else { 0 };
-        let ext = if flags & 0x04 != 0 { self.u32()? as usize } else { 0 };
+        let runs = if flags & 0x08 != 0 {
+            usize::from(self.u16()?)
+        } else {
+            0
+        };
+        let ext = if flags & 0x04 != 0 {
+            self.u32()? as usize
+        } else {
+            0
+        };
         let s = self.chars(cch, flags & 1 != 0)?;
         self.skip(runs.saturating_mul(4))?;
         self.skip(ext)?;
@@ -222,11 +261,18 @@ struct Globals {
 }
 
 fn globals(stream: &[u8]) -> Result<Globals, String> {
-    let Some((BOF, bof, mut pos)) = record(stream, 0) else { return Err("not an Excel 97–2003 workbook (no BIFF8 BOF record)".into()) };
+    let Some((BOF, bof, mut pos)) = record(stream, 0) else {
+        return Err("not an Excel 97–2003 workbook (no BIFF8 BOF record)".into());
+    };
     if u16_at(bof, 0) != Some(0x0600) {
         return Err("this Excel workbook is older than Excel 97 and isn't supported; save it as .xlsx and select it again".into());
     }
-    let mut g = Globals { sheets: Vec::new(), sst: Vec::new(), xfs: Vec::new(), date1904: false };
+    let mut g = Globals {
+        sheets: Vec::new(),
+        sst: Vec::new(),
+        xfs: Vec::new(),
+        date1904: false,
+    };
     let mut formats: HashMap<u16, Option<DateKind>> = HashMap::new();
     let mut xf_formats: Vec<u16> = Vec::new();
     while let Some((kind, data, next)) = record(stream, pos) {
@@ -247,7 +293,10 @@ fn globals(stream: &[u8]) -> Result<Globals, String> {
                 if let (Some(off), Some(0)) = (u32_at(data, 0), data.get(5).copied()) {
                     let cch = usize::from(data.get(6).copied().unwrap_or(0));
                     let high = data.get(7).is_some_and(|f| f & 1 != 0);
-                    let name = data.get(8..).and_then(|rest| Pieces::new(vec![rest]).chars(cch, high)).unwrap_or_default();
+                    let name = data
+                        .get(8..)
+                        .and_then(|rest| Pieces::new(vec![rest]).chars(cch, high))
+                        .unwrap_or_default();
                     g.sheets.push((name, off as usize));
                 }
             }
@@ -273,13 +322,25 @@ fn globals(stream: &[u8]) -> Result<Globals, String> {
         }
         pos = next;
     }
-    g.xfs = xf_formats.into_iter().map(|id| formats.get(&id).copied().unwrap_or_else(|| builtin_date(u32::from(id)))).collect();
+    g.xfs = xf_formats
+        .into_iter()
+        .map(|id| {
+            formats
+                .get(&id)
+                .copied()
+                .unwrap_or_else(|| builtin_date(u32::from(id)))
+        })
+        .collect();
     Ok(g)
 }
 
 /// An RK number ([MS-XLS] 2.5.217): a 30-bit integer or the top of a double, maybe ÷ 100.
 fn rk(v: u32) -> f64 {
-    let x = if v & 2 != 0 { f64::from((v as i32) >> 2) } else { f64::from_bits(u64::from(v & 0xFFFF_FFFC) << 32) };
+    let x = if v & 2 != 0 {
+        f64::from((v as i32) >> 2)
+    } else {
+        f64::from_bits(u64::from(v & 0xffff_fffc) << 32)
+    };
     if v & 1 != 0 { x / 100.0 } else { x }
 }
 
@@ -287,16 +348,23 @@ fn error_text(code: u8) -> &'static str {
     match code {
         0x00 => "#NULL!",
         0x07 => "#DIV/0!",
-        0x0F => "#VALUE!",
+        0x0f => "#VALUE!",
         0x17 => "#REF!",
-        0x1D => "#NAME?",
+        0x1d => "#NAME?",
         0x24 => "#NUM!",
         _ => "#N/A",
     }
 }
 
+// One arm per BIFF record the sheet carries.
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "one arm per BIFF record kind, with the cell grammar in one place"
+)]
 fn sheet_rows(stream: &[u8], offset: usize, g: &Globals) -> Result<Vec<Vec<String>>, String> {
-    let Some((BOF, _, mut pos)) = record(stream, offset) else { return Err("the sheet can't be found in the workbook".into()) };
+    let Some((BOF, _, mut pos)) = record(stream, offset) else {
+        return Err("the sheet can't be found in the workbook".into());
+    };
     let mut cells: BTreeMap<u16, BTreeMap<u16, String>> = BTreeMap::new();
     let mut count = 0usize;
     let num = |x: f64, xf: u16| match g.xfs.get(usize::from(xf)).copied().flatten() {
@@ -305,11 +373,29 @@ fn sheet_rows(stream: &[u8], offset: usize, g: &Globals) -> Result<Vec<Vec<Strin
     };
     let mut budget = TextBudget::default();
     // Whether a cell of `len` bytes at (row, col) fits under the caps; spends its text budget.
-    let mut fits = |cells: &BTreeMap<u16, BTreeMap<u16, String>>, row: u16, col: u16, len: usize, count: usize| {
-        usize::from(col) < MAX_COLS && count < MAX_CELLS && len > 0 && (cells.contains_key(&row) || cells.len() < MAX_ROWS) && budget.take(len)
+    let mut fits = |cells: &BTreeMap<u16, BTreeMap<u16, String>>,
+                    row: u16,
+                    col: u16,
+                    len: usize,
+                    count: usize| {
+        usize::from(col) < MAX_COLS
+            && count < MAX_CELLS
+            && len > 0
+            && (cells.contains_key(&row) || cells.len() < MAX_ROWS)
+            && budget.take(len)
     };
-    let mut put = |cells: &mut BTreeMap<u16, BTreeMap<u16, String>>, row: u16, col: u16, v: &str, count: &mut usize| {
-        if fits(cells, row, col, v.len(), *count) && cells.entry(row).or_default().insert(col, v.to_string()).is_none() {
+    let mut put = |cells: &mut BTreeMap<u16, BTreeMap<u16, String>>,
+                   row: u16,
+                   col: u16,
+                   v: &str,
+                   count: &mut usize| {
+        if fits(cells, row, col, v.len(), *count)
+            && cells
+                .entry(row)
+                .or_default()
+                .insert(col, v.to_string())
+                .is_none()
+        {
             *count += 1;
         }
     };
@@ -357,7 +443,9 @@ fn sheet_rows(stream: &[u8], offset: usize, g: &Globals) -> Result<Vec<Vec<Strin
         if !matches!(kind, SHRFMLA | ARRAY | TABLE) {
             pending = None;
         }
-        let (Some(row), Some(col), Some(xf)) = (u16_at(d, 0), u16_at(d, 2), u16_at(d, 4)) else { continue };
+        let (Some(row), Some(col), Some(xf)) = (u16_at(d, 0), u16_at(d, 2), u16_at(d, 4)) else {
+            continue;
+        };
         match kind {
             LABELSST => {
                 // Borrowed until it fits: a shared string may be used by millions of cells.
@@ -386,12 +474,21 @@ fn sheet_rows(stream: &[u8], offset: usize, g: &Globals) -> Result<Vec<Vec<Strin
                 for k in 0..n {
                     let at = 4 + k * 6;
                     if let (Some(x), Some(v)) = (u16_at(d, at), u32_at(d, at + 2)) {
-                        put(&mut cells, row, col.saturating_add(k as u16), &num(rk(v), x), &mut count);
+                        put(
+                            &mut cells,
+                            row,
+                            col.saturating_add(k as u16),
+                            &num(rk(v), x),
+                            &mut count,
+                        );
                     }
                 }
             }
             BOOLERR => {
-                let (v, err) = (d.get(6).copied().unwrap_or(0), d.get(7).copied().unwrap_or(0));
+                let (v, err) = (
+                    d.get(6).copied().unwrap_or(0),
+                    d.get(7).copied().unwrap_or(0),
+                );
                 let s = if err != 0 {
                     error_text(v).to_string()
                 } else if v != 0 {
@@ -402,11 +499,27 @@ fn sheet_rows(stream: &[u8], offset: usize, g: &Globals) -> Result<Vec<Vec<Strin
                 put(&mut cells, row, col, &s, &mut count);
             }
             FORMULA => {
-                if d.get(12..14) == Some(&[0xFF, 0xFF]) {
+                if d.get(12..14) == Some(&[0xff, 0xff]) {
                     match d.get(6).copied() {
                         Some(0) => pending = Some((row, col)),
-                        Some(1) => put(&mut cells, row, col, if d.get(8).is_some_and(|b| *b != 0) { "TRUE" } else { "FALSE" }, &mut count),
-                        Some(2) => put(&mut cells, row, col, error_text(d.get(8).copied().unwrap_or(0x2A)), &mut count),
+                        Some(1) => put(
+                            &mut cells,
+                            row,
+                            col,
+                            if d.get(8).is_some_and(|b| *b != 0) {
+                                "TRUE"
+                            } else {
+                                "FALSE"
+                            },
+                            &mut count,
+                        ),
+                        Some(2) => put(
+                            &mut cells,
+                            row,
+                            col,
+                            error_text(d.get(8).copied().unwrap_or(0x2a)),
+                            &mut count,
+                        ),
                         _ => {}
                     }
                 } else if let Some(x) = f64_at(d, 6) {
@@ -441,7 +554,7 @@ pub fn build(sheets: &[(&str, Vec<Vec<String>>)]) -> Result<Vec<u8>, String> {
         out.extend_from_slice(data);
     }
     fn chars(out: &mut Vec<u8>, s: &str) {
-        let wide = s.chars().any(|c| u32::from(c) > 0xFF);
+        let wide = s.chars().any(|c| u32::from(c) > 0xff);
         out.push(u8::from(wide));
         if wide {
             for u in s.encode_utf16() {
@@ -536,7 +649,9 @@ mod tests {
     use crate::sheet::{Pick, detect, read_rows, sheet_names};
 
     fn rows(r: &[&[&str]]) -> Vec<Vec<String>> {
-        r.iter().map(|r| r.iter().map(|c| c.to_string()).collect()).collect()
+        r.iter()
+            .map(|r| r.iter().map(|c| c.to_string()).collect())
+            .collect()
     }
 
     /// #3642: a DIFAT naming one FAT sector thousands of times is refused before `cfb` builds
@@ -548,7 +663,7 @@ mod tests {
         assert!(sheet_names(&f).is_err_and(|e| e.contains("FAT sectors in a file of")));
     }
 
-    /// #3642 review: valid workbooks pass the guard and open. The repository keeps no files
+    /// Valid workbooks pass the guard and open. The repository keeps no files
     /// Excel made, so these are written by the `cfb` crate in the shape of Excel 97–2003 ones:
     /// the Workbook stream [`build`] writes with the summary streams Excel adds, in 512-byte
     /// sectors (version 3, Excel's own) and 4096-byte ones (version 4); and one with an 8 MB
@@ -559,15 +674,24 @@ mod tests {
         use std::io::{Read, Write};
         let book = build(&[("Sheet1", rows(&[&["a", "1"], &["b", "2"]]))]).unwrap();
         let mut workbook = Vec::new();
-        cfb::CompoundFile::open(Cursor::new(book.as_slice())).unwrap().open_stream("/Workbook").unwrap().read_to_end(&mut workbook).unwrap();
+        cfb::CompoundFile::open(Cursor::new(book.as_slice()))
+            .unwrap()
+            .open_stream("/Workbook")
+            .unwrap()
+            .read_to_end(&mut workbook)
+            .unwrap();
         let file = |version: cfb::Version, streams: &[(&str, &[u8])]| {
-            let mut comp = cfb::CompoundFile::create_with_version(version, Cursor::new(Vec::new())).unwrap();
+            let mut comp =
+                cfb::CompoundFile::create_with_version(version, Cursor::new(Vec::new())).unwrap();
             for (name, data) in streams {
-                comp.create_stream(format!("/{name}")).unwrap().write_all(data).unwrap();
+                comp.create_stream(format!("/{name}"))
+                    .unwrap()
+                    .write_all(data)
+                    .unwrap();
             }
             comp.into_inner().into_inner()
         };
-        let summary = vec![0xFEu8; 4096];
+        let summary = vec![0xfeu8; 4096];
         let big: Vec<u8> = (0..8usize << 20).map(|i| (i % 251) as u8).collect();
         let files = [
             ("as built", book.clone()),
@@ -575,14 +699,36 @@ mod tests {
                 "version 3",
                 file(
                     cfb::Version::V3,
-                    &[("Workbook", &workbook), ("\u{5}SummaryInformation", &summary), ("\u{5}DocumentSummaryInformation", &summary)],
+                    &[
+                        ("Workbook", &workbook),
+                        ("\u{5}SummaryInformation", &summary),
+                        ("\u{5}DocumentSummaryInformation", &summary),
+                    ],
                 ),
             ),
-            ("version 4", file(cfb::Version::V4, &[("Workbook", &workbook), ("\u{5}SummaryInformation", &summary)])),
-            ("with a DIFAT chain", file(cfb::Version::V3, &[("Workbook", &workbook), ("Ctls", &big)])),
+            (
+                "version 4",
+                file(
+                    cfb::Version::V4,
+                    &[
+                        ("Workbook", &workbook),
+                        ("\u{5}SummaryInformation", &summary),
+                    ],
+                ),
+            ),
+            (
+                "with a DIFAT chain",
+                file(cfb::Version::V3, &[("Workbook", &workbook), ("Ctls", &big)]),
+            ),
         ];
-        let difat_sectors = |f: &[u8]| f.get(0x48..0x4C).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
-        assert!(difat_sectors(&files[3].1) > 0, "the 8 MB file lists FAT sectors past the header's");
+        let difat_sectors = |f: &[u8]| {
+            f.get(0x48..0x4c)
+                .map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        };
+        assert!(
+            difat_sectors(&files[3].1) > 0,
+            "the 8 MB file lists FAT sectors past the header's"
+        );
         for (what, f) in &files {
             assert_eq!(ew_doc::cfb_guard::check(f), Ok(()), "{what}");
             assert!(is_xls(f), "{what}");
@@ -595,14 +741,28 @@ mod tests {
     #[test]
     fn reads_a_biff8_workbook() {
         let book = build(&[
-            ("名单", rows(&[&["姓名", "城市", "Amount", "Since"], &["张三", "北京", "12", "date:45397"], &["Ann", "Paris", "2.5", ""]])),
+            (
+                "名单",
+                rows(&[
+                    &["姓名", "城市", "Amount", "Since"],
+                    &["张三", "北京", "12", "date:45397"],
+                    &["Ann", "Paris", "2.5", ""],
+                ]),
+            ),
             ("Other", rows(&[&["x"]])),
         ])
         .unwrap();
         assert_eq!(detect(&book), Some(crate::sheet::Kind::Xls));
         assert_eq!(sheet_names(&book).unwrap(), vec!["名单", "Other"]);
         let (_, r) = read_rows(&book, Pick::Index(0)).unwrap();
-        assert_eq!(r, rows(&[&["姓名", "城市", "Amount", "Since"], &["张三", "北京", "12", "2024-04-15"], &["Ann", "Paris", "2.5"]]));
+        assert_eq!(
+            r,
+            rows(&[
+                &["姓名", "城市", "Amount", "Since"],
+                &["张三", "北京", "12", "2024-04-15"],
+                &["Ann", "Paris", "2.5"]
+            ])
+        );
         let (_, r) = read_rows(&book, Pick::Name("other")).unwrap();
         assert_eq!(r, rows(&[&["x"]]));
     }
@@ -611,10 +771,10 @@ mod tests {
     fn rk_numbers_and_strings_across_continue_records() {
         assert_eq!(rk((42 << 2) | 2), 42.0);
         assert_eq!(rk((1234 << 2) | 3), 12.34);
-        assert_eq!(rk(0x3FF0_0000), 1.0);
+        assert_eq!(rk(0x3ff0_0000), 1.0);
         // "AB" compressed, then the rest in UTF-16 after a CONTINUE's fresh option byte.
         let a: &[u8] = &[4, 0, 0, b'A', b'B'];
-        let b: &[u8] = &[1, 0x2D, 0x4E, 0x87, 0x65];
+        let b: &[u8] = &[1, 0x2d, 0x4e, 0x87, 0x65];
         let mut p = Pieces::new(vec![a, b]);
         assert_eq!(p.rich_string().as_deref(), Some("AB中文"));
     }
@@ -627,7 +787,10 @@ mod tests {
             out.extend_from_slice(&(d.len() as u16).to_le_bytes());
             out.extend_from_slice(d);
         };
-        put(BOF, &[0x00, 0x06, 0x10, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        put(
+            BOF,
+            &[0x00, 0x06, 0x10, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
         for (k, d) in recs {
             put(*k, d);
         }
@@ -645,44 +808,79 @@ mod tests {
     }
 
     fn globals_with(sst: Vec<String>) -> Globals {
-        Globals { sheets: Vec::new(), sst, xfs: Vec::new(), date1904: false }
+        Globals {
+            sheets: Vec::new(),
+            sst,
+            xfs: Vec::new(),
+            date1904: false,
+        }
     }
 
     /// #1287: one long shared string used by thousands of cells stays under the text budget.
     #[test]
     fn shared_strings_cannot_blow_up_memory() {
         let g = globals_with(vec!["x".repeat(MAX_CELL_CHARS)]);
-        let recs: Vec<_> = (0..4_000u16).map(|r| (LABELSST, cell(r, 0, &0u32.to_le_bytes()))).collect();
+        let recs: Vec<_> = (0..4_000u16)
+            .map(|r| (LABELSST, cell(r, 0, &0u32.to_le_bytes())))
+            .collect();
         let rows = sheet_rows(&sheet_stream(&recs), 0, &g).unwrap();
         let total: usize = rows.iter().flatten().map(String::len).sum();
-        assert!(total <= crate::sheet::MAX_TEXT_BYTES, "{total} bytes of cell text");
-        assert!(rows.len() > 1_000, "the budget still keeps a real list: {}", rows.len());
+        assert!(
+            total <= crate::sheet::MAX_TEXT_BYTES,
+            "{total} bytes of cell text"
+        );
+        assert!(
+            rows.len() > 1_000,
+            "the budget still keeps a real list: {}",
+            rows.len()
+        );
     }
 
     /// #1287: a FORMULA's string result goes only to the STRING record right after it.
     #[test]
     fn late_formula_string_does_not_land_in_the_formula_cell() {
-        let mut formula = vec![0u8, 0, 0, 0, 0, 0, 0xFF, 0xFF];
+        let mut formula = vec![0u8, 0, 0, 0, 0, 0, 0xff, 0xff];
         formula.extend_from_slice(&[0; 6]);
         let string = vec![4u8, 0, 0, b'l', b'a', b't', b'e'];
         let g = globals_with(Vec::new());
         // Another cell record between them: the string is dropped.
-        let recs = vec![(FORMULA, cell(0, 0, &formula)), (NUMBER, cell(1, 0, &5f64.to_le_bytes())), (STRING, string.clone())];
-        assert_eq!(sheet_rows(&sheet_stream(&recs), 0, &g).unwrap(), rows(&[&["5"]]));
+        let recs = vec![
+            (FORMULA, cell(0, 0, &formula)),
+            (NUMBER, cell(1, 0, &5f64.to_le_bytes())),
+            (STRING, string.clone()),
+        ];
+        assert_eq!(
+            sheet_rows(&sheet_stream(&recs), 0, &g).unwrap(),
+            rows(&[&["5"]])
+        );
         // A shared-formula record between them is allowed.
-        let recs = vec![(FORMULA, cell(0, 0, &formula)), (SHRFMLA, vec![0; 10]), (STRING, string)];
-        assert_eq!(sheet_rows(&sheet_stream(&recs), 0, &g).unwrap(), rows(&[&["late"]]));
+        let recs = vec![
+            (FORMULA, cell(0, 0, &formula)),
+            (SHRFMLA, vec![0; 10]),
+            (STRING, string),
+        ];
+        assert_eq!(
+            sheet_rows(&sheet_stream(&recs), 0, &g).unwrap(),
+            rows(&[&["late"]])
+        );
     }
 
     /// #2334: a formula's string result split by a CONTINUE record is read whole.
     #[test]
     fn formula_string_continues_in_a_continue_record() {
-        let mut formula = vec![0u8, 0, 0, 0, 0, 0, 0xFF, 0xFF];
+        let mut formula = vec![0u8, 0, 0, 0, 0, 0, 0xff, 0xff];
         formula.extend_from_slice(&[0; 6]);
         let g = globals_with(Vec::new());
         // cch 4, Latin-1: two characters here, the other two after the CONTINUE's flag byte.
-        let recs = vec![(FORMULA, cell(0, 0, &formula)), (STRING, vec![4u8, 0, 0, b'a', b'b']), (CONTINUE, vec![0u8, b'c', b'd'])];
-        assert_eq!(sheet_rows(&sheet_stream(&recs), 0, &g).unwrap(), rows(&[&["abcd"]]));
+        let recs = vec![
+            (FORMULA, cell(0, 0, &formula)),
+            (STRING, vec![4u8, 0, 0, b'a', b'b']),
+            (CONTINUE, vec![0u8, b'c', b'd']),
+        ];
+        assert_eq!(
+            sheet_rows(&sheet_stream(&recs), 0, &g).unwrap(),
+            rows(&[&["abcd"]])
+        );
     }
 
     #[test]
@@ -696,7 +894,7 @@ mod tests {
         let stream = workbook_stream(&book).unwrap();
         for i in 0..stream.len() {
             let mut s = stream.clone();
-            s[i] ^= 0xFF;
+            s[i] ^= 0xff;
             if let Ok(g) = globals(&s) {
                 for (_, off) in &g.sheets {
                     let _ = sheet_rows(&s, *off, &g);
@@ -718,19 +916,35 @@ mod tests {
             out.extend_from_slice(&(data.len() as u16).to_le_bytes());
             out.extend_from_slice(data);
         }
-        rec(&mut stream, BOF, &[0x00, 0x06, 0x05, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        rec(
+            &mut stream,
+            BOF,
+            &[0x00, 0x06, 0x05, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
         let sheet_offset = 37u32;
-        rec(&mut stream, BOUNDSHEET, &[sheet_offset as u8, 0, 0, 0, 0, 0, 1, 0, b'S']);
+        rec(
+            &mut stream,
+            BOUNDSHEET,
+            &[sheet_offset as u8, 0, 0, 0, 0, 0, 1, 0, b'S'],
+        );
         rec(&mut stream, EOF, &[]);
         assert_eq!(stream.len(), sheet_offset as usize);
         // Worksheet BOF
-        rec(&mut stream, BOF, &[0x00, 0x06, 0x10, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        rec(
+            &mut stream,
+            BOF,
+            &[0x00, 0x06, 0x10, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
         // Cell row 0, col 0 = NUMBER 1.0
         let mut c1 = vec![0, 0, 0, 0, 0, 0];
         c1.extend_from_slice(&1.0f64.to_le_bytes());
         rec(&mut stream, NUMBER, &c1);
         // Embedded chart substream: BOF(0x0020) ... EOF
-        rec(&mut stream, BOF, &[0x00, 0x06, 0x20, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        rec(
+            &mut stream,
+            BOF,
+            &[0x00, 0x06, 0x20, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
         rec(&mut stream, EOF, &[]);
         // Cell row 1, col 0 = NUMBER 2.0
         let mut c2 = vec![1, 0, 0, 0, 0, 0];

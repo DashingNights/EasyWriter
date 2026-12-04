@@ -434,7 +434,7 @@ function stop() {
 function sync(settings) {
   agentsOn = !!settings?.agent?.enabled;
   if (agentsOn) return start(settings);
-  if (!['claude', 'codex'].includes(settings?.assistant?.provider)) return stop();
+  if (!['claude', 'codex', 'agy'].includes(settings?.assistant?.provider)) return stop();
   stopHttp();
   port = null;
   httpError = null;

@@ -34,7 +34,7 @@ export function resolve(family, installed) {
   for (const f of chainOf(family)) {
     if (installed(f)) return { font: f, kind: 'installed', entry: null, metric: f === family };
     const entry = entryOf(f);
-    if (entry) return { font: f, kind: entry.kind, entry, metric: entry.matches.includes(family) };
+    if (entry) return { font: f, kind: entry.kind, entry, metric: f === family || entry.matches.includes(family) };
   }
   return { font: null, kind: null, entry: null, metric: false };
 }

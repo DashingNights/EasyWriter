@@ -6,10 +6,10 @@
 //! [`spec_of`] turns a chart part back into the model only when writing that model again gives
 //! the same markup, so a chart with anything the model leaves out stays as it was read.
 
+use serde_json::Value;
 use ew_doc::chart::{ChartSeries, ChartSpec, ChartType, LegendPos, MAX_POINTS, MAX_SERIES};
 use ew_doc::graphic::GraphicItem;
 use ew_doc::props::Rgb;
-use serde_json::Value;
 
 use crate::xml::{self, El, MAX_DEPTH, Node, W};
 
@@ -17,7 +17,8 @@ const NS_C: &str = "http://schemas.openxmlformats.org/drawingml/2006/chart";
 const NS_A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 const NS_R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 /// Content type of a chart part.
-pub(crate) const CHART_CT: &str = "application/vnd.openxmlformats-officedocument.drawingml.chart+xml";
+pub(crate) const CHART_CT: &str =
+    "application/vnd.openxmlformats-officedocument.drawingml.chart+xml";
 /// `a:graphicData` URI of a chart.
 pub(crate) const CHART_URI: &str = "http://schemas.openxmlformats.org/drawingml/2006/chart";
 /// Axis ids (any pair of distinct numbers will do; Word keeps them).
@@ -33,7 +34,13 @@ pub fn chart_xml(spec: &ChartSpec) -> String {
 /// [`chart_xml`], and whether the chart limits left series or points of `spec` out of it.
 pub(crate) fn chart_part(spec: &ChartSpec) -> (String, bool) {
     let kept = bounded(spec);
-    let points = spec.series.iter().map(|s| s.values.len()).max().unwrap_or(0).max(spec.categories.len());
+    let points = spec
+        .series
+        .iter()
+        .map(|s| s.values.len())
+        .max()
+        .unwrap_or(0)
+        .max(spec.categories.len());
     let cut = kept.series.len() < spec.series.len() || kept.points() < points;
     (write_chart(&kept), cut)
 }
@@ -41,13 +48,19 @@ pub(crate) fn chart_part(spec: &ChartSpec) -> (String, bool) {
 fn write_chart(spec: &ChartSpec) -> String {
     let look = look_of(spec);
     let mut w = W::new();
-    w.open("c:chartSpace", &[("xmlns:c", NS_C), ("xmlns:a", NS_A), ("xmlns:r", NS_R)]);
+    w.open(
+        "c:chartSpace",
+        &[("xmlns:c", NS_C), ("xmlns:a", NS_A), ("xmlns:r", NS_R)],
+    );
     w.empty("c:roundedCorners", &[("val", "0")]);
     w.open("c:chart", &[]);
     if let Some(t) = &spec.title {
         title_el(&mut w, t, look["titleOverlay"] == true);
     }
-    w.empty("c:autoTitleDeleted", &[("val", if spec.title.is_some() { "0" } else { "1" })]);
+    w.empty(
+        "c:autoTitleDeleted",
+        &[("val", if spec.title.is_some() { "0" } else { "1" })],
+    );
     w.open("c:plotArea", &[]);
     w.empty("c:layout", &[]);
     plot(&mut w, spec, &look);
@@ -64,7 +77,17 @@ fn write_chart(spec: &ChartSpec) -> String {
             LegendPos::Bottom => "b",
         };
         w.empty("c:legendPos", &[("val", p)]);
-        w.empty("c:overlay", &[("val", if look["legendOverlay"] == true { "1" } else { "0" })]);
+        w.empty(
+            "c:overlay",
+            &[(
+                "val",
+                if look["legendOverlay"] == true {
+                    "1"
+                } else {
+                    "0"
+                },
+            )],
+        );
         w.close("c:legend");
     }
     w.empty("c:plotVisOnly", &[("val", "1")]);
@@ -101,8 +124,15 @@ fn write_chart(spec: &ChartSpec) -> String {
     }
     if !spec.look.is_empty() {
         w.open("c:extLst", &[]);
-        w.open("c:ext", &[("uri", "{6F2D9A4C-1B7E-4C2A-9E57-3D8B1F0A6C21}")]);
-        w.leaf("ew:look", &[("xmlns:ew", "urn:easywriter:chart")], &spec.look);
+        w.open(
+            "c:ext",
+            &[("uri", "{6F2D9A4C-1B7E-4C2A-9E57-3D8B1F0A6C21}")],
+        );
+        w.leaf(
+            "ew:look",
+            &[("xmlns:ew", "urn:easywriter:chart")],
+            &spec.look,
+        );
         w.close("c:ext");
         w.close("c:extLst");
     }
@@ -115,7 +145,9 @@ fn look_of(spec: &ChartSpec) -> Value {
     ew_doc::chart::look_value(&spec.look)
 }
 
-const SCHEME: [&str; 10] = ["accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "tx1", "tx2", "bg1", "bg2"];
+const SCHEME: [&str; 10] = [
+    "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "tx1", "tx2", "bg1", "bg2",
+];
 
 /// A colour token: 6 hex digits, or a scheme name with an optional luminance change and offset (percent).
 enum Colour<'a> {
@@ -129,7 +161,9 @@ fn colour_of(token: &str) -> Option<Colour<'_>> {
     if parts.len() == 1 {
         return match hex(parts[0]) {
             true => Some(Colour::Srgb(parts[0])),
-            false => SCHEME.contains(&parts[0]).then_some(Colour::Scheme(parts[0], None, None)),
+            false => SCHEME
+                .contains(&parts[0])
+                .then_some(Colour::Scheme(parts[0], None, None)),
         };
     }
     if !SCHEME.contains(&parts[0]) || parts.len() > 3 {
@@ -137,7 +171,11 @@ fn colour_of(token: &str) -> Option<Colour<'_>> {
     }
     let pct = |s: &str| s.parse::<u32>().ok().filter(|v| *v <= 100);
     let m = pct(parts[1])?;
-    let o = if parts.len() == 3 { Some(pct(parts[2])?) } else { None };
+    let o = if parts.len() == 3 {
+        Some(pct(parts[2])?)
+    } else {
+        None
+    };
     Some(Colour::Scheme(parts[0], Some(m), o))
 }
 
@@ -187,7 +225,10 @@ fn sp_pr_of(w: &mut W, fill: Option<&str>, line: Option<&str>, width: Option<f64
     }
     if let Some(t) = line.filter(|t| valid(t)) {
         let pt = width.unwrap_or(0.75).clamp(0.0, 20.0);
-        w.open("a:ln", &[("w", &((pt * 12700.0).round() as i64).to_string())]);
+        w.open(
+            "a:ln",
+            &[("w", &((pt * 12700.0).round() as i64).to_string())],
+        );
         paint(w, t);
         w.close("a:ln");
     }
@@ -196,7 +237,12 @@ fn sp_pr_of(w: &mut W, fill: Option<&str>, line: Option<&str>, width: Option<f64
 
 /// `c:spPr` for a `{fill, line, w}` object.
 fn sp_pr(w: &mut W, b: &Value) {
-    sp_pr_of(w, b["fill"].as_str(), b["line"].as_str(), b["w"].as_f64().filter(|v| v.is_finite()));
+    sp_pr_of(
+        w,
+        b["fill"].as_str(),
+        b["line"].as_str(),
+        b["w"].as_f64().filter(|v| v.is_finite()),
+    );
 }
 
 /// The `c:title` block, for the chart and for an axis.
@@ -241,7 +287,10 @@ fn bounded(spec: &ChartSpec) -> ChartSpec {
             .series
             .iter()
             .take(MAX_SERIES)
-            .map(|s| ChartSeries { name: s.name.clone(), values: s.values.iter().take(MAX_POINTS).copied().collect() })
+            .map(|s| ChartSeries {
+                name: s.name.clone(),
+                values: s.values.iter().take(MAX_POINTS).copied().collect(),
+            })
             .collect(),
         title: spec.title.clone(),
         legend: spec.legend,
@@ -264,7 +313,9 @@ pub fn chart_items(spec: &ChartSpec, theme: &[Rgb], w: f32, h: f32) -> Vec<Graph
 fn plot(w: &mut W, spec: &ChartSpec, look: &Value) {
     let k = spec.kind;
     let el = match k {
-        ChartType::Column | ChartType::ColumnStacked | ChartType::Bar | ChartType::BarStacked => "c:barChart",
+        ChartType::Column | ChartType::ColumnStacked | ChartType::Bar | ChartType::BarStacked => {
+            "c:barChart"
+        }
         ChartType::Line => "c:lineChart",
         ChartType::Area => "c:areaChart",
         ChartType::Pie => "c:pieChart",
@@ -276,14 +327,23 @@ fn plot(w: &mut W, spec: &ChartSpec, look: &Value) {
     w.open(el, &[]);
     match k {
         ChartType::Column | ChartType::ColumnStacked | ChartType::Bar | ChartType::BarStacked => {
-            w.empty("c:barDir", &[("val", if horizontal { "bar" } else { "col" })]);
-            w.empty("c:grouping", &[("val", if stacked { "stacked" } else { "clustered" })]);
+            w.empty(
+                "c:barDir",
+                &[("val", if horizontal { "bar" } else { "col" })],
+            );
+            w.empty(
+                "c:grouping",
+                &[("val", if stacked { "stacked" } else { "clustered" })],
+            );
         }
         ChartType::Line | ChartType::Area => w.empty("c:grouping", &[("val", "standard")]),
         ChartType::Scatter => w.empty("c:scatterStyle", &[("val", "lineMarker")]),
         ChartType::Pie | ChartType::Doughnut => {}
     }
-    w.empty("c:varyColors", &[("val", if k.is_round() { "1" } else { "0" })]);
+    w.empty(
+        "c:varyColors",
+        &[("val", if k.is_round() { "1" } else { "0" })],
+    );
     // Pie and doughnut charts show the first series; the others are kept for other types.
     for (i, s) in spec.series.iter().enumerate() {
         series(w, spec, i, s, look);
@@ -415,7 +475,10 @@ fn series(w: &mut W, spec: &ChartSpec, index: usize, s: &ChartSeries, look: &Val
             if let Some(t) = line.or(fill).filter(|t| valid(t)) {
                 let pt = width.unwrap_or(2.25).clamp(0.0, 20.0);
                 w.open("c:spPr", &[]);
-                w.open("a:ln", &[("w", &((pt * 12700.0).round() as i64).to_string())]);
+                w.open(
+                    "a:ln",
+                    &[("w", &((pt * 12700.0).round() as i64).to_string())],
+                );
                 paint(w, t);
                 w.close("a:ln");
                 w.close("c:spPr");
@@ -429,7 +492,13 @@ fn series(w: &mut W, spec: &ChartSpec, index: usize, s: &ChartSeries, look: &Val
     // Pie and doughnut slices take the palette in turn: a point's own fill is its `c:dPt` after `c:tx`. Only the first
     // series is drawn, so only it carries the slices.
     if k.is_round() && index == 0 {
-        let n = spec.series.iter().map(|s| s.values.len()).max().unwrap_or(0).max(spec.categories.len());
+        let n = spec
+            .series
+            .iter()
+            .map(|s| s.values.len())
+            .max()
+            .unwrap_or(0)
+            .max(spec.categories.len());
         for j in 0..n {
             let jt = j.to_string();
             let own = &look["sers"][jt.as_str()];
@@ -437,7 +506,12 @@ fn series(w: &mut W, spec: &ChartSpec, index: usize, s: &ChartSeries, look: &Val
             if let Some(t) = own["fill"].as_str().or(token).filter(|t| valid(t)) {
                 w.open("c:dPt", &[]);
                 w.empty("c:idx", &[("val", &jt)]);
-                sp_pr_of(w, Some(t), own["line"].as_str(), own["w"].as_f64().filter(|v| v.is_finite()));
+                sp_pr_of(
+                    w,
+                    Some(t),
+                    own["line"].as_str(),
+                    own["w"].as_f64().filter(|v| v.is_finite()),
+                );
                 w.close("c:dPt");
             }
         }
@@ -446,7 +520,13 @@ fn series(w: &mut W, spec: &ChartSpec, index: usize, s: &ChartSeries, look: &Val
         let xs: Option<Vec<Option<f64>>> = spec
             .categories
             .iter()
-            .map(|c| if c.is_empty() { Some(None) } else { c.parse::<f64>().ok().filter(|v| v.is_finite()).map(Some) })
+            .map(|c| {
+                if c.is_empty() {
+                    Some(None)
+                } else {
+                    c.parse::<f64>().ok().filter(|v| v.is_finite()).map(Some)
+                }
+            })
             .collect();
         w.open("c:xVal", &[]);
         match xs {
@@ -498,7 +578,11 @@ fn num_lit(w: &mut W, values: &[Option<f64>]) {
 
 /// A value as the shortest text that reads back as the same number.
 fn num(v: f64) -> String {
-    if v == 0.0 { "0".to_string() } else { format!("{v}") }
+    if v == 0.0 {
+        "0".to_string()
+    } else {
+        format!("{v}")
+    }
 }
 
 fn category_axis(w: &mut W, ax: AxisOut<'_>) {
@@ -565,9 +649,17 @@ pub(crate) fn spec_of(space: &El) -> Option<ChartSpec> {
     let plot = chart.child("c:plotArea")?;
     let ty = plot.els().find(|e| e.name.ends_with("Chart"))?;
     let val = |e: &El, n: &str| e.child(n).and_then(|c| c.attr("val")).map(str::to_string);
-    let bar = |stacked_kind, clustered_kind| if val(ty, "c:grouping").as_deref() == Some("stacked") { stacked_kind } else { clustered_kind };
+    let bar = |stacked_kind, clustered_kind| {
+        if val(ty, "c:grouping").as_deref() == Some("stacked") {
+            stacked_kind
+        } else {
+            clustered_kind
+        }
+    };
     let kind = match ty.name.as_str() {
-        "c:barChart" if val(ty, "c:barDir").as_deref() == Some("bar") => bar(ChartType::BarStacked, ChartType::Bar),
+        "c:barChart" if val(ty, "c:barDir").as_deref() == Some("bar") => {
+            bar(ChartType::BarStacked, ChartType::Bar)
+        }
         "c:barChart" => bar(ChartType::ColumnStacked, ChartType::Column),
         "c:lineChart" => ChartType::Line,
         "c:areaChart" => ChartType::Area,
@@ -577,9 +669,17 @@ pub(crate) fn spec_of(space: &El) -> Option<ChartSpec> {
         _ => return None,
     };
     let scatter = kind == ChartType::Scatter;
-    let sers: Vec<&El> = ty.children("c:ser").take(ew_doc::chart::MAX_SERIES + 1).collect();
+    let sers: Vec<&El> = ty
+        .children("c:ser")
+        .take(ew_doc::chart::MAX_SERIES + 1)
+        .collect();
     // More than the model holds can't be the same chart: don't build it to find out.
-    let count = |s: &&El| s.find("c:ptCount").and_then(|c| c.attr("val")).and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
+    let count = |s: &&El| {
+        s.find("c:ptCount")
+            .and_then(|c| c.attr("val"))
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(0)
+    };
     let longest = sers.iter().map(count).max().unwrap_or(0);
     if sers.len() > ew_doc::chart::MAX_SERIES
         || longest > ew_doc::chart::MAX_POINTS
@@ -587,11 +687,19 @@ pub(crate) fn spec_of(space: &El) -> Option<ChartSpec> {
     {
         return None;
     }
-    let categories = sers.first().and_then(|s| s.child(if scatter { "c:xVal" } else { "c:cat" })).map(literal).unwrap_or_default();
+    let categories = sers
+        .first()
+        .and_then(|s| s.child(if scatter { "c:xVal" } else { "c:cat" }))
+        .map(literal)
+        .unwrap_or_default();
     let series = sers
         .iter()
         .map(|s| ChartSeries {
-            name: s.child("c:tx").and_then(|t| t.child("c:v")).map(|v| v.text()).unwrap_or_default(),
+            name: s
+                .child("c:tx")
+                .and_then(|t| t.child("c:v"))
+                .map(|v| v.text())
+                .unwrap_or_default(),
             values: s
                 .child(if scatter { "c:yVal" } else { "c:val" })
                 .map(literal)
@@ -601,16 +709,38 @@ pub(crate) fn spec_of(space: &El) -> Option<ChartSpec> {
                 .collect(),
         })
         .collect();
-    let title = chart.child("c:title").and_then(|t| t.find("a:t")).map(|t| t.text());
-    let legend = chart.child("c:legend").map(|l| match val(l, "c:legendPos").as_deref() {
-        Some("l") => LegendPos::Left,
-        Some("t") => LegendPos::Top,
-        Some("b") => LegendPos::Bottom,
-        _ => LegendPos::Right,
-    });
-    let data_labels = ty.child("c:dLbls").and_then(|d| d.child("c:showVal")).and_then(|v| v.attr("val")) == Some("1");
-    let look = space.child("c:extLst").and_then(|x| x.find("ew:look")).map(|l| l.text()).unwrap_or_default();
-    let spec = ChartSpec { kind, categories, series, title, legend, data_labels, look }.sanitized();
+    let title = chart
+        .child("c:title")
+        .and_then(|t| t.find("a:t"))
+        .map(|t| t.text());
+    let legend = chart
+        .child("c:legend")
+        .map(|l| match val(l, "c:legendPos").as_deref() {
+            Some("l") => LegendPos::Left,
+            Some("t") => LegendPos::Top,
+            Some("b") => LegendPos::Bottom,
+            _ => LegendPos::Right,
+        });
+    let data_labels = ty
+        .child("c:dLbls")
+        .and_then(|d| d.child("c:showVal"))
+        .and_then(|v| v.attr("val"))
+        == Some("1");
+    let look = space
+        .child("c:extLst")
+        .and_then(|x| x.find("ew:look"))
+        .map(|l| l.text())
+        .unwrap_or_default();
+    let spec = ChartSpec {
+        kind,
+        categories,
+        series,
+        title,
+        legend,
+        data_labels,
+        look,
+    }
+    .sanitized();
     // Editable only when nothing would be lost: writing the model again gives the same part.
     let again = xml::parse(chart_xml(&spec).as_bytes()).ok()?;
     same(space, &again, 0).then_some(spec)
@@ -618,7 +748,12 @@ pub(crate) fn spec_of(space: &El) -> Option<ChartSpec> {
 
 /// The points of a `c:strLit` / `c:numLit` (or a cache) as texts by index, `ptCount` long.
 fn literal(e: &El) -> Vec<String> {
-    let Some(lit) = e.els().find(|c| matches!(c.name.as_str(), "c:strLit" | "c:numLit")) else { return Vec::new() };
+    let Some(lit) = e
+        .els()
+        .find(|c| matches!(c.name.as_str(), "c:strLit" | "c:numLit"))
+    else {
+        return Vec::new();
+    };
     let n = lit
         .child("c:ptCount")
         .and_then(|c| c.attr("val"))
@@ -627,7 +762,11 @@ fn literal(e: &El) -> Vec<String> {
         .min(ew_doc::chart::MAX_POINTS + 1);
     let mut out = vec![String::new(); n];
     for p in lit.children("c:pt") {
-        if let Some(slot) = p.attr("idx").and_then(|i| i.parse::<usize>().ok()).and_then(|i| out.get_mut(i)) {
+        if let Some(slot) = p
+            .attr("idx")
+            .and_then(|i| i.parse::<usize>().ok())
+            .and_then(|i| out.get_mut(i))
+        {
             *slot = p.child("c:v").map(|v| v.text()).unwrap_or_default();
         }
     }
@@ -640,7 +779,11 @@ fn same(a: &El, b: &El, depth: usize) -> bool {
     if depth > MAX_DEPTH || a.name != b.name || a.attrs.len() != b.attrs.len() {
         return false;
     }
-    if !a.attrs.iter().all(|(k, v)| b.attr(k) == Some(v.as_str()) && b.attrs.iter().any(|(bk, _)| bk == k)) {
+    if !a
+        .attrs
+        .iter()
+        .all(|(k, v)| b.attr(k) == Some(v.as_str()) && b.attrs.iter().any(|(bk, _)| bk == k))
+    {
         return false;
     }
     let text = |e: &El| -> String {
@@ -687,7 +830,12 @@ mod tests {
         let spec = ChartSpec {
             kind: ChartType::Column,
             categories: (0..4500).map(|i| i.to_string()).collect(),
-            series: (0..300).map(|i| ChartSeries { name: format!("S{i}"), values: vec![Some(1.0); 4500] }).collect(),
+            series: (0..300)
+                .map(|i| ChartSeries {
+                    name: format!("S{i}"),
+                    values: vec![Some(1.0); 4500],
+                })
+                .collect(),
             title: None,
             legend: None,
             data_labels: false,
@@ -698,7 +846,10 @@ mod tests {
         let points = x.matches("<c:pt ").count();
         assert!((1..=MAX_SERIES).contains(&series), "{series} series");
         assert!(points <= 2 * MAX_CELLS, "{points} points");
-        assert!(!x.contains(&format!("<c:pt idx=\"{MAX_POINTS}\"")), "past the point limit");
+        assert!(
+            !x.contains(&format!("<c:pt idx=\"{MAX_POINTS}\"")),
+            "past the point limit"
+        );
     }
 
     /// A look holding every key the brief names.
@@ -715,13 +866,23 @@ mod tests {
             spec.categories[2] = String::new();
             let spec = spec.sanitized();
             assert_eq!(spec_of(&parse(&spec)).as_ref(), Some(&spec), "{kind:?}");
-            assert!(!chart_items(&spec, &THEME_COLORS, 300.0, 200.0).is_empty(), "{kind:?} draws");
+            assert!(
+                !chart_items(&spec, &THEME_COLORS, 300.0, 200.0).is_empty(),
+                "{kind:?} draws"
+            );
             let mut looked = spec;
             looked.look = EVERY_LOOK.into();
             let looked = looked.sanitized();
-            assert_eq!(spec_of(&parse(&looked)).as_ref(), Some(&looked), "{kind:?} with a look");
+            assert_eq!(
+                spec_of(&parse(&looked)).as_ref(),
+                Some(&looked),
+                "{kind:?} with a look"
+            );
         }
-        let plain = ChartSpec { legend: None, ..ChartSpec::sample(ChartType::Line) };
+        let plain = ChartSpec {
+            legend: None,
+            ..ChartSpec::sample(ChartType::Line)
+        };
         assert_eq!(spec_of(&parse(&plain)), Some(plain));
     }
 
@@ -743,30 +904,52 @@ mod tests {
             s.look = format!(r#"{{"labelPos":"{p}"}}"#);
             chart_xml(&s.sanitized())
         };
-        for (k, p) in [(ChartType::Area, "ctr"), (ChartType::Doughnut, "ctr"), (ChartType::ColumnStacked, "outEnd"), (ChartType::BarStacked, "outEnd")] {
+        for (k, p) in [
+            (ChartType::Area, "ctr"),
+            (ChartType::Doughnut, "ctr"),
+            (ChartType::ColumnStacked, "outEnd"),
+            (ChartType::BarStacked, "outEnd"),
+        ] {
             assert!(!x(k, p).contains("c:dLblPos"), "{k:?} takes no {p}");
         }
-        for (k, p) in [(ChartType::Column, "outEnd"), (ChartType::Bar, "inBase"), (ChartType::ColumnStacked, "inEnd"), (ChartType::Pie, "ctr")] {
-            assert!(x(k, p).contains(&format!(r#"<c:dLblPos val="{p}"/>"#)), "{k:?} takes {p}");
+        for (k, p) in [
+            (ChartType::Column, "outEnd"),
+            (ChartType::Bar, "inBase"),
+            (ChartType::ColumnStacked, "inEnd"),
+            (ChartType::Pie, "ctr"),
+        ] {
+            assert!(
+                x(k, p).contains(&format!(r#"<c:dLblPos val="{p}"/>"#)),
+                "{k:?} takes {p}"
+            );
         }
     }
 
     #[test]
     fn a_bad_colour_token_writes_no_element_and_the_chart_still_parses() {
         let mut spec = ChartSpec::sample(ChartType::Column);
-        spec.look = r#"{"colors":["accent7","nothex"],"area":{"fill":"bogus","line":"accent1:200"}}"#.into();
+        spec.look =
+            r#"{"colors":["accent7","nothex"],"area":{"fill":"bogus","line":"accent1:200"}}"#
+                .into();
         let spec = spec.sanitized();
         let x = chart_xml(&spec);
         let colours = x.matches("<a:srgbClr").count() + x.matches("<a:schemeClr").count();
         assert_eq!(colours, 0, "no colour element for a bad token: {x}");
         assert!(xml::parse(x.as_bytes()).is_ok(), "{x}");
-        assert_eq!(spec_of(&parse(&spec)).as_ref(), Some(&spec), "still editable");
+        assert_eq!(
+            spec_of(&parse(&spec)).as_ref(),
+            Some(&spec),
+            "still editable"
+        );
     }
 
     #[test]
     fn a_chart_with_more_than_the_model_stays_read_only() {
         let spec = ChartSpec::sample(ChartType::Column);
-        let x = chart_xml(&spec).replace("<c:roundedCorners val=\"0\"/>", "<c:roundedCorners val=\"0\"/><c:style val=\"2\"/>");
+        let x = chart_xml(&spec).replace(
+            "<c:roundedCorners val=\"0\"/>",
+            "<c:roundedCorners val=\"0\"/><c:style val=\"2\"/>",
+        );
         assert_eq!(spec_of(&xml::parse(x.as_bytes()).unwrap()), None);
         let x = chart_xml(&spec).replace("<c:v>3.2</c:v>", "<c:v>3.20</c:v>");
         assert_eq!(spec_of(&xml::parse(x.as_bytes()).unwrap()), None);
@@ -780,15 +963,50 @@ mod tests {
         let space = parse(&spec);
         assert_eq!(names(&space), ["c:roundedCorners", "c:chart", "c:spPr"]);
         let chart = space.child("c:chart").unwrap();
-        assert_eq!(names(chart), ["c:title", "c:autoTitleDeleted", "c:plotArea", "c:legend", "c:plotVisOnly", "c:dispBlanksAs"]);
+        assert_eq!(
+            names(chart),
+            [
+                "c:title",
+                "c:autoTitleDeleted",
+                "c:plotArea",
+                "c:legend",
+                "c:plotVisOnly",
+                "c:dispBlanksAs"
+            ]
+        );
         let plot = chart.child("c:plotArea").unwrap();
-        assert_eq!(names(plot), ["c:layout", "c:barChart", "c:catAx", "c:valAx"]);
+        assert_eq!(
+            names(plot),
+            ["c:layout", "c:barChart", "c:catAx", "c:valAx"]
+        );
         let bar = plot.child("c:barChart").unwrap();
         assert_eq!(
             names(bar),
-            ["c:barDir", "c:grouping", "c:varyColors", "c:ser", "c:ser", "c:ser", "c:dLbls", "c:gapWidth", "c:overlap", "c:axId", "c:axId"]
+            [
+                "c:barDir",
+                "c:grouping",
+                "c:varyColors",
+                "c:ser",
+                "c:ser",
+                "c:ser",
+                "c:dLbls",
+                "c:gapWidth",
+                "c:overlap",
+                "c:axId",
+                "c:axId"
+            ]
         );
-        assert_eq!(names(bar.child("c:ser").unwrap()), ["c:idx", "c:order", "c:tx", "c:invertIfNegative", "c:cat", "c:val"]);
+        assert_eq!(
+            names(bar.child("c:ser").unwrap()),
+            [
+                "c:idx",
+                "c:order",
+                "c:tx",
+                "c:invertIfNegative",
+                "c:cat",
+                "c:val"
+            ]
+        );
         let val_ax = plot.child("c:valAx").unwrap();
         assert_eq!(
             names(val_ax),
@@ -807,17 +1025,58 @@ mod tests {
                 "c:crossBetween"
             ]
         );
-        let line = parse(&ChartSpec { data_labels: true, ..ChartSpec::sample(ChartType::Line) });
-        let lc = line.child("c:chart").unwrap().child("c:plotArea").unwrap().child("c:lineChart").unwrap();
-        assert_eq!(names(lc), ["c:grouping", "c:varyColors", "c:ser", "c:ser", "c:ser", "c:dLbls", "c:marker", "c:axId", "c:axId"]);
-        assert_eq!(names(lc.child("c:ser").unwrap()), ["c:idx", "c:order", "c:tx", "c:marker", "c:cat", "c:val", "c:smooth"]);
+        let line = parse(&ChartSpec {
+            data_labels: true,
+            ..ChartSpec::sample(ChartType::Line)
+        });
+        let lc = line
+            .child("c:chart")
+            .unwrap()
+            .child("c:plotArea")
+            .unwrap()
+            .child("c:lineChart")
+            .unwrap();
+        assert_eq!(
+            names(lc),
+            [
+                "c:grouping",
+                "c:varyColors",
+                "c:ser",
+                "c:ser",
+                "c:ser",
+                "c:dLbls",
+                "c:marker",
+                "c:axId",
+                "c:axId"
+            ]
+        );
+        assert_eq!(
+            names(lc.child("c:ser").unwrap()),
+            [
+                "c:idx", "c:order", "c:tx", "c:marker", "c:cat", "c:val", "c:smooth"
+            ]
+        );
         let sc = parse(&ChartSpec::sample(ChartType::Scatter));
-        let sc = sc.child("c:chart").unwrap().child("c:plotArea").unwrap().child("c:scatterChart").unwrap();
-        assert_eq!(names(sc.child("c:ser").unwrap()), ["c:idx", "c:order", "c:tx", "c:spPr", "c:xVal", "c:yVal", "c:smooth"]);
+        let sc = sc
+            .child("c:chart")
+            .unwrap()
+            .child("c:plotArea")
+            .unwrap()
+            .child("c:scatterChart")
+            .unwrap();
+        assert_eq!(
+            names(sc.child("c:ser").unwrap()),
+            [
+                "c:idx", "c:order", "c:tx", "c:spPr", "c:xVal", "c:yVal", "c:smooth"
+            ]
+        );
         let dn = parse(&ChartSpec::sample(ChartType::Doughnut));
         let dn = dn.child("c:chart").unwrap().child("c:plotArea").unwrap();
         assert_eq!(names(dn), ["c:layout", "c:doughnutChart"]);
-        assert_eq!(names(dn.child("c:doughnutChart").unwrap()), ["c:varyColors", "c:ser", "c:firstSliceAng", "c:holeSize"]);
+        assert_eq!(
+            names(dn.child("c:doughnutChart").unwrap()),
+            ["c:varyColors", "c:ser", "c:firstSliceAng", "c:holeSize"]
+        );
 
         // A full look keeps the schema order: grids before an axis title, and the text and the look close the chart space.
         let mut full = ChartSpec::sample(ChartType::ColumnStacked);
@@ -825,19 +1084,60 @@ mod tests {
         full.data_labels = true;
         full.look = EVERY_LOOK.into();
         let full = parse(&full.sanitized());
-        assert_eq!(names(&full), ["c:roundedCorners", "c:chart", "c:spPr", "c:txPr", "c:extLst"]);
-        let cat_ax = full.child("c:chart").unwrap().child("c:plotArea").unwrap().child("c:catAx").unwrap();
+        assert_eq!(
+            names(&full),
+            [
+                "c:roundedCorners",
+                "c:chart",
+                "c:spPr",
+                "c:txPr",
+                "c:extLst"
+            ]
+        );
+        let cat_ax = full
+            .child("c:chart")
+            .unwrap()
+            .child("c:plotArea")
+            .unwrap()
+            .child("c:catAx")
+            .unwrap();
         let n = names(cat_ax);
-        let grid = n.iter().position(|x| *x == "c:majorGridlines").expect("catGrid");
+        let grid = n
+            .iter()
+            .position(|x| *x == "c:majorGridlines")
+            .expect("catGrid");
         assert_eq!(n.get(grid + 1), Some(&"c:title"), "{n:?}");
-        let val_ax = full.child("c:chart").unwrap().child("c:plotArea").unwrap().child("c:valAx").unwrap();
+        let val_ax = full
+            .child("c:chart")
+            .unwrap()
+            .child("c:plotArea")
+            .unwrap()
+            .child("c:valAx")
+            .unwrap();
         let n = names(val_ax);
-        assert!(n.iter().position(|x| *x == "c:title").is_some_and(|t| t > n.iter().position(|x| *x == "c:axPos").unwrap()), "{n:?}");
+        assert!(
+            n.iter()
+                .position(|x| *x == "c:title")
+                .is_some_and(|t| t > n.iter().position(|x| *x == "c:axPos").unwrap()),
+            "{n:?}"
+        );
         let mut pie = ChartSpec::sample(ChartType::Pie);
         pie.look = r#"{"colors":["accent1","accent2"]}"#.into();
         let pie = parse(&pie.sanitized());
-        let ser = pie.child("c:chart").unwrap().child("c:plotArea").unwrap().child("c:pieChart").unwrap().child("c:ser").unwrap();
-        assert_eq!(names(ser), ["c:idx", "c:order", "c:tx", "c:dPt", "c:dPt", "c:dPt", "c:dPt", "c:cat", "c:val"]);
+        let ser = pie
+            .child("c:chart")
+            .unwrap()
+            .child("c:plotArea")
+            .unwrap()
+            .child("c:pieChart")
+            .unwrap()
+            .child("c:ser")
+            .unwrap();
+        assert_eq!(
+            names(ser),
+            [
+                "c:idx", "c:order", "c:tx", "c:dPt", "c:dPt", "c:dPt", "c:dPt", "c:cat", "c:val"
+            ]
+        );
     }
 }
-

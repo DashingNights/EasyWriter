@@ -1,0 +1,20 @@
+[package]
+name = "ew-shape"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A shape and its own size as curves: the DrawingML preset engine, the generators, every native kind's figure, corners, line ends and the lift to a network"
+
+[lints]
+workspace = true
+
+[dependencies]
+ew-doc = { workspace = true }
+kurbo = { workspace = true }
+serde = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+[build-dependencies]
+quick-xml = { workspace = true }

@@ -24,7 +24,11 @@ fn session(text: &str, rtl: bool) -> Session {
 }
 
 fn props(s: &Session, i: usize) -> ew_doc::props::ParaProps {
-    s.doc.para(StoryRef::Body, &ew_doc::Path::top(i)).unwrap().props.clone()
+    s.doc
+        .para(StoryRef::Body, &ew_doc::Path::top(i))
+        .unwrap()
+        .props
+        .clone()
 }
 
 fn caret_x(s: &mut Session) -> f32 {
@@ -38,7 +42,11 @@ fn direction_commands_change_only_the_reading_order() {
     run(&mut s, "para.alignCenter", json!({}));
     run(&mut s, "para.rtl", json!({}));
     assert_eq!(props(&s, 0).bidi, Some(true));
-    assert_eq!(props(&s, 0).align, Some(Align::Center), "direction doesn't touch alignment");
+    assert_eq!(
+        props(&s, 0).align,
+        Some(Align::Center),
+        "direction doesn't touch alignment"
+    );
     // Left-to-right again, and `value: false` means the other direction.
     run(&mut s, "para.ltr", json!({}));
     assert_eq!(props(&s, 0).bidi, Some(false));
@@ -46,7 +54,11 @@ fn direction_commands_change_only_the_reading_order() {
     assert_eq!(props(&s, 0).bidi, Some(true));
     // A new right-to-left paragraph starts at the right margin (start-aligned).
     let mut s = session("متن", true);
-    assert!((caret_x(&mut s) - 540.0).abs() < 0.5, "caret at {}", caret_x(&mut s));
+    assert!(
+        (caret_x(&mut s) - 540.0).abs() < 0.5,
+        "caret at {}",
+        caret_x(&mut s)
+    );
 }
 
 #[test]
@@ -55,8 +67,15 @@ fn alignment_buttons_mean_what_they_show_in_rtl_paragraphs() {
     // Align Left in a right-to-left paragraph moves text to the left: its end edge.
     run(&mut s, "para.alignLeft", json!({}));
     assert_eq!(props(&s, 0).align, Some(Align::Right));
-    let x_end = s.layout().caret(&Pos::body(0, "متن فارسی".len())).unwrap().x;
-    assert!((x_end - 72.0).abs() < 0.5, "text ends at the left margin: {x_end}");
+    let x_end = s
+        .layout()
+        .caret(&Pos::body(0, "متن فارسی".len()))
+        .unwrap()
+        .x;
+    assert!(
+        (x_end - 72.0).abs() < 0.5,
+        "text ends at the left margin: {x_end}"
+    );
     // Align Right is the start edge; pressing it again keeps it there.
     run(&mut s, "para.alignRight", json!({}));
     assert_eq!(props(&s, 0).align, Some(Align::Left));
@@ -78,19 +97,63 @@ fn para_set_on_page_follows_each_paragraphs_own_direction() {
     run(&mut s, "para.rtl", json!({}));
     run(&mut s, "select.all", json!({}));
     let depth = s.undo_depth();
-    run(&mut s, "para.set", json!({"props": {"spaceAfter": 6}, "onPage": {"align": "left", "left": 36}}));
+    run(
+        &mut s,
+        "para.set",
+        json!({"props": {"spaceAfter": 6}, "onPage": {"align": "left", "left": 36}}),
+    );
     assert_eq!(s.undo_depth(), depth + 1, "one undo step");
     let (rtl, ltr) = (props(&s, 0), props(&s, 1));
-    assert_eq!((rtl.align, rtl.indent_right, rtl.indent_left, rtl.space_after), (Some(Align::Right), Some(36.0), None, Some(6.0)));
-    assert_eq!((ltr.align, ltr.indent_left, ltr.indent_right, ltr.space_after), (Some(Align::Left), Some(36.0), None, Some(6.0)));
+    assert_eq!(
+        (
+            rtl.align,
+            rtl.indent_right,
+            rtl.indent_left,
+            rtl.space_after
+        ),
+        (Some(Align::Right), Some(36.0), None, Some(6.0))
+    );
+    assert_eq!(
+        (
+            ltr.align,
+            ltr.indent_left,
+            ltr.indent_right,
+            ltr.space_after
+        ),
+        (Some(Align::Left), Some(36.0), None, Some(6.0))
+    );
     // A direction in `props` comes first: both are right to left now, so Right is their start.
-    run(&mut s, "para.set", json!({"props": {"bidi": true}, "onPage": {"right": 18}}));
-    assert_eq!((props(&s, 1).bidi, props(&s, 1).indent_left, props(&s, 1).indent_right), (Some(true), Some(18.0), None));
-    assert!(s.run("para.set", &json!({"props": {}, "onPage": {"align": "middle"}})).is_err());
+    run(
+        &mut s,
+        "para.set",
+        json!({"props": {"bidi": true}, "onPage": {"right": 18}}),
+    );
+    assert_eq!(
+        (
+            props(&s, 1).bidi,
+            props(&s, 1).indent_left,
+            props(&s, 1).indent_right
+        ),
+        (Some(true), Some(18.0), None)
+    );
+    assert!(
+        s.run(
+            "para.set",
+            &json!({"props": {}, "onPage": {"align": "middle"}})
+        )
+        .is_err()
+    );
     // Undo takes each command back whole.
     run(&mut s, "edit.undo", json!({}));
     run(&mut s, "edit.undo", json!({}));
-    assert_eq!((props(&s, 0).align, props(&s, 0).indent_right, props(&s, 1).indent_left), (None, None, None));
+    assert_eq!(
+        (
+            props(&s, 0).align,
+            props(&s, 0).indent_right,
+            props(&s, 1).indent_left
+        ),
+        (None, None, None)
+    );
 }
 
 #[test]
@@ -100,17 +163,37 @@ fn font_commands_reach_persian_text() {
     run(&mut s, "format.bold", json!({}));
     run(&mut s, "format.size", json!({"size": 18}));
     run(&mut s, "format.font", json!({"name": "Vazirmatn"}));
-    let p = s.doc.para(StoryRef::Body, &ew_doc::Path::top(0)).unwrap();
+    let p = s
+        .doc
+        .para(StoryRef::Body, &ew_doc::Path::top(0))
+        .unwrap();
     let c = p.props_of_char(0).clone();
     let rc = s.doc.styles.resolve_char(None, &c).complex();
-    assert_eq!((rc.font.as_str(), rc.size, rc.bold), ("Vazirmatn", 18.0, true), "the complex-script formatting follows");
+    assert_eq!(
+        (rc.font.as_str(), rc.size, rc.bold),
+        ("Vazirmatn", 18.0, true),
+        "the complex-script formatting follows"
+    );
     // Saved and reopened, Word sees bold and size for the Persian text too.
     let bytes = crate::io::save_bytes("x.docx", &s.doc).unwrap();
     let d = crate::io::open_bytes("x.docx", &bytes).unwrap();
-    let c = d.para(StoryRef::Body, &ew_doc::Path::top(0)).unwrap().props_of_char(0).clone();
+    let c = d
+        .para(StoryRef::Body, &ew_doc::Path::top(0))
+        .unwrap()
+        .props_of_char(0)
+        .clone();
     let rc = d.styles.resolve_char(None, &c).complex();
-    assert_eq!((rc.font.as_str(), rc.size, rc.bold), ("Vazirmatn", 18.0, true));
-    assert_eq!(d.para(StoryRef::Body, &ew_doc::Path::top(0)).unwrap().props.bidi, Some(true));
+    assert_eq!(
+        (rc.font.as_str(), rc.size, rc.bold),
+        ("Vazirmatn", 18.0, true)
+    );
+    assert_eq!(
+        d.para(StoryRef::Body, &ew_doc::Path::top(0))
+            .unwrap()
+            .props
+            .bidi,
+        Some(true)
+    );
 }
 
 #[test]
@@ -135,24 +218,54 @@ fn font_commands_override_inherited_complex_script_properties_explicitly() {
         if let Some(command) = command {
             run(&mut s, command, json!({}));
         }
-        let p = s.doc.para(StoryRef::Body, &ew_doc::Path::top(0)).unwrap();
+        let p = s
+            .doc
+            .para(StoryRef::Body, &ew_doc::Path::top(0))
+            .unwrap();
         let c = p.props_of_char(0);
-        assert_eq!((c.size_cs, c.bold_cs, c.italic_cs), (Some(expected_size), Some(false), Some(false)));
-        let d = crate::io::open_bytes("x.docx", &crate::io::save_bytes("x.docx", &s.doc).unwrap()).unwrap();
-        let c = d.para(StoryRef::Body, &ew_doc::Path::top(0)).unwrap().props_of_char(0);
+        assert_eq!(
+            (c.size_cs, c.bold_cs, c.italic_cs),
+            (Some(expected_size), Some(false), Some(false))
+        );
+        let d = crate::io::open_bytes("x.docx", &crate::io::save_bytes("x.docx", &s.doc).unwrap())
+            .unwrap();
+        let c = d
+            .para(StoryRef::Body, &ew_doc::Path::top(0))
+            .unwrap()
+            .props_of_char(0);
         let cs = d.styles.resolve_char(None, c).complex();
         assert_eq!((cs.size, cs.bold, cs.italic), (expected_size, false, false));
     }
     // The font dialog's command keeps formatting both scripts when given one value.
-    run(&mut s, "format.set", json!({"props": {"size": 10, "bold": true, "italic": true}}));
-    let p = s.doc.para(StoryRef::Body, &ew_doc::Path::top(0)).unwrap();
+    run(
+        &mut s,
+        "format.set",
+        json!({"props": {"size": 10, "bold": true, "italic": true}}),
+    );
+    let p = s
+        .doc
+        .para(StoryRef::Body, &ew_doc::Path::top(0))
+        .unwrap();
     let c: &CharProps = p.props_of_char(0);
-    assert_eq!((c.size_cs, c.bold_cs, c.italic_cs), (Some(10.0), Some(true), Some(true)));
+    assert_eq!(
+        (c.size_cs, c.bold_cs, c.italic_cs),
+        (Some(10.0), Some(true), Some(true))
+    );
     // Callers can still supply distinct values explicitly, including false.
-    run(&mut s, "format.set", json!({"props": {"size": 12, "sizeCs": 18, "bold": true, "boldCs": false, "italic": true, "italicCs": false}}));
-    let p = s.doc.para(StoryRef::Body, &ew_doc::Path::top(0)).unwrap();
+    run(
+        &mut s,
+        "format.set",
+        json!({"props": {"size": 12, "sizeCs": 18, "bold": true, "boldCs": false, "italic": true, "italicCs": false}}),
+    );
+    let p = s
+        .doc
+        .para(StoryRef::Body, &ew_doc::Path::top(0))
+        .unwrap();
     let c = p.props_of_char(0);
-    assert_eq!((c.size, c.size_cs, c.bold_cs, c.italic_cs), (Some(12.0), Some(18.0), Some(false), Some(false)));
+    assert_eq!(
+        (c.size, c.size_cs, c.bold_cs, c.italic_cs),
+        (Some(12.0), Some(18.0), Some(false), Some(false))
+    );
 }
 
 #[test]
@@ -162,8 +275,14 @@ fn arrow_keys_move_visually_in_rtl_text() {
     // From the start (the right edge), Left moves forward through the text.
     let x0 = caret_x(&mut s);
     run(&mut s, "caret.left", json!({}));
-    assert!(s.sel.focus.off > 0, "Left moves to the next character in right-to-left text");
-    assert!(caret_x(&mut s) < x0, "and the caret moves left on the screen");
+    assert!(
+        s.sel.focus.off > 0,
+        "Left moves to the next character in right-to-left text"
+    );
+    assert!(
+        caret_x(&mut s) < x0,
+        "and the caret moves left on the screen"
+    );
     run(&mut s, "caret.right", json!({}));
     assert_eq!(s.sel.focus.off, 0);
     // Right at the start edge goes nowhere in the first paragraph (no previous one).
@@ -178,7 +297,11 @@ fn arrow_keys_move_visually_in_rtl_text() {
         steps += 1;
     }
     assert!(steps <= fa.chars().count() + 1, "{steps} steps");
-    assert_eq!(s.sel.focus.path.last(), 1, "past the left end of the line: the next paragraph");
+    assert_eq!(
+        s.sel.focus.path.last(),
+        1,
+        "past the left end of the line: the next paragraph"
+    );
     assert_eq!(s.sel.focus.off, 0, "at its start (right edge)");
     // Shift+Left selects forward in logical order.
     run(&mut s, "caret.docStart", json!({}));
@@ -204,7 +327,10 @@ fn arrow_keys_in_mixed_text_visit_each_position() {
         }
         xs.push(caret_x(&mut s));
     }
-    assert!(xs.windows(2).all(|w| w[1] > w[0]), "each Right moves right: {xs:?}");
+    assert!(
+        xs.windows(2).all(|w| w[1] > w[0]),
+        "each Right moves right: {xs:?}"
+    );
     assert_eq!(s.sel.focus.off, t.len(), "ends at the end of the paragraph");
 }
 
@@ -212,7 +338,10 @@ fn arrow_keys_in_mixed_text_visit_each_position() {
 fn word_moves_follow_reading_order() {
     let mut s = session("یک دو سه", true);
     run(&mut s, "caret.wordLeft", json!({}));
-    assert!(s.sel.focus.off > 0, "Ctrl+Left goes to the next word in right-to-left text");
+    assert!(
+        s.sel.focus.off > 0,
+        "Ctrl+Left goes to the next word in right-to-left text"
+    );
     run(&mut s, "caret.wordRight", json!({}));
     assert_eq!(s.sel.focus.off, 0);
 }
@@ -255,7 +384,9 @@ fn typing_kurdish_in_new_document_advances_caret_smoothly() {
     let mut s = Session::new(ew_doc::Document::new());
     let mut first_x = None;
     let mut last_x = 0.0;
-    for ch in ["م", "ن", " ", "ن", "ا", "و", "م", " ", "ه", "ێ", "ڤ", "ا", "ر", "ه"] {
+    for ch in [
+        "م", "ن", " ", "ن", "ا", "و", "م", " ", "ه", "ێ", "ڤ", "ا", "ر", "ه",
+    ] {
         run(&mut s, "text.insert", json!({"text": ch}));
         let l = s.layout();
         let c = l.caret(&s.sel.focus).unwrap();
@@ -266,8 +397,15 @@ fn typing_kurdish_in_new_document_advances_caret_smoothly() {
         // The caret must not jump back to the left margin (72.0), but stay near the right margin (540.0).
         assert!(c.x > 400.0, "caret should not be at left margin: {}", c.x);
     }
-    assert!(last_x < first_x.unwrap(), "caret should advance leftwards overall");
-    assert_eq!(props(&s, 0).bidi, Some(true), "paragraph auto-detected as right-to-left");
+    assert!(
+        last_x < first_x.unwrap(),
+        "caret should advance leftwards overall"
+    );
+    assert_eq!(
+        props(&s, 0).bidi,
+        Some(true),
+        "paragraph auto-detected as right-to-left"
+    );
 }
 
 /// The runs of the first paragraph in a saved DOCX: (has `w:rtl`, text).
@@ -275,13 +413,29 @@ fn saved_runs(s: &Session) -> Vec<(bool, String)> {
     use std::io::Read;
     let bytes = crate::io::save_bytes("x.docx", &s.doc).unwrap();
     let mut xml = String::new();
-    zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap().by_name("word/document.xml").unwrap().read_to_string(&mut xml).unwrap();
-    let para = xml.split("<w:body>").nth(1).unwrap().split("</w:p>").next().unwrap().to_string();
+    zip::ZipArchive::new(std::io::Cursor::new(bytes))
+        .unwrap()
+        .by_name("word/document.xml")
+        .unwrap()
+        .read_to_string(&mut xml)
+        .unwrap();
+    let para = xml
+        .split("<w:body>")
+        .nth(1)
+        .unwrap()
+        .split("</w:p>")
+        .next()
+        .unwrap()
+        .to_string();
     para.split("<w:r>")
         .skip(1)
         .map(|r| {
             let r = r.split("</w:r>").next().unwrap();
-            let text: String = r.split("<w:t xml:space=\"preserve\">").skip(1).filter_map(|t| t.split("</w:t>").next()).collect();
+            let text: String = r
+                .split("<w:t xml:space=\"preserve\">")
+                .skip(1)
+                .filter_map(|t| t.split("</w:t>").next())
+                .collect();
             (r.contains("<w:rtl/>"), text)
         })
         .collect()
@@ -295,13 +449,34 @@ fn latin_typed_into_reopened_hebrew_is_saved_left_to_right() {
     let s = session("לפני אחרי", true);
     let bytes = crate::io::save_bytes("x.docx", &s.doc).unwrap();
     let mut s = Session::new(crate::io::open_bytes("x.docx", &bytes).unwrap());
-    assert!(s.doc.para(StoryRef::Body, &ew_doc::Path::top(0)).unwrap().runs.iter().all(|r| r.props.rtl == Some(true)));
-    s.sel = crate::Selection::caret(Pos::new(StoryRef::Body, ew_doc::Path::top(0), "לפני ".len()));
+    assert!(
+        s.doc
+            .para(StoryRef::Body, &ew_doc::Path::top(0))
+            .unwrap()
+            .runs
+            .iter()
+            .all(|r| r.props.rtl == Some(true))
+    );
+    s.sel = crate::Selection::caret(Pos::new(
+        StoryRef::Body,
+        ew_doc::Path::top(0),
+        "לפני ".len(),
+    ));
     run(&mut s, "text.insert", json!({"text": "Foo Bar 2026 "}));
     let runs = saved_runs(&s);
-    assert!(runs.contains(&(false, "Foo Bar 2026".to_string())), "{runs:?}");
-    assert!(runs.iter().all(|(rtl, t)| !rtl || !t.chars().any(|c| c.is_ascii_alphanumeric())), "{runs:?}");
-    assert_eq!(runs.iter().map(|(_, t)| t.as_str()).collect::<String>(), "לפני Foo Bar 2026 אחרי");
+    assert!(
+        runs.contains(&(false, "Foo Bar 2026".to_string())),
+        "{runs:?}"
+    );
+    assert!(
+        runs.iter()
+            .all(|(rtl, t)| !rtl || !t.chars().any(|c| c.is_ascii_alphanumeric())),
+        "{runs:?}"
+    );
+    assert_eq!(
+        runs.iter().map(|(_, t)| t.as_str()).collect::<String>(),
+        "לפני Foo Bar 2026 אחרי"
+    );
 }
 
 #[test]
@@ -311,14 +486,33 @@ fn a_latin_link_inserted_into_reopened_hebrew_is_saved_left_to_right() {
     let s = session("לפני אחרי", true);
     let bytes = crate::io::save_bytes("x.docx", &s.doc).unwrap();
     let mut s = Session::new(crate::io::open_bytes("x.docx", &bytes).unwrap());
-    s.sel = crate::Selection::caret(Pos::new(StoryRef::Body, ew_doc::Path::top(0), "לפני ".len()));
-    run(&mut s, "insert.link", json!({"url": "https://example.com", "text": "EasyWriter site"}));
+    s.sel = crate::Selection::caret(Pos::new(
+        StoryRef::Body,
+        ew_doc::Path::top(0),
+        "לפני ".len(),
+    ));
+    run(
+        &mut s,
+        "insert.link",
+        json!({"url": "https://example.com", "text": "EasyWriter site"}),
+    );
     let runs = saved_runs(&s);
-    assert!(runs.contains(&(false, "EasyWriter site".to_string())), "{runs:?}");
+    assert!(
+        runs.contains(&(false, "EasyWriter site".to_string())),
+        "{runs:?}"
+    );
     // The caret's own formatting, as Reveal Formatting shows it, still says right to left.
-    s.sel = crate::Selection::caret(Pos::new(StoryRef::Body, ew_doc::Path::top(0), "לפ".len()));
+    s.sel = crate::Selection::caret(Pos::new(
+        StoryRef::Body,
+        ew_doc::Path::top(0),
+        "לפ".len(),
+    ));
     s.pending = None; // moving the caret by hand doesn't drop the link's pending formatting
     assert_eq!(s.caret_props().rtl, Some(true));
     assert_eq!(s.typing_props().rtl, None);
-    assert_eq!(s.typing_props().lang_bidi.as_deref(), Some("he-IL"), "the bidi language stays");
+    assert_eq!(
+        s.typing_props().lang_bidi.as_deref(),
+        Some("he-IL"),
+        "the bidi language stays"
+    );
 }

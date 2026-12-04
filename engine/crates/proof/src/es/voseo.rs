@@ -26,7 +26,9 @@ pub fn is_vos_form(word: &str, is_word: impl Fn(&str) -> bool) -> bool {
     if w.chars().count() > crate::affix::MAX_WORD_BYTES {
         return false;
     }
-    infinitives(&w).iter().any(|inf| inf.chars().count() >= MIN_INFINITIVE && is_word(inf))
+    infinitives(&w)
+        .iter()
+        .any(|inf| inf.chars().count() >= MIN_INFINITIVE && is_word(inf))
 }
 
 /// The infinitives `w` (lower case) could be a `vos` form of, by its ending.
@@ -48,7 +50,9 @@ fn infinitives(w: &str) -> Vec<String> {
     }
     // With two the accent comes back: `decímelo`, `mandámela`.
     for second in SECOND_PRONOUNS {
-        let Some(rest) = w.strip_suffix(second) else { continue };
+        let Some(rest) = w.strip_suffix(second) else {
+            continue;
+        };
         for first in FIRST_PRONOUNS {
             if let Some(base) = rest.strip_suffix(first) {
                 imperative(base, &mut out);
@@ -62,7 +66,9 @@ fn infinitives(w: &str) -> Vec<String> {
 /// both `vení` → `venir` and `sonreí` → `sonreír`.
 fn imperative(form: &str, out: &mut Vec<String>) {
     let mut chars = form.chars();
-    let Some(last) = chars.next_back() else { return };
+    let Some(last) = chars.next_back() else {
+        return;
+    };
     let stem = chars.as_str();
     match last {
         'á' => out.push(format!("{stem}ar")),
@@ -98,7 +104,11 @@ mod tests {
     use super::*;
 
     fn verbs(w: &str) -> bool {
-        ["hablar", "tener", "venir", "decir", "andar", "mirar", "sonreír", "fijar", "mandar", "poner", "bar", "querer"].contains(&w)
+        [
+            "hablar", "tener", "venir", "decir", "andar", "mirar", "sonreír", "fijar", "mandar",
+            "poner", "bar", "querer",
+        ]
+        .contains(&w)
     }
 
     #[test]
@@ -130,7 +140,10 @@ mod tests {
             assert!(is_vos_form(w, verbs), "{w}");
         }
         // Wrong accents, verbs the dictionary lacks, and short stems (`bame` isn't `bar`).
-        for w in ["habla", "decíme", "decínos", "decimelo", "tenéz", "cantá", "bá", "bame", "", "s", "á", "més", "lo", "melo"] {
+        for w in [
+            "habla", "decíme", "decínos", "decimelo", "tenéz", "cantá", "bá", "bame", "", "s", "á",
+            "més", "lo", "melo",
+        ] {
             assert!(!is_vos_form(w, verbs), "{w}");
         }
     }

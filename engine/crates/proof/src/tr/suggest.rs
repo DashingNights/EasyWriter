@@ -135,8 +135,8 @@ pub fn suggest_with(d: &TrDict, word: &str, max: usize) -> Vec<String> {
 
         // Turkish alphabet for insertions and substitutions
         const TR_ALPHABET: &[char] = &[
-            'a', 'b', 'c', 'ç', 'd', 'e', 'f', 'g', 'ğ', 'h', 'ı', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'ö', 'p', 'r', 's', 'ş', 't', 'u', 'ü', 'v',
-            'y', 'z',
+            'a', 'b', 'c', 'ç', 'd', 'e', 'f', 'g', 'ğ', 'h', 'ı', 'i', 'j', 'k', 'l', 'm', 'n',
+            'o', 'ö', 'p', 'r', 's', 'ş', 't', 'u', 'ü', 'v', 'y', 'z',
         ];
 
         // 4b. Deletion (one character left out: `kitapp` -> `kitap`)
@@ -290,7 +290,11 @@ mod tests {
 
     #[test]
     fn overlong_words_get_no_suggestions_promptly() {
-        let d = TrDict::from_hunspell("SET UTF-8\nSFX 1 Y 1\nSFX 1 0 lar .\n", "2\nkitap/1\nsonra\n").unwrap();
+        let d = TrDict::from_hunspell(
+            "SET UTF-8\nSFX 1 Y 1\nSFX 1 0 lar .\n",
+            "2\nkitap/1\nsonra\n",
+        )
+        .unwrap();
         assert!(suggest_with(&d, "sorna", 3).contains(&"sonra".to_string()));
         assert!(suggest_with(&d, "kitaplr", 3).contains(&"kitaplar".to_string()));
         let t = std::time::Instant::now();
@@ -323,9 +327,15 @@ mod tests {
             return;
         }
         let sugs = suggest("sorna", 3);
-        assert!(sugs.contains(&"sonra".to_string()), "sorna should suggest sonra, got {sugs:?}");
+        assert!(
+            sugs.contains(&"sonra".to_string()),
+            "sorna should suggest sonra, got {sugs:?}"
+        );
 
         let sugs_gelcen = suggest("gelcen", 3);
-        assert!(sugs_gelcen.contains(&"geleceksin".to_string()), "gelcen should suggest geleceksin, got {sugs_gelcen:?}");
+        assert!(
+            sugs_gelcen.contains(&"geleceksin".to_string()),
+            "gelcen should suggest geleceksin, got {sugs_gelcen:?}"
+        );
     }
 }

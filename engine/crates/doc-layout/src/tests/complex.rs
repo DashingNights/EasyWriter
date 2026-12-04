@@ -14,7 +14,12 @@ fn lay(doc: &Document) -> DocLayout {
 fn para_layout(l: &DocLayout, i: u32) -> &ParaLayout {
     for p in &l.pages {
         for it in &p.items {
-            if let Placed::Lines { story: StoryRef::Body, path, para, .. } = it
+            if let Placed::Lines {
+                story: StoryRef::Body,
+                path,
+                para,
+                ..
+            } = it
                 && path.0 == vec![i]
             {
                 return para;
@@ -38,7 +43,9 @@ fn myanmar_syllables_are_single_clusters() {
     let offs = pl.line_offsets(0);
     assert!(!offs.contains(&15) && !offs.contains(&21), "{offs:?}");
     // Stacked consonants (virama) and Khmer subscripts (coeng) too.
-    let l = lay(&Document::from_text("\u{1019}\u{1039}\u{1018}\u{102C} \u{1781}\u{17D2}\u{1798}\u{17C2}\u{179A}"));
+    let l = lay(&Document::from_text(
+        "\u{1019}\u{1039}\u{1018}\u{102C} \u{1781}\u{17D2}\u{1798}\u{17C2}\u{179A}",
+    ));
     let pl = para_layout(&l, 0);
     let starts: Vec<usize> = pl.clusters.iter().map(|c| c.start).collect();
     assert_eq!(starts, vec![0, 12, 13, 25]);
@@ -53,9 +60,17 @@ fn myanmar_without_spaces_wraps_between_syllables() {
     let breaks = ew_doc::cluster::myanmar_breaks(&text);
     // A line may end before each syllable: before မာ and စာ, never before န် (a final).
     for c in &pl.clusters {
-        assert_eq!(c.break_after, breaks.contains(&c.end), "break after {}", c.end);
+        assert_eq!(
+            c.break_after,
+            breaks.contains(&c.end),
+            "break after {}",
+            c.end
+        );
     }
-    assert!(pl.clusters.iter().any(|c| c.break_after && c.end == 12) && !pl.clusters.iter().any(|c| c.break_after && c.end == 6));
+    assert!(
+        pl.clusters.iter().any(|c| c.break_after && c.end == 12)
+            && !pl.clusters.iter().any(|c| c.break_after && c.end == 6)
+    );
     for line in pl.lines.iter().skip(1) {
         let start = pl.clusters[line.c0].start;
         assert!(breaks.contains(&start), "line starts at syllable {start}");
@@ -66,7 +81,10 @@ fn myanmar_without_spaces_wraps_between_syllables() {
 
 /// A face with Myanmar letters (an installed system font), or `None` to skip.
 fn myanmar_face() -> Option<ew_fonts::FaceRef> {
-    ew_fonts::FontDb::global().fallback_for('\u{1000}', 0).map(|f| ew_fonts::FaceRef::of(&f)).filter(|f| f.has_layout_tables())
+    ew_fonts::FontDb::global()
+        .fallback_for('\u{1000}', 0)
+        .map(|f| ew_fonts::FaceRef::of(&f))
+        .filter(|f| f.has_layout_tables())
 }
 
 #[test]
@@ -85,7 +103,11 @@ fn myanmar_prevowel_is_drawn_before_its_consonant() {
     // (shaped as one Latin run, the vowel sign would stay after the consonant).
     if face.covers('H') {
         let mixed = ew_fonts::shape(&face, "Hi \u{1000}\u{1031}", &[], |c| c);
-        let tail: Vec<u32> = mixed.iter().filter(|x| x.cluster >= 3).map(|x| x.gid).collect();
+        let tail: Vec<u32> = mixed
+            .iter()
+            .filter(|x| x.cluster >= 3)
+            .map(|x| x.gid)
+            .collect();
         assert_eq!(tail, g.iter().map(|x| x.gid).collect::<Vec<_>>());
     }
 }
@@ -98,11 +120,23 @@ fn myanmar_in_a_latin_font_falls_back_to_a_regular_myanmar_face() {
     }
     let l = lay(&Document::from_text(MYANMAR));
     let pl = para_layout(&l, 0);
-    let faces: Vec<_> = pl.clusters.iter().map(|c| pl.styles[c.style as usize].face).collect();
-    assert!(faces.windows(2).all(|w| w[0].id() == w[1].id()), "one face for the word");
+    let faces: Vec<_> = pl
+        .clusters
+        .iter()
+        .map(|c| pl.styles[c.style as usize].face)
+        .collect();
+    assert!(
+        faces.windows(2).all(|w| w[0].id() == w[1].id()),
+        "one face for the word"
+    );
     let f = faces[0];
     assert!(f.has_layout_tables(), "{} can reorder Myanmar", f.family);
-    assert!(!f.italic && (f.weight - 400.0).abs() <= 100.0, "a regular weight, not {} {}", f.family, f.style);
+    assert!(
+        !f.italic && (f.weight - 400.0).abs() <= 100.0,
+        "a regular weight, not {} {}",
+        f.family,
+        f.style
+    );
     assert!(pl.glyphs.iter().all(|g| g.gid != 0), "no missing glyphs");
     // The caret after the first syllable sits after its glyphs.
     let x6 = l.caret(&Pos::body(0, 6)).map(|c| c.x).unwrap_or(0.0);
@@ -115,14 +149,19 @@ const THAI_RUN: &str = "[D] น้ำ ค่ำ ปั้น ฝั่ง ปู
 
 /// Is a font with Thai letters installed? `false` skips the test.
 fn thai_font_installed() -> bool {
-    ew_fonts::FontDb::global().fallback_for('\u{0E19}', 0).is_some()
+    ew_fonts::FontDb::global()
+        .fallback_for('\u{0E19}', 0)
+        .is_some()
 }
 
 /// Is a Thai font with Latin letters and digits installed (Tahoma, Leelawadee UI, Thonburi, the
 /// TLWG fonts…)? Noto Sans Thai alone has none, so no face covers [`THAI_RUN`]: `false` skips.
 fn thai_latin_font_installed() -> bool {
     let face = ew_fonts::word::resolve("TH Sarabun New", false, false).face;
-    THAI_RUN.chars().filter(|c| !c.is_whitespace()).all(|c| face.covers(c))
+    THAI_RUN
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .all(|c| face.covers(c))
 }
 
 /// Body paragraph 0 of `text`, its run set in `font` at 16 pt (`None` keeps the document's
@@ -134,7 +173,10 @@ fn cluster_faces(text: &str, font: Option<&str>) -> Vec<(usize, ew_fonts::FaceRe
     p.runs[0].props.size = Some(16.0);
     let l = lay(&d);
     let pl = para_layout(&l, 0);
-    pl.clusters.iter().map(|c| (c.start, pl.styles[c.style as usize].face)).collect()
+    pl.clusters
+        .iter()
+        .map(|c| (c.start, pl.styles[c.style as usize].face))
+        .collect()
 }
 
 #[test]
@@ -154,8 +196,18 @@ fn a_missing_thai_font_draws_the_whole_run_in_one_thai_face() {
         let faces = cluster_faces(THAI_RUN, Some(font));
         let first = faces[0].1;
         let names: Vec<&str> = faces.iter().map(|(_, f)| f.family.as_str()).collect();
-        assert!(faces.iter().all(|(_, f)| f.id() == first.id()), "{font}: one face for the run, not {names:?}");
-        assert!(first.covers('\u{0E19}') && first.covers('D') && first.covers('1') && first.covers('\u{0E3F}'), "{font} → {}", first.family);
+        assert!(
+            faces.iter().all(|(_, f)| f.id() == first.id()),
+            "{font}: one face for the run, not {names:?}"
+        );
+        assert!(
+            first.covers('\u{0E19}')
+                && first.covers('D')
+                && first.covers('1')
+                && first.covers('\u{0E3F}'),
+            "{font} → {}",
+            first.family
+        );
     }
 }
 
@@ -168,18 +220,27 @@ fn a_thai_substitute_without_latin_hands_the_run_to_one_face_covering_it() {
     // When the substitute lacks the run's Thai letters (no listed Thai font is installed, so the
     // Latin fallback family stands in) or its Latin ones, the run moves to one face covering all.
     let latin = ew_fonts::word::resolve("Source Sans 3", false, false).face;
-    let face = crate::para::thai_run_face("TH Sarabun New", true, latin, THAI_RUN, false, false).expect("one face covers the run");
+    let face = crate::para::thai_run_face("TH Sarabun New", true, latin, THAI_RUN, false, false)
+        .expect("one face covers the run");
     assert_ne!(face.id(), latin.id());
     for c in THAI_RUN.chars().filter(|c| !c.is_whitespace()) {
         assert!(face.covers(c), "{} covers {c}", face.family);
     }
     // Only for a Thai family that was substituted.
     assert!(crate::para::thai_run_face("Calibri", true, latin, THAI_RUN, false, false).is_none());
-    assert!(crate::para::thai_run_face("TH Sarabun New", false, latin, THAI_RUN, false, false).is_none());
+    assert!(
+        crate::para::thai_run_face("TH Sarabun New", false, latin, THAI_RUN, false, false)
+            .is_none()
+    );
     // A substitute that already covers the run keeps it.
-    assert!(crate::para::thai_run_face("TH Sarabun New", true, face, THAI_RUN, false, false).is_none());
+    assert!(
+        crate::para::thai_run_face("TH Sarabun New", true, face, THAI_RUN, false, false).is_none()
+    );
     // Text that is neither Thai nor Latin doesn't make the run move.
-    assert!(crate::para::thai_run_face("TH Sarabun New", true, latin, "abc \u{2603}", false, false).is_none());
+    assert!(
+        crate::para::thai_run_face("TH Sarabun New", true, latin, "abc \u{2603}", false, false)
+            .is_none()
+    );
 }
 
 #[test]
@@ -195,7 +256,10 @@ fn latin_text_in_a_missing_latin_font_stays_in_its_substitute_beside_thai() {
     for font in [Some("No Such Latin Font 1549"), None] {
         let requested = font.unwrap_or(ew_doc::styles::BODY_FONT);
         let latin = ew_fonts::word::resolve(requested, false, false).face;
-        for text in ["Hello \u{0E2A}\u{0E27}\u{0E31}\u{0E2A}\u{0E14}\u{0E35}", "Hello \u{1019}\u{103C}\u{1014}\u{103A}\u{1019}\u{102C}"] {
+        for text in [
+            "Hello \u{0E2A}\u{0E27}\u{0E31}\u{0E2A}\u{0E14}\u{0E35}",
+            "Hello \u{1019}\u{103C}\u{1014}\u{103A}\u{1019}\u{102C}",
+        ] {
             if text.contains('\u{1019}') && !myanmar {
                 continue;
             }
@@ -206,9 +270,15 @@ fn latin_text_in_a_missing_latin_font_stays_in_its_substitute_beside_thai() {
                 hello.iter().all(|(_, f)| f.id() == latin.id()),
                 "{requested}: Hello in {}, not {:?}",
                 latin.family,
-                hello.iter().map(|(_, f)| f.family.as_str()).collect::<Vec<_>>()
+                hello
+                    .iter()
+                    .map(|(_, f)| f.family.as_str())
+                    .collect::<Vec<_>>()
             );
-            assert!(faces.iter().any(|(at, f)| *at >= 6 && f.id() != latin.id()), "the other script falls back");
+            assert!(
+                faces.iter().any(|(at, f)| *at >= 6 && f.id() != latin.id()),
+                "the other script falls back"
+            );
         }
     }
 }
@@ -223,9 +293,21 @@ fn thai_in_an_installed_latin_font_keeps_the_latin_face_for_latin() {
     // fall back, character by character, as before.
     let faces = cluster_faces(THAI_RUN, Some("Source Sans 3"));
     let latin = ew_fonts::word::resolve("Source Sans 3", false, false).face;
-    assert!(faces.iter().any(|(_, f)| f.id() == latin.id()), "Latin clusters stay in Source Sans 3");
-    assert!(faces.iter().any(|(_, f)| f.id() != latin.id() && f.covers('\u{0E19}')), "Thai clusters fall back to a Thai face");
-    assert_eq!(faces[0].1.id(), latin.id(), "[D] opens the run in Source Sans 3");
+    assert!(
+        faces.iter().any(|(_, f)| f.id() == latin.id()),
+        "Latin clusters stay in Source Sans 3"
+    );
+    assert!(
+        faces
+            .iter()
+            .any(|(_, f)| f.id() != latin.id() && f.covers('\u{0E19}')),
+        "Thai clusters fall back to a Thai face"
+    );
+    assert_eq!(
+        faces[0].1.id(),
+        latin.id(),
+        "[D] opens the run in Source Sans 3"
+    );
 }
 
 #[test]
@@ -242,11 +324,19 @@ fn a_missing_latin_font_with_a_thai_complex_script_font_keeps_both() {
     p.runs[0].props.font_cs = Some("TH Sarabun New".into());
     let l = lay(&d);
     let pl = para_layout(&l, 0);
-    let faces: Vec<_> = pl.clusters.iter().map(|c| pl.styles[c.style as usize].face).collect();
+    let faces: Vec<_> = pl
+        .clusters
+        .iter()
+        .map(|c| pl.styles[c.style as usize].face)
+        .collect();
     let latin = ew_fonts::word::resolve("No Such Latin Font 1549", false, false).face;
     let thai = ew_fonts::word::resolve("TH Sarabun New", false, false).face;
     assert_eq!(faces[0].id(), latin.id(), "[D] in the Latin substitute");
-    assert!(faces.iter().any(|f| f.id() == thai.id()), "Thai letters in the Thai substitute {}", thai.family);
+    assert!(
+        faces.iter().any(|f| f.id() == thai.id()),
+        "Thai letters in the Thai substitute {}",
+        thai.family
+    );
 }
 
 #[test]
@@ -281,13 +371,28 @@ fn khmer_ignores_the_ligature_setting() {
     use ew_doc::props::{CharProps, Ligatures};
     let text = "\u{179F}\u{17CA}\u{17BE}\u{1794}\u{17A2}\u{1784}\u{17D2}\u{1780}\u{17C1}\u{178F} \u{1795}\u{17D2}\u{178F}\u{1793}\u{17D2}\u{1791}\u{17B6}\u{1791}\u{17C4}\u{179F}";
     let gids = |ligatures: Option<Ligatures>| {
-        let chr = CharProps { font: Some("Khmer OS Siemreap".into()), size: Some(12.0), ligatures, ..Default::default() };
+        let chr = CharProps {
+            font: Some("Khmer OS Siemreap".into()),
+            size: Some(12.0),
+            ligatures,
+            ..Default::default()
+        };
         let mut d = Document::new();
-        d.body = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(text, chr))];
+        d.body = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+            text, chr,
+        ))];
         let l = lay(&d);
-        para_layout(&l, 0).glyphs.iter().map(|g| g.gid).collect::<Vec<_>>()
+        para_layout(&l, 0)
+            .glyphs
+            .iter()
+            .map(|g| g.gid)
+            .collect::<Vec<_>>()
     };
-    let hd = Ligatures { historical: true, discretional: true, ..Default::default() };
+    let hd = Ligatures {
+        historical: true,
+        discretional: true,
+        ..Default::default()
+    };
     assert_eq!(gids(Some(hd)), gids(None));
     assert_eq!(gids(Ligatures::from_ooxml("none")), gids(None));
 }

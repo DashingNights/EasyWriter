@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { DOCUMENTS_ON_ENGINE } from '../src/formats.mjs';
-import { WORD_DEFAULTS, wordSettings } from '../src/document/word/settings.mjs';
+import { WORD_DEFAULTS } from '../src/document/word/settings.mjs';
 import { keepDom, list, openChecked, refused, restoreDom, stayLine } from '../src/document/canvas/convert.mjs';
 import { adopt, DOM_VERSION, FORMAT_VERSION, isCanvas, modelBytes } from '../src/engine/model/form.mjs';
 import { saveOnce } from '../src/engine/model/autosave.mjs';
@@ -26,23 +26,16 @@ const domDraft = (text = 'Written on the DOM editor') => ({ id: 'd', title: 'Not
 const docx = (d) => exportDocx(d.doc, { title: d.title });
 const text = (bytes) => new TextDecoder().decode(bytes);
 
-test('the constant is the one source of the default, and a stored value is one user\'s choice over it', () => {
+test('DOCUMENTS_ON_ENGINE is enabled and areaOpens always opens Documents in the canvas engine', () => {
+  assert.equal(DOCUMENTS_ON_ENGINE, true);
   assert.equal(WORD_DEFAULTS.canvasEngine, DOCUMENTS_ON_ENGINE);
-  assert.equal(wordSettings({}).canvasEngine, DOCUMENTS_ON_ENGINE);
-  assert.equal(wordSettings({ word: { zoomSlider: true } }).canvasEngine, DOCUMENTS_ON_ENGINE, 'another stored Word setting leaves the default');
-  assert.equal(wordSettings({ word: { canvasEngine: false } }).canvasEngine, false);
-  assert.equal(wordSettings({ word: { canvasEngine: true } }).canvasEngine, true);
-});
-
-test('with the switch on a Document shows in the page area, a forum post and a refused draft do not', () => {
-  const on = { word: { canvasEngine: true } };
   const view = { type: 'editor' };
   const draft = domDraft();
-  assert.ok(areaOpens({ view, draft, settings: on }));
-  assert.ok(!areaOpens({ view, draft: { ...draft, format: 'forum-post' }, settings: on }));
-  assert.ok(!areaOpens({ view, draft, settings: on, engineRefused: draft }));
-  assert.ok(areaOpens({ view, draft: domDraft(), settings: on, engineRefused: draft }), 'the same draft opened again is another object: the engine tries it again');
-  assert.ok(!areaOpens({ view, draft, settings: { word: { canvasEngine: false } } }), 'View > Canvas engine turns it off for one user');
+  assert.ok(areaOpens({ view, draft, settings: {} }));
+  assert.ok(areaOpens({ view, draft, settings: { word: { canvasEngine: false } } }), 'Documents always use the canvas engine');
+  assert.ok(!areaOpens({ view, draft: { ...draft, format: 'forum-post' }, settings: {} }));
+  assert.ok(!areaOpens({ view, draft, settings: {}, engineRefused: draft }));
+  assert.ok(areaOpens({ view, draft: domDraft(), settings: {}, engineRefused: draft }), 'the same draft opened again is another object: the engine tries it again');
 });
 
 test('a DOM draft converts: the first save stores the canvas form, which the engine reopens', async () => {

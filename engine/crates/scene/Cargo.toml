@@ -13,6 +13,7 @@ ew-geom = { workspace = true, features = ["image"] }
 ew-doc = { workspace = true }
 ew-fonts = { workspace = true }
 ew-metafile = { workspace = true }
+ew-shape = { workspace = true }
 kurbo = { workspace = true }
 vello_cpu = { workspace = true }
 image = { workspace = true }

@@ -23,17 +23,20 @@ use crate::affix::{AffixDict, Casing, capitalize, casing};
 
 /// Short words often run into the next one (`per me`, `a Milano`, `di Roma`).
 const LEADING_WORDS: &[&str] = &[
-    "a", "e", "è", "di", "da", "in", "con", "su", "per", "tra", "fra", "che", "chi", "cui", "non", "si", "ci", "vi", "ne", "più", "meno", "molto",
-    "tanto", "come", "dove", "quando", "mai", "qui", "qua", "lì", "là", "ogni", "altro", "tutto", "questo", "quello", "bene", "male", "anche",
-    "ancora", "sempre", "già", "poi", "ed", "od", "ad", "un", "uno", "una", "il", "lo", "la", "i", "gli", "le", "del", "al", "dal", "nel", "sul",
-    "col", "pel", "allo", "dello", "nello", "sullo", "della", "alla", "dalla", "nella", "sulla", "degli", "agli", "dagli", "negli", "sugli", "delle",
-    "alle", "dalle", "nelle", "sulle", "dei", "ai", "dai", "nei", "sui", "coi", "dei",
+    "a", "e", "è", "di", "da", "in", "con", "su", "per", "tra", "fra", "che", "chi", "cui", "non",
+    "si", "ci", "vi", "ne", "più", "meno", "molto", "tanto", "come", "dove", "quando", "mai",
+    "qui", "qua", "lì", "là", "ogni", "altro", "tutto", "questo", "quello", "bene", "male",
+    "anche", "ancora", "sempre", "già", "poi", "ed", "od", "ad", "un", "uno", "una", "il", "lo",
+    "la", "i", "gli", "le", "del", "al", "dal", "nel", "sul", "col", "pel", "allo", "dello",
+    "nello", "sullo", "della", "alla", "dalla", "nella", "sulla", "degli", "agli", "dagli",
+    "negli", "sugli", "delle", "alle", "dalle", "nelle", "sulle", "dei", "ai", "dai", "nei", "sui",
+    "coi", "dei",
 ];
 /// Short words often run into the one before (enclitic pronouns: `dimmelo` in writing without
 /// the doubling, or a dropped space: `perme` → `per me`).
 const TRAILING_WORDS: &[&str] = &[
-    "mi", "ti", "si", "ci", "vi", "ne", "lo", "la", "li", "le", "gli", "me", "te", "lui", "lei", "noi", "voi", "loro", "che", "cosa", "come", "dove",
-    "è",
+    "mi", "ti", "si", "ci", "vi", "ne", "lo", "la", "li", "le", "gli", "me", "te", "lui", "lei",
+    "noi", "voi", "loro", "che", "cosa", "come", "dove", "è",
 ];
 const MAX_LETTERS: usize = 40;
 const MAX_MAP_CHANGES: usize = 4;
@@ -105,7 +108,11 @@ impl Collector<'_> {
 
 /// The MAP group of each letter (its other members are its likely confusions).
 fn alternatives(c: char, map: &[Vec<char>]) -> Vec<char> {
-    map.iter().filter(|g| g.contains(&c)).flat_map(|g| g.iter().copied()).filter(|&x| x != c).collect()
+    map.iter()
+        .filter(|g| g.contains(&c))
+        .flat_map(|g| g.iter().copied())
+        .filter(|&x| x != c)
+        .collect()
 }
 
 /// The cost of changing letter `from` to its MAP relative `to`. Adding a missing accent is the
@@ -120,7 +127,15 @@ fn map_cost(from: char, to: char) -> u32 {
 }
 
 /// Every way of changing up to [`MAX_MAP_CHANGES`] letters to a MAP relative, with its cost.
-fn map_variants(chars: &[char], alts: &[Vec<char>], i: usize, changes: usize, cost: u32, buf: &mut Vec<char>, out: &mut Vec<(String, u32)>) {
+fn map_variants(
+    chars: &[char],
+    alts: &[Vec<char>],
+    i: usize,
+    changes: usize,
+    cost: u32,
+    buf: &mut Vec<char>,
+    out: &mut Vec<(String, u32)>,
+) {
     if out.len() >= MAX_MAP_VARIANTS {
         return;
     }
@@ -136,7 +151,15 @@ fn map_variants(chars: &[char], alts: &[Vec<char>], i: usize, changes: usize, co
     if changes < MAX_MAP_CHANGES {
         for &a in alts.get(i).map(Vec::as_slice).unwrap_or_default() {
             buf.push(a);
-            map_variants(chars, alts, i + 1, changes + 1, cost + map_cost(c, a), buf, out);
+            map_variants(
+                chars,
+                alts,
+                i + 1,
+                changes + 1,
+                cost + map_cost(c, a),
+                buf,
+                out,
+            );
             buf.pop();
         }
     }
@@ -145,12 +168,20 @@ fn map_variants(chars: &[char], alts: &[Vec<char>], i: usize, changes: usize, co
 /// A letter's MAP representative (the first of its group), lower case: `à` → `a`.
 fn fold(c: char, map: &[Vec<char>]) -> char {
     let l = c.to_lowercase().next().unwrap_or(c);
-    map.iter().find(|g| g.contains(&l)).and_then(|g| g.first().copied()).unwrap_or(l)
+    map.iter()
+        .find(|g| g.contains(&l))
+        .and_then(|g| g.first().copied())
+        .unwrap_or(l)
 }
 
 /// Optimal string alignment distance where a MAP slip (`a`/`à`, `e`/`è`) costs 1 and any other
 /// edit 2; `limit + 1` once it is certainly above `limit`.
-fn weighted_distance(a: &[char], b: &[char], related: &dyn Fn(char, char) -> bool, limit: u32) -> u32 {
+fn weighted_distance(
+    a: &[char],
+    b: &[char],
+    related: &dyn Fn(char, char) -> bool,
+    limit: u32,
+) -> u32 {
     let m = b.len();
     let over = limit + 1;
     let mut prev2 = vec![0u32; m + 1];
@@ -170,7 +201,9 @@ fn weighted_distance(a: &[char], b: &[char], related: &dyn Fn(char, char) -> boo
                 2
             };
             let at = |v: &[u32], k: usize| v.get(k).copied().unwrap_or(u32::MAX / 4);
-            let mut v = (at(&prev, j + 1) + 2).min(at(&cur, j) + 2).min(at(&prev, j) + sub);
+            let mut v = (at(&prev, j + 1) + 2)
+                .min(at(&cur, j) + 2)
+                .min(at(&prev, j) + sub);
             if i > 0 && j > 0 && a.get(i - 1) == Some(&bj) && b.get(j - 1) == Some(&ai) {
                 v = v.min(at(&prev2, j - 1) + 2);
             }
@@ -203,7 +236,13 @@ pub fn suggest_in(d: &AffixDict, word: &str, max: usize) -> Vec<String> {
     let case = casing(word);
     let input = word.to_lowercase();
     let chars: Vec<char> = input.chars().collect();
-    let mut col = Collector { d, input: input.clone(), tested: HashSet::new(), found: HashMap::new(), seq: 0 };
+    let mut col = Collector {
+        d,
+        input: input.clone(),
+        tested: HashSet::new(),
+        found: HashMap::new(),
+        seq: 0,
+    };
     // 1. Letter case.
     if d.contains(&input) && word != input {
         col.keep(input.clone(), COST_CASE);
@@ -214,7 +253,15 @@ pub fn suggest_in(d: &AffixDict, word: &str, max: usize) -> Vec<String> {
     let map = d.map();
     let alts: Vec<Vec<char>> = chars.iter().map(|&c| alternatives(c, map)).collect();
     let mut variants = Vec::new();
-    map_variants(&chars, &alts, 0, 0, 0, &mut Vec::with_capacity(n), &mut variants);
+    map_variants(
+        &chars,
+        &alts,
+        0,
+        0,
+        0,
+        &mut Vec::with_capacity(n),
+        &mut variants,
+    );
     variants.sort_by_key(|v| v.1);
     for (v, cost) in &variants {
         col.offer(v, *cost);
@@ -233,9 +280,13 @@ pub fn suggest_in(d: &AffixDict, word: &str, max: usize) -> Vec<String> {
     // 4. A missing space: cheap after a short leading word or before a short trailing one,
     //    dearer between two longer words, never leaving a stray short half.
     for (i, _) in input.char_indices().skip(1) {
-        let (Some(a), Some(b)) = (input.get(..i), input.get(i..)) else { continue };
+        let (Some(a), Some(b)) = (input.get(..i), input.get(i..)) else {
+            continue;
+        };
         let long = |p: &str| p.chars().count() >= 3;
-        let cost = if (LEADING_WORDS.contains(&a) && long(b)) || (long(a) && TRAILING_WORDS.contains(&b)) {
+        let cost = if (LEADING_WORDS.contains(&a) && long(b))
+            || (long(a) && TRAILING_WORDS.contains(&b))
+        {
             COST_SPLIT
         } else if long(a) && long(b) {
             COST_SPLIT_RARE
@@ -286,7 +337,13 @@ pub fn suggest_in(d: &AffixDict, word: &str, max: usize) -> Vec<String> {
     }
     let mut found: Vec<(String, (u32, usize))> = col.found.into_iter().collect();
     // Among equal costs, the change nearest the word's start is the likelier intent.
-    let diff_at = |text: &str| chars.iter().zip(text.chars()).position(|(a, b)| *a != b).unwrap_or(n);
+    let diff_at = |text: &str| {
+        chars
+            .iter()
+            .zip(text.chars())
+            .position(|(a, b)| *a != b)
+            .unwrap_or(n)
+    };
     found.sort_by_key(|(text, (cost, seq))| (*cost, diff_at(text), *seq));
     let mut out: Vec<String> = Vec::new();
     for (text, _) in found {
@@ -312,8 +369,13 @@ fn scan(col: &mut Collector, chars: &[char]) {
     let map = d.map();
     let Some(&first) = chars.first() else { return };
     let folded: Vec<char> = chars.iter().map(|&c| fold(c, map)).collect();
-    let pairs: HashSet<(char, char)> = std::iter::once(' ').chain(folded.iter().copied()).zip(folded.iter().copied()).collect();
-    let mut firsts: Vec<char> = std::iter::once(first).chain(alternatives(first, map)).collect();
+    let pairs: HashSet<(char, char)> = std::iter::once(' ')
+        .chain(folded.iter().copied())
+        .zip(folded.iter().copied())
+        .collect();
+    let mut firsts: Vec<char> = std::iter::once(first)
+        .chain(alternatives(first, map))
+        .collect();
     let upper: Vec<char> = firsts.iter().flat_map(|c| c.to_uppercase()).collect();
     firsts.extend(upper);
     firsts.sort_unstable();
@@ -324,7 +386,11 @@ fn scan(col: &mut Collector, chars: &[char]) {
         let prefix = f.to_string();
         for stem in d.stems_with_prefix(&prefix) {
             let sf: Vec<char> = stem.chars().map(|c| fold(c, map)).collect();
-            let shared = std::iter::once(' ').chain(sf.iter().copied()).zip(sf.iter().copied()).filter(|p| pairs.contains(p)).count();
+            let shared = std::iter::once(' ')
+                .chain(sf.iter().copied())
+                .zip(sf.iter().copied())
+                .filter(|p| pairs.contains(p))
+                .count();
             if shared < 2 {
                 continue;
             }
@@ -390,8 +456,14 @@ mod tests {
     #[test]
     fn the_likeliest_fix_comes_first() {
         crate::it::test_dict::install();
-        assert_eq!(suggest("caffe", 3).first().map(String::as_str), Some("caffè"));
-        assert_eq!(suggest("perche", 3).first().map(String::as_str), Some("perché"));
+        assert_eq!(
+            suggest("caffe", 3).first().map(String::as_str),
+            Some("caffè")
+        );
+        assert_eq!(
+            suggest("perche", 3).first().map(String::as_str),
+            Some("perché")
+        );
     }
 
     #[test]
@@ -415,7 +487,10 @@ mod tests {
         assert_eq!(weighted_distance(&c("citta"), &c("città"), &related, 9), 1);
         assert_eq!(weighted_distance(&c("bene"), &c("bene"), &related, 9), 0);
         assert_eq!(weighted_distance(&c("bene"), &c("male"), &related, 2), 3);
-        assert_eq!(weighted_distance(&c("bene"), &c("benissimo"), &related, 2), 3);
+        assert_eq!(
+            weighted_distance(&c("bene"), &c("benissimo"), &related, 2),
+            3
+        );
         assert_eq!(weighted_distance(&c(""), &c("ab"), &related, 9), 4);
     }
 

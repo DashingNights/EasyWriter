@@ -8,8 +8,117 @@
 //!
 //! Every value from outside (commands, files) goes through [`ChartSpec::sanitize`]: series,
 //! points and text lengths are capped and values that aren't finite numbers become gaps.
+//!
+//! Super's own chart model lives here too, for documents and sheets alike (docs/plans/charts/one-model.md): [`Chart`] and its
+//! parts, what Excel's chart parts can hold ([`ExcelPlot`]), the sample a new chart starts from, the Chart Design tab's patch
+//! ([`ChartLook`]) and the rule that names a chart part's plot as a [`Kind`]. ew-chart lays it out and draws it.
+
+mod excel;
+mod look;
+mod model;
+mod sample;
+mod table;
+
+pub use excel::ExcelPlot;
+pub use look::{AxisLook, ChartLook};
+pub use model::{
+    Axes, Axis, Beyond, Blanks, Chart, Extra, Grid, Gridlines, Grouping, Kind, Labels, Legend,
+    Markers, Palette, Series,
+};
+pub use sample::{DESKTOP, MOBILE, MONTHS};
 
 use serde::{Deserialize, Serialize};
+
+/// A chart part's plot in the file's words, the input of the one kind rule ([`Kind::of_plot`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PlotWords<'a> {
+    /// `barChart`, `lineChart`, ... with no prefix.
+    pub element: &'a str,
+    pub bar_dir: Option<&'a str>,
+    pub grouping: Option<&'a str>,
+    /// `c:scatterStyle` or `c:radarStyle`.
+    pub style: Option<&'a str>,
+    /// There is a series and every series' `c:symbol` is "none".
+    pub markers_hidden: bool,
+    /// A series draws a line between its points.
+    pub lines: bool,
+}
+
+impl Kind {
+    /// The kind a chart part's plot is, when Super has a boilerplate for it. A variant Super has none for (a stacked line, a
+    /// scatter with lines, a radar that is not filled) reads as none, so it is kept as the file has it.
+    #[must_use]
+    pub fn of_plot(p: &PlotWords<'_>) -> Option<Kind> {
+        let grouping = |standard: &[&str]| match p.grouping {
+            None => Some(Grouping::Standard),
+            Some(g) if standard.contains(&g) => Some(Grouping::Standard),
+            Some("stacked") => Some(Grouping::Stacked),
+            Some("percentStacked") => Some(Grouping::Percent),
+            Some(_) => None,
+        };
+        match p.element {
+            "barChart" => {
+                let g = grouping(&["clustered", "standard"])?;
+                Some(if p.bar_dir == Some("bar") {
+                    Kind::Bar(g)
+                } else {
+                    Kind::Column(g)
+                })
+            }
+            // Excel's plain line writes "none" as each series' marker; its line with markers writes none.
+            "lineChart" if grouping(&["standard"])? == Grouping::Standard => {
+                Some(Kind::Line(if p.markers_hidden {
+                    Markers::Hidden
+                } else {
+                    Markers::Shown
+                }))
+            }
+            "areaChart" => grouping(&["standard"]).map(Kind::Area),
+            "pieChart" => Some(Kind::Pie),
+            "doughnutChart" => Some(Kind::Doughnut),
+            // Super's scatter is dots and its radar is filled: Excel's scatter with lines and its line radar have no boilerplate, so
+            // they are kept as they are (a save would otherwise write the dots and the filled radar over them).
+            "scatterChart" if !p.lines => Some(Kind::Scatter),
+            "radarChart" if matches!(p.style, None | Some("filled")) => Some(Kind::Radar),
+            _ => None,
+        }
+    }
+}
+
+/// A kind Super does not draw, in Excel's words for it.
+#[must_use]
+pub fn kept_kind_name(kind: &str) -> &'static str {
+    if kind.contains('+') {
+        return "Combo";
+    }
+    match kind {
+        "bubbleChart" => "Bubble",
+        "stockChart" => "Stock",
+        "surfaceChart" | "surface3DChart" => "Surface",
+        "bar3DChart" => "3-D Column",
+        "line3DChart" => "3-D Line",
+        "area3DChart" => "3-D Area",
+        "pie3DChart" => "3-D Pie",
+        "ofPieChart" => "Pie of Pie",
+        // Kinds Super draws, kept for a variant it has no boilerplate for (a stacked line) or a series it cannot follow.
+        "barChart" => "Column",
+        "lineChart" => "Line",
+        "areaChart" => "Area",
+        "pieChart" => "Pie",
+        "doughnutChart" => "Doughnut",
+        "scatterChart" => "Scatter",
+        "radarChart" => "Radar",
+        "waterfall" => "Waterfall",
+        "sunburst" => "Sunburst",
+        "treemap" => "Treemap",
+        "boxWhisker" => "Box and Whisker",
+        "clusteredColumn" => "Histogram",
+        "paretoLine" => "Pareto",
+        "funnel" => "Funnel",
+        "regionMap" => "Map",
+        _ => "Other",
+    }
+}
 
 /// Most series in a chart.
 pub const MAX_SERIES: usize = 255;
@@ -73,7 +182,9 @@ impl ChartType {
 
     /// The type an id names (any ASCII case).
     pub fn from_id(id: &str) -> Option<ChartType> {
-        ChartType::ALL.into_iter().find(|t| t.id().eq_ignore_ascii_case(id.trim()))
+        ChartType::ALL
+            .into_iter()
+            .find(|t| t.id().eq_ignore_ascii_case(id.trim()))
     }
 
     /// The name shown for it.
@@ -109,7 +220,12 @@ pub enum LegendPos {
 }
 
 impl LegendPos {
-    pub const ALL: [LegendPos; 4] = [LegendPos::Right, LegendPos::Top, LegendPos::Left, LegendPos::Bottom];
+    pub const ALL: [LegendPos; 4] = [
+        LegendPos::Right,
+        LegendPos::Top,
+        LegendPos::Left,
+        LegendPos::Bottom,
+    ];
 
     pub fn id(self) -> &'static str {
         match self {
@@ -121,7 +237,9 @@ impl LegendPos {
     }
 
     pub fn from_id(id: &str) -> Option<LegendPos> {
-        LegendPos::ALL.into_iter().find(|p| p.id().eq_ignore_ascii_case(id.trim()))
+        LegendPos::ALL
+            .into_iter()
+            .find(|p| p.id().eq_ignore_ascii_case(id.trim()))
     }
 }
 
@@ -154,7 +272,7 @@ pub struct ChartSpec {
     #[serde(default)]
     pub data_labels: bool,
     /// The chart's look as one JSON object: titles, overlays, gridlines, label place, colours and the fill of the area,
-    /// plot and series, all optional (`docs/plans/word/briefs/ph-charts-2.md`, "The look"). Empty is today's chart.
+    /// plot and series, all optional. Empty is today's chart.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub look: String,
 }
@@ -164,17 +282,36 @@ impl ChartSpec {
     /// (one for pie and doughnut charts, x values for scatter charts), legend at the bottom.
     pub fn sample(kind: ChartType) -> ChartSpec {
         let (categories, series): (Vec<&str>, Vec<(&str, [f64; 4])>) = match kind {
-            ChartType::Pie | ChartType::Doughnut => (vec!["North", "East", "South", "West"], vec![("Share", [38.0, 24.0, 21.0, 17.0])]),
-            ChartType::Scatter => (vec!["1", "2", "3", "4"], vec![("Series 1", [2.1, 3.4, 3.0, 4.6]), ("Series 2", [1.2, 1.9, 2.8, 3.1])]),
+            ChartType::Pie | ChartType::Doughnut => (
+                vec!["North", "East", "South", "West"],
+                vec![("Share", [38.0, 24.0, 21.0, 17.0])],
+            ),
+            ChartType::Scatter => (
+                vec!["1", "2", "3", "4"],
+                vec![
+                    ("Series 1", [2.1, 3.4, 3.0, 4.6]),
+                    ("Series 2", [1.2, 1.9, 2.8, 3.1]),
+                ],
+            ),
             _ => (
                 vec!["Q1", "Q2", "Q3", "Q4"],
-                vec![("Series 1", [3.2, 4.1, 3.6, 5.0]), ("Series 2", [2.0, 2.7, 3.9, 3.3]), ("Series 3", [1.5, 2.2, 2.4, 3.8])],
+                vec![
+                    ("Series 1", [3.2, 4.1, 3.6, 5.0]),
+                    ("Series 2", [2.0, 2.7, 3.9, 3.3]),
+                    ("Series 3", [1.5, 2.2, 2.4, 3.8]),
+                ],
             ),
         };
         ChartSpec {
             kind,
             categories: categories.into_iter().map(str::to_string).collect(),
-            series: series.into_iter().map(|(n, v)| ChartSeries { name: n.to_string(), values: v.into_iter().map(Some).collect() }).collect(),
+            series: series
+                .into_iter()
+                .map(|(n, v)| ChartSeries {
+                    name: n.to_string(),
+                    values: v.into_iter().map(Some).collect(),
+                })
+                .collect(),
             title: None,
             legend: Some(LegendPos::Bottom),
             data_labels: false,
@@ -194,9 +331,17 @@ impl ChartSpec {
     /// categories padded with empty labels to the longest series).
     pub fn sanitize(&mut self) {
         self.series.truncate(MAX_SERIES);
-        let longest = self.series.iter().map(|s| s.values.len()).max().unwrap_or(0);
+        let longest = self
+            .series
+            .iter()
+            .map(|s| s.values.len())
+            .max()
+            .unwrap_or(0);
         let n = self.categories.len().max(longest).min(MAX_POINTS);
-        let keep = MAX_CELLS.checked_div(n).unwrap_or(MAX_SERIES).clamp(1, MAX_SERIES);
+        let keep = MAX_CELLS
+            .checked_div(n)
+            .unwrap_or(MAX_SERIES)
+            .clamp(1, MAX_SERIES);
         self.series.truncate(keep);
         self.categories.truncate(n);
         for c in &mut self.categories {
@@ -211,7 +356,11 @@ impl ChartSpec {
             }
             s.values.resize(n, None);
         }
-        self.title = self.title.as_deref().map(clean_text).filter(|t| !t.is_empty());
+        self.title = self
+            .title
+            .as_deref()
+            .map(clean_text)
+            .filter(|t| !t.is_empty());
         self.look = look_text(look_value(&self.look));
     }
 
@@ -228,7 +377,10 @@ pub fn look_value(look: &str) -> serde_json::Value {
     if look.len() > MAX_LOOK {
         return serde_json::Value::Null;
     }
-    serde_json::from_str(look).ok().filter(serde_json::Value::is_object).unwrap_or(serde_json::Value::Null)
+    serde_json::from_str(look)
+        .ok()
+        .filter(serde_json::Value::is_object)
+        .unwrap_or(serde_json::Value::Null)
 }
 
 /// A JSON value read for another crate (a post's stored JSON), as [`look_value`] reads a look's: the engine's one reader for
@@ -248,8 +400,17 @@ fn look_text(look: serde_json::Value) -> String {
 
 /// `s` as chart text: control characters as spaces, ends trimmed, at most [`MAX_TEXT`] characters.
 pub fn clean_text(s: &str) -> String {
-    let s: String = s.chars().take(MAX_TEXT * 4).map(|c| if c.is_control() { ' ' } else { c }).collect();
-    s.trim().chars().take(MAX_TEXT).collect::<String>().trim_end().to_string()
+    let s: String = s
+        .chars()
+        .take(MAX_TEXT * 4)
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    s.trim()
+        .chars()
+        .take(MAX_TEXT)
+        .collect::<String>()
+        .trim_end()
+        .to_string()
 }
 
 #[cfg(test)]
@@ -261,7 +422,10 @@ mod tests {
         let mut c = ChartSpec {
             categories: vec!["a".into(); MAX_POINTS + 10],
             series: (0..MAX_SERIES + 5)
-                .map(|i| ChartSeries { name: format!("{}\n{}", "x".repeat(400), i), values: vec![Some(f64::NAN), Some(f64::INFINITY), Some(1.0)] })
+                .map(|i| ChartSeries {
+                    name: format!("{}\n{}", "x".repeat(400), i),
+                    values: vec![Some(f64::NAN), Some(f64::INFINITY), Some(1.0)],
+                })
                 .collect(),
             title: Some("  ".into()),
             ..Default::default()
@@ -280,7 +444,14 @@ mod tests {
 
     #[test]
     fn sanitize_keeps_only_a_json_object_look_of_bounded_size() {
-        let of = |look: &str| ChartSpec { look: look.into(), ..Default::default() }.sanitized().look;
+        let of = |look: &str| {
+            ChartSpec {
+                look: look.into(),
+                ..Default::default()
+            }
+            .sanitized()
+            .look
+        };
         assert_eq!(of("not json"), "");
         assert_eq!(of("[1, 2]"), "");
         assert_eq!(of(&format!(r#"{{"a":"{}"}}"#, "x".repeat(MAX_LOOK))), "");
@@ -294,12 +465,18 @@ mod tests {
     fn short_categories_are_padded_to_the_longest_series() {
         let c = ChartSpec {
             categories: vec!["a".into()],
-            series: vec![ChartSeries { name: "s".into(), values: vec![Some(1.0), Some(2.0)] }],
+            series: vec![ChartSeries {
+                name: "s".into(),
+                values: vec![Some(1.0), Some(2.0)],
+            }],
             ..Default::default()
         }
         .sanitized();
         assert_eq!(c.categories, vec!["a".to_string(), String::new()]);
-        assert_eq!(ChartType::from_id("BARSTACKED"), Some(ChartType::BarStacked));
+        assert_eq!(
+            ChartType::from_id("BARSTACKED"),
+            Some(ChartType::BarStacked)
+        );
         assert_eq!(LegendPos::from_id("top"), Some(LegendPos::Top));
     }
 }

@@ -2,18 +2,20 @@
 //! record (bitmap info and bits) are relative to the record start, so each handler reads the record slice.
 
 use crate::bytes::Bytes;
-use crate::canvas::{BS_NULL, Brush, Canvas, Font, Obj, PS_NULL, PS_STYLE_MASK, Pen, Xform, colorref};
+use crate::canvas::{
+    BS_NULL, Brush, Canvas, Font, Obj, PS_NULL, PS_STYLE_MASK, Pen, Xform, colorref,
+};
 use crate::dib::{self, Blend};
 use crate::geom::{self, ArcKind, P};
 use crate::{Error, Frame, MAX_PATH_OPS};
 
-const EMF_SIGNATURE: u32 = 0x464D_4520;
+const EMF_SIGNATURE: u32 = 0x464d_4520;
 /// Hundredths of a millimetre to points.
 const HMM_TO_PT: f64 = 72.0 / 2540.0;
 /// SRCCOPY, the plain copy of a bitmap.
-const SRCCOPY: u32 = 0x00CC_0020;
+const SRCCOPY: u32 = 0x00cc_0020;
 /// LogPenEx pen type bits; PS_COSMETIC pens are one device pixel wide.
-const PS_TYPE_MASK: u32 = 0x000F_0000;
+const PS_TYPE_MASK: u32 = 0x000f_0000;
 const PS_COSMETIC: u32 = 0;
 /// EXTTEXTOUT options: the string holds glyph indices, and the dx array holds (x, y) pairs.
 const ETO_GLYPH_INDEX: u32 = 0x10;
@@ -32,7 +34,12 @@ pub(crate) fn parse(input: Bytes) -> Result<(Canvas, Option<Frame>), Error> {
     let hsize = input.u32(4).ok_or(Error::BadHeader)? as usize;
     let bounds = rect32(input, 8).ok_or(Error::BadHeader)?;
     let [l, t, r, b] = bounds;
-    let frame = frame_from_header(input).or_else(|| (r > l && b > t).then_some(Frame { rect: [l, t, r - l, b - t], size: None }));
+    let frame = frame_from_header(input).or_else(|| {
+        (r > l && b > t).then_some(Frame {
+            rect: [l, t, r - l, b - t],
+            size: None,
+        })
+    });
     let mut cv = Canvas::new();
     if let Some(px_mm) = device_px_per_mm(input) {
         cv.set_device_mm(px_mm);
@@ -40,18 +47,27 @@ pub(crate) fn parse(input: Bytes) -> Result<(Canvas, Option<Frame>), Error> {
     let mut parsed = 0usize;
     let mut pos = hsize.max(88);
     while !cv.full() {
-        let (Some(typ), Some(size)) = (input.u32(pos), pos.checked_add(4).and_then(|o| input.u32(o))) else { break };
+        let (Some(typ), Some(size)) = (
+            input.u32(pos),
+            pos.checked_add(4).and_then(|o| input.u32(o)),
+        ) else {
+            break;
+        };
         let size = size as usize;
         if size < 8 || !size.is_multiple_of(4) {
             break;
         }
-        let Some(rec) = input.slice(pos, size) else { break };
+        let Some(rec) = input.slice(pos, size) else {
+            break;
+        };
         if typ == 14 {
             break;
         }
         record(&mut cv, typ, Bytes(rec));
         parsed += 1;
-        let Some(next) = pos.checked_add(size) else { break };
+        let Some(next) = pos.checked_add(size) else {
+            break;
+        };
         pos = next;
     }
     if parsed == 0 {
@@ -64,7 +80,8 @@ pub(crate) fn parse(input: Bytes) -> Result<(Canvas, Option<Frame>), Error> {
 fn device_px_per_mm(input: Bytes) -> Option<(f64, f64)> {
     let (dw, dh) = (input.i32(72)?, input.i32(76)?);
     let (mw, mh) = (input.i32(80)?, input.i32(84)?);
-    (dw > 0 && dh > 0 && mw > 0 && mh > 0).then(|| (f64::from(dw) / f64::from(mw), f64::from(dh) / f64::from(mh)))
+    (dw > 0 && dh > 0 && mw > 0 && mh > 0)
+        .then(|| (f64::from(dw) / f64::from(mw), f64::from(dh) / f64::from(mh)))
 }
 
 /// The frame from `rclFrame` (offset 24), `szlDevice` (72) and `szlMillimeters` (80) in the header.
@@ -77,7 +94,10 @@ fn frame_from_header(input: Bytes) -> Option<Frame> {
     let (px_mm_x, px_mm_y) = device_px_per_mm(input)?;
     let (sx, sy) = (px_mm_x / 100.0, px_mm_y / 100.0);
     let rect = [fl * sx, ft * sy, (fr - fl) * sx, (fb - ft) * sy];
-    Some(Frame { rect, size: Some(((fr - fl) * HMM_TO_PT, (fb - ft) * HMM_TO_PT)) })
+    Some(Frame {
+        rect,
+        size: Some(((fr - fl) * HMM_TO_PT, (fb - ft) * HMM_TO_PT)),
+    })
 }
 
 fn record(cv: &mut Canvas, typ: u32, r: Bytes) {
@@ -98,7 +118,9 @@ fn record(cv: &mut Canvas, typ: u32, r: Bytes) {
         }
         34 => r.i32(8).map(|n| cv.restore_dc(n)),
         35 => xform(r, 8).map(|x| cv.modify_world(x, 4)),
-        36 => xform(r, 8).zip(r.u32(32)).map(|(x, m)| cv.modify_world(x, m)),
+        36 => xform(r, 8)
+            .zip(r.u32(32))
+            .map(|(x, m)| cv.modify_world(x, m)),
         37 => r.u32(8).map(|i| cv.select(i)),
         38 => create_pen(cv, r),
         95 => create_ext_pen(cv, r),
@@ -117,9 +139,15 @@ fn record(cv: &mut Canvas, typ: u32, r: Bytes) {
         43 => rect32(r, 8).map(|[l, t, rr, b]| cv.shape(geom::rect(l, t, rr, b), true, true)),
         44 => {
             let (cw, ch) = (r.i32(24), r.i32(28));
-            let (Some(cw), Some(ch)) = (cw, ch) else { return };
+            let (Some(cw), Some(ch)) = (cw, ch) else {
+                return;
+            };
             rect32(r, 8).map(|[l, t, rr, b]| {
-                cv.shape(geom::round_rect(l, t, rr, b, f64::from(cw), f64::from(ch)), true, true);
+                cv.shape(
+                    geom::round_rect(l, t, rr, b, f64::from(cw), f64::from(ch)),
+                    true,
+                    true,
+                );
             })
         }
         45..=47 => arc32(r).map(|(bounds, s, e)| {
@@ -129,7 +157,11 @@ fn record(cv: &mut Canvas, typ: u32, r: Bytes) {
                 _ => ArcKind::Pie,
             };
             let [l, t, rr, b] = bounds;
-            cv.shape(geom::arc_shape(l, t, rr, b, s, e, kind), kind != ArcKind::Arc, true);
+            cv.shape(
+                geom::arc_shape(l, t, rr, b, s, e, kind),
+                kind != ArcKind::Arc,
+                true,
+            );
         }),
         4 | 87 => counted(r, typ == 4).map(|pts| cv.poly(&pts, false, false, true)),
         3 | 86 => counted(r, typ == 3).map(|pts| cv.poly(&pts, true, true, true)),
@@ -142,8 +174,10 @@ fn record(cv: &mut Canvas, typ: u32, r: Bytes) {
             Some(())
         }),
         5 | 88 => counted(r, typ == 5).map(|pts| cv.bezier_to(&pts)),
-        7 | 90 => poly_groups(r, typ == 7).map(|(counts, pts)| cv.shape(geom::subpaths(&pts, &counts, false), false, true)),
-        8 | 91 => poly_groups(r, typ == 8).map(|(counts, pts)| cv.shape(geom::subpaths(&pts, &counts, true), true, true)),
+        7 | 90 => poly_groups(r, typ == 7)
+            .map(|(counts, pts)| cv.shape(geom::subpaths(&pts, &counts, false), false, true)),
+        8 | 91 => poly_groups(r, typ == 8)
+            .map(|(counts, pts)| cv.shape(geom::subpaths(&pts, &counts, true), true, true)),
         59 => {
             cv.begin_path();
             Some(())
@@ -183,7 +217,12 @@ fn xy32(r: Bytes, off: usize) -> Option<P> {
 
 /// RECTL (left, top, right, bottom) as i32 values widened to f64.
 fn rect32(r: Bytes, off: usize) -> Option<[f64; 4]> {
-    Some([f64::from(r.i32(off)?), f64::from(r.i32(off + 4)?), f64::from(r.i32(off + 8)?), f64::from(r.i32(off + 12)?)])
+    Some([
+        f64::from(r.i32(off)?),
+        f64::from(r.i32(off + 4)?),
+        f64::from(r.i32(off + 8)?),
+        f64::from(r.i32(off + 12)?),
+    ])
 }
 
 /// An i32 field as f64; 0 past the end.
@@ -222,10 +261,17 @@ fn poly_groups(r: Bytes, wide: bool) -> Option<(Vec<usize>, Vec<P>)> {
     let n = budget(r.u32(24)?)?;
     // The record must hold the n counts before anything is allocated for them.
     let raw = r.slice(32, n.checked_mul(4)?)?;
-    let counts: Vec<usize> = raw.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c) as usize).collect();
+    let counts: Vec<usize> = raw
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|c| u32::from_le_bytes(*c) as usize)
+        .collect();
     let total = counts.iter().try_fold(0usize, |a, c| a.checked_add(*c))?;
     let total = budget(u32::try_from(total).ok()?)?;
-    let pts = r.tail(n.checked_mul(4)?.checked_add(32)?)?.points(0, total, wide)?;
+    let pts = r
+        .tail(n.checked_mul(4)?.checked_add(32)?)?
+        .points(0, total, wide)?;
     Some((counts, pts))
 }
 
@@ -235,7 +281,14 @@ fn create_pen(cv: &mut Canvas, r: Bytes) -> Option<()> {
     let style = r.u32(12)?;
     let width = r.i32(16)?;
     let color = r.u32(24)?;
-    cv.add_object(Some(slot), Obj::Pen(Pen { style, width: f64::from(width), color: colorref(color) }));
+    cv.add_object(
+        Some(slot),
+        Obj::Pen(Pen {
+            style,
+            width: f64::from(width),
+            color: colorref(color),
+        }),
+    );
     Some(())
 }
 
@@ -245,9 +298,24 @@ fn create_pen(cv: &mut Canvas, r: Bytes) -> Option<()> {
 fn create_ext_pen(cv: &mut Canvas, r: Bytes) -> Option<()> {
     let slot = r.u32(8)? as usize;
     let (style, width, brush, color) = (r.u32(28)?, r.u32(32)?, r.u32(36)?, r.u32(40)?);
-    let width = if style & PS_TYPE_MASK == PS_COSMETIC { 0.0 } else { f64::from(width) };
-    let style = if brush == BS_NULL { PS_NULL } else { style & PS_STYLE_MASK };
-    cv.add_object(Some(slot), Obj::Pen(Pen { style, width, color: colorref(color) }));
+    let width = if style & PS_TYPE_MASK == PS_COSMETIC {
+        0.0
+    } else {
+        f64::from(width)
+    };
+    let style = if brush == BS_NULL {
+        PS_NULL
+    } else {
+        style & PS_STYLE_MASK
+    };
+    cv.add_object(
+        Some(slot),
+        Obj::Pen(Pen {
+            style,
+            width,
+            color: colorref(color),
+        }),
+    );
     Some(())
 }
 
@@ -256,7 +324,13 @@ fn create_brush(cv: &mut Canvas, r: Bytes) -> Option<()> {
     let slot = r.u32(8)? as usize;
     let style = r.u32(12)?;
     let color = r.u32(16)?;
-    cv.add_object(Some(slot), Obj::Brush(Brush { style, color: colorref(color) }));
+    cv.add_object(
+        Some(slot),
+        Obj::Brush(Brush {
+            style,
+            color: colorref(color),
+        }),
+    );
     Some(())
 }
 
@@ -268,7 +342,14 @@ fn create_font(cv: &mut Canvas, r: Bytes) -> Option<()> {
     for (i, u) in face.iter_mut().enumerate() {
         *u = r.u16(40 + i * 2).unwrap_or(0);
     }
-    let font = Font { height: r.i32(12)?, escapement: r.i32(20)?, weight: r.i32(28)?, italic: *r.0.get(32)? != 0, face, charset: *r.0.get(35)? };
+    let font = Font {
+        height: r.i32(12)?,
+        escapement: r.i32(20)?,
+        weight: r.i32(28)?,
+        italic: *r.0.get(32)? != 0,
+        face,
+        charset: *r.0.get(35)?,
+    };
     cv.add_object(Some(slot), Obj::Font(font));
     Some(())
 }
@@ -286,10 +367,17 @@ fn ext_text_out(cv: &mut Canvas, r: Bytes, wide: bool) -> Option<()> {
     if options & ETO_GLYPH_INDEX != 0 || n == 0 {
         return None;
     }
-    let clip = if options & ETO_CLIPPED != 0 { Some(rect32(r, 56)?) } else { None };
+    let clip = if options & ETO_CLIPPED != 0 {
+        Some(rect32(r, 56)?)
+    } else {
+        None
+    };
     let step = if options & ETO_PDY != 0 { 8 } else { 4 };
     let raw_dx: Vec<f64> = match r.slice(off_dx, n.checked_mul(step)?) {
-        Some(b) if off_dx != 0 => b.chunks_exact(step).filter_map(|c| Some(f64::from(i32::from_le_bytes(c.get(..4)?.try_into().ok()?)))).collect(),
+        Some(b) if off_dx != 0 => b
+            .chunks_exact(step)
+            .filter_map(|c| Some(f64::from(i32::from_le_bytes(c.get(..4)?.try_into().ok()?))))
+            .collect(),
         _ => Vec::new(),
     };
     if !wide {
@@ -297,7 +385,13 @@ fn ext_text_out(cv: &mut Canvas, r: Bytes, wide: bool) -> Option<()> {
         cv.clipped(clip, |cv| cv.text_ansi(at, s, &raw_dx));
         return Some(());
     }
-    let units: Vec<u16> = r.slice(off, n.checked_mul(2)?)?.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
+    let units: Vec<u16> = r
+        .slice(off, n.checked_mul(2)?)?
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes(*c))
+        .collect();
     // A character takes the sum of its units' advances.
     let mut text = String::new();
     let mut dx = Vec::new();
@@ -305,7 +399,11 @@ fn ext_text_out(cv: &mut Canvas, r: Bytes, wide: bool) -> Option<()> {
     for ch in char::decode_utf16(units.iter().copied()) {
         let c = ch.unwrap_or(char::REPLACEMENT_CHARACTER);
         // A replacement stands for one unpaired unit.
-        let w = if c == char::REPLACEMENT_CHARACTER { 1 } else { c.len_utf16() };
+        let w = if c == char::REPLACEMENT_CHARACTER {
+            1
+        } else {
+            c.len_utf16()
+        };
         if !raw_dx.is_empty() {
             dx.push(raw_dx.get(i..i + w).map_or(0.0, |s| s.iter().sum()));
         }
@@ -343,7 +441,11 @@ fn bitblt(cv: &mut Canvas, r: Bytes, stretch: bool) -> Option<()> {
         cv.fill_rop(dst, rop);
         return Some(());
     }
-    let (sw, sh) = if stretch { (i32s(r, 100), i32s(r, 104)) } else { (dst[2], dst[3]) };
+    let (sw, sh) = if stretch {
+        (i32s(r, 100), i32s(r, 104))
+    } else {
+        (dst[2], dst[3])
+    };
     let src = [i32s(r, 44), i32s(r, 48), sw, sh];
     blit(cv, r, dst, src, (84, 92), Blend::Rop(rop))
 }
@@ -355,7 +457,17 @@ fn alphablend(cv: &mut Canvas, r: Bytes) -> Option<()> {
     let constant = *r.0.get(42)?;
     let per_pixel = (*r.0.get(43)? & 0x01) != 0;
     let src = [i32s(r, 44), i32s(r, 48), i32s(r, 100), i32s(r, 104)];
-    blit(cv, r, dst, src, (84, 92), Blend::Alpha { constant, per_pixel })
+    blit(
+        cv,
+        r,
+        dst,
+        src,
+        (84, 92),
+        Blend::Alpha {
+            constant,
+            per_pixel,
+        },
+    )
 }
 
 /// STRETCHDIBITS: dest x/y at 24, src x/y/w/h at 32..48, bmi offset/size at 48, bits at 56, rop at 68,
@@ -383,7 +495,14 @@ fn set_dibits(cv: &mut Canvas, r: Bytes) -> Option<()> {
 /// Decodes the bitmap at `at` = (offset of the bmi offset/length pair, offset of the bits pair), both
 /// inside the record, and stretches the source rectangle `src` into `dst`. Both are `[x, y, w, h]`; a
 /// non-positive source size means the whole bitmap. `blend` decides how it combines.
-fn blit(cv: &mut Canvas, r: Bytes, dst: [f64; 4], src: [f64; 4], at: (usize, usize), blend: Blend) -> Option<()> {
+fn blit(
+    cv: &mut Canvas,
+    r: Bytes,
+    dst: [f64; 4],
+    src: [f64; 4],
+    at: (usize, usize),
+    blend: Blend,
+) -> Option<()> {
     let (bo, bl) = (r.u32(at.0)? as usize, r.u32(at.0 + 4)? as usize);
     let (po, pl) = (r.u32(at.1)? as usize, r.u32(at.1 + 4)? as usize);
     if pl == 0 {
@@ -391,7 +510,8 @@ fn blit(cv: &mut Canvas, r: Bytes, dst: [f64; 4], src: [f64; 4], at: (usize, usi
     }
     let info = Bytes(r.slice(bo, bl)?);
     let pixels = Bytes(r.slice(po, pl)?);
-    let (mut img, dst) = dib::decode_clip(info, pixels, blend.per_pixel(), src.map(|v| v as i64), dst)?;
+    let (mut img, dst) =
+        dib::decode_clip(info, pixels, blend.per_pixel(), src.map(|v| v as i64), dst)?;
     dib::prepare(&mut img, blend);
     cv.bitmap(dst, img);
     Some(())

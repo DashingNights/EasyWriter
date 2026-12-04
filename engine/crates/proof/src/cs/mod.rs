@@ -17,7 +17,10 @@ pub use suggest::suggest;
 /// disk (it then has no file of its own to report from [`installed_path`], even if a matching
 /// file also happens to exist): one lock, so a reload and an install can't interleave their two
 /// fields into an inconsistent combination.
-static DICT: RwLock<DictState> = RwLock::new(DictState { dict: None, in_memory: false });
+static DICT: RwLock<DictState> = RwLock::new(DictState {
+    dict: None,
+    in_memory: false,
+});
 
 struct DictState {
     dict: Option<Arc<AffixDict>>,
@@ -31,11 +34,18 @@ const NAMES: &[&str] = &["cs_CZ", "cs-CZ", "cs"];
 /// [`install_dictionary`], or an empty one when none is available (Czech spelling is off
 /// then; see [`has_dictionary`]).
 pub fn dictionary() -> Arc<AffixDict> {
-    if let Some(d) = DICT.read().unwrap_or_else(std::sync::PoisonError::into_inner).dict.as_ref() {
+    if let Some(d) = DICT
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .dict
+        .as_ref()
+    {
         return d.clone();
     }
     let loaded = Arc::new(load_installed());
-    let mut slot = DICT.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut slot = DICT
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     // Another thread (or an install) may have filled it meanwhile: that one wins.
     slot.dict.get_or_insert(loaded).clone()
 }
@@ -46,17 +56,21 @@ fn load_installed() -> AffixDict {
         log::info!("Czech spelling: no Hunspell cs_CZ dictionary installed");
         return AffixDict::default();
     };
-    crate::hunspell::note_load(NAMES[0], &dic, crate::hunspell::load(&aff, &dic)).unwrap_or_else(|e| {
-        log::warn!("Czech spelling: {e}");
-        AffixDict::default()
-    })
+    crate::hunspell::note_load(NAMES[0], &dic, crate::hunspell::load(&aff, &dic)).unwrap_or_else(
+        |e| {
+            log::warn!("Czech spelling: {e}");
+            AffixDict::default()
+        },
+    )
 }
 
 /// Use this Czech dictionary from now on (Hunspell `.aff` and `.dic` text, decoded to
 /// UTF-8), for example one the user picked. On error the current dictionary stays.
 pub fn install_dictionary(aff: &str, dic: &str) -> Result<(), String> {
     let d = AffixDict::from_hunspell(aff, dic, &[])?;
-    let mut slot = DICT.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut slot = DICT
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     slot.dict = Some(Arc::new(d));
     slot.in_memory = true;
     Ok(())
@@ -65,7 +79,9 @@ pub fn install_dictionary(aff: &str, dic: &str) -> Result<(), String> {
 /// Forget the loaded dictionary, so the next check looks for an installed one again (after
 /// [`crate::hunspell::set_dictionary_dir`] or a dictionary was installed).
 pub fn reload_dictionary() {
-    let mut slot = DICT.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut slot = DICT
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     slot.dict = None;
     slot.in_memory = false;
 }
@@ -75,7 +91,11 @@ pub fn reload_dictionary() {
 /// none. A dictionary given with [`install_dictionary`] has no file and isn't reported, even if a
 /// matching file also happens to exist.
 pub fn installed_path() -> Option<std::path::PathBuf> {
-    if DICT.read().unwrap_or_else(std::sync::PoisonError::into_inner).in_memory {
+    if DICT
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .in_memory
+    {
         return None;
     }
     crate::hunspell::find(NAMES).map(|(_, dic)| dic)
@@ -118,7 +138,10 @@ fn check(d: &AffixDict, word: &str, opts: &crate::Options) -> bool {
     let w = word.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'' && c != '’');
     let w = w.trim_matches(['\'', '’']);
     let n = w.chars().count();
-    if n <= 1 || (opts.ignore_numbers && w.chars().any(|c| c.is_ascii_digit())) || !w.chars().any(char::is_alphabetic) {
+    if n <= 1
+        || (opts.ignore_numbers && w.chars().any(|c| c.is_ascii_digit()))
+        || !w.chars().any(char::is_alphabetic)
+    {
         return true;
     }
     if opts.ignore_uppercase && w.chars().all(|c| !c.is_lowercase()) && n <= 6 {
@@ -144,7 +167,8 @@ mod tests {
 
     #[test]
     fn dictionary_lookup_accepts_czech_file_names() {
-        let dir = std::env::temp_dir().join(format!("easywriter-cs-aliases-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("easywriter-cs-aliases-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         for name in ["cs_CZ", "cs-CZ", "cs"] {
             std::fs::write(dir.join(format!("{name}.aff")), test_dict::AFF).unwrap();
@@ -191,7 +215,17 @@ mod tests {
         ] {
             assert!(is_correct(w), "{w}");
         }
-        for w in ["městu", "městoě", "rychleejší", "učiteléé", "praha", "mĚsto", "pocitac", "dekujem", "škola-pocitac"] {
+        for w in [
+            "městu",
+            "městoě",
+            "rychleejší",
+            "učiteléé",
+            "praha",
+            "mĚsto",
+            "pocitac",
+            "dekujem",
+            "škola-pocitac",
+        ] {
             assert!(!is_correct(w), "{w}");
         }
         for c in "ěščřžýáíéůú".chars() {
@@ -239,11 +273,28 @@ mod tests {
         assert_eq!(issues[0].lang, crate::ProofLang::Cs);
         assert!(crate::suggest_in("pocitac", 8, crate::ProofLang::Cs).contains(&"počítač".into()));
         let text = "Město this is is wrong";
-        let issues = crate::check_text(text, &[(0..6, crate::ProofLang::Cs), (7..text.len(), crate::ProofLang::En)]);
-        assert!(issues.iter().any(|i| i.lang == crate::ProofLang::En && i.message.starts_with("Repeated word")));
+        let issues = crate::check_text(
+            text,
+            &[
+                (0..6, crate::ProofLang::Cs),
+                (7..text.len(), crate::ProofLang::En),
+            ],
+        );
+        assert!(
+            issues
+                .iter()
+                .any(|i| i.lang == crate::ProofLang::En && i.message.starts_with("Repeated word"))
+        );
         assert!(issues.iter().all(|i| i.start >= 7));
-        let opts = crate::Options { ignore_uppercase: false, ..Default::default() };
-        assert!(!crate::is_correct_in_with("ZQZAKÁZANÉ", crate::ProofLang::Cs, &opts));
+        let opts = crate::Options {
+            ignore_uppercase: false,
+            ..Default::default()
+        };
+        assert!(!crate::is_correct_in_with(
+            "ZQZAKÁZANÉ",
+            crate::ProofLang::Cs,
+            &opts
+        ));
     }
 
     /// With Ignore words in UPPERCASE or Ignore words that contain numbers off, Czech checks
@@ -253,14 +304,26 @@ mod tests {
         test_dict::install();
         let lang = crate::ProofLang::Cs;
         let defaults = crate::Options::default();
-        let check_caps = crate::Options { ignore_uppercase: false, ..defaults };
-        let check_digits = crate::Options { ignore_numbers: false, ..defaults };
-        assert!(crate::is_correct_in_with("ŠKULA", lang, &defaults), "short capitals are acronyms by default");
+        let check_caps = crate::Options {
+            ignore_uppercase: false,
+            ..defaults
+        };
+        let check_digits = crate::Options {
+            ignore_numbers: false,
+            ..defaults
+        };
+        assert!(
+            crate::is_correct_in_with("ŠKULA", lang, &defaults),
+            "short capitals are acronyms by default"
+        );
         assert!(!crate::is_correct_in_with("ŠKULA", lang, &check_caps));
         assert!(crate::is_correct_in_with("ŠKOLA", lang, &check_caps));
         assert!(crate::is_correct_in_with("škula2", lang, &defaults));
         assert!(!crate::is_correct_in_with("škula2", lang, &check_digits));
-        assert!(crate::is_correct_in_with("2026", lang, &check_digits), "numbers alone stay correct");
+        assert!(
+            crate::is_correct_in_with("2026", lang, &check_digits),
+            "numbers alone stay correct"
+        );
         assert!(is_correct("ŠKULA"), "direct checks keep the defaults");
     }
 }

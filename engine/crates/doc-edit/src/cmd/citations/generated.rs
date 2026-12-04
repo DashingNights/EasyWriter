@@ -3,19 +3,32 @@ use super::render::entry;
 use super::sources::bib_order;
 use super::styles::style;
 use super::{
-    Block, CharProps, CmdError, CmdResult, FieldCode, InlineObject, Paragraph, Path, Pos, Session, SortKey, StoryRef, TabAlign, TabLeader, TabStop,
-    Value, delete_selection, heading_letter, p, sel_result, sort_key,
+    Block, CharProps, CmdError, CmdResult, FieldCode, InlineObject, Paragraph, Path, Pos, Session,
+    SortKey, StoryRef, TabAlign, TabLeader, TabStop, Value, delete_selection, heading_letter, p,
+    sel_result, sort_key,
 };
 
 /// The TOC field for `references.tableOfFigures` (ECMA-376 §17.16.5.68): `\c "<label>"` lists the
 /// captions that label's SEQ field numbers, `\a "<label>"` lists them without their label and
 /// number; `\n` leaves page numbers out and `\p " "` puts them right after the text.
 pub fn figures_instr(v: &Value) -> String {
-    let label: String = p::str(v, "label").unwrap_or("Figure").chars().filter(|c| !matches!(c, '"' | '\\') && !c.is_control()).take(40).collect();
+    let label: String = p::str(v, "label")
+        .unwrap_or("Figure")
+        .chars()
+        .filter(|c| !matches!(c, '"' | '\\') && !c.is_control())
+        .take(40)
+        .collect();
     let ident = seq_ident(&label);
-    let ident = if ident.is_empty() { "Figure".to_string() } else { ident };
+    let ident = if ident.is_empty() {
+        "Figure".to_string()
+    } else {
+        ident
+    };
     let on = |k: &str| p::bool(v, k).unwrap_or(true);
-    let mut s = format!("TOC \\{} \"{ident}\"", if on("includeLabel") { 'c' } else { 'a' });
+    let mut s = format!(
+        "TOC \\{} \"{ident}\"",
+        if on("includeLabel") { 'c' } else { 'a' }
+    );
     if !on("pageNumbers") {
         s.push_str(" \\n");
     } else if !on("rightAlign") {
@@ -30,7 +43,12 @@ fn seq_ident(label: &str) -> String {
 }
 
 pub(super) fn table_of_figures(s: &mut Session, v: &Value) -> CmdResult {
-    generated_list_with(s, &figures_instr(v), "", p::str(v, "tabLeader").map(crate::cmd::references::leader))?;
+    generated_list_with(
+        s,
+        &figures_instr(v),
+        "",
+        p::str(v, "tabLeader").map(crate::cmd::references::leader),
+    )?;
     sel_result(s)
 }
 
@@ -43,24 +61,55 @@ pub(crate) fn generated_list(s: &mut Session, instr: &str, title: &str) -> Resul
 /// [`generated_list`] whose entries take `leader`. The leader lives in the entries' tab stops (as
 /// in a table of contents) and an update keeps the first entry's, so a placeholder entry carries
 /// it through the rebuild, however the lists above it change.
-pub(super) fn generated_list_with(s: &mut Session, instr: &str, title: &str, leader: Option<TabLeader>) -> Result<(), CmdError> {
+pub(super) fn generated_list_with(
+    s: &mut Session,
+    instr: &str,
+    title: &str,
+    leader: Option<TabLeader>,
+) -> Result<(), CmdError> {
     let at = delete_selection(s)?;
     if at.story != StoryRef::Body || at.path.depth() > 0 {
         return Err(CmdError::Failed("lists go in the main text".into()));
     }
-    let mut head = if title.is_empty() { Paragraph::new() } else { Paragraph::with_text(title, CharProps::default()).styled("Heading1") };
+    let mut head = if title.is_empty() {
+        Paragraph::new()
+    } else {
+        Paragraph::with_text(title, CharProps::default()).styled("Heading1")
+    };
     let end = head.len();
     head.insert_object(
         end,
-        InlineObject::Field { instr: instr.to_string(), result: String::new(), locked: false, dirty: false, code: false, form: String::new() },
+        InlineObject::Field {
+            instr: instr.to_string(),
+            result: String::new(),
+            locked: false,
+            dirty: false,
+            code: false,
+            form: String::new(),
+        },
         &CharProps::default(),
     )?;
-    let i = if s.doc.para_at(&at).is_some_and(|p| p.is_empty()) { at.path.last() } else { s.doc.split_paragraph(&at)?.path.last() };
-    s.doc.insert_block(StoryRef::Body, &Path::top(i), Block::Para(head))?;
+    let i = if s.doc.para_at(&at).is_some_and(|p| p.is_empty()) || at.off == 0 {
+        // At the start of a paragraph the list goes above it, as Word's does; a split there would
+        // leave an empty paragraph first.
+        at.path.last()
+    } else {
+        s.doc.split_paragraph(&at)?.path.last()
+    };
+    s.doc
+        .insert_block(StoryRef::Body, &Path::top(i), Block::Para(head))?;
     if let Some(leader) = leader {
         let mut seed = Paragraph::new().styled(ENTRY_STYLE);
-        seed.props.tabs = Some(vec![TabStop { pos: 0.0, align: TabAlign::Right, leader }]);
-        s.doc.insert_block(StoryRef::Body, &Path::top(i.saturating_add(1)), Block::Para(seed))?;
+        seed.props.tabs = Some(vec![TabStop {
+            pos: 0.0,
+            align: TabAlign::Right,
+            leader,
+        }]);
+        s.doc.insert_block(
+            StoryRef::Body,
+            &Path::top(i.saturating_add(1)),
+            Block::Para(seed),
+        )?;
     }
     update_generated(s)
 }
@@ -69,7 +118,11 @@ fn list_kind(p: &Paragraph) -> Option<String> {
     p.objects.iter().find_map(|o| match o {
         InlineObject::Field { instr, .. } => {
             let t = instr.trim_start();
-            (t.starts_with("BIBLIOGRAPHY") || t.starts_with("INDEX") || t.starts_with("TOA") || figures_label(t).is_some()).then(|| t.to_string())
+            (t.starts_with("BIBLIOGRAPHY")
+                || t.starts_with("INDEX")
+                || t.starts_with("TOA")
+                || figures_label(t).is_some())
+            .then(|| t.to_string())
         }
         _ => None,
     })
@@ -80,9 +133,16 @@ pub(super) fn list_ranges(s: &Session, kind: &str) -> Vec<(usize, usize)> {
     let body = &s.doc.body;
     let mut out = Vec::new();
     for (i, b) in body.iter().enumerate() {
-        if b.as_para().and_then(list_kind).is_some_and(|k| k.starts_with(kind)) {
+        if b.as_para()
+            .and_then(list_kind)
+            .is_some_and(|k| k.starts_with(kind))
+        {
             let mut end = i;
-            while body.get(end + 1).and_then(|b| b.as_para()).is_some_and(|p| p.props.style.as_deref() == Some(ENTRY_STYLE)) {
+            while body
+                .get(end + 1)
+                .and_then(|b| b.as_para())
+                .is_some_and(|p| p.props.style.as_deref() == Some(ENTRY_STYLE))
+            {
                 end += 1;
             }
             out.push((i, end));
@@ -93,7 +153,20 @@ pub(super) fn list_ranges(s: &Session, kind: &str) -> Vec<(usize, usize)> {
 
 /// Whether the body holds a table of figures (Update Table on the Captions group needs one).
 pub(super) fn has_figures(s: &Session) -> bool {
-    s.doc.body.iter().filter_map(|b| b.as_para()).any(|p| list_kind(p).is_some_and(|k| figures_label(&k).is_some()))
+    s.doc
+        .body
+        .iter()
+        .filter_map(|b| b.as_para())
+        .any(|p| list_kind(p).is_some_and(|k| figures_label(&k).is_some()))
+}
+
+/// Whether the body holds a table of authorities (Update Table on the Table of Authorities group needs one).
+pub(super) fn has_authorities(s: &Session) -> bool {
+    s.doc
+        .body
+        .iter()
+        .filter_map(|b| b.as_para())
+        .any(|p| list_kind(p).is_some_and(|k| k.starts_with("TOA")))
 }
 
 /// The caption label (SEQ identifier) a table-of-figures field lists, `\c` or `\a`.
@@ -102,7 +175,11 @@ fn figures_label(instr: &str) -> Option<String> {
     if !f.is_table_of_figures() {
         return None;
     }
-    Some(f.arg('c').or_else(|| f.arg('a')).map_or_else(|| "Figure".to_string(), seq_ident))
+    Some(
+        f.arg('c')
+            .or_else(|| f.arg('a'))
+            .map_or_else(|| "Figure".to_string(), seq_ident),
+    )
 }
 
 /// Whether `p` is a caption numbered by SEQ identifier `ident` (any case, as Word matches it). A
@@ -112,22 +189,33 @@ fn captioned_as(p: &Paragraph, ident: &str) -> bool {
         return false;
     }
     let seq = p.objects.iter().find_map(|o| match o {
-        InlineObject::Field { instr, .. } => Some(FieldCode::parse(instr)).filter(|f| f.name == "SEQ"),
+        InlineObject::Field { instr, .. } => {
+            Some(FieldCode::parse(instr)).filter(|f| f.name == "SEQ")
+        }
         _ => None,
     });
     match seq {
-        Some(f) => f.args.first().is_some_and(|id| id.eq_ignore_ascii_case(ident)),
-        None => caption_label(p, &p.plain_text()).is_some_and(|l| seq_ident(&l).eq_ignore_ascii_case(ident)),
+        Some(f) => f
+            .args
+            .first()
+            .is_some_and(|id| id.eq_ignore_ascii_case(ident)),
+        None => caption_label(p, &p.plain_text())
+            .is_some_and(|l| seq_ident(&l).eq_ignore_ascii_case(ident)),
     }
 }
 
 /// A caption's text without its label and number (`\a`): what follows its SEQ field, or for a
 /// caption typed by hand what follows the label and the number, less the separator.
 fn caption_body(p: &Paragraph, label: &str) -> String {
-    let seq_end = p.object_offsets().into_iter().find_map(|o| match p.object_at(o) {
-        Some(InlineObject::Field { instr, .. }) if FieldCode::parse(instr).name == "SEQ" => Some(o + ew_doc::para::OBJ.len_utf8()),
-        _ => None,
-    });
+    let seq_end = p
+        .object_offsets()
+        .into_iter()
+        .find_map(|o| match p.object_at(o) {
+            Some(InlineObject::Field { instr, .. }) if FieldCode::parse(instr).name == "SEQ" => {
+                Some(o + ew_doc::para::OBJ.len_utf8())
+            }
+            _ => None,
+        });
     let rest = match seq_end {
         Some(end) => {
             let mut k = 0;
@@ -158,13 +246,19 @@ fn caption_body(p: &Paragraph, label: &str) -> String {
                 .trim_start();
             // The number: the word after the label, when it starts with a digit.
             match after.find(char::is_whitespace) {
-                Some(n) if after.starts_with(|c: char| c.is_ascii_digit()) => after[n..].to_string(),
+                Some(n) if after.starts_with(|c: char| c.is_ascii_digit()) => {
+                    after[n..].to_string()
+                }
                 _ if after.starts_with(|c: char| c.is_ascii_digit()) => String::new(),
                 _ => after.to_string(),
             }
         }
     };
-    rest.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, ':' | '.' | '-' | '\u{2013}' | '\u{2014}')).trim_end().to_string()
+    rest.trim_start_matches(|c: char| {
+        c.is_whitespace() || matches!(c, ':' | '.' | '-' | '\u{2013}' | '\u{2014}')
+    })
+    .trim_end()
+    .to_string()
 }
 
 pub(super) const ENTRY_STYLE: &str = "ListEntry";
@@ -178,7 +272,13 @@ pub fn update_generated(s: &mut Session) -> Result<(), CmdError> {
 pub(super) fn update_lists(s: &mut Session, only: &str) -> Result<(), CmdError> {
     let mut i = 0;
     while i < s.doc.body.len() {
-        let kind = s.doc.body.get(i).and_then(|b| b.as_para()).and_then(list_kind).filter(|k| k.starts_with(only));
+        let kind = s
+            .doc
+            .body
+            .get(i)
+            .and_then(|b| b.as_para())
+            .and_then(list_kind)
+            .filter(|k| k.starts_with(only));
         let Some(kind) = kind else {
             i += 1;
             continue;
@@ -195,7 +295,12 @@ pub(super) fn update_lists(s: &mut Session, only: &str) -> Result<(), CmdError> 
         if figures_label(&kind).is_some()
             && let Ok(p) = s.doc.para_mut(StoryRef::Body, &Path::top(i))
         {
-            let leader = p.props.tabs.as_ref().and_then(|t| t.last()).map(|t| t.leader);
+            let leader = p
+                .props
+                .tabs
+                .as_ref()
+                .and_then(|t| t.last())
+                .map(|t| t.leader);
             let mut cleared = false;
             for o in &mut p.objects {
                 if let InlineObject::Field { instr, result, .. } = o
@@ -221,7 +326,13 @@ pub(super) fn update_lists(s: &mut Session, only: &str) -> Result<(), CmdError> 
             .and_then(|p| p.props.tabs.as_ref()?.last().map(|t| t.leader))
             .or(saved_leader)
             .unwrap_or(TabLeader::Dot);
-        while s.doc.body.get(i + 1).and_then(|b| b.as_para()).is_some_and(|p| p.props.style.as_deref() == Some(ENTRY_STYLE)) {
+        while s
+            .doc
+            .body
+            .get(i + 1)
+            .and_then(|b| b.as_para())
+            .is_some_and(|p| p.props.style.as_deref() == Some(ENTRY_STYLE))
+        {
             s.doc.remove_block(StoryRef::Body, &Path::top(i + 1))?;
         }
         let lines = entries_for(s, &kind);
@@ -233,9 +344,14 @@ pub(super) fn update_lists(s: &mut Session, only: &str) -> Result<(), CmdError> 
                 para.props.indent_first = Some(-36.0);
             }
             if text.contains('\t') {
-                para.props.tabs = Some(vec![TabStop { pos: width - 0.5, align: TabAlign::Right, leader }]);
+                para.props.tabs = Some(vec![TabStop {
+                    pos: width - 0.5,
+                    align: TabAlign::Right,
+                    leader,
+                }]);
             }
-            s.doc.insert_block(StoryRef::Body, &Path::top(i + 1 + k), Block::Para(para))?;
+            s.doc
+                .insert_block(StoryRef::Body, &Path::top(i + 1 + k), Block::Para(para))?;
         }
         i += 1;
     }
@@ -253,7 +369,10 @@ fn add_entry_style(s: &mut Session) {
             name: "List Entry".into(),
             kind: ew_doc::StyleKind::Paragraph,
             based_on: Some("Normal".into()),
-            para: ew_doc::ParaProps { space_after: Some(4.0), ..Default::default() },
+            para: ew_doc::ParaProps {
+                space_after: Some(4.0),
+                ..Default::default()
+            },
             hidden: true,
             ..Default::default()
         });
@@ -263,9 +382,16 @@ fn add_entry_style(s: &mut Session) {
 /// A table of authorities' marks (gap G47): each TA by its long citation (a short TA takes the long one marked with that short
 /// citation), only those of the list's category when its code has `\\c`.
 fn toa_marks(kind: &str, codes: &[String], marks: Vec<(String, u32)>) -> Vec<(String, u32)> {
-    let want: Option<u32> = FieldCode::parse(kind).arg('c').and_then(|c| c.trim().parse().ok());
+    let want: Option<u32> = FieldCode::parse(kind)
+        .arg('c')
+        .and_then(|c| c.trim().parse().ok());
     let parts: Vec<_> = codes.iter().map(|c| super::ta_parts(c)).collect();
-    let long_of = |short: &str| parts.iter().find(|(l, s, _)| l.is_some() && s.as_deref() == Some(short)).map(|(l, _, c)| (l.clone(), *c));
+    let long_of = |short: &str| {
+        parts
+            .iter()
+            .find(|(l, s, _)| l.is_some() && s.as_deref() == Some(short))
+            .map(|(l, _, c)| (l.clone(), *c))
+    };
     marks
         .into_iter()
         .zip(&parts)
@@ -284,17 +410,29 @@ fn toa_marks(kind: &str, codes: &[String], marks: Vec<(String, u32)>) -> Vec<(St
 
 pub(super) fn page_of(s: &mut Session, pos: &Pos) -> u32 {
     let l = s.layout();
-    l.caret(pos).and_then(|c| l.pages.get(c.page)).map(|p| p.number).unwrap_or(1)
+    l.caret(pos)
+        .and_then(|c| l.pages.get(c.page))
+        .map(|p| p.number)
+        .unwrap_or(1)
 }
 
 /// Entry lines (text, hanging indent) for a generated list.
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "one branch per citation source kind, kept beside the table they fill"
+)]
 fn entries_for(s: &mut Session, kind: &str) -> Vec<(String, bool)> {
     if kind.starts_with("BIBLIOGRAPHY") {
         let st = style(&s.bib_style);
         return bib_order(&s.doc, st, crate::cmd::default_lang(s))
             .into_iter()
             .enumerate()
-            .filter_map(|(k, i)| s.doc.sources.get(i).map(|x| (entry(x, st.name, k.saturating_add(1)), !st.numbered())))
+            .filter_map(|(k, i)| {
+                s.doc
+                    .sources
+                    .get(i)
+                    .map(|x| (entry(x, st.name, k.saturating_add(1)), !st.numbered()))
+            })
             .collect();
     }
     // Collect marks with positions (and each mark's field code, which a table of authorities reads).
@@ -303,21 +441,45 @@ fn entries_for(s: &mut Session, kind: &str) -> Vec<(String, bool)> {
     let figures = figures_label(kind);
     let bare = FieldCode::parse(kind).has('a');
     for path in s.doc.para_paths(StoryRef::Body) {
-        let Some(p) = s.doc.para(StoryRef::Body, &path) else { continue };
+        let Some(p) = s.doc.para(StoryRef::Body, &path) else {
+            continue;
+        };
         if let Some(ident) = &figures {
             if captioned_as(p, ident) {
-                let text = if bare { caption_body(p, &ident.replace('_', " ")) } else { p.plain_text() };
-                marks.push((text, Pos { story: StoryRef::Body, path: path.clone(), off: 0 }));
+                let text = if bare {
+                    caption_body(p, &ident.replace('_', " "))
+                } else {
+                    p.plain_text()
+                };
+                marks.push((
+                    text,
+                    Pos {
+                        story: StoryRef::Body,
+                        path: path.clone(),
+                        off: 0,
+                    },
+                ));
             }
             continue;
         }
         for off in p.object_offsets() {
             if let Some(InlineObject::Field { instr, .. }) = p.object_at(off) {
                 let t = instr.trim_start();
-                let want = if kind.starts_with("INDEX") { "XE" } else { "TA" };
+                let want = if kind.starts_with("INDEX") {
+                    "XE"
+                } else {
+                    "TA"
+                };
                 if t.starts_with(want) {
                     let e = t.split('"').nth(1).unwrap_or("").to_string();
-                    marks.push((e, Pos { story: StoryRef::Body, path: path.clone(), off }));
+                    marks.push((
+                        e,
+                        Pos {
+                            story: StoryRef::Body,
+                            path: path.clone(),
+                            off,
+                        },
+                    ));
                     codes.push(t.to_string());
                 }
             }
@@ -328,18 +490,32 @@ fn entries_for(s: &mut Session, kind: &str) -> Vec<(String, bool)> {
     let positions: Vec<Pos> = {
         let mut v = Vec::new();
         for path in s.doc.para_paths(StoryRef::Body) {
-            let Some(p) = s.doc.para(StoryRef::Body, &path) else { continue };
+            let Some(p) = s.doc.para(StoryRef::Body, &path) else {
+                continue;
+            };
             if let Some(ident) = &figures {
                 if captioned_as(p, ident) {
-                    v.push(Pos { story: StoryRef::Body, path: path.clone(), off: 0 });
+                    v.push(Pos {
+                        story: StoryRef::Body,
+                        path: path.clone(),
+                        off: 0,
+                    });
                 }
                 continue;
             }
             for off in p.object_offsets() {
                 if let Some(InlineObject::Field { instr, .. }) = p.object_at(off) {
-                    let want = if kind.starts_with("INDEX") { "XE" } else { "TA" };
+                    let want = if kind.starts_with("INDEX") {
+                        "XE"
+                    } else {
+                        "TA"
+                    };
                     if instr.trim_start().starts_with(want) {
-                        v.push(Pos { story: StoryRef::Body, path: path.clone(), off });
+                        v.push(Pos {
+                            story: StoryRef::Body,
+                            path: path.clone(),
+                            off,
+                        });
                     }
                 }
             }
@@ -356,7 +532,19 @@ fn entries_for(s: &mut Session, kind: &str) -> Vec<(String, bool)> {
         // `\n` without page numbers; `\p` the separator before them (a tab by default).
         let f = FieldCode::parse(kind);
         let sep = f.arg('p').unwrap_or("\t");
-        return with_pages.into_iter().map(|(t, p)| (if f.has('n') { t } else { format!("{t}{sep}{p}") }, false)).collect();
+        return with_pages
+            .into_iter()
+            .map(|(t, p)| {
+                (
+                    if f.has('n') {
+                        t
+                    } else {
+                        format!("{t}{sep}{p}")
+                    },
+                    false,
+                )
+            })
+            .collect();
     }
     if kind.starts_with("TOA") {
         with_pages = toa_marks(kind, &codes, with_pages);
@@ -365,7 +553,9 @@ fn entries_for(s: &mut Session, kind: &str) -> Vec<(String, bool)> {
     let lang = crate::cmd::default_lang(s);
     let mut grouped: std::collections::BTreeMap<(SortKey, String), Vec<u32>> = Default::default();
     for (e, p) in with_pages {
-        let pages = grouped.entry((sort_key(&e, lang.as_deref()), e)).or_default();
+        let pages = grouped
+            .entry((sort_key(&e, lang.as_deref()), e))
+            .or_default();
         if !pages.contains(&p) {
             pages.push(p);
         }
@@ -382,8 +572,20 @@ fn entries_for(s: &mut Session, kind: &str) -> Vec<(String, bool)> {
         }
         // TOA \\p: five or more pages read "passim", as Word's do.
         let passim = kind.starts_with("TOA") && FieldCode::parse(kind).has('p') && pages.len() >= 5;
-        let list = if passim { "passim".to_string() } else { pages.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ") };
-        out.push(if kind.starts_with("INDEX") { (format!("{e}, {list}"), true) } else { (format!("{e}\t{list}"), false) });
+        let list = if passim {
+            "passim".to_string()
+        } else {
+            pages
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        out.push(if kind.starts_with("INDEX") {
+            (format!("{e}, {list}"), true)
+        } else {
+            (format!("{e}\t{list}"), false)
+        });
     }
     out
 }

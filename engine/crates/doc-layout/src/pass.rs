@@ -1,19 +1,24 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::ops::Range;
 
 use ew_doc::para::NoteKind;
 
 use super::cache::{
-    LayoutCache, MAX_GROWTH, MAX_TOTAL_PASSES, Mark, PbState, Resume, Shift, Totals, Walk, env_hash, has_page_fields, has_page_number_fields,
-    has_total_fields, hash_of,
+    LayoutCache, MAX_GROWTH, MAX_TOTAL_PASSES, Mark, PbState, Resume, Shift, Totals, Walk,
+    env_hash, has_page_fields, has_page_number_fields, has_total_fields, hash_of,
 };
 use super::ctx::{Ctx, with_pct_base};
-use super::floats::{EarlyFloats, MAX_REWRAP_PASSES, WrapArea, early_covered, left_out_objects, merge_early};
+use super::floats::{
+    EarlyFloats, MAX_REWRAP_PASSES, WrapArea, early_covered, left_out_objects, merge_early,
+};
 use super::flow::{OutlinePass, place_outline_para, place_para};
 use super::headers::{
-    HfLinks, bookmark_pages, headers_footers, headers_footers_refer_to_pages, headers_footers_where, marks_key, mirror_even_pages, section_side,
+    HfLinks, bookmark_pages, headers_footers, headers_footers_refer_to_pages,
+    headers_footers_where, marks_key, mirror_even_pages, section_side,
 };
-use super::notes::{MAX_NOTE_PAGES, MAX_NOTE_PASSES, NoteSeps, footnote_pages, note_info, place_endnotes};
+use super::notes::{
+    MAX_NOTE_PAGES, MAX_NOTE_PASSES, NoteSeps, footnote_pages, note_info, place_endnotes,
+};
 use super::page::{PageBuilder, body_top_for, foot_top_for, item_bottom};
 use super::placed::Placed;
 use super::table_flow::{place_container, place_table};
@@ -21,8 +26,9 @@ use super::table_flow::{place_container, place_table};
 pub(crate) mod progress;
 
 use super::{
-    Arc, Block, BlockIds, Counters, DocLayout, Document, FieldCtx, HashMap, HideDeleted, InlineObject, LayoutOptions, Page, Paragraph, Path, SectionProps,
-    SectionStart, StoryRef, TextDirection, ViewMode, balloons, fields, para, styleref, vertical,
+    Arc, Block, BlockIds, Counters, DocLayout, Document, FieldCtx, HashMap, HideDeleted,
+    InlineObject, LayoutOptions, Page, Paragraph, Path, SectionProps, SectionStart, StoryRef,
+    TextDirection, ViewMode, balloons, fields, para, styleref, vertical,
 };
 
 /// How the view lays the document out: `web` for the continuous views, `reflow` for those and
@@ -36,7 +42,10 @@ struct Mode {
 impl Mode {
     fn of(view: ViewMode) -> Self {
         let web = matches!(view, ViewMode::Web | ViewMode::Draft | ViewMode::Outline);
-        Mode { web, reflow: web || view == ViewMode::Read }
+        Mode {
+            web,
+            reflow: web || view == ViewMode::Read,
+        }
     }
 }
 
@@ -72,7 +81,11 @@ fn reset_cache(doc: &Document, cache: &mut LayoutCache, opts: &LayoutOptions) {
 }
 
 /// The numbers of the notes the body refers to ([`note_info`]) and their hash.
-pub(crate) fn note_numbers(doc: &Document, opts: &LayoutOptions, note_pages: &HashMap<u32, usize>) -> (Arc<HashMap<u32, fields::NoteNum>>, u64) {
+pub(crate) fn note_numbers(
+    doc: &Document,
+    opts: &LayoutOptions,
+    note_pages: &HashMap<u32, usize>,
+) -> (Arc<HashMap<u32, fields::NoteNum>>, u64) {
     let notes = note_info(doc, &opts.hides_deleted(StoryRef::Body), note_pages);
     let hash = hash_of(&{
         let mut v: Vec<_> = notes.iter().map(|(a, b)| (*a, b.n, b.fmt)).collect();
@@ -94,7 +107,12 @@ fn new_ctx<'a>(
     let (notes, notes_hash) = known.unwrap_or_else(|| note_numbers(doc, opts, note_pages));
     // EasyWriter engine-fixes-layout: a table's row memo goes with the table. It is kept by the table's id, which names no
     // table once the table is deleted, so pasting and deleting tables in a session does not grow the cache.
-    cache.tables.retain(|path, _| path.first().and_then(|id| ids.block(*id)).and_then(|b| doc.body.get(b)).is_some_and(|b| b.as_para().is_none()));
+    cache.tables.retain(|path, _| {
+        path.first()
+            .and_then(|id| ids.block(*id))
+            .and_then(|b| doc.body.get(b))
+            .is_some_and(|b| b.as_para().is_none())
+    });
     Ctx {
         doc,
         cache,
@@ -136,20 +154,33 @@ fn new_ctx<'a>(
         folded: Vec::new(),
         ids,
         join: Default::default(),
+        drawing: None,
     }
 }
 
 /// The blocks whose paragraph mark takes no room: the empty paragraph ending a section that a
 /// continuous break follows, and empty paragraphs with hidden marks while hidden text is not shown.
-fn section_marks(doc: &Document, opts: &LayoutOptions, sections: &[(usize, &SectionProps)]) -> (Vec<usize>, Vec<usize>) {
+fn section_marks(
+    doc: &Document,
+    opts: &LayoutOptions,
+    sections: &[(usize, &SectionProps)],
+) -> (Vec<usize>, Vec<usize>) {
     let (stacked, mut quiet): (Vec<_>, Vec<_>) = sections
         .windows(2)
         .filter(|w| w[1].1.start == SectionStart::Continuous)
         .map(|w| w[0].0)
-        .filter(|end| doc.body.get(*end).and_then(|b| b.as_para()).is_some_and(|p| p.text.is_empty()))
+        .filter(|end| {
+            doc.body
+                .get(*end)
+                .and_then(|b| b.as_para())
+                .is_some_and(|p| p.text.is_empty())
+        })
         .partition(|end| {
             // Only a leading run mark is quiet; later marks stack at the page bottom (Word, #3907).
-            end.checked_sub(1).and_then(|i| doc.body.get(i)).and_then(|b| b.as_para()).is_some_and(|p| p.section.is_some() && p.text.is_empty())
+            end.checked_sub(1)
+                .and_then(|i| doc.body.get(i))
+                .and_then(|b| b.as_para())
+                .is_some_and(|p| p.section.is_some() && p.text.is_empty())
         });
     if !opts.show_hidden {
         let deleted = opts.hides_deleted(StoryRef::Body);
@@ -157,9 +188,25 @@ fn section_marks(doc: &Document, opts: &LayoutOptions, sections: &[(usize, &Sect
             doc.body
                 .iter()
                 .enumerate()
-                .filter_map(|(i, b)| b.as_para().filter(|p| p.mark.hidden == Some(true) && p.plain_text().is_empty()).map(|_| i))
+                .filter_map(|(i, b)| {
+                    b.as_para()
+                        .filter(|p| p.mark.hidden == Some(true) && p.plain_text().is_empty())
+                        .map(|_| i)
+                })
                 // An empty style separator takes its room in the next paragraph's line instead (`run_in`).
-                .filter(|&i| crate::run_in::joined(doc, &doc.body, i, crate::run_in::Shown { hidden: false, deleted: &deleted, table: None }).is_none()),
+                .filter(|&i| {
+                    crate::run_in::joined(
+                        doc,
+                        &doc.body,
+                        i,
+                        crate::run_in::Shown {
+                            hidden: false,
+                            deleted: &deleted,
+                            table: None,
+                        },
+                    )
+                    .is_none()
+                }),
         );
     }
     quiet.sort_unstable();
@@ -169,7 +216,11 @@ fn section_marks(doc: &Document, opts: &LayoutOptions, sections: &[(usize, &Sect
 
 /// The room the continuous views leave round the text, never negative, [`crate::WEB_MARGIN`] when it is not a number.
 fn web_margin(opts: &LayoutOptions) -> f32 {
-    if opts.web_margin.is_finite() { opts.web_margin.max(0.0) } else { crate::WEB_MARGIN }
+    if opts.web_margin.is_finite() {
+        opts.web_margin.max(0.0)
+    } else {
+        crate::WEB_MARGIN
+    }
 }
 
 /// The page the continuous views lay out on: the first section's, as wide as the window (and as
@@ -177,9 +228,17 @@ fn web_margin(opts: &LayoutOptions) -> f32 {
 fn reflow_sect(first: &SectionProps, opts: &LayoutOptions) -> SectionProps {
     let mut s = first.clone();
     let margin = web_margin(opts);
-    s.page_w = if opts.web_width.is_finite() { opts.web_width.clamp(144.0, 20_000.0) } else { 300.0 };
+    s.page_w = if opts.web_width.is_finite() {
+        opts.web_width.clamp(144.0, 20_000.0)
+    } else {
+        300.0
+    };
     if opts.view == ViewMode::Read {
-        s.page_h = if opts.read_height.is_finite() { opts.read_height.clamp(144.0, 20_000.0) } else { 500.0 };
+        s.page_h = if opts.read_height.is_finite() {
+            opts.read_height.clamp(144.0, 20_000.0)
+        } else {
+            500.0
+        };
         s.margin_bottom = margin;
         s.page_borders = None;
         s.line_numbers = None;
@@ -193,7 +252,12 @@ fn reflow_sect(first: &SectionProps, opts: &LayoutOptions) -> SectionProps {
     s
 }
 
-fn new_page_builder<'p>(sect: &'p SectionProps, early: &'p EarlyFloats, (web, settle): (bool, bool), ids: BlockIds) -> PageBuilder<'p> {
+fn new_page_builder<'p>(
+    sect: &'p SectionProps,
+    early: &'p EarlyFloats,
+    (web, settle): (bool, bool),
+    ids: BlockIds,
+) -> PageBuilder<'p> {
     PageBuilder {
         pages: Vec::new(),
         sect,
@@ -245,7 +309,12 @@ fn endnote_queue(ctx: &Ctx) -> VecDeque<(u32, usize)> {
         .fields
         .notes
         .iter()
-        .filter(|(id, _)| ctx.doc.parts.get(id).is_some_and(|p| p.kind == ew_doc::PartKind::Endnote))
+        .filter(|(id, _)| {
+            ctx.doc
+                .parts
+                .get(id)
+                .is_some_and(|p| p.kind == ew_doc::PartKind::Endnote)
+        })
         .map(|(id, n)| (n.order, *id, n.section))
         .collect();
     ids.sort();
@@ -253,7 +322,11 @@ fn endnote_queue(ctx: &Ctx) -> VecDeque<(u32, usize)> {
 }
 
 /// Vertical sections are laid out on their pages turned on their side (see `vertical`).
-fn turned_sections(ctx: &mut Ctx, sections: &[(usize, &SectionProps)], web: bool) -> Vec<Option<SectionProps>> {
+fn turned_sections(
+    ctx: &mut Ctx,
+    sections: &[(usize, &SectionProps)],
+    web: bool,
+) -> Vec<Option<SectionProps>> {
     sections
         .iter()
         .map(|(_, s)| {
@@ -268,19 +341,55 @@ fn turned_sections(ctx: &mut Ctx, sections: &[(usize, &SectionProps)], web: bool
 /// Where section `si`'s pages start and end. Headers and footers left out are linked to the
 /// previous section's, and take its room. `fixed`: the margins are the room (continuous views and
 /// turned sections).
-fn section_tops(ctx: &mut Ctx, hf: &HfLinks, (si, sect): (usize, &SectionProps), fixed: bool) -> Tops {
+fn section_tops(
+    ctx: &mut Ctx,
+    hf: &HfLinks,
+    (si, sect): (usize, &SectionProps),
+    fixed: bool,
+) -> Tops {
     let (heads, feet) = (hf.heads.set(si), hf.feet.set(si));
     let hb = |i: Option<u32>| hf.defining_width(false, si, i);
     let fb = |i: Option<u32>| hf.defining_width(true, si, i);
-    let body = if fixed { sect.margin_top } else { with_pct_base(ctx, hb(heads.default), |c| body_top_for(c, sect, heads.default)) };
-    let first = if fixed || !sect.title_page { body } else { with_pct_base(ctx, hb(heads.first), |c| body_top_for(c, sect, heads.first)) };
-    let foot = if fixed { f32::MAX } else { with_pct_base(ctx, fb(feet.default), |c| foot_top_for(c, sect, feet.default)) };
-    let first_foot = if fixed || !sect.title_page { foot } else { with_pct_base(ctx, fb(feet.first), |c| foot_top_for(c, sect, feet.first)) };
-    Tops { body, first, foot, first_foot }
+    let body = if fixed {
+        sect.margin_top
+    } else {
+        with_pct_base(ctx, hb(heads.default), |c| {
+            body_top_for(c, sect, heads.default)
+        })
+    };
+    let first = if fixed || !sect.title_page {
+        body
+    } else {
+        with_pct_base(ctx, hb(heads.first), |c| body_top_for(c, sect, heads.first))
+    };
+    let foot = if fixed {
+        f32::MAX
+    } else {
+        with_pct_base(ctx, fb(feet.default), |c| {
+            foot_top_for(c, sect, feet.default)
+        })
+    };
+    let first_foot = if fixed || !sect.title_page {
+        foot
+    } else {
+        with_pct_base(ctx, fb(feet.first), |c| foot_top_for(c, sect, feet.first))
+    };
+    Tops {
+        body,
+        first,
+        foot,
+        first_foot,
+    }
 }
 
 /// Set up the walk state for a section: its grid, field values and footnote separators.
-fn begin_section_state<'p>(ctx: &mut Ctx, pb: &mut PageBuilder<'p>, sec: &Sec<'p>, totals: &Totals, web: bool) {
+fn begin_section_state<'p>(
+    ctx: &mut Ctx,
+    pb: &mut PageBuilder<'p>,
+    sec: &Sec<'p>,
+    totals: &Totals,
+    web: bool,
+) {
     let (doc, sect, si) = (ctx.doc, sec.sect, sec.si);
     pb.sect = sect;
     pb.sect_idx = si;
@@ -291,14 +400,26 @@ fn begin_section_state<'p>(ctx: &mut Ctx, pb: &mut PageBuilder<'p>, sec: &Sec<'p
     ctx.fields.section = u32::try_from(si).unwrap_or(u32::MAX).saturating_add(1);
     ctx.fields.section_pages = totals.section(si);
     ctx.grid = para::Grid::of(doc, sect);
-    if sect.line_numbers.as_ref().is_some_and(|l| l.restart == ew_doc::section::LineNumberRestart::Section) {
+    if sect
+        .line_numbers
+        .as_ref()
+        .is_some_and(|l| l.restart == ew_doc::section::LineNumberRestart::Section)
+    {
         pb.line_no = 0;
     }
 }
 
 /// The blank page that puts a section on the right side ends the previous section.
-fn end_previous_section<'p>(ctx: &mut Ctx, pb: &mut PageBuilder<'p>, hf: &HfLinks<'p>, si: usize, block: usize) {
-    let Some((_, prev)) = si.checked_sub(1).and_then(|k| hf.sections.get(k)) else { return };
+fn end_previous_section<'p>(
+    ctx: &mut Ctx,
+    pb: &mut PageBuilder<'p>,
+    hf: &HfLinks<'p>,
+    si: usize,
+    block: usize,
+) {
+    let Some((_, prev)) = si.checked_sub(1).and_then(|k| hf.sections.get(k)) else {
+        return;
+    };
     pb.sect = prev;
     pb.sect_idx = si - 1;
     let (ph, pf) = (hf.heads.set(si - 1), hf.feet.set(si - 1));
@@ -308,13 +429,26 @@ fn end_previous_section<'p>(ctx: &mut Ctx, pb: &mut PageBuilder<'p>, hf: &HfLink
 }
 
 /// Start the section on a new page, after the blank one that puts it on the right side if any.
-fn start_section_page<'p>(ctx: &mut Ctx, pb: &mut PageBuilder<'p>, hf: &HfLinks<'p>, sec: &Sec<'p>, (mode, block): (Mode, usize)) {
+fn start_section_page<'p>(
+    ctx: &mut Ctx,
+    pb: &mut PageBuilder<'p>,
+    hf: &HfLinks<'p>,
+    sec: &Sec<'p>,
+    (mode, block): (Mode, usize),
+) {
     // A page holds text running one way: a section turning the other way starts a page.
     if !mode.web {
         pb.take_back_break_page();
     }
     let s = &ctx.doc.settings;
-    let (filler, restart) = section_side(sec.start, sec.sect.page_num_start, pb.number, pb.pages.len(), s.even_odd_headers, s.mirror_margins);
+    let (filler, restart) = section_side(
+        sec.start,
+        sec.sect.page_num_start,
+        pb.number,
+        pb.pages.len(),
+        s.even_odd_headers,
+        s.mirror_margins,
+    );
     if filler && !mode.web {
         end_previous_section(ctx, pb, hf, sec.si, block);
         pb.sect = sec.sect;
@@ -340,16 +474,31 @@ fn continue_page(pb: &mut PageBuilder, sect: &SectionProps) {
 /// the builder needs to know about the sections after it. Newspaper columns are balanced when the
 /// next section starts on the same page (a continuous break), as in Word. That page is laid out
 /// again from the start of the block that reaches it, with shorter columns.
-fn prepare_section_end(pb: &mut PageBuilder, sections: &[(usize, &SectionProps)], (si, web): (usize, bool)) -> bool {
+fn prepare_section_end(
+    pb: &mut PageBuilder,
+    sections: &[(usize, &SectionProps)],
+    (si, web): (usize, bool),
+) -> bool {
     let next = sections.get(si + 1).map(|(_, s)| s.start);
-    let balance = !web && pb.cols.len() > 1 && pb.sect.valign == ew_doc::section::PageVAlign::Top && next == Some(SectionStart::Continuous);
+    let balance = !web
+        && pb.cols.len() > 1
+        && pb.sect.valign == ew_doc::section::PageVAlign::Top
+        && next == Some(SectionStart::Continuous);
     pb.col_break_page = None;
     pb.next_starts_page = !web && next.is_some_and(|s| s != SectionStart::Continuous);
     balance
 }
 
-fn place_block(ctx: &mut Ctx, pb: &mut PageBuilder, outline: &Option<OutlinePass>, block: usize, body_top: f32) {
-    let Some(b) = ctx.doc.body.get(block) else { return };
+fn place_block(
+    ctx: &mut Ctx,
+    pb: &mut PageBuilder,
+    outline: &Option<OutlinePass>,
+    block: usize,
+    body_top: f32,
+) {
+    let Some(b) = ctx.doc.body.get(block) else {
+        return;
+    };
     if ctx.folded.get(block).copied().unwrap_or(false) {
         // Under a collapsed heading: list numbers still count it.
         if let Block::Para(p) = &**b {
@@ -359,7 +508,8 @@ fn place_block(ctx: &mut Ctx, pb: &mut PageBuilder, outline: &Option<OutlinePass
     }
     match (&**b, outline) {
         (Block::Para(p), Some(o)) => place_outline_para(ctx, pb, p, block, o),
-        (Block::Table(_) | Block::Container(_), Some(o)) if o.hidden.get(block).copied().unwrap_or(false) => {}
+        (Block::Table(_) | Block::Container(_), Some(o))
+            if o.hidden.get(block).copied().unwrap_or(false) => {}
         (Block::Para(p), None) => place_para(ctx, pb, p, block, body_top),
         (Block::Table(t), _) => place_table(ctx, pb, t, block, body_top),
         (Block::Container(c), _) => place_container(ctx, pb, c, block, body_top),
@@ -392,13 +542,22 @@ fn place_section_blocks<'p>(
         }
         block += 1;
     }
-    let discarded = from.map_or(0, |(first, snap)| balance_columns(ctx, pb, (first, block), &snap, body_top));
+    let discarded = from.map_or(0, |(first, snap)| {
+        balance_columns(ctx, pb, (first, block), &snap, body_top)
+    });
     Some((block, discarded))
 }
 
 /// Endnotes at the end of the section: those referenced so far.
-fn section_endnotes(ctx: &mut Ctx, pb: &mut PageBuilder, endnotes: &mut VecDeque<(u32, usize)>, (sect, si, block): (&SectionProps, usize, usize)) {
-    if ctx.doc.note_options(sect, true).pos != ew_doc::section::NotePos::SectEnd || pb.pages.is_empty() {
+fn section_endnotes(
+    ctx: &mut Ctx,
+    pb: &mut PageBuilder,
+    endnotes: &mut VecDeque<(u32, usize)>,
+    (sect, si, block): (&SectionProps, usize, usize),
+) {
+    if ctx.doc.note_options(sect, true).pos != ew_doc::section::NotePos::SectEnd
+        || pb.pages.is_empty()
+    {
         return;
     }
     let mut here = Vec::new();
@@ -413,7 +572,13 @@ fn section_endnotes(ctx: &mut Ctx, pb: &mut PageBuilder, endnotes: &mut VecDeque
 /// (each page takes at least a line of the first note, so this ends; the cap is a backstop), and
 /// the turned pages of vertical sections from page `from` on (those before it were laid out earlier).
 /// Also how many items each page put behind its text.
-fn finish_pages(pb: PageBuilder, doc: &Document, sections: &[(usize, &SectionProps)], web: bool, from: usize) -> (Vec<Page>, Vec<usize>) {
+fn finish_pages(
+    pb: PageBuilder,
+    doc: &Document,
+    sections: &[(usize, &SectionProps)],
+    web: bool,
+    from: usize,
+) -> (Vec<Page>, Vec<usize>) {
     let mut pb = pb;
     pb.apply_valign();
     pb.flush_notes();
@@ -449,14 +614,26 @@ fn fit_web_page(pages: &mut [Page], margin: f32) {
     let bottom = p
         .items
         .iter()
-        .filter_map(|it| if let Placed::Lines { y, para, l0, l1, .. } = it { item_bottom(*y, para, *l0, *l1) } else { None })
+        .filter_map(|it| {
+            if let Placed::Lines {
+                y, para, l0, l1, ..
+            } = it
+            {
+                item_bottom(*y, para, *l0, *l1)
+            } else {
+                None
+            }
+        })
         .fold(0.0f32, f32::max);
     p.h = bottom + 2.0 * margin;
 }
 
 /// The floats found above their anchors (`floats`, [`Ctx::floats_above`]), if they aren't all in the `early` floats' wrap
 /// areas.
-fn uncovered_floats(floats: &HashMap<(usize, usize), Option<(usize, WrapArea)>>, early: &EarlyFloats) -> Option<EarlyFloats> {
+fn uncovered_floats(
+    floats: &HashMap<(usize, usize), Option<(usize, WrapArea)>>,
+    early: &EarlyFloats,
+) -> Option<EarlyFloats> {
     let mut found = EarlyFloats::new();
     for ((block, oi), page, area) in found_floats(floats.iter().map(|(k, v)| (*k, v))) {
         found.entry(page).or_default().push((block, oi, area));
@@ -476,7 +653,10 @@ fn rewrap_from(
     (pages, behind): (&[Page], &[usize]),
     (boxes, notes): (usize, (Arc<HashMap<u32, fields::NoteNum>>, u64)),
 ) -> Option<Paused> {
-    let moved = found.iter().filter(|(p, v)| !early_covered(&HashMap::from([(**p, (*v).clone())]), &inp.early)).map(|(p, _)| *p);
+    let moved = found
+        .iter()
+        .filter(|(p, v)| !early_covered(&HashMap::from([(**p, (*v).clone())]), &inp.early))
+        .map(|(p, _)| *p);
     let first = moved.min().unwrap_or(usize::MAX).min(inp.stale_from);
     // The page being filled at the mark is one before `first`, so it began with the same areas.
     let mut k = marks.partition_point(|m| m.pages <= first).checked_sub(1)?;
@@ -491,8 +671,21 @@ fn rewrap_from(
     let mut kept_behind = behind.get(..from)?.to_vec();
     kept_behind.extend(m.page.as_ref().map(|_| m.behind));
     let block = ctx.ids.block(m.id)?;
-    let floats = ctx.floats_above.iter().filter(|((b, _), _)| *b < block).map(|(k, v)| (*k, v.clone())).collect();
-    Some(Paused { env: ctx.cache.env, pages: kept, behind: kept_behind, marks, floats, boxes, notes })
+    let floats = ctx
+        .floats_above
+        .iter()
+        .filter(|((b, _), _)| *b < block)
+        .map(|(k, v)| (*k, v.clone()))
+        .collect();
+    Some(Paused {
+        env: ctx.cache.env,
+        pages: kept,
+        behind: kept_behind,
+        marks,
+        floats,
+        boxes,
+        notes,
+    })
 }
 
 /// The page a pass begun from `p` ([`rewrap_from`]) lays out again from: those before it are the last pass's.
@@ -501,8 +694,13 @@ pub(crate) fn rewrap_page(p: &Paused) -> usize {
 }
 
 /// The floats placed above their anchors, in order: (block, object index), page and wrap area.
-fn found_floats<'f>(floats: impl IntoIterator<Item = ((usize, usize), &'f Option<(usize, WrapArea)>)>) -> Vec<((usize, usize), usize, WrapArea)> {
-    let mut above: Vec<_> = floats.into_iter().filter_map(|(k, v)| v.as_ref().map(|(page, area)| (k, *page, area.clone()))).collect();
+fn found_floats<'f>(
+    floats: impl IntoIterator<Item = ((usize, usize), &'f Option<(usize, WrapArea)>)>,
+) -> Vec<((usize, usize), usize, WrapArea)> {
+    let mut above: Vec<_> = floats
+        .into_iter()
+        .filter_map(|(k, v)| v.as_ref().map(|(page, area)| (k, *page, area.clone())))
+        .collect();
     above.sort_by_key(|(k, ..)| *k);
     above
 }
@@ -654,15 +852,28 @@ fn walk_sections<'p>(
         if resumed.is_none() && track.boundary(ctx, pb, (block, si, true), false) {
             return None;
         }
-        let turn = if env.mode.reflow { TextDirection::Horizontal } else { sect.text_direction };
+        let turn = if env.mode.reflow {
+            TextDirection::Horizontal
+        } else {
+            sect.text_direction
+        };
         let sect: &SectionProps = match env.turned.get(si) {
             Some(Some(t)) => t,
             _ if env.mode.reflow => env.sect_ref,
             _ => sect,
         };
         let tops = section_tops(ctx, env.hf, (si, sect), env.mode.reflow || turn.is_turned());
-        let start = if si == 0 { SectionStart::NextPage } else { sect.start };
-        let sec = Sec { si, sect, start, tops };
+        let start = if si == 0 {
+            SectionStart::NextPage
+        } else {
+            sect.start
+        };
+        let sec = Sec {
+            si,
+            sect,
+            start,
+            tops,
+        };
         let balance = match resumed {
             // Back inside the section as a mark left it: the page builder came back as it was; the context's section
             // state is set again and the rest of it put back (laying the headers out for `tops` may have used it).
@@ -678,7 +889,10 @@ fn walk_sections<'p>(
                 begin_section_state(ctx, pb, &sec, env.totals, env.mode.web);
                 if env.mode.web && si > 0 {
                     // one long page
-                } else if pb.pages.is_empty() || start != SectionStart::Continuous || turn != track.walk.turn {
+                } else if pb.pages.is_empty()
+                    || start != SectionStart::Continuous
+                    || turn != track.walk.turn
+                {
                     start_section_page(ctx, pb, env.hf, &sec, (env.mode, block));
                 } else {
                     continue_page(pb, sect);
@@ -689,7 +903,14 @@ fn walk_sections<'p>(
             }
         };
         let last = (*end).min(doc.body.len().saturating_sub(1));
-        let (next, discarded) = place_section_blocks(ctx, pb, env.outline, (block, last), (balance, sec.tops.body), (track, si))?;
+        let (next, discarded) = place_section_blocks(
+            ctx,
+            pb,
+            env.outline,
+            (block, last),
+            (balance, sec.tops.body),
+            (track, si),
+        )?;
         block = next;
         track.walk.discarded += discarded;
         let queued = endnotes.len();
@@ -734,13 +955,24 @@ pub(crate) fn layout_pass(
 ) -> Pass {
     let ids = BlockIds::of(&doc.body);
     let pagerefs = headers_footers_refer_to_pages(doc);
-    let inp = PassInputs { note_pages: note_pages.clone(), totals: totals.clone(), may_repeat, early: early.clone(), may_rewrap, ids, stale_from: usize::MAX, pagerefs };
+    let inp = PassInputs {
+        note_pages: note_pages.clone(),
+        totals: totals.clone(),
+        may_repeat,
+        early: early.clone(),
+        may_rewrap,
+        ids,
+        stale_from: usize::MAX,
+        pagerefs,
+    };
     match walk_pass(doc, cache, opts, &inp, Begin::Start, None) {
         Some(Walked::Again(t, _)) => Pass::Again(t),
         Some(Walked::Rewrap(found, ..)) => Pass::Rewrap(found),
         Some(Walked::Done(l)) => Pass::Done(l),
         // A pass from the start with no stop neither pauses nor fails.
-        Some(Walked::Paused(..) | Walked::Caught(..) | Walked::Ending(..)) | None => Pass::Done(DocLayout::default()),
+        Some(Walked::Paused(..) | Walked::Caught(..) | Walked::Ending(..)) | None => {
+            Pass::Done(DocLayout::default())
+        }
     }
 }
 
@@ -781,13 +1013,19 @@ pub(crate) struct Passes {
 /// pass as a paused one at the last mark before what it changes, when it need not begin at the start ([`rewrap_from`]).
 pub(crate) enum Next {
     Done(DocLayout),
-    Again { pages: Vec<Page>, dressed: bool, again: Option<Paused> },
+    Again {
+        pages: Vec<Page>,
+        dressed: bool,
+        again: Option<Paused>,
+    },
 }
 
 impl Passes {
     pub(crate) fn new(doc: &Document, opts: &LayoutOptions) -> Self {
         let per_page = opts.view == ViewMode::Print
-            && doc.sections().iter().any(|(_, s)| doc.note_options(s, false).num_restart == ew_doc::section::NoteRestart::EachPage);
+            && doc.sections().iter().any(|(_, s)| {
+                doc.note_options(s, false).num_restart == ew_doc::section::NoteRestart::EachPage
+            });
         let inp = PassInputs {
             note_pages: HashMap::new(),
             totals: Totals::first_guess(doc.sections().len()),
@@ -798,7 +1036,13 @@ impl Passes {
             stale_from: usize::MAX,
             pagerefs: headers_footers_refer_to_pages(doc),
         };
-        Passes { inp, totals_passes: 0, rewraps: 0, note_passes: 1, per_page }
+        Passes {
+            inp,
+            totals_passes: 0,
+            rewraps: 0,
+            note_passes: 1,
+            per_page,
+        }
     }
 
     /// Takes in how a pass ended. Page totals shown in the body (`NUMPAGES`, `SECTIONPAGES`) are known only after paginating:
@@ -810,7 +1054,11 @@ impl Passes {
                 self.inp.totals = t;
                 self.totals_passes += 1;
                 self.inp.may_repeat = self.totals_passes < MAX_TOTAL_PASSES;
-                Next::Again { pages, dressed: false, again: None }
+                Next::Again {
+                    pages,
+                    dressed: false,
+                    again: None,
+                }
             }
             Walked::Rewrap(found, pages, again) => {
                 merge_early(&mut self.inp.early, found);
@@ -818,7 +1066,11 @@ impl Passes {
                 self.inp.stale_from = usize::MAX;
                 self.rewraps += 1;
                 self.inp.may_rewrap = self.rewraps < MAX_REWRAP_PASSES;
-                Next::Again { pages, dressed: false, again }
+                Next::Again {
+                    pages,
+                    dressed: false,
+                    again,
+                }
             }
             Walked::Done(l) => {
                 if self.per_page && self.note_passes < MAX_NOTE_PASSES {
@@ -826,13 +1078,19 @@ impl Passes {
                     if placed != self.inp.note_pages {
                         self.inp.note_pages = placed;
                         self.note_passes += 1;
-                        return Next::Again { pages: l.pages, dressed: true, again: None };
+                        return Next::Again {
+                            pages: l.pages,
+                            dressed: true,
+                            again: None,
+                        };
                     }
                 }
                 Next::Done(l)
             }
             // Callers go on with a paused pass rather than ask; were one asked about, it would end the layout, not loop.
-            Walked::Paused(..) | Walked::Caught(..) | Walked::Ending(..) => Next::Done(DocLayout::default()),
+            Walked::Paused(..) | Walked::Caught(..) | Walked::Ending(..) => {
+                Next::Done(DocLayout::default())
+            }
         }
     }
 }
@@ -938,7 +1196,9 @@ impl Ending {
         let Began { mark, boxes, block } = self.began;
         let mut marks = self.marks;
         marks.truncate(mark.map_or(0, |k| k + 1));
-        let Some(m) = marks.last() else { return Paused::default() };
+        let Some(m) = marks.last() else {
+            return Paused::default();
+        };
         let from = m.pages.saturating_sub(1);
         let (mut pages, mut behind) = (self.pages, self.behind);
         pages.truncate(from);
@@ -947,20 +1207,38 @@ impl Ending {
             pages.push(p.clone());
             behind.push(m.behind);
         }
-        Paused { env: self.env, pages, behind, marks, floats: floats_before(&self.floats, block), boxes, notes: self.notes }
+        Paused {
+            env: self.env,
+            pages,
+            behind,
+            marks,
+            floats: floats_before(&self.floats, block),
+            boxes,
+            notes: self.notes,
+        }
     }
 }
 
 /// The floats placed above their anchors that belong to the blocks before `block`.
 #[inline(never)]
 fn floats_before(floats: &Floats, block: usize) -> Floats {
-    floats.iter().filter(|((b, _), _)| *b < block).map(|(k, v)| (*k, v.clone())).collect()
+    floats
+        .iter()
+        .filter(|((b, _), _)| *b < block)
+        .map(|(k, v)| (*k, v.clone()))
+        .collect()
 }
 
 type Floats = HashMap<(usize, usize), Option<(usize, WrapArea)>>;
 
 /// The layout a dressed [`Ending`] ends in, as [`walk_pass`] makes it when it dresses the pages itself.
-pub(crate) fn finish_ending(doc: &Document, cache: &mut LayoutCache, opts: &LayoutOptions, inp: &PassInputs, e: Ending) -> DocLayout {
+pub(crate) fn finish_ending(
+    doc: &Document,
+    cache: &mut LayoutCache,
+    opts: &LayoutOptions,
+    inp: &PassInputs,
+    e: Ending,
+) -> DocLayout {
     evict_unused(cache);
     let text_boxes = e.boxes;
     let resume = Resume {
@@ -985,7 +1263,16 @@ pub(crate) fn finish_ending(doc: &Document, cache: &mut LayoutCache, opts: &Layo
         text_boxes,
         edits: inp.ids.edits(),
     };
-    DocLayout { pages: e.pages, index: e.index, ids: inp.ids.clone(), ms: 0.0, text_boxes, resume: Some(Arc::new(resume)), progress: None, later: None }
+    DocLayout {
+        pages: e.pages,
+        index: e.index,
+        ids: inp.ids.clone(),
+        ms: 0.0,
+        text_boxes,
+        resume: Some(Arc::new(resume)),
+        progress: None,
+        later: None,
+    }
 }
 
 /// engine-repaginate-2: a walk begun as [`Begin::Redo`] that came back to the pagination before the edit: its pages and how
@@ -1026,7 +1313,14 @@ struct Before<'e> {
 
 /// A layout pass that begins as `begin` says and, with `stop`, pauses at the first mark it can go on from once the stop
 /// allows. `None` when an edit's walk cannot take the paused pages over (the caller lays out from the start).
-pub(crate) fn walk_pass(doc: &Document, cache: &mut LayoutCache, opts: &LayoutOptions, inp: &PassInputs, begin: Begin, stop: Option<Stop>) -> Option<Walked> {
+pub(crate) fn walk_pass(
+    doc: &Document,
+    cache: &mut LayoutCache,
+    opts: &LayoutOptions,
+    inp: &PassInputs,
+    begin: Begin,
+    stop: Option<Stop>,
+) -> Option<Walked> {
     let known = match &begin {
         Begin::Start => {
             reset_cache(doc, cache, opts);
@@ -1037,14 +1331,21 @@ pub(crate) fn walk_pass(doc: &Document, cache: &mut LayoutCache, opts: &LayoutOp
             Some(p.notes.clone())
         }
     };
-    let mut ctx = new_ctx(doc, cache, opts, (&inp.note_pages, &inp.totals), (known, inp.ids.clone()));
+    let mut ctx = new_ctx(
+        doc,
+        cache,
+        opts,
+        (&inp.note_pages, &inp.totals),
+        (known, inp.ids.clone()),
+    );
     let hf = Arc::clone(&ctx.hf);
     let sections = &hf.sections;
     let mode = Mode::of(opts.view);
     ctx.mirror = doc.settings.mirror_margins && !mode.reflow;
     (ctx.stacked_marks, ctx.quiet_marks) = section_marks(doc, opts, sections);
     ctx.folded = crate::outline::folded(doc, opts);
-    let outline = (opts.view == ViewMode::Outline).then(|| OutlinePass::new(doc, opts.outline.clone().unwrap_or_default()));
+    let outline = (opts.view == ViewMode::Outline)
+        .then(|| OutlinePass::new(doc, opts.outline.clone().unwrap_or_default()));
     let default_sect = SectionProps::default();
     let first_sect = sections.first().map_or(&default_sect, |(_, s)| *s);
     let web_sect = mode.reflow.then(|| reflow_sect(first_sect, opts));
@@ -1053,18 +1354,31 @@ pub(crate) fn walk_pass(doc: &Document, cache: &mut LayoutCache, opts: &LayoutOp
     let mut pb = new_page_builder(sect_ref, &inp.early, (mode.web, settle), inp.ids.clone());
     let mut endnotes = endnote_queue(&ctx);
     let turned = turned_sections(&mut ctx, sections, mode.web);
-    let env = Env { hf: &hf, turned: &turned, sect_ref, mode, outline: &outline, totals: &inp.totals };
+    let env = Env {
+        hf: &hf,
+        turned: &turned,
+        sect_ref,
+        mode,
+        outline: &outline,
+        totals: &inp.totals,
+    };
     // Marks are kept for the print view, the one an edit lays out again from them and the only one a pass pauses in.
     let on = opts.view == ViewMode::Print && !opts.comment_balloons;
     let mut marks = Vec::new();
     // Text boxes laid out before this walk: the context counts its own.
     let mut boxes = 0;
     let mut before = None;
-    let redo = if let Begin::Redo(_, r) = &begin { Some(*r) } else { None };
+    let redo = if let Begin::Redo(_, r) = &begin {
+        Some(*r)
+    } else {
+        None
+    };
     // A walk in slices that reaches the pass's end leaves the dressing to the slices after ([`Ending`]).
     let mut began = (on && stop.is_some_and(Stop::by_clock)).then(Began::default);
-    let at = match begin {
-        Begin::Start => None,
+    // Where the walk goes on, and the block it goes on before: what the names give the mark now, but for an edit's walk,
+    // whose mark has the old name.
+    let (at, first) = match begin {
+        Begin::Start => (None, 0),
         Begin::Paused(p) | Begin::Redo(p, _) => {
             // The pass as it was at its last mark, which the walk records again.
             marks = p.marks;
@@ -1073,7 +1387,8 @@ pub(crate) fn walk_pass(doc: &Document, cache: &mut LayoutCache, opts: &LayoutOp
                 (b.mark, b.boxes) = (Some(marks.len()), p.boxes);
             }
             (pb.pages, pb.behind, ctx.floats_above, boxes) = (p.pages, p.behind, p.floats, p.boxes);
-            Some(m)
+            let first = ctx.ids.block(m.id)?;
+            (Some(m), first)
         }
         Begin::Edit(p, k, edit) => {
             began = None;
@@ -1085,15 +1400,25 @@ pub(crate) fn walk_pass(doc: &Document, cache: &mut LayoutCache, opts: &LayoutOp
             let mut pages = p.pages;
             let tail = pages.split_off(from.min(pages.len()));
             pb.pages = pages;
-            pb.pages.extend(m.page.clone());
+            pb.pages
+                .extend(edit.dressed(&ctx.ids, m.page.as_ref(), m.id));
             pb.behind = p.behind.get(..from).unwrap_or_default().to_vec();
             pb.behind.extend(m.page.as_ref().map(|_| m.behind));
-            // The floats of the blocks before the mark's: the walk finds those of the blocks it lays out again.
+            // The mark is named for the block it was before (the walk compares with it as an old mark): the block with that
+            // number now is the one the walk goes on before. The floats of the blocks before it stay; the walk finds those of
+            // the blocks it lays out again.
             let block = edit.was(&ctx.ids, m.id)?;
             ctx.floats_above = floats_before(&p.floats, block);
             boxes = p.boxes;
-            before = Some(Before { marks: after, tail, behind: p.behind, floats: p.floats, from, edit });
-            Some(m)
+            before = Some(Before {
+                marks: after,
+                tail,
+                behind: p.behind,
+                floats: p.floats,
+                from,
+                edit,
+            });
+            (Some(m), block)
         }
     };
     let mut track = Track::new(on);
@@ -1107,11 +1432,6 @@ pub(crate) fn walk_pass(doc: &Document, cache: &mut LayoutCache, opts: &LayoutOp
         endnotes.drain(..m.walk.endnotes.min(endnotes.len()));
         track.walk = m.walk;
     }
-    // The block the walk goes on before (what the names give it now: an edit's walk goes on before the edit).
-    let first = match &at {
-        Some(m) => ctx.ids.block(m.id)?,
-        None => 0,
-    };
     if let Some(b) = &mut began {
         b.block = first;
     }
@@ -1119,35 +1439,92 @@ pub(crate) fn walk_pass(doc: &Document, cache: &mut LayoutCache, opts: &LayoutOp
         track.skip = Some((first, m.si, m.start));
     }
     if let Some(b) = &before {
-        track.old = Some(Old { marks: &b.marks, edit: b.edit, behind: &b.behind, shifts: None, strict: false });
+        track.old = Some(Old {
+            marks: &b.marks,
+            edit: b.edit,
+            behind: &b.behind,
+            shifts: None,
+            strict: false,
+        });
     }
     track.old = track.old.or(redo.map(|r| r.old(true)));
     let si = at.as_ref().map_or(0, |m| m.si);
     let n0 = pb.pages.len();
-    let block = walk_sections(&mut ctx, &mut pb, &env, &mut endnotes, (si, first, at.as_ref().filter(|m| !m.start)), &mut track);
+    let block = walk_sections(
+        &mut ctx,
+        &mut pb,
+        &env,
+        &mut endnotes,
+        (si, first, at.as_ref().filter(|m| !m.start)),
+        &mut track,
+    );
     ctx.cache.pages_laid += pb.pages.len().saturating_sub(n0.saturating_sub(1)) as u64;
-    let Track { marks, walk, splice, stopped, .. } = track;
+    let Track {
+        marks,
+        walk,
+        splice,
+        stopped,
+        ..
+    } = track;
     let notes = (ctx.fields.notes.clone(), ctx.notes_hash);
     if let (Some(splice), Some(_)) = (splice, redo) {
         let floats = std::mem::take(&mut ctx.floats_above);
-        return Some(Walked::Caught(Caught { pages: pb.pages, behind: pb.behind, marks, floats, uses_totals: ctx.uses_totals, splice }));
+        return Some(Walked::Caught(Caught {
+            pages: pb.pages,
+            behind: pb.behind,
+            marks,
+            floats,
+            uses_totals: ctx.uses_totals,
+            splice,
+        }));
     }
     if let (Some((i, inside, _)), Some(b)) = (splice, before) {
         // The edit's walk came back to a state the paused pass had: its pages from there on are taken over, and its marks
         // after that one and its floats after the blocks laid out again (moved by the blocks the edit added).
-        let relaid_to = b.marks.get(i).and_then(|m| b.edit.was(&ctx.ids, m.id)).unwrap_or(usize::MAX);
-        let laid = take_old_pages((pb.pages, pb.behind), b.tail, (b.from, inside), &b.behind, Shift::default())?;
+        let relaid_to = b
+            .marks
+            .get(i)
+            .and_then(|m| b.edit.was(&ctx.ids, m.id))
+            .unwrap_or(usize::MAX);
+        let laid = take_old_pages(
+            (pb.pages, pb.behind),
+            b.tail,
+            (b.from, inside),
+            &b.behind,
+            Shift::default(),
+        )?;
         let mut marks = marks;
         marks.extend(b.marks.into_iter().skip(i + 1));
         let mut floats = std::mem::take(&mut ctx.floats_above);
-        floats.extend(b.floats.into_iter().filter(|((blk, _), _)| *blk >= relaid_to).map(|((blk, oi), v)| ((b.edit.moved(blk), oi), v)));
-        let p = Paused { env: ctx.cache.env, pages: laid.pages, behind: laid.behind, marks, floats, boxes: boxes + ctx.boxes.total(), notes };
+        floats.extend(
+            b.floats
+                .into_iter()
+                .filter(|((blk, _), _)| *blk >= relaid_to)
+                .map(|((blk, oi), v)| ((b.edit.moved(blk), oi), v)),
+        );
+        let p = Paused {
+            env: ctx.cache.env,
+            pages: laid.pages,
+            behind: laid.behind,
+            marks,
+            floats,
+            boxes: boxes + ctx.boxes.total(),
+            notes,
+        };
         return Some(Walked::Paused(p, laid.to));
     }
     if stopped {
         let to = pb.pages.len();
         let floats = std::mem::take(&mut ctx.floats_above);
-        let p = Paused { env: ctx.cache.env, pages: pb.pages, behind: pb.behind, marks, floats, boxes: boxes + ctx.boxes.total(), notes };
+        let p = Paused {
+            env: ctx.cache.env,
+            pages: pb.pages,
+            behind: pb.behind,
+            marks,
+            floats,
+            boxes: boxes + ctx.boxes.total(),
+            notes,
+        };
         return Some(Walked::Paused(p, to));
     }
     let block = block.unwrap_or_default();
@@ -1162,12 +1539,22 @@ pub(crate) fn walk_pass(doc: &Document, cache: &mut LayoutCache, opts: &LayoutOp
         fit_web_page(&mut pages, web_margin(opts));
     }
     ctx.grid = para::Grid::default();
-    let found = (!mode.reflow && inp.may_rewrap).then(|| uncovered_floats(&ctx.floats_above, &inp.early)).flatten();
+    let found = (!mode.reflow && inp.may_rewrap)
+        .then(|| uncovered_floats(&ctx.floats_above, &inp.early))
+        .flatten();
     if found.is_some() || (inp.may_rewrap && inp.stale_from < usize::MAX) {
         let found = found.unwrap_or_default();
         // Only a pass laid out in slices goes on from a mark ([`crate::whole`] begins again); turned pages are turned whole.
         let again = (stop.is_some() && turned.iter().all(Option::is_none))
-            .then(|| rewrap_from(&ctx, (&found, inp), marks, (&pages, &behind), (boxes + ctx.boxes.total(), notes)))
+            .then(|| {
+                rewrap_from(
+                    &ctx,
+                    (&found, inp),
+                    marks,
+                    (&pages, &behind),
+                    (boxes + ctx.boxes.total(), notes),
+                )
+            })
             .flatten();
         return Some(Walked::Rewrap(found, pages, again));
     }
@@ -1177,16 +1564,32 @@ pub(crate) fn walk_pass(doc: &Document, cache: &mut LayoutCache, opts: &LayoutOp
     let found = if mode.reflow {
         Totals::first_guess(sections.len())
     } else {
-        match fill_headers_footers(&mut ctx, &mut pages, sections, (&inp.totals, inp.may_repeat), !sliced) {
+        match fill_headers_footers(
+            &mut ctx,
+            &mut pages,
+            sections,
+            (&inp.totals, inp.may_repeat),
+            !sliced,
+        ) {
             Ok(found) => found,
             Err(again) => return Some(Walked::Again(again, pages)),
         }
     };
     if on {
-        debug_assert!(began.as_ref().and_then(|b| b.mark).is_none_or(|k| marks.get(k).map(|m| m.id) == at.as_ref().map(|m| m.id)), "the walk records its first mark again");
+        debug_assert!(
+            began
+                .as_ref()
+                .and_then(|b| b.mark)
+                .is_none_or(|k| marks.get(k).map(|m| m.id) == at.as_ref().map(|m| m.id)),
+            "the walk records its first mark again"
+        );
         let e = Ending {
             dressed: if sliced { 0 } else { pages.len() },
-            index: if sliced { LineIndex::default() } else { index_lines(&pages) },
+            index: if sliced {
+                LineIndex::default()
+            } else {
+                index_lines(&pages)
+            },
             pages,
             behind,
             found,
@@ -1201,10 +1604,23 @@ pub(crate) fn walk_pass(doc: &Document, cache: &mut LayoutCache, opts: &LayoutOp
             boxes: (boxes + ctx.boxes.total()).saturating_sub(walk.discarded),
             began: began.unwrap_or_default(),
         };
-        return Some(if sliced { Walked::Ending(Box::new(e)) } else { Walked::Done(finish_ending(doc, ctx.cache, opts, inp, e)) });
+        return Some(if sliced {
+            Walked::Ending(Box::new(e))
+        } else {
+            Walked::Done(finish_ending(doc, ctx.cache, opts, inp, e))
+        });
     }
     evict_unused(ctx.cache);
-    let mut lay = DocLayout { index: index_lines(&pages), pages, ids: ctx.ids.clone(), ms: 0.0, text_boxes: 0, resume: None, progress: None, later: None };
+    let mut lay = DocLayout {
+        index: index_lines(&pages),
+        pages,
+        ids: ctx.ids.clone(),
+        ms: 0.0,
+        text_boxes: 0,
+        resume: None,
+        progress: None,
+        later: None,
+    };
     if opts.comment_balloons && !mode.web {
         balloons::add(&mut ctx, &mut lay);
     }
@@ -1228,7 +1644,10 @@ struct Snap<'a> {
 impl<'a> Snap<'a> {
     fn take(pb: &mut PageBuilder<'a>, ctx: &Ctx) -> Self {
         // The pages stay out of the copy: it would cost the whole document per block.
-        let (pages, behind) = (std::mem::take(&mut pb.pages), std::mem::take(&mut pb.behind));
+        let (pages, behind) = (
+            std::mem::take(&mut pb.pages),
+            std::mem::take(&mut pb.behind),
+        );
         let copy = pb.clone();
         (pb.pages, pb.behind) = (pages, behind);
         Snap {
@@ -1246,11 +1665,19 @@ impl<'a> Snap<'a> {
     /// Go back to this state: drop the pages added since and what was added to the last one
     /// (appended, or inserted at the front behind the text).
     fn restore(&self, pb: &mut PageBuilder<'a>, ctx: &mut Ctx) {
-        let (mut pages, mut behind) = (std::mem::take(&mut pb.pages), std::mem::take(&mut pb.behind));
+        let (mut pages, mut behind) = (
+            std::mem::take(&mut pb.pages),
+            std::mem::take(&mut pb.behind),
+        );
         pages.truncate(self.pages);
         behind.truncate(self.pages);
         if let Some(pg) = pages.last_mut() {
-            let k = behind.last().copied().unwrap_or(0).saturating_sub(self.behind).min(pg.items.len());
+            let k = behind
+                .last()
+                .copied()
+                .unwrap_or(0)
+                .saturating_sub(self.behind)
+                .min(pg.items.len());
             pg.items.drain(..k);
             pg.items.truncate(self.items);
         }
@@ -1310,7 +1737,13 @@ const BALANCE_PASSES: usize = 12;
 /// apply as usual, so the columns may come out a little uneven. Not balanced: a page with an
 /// explicit column break, which says where the columns end. Returns the text boxes laid out in the
 /// passes thrown away.
-fn balance_columns<'a>(ctx: &mut Ctx, pb: &mut PageBuilder<'a>, blocks: (usize, usize), snap: &Snap<'a>, body_top: f32) -> usize {
+fn balance_columns<'a>(
+    ctx: &mut Ctx,
+    pb: &mut PageBuilder<'a>,
+    blocks: (usize, usize),
+    snap: &Snap<'a>,
+    body_top: f32,
+) -> usize {
     let page = pb.pages.len().saturating_sub(1);
     let ncols = pb.cols.len().max(1) as f32;
     let top = pb.top;
@@ -1325,7 +1758,9 @@ fn balance_columns<'a>(ctx: &mut Ctx, pb: &mut PageBuilder<'a>, blocks: (usize, 
     {
         return 0;
     }
-    let pass = |ctx: &mut Ctx, pb: &mut PageBuilder<'a>, h: f32| balance_pass(ctx, pb, snap, blocks, (page, top, h), body_top);
+    let pass = |ctx: &mut Ctx, pb: &mut PageBuilder<'a>, h: f32| {
+        balance_pass(ctx, pb, snap, blocks, (page, top, h), body_top)
+    };
     // The text on the page fills `ncols` columns at least `used / ncols` high; the original layout
     // (`full`) fits, and so, nearly always, do columns as high as its tallest one.
     let mut lo = (used / ncols - 1.0).max(0.0);
@@ -1370,7 +1805,10 @@ pub fn now_ms() -> f64 {
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     {
         static T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-        T0.get_or_init(std::time::Instant::now).elapsed().as_secs_f64() * 1000.0
+        T0.get_or_init(std::time::Instant::now)
+            .elapsed()
+            .as_secs_f64()
+            * 1000.0
     }
     // `Instant::now()` panics on wasm32-unknown-unknown, so ask the browser's clock: performance.now(), as a slice of a
     // fraction of a millisecond needs (Date.now() counts whole milliseconds), else Date.now().
@@ -1385,7 +1823,12 @@ pub fn now_ms() -> f64 {
                 })
             };
         }
-        let ms = PERF.with(|p| p.as_ref().and_then(|(perf, now)| now.call0(perf).ok()?.as_f64())).unwrap_or_else(js_sys::Date::now);
+        let ms = PERF
+            .with(|p| {
+                p.as_ref()
+                    .and_then(|(perf, now)| now.call0(perf).ok()?.as_f64())
+            })
+            .unwrap_or_else(js_sys::Date::now);
         if ms.is_finite() { ms } else { 0.0 }
     }
 }
@@ -1431,7 +1874,11 @@ impl<'r> Track<'r> {
         Track {
             on,
             marks: Vec::new(),
-            walk: Walk { endnotes: 0, discarded: 0, turn: TextDirection::Horizontal },
+            walk: Walk {
+                endnotes: 0,
+                discarded: 0,
+                turn: TextDirection::Horizontal,
+            },
             last_pages: None,
             old: None,
             matched: None,
@@ -1443,7 +1890,13 @@ impl<'r> Track<'r> {
     }
 
     /// The mark the pagination is in now, before `block` of section `si` (`start`: at its top).
-    fn mark(&self, ctx: &Ctx, pb: &PageBuilder, (block, si, start): (usize, usize, bool), balance: bool) -> Mark {
+    fn mark(
+        &self,
+        ctx: &Ctx,
+        pb: &PageBuilder,
+        (block, si, start): (usize, usize, bool),
+        balance: bool,
+    ) -> Mark {
         Mark {
             id: ctx.key(block),
             si,
@@ -1464,7 +1917,9 @@ impl<'r> Track<'r> {
 
     /// Whether the pass pauses here, with `pages` pages: past its stop's pages and its time, and not where it went on from.
     fn due(&self, pages: usize, at: (usize, usize, bool), last: bool) -> bool {
-        self.stop.is_some_and(|s| pages > s.pages && (last || now_ms() >= s.until)) && self.skip != Some(at)
+        self.stop
+            .is_some_and(|s| pages > s.pages && (last || now_ms() >= s.until))
+            && self.skip != Some(at)
     }
 
     /// Before `block` of section `si` (`start`: at the top of the section, `balance`: whether it balances its last page):
@@ -1473,13 +1928,23 @@ impl<'r> Track<'r> {
     /// that follows is laid out as before. The page being filled is finished from the old one when that one holds just what
     /// came after this point (its text at the top, as laid out, nothing put behind its text later); else from the next match
     /// on, after which the page started. True too when the pass pauses here.
-    fn boundary(&mut self, ctx: &Ctx, pb: &PageBuilder, (block, si, start): (usize, usize, bool), balance: bool) -> bool {
+    fn boundary(
+        &mut self,
+        ctx: &Ctx,
+        pb: &PageBuilder,
+        (block, si, start): (usize, usize, bool),
+        balance: bool,
+    ) -> bool {
         let pages = pb.pages.len();
         // A pass laid out in slices of a few milliseconds (a finite `until`) also has a mark before its last block, and pauses
         // there: the end of a pass (headers and footers, the line index, the next pass) is about 25 ms on the Word fixture's 959
         // pages, so it gets a slice of its own rather than come after a slice's worth of pages (engine-main-thread-2).
-        let last = block + 1 == ctx.doc.body.len() && self.stop.is_some_and(|s| s.until.is_finite());
-        if !self.on {
+        let last =
+            block + 1 == ctx.doc.body.len() && self.stop.is_some_and(|s| s.until.is_finite());
+        // The top of a section after the body's last block (that block ends a section) has no block to name a mark by
+        // ([`Ctx::key`]): a pass paused there could not go on from it, and the pass begun again from the start paused there
+        // again, for ever.
+        if !self.on || block >= ctx.doc.body.len() {
             return false;
         }
         if !start && !last && self.last_pages == Some(pages) {
@@ -1487,9 +1952,13 @@ impl<'r> Track<'r> {
             // that comes meanwhile waits behind one block's layout, not the rest of the page. Not inside a section balancing
             // its last page, nor after a framed paragraph the next one may join (its frame is not part of the mark).
             let joins = pb.frame.as_ref().is_some_and(|f| f.0 + 1 == block);
-            self.stopped = self.stop.is_some_and(|s| s.by_clock()) && !balance && !joins && self.due(pages, (block, si, start), false);
+            self.stopped = self.stop.is_some_and(|s| s.by_clock())
+                && !balance
+                && !joins
+                && self.due(pages, (block, si, start), false);
             if self.stopped {
-                self.marks.push(self.mark(ctx, pb, (block, si, start), balance));
+                self.marks
+                    .push(self.mark(ctx, pb, (block, si, start), balance));
             }
             return self.stopped;
         }
@@ -1501,18 +1970,41 @@ impl<'r> Track<'r> {
             // The old marks in order of the blocks they were before then (the names give the numbers now).
             let was = |m: &Mark| old.edit.was(&ctx.ids, m.id).unwrap_or(usize::MAX);
             let ob = block.checked_add_signed(-old.edit.delta);
-            let i = ob.and_then(|ob| old.marks.binary_search_by(|m| (was(m), !m.start).cmp(&(ob, !start))).ok());
+            let i = ob.and_then(|ob| {
+                old.marks
+                    .binary_search_by(|m| (was(m), !m.start).cmp(&(ob, !start)))
+                    .ok()
+            });
             let hit = i
-                .and_then(|i| old.marks[i].matches(ctx, pb, (block, si, start), &self.walk).map(|s| (i, s)))
-                .filter(|(_, s)| (s.is_none() && !old.strict) || ob.is_some_and(|ob| old.may_shift(ctx, ob, (block, si, start), *s)));
+                .and_then(|i| {
+                    old.marks[i]
+                        .matches(ctx, pb, (block, si, start), &self.walk)
+                        .map(|s| (i, s))
+                })
+                .filter(|(_, s)| {
+                    (s.is_none() && !old.strict)
+                        || ob.is_some_and(|ob| old.may_shift(ctx, ob, (block, si, start), *s))
+                });
             match hit {
-                Some((i, s)) if self.matched.is_some_and(|(p, was)| p < pages && was == s) => splice = Some((i, false, s)),
+                Some((i, s)) if self.matched.is_some_and(|(p, was)| p < pages && was == s) => {
+                    splice = Some((i, false, s))
+                }
                 Some((i, s)) => {
                     let m = &old.marks[i];
-                    let turned = ctx.hf.sections.get(pb.sect_idx).is_some_and(|(_, s)| s.text_direction.is_turned());
+                    let turned = ctx
+                        .hf
+                        .sections
+                        .get(pb.sect_idx)
+                        .is_some_and(|(_, s)| s.text_direction.is_turned());
                     // The old page this one is.
-                    let was_page = pages.checked_sub(1).and_then(|p| p.checked_add_signed(-s.pages));
+                    let was_page = pages
+                        .checked_sub(1)
+                        .and_then(|p| p.checked_add_signed(-s.pages));
+                    // At a section's top the page being filled may be one a page break just started, which the section's
+                    // first page takes back: the old page in its place is that first page, with its own name, section and
+                    // size, so the old pages take over from the next match, after the section has begun its page.
                     let inside = !m.balance
+                        && !(start && pb.on_break_page())
                         && !ctx.mirror
                         && !turned
                         && pb.page_valign == ew_doc::section::PageVAlign::Top
@@ -1527,7 +2019,8 @@ impl<'r> Track<'r> {
                 None => self.matched = None,
             }
         }
-        self.marks.push(self.mark(ctx, pb, (block, si, start), balance));
+        self.marks
+            .push(self.mark(ctx, pb, (block, si, start), balance));
         self.splice = splice;
         if splice.is_some() {
             return true;
@@ -1547,24 +2040,41 @@ impl Old<'_> {
     /// number of pages, nor, with the numbers moved, at the top of a section that numbers its pages again or (by an odd
     /// number) starts on an odd or even page, or before a block showing its page's number. Those are laid out again
     /// ([`shift_reaches`]), and a walk that took the pages over there would take them over again at the same place.
-    fn may_shift(&self, ctx: &Ctx, ob: usize, (block, si, start): (usize, usize, bool), s: Shift) -> bool {
-        let Some((floats, first)) = self.shifts else { return false };
+    fn may_shift(
+        &self,
+        ctx: &Ctx,
+        ob: usize,
+        (block, si, start): (usize, usize, bool),
+        s: Shift,
+    ) -> bool {
+        let Some((floats, first)) = self.shifts else {
+            return false;
+        };
         let doc = ctx.doc;
-        if (doc.settings.even_odd_headers || doc.settings.mirror_margins) && (s.pages % 2 != 0 || s.number % 2 != 0) {
+        if (doc.settings.even_odd_headers || doc.settings.mirror_margins)
+            && (s.pages % 2 != 0 || s.number % 2 != 0)
+        {
             return false;
         }
         if s.number != 0 {
             let odd = s.number % 2 != 0;
             let top = start
                 && ctx.hf.sections.get(si).is_some_and(|(_, sect)| {
-                    sect.page_num_start.is_some() || (odd && matches!(sect.start, SectionStart::OddPage | SectionStart::EvenPage))
+                    sect.page_num_start.is_some()
+                        || (odd
+                            && matches!(sect.start, SectionStart::OddPage | SectionStart::EvenPage))
                 });
-            let here = doc.body.get(block).is_some_and(|b| any_para(b, &mut |p| shows_page_number(doc, p)) || (odd && sides_matter(doc, b)));
+            let here = doc.body.get(block).is_some_and(|b| {
+                any_para(b, &mut |p| shows_page_number(doc, p)) || (odd && sides_matter(doc, b))
+            });
             if top || here {
                 return false;
             }
         }
-        let now = ctx.floats_above.iter().any(|((b, _), v)| *b >= first && v.is_some());
+        let now = ctx
+            .floats_above
+            .iter()
+            .any(|((b, _), v)| *b >= first && v.is_some());
         let before = floats.partition_point(|b| *b < first) < floats.partition_point(|b| *b < ob);
         !now && !before
     }
@@ -1593,17 +2103,46 @@ impl Edit {
     /// unchanged ones are the same pointers. A paragraph whose word being typed changed is laid out again too. `None` when
     /// the change reaches further than the blocks laid out again: a note reference (the notes are numbered again) or a
     /// section break.
-    pub(crate) fn of((was, was_opts): (&Document, &LayoutOptions), doc: &Document, opts: &LayoutOptions, parts: &[u32]) -> Option<Edit> {
+    pub(crate) fn of(
+        (was, was_opts): (&Document, &LayoutOptions),
+        doc: &Document,
+        opts: &LayoutOptions,
+        parts: &[u32],
+    ) -> Option<Edit> {
         let (a, b) = (&was.body, &doc.body);
-        let pre = a.iter().zip(b).take_while(|(x, y)| Arc::ptr_eq(x, y)).count();
+        let pre = a
+            .iter()
+            .zip(b)
+            .take_while(|(x, y)| Arc::ptr_eq(x, y))
+            .count();
         let room = a.len().min(b.len()) - pre;
-        let suf = a.iter().rev().zip(b.iter().rev()).take(room).take_while(|(x, y)| Arc::ptr_eq(x, y)).count();
+        let suf = a
+            .iter()
+            .rev()
+            .zip(b.iter().rev())
+            .take(room)
+            .take_while(|(x, y)| Arc::ptr_eq(x, y))
+            .count();
         let delta = b.len() as isize - a.len() as isize;
-        let mut e = Edit { start: pre, old_end: a.len() - suf, new_end: b.len() - suf, delta, held: Vec::new(), section: None };
+        let mut e = Edit {
+            start: pre,
+            old_end: a.len() - suf,
+            new_end: b.len() - suf,
+            delta,
+            held: Vec::new(),
+            section: None,
+        };
         // (Only spelling marks depend on it: without them, its paragraph lays out the same.)
         if opts.proofing && was_opts.typing_word != opts.typing_word {
-            for rev in [was_opts.typing_word, opts.typing_word].into_iter().flatten().map(|t| t.rev) {
-                if let Some(i) = b.iter().position(|blk| any_para(blk, &mut |p| p.rev == rev)) {
+            for rev in [was_opts.typing_word, opts.typing_word]
+                .into_iter()
+                .flatten()
+                .map(|t| t.rev)
+            {
+                if let Some(i) = b
+                    .iter()
+                    .position(|blk| any_para(blk, &mut |p| p.rev == rev))
+                {
                     e.widen(i);
                 }
             }
@@ -1611,12 +2150,22 @@ impl Edit {
         // A note or text box whose text changed: the body paragraph showing it lays out again (one shown elsewhere, in a
         // text box, lays the whole document out again). A linked text box's text runs on into the next boxes of its chain,
         // so the paragraphs showing every box of the chain do.
-        let chains = if parts.is_empty() { Vec::new() } else { doc.text_box_chains() };
+        let chains = if parts.is_empty() {
+            Vec::new()
+        } else {
+            doc.text_box_chains()
+        };
         for id in parts {
-            let ids = chains.iter().find(|c| c.contains(id)).map_or(std::slice::from_ref(id), Vec::as_slice);
+            let ids = chains
+                .iter()
+                .find(|c| c.contains(id))
+                .map_or(std::slice::from_ref(id), Vec::as_slice);
             for id in ids {
                 let shows = |p: &Paragraph| {
-                    p.objects.iter().any(|o| matches!(o, InlineObject::NoteRef { id: n, .. } if n == id) || o.text_boxes().contains(id))
+                    p.objects.iter().any(|o| {
+                        matches!(o, InlineObject::NoteRef { id: n, .. } if n == id)
+                            || o.text_boxes().contains(id)
+                    })
                 };
                 e.widen(b.iter().position(|blk| any_para(blk, &mut |p| shows(p)))?);
             }
@@ -1625,7 +2174,10 @@ impl Edit {
             return Some(e);
         }
         let hide = opts.hides_deleted(StoryRef::Body);
-        let (before, now) = (a.get(e.start..e.old_end).unwrap_or_default(), b.get(e.start..e.new_end).unwrap_or_default());
+        let (before, now) = (
+            a.get(e.start..e.old_end).unwrap_or_default(),
+            b.get(e.start..e.new_end).unwrap_or_default(),
+        );
         let (had, has) = (refs(was, before, &hide), refs(doc, now, &hide));
         if had == has {
             return Some(e);
@@ -1637,12 +2189,22 @@ impl Edit {
         // their sections, which [`redo_edit`] checks. Laid out from the start instead, the Delete on page 900 of the Word
         // fixture looked 15,745 paragraph layouts up, and the passes after it for the page totals began again with the keys
         // that came during them.
-        let notes = |r: &[(u8, u32, Option<&SectionProps>)]| r.iter().filter(|x| x.0 != 0).map(|x| (x.0, x.1)).collect::<Vec<_>>();
+        let notes = |r: &[(u8, u32, Option<&SectionProps>)]| {
+            r.iter()
+                .filter(|x| x.0 != 0)
+                .map(|x| (x.0, x.1))
+                .collect::<Vec<_>>()
+        };
         let breaks = |r: &[(u8, u32, Option<&SectionProps>)]| r.iter().filter(|x| x.0 == 0).count();
         if notes(&had) != notes(&has) || breaks(&had) == breaks(&has) {
             return None;
         }
-        e.section = Some(b[..e.start].iter().rposition(|blk| matches!(&**blk, Block::Para(p) if p.section.is_some())).map_or(0, |i| i + 1));
+        e.section = Some(
+            b[..e.start]
+                .iter()
+                .rposition(|blk| matches!(&**blk, Block::Para(p) if p.section.is_some()))
+                .map_or(0, |i| i + 1),
+        );
         Some(e)
     }
 
@@ -1653,13 +2215,21 @@ impl Edit {
 
     /// Blocks `r` laid out again with the body as it is.
     fn blocks(r: Range<usize>) -> Edit {
-        Edit { start: r.start, old_end: r.end, new_end: r.end, delta: 0, held: Vec::new(), section: None }
+        Edit {
+            start: r.start,
+            old_end: r.end,
+            new_end: r.end,
+            delta: 0,
+            held: Vec::new(),
+            section: None,
+        }
     }
 
     /// Takes in block `i` of the new body, unchanged.
     fn widen(&mut self, i: usize) {
         if self.is_empty() {
-            (self.start, self.old_end, self.new_end) = (i, (i + 1).saturating_add_signed(-self.delta), i + 1);
+            (self.start, self.old_end, self.new_end) =
+                (i, (i + 1).saturating_add_signed(-self.delta), i + 1);
             return;
         }
         self.start = self.start.min(i);
@@ -1675,7 +2245,11 @@ impl Edit {
 
     /// Block `b` of the old body in the new one (blocks after the edit move by `delta`).
     pub(crate) fn moved(&self, b: usize) -> usize {
-        if b >= self.old_end { b.saturating_add_signed(self.delta) } else { b }
+        if b >= self.old_end {
+            b.saturating_add_signed(self.delta)
+        } else {
+            b
+        }
     }
 
     /// Takes the edit into the layout's names for the blocks of `body`, the new body: the blocks after it keep their ids,
@@ -1684,6 +2258,43 @@ impl Edit {
         if !self.is_empty() {
             self.held = ids.edit(body, self.start, self.old_end, self.new_end);
         }
+    }
+
+    /// Takes the edit into `marks`, marks of the old pass before the block the edit begins at, or at it: each is before the
+    /// block with the number it was before, which the edit may have replaced, moved, or put another block in front of (a
+    /// table inserted at the top of a section). Each is named for the block that has that number now, and so is the page it
+    /// kept when that page began with the old block ([`Edit::dressed`]). Named for the old block, a walk going on from the
+    /// mark began where that block went (a pass done again from the document's top after its first and fourth blocks swapped
+    /// began at the fourth, and the blocks before it went missing). Not for the old marks a walk compares with
+    /// ([`Track::old`]), which keep the old blocks' names. `ids` has taken the edit in.
+    pub(crate) fn rename_marks(&self, ids: &BlockIds, marks: &mut [Mark]) {
+        // The marks before the edit's first block keep their names: only the last ones, at that block, change.
+        for m in marks.iter_mut().rev() {
+            if self.was(ids, m.id) != Some(self.start) {
+                break;
+            }
+            let Some(name) = ids.id(self.start) else {
+                continue;
+            };
+            m.page = self.dressed(ids, m.page.as_ref(), m.id);
+            m.id = name;
+        }
+    }
+
+    /// The page the mark `mark` (a block's name) kept, as it comes back after this edit. A page that began with the marked block
+    /// begins, after the edit, with the block that has the number the marked block had: one the edit replaced, moved, or put
+    /// another block in front of (a table inserted at the top of a section) is no longer the block at the top of the page.
+    /// A page that began before the mark keeps its name. Without this the page names a block that is somewhere else or gone, and a
+    /// key made from it (the board's slot for the page) names the wrong page. `ids` has taken the edit in.
+    pub(crate) fn dressed(&self, ids: &BlockIds, page: Option<&Page>, mark: u32) -> Option<Page> {
+        let mut page = page.cloned()?;
+        if page.first_block == mark
+            && let Some(was) = self.was(ids, mark)
+            && let Some(name) = ids.id(was)
+        {
+            page.first_block = name;
+        }
+        Some(page)
     }
 
     /// The number the block named `id` had in the old body (`ids` having taken the edit in), for the old pass's marks and
@@ -1706,7 +2317,11 @@ impl Edit {
 /// What of `blocks` the notes' numbers and the sections depend on, in order: the note references counted (as
 /// [`note_info`] counts them: not those left out), the text boxes (whose references count where they are) and the section
 /// breaks. Equal before and after an edit, the notes keep their numbers and the sections their properties.
-fn refs<'d>(doc: &'d Document, blocks: &'d [Arc<Block>], hide: &HideDeleted) -> Vec<(u8, u32, Option<&'d SectionProps>)> {
+fn refs<'d>(
+    doc: &'d Document,
+    blocks: &'d [Arc<Block>],
+    hide: &HideDeleted,
+) -> Vec<(u8, u32, Option<&'d SectionProps>)> {
     let mut out = Vec::new();
     for blk in blocks {
         if let Block::Para(p) = &**blk
@@ -1718,7 +2333,9 @@ fn refs<'d>(doc: &'d Document, blocks: &'d [Arc<Block>], hide: &HideDeleted) -> 
             let gone = left_out_objects(doc, p, None, true, hide);
             for (k, o) in p.objects.iter().enumerate() {
                 match o {
-                    InlineObject::NoteRef { kind, id, .. } if !gone(k) => out.push((1 + u8::from(*kind == NoteKind::Endnote), *id, None)),
+                    InlineObject::NoteRef { kind, id, .. } if !gone(k) => {
+                        out.push((1 + u8::from(*kind == NoteKind::Endnote), *id, None))
+                    }
                     o => out.extend(o.text_boxes().into_iter().map(|id| (3, id, None))),
                 }
             }
@@ -1732,7 +2349,10 @@ fn refs<'d>(doc: &'d Document, blocks: &'d [Arc<Block>], hide: &HideDeleted) -> 
 fn any_para(b: &Block, f: &mut dyn FnMut(&Paragraph) -> bool) -> bool {
     match b {
         Block::Para(p) => f(p),
-        _ => b.lists().iter().any(|(_, _, list)| list.iter().any(|cb| any_para(cb, f))),
+        _ => b
+            .lists()
+            .iter()
+            .any(|(_, _, list)| list.iter().any(|cb| any_para(cb, f))),
     }
 }
 
@@ -1795,7 +2415,13 @@ fn changed_parts(a: &Document, b: &Document) -> Option<Vec<u32>> {
         if i != j || p.kind != q.kind || p.body != q.body {
             return None;
         }
-        if p.blocks.len() != q.blocks.len() || !p.blocks.iter().zip(&q.blocks).all(|(x, y)| Arc::ptr_eq(x, y)) {
+        if p.blocks.len() != q.blocks.len()
+            || !p
+                .blocks
+                .iter()
+                .zip(&q.blocks)
+                .all(|(x, y)| Arc::ptr_eq(x, y))
+        {
             // An endnote is drawn at the end of its section or of the document, not by the paragraph that refers to it,
             // so laying that paragraph out again would splice the old end pages back. ponytail: an endnote edit lays the
             // whole document out; re-lay from the mark where endnote_queue places it if endnote typing gets slow.
@@ -1805,7 +2431,11 @@ fn changed_parts(a: &Document, b: &Document) -> Option<Vec<u32>> {
             changed.push(*i);
         }
     }
-    let media = a.media.len() == b.media.len() && a.media.iter().zip(&b.media).all(|((k, v), (l, w))| k == l && Arc::ptr_eq(v, w));
+    let media = a.media.len() == b.media.len()
+        && a.media
+            .iter()
+            .zip(&b.media)
+            .all(|((k, v), (l, w))| k == l && Arc::ptr_eq(v, w));
     // The passthrough parts and the glossary aren't laid out.
     let same = media
         && a.last_section == b.last_section
@@ -1816,11 +2446,10 @@ fn changed_parts(a: &Document, b: &Document) -> Option<Vec<u32>> {
         && a.core == b.core
         && a.comments == b.comments
         // Records added after `a`'s (a tracked change of a new kind or in a new second, every assistant's edit) are read only by
-        // the text that refers to them, which is new text in changed blocks: layout reads a record through the index a run
-        // or mark holds (its author, move name, and colour by the author's first appearance). Records taken off the end
-        // (Undo of such an edit, Accept or Reject All) went with the text that referred to them, so the same holds. A
-        // record that changed may change any page.
-        && revisions_prefix(&a.revisions, &b.revisions)
+        // the text that refers to them, which is new text in changed blocks: layout reads a record through the key a run
+        // or mark holds (its author and move name). Records taken away (Undo of such an edit, Accept or Reject All) went with
+        // the text that referred to them, so the same holds. A record that changed may change any page.
+        && same_records(&a.revisions, &b.revisions)
         && a.sources == b.sources
         && a.custom_props == b.custom_props
         && a.footnote_separators == b.footnote_separators
@@ -1828,10 +2457,13 @@ fn changed_parts(a: &Document, b: &Document) -> Option<Vec<u32>> {
     same.then_some(changed)
 }
 
-/// One list of revision records begins the other.
-fn revisions_prefix(a: &[ew_doc::Revision], b: &[ew_doc::Revision]) -> bool {
-    let n = a.len().min(b.len());
-    a[..n] == b[..n]
+/// No key the two sets of records both hold names two different records.
+fn same_records(
+    a: &BTreeMap<u32, ew_doc::Revision>,
+    b: &BTreeMap<u32, ew_doc::Revision>,
+) -> bool {
+    a.iter()
+        .all(|(key, record)| b.get(key).is_none_or(|other| other == record))
 }
 
 /// Lays `doc` out again after an edit from `prev`, its layout before the edit, whose pages are taken over: only from the
@@ -1839,7 +2471,12 @@ fn revisions_prefix(a: &[ew_doc::Revision], b: &[ew_doc::Revision]) -> bool {
 /// the old pages stay. Typing in a paragraph that keeps its line count moves no page break. The result is the layout
 /// [`crate::layout`] makes, and the pages that draw differently (all of them when the document was laid out whole: a
 /// change outside the body, in the view, or in the page totals, notes or floats the body shows).
-pub fn relayout(doc: &Document, cache: &mut LayoutCache, opts: &LayoutOptions, prev: DocLayout) -> (DocLayout, Range<usize>) {
+pub fn relayout(
+    doc: &Document,
+    cache: &mut LayoutCache,
+    opts: &LayoutOptions,
+    prev: DocLayout,
+) -> (DocLayout, Range<usize>) {
     if prev.progress.is_some() {
         return progress::go_on(doc, cache, opts, prev, None);
     }
@@ -1847,7 +2484,11 @@ pub fn relayout(doc: &Document, cache: &mut LayoutCache, opts: &LayoutOptions, p
     // What the last edit left for later goes first, laid out for the document it was laid out from: its blocks are numbered
     // for that one, and the layout's names have not taken this edit in yet.
     let n = prev.pages.len();
-    let was = prev.later.as_ref().and(prev.resume.as_ref()).map(|r| r.doc.clone());
+    let was = prev
+        .later
+        .as_ref()
+        .and(prev.resume.as_ref())
+        .map(|r| r.doc.clone());
     let Some((prev, done)) = (match &was {
         Some(was) => finish_later(was, cache, opts, prev, 0..0),
         None => Some((prev, 0..0)),
@@ -1870,7 +2511,13 @@ pub fn relayout(doc: &Document, cache: &mut LayoutCache, opts: &LayoutOptions, p
 /// [`relayout`] from the marks of `prev`: `None` when it has to be laid out whole. With `view` (the pages the view shows,
 /// [`LayoutCache::set_ahead`]), an edit whose walk passes them without coming back to the old pagination pauses there and
 /// the layout comes back unsettled ([`redo_edit`]).
-fn redo(doc: &Document, cache: &mut LayoutCache, opts: &LayoutOptions, prev: DocLayout, view: Option<usize>) -> Option<(DocLayout, Range<usize>)> {
+fn redo(
+    doc: &Document,
+    cache: &mut LayoutCache,
+    opts: &LayoutOptions,
+    prev: DocLayout,
+    view: Option<usize>,
+) -> Option<(DocLayout, Range<usize>)> {
     let (l, changed, stale, taken) = redo_edit(doc, cache, opts, prev, None, view)?;
     if l.progress.is_some() {
         return Some((l, changed));
@@ -1896,7 +2543,10 @@ fn redo(doc: &Document, cache: &mut LayoutCache, opts: &LayoutOptions, prev: Doc
 /// on the sixth; stopping past the screen, 4 (24), the rest in the next slice. Without the edited page's next, keys on
 /// page 900 that come back a page later paused rather than took the old pages over, and cost more.
 pub(crate) fn edit_stop(cache: &LayoutCache, ahead: usize, from: usize) -> Stop {
-    Stop { pages: cache.screen.unwrap_or(ahead).max(from + 2), until: 0.0 }
+    Stop {
+        pages: cache.screen.unwrap_or(ahead).max(from + 2),
+        until: 0.0,
+    }
 }
 
 /// Where a walk laying a document out again took the old pages over (before which block, at the top of its section or
@@ -1918,7 +2568,11 @@ pub(crate) struct Later {
 
 impl Later {
     pub(crate) fn of(taken: Taken, stale: Option<Totals>) -> Later {
-        Later { moved: taken.filter(|(_, s)| !s.is_none()), stale, ..Later::default() }
+        Later {
+            moved: taken.filter(|(_, s)| !s.is_none()),
+            stale,
+            ..Later::default()
+        }
     }
 }
 
@@ -1935,8 +2589,15 @@ pub(crate) fn leave(mut l: DocLayout, later: Later) -> DocLayout {
 /// whole layout would do its passes again (engine-main-thread: an Enter that added a page on page 300 of the Word fixture,
 /// whose body shows NUMPAGES, laid all 976 pages out again where the edit alone took 3 ms). The layout and the pages that
 /// draw differently; `None` when it has to be laid out whole.
-pub(crate) fn later_step(doc: &Document, cache: &mut LayoutCache, opts: &LayoutOptions, mut l: DocLayout) -> Option<(DocLayout, Range<usize>)> {
-    let Some(later) = l.later.take() else { return Some((l, 0..0)) };
+pub(crate) fn later_step(
+    doc: &Document,
+    cache: &mut LayoutCache,
+    opts: &LayoutOptions,
+    mut l: DocLayout,
+) -> Option<(DocLayout, Range<usize>)> {
+    let Some(later) = l.later.take() else {
+        return Some((l, 0..0));
+    };
     let mut later = Arc::unwrap_or_clone(later);
     if let Some((at, moved)) = later.moved.take()
         && let Some(b) = shift_reaches(doc, at, moved)
@@ -1947,7 +2608,9 @@ pub(crate) fn later_step(doc: &Document, cache: &mut LayoutCache, opts: &LayoutO
         return Some((leave(next, later), c));
     }
     if later.blocks.is_empty() {
-        let Some(found) = later.stale.take() else { return Some((leave(l, later), 0..0)) };
+        let Some(found) = later.stale.take() else {
+            return Some((leave(l, later), 0..0));
+        };
         if later.rounds == MAX_TOTAL_PASSES || totals_outside_body(doc) {
             return None;
         }
@@ -1955,9 +2618,14 @@ pub(crate) fn later_step(doc: &Document, cache: &mut LayoutCache, opts: &LayoutO
         let mut rec = Arc::try_unwrap(l.resume.take()?).ok()?;
         rec.totals = found;
         l.resume = Some(Arc::new(rec));
-        later.blocks = (0..doc.body.len()).rev().filter(|&b| any_para(&doc.body[b], &mut |p| has_total_fields(p))).collect();
+        later.blocks = (0..doc.body.len())
+            .rev()
+            .filter(|&b| any_para(&doc.body[b], &mut |p| has_total_fields(p)))
+            .collect();
     }
-    let Some(b) = later.blocks.pop() else { return Some((leave(l, later), 0..0)) };
+    let Some(b) = later.blocks.pop() else {
+        return Some((leave(l, later), 0..0));
+    };
     let (next, c, stale, taken) = redo_edit(doc, cache, opts, l, Some(Edit::block(b)), None)?;
     later.stale = stale;
     later.moved = Later::of(taken, None).moved;
@@ -1968,7 +2636,11 @@ pub(crate) fn later_step(doc: &Document, cache: &mut LayoutCache, opts: &LayoutO
 pub(crate) fn laid_out_from(l: &DocLayout, doc: &Document) -> bool {
     l.resume.as_ref().is_some_and(|r| {
         r.doc.body.len() == doc.body.len()
-            && r.doc.body.iter().zip(&doc.body).all(|(a, b)| Arc::ptr_eq(a, b))
+            && r.doc
+                .body
+                .iter()
+                .zip(&doc.body)
+                .all(|(a, b)| Arc::ptr_eq(a, b))
             && changed_parts(&r.doc, doc).is_some_and(|p| p.is_empty())
     })
 }
@@ -2004,8 +2676,15 @@ pub(crate) fn redo_totals(
 /// A page total in a story laid out with the body (a text box, a footnote or an endnote) belongs to no body block
 /// [`redo_totals`] could lay out again. Headers and footers fill theirs in after pagination (`track_totals`).
 fn totals_outside_body(doc: &Document) -> bool {
-    let outside = doc.parts.values().filter(|p| !matches!(p.kind, ew_doc::PartKind::Header | ew_doc::PartKind::Footer));
-    outside.flat_map(|p| p.blocks.iter()).any(|b| any_para(b, &mut |p| has_total_fields(p)))
+    let outside = doc.parts.values().filter(|p| {
+        !matches!(
+            p.kind,
+            ew_doc::PartKind::Header | ew_doc::PartKind::Footer
+        )
+    });
+    outside
+        .flat_map(|p| p.blocks.iter())
+        .any(|b| any_para(b, &mut |p| has_total_fields(p)))
 }
 
 /// engine-repaginate-2: the first blocks from `block` on that old pages taken over from there (`start`: at the top of its
@@ -2015,7 +2694,11 @@ fn totals_outside_body(doc: &Document) -> bool {
 /// pass put a blank page or not). A section's start is laid out again from the block before it to its first block, so that
 /// the walk comes back to the pages taken over only after the section began: their marks were moved, not laid out, and
 /// match its state before it begins.
-fn shift_reaches(doc: &Document, (block, start): (usize, bool), shift: Shift) -> Option<Range<usize>> {
+fn shift_reaches(
+    doc: &Document,
+    (block, start): (usize, bool),
+    shift: Shift,
+) -> Option<Range<usize>> {
     if shift.number == 0 {
         return None;
     }
@@ -2023,15 +2706,25 @@ fn shift_reaches(doc: &Document, (block, start): (usize, bool), shift: Shift) ->
     let mut begin = 0;
     for (end, s) in doc.sections() {
         let first = std::mem::replace(&mut begin, end + 1);
-        let parity = shift.number % 2 != 0 && matches!(s.start, SectionStart::OddPage | SectionStart::EvenPage);
-        if first > 0 && (parity || s.page_num_start.is_some()) && (first > block || (first == block && start)) {
+        let parity = shift.number % 2 != 0
+            && matches!(s.start, SectionStart::OddPage | SectionStart::EvenPage);
+        if first > 0
+            && (parity || s.page_num_start.is_some())
+            && (first > block || (first == block && start))
+        {
             reach = Some(first - 1..first + 1);
             break;
         }
     }
-    let to = reach.as_ref().map_or(doc.body.len(), |r| r.start + 1).min(doc.body.len());
+    let to = reach
+        .as_ref()
+        .map_or(doc.body.len(), |r| r.start + 1)
+        .min(doc.body.len());
     let odd = shift.number % 2 != 0;
-    let shows = |b: usize| any_para(&doc.body[b], &mut |p| shows_page_number(doc, p)) || (odd && sides_matter(doc, &doc.body[b]));
+    let shows = |b: usize| {
+        any_para(&doc.body[b], &mut |p| shows_page_number(doc, p))
+            || (odd && sides_matter(doc, &doc.body[b]))
+    };
     let page = (block..to).find(|&b| shows(b));
     page.map(|b| b..b + 1).or(reach)
 }
@@ -2047,20 +2740,39 @@ fn sides_matter(doc: &Document, b: &Block) -> bool {
         Block::Para(p) => {
             let rp = doc.styles.resolve_para(&p.props);
             rp.mirror_indents
-                || rp.frame.as_ref().is_some_and(|f| matches!(f.x_align.as_deref(), Some("inside" | "outside")))
-                || p.objects.iter().filter_map(|o| o.frame()).any(|(_, _, f)| matches!(f.h_rel, Anchor::InsideMargin | Anchor::OutsideMargin) || side(f.h_align))
+                || rp
+                    .frame
+                    .as_ref()
+                    .is_some_and(|f| matches!(f.x_align.as_deref(), Some("inside" | "outside")))
+                || p.objects.iter().filter_map(|o| o.frame()).any(|(_, _, f)| {
+                    matches!(f.h_rel, Anchor::InsideMargin | Anchor::OutsideMargin)
+                        || side(f.h_align)
+                })
         }
         Block::Table(t) => {
-            t.props.float.is_some_and(|f| matches!(f.h_rel, Anchor::InsideMargin | Anchor::OutsideMargin) || side(f.h_align))
-                || b.lists().iter().any(|(_, _, list)| list.iter().any(|cb| sides_matter(doc, cb)))
+            t.props.float.is_some_and(|f| {
+                matches!(f.h_rel, Anchor::InsideMargin | Anchor::OutsideMargin) || side(f.h_align)
+            }) || b
+                .lists()
+                .iter()
+                .any(|(_, _, list)| list.iter().any(|cb| sides_matter(doc, cb)))
         }
-        Block::Container(_) => b.lists().iter().any(|(_, _, list)| list.iter().any(|cb| sides_matter(doc, cb))),
+        Block::Container(_) => b
+            .lists()
+            .iter()
+            .any(|(_, _, list)| list.iter().any(|cb| sides_matter(doc, cb))),
     }
 }
 
 /// Whether paragraph `p` shows the number of the page it is on: a PAGE field in its text, or in a text box or note it shows.
 fn shows_page_number(doc: &Document, p: &Paragraph) -> bool {
-    let part = |id: &u32| doc.parts.get(id).is_some_and(|part| part.blocks.iter().any(|b| any_para(b, &mut |q| has_page_number_fields(q))));
+    let part = |id: &u32| {
+        doc.parts.get(id).is_some_and(|part| {
+            part.blocks
+                .iter()
+                .any(|b| any_para(b, &mut |q| has_page_number_fields(q)))
+        })
+    };
     has_page_number_fields(p)
         || p.objects.iter().any(|o| match o {
             InlineObject::NoteRef { id, .. } => part(id),
@@ -2097,7 +2809,13 @@ impl Redo {
     /// What a walk compares with to take the old pages over.
     fn old(&self, strict: bool) -> Old<'_> {
         let marks = self.rec.marks.get(self.base..).unwrap_or_default();
-        Old { marks, edit: &self.edit, behind: &self.rec.behind, shifts: Some((&self.floats, self.first)), strict }
+        Old {
+            marks,
+            edit: &self.edit,
+            behind: &self.rec.behind,
+            shifts: Some((&self.floats, self.first)),
+            strict,
+        }
     }
 
     /// The first page laid out again.
@@ -2113,8 +2831,14 @@ impl Redo {
     }
 
     /// The floats placed above their anchors found in the blocks laid out again, of those a walk carried.
-    pub(crate) fn relaid_floats(&self, floats: HashMap<(usize, usize), Option<(usize, WrapArea)>>) -> HashMap<(usize, usize), Option<(usize, WrapArea)>> {
-        floats.into_iter().filter(|((b, _), _)| *b >= self.first).collect()
+    pub(crate) fn relaid_floats(
+        &self,
+        floats: HashMap<(usize, usize), Option<(usize, WrapArea)>>,
+    ) -> HashMap<(usize, usize), Option<(usize, WrapArea)>> {
+        floats
+            .into_iter()
+            .filter(|((b, _), _)| *b >= self.first)
+            .collect()
     }
 }
 
@@ -2160,21 +2884,50 @@ fn redo_edit(
     let k = resume_mark(&rec.marks, &ids, (&rec.doc, doc), &edit)?;
     let (from, old_len) = (rec.marks[k].pages.saturating_sub(1), prev.pages.len());
     let first = edit.was(&ids, rec.marks[k].id)?;
+    edit.rename_marks(&ids, &mut rec.marks[..k]);
     if rec.marks[k].pages > old_len {
         return None;
     }
     // The old blocks with floats placed above their anchors (or that pages start with), for taking the old pages over moved.
-    let mut floats: Vec<usize> = rec.floats.iter().filter(|(_, v)| v.is_some()).map(|((b, _), _)| *b).collect();
+    let mut floats: Vec<usize> = rec
+        .floats
+        .iter()
+        .filter(|(_, v)| v.is_some())
+        .map(|((b, _), _)| *b)
+        .collect();
     floats.extend(rec.early.values().flatten().map(|(b, ..)| *b));
     floats.sort_unstable();
     floats.dedup();
-    let early: EarlyFloats =
-        rec.early.iter().map(|(page, v)| (*page, v.iter().map(|(b, oi, a)| (edit.moved(*b), *oi, a.clone())).collect())).collect();
+    let early: EarlyFloats = rec
+        .early
+        .iter()
+        .map(|(page, v)| {
+            (
+                *page,
+                v.iter()
+                    .map(|(b, oi, a)| (edit.moved(*b), *oi, a.clone()))
+                    .collect(),
+            )
+        })
+        .collect();
     // The pages before the mark's stay; the one it was filling comes back as it was then.
     let mut pages = std::mem::take(&mut prev.pages);
     let tail = pages.split_off(from);
     let index = std::mem::take(&mut prev.index);
-    let mut redo = Redo { rec, base: k, tail, index, edit, parts, k, from, first, old_len, early, floats };
+    let mut redo = Redo {
+        rec,
+        base: k,
+        tail,
+        index,
+        edit,
+        parts,
+        k,
+        from,
+        first,
+        old_len,
+        early,
+        floats,
+    };
     // A section break that went or came may number the notes again, by sections that restart them: laid out whole then. The
     // numbers found, equal, are taken as the layout's (their sections are numbered as now).
     if redo.edit.section.is_some() {
@@ -2186,7 +2939,13 @@ fn redo_edit(
     }
     let (rec, m) = (&redo.rec, &redo.rec.marks[k]);
 
-    let mut ctx = new_ctx(doc, cache, opts, (&rec.note_pages, &rec.totals), (Some(rec.notes.clone()), ids.clone()));
+    let mut ctx = new_ctx(
+        doc,
+        cache,
+        opts,
+        (&rec.note_pages, &rec.totals),
+        (Some(rec.notes.clone()), ids.clone()),
+    );
     let hf = Arc::clone(&ctx.hf);
     let sections = &hf.sections;
     ctx.mirror = doc.settings.mirror_margins;
@@ -2198,9 +2957,17 @@ fn redo_edit(
     let mut endnotes = endnote_queue(&ctx);
     endnotes.drain(..m.walk.endnotes.min(endnotes.len()));
     let turned = turned_sections(&mut ctx, sections, false);
-    let env = Env { hf: &hf, turned: &turned, sect_ref, mode: Mode::of(opts.view), outline: &None, totals: &rec.totals };
+    let env = Env {
+        hf: &hf,
+        turned: &turned,
+        sect_ref,
+        mode: Mode::of(opts.view),
+        outline: &None,
+        totals: &rec.totals,
+    };
     pb.pages = pages;
-    pb.pages.extend(m.page.clone());
+    pb.pages
+        .extend(redo.edit.dressed(&ids, m.page.as_ref(), m.id));
     pb.behind = vec![0; pb.pages.len()];
     if let Some(b) = pb.behind.last_mut() {
         *b = m.behind;
@@ -2217,13 +2984,29 @@ fn redo_edit(
     // totals it ends with are laid out again as here ([`redo_totals`]), which totals outside the body cannot be.
     // engine-repaginate-2: old pages moved by whole pages are taken over too ([`Shift`]), so the walk usually comes back to
     // them a page or two after the edit, and the rest in slices does when it reaches them.
-    let pausable = !doc.settings.mirror_margins && !sections.iter().any(|(_, s)| s.text_direction.is_turned()) && !totals_outside_body(doc);
+    let pausable = !doc.settings.mirror_margins
+        && !sections.iter().any(|(_, s)| s.text_direction.is_turned())
+        && !totals_outside_body(doc);
     // A count of pages rather than a time, so a busy machine pauses where a quiet one does ([`edit_stop`]).
-    track.stop = view.filter(|_| pausable).map(|v| edit_stop(ctx.cache, v, from));
+    track.stop = view
+        .filter(|_| pausable)
+        .map(|v| edit_stop(ctx.cache, v, from));
     let n0 = pb.pages.len();
-    let block = walk_sections(&mut ctx, &mut pb, &env, &mut endnotes, (m.si, first, (!m.start).then_some(m)), &mut track);
+    let block = walk_sections(
+        &mut ctx,
+        &mut pb,
+        &env,
+        &mut endnotes,
+        (m.si, first, (!m.start).then_some(m)),
+        &mut track,
+    );
     ctx.cache.pages_laid += pb.pages.len().saturating_sub(n0.saturating_sub(1)) as u64;
-    let Track { marks: new_marks, splice, stopped, .. } = track;
+    let Track {
+        marks: new_marks,
+        splice,
+        stopped,
+        ..
+    } = track;
     if stopped && splice.is_none() {
         // The pass's pages before the edit are this layout's (redo_edit's walk counts nothing behind their text).
         let mut behind = redo.rec.behind.get(..from).unwrap_or_default().to_vec();
@@ -2236,32 +3019,84 @@ fn redo_edit(
         redo.base = 0;
         marks.extend(new_marks);
         let rec = &redo.rec;
-        let mut floats: HashMap<_, _> = rec.floats.iter().filter(|((b, _), _)| *b < first).map(|(k, v)| (*k, v.clone())).collect();
+        let mut floats: HashMap<_, _> = rec
+            .floats
+            .iter()
+            .filter(|((b, _), _)| *b < first)
+            .map(|(k, v)| (*k, v.clone()))
+            .collect();
         floats.extend(std::mem::take(&mut ctx.floats_above));
         let notes = (ctx.fields.notes.clone(), ctx.notes_hash);
         let (env, boxes) = (ctx.cache.env, ctx.boxes.total());
         // The pages before the edit are lent to those shown rather than copied ([`progress::Progress`]'s `lent`).
         let shown: Vec<Page> = pages[..from].iter_mut().map(std::mem::take).collect();
-        let paused = Paused { env, pages, behind, marks, floats, boxes, notes };
+        let paused = Paused {
+            env,
+            pages,
+            behind,
+            marks,
+            floats,
+            boxes,
+            notes,
+        };
         // The floats placed above their anchors on the pages after the edit were placed for the old pagination: the pass
         // finds them again where they are now, and is done again with them if they moved, from the last mark before the
         // first page they changed ([`rewrap_from`]).
-        let early = redo.early.iter().filter(|(page, _)| **page < from).map(|(p, v)| (*p, v.clone())).collect();
-        let per_page = sections.iter().any(|(_, s)| doc.note_options(s, false).num_restart == ew_doc::section::NoteRestart::EachPage);
+        let early = redo
+            .early
+            .iter()
+            .filter(|(page, _)| **page < from)
+            .map(|(p, v)| (*p, v.clone()))
+            .collect();
+        let per_page = sections.iter().any(|(_, s)| {
+            doc.note_options(s, false).num_restart == ew_doc::section::NoteRestart::EachPage
+        });
         // The parts the edit changed may be text boxes, which the old pass's look did not see.
-        let pagerefs = if redo.parts.is_empty() { rec.pagerefs } else { headers_footers_refer_to_pages(doc) };
-        let inp = PassInputs { note_pages: rec.note_pages.clone(), totals: rec.totals.clone(), may_repeat: false, early, may_rewrap: !rec.settle, ids, stale_from: from, pagerefs };
-        let passes = Passes { inp, totals_passes: MAX_TOTAL_PASSES, rewraps: 0, note_passes: 1, per_page };
+        let pagerefs = if redo.parts.is_empty() {
+            rec.pagerefs
+        } else {
+            headers_footers_refer_to_pages(doc)
+        };
+        let inp = PassInputs {
+            note_pages: rec.note_pages.clone(),
+            totals: rec.totals.clone(),
+            may_repeat: false,
+            early,
+            may_rewrap: !rec.settle,
+            ids,
+            stale_from: from,
+            pagerefs,
+        };
+        let passes = Passes {
+            inp,
+            totals_passes: MAX_TOTAL_PASSES,
+            rewraps: 0,
+            note_passes: 1,
+            per_page,
+        };
         // engine-layout-key: the index goes as it is, its old pages' lines with it: the layout shows only its lines before
         // the edit's page, and those of the pages laid out since come in their own index ([`progress::Overlay`]). Splitting the
         // old pages' lines out took 0.45 ms of an Enter on page 300 of the Word fixture natively, 1.9 ms on page 1.
         let index = std::mem::take(&mut redo.index);
         let changed = from..redo.tail.len() + from;
-        let l = progress::after_edit(doc, cache, opts, (passes, paused, view.unwrap_or_default()), (shown, index), Arc::new(redo));
+        let l = progress::after_edit(
+            doc,
+            cache,
+            opts,
+            (passes, paused, view.unwrap_or_default()),
+            (shown, index),
+            Arc::new(redo),
+        );
         return Some((l, changed, None, None));
     }
     let laid = match (splice, block) {
-        (Some((_, inside, shift)), _) => take_old_pages((pb.pages, pb.behind), std::mem::take(&mut redo.tail), (from, inside), &redo.rec.behind, shift)?,
+        (Some((_, inside, shift)), _) => take_old_pages(
+            (pb.pages, pb.behind),
+            std::mem::take(&mut redo.tail),
+            (from, inside),
+            &redo.rec.behind,
+            shift,
+        )?,
         (None, Some(block)) => {
             if pb.pages.is_empty() {
                 pb.new_page(0, sect_ref.margin_top);
@@ -2269,7 +3104,12 @@ fn redo_edit(
             let rest: Vec<u32> = endnotes.into_iter().map(|(id, _)| id).collect();
             place_endnotes(&mut ctx, &mut pb, rest, block);
             let (pages, behind) = finish_pages(pb, doc, sections, false, from);
-            Laid { to: pages.len(), replaced: std::mem::take(&mut redo.tail), pages, behind }
+            Laid {
+                to: pages.len(),
+                replaced: std::mem::take(&mut redo.tail),
+                pages,
+                behind,
+            }
         }
         (None, None) => return None,
     };
@@ -2288,7 +3128,19 @@ pub(crate) fn finish_redo(
     mut laid: Laid,
     (head, new_marks, splice): (Option<Vec<Mark>>, Vec<Mark>, Option<(usize, bool, Shift)>),
 ) -> Option<(DocLayout, Range<usize>, Option<Totals>, Taken)> {
-    let Redo { mut rec, base, mut index, edit, parts, k, from, first, old_len, early, .. } = redo;
+    let Redo {
+        mut rec,
+        base,
+        mut index,
+        edit,
+        parts,
+        k,
+        from,
+        first,
+        old_len,
+        early,
+        ..
+    } = redo;
     // The old mark where the old pages take over, in the old pass's list.
     let splice = splice.map(|(i, inside, shift)| (base + i, inside, shift));
     let hf = Arc::clone(&ctx.hf);
@@ -2301,9 +3153,19 @@ pub(crate) fn finish_redo(
     ctx.grid = para::Grid::default();
 
     // The blocks laid out again: from the mark's to the splice's (old numbers), or to the end.
-    let relaid = first..splice.and_then(|(i, ..)| edit.was(&ids, rec.marks[i].id)).unwrap_or(usize::MAX);
-    let (floats, found, uses_totals, stale) = same_findings(ctx, &rec, &laid, (from, old_len), (&relaid, &edit, shift))?;
-    let (hf_range, bookmarks) = redo_headers(ctx, &rec, &mut laid, (from, &found), (&relaid, &edit, splice.is_some(), shift));
+    let relaid = first
+        ..splice
+            .and_then(|(i, ..)| edit.was(&ids, rec.marks[i].id))
+            .unwrap_or(usize::MAX);
+    let (floats, found, uses_totals, stale) =
+        same_findings(ctx, &rec, &laid, (from, old_len), (&relaid, &edit, shift))?;
+    let (hf_range, bookmarks) = redo_headers(
+        ctx,
+        &rec,
+        &mut laid,
+        (from, &found),
+        (&relaid, &edit, splice.is_some(), shift),
+    );
 
     let changed = drawn_again(&laid, (from, old_len), hf_range, shift);
 
@@ -2319,26 +3181,35 @@ pub(crate) fn finish_redo(
         Some(((ids.block(m.id)?, m.start), shift))
     });
     // The marks: the old ones before the edit, the new ones (ending with the one where the old pages took over, whose page
-    // is the new one), and the old ones after it, moved as their pages moved.
-    let after = splice.map(|(i, ..)| rec.marks.split_off(i + 1)).unwrap_or_default();
+    // is the new one), and the old ones after it, moved as their pages moved. They move before they take the walk's page, whose
+    // number is the new one already.
+    let mut after: Vec<Mark> = splice
+        .map(|(i, ..)| rec.marks.split_off(i))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|m| m.shifted(shift))
+        .collect();
+    if splice.is_some_and(|(_, inside, _)| inside) {
+        graft_page(&mut after, &new_marks);
+    }
     let mut marks = head.unwrap_or_else(|| {
         let mut m = std::mem::take(&mut rec.marks);
         m.truncate(k);
         m
     });
     marks.extend(new_marks);
-    if shift.is_none() {
-        marks.extend(after);
-    } else {
-        marks.extend(after.into_iter().map(|m| m.shifted(shift)));
-    }
+    // The old mark where the old pages took over is the walk's last.
+    marks.extend(after.into_iter().skip(1));
     // The floats pages start with: those of the old pages taken over are on their pages moved.
-    let early = early.into_iter().map(|(p, v)| (if p >= kept { shift.page(p) } else { p }, v)).collect();
-    // The document as laid out: the old one's other fields are equal to the new one's, or (the revision records) one list
-    // begins the other.
+    let early = early
+        .into_iter()
+        .map(|(p, v)| (if p >= kept { shift.page(p) } else { p }, v))
+        .collect();
+    // The document as laid out: the old one's other fields are equal to the new one's, or (the revision records) the two agree
+    // on every key they share.
     let mut kept_doc = rec.doc;
     kept_doc.body = doc.body.clone();
-    if kept_doc.revisions.len() != doc.revisions.len() {
+    if kept_doc.revisions != doc.revisions {
         kept_doc.revisions = doc.revisions.clone();
     }
     for id in parts {
@@ -2348,23 +3219,53 @@ pub(crate) fn finish_redo(
     }
     let behind = laid.behind;
     let edits = ids.edits();
-    let resume = Resume { doc: kept_doc, opts: opts.clone(), early, floats, marks, behind, found, uses_totals, bookmarks, edits, ..rec };
+    let resume = Resume {
+        doc: kept_doc,
+        opts: opts.clone(),
+        early,
+        floats,
+        marks,
+        behind,
+        found,
+        uses_totals,
+        bookmarks,
+        edits,
+        ..rec
+    };
     let text_boxes = resume.text_boxes;
-    let lay = DocLayout { pages: laid.pages, index, ids, ms: 0.0, text_boxes, resume: Some(Arc::new(resume)), progress: None, later: None };
+    let lay = DocLayout {
+        pages: laid.pages,
+        index,
+        ids,
+        ms: 0.0,
+        text_boxes,
+        resume: Some(Arc::new(resume)),
+        progress: None,
+        later: None,
+    };
     Some((lay, changed, stale, taken))
 }
 
 // The pages that draw differently from the old ones: those laid out again (`from..laid.to`) and those whose headers
 /// were (`headers`), less the pages at either end that came out as they were (the page after a paragraph is laid out
 /// again until the old pages take over, and usually comes out the same).
-fn drawn_again(laid: &Laid, (from, old_len): (usize, usize), headers: Range<usize>, shift: Shift) -> Range<usize> {
+fn drawn_again(
+    laid: &Laid,
+    (from, old_len): (usize, usize),
+    headers: Range<usize>,
+    shift: Shift,
+) -> Range<usize> {
     // Moved, every later page holds what another page held.
     if !shift.is_none() {
         return union(headers, from..laid.pages.len().max(old_len));
     }
     let mut r = from..laid.to;
     if laid.replaced.len() == r.len() {
-        let same = |i: usize| laid.replaced.get(i - from).is_some_and(|old| same_page(&laid.pages[i], old));
+        let same = |i: usize| {
+            laid.replaced
+                .get(i - from)
+                .is_some_and(|old| same_page(&laid.pages[i], old))
+        };
         while !r.is_empty() && same(r.end - 1) {
             r.end -= 1;
         }
@@ -2396,42 +3297,176 @@ pub(crate) fn same_items(a: &[Placed], b: &[Placed]) -> bool {
     a.len() == b.len()
         && a.iter().zip(b).all(|(x, y)| match (x, y) {
             (
-                Placed::Lines { story, path, para, l0, l1, x, y, turn },
-                Placed::Lines { story: s2, path: p2, para: q, l0: m0, l1: m1, x: x2, y: y2, turn: t2 },
-            ) => Arc::ptr_eq(para, q) && (story, path, l0, l1, x, y, turn) == (s2, p2, m0, m1, x2, y2, t2),
-            (Placed::Clip { rect, spin, items }, Placed::Clip { rect: r2, spin: s2, items: i2 }) => (rect, spin) == (r2, s2) && same_items(items, i2),
+                Placed::Lines {
+                    story,
+                    path,
+                    para,
+                    l0,
+                    l1,
+                    x,
+                    y,
+                    turn,
+                },
+                Placed::Lines {
+                    story: s2,
+                    path: p2,
+                    para: q,
+                    l0: m0,
+                    l1: m1,
+                    x: x2,
+                    y: y2,
+                    turn: t2,
+                },
+            ) => {
+                Arc::ptr_eq(para, q)
+                    && (story, path, l0, l1, x, y, turn) == (s2, p2, m0, m1, x2, y2, t2)
+            }
+            (
+                Placed::Clip { rect, spin, items },
+                Placed::Clip {
+                    rect: r2,
+                    spin: s2,
+                    items: i2,
+                },
+            ) => (rect, spin) == (r2, s2) && same_items(items, i2),
             // Charts and freeforms by pointer: they come from the document's own Arc, which an unchanged object keeps.
             (
-                Placed::Graphic { rect, graphic, story, path, off, spin },
-                Placed::Graphic { rect: r2, graphic: g2, story: s2, path: p2, off: o2, spin: n2 },
+                Placed::Graphic {
+                    rect,
+                    graphic,
+                    story,
+                    path,
+                    off,
+                    spin,
+                },
+                Placed::Graphic {
+                    rect: r2,
+                    graphic: g2,
+                    story: s2,
+                    path: p2,
+                    off: o2,
+                    spin: n2,
+                },
             ) => Arc::ptr_eq(graphic, g2) && (rect, story, path, off, spin) == (r2, s2, p2, o2, n2),
             (
-                Placed::Shape { rect, kind, fill, stroke, stroke_width, freeform, effects, spin, extra, object, alt },
-                Placed::Shape { rect: r2, kind: k2, fill: f2, stroke: s2, stroke_width: w2, freeform: ff2, effects: e2, spin: n2, extra: x2, object: o2, alt: a2 },
+                Placed::Shape {
+                    rect,
+                    shape,
+                    opacity,
+                    text_box,
+                    spin,
+                    object,
+                    alt,
+                },
+                Placed::Shape {
+                    rect: r2,
+                    shape: s2,
+                    opacity: a2,
+                    text_box: t2,
+                    spin: n2,
+                    object: o2,
+                    alt: l2,
+                },
             ) => {
-                freeform.as_ref().map(Arc::as_ptr) == ff2.as_ref().map(Arc::as_ptr)
-                    && (rect, kind, fill, stroke, stroke_width, effects, spin, extra, object, alt) == (r2, k2, f2, s2, w2, e2, n2, x2, o2, a2)
-            }
-            (Placed::Fill { rect, color }, Placed::Fill { rect: r2, color: c2 }) => (rect, color) == (r2, c2),
-            (Placed::Rule { x0, y0, x1, y1, border }, Placed::Rule { x0: a0, y0: b0, x1: a1, y1: b1, border: d2 }) => {
-                (x0, y0, x1, y1, border) == (a0, b0, a1, b1, d2)
+                (Arc::ptr_eq(shape, s2) || shape == s2)
+                    && (rect, opacity, text_box, spin, object, alt) == (r2, a2, t2, n2, o2, l2)
             }
             (
-                Placed::Image { rect, media, crop, story, path, off, spin, shape },
-                Placed::Image { rect: r2, media: m2, crop: c2, story: s2, path: p2, off: o2, spin: n2, shape: h2 },
+                Placed::Fill { rect, color },
+                Placed::Fill {
+                    rect: r2,
+                    color: c2,
+                },
+            ) => (rect, color) == (r2, c2),
+            (
+                Placed::Rule {
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    border,
+                },
+                Placed::Rule {
+                    x0: a0,
+                    y0: b0,
+                    x1: a1,
+                    y1: b1,
+                    border: d2,
+                },
+            ) => (x0, y0, x1, y1, border) == (a0, b0, a1, b1, d2),
+            (
+                Placed::Image {
+                    rect,
+                    media,
+                    crop,
+                    story,
+                    path,
+                    off,
+                    spin,
+                    shape,
+                },
+                Placed::Image {
+                    rect: r2,
+                    media: m2,
+                    crop: c2,
+                    story: s2,
+                    path: p2,
+                    off: o2,
+                    spin: n2,
+                    shape: h2,
+                },
             ) => {
                 // The crop shape by pointer, as freeforms: it comes from the document's own Arc.
                 shape.as_ref().map(Arc::as_ptr) == h2.as_ref().map(Arc::as_ptr)
                     && (rect, media, crop, story, path, off, spin) == (r2, m2, c2, s2, p2, o2, n2)
             }
             (
-                Placed::Cell { rect, covered, table, row, cell, story, clip },
-                Placed::Cell { rect: r2, covered: v2, table: t2, row: w2, cell: c2, story: s2, clip: k2 },
+                Placed::Cell {
+                    rect,
+                    covered,
+                    table,
+                    row,
+                    cell,
+                    story,
+                    clip,
+                },
+                Placed::Cell {
+                    rect: r2,
+                    covered: v2,
+                    table: t2,
+                    row: w2,
+                    cell: c2,
+                    story: s2,
+                    clip: k2,
+                },
             ) => (rect, covered, table, row, cell, story, clip) == (r2, v2, t2, w2, c2, s2, k2),
             (
-                Placed::Object { rect, spin, story, path, off, text_box, wrap, origin, layer },
-                Placed::Object { rect: r2, spin: n2, story: s2, path: p2, off: o2, text_box: t2, wrap: w2, origin: g2, layer: l2 },
-            ) => (rect, spin, story, path, off, text_box, wrap, origin, layer) == (r2, n2, s2, p2, o2, t2, w2, g2, l2),
+                Placed::Object {
+                    rect,
+                    spin,
+                    story,
+                    path,
+                    off,
+                    text_box,
+                    wrap,
+                    origin,
+                    layer,
+                },
+                Placed::Object {
+                    rect: r2,
+                    spin: n2,
+                    story: s2,
+                    path: p2,
+                    off: o2,
+                    text_box: t2,
+                    wrap: w2,
+                    origin: g2,
+                    layer: l2,
+                },
+            ) => {
+                (rect, spin, story, path, off, text_box, wrap, origin, layer)
+                    == (r2, n2, s2, p2, o2, t2, w2, g2, l2)
+            }
             // Different kinds of item (a new kind without an arm here counts as drawn again, which is safe).
             _ => false,
         })
@@ -2440,29 +3475,79 @@ pub(crate) fn same_items(a: &[Placed], b: &[Placed]) -> bool {
 /// The mark a layout after `edit` starts from: the last one before what the edit can reach, outside a section balancing
 /// its last page. The paragraph before the first changed block reads its properties (spacing, borders, list label); one
 /// kept with the next measures its lines too, and so do those before it in a chain kept together.
-pub(crate) fn resume_mark(marks: &[Mark], ids: &BlockIds, (was, doc): (&Document, &Document), edit: &Edit) -> Option<usize> {
-    let same_props = match (was.body.get(edit.start).map(|b| &**b), doc.body.get(edit.start).map(|b| &**b)) {
+pub(crate) fn resume_mark(
+    marks: &[Mark],
+    ids: &BlockIds,
+    (was, doc): (&Document, &Document),
+    edit: &Edit,
+) -> Option<usize> {
+    let same_props = match (
+        was.body.get(edit.start).map(|b| &**b),
+        doc.body.get(edit.start).map(|b| &**b),
+    ) {
         (Some(Block::Para(p)), Some(Block::Para(q))) => p.props == q.props,
         _ => false,
     };
-    let mut reach = if same_props { edit.start } else { edit.start.saturating_sub(1) };
+    let mut reach = if same_props {
+        edit.start
+    } else {
+        edit.start.saturating_sub(1)
+    };
     for _ in 0..KEEP_REACH {
-        match reach.checked_sub(1).and_then(|i| doc.body.get(i)).map(|b| &**b) {
+        match reach
+            .checked_sub(1)
+            .and_then(|i| doc.body.get(i))
+            .map(|b| &**b)
+        {
             Some(Block::Para(p)) if doc.styles.resolve_para(&p.props).keep_next => reach -= 1,
             Some(Block::Table(_) | Block::Container(_)) => reach -= 1,
             _ => break,
         }
     }
-    let mut k = marks.partition_point(|m| edit.was(ids, m.id).is_some_and(|b| b <= reach)).checked_sub(1)?;
+    let mut k = marks
+        .partition_point(|m| edit.was(ids, m.id).is_some_and(|b| b <= reach))
+        .checked_sub(1)?;
     // A section break that went or came: from the top of the section the edit is in, or before (a mark at its first block
     // inside it holds the page as the section's old properties made it).
     if let Some(first) = edit.section {
-        k = k.min(marks.partition_point(|m| edit.was(ids, m.id).is_some_and(|b| b < first || (b == first && m.start))).checked_sub(1)?);
+        k = k.min(
+            marks
+                .partition_point(|m| {
+                    edit.was(ids, m.id)
+                        .is_some_and(|b| b < first || (b == first && m.start))
+                })
+                .checked_sub(1)?,
+        );
     }
     while marks[k].balance && !marks[k].start {
         k = k.checked_sub(1)?;
     }
     Some(k)
+}
+
+/// The old marks from the one where the walk took the old pages over inside the page being filled (`after`, that one first)
+/// to the walk's own (`walk`, the last recorded there): the old marks after it on that page kept the page as the old pass
+/// filled it, with the old pass's items before that point, which the walk laid out differently (other blocks, after an
+/// edit or a move above). They keep the walk's page with their own items after that point, as the page taken over is made
+/// ([`take_old_pages`]). Kept as they were, a walk going on from one of them later began the page with blocks that had
+/// moved or gone.
+fn graft_page(after: &mut [Mark], walk: &[Mark]) {
+    let (Some((at, rest)), Some(Some(new))) =
+        (after.split_first_mut(), walk.last().map(|m| &m.page))
+    else {
+        return;
+    };
+    let (k, t) = (new.items.len(), new.float_tables.len());
+    for m in rest.iter_mut().take_while(|m| m.pages == at.pages) {
+        let Some(old) = m.page.take() else {
+            continue;
+        };
+        let mut page = new.clone();
+        page.items.extend(old.items.into_iter().skip(k));
+        page.float_tables
+            .extend(old.float_tables.into_iter().skip(t));
+        m.page = Some(page);
+    }
 }
 
 /// The pages after laying out again: all of them, those laid out again (`from..to`), the old ones they replaced, and how
@@ -2497,24 +3582,47 @@ pub(crate) fn take_old_pages(
         p.number = shift.renumber(p.number);
     }
     let to = if inside {
-        let (Some(page), Some(was)) = (pages.last_mut(), old.last()) else { return None };
+        let (Some(page), Some(was)) = (pages.last_mut(), old.last()) else {
+            return None;
+        };
         let (k, t) = (page.items.len(), page.float_tables.len());
-        page.items.extend(was.items.get(k..).unwrap_or_default().iter().cloned());
-        page.float_tables.extend(was.float_tables.get(t..).unwrap_or_default().iter().cloned());
+        page.items
+            .extend(was.items.get(k..).unwrap_or_default().iter().cloned());
+        page.float_tables.extend(
+            was.float_tables
+                .get(t..)
+                .unwrap_or_default()
+                .iter()
+                .cloned(),
+        );
         cur + 1
     } else {
         pages.truncate(cur);
         cur
     };
     now_behind.truncate(to);
-    now_behind.extend(behind.get(to.checked_add_signed(-shift.pages)?..).unwrap_or_default());
+    now_behind.extend(
+        behind
+            .get(to.checked_add_signed(-shift.pages)?..)
+            .unwrap_or_default(),
+    );
     pages.extend(kept);
-    Some(Laid { pages, to, replaced: old, behind: now_behind })
+    Some(Laid {
+        pages,
+        to,
+        replaced: old,
+        behind: now_behind,
+    })
 }
 
 /// The floats of a whole layout, its page totals, whether the body shows them, and the totals found when they differ from
 /// those the body was laid out with (the body's total fields show old totals: [`redo`] lays them out again).
-type Findings = (HashMap<(usize, usize), Option<(usize, WrapArea)>>, Totals, bool, Option<Totals>);
+type Findings = (
+    HashMap<(usize, usize), Option<(usize, WrapArea)>>,
+    Totals,
+    bool,
+    Option<Totals>,
+);
 
 /// What the old pass found that a layout pass would be done again for, found the same in the blocks laid out again
 /// (`relaid`, old numbers): the floats placed above their anchors (or the passes before it would have gone otherwise) and
@@ -2529,28 +3637,47 @@ fn same_findings(
 ) -> Option<Findings> {
     let (doc, hf) = (ctx.doc, Arc::clone(&ctx.hf));
     let sections = &hf.sections;
-    let was = rec.floats.iter().filter(|((b, _), _)| relaid.contains(b)).map(|(&(b, oi), v)| ((edit.moved(b), oi), v));
+    let was = rec
+        .floats
+        .iter()
+        .filter(|((b, _), _)| relaid.contains(b))
+        .map(|(&(b, oi), v)| ((edit.moved(b), oi), v));
     if found_floats(ctx.floats_above.iter().map(|(k, v)| (*k, v))) != found_floats(was) {
         return None;
     }
     let mut floats = std::mem::take(&mut ctx.floats_above);
     // Those of the old pages taken over are on their pages moved.
-    let moved = |b: usize, v: &Option<(usize, WrapArea)>| v.clone().map(|(p, a)| (if b >= relaid.end { shift.page(p) } else { p }, a));
-    floats.extend(rec.floats.iter().filter(|((b, _), _)| !relaid.contains(b)).map(|(&(b, oi), v)| ((edit.moved(b), oi), moved(b, v))));
+    let moved = |b: usize, v: &Option<(usize, WrapArea)>| {
+        v.clone()
+            .map(|(p, a)| (if b >= relaid.end { shift.page(p) } else { p }, a))
+    };
+    floats.extend(
+        rec.floats
+            .iter()
+            .filter(|((b, _), _)| !relaid.contains(b))
+            .map(|(&(b, oi), v)| ((edit.moved(b), oi), moved(b, v))),
+    );
     let new = &laid.pages[from..laid.to];
-    let per_page = sections.iter().any(|(_, s)| doc.note_options(s, false).num_restart == ew_doc::section::NoteRestart::EachPage);
+    let per_page = sections.iter().any(|(_, s)| {
+        doc.note_options(s, false).num_restart == ew_doc::section::NoteRestart::EachPage
+    });
     if per_page && footnote_pages(doc, new) != footnote_pages(&rec.doc, &laid.replaced) {
         return None;
     }
     // The totals are the same when the pages laid out again hold each section's text as the old ones did.
     let (now, was) = (|id| ctx.ids.block(id), |id| edit.was(&ctx.ids, id));
-    let (counted, replaced) = (Totals::count(new, sections, &now), Totals::count(&laid.replaced, &rec.doc.sections(), &was));
+    let (counted, replaced) = (
+        Totals::count(new, sections, &now),
+        Totals::count(&laid.replaced, &rec.doc.sections(), &was),
+    );
     let found = if laid.pages.len() == old_len && counted == replaced {
         rec.found.clone()
     } else {
         // The pages taken over hold each section's text as they did (engine-repaginate-2: counting every page again held a
         // page count change on the Word fixture for 3 ms).
-        rec.found.moved((&replaced, &counted), laid.pages.len()).unwrap_or_else(|| Totals::of(&laid.pages, sections))
+        rec.found
+            .moved((&replaced, &counted), laid.pages.len())
+            .unwrap_or_else(|| Totals::of(&laid.pages, sections))
     };
     let uses_totals = rec.uses_totals || ctx.uses_totals;
     let stale = (uses_totals && found != rec.totals).then(|| found.clone());
@@ -2582,11 +3709,19 @@ fn redo_headers(
     if rec.pagerefs {
         // Bookmarks move only with the pages laid out again, and only those starting in the blocks laid out again.
         let marked = |blocks: Option<&[Arc<Block>]>| {
-            let starts = |p: &Paragraph| p.objects.iter().any(|o| matches!(o, InlineObject::BookmarkStart { .. }));
-            blocks.unwrap_or_default().iter().any(|b| any_para(b, &mut |p| starts(p)))
+            let starts = |p: &Paragraph| {
+                p.objects
+                    .iter()
+                    .any(|o| matches!(o, InlineObject::BookmarkStart { .. }))
+            };
+            blocks
+                .unwrap_or_default()
+                .iter()
+                .any(|b| any_para(b, &mut |p| starts(p)))
         };
         let (old, new) = (&rec.doc.body, &doc.body);
-        let moved = marked(old.get(relaid.start..relaid.end.min(old.len()))) || marked(new.get(relaid.start..edit.moved(relaid.end).min(new.len())));
+        let moved = marked(old.get(relaid.start..relaid.end.min(old.len())))
+            || marked(new.get(relaid.start..edit.moved(relaid.end).min(new.len())));
         if !spliced || moved || !shift.is_none() {
             let marks = Arc::new(bookmark_pages(doc, &laid.pages, sections));
             bookmarks = (marks.clone(), marks_key(&marks));
@@ -2604,24 +3739,42 @@ fn redo_headers(
     let mut paged = |id: Option<u32>| {
         id.is_some_and(|id| {
             *shows.entry(id).or_insert_with(|| {
-                let part = |id: &u32| doc.parts.get(id).is_some_and(|p| p.blocks.iter().any(|b| any_para(b, &mut |q| has_page_fields(q))));
+                let part = |id: &u32| {
+                    doc.parts.get(id).is_some_and(|p| {
+                        p.blocks
+                            .iter()
+                            .any(|b| any_para(b, &mut |q| has_page_fields(q)))
+                    })
+                };
                 // A picture aligned to the inside or outside margin moves with an odd number of pages too.
                 part(&id)
                     || doc.parts.get(&id).is_some_and(|p| {
-                        p.blocks.iter().any(|b| any_para(b, &mut |q| q.objects.iter().any(|o| o.text_boxes().iter().any(part))))
-                            || (shift.number % 2 != 0 && p.blocks.iter().any(|b| sides_matter(doc, b)))
+                        p.blocks.iter().any(|b| {
+                            any_para(b, &mut |q| {
+                                q.objects.iter().any(|o| o.text_boxes().iter().any(part))
+                            })
+                        }) || (shift.number % 2 != 0
+                            && p.blocks.iter().any(|b| sides_matter(doc, b)))
                     })
             })
         })
     };
-    let mut redo: Vec<bool> = laid.pages[range.clone()].iter().map(|p| rec.styleref || paged(p.header_story) || paged(p.footer_story)).collect();
+    let mut redo: Vec<bool> = laid.pages[range.clone()]
+        .iter()
+        .map(|p| rec.styleref || paged(p.header_story) || paged(p.footer_story))
+        .collect();
     for i in from.max(range.start)..laid.to.min(range.end) {
         redo[i - range.start] = true;
     }
-    headers_footers_where(ctx, &mut laid.pages, range.clone(), sections, found, &|i| redo[i - range.start]);
+    headers_footers_where(ctx, &mut laid.pages, range.clone(), sections, found, &|i| {
+        redo[i - range.start]
+    });
     if ctx.mirror {
         mirror_even_pages(&mut laid.pages[from..laid.to], sections);
-        for i in (range.start..from).chain(laid.to..range.end).filter(|&i| redo[i - range.start]) {
+        for i in (range.start..from)
+            .chain(laid.to..range.end)
+            .filter(|&i| redo[i - range.start])
+        {
             mirror_header_footer(&mut laid.pages[i], sections);
         }
     }
@@ -2630,7 +3783,12 @@ fn redo_headers(
 
 /// Mirrored margins: the header and footer of an even page whose text is mirrored already ([`mirror_even_pages`]).
 fn mirror_header_footer(page: &mut Page, sections: &[(usize, &SectionProps)]) {
-    let Some((_, s)) = sections.get(page.section).filter(|_| page.number.is_multiple_of(2)) else { return };
+    let Some((_, s)) = sections
+        .get(page.section)
+        .filter(|_| page.number.is_multiple_of(2))
+    else {
+        return;
+    };
     let dx = s.margin_right - s.margin_left - s.gutter;
     if dx.abs() < 0.001 || !dx.is_finite() {
         return;

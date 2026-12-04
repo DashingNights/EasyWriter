@@ -4,12 +4,25 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use vello_cpu::kurbo::{self, Shape};
 use ew_doc::props::Rgb;
+use vello_cpu::kurbo::{self, Shape};
 
 use crate::draw::{Blend, Draw, Paint};
 use crate::hit::bounds;
 use crate::{MAX_SIDE, Rendered};
+
+/// The longest side of a surface painted in tiles, in pixels: f32 counts every whole pixel up to it.
+const MAX_TILED_SIDE: u32 = 1 << 24;
+
+/// A surface side `len` points long in whole pixels at `scale` pixels a point, for its tiles.
+pub fn tiled_side(len: f32, scale: f32) -> u32 {
+    let len = if len.is_finite() {
+        len.clamp(0.0, 1e6)
+    } else {
+        0.0
+    };
+    ((len * scale).ceil() as u32).clamp(1, MAX_TILED_SIDE)
+}
 
 /// Items composited as a unit: drawn in order, then faded or blended as one picture, so where they overlap they don't
 /// darken each other.
@@ -25,7 +38,12 @@ pub struct Layer {
 impl Layer {
     /// `items` at full strength.
     pub fn of(items: Vec<Draw>) -> Layer {
-        Layer { items, opacity: 1.0, blend: Blend::Normal, backdrop: false }
+        Layer {
+            items,
+            opacity: 1.0,
+            blend: Blend::Normal,
+            backdrop: false,
+        }
     }
 }
 
@@ -48,8 +66,17 @@ impl PartialEq for DisplayList {
 
 impl DisplayList {
     pub fn new(w: f32, h: f32, paper: Option<Rgb>, layers: Vec<Layer>) -> DisplayList {
-        let boxes = layers.iter().map(|l| l.items.iter().map(bounds).collect()).collect();
-        DisplayList { w, h, paper, layers, boxes }
+        let boxes = layers
+            .iter()
+            .map(|l| l.items.iter().map(bounds).collect())
+            .collect();
+        DisplayList {
+            w,
+            h,
+            paper,
+            layers,
+            boxes,
+        }
     }
 
     pub fn layers(&self) -> &[Layer] {
@@ -59,19 +86,41 @@ impl DisplayList {
     /// The raster size of the whole surface at `scale` pixels a point.
     pub fn pixels(&self, scale: f32) -> (u32, u32) {
         let fin = |v: f32| if v.is_finite() { v.max(0.0) } else { 0.0 };
-        (((fin(self.w) * scale).ceil() as u32).clamp(1, MAX_SIDE), ((fin(self.h).min(1e6) * scale).ceil() as u32).clamp(1, MAX_SIDE))
+        (
+            ((fin(self.w) * scale).ceil() as u32).clamp(1, MAX_SIDE),
+            ((fin(self.h).min(1e6) * scale).ceil() as u32).clamp(1, MAX_SIDE),
+        )
+    }
+
+    /// The size in pixels of the surface's tiles together at `scale` pixels a point: as [`DisplayList::pixels`], but up
+    /// to 2^24 a side, as a tile is painted on its own.
+    pub fn tiled(&self, scale: f32) -> (u32, u32) {
+        (tiled_side(self.w, scale), tiled_side(self.h, scale))
     }
 
     /// Whether any item (backdrop layers too, unless `skip_backdrop`) may paint inside `area` (surface points).
     pub fn meets(&self, area: kurbo::Rect, skip_backdrop: bool) -> bool {
-        self.layers.iter().zip(&self.boxes).filter(|(l, _)| !(skip_backdrop && l.backdrop)).any(|(_, b)| b.iter().flatten().any(|b| b.overlaps(area)))
+        self.layers
+            .iter()
+            .zip(&self.boxes)
+            .filter(|(l, _)| !(skip_backdrop && l.backdrop))
+            .any(|(_, b)| b.iter().flatten().any(|b| b.overlaps(area)))
     }
 
     /// The areas (surface points) that differ from `old`: items that changed, came or went, by the items each list has
     /// in the same order at its start and end. A change of size, paper or layering is the whole surface.
     pub fn damage(&self, old: &DisplayList) -> Vec<kurbo::Rect> {
-        let whole = vec![kurbo::Rect::new(0.0, 0.0, f64::from(self.w.max(old.w)), f64::from(self.h.max(old.h)))];
-        if self.w != old.w || self.h != old.h || self.paper != old.paper || self.layers.len() != old.layers.len() {
+        let whole = vec![kurbo::Rect::new(
+            0.0,
+            0.0,
+            f64::from(self.w.max(old.w)),
+            f64::from(self.h.max(old.h)),
+        )];
+        if self.w != old.w
+            || self.h != old.h
+            || self.paper != old.paper
+            || self.layers.len() != old.layers.len()
+        {
             return whole;
         }
         let mut out = Vec::new();
@@ -81,8 +130,15 @@ impl DisplayList {
             }
             let (x, y) = (&a.items, &b.items);
             let head = x.iter().zip(y).take_while(|(p, q)| p == q).count();
-            let tail = x[head..].iter().rev().zip(y[head..].iter().rev()).take_while(|(p, q)| p == q).count();
-            let changed = self.boxes[li][head..x.len() - tail].iter().chain(&old.boxes[li][head..y.len() - tail]);
+            let tail = x[head..]
+                .iter()
+                .rev()
+                .zip(y[head..].iter().rev())
+                .take_while(|(p, q)| p == q)
+                .count();
+            let changed = self.boxes[li][head..x.len() - tail]
+                .iter()
+                .chain(&old.boxes[li][head..y.len() - tail]);
             if let Some(r) = changed.flatten().copied().reduce(|p, q| p.union(q)) {
                 out.push(r);
             }
@@ -99,7 +155,12 @@ impl DisplayList {
     /// [`MOVE_WINDOW`] items of where the last one ended.
     pub fn moves(&self, old: &DisplayList, scale: f32) -> Vec<(f64, f64, f64)> {
         let mut out = Vec::new();
-        if self.w != old.w || self.h != old.h || self.paper != old.paper || self.layers.len() != old.layers.len() || !(scale > 0.0) {
+        if self.w != old.w
+            || self.h != old.h
+            || self.paper != old.paper
+            || self.layers.len() != old.layers.len()
+            || !(scale > 0.0)
+        {
             return out;
         }
         let s = f64::from(scale);
@@ -112,12 +173,19 @@ impl DisplayList {
             let (mut i, mut j0) = (0, 0);
             while i < x.len() {
                 let near = &y[j0..y.len().min(j0 + MOVE_WINDOW)];
-                let Some((j, rows)) = near.iter().enumerate().find_map(|(k, o)| moved_by(&x[i], o, s).map(|rows| (j0 + k, rows))) else {
+                let Some((j, rows)) = near
+                    .iter()
+                    .enumerate()
+                    .find_map(|(k, o)| moved_by(&x[i], o, s).map(|rows| (j0 + k, rows)))
+                else {
                     i += 1;
                     continue;
                 };
                 let mut n = 1;
-                while i + n < x.len() && j + n < y.len() && moved_by(&x[i + n], &y[j + n], s) == Some(rows) {
+                while i + n < x.len()
+                    && j + n < y.len()
+                    && moved_by(&x[i + n], &y[j + n], s) == Some(rows)
+                {
                     n += 1;
                 }
                 self.clean(old, li, (i..i + n, j..j + n), rows, &mut ink, &mut out);
@@ -139,14 +207,22 @@ impl DisplayList {
             }
             from = from.max(y1);
         }
-        out.push((from, f64::from(old.pixels(scale).1), 0.0));
+        out.push((from, f64::from(old.tiled(scale).1), 0.0));
         out
     }
 
     /// Adds to `out` the parts of the band that `old`'s items `run.1` of layer `li` cover where no other item of `old`, and no
     /// item of this list but `run.0` (those items moved by `rows`), paints: there the old pixels moved by `rows` are the new
     /// ones.
-    fn clean(&self, old: &DisplayList, li: usize, run: (std::ops::Range<usize>, std::ops::Range<usize>), rows: f64, ink: &mut [Ink; 2], out: &mut Vec<(f64, f64, f64)>) {
+    fn clean(
+        &self,
+        old: &DisplayList,
+        li: usize,
+        run: (std::ops::Range<usize>, std::ops::Range<usize>),
+        rows: f64,
+        ink: &mut [Ink; 2],
+        out: &mut Vec<(f64, f64, f64)>,
+    ) {
         let (mut b0, mut b1) = (f64::INFINITY, f64::NEG_INFINITY);
         for k in run.1.clone() {
             if let Some((y0, y1)) = ink[1].get(li, k) {
@@ -158,7 +234,9 @@ impl DisplayList {
             let list = if side == 1 { old } else { self };
             for (lj, l) in list.layers.iter().enumerate() {
                 for k in (0..l.items.len()).filter(|k| lj != li || !skip.contains(k)) {
-                    let Some((y0, y1)) = ink[side].get(lj, k) else { continue };
+                    let Some((y0, y1)) = ink[side].get(lj, k) else {
+                        continue;
+                    };
                     let (c0, c1) = (y0 - d, y1 - d);
                     if c1 <= b0 || c0 >= b1 {
                         continue;
@@ -185,12 +263,91 @@ impl DisplayList {
 
     /// About how many bytes the list holds (the cache's budget counts this).
     pub fn bytes(&self) -> usize {
-        std::mem::size_of::<Self>() + self.layers.iter().map(|l| l.items.iter().map(item_bytes).sum::<usize>() + l.items.len() * 32).sum::<usize>()
+        std::mem::size_of::<Self>()
+            + self
+                .layers
+                .iter()
+                .map(|l| l.items.iter().map(item_bytes).sum::<usize>() + l.items.len() * 32)
+                .sum::<usize>()
     }
 
     /// The whole surface painted at `scale` (a thumbnail, a test).
-    pub fn render(&self, media: &dyn crate::Media, scale: f32, opts: &crate::PaintOptions) -> Rendered {
+    pub fn render(
+        &self,
+        media: &dyn crate::Media,
+        scale: f32,
+        opts: &crate::PaintOptions,
+    ) -> Rendered {
         crate::render_list(self, media, scale, opts)
+    }
+}
+
+impl DisplayList {
+    /// Whether vello_hybrid can paint this list (gpu-paint.md 4.2). A list it cannot paint is drawn by vello_cpu for that
+    /// tile instead. vello_hybrid 0.2.0 panics on mask layers (src/scene.rs 736), destructive blend composes (src/scene.rs
+    /// 838) and pixmap image sources (handled by super-gpu's canvas, which uploads them); the painter makes no masks and
+    /// composes every blend as SrcOver (vector.rs blend_mode), and vello_hybrid takes all sixteen mixes (src/blend.rs 144
+    /// to 161). So today every list is safe, and the exhaustive match below makes a new Blend variant decide.
+    pub fn gpu_safe(&self) -> bool {
+        self.layers
+            .iter()
+            .all(|l| gpu_blend(l.blend) && l.items.iter().all(draw_gpu_safe))
+    }
+}
+
+/// Whether vello_hybrid takes this blend, composed SrcOver. No `_` arm: a new variant must be decided here.
+const fn gpu_blend(b: Blend) -> bool {
+    match b {
+        Blend::Normal
+        | Blend::Multiply
+        | Blend::Screen
+        | Blend::Overlay
+        | Blend::Darken
+        | Blend::Lighten
+        | Blend::ColorDodge
+        | Blend::ColorBurn
+        | Blend::HardLight
+        | Blend::SoftLight
+        | Blend::Difference
+        | Blend::Exclusion
+        | Blend::Hue
+        | Blend::Saturation
+        | Blend::Color
+        | Blend::Luminosity => true,
+    }
+}
+
+/// Every nested item: Figure, Turned, Rotated and Clip items, Group items and the group's own blend, and the items of a
+/// Pattern paint (the `fill` of Shape, Path and Vector). Other variants hold nothing nested.
+fn draw_gpu_safe(d: &Draw) -> bool {
+    match d {
+        Draw::Glyphs { .. }
+        | Draw::Fill { .. }
+        | Draw::Line { .. }
+        | Draw::Image { .. }
+        | Draw::Ink { .. }
+        | Draw::Mark { .. }
+        | Draw::Art { .. }
+        | Draw::MarkText { .. } => true,
+        Draw::Shape { fill, .. } | Draw::Path { fill, .. } => {
+            fill.as_ref().is_none_or(paint_gpu_safe)
+        }
+        Draw::Figure { draws, .. }
+        | Draw::Turned { items: draws, .. }
+        | Draw::Rotated { items: draws, .. }
+        | Draw::Clip { items: draws, .. } => draws.iter().all(draw_gpu_safe),
+        Draw::Vector(v) => v.fill.as_ref().is_none_or(paint_gpu_safe),
+        Draw::Group(g) => gpu_blend(g.blend) && g.items.iter().all(draw_gpu_safe),
+    }
+}
+
+/// Whether vello_hybrid takes this paint: a pattern's own items must be, the rest hold nothing nested.
+fn paint_gpu_safe(p: &Paint) -> bool {
+    match p {
+        Paint::Pattern { items, .. } => items.iter().all(draw_gpu_safe),
+        Paint::Solid(..) | Paint::Linear { .. } | Paint::Radial { .. } | Paint::Image { .. } => {
+            true
+        }
     }
 }
 
@@ -210,27 +367,108 @@ const MOVE_SLACK: f32 = 2.5e-4;
 fn moved_by(a: &Draw, b: &Draw, scale: f64) -> Option<f64> {
     let whole = |dy: f32| {
         let px = f64::from(dy) * scale;
-        ((px - px.round()).abs() + f64::from(MOVE_SLACK) * scale <= 1.0 / 256.0).then_some(px.round())
+        ((px - px.round()).abs() + f64::from(MOVE_SLACK) * scale <= 1.0 / 256.0)
+            .then_some(px.round())
     };
     match (a, b) {
         (
-            Draw::Glyphs { face, size, glyphs, color, alpha, synth_bold, synth_italic, text_bg, x_scale, .. },
-            Draw::Glyphs { face: f, size: s, glyphs: g, color: c, alpha: al, synth_bold: sb, synth_italic: si, text_bg: bg, x_scale: xs, .. },
+            Draw::Glyphs {
+                face,
+                size,
+                glyphs,
+                color,
+                alpha,
+                synth_bold,
+                synth_italic,
+                text_bg,
+                x_scale,
+                ..
+            },
+            Draw::Glyphs {
+                face: f,
+                size: s,
+                glyphs: g,
+                color: c,
+                alpha: al,
+                synth_bold: sb,
+                synth_italic: si,
+                text_bg: bg,
+                x_scale: xs,
+                ..
+            },
         ) => {
             let row = |y: f32| (f64::from(y) * scale).round();
             let rows = row(glyphs.first()?.2) - row(g.first()?.2);
-            let same = (size, glyphs.len(), face, color, alpha, synth_bold, synth_italic, text_bg, x_scale) == (s, g.len(), f, c, al, sb, si, bg, xs);
-            (same && glyphs.iter().zip(g).all(|(p, q)| p.0 == q.0 && p.1 == q.1 && row(p.2) - row(q.2) == rows)).then_some(rows)
-        }
-        (Draw::Fill { rect, color, alpha, text_bg }, Draw::Fill { rect: r, color: c, alpha: al, text_bg: t }) => {
-            if (rect.x, rect.w, rect.h, color, alpha, text_bg) == (r.x, r.w, r.h, c, al, t) { whole(rect.y - r.y) } else { None }
+            let same = (
+                size,
+                glyphs.len(),
+                face,
+                color,
+                alpha,
+                synth_bold,
+                synth_italic,
+                text_bg,
+                x_scale,
+            ) == (s, g.len(), f, c, al, sb, si, bg, xs);
+            (same
+                && glyphs
+                    .iter()
+                    .zip(g)
+                    .all(|(p, q)| p.0 == q.0 && p.1 == q.1 && row(p.2) - row(q.2) == rows))
+            .then_some(rows)
         }
         (
-            Draw::Line { x0, y0, x1, y1, width, color, stroke, alpha, text_bg },
-            Draw::Line { x0: a0, y0: b0, x1: a1, y1: b1, width: w, color: c, stroke: s, alpha: al, text_bg: t },
+            Draw::Fill {
+                rect,
+                color,
+                alpha,
+                text_bg,
+            },
+            Draw::Fill {
+                rect: r,
+                color: c,
+                alpha: al,
+                text_bg: t,
+            },
+        ) => {
+            if (rect.x, rect.w, rect.h, color, alpha, text_bg) == (r.x, r.w, r.h, c, al, t) {
+                whole(rect.y - r.y)
+            } else {
+                None
+            }
+        }
+        (
+            Draw::Line {
+                x0,
+                y0,
+                x1,
+                y1,
+                width,
+                color,
+                stroke,
+                alpha,
+                text_bg,
+            },
+            Draw::Line {
+                x0: a0,
+                y0: b0,
+                x1: a1,
+                y1: b1,
+                width: w,
+                color: c,
+                stroke: s,
+                alpha: al,
+                text_bg: t,
+            },
         ) => {
             let dy = y0 - b0;
-            if (y1 - b1 - dy).abs() <= MOVE_SLACK && (x0, x1, width, color, stroke, alpha, text_bg) == (a0, a1, w, c, s, al, t) { whole(dy) } else { None }
+            if (y1 - b1 - dy).abs() <= MOVE_SLACK
+                && (x0, x1, width, color, stroke, alpha, text_bg) == (a0, a1, w, c, s, al, t)
+            {
+                whole(dy)
+            } else {
+                None
+            }
         }
         _ => (a == b).then_some(0.0),
     }
@@ -253,27 +491,51 @@ struct Ink<'a> {
 
 impl<'a> Ink<'a> {
     fn new(list: &'a DisplayList, scale: f64) -> Self {
-        Ink { list, scale, memo: list.layers.iter().map(|l| vec![None; l.items.len()]).collect() }
+        Ink {
+            list,
+            scale,
+            memo: list
+                .layers
+                .iter()
+                .map(|l| vec![None; l.items.len()])
+                .collect(),
+        }
     }
 
     fn get(&mut self, li: usize, k: usize) -> Option<(f64, f64)> {
         let (list, s) = (self.list, self.scale);
         *self.memo[li][k].get_or_insert_with(|| {
             let rows = match &list.layers[li].items[k] {
-                Draw::Glyphs { face, size, glyphs, synth_bold, .. } if !face.has_color_glyphs() => {
+                Draw::Glyphs {
+                    face,
+                    size,
+                    glyphs,
+                    synth_bold,
+                    ..
+                } if !face.has_color_glyphs() => {
                     let (db, size) = (ew_fonts::FontDb::global(), f64::from(*size));
-                    let (unit, fringe) = (size / face.upem.max(1.0) * s, 0.3 + if *synth_bold { 0.015 * size * s } else { 0.0 });
+                    let (unit, fringe) = (
+                        size / face.upem.max(1.0) * s,
+                        0.3 + if *synth_bold { 0.015 * size * s } else { 0.0 },
+                    );
                     GLYPH_SPANS.with_borrow_mut(|spans| {
                         let mut rows: Option<(f64, f64)> = None;
                         for &(gid, _, y) in glyphs {
                             let base = (f64::from(y) * s).round();
                             let span = *spans.entry((face.id(), gid)).or_insert_with(|| {
                                 let o = db.outline(face, gid);
-                                (!o.elements().is_empty()).then(|| o.bounding_box()).map(|b| (b.y0, b.y1))
+                                (!o.elements().is_empty())
+                                    .then(|| o.bounding_box())
+                                    .map(|b| (b.y0, b.y1))
                             });
                             // The bar a run too small to read is drawn as: from 0.45 sizes over the baseline to the baseline.
-                            let (top, end) = span.map_or((base, base), |(y0, y1)| (base + y0 * unit - fringe, base + y1 * unit + fringe));
-                            let (top, end) = (top.min(base - 0.45 * size * s).floor(), end.max(base).ceil());
+                            let (top, end) = span.map_or((base, base), |(y0, y1)| {
+                                (base + y0 * unit - fringe, base + y1 * unit + fringe)
+                            });
+                            let (top, end) = (
+                                top.min(base - 0.45 * size * s).floor(),
+                                end.max(base).ceil(),
+                            );
                             rows = Some(rows.map_or((top, end), |r| (r.0.min(top), r.1.max(end))));
                         }
                         rows
@@ -298,21 +560,44 @@ fn paint_bytes(p: &Paint) -> usize {
 fn item_bytes(d: &Draw) -> usize {
     let own = std::mem::size_of::<Draw>();
     own + match d {
-        Draw::Glyphs { glyphs, text, link, ranges, .. } => glyphs.len() * 12 + text.len() + link.as_ref().map_or(0, String::len) + ranges.len() * 16,
+        Draw::Glyphs {
+            glyphs,
+            text,
+            link,
+            ranges,
+            ..
+        } => {
+            glyphs.len() * 12
+                + text.len()
+                + link.as_ref().map_or(0, String::len)
+                + ranges.len() * 16
+        }
         Draw::Image { media, alt, .. } => media.len() + alt.len(),
         Draw::Shape { dash, fill, .. } => dash.len() * 4 + fill.as_ref().map_or(0, paint_bytes),
         Draw::Ink { pts, .. } => pts.len() * 8,
-        Draw::Path { segs, dash, fill, .. } => segs.len() * 28 + dash.len() * 4 + fill.as_ref().map_or(0, paint_bytes),
+        Draw::Path {
+            segs, dash, fill, ..
+        } => segs.len() * 28 + dash.len() * 4 + fill.as_ref().map_or(0, paint_bytes),
         Draw::Figure { alt, draws, .. } => alt.len() + draws.iter().map(item_bytes).sum::<usize>(),
-        Draw::Turned { items, .. } | Draw::Rotated { items, .. } => items.iter().map(item_bytes).sum(),
-        Draw::Clip { items, path, .. } => path.len() * 28 + items.iter().map(item_bytes).sum::<usize>(),
+        Draw::Turned { items, .. } | Draw::Rotated { items, .. } => {
+            items.iter().map(item_bytes).sum()
+        }
+        Draw::Clip { items, path, .. } => {
+            path.len() * 28 + items.iter().map(item_bytes).sum::<usize>()
+        }
         Draw::Art { path, .. } => path.elements().len() * 56 + 256,
         Draw::MarkText { text, .. } => text.len(),
         Draw::Vector(v) => {
-            v.path.elements().len() * 56 + v.fill.as_ref().map_or(0, paint_bytes) + v.pen.as_ref().map_or(0, |p| paint_bytes(&p.paint) + p.dash.len() * 4)
+            v.path.elements().len() * 56
+                + v.fill.as_ref().map_or(0, paint_bytes)
+                + v.pen
+                    .as_ref()
+                    .map_or(0, |p| paint_bytes(&p.paint) + p.dash.len() * 4)
         }
         Draw::Group(g) => {
-            g.clip.as_ref().map_or(0, |c| c.0.elements().len() * 56) + g.effects.len() * 32 + g.items.iter().map(item_bytes).sum::<usize>()
+            g.clip.as_ref().map_or(0, |c| c.0.elements().len() * 56)
+                + g.effects.len() * 32
+                + g.items.iter().map(item_bytes).sum::<usize>()
         }
         Draw::Fill { .. } | Draw::Line { .. } | Draw::Mark { .. } => 0,
     }
@@ -338,25 +623,41 @@ pub struct ListCache {
 
 impl ListCache {
     pub fn new(cap: usize) -> ListCache {
-        ListCache { cap, bytes: 0, tick: 0, map: HashMap::new() }
+        ListCache {
+            cap,
+            bytes: 0,
+            tick: 0,
+            map: HashMap::new(),
+        }
     }
 
     /// The list for `key`, built with `build` when it is not kept.
-    pub fn get_or_build(&mut self, key: ListKey, build: impl FnOnce() -> DisplayList) -> Arc<DisplayList> {
+    pub fn get_or_build(
+        &mut self,
+        key: ListKey,
+        build: impl FnOnce() -> DisplayList,
+    ) -> Arc<DisplayList> {
         self.tick += 1;
         let tick = self.tick;
         if let Some(e) = self.map.get_mut(&key) {
             e.2 = tick;
             return e.0.clone();
         }
-        let stale: Vec<ListKey> = self.map.keys().filter(|k| k.owner == key.owner && k.surface == key.surface).copied().collect();
+        let stale: Vec<ListKey> = self
+            .map
+            .keys()
+            .filter(|k| k.owner == key.owner && k.surface == key.surface)
+            .copied()
+            .collect();
         for k in stale {
             self.remove(k);
         }
         let list = Arc::new(build());
         let size = list.bytes();
         while self.bytes + size > self.cap && !self.map.is_empty() {
-            let Some(oldest) = self.map.iter().min_by_key(|(_, e)| e.2).map(|(k, _)| *k) else { break };
+            let Some(oldest) = self.map.iter().min_by_key(|(_, e)| e.2).map(|(k, _)| *k) else {
+                break;
+            };
             self.remove(oldest);
         }
         self.bytes += size;
@@ -367,12 +668,20 @@ impl ListCache {
     /// The list kept for `owner`'s `surface`, whatever its version, with that version: what a surface's tiles were last
     /// painted from, to work out the damage of a new layout against it.
     pub fn latest(&self, owner: u64, surface: u64) -> Option<(u64, Arc<DisplayList>)> {
-        self.map.iter().find(|(k, _)| k.owner == owner && k.surface == surface).map(|(k, e)| (k.version, e.0.clone()))
+        self.map
+            .iter()
+            .find(|(k, _)| k.owner == owner && k.surface == surface)
+            .map(|(k, e)| (k.version, e.0.clone()))
     }
 
     /// Drops every list of `owner` (a closed session).
     pub fn forget(&mut self, owner: u64) {
-        let gone: Vec<ListKey> = self.map.keys().filter(|k| k.owner == owner).copied().collect();
+        let gone: Vec<ListKey> = self
+            .map
+            .keys()
+            .filter(|k| k.owner == owner)
+            .copied()
+            .collect();
         for k in gone {
             self.remove(k);
         }
@@ -393,6 +702,71 @@ impl ListCache {
     fn remove(&mut self, k: ListKey) {
         if let Some((_, size, _)) = self.map.remove(&k) {
             self.bytes -= size;
+        }
+    }
+}
+
+#[cfg(test)]
+mod gpu_safe_tests {
+    use super::*;
+    use crate::Group;
+
+    const EVERY_BLEND: [Blend; 16] = [
+        Blend::Normal,
+        Blend::Multiply,
+        Blend::Screen,
+        Blend::Overlay,
+        Blend::Darken,
+        Blend::Lighten,
+        Blend::ColorDodge,
+        Blend::ColorBurn,
+        Blend::HardLight,
+        Blend::SoftLight,
+        Blend::Difference,
+        Blend::Exclusion,
+        Blend::Hue,
+        Blend::Saturation,
+        Blend::Color,
+        Blend::Luminosity,
+    ];
+
+    #[test]
+    fn every_blend_is_gpu_safe() {
+        for b in EVERY_BLEND {
+            let plain = DisplayList::new(
+                100.0,
+                100.0,
+                None,
+                vec![Layer {
+                    items: vec![],
+                    opacity: 1.0,
+                    blend: b,
+                    backdrop: false,
+                }],
+            );
+            assert!(plain.gpu_safe(), "a {b:?} layer");
+            let nested = DisplayList::new(
+                100.0,
+                100.0,
+                None,
+                vec![Layer {
+                    items: vec![Draw::Clip {
+                        rect: ew_geom::Rect::new(0.0, 0.0, 10.0, 10.0),
+                        items: vec![Draw::Group(
+                            Group {
+                                blend: b,
+                                ..Group::of(vec![])
+                            }
+                            .into(),
+                        )],
+                        path: vec![],
+                    }],
+                    opacity: 1.0,
+                    blend: b,
+                    backdrop: false,
+                }],
+            );
+            assert!(nested.gpu_safe(), "a {b:?} group in a clip");
         }
     }
 }

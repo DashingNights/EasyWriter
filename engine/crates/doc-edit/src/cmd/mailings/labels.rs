@@ -1,8 +1,8 @@
 //! Envelopes and labels: Mailings › Create, and the page Start Mail Merge lays out for an envelope or a label merge.
 use super::merge::{address_block, refresh};
 use super::{
-    Align, Block, Blocks, CharProps, CmdError, CmdResult, Document, InlineObject, Paragraph, SectionProps, Selection, Session, StoryRef, Table,
-    Value, json, mm, mm_mut, p, para_block,
+    Align, Block, Blocks, CharProps, CmdError, CmdResult, Document, InlineObject, Paragraph,
+    SectionProps, Selection, Session, StoryRef, Table, Value, json, mm, mm_mut, p, para_block,
 };
 
 /// Common envelope sizes: name, width and height in points (long side first).
@@ -29,7 +29,11 @@ fn envelope_size(v: &Value) -> Result<(f32, f32), CmdError> {
     let name = p::str(v, "size").unwrap_or("Envelope #10").trim();
     ENVELOPE_SIZES
         .iter()
-        .find(|(n, ..)| n.eq_ignore_ascii_case(name) || n.strip_prefix("Envelope ").is_some_and(|short| short.eq_ignore_ascii_case(name)))
+        .find(|(n, ..)| {
+            n.eq_ignore_ascii_case(name)
+                || n.strip_prefix("Envelope ")
+                    .is_some_and(|short| short.eq_ignore_ascii_case(name))
+        })
         .map(|(_, w, h)| (*w, *h))
         .ok_or_else(|| CmdError::Params(format!("unknown envelope size `{name}`")))
 }
@@ -40,7 +44,9 @@ const MAX_LABEL_TEXT: usize = 2_000;
 /// An optional label/envelope text parameter, rejected when longer than `MAX_LABEL_TEXT` characters.
 fn label_text(v: &Value, key: &str) -> Result<Option<String>, CmdError> {
     match p::str(v, key) {
-        Some(t) if t.chars().count() > MAX_LABEL_TEXT => Err(CmdError::Params(format!("`{key}` is longer than {MAX_LABEL_TEXT} characters"))),
+        Some(t) if t.chars().count() > MAX_LABEL_TEXT => Err(CmdError::Params(format!(
+            "`{key}` is longer than {MAX_LABEL_TEXT} characters"
+        ))),
         t => Ok(t.map(str::to_string)),
     }
 }
@@ -70,7 +76,10 @@ fn envelope_section(base: &SectionProps, w: f32, h: f32) -> SectionProps {
 
 /// Whether `sp` is an envelope section this module made (Add to Document replaces it rather than adding a second).
 fn is_envelope(sp: &SectionProps) -> bool {
-    sp.landscape && sp.margin_left == ENV_MARGIN[3] && sp.margin_top == ENV_MARGIN[0] && sp.header == 0.0
+    sp.landscape
+        && sp.margin_left == ENV_MARGIN[3]
+        && sp.margin_top == ENV_MARGIN[0]
+        && sp.header == 0.0
 }
 
 /// An envelope's paragraphs, as Word places them: the return address at the top left (unless empty), then the delivery
@@ -78,10 +87,23 @@ fn is_envelope(sp: &SectionProps) -> bool {
 /// From top. `env` is Envelope Options' value: `delivery` and `ret` with `left` and `top` in points from the envelope's
 /// edges (absent: Word's automatic place, a little left of the middle and just under it).
 fn envelope_blocks(w: f32, h: f32, env: Option<&Value>, delivery: &str, ret: &str) -> Blocks {
-    let pos = |side: &str, k: &str| env.and_then(|e| e.get(side)).and_then(|x| p::f32(x, k)).filter(|n| n.is_finite());
-    let omit = env.and_then(|e| e.get("ret")).and_then(|r| p::bool(r, "omit")).unwrap_or(false) || ret.trim().is_empty();
+    let pos = |side: &str, k: &str| {
+        env.and_then(|e| e.get(side))
+            .and_then(|x| p::f32(x, k))
+            .filter(|n| n.is_finite())
+    };
+    let omit = env
+        .and_then(|e| e.get("ret"))
+        .and_then(|r| p::bool(r, "omit"))
+        .unwrap_or(false)
+        || ret.trim().is_empty();
     // Addresses are capped: a pasted novel is not an address.
-    let lines = |t: &str| t.split('\n').take(20).map(|l| l.trim_end_matches('\r').to_string()).collect::<Vec<_>>();
+    let lines = |t: &str| {
+        t.split('\n')
+            .take(20)
+            .map(|l| l.trim_end_matches('\r').to_string())
+            .collect::<Vec<_>>()
+    };
     let [top_margin, .., left_margin] = ENV_MARGIN;
     let mut blocks = Vec::new();
     let mut used = 0.0;
@@ -101,11 +123,19 @@ fn envelope_blocks(w: f32, h: f32, env: Option<&Value>, delivery: &str, ret: &st
     let left = pos("delivery", "left").unwrap_or(w * 0.42);
     let top = pos("delivery", "top").unwrap_or(h * 0.48);
     let to = lines(delivery);
-    let to = if to.is_empty() { vec![String::new()] } else { to };
+    let to = if to.is_empty() {
+        vec![String::new()]
+    } else {
+        to
+    };
     for (i, l) in to.iter().enumerate() {
         let mut para = Paragraph::with_text(l, CharProps::default()).styled("NoSpacing");
         para.props.indent_left = Some((left - left_margin).max(0.0));
-        para.props.space_before = Some(if i == 0 { (top - top_margin - used).max(0.0) } else { 0.0 });
+        para.props.space_before = Some(if i == 0 {
+            (top - top_margin - used).max(0.0)
+        } else {
+            0.0
+        });
         para.props.space_after = Some(0.0);
         blocks.push(para_block(para));
     }
@@ -124,8 +154,15 @@ pub(super) fn envelopes(s: &mut Session, v: &Value) -> CmdResult {
             end.section = Some(Box::new(sect));
         }
         // An envelope added before: its blocks, up to the paragraph that ends its section.
-        let old = match s.doc.body.iter().position(|b| matches!(&**b, Block::Para(p) if p.section.is_some())) {
-            Some(i) if matches!(&*s.doc.body[i], Block::Para(p) if p.section.as_deref().is_some_and(is_envelope)) => i + 1,
+        let old = match s
+            .doc
+            .body
+            .iter()
+            .position(|b| matches!(&**b, Block::Para(p) if p.section.is_some()))
+        {
+            Some(i) if matches!(&*s.doc.body[i], Block::Para(p) if p.section.as_deref().is_some_and(is_envelope)) => {
+                i + 1
+            }
             _ => 0,
         };
         let n = blocks.len();
@@ -139,13 +176,26 @@ pub(super) fn envelopes(s: &mut Session, v: &Value) -> CmdResult {
 }
 
 /// The envelope `v` asks for: its paragraphs, its section (from `base`) and its size.
-fn envelope_parts(s: &Session, v: &Value, base: &SectionProps) -> Result<(Blocks, SectionProps, f32, f32), CmdError> {
+fn envelope_parts(
+    s: &Session,
+    v: &Value,
+    base: &SectionProps,
+) -> Result<(Blocks, SectionProps, f32, f32), CmdError> {
     let delivery = label_text(v, "delivery")?.unwrap_or_else(|| {
-        if mm(s).active.is_empty() { "Recipient Name\nStreet Address\nCity, ST 00000".into() } else { address_block(mm(s), mm(s).record as usize) }
+        if mm(s).active.is_empty() {
+            "Recipient Name\nStreet Address\nCity, ST 00000".into()
+        } else {
+            address_block(mm(s), mm(s).record as usize)
+        }
     });
     let ret = label_text(v, "return")?.unwrap_or_default();
     let (w, h) = envelope_size(v)?;
-    Ok((envelope_blocks(w, h, v.get("envelope"), &delivery, &ret), envelope_section(base, w, h), w, h))
+    Ok((
+        envelope_blocks(w, h, v.get("envelope"), &delivery, &ret),
+        envelope_section(base, w, h),
+        w,
+        h,
+    ))
 }
 
 /// Envelopes' new document: the envelope on a page of its own.
@@ -331,7 +381,11 @@ struct Sheet {
 
 impl From<&LabelProduct> for Sheet {
     fn from(p: &LabelProduct) -> Self {
-        let (page_w, page_h) = if p.paper == "A4" { (595.3, 841.9) } else { (612.0, 792.0) };
+        let (page_w, page_h) = if p.paper == "A4" {
+            (595.3, 841.9)
+        } else {
+            (612.0, 792.0)
+        };
         Sheet {
             cols: p.cols,
             rows: p.rows,
@@ -350,10 +404,14 @@ impl From<&LabelProduct> for Sheet {
 /// The sheet `v` names: `label` (Label Options' value: `w`, `h`, `across`, `down`, `top`, `side`, `vPitch`, `hPitch` and
 /// `page` {`w`, `h`}, points), else `product`, else the first product; `rows` and `cols` override its counts.
 fn sheet_of(v: &Value) -> Result<Sheet, CmdError> {
-    let mut sheet = match (v.get("label").filter(|l| l.is_object()), p::str(v, "product")) {
+    let mut sheet = match (
+        v.get("label").filter(|l| l.is_object()),
+        p::str(v, "product"),
+    ) {
         (Some(l), _) => {
             let num = |k: &str| p::f32(l, k).filter(|n| n.is_finite() && *n >= 0.0);
-            let need = |k: &str| num(k).ok_or_else(|| CmdError::Params(format!("`label` needs `{k}`")));
+            let need =
+                |k: &str| num(k).ok_or_else(|| CmdError::Params(format!("`label` needs `{k}`")));
             let page = l.get("page");
             let (width, height) = (need("w")?.clamp(9.0, 1584.0), need("h")?.clamp(9.0, 1584.0));
             Sheet {
@@ -365,11 +423,20 @@ fn sheet_of(v: &Value) -> Result<Sheet, CmdError> {
                 side: num("side").unwrap_or(0.0).min(1584.0),
                 h_pitch: num("hPitch").unwrap_or(width).clamp(width, 1584.0),
                 v_pitch: num("vPitch").unwrap_or(height).clamp(height, 1584.0),
-                page_w: page.and_then(|x| p::f32(x, "w")).unwrap_or(612.0).clamp(72.0, 1584.0),
-                page_h: page.and_then(|x| p::f32(x, "h")).unwrap_or(792.0).clamp(72.0, 1584.0),
+                page_w: page
+                    .and_then(|x| p::f32(x, "w"))
+                    .unwrap_or(612.0)
+                    .clamp(72.0, 1584.0),
+                page_h: page
+                    .and_then(|x| p::f32(x, "h"))
+                    .unwrap_or(792.0)
+                    .clamp(72.0, 1584.0),
             }
         }
-        (None, Some(id)) => Sheet::from(LabelProduct::by_id(id).ok_or_else(|| CmdError::Params(format!("unknown label product `{id}`")))?),
+        (None, Some(id)) => Sheet::from(
+            LabelProduct::by_id(id)
+                .ok_or_else(|| CmdError::Params(format!("unknown label product `{id}`")))?,
+        ),
         (None, None) => Sheet::from(&LABEL_PRODUCTS[0]),
     };
     if let Some(n) = p::u64(v, "rows") {
@@ -381,6 +448,71 @@ fn sheet_of(v: &Value) -> Result<Sheet, CmdError> {
     Ok(sheet)
 }
 
+/// Label Details' check of Label Options' `label` (points and counts): `{}` when the labels fit the page, else the first field that
+/// does not and why, as `{"field", "reason"}`. The layout itself stays lenient ([`sheet_of`] holds each value to its range).
+pub(super) fn label_fit(l: &Value) -> Value {
+    let num = |k: &str| p::f32(l, k).filter(|n| n.is_finite());
+    let page = |k: &str| {
+        l.get("page")
+            .and_then(|x| p::f32(x, k))
+            .filter(|n| n.is_finite())
+    };
+    let (w, h) = (num("w").unwrap_or(0.0), num("h").unwrap_or(0.0));
+    let (across, down) = (num("across").unwrap_or(1.0), num("down").unwrap_or(1.0));
+    let (top, side) = (num("top").unwrap_or(0.0), num("side").unwrap_or(0.0));
+    let (v_pitch, h_pitch) = (num("vPitch").unwrap_or(h), num("hPitch").unwrap_or(w));
+    let (page_w, page_h) = (page("w").unwrap_or(612.0), page("h").unwrap_or(792.0));
+    // A4's sizes come in millimetres, so a sheet that fills the page can be over it by a rounding.
+    const SLACK: f32 = 0.5;
+    let problem = if w <= 0.0 {
+        Some(("w", "The label width must be more than 0."))
+    } else if h <= 0.0 {
+        Some(("h", "The label height must be more than 0."))
+    } else if top < 0.0 {
+        Some(("top", "The top margin cannot be below 0."))
+    } else if side < 0.0 {
+        Some(("side", "The side margin cannot be below 0."))
+    } else if across.fract() != 0.0 || !(1.0..=10.0).contains(&across) {
+        Some(("across", "Number across is a whole number from 1 to 10."))
+    } else if down.fract() != 0.0 || !(1.0..=40.0).contains(&down) {
+        Some(("down", "Number down is a whole number from 1 to 40."))
+    } else if page_w < 72.0 {
+        Some(("pageW", "The page is too narrow."))
+    } else if page_w > 1584.0 {
+        Some(("pageW", "The page is too wide."))
+    } else if page_h < 72.0 {
+        Some(("pageH", "The page is too short."))
+    } else if page_h > 1584.0 {
+        Some(("pageH", "The page is too tall."))
+    } else if across > 1.0 && h_pitch + SLACK < w {
+        Some((
+            "hPitch",
+            "The horizontal pitch must be at least the label width.",
+        ))
+    } else if down > 1.0 && v_pitch + SLACK < h {
+        Some((
+            "vPitch",
+            "The vertical pitch must be at least the label height.",
+        ))
+    } else if side + h_pitch * (across - 1.0) + w > page_w + SLACK {
+        Some((
+            if across > 1.0 { "across" } else { "w" },
+            "The labels do not fit across the page.",
+        ))
+    } else if top + v_pitch * (down - 1.0) + h > page_h + SLACK {
+        Some((
+            if down > 1.0 { "down" } else { "h" },
+            "The labels do not fit down the page.",
+        ))
+    } else {
+        None
+    };
+    match problem {
+        Some((field, reason)) => json!({"field": field, "reason": reason}),
+        None => json!({}),
+    }
+}
+
 /// The page of `sheet`: its paper, the top and side margins, no bottom margin, header or footer, from `base`.
 fn sheet_section(sheet: &Sheet, base: &SectionProps) -> SectionProps {
     SectionProps {
@@ -390,7 +522,11 @@ fn sheet_section(sheet: &Sheet, base: &SectionProps) -> SectionProps {
         margin_top: sheet.top,
         margin_bottom: 0.0,
         margin_left: sheet.side,
-        margin_right: (sheet.page_w - sheet.side - sheet.h_pitch * (sheet.cols - 1) as f32 - sheet.width).max(0.0),
+        margin_right: (sheet.page_w
+            - sheet.side
+            - sheet.h_pitch * (sheet.cols - 1) as f32
+            - sheet.width)
+            .max(0.0),
         header: 0.0,
         footer: 0.0,
         gutter: 0.0,
@@ -401,19 +537,41 @@ fn sheet_section(sheet: &Sheet, base: &SectionProps) -> SectionProps {
 /// One sheet as Word lays labels out: a fixed table without borders whose label cells are the label's size, with narrow
 /// spacer columns and rows for the gaps between labels. `cell(i)` gives label `i`'s paragraphs (0 = top left, row by row);
 /// `valign` places them down the label.
-fn sheet_table(sheet: &Sheet, valign: Option<ew_doc::props::VAlign>, mut cell: impl FnMut(usize) -> Blocks) -> Table {
+fn sheet_table(
+    sheet: &Sheet,
+    valign: Option<ew_doc::props::VAlign>,
+    mut cell: impl FnMut(usize) -> Blocks,
+) -> Table {
     let h_gap = (sheet.h_pitch - sheet.width).max(0.0);
     let v_gap = (sheet.v_pitch - sheet.height).max(0.0);
     let (rows, cols) = (sheet.rows, sheet.cols);
     // Grid columns: label, gap, label, …; rows likewise.
-    let grid_cols: Vec<Option<usize>> = (0..cols).flat_map(|c| [Some(c)].into_iter().chain((c + 1 < cols && h_gap > 0.5).then_some(None))).collect();
-    let grid_rows: Vec<Option<usize>> = (0..rows).flat_map(|r| [Some(r)].into_iter().chain((r + 1 < rows && v_gap > 0.5).then_some(None))).collect();
-    let width: f32 = grid_cols.iter().map(|c| if c.is_some() { sheet.width } else { h_gap }).sum();
+    let grid_cols: Vec<Option<usize>> = (0..cols)
+        .flat_map(|c| {
+            [Some(c)]
+                .into_iter()
+                .chain((c + 1 < cols && h_gap > 0.5).then_some(None))
+        })
+        .collect();
+    let grid_rows: Vec<Option<usize>> = (0..rows)
+        .flat_map(|r| {
+            [Some(r)]
+                .into_iter()
+                .chain((r + 1 < rows && v_gap > 0.5).then_some(None))
+        })
+        .collect();
+    let width: f32 = grid_cols
+        .iter()
+        .map(|c| if c.is_some() { sheet.width } else { h_gap })
+        .sum();
     let mut t = Table::new(grid_rows.len(), grid_cols.len(), width);
     t.props.style = None;
     t.props.borders = Some(ew_doc::props::Borders::default());
     t.props.fixed = true;
-    t.grid = grid_cols.iter().map(|c| if c.is_some() { sheet.width } else { h_gap }).collect();
+    t.grid = grid_cols
+        .iter()
+        .map(|c| if c.is_some() { sheet.width } else { h_gap })
+        .collect();
     for (row, r) in t.rows.iter_mut().zip(&grid_rows) {
         row.props.height = Some(if r.is_some() { sheet.height } else { v_gap });
         row.props.height_rule = ew_doc::props::HeightRule::Exact;
@@ -442,7 +600,14 @@ fn label_lines(text: &str) -> Blocks {
 
 /// A Next Record field (Word's «Next Record»): a label merge's later labels start with one.
 fn next_field() -> InlineObject {
-    InlineObject::Field { instr: "NEXT".into(), result: String::new(), locked: false, dirty: false, code: false, form: String::new() }
+    InlineObject::Field {
+        instr: "NEXT".into(),
+        result: String::new(),
+        locked: false,
+        dirty: false,
+        code: false,
+        form: String::new(),
+    }
 }
 
 /// A paragraph holding a Next Record field.
@@ -470,21 +635,33 @@ pub(super) fn label_document(s: &Session, v: &Value) -> Result<(Document, Value)
         let at = |k: &str| x.get(k).and_then(Value::as_u64).unwrap_or(1).max(1) as usize;
         (at("row").min(sheet.rows), at("col").min(sheet.cols))
     });
-    let from_rec = single.is_none() && p::bool(v, "fromRecipients").unwrap_or(!m.active.is_empty() && p::str(v, "text").is_none());
+    let from_rec = single.is_none()
+        && p::bool(v, "fromRecipients")
+            .unwrap_or(!m.active.is_empty() && p::str(v, "text").is_none());
     let text = label_text(v, "text")?.unwrap_or_else(|| "Name\nAddress\nCity, ST 00000".into());
     let mut d = Document::new();
     d.last_section = sheet_section(&sheet, &d.last_section);
     let per_sheet = sheet.rows * sheet.cols;
-    let sheets = if from_rec { m.active.len().div_ceil(per_sheet).max(1) } else { 1 };
+    let sheets = if from_rec {
+        m.active.len().div_ceil(per_sheet).max(1)
+    } else {
+        1
+    };
     let mut made = 0usize;
     d.body.clear();
     for n in 0..sheets {
         let t = sheet_table(&sheet, Some(ew_doc::props::VAlign::Center), |i| {
             let content = match single {
-                Some((sr, sc)) if (sr, sc) != (i / sheet.cols + 1, i % sheet.cols + 1) => String::new(),
+                Some((sr, sc)) if (sr, sc) != (i / sheet.cols + 1, i % sheet.cols + 1) => {
+                    String::new()
+                }
                 _ if from_rec => {
                     let k = n * per_sheet + i;
-                    if k < m.active.len() { address_block(m, k) } else { String::new() }
+                    if k < m.active.len() {
+                        address_block(m, k)
+                    } else {
+                        String::new()
+                    }
                 }
                 _ => text.clone(),
             };
@@ -501,7 +678,10 @@ pub(super) fn label_document(s: &Session, v: &Value) -> Result<(Document, Value)
         d.body.push(para_block(end));
     }
     d.ensure_nonempty();
-    Ok((d, json!({"labels": if single.is_some() { 1 } else { sheets * per_sheet }, "filled": made, "product": p::str(v, "product").unwrap_or(LABEL_PRODUCTS[0].id)})))
+    Ok((
+        d,
+        json!({"labels": if single.is_some() { 1 } else { sheets * per_sheet }, "filled": made, "product": p::str(v, "product").unwrap_or(LABEL_PRODUCTS[0].id)}),
+    ))
 }
 
 /// Start Mail Merge as envelopes or labels with their options (`envelope`, `label`): the page becomes the envelope, with the
@@ -518,8 +698,17 @@ pub(super) fn start_layout(s: &mut Session, kind: &str, v: &Value) -> Result<(),
         }
         "labels" if v.get("label").is_some_and(Value::is_object) => {
             let sheet = sheet_of(v)?;
-            let t = sheet_table(&sheet, None, |i| vec![para_block(if i == 0 { Paragraph::new().styled("NoSpacing") } else { next_record() })]);
-            s.doc.body = vec![std::sync::Arc::new(Block::Table(t)), para_block(Paragraph::new())];
+            let t = sheet_table(&sheet, None, |i| {
+                vec![para_block(if i == 0 {
+                    Paragraph::new().styled("NoSpacing")
+                } else {
+                    next_record()
+                })]
+            });
+            s.doc.body = vec![
+                std::sync::Arc::new(Block::Table(t)),
+                para_block(Paragraph::new()),
+            ];
             s.doc.last_section = sheet_section(&sheet, &s.doc.last_section);
             mm_mut(s).label = v.get("label").cloned();
         }
@@ -533,18 +722,34 @@ pub(super) fn start_layout(s: &mut Session, kind: &str, v: &Value) -> Result<(),
 /// of the first label's width and height: the spacer cells between labels stay empty). A first label that starts with Next
 /// Record is copied without it.
 pub(super) fn update_labels(s: &mut Session, _: &Value) -> CmdResult {
-    let Some(i) = s.doc.body.iter().position(|b| matches!(&**b, Block::Table(_))) else {
+    let Some(i) = s
+        .doc
+        .body
+        .iter()
+        .position(|b| matches!(&**b, Block::Table(_)))
+    else {
         return Err(CmdError::Failed("there is no label table to update".into()));
     };
-    let Block::Table(t) = std::sync::Arc::make_mut(&mut s.doc.body[i]) else { return Err(CmdError::Failed("no table".into())) };
+    let Block::Table(t) = std::sync::Arc::make_mut(&mut s.doc.body[i]) else {
+        return Err(CmdError::Failed("no table".into()));
+    };
     let is_next = |o: &InlineObject| matches!(o, InlineObject::Field { instr, .. } if instr.trim().eq_ignore_ascii_case("NEXT"));
-    let (Some(first_row), Some(first)) = (t.rows.first(), t.rows.first().and_then(|r| r.cells.first())) else {
+    let (Some(first_row), Some(first)) =
+        (t.rows.first(), t.rows.first().and_then(|r| r.cells.first()))
+    else {
         return Err(CmdError::Failed("the label table is empty".into()));
     };
-    let (w, h) = (first.props.width.unwrap_or(0.0), first_row.props.height.unwrap_or(0.0));
+    let (w, h) = (
+        first.props.width.unwrap_or(0.0),
+        first_row.props.height.unwrap_or(0.0),
+    );
     let mut copy = first.blocks.clone();
     if let Some(Block::Para(p)) = copy.first_mut().map(std::sync::Arc::make_mut)
-        && let Some(off) = p.object_offsets().into_iter().next().filter(|off| *off == 0)
+        && let Some(off) = p
+            .object_offsets()
+            .into_iter()
+            .next()
+            .filter(|off| *off == 0)
         && p.object_at(off).is_some_and(is_next)
     {
         let _ = p.delete(0, ew_doc::para::OBJ.len_utf8());

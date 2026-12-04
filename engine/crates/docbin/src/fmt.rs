@@ -2,7 +2,8 @@
 
 use ew_doc::Rgb;
 use ew_doc::props::{
-    Align, Border, BorderStyle, Borders, CharProps, Highlight, LineSpacing, ParaProps, TabAlign, TabLeader, TabStop, TextColor, Underline, VertAlign,
+    Align, Border, BorderStyle, Borders, CharProps, Highlight, LineSpacing, ParaProps, TabAlign,
+    TabLeader, TabStop, TextColor, Underline, VertAlign,
 };
 use ew_doc::styles::{Style, StyleKind, StyleSheet};
 
@@ -12,33 +13,33 @@ use crate::sprm::{self, Prl, Toggle};
 const C_BOLD: u16 = 0x0835;
 const C_ITALIC: u16 = 0x0836;
 const C_STRIKE: u16 = 0x0837;
-const C_SMALL_CAPS: u16 = 0x083A;
-const C_CAPS: u16 = 0x083B;
-const C_HIDDEN: u16 = 0x083C; // sprmCFVanish
-const C_KUL: u16 = 0x2A3E; // underline style (Kul)
-const C_ICO: u16 = 0x2A42; // palette colour
+const C_SMALL_CAPS: u16 = 0x083a;
+const C_CAPS: u16 = 0x083b;
+const C_HIDDEN: u16 = 0x083c; // sprmCFVanish
+const C_KUL: u16 = 0x2a3e; // underline style (Kul)
+const C_ICO: u16 = 0x2a42; // palette colour
 const C_CR: u16 = 0x6870; // explicit COLORREF
-const C_HPS: u16 = 0x4A43; // half-points
+const C_HPS: u16 = 0x4a43; // half-points
 const C_HPS_POS: u16 = 0x4845; // super/subscript by half-points
-const C_FTC0: u16 = 0x4A4F; // font index
-const C_HIGHLIGHT: u16 = 0x2A0C;
-const C_ISTD: u16 = 0x4A30; // character style
+const C_FTC0: u16 = 0x4a4f; // font index
+const C_HIGHLIGHT: u16 = 0x2a0c;
+const C_ISTD: u16 = 0x4a30; // character style
 
 // Paragraph sprms ([MS-DOC] §2.6.2).
 const P_JC: u16 = 0x2461;
 const P_JC80: u16 = 0x2403;
-const P_DXA_LEFT: u16 = 0x845E;
-const P_DXA_LEFT80: u16 = 0x840F;
-const P_DXA_RIGHT: u16 = 0x845D;
-const P_DXA_RIGHT80: u16 = 0x840E;
+const P_DXA_LEFT: u16 = 0x845e;
+const P_DXA_LEFT80: u16 = 0x840f;
+const P_DXA_RIGHT: u16 = 0x845d;
+const P_DXA_RIGHT80: u16 = 0x840e;
 const P_DXA_FIRST: u16 = 0x8460; // sprmPDxaLeft1
 const P_DXA_FIRST80: u16 = 0x8411; // sprmPDxaLeft1_80
 // Indents in hundredths of a character (sprmPDxcRight, sprmPDxcLeft, sprmPDxcLeft1).
 const P_DXC_RIGHT: u16 = 0x4455;
 const P_DXC_LEFT: u16 = 0x4456;
 const P_DXC_FIRST: u16 = 0x4457;
-const P_DYA_BEFORE: u16 = 0xA413;
-const P_DYA_AFTER: u16 = 0xA414;
+const P_DYA_BEFORE: u16 = 0xa413;
+const P_DYA_AFTER: u16 = 0xa414;
 const P_DYA_LINE: u16 = 0x6412;
 const P_KEEP: u16 = 0x2405; // keep lines together
 const P_KEEP_FOLLOW: u16 = 0x2406; // keep with next
@@ -51,11 +52,11 @@ const P_BRC_LEFT80: u16 = 0x6425;
 const P_BRC_BOTTOM80: u16 = 0x6426;
 const P_BRC_RIGHT80: u16 = 0x6427;
 const P_BRC_BETWEEN80: u16 = 0x6428;
-const P_BRC_TOP: u16 = 0xC64E;
-const P_BRC_LEFT: u16 = 0xC64F;
-const P_BRC_BOTTOM: u16 = 0xC650;
-const P_BRC_RIGHT: u16 = 0xC651;
-const P_BRC_BETWEEN: u16 = 0xC652;
+const P_BRC_TOP: u16 = 0xc64e;
+const P_BRC_LEFT: u16 = 0xc64f;
+const P_BRC_BOTTOM: u16 = 0xc650;
+const P_BRC_RIGHT: u16 = 0xc651;
+const P_BRC_BETWEEN: u16 = 0xc652;
 
 /// Word's 16-colour `Ico` palette ([MS-DOC] §2.9.135), 0 = automatic.
 const ICO: [Rgb; 17] = [
@@ -117,7 +118,7 @@ fn brc_style(t: u8) -> BorderStyle {
         0x06 => BorderStyle::Dotted,
         0x07 | 0x16 => BorderStyle::Dashed,
         0x08 | 0x09 => BorderStyle::DotDash,
-        0x0A => BorderStyle::Triple,
+        0x0a => BorderStyle::Triple,
         0x14 | 0x15 => BorderStyle::Wave,
         _ => BorderStyle::Single,
     }
@@ -126,17 +127,28 @@ fn brc_style(t: u8) -> BorderStyle {
 /// The border width in points: `dptLineWidth` in 1/8-point steps (values below 2 count as 2;
 /// 1-point steps for page borders, which never reach a paragraph property).
 fn brc_width(t: u8, dpt: u8) -> f32 {
-    if t >= 0x40 { f32::from(dpt) } else { f32::from(dpt.max(2)) / 8.0 }
+    if t >= 0x40 {
+        f32::from(dpt)
+    } else {
+        f32::from(dpt.max(2)) / 8.0
+    }
 }
 
 /// One border from a Brc80 operand ([MS-DOC] §2.9.18). All bits set means "no border"; a
 /// truncated operand is ignored.
 fn brc80(op: &[u8]) -> Option<Border> {
-    let [dpt, ty, ico_index, tail, ..] = op else { return None };
-    if [*dpt, *ty, *ico_index, *tail] == [0xFF; 4] {
+    let [dpt, ty, ico_index, tail, ..] = op else {
+        return None;
+    };
+    if [*dpt, *ty, *ico_index, *tail] == [0xff; 4] {
         return Some(Border::default());
     }
-    Some(Border { style: brc_style(*ty), width: brc_width(*ty, *dpt), color: ico(*ico_index), space: f32::from(tail & 0x1F) })
+    Some(Border {
+        style: brc_style(*ty),
+        width: brc_width(*ty, *dpt),
+        color: ico(*ico_index),
+        space: f32::from(tail & 0x1f),
+    })
 }
 
 /// One border from a `BrcOperand` ([MS-DOC] §2.9.21): cb(1, MUST be 8) + Brc(8).
@@ -145,7 +157,7 @@ fn brc(op: &[u8]) -> Option<Border> {
         return None;
     }
     let b = op.get(1..9)?;
-    if b.iter().all(|x| *x == 0xFF) {
+    if b.iter().all(|x| *x == 0xff) {
         return Some(Border::default());
     }
     let color = match b.get(..4) {
@@ -153,7 +165,12 @@ fn brc(op: &[u8]) -> Option<Border> {
         Some(px) => Some(Rgb(px[0], px[1], px[2])),
         None => None,
     };
-    Some(Border { style: brc_style(b[5]), width: brc_width(b[5], b[4]), color, space: f32::from(b[6] & 0x1F) })
+    Some(Border {
+        style: brc_style(b[5]),
+        width: brc_width(b[5], b[4]),
+        color,
+        space: f32::from(b[6] & 0x1f),
+    })
 }
 
 /// Put a decoded border on the side its sprm names (`between` = the border between this
@@ -196,11 +213,27 @@ pub(crate) fn apply_char(p: &mut CharProps, prl: &Prl, base: &CharProps, fonts: 
     let op = prl.op;
     match op {
         C_BOLD => set(&mut p.bold, sprm::toggle(prl), base.bold.unwrap_or(false)),
-        C_ITALIC => set(&mut p.italic, sprm::toggle(prl), base.italic.unwrap_or(false)),
-        C_STRIKE => set(&mut p.strike, sprm::toggle(prl), base.strike.unwrap_or(false)),
-        C_SMALL_CAPS => set(&mut p.small_caps, sprm::toggle(prl), base.small_caps.unwrap_or(false)),
+        C_ITALIC => set(
+            &mut p.italic,
+            sprm::toggle(prl),
+            base.italic.unwrap_or(false),
+        ),
+        C_STRIKE => set(
+            &mut p.strike,
+            sprm::toggle(prl),
+            base.strike.unwrap_or(false),
+        ),
+        C_SMALL_CAPS => set(
+            &mut p.small_caps,
+            sprm::toggle(prl),
+            base.small_caps.unwrap_or(false),
+        ),
         C_CAPS => set(&mut p.caps, sprm::toggle(prl), base.caps.unwrap_or(false)),
-        C_HIDDEN => set(&mut p.hidden, sprm::toggle(prl), base.hidden.unwrap_or(false)),
+        C_HIDDEN => set(
+            &mut p.hidden,
+            sprm::toggle(prl),
+            base.hidden.unwrap_or(false),
+        ),
         C_KUL => {
             p.underline = match prl.operand.first().copied().unwrap_or(0) {
                 0x00 => Some(Underline::None),
@@ -211,20 +244,24 @@ pub(crate) fn apply_char(p: &mut CharProps, prl: &Prl, base: &CharProps, fonts: 
                 0x06 => Some(Underline::Thick),
                 0x07 => Some(Underline::Dash),
                 0x09 => Some(Underline::DotDash),
-                0x0A => Some(Underline::DotDotDash),
-                0x0B => Some(Underline::Wave),
+                0x0a => Some(Underline::DotDotDash),
+                0x0b => Some(Underline::Wave),
                 0x14 => Some(Underline::Dotted),
                 0x17 => Some(Underline::Thick),
                 0x18 => Some(Underline::Dash),
                 0x19 => Some(Underline::DotDash),
-                0x1A => Some(Underline::DotDotDash),
-                0x1B => Some(Underline::DoubleWave),
+                0x1a => Some(Underline::DotDotDash),
+                0x1b => Some(Underline::DoubleWave),
                 _ => Some(Underline::Single),
             };
         }
         C_ICO => {
             if let Some(rgb) = ICO.get(prl.operand.first().copied().unwrap_or(0) as usize) {
-                p.color = Some(if rgb == &Rgb::BLACK && prl.operand.first() == Some(&0) { TextColor::Auto } else { TextColor::Rgb(*rgb) });
+                p.color = Some(if rgb == &Rgb::BLACK && prl.operand.first() == Some(&0) {
+                    TextColor::Auto
+                } else {
+                    TextColor::Rgb(*rgb)
+                });
             }
         }
         C_CR => {
@@ -269,7 +306,10 @@ pub(crate) fn apply_char(p: &mut CharProps, prl: &Prl, base: &CharProps, fonts: 
 /// stops added carry their alignment and leader (TBD: jc in bits 0–2, tlc in bits 3–5).
 fn change_tabs(p: &mut ParaProps, prl: &Prl) {
     let op = prl.operand;
-    let i16_at = |i: usize| op.get(i..i + 2).map(|b| f32::from(i16::from_le_bytes([b[0], b[1]])) / 20.0);
+    let i16_at = |i: usize| {
+        op.get(i..i + 2)
+            .map(|b| f32::from(i16::from_le_bytes([b[0], b[1]])) / 20.0)
+    };
     // Both operands start with cb; sprmPChgTabs's removals also carry a "close" distance each.
     let close = prl.op == sprm::P_CHG_TABS;
     let mut at = 1;
@@ -290,10 +330,16 @@ fn change_tabs(p: &mut ParaProps, prl: &Prl) {
     // Removed within 25 twips (1.25 pt), as the format says.
     tabs.retain(|t| !removed.iter().any(|x| (t.pos - x).abs() <= 1.25));
     for x in removed {
-        tabs.push(TabStop { pos: x, align: TabAlign::Clear, leader: TabLeader::None });
+        tabs.push(TabStop {
+            pos: x,
+            align: TabAlign::Clear,
+            leader: TabLeader::None,
+        });
     }
     for k in 0..add {
-        let (Some(pos), Some(&tbd)) = (i16_at(at + 2 * k), op.get(at + 2 * add + k)) else { break };
+        let (Some(pos), Some(&tbd)) = (i16_at(at + 2 * k), op.get(at + 2 * add + k)) else {
+            break;
+        };
         let align = match tbd & 7 {
             1 => TabAlign::Center,
             2 => TabAlign::Right,
@@ -435,11 +481,16 @@ pub(crate) fn stylesheet(raw: &[crate::stsh::RawStyle], fonts: &[String]) -> Sty
             4 => StyleKind::Numbering,
             _ => StyleKind::Paragraph,
         };
-        let base = base_of(raw, istd).and_then(|i| raw.get(i)).map(|b| style_id(&b.name));
+        let base = base_of(raw, istd)
+            .and_then(|i| raw.get(i))
+            .map(|b| style_id(&b.name));
         // Inherit: properties come from the base chain, root first, then our own grpprls.
         let mut chr = CharProps::default();
         let mut para = ParaProps::default();
-        for s in style_chain(raw, istd).into_iter().filter_map(|i| raw.get(i)) {
+        for s in style_chain(raw, istd)
+            .into_iter()
+            .filter_map(|i| raw.get(i))
+        {
             apply_chain(&mut chr, &s.chpx, fonts);
             apply_chain_para(&mut para, &s.papx);
         }
@@ -449,7 +500,15 @@ pub(crate) fn stylesheet(raw: &[crate::stsh::RawStyle], fonts: &[String]) -> Sty
                 para.outline_level = Some(h - 1);
             }
         }
-        sheet.styles.push(Style { id, name: display_name(&st.name), kind, based_on: base, chr, para, ..Default::default() });
+        sheet.styles.push(Style {
+            id,
+            name: display_name(&st.name),
+            kind,
+            based_on: base,
+            chr,
+            para,
+            ..Default::default()
+        });
     }
     sheet
 }
@@ -462,7 +521,7 @@ const MAX_STYLE_DEPTH: usize = 16;
 fn base_of(raw: &[crate::stsh::RawStyle], istd: usize) -> Option<usize> {
     let b = raw.get(istd)?.istd_base;
     let b = usize::from(b);
-    (b != 0x0FFF && b != istd && raw.get(b).is_some_and(|s| !s.name.is_empty())).then_some(b)
+    (b != 0x0fff && b != istd && raw.get(b).is_some_and(|s| !s.name.is_empty())).then_some(b)
 }
 
 /// Style `istd` and its ancestors, root first and `istd` last. Cycles and chains deeper than
@@ -489,7 +548,8 @@ pub(crate) fn style_id(name: &str) -> String {
         "normal" => "Normal".into(),
         "title" => "Title".into(),
         "subtitle" => "Subtitle".into(),
-        "quote" | "body text" | "body text 2" | "body text 3" | "body text indent" | "body text indent 2" | "body text indent 3" => {
+        "quote" | "body text" | "body text 2" | "body text 3" | "body text indent"
+        | "body text indent 2" | "body text indent 3" => {
             let mut c = lower.chars();
             match c.next() {
                 Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
@@ -519,7 +579,11 @@ pub(crate) fn style_id(name: &str) -> String {
 /// "heading 3" → 3; 0 when not a heading.
 fn heading_level(name: &str) -> u8 {
     let lower = name.trim().to_ascii_lowercase();
-    lower.strip_prefix("heading ").and_then(|d| d.parse().ok()).filter(|&l: &u8| (1..=9).contains(&l)).unwrap_or(0)
+    lower
+        .strip_prefix("heading ")
+        .and_then(|d| d.parse().ok())
+        .filter(|&l: &u8| (1..=9).contains(&l))
+        .unwrap_or(0)
 }
 
 fn display_name(name: &str) -> String {

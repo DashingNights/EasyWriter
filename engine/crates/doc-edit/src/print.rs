@@ -45,7 +45,10 @@ pub fn parse_page_range(spec: &str, total: usize) -> Result<Vec<usize>, String> 
             }
             let n: usize = t.parse().map_err(|_| not_a_page())?;
             if n == 0 || n > total {
-                return Err(format!("page {n} doesn't exist; the document has {total} page{}", if total == 1 { "" } else { "s" }));
+                return Err(format!(
+                    "page {n} doesn't exist; the document has {total} page{}",
+                    if total == 1 { "" } else { "s" }
+                ));
             }
             Ok(n)
         };
@@ -72,7 +75,12 @@ pub fn parse_page_range(spec: &str, total: usize) -> Result<Vec<usize>, String> 
     if !any {
         return Err("type the pages to print, like 1-3, 5".into());
     }
-    Ok(keep.iter().enumerate().filter(|(_, k)| **k).map(|(i, _)| i).collect())
+    Ok(keep
+        .iter()
+        .enumerate()
+        .filter(|(_, k)| **k)
+        .map(|(i, _)| i)
+        .collect())
 }
 
 /// What a print job holds: the pages (0-based, copies included, in print order).
@@ -93,30 +101,50 @@ pub struct PrintPlan {
 pub fn plan(v: &Value, total: usize, current: (usize, usize)) -> Result<PrintPlan, CmdError> {
     let bad = |m: String| CmdError::Params(m);
     let pages_text = p::str(v, "pages").filter(|t| !t.trim().is_empty());
-    let range = p::str(v, "range").unwrap_or(if pages_text.is_some() { "custom" } else { "all" });
+    let range = p::str(v, "range").unwrap_or(if pages_text.is_some() {
+        "custom"
+    } else {
+        "all"
+    });
     let last = total.saturating_sub(1);
     let mut pages: Vec<usize> = match range {
         "all" => (0..total).collect(),
         "current" => vec![current.0.min(last)],
-        "selection" => (current.0.min(last)..=current.1.min(last).max(current.0.min(last))).collect(),
+        "selection" => {
+            (current.0.min(last)..=current.1.min(last).max(current.0.min(last))).collect()
+        }
         "custom" => parse_page_range(pages_text.unwrap_or(""), total).map_err(bad)?,
-        other => return Err(bad(format!("unknown range `{other}`; use all, current, selection or custom"))),
+        other => {
+            return Err(bad(format!(
+                "unknown range `{other}`; use all, current, selection or custom"
+            )));
+        }
     };
     match p::str(v, "parity").unwrap_or("all") {
         "all" => {}
         // Page numbers are 1-based: the odd ones are indexes 0, 2, 4…
         "odd" => pages.retain(|i| i % 2 == 0),
         "even" => pages.retain(|i| i % 2 == 1),
-        other => return Err(bad(format!("unknown parity `{other}`; use all, odd or even"))),
+        other => {
+            return Err(bad(format!(
+                "unknown parity `{other}`; use all, odd or even"
+            )));
+        }
     }
     if pages.is_empty() {
         return Err(bad("no pages to print with these settings".into()));
     }
-    let copies = p::u64(v, "copies").unwrap_or(1).clamp(1, u64::from(MAX_COPIES)) as u32;
+    let copies = p::u64(v, "copies")
+        .unwrap_or(1)
+        .clamp(1, u64::from(MAX_COPIES)) as u32;
     let chosen = pages.len();
-    let total_out = chosen.checked_mul(copies as usize).filter(|n| *n <= MAX_PRINT_PAGES);
+    let total_out = chosen
+        .checked_mul(copies as usize)
+        .filter(|n| *n <= MAX_PRINT_PAGES);
     let Some(total_out) = total_out else {
-        return Err(bad(format!("{chosen} pages × {copies} copies is more than the {MAX_PRINT_PAGES} pages one print job can hold")));
+        return Err(bad(format!(
+            "{chosen} pages × {copies} copies is more than the {MAX_PRINT_PAGES} pages one print job can hold"
+        )));
     };
     let mut out = Vec::with_capacity(total_out);
     if p::bool(v, "collate").unwrap_or(true) {
@@ -128,7 +156,11 @@ pub fn plan(v: &Value, total: usize, current: (usize, usize)) -> Result<PrintPla
             out.extend(std::iter::repeat_n(pg, copies as usize));
         }
     }
-    Ok(PrintPlan { pages: out, chosen, copies })
+    Ok(PrintPlan {
+        pages: out,
+        chosen,
+        copies,
+    })
 }
 
 /// The `paper` param of a print job: the standard paper (see [`ew_geom::PAPER_SIZES`]) to
@@ -137,13 +169,36 @@ pub fn plan(v: &Value, total: usize, current: (usize, usize)) -> Result<PrintPla
 pub fn paper(v: &Value) -> Result<Option<(&'static str, f32, f32)>, CmdError> {
     match v.get("paper") {
         None | Some(Value::Null) => Ok(None),
-        Some(Value::String(name)) if name.trim().is_empty() || ["none", "document"].contains(&name.trim().to_ascii_lowercase().as_str()) => Ok(None),
+        Some(Value::String(name))
+            if name.trim().is_empty()
+                || ["none", "document"].contains(&name.trim().to_ascii_lowercase().as_str()) =>
+        {
+            Ok(None)
+        }
         Some(Value::String(name)) => ew_geom::paper_by_name(name).map(Some).ok_or_else(|| {
             let names: Vec<&str> = ew_geom::PAPER_SIZES.iter().map(|(n, _, _)| *n).collect();
-            CmdError::Params(format!("unknown paper `{}`; use none or one of {}", name.chars().take(40).collect::<String>(), names.join(", ")))
+            CmdError::Params(format!(
+                "unknown paper `{}`; use none or one of {}",
+                name.chars().take(40).collect::<String>(),
+                names.join(", ")
+            ))
         }),
-        Some(_) => Err(CmdError::Params("paper must be a paper size name or none".into())),
+        Some(_) => Err(CmdError::Params(
+            "paper must be a paper size name or none".into(),
+        )),
     }
+}
+
+/// What a document's PDF from [`Session::print_pdf_for`] is made for, which decides its fonts and its backgrounds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PdfPurpose {
+    /// A print job that goes to a printer and is never saved: preview-and-print fonts embed (the pdf crate's licence rule),
+    /// and the page colour and picture paint only with Print background colors and images on.
+    Printer,
+    /// The print job's PDF written to a file (`file.printPdf`): the fonts drawn as outlines, the backgrounds as a print's.
+    PrintFile,
+    /// File › Export › PDF: the fonts drawn as outlines and the backgrounds always painted, as Word's PDF export paints them.
+    Export,
 }
 
 impl Session {
@@ -158,28 +213,42 @@ impl Session {
     /// The document as the PDF of a print job `v` describes (see [`plan`]), with the number of
     /// distinct pages chosen and copies. Does not touch the document.
     pub fn print_pdf(&self, v: &Value) -> Result<(Vec<u8>, PrintPlan), CmdError> {
-        self.print_pdf_for(v, false).map(|(pdf, plan)| (pdf.bytes, plan))
+        // Run without a host, a smart canvas prints as its fallback picture: the canvases' draws are the host's.
+        self.print_pdf_for(v, PdfPurpose::PrintFile, Default::default())
+            .map(|(pdf, plan)| (pdf.bytes, plan))
     }
 
-    /// [`Session::print_pdf`] with the families drawn as outlines. `print_job`: the PDF goes to a printer and is never
-    /// saved, so preview-and-print fonts embed (the pdf crate's licence rule).
-    pub fn print_pdf_for(&self, v: &Value, print_job: bool) -> Result<(ew_pdf::Exported, PrintPlan), CmdError> {
-        // Print Markup (File › Print) decides whether tracked changes and comments print.
-        let markup = crate::cmd::file::export_options(self, v);
-        let lay = self.export_layout_with(markup.markup);
+    /// [`Session::print_pdf`] with the families drawn as outlines, made for `purpose`. `boxes`: the smart canvases' draws and
+    /// pictures, which the host stamps; a canvas with none prints as its fallback picture.
+    pub fn print_pdf_for(
+        &self,
+        v: &Value,
+        purpose: PdfPurpose,
+        boxes: ew_doc_layout::display::BoxDraws,
+    ) -> Result<(ew_pdf::Exported, PrintPlan), CmdError> {
+        // Print Markup (File › Print) decides whether tracked changes and comments print, File › Options whether the
+        // backgrounds do.
+        let copy = crate::cmd::file::export_options(self, v);
+        let lay = self.export_layout_with(copy.markup);
         let plan = plan(v, lay.pages.len(), self.current_pages(&lay))?;
         let paper = paper(v)?.map(|(_, w, h)| (w, h));
         let opts = ew_pdf::PdfOptions {
             pages: Some(plan.pages.clone()),
             // Repeated pages would repeat the structure tree's entries too.
             tagged: plan.copies <= 1,
-            include_markup: markup.markup,
-            comments: markup.comments,
+            include_markup: copy.markup,
+            comments: copy.comments,
             paper,
-            print_job,
+            print_job: purpose == PdfPurpose::Printer,
+            boxes,
+            backgrounds: match purpose {
+                PdfPurpose::Printer | PdfPurpose::PrintFile => copy.backgrounds,
+                PdfPurpose::Export => true,
+            },
             ..Default::default()
         };
-        let pdf = ew_pdf::export_layout_named(&self.doc, &lay, &opts).map_err(|e| CmdError::Failed(e.to_string()))?;
+        let pdf = ew_pdf::export_layout_named(&self.doc, &lay, &opts)
+            .map_err(|e| CmdError::Failed(e.to_string()))?;
         Ok((pdf, plan))
     }
 }
@@ -187,12 +256,18 @@ impl Session {
 /// `file.printPdf`: write the print job's PDF to `path` (no dialogs).
 pub(crate) fn print_pdf_to_file(s: &mut Session, v: &Value) -> Result<Value, CmdError> {
     let path = p::req_str(v, "path")?;
-    let path = if path.to_ascii_lowercase().ends_with(".pdf") { path.to_string() } else { format!("{path}.pdf") };
+    let path = if path.to_ascii_lowercase().ends_with(".pdf") {
+        path.to_string()
+    } else {
+        format!("{path}.pdf")
+    };
     let (bytes, plan) = s.print_pdf(v)?;
     // Through `io`, so an agent confined to an automation write root (#769) can't print elsewhere.
     #[cfg(not(target_arch = "wasm32"))]
     crate::io::write_file(&path, &bytes).map_err(CmdError::Failed)?;
-    Ok(json!({"path": path, "pages": plan.pages.len(), "chosen": plan.chosen, "copies": plan.copies, "bytes": bytes.len()}))
+    Ok(
+        json!({"path": path, "pages": plan.pages.len(), "chosen": plan.chosen, "copies": plan.copies, "bytes": bytes.len()}),
+    )
 }
 
 #[cfg(test)]
@@ -202,10 +277,29 @@ mod tests {
     #[test]
     fn ranges_parse_and_hostile_ones_are_errors() {
         assert_eq!(parse_page_range("1-3, 5", 6), Ok(vec![0, 1, 2, 4]));
-        assert_eq!(parse_page_range("5,1-2,2", 6), Ok(vec![0, 1, 4]), "document order, no repeats");
+        assert_eq!(
+            parse_page_range("5,1-2,2", 6),
+            Ok(vec![0, 1, 4]),
+            "document order, no repeats"
+        );
         assert_eq!(parse_page_range("4-", 6), Ok(vec![3, 4, 5]));
         assert_eq!(parse_page_range("-2", 6), Ok(vec![0, 1]));
-        for bad in ["", " , ", "0", "7", "3-1", "a", "1-2-3", "99999999999999999999999", "-", "1..3", "+3", "1-+3", "+2-+4", &"1,".repeat(400)] {
+        for bad in [
+            "",
+            " , ",
+            "0",
+            "7",
+            "3-1",
+            "a",
+            "1-2-3",
+            "99999999999999999999999",
+            "-",
+            "1..3",
+            "+3",
+            "1-+3",
+            "+2-+4",
+            &"1,".repeat(400),
+        ] {
             assert!(parse_page_range(bad, 6).is_err(), "`{bad}` is refused");
         }
         assert!(parse_page_range("1", 0).is_err());
@@ -217,14 +311,26 @@ mod tests {
         assert_eq!(p(json!({})), Ok(vec![0, 1, 2, 3, 4, 5]));
         assert_eq!(p(json!({"range": "current"})), Ok(vec![2]));
         assert_eq!(p(json!({"range": "selection"})), Ok(vec![2, 3]));
-        assert_eq!(p(json!({"pages": "2-4", "copies": 2})), Ok(vec![1, 2, 3, 1, 2, 3]));
-        assert_eq!(p(json!({"pages": "2-3", "copies": 2, "collate": false})), Ok(vec![1, 1, 2, 2]));
+        assert_eq!(
+            p(json!({"pages": "2-4", "copies": 2})),
+            Ok(vec![1, 2, 3, 1, 2, 3])
+        );
+        assert_eq!(
+            p(json!({"pages": "2-3", "copies": 2, "collate": false})),
+            Ok(vec![1, 1, 2, 2])
+        );
         assert_eq!(p(json!({"parity": "even"})), Ok(vec![1, 3, 5]));
         assert!(p(json!({"range": "custom"})).is_err(), "custom needs pages");
         assert!(p(json!({"range": "everything"})).is_err());
-        assert!(p(json!({"range": "current", "parity": "even"})).is_err(), "page 3 is odd: nothing left");
+        assert!(
+            p(json!({"range": "current", "parity": "even"})).is_err(),
+            "page 3 is odd: nothing left"
+        );
         // Hostile copies are clamped; a job that would be too big is refused, not allocated.
-        assert_eq!(p(json!({"range": "current", "copies": 1e12})).map(|v| v.len()), Ok(MAX_COPIES as usize));
+        assert_eq!(
+            p(json!({"range": "current", "copies": 1e12})).map(|v| v.len()),
+            Ok(MAX_COPIES as usize)
+        );
         assert!(plan(&json!({"copies": 999}), 600, (0, 0)).is_err());
         assert_eq!(p(json!({"copies": -5, "range": "current"})), Ok(vec![2]));
     }
@@ -234,7 +340,9 @@ mod tests {
         let mut s = Session::new(crate::sample::sample_document());
         let pages = s.export_layout().pages.len();
         let (all, _) = s.print_pdf(&json!({})).unwrap();
-        let (one, plan) = s.print_pdf(&json!({"range": "current", "copies": 2})).unwrap();
+        let (one, plan) = s
+            .print_pdf(&json!({"range": "current", "copies": 2}))
+            .unwrap();
         assert!(all.starts_with(b"%PDF") && one.starts_with(b"%PDF"));
         assert_eq!(plan.pages.len(), 2);
         if pages > 2 {
@@ -254,7 +362,11 @@ mod tests {
             raw.split("/MediaBox[")
                 .skip(1)
                 .filter_map(|r| r.split(']').next())
-                .map(|r| r.split_whitespace().filter_map(|n| n.parse::<f32>().ok()).collect::<Vec<_>>())
+                .map(|r| {
+                    r.split_whitespace()
+                        .filter_map(|n| n.parse::<f32>().ok())
+                        .collect::<Vec<_>>()
+                })
                 .map(|n| (n[2].round(), n[3].round()))
                 .collect::<Vec<_>>()
         };
@@ -263,18 +375,39 @@ mod tests {
         let rev = s.rev();
         let (own, _) = s.print_pdf(&json!({"range": "current"})).unwrap();
         assert_eq!(media(&own), vec![(w.round(), h.round())]);
-        for (name, want) in [("A4", (595.0, 842.0)), ("letter", (612.0, 792.0)), ("Legal", (612.0, 1008.0))] {
-            let (bytes, _) = s.print_pdf(&json!({"range": "current", "paper": name})).unwrap();
+        for (name, want) in [
+            ("A4", (595.0, 842.0)),
+            ("letter", (612.0, 792.0)),
+            ("Legal", (612.0, 1008.0)),
+        ] {
+            let (bytes, _) = s
+                .print_pdf(&json!({"range": "current", "paper": name}))
+                .unwrap();
             assert_eq!(media(&bytes), vec![want], "{name}");
         }
         for none in [json!(null), json!(""), json!("none"), json!("Document")] {
-            let (bytes, _) = s.print_pdf(&json!({"range": "current", "paper": none})).unwrap();
+            let (bytes, _) = s
+                .print_pdf(&json!({"range": "current", "paper": none}))
+                .unwrap();
             assert_eq!(media(&bytes), media(&own));
         }
-        for bad in [json!("Quarto"), json!(5), json!({"w": 1}), json!("x".repeat(10_000))] {
+        for bad in [
+            json!("Quarto"),
+            json!(5),
+            json!({"w": 1}),
+            json!("x".repeat(10_000)),
+        ] {
             assert!(s.print_pdf(&json!({"paper": bad})).is_err(), "{bad}");
         }
-        assert_eq!((s.doc.last_section.page_w, s.doc.last_section.page_h, s.rev()), (w, h, rev), "the document is unchanged");
+        assert_eq!(
+            (
+                s.doc.last_section.page_w,
+                s.doc.last_section.page_h,
+                s.rev()
+            ),
+            (w, h, rev),
+            "the document is unchanged"
+        );
     }
 
     /// `file.printPdf` writes only inside the automation write root when there is one (#769).
@@ -292,15 +425,81 @@ mod tests {
         let inside = base.join("out/job").to_string_lossy().into_owned();
         let outside = base.join("outside/job").to_string_lossy().into_owned();
         confine(roots.as_ref(), || {
-            let e = s.run("file.printPdf", &json!({"path": outside})).unwrap_err().to_string();
+            let e = s
+                .run("file.printPdf", &json!({"path": outside}))
+                .unwrap_err()
+                .to_string();
             assert!(e.contains("outside the write root"), "{e}");
             s.run("file.printPdf", &json!({"path": inside})).unwrap();
         });
-        assert!(!base.join("outside/job.pdf").exists(), "nothing printed outside the root");
-        assert!(std::fs::read(base.join("out/job.pdf")).unwrap().starts_with(b"%PDF"));
+        assert!(
+            !base.join("outside/job.pdf").exists(),
+            "nothing printed outside the root"
+        );
+        assert!(
+            std::fs::read(base.join("out/job.pdf"))
+                .unwrap()
+                .starts_with(b"%PDF")
+        );
         // Without roots nothing is checked: the behaviour is unchanged.
         s.run("file.printPdf", &json!({"path": outside})).unwrap();
         assert!(base.join("outside/job.pdf").is_file());
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Print background colors and images (`file.options` `printBackgrounds`) is off, as in Word, and the
+    /// print job paints the page's background only with it on; a PDF export paints it either way, as Word's PDF export painted
+    /// the page colour with the option off (the package's Word probe). The print job's content stream is compressed, so the
+    /// background read here is the page picture, whose image object's dictionary is not; ew-pdf's tests read the colour.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn print_backgrounds_decides_whether_the_print_job_paints_the_background() {
+        let mut s = Session::new(ew_doc::Document::from_text("Page"));
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([0, 0, 0xff, 0xff]))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .expect("a PNG");
+        let media = s.doc.add_media(png, "png");
+        s.doc.settings.page_picture = Some(ew_doc::PagePicture {
+            media,
+            fill_type: "frame".into(),
+            title: String::new(),
+        });
+        let dir =
+            std::env::temp_dir().join(format!("super-print-backgrounds-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a temp folder");
+        let path = |command: &str| {
+            dir.join(format!("{command}.pdf"))
+                .to_string_lossy()
+                .into_owned()
+        };
+        let painted = |s: &mut Session, command: &str| {
+            s.run(command, &json!({"path": path(command)}))
+                .expect("the PDF is written");
+            let raw = String::from_utf8_lossy(&std::fs::read(path(command)).expect("the PDF"))
+                .into_owned();
+            raw.contains("/Subtype /Image") || raw.contains("/Subtype/Image")
+        };
+        assert_eq!(
+            crate::cmd::options::current(&s)["printBackgrounds"],
+            json!(false),
+            "off by default"
+        );
+        assert!(
+            !painted(&mut s, "file.printPdf"),
+            "the print job leaves it out"
+        );
+        assert!(painted(&mut s, "file.exportPdf"), "a PDF export paints it");
+        let set = s
+            .run("file.options", &json!({"printBackgrounds": true}))
+            .expect("the setting is taken");
+        assert_eq!(set["printBackgrounds"], json!(true), "the settings say so");
+        assert!(painted(&mut s, "file.printPdf"), "the print job paints it");
+        assert!(
+            s.run("file.options", &json!({"printBackgrounds": "yes"}))
+                .is_err(),
+            "only true or false"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

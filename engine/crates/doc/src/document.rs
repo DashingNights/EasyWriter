@@ -1,13 +1,19 @@
 use super::block::{Block, Blocks, BoxBudget};
 use super::compare::{para_block, same_blocks, same_bytes, same_glossary, same_parts};
 use super::error::{DocError, Result};
-use super::parts::{MAX_LINKED_BOXES, NoteSeparators, Part, PartKind, PermRange, TextBody, free_id};
+use super::parts::{
+    MAX_LINKED_BOXES, NoteSeparators, Part, PartKind, PermRange, TextBody, free_id,
+};
 use super::position::{Path, Pos, StoryRef};
 use super::settings::{CoreProps, CustomProp, Settings};
 use super::text_walk::{TextMode, notes_and_boxes, story_word_count_of, text_of, walk};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use super::{BTreeMap, CharProps, Container, Document, InlineObject, Numbering, Paragraph, SectionProps, StyleSheet, Table, edit, numbering, para, section};
+use super::{
+    BTreeMap, CharProps, Container, Document, IdSource, InlineObject, Numbering, Paragraph,
+    SectionProps, StyleSheet, Table, edit, numbering, para, section,
+};
 
 /// [`Document::media`] by content, so adding media is linear in the bytes added rather than a
 /// scan of every earlier image (CWE-407). Rebuilt whenever `media` changed size behind its back;
@@ -19,6 +25,20 @@ pub(crate) struct MediaIndex {
     len: usize,
     /// The number after the last generated `image{n}` key, so taken names are probed once.
     next: usize,
+    keys: MediaKeys,
+}
+
+/// How [`Document::add_media`] names new media.
+#[derive(Clone, Copy, Default)]
+enum MediaKeys {
+    /// `image{n}.{ext}`, the first number no key takes.
+    #[default]
+    Numbered,
+    /// Live co-editing: `m` and the first 16 hex digits of the bytes' SHA-256, then `.` and the extension, so two clients that add
+    /// the same picture make the same key and different pictures different keys (collab design 2.1).
+    Hashed,
+    /// [`crate::story::content_key`]: the whole SHA-256 and the extension.
+    Content,
 }
 
 impl MediaIndex {
@@ -33,7 +53,10 @@ impl MediaIndex {
     }
 
     fn find(&self, media: &BTreeMap<String, Arc<Vec<u8>>>, bytes: &Vec<u8>) -> Option<String> {
-        self.by_bytes.get(bytes).filter(|k| media.get(*k).is_some_and(|v| **v == *bytes)).cloned()
+        self.by_bytes
+            .get(bytes)
+            .filter(|k| media.get(*k).is_some_and(|v| **v == *bytes))
+            .cloned()
     }
 }
 
@@ -67,7 +90,7 @@ impl Document {
             styles: Arc::new(StyleSheet::builtin()),
             numbering: Arc::default(),
             comments: BTreeMap::new(),
-            revisions: Vec::new(),
+            revisions: BTreeMap::new(),
             settings: Settings::default(),
             core: CoreProps::default(),
             sources: Vec::new(),
@@ -78,6 +101,7 @@ impl Document {
             passthrough: BTreeMap::new(),
             glossary: Vec::new(),
             media_index: MediaIndex::default(),
+            id_source: IdSource::default(),
         }
     }
 
@@ -94,7 +118,15 @@ impl Document {
     /// A document from plain text, one paragraph per line.
     pub fn from_text(text: &str) -> Self {
         let mut d = Document::new();
-        d.body = text.split('\n').map(|l| para_block(Paragraph::with_text(l.trim_end_matches('\r'), CharProps::default()))).collect();
+        d.body = text
+            .split('\n')
+            .map(|l| {
+                para_block(Paragraph::with_text(
+                    l.trim_end_matches('\r'),
+                    CharProps::default(),
+                ))
+            })
+            .collect();
         d.ensure_nonempty();
         d
     }
@@ -115,15 +147,19 @@ impl Document {
     }
 
     fn fix_story_blocks(bl: &mut Blocks) {
-        if !bl.iter().any(|b| matches!(**b, Block::Para(_))) || bl.last().is_some_and(|b| b.as_para().is_none()) {
+        if !bl.iter().any(|b| matches!(**b, Block::Para(_)))
+            || bl.last().is_some_and(|b| b.as_para().is_none())
+        {
             bl.push(para_block(Paragraph::new()));
         }
         for b in bl.iter_mut() {
             let needs = match &**b {
                 Block::Para(_) => false,
-                Block::Table(t) => {
-                    t.rows.iter().any(|r| r.cells.iter().any(|c| c.blocks.last().is_none_or(|b| b.as_para().is_none())))
-                }
+                Block::Table(t) => t.rows.iter().any(|r| {
+                    r.cells
+                        .iter()
+                        .any(|c| c.blocks.last().is_none_or(|b| b.as_para().is_none()))
+                }),
                 Block::Container(c) => {
                     c.title.len() > 1
                         || c.title.first().is_some_and(|b| b.as_para().is_none())
@@ -188,6 +224,7 @@ impl Document {
             passthrough,
             glossary,
             media_index: _,
+            id_source: _,
         } = self;
         let Document {
             schema: _,
@@ -209,6 +246,7 @@ impl Document {
             passthrough: other_passthrough,
             glossary: other_glossary,
             media_index: _,
+            id_source: _,
         } = other;
         same_blocks(body, other_body)
             && same_parts(parts, other_parts)
@@ -237,7 +275,11 @@ impl Document {
     pub fn story_mut(&mut self, s: StoryRef) -> Result<&mut Blocks> {
         match s {
             StoryRef::Body => Ok(&mut self.body),
-            StoryRef::Part(id) => self.parts.get_mut(&id).map(|p| &mut p.blocks).ok_or(DocError::BadStory(s)),
+            StoryRef::Part(id) => self
+                .parts
+                .get_mut(&id)
+                .map(|p| &mut p.blocks)
+                .ok_or(DocError::BadStory(s)),
         }
     }
 
@@ -265,7 +307,9 @@ impl Document {
         for ch in parent.chunks(3) {
             let [b, r, c] = ch else { return Err(bad()) };
             let blk = bl.get_mut(*b as usize).ok_or_else(bad)?;
-            bl = Arc::make_mut(blk).list_mut(*r as usize, *c as usize).ok_or_else(bad)?;
+            bl = Arc::make_mut(blk)
+                .list_mut(*r as usize, *c as usize)
+                .ok_or_else(bad)?;
         }
         Ok(bl)
     }
@@ -336,25 +380,48 @@ impl Document {
 
     /// First and last positions of a story.
     pub fn start_of(&self, s: StoryRef) -> Pos {
-        let path = self.para_paths(s).into_iter().next().unwrap_or_else(|| Path::top(0));
-        Pos { story: s, path, off: 0 }
+        let path = self
+            .para_paths(s)
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| Path::top(0));
+        Pos {
+            story: s,
+            path,
+            off: 0,
+        }
     }
     pub fn end_of(&self, s: StoryRef) -> Pos {
         let path = self.para_paths(s).pop().unwrap_or_else(|| Path::top(0));
         let off = self.para(s, &path).map(|p| p.len()).unwrap_or(0);
-        Pos { story: s, path, off }
+        Pos {
+            story: s,
+            path,
+            off,
+        }
     }
 
     /// The position just after the shape that owns text box story `part` (body first, then the
     /// other parts), for leaving the text box.
     pub fn text_box_anchor(&self, part: u32) -> Option<Pos> {
-        let stories = std::iter::once(StoryRef::Body).chain(self.parts.keys().filter(|k| **k != part).map(|k| StoryRef::Part(*k)));
+        let stories = std::iter::once(StoryRef::Body).chain(
+            self.parts
+                .keys()
+                .filter(|k| **k != part)
+                .map(|k| StoryRef::Part(*k)),
+        );
         for story in stories {
             for path in self.para_paths(story) {
-                let Some(p) = self.para(story, &path) else { continue };
+                let Some(p) = self.para(story, &path) else {
+                    continue;
+                };
                 for (off, o) in p.objects_with_offsets() {
                     if o.text_boxes().contains(&part) {
-                        return Some(Pos { story, path, off: off + para::OBJ.len_utf8() });
+                        return Some(Pos {
+                            story,
+                            path,
+                            off: off + para::OBJ.len_utf8(),
+                        });
                     }
                 }
             }
@@ -377,11 +444,25 @@ impl Document {
     /// Clamp a position into the document (valid path, char boundary).
     pub fn clamp(&self, p: &Pos) -> Pos {
         if let Some(para) = self.para_at(p) {
-            return Pos { story: p.story, path: p.path.clone(), off: para.clamp(p.off) };
+            return Pos {
+                story: p.story,
+                path: p.path.clone(),
+                off: para.clamp(p.off),
+            };
         }
-        let story = if self.story(p.story).is_some() { p.story } else { StoryRef::Body };
+        let story = if self.story(p.story).is_some() {
+            p.story
+        } else {
+            StoryRef::Body
+        };
         let all = self.para_paths(story);
-        let path = all.iter().rev().find(|q| **q <= p.path).or(all.first()).cloned().unwrap_or_else(|| Path::top(0));
+        let path = all
+            .iter()
+            .rev()
+            .find(|q| **q <= p.path)
+            .or(all.first())
+            .cloned()
+            .unwrap_or_else(|| Path::top(0));
         let off = self.para(story, &path).map(|q| q.clamp(p.off)).unwrap_or(0);
         Pos { story, path, off }
     }
@@ -435,33 +516,53 @@ impl Document {
     pub fn note_options(&self, sect: &SectionProps, endnote: bool) -> section::NoteOptions {
         use section::NotePos;
         let (own, doc, fmt) = if endnote {
-            (&sect.endnote_pr, &self.settings.endnote_pr, self.settings.endnote_format)
+            (
+                &sect.endnote_pr,
+                &self.settings.endnote_pr,
+                self.settings.endnote_format,
+            )
         } else {
-            (&sect.footnote_pr, &self.settings.footnote_pr, self.settings.footnote_format)
+            (
+                &sect.footnote_pr,
+                &self.settings.footnote_pr,
+                self.settings.footnote_format,
+            )
         };
         let pos = own.pos.or(doc.pos);
         let pos = if endnote {
-            pos.filter(|p| matches!(p, NotePos::SectEnd | NotePos::DocEnd)).unwrap_or(NotePos::DocEnd)
+            pos.filter(|p| matches!(p, NotePos::SectEnd | NotePos::DocEnd))
+                .unwrap_or(NotePos::DocEnd)
         } else {
-            pos.filter(|p| matches!(p, NotePos::PageBottom | NotePos::BeneathText)).unwrap_or(NotePos::PageBottom)
+            pos.filter(|p| matches!(p, NotePos::PageBottom | NotePos::BeneathText))
+                .unwrap_or(NotePos::PageBottom)
         };
         section::NoteOptions {
             pos,
             num_fmt: own.num_fmt.unwrap_or(fmt),
-            num_start: own.num_start.or(doc.num_start).unwrap_or(1).clamp(1, section::MAX_NOTE_START),
+            num_start: own
+                .num_start
+                .or(doc.num_start)
+                .unwrap_or(1)
+                .clamp(1, section::MAX_NOTE_START),
             num_restart: own.num_restart.or(doc.num_restart).unwrap_or_default(),
         }
     }
 
     /// The section that contains top-level body block `block` (index into `sections()`).
     pub fn section_index_of(&self, block: usize) -> usize {
-        self.sections().iter().position(|(end, _)| block <= *end).unwrap_or(0)
+        self.sections()
+            .iter()
+            .position(|(end, _)| block <= *end)
+            .unwrap_or(0)
     }
 
     /// Mutable section properties for the section containing body block `block`.
     pub fn section_mut(&mut self, block: usize) -> &mut SectionProps {
         let ends: Vec<usize> = self.sections().iter().map(|(e, _)| *e).collect();
-        let idx = ends.iter().position(|e| block <= *e).unwrap_or(ends.len().saturating_sub(1));
+        let idx = ends
+            .iter()
+            .position(|e| block <= *e)
+            .unwrap_or(ends.len().saturating_sub(1));
         if idx + 1 < ends.len()
             && let Some(e) = ends.get(idx)
             && let Some(Block::Para(p)) = self.body.get_mut(*e).map(Arc::make_mut)
@@ -475,11 +576,16 @@ impl Document {
     /// Remove the section break on the mark of top-level body paragraph `block`: its section
     /// joins the following one ([`SectionProps::absorb`]). False when there is no break there.
     pub fn remove_section_break(&mut self, block: usize) -> bool {
-        if !matches!(self.body.get(block).map(|b| &**b), Some(Block::Para(p)) if p.section.is_some()) {
+        if !matches!(self.body.get(block).map(|b| &**b), Some(Block::Para(p)) if p.section.is_some())
+        {
             return false;
         }
-        let Some(Block::Para(p)) = self.body.get_mut(block).map(Arc::make_mut) else { return false };
-        let Some(before) = p.section.take() else { return false };
+        let Some(Block::Para(p)) = self.body.get_mut(block).map(Arc::make_mut) else {
+            return false;
+        };
+        let Some(before) = p.section.take() else {
+            return false;
+        };
         self.section_mut(block).absorb(&before);
         true
     }
@@ -492,9 +598,21 @@ impl Document {
 
     /// [`Document::add_part`], or an error, adding nothing, when every part id is taken.
     pub fn try_add_part(&mut self, kind: PartKind, blocks: Blocks) -> Result<u32> {
-        let id = free_id(self.parts.keys().next_back().copied(), self.parts.keys().copied(), 1)
-            .ok_or_else(|| DocError::Invalid("no free part id".into()))?;
-        let mut part = Part { kind, blocks, body: TextBody::default() };
+        let leased = self.id_source.take_free(|id| self.parts.contains_key(&id));
+        let id = match leased {
+            Some(id) => id,
+            None => free_id(
+                self.parts.keys().next_back().copied(),
+                self.parts.keys().copied(),
+                1,
+            )
+            .ok_or_else(|| DocError::Invalid("no free part id".into()))?,
+        };
+        let mut part = Part {
+            kind,
+            blocks,
+            body: TextBody::default(),
+        };
         if part.blocks.is_empty() {
             part.blocks.push(para_block(Paragraph::new()));
         }
@@ -510,7 +628,10 @@ impl Document {
 
     /// Word's default count: the body plus its text boxes, footnotes and endnotes.
     pub fn word_count_including_notes(&self) -> usize {
-        self.counted_stories().iter().map(|s| self.story_word_count(*s)).sum()
+        self.counted_stories()
+            .iter()
+            .map(|s| self.story_word_count(*s))
+            .sum()
     }
 
     /// Word count of one story, including generated numbered-list labels.
@@ -531,7 +652,11 @@ impl Document {
     /// a first-page or even-page header whose option is off, a linked text box's own text) and
     /// comment text aren't included.
     pub fn shown_stories(&self) -> Vec<StoryRef> {
-        let followers: std::collections::BTreeSet<u32> = self.text_box_chains().into_iter().flat_map(|c| c.into_iter().skip(1)).collect();
+        let followers: std::collections::BTreeSet<u32> = self
+            .text_box_chains()
+            .into_iter()
+            .flat_map(|c| c.into_iter().skip(1))
+            .collect();
         let follow = |o: &InlineObject| {
             let mut v = notes_and_boxes(o);
             v.retain(|(id, _)| !followers.contains(id));
@@ -541,7 +666,8 @@ impl Document {
         let mut seen: std::collections::BTreeSet<StoryRef> = out.iter().copied().collect();
         let mut roots = Vec::new();
         let mut root_seen = std::collections::BTreeSet::new();
-        let (mut headers, mut footers) = (section::HeaderSet::default(), section::HeaderSet::default());
+        let (mut headers, mut footers) =
+            (section::HeaderSet::default(), section::HeaderSet::default());
         for (_, sec) in self.sections() {
             // Unset versions are inherited from the previous section.
             for (set, own) in [(&mut headers, &sec.headers), (&mut footers, &sec.footers)] {
@@ -551,9 +677,18 @@ impl Document {
                 let first = set.first.filter(|_| sec.title_page);
                 let even = set.even.filter(|_| self.settings.even_odd_headers);
                 // By the first page each one shows on: page 1, then page 2 (even), then page 3.
-                let order = if sec.title_page { [first, even, set.default] } else { [set.default, even, None] };
+                let order = if sec.title_page {
+                    [first, even, set.default]
+                } else {
+                    [set.default, even, None]
+                };
                 for id in order.into_iter().flatten() {
-                    if self.parts.get(&id).is_some_and(|p| matches!(p.kind, PartKind::Header | PartKind::Footer)) && root_seen.insert(id) {
+                    if self
+                        .parts
+                        .get(&id)
+                        .is_some_and(|p| matches!(p.kind, PartKind::Header | PartKind::Footer))
+                        && root_seen.insert(id)
+                    {
                         roots.push(StoryRef::Part(id));
                     }
                 }
@@ -575,11 +710,22 @@ impl Document {
             return 0;
         }
         let roots = std::iter::once(StoryRef::Body)
-            .chain(self.parts.iter().filter(|(_, p)| p.kind != PartKind::TextBox).map(|(id, _)| StoryRef::Part(*id)))
+            .chain(
+                self.parts
+                    .iter()
+                    .filter(|(_, p)| p.kind != PartKind::TextBox)
+                    .map(|(id, _)| StoryRef::Part(*id)),
+            )
             .collect();
-        let live = self.reachable(roots, &|o| o.text_boxes().into_iter().map(|id| (id, &[PartKind::TextBox][..])).collect());
+        let live = self.reachable(roots, &|o| {
+            o.text_boxes()
+                .into_iter()
+                .map(|id| (id, &[PartKind::TextBox][..]))
+                .collect()
+        });
         let before = self.parts.len();
-        self.parts.retain(|id, p| p.kind != PartKind::TextBox || live.contains(&StoryRef::Part(*id)));
+        self.parts
+            .retain(|id, p| p.kind != PartKind::TextBox || live.contains(&StoryRef::Part(*id)));
         let gone = before - self.parts.len();
         if gone > 0 {
             // A link to a box that went ends the chain there (its id may be reused).
@@ -598,7 +744,11 @@ impl Document {
     /// already linked from another, or links running in a circle are ignored (those boxes show
     /// their own text); a chain stops after [`MAX_LINKED_BOXES`].
     pub fn text_box_chains(&self) -> Vec<Vec<u32>> {
-        let is_box = |id: u32| self.parts.get(&id).is_some_and(|p| p.kind == PartKind::TextBox);
+        let is_box = |id: u32| {
+            self.parts
+                .get(&id)
+                .is_some_and(|p| p.kind == PartKind::TextBox)
+        };
         // Who links to whom: the first box (by id) to link to a box wins.
         let mut prev: BTreeMap<u32, u32> = BTreeMap::new();
         for (id, p) in &self.parts {
@@ -609,7 +759,12 @@ impl Document {
                 prev.entry(n).or_insert(*id);
             }
         }
-        let next = |id: u32| self.parts.get(&id).and_then(|p| p.body.next).filter(|n| prev.get(n) == Some(&id));
+        let next = |id: u32| {
+            self.parts
+                .get(&id)
+                .and_then(|p| p.body.next)
+                .filter(|n| prev.get(n) == Some(&id))
+        };
         let mut out = Vec::new();
         for (id, p) in &self.parts {
             if p.kind != PartKind::TextBox || prev.contains_key(id) || next(*id).is_none() {
@@ -631,12 +786,17 @@ impl Document {
 
     /// The chain (see [`Document::text_box_chains`]) text box `part` belongs to, if linked.
     pub fn text_box_chain(&self, part: u32) -> Option<Vec<u32>> {
-        self.text_box_chains().into_iter().find(|c| c.contains(&part))
+        self.text_box_chains()
+            .into_iter()
+            .find(|c| c.contains(&part))
     }
 
     /// The size (width, height) of the shapes showing text boxes `ids`, in any story (a group
     /// member's as the group stretches it).
-    pub fn text_box_sizes(&self, ids: &std::collections::BTreeSet<u32>) -> BTreeMap<u32, (f32, f32)> {
+    pub fn text_box_sizes(
+        &self,
+        ids: &std::collections::BTreeSet<u32>,
+    ) -> BTreeMap<u32, (f32, f32)> {
         let mut out = BTreeMap::new();
         let stories = std::iter::once(&self.body).chain(self.parts.values().map(|p| &p.blocks));
         for blocks in stories {
@@ -644,7 +804,12 @@ impl Document {
                 edit::each_para(b, 0, &mut |p| {
                     for o in &p.objects {
                         match o {
-                            InlineObject::Shape { story: Some(id), w, h, .. } if ids.contains(id) => {
+                            InlineObject::Shape {
+                                story: Some(id),
+                                w,
+                                h,
+                                ..
+                            } if ids.contains(id) => {
                                 out.entry(*id).or_insert((*w, *h));
                             }
                             InlineObject::Group { w, h, .. } => {
@@ -682,7 +847,10 @@ impl Document {
 
     /// Like [`Document::objects_in_reading_order_at`], also giving the top-level body block each
     /// object is in (for objects in text boxes, the block of the box's anchor).
-    pub fn objects_in_reading_order_by_block(&self, f: &mut dyn FnMut(usize, &Paragraph, usize) -> bool) {
+    pub fn objects_in_reading_order_by_block(
+        &self,
+        f: &mut dyn FnMut(usize, &Paragraph, usize) -> bool,
+    ) {
         let mut budget = BoxBudget::default();
         for (i, b) in self.body.iter().enumerate() {
             self.walk_objects(std::slice::from_ref(b), &mut budget, &mut |p, k| f(i, p, k));
@@ -694,7 +862,10 @@ impl Document {
     pub fn notes_in_text_box(&self, part: u32) -> Vec<u32> {
         let mut out = Vec::new();
         let mut budget = BoxBudget::default();
-        if let Some(p) = self.parts.get(&part).filter(|p| p.kind == PartKind::TextBox)
+        if let Some(p) = self
+            .parts
+            .get(&part)
+            .filter(|p| p.kind == PartKind::TextBox)
             && budget.enter(part)
         {
             self.walk_objects(&p.blocks, &mut budget, &mut |p, k| {
@@ -708,7 +879,12 @@ impl Document {
         out
     }
 
-    fn walk_objects(&self, blocks: &[Arc<Block>], budget: &mut BoxBudget, f: &mut dyn FnMut(&Paragraph, usize) -> bool) {
+    fn walk_objects(
+        &self,
+        blocks: &[Arc<Block>],
+        budget: &mut BoxBudget,
+        f: &mut dyn FnMut(&Paragraph, usize) -> bool,
+    ) {
         for b in blocks {
             edit::each_para(b, 0, &mut |p| {
                 for (k, o) in p.objects.iter().enumerate() {
@@ -716,7 +892,8 @@ impl Document {
                         continue;
                     }
                     for id in o.text_boxes() {
-                        if let Some(part) = self.parts.get(&id).filter(|p| p.kind == PartKind::TextBox)
+                        if let Some(part) =
+                            self.parts.get(&id).filter(|p| p.kind == PartKind::TextBox)
                             && budget.enter(id)
                         {
                             self.walk_objects(&part.blocks, budget, f);
@@ -730,7 +907,11 @@ impl Document {
 
     /// `roots`, then every story their objects lead to (`follow`: an object's story id and the
     /// part kinds that count), transitively, in the order found.
-    fn reachable(&self, roots: Vec<StoryRef>, follow: &dyn Fn(&InlineObject) -> Vec<(u32, &'static [PartKind])>) -> Vec<StoryRef> {
+    fn reachable(
+        &self,
+        roots: Vec<StoryRef>,
+        follow: &dyn Fn(&InlineObject) -> Vec<(u32, &'static [PartKind])>,
+    ) -> Vec<StoryRef> {
         let mut out = roots;
         let mut seen: std::collections::BTreeSet<StoryRef> = out.iter().copied().collect();
         let mut i = 0;
@@ -743,7 +924,9 @@ impl Document {
                 });
             }
             for (id, kinds) in found {
-                if self.parts.get(&id).is_some_and(|p| kinds.contains(&p.kind)) && seen.insert(StoryRef::Part(id)) {
+                if self.parts.get(&id).is_some_and(|p| kinds.contains(&p.kind))
+                    && seen.insert(StoryRef::Part(id))
+                {
                     out.push(StoryRef::Part(id));
                 }
             }
@@ -751,15 +934,14 @@ impl Document {
         out
     }
 
-    /// A drawing id no shape uses yet (for gluing a connector to a shape that has none).
-    pub fn next_shape_id(&self) -> u32 {
-        let mut max = 0u32;
+    /// The glue id (`ShapeExtra::id`) of every shape in the document, the members of groups too; 0 for one with none yet.
+    fn each_shape_id(&self, f: &mut dyn FnMut(u32)) {
         let mut see = |o: &InlineObject| match o {
-            InlineObject::Shape { extra, .. } => max = max.max(extra.id),
+            InlineObject::Shape { extra, .. } => f(extra.id),
             InlineObject::Group { children, .. } => {
                 for c in children {
                     if let InlineObject::Shape { extra, .. } = &c.obj {
-                        max = max.max(extra.id);
+                        f(extra.id);
                     }
                 }
             }
@@ -770,12 +952,29 @@ impl Document {
                 edit::each_para(b, 0, &mut |p| p.objects.iter().for_each(&mut see));
             }
         }
+    }
+
+    /// A drawing id no shape uses yet (for gluing a connector to a shape that has none).
+    pub fn next_shape_id(&self) -> u32 {
+        let mut max = 0u32;
+        self.each_shape_id(&mut |id| max = max.max(id));
         max.saturating_add(1).max(1)
+    }
+
+    /// Whether some shape of the document has the glue id `id`.
+    pub fn shape_id_in_use(&self, id: u32) -> bool {
+        let mut used = false;
+        self.each_shape_id(&mut |other| used |= other == id);
+        used
     }
 
     /// Change every inline object in every story (paragraphs inside tables too), copying only
     /// the blocks whose paragraphs `wants` says have objects to change.
-    pub fn objects_mut(&mut self, wants: &dyn Fn(&InlineObject) -> bool, f: &mut dyn FnMut(&mut InlineObject)) {
+    pub fn objects_mut(
+        &mut self,
+        wants: &dyn Fn(&InlineObject) -> bool,
+        f: &mut dyn FnMut(&mut InlineObject),
+    ) {
         let mut stories: Vec<&mut Blocks> = vec![&mut self.body];
         stories.extend(self.parts.values_mut().map(|p| &mut p.blocks));
         for blocks in stories {
@@ -814,6 +1013,64 @@ impl Document {
         self.para_paths(StoryRef::Body).len()
     }
 
+    /// Adds a tracked-change record and returns its key: in a live document the next leased number no record uses, else one
+    /// past the largest key (0 for the first), so a document read from a file keeps 0, 1, 2 and so on.
+    pub fn add_revision(&mut self, r: crate::Revision) -> u32 {
+        crate::add_revision_to(&mut self.revisions, &self.id_source, r)
+    }
+
+    /// A live session's id source: new parts, comments and editable ranges take their ids from it from now on.
+    pub fn use_id_source(&mut self, id_source: IdSource) {
+        self.id_source = id_source;
+    }
+
+    pub fn id_source(&self) -> &IdSource {
+        &self.id_source
+    }
+
+    /// New media get content-hash keys from now on (live co-editing). Keys already in the document stay.
+    pub fn use_hashed_media_keys(&mut self) {
+        self.media_index.keys = MediaKeys::Hashed;
+    }
+
+    /// New media get [`crate::story::content_key`] keys from now on. Keys already in the document stay.
+    pub fn use_content_media_keys(&mut self) {
+        self.media_index.keys = MediaKeys::Content;
+    }
+
+    /// Every media key an object of the body or of a part names, by the objects' own scan ([`InlineObject::rename_media`]).
+    pub fn named_media(&self) -> BTreeSet<String> {
+        let mut keys: BTreeSet<String> = BTreeSet::new();
+        let stories = std::iter::once(&self.body).chain(self.parts.values().map(|p| &p.blocks));
+        for block in stories.flatten() {
+            edit::each_para(block, 0, &mut |p| {
+                for object in &p.objects {
+                    object.clone().rename_media(&mut |key| {
+                        keys.insert(key.to_owned());
+                        key.to_owned()
+                    });
+                }
+            });
+        }
+        keys
+    }
+
+    /// Every block of the body is a paragraph with empty props, an empty mark, no object and no section, every run's props are
+    /// empty, and no paragraph's text holds a manual line break (`LINE_BREAK`).
+    pub fn is_plain_text(&self) -> bool {
+        self.body.iter().all(|block| match &**block {
+            Block::Para(p) => {
+                p.props.is_empty()
+                    && p.mark.is_empty()
+                    && p.objects.is_empty()
+                    && p.section.is_none()
+                    && p.runs.iter().all(|r| r.props.is_empty())
+                    && !p.text.contains(para::LINE_BREAK)
+            }
+            _ => false,
+        })
+    }
+
     /// Add a media item; returns its key (deduplicated by content).
     pub fn add_media(&mut self, bytes: Vec<u8>, ext: &str) -> String {
         let ix = &mut self.media_index;
@@ -830,41 +1087,75 @@ impl Document {
                 return k;
             }
         }
-        let n = self.media.len().saturating_add(1);
-        let mut i = n.max(ix.next);
-        let mut key = format!("image{i}.{ext}");
-        while self.media.contains_key(&key) {
-            i = i.saturating_add(1);
-            key = format!("image{i}.{ext}");
-        }
+        let key: String = match ix.keys {
+            MediaKeys::Content => crate::story::content_key(&bytes, ext),
+            MediaKeys::Hashed => {
+                let hex: String = {
+                    use sha2::Digest;
+                    sha2::Sha256::digest(&bytes)
+                        .iter()
+                        .map(|b| format!("{b:02x}"))
+                        .collect()
+                };
+                let mut key = format!("m{}.{ext}", &hex[..16]);
+                let mut collision = 2;
+                while self.media.get(&key).is_some_and(|v| **v != bytes) {
+                    key = format!("m{}-{collision}.{ext}", &hex[..16]);
+                    collision += 1;
+                }
+                key
+            }
+            MediaKeys::Numbered => {
+                let n = self.media.len().saturating_add(1);
+                let mut i = n.max(ix.next);
+                let mut key = format!("image{i}.{ext}");
+                while self.media.contains_key(&key) {
+                    i = i.saturating_add(1);
+                    key = format!("image{i}.{ext}");
+                }
+                ix.next = i.saturating_add(1);
+                key
+            }
+        };
         let bytes = Arc::new(bytes);
         self.media.insert(key.clone(), bytes.clone());
         ix.by_bytes.entry(bytes).or_insert_with(|| key.clone());
         ix.len = self.media.len();
-        ix.next = i.saturating_add(1);
         key
     }
 
     /// The value of a custom property (names compare case-insensitively, as in Word).
     pub fn custom_prop(&self, name: &str) -> Option<&str> {
-        self.custom_props.iter().find(|p| p.name.eq_ignore_ascii_case(name)).map(|p| p.value.as_str())
+        self.custom_props
+            .iter()
+            .find(|p| p.name.eq_ignore_ascii_case(name))
+            .map(|p| p.value.as_str())
     }
 
     /// Set a custom text property, replacing one of the same name in place.
     pub fn set_custom_prop(&mut self, name: &str, value: &str) {
-        match self.custom_props.iter_mut().find(|p| p.name.eq_ignore_ascii_case(name)) {
+        match self
+            .custom_props
+            .iter_mut()
+            .find(|p| p.name.eq_ignore_ascii_case(name))
+        {
             Some(p) => {
                 p.kind = "lpwstr".into();
                 p.value = value.to_string();
             }
-            None => self.custom_props.push(CustomProp { name: name.to_string(), kind: "lpwstr".into(), value: value.to_string() }),
+            None => self.custom_props.push(CustomProp {
+                name: name.to_string(),
+                kind: "lpwstr".into(),
+                value: value.to_string(),
+            }),
         }
     }
 
     /// Remove a custom property. Returns whether it existed.
     pub fn remove_custom_prop(&mut self, name: &str) -> bool {
         let n = self.custom_props.len();
-        self.custom_props.retain(|p| !p.name.eq_ignore_ascii_case(name));
+        self.custom_props
+            .retain(|p| !p.name.eq_ignore_ascii_case(name));
         self.custom_props.len() != n
     }
 
@@ -874,24 +1165,41 @@ impl Document {
     /// [`InlineObject::PermEnd`], or the end of the story when it has none).
     pub fn perm_ranges(&self) -> Vec<PermRange> {
         let mut out: Vec<PermRange> = Vec::new();
-        let stories = std::iter::once(StoryRef::Body).chain(self.parts.keys().map(|k| StoryRef::Part(*k)));
+        let stories =
+            std::iter::once(StoryRef::Body).chain(self.parts.keys().map(|k| StoryRef::Part(*k)));
         for story in stories {
             // Open ranges by id, latest last (an end closes the latest open range of its id).
             let mut open: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
             for path in self.para_paths(story) {
-                let Some(p) = self.para(story, &path) else { continue };
+                let Some(p) = self.para(story, &path) else {
+                    continue;
+                };
                 for (off, o) in p.objects_with_offsets() {
                     match o {
                         InlineObject::PermStart { id, group, editor } => {
-                            let start = Pos { story, path: path.clone(), off: off + para::OBJ.len_utf8() };
+                            let start = Pos {
+                                story,
+                                path: path.clone(),
+                                off: off + para::OBJ.len_utf8(),
+                            };
                             open.entry(*id).or_default().push(out.len());
-                            out.push(PermRange { id: *id, group: group.clone(), editor: editor.clone(), start: start.clone(), end: start });
+                            out.push(PermRange {
+                                id: *id,
+                                group: group.clone(),
+                                editor: editor.clone(),
+                                start: start.clone(),
+                                end: start,
+                            });
                         }
                         InlineObject::PermEnd { id } => {
                             if let Some(i) = open.get_mut(id).and_then(Vec::pop)
                                 && let Some(r) = out.get_mut(i)
                             {
-                                r.end = Pos { story, path: path.clone(), off };
+                                r.end = Pos {
+                                    story,
+                                    path: path.clone(),
+                                    off,
+                                };
                             }
                         }
                         _ => {}
@@ -916,11 +1224,151 @@ impl Document {
             if let Some(p) = self.para(StoryRef::Body, &path) {
                 for (off, o) in p.objects_with_offsets() {
                     if let InlineObject::BookmarkStart { name } = o {
-                        out.push((name.clone(), Pos { story: StoryRef::Body, path: path.clone(), off }));
+                        out.push((
+                            name.clone(),
+                            Pos {
+                                story: StoryRef::Body,
+                                path: path.clone(),
+                                off,
+                            },
+                        ));
                     }
                 }
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counted_media_keys_until_live() {
+        let mut doc = Document::new();
+        assert_eq!(doc.add_media(vec![1, 2, 3], "png"), "image1.png");
+    }
+
+    /// Collab 2.1: a live document numbers new parts from its id source; a part that went does not give its number back.
+    #[test]
+    fn live_parts_take_leased_keys_and_never_reuse_one() {
+        let mut doc = Document::new();
+        let id_source = IdSource::local(Vec::new());
+        id_source.add_range(100, 4096);
+        doc.use_id_source(id_source);
+        assert_eq!(
+            doc.try_add_part(PartKind::Footnote, Vec::new()).ok(),
+            Some(100)
+        );
+        doc.parts.remove(&100);
+        assert_eq!(
+            doc.try_add_part(PartKind::Footnote, Vec::new()).ok(),
+            Some(101)
+        );
+        // A number a remote edit already used is skipped.
+        doc.parts.insert(
+            102,
+            Part {
+                kind: PartKind::Footnote,
+                blocks: Vec::new(),
+                body: TextBody::default(),
+            },
+        );
+        assert_eq!(
+            doc.try_add_part(PartKind::Footnote, Vec::new()).ok(),
+            Some(103)
+        );
+        // A copy of the document (an undo snapshot) shares the ranges.
+        let mut copy = doc.clone();
+        assert_eq!(
+            copy.try_add_part(PartKind::Footnote, Vec::new()).ok(),
+            Some(104)
+        );
+        assert_eq!(
+            doc.try_add_part(PartKind::Footnote, Vec::new()).ok(),
+            Some(105)
+        );
+    }
+
+    fn record() -> crate::Revision {
+        crate::Revision::new(crate::RevisionKind::Insert, "Ann", "2026-11-04T00:00:00Z")
+    }
+
+    /// Collab 2.1, "Revisions": a record's key is one past the largest outside a live session, so a file read from Word keeps
+    /// 0, 1, 2; in a live session it is the next leased number that no record uses.
+    #[test]
+    fn a_tracked_change_record_takes_the_next_free_key() {
+        let mut doc = Document::new();
+        assert_eq!(
+            [
+                doc.add_revision(record()),
+                doc.add_revision(record()),
+                doc.add_revision(record())
+            ],
+            [0, 1, 2]
+        );
+        doc.revisions.insert(5, record());
+        assert_eq!(
+            doc.add_revision(record()),
+            6,
+            "one past the largest, not the count"
+        );
+
+        let live = || {
+            let id_source = IdSource::local(Vec::new());
+            id_source.add_range(100, 4096);
+            let mut doc = Document::new();
+            doc.use_id_source(id_source);
+            doc
+        };
+        let mut doc = live();
+        assert_eq!(
+            [
+                doc.add_revision(record()),
+                doc.add_revision(record()),
+                doc.add_revision(record())
+            ],
+            [100, 101, 102]
+        );
+        let mut doc = live();
+        doc.revisions.insert(101, record());
+        assert_eq!(
+            [doc.add_revision(record()), doc.add_revision(record())],
+            [100, 102],
+            "a key a remote edit holds is skipped"
+        );
+        assert_eq!(doc.revisions.len(), 3);
+    }
+
+    #[test]
+    fn parts_outside_a_live_session_take_one_past_the_largest() {
+        let mut doc = Document::new();
+        assert_eq!(
+            doc.try_add_part(PartKind::Footnote, Vec::new()).ok(),
+            Some(1)
+        );
+        assert_eq!(
+            doc.try_add_part(PartKind::Footnote, Vec::new()).ok(),
+            Some(2)
+        );
+        doc.parts.remove(&2);
+        assert_eq!(
+            doc.try_add_part(PartKind::Footnote, Vec::new()).ok(),
+            Some(2),
+            "the old rule gives a freed key back"
+        );
+    }
+
+    #[test]
+    fn hashed_key_avoids_a_prefix_collision() {
+        let mut doc = Document::new();
+        doc.media
+            .insert("m039058c6f2c0cb49.png".into(), Arc::new(vec![9]));
+        doc.use_hashed_media_keys();
+        assert_eq!(
+            doc.add_media(vec![1, 2, 3], "png"),
+            "m039058c6f2c0cb49-2.png"
+        );
     }
 }

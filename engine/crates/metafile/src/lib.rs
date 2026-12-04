@@ -6,7 +6,14 @@
 //! never a panic.
 //!
 //! Records follow MS-WMF and MS-EMF. Records outside the supported set are skipped silently.
-#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unimplemented,
+    clippy::todo,
+    clippy::unreachable
+)]
 #![forbid(unsafe_code)]
 
 mod bytes;
@@ -62,7 +69,12 @@ pub enum Item {
         even_odd: bool,
     },
     /// A bitmap stretched into `rect` = `[x, y, w, h]` (picture units), RGBA8 rows top-down.
-    Bitmap { rect: [f32; 4], width: u32, height: u32, rgba: Vec<u8> },
+    Bitmap {
+        rect: [f32; 4],
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    },
     /// A run of text; the renderers shape it with the named font (see [`Text::layout`]).
     Text(Text),
 }
@@ -163,12 +175,20 @@ pub fn is_metafile(bytes: &[u8]) -> bool {
 /// Maps device-space output into the picture frame. Without a usable frame the frame is the bounding
 /// box of the drawing, so the origin is still the top-left of what was drawn.
 fn build(raw: Vec<Raw>, clips: Vec<Option<[f64; 4]>>, frame: Option<Frame>) -> Picture {
-    let frame = frame.filter(|f| f.rect.iter().all(|v| v.is_finite()) && f.rect[2] > 0.0 && f.rect[3] > 0.0);
+    let frame = frame
+        .filter(|f| f.rect.iter().all(|v| v.is_finite()) && f.rect[2] > 0.0 && f.rect[3] > 0.0);
     let (rect, size) = match frame {
         Some(f) => (f.rect, f.size.unwrap_or((f.rect[2], f.rect[3]))),
         None => match bbox(&raw) {
             Some([x0, y0, x1, y1]) => ([x0, y0, x1 - x0, y1 - y0], (x1 - x0, y1 - y0)),
-            None => return Picture { width: 0.0, height: 0.0, items: Vec::new(), clips: Vec::new() },
+            None => {
+                return Picture {
+                    width: 0.0,
+                    height: 0.0,
+                    items: Vec::new(),
+                    clips: Vec::new(),
+                };
+            }
         },
     };
     let sx = if rect[2] > 0.0 { size.0 / rect[2] } else { 1.0 };
@@ -178,27 +198,59 @@ fn build(raw: Vec<Raw>, clips: Vec<Option<[f64; 4]>>, frame: Option<Frame>) -> P
     // No stroke is wider than the picture's diagonal: anything wider is a mapping artefact.
     let diag = size.0.hypot(size.1);
     let item = |r: Raw| match r {
-        Raw::Path { ops, fill, stroke, even_odd } => {
-            let segs = ops.iter().map(|op| seg(op, tf)).collect::<Option<Vec<Seg>>>()?;
+        Raw::Path {
+            ops,
+            fill,
+            stroke,
+            even_odd,
+        } => {
+            let segs = ops
+                .iter()
+                .map(|op| seg(op, tf))
+                .collect::<Option<Vec<Seg>>>()?;
             if segs.len() < 2 {
                 return None;
             }
             let stroke = stroke.and_then(|(c, w)| Some((c, f((w * stroke_scale).min(diag))?)));
-            Some(Item::Path { segs, fill, stroke, even_odd })
+            Some(Item::Path {
+                segs,
+                fill,
+                stroke,
+                even_odd,
+            })
         }
         Raw::Bitmap { rect: r, img } => {
             let (x, y) = tf((r[0], r[1]));
             let rect = [f(x)?, f(y)?, f(r[2] * sx)?, f(r[3] * sy)?];
-            Some(Item::Bitmap { rect, width: img.w as u32, height: img.h as u32, rgba: img.px })
+            Some(Item::Bitmap {
+                rect,
+                width: img.w as u32,
+                height: img.h as u32,
+                rgba: img.px,
+            })
         }
         Raw::Text(t) => text_item(t, tf, sx, sy),
     };
     let clip = |c: [f64; 4]| {
         let (a, b) = (tf((c[0], c[1])), tf((c[2], c[3])));
-        Some([f(a.0.min(b.0))?, f(a.1.min(b.1))?, f(a.0.max(b.0))?, f(a.1.max(b.1))?])
+        Some([
+            f(a.0.min(b.0))?,
+            f(a.1.min(b.1))?,
+            f(a.0.max(b.0))?,
+            f(a.1.max(b.1))?,
+        ])
     };
-    let (items, clips) = raw.into_iter().zip(clips).filter_map(|(r, c)| Some((item(r)?, c.and_then(clip)))).unzip();
-    Picture { width: f(size.0).unwrap_or(0.0), height: f(size.1).unwrap_or(0.0), items, clips }
+    let (items, clips) = raw
+        .into_iter()
+        .zip(clips)
+        .filter_map(|(r, c)| Some((item(r)?, c.and_then(clip))))
+        .unzip();
+    Picture {
+        width: f(size.0).unwrap_or(0.0),
+        height: f(size.1).unwrap_or(0.0),
+        items,
+        clips,
+    }
 }
 
 /// A device-space text run mapped into the picture: the reference point through `tf`, lengths by the
@@ -215,7 +267,10 @@ fn text_item(t: RawText, tf: impl Fn(P) -> P, sx: f64, sy: f64) -> Option<Item> 
         24 => VAlign::Baseline,
         _ => VAlign::Top,
     };
-    let dx = t.dx.iter().map(|d| f(d * sx.abs())).collect::<Option<Vec<f32>>>()?;
+    let dx =
+        t.dx.iter()
+            .map(|d| f(d * sx.abs()))
+            .collect::<Option<Vec<f32>>>()?;
     let size = f(t.size * sy.abs()).filter(|s| *s > 0.0)?;
     Some(Item::Text(Text {
         text: t.text,

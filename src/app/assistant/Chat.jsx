@@ -25,7 +25,8 @@ import { afterSlide } from '../sliding.js';
 import { useViewportBox, viewportRect } from '../viewport.js';
 import { MAC } from '../../platform.mjs';
 import {
-  ASSISTANT_DEFAULTS, clearPending, closeChat, CTX, MODEL_FIELD, modelChoices, newChat, pickModel, refreshStatus, saveAssistant, send, setThinking, stop, EFFORTS,
+  ASSISTANT_DEFAULTS, clearPending, cliEfforts, closeChat, CTX, MODEL_FIELD, modelChoices, newChat,
+  pickModel, refreshStatus, saveAssistant, send, setThinking, stop, EFFORTS,
   thinkingEffort, toggleChat, usable, useAssistant,
 } from './assistant.js';
 import { BackgroundPane } from './BackgroundPane.jsx';
@@ -43,7 +44,7 @@ const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize
 const keep = (e) => e.preventDefault(); // buttons that never take the focus
 const MODE_BADGE = { ask: 'Ask first', readonly: 'Read only', all: 'Allow all' }; // the permission mode when it is not Standard
 const CORNER = 10; // px from a corner that resizes
-const privacy = (label = 'Google AI') => `What you send, attachments and pictures included, goes to ${label}.`; // status().providerLabel
+const privacy = (label = 'Google (Gemini API)') => `What you send, attachments and pictures included, goes to ${label}.`; // status().providerLabel
 
 /** The right island: tool search, the dictation mic and the chat button stacked at the page viewport's bottom-right corner, on
  * every page alike (the user, 2026-10-28; a workspace's 1rem from its right edge, clear of its scrollbars). Each shows once its
@@ -217,7 +218,16 @@ function ModelMenu({ edRef, name, cli }) {
         onCloseAutoFocus={(e) => { if (edRef.current) { e.preventDefault(); edRef.current.commands.focus(); } }}
         onKeyDown={(e) => e.key === 'Escape' && e.stopPropagation()}>
         {choices.map(([p, id, text]) => (
-          <DropdownMenuCheckboxItem key={`${p}|${id}`} checked={`${p}|${id}` === current} onCheckedChange={() => pickModel(p, id)}>
+          <DropdownMenuCheckboxItem key={`${p}|${id}`} checked={`${p}|${id}` === current} onCheckedChange={() => {
+            if (cli && p === cli.id && cli.modelEfforts && Object.hasOwn(cli.modelEfforts, id)) {
+              const effField = `${cli.id}Effort`;
+              if (a[effField] && !cliEfforts(cli, id).includes(a[effField])) {
+                saveAssistant({ provider: p, [MODEL_FIELD[p]]: id, [effField]: '' }).then(refreshStatus);
+                return;
+              }
+            }
+            pickModel(p, id);
+          }}>
             <span className="grid"><span>{text}</span>{id && text !== id && <span className="text-xs text-muted-foreground">{id}</span>}</span>
           </DropdownMenuCheckboxItem>
         ))}
@@ -230,11 +240,14 @@ function ModelMenu({ edRef, name, cli }) {
  * at Low, Medium or High. Closing it puts the focus back in the text box; Esc in it closes the menu only, not the panel. */
 function ThinkingMenu({ edRef, cli }) {
   const conf = useStore((s) => s.settings?.assistant);
-  // Claude Code or Codex: Default (the CLI's own) and its efforts, saved in claudeEffort or codexEffort (main passes them on).
+  // Claude Code, Codex, or Antigravity: Default (the CLI's own) and its permitted efforts, saved in <id>Effort.
   const field = cli && `${cli.id}Effort`;
-  const effort = cli ? conf?.[field] || '' : thinkingEffort(conf?.thinking);
+  const model = cli ? conf?.[MODEL_FIELD[cli.id]] || '' : '';
+  const efforts = cli ? cliEfforts(cli, model) : [];
+  const fixed = !!cli && !!model && !!cli.modelEfforts && Object.hasOwn(cli.modelEfforts, model) && efforts.length === 0;
+  const effort = cli ? (fixed ? '' : conf?.[field] || '') : thinkingEffort(conf?.thinking);
   const provider = conf?.provider; // EFFORTS' fourth to sixth fields: Gemini, DeepSeek, Qwen Cloud
-  const items = cli ? [['', 'Default', `${cli.label} decides`], ...cli.efforts.map((id) => [id, id[0].toUpperCase() + id.slice(1), ''])]
+  const items = cli ? (fixed ? [['', 'Fixed by model', `${cli.label} sets effort for this model`]] : [['', 'Default', `${cli.label} decides`], ...efforts.map((id) => [id, id[0].toUpperCase() + id.slice(1), ''])])
     : EFFORTS.map(([id, label, line, gemini, deepseek, qwen]) => [id, label, { deepseek, google: gemini, qwen }[provider] ?? line]);
   const pick = (id) => (cli ? saveAssistant({ [field]: id }) : setThinking(id));
   const auto = cli ? '' : 'auto';
@@ -555,7 +568,7 @@ function ChatPanel({ islandRef, closing, onClosed }) {
         <div data-not-installed className="flex flex-1 flex-col items-start gap-2 px-2 py-1">
           <p>{privacy(s?.providerLabel)}</p>
           <p className="text-muted-foreground">{s?.cli ? `${s.providerLabel} ${s.state === 'signed_out' ? 'is not signed in' : 'is not installed'}. ${s.cli.hint}`
-            : `Add your ${s?.providerLabel ?? 'Google AI'} API key in Settings.`}
+            : `Add your ${s?.providerLabel ?? 'Google (Gemini API)'} API key in Settings.`}
             {s?.cli?.state === 'not_found' && s.cli.url && <> <a href={s.cli.url} target="_blank" rel="noreferrer" className="underline">{new URL(s.cli.url).host + new URL(s.cli.url).pathname.replace(/\/$/, '')}</a></>}</p>
           <Button size="sm" onMouseDown={keep} onClick={() => openSettings('assistant')}>Open Settings</Button>
           <span className="flex-1" />
