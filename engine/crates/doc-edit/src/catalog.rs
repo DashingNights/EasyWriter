@@ -458,11 +458,12 @@ SmartArt Design|Layouts|Layouts|smartArt.layout
 SmartArt Design|SmartArt Styles|Change Colors|smartArt.colors
 SmartArt Design|Reset|Reset Graphic|smartArt.reset
 SmartArt Design|Create Graphic|Format Shape|smartArt.look
-Chart Design|Type|Change Chart Type|chart.type
+Chart Design|Type|Change Chart Type|chart.look
 Chart Design|Data|Edit Data|chart.editData
-Chart Design|Chart Layouts|Chart Title|chart.title
-Chart Design|Chart Layouts|Legend|chart.legend
-Chart Design|Chart Layouts|Data Labels|chart.dataLabels
+Chart Design|Data|Switch Row/Column|chart.switch
+Chart Design|Chart Layouts|Chart Title|chart.look
+Chart Design|Chart Layouts|Legend|chart.look
+Chart Design|Chart Layouts|Data Labels|chart.look
 Shape Format|Shape Styles|Shape Fill|shape.fill
 Shape Format|Shape Styles|Shape Fill Gradient|shape.fill
 Shape Format|Shape Styles|Format Shape Pane|view.formatShapePane

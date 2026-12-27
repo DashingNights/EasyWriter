@@ -5,6 +5,7 @@ use super::{
     CmdError, CmdResult, InlineObject, Pos, Rgb, Session, StoryRef, TextBody, Value, Wrap, json, p,
 };
 use ew_doc::fill::Fill;
+use ew_doc::props::Color;
 use ew_doc::shape::{Geometry, Layer, LineEnd, PresetName, Shape, top_paint};
 use ew_shape::{Placement, Refusal, Role, ShapeEdit, StrokePatch, apply, fits, placed};
 
@@ -118,8 +119,9 @@ fn shape_targets(s: &Session) -> Vec<Pos> {
 /// `shape.edit`: one edit of the pool of shape edits (ew-shape's `ShapeEdit`, as JSON) on every selected shape, each at
 /// its own size, in one undo step.
 fn shape_edit(s: &mut Session, v: &Value) -> CmdResult {
-    let edit: ShapeEdit = serde_json::from_value(v.clone())
-        .map_err(|e| CmdError::Params(format!("not a shape edit: {e}")))?;
+    let edit = serde_json::from_value::<ShapeEdit>(v.clone())
+        .map_err(|e| CmdError::Params(format!("not a shape edit: {e}")))?
+        .fixed(s.doc.settings.theme_scope());
     let targets = shape_targets(s);
     if targets.is_empty() {
         return Err(CmdError::Disabled("select a shape first".into()));
@@ -326,7 +328,7 @@ pub(super) fn shape_effects(s: &mut Session, v: &Value) -> CmdResult {
                     .ok_or_else(|| CmdError::Params(format!("unknown shadow preset `{id}`")))?,
                 None => Shadow::default(),
             };
-            sh.color = color(o).unwrap_or(sh.color);
+            sh.color = color(o).map_or(sh.color, Color::Rgb);
             sh.transparency = p::f32(o, "transparency").unwrap_or(sh.transparency);
             sh.blur = p::f32(o, "blur").unwrap_or(sh.blur);
             sh.distance = p::f32(o, "distance").unwrap_or(sh.distance);
@@ -354,7 +356,7 @@ pub(super) fn shape_effects(s: &mut Session, v: &Value) -> CmdResult {
             let d = Glow::default();
             Some(Some(
                 Glow {
-                    color: color(o).unwrap_or(d.color),
+                    color: color(o).map_or(d.color, Color::Rgb),
                     size: p::f32(o, "size").unwrap_or(d.size),
                     transparency: p::f32(o, "transparency").unwrap_or(d.transparency),
                 }
@@ -534,7 +536,7 @@ fn outline(s: &mut Session, v: &Value) -> CmdResult {
     if let Some(c) = color {
         // A colour chosen here replaces an outline gradient or pattern.
         edits.push(ShapeEdit::StrokeColour {
-            color: c,
+            color: c.map(Into::into),
             transparency: None,
         });
     }
@@ -559,7 +561,7 @@ fn outline(s: &mut Session, v: &Value) -> CmdResult {
     {
         // A weight or dash on a shape without an outline gives it one in black, as Word does.
         edits.push(ShapeEdit::StrokeColour {
-            color: Some(Rgb::BLACK),
+            color: Some(Rgb::BLACK.into()),
             transparency: None,
         });
     }
@@ -581,7 +583,8 @@ fn outline_state(s: &Session) -> Value {
     match selected(s) {
         Some((_, InlineObject::Shape { shape, .. })) => {
             let stroke = &shape.stroke;
-            let color = top_paint(&stroke.paints).map(|f| f.main_color().hex());
+            let scope = s.doc.settings.theme_scope();
+            let color = top_paint(&stroke.paints).map(|f| f.main_color().resolved(scope).hex());
             json!({"color": color, "width": stroke.width, "dash": stroke.dash.ooxml(), "arrows": {"start": stroke.start == LineEnd::Arrow, "end": stroke.end == LineEnd::Arrow}})
         }
         _ => Value::Null,

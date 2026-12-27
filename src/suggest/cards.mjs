@@ -12,12 +12,20 @@ export function cmpPos(a, b) {
   return p.length - r.length || (a?.off ?? 0) - (b?.off ?? 0);
 }
 
+/** The engine's changes to a table's own rows and cells (review.changes' kinds) → [what the change does, to what]. The cards and
+ * the Reviewing pane both word them from here. */
+export const TABLE_CHANGES = { rowInsert: ['insert', 'table row'], rowDelete: ['delete', 'table row'], cellInsert: ['insert', 'table cell'],
+  cellDelete: ['delete', 'table cell'], cellMerge: ['merge', 'table cell'] };
+const VERB = { insert: 'Add', delete: 'Delete', merge: 'Merge' };
+
 const PAIR = new Set(['delete insert', 'insert delete']);
 
 /** The row text of card `c`, in the DOM cards' words (core.mjs describe): Add “...”, Delete “...”, Replace “...” with “...”,
- * Format bold. */
-export function rowText(c) {
+ * Format bold; a table's rows or cells (`n` of them) by their text, or as Add table row when they are empty. */
+export function rowText(c, n = 1) {
   const has = (s) => !!String(s ?? '').trim();
+  const table = TABLE_CHANGES[c.kind];
+  if (table) return `${VERB[table[0]]} ${has(c.words) ? q(c.words) : `${table[1]}${n === 1 ? '' : 's'}`}`;
   if (c.kind === 'insert') return has(c.words) ? `Add ${q(c.words)}` : 'Add empty line';
   if (c.kind === 'delete') return has(c.words) ? `Delete ${q(c.words)}` : 'Delete empty line';
   if (c.kind === 'replace') return `Replace ${q(c.old)} with ${q(c.words)}`;
@@ -86,7 +94,7 @@ export function cardsOf(list, seen = null) {
     c.key = `${c.revs.join('+')}|${c.g}|${c.date}`;
     c.by = c.author === 'Assistant' ? 'agent:assistant' : `agent:${c.author || 'agent'}`;
     c.at = Date.parse(c.date ?? '') || 0;
-    c.text = rowText(c);
+    c.text = rowText(c, parts.filter((p) => p.kind === c.kind).length);
     c.edited = editedOf(c, parts, list, seen);
     return c;
   });

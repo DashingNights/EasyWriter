@@ -8,7 +8,9 @@ use super::{PartRels, W, Writer, rt};
 
 /// The `v:background` of gradient or pattern fill `fill` inside an open `w:background`; nothing for another fill.
 pub(super) fn page_fill(w: &mut W, wr: &mut Writer<'_>, fill: &Fill, rels: &mut PartRels) {
-    let hash = |c: ew_doc::props::Rgb| format!("#{}", c.hex());
+    let doc = wr.doc;
+    let scope = doc.settings.theme_scope();
+    let hash = |c: ew_doc::props::Color| format!("#{}", c.resolved(scope).hex());
     match fill.sanitized() {
         Some(Fill::Gradient(g)) => {
             let (Some(first), Some(last)) = (g.stops.first(), g.stops.last()) else {
@@ -34,15 +36,17 @@ pub(super) fn page_fill(w: &mut W, wr: &mut Writer<'_>, fill: &Fill, rels: &mut 
                 a.push(("colors", colors.join(";")));
                 a.push(("method", "none".into()));
             }
+            // VML has no angular or diamond gradient: each is written as the nearest one it has.
             match g.kind {
                 // VML's angle runs counter-clockwise from a top-to-bottom gradient.
-                GradientKind::Linear { angle, .. } => {
+                GradientKind::Linear { angle, .. } | GradientKind::Angular { angle, .. } => {
                     a.push(("angle", fmt(90.0 - angle)));
                     a.push(("type", "gradient".into()));
                 }
                 GradientKind::Path {
                     focus: [l, t, ..], ..
-                } => {
+                }
+                | GradientKind::Diamond { focus: [l, t, ..] } => {
                     a.push((
                         "focusposition",
                         format!("{},{}", fmt(l / 100.0), fmt(t / 100.0)),

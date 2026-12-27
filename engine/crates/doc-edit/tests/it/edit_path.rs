@@ -8,9 +8,9 @@
 //! Track Changes stays out of the random edits: a tracked insertion's revision carries the clock's second, so the two
 //! sessions could differ by the time alone. Light edits refuse it, which the first test checks.
 //!   cargo test --release -p ew-doc-edit --test it edit_path::
-use serde_json::{Value, json};
 use ew_doc_edit::Session;
 use ew_doc_edit::doc::{Document, Path, Pos, StoryRef};
+use serde_json::{Value, json};
 
 /// xorshift64: the edits are random but the same on every run.
 struct Rng(u64);

@@ -21,11 +21,11 @@ use std::collections::HashMap;
 use std::io::{Cursor, Read, Write};
 use std::sync::Arc;
 
-use quick_xml::XmlVersion;
-use quick_xml::events::{BytesStart, Event};
 use ew_doc::props::VAlign;
 use ew_doc::section::{Columns, SectionStart};
 use ew_doc::{Align, Document, RevisionKind, Rgb, SectionProps};
+use quick_xml::XmlVersion;
+use quick_xml::events::{BytesStart, Event};
 
 use crate::model::{
     self, Cell, FBlock, FTable, Flow, Fmt, Inline, Kind, ListInfo, Meta, Para, RevMark, make_img,

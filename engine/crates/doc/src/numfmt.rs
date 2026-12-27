@@ -428,6 +428,43 @@ fn mark_minutes(toks: &mut [DTok]) {
     }
 }
 
+/// The order the parts of a short date are written and read in, which Office takes from the device's regional setting:
+/// `1/2/2026` is 2 January month first and 1 February day first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DateOrder {
+    /// Month, day, year: Excel's en-US.
+    #[default]
+    Mdy,
+    /// Day, month, year.
+    Dmy,
+    /// Year, month, day.
+    Ymd,
+}
+
+impl DateOrder {
+    /// The order taken where the device does not say one.
+    pub const FALLBACK: DateOrder = DateOrder::Dmy;
+
+    /// The short date of a device that writes dates in this order, without leading zeros.
+    pub fn short_date(self) -> &'static str {
+        match self {
+            DateOrder::Mdy => "m/d/yyyy",
+            DateOrder::Dmy => "d/m/yyyy",
+            DateOrder::Ymd => "yyyy/m/d",
+        }
+    }
+
+    /// The short date as a Word date picture, which reads `M` as the month.
+    pub fn short_date_picture(self) -> &'static str {
+        match self {
+            DateOrder::Mdy => "M/d/yyyy",
+            DateOrder::Dmy => "d/M/yyyy",
+            DateOrder::Ymd => "yyyy/M/d",
+        }
+    }
+}
+
 /// A moment in a date format: day, month, year, weekday (`ddd`, `dddd`), hour, minute and
 /// second fields replaced (12-hour with AM/PM); quoted text and currency kept, other brackets
 /// dropped.

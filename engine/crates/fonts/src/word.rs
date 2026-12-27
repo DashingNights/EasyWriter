@@ -1084,7 +1084,7 @@ mod tests {
     #[test]
     fn installed_face_leaves_the_scope_and_the_missing_families_alone() {
         const SCOPE: u64 = 0x5eed_1abe;
-        const NONE: &str = "Super No Such Label Font";
+        const NONE: &str = "EasyWriter No Such Label Font";
         crate::enter_font_scope(SCOPE);
         let before = crate::font_scope_names();
         for family in ["Source Sans 3", "Mangal", "Angsana New", NONE] {

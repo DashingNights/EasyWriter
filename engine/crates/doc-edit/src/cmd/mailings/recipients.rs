@@ -154,9 +154,7 @@ pub(super) fn recipients(s: &mut Session, v: &Value) -> CmdResult {
             };
             // A spreadsheet by its contents, or by its name unless it is really text (a CSV or tab-
             // separated export named .xls, as some programs write).
-            let named = ext
-                .as_deref()
-                .is_some_and(ew_formats::sheet::is_extension);
+            let named = ext.as_deref().is_some_and(ew_formats::sheet::is_extension);
             let text = ew_formats::txt::is_text(&bytes);
             let spreadsheet = ew_formats::sheet::detect(&bytes).is_some() || (named && !text);
             if named && !spreadsheet {

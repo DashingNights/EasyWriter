@@ -133,8 +133,11 @@ pub(crate) fn ensure_heading_style(s: &mut Session, n: u8) -> String {
         let builtin = ew_doc::styles::StyleSheet::builtin();
         for sid in [id.clone(), format!("{id}Char")] {
             if s.doc.styles.get(&sid).is_none()
-                && let Some(st) = builtin.get(&sid).cloned()
+                && let Some(mut st) = builtin.get(&sid).cloned()
             {
+                if s.doc.styles.theme_named {
+                    st.name_theme(None);
+                }
                 s.doc.styles_mut().upsert(st);
             }
         }
@@ -221,12 +224,7 @@ pub(super) fn outline_step(s: &mut Session, promote: bool) -> CmdResult {
             (h + 1).min(9)
         };
         if n != h {
-            set_heading(
-                s,
-                ew_doc::StoryRef::Body,
-                &ew_doc::Path::top(j),
-                Some(n),
-            )?;
+            set_heading(s, ew_doc::StoryRef::Body, &ew_doc::Path::top(j), Some(n))?;
         }
     }
     sel_result(s)

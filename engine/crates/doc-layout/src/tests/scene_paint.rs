@@ -177,7 +177,7 @@ fn shape_shadow_is_cast_offset_from_the_shape() {
     let left = |img: &Rendered| grey(img, x0.saturating_sub(6)..x0.saturating_sub(2), y0 + 10..y1);
     assert_eq!((right(&plain), left(&plain)), (0, 0));
     let shadow = Shadow {
-        color: Rgb::BLACK,
+        color: Rgb::BLACK.into(),
         transparency: 30.0,
         blur: 2.0,
         distance: 8.0,
@@ -197,7 +197,7 @@ fn shape_shadow_is_cast_offset_from_the_shape() {
     assert_eq!(left(&img), 0, "nothing on the left");
     let img = draw(ShapeEffects {
         glow: Some(Glow {
-            color: Rgb(255, 0, 0),
+            color: (Rgb(255, 0, 0)).into(),
             size: 6.0,
             transparency: 0.0,
         }),
@@ -214,10 +214,10 @@ fn shape_shadow_is_cast_offset_from_the_shape() {
 /// transparent fill lets what is behind show through.
 #[test]
 fn shape_gradients_and_transparency_are_drawn() {
-    use std::sync::Arc;
     use ew_doc::fill::{Fill, Gradient, GradientFlip, GradientKind, PathShape};
     use ew_doc::para::{Float, Wrap};
     use ew_doc::wordart::GradStop;
+    use std::sync::Arc;
     let shape = |fill: Fill, x: f32| {
         ew_doc::shape::Legacy {
             kind: ShapeKind::Rectangle,
@@ -239,12 +239,12 @@ fn shape_gradients_and_transparency_are_drawn() {
     let stops = vec![
         GradStop {
             pos: 0.0,
-            color: Rgb::BLACK,
+            color: Rgb::BLACK.into(),
             transparency: 0.0,
         },
         GradStop {
             pos: 100.0,
-            color: Rgb::WHITE,
+            color: Rgb::WHITE.into(),
             transparency: 0.0,
         },
     ];
@@ -282,7 +282,7 @@ fn shape_gradients_and_transparency_are_drawn() {
         shape(Fill::solid(Rgb(0, 0, 0x80)), 300.0),
         shape(
             Fill::Solid {
-                color: Rgb::WHITE,
+                color: Rgb::WHITE.into(),
                 transparency: 70.0,
             },
             300.0,
@@ -723,9 +723,7 @@ fn legacy_font_effects_are_drawn() {
             bold: Some(true),
             ..c
         };
-        d.body = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
-            "HHHH", cp,
-        ))];
+        d.body = vec![ew_doc::para_block(ew_doc::Paragraph::with_text("HHHH", cp))];
         let l = layout(&d, &mut LayoutCache::new(), &LayoutOptions::default());
         render_area(
             &d,
@@ -761,7 +759,7 @@ fn legacy_font_effects_are_drawn() {
     let reference = || CharProps {
         text_effects: Some(Box::new(TextEffects {
             fill: Some(TextFill::Solid {
-                color: Rgb::BLACK,
+                color: Rgb::BLACK.into(),
                 transparency: 0.0,
             }),
             ..Default::default()

@@ -973,3 +973,183 @@ fn a_page_ends_when_a_multiple_spaced_lines_text_no_longer_fits() {
         );
     }
 }
+
+/// A document of `lines` body lines on a page `w` by `h` (landscape when `landscape`), margins `t`, `b`, `l` and `r`, a 36
+/// pt gutter and a one-line header 36 pt from the top.
+fn sheet_doc(
+    (w, h, landscape): (f32, f32, bool),
+    (t, b, l, r): (f32, f32, f32, f32),
+    lines: usize,
+) -> Document {
+    let mut d = Document::from_text(&"Body line\n".repeat(lines));
+    let id = d.add_part(PartKind::Header, paras("HDR", 1));
+    let s = &mut d.last_section;
+    (s.page_w, s.page_h, s.landscape) = (w, h, landscape);
+    (s.margin_top, s.margin_bottom, s.margin_left, s.margin_right) = (t, b, l, r);
+    s.gutter = 36.0;
+    s.header = 36.0;
+    s.headers.default = Some(id);
+    d
+}
+
+/// Each page's body rectangle and its header's first line (left, top).
+fn bodies_and_headers(l: &DocLayout) -> Vec<(Rect, (f32, f32))> {
+    l.pages
+        .iter()
+        .map(|p| {
+            let head = p
+                .header
+                .iter()
+                .find_map(|it| match it {
+                    Placed::Lines { x, y, .. } => Some((*x, *y)),
+                    _ => None,
+                })
+                .expect("a header line");
+            (p.body, head)
+        })
+        .collect()
+}
+
+fn near(a: f32, b: f32) -> bool {
+    (a - b).abs() < 0.01
+}
+
+/// Word 16 with the gutter at the top (Letter, margins 72, gutter 36): the body's first line starts 108 pt down and 72 pt
+/// in on every page.
+#[test]
+fn a_gutter_at_the_top_moves_the_body_down() {
+    let mut d = sheet_doc((612.0, 792.0, false), (72.0, 72.0, 72.0, 72.0), 90);
+    d.settings.gutter_at_top = true;
+    let l = lay(&d);
+    assert!(l.pages.len() >= 2);
+    for (i, p) in l.pages.iter().enumerate() {
+        let (top, _) = extent(&p.items, StoryRef::Body).expect("body lines");
+        assert!(
+            near(top, 108.0) && near(body_left(&l)[i], 72.0),
+            "page {i}: {top}"
+        );
+        assert!(
+            near(p.body.y, 108.0) && near(p.body.h, 612.0) && near(p.body.w, 468.0),
+            "page {i}: {:?}",
+            p.body
+        );
+    }
+}
+
+/// Word 16, 2 pages per sheet on a portrait section with the top margin 60, the bottom 100 and the gutter 36: page 1's
+/// body runs from 136 (bottom plus gutter) to 60 above the page's foot, page 2's from 60 to 136 above it, and the header
+/// keeps its place on both.
+#[test]
+fn two_pages_per_sheet_swap_the_top_and_bottom_margins_of_a_portrait_section() {
+    let mut d = sheet_doc((612.0, 792.0, false), (60.0, 100.0, 72.0, 72.0), 120);
+    d.settings.two_on_one = true;
+    let l = lay(&d);
+    assert!(l.pages.len() >= 3);
+    let pages = bodies_and_headers(&l);
+    for (i, (body, head)) in pages.iter().enumerate() {
+        let (top, bottom) = if i % 2 == 0 {
+            (136.0, 732.0)
+        } else {
+            (60.0, 656.0)
+        };
+        assert!(
+            near(body.y, top) && near(body.y + body.h, bottom),
+            "page {i}: {body:?}, want {top} to {bottom}"
+        );
+        assert!(
+            near(body.x, 72.0) && near(body.w, 468.0),
+            "page {i}: {body:?}"
+        );
+        assert!(
+            near(head.1, pages[0].1.1) && near(head.0, 72.0),
+            "page {i}: header at {head:?}"
+        );
+        let (line, _) = extent(&l.pages[i].items, StoryRef::Body).expect("body lines");
+        assert!(near(line, top), "page {i}: first line at {line}");
+    }
+    // Equal margins (Word 16, margins 72, gutter 36): page 1 from 108 to 720, page 2 from 72 to 684.
+    let mut d = sheet_doc((612.0, 792.0, false), (72.0, 72.0, 72.0, 72.0), 120);
+    d.settings.two_on_one = true;
+    let l = lay(&d);
+    let spans: Vec<(f32, f32)> = l
+        .pages
+        .iter()
+        .map(|p| (p.body.y, p.body.y + p.body.h))
+        .collect();
+    assert!(
+        near(spans[0].0, 108.0) && near(spans[0].1, 720.0),
+        "{spans:?}"
+    );
+    assert!(
+        near(spans[1].0, 72.0) && near(spans[1].1, 684.0),
+        "{spans:?}"
+    );
+}
+
+/// Word 16, 2 pages per sheet on a landscape section with the left margin 60, the right 100 and the gutter 36: page 1's
+/// body starts 136 pt in (right plus gutter) and page 2's 60 pt in, each 196 pt short of the page's width, and the header
+/// moves across with the body.
+#[test]
+fn two_pages_per_sheet_swap_the_left_and_right_margins_of_a_landscape_section() {
+    let mut d = sheet_doc((792.0, 612.0, true), (72.0, 72.0, 60.0, 100.0), 80);
+    d.settings.two_on_one = true;
+    let l = lay(&d);
+    assert!(l.pages.len() >= 3);
+    for (i, (body, head)) in bodies_and_headers(&l).iter().enumerate() {
+        let left = if i % 2 == 0 { 136.0 } else { 60.0 };
+        assert!(
+            near(body.x, left) && near(body.w, 596.0) && near(body.y, 72.0) && near(body.h, 468.0),
+            "page {i}: {body:?}, want left {left}"
+        );
+        assert!(near(head.0, left), "page {i}: header at {head:?}");
+        assert!(near(body_left(&l)[i], left), "page {i}");
+    }
+    // Equal margins (Word 16, margins 72, gutter 36): page 1 from 108 to 720 across, page 2 from 72 to 684.
+    let mut d = sheet_doc((792.0, 612.0, true), (72.0, 72.0, 72.0, 72.0), 80);
+    d.settings.two_on_one = true;
+    let spans: Vec<(f32, f32)> = lay(&d)
+        .pages
+        .iter()
+        .map(|p| (p.body.x, p.body.x + p.body.w))
+        .collect();
+    assert!(
+        near(spans[0].0, 108.0) && near(spans[0].1, 720.0),
+        "{spans:?}"
+    );
+    assert!(
+        near(spans[1].0, 72.0) && near(spans[1].1, 684.0),
+        "{spans:?}"
+    );
+}
+
+/// Book fold on a landscape section lays its pages out as Mirror margins does, and on a portrait one as 2 pages per sheet
+/// does.
+#[test]
+fn book_fold_lays_out_as_mirror_margins_across_and_as_two_per_sheet_down() {
+    let pages_of = |d: &Document| bodies_and_headers(&lay(d));
+    let mut fold = sheet_doc((396.0, 612.0, true), (72.0, 72.0, 60.0, 100.0), 80);
+    fold.settings.book_fold = true;
+    let mut mirror = fold.clone();
+    mirror.settings.book_fold = false;
+    mirror.settings.mirror_margins = true;
+    let folded = pages_of(&fold);
+    assert!(folded.len() >= 3);
+    assert_eq!(folded, pages_of(&mirror));
+    assert!(
+        near(folded[0].0.x, 96.0) && near(folded[1].0.x, 100.0),
+        "{folded:?}"
+    );
+
+    let mut fold = sheet_doc((612.0, 396.0, false), (60.0, 100.0, 72.0, 72.0), 60);
+    fold.settings.book_fold = true;
+    let mut two = fold.clone();
+    two.settings.book_fold = false;
+    two.settings.two_on_one = true;
+    let folded = pages_of(&fold);
+    assert!(folded.len() >= 2);
+    assert_eq!(folded, pages_of(&two));
+    assert!(
+        near(folded[0].0.y, 136.0) && near(folded[1].0.y, 60.0),
+        "{folded:?}"
+    );
+}

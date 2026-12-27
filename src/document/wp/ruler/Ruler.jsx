@@ -364,7 +364,7 @@ function IndentGlyph({ shape }) {
 }
 
 /** The dotted guide line from the ruler down (or across) the page while a marker drags. */
-function Guide({ axis, at, frame }) {
+export function Guide({ axis, at, frame }) {
   const style = axis === 'v'
     ? { left: frame.vpLeft, width: frame.vpRight - frame.vpLeft, top: at, height: 0, borderTop: `1px dotted ${C.ink}` }
     : { left: at, top: frame.bottom, height: Math.max(0, frame.vpBottom - frame.bottom), width: 0, borderLeft: `1px dotted ${C.ink}` };
@@ -372,7 +372,7 @@ function Guide({ axis, at, frame }) {
 }
 
 /** Live measurements while Alt is held: each [from, to] segment's length in `unit`, at its middle. */
-function Readouts({ segs, unit, place }) {
+export function Readouts({ segs, unit, place }) {
   return segs.map(([a, b], k) => (
     <span key={k} data-ruler-readout="" style={abs({ ...place((a + b) / 2), transform: 'translate(-50%, -50%)', font: '10px/1 system-ui',
       padding: '1px 3px', background: C.strip, color: C.ink, border: `1px solid ${C.line}`, borderRadius: 'var(--radius-xs)', whiteSpace: 'nowrap', zIndex: 6,

@@ -28,10 +28,10 @@ pub(super) fn bounds(s: &mut Session, v: &Value) -> CmdResult {
     let h = p::f32(v, "height").unwrap_or(h0).clamp(min, MAX_OFFSET);
     if (w, h) != (w0, h0) {
         let theme = s.doc.settings.theme_colors.clone();
+        let media = s.doc.media.clone();
         with_obj(s, |o| {
             o.set_size(w, h);
-            crate::cmd::chart::redraw(o, &theme);
-            crate::cmd::smart_art::redraw(o, &theme);
+            crate::cmd::smart_art::redraw(o, &theme, &media);
         })?;
     }
     let pos = match (to, in_text) {
@@ -321,11 +321,7 @@ fn move_object_once(
 /// Whether the object `hit`, placed from its paragraph, would make that paragraph start the next page: the layout's
 /// `float_past_bottom` condition (compatibility mode 15, text wrapping round it, its foot past the bottom of the page's text,
 /// and text above its paragraph on the page).
-fn jumps_to_next_page(
-    s: &mut Session,
-    hit: &ew_doc_layout::hit::ObjectHit,
-    page: usize,
-) -> bool {
+fn jumps_to_next_page(s: &mut Session, hit: &ew_doc_layout::hit::ObjectHit, page: usize) -> bool {
     if s.doc.settings.compat_mode < 15
         || matches!(
             hit.wrap,
@@ -720,8 +716,10 @@ fn order(s: &mut Session, v: &Value) -> CmdResult {
 
 /// The commands of this file (docs/plans/engine/stage2.md, the Stage 2.0 scaffold: one owner per file).
 pub(super) fn specs() -> Vec<super::CommandSpec> {
-    use super::group::{group, ungroup};
-    use super::select::{can_group, has_floating, has_group, has_movable, objects_list};
+    use super::group::{group, picture_layout, ungroup};
+    use super::select::{
+        can_group, can_picture_layout, has_floating, has_group, has_movable, objects_list,
+    };
     use super::{CmdError, CommandSpec, Spin, Value, Wrap, WrapText, json, p};
     vec![
         CommandSpec::new("arrange.rotate", "Rotate", "Layout › Arrange", |s, v| {
@@ -804,5 +802,8 @@ pub(super) fn specs() -> Vec<super::CommandSpec> {
             .params(r#"{}  (groups the selected pictures, shapes and text boxes: the selected one plus those added with select.addObject)"#)
             .when(can_group),
         CommandSpec::new("arrange.ungroup", "Ungroup", "Layout › Arrange", ungroup).when(has_group),
+        CommandSpec::new("picture.layout", "Picture Layout", "Picture Format › Picture Styles", picture_layout)
+            .params(r#"{"layout": "pictureGrid|alternatingPictureBlocks|snapshotPictureList|captionedPictures|bendingPictureCaption"} (turns the selected pictures into one diagram of a picture layout, one item a picture, in the order they were selected; one undo step)"#)
+            .when(can_picture_layout),
     ]
 }

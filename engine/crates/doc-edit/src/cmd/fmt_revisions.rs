@@ -3,32 +3,41 @@
 //!
 //! Recording isn't done by each formatting command: after any command that edits the document,
 //! [`record`] compares the paragraphs it changed with the document before it. Where a paragraph
-//! kept its text but its runs, mark or properties were formatted differently, the change is kept
-//! as a formatting revision holding the formatting before it (`w:rPrChange` / `w:pPrChange`).
+//! kept its text but its runs or mark were formatted differently, or any paragraph's properties
+//! were, the change is kept as a formatting revision holding the formatting before it
+//! (`w:rPrChange` / `w:pPrChange`).
 //! Like Word, an author's later changes to the same text keep the formatting before their first
 //! one, and formatting changed back to what it was stops being a change.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use serde::Serialize;
-use serde_json::{Value, json};
-use ew_doc::props::{CellProps, CharProps, ParaProps, PropChange, RowProps, TableProps, VMerge};
+use ew_doc::props::{
+    CellProps, CharProps, ParaProps, PropChange, RowProps, TableProps, ThemeScope, VMerge,
+};
 use ew_doc::section::SectionProps;
 use ew_doc::table::{Cell, Row, Table};
 use ew_doc::{Block, Blocks, Document, IdSource, Paragraph, Revision, RevisionKind};
+use serde::Serialize;
+use serde_json::{Value, json};
 
 use crate::Session;
 
 /// Commands whose formatting edits aren't the author's own changes: accepting or rejecting
-/// changes, comparing documents, undo and redo, and opening or replacing the document.
+/// changes, comparing documents, merging and splitting table cells, which Word makes untracked,
+/// undo and redo, and opening or replacing the document.
 fn records(id: &str) -> bool {
     !(id.starts_with("review.accept")
         || id.starts_with("review.reject")
         || id == "review.resolve"
         || matches!(
             id,
-            "review.compare" | "review.combine" | "edit.undo" | "edit.redo"
+            "review.compare"
+                | "review.combine"
+                | "table.merge"
+                | "table.split"
+                | "edit.undo"
+                | "edit.redo"
         )
         || id.starts_with("file."))
 }
@@ -203,6 +212,19 @@ impl Recorder<'_> {
                         }
                     }
                 }
+                // Its runs cannot be matched with the text they held, and its mark takes the formatting of text that empties
+                // the paragraph, but its own properties are formatted as any paragraph's are.
+                (Block::Para(pb), Block::Para(pa)) => {
+                    if let Some(Replacement(w)) =
+                        self.change(&pb.props, &pa.props, ParaProps::formatting, |p| {
+                            &p.fmt_change
+                        })
+                        && let Block::Para(pa) = Arc::make_mut(a)
+                    {
+                        pa.props.fmt_change = w;
+                        pa.touch();
+                    }
+                }
                 (Block::Container(cb), Block::Container(_)) => {
                     let Block::Container(ca) = Arc::make_mut(a) else {
                         continue;
@@ -248,8 +270,9 @@ impl Recorder<'_> {
     }
 }
 
-/// The formatting-comparison strips: what isn't formatting in these properties. A cell's merge
-/// is structure, a section's headers and footers are content.
+/// The formatting-comparison strips: what isn't formatting in these properties. A row's and a cell's tracked insertion,
+/// deletion and merge change are revisions of their own, a cell's merge is structure, a section's headers and footers are
+/// content.
 fn strip_table(t: &TableProps) -> TableProps {
     TableProps {
         fmt_change: None,
@@ -259,14 +282,24 @@ fn strip_table(t: &TableProps) -> TableProps {
 fn strip_row(r: &RowProps) -> RowProps {
     RowProps {
         fmt_change: None,
+        ins: None,
+        del: None,
         ..r.clone()
     }
 }
 fn strip_cell(c: &CellProps) -> CellProps {
     CellProps {
-        fmt_change: None,
         span: 0,
         vmerge: VMerge::None,
+        ..unrevised_cell(c)
+    }
+}
+fn unrevised_cell(c: &CellProps) -> CellProps {
+    CellProps {
+        fmt_change: None,
+        ins: None,
+        del: None,
+        merge: None,
         ..c.clone()
     }
 }
@@ -361,8 +394,9 @@ pub fn diff<T: Serialize>(old: &T, new: &T) -> Vec<Value> {
     out
 }
 
-/// The properties a run's (or paragraph mark's) change set.
-pub fn char_diff(c: &CharProps) -> Vec<Value> {
+/// The properties a run's (or paragraph mark's) change set, a theme colour or font as what it draws under `scope`.
+pub fn char_diff(c: &CharProps, scope: ThemeScope) -> Vec<Value> {
+    let c = c.fixed(scope);
     c.fmt_change
         .as_ref()
         .map(|ch| diff(&ch.old.formatting(), &c.formatting()))
@@ -442,6 +476,7 @@ pub fn resolve_char(c: &mut CharProps, accept: bool) {
     if !accept {
         *c = CharProps {
             link: c.link.take(),
+            mention: c.mention,
             ins: c.ins,
             del: c.del,
             ..ch.old.formatting()
@@ -536,18 +571,24 @@ pub fn resolve_row(r: &mut Row, accept: bool) {
     if let Some(ch) = r.props.fmt_change.take().filter(|_| !accept) {
         r.props = RowProps {
             fmt_change: None,
+            ins: r.props.ins,
+            del: r.props.del,
             ..ch.old
         };
     }
 }
 
-/// Accept or reject a cell's change. Merges are the table's structure, not formatting: they stay.
+/// Accept or reject a cell's change. Merges are the table's structure, not formatting, and its tracked insertion, deletion
+/// and merge change are revisions of their own: they stay.
 pub fn resolve_cell(c: &mut Cell, accept: bool) {
     if let Some(ch) = c.props.fmt_change.take().filter(|_| !accept) {
         c.props = CellProps {
             fmt_change: None,
             span: c.props.span,
             vmerge: c.props.vmerge,
+            ins: c.props.ins,
+            del: c.props.del,
+            merge: c.props.merge,
             ..ch.old
         };
     }
@@ -593,34 +634,12 @@ pub fn table_diff(t: &TableProps) -> Vec<Value> {
 pub fn row_diff(r: &RowProps) -> Vec<Value> {
     r.fmt_change
         .as_ref()
-        .map(|ch| {
-            diff(
-                &RowProps {
-                    fmt_change: None,
-                    ..ch.old.clone()
-                },
-                &RowProps {
-                    fmt_change: None,
-                    ..r.clone()
-                },
-            )
-        })
+        .map(|ch| diff(&strip_row(&ch.old), &strip_row(r)))
         .unwrap_or_default()
 }
 pub fn cell_diff(c: &CellProps) -> Vec<Value> {
     c.fmt_change
         .as_ref()
-        .map(|ch| {
-            diff(
-                &CellProps {
-                    fmt_change: None,
-                    ..ch.old.clone()
-                },
-                &CellProps {
-                    fmt_change: None,
-                    ..c.clone()
-                },
-            )
-        })
+        .map(|ch| diff(&unrevised_cell(&ch.old), &unrevised_cell(c)))
         .unwrap_or_default()
 }

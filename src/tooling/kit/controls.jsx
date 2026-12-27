@@ -1,7 +1,7 @@
 // The dialog kit's controls (docs/plans/word/plan.md §1.6). A `label` may hold Word's "&" access key marker ('Stri&kethrough'): the kit
 // underlines that letter and WordDialog's keys find it through data-access. Lengths are points in the model and show in the user's
 // unit (units.mjs unitOf); lists that name an `optionsId` show only what the active format grants (§1.19).
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { cn } from 'cn';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import { Input } from '@/components/ui/input';
@@ -91,17 +91,22 @@ export const Row = ({ label, htmlFor, help, children }) => (
 
 /** A spin box: `value` in points ('len', 'pt'), a percent, a number ('int') or spacing ('lines': points or {lines}); null shows `auto`.
  * Typed text takes in, ", cm, mm, pt, pi and li (spacing) and converts; each valid value applies at once (so OK sees it), and the box
- * shows it in the user's unit again on blur. The arrows and Up and Down step by `step` in the shown unit, clamped to `min` and `max`. */
-export function Spin({ label, value, onChange, unit = 'pt', min = -Infinity, max = Infinity, step, auto, width = '7rem' }) {
+ * shows it in the user's unit again on blur. The arrows and Up and Down step by `step` in the shown unit, clamped to `min` and `max`.
+ * Until the person types, the box follows `value`, also while it has the focus (a dialog opens in it), its text staying selected. */
+export function Spin({ label, value, onChange, unit = 'pt', min = -Infinity, max = Infinity, step, auto, width = '7rem', disabled }) {
   const id = useId();
   const u = useUnit();
   const kind = UNIT_KINDS[unit];
   const show = (v) => (v == null ? auto ?? '' : kind.show(v, u));
   const [text, setText] = useState(() => show(value));
   const typing = useRef(false);
+  const box = useRef(null);
   useEffect(() => {
     if (!typing.current) setText(show(value));
   }, [value, u]); // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => {
+    if (!typing.current && document.activeElement === box.current) box.current.select();
+  }, [text]);
   const clamp = (v) => (typeof v === 'number' ? Math.min(max, Math.max(min, v)) : v);
   const read = (t) => {
     if (auto != null && (!t.trim() || t.trim().toLowerCase() === auto.toLowerCase())) return { v: null };
@@ -109,6 +114,7 @@ export function Spin({ label, value, onChange, unit = 'pt', min = -Infinity, max
     return v == null ? null : { v: clamp(v) };
   };
   const type = (t) => {
+    typing.current = true;
     setText(t);
     const r = read(t);
     if (r) onChange(r.v);
@@ -122,20 +128,21 @@ export function Spin({ label, value, onChange, unit = 'pt', min = -Infinity, max
     const x = now / k / s;
     const next = (dir > 0 ? Math.floor(x + 1e-6) + 1 : Math.ceil(x - 1e-6) - 1) * s * k;
     const v = lines ? { lines: Math.max(0, round(next)) } : clamp(round(next * 1000) / 1000);
+    typing.current = false;
     onChange(v);
     setText(show(v));
   };
   const arrow = (dir, Icon) => (
-    <button type="button" tabIndex={-1} aria-label={dir > 0 ? 'Up' : 'Down'} onMouseDown={keepFocus} onClick={() => bump(dir)}
+    <button type="button" tabIndex={-1} disabled={disabled} aria-label={dir > 0 ? 'Up' : 'Down'} onMouseDown={keepFocus} onClick={() => bump(dir)}
       className="flex h-[calc(0.75rem-1px)] w-4 items-center justify-center text-muted-foreground hover:bg-accent/60 hover:text-foreground [&_svg]:size-3"><Icon /></button>
   );
   return (
     <Row label={label} htmlFor={id}>
       <div data-slot="spin" data-size="xs" style={{ width }}
-        className="flex h-6 items-center rounded-md border border-input bg-transparent shadow-xs transition-[color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50 dark:bg-input/30">
-        <input id={id} value={text} aria-invalid={!read(text)} spellCheck={false}
+        className="flex h-6 items-center rounded-md border border-input bg-transparent shadow-xs transition-[color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50 has-disabled:opacity-50 dark:bg-input/30">
+        <input ref={box} id={id} value={text} disabled={disabled} aria-invalid={!read(text)} spellCheck={false}
           className="h-full min-w-0 flex-1 bg-transparent px-2 text-xs tabular-nums outline-none aria-invalid:text-destructive"
-          onFocus={() => { typing.current = true; }} onBlur={() => { typing.current = false; setText(show(value)); }}
+          onBlur={() => { typing.current = false; setText(show(value)); }}
           onChange={(e) => type(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); bump(e.key === 'ArrowUp' ? 1 : -1); } }} />
         <div className="flex flex-col">{arrow(1, ChevronUp)}{arrow(-1, ChevronDown)}</div>
@@ -180,6 +187,14 @@ export function Pick({ value, options, onChange, width, optionsId, className, ..
   if (list.length >= LONG_PICK) return <SearchPick list={list} value={value} onChange={onChange} width={width} className={className} {...props} />;
   return <NativeSelect size="xs" options={list.map(([v, label]) => [v, label])} width={width} className={className} value={String(value ?? '')}
     onChange={(e) => onChange(list.find(([v]) => String(v) === e.target.value)?.[0] ?? null)} {...props} />;
+}
+
+/** A Pick of colours: the box and every choice show the colour before its name. `options` [[value, label, fill]]: fill is a CSS
+ * background (a colour, or CHECKER for none), or null for a choice that is no one colour, whose name stays in line. */
+export function SwatchPick({ value, options, onChange, ...props }) {
+  const dot = (fill) => ({ 'data-swatch': fill ? 'fill' : '', style: { '--swatch': fill ?? 'none' } });
+  return <NativeSelect size="xs" value={String(value ?? '')} {...dot(options.find(([v]) => v === value)?.[2])} options={options.map(([v, label, fill]) => [v, label, dot(fill)])}
+    onChange={(e) => onChange(options.find(([v]) => String(v) === e.target.value)?.[0] ?? null)} {...props} />;
 }
 
 /** A long Pick: a button showing the value that opens a search box over the list. Typing filters by name, Up and Down move, Enter
@@ -237,7 +252,7 @@ function SearchPick({ list, value, onChange, width, className, disabled, ...prop
   );
 }
 
-/** Word's box over a list (Font, Size, Tab stop position): typing picks the first item that starts with the text; Up and Down move
+/** Word's box over a list (Font, Size, Tab stop position): typing picks the item it names, else the first that starts with it; Up and Down move
  * in the list; a click picks. `text` and `onText` hold the box's text when the caller keeps it (a typed tab position). */
 export function ListPick({ items, value, onChange, text, onText, height = '6rem', optionsId, width, ...props }) {
   const list = useGranted(optionsId, items);
@@ -251,7 +266,9 @@ export function ListPick({ items, value, onChange, text, onText, height = '6rem'
   };
   const type = (t) => {
     setText(t);
-    const hit = t && list.find(([, l]) => String(l).toLowerCase().startsWith(t.toLowerCase()));
+    const q = t.toLowerCase();
+    const names = (test) => list.find(([, l]) => test(String(l).toLowerCase()));
+    const hit = q && (names((l) => l === q) ?? names((l) => l.startsWith(q)));
     if (hit) onChange(hit[0]);
   };
   const move = (d) => {

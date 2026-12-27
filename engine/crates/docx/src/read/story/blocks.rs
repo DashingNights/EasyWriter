@@ -5,6 +5,7 @@ use super::{
     para_block, placeholder_of, sectpr, tcpr, trpr,
 };
 use crate::read::props::{fill_margins, margin_fill};
+use ew_doc::props::{CellMerge, FontScript, VMerge};
 
 impl Reader<'_> {
     /// Read a story's blocks from a container element (`w:body`, `w:hdr`, `w:tc`, `w:txbxContent`…).
@@ -43,7 +44,10 @@ impl Reader<'_> {
                             for r in &mut first.runs {
                                 r.props.font = text_font.clone();
                             }
-                            props.drop_cap_font = cap_font;
+                            props.drop_cap_font = cap_font
+                                .as_ref()
+                                .and_then(|f| f.face(self.pc.scope(), FontScript::Latin))
+                                .map(str::to_string);
                         }
                         // EasyWriter: the paragraph mark is the text's (`append` keeps it), not the letter's (Word's frame
                         // paragraph marks its own with the letter's size and lowering).
@@ -380,12 +384,13 @@ impl Reader<'_> {
     }
 
     pub fn read_section(&mut self, s: &El, rels: &Rels) -> ew_doc::SectionProps {
-        let (mut sp, refs) = sectpr(s);
+        let two_up = self.doc.settings.two_up();
+        let (mut sp, refs) = sectpr(s, two_up);
         // §17.13.5.32: the section's properties before a tracked change (no header references).
         if let Some(ch) = s.child("w:sectPrChange") {
             let old = ch
                 .child("w:sectPr")
-                .map(|o| sectpr(o).0)
+                .map(|o| sectpr(o, two_up).0)
                 .unwrap_or_default();
             sp.fmt_change = PropChange::boxed(self.revision(RevisionKind::Format, ch), old);
         }
@@ -479,6 +484,14 @@ impl Reader<'_> {
                 row.props.fmt_change =
                     PropChange::boxed(self.revision(RevisionKind::Format, ch), old);
             }
+            if let Some(p) = tr.child("w:trPr") {
+                row.props.ins = p
+                    .child("w:ins")
+                    .map(|e| self.revision(RevisionKind::Insert, e));
+                row.props.del = p
+                    .child("w:del")
+                    .map(|e| self.revision(RevisionKind::Delete, e));
+            }
             let mut tcs = Vec::new();
             collect(tr, "w:tc", &mut tcs, &mut Vec::new(), 0);
             for (tc, cell_controls) in tcs.into_iter().take(MAX_COLS) {
@@ -506,6 +519,19 @@ impl Reader<'_> {
                     prev.props.span = (prev.props.span + props.span.max(1)).min(63);
                     continue;
                 }
+                if let Some(p) = tc.child("w:tcPr") {
+                    props.ins = p
+                        .child("w:cellIns")
+                        .map(|e| self.revision(RevisionKind::Insert, e));
+                    props.del = p
+                        .child("w:cellDel")
+                        .map(|e| self.revision(RevisionKind::Delete, e));
+                    props.merge = p.child("w:cellMerge").map(|e| CellMerge {
+                        rev: self.revision(RevisionKind::Format, e),
+                        v_merge: annotation_vmerge(e.attr("w:vMerge")),
+                        v_merge_orig: annotation_vmerge(e.attr("w:vMergeOrig")),
+                    });
+                }
                 let mut blocks = Blocks::new();
                 self.read_blocks(sc, tc, rels, &mut blocks, depth + 4);
                 self.flush_pending(sc, &mut blocks);
@@ -527,5 +553,15 @@ impl Reader<'_> {
             table.grid = vec![72.0; cols];
         }
         Some(table)
+    }
+}
+
+/// A `w:cellMerge`'s `w:vMerge` or `w:vMergeOrig` (ST_AnnotationVMerge, ECMA-376 Part 1 §17.18.1): `rest` starts a merge,
+/// `cont` continues one, and anything else names none.
+fn annotation_vmerge(v: Option<&str>) -> Option<VMerge> {
+    match v {
+        Some("rest") => Some(VMerge::Restart),
+        Some("cont") => Some(VMerge::Continue),
+        _ => None,
     }
 }

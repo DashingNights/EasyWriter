@@ -2,7 +2,7 @@
 // Layout, Draft, Focus and the Reader tab), Page Movement, the Zoom group and dialog, Switch Windows with the next and previous
 // draft keys, Close Pane and the ribbon's full-screen mode. store word.view drives each one: the ribbon mount writes it on
 // #editor-area as data-word-view, which style.css and pagination key on. Outline is the outline package's.
-import { draftGroups, fitSheet, openDraft, setZoom } from '../../../app/actions.js';
+import { draftGroups, fitSheet, openDraft, setZoom, visibleDrafts } from '../../../app/actions.js';
 import { getState } from '../../../app/store.js';
 import { closePane } from '../../../tooling/panes.jsx';
 import { areaOpens } from '../../../tooling/surface.js';
@@ -51,7 +51,7 @@ const LINE_FOCUS = readerList('lineFocus', [[0, 'None'], [1, 'One Line'], [3, 'T
 
 /** The project's drafts in the sidebar's order: each folder's, then those in no folder. */
 const ordered = () => {
-  const { groups, loose } = draftGroups();
+  const { groups, loose } = draftGroups(visibleDrafts());
   return [...groups.flatMap((g) => g.drafts), ...loose];
 };
 const openNext = (step) => {

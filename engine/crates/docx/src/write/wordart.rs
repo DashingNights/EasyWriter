@@ -2,7 +2,7 @@
 //! glow, shadow, reflection, text outline, text fill. Lengths are EMUs, angles 60000ths of a
 //! degree, percentages 1000ths of a percent.
 
-use ew_doc::props::Rgb;
+use ew_doc::props::{Color, ThemeScope};
 use ew_doc::wordart::{TextEffects, TextFill};
 
 use crate::units::{emu, n};
@@ -23,7 +23,8 @@ fn len(pt: f32) -> String {
 }
 
 /// `w14:srgbClr` with its transparency (`w14:alpha` is the transparency, not the opacity).
-fn color(w: &mut W, c: Rgb, transparency: f32) {
+fn color(w: &mut W, c: Color, transparency: f32, scope: ThemeScope) {
+    let c = c.resolved(scope);
     if transparency > 0.0 {
         w.open("w14:srgbClr", &[("w14:val", &c.hex())]);
         w.empty("w14:alpha", &[("w14:val", &pct(transparency))]);
@@ -33,7 +34,7 @@ fn color(w: &mut W, c: Rgb, transparency: f32) {
     }
 }
 
-fn fill(w: &mut W, f: &TextFill) {
+fn fill(w: &mut W, f: &TextFill, scope: ThemeScope) {
     match f {
         TextFill::None => w.empty("w14:noFill", &[]),
         TextFill::Solid {
@@ -41,7 +42,7 @@ fn fill(w: &mut W, f: &TextFill) {
             transparency,
         } => {
             w.open("w14:solidFill", &[]);
-            color(w, *c, *transparency);
+            color(w, *c, *transparency, scope);
             w.close("w14:solidFill");
         }
         TextFill::Gradient { stops, angle } => {
@@ -49,7 +50,7 @@ fn fill(w: &mut W, f: &TextFill) {
             w.open("w14:gsLst", &[]);
             for s in stops {
                 w.open("w14:gs", &[("w14:pos", &pct(s.pos))]);
-                color(w, s.color, s.transparency);
+                color(w, s.color, s.transparency, scope);
                 w.close("w14:gs");
             }
             w.close("w14:gsLst");
@@ -60,11 +61,11 @@ fn fill(w: &mut W, f: &TextFill) {
 }
 
 /// The effects of `fx` (sanitized first).
-pub fn rpr_effects(w: &mut W, fx: &TextEffects) {
+pub fn rpr_effects(w: &mut W, fx: &TextEffects, scope: ThemeScope) {
     let fx = fx.sanitized();
     if let Some(g) = fx.glow {
         w.open("w14:glow", &[("w14:rad", &len(g.size))]);
-        color(w, g.color, g.transparency);
+        color(w, g.color, g.transparency, scope);
         w.close("w14:glow");
     }
     if let Some(s) = fx.shadow {
@@ -81,7 +82,7 @@ pub fn rpr_effects(w: &mut W, fx: &TextEffects) {
                 ("w14:algn", "ctr"),
             ],
         );
-        color(w, s.color, s.transparency);
+        color(w, s.color, s.transparency, scope);
         w.close("w14:shadow");
     }
     if let Some(r) = fx.reflection {
@@ -117,7 +118,7 @@ pub fn rpr_effects(w: &mut W, fx: &TextEffects) {
         match o.color {
             Some(c) => {
                 w.open("w14:solidFill", &[]);
-                color(w, c, o.transparency);
+                color(w, c, o.transparency, scope);
                 w.close("w14:solidFill");
             }
             None => w.empty("w14:noFill", &[]),
@@ -128,7 +129,7 @@ pub fn rpr_effects(w: &mut W, fx: &TextEffects) {
     }
     if let Some(f) = &fx.fill {
         w.open("w14:textFill", &[]);
-        fill(w, f);
+        fill(w, f, scope);
         w.close("w14:textFill");
     }
 }

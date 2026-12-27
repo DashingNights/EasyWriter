@@ -1,12 +1,12 @@
 //! Layout tab: page setup (margins, orientation, size, columns), breaks, line numbers, hyphenation.
 
-use serde_json::{Value, json};
 use ew_doc::props::{Border, Borders};
 use ew_doc::section::{
     Columns, DocGrid, DocGridType, LineNumbering, MAX_CHAR_SPACE, MAX_GRID_PITCH, MAX_NOTE_START,
     MIN_GRID_PITCH, SectionProps, SectionStart,
 };
-use ew_doc::{Block, Pos, StoryRef};
+use ew_doc::{Block, MultiplePages, Pos, Settings, StoryRef};
+use serde_json::{Value, json};
 
 use super::sel_result;
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
@@ -20,12 +20,14 @@ pub fn specs() -> Vec<CommandSpec> {
 fn page_specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("layout.margins", "Margins", "Layout › Page Setup", margins).params(
-            r#"{"preset"?: "normal|narrow|moderate|wide|mirrored|office2003", "top"?: pt, "bottom"?: pt, "left"?: pt, "right"?: pt, "gutter"?: pt, "mirror"?: bool}"#,
+            r#"{"preset"?: "normal|narrow|moderate|wide|mirrored|office2003", "top"?: pt, "bottom"?: pt, "left"?: pt, "right"?: pt, "gutter"?: pt, "mirror"?: bool, "multiple"?: "normal|mirror|twoOnOne|bookFold" (Page Setup's Multiple pages, over mirror and the preset; changes no page size), "sheets"?: 0|4|8|... (Sheets per booklet: the pages a booklet holds, 0 for all), "gutterPos"?: "left|top"}"#,
         )
         .state(|s| {
             let x = sect(s);
+            let st = &s.doc.settings;
             let v = json!({"preset": margins_preset_at(s), "top": x.margin_top, "bottom": x.margin_bottom, "left": x.margin_left,
-                "right": x.margin_right, "gutter": x.gutter, "mirror": s.doc.settings.mirror_margins});
+                "right": x.margin_right, "gutter": x.gutter, "mirror": st.mirror_margins, "multiple": st.multiple_pages(),
+                "sheets": st.book_fold_sheets, "gutterPos": if st.gutter_at_top { "top" } else { "left" }});
             (Value::Null, v)
         }),
         CommandSpec::new("layout.orientation", "Orientation", "Layout › Page Setup", |s, v| {
@@ -76,7 +78,7 @@ fn page_specs() -> Vec<CommandSpec> {
             }
             if let Some(props) = v.get("section") {
                 let mut new: SectionProps = serde_json::from_value(props.clone()).map_err(|e| CmdError::Params(e.to_string()))?;
-                validate_section(&mut new)?;
+                validate_section(&mut new, &s.doc.settings, first_landscape(s))?;
                 // One section (the dialog's "This section"), never the others of the selection, and it keeps its own headers and
                 // footers: the props were read from one section and must not overwrite another's part ids.
                 return with_sect_at(s, v, |x| {
@@ -396,8 +398,7 @@ fn section_of_part(s: &Session, id: u32) -> usize {
     for (bi, block) in s.doc.body.iter().enumerate() {
         if let ew_doc::Block::Para(p) = &**block {
             for o in &p.objects {
-                if matches!(o, ew_doc::para::InlineObject::NoteRef { id: nid, .. } if *nid == id)
-                {
+                if matches!(o, ew_doc::para::InlineObject::NoteRef { id: nid, .. } if *nid == id) {
                     return s.doc.section_index_of(bi);
                 }
             }
@@ -483,6 +484,8 @@ fn selected_sections(s: &Session) -> (usize, usize) {
 fn patched(
     section: &SectionProps,
     patch: &serde_json::Map<String, Value>,
+    settings: &Settings,
+    first_landscape: bool,
 ) -> Result<SectionProps, CmdError> {
     let mut v = serde_json::to_value(section).map_err(|e| CmdError::Failed(e.to_string()))?;
     for (k, x) in patch {
@@ -492,7 +495,7 @@ fn patched(
     }
     let mut new: SectionProps =
         serde_json::from_value(v).map_err(|e| CmdError::Params(format!("patch: {e}")))?;
-    validate_section(&mut new)?;
+    validate_section(&mut new, settings, first_landscape)?;
     (new.headers, new.footers) = (section.headers, section.footers);
     Ok(new)
 }
@@ -508,7 +511,8 @@ fn page_setup_patch(s: &mut Session, patch: &Value, v: &Value) -> CmdResult {
         .as_object()
         .ok_or_else(|| CmdError::Params("patch: an object of section fields".into()))?;
     // Checked on the caret's section first, so a bad patch puts in no break.
-    patched(&sect(s), patch)?;
+    let first = first_landscape(s);
+    patched(&sect(s), patch, &s.doc.settings, first)?;
     let kind = match patch.get("start").and_then(Value::as_str) {
         Some(k @ ("nextPage" | "continuous" | "evenPage" | "oddPage")) => k,
         _ => "nextPage",
@@ -587,7 +591,7 @@ fn page_setup_patch(s: &mut Session, patch: &Value, v: &Value) -> CmdResult {
         let Some((end, cur)) = sections.get(i) else {
             continue;
         };
-        *s.doc.section_mut(*end) = patched(cur, patch)?;
+        *s.doc.section_mut(*end) = patched(cur, patch, &s.doc.settings, first)?;
         out.push(i);
     }
     Ok(json!({"sections": out}))
@@ -685,7 +689,11 @@ fn grid_font_size(s: &Session) -> f32 {
     let size = s
         .doc
         .styles
-        .resolve_char(Some("Normal"), &ew_doc::CharProps::default())
+        .resolve_char(
+            s.doc.settings.theme_scope(),
+            Some("Normal"),
+            &ew_doc::CharProps::default(),
+        )
         .size;
     if size.is_finite() {
         size.clamp(1.0, 1584.0)
@@ -803,10 +811,20 @@ pub fn columns_preset_at(s: &Session) -> Option<&'static str> {
     }
 }
 
+/// The first section's orientation, which decides where Normal's gutter at the top goes ([`Settings::gutter_down`]).
+fn first_landscape(s: &Session) -> bool {
+    s.doc.sections().first().is_some_and(|(_, x)| x.landscape)
+}
+
 /// Checks a whole section handed to `layout.pageSetup` by the rules of Size, Margins, Columns,
 /// Line Numbers, Footnotes and Page Borders: a non-finite number or margins that leave no room
-/// for text is an error; the rest is clamped to the ranges those commands use.
-fn validate_section(x: &mut SectionProps) -> Result<(), CmdError> {
+/// for text is an error; the rest is clamped to the ranges those commands use. `settings` and
+/// `first_landscape` (the first section's orientation) say where the gutter counts.
+fn validate_section(
+    x: &mut SectionProps,
+    settings: &Settings,
+    first_landscape: bool,
+) -> Result<(), CmdError> {
     let bad = |what: &str| CmdError::Params(format!("section: {what} must be a finite number"));
     let finite = [
         x.page_w,
@@ -850,8 +868,9 @@ fn validate_section(x: &mut SectionProps) -> Result<(), CmdError> {
     }
     x.page_w = x.page_w.clamp(MIN_PAGE_SIDE, MAX_PAGE_SIDE);
     x.page_h = x.page_h.clamp(MIN_PAGE_SIDE, MAX_PAGE_SIDE);
-    // Like Size, the orientation follows the sides.
-    if x.page_w != x.page_h {
+    // Like Size, the orientation follows the sides; under two-up the page is half the sheet, whose
+    // orientation the section keeps.
+    if x.page_w != x.page_h && !settings.two_up() {
         x.landscape = x.page_w > x.page_h;
     }
     x.margin_top = x.margin_top.max(0.0);
@@ -864,8 +883,13 @@ fn validate_section(x: &mut SectionProps) -> Result<(), CmdError> {
     // A page narrower than the usual text room (the smallest is 0.1") needs only margins that
     // leave the whole of it: zero margins, gutter included.
     let room = |side: f32| MIN_TEXT_ROOM.min(side);
-    if x.margin_left + x.margin_right + x.gutter > x.page_w - room(x.page_w)
-        || x.margin_top + x.margin_bottom > x.page_h - room(x.page_h)
+    let (across, down) = if settings.gutter_down(x.landscape, first_landscape) {
+        (0.0, x.gutter)
+    } else {
+        (x.gutter, 0.0)
+    };
+    if x.margin_left + x.margin_right + across > x.page_w - room(x.page_w)
+        || x.margin_top + x.margin_bottom + down > x.page_h - room(x.page_h)
     {
         return Err(CmdError::Params("margins leave no room for text".into()));
     }
@@ -951,19 +975,50 @@ fn margins(s: &mut Session, v: &Value) -> CmdResult {
     // Negative margins count as zero before the fit check, so one can't offset another.
     let (t, b, l, r) = (t.max(0.0), b.max(0.0), l.max(0.0), r.max(0.0));
     let gutter = p::f32(v, "gutter").map(|g| g.max(0.0));
+    // A preset picks mirrored or not, as does `mirror`; `multiple` (Page Setup's Multiple pages)
+    // goes over both; plain numbers alone (a ruler drag, an agent) keep them.
+    let mut settings = s.doc.settings.clone();
+    if let Some(on) = p::bool(v, "mirror").or(preset.map(|k| k == "mirrored")) {
+        settings.mirror_margins = on;
+    }
+    if let Some(m) = v.get("multiple").filter(|m| !m.is_null()) {
+        let m: MultiplePages = serde_json::from_value(m.clone()).map_err(|_| {
+            CmdError::Params(format!(
+                "unknown multiple {m} (normal, mirror, twoOnOne or bookFold)"
+            ))
+        })?;
+        settings.set_multiple_pages(m);
+    }
+    if let Some(n) = v.get("sheets").filter(|n| !n.is_null()) {
+        settings.book_fold_sheets = n
+            .as_u64()
+            .filter(|n| n % 4 == 0 && *n <= MAX_BOOKLET_PAGES)
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or_else(|| {
+                CmdError::Params("sheets must be a multiple of 4 from 0 to 32764".into())
+            })?;
+    }
+    if let Some(pos) = p::str(v, "gutterPos") {
+        settings.gutter_at_top = match pos {
+            "left" => false,
+            "top" => true,
+            x => {
+                return Err(CmdError::Params(format!(
+                    "unknown gutterPos `{x}` (left or top)"
+                )));
+            }
+        };
+    }
     let cur = sect(s);
     if !margins_fit(
         (cur.page_w, cur.page_h),
         (t, b, l, r),
         gutter.unwrap_or(cur.gutter),
+        settings.gutter_down(cur.landscape, first_landscape(s)),
     ) {
         return Err(CmdError::Params("margins leave no room for text".into()));
     }
-    // A preset picks mirrored or not, as does `mirror` (Page Setup's Multiple pages); plain numbers
-    // alone (a ruler drag, an agent) keep the setting.
-    if let Some(on) = p::bool(v, "mirror").or(preset.map(|k| k == "mirrored")) {
-        s.doc.settings.mirror_margins = on;
-    }
+    s.doc.settings = settings;
     with_sect(s, |x| {
         x.margin_top = t;
         x.margin_bottom = b;
@@ -982,11 +1037,25 @@ pub const MARGINS_DONT_FIT: &str =
 /// Text room the margins must leave on a page, each way, points.
 pub const MIN_TEXT_ROOM: f32 = 36.0;
 
+/// The most pages Sheets per booklet holds, the last multiple of 4 under Word's 32,767.
+const MAX_BOOKLET_PAGES: u64 = 32_764;
+
 /// Whether margins (top, bottom, left, right) and a gutter leave text room on a page (width,
 /// height), all in points: the rule `layout.margins` and `layout.size` both apply, and Page
-/// Setup checks before it runs either.
-pub fn margins_fit(page: (f32, f32), (t, b, l, r): (f32, f32, f32, f32), gutter: f32) -> bool {
-    l + r + gutter <= page.0 - MIN_TEXT_ROOM && t + b <= page.1 - MIN_TEXT_ROOM
+/// Setup checks before it runs either. The gutter counts in the height when `gutter_down`
+/// ([`Settings::gutter_down`]), else in the width.
+pub fn margins_fit(
+    page: (f32, f32),
+    (t, b, l, r): (f32, f32, f32, f32),
+    gutter: f32,
+    gutter_down: bool,
+) -> bool {
+    let (across, down) = if gutter_down {
+        (0.0, gutter)
+    } else {
+        (gutter, 0.0)
+    };
+    l + r + across <= page.0 - MIN_TEXT_ROOM && t + b + down <= page.1 - MIN_TEXT_ROOM
 }
 
 /// The smallest and largest page side, points (0.1" and 22", as Word allows).
@@ -1017,6 +1086,7 @@ fn size(s: &mut Session, v: &Value) -> CmdResult {
         }
     };
     let sections = s.doc.sections();
+    let first = first_landscape(s);
     let fits = |block: usize| {
         sections
             .iter()
@@ -1026,6 +1096,7 @@ fn size(s: &mut Session, v: &Value) -> CmdResult {
                     oriented(x),
                     (x.margin_top, x.margin_bottom, x.margin_left, x.margin_right),
                     x.gutter,
+                    s.doc.settings.gutter_down(x.landscape, first),
                 )
             })
     };
@@ -1625,11 +1696,7 @@ fn link_to_previous(s: &mut Session, v: &Value) -> CmdResult {
         let style = if header { "Header" } else { "Footer" };
         let blocks = prev
             .and_then(|id| s.doc.parts.get(&id).map(|p| p.blocks.clone()))
-            .unwrap_or_else(|| {
-                vec![ew_doc::para_block(
-                    ew_doc::Paragraph::new().styled(style),
-                )]
-            });
+            .unwrap_or_else(|| vec![ew_doc::para_block(ew_doc::Paragraph::new().styled(style))]);
         let id = s.doc.add_part(kind, blocks);
         let sect = s.doc.section_mut(ends[i]);
         *slot_mut(
@@ -1663,11 +1730,7 @@ fn copy_previous(s: &mut Session, _: &Value) -> CmdResult {
     let style = if header { "Header" } else { "Footer" };
     let blocks = prev
         .and_then(|id| s.doc.parts.get(&id).map(|p| p.blocks.clone()))
-        .unwrap_or_else(|| {
-            vec![ew_doc::para_block(
-                ew_doc::Paragraph::new().styled(style),
-            )]
-        });
+        .unwrap_or_else(|| vec![ew_doc::para_block(ew_doc::Paragraph::new().styled(style))]);
     s.doc.set_story(StoryRef::Part(cur), blocks)?;
     s.sel = Selection::caret(s.doc.end_of(StoryRef::Part(cur)));
     sel_result(s)
@@ -1769,9 +1832,7 @@ fn remove_page_numbers(s: &mut Session, _: &Value) -> CmdResult {
             } else {
                 "Footer"
             };
-            blocks.push(ew_doc::para_block(
-                ew_doc::Paragraph::new().styled(style),
-            ));
+            blocks.push(ew_doc::para_block(ew_doc::Paragraph::new().styled(style)));
         }
         s.doc.set_story(StoryRef::Part(id), blocks)?;
         removed += 1;

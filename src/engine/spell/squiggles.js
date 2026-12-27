@@ -56,7 +56,8 @@ export function createSpelling({ client, checker, options = () => ({}), lang = (
     clearTimeout(timer);
     const o = options() ?? {};
     let next = [];
-    if (o.on !== false && o.asYouType !== false && !o.hideSpelling && visible.length) {
+    const hidden = async () => !!(await client.query?.('file.documentSettings', {}))?.value?.hideSpellingErrors; // the document's own File > Settings
+    if (o.on !== false && o.asYouType !== false && visible.length && !(await hidden())) {
       if (dicts === undefined) dicts = (await checker.languages())?.current ?? null;
       const ctx = { opts: o, ignored: [...ignoreAll], once, dicts, lang: lang(), rules };
       const found = textBlocks(await blocksOf(client, visible)).flatMap((b) => candidates(b, ctx).map((c) => ({ ...c, id: b.id })));

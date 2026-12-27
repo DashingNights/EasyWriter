@@ -129,7 +129,7 @@ function HeadingsTab({ session, heads, hitHeads, searching }) {
               {closed.has(h.id) ? <ChevronRight /> : <ChevronDown />}
             </button>
             <button type="button" data-nav-heading={h.id} data-level={h.level} data-folded={h.folded || undefined}
-              onClick={() => session.exec('select.range', { anchor: h.pos, focus: h.pos })}
+              onClick={() => session.go(h.pos)}
               onContextMenu={(e) => { e.preventDefault(); setMenu({ h, kids, x: e.clientX, y: e.clientY }); }}
               className={cn('min-w-0 flex-1 truncate rounded-sm px-1.5 py-1 text-left hover:bg-accent', searching && hitHeads.has(h.id) && 'bg-amber-200/60 dark:bg-amber-500/30')}>
               {h.text || 'Heading'}
@@ -244,7 +244,7 @@ export function CanvasNav({ ctx }) {
     const m = matches[i];
     if (!m) return;
     setFound((f) => ({ ...f, index: i }));
-    session.exec('select.range', { anchor: m.start, focus: m.end ?? m.start });
+    session.go(m.start, m.end ?? m.start);
   };
   const run = async (q) => {
     if (!q) {

@@ -2,8 +2,8 @@
 //! picture (a backdrop layer), its watermark, then its headers and footers and its body, each a layer. The scene crate
 //! paints it and never sees the document; the functions at the end are the document-facing shorthand for that.
 
-use kurbo::{Affine, Shape};
 use ew_scene::{DisplayList, FillRule, Group, Layer, Media, PaintOptions, Rendered, VectorPath};
+use kurbo::{Affine, Shape};
 
 use super::{Document, Draw, Page, Paint, Rect, Rgb, page_layers};
 use crate::display::DisplayOptions;
@@ -34,6 +34,11 @@ pub fn page_list(doc: &Document, page: &Page, opts: &DisplayOptions) -> DisplayL
     }
     if let Some(r) = rule_lines(doc, page) {
         layers.push(Layer::of(vec![r]));
+    }
+    if opts.gridlines
+        && let Some(g) = drawing_grid(doc, page)
+    {
+        layers.push(Layer::of(vec![g]));
     }
     if let Some(w) = watermark(doc, page) {
         layers.push(Layer::of(vec![w]));
@@ -149,6 +154,59 @@ fn rule_lines(doc: &Document, page: &Page) -> Option<Draw> {
     })))
 }
 
+/// View › Gridlines: the drawing grid over the text area, behind the text. Its lines fall on the grid's origin (the margins'
+/// corner, or Grid and Guides' own point) plus whole steps of the spacing times its "every" count; a count of 0 shows none.
+fn drawing_grid(doc: &Document, page: &Page) -> Option<Draw> {
+    let s = &doc.settings;
+    let g = s.grid_show.unwrap_or_default();
+    let b = page.body;
+    if !(b.w > 0.0 && b.h > 0.0) {
+        return None;
+    }
+    let (x0, y0, x1, y1) = (
+        f64::from(b.x),
+        f64::from(b.y),
+        f64::from(b.x + b.w),
+        f64::from(b.y + b.h),
+    );
+    let (ox, oy) = if g.use_margins {
+        (x0, y0)
+    } else {
+        (f64::from(g.x), f64::from(g.y))
+    };
+    let mut path = kurbo::BezPath::new();
+    // The first line at or after `from` of those at `origin` plus whole steps.
+    let first = |origin: f64, step: f64, from: f64| origin + ((from - origin) / step).ceil() * step;
+    let down = f64::from(s.grid_v) * f64::from(g.every_h);
+    if down >= 0.36 {
+        let mut y = first(oy, down, y0);
+        while y <= y1 {
+            path.move_to((x0, y));
+            path.line_to((x1, y));
+            y += down;
+        }
+    }
+    let across = f64::from(s.grid_h) * f64::from(g.every_v);
+    if across >= 0.36 {
+        let mut x = first(ox, across, x0);
+        while x <= x1 {
+            path.move_to((x, y0));
+            path.line_to((x, y1));
+            x += across;
+        }
+    }
+    if path.elements().is_empty() {
+        return None;
+    }
+    let pen = Some(ew_scene::Pen::solid(Rgb(0xc8, 0xc8, 0xc8), 0.5));
+    Some(Draw::Vector(Box::new(VectorPath {
+        path,
+        rule: FillRule::NonZero,
+        fill: None,
+        pen,
+    })))
+}
+
 /// The watermark: its text stretched over its box (Word's `v:textpath fitshape`), its advance across the box, its em down
 /// it with the em's foot on the box's bottom; the box centred on the margins of the document page (not a Print Markup
 /// area beside it) and, when diagonal, turned 45°.
@@ -215,7 +273,7 @@ fn watermark(doc: &Document, page: &Page) -> Option<Draw> {
 }
 
 /// EasyWriter engine-gaps-rest: a picture watermark, its box centred on the margins of the document page, washed out (Word's
-/// `gain` and `blacklevel`) as the picture drawn faint on the paper. ponytail: the fade is an opacity, by eye against Word's.
+/// `gain` and `blacklevel`) as the picture drawn faint on the paper. The fade is an opacity, by eye against Word's.
 fn picture_watermark(p: &ew_doc::WatermarkPicture, page: &Page) -> Option<Draw> {
     let [w, h] = p.size;
     if !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0) || p.media.is_empty() {

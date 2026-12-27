@@ -1,4 +1,5 @@
 use super::*;
+use ew_doc::props::{FontScript, ThemeScope};
 
 fn texts(f: &Flow) -> Vec<String> {
     f.blocks
@@ -241,12 +242,19 @@ fn default_font_is_deff_or_font_zero() {
         import(br"{\rtf1\ansi{\fonttbl{\f0\fnil Times New Roman Cyr;}{\f1 Arial;}}\plain x\par}")
             .unwrap();
     assert_eq!(
-        d.styles.default_chr.font.as_deref(),
+        d.styles
+            .default_chr
+            .face(FontScript::Latin, ThemeScope::OFFICE),
         Some("Times New Roman Cyr")
     );
     let d =
         import(br"{\rtf1\ansi\deff1{\fonttbl{\f0 Times New Roman;}{\f1 Arial;}} x\par}").unwrap();
-    assert_eq!(d.styles.default_chr.font.as_deref(), Some("Arial"));
+    assert_eq!(
+        d.styles
+            .default_chr
+            .face(FontScript::Latin, ThemeScope::OFFICE),
+        Some("Arial")
+    );
     // No font table: our default stays.
     let d = import(br"{\rtf1\ansi x\par}").unwrap();
     assert_eq!(
@@ -269,7 +277,9 @@ fn unicode_escapes_in_font_names() {
         );
         let d = import(rtf.as_bytes()).unwrap();
         assert_eq!(
-            d.styles.default_chr.font.as_deref(),
+            d.styles
+                .default_chr
+                .face(FontScript::Latin, ThemeScope::OFFICE),
             Some("Café Sans"),
             "{name}"
         );
@@ -286,7 +296,9 @@ fn unicode_escapes_in_font_names() {
         // Our export writes font names as `\uN?`; reading it back gives the same name.
         let back = import(export(&d).as_bytes()).unwrap();
         assert_eq!(
-            back.styles.default_chr.font.as_deref(),
+            back.styles
+                .default_chr
+                .face(FontScript::Latin, ThemeScope::OFFICE),
             Some("Café Sans"),
             "{name}"
         );
@@ -549,7 +561,12 @@ fn east_asian_multibyte_code_pages() {
     assert_eq!(texts(&f), ["Normal:日本語"]);
     // Raw 8-bit bytes in the font table (the font's name) decode in the document's code page.
     let d = import(b"{\\rtf1\\ansi\\ansicpg932\\deff0{\\fonttbl{\\f0\\fcharset128 \x96\xbe\x92\xa9;}}\\f0 x\\par}").unwrap();
-    assert_eq!(d.styles.default_chr.font.as_deref(), Some("明朝"));
+    assert_eq!(
+        d.styles
+            .default_chr
+            .face(FontScript::Latin, ThemeScope::OFFICE),
+        Some("明朝")
+    );
     // Korean `\ansicpg949` (UHC: 한국어 = c7 d1 b1 b9 be ee).
     let f = parse(br"{\rtf1\ansi\ansicpg949 \'c7\'d1\'b1\'b9\'be\'ee\par}").unwrap();
     assert_eq!(texts(&f), ["Normal:한국어"]);
@@ -1329,8 +1346,11 @@ fn word_oldcprops_hold_only_the_changed_properties() {
     assert_eq!(rev_of(&doc, Some(old.rev)), word_rev);
     assert_ne!(old.old.bold, Some(true), "{:?}", old.old);
     assert_eq!(
-        (old.old.font.as_deref(), old.old.size),
-        (beta.font.as_deref(), Some(12.0)),
+        (
+            old.old.face(FontScript::Latin, ThemeScope::OFFICE),
+            old.old.size
+        ),
+        (beta.face(FontScript::Latin, ThemeScope::OFFICE), Some(12.0)),
         "{:?}",
         old.old
     );
@@ -1340,12 +1360,23 @@ fn word_oldcprops_hold_only_the_changed_properties() {
     let old = gamma.fmt_change.as_deref().expect("gamma's change");
     assert_eq!(rev_of(&doc, Some(old.rev)), word_rev);
     assert_eq!(
-        (old.old.bold, old.old.font.as_deref(), old.old.size),
-        (Some(true), gamma.font.as_deref(), Some(12.0)),
+        (
+            old.old.bold,
+            old.old.face(FontScript::Latin, ThemeScope::OFFICE),
+            old.old.size
+        ),
+        (
+            Some(true),
+            gamma.face(FontScript::Latin, ThemeScope::OFFICE),
+            Some(12.0)
+        ),
         "{:?}",
         old.old
     );
-    assert_eq!(gamma.font.as_deref(), Some("Arial"));
+    assert_eq!(
+        gamma.face(FontScript::Latin, ThemeScope::OFFICE),
+        Some("Arial")
+    );
 }
 
 #[test]
@@ -1440,14 +1471,14 @@ fn oldcprops_are_written_as_the_differences() {
             got.underline,
             got.size,
             got.color,
-            got.font.as_deref()
+            got.face(FontScript::Latin, ThemeScope::OFFICE)
         ),
         (
             old.italic,
             old.underline,
             old.size,
             old.color,
-            old.font.as_deref()
+            old.face(FontScript::Latin, ThemeScope::OFFICE)
         ),
         "{rtf}"
     );
@@ -2040,10 +2071,7 @@ fn assert_section_headers_and_footers(d: &ew_doc::Document, s: &[&ew_doc::Sectio
     }
 }
 
-fn assert_section_body_boundaries(
-    d: &ew_doc::Document,
-    secs: &[(usize, &ew_doc::SectionProps)],
-) {
+fn assert_section_body_boundaries(d: &ew_doc::Document, secs: &[(usize, &ew_doc::SectionProps)]) {
     // Each section ends on its own paragraph, after the text it holds.
     let body_text = |i: usize| match d.body.get(i).map(|b| &**b) {
         Some(ew_doc::Block::Para(p)) => p.text.clone(),

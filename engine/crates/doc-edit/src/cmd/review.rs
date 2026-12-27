@@ -2,17 +2,19 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde_json::{Value, json};
 use ew_doc::para::InlineObject;
 use ew_doc::{Comment, Paragraph, PartKind, Pos, StoryRef, para_block};
+use serde_json::{Value, json};
 
 use super::{fmt_revisions, now_iso, pos_json, sel_result};
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 
+mod cells;
 mod changes;
 mod comments;
 mod proofing;
 
+pub(crate) use cells::resolve_table;
 pub use changes::{
     DELETION_TEXT_CHARS, DeletionBalloon, deletion_balloons, format_changes, has_deletions,
     has_format_changes, move_changes, tracking_json,
@@ -102,7 +104,7 @@ pub fn specs() -> Vec<CommandSpec> {
         .pure(),
         CommandSpec::new("review.trackingOptions", "Track Changes Options", "Review › Tracking", tracking_options)
             .params(
-                r#"{"comments"?: bool, "ink"?: bool, "insertionsDeletions"?: bool, "formatting"?: bool, "balloons"?: "revisions|inline|commentsAndFormatting", "commentDisplay"?: "margin|selected", "insertMark"?: "underline|doubleUnderline|bold|italic|strikethrough|colorOnly|none", "insertColor"?: "byAuthor" | "RRGGBB", "deleteMark"?: "strikethrough|doubleStrikethrough|hidden|caret|hash|underline|doubleUnderline|bold|italic|colorOnly|none", "deleteColor"?: "byAuthor" | "RRGGBB", "changedLines"?: "outside|left|right|none", "changedLinesColor"?: "auto" | "RRGGBB", "trackFormatting"?: bool, "moveFromMark"?: (as deleteMark; none = plain text, no colour), "moveFromColor"?: "byAuthor" | "RRGGBB", "moveToMark"?: (as insertMark; none = plain text, no colour), "moveToColor"?: "byAuthor" | "RRGGBB", "trackMoves"?: bool (the document's setting; off = a cut and paste is a deletion and an insertion, not a move), "people"?: [reviewer name] | null (Show Markup › Specific People: the reviewers whose changes show; null shows everyone)} → the options (omit all to read them)"#,
+                r#"{"comments"?: bool, "ink"?: bool, "insertionsDeletions"?: bool, "formatting"?: bool, "balloons"?: "revisions|inline|commentsAndFormatting", "commentDisplay"?: "margin|selected", "insertMark"?: "underline|doubleUnderline|bold|italic|strikethrough|colorOnly|none", "insertColor"?: "byAuthor" | "RRGGBB", "deleteMark"?: "strikethrough|doubleStrikethrough|hidden|caret|hash|underline|doubleUnderline|bold|italic|colorOnly|none", "deleteColor"?: "byAuthor" | "RRGGBB", "changedLines"?: "outside|left|right|none", "changedLinesColor"?: "auto" | "RRGGBB", "trackFormatting"?: bool, "moveFromMark"?: (as deleteMark; none = plain text, no colour), "moveFromColor"?: "byAuthor" | "RRGGBB", "moveToMark"?: (as insertMark; none = plain text, no colour), "moveToColor"?: "byAuthor" | "RRGGBB", "insertedCellColor"?: "byAuthor|none|pink|lightBlue|lightYellow|lightPurple|lightOrange|lightGreen|lightGray", "deletedCellColor"?: (as insertedCellColor), "mergedCellColor"?: (as insertedCellColor), "splitCellColor"?: (as insertedCellColor; Word draws it only after Compare), "trackMoves"?: bool (the document's setting; off = a cut and paste is a deletion and an insertion, not a move), "people"?: [reviewer name] | null (Show Markup › Specific People: the reviewers whose changes show; null shows everyone)} → the options (omit all to read them)"#,
             )
             .pure(),
         CommandSpec::new("review.wordCount", "Word Count", "Review › Proofing", word_count)
@@ -111,7 +113,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .key(super::non_mac("Mod+Shift+G"))
             .pure(),
         CommandSpec::new("review.changes", "Reviewing Pane", "Review › Tracking", list_changes)
-            .params(r#"{} → [{kind, start, end, text, author, date, rev (review.resolve takes it), tag? (an assistant's suggestion group), description?, props?, move?}] in the body, in document order"#)
+            .params(r#"{} → [{kind (insert, delete, format, moveFrom, moveTo, rowInsert, rowDelete, cellInsert, cellDelete or cellMerge), start, end, text, author, date, rev (review.resolve takes it), tag? (an assistant's suggestion group), description?, props?, move?}] in the body, in document order"#)
             .pure(),
         // EasyWriter (stage2.md G43): what the margin column beside the page shows besides the comment cards, as Track Changes
         // Options' balloons say; the cards are drawn by the app (comments/CanvasCards.jsx) at each anchor.

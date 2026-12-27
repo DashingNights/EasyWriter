@@ -23,7 +23,7 @@ import { GANTT_SHOW, live, scaleItems } from '../../pool-plan.js';
 import { backgroundClick } from '../../viewport.js';
 import { Tip } from '../Tip.jsx';
 import { keepFocus } from '../Toolbar.jsx';
-import { openDraftFromPlan, PRIORITIES } from './Card.jsx';
+import { fileKind, openDraftFromPlan, PRIORITIES } from './Card.jsx';
 import { dragRows, shiftRows } from './drag.js';
 import { GanttDeps, GanttGrid, GanttRows, GanttTicks } from './ChartView.jsx';
 
@@ -142,7 +142,7 @@ function GanttMenu({ menu, ctx, sched, onClose }) {
         <DropdownMenuItem disabled={!t.start} onSelect={() => update({ start: null, end: null })}>Remove dates</DropdownMenuItem>
         <DropdownMenuSeparator />
         {t.draftId
-          ? <DropdownMenuItem onSelect={() => openDraftFromPlan(t.draftId)}>Open draft</DropdownMenuItem>
+          ? <DropdownMenuItem onSelect={() => openDraftFromPlan(t.draftId)}>Open {fileKind(ctx.drafts.find((d) => d.id === t.draftId)).name}</DropdownMenuItem>
           : <DropdownMenuItem onSelect={() => editTicket(planId, t.id)}>Link draft...</DropdownMenuItem>}
         <DropdownMenuItem variant="destructive" onSelect={() => run('plan.tickets.delete', { ids })}>Delete{ids.length > 1 ? ` ${ids.length} tickets` : ''}...</DropdownMenuItem>
       </DropdownMenuContent>

@@ -3,7 +3,6 @@
 
 use std::sync::Arc;
 
-use kurbo::{Affine, Point, Rect};
 use ew_doc::connector::LineCap;
 use ew_doc::effects::ShapeEffects;
 use ew_doc::fill::{Fill, PatternFill};
@@ -18,6 +17,7 @@ use ew_shape::{
     Applied, CornersPatch, Insertion, NetworkEdit, PartFill, Placement, Refusal, Role, ShapeEdit,
     Side, StrokePatch, apply, fits, lift, outline, placed,
 };
+use kurbo::{Affine, Point, Rect};
 
 use crate::figure::{preset, shape_of};
 
@@ -26,7 +26,7 @@ const BLUE: Rgb = Rgb(0, 0, 255);
 
 fn solid(color: Rgb, transparency: f32) -> Layer {
     Layer::of(Fill::Solid {
-        color,
+        color: color.into(),
         transparency,
     })
 }
@@ -34,8 +34,8 @@ fn solid(color: Rgb, transparency: f32) -> Layer {
 fn pattern() -> Layer {
     Layer::of(Fill::Pattern(PatternFill {
         preset: "pct50".to_string(),
-        fg: RED,
-        bg: BLUE,
+        fg: RED.into(),
+        bg: BLUE.into(),
     }))
 }
 
@@ -155,7 +155,7 @@ fn edits() -> Vec<ShapeEdit> {
         },
         ShapeEdit::MoveFill { from: 0, to: 0 },
         ShapeEdit::FillColour {
-            color: Some(BLUE),
+            color: Some(BLUE.into()),
             transparency: None,
         },
         ShapeEdit::SetStrokePaints(Vec::new()),
@@ -237,7 +237,7 @@ fn recoloured(fills: Vec<Layer>, transparency: Option<f32>) -> Vec<Layer> {
         ..Shape::default()
     };
     let edit = ShapeEdit::FillColour {
-        color: Some(BLUE),
+        color: Some(BLUE.into()),
         transparency,
     };
     apply(&shape, 10.0, 10.0, &edit)
@@ -287,7 +287,7 @@ fn a_colour_keeps_a_replaced_solid_s_transparency_gives_0_over_another_paint_and
         ..Shape::default()
     };
     let edit = ShapeEdit::StrokeColour {
-        color: Some(BLUE),
+        color: Some(BLUE.into()),
         transparency: None,
     };
     let a = apply(&highlighter, 100.0, 80.0, &edit).expect("a colour fits ink");
@@ -806,7 +806,7 @@ fn each_role_takes_what_its_holder_can_draw() {
         (ShapeEdit::MoveFill { from: 0, to: 0 }, false, false),
         (
             ShapeEdit::FillColour {
-                color: Some(RED),
+                color: Some(RED.into()),
                 transparency: None,
             },
             false,
@@ -819,7 +819,7 @@ fn each_role_takes_what_its_holder_can_draw() {
         (ShapeEdit::MoveStrokePaint { from: 0, to: 0 }, true, false),
         (
             ShapeEdit::StrokeColour {
-                color: Some(RED),
+                color: Some(RED.into()),
                 transparency: None,
             },
             true,
@@ -827,7 +827,7 @@ fn each_role_takes_what_its_holder_can_draw() {
         ),
         (
             ShapeEdit::StrokeColour {
-                color: Some(RED),
+                color: Some(RED.into()),
                 transparency: Some(40.0),
             },
             true,
@@ -891,7 +891,7 @@ fn an_edit_reads_from_the_json_a_command_sends() {
         (
             r#"{"fillColour":{"color":[255,0,0],"transparency":null}}"#,
             ShapeEdit::FillColour {
-                color: Some(RED),
+                color: Some(RED.into()),
                 transparency: None,
             },
         ),

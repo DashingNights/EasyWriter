@@ -117,6 +117,12 @@ export async function docOfDraft(draft) {
   }
 }
 
+/** The toast after a save as `what`. A Word file holds an EasyWriter chart as a picture of it. */
+async function savedLine(session, what) {
+  const charts = (await session?.query('chart.list', {}))?.value?.some((c) => c.of === 'super');
+  return `Saved as ${what}.${charts ? ' Its charts are saved as pictures.' : ''}`;
+}
+
 /** Saves the open Document as a .docx file named `name` (without extension) through the system Save dialog → the path or null.
  * A canvas draft's file is the engine's (`session`, its page area's client). */
 export async function saveDocx(name, session = null) {
@@ -125,7 +131,7 @@ export async function saveDocx(name, session = null) {
   const path = await window.api.word.saveFile({ name: `${(name || 'Document').replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'Document'}.docx`, data: base64(out.bytes),
     filters: [{ name: 'Word Document', extensions: ['docx'] }], as: 'base64' });
   if (path && out.dropped.length) toast(`Saved. Word files cannot hold ${list(out.dropped)}, so they were left out.`);
-  else if (path) toast('Saved as a Word document.');
+  else if (path) toast(await savedLine(session, 'a Word document'));
   return path;
 }
 
@@ -142,7 +148,7 @@ export async function saveEncryptedDocx(name, session, password) {
     filters: [{ name: 'Word Document', extensions: ['docx'] }],
     as: 'base64',
   });
-  if (path) toast('Saved as an encrypted Word document.');
+  if (path) toast(await savedLine(session, 'an encrypted Word document'));
   return path;
 }
 

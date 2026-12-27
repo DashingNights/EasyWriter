@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { OBJECTS } from '../src/document/canvas/rows/objects.mjs';
 import { formOf } from '../src/document/canvas/rows/forms.mjs';
-import { SHADOW_ON, SHADOW_STYLES, nudgedShadow, shadowGallery, shadowOffset, shadowParams } from '../src/document/wp/shapes/map.mjs';
+import { SHADOW_ON, SHADOW_STYLES, effectNow, nudgedShadow, shadowGallery, shapeEffect, shadowOffset, shadowParams } from '../src/document/wp/shapes/map.mjs';
 import { REASONS } from '../src/tooling/reasons.mjs';
 import * as S from '../src/document/ribbon/spec.mjs';
 
@@ -117,9 +117,30 @@ test('a nudge on a shape with no shadow turns the default one on, then nudges it
   assert.ok(nearOffset(calls.at(-1)[1].shadow, [2, 1]), JSON.stringify(calls.at(-1)[1]));
 });
 
+test('Shadow Color keeps the shadow and changes its colour, and Semitransparent Shadow turns its transparency on and off', async () => {
+  const C = 'shapeFormat.shadowEffects.shadowEffects.shadowColor';
+  const { ctx, calls, state } = stub();
+  state.obj = { kind: 'shape', shape: { effects: { shadow: { ...SHADOW_STYLES.shadowStyle4, color: [1, 2, 3] } } } };
+  await OBJECTS[C].run(ctx, '#FF0000');
+  assert.deepEqual(calls.at(-1), ['shape.effects', { shadow: { ...SHADOW_STYLES.shadowStyle4, color: 'FF0000' } }]);
+  assert.equal(OBJECTS[`${C}.semitransparentShadow`].active(ctx), true);
+  await OBJECTS[`${C}.semitransparentShadow`].run(ctx);
+  assert.equal(calls.at(-1)[1].shadow.transparency, 0);
+});
+
+test('Shape Effects items are the engine\'s params, and the current one is found again', () => {
+  assert.deepEqual(shapeEffect('shadow:offsetTop', '156082'), { shadow: 'offsetTop' });
+  assert.deepEqual(shapeEffect('glow:8', '156082'), { glow: { size: 8, color: '156082', transparency: 60 } });
+  assert.deepEqual(shapeEffect('softEdges:none', '156082'), { softEdge: null });
+  for (const bad of ['glow:9', 'bevel:none', 'shadow', undefined]) assert.equal(shapeEffect(bad, '156082'), null, String(bad));
+  const fx = { glow: { size: 8 }, softEdge: 2.5, shadow: { blur: 1 } };
+  assert.deepEqual(['shadow', 'glow', 'softEdges'].map((id) => effectNow(id, fx)), ['custom', 8, 2.5]);
+  assert.equal(effectNow('glow', {}), 'none');
+});
+
 test('the legacy shadow rows show only in a compatibility file', () => {
   const off = Object.fromEntries(Object.entries(OBJECTS).filter(([id]) => id.startsWith('shapeFormat.shadowEffects.')));
-  assert.equal(Object.keys(off).length, 7);
+  assert.equal(Object.keys(off).length, 9);
   for (const [id, row] of Object.entries(off)) {
     const { ctx } = stub({ in: { compat: false } });
     assert.equal(row.enabled(ctx), false, id);

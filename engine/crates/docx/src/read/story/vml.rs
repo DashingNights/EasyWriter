@@ -380,7 +380,7 @@ impl Reader<'_> {
                 .and_then(TextWarp::new);
             // The letters fill the box (`fitshape`): sized to its height.
             let props = CharProps {
-                font,
+                font: font.map(Into::into),
                 size: Some((h * 0.75).clamp(8.0, 200.0)),
                 color: attr("fillcolor").and_then(vml_color).map(TextColor::Rgb),
                 ..CharProps::default()
@@ -972,10 +972,11 @@ fn vml_shadow(shape: &El) -> ew_doc::effects::ShapeEffects {
     };
     let (dx, dy) = (part(), part());
     let shadow = Shadow {
-        color: el
+        color: (el
             .attr("color")
             .and_then(vml_color)
-            .unwrap_or(Rgb(128, 128, 128)),
+            .unwrap_or(Rgb(128, 128, 128)))
+        .into(),
         transparency: (1.0 - el.attr("opacity").and_then(vml_opacity).unwrap_or(1.0)) * 100.0,
         blur: 0.0,
         distance: dx.hypot(dy),

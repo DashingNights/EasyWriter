@@ -2,9 +2,9 @@
 //! revision balloons (G43), Viewing mode and Mark as Final (G34, G32), each exception's editor, formatted comments (G55)
 //! and the inspector's collapsed headings.
 
-use serde_json::{Value, json};
 use ew_doc::{Document, Pos, StoryRef};
 use ew_doc_layout::display::{DisplayOptions, Draw, page_display};
+use serde_json::{Value, json};
 
 use crate::{Selection, Session};
 
@@ -524,6 +524,210 @@ fn comments_keep_their_formatting() {
     assert_eq!(
         run(&mut s, "review.comments", json!({}))[0]["paras"],
         json!([[{"text": "plain"}]])
+    );
+}
+
+/// Two members a comment can name.
+const ANN: &str = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+const VIC: &str = "00000000-0000-4000-8000-00000000000b";
+
+/// A session over "word", ready for comments.
+fn commented() -> Session {
+    let mut s = Session::new(Document::new());
+    run(&mut s, "document.setText", json!({"text": "word"}));
+    s
+}
+
+/// Each run of comment part `part`'s text with its properties.
+fn runs_of(s: &Session, part: u32) -> Vec<(String, ew_doc::props::CharProps)> {
+    let story = StoryRef::Part(part);
+    s.doc
+        .para_paths(story)
+        .iter()
+        .filter_map(|path| s.doc.para(story, path))
+        .flat_map(|p| {
+            p.run_ranges()
+                .map(|(r, c)| (p.text[r].to_owned(), c.clone()))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+#[test]
+fn a_comments_paras_carry_a_mention_both_ways() {
+    let mut s = commented();
+    let paras = json!([[{"text": "Ask "}, {"text": "@Ann Lee", "user": ANN}, {"text": " please", "b": true}]]);
+    let posted = run(&mut s, "review.newComment", json!({"paras": paras}));
+    let id = posted["id"].as_u64().expect("an id").to_string();
+    assert_eq!(
+        run(&mut s, "review.comments", json!({}))[0]["paras"],
+        paras,
+        "the mention lists as the run it was posted as"
+    );
+    assert_eq!(
+        posted["mentioned"],
+        json!({"thread": id, "comment": id, "users": [ANN]}),
+        "a new comment is its own thread and names Ann"
+    );
+    let edited = run(
+        &mut s,
+        "review.editComment",
+        json!({"id": posted["id"], "paras": [[{"text": "@Zed", "user": "not-an-id"}]]}),
+    );
+    assert_eq!(
+        run(&mut s, "review.comments", json!({}))[0]["paras"],
+        json!([[{"text": "@Zed"}]]),
+        "a user that is no id leaves the run plain text"
+    );
+    assert_eq!(edited.get("mentioned"), None, "and names nobody");
+}
+
+#[test]
+fn a_reply_and_an_edit_answer_the_threads_first_comment_and_each_member_once() {
+    let mut s = commented();
+    let first = run(&mut s, "review.newComment", json!({"text": "Look"}));
+    assert_eq!(first.get("mentioned"), None, "plain text names nobody");
+    let reply = run(
+        &mut s,
+        "review.reply",
+        json!({"id": first["id"], "paras": [[
+            {"text": "@Ann", "user": ANN}, {"text": " and "}, {"text": "@Vic", "user": VIC}, {"text": " and "},
+            {"text": "@Ann", "user": ANN}
+        ]]}),
+    );
+    let (thread, said) = (
+        first["id"].as_u64().expect("an id").to_string(),
+        reply["id"].as_u64().expect("an id").to_string(),
+    );
+    assert_eq!(
+        reply["mentioned"],
+        json!({"thread": thread, "comment": said, "users": [ANN, VIC]}),
+        "the thread's first comment, the reply, and Ann then Vic once each"
+    );
+    let deeper = run(
+        &mut s,
+        "review.reply",
+        json!({"id": reply["id"], "paras": [[{"text": "@Vic", "user": VIC}]]}),
+    );
+    assert_eq!(
+        deeper["mentioned"]["thread"],
+        json!(thread),
+        "a reply to a reply is in the first comment's thread"
+    );
+    let plain = run(
+        &mut s,
+        "review.editComment",
+        json!({"id": reply["id"], "text": "plain"}),
+    );
+    assert_eq!(
+        plain.get("mentioned"),
+        None,
+        "an edit to plain text names nobody"
+    );
+    let members: Vec<String> = (1..=51u32)
+        .map(|n| format!("00000000-0000-4000-8000-{n:012x}"))
+        .collect();
+    let runs: Vec<Value> = members
+        .iter()
+        .flat_map(|m| [json!({"text": "@P", "user": m}), json!({"text": " "})])
+        .collect();
+    let many = run(&mut s, "review.newComment", json!({"paras": [runs]}));
+    assert_eq!(
+        many["mentioned"]["users"],
+        json!(members[..50]),
+        "51 members named give the first 50"
+    );
+}
+
+#[test]
+fn undo_and_redo_of_a_mention_answer_nothing() {
+    let mut s = commented();
+    let paras = json!([[{"text": "Hi "}, {"text": "@Ann Lee", "user": ANN}]]);
+    let posted = run(&mut s, "review.newComment", json!({"paras": paras}));
+    assert!(posted.get("mentioned").is_some(), "the post names Ann");
+    let undone = run(&mut s, "edit.undo", json!({}));
+    assert!(
+        !undone.to_string().contains("mentioned"),
+        "an undo names nobody: {undone}"
+    );
+    assert_eq!(
+        run(&mut s, "review.comments", json!({})),
+        json!([]),
+        "the undo takes the comment"
+    );
+    let redone = run(&mut s, "edit.redo", json!({}));
+    assert!(
+        !redone.to_string().contains("mentioned"),
+        "a redo names nobody: {redone}"
+    );
+    assert_eq!(
+        run(&mut s, "review.comments", json!({}))[0]["paras"],
+        paras,
+        "the redo brings the mention back"
+    );
+}
+
+#[test]
+fn replace_all_in_a_comment_keeps_its_mention() {
+    let mut s = commented();
+    let posted = run(
+        &mut s,
+        "review.newComment",
+        json!({"paras": [[{"text": "Ask "}, {"text": "@Ann Lee", "user": ANN}]]}),
+    );
+    let part =
+        u32::try_from(posted["story"].as_u64().expect("the comment's story")).expect("a part");
+    s.sel = Selection::caret(s.doc.end_of(StoryRef::Part(part)));
+    run(
+        &mut s,
+        "edit.replaceAll",
+        json!({"text": "Lee", "with": "Ng"}),
+    );
+    assert_eq!(
+        run(&mut s, "review.comments", json!({}))[0]["paras"],
+        json!([[{"text": "Ask "}, {"text": "@Ann Ng", "user": ANN}]]),
+        "the replaced text keeps the run's mention"
+    );
+}
+
+#[test]
+fn a_card_edit_of_a_linked_mention_keeps_the_text_and_drops_the_link() {
+    let mut s = commented();
+    let posted = run(
+        &mut s,
+        "review.newComment",
+        json!({"paras": [[{"text": "@Ann Lee"}]]}),
+    );
+    let part =
+        u32::try_from(posted["story"].as_u64().expect("the comment's story")).expect("a part");
+    let story = StoryRef::Part(part);
+    let path = s.doc.para_paths(story)[0].clone();
+    s.doc
+        .para_mut(story, &path)
+        .expect("the comment's paragraph")
+        .format(0, 8, &|c| {
+            c.link = Some("mailto:ann.lee@example.com".into())
+        })
+        .expect("the link goes on");
+    assert!(
+        runs_of(&s, part).iter().any(|(_, c)| c.link.is_some()),
+        "the comment holds Word's mention as a link"
+    );
+    run(
+        &mut s,
+        "review.editComment",
+        json!({"id": posted["id"], "paras": [[{"text": "@Ann Lee"}]]}),
+    );
+    let runs = runs_of(&s, part);
+    assert_eq!(
+        runs.iter().map(|(t, _)| t.as_str()).collect::<String>(),
+        "@Ann Lee",
+        "the text stays"
+    );
+    assert!(
+        runs.iter()
+            .all(|(_, c)| c.link.is_none() && c.mention.is_none()),
+        "and the link goes: {runs:?}"
     );
 }
 

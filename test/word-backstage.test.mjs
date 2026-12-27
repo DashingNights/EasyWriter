@@ -6,7 +6,7 @@ import { newDocumentJson } from '../src/document/defaults.mjs';
 import { byUpdated, dateGroup, filterDrafts, groupRecent } from '../src/document/wp/backstage/recent.mjs';
 import { quizStops, TEMPLATES } from '../src/document/wp/backstage/templates.mjs';
 import { inspect, removeCategory } from '../src/document/wp/backstage/inspect.mjs';
-import { plainText, saveTitle, webPage } from '../src/document/wp/backstage/exportText.mjs';
+import { plainText, webPage } from '../src/document/wp/backstage/exportText.mjs';
 
 // File backstage pure logic (docs/plans/word/briefs/backstage.md Acceptance).
 const at = (y, m, d, h = 12) => new Date(y, m - 1, d, h).getTime();
@@ -105,7 +105,7 @@ test('inspect finds each category, and each Remove All is a pure transform that 
   assert.equal(JSON.stringify(doc), before); // the input stays as it was
 });
 
-test('Plain Text and Web Page builders, and the Save As title fallback', () => {
+test('Plain Text and Web Page builders', () => {
   const doc = { type: 'doc', content: [
     { type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: 'Title' }] },
     { type: 'paragraph', content: [{ type: 'text', text: 'A\tB' }, { type: 'hardBreak' }, { type: 'text', text: 'C' }, { type: 'text', text: 'gone', marks: [{ type: 'deletion' }] }] },
@@ -116,7 +116,4 @@ test('Plain Text and Web Page builders, and the Save As title fallback', () => {
   assert.match(page, /^<!DOCTYPE html>/);
   assert.match(page, /<title>A &lt;b&gt; &amp; &quot;c&quot;<\/title>/);
   assert.match(page, /<body>\n<p>Hi<\/p>\n<\/body>/);
-  assert.equal(saveTitle('', 'Draft one'), 'Draft one');
-  assert.equal(saveTitle('   ', 'Draft one'), 'Draft one');
-  assert.equal(saveTitle(' New name ', 'Draft one'), 'New name');
 });

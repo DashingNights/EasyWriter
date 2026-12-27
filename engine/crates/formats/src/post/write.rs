@@ -8,10 +8,10 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use ew_doc::para::OBJ;
-use ew_doc::props::{Underline, VMerge};
+use ew_doc::props::{FontScript, Ink, ThemeScope, Underline, VMerge};
 use ew_doc::{
     Align, Block, Cell, CharProps, Container, ContainerRole, Document, InlineObject, Paragraph,
-    Rgb, Row, Table, TextColor, post,
+    Rgb, Row, Table, post,
 };
 
 /// The base text's size at 100 % when the style sheet gives none (12 points, `ew_doc::post`'s `BASE_PT`).
@@ -283,6 +283,7 @@ fn paragraph(c: &Ctx, out: &mut String, p: &Paragraph) {
                         p,
                         style,
                         base,
+                        c.doc.settings.theme_scope(),
                         &std::mem::take(&mut buf),
                         props,
                         &mut open,
@@ -306,6 +307,7 @@ fn paragraph(c: &Ctx, out: &mut String, p: &Paragraph) {
                         p,
                         style,
                         base,
+                        c.doc.settings.theme_scope(),
                         &std::mem::take(&mut buf),
                         props,
                         &mut open,
@@ -333,6 +335,7 @@ fn paragraph(c: &Ctx, out: &mut String, p: &Paragraph) {
             p,
             style,
             base,
+            c.doc.settings.theme_scope(),
             &std::mem::take(&mut buf),
             props,
             &mut open,
@@ -376,6 +379,7 @@ fn text_node(
     p: &Paragraph,
     style: Option<&str>,
     base: f32,
+    scope: ThemeScope,
     text: &str,
     props: &CharProps,
     open: &mut bool,
@@ -395,7 +399,7 @@ fn text_node(
     }
     out.push_str("{\"type\":\"text\",\"text\":");
     quote(out, text);
-    marks(out, props, base);
+    marks(out, props, base, scope);
     out.push('}');
     *wrote = true;
     *any = true;
@@ -417,16 +421,28 @@ fn title(c: &Ctx, out: &mut String, blocks: &[Arc<Block>]) {
             for ch in text.chars() {
                 match ch {
                     OBJ => {
-                        title_text(out, &std::mem::take(&mut buf), props, base);
+                        title_text(
+                            out,
+                            &std::mem::take(&mut buf),
+                            props,
+                            base,
+                            c.doc.settings.theme_scope(),
+                        );
                     }
                     '\n' => {
-                        title_text(out, &std::mem::take(&mut buf), props, base);
+                        title_text(
+                            out,
+                            &std::mem::take(&mut buf),
+                            props,
+                            base,
+                            c.doc.settings.theme_scope(),
+                        );
                         out.push_str("{\"type\":\"hardBreak\"},");
                     }
                     _ => buf.push(ch),
                 }
             }
-            title_text(out, &buf, props, base);
+            title_text(out, &buf, props, base, c.doc.settings.theme_scope());
         }
     }
     if out.ends_with(',') {
@@ -434,19 +450,19 @@ fn title(c: &Ctx, out: &mut String, blocks: &[Arc<Block>]) {
     }
 }
 
-fn title_text(out: &mut String, text: &str, props: &CharProps, base: f32) {
+fn title_text(out: &mut String, text: &str, props: &CharProps, base: f32, scope: ThemeScope) {
     if text.is_empty() {
         return;
     }
     out.push_str("{\"type\":\"text\",\"text\":");
     quote(out, text);
-    marks(out, props, base);
+    marks(out, props, base, scope);
     out.push_str("},");
 }
 
 /// A run's marks, in the editor's nesting order. Inline code is the only mark a code run has, and a size that snaps to the
 /// base size is no mark at all.
-fn marks(out: &mut String, props: &CharProps, base: f32) {
+fn marks(out: &mut String, props: &CharProps, base: f32, scope: ThemeScope) {
     if props.style.as_deref() == Some(post::CODE) {
         out.push_str(",\"marks\":[{\"type\":\"code\"}]");
         return;
@@ -484,7 +500,7 @@ fn marks(out: &mut String, props: &CharProps, base: f32) {
             );
         }
     }
-    if let Some(TextColor::Rgb(c)) = props.color {
+    if let Some(Ink::Rgb(c)) = props.color.map(|c| c.ink(scope)) {
         m.push_str("{\"type\":\"textColor\",\"attrs\":{\"color\":");
         quote(&mut m, colour_key(c));
         m.push_str("}},");
@@ -494,7 +510,10 @@ fn marks(out: &mut String, props: &CharProps, base: f32) {
         quote(&mut m, highlight_key(shade));
         m.push_str("}},");
     }
-    if let Some(font) = props.font.as_deref().filter(|f| post::FONTS.contains(f)) {
+    if let Some(font) = props
+        .face(FontScript::Latin, scope)
+        .filter(|f| post::FONTS.contains(f))
+    {
         m.push_str("{\"type\":\"fontFamily\",\"attrs\":{\"font\":");
         quote(&mut m, font);
         m.push_str("}},");

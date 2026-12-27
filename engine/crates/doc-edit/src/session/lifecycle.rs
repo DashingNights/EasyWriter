@@ -24,9 +24,7 @@ impl Session {
         let name = path.to_string_lossy();
         if let Err(e) = crate::file_access::check_read(&name)
             .and_then(|()| crate::file_access::check_write(&name))
-            .and_then(|()| {
-                ew_proof::save_user_dictionary(path, removed).map_err(|e| e.to_string())
-            })
+            .and_then(|()| ew_proof::save_user_dictionary(path, removed).map_err(|e| e.to_string()))
         {
             log::warn!("custom dictionary: save failed: {e}");
         }
@@ -134,6 +132,10 @@ impl Session {
             untitled,
             made_rev,
             protect_facts: std::sync::Mutex::new(None),
+            live_changes: Default::default(),
+            shaded_fields: std::sync::Mutex::new(None),
+            formatting: std::sync::Mutex::new(None),
+            print_preview: false,
             ime_body_epoch,
             ime_state_revision: None,
             ime_state_seen: None,
@@ -166,6 +168,7 @@ impl Session {
             also_selected,
             prefs: Prefs::default(),
             system_region: Default::default(),
+            date_order: ew_doc::numfmt::DateOrder::FALLBACK,
             #[cfg(not(target_arch = "wasm32"))]
             keymap: crate::KeyMap::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -188,6 +191,7 @@ impl Session {
             untitled_count: 1,
             track_as: None,
             in_step: false,
+            table_keys: super::TableKeys::Word,
         }
     }
 }

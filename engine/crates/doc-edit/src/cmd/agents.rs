@@ -4,9 +4,9 @@
 //! which every object (a picture, a field, a note mark) is one U+FFFC. `select.at` takes the same address, so a step of an
 //! assistant's call (`Session::run_as`) finds its paragraph however the steps before it moved the paths. [`Kept`] is the
 //! selection such a call puts back.
-use serde_json::{Value, json};
 use ew_doc::props::CharProps;
 use ew_doc::{Paragraph, Path, Pos, StoryRef};
+use serde_json::{Value, json};
 
 use super::sel_result;
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};

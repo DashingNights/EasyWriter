@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 
 use crate::effects::{Glow, Shadow};
-use crate::props::Rgb;
+use crate::props::{Color, Rgb, ThemeScope};
 use crate::tagged::{reread, variant};
 
 /// Most gradient stops kept.
@@ -48,7 +48,7 @@ pub enum TextFill {
     /// Not filled (hollow letters: only their outline shows).
     None,
     Solid {
-        color: Rgb,
+        color: Color,
         #[serde(default)]
         transparency: f32,
     },
@@ -108,7 +108,7 @@ impl<'de> Visitor<'de> for FillVisitor {
 #[serde(rename_all = "camelCase")]
 pub struct GradStop {
     pub pos: f32,
-    pub color: Rgb,
+    pub color: Color,
     #[serde(default)]
     pub transparency: f32,
 }
@@ -117,7 +117,7 @@ pub struct GradStop {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct TextOutline {
-    pub color: Option<Rgb>,
+    pub color: Option<Color>,
     pub width: f32,
     pub transparency: f32,
 }
@@ -125,7 +125,7 @@ pub struct TextOutline {
 impl Default for TextOutline {
     fn default() -> Self {
         TextOutline {
-            color: Some(Rgb::BLACK),
+            color: Some(Color::Rgb(Rgb::BLACK)),
             width: 0.75,
             transparency: 0.0,
         }
@@ -201,7 +201,7 @@ impl TextFill {
     }
     /// One colour standing for the fill (a gradient's middle stop): what plain text, the caret
     /// and exports without gradients use.
-    pub fn main_color(&self) -> Option<Rgb> {
+    pub fn main_color(&self) -> Option<Color> {
         match self {
             TextFill::None => None,
             TextFill::Solid { color, .. } => Some(*color),
@@ -211,6 +211,29 @@ impl TextFill {
 }
 
 impl TextEffects {
+    /// Replaces every theme colour by what it is under `scope`; whether anything changed.
+    pub fn fix(&mut self, scope: ThemeScope) -> bool {
+        let mut changed = false;
+        match &mut self.fill {
+            Some(TextFill::Solid { color, .. }) => changed |= color.fix(scope),
+            Some(TextFill::Gradient { stops, .. }) => {
+                for s in stops {
+                    changed |= s.color.fix(scope);
+                }
+            }
+            Some(TextFill::None) | None => {}
+        }
+        if let Some(c) = self.outline.as_mut().and_then(|o| o.color.as_mut()) {
+            changed |= c.fix(scope);
+        }
+        if let Some(s) = &mut self.shadow {
+            changed |= s.color.fix(scope);
+        }
+        if let Some(g) = &mut self.glow {
+            changed |= g.color.fix(scope);
+        }
+        changed
+    }
     pub fn is_empty(&self) -> bool {
         *self == TextEffects::default()
     }
@@ -279,13 +302,13 @@ pub fn art_style(id: &str, theme: &[Rgb]) -> Option<TextEffects> {
     let (dark, light, accent, accent2) = (slot(2), slot(1), slot(4), slot(5));
     let solid = |c: Rgb| {
         Some(TextFill::Solid {
-            color: c,
+            color: c.into(),
             transparency: 0.0,
         })
     };
     let line = |c: Rgb, w: f32| {
         Some(TextOutline {
-            color: Some(c),
+            color: Some(c.into()),
             width: w,
             transparency: 0.0,
         })
@@ -295,12 +318,12 @@ pub fn art_style(id: &str, theme: &[Rgb]) -> Option<TextEffects> {
             stops: vec![
                 GradStop {
                     pos: 0.0,
-                    color: a,
+                    color: a.into(),
                     transparency: 0.0,
                 },
                 GradStop {
                     pos: 100.0,
-                    color: b,
+                    color: b.into(),
                     transparency: 0.0,
                 },
             ],
@@ -329,7 +352,7 @@ pub fn art_style(id: &str, theme: &[Rgb]) -> Option<TextEffects> {
         "shadowed" => TextEffects {
             fill: solid(dark),
             shadow: Some(Shadow {
-                color: Rgb::BLACK,
+                color: Rgb::BLACK.into(),
                 transparency: 55.0,
                 blur: 3.0,
                 distance: 3.0,
@@ -342,7 +365,7 @@ pub fn art_style(id: &str, theme: &[Rgb]) -> Option<TextEffects> {
             fill: solid(light),
             outline: line(accent, 0.5),
             glow: Some(Glow {
-                color: accent,
+                color: accent.into(),
                 size: 6.0,
                 transparency: 55.0,
             }),
@@ -487,7 +510,7 @@ mod tests {
                 stops: (0..50)
                     .map(|i| GradStop {
                         pos: if i == 0 { f32::NAN } else { 1e9 },
-                        color: Rgb::BLACK,
+                        color: crate::props::Color::Rgb(Rgb::BLACK),
                         transparency: -5.0,
                     })
                     .collect(),

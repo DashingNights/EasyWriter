@@ -39,6 +39,8 @@ pub mod rt {
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships/fontTable";
     pub const THEME: &str =
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme";
+    pub const THEME_OVERRIDE: &str =
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/themeOverride";
     pub const FOOTNOTES: &str =
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes";
     pub const ENDNOTES: &str =
@@ -63,16 +65,15 @@ pub mod rt {
         "http://schemas.microsoft.com/office/2006/relationships/vbaProject";
     pub const CHART: &str =
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart";
+    /// An Office 2016 chart's part (`cx:chartSpace`).
+    pub const CHART_EX: &str = "http://schemas.microsoft.com/office/2014/relationships/chartEx";
+    /// A package embedded whole, such as the workbook of a chart's data.
+    pub const PACKAGE: &str =
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/package";
     pub const DIAGRAM_DATA: &str =
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData";
     pub const DIAGRAM_DRAWING: &str =
         "http://schemas.microsoft.com/office/2007/relationships/diagramDrawing";
-    pub const DIAGRAM_LAYOUT: &str =
-        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramLayout";
-    pub const DIAGRAM_QUICK_STYLE: &str =
-        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramQuickStyle";
-    pub const DIAGRAM_COLORS: &str =
-        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramColors";
     pub const CUSTOM_XML: &str =
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXml";
     pub const GLOSSARY: &str =
@@ -147,6 +148,9 @@ pub const CUSTOM_XML_ROOTS: &str = "easywriter:customXml.roots";
 /// The original `word/settings.xml` when it holds settings the model doesn't (merged into on
 /// save by `write::settings_merge`). Not a package part: EasyWriter's own bookkeeping.
 pub const SETTINGS_ORIG: &str = "easywriter:settings.orig";
+/// The original theme part as the file wrote it, when it has no relationships of its own (written back by
+/// `write::theme_merge` with the model's changes in it). Not a package part: EasyWriter's own bookkeeping.
+pub const THEME_ORIG: &str = "easywriter:theme.orig";
 /// Extended properties (`docProps/app.xml`) the model doesn't hold but a save keeps
 /// ([`APP_KEPT_PROPS`]): `name\tvalue` lines. Not a package part: EasyWriter's own bookkeeping.
 pub const APP_KEPT: &str = "easywriter:app.kept";
@@ -276,6 +280,16 @@ impl Package {
     }
 
     pub fn open_limited(bytes: &[u8], max_part: u64, max_total: u64) -> Result<Package, DocxError> {
+        Package::open_only(bytes, max_part, max_total, |_| true)
+    }
+
+    /// The parts whose name `wanted` takes. The others are not unpacked and count against no limit but that on entries.
+    pub(crate) fn open_only(
+        bytes: &[u8],
+        max_part: u64,
+        max_total: u64,
+        wanted: impl Fn(&str) -> bool,
+    ) -> Result<Package, DocxError> {
         let mut zip =
             zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| DocxError::Zip(e.to_string()))?;
         if zip.len() > MAX_ENTRIES {
@@ -295,6 +309,9 @@ impl Package {
                 continue;
             }
             let name = f.name().trim_start_matches('/').to_string();
+            if !wanted(&name) {
+                continue;
+            }
             if f.size() > max_part {
                 return Err(DocxError::Limit(format!(
                     "part {name} declares {} bytes",
@@ -427,8 +444,9 @@ impl Package {
                 .attr("TargetMode")
                 .is_some_and(|m| m.eq_ignore_ascii_case("External"));
             // Internal targets name the part as stored, so a part reached under several spellings
-            // is kept, cached and written once (#3704).
-            let resolved = if external {
+            // is kept, cached and written once (#3704). A target that is only a fragment names a
+            // place in the source part and no other part (RFC 3986, section 4.4).
+            let resolved = if external || target.starts_with('#') {
                 target.to_string()
             } else {
                 let path = resolve(dir, target);
@@ -496,7 +514,7 @@ impl ContentTypes {
 pub struct Rel {
     pub id: String,
     pub kind: String,
-    /// Package path (internal) or URL (external).
+    /// Package path (internal), URL (external), or a place in the package as the file wrote it (`#Intro`, internal).
     pub target: String,
     pub external: bool,
 }
@@ -504,6 +522,13 @@ pub struct Rel {
 #[derive(Clone, Debug, Default)]
 pub struct Rels {
     pub list: Vec<Rel>,
+}
+
+impl Rel {
+    /// A relationship to a place in the package, not to a part.
+    pub fn is_place(&self) -> bool {
+        !self.external && self.target.starts_with('#')
+    }
 }
 
 impl Rels {
@@ -688,6 +713,30 @@ mod tests {
             folded.iter().all(|w| w.contains("2 zip entries")),
             "{folded:?}"
         );
+    }
+
+    #[test]
+    fn a_target_that_is_only_a_fragment_stays_as_written() {
+        let rels = r##"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="#_Toc1"/><Relationship Id="rId2" Type="image" Target="media/image.png"/></Relationships>"##;
+        let z = zip_of(&[
+            ("word/_rels/document.xml.rels", rels.as_bytes().to_vec()),
+            ("word/media/image.png", b"png".to_vec()),
+        ]);
+        let p = Package::open(&z).expect("the package opens");
+        let rels = p.rels("word/document.xml");
+        let place = rels.by_id("rId1").expect("rId1 is read");
+        assert_eq!(
+            (place.target.as_str(), place.external),
+            ("#_Toc1", false),
+            "a fragment names a place in the source part, not its folder"
+        );
+        assert!(place.is_place(), "rId1 is a place");
+        let image = rels.by_id("rId2").expect("rId2 is read");
+        assert_eq!(
+            image.target, "word/media/image.png",
+            "a part's target still resolves against the source's folder"
+        );
+        assert!(!image.is_place(), "rId2 names a part");
     }
 
     #[test]

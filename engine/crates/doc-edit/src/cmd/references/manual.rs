@@ -1,9 +1,9 @@
 //! References › Table of Contents › Manual Table (stage 2 gap G45): Word's table of typed entries, no field, in a Table of
 //! Contents gallery control; and the table of contents blocks Save Selection to Table of Contents Gallery takes.
 
-use serde_json::Value;
 use ew_doc::props::{CharProps, TabAlign, TabStop};
 use ew_doc::{Block, ContentControl, ControlKind, Paragraph, Path, Pos, StoryRef};
+use serde_json::Value;
 
 use super::{delete_selection, leader, sel_result, toc};
 use crate::{CmdError, CmdResult, Session, p};

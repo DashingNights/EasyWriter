@@ -2,9 +2,9 @@
 //! as the keyboard (one `text.insert` per character, Enter, Tab, Backspace), and the expected
 //! results are what Word produces for the same keys.
 
-use serde_json::json;
 use ew_doc::props::{BorderStyle, VertAlign};
-use ew_doc::{Pos, StoryRef};
+use ew_doc::{FontScript, Pos, StoryRef, ThemeScope};
+use serde_json::json;
 
 use crate::Session;
 
@@ -782,6 +782,34 @@ fn autocorrect_options_change_what_typing_does() {
     typ(&mut s, "* \"hi\" a -- b sunday ");
     assert_eq!(s.doc.plain_text(StoryRef::Body), "* \"hi\" a -- b sunday ");
     assert_eq!(paras(&s)[0].1, None);
+}
+
+/// AutoFormat Now's eleven options are AutoCorrect's: on by default, each set on its own.
+#[test]
+fn autoformat_now_options_are_on_until_one_is_turned_off() {
+    let mut s = s();
+    let options = s
+        .run("tools.autocorrect", &json!({"formatQuotes": false}))
+        .expect("tools.autocorrect");
+    assert_eq!(
+        options["formatQuotes"],
+        json!(false),
+        "the option turned off"
+    );
+    for flag in [
+        "formatHeadings",
+        "formatLists",
+        "formatBullets",
+        "formatOtherStyles",
+        "formatOrdinals",
+        "formatFractions",
+        "formatDashes",
+        "formatBoldItalic",
+        "formatLinks",
+        "formatPreserveStyles",
+    ] {
+        assert_eq!(options[flag], json!(true), "{flag} keeps its default");
+    }
 }
 
 #[test]
@@ -2054,6 +2082,34 @@ fn typing_at_either_end_of_a_link_is_not_linked() {
     typ(&mut s, "\nmore");
     assert_eq!(texts(&s), ["see a sixte", "more! now"]);
     assert_eq!(links(&s), [("sixte".into(), false), (String::new(), false)]);
+}
+
+#[test]
+fn typing_at_either_end_of_a_mention_gives_no_mention() {
+    // A mention is kept as a link is: text typed after it, before it or over part of it is
+    // not part of it, and typing inside it extends it.
+    let mut s = typed("Ann");
+    run(&mut s, "select.text", json!({"text": "Ann"}));
+    run(
+        &mut s,
+        "format.set",
+        json!({"props": {"mention": "7c9e6679-7425-40de-944b-e07fc1f90ae7"}}),
+    );
+    run(&mut s, "caret.set", json!({"pos": {"block": 0, "off": 3}}));
+    typ(&mut s, " said");
+    run(&mut s, "caret.set", json!({"pos": {"block": 0, "off": 0}}));
+    typ(&mut s, ">");
+    run(&mut s, "caret.set", json!({"pos": {"block": 0, "off": 2}}));
+    typ(&mut s, "x");
+    run(&mut s, "select.text", json!({"text": "nn"}));
+    typ(&mut s, "y");
+    let p = s.doc.para_at(&Pos::body(0, 0)).unwrap();
+    let mentioned: String = p
+        .run_ranges()
+        .filter(|(_, c)| c.mention.is_some())
+        .filter_map(|(r, _)| p.text.get(r))
+        .collect();
+    assert_eq!((p.text.as_str(), mentioned.as_str()), (">Axy said", "Ax"));
 }
 
 #[test]
@@ -3715,11 +3771,7 @@ fn delete_on_whole_cells_leaves_one_empty_paragraph_in_each() {
                 .doc
                 .para(StoryRef::Body, &ew_doc::Path(vec![1, 0, 0, 0]))
                 .map(|p| p.props.align);
-            assert_eq!(
-                p,
-                Some(Some(ew_doc::props::Align::Right)),
-                "{select} {key}"
-            );
+            assert_eq!(p, Some(Some(ew_doc::props::Align::Right)), "{select} {key}");
         }
         assert!(s.sel.is_collapsed(), "{select} {key}");
         assert_eq!(
@@ -4229,7 +4281,8 @@ fn typing_over_backward_selection_keeps_its_font() {
         let p = s.doc.body.first().and_then(|b| b.as_para()).unwrap();
         assert_eq!(p.text, "Hello X", "anchor={anchor} focus={focus}");
         assert_eq!(
-            p.props_of_char(6).font.as_deref(),
+            p.props_of_char(6)
+                .face(FontScript::Latin, ThemeScope::OFFICE),
             Some("Courier New"),
             "anchor={anchor} focus={focus}"
         );

@@ -93,7 +93,7 @@ function parseFrozen(f) {
       plan: parsePlan(c.plan, { tags: c.tags }),
       tags: (Array.isArray(c.tags) ? c.tags : []).filter((t) => isObj(t) && typeof t.id === 'string' && typeof t.name === 'string'),
       drafts: (Array.isArray(c.drafts) ? c.drafts : []).filter((d) => isObj(d) && typeof d.id === 'string')
-        .map((d) => ({ id: d.id, title: typeof d.title === 'string' ? d.title : '', pushedAt: Number.isFinite(d.pushedAt) ? d.pushedAt : null })),
+        .map((d) => ({ id: d.id, title: typeof d.title === 'string' ? d.title : '', pushedAt: Number.isFinite(d.pushedAt) ? d.pushedAt : null, ...(d.format === 'plan' && { format: 'plan' }) })),
       draftTags: isObj(c.draftTags) ? c.draftTags : {},
       today: typeof c.today === 'string' && DATE.test(c.today) ? c.today : todayStr(new Date(at)),
     },
@@ -123,7 +123,7 @@ export function freezeCtx(ctx, view) {
   const tickets = ctx.plan.tickets.map(({ created, updated, ...t }) => ({
     ...t, description: '', urls: [], baseline: view === 'gantt' ? t.baseline : null, checklist: t.checklist.map((c) => ({ id: c.id, text: '', done: c.done })),
   }));
-  const drafts = ctx.drafts.map(({ id, title, pushedAt }) => ({ id, title, pushedAt: pushedAt ?? null }));
+  const drafts = ctx.drafts.map(({ id, title, pushedAt, format }) => ({ id, title, pushedAt: pushedAt ?? null, ...(format === 'plan' && { format }) }));
   const draftTags = Object.fromEntries(drafts.filter((d) => ctx.draftTags[d.id]).map((d) => [d.id, ctx.draftTags[d.id]]));
   return { plan: { ...ctx.plan, tickets }, tags: ctx.tags, drafts, draftTags, today: ctx.today };
 }

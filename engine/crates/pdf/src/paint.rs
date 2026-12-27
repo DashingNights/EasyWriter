@@ -1,3 +1,5 @@
+use ew_doc::ThemeScope;
+
 use super::{
     Fill, FillRule, LineCap, LineJoin, NormalizedF32, Paint, Path, PathBuilder, Rect, Rgb,
     ShapeKind, Stroke, Surface, Transform, krilla, rgb,
@@ -85,6 +87,24 @@ pub(crate) fn paint_fill(p: &Paint) -> Fill {
             anti_alias: true,
         }
         .into(),
+        // krilla's surface is y down (surface.rs 46) and its sweep function takes the angle with `atan` of (y - cy,
+        // x - cx) in degrees (shading_function.rs 783 to 822), so the angle turns clockwise on the page as the screen's
+        // does; `Repeat` wraps the points below `start` round as the screen's sweep does.
+        Paint::Sweep {
+            c,
+            start,
+            stops: st,
+        } => krilla::paint::SweepGradient {
+            cx: c.0,
+            cy: c.1,
+            start_angle: start.to_degrees(),
+            end_angle: start.to_degrees() + 360.0,
+            transform: Transform::default(),
+            spread_method: krilla::paint::SpreadMethod::Repeat,
+            stops: stops(st),
+            anti_alias: true,
+        }
+        .into(),
         // A picture or pattern is drawn through a clip by `Exporter::vector_path`; anywhere else it stands as mid grey.
         Paint::Image { .. } | Paint::Pattern { .. } => return fill(Rgb(0x80, 0x80, 0x80), 1.0),
     };
@@ -153,12 +173,12 @@ pub(crate) fn shape_effects(
     if let Some(sh) = fx.shadow {
         let (dx, dy) = sh.offset();
         for (g, a) in ew_doc::effects::bands(-sh.blur / 2.0, sh.blur / 2.0, sh.opacity()) {
-            silhouette(s, sh.color, a, g, dx, dy);
+            silhouette(s, sh.color.resolved(ThemeScope::OFFICE), a, g, dx, dy);
         }
     }
     if let Some(gl) = fx.glow {
         for (g, a) in ew_doc::effects::bands(0.0, gl.size, gl.opacity()) {
-            silhouette(s, gl.color, a, g, 0.0, 0.0);
+            silhouette(s, gl.color.resolved(ThemeScope::OFFICE), a, g, 0.0, 0.0);
         }
     }
     s.set_fill(None);

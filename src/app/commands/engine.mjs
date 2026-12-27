@@ -840,8 +840,9 @@ const COMMAND_STEPS = {
   decreaseIndent: () => [['para.outdent']],
   applyList: (kind) => [kind === 'bullet' ? ['para.bullets'] : ['para.numbering', { kind: { lowerRoman: 'lowerRoman', upperLetter: 'upperLetter', lowerLetter: 'lowerLetter' }[kind] ?? 'numbered' }]],
   setPageBreak: () => [['insert.pageBreak']],
-  mergeCells: () => [['table.merge']],
-  splitCell: () => [['table.split']],
+  // The engine cannot mark either as a tracked change, and refuses them while tracking unless told so.
+  mergeCells: () => [['table.merge', { untracked: true }]],
+  splitCell: () => [['table.split', { untracked: true }]],
   toggleHeaderRow: () => [['table.repeatHeader']],
   setCellAttribute: (k, v) => {
     if (k === 'shading') {

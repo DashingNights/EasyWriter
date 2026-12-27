@@ -5,10 +5,10 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use super::{
-    Corners, DEFAULT_MITER, FillRule, Geometry, Layer, Lines, MAX_ALL_POINTS, MAX_COORD, MAX_COUNT,
-    MAX_LAYERS, MAX_LINE_PATHS, MAX_LINE_POINTS, MAX_REGIONS, MAX_SEGMENTS, MAX_SOURCE_BYTES,
-    MAX_VERTICES, MIN_COUNT, Network, Preset, PresetName, Region, STAR5_INNER, Segment, Shape,
-    Stroke, Sweep,
+    Bind, Corners, DEFAULT_MITER, FillRule, Geometry, Layer, Lines, MAX_ALL_POINTS, MAX_COORD,
+    MAX_COUNT, MAX_LAYERS, MAX_LINE_PATHS, MAX_LINE_POINTS, MAX_REGIONS, MAX_SEGMENTS,
+    MAX_SOURCE_BYTES, MAX_VERTICES, MIN_COUNT, Network, Preset, PresetName, Region, STAR5_INNER,
+    Segment, Shape, Stroke, Sweep,
 };
 use crate::freeform::{FreePath, NodeKind};
 use crate::line_dash::{LineDash, MAX_DASH_STOPS};
@@ -20,7 +20,8 @@ const MAX_ADJUSTS: usize = 16;
 impl Shape {
     /// The same shape within its limits, safe to draw whatever file, command or agent it came from: lists past their
     /// limit cut at it, a point with a non-finite coordinate dropped and the rest held within [`MAX_COORD`], counts and
-    /// shares in range, each paint through `Fill::sanitized` (a layer it refuses is dropped), the effects through
+    /// shares in range, each paint through `Fill::sanitized` (a layer it refuses is dropped) and its bindings to the slots
+    /// that fit, the effects through
     /// `ShapeEffects::sanitized`, per-corner radii on a `Rect` only, and a network that `Lines` can say as `Lines`.
     /// Sanitizing twice gives what sanitizing once gave.
     #[must_use]
@@ -37,17 +38,50 @@ impl Shape {
     }
 }
 
-/// At most [`MAX_LAYERS`] layers, each paint through `Fill::sanitized`.
+/// At most [`MAX_LAYERS`] layers, each paint through `Fill::sanitized`, each opacity held to 0 to 1 (1 when not finite)
+/// and each binding through `Bind::sanitized`.
 fn layers(list: Vec<Layer>) -> Vec<Layer> {
     list.into_iter()
         .filter_map(|layer| {
             Some(Layer {
                 paint: layer.paint.sanitized()?,
+                opacity: clamp(layer.opacity, 0.0, 1.0, 1.0),
+                bind: layer.bind.sanitized(),
                 ..layer
             })
         })
         .take(MAX_LAYERS)
         .collect()
+}
+
+/// Most slots a [`Bind`] keeps.
+const MAX_SLOTS: usize = 8;
+/// Longest slot name a [`Bind`] keeps, in characters.
+const MAX_SLOT_NAME: usize = 16;
+/// Longest record id a [`Bind`] keeps, in characters.
+const MAX_RECORD_ID: usize = 64;
+
+impl Bind {
+    /// The first [`MAX_SLOTS`] slots in name order whose name is 1 to [`MAX_SLOT_NAME`] of `a`-`z`, `0`-`9` and `.`, and
+    /// whose id is 1 to [`MAX_RECORD_ID`] of `0`-`9` and `a`-`z`.
+    fn sanitized(self) -> Bind {
+        let name = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.';
+        let id = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+        Bind(
+            self.0
+                .into_iter()
+                .filter(|(slot, record)| {
+                    fits(slot, MAX_SLOT_NAME, name) && fits(record, MAX_RECORD_ID, id)
+                })
+                .take(MAX_SLOTS)
+                .collect(),
+        )
+    }
+}
+
+/// `s` is 1 to `most` bytes, each one `allowed` takes.
+fn fits(s: &str, most: usize, allowed: impl Fn(u8) -> bool) -> bool {
+    (1..=most).contains(&s.len()) && s.bytes().all(allowed)
 }
 
 /// A coordinate or signed measure: finite (0 if not) and within [`MAX_COORD`] of zero.
@@ -328,10 +362,10 @@ fn start_of(v: usize, into: &[Option<u32>], segments: &[Segment]) -> usize {
     at
 }
 
-/// The network as [`Lines`] when `Lines` can say it: every segment straight and not bare, every vertex a plain corner
-/// with no corner of its own and at most two segments, chains that each run one way, regions that say no more than the
+/// The network's chains when `Lines` can say it: every segment straight and not bare, every vertex a plain corner with
+/// no corner of its own and at most two segments, chains that each run one way, regions that say no more than the
 /// default, the rule NonZero, no source, and no more paths and points than `Lines` keeps.
-pub(super) fn as_lines(n: &Network) -> Option<Lines> {
+fn sayable(n: &Network) -> Option<Vec<Chain>> {
     let plain = n.rule == FillRule::NonZero
         && n.source.is_none()
         && n.vertices
@@ -346,9 +380,12 @@ pub(super) fn as_lines(n: &Network) -> Option<Lines> {
     let chains = chains(n)?;
     let fits = chains.len() <= MAX_LINE_PATHS
         && chains.iter().all(|c| c.vertices.len() <= MAX_LINE_POINTS);
-    if !fits || !default_regions(&n.regions, &chains) {
-        return None;
-    }
+    (fits && default_regions(&n.regions, &chains)).then_some(chains)
+}
+
+/// The network as [`Lines`] when `Lines` can say it ([`sayable`]): one path per chain, in chain order.
+pub(super) fn as_lines(n: &Network) -> Option<Lines> {
+    let chains = sayable(n)?;
     let paths = chains
         .iter()
         .map(|c| FreePath {
@@ -365,6 +402,51 @@ pub(super) fn as_lines(n: &Network) -> Option<Lines> {
         paths,
         ink: None,
     })
+}
+
+/// Where a network's parts are once it is stored as [`Lines`] and lifted again: the lift's index of each part.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LineOrder {
+    /// Each network vertex's index in the lift. A closed chain's last vertex at its first vertex's place has none of
+    /// its own and takes the first's.
+    pub vertices: Vec<u32>,
+    /// Each network segment's index in the lift, `None` where the lift has no such segment.
+    pub segments: Vec<Option<u32>>,
+}
+
+/// The numbering the lift of the stored form gives `n`'s parts when `Shape::sanitized` stores `n` as [`Lines`], and
+/// `None` exactly when it keeps a network. The indexes are `n`'s while sanitizing drops none of its vertices or
+/// segments. The lift numbers each path of two or more points in path order, then each one-point path after them.
+pub fn line_order(n: &Network) -> Option<LineOrder> {
+    let n = network(n.clone());
+    let chains = sayable(&n)?;
+    let mut order = LineOrder {
+        vertices: vec![0; n.vertices.len()],
+        segments: vec![None; n.segments.len()],
+    };
+    let (mut vertex, mut segment) = (0u32, 0u32);
+    for c in chains.iter().filter(|c| c.vertices.len() > 1) {
+        let (first, last) = (c.vertices[0], c.vertices[c.vertices.len() - 1]);
+        // The lift adds no closing segment when the path already ends where it starts.
+        let folded = c.closed && n.vertices[last as usize].at == n.vertices[first as usize].at;
+        let fold = usize::from(folded);
+        for &v in &c.vertices[..c.vertices.len() - fold] {
+            order.vertices[v as usize] = vertex;
+            vertex += 1;
+        }
+        if folded {
+            order.vertices[last as usize] = order.vertices[first as usize];
+        }
+        for &s in &c.segments[..c.segments.len() - fold] {
+            order.segments[s as usize] = Some(segment);
+            segment += 1;
+        }
+    }
+    for c in chains.iter().filter(|c| c.vertices.len() == 1) {
+        order.vertices[c.vertices[0] as usize] = vertex;
+        vertex += 1;
+    }
+    Some(order)
 }
 
 /// Whether `regions` say what an empty list says: each closed chain one area of one loop, filled by NonZero with the

@@ -1,9 +1,9 @@
 //! OpenType ligatures (`w14:ligatures`, [MS-DOCX]) in document defaults, styles and runs.
 //! Synthetic packages, written here; no external documents are needed.
 
-use std::io::Write;
 use ew_doc::props::Ligatures;
 use ew_doc::{Document, Paragraph};
+use std::io::Write;
 
 fn package(defaults: &str, style: &str, run: &str) -> Vec<u8> {
     let ns = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="w14""#;

@@ -34,7 +34,7 @@ function Enforced({ ctx, st }) {
   const findNext = async () => {
     const sel = await Promise.resolve(ctx.engine.selection()).catch(() => null);
     const r = mine.find((x) => sel && !before(x.start, sel.head)) ?? mine[0];
-    if (r) ctx.engine.exec('select.range', { anchor: r.start, focus: r.end });
+    if (r) ctx.engine.go(r.start, r.end);
   };
   const stop = async () => {
     const password = st.password ? (await ctx.dialog('protectDocument', { mode: 'unprotect' }))?.password : '';
@@ -54,7 +54,7 @@ function Enforced({ ctx, st }) {
             {st.ranges.map((r, i) => (
               <li key={i} data-protect-region={r.editor} data-mine={r.mine || undefined}>
                 <button type="button" className="w-full rounded-sm border px-2 py-1 text-left hover:bg-accent"
-                  onClick={() => ctx.engine.exec('select.range', { anchor: r.start, focus: r.end })}>
+                  onClick={() => ctx.engine.go(r.start, r.end)}>
                   Region {i + 1}: {r.everyone ? 'Everyone' : r.editor}{r.mine ? ' (you)' : ''}
                 </button>
               </li>

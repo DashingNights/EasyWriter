@@ -1,6 +1,6 @@
 use super::*;
-use serde_json::json;
 use ew_doc::props::Align;
+use serde_json::json;
 
 fn table_session(rows: usize, cols: usize) -> Session {
     let mut s = Session::new(Document::new());
@@ -737,8 +737,7 @@ fn a_nested_tables_column_fits_within_its_cell() {
     )
     .unwrap();
     let (a1, b1) = (rect(&mut s, &inner, 0), rect(&mut s, &inner, 1));
-    let text_right =
-        host.right() - ew_doc_layout::cell_margins(&s.doc, &first_table(&s), 0, 0)[3];
+    let text_right = host.right() - ew_doc_layout::cell_margins(&s.doc, &first_table(&s), 0, 0)[3];
     assert!(
         a1.w > a.w + 40.0 && (b1.w - b.w).abs() < 0.5,
         "{a:?} {b:?} → {a1:?} {b1:?}"

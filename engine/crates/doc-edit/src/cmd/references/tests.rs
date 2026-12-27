@@ -386,6 +386,70 @@ fn story_fields(s: &Session, story: StoryRef) -> Vec<(String, String)> {
     out
 }
 
+/// A session holding a `DATE` field with no picture, then one with the picture `yyyy-MM-dd`.
+fn two_date_fields() -> Session {
+    let mut s = Session::new(ew_doc::Document::new());
+    s.run("insert.field", &json!({"instr": "DATE"})).unwrap();
+    s.run("insert.field", &json!({"instr": r#"DATE \@ "yyyy-MM-dd""#}))
+        .unwrap();
+    s
+}
+
+/// 2026-12-03 12:00:00 UTC, a day whose day number is not its month.
+const DECEMBER_3RD: u64 = 1_796_299_200;
+
+fn results(s: &Session) -> Vec<String> {
+    fields(s).into_iter().map(|(_, result)| result).collect()
+}
+
+/// A DATE field with no `\@` picture updates in the device's short date order (`DateOrder::short_date_picture`), day first
+/// until the device says otherwise; a field with a picture keeps it.
+#[test]
+fn a_date_field_with_no_picture_updates_in_the_devices_order() {
+    use ew_doc::numfmt::DateOrder;
+    let mut s = two_date_fields();
+    for (order, first) in [
+        (None, "3/12/2026"),
+        (Some(DateOrder::Mdy), "12/3/2026"),
+        (Some(DateOrder::Ymd), "2026/12/3"),
+    ] {
+        if let Some(order) = order {
+            s.date_order = order;
+        }
+        crate::cmd::fixed_now(DECEMBER_3RD, || {
+            s.run("references.updateFields", &json!({})).unwrap();
+        });
+        assert_eq!(results(&s), [first, "2026-12-03"], "{order:?}");
+    }
+}
+
+#[test]
+fn the_refresh_at_open_shows_a_date_field_with_no_picture_in_the_order_it_is_given() {
+    use ew_doc::numfmt::DateOrder;
+    let mut s = two_date_fields();
+    for (order, first) in [
+        (DateOrder::Mdy, "12/3/2026"),
+        (DateOrder::Ymd, "2026/12/3"),
+        (DateOrder::Dmy, "3/12/2026"),
+    ] {
+        crate::cmd::fixed_now(DECEMBER_3RD, || refresh_date_fields(&mut s.doc, order));
+        assert_eq!(results(&s), [first, "2026-12-03"], "{order:?}");
+    }
+}
+
+/// The open shows a DATE field with no picture month first, the order EasyWriter's host gives every session.
+#[test]
+fn the_open_shows_a_date_field_with_no_picture_month_first() {
+    let bytes = crate::io::save_bytes("d.docx", &two_date_fields().doc).expect("saves");
+    let doc = crate::cmd::fixed_now(DECEMBER_3RD, || crate::io::open_bytes("d.docx", &bytes))
+        .expect("opens");
+    assert_eq!(
+        results(&Session::new(doc)),
+        ["12/3/2026", "2026-12-03"],
+        "month first, then the field's own picture"
+    );
+}
+
 #[test]
 fn update_fields_filename() {
     let mut s = Session::new(ew_doc::Document::new());

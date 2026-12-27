@@ -51,6 +51,11 @@ impl WindowView {
     pub fn view(&self) -> &ViewState {
         &self.view
     }
+
+    /// Sets the view's selection and nothing else.
+    pub fn set_selection(&mut self, sel: Selection) {
+        self.sel = sel;
+    }
 }
 
 impl Session {
@@ -116,10 +121,11 @@ impl Session {
     }
 
     /// Make `v` the active document's view. When the document changed since `v` was taken
-    /// (another window edited it, or `v` is of another document), its positions are clamped into
+    /// (another window edited it, or `v` is of another document), its selection is clamped into
     /// the document, what only made sense for the text it was taken from (a column block, a
-    /// widened table selection, more selected objects, the word being typed) is dropped, and the
-    /// window's typing no longer joins its last undo step.
+    /// widened table selection, more selected objects, the word being typed, an open equation
+    /// edit, the place a header or footer edit returns to) is dropped, and the window's typing no
+    /// longer joins its last undo step.
     pub fn put_view(&mut self, v: WindowView) {
         let WindowView {
             sel,
@@ -149,8 +155,8 @@ impl Session {
         self.goal_x = goal_x;
         self.page_hint = page_hint;
         self.column_mode = column_mode;
-        self.math = math;
         if current {
+            self.math = math;
             self.hf_return = hf_return;
             self.typing_open = typing_open;
             self.join_next = join_next;
@@ -162,10 +168,9 @@ impl Session {
             self.widened = widened;
             return;
         }
-        self.hf_return = hf_return.map(|s| Selection {
-            anchor: self.doc.clamp(&s.anchor),
-            focus: self.doc.clamp(&s.focus),
-        });
+        // ponytail: a view that comes back to a changed document loses its open equation edit and its header return place; carry `math.at` and `hf_return` as DocPos beside the ends if people miss them.
+        self.math = None;
+        self.hf_return = None;
         self.typing_open = false;
         self.join_next = false;
         self.equation_join_next = false;

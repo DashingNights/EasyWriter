@@ -45,17 +45,17 @@ test('Split is a real control in the spec, with no Windows placeholder', () => {
   assert.equal(CONTROLS['keys.splitKey'], undefined);
 });
 
-test('the row reads Remove Split while the page area is split', () => {
+test('Split is pressed while the page area is split', () => {
   const row = REVIEW['view.window.split'];
   assert.ok(row);
   setSplit(null);
-  assert.equal(row.label(), 'Split');
+  assert.equal(row.active(), false);
   assert.equal(row.run(), true);
   assert.equal(splitAt(), 0.5);
-  assert.equal(row.label(), 'Remove Split');
+  assert.equal(row.active(), true);
   assert.equal(row.run(), true);
   assert.equal(splitAt(), null);
-  assert.equal(row.label(), 'Split');
+  assert.equal(row.active(), false);
 });
 
 // The key row Ctrl+Alt+S is what the harness checks through keys.splitKey; its command stays this feature's id.

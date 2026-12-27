@@ -6,7 +6,6 @@
 //! (`sdtLocked`) or edited (`contentLocked`). Those rules live here and are called from the
 //! typing and deleting commands.
 
-use serde_json::{Value, json};
 use ew_doc::control::{
     ContentControl, ControlKind, ControlLock, ControlRange, ListItem, MAX_CONTROL_TEXT,
     MAX_LIST_ITEMS,
@@ -15,6 +14,7 @@ use ew_doc::para::OBJ;
 use ew_doc::props::{CharProps, Rgb, TextColor};
 use ew_doc::styles::{Style, StyleKind};
 use ew_doc::{InlineObject, Pos, StoryRef};
+use serde_json::{Value, json};
 
 use super::{delete_selection, sel_result};
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
@@ -54,7 +54,7 @@ pub fn specs() -> Vec<CommandSpec> {
             insert(
                 s,
                 v,
-                ControlKind::Date { full_date: String::new(), format: "M/d/yyyy".into(), lid: "en-US".into(), calendar: "gregorian".into(), store_as: "dateTime".into() },
+                ControlKind::Date { full_date: String::new(), format: s.date_order.short_date_picture().into(), lid: "en-US".into(), calendar: "gregorian".into(), store_as: "dateTime".into() },
             )
         })
         .params(r#"{"title"?: string, "tag"?: string, "format"?: "M/d/yyyy", "date"?: "YYYY-MM-DD"}"#),
@@ -525,20 +525,22 @@ pub fn check_deletions<'a>(
 /// refuse when it touches the content of a control that can't be edited. Unlike a deletion,
 /// the control itself stays, so a control locked only against deletion takes the edit.
 pub fn check_edit(s: &mut Session, a: &Pos, b: &Pos) -> Result<(), CmdError> {
-    if a.story != b.story {
-        return Ok(());
-    }
-    let refused = s.doc.control_ranges(a.story).into_iter().any(|r| {
-        let cs = r.content_start();
-        !r.control.lock.can_edit()
-            && (&a.path, a.off) < (&r.end.path, r.end.off)
-            && (&b.path, b.off) > (&cs.path, cs.off)
-    });
-    if refused {
+    if edit_refused(&s.doc, a, b) {
         Err(locked(s, CANT_EDIT))
     } else {
         Ok(())
     }
+}
+
+/// Whether [`check_edit`] refuses an edit of `a..b`.
+pub fn edit_refused(doc: &ew_doc::Document, a: &Pos, b: &Pos) -> bool {
+    a.story == b.story
+        && doc.control_ranges(a.story).into_iter().any(|r| {
+            let cs = r.content_start();
+            !r.control.lock.can_edit()
+                && (&a.path, a.off) < (&r.end.path, r.end.off)
+                && (&b.path, b.off) > (&cs.path, cs.off)
+        })
 }
 
 /// After the user deleted something: a control left empty shows its placeholder again.
@@ -958,7 +960,7 @@ fn toggle_check_box(s: &mut Session, v: &Value) -> CmdResult {
     };
     let mut props = content_base(s, &r);
     if !font.is_empty() {
-        props.font = Some(font.clone());
+        props.font = Some(font.clone().into());
     }
     set_content(s, &r, &ch.to_string(), &props)?;
     if let Some(c) = s.doc.control_mut(&r.start) {
@@ -1135,9 +1137,9 @@ mod tests {
 
 #[cfg(test)]
 mod editing_tests {
-    use serde_json::json;
     use ew_doc::StoryRef;
     use ew_doc::control::ControlKind;
+    use serde_json::json;
 
     use crate::Session;
 
@@ -1477,6 +1479,43 @@ mod editing_tests {
         assert_eq!(s.doc.control_ranges(StoryRef::Body).len(), 1);
         run(&mut s, "edit.undo", json!({}));
         assert_eq!(s.doc, before);
+    }
+
+    /// A new date control with no picture of its own takes the device's date order, as a new DATE field does.
+    #[test]
+    fn a_new_date_control_takes_the_devices_date_order() {
+        use ew_doc::numfmt::DateOrder;
+        for (order, shown, format) in [
+            (None, "11/10/2026", "d/M/yyyy"),
+            (Some(DateOrder::Mdy), "10/11/2026", "M/d/yyyy"),
+            (Some(DateOrder::Ymd), "2026/10/11", "yyyy/M/d"),
+        ] {
+            let mut s = Session::new(ew_doc::Document::new());
+            if let Some(order) = order {
+                s.date_order = order;
+            }
+            run(&mut s, "developer.datePicker", json!({"tag": "when"}));
+            run(
+                &mut s,
+                "developer.setDate",
+                json!({"control": "when", "date": "2026-10-11"}),
+            );
+            let when = run(&mut s, "developer.control", json!({"control": "when"}));
+            assert_eq!(when["text"], json!(shown), "{order:?}: the date shown");
+            assert_eq!(when["format"], json!(format), "{order:?}: the picture");
+        }
+        let mut s = Session::new(ew_doc::Document::new());
+        run(
+            &mut s,
+            "developer.insertBound",
+            json!({"property": "title", "kind": "date"}),
+        );
+        let bound = run(&mut s, "developer.control", json!({"control": "Title"}));
+        assert_eq!(
+            bound["format"],
+            json!("d/M/yyyy"),
+            "the bound date control's picture"
+        );
     }
 
     #[test]

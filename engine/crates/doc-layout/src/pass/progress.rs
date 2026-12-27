@@ -10,6 +10,8 @@
 use std::ops::Range;
 use std::sync::Arc;
 
+use ew_doc::MultiplePages;
+
 use super::{
     Begin, Caught, Edit, Ending, LineIndex, Mode, Next, PassInputs, Passes, Paused, Redo, Stop,
     Walked, changed_parts, cut_index, finish_ending, finish_redo, index_lines, index_pages,
@@ -20,7 +22,7 @@ use crate::cache::{LayoutCache, MAX_TOTAL_PASSES, Totals};
 use crate::floats::MAX_REWRAP_PASSES;
 use crate::headers::{
     bookmark_pages, headers_footers_refer_to_pages, headers_footers_where, marks_key,
-    mirror_even_pages_after,
+    move_even_pages_after,
 };
 use crate::{Counters, DocLayout, Document, LayoutOptions, Page, now_ms};
 
@@ -854,7 +856,6 @@ fn caught(
         (&inp.note_pages, &inp.totals),
         (Some(redo.rec.notes.clone()), inp.ids.clone()),
     );
-    ctx.mirror = doc.settings.mirror_margins;
     ctx.floats_above = redo.relaid_floats(c.floats);
     ctx.uses_totals = c.uses_totals;
     let redo = Redo { index, ..redo };
@@ -955,10 +956,9 @@ fn dress(
         (notes.cloned(), inp.ids.clone()),
     );
     let hf = Arc::clone(&ctx.hf);
-    let sections = &hf.sections;
+    let sections = &hf.sections();
     // Only the print view pauses, so the pages are not reflowed.
     let mode = Mode::of(opts.view);
-    ctx.mirror = doc.settings.mirror_margins && !mode.reflow;
     if turn && !mode.web {
         turn_pages(&mut pages[range.clone()], sections);
     }
@@ -985,13 +985,13 @@ fn dress(
     if let Some(c) = counters {
         *c = (std::mem::take(&mut ctx.counters), ctx.eq_count);
     }
-    if doc.settings.mirror_margins {
+    if ctx.multiple_pages != MultiplePages::Normal {
         let prev = range
             .start
             .checked_sub(1)
             .and_then(|i| pages.get(i))
             .map(|p| p.section);
-        mirror_even_pages_after(&mut pages[range], sections, prev);
+        move_even_pages_after(&mut pages[range], sections, ctx.multiple_pages, prev);
     }
     ctx.boxes.total()
 }

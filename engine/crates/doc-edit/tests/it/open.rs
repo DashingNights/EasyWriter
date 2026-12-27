@@ -7,11 +7,11 @@
 //!   cargo test --release -p ew-doc-edit --test it open::
 use std::sync::Arc;
 
-use serde_json::json;
 use ew_doc_edit::doc::{Block, Document, Path, Pos, StoryRef};
 use ew_doc_edit::layout::display::{DisplayOptions, page_display};
 use ew_doc_edit::layout::{DocLayout, Page, Placed};
 use ew_doc_edit::{Selection, Session};
+use serde_json::json;
 
 use crate::settle_bound::SettleBound;
 

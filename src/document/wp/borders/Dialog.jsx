@@ -20,7 +20,7 @@ import { OWN } from '../../ribbon/icons.jsx';
 import { textblocks } from '../../lists.js';
 import { DEFAULT_PEN, edgeOf, isLine, mirrored, PATTERN_NAMES, presetBorders, settingOf, SPACE, STYLE_NAMES, WIDTHS } from './model.mjs';
 import { bordersOf, cellList, patchAttr, runBorder, styleBorders, tableEdges, targetOf } from './select.js';
-import { ART, BASIC_ART, artLabel, canvasSteps, isArt } from './canvas.mjs';
+import { ART, BASIC_ART, artLabel, canvasSteps, DIAGONAL, isArt } from './canvas.mjs';
 
 const APPLY = { text: 'Text', paragraph: 'Paragraph', cell: 'Cell', table: 'Table' };
 const PAGE_APPLY = [['whole', 'Whole document'], ['section', 'This section'], ['first', 'This section - First page only'], ['notFirst', 'This section - All except first page']];
@@ -90,6 +90,7 @@ function EdgePreview({ edges, borders, onToggle, shading, page }) {
     <button key={edge} type="button" tabIndex={-1} aria-hidden="true" data-edge={edge} onClick={() => onToggle(edge)} className={cn('absolute', cls)} />
   );
   const line = (e) => (isLine(borders[e]) ? borderCss(borders[e]) : '1px dashed #c8c8c8');
+  const slants = Object.keys(DIAGONAL).filter((e) => edges.includes(e) && isLine(borders[e]));
   const left = edges.filter((e) => ['top', 'between', 'insideH', 'bottom'].includes(e));
   const below = edges.filter((e) => ['tl2br', 'left', 'insideV', 'right', 'tr2bl'].includes(e));
   return (
@@ -104,6 +105,12 @@ function EdgePreview({ edges, borders, onToggle, shading, page }) {
               <div className="h-1.5 rounded-full bg-neutral-400" />
               <div className="my-1.5" style={{ borderTop: edges.some((e) => e === 'between' || e === 'insideH') ? line(edges.includes('between') ? 'between' : 'insideH') : 'none' }} />
               <div className="h-1.5 w-3/4 rounded-full bg-neutral-400" />
+              {slants.length > 0 && (
+                <svg className="pointer-events-none absolute inset-0 size-full" data-diagonals={slants.join(' ')}>
+                  {slants.map((e) => <line key={e} x1={e === 'tl2br' ? '0' : '100%'} y1="0" x2={e === 'tl2br' ? '100%' : '0'} y2="100%" strokeWidth="2"
+                    stroke={borders[e].color && borders[e].color !== 'auto' ? borders[e].color : '#808080'} />)}
+                </svg>
+              )}
             </div>
           </Preview>
           {zone('top', 'inset-x-4 top-0 h-5')}
@@ -147,27 +154,33 @@ function LineControls({ v, set, art }) {
   );
 }
 
-/** One borders tab's state handlers: Setting, edge toggles and line changes keep `key` ('b' or 'p') of the dialog state. */
+/** The diagonals of `b`: a Setting changes the four edges only, None apart. */
+const slantsOf = (b) => Object.fromEntries(Object.keys(DIAGONAL).filter((k) => isLine(b[k])).map((k) => [k, b[k]]));
+
+/** One borders tab's state handlers: Setting, edge toggles and line changes keep `key` ('b' or 'p') of the dialog state. The diagonals
+ * have a mark of their own (touched.d), so drawing one writes no other edge of the cell. */
 function useBorderTab(v, setV, key) {
   const tab = v[key];
-  const put = (patch) => setV((o) => ({ ...o, [key]: { ...o[key], ...patch }, touched: { ...o.touched, [key]: true } }));
+  const put = (patch, marks = { [key]: true }) => setV((o) => ({ ...o, [key]: { ...o[key], ...patch }, touched: { ...o.touched, ...marks } }));
   const edge = (t, e) => edgeOf({ style: t.style, width: t.width, color: t.color }, t.space[e] ?? SPACE[e]);
   return {
     tab,
     setting: (s) => {
       if (s === 'custom') return put({ setting: 'custom' });
-      put({ setting: s, borders: presetBorders(s, { style: tab.style, width: tab.width, color: tab.color }, tab.space) });
+      const edges = presetBorders(s, { style: tab.style, width: tab.width, color: tab.color }, tab.space);
+      if (s === 'none') put({ setting: s, borders: edges }, { [key]: true, ...(key === 'b' && { d: true }) });
+      else put({ setting: s, borders: { ...edges, ...slantsOf(tab.borders) } });
     },
     toggle: (e) => {
       const b = { ...tab.borders };
       if (isLine(b[e])) delete b[e];
       else b[e] = edge(tab, e);
-      put({ borders: b, setting: settingOf(b) });
+      put({ borders: b, setting: settingOf(b) }, DIAGONAL[e] ? { d: true } : undefined);
     },
     line: (patch) => {
       const next = { ...tab, ...patch };
       // A preset follows the line chosen, as Word redraws the box; a custom setting keeps its edges for the next click.
-      if (['box', 'shadow', 'threeD'].includes(tab.setting)) put({ ...patch, borders: presetBorders(tab.setting, next, tab.space) });
+      if (['box', 'shadow', 'threeD'].includes(tab.setting)) put({ ...patch, borders: { ...presetBorders(tab.setting, next, tab.space), ...slantsOf(tab.borders) } });
       else put(patch);
     },
     put,
@@ -219,7 +232,9 @@ export function BordersAndShadingDialog({ tab: start = 'borders', apply: wanted,
 
   const changeApply = (a) => {
     const read = init.canvas ? init.canvas.read[a] : readOf(a, init.state, init.t);
-    setV((o) => ({ ...o, b: { ...o.b, apply: a, borders: read.borders, setting: settingOf(read.borders) }, touched: { ...o.touched, b: true } }));
+    // The engine does not tell a cell's or a table's own edges, so OK writes them only once one is drawn here.
+    const known = !init.canvas || !['cell', 'table'].includes(a);
+    setV((o) => ({ ...o, b: { ...o.b, apply: a, borders: read.borders, setting: settingOf(read.borders) }, touched: { ...o.touched, b: known, d: false } }));
   };
 
   const options = async () => {
@@ -326,7 +341,7 @@ function apply(v, sh, init) {
   const full = (keys) => Object.fromEntries(keys.map((k) => [k, isLine(b[k]) ? b[k] : nil]));
   ctx.chain((c) => {
     let ch = c;
-    if (v.touched.b) {
+    if (v.touched.b || v.touched.d) {
       const a = v.b.apply;
       if (a === 'text') ch = ch.setRunProps({ border: FOUR.map((e) => b[e]).find(isLine) ?? null });
       else if (a === 'paragraph') {
@@ -392,7 +407,7 @@ function apply(v, sh, init) {
 
 /** The pen takes the last border the dialog drew (Word's last used border, G14); an art border leaves it. */
 function savePen(v) {
-  const src = v.touched.b ? v.b : v.touched.p ? v.p : null;
+  const src = v.touched.b || v.touched.d ? v.b : v.touched.p ? v.p : null;
   if (src && !isArt(src.style)) setState({ word: { ...getState().word, pen: { style: src.style, width: src.width, color: src.color ?? null } } });
 }
 

@@ -22,18 +22,20 @@ use super::shape_style::{
     own_fill, preset_kind, shape_paint, vml_color, vml_fill, vml_fraction, vml_preset_kind,
 };
 use crate::package::{ContentTypes, Rels, rt};
-use crate::units::{int, measure, u32_of};
+use crate::units::{int, measure, percent, u32_of};
 use crate::xml::{El, Node};
 use ew_doc::wordart::TextWarp;
 
 mod blocks;
 pub(crate) mod drawing;
 mod fields;
-mod picture_look;
+pub(crate) mod picture_look;
 mod runs;
 mod vml;
 
-pub(crate) use picture_look::{EW_DRAWING_NS, IMG_PROPS_URI, SVG_URI, WORD_COPY_URI, shown_digest};
+pub(crate) use picture_look::{
+    EW_DRAWING_NS, IMG_PROPS_URI, LOCAL_DPI_URI, SVG_URI, WORD_COPY_URI, shown_digest,
+};
 pub(super) use vml::watermark_everywhere;
 
 const INK_URI: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingInk";

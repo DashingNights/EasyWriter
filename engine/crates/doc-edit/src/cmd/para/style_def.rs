@@ -5,12 +5,12 @@
 
 use std::collections::BTreeMap;
 
-use serde::Serialize;
-use serde::de::DeserializeOwned;
-use serde_json::{Value, json};
-use ew_doc::props::ParaProps;
+use ew_doc::props::{FontName, FontScript, ParaProps, TextColor, ThemeScope};
 use ew_doc::styles::{Style, StyleKind};
 use ew_doc::{Block, Blocks, CharProps, StoryRef};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Map, Value, json};
 
 use super::touch_all;
 use crate::{CmdError, CmdResult, Session, p};
@@ -29,23 +29,64 @@ pub(super) fn type_name(st: &Style) -> &'static str {
     }
 }
 
-/// `styles.get {}` with no style: the whole sheet → {defaults: {chr, para}, styles: [{id, name, type, basedOn, next, linked,
-/// aliases, builtIn, hidden, unhideWhenUsed, quick, priority, locked, para, chr}]}, the document's own styles in sheet order (latent built-ins left
-/// out: `styles.list` names them).
+/// What the theme references in `chr` draw under `scope`, which an answer that gives `chr` as it is stored puts beside it under
+/// `shown`: `color`, and `font`, `fontEa` and `fontCs` as a face (null where the theme has none), each only where `chr` names the
+/// theme there. `None` when it names it nowhere.
+pub(crate) fn shown(chr: &CharProps, scope: ThemeScope) -> Option<Value> {
+    let mut out = Map::new();
+    match chr.color {
+        Some(color @ TextColor::Theme(_)) => {
+            out.insert("color".into(), json!(color.ink(scope)));
+        }
+        Some(TextColor::Auto | TextColor::Rgb(_)) | None => {}
+    }
+    for (key, font, script) in [
+        ("font", &chr.font, FontScript::Latin),
+        ("fontEa", &chr.font_ea, FontScript::EastAsian),
+        ("fontCs", &chr.font_cs, FontScript::Complex),
+    ] {
+        match font {
+            Some(font @ FontName::Theme(_)) => {
+                out.insert(key.into(), json!(font.face(scope, script)));
+            }
+            Some(FontName::Face(_)) | None => {}
+        }
+    }
+    (!out.is_empty()).then_some(Value::Object(out))
+}
+
+/// `{chr, para, shown?}`: the document defaults.
+fn defaults(s: &Session) -> Value {
+    let sh = &s.doc.styles;
+    let mut out = json!({"chr": sh.default_chr, "para": sh.default_para});
+    if let Some(shown) = shown(&sh.default_chr, s.doc.settings.theme_scope()) {
+        out["shown"] = shown;
+    }
+    out
+}
+
+/// `styles.get {}` with no style: the whole sheet → {defaults: {chr, para, shown?}, styles: [{id, name, type, basedOn, next, linked,
+/// aliases, builtIn, hidden, unhideWhenUsed, quick, priority, locked, para, chr, shown?}]}, the document's own styles in sheet order (latent
+/// built-ins left out: `styles.list` names them).
 pub(super) fn sheet(s: &Session) -> Value {
     let sh = &s.doc.styles;
+    let scope = s.doc.settings.theme_scope();
     let styles: Vec<Value> = sh
         .styles
         .iter()
         .map(|st| {
-            json!({
+            let mut entry = json!({
                 "id": st.id, "name": st.name, "aliases": st.aliases, "type": type_name(st), "basedOn": st.based_on, "next": st.next,
                 "linked": st.linked, "builtIn": st.builtin, "hidden": st.hidden, "unhideWhenUsed": st.hidden && !st.hidden_always, "quick": st.quick, "priority": st.priority, "locked": st.locked,
                 "para": st.para, "chr": st.chr,
-            })
+            });
+            if let Some(shown) = shown(&st.chr, scope) {
+                entry["shown"] = shown;
+            }
+            entry
         })
         .collect();
-    json!({"defaults": {"chr": sh.default_chr, "para": sh.default_para}, "styles": styles})
+    json!({"defaults": defaults(s), "styles": styles})
 }
 
 fn props<T: DeserializeOwned>(v: &Value, key: &str) -> Result<Option<T>, CmdError> {
@@ -137,7 +178,7 @@ pub(super) fn define(s: &mut Session, v: &Value) -> CmdResult {
     // definition, which the document takes first, as applying the style would.
     if let Some(w) = want
         && s.doc.styles.find(w).is_none()
-        && super::style_get::latent_def(w).is_some()
+        && super::style_get::latent_def(w, &s.doc.styles).is_some()
     {
         super::style_get::ensure_style(s, w)?;
     }
@@ -307,9 +348,8 @@ pub(super) fn set_defaults(s: &mut Session, v: &Value) -> CmdResult {
         });
         sh.default_para_present = true;
     }
-    let out = json!({"chr": sh.default_chr, "para": sh.default_para});
     touch_all(s);
-    Ok(out)
+    Ok(defaults(s))
 }
 
 /// `styles.usage {}`: how many paragraphs of the body use each paragraph style (no style counts as Normal) and how many
@@ -347,14 +387,171 @@ pub(super) fn usage(s: &Session) -> Value {
     json!(out)
 }
 
+/// The most entries of each kind `formatting` lists.
+const MAX_FORMATTING: usize = 50;
+
+/// The direct formatting the body uses, as the Styles pane lists it: each distinct paragraph formatting under its paragraph style,
+/// each distinct run formatting, and each list a paragraph is numbered with under its style, with how many paragraphs (or stretches
+/// of equal runs) use it, most used first.
+pub(super) fn formatting(s: &Session) -> Value {
+    let key = (s.document_id(), s.rev());
+    let mut kept = s
+        .formatting
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((k, found)) = kept.as_ref()
+        && *k == key
+    {
+        return found.clone();
+    }
+    let found = count_formatting(s);
+    *kept = Some((key, found.clone()));
+    found
+}
+
+fn count_formatting(s: &Session) -> Value {
+    /// Each key's JSON, with the key and its count.
+    type Census = BTreeMap<String, (Value, u64)>;
+    fn count(census: &mut Census, key: Value) {
+        census.entry(key.to_string()).or_insert_with(|| (key, 0)).1 += 1;
+    }
+    fn walk(bl: &Blocks, scope: ThemeScope, out: &mut [Census; 3], depth: usize) {
+        for b in bl.iter().filter(|_| depth <= 16) {
+            match &**b {
+                Block::Para(para) => {
+                    let style = para.props.style.as_deref().unwrap_or("Normal");
+                    let own = ParaProps {
+                        style: None,
+                        numbering: None,
+                        ..para.props.clone()
+                    };
+                    if own != ParaProps::default() {
+                        count(&mut out[0], json!({"style": style, "props": own}));
+                    }
+                    if let Some(n) = para.props.numbering.filter(|n| n.num != 0) {
+                        count(&mut out[2], json!({"style": style, "numbering": n}));
+                    }
+                    let mut last: Option<CharProps> = None;
+                    for r in &para.runs {
+                        let own = CharProps {
+                            style: None,
+                            ..r.props.clone()
+                        };
+                        if own != CharProps::default() && last.as_ref() != Some(&own) {
+                            let mut key = json!({"props": own});
+                            if let Some(shown) = shown(&own, scope) {
+                                key["shown"] = shown;
+                            }
+                            count(&mut out[1], key);
+                        }
+                        last = Some(own);
+                    }
+                }
+                _ => {
+                    for (_, _, list) in b.lists() {
+                        walk(list, scope, out, depth + 1);
+                    }
+                }
+            }
+        }
+    }
+    let mut out: [Census; 3] = Default::default();
+    if let Some(bl) = s.doc.story(StoryRef::Body) {
+        walk(bl, s.doc.settings.theme_scope(), &mut out, 0);
+    }
+    let [paras, runs, lists] = out.map(|census| {
+        let mut entries: Vec<(String, (Value, u64))> = census.into_iter().collect();
+        entries.sort_by(|(ka, (_, a)), (kb, (_, b))| b.cmp(a).then_with(|| ka.cmp(kb)));
+        entries
+            .into_iter()
+            .take(MAX_FORMATTING)
+            .map(|(_, (mut key, n))| {
+                key["count"] = json!(n);
+                key
+            })
+            .collect::<Vec<Value>>()
+    });
+    json!({"paras": paras, "runs": runs, "lists": lists})
+}
+
 #[cfg(test)]
 mod tests {
+    use ew_doc::props::{FontScript, ThemeScope};
     use serde_json::json;
 
     use crate::Session;
 
     fn session() -> Session {
         Session::new(ew_doc::Document::from_text("One\nTwo\nThree"))
+    }
+
+    /// The Styles pane's formatting entries: a centred paragraph, two stretches of bold (one in each paragraph) and one
+    /// bulleted paragraph, whose own indents `para.bullets` clears.
+    #[test]
+    fn formatting_counts_the_direct_formatting_the_body_uses() {
+        let mut s = Session::new(ew_doc::Document::from_text("One\nTwo\nThree\nFour"));
+        let mut step = |id: &str, args: serde_json::Value| {
+            s.run(id, &args).unwrap_or_else(|e| panic!("{id}: {e}"));
+        };
+        step("select.text", json!({"text": "One"}));
+        step("para.set", json!({"props": {"align": "center"}}));
+        step("select.text", json!({"text": "Two"}));
+        step("format.set", json!({"props": {"bold": true}}));
+        step("select.text", json!({"text": "Three"}));
+        step("format.set", json!({"props": {"bold": true}}));
+        step("select.text", json!({"text": "Four"}));
+        step("para.bullets", json!({}));
+        let found = s.run("styles.formatting", &json!({})).unwrap();
+        assert_eq!(
+            found["paras"],
+            json!([{"style": "Normal", "props": {"align": "center"}, "count": 1}])
+        );
+        // `format.set` formats both scripts when given one value, so the runs hold Bold and complex script Bold.
+        assert_eq!(
+            found["runs"],
+            json!([{"props": {"bold": true, "boldCs": true}, "count": 2}])
+        );
+        let lists = found["lists"].as_array().expect("lists");
+        assert_eq!(lists.len(), 1, "{found}");
+        assert_eq!(
+            (&lists[0]["style"], &lists[0]["count"]),
+            (&json!("ListParagraph"), &json!(1))
+        );
+        assert!(
+            s.registry
+                .get("styles.formatting")
+                .is_some_and(|c| !c.mutates),
+            "a read"
+        );
+    }
+
+    #[test]
+    fn a_body_with_no_direct_formatting_lists_none() {
+        let mut s = session();
+        assert_eq!(
+            s.run("styles.formatting", &json!({})).unwrap(),
+            json!({"paras": [], "runs": [], "lists": []})
+        );
+    }
+
+    /// The formatting in use read again after an edit, and after its undo, is the body's at that moment.
+    #[test]
+    fn the_formatting_read_again_follows_each_edit_and_undo() {
+        let mut s = session();
+        let read = |s: &mut Session| s.run("styles.formatting", &json!({})).expect("a read");
+        let none = json!({"paras": [], "runs": [], "lists": []});
+        assert_eq!(read(&mut s), none, "nothing formatted yet");
+        s.run("select.text", &json!({"text": "Two"}))
+            .expect("select");
+        s.run("format.set", &json!({"props": {"bold": true}}))
+            .expect("bold");
+        assert_eq!(
+            read(&mut s)["runs"],
+            json!([{"props": {"bold": true, "boldCs": true}, "count": 1}]),
+            "the bold stretch counts after the edit"
+        );
+        s.run("edit.undo", &json!({})).expect("undo");
+        assert_eq!(read(&mut s), none, "and goes with its undo");
     }
 
     /// The whole sheet reads in one call with each style's own properties and the document defaults.
@@ -548,7 +745,13 @@ mod tests {
             &json!({"chr": {"font": "Georgia", "size": 13}, "para": {"spaceAfter": 6}}),
         )
         .unwrap();
-        assert_eq!(s.doc.styles.default_chr.font.as_deref(), Some("Georgia"));
+        assert_eq!(
+            s.doc
+                .styles
+                .default_chr
+                .face(FontScript::Latin, ThemeScope::OFFICE),
+            Some("Georgia")
+        );
         assert_eq!(s.doc.styles.default_para.space_after, Some(6.0));
         s.run("para.style", &json!({"style": "Heading1"})).unwrap();
         let u = s.run("styles.usage", &json!({})).unwrap();
@@ -556,6 +759,86 @@ mod tests {
             (u["Heading1"].clone(), u["Normal"].clone()),
             (json!(1), json!(2)),
             "{u}"
+        );
+    }
+
+    /// A style's frame is set by Modify Style's Frame dialog through `styles.define {para: {frame}}` and taken off by a null,
+    /// each one undo step.
+    #[test]
+    fn define_sets_and_takes_off_a_styles_frame() {
+        let mut s = session();
+        let depth = s.undo_depth();
+        let frame = json!({"w": 144.0, "h": null, "hExact": false, "x": 0.0, "y": 0.0, "xAlign": "right", "yAlign": null,
+            "hAnchor": "margin", "vAnchor": "text", "wrap": "around", "hSpace": 9.0, "vSpace": 0.0, "anchorLock": true});
+        s.run(
+            "styles.define",
+            &json!({"style": "Heading1", "para": {"frame": frame}}),
+        )
+        .unwrap();
+        assert_eq!(s.undo_depth(), depth + 1);
+        let f = s.doc.styles.get("Heading1").unwrap().para.frame.clone();
+        let f = f.expect("a frame");
+        assert_eq!(
+            (
+                f.w,
+                f.x_align.as_deref(),
+                f.h_anchor.as_str(),
+                f.anchor_lock
+            ),
+            (Some(144.0), Some("right"), "margin", true)
+        );
+        s.run(
+            "styles.define",
+            &json!({"style": "Heading1", "para": {"frame": null}}),
+        )
+        .unwrap();
+        assert_eq!(s.undo_depth(), depth + 2);
+        assert!(s.doc.styles.get("Heading1").unwrap().para.frame.is_none());
+        s.run("edit.undo", &json!({})).unwrap();
+        assert!(s.doc.styles.get("Heading1").unwrap().para.frame.is_some());
+    }
+
+    /// Style Pane Options' two settings are the file's: one undo step sets them and the read gives them back.
+    #[test]
+    fn pane_options_are_set_in_one_step_and_read_back() {
+        let mut s = session();
+        assert_eq!(
+            s.run("styles.paneOptions", &json!({})).unwrap(),
+            json!({"filter": null, "sort": null})
+        );
+        assert!(
+            s.registry
+                .get("styles.paneOptions")
+                .is_some_and(|c| !c.mutates)
+        );
+        let depth = s.undo_depth();
+        let answer = s
+            .run(
+                "styles.setPaneOptions",
+                &json!({"filter": 0x3f01, "sort": "0004"}),
+            )
+            .unwrap();
+        assert_eq!(answer, json!({"filter": 16129, "sort": "0004"}));
+        assert_eq!(s.undo_depth(), depth + 1);
+        assert_eq!(s.run("styles.paneOptions", &json!({})).unwrap(), answer);
+        s.run("styles.setPaneOptions", &json!({"sort": null}))
+            .unwrap();
+        assert_eq!(
+            s.run("styles.paneOptions", &json!({})).unwrap(),
+            json!({"filter": 16129, "sort": null})
+        );
+        for bad in [
+            json!({"filter": 65536}),
+            json!({"filter": -1}),
+            json!({"sort": "01234567890123456"}),
+        ] {
+            assert!(s.run("styles.setPaneOptions", &bad).is_err(), "{bad}");
+        }
+        s.run("edit.undo", &json!({})).unwrap();
+        assert_eq!(
+            s.doc.settings.style_pane_sort.as_deref(),
+            Some("0004"),
+            "one step each"
         );
     }
 }

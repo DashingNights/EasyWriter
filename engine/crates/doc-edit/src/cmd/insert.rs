@@ -1,9 +1,9 @@
 //! Insert tab: pages, tables, pictures, shapes, links, bookmarks, headers/footers, text, symbols.
 
-use serde_json::{Value, json};
 use ew_doc::para::{Float, InlineObject, ShapeKind, Wrap};
 use ew_doc::props::{Align, Border, Borders, CharProps, Rgb, TabAlign, TabStop, TextColor};
 use ew_doc::{Block, Paragraph, PartKind, Path, Pos, StoryRef, Table, para_block};
+use serde_json::{Value, json};
 
 use super::{delete_selection, sel_result, split_para, type_text};
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
@@ -90,7 +90,7 @@ pub fn specs() -> Vec<CommandSpec> {
                     .then_some("text boxes can't go inside a text box")
             }),
         CommandSpec::new("insert.link", "Link", "Insert › Links", link).key("Mod+K").params(
-            r#"{"url": string} | {"bookmark": name} | {"heading": block (see link.targets)} | {"top": true}, "text"?: string (Place in This Document: a bookmark, a heading or the top of the document)"#,
+            r#"{"url": string} | {"bookmark": name} | {"heading": block (see link.targets)} | {"top": true}, "text"?: string, "name"?: string, "edit"?: true (Place in This Document: a bookmark, a heading or the top of the document; name: what a url typed at a bare caret with no text shows, the url by default; edit: a caret in a link takes the whole link, and a text that differs from the selected one replaces it)"#,
         ),
         CommandSpec::new("link.targets", "Link", "Insert › Links", link_targets).pure(),
         CommandSpec::new("insert.removeLink", "Remove Hyperlink", "Insert › Links", |s, _| super::format::apply(s, &|c| {

@@ -17,8 +17,8 @@ import { runOfEngine } from '../font/run.mjs';
 import { paraOfEngine } from '../paragraph/rules.mjs';
 import { directOf, paraOfProps, readStyles, readTheme, runOfChr } from '../styles/engine.mjs';
 import {
-  allStyles, DEFAULT_FONT, diffSections, filterStyles, infoOf, isBuiltIn, joinRows, kindOf, MARKS, nameOf, PANE_FILTER, paraRows, revealSections, runRows,
-  sortStyles, styleDescription,
+  allStyles, DEFAULT_FONT, diffSections, formattingEntries, infoOf, isBuiltIn, joinRows, kindOf, listsLatent, MARKS, nameOf, paneOptionsOf, paneStyles,
+  paraRows, revealSections, runRows, styleDescription,
 } from './model.mjs';
 import { askStyle } from './ops.js';
 import { previewCss } from './StylesPane.jsx';
@@ -95,14 +95,20 @@ function RowMenu({ ctx, s, n }) {
   );
 }
 
-/** The Styles pane on a canvas draft: Word's recommended styles in Word's order (Style Pane Options keeps its defaults here). */
+/** The Styles pane on a canvas draft: the styles Style Pane Options picks, in its order, then the direct formatting its checks
+ * list. styles.formatting and styles.list are read only while the options need them. */
 export function CanvasStylesPane({ ctx }) {
   const unit = useUnit();
   const { styles, theme, counts } = useSheet(ctx, { usage: true });
   const opts = ctx.settings?.word?.stylesPane ?? {};
+  const answer = ctx.read('styles.paneOptions', {});
+  const o = useMemo(() => paneOptionsOf(answer), [answer]);
+  const latent = listsLatent(o) ? ctx.read('styles.list', {}) : null;
+  const direct = o.para || o.font || o.numbering ? ctx.read('styles.formatting', {}) : null;
   const usedKey = Object.keys(counts).sort().join(' ');
-  const rows = useMemo(() => (styles ? sortStyles(filterStyles(styles, counts, { ...PANE_FILTER, pane: true }), 'recommended', styles) : []),
-    [styles, usedKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const rows = useMemo(() => (styles ? paneStyles(styles, counts, o, latent) : []),
+    [styles, usedKey, o, latent]); // eslint-disable-line react-hooks/exhaustive-deps
+  const entries = useMemo(() => formattingEntries(direct, o, styles, { unit, theme }), [direct, o, styles, unit, theme]);
   const current = ctx.stateOf?.('para.style')?.value ?? null;
   return (
     <div className="flex h-full flex-col gap-2 px-2 pb-2">
@@ -110,6 +116,7 @@ export function CanvasStylesPane({ ctx }) {
         <button type="button" data-style-row="clear" onMouseDown={keepFocus} onClick={() => apply(ctx, 'clear')}
           className="flex h-6 w-full items-center rounded-sm px-2 text-left hover:bg-accent">Clear All</button>
         {!styles && <p className="px-2 py-1 text-xs text-muted-foreground">Reading the styles...</p>}
+        {styles && !rows.length && !entries.length && <p className="px-2 py-1 text-xs text-muted-foreground">No styles to show.</p>}
         {rows.map((s) => {
           const kind = kindOf(s, { noLinked: opts.noLinked });
           const Icon = KIND_ICON[kind];
@@ -124,6 +131,13 @@ export function CanvasStylesPane({ ctx }) {
             </div>
           );
         })}
+        {entries.map((e) => (
+          <div key={e.key} data-formatting-entry={e.label} aria-selected={false} role="option" title={e.label}
+            className="flex h-6 items-center gap-1 rounded-sm border border-transparent pr-1 hover:bg-accent">
+            <button type="button" onMouseDown={keepFocus} onClick={() => exec(ctx, ...e.step)} className="min-w-0 flex-1 truncate pl-2 text-left">{e.label}</button>
+            <span aria-hidden className="w-5 shrink-0 text-center text-xs text-muted-foreground">{e.mark}</span>
+          </div>
+        ))}
       </div>
       <div className="flex flex-col gap-1.5 border-t pt-2">
         <Check label="Show Preview" checked={!!opts.preview} onChange={(v) => saveWord({ stylesPane: { preview: v } })} />
@@ -133,6 +147,7 @@ export function CanvasStylesPane({ ctx }) {
         <IconButton label="New Style" size="regular" onMouseDown={keepFocus} onClick={() => ctx.run('home.styles.styles.createAStyle')}><Plus /></IconButton>
         <IconButton label="Style Inspector" size="regular" onMouseDown={keepFocus} onClick={() => ctx.run('styles.inspector')}><ScanSearch /></IconButton>
         <IconButton label="Manage Styles" size="regular" onMouseDown={keepFocus} onClick={() => ctx.run('styles.manage')}><SlidersHorizontal /></IconButton>
+        <Button type="button" variant="outline" size="sm" className="ml-auto" onMouseDown={keepFocus} onClick={() => ctx.run('styles.paneOptionsDialog')}>Options...</Button>
       </div>
     </div>
   );

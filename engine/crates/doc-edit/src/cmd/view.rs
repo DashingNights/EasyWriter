@@ -1,8 +1,8 @@
 //! View tab and status bar: views, zoom, show/hide, panes.
 
-use serde_json::{Value, json};
 use ew_doc::{Zoom, ZoomFit};
 use ew_doc_layout::{NumeralMode, ViewMode};
+use serde_json::{Value, json};
 
 use super::sel_result;
 use crate::{CmdError, CmdResult, CommandSpec, Session, p};
@@ -50,7 +50,11 @@ pub fn specs() -> Vec<CommandSpec> {
             Ok(json!({"value": on, "mode": r["mode"]}))
         })
         .params(r#"{"value"?: bool}"#)
-        .state(|s| (json!(s.view.immersive), json!({"spacing": s.view.reader_spacing, "syllables": s.view.reader_syllables})))
+        .state(|s| {
+            let v = &s.view;
+            let options = json!({"spacing": v.reader_spacing, "syllables": v.reader_syllables, "reader": v.reader_width, "pageColor": v.read_page_color, "lineFocus": v.line_focus});
+            (json!(v.immersive), options)
+        })
         .pure(),
         CommandSpec::new("view.readerSpacing", "Text Spacing", "Immersive Reader", |s, v| reader_toggle(s, v, |x| &mut x.reader_spacing))
             .params(r#"{"value"?: bool}"#)
@@ -59,6 +63,9 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("view.readerSyllables", "Syllables", "Immersive Reader", |s, v| reader_toggle(s, v, |x| &mut x.reader_syllables))
             .params(r#"{"value"?: bool}"#)
             .state(|s| (json!(s.view.reader_syllables), Value::Null))
+            .pure(),
+        CommandSpec::new("view.lineFocus", "Line Focus", "Immersive Reader", line_focus)
+            .params(r#"{"value"?: 0|1|3|5} → {"lines": n}"#)
             .pure(),
         // The view's room, which the continuous views flow to: Web Layout (and Draft with wrap to window) at `web`, Read Mode's
         // screen pages at `read` [w, h], the Reader's column at `reader` (null: the page's text width), and the room round the
@@ -261,6 +268,71 @@ fn reader_toggle(
     }
     Ok(r)
 }
+
+/// `view.lineFocus`: the lines Immersive Reader leaves undimmed round the caret, set to `value` or read.
+fn line_focus(s: &mut Session, v: &Value) -> CmdResult {
+    if let Some(x) = v.get("value") {
+        s.view.line_focus = match x.as_u64() {
+            Some(n @ (0 | 1 | 3 | 5)) => n as u8,
+            _ => return Err(CmdError::Params("line focus is 0, 1, 3 or 5 lines".into())),
+        };
+    }
+    Ok(json!({"lines": s.view.line_focus}))
+}
+
+/// The strip of page `page` Line Focus leaves undimmed, in points from the page's top.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FocusBand {
+    pub page: usize,
+    pub top: f32,
+    pub bottom: f32,
+}
+
+/// The band Line Focus leaves undimmed round the caret's line in the layout last made: `line_focus` caret lines high with the
+/// caret's in the middle, moved inside the page and kept as high as the page allows. None outside Immersive Reader, with Line
+/// Focus off, or before a layout.
+pub fn line_focus_band(s: &Session) -> Option<FocusBand> {
+    if !s.view.immersive || s.view.line_focus == 0 {
+        return None;
+    }
+    let layout = s.last_layout()?;
+    let caret = layout.caret(&s.sel.focus)?;
+    let page_h = layout.pages.get(caret.page)?.h;
+    let n = f32::from(s.view.line_focus);
+    let height = (caret.height * n).min(page_h);
+    let top = (caret.top - caret.height * (n - 1.0) / 2.0)
+        .min(page_h - height)
+        .max(0.0);
+    Some(FocusBand {
+        page: caret.page,
+        top,
+        bottom: top + height,
+    })
+}
+
+/// The fills that dim page `page`, `w` by `h` points, round `band`: above and below the band on its page, the whole of any
+/// other page.
+pub fn focus_dims(band: &FocusBand, page: usize, w: f32, h: f32) -> Vec<crate::render::Draw> {
+    let spans = if page == band.page {
+        vec![(0.0, band.top), (band.bottom, h)]
+    } else {
+        vec![(0.0, h)]
+    };
+    spans
+        .into_iter()
+        .filter(|(y0, y1)| y1 > y0)
+        .map(|(y0, y1)| crate::render::Draw::Fill {
+            rect: ew_geom::Rect::new(0.0, y0, w, y1 - y0),
+            color: ew_doc::props::Rgb::BLACK,
+            alpha: FOCUS_DIM,
+            // A text background is dimmed toward black under Inverse, where another fill would turn light.
+            text_bg: true,
+        })
+        .collect()
+}
+
+/// How strongly Line Focus dims the lines outside its band (black at this alpha).
+const FOCUS_DIM: f32 = 0.5;
 
 /// `view.window`: the room the continuous views flow to (see its spec). Lengths are clamped as the layout clamps a page.
 fn window(s: &mut Session, v: &Value) -> CmdResult {
@@ -479,8 +551,122 @@ pub fn display_options(s: &Session) -> ew_doc_layout::display::DisplayOptions {
         merge_fields: s.merge.highlight,
         hide_ink: s.view.hide_ink || s.view.draw.replay,
         suggestions: true,
+        shaded_fields: shaded_fields(s),
+        gridlines: s.view.gridlines,
         ..Default::default()
     }
+}
+
+/// The stretches field shading draws on grey under the person's choice (`Prefs::field_shading`): none, the fields the selection
+/// is in or touches, or every field of every story shown. The stories are walked once for each document, revision and
+/// selection.
+pub fn shaded_fields(s: &Session) -> Vec<ew_doc_layout::display::ShadedField> {
+    use ew_doc_layout::display::FieldShading;
+    let selection = match s.prefs.field_shading {
+        FieldShading::Never => return Vec::new(),
+        FieldShading::WhenSelected => Some(s.sel.ordered()),
+        FieldShading::Always => None,
+    };
+    let key = (s.document_id(), s.rev(), selection);
+    let mut kept = s
+        .shaded_fields
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((k, pieces)) = kept.as_ref()
+        && *k == key
+    {
+        return pieces.clone();
+    }
+    let pieces = walk_shaded_fields(s, key.2.as_ref());
+    *kept = Some((key, pieces.clone()));
+    pieces
+}
+
+/// The fields that meet `selection`, or every field of every story shown without one. A range field shades each paragraph it
+/// spans, so a table between its ends is shaded cell by cell. Stretches are merged per paragraph, so a field inside another is
+/// filled once.
+fn walk_shaded_fields(
+    s: &Session,
+    selection: Option<&(ew_doc::Pos, ew_doc::Pos)>,
+) -> Vec<ew_doc_layout::display::ShadedField> {
+    use ew_doc::Pos;
+    use ew_doc::para::{InlineObject, OBJ};
+    use ew_doc_layout::display::ShadedField;
+    let obj = OBJ.len_utf8();
+    // A field whose markers are at `start` and `end` meets the selection when they overlap, either end included.
+    let meets = |start: &Pos, end: &Pos| {
+        selection.is_none_or(|(a, b)| {
+            start <= b
+                && *a
+                    <= Pos {
+                        off: end.off + obj,
+                        ..end.clone()
+                    }
+        })
+    };
+    let (stories, simple_in) = match selection {
+        // A simple field meets the selection only in a paragraph the selection spans.
+        Some((a, b)) => (vec![a.story], Some(s.doc.paths_between(a, b))),
+        None => (s.doc.shown_stories(), None),
+    };
+    let mut pieces: Vec<ShadedField> = Vec::new();
+    for story in stories {
+        let paths = simple_in.clone().unwrap_or_else(|| s.doc.para_paths(story));
+        for path in paths {
+            let Some(para) = s.doc.para(story, &path) else {
+                continue;
+            };
+            for off in para.object_offsets() {
+                let at = Pos {
+                    story,
+                    path: path.clone(),
+                    off,
+                };
+                if matches!(para.object_at(off), Some(InlineObject::Field { .. }))
+                    && meets(&at, &at)
+                {
+                    pieces.push(ShadedField {
+                        story,
+                        path: path.clone(),
+                        from: off,
+                        to: off + obj,
+                    });
+                }
+            }
+        }
+        for range in s.doc.field_ranges(story) {
+            let (start, end) = (&range.start, &range.end);
+            if !meets(start, end) {
+                continue;
+            }
+            for path in s.doc.paths_between(start, end) {
+                let len = s.doc.para(story, &path).map_or(0, |p| p.text.len());
+                let from = if path == start.path { start.off } else { 0 };
+                let to = if path == end.path { end.off + obj } else { len };
+                pieces.push(ShadedField {
+                    story,
+                    path,
+                    from,
+                    to,
+                });
+            }
+        }
+    }
+    pieces.sort_by(|x, y| (x.story, &x.path, x.from).cmp(&(y.story, &y.path, y.from)));
+    let mut merged: Vec<ShadedField> = Vec::new();
+    for piece in pieces {
+        match merged.last_mut() {
+            Some(last)
+                if last.story == piece.story
+                    && last.path == piece.path
+                    && piece.from <= last.to =>
+            {
+                last.to = last.to.max(piece.to);
+            }
+            _ => merged.push(piece),
+        }
+    }
+    merged
 }
 
 #[cfg(test)]

@@ -162,11 +162,7 @@ pub(super) fn to_text(s: &mut Session, v: &Value) -> CmdResult {
                 let start = InlineObject::ControlStart {
                     control: Box::new(control),
                 };
-                p.insert_object(
-                    k * ew_doc::para::OBJ.len_utf8(),
-                    start,
-                    &Default::default(),
-                )?;
+                p.insert_object(k * ew_doc::para::OBJ.len_utf8(), start, &Default::default())?;
             }
         }
         Some(Block::Table(x)) => {
@@ -496,8 +492,7 @@ pub(super) fn from_text(s: &mut Session, v: &Value) -> CmdResult {
             }
         },
     };
-    let columns =
-        p::u64(v, "columns").map(|n| n.clamp(1, ew_doc::table::MAX_COLS as u64) as usize);
+    let columns = p::u64(v, "columns").map(|n| n.clamp(1, ew_doc::table::MAX_COLS as u64) as usize);
     let (a, b) = s.sel.ordered();
     // Checks the selection: only paragraphs, a table between them is refused.
     text_table_lines(s)?;

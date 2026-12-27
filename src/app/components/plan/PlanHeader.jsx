@@ -8,9 +8,9 @@ import {
 import { Input } from '@/components/ui/input';
 import { TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { withKey } from '../../keybinds.js';
-import { refocusEditor } from '../../actions.js';
+import { refocusEditor, threadLabel } from '../../actions.js';
 import { can } from '../../gates.mjs';
-import { canRedoPlan, canUndoPlan } from '../../plans.js';
+import { canRedoPlan, canUndoPlan, planLabel } from '../../plans.js';
 import { TABS } from '../../pool-plan.js';
 import { useStore } from '../../store.js';
 import { run } from '../../../tooling/registry.js';
@@ -36,12 +36,12 @@ export function PlanHeader({ plan, tab }) {
   const { filter, options } = useStore((s) => s.planUi);
   const threads = useStore((s) => s.settings?.threads) ?? [];
   const thread = threads.find((t) => t.url === plan.threadUrl);
-  const label = plan.title || thread?.title || plan.threadUrl;
+  const label = planLabel(plan);
   const docOpen = useStore((s) => can('doc.open', s));
   const act = (id, arg) => () => run(id, arg);
   return (
     <header className="flex h-9 shrink-0 items-center gap-1 border-b px-1 text-xs">
-      <span className="min-w-0 flex-1 truncate px-1 font-medium" title={thread ? `${label}\n${plan.threadUrl}` : plan.threadUrl}>{label}</span>
+      <span className="min-w-0 flex-1 truncate px-1 font-medium" title={thread ? `${label}\n${threadLabel(thread)}` : label}>{label}</span>
       <TabsList aria-label="Plan view">
         {TABS.map(([value, name, Icon]) => (
           <Tip key={value} title={withKey(name, `plan.${value}`)}>
@@ -102,6 +102,7 @@ export function PlanHeader({ plan, tab }) {
           <DropdownMenuItem onSelect={act('plan.baseline.set')}>Set baseline{plan.baselineAt ? ' again' : ''}</DropdownMenuItem>
           <DropdownMenuItem disabled={!plan.baselineAt} onSelect={act('plan.baseline.clear')}>Clear baseline</DropdownMenuItem>
           <DropdownMenuCheckboxItem checked={plan.autoSchedule} onCheckedChange={act('plan.autoSchedule')}>Auto-schedule</DropdownMenuCheckboxItem>
+          <DropdownMenuCheckboxItem checked={plan.showSelf} onCheckedChange={act('plan.showSelf')}>Show this plan as a card</DropdownMenuCheckboxItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={act('plan.rename')}>Rename plan...</DropdownMenuItem>
           <DropdownMenuSub>

@@ -238,6 +238,18 @@ export function PrintPage({ close }) {
     return () => { live = false; };
   }, [engine, version]);
 
+  // While the page shows, the session lays the document out as the print does, so the preview's pages and their count are the print's.
+  useEffect(() => {
+    if (!engine) return undefined;
+    const again = () => setVersion((v) => v + 1);
+    const off = engine.on?.('layout', again);
+    engine.exec('file.printPreview', { value: true }).then(again, () => {});
+    return () => {
+      off?.();
+      engine.exec('file.printPreview', { value: false }).catch(() => {});
+    };
+  }, [engine]);
+
   useEffect(() => {
     let live = true;
     api().printers().then((list) => {

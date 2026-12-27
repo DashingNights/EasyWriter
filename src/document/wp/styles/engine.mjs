@@ -44,6 +44,13 @@ export function runOfChr(c) {
   });
 }
 
+/** The engine's TextFrame → the DOM editor's frame (w:framePr's names), and back. */
+const frameOfEngine = (f) => (f ? { ...f, hRule: f.h == null ? 'auto' : f.hExact ? 'exact' : 'atLeast', lockAnchor: !!f.anchorLock, hExact: undefined, anchorLock: undefined } : undefined);
+const anchorIn = (a) => (a === 'margin' || a === 'page' ? a : 'text');
+const engineFrame = (f) => ({ w: f.w ?? null, h: f.hRule === 'auto' ? null : f.h ?? null, hExact: f.hRule === 'exact', x: f.x ?? 0, y: f.y ?? 0,
+  xAlign: f.xAlign ?? null, yAlign: f.yAlign ?? null, hAnchor: anchorIn(f.hAnchor), vAnchor: anchorIn(f.vAnchor), wrap: f.wrap ?? 'around',
+  hSpace: f.hSpace ?? 0, vSpace: f.vSpace ?? 0, ...(f.lockAnchor && { anchorLock: true }) });
+
 /** The engine's ParaProps (its own, unset keys absent or null) → the DOM editor's para object (v2 names). */
 export function paraOfProps(p) {
   if (!p) return {};
@@ -60,16 +67,21 @@ export function paraOfProps(p) {
     indent: Object.keys(indent).length ? indent : undefined, spacing: Object.keys(spacing).length ? spacing : undefined,
     shading: p.shading ? { val: 'clear', color: 'auto', fill: hexOf(p.shading) } : undefined, borders: borders && Object.keys(borders).length ? borders : undefined,
     tabs: p.tabs?.length ? p.tabs.map((t) => clean({ pos: t.pos, align: t.align, leader: t.leader })) : undefined,
-    suppressAutoHyphens: p.suppressHyphens, suppressLineNumbers: p.suppressLineNumbers,
+    suppressAutoHyphens: p.suppressHyphens, suppressLineNumbers: p.suppressLineNumbers, frame: frameOfEngine(p.frame),
   });
 }
+
+/** The run object of a styles.get entry {chr, shown?}: a theme font or colour in `chr` ({theme: 'minor'}, {Theme: ...}) as the font
+ * name or colour the engine shows for it (`shown`). patchOf sends only what changed, so an unchanged one keeps its theme link. */
+const runOfEntry = (st) => runOfChr({ ...st?.chr, ...st?.shown });
 
 /** One style of styles.get's sheet → the DOM editor's style entry. */
 export function styleOfEngine(st) {
   const linked = st.type === 'linked';
+  const run = runOfEntry(st);
   return clean({
     type: linked ? 'paragraph' : st.type, name: st.name, aliases: st.aliases ?? undefined, basedOn: st.basedOn ?? undefined, next: st.next ?? undefined,
-    link: st.linked ?? undefined, run: Object.keys(runOfChr(st.chr)).length ? runOfChr(st.chr) : undefined,
+    link: st.linked ?? undefined, run: Object.keys(run).length ? run : undefined,
     para: Object.keys(paraOfProps(st.para)).length ? paraOfProps(st.para) : undefined,
     qFormat: st.quick || undefined, semiHidden: st.hidden || undefined, unhideWhenUsed: (st.hidden && st.unhideWhenUsed !== false) || undefined,
     uiPriority: st.priority ?? undefined, locked: st.locked || undefined, builtIn: st.builtIn || undefined,
@@ -80,7 +92,7 @@ export function styleOfEngine(st) {
 export function stylesOfSheet(sheet) {
   if (!sheet?.styles) return null;
   return {
-    defaults: { run: runOfChr(sheet.defaults?.chr), para: paraOfProps(sheet.defaults?.para) },
+    defaults: { run: runOfEntry(sheet.defaults), para: paraOfProps(sheet.defaults?.para) },
     list: Object.fromEntries(sheet.styles.map((st) => [st.id, styleOfEngine(st)])),
   };
 }
@@ -119,6 +131,7 @@ export function ppOfPara(para) {
   const out = paraPropsOf(p);
   if (p.shading?.fill && p.shading.fill !== 'auto') out.shading = engineHex(p.shading.fill);
   if (p.tabs?.length) out.tabs = p.tabs.map((t) => defined({ pos: t.pos, align: t.align ?? 'left', leader: t.leader ?? 'none' }));
+  if (p.frame) out.frame = engineFrame(p.frame);
   if (p.borders) {
     const side = (b) => (b && b.style && b.style !== 'none' && b.style !== 'nil'
       ? defined({ style: b.style, width: b.width ?? 0.5, space: b.space ?? 0, color: engineHex(b.color) }) : null);
@@ -140,8 +153,9 @@ export function defineOf(id, s, { create = false } = {}) {
   });
 }
 
-/** Engine props `a` → `b` as styles.define's patch: each property that changed, and null for each one `b` took off. */
-function patchOf(a, b) {
+/** Engine props `a` → `b` as a patch for styles.define or styles.setDefaults: each property that changed, and null for each one `b`
+ * took off (styles.setDefaults leaves that one as it is). */
+export function patchOf(a, b) {
   const out = {};
   for (const k of Object.keys(a)) if (!(k in b)) out[k] = null;
   for (const [k, v] of Object.entries(b)) if (JSON.stringify(a[k]) !== JSON.stringify(v)) out[k] = v;
@@ -206,6 +220,12 @@ export async function engineStyleProps(ctx) {
 
 /** The DOM form of a canvas draft's styles for a pane that renders synchronously: styles.get through ctx.read (null until the
  * engine answers, then the pane draws again). */
-export const readStyles = (ctx) => stylesOfSheet(ctx.read?.('styles.get', {}));
+const sheets = new WeakMap(); // a sheet the engine answered → its DOM form, so what a reader keeps per styles object stays
+export const readStyles = (ctx) => {
+  const sheet = ctx.read?.('styles.get', {});
+  if (!sheet) return null;
+  if (!sheets.has(sheet)) sheets.set(sheet, stylesOfSheet(sheet));
+  return sheets.get(sheet);
+};
 /** The canvas draft's theme in the DOM form, through ctx.read. */
 export const readTheme = (ctx) => themeOfSettings(ctx.read?.('document.settings', {}));

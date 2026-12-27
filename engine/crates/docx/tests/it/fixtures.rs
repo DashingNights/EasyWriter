@@ -8,9 +8,12 @@ use ew_doc::shape::{Geometry, LineEnd, Preset, PresetName, Shape, top_paint};
 
 /// A shape's outline colour: the main colour of its topmost outline paint.
 fn stroke_of(shape: &Shape) -> Option<Rgb> {
-    top_paint(&shape.stroke.paints).map(Fill::main_color)
+    top_paint(&shape.stroke.paints).map(|f| f.main_color().resolved(ThemeScope::OFFICE))
 }
-use ew_doc::props::{Align, Border, BorderStyle, Rgb, TextColor, Underline, VMerge};
+use ew_doc::props::{
+    Align, Border, BorderStyle, CharProps, Color, FontScript, Ink, Rgb, TextColor, ThemeScope,
+    Underline, VMerge,
+};
 use ew_doc::{Block, Document, InlineObject, Paragraph, RevisionKind};
 
 const W_NS: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:wpg="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office""#;
@@ -494,7 +497,10 @@ fn symbol_font_text_reads_as_unicode_and_round_trips_unchanged() {
     // Stored as Word stores it…
     assert_eq!(p[0].plain_text(), "Done \u{F0FC}J\u{F061}\u{F061}");
     // …read (copied, exported as text) as the symbols shown.
-    assert_eq!(p[0].shown_text(), "Done \u{2713}\u{263A}\u{3B1}\u{2714}");
+    assert_eq!(
+        p[0].shown_text(ThemeScope::OFFICE),
+        "Done \u{2713}\u{263A}\u{3B1}\u{2714}"
+    );
     assert_eq!(
         d.shown_text(ew_doc::StoryRef::Body),
         "Done \u{2713}\u{263A}\u{3B1}\u{2714}"
@@ -503,7 +509,10 @@ fn symbol_font_text_reads_as_unicode_and_round_trips_unchanged() {
     let again = ew_docx::read(&ew_docx::write(&d).unwrap()).unwrap();
     let q = paras(&again);
     assert_eq!(q[0].plain_text(), p[0].plain_text());
-    assert_eq!(q[0].shown_text(), p[0].shown_text());
+    assert_eq!(
+        q[0].shown_text(ThemeScope::OFFICE),
+        p[0].shown_text(ThemeScope::OFFICE)
+    );
 }
 
 /// The `w:sym` elements of a document's main part, as written.
@@ -522,11 +531,9 @@ fn a_sym_character_keeps_its_symbol_font_when_the_text_font_changes() {
     let body = r#"<w:p><w:r><w:t>a</w:t></w:r><w:r><w:sym w:font="Wingdings" w:char="F0FC"/></w:r><w:r><w:t>b</w:t></w:r></w:p>"#;
     let mut d = ew_docx::read(&docx(body, &[], &[])).unwrap();
     let len = paras(&d)[0].text.len();
-    d.format_range(
-        &ew_doc::Pos::body(0, 0),
-        &ew_doc::Pos::body(0, len),
-        &|c| c.font = Some("Times New Roman".into()),
-    )
+    d.format_range(&ew_doc::Pos::body(0, 0), &ew_doc::Pos::body(0, len), &|c| {
+        c.font = Some("Times New Roman".into())
+    })
     .unwrap();
     let p = paras(&d)[0];
     assert_eq!(
@@ -535,11 +542,12 @@ fn a_sym_character_keeps_its_symbol_font_when_the_text_font_changes() {
         "the stored character is unchanged"
     );
     assert_eq!(
-        p.props_of_char(1).font.as_deref(),
+        p.props_of_char(1)
+            .face(FontScript::Latin, ThemeScope::OFFICE),
         Some("Times New Roman"),
         "the run font did change"
     );
-    assert_eq!(p.shown_text(), "a\u{2713}b");
+    assert_eq!(p.shown_text(ThemeScope::OFFICE), "a\u{2713}b");
     assert_eq!(d.shown_text(ew_doc::StoryRef::Body), "a\u{2713}b");
     // Written back as a `w:sym` in its symbol font, so Word shows the symbol too.
     let bytes = ew_docx::write(&d).unwrap();
@@ -550,8 +558,12 @@ fn a_sym_character_keeps_its_symbol_font_when_the_text_font_changes() {
     let again = ew_docx::read(&bytes).unwrap();
     let q = paras(&again)[0];
     assert_eq!(q.plain_text(), "a\u{F0FC}b");
-    assert_eq!(q.shown_text(), "a\u{2713}b");
-    assert_eq!(q.props_of_char(1).font.as_deref(), Some("Times New Roman"));
+    assert_eq!(q.shown_text(ThemeScope::OFFICE), "a\u{2713}b");
+    assert_eq!(
+        q.props_of_char(1)
+            .face(FontScript::Latin, ThemeScope::OFFICE),
+        Some("Times New Roman")
+    );
 }
 
 #[test]
@@ -567,7 +579,10 @@ fn a_sym_character_round_trips_as_w_sym() {
         ]
     );
     let again = ew_docx::read(&bytes).unwrap();
-    assert_eq!(paras(&again)[0].shown_text(), "Done \u{2713}\u{3B1}");
+    assert_eq!(
+        paras(&again)[0].shown_text(ThemeScope::OFFICE),
+        "Done \u{2713}\u{3B1}"
+    );
     assert_eq!(
         sym_elements(&ew_docx::write(&again).unwrap()),
         sym_elements(&bytes)
@@ -589,11 +604,9 @@ fn hostile_sym_fonts_never_panic() {
         let mut d = Document::from_text("a\u{F0FC}\u{1}\u{1F600}b");
         let len = paras(&d)[0].text.len();
         let f = font.to_string();
-        d.format_range(
-            &ew_doc::Pos::body(0, 0),
-            &ew_doc::Pos::body(0, len),
-            &|c| c.sym_font = Some(f.clone()),
-        )
+        d.format_range(&ew_doc::Pos::body(0, 0), &ew_doc::Pos::body(0, len), &|c| {
+            c.sym_font = Some(f.clone())
+        })
         .unwrap();
         let _ = d.shown_text(ew_doc::StoryRef::Body);
         let bytes = ew_docx::write(&d).unwrap();
@@ -605,11 +618,9 @@ fn hostile_sym_fonts_never_panic() {
 fn only_printable_characters_are_written_as_w_sym() {
     // `w:sym` holds a character code from U+0020 (the reader drops lower ones), like `w:t`.
     let mut d = Document::from_text("a\u{7}");
-    d.format_range(
-        &ew_doc::Pos::body(0, 0),
-        &ew_doc::Pos::body(0, 2),
-        &|c| c.sym_font = Some("Wingdings".into()),
-    )
+    d.format_range(&ew_doc::Pos::body(0, 0), &ew_doc::Pos::body(0, 2), &|c| {
+        c.sym_font = Some("Wingdings".into())
+    })
     .unwrap();
     assert_eq!(
         sym_elements(&ew_docx::write(&d).unwrap()),
@@ -629,7 +640,7 @@ fn pcl6_symbol_roundtrip() {
             p.props_of_char(0).sym_font.as_deref(),
             Some("Symbol (PCL6)")
         );
-        assert_eq!(p.shown_text(), "≥");
+        assert_eq!(p.shown_text(ThemeScope::OFFICE), "≥");
     }
 }
 
@@ -789,7 +800,10 @@ fn assert_imported_styles(d: &Document) {
     assert_eq!(h.name, "Heading 1");
     assert_eq!(h.based_on.as_deref(), Some("Normal"));
     assert!(h.builtin && h.quick);
-    assert_eq!(h.chr.font.as_deref(), Some("Major Face"));
+    assert_eq!(
+        h.chr.face(FontScript::Latin, d.settings.theme_scope()),
+        Some("Major Face")
+    );
     assert!(d.styles.get("Normal").is_some());
     assert_eq!(
         d.styles.get("Fancy").unwrap().based_on,
@@ -797,7 +811,12 @@ fn assert_imported_styles(d: &Document) {
         "self-reference dropped"
     );
     assert!(!d.styles.get("Fancy").unwrap().builtin);
-    assert_eq!(d.styles.default_chr.font.as_deref(), Some("Minor Face"));
+    assert_eq!(
+        d.styles
+            .default_chr
+            .face(FontScript::Latin, d.settings.theme_scope()),
+        Some("Minor Face")
+    );
     assert_eq!(d.styles.default_chr.size, Some(11.0));
     let g = d.styles.get("Grid").unwrap().table.as_ref().unwrap();
     assert_eq!(g.header_fill, Some(ew_doc::Rgb(0x44, 0x72, 0xc4)));
@@ -814,7 +833,10 @@ fn assert_imported_numbering_and_settings(d: &Document) {
         (3, "%1)", 36.0, 18.0, Align::Right)
     );
     let lv1 = d.numbering.level(2, 1).unwrap();
-    assert_eq!(lv1.chr.font.as_deref(), Some("Courier New"));
+    assert_eq!(
+        lv1.chr.face(FontScript::Latin, ThemeScope::OFFICE),
+        Some("Courier New")
+    );
     assert_eq!(lv1.suffix, ew_doc::numbering::LevelSuffix::Space);
     assert_eq!(d.numbering.num(2).unwrap().start_overrides, vec![(0, 5)]);
     // Settings.
@@ -828,11 +850,7 @@ fn assert_imported_numbering_and_settings(d: &Document) {
     let fp = d.settings.footnote_pr;
     assert_eq!(
         (fp.pos, fp.num_start, fp.num_restart),
-        (
-            None,
-            Some(1),
-            Some(ew_doc::section::NoteRestart::EachPage)
-        )
+        (None, Some(1), Some(ew_doc::section::NoteRestart::EachPage))
     );
 }
 
@@ -844,7 +862,11 @@ fn assert_imported_body_and_metadata(d: &Document) {
         p[0].props.numbering,
         Some(ew_doc::props::NumRef { num: 2, level: 1 })
     );
-    assert_eq!(p[0].props_of_char(4).font.as_deref(), Some("Major Face"));
+    assert_eq!(
+        p[0].props_of_char(4)
+            .face(FontScript::Latin, d.settings.theme_scope()),
+        Some("Major Face")
+    );
     match &p[0].objects[..] {
         [
             InlineObject::CommentStart { id: 5 },
@@ -1045,10 +1067,7 @@ fn note_marks_reference_their_own_note() {
     let d = ew_docx::read(&bytes).unwrap();
     let p = paras(&d)[0];
     assert_eq!(
-        p.text
-            .chars()
-            .filter(|c| *c == ew_doc::para::OBJ)
-            .count(),
+        p.text.chars().filter(|c| *c == ew_doc::para::OBJ).count(),
         4,
         "{:?}",
         p.objects
@@ -1421,6 +1440,330 @@ fn a_chart_part_is_built_once_and_only_through_a_chart_relationship() {
     );
 }
 
+/// The chart part the old writer wrote for its own chart model (`ew_docx::chart_xml` of the sample column chart, captured
+/// before that writer went).
+const OLD_WRITER_PART: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><c:roundedCorners val="0"/><c:chart><c:autoTitleDeleted val="1"/><c:plotArea><c:layout/><c:barChart><c:barDir val="col"/><c:grouping val="clustered"/><c:varyColors val="0"/><c:ser><c:idx val="0"/><c:order val="0"/><c:tx><c:v>Series 1</c:v></c:tx><c:invertIfNegative val="0"/><c:cat><c:strLit><c:ptCount val="4"/><c:pt idx="0"><c:v>Q1</c:v></c:pt><c:pt idx="1"><c:v>Q2</c:v></c:pt><c:pt idx="2"><c:v>Q3</c:v></c:pt><c:pt idx="3"><c:v>Q4</c:v></c:pt></c:strLit></c:cat><c:val><c:numLit><c:formatCode>General</c:formatCode><c:ptCount val="4"/><c:pt idx="0"><c:v>3.2</c:v></c:pt><c:pt idx="1"><c:v>4.1</c:v></c:pt><c:pt idx="2"><c:v>3.6</c:v></c:pt><c:pt idx="3"><c:v>5</c:v></c:pt></c:numLit></c:val></c:ser><c:ser><c:idx val="1"/><c:order val="1"/><c:tx><c:v>Series 2</c:v></c:tx><c:invertIfNegative val="0"/><c:cat><c:strLit><c:ptCount val="4"/><c:pt idx="0"><c:v>Q1</c:v></c:pt><c:pt idx="1"><c:v>Q2</c:v></c:pt><c:pt idx="2"><c:v>Q3</c:v></c:pt><c:pt idx="3"><c:v>Q4</c:v></c:pt></c:strLit></c:cat><c:val><c:numLit><c:formatCode>General</c:formatCode><c:ptCount val="4"/><c:pt idx="0"><c:v>2</c:v></c:pt><c:pt idx="1"><c:v>2.7</c:v></c:pt><c:pt idx="2"><c:v>3.9</c:v></c:pt><c:pt idx="3"><c:v>3.3</c:v></c:pt></c:numLit></c:val></c:ser><c:ser><c:idx val="2"/><c:order val="2"/><c:tx><c:v>Series 3</c:v></c:tx><c:invertIfNegative val="0"/><c:cat><c:strLit><c:ptCount val="4"/><c:pt idx="0"><c:v>Q1</c:v></c:pt><c:pt idx="1"><c:v>Q2</c:v></c:pt><c:pt idx="2"><c:v>Q3</c:v></c:pt><c:pt idx="3"><c:v>Q4</c:v></c:pt></c:strLit></c:cat><c:val><c:numLit><c:formatCode>General</c:formatCode><c:ptCount val="4"/><c:pt idx="0"><c:v>1.5</c:v></c:pt><c:pt idx="1"><c:v>2.2</c:v></c:pt><c:pt idx="2"><c:v>2.4</c:v></c:pt><c:pt idx="3"><c:v>3.8</c:v></c:pt></c:numLit></c:val></c:ser><c:gapWidth val="150"/><c:axId val="500000001"/><c:axId val="500000002"/></c:barChart><c:catAx><c:axId val="500000001"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:crossAx val="500000002"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx><c:valAx><c:axId val="500000002"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:majorGridlines/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:spPr><a:ln><a:noFill/></a:ln></c:spPr><c:crossAx val="500000001"/><c:crosses val="autoZero"/><c:crossBetween val="between"/></c:valAx></c:plotArea><c:legend><c:legendPos val="b"/><c:overlay val="0"/></c:legend><c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart><c:spPr><a:solidFill><a:schemeClr val="bg1"/></a:solidFill><a:ln><a:noFill/></a:ln></c:spPr></c:chartSpace>"#;
+
+/// Every chart read from a .docx is a Word chart: kept with its source, drawn from its items and written back, the part the old
+/// writer wrote for its own chart model included.
+#[test]
+fn a_chart_read_from_a_docx_is_a_word_chart_with_its_source() {
+    let plain = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:barChart><c:ser><c:val><c:numLit><c:ptCount val="2"/><c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="1"><c:v>2</c:v></c:pt></c:numLit></c:val></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>"#;
+    let drawing = r#"<w:p><w:r><w:drawing><wp:inline><wp:extent cx="2743200" cy="1828800"/><wp:docPr id="5" name="G"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="rIdChart"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#;
+    for (what, part) in [
+        ("the old writer's part", OLD_WRITER_PART),
+        ("a Word part", plain),
+    ] {
+        let bytes = docx(
+            drawing,
+            &[("rIdChart", "chart", "charts/chart1.xml")],
+            &[("word/charts/chart1.xml", part)],
+        );
+        let d = ew_docx::read(&bytes).unwrap();
+        let Some(InlineObject::Graphic { graphic, .. }) = paras(&d)[0].objects.first() else {
+            panic!("{what}: a graphic");
+        };
+        assert!(graphic.chart.is_none(), "{what}: a Word chart");
+        assert!(graphic.source.is_some(), "{what}: kept with its source");
+        assert!(!graphic.items.is_empty(), "{what}: drawn from its items");
+        let written = ew_docx::write(&d).unwrap();
+        assert!(
+            written.windows(22).any(|w| w == b"word/charts/chart1.xml"),
+            "{what}: its part is written back"
+        );
+    }
+}
+
+fn chart_draws(bytes: &[u8]) -> Vec<Vec<ew_doc::graphic::GraphicItem>> {
+    graphics(&ew_docx::read(bytes).unwrap())
+        .into_iter()
+        .map(|o| match o {
+            InlineObject::Graphic { graphic, .. } => graphic.items.clone(),
+            o => panic!("{o:?}"),
+        })
+        .collect()
+}
+
+fn chart_paragraph(rel: &str) -> String {
+    format!(
+        r#"<w:p><w:r><w:drawing><wp:inline><wp:extent cx="2743200" cy="1828800"/><wp:docPr id="5" name="G"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="{rel}"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#
+    )
+}
+
+/// The colours of the paths a chart fills: its columns, a series after the other.
+fn path_fills(items: &[ew_doc::graphic::GraphicItem]) -> Vec<Rgb> {
+    items
+        .iter()
+        .filter_map(|it| match it {
+            ew_doc::graphic::GraphicItem::Path { fill, .. } => *fill,
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_chart_s_theme_override_colours_that_chart_alone() {
+    // One series names accent1 and one has no colour, so it takes accent2, which the override does not give.
+    let chart = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:chart><c:plotArea><c:barChart><c:ser><c:spPr><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></c:spPr><c:val><c:numLit><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val></c:ser><c:ser><c:val><c:numLit><c:pt idx="0"><c:v>2</c:v></c:pt></c:numLit></c:val></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>"#;
+    let own = rels(&[("rId1", "themeOverride", "../theme/themeOverride1.xml")]);
+    let scheme =
+        r#"<a:clrScheme name="Own"><a:accent1><a:srgbClr val="FF0000"/></a:accent1></a:clrScheme>"#;
+    let fills = |override_part: Option<&str>| {
+        let mut parts = vec![
+            ("word/charts/chart1.xml", chart),
+            ("word/charts/_rels/chart1.xml.rels", own.as_str()),
+            ("word/charts/chart2.xml", chart),
+        ];
+        parts.extend(override_part.map(|xml| ("word/theme/themeOverride1.xml", xml)));
+        let bytes = docx(
+            &(chart_paragraph("rId1") + &chart_paragraph("rId2")),
+            &[
+                ("rId1", "chart", "charts/chart1.xml"),
+                ("rId2", "chart", "charts/chart2.xml"),
+            ],
+            &parts,
+        );
+        let charts: Vec<Vec<Rgb>> = chart_draws(&bytes).iter().map(|c| path_fills(c)).collect();
+        charts
+    };
+    let [accent1, accent2] = [ew_doc::THEME_COLORS[4], ew_doc::THEME_COLORS[5]];
+    let in_theme = vec![accent1, accent2];
+    let part = |holds: &str| {
+        format!(
+            r#"<a:themeOverride xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">{holds}</a:themeOverride>"#
+        )
+    };
+    assert_eq!(
+        fills(Some(&part(scheme))),
+        [vec![Rgb(0xff, 0, 0), accent2], in_theme.clone()]
+    );
+    for (why, xml) in [
+        ("no part", None),
+        ("an unreadable part", Some("not xml".to_string())),
+        ("no colour scheme", Some(part("<a:fontScheme/>"))),
+    ] {
+        assert_eq!(
+            fills(xml.as_deref()),
+            [in_theme.clone(), in_theme.clone()],
+            "{why}"
+        );
+    }
+}
+
+/// `package` as a strict Office file: every XML part with the strict namespaces and each pair of `shares` replaced.
+fn strict_twin(package: &[u8], shares: &[(&str, &str)]) -> Vec<u8> {
+    let parts: Vec<(String, Vec<u8>)> = unzip(package)
+        .into_iter()
+        .map(|(name, bytes)| {
+            if !(name.ends_with(".xml") || name.ends_with(".rels")) {
+                return (name, bytes);
+            }
+            let xml = String::from_utf8(bytes)
+                .unwrap()
+                .replace(
+                    "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+                    "http://purl.oclc.org/ooxml/officeDocument/relationships",
+                )
+                .replace(
+                    "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
+                    "http://purl.oclc.org/ooxml/wordprocessingml/main",
+                );
+            // "drawingml/2006/chart" is "drawingml/chart" in the strict form, and so for its siblings.
+            let xml = [
+                "chart",
+                "diagram",
+                "main",
+                "picture",
+                "wordprocessingDrawing",
+            ]
+            .iter()
+            .fold(xml, |xml, n| {
+                xml.replace(
+                    &format!("http://schemas.openxmlformats.org/drawingml/2006/{n}"),
+                    &format!("http://purl.oclc.org/ooxml/drawingml/{n}"),
+                )
+            });
+            let xml = shares
+                .iter()
+                .fold(xml, |xml, (from, to)| xml.replace(from, to));
+            (name, xml.into_bytes())
+        })
+        .collect();
+    let parts: Vec<(&str, &[u8])> = parts.iter().map(|(n, b)| (n.as_str(), &b[..])).collect();
+    zip(&parts)
+}
+
+#[test]
+fn a_strict_chart_draws_its_twin_and_its_frame_is_saved_whole() {
+    let chart = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:chart><c:plotArea><c:barChart><c:barDir val="col"/><c:ser><c:tx><c:v>Sales</c:v></c:tx><c:spPr><a:solidFill><a:schemeClr val="accent3"><a:lumMod val="60000"/></a:schemeClr></a:solidFill></c:spPr><c:val><c:numLit><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val></c:ser><c:ser><c:val><c:numLit><c:pt idx="0"><c:v>2</c:v></c:pt></c:numLit></c:val></c:ser><c:gapWidth val="219"/><c:overlap val="-27"/></c:barChart></c:plotArea><c:legend/></c:chart></c:chartSpace>"#;
+    let twin = docx(
+        &chart_paragraph("rId1"),
+        &[("rId1", "chart", "charts/chart1.xml")],
+        &[("word/charts/chart1.xml", chart)],
+    );
+    let strict = strict_twin(
+        &twin,
+        &[
+            (r#"val="219""#, r#"val="219%""#),
+            (r#"val="-27""#, r#"val="-27%""#),
+            (r#"val="60000""#, r#"val="60%""#),
+        ],
+    );
+    let drawn = chart_draws(&strict);
+    assert!(!drawn[0].is_empty(), "the strict chart is drawn");
+    assert_eq!(drawn, chart_draws(&twin));
+    let saved = unzip(&ew_docx::write(&ew_docx::read(&strict).unwrap()).unwrap());
+    let body = text(&saved, "word/document.xml");
+    assert_eq!(attr_values(&body, "c:chart", "r:id").len(), 1, "{body}");
+    assert_eq!(
+        attr_values(&body, "a:graphicData", "uri"),
+        ["http://schemas.openxmlformats.org/drawingml/2006/chart"]
+    );
+}
+
+#[test]
+fn a_strict_smart_art_draws_its_twin_and_is_saved_with_its_parts() {
+    let body = r#"<w:p><w:r><w:drawing><wp:inline><wp:extent cx="2743200" cy="1828800"/><wp:docPr id="5" name="G"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/diagram"><dgm:relIds xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" r:dm="rIdData" r:lo="" r:qs="" r:cs=""/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#;
+    let data = r#"<dgm:dataModel xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><dgm:ptLst/><dgm:extLst><a:ext uri="http://schemas.microsoft.com/office/drawing/2008/diagram"><dsp:dataModelExt xmlns:dsp="http://schemas.microsoft.com/office/drawing/2008/diagram" relId="rIdDrawing"/></a:ext></dgm:extLst></dgm:dataModel>"#;
+    let drawing = r#"<dsp:drawing xmlns:dsp="http://schemas.microsoft.com/office/drawing/2008/diagram" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><dsp:spTree><dsp:sp><dsp:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="2743200" cy="1828800"/></a:xfrm><a:prstGeom prst="rect"/><a:solidFill><a:schemeClr val="accent1"><a:lumMod val="75000"/></a:schemeClr></a:solidFill></dsp:spPr><dsp:txBody><a:bodyPr/><a:p><a:r><a:rPr sz="2000"/><a:t>Ideas</a:t></a:r></a:p></dsp:txBody></dsp:sp></dsp:spTree></dsp:drawing>"#;
+    let twin = docx(
+        body,
+        &[
+            ("rIdData", "diagramData", "diagrams/data1.xml"),
+            ("rIdDrawing", "diagramDrawing", "diagrams/drawing1.xml"),
+        ],
+        &[
+            ("word/diagrams/data1.xml", data),
+            ("word/diagrams/drawing1.xml", drawing),
+        ],
+    );
+    let strict = strict_twin(&twin, &[(r#"val="75000""#, r#"val="75%""#)]);
+    let drawn = chart_draws(&twin);
+    assert!(!drawn[0].is_empty(), "the ordinary SmartArt is drawn");
+    assert_eq!(chart_draws(&strict), drawn);
+
+    let written = ew_docx::write(&ew_docx::read(&strict).unwrap()).unwrap();
+    let saved = unzip(&written);
+    let body = text(&saved, "word/document.xml");
+    assert_eq!(attr_values(&body, "dgm:relIds", "r:dm").len(), 1, "{body}");
+    for part in ["word/diagrams/data", "word/diagrams/drawing"] {
+        assert!(
+            saved.keys().any(|name| name.starts_with(part)),
+            "{part}: {:?}",
+            saved.keys()
+        );
+    }
+    assert_eq!(
+        attr_values(&body, "a:graphicData", "uri"),
+        ["http://schemas.openxmlformats.org/drawingml/2006/diagram"]
+    );
+    assert_eq!(chart_draws(&written), drawn, "the saved SmartArt is drawn");
+}
+
+#[test]
+fn a_strict_shape_looks_as_its_twin() {
+    let sppr = r#"<a:prstGeom prst="rect"/><a:gradFill><a:gsLst><a:gs pos="0"><a:schemeClr val="accent1"><a:lumMod val="75000"/><a:alpha val="40000"/></a:schemeClr></a:gs><a:gs pos="60000"><a:srgbClr val="336699"><a:shade val="50000"/></a:srgbClr></a:gs></a:gsLst><a:path path="circle"><a:fillToRect l="50000" t="50000" r="50000" b="50000"/></a:path></a:gradFill><a:ln w="12700"><a:solidFill><a:schemeClr val="accent2"><a:lumMod val="60000"/><a:alpha val="40000"/></a:schemeClr></a:solidFill><a:miter lim="800000"/></a:ln><a:effectLst><a:outerShdw blurRad="50800" dist="38100" dir="2700000"><a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr></a:outerShdw><a:reflection blurRad="6350" stA="50000" endPos="60000" dist="29997"/></a:effectLst>"#;
+    let body = anchored_wsp("Look", 889000, 355600, sppr, "", "<wps:cNvSpPr/>");
+    let twin = docx(&format!("<w:p>{body}</w:p>"), &[], &[]);
+    let strict = strict_twin(
+        &twin,
+        &[
+            (r#"val="75000""#, r#"val="75%""#),
+            (r#"val="60000""#, r#"val="60%""#),
+            (r#"val="50000""#, r#"val="50%""#),
+            (r#"val="40000""#, r#"val="40%""#),
+            (r#"pos="60000""#, r#"pos="60%""#),
+            (
+                r#"l="50000" t="50000" r="50000" b="50000""#,
+                r#"l="50%" t="50%" r="50%" b="50%""#,
+            ),
+            (r#"lim="800000""#, r#"lim="800%""#),
+            (r#"stA="50000""#, r#"stA="50%""#),
+            (r#"endPos="60000""#, r#"endPos="60%""#),
+        ],
+    );
+    let look = |package: &[u8]| {
+        let d = ew_docx::read(package).unwrap();
+        match &paras(&d)[0].objects[0] {
+            InlineObject::Shape { shape, .. } => Shape::clone(shape),
+            o => panic!("{o:?}"),
+        }
+    };
+    let ordinary = look(&twin);
+    assert!(
+        matches!(top_paint(&ordinary.fills), Some(Fill::Gradient(_))),
+        "a gradient: {ordinary:?}"
+    );
+    assert!(
+        ordinary.effects.shadow.is_some() && ordinary.effects.reflection.is_some(),
+        "a shadow and a reflection: {ordinary:?}"
+    );
+    assert_eq!(look(&strict), ordinary);
+}
+
+#[test]
+fn a_strict_picture_keeps_its_crop_and_transparency() {
+    let picture = r#"<w:r><w:drawing><wp:inline><wp:extent cx="1270000" cy="635000"/><wp:docPr id="1" name="P"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:blipFill><a:blip r:embed="rIdImg"><a:alphaModFix amt="40000"/><a:lum bright="20000" contrast="-10000"/></a:blip><a:srcRect l="10000" t="20000" r="30000" b="5000"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"#;
+    let filled = |mode: &str| {
+        let sppr = format!(
+            r#"<a:prstGeom prst="rect"/><a:blipFill><a:blip r:embed="rIdImg"><a:alphaModFix amt="40000"/></a:blip>{mode}</a:blipFill>"#
+        );
+        anchored_wsp("Filled", 889000, 355600, &sppr, "", "<wps:cNvSpPr/>")
+    };
+    let cropped = filled(
+        r#"<a:srcRect l="10000" t="20000" r="30000" b="5000"/><a:stretch><a:fillRect/></a:stretch>"#,
+    );
+    let tiled = filled(r#"<a:tile sx="50000" sy="50000"/>"#);
+    let doc = format!(
+        r#"<w:document {W_NS}><w:body><w:p>{picture}{cropped}{tiled}</w:p></w:body></w:document>"#
+    );
+    let r = rels(&[("rIdImg", "image", "media/pic.png")]);
+    let twin = zip(&[
+        ("_rels/.rels", ROOT_RELS.as_bytes()),
+        ("word/document.xml", doc.as_bytes()),
+        ("word/_rels/document.xml.rels", r.as_bytes()),
+        ("word/media/pic.png", b"\x89PNG\r\n\x1a\nshown"),
+    ]);
+    let strict = strict_twin(
+        &twin,
+        &[
+            (r#"amt="40000""#, r#"amt="40%""#),
+            (
+                r#"bright="20000" contrast="-10000""#,
+                r#"bright="20%" contrast="-10%""#,
+            ),
+            (
+                r#"l="10000" t="20000" r="30000" b="5000""#,
+                r#"l="10%" t="20%" r="30%" b="5%""#,
+            ),
+            (r#"sx="50000" sy="50000""#, r#"sx="50%" sy="50%""#),
+        ],
+    );
+    let read = |package: &[u8]| {
+        let d = ew_docx::read(package).unwrap();
+        let p = paras(&d);
+        let [
+            InlineObject::Image { crop, float, .. },
+            InlineObject::Shape { shape: cropped, .. },
+            InlineObject::Shape { shape: tiled, .. },
+        ] = &p[0].objects[..]
+        else {
+            panic!("a picture and two shapes: {:?}", p[0].objects)
+        };
+        let fills = [cropped, tiled].map(|s| top_paint(&s.fills).cloned());
+        (*crop, float.adjust().clone(), fills)
+    };
+    let ordinary = read(&twin);
+    let (crop, _, fills) = &ordinary;
+    assert_eq!(*crop, [0.1, 0.2, 0.3, 0.05]);
+    assert!(
+        fills.iter().all(|f| matches!(f, Some(Fill::Picture(_)))),
+        "two picture fills: {fills:?}"
+    );
+    assert_eq!(read(&strict), ordinary);
+}
+
 #[test]
 fn strict_namespace_and_bad_numbers() {
     let doc = r#"<w:document xmlns:w="http://purl.oclc.org/ooxml/wordprocessingml/main"><w:body>
@@ -1671,8 +2014,7 @@ fn strict_line_heights_with_a_unit_are_read_as_point_multiples() {
     );
     // Saves as the transitional 240ths form and reads back the same multiple.
     let again = ew_docx::read(&ew_docx::write(&d).unwrap()).unwrap();
-    let Some(ew_doc::props::LineSpacing::Multiple(m2)) = paras(&again)[0].props.line_spacing
-    else {
+    let Some(ew_doc::props::LineSpacing::Multiple(m2)) = paras(&again)[0].props.line_spacing else {
         panic!("multiple after a save")
     };
     assert!((m2 - m).abs() < 1e-5, "{m2} vs {m}");
@@ -1695,7 +2037,12 @@ fn char_border_reads_and_nil_resolves_off() {
     );
     let nil = p.props_of_char(1);
     assert_eq!(nil.border.map(|b| b.style), Some(BorderStyle::None));
-    assert_eq!(d.styles.resolve_char(None, nil).border, None);
+    assert_eq!(
+        d.styles
+            .resolve_char(d.settings.theme_scope(), None, nil)
+            .border,
+        None
+    );
 }
 
 #[test]
@@ -1821,8 +2168,11 @@ fn style_rfonts_without_ascii_inherits_doc_defaults_font() {
     assert_eq!(d.styles.get("Normal").unwrap().chr.font, None);
     let ps = paras(&d);
     let rc = |p: &Paragraph| {
-        d.styles
-            .resolve_char(p.props.style.as_deref(), &p.runs[0].props)
+        d.styles.resolve_char(
+            d.settings.theme_scope(),
+            p.props.style.as_deref(),
+            &p.runs[0].props,
+        )
     };
     assert_eq!(rc(ps[0]).font, "Calibri");
     assert_eq!(
@@ -1849,16 +2199,20 @@ fn hinted_east_asian_or_cs_font_does_not_replace_the_latin_font() {
     ))
     .unwrap();
     let p = paras(&d)[0];
-    let ea = d
-        .styles
-        .resolve_char(p.props.style.as_deref(), &p.runs[0].props);
+    let ea = d.styles.resolve_char(
+        ThemeScope::OFFICE,
+        p.props.style.as_deref(),
+        &p.runs[0].props,
+    );
     assert_eq!(
         (ea.font.as_str(), ea.font_ea.as_deref()),
         ("Times New Roman", Some("宋体"))
     );
-    let cs = d
-        .styles
-        .resolve_char(p.props.style.as_deref(), &p.runs[1].props);
+    let cs = d.styles.resolve_char(
+        ThemeScope::OFFICE,
+        p.props.style.as_deref(),
+        &p.runs[1].props,
+    );
     assert_eq!(
         (cs.font.as_str(), cs.font_cs.as_str()),
         ("Times New Roman", "Arial")
@@ -2042,7 +2396,10 @@ fn vml_textpath_in_body_is_shown() {
     assert_eq!((*w, *h), (300.0, 60.0));
     let p = d.parts.get(id).unwrap().blocks[0].as_para().unwrap();
     assert_eq!(p.text, "Sale");
-    assert_eq!(p.runs[0].props.font.as_deref(), Some("Impact"));
+    assert_eq!(
+        p.runs[0].props.face(FontScript::Latin, ThemeScope::OFFICE),
+        Some("Impact")
+    );
     assert_eq!(
         p.runs[0].props.color,
         Some(TextColor::Rgb(Rgb(0x33, 0x66, 0x99)))
@@ -2676,6 +3033,224 @@ fn resized_office_2016_chart_resizes_its_fallback_too() {
     );
 }
 
+const HYPERLINK: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
+
+/// The `<Relationship ...>` element of id `id` in a relationships part, up to its end.
+fn rel_element<'a>(rels: &'a str, id: &str) -> &'a str {
+    rels.split("<Relationship ")
+        .find(|r| r.contains(&format!("Id=\"{id}\"")))
+        .and_then(|r| r.split('>').next())
+        .unwrap_or_else(|| panic!("no {id} in {rels}"))
+}
+
+/// [`chartex_docx`] as Word binds it, with both of the chart's frames linking to the place `#Intro`.
+fn linked_chartex_docx() -> Vec<u8> {
+    let plain = r#"<wp:docPr id="1" name="Chart 1"/>"#;
+    let mut files = unzip(&chartex_docx(
+        "cx1",
+        "http://schemas.microsoft.com/office/drawing/2015/9/8/chartex",
+    ));
+    let body = text(&files, "word/document.xml");
+    assert_eq!(body.matches(plain).count(), 2, "both frames: {body}");
+    let body = body.replace(
+        plain,
+        r#"<wp:docPr id="1" name="Chart 1"><a:hlinkClick r:id="rIdLink"/></wp:docPr>"#,
+    );
+    let rels = text(&files, "word/_rels/document.xml.rels").replace(
+        "</Relationships>",
+        &format!(
+            r##"<Relationship Id="rIdLink" Type="{HYPERLINK}" Target="#Intro"/></Relationships>"##
+        ),
+    );
+    files.insert("word/document.xml".into(), body.into_bytes());
+    files.insert("word/_rels/document.xml.rels".into(), rels.into_bytes());
+    let entries: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+        .collect();
+    zip(&entries)
+}
+
+#[test]
+fn an_office_2016_chart_that_links_to_a_place_stays_a_chart_and_keeps_its_link_through_an_edit_and_saves()
+ {
+    let mut d = ew_docx::read(&linked_chartex_docx()).expect("the package reads");
+    let g = graphics(&d);
+    assert_eq!(g.len(), 1, "the chart is a graphic, not its picture: {g:?}");
+    let [InlineObject::Graphic { float, graphic, .. }] = g.as_slice() else {
+        panic!("one chart: {g:?}")
+    };
+    assert_eq!(
+        float.hyperlink.as_deref(),
+        Some("#Intro"),
+        "the frame's link is read"
+    );
+    let source = graphic.source.as_deref().expect("the chart is kept whole");
+    assert!(
+        source.refs.contains(&ew_doc::graphic::EmbeddedRef {
+            id: "rIdLink".into(),
+            kind: HYPERLINK.into(),
+            target: "#Intro".into(),
+            external: false,
+        }),
+        "the kept markup's link to the place: {:?}",
+        source.refs
+    );
+    if let Some(Block::Para(p)) = d.body.first_mut().map(std::sync::Arc::make_mut)
+        && let Some(InlineObject::Graphic { w, h, .. }) = p.objects.first_mut()
+    {
+        (*w, *h) = (288.0, 144.0);
+    }
+    for pass in 0..2 {
+        let files = unzip(&ew_docx::write(&d).expect("the document writes"));
+        let body = text(&files, "word/document.xml");
+        assert_eq!(
+            attr_values(&body, "cx:chart", "r:id").len(),
+            1,
+            "pass {pass}: the chart is written: {body}"
+        );
+        assert_eq!(
+            attr_values(&body, "wp:extent", "cx"),
+            ["3657600", "3657600"],
+            "pass {pass}: both frames have the new size: {body}"
+        );
+        let links = attr_values(&body, "a:hlinkClick", "r:id");
+        assert!(
+            links.len() == 2 && links[0] == links[1],
+            "pass {pass}: both frames name one link: {body}"
+        );
+        let rels = text(&files, "word/_rels/document.xml.rels");
+        assert_eq!(
+            rel(&rels, &links[0]),
+            (HYPERLINK.to_string(), "#Intro".to_string()),
+            "pass {pass}: the link is to the place"
+        );
+        assert!(
+            !rel_element(&rels, &links[0]).contains("TargetMode"),
+            "pass {pass}: a place is internal: {rels}"
+        );
+        let entries: Vec<(&str, &[u8])> = files
+            .iter()
+            .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+            .collect();
+        d = ew_docx::read(&zip(&entries)).expect("the written package reads");
+    }
+}
+
+/// A paragraph of two inline pictures in the form of [`chartex_docx`]'s fallback, the first linking to the place
+/// `#Intro` and the second to an address.
+fn linked_pictures_docx() -> Vec<u8> {
+    let picture = |id: u32, link: &str| {
+        format!(
+            r#"<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="2743200" cy="1371600"/><wp:docPr id="{id}" name="Picture {id}"><a:hlinkClick r:id="{link}"/></wp:docPr><wp:cNvGraphicFramePr/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="{id}" name="Picture {id}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdPic"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="2743200" cy="1371600"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"#
+        )
+    };
+    docx(
+        &format!(
+            "<w:p>{}{}</w:p>",
+            picture(1, "rIdHere"),
+            picture(2, "rIdWeb")
+        ),
+        &[
+            ("rIdPic", "image", "media/image1.png"),
+            ("rIdHere", "hyperlink", "#Intro"),
+            ("rIdWeb", "hyperlink", "https://example.com/a"),
+        ],
+        &[("word/media/image1.png", "picture bytes")],
+    )
+}
+
+#[test]
+fn a_picture_keeps_its_link_to_a_place_and_to_an_address_through_an_edit_and_saves() {
+    let mut d = ew_docx::read(&linked_pictures_docx()).expect("the package reads");
+    let links: Vec<Option<&str>> = paras(&d)[0]
+        .objects
+        .iter()
+        .map(|o| match o {
+            InlineObject::Image { float, .. } => float.hyperlink.as_deref(),
+            _ => panic!("a picture: {o:?}"),
+        })
+        .collect();
+    assert_eq!(
+        links,
+        [Some("#Intro"), Some("https://example.com/a")],
+        "each frame's link is read"
+    );
+    if let Some(Block::Para(p)) = d.body.first_mut().map(std::sync::Arc::make_mut)
+        && let Some(InlineObject::Image { w, h, .. }) = p.objects.first_mut()
+    {
+        (*w, *h) = (288.0, 144.0);
+    }
+    for pass in 0..2 {
+        let files = unzip(&ew_docx::write(&d).expect("the document writes"));
+        let body = text(&files, "word/document.xml");
+        let ids = attr_values(&body, "a:hlinkClick", "r:id");
+        let [here, web] = ids.as_slice() else {
+            panic!("pass {pass}: two links: {body}")
+        };
+        let rels = text(&files, "word/_rels/document.xml.rels");
+        assert_eq!(
+            rel(&rels, here),
+            (HYPERLINK.to_string(), "#Intro".to_string()),
+            "pass {pass}: the first links to the place"
+        );
+        assert!(
+            !rel_element(&rels, here).contains("TargetMode"),
+            "pass {pass}: a place is internal: {rels}"
+        );
+        assert_eq!(
+            rel(&rels, web),
+            (HYPERLINK.to_string(), "https://example.com/a".to_string()),
+            "pass {pass}: the second links to the address"
+        );
+        assert!(
+            rel_element(&rels, web).contains(r#"TargetMode="External""#),
+            "pass {pass}: an address is external: {rels}"
+        );
+        assert_eq!(
+            attr_values(&body, "wp:extent", "cx")
+                .first()
+                .map(String::as_str),
+            Some("3657600"),
+            "pass {pass}: the first picture has the new size: {body}"
+        );
+        let entries: Vec<(&str, &[u8])> = files
+            .iter()
+            .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+            .collect();
+        d = ew_docx::read(&zip(&entries)).expect("the written package reads");
+    }
+}
+
+#[test]
+fn a_text_link_to_a_place_by_relationship_reads_as_the_place_and_saves_as_an_anchor() {
+    let d = ew_docx::read(&docx(
+        r#"<w:p><w:hyperlink r:id="rId9"><w:r><w:t>Intro</w:t></w:r></w:hyperlink></w:p>"#,
+        &[("rId9", "hyperlink", "#Intro")],
+        &[],
+    ))
+    .expect("the package reads");
+    assert_eq!(
+        paras(&d)[0].props_of_char(0).link.as_deref(),
+        Some("#Intro"),
+        "the link names the place"
+    );
+    let body = text(
+        &unzip(&ew_docx::write(&d).expect("the document writes")),
+        "word/document.xml",
+    );
+    assert_eq!(
+        attr_values(&body, "w:hyperlink", "w:anchor"),
+        ["Intro"],
+        "saved as an anchor: {body}"
+    );
+    assert!(
+        attr_values(&body, "w:hyperlink", "r:id").is_empty(),
+        "with no relationship: {body}"
+    );
+}
+
 #[test]
 fn moved_and_copied_chart_keeps_its_parts() {
     let d = ew_docx::read(&chart_docx()).unwrap();
@@ -3275,8 +3850,8 @@ fn themed_docx(body: &str, styles: &str, settings: Option<&str>) -> Document {
 }
 
 /// Within one step per channel: Word's tint and shade round differently from ours in the last bit.
-fn near(c: Option<TextColor>, want: Rgb) -> bool {
-    matches!(c, Some(TextColor::Rgb(Rgb(r, g, b))) if r.abs_diff(want.0) <= 1 && g.abs_diff(want.1) <= 1 && b.abs_diff(want.2) <= 1)
+fn near(c: Option<Ink>, want: Rgb) -> bool {
+    matches!(c, Some(Ink::Rgb(Rgb(r, g, b))) if r.abs_diff(want.0) <= 1 && g.abs_diff(want.1) <= 1 && b.abs_diff(want.2) <= 1)
 }
 
 #[test]
@@ -3286,43 +3861,24 @@ fn theme_colour_wins_over_the_fixed_colour() {
     let body = r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>H</w:t></w:r></w:p>
 <w:p><w:r><w:rPr><w:color w:val="000000" w:themeColor="accent1" w:themeTint="99"/></w:rPr><w:t>a</w:t></w:r><w:r><w:rPr><w:color w:val="000000" w:themeColor="accent1" w:themeTint="66"/></w:rPr><w:t>b</w:t></w:r><w:r><w:rPr><w:color w:val="000000" w:themeColor="accent1" w:themeTint="33"/></w:rPr><w:t>c</w:t></w:r><w:r><w:rPr><w:color w:val="000000" w:themeColor="accent1" w:themeShade="7F"/></w:rPr><w:t>d</w:t></w:r><w:r><w:rPr><w:color w:val="000000" w:themeColor="accent2" w:themeShade="BF"/></w:rPr><w:t>e</w:t></w:r><w:r><w:rPr><w:color w:val="000000" w:themeColor="text2"/></w:rPr><w:t>f</w:t></w:r><w:r><w:rPr><w:color w:val="auto" w:themeColor="hyperlink"/></w:rPr><w:t>g</w:t></w:r><w:r><w:rPr><w:shd w:val="clear" w:color="auto" w:fill="000000" w:themeFill="accent2" w:themeFillTint="33"/></w:rPr><w:t>h</w:t></w:r></w:p>"#;
     let d = themed_docx(body, styles, None);
+    let ink = |c: &CharProps| c.color.map(|c| c.ink(d.settings.theme_scope()));
     let h = d.styles.get("Heading1").unwrap();
-    assert_eq!(h.chr.color, Some(TextColor::Rgb(Rgb(0x2f, 0x54, 0x96))));
+    assert_eq!(ink(&h.chr), Some(Ink::Rgb(Rgb(0x2f, 0x54, 0x96))));
     assert_eq!(h.chr.underline_color, Some(Rgb(0xed, 0x7d, 0x31)));
     let p = paras(&d);
     let at = |i: usize| p[1].props_of_char(i);
     // Colours Word writes into w:val next to these theme colours (Grid Table and heading styles).
-    assert!(
-        near(at(0).color, Rgb(0x8e, 0xaa, 0xdb)),
-        "{:?}",
-        at(0).color
-    );
-    assert!(
-        near(at(1).color, Rgb(0xb4, 0xc6, 0xe7)),
-        "{:?}",
-        at(1).color
-    );
-    assert!(
-        near(at(2).color, Rgb(0xd9, 0xe2, 0xf3)),
-        "{:?}",
-        at(2).color
-    );
-    assert!(
-        near(at(3).color, Rgb(0x1f, 0x37, 0x63)),
-        "{:?}",
-        at(3).color
-    );
-    assert!(
-        near(at(4).color, Rgb(0xc4, 0x59, 0x11)),
-        "{:?}",
-        at(4).color
-    );
+    assert!(near(ink(at(0)), Rgb(0x8e, 0xaa, 0xdb)), "{:?}", ink(at(0)));
+    assert!(near(ink(at(1)), Rgb(0xb4, 0xc6, 0xe7)), "{:?}", ink(at(1)));
+    assert!(near(ink(at(2)), Rgb(0xd9, 0xe2, 0xf3)), "{:?}", ink(at(2)));
+    assert!(near(ink(at(3)), Rgb(0x1f, 0x37, 0x63)), "{:?}", ink(at(3)));
+    assert!(near(ink(at(4)), Rgb(0xc4, 0x59, 0x11)), "{:?}", ink(at(4)));
     // text2 maps to dk2 without a w:clrSchemeMapping; hyperlink to hlink.
-    assert_eq!(at(5).color, Some(TextColor::Rgb(Rgb(0x44, 0x54, 0x6a))));
-    assert_eq!(at(6).color, Some(TextColor::Rgb(Rgb(0x05, 0x63, 0xc1))));
+    assert_eq!(ink(at(5)), Some(Ink::Rgb(Rgb(0x44, 0x54, 0x6a))));
+    assert_eq!(ink(at(6)), Some(Ink::Rgb(Rgb(0x05, 0x63, 0xc1))));
     let fill = at(7).shading.unwrap();
     assert!(
-        near(Some(TextColor::Rgb(fill)), Rgb(0xfb, 0xe4, 0xd5)),
+        near(Some(Ink::Rgb(fill)), Rgb(0xfb, 0xe4, 0xd5)),
         "{fill:?}"
     );
 }
@@ -3334,19 +3890,20 @@ fn theme_colours_follow_the_colour_scheme_mapping() {
     let body = r#"<w:p><w:r><w:rPr><w:rStyle w:val="T1"/></w:rPr><w:t>a</w:t></w:r><w:r><w:rPr><w:color w:val="000000" w:themeColor="background1"/></w:rPr><w:t>b</w:t></w:r><w:r><w:rPr><w:color w:val="000000" w:themeColor="dark1"/></w:rPr><w:t>c</w:t></w:r></w:p>"#;
     let mapping = r#"<w:clrSchemeMapping w:bg1="dark1" w:t1="accent2" w:bg2="light2" w:t2="dark2" w:accent1="accent1" w:accent2="accent2" w:accent3="accent3" w:accent4="accent4" w:accent5="accent5" w:accent6="accent6" w:hyperlink="hyperlink" w:followedHyperlink="followedHyperlink"/>"#;
     let d = themed_docx(body, styles, Some(mapping));
+    let ink = |c: &CharProps| c.color.map(|c| c.ink(d.settings.theme_scope()));
     assert_eq!(
-        d.styles.get("T1").unwrap().chr.color,
-        Some(TextColor::Rgb(Rgb(0xed, 0x7d, 0x31)))
+        ink(&d.styles.get("T1").unwrap().chr),
+        Some(Ink::Rgb(Rgb(0xed, 0x7d, 0x31)))
     );
     let p = paras(&d);
     assert_eq!(
-        p[0].props_of_char(1).color,
-        Some(TextColor::Rgb(Rgb(0, 0, 0))),
+        ink(p[0].props_of_char(1)),
+        Some(Ink::Rgb(Rgb(0, 0, 0))),
         "background1 → dark1"
     );
     assert_eq!(
-        p[0].props_of_char(2).color,
-        Some(TextColor::Rgb(Rgb(0, 0, 0))),
+        ink(p[0].props_of_char(2)),
+        Some(Ink::Rgb(Rgb(0, 0, 0))),
         "dark1 isn't remapped"
     );
 }
@@ -3394,14 +3951,30 @@ fn theme_font_wins_over_the_fixed_font() {
 <w:p><w:r><w:rPr><w:rFonts w:hAnsi="Arial" w:hAnsiTheme="minorHAnsi"/></w:rPr><w:t>a</w:t></w:r><w:r><w:rPr><w:rFonts w:ascii="Arial" w:asciiTheme="minorHAnsi"/></w:rPr><w:t>b</w:t></w:r><w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsiTheme="majorHAnsi"/></w:rPr><w:t>c</w:t></w:r></w:p>"#;
     let d = themed_docx(body, styles, None);
     assert_eq!(
-        d.styles.get("Heading1").unwrap().chr.font.as_deref(),
+        d.styles
+            .get("Heading1")
+            .unwrap()
+            .chr
+            .face(FontScript::Latin, d.settings.theme_scope()),
         Some("Major Face")
     );
     let p = paras(&d);
-    assert_eq!(p[1].props_of_char(0).font.as_deref(), Some("Minor Face"));
-    assert_eq!(p[1].props_of_char(1).font.as_deref(), Some("Minor Face"));
+    assert_eq!(
+        p[1].props_of_char(0)
+            .face(FontScript::Latin, d.settings.theme_scope()),
+        Some("Minor Face")
+    );
+    assert_eq!(
+        p[1].props_of_char(1)
+            .face(FontScript::Latin, d.settings.theme_scope()),
+        Some("Minor Face")
+    );
     // An explicit ascii font still beats a theme font given only for hAnsi.
-    assert_eq!(p[1].props_of_char(2).font.as_deref(), Some("Arial"));
+    assert_eq!(
+        p[1].props_of_char(2)
+            .face(FontScript::Latin, d.settings.theme_scope()),
+        Some("Arial")
+    );
 }
 
 /// Issue #400: moved text (ECMA-376 §17.13.5.21–28). `w:moveFrom` / `w:moveTo` inside named
@@ -3488,8 +4061,7 @@ fn note_separators_and_continuation_notice_round_trip() {
     );
     let check = |d: &Document| {
         let s = &d.footnote_separators;
-        let first =
-            |b: &Option<ew_doc::Blocks>| b.as_ref().unwrap()[0].as_para().unwrap().clone();
+        let first = |b: &Option<ew_doc::Blocks>| b.as_ref().unwrap()[0].as_para().unwrap().clone();
         let sep = first(&s.separator);
         assert_eq!(
             sep.objects
@@ -3775,7 +4347,7 @@ fn theme_styled_connectors_and_callout_boxes_keep_their_paint() {
     let shape = |i: usize| match &objs[i] {
         o @ InlineObject::Shape { shape, story, .. } => (
             o.shape_kind().expect("a shape"),
-            top_paint(&shape.fills).map(Fill::main_color),
+            top_paint(&shape.fills).map(|f| f.main_color().resolved(ThemeScope::OFFICE)),
             stroke_of(shape),
             shape.stroke.width as f32,
             shape.stroke.end == LineEnd::Arrow,
@@ -3922,7 +4494,7 @@ fn vml_lines_and_rectangles() {
             shape,
             ..
         } if shape.geometry.kind() == ShapeKind::Rectangle
-            && matches!(top_paint(&shape.fills), Some(Fill::Solid { color: Rgb(255, 0, 0), .. }))
+            && matches!(top_paint(&shape.fills), Some(Fill::Solid { color: Color::Rgb(Rgb(255, 0, 0)), .. }))
             && stroke_of(shape).is_none()
     ));
 }
@@ -3988,7 +4560,7 @@ fn vml_preset_shapes_are_drawn() {
             o.shape_kind()?,
             *w,
             *h,
-            top_paint(&shape.fills).map(Fill::main_color),
+            top_paint(&shape.fills).map(|f| f.main_color().resolved(ThemeScope::OFFICE)),
             stroke_of(shape),
             shape.stroke.width as f32,
             float.wrap == Wrap::Inline,
@@ -4223,7 +4795,7 @@ fn vml_preset_shape_survives_saving() {
                 shape,
                 ..
             }] if shape.geometry.kind() == ShapeKind::Arrow
-                && matches!(top_paint(&shape.fills), Some(Fill::Solid { color: Rgb(0xff, 0xa5, 0x00), .. }))
+                && matches!(top_paint(&shape.fills), Some(Fill::Solid { color: Color::Rgb(Rgb(0xff, 0xa5, 0x00)), .. }))
                 && stroke_of(shape) == Some(Rgb::BLACK)
         ),
         "{:?}",
@@ -4251,7 +4823,7 @@ fn vml_nearest_preset_shape_survives_saving() {
                 shape,
                 ..
             }] if shape.geometry.kind() == ShapeKind::ArrowLeft
-                && matches!(top_paint(&shape.fills), Some(Fill::Solid { color: Rgb(0xff, 0xa5, 0x00), .. }))
+                && matches!(top_paint(&shape.fills), Some(Fill::Solid { color: Color::Rgb(Rgb(0xff, 0xa5, 0x00)), .. }))
         ),
         "{:?}",
         paras(&again)[0].objects
@@ -4338,7 +4910,7 @@ fn cover_page_group_fills_freeforms_and_text_box_margins() {
         let shape = |i: usize| match &children[i].obj {
             o @ InlineObject::Shape { shape, story, .. } => (
                 o.shape_kind().expect("a shape"),
-                top_paint(&shape.fills).map(Fill::main_color),
+                top_paint(&shape.fills).map(|f| f.main_color().resolved(ThemeScope::OFFICE)),
                 matches!(shape.geometry, Geometry::Lines(_) | Geometry::Network(_)),
                 *story,
             ),
@@ -5688,7 +6260,7 @@ fn vml_freeform_rule_in_header() {
         };
         assert_eq!(
             (
-                top_paint(&shape.fills).map(Fill::main_color),
+                top_paint(&shape.fills).map(|f| f.main_color().resolved(ThemeScope::OFFICE)),
                 stroke_of(shape)
             ),
             (None, Some(Rgb(0x33, 0x66, 0xcc)))
@@ -5727,7 +6299,10 @@ fn vml_freeform_rule_in_header() {
         };
         assert_eq!(top_paint(&shape.fills), None);
         let paint = top_paint(&shape.stroke.paints);
-        assert_eq!(paint.map(Fill::main_color), Some(Rgb(255, 0, 0)));
+        assert_eq!(
+            paint.map(|f| f.main_color().resolved(ThemeScope::OFFICE)),
+            Some(Rgb(255, 0, 0))
+        );
         let placed = f.placed(0.0, 0.0, *w, *h);
         let [(pts, true)] = placed.as_slice() else {
             panic!("{placed:?}")
@@ -5958,7 +6533,12 @@ fn bidi_theme_slots_follow_the_theme_font_language() {
         let d = ew_docx::read(&docx(&body, &rels, &parts)).unwrap();
         let fonts: Vec<_> = paras(&d)
             .iter()
-            .map(|p| p.runs[0].props.font.clone().unwrap_or_default())
+            .map(|p| {
+                p.runs[0]
+                    .props
+                    .face(FontScript::Latin, d.settings.theme_scope())
+                    .unwrap_or_default()
+            })
             .collect();
         assert_eq!(fonts, [want[0], want[1], "Verdana"], "case {i}");
     }
@@ -6423,9 +7003,9 @@ fn equation_in_alternate_content_is_read() {
 /// file states it and survives saving.
 #[test]
 fn shape_gradients_and_transparency_are_read_and_survive_saving() {
-    use std::sync::Arc;
     use ew_doc::fill::{Gradient, GradientFlip, GradientKind, PathShape};
     use ew_doc::wordart::GradStop;
+    use std::sync::Arc;
     let theme = r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="T"><a:themeElements><a:fmtScheme name="T"><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:gradFill rotWithShape="1"><a:gsLst><a:gs pos="0"><a:schemeClr val="phClr"/></a:gs><a:gs pos="100000"><a:schemeClr val="phClr"><a:shade val="50000"/></a:schemeClr></a:gs></a:gsLst><a:lin ang="5400000" scaled="0"/></a:gradFill></a:fillStyleLst><a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:gradFill rotWithShape="1"><a:gsLst><a:gs pos="0"><a:schemeClr val="phClr"/></a:gs><a:gs pos="100000"><a:srgbClr val="000000"/></a:gs></a:gsLst><a:path path="circle"><a:fillToRect l="50000" t="50000" r="50000" b="50000"/></a:path></a:gradFill></a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>"#;
     let rect = r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#;
     let wsp = |sppr: &str, style: &str| {
@@ -6490,7 +7070,7 @@ fn shape_gradients_and_transparency_are_read_and_survive_saving() {
 
     let stop = |pos: f32, c: Rgb, transparency: f32| GradStop {
         pos,
-        color: c,
+        color: c.into(),
         transparency,
     };
     let (red, green, blue, white, black) = (
@@ -6517,7 +7097,7 @@ fn shape_gradients_and_transparency_are_read_and_survive_saving() {
     let ph = Rgb(0x40, 0x80, 0xc0);
     let expected = [
         Some(Fill::Solid {
-            color: white,
+            color: white.into(),
             transparency: 70.0,
         }),
         Some(grad(
@@ -6584,7 +7164,10 @@ fn shape_gradients_and_transparency_are_read_and_survive_saving() {
         );
         let paint = top_paint(&shape.stroke.paints);
         assert_eq!(
-            (paint.map(Fill::main_color), paint),
+            (
+                paint.map(|f| f.main_color().resolved(ThemeScope::OFFICE)),
+                paint
+            ),
             (Some(green), Some(&outline)),
             "outline drawn in its middle stop"
         );
@@ -6893,15 +7476,15 @@ mod easywriter_fidelity {
             ],
         ))
         .unwrap();
-        let fonts: Vec<Option<String>> = paras(&d)[0]
+        let fonts: Vec<Option<&str>> = paras(&d)[0]
             .runs
             .iter()
-            .map(|r| r.props.font_ea.clone())
+            .map(|r| {
+                r.props
+                    .face(FontScript::EastAsian, d.settings.theme_scope())
+            })
             .collect();
-        assert_eq!(
-            fonts,
-            [Some("等线".to_string()), Some("MS Gothic".to_string())]
-        );
+        assert_eq!(fonts, [Some("等线"), Some("MS Gothic")]);
     }
 
     /// A preset EasyWriter has no shape kind for is drawn from the shape pool's definition (a freeform) and saved as
@@ -7104,7 +7687,10 @@ mod easywriter_fidelity {
             ],
         ))
         .unwrap();
-        let run = paras(&d)[0].runs.first().map(|r| r.props.font_cs.clone());
-        assert_eq!(run, Some(Some("Arial".to_string())));
+        let run = paras(&d)[0]
+            .runs
+            .first()
+            .map(|r| r.props.face(FontScript::Complex, d.settings.theme_scope()));
+        assert_eq!(run, Some(Some("Arial")));
     }
 }

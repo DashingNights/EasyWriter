@@ -10,10 +10,10 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use serde_json::{Value, json};
 use ew_doc::Document;
 use ew_doc::numbering::{AbstractNum, Num};
 use ew_doc::styles::{Style, StyleKind};
+use serde_json::{Value, json};
 
 use super::para::touch_all;
 use crate::{CmdError, CmdResult, CommandSpec, Session, p};
@@ -103,10 +103,13 @@ pub(crate) fn named_template(s: &Session, v: &Value) -> Result<Document, CmdErro
     load_other(path, p::str(v, "data"), s.path.as_deref())
 }
 
-/// What [`update_styles`] does to a document: all of `src`'s styles and its defaults.
+/// What [`update_styles`] does to a document: all of `src`'s styles and its defaults. The styles name the theme only when both
+/// sheets did, since a style of the document that `src` lacks stays: the next theme change then names what is still fixed.
 pub fn apply_template_styles(doc: &mut Document, src: &Document) -> Value {
-    doc.styles_mut().default_chr = src.styles.default_chr.clone();
-    doc.styles_mut().default_para = src.styles.default_para.clone();
+    let sheet = doc.styles_mut();
+    sheet.default_chr = src.styles.default_chr.clone();
+    sheet.default_para = src.styles.default_para.clone();
+    sheet.theme_named &= src.styles.theme_named;
     let ids: Vec<String> = src.styles.styles.iter().map(|st| st.id.clone()).collect();
     copy_styles(doc, src, &ids)
 }

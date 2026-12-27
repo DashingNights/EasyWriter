@@ -497,9 +497,9 @@ mod tests {
             Path::new("CON"),
             Path::new("conin$"),
             &dir.join("NUL"),
-            Path::new(r"\\.\pipe\super-proof-test"),
-            Path::new(r"\\?\pipe\super-proof-test"),
-            Path::new(r"\\localhost\pipe\super-proof-test"),
+            Path::new(r"\\.\pipe\ew-proof-test"),
+            Path::new(r"\\?\pipe\ew-proof-test"),
+            Path::new(r"\\localhost\pipe\ew-proof-test"),
             Path::new(r"\\?\GLOBALROOT\Device\Null"),
         ] {
             assert!(

@@ -16,6 +16,7 @@ import { bindReviewApp } from './rows/review.mjs';
 import { registerModule } from '../../tooling/registry.js';
 import { CHART_DIALOGS } from './charts/dialogs.jsx';
 import { CHART_GALLERIES } from './charts/galleries.js';
+import { withPictures } from './charts/pictures.js';
 import { SMART_ART_PARTS } from './smart-art/index.js';
 import { registerFrameKind } from './overlay.jsx';
 import { BoxFrame } from './boxes.jsx';
@@ -48,7 +49,7 @@ const SESSION_ROWS = sessionRows({
 
 export default {
   id: 'canvas-engine',
-  engine: { ...ENGINE_COMMANDS, ...SESSION_ROWS }, // the hub registers it for the Document surface (registry registerModule)
+  engine: { ...withPictures(ENGINE_COMMANDS), ...SESSION_ROWS }, // the hub registers it for the Document surface (registry registerModule)
   dialogs: { ...CHART_DIALOGS, signatureSetup: SignatureSetup, ...SMART_ART_PARTS.dialogs },
   panes: SMART_ART_PARTS.panes,
   galleries: { ...CHART_GALLERIES, ...SMART_ART_PARTS.galleries },

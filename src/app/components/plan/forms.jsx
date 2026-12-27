@@ -10,7 +10,7 @@ import { cards, COLORS, doneColumnOf, MAX_COLUMNS, PLAN_GATES } from '../../../p
 import { ColorPick } from '../../../tooling/kit/ColorPick.jsx';
 import { confirmDialog, refocusEditor, threadLabel } from '../../actions.js';
 import { keyLabel } from '../../keybinds.js';
-import { deletePlan, dispatch, dispatchAll, planContext, planList, usePlans } from '../../plans.js';
+import { deletePlan, dispatch, dispatchAll, planContext, planLabel, planList, usePlans } from '../../plans.js';
 import { useStore } from '../../store.js';
 import { DateField } from '../DateField.jsx';
 import { FormDialog } from '../FormDialog.jsx';
@@ -348,8 +348,8 @@ function CalendarDialog({ planId, onClose }) {
   );
 }
 
-/** The plan picker (Plans with no thread selected and no open draft's thread; Insert plan chart without a plan for the
- * draft's thread: `action` 'Insert', no Delete, and "Create a plan for this project" when `createFor` names the project):
+/** The plan picker (Plans with no project selected and no open draft's project; Insert plan chart with none or several plans in the
+ * draft's project: `action` 'Insert', no Delete, and "Create a plan for this project" when `createFor` names the project):
  * every plan by thread, then the plans of threads no longer in the list. → the plan id, 'create', or null. */
 function PlanPickDialog({ title = 'Plans', action = 'Open', createFor = null, onClose }) {
   usePlans();
@@ -370,7 +370,7 @@ function PlanPickDialog({ title = 'Plans', action = 'Open', createFor = null, on
           <div className="truncate text-xs text-muted-foreground">{heading}</div>
           {plans.map((p) => (
             <div key={p.id} className="flex h-8 items-center gap-1 rounded-md px-1 hover:bg-accent/60">
-              <span className="min-w-0 flex-1 truncate">{p.title || p.threadUrl}</span>
+              <span className="min-w-0 flex-1 truncate">{planLabel(p)}</span>
               <span className="text-xs text-muted-foreground tabular-nums">{plural(p.tickets.length, 'ticket')}</span>
               <Button type="button" variant="ghost" size="xs" onClick={() => onClose(p.id)}>{action}</Button>
               {action === 'Open' && <IconButton variant="destructive-ghost" label="Delete plan..." onClick={() => deletePlan(p.id)}><Trash2 /></IconButton>}

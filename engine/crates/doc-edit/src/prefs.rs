@@ -48,6 +48,9 @@ pub struct Prefs {
     pub user_templates_folder: Option<String>,
     /// Formatting marks shown even while Show/Hide ¶ is off.
     pub marks: ew_doc_layout::display::FormattingMarks,
+    /// Field shading (File › Options › Advanced, per user as in Word): never, when the selection is in or touches a field, or
+    /// always.
+    pub field_shading: ew_doc_layout::display::FieldShading,
     /// Mark grammar errors as you type (with Check spelling as you type on).
     pub mark_grammar: bool,
     /// Check spelling as you type (File › Options › Proofing). The live value is
@@ -77,6 +80,7 @@ impl Default for Prefs {
             dictionaries_folder: None,
             user_templates_folder: None,
             marks: Default::default(),
+            field_shading: ew_doc_layout::display::FieldShading::WhenSelected,
             mark_grammar: true,
             check_spelling: true,
             ignore_uppercase: true,

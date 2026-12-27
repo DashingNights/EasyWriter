@@ -1,7 +1,7 @@
 //! The scene crate's general primitives in a PDF: vector paths with fill rules and pens, groups (transform, clip, blend
-//! mode, opacity, isolation), picture and pattern fills, and whole display lists. A PDF has no blur, so a group with
-//! effects (a picture's shadow, glow, reflection, soft edges, inner shadow or bevel) goes in as its picture, as the
-//! screen paints it.
+//! mode, opacity, isolation, a mask as an alpha soft mask), picture and pattern fills, and whole display lists. A PDF has
+//! no blur, so a group with effects (a picture's shadow, glow, reflection, soft edges, inner shadow or bevel), or with a
+//! mask that holds one, goes in as its picture, as the screen paints it.
 
 use ew_scene::{
     Blend, Cap, DisplayList, Draw, Effect, FillRule as Rule, Group, Isolation, Join, Paint,
@@ -13,6 +13,22 @@ use super::{
     Surface, Transform, append_path, fill, krilla, norm, paint_fill,
 };
 use crate::PlacedSurface;
+
+/// Whether `g` or any group it holds, through its items or a nested group's mask, has an effect.
+fn holds_effects(g: &Group) -> bool {
+    !g.effects.is_empty() || g.items.iter().any(draw_holds_effects)
+}
+
+fn draw_holds_effects(d: &Draw) -> bool {
+    match d {
+        Draw::Group(g) => holds_effects(g) || g.mask.as_deref().is_some_and(holds_effects),
+        Draw::Figure { draws: items, .. }
+        | Draw::Turned { items, .. }
+        | Draw::Rotated { items, .. }
+        | Draw::Clip { items, .. } => items.iter().any(draw_holds_effects),
+        _ => false,
+    }
+}
 
 /// Pixels a point a group with effects is embedded at: 216 pixels an inch, about as Word embeds a picture with effects.
 const EFFECTS_PX: f32 = 3.0;
@@ -173,6 +189,10 @@ impl Exporter<'_> {
         {
             return;
         }
+        if g.mask.as_deref().is_some_and(holds_effects) {
+            self.group_picture(s, g);
+            return;
+        }
         // EasyWriter engine-pictures-2: a picture's colour settings alone go on its own pixels, at its own resolution, so a
         // greyscale or transparency setting never downsamples a photo. Any other effect needs the group as one picture.
         let live = match g.effects.as_slice() {
@@ -205,6 +225,22 @@ impl Exporter<'_> {
             pushed += 1;
         } else if g.drawn_isolation() == Isolation::Isolated {
             s.push_isolated();
+            pushed += 1;
+        }
+        if let Some(mask) = &g.mask {
+            // krilla sets the soft mask's graphics state after the transform in effect at the push (content.rs 1026 to
+            // 1034), so the mask is drawn in the group's frame as its items are.
+            let mut builder = s.stream_builder();
+            let mut ms = builder.surface();
+            let outer = self.adjust.take();
+            self.group(&mut ms, mask);
+            self.adjust = outer;
+            ms.finish();
+            let stream = builder.finish();
+            s.push_mask(krilla::mask::Mask::new(
+                stream,
+                krilla::mask::MaskType::Alpha,
+            ));
             pushed += 1;
         }
         let outer = self.adjust;

@@ -746,7 +746,9 @@ impl<'r> Builder<'r> {
                 let image = attr(attrs, "src")
                     .and_then(|src| {
                         if src.trim_start().starts_with("data:") {
-                            data_uri(src).map(Arc::new)
+                            data_uri(src).map(|data| {
+                                Arc::new(ew_geom::picture::upright(&data).unwrap_or(data))
+                            })
                         } else {
                             (self.images)(src.trim())
                         }
@@ -783,8 +785,7 @@ impl<'r> Builder<'r> {
             "mark" => fmt.background = Some(ew_doc::Rgb(255, 255, 0)),
             "font" => apply_font_attributes(attrs, &mut fmt),
             "a" => {
-                if let Some(href) = attr(attrs, "href").filter(|h| ew_doc::link::is_safe_href(h))
-                {
+                if let Some(href) = attr(attrs, "href").filter(|h| ew_doc::link::is_safe_href(h)) {
                     fmt.link = model::kept_link(href.trim());
                 }
             }

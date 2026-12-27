@@ -298,7 +298,7 @@ const plans = fileFamily(userDir('plans'), {
   maxBytes: 8 * MB,
   images,
   validate: (p) => {
-    if (!isThread(p.threadUrl)) throw new Error('plan threadUrl must be a project key or an older topic URL');
+    if (p.threadUrl != null && !isThread(p.threadUrl)) throw new Error('plan threadUrl must be null, a project key or an older topic URL');
   },
 });
 
@@ -477,6 +477,7 @@ handle('word.spell.setLanguages', (list) => {
   spellSession().setSpellCheckerLanguages((Array.isArray(list) ? list : []).filter((l) => available.has(l)));
   return spellSession().getSpellCheckerLanguages();
 });
+handle('word.spell.words', () => spellSession().listWordsInSpellCheckerDictionary());
 handle('word.spell.add', (word) => typeof word === 'string' && word.trim() !== '' && spellSession().addWordToSpellCheckerDictionary(word.trim()));
 
 // Electron 44's clipboard is the async ClipboardItem one: each entry lists its MIME types, each read as a Blob.

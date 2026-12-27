@@ -1,11 +1,11 @@
 use super::drawing::{
-    DrawingInfo, drawing_close, ink_of, shape_name, spin_attrs, write_fill, xfrm_spin_only,
+    DrawingInfo, SchemeWrite, drawing_close, frame_link, ink_of, shape_name, spin_attrs,
+    write_fill, xfrm_spin_only,
 };
 use super::field::{FieldData, field_run};
 use super::section::comment_reference_style;
-use super::{
-    CharProps, Fill, InlineObject, NoteKind, PartRels, TextColor, W, Wrap, Writer, emu, n, rpr,
-};
+use super::{CharProps, Fill, InlineObject, NoteKind, PartRels, W, Wrap, Writer, emu, n, rpr};
+use ew_doc::props::Ink;
 
 impl Writer<'_> {
     pub(super) fn object(
@@ -62,9 +62,9 @@ impl Writer<'_> {
                 math,
             } => {
                 // Automatic equation numbers become text: Word numbers nothing by itself.
-                let color = match props.color {
-                    Some(TextColor::Rgb(c)) => Some(c),
-                    _ => None,
+                let color = match props.color.map(|c| c.ink(self.doc.settings.theme_scope())) {
+                    Some(Ink::Rgb(c)) => Some(c),
+                    Some(Ink::Auto) | None => None,
                 };
                 match crate::write::math::resolve_numbers(math, *display, &mut self.eq_number) {
                     Some(m) => crate::write::math::write_equation(w, linear, *display, &m, color),
@@ -100,7 +100,7 @@ impl Writer<'_> {
             }
             InlineObject::FieldEnd => {
                 self.rev_open(w, props);
-                field_run(w, props, &|w| {
+                field_run(w, props, self.doc.settings.theme_scope(), &|w| {
                     w.empty("w:fldChar", &[("w:fldCharType", "end")])
                 });
                 self.rev_close(w, props);
@@ -183,7 +183,7 @@ impl Writer<'_> {
                 };
                 self.rev_open(w, props);
                 w.open("w:r", &[]);
-                rpr(w, props);
+                rpr(w, props, self.doc.settings.theme_scope());
                 w.open("w:ruby", &[]);
                 w.open("w:rubyPr", &[]);
                 w.val("w:rubyAlign", align.ooxml());
@@ -197,7 +197,7 @@ impl Writer<'_> {
                 for (tag, p, text) in [("w:rt", &rt_props, ruby), ("w:rubyBase", props, base)] {
                     w.open(tag, &[]);
                     w.open("w:r", &[]);
-                    rpr(w, p);
+                    rpr(w, p, self.doc.settings.theme_scope());
                     w.leaf(t, &[("xml:space", "preserve")], text);
                     w.close("w:r");
                     w.close(tag);
@@ -264,7 +264,10 @@ impl Writer<'_> {
             graphic.smart_art.as_deref(),
             graphic.source.as_deref(),
         ) {
-            (Some(spec), _, _) => crate::xml::parse(self.chart_graphic(spec, rels).as_bytes()).ok(),
+            (Some(_), _, _) => {
+                self.chart_left_out();
+                None
+            }
             (None, Some(spec), _) => {
                 crate::xml::parse(self.smart_art_graphic(spec, *gw, *gh, rels).as_bytes()).ok()
             }
@@ -330,6 +333,7 @@ impl Writer<'_> {
                     docpr: &docpr,
                     name: &name,
                     alt,
+                    link: frame_link(rels, float),
                 },
                 native.unwrap_or(&root),
             );
@@ -348,6 +352,7 @@ impl Writer<'_> {
                                 docpr: &docpr,
                                 name: &name,
                                 alt,
+                                link: frame_link(rels, float),
                             },
                             picture,
                         );
@@ -417,6 +422,7 @@ impl Writer<'_> {
                 docpr: &docpr,
                 name: &name,
                 alt,
+                link: frame_link(rels, float),
             },
         );
         w.empty("wp:cNvGraphicFramePr", &[]);
@@ -485,6 +491,7 @@ impl Writer<'_> {
                 docpr: &docpr,
                 name: &name,
                 alt: o.alt_text(),
+                link: frame_link(rels, float),
             },
         );
         w.empty("wp:cNvGraphicFramePr", &[]);
@@ -542,6 +549,7 @@ impl Writer<'_> {
                 docpr: &docpr,
                 name: &name,
                 alt: o.alt_text(),
+                link: frame_link(rels, float),
             },
         );
         w.empty("wp:cNvGraphicFramePr", &[]);
@@ -559,14 +567,18 @@ impl Writer<'_> {
                 );
                 w.open("wpc:wpc", &[]);
                 w.open("wpc:bg", &[]);
-                self.shape_fill(w, c.fill.as_ref(), 1.0, rels);
+                self.shape_fill(w, c.fill.as_ref(), 1.0, rels, [*gw, *gh], None);
                 w.close("wpc:bg");
                 w.open("wpc:whole", &[]);
                 match c.stroke {
                     Some(_) => w.open("a:ln", &[("w", &emu(c.stroke_width.clamp(0.0, 100.0)))]),
                     None => w.open("a:ln", &[]),
                 }
-                write_fill(w, c.stroke.map(Fill::solid).as_ref());
+                write_fill(
+                    w,
+                    c.stroke.map(Fill::solid).as_ref(),
+                    SchemeWrite::Value(self.doc.settings.theme_scope()),
+                );
                 w.close("a:ln");
                 w.close("wpc:whole");
                 "wpc:wpc"

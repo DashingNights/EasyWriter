@@ -145,8 +145,7 @@ pub fn evaluate_field_with(
 fn format_switches(switches: &str, value: f64, text: String) -> String {
     use ew_doc::section::NumFormat;
     let unquoted = switches.split('"').step_by(2).collect::<Vec<_>>().join(" ");
-    let fmt =
-        ew_doc_layout::fields::format_switch(&unquoted).filter(|f| *f != NumFormat::Decimal);
+    let fmt = ew_doc_layout::fields::format_switch(&unquoted).filter(|f| *f != NumFormat::Decimal);
     match fmt {
         Some(NumFormat::DollarText) => {
             let text = ew_doc_layout::fields::dollar_text(value).unwrap_or(text);

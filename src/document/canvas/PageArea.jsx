@@ -323,8 +323,15 @@ function Pages({ eng, client, second = false }) {
   useEffect(() => pageOverlays(vp, client), [vp, client]);
   useEffect(() => watchTableTool(client), [client]);
   // The accessibility copy screen readers read, laid over the painted lines, spelling as you type and forced colours.
-  useEffect(() => attachA11y(vp, { clientOf: (s) => (s === client.id ? client : null), title: () => getState().draft?.title || 'Document',
-    proofing: PROOFING, subscribe }).destroy, [vp, client]);
+  // The right-click menu asks it for the word under the pointer (DraftMenu.jsx).
+  useEffect(() => {
+    vp.a11y = attachA11y(vp, { clientOf: (s) => (s === client.id ? client : null), title: () => getState().draft?.title || 'Document',
+      proofing: PROOFING, subscribe });
+    return () => {
+      vp.a11y.destroy();
+      vp.a11y = null;
+    };
+  }, [vp, client]);
   if (arr !== 'side' && arr !== 'thumbs') return null;
   return <CanvasSideBar thumbs={arr === 'thumbs'} first={screenStart(move?.first ?? 0, per, pages.length)} per={per} count={pages.length} />;
 }
@@ -360,7 +367,7 @@ function PageArea() {
   const split = can && client && at != null ? at : null;
   useEffect(() => { if (!can) setSplit(null); }, [can]);
   useEffect(() => () => setSplit(null), []); // a split belongs to the open draft
-  // The ribbon's Split/Remove Split label follows the split: setState({}) re-renders the tools' readers, as draw/index.js bumps.
+  // The ribbon's Split shows pressed while the area is split: setState({}) re-renders the tools' readers, as draw/index.js bumps.
   useEffect(() => {
     let was = splitAt() != null;
     return onSplit(() => {

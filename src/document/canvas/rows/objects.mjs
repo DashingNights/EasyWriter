@@ -17,7 +17,7 @@ import { activeTool } from '../tools/state.mjs';
 import { diagramLook, diagramOf } from '../smart-art/state.mjs';
 import { ruler } from '../tools/ink.js';
 import { dialogFill, engineFill } from '../../wp/page-background/engine-fill.mjs';
-import { nudgedShadow, PX, shadowParams, SHADOW_ON, SHADOW_STYLES, styleGallery } from '../../wp/shapes/map.mjs';
+import { nudgedShadow, PX, shadowParams, SHADOW_ON, SHADOW_STYLES, shapeEffect, styleGallery } from '../../wp/shapes/map.mjs';
 import { effectParams, graphicColour, graphicStyle, hex6, outlineParams, recolouredSvg, styleOf, styleSteps } from '../../wp/picture-format/engine.mjs';
 import { ARTISTIC, WEIGHTS } from '../../wp/picture-format/pictures.mjs';
 import { signatureAlt, signatureData } from '../signature-line.mjs';
@@ -80,13 +80,13 @@ const PICK_TEXTBOX = 'Select a text box first.';
 const PICK_OBJECT = 'Select a picture or shape first.';
 const isPicture = kindIs('picture', 'graphic');
 const isShape = kindIs('shape', 'textbox');
-const sized = kindIs('shape', 'textbox', 'smartArt');
+const sized = kindIs('shape', 'textbox', 'smartArt', 'chart');
 const isDiagram = kindIs('smartArt');
 // A diagram EasyWriter can edit: one from another program has no model, so the rows stay off with their reason.
 const shapeOrDiagram = (ctx) => isShape(ctx) || !!diagramOf(ctx);
 
 /** A picture file's base64 from the app's file picker (picture-format/edit.js pickPicture), or null. */
-async function pickedPicture(svg = false) {
+export async function pickedPicture(svg = false) {
   const { pickPicture } = await import('../../wp/picture-format/edit.js');
   const r = await pickPicture({ svg });
   return r?.src?.split(';base64,')[1] ?? null;
@@ -186,12 +186,6 @@ const HEADS = {
 const DASH_ID = { sysDot: 'roundDot', sysDash: 'squareDot', lgDash: 'longDash', lgDashDot: 'longDashDot', lgDashDotDot: 'longDashDotDot' };
 /** The shapes Word gives arrowheads to (open ones: lines and connectors). */
 const LINE_KINDS = new Set(['line', 'straightConnector', 'elbowConnector', 'curvedConnector']);
-/** Shape Effects (shapes/index.js EFFECTS): the engine draws shadow, glow and soft edges on shapes. */
-const SHAPE_EFFECTS = {
-  shadow: (o) => ({ shadow: o?.shape?.effects?.shadow ? null : 'offsetBottomRight' }),
-  glow: (o) => ({ glow: o?.shape?.effects?.glow ? null : { size: 5, color: hexOf(THEME.colors?.accent1 ?? '#156082'), transparency: 60 } }),
-  softEdges: (o) => ({ softEdge: o?.shape?.effects?.softEdge ? null : 2.5 }),
-};
 
 /** A size box: `side` 'h' or 'w' of the selected object, through `id` (arrange.bounds, or picture.size keeping the proportions). */
 const sizeRow = (id, side, need, reason) => exec(id, (pt) => ({ [side === 'h' ? 'height' : 'width']: Number(pt) }), {
@@ -232,11 +226,11 @@ export function shapeStyleSteps(id) {
 }
 /** A shape or text box selected, or the caret in one's text (Shape Format acts on that box, as in Word). */
 const shapeOrText = (ctx) => isShape(ctx) || !!ctx.in?.textbox;
-/** Opens the Format Shape pane at `section` (shapes/ui.jsx draws its canvas form from object.get). */
+/** Opens the Format Shape pane at `section` (shapes/ui.jsx draws its canvas form from object.get; a diagram has a form of its own). */
 const formatPane = (section) => spec((ctx) => {
   ctx.pane('formatShape', true, { section });
   return true;
-}, { need: shapeOrText, reason: PICK_SHAPE });
+}, { need: (ctx) => shapeOrText(ctx) || !!diagramOf(ctx), reason: PICK_SHAPE });
 
 const SF = 'shapeFormat.shapeStyles';
 const DROPDOWN = { run: () => true }; // a menu button: the ribbon opens the menu
@@ -292,9 +286,12 @@ const SHAPES = {
   [`${SF}.shapeOutline.pattern`]: fillEffects('pattern', outlinePattern, (o) => (o?.shape?.outline?.pattern ? dialogFill({ pattern: o.shape.outline.pattern }) : null)),
   [`${SF}.changeShape`]: spec((ctx, name) => (name ? changeShape(ctx, name) : false), { need: isShape, reason: PICK_SHAPE }),
   [`${SF}.launcher`]: formatPane('fill'),
-  [`${SF}.shapeEffects`]: spec(async (ctx, id) => (SHAPE_EFFECTS[id] ? run1(ctx, 'shape.effects', SHAPE_EFFECTS[id](await objNow(ctx))) : false), {
-    need: isShape, reason: PICK_SHAPE,
-  }),
+  [`${SF}.shapeEffects`]: spec((ctx, id) => {
+    if (id === undefined) return true; // the button itself: the ribbon opens the menu
+    if (String(id).endsWith('.options')) return formatPane('effects').run(ctx);
+    const params = shapeEffect(id, hexOf(THEME.colors?.accent1 ?? '#156082'));
+    return !!params && run1(ctx, 'shape.effects', params);
+  }, { need: isShape, reason: PICK_SHAPE }),
   // The right-click menu's entries: hidden away from a shape, as in the DOM editor; at one, disabled with their reason.
   'contextMenu.shape.setAsDefaultShape': shapeMenuGap('Default shape looks are not on the canvas engine yet.'),
   'contextMenu.shape.setAsDefaultLine': shapeMenuGap('Default line looks are not on the canvas engine yet.'),
@@ -379,8 +376,13 @@ const TEXTBOX = {
     lastTextLine = color;
     return run1(ctx, 'wordArt.textOutline', { color });
   }, { value: () => css(lastTextLine) }),
-  // Format Text Effects on the shape's text (format.textEffects formats a selected shape's whole text; rows/home.mjs).
-  'shapeFormat.wordArtStyles.textEffects': textEffectsDialog(),
+  // A pick formats the selected shape's whole text; Options opens Format Text Effects on it (rows/home.mjs).
+  'shapeFormat.wordArtStyles.textEffects': spec((ctx, id) => {
+    const [kind, v] = String(id ?? '').split(':');
+    if (kind === 'transform') return run1(ctx, 'wordArt.transform', { preset: v });
+    if (kind === 'shadow' || kind === 'glow') return run1(ctx, 'format.textEffects', { [kind]: v === 'none' ? null : kind === 'glow' ? Number(v) : v });
+    return textEffectsDialog().run(ctx);
+  }, { need: shapeOrText, reason: PICK_SHAPE }),
   'shapeFormat.wordArtStyles.launcher': formatPane('text'),
 };
 
@@ -900,6 +902,11 @@ const legacyRow = (run, more = {}) => ({
 });
 const setShadow = (ctx, shadow) => run1(ctx, 'shape.effects', { shadow });
 const shadowNow = async (ctx) => (await objNow(ctx))?.shape?.effects?.shadow ?? null;
+/** The shape's shadow as shape.effects takes it, or with none the one Shadow On turns on. */
+const shadowOrDefault = async (ctx) => {
+  const now = await shadowNow(ctx);
+  return now ? shadowParams(now) : SHADOW_ON;
+};
 /** A nudge: on a shape with no shadow, Word turns the default one on first. */
 const nudgeShadow = (dx, dy) => legacyRow(async (ctx) => setShadow(ctx, nudgedShadow((await shadowNow(ctx)) ?? SHADOW_ON, dx, dy)));
 const LS = 'shapeFormat.shadowEffects';
@@ -909,9 +916,15 @@ const LEGACY_SHADOW = {
     if (id === 'noShadow') return setShadow(ctx, null);
     return !!SHADOW_STYLES[id] && setShadow(ctx, SHADOW_STYLES[id]);
   }),
-  [`${LS}.shadowEffects.shadowColor`]: legacyRow(async (ctx) => {
-    const now = await shadowNow(ctx);
-    const base = now ? shadowParams(now) : SHADOW_ON;
+  // A colour of the grid; Automatic (no colour) is the grey of Word's default shadow.
+  [`${LS}.shadowEffects.shadowColor`]: legacyRow(async (ctx, pick) => pick === undefined
+    || setShadow(ctx, { ...(await shadowOrDefault(ctx)), color: hexOf(pick) ?? SHADOW_ON.color })),
+  [`${LS}.shadowEffects.shadowColor.semitransparentShadow`]: legacyRow(async (ctx) => {
+    const base = await shadowOrDefault(ctx);
+    return setShadow(ctx, { ...base, transparency: base.transparency > 0 ? 0 : 50 });
+  }, { active: (ctx) => objOf(ctx)?.shape?.effects?.shadow?.transparency > 0 }),
+  [`${LS}.shadowEffects.shadowColor.moreShadowColors`]: legacyRow(async (ctx) => {
+    const base = await shadowOrDefault(ctx);
     const color = hexOf(await ctx.dialog('colors', { value: css(base.color) }));
     return !!color && setShadow(ctx, { ...base, color });
   }),

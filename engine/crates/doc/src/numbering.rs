@@ -464,6 +464,38 @@ impl Document {
             _ => false,
         }
     }
+
+    /// The label of `p` in a box with DrawingML's text rules, and the number it shows: one more than the number of the
+    /// paragraph `before` it when [`Document::continues_number`] says it goes on counting from it, else its level's start; a
+    /// bullet level's own label; no label on an empty paragraph. No list counter moves.
+    pub fn drawn_label(
+        &self,
+        before: Option<(&Paragraph, Option<u32>)>,
+        p: &Paragraph,
+    ) -> (Option<(String, Level)>, Option<u32>) {
+        if p.text.is_empty() {
+            return (None, None);
+        }
+        if let Some(n) = self.numbered(p) {
+            let value = match before {
+                Some((prev, Some(v))) if self.continues_number(prev, p) => v.saturating_add(1),
+                _ => n.start,
+            };
+            return (
+                self.numbering.label(n.at.num, n.at.level, value),
+                Some(value),
+            );
+        }
+        let at = p
+            .props
+            .numbering
+            .or_else(|| self.styles.resolve_para(&p.props).numbering)
+            .filter(|n| n.num != 0);
+        (
+            at.and_then(|n| self.numbering.label(n.num, n.level, 1)),
+            None,
+        )
+    }
 }
 
 /// Running list counters while walking a document in order.

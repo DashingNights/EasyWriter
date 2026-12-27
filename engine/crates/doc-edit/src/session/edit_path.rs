@@ -12,11 +12,9 @@
 //! Every other command, and a key where any of this does not hold, takes the whole-document path as before.
 use std::collections::HashMap;
 
-use serde_json::Value;
 use ew_doc::para::OBJ;
-use ew_doc::{
-    Block, Blocks, ControlKind, Document, InlineObject, Paragraph, Path, Pos, StoryRef,
-};
+use ew_doc::{Block, Blocks, ControlKind, Document, InlineObject, Paragraph, Path, Pos, StoryRef};
+use serde_json::Value;
 
 use super::doc_state::Selection;
 use super::{Arc, CharProps, Session, Undo};

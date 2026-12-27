@@ -12,17 +12,17 @@ mod stack;
 mod text;
 mod theme;
 
+/// The chart model lives in ew-doc, shared with documents; every path it had here still names the same item.
+pub use ew_doc::chart::{
+    Axes, Axis, Beyond, Blanks, Chart, DESKTOP, ExcelPlot, Extra, Grid, Gridlines, Grouping, Kind,
+    Labels, Legend, MOBILE, MONTHS, Markers, Palette, Series,
+};
 pub use layout::{
     Anchor, Edge, Fill, Ink, Layout, Mark, TextMark, Turn, card, layout, layout_with, padding,
 };
 pub use paint::{draw, draw_card, draw_with, paint};
 pub use scale::{Ticks, intervals_for, nice_ticks, reaches_zero};
 pub use stack::{Span, stack};
-/// The chart model lives in ew-doc, shared with documents; every path it had here still names the same item.
-pub use ew_doc::chart::{
-    Axes, Axis, Beyond, Blanks, Chart, DESKTOP, ExcelPlot, Extra, Grid, Gridlines, Grouping, Kind,
-    Labels, Legend, MOBILE, MONTHS, Markers, Palette, Series,
-};
 pub use text::{
     Codes, Font, Inter, Measure, NoFormats, Numbers, Weight, fit, tick_label, value_label,
 };

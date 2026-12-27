@@ -1,11 +1,13 @@
 //! Design tab: themes, style sets, colours, fonts, paragraph spacing, watermark, page colour, borders.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
-use serde_json::{Value, json};
 use ew_doc::numbering::{Num, Numbering};
 use ew_doc::props::{Border, BorderStyle, Borders, CharProps, LineSpacing, Rgb, TextColor};
+use ew_doc::styles::Style;
 use ew_doc::{Document, StyleSheet, Watermark, styles};
+use serde_json::{Value, json};
 
 use super::sel_result;
 use super::templates::{apply_template_styles, copy_styles};
@@ -98,6 +100,8 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("design.theme", "Themes", "Design › Document Formatting", theme)
             .params(r#"{"name": string, "colors"?: ["RRGGBB" × 12: dk1, lt1, dk2, lt2, accent1-6, hlink, folHlink], "major"?: font, "minor"?: font} (with colors: an explicit theme under any name, the app's own catalogue; without: one of design.themes)"#)
             .state(|s| (Value::Null, json!(s.doc.settings.theme_name))),
+        CommandSpec::new("design.themeFile", "Browse for Themes", "Design › Document Formatting", theme_file)
+            .params(r#"{"data": base64 (a .thmx, .docx or .dotx file's bytes)} (the theme in the file, applied as design.theme applies an explicit theme)"#),
         CommandSpec::new("design.themeFonts", "Fonts", "Design › Document Formatting", |s, v| {
             let heading = p::req_str(v, "heading")?.to_string();
             let body = p::str(v, "body").unwrap_or(&heading).to_string();
@@ -181,38 +185,34 @@ pub fn specs() -> Vec<CommandSpec> {
     ]
 }
 
-fn set_fonts(s: &mut Session, heading: &str, body: &str) {
-    s.doc.settings.major_font = heading.into();
-    s.doc.settings.minor_font = body.into();
-    s.doc.styles_mut().default_chr.font = Some(body.into());
-    for st in &mut s.doc.styles_mut().styles {
-        if let Some(f) = &st.chr.font
-            && (f == styles::HEADING_FONT || st.id.starts_with("Heading") || st.id == "Title")
-        {
-            st.chr.font = Some(heading.into());
-        } else if st.chr.font.is_some() && st.chr.font.as_deref() != Some(heading) {
-            st.chr.font = Some(body.into());
+/// Names the theme in the document's styles where they do not name it yet, while the settings still hold the theme their values
+/// came from. Every change of the theme does this first.
+fn name_styles(doc: &mut Document) {
+    if !doc.styles.theme_named {
+        Arc::make_mut(&mut doc.styles).name_theme(doc.settings.theme_scope());
+    }
+}
+
+/// Gives the top and bottom paragraph borders of the styles that take the theme's first accent the colour `accent`.
+fn accent_borders(styles: &mut [Style], accent: Rgb) {
+    for st in styles.iter_mut().filter(|st| st.takes_accent()) {
+        if let Some(b) = st.para.borders.as_mut() {
+            for e in [&mut b.top, &mut b.bottom].into_iter().flatten() {
+                e.color = Some(accent);
+            }
         }
     }
 }
 
+fn set_fonts(s: &mut Session, heading: &str, body: &str) {
+    name_styles(&mut s.doc);
+    s.doc.settings.major_font = heading.into();
+    s.doc.settings.minor_font = body.into();
+}
+
 fn set_accent(s: &mut Session, accent: Rgb) {
-    for st in &mut s.doc.styles_mut().styles {
-        if st.id.starts_with("Heading")
-            && st.id.len() == 8
-            && st.id.as_bytes().get(7).is_some_and(|d| *d <= b'5')
-            || st.id == "IntenseQuote"
-            || st.id == "IntenseEmphasis"
-            || st.id == "IntenseReference"
-        {
-            st.chr.color = Some(TextColor::Rgb(accent));
-            if let Some(b) = st.para.borders.as_mut() {
-                for e in [&mut b.top, &mut b.bottom].into_iter().flatten() {
-                    e.color = Some(accent);
-                }
-            }
-        }
-    }
+    name_styles(&mut s.doc);
+    accent_borders(&mut s.doc.styles_mut().styles, accent);
     if let Some(c) = s.doc.settings.theme_colors.get_mut(4) {
         *c = accent;
     }
@@ -229,8 +229,9 @@ fn theme_colors(list: &Value) -> Result<Vec<Rgb>, CmdError> {
         .ok_or_else(|| CmdError::Params("`colors` is twelve \"RRGGBB\" colours".into()))
 }
 
-/// The theme's colours: the twelve slots, and the accent the headings show.
+/// The theme's colours: the twelve slots, and the accent of the headings' borders.
 fn set_colors(s: &mut Session, colors: &[Rgb]) {
+    name_styles(&mut s.doc);
     s.doc.settings.theme_colors = colors.to_vec();
     if let Some(a) = colors.get(4) {
         set_accent(s, *a);
@@ -294,6 +295,40 @@ fn theme(s: &mut Session, v: &Value) -> CmdResult {
     }
     s.doc.settings.theme_colors = colors;
     sel_result(s)
+}
+
+/// `design.themeFile`: the theme of an Office Theme, Word document or Word template file, applied as `design.theme` applies an
+/// explicit one. A colour slot the file does not give keeps the document's.
+fn theme_file(s: &mut Session, v: &Value) -> CmdResult {
+    let bytes = super::insert::base64_decode(p::req_str(v, "data")?)
+        .ok_or_else(|| CmdError::Params("bad base64".into()))?;
+    let no_theme = || CmdError::Failed("That file has no theme.".into());
+    let file = ew_docx::drawingml::theme_in_file(&bytes).ok_or_else(no_theme)?;
+    let elements = file.elements.ok_or_else(no_theme)?;
+    let colors = elements.colors.unwrap_or_default();
+    let (major, minor) = elements
+        .fonts
+        .map_or((None, None), |f| (f.major.latin, f.minor.latin));
+    if colors.iter().all(Option::is_none) && major.is_none() && minor.is_none() {
+        return Err(no_theme());
+    }
+    let own = &s.doc.settings.theme_colors;
+    let colors: Vec<String> = colors
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            c.unwrap_or_else(|| own.get(i).copied().unwrap_or(Rgb::BLACK))
+                .hex()
+        })
+        .collect();
+    let mut args = json!({"name": file.name.as_deref().unwrap_or("Custom"), "colors": colors});
+    if let Some(major) = major {
+        args["major"] = json!(major);
+    }
+    if let Some(minor) = minor {
+        args["minor"] = json!(minor);
+    }
+    theme(s, &args)
 }
 
 /// `doc`'s theme as `design.theme` takes it.
@@ -395,14 +430,23 @@ fn style_set(s: &mut Session, v: &Value) -> CmdResult {
         .get(4)
         .copied()
         .unwrap_or(styles::HEADING_BLUE);
-    let mut fresh = ew_doc::StyleSheet::builtin();
+    let mut fresh = StyleSheet::builtin();
     let line = Border {
         style: BorderStyle::Single,
         width: 0.75,
         color: Some(accent),
         space: 1.0,
     };
+    let named = s.doc.styles.theme_named;
     for st in &mut fresh.styles {
+        st.name_theme(None);
+        if !named {
+            // A document that does not name the theme yet takes its values: its faces, and its accent as it is.
+            if let Some(TextColor::Theme(_)) = st.chr.color {
+                st.chr.color = Some(TextColor::Rgb(accent));
+            }
+            st.chr.fix(s.doc.settings.theme_scope());
+        }
         let heading = st.id.starts_with("Heading") || st.id == "Title";
         match name {
             "basic" if heading => {
@@ -430,6 +474,7 @@ fn style_set(s: &mut Session, v: &Value) -> CmdResult {
             _ => {}
         }
     }
+    accent_borders(&mut fresh.styles, accent);
     // Overlay the set onto the document's sheet: every other style, the latent styles and the
     // document defaults stay as they are (no set defines its own defaults).
     for mut st in fresh.styles {
@@ -443,12 +488,6 @@ fn style_set(s: &mut Session, v: &Value) -> CmdResult {
             None => s.doc.styles_mut().styles.push(st),
         }
     }
-    let (h, b) = (
-        s.doc.settings.major_font.clone(),
-        s.doc.settings.minor_font.clone(),
-    );
-    set_fonts(s, &h, &b);
-    set_accent(s, accent);
     sel_result(s)
 }
 
@@ -600,6 +639,7 @@ fn picture_watermark(s: &mut Session, pv: &Value) -> CmdResult {
             if bytes.len() > 200 << 20 {
                 return Err(CmdError::Failed("the picture is larger than 200 MB".into()));
             }
+            let bytes = ew_geom::picture::upright(&bytes).unwrap_or(bytes);
             let ext = super::insert::image_ext(&bytes);
             s.doc.add_media(bytes, ext)
         }
@@ -788,12 +828,77 @@ fn page_borders_state(s: &Session) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::{Value, json};
-    use ew_doc::Document;
     use ew_doc::numbering::{Level, ListKind};
-    use ew_doc::props::{BorderStyle, NumRef, Rgb, TextColor};
+    use ew_doc::props::{
+        BorderStyle, ColorMod, ColorMods, FontName, FontScript, Ink, ModOp, NumRef, Rgb, TextColor,
+        ThemeColor, ThemeFont, ThemeSlot,
+    };
+    use ew_doc::styles::{Style, StyleKind};
+    use ew_doc::{CharProps, Document};
+    use serde_json::{Value, json};
 
     use crate::Session;
+
+    /// A theme of the app's catalogue, which shaded by `BF` gives 173A5B.
+    fn harbour() -> Value {
+        json!({
+            "name": "Harbour", "major": "Georgia", "minor": "Segoe UI",
+            "colors": ["000000", "FFFFFF", "44546A", "E7E6E6", "1F4E79", "ED7D31", "A5A5A5", "FFC000", "5B9BD5", "70AD47", "0563C1", "954F72"],
+        })
+    }
+
+    /// The colour and the face that style `id` itself gives its text.
+    fn drawn(doc: &Document, id: &str) -> (String, String) {
+        let scope = doc.settings.theme_scope();
+        let chr = &doc.styles.get(id).unwrap_or_else(|| panic!("{id}")).chr;
+        let color = match chr.color.map(|c| c.ink(scope)) {
+            Some(Ink::Rgb(c)) => c.hex(),
+            Some(Ink::Auto) => "auto".into(),
+            None => "none".into(),
+        };
+        let face = chr.face(FontScript::Latin, scope).unwrap_or("none");
+        (color, face.into())
+    }
+
+    /// The first accent of a new document.
+    const ACCENT: Rgb = Rgb(0x15, 0x60, 0x82);
+
+    fn looks(color: &str, face: &str) -> (String, String) {
+        (color.into(), face.into())
+    }
+
+    fn accent(shade: Option<i32>) -> TextColor {
+        let mut mods = ColorMods::default();
+        if let Some(val) = shade {
+            mods.push(ColorMod {
+                op: ModOp::WordShade,
+                val,
+            });
+        }
+        TextColor::Theme(ThemeColor {
+            slot: ThemeSlot::Accent1,
+            mods,
+        })
+    }
+
+    /// Adds the paragraph style `id` with this text to `doc`.
+    fn add_style(doc: &mut Document, id: &str, chr: CharProps) {
+        doc.styles_mut().upsert(Style {
+            id: id.into(),
+            name: id.into(),
+            kind: StyleKind::Paragraph,
+            chr,
+            ..Style::default()
+        });
+    }
+
+    fn fixed(color: Rgb, face: &str) -> CharProps {
+        CharProps {
+            color: Some(TextColor::Rgb(color)),
+            font: Some(face.into()),
+            ..CharProps::default()
+        }
+    }
 
     /// The levels of the list `num` of `doc` numbers with.
     fn levels(doc: &Document, num: u32) -> Vec<Level> {
@@ -919,7 +1024,7 @@ mod tests {
         let h1 = b.doc.styles.get("Heading1").unwrap();
         assert_eq!(h1.chr.color, Some(TextColor::Rgb(Rgb(0xc0, 0, 0))));
         assert_eq!(levels(&b.doc, heading_list(&b.doc)), levels(&a.doc, num));
-        assert_eq!(b.doc.styles.default_chr.font.as_deref(), Some("Georgia"));
+        assert_eq!(b.doc.styles.default_chr.font, Some("Georgia".into()));
         assert_eq!(a.run("design.defaultsWith", &ask(&d)).unwrap(), d);
         assert!(
             a.run(
@@ -971,13 +1076,301 @@ mod tests {
                 && s.doc.last_section.page_border_place.first_page.is_none()
         );
     }
+    /// A relationships part: each kind and its target.
+    fn rels(list: &[(&str, &str)]) -> String {
+        let list: String = list
+            .iter()
+            .map(|(kind, target)| format!(r#"<Relationship Id="r-{kind}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}" Target="{target}"/>"#))
+            .collect();
+        format!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{list}</Relationships>"#
+        )
+    }
+
+    fn package(parts: &[(&str, String)]) -> Vec<u8> {
+        use std::io::Write;
+        let mut zw = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, xml) in parts {
+            zw.start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zw.write_all(xml.as_bytes()).unwrap();
+        }
+        zw.finish().unwrap().into_inner()
+    }
+
+    /// An Office Theme file's package in the real layout: `_rels/.rels` to its theme manager, whose relationships give the theme.
+    fn thmx(theme: &str) -> Vec<u8> {
+        package(&[
+            (
+                "_rels/.rels",
+                rels(&[("officeDocument", "theme/theme/themeManager.xml")]),
+            ),
+            (
+                "theme/theme/themeManager.xml",
+                "<a:themeManager/>".to_owned(),
+            ),
+            (
+                "theme/theme/_rels/themeManager.xml.rels",
+                rels(&[("theme", "theme1.xml")]),
+            ),
+            ("theme/theme/theme1.xml", theme.to_owned()),
+        ])
+    }
+
+    /// A Word file whose Heading 1 and Lead name its theme (Cambria, Calibri and 4472C4), and whose Heading 2 has the built-in
+    /// heading colour and body face as its own.
+    fn themed_file() -> Document {
+        const W: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main""#;
+        let style = |id: &str, name: &str, rpr: &str| {
+            format!(
+                r#"<w:style w:type="paragraph" w:styleId="{id}"><w:name w:val="{name}"/><w:rPr>{rpr}</w:rPr></w:style>"#
+            )
+        };
+        let styles: String = [
+            style("Heading1", "heading 1", r#"<w:rFonts w:asciiTheme="majorHAnsi" w:hAnsiTheme="majorHAnsi"/><w:color w:val="2F5496" w:themeColor="accent1" w:themeShade="BF"/>"#),
+            style("Heading2", "heading 2", r#"<w:rFonts w:ascii="Aptos" w:hAnsi="Aptos"/><w:color w:val="0F4761"/>"#),
+            style("Lead", "Lead", r#"<w:rFonts w:asciiTheme="minorHAnsi" w:hAnsiTheme="minorHAnsi"/><w:color w:val="4472C4" w:themeColor="accent1"/>"#),
+        ]
+        .concat();
+        let bytes = package(&[
+            (
+                "_rels/.rels",
+                rels(&[("officeDocument", "word/document.xml")]),
+            ),
+            (
+                "word/document.xml",
+                format!(
+                    r#"<w:document {W}><w:body><w:p><w:r><w:t>Text</w:t></w:r></w:p></w:body></w:document>"#
+                ),
+            ),
+            (
+                "word/_rels/document.xml.rels",
+                rels(&[("styles", "styles.xml"), ("theme", "theme.xml")]),
+            ),
+            (
+                "word/styles.xml",
+                format!(r#"<w:styles {W}>{styles}</w:styles>"#),
+            ),
+            (
+                "word/theme.xml",
+                r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="T"><a:themeElements>
+<a:clrScheme name="T"><a:accent1><a:srgbClr val="4472C4"/></a:accent1></a:clrScheme>
+<a:fontScheme name="T"><a:majorFont><a:latin typeface="Cambria"/></a:majorFont><a:minorFont><a:latin typeface="Calibri"/></a:minorFont></a:fontScheme>
+</a:themeElements></a:theme>"#
+                    .to_owned(),
+            ),
+        ]);
+        ew_docx::read(&bytes).expect("the file reads")
+    }
+
+    /// A new document's built-in headings follow its first theme change as the darkened accent, and one that an earlier build
+    /// gave the plain accent follows it plain. A colour and a face of the document's own stay, a refused theme changes nothing,
+    /// and one undo step takes back the theme, the references and the note that the styles hold them.
+    #[test]
+    fn a_first_theme_change_names_the_built_in_styles_in_one_undo_step() {
+        let own = fixed(Rgb(0xc0, 0, 0), "Arial");
+        let mut new = Document::new();
+        add_style(&mut new, "Mine", own.clone());
+        let mut stored = Document::new();
+        add_style(&mut stored, "Mine", own);
+        let heading1 = stored.styles_mut().get_mut("Heading1");
+        heading1.expect("Heading 1").chr.color = Some(TextColor::Rgb(ACCENT));
+        let mut form: Value =
+            serde_json::from_slice(&stored.to_json().expect("it stores")).expect("the stored form");
+        form["version"] = json!(35);
+        assert!(!form.to_string().contains("themeNamed"));
+        let mut stored: Document = serde_json::from_value(form).expect("it reads back");
+        stored.upgrade().expect("an older form opens");
+
+        for (doc, heading1) in [(new, "173A5B"), (stored, "1F4E79")] {
+            let mut s = Session::new(doc);
+            assert!(
+                s.run("design.theme", &json!({"name": "No Such Theme"}))
+                    .is_err()
+            );
+            assert!(
+                s.run("design.themeColors", &json!({"colors": ["1F4E79"]}))
+                    .is_err()
+            );
+            let before = s.doc.clone();
+            assert!(!before.styles.theme_named, "a refused theme names nothing");
+            s.run("design.theme", &harbour()).expect("the theme");
+            let look = |id: &str| drawn(&s.doc, id);
+            assert_eq!(look("Heading1"), looks(heading1, "Georgia"));
+            assert_eq!(look("Heading2"), looks("173A5B", "Georgia"));
+            assert_eq!(look("Heading3"), looks("173A5B", "Segoe UI"));
+            assert_eq!(look("Title").1, "Georgia");
+            assert_eq!(look("Mine"), looks("C00000", "Arial"));
+            let scope = s.doc.settings.theme_scope();
+            let body = s.doc.styles.default_chr.face(FontScript::Latin, scope);
+            assert_eq!(body, Some("Segoe UI"));
+            assert!(s.doc.styles.theme_named);
+
+            assert!(s.undo());
+            assert!(s.doc.same_content(&before), "one step takes it all back");
+            assert!(!s.doc.styles.theme_named);
+        }
+    }
+
+    /// Once the styles name the theme, what the user fixes by hand stays at every later theme change, the theme's own accent and
+    /// faces included.
+    #[test]
+    fn a_fixed_colour_or_font_stays_at_the_second_theme_change() {
+        let mut s = Session::new(Document::new());
+        s.run("design.theme", &harbour()).expect("the first theme");
+        for (id, chr) in [
+            ("Heading1", fixed(Rgb(0x1f, 0x4e, 0x79), "Georgia")),
+            ("Heading2", fixed(Rgb(0x0f, 0x47, 0x61), "Aptos")),
+        ] {
+            s.run("styles.define", &json!({"style": id, "chr": chr}))
+                .unwrap_or_else(|e| panic!("{id}: {e}"));
+        }
+        s.run("design.theme", &json!({"name": "Craft"}))
+            .expect("the second theme");
+        assert_eq!(drawn(&s.doc, "Heading1"), looks("1F4E79", "Georgia"));
+        assert_eq!(drawn(&s.doc, "Heading2"), looks("0F4761", "Aptos"));
+        assert_eq!(
+            drawn(&s.doc, "Heading4"),
+            looks("104861", "Aptos"),
+            "the rest follow"
+        );
+    }
+
+    /// In a Word file whose styles name the theme, those styles follow a theme change, and a heading with a face and a colour of
+    /// its own keeps them although they are the built-in ones.
+    #[test]
+    fn a_word_file_that_names_the_theme_keeps_its_fixed_heading_font() {
+        let mut s = Session::new(themed_file());
+        assert_eq!(drawn(&s.doc, "Heading1"), looks("2F5496", "Cambria"));
+        assert_eq!(drawn(&s.doc, "Lead"), looks("4472C4", "Calibri"));
+        let before = s.doc.clone();
+        s.run("design.theme", &harbour()).expect("the theme");
+        assert_eq!(drawn(&s.doc, "Heading1"), looks("173A5B", "Georgia"));
+        assert_eq!(drawn(&s.doc, "Lead"), looks("1F4E79", "Segoe UI"));
+        assert_eq!(drawn(&s.doc, "Heading2"), looks("0F4761", "Aptos"));
+        assert!(s.undo());
+        assert!(s.doc.same_content(&before), "one step takes it all back");
+    }
+
+    /// A style set's own text colours stand over the theme's, its headings take the theme as the document's styles do, by value
+    /// or by reference, and a style the set does not carry keeps its reference.
+    #[test]
+    fn a_style_set_keeps_its_own_colours_and_the_documents_references() {
+        let lead = CharProps {
+            color: Some(accent(None)),
+            font: Some(FontName::Theme(ThemeFont::Minor)),
+            ..CharProps::default()
+        };
+        for named in [false, true] {
+            let mut s = Session::new(Document::new());
+            if named {
+                s.run("design.theme", &json!({"name": "Craft"}))
+                    .expect("the theme a new document has");
+            }
+            add_style(&mut s.doc, "Lead", lead.clone());
+            s.run("design.styleSet", &json!({"name": "shaded"}))
+                .expect("shaded");
+            let style = |id: &str| s.doc.styles.get(id).unwrap_or_else(|| panic!("{id}"));
+            assert_eq!(
+                style("Heading1").chr.color,
+                Some(TextColor::Rgb(Rgb::WHITE))
+            );
+            assert_eq!(style("Heading1").para.shading, Some(ACCENT));
+            let (color, font) = if named {
+                (accent(Some(0xbf)), FontName::Theme(ThemeFont::Major))
+            } else {
+                (TextColor::Rgb(ACCENT), "Aptos Display".into())
+            };
+            assert_eq!(style("Heading2").chr.color, Some(color));
+            assert_eq!(style("Heading2").chr.font, Some(font));
+            assert_eq!(style("Lead").chr, lead);
+            assert_eq!(s.doc.styles.theme_named, named);
+
+            s.run("design.styleSet", &json!({"name": "lines"}))
+                .expect("lines");
+            let borders = s.doc.styles.get("Heading1").and_then(|h| h.para.borders);
+            let line = borders.and_then(|b| b.bottom).expect("a line under it");
+            assert_eq!(line.color, Some(ACCENT));
+        }
+    }
+
+    /// A sheet that comes in whole leaves the styles naming the theme only when it names the theme itself. Without that, the next
+    /// theme change would leave its fixed built-in styles as they are.
+    #[test]
+    fn a_whole_sheet_leaves_the_theme_named_only_when_both_sheets_name_it() {
+        for (own, set) in [(false, false), (false, true), (true, false), (true, true)] {
+            let new = |named: bool| {
+                let mut s = Session::new(Document::new());
+                if named {
+                    s.run("design.theme", &json!({"name": "Craft"}))
+                        .expect("the theme a new document has");
+                }
+                s
+            };
+            let set_payload = new(set)
+                .run("design.currentStyleSet", &json!({}))
+                .expect("the set");
+            let mut s = new(own);
+            s.run("design.styleSet", &set_payload).expect("it applies");
+            assert_eq!(s.doc.styles.theme_named, own && set, "{own} {set}");
+            s.run("design.theme", &harbour()).expect("the next theme");
+            assert_eq!(drawn(&s.doc, "Heading1"), looks("173A5B", "Georgia"));
+        }
+    }
+
+    #[test]
+    fn a_theme_file_applies_its_name_colours_and_fonts_in_one_undo_step() {
+        let theme = r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Archway"><a:themeElements>
+<a:clrScheme name="A"><a:dk1><a:srgbClr val="112233"/></a:dk1></a:clrScheme>
+<a:fontScheme name="A"><a:majorFont><a:latin typeface="Gill Sans MT"/></a:majorFont><a:minorFont><a:latin typeface="Gill Sans MT"/></a:minorFont></a:fontScheme>
+</a:themeElements></a:theme>"#;
+        let mut s = Session::new(Document::new());
+        let before = s.doc.settings.clone();
+        let data = crate::cmd::insert::base64_encode(&thmx(theme));
+        s.run("design.themeFile", &json!({ "data": data })).unwrap();
+        let t = &s.doc.settings;
+        assert_eq!(t.theme_name, "Archway");
+        assert_eq!(t.theme_colors[0], Rgb(0x11, 0x22, 0x33));
+        assert_eq!(
+            t.theme_colors[1], before.theme_colors[1],
+            "a slot the file does not give keeps the document's"
+        );
+        assert_eq!(
+            (t.major_font.as_str(), t.minor_font.as_str()),
+            ("Gill Sans MT", "Gill Sans MT")
+        );
+        assert!(s.undo());
+        assert_eq!(
+            (
+                s.doc.settings.theme_name.as_str(),
+                s.doc.settings.theme_colors[0]
+            ),
+            (before.theme_name.as_str(), before.theme_colors[0]),
+            "one undo step takes it all back"
+        );
+    }
+
+    #[test]
+    fn a_file_with_no_theme_is_refused_and_changes_nothing() {
+        let mut s = Session::new(Document::new());
+        let rev = s.rev();
+        let empty = r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Empty"><a:themeElements/></a:theme>"#;
+        for bytes in [thmx(empty), b"not a zip".to_vec()] {
+            let data = crate::cmd::insert::base64_encode(&bytes);
+            let err = s
+                .run("design.themeFile", &json!({ "data": data }))
+                .expect_err("no theme");
+            assert_eq!(err.to_string(), "That file has no theme.");
+        }
+        assert_eq!(s.rev(), rev, "nothing changed");
+    }
 }
 
 #[cfg(test)]
 mod watermark_tests {
     use crate::Session;
-    use serde_json::json;
     use ew_doc::Document;
+    use serde_json::json;
 
     fn png(w: u32, h: u32) -> String {
         let mut out = Vec::new();

@@ -2,8 +2,8 @@
 //! document keeps its own text, selection, undo and find state, and work addressed to a document
 //! by id lands in that document whichever one is active.
 
-use serde_json::{Value, json};
 use ew_doc::StoryRef;
+use serde_json::{Value, json};
 
 use crate::Session;
 
@@ -436,4 +436,41 @@ fn input_method_joins_stay_with_their_window() {
     run(&mut s, "edit.undo", json!({}));
     assert_eq!(text(&s).trim(), "Hello", "B's typing is its own undo step");
     drop(a);
+}
+
+/// A view that comes back after another view changed the document drops its open equation edit and
+/// its header return place, as both name the text by path; one that comes back to the same document
+/// keeps both.
+#[test]
+fn a_view_back_on_a_changed_document_has_no_equation_edit_or_header_return() {
+    let a_open = || {
+        let mut s = s();
+        run(&mut s, "text.insert", json!({"text": "Hello"}));
+        let b = s.copy_view();
+        run(&mut s, "insert.equation", json!({}));
+        assert!(s.math.is_some(), "editing the new equation");
+        s.hf_return = Some(crate::Selection::caret(s.doc.start_of(StoryRef::Body)));
+        (s, b)
+    };
+
+    let (mut changed, b) = a_open();
+    let a = changed.take_view();
+    changed.put_view(b);
+    // After the equation, so the path A's equation edit names still holds an equation.
+    changed.sel = crate::Selection::caret(changed.doc.end_of(StoryRef::Body));
+    run(&mut changed, "text.insert", json!({"text": "x"}));
+    let b = changed.take_view();
+    changed.put_view(a);
+    assert!(changed.math.is_none(), "B's edit changed the document");
+    assert!(changed.hf_return.is_none(), "B's edit changed the document");
+    drop(b);
+
+    let (mut same, b) = a_open();
+    let a = same.take_view();
+    same.put_view(b);
+    let b = same.take_view();
+    same.put_view(a);
+    assert!(same.math.is_some(), "nothing changed while A was out");
+    assert!(same.hf_return.is_some(), "nothing changed while A was out");
+    drop(b);
 }

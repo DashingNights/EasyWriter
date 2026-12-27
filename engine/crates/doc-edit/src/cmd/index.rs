@@ -3,12 +3,12 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::{Value, json};
 use ew_doc::collate::{SortKey, heading_letter, sort_key};
 use ew_doc::para::InlineObject;
 use ew_doc::props::{CharProps, TabAlign, TabLeader, TabStop};
 use ew_doc::section::SectionStart;
 use ew_doc::{Block, Paragraph, Path, Pos, StoryRef};
+use serde_json::{Value, json};
 
 use super::references::{FieldCode, leader};
 use super::sel_result;

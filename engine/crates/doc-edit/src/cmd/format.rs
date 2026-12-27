@@ -2,11 +2,13 @@
 
 use std::sync::Arc;
 
-use serde_json::{Value, json};
 use ew_doc::eq::{COMBINE_MAX, Combined, EncloseShape, EncloseStyle, Enclosure};
-use ew_doc::props::{Border, CharProps, Highlight, Rgb, TextColor, Underline, VertAlign};
+use ew_doc::props::{
+    Border, CharProps, FontScript, Highlight, Ink, Rgb, TextColor, Underline, VertAlign,
+};
 use ew_doc::resolve::ResolvedChar;
 use ew_doc::{InlineObject, PartKind, Pos, RevisionKind, SizeLadder, StoryRef};
+use serde_json::{Value, json};
 
 use super::sel_result;
 use super::tools::{is_turkic, lower_char, upper_char};
@@ -287,11 +289,19 @@ pub(crate) fn resolved(s: &Session) -> Vec<ResolvedChar> {
             let Some(p) = s.doc.para_at(&a) else { continue };
             // An empty cell: its mark's formatting.
             if a == b {
-                out.push(s.doc.styles.resolve_char(p.props.style.as_deref(), &p.mark));
+                out.push(s.doc.styles.resolve_char(
+                    s.doc.settings.theme_scope(),
+                    p.props.style.as_deref(),
+                    &p.mark,
+                ));
             }
             for (r, c) in p.run_ranges() {
                 if r.end > a.off && r.start < b.off {
-                    out.push(s.doc.styles.resolve_char(p.props.style.as_deref(), c));
+                    out.push(s.doc.styles.resolve_char(
+                        s.doc.settings.theme_scope(),
+                        p.props.style.as_deref(),
+                        c,
+                    ));
                 }
             }
             if out.len() > 10_000 {
@@ -309,11 +319,11 @@ pub(crate) fn resolved(s: &Session) -> Vec<ResolvedChar> {
             let Some(span) = selected_text_box(s).or_else(|| target(s)) else {
                 let f = &s.sel.focus;
                 let style = s.doc.para_at(f).and_then(|p| p.props.style.clone());
-                out.push(
-                    s.doc
-                        .styles
-                        .resolve_char(style.as_deref(), &s.typing_props()),
-                );
+                out.push(s.doc.styles.resolve_char(
+                    s.doc.settings.theme_scope(),
+                    style.as_deref(),
+                    &s.typing_props(),
+                ));
                 return out;
             };
             vec![span]
@@ -328,7 +338,11 @@ pub(crate) fn resolved(s: &Session) -> Vec<ResolvedChar> {
             let to = if path == b.path { b.off } else { p.len() };
             for (r, c) in p.run_ranges() {
                 if r.end > from && r.start < to {
-                    out.push(s.doc.styles.resolve_char(p.props.style.as_deref(), c));
+                    out.push(s.doc.styles.resolve_char(
+                        s.doc.settings.theme_scope(),
+                        p.props.style.as_deref(),
+                        c,
+                    ));
                 }
             }
             if out.len() > 10_000 {
@@ -342,11 +356,11 @@ pub(crate) fn resolved(s: &Session) -> Vec<ResolvedChar> {
         let style = p.and_then(|p| p.props.style.clone());
         // An empty selected text box has only its paragraph mark, which is what gets formatted.
         let empty_box = selected_text_box(s).and(p).map(|p| &p.mark);
-        out.push(
-            s.doc
-                .styles
-                .resolve_char(style.as_deref(), empty_box.unwrap_or(&s.typing_props())),
-        );
+        out.push(s.doc.styles.resolve_char(
+            s.doc.settings.theme_scope(),
+            style.as_deref(),
+            empty_box.unwrap_or(&s.typing_props()),
+        ));
     }
     out
 }
@@ -407,11 +421,11 @@ fn font(s: &mut Session, v: &Value) -> CmdResult {
     });
     apply(s, &|c| {
         if let Some(n) = &name {
-            c.font = Some(n.clone());
-            c.font_cs = Some(n.clone());
+            c.font = Some(n.clone().into());
+            c.font_cs = Some(n.clone().into());
         }
         if let Some(n) = &ea {
-            c.font_ea = Some(n.clone());
+            c.font_ea = Some(n.clone().into());
         }
     })
 }
@@ -465,7 +479,13 @@ fn step_size(s: &mut Session, dir: i32) -> CmdResult {
 fn step_powerpoint(s: &mut Session, up: bool) -> CmdResult {
     let styles = Arc::clone(&s.doc.styles);
     let stepped = |style: Option<&str>, c: &mut CharProps| {
-        let from = f64::from(styles.resolve_char(style, c).size);
+        let from = f64::from(
+            styles
+                .char_props_in(style, None, c)
+                .size
+                .unwrap_or(ew_doc::props::DEFAULT_FONT_SIZE)
+                .clamp(1.0, 1638.0),
+        );
         let to = if up {
             SizeLadder::powerpoint_up(from)
         } else {
@@ -531,9 +551,10 @@ fn underline_color(s: &mut Session, v: &Value) -> CmdResult {
     let c = p::req_str(v, "color")?;
     let rgb = match TextColor::parse(c)
         .ok_or_else(|| CmdError::Params("color must be RRGGBB or auto".into()))?
+        .ink(s.doc.settings.theme_scope())
     {
-        TextColor::Auto => None,
-        TextColor::Rgb(rgb) => Some(rgb),
+        Ink::Auto => None,
+        Ink::Rgb(rgb) => Some(rgb),
     };
     apply(s, &|x| x.underline_color = rgb)
 }
@@ -542,7 +563,11 @@ fn underline_color(s: &mut Session, v: &Value) -> CmdResult {
 /// Resolve one run at a time and stop at the first mismatch, without collecting them.
 fn target_has_highlight(s: &Session, h: Highlight) -> bool {
     let matches = |style: Option<&str>, props: &CharProps| {
-        s.doc.styles.resolve_char(style, props).highlight == h.rgb()
+        s.doc
+            .styles
+            .resolve_char(s.doc.settings.theme_scope(), style, props)
+            .highlight
+            == h.rgb()
     };
     let mut seen = false;
     if let Some(rows) = column_rows(s) {
@@ -687,7 +712,11 @@ fn change_case(s: &mut Session, v: &Value) -> CmdResult {
                     let lang = s
                         .doc
                         .styles
-                        .resolve_char(p.props.style.as_deref(), p.props_of_char(*off))
+                        .resolve_char(
+                            s.doc.settings.theme_scope(),
+                            p.props.style.as_deref(),
+                            p.props_of_char(*off),
+                        )
                         .lang;
                     is_turkic(lang.as_deref().or(s.editing_lang.as_deref()))
                 })
@@ -1092,7 +1121,7 @@ pub fn state(s: &Session) -> Value {
         "spacing": same(&|r| json!(r.spacing)),
         // Kerning for fonts: the smallest kerned size, points; 0 = off.
         "kern": same(&|r| json!(r.kern)),
-        "color": same(&|r| json!(match r.color { TextColor::Auto => "auto".to_string(), TextColor::Rgb(c) => c.hex() })),
+        "color": same(&|r| json!(match r.color { Ink::Auto => "auto".to_string(), Ink::Rgb(c) => c.hex() })),
         "highlight": same(&|r| json!(r.highlight.map(|c| c.hex()))),
         "style": style,
         "styleName": style_name,
@@ -1393,6 +1422,7 @@ fn text_size(s: &Session, at: &Pos, props: &CharProps) -> f32 {
     s.doc
         .styles
         .resolve_char(
+            s.doc.settings.theme_scope(),
             style.as_deref(),
             &CharProps {
                 size: None,
@@ -1406,14 +1436,15 @@ fn text_size(s: &Session, at: &Pos, props: &CharProps) -> f32 {
 /// The dialog's view of Combine Characters at the selection: the field there (its text, font and size) or the selection's
 /// text, with the size Word offers (half the text's).
 fn combine_state(s: &Session) -> Value {
+    let scope = s.doc.settings.theme_scope();
     if let Some((at, c, props)) = combined_at(s) {
         let base = text_size(s, &at, &props);
-        return json!({"current": true, "text": format!("{}{}", c.top, c.bottom), "font": props.font, "size": props.size, "textSize": base});
+        return json!({"current": true, "text": format!("{}{}", c.top, c.bottom), "font": props.face(FontScript::Latin, scope), "size": props.size, "textSize": base});
     }
     match combine_source(s) {
         Ok((a, _, text, props)) => {
             let base = text_size(s, &a, &props);
-            json!({"current": false, "text": text, "font": props.font, "size": (base / 2.0 * 2.0).round() / 2.0, "textSize": base})
+            json!({"current": false, "text": text, "font": props.face(FontScript::Latin, scope), "size": (base / 2.0 * 2.0).round() / 2.0, "textSize": base})
         }
         Err(e) => json!({"current": false, "text": "", "reason": e.to_string()}),
     }
@@ -1482,7 +1513,7 @@ fn combine(s: &mut Session, v: &Value) -> CmdResult {
         .filter(|z| z.is_finite())
         .map_or(((base / 2.0) * 2.0).round() / 2.0, |z| z.clamp(1.0, 1638.0));
     if let Some(f) = p::str(v, "font").map(str::trim).filter(|f| !f.is_empty()) {
-        (props.font, props.font_ea) = (Some(f.to_string()), Some(f.to_string()));
+        (props.font, props.font_ea) = (Some(f.into()), Some(f.into()));
     }
     let c = Combined::of(&text, size);
     (props.size, props.size_cs, props.scale) = (Some(size), Some(size), Some(c.scale(size, base)));
@@ -1608,6 +1639,59 @@ mod tests {
     }
 
     #[test]
+    fn format_painter_neither_copies_nor_drops_a_mention() {
+        use crate::Session;
+        use ew_doc::people::MemberId;
+        use serde_json::json;
+        let ann: MemberId =
+            serde_json::from_value(json!("7c9e6679-7425-40de-944b-e07fc1f90ae7")).unwrap();
+        let select = |s: &mut Session, from: usize, to: usize| {
+            let at = |off: usize| json!({"block": 0, "off": off});
+            s.run(
+                "select.range",
+                &json!({"anchor": at(from), "focus": at(to)}),
+            )
+            .unwrap();
+        };
+        // Picks up at `from`, paints over `onto` (a caret when its ends meet), and reads the
+        // character at `read`.
+        let paint = |from: usize, onto: (usize, usize), read: usize| {
+            let mut s = Session::new(ew_doc::Document::new());
+            s.run("document.setText", &json!({"text": "Ann plain words"}))
+                .unwrap();
+            select(&mut s, 0, 3);
+            s.run(
+                "format.set",
+                &json!({"props": {"mention": ann, "bold": true}}),
+            )
+            .unwrap();
+            select(&mut s, 10, 15);
+            s.run("format.italic", &json!({})).unwrap();
+            select(&mut s, from, from);
+            s.run("edit.formatPainter", &json!({})).unwrap();
+            select(&mut s, onto.0, onto.1);
+            s.run("edit.pasteFormat", &json!({})).unwrap();
+            let c = s.doc.body[0].as_para().unwrap().props_of_char(read).clone();
+            (c.bold, c.italic, c.mention)
+        };
+        assert_eq!(
+            [
+                paint(1, (4, 9), 5),
+                paint(1, (6, 6), 5),
+                paint(12, (0, 3), 1),
+                paint(12, (1, 1), 1),
+            ],
+            [
+                (Some(true), None, None),
+                (Some(true), None, None),
+                (None, Some(true), Some(ann)),
+                (None, Some(true), Some(ann)),
+            ],
+            "from the mention onto \"plain\" over a selection and at a caret, then from \"words\" onto the mention"
+        );
+    }
+
+    #[test]
     fn sentence_case_ignores_decimal_points() {
         // #3485: A period between two digits is a decimal point, not a sentence boundary.
         assert_eq!(
@@ -1624,9 +1708,9 @@ mod tests {
 #[cfg(test)]
 mod combine_tests {
     use crate::{Selection, Session};
-    use serde_json::json;
     use ew_doc::eq::Combined;
     use ew_doc::{Document, InlineObject, Pos};
+    use serde_json::json;
 
     /// The paragraph's Combine Characters field and its size and scaling.
     fn field(doc: &Document) -> Option<(Combined, Option<f32>, Option<f32>)> {

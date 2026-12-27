@@ -212,7 +212,7 @@ fn enter(s: &mut Session, undo_step: bool) -> Result<(), CmdError> {
     Ok(())
 }
 
-/// In a table: next cell (adds a row at the end). At the start of a list item: demote. With "Set
+/// In a table: next cell, past rows the view leaves out (adds a row at the end). At the start of a list item: demote. With "Set
 /// left- and first-indent with tabs and backspaces" on, at the start of a line of a paragraph with
 /// text: indent. Else a tab.
 pub(super) fn tab(s: &mut Session, _: &Value) -> CmdResult {
@@ -229,11 +229,16 @@ pub(super) fn tab(s: &mut Session, _: &Value) -> CmdResult {
         let (nr, nc) = if c + 1 < row_len {
             (r, c + 1)
         } else {
-            (r + 1, 0)
+            let below = (r + 1..t.rows.len()).find(|&x| !s.row_hidden(story, &tpath, x));
+            (below.unwrap_or(t.rows.len()), 0)
         };
         if nr >= t.rows.len() {
+            let rid = crate::cmd::table::tracked_insertion(s);
             let t = s.doc.table_mut(story, &tpath)?;
             t.insert_row(nr, r);
+            if let Some(row) = t.rows.get_mut(nr) {
+                row.props.ins = rid;
+            }
         }
         let mut path = tpath.0.clone();
         path.extend([nr as u32, nc as u32, 0]);
@@ -368,14 +373,15 @@ pub(super) fn back_tab(s: &mut Session, _: &Value) -> CmdResult {
     }
     if let Some((tpath, r, c)) = s.doc.cell_of(s.sel.focus.story, &s.sel.focus.path) {
         let story = s.sel.focus.story;
+        let above = (0..r).rev().find(|&x| !s.row_hidden(story, &tpath, x));
         let (nr, nc) = if c > 0 {
             (r, c - 1)
-        } else if r > 0 {
+        } else if let Some(above) = above {
             (
-                r - 1,
+                above,
                 s.doc
                     .table(story, &tpath)
-                    .and_then(|t| t.rows.get(r - 1))
+                    .and_then(|t| t.rows.get(above))
                     .map(|x| x.cells.len().saturating_sub(1))
                     .unwrap_or(0),
             )

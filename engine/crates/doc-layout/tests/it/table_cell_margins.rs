@@ -55,10 +55,12 @@ fn table_cells_are_padded_as_word_pads_them() {
         for cell in CELLS {
             let (word, super_) = (padding(&reference.pages, cell), padding(&ours, cell));
             let want = expected(case, cell, word);
-            println!("{case:9} {cell:13} Word {word:5.2}  Super {super_:5.2}  expected {want:5.2}");
+            println!(
+                "{case:9} {cell:13} Word {word:5.2}  EasyWriter {super_:5.2}  expected {want:5.2}"
+            );
             if (want - super_).abs() > TOLERANCE {
                 off.push(format!(
-                    "{case} {cell}: Word {word:.2}, Super {super_:.2}, expected {want:.2}"
+                    "{case} {cell}: Word {word:.2}, EasyWriter {super_:.2}, expected {want:.2}"
                 ));
             }
         }

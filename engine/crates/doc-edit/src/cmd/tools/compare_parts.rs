@@ -12,10 +12,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use serde_json::Value;
 use ew_doc::para::{InlineObject, NoteKind, OBJ};
 use ew_doc::section::HeaderSet;
 use ew_doc::{Block, Document, Paragraph, RevisionKind, StoryRef};
+use serde_json::Value;
 
 use crate::p;
 
@@ -422,10 +422,7 @@ fn header_slots(doc: &Document) -> Vec<Option<u32>> {
 /// gets a move name and revisions of its own, made like `ins` and `del`. → how many moves.
 pub(super) fn mark_moves(
     out: &mut [Arc<Block>],
-    (revisions, id_source): (
-        &mut BTreeMap<u32, ew_doc::Revision>,
-        &ew_doc::IdSource,
-    ),
+    (revisions, id_source): (&mut BTreeMap<u32, ew_doc::Revision>, &ew_doc::IdSource),
     (ins, del): (u32, u32),
 ) -> usize {
     let whole = |b: &Block, r: u32, del: bool| match b {
@@ -502,8 +499,8 @@ pub(super) fn mark_moves(
 #[cfg(test)]
 mod tests {
     use crate::Session;
-    use serde_json::{Value, json};
     use ew_doc::{Document, StoryRef};
+    use serde_json::{Value, json};
 
     fn engine(doc: &Document) -> String {
         crate::cmd::insert::base64_encode(&serde_json::to_vec(doc).unwrap())

@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use super::{
     CmdError, CmdResult, InlineObject, Paragraph, Pos, Selection, Session, StoryRef, Value,
     fmt_revisions, json, p, pos_json, sel_result,
@@ -60,7 +62,7 @@ fn resolve_runs(
 
 /// Accept or reject a revision range in one paragraph; `mark` includes its paragraph mark (and
 /// the section break on it), `props` the paragraph's own formatting change.
-fn resolve_para(
+pub(super) fn resolve_para(
     s: &mut Session,
     story: StoryRef,
     path: &ew_doc::Path,
@@ -191,7 +193,8 @@ fn resolve_cell_of(
 }
 
 /// A tracked change, for navigation and the Reviewing Pane: its range, kind (`insert`,
-/// `delete`, `format`), revision, and for a formatting change the properties it set.
+/// `delete`, `format`, a move's end, or a table row's or cell's own change), revision, and for a formatting change the
+/// properties it set.
 struct Change {
     a: Pos,
     b: Pos,
@@ -348,12 +351,12 @@ fn resolve_every(s: &mut Session, accept: bool, picked: Picked) -> Result<(), Cm
     {
         fmt_revisions::resolve_section(&mut s.doc.last_section, accept);
     }
-    Ok(())
+    super::cells::resolve_structure(s, accept, picked)
 }
 
 /// Every paragraph of story `st` by its path, in tables as deep as they nest (ew_doc::table::MAX_TABLE_DEPTH): Compare marks
 /// a table nested deeper than `Document::para_paths` reaches, and Accept and Reject All must reach every change it made.
-fn every_para(doc: &ew_doc::Document, st: StoryRef) -> Vec<ew_doc::Path> {
+pub(super) fn every_para(doc: &ew_doc::Document, st: StoryRef) -> Vec<ew_doc::Path> {
     fn walk(blocks: &ew_doc::Blocks, at: &mut Vec<u32>, out: &mut Vec<ew_doc::Path>) {
         if at.len() > 3 * ew_doc::table::MAX_TABLE_DEPTH {
             return;
@@ -451,8 +454,8 @@ pub(super) fn resolve_by(s: &mut Session, v: &Value) -> CmdResult {
 }
 
 /// Accept or reject the revisions `picked` from `a` to `b` (in order) and nothing else (`place_in` says what of each paragraph
-/// a place covers). A range of no width is also its table cell's, row's and table's own formatting, where a card for a table's
-/// change sits.
+/// a place covers). A range of no width is also its table cell's, row's and table's own formatting and its cell's and row's
+/// own insertion, deletion and merge change, where a card for a table's change sits.
 fn resolve_range(
     s: &mut Session,
     a: &Pos,
@@ -466,6 +469,15 @@ fn resolve_range(
     }
     if a == b {
         resolve_cell_of(s, a.story, &a.path, accept, picked)?;
+        if let Some((tp, r, c)) = s.doc.cell_of(a.story, &a.path) {
+            super::cells::resolve_cells_at(
+                s,
+                a.story,
+                &[(tp.clone(), r, Some(c)), (tp, r, None)],
+                accept,
+                picked,
+            )?;
+        }
     }
     Ok(())
 }
@@ -516,12 +528,14 @@ fn revs_in(s: &Session, a: &Pos, b: &Pos) -> std::collections::BTreeSet<u32> {
         out.extend(t.props.fmt_change.as_ref().map(|f| f.rev));
         if let Some(row) = t.rows.get(r) {
             out.extend(row.props.fmt_change.as_ref().map(|f| f.rev));
-            out.extend(
-                row.cells
-                    .get(c)
-                    .and_then(|x| x.props.fmt_change.as_ref())
-                    .map(|f| f.rev),
-            );
+            out.extend(row.props.ins);
+            out.extend(row.props.del);
+            if let Some(x) = row.cells.get(c) {
+                out.extend(x.props.fmt_change.as_ref().map(|f| f.rev));
+                out.extend(x.props.ins);
+                out.extend(x.props.del);
+                out.extend(x.props.merge.map(|m| m.rev));
+            }
         }
     }
     out
@@ -714,7 +728,7 @@ pub(super) fn resolve_all_then(s: &mut Session, v: &Value, accept: bool) -> CmdR
 /// Why Accept and Reject are off: no story holds a tracked change (a header's, a note's or a numbering change counts, and
 /// Accept at the caret resolves it).
 pub(super) fn no_changes(s: &Session) -> Option<&'static str> {
-    (!s.doc.has_tracked_change()).then_some("this document has no tracked changes")
+    (!s.has_live_change()).then_some("this document has no tracked changes")
 }
 
 /// Accept or Reject at the selection; with `next`, the next change is selected afterwards.
@@ -805,7 +819,19 @@ fn resolve_sel(s: &mut Session, accept: bool, next: bool) -> CmdResult {
                 (a.clone(), a)
             }
             None => {
-                if resolve_cell(s, a.story, &a.path, accept)? {
+                let formatted = resolve_cell(s, a.story, &a.path, accept)?;
+                let structural = match s.doc.cell_of(a.story, &a.path) {
+                    Some((tp, r, c)) => super::cells::resolve_cells_at(
+                        s,
+                        a.story,
+                        &[(tp.clone(), r, Some(c)), (tp, r, None)],
+                        accept,
+                        ALL,
+                    )?,
+                    None => false,
+                };
+                if formatted || structural {
+                    s.clamp_selection();
                     return if next {
                         select_next_unresolved(s)
                     } else {
@@ -822,7 +848,19 @@ fn resolve_sel(s: &mut Session, accept: bool, next: bool) -> CmdResult {
     whole_pairs(s, &mut a, &mut b);
     // Moves with an end in the range: their other ends go with them.
     let moves = crate::cmd::moves::names_in(s, &a, &b, caret_mark.as_ref());
-    for path in s.doc.paths_between(&a, &b).into_iter().rev() {
+    let paths = s.doc.paths_between(&a, &b);
+    // A cell's and a row's own revisions are resolved at their first path in the range, which the loop reaches last, so a
+    // row or cell that goes moves only paths already done. Read before any path moves.
+    let cells: Vec<Option<(ew_doc::Path, usize, usize)>> =
+        paths.iter().map(|p| s.doc.cell_of(a.story, p)).collect();
+    let mut first: BTreeMap<(ew_doc::Path, usize, Option<usize>), usize> = BTreeMap::new();
+    for (i, at) in cells.iter().enumerate() {
+        if let Some((tp, r, c)) = at {
+            first.entry((tp.clone(), *r, Some(*c))).or_insert(i);
+            first.entry((tp.clone(), *r, None)).or_insert(i);
+        }
+    }
+    for (i, path) in paths.into_iter().enumerate().rev() {
         let len = s.doc.para(a.story, &path).map(|p| p.len()).unwrap_or(0);
         let from = if path == a.path { a.off } else { 0 };
         let to = if path == b.path { b.off } else { len };
@@ -833,6 +871,16 @@ fn resolve_sel(s: &mut Session, accept: bool, next: bool) -> CmdResult {
         resolve_para(s, a.story, &path, (from, to), (mark, props), accept, ALL)?;
         if ranged {
             resolve_cell(s, a.story, &path, accept)?;
+        }
+        if let Some((tp, r, c)) = &cells[i] {
+            let here: Vec<(ew_doc::Path, usize, Option<usize>)> =
+                [(tp.clone(), *r, Some(*c)), (tp.clone(), *r, None)]
+                    .into_iter()
+                    .filter(|key| first.get(key) == Some(&i))
+                    .collect();
+            if !here.is_empty() {
+                super::cells::resolve_cells_at(s, a.story, &here, accept, ALL)?;
+            }
         }
     }
     crate::cmd::moves::resolve(s, &moves, accept)?;
@@ -856,7 +904,8 @@ fn changes(s: &Session) -> Vec<Change> {
         let Some(p) = s.doc.para(StoryRef::Body, &path) else {
             continue;
         };
-        // A table's, row's and cell's changes sit at the start of the cell's first paragraph.
+        // A table's, row's and cell's changes sit at the start of the cell's first paragraph: their formatting, then the row's
+        // and the cell's own insertion, deletion and merge change.
         if path.last() == 0
             && let Some((tp, r, c)) = s.doc.cell_of(StoryRef::Body, &path)
             && let Some(t) = s.doc.table(StoryRef::Body, &tp)
@@ -892,6 +941,30 @@ fn changes(s: &Session) -> Vec<Change> {
             for (rev, props) in found.into_iter().flatten() {
                 out.push(Change::format(mk(&path, 0), mk(&path, 0), rev, props));
             }
+            let own = [
+                (
+                    "rowInsert",
+                    row.and_then(|x| x.props.ins).filter(|_| c == 0),
+                ),
+                (
+                    "rowDelete",
+                    row.and_then(|x| x.props.del).filter(|_| c == 0),
+                ),
+                ("cellInsert", cell.and_then(|x| x.props.ins)),
+                ("cellDelete", cell.and_then(|x| x.props.del)),
+                ("cellMerge", cell.and_then(|x| x.props.merge).map(|m| m.rev)),
+            ];
+            for (kind, rev) in own {
+                if rev.is_some() {
+                    out.push(Change {
+                        a: mk(&path, 0),
+                        b: mk(&path, 0),
+                        kind,
+                        rev,
+                        props: Vec::new(),
+                    });
+                }
+            }
         }
         if let Some(ch) = &p.props.fmt_change {
             out.push(Change::format(
@@ -924,7 +997,7 @@ fn changes(s: &Session) -> Vec<Change> {
                 });
             }
             let Some(ch) = &c.fmt_change else { continue };
-            let props = fmt_revisions::char_diff(c);
+            let props = fmt_revisions::char_diff(c, s.doc.settings.theme_scope());
             // Neighbouring runs changed the same way by the same revision are one change.
             if let Some(last) = out.last_mut().filter(|l| {
                 l.kind == "format"
@@ -948,7 +1021,7 @@ fn changes(s: &Session) -> Vec<Change> {
                 end.clone(),
                 end,
                 ch.rev,
-                fmt_revisions::char_diff(&p.mark),
+                fmt_revisions::char_diff(&p.mark, s.doc.settings.theme_scope()),
             ));
         }
         out.extend(mark_change(s, StoryRef::Body, &path));
@@ -1275,7 +1348,7 @@ pub(super) fn list_changes(s: &mut Session, _: &Value) -> CmdResult {
 pub(super) fn tracking_options(s: &mut Session, v: &Value) -> CmdResult {
     use ew_doc::Rgb;
     use ew_doc_layout::display::{
-        BalloonMode, ChangeBar, CommentDisplay, DeleteMark, InsertMark,
+        BalloonMode, CellColor, ChangeBar, CommentDisplay, DeleteMark, InsertMark,
     };
     let mut m = s.prefs.markup.clone();
     let color = |k: &str, auto: &str, cur: Option<Rgb>| -> Result<Option<Rgb>, CmdError> {
@@ -1323,6 +1396,17 @@ pub(super) fn tracking_options(s: &mut Session, v: &Value) -> CmdResult {
     if let Some(x) = pick("moveToMark") {
         m.move_to_mark =
             InsertMark::parse(x).ok_or_else(|| CmdError::Params("unknown `moveToMark`".into()))?;
+    }
+    for (key, field) in [
+        ("insertedCellColor", &mut m.inserted_cell_color),
+        ("deletedCellColor", &mut m.deleted_cell_color),
+        ("mergedCellColor", &mut m.merged_cell_color),
+        ("splitCellColor", &mut m.split_cell_color),
+    ] {
+        if let Some(x) = pick(key) {
+            *field =
+                CellColor::parse(x).ok_or_else(|| CmdError::Params(format!("unknown `{key}`")))?;
+        }
     }
     if let Some(x) = pick("changedLines") {
         m.changed_lines =
@@ -1381,9 +1465,8 @@ pub(super) fn tracking_options(s: &mut Session, v: &Value) -> CmdResult {
 
 /// The Track Changes Options as `review.trackingOptions` takes them.
 pub fn tracking_json(m: &ew_doc_layout::display::MarkupOptions) -> Value {
-    let hex = |c: Option<ew_doc::Rgb>, auto: &str| {
-        c.map(|c| c.hex()).unwrap_or_else(|| auto.to_string())
-    };
+    let hex =
+        |c: Option<ew_doc::Rgb>, auto: &str| c.map(|c| c.hex()).unwrap_or_else(|| auto.to_string());
     json!({
         "comments": m.comments,
         "ink": m.ink,
@@ -1402,6 +1485,10 @@ pub fn tracking_json(m: &ew_doc_layout::display::MarkupOptions) -> Value {
         "moveFromColor": hex(m.move_from_color, "byAuthor"),
         "moveToMark": m.move_to_mark.name(),
         "moveToColor": hex(m.move_to_color, "byAuthor"),
+        "insertedCellColor": m.inserted_cell_color.name(),
+        "deletedCellColor": m.deleted_cell_color.name(),
+        "mergedCellColor": m.merged_cell_color.name(),
+        "splitCellColor": m.split_cell_color.name(),
         "people": m.people,
     })
 }

@@ -1,3 +1,5 @@
+use crate::read::{MAPPING_ATTRS, WORD_COLORS};
+
 use super::parts::push_part;
 use super::{CT_WML, Document, PartRels, W, Writer, math, rt, story, xml};
 
@@ -70,6 +72,15 @@ pub(super) fn settings_xml(
     if s.mirror_margins {
         w.empty("w:mirrorMargins", &[]);
     }
+    if s.gutter_at_top {
+        w.empty("w:gutterAtTop", &[]);
+    }
+    if s.hide_spelling_errors {
+        w.empty("w:hideSpellingErrors", &[]);
+    }
+    if s.hide_grammatical_errors {
+        w.empty("w:hideGrammaticalErrors", &[]);
+    }
     if let Some(id) = template_rel {
         w.empty("w:attachedTemplate", &[("r:id", id)]);
     }
@@ -81,6 +92,7 @@ pub(super) fn settings_xml(
     {
         w.empty("w:linkStyles", &[]);
     }
+    write_style_pane(&mut w, s);
     write_mail_merge(&mut w, s);
     if s.track_changes {
         w.empty("w:trackRevisions", &[]);
@@ -133,6 +145,15 @@ pub(super) fn settings_xml(
     if s.even_odd_headers {
         w.empty("w:evenAndOddHeaders", &[]);
     }
+    if s.book_fold {
+        w.empty("w:bookFoldPrinting", &[]);
+    }
+    if s.book_fold_sheets > 0 {
+        w.val(
+            "w:bookFoldPrintingSheets",
+            &s.book_fold_sheets.min(32_767).to_string(),
+        );
+    }
     for (tag, v) in [
         ("w:drawingGridHorizontalSpacing", s.grid_h),
         ("w:drawingGridVerticalSpacing", s.grid_v),
@@ -147,13 +168,39 @@ pub(super) fn settings_xml(
         w.empty("w:doNotShadeFormData", &[]);
     }
     w.val("w:characterSpacingControl", "doNotCompress");
+    if s.two_on_one {
+        w.empty("w:printTwoOnOne", &[]);
+    }
     write_note_settings(&mut w, s, s_notes, footnotes, endnotes);
     write_compatibility_settings(&mut w, doc);
     if let Some(m) = &s.math {
         math::math_pr(&mut w, m);
     }
+    if !s.color_map.is_default() {
+        let names = MAPPING_ATTRS.map(|(attr, slot)| {
+            let (name, _) = WORD_COLORS[slot.index(&s.color_map)];
+            (attr, name)
+        });
+        w.empty("w:clrSchemeMapping", &names);
+    }
     w.close("w:settings");
     w.into_bytes()
+}
+
+/// §17.15.1.85 and §17.15.1.86, as Word writes them: the filter's `w:val` in four uppercase hexadecimal digits and then
+/// every named attribute, "1" for a bit that is on.
+fn write_style_pane(w: &mut W, s: &ew_doc::Settings) {
+    if let Some(bits) = s.style_pane_filter {
+        let val = format!("{bits:04X}");
+        let mut a: Vec<(&str, &str)> = vec![("w:val", &val)];
+        for (name, bit) in crate::read::STYLE_PANE_FILTER_BITS {
+            a.push((name, if bits & bit != 0 { "1" } else { "0" }));
+        }
+        w.empty("w:stylePaneFormatFilter", &a);
+    }
+    if let Some(sort) = &s.style_pane_sort {
+        w.val("w:stylePaneSortMethod", sort);
+    }
 }
 
 fn write_note_settings(
@@ -410,10 +457,6 @@ pub(super) fn write_comment_ids(
 
 pub(super) fn theme_xml(doc: &Document) -> Vec<u8> {
     let s = &doc.settings;
-    let names = [
-        "dk1", "lt1", "dk2", "lt2", "accent1", "accent2", "accent3", "accent4", "accent5",
-        "accent6", "hlink", "folHlink",
-    ];
     let mut w = W::new();
     let name = if s.theme_name.is_empty() {
         "Craft"
@@ -432,7 +475,7 @@ pub(super) fn theme_xml(doc: &Document) -> Vec<u8> {
     );
     w.open("a:themeElements", &[]);
     w.open("a:clrScheme", &[("name", name)]);
-    for (i, n) in names.iter().enumerate() {
+    for (i, n) in crate::drawingml::THEME_SLOTS.iter().enumerate() {
         let c = s
             .theme_colors
             .get(i)
@@ -445,14 +488,12 @@ pub(super) fn theme_xml(doc: &Document) -> Vec<u8> {
     }
     w.close("a:clrScheme");
     w.open("a:fontScheme", &[("name", name)]);
-    for (tag, face) in [
-        ("a:majorFont", &s.major_font),
-        ("a:minorFont", &s.minor_font),
-    ] {
+    let fonts = s.theme_scope();
+    for (tag, faces) in [("a:majorFont", fonts.major), ("a:minorFont", fonts.minor)] {
         w.open(tag, &[]);
-        w.empty("a:latin", &[("typeface", face)]);
-        w.empty("a:ea", &[("typeface", "")]);
-        w.empty("a:cs", &[("typeface", "")]);
+        w.empty("a:latin", &[("typeface", faces.latin)]);
+        w.empty("a:ea", &[("typeface", faces.ea)]);
+        w.empty("a:cs", &[("typeface", faces.cs)]);
         w.close(tag);
     }
     w.close("a:fontScheme");

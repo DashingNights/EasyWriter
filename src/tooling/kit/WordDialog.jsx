@@ -13,6 +13,7 @@ import { accessOf } from './access.mjs';
 
 const SIZES = { fit: 'w-fit', sm: 'w-[28rem]', md: 'w-[38rem]', wide: 'w-[44rem]', lg: 'w-[52rem]' }; // fit: as wide as its content (the colour picker)
 // Where a bare letter types instead of pressing an access key (Windows dialogs press it everywhere else).
+const FIELD = 'input:read-write, textarea:read-write'; // read-write: takes text, neither off nor read only
 const TEXT = 'input:not([type=checkbox]):not([type=radio]):not([type=button]), textarea, select, [contenteditable]:not([contenteditable=false])';
 
 /** Label `label` with its "&" access key underlined; a Mac draws no underline (Option types characters there, so the kit handles
@@ -28,6 +29,19 @@ export function AccessText({ label }) {
 export function accessProps(label) {
   const { key } = accessOf(label);
   return key && !isMac() ? { 'data-access': key } : {};
+}
+
+/** Where a dialog opens, as Word's do: in its first field that takes text, with that text selected so typing replaces it; without
+ * one, on its default button. A question that deletes (`openOn` 'cancel') opens on Cancel. A control with autoFocus has the focus
+ * before this is asked. */
+function openIn(e, root, openOn) {
+  const foot = (which) => root.querySelector(`[data-foot="${which}"]:enabled`);
+  const field = [...root.querySelectorAll(FIELD)].find((x) => x.checkVisibility({ visibilityProperty: true }));
+  const to = openOn === 'cancel' ? foot('cancel') : field ?? foot('primary') ?? foot('cancel');
+  if (!to) return; // Radix takes the first control
+  e.preventDefault();
+  to.focus();
+  to.select?.();
 }
 
 /** Keeps a dialog where it opened, centred in the window: once placed, content that grows or shrinks (More >>, a tab of another
@@ -106,8 +120,9 @@ export function TabStrip({ tabs, value, onChange }) {
  * The dialog stays where it opens: a drag on the title bar does not move it (owner's decision 2026-10-29). The root carries
  * data-word-dialog. `id` is the root's data-word-dialog value. `buttons` [{label, onClick, disabled, primary}] replaces OK, Cancel and `left`; [] draws no
  * footer. `onEnter` replaces what Enter does (default OK, or the primary button). `cancelText` null hides Cancel. `help` is a (?) at the
- * footer's left. A `tabs` entry without `render` leaves the body to `children`. `rootRef` receives the root. */
-export function WordDialog({ id = '', title, tabs, tab, onTab, size = 'md', left = [], okText = 'OK', cancelText = 'Cancel', buttons, onEnter, help, rootRef, validate, result, onClose, modeless = false, children }) {
+ * footer's left. A `tabs` entry without `render` leaves the body to `children`. `rootRef` receives the root. `openOn` 'cancel' opens a
+ * question that deletes on Cancel (openIn says where every other dialog opens). */
+export function WordDialog({ id = '', title, tabs, tab, onTab, size = 'md', left = [], okText = 'OK', cancelText = 'Cancel', buttons, onEnter, help, rootRef, validate, result, onClose, modeless = false, openOn, children }) {
   const [own, setOwn] = useState(tabs?.[0]?.id);
   const [error, setError] = useState('');
   const mine = useRef(null);
@@ -140,7 +155,7 @@ export function WordDialog({ id = '', title, tabs, tab, onTab, size = 'md', left
     }
   };
   const footButton = (label, onClick, { key = label, primary, disabled, access } = {}) => (
-    <Button key={key} type="button" variant={primary ? 'default' : 'outline'} size="sm" className="min-w-20" disabled={disabled} onClick={onClick} {...(access && accessProps(label))}>
+    <Button key={key} type="button" data-foot={primary ? 'primary' : key === 'cancel' ? 'cancel' : undefined} variant={primary ? 'default' : 'outline'} size="sm" className="min-w-20" disabled={disabled} onClick={onClick} {...(access && accessProps(label))}>
       {access ? <AccessText label={label} /> : label}
     </Button>
   );
@@ -148,9 +163,14 @@ export function WordDialog({ id = '', title, tabs, tab, onTab, size = 'md', left
   return (
     <Dialog open modal={!modeless} onOpenChange={(open) => !open && onClose(null)}>
       {/* A modeless dialog leaves the dialog-content slot: whiteboard.js counts that slot as a popup a board click dismisses. */}
-      <DialogContent ref={(el) => { root.current = el; anchor(el); }} showCloseButton={false} data-word-dialog={id} data-modeless={modeless || undefined}
+      <DialogContent ref={(el) => {
+        // First drawn: a control with autoFocus has the focus by now, and its text is selected like any other opening field's.
+        if (el && !root.current && el.contains(document.activeElement) && document.activeElement.matches(FIELD)) document.activeElement.select();
+        root.current = el;
+        anchor(el);
+      }} showCloseButton={false} data-word-dialog={id} data-modeless={modeless || undefined}
         {...(modeless && { 'data-slot': 'word-dialog-modeless' })} aria-describedby={undefined} data-board-chrome={chrome ? '' : undefined}
-        onKeyDown={onKeyDown} onCloseAutoFocus={refocusEditor} onInteractOutside={(e) => e.preventDefault()}
+        onKeyDown={onKeyDown} onOpenAutoFocus={(e) => openIn(e, root.current, openOn)} onCloseAutoFocus={refocusEditor} onInteractOutside={(e) => e.preventDefault()}
         onEscapeKeyDown={(e) => modeless && !root.current?.contains(document.activeElement) && e.preventDefault()}
         style={placed} className={cn('flex flex-col gap-2 p-3 text-sm sm:max-w-[calc(100%-2rem)]', centred, SIZES[size] ?? SIZES.md)}>
         <DialogHeader className="shrink-0 pr-7 text-left select-none"><DialogTitle>{title}</DialogTitle></DialogHeader>

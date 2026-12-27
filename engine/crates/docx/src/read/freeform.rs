@@ -9,7 +9,7 @@ use ew_doc::shape::{
 };
 use ew_shape::bezier;
 
-use crate::units::int;
+use crate::units::{int, percent};
 use crate::xml::El;
 
 /// Straight pieces a Bézier curve is flattened into.
@@ -258,8 +258,7 @@ impl NetworkPen {
                         num("swAng"),
                     ) {
                         let mut at = from;
-                        for [c1, c2, to] in
-                            ew_shape::arc_cubics(from, [wr, hr], [sx, sy], [st, sw])
+                        for [c1, c2, to] in ew_shape::arc_cubics(from, [wr, hr], [sx, sy], [st, sw])
                         {
                             self.segment([handle(c1, at), handle(c2, to)], to, bare);
                             at = to;
@@ -660,7 +659,7 @@ pub fn line_alpha(ln: Option<&El>) -> f32 {
         .and_then(|f| f.els().next())
         .and_then(|c| c.child("a:alpha"))
         .and_then(|a| a.attr("val"))
-        .and_then(int)
+        .and_then(percent)
         .map_or(1.0, |v| (v.clamp(0, 100_000) as f32) / 100_000.0)
 }
 

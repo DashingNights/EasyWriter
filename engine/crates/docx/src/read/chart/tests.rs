@@ -1,6 +1,5 @@
 use super::*;
 use ew_doc::THEME_COLORS;
-use ew_doc::chart::{ChartSpec, ChartType};
 
 const NS: &str = r#"xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main""#;
 
@@ -204,6 +203,19 @@ fn hostile_values_never_panic() {
         ),
         r#"<c:scatterChart><c:ser><c:xVal><c:numLit><c:ptCount val="2"/><c:pt idx="0"><c:v>-1e308</c:v></c:pt><c:pt idx="1"><c:v>1e308</c:v></c:pt></c:numLit></c:xVal><c:yVal><c:numLit><c:ptCount val="2"/><c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="1"><c:v>2</c:v></c:pt></c:numLit></c:yVal></c:ser></c:scatterChart>"#.to_string(),
         r#"<c:pieChart><c:ser><c:val><c:numLit><c:ptCount val="2"/><c:pt idx="0"><c:v>-4</c:v></c:pt><c:pt idx="1"><c:v>1e308</c:v></c:pt></c:numLit></c:val><c:dPt><c:idx val="9999999999999"/></c:dPt></c:ser><c:firstSliceAng val="-9"/></c:pieChart>"#.to_string(),
+        // Hundreds of types that together declare far more than the caps, on two axes whose ids repeat, name nothing or are no
+        // number.
+        (0..600)
+            .map(|i| {
+                let ty = ["lineChart", "barChart", "areaChart"][i % 3];
+                let id = ["1", "1", "9", "x", ""][i % 5];
+                format!(r#"<c:{ty}><c:grouping val="stacked"/><c:ser><c:val><c:numLit><c:ptCount val="10000"/><c:pt idx="0"><c:v>1e308</c:v></c:pt></c:numLit></c:val></c:ser><c:axId val="{id}"/><c:axId/></c:{ty}>"#)
+            })
+            .chain([r#"<c:valAx><c:axId val="1"/></c:valAx>"#.repeat(300)])
+            .collect(),
+        "<c:lineChart/><c:barChart/>".repeat(300),
+        // Scatters that name one axis for both directions, or an axis of another kind.
+        r#"<c:scatterChart><c:ser><c:yVal><c:numLit><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:yVal></c:ser><c:axId val="1"/><c:axId val="1"/></c:scatterChart><c:scatterChart><c:ser/><c:axId val="2"/></c:scatterChart><c:catAx><c:axId val="2"/></c:catAx><c:valAx><c:axId val="1"/></c:valAx>"#.to_string(),
     ];
     for body in &bodies {
         let s = space(body);
@@ -268,7 +280,6 @@ fn unsupported_chart_types_draw_a_placeholder() {
         200.0,
     );
     assert_eq!(texts(&other), ["Chart (not supported yet)"]);
-    // A supported type in the plot area is drawn, an unsupported one beside it is skipped.
     let combo = chart_items(
         &space(&format!(
             "<c:stockChart>{ser}</c:stockChart><c:lineChart>{ser}</c:lineChart>"
@@ -277,9 +288,545 @@ fn unsupported_chart_types_draw_a_placeholder() {
         300.0,
         200.0,
     );
+    assert_eq!(texts(&combo), ["Stock chart (not supported yet)"]);
+}
+
+fn plot_of(name: &str, options: &str, sers: &str, axes: &[u32]) -> String {
+    let ids: String = axes
+        .iter()
+        .map(|id| format!(r#"<c:axId val="{id}"/>"#))
+        .collect();
+    format!("<c:{name}>{options}{sers}{ids}</c:{name}>")
+}
+
+fn axis_of(name: &str, id: u32, side: &str, holds: &str) -> String {
+    format!(r#"<c:{name}><c:axId val="{id}"/><c:axPos val="{side}"/>{holds}</c:{name}>"#)
+}
+
+fn scatter_ser(color: &str, xs: &[&str], ys: &[&str]) -> String {
+    let pts = |vals: &[&str]| -> String {
+        vals.iter()
+            .enumerate()
+            .map(|(k, v)| format!(r#"<c:pt idx="{k}"><c:v>{v}</c:v></c:pt>"#))
+            .collect()
+    };
+    format!(
+        r#"<c:ser><c:spPr><a:ln w="12700"><a:solidFill><a:srgbClr val="{color}"/></a:solidFill></a:ln></c:spPr><c:xVal><c:numLit>{}</c:numLit></c:xVal><c:yVal><c:numLit>{}</c:numLit></c:yVal></c:ser>"#,
+        pts(xs),
+        pts(ys)
+    )
+}
+
+const RED: Rgb = Rgb(0xff, 0, 0);
+const BLUE: Rgb = Rgb(0, 0, 0xff);
+const COLUMNS: &str = r#"<c:barDir val="col"/><c:grouping val="clustered"/>"#;
+const BARS: &str = r#"<c:barDir val="bar"/><c:grouping val="clustered"/>"#;
+
+fn line_of(items: &[GraphicItem], color: Rgb) -> Vec<(f32, f32)> {
+    let lines: Vec<_> = items
+        .iter()
+        .filter_map(|it| match it {
+            GraphicItem::Path { segs, stroke, .. } if *stroke == Some(color) => Some(segs),
+            _ => None,
+        })
+        .collect();
+    let [line] = lines.as_slice() else {
+        panic!("one line in {color:?}: {items:?}");
+    };
+    line.iter()
+        .filter_map(|s| match s {
+            PathSeg::Move(x, y) | PathSeg::Line(x, y) => Some((*x, *y)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The left, top, right and bottom of each bar filled with `color`.
+fn bars_of(items: &[GraphicItem], color: Rgb) -> Vec<[f32; 4]> {
+    items
+        .iter()
+        .filter_map(|it| match it {
+            GraphicItem::Path { segs, fill, .. } if *fill == Some(color) => match segs.as_slice() {
+                [PathSeg::Move(x0, y0), _, PathSeg::Line(x1, y1), ..] => Some([*x0, *y0, *x1, *y1]),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+/// An axis's tick labels: the numbers among the texts aligned `align`, each with its rectangle.
+fn ticks(items: &[GraphicItem], align: TextAlign) -> Vec<(f64, [f32; 4])> {
+    items
+        .iter()
+        .filter_map(|it| match it {
+            GraphicItem::Text {
+                rect,
+                text,
+                align: a,
+                ..
+            } if *a == align => Some((text.parse().ok()?, *rect)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether `place` is where value `v` stands between the first and last of `ticks`, along `x` (0) or `y` (1).
+fn stands_at(ticks: &[(f64, [f32; 4])], along: usize, v: f64, place: f32) -> bool {
+    let [(v0, r0), .., (v1, r1)] = ticks else {
+        panic!("an axis shows two ticks or more: {ticks:?}");
+    };
+    let mid = |r: &[f32; 4]| r[along] + r[along + 2] / 2.0;
+    let want = mid(r0) + ((v - v0) / (v1 - v0)) as f32 * (mid(r1) - mid(r0));
+    (want - place).abs() < 0.01
+}
+
+#[test]
+fn columns_and_a_line_on_two_value_axes_draw_each_to_its_own_scale() {
+    let cats = ["Jan", "Feb"];
+    let plot = [
+        plot_of(
+            "barChart",
+            COLUMNS,
+            &ser(0, "Sales", Some("FF0000"), &cats, &["10", "18"]),
+            &[1, 2],
+        ),
+        plot_of(
+            "lineChart",
+            "",
+            &ser(1, "Margin", None, &cats, &["0.2", "0.3"]).replace(
+                "<c:cat>",
+                r#"<c:spPr><a:ln><a:solidFill><a:srgbClr val="0000FF"/></a:solidFill></a:ln></c:spPr><c:cat>"#,
+            ),
+            &[3, 4],
+        ),
+        axis_of("catAx", 1, "b", ""),
+        axis_of("valAx", 2, "l", ""),
+        axis_of("valAx", 4, "r", ""),
+        axis_of("catAx", 3, "b", r#"<c:delete val="1"/>"#),
+    ]
+    .concat();
+    let items = with_legend(&plot, "b", 300.0, 200.0);
+    let words = texts(&items);
+    for name in ["Sales", "Margin", "Jan", "Feb"] {
+        assert_eq!(
+            words.iter().filter(|t| **t == name).count(),
+            1,
+            "{name} once: {words:?}"
+        );
+    }
+    let (bars, line) = (bars_of(&items, RED), line_of(&items, BLUE));
+    let (left, right) = (
+        ticks(&items, TextAlign::Right),
+        ticks(&items, TextAlign::Left),
+    );
+    let ([jan, feb], [p, q]) = (bars.as_slice(), line.as_slice()) else {
+        panic!("a column and a point a month: {items:?}");
+    };
+    for (bar, sales, point, margin) in [(jan, 10.0, p, 0.2), (feb, 18.0, q, 0.3)] {
+        assert!(
+            stands_at(&left, 1, sales, bar[1]),
+            "{sales}: {bar:?} on {left:?}"
+        );
+        assert!(
+            stands_at(&right, 1, margin, point.1),
+            "{margin}: {point:?} on {right:?}"
+        );
+        assert!(
+            ((bar[0] + bar[2]) / 2.0 - point.0).abs() < 0.01,
+            "a point stands on its column's middle: {bar:?} {point:?}"
+        );
+    }
+    assert!(left.iter().all(|(_, r)| r[0] + r[2] < jan[0]), "{left:?}");
+    assert!(right.iter().all(|(_, r)| r[0] > feb[2]), "{right:?}");
+}
+
+#[test]
+fn a_line_beside_columns_takes_the_next_accent_and_name() {
+    let cats = ["Q1", "Q2"];
+    let plot = [
+        plot_of(
+            "barChart",
+            COLUMNS,
+            &ser(0, "Sales", None, &cats, &["1", "2"]),
+            &[1, 2],
+        ),
+        plot_of(
+            "lineChart",
+            "",
+            &ser(1, "", None, &cats, &["3", "4"]),
+            &[1, 2],
+        ),
+        axis_of("catAx", 1, "b", ""),
+        axis_of("valAx", 2, "l", ""),
+    ]
+    .concat();
+    let items = with_legend(&plot, "r", 300.0, 200.0);
+    assert_eq!(bars_of(&items, theme()[4]).len(), 2, "accent1: {items:?}");
+    assert_eq!(line_of(&items, theme()[5]).len(), 2, "accent2");
+    assert!(texts(&items).contains(&"Series 2"), "{:?}", texts(&items));
+}
+
+#[test]
+fn a_line_beside_columns_stands_in_their_bands_under_mid_cat() {
+    let cats = ["Q1", "Q2", "Q3"];
+    let plot = [
+        plot_of(
+            "barChart",
+            COLUMNS,
+            &ser(0, "Sales", Some("FF0000"), &cats, &["1", "2", "3"]),
+            &[1, 2],
+        ),
+        plot_of(
+            "lineChart",
+            "",
+            &ser(1, "Trend", Some("0000FF"), &cats, &["3", "2", "1"]),
+            &[1, 2],
+        ),
+        axis_of("catAx", 1, "b", ""),
+        axis_of("valAx", 2, "l", r#"<c:crossBetween val="midCat"/>"#),
+    ]
+    .concat();
+    let items = chart_items(&space(&plot), &theme(), 300.0, 200.0);
+    let middles: Vec<f32> = bars_of(&items, RED)
+        .iter()
+        .map(|[left, _, right, _]| (left + right) / 2.0)
+        .collect();
+    let points: Vec<f32> = line_of(&items, BLUE).iter().map(|(x, _)| *x).collect();
+    assert_eq!((middles.len(), points.len()), (3, 3), "{items:?}");
     assert!(
-        !texts(&combo).iter().any(|t| t.contains("not supported")),
-        "{combo:?}"
+        middles
+            .iter()
+            .zip(&points)
+            .all(|(m, x)| (m - x).abs() < 0.01),
+        "columns at {middles:?}, points at {points:?}"
+    );
+}
+
+#[test]
+fn a_side_legend_reverses_stacked_columns_among_themselves() {
+    let cats = ["Q1", "Q2"];
+    let sers = |first: usize, names: [&str; 2]| -> String {
+        names
+            .iter()
+            .zip(first..)
+            .map(|(name, i)| ser(i, name, None, &cats, &["1", "2"]))
+            .collect()
+    };
+    let plot = [
+        plot_of(
+            "barChart",
+            r#"<c:barDir val="col"/><c:grouping val="stacked"/>"#,
+            &sers(0, ["A", "B"]),
+            &[1, 2],
+        ),
+        plot_of("lineChart", "", &sers(2, ["C", "D"]), &[1, 2]),
+        axis_of("catAx", 1, "b", ""),
+        axis_of("valAx", 2, "l", ""),
+    ]
+    .concat();
+    let items = with_legend(&plot, "r", 300.0, 200.0);
+    let names: Vec<&str> = texts(&items)
+        .into_iter()
+        .filter(|t| ["A", "B", "C", "D"].contains(t))
+        .collect();
+    assert_eq!(names, ["B", "A", "C", "D"]);
+}
+
+#[test]
+fn the_caps_hold_over_all_types_of_a_chart_together() {
+    let drawn = |columns: usize, lines: usize, declared: usize| {
+        let ser = format!(
+            r#"<c:ser><c:val><c:numLit><c:ptCount val="{declared}"/><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val></c:ser>"#
+        );
+        let plot = plot_of("barChart", COLUMNS, &ser.repeat(columns), &[1])
+            + &plot_of("lineChart", "", &ser.repeat(lines), &[1]);
+        let items = chart_items(&space(&plot), &theme(), 300.0, 200.0);
+        let paths = |filled: bool| {
+            items
+                .iter()
+                .filter(
+                    |it| matches!(it, GraphicItem::Path { fill, .. } if fill.is_some() == filled),
+                )
+                .count()
+        };
+        (paths(true), paths(false))
+    };
+    assert_eq!(drawn(6, 20, 10_000), (6, MAX_CELLS / 10_000 - 6));
+    assert_eq!(drawn(200, 200, 1), (200, MAX_SERIES - 200));
+}
+
+#[test]
+fn types_that_cannot_share_one_plot_draw_the_placeholder() {
+    let s = ser(0, "S", None, &["a", "b"], &["1", "2"]);
+    let columns = plot_of("barChart", COLUMNS, &s, &[1, 2]);
+    let line = |axis: u32| plot_of("lineChart", "", &s, &[1, axis]);
+    let xy = scatter_ser("FF0000", &["1", "2"], &["3", "4"]);
+    let axes =
+        axis_of("catAx", 1, "b", "") + &[2, 3, 4].map(|id| axis_of("valAx", id, "l", "")).concat();
+    let shares = r#"<c:barDir val="col"/><c:grouping val="percentStacked"/>"#;
+    for (what, types) in [
+        (
+            "a pie beside columns",
+            columns.clone() + &plot_of("pieChart", "", &s, &[]),
+        ),
+        (
+            "two pies",
+            plot_of("pieChart", "", &s, &[]) + &plot_of("pieChart", "", &s, &[]),
+        ),
+        (
+            "bars beside a line",
+            plot_of("barChart", BARS, &s, &[1, 2]) + &line(2),
+        ),
+        (
+            "a scatter beside columns",
+            columns.clone() + &plot_of("scatterChart", "", &xy, &[2, 3]),
+        ),
+        ("a third value axis", columns + &line(3) + &line(4)),
+        (
+            "shares and values on one axis",
+            plot_of("barChart", shares, &s, &[1, 2]) + &line(2),
+        ),
+    ] {
+        let items = chart_items(&space(&(types + &axes)), &theme(), 300.0, 200.0);
+        assert_eq!(
+            texts(&items),
+            ["Combo chart (not supported yet)"],
+            "{what}: {items:?}"
+        );
+    }
+}
+
+#[test]
+fn a_type_with_no_series_does_not_count() {
+    let line = plot_of(
+        "lineChart",
+        "",
+        &ser(0, "S", Some("0000FF"), &["a", "b"], &["1", "2"]),
+        &[1, 3],
+    );
+    let axes = axis_of("catAx", 1, "b", "")
+        + &axis_of(
+            "valAx",
+            2,
+            "l",
+            r#"<c:scaling><c:max val="100"/></c:scaling>"#,
+        )
+        + &axis_of("valAx", 3, "r", "");
+    for empty in [
+        "<c:stockChart/>",
+        "<c:pieChart/>",
+        r#"<c:barChart><c:axId val="1"/><c:axId val="2"/></c:barChart>"#,
+    ] {
+        let items = chart_items(
+            &space(&format!("{empty}{line}{axes}")),
+            &theme(),
+            300.0,
+            200.0,
+        );
+        let (_, y) = line_of(&items, BLUE)[1];
+        let own = ticks(&items, TextAlign::Right);
+        assert!(stands_at(&own, 1, 2.0, y), "{empty}: {y} on {own:?}");
+        assert!(own.iter().all(|(v, _)| *v < 100.0), "its own axis: {own:?}");
+    }
+}
+
+#[test]
+fn horizontal_bars_on_two_axes_put_the_second_at_the_top() {
+    let cats = ["a", "b"];
+    let plot = [
+        plot_of(
+            "barChart",
+            BARS,
+            &ser(0, "Units", Some("FF0000"), &cats, &["10", "18"]),
+            &[1, 2],
+        ),
+        plot_of(
+            "barChart",
+            BARS,
+            &ser(1, "Rate", Some("0000FF"), &cats, &["0.2", "0.3"]),
+            &[1, 3],
+        ),
+        axis_of("catAx", 1, "l", ""),
+        axis_of("valAx", 2, "b", ""),
+        axis_of("valAx", 3, "t", ""),
+    ]
+    .concat();
+    let items = chart_items(&space(&plot), &theme(), 300.0, 200.0);
+    let (units, rate) = (bars_of(&items, RED), bars_of(&items, BLUE));
+    let (top, bottom): (Vec<_>, Vec<_>) = ticks(&items, TextAlign::Center)
+        .into_iter()
+        .partition(|(_, r)| r[1] < 100.0);
+    assert!(
+        stands_at(&bottom, 0, 18.0, units[1][2]),
+        "{units:?} {bottom:?}"
+    );
+    assert!(stands_at(&top, 0, 0.3, rate[1][2]), "{rate:?} {top:?}");
+    assert!(
+        top.iter().all(|(_, r)| r[1] + r[3] < rate[1][1]),
+        "above the bars: {top:?}"
+    );
+}
+
+#[test]
+fn scatters_share_one_horizontal_scale_over_all_their_points() {
+    let plot = [
+        plot_of(
+            "scatterChart",
+            "",
+            &scatter_ser("FF0000", &["1", "4"], &["10", "18"]),
+            &[1, 2],
+        ),
+        plot_of(
+            "scatterChart",
+            "",
+            &scatter_ser("0000FF", &["2", "40"], &["0.2", "0.3"]),
+            &[3, 4],
+        ),
+        axis_of(
+            "valAx",
+            1,
+            "b",
+            r#"<c:scaling><c:max val="5"/></c:scaling>"#,
+        ),
+        axis_of("valAx", 2, "l", ""),
+        axis_of("valAx", 3, "b", r#"<c:delete val="1"/>"#),
+        axis_of("valAx", 4, "r", ""),
+    ]
+    .concat();
+    let items = chart_items(&space(&plot), &theme(), 300.0, 200.0);
+    let across = ticks(&items, TextAlign::Center);
+    for (color, align, points) in [
+        (RED, TextAlign::Right, [(1.0, 10.0), (4.0, 18.0)]),
+        (BLUE, TextAlign::Left, [(2.0, 0.2), (40.0, 0.3)]),
+    ] {
+        let up = ticks(&items, align);
+        for ((x, y), (vx, vy)) in line_of(&items, color).into_iter().zip(points) {
+            assert!(stands_at(&across, 0, vx, x), "{vx}: {x} on {across:?}");
+            assert!(stands_at(&up, 1, vy, y), "{vy}: {y} on {up:?}");
+        }
+    }
+}
+
+#[test]
+fn the_second_value_axis_shows_what_the_file_shows_of_it() {
+    let items = |second: &str| {
+        let plot = [
+            plot_of(
+                "barChart",
+                COLUMNS,
+                &ser(0, "Sales", Some("FF0000"), &["a", "b"], &["10", "18"]),
+                &[1, 2],
+            ),
+            plot_of(
+                "lineChart",
+                "",
+                &ser(1, "Margin", Some("0000FF"), &["a", "b"], &["0.2", "0.35"]),
+                &[1, 3],
+            ),
+            axis_of("catAx", 1, "b", ""),
+            axis_of(
+                "valAx",
+                2,
+                "l",
+                r#"<c:title><c:tx><c:v>Units</c:v></c:tx></c:title>"#,
+            ),
+            axis_of("valAx", 3, "r", second),
+        ]
+        .concat();
+        chart_items(&space(&plot), &theme(), 300.0, 200.0)
+    };
+    let title = r#"<c:title><c:tx><c:v>Share of the total</c:v></c:tx></c:title>"#;
+    let shown = items(&format!("{title}<c:majorGridlines/>"));
+    let (margin, grid) = (ticks(&shown, TextAlign::Left), |items: &[GraphicItem]| {
+        items
+            .iter()
+            .filter(|it| {
+                matches!(
+                    it,
+                    GraphicItem::Path {
+                        stroke: Some(GRID),
+                        ..
+                    }
+                )
+            })
+            .count()
+    });
+    assert_eq!(grid(&shown), margin.len(), "a gridline a tick");
+    let rect = |name: &str| {
+        shown.iter().find_map(|it| match it {
+            GraphicItem::Text { rect, text, .. } if text == name => Some(*rect),
+            _ => None,
+        })
+    };
+    let (units, share) = (
+        rect("Units").expect("the first axis's title"),
+        rect("Share of the total").expect("the second axis's title"),
+    );
+    assert!(
+        units[1] == share[1] && units[0] + units[2] <= share[0],
+        "side by side: {units:?} {share:?}"
+    );
+    let unlabelled = items(r#"<c:tickLblPos val="none"/>"#);
+    assert!(ticks(&unlabelled, TextAlign::Left).is_empty());
+    let deleted = items(&format!(r#"<c:delete val="1"/>{title}<c:majorGridlines/>"#));
+    assert_eq!(grid(&deleted), 0);
+    assert!(ticks(&deleted, TextAlign::Left).is_empty());
+    assert!(!texts(&deleted).contains(&"Share of the total"));
+    // Its scale runs from 0 to 0.4, and the first axis's from 0 to 20.
+    let bars = bars_of(&deleted, RED);
+    let (_, y) = line_of(&deleted, BLUE)[1];
+    let left = ticks(&deleted, TextAlign::Right);
+    assert!(stands_at(&left, 1, 0.35 * 50.0, y), "{y} on {left:?}");
+    assert!(stands_at(&left, 1, 18.0, bars[1][1]), "{bars:?} {left:?}");
+}
+
+#[test]
+fn the_categories_and_the_automatic_title_are_the_whole_chart_s() {
+    let bare = r#"<c:ser><c:tx><c:v>Sales</c:v></c:tx><c:val><c:numLit><c:pt idx="0"><c:v>5</c:v></c:pt></c:numLit></c:val></c:ser>"#;
+    let part = |types: &str| {
+        let x = format!(
+            r#"<c:chartSpace {NS}><c:chart><c:title/><c:plotArea>{types}{}{}</c:plotArea></c:chart></c:chartSpace>"#,
+            axis_of("catAx", 1, "b", ""),
+            axis_of("valAx", 2, "l", "")
+        );
+        chart_items(
+            &crate::xml::parse(x.as_bytes()).unwrap(),
+            &theme(),
+            300.0,
+            200.0,
+        )
+    };
+    let columns = plot_of("barChart", COLUMNS, bare, &[1, 2]);
+    let line = plot_of(
+        "lineChart",
+        "",
+        &ser(1, "Margin", None, &["Q1", "Q2", "Q3"], &["1", "2", "3"]),
+        &[1, 2],
+    );
+    assert!(texts(&part(&columns)).contains(&"Sales"), "a lone series");
+    let both = part(&(columns + &line));
+    let words = texts(&both);
+    assert!(
+        ["Q1", "Q2", "Q3"].iter().all(|c| words.contains(c)),
+        "{words:?}"
+    );
+    assert!(!words.contains(&"Sales"), "two series: {words:?}");
+    // The first type stands on a category axis the file hides, and the second on one it shows.
+    let types = plot_of("barChart", COLUMNS, bare, &[8, 9])
+        + &plot_of(
+            "lineChart",
+            "",
+            &ser(1, "Margin", None, &["Q1", "Q2"], &["1", "2"]),
+            &[1, 2],
+        )
+        + &axis_of("catAx", 8, "b", r#"<c:delete val="1"/>"#)
+        + &axis_of("valAx", 9, "r", "");
+    let hidden_first = part(&types);
+    assert!(
+        texts(&hidden_first).contains(&"Q1"),
+        "{:?}",
+        texts(&hidden_first)
     );
 }
 
@@ -354,6 +901,31 @@ fn radar_charts_draw_spokes_grid_and_series_polygons() {
         f.iter().any(|(c, ..)| *c == Rgb(0xff, 0, 0))
             && f.iter().any(|(c, ..)| *c == Rgb(0, 0, 0xff))
     );
+}
+
+#[test]
+fn a_radar_chart_of_many_categories_draws_every_series() {
+    let cats: Vec<String> = (0..3000).map(|i| format!("c{i}")).collect();
+    let cats: Vec<&str> = cats.iter().map(String::as_str).collect();
+    let sers: Vec<String> = (0..45)
+        .map(|i| {
+            let cats = if i == 0 { cats.as_slice() } else { &[] };
+            ser(i, "S", Some("FF0000"), cats, &["1", "2", "3"])
+        })
+        .collect();
+    let polygons = radar_chart("standard", &sers)
+        .iter()
+        .filter(|it| {
+            matches!(
+                it,
+                GraphicItem::Path {
+                    stroke: Some(Rgb(0xff, 0, 0)),
+                    ..
+                }
+            )
+        })
+        .count();
+    assert_eq!(polygons, 45);
 }
 
 #[test]
@@ -555,7 +1127,12 @@ fn category_numbers_show_in_their_format() {
         let x = format!(
             r#"<c:cat {NS}><c:numRef><c:numCache><c:formatCode>{code}</c:formatCode><c:ptCount val="2"/><c:pt idx="0"><c:v>45292</c:v></c:pt><c:pt idx="1"><c:v>45323</c:v></c:pt></c:numCache></c:numRef></c:cat>"#
         );
-        labels(Some(&crate::xml::parse(x.as_bytes()).unwrap()), 10, false)
+        labels(
+            Some(&crate::xml::parse(x.as_bytes()).unwrap()),
+            10,
+            false,
+            MAX_LABEL,
+        )
     };
     assert_eq!(cat("m/d/yyyy"), ["1/1/2024", "2/1/2024"]);
     assert_eq!(cat("d/m/yyyy"), ["1/1/2024", "1/2/2024"]);
@@ -573,7 +1150,12 @@ fn category_format_code_length_is_capped() {
         let x = format!(
             r#"<c:cat {NS}><c:numRef><c:numCache><c:formatCode>{code}</c:formatCode><c:ptCount val="1"/><c:pt idx="0"><c:v>5</c:v></c:pt></c:numCache></c:numRef></c:cat>"#
         );
-        labels(Some(&crate::xml::parse(x.as_bytes()).unwrap()), 10, false)
+        labels(
+            Some(&crate::xml::parse(x.as_bytes()).unwrap()),
+            10,
+            false,
+            MAX_LABEL,
+        )
     };
     let ok = format!("{}0", "x".repeat(254));
     assert!(cat(&ok)[0].starts_with("xxx"));
@@ -746,157 +1328,4 @@ fn date1904_counts_from_1904() {
     );
     let chart = Chart::parse(&crate::xml::parse(x.as_bytes()).unwrap(), &theme()).expect("chart");
     assert_eq!(chart.cats, ["1905-01-01"]);
-}
-
-/// The y of the highest value gridline in `items`.
-fn top_grid(items: &[GraphicItem]) -> f32 {
-    let mut top = f32::INFINITY;
-    for it in items {
-        if let GraphicItem::Path {
-            stroke: Some(c),
-            segs,
-            ..
-        } = it
-        {
-            if *c == GRID {
-                for s in segs {
-                    if let PathSeg::Move(_, y) | PathSeg::Line(_, y) = s {
-                        top = top.min(*y);
-                    }
-                }
-            }
-        }
-    }
-    top
-}
-
-/// A sample chart with `look` over it.
-fn looked(kind: ChartType, look: &str) -> Vec<GraphicItem> {
-    let spec = ChartSpec {
-        look: look.into(),
-        ..ChartSpec::sample(kind)
-    };
-    crate::chart_items(&spec, &theme(), 300.0, 200.0)
-}
-
-#[test]
-fn a_bottom_axis_title_draws_its_text() {
-    let items = looked(ChartType::Column, r#"{"catTitle":"Months"}"#);
-    assert!(texts(&items).contains(&"Months"), "{:?}", texts(&items));
-}
-
-#[test]
-fn no_val_axis_removes_the_tick_labels() {
-    let ticks = |items: &[GraphicItem]| {
-        texts(items)
-            .into_iter()
-            .filter(|t| t.parse::<f64>().is_ok())
-            .count()
-    };
-    assert!(ticks(&looked(ChartType::Column, "{}")) > 0);
-    assert_eq!(
-        ticks(&looked(ChartType::Column, r#"{"noValAxis":true}"#)),
-        0
-    );
-}
-
-#[test]
-fn cat_grid_adds_a_line_at_every_band_edge() {
-    let lines = |items: &[GraphicItem]| {
-        items
-            .iter()
-            .filter(|it| matches!(it, GraphicItem::Path { stroke: Some(c), .. } if *c == GRID))
-            .count()
-    };
-    let plain = looked(ChartType::Column, "{}");
-    let grid = looked(ChartType::Column, r#"{"catGrid":true}"#);
-    assert_eq!(
-        lines(&grid) - lines(&plain),
-        4 + 1,
-        "one line at each of the four bands' edges, and the frame's"
-    );
-}
-
-#[test]
-fn a_title_overlay_leaves_the_plot_its_size() {
-    let plain = looked(ChartType::Column, "{}");
-    let mut overlay = ChartSpec {
-        title: Some("Sales".into()),
-        look: r#"{"titleOverlay":true}"#.into(),
-        ..ChartSpec::sample(ChartType::Column)
-    };
-    let mut below = ChartSpec {
-        title: Some("Sales".into()),
-        ..ChartSpec::sample(ChartType::Column)
-    };
-    let drawn = |s: &ChartSpec| crate::chart_items(s, &theme(), 300.0, 200.0);
-    assert!(
-        (top_grid(&plain) - top_grid(&drawn(&overlay))).abs() < 0.01,
-        "an overlay title covers the plot"
-    );
-    assert!(
-        top_grid(&drawn(&below)) > top_grid(&plain) + 1.0,
-        "a title above it takes room"
-    );
-}
-
-#[test]
-fn a_text_colour_recolours_every_grey_text_but_not_the_white_labels() {
-    let colours = |items: &[GraphicItem]| -> Vec<Rgb> {
-        items
-            .iter()
-            .filter_map(|it| {
-                if let GraphicItem::Text { color, .. } = it {
-                    Some(*color)
-                } else {
-                    None
-                }
-            })
-            .collect()
-    };
-    let red = Rgb(0xc0, 0, 0);
-    let plain = looked(ChartType::Column, r#"{"text":"C00000"}"#);
-    assert!(
-        colours(&plain).iter().all(|c| *c == red),
-        "{:?}",
-        colours(&plain)
-    );
-    let mut stacked = ChartSpec {
-        data_labels: true,
-        look: r#"{"text":"C00000"}"#.into(),
-        ..ChartSpec::sample(ChartType::ColumnStacked)
-    };
-    assert!(
-        colours(&crate::chart_items(&stacked, &theme(), 300.0, 200.0)).contains(&Rgb::WHITE),
-        "white labels stay white"
-    );
-    stacked.look = String::new();
-    assert!(
-        colours(&crate::chart_items(&stacked, &theme(), 300.0, 200.0)).contains(&TEXT),
-        "no text colour: the grey stays"
-    );
-}
-
-#[test]
-fn in_base_sits_nearer_the_base_than_in_end() {
-    let y_of = |pos: &str| {
-        let mut spec = ChartSpec {
-            data_labels: true,
-            look: format!(r#"{{"labelPos":"{pos}"}}"#),
-            ..ChartSpec::sample(ChartType::Column)
-        };
-        spec.series.truncate(1);
-        crate::chart_items(&spec, &theme(), 300.0, 200.0)
-            .iter()
-            .find_map(|it| match it {
-                GraphicItem::Text { text, rect, .. } if text == "3.2" => Some(rect[1]),
-                _ => None,
-            })
-    };
-    let (base, end) = (y_of("inBase"), y_of("inEnd"));
-    assert!(base.is_some() && end.is_some(), "both draw the label");
-    assert!(
-        base.unwrap() > end.unwrap() + 1.0,
-        "inBase {base:?} sits below inEnd {end:?}"
-    );
 }

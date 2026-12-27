@@ -8,10 +8,10 @@
 
 use std::collections::HashMap;
 
-use serde_json::{Value, json};
 use ew_doc::connector::{ConnEnd, Frame, ends, nearest_site, route, site_point};
 use ew_doc::para::{Anchor, InlineObject, ShapeKind, Wrap};
 use ew_doc::{Pos, StoryRef};
+use serde_json::{Value, json};
 
 use crate::{CmdError, CmdResult, CommandSpec, Session, p};
 
@@ -73,9 +73,8 @@ fn reroute_selected(s: &mut Session, _: &Value) -> CmdResult {
     let (a, b) = (shape_of(start), shape_of(end));
     let r = hit.rect;
     let (p0, p1) = ends(r.x, r.y, r.w, r.h, fh, fv);
-    let n = |k: ShapeKind, rect: [f32; 4]| {
-        ew_doc::connector::sites(k, rect[2], rect[3]).len() as u32
-    };
+    let n =
+        |k: ShapeKind, rect: [f32; 4]| ew_doc::connector::sites(k, rect[2], rect[3]).len() as u32;
     let (sa, sb) = match (a, b) {
         (Some((_, ka, ra, spa)), Some((_, kb, rb, spb))) => {
             let mut best: Option<(u32, u32, f32)> = None;

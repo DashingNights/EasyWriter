@@ -4,16 +4,17 @@
 //! Styles and the style lists show it, and applying it adds its built-in definition to the
 //! document first, as Word does.
 
-use serde_json::{Value, json};
 use ew_doc::CharProps;
 use ew_doc::numbering::ListKind;
 use ew_doc::props::{LineSpacing, NumRef, ParaProps};
-use ew_doc::styles::{HEADING_FONT, Style, StyleKind, StyleSheet};
+use ew_doc::styles::{HEADING_FONT, Style, StyleKind, StyleSheet, TableStyleParts};
+use serde_json::{Value, json};
 
+use super::style_def::shown;
 use crate::{CmdError, CmdResult, Session, p};
 
 /// The latent built-in styles, by id (stage2.md G10).
-const LATENT: [&str; 9] = [
+const LATENT: [&str; 10] = [
     "Strong",
     "Emphasis",
     "Heading4",
@@ -23,12 +24,27 @@ const LATENT: [&str; 9] = [
     "Heading8",
     "Heading9",
     "ListBullet",
+    "BodyText",
 ];
 
-/// Latent style `name_or_id`'s built-in definition, or None when it is neither one of LATENT nor a level style.
-pub(super) fn latent_def(name_or_id: &str) -> Option<Style> {
+/// Latent style `name_or_id`'s built-in definition for a document whose styles are `sheet`, naming the theme where `sheet` does,
+/// or None when it is neither one of LATENT nor a level style.
+pub(super) fn latent_def(name_or_id: &str, sheet: &StyleSheet) -> Option<Style> {
+    let mut st = built_in_def(name_or_id, sheet)?;
+    if sheet.theme_named {
+        st.name_theme(None);
+    }
+    Some(st)
+}
+
+fn built_in_def(name_or_id: &str, sheet: &StyleSheet) -> Option<Style> {
     let key: String = name_or_id.chars().filter(|c| !c.is_whitespace()).collect();
-    if let Some(st) = level_def(&key) {
+    let step = sheet
+        .char_props_in(Some("Normal"), None, &CharProps::default())
+        .size
+        .unwrap_or(ew_doc::props::DEFAULT_FONT_SIZE)
+        .clamp(1.0, 1638.0);
+    if let Some(st) = level_def(&key, step) {
         return Some(st);
     }
     let id = LATENT.iter().find(|id| id.eq_ignore_ascii_case(&key))?;
@@ -49,14 +65,31 @@ pub(super) fn latent_def(name_or_id: &str) -> Option<Style> {
             ..Style::default()
         });
     }
+    if *id == "BodyText" {
+        // Word's Body Text: Normal with 120 twips (6 points) after (WWLIB's BIS_BodyText).
+        return Some(Style {
+            id: "BodyText".into(),
+            name: "Body Text".into(),
+            kind: StyleKind::Paragraph,
+            based_on: Some("Normal".into()),
+            para: ParaProps {
+                space_after: Some(6.0),
+                ..ParaProps::default()
+            },
+            priority: Some(99),
+            builtin: true,
+            ..Style::default()
+        });
+    }
     StyleSheet::builtin().get(id).cloned()
 }
 
 /// The level styles of the tables and indexes (`key` is a name or id without its spaces), which the Style dialog of Table of
-/// Contents, Index, Table of Figures and Table of Authorities lists, though a document has none of them until it uses one. TOC 1
-/// to 9 are StyleSheet::builtin()'s; the others are Word's, from test/fixtures/word/refs/level-styles.json
-/// (scripts/word-refs/level-styles.ps1). They stay out of LATENT, so the style lists do not grow by 22 entries.
-fn level_def(key: &str) -> Option<Style> {
+/// Contents, Index, Table of Figures and Table of Authorities lists, though a document has none of them until it uses one. They are
+/// Word's, from test/fixtures/word/refs/level-styles.json (scripts/word-refs/level-styles.ps1), and Word steps their indents by
+/// `step`, the Normal style's text size in points, as its code does when it makes one. They stay out of LATENT, so the style
+/// lists do not grow by 22 entries.
+fn level_def(key: &str, step: f32) -> Option<Style> {
     let level = |prefix: &str| {
         let (head, digit) = key.split_at_checked(prefix.len())?;
         let n = digit
@@ -66,7 +99,9 @@ fn level_def(key: &str) -> Option<Style> {
         head.eq_ignore_ascii_case(prefix).then_some(n)
     };
     if let Some(n) = level("TOC") {
-        return StyleSheet::builtin().get(&format!("TOC{n}")).cloned();
+        let mut st = StyleSheet::builtin().get(&format!("TOC{n}")).cloned()?;
+        st.para.indent_left = (n > 1).then(|| step * f32::from(n - 1));
+        return Some(st);
     }
     let style = |id: &str, name: &str, para: ParaProps, chr: CharProps| Style {
         id: id.into(),
@@ -80,17 +115,17 @@ fn level_def(key: &str) -> Option<Style> {
         builtin: true,
         ..Style::default()
     };
-    // 11 pt in from the left with the first line back out to the margin: `w:ind w:left="220" w:hanging="220"`.
-    let hanging = |left: f32| ParaProps {
+    // `steps` steps in from the left with the first line back out one: `w:ind w:left="220" w:hanging="220"` for one in 11 pt text.
+    let hanging = |steps: u8| ParaProps {
         space_after: Some(0.0),
-        indent_left: Some(left),
-        indent_first: Some(-11.0),
+        indent_left: Some(step * f32::from(steps)),
+        indent_first: Some(-step),
         ..ParaProps::default()
     };
     if let Some(n) = level("Index") {
         let para = ParaProps {
             line_spacing: Some(LineSpacing::Multiple(1.0)),
-            ..hanging(11.0 * f32::from(n))
+            ..hanging(n)
         };
         return Some(style(
             &format!("Index{n}"),
@@ -112,7 +147,7 @@ fn level_def(key: &str) -> Option<Style> {
         "tableofauthorities" => Some(style(
             "TableofAuthorities",
             "Table of Authorities",
-            hanging(11.0),
+            hanging(1),
             CharProps::default(),
         )),
         "toaheading" => Some(style(
@@ -141,7 +176,7 @@ pub(super) fn latent_missing(sheet: &StyleSheet) -> Vec<Style> {
     LATENT
         .iter()
         .filter(|id| sheet.get(id).is_none())
-        .filter_map(|id| latent_def(id))
+        .filter_map(|id| latent_def(id, sheet))
         .filter(|st| sheet.find(&st.name).is_none())
         .map(|st| Style { quick: false, ..st })
         .collect()
@@ -152,7 +187,8 @@ pub(crate) fn ensure_style(s: &mut Session, name: &str) -> Result<String, CmdErr
     if let Some(st) = s.doc.styles.find(name) {
         return Ok(st.id.clone());
     }
-    let mut st = latent_def(name).ok_or_else(|| CmdError::Params(format!("no style `{name}`")))?;
+    let mut st = latent_def(name, &s.doc.styles)
+        .ok_or_else(|| CmdError::Params(format!("no style `{name}`")))?;
     if st.id == "ListBullet" {
         let num = s.doc.numbering_mut().add_list(ListKind::Bullet);
         st.para.numbering = Some(NumRef { num, level: 0 });
@@ -168,15 +204,17 @@ pub(super) fn latent_entry(st: &Style) -> Value {
 }
 
 /// `styles.get {style}`: style `style` (name, alias or id) → {id, name, aliases, type, basedOn, next, linked, builtIn, latent, hidden,
-/// inGallery, priority, para, chr (its own properties, the engine's serde names), resolved {para, chr} (with its based-on chain
-/// and the document defaults), table (a table style's own parts) and tableResolved (its parts with the chain merged)}.
+/// inGallery, priority, para, chr (its own properties, the engine's serde names), shown (`style_def::shown` of chr), resolved
+/// {para, chr} (with its based-on chain and the document defaults), table (a table style's own parts, as drawn) and tableResolved
+/// (its parts with the chain merged)}.
 pub(super) fn get(s: &mut Session, v: &Value) -> CmdResult {
     let name = p::req_str(v, "style")?;
     let sheet: &StyleSheet = &s.doc.styles;
     let (st, latent) = match sheet.find(name) {
         Some(st) => (st.clone(), false),
         None => (
-            latent_def(name).ok_or_else(|| CmdError::Params(format!("no style `{name}`")))?,
+            latent_def(name, sheet)
+                .ok_or_else(|| CmdError::Params(format!("no style `{name}`")))?,
             true,
         ),
     };
@@ -196,23 +234,28 @@ pub(super) fn get(s: &mut Session, v: &Value) -> CmdResult {
         StyleKind::Table => "table",
         StyleKind::Numbering => "numbering",
     };
+    let scope = s.doc.settings.theme_scope();
     let resolved = match st.kind {
         StyleKind::Character => {
-            json!({"chr": sheet.resolve_char(None, &CharProps { style: Some(st.id.clone()), ..CharProps::default() })})
+            json!({"chr": sheet.resolve_char(scope, None, &CharProps { style: Some(st.id.clone()), ..CharProps::default() })})
         }
         StyleKind::Table => {
             let t = sheet.table_style(&st.id).unwrap_or_default();
-            json!({"para": sheet.resolve_para_in(&ParaProps::default(), Some(&t.para)), "chr": sheet.resolve_char_in(None, Some(&t.chr), &CharProps::default())})
+            json!({"para": sheet.resolve_para_in(&ParaProps::default(), Some(&t.para)), "chr": sheet.resolve_char_in(scope, None, Some(&t.chr), &CharProps::default())})
         }
         _ => json!({
             "para": sheet.resolve_para(&ParaProps { style: Some(st.id.clone()), ..ParaProps::default() }),
-            "chr": sheet.resolve_char(Some(&st.id), &CharProps::default()),
+            "chr": sheet.resolve_char(scope, Some(&st.id), &CharProps::default()),
         }),
     };
+    let drawn = |mut parts: TableStyleParts| {
+        parts.fix_theme(scope);
+        parts
+    };
     let table_resolved = (st.kind == StyleKind::Table)
-        .then(|| sheet.table_style(&st.id).map(|t| t.parts))
+        .then(|| sheet.table_style(&st.id).map(|t| drawn(t.parts)))
         .flatten();
-    Ok(json!({
+    let mut out = json!({
         "id": st.id,
         "name": st.name,
         "aliases": st.aliases,
@@ -228,15 +271,20 @@ pub(super) fn get(s: &mut Session, v: &Value) -> CmdResult {
         "para": st.para,
         "chr": st.chr,
         "resolved": resolved,
-        "table": st.table,
+        "table": st.table.clone().map(drawn),
         "tableResolved": table_resolved,
-    }))
+    });
+    if let Some(shown) = shown(&st.chr, scope) {
+        out["shown"] = shown;
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use ew_doc::props::{FontName, Ink, Rgb, TextColor, ThemeFont};
     use ew_doc::styles::{Style, StyleSheet};
+    use serde_json::json;
 
     use crate::Session;
 
@@ -278,6 +326,71 @@ mod tests {
             s.registry.get("styles.get").is_some_and(|c| !c.mutates),
             "a query"
         );
+    }
+
+    /// Word's built-in Body Text is Normal with 6 points after; the first use adds it to the document.
+    #[test]
+    fn body_text_is_added_on_first_use_as_normal_with_six_points_after() {
+        let mut s = bare();
+        let id = crate::cmd::para::ensure_style(&mut s, "Body Text").expect("Body Text");
+        let st: &Style = s.doc.styles.get(&id).expect("added to the document");
+        assert_eq!(
+            (st.name.as_str(), st.based_on.as_deref()),
+            ("Body Text", Some("Normal")),
+            "{st:?}"
+        );
+        assert_eq!(st.para.space_after, Some(6.0), "6 points after");
+        assert_eq!(
+            crate::cmd::para::ensure_style(&mut s, "BodyText").as_deref(),
+            Ok(id.as_str()),
+            "the second use finds it"
+        );
+    }
+
+    /// A built-in style that comes into a document whose styles name the theme takes the theme's font and its darkened accent, by
+    /// each way in; in any other document it comes with the built-in values.
+    #[test]
+    fn a_built_in_style_added_to_a_named_document_names_the_theme() {
+        for named in [false, true] {
+            let mut s = bare();
+            if named {
+                let theme = json!({"heading": "Georgia", "body": "Verdana"});
+                s.run("design.themeFonts", &theme).expect("the fonts");
+            }
+            let heading4 = s.run("styles.get", &json!({"style": "Heading 4"})).unwrap();
+            assert_eq!(heading4["latent"], json!(true));
+            let id = crate::cmd::para::ensure_style(&mut s, "Heading 4").expect("Heading 4");
+            assert_eq!(id, "Heading4");
+            assert_eq!(
+                crate::cmd::para::ensure_heading_style(&mut s, 1),
+                "Heading1"
+            );
+            crate::cmd::para::ensure_style(&mut s, "TOA Heading").expect("TOA Heading");
+            let scope = s.doc.settings.theme_scope();
+            for (id, face, font) in [
+                ("Heading4", "Aptos", ThemeFont::Minor),
+                ("Heading1", "Aptos Display", ThemeFont::Major),
+                ("TOAHeading", "Aptos Display", ThemeFont::Major),
+            ] {
+                let chr = &s.doc.styles.get(id).expect("in the document").chr;
+                let font = if named {
+                    FontName::Theme(font)
+                } else {
+                    face.into()
+                };
+                assert_eq!(chr.font, Some(font), "{id}");
+                let ink = chr
+                    .color
+                    .map(|c| (matches!(c, TextColor::Theme(_)), c.ink(scope)));
+                let drawn = if named {
+                    Rgb(0x10, 0x48, 0x61)
+                } else {
+                    Rgb(0x0f, 0x47, 0x61)
+                };
+                let expected = (id != "TOAHeading").then_some((named, Ink::Rgb(drawn)));
+                assert_eq!(ink, expected, "{id}");
+            }
+        }
     }
 
     /// Strong, Emphasis, Heading 4 to 9 and List Bullet show in Manage Styles and the style list while the document lacks them;

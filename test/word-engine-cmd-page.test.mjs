@@ -4,9 +4,12 @@
 // three table modules and base's page break, table and Layout > Paragraph rows).
 //   node --test test/word-engine-cmd-page.test.mjs
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
 import { formOf } from '../src/document/canvas/rows/forms.mjs';
 import { PAGE } from '../src/document/canvas/rows/page.mjs';
+import { addBundledFonts } from '../src/engine/fonts/bundled.mjs';
+import { initSync, Engine } from '../src/engine/wasm/ew.js';
 
 const IDS = {
   'sections': [
@@ -193,4 +196,26 @@ test('spinners step from the current value within their limits', () => {
   assert.deepEqual(params('layout.paragraph.indentLeft', '72', c), { left: 72 });
   assert.deepEqual(params('headerFooter.position.headerPositionFromTop.more', undefined, c), { header: 300 }, "the engine's 300 pt clamp");
   assert.equal(PAGE['layout.paragraph.indentLeft'].value({ value: { indentLeft: 10 } }), 10);
+});
+
+test('Merge Cells and Split Cells ask first while Track Changes is on, which cannot mark them', async () => {
+  initSync({ module: fs.readFileSync(new URL('../src/engine/wasm/ew_bg.wasm', import.meta.url)) });
+  await addBundledFonts(new Engine(), (url) => fs.readFileSync(url));
+  const e = new Engine();
+  const exec = async (id, args = {}) => JSON.parse(e.exec(id, JSON.stringify(args)));
+  for (const [id, args] of [['insert.table', { rows: 2, cols: 3 }], ['caret.docStart'], ['table.selectRow'], ['review.trackChanges']]) assert.ok((await exec(id, args)).ok, id);
+  const merge = PAGE['tableLayout.merge.mergeCells'];
+  const asked = [];
+  let yes = false;
+  const ctx = { engine: { exec, query: exec, state: async (ids) => JSON.parse(e.state(JSON.stringify(ids))) },
+    dialog: async (id, props) => (asked.push([id, props?.title]), id === 'untrackedChange' ? yes || null : { cols: 2, rows: 1, merge: false }) };
+  assert.equal(await merge.args(undefined, ctx), null, 'Cancel merges nothing');
+  assert.equal(await PAGE['tableLayout.merge.splitCells'].run(ctx), false, 'nor splits');
+  assert.deepEqual(asked, [['untrackedChange', 'Merge Cells'], ['untrackedChange', 'Split Cells']]);
+  yes = true;
+  assert.equal((await exec(merge.exec, await merge.args(undefined, ctx))).changed, true, 'the merge');
+  const { version } = JSON.parse(e.pages());
+  assert.notEqual(await PAGE['tableLayout.merge.splitCells'].run(ctx), false, 'the split');
+  assert.notEqual(JSON.parse(e.pages()).version, version);
+  e.free();
 });

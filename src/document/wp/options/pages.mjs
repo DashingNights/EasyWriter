@@ -75,9 +75,6 @@ export const PAGES = [
       check('Show readabi&lity statistics', 'proofing.readability', 'proofing.readability'),
       { kind: 'button', label: 'Rechec&k Document', command: 'proofing.ignore', arg: 'recheck' },
     ] },
-    { id: 'exceptions', title: 'Exceptions for the draft', rows: [
-      check('Hide &spelling errors in this document only', 'proofing.hideSpelling', 'proofing.options'),
-    ] },
   ] },
   { id: 'save', label: 'Save', title: 'Customize how documents are saved.', sections: [
     { id: 'saveDocuments', title: 'Save documents', rows: [
@@ -158,13 +155,6 @@ export const PAGES = [
     ] },
     { id: 'general', title: 'General', rows: [
       { kind: 'area', label: 'Mailing a&ddress', path: 'user.address', reader: 'mailings.create.envelopes' },
-    ] },
-    { id: 'layout', title: 'Layout options for the draft', rows: [
-      check("Don't use &HTML paragraph auto spacing", 'compat.htmlAutoSpacing', null, { store: 'doc', invert: true }),
-    ] },
-    { id: 'compat', title: 'Compatibility options for the draft', rows: [
-      off('pick', 'Lay out this document as if created in', null, { options: [['easywriter', 'EasyWriter']], value: 'easywriter',
-        help: 'EasyWriter has one layout mode.' }),
     ] },
   ] },
 ];

@@ -24,7 +24,7 @@ import { ADVANCED, NUMBERS } from '../../assistant/advanced.js';
 import { DICTATION_DEFAULTS, englishName, findLanguages, languageName, REGIONS, spoken, spokenFields } from '../dictation/core.mjs';
 import { LanguageNotice, mb, ModelFiles } from '../dictation/Dictation.jsx';
 import { openInstall } from '../dictation/dictation.js';
-import { defaultTag, draftsWithTag, pruneMap, tagList } from '../drafts-meta.js';
+import { defaultTag, draftsWithTag, projectItems, pruneMap, tagList } from '../drafts-meta.js';
 import { DEFAULT_PAGE_WIDTH } from '../../formats.mjs';
 import { MAC } from '../../platform.mjs';
 import { INTEGRATIONS } from '../../integrations/index.mjs';
@@ -1076,11 +1076,11 @@ export function SettingsDialog({ settings: s, section, onClose }) {
   // A tag that drafts carry or plan columns follow is deleted only after a confirmation; those drafts are untagged on Save
   // (draftTags below) and the plan store unmaps those columns (plans.js).
   const deleteTag = async (r, i) => {
-    const used = draftsWithTag(s, getState().drafts, r.id).length;
+    const used = draftsWithTag(s, projectItems(getState()), r.id).length;
     const cols = columnsFollowing(r.id);
     if ((used || cols) && !(await confirmDialog({
       title: `Delete the tag "${r.name.trim() || `Tag ${i + 1}`}"?`,
-      description: [used && 'The drafts that carry it become untagged; no draft is deleted.',
+      description: [used && 'The drafts and plans that carry it become untagged. None of them is deleted.',
         cols && `${cols === 1 ? '1 plan column stops' : `${cols} plan columns stop`} following it (their tickets stay; linked drafts move to No status).`].filter(Boolean).join(' '),
       confirmText: 'Delete tag',
       destructive: true,
@@ -1161,7 +1161,7 @@ export function SettingsDialog({ settings: s, section, onClose }) {
     presets: rows.map(readRow),
     tags: tagRows.map(readTag),
     defaultTag: tagRows.some((r) => r.id === newTag) ? newTag : '', // a deleted tag: none
-    draftTags: pruneMap(s.draftTags, getState().drafts, tagRows),
+    draftTags: pruneMap(s.draftTags, projectItems(getState()), tagRows),
     dictation: { ...dictation, serverPath: pathValue(dictation.serverPath), modelPath: pathValue(dictation.modelPath), serverUrl: dictation.serverUrl.trim() },
     assistant: {
       ...assistantFields(assistant),

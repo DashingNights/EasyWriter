@@ -1,21 +1,24 @@
 //! The shape model (docs/plans/shapes/design.md): the expected values are the design's table and
 //! the brief's limits, written out here.
 
+use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::{
-    Blend, Corners, FillRule, Geometry, InkMark, Join, Layer, Legacy, LegacyExtra, LineEnd, Lines,
-    MAX_LAYERS, MAX_LINE_PATHS, MAX_LINE_POINTS, MAX_REGIONS, MAX_SOURCE_BYTES, MAX_VERTICES,
-    Network, Preset, PresetName, Region, STAR5_INNER, Segment, Shape, Stroke, StrokePosition,
-    Sweep, Vertex,
+    Bind, Blend, Corners, FillRule, Geometry, InkMark, Join, Layer, Legacy, LegacyExtra, LineEnd,
+    Lines, MAX_LAYERS, MAX_LINE_PATHS, MAX_LINE_POINTS, MAX_REGIONS, MAX_SOURCE_BYTES,
+    MAX_VERTICES, Network, Preset, PresetName, Region, STAR5_INNER, Segment, Shape, Stroke,
+    StrokePosition, Sweep, Vertex,
 };
+use crate::adjust::PaintAdjust;
 use crate::connector::LineCap;
 use crate::effects::ShapeEffects;
-use crate::fill::{Fill, Gradient, GradientFlip, GradientKind, PatternFill, PictureFill};
+use crate::fill::{Fill, Fit, Gradient, GradientFlip, GradientKind, PatternFill, PictureFill};
 use crate::freeform::{EditNode, EditPath, FreePath, Freeform, InkTool, NodeKind};
 use crate::line_dash::LineDash;
 use crate::para::ShapeKind;
-use crate::props::Rgb;
+use crate::props::{Color, ColorMods, Rgb, ThemeColor, ThemeSlot};
 use crate::wordart::GradStop;
 
 const RED: Rgb = Rgb(255, 0, 0);
@@ -37,7 +40,7 @@ fn read(x: &Legacy) -> (Shape, bool) {
     Shape::from_legacy(
         x.kind,
         x.fill.as_ref(),
-        x.stroke,
+        x.stroke.map(Color::Rgb),
         x.stroke_width,
         x.freeform.as_ref(),
         x.effects,
@@ -138,7 +141,7 @@ fn gradient(colors: [Rgb; 3]) -> Fill {
         .zip([0.0, 50.0, 100.0])
         .map(|(c, pos)| GradStop {
             pos,
-            color: *c,
+            color: crate::props::Color::Rgb(*c),
             transparency: 0.0,
         })
         .collect();
@@ -163,7 +166,7 @@ fn picture(media: &str) -> Fill {
 
 fn solid(color: Rgb, transparency: f32) -> Fill {
     Fill::Solid {
-        color,
+        color: crate::props::Color::Rgb(color),
         transparency,
     }
 }
@@ -448,7 +451,7 @@ fn a_freeform_s_alpha_is_its_solid_paint_s_transparency() {
 
 // ---- the round trips ----
 
-/// Old fields whose shape keeps everything they say: `to_legacy` gives them back.
+/// Old fields whose shape keeps everything they say.
 fn whole_rows() -> Vec<(Legacy, bool)> {
     let mut rows = Vec::new();
     let mut rect = legacy(ShapeKind::Rectangle);
@@ -600,25 +603,6 @@ fn lossy_rows() -> Vec<(Legacy, bool)> {
     big_corner.extra.corner = Some(20_000);
     rows.push((big_corner, false));
     rows
-}
-
-#[test]
-fn from_legacy_of_to_legacy_is_the_shape() {
-    for (x, text_box) in whole_rows().into_iter().chain(lossy_rows()) {
-        let (s, flag) = read(&x);
-        assert_eq!(flag, text_box, "{x:?}");
-        let back = s.to_legacy(flag);
-        assert_eq!(read(&back), (s, flag), "{x:?}");
-    }
-}
-
-#[test]
-fn to_legacy_of_from_legacy_gives_back_the_rows_that_drop_nothing() {
-    for (x, text_box) in whole_rows() {
-        let (s, flag) = read(&x);
-        assert_eq!(s.to_legacy(flag), x, "{s:?}");
-        assert_eq!(flag, text_box);
-    }
 }
 
 // ---- sanitized ----
@@ -1211,8 +1195,8 @@ fn every_shape_round_trips_through_its_stored_form() {
 fn pinned() -> Shape {
     let pattern = Fill::Pattern(PatternFill {
         preset: "pct50".into(),
-        fg: Rgb(0, 0, 0),
-        bg: Rgb(255, 255, 255),
+        fg: crate::props::Color::Rgb(Rgb(0, 0, 0)),
+        bg: crate::props::Color::Rgb(Rgb(255, 255, 255)),
     });
     let picture = Fill::Picture(Arc::new(PictureFill {
         media: "p.png".into(),
@@ -1220,28 +1204,34 @@ fn pinned() -> Shape {
         transparency: 25.0,
         rot_with_shape: false,
         size: [8.0, 6.0],
-    }));
-    let gradient = Fill::Gradient(Arc::new(Gradient {
-        stops: vec![
-            GradStop {
-                pos: 0.0,
-                color: Rgb(0, 0, 0),
-                transparency: 0.0,
-            },
-            GradStop {
-                pos: 100.0,
-                color: Rgb(255, 255, 255),
-                transparency: 0.0,
-            },
-        ],
-        kind: GradientKind::Linear {
-            angle: 90.0,
-            scaled: false,
+        fit: Fit::Fill,
+        scale: 2.0,
+        adjust: PaintAdjust {
+            contrast: 0.5,
+            ..PaintAdjust::default()
         },
-        tile: None,
-        rot_with_shape: true,
-        flip: GradientFlip::None,
     }));
+    let stops = vec![
+        GradStop {
+            pos: 0.0,
+            color: crate::props::Color::Rgb(Rgb(0, 0, 0)),
+            transparency: 0.0,
+        },
+        GradStop {
+            pos: 100.0,
+            color: crate::props::Color::Rgb(Rgb(255, 255, 255)),
+            transparency: 0.0,
+        },
+    ];
+    let gradient = |kind: GradientKind| {
+        Fill::Gradient(Arc::new(Gradient {
+            stops: stops.clone(),
+            kind,
+            tile: None,
+            rot_with_shape: true,
+            flip: GradientFlip::None,
+        }))
+    };
     Shape {
         geometry: Geometry::Network(Arc::new(Network {
             size: [100.0, 50.0],
@@ -1292,6 +1282,8 @@ fn pinned() -> Shape {
                     paint: pattern,
                     blend: Blend::Multiply,
                     hidden: true,
+                    opacity: 1.0,
+                    bind: Bind::default(),
                 }]),
             }],
             rule: FillRule::NonZero,
@@ -1300,32 +1292,65 @@ fn pinned() -> Shape {
         fills: vec![
             Layer {
                 paint: Fill::Solid {
-                    color: Rgb(1, 2, 3),
+                    color: crate::props::Color::Rgb(Rgb(1, 2, 3)),
                     transparency: 0.0,
                 },
                 blend: Blend::Normal,
                 hidden: false,
+                opacity: 1.0,
+                bind: Bind::default(),
             },
             Layer {
                 paint: picture,
                 blend: Blend::Screen,
                 hidden: false,
+                opacity: 1.0,
+                bind: Bind(BTreeMap::from([
+                    ("style".to_owned(), "s1".to_owned()),
+                    ("stop.0".to_owned(), "v2".to_owned()),
+                ])),
             },
         ],
         stroke: Stroke {
             paints: vec![
                 Layer {
                     paint: Fill::Solid {
-                        color: Rgb(255, 0, 0),
+                        color: crate::props::Color::Rgb(Rgb(255, 0, 0)),
                         transparency: 50.0,
                     },
                     blend: Blend::Normal,
                     hidden: false,
+                    opacity: 0.5,
+                    bind: Bind::default(),
                 },
                 Layer {
-                    paint: gradient,
+                    paint: gradient(GradientKind::Linear {
+                        angle: 90.0,
+                        scaled: false,
+                    }),
                     blend: Blend::Normal,
                     hidden: false,
+                    opacity: 1.0,
+                    bind: Bind::default(),
+                },
+                Layer {
+                    paint: gradient(GradientKind::Angular {
+                        angle: 30.0,
+                        focus: [0.0; 4],
+                    }),
+                    blend: Blend::Normal,
+                    hidden: false,
+                    opacity: 1.0,
+                    bind: Bind::default(),
+                },
+                Layer {
+                    paint: gradient(GradientKind::Diamond {
+                        focus: [10.0, 20.0, 30.0, 40.0],
+                    }),
+                    blend: Blend::Normal,
+                    hidden: false,
+                    opacity: 1.0,
+                    bind: Bind::default(),
                 },
             ],
             width: 1.5,
@@ -1374,11 +1399,19 @@ fn the_stored_form_of_a_shape_is_pinned() {
         r#""fg":[0,0,0],"bg":[255,255,255]},"blend":"multiply","hidden":true}]}],"#,
         r#""rule":"nonZero","source":"<a:custGeom/>"},"#,
         r#""fills":[{"paint":[1,2,3],"blend":"normal","hidden":false},"#,
-        r#"{"paint":{"type":"picture","media":"p.png","tile":true,"transparency":25.0,"rotWithShape":false,"size":[8.0,6.0]},"#,
-        r#""blend":"screen","hidden":false}],"#,
-        r#""stroke":{"paints":[{"paint":{"type":"solid","color":[255,0,0],"transparency":50.0},"blend":"normal","hidden":false},"#,
+        r#"{"paint":{"type":"picture","media":"p.png","tile":true,"transparency":25.0,"rotWithShape":false,"size":[8.0,6.0],"#,
+        r#""fit":{"mode":"fill"},"scale":2.0,"adjust":{"contrast":0.5}},"#,
+        r#""blend":"screen","hidden":false,"bind":{"stop.0":"v2","style":"s1"}}],"#,
+        r#""stroke":{"paints":[{"paint":{"type":"solid","color":[255,0,0],"transparency":50.0},"blend":"normal","hidden":false,"#,
+        r#""opacity":0.5},"#,
         r#"{"paint":{"type":"gradient","stops":[{"pos":0.0,"color":[0,0,0],"transparency":0.0},"#,
         r#"{"pos":100.0,"color":[255,255,255],"transparency":0.0}],"kind":{"type":"linear","angle":90.0,"scaled":false},"#,
+        r#""rotWithShape":true},"blend":"normal","hidden":false},"#,
+        r#"{"paint":{"type":"gradient","stops":[{"pos":0.0,"color":[0,0,0],"transparency":0.0},"#,
+        r#"{"pos":100.0,"color":[255,255,255],"transparency":0.0}],"kind":{"type":"angular","angle":30.0,"focus":[0.0,0.0,0.0,0.0]},"#,
+        r#""rotWithShape":true},"blend":"normal","hidden":false},"#,
+        r#"{"paint":{"type":"gradient","stops":[{"pos":0.0,"color":[0,0,0],"transparency":0.0},"#,
+        r#"{"pos":100.0,"color":[255,255,255],"transparency":0.0}],"kind":{"type":"diamond","focus":[10.0,20.0,30.0,40.0]},"#,
         r#""rotWithShape":true},"blend":"normal","hidden":false}],"#,
         r#""width":1.5,"position":"inside","join":"miter","miter":4.0,"cap":"round","dash":"dash","start":"arrow","end":"none"},"#,
         r#""corners":{"radius":4.0,"each":null,"smoothing":0.6},"effects":{"softEdge":3.0}}"#,
@@ -1475,6 +1508,51 @@ fn the_stored_form_of_a_shape_is_pinned() {
             r#""softLight" "difference" "exclusion" "hue" "saturation" "color" "luminosity""#,
         )
     );
+    let kind = |k: GradientKind| match k {
+        GradientKind::Linear { .. }
+        | GradientKind::Path { .. }
+        | GradientKind::Angular { .. }
+        | GradientKind::Diamond { .. } => serde_json::to_string(&k).expect("a kind writes"),
+    };
+    let kinds = [
+        GradientKind::Linear {
+            angle: 0.0,
+            scaled: true,
+        },
+        GradientKind::Path {
+            shape: crate::fill::PathShape::Circle,
+            focus: [0.0; 4],
+        },
+        GradientKind::Angular {
+            angle: 0.0,
+            focus: [0.0; 4],
+        },
+        GradientKind::Diamond { focus: [0.0; 4] },
+    ];
+    assert_eq!(
+        names(kinds.map(kind).to_vec()),
+        concat!(
+            r#"{"type":"linear","angle":0.0,"scaled":true} {"type":"path","shape":"circle","focus":[0.0,0.0,0.0,0.0]} "#,
+            r#"{"type":"angular","angle":0.0,"focus":[0.0,0.0,0.0,0.0]} {"type":"diamond","focus":[0.0,0.0,0.0,0.0]}"#,
+        )
+    );
+    let fit = |f: Fit| match f {
+        Fit::Stretch | Fit::Fill | Fit::Fit | Fit::Crop { .. } => {
+            serde_json::to_string(&f).expect("a fit writes")
+        }
+    };
+    let fits = [
+        Fit::Stretch,
+        Fit::Fill,
+        Fit::Fit,
+        Fit::Crop {
+            rect: [1.0, 2.0, 3.0, 4.0],
+        },
+    ];
+    assert_eq!(
+        names(fits.map(fit).to_vec()),
+        r#"{"mode":"stretch"} {"mode":"fill"} {"mode":"fit"} {"mode":"crop","rect":[1.0,2.0,3.0,4.0]}"#
+    );
     let rule = |r: FillRule| match r {
         FillRule::NonZero | FillRule::EvenOdd => serde_json::to_string(&r).expect("a rule writes"),
     };
@@ -1519,6 +1597,188 @@ fn the_stored_form_of_a_shape_is_pinned() {
             r#""corners":{"radius":0.0,"each":null,"smoothing":0.0},"effects":{}}"#,
         )
     );
+    let color = |c: Color| match c {
+        Color::Rgb(_) | Color::Theme(_) => serde_json::to_string(&c).expect("a colour writes"),
+    };
+    let colors = [
+        Color::Rgb(Rgb(1, 2, 3)),
+        Color::Theme(ThemeColor {
+            slot: ThemeSlot::Accent1,
+            mods: ColorMods::default(),
+        }),
+    ];
+    assert_eq!(
+        names(colors.map(color).to_vec()),
+        r#"[1,2,3] {"slot":"accent1"}"#
+    );
+}
+
+// ---- bindings ----
+
+fn slots(pairs: &[(&str, &str)]) -> Bind {
+    Bind(
+        pairs
+            .iter()
+            .map(|(slot, id)| (slot.to_string(), id.to_string()))
+            .collect(),
+    )
+}
+
+/// Every paint layer of `shape`: its fills, its stroke's paints and a network region's fills.
+fn every_layer(shape: &mut Shape) -> Vec<&mut Layer> {
+    let mut all: Vec<&mut Layer> = shape
+        .fills
+        .iter_mut()
+        .chain(&mut shape.stroke.paints)
+        .collect();
+    if let Geometry::Network(n) = &mut shape.geometry {
+        for r in &mut Arc::make_mut(n).regions {
+            all.extend(r.fills.iter_mut().flatten());
+        }
+    }
+    all
+}
+
+/// [`pinned`] with no layer bound: two fills, four stroke paints and one region fill.
+fn pinned_unbound() -> Shape {
+    let mut shape = pinned();
+    let layers = every_layer(&mut shape);
+    assert_eq!(layers.len(), 7, "pinned holds seven layers");
+    for layer in layers {
+        layer.bind = Bind::default();
+    }
+    shape
+}
+
+#[test]
+fn a_binding_of_any_value_reads_as_a_layer_and_never_fails_its_list() {
+    let shape: Shape = serde_json::from_str(concat!(
+        r#"{"fills":[{"paint":[1,2,3],"bind":5},{"paint":[1,2,3],"bind":null},{"paint":[1,2,3],"bind":[1]},"#,
+        r#"{"paint":[1,2,3],"bind":"x"},{"paint":[1,2,3],"bind":{"color":"a1","x":7}}]}"#,
+    ))
+    .expect("the shape reads");
+    let binds: Vec<&Bind> = shape.fills.iter().map(|l| &l.bind).collect();
+    let none = Bind::default();
+    assert_eq!(
+        binds,
+        [&none, &none, &none, &none, &slots(&[("color", "a1")])]
+    );
+}
+
+#[test]
+fn a_slot_no_build_knows_survives_a_read_and_a_write() {
+    let json = r#"{"paint":[1,2,3],"blend":"normal","hidden":false,"bind":{"stop.0":"v2"}}"#;
+    let shape: Shape =
+        serde_json::from_str(&format!(r#"{{"fills":[{json}]}}"#)).expect("the shape reads");
+    assert_eq!(shape.fills[0].bind.get("stop.0"), Some("v2"));
+    assert_eq!(
+        serde_json::to_string(&shape.fills[0]).expect("a layer writes"),
+        json
+    );
+}
+
+#[test]
+fn a_layers_opacity_is_written_below_one_and_reads_as_one_when_absent() {
+    let half = r#"{"paint":[1,2,3],"blend":"normal","hidden":false,"opacity":0.5}"#;
+    let layer: Layer = serde_json::from_str(half).expect("a layer reads");
+    assert_eq!(layer.opacity, 0.5);
+    assert_eq!(serde_json::to_string(&layer).expect("a layer writes"), half);
+    let old: Layer = serde_json::from_str(r#"{"paint":[1,2,3]}"#).expect("an old layer reads");
+    assert_eq!(old, Layer::of(solid(Rgb(1, 2, 3), 0.0)));
+    assert_eq!(old.opacity, 1.0);
+}
+
+#[test]
+fn sanitized_holds_a_layers_opacity_from_0_to_1() {
+    for (opacity, held) in [(2.0, 1.0), (f32::NAN, 1.0), (-1.0, 0.0), (0.25, 0.25)] {
+        let shape = Shape {
+            fills: vec![Layer {
+                opacity,
+                ..Layer::of(solid(RED, 0.0))
+            }],
+            stroke: Stroke {
+                paints: vec![Layer {
+                    opacity,
+                    ..Layer::of(solid(BLUE, 0.0))
+                }],
+                ..Stroke::default()
+            },
+            ..Shape::default()
+        }
+        .sanitized();
+        assert_eq!(
+            (shape.fills[0].opacity, shape.stroke.paints[0].opacity),
+            (held, held),
+            "{opacity}"
+        );
+    }
+}
+
+#[test]
+fn a_layer_with_no_slot_writes_what_it_wrote_before() {
+    let layer = Layer::of(Fill::Solid {
+        color: crate::props::Color::Rgb(Rgb(1, 2, 3)),
+        transparency: 0.0,
+    });
+    assert_eq!(
+        serde_json::to_string(&layer).expect("a layer writes"),
+        r#"{"paint":[1,2,3],"blend":"normal","hidden":false}"#
+    );
+}
+
+#[test]
+fn sanitized_keeps_the_first_eight_slots_that_fit_on_every_layer() {
+    let mut pairs: Vec<(String, String)> = (0..10)
+        .map(|i| (format!("a{i}"), format!("r{i}")))
+        .collect();
+    for bad_name in ["", "Color", "a_b", "abcdefghijklmnopq"] {
+        pairs.push((bad_name.to_owned(), "r1".to_owned()));
+    }
+    for (slot, bad_id) in [
+        ("a0x", String::new()),
+        ("a1x", "AB12".to_owned()),
+        ("a2x", "r".repeat(65)),
+    ] {
+        pairs.push((slot.to_owned(), bad_id));
+    }
+    let mut shape = pinned_unbound();
+    for layer in every_layer(&mut shape) {
+        layer.bind = Bind(pairs.iter().cloned().collect());
+    }
+    let mut once = shape.sanitized();
+    let want = Bind((0..8).map(|i| (format!("a{i}"), format!("r{i}"))).collect());
+    let layers = every_layer(&mut once);
+    assert_eq!(layers.len(), 7, "every layer is kept");
+    for layer in layers {
+        assert_eq!(layer.bind, want);
+    }
+    assert_eq!(once.clone().sanitized(), once, "sanitizing twice");
+
+    let longest = slots(&[("abcdefghijklmnop", &"z9".repeat(32)), ("stop.0", "v2")]);
+    let mut shape = pinned_unbound();
+    for layer in every_layer(&mut shape) {
+        layer.bind = longest.clone();
+    }
+    let mut kept = shape.sanitized();
+    for layer in every_layer(&mut kept) {
+        assert_eq!(
+            layer.bind, longest,
+            "a 16 letter name and a 64 letter id fit"
+        );
+    }
+}
+
+#[test]
+fn unbound_borrows_a_shape_with_no_slot_and_clears_every_slot_of_one_with_them() {
+    let plain = pinned_unbound();
+    assert!(matches!(plain.unbound(), Cow::Borrowed(_)));
+    for i in 0..7 {
+        let mut one = plain.clone();
+        every_layer(&mut one)[i].bind = slots(&[("color", "c1"), ("style", "s1")]);
+        let unbound = one.unbound();
+        assert!(matches!(unbound, Cow::Owned(_)), "layer {i} is bound");
+        assert_eq!(*unbound, plain, "layer {i} comes back unbound");
+    }
 }
 
 // ---- the limits a raw write reaches ----
@@ -1650,23 +1910,19 @@ fn a_custom_dash_reads_at_most_64_pairs() {
     );
 }
 
-/// The network's one closed chain, as `to_legacy` flattens it.
+/// The network's one closed chain, as its edit paths flatten it.
 fn legacy_path(network: Network) -> FreePath {
     let shape = Shape {
         geometry: Geometry::Network(Arc::new(network)),
         ..Shape::default()
     }
     .sanitized();
-    assert!(
-        matches!(shape.geometry, Geometry::Network(_)),
-        "curves keep a network"
-    );
-    let freeform = shape
-        .to_legacy(false)
-        .freeform
-        .expect("a network is a freeform");
-    let [only] = freeform.paths.as_slice() else {
-        panic!("one chain, one path: {:?}", freeform.paths);
+    let Geometry::Network(n) = &shape.geometry else {
+        panic!("curves keep a network");
+    };
+    let paths: Vec<FreePath> = n.edit_paths().iter().map(EditPath::flatten).collect();
+    let [only] = paths.as_slice() else {
+        panic!("one chain, one path: {paths:?}");
     };
     only.clone()
 }
@@ -1738,7 +1994,10 @@ fn a_network_with_a_branch_goes_back_with_each_segment_once_and_a_lone_vertex_al
         ..Shape::default()
     }
     .sanitized();
-    let edits = shape.to_legacy(false).extra.edit_paths;
+    let Geometry::Network(n) = &shape.geometry else {
+        panic!("a branch keeps a network");
+    };
+    let edits = n.edit_paths();
     let mut sides: Vec<([f32; 2], [f32; 2])> = edits
         .iter()
         .flat_map(|e| e.nodes.windows(2).map(|w| (w[0].at, w[1].at)))
@@ -1774,8 +2033,11 @@ fn a_tangent_comes_back_exactly_and_a_zero_one_gives_no_handle() {
         ..Shape::default()
     }
     .sanitized();
-    let old = shape.to_legacy(false);
-    let nodes = &old.extra.edit_paths[0].nodes;
+    let Geometry::Network(n) = &shape.geometry else {
+        panic!("a curve keeps a network");
+    };
+    let edits = n.edit_paths();
+    let nodes = &edits[0].nodes;
     let handle = nodes[0].c_out.expect("a curve's handle");
     assert_eq!(
         handle[0] - 18.2,
@@ -1783,14 +2045,6 @@ fn a_tangent_comes_back_exactly_and_a_zero_one_gives_no_handle() {
         "the handle is exactly the tangent away"
     );
     assert_eq!(nodes[1].c_in, None, "a zero tangent is no handle");
-    let (back, _) = Shape::from_legacy(
-        old.kind,
-        old.fill.as_ref(),
-        old.stroke,
-        old.stroke_width,
-        old.freeform.as_ref(),
-        old.effects,
-        &old.extra,
-    );
-    assert_eq!(back, shape, "the tangent comes back exactly");
+    let back = Network::from_edit_paths(n.size, &edits);
+    assert_eq!(back.segments, n.segments, "the tangent comes back exactly");
 }

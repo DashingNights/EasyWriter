@@ -28,9 +28,9 @@ export const COLOR_HEX = {
   green: HIGHLIGHTS.darkGreen, violet: HIGHLIGHTS.darkMagenta, darkRed: HIGHLIGHTS.darkRed, darkYellow: HIGHLIGHTS.darkYellow,
   gray50: HIGHLIGHTS.darkGray, gray25: HIGHLIGHTS.lightGray, classicRed: '#C00000', classicBlue: '#0070C0',
 };
-// Table cell highlight fills (pastels; not probed as hex, our pick).
-export const CELL_HEX = { pink: '#FFC0CB', lightBlue: '#CCE5FF', lightYellow: '#FFFFCC', lightPurple: '#E5CCFF', lightOrange: '#FFE0B2',
-  lightGreen: '#CCFFCC', gray: '#D9D9D9' };
+// Table cell highlight fills, as the engine draws them (doc-layout display/options.rs CellColor).
+export const CELL_HEX = { pink: '#FFCCE5', lightBlue: '#CCE5FF', lightYellow: '#FFF5B3', lightPurple: '#E5CCFF', lightOrange: '#FFE0B3',
+  lightGreen: '#CCF2CC', gray: '#E6E6E6' };
 
 /** The label of `value` in `list` ([[value, label]]), or null. */
 export const labelIn = (list, value) => list.find(([v]) => v === value)?.[1] ?? null;

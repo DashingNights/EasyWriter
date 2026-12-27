@@ -1,94 +1,69 @@
-// File > Info's Properties column (panel 'file.info.properties', drawn by backstage's Info page): size and counts, the properties
-// the user types (edited in place: an empty one shows its prompt), Show All Properties, Related Dates and Related People, and a
-// Properties menu that opens Advanced Properties.
-import { useState } from 'react';
-import { ChevronDown } from 'lucide-react';
+// File > Info's Properties column (panel 'file.info.properties', drawn by backstage's Info page): the properties the user types with
+// Apply, one undo step for all of them, then the draft's facts, and Advanced Properties. On a canvas draft the engine holds them
+// (file.info and file.properties), on the DOM editor doc.attrs.props.
+import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { useStore } from '../../../app/store.js';
+import { both } from '../../../tooling/engine-provider.mjs';
 import { run, useWordCtx } from '../../../tooling/registry.js';
-import { docInfo, sizeText, writeProps } from './info.js';
+import { docInfo, writeProps } from './info.js';
 
-/** A property value edited in place: the value (or its prompt, greyed) until clicked, then a box; Enter or leaving writes it. */
-function Editable({ value, prompt, onSave }) {
-  const [text, setText] = useState(null);
-  if (text == null) {
-    return (
-      <button type="button" className={value ? 'text-left' : 'text-left text-muted-foreground'} onClick={() => setText(value ?? '')}>{value || prompt}</button>
-    );
-  }
-  const save = () => {
-    if (text.trim() !== (value ?? '')) onSave(text.trim() || null);
-    setText(null);
-  };
-  return (
-    <Input size="xs" autoFocus aria-label={prompt} value={text} onChange={(e) => setText(e.target.value)} onBlur={save}
-      onKeyDown={(e) => { if (e.key === 'Enter') save(); else if (e.key === 'Escape') setText(null); }} />
-  );
-}
+// [the name file.properties takes, the name a document's core properties hold it under, the label], in Word's order.
+const FIELDS = [['title', 'title', 'Title'], ['subject', 'subject', 'Subject'], ['author', 'creator', 'Author'], ['keywords', 'keywords', 'Keywords'],
+  ['comments', 'description', 'Comments'], ['category', 'category', 'Category']];
 
-const Item = ({ label, children }) => (
-  <div className="grid grid-cols-[9rem_1fr] items-baseline gap-2 py-0.5"><span className="text-muted-foreground">{label}</span><div className="min-w-0">{children}</div></div>
-);
+const when = (t) => (t ? new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '');
 
-export function InfoPropertiesPanel() {
+export const InfoPropertiesPanel = both(function InfoPropertiesPanel() {
   const ctx = useWordCtx();
-  const [all, setAll] = useState(false);
-  const ed = ctx.ed;
-  if (!ed) return null;
-  const info = docInfo(ed);
-  const p = info.props;
-  const set = (path) => (v) => {
-    const [group, key] = path.split('.');
-    writeProps(ed, { [group]: { [key]: v } }, { patch: true });
+  const draft = useStore((s) => s.draft);
+  const { engine, ed } = ctx;
+  const [answer, setAnswer] = useState(null); // file.info of a canvas draft
+  const [typed, setTyped] = useState({}); // what the user changed and has not applied: kept when the answer comes later
+  const [error, setError] = useState(null);
+  const load = () => engine?.query('file.info', {}).then((r) => setAnswer(r?.ok ? r.value : null), () => {});
+  useEffect(() => { load(); }, [engine]);
+  if (!engine && !ed) return null;
+  const dom = engine ? null : docInfo(ed);
+  const core = (engine ? answer?.properties : { ...dom.props.core, creator: dom.props.core?.creator ?? dom.user }) ?? {};
+  const changed = FIELDS.filter(([name, key]) => typed[name] !== undefined && typed[name] !== (core[key] ?? ''));
+
+  const apply = async () => {
+    if (!changed.length) return;
+    if (engine) {
+      const r = await engine.exec('file.properties', Object.fromEntries(changed.map(([name]) => [name, typed[name]])));
+      if (!r?.ok) return setError(String(r?.error ?? 'The properties were not saved.').replace(/^[^:]*: /, ''));
+      await load();
+    } else writeProps(ed, { core: Object.fromEntries(changed.map(([name, key]) => [key, typed[name].trim() || null])) }, { patch: true });
+    setError(null);
+    setTyped({});
   };
-  const edit = (label, path, prompt) => (
-    <Item key={path} label={label}><Editable value={path.split('.').reduce((o, k) => o?.[k], p)} prompt={prompt} onSave={set(path)} /></Item>
-  );
+  const advanced = async () => {
+    await run('file.info.properties');
+    load();
+  };
+  const facts = [
+    ['Pages', engine ? answer?.pages : dom.pages], ['Words', engine ? answer?.words : dom.words], ['Created', when(draft?.created)], ['Last modified', when(draft?.updated)],
+    ['Last modified by', engine ? core.lastModifiedBy : dom.savedBy],
+  ].filter(([, v]) => v != null && v !== '');
   return (
-    <div className="flex flex-col gap-3 text-sm" data-info-properties="">
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="sm" className="w-fit px-1 text-base font-normal">Properties<ChevronDown className="size-4" /></Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start">
-          <DropdownMenuItem onSelect={() => run('file.info.properties')}>Advanced Properties</DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <div>
-        <Item label="Size">{sizeText(info.bytes, info.lang)}</Item>
-        <Item label="Pages">{info.pages}</Item>
-        <Item label="Words">{info.words}</Item>
-        <Item label="Total Editing Time">{`${info.editMinutes} Minutes`}</Item>
-        {edit('Title', 'core.title', 'Add a title')}
-        {edit('Tags', 'core.keywords', 'Add a tag')}
-        {edit('Comments', 'core.description', 'Add comments')}
-        {all && (
-          <>
-            <Item label="Template">{p.app?.template || 'Normal.dotm'}</Item>
-            {edit('Status', 'core.contentStatus', 'Add text')}
-            {edit('Categories', 'core.category', 'Add a category')}
-            {edit('Subject', 'core.subject', 'Specify the subject')}
-            {edit('Hyperlink Base', 'app.hyperlinkBase', 'Add text')}
-            {edit('Company', 'app.company', 'Specify the company')}
-            {edit('Manager', 'app.manager', 'Specify the manager')}
-          </>
-        )}
+    <form data-info-properties="" className="flex flex-col gap-2 text-sm" onSubmit={(e) => { e.preventDefault(); apply(); }}>
+      {FIELDS.map(([name, key, label]) => (
+        <div key={name} className="flex flex-col gap-1">
+          <Label htmlFor={`property-${name}`} className="text-xs">{label}</Label>
+          <Input id={`property-${name}`} size="xs" value={typed[name] ?? core[key] ?? ''} onChange={(e) => setTyped({ ...typed, [name]: e.target.value })} />
+        </div>
+      ))}
+      {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+      <div className="mt-1 flex gap-1">
+        <Button type="submit" variant="outline" size="xs" data-feature="file.info.applyProperties" disabled={!changed.length}>Apply</Button>
+        <Button type="button" variant="ghost" size="xs" onClick={advanced}>Advanced Properties...</Button>
       </div>
-      <div>
-        <div className="mb-1 font-medium">Related Dates</div>
-        <Item label="Last Modified">{info.date(info.saved)}</Item>
-        <Item label="Created">{info.date(info.created)}</Item>
-        <Item label="Last Printed">{info.date(info.printed)}</Item>
-      </div>
-      <div>
-        <div className="mb-1 font-medium">Related People</div>
-        <Item label="Author"><Editable value={p.core?.creator ?? info.user} prompt="Add an author" onSave={set('core.creator')} /></Item>
-        <Item label="Last Modified By">{info.savedBy}</Item>
-      </div>
-      <Button variant="link" size="sm" className="w-fit px-0" onClick={() => setAll((v) => !v)}>
-        {all ? 'Show Fewer Properties' : 'Show All Properties'}
-      </Button>
-    </div>
+      <dl data-info-facts="" className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
+        {facts.map(([label, v]) => [<dt key={label} className="text-muted-foreground">{label}</dt>, <dd key={`${label} value`} className="truncate">{v}</dd>])}
+      </dl>
+    </form>
   );
-}
+});

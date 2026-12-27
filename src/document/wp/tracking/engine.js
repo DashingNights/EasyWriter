@@ -45,6 +45,11 @@ export function settingsCalls(settings) {
   mark(t.moveFrom, 'moveFromMark', 'moveFromColor', options);
   mark(t.moveTo, 'moveToMark', 'moveToColor', options);
   if (['outside', 'left', 'right', 'none'].includes(t.lines)) options.changedLines = t.lines;
+  // Table cell highlighting: the names are the engine's but for Gray.
+  for (const what of ['inserted', 'deleted', 'merged', 'split']) {
+    const c = t.cells?.[what];
+    if (c) options[`${what}CellColor`] = c === 'gray' ? 'lightGray' : c;
+  }
   return [
     ['file.setAuthor', { name: authorOf(w.user, accountName(), t.author).name }],
     ['review.trackingOptions', options],

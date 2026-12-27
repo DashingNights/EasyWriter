@@ -2,8 +2,17 @@
 //! `categories` is the table's first column, as text, and each series a column of numbers. A scatter's first column is its X
 //! column, which every series shares, and `Series::x_values` is derived from it. A workbook never calls these: it reads its cells.
 
+use super::clean_text;
 use super::model::{Blanks, Chart, Kind, Series};
-use super::{MAX_CELLS, MAX_POINTS, MAX_SERIES, MAX_TEXT, clean_text};
+
+/// Most series in a chart.
+pub const MAX_SERIES: usize = 255;
+/// Most categories (points per series) in a chart.
+pub const MAX_POINTS: usize = 4000;
+/// Most cells (series × categories) in a chart: what the chart drawing reads at most.
+pub const MAX_CELLS: usize = 100_000;
+/// Longest title, series name or category label, characters.
+pub const MAX_TEXT: usize = 255;
 
 /// A scatter series' x values, or the 1, 2, 3 it is drawn at when it holds none.
 type XSet = Vec<Option<f64>>;
@@ -34,6 +43,44 @@ impl Chart {
             s.x_values = x.clone();
         }
         self.hidden_cells = false;
+    }
+
+    /// The chart in the one form that two charts are compared in: sanitized, and a series whose colour is its own place holds
+    /// none. Taking it twice changes nothing more.
+    #[must_use]
+    pub fn normal(&self) -> Chart {
+        let mut chart = self.clone();
+        chart.sanitize();
+        for (i, s) in chart.series.iter_mut().enumerate() {
+            s.color = s.color.filter(|c| *c != i);
+        }
+        chart
+    }
+
+    /// What the chart costs a reader that builds many from one file: a cell for each series and row, and one more for each 16
+    /// bytes of its labels, series names and titles, 1 at the least. It bounds the memory a chart's table and text take, so an
+    /// importer charges it against its budget. Ask it of a chart in normal form ([`Chart::normal`]).
+    #[must_use]
+    pub fn cost(&self) -> usize {
+        let labels = self.categories.iter().map(String::len);
+        let names = self.series.iter().map(|s| s.name.len());
+        let titles = [
+            &self.title,
+            &self.axes.category.title,
+            &self.axes.value.title,
+        ]
+        .into_iter()
+        .flatten()
+        .map(String::len);
+        let text = labels
+            .chain(names)
+            .chain(titles)
+            .fold(0, usize::saturating_add);
+        self.series
+            .len()
+            .saturating_mul(self.points())
+            .saturating_add(text / 16)
+            .max(1)
     }
 
     /// Whether the table `sanitize` makes holds every series and every point the chart has: at most [`MAX_SERIES`] series,
@@ -140,7 +187,7 @@ impl Chart {
             .collect();
     }
 
-    /// Step 2: `ChartSpec::sanitize`'s rules on a chart.
+    /// Step 2: the table's caps and text.
     fn cut_table(&mut self) {
         let rows = self.points().min(MAX_POINTS);
         self.series.truncate(series_kept(rows));
@@ -568,6 +615,43 @@ mod tests {
         assert_eq!(chart.axes.value.title.as_deref(), Some("Units"));
         assert_eq!(chart.axes.value.format, Some("0".repeat(MAX_TEXT)));
         assert_eq!(chart.axes.value.source_format, Some("#".repeat(MAX_TEXT)));
+    }
+
+    #[test]
+    fn a_series_in_its_own_places_colour_has_none_in_normal_form() {
+        let mut chart = Chart::sample(Kind::Column(Grouping::Standard));
+        chart.series[0].color = Some(0);
+        chart.series[1].color = Some(4);
+        let normal = chart.normal();
+        assert_eq!(normal.series[0].color, None);
+        assert_eq!(normal.series[1].color, Some(4));
+        assert_eq!(normal.normal(), normal, "a second run changes nothing");
+    }
+
+    #[test]
+    fn a_charts_cost_counts_its_cells_and_its_text() {
+        assert_eq!(Chart::default().cost(), 1);
+        let small = Chart {
+            categories: texts(&["Jan", "Feb", "Mar", "Apr"]),
+            series: vec![
+                series("Desktop", &[Some(1.0); 4], None),
+                series("Mobile", &[Some(1.0); 4], None),
+            ],
+            ..Chart::default()
+        };
+        assert_eq!(small.cost(), 9, "8 cells and 25 bytes");
+        let full = Chart {
+            categories: vec![String::new(); MAX_POINTS],
+            series: vec![series("", &[Some(1.0); MAX_POINTS], None); 25],
+            ..Chart::default()
+        };
+        assert_eq!(full.cost(), 100_000);
+        let long = Chart {
+            categories: vec!["a".repeat(MAX_TEXT); MAX_POINTS],
+            series: vec![series("", &[None; MAX_POINTS], None)],
+            ..Chart::default()
+        };
+        assert_eq!(long.cost(), 67_750, "4,000 cells and 1,020,000 bytes");
     }
 
     #[test]

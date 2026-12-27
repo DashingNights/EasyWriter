@@ -77,6 +77,52 @@ pub struct Artistic {
     pub attrs: Vec<(String, i64)>,
 }
 
+/// A picture paint's adjustments, each from -1 to 1 and 0 as no change. The default changes nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PaintAdjust {
+    /// Lighter above 0, darker below.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub exposure: f32,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub contrast: f32,
+    /// Grey at -1.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub saturation: f32,
+    /// Warmer above 0, cooler below.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub temperature: f32,
+    /// Towards magenta above 0, towards green below.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub tint: f32,
+    /// The light part of the picture, lighter above 0.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub highlights: f32,
+    /// The dark part of the picture, lighter above 0.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub shadows: f32,
+}
+
+impl PaintAdjust {
+    pub fn is_empty(&self) -> bool {
+        *self == PaintAdjust::default()
+    }
+
+    /// Each value held to -1 to 1, and 0 where it is not finite.
+    pub fn sanitized(self) -> PaintAdjust {
+        let held = |v| pct(v, -1.0, 1.0);
+        PaintAdjust {
+            exposure: held(self.exposure),
+            contrast: held(self.contrast),
+            saturation: held(self.saturation),
+            temperature: held(self.temperature),
+            tint: held(self.tint),
+            highlights: held(self.highlights),
+            shadows: held(self.shadows),
+        }
+    }
+}
+
 /// Word's Washout (`a:lum bright="70000" contrast="-70000"`).
 pub const WASHOUT: [f32; 2] = [70.0, -70.0];
 /// Most attributes an artistic effect keeps.
@@ -131,6 +177,7 @@ impl PictureAdjust {
     /// What the painter draws over the picture.
     pub fn live(&self) -> Live {
         Live {
+            paint: PaintAdjust::default(),
             lum: self.lum,
             recolor: self.recolor,
             alpha: 1.0 - pct(self.transparency, 0.0, 100.0) / 100.0,
@@ -199,10 +246,12 @@ pub fn sepia() -> Rgb {
         .modified("satMod", 1.8)
 }
 
-/// The blip effects drawn over a picture, in Word's order: the transparent colour, the recolour, brightness and contrast,
-/// then the transparency.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// The colour settings drawn over a picture: the transparent colour, a paint's adjustments, then the blip effects in Word's
+/// order (the recolour, brightness and contrast, the transparency). Shown by `{:?}` with a paint's adjustments only when there
+/// are any, so a recorded draw list shows a picture's own settings alone.
+#[derive(Clone, Copy, PartialEq)]
 pub struct Live {
+    pub paint: PaintAdjust,
     pub lum: Option<[f32; 2]>,
     pub recolor: Option<Recolor>,
     /// Opacity 0 to 1.
@@ -210,9 +259,32 @@ pub struct Live {
     pub clear: Option<Rgb>,
 }
 
+impl std::fmt::Debug for Live {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Live {
+            paint,
+            lum,
+            recolor,
+            alpha,
+            clear,
+        } = self;
+        let mut shown = f.debug_struct("Live");
+        if !paint.is_empty() {
+            shown.field("paint", paint);
+        }
+        shown
+            .field("lum", lum)
+            .field("recolor", recolor)
+            .field("alpha", alpha)
+            .field("clear", clear)
+            .finish()
+    }
+}
+
 impl Default for Live {
     fn default() -> Self {
         Live {
+            paint: PaintAdjust::default(),
             lum: None,
             recolor: None,
             alpha: 1.0,
@@ -236,7 +308,7 @@ impl Live {
                 return [r, g, b, 0];
             }
         }
-        let mut px = [f32::from(r), f32::from(g), f32::from(b)];
+        let mut px = toned(&self.paint, [f32::from(r), f32::from(g), f32::from(b)]);
         if let Some(rc) = self.recolor {
             let l = 0.299 * px[0] + 0.587 * px[1] + 0.114 * px[2];
             px = match rc {
@@ -260,6 +332,50 @@ impl Live {
         let [r, g, b] = px.map(|v| v.round().clamp(0.0, 255.0) as u8);
         [r, g, b, (f32::from(a) * alpha).round() as u8]
     }
+}
+
+/// The brightness of `px` as an eye weighs its channels (Rec. 709).
+fn luminance([r, g, b]: [f32; 3]) -> f32 {
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+/// The exponent between a stored channel and light.
+const GAMMA: f32 = 2.2;
+
+/// `px` (channels 0 to 255) with adjustments `a`: exposure, highlights and shadows as one gain on the light, temperature and
+/// tint as a balance of the channels at the same luminance, then contrast and saturation on the stored values.
+// ponytail: the powers run for each pixel, so an adjusted picture that covers a 3840 by 2160 screen takes one core about a second
+// to draw again, at each zoom; read them from tables of the channel's values if people wait for it.
+fn toned(a: &PaintAdjust, px: [f32; 3]) -> [f32; 3] {
+    if a.is_empty() {
+        return px;
+    }
+    let mut light = px.map(|v| (v / 255.0).powf(GAMMA));
+    let y = luminance(light).powf(1.0 / GAMMA);
+    let gain = (2.0 * a.exposure + a.highlights * y * y + a.shadows * (1.0 - y) * (1.0 - y)).exp2();
+    // Black and white stay where they are at any gain.
+    light = light.map(|l| l * gain / (l * (gain - 1.0) + 1.0));
+    if a.temperature != 0.0 || a.tint != 0.0 {
+        let before = luminance(light);
+        let [r, g, b] = light;
+        light = [
+            r * (1.0 + 0.3 * a.temperature + 0.15 * a.tint),
+            g * (1.0 - 0.3 * a.tint),
+            b * (1.0 - 0.3 * a.temperature + 0.15 * a.tint),
+        ];
+        let after = luminance(light);
+        if after > 0.0 {
+            light = light.map(|l| l * before / after);
+        }
+    }
+    let mut out = light.map(|l| l.clamp(0.0, 1.0).powf(1.0 / GAMMA));
+    if a.contrast < 0.0 {
+        out = out.map(|d| 0.5 + (d - 0.5) * (1.0 + 0.75 * a.contrast));
+    } else if a.contrast > 0.0 {
+        out = out.map(|d| d + a.contrast * (d * d * (3.0 - 2.0 * d) - d));
+    }
+    let grey = luminance(out);
+    out.map(|d| (grey + (d - grey) * (1.0 + a.saturation)) * 255.0)
 }
 
 /// A channel (0 to 255) at brightness and contrast `bright` and `contrast` (-100 to 100), as Word draws `a:lum` (its
@@ -310,6 +426,56 @@ mod tests {
         };
         assert_eq!(clear.apply([15, 20, 25, 255])[3], 0);
         assert_eq!(clear.apply([100, 20, 25, 255])[3], 255);
+    }
+
+    /// Grey and coloured pixels against values worked out by hand from the formulas `toned` states, each channel within one.
+    #[test]
+    fn a_paints_adjustments_draw_as_their_formulas_say() {
+        let none = PaintAdjust::default();
+        let at = |exposure| PaintAdjust { exposure, ..none };
+        let sat = |saturation| PaintAdjust { saturation, ..none };
+        let contrast = |contrast| PaintAdjust { contrast, ..none };
+        let lights = PaintAdjust {
+            highlights: -1.0,
+            ..none
+        };
+        let darks = PaintAdjust {
+            shadows: 1.0,
+            ..none
+        };
+        let warm = PaintAdjust {
+            temperature: 1.0,
+            ..none
+        };
+        let magenta = PaintAdjust { tint: 1.0, ..none };
+        for (paint, [r, g, b], want) in [
+            (at(1.0), [128; 3], [191; 3]),
+            (at(-1.0), [128; 3], [74; 3]),
+            (at(1.0), [0; 3], [0; 3]),
+            (at(1.0), [255; 3], [255; 3]),
+            (sat(-1.0), [200, 100, 50], [118; 3]),
+            (contrast(1.0), [64; 3], [40; 3]),
+            (contrast(-1.0), [64; 3], [112; 3]),
+            (warm, [128; 3], [142, 126, 107]),
+            (magenta, [128; 3], [149, 119, 149]),
+            (lights, [230; 3], [216; 3]),
+            (lights, [30; 3], [30; 3]),
+            (darks, [30; 3], [38; 3]),
+            (darks, [230; 3], [230; 3]),
+            (none, [12, 34, 56], [12, 34, 56]),
+        ] {
+            let live = Live {
+                paint,
+                ..Live::default()
+            };
+            let got = live.apply([r, g, b, 77]);
+            assert!(
+                (0..3).all(|i| got[i].abs_diff(want[i]) <= 1),
+                "{paint:?} on {:?} is {got:?}, not {want:?}",
+                [r, g, b]
+            );
+            assert_eq!(got[3], 77, "{paint:?} leaves the alpha");
+        }
     }
 
     #[test]

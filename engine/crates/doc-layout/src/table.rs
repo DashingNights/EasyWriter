@@ -11,7 +11,7 @@ use ew_doc::{Block, Blocks, Paragraph, Row, StoryRef, Table};
 use ew_geom::Rect;
 
 use crate::para::{CellText, ClKind, ParaLayout};
-use crate::{BoxInput, BoxLayout, Ctx, Placed, layout_box};
+use crate::{BoxInput, BoxLayout, CellMarkKind, Ctx, Placed, layout_box};
 
 mod memo;
 pub(crate) use memo::TableMemo;
@@ -477,6 +477,8 @@ struct CellBox {
     end: f32,
     /// EasyWriter: the room the top border takes above the cell's text (`line_room`), the row's widest once the row is laid out.
     band_t: f32,
+    /// The tracked change of the cell, else of its row, and its record.
+    mark: Option<(CellMarkKind, u32)>,
 }
 
 struct TableFrame {
@@ -670,6 +672,14 @@ pub(crate) fn layout_table_rows(
     let mut edges: Vec<f32> = Vec::with_capacity(nrows);
     let mut reused: Vec<Option<Arc<RowLayout>>> = Vec::with_capacity(nrows);
     for (ri, row) in t.rows.iter().enumerate().take(upto) {
+        if row_left_out(ctx.opts.hide_deleted, ctx.opts.hide_marked.inserted, row) {
+            reused.push(None);
+            heights.push(0.0);
+            bottoms.push(0.0);
+            edges.push(0.0);
+            rows.push(Vec::new());
+            continue;
+        }
         if let Some(m) = memo.as_mut() {
             let above = rows.last().map_or_else(Vec::new, |r| Edge::of(r));
             if let Some(l) = m
@@ -753,6 +763,14 @@ pub(crate) fn layout_table_rows(
             }
             let look = looks.iter().find(|(r, _)| *r == region).map(|(_, l)| l);
             let fill = cell.props.shading.or(look.and_then(|l| l.fill));
+            let mark = cell
+                .props
+                .del
+                .map(|r| (CellMarkKind::Deleted, r))
+                .or(cell.props.ins.map(|r| (CellMarkKind::Inserted, r)))
+                .or(cell.props.merge.map(|m| (CellMarkKind::Merged, m.rev)))
+                .or(row.props.del.map(|r| (CellMarkKind::Deleted, r)))
+                .or(row.props.ins.map(|r| (CellMarkKind::Inserted, r)));
             let text = cell_text.iter().find(|(r, _)| *r == region).map(|(_, c)| c);
             let mut cpath = path.to_vec();
             cpath.push(ri as u32);
@@ -986,6 +1004,7 @@ pub(crate) fn layout_table_rows(
                 turned,
                 end,
                 band_t,
+                mark,
             });
             g += span;
         }
@@ -1100,6 +1119,12 @@ pub(crate) fn layout_table_rows(
     }
     m.keep(ctx, path);
     tl
+}
+
+/// Whether a view leaves `row` out, as Word's views do: a deleted row with `hide_deleted` (No Markup and Simple Markup), an
+/// inserted one with `hide_inserted` (Original).
+pub fn row_left_out(hide_deleted: bool, hide_inserted: bool, row: &Row) -> bool {
+    (hide_deleted && row.props.del.is_some()) || (hide_inserted && row.props.ins.is_some())
 }
 
 fn grow_vertical_merges(t: &Table, rows: &[Vec<CellBox>], heights: &mut [f32]) {
@@ -1226,6 +1251,11 @@ fn finish_table_rows(ctx: &mut Ctx, input: TableRows<'_>) -> TableLayout {
             {
                 items.push(Placed::Fill { rect, color: f });
             }
+            if c.vmerge != VMerge::Continue
+                && let Some((kind, rev)) = c.mark
+            {
+                items.push(Placed::CellMark { rect, kind, rev });
+            }
             // Behind-text frames count towards vertical alignment even without inline content.
             // They do not increase the row's flow height.
             let align_h = c
@@ -1339,6 +1369,33 @@ fn finish_table_rows(ctx: &mut Ctx, input: TableRows<'_>) -> TableLayout {
                     y1,
                     border: e,
                 });
+            }
+            let props = t
+                .rows
+                .get(ri)
+                .and_then(|r| r.cells.get(ci))
+                .map(|cl| &cl.props);
+            if c.vmerge != VMerge::Continue
+                && let Some(props) = props
+            {
+                if let Some(e) = props.diagonal_down.filter(Border::is_visible) {
+                    items.push(Placed::Rule {
+                        x0,
+                        y0,
+                        x1,
+                        y1: span_h,
+                        border: e,
+                    });
+                }
+                if let Some(e) = props.diagonal_up.filter(Border::is_visible) {
+                    items.push(Placed::Rule {
+                        x0: x1,
+                        y0,
+                        x1: x0,
+                        y1: span_h,
+                        border: e,
+                    });
+                }
             }
             items.push(Placed::Cell {
                 rect: Rect::new(
@@ -1657,6 +1714,16 @@ fn split_row_with(row: &RowLayout, cut: f32, widows: bool) -> Option<(RowLayout,
                         color: *color,
                     }));
                 }
+                Placed::CellMark { rect, kind, rev } => {
+                    let (above, below) = split_rect(*rect, cut, geo_shift(rect.bottom(), shift));
+                    let mark = |rect| Placed::CellMark {
+                        rect,
+                        kind: *kind,
+                        rev: *rev,
+                    };
+                    a.extend(above.map(mark));
+                    b.extend(below.map(mark));
+                }
                 Placed::Cell {
                     rect,
                     covered,
@@ -1686,7 +1753,28 @@ fn split_row_with(row: &RowLayout, cut: f32, widows: bool) -> Option<(RowLayout,
                     y1,
                     border,
                 } => {
-                    if (y0 - y1).abs() < 0.01 {
+                    if (x0 - x1).abs() >= 0.01 && (y0 - y1).abs() >= 0.01 {
+                        // A diagonal: corner to corner of each part of its cell, as the cell's area is cut.
+                        let r =
+                            Rect::new(x0.min(*x1), y0.min(*y1), (x1 - x0).abs(), (y1 - y0).abs());
+                        let (above, below) = split_rect(r, cut, geo_shift(r.bottom(), shift));
+                        let part = |p: Rect| {
+                            let (from, to) = if y0 <= y1 {
+                                (p.y, p.bottom())
+                            } else {
+                                (p.bottom(), p.y)
+                            };
+                            Placed::Rule {
+                                x0: *x0,
+                                y0: from,
+                                x1: *x1,
+                                y1: to,
+                                border: *border,
+                            }
+                        };
+                        a.extend(above.map(part));
+                        b.extend(below.map(part));
+                    } else if (y0 - y1).abs() < 0.01 {
                         // Horizontal: the top edge stays, the bottom edge moves; both fragments close.
                         if *y0 <= 0.01 {
                             a.push(it.clone());

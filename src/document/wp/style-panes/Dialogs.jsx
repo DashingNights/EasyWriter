@@ -16,7 +16,7 @@ import { AccessText, accessProps, WordDialog } from '../../../tooling/kit/WordDi
 import { useWordCtx } from '../../../tooling/registry.js';
 import { saveWord } from '../../word/settings.mjs';
 import {
-  allStyles, filterStyles, infoOf, isBuiltIn, nameOf, PANE_FILTER, patchStyles, recommendPatch, restrictPatch, SHOW, shownPriority, SORTS, sortStyles,
+  allStyles, filterStyles, infoOf, isBuiltIn, nameOf, PANE_FILTER, paneOptionsOf, paneOptionsPatch, patchStyles, recommendPatch, restrictPatch, SHOW, shownPriority, SORTS, sortStyles,
   styleDescription, visibilityOf, withCopies, DEFAULT_FONT,
 } from './model.mjs';
 import { askStyle, deleteStyle, openDlg, writeStyles } from './ops.js';
@@ -264,13 +264,13 @@ export function ManageStylesDialog({ tab = 'edit', onClose, canvas = null }) {
   );
 }
 
-/** Word's two scope radios under every Manage Styles tab and Style Pane Options. */
-function Radio2({ value, onChange, newDisabled = false }) {
+/** Word's two scope radios under every Manage Styles tab. */
+function Radio2({ value, onChange }) {
   return (
     <div role="radiogroup" className="flex gap-4">
       {SCOPES.map(([v, label]) => (
-        <label key={v} className={cn('flex items-center gap-2', v === 'new' && newDisabled && 'opacity-50')} title={v === 'new' && newDisabled ? 'Not built yet.' : undefined}>
-          <RadioInput checked={value === v} disabled={v === 'new' && newDisabled} onChange={() => onChange(v)} />
+        <label key={v} className="flex items-center gap-2">
+          <RadioInput checked={value === v} onChange={() => onChange(v)} />
           {label}
         </label>
       ))}
@@ -289,10 +289,10 @@ export function AssignValueDialog({ value = 1, onClose }) {
 }
 
 /** Word's Yes/No message box for Delete and the Organizer's overwrite, through the kit so it stacks over Manage Styles or the
- * Organizer and centres like them. The kit's second button says Cancel where Word's says No. */
+ * Organizer and centres like them. The kit's second button says Cancel where Word's says No, and it has the focus first. */
 export function StyleQuestionDialog({ text, onClose }) {
   return (
-    <WordDialog title="Styles" size="sm" okText="Yes" onClose={onClose}>
+    <WordDialog title="Styles" size="sm" okText="Yes" openOn="cancel" onClose={onClose}>
       <p>{text}</p>
     </WordDialog>
   );
@@ -387,29 +387,36 @@ export function OrganizerDialog({ onClose, canvas = null }) {
   );
 }
 
-/** Style Pane Options: which styles the pane shows and in what order, kept in the document's settings as Word keeps them. */
-export function StylePaneOptionsDialog({ onClose }) {
+/** Style Pane Options: which styles the pane shows and in what order, kept in the document's settings as Word keeps them. `canvas`
+ * is styles.paneOptions' answer on a canvas draft, whose engine keeps the two settings as the file writes them. */
+export function StylePaneOptionsDialog({ onClose, canvas = null }) {
   const ctx = useWordCtx();
   const ed = ctx.ed;
   const docSettings = ed?.state.doc.attrs.settings;
-  const [f, setF] = useState(() => ({ ...PANE_FILTER, ...docSettings?.stylePaneFormatFilter }));
-  const [sort, setSort] = useState(docSettings?.stylePaneSortMethod ?? 'recommended');
-  const set = (k) => (v) => setF({ ...f, [k]: v });
-  const result = () => ed?.chain().setDocSettings({ stylePaneFormatFilter: f, stylePaneSortMethod: sort }).run();
+  const [was] = useState(() => (canvas ? paneOptionsOf(canvas)
+    : { ...PANE_FILTER, ...docSettings?.stylePaneFormatFilter, sort: docSettings?.stylePaneSortMethod ?? 'recommended' }));
+  const [o, setO] = useState(was);
+  const set = (k) => (v) => setO((x) => ({ ...x, [k]: v }));
+  const result = () => {
+    const { sort, ...f } = o;
+    if (!canvas) return ed?.chain().setDocSettings({ stylePaneFormatFilter: f, stylePaneSortMethod: sort }).run();
+    const patch = paneOptionsPatch(o, was);
+    if (patch) Promise.resolve(ctx.engine.exec('styles.setPaneOptions', patch)).then((r) => r?.ok === false && ctx.toast(`Could not save the options: ${r.error}`));
+    return true;
+  };
   return (
     <WordDialog title="Style Pane Options" result={result} onClose={onClose}>
-      <Row label="&Select styles to show:"><Pick value={f.show} options={SHOW} onChange={set('show')} width="16rem" /></Row>
-      <Row label="S&ort order:"><Pick value={sort} options={SORTS} onChange={setSort} width="16rem" /></Row>
-      <Fieldset legend="Select formatting to show as styles:">
-        <Check label="&Paragraph level formatting" checked={f.para} onChange={set('para')} />
-        <Check label="F&ont formatting" checked={f.font} onChange={set('font')} />
-        <Check label="&Bullet and numbering formatting" checked={f.numbering} onChange={set('numbering')} />
+      <Row label="Select styles to sho&w:"><Pick value={o.show} options={SHOW} onChange={set('show')} width="16rem" /></Row>
+      <Row label="Select how list is sor&ted:"><Pick value={o.sort} options={SORTS} onChange={set('sort')} width="16rem" /></Row>
+      <Fieldset legend="Select formatting to show as styles">
+        <Check label="&Paragraph level formatting" checked={o.para} onChange={set('para')} />
+        <Check label="&Font formatting" checked={o.font} onChange={set('font')} />
+        <Check label="&Bullet and numbering formatting" checked={o.numbering} onChange={set('numbering')} />
       </Fieldset>
       <Fieldset legend="Select how built-in style names are shown">
-        <Check label="Sho&w next heading when previous level is used" checked={f.nextHeading} onChange={set('nextHeading')} />
-        <Check label="&Hide built-in name when alternate name exists" checked={f.hideBuiltInAlt} onChange={set('hideBuiltInAlt')} />
+        <Check label="Show &next heading when previous level is used" checked={o.nextHeading} onChange={set('nextHeading')} />
+        <Check label="&Hide built-in name when alternate name exists" checked={o.hideBuiltInAlt} onChange={set('hideBuiltInAlt')} />
       </Fieldset>
-      <Radio2 value="doc" onChange={() => {}} newDisabled />
     </WordDialog>
   );
 }

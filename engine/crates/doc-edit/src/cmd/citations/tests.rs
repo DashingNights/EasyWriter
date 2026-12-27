@@ -295,9 +295,7 @@ fn list_entries(s: &Session) -> Vec<(String, Option<TabLeader>)> {
 /// and a list of tables; each keeps its own label and leader when updated.
 #[test]
 fn table_of_figures_for_each_caption_label() {
-    let mut s = Session::new(ew_doc::Document::from_text(
-        "Kiln\nPress\nRock\nTablet\n",
-    ));
+    let mut s = Session::new(ew_doc::Document::from_text("Kiln\nPress\nRock\nTablet\n"));
     for (text, label) in [
         ("Kiln", "Figure"),
         ("Press", "Table"),

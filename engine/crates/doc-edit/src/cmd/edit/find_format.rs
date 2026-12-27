@@ -4,11 +4,11 @@
 //! format too, runs that differ in a property the format does not set make one match, and every character of a match meets
 //! the format.
 
-use serde_json::{Value, json};
 use ew_doc::para::Paragraph;
-use ew_doc::props::{CharProps, Highlight, ParaProps};
+use ew_doc::props::{CharProps, Highlight, ParaProps, ThemeScope};
 use ew_doc::styles::{StyleKind, StyleSheet};
 use ew_doc::{Path, Pos, StoryRef};
+use serde_json::{Value, json};
 
 use crate::session::FindFormat;
 use crate::{CmdError, CmdResult, Session, p};
@@ -109,6 +109,7 @@ fn para_meets(styles: &StyleSheet, para: &Paragraph, want: &FindFormat) -> bool 
 /// finds yellow and green alike (format.json "highlight"); none is "Not Highlight".
 fn char_meets(
     styles: &StyleSheet,
+    scope: ThemeScope,
     para_style: Option<&str>,
     run: &CharProps,
     want: &FindFormat,
@@ -135,8 +136,8 @@ fn char_meets(
         }
     }
     props.is_empty()
-        || styles.resolve_char(para_style, &run.clone().overlaid(&props))
-            == styles.resolve_char(para_style, run)
+        || styles.resolve_char(scope, para_style, &run.clone().overlaid(&props))
+            == styles.resolve_char(scope, para_style, run)
 }
 
 /// The start of the paragraph after `path` in `story`, when there is one: where a range that holds `path`'s mark ends.
@@ -155,6 +156,7 @@ fn after_mark(s: &Session, story: StoryRef, path: &Path) -> Option<Pos> {
 pub(super) fn stretches(s: &Session, story: StoryRef, paths: &[Path]) -> Vec<(Pos, Pos)> {
     let want = &s.find.format;
     let styles = &s.doc.styles;
+    let scope = s.doc.settings.theme_scope();
     let mut out = Vec::new();
     for path in paths {
         let Some(para) = s.doc.para(story, path) else {
@@ -174,7 +176,7 @@ pub(super) fn stretches(s: &Session, story: StoryRef, paths: &[Path]) -> Vec<(Po
             if range.is_empty() {
                 continue;
             }
-            if run.del.is_some() || !char_meets(styles, para_style, run, want) {
+            if run.del.is_some() || !char_meets(styles, scope, para_style, run, want) {
                 if let Some((a, b)) = open.take() {
                     out.push((at(a), at(b)));
                 }
@@ -189,7 +191,7 @@ pub(super) fn stretches(s: &Session, story: StoryRef, paths: &[Path]) -> Vec<(Po
                 None => Some((range.start, range.end)),
             };
         }
-        let mark = char_meets(styles, para_style, &para.mark, want)
+        let mark = char_meets(styles, scope, para_style, &para.mark, want)
             .then(|| after_mark(s, story, path))
             .flatten();
         let len = para.text.len();
@@ -212,6 +214,7 @@ pub(super) fn stretches(s: &Session, story: StoryRef, paths: &[Path]) -> Vec<(Po
 pub(super) fn range_meets(s: &Session, a: &Pos, b: &Pos) -> bool {
     let want = &s.find.format;
     let styles = &s.doc.styles;
+    let scope = s.doc.settings.theme_scope();
     for path in s.doc.paths_between(a, b) {
         // A range that ends at a paragraph's start holds nothing of it.
         if path == b.path && b.off == 0 && path != a.path {
@@ -234,9 +237,11 @@ pub(super) fn range_meets(s: &Session, a: &Pos, b: &Pos) -> bool {
             range.end <= from
                 || range.start >= to
                 || run.del.is_some()
-                || char_meets(styles, para_style, run, want)
+                || char_meets(styles, scope, para_style, run, want)
         });
-        if !text_meets || (path != b.path && !char_meets(styles, para_style, &para.mark, want)) {
+        if !text_meets
+            || (path != b.path && !char_meets(styles, scope, para_style, &para.mark, want))
+        {
             return false;
         }
     }

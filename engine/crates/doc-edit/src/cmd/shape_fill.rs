@@ -1,13 +1,13 @@
 //! Shape Format › Shape Fill (#1500): a solid colour with its transparency, or a gradient, for
 //! every selected shape, text box and drawing canvas.
 
-use serde_json::Value;
-use std::sync::Arc;
 use ew_doc::Pos;
 use ew_doc::fill::{Fill, Gradient, GradientFlip, GradientKind, PathShape};
 use ew_doc::para::InlineObject;
-use ew_doc::props::Rgb;
+use ew_doc::props::{Rgb, ThemeScope};
 use ew_doc::wordart::GradStop;
+use serde_json::Value;
+use std::sync::Arc;
 
 use super::objects::{edit_obj, picked_objects, selected_all};
 use crate::{CmdError, CmdResult, CommandSpec, Session, p};
@@ -72,7 +72,7 @@ fn page_fill(s: &mut Session, v: &Value) -> CmdResult {
 fn page_fill_state(s: &Session) -> Value {
     let st = &s.doc.settings;
     match (&st.page_fill, &st.page_picture) {
-        (Some(f), _) => params(Some(f)),
+        (Some(f), _) => params(Some(f), st.theme_scope()),
         (None, Some(p)) => {
             serde_json::json!({"picture": {"media": p.media, "tile": p.fill_type.eq_ignore_ascii_case("tile"), "title": p.title}})
         }
@@ -104,7 +104,7 @@ fn shape_fill(s: &mut Session, v: &Value) -> CmdResult {
         },
         Change::Fill(f) => ShapeEdit::SetFills(vec![Layer::of(f.clone())]),
         Change::Solid(color, t) => ShapeEdit::FillColour {
-            color: Some(*color),
+            color: Some((*color).into()),
             transparency: *t,
         },
     };
@@ -141,7 +141,7 @@ fn shape_fill(s: &mut Session, v: &Value) -> CmdResult {
                         _ => 0.0,
                     };
                     Fill::Solid {
-                        color: *color,
+                        color: (*color).into(),
                         transparency: t.unwrap_or(kept),
                     }
                     .sanitized()
@@ -186,6 +186,7 @@ fn picture(s: &mut Session, v: &Value) -> Result<Fill, CmdError> {
             if bytes.len() > 200 << 20 {
                 return Err(CmdError::Failed("the picture is larger than 200 MB".into()));
             }
+            let bytes = ew_geom::picture::upright(&bytes).unwrap_or(bytes);
             ew_geom::picture::probe(&bytes).map_err(|_| {
                 CmdError::Params("`picture.data`: not a PNG, JPEG, GIF, WebP or BMP picture".into())
             })?;
@@ -224,8 +225,8 @@ pub(crate) fn pattern(v: &Value) -> Result<Fill, CmdError> {
     };
     Ok(Fill::Pattern(PatternFill {
         preset: preset.into(),
-        fg: hex("fg", Rgb::BLACK)?,
-        bg: hex("bg", Rgb::WHITE)?,
+        fg: (hex("fg", Rgb::BLACK)?).into(),
+        bg: (hex("bg", Rgb::WHITE)?).into(),
     }))
 }
 
@@ -258,7 +259,7 @@ fn parse(v: &Value) -> Result<Change, CmdError> {
         .map(|st| {
             Ok(GradStop {
                 pos: p::f32(st, "pos").unwrap_or(0.0),
-                color: color(st)?,
+                color: color(st)?.into(),
                 transparency: p::f32(st, "transparency").unwrap_or(0.0),
             })
         })
@@ -305,25 +306,31 @@ fn parse(v: &Value) -> Result<Change, CmdError> {
 }
 
 /// The `shape.fill` params that set `fill` (`None`: no fill).
-pub fn params(fill: Option<&Fill>) -> Value {
+pub fn params(fill: Option<&Fill>, scope: ThemeScope) -> Value {
     use serde_json::json;
     match fill {
         None => json!({"color": null}),
         Some(Fill::Solid {
             color,
             transparency,
-        }) => json!({"color": color.hex(), "transparency": transparency}),
+        }) => json!({"color": color.resolved(scope).hex(), "transparency": transparency}),
         Some(Fill::Gradient(g)) => {
-            let stops: Vec<Value> = g.stops.iter().map(|s| json!({"pos": s.pos, "color": s.color.hex(), "transparency": s.transparency})).collect();
+            let stops: Vec<Value> = g.stops.iter().map(|s| json!({"pos": s.pos, "color": s.color.resolved(scope).hex(), "transparency": s.transparency})).collect();
             let mut out = json!({"stops": stops, "rotateWithShape": g.rot_with_shape});
             if let Some(t) = g.tile {
                 out["tile"] = json!(t);
             }
+            // Fill Effects has no angular or diamond gradient: each shows as the nearest type it has.
             match g.kind {
                 GradientKind::Linear { angle, scaled } => {
                     out["type"] = json!("linear");
                     out["angle"] = json!(angle);
                     out["scaled"] = json!(scaled);
+                }
+                GradientKind::Angular { angle, .. } => {
+                    out["type"] = json!("linear");
+                    out["angle"] = json!(angle);
+                    out["scaled"] = json!(false);
                 }
                 GradientKind::Path { shape, focus } => {
                     out["type"] = json!(match shape {
@@ -333,6 +340,10 @@ pub fn params(fill: Option<&Fill>) -> Value {
                     });
                     out["focus"] = json!(focus);
                 }
+                GradientKind::Diamond { focus } => {
+                    out["type"] = json!("rectangular");
+                    out["focus"] = json!(focus);
+                }
             }
             json!({"gradient": out})
         }
@@ -340,7 +351,7 @@ pub fn params(fill: Option<&Fill>) -> Value {
             json!({"picture": {"media": p.media, "tile": p.tile, "transparency": p.transparency}})
         }
         Some(Fill::Pattern(p)) => {
-            json!({"pattern": {"preset": p.preset, "fg": p.fg.hex(), "bg": p.bg.hex()}})
+            json!({"pattern": {"preset": p.preset, "fg": p.fg.resolved(scope).hex(), "bg": p.bg.resolved(scope).hex()}})
         }
     }
 }
@@ -364,7 +375,7 @@ fn grad(stops: &[(f32, Rgb)], kind: GradientKind) -> Fill {
         .iter()
         .map(|&(pos, color)| GradStop {
             pos,
-            color,
+            color: color.into(),
             transparency: 0.0,
         })
         .collect();
@@ -389,7 +400,7 @@ pub fn default_gradient(accent1: Rgb) -> Fill {
         .into_iter()
         .map(|(pos, off)| GradStop {
             pos,
-            color: lighter(off),
+            color: lighter(off).into(),
             transparency: 0.0,
         })
         .collect();
@@ -432,7 +443,7 @@ pub fn variations(c: Rgb) -> [Vec<(Fill, String)>; 2] {
             let color = c.modified(m, steps[i]).modified("satMod", sat);
             GradStop {
                 pos: i as f32 * 50.0,
-                color,
+                color: color.into(),
                 transparency: 0.0,
             }
         };
@@ -597,11 +608,11 @@ pub fn path_direction_name(focus: [f32; 4]) -> String {
 /// Stop editing for the Format Shape pane's gradient stops bar. Stops stay in position order; a
 /// gradient keeps 2 to `MAX_STOPS` of them.
 pub mod stops {
-    use ew_doc::props::Rgb;
+    use ew_doc::props::{Rgb, ThemeScope};
     use ew_doc::wordart::{GradStop, MAX_STOPS};
 
     /// The gradient's colour and transparency at `pos` (percent).
-    pub fn at(stops: &[GradStop], pos: f32) -> (Rgb, f32) {
+    pub fn at(stops: &[GradStop], pos: f32, scope: ThemeScope) -> (Rgb, f32) {
         let after = stops.iter().position(|s| s.pos >= pos);
         let (a, b) = match after {
             Some(0) | None => {
@@ -610,10 +621,13 @@ pub mod stops {
                 } else {
                     stops.first()
                 };
-                return s.map_or((Rgb::BLACK, 0.0), |s| (s.color, s.transparency));
+                return s.map_or((Rgb::BLACK, 0.0), |s| {
+                    (s.color.resolved(scope), s.transparency)
+                });
             }
             Some(i) => (stops[i - 1], stops[i]),
         };
+        let (ca, cb) = (a.color.resolved(scope), b.color.resolved(scope));
         let t = if b.pos > a.pos {
             (pos - a.pos) / (b.pos - a.pos)
         } else {
@@ -625,17 +639,13 @@ pub mod stops {
                 .clamp(0.0, 255.0) as u8
         };
         (
-            Rgb(
-                mix(a.color.0, b.color.0),
-                mix(a.color.1, b.color.1),
-                mix(a.color.2, b.color.2),
-            ),
+            Rgb(mix(ca.0, cb.0), mix(ca.1, cb.1), mix(ca.2, cb.2)),
             a.transparency + (b.transparency - a.transparency) * t,
         )
     }
 
     /// Adds a stop at `pos` in the gradient's colour there; its index, or `None` when full.
-    pub fn add(stops: &mut Vec<GradStop>, pos: f32) -> Option<usize> {
+    pub fn add(stops: &mut Vec<GradStop>, pos: f32, scope: ThemeScope) -> Option<usize> {
         if stops.len() >= MAX_STOPS {
             return None;
         }
@@ -644,7 +654,7 @@ pub mod stops {
         } else {
             50.0
         };
-        let (color, transparency) = at(stops, pos);
+        let (color, transparency) = at(stops, pos, scope);
         let i = stops
             .iter()
             .position(|s| s.pos > pos)
@@ -653,7 +663,7 @@ pub mod stops {
             i,
             GradStop {
                 pos,
-                color,
+                color: color.into(),
                 transparency,
             },
         );
@@ -688,8 +698,9 @@ pub mod stops {
 #[cfg(test)]
 mod tests {
     use super::{Change, params, parse, stops};
-    use std::sync::Arc;
     use ew_doc::fill::{Fill, Gradient, GradientFlip, GradientKind, PathShape};
+    use ew_doc::props::{Color, ThemeScope};
+    use std::sync::Arc;
 
     /// The variations Word writes for accent 1 (`tint`/`shade` with `satMod`, observed in Word 365).
     #[test]
@@ -715,7 +726,10 @@ mod tests {
             [0.0, 50.0, 100.0]
         );
         assert!(
-            g.stops[0].color.0 > g.stops[2].color.0 || g.stops[0].color.2 < g.stops[2].color.2,
+            g.stops[0].color.resolved(ThemeScope::OFFICE).0
+                > g.stops[2].color.resolved(ThemeScope::OFFICE).0
+                || g.stops[0].color.resolved(ThemeScope::OFFICE).2
+                    < g.stops[2].color.resolved(ThemeScope::OFFICE).2,
             "lighter towards the end: {:?}",
             g.stops
         );
@@ -742,7 +756,10 @@ mod tests {
         );
         assert_eq!(g.stops[1].color, g.stops[2].color);
         assert!(
-            g.stops.iter().all(|s| s.color.0 > c.0 && s.color.1 > c.1),
+            g.stops
+                .iter()
+                .all(|s| s.color.resolved(ThemeScope::OFFICE).0 > c.0
+                    && s.color.resolved(ThemeScope::OFFICE).1 > c.1),
             "lighter than the accent"
         );
         let Fill::Gradient(g) = &dark[1].0 else {
@@ -750,7 +767,7 @@ mod tests {
         };
         assert_eq!(
             g.stops[2].color,
-            c.modified("satMod", 1.15),
+            (c.modified("satMod", 1.15)).into(),
             "the last dark stop is the colour itself"
         );
     }
@@ -768,7 +785,7 @@ mod tests {
         };
         let fills = [
             Fill::Solid {
-                color: Rgb(1, 2, 3),
+                color: (Rgb(1, 2, 3)).into(),
                 transparency: 35.0,
             },
             g(GradientKind::Linear {
@@ -794,18 +811,21 @@ mod tests {
         ];
         let tiled = super::variations(Rgb(9, 9, 9))[0][3].0.clone();
         for f in fills.into_iter().chain([tiled]) {
-            let v = params(Some(&f));
+            let v = params(Some(&f), ThemeScope::OFFICE);
             let back = match parse(&v) {
                 Ok(Change::Fill(f)) => f,
                 Ok(Change::Solid(c, t)) => Fill::Solid {
-                    color: c,
+                    color: c.into(),
                     transparency: t.unwrap_or(0.0),
                 },
                 _ => panic!("{v}"),
             };
             assert_eq!(back, f, "{v}");
         }
-        assert!(matches!(parse(&params(None)), Ok(Change::None)));
+        assert!(matches!(
+            parse(&params(None, ThemeScope::OFFICE)),
+            Ok(Change::None)
+        ));
     }
     use ew_doc::props::Rgb;
     use ew_doc::wordart::{GradStop, MAX_STOPS};
@@ -813,7 +833,7 @@ mod tests {
     fn st(pos: f32, c: u8, transparency: f32) -> GradStop {
         GradStop {
             pos,
-            color: Rgb(c, c, c),
+            color: (Rgb(c, c, c)).into(),
             transparency,
         }
     }
@@ -821,10 +841,13 @@ mod tests {
     #[test]
     fn stops_are_added_in_the_gradients_colour_moved_in_order_and_kept_two_to_ten() {
         let mut g = vec![st(0.0, 0, 0.0), st(100.0, 200, 50.0)];
-        assert_eq!(stops::add(&mut g, 25.0), Some(1));
-        assert_eq!((g[1].color, g[1].transparency), (Rgb(50, 50, 50), 12.5));
+        assert_eq!(stops::add(&mut g, 25.0, ThemeScope::OFFICE), Some(1));
         assert_eq!(
-            stops::add(&mut g, f32::NAN),
+            (g[1].color, g[1].transparency),
+            (Color::Rgb(Rgb(50, 50, 50)), 12.5)
+        );
+        assert_eq!(
+            stops::add(&mut g, f32::NAN, ThemeScope::OFFICE),
             Some(2),
             "a junk position goes in the middle"
         );
@@ -841,9 +864,12 @@ mod tests {
         assert!(stops::remove(&mut g, 0) && stops::remove(&mut g, 0));
         assert!(!stops::remove(&mut g, 0), "two stops stay");
         assert!(!stops::remove(&mut vec![st(0.0, 0, 0.0); 3], 7));
-        while stops::add(&mut g, 10.0).is_some() {}
+        while stops::add(&mut g, 10.0, ThemeScope::OFFICE).is_some() {}
         assert_eq!(g.len(), MAX_STOPS);
-        assert_eq!(stops::at(&g, 200.0).0, g[g.len() - 1].color);
-        assert_eq!(stops::at(&[], 5.0), (Rgb::BLACK, 0.0));
+        assert_eq!(
+            stops::at(&g, 200.0, ThemeScope::OFFICE).0,
+            g[g.len() - 1].color.resolved(ThemeScope::OFFICE)
+        );
+        assert_eq!(stops::at(&[], 5.0, ThemeScope::OFFICE), (Rgb::BLACK, 0.0));
     }
 }

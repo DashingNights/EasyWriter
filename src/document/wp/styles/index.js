@@ -18,8 +18,9 @@ import { applyStyle, currentStyle, setStyles, stylesOf, updateToMatch, usageOf, 
 import { RenameDialog, SetAsDefaultDialog, ShortcutDialog, StyleDialog, UpdatePromptDialog } from './dialogs.jsx';
 import {
   addTextAction, addTextItemOf, BUILTIN_NAMES, camelCss, CHAR_STYLES, displayName, foldDirect, galleryIds, linkedParaOf, newDocumentPatch,
-  outlineLevel, patchStyle, pilcrow, withDefaults, withStyle,
+  outlineLevel, patchStyle, pilcrow, quickIds, withDefaults, withStyle,
 } from './model.mjs';
+import { readStyles, readTheme } from './engine.mjs';
 
 // ---------- the gallery ----------
 const tiles = new WeakMap(); // styles attribute → Map(`${id}|${theme name}` → tile)
@@ -37,6 +38,8 @@ function tileOf(styles, theme, id) {
   const run = { ...styles.defaults?.run, ...(pid ? resolved(list, pid).run : r.run) };
   const css = camelCss(runCss({ ...run, font: undefined, size: Math.min(run.size ?? 12, 14) }));
   const font = run.font ? fontStack(run.font, theme) : undefined;
+  // On the dark theme a dark colour (Word's heading blue) is lightened with its hue kept, since the tile lies on the ribbon.
+  if (css.color) css.color = `light-dark(${css.color}, oklch(from ${css.color} max(l, 0.8) c h))`;
   const tile = h('span', { className: 'flex w-full min-w-0 flex-col items-start gap-0.5 text-left', 'data-style-tile': id },
     h('span', { className: 'w-full truncate leading-tight', style: { ...css, fontFamily: font, fontSize: css.fontSize ?? '12pt' } }, 'AaBbCcDd'),
     h('span', { className: 'w-full truncate text-[11px] text-foreground/80' }, `${pilcrow(list, id) ? '¶ ' : ''}${displayName(list, id)}`));
@@ -68,22 +71,27 @@ function gallery(ctx) {
   });
 }
 
-/** The Styles gallery on a canvas draft: the engine's quick styles (styles.manage, in its recommended order), the caret's style
- * checked. The tiles show the name over a plain sample: the engine does not answer a style's resolved look yet (stage2.md G10). */
+/** The Styles gallery on a canvas draft: the engine's quick styles in Word's order, each drawn in its own look, the caret's style
+ * checked. */
 function canvasGallery(ctx) {
-  const list = ctx.read('styles.manage', {}) ?? [];
+  const styles = readStyles(ctx);
+  if (!styles) return [];
+  const list = styles.list;
+  const theme = readTheme(ctx);
   const cur = ctx.stateOf?.('para.style')?.value ?? null;
-  return list.filter((s) => s.inGallery && !s.hidden).map((s) => ({
-    id: s.id, label: s.name, active: s.id === cur,
-    preview: h('span', { className: 'flex w-full min-w-0 flex-col items-start gap-0.5 text-left', 'data-style-tile': s.id },
-      h('span', { className: 'w-full truncate leading-tight' }, 'AaBbCcDd'),
-      h('span', { className: 'w-full truncate text-[11px] text-foreground/80' }, `${s.type === 'paragraph' ? '¶ ' : ''}${s.name}`)),
-    menu: [
-      { id: 'styles.updateToMatch', label: `Update ${s.name} to Match Selection` },
-      { id: 'x.styles.rename', label: 'Rename...' },
-      { id: 'x.styles.removeFromGallery', label: 'Remove from Style Gallery' },
-    ],
-  }));
+  return quickIds(list).map((id) => {
+    const name = displayName(list, id).split(',')[0];
+    return {
+      id, label: displayName(list, id), active: id === cur, preview: tileOf(styles, theme, id),
+      menu: [
+        { id: 'styles.updateToMatch', label: `Update ${name} to Match Selection` },
+        { id: 'styles.modify', label: 'Modify...' },
+        { id: 'styles.selectAllInstances', label: 'Select All Instances' },
+        { id: 'x.styles.rename', label: 'Rename...' },
+        { id: 'x.styles.removeFromGallery', label: 'Remove from Style Gallery' },
+      ],
+    };
+  });
 }
 
 // ---------- commands ----------

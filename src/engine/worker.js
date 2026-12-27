@@ -444,7 +444,39 @@ const shared = {
   want,
   isEncrypted: (bytes) => glue.isEncrypted(bytes),
   forcePanic: () => glue.forcePanic(),
+  proof,
 };
+
+/** The words of `words` that the engine's own dictionary does not know, in language `lang` (a tag; none: English) → [[word,
+ * [suggestion]]], or null while its word list is on its way ('data'). It is the checker for a word the browser's cannot answer for
+ * (spell/checker.js). A document of its own holds the words: the engine checks text, not single words. Only English has a list. */
+function proof(words, lang) {
+  const known = 'mistake'; // a word in the list, flagged while there is no list
+  const list = [known, ...words];
+  const e = new glue.Engine();
+  let issues;
+  try {
+    e.exec('text.insert', str({ text: list.join(' ') }));
+    if (lang) {
+      e.exec('select.all', '{}');
+      e.exec('review.language', str({ lang }));
+    }
+    issues = json(e.query('review.issues', '{}')).value.filter((i) => i.kind === 'spelling');
+  } finally {
+    e.free();
+  }
+  report(); // the word list, when this check was the first to miss it
+  const out = [];
+  let from = 0; // the engine counts bytes
+  for (const word of list) {
+    const to = from + new TextEncoder().encode(word).length;
+    const i = issues.find((x) => x.start.off >= from && x.end.off <= to);
+    if (i && word === known) return null;
+    if (i) out.push([word, i.suggestions.map((s) => word.replace(i.text, s))]); // the engine can flag one part of Wi-Fi
+    from = to + 1;
+  }
+  return out;
+}
 
 /** Marks the engine dead after a Rust panic, which traps: every session is left mid-change, so nothing more runs on any. */
 function stopped(e) {

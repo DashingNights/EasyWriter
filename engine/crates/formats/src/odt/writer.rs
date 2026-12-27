@@ -407,10 +407,7 @@ impl Writer {
                     }
                     // A script, `file:`, UNC or other non-web target is written as plain text, as
                     // the HTML and Markdown exporters do (LibreOffice follows `file:`/UNC hrefs).
-                    let link = f
-                        .link
-                        .as_deref()
-                        .filter(|l| ew_doc::link::is_safe_href(l));
+                    let link = f.link.as_deref().filter(|l| ew_doc::link::is_safe_href(l));
                     if let Some(l) = link {
                         out.push_str(&format!(
                             "<text:a xlink:type=\"simple\" xlink:href=\"{}\">",

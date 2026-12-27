@@ -31,6 +31,23 @@ impl Reader<'_> {
                         .filter(|t| !t.is_empty() && t.len() <= MAX_TEMPLATE_PATH);
                 }
                 "w:linkStyles" => s.link_styles = on_off(k),
+                "w:stylePaneFormatFilter" => s.style_pane_filter = style_pane_filter(k),
+                "w:stylePaneSortMethod" => {
+                    s.style_pane_sort = k
+                        .attr("w:val")
+                        .filter(|v| v.chars().count() <= ew_doc::Settings::MAX_STYLE_PANE_SORT)
+                        .map(str::to_string);
+                }
+                "w:gutterAtTop" => s.gutter_at_top = on_off(k),
+                "w:hideSpellingErrors" => s.hide_spelling_errors = on_off(k),
+                "w:hideGrammaticalErrors" => s.hide_grammatical_errors = on_off(k),
+                "w:bookFoldPrinting" => s.book_fold = on_off(k),
+                "w:bookFoldPrintingSheets" => {
+                    if let Some(v) = k.attr("w:val").and_then(u32_of) {
+                        s.book_fold_sheets = v.min(32_767);
+                    }
+                }
+                "w:printTwoOnOne" => s.two_on_one = on_off(k),
                 "w:removePersonalInformation" => s.remove_personal_info = on_off(k),
                 "w:removeDateAndTime" => s.remove_date_time = on_off(k),
                 "w:compat" => {
@@ -407,6 +424,48 @@ impl Reader<'_> {
             }
         }
     }
+}
+
+/// `w:stylePaneFormatFilter`'s named attributes (ECMA-376 §17.15.1.85) in the order Word writes them, each with its bit.
+/// 0x0010 has none.
+pub(crate) const STYLE_PANE_FILTER_BITS: [(&str, u16); 15] = [
+    ("w:allStyles", 0x0001),
+    ("w:customStyles", 0x0002),
+    ("w:latentStyles", 0x0004),
+    ("w:stylesInUse", 0x0008),
+    ("w:headingStyles", 0x0020),
+    ("w:numberingStyles", 0x0040),
+    ("w:tableStyles", 0x0080),
+    ("w:directFormattingOnRuns", 0x0100),
+    ("w:directFormattingOnParagraphs", 0x0200),
+    ("w:directFormattingOnNumbering", 0x0400),
+    ("w:directFormattingOnTables", 0x0800),
+    ("w:clearFormatting", 0x1000),
+    ("w:top3HeadingStyles", 0x2000),
+    ("w:visibleStyles", 0x4000),
+    ("w:alternateStyleNames", 0x8000),
+];
+
+/// The filter's bits as Word reads them: with any named attribute present, every bit but 0x0010 less each named one that
+/// is off, and `w:val` unread; with none, `w:val` as hexadecimal less 0x0010. None for an element with neither, or with
+/// a `w:val` that is not hexadecimal.
+fn style_pane_filter(k: &El) -> Option<u16> {
+    let off = |v: &str| matches!(v.trim(), "0" | "false" | "off");
+    let mut named = STYLE_PANE_FILTER_BITS
+        .iter()
+        .filter_map(|(name, bit)| k.attr(name).map(|v| (off(v), bit)))
+        .peekable();
+    if named.peek().is_some() {
+        return Some(
+            named
+                .filter(|(off, _)| *off)
+                .fold(!0x0010, |bits, (_, bit)| bits & !bit),
+        );
+    }
+    let val = k.attr("w:val")?;
+    u16::from_str_radix(val.trim(), 16)
+        .ok()
+        .map(|bits| bits & !0x0010)
 }
 
 /// The password hash attributes of `w:documentProtection` that are kept (ECMA-376 §17.15.1.29:

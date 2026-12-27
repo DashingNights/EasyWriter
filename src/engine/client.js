@@ -23,6 +23,9 @@ const CALLS = ['save', 'saveEncrypted', 'previewPng', 'openWithPassword', 'getDo
   'paste', 'pasteFrom', 'frames', 'addFont', 'blocks', 'locate', 'posAt', 'missingFonts', 'steps', 'stats', 'layoutDigest', 'ahead',
   'settled', 'saveHistory', 'openHistory', 'quiet'];
 
+/** The commands that go to a place, which the view then shows (the 'went' event). */
+const GOES = /^(edit\.(find|findNext|findPrevious|goto|goBack)|review\.(next|previous)(Comment|Change)|references\.((next|previous)(Footnote|Endnote|Citation)|showNote)|proofing\.nextMisspelling)$/;
+
 /** How long a view handing its session over waits for the next view before it leaves anyway (SessionClient.handOff). */
 const HAND_OFF = 15000;
 
@@ -453,6 +456,7 @@ export class SessionClient {
     if (method === 'open') p.then(() => this.host.remember(this.id, args[0], args[1] ?? 'docx'), () => {});
     if (method === 'ahead') this.host.rememberAhead(this.id, args);
     if (method === 'quiet') this.host.rememberQuiet(this.id, args[0] ?? true);
+    if (method === 'exec' && GOES.test(args[0])) p.then((r) => r?.ok && this.emit('went'), () => {});
     return p;
   }
 
@@ -474,7 +478,16 @@ export class SessionClient {
     this.host.rememberHistory(this.id, stamp, history);
   }
 
-  /** Listens to 'layout', 'selection', 'fonts.missing', 'crash' or 'reopened' → a function that stops listening. */
+  /** Selects from `anchor` to `focus` and has the view show it: a click on a heading, a result or a change in a pane. Plain
+   * `select` leaves the view where it is. */
+  async go(anchor, focus = anchor) {
+    const r = await this.exec('select.range', { anchor, focus });
+    if (r?.ok) this.emit('went');
+    return r;
+  }
+
+  /** Listens to 'layout', 'selection', 'fonts.missing', 'crash', 'reopened' or 'went' (this view went to a place: GOES, go) → a
+   * function that stops listening. */
   on(event, fn) {
     if (!this.#listeners.has(event)) this.#listeners.set(event, new Set());
     this.#listeners.get(event).add(fn);

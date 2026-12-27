@@ -1,4 +1,5 @@
 use super::*;
+use ew_doc::props::{FontScript, ThemeScope};
 
 #[test]
 fn escaper_drops_noncharacters() {
@@ -31,14 +32,21 @@ fn default_paragraph_style_font_becomes_document_font() {
     );
     let doc = import(&package(&content, Some(&standard))).unwrap();
     assert_eq!(
-        doc.styles.default_chr.font.as_deref(),
+        doc.styles
+            .default_chr
+            .face(FontScript::Latin, ThemeScope::OFFICE),
         Some("Times New Roman")
     );
     let only_default = format!(
         r#"<office:document-styles {NS_T}><office:styles><style:default-style style:family="paragraph"><style:text-properties style:font-name="DejaVu Serif"/></style:default-style></office:styles></office:document-styles>"#
     );
     let doc = import(&package(&content, Some(&only_default))).unwrap();
-    assert_eq!(doc.styles.default_chr.font.as_deref(), Some("DejaVu Serif"));
+    assert_eq!(
+        doc.styles
+            .default_chr
+            .face(FontScript::Latin, ThemeScope::OFFICE),
+        Some("DejaVu Serif")
+    );
 }
 
 #[test]

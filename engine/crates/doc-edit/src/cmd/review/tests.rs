@@ -1,6 +1,6 @@
-use serde_json::json;
 use ew_doc::Document;
 use ew_doc_layout::display::{DisplayOptions, Draw, page_display};
+use serde_json::json;
 
 use crate::Session;
 
@@ -580,6 +580,66 @@ fn track_moves_is_a_document_setting_with_one_undo_step() {
     assert!(old.track_moves);
 }
 
+/// The comment's marks go into the text, so the selection moves with the text it was on.
+#[test]
+fn a_new_comment_keeps_the_selection_on_its_text() {
+    use ew_doc::Pos;
+    let typed = |text: &str, a: Pos, b: Pos| {
+        let mut s = Session::new(ew_doc::Document::from_text(text));
+        s.sel = crate::Selection {
+            anchor: a,
+            focus: b,
+        };
+        s.run("review.newComment", &json!({"text": "note"}))
+            .unwrap();
+        s.run("text.insert", &json!({"text": "X"})).unwrap();
+        s.doc
+            .plain_text(ew_doc::StoryRef::Body)
+            .replace(ew_doc::para::OBJ, "")
+            .trim_end()
+            .to_string()
+    };
+    let at = Pos::body;
+    assert_eq!(typed("Last line.", at(0, 0), at(0, 4)), "X line.");
+    assert_eq!(
+        typed("Last line.", at(0, 9), at(0, 5)),
+        "Last X.",
+        "selected backwards"
+    );
+    assert_eq!(
+        typed("One two\nthree four", at(0, 4), at(1, 5)),
+        "One X four",
+        "over two paragraphs"
+    );
+    assert_eq!(
+        typed("Last line.", at(0, 2), at(0, 2)),
+        "LaXst line.",
+        "a caret in a word"
+    );
+    assert_eq!(
+        typed("Last  line.", at(0, 5), at(0, 5)),
+        "Last X line.",
+        "a caret after the space the commented word ends before"
+    );
+}
+
+#[test]
+fn deleting_a_comment_keeps_the_selection_on_its_text() {
+    let mut s = Session::new(ew_doc::Document::from_text("Last line."));
+    s.run("select.text", &json!({"text": "Last"})).unwrap();
+    let id = s
+        .run("review.newComment", &json!({"text": "note"}))
+        .unwrap()["id"]
+        .clone();
+    s.run("select.text", &json!({"text": "line"})).unwrap();
+    s.run("review.deleteComment", &json!({"id": id})).unwrap();
+    s.run("text.insert", &json!({"text": "X"})).unwrap();
+    assert_eq!(
+        s.doc.plain_text(ew_doc::StoryRef::Body).trim_end(),
+        "Last X."
+    );
+}
+
 /// #1055: the caret's own comment is the one whose range holds it, not any in its paragraph.
 #[test]
 fn comment_range_at_caret_needs_the_caret_inside_the_range() {
@@ -1011,11 +1071,7 @@ fn accept_and_reject_cover_a_change_split_by_a_comment() {
             "no tracked insertion is left"
         );
         // The comment's anchors are objects in the text; read past them.
-        let shown: String = p
-            .text
-            .chars()
-            .filter(|c| *c != ew_doc::para::OBJ)
-            .collect();
+        let shown: String = p.text.chars().filter(|c| *c != ew_doc::para::OBJ).collect();
         assert_eq!(shown.contains("hello"), accept, "{:?}", p.text);
     }
 }
@@ -1114,9 +1170,7 @@ fn accept_and_reject_can_move_to_the_next_change() {
             "{cmd}: the deletion is selected next"
         );
         assert_eq!(
-            s.doc
-                .plain_text(ew_doc::StoryRef::Body)
-                .starts_with("new "),
+            s.doc.plain_text(ew_doc::StoryRef::Body).starts_with("new "),
             accept,
             "{cmd}"
         );
@@ -1510,6 +1564,62 @@ fn inspector_clear_keeps_formatting_changes() {
         body_para(&s).props_of_char(6).fmt_change.is_some(),
         "character formatting change survives"
     );
+}
+
+const ANN: &str = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+
+fn ann() -> Option<ew_doc::people::MemberId> {
+    Some(serde_json::from_value(json!(ANN)).unwrap())
+}
+
+/// "plain words here" with "words" a mention of Ann, then made bold, under Track Changes when
+/// `track`.
+fn bold_mention(track: bool) -> Session {
+    let mut s = Session::new(Document::new());
+    s.view.proofing = false;
+    s.run("document.setText", &json!({"text": "plain words here"}))
+        .unwrap();
+    s.run(
+        "select.range",
+        &json!({"anchor": {"block": 0, "off": 6}, "focus": {"block": 0, "off": 11}}),
+    )
+    .unwrap();
+    s.run("format.set", &json!({"props": {"mention": ANN}}))
+        .unwrap();
+    if track {
+        s.run("review.trackChanges", &json!({"value": true}))
+            .unwrap();
+    }
+    s.run("format.bold", &json!({})).unwrap();
+    let c = body_para(&s).props_of_char(6);
+    assert_eq!(
+        (c.bold, c.mention, c.fmt_change.is_some()),
+        (Some(true), ann(), track)
+    );
+    s
+}
+
+#[test]
+fn rejecting_a_format_change_keeps_a_mention() {
+    let mut s = bold_mention(true);
+    s.run("review.rejectAll", &json!({})).unwrap();
+    let c = body_para(&s).props_of_char(6);
+    assert_eq!(
+        (c.bold, c.fmt_change.is_none(), c.mention),
+        (None, true, ann())
+    );
+}
+
+#[test]
+fn removing_character_formatting_keeps_a_mention() {
+    let mut s = bold_mention(false);
+    s.run(
+        "styles.inspectorClear",
+        &json!({"level": "characterFormatting"}),
+    )
+    .unwrap();
+    let c = body_para(&s).props_of_char(6);
+    assert_eq!((c.bold, c.mention), (None, ann()));
 }
 
 /// Comment anchors left in any story (the body, headers, footers, notes and text boxes), with
@@ -2172,9 +2282,7 @@ fn accept_all_shown_keeps_the_kinds_hidden() {
     s.run("review.acceptAll", &json!({"shown": true})).unwrap();
     let p = body_para(&s);
     assert!(
-        s.doc
-            .plain_text(ew_doc::StoryRef::Body)
-            .contains(" more"),
+        s.doc.plain_text(ew_doc::StoryRef::Body).contains(" more"),
         "the insertion stays"
     );
     assert!(
@@ -2225,10 +2333,10 @@ fn track_changes_state_says_when_tracking_is_locked() {
 // comments. Each case changes "cat" to "dog" in a paragraph that holds one kind of thing elsewhere.
 
 mod compare_keep {
-    use serde_json::{Value, json};
     use ew_doc::para::{InlineObject, OBJ};
     use ew_doc::props::CharProps;
     use ew_doc::{Document, Paragraph, Pos, RevisionKind, StoryRef};
+    use serde_json::{Value, json};
 
     use crate::{Selection, Session};
 
@@ -2758,14 +2866,56 @@ fn f7_wraps_to_a_misspelling_before_the_caret_in_the_same_paragraph() {
     assert_eq!(again, json!({"done": true}));
 }
 
+/// `review.spelling {"wrap": false}` stops at the end of the caret's story instead of wrapping: from
+/// after "wrold" it answers done and leaves the caret there, where no issue is the selection; from the
+/// start it finds "Helo", then "wrold", then nothing. Without `wrap` the walk wraps, as the test above
+/// shows.
+#[test]
+fn spelling_with_no_wrap_stops_at_the_storys_end() {
+    let no_wrap = json!({"kind": "spelling", "wrap": false});
+    let selected = json!({"selected": true});
+    let mut s = Session::new(Document::new());
+    s.run("document.setText", &json!({"text": "Helo there wrold."}))
+        .unwrap();
+    s.sel = crate::Selection::caret(ew_doc::Pos::body(0, 16));
+    assert_eq!(
+        s.run("review.spelling", &no_wrap).unwrap(),
+        json!({"done": true}),
+        "nothing follows the caret"
+    );
+    assert!(s.sel.is_collapsed(), "the selection collapses");
+    assert_eq!(s.sel.focus.off, 16, "the caret stays after the word");
+    assert_eq!(
+        s.run("review.suggestions", &selected).unwrap(),
+        serde_json::Value::Null,
+        "no issue is the selection"
+    );
+
+    s.run("caret.docStart", &json!({})).unwrap();
+    let first = s.run("review.spelling", &no_wrap).unwrap();
+    assert_eq!(first["text"], "Helo", "{first}");
+    assert_eq!(
+        s.run("review.suggestions", &selected).unwrap()["text"],
+        "Helo",
+        "the selection is the issue"
+    );
+    let second = s.run("review.spelling", &no_wrap).unwrap();
+    assert_eq!(second["text"], "wrold", "{second}");
+    assert_eq!(
+        s.run("review.spelling", &no_wrap).unwrap(),
+        json!({"done": true}),
+        "the story ends"
+    );
+}
+
 // The old half of a changed smart canvas is not on the page, so Accept at the new half and
 // Next Change take the pair whole.
 mod canvas_pair {
     use std::sync::Arc;
 
-    use serde_json::json;
     use ew_doc::para::{OBJ, ObjectBox};
     use ew_doc::{Document, Pos, StoryRef};
+    use serde_json::json;
 
     use crate::{Selection, Session};
 

@@ -380,7 +380,7 @@ export function App() {
   const palette = useStore((s) => s.settings?.palette);
   useWindowControls([dark, palette, false]);
   return (
-    <TooltipProvider delayDuration={300}>
+    <TooltipProvider delayDuration={500}>
       <div data-app-grid="" className={cn('grid h-screen grid-rows-[1fr_auto]', collapsed ? 'grid-cols-[40px_1fr]' : 'grid-cols-[290px_1fr]')}>
         <div className="grid min-h-0 min-w-0 overflow-hidden">
           {/* One sidebar open and minimized, so its workspace and Settings buttons stay the same elements (Sidebar.jsx) */}

@@ -9,6 +9,7 @@ use super::{
     RevisionKind, Rgb, RowProps, Run, Style, StyleKind, Table, TextColor, Underline, VMerge,
     VertAlign, levels_for, para_block,
 };
+use ew_doc::props::FontName;
 
 pub fn char_props(f: &Fmt) -> CharProps {
     let on = |b: bool| if b { Some(true) } else { None };
@@ -38,12 +39,13 @@ pub fn char_props(f: &Fmt) -> CharProps {
             .size
             .filter(|s| s.is_finite() && *s >= 1.0 && *s <= 1638.0),
         font: if f.code {
-            Some(MONO_FONT.to_string())
+            Some(MONO_FONT.to_string().into())
         } else {
-            f.font
+            (f.font
                 .as_deref()
                 .filter(|s| !s.is_empty())
-                .map(str::to_string)
+                .map(str::to_string))
+            .map(Into::into)
         },
         shading: f.background,
         ..Default::default()
@@ -210,7 +212,10 @@ impl<'a> Builder<'a> {
             .link
             .as_ref()
             .map_or(0, String::len)
-            .saturating_add(cp.font.as_ref().map_or(0, String::len));
+            .saturating_add(cp.font.as_ref().map_or(0, |f| match f {
+                FontName::Face(face) => face.len(),
+                FontName::Theme(_) => 0,
+            }));
         match self
             .run_strings
             .checked_add(n)
@@ -269,11 +274,11 @@ impl<'a> Builder<'a> {
                     }
                     if p.kind == Kind::Code {
                         // Code's font comes from its style, before a change as after it.
-                        if cp.font.as_deref() == Some(MONO_FONT) {
+                        if cp.font == Some(MONO_FONT.into()) {
                             cp.font = None;
                         }
                         if let Some(c) = cp.fmt_change.as_deref_mut()
-                            && c.old.font.as_deref() == Some(MONO_FONT)
+                            && c.old.font == Some(MONO_FONT.into())
                         {
                             c.old.font = None;
                         }

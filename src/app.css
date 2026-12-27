@@ -625,6 +625,13 @@ select:is([data-slot="native-select"], [data-slot="native-listbox"]) option {
 select[data-slot="native-select"] option:is(:hover, :focus),
 select[data-slot="native-listbox"] option:hover { background-color: color-mix(in oklab, var(--accent) 60%, transparent); }
 select[data-slot="native-select"] option::checkmark { order: 1; margin-inline-start: auto; }
+/* SwatchPick (tooling/kit/controls.jsx): the colour before the name, in the box and in the list; its room stays without one. */
+select[data-slot="native-select"][data-swatch]::before, select[data-slot="native-select"] option[data-swatch]::before {
+  content: ""; flex: none; width: .875rem; height: .875rem; margin-inline-end: .25rem; border-radius: calc(var(--radius) - 6px); background: var(--swatch);
+}
+select[data-slot="native-select"][data-swatch="fill"]::before, select[data-slot="native-select"] option[data-swatch="fill"]::before {
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 20%, transparent);
+}
 select[data-slot="native-listbox"] option { padding: .125rem .375rem; }
 select[data-slot="native-listbox"] option::checkmark { display: none; }
 select[data-slot="native-listbox"] option:checked { background-color: var(--accent); color: var(--accent-foreground); }

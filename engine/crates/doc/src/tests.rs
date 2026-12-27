@@ -1012,6 +1012,524 @@ fn a_style_separator_stays_at_the_paragraphs_end() {
     }
 }
 
+/// The sample of the hidden proofing marks is a new document with both turned on, and it reads back with both.
+#[test]
+fn the_file_settings_sample_holds_the_hidden_proofing_marks() {
+    let mut doc = Document::new();
+    doc.settings.hide_spelling_errors = true;
+    doc.settings.hide_grammatical_errors = true;
+    Ids::fill(&mut doc);
+    let saved = doc.to_json().expect("a document saves");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "../../../test/fixtures/engine-models/file-settings-{SCHEMA_VERSION}.json"
+    ));
+    assert!(
+        saved == std::fs::read(&path).expect("the file settings sample"),
+        "file-settings-{SCHEMA_VERSION}.json is a new document with both marks hidden: {}",
+        String::from_utf8_lossy(&saved)
+    );
+    let text = String::from_utf8_lossy(&saved);
+    assert!(
+        text.contains(r#""hideSpellingErrors":true"#)
+            && text.contains(r#""hideGrammaticalErrors":true"#),
+        "both keys are written: {text}"
+    );
+    let again: Document = serde_json::from_slice(&saved).expect("the sample opens");
+    assert!(
+        again.settings.hide_spelling_errors && again.settings.hide_grammatical_errors,
+        "both read back"
+    );
+}
+
+/// The sample orgchart-<SCHEMA_VERSION>.json is an organisation chart with an assistant, two branch layouts and a style.
+#[test]
+fn the_org_chart_sample_holds_the_new_smartart_fields() {
+    use crate::graphic::{Graphic, GraphicKind};
+    use crate::smart_art::{SmartArtHang, SmartArtLayout, SmartArtSpec, SmartArtStyle};
+    let mut spec = SmartArtSpec::sample(SmartArtLayout::OrgChart);
+    spec.style = SmartArtStyle::IntenseEffect;
+    spec.items[0].hang = Some(SmartArtHang::Left);
+    spec.items[2].hang = Some(SmartArtHang::Standard);
+    let chart = InlineObject::Graphic {
+        w: 432.0,
+        h: 252.0,
+        alt: String::new(),
+        float: crate::para::Float::default(),
+        graphic: std::sync::Arc::new(Graphic {
+            kind: GraphicKind::Diagram,
+            smart_art: Some(std::sync::Arc::new(spec)),
+            ..Default::default()
+        }),
+    };
+    let mut doc = Document::new();
+    let mut p = Paragraph::new();
+    p.insert_object(0, chart, &CharProps::default())
+        .expect("the object goes in");
+    doc.body = vec![para_block(p)];
+    Ids::fill(&mut doc);
+    let saved = doc.to_json().expect("a document saves");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "../../../test/fixtures/engine-models/orgchart-{SCHEMA_VERSION}.json"
+    ));
+    assert!(
+        saved == std::fs::read(&path).expect("the org chart sample"),
+        "orgchart-{SCHEMA_VERSION}.json is the chart with its new fields: {}",
+        String::from_utf8_lossy(&saved)
+    );
+    let text = String::from_utf8_lossy(&saved);
+    for key in [
+        r#""layout":"orgChart""#,
+        r#""style":"intenseEffect""#,
+        r#""assistant":true"#,
+        r#""hang":"left""#,
+        r#""hang":"standard""#,
+    ] {
+        assert!(text.contains(key), "{key} is written: {text}");
+    }
+    let again: Document = serde_json::from_slice(&saved).expect("the sample opens");
+    assert_eq!(again, doc, "the sample reads back to the same document");
+}
+
+/// The sample picturegrid-<SCHEMA_VERSION>.json is a Picture Grid with a picture in its first item, Recolor Pictures on, and a
+/// drawn picture item with a crop and a two-tone recolour.
+#[test]
+fn the_picture_grid_sample_holds_the_new_picture_fields() {
+    use crate::adjust::Recolor;
+    use crate::graphic::{Graphic, GraphicItem, GraphicKind};
+    use crate::smart_art::{SmartArtLayout, SmartArtSpec};
+    // A 3 by 2 px PNG of one red.
+    const RED_3X2: [u8; 73] = [
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x02, 0x08, 0x02, 0x00, 0x00, 0x00, 0x12,
+        0x16, 0xf1, 0x4d, 0x00, 0x00, 0x00, 0x10, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x38,
+        0x21, 0x27, 0x07, 0x41, 0x0c, 0x70, 0x16, 0x00, 0x41, 0x00, 0x06, 0x19, 0x3c, 0x45, 0x41,
+        0x96, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+    let mut doc = Document::new();
+    let key = doc.add_media(RED_3X2.to_vec(), "png");
+    let mut spec = SmartArtSpec::sample(SmartArtLayout::PictureGrid);
+    spec.recolor_pictures = true;
+    spec.items[0].picture = Some(key.clone());
+    let grid = InlineObject::Graphic {
+        w: 432.0,
+        h: 252.0,
+        alt: String::new(),
+        float: crate::para::Float::default(),
+        graphic: std::sync::Arc::new(Graphic {
+            kind: GraphicKind::Diagram,
+            smart_art: Some(std::sync::Arc::new(spec)),
+            items: vec![GraphicItem::Image {
+                rect: [0.0, 0.0, 100.0, 100.0],
+                media: key.clone(),
+                crop: [0.25, 0.0, 0.25, 0.0],
+                recolor: Some(Recolor::Duotone(
+                    Rgb(0x10, 0x20, 0x30),
+                    Rgb(0xe0, 0xe8, 0xf0),
+                )),
+            }],
+            ..Default::default()
+        }),
+    };
+    let mut p = Paragraph::new();
+    p.insert_object(0, grid, &CharProps::default())
+        .expect("the object goes in");
+    doc.body = vec![para_block(p)];
+    Ids::fill(&mut doc);
+    let saved = doc.to_json().expect("a document saves");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "../../../test/fixtures/engine-models/picturegrid-{SCHEMA_VERSION}.json"
+    ));
+    assert!(
+        saved == std::fs::read(&path).expect("the picture grid sample"),
+        "picturegrid-{SCHEMA_VERSION}.json is the grid with its new fields: {}",
+        String::from_utf8_lossy(&saved)
+    );
+    let text = String::from_utf8_lossy(&saved);
+    for want in [
+        r#""layout":"pictureGrid""#,
+        r#""recolorPictures":true"#,
+        r#""picture":""#,
+        r#""crop":["#,
+        r#""recolor":{"#,
+    ] {
+        assert!(text.contains(want), "{want} is written: {text}");
+    }
+    let again: Document = serde_json::from_slice(&saved).expect("the sample opens");
+    assert_eq!(again, doc, "the sample reads back to the same document");
+}
+
+/// The sample picturelayouts-<SCHEMA_VERSION>.json holds a diagram of each picture layout beside Picture Grid, with its sample
+/// items, each named by its id.
+#[test]
+fn the_picture_layout_samples_hold_the_new_layouts() {
+    use crate::graphic::{Graphic, GraphicKind};
+    use crate::smart_art::{SmartArtLayout, SmartArtSpec};
+    const NEW: [SmartArtLayout; 4] = [
+        SmartArtLayout::AlternatingPictureBlocks,
+        SmartArtLayout::SnapshotPictureList,
+        SmartArtLayout::CaptionedPictures,
+        SmartArtLayout::BendingPictureCaption,
+    ];
+    let mut doc = Document::new();
+    doc.body = NEW
+        .into_iter()
+        .map(|layout| {
+            let diagram = InlineObject::Graphic {
+                w: 432.0,
+                h: 252.0,
+                alt: String::new(),
+                float: crate::para::Float::default(),
+                graphic: std::sync::Arc::new(Graphic {
+                    kind: GraphicKind::Diagram,
+                    smart_art: Some(std::sync::Arc::new(SmartArtSpec::sample(layout))),
+                    ..Default::default()
+                }),
+            };
+            let mut p = Paragraph::new();
+            p.insert_object(0, diagram, &CharProps::default())
+                .expect("the object goes in");
+            para_block(p)
+        })
+        .collect();
+    Ids::fill(&mut doc);
+    let saved = doc.to_json().expect("a document saves");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "../../../test/fixtures/engine-models/picturelayouts-{SCHEMA_VERSION}.json"
+    ));
+    assert!(
+        saved == std::fs::read(&path).expect("the picture layouts sample"),
+        "picturelayouts-{SCHEMA_VERSION}.json is a diagram of each new layout: {}",
+        String::from_utf8_lossy(&saved)
+    );
+    let text = String::from_utf8_lossy(&saved);
+    for layout in NEW {
+        let want = format!(r#""layout":"{}""#, layout.id());
+        assert!(text.contains(&want), "{want} is written: {text}");
+    }
+    let again: Document = serde_json::from_slice(&saved).expect("the sample opens");
+    assert_eq!(again, doc, "the sample reads back to the same document");
+}
+
+/// The sample keptlook-<SCHEMA_VERSION>.json holds a shape and a picture with the 3-D format their file gave them, the picture's
+/// with its typed top bevel.
+#[test]
+fn the_kept_look_sample_holds_a_drawing_s_3d_format() {
+    use crate::effects::{Bevel, BevelKind, ShapeEffects};
+    use crate::para::{Float, KeptLook, Picture};
+    // A 3 by 2 px PNG of one red.
+    const RED_3X2: [u8; 73] = [
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x02, 0x08, 0x02, 0x00, 0x00, 0x00, 0x12,
+        0x16, 0xf1, 0x4d, 0x00, 0x00, 0x00, 0x10, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x38,
+        0x21, 0x27, 0x07, 0x41, 0x0c, 0x70, 0x16, 0x00, 0x41, 0x00, 0x06, 0x19, 0x3c, 0x45, 0x41,
+        0x96, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+    let kept = |bevel: Option<Bevel>| {
+        Some(std::sync::Arc::new(KeptLook {
+            xml: vec![
+                r#"<a:scene3d><a:camera prst="isometricOffAxis1Right"/><a:lightRig rig="balanced" dir="tl"/></a:scene3d>"#
+                    .into(),
+                r#"<a:sp3d extrusionH="76200" contourW="12700" prstMaterial="metal"><a:extrusionClr><a:srgbClr val="FF0000"/></a:extrusionClr></a:sp3d>"#
+                    .into(),
+            ],
+            rotation: None,
+            bevel,
+        }))
+    };
+    let bevel = Some(Bevel {
+        kind: BevelKind::Angle,
+        width: 5.0,
+        height: 2.0,
+    });
+    let mut doc = Document::new();
+    let key = doc.add_media(RED_3X2.to_vec(), "png");
+    let mut shape: InlineObject =
+        serde_json::from_str(r#"{"type":"shape","kind":"rectangle","w":144,"h":72}"#)
+            .expect("a shape reads");
+    shape.float_mut().expect("a shape is placed").kept_look = kept(None);
+    let picture = Picture {
+        media: key,
+        w: 100.0,
+        h: 50.0,
+        float: Float {
+            fx: ShapeEffects {
+                bevel,
+                ..Default::default()
+            },
+            kept_look: kept(bevel),
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+    .build();
+    let mut p = Paragraph::new();
+    for o in [shape, picture] {
+        let end = p.len();
+        p.insert_object(end, o, &CharProps::default())
+            .expect("the object goes in");
+    }
+    doc.body = vec![para_block(p)];
+    Ids::fill(&mut doc);
+    let saved = doc.to_json().expect("a document saves");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "../../../test/fixtures/engine-models/keptlook-{SCHEMA_VERSION}.json"
+    ));
+    assert!(
+        saved == std::fs::read(&path).expect("the kept look sample"),
+        "keptlook-{SCHEMA_VERSION}.json is the shape and the picture with their kept 3-D format: {}",
+        String::from_utf8_lossy(&saved)
+    );
+    let text = String::from_utf8_lossy(&saved);
+    assert_eq!(
+        text.matches(r#""keptLook""#).count(),
+        2,
+        "both drawings hold their kept 3-D format: {text}"
+    );
+    let again: Document = serde_json::from_slice(&saved).expect("the sample opens");
+    assert_eq!(again, doc, "the sample reads back to the same document");
+}
+
+/// The sample nowrap-<SCHEMA_VERSION>.json is a text box whose lines do not wrap.
+#[test]
+fn the_nowrap_sample_holds_a_text_box_with_no_wrap() {
+    use crate::para::ShapeKind;
+    let mut doc = Document::new();
+    let id = doc.add_part(
+        PartKind::TextBox,
+        vec![para_block(Paragraph::with_text(
+            "One line that runs past its box",
+            CharProps::default(),
+        ))],
+    );
+    doc.parts
+        .get_mut(&id)
+        .expect("the text box part")
+        .body
+        .drawing = Some(DrawingText {
+        font_scale: 100_000,
+        line_reduction: 0,
+        no_wrap: true,
+    });
+    let shape = crate::shape::Legacy {
+        kind: ShapeKind::TextBox,
+        stroke_width: 1.0,
+        ..Default::default()
+    }
+    .into_object(144.0, 36.0, Default::default(), Some(id));
+    let mut p = Paragraph::new();
+    p.insert_object(p.len(), shape, &CharProps::default())
+        .expect("the text box goes in");
+    doc.body = vec![para_block(p)];
+    Ids::fill(&mut doc);
+    let saved = doc.to_json().expect("a document saves");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "../../../test/fixtures/engine-models/nowrap-{SCHEMA_VERSION}.json"
+    ));
+    assert!(
+        saved == std::fs::read(&path).expect("the nowrap sample"),
+        "nowrap-{SCHEMA_VERSION}.json is the text box whose lines do not wrap: {}",
+        String::from_utf8_lossy(&saved)
+    );
+    let text = String::from_utf8_lossy(&saved);
+    assert_eq!(
+        text.matches(r#""noWrap":true"#).count(),
+        1,
+        "the text box says its lines do not wrap: {text}"
+    );
+    let again: Document = serde_json::from_slice(&saved).expect("the sample opens");
+    assert_eq!(again, doc, "the sample reads back to the same document");
+}
+
+/// The sample adjust-<SCHEMA_VERSION>.json is a shape filled with an adjusted picture.
+#[test]
+fn the_adjust_sample_holds_a_picture_fill_with_its_adjustments() {
+    use crate::adjust::PaintAdjust;
+    use crate::fill::{Fill, Fit, PictureFill};
+    use crate::shape::{Geometry, Layer, Shape};
+    let mut doc = Document::new();
+    let shape = Shape {
+        geometry: Geometry::Rect,
+        fills: vec![Layer::of(Fill::Picture(std::sync::Arc::new(PictureFill {
+            media: "image1.png".into(),
+            size: [0.75, 0.75],
+            fit: Fit::Fill,
+            adjust: PaintAdjust {
+                exposure: 0.5,
+                shadows: -0.25,
+                ..PaintAdjust::default()
+            },
+            ..PictureFill::default()
+        })))],
+        ..Shape::default()
+    };
+    let object = InlineObject::Shape {
+        w: 144.0,
+        h: 72.0,
+        float: Default::default(),
+        opacity: 1.0,
+        story: None,
+        shape: std::sync::Arc::new(shape),
+        extra: Default::default(),
+    };
+    let mut p = Paragraph::new();
+    p.insert_object(p.len(), object, &CharProps::default())
+        .expect("the shape goes in");
+    doc.body = vec![para_block(p)];
+    Ids::fill(&mut doc);
+    let saved = doc.to_json().expect("a document saves");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "../../../test/fixtures/engine-models/adjust-{SCHEMA_VERSION}.json"
+    ));
+    assert!(
+        saved == std::fs::read(&path).expect("the adjust sample"),
+        "adjust-{SCHEMA_VERSION}.json is the shape with the adjusted picture: {}",
+        String::from_utf8_lossy(&saved)
+    );
+    let text = String::from_utf8_lossy(&saved);
+    assert_eq!(
+        text.matches(r#""adjust":{"exposure":0.5,"shadows":-0.25}"#)
+            .count(),
+        1,
+        "the paint holds the two adjustments it was given: {text}"
+    );
+    let again: Document = serde_json::from_slice(&saved).expect("the sample opens");
+    assert_eq!(again, doc, "the sample reads back to the same document");
+}
+
+/// A text box record from before `noWrap` reads as wrapped, and a wrapped text box writes no `noWrap`.
+#[test]
+fn a_text_box_record_without_no_wrap_reads_as_wrapped() {
+    let read: DrawingText = serde_json::from_str(r#"{"fontScale":90000,"lineReduction":10000}"#)
+        .expect("an older drawing reads");
+    assert_eq!(
+        read,
+        DrawingText {
+            font_scale: 90_000,
+            line_reduction: 10_000,
+            no_wrap: false,
+        }
+    );
+    assert_eq!(
+        serde_json::to_string(&read).expect("a drawing writes"),
+        r#"{"fontScale":90000,"lineReduction":10000}"#
+    );
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../test/fixtures/engine-models/slide-text-33.json");
+    let mut doc: Document = serde_json::from_slice(&std::fs::read(path).expect("a sample at 33"))
+        .expect("the sample opens");
+    doc.upgrade().expect("the sample upgrades");
+    let drawings: Vec<DrawingText> = doc.parts.values().filter_map(|p| p.body.drawing).collect();
+    assert!(!drawings.is_empty(), "the sample holds a slide's text box");
+    assert!(
+        drawings.iter().all(|d| !d.no_wrap),
+        "every text box of 33 reads as wrapped: {drawings:?}"
+    );
+}
+
+/// The member the mention sample's comment names.
+const ANN: crate::people::MemberId = crate::people::MemberId(uuid::Uuid::from_u128(
+    0x7c9e6679_7425_40de_944b_e07fc1f90ae7,
+));
+
+/// A document whose one comment, on "Read this", says "Ask @Ann Lee", the "@Ann Lee" naming Ann.
+fn mention_sample() -> Document {
+    let mut said = Paragraph::with_text("Ask @Ann Lee", CharProps::default());
+    said.format(4, 12, &|c| c.mention = Some(ANN))
+        .expect("the mention's run");
+    let mut doc = Document::new();
+    let part = doc.add_part(PartKind::Comment, vec![para_block(said)]);
+    doc.comments.insert(
+        0,
+        Comment {
+            author: "Bo".into(),
+            initials: "B".into(),
+            date: "2026-12-16T09:00:00Z".into(),
+            part,
+            ..Default::default()
+        },
+    );
+    let mut p = Paragraph::with_text("Read this", CharProps::default());
+    p.insert_object(
+        0,
+        InlineObject::CommentStart { id: 0 },
+        &CharProps::default(),
+    )
+    .expect("the comment's start goes in");
+    p.insert_object(
+        p.len(),
+        InlineObject::CommentEnd { id: 0 },
+        &CharProps::default(),
+    )
+    .expect("the comment's end goes in");
+    doc.body = vec![para_block(p)];
+    Ids::fill(&mut doc);
+    doc
+}
+
+/// The sample mention-<SCHEMA_VERSION>.json is a comment whose text names a member.
+#[test]
+fn the_mention_sample_holds_a_comment_naming_a_member() {
+    let doc = mention_sample();
+    let saved = doc.to_json().expect("a document saves");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "../../../test/fixtures/engine-models/mention-{SCHEMA_VERSION}.json"
+    ));
+    assert!(
+        saved == std::fs::read(&path).expect("the mention sample"),
+        "mention-{SCHEMA_VERSION}.json is the comment that names a member: {}",
+        String::from_utf8_lossy(&saved)
+    );
+    let text = String::from_utf8_lossy(&saved);
+    assert_eq!(
+        text.matches(r#""mention":"7c9e6679-7425-40de-944b-e07fc1f90ae7""#)
+            .count(),
+        1,
+        "the comment's one mention holds the member's id: {text}"
+    );
+    let again: Document = serde_json::from_slice(&saved).expect("the sample opens");
+    assert_eq!(again, doc, "the sample reads back to the same document");
+}
+
+/// A run record from before `mention` reads as naming nobody, and a run that names nobody writes no `mention`.
+#[test]
+fn a_run_record_without_mention_reads_as_none() {
+    let read: CharProps =
+        serde_json::from_str(r#"{"link":"https://example.com"}"#).expect("an older run reads");
+    assert_eq!(
+        read,
+        CharProps {
+            link: Some("https://example.com".into()),
+            mention: None,
+            ..Default::default()
+        }
+    );
+    assert_eq!(
+        serde_json::to_string(&read).expect("a run writes"),
+        r#"{"link":"https://example.com"}"#
+    );
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../test/fixtures/engine-models/fidelity4-34.json");
+    let mut doc: Document = serde_json::from_slice(&std::fs::read(path).expect("a sample at 34"))
+        .expect("the sample opens");
+    doc.upgrade().expect("the sample upgrades");
+    let stories: Vec<StoryRef> = std::iter::once(StoryRef::Body)
+        .chain(doc.parts.keys().map(|k| StoryRef::Part(*k)))
+        .collect();
+    let mut runs: Vec<CharProps> = Vec::new();
+    for story in stories {
+        for path in doc.para_paths(story) {
+            if let Some(p) = doc.para(story, &path) {
+                runs.extend(p.run_ranges().map(|(_, c)| c.clone()));
+            }
+        }
+    }
+    assert!(!runs.is_empty(), "the sample at 34 holds text");
+    assert!(
+        runs.iter().all(|c| c.mention.is_none()),
+        "no run of 34 names anyone"
+    );
+}
+
 /// Every sample model in test/fixtures/engine-models opens to a document that saves to the newest sample's own bytes and
 /// reads back as the same document: the hand-written tag readers for `Block` and `InlineObject` (engine-size-3) read every
 /// block and inline object of the samples as serde's derive did.
@@ -1066,6 +1584,146 @@ fn every_sample_model_opens_and_saves_as_its_newest_sample() {
         let again: Document = serde_json::from_slice(&saved).expect("its own save opens");
         assert_eq!(doc, again, "{} at {at} reads back the same", path.display());
     }
+}
+
+/// The sample cells-<SCHEMA_VERSION>.json is a table whose rows and cells hold each of the stored form's table revisions.
+#[test]
+fn the_cells_sample_holds_each_table_revision() {
+    use crate::props::{CellMerge, VMerge};
+    let mut doc = Document::new();
+    for kind in [
+        RevisionKind::Insert,
+        RevisionKind::Delete,
+        RevisionKind::Format,
+    ] {
+        doc.add_revision(Revision {
+            kind,
+            author: "Ann".into(),
+            date: "2026-12-07T10:00:00Z".into(),
+            move_name: None,
+            tag: None,
+        });
+    }
+    let mut t = Table::new(2, 2, 432.0);
+    t.rows[0].props.ins = Some(0);
+    t.rows[1].props.del = Some(1);
+    t.rows[0].cells[0].props.ins = Some(0);
+    t.rows[0].cells[1].props.del = Some(1);
+    t.rows[1].cells[0].props.merge = Some(CellMerge {
+        rev: 2,
+        v_merge: Some(VMerge::Restart),
+        v_merge_orig: Some(VMerge::Continue),
+    });
+    doc.body = vec![
+        std::sync::Arc::new(Block::Table(t)),
+        para_block(Paragraph::new()),
+    ];
+    Ids::fill(&mut doc);
+    let saved = doc.to_json().expect("a document saves");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "../../../test/fixtures/engine-models/cells-{SCHEMA_VERSION}.json"
+    ));
+    assert!(
+        saved == std::fs::read(&path).expect("the cells sample"),
+        "cells-{SCHEMA_VERSION}.json is the table of each revision: {}",
+        String::from_utf8_lossy(&saved)
+    );
+}
+
+#[test]
+fn the_diagonals_sample_holds_both_diagonals() {
+    use crate::props::{Border, BorderStyle};
+    let mut doc = Document::new();
+    let mut t = Table::new(1, 2, 432.0);
+    t.rows[0].cells[0].props.diagonal_down = Some(Border::single(0.5));
+    t.rows[0].cells[1].props.diagonal_up = Some(Border {
+        style: BorderStyle::Double,
+        width: 1.5,
+        color: Some(Rgb(0xff, 0, 0)),
+        space: 0.0,
+    });
+    doc.body = vec![
+        std::sync::Arc::new(Block::Table(t)),
+        para_block(Paragraph::new()),
+    ];
+    Ids::fill(&mut doc);
+    let saved = doc.to_json().expect("a document saves");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "../../../test/fixtures/engine-models/diagonals-{SCHEMA_VERSION}.json"
+    ));
+    assert!(
+        saved == std::fs::read(&path).expect("the diagonals sample"),
+        "diagonals-{SCHEMA_VERSION}.json is a cell with each diagonal: {}",
+        String::from_utf8_lossy(&saved)
+    );
+}
+
+const HYPERLINK: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
+const LINK_XML: &str = r#"<a:hlinkClick xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rIdLink"/>"#;
+
+/// A graphic kept from a file whose frame links to the place `#Intro` and whose markup names that place.
+fn link_object() -> InlineObject {
+    InlineObject::Graphic {
+        w: 216.0,
+        h: 108.0,
+        alt: String::new(),
+        float: crate::para::Float {
+            hyperlink: Some("#Intro".into()),
+            ..Default::default()
+        },
+        graphic: std::sync::Arc::new(crate::graphic::Graphic {
+            source: Some(std::sync::Arc::new(crate::graphic::Embedded {
+                xml: LINK_XML.into(),
+                refs: vec![crate::graphic::EmbeddedRef {
+                    id: "rIdLink".into(),
+                    kind: HYPERLINK.into(),
+                    target: "#Intro".into(),
+                    external: false,
+                }],
+            })),
+            ..Default::default()
+        }),
+    }
+}
+
+/// The sample links-<SCHEMA_VERSION>.json is a drawing with its own link to a place and a kept relationship to that place.
+#[test]
+fn the_links_sample_holds_a_drawing_link_and_a_kept_place() {
+    let mut doc = Document::new();
+    let mut p = Paragraph::new();
+    p.insert_object(0, link_object(), &CharProps::default())
+        .expect("the object goes in");
+    doc.body = vec![para_block(p)];
+    Ids::fill(&mut doc);
+    let saved = doc.to_json().expect("a document saves");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "../../../test/fixtures/engine-models/links-{SCHEMA_VERSION}.json"
+    ));
+    assert!(
+        saved == std::fs::read(&path).expect("the links sample"),
+        "links-{SCHEMA_VERSION}.json is the drawing with its links: {}",
+        String::from_utf8_lossy(&saved)
+    );
+    let again: Document = serde_json::from_slice(&saved).expect("the sample opens");
+    let Some(InlineObject::Graphic { float, graphic, .. }) =
+        again.body[0].as_para().and_then(|p| p.object_at(0))
+    else {
+        panic!(
+            "the drawing reads back: {}",
+            String::from_utf8_lossy(&saved)
+        )
+    };
+    assert_eq!(
+        float.hyperlink.as_deref(),
+        Some("#Intro"),
+        "the drawing's own link reads back"
+    );
+    let refs = &graphic.source.as_deref().expect("the kept markup").refs;
+    assert!(
+        refs.len() == 1 && refs[0].is_place() && !refs[0].is_part(),
+        "the kept relationship is a place, not a part: {refs:?}"
+    );
 }
 
 /// A `kind` or `type` after another key (a document from elsewhere) opens the same as one that writes it first.
@@ -1505,6 +2163,8 @@ fn every_graphic_item_variant_reads_back() {
         GraphicItem::Image {
             rect: [0.0, 0.0, 5.0, 5.0],
             media: "m1".into(),
+            crop: [0.0; 4],
+            recolor: None,
         },
     ];
     for item in items {
@@ -1529,19 +2189,19 @@ fn every_graphic_item_variant_reads_back() {
 #[test]
 fn every_fill_and_text_fill_variant_reads_back() {
     use crate::fill::{
-        Fill, Gradient, GradientFlip, GradientKind, PathShape, PatternFill, PictureFill,
+        Fill, Fit, Gradient, GradientFlip, GradientKind, PathShape, PatternFill, PictureFill,
     };
     use crate::wordart::{GradStop, TextFill};
     use std::sync::Arc;
     let stop = |pos: f32, color: Rgb| GradStop {
         pos,
-        color,
+        color: crate::props::Color::Rgb(color),
         transparency: 0.0,
     };
     let fills = [
         Fill::solid(Rgb(1, 2, 3)),
         Fill::Solid {
-            color: Rgb(1, 2, 3),
+            color: crate::props::Color::Rgb(Rgb(1, 2, 3)),
             transparency: 40.0,
         },
         Fill::Gradient(Arc::new(Gradient {
@@ -1570,11 +2230,17 @@ fn every_fill_and_text_fill_variant_reads_back() {
             transparency: 30.0,
             rot_with_shape: true,
             size: [72.0, 72.0],
+            fit: Fit::Stretch,
+            scale: 1.0,
+            adjust: crate::adjust::PaintAdjust {
+                tint: -0.5,
+                ..Default::default()
+            },
         })),
         Fill::Pattern(PatternFill {
             preset: "dkDnDiag".into(),
-            fg: Rgb(1, 2, 3),
-            bg: Rgb::WHITE,
+            fg: crate::props::Color::Rgb(Rgb(1, 2, 3)),
+            bg: crate::props::Color::Rgb(Rgb::WHITE),
         }),
     ];
     for f in fills {
@@ -1586,7 +2252,7 @@ fn every_fill_and_text_fill_variant_reads_back() {
     let text_fills = [
         TextFill::None,
         TextFill::Solid {
-            color: Rgb(1, 2, 3),
+            color: crate::props::Color::Rgb(Rgb(1, 2, 3)),
             transparency: 0.0,
         },
         TextFill::Gradient {
@@ -1625,7 +2291,7 @@ fn the_fill_readers_keep_the_derives_behaviour_on_missing_and_extra_keys() {
     assert_eq!(
         reordered,
         Fill::Solid {
-            color: Rgb(1, 2, 3),
+            color: crate::props::Color::Rgb(Rgb(1, 2, 3)),
             transparency: 40.0
         }
     );
@@ -1664,7 +2330,9 @@ fn the_fill_readers_keep_the_derives_behaviour_on_missing_and_extra_keys() {
         last,
         GraphicItem::Image {
             rect: [0.0, 0.0, 5.0, 5.0],
-            media: "m1".into()
+            media: "m1".into(),
+            crop: [0.0; 4],
+            recolor: None,
         }
     );
     let why = serde_json::from_str::<GraphicItem>(r#"{"type":"bogus"}"#)
@@ -1703,7 +2371,9 @@ fn the_fill_readers_keep_the_derives_behaviour_on_missing_and_extra_keys() {
         .unwrap_err()
         .to_string();
     assert!(
-        why.starts_with("unknown variant `bogus`, expected `linear` or `path`"),
+        why.starts_with(
+            "unknown variant `bogus`, expected one of `linear`, `path`, `angular`, `diamond`"
+        ),
         "{why}"
     );
     // A text fill's absent `angle` is 0.
@@ -1722,4 +2392,236 @@ fn the_fill_readers_keep_the_derives_behaviour_on_missing_and_extra_keys() {
         why.starts_with("unknown variant `bogus`, expected one of `none`, `solid`, `gradient`"),
         "{why}"
     );
+}
+
+/// Of several Multiple pages flags on in a file, Word's Page Setup shows Mirror margins, then 2 pages per sheet, then
+/// Book fold.
+#[test]
+fn multiple_pages_reads_the_flags_in_words_order() {
+    let mut s = Settings::default();
+    assert_eq!(s.multiple_pages(), MultiplePages::Normal);
+    s.book_fold = true;
+    assert_eq!(s.multiple_pages(), MultiplePages::BookFold);
+    s.two_on_one = true;
+    assert_eq!(s.multiple_pages(), MultiplePages::TwoOnOne);
+    s.mirror_margins = true;
+    assert_eq!(s.multiple_pages(), MultiplePages::Mirror);
+}
+
+#[test]
+fn set_multiple_pages_clears_the_other_two_and_keeps_the_sheets_and_the_gutter() {
+    let mut s = Settings {
+        mirror_margins: true,
+        two_on_one: true,
+        book_fold_sheets: 8,
+        gutter_at_top: true,
+        ..Settings::default()
+    };
+    s.set_multiple_pages(MultiplePages::BookFold);
+    assert_eq!(
+        (s.mirror_margins, s.two_on_one, s.book_fold),
+        (false, false, true)
+    );
+    assert_eq!((s.book_fold_sheets, s.gutter_at_top), (8, true));
+    s.set_multiple_pages(MultiplePages::Normal);
+    assert_eq!(
+        (s.mirror_margins, s.two_on_one, s.book_fold),
+        (false, false, false)
+    );
+    assert_eq!(s.multiple_pages(), MultiplePages::Normal);
+    assert_eq!((s.book_fold_sheets, s.gutter_at_top), (8, true));
+}
+
+/// Where each mode counts a section's gutter (Word: a gutter at the top goes to the left on a section turned the other
+/// way from the first; under 2 pages per sheet and Book fold a portrait sheet's pages meet top to bottom).
+#[test]
+fn gutter_down_follows_the_mode_and_the_orientation() {
+    let with = |pages: MultiplePages, top: bool| {
+        let mut s = Settings {
+            gutter_at_top: top,
+            ..Settings::default()
+        };
+        s.set_multiple_pages(pages);
+        s
+    };
+    let normal_top = with(MultiplePages::Normal, true);
+    assert!(normal_top.gutter_down(false, false));
+    assert!(normal_top.gutter_down(true, true));
+    assert!(!normal_top.gutter_down(true, false));
+    assert!(!with(MultiplePages::Normal, false).gutter_down(false, false));
+    assert!(!with(MultiplePages::Mirror, true).gutter_down(false, false));
+    for pages in [MultiplePages::TwoOnOne, MultiplePages::BookFold] {
+        let s = with(pages, false);
+        assert!(s.gutter_down(false, true), "{pages:?} portrait");
+        assert!(!s.gutter_down(true, false), "{pages:?} landscape");
+        assert!(s.two_up());
+    }
+    assert!(!with(MultiplePages::Mirror, false).two_up());
+}
+
+/// A document with a theme reference in every colour and font field it can hold, and a theme of its own.
+#[test]
+fn fix_theme_leaves_no_reference_in_a_document() {
+    use crate::effects::{Glow, Shadow, ShapeEffects};
+    use crate::fill::{Fill, PatternFill};
+    use crate::props::{ColorMods, FontName, ThemeColor, ThemeFont, ThemeSlot};
+    use crate::wordart::{GradStop, TextEffects, TextFill, TextOutline};
+
+    let theme = |slot| ThemeColor {
+        slot,
+        mods: ColorMods::default(),
+    };
+    let accent = theme(ThemeSlot::Accent1);
+    let chr = CharProps {
+        color: Some(TextColor::Theme(accent)),
+        font: Some(FontName::Theme(ThemeFont::Major)),
+        font_ea: Some(FontName::Theme(ThemeFont::Minor)),
+        font_cs: Some(FontName::Theme(ThemeFont::Minor)),
+        text_effects: Some(Box::new(TextEffects {
+            fill: Some(TextFill::Gradient {
+                stops: vec![
+                    GradStop {
+                        pos: 0.0,
+                        color: Color::Theme(accent),
+                        transparency: 0.0,
+                    },
+                    GradStop {
+                        pos: 100.0,
+                        color: Color::Theme(theme(ThemeSlot::Accent2)),
+                        transparency: 0.0,
+                    },
+                ],
+                angle: 0.0,
+            }),
+            outline: Some(TextOutline {
+                color: Some(Color::Theme(theme(ThemeSlot::Tx1))),
+                ..TextOutline::default()
+            }),
+            shadow: Some(Shadow {
+                color: Color::Theme(theme(ThemeSlot::Dk2)),
+                ..Shadow::default()
+            }),
+            glow: Some(Glow {
+                color: Color::Theme(theme(ThemeSlot::Accent3)),
+                ..Glow::default()
+            }),
+            reflection: None,
+        })),
+        ..CharProps::default()
+    };
+    let effects = ShapeEffects {
+        shadow: Some(Shadow {
+            color: Color::Theme(theme(ThemeSlot::Accent4)),
+            ..Shadow::default()
+        }),
+        inner_shadow: Some(Shadow {
+            color: Color::Theme(theme(ThemeSlot::Accent5)),
+            ..Shadow::default()
+        }),
+        glow: Some(Glow {
+            color: Color::Theme(theme(ThemeSlot::Accent6)),
+            ..Glow::default()
+        }),
+        ..ShapeEffects::default()
+    };
+    let mut doc = Document::new();
+    doc.settings.theme_colors[4] = Rgb(0x12, 0x34, 0x56);
+    doc.settings.major_font = "Georgia".into();
+    doc.settings.minor_font = "Verdana".into();
+    doc.settings.minor_ea = "MS Mincho".into();
+    doc.settings.page_fill = Some(Fill::Pattern(PatternFill {
+        preset: "pct50".into(),
+        fg: Color::Theme(accent),
+        bg: Color::Theme(theme(ThemeSlot::Bg1)),
+    }));
+    let styles = doc.styles_mut();
+    styles.default_chr = chr.clone();
+    let normal = styles.get_mut("Normal").expect("Normal");
+    normal.chr = chr.clone();
+    styles.upsert(Style {
+        id: "Grid".into(),
+        name: "Grid".into(),
+        kind: StyleKind::Table,
+        table: Some(crate::styles::TableStyleParts {
+            header_chr: chr.clone(),
+            ..Default::default()
+        }),
+        ..Style::default()
+    });
+    let level = crate::numbering::Level {
+        chr: chr.clone(),
+        ..Default::default()
+    };
+    doc.numbering_mut()
+        .try_add_levels(None, vec![level])
+        .expect("a list");
+    let shape = crate::shape::Shape {
+        fills: vec![crate::shape::Layer::of(Fill::Solid {
+            color: Color::Theme(accent),
+            transparency: 0.0,
+        })],
+        stroke: crate::shape::Stroke {
+            paints: vec![crate::shape::Layer::of(Fill::solid(Color::Theme(theme(
+                ThemeSlot::Tx2,
+            ))))],
+            ..Default::default()
+        },
+        effects,
+        ..Default::default()
+    };
+    let mut p = Paragraph::new();
+    p.mark = chr.clone();
+    p.insert_text(0, "Themed", &chr).expect("text");
+    p.insert_object(
+        0,
+        InlineObject::Shape {
+            w: 72.0,
+            h: 36.0,
+            float: crate::para::Float {
+                fx: effects,
+                ..Default::default()
+            },
+            opacity: 1.0,
+            story: None,
+            shape: std::sync::Arc::new(shape),
+            extra: Default::default(),
+        },
+        &chr,
+    )
+    .expect("an object");
+    doc.body = vec![std::sync::Arc::new(Block::Para(p))];
+    let named = serde_json::to_string(&doc).unwrap();
+    assert!(named.contains(r#""slot""#) && named.contains(r#""theme""#));
+
+    assert!(doc.fix_theme(), "the references were found");
+    let json = serde_json::to_value(&doc).unwrap();
+    let mut keys = Vec::new();
+    fn walk(v: &serde_json::Value, keys: &mut Vec<String>) {
+        match v {
+            serde_json::Value::Object(m) => {
+                for (k, v) in m {
+                    if matches!(k.as_str(), "slot" | "Theme" | "theme") {
+                        keys.push(k.clone());
+                    }
+                    walk(v, keys);
+                }
+            }
+            serde_json::Value::Array(a) => a.iter().for_each(|v| walk(v, keys)),
+            _ => {}
+        }
+    }
+    walk(&json, &mut keys);
+    assert_eq!(keys, Vec::<String>::new(), "no reference is left");
+    let run = &doc.body[0].as_para().expect("a paragraph").runs[0].props;
+    assert_eq!(run.color, Some(TextColor::Rgb(Rgb(0x12, 0x34, 0x56))));
+    assert_eq!(
+        (run.font.clone(), run.font_ea.clone(), run.font_cs.clone()),
+        (
+            Some(FontName::Face("Georgia".into())),
+            Some(FontName::Face("MS Mincho".into())),
+            None
+        ),
+        "an empty theme face is no font"
+    );
+    assert!(!doc.fix_theme(), "a fixed document has nothing left to fix");
 }

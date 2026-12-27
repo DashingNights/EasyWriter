@@ -3,7 +3,8 @@
 // create-new-theme-colors.json and create-new-theme-fonts.json), Save as a New Style Set and Templates and Add-ins.
 import { useState } from 'react';
 import { Input } from '@/components/ui/input';
-import { fontStack, FONTS, THEME_SLOTS } from '../../../office.mjs';
+import { fontStack, THEME_SLOTS } from '../../../office.mjs';
+import { fontLabel, fontsNow } from '../../fonts.js';
 import { ColorPick } from '../../../tooling/kit/ColorPick.jsx';
 import { Check, Fieldset, Pick, Preview, Row } from '../../../tooling/kit/controls.jsx';
 import { WordDialog } from '../../../tooling/kit/WordDialog.jsx';
@@ -117,7 +118,7 @@ export function CreateNewThemeColors({ colors = THEME.colors, names = [], onClos
 
 // ---------- Create New Theme Fonts ----------
 
-const fontOptions = (value) => [...new Set([...(value ? [value] : []), ...FONTS])].sort().map((f) => [f, f]);
+const fontOptions = (value) => [...new Set([...(value ? [value] : []), ...fontsNow()])].sort().map((f) => [f, fontLabel(f)]);
 
 function FontsSample({ major, minor }) {
   return (

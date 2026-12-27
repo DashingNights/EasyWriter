@@ -318,11 +318,29 @@ impl InlineObject {
                 if graphic
                     .items
                     .iter()
-                    .any(|i| matches!(i, GraphicItem::Image { .. })) =>
+                    .any(|i| matches!(i, GraphicItem::Image { .. }))
+                    || graphic
+                        .smart_art
+                        .as_ref()
+                        .is_some_and(|s| s.items.iter().any(|it| it.picture.is_some())) =>
             {
-                for i in &mut Arc::make_mut(graphic).items {
+                let graphic = Arc::make_mut(graphic);
+                for i in &mut graphic.items {
                     if let GraphicItem::Image { media, .. } = i {
                         set(media, f);
+                    }
+                }
+                if let Some(spec) = graphic
+                    .smart_art
+                    .as_mut()
+                    .filter(|s| s.items.iter().any(|it| it.picture.is_some()))
+                {
+                    for k in Arc::make_mut(spec)
+                        .items
+                        .iter_mut()
+                        .filter_map(|it| it.picture.as_mut())
+                    {
+                        set(k, f);
                     }
                 }
             }
@@ -529,6 +547,44 @@ mod tests {
                 f.fallback()
             ),
             ("a2", Some("b2"), Some("c2"), Some("d2"))
+        );
+    }
+
+    /// A pasted diagram's item pictures are renamed with its drawn pictures: a key held by the model alone would point at nothing
+    /// in the document it lands in.
+    #[test]
+    fn pasting_a_picture_grid_brings_its_item_pictures() {
+        use crate::graphic::{Graphic, GraphicKind};
+        use crate::smart_art::{SmartArtLayout, SmartArtSpec};
+        let mut spec = SmartArtSpec::sample(SmartArtLayout::PictureGrid);
+        spec.items[0].picture = Some("p".into());
+        let mut o = InlineObject::Graphic {
+            w: 432.0,
+            h: 252.0,
+            alt: String::new(),
+            float: Float::default(),
+            graphic: Arc::new(Graphic {
+                kind: GraphicKind::Diagram,
+                smart_art: Some(Arc::new(spec)),
+                ..Default::default()
+            }),
+        };
+        o.rename_media(&mut |k| format!("{k}2"));
+        let InlineObject::Graphic { graphic, .. } = &o else {
+            panic!("a graphic")
+        };
+        let pictures: Vec<Option<&str>> = graphic
+            .smart_art
+            .as_ref()
+            .expect("the model")
+            .items
+            .iter()
+            .map(|it| it.picture.as_deref())
+            .collect();
+        assert_eq!(
+            pictures,
+            [Some("p2"), None, None, None],
+            "the item's picture is renamed and the others stay empty"
         );
     }
 }

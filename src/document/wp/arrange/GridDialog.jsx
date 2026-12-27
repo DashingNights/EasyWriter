@@ -17,14 +17,16 @@ export function GridDialog({ onClose }) {
   const engine = surface?.session ?? null;
   const editor = engine ? null : surface?.editor;
   const [g, setG] = useState(() => wordSettings(settings).guides);
-  const [grid, setGrid] = useState(() => ({ ...GRID_DEFAULTS, ...editor?.state.doc.attrs.settings?.grid }));
+  const [stored, setStored] = useState(() => ({ ...GRID_DEFAULTS, ...editor?.state.doc.attrs.settings?.grid }));
+  const [edits, setEdits] = useState({}); // over the engine's answer, which may come after the first change here
+  const grid = { ...stored, ...edits };
   useEffect(() => {
     if (!engine) return;
-    Promise.resolve(engine.query('document.settings', {})).then((r) => r?.value && setGrid((o) => ({ ...o, ...r.value.gridShow, h: r.value.gridH, v: r.value.gridV })),
+    Promise.resolve(engine.query('document.settings', {})).then((r) => r?.value && setStored((o) => ({ ...o, ...r.value.gridShow, h: r.value.gridH, v: r.value.gridV })),
       () => {});
   }, [engine]);
   const guide = (key) => (v) => setG((o) => ({ ...o, [key]: v }));
-  const cell = (key) => (v) => setGrid((o) => ({ ...o, [key]: v }));
+  const cell = (key) => (v) => setEdits((o) => ({ ...o, [key]: v }));
   const apply = () => {
     // The grid object is patched, so keys a newer build wrote stay (plan.md §1.8).
     if (engine) {

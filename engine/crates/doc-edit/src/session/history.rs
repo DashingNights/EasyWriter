@@ -55,6 +55,14 @@ impl Session {
         self.join_next = true;
     }
 
+    /// [`Self::join_next_undo`] for a caller that knows the newest undo step is its own, as an input method's composition does:
+    /// the next mutating command joins that step even when a command that changed nothing ran since, which leaves any other
+    /// group without a step to join.
+    pub fn join_own_undo(&mut self) {
+        self.join_next = true;
+        self.join_anchor = true;
+    }
+
     /// Make the next equation typing command (`equation.type` or `equation.backspace`) join the
     /// previous equation deletion's undo step. Unlike [`Self::join_next_undo`], the promise is
     /// not generic: any other command consumes and discards it, so unrelated edits get their own
@@ -137,17 +145,6 @@ impl Session {
 
     pub fn redo_label(&self) -> Option<&str> {
         self.redo.last().map(|u| u.label.as_str())
-    }
-
-    /// Takes back the top undo step when it is `id`, restoring the document and selection it holds, and leaves no redo step
-    /// for it (EasyWriter patch): an input method's composition that was cancelled changed nothing, so it leaves no step.
-    /// Whether it did.
-    pub fn drop_step(&mut self, id: u64) -> bool {
-        if self.history.last().map(|u| u.id) != Some(id) || !self.undo() {
-            return false;
-        }
-        self.redo.pop();
-        true
     }
 
     /// The ids of the top undo and redo steps (EasyWriter patch): typing that joins the open step keeps its id.

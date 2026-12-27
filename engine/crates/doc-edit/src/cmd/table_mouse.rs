@@ -9,12 +9,12 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::Value;
 use ew_doc::para::Anchor;
 use ew_doc::props::TableFloat;
 use ew_doc::{Document, Path, Pos, StoryRef, Table};
 use ew_doc_layout::{DocLayout, Placed};
 use ew_geom::{Point, Rect};
+use serde_json::Value;
 
 use super::table_resize::{self, CellBox, Edge, REACH, ResizeTarget};
 use super::{sel_result, table};

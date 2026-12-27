@@ -797,8 +797,7 @@ fn two_headers() -> (Session, u32, u32) {
         "One",
         "a copy of what it showed"
     );
-    let para =
-        ew_doc::Paragraph::with_text("Two", ew_doc::CharProps::default()).styled("Header");
+    let para = ew_doc::Paragraph::with_text("Two", ew_doc::CharProps::default()).styled("Header");
     s.doc
         .set_story(StoryRef::Part(two), vec![ew_doc::para_block(para)])
         .unwrap();
@@ -1426,10 +1425,7 @@ fn text_direction_text_box_values() {
 }
 
 /// Each draw, its nested items too (Turned, Rotated, Clip and Group).
-fn draws(
-    items: &[ew_doc_layout::display::Draw],
-    out: &mut Vec<ew_doc_layout::display::Draw>,
-) {
+fn draws(items: &[ew_doc_layout::display::Draw], out: &mut Vec<ew_doc_layout::display::Draw>) {
     for d in items {
         out.push(d.clone());
         match d {
@@ -1532,4 +1528,108 @@ fn text_direction_draws_as_word() {
         matches!(turned, Draw::Turned { items, .. } if items.iter().any(|i| matches!(i, Draw::Rotated { .. }))),
         "Vertical stands the East Asian characters upright inside the turned cell"
     );
+}
+
+/// Page Setup's Multiple pages, Sheets per booklet and Gutter position go through `layout.margins` as one edit, and its
+/// state reads them back; the gutter position is the stored one whatever the mode.
+#[test]
+fn margins_set_multiple_pages_sheets_and_the_gutter_position_in_one_step() {
+    let mut s = doc();
+    let depth = s.undo_depth();
+    s.run(
+        "layout.margins",
+        &json!({"multiple": "twoOnOne", "sheets": 8, "gutterPos": "top"}),
+    )
+    .unwrap();
+    assert_eq!(s.undo_depth(), depth + 1);
+    let st = &s.doc.settings;
+    assert!(st.two_on_one && !st.mirror_margins && !st.book_fold);
+    assert_eq!((st.book_fold_sheets, st.gutter_at_top), (8, true));
+    let m = state(&s, "layout.margins").1;
+    assert_eq!(
+        (&m["multiple"], &m["sheets"], &m["gutterPos"], &m["mirror"]),
+        (&json!("twoOnOne"), &json!(8), &json!("top"), &json!(false))
+    );
+    s.run("layout.margins", &json!({"multiple": "bookFold"}))
+        .unwrap();
+    assert_eq!(state(&s, "layout.margins").1["multiple"], json!("bookFold"));
+    assert!(!s.doc.settings.two_on_one);
+    // `mirror` keeps its meaning, and a `multiple` beside it wins.
+    s.run(
+        "layout.margins",
+        &json!({"mirror": true, "multiple": "normal", "gutterPos": "left"}),
+    )
+    .unwrap();
+    let m = state(&s, "layout.margins").1;
+    assert_eq!(
+        (&m["multiple"], &m["gutterPos"], &m["mirror"]),
+        (&json!("normal"), &json!("left"), &json!(false))
+    );
+    s.run("edit.undo", &json!({})).unwrap();
+    assert_eq!(state(&s, "layout.margins").1["multiple"], json!("bookFold"));
+    let before = s.doc.settings.clone();
+    for bad in [
+        json!({"sheets": 6}),
+        json!({"sheets": 32768}),
+        json!({"multiple": "reverseBookFold"}),
+        json!({"gutterPos": "right"}),
+    ] {
+        assert!(s.run("layout.margins", &bad).is_err(), "{bad}");
+    }
+    assert_eq!(s.doc.settings, before);
+}
+
+/// The gutter counts in the width, or with `gutter_down` in the height, before the text room is judged.
+#[test]
+fn margins_fit_counts_the_gutter_on_the_side_it_takes() {
+    let m = (72.0, 72.0, 72.0, 72.0);
+    assert!(!margins_fit((612.0, 210.0), m, 36.0, true));
+    assert!(margins_fit((612.0, 792.0), m, 36.0, true));
+    assert!(margins_fit((612.0, 210.0), m, 36.0, false));
+    assert!(!margins_fit((200.0, 792.0), m, 36.0, false));
+}
+
+/// Under Book fold a landscape section holds half its sheet, taller than wide, and keeps its orientation through a Page
+/// Setup patch.
+#[test]
+fn a_book_fold_patch_keeps_the_sheets_orientation() {
+    let mut s = doc();
+    s.run("layout.margins", &json!({"multiple": "bookFold"}))
+        .unwrap();
+    s.run(
+        "layout.pageSetup",
+        &json!({"patch": {"pageW": 396.0, "pageH": 612.0, "landscape": true}, "apply": "whole"}),
+    )
+    .unwrap();
+    let x = sect(&s);
+    assert!(x.landscape, "{x:?}");
+    assert_eq!((x.page_w, x.page_h), (396.0, 612.0));
+    s.run(
+        "layout.pageSetup",
+        &json!({"patch": {"marginTop": 80.0}, "apply": "whole"}),
+    )
+    .unwrap();
+    assert!(sect(&s).landscape);
+}
+
+/// View › Gridlines draws the drawing grid on the page while it is on, and nothing while it is off.
+#[test]
+fn gridlines_draw_the_grid() {
+    let mut s = doc();
+    let drawn = |s: &mut Session| {
+        let l = s.layout().clone();
+        let list = ew_doc_layout::display::page_list(
+            &s.doc,
+            &l.pages[0],
+            &crate::cmd::view::display_options(s),
+        );
+        format!("{list:?}").contains("Vector")
+    };
+    assert!(!drawn(&mut s), "no grid while Gridlines is off");
+    s.run("view.gridlines", &json!({"value": true})).unwrap();
+    assert!(drawn(&mut s), "the grid is drawn");
+    // Grid and Guides with no line shown in either direction draws nothing.
+    s.run("layout.drawingGrid", &json!({"everyH": 0, "everyV": 0}))
+        .unwrap();
+    assert!(!drawn(&mut s), "no line shown, no grid");
 }

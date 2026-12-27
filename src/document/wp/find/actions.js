@@ -9,6 +9,7 @@ import { geometryOf, scaleOf } from '../../geometry.js';
 import { storiesOf } from '../../model/blocks.mjs';
 import { revisionsOf } from '../../model/review.mjs';
 import { setUi } from '../comments/canvas.js';
+import { chrOfRun, ppOfPara } from '../styles/engine.mjs';
 import { itemsOf, parseGoTo, pick } from './goto.mjs';
 import { FindError, parseReplace, searchDoc } from './query.mjs';
 import { applyFormat, applyParts, partsFor, replaceAll, replaceInStories, searchStories, storyKind } from './replace.mjs';
@@ -33,17 +34,45 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 // ---------- canvas drafts ----------
 // On a canvas draft Find and Replace and Go To run the engine's own find (cmd/edit.rs): the search box and the options it has.
-// Sounds like, All word forms, the width forms and formatting as a condition have no engine form yet (stage2.md gap 36).
+// Sounds like, All word forms and the width forms have no engine form yet (stage2.md gap 36).
 
 /** edit.find's params of the dialog's search `s`. */
 const engineFind = (s) => ({
   text: s.query, matchCase: !!s.opts?.matchCase, wholeWord: !!s.opts?.wholeWord, matchPrefix: !!s.opts?.prefix, matchSuffix: !!s.opts?.suffix,
   ignorePunct: !!s.opts?.ignorePunct, ignoreSpace: !!s.opts?.ignoreSpace, wildcards: !!s.opts?.wildcards,
 });
+/** A box's format, as the dialog keeps it → edit.findFormat's {chr, para, style}, or null when it sets nothing. A highlight to find
+ * means any colour; 'none' finds text without one. */
+export function engineFormat(f) {
+  if (!f) return null;
+  const chr = chrOfRun({ ...f.run, ...(f.lang && { lang: { val: f.lang } }) });
+  if (f.highlight != null) chr.highlight = f.highlight ? 'yellow' : 'none';
+  const para = ppOfPara(f.para);
+  return Object.keys(chr).length || Object.keys(para).length || f.style ? { chr, para, ...(f.style && { style: f.style }) } : null;
+}
+let formatsHeld = false; // whether the engine holds the dialog's formats
+async function putFormats(ctx, find, replace) {
+  formatsHeld = !!(find || replace);
+  for (const [which, f] of [['find', find], ['replace', replace]]) {
+    const r = await ctx.engine.exec('edit.findFormat', { which, clear: true, ...f });
+    if (!r?.ok) return r;
+  }
+  return null;
+}
+/** Runs engine search `id` for `s` with its formats → the engine's result. The engine keeps a format for every later search, the
+ * Navigation pane's too, so the formats go again afterwards. While Reading Highlight is on they stay, because it marks what the
+ * search finds. */
+async function engineSearch(ctx, id, s, args) {
+  const find = engineFormat(s.format);
+  const replace = engineFormat(s.replaceFormat);
+  const bad = find || replace || formatsHeld ? await putFormats(ctx, find, replace) : null;
+  const r = bad ?? await ctx.engine.exec(id, { ...engineFind(s), ...args });
+  if (formatsHeld && !highlighting) await putFormats(ctx);
+  return r;
+}
 /** Why search `s` cannot run on a canvas draft, or null. */
 function canvasGap(s) {
-  if (!s.query) return 'Type the text to find.';
-  if (s.format && Object.values(s.format).some((v) => v != null && (typeof v !== 'object' || Object.keys(v).length))) return 'Finding formatting is not built for canvas drafts yet.';
+  if (!s.query && !engineFormat(s.format)) return 'Type the text to find.';
   if (['soundsLike', 'allForms', 'widthForms'].some((k) => s.opts?.[k])) return 'That search option is not built for canvas drafts yet.';
   return null;
 }
@@ -55,7 +84,7 @@ async function canvasFindIn(ctx, where, s) {
   const why = canvasGap(s);
   if (why) return { error: why };
   last.kind = 'find';
-  const r = await ctx.engine.exec('edit.advancedFind', { ...engineFind(s), in: where, select: true });
+  const r = await engineSearch(ctx, 'edit.advancedFind', s, { in: where, select: true });
   if (!r?.ok) return { error: r?.error ?? 'The search did not run.' };
   const n = r.value?.count ?? 0;
   const top = r.value?.comment;
@@ -64,15 +93,22 @@ async function canvasFindIn(ctx, where, s) {
   return n;
 }
 
-/** Find Next or Previous through the engine → findNext's results. */
-async function canvasFind(ctx, s, dir) {
+const stopped = (v) => ({ reached: v.back ? 'start' : 'end' });
+const failed = (r) => (/no matches/.test(r?.error ?? '') ? { none: true } : { error: r?.error ?? 'The search did not run.' });
+
+/** Find Next or Previous through the engine → findNext's results. Down and Up stop at the document's end or start; `wrap` goes on
+ * from the other end this once. */
+async function canvasFind(ctx, s, dir, wrap) {
   const why = canvasGap(s);
   if (why) return s.query ? { error: why } : { none: true };
   last.kind = 'find';
   const up = (s.search === 'up') !== (dir < 0);
-  const r = await ctx.engine.exec(up ? 'edit.findPrevious' : 'edit.findNext', engineFind(s));
-  return r?.ok ? { found: true } : { none: true };
+  const r = await engineSearch(ctx, up ? 'edit.findPrevious' : 'edit.findNext', s, { direction: s.search === 'all' ? 'all' : up ? 'up' : 'down', wrap: !!wrap });
+  if (!r?.ok) return failed(r);
+  return r.value?.atEnd ? stopped(r.value) : { found: true };
 }
+/** The search Continue runs after search `s` reached `end` ('start' or 'end'): the same way, once more from the other end. */
+export const goOn = (ctx, s, end) => findNext(ctx, { s, dir: (end === 'start') === (s.search === 'up') ? 1 : -1, wrap: true });
 /** Go To on a canvas draft: pages (a number, + or - a number, or the next and previous page) and bookmarks by name. */
 function canvasGoTo(ctx, target, text, dir) {
   const q = parseGoTo(text, target);
@@ -115,9 +151,10 @@ let allRun = null;
 
 /** Find Next (dir 1) or the previous match (-1) from the selection, following Search (Down and Up ask before going on from the other
  * end; All wraps once and reports when it comes back to where it began) → {found: true} | {none: true} | {done: true} | {error} |
- * {stopped: true}. */
-export async function findNext(ctx, { dir = 1, s = last } = {}) {
-  if (ctx.engine) return canvasFind(ctx, s, dir);
+ * {stopped: true}. On a canvas draft a stop at an end answers {reached: 'start' | 'end'}, which the dialog asks about, and `wrap`
+ * goes on. */
+export async function findNext(ctx, { dir = 1, s = last, wrap = false } = {}) {
+  if (ctx.engine) return canvasFind(ctx, s, dir, wrap);
   const ed = ctx.target;
   if (!ed || (!s.query && !s.format)) return { none: true };
   const opts = searchOpts(ctx, s);
@@ -162,9 +199,10 @@ export async function replaceOne(ctx, s = last) {
   if (ctx.engine) {
     const why = canvasGap(s);
     if (why) return { error: why };
-    const r = await ctx.engine.exec('edit.replace', { ...engineFind(s), with: s.replace ?? '' });
+    const r = await engineSearch(ctx, 'edit.replace', s, { with: s.replace ?? '', direction: s.search });
     if (!r?.ok) return { error: r?.error ?? 'Could not replace.' };
     last.kind = 'find';
+    if (r.value?.atEnd) return stopped(r.value);
     return r.value?.remaining ? { found: true } : { none: true };
   }
   const ed = ctx.target;
@@ -198,7 +236,7 @@ export async function replaceEvery(ctx, s = last) {
     const why = canvasGap(s);
     if (why) return { error: why };
     // The engine replaces every match of the story the caret is in, as one undo step.
-    const r = await ctx.engine.exec('edit.replaceAll', { ...engineFind(s), with: s.replace ?? '' });
+    const r = await engineSearch(ctx, 'edit.replaceAll', s, { with: s.replace ?? '' });
     if (!r?.ok) return { error: r?.error ?? 'Could not replace.' };
     const total = r.value?.replaced ?? 0;
     last.kind = 'find';
@@ -256,7 +294,7 @@ export function highlightAll(ctx, s = last) {
     const why = canvasGap(s);
     if (why) return { error: why };
     highlighting = true;
-    return ctx.engine.exec('edit.advancedFind', { ...engineFind(s), highlight: true }).then((r) => {
+    return engineSearch(ctx, 'edit.advancedFind', s, { highlight: true }).then((r) => {
       const n = r?.value?.count ?? 0;
       ctx.toast(n ? `Highlighted ${plural(n, 'match', 'matches')}.` : 'No matches to highlight.');
       return n;
@@ -275,7 +313,7 @@ export function highlightAll(ctx, s = last) {
 /** Reading Highlight > Clear Highlighting. */
 export function clearHighlight(ctx) {
   highlighting = false;
-  if (ctx.engine) ctx.engine.exec('edit.advancedFind', { highlight: false });
+  if (ctx.engine) ctx.engine.exec('edit.advancedFind', { highlight: false }).then(() => formatsHeld && putFormats(ctx));
   if (ctx.target) findClear(ctx.target);
 }
 

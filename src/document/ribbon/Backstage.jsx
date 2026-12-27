@@ -1,9 +1,9 @@
 // Super-matched File modal (ported from Superamazing ui-word/src/parts/file/modal.rs): centered 860x480 panel inside the
-// editor area, 224 px sidebar (Info, Save a Copy, Print, Export, disabled Share, and Editor Preferences at foot), Tab focus trap,
-// and close X / Escape returning focus to the document.
+// editor area, 224 px sidebar (Info, Save a Copy, Print, Export, disabled Share, Settings, and Editor Preferences at foot), Tab focus
+// trap, and close X / Escape returning focus to the document. A page component with a `Header` draws its own heading (Info).
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { cn } from 'cn';
-import { Copy, FileText, FolderOpen, FilePlus, Home, Printer, Settings, Share2, Upload, X } from 'lucide-react';
+import { Copy, FileText, FolderOpen, FilePlus, Home, Printer, Settings, Settings2, Share2, Upload, X } from 'lucide-react';
 import { Dialog as D } from 'radix-ui';
 import { refocusEditor } from '../../app/actions.js';
 import { CHROME } from '../../app/components/board/controls.jsx';
@@ -12,10 +12,11 @@ import { REASONS } from '../../tooling/reasons.mjs';
 import { backstagePage, commandOf, run } from '../../tooling/registry.js';
 import { setWord } from '../../tooling/ribbon/contexts.js';
 
-/** Opens the File modal on page `id` ('file.info'); no id opens Info; null closes it and gives the editor the focus. */
-export function openBackstage(id) {
+/** Opens the File modal on page `id` ('file.info'); no id opens Info; null closes it and gives the editor the focus. `encrypt`: Save
+ * a Copy opens with Encrypt with password ticked. */
+export function openBackstage(id, { encrypt = false } = {}) {
   const open = getState().word?.backstage;
-  setWord({ backstage: id === null ? null : id ?? 'first', peek: false });
+  setWord({ backstage: id === null ? null : id ?? 'first', encrypt, peek: false });
   if (id === null && open) requestAnimationFrame(() => refocusEditor());
 }
 
@@ -29,6 +30,7 @@ const SIDEBAR_ROWS = [
   { id: 'file.print', label: 'Print', icon: Printer, keytip: 'P' },
   { id: 'file.export', label: 'Export', icon: Upload, keytip: 'E' },
   { id: 'file.share', label: 'Share', icon: Share2, keytip: 'Z', off: REASONS.cloud },
+  { id: 'file.settings', label: 'Settings', icon: Settings2, keytip: 'G' },
   { id: 'file.options', label: 'Editor Preferences', icon: Settings, keytip: 'T', foot: true, cmd: true },
 ];
 
@@ -127,7 +129,7 @@ export function Backstage({ spec }) {
   };
 
   const heading = row.id === 'file.info' ? title : row.label;
-  const subtitle = row.id === 'file.info' ? 'Document information' : null;
+  const Header = Page?.Header;
   const topRows = SIDEBAR_ROWS.filter((r) => !r.foot);
   const footRows = SIDEBAR_ROWS.filter((r) => r.foot);
 
@@ -138,6 +140,7 @@ export function Backstage({ spec }) {
         <D.Content ref={panelRef} id="file-modal" {...CHROME} data-backstage={row.id} data-backstage-page={row.id}
           aria-describedby={undefined} style={boxes.modal} tabIndex={-1} onOpenAutoFocus={first}
           onCloseAutoFocus={(e) => e.preventDefault()} onInteractOutside={(e) => e.preventDefault()} onKeyDown={trapTab}
+          onEscapeKeyDown={(e) => e.target.closest?.('[data-own-escape]') && e.preventDefault()}
           className="fixed z-50 flex overflow-hidden rounded-island border bg-card text-foreground shadow-2xl outline-none">
           <D.Title className="sr-only">File</D.Title>
           <nav ref={nav} aria-label="File" className="flex w-56 shrink-0 flex-col gap-0.5 border-r bg-muted/40 p-2 text-sm">
@@ -167,8 +170,7 @@ export function Backstage({ spec }) {
           </nav>
           <section aria-label={heading} className="relative flex min-w-0 flex-1 flex-col px-6 py-3">
             <div className="mb-4 shrink-0 pt-0.5 pr-8">
-              <h2 id="file-modal-title" className="truncate text-base leading-6 font-semibold">{heading}</h2>
-              {subtitle && <p className="text-xs text-muted-foreground">{subtitle}</p>}
+              {Header ? <Header /> : <h2 className="truncate text-base leading-6 font-semibold">{heading}</h2>}
             </div>
             <button type="button" data-feature={back?.id ?? 'file.back'} data-keytip={back?.keytip} aria-label="Close"
               onClick={() => openBackstage(null)}

@@ -15,7 +15,7 @@ const FALLBACK_STYLES = {
   ],
 };
 
-/** Find and Replace Style picker dialog (`findStyle`). */
+/** Find and Replace Style picker dialog (`findStyle`) → {style: its id, styleName}. */
 export function FindStyleDialog({ side = 'find', value = '', onClose }) {
   const ctx = useWordCtx();
   const [sheet, setSheet] = useState(null);
@@ -39,7 +39,7 @@ export function FindStyleDialog({ side = 'find', value = '', onClose }) {
 
   return (
     <WordDialog id="findStyle" title={isReplace ? 'Replace Style' : 'Find Style'} size="sm"
-      validate={() => (shown ? null : 'Pick a style.')} result={() => shown} onClose={onClose}>
+      validate={() => (shown ? null : 'Pick a style.')} result={() => ({ style: shown, styleName: items.find((it) => it.value === shown)?.label ?? shown })} onClose={onClose}>
       <div data-find-style={side} className="flex flex-col gap-1">
         <label htmlFor="find-style-list" className="text-xs">{isReplace ? 'Replace with style:' : 'Find what style:'}</label>
         <NativeListBox id="find-style-list" size={10} value={shown}

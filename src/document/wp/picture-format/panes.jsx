@@ -333,9 +333,12 @@ function altTarget(ctx) {
     const got = o && ctx.read?.('object.get', {});
     const alt = got?.alt;
     if (!alt) return null;
+    const can = ctx.stateOf('object.altText');
+    const off = can?.enabled === false ? can.reason ?? undefined : undefined;
     return {
+      off,
       // The engine answers after each change: the box keeps its own text while typed (uncontrolled, reset per object).
-      key: JSON.stringify(got.pos),
+      key: `${JSON.stringify(got.pos)} ${!!off}`,
       alt: alt.text ?? '',
       decorative: !!alt.decorative,
       write: ({ alt: text, decorative }) => ctx.engine.exec('object.altText', {
@@ -355,18 +358,21 @@ function altTarget(ctx) {
   return null;
 }
 
-/** The Alt Text pane: a description box, Mark as decorative (greys the box) and Generate a description (a cloud placeholder). */
+/** The Alt Text pane: a description box, Mark as decorative (greys the box) and Generate a description (a cloud placeholder).
+ * Where the document takes no description (it is protected), the controls are off as a whole and show the words it holds. */
 export function AltTextPane({ ctx }) {
   const t = altTarget(ctx);
   if (!t) return <p className="p-3 text-muted-foreground">Select a picture, shape or text box to describe it.</p>;
   return (
     <div data-alt-text="" className="flex flex-col gap-2 p-3">
       <p className="text-muted-foreground">Describe the object for people who use screen readers.</p>
+      <fieldset disabled={!!t.off} title={t.off} className="flex min-w-0 flex-col gap-2 disabled:opacity-50">
       <textarea key={t.key} aria-label="Alt text description" {...(t.key ? { defaultValue: t.alt } : { value: t.alt })} disabled={t.decorative} rows={5} spellCheck
         onChange={(e) => t.write({ alt: e.target.value || null })}
         className="w-full resize-y rounded-md border border-input bg-background p-1.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-50" />
       <button type="button" disabled title={REASONS.cloud} className="w-fit rounded-md border px-2 py-0.5 opacity-50">Generate a description for me</button>
       <Check label="Mark as decorative" checked={t.decorative} onChange={(v) => t.write({ decorative: v || null })} />
+      </fieldset>
     </div>
   );
 }

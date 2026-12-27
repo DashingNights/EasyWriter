@@ -2,10 +2,10 @@
 //! Ungroup, Form Field Shading and Reset Form Fields under Legacy Tools, and the content controls' ranges that their tags (Ctrl+
 //! Shift+X) are drawn from over the page.
 
-use serde_json::{Value, json};
 use ew_doc::control::{ControlKind, ControlLock};
 use ew_doc::legacy_form::LegacyForm;
 use ew_doc::para::InlineObject;
+use serde_json::{Value, json};
 
 use crate::cmd::{pos_json, sel_result};
 use crate::{CmdError, CmdResult, CommandSpec, Session, p};
@@ -192,8 +192,8 @@ fn ranges(s: &mut Session, _: &Value) -> CmdResult {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
     use ew_doc::StoryRef;
+    use serde_json::json;
 
     use super::without;
     use crate::Session;

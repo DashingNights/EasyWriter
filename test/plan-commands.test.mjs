@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DEFAULT_TAGS } from '../src/app/drafts-meta.js';
 import { GATES } from '../src/app/gates.mjs';
-import { columnRef, labelRef, PLAN_COMMANDS, PLAN_GATES, ticketRef, unitRef, viewRef } from '../src/plan/plan-commands.mjs';
+import { columnRef, labelRef, PLAN_COMMANDS, PLAN_GATES, planNamed, ticketRef, unitRef, viewRef } from '../src/plan/plan-commands.mjs';
 import { addColumn, parsePlan, removeColumn } from '../src/plan/plan-model.mjs';
 
 const fixture = JSON.parse(readFileSync(new URL('./fixtures/plan-sample.json', import.meta.url), 'utf8'));
@@ -48,10 +48,24 @@ test('every example of a builder yields a plan that parsePlan keeps as it is; re
       }
     }
   }
-  assert.equal(byId['plan.create'].plan(context(), { threadUrl: fixture.threadUrl }).error.code, 'already_exists'); // one plan per thread
+  assert.equal(byId['plan.create'].plan(context(), { threadUrl: fixture.threadUrl }).plan.threadUrl, fixture.threadUrl); // a second plan of the project
+  assert.equal(byId['plan.create'].plan(context(), { title: 'Loose' }).plan.threadUrl, null); // in no project
+  assert.equal(byId['plan.create'].plan(context(), { threadUrl: 'nowhere' }).error.code, 'invalid_args');
   const read = byId['plan.schedule'].read(context(), {});
   assert.deepEqual([read.critical, read.conflicts, read.byNum['#2'].float], [['#1', '#3', '#4', '#5'], [], 2]);
   assert.match(byId['plan.describe'].read(context(), { format: 'markdown' }).text, /^# Level design dev thread/);
+});
+
+test('a project names its plan only while it has one; with several the refusal lists them', () => {
+  const plans = [{ id: 'a', title: 'Art', threadUrl: 'p' }, { id: 'b', title: 'Code', threadUrl: 'p' }, { id: 'c', title: 'Solo', threadUrl: 'q' }, { id: 'd', title: 'Loose', threadUrl: null }];
+  assert.equal(planNamed(plans, { planId: 'b' }).plan.title, 'Code');
+  assert.equal(planNamed(plans, { threadUrl: 'q' }).plan.title, 'Solo');
+  const { error } = planNamed(plans, { threadUrl: 'p' });
+  assert.equal(error.code, 'several_plans');
+  assert.deepEqual(error.data.plans, [{ id: 'a', title: 'Art' }, { id: 'b', title: 'Code' }]);
+  assert.match(error.message, /"Art" \(a\), "Code" \(b\)/);
+  assert.equal(planNamed(plans, { threadUrl: 'gone' }).error.code, 'not_found');
+  assert.equal(planNamed(plans, {}).error.code, 'not_found'); // never the plan in no project
 });
 
 test('deletes and removals are destructive, except removing a link', () => {

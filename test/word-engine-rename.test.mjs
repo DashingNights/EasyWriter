@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ALLOWED, codeOf, CREDIT, files, leftovers, renamePatch, renameText } from '../scripts/engine-rename.mjs';
+import { fromSuper } from '../scripts/engine-sync.mjs';
 import { initSync, Engine, setAppVersion } from '../src/engine/wasm/ew.js';
 import { addBundledFonts } from '../src/engine/fonts/bundled.mjs';
 import { readZip, text } from '../src/document/docx/zip.mjs';
@@ -132,4 +133,12 @@ test('comments in src/engine and src/document/canvas call the engine EasyWriter\
     text.split(/\r?\n/).forEach((l, i) => /wordcraft/i.test(l) && left.push(`${rel}:${i + 1}: ${l.trim().slice(0, 120)}`));
   }
   assert.deepEqual(left, [], 'say the engine (EasyWriter\'s) here; credit to WordCraft takes a form in scripts/engine-rename.mjs CREDIT');
+});
+
+test("a sync from Super renames its crates and, in strings, the app's name", () => {
+  assert.equal(fromSuper('use super_doc_edit::Session; use super::doc; // Super draws it', 'rs'),
+    'use ew_doc_edit::Session; use super::doc; // Super draws it');
+  assert.equal(fromSuper('let s = "a Super chart"; ChartOf::Super(c); let t = "Super saved it";', 'rs'),
+    'let s = "an EasyWriter chart"; ChartOf::Super(c); let t = "EasyWriter saved it";');
+  assert.equal(fromSuper('super-doc = { path = "../doc" }\nsuper-sheet = "1"', 'toml'), 'ew-doc = { path = "../doc" }\nsuper-sheet = "1"');
 });

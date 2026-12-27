@@ -5,15 +5,16 @@
 //!   cargo test --release -p ew-doc-edit layout_ids -- --nocapture
 use std::sync::Arc;
 
-use serde_json::json;
 use ew_doc::StoryRef;
 use ew_doc_layout::{DocLayout, Placed};
+use serde_json::json;
 
 use crate::{Selection, Session};
 
 /// The Word fixture, opened. The file is gitignored: `ew_smoke_data` finds it from any worktree, a run without it skips
 /// these tests with a printed line, and package-check and CI set SUPER_SMOKE_DATA, which makes a missing file fail. A file
 /// that is found but does not read or open is a bug, not missing data.
+#[cfg(feature = "super-fixtures")]
 pub(crate) fn fixture() -> Option<Session> {
     let path = ew_smoke_data::word_fixture()?;
     let bytes = crate::io::read_file(&path.to_string_lossy())
@@ -23,6 +24,13 @@ pub(crate) fn fixture() -> Option<Session> {
     let mut s = Session::new(doc);
     s.view.proofing = false;
     Some(s)
+}
+
+/// EasyWriter: `ew_smoke_data` stays in Super, so without its feature every test on the fixture skips.
+#[cfg(not(feature = "super-fixtures"))]
+pub(crate) fn fixture() -> Option<Session> {
+    eprintln!("SKIP: the Word fixture needs the feature super-fixtures");
+    None
 }
 
 /// What a page holds, cheaply: per item its kind, story, path and place, a line's layout by address.
@@ -73,6 +81,7 @@ fn page_sig(p: &ew_doc_layout::Page) -> (usize, String) {
         Placed::Shape { rect, object, .. } => format!("S{rect:?}{object:?}"),
         Placed::Clip { rect, items, .. } => format!("K{rect:?}{}", items.len()),
         Placed::Fill { rect, .. } => format!("F{rect:?}"),
+        Placed::CellMark { rect, .. } => format!("M{rect:?}"),
         Placed::Rule { x0, y0, x1, y1, .. } => format!("R{x0},{y0},{x1},{y1}"),
     };
     let items: Vec<String> = p.items.iter().map(sig).collect();

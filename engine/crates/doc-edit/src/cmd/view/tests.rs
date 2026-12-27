@@ -188,7 +188,10 @@ fn immersive_reader_is_a_column_with_its_own_text_options() {
         .unwrap()(&s);
     assert_eq!(
         st,
-        (json!(true), json!({"spacing": false, "syllables": true}))
+        (
+            json!(true),
+            json!({"spacing": false, "syllables": true, "reader": 300.0, "pageColor": "none", "lineFocus": 0})
+        )
     );
     assert_eq!(s.doc, original, "the Reader leaves the document alone");
     run(&mut s, "view.webLayout", json!({}));
@@ -227,4 +230,240 @@ fn side_to_side_and_vertical_state_the_page_movement() {
     run(&mut s, "view.sideToSide", json!({}));
     run(&mut s, "view.onePage", json!({}));
     assert_eq!(state(&s, "view.sideToSide"), json!(false));
+}
+
+/// "Page " and a PAGE field in the first paragraph, "Next" in the second.
+fn with_a_field() -> Session {
+    let mut s = Session::new(ew_doc::Document::from_text("Page \nNext"));
+    s.sel = crate::Selection::caret(ew_doc::Pos::body(0, 5));
+    run(
+        &mut s,
+        "insert.field",
+        json!({"instr": "PAGE", "result": "1"}),
+    );
+    s
+}
+
+/// The (paragraph, from, to) of each shaded stretch.
+fn pieces(s: &Session) -> Vec<(u32, usize, usize)> {
+    shaded_fields(s)
+        .into_iter()
+        .map(|f| (f.path.0[0], f.from, f.to))
+        .collect()
+}
+
+fn shading(s: &mut Session, value: &str) {
+    run(s, "file.options", json!({"fieldShading": value}));
+}
+
+#[test]
+fn field_shading_never_shades_nothing_and_always_every_field() {
+    let mut s = with_a_field();
+    shading(&mut s, "never");
+    assert_eq!(pieces(&s), []);
+    shading(&mut s, "always");
+    assert_eq!(pieces(&s), [(0, 5, 8)], "the field's one object character");
+}
+
+#[test]
+fn a_range_field_across_two_paragraphs_is_shaded_in_each() {
+    use ew_doc::para::InlineObject;
+    let mut d = ew_doc::Document::from_text("Page \nNext");
+    let props = Default::default();
+    d.insert_object(
+        &ew_doc::Pos::body(0, 0),
+        InlineObject::FieldStart {
+            instr: "TOC".into(),
+            locked: false,
+            dirty: false,
+        },
+        &props,
+    )
+    .expect("the field starts");
+    d.insert_object(&ew_doc::Pos::body(1, 4), InlineObject::FieldEnd, &props)
+        .expect("the field ends");
+    let mut s = Session::new(d);
+    shading(&mut s, "always");
+    assert_eq!(
+        pieces(&s),
+        [(0, 0, 8), (1, 0, 7)],
+        "from its start to the first paragraph's end, then to its end"
+    );
+}
+
+#[test]
+fn when_selected_shades_the_field_the_caret_is_in_and_no_other() {
+    let mut s = with_a_field();
+    assert_eq!(
+        s.prefs.field_shading,
+        ew_doc_layout::display::FieldShading::WhenSelected,
+        "Word's default"
+    );
+    s.sel = crate::Selection::caret(ew_doc::Pos::body(0, 6));
+    assert_eq!(pieces(&s), [(0, 5, 8)]);
+    s.sel = crate::Selection::caret(ew_doc::Pos::body(1, 0));
+    assert_eq!(pieces(&s), []);
+}
+
+#[test]
+fn file_options_sets_field_shading_and_refuses_a_value_it_does_not_know() {
+    let mut s = with_a_field();
+    let now = run(&mut s, "file.options", json!({"fieldShading": "always"}));
+    assert_eq!(now["fieldShading"], json!("always"));
+    assert_eq!(
+        s.prefs.field_shading,
+        ew_doc_layout::display::FieldShading::Always
+    );
+    assert!(
+        s.run("file.options", &json!({"fieldShading": "sometimes"}))
+            .is_err()
+    );
+    assert_eq!(
+        s.prefs.field_shading,
+        ew_doc_layout::display::FieldShading::Always,
+        "a bad value changes nothing"
+    );
+}
+
+#[test]
+fn the_shaded_stretches_follow_an_edit_made_after_they_were_read() {
+    let mut s = with_a_field();
+    shading(&mut s, "always");
+    assert_eq!(pieces(&s), [(0, 5, 8)]);
+    s.sel = crate::Selection::caret(ew_doc::Pos::body(0, 0));
+    run(&mut s, "text.insert", json!({"text": "x"}));
+    assert_eq!(pieces(&s), [(0, 6, 9)], "the field moved one byte on");
+}
+
+/// Seven one-line paragraphs in the Reader, laid out, with the caret at the start of paragraph `block`.
+fn reader_at(block: usize) -> Session {
+    let mut s = Session::new(ew_doc::Document::from_text(
+        "one\ntwo\nthree\nfour\nfive\nsix\nseven",
+    ));
+    run(&mut s, "view.immersiveReader", json!({"value": true}));
+    s.layout();
+    s.sel = crate::Selection::caret(ew_doc::Pos::body(block, 0));
+    s
+}
+
+fn caret(s: &Session) -> ew_doc_layout::hit::Caret {
+    s.last_layout()
+        .expect("laid out")
+        .caret(&s.sel.focus)
+        .expect("the caret's line")
+}
+
+fn focus(s: &mut Session, lines: u8) -> Option<FocusBand> {
+    run(s, "view.lineFocus", json!({ "value": lines }));
+    line_focus_band(s)
+}
+
+fn near(a: f32, b: f32) -> bool {
+    (a - b).abs() < 1e-3
+}
+
+#[test]
+fn line_focus_leaves_one_three_or_five_lines_round_the_caret_undimmed() {
+    let mut s = reader_at(2);
+    let c = caret(&s);
+    assert_eq!(focus(&mut s, 0), None, "no Line Focus, no band");
+    assert_eq!(
+        focus(&mut s, 1),
+        Some(FocusBand {
+            page: c.page,
+            top: c.top,
+            bottom: c.top + c.height
+        }),
+        "one line: the caret's"
+    );
+    let three = focus(&mut s, 3).expect("a band of three lines");
+    assert!(
+        three.page == c.page
+            && near(three.top, c.top - c.height)
+            && near(three.bottom, c.top + 2.0 * c.height),
+        "three lines, the caret's in the middle: {three:?} {c:?}"
+    );
+    assert!(
+        matches!(
+            s.run("view.lineFocus", &json!({"value": 2})),
+            Err(CmdError::Params(_))
+        ),
+        "two lines is no choice"
+    );
+    assert_eq!(s.view.line_focus, 3, "a refused value changes nothing");
+    run(&mut s, "view.immersiveReader", json!({"value": false}));
+    assert_eq!(line_focus_band(&s), None, "outside the Reader, no band");
+}
+
+#[test]
+fn a_band_that_would_start_above_the_page_starts_at_its_top_and_keeps_its_height() {
+    let mut s = reader_at(0);
+    let c = caret(&s);
+    assert!(
+        c.top < 2.0 * c.height,
+        "the first line is within two lines of the top: {c:?}"
+    );
+    let band = focus(&mut s, 5).expect("a band of five lines");
+    assert!(
+        near(band.top, (c.top - 2.0 * c.height).max(0.0)) && near(band.top, 0.0),
+        "starts at the top: {band:?}"
+    );
+    assert!(
+        near(band.bottom, 5.0 * c.height),
+        "five lines high: {band:?}"
+    );
+}
+
+#[test]
+fn line_focus_dims_the_page_above_and_below_the_band_and_every_other_page_whole() {
+    let rect = |d: &crate::render::Draw| match d {
+        crate::render::Draw::Fill {
+            rect,
+            alpha,
+            text_bg,
+            ..
+        } => {
+            assert!(
+                near(*alpha, 0.5) && *text_bg,
+                "half black, painted toward black under Inverse"
+            );
+            (rect.x, rect.y, rect.w, rect.h)
+        }
+        other => panic!("a fill, not {other:?}"),
+    };
+    let band = FocusBand {
+        page: 0,
+        top: 10.0,
+        bottom: 30.0,
+    };
+    let rects: Vec<(f32, f32, f32, f32)> = focus_dims(&band, 0, 100.0, 200.0)
+        .iter()
+        .map(rect)
+        .collect();
+    assert_eq!(
+        rects,
+        [(0.0, 0.0, 100.0, 10.0), (0.0, 30.0, 100.0, 170.0)],
+        "above and below the band"
+    );
+    let other: Vec<(f32, f32, f32, f32)> = focus_dims(&band, 1, 100.0, 200.0)
+        .iter()
+        .map(rect)
+        .collect();
+    assert_eq!(
+        other,
+        [(0.0, 0.0, 100.0, 200.0)],
+        "another page is dimmed whole"
+    );
+    let top = FocusBand {
+        page: 0,
+        top: 0.0,
+        bottom: 30.0,
+    };
+    let below: Vec<(f32, f32, f32, f32)> =
+        focus_dims(&top, 0, 100.0, 200.0).iter().map(rect).collect();
+    assert_eq!(
+        below,
+        [(0.0, 30.0, 100.0, 170.0)],
+        "nothing above a band at the top"
+    );
 }

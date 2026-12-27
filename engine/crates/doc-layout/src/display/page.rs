@@ -1,13 +1,13 @@
 use super::glyphs::{Authors, upright_east_asian};
 use super::lines::{LineRender, lines};
 use super::objects::{faded, graphic_draws, object_draws, picture_in, shape_draws, spun};
-use super::options::{DisplayOptions, Hidden, MarkupOptions};
+use super::options::{CellColor, DisplayOptions, Hidden, MarkupOptions};
 use super::paint::Stroke;
 use super::{
     BezPath, Border, BorderStyle, ChangeBar, Document, Draw, HashMap, InlineObject, LineEnd, Page,
     Placed, Rect, Rgb, Spin, StoryRef, TextDirection, Underline,
 };
-use crate::BlockIds;
+use crate::{BlockIds, CellMarkKind};
 
 /// Colour of moved text (both ends of a tracked move).
 pub const MOVE_COLOR: Rgb = Rgb(0x1a, 0x7f, 0x37);
@@ -825,6 +825,35 @@ fn shape_item(
     spun(spin, rect, items, out)
 }
 
+/// The fill of a tracked cell change: its colour in Track Changes Options while the markup shows insertions and deletions and
+/// the change's reviewer. By author takes the author's colour at a quarter strength. A split has no change of its own in a
+/// document, so the split colour draws nothing.
+fn cell_mark_color(
+    doc: &Document,
+    opts: &DisplayOptions,
+    authors: &Authors,
+    kind: CellMarkKind,
+    rev: u32,
+) -> Option<Rgb> {
+    let m = &opts.revisions;
+    if !(opts.markup && m.insertions_deletions && m.shows(doc, rev)) {
+        return None;
+    }
+    let pick = match kind {
+        CellMarkKind::Inserted => m.inserted_cell_color,
+        CellMarkKind::Deleted => m.deleted_cell_color,
+        CellMarkKind::Merged => m.merged_cell_color,
+    };
+    match pick {
+        CellColor::ByAuthor => {
+            let c = authors.color(rev);
+            let quarter = |v: u8| 255 - (255 - v) / 4;
+            Some(Rgb(quarter(c.0), quarter(c.1), quarter(c.2)))
+        }
+        named => named.rgb(),
+    }
+}
+
 /// [`item`] drawn inside the turn `outer` (the page's own, and a turned Drawing Canvas's for its
 /// members): a shape's effects follow all the turns it is drawn inside.
 fn item_in(
@@ -843,6 +872,16 @@ fn item_in(
             alpha,
             text_bg: false,
         }),
+        Placed::CellMark { rect, kind, rev } => {
+            if let Some(color) = cell_mark_color(doc, opts, authors, *kind, *rev) {
+                out.push(Draw::Fill {
+                    rect: *rect,
+                    color,
+                    alpha,
+                    text_bg: false,
+                });
+            }
+        }
         Placed::Rule {
             x0,
             y0,

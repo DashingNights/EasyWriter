@@ -122,12 +122,12 @@ export const DOC_SETTINGS = {
 
 /** The TipTap JSON of a new, empty Document for `settings`: its paper, and settings.word.newDocument when set (Set As Default in
  * the style, design and Page Setup dialogs, plan.md §1.12): styles merged over the built-ins (a saved style replaces the built-in
- * of its id), a theme replacing THEME, and a page setup patching the section and the mirror margin and gutter settings. The run
+ * of its id), a theme replacing THEME, and a page setup patching the section and the Multiple pages and gutter settings. The run
  * defaults take the first proofing language. */
 export function newDocumentJson(settings) {
   const nd = settings?.word?.newDocument ?? {};
   const page = nd.pageSetup ?? {};
-  const { margin, mirrorMargins, gutterAtTop, ...size } = page;
+  const { margin, mirrorMargins, gutterAtTop, printTwoOnOne, bookFold, ...size } = page;
   const sect = { ...defaultSect(settings?.paper), ...size };
   if (margin) sect.margin = { ...sect.margin, ...margin };
   const lang = { val: settings?.word?.proofing?.languages?.[0] ?? 'en-US', eastAsia: 'zh-CN', bidi: 'ar-SA' };
@@ -139,7 +139,8 @@ export function newDocumentJson(settings) {
       styles: structuredClone({ defaults, list: { ...BUILTIN_STYLES, ...nd.styles?.list } }),
       numbering: structuredClone(DEFAULT_NUMBERING),
       theme: structuredClone(nd.theme ?? THEME),
-      settings: { ...structuredClone(DOC_SETTINGS), ...(mirrorMargins != null && { mirrorMargins }), ...(gutterAtTop != null && { gutterAtTop }) },
+      settings: { ...structuredClone(DOC_SETTINGS), ...(mirrorMargins != null && { mirrorMargins }), ...(gutterAtTop != null && { gutterAtTop }),
+        ...(printTwoOnOne != null && { printTwoOnOne }), ...(bookFold && { bookFold }) },
       props: null, vars: null, comments: null, people: null, background: null, merge: null,
     },
     content: [{ type: 'paragraph' }],

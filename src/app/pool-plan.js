@@ -24,7 +24,7 @@ import { PRIORITIES } from './components/plan/Card.jsx';
 import { can } from './gates.mjs';
 import {
   askName, canRedoPlan, canUndoPlan, copyPlan, deleteColumn, deletePlan, deleteTickets, dispatch, editColumns, editTicket, exportPlan,
-  importPlan, insertPlanChart, moveCards, newTicket, openPlan, planById, planList, redoPlan, renamePlan, setPlanTab, undoPlan, usePlans,
+  importPlan, insertPlanChart, moveCards, newTicket, openPlan, planById, planLabel, planList, redoPlan, renamePlan, setPlanTab, undoPlan, usePlans,
 } from './plans.js';
 import { getState, setState, useStore } from './store.js';
 import { closeWorkspace } from './views.js';
@@ -303,6 +303,9 @@ add('plan.baseline.clear', { run: () => dispatch('plan.baseline.clear', { planId
 add('plan.autoSchedule', {
   run: () => dispatch('plan.update', { planId: planId(), patch: { autoSchedule: !thePlan().autoSchedule } }).ok, active: () => !!thePlan()?.autoSchedule,
 }, { label: 'Auto-schedule', icon: CalendarDays, toggle: true, keywords: ['auto schedule', 'schedule', 'dependencies', 'conflicts'] });
+add('plan.showSelf', {
+  run: () => dispatch('plan.update', { planId: planId(), patch: { showSelf: !thePlan().showSelf } }).ok, active: () => !!thePlan()?.showSelf,
+}, { label: 'Show this plan as a card', icon: SquareKanban, toggle: true, keywords: ['show plan', 'own card', 'plan card', 'this plan', 'include plan', 'board'] });
 add('plan.rename', { run: () => renamePlan(planId()) }, { label: 'Rename plan...', icon: FileText, headless: false, keywords: ['rename', 'title', 'plan name'] });
 add('plan.insertChart', {
   // A saved view's id inserts that view; without one, this tab as shown.
@@ -397,7 +400,7 @@ export const FIELD_NAMES = {
  * changes nothing. */
 export function PlanPick({ value, onChange, ...props }) {
   usePlans();
-  const options = planList().map((p) => ({ id: p.id, label: p.title || p.threadUrl }));
+  const options = planList().map((p) => ({ id: p.id, label: planLabel(p) }));
   return h(FontPick, {
     'aria-label': 'Plan', placeholder: 'Plan not found', className: 'w-44', ...props, value: options.some((o) => o.id === value) ? value : null, options,
     onChange: (id) => options.some((o) => o.id === id) && onChange(id),

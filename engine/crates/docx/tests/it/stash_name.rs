@@ -8,8 +8,9 @@ use ew_doc::para::ObjectBox;
 use ew_doc::props::CharProps;
 use ew_doc::{Document, Paragraph, para_block};
 
-const NEW: &str = "docProps/super.json";
-const OLD: &str = "docProps/easywriter.json";
+// EasyWriter has the two the other way round (stash.rs).
+const NEW: &str = "docProps/easywriter.json";
+const OLD: &str = "docProps/super.json";
 const DATA: &str = "{\"v\":1}";
 
 /// A 1 by 1 PNG.

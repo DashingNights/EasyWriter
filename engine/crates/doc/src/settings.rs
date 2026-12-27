@@ -1,4 +1,5 @@
 use super::{Deserialize, Rgb, Serialize, math, section, styles};
+use crate::props::{ColorMap, ThemeFaces, ThemeScope};
 
 /// A bibliography source.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
@@ -69,6 +70,32 @@ pub struct Settings {
     pub default_tab: f32,
     pub even_odd_headers: bool,
     pub mirror_margins: bool,
+    /// 2 pages per sheet (`w:printTwoOnOne`): each sheet holds two of the section's pages.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub two_on_one: bool,
+    /// Book fold (`w:bookFoldPrinting`): the pages print as a booklet folded down the middle of each sheet.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub book_fold: bool,
+    /// Sheets per booklet (`w:bookFoldPrintingSheets`): the pages a booklet holds, 0 for all of them.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub book_fold_sheets: u32,
+    /// Gutter position Top (`w:gutterAtTop`), which only Normal reads ([`Settings::gutter_down`]).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub gutter_at_top: bool,
+    /// Hide spelling errors in this document (`w:hideSpellingErrors`): the layout draws no spelling squiggles in this document;
+    /// a spelling check still finds the errors.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hide_spelling_errors: bool,
+    /// Hide grammar errors in this document (`w:hideGrammaticalErrors`): the layout draws no grammar squiggles in this document;
+    /// a grammar check still finds the errors.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hide_grammatical_errors: bool,
+    /// Style Pane Options' filter (`w:stylePaneFormatFilter`): Word's 16-bit set of what the Styles pane lists.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style_pane_filter: Option<u16>,
+    /// Style Pane Options' sort (`w:stylePaneSortMethod`'s `w:val`, as the file wrote it).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style_pane_sort: Option<String>,
     pub auto_hyphenation: bool,
     /// Hyphenation zone (`w:hyphenationZone`), points: a line is hyphenated only when breaking
     /// it at a word boundary would leave more than this empty at its end.
@@ -91,6 +118,18 @@ pub struct Settings {
     /// Theme colours: dk1 lt1 dk2 lt2 accent1..6 hlink folHlink.
     pub theme_colors: Vec<Rgb>,
     pub theme_name: String,
+    /// The theme colour each of bg1, tx1, bg2, tx2, the accents and the links stands for (`w:clrSchemeMapping`).
+    #[serde(skip_serializing_if = "ColorMap::is_default")]
+    pub color_map: ColorMap,
+    /// The theme fonts' East Asian and complex script faces; empty for none.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub major_ea: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub major_cs: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub minor_ea: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub minor_cs: String,
     pub footnote_format: section::NumFormat,
     pub endnote_format: section::NumFormat,
     /// The document's footnote and endnote placement, start and restart (`w:footnotePr` /
@@ -275,7 +314,82 @@ impl SizeLadder {
     }
 }
 
+fn is_zero(v: &u32) -> bool {
+    *v == 0
+}
+
+/// Page Setup's Multiple pages: one value over the settings [`Settings::mirror_margins`], [`Settings::two_on_one`] and
+/// [`Settings::book_fold`]. Commands name it `normal`, `mirror`, `twoOnOne` or `bookFold`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MultiplePages {
+    Normal,
+    Mirror,
+    TwoOnOne,
+    BookFold,
+}
+
 impl Settings {
+    /// The document's theme: its colours, colour map and font faces.
+    pub fn theme_scope(&self) -> ThemeScope<'_> {
+        ThemeScope {
+            colors: &self.theme_colors,
+            map: &self.color_map,
+            major: ThemeFaces {
+                latin: &self.major_font,
+                ea: &self.major_ea,
+                cs: &self.major_cs,
+            },
+            minor: ThemeFaces {
+                latin: &self.minor_font,
+                ea: &self.minor_ea,
+                cs: &self.minor_cs,
+            },
+        }
+    }
+    /// The longest Styles pane sort value kept ([`Settings::style_pane_sort`]), in characters; Word writes four digits.
+    pub const MAX_STYLE_PANE_SORT: usize = 16;
+
+    /// The Multiple pages in force: of several flags on, Mirror margins, then 2 pages per sheet, then Book fold, as Word
+    /// reads them.
+    pub fn multiple_pages(&self) -> MultiplePages {
+        if self.mirror_margins {
+            MultiplePages::Mirror
+        } else if self.two_on_one {
+            MultiplePages::TwoOnOne
+        } else if self.book_fold {
+            MultiplePages::BookFold
+        } else {
+            MultiplePages::Normal
+        }
+    }
+
+    /// Sets the one flag `pages` names and clears the other two; Sheets per booklet and the gutter position stay.
+    pub fn set_multiple_pages(&mut self, pages: MultiplePages) {
+        self.mirror_margins = pages == MultiplePages::Mirror;
+        self.two_on_one = pages == MultiplePages::TwoOnOne;
+        self.book_fold = pages == MultiplePages::BookFold;
+    }
+
+    /// Whether each sheet holds two pages (2 pages per sheet or Book fold), whose margins swap between the two.
+    pub fn two_up(&self) -> bool {
+        matches!(
+            self.multiple_pages(),
+            MultiplePages::TwoOnOne | MultiplePages::BookFold
+        )
+    }
+
+    /// Whether a section's gutter counts in its height (true) or its width: `landscape` is the section's orientation and
+    /// `first_landscape` the first section's. Under Normal the gutter is at the top when [`Settings::gutter_at_top`] is on
+    /// and the section turns as the first one does; under two-up a portrait sheet's pages meet top to bottom.
+    pub fn gutter_down(&self, landscape: bool, first_landscape: bool) -> bool {
+        match self.multiple_pages() {
+            MultiplePages::Normal => self.gutter_at_top && landscape == first_landscape,
+            MultiplePages::Mirror => false,
+            MultiplePages::TwoOnOne | MultiplePages::BookFold => !landscape,
+        }
+    }
+
     /// The place of paragraph style `style` in [`Settings::level_styles`]: the outline level a paragraph of that style is at.
     /// None for no style or one that is not a level style, and always in a document that lists none.
     pub fn level_of(&self, style: Option<&str>) -> Option<usize> {
@@ -509,6 +623,14 @@ impl Default for Settings {
             default_tab: 36.0,
             even_odd_headers: false,
             mirror_margins: false,
+            two_on_one: false,
+            book_fold: false,
+            book_fold_sheets: 0,
+            gutter_at_top: false,
+            hide_spelling_errors: false,
+            hide_grammatical_errors: false,
+            style_pane_filter: None,
+            style_pane_sort: None,
             auto_hyphenation: false,
             hyphenation_zone: DEFAULT_HYPHENATION_ZONE,
             hyphenate_caps: true,
@@ -521,6 +643,11 @@ impl Default for Settings {
             minor_font: styles::BODY_FONT.into(),
             theme_colors: THEME_COLORS.to_vec(),
             theme_name: "Craft".into(),
+            color_map: ColorMap::DEFAULT,
+            major_ea: String::new(),
+            major_cs: String::new(),
+            minor_ea: String::new(),
+            minor_cs: String::new(),
             footnote_format: section::NumFormat::Decimal,
             endnote_format: section::NumFormat::LowerRoman,
             footnote_pr: section::NoteProps::default(),

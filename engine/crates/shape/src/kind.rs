@@ -1,10 +1,10 @@
 //! The painter's native kinds: the figure each is drawn as, how far it passes its rectangle, which geometries are drawn
 //! as one, and the table between the presets and the generators that are the same figure.
 
-use kurbo::{Affine, BezPath, Rect};
 use ew_doc::connector::MAX_CORNER;
 use ew_doc::para::ShapeKind;
 use ew_doc::shape::{self, Corners, Geometry, Preset, PresetName, Shape, Sweep};
+use kurbo::{Affine, BezPath, Rect};
 
 use crate::outline::preset_parts;
 

@@ -3,16 +3,19 @@
 //! rule (`Kind::of_plot`), the caches and literals as the file has them, both states of each axis's number format, and what a
 //! Super chart leaves out, each by the spec's name.
 
+use std::collections::{BTreeSet, HashSet};
+
 use ew_doc::chart::{
-    Axes, Axis, Blanks, Chart, Grid, Gridlines, Kind, Labels, Legend, MAX_CELLS, MAX_POINTS,
-    MAX_SERIES, PlotWords, Series,
+    Axes, Axis, Blanks, Chart, FileSpec, Grid, Gridlines, Kind, Labels, Legend, MAX_CELLS,
+    MAX_POINTS, MAX_SERIES, MAX_TEXT, PlotWords, SUPER_EXT_URI, Series,
 };
 use ew_doc::graphic::Embedded;
 use ew_doc::{Document, numfmt};
 
 use super::model as word;
 use super::parse::{
-    axis, axis_elements, labels, legend_pos, read_series, show_values, title_of, truthy,
+    axis, axis_elements, labels, legend_pos, level_labels, read_series, show_values, title_of,
+    truthy,
 };
 use crate::package::{EMBEDDED_PARTS, EmbeddedManifest, Rel, rel_is, rt};
 use crate::units::int;
@@ -40,7 +43,9 @@ pub enum Stays {
     Kind,
     /// Plots of two kinds.
     Combo,
-    /// No number in any series.
+    /// Its series are drawn against two value axes, and a Super chart has one.
+    SecondAxis,
+    /// No number in any series, and no extension of Super's that says there never was one.
     NoNumbers,
     /// Its chart part is missing or cannot be read.
     NoPart,
@@ -48,10 +53,10 @@ pub enum Stays {
     TooBig,
 }
 
-/// The relationship type of an Office 2016 chart's part (`cx:chartSpace`).
-const CHART_EX: &str = "http://schemas.microsoft.com/office/2014/relationships/chartEx";
 /// 1 January 1904, the 1904 date system's serial 0, in the 1900 system: a Super chart has no date system of its own.
 const DAYS_1904: f64 = 1462.0;
+/// Longest text of Super's extension that is parsed, bytes. A chart's own texts and colours stay far under it.
+const MAX_SPEC: usize = 65_536;
 /// What a Super chart leaves out of a Word chart's series, by element.
 const SERIES_LEFT_OUT: [(&str, &str); 2] =
     [("c:trendline", "trendline"), ("c:errBars", "error bars")];
@@ -78,11 +83,17 @@ pub fn word_chart(doc: &Document, source: &Embedded) -> WordChart {
     };
     if let Some(chart) = part(rt::CHART) {
         return match parsed(&chart.target) {
-            Some(space) => convert(&space, part_rels(doc, &chart.target).as_deref()),
+            Some(space) => chart_of_part(&space, part_rels(doc, &chart.target).as_deref()),
             None => stays("", Stays::NoPart),
         };
     }
-    match part(CHART_EX).and_then(|r| parsed(&r.target)) {
+    let space = part(rt::CHART_EX).and_then(|r| parsed(&r.target));
+    chart_ex_stays(space.as_ref())
+}
+
+/// Why an Office 2016 chart (`cx:chartSpace`) stays as the file had it: its kind is its layout's name, or the part is missing.
+pub fn chart_ex_stays(space: Option<&El>) -> WordChart {
+    match space {
         Some(space) => {
             let layout = space
                 .find("cx:series")
@@ -134,13 +145,17 @@ impl<'a> Plot<'a> {
             bar_dir: val("c:barDir"),
             grouping: val("c:grouping"),
             style: val("c:scatterStyle").or_else(|| val("c:radarStyle")),
-            markers_hidden: !sers.is_empty()
-                && sers.iter().all(|s| {
+            markers_hidden: if sers.is_empty() {
+                !el.child("c:marker")
+                    .is_some_and(|m| m.attr("val").is_none_or(truthy))
+            } else {
+                sers.iter().all(|s| {
                     s.child("c:marker")
                         .and_then(|m| m.child("c:symbol"))
                         .and_then(|y| y.attr("val"))
                         == Some("none")
-                }),
+                })
+            },
             lines: sers.iter().any(|s| draws_line(s)),
         });
         Plot {
@@ -168,9 +183,9 @@ fn draws_line(ser: &El) -> bool {
             .is_some_and(|v| v == "1" || v == "true")
 }
 
-/// The chart a parsed `c:chartSpace` holds, or why it stays a Word chart. `rels` are the part's own relationships, when the
-/// document holds them.
-fn convert(space: &El, rels: Option<&[Rel]>) -> WordChart {
+/// The chart a parsed `c:chartSpace` holds, or why it stays a chart kept as the file wrote it, in any Office file. `rels` are
+/// the part's own relationships, when the holder keeps them.
+pub fn chart_of_part(space: &El, rels: Option<&[Rel]>) -> WordChart {
     let Some((chart_el, area)) = space
         .child("c:chart")
         .and_then(|c| Some((c, c.child("c:plotArea")?)))
@@ -186,6 +201,9 @@ fn convert(space: &El, rels: Option<&[Rel]>) -> WordChart {
         Ok(found) => found,
         Err((kind, why)) => return WordChart::Stays { kind, why },
     };
+    if on_two_value_axes(area, &plots, kind) {
+        return stays(name, Stays::SecondAxis);
+    }
     if too_big(&plots) {
         return stays(name, Stays::TooBig);
     }
@@ -194,15 +212,20 @@ fn convert(space: &El, rels: Option<&[Rel]>) -> WordChart {
         .child("c:date1904")
         .is_some_and(|d| d.attr("val").is_none_or(truthy));
     let (sers, words, shown) = ordered_series(&plots, scatter);
-    if words.iter().all(|s| s.values.iter().all(Option::is_none)) {
+    let spec = super_spec(space, kind, sers.len());
+    if spec.is_none() && words.iter().all(|s| s.values.iter().all(Option::is_none)) {
         return stays(name, Stays::NoNumbers);
     }
-    let categories = if scatter {
-        Vec::new()
+    let (categories, groups) = if scatter {
+        (Vec::new(), Vec::new())
     } else {
         sers.iter()
             .find_map(|s| s.child("c:cat"))
-            .map(|c| labels(Some(c), MAX_POINTS, date1904))
+            .map(|c| {
+                level_labels(c, MAX_POINTS, MAX_TEXT).unwrap_or_else(|| {
+                    (labels(Some(c), MAX_POINTS, date1904, MAX_TEXT), Vec::new())
+                })
+            })
             .unwrap_or_default()
     };
     let first = words.first();
@@ -219,8 +242,8 @@ fn convert(space: &El, rels: Option<&[Rel]>) -> WordChart {
             .as_deref()
             .or(category.source_format.as_deref())
             .is_some_and(numfmt::is_date_code);
-    let title = title_of(chart_el, &words);
-    let chart = Chart {
+    let title = title_of(chart_el, &words, MAX_TEXT);
+    let mut chart = Chart {
         kind,
         series: words
             .into_iter()
@@ -242,10 +265,26 @@ fn convert(space: &El, rels: Option<&[Rel]>) -> WordChart {
         blanks: Blanks::of_xml(chart_el.child("c:dispBlanksAs").and_then(|d| d.attr("val"))),
         ..Chart::default()
     };
+    let mut x_text_left_out = false;
+    if scatter {
+        match with_x_labels(&chart, &sers) {
+            Some(labelled) => chart = labelled,
+            None => x_text_left_out = sers.iter().any(|s| holds_x_text(s)),
+        }
+    }
+    match spec {
+        Some(spec) => take_spec(&mut chart, spec),
+        None => {
+            if !kind.has_axes() {
+                chart.gridlines = Gridlines::default();
+            }
+            colour_by_index(&mut chart.series, &sers);
+        }
+    }
     if !chart.fits_table() {
         return stays(name, Stays::TooBig);
     }
-    let left_out = left_out(space, area, &plots, &sers, &chart, rels);
+    let left_out = left_out(space, area, &plots, &sers, x_text_left_out, rels, &groups);
     WordChart::Converts { chart, left_out }
 }
 
@@ -266,6 +305,131 @@ fn kind_of<'a>(plots: &[Plot<'a>]) -> Result<(Kind, &'a str), (String, Stays)> {
         Some(kind) => Ok((kind, first.name)),
         None => Err((first.name.to_string(), Stays::Kind)),
     }
+}
+
+/// Whether the series are drawn against two value axes: plots that name different axes, or a second value axis beside the
+/// category axis of a chart that is not a scatter.
+fn on_two_value_axes(area: &El, plots: &[Plot<'_>], kind: Kind) -> bool {
+    let axes = |p: &Plot<'_>| -> BTreeSet<String> {
+        p.el.children("c:axId")
+            .filter_map(|id| id.attr("val"))
+            .map(str::to_string)
+            .collect()
+    };
+    let mut named = plots.iter().map(axes);
+    let first = named.next();
+    named.any(|ids| Some(ids) != first)
+        || (kind != Kind::Scatter && area.children("c:valAx").count() > 1)
+}
+
+/// What Super's extension in the part says, when it fits: it is of the chart's kind and has a colour for each of its `series`
+/// series. Office keeps the extension while it changes the chart, so one that no longer fits says nothing.
+fn super_spec(space: &El, kind: Kind, series: usize) -> Option<FileSpec> {
+    let text = space
+        .child("c:extLst")?
+        .children("c:ext")
+        .find(|e| e.attr("uri") == Some(SUPER_EXT_URI))?
+        .els()
+        .find(|e| e.local() == "spec")?
+        .text();
+    if text.len() > MAX_SPEC {
+        return None;
+    }
+    let spec: FileSpec = serde_json::from_str(&text).ok()?;
+    (spec.chart.kind == kind && spec.colors.len() == series).then_some(spec)
+}
+
+/// Gives `chart` what its part cannot hold from Super's extension: the palette, the extras, the description, the series'
+/// colours by place, and for a kind without axes the axes' settings and the gridlines. The rest is the part's, which Office may
+/// have changed.
+fn take_spec(chart: &mut Chart, spec: FileSpec) {
+    let FileSpec {
+        chart: said,
+        colors,
+    } = spec;
+    chart.palette = said.palette;
+    chart.extras = said.extras;
+    chart.description = said.description;
+    for (s, color) in chart.series.iter_mut().zip(colors) {
+        s.color = color;
+    }
+    if !chart.kind.has_axes() {
+        chart.gridlines = said.gridlines;
+        let Axes { category, value } = said.axes;
+        for (axis, said) in [
+            (&mut chart.axes.category, category),
+            (&mut chart.axes.value, value),
+        ] {
+            let source_format = axis.source_format.take();
+            *axis = Axis {
+                source_format,
+                ..said
+            };
+        }
+    }
+}
+
+/// Gives each series the colour of its `c:idx`, which Office keeps when it moves one, when every series has its own and one is
+/// not its place.
+fn colour_by_index(series: &mut [Series], sers: &[&El]) {
+    let index = |s: &&El| {
+        let val = s.child("c:idx")?.attr("val").and_then(int)?;
+        usize::try_from(val).ok()
+    };
+    let Some(indices) = sers.iter().map(index).collect::<Option<Vec<usize>>>() else {
+        return;
+    };
+    let distinct: HashSet<usize> = indices.iter().copied().collect();
+    if distinct.len() == indices.len() && indices.iter().enumerate().any(|(i, n)| i != *n) {
+        for (s, n) in series.iter_mut().zip(indices) {
+            s.color = Some(n);
+        }
+    }
+}
+
+/// `chart`, a scatter, with its series' X labels as the categories and its points at 1, 2, 3, when every series has the same
+/// labels. None when they differ, or when the model reads the labels as numbers, which would move the points.
+fn with_x_labels(chart: &Chart, sers: &[&El]) -> Option<Chart> {
+    let (first, rest) = sers.split_first()?;
+    let categories = x_labels(first)?;
+    if rest
+        .iter()
+        .any(|s| x_labels(s).as_ref() != Some(&categories))
+    {
+        return None;
+    }
+    let mut labelled = Chart {
+        categories,
+        ..chart.clone()
+    };
+    for s in &mut labelled.series {
+        s.x_values = None;
+    }
+    let mut table = labelled.clone();
+    table.sanitize();
+    table
+        .series
+        .first()
+        .is_some_and(|s| s.x_values.is_none())
+        .then_some(labelled)
+}
+
+/// The labels of a scatter series' `c:xVal` when it holds text (a string cache or literal). None for numbers, for a reference
+/// with no cache and for levels.
+fn x_labels(ser: &El) -> Option<Vec<String>> {
+    let x = ser.child("c:xVal")?;
+    x.find("c:strCache").or_else(|| x.find("c:strLit"))?;
+    // The date system matters to a number with a date code alone.
+    Some(labels(Some(x), MAX_POINTS, false, MAX_TEXT))
+}
+
+/// Whether a scatter series' `c:xVal` holds text of any form, levels too.
+fn holds_x_text(ser: &El) -> bool {
+    ser.child("c:xVal").is_some_and(|x| {
+        ["c:strCache", "c:strLit", "c:multiLvlStrCache"]
+            .into_iter()
+            .any(|n| x.find(n).is_some())
+    })
 }
 
 /// Whether the part holds more than a Super chart's table can (255 series, 4,000 points a series, 100,000 values), counted from
@@ -314,12 +478,17 @@ fn points_of(el: &El) -> usize {
 
 /// Every plot's series joined in `c:order` (one with none after the rest, in file order): their elements, the series as the
 /// reader reads them (the caches and literals as the file has them, before its percent step), and whether any shows its values
-/// as labels (its own `c:dLbls`, else its plot's).
+/// as labels (its own `c:dLbls`, else its plot's, which also speaks for a plot with no series).
 fn ordered_series<'a>(plots: &[Plot<'a>], scatter: bool) -> (Vec<&'a El>, Vec<word::Series>, bool) {
     let mut read: Vec<(i64, &El, word::Series, bool)> = Vec::new();
+    let mut empty_shown = false;
     for p in plots {
         let shown = show_values(p.el.child("c:dLbls"));
-        for (el, s) in p.el.children("c:ser").zip(read_series(p.el, scatter, &[])) {
+        empty_shown |= shown == Some(true) && p.el.child("c:ser").is_none();
+        for (el, s) in
+            p.el.children("c:ser")
+                .zip(read_series(p.el, scatter, &[], MAX_TEXT))
+        {
             let order = el
                 .child("c:order")
                 .and_then(|o| o.attr("val"))
@@ -330,7 +499,7 @@ fn ordered_series<'a>(plots: &[Plot<'a>], scatter: bool) -> (Vec<&'a El>, Vec<wo
         }
     }
     read.sort_by_key(|r| r.0);
-    let shown = read.iter().any(|r| r.3);
+    let shown = empty_shown || read.iter().any(|r| r.3);
     let (sers, words): (Vec<&El>, Vec<word::Series>) =
         read.into_iter().map(|(_, el, s, _)| (el, s)).unzip();
     (sers, words, shown)
@@ -416,25 +585,16 @@ fn left_out(
     area: &El,
     plots: &[Plot<'_>],
     sers: &[&El],
-    chart: &Chart,
+    x_text: bool,
     rels: Option<&[Rel]>,
+    groups: &[String],
 ) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     if plots.iter().any(Plot::three_d) {
         push_once(&mut out, "3-D look");
     }
-    // Plots of one kind: the second is on a secondary axis.
-    if plots.len() > 1 {
-        push_once(&mut out, "secondary axis");
-    }
-    let scatter = chart.kind == Kind::Scatter;
-    if scatter
-        && chart
-            .series
-            .windows(2)
-            .any(|w| w[0].x_values != w[1].x_values)
-    {
-        push_once(&mut out, "its own x values for each series");
+    if x_text {
+        push_once(&mut out, "text in the X column");
     }
     for (element, what) in SERIES_LEFT_OUT {
         if sers.iter().any(|s| s.child(element).is_some()) {
@@ -449,13 +609,26 @@ fn left_out(
     if area.child("c:dTable").is_some() {
         push_once(&mut out, "data table");
     }
-    if !scatter && area.children("c:valAx").count() > 1 {
-        push_once(&mut out, "secondary axis");
-    }
     if let Some(link) = link(space, rels) {
         push_once(&mut out, &link);
     }
+    if !groups.is_empty() {
+        push_once(&mut out, &category_groups(groups));
+    }
     out
+}
+
+/// Most outer category labels named in the "category groups" entry; the rest are counted.
+const GROUPS_NAMED: usize = 5;
+
+/// The left-out entry for a two-level category's outer level: "category groups (2025, 2026)", the first five named and the
+/// rest counted ("... 2024 and 3 more").
+fn category_groups(groups: &[String]) -> String {
+    let named = groups[..groups.len().min(GROUPS_NAMED)].join(", ");
+    match groups.len().saturating_sub(GROUPS_NAMED) {
+        0 => format!("category groups ({named})"),
+        more => format!("category groups ({named} and {more} more)"),
+    }
 }
 
 fn push_once(out: &mut Vec<String>, what: &str) {

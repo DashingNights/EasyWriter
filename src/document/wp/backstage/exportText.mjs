@@ -1,5 +1,5 @@
-// Save As builders (docs/plans/word/briefs/backstage.md Save As): Plain Text from the doc JSON, Web Page, Filtered around the
-// editor's HTML, and the title a save falls back to. Pure: Node tests load it.
+// Export's builders for the DOM editor (docs/plans/word/briefs/backstage.md Save As): Plain Text from the doc JSON and the Web Page
+// around the editor's HTML. Pure: Node tests load it.
 
 const TEXTBLOCKS = new Set(['paragraph', 'heading', 'codeBlock']);
 const deleted = (n) => n.marks?.some((m) => m.type === 'deletion');
@@ -26,9 +26,6 @@ const escape = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': 
 /** A Web Page, Filtered: `html` (the editor's HTML) in a plain HTML document titled `title`, with no app styles. */
 export const webPage = (title, html) =>
   `<!DOCTYPE html>\n<html>\n<head>\n<meta charset="utf-8">\n<title>${escape(title)}</title>\n</head>\n<body>\n${html}\n</body>\n</html>\n`;
-
-/** The title a save uses: the typed one trimmed, else the draft's own. */
-export const saveTitle = (typed, draftTitle) => String(typed ?? '').trim() || draftTitle || 'Untitled';
 
 /** `title` made safe as a file name. */
 export const fileName = (title, ext) => `${String(title).replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'Untitled'}.${ext}`;

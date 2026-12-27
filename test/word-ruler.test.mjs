@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  addStop, columnDrag, defaultTicks, indentMarkers, indentPatch, keyStep, moveStop, nextSelector, removeStop,
-  sectionColumnsDrag, SELECTOR, snap, ticks,
+  addStop, columnDrag, defaultTicks, indentMarkers, indentPatch, keyStep, moveStop, nextSelector, released, removeStop,
+  sectionColumnsDrag, SELECTOR, shownAt, snap, ticks,
 } from '../src/document/wp/ruler/ruler.mjs';
 
 // The rulers' pure parts (plan.md §3 ruler; brief ruler.md Acceptance).
@@ -104,4 +104,18 @@ test('section column drags: move the gap, an edge, and equal columns', () => {
   assert.deepEqual(sectionColumnsDrag(cols, 0, 'start', 10, false), [{ w: 210, space: 26 }, { w: 200, space: 0 }]);
   assert.deepEqual(sectionColumnsDrag(cols, 0, 'end', 10, false), [{ w: 200, space: 46 }, { w: 190, space: 0 }]);
   assert.deepEqual(sectionColumnsDrag(cols, 0, 'end', 10, true), [{ w: 195, space: 46 }, { w: 195, space: 46 }]);
+});
+
+test('letting go of a marker: a click writes nothing, a stop off the ruler is cleared even when dragged straight down', () => {
+  assert.equal(released({ start: 73.3, at: 73.3, off: false }), false);
+  assert.equal(released({ start: 73.3, at: 81, off: false }), true);
+  assert.equal(released({ start: 73.3, at: 73.3, off: true }), true);
+});
+
+test('Left Indent takes both triangles along while it drags, Hanging takes the box, First Line moves alone', () => {
+  const at = (kind) => ['firstLine', 'hanging', 'left', 'right'].map((m, i) => shownAt({ kind, start: 100, at: 110 }, m, 100 + i));
+  assert.deepEqual(at('left'), [110, 111, 110, 103]);
+  assert.deepEqual(at('hanging'), [100, 110, 110, 103]);
+  assert.deepEqual(at('firstLine'), [110, 101, 102, 103]);
+  assert.equal(shownAt(null, 'left', 5), 5);
 });

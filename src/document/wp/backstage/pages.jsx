@@ -1,24 +1,33 @@
-// The File backstage pages (docs/plans/word/briefs/backstage.md): Home, New, Open, Info, Save As and Export, mapped onto drafts
+// The File pages (docs/plans/word/briefs/backstage.md): Home, New, Open, Info, Save a Copy, Export and Settings, mapped onto drafts
 // (EasyWriter has drafts, not files). The shell (src/document/ribbon/Backstage.jsx) draws the navigation and the page title and
 // passes {close, go}; go(id) opens another page.
 import { useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { NativeSelect } from '@/components/ui/select';
+import { Switch } from '@/components/ui/switch';
 import { cn } from 'cn';
-import { File, FilePlus, FileText, Folder, MessageSquareText, Search, Shapes } from 'lucide-react';
-import { createDraft, draftGroups, duplicateDraft, openDraft, renameDraft, threadLabel, toast } from '../../../app/actions.js';
+import { Clock, Copy, File, FilePlus, FileText, Folder, FolderInput, Lock, MessageSquareText, Pencil, Search, Shapes } from 'lucide-react';
+import { createDraft, draftGroups, duplicateDraft, openDraft, renameDraft, threadLabel, toast, visibleDrafts } from '../../../app/actions.js';
+import { InlineInput } from '../../../app/components/InlineInput.jsx';
+import { MoveItems } from '../../../app/components/Sidebar.jsx';
+import { Help, IconButton, Tip } from '../../../app/components/Tip.jsx';
 import { getState, useStore } from '../../../app/store.js';
+import { cleanTitle, TITLE_LIMIT } from '../../../doc-utils.mjs';
 import { REASONS } from '../../../tooling/reasons.mjs';
 import { commandOf, panelOf, run, useWordCtx } from '../../../tooling/registry.js';
 import { newDocumentJson } from '../../defaults.mjs';
 import { openBackstage } from '../../ribbon/Backstage.jsx';
-import { fileName, plainText, saveTitle, webPage } from './exportText.mjs';
+import { fileName, plainText, webPage } from './exportText.mjs';
 import { CATEGORIES, describe, engineFindings, foundIn, inspect } from './inspect.mjs';
 import { byUpdated, filterDrafts, groupRecent } from './recent.mjs';
+import { COMPAT_LABEL, COMPAT_MODES, compatShown, DOCUMENT_SWITCHES, settingsOff } from './settings.mjs';
 import { TEMPLATES } from './templates.mjs';
 import { browseWordFile, saveDocx, saveEncryptedDocx } from '../../docx/files.js';
-import { EncryptCopyDialog } from './EncryptPasswordDialog.jsx';
+import { ENCRYPT_HELP, EncryptCopyDialog } from './EncryptPasswordDialog.jsx';
 import { openCanvasSession } from '../../../app/flows.js';
 import { base64 } from '../../../tooling/base64.mjs';
 import { areaOpens } from '../../../tooling/surface.js';
@@ -156,7 +165,7 @@ export function Open() {
   const sections = place === 'recent'
     ? groupRecent(filterDrafts(drafts, q, extra))
     : (() => {
-      const { groups, loose } = draftGroups();
+      const { groups, loose } = draftGroups(visibleDrafts());
       return [...groups.map((g) => ({ label: g.folder.name, drafts: g.drafts })), { label: 'Not in a folder', drafts: loose }]
         .map((s) => ({ ...s, drafts: filterDrafts(s.drafts, q, extra) })).filter((s) => s.drafts.length);
     })();
@@ -194,134 +203,140 @@ export function Open() {
   );
 }
 
-/** One Info section: a large button with its label, and the text beside it. `menu`: [{id, label, run, disabled, reason}]. */
-function InfoSection({ id, label, text, onClick, disabled, reason, menu, children }) {
-  const [open, setOpen] = useState(false);
-  const off = disabled || (!onClick && !menu);
+const plainError = (e) => String(e?.message ?? e ?? 'The document refused the change').replace(/^[^:]*: /, '');
+
+/** File > Info's heading: the draft's name with Rename, and under it one line with its place, Move and Duplicate. Rename turns the
+ * name into a box: Enter and a press outside keep, Escape cancels it and leaves File open. Duplicate opens the copy. */
+export function InfoHeader() {
+  const draft = useStore((s) => s.draft);
+  const settings = useStore((s) => s.settings);
+  const background = useStore((s) => !!s.draft && s.worker?.draftId === s.draft.id);
+  const [renaming, setRenaming] = useState(false);
+  const saved = !!draft?.id;
+  const why = saved ? null : 'Type something first, so the draft is saved.';
+  const off = (button) => (why ? <Tip title={why}>{button}</Tip> : button);
+  const rename = (text) => {
+    setRenaming(false);
+    if (text?.trim() && cleanTitle(text) !== draft.title) renameDraft(draft.id, text).catch((e) => toast(e.message, true));
+  };
+  const duplicate = async () => {
+    openBackstage(null);
+    try {
+      await openDraft((await duplicateDraft(draft.id)).draftId);
+    } catch (e) {
+      toast(e.message, true);
+    }
+  };
   return (
-    <section data-info={id} className="flex gap-4 border-b py-4">
-      <div className="relative w-28 shrink-0">
-        <button type="button" aria-disabled={off || undefined} title={off ? reason ?? REASONS.pending : undefined} aria-expanded={menu ? open : undefined}
-          onClick={() => !off && (menu ? setOpen(!open) : onClick())}
-          className="flex h-20 w-28 items-center justify-center rounded-md border p-2 text-center text-xs hover:bg-accent/60 aria-disabled:opacity-40">
-          {label}
-        </button>
-        {open && menu && (
-          <ul role="menu" className="absolute top-full left-0 z-10 mt-1 w-56 rounded-md border bg-popover p-1 text-sm shadow-lg">
-            {menu.map((m) => (
-              <li key={m.id} role="none">
-                <button type="button" role="menuitem" data-item={m.id} aria-disabled={m.disabled || undefined} title={m.disabled ? m.reason : undefined}
-                  onClick={() => !m.disabled && (setOpen(false), m.run())}
-                  className="w-full rounded-md px-2 py-1.5 text-left hover:bg-accent/60 aria-disabled:opacity-40">{m.label}</button>
-              </li>
-            ))}
-          </ul>
+    <div data-info-header="" className="flex min-w-0 flex-col gap-0.5">
+      <div className="flex h-[26px] min-w-0 items-center gap-1">
+        {renaming ? <InlineInput data-own-escape="" aria-label="Name" value={draft.title} maxLength={TITLE_LIMIT} className="w-96 text-sm" onDone={rename} /> : (
+          <>
+            <h2 className="truncate text-base leading-6 font-semibold">{(draft?.title || '').trim() || 'Untitled'}</h2>
+            <IconButton label="Rename" data-feature="file.info.rename" disabled={!saved} onClick={() => setRenaming(true)}><Pencil /></IconButton>
+          </>
         )}
       </div>
-      <div className="min-w-0 flex-1 text-sm">
-        <h3 className="mb-1 font-medium">{label === 'Check for Issues' ? 'Inspect Document' : label}</h3>
-        {text && <p className="text-muted-foreground">{text}</p>}
+      <div data-info-line="" className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+        <span className="shrink-0">Saved as you type.</span>
+        <span data-info-place="" className="flex min-w-0 items-center gap-1"><Folder className="size-3 shrink-0" /><span className="truncate">{(draft && placeOf(draft, settings)) || 'Not in a folder'}</span></span>
+        {off(
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="xs" data-feature="file.info.move" disabled={!saved}><FolderInput />Move</Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="max-h-[60vh] max-w-72 overflow-auto">
+              {saved && <MoveItems d={draft} folderId={settings.draftFolders?.[draft.id]} folders={settings.folders ?? []} threads={settings.threads ?? []} background={background} />}
+            </DropdownMenuContent>
+          </DropdownMenu>,
+        )}
+        {off(<Button variant="ghost" size="xs" data-feature="file.info.duplicate" disabled={!saved} onClick={duplicate}><Copy />Duplicate</Button>)}
+      </div>
+    </div>
+  );
+}
+
+/** One card of the Info page: an icon, the label and what it does, and the control at its right. */
+function InfoCard({ id, label, icon: Icon, text, control, children }) {
+  return (
+    <section data-info={id} className="flex items-center gap-3 rounded-md border p-3">
+      <Icon className="size-4 shrink-0 text-muted-foreground" />
+      <div className="min-w-0 flex-1">
+        <h3 className="text-sm font-medium">{label}</h3>
+        <p className="text-xs text-muted-foreground">{text}</p>
         {children}
       </div>
+      {control}
     </section>
   );
 }
 
-/** A section a protect or fields-info panel fills: the panel inline when registered, else a button running the command of
- * that id, else a disabled placeholder. */
-function PanelSection({ id, label, ctx, text }) {
-  const [open, setOpen] = useState(false);
-  const Panel = panelOf(id);
-  const cmd = commandOf(id);
-  if (Panel) {
-    return (
-      <InfoSection id={id} label={label} text={text} onClick={() => setOpen(!open)}>
-        {open && <div className="mt-2"><Panel ctx={ctx} cmd={cmd} close={() => setOpen(false)} /></div>}
-      </InfoSection>
-    );
-  }
-  return <InfoSection id={id} label={label} text={cmd?.desc?.(ctx) ?? text} onClick={cmd ? () => run(id) : null} />;
-}
+const ACCESSIBILITY = 'review.accessibility.checkAccessibility';
 
-/** File > Info: the draft's title and folder, then Protect Document, Inspect Document, Version History and Manage Document,
- * and Properties on the right. */
-export function Info() {
+/** File > Info: Protect Document, Check for Issues, Version History and Manage Document as cards, and Properties on the right. */
+export function Info({ close, go }) {
   const ctx = useWordCtx();
-  const draft = useStore((s) => s.draft);
-  const settings = useStore((s) => s.settings);
   const doc = ctx.ed?.state.doc;
   const dom = useMemo(() => (!ctx.engine && doc ? findings(doc.toJSON()) : null), [doc, ctx.engine]);
   // A canvas draft: the engine's findings (backstage/inspect.mjs engineFindings).
   const found = ctx.engine ? engineFindings(ctx.read('file.inspectFindings', {})?.found) : dom;
   const hits = found ? CATEGORIES.filter((c) => foundIn(found, c.id)).map((c) => describe(found, c.id)) : [];
   const Properties = panelOf('file.info.properties');
-  const accessibility = 'review.accessibility.checkAccessibility';
+  const Protect = panelOf('file.info.protectDocument');
+  const history = commandOf('file.info.versionHistory');
   return (
-    <div data-page="file.info" className="flex gap-10">
-      <div className="min-w-0 max-w-2xl flex-1">
-        <p className="text-xl font-light">{draft?.title || 'Untitled'}</p>
-        <p className="mb-4 text-sm text-muted-foreground">{draft ? placeOf(draft, settings) || 'Not in a folder' : ''}</p>
-        <PanelSection id="file.info.protectDocument" label="Protect Document" ctx={ctx} text="Choose what changes others can make to this document." />
-        <InfoSection id="file.info.inspectDocument" label="Check for Issues"
-          text={hits.length ? 'Before you share this document, note that it holds the following.' : 'Nothing hidden or personal was found in this document.'}
-          menu={[
-            { id: 'file.info.inspectDocument', label: 'Inspect Document', run: () => run('file.info.inspectDocument') },
-            { id: accessibility, label: 'Check Accessibility', run: () => run(accessibility), disabled: !commandOf(accessibility), reason: REASONS.pending },
-            { id: 'compatibility', label: 'Check Compatibility', run: () => {}, disabled: true, reason: REASONS.docx },
-          ]}>
-          {hits.length > 0 && <ul data-findings="" className="mt-1 list-disc pl-5 text-muted-foreground">{hits.map((h) => <li key={h}>{h}</li>)}</ul>}
-        </InfoSection>
-        <InfoSection id="file.info.versionHistory" label="Version History" text="See and restore earlier versions of this draft."
-          onClick={commandOf('file.info.versionHistory') ? () => run('file.info.versionHistory') : null} />
-        <InfoSection id="file.info.manageDocument" label="Manage Document" disabled reason="There is nothing to recover."
-          text="EasyWriter saves every change as you type, so there are no unsaved documents to recover." />
+    <div data-page="file.info" className="flex gap-6">
+      <div className="flex min-w-0 flex-1 flex-col gap-2">
+        <InfoCard id="file.info.protectDocument" label="Protect Document" icon={Lock}
+          text={commandOf('file.info.protectDocument')?.desc?.(ctx) ?? 'Choose what changes others can make to this document.'}
+          control={Protect && <Protect ctx={ctx} close={close} go={go} />} />
+        <InfoCard id="file.info.inspectDocument" label="Check for Issues" icon={Search}
+          text={hits.length ? 'Before you share this document, note that it holds the following.' : 'Find comments, tracked changes, hidden text and personal information before you share.'}
+          control={(
+            <DropdownMenu modal={false}>
+              <DropdownMenuTrigger asChild><Button variant="outline" size="xs">Inspect</Button></DropdownMenuTrigger>
+              <DropdownMenuContent align="start">
+                <DropdownMenuItem data-item="file.info.inspectDocument" onSelect={() => run('file.info.inspectDocument')}>Inspect Document</DropdownMenuItem>
+                <DropdownMenuItem data-item={ACCESSIBILITY} disabled={!commandOf(ACCESSIBILITY)} onSelect={() => { close(); run(ACCESSIBILITY); }}>Check Accessibility</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}>
+          {hits.length > 0 && <ul data-findings="" className="mt-1 list-disc pl-4 text-xs text-muted-foreground">{hits.map((h) => <li key={h}>{h}</li>)}</ul>}
+        </InfoCard>
+        <InfoCard id="file.info.versionHistory" label="Version History" icon={Clock} text="See and restore earlier versions of this draft."
+          control={<Button variant="outline" size="xs" data-feature="file.info.versionHistory" disabled={!history} onClick={() => run('file.info.versionHistory')}>Open</Button>} />
+        <InfoCard id="file.info.manageDocument" label="Manage Document" icon={Folder} text="EasyWriter saves every change as you type, so there is nothing to recover." />
       </div>
       <aside data-feature="file.info.properties" className="w-72 shrink-0 text-sm">
-        <h3 className="mb-2 font-medium">Properties</h3>
-        {Properties ? <Properties ctx={ctx} close={() => {}} /> : <p className="text-muted-foreground">{REASONS.pending}</p>}
+        <h3 className="mb-2 text-xs font-medium text-muted-foreground">Properties</h3>
+        {Properties ? <Properties ctx={ctx} /> : <p className="text-muted-foreground">{REASONS.engine}</p>}
       </aside>
     </div>
   );
 }
+Info.Header = InfoHeader;
 
-/** Save As formats: [value, label, reason when disabled in the DOM editor]. On a canvas draft none is disabled: the engine writes
- * each file format (ENGINE_FILES). */
-export const SAVE_FORMATS = [
-  ['draft', 'EasyWriter draft'],
-  ['pdf', 'PDF'],
-  ['html', 'Web Page, Filtered'],
-  ['txt', 'Plain Text'],
-  ['docx', 'Word Document (.docx)'],
-  ['odt', 'OpenDocument Text', REASONS.docx],
-  ['rtf', 'Rich Text Format', REASONS.docx],
-  ['md', 'Markdown', 'Markdown files are written from canvas drafts only.'],
+/** The file types File > Export writes besides PDF: [the type, its name, what it is for, why the DOM editor cannot write it]. Word's
+ * own type is on Save a Copy. */
+const EXPORT_TYPES = [
+  ['html', 'Web Page (*.htm)', 'The text and its formatting as one web page.'],
+  ['txt', 'Plain Text (*.txt)', 'The words alone.'],
+  ['odt', 'OpenDocument Text (*.odt)', 'For LibreOffice and other editors.', REASONS.docx],
+  ['rtf', 'Rich Text Format (*.rtf)', 'For older word processors.', REASONS.docx],
+  ['md', 'Markdown (*.md)', 'The words with Markdown for headings, lists and emphasis.', 'Markdown files are written from canvas drafts only.'],
 ];
 
 /** The files a canvas draft's engine writes (its save(kind), stage2b.md R10): format → [extensions, the Save dialog's filter name]. */
 const ENGINE_FILES = { html: [['htm', 'html'], 'Web Page'], txt: [['txt'], 'Plain Text'], docx: [['docx'], 'Word Document'],
   odt: [['odt'], 'OpenDocument Text'], rtf: [['rtf'], 'Rich Text Format'], md: [['md'], 'Markdown'] };
 
-/** Saves the open draft as `title` (empty: its own) in `folderId` in `format`. A draft copy opens unless `copy` (Save a Copy keeps
- * the original open); PDF goes to print's Create PDF; Web Page and Plain Text go to a file. */
-export async function saveAs({ title, folderId = null, format = 'draft', copy = false }) {
+/** Saves the open draft as a file of `format` (EXPORT_TYPES, 'docx' or 'pdf') through the system Save dialog. */
+export async function saveFileAs(format) {
   const { draft, editor } = getState();
   const canvas = areaOpens(getState());
-  if (!draft?.id || (!editor && !canvas)) return false;
-  const name = saveTitle(title, draft.title);
-  if (format === 'draft') {
-    let draftId;
-    try {
-      ({ draftId } = await duplicateDraft(draft.id, { folderId }));
-    } catch (e) {
-      return toast(e.message, true);
-    }
-    await renameDraft(draftId, name);
-    if (copy) toast(`Saved a copy named ${name}.`);
-    else await openDraft(draftId);
-    openBackstage(null);
-    return draftId;
-  }
+  if (!editor && !canvas) return false;
   if (format === 'pdf') return run('file.export.pdf');
+  const name = draft?.title || 'Untitled';
   if (canvas) {
     const session = openCanvasSession(); // its session, not the hidden DOM editor under it, holds the text
     if (!session) return toast('The draft is still opening in the canvas engine. Try again once it shows.', true);
@@ -343,97 +358,107 @@ export async function saveAs({ title, folderId = null, format = 'draft', copy = 
   return window.api.word.saveFile({ ...file, as: 'text' });
 }
 
-/** File > Save As: a Title box, a Folder pick and a Format pick, with Save and Save a Copy. */
+/** Saves an encrypted Word copy with `password` → why it was refused, or null. */
+async function saveEncrypted(password) {
+  const session = openCanvasSession();
+  if (!session) return 'The draft is still opening in the canvas engine.';
+  try {
+    await saveEncryptedDocx(getState().draft?.title || 'Untitled', session, password);
+    return null;
+  } catch (e) {
+    return plainError(e);
+  } finally {
+    session.release();
+  }
+}
+
+/** File > Save a Copy: the draft as a Word file on this computer, with a password when the box is ticked. */
 export function SaveAs() {
-  const draft = useStore((s) => s.draft);
-  const settings = useStore((s) => s.settings);
   const canvas = useStore(areaOpens);
-  const folders = draftGroups().groups.map((g) => g.folder);
-  const [title, setTitle] = useState(draft?.title ?? '');
-  const [folder, setFolder] = useState(settings.draftFolders?.[draft?.id] ?? '');
-  const [format, setFormat] = useState('draft');
-  const [encryptOpen, setEncryptOpen] = useState(false);
-  const pdfOff = format === 'pdf' && !commandOf('file.export.pdf');
-  const go = (copy) => saveAs({ title, folderId: folder || null, format, copy });
-  const encryptSave = async (password) => {
-    const session = openCanvasSession();
-    if (!session) return 'The draft is still opening in the canvas engine.';
-    try {
-      await saveEncryptedDocx(saveTitle(title, draft?.title), session, password);
-      openBackstage(null);
-      return null;
-    } catch (e) {
-      return e?.message || String(e);
-    } finally {
-      session.release();
-    }
-  };
+  const [encrypt, setEncrypt] = useState(() => canvas && !!getState().word?.encrypt);
+  const [asking, setAsking] = useState(false);
+  const box = <Checkbox checked={encrypt} disabled={!canvas} onCheckedChange={(v) => setEncrypt(v === true)} />;
   return (
-    <form data-page="file.saveAs" className="flex max-w-xl flex-col gap-3 text-sm" onSubmit={(e) => (e.preventDefault(), go(false))}>
-      <label className="flex flex-col gap-1">Title
-        <Input data-field="title" className="w-80" value={title} placeholder={draft?.title} onChange={(e) => setTitle(e.target.value)} />
-      </label>
-      <label className="flex flex-col gap-1">Folder
-        <NativeSelect data-field="folder" className="w-80" value={folder} options={[['', 'Not in a folder'], ...folders.map((f) => [f.id, f.name])]} onChange={(e) => setFolder(e.target.value)} />
-      </label>
-      <label className="flex flex-col gap-1">Format
-        <NativeSelect data-field="format" className="w-80" value={format} onChange={(e) => setFormat(e.target.value)}
-          options={SAVE_FORMATS.map(([v, label, why]) => {
-            const reason = canvas ? null : why;
-            return [v, label, { disabled: !!reason, title: reason }];
-          })} />
-      </label>
-      {pdfOff && <p className="text-muted-foreground">{REASONS.pending}</p>}
-      <div className="mt-2 flex gap-2">
-        <Button type="submit" size="sm" data-feature="file.saveAs.save" disabled={pdfOff} className="min-w-24">Save</Button>
-        <Button type="button" variant="outline" size="sm" data-feature="file.saveAs.saveAsCopy" disabled={pdfOff} onClick={() => go(true)} className="min-w-24">Save a Copy</Button>
-        {canvas && format === 'docx' && (
-          <Button type="button" variant="outline" size="sm" onClick={() => setEncryptOpen(true)}>Encrypt with password...</Button>
-        )}
+    <div data-page="file.saveAs" className="flex max-w-xl flex-col gap-3 text-sm">
+      <div className="flex items-center gap-1.5">
+        <label data-encrypt="" className="flex items-center gap-1.5">
+          {canvas ? box : <Tip title={REASONS.engine}>{box}</Tip>}Encrypt with password
+        </label>
+        <Help>{ENCRYPT_HELP}</Help>
       </div>
-      <EncryptCopyDialog open={encryptOpen} action="Save" onClose={() => setEncryptOpen(false)} onEncrypt={encryptSave} />
-    </form>
+      <div className="flex w-full flex-col items-start gap-2 rounded-md border p-3">
+        <span className="font-medium">Word Document (*.docx)</span>
+        <span className="text-muted-foreground">Saves a copy to this computer that Word can open and edit.</span>
+        <Button variant="outline" size="xs" data-feature="file.saveAs.save" onClick={() => (encrypt ? setAsking(true) : saveFileAs('docx'))}>Save</Button>
+      </div>
+      <EncryptCopyDialog open={asking} action="Save" onClose={() => setAsking(false)} onEncrypt={saveEncrypted} />
+    </div>
   );
 }
 
-/** File > Export: Create PDF/XPS Document through print, and Change File Type, which saves a Word file. */
+function ExportCard({ id, label, line, off, onClick }) {
+  const card = (
+    <button type="button" data-export={id} aria-disabled={!!off || undefined} onClick={() => !off && onClick()}
+      className="flex w-full flex-col items-start rounded-md border p-3 text-left text-sm hover:bg-accent/60 aria-disabled:opacity-50 aria-disabled:hover:bg-transparent">
+      <span className="font-medium">{label}</span>
+      <span className="text-muted-foreground">{line}</span>
+    </button>
+  );
+  return off ? <Tip title={off} wrap="w-full">{card}</Tip> : card;
+}
+
+/** File > Export: Create PDF Document, then Change File Type with the other files the draft can be written as. */
 export function Export() {
-  const draft = useStore((s) => s.draft);
   const canvas = useStore(areaOpens);
-  const [encryptOpen, setEncryptOpen] = useState(false);
-  const pdf = !!commandOf('file.export.pdf');
-  const btn = 'flex w-full flex-col items-start rounded-md border p-3 text-left text-sm hover:bg-accent/60 aria-disabled:opacity-40';
-  const encryptExport = async (password) => {
-    const session = openCanvasSession();
-    if (!session) return 'The draft is still opening in the canvas engine.';
-    try {
-      await saveEncryptedDocx(saveTitle('', draft?.title), session, password);
-      openBackstage(null);
-      return null;
-    } catch (e) {
-      return e?.message || String(e);
-    } finally {
-      session.release();
-    }
-  };
   return (
-    <div data-page="file.export" className="flex max-w-xl flex-col gap-2">
-      <button type="button" data-feature="file.export.pdf" aria-disabled={!pdf || undefined} title={pdf ? undefined : REASONS.pending}
-        onClick={() => pdf && run('file.export.pdf')} className={btn}>
-        <span className="font-medium">Create PDF/XPS Document</span>
-        <span className="text-muted-foreground">Save the document as a PDF that keeps its layout.</span>
-      </button>
-      <button type="button" data-feature="file.export.changeFileType" onClick={() => run('file.export.changeFileType')} className={btn}>
-        <span className="font-medium">Change File Type</span>
-        <span className="text-muted-foreground">Save the document as a Word file (.docx).</span>
-      </button>
-      {canvas && (
-        <button type="button" onClick={() => setEncryptOpen(true)} className={btn}>
-          <span className="font-medium">Encrypt with password</span>
-          <span className="text-muted-foreground">Save an encrypted copy as a Word file (.docx).</span>
-        </button>
-      )}
-      <EncryptCopyDialog open={encryptOpen} action="Export" onClose={() => setEncryptOpen(false)} onEncrypt={encryptExport} />
+    <div data-page="file.export" className="flex max-w-xl flex-col gap-3 text-sm">
+      <ExportCard id="pdf" label="Create PDF Document" line="Save the document as a PDF that keeps its layout." off={commandOf('file.export.pdf') ? null : REASONS.pending}
+        onClick={() => saveFileAs('pdf')} />
+      <h2 className="mt-2 text-sm font-semibold">Change File Type</h2>
+      {EXPORT_TYPES.map(([id, label, line, why]) => <ExportCard key={id} id={id} label={label} line={line} off={canvas ? null : why} onClick={() => saveFileAs(id)} />)}
+    </div>
+  );
+}
+
+function SettingsRow({ id, label, off, children }) {
+  return (
+    <div data-setting={id} data-reason={off ?? undefined} className="flex min-h-7 items-center justify-between gap-4">
+      <Label htmlFor={`file-settings-${id}`} className="font-normal">{label}</Label>
+      {off ? <Tip title={off}>{children}</Tip> : children}
+    </div>
+  );
+}
+
+/** File > Settings: the document's own proofing and compatibility settings, each change one undo step of the document. */
+export function FileSettings() {
+  const ctx = useWordCtx();
+  const value = ctx.engine ? ctx.read('file.documentSettings', {}) : null;
+  if (!ctx.engine) return <p className="text-sm text-muted-foreground">The canvas engine has not opened this draft, so its settings do not show.</p>;
+  if (!value) return null;
+  const off = settingsOff(value, ctx.stateOf('file.setDocumentSetting'));
+  const set = async (name, v) => {
+    const r = await ctx.engine.exec('file.setDocumentSetting', { name, value: v });
+    if (r?.ok === false) toast(plainError(r.error), true);
+  };
+  const row = ([name, label]) => (
+    <SettingsRow key={name} id={name} label={label} off={off}>
+      <Switch id={`file-settings-${name}`} checked={!!value[name]} disabled={!!off} onCheckedChange={(on) => set(name, on)} />
+    </SettingsRow>
+  );
+  return (
+    <div data-page="file.settings" className="flex max-w-xl flex-col gap-6 text-sm">
+      <div className="flex flex-col gap-3">
+        <h3 className="text-sm font-semibold">Proofing</h3>
+        {DOCUMENT_SWITCHES.slice(0, 2).map(row)}
+      </div>
+      <div className="flex flex-col gap-3">
+        <h3 className="text-sm font-semibold">Compatibility</h3>
+        <SettingsRow id="compatibilityMode" label={COMPAT_LABEL} off={off}>
+          <NativeSelect id="file-settings-compatibilityMode" size="xs" options={COMPAT_MODES} disabled={!!off} value={String(compatShown(value.compatibilityMode))}
+            onChange={(e) => set('compatibilityMode', Number(e.target.value))} />
+        </SettingsRow>
+        {DOCUMENT_SWITCHES.slice(2).map(row)}
+      </div>
     </div>
   );
 }

@@ -1,9 +1,9 @@
 //! The wrap polygons of ew-doc (`wrap::shape_outline`) held to the figure each kind is drawn as.
 
-use kurbo::{ParamCurveNearest, Point, Rect};
 use ew_doc::para::ShapeKind;
 use ew_doc::wrap::shape_outline;
 use ew_shape::kind_path;
+use kurbo::{ParamCurveNearest, Point, Rect};
 
 use crate::figure::{SIZES, TOLERANCE};
 

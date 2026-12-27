@@ -1,8 +1,8 @@
 //! Undo, clipboard, find & replace, Go To, Format Painter.
 
-use serde_json::{Value, json};
 use ew_doc::edit::Fragment;
-use ew_doc::{Path, Pos, StoryRef};
+use ew_doc::{CharProps, Path, Pos, StoryRef};
+use serde_json::{Value, json};
 
 use super::{delete_selection, find_pattern, pos_json, sel_result};
 use crate::session::FindDirection;
@@ -1003,8 +1003,31 @@ enum Dir {
     Back,
 }
 
+/// The answer of a search that stopped at the story's end, or its start when it went `back`, as Word's Down and Up stop: with the
+/// search, in Find and Replace's own fields, so the app can ask whether to go on from the other end, as Word asks.
+fn at_end(s: &Session, n: usize, back: bool) -> Value {
+    let f = &s.find;
+    json!({
+        "count": n,
+        "wrapped": false,
+        "atEnd": true,
+        "back": back,
+        "search": {
+            "text": f.query,
+            "direction": f.direction,
+            "matchCase": f.match_case,
+            "wholeWord": f.whole_word,
+            "wildcards": f.wildcards,
+            "matchPrefix": f.match_prefix,
+            "matchSuffix": f.match_suffix,
+            "ignorePunct": f.ignore_punct,
+            "ignoreSpace": f.ignore_space,
+        },
+    })
+}
+
 /// Selects the next match from the selection the way `dir` says. Past the last one it goes on from the story's other end when
-/// `wrap`, else it leaves the selection as it is and answers `atEnd`, as Word's Down and Up stop (format.json "directions").
+/// `wrap`, else it leaves the selection as it is and answers [`at_end`] (format.json "directions").
 fn step(s: &mut Session, dir: Dir, wrap: bool) -> CmdResult {
     let story = s.sel.focus.story;
     s.find.results = search(s, story)?;
@@ -1023,7 +1046,7 @@ fn step(s: &mut Session, dir: Dir, wrap: bool) -> CmdResult {
             Dir::Forward => 0,
             Dir::Back => n - 1,
         },
-        None => return Ok(json!({"count": n, "wrapped": false, "atEnd": true})),
+        None => return Ok(at_end(s, n, dir == Dir::Back)),
     };
     s.find.current = idx;
     if let Some((a, b)) = s.find.results.get(idx).cloned() {
@@ -1080,7 +1103,9 @@ fn replace(s: &mut Session, v: &Value) -> CmdResult {
     if let Ok(moved) = moved
         && moved.get("atEnd").is_some()
     {
-        out["atEnd"] = json!(true);
+        for key in ["atEnd", "back", "search"] {
+            out[key] = moved[key].clone();
+        }
     }
     Ok(out)
 }
@@ -1108,7 +1133,6 @@ fn replace_all(s: &mut Session, v: &Value) -> CmdResult {
             };
             super::paste_text(s, &with)?;
             let end = s.sel.focus.clone();
-            // ponytail: the replace format is direct formatting here, not a tracked formatting change; track it if reviewers ask.
             find_format::apply(s, &a, &end)?;
             continue;
         }
@@ -1260,15 +1284,22 @@ fn paste_format(s: &mut Session, _: &Value) -> CmdResult {
                     off: y,
                     ..f.clone()
                 },
-                &|c| *c = chr.cleared().overlaid(&chr),
+                &|c| {
+                    *c = CharProps {
+                        mention: c.mention,
+                        ..chr.cleared().overlaid(&chr)
+                    }
+                },
             )?;
         }
         s.doc.format_paragraphs(&a, &b, &|p| *p = para.clone())?;
     } else {
         s.doc.format_range(&a, &b, &|c| {
-            let link = c.link.clone();
-            *c = c.cleared().overlaid(&chr);
-            c.link = link;
+            *c = CharProps {
+                link: c.link.clone(),
+                mention: c.mention,
+                ..c.cleared().overlaid(&chr)
+            }
         })?;
         // A drag takes the paragraph formatting too only when it spans a paragraph mark (index-editing.md, line 96).
         if a.path != b.path {

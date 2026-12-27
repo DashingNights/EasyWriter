@@ -13,9 +13,6 @@
 
 use std::sync::Arc;
 
-use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::{Value, json};
-use ew_doc::fill::Fill;
 use ew_doc::freeform::{FreePath, Freeform, InkTool, MAX_INK_PER_PAGE, MAX_POINTS};
 use ew_doc::para::{Anchor, Float, InlineObject, OBJ, ShapeKind, Wrap};
 use ew_doc::props::Rgb;
@@ -24,6 +21,8 @@ use ew_doc::{CharProps, Pos, StoryRef};
 use ew_doc_layout::{DocLayout, Placed};
 use ew_geom::Rect;
 use ew_shape::ShapeEdit;
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Value, json};
 
 use super::ink_shape::{ArrowParts, InkShape, arrow_parts, pair_parts, recognise};
 use super::pos_json;
@@ -433,7 +432,8 @@ pub fn ink_on(s: &Session, layout: &DocLayout, page: usize) -> Vec<PlacedInk> {
                             rect: *rect,
                             spin: *spin,
                             lines: l.clone(),
-                            color: top_paint(&shape.stroke.paints).map(Fill::main_color),
+                            color: top_paint(&shape.stroke.paints)
+                                .map(|f| f.main_color().resolved(s.doc.settings.theme_scope())),
                             width: shape.stroke.width as f32,
                         }),
                         _ => None,
@@ -913,7 +913,7 @@ fn lasso_color(s: &mut Session, v: &Value) -> CmdResult {
         let mut hit = false;
         if let Some(InlineObject::Shape { shape, w, h, .. }) = para.object_at_mut(pos.off) {
             let recolour = ShapeEdit::StrokeColour {
-                color: Some(color),
+                color: Some(color.into()),
                 transparency: None,
             };
             if let Ok(done) = ew_shape::apply(shape, *w, *h, &recolour) {
@@ -1193,6 +1193,7 @@ fn convert_at(s: &mut Session, pos: &Pos) -> Result<Option<&'static str>, CmdErr
 /// Make the drawing at `pos` the shape `found` (given in the drawing's own frame), keeping its
 /// colour and thickness, where it is.
 fn set_shape(s: &mut Session, pos: &Pos, found: &InkShape) -> Result<(), CmdError> {
+    let settings = s.doc.settings.clone();
     let para = s.doc.para_mut(pos.story, &pos.path)?;
     let Some(InlineObject::Shape {
         w, h, float, shape, ..
@@ -1234,7 +1235,8 @@ fn set_shape(s: &mut Session, pos: &Pos, found: &InkShape) -> Result<(), CmdErro
             (ShapeKind::StraightConnector, None)
         }
     };
-    let color = top_paint(&shape.stroke.paints).map(Fill::main_color);
+    let color = top_paint(&shape.stroke.paints)
+        .map(|f| f.main_color().resolved(settings.theme_scope()).into());
     let (drawn, _) = Shape::from_legacy(
         new_kind,
         None,

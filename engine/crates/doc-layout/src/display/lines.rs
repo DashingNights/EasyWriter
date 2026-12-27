@@ -7,8 +7,8 @@ use super::options::DisplayOptions;
 use super::page::{char_box, stroke_of};
 use super::paint::Stroke;
 use super::{
-    Block, Border, ClKind, DeleteMark, Document, Draw, InlineObject, InsertMark, LineEnd, MItem,
-    ParaLayout, Path, Rect, Rgb, SectionStart, Spin, StoryRef, TextColor, Underline,
+    Block, Border, ClKind, DeleteMark, Document, Draw, Ink, InlineObject, InsertMark, LineEnd,
+    MItem, ParaLayout, Path, Rect, Rgb, SectionStart, Spin, StoryRef, Underline,
 };
 use ew_doc::Paragraph;
 
@@ -60,9 +60,9 @@ impl LineContext<'_, '_, '_> {
             })
     }
 
-    fn ink(&self, color: &TextColor, background: Option<Rgb>) -> Rgb {
+    fn ink(&self, color: &Ink, background: Option<Rgb>) -> Rgb {
         match (color, self.auto) {
-            (TextColor::Auto, Some(rgb)) => rgb,
+            (Ink::Auto, Some(rgb)) => rgb,
             _ => text_color(color, background),
         }
     }
@@ -118,7 +118,7 @@ pub(super) fn lines(input: LineRender<'_, '_, '_>, out: &mut Vec<Draw>) {
         };
         comment_backgrounds(&ctx, out);
         character_backgrounds(&ctx, out);
-        merge_field_shading(&ctx, out);
+        field_shading(&ctx, out);
         draw_label_and_hyphen(&ctx, out);
         draw_glyph_runs(&ctx, out);
         proofing_marks(&ctx, out);
@@ -628,34 +628,13 @@ fn comment_backgrounds(ctx: &LineContext<'_, '_, '_>, out: &mut Vec<Draw>) {
     }
 }
 
-/// Mailings › Highlight Merge Fields: the merge fields that show text (MERGEFIELD, ADDRESSBLOCK, GREETINGLINE) on Word's
-/// grey field shading, on screen only. The rule fields show nothing, so they have nothing to shade.
-fn merge_field_shading(ctx: &LineContext<'_, '_, '_>, out: &mut Vec<Draw>) {
-    let Some(para) = ctx.para.filter(|_| ctx.opts.merge_fields) else {
-        return;
-    };
-    for off in para.object_offsets() {
-        if off < ctx.line.start || off >= ctx.line.stop {
-            continue;
-        }
-        let Some(InlineObject::Field { instr, .. }) = para.object_at(off) else {
-            continue;
-        };
-        // The field type ignores case and ends at a space or a quote (doc-edit's mailings `mergefield_name`).
-        let t = instr.trim_start();
-        let kind = &t[..t
-            .find(|c: char| c.is_whitespace() || c == '"')
-            .unwrap_or(t.len())];
-        if !["MERGEFIELD", "ADDRESSBLOCK", "GREETINGLINE"]
-            .iter()
-            .any(|k| kind.eq_ignore_ascii_case(k))
-        {
-            continue;
-        }
-        for (x0, x1) in ctx
-            .pl
-            .x_spans(ctx.li, off, off + ew_doc::para::OBJ.len_utf8())
-        {
+/// Word's grey field shading, on screen only: Mailings › Highlight Merge Fields' merge fields that show text (MERGEFIELD,
+/// ADDRESSBLOCK, GREETINGLINE), and the stretches of this line's paragraph that `opts.shaded_fields` names. The rule fields show
+/// nothing, so they have nothing to shade.
+fn field_shading(ctx: &LineContext<'_, '_, '_>, out: &mut Vec<Draw>) {
+    let obj = ew_doc::para::OBJ.len_utf8();
+    let mut fill = |from: usize, to: usize| {
+        for (x0, x1) in ctx.pl.x_spans(ctx.li, from, to) {
             if x1 > x0 {
                 out.push(Draw::Fill {
                     rect: Rect::new(ctx.x + x0, ctx.top, x1 - x0, ctx.line.height),
@@ -664,6 +643,51 @@ fn merge_field_shading(ctx: &LineContext<'_, '_, '_>, out: &mut Vec<Draw>) {
                     text_bg: false,
                 });
             }
+        }
+    };
+    // The merge fields filled on this line, in order, so a named stretch over one does not fill it twice.
+    let mut merged: Vec<usize> = Vec::new();
+    if let Some(para) = ctx.para.filter(|_| ctx.opts.merge_fields) {
+        for off in para.object_offsets() {
+            if off < ctx.line.start || off >= ctx.line.stop {
+                continue;
+            }
+            let Some(InlineObject::Field { instr, .. }) = para.object_at(off) else {
+                continue;
+            };
+            // The field type ignores case and ends at a space or a quote (doc-edit's mailings `mergefield_name`).
+            let t = instr.trim_start();
+            let kind = &t[..t
+                .find(|c: char| c.is_whitespace() || c == '"')
+                .unwrap_or(t.len())];
+            if ["MERGEFIELD", "ADDRESSBLOCK", "GREETINGLINE"]
+                .iter()
+                .any(|k| kind.eq_ignore_ascii_case(k))
+            {
+                fill(off, off + obj);
+                merged.push(off);
+            }
+        }
+    }
+    for shaded in ctx
+        .opts
+        .shaded_fields
+        .iter()
+        .filter(|f| f.story == ctx.story && f.path == *ctx.path)
+    {
+        let (from, to) = (
+            shaded.from.max(ctx.line.start),
+            shaded.to.min(ctx.line.stop),
+        );
+        let mut start = from;
+        for &m in merged.iter().filter(|&&m| m >= from && m < to) {
+            if start < m {
+                fill(start, m);
+            }
+            start = m + obj;
+        }
+        if start < to {
+            fill(start, to);
         }
     }
 }
@@ -1170,9 +1194,8 @@ fn inline_objects(ctx: &LineContext<'_, '_, '_>, out: &mut Vec<Draw>) {
                     for (text, size, centre, baseline) in &b.caption {
                         barcode_caption(text, *size, (x + centre, y + baseline), b.fg, alpha, out);
                     }
-                } else if let Some(ew_doc::legacy_form::LegacyForm::CheckBox {
-                    checked, ..
-                }) = o.legacy_form()
+                } else if let Some(ew_doc::legacy_form::LegacyForm::CheckBox { checked, .. }) =
+                    o.legacy_form()
                 {
                     let color = pl
                         .styles
@@ -1194,7 +1217,7 @@ fn inline_objects(ctx: &LineContext<'_, '_, '_>, out: &mut Vec<Draw>) {
 
 /// EasyWriter engine-fidelity-4: a content control's start tag (with `title`) or end tag, `adv` wide from `x`, as Word draws
 /// Start/End Tag (`para::TAG_ROOM`): a rounded chip from 12.3 pt above the baseline to 2.2 pt below with a thin outline, the
-/// title in Tahoma 8 pt 3 pt over the baseline. ponytail: the chip's colours are by eye.
+/// title in Tahoma 8 pt 3 pt over the baseline. The chip's colours are by eye.
 fn control_tag(
     title: Option<&str>,
     (x, adv): (f32, f32),
@@ -1255,7 +1278,7 @@ fn control_tag(
 /// EasyWriter: emphasis marks (`w:em`) centred on each character of clusters `k0..k1`, where and how big Word draws them
 /// (the Word fixture's PDF at 12 pt, Word page 33): a dot 0.135 of the size across, its centre 0.30 under the baseline, for
 /// `underDot` and for `dot` in Chinese text (zh); a comma 0.23 across 1.03 over it; a ring 0.195 across 0.95 over it.
-/// Spaces, tabs and marks take none. ponytail: the comma draws as a dot of its size (Word draws the 、 glyph), and a `dot`
+/// Spaces, tabs and marks take none. The comma draws as a dot of its size (Word draws the 、 glyph), and a `dot`
 /// over Japanese or Korean text sits where the ring does, unprobed.
 fn emphasis_marks(
     ctx: &LineContext<'_, '_, '_>,

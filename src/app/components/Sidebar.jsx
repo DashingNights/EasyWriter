@@ -26,9 +26,9 @@ import {
 import { motion } from '../motion.js';
 import { cleanTitle, TITLE_LIMIT } from '../../doc-utils.mjs';
 import { first, Slot } from '../../integrations/ui.js';
-import { draftTag, tagList } from '../drafts-meta.js';
+import { draftTag, projectItems, tagList } from '../drafts-meta.js';
 import { keyLabel, withKey } from '../keybinds.js';
-import { openCount, openPlan, planFor, usePlans } from '../plans.js';
+import { openCount, openPlan, planById, usePlans } from '../plans.js';
 import { getState, useStore, WORKER } from '../store.js';
 import { showPage } from '../views.js';
 import { InlineInput } from './InlineInput.jsx';
@@ -44,11 +44,17 @@ const FLAT = 'rounded-none border-0 bg-transparent py-2.5 shadow-none';
 const SectionTitle = ({ children }) => <CardTitle className="text-sm">{children}</CardTitle>;
 
 // A draft row's format icon (docs/plans/document.md newDraftModal): a draft without format is a forum post.
-const FORMAT_ICONS = { document: FileText, 'forum-post': MessageSquareText, page: File, board: Shapes };
+const FORMAT_ICONS = { document: FileText, 'forum-post': MessageSquareText, page: File, board: Shapes, plan: SquareKanban };
 function FormatIcon({ format }) {
   const Icon = FORMAT_ICONS[format ?? 'forum-post'] ?? File;
   return <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />;
 }
+
+const nameOf = (d) => d.title || (d.format === 'plan' ? 'Untitled plan' : 'Untitled draft');
+/** A click on the row or the icon of file `d`: a plan shows on the plan page, a draft on the editor page. */
+const openItem = (d) => (d.format === 'plan' ? openPlan(d.id) : getState().draft?.id === d.id ? showPage('editor') : openDraft(d.id));
+/** The id of the file the main column shows (its row is highlighted): the open draft on the editor page, the plan on the plan page. */
+const shownId = (s) => (s.view.type === 'editor' ? s.draft?.id : s.view.type === 'plan' ? s.view.planId : null);
 
 /** Single-line list row; its hover actions (IconButton reveal) keep their space while hidden, so hovering shifts nothing.
  * data-on marks the active row for HoverActions. */
@@ -74,7 +80,6 @@ function HoverActions({ children, offset }) {
 
 function Threads() {
   const settings = useStore((s) => s.settings);
-  usePlans(); // the plan counts
   if (!settings) return null;
   const { threads } = settings;
   const shown = shownThread();
@@ -108,10 +113,6 @@ function Threads() {
                   <Row key={t.url} active={t.url === shown} title={first('projectHint', t) ?? t.title}
                     className={cn(subject && 'pl-4')} onClick={() => selectThread(t.url)}>
                     <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground group-hover:text-foreground">{t.title || t.url}</span>
-                    {planFor(t.url) && (
-                      <Tip title="Open tickets in its plan"><span className="shrink-0 text-xs text-muted-foreground tabular-nums">{openCount(planFor(t.url).id)}</span></Tip>
-                    )}
-                    <IconButton reveal label="Plan board" onClick={() => openPlan(t.url)}><SquareKanban /></IconButton>
                     <Slot name="ProjectRowActions" t={t} />
                     <IconButton reveal label="Remove project from list" data-agent-risk="destructive" onClick={() => removeThread(t)}><X /></IconButton>
                   </Row>
@@ -129,7 +130,7 @@ function Threads() {
   );
 }
 
-/** Drags a draft row (`folder` false) or a folder row with pointer events (no OS drag and drop), after 4 px of movement so
+/** Drags a draft or plan row (`folder` false) or a folder row with pointer events (no OS drag and drop), after 4 px of movement so
  * a click stays a click. `to` is what is under the pointer: for a draft, a draft row ([data-draft]) with `after` telling
  * which half, else a [data-drop] (a folder id, '' for the top level); for a folder, another folder ([data-drop]) and its half.
  * The drop puts the row there; the click that ends a drag opens nothing. */
@@ -143,6 +144,7 @@ function dragRow(e, id, folder, setDrag) {
   // A draft row carries a chip beside the pointer, its icon and title, so the drag shows what it holds; over an open board the
   // chip takes the accent, since a drop there places the draft.
   const row = folder ? null : e.currentTarget;
+  const places = !folder && !planById(id); // a board takes drafts only
   let chip = null;
   const carry = (ev) => {
     if (!row) return;
@@ -157,7 +159,7 @@ function dragRow(e, id, folder, setDrag) {
     }
     chip.style.left = `${ev.clientX + 14}px`;
     chip.style.top = `${ev.clientY + 10}px`;
-    const board = !!document.elementFromPoint(ev.clientX, ev.clientY)?.closest('[data-board]') && boardOpens(getState());
+    const board = places && !!document.elementFromPoint(ev.clientX, ev.clientY)?.closest('[data-board]') && boardOpens(getState());
     chip.style.borderColor = board ? 'var(--primary)' : '';
   };
   const move = (ev) => {
@@ -185,16 +187,16 @@ function dragRow(e, id, folder, setDrag) {
     window.addEventListener('click', swallow, true);
     setTimeout(() => window.removeEventListener('click', swallow, true));
     // A row dropped on an open board places its draft there (bd-instance); the row keeps its folder and its order.
-    const api = !folder && boardOpens(getState()) ? activeBoard.get() : null;
+    const api = places && boardOpens(getState()) ? activeBoard.get() : null;
     if (api?.vp && ev && document.elementFromPoint(ev.clientX, ev.clientY)?.closest('[data-board]')) {
       api.placeDraft({ draftId: id, at: api.vp.fromClient(ev.clientX, ev.clientY).world })
         .catch((err) => console.warn('The draft was not placed', err));
       return;
     }
     if (to === undefined) return;
-    // A draft dragged out of Unlinked drafts joins the shown project.
+    // A file dragged out of Unlinked drafts joins the shown project.
     const sel = !folder && shownThread();
-    if (sel && getState().drafts.find((d) => d.id === id)?.threadUrl !== sel) setDraftThreadFor(id, sel);
+    if (sel && projectItems(getState()).find((d) => d.id === id)?.threadUrl !== sel) setDraftThreadFor(id, sel);
     if (folder) moveFolder(id, to, after);
     else if (after !== undefined) placeDraft(id, to, after);
     else moveDraft(id, to || null);
@@ -242,8 +244,8 @@ function TagItems({ id, tag, tags }) {
 }
 
 /** The Folder and Project choices of draft `d` (in `folderId`): the row's Move to... menu and the sidebar menu's Move to
- * submenu. The project is fixed while the background window holds the draft (§7i). */
-function MoveItems({ d, folderId, folders, threads, background }) {
+ * submenu, and File > Info's Move. The project is fixed while the background window holds the draft (§7i). */
+export function MoveItems({ d, folderId, folders, threads, background }) {
   return (
     <>
       <DropdownMenuLabel>Folder</DropdownMenuLabel>
@@ -263,8 +265,9 @@ function MoveItems({ d, folderId, folders, threads, background }) {
   );
 }
 
-/** A draft row: a click opens the draft; a double-click on the title renames it in place (docs/wiki/sidebar-menu.md decision
- * 1; its first click opens the draft): Enter or blur saves, Escape, an empty box or the same title saves nothing. */
+/** A draft's or a plan's row (a plan shows its open tickets' count): a click opens it; a double-click on the title renames it in
+ * place (docs/wiki/sidebar-menu.md decision 1; its first click opens the file): Enter or blur saves, Escape, an empty box or the
+ * same title saves nothing. */
 function DraftRow({ d, folderId, folders, threads, tag, tags, active, dragging, cut, menu, after, renaming, setRenaming, onDrag }) {
   const [tagging, setTagging] = useState(false); // the tag menu is open
   const working = useStore((s) => s.bgWrites.includes(d.id)); // the assistant wrote to it in the background this turn (§7i)
@@ -274,27 +277,29 @@ function DraftRow({ d, folderId, folders, threads, tag, tags, active, dragging, 
   // The drafts this whiteboard holds, under its row (docs/plans/board/briefs/board-tree.md): only a board's summary carries
   // `placed`, and a draft that no longer exists is left out. `settings.boardTreeOpen[boardId]` keeps the list shown or hidden.
   const treeOpen = useStore((s) => !!s.settings?.boardTreeOpen?.[d.id]);
+  const isPlan = d.format === 'plan';
   const kids = d.format === 'board' && d.placed?.length
     ? d.placed.map((id) => getState().drafts.find((x) => x.id === id)).filter(Boolean) : [];
   return (
     <DropdownMenu>
-      <Row active={active} title={d.title || 'Untitled draft'} data-draft={d.id}
+      <Row active={active} title={nameOf(d)} data-draft={d.id}
         className={cn('relative select-none', folderId && 'pl-6', (dragging || cut) && 'opacity-50', menu && !active && 'bg-accent/60', line(after, folderId))}
         onPointerDown={onDrag} onClick={(e) => {
-          if (e.target.closest('input')) return; // the rename box
-          if (getState().draft?.id === d.id) showPage('editor');
-          else openDraft(d.id);
+          if (!e.target.closest('input')) openItem(d); // the rename box is its own
         }}>
         <TagMenu id={d.id} tag={tag} tags={tags} open={tagging} setOpen={setTagging} />
         <FormatIcon format={d.format} />
         {renaming ? (
-          <InlineInput aria-label="Draft title" value={d.title} maxLength={TITLE_LIMIT} className="flex-1 text-sm"
+          <InlineInput aria-label={isPlan ? 'Plan title' : 'Draft title'} value={d.title} maxLength={TITLE_LIMIT} className="flex-1 text-sm"
             onDone={(title) => {
               setRenaming(null);
               if (title?.trim() && cleanTitle(title) !== d.title) renameDraft(d.id, title);
             }} />
         ) : (
-          <span className="min-w-0 flex-1 truncate" onDoubleClick={() => setRenaming(d.id)}>{d.title || 'Untitled draft'}</span>
+          <span className="min-w-0 flex-1 truncate" onDoubleClick={() => setRenaming(d.id)}>{nameOf(d)}</span>
+        )}
+        {isPlan && (
+          <Tip title="Open tickets"><span data-plan-count className="shrink-0 text-xs text-muted-foreground tabular-nums">{openCount(d.id)}</span></Tip>
         )}
         {(working || background) && (
           <Badge variant="secondary" data-draft-assistant className="shrink-0 gap-1 px-1.5 py-0">{working && <Spinner className="size-3" />}Assistant</Badge>
@@ -305,7 +310,7 @@ function DraftRow({ d, folderId, folders, threads, tag, tags, active, dragging, 
             <Dot color="var(--suggest)" />{waiting}
           </span>
         )}
-        <Slot name="DraftRowBadge" d={d} />
+        {!isPlan && <Slot name="DraftRowBadge" d={d} />}
         {!renaming && kids.length > 0 && (
           // Its own place beside the hover actions, so it stays shown while the list is open and a click only toggles it.
           <div className={cn('absolute top-1/2 right-1 z-10 flex -translate-y-1/2 items-center rounded-md bg-background bg-linear-to-b from-accent/60 to-accent/60 pl-1 group-data-on:from-accent group-data-on:to-accent',
@@ -318,9 +323,9 @@ function DraftRow({ d, folderId, folders, threads, tag, tags, active, dragging, 
         )}
         {!renaming && ( // they would show over the rename box, which has the focus
           <HoverActions offset={kids.length > 0}>
-            <Slot name="DraftRowActions" d={d} />
+            {!isPlan && <Slot name="DraftRowActions" d={d} />}
             <IconButton label="Move to..." slot={DropdownMenuTrigger}><FolderInput /></IconButton>
-            <IconButton label="Delete draft" variant="destructive-ghost" data-agent-risk="destructive" onClick={() => deleteDraft(d)}><Trash2 /></IconButton>
+            <IconButton label={isPlan ? 'Delete plan' : 'Delete draft'} variant="destructive-ghost" data-agent-risk="destructive" onClick={() => deleteDraft(d)}><Trash2 /></IconButton>
           </HoverActions>
         )}
       </Row>
@@ -329,7 +334,7 @@ function DraftRow({ d, folderId, folders, threads, tag, tags, active, dragging, 
           {kids.map((k) => (
             <Row key={k.id} data-board-child={k.id} title={k.title || 'Untitled draft'}
               className="relative select-none before:absolute before:top-1/2 before:-left-1.5 before:h-px before:w-1.5 before:bg-border"
-              onClick={() => { if (getState().draft?.id === k.id) showPage('editor'); else openDraft(k.id); }}>
+              onClick={() => openItem(k)}>
               <FormatIcon format={k.format} />
               <span className="min-w-0 flex-1 truncate">{k.title || 'Untitled draft'}</span>
             </Row>
@@ -380,11 +385,11 @@ function DraftsMenu({ menu, settings, setRenaming, onClose }) {
   const paste = item('Paste', ClipboardPaste, () => pasteDraft(menu.folderId), { disabled: !canPaste() });
   let body;
   if (menu.kind === 'draft') {
-    const d = getState().drafts.find((x) => x.id === menu.id);
+    const d = projectItems(getState()).find((x) => x.id === menu.id);
     if (!d) return null;
     body = (
       <>
-        <DropdownMenuItem inset onSelect={() => pick(() => (getState().draft?.id === d.id ? showPage('editor') : openDraft(d.id)))}>Open</DropdownMenuItem>
+        <DropdownMenuItem inset onSelect={() => pick(() => openItem(d))}>Open</DropdownMenuItem>
         {!menu.unlinked && item('New draft here', FilePlus, () => startNewDraft({ folderId: menu.folderId }))}
         <DropdownMenuSeparator />
         {item('Rename', Pencil, () => setRenaming(d.id), { disabled: background === d.id })}
@@ -406,7 +411,7 @@ function DraftsMenu({ menu, settings, setRenaming, onClose }) {
             <TagItems id={d.id} tag={draftTag(settings, d.id)} tags={tagList(settings)} />
           </DropdownMenuSubContent>
         </DropdownMenuSub>
-        <Slot name="DraftMenuItems" d={d} pick={pick} />
+        {d.format !== 'plan' && <Slot name="DraftMenuItems" d={d} pick={pick} />}
         <DropdownMenuSeparator />
         {item('Delete', Trash2, () => deleteDraft(d), { risk: 'destructive' })}
       </>
@@ -449,8 +454,8 @@ let menus = 0; // DraftsMenu's key: each right-click opens a new menu
 function Drafts() {
   const settings = useStore((s) => s.settings);
   useStore((s) => s.drafts);
-  const currentId = useStore((s) => s.draft?.id);
-  const editorShown = useStore((s) => s.view.type === 'editor'); // the open draft's row is highlighted only on the editor page
+  usePlans(); // the plan rows and their counts
+  const currentId = useStore(shownId);
   const cutId = useStore((s) => (s.draftClip?.cut ? s.draftClip.id : null)); // the cut row shows faded until it is pasted
   const [renaming, setRenaming] = useState(null); // id of the folder or draft being renamed
   const [drag, setDrag] = useState(null); // { id, folder, to, after } while a draft or folder row is dragged (dragRow)
@@ -460,7 +465,7 @@ function Drafts() {
   const { groups, loose } = draftGroups();
   const row = (d, folderId) => (
     <DraftRow key={d.id} d={d} folderId={folderId} folders={settings.folders || []} threads={settings.threads} tag={draftTag(settings, d.id)} tags={tagList(settings)}
-      active={editorShown && currentId === d.id} cut={cutId === d.id} menu={menu?.kind === 'draft' && menu.id === d.id}
+      active={currentId === d.id} cut={cutId === d.id} menu={menu?.kind === 'draft' && menu.id === d.id}
       dragging={drag?.id === d.id} after={!drag?.folder && drag?.to === d.id ? drag.after : undefined}
       renaming={renaming === d.id} setRenaming={setRenaming} onDrag={(e) => dragRow(e, d.id, false, setDrag)} />
   );
@@ -678,11 +683,11 @@ function RailButton({ label, active, on = 'bg-accent hover:bg-accent', className
   );
 }
 
-/** A draft's icon: opens it; it pops in as it is added (a new draft from +). The open one is on the lowest level's ground. */
+/** A draft's or a plan's icon: opens it; it pops in as it is added (a new draft from +). The open one is on the lowest level's ground. */
 function RailDraft({ d, active }) {
   const Icon = FORMAT_ICONS[d.format ?? 'forum-post'] ?? File;
   return (
-    <RailButton label={d.title || 'Untitled'} active={active} on={`${LEVEL[2]} hover:bg-muted`} data-rail-draft={d.id} onClick={() => openDraft(d.id)}
+    <RailButton label={d.title || 'Untitled'} active={active} on={`${LEVEL[2]} hover:bg-muted`} data-rail-draft={d.id} onClick={() => openItem(d)}
       className="animate-in fade-in zoom-in-75 duration-(--motion-controls)">
       <Icon />
     </RailButton>
@@ -768,10 +773,11 @@ function RailMenu({ pod, open, onClose, onGone }) {
 function RailPod() {
   const settings = useStore((s) => s.settings);
   useStore((s) => s.drafts);
-  const currentId = useStore((s) => (s.view.type === 'editor' ? s.draft?.id : null));
+  useStore((s) => s.plans);
+  const currentId = useStore(shownId);
   const pod = useRef(null);
   const [menu, setMenu] = useState(null); // null, or {open} while RailMenu shows (open false: shrinking back)
-  const opened = useStore((s) => `${s.draft?.id}|${s.view.type}`);
+  const opened = useStore((s) => `${shownId(s)}|${s.view.type}`);
   useEffect(() => setMenu((m) => m && { open: false }), [opened]);
   if (!settings) return null;
   const { groups, loose } = draftGroups();

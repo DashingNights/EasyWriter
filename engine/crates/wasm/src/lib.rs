@@ -12,9 +12,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
+use ew_doc_edit::doc::numfmt::DateOrder;
 use ew_doc_edit::doc::{Change, Pos};
 use ew_doc_edit::layout::{DocLayout, Placed};
-use ew_doc_edit::{Registry, Selection, Session};
+use ew_doc_edit::{EditSnapshot, Registry, Selection, Session};
 
 mod a11y;
 mod board;
@@ -57,10 +58,8 @@ pub struct Engine {
     version: u32,
     /// The pages laid out again since the last `layout` event, if any.
     pending: Option<std::ops::Range<usize>>,
-    /// The input method's composition: the range its text occupies in the document.
-    comp: Option<(Pos, Pos)>,
-    /// The undo step the composition opened, when it started at a caret: a cancelled one takes it back.
-    comp_step: Option<u64>,
+    /// The input method's composition, while one is open.
+    comp: Option<Composition>,
     /// The engine form as last saved, by block (save.rs).
     saved: save::SaveCache,
     /// The undo history as the last record save found it, for `saveHistory` (engine-undo-file).
@@ -84,6 +83,16 @@ pub struct Engine {
     board: Option<ew_board::Board>,
     /// This session edits one board item's text (board.rs `itemView`): its tiles have no paper, so the text shows over the board.
     item: bool,
+}
+
+/// An input method's composition.
+struct Composition {
+    /// Where its text starts and ends in the document.
+    start: Pos,
+    end: Pos,
+    /// The undo step it opened, with the session as it was before: a cancelled composition puts that back. None for one that
+    /// joined open typing.
+    before: Option<(u64, EditSnapshot)>,
 }
 
 /// The most bytes a saved undo history's steps take without their pictures (engine-undo-file): the oldest undo steps go first.
@@ -180,6 +189,13 @@ pub fn force_panic() {
     panic!("the engine was stopped on purpose (forcePanic)");
 }
 
+/// The region of every session and of a text file read in: Letter paper, inches and dates month first. The engine's own fallback
+/// is A4, centimetres and dates day first, for a host that passes the device's locale (Super's does).
+fn region() -> ew_doc_edit::Region {
+    ew_doc_edit::Region::from_tag("en-US")
+}
+const DATES: DateOrder = DateOrder::Mdy;
+
 #[wasm_bindgen]
 impl Engine {
     /// A session on a blank document.
@@ -190,7 +206,12 @@ impl Engine {
         let scope = NEXT.fetch_add(1, Ordering::Relaxed);
         ew_fonts::enter_font_scope(scope);
         let registry = REGISTRY.with(Arc::clone);
-        let mut s = Session::with_registry(ew_doc_edit::blank_document(&Default::default()), registry);
+        let region = region();
+        let mut s = Session::with_registry(ew_doc_edit::blank_document(&region), registry);
+        s.system_region = region;
+        s.date_order = DATES;
+        // The overlay shades the fields, as the user's setting says (src/document/wp/content-controls/marks.jsx).
+        s.prefs.field_shading = ew_doc_edit::layout::display::FieldShading::Never;
         // Spelling marks come from the platform's checker through the overlay (plan section 1), not the engine's own.
         s.view.proofing = false;
         s.reset_ids();
@@ -201,7 +222,6 @@ impl Engine {
             version: 0,
             pending: None,
             comp: None,
-            comp_step: None,
             saved: Default::default(),
             history: Default::default(),
             sizes: (Vec::new(), "[]".into()),
@@ -285,7 +305,7 @@ impl Engine {
         self.enter();
         let (doc, encrypted) = match kind {
             "engine" => (open_model(bytes)?, false),
-            _ => ew_doc_edit::io::open_bytes_with(file_name(kind)?, bytes, password.as_deref()).map_err(|e| {
+            _ => ew_doc_edit::io::open_bytes_in(file_name(kind)?, bytes, password.as_deref(), &region()).map_err(|e| {
                 if ew_doc_edit::io::needs_password(&e) {
                     err(format!("password_required:{e}"))
                 } else if ew_doc_edit::io::wrong_password(&e) {
@@ -624,9 +644,8 @@ impl Engine {
     /// `ui` lists what the command asked the front end to do (open a dialog, say), when it asked.
     pub fn exec(&mut self, id: &str, args: &str) -> String {
         self.enter();
-        self.comp = None;
         match serde_json::from_str::<Value>(args) {
-            Ok(v) => self.run(id, &v),
+            Ok(v) => self.command(|e| e.run(id, &v)),
             Err(e) => json!({"ok": false, "changed": false, "error": e.to_string()}).to_string(),
         }
     }
@@ -636,13 +655,14 @@ impl Engine {
     #[wasm_bindgen(js_name = execMany)]
     pub fn exec_many(&mut self, steps: &str) -> String {
         self.enter();
-        self.comp = None;
         let Some(steps) = steps_of(steps) else {
             return json!({"ok": false, "changed": false, "error": "`steps` is an array of [id, args?]"}).to_string();
         };
-        let rev = self.s.rev();
-        let r = self.s.run_many(&steps);
-        self.report(rev, r.map(Value::Array).map_err(|(i, e)| (Some(i), e)))
+        self.command(|e| {
+            let rev = e.s.rev();
+            let r = e.s.run_many(&steps);
+            e.report(rev, r.map(Value::Array).map_err(|(i, e)| (Some(i), e)))
+        })
     }
 
     /// An assistant's edit (docs/plans/engine/stage2b.md decision 4): runs `steps` as `execMany` does, as one undo step, as
@@ -655,24 +675,25 @@ impl Engine {
     #[wasm_bindgen(js_name = execAs)]
     pub fn exec_as(&mut self, author: &str, tag: Option<String>, steps: &str, if_rev: Option<f64>, suggest: Option<bool>) -> String {
         self.enter();
-        self.comp = None;
         let Some(steps) = steps_of(steps) else {
             return json!({"ok": false, "changed": false, "error": "`steps` is an array of [id, args?]"}).to_string();
         };
-        let rev = self.s.rev();
         let tracking = if suggest.unwrap_or(true) {
             ew_doc_edit::Tracking::Forced
         } else {
             ew_doc_edit::Tracking::Document
         };
-        let (r, made) = match self.s.run_as_with(author, tag.as_deref(), &steps, if_rev.map(|r| r as u64), tracking) {
-            Ok((values, made)) => (Ok(Value::Array(values)), made),
-            Err(e) => (Err(e), Vec::new()),
-        };
-        let mut out = self.report_value(rev, r);
-        out["revisions"] = json!(made);
-        out["rev"] = json!(self.s.rev());
-        out.to_string()
+        self.command(|e| {
+            let rev = e.s.rev();
+            let (r, made) = match e.s.run_as_with(author, tag.as_deref(), &steps, if_rev.map(|r| r as u64), tracking) {
+                Ok((values, made)) => (Ok(Value::Array(values)), made),
+                Err(e) => (Err(e), Vec::new()),
+            };
+            let mut out = e.report_value(rev, r);
+            out["revisions"] = json!(made);
+            out["rev"] = json!(e.s.rev());
+            out.to_string()
+        })
     }
 
     /// Document preferences (`Prefs`) differing from defaults, as JSON.
@@ -785,17 +806,23 @@ impl Engine {
     /// The input method's composition is now `text`, with its own selection `sel_start..sel_end` in UTF-16 units of `text`
     /// (as EditContext counts). The text stands in the document, so the page shows it laid out; it replaces the previous
     /// composition (the selection, for the first one) and all of it is one undo step. Empty text takes the composition
-    /// away. `{anchor, head}`: the range to underline.
+    /// away, and does nothing when none is open. `{anchor, head}`: the range to underline.
     pub fn compose(&mut self, text: &str, sel_start: u32, sel_end: u32) -> Result<String, JsError> {
         self.enter();
-        let first = self.comp.is_none();
-        if let Some((a, b)) = self.comp.take() {
-            self.s.sel = Selection { anchor: a, focus: b };
-        }
+        let mut before = None;
+        let first = match self.comp.take() {
+            Some(c) => {
+                self.s.sel = Selection { anchor: c.start, focus: c.end };
+                self.s.join_own_undo();
+                before = c.before;
+                None
+            }
+            None if text.is_empty() => {
+                return Ok(json!({"anchor": self.s.sel.focus, "head": self.s.sel.focus}).to_string());
+            }
+            None => Some(self.s.edit_snapshot()),
+        };
         let start = self.s.sel.ordered().0;
-        if !first {
-            self.s.join_next_undo();
-        }
         let mark = self.s.undo_mark();
         let r = if !text.is_empty() {
             self.s.run_ime("text.insert", &json!({"text": text, "raw": true}))
@@ -805,23 +832,24 @@ impl Engine {
             Ok(Value::Null)
         };
         r.map_err(err)?;
-        if first {
+        let top = self.s.top_step_ids().0;
+        if let Some(snap) = first {
             // Its own step only when it opened one: a composition that joined open typing shares that step. One that began
             // over a selection opened its step with the selection's deletion in it.
-            self.comp_step = if self.s.undo_mark() > mark { self.s.top_step_ids().0 } else { None };
-        } else if text.is_empty() {
-            // Cancelled (Esc, or the focus moved on): the text is gone again, so the step it opened goes too, and with it
-            // the selection it replaced comes back, as in Word.
-            if let Some(id) = self.comp_step.take() {
-                self.s.drop_step(id);
-            }
+            before = top.filter(|_| self.s.undo_mark() > mark).map(|id| (id, snap));
+        } else if text.is_empty()
+            && let Some((_, snap)) = before.take_if(|(id, _)| top == Some(*id))
+        {
+            // Cancelled (Esc, or the focus moved on): the session is as it was before the composition, with the selection it
+            // replaced, as in Word, and the Redo steps its first text cleared.
+            self.s.restore(snap);
         }
         self.note_ids();
         let end = self.s.sel.focus.clone();
         if !text.is_empty() && end.story == start.story && end.path == start.path {
             let at = |u: u32| Pos { off: (start.off + utf16_to_byte(text, u)).min(end.off), ..start.clone() };
             self.s.sel = Selection { anchor: at(sel_start), focus: at(sel_end) };
-            self.comp = Some((start.clone(), end.clone()));
+            self.comp = Some(Composition { start: start.clone(), end: end.clone(), before });
         }
         Ok(json!({"anchor": start, "head": end}).to_string())
     }
@@ -829,8 +857,8 @@ impl Engine {
     /// Ends the composition, keeping its text, with the caret at its end. A caller that wants the caret elsewhere (the input
     /// method's last selection) sets it with `select` after this.
     pub fn commit(&mut self) {
-        if let Some((_, end)) = self.comp.take() {
-            self.s.sel = Selection::caret(end);
+        if let Some(c) = self.comp.take() {
+            self.s.sel = Selection::caret(c.end);
         }
     }
 
@@ -1049,6 +1077,18 @@ impl Engine {
                 break;
             }
         }
+    }
+
+    /// Runs `run`, a command's call. An open composition stays through one that changed neither the document nor the selection,
+    /// so the input method's next text still replaces it; any other ends it.
+    fn command(&mut self, run: impl FnOnce(&mut Engine) -> String) -> String {
+        let stands = |e: &Engine| (e.s.rev(), e.s.document_id(), e.selection());
+        let was = self.comp.is_some().then(|| stands(self));
+        let out = run(self);
+        if was.is_some_and(|was| was != stands(self)) {
+            self.comp = None;
+        }
+        out
     }
 
     /// Runs a command and describes the outcome as `exec` does.

@@ -4,11 +4,11 @@
 //!   cargo test --release -p ew-doc-edit edit_cost -- --nocapture
 use std::sync::Arc;
 
-use serde_json::json;
 use ew_doc::numbering::ListKind;
 use ew_doc::props::{NumRef, VMerge};
 use ew_doc::{Block, Cell, Document, Path, Pos, StoryRef, Table};
 use ew_doc_layout::{DocLayout, Page, Placed};
+use serde_json::json;
 
 use super::layout_ids::{caret_on, fixture};
 use crate::{Selection, Session};

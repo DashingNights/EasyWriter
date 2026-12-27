@@ -15,6 +15,7 @@
 //! so text with no East Asian characters breaks exactly as before unless word wrap is off.
 
 use ew_doc::Kinsoku;
+pub use ew_fonts::is_east_asian;
 use unicode_segmentation::UnicodeSegmentation;
 
 /// East Asian characters a line may not start with: closing brackets and quotes, the
@@ -25,30 +26,84 @@ const NO_START: &str = "、。，．・：；？！゛゜ヽヾゝゞ々〻〉�
 /// East Asian characters a line may not end with: opening brackets and quotes, currency signs.
 const NO_END: &str = "〈《「『【〔〖〘〚〝（［｛｟｢＄￡￥";
 
-/// Whether `c` is East Asian text: CJK ideographs, kana, bopomofo, CJK punctuation, and
-/// fullwidth/halfwidth forms (not spaces, not combining sound marks).
-pub fn is_east_asian(c: char) -> bool {
-    matches!(c as u32,
-        0x2E80..=0x2FFF          // radicals, ideographic description
-        | 0x3001..=0x303F        // CJK symbols and punctuation (not the ideographic space)
-        | 0x3040..=0x3098        // hiragana
-        | 0x309B..=0x30FF        // sound marks, katakana
-        | 0x3100..=0x312F        // bopomofo
-        | 0x3190..=0x31FF        // kanbun, CJK strokes, katakana extensions
-        | 0x3400..=0x4DBF        // CJK extension A
-        | 0x4E00..=0x9FFF        // CJK unified ideographs
-        | 0xF900..=0xFAFF        // compatibility ideographs
-        | 0xFE30..=0xFE4F        // CJK compatibility forms
-        | 0xFF01..=0xFFEF        // fullwidth and halfwidth forms
-        | 0x20000..=0x3FFFF) // supplementary ideographs
-}
-
 /// Whether `c` is one of the characters a strict level adds to the no-start list: UAX #14's class CJ (Unicode 15.0 in
 /// unicode-linebreak 0.1.5), the small kana and the prolonged sound marks, which UAX #14 keeps off a line's start under strict
 /// breaking.
 fn strict_start(c: char) -> bool {
     unicode_linebreak::break_property(c as u32)
         == unicode_linebreak::BreakClass::ConditionalJapaneseStarter
+}
+
+/// The byte offsets of `text` at which a line may start, under the document's line break `level` and the paragraph's `kinsoku` and
+/// `word_wrap` settings: the Unicode opportunities as Word takes them, put right by [`apply`]. Sorted, with no duplicates; the end of
+/// the text may be among them.
+pub fn break_places(text: &str, level: &Kinsoku, kinsoku: bool, word_wrap: bool) -> Vec<usize> {
+    let mut found = Vec::new();
+    for (i, o) in unicode_linebreak::linebreaks(text) {
+        // Word keeps "and/or" and web addresses whole: no break right after a slash (a word
+        // too long for the line still breaks anywhere).
+        let after_slash = text.get(..i).is_some_and(|t| t.ends_with('/'))
+            && text
+                .get(i..)
+                .and_then(|t| t.chars().next())
+                .is_some_and(char::is_alphanumeric);
+        if (o == unicode_linebreak::BreakOpportunity::Allowed || i < text.len()) && !after_slash {
+            found.push(i);
+        }
+    }
+    // UAX #14 (LB13) also forbids a break between a space and a slash, so with the break after the
+    // slash gone as well, "caption /word" had no break at all and the word split mid-letter. Word
+    // wraps "/word" whole to the next line: break before a slash that starts a word.
+    let before_slash: Vec<usize> = text
+        .match_indices('/')
+        .filter(|&(i, _)| {
+            text.get(..i)
+                .and_then(|t| t.chars().next_back())
+                .is_some_and(|c| {
+                    c.is_whitespace() && !matches!(c, '\u{a0}' | '\u{2007}' | '\u{202f}')
+                })
+                && text
+                    .get(i + 1..)
+                    .and_then(|t| t.chars().next())
+                    .is_some_and(char::is_alphanumeric)
+        })
+        .map(|(i, _)| i)
+        .collect();
+    if !before_slash.is_empty() {
+        found.extend(before_slash);
+    }
+
+    // Word breaks after a hyphen even when a digit follows ("2016-" / "2022"), where UAX #14
+    // keeps a hyphen and a number together (LB25): add those positions back. Only U+002D before
+    // ASCII digits is added here; a non-breaking hyphen (U+2011) and a minus sign (U+2212) stay
+    // unbreakable, and the other dashes keep their ordinary UAX #14 breaks.
+    let hyphen_breaks: Vec<usize> = text
+        .match_indices('-')
+        .filter_map(|(pos, _)| {
+            let i = pos + 1;
+            text.get(i..)
+                .and_then(|t| t.chars().next())
+                .is_some_and(|n| n.is_ascii_digit())
+                .then_some(i)
+        })
+        .collect();
+    if !hyphen_breaks.is_empty() {
+        found.extend(hyphen_breaks);
+        found.sort_unstable();
+        found.dedup();
+    }
+    // Myanmar has no spaces between words: it wraps between syllables.
+    if text
+        .chars()
+        .any(|c| matches!(u32::from(c), 0x1000..=0x109F | 0xA9E0..=0xA9FF | 0xAA60..=0xAA7F))
+    {
+        found.extend(ew_doc::cluster::myanmar_breaks(text));
+        found.sort_unstable();
+        found.dedup();
+    }
+    // Asian typography: kinsoku and breaking Latin words anywhere.
+    apply(text, &mut found, level, kinsoku, word_wrap);
+    found
 }
 
 /// Adjust the break opportunities `opps` (byte offsets into `text`: a line may start there) for
@@ -137,7 +192,7 @@ fn is_latin_letter(c: char) -> bool {
 }
 
 /// Hangul jamo, compatibility jamo, extended jamo, syllables and halfwidth Hangul.
-fn is_hangul(c: char) -> bool {
+pub fn is_hangul(c: char) -> bool {
     matches!(c as u32, 0x1100..=0x11FF | 0x3130..=0x318F | 0xA960..=0xA97F | 0xAC00..=0xD7FF | 0xFFA0..=0xFFDC)
 }
 

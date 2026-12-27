@@ -10,11 +10,11 @@
 
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
 use ew_doc::{CharProps, Document, Paragraph, StoryRef, para_block};
 use ew_doc_layout::{LayoutCache, LayoutOptions, Placed, ViewMode, layout};
 use ew_fonts::FontDb;
 use ew_fonts::catalogue::{self, Source};
+use serde::{Deserialize, Serialize};
 
 /// The child's mode, and the file it writes its layout to.
 pub(crate) const MODE_VAR: &str = "SUPER_FONTS_TEST_MODE";
@@ -181,7 +181,7 @@ fn add_catalogue_fonts() {
 /// Runs this test binary again as the child `test` (its path from the binary's root, as `module_path!()` gives it), which
 /// lays a document out in `mode` and writes it to `OUT_VAR`, and reads what it wrote.
 pub(crate) fn child(test: &str, mode: &str) -> Breaks {
-    let out = std::env::temp_dir().join(format!("super-fonts-{mode}-{}.json", std::process::id()));
+    let out = std::env::temp_dir().join(format!("ew-fonts-{mode}-{}.json", std::process::id()));
     let name = test.trim_start_matches("it::");
     let run = std::process::Command::new(std::env::current_exe().expect("the test binary"))
         .args([name, "--exact", "--include-ignored"])

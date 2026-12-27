@@ -364,6 +364,8 @@ pub(crate) fn touch_cells(s: &mut Session, tp: &Path) -> Result<(), CmdError> {
     Ok(())
 }
 
+/// Puts the caret at the start of cell `c` of row `r` of the table at `tp`, both clamped into the table. A row the view leaves
+/// out gives way to the next row it shows, else the nearest one above, else the paragraph after the table.
 pub(super) fn fix_caret(s: &mut Session, tp: &Path, r: usize, c: usize) -> CmdResult {
     let story = s.sel.focus.story;
     let Some(t) = s.doc.table(story, tp) else {
@@ -374,7 +376,22 @@ pub(super) fn fix_caret(s: &mut Session, tp: &Path, r: usize, c: usize) -> CmdRe
         }));
         return sel_result(s);
     };
-    let r = r.min(t.rows.len().saturating_sub(1));
+    let last = t.rows.len().saturating_sub(1);
+    let r = r.min(last);
+    let shown = |x: &usize| !s.row_hidden(story, tp, *x);
+    let Some(r) = (r..=last).find(shown).or_else(|| (0..r).rev().find(shown)) else {
+        let after = s
+            .doc
+            .para_paths(story)
+            .into_iter()
+            .find(|q| q > tp && !q.0.starts_with(&tp.0));
+        s.sel = Selection::caret(s.doc.clamp(&Pos {
+            story,
+            path: after.unwrap_or_else(|| tp.clone()),
+            off: 0,
+        }));
+        return sel_result(s);
+    };
     let c = c.min(
         t.rows
             .get(r)
@@ -485,6 +502,8 @@ pub(super) fn borders(s: &mut Session, v: &Value) -> CmdResult {
                 cur.left = Some(none);
                 cur.right = Some(none);
             }
+            "insideH" => cur.between = Some(b),
+            "insideV" => cur.inside_v = Some(b),
             "top" => cur.top = Some(b),
             "bottom" => cur.bottom = Some(b),
             "left" => cur.left = Some(b),
@@ -498,4 +517,78 @@ pub(super) fn borders(s: &mut Session, v: &Value) -> CmdResult {
             }
         }
     })
+}
+
+/// The cell's Diagonal Down (`down`) or Diagonal Up line.
+fn diagonal_of(p: &ew_doc::props::CellProps, down: bool) -> Option<Border> {
+    if down { p.diagonal_down } else { p.diagonal_up }
+}
+
+/// The cell's Diagonal Down (`down`) or Diagonal Up line, to set.
+fn diagonal_mut(p: &mut ew_doc::props::CellProps, down: bool) -> &mut Option<Border> {
+    if down {
+        &mut p.diagonal_down
+    } else {
+        &mut p.diagonal_up
+    }
+}
+
+/// The line a `border` param asks for: None for a missing or null one and for a style of none or nil.
+fn diagonal_line(v: &Value) -> Option<Border> {
+    let b = v.get("border").filter(|b| b.is_object())?;
+    let style = BorderStyle::from_ooxml(p::str(b, "style").unwrap_or("single"));
+    if style == BorderStyle::None {
+        return None;
+    }
+    Some(Border {
+        style,
+        width: p::f32(b, "width").unwrap_or(0.5).clamp(0.25, 6.0),
+        color: p::str(b, "color").and_then(Rgb::parse),
+        space: 0.0,
+    })
+}
+
+/// Table Design › Borders' Diagonal Down and Diagonal Up on the selected cells. With `toggle`, a selection whose every cell
+/// already holds the line loses it, as Word's press does.
+pub(super) fn diagonal(s: &mut Session, v: &Value) -> CmdResult {
+    let down = match p::str(v, "which") {
+        Some("down") => true,
+        Some("up") => false,
+        _ => return Err(CmdError::Params("which is down or up".into())),
+    };
+    let mut line = diagonal_line(v);
+    if p::bool(v, "toggle") == Some(true) && line.is_some() {
+        let (tp, _, _) = cell(s)?;
+        let t = s
+            .doc
+            .table(s.sel.focus.story, &tp)
+            .ok_or_else(|| CmdError::Disabled("the cursor isn't in a table".into()))?;
+        let held = super::cells::selected_cells(s).iter().all(|&(r, c)| {
+            t.rows
+                .get(r)
+                .and_then(|row| row.cells.get(c))
+                .is_some_and(|cl| diagonal_of(&cl.props, down) == line)
+        });
+        if held {
+            line = None;
+        }
+    }
+    with_cells(s, move |cl| *diagonal_mut(&mut cl.props, down) = line)
+}
+
+/// The caret cell's diagonals as `{"down", "up"}`, each `{"style", "width", "color"}` or null; null outside a table.
+pub(super) fn diagonal_state(s: &Session) -> Value {
+    let Some((t, r, c)) = super::nav::caret_table(s) else {
+        return Value::Null;
+    };
+    let Some(cl) = t.rows.get(r).and_then(|row| row.cells.get(c)) else {
+        return Value::Null;
+    };
+    let line = |b: Option<Border>| {
+        b.map_or(
+            Value::Null,
+            |b| json!({"style": b.style.ooxml(), "width": b.width, "color": b.color.map(Rgb::hex)}),
+        )
+    };
+    json!({"down": line(cl.props.diagonal_down), "up": line(cl.props.diagonal_up)})
 }

@@ -1,5 +1,13 @@
 use super::{Arc, Border, ParaLayout, Path, Rect, Rgb, Spin, StoryRef, TextDirection, Wrap};
 
+/// Which tracked change of a table cell a [`Placed::CellMark`] shows, each with its colour in Track Changes Options.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CellMarkKind {
+    Inserted,
+    Deleted,
+    Merged,
+}
+
 /// Something placed on a page (page coordinates, points, y down).
 #[derive(Clone, Debug)]
 pub enum Placed {
@@ -19,6 +27,14 @@ pub enum Placed {
     Fill {
         rect: Rect,
         color: Rgb,
+    },
+    /// A tracked change of a table cell or its row over the cell's area: drawn on the change's colour under the cell's text
+    /// where the markup shows it, and nothing elsewhere.
+    CellMark {
+        rect: Rect,
+        kind: CellMarkKind,
+        /// The change's record: a key of `Document::revisions`.
+        rev: u32,
     },
     Rule {
         x0: f32,
@@ -127,6 +143,7 @@ impl Placed {
                 *y += dy;
             }
             Placed::Fill { rect, .. }
+            | Placed::CellMark { rect, .. }
             | Placed::Image { rect, .. }
             | Placed::Shape { rect, .. }
             | Placed::Graphic { rect, .. }
@@ -211,6 +228,7 @@ impl Placed {
                 }
             }
             Placed::Fill { rect, .. }
+            | Placed::CellMark { rect, .. }
             | Placed::Image { rect, .. }
             | Placed::Shape { rect, .. }
             | Placed::Graphic { rect, .. }

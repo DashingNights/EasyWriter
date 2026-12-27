@@ -4,6 +4,7 @@ use super::{
     Value, json, p, sel_result,
 };
 use crate::cmd::levels::Mark;
+use ew_doc::props::{FontScript, Ink, ThemeScope};
 
 /// Toggle lists using effective paragraph numbering; an explicit off request removes numbering.
 pub(super) fn list(s: &mut Session, v: &Value, default: ListKind) -> CmdResult {
@@ -242,7 +243,7 @@ pub fn manage_list(s: &Session, alphabetical: bool) -> Value {
                     "hidden": st.hidden,
                     "basedOn": st.based_on.as_deref().and_then(|b| sheet.get(b)).map(|b| b.name.clone()),
                     "priority": st.priority,
-                    "format": own_format(st),
+                    "format": own_format(st, s.doc.settings.theme_scope()),
                     "latent": latent.iter().any(|l| l.id == st.id),
                 })
             })
@@ -251,10 +252,10 @@ pub fn manage_list(s: &Session, alphabetical: bool) -> Value {
 }
 
 /// The formatting a style sets itself (not what it inherits), for its description.
-fn own_format(st: &Style) -> Value {
+fn own_format(st: &Style, scope: ThemeScope) -> Value {
     let mut f = serde_json::Map::new();
     let c = &st.chr;
-    if let Some(x) = &c.font {
+    if let Some(x) = c.face(FontScript::Latin, scope) {
         f.insert("font".into(), json!(x));
     }
     if let Some(x) = c.size {
@@ -270,7 +271,7 @@ fn own_format(st: &Style) -> Value {
             f.insert(k.into(), json!(b));
         }
     }
-    if let Some(ew_doc::TextColor::Rgb(rgb)) = c.color {
+    if let Some(Ink::Rgb(rgb)) = c.color.map(|c| c.ink(scope)) {
         f.insert("color".into(), json!(rgb.hex()));
     }
     let pp = &st.para;

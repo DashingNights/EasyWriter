@@ -8,11 +8,11 @@
 
 use std::sync::OnceLock;
 
-use regex::{Captures, Regex};
-use serde_json::json;
 use ew_doc::props::NumRef;
 use ew_doc::section::NumFormat;
 use ew_doc::{Block, ContainerRole, Paragraph, Pos, StoryRef, post};
+use regex::{Captures, Regex};
+use serde_json::json;
 
 use crate::{CmdError, Selection, Session};
 
@@ -375,8 +375,8 @@ fn continues(s: &Session, story: StoryRef, num: u32, typed: u32) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
     use ew_doc::{Block, ContainerRole, Pos, StoryRef, post};
+    use serde_json::json;
 
     use crate::{Selection, Session};
 
@@ -390,10 +390,8 @@ mod tests {
 
     fn session_of(blocks: serde_json::Value) -> Session {
         Session::new(
-            ew_formats::post::read(
-                &json!({"doc": {"type": "doc", "content": blocks}}).to_string(),
-            )
-            .unwrap(),
+            ew_formats::post::read(&json!({"doc": {"type": "doc", "content": blocks}}).to_string())
+                .unwrap(),
         )
     }
 

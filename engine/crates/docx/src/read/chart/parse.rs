@@ -1,166 +1,210 @@
+use std::collections::{HashMap, HashSet};
+
 use ew_doc::numfmt::category_text;
 
-use super::model::{Axis, Grouping, Kind, Pos, Series};
+use super::model::{Axis, Grouping, Kind, Layout, Plot, Pos, Series, ValueAxis};
 use super::plot::label;
 use super::{
-    Chart, El, FONT, LINE_W, MAX_CELLS, MAX_POINTS, MAX_RADAR_SERIES, MAX_SERIES, MAX_SPOKES, Rgb,
-    fill_colour, int, measure, slot,
+    Chart, El, FONT, LINE_W, MAX_CELLS, MAX_LABEL, MAX_POINTS, MAX_RADAR_SERIES, MAX_SERIES,
+    MAX_SPOKES, Rgb, Undrawn, fill_colour, int, measure, slot, unsupported_name,
 };
 
+const COMBO: Undrawn = Undrawn::Unsupported("Combo chart");
+
+pub(super) fn types(area: &El) -> impl Iterator<Item = &El> {
+    area.els().filter(|e| e.name.ends_with("Chart"))
+}
+
+/// The types that hold a series and how they all lay out; the others draw nothing. An error when one is not drawn here or when
+/// they can't share a plot.
+fn drawn_types(area: &El) -> Result<(Vec<(&El, Kind)>, Layout), Undrawn> {
+    let unsupported = |ty: &El| Undrawn::Unsupported(unsupported_name(&ty.name));
+    let mut drawn = Vec::new();
+    for ty in types(area).filter(|ty| ty.child("c:ser").is_some()) {
+        drawn.push((ty, Kind::of(&ty.name).ok_or_else(|| unsupported(ty))?));
+    }
+    let Some((first, kind)) = drawn.first() else {
+        let known = types(area).any(|ty| Kind::of(&ty.name).is_some());
+        return Err(match types(area).next() {
+            Some(ty) if !known => unsupported(ty),
+            _ => Undrawn::Empty,
+        });
+    };
+    let layout = layout_of(first, *kind);
+    let alike = drawn
+        .iter()
+        .all(|(ty, kind)| layout_of(ty, *kind) == layout);
+    if drawn.len() > 1 && (layout == Layout::Round || !alike) {
+        return Err(COMBO);
+    }
+    // Each holds a series, so no more than these fit.
+    drawn.truncate(MAX_SERIES);
+    Ok((drawn, layout))
+}
+
+fn layout_of(ty: &El, kind: Kind) -> Layout {
+    match kind {
+        Kind::Bar if ty.child("c:barDir").and_then(|d| d.attr("val")) == Some("bar") => {
+            Layout::Sideways
+        }
+        Kind::Bar | Kind::Line | Kind::Area => Layout::Upright,
+        Kind::Scatter => Layout::Points,
+        Kind::Pie | Kind::Doughnut | Kind::Radar => Layout::Round,
+    }
+}
+
 impl Chart {
-    pub(super) fn parse(space: &El, theme: &[Rgb]) -> Option<Chart> {
-        let chart = space.child("c:chart")?;
-        let plot = chart.child("c:plotArea")?;
-        let ty = plot.els().find(|e| Kind::of(&e.name).is_some())?;
-        let kind = Kind::of(&ty.name)?;
-        let scatter = kind == Kind::Scatter;
+    pub(super) fn parse(space: &El, theme: &[Rgb]) -> Result<Chart, Undrawn> {
+        let chart = space.child("c:chart").ok_or(Undrawn::Empty)?;
+        let area = chart.child("c:plotArea").ok_or(Undrawn::Empty)?;
+        let (types, layout) = drawn_types(area)?;
+        let scatter = layout == Layout::Points;
+        let axes = ChartAxes::of(area, &types, scatter)?;
         let date1904 = space
             .child("c:date1904")
             .is_some_and(|d| d.attr("val").is_none_or(truthy));
-        let mut series = read_series(ty, scatter, theme);
-        if series.is_empty() {
-            return None;
-        }
-        let cats = ty
-            .children("c:ser")
-            .find_map(|s| s.child("c:cat"))
-            .map(|c| labels(Some(c), MAX_POINTS, date1904))
+        let mut room = Room::default();
+        let mut plots: Vec<Plot> = types
+            .iter()
+            .zip(&axes.on)
+            .map(|((ty, kind), axis)| {
+                let series = room.read(ty, scatter, theme, MAX_LABEL);
+                Plot::parse(ty, *kind, *axis, series)
+            })
+            .collect();
+        let mut cats = types
+            .iter()
+            .filter_map(|(ty, _)| ty.children("c:ser").find_map(|s| s.child("c:cat")))
+            .map(|c| labels(Some(c), MAX_POINTS, date1904, MAX_LABEL))
+            .find(|cats| !cats.is_empty())
             .unwrap_or_default();
-        let n = if kind == Kind::Radar {
-            series
-                .iter()
-                .map(|s| s.values.len())
-                .max()
-                .unwrap_or(0)
-                .max(cats.len())
-                .min(MAX_SPOKES)
-        } else if matches!(kind, Kind::Pie | Kind::Doughnut) {
-            series.first().map_or(0, |s| s.values.len()).max(cats.len())
+        let kind = plots.first().map(|p| p.kind);
+        let mut lens = plots.iter().flat_map(|p| &p.series).map(|s| s.values.len());
+        let n = if matches!(kind, Some(Kind::Pie | Kind::Doughnut)) {
+            lens.next()
         } else {
-            series
-                .iter()
-                .map(|s| s.values.len())
-                .max()
-                .unwrap_or(0)
-                .max(cats.len())
+            lens.max()
         };
+        let (most_points, most_series) = if kind == Some(Kind::Radar) {
+            (MAX_SPOKES, MAX_RADAR_SERIES)
+        } else {
+            (MAX_POINTS, MAX_SERIES)
+        };
+        let n = n.unwrap_or(0).max(cats.len()).min(most_points);
         // Every series is padded to `n` points, so keep only as many as the cell budget holds.
-        if let Some(keep) = MAX_CELLS.checked_div(n) {
-            series.truncate(keep.max(1));
+        let keep = MAX_CELLS
+            .checked_div(n)
+            .map_or(most_series, |k| k.clamp(1, most_series));
+        let mut first = 0;
+        for p in &mut plots {
+            p.first = first;
+            p.series.truncate(keep.saturating_sub(first));
+            first += p.series.len();
         }
-        if kind == Kind::Radar {
-            series.truncate(MAX_RADAR_SERIES);
-        }
-        let grouping = match ty.child("c:grouping").and_then(|g| g.attr("val")) {
-            Some("stacked") if matches!(kind, Kind::Bar | Kind::Area | Kind::Line) => {
-                Grouping::Stacked
-            }
-            Some("percentStacked") if matches!(kind, Kind::Bar | Kind::Area | Kind::Line) => {
-                Grouping::Percent
-            }
-            _ => Grouping::Clustered,
-        };
-        let mut cats = cats;
+        plots.retain(|p| !p.series.is_empty());
         cats.resize(n, String::new());
-        let radar_style = ty.child("c:radarStyle").and_then(|r| r.attr("val"));
-        let type_labels = show_values(ty.child("c:dLbls"));
-        for s in &mut series {
-            s.values.resize(n, None);
-            s.xs.resize(n, None);
-            s.labels = Some(s.labels.or(type_labels).unwrap_or(false));
-            if s.labels == Some(true) {
-                s.raw = s.values.clone();
+        for p in &mut plots {
+            for s in &mut p.series {
+                s.values.resize(n, None);
+                s.xs.resize(n, None);
+                if s.labels == Some(true) {
+                    s.raw = s.values.clone();
+                }
+            }
+            if p.grouping == Grouping::Percent {
+                to_percent(&mut p.series, n);
             }
         }
-        if grouping == Grouping::Percent {
-            to_percent(&mut series, n);
-        }
-        let (cat, val) = chart_axes(plot, scatter);
-        let val_fmt = if grouping == Grouping::Percent {
-            "0%".to_string()
-        } else {
-            val.fmt
-                .clone()
-                .or_else(|| series.iter().find_map(|s| s.fmt.clone()))
-                .unwrap_or_else(|| "General".to_string())
+        let value_axis = |el: Option<&El>, which: ValueAxis| {
+            let mut axis = axis(el);
+            let mut on = plots.iter().filter(|p| p.axis == which);
+            axis.fmt = if on.clone().any(|p| p.grouping == Grouping::Percent) {
+                Some("0%".to_string())
+            } else {
+                axis.fmt
+                    .or_else(|| on.find_map(|p| p.series.iter().find_map(|s| s.fmt.clone())))
+            };
+            axis
         };
-        let num = |n: &str| ty.child(n).and_then(|g| g.attr("val")).and_then(int);
-        Some(Chart {
-            kind,
-            horizontal: kind == Kind::Bar
-                && ty.child("c:barDir").and_then(|d| d.attr("val")) == Some("bar"),
-            grouping,
-            gap: num("c:gapWidth").unwrap_or(150).clamp(0, 500) as f32 / 100.0,
-            overlap: num("c:overlap").unwrap_or(0).clamp(-100, 100) as f32 / 100.0,
-            hole: num("c:holeSize").unwrap_or(50).clamp(10, 90) as f32 / 100.0,
-            first_angle: num("c:firstSliceAng").unwrap_or(0).clamp(0, 360) as f64,
-            radar_fill: radar_style == Some("filled"),
-            radar_marks: radar_style == Some("marker"),
-            vary: matches!(kind, Kind::Pie | Kind::Doughnut)
-                && ty
-                    .child("c:varyColors")
-                    .and_then(|v| v.attr("val"))
-                    .is_none_or(truthy),
+        let far = axes
+            .far
+            .map(|el| match value_axis(Some(el), ValueAxis::Second) {
+                deleted if deleted.deleted => Axis {
+                    min: deleted.min,
+                    max: deleted.max,
+                    ..Axis::default()
+                },
+                shown => shown,
+            });
+        Ok(Chart {
+            layout,
             n,
             cats,
-            title: title_of(chart, &series),
+            title: title_of(
+                chart,
+                match plots.as_slice() {
+                    [lone] => &lone.series,
+                    _ => &[],
+                },
+                MAX_LABEL,
+            ),
             title_overlay: overlay(chart.child("c:title")),
             legend: legend_pos(chart),
             legend_overlay: overlay(chart.child("c:legend")),
-            label_pos: ty
-                .child("c:dLbls")
-                .and_then(|d| d.child("c:dLblPos"))
-                .and_then(|p| p.attr("val"))
-                .map(str::to_string),
-            plot_fill: plot.child("c:spPr").and_then(|p| fill_colour(p, theme)),
+            plot_fill: area.child("c:spPr").and_then(|p| fill_colour(p, theme)),
             text_color: space
                 .child("c:txPr")
                 .and_then(|t| t.find("a:defRPr"))
                 .and_then(|d| fill_colour(d, theme)),
-            series,
             accents: (4..10).map(|i| slot(theme, i)).collect(),
-            cat,
-            val,
+            cat: axis(axes.cat),
+            val: value_axis(axes.val, ValueAxis::First),
+            far,
             text_size: text_size(space),
-            val_fmt,
             date1904,
-            plot_border: plot
+            plot_border: area
                 .child("c:spPr")
                 .and_then(|p| p.child("a:ln"))
                 .and_then(|l| fill_colour(l, theme)),
+            plots,
         })
     }
 
-    pub(super) fn stacked(&self) -> bool {
-        self.grouping != Grouping::Clustered
+    /// The value axis `which`; the first one for a second the chart lacks, on which no plot stands.
+    pub(super) fn value_axis(&self, which: ValueAxis) -> &Axis {
+        match which {
+            ValueAxis::First => &self.val,
+            ValueAxis::Second => self.far.as_ref().unwrap_or(&self.val),
+        }
     }
 
     fn accent(&self, i: usize) -> Rgb {
         self.accents.get(i % 6).copied().unwrap_or(Rgb::BLACK)
     }
 
-    pub(super) fn series_colour(&self, j: usize) -> Rgb {
-        self.series
+    /// Colour of series `j` of plot `p`: its own, else the accent of its place in the chart.
+    pub(super) fn series_colour(&self, p: &Plot, j: usize) -> Rgb {
+        p.series
             .get(j)
             .and_then(|s| s.color)
-            .unwrap_or_else(|| self.accent(j))
+            .unwrap_or_else(|| self.accent(p.first + j))
     }
 
-    /// Colour of point `i` of series `j`: its `c:dPt` override, else the varied accent (pie) or
+    /// Colour of point `i` of series `j` of plot `p`: its `c:dPt` override, else the varied accent (pie) or
     /// the series colour.
-    pub(super) fn point_colour(&self, j: usize, i: usize) -> Rgb {
-        if let Some(Some(c)) = self.series.get(j).and_then(|s| s.points.get(i)) {
+    pub(super) fn point_colour(&self, p: &Plot, j: usize, i: usize) -> Rgb {
+        if let Some(Some(c)) = p.series.get(j).and_then(|s| s.points.get(i)) {
             return *c;
         }
-        if self.vary {
+        if p.vary {
             self.accent(i)
         } else {
-            self.series_colour(j)
+            self.series_colour(p, j)
         }
     }
 
-    pub(super) fn legend_entries(&self) -> Vec<(String, Rgb)> {
-        if matches!(self.kind, Kind::Pie | Kind::Doughnut) {
+    pub(super) fn legend_entries(&self, p: &Plot) -> Vec<(String, Rgb)> {
+        if matches!(p.kind, Kind::Pie | Kind::Doughnut) {
             return self
                 .cats
                 .iter()
@@ -172,38 +216,108 @@ impl Chart {
                         } else {
                             c.clone()
                         },
-                        self.point_colour(0, i),
+                        self.point_colour(p, 0, i),
                     )
                 })
                 .collect();
         }
-        self.series
+        p.series
             .iter()
             .enumerate()
             .map(|(j, s)| {
                 (
                     if s.name.is_empty() {
-                        format!("Series {}", j + 1)
+                        format!("Series {}", p.first + j + 1)
                     } else {
                         s.name.clone()
                     },
-                    self.series_colour(j),
+                    self.series_colour(p, j),
                 )
             })
             .collect()
     }
 }
 
-/// The series of a chart type element, within the chart's cell budget.
-pub(super) fn read_series(ty: &El, scatter: bool, theme: &[Rgb]) -> Vec<Series> {
-    let mut budget = MAX_CELLS;
-    let mut series = Vec::new();
-    for ser in ty.children("c:ser").take(MAX_SERIES) {
-        let s = Series::parse(ser, scatter, theme, budget.min(MAX_POINTS));
-        budget = budget.saturating_sub(s.values.len().max(s.xs.len()));
-        series.push(s);
+impl Plot {
+    fn parse(ty: &El, kind: Kind, axis: ValueAxis, mut series: Vec<Series>) -> Plot {
+        let val = |name: &str| ty.child(name).and_then(|e| e.attr("val"));
+        // The strict form writes these as percentages ("150%").
+        let num = |name: &str| val(name).and_then(|v| int(v.trim_end_matches('%')));
+        let type_labels = show_values(ty.child("c:dLbls"));
+        for s in &mut series {
+            s.labels = Some(s.labels.or(type_labels).unwrap_or(false));
+        }
+        Plot {
+            kind,
+            grouping: grouping_of(ty, kind),
+            gap: num("c:gapWidth").unwrap_or(150).clamp(0, 500) as f32 / 100.0,
+            overlap: num("c:overlap").unwrap_or(0).clamp(-100, 100) as f32 / 100.0,
+            hole: num("c:holeSize").unwrap_or(50).clamp(10, 90) as f32 / 100.0,
+            first_angle: num("c:firstSliceAng").unwrap_or(0).clamp(0, 360) as f64,
+            radar_fill: val("c:radarStyle") == Some("filled"),
+            radar_marks: val("c:radarStyle") == Some("marker"),
+            vary: matches!(kind, Kind::Pie | Kind::Doughnut)
+                && val("c:varyColors").is_none_or(truthy),
+            label_pos: ty
+                .child("c:dLbls")
+                .and_then(|d| d.child("c:dLblPos"))
+                .and_then(|p| p.attr("val"))
+                .map(str::to_string),
+            series,
+            first: 0,
+            axis,
+        }
     }
-    series
+}
+
+fn grouping_of(ty: &El, kind: Kind) -> Grouping {
+    match ty.child("c:grouping").and_then(|g| g.attr("val")) {
+        Some("stacked") if matches!(kind, Kind::Bar | Kind::Area | Kind::Line) => Grouping::Stacked,
+        Some("percentStacked") if matches!(kind, Kind::Bar | Kind::Area | Kind::Line) => {
+            Grouping::Percent
+        }
+        _ => Grouping::Clustered,
+    }
+}
+
+/// The series of a plot, each name cut to `text_cap` characters.
+pub(super) fn read_series(ty: &El, scatter: bool, theme: &[Rgb], text_cap: usize) -> Vec<Series> {
+    Room::default().read(ty, scatter, theme, text_cap)
+}
+
+/// What the types read so far leave of the most series and cells one chart holds.
+pub(super) struct Room {
+    series: usize,
+    cells: usize,
+}
+
+impl Default for Room {
+    fn default() -> Room {
+        Room {
+            series: MAX_SERIES,
+            cells: MAX_CELLS,
+        }
+    }
+}
+
+impl Room {
+    /// The series of `ty` that still fit, each name cut to `text_cap` characters.
+    pub(super) fn read(
+        &mut self,
+        ty: &El,
+        scatter: bool,
+        theme: &[Rgb],
+        text_cap: usize,
+    ) -> Vec<Series> {
+        let mut series = Vec::new();
+        for ser in ty.children("c:ser").take(self.series) {
+            let s = Series::parse(ser, scatter, theme, self.cells.min(MAX_POINTS), text_cap);
+            self.cells = self.cells.saturating_sub(s.values.len().max(s.xs.len()));
+            series.push(s);
+        }
+        self.series = self.series.saturating_sub(series.len());
+        series
+    }
 }
 
 /// Values as their share of each category's total (100% stacked charts).
@@ -221,15 +335,89 @@ fn to_percent(series: &mut [Series], n: usize) {
     }
 }
 
-/// The category axis (scatter: the horizontal value axis) and the value axis of a plot area.
-fn chart_axes(plot: &El, scatter: bool) -> (Axis, Axis) {
-    let (cat, val) = axis_elements(plot, scatter);
-    (axis(cat), axis(val))
+/// The axis elements a chart's types stand on.
+struct ChartAxes<'a> {
+    /// The category axis (scatter: the horizontal value axis) of the first type whose own the file shows, else of the first.
+    cat: Option<&'a El>,
+    /// The value axis of the first type.
+    val: Option<&'a El>,
+    /// The value axis of the types that name another one.
+    far: Option<&'a El>,
+    /// The value axis each type stands on: `val` is the first, `far` the second.
+    on: Vec<ValueAxis>,
+}
+
+impl<'a> ChartAxes<'a> {
+    /// The axes `types` name by `c:axId`, and the plot area's first ones for a type that names none. An error when they need a
+    /// third value axis, or one that reads as shares for one type and as values for another.
+    fn of(area: &'a El, types: &[(&El, Kind)], scatter: bool) -> Result<ChartAxes<'a>, Undrawn> {
+        let (first_cat, first_val) = axis_elements(area, scatter);
+        let id = |e: &'a El| e.child("c:axId").and_then(|i| i.attr("val"));
+        let mut by_id: HashMap<&str, &El> = HashMap::new();
+        // The one type of a plot area stands on its first axes, whatever it names.
+        if self::types(area).nth(1).is_some() {
+            for axis in area.els().filter(|e| !e.name.ends_with("Chart")) {
+                if let Some(id) = id(axis) {
+                    by_id.entry(id).or_insert(axis);
+                }
+            }
+        }
+        let mut cats = Vec::new();
+        let mut vals: Vec<(Option<&El>, bool)> = Vec::new();
+        let mut on = Vec::with_capacity(types.len());
+        for (ty, kind) in types {
+            // A type names two axes, one for each direction.
+            let named = ty
+                .children("c:axId")
+                .take(2)
+                .filter_map(|i| by_id.get(i.attr("val")?).copied());
+            let (own_cat, own_val) = axes_among(named, scatter);
+            cats.extend(own_cat);
+            let val = own_val.or(first_val);
+            let shares = grouping_of(ty, *kind) == Grouping::Percent;
+            let same = |(v, _): &(Option<&El>, bool)| {
+                v.map(std::ptr::from_ref) == val.map(std::ptr::from_ref)
+            };
+            let at = vals.iter().position(same).unwrap_or(vals.len());
+            if at == vals.len() {
+                vals.push((val, shares));
+            }
+            if at > 1 || vals.get(at).is_some_and(|(_, s)| *s != shares) {
+                return Err(COMBO);
+            }
+            on.push(if at == 0 {
+                ValueAxis::First
+            } else {
+                ValueAxis::Second
+            });
+        }
+        let shown = cats.iter().find(|a| !axis_deleted(a));
+        let mut vals = vals.into_iter().map(|(v, _)| v);
+        Ok(ChartAxes {
+            cat: shown.or(cats.first()).copied().or(first_cat),
+            val: vals.next().flatten(),
+            far: vals.next().flatten(),
+            on,
+        })
+    }
 }
 
 /// The elements of the category axis (scatter: the horizontal value axis) and the value axis of a plot area.
 pub(super) fn axis_elements(plot: &El, scatter: bool) -> (Option<&El>, Option<&El>) {
-    let vals_ax: Vec<&El> = plot.children("c:valAx").collect();
+    axes_among(plot.els(), scatter)
+}
+
+/// The first category axis (scatter: the horizontal value axis) and the first value axis among `els`.
+fn axes_among<'a>(
+    els: impl Iterator<Item = &'a El>,
+    scatter: bool,
+) -> (Option<&'a El>, Option<&'a El>) {
+    let els: Vec<&El> = els.collect();
+    let vals_ax: Vec<&El> = els
+        .iter()
+        .copied()
+        .filter(|e| e.name == "c:valAx")
+        .collect();
     let horiz_pos = |a: &&El| {
         matches!(
             a.child("c:axPos").and_then(|p| p.attr("val")),
@@ -251,15 +439,15 @@ pub(super) fn axis_elements(plot: &El, scatter: bool) -> (Option<&El>, Option<&E
     } else {
         (vals_ax.first().copied(), None)
     };
-    let cat_el = plot
-        .els()
+    let cat_el = els
+        .into_iter()
         .find(|e| matches!(e.name.as_str(), "c:catAx" | "c:dateAx"));
     (if scatter { x_el } else { cat_el }, val_el)
 }
 
 /// The chart's title. An empty `c:title` shows the series name (Word's automatic title of a
 /// one-series chart) unless the automatic title is deleted.
-pub(super) fn title_of(chart: &El, series: &[Series]) -> Option<String> {
+pub(super) fn title_of(chart: &El, series: &[Series], text_cap: usize) -> Option<String> {
     let auto_deleted = chart
         .child("c:autoTitleDeleted")
         .and_then(|a| a.attr("val"))
@@ -272,7 +460,9 @@ pub(super) fn title_of(chart: &El, series: &[Series]) -> Option<String> {
     } else {
         None
     };
-    chart.child("c:title").and_then(|t| title_text(t).or(auto))
+    chart
+        .child("c:title")
+        .and_then(|t| title_text(t, text_cap).or(auto))
 }
 
 /// Whether a `c:dLbls` shows the values (`None` when there's none, or it doesn't say).
@@ -323,11 +513,11 @@ pub(super) fn text_size(space: &El) -> f32 {
 }
 
 impl Series {
-    fn parse(ser: &El, scatter: bool, theme: &[Rgb], cap: usize) -> Series {
+    fn parse(ser: &El, scatter: bool, theme: &[Rgb], cap: usize, text_cap: usize) -> Series {
         let name = ser
             .child("c:tx")
             .and_then(|t| t.find("c:v"))
-            .map(|v| label(v.text().trim()))
+            .map(|v| label(v.text().trim(), text_cap))
             .unwrap_or_default();
         let sp = ser.child("c:spPr");
         let ln = sp.and_then(|p| p.child("a:ln"));
@@ -387,7 +577,7 @@ const MAX_FORMAT_CODE: usize = 255;
 
 /// Category labels of a `c:cat` (string or number cache), capped. Numbers show in the cache's
 /// format code (dates included); text and `General` numbers as they are stored.
-pub(super) fn labels(el: Option<&El>, cap: usize, date1904: bool) -> Vec<String> {
+pub(super) fn labels(el: Option<&El>, cap: usize, date1904: bool, text_cap: usize) -> Vec<String> {
     let Some(el) = el else { return Vec::new() };
     let Some(cache) = el
         .find("c:strCache")
@@ -406,12 +596,64 @@ pub(super) fn labels(el: Option<&El>, cap: usize, date1904: bool) -> Vec<String>
             let text = p.unwrap_or_default();
             match (code.as_deref(), text.trim().parse::<f64>()) {
                 (Some(code), Ok(v)) if v.is_finite() => {
-                    label(&category_text(v, code, 1.0, date1904))
+                    label(&category_text(v, code, 1.0, date1904), text_cap)
                 }
-                _ => label(&text),
+                _ => label(&text, text_cap),
             }
         })
         .collect()
+}
+
+/// Most category levels read from one chart, the inner ones first. It bounds the work a hostile part can ask for.
+const MAX_LEVELS: usize = 128;
+
+/// A category's labels in levels (`c:multiLvlStrRef`): one label a row, its levels' labels joined by a space from the outermost
+/// in and cut to `text_cap` characters, and the outer levels' own labels, each once, in file order. An outer label holds for its
+/// row and the rows after it up to its level's next one. None when `cat` holds no level.
+pub(super) fn level_labels(
+    cat: &El,
+    cap: usize,
+    text_cap: usize,
+) -> Option<(Vec<String>, Vec<String>)> {
+    let cache = cat.child("c:multiLvlStrRef")?.child("c:multiLvlStrCache")?;
+    let levels: Vec<Vec<Option<String>>> = cache
+        .children("c:lvl")
+        .take(MAX_LEVELS)
+        .map(|level| pts(level, cap))
+        .collect();
+    let (_, outer) = levels.split_first()?;
+    let mut groups: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for text in outer.iter().flatten().flatten() {
+        let text = label(text, text_cap);
+        if !text.is_empty() && seen.insert(text.clone()) {
+            groups.push(text);
+        }
+    }
+    // The declared count keeps the rows at the end that no level labels.
+    let declared = pts(cache, cap).len();
+    let count = levels.iter().map(Vec::len).fold(declared, usize::max);
+    let mut rows = vec![String::new(); count];
+    for (depth, level) in levels.iter().enumerate().rev() {
+        let mut held = String::new();
+        for (i, row) in rows.iter_mut().enumerate() {
+            let own = level.get(i).and_then(Option::as_deref).unwrap_or_default();
+            let own = own.trim();
+            // The innermost level labels its own row alone.
+            if depth == 0 || !own.is_empty() {
+                held = label(own, text_cap);
+            }
+            if held.is_empty() {
+                continue;
+            }
+            if !row.is_empty() {
+                row.push(' ');
+            }
+            row.push_str(&held);
+            *row = label(row, text_cap);
+        }
+    }
+    Some((rows, groups))
 }
 
 /// Values of a `c:val`-style element (number cache or literal), capped; with its format code.
@@ -479,12 +721,10 @@ pub(super) fn axis(a: Option<&El>) -> Axis {
             .filter(|v| v.is_finite())
     };
     Axis {
-        deleted: a
-            .child("c:delete")
-            .and_then(|d| d.attr("val"))
-            .is_some_and(truthy),
+        deleted: axis_deleted(a),
+        labels: a.child("c:tickLblPos").and_then(|p| p.attr("val")) != Some("none"),
         grid: a.child("c:majorGridlines").is_some(),
-        title: a.child("c:title").and_then(title_text),
+        title: a.child("c:title").and_then(|t| title_text(t, MAX_LABEL)),
         line: a
             .child("c:spPr")
             .and_then(|p| p.child("a:ln"))
@@ -502,7 +742,13 @@ pub(super) fn axis(a: Option<&El>) -> Axis {
     }
 }
 
-fn title_text(t: &El) -> Option<String> {
+fn axis_deleted(a: &El) -> bool {
+    a.child("c:delete")
+        .and_then(|d| d.attr("val"))
+        .is_some_and(truthy)
+}
+
+fn title_text(t: &El, text_cap: usize) -> Option<String> {
     let tx = t.child("c:tx")?;
     let s = match tx.child("c:rich") {
         Some(rich) => {
@@ -512,7 +758,7 @@ fn title_text(t: &El) -> Option<String> {
         }
         None => tx.find("c:v").map(|v| v.text()).unwrap_or_default(),
     };
-    let s = label(s.trim());
+    let s = label(s.trim(), text_cap);
     (!s.is_empty()).then_some(s)
 }
 

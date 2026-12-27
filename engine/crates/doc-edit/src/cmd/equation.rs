@@ -2,12 +2,12 @@
 //! structures, symbols, caret movement, delete, build-up), convert between built-up and linear
 //! form, inline/display, justification and equation numbers.
 
-use serde_json::{Value, json};
 use ew_doc::math::{Arg, MNode, Math, MathJc, parse_linear, to_linear};
 use ew_doc::math_edit::{self as me, MathPos, TypeStyle};
 use ew_doc::math_latex::{parse_latex, to_latex};
 use ew_doc::para::OBJ;
 use ew_doc::{InlineObject, Pos};
+use serde_json::{Value, json};
 
 use super::{delete_selection, sel_result, split_para};
 use crate::{CmdError, CmdResult, CommandSpec, ImeEditOutcome, MathEdit, Selection, Session, p};

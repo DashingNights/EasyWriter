@@ -1,14 +1,14 @@
 // ph-smartart-2: Insert > Diagram's Choose a Diagram dialog and More Layouts (Word's Choose a SmartArt Graphic): the categories
-// on the left, the layout tiles in the middle, the picked layout's description on the right. Word's other categories (Picture,
-// Timeline, Meet The Team, Text Card, Office.com) stay out because EasyWriter has no such layouts.
+// on the left, the layout tiles in the middle, the picked layout's description on the right. Word's other categories (Timeline,
+// Meet The Team, Text Card, Office.com) stay out because EasyWriter has no such layouts.
 import { useState } from 'react';
-import { Blend, Grid2x2, LayoutGrid, Network, Orbit, RefreshCw, Triangle, Workflow } from 'lucide-react';
+import { Blend, Grid2x2, Images, LayoutGrid, ListTree, Network, Orbit, RefreshCw, Triangle, Workflow } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { WordDialog } from '../../../tooling/kit/WordDialog.jsx';
 import { CATEGORIES, LAYOUTS } from './layouts.mjs';
 
 /** A layout's `icon` name → its lucide component (ChooseDialog's tiles, the galleries' previews and tiles). */
-export const ICONS = { LayoutGrid, Workflow, RefreshCw, Network, Orbit, Blend, Grid2x2, Triangle };
+export const ICONS = { LayoutGrid, Workflow, RefreshCw, Network, ListTree, Orbit, Blend, Grid2x2, Triangle, Images };
 
 export function ChooseDialog({ value, onClose }) {
   const [picked, setPicked] = useState(value ?? 'basicList');

@@ -2,10 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use kurbo::{CubicBez, ParamCurve, Point, Vec2};
-use serde::{Deserialize, Serialize};
 use ew_doc::freeform::NodeKind;
 use ew_doc::shape::{Network, Segment, Vertex};
+use kurbo::{CubicBez, ParamCurve, Point, Vec2};
+use serde::{Deserialize, Serialize};
 
 use crate::edit::Refusal;
 
@@ -44,6 +44,12 @@ pub enum NetworkEdit {
         radius: Option<f32>,
     },
     Insert(Insertion),
+    /// New vertices and segments. A segment's `a` and `b` name a vertex of the network or, from the network's vertex
+    /// count on, one of `vertices`. It makes no region.
+    Add {
+        vertices: Vec<Vertex>,
+        segments: Vec<Segment>,
+    },
     /// The segments go, and the vertices with every segment touching them. With `heal`, a vertex with one segment ending
     /// at it and one starting from it becomes one segment from the first's start to the second's end.
     Delete {
@@ -83,9 +89,27 @@ pub enum Insertion {
 /// Each vertex's segment ends.
 type Ends = Vec<Vec<(usize, Side)>>;
 
+/// Where one edit put the parts it was given, in the numbering it was given.
+#[derive(Debug, Default)]
+pub(crate) struct Moved {
+    /// The vertex count and the segment count before the edit; a part at or past them after it is new.
+    pub(crate) before: [u32; 2],
+    /// Each old vertex's new index, `None` when it went; empty when every index is kept.
+    pub(crate) vertices: Vec<Option<u32>>,
+    /// As `vertices`, for the segments.
+    pub(crate) segments: Vec<Option<u32>>,
+    /// Each old segment end whose handle is now at another segment end, or gone. A target below `before[1]` is an old
+    /// index; one at or past it is new. An end not listed is at its segment's new index on the same side.
+    pub(crate) ends: Vec<((u32, Side), Option<(u32, Side)>)>,
+}
+
 /// Runs `edit` on `n`, then drops each region loop that two vertices no segment joins have broken and each region left
 /// with none, as `sanitized` does. Refused, `n` is unchanged.
-pub(crate) fn run(n: &mut Network, edit: &NetworkEdit) -> Result<(), Refusal> {
+pub(crate) fn run(n: &mut Network, edit: &NetworkEdit) -> Result<Moved, Refusal> {
+    let mut moved = Moved {
+        before: [n.vertices.len() as u32, n.segments.len() as u32],
+        ..Moved::default()
+    };
     match edit {
         NetworkEdit::Move { to } => {
             vertices(n, to.iter().map(|(v, _)| *v))?;
@@ -131,6 +155,10 @@ pub(crate) fn run(n: &mut Network, edit: &NetworkEdit) -> Result<(), Refusal> {
                 NodeKind::Smooth
             };
             thread(n, s.a, s.b, mid);
+            let second = n.segments.len() as u32 - 1;
+            moved
+                .ends
+                .push(((*segment, Side::B), Some((second, Side::B))));
         }
         NetworkEdit::Insert(Insertion::Point { at, from }) => {
             vertices(n, *from)?;
@@ -144,6 +172,18 @@ pub(crate) fn run(n: &mut Network, edit: &NetworkEdit) -> Result<(), Refusal> {
                 n.segments.push(between(a, b));
             }
         }
+        NetworkEdit::Add {
+            vertices: added,
+            segments: joined,
+        } => {
+            let count = n.vertices.len() + added.len();
+            let mut ends = joined.iter().flat_map(|s| [s.a, s.b]);
+            if let Some(v) = ends.find(|v| *v as usize >= count) {
+                return Err(Refusal::NoVertex(v));
+            }
+            n.vertices.extend_from_slice(added);
+            n.segments.extend_from_slice(joined);
+        }
         NetworkEdit::Delete {
             vertices: list,
             segments: cut,
@@ -151,7 +191,7 @@ pub(crate) fn run(n: &mut Network, edit: &NetworkEdit) -> Result<(), Refusal> {
         } => {
             vertices(n, list.iter().copied())?;
             segments(n, cut.iter().copied())?;
-            delete(n, list, cut, *heal);
+            delete(n, list, cut, *heal, &mut moved);
         }
         NetworkEdit::Cut { at } => {
             segments(n, at.iter().map(|(s, _)| *s))?;
@@ -162,14 +202,17 @@ pub(crate) fn run(n: &mut Network, edit: &NetworkEdit) -> Result<(), Refusal> {
             for (s, mut ts) in by_segment {
                 ts.sort_by(f64::total_cmp);
                 ts.dedup();
-                cut(n, s, &ts);
+                let last = cut(n, s, &ts);
+                moved
+                    .ends
+                    .push(((s as u32, Side::B), Some((last, Side::B))));
             }
         }
-        NetworkEdit::Join { a, b, smooth } => join(n, *a, *b, *smooth)?,
+        NetworkEdit::Join { a, b, smooth } => join(n, *a, *b, *smooth, &mut moved)?,
         NetworkEdit::Close { vertex } => close(n, *vertex)?,
     }
     n.drop_broken_loops();
-    Ok(())
+    Ok(moved)
 }
 
 fn vertices(n: &Network, list: impl IntoIterator<Item = u32>) -> Result<(), Refusal> {
@@ -374,8 +417,8 @@ fn thread(n: &mut Network, a: u32, b: u32, mid: u32) {
     }
 }
 
-/// Cuts segment `s` at each of `ts`, in order, the halves parting at two new vertices.
-fn cut(n: &mut Network, s: usize, ts: &[f64]) {
+/// Cuts segment `s` at each of `ts`, in order, the halves parting at two new vertices. Returns the last piece.
+fn cut(n: &mut Network, s: usize, ts: &[f64]) -> u32 {
     let (mut rest, mut done) = (s, 0.0);
     for &t in ts {
         let mid = split(n, rest, (t - done) / (1.0 - done));
@@ -385,9 +428,29 @@ fn cut(n: &mut Network, s: usize, ts: &[f64]) {
         n.segments[rest].a = twin;
         done = t;
     }
+    rest as u32
 }
 
-fn delete(n: &mut Network, list: &[u32], cut: &[u32], heal: bool) {
+/// Folds into `ends` a heal that gives `into` the far end of `out`: the handle at `into`'s `b` and the one at `out`'s `a`
+/// go, and the one at `out`'s `b` moves to `into`'s.
+fn healed(ends: &mut Vec<((u32, Side), Option<(u32, Side)>)>, into: u32, out: u32) {
+    let step = |at: (u32, Side)| match at {
+        (s, Side::B) if s == into => None,
+        (s, Side::A) if s == out => None,
+        (s, Side::B) if s == out => Some((into, Side::B)),
+        other => Some(other),
+    };
+    for (_, to) in ends.iter_mut() {
+        *to = to.and_then(step);
+    }
+    for from in [(into, Side::B), (out, Side::A), (out, Side::B)] {
+        if !ends.iter().any(|(listed, _)| *listed == from) {
+            ends.push((from, step(from)));
+        }
+    }
+}
+
+fn delete(n: &mut Network, list: &[u32], cut: &[u32], heal: bool, moved: &mut Moved) {
     let mut gone_s = vec![false; n.segments.len()];
     for &s in cut {
         gone_s[s as usize] = true;
@@ -410,6 +473,7 @@ fn delete(n: &mut Network, list: &[u32], cut: &[u32], heal: bool) {
         let s = &mut n.segments[into];
         (s.b, s.tb) = (o.b, o.tb);
         gone_s[out] = true;
+        healed(&mut moved.ends, into as u32, out as u32);
         for e in &mut ends[o.b as usize] {
             if *e == (out, Side::B) {
                 *e = (into, Side::B);
@@ -417,20 +481,30 @@ fn delete(n: &mut Network, list: &[u32], cut: &[u32], heal: bool) {
         }
         ends[v as usize].clear();
     }
-    remove(n, &gone_v, &gone_s);
+    (moved.vertices, moved.segments) = remove(n, &gone_v, &gone_s);
+}
+
+/// Each index's new index when the parts `kept` lets through are numbered again in order, `None` for one that goes.
+fn numbered(kept: impl IntoIterator<Item = bool>) -> Vec<Option<u32>> {
+    let mut next = 0u32;
+    kept.into_iter()
+        .map(|k| {
+            k.then(|| {
+                next += 1;
+                next - 1
+            })
+        })
+        .collect()
 }
 
 /// Drops the marked segments, and the marked vertices with every segment touching them and their loop entries, and
-/// numbers the rest again.
-fn remove(n: &mut Network, gone_v: &[bool], gone_s: &[bool]) {
-    let mut index = Vec::with_capacity(gone_v.len());
-    let mut next = 0u32;
-    for gone in gone_v {
-        index.push((!gone).then(|| {
-            next += 1;
-            next - 1
-        }));
-    }
+/// numbers the rest again. Returns each old vertex's and each old segment's new index.
+fn remove(
+    n: &mut Network,
+    gone_v: &[bool],
+    gone_s: &[bool],
+) -> (Vec<Option<u32>>, Vec<Option<u32>>) {
+    let index = numbered(gone_v.iter().map(|gone| !gone));
     let renumbered = |v: &mut u32| match index[*v as usize] {
         Some(i) => {
             *v = i;
@@ -438,10 +512,13 @@ fn remove(n: &mut Network, gone_v: &[bool], gone_s: &[bool]) {
         }
         None => false,
     };
+    let mut kept_s = Vec::with_capacity(gone_s.len());
     let mut i = 0;
     n.segments.retain_mut(|s| {
         i += 1;
-        !gone_s[i - 1] && renumbered(&mut s.a) && renumbered(&mut s.b)
+        let kept = !gone_s[i - 1] && renumbered(&mut s.a) && renumbered(&mut s.b);
+        kept_s.push(kept);
+        kept
     });
     let mut k = 0;
     n.vertices.retain(|_| {
@@ -451,6 +528,7 @@ fn remove(n: &mut Network, gone_v: &[bool], gone_s: &[bool]) {
     for l in n.regions.iter_mut().flat_map(|r| &mut r.loops) {
         l.retain_mut(renumbered);
     }
+    (index, numbered(kept_s))
 }
 
 /// The run of segments from vertex `v` along segment `s` through vertices with two segment ends, and the vertex it stops
@@ -484,12 +562,16 @@ fn role(ends: &Ends, v: u32) -> Result<Option<Side>, Refusal> {
     }
 }
 
-/// Turns round the chain from `v`, which has one segment: each segment's ends swap, and their tangents with them.
-fn turn(n: &mut Network, ends: &Ends, v: u32) {
+/// Turns round the chain from `v`, which has one segment: each segment's ends swap, and their tangents with them. Each
+/// turned segment's handles swap sides in `moved`.
+fn turn(n: &mut Network, ends: &Ends, v: u32, moved: &mut Moved) {
     let (run, _) = walk(n, ends, v, ends[v as usize][0].0);
-    for s in run {
-        let s = &mut n.segments[s];
+    for i in run {
+        let s = &mut n.segments[i];
         (s.a, s.b, s.ta, s.tb) = (s.b, s.a, s.tb, s.ta);
+        let i = i as u32;
+        moved.ends.push(((i, Side::A), Some((i, Side::B))));
+        moved.ends.push(((i, Side::B), Some((i, Side::A))));
     }
 }
 
@@ -508,15 +590,15 @@ fn travel(n: &Network, ends: &Ends, v: u32) -> Option<Vec2> {
     (way.hypot() > 0.0).then(|| way.normalize())
 }
 
-fn join(n: &mut Network, a: u32, b: u32, smooth: bool) -> Result<(), Refusal> {
+fn join(n: &mut Network, a: u32, b: u32, smooth: bool, moved: &mut Moved) -> Result<(), Refusal> {
     vertices(n, [a, b])?;
     if a == b {
         return Err(Refusal::JoinItself(a));
     }
     let unturned = ends(n);
     match (role(&unturned, a)?, role(&unturned, b)?) {
-        (Some(Side::B), Some(Side::B)) => turn(n, &unturned, b),
-        (Some(Side::A), Some(Side::A)) => turn(n, &unturned, a),
+        (Some(Side::B), Some(Side::B)) => turn(n, &unturned, b, moved),
+        (Some(Side::A), Some(Side::A)) => turn(n, &unturned, a, moved),
         _ => {}
     }
     let ends = ends(n);
@@ -533,7 +615,9 @@ fn join(n: &mut Network, a: u32, b: u32, smooth: bool) -> Result<(), Refusal> {
                 }
             }
         }
-        remove(n, &gone, &vec![false; n.segments.len()]);
+        let (mut index, _) = remove(n, &gone, &vec![false; n.segments.len()]);
+        index[b as usize] = index[a as usize];
+        moved.vertices = index;
         return Ok(());
     }
     let reach = (at(n, to) - at(n, from)).hypot() / 3.0;

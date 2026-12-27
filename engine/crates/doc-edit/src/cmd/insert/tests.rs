@@ -1,4 +1,5 @@
 use super::*;
+use ew_doc::props::{FontScript, ThemeScope};
 
 /// A 4 × 4 RGB TIFF that says its strips are JPEG (they aren't): its header still reads.
 fn jpeg_strip_tiff() -> Vec<u8> {
@@ -49,6 +50,84 @@ fn tiffs_with_jpeg_strips_are_refused() {
         .to_string();
     assert!(e.contains("TIFF"), "{e}");
     assert_eq!(s.doc.media.len(), 1);
+}
+
+/// A photo of 40 by 60 px whose file holds it as 60 by 40 px with the note (EXIF orientation 6) that it is shown turned a quarter
+/// clockwise.
+const TURNED_PHOTO: &[u8] = include_bytes!("../../../../geom/tests/fixtures/photo-turn-6.jpg");
+
+#[test]
+fn a_photo_taken_on_its_side_enters_a_document_upright_at_every_place() {
+    let photo = base64_encode(TURNED_PHOTO);
+    let run = |steps: &[(&str, serde_json::Value)]| {
+        let mut s = Session::new(ew_doc::Document::new());
+        for (id, params) in steps {
+            s.run(id, params).unwrap_or_else(|e| panic!("{id}: {e}"));
+        }
+        s
+    };
+    // The size of the one picture stored beside the 4 by 4 px one that Change Picture replaces.
+    let stored = |s: &Session| {
+        let sizes: Vec<(u32, u32)> = s
+            .doc
+            .media
+            .values()
+            .filter_map(|bytes| ew_geom::picture::dimensions(bytes))
+            .filter(|size| *size != (4, 4))
+            .collect();
+        sizes
+    };
+    let mut small = Vec::new();
+    image::RgbImage::new(4, 4)
+        .write_to(
+            &mut std::io::Cursor::new(&mut small),
+            image::ImageFormat::Png,
+        )
+        .unwrap();
+
+    let inserted = run(&[("insert.picture", json!({"data": photo}))]);
+    let changed = run(&[
+        ("insert.picture", json!({"data": base64_encode(&small)})),
+        ("picture.change", json!({"data": photo})),
+    ]);
+    let filled = run(&[
+        ("insert.shape", json!({"kind": "rectangle"})),
+        ("shape.fill", json!({"picture": {"data": photo}})),
+    ]);
+    let watermarked = run(&[(
+        "design.watermark",
+        json!({"picture": {"data": photo, "scale": 100}}),
+    )]);
+    let diagram = run(&[
+        ("insert.smartArt", json!({"layout": "pictureGrid"})),
+        ("smartArt.picture", json!({"index": 0, "data": photo})),
+    ]);
+    assert_eq!(
+        [&inserted, &changed, &filled, &watermarked, &diagram].map(stored),
+        [const { &[(40, 60)] }; 5],
+        "inserted, changed, filled, watermarked, in a diagram"
+    );
+
+    // 40 by 60 px is 30 by 45 points.
+    let frame = inserted
+        .doc
+        .body
+        .iter()
+        .filter_map(|b| b.as_para())
+        .flat_map(|p| p.objects.iter())
+        .find_map(|o| match o {
+            ew_doc::InlineObject::Image { w, h, .. } => Some((*w, *h)),
+            _ => None,
+        });
+    assert_eq!(frame, Some((30.0, 45.0)));
+    let mark = watermarked
+        .doc
+        .settings
+        .watermark
+        .as_ref()
+        .and_then(|w| w.picture.as_ref())
+        .map(|p| p.size);
+    assert_eq!(mark, Some([30.0, 45.0]));
 }
 
 /// Closing the header or footer (Esc, the ribbon) puts the caret back where it was in the
@@ -378,6 +457,18 @@ fn adding_a_bookmark_again_moves_all_of_it() {
     );
 }
 
+#[test]
+fn a_bookmark_keeps_the_selection_on_its_text() {
+    let mut s = Session::new(ew_doc::Document::from_text("Last line."));
+    s.run("select.text", &json!({"text": "Last"})).unwrap();
+    s.run("insert.bookmark", &json!({"name": "Spot"})).unwrap();
+    s.run("text.insert", &json!({"text": "Final"})).unwrap();
+    assert_eq!(
+        s.doc.plain_text(ew_doc::StoryRef::Body).trim_end(),
+        "Final line."
+    );
+}
+
 /// #3491: Bookmark names are validated by Unicode character count and character classes.
 #[test]
 fn bookmark_name_validation_rules() {
@@ -445,7 +536,11 @@ fn a_mixed_symbol_string_keeps_symbols_and_text_apart() {
         "the private-use glyph"
     );
     assert_eq!(p.props_of_char(4).sym_font, None, "the plain letter");
-    assert_eq!(p.props_of_char(4).font.as_deref(), Some("My Custom Font"));
+    assert_eq!(
+        p.props_of_char(4)
+            .face(FontScript::Latin, ThemeScope::OFFICE),
+        Some("My Custom Font")
+    );
 }
 
 #[test]
@@ -459,7 +554,11 @@ fn an_astral_symbol_stays_text_in_its_font() {
     .unwrap();
     let p = s.doc.para(StoryRef::Body, &Path::top(0)).unwrap();
     assert_eq!(p.props_of_char(1).sym_font, None, "w:sym can't hold it");
-    assert_eq!(p.props_of_char(1).font.as_deref(), Some("Wingdings"));
+    assert_eq!(
+        p.props_of_char(1)
+            .face(FontScript::Latin, ThemeScope::OFFICE),
+        Some("Wingdings")
+    );
 }
 
 #[test]
@@ -475,7 +574,8 @@ fn symbol_takes_its_own_font() {
     let p = s.doc.para(StoryRef::Body, &Path::top(0)).unwrap();
     assert_eq!(p.text, "ab\u{2665}c");
     assert_eq!(
-        p.props_of_char(2).font.as_deref(),
+        p.props_of_char(2)
+            .face(FontScript::Latin, ThemeScope::OFFICE),
         Some("DejaVu Sans"),
         "the symbol"
     );
@@ -619,19 +719,14 @@ fn legacy_form_fields_insert_with_their_bookmarks() {
         s.run("developer.formField", &json!({"kind": kind}))
             .unwrap();
     }
-    let p = s
-        .doc
-        .para(StoryRef::Body, &ew_doc::Path::top(0))
-        .unwrap();
+    let p = s.doc.para(StoryRef::Body, &ew_doc::Path::top(0)).unwrap();
     let kinds: Vec<String> = p
         .objects
         .iter()
         .filter_map(|o| match o {
             InlineObject::Field { instr, form, .. } => Some(format!(
                 "{instr} {}",
-                ew_doc::legacy_form::LegacyForm::parse(form)
-                    .unwrap()
-                    .name()
+                ew_doc::legacy_form::LegacyForm::parse(form).unwrap().name()
             )),
             _ => None,
         })

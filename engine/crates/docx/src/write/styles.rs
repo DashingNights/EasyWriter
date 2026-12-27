@@ -1,3 +1,5 @@
+use ew_doc::props::ThemeScope;
+
 use super::{
     Document, Level, LevelSuffix, ParaProps, Style, StyleKind, TablePart, VAlign, W, props, xml,
 };
@@ -27,6 +29,7 @@ fn file_style_name(name: &str) -> String {
 
 pub(super) fn styles_xml(doc: &Document) -> Vec<u8> {
     let s = &doc.styles;
+    let scope = doc.settings.theme_scope();
     let mut w = W::new();
     let ns = xml::body_ns();
     let ns_refs: Vec<(&str, &str)> = ns.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
@@ -39,9 +42,9 @@ pub(super) fn styles_xml(doc: &Document) -> Vec<u8> {
         // DEFAULT_FONT_SIZE, so writing nothing would change the size on reopening.
         let mut chr = s.default_chr.clone();
         chr.size = Some(ew_doc::props::DEFAULT_FONT_SIZE);
-        props::rpr_inner(&mut w, &chr);
+        props::rpr_inner(&mut w, &chr, scope);
     } else {
-        props::rpr_inner(&mut w, &s.default_chr);
+        props::rpr_inner(&mut w, &s.default_chr, scope);
     }
     w.close("w:rPr");
     w.close("w:rPrDefault");
@@ -64,13 +67,13 @@ pub(super) fn styles_xml(doc: &Document) -> Vec<u8> {
         .map(|st| st.kind)
         .collect();
     for st in &s.styles {
-        style_xml(&mut w, st, &flagged);
+        style_xml(&mut w, st, &flagged, scope);
     }
     w.close("w:styles");
     w.into_bytes()
 }
 
-fn style_xml(w: &mut W, st: &Style, flagged: &[StyleKind]) {
+fn style_xml(w: &mut W, st: &Style, flagged: &[StyleKind], scope: ThemeScope) {
     let ty = match st.kind {
         StyleKind::Paragraph => "paragraph",
         StyleKind::Character => "character",
@@ -131,7 +134,7 @@ fn style_xml(w: &mut W, st: &Style, flagged: &[StyleKind]) {
     }
     if props::has_rpr(&st.chr) && st.kind != StyleKind::Numbering {
         w.open("w:rPr", &[]);
-        props::rpr_inner(w, &st.chr);
+        props::rpr_inner(w, &st.chr, scope);
         w.close("w:rPr");
     }
     if let Some(t) = &st.table {
@@ -188,7 +191,7 @@ fn style_xml(w: &mut W, st: &Style, flagged: &[StyleKind]) {
             }
             if has_rpr {
                 w.open("w:rPr", &[]);
-                props::rpr_inner(w, &f.chr);
+                props::rpr_inner(w, &f.chr, scope);
                 w.close("w:rPr");
             }
             if has_tc {
@@ -228,6 +231,7 @@ fn style_xml(w: &mut W, st: &Style, flagged: &[StyleKind]) {
 }
 
 pub(super) fn numbering_xml(doc: &Document) -> Vec<u8> {
+    let scope = doc.settings.theme_scope();
     let mut w = W::new();
     let ns = xml::body_ns();
     let ns_refs: Vec<(&str, &str)> = ns.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
@@ -256,7 +260,7 @@ pub(super) fn numbering_xml(doc: &Document) -> Vec<u8> {
             w.val("w:name", n);
         }
         for (i, l) in a.levels.iter().take(9).enumerate() {
-            write_level(&mut w, i, l);
+            write_level(&mut w, i, l, scope);
         }
         w.close("w:abstractNum");
     }
@@ -282,7 +286,7 @@ pub(super) fn numbering_xml(doc: &Document) -> Vec<u8> {
                 w.val("w:startOverride", &start.to_string());
             }
             if let Some(level) = level {
-                write_level(&mut w, lvl as usize, level);
+                write_level(&mut w, lvl as usize, level, scope);
             }
             w.close("w:lvlOverride");
         }
@@ -293,7 +297,7 @@ pub(super) fn numbering_xml(doc: &Document) -> Vec<u8> {
 }
 
 /// One `w:lvl` (list level `i`).
-fn write_level(w: &mut W, i: usize, l: &Level) {
+fn write_level(w: &mut W, i: usize, l: &Level, scope: ThemeScope) {
     w.open("w:lvl", &[("w:ilvl", &i.to_string())]);
     w.val("w:start", &l.start.to_string());
     w.val("w:numFmt", l.format.ooxml());
@@ -346,6 +350,6 @@ fn write_level(w: &mut W, i: usize, l: &Level) {
         );
     }
     w.close("w:pPr");
-    props::rpr(w, &l.chr);
+    props::rpr(w, &l.chr, scope);
     w.close("w:lvl");
 }

@@ -290,6 +290,10 @@ fn formatting_restriction_covers_paste_formatting_and_tables() {
     for (id, v) in [
         ("table.shading", json!({"color": "FF0000"})),
         ("table.borders", json!({"kind": "none"})),
+        (
+            "table.diagonal",
+            json!({"which": "down", "border": {"style": "single", "width": 1}}),
+        ),
         ("table.cellAlign", json!({"value": "bottomRight"})),
         ("table.properties", json!({"align": "center"})),
         ("table.rowHeight", json!({"height": 40})),
@@ -446,9 +450,18 @@ fn file_commands_that_change_the_document_are_protected() {
             ("file.privacyOptions", json!({"removePersonalInfo": true})),
             ("file.properties", json!({"title": "New title"})),
             ("file.inspect", json!({"remove": ["comments"]})),
+            (
+                "file.setDocumentSetting",
+                json!({"name": "hideSpellingErrors", "value": true}),
+            ),
         ] {
             let mut s = Session::new(Document::from_text("Some text."));
             s.run("review.restrict", &json!({"mode": mode})).unwrap();
+            assert_eq!(
+                s.run("file.documentSettings", &json!({})).unwrap()["protected"],
+                true,
+                "{mode}: the settings say the document is protected"
+            );
             let before = s.doc.clone();
             assert!(
                 s.run(id, &params).is_err(),
@@ -461,6 +474,41 @@ fn file_commands_that_change_the_document_are_protected() {
     let mut s = Session::new(Document::from_text("Some text."));
     s.run("file.inspect", &json!({"remove": ["comments"]}))
         .unwrap();
+}
+
+/// The greyed state of the document-wide file commands gives the words a run's refusal gives, in every protection mode, and
+/// none without protection.
+#[test]
+fn the_document_wide_file_commands_are_greyed_out_in_every_protection_mode() {
+    let words = [
+        (
+            "file.properties",
+            "stop protection before changing the document's properties",
+        ),
+        (
+            "file.privacyOptions",
+            "stop protection before changing the privacy options",
+        ),
+        (
+            "file.clearKept",
+            "stop protection before clearing content EasyWriter does not support",
+        ),
+        (
+            "file.setDocumentSetting",
+            "stop protection before changing the file's settings",
+        ),
+    ];
+    for mode in ["readOnly", "forms", "comments", "trackedChanges"] {
+        let mut s = Session::new(Document::from_text("Some text."));
+        s.run("review.restrict", &json!({"mode": mode})).unwrap();
+        for (id, why) in words {
+            assert_eq!(s.why_disabled(id), Some(why), "{mode} {id}");
+        }
+    }
+    let s = Session::new(Document::from_text("Some text."));
+    for (id, _) in words {
+        assert_eq!(s.why_disabled(id), None, "unprotected {id}");
+    }
 }
 
 /// The user name is the identity a named exception range is checked against, and the author

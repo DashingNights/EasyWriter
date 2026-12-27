@@ -1,6 +1,5 @@
 //! Paragraph formatting, lists and styles (Home › Paragraph, Home › Styles).
 
-use serde_json::{Value, json};
 use ew_doc::collate::{SortKey, sort_key};
 use ew_doc::numbering::ListKind;
 use ew_doc::props::{
@@ -8,10 +7,53 @@ use ew_doc::props::{
     TabStop,
 };
 use ew_doc::styles::{Style, StyleKind};
-use ew_doc::{Block, CharProps, Pos};
+use ew_doc::{Block, CharProps, Pos, Settings};
+use serde_json::{Value, json};
 
 use super::sel_result;
 use crate::{CmdError, CmdResult, CommandSpec, Session, p};
+
+/// Style Pane Options' two settings, the file's.
+fn pane_options(s: &Session) -> Value {
+    let st = &s.doc.settings;
+    json!({"filter": st.style_pane_filter, "sort": st.style_pane_sort})
+}
+
+/// Sets the Style Pane Options settings given (a null clears one), checked before either changes.
+fn set_pane_options(s: &mut Session, v: &Value) -> CmdResult {
+    let filter = match v.get("filter") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(f) => Some(Some(
+            f.as_u64()
+                .and_then(|f| u16::try_from(f).ok())
+                .ok_or_else(|| CmdError::Params("filter must be from 0 to 65535".into()))?,
+        )),
+    };
+    let sort = match v.get("sort") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(x) => Some(Some(
+            x.as_str()
+                .filter(|x| x.chars().count() <= Settings::MAX_STYLE_PANE_SORT)
+                .ok_or_else(|| {
+                    CmdError::Params(format!(
+                        "sort has at most {} characters",
+                        Settings::MAX_STYLE_PANE_SORT
+                    ))
+                })?
+                .to_string(),
+        )),
+    };
+    let st = &mut s.doc.settings;
+    if let Some(f) = filter {
+        st.style_pane_filter = f;
+    }
+    if let Some(x) = sort {
+        st.style_pane_sort = x;
+    }
+    Ok(pane_options(s))
+}
 
 mod format;
 mod lists;
@@ -29,6 +71,7 @@ pub use lists::{ListButtons, list_buttons, manage_list, touch_all};
 use lists::{continue_numbering, list, restart_numbering};
 pub(crate) use outline::{ensure_heading_style, set_heading};
 use outline::{move_paras, outline_step, sort};
+pub(crate) use style_def::shown;
 pub(crate) use style_get::ensure_style;
 use styles::{
     apply_style, apply_styles, create_style, delete_style, modify_style, set_visibility, style_id,
@@ -269,8 +312,16 @@ pub fn specs() -> Vec<CommandSpec> {
         ),
         CommandSpec::new("styles.setDefaults", "Set As Default", "Home › Styles", style_def::set_defaults)
             .params(r#"{"chr"?: CharProps, "para"?: ParaProps} (over the document defaults) → {chr, para}"#),
+        CommandSpec::new("styles.paneOptions", "Style Pane Options", "Home › Styles", |s, _| Ok(pane_options(s)))
+            .params(r#"{} → {"filter": 0-65535|null (w:stylePaneFormatFilter's bits), "sort": string|null (w:stylePaneSortMethod)}"#)
+            .pure(),
+        CommandSpec::new("styles.setPaneOptions", "Set Style Pane Options", "Home › Styles", set_pane_options)
+            .params(r#"{"filter"?: 0-65535|null, "sort"?: string|null (at most 16 characters)} (the keys given; null clears one) → {filter, sort}"#),
         CommandSpec::new("styles.usage", "Style Usage", "Home › Styles", |s, _| Ok(style_def::usage(s)))
             .params(r#"{} → {styleId: paragraphs (paragraph styles) or runs (character styles) in the body}"#)
+            .pure(),
+        CommandSpec::new("styles.formatting", "Formatting in Use", "Home › Styles", |s, _| Ok(style_def::formatting(s)))
+            .params(r#"{} → {"paras": [{"style", "props": ParaProps, "count"}], "runs": [{"props": CharProps, "count"}], "lists": [{"style", "numbering", "count"}]} (the direct formatting the body uses, most used first, at most 50 of each)"#)
             .pure(),
         CommandSpec::new("styles.pane", "Styles Pane", "Home › Styles", |s, _| {
             s.view.styles_pane = !s.view.styles_pane;

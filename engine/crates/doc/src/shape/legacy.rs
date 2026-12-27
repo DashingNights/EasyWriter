@@ -1,6 +1,5 @@
 //! The one reader of the old forms, which documents, decks and boards store today (a document object's `kind`, `fill`,
-//! `stroke`, `stroke_width`, `freeform`, `effects` and `extra`), and its inverse for the board's transfer until
-//! shape-board.
+//! `stroke`, `stroke_width`, `freeform`, `effects` and `extra`).
 
 use std::sync::Arc;
 
@@ -9,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::sanitize::{Chain, as_lines, chains};
 use super::{
     Corners, Geometry, InkMark, Layer, LineEnd, Lines, Network, Preset, PresetName, Segment, Shape,
-    Stroke, Sweep, Vertex, preset_kind, preset_of, top_paint,
+    Stroke, Sweep, Vertex, preset_of,
 };
 use crate::connector::{ConnEnd, LineCap, ShapeExtra};
 use crate::effects::ShapeEffects;
@@ -17,11 +16,10 @@ use crate::fill::Fill;
 use crate::freeform::{EditNode, EditPath, FreePath, Freeform};
 use crate::line_dash::LineDash;
 use crate::para::{Float, InlineObject, ShapeKind};
-use crate::props::Rgb;
+use crate::props::{Color, Rgb};
 use crate::wordart::{TextWarp, clamp};
 
-/// The old forms' fields, in [`Shape::from_legacy`]'s order. `to_legacy` fills only the look keys of `extra`: the ends,
-/// the corner, the dash, the cap, the outline's paint, the preset and the edit paths.
+/// The old forms' fields, in [`Shape::from_legacy`]'s order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Legacy {
     pub kind: ShapeKind,
@@ -40,7 +38,7 @@ impl Legacy {
         let (shape, text_box) = Shape::from_legacy(
             self.kind,
             self.fill.as_ref(),
-            self.stroke,
+            self.stroke.map(Color::Rgb),
             self.stroke_width,
             self.freeform.as_ref(),
             self.effects,
@@ -160,7 +158,7 @@ impl Shape {
     pub fn from_legacy(
         kind: ShapeKind,
         fill: Option<&Fill>,
-        stroke: Option<Rgb>,
+        stroke: Option<Color>,
         stroke_width: f32,
         freeform: Option<&Freeform>,
         effects: ShapeEffects,
@@ -194,123 +192,6 @@ impl Shape {
         };
         (shape.sanitized(), kind == ShapeKind::TextBox)
     }
-
-    /// The old fields for this shape, `text_box` saying whether it holds a text box's story: [`Shape::from_legacy`]'s
-    /// inverse for the board's transfer between shape-doc and shape-board, which deletes it. `from_legacy` of what this
-    /// gives is this shape for every shape `from_legacy` gives. What the old fields cannot say is left out: hidden layers,
-    /// every paint under the topmost, blends, corners, an ellipse's arc, a generator's count, and a network's regions,
-    /// bare segments, vertex corners and rule; a network with branches goes back as paths along its segments.
-    pub fn to_legacy(&self, text_box: bool) -> Legacy {
-        let mut extra = LegacyExtra::default();
-        let (kind, mut freeform) = self.legacy_geometry(text_box, &mut extra);
-        let ink = freeform.as_ref().is_some_and(Freeform::is_ink);
-        let stroke = match top_paint(&self.stroke.paints) {
-            None => None,
-            Some(Fill::Solid {
-                color,
-                transparency,
-            }) => {
-                // A freeform's alpha where it reads back to the same transparency (and on ink, which keeps no outline
-                // paint), else the outline's own solid paint.
-                let alpha = alpha_of(*transparency);
-                match &mut freeform {
-                    _ if *transparency == 0.0 => {}
-                    Some(f) if ink || transparency_of(alpha) == *transparency => f.alpha = alpha,
-                    _ => {
-                        extra.outline_fill = Some(Fill::Solid {
-                            color: *color,
-                            transparency: *transparency,
-                        })
-                    }
-                }
-                Some(*color)
-            }
-            Some(paint) => {
-                extra.outline_fill = Some(paint.clone());
-                Some(paint.main_color())
-            }
-        };
-        extra.dash = self.stroke.dash.clone();
-        extra.cap = self.stroke.cap;
-        extra.arrow_start = self.stroke.start == LineEnd::Arrow;
-        extra.arrow_end = self.stroke.end == LineEnd::Arrow;
-        Legacy {
-            kind,
-            fill: top_paint(&self.fills).cloned(),
-            stroke,
-            stroke_width: self.stroke.width as f32,
-            freeform,
-            effects: self.effects,
-            extra,
-        }
-    }
-
-    /// The kind and freeform for the geometry, with the preset, corner or edit paths it puts in `extra`.
-    fn legacy_geometry(
-        &self,
-        text_box: bool,
-        extra: &mut LegacyExtra,
-    ) -> (ShapeKind, Option<Freeform>) {
-        match &self.geometry {
-            Geometry::Rect if text_box => (ShapeKind::TextBox, None),
-            // `from_legacy` reads a text box's `ellipse` preset as the ellipse itself, so it goes back as that preset.
-            Geometry::Ellipse(s) if text_box && *s == Sweep::WHOLE => {
-                extra.preset = Some(("ellipse".into(), Vec::new()));
-                (ShapeKind::TextBox, None)
-            }
-            Geometry::Preset(p) => (legacy_preset(p, text_box, extra), None),
-            Geometry::Lines(l) => {
-                let freeform = Freeform {
-                    w: l.size[0],
-                    h: l.size[1],
-                    paths: l.paths.clone(),
-                    alpha: 1.0,
-                    ink: l.ink.map(|i| i.tool),
-                    order: l.ink.and_then(|i| i.order),
-                };
-                (ShapeKind::Freeform, Some(freeform))
-            }
-            Geometry::Network(n) => {
-                let edits = edit_paths(n);
-                let freeform = Freeform {
-                    w: n.size[0],
-                    h: n.size[1],
-                    paths: edits.iter().map(EditPath::flatten).collect(),
-                    ..Freeform::default()
-                };
-                extra.edit_paths = edits;
-                (ShapeKind::Freeform, Some(freeform))
-            }
-            Geometry::Rect
-            | Geometry::Ellipse(_)
-            | Geometry::Polygon { .. }
-            | Geometry::Star { .. } => (self.geometry.kind(), None),
-        }
-    }
-}
-
-/// A preset's kind, with its corner or the preset itself put in `extra`. A kind's own preset with no adjust values, and
-/// `roundRect` with one `adj`, go back as the kind alone, as `from_legacy` reads them; a text box keeps its kind and
-/// names its preset.
-fn legacy_preset(p: &Preset, text_box: bool, extra: &mut LegacyExtra) -> ShapeKind {
-    let name = p.name.as_str();
-    let kind = preset_kind(name);
-    let corner = match p.adjust.as_slice() {
-        [] => Some(None),
-        [(guide, v)] if kind == ShapeKind::RoundedRectangle && guide == "adj" => {
-            u32::try_from(*v).ok().map(Some)
-        }
-        _ => None,
-    };
-    if !text_box
-        && preset_of(kind) == name
-        && let Some(corner) = corner
-    {
-        extra.corner = corner;
-        return kind;
-    }
-    extra.preset = Some((name.to_string(), p.adjust.clone()));
-    if text_box { ShapeKind::TextBox } else { kind }
 }
 
 /// The geometry rows of `from_legacy`'s table.
@@ -582,7 +463,7 @@ fn runs(n: &Network) -> Vec<Chain> {
 }
 
 /// The paint of the old fields' one stroke colour.
-fn stroke_paint(color: Rgb, ink: bool, freeform: Option<&Freeform>, extra: &LegacyExtra) -> Fill {
+fn stroke_paint(color: Color, ink: bool, freeform: Option<&Freeform>, extra: &LegacyExtra) -> Fill {
     match &extra.outline_fill {
         Some(paint) if !ink && paint.main_color() == color => paint.clone(),
         _ => Fill::Solid {
@@ -597,13 +478,8 @@ fn end_of(arrow: bool) -> LineEnd {
 }
 
 /// A freeform's opacity, 0 to 1, as a transparency in percent. Kept to thousandths of a percent, DrawingML's step for
-/// `a:alpha`, so that [`alpha_of`] reads back to the same transparency.
+/// `a:alpha`.
 fn transparency_of(alpha: f32) -> f32 {
     let alpha = clamp(alpha, 0.0, 1.0, 1.0);
     (((1.0 - f64::from(alpha)) * 100_000.0).round() / 1_000.0) as f32
-}
-
-/// A transparency in percent as a freeform's opacity.
-fn alpha_of(transparency: f32) -> f32 {
-    (1.0 - f64::from(transparency) / 100.0) as f32
 }

@@ -4,7 +4,7 @@ import {
   AppWindow, BadgeCheck, Check, CheckCheck, ChevronDown, ChevronUp, ListChecks, ListX, ClipboardPaste, Copy, CopyPlus, FilePlus,
   FileText, FolderInput, FolderPlus, Heading1, Heading2, Heading3, Globe, GraduationCap, Heading4, Heading5, Heading6,
   MessagesSquare, MoveHorizontal, PaintBucket, Palette, Pencil, Pilcrow, Puzzle, Redo2, Save, Replace, Scaling, Scissors, Search,
-  MessageSquare, Settings, SlidersHorizontal, SpellCheck, SquarePen, TableColumnsSplit, TableRowsSplit, Tag, Trash2, Undo2,
+  MessageSquare, Settings, SlidersHorizontal, SpellCheck, SquareKanban, SquarePen, TableColumnsSplit, TableRowsSplit, Tag, Trash2, Undo2,
   WandSparkles, Workflow, X, PenLine, Shapes,
 } from 'lucide-react';
 import { Input } from '@/components/ui/input';
@@ -289,6 +289,8 @@ const APP = [
   { id: 'new-whiteboard', label: 'New whiteboard', group: 'App', icon: h(Shapes), command: PALETTE.newDraft, args: () => ({ format: 'board' }),
     needs: ['board.on'],
     keywords: ['new whiteboard', 'whiteboard', 'board', 'canvas', 'infinite', 'figma', 'blank board'] },
+  { id: 'new-plan', label: 'New plan', group: 'App', icon: h(SquareKanban), run: () => startNewDraft({ format: 'plan' }), headless: false,
+    keywords: ['new plan', 'plan', 'kanban', 'board', 'gantt', 'backlog', 'tickets', 'tasks', 'timeline', 'project plan'] },
   { id: 'open-word-file', label: 'Open Word file', group: 'App', icon: h(FileText), run: () => browseWordFile(), headless: false,
     keywords: ['open', 'open file', 'import', 'word', 'docx', 'doc', 'microsoft word', 'open document', 'browse'] },
   { id: 'save', label: 'Save', group: 'App', icon: h(Save), key: 'app.save', needs: ['doc.open'], notice: 'Saved',

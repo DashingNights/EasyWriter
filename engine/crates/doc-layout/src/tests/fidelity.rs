@@ -554,19 +554,15 @@ fn compound_border_styles_draw_words_lines() {
     // on the top and bottom edges (outside at the top, inside at the bottom) and left of it on the left and right edges.
     let mut d = Document::from_text("Boxed");
     let tt = Some(edge(BorderStyle::ThinThickSmallGap, 1.5));
-    d.format_paragraphs(
-        &ew_doc::Pos::body(0, 0),
-        &ew_doc::Pos::body(0, 0),
-        &|p| {
-            p.borders = Some(Borders {
-                top: tt,
-                bottom: tt,
-                left: tt,
-                right: tt,
-                ..Default::default()
-            })
-        },
-    )
+    d.format_paragraphs(&ew_doc::Pos::body(0, 0), &ew_doc::Pos::body(0, 0), &|p| {
+        p.borders = Some(Borders {
+            top: tt,
+            bottom: tt,
+            left: tt,
+            right: tt,
+            ..Default::default()
+        })
+    })
     .unwrap();
     let l = lay(&d);
     let rules = |horizontal: bool| {
@@ -627,16 +623,12 @@ fn word_dashes_and_art_borders_draw() {
         color: None,
         space: 4.0,
     };
-    d.format_paragraphs(
-        &ew_doc::Pos::body(0, 0),
-        &ew_doc::Pos::body(0, 0),
-        &|p| {
-            p.borders = Some(Borders {
-                top: Some(line(BorderStyle::DashSmallGap, 1.0)),
-                ..Default::default()
-            })
-        },
-    )
+    d.format_paragraphs(&ew_doc::Pos::body(0, 0), &ew_doc::Pos::body(0, 0), &|p| {
+        p.borders = Some(Borders {
+            top: Some(line(BorderStyle::DashSmallGap, 1.0)),
+            ..Default::default()
+        })
+    })
     .unwrap();
     let art = BorderStyle::from_ooxml("apples");
     assert_eq!(art.ooxml(), "apples");

@@ -10,9 +10,7 @@ pub fn open(
     page: &ew_doc::SectionProps,
 ) -> Option<Result<Document, String>> {
     match ext {
-        "docx" | "docm" | "dotx" | "dotm" => {
-            Some(ew_docx::read(bytes).map_err(|e| e.to_string()))
-        }
+        "docx" | "docm" | "dotx" | "dotm" => Some(ew_docx::read(bytes).map_err(|e| e.to_string())),
         "doc" | "dot" => Some(ew_docbin::read(bytes).map_err(|e| e.to_string())),
         // Word XML Document (Flat OPC) or Word 2003 XML, told apart by the root element.
         "xml" => Some(ew_docx::read_xml(bytes).map_err(|e| e.to_string())),
@@ -32,15 +30,20 @@ pub fn save(
     doc: &Document,
     opts: &crate::io::ExportOptions,
 ) -> Option<Result<Vec<u8>, String>> {
-    // .docx/.docm/.dotx/.dotm: the extension picks the package flavour Word expects.
-    if let Some(flavor) = ew_docx::Flavor::from_ext(ext) {
-        return Some(ew_docx::write_as(doc, flavor).map_err(|e| e.to_string()));
+    // .docx/.docm/.dotx/.dotm: the extension picks the package flavour Word expects; .xml is Word 2003 XML or flat XML. A Word
+    // file holds no Super chart, so each goes out as a picture of itself.
+    let flavor = ew_docx::Flavor::from_ext(ext);
+    if flavor.is_some() || ext == "xml" {
+        let pictured = crate::cmd::objects::charts_as_pictures(doc);
+        let doc = pictured.as_ref().unwrap_or(doc);
+        let written = match flavor {
+            Some(flavor) => ew_docx::write_as(doc, flavor),
+            None if opts.word2003 => ew_docx::write_wordml2003(doc),
+            None => ew_docx::write_flat(doc),
+        };
+        return Some(written.map_err(|e| e.to_string()));
     }
     match ext {
-        "xml" if opts.word2003 => {
-            Some(ew_docx::write_wordml2003(doc).map_err(|e| e.to_string()))
-        }
-        "xml" => Some(ew_docx::write_flat(doc).map_err(|e| e.to_string())),
         "png" => Some(render_png(doc, 0, 2.0, opts)),
         "pdf" => {
             let pdf = ew_pdf::PdfOptions {

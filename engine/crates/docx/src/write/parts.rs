@@ -6,7 +6,8 @@ use super::settings::{
 use super::styles::{numbering_xml, styles_xml};
 use super::{
     BTreeMap, Blocks, CT_WML, Document, DocxError, Flavor, HashMap, MAX_VBA_RELATED, PartRels,
-    VBA_PROJECT_PART, VBA_RELATED, W, Writer, embed, glossary, rt, settings_merge, watermark, xml,
+    VBA_PROJECT_PART, VBA_RELATED, W, Writer, embed, glossary, rt, settings_merge, theme_merge,
+    watermark, xml,
 };
 
 /// The parts of the package [`write_as`] zips, in order, `[Content_Types].xml` first: (part name
@@ -25,6 +26,16 @@ pub(crate) fn write_parts(
     } else {
         doc
     };
+    let theme = doc
+        .passthrough
+        .get(crate::package::THEME_ORIG)
+        .and_then(|orig| theme_merge::merge_settings(orig, &doc.settings))
+        .unwrap_or_else(|| theme_xml(doc));
+    let theme_styles = crate::xml::parse(&theme)
+        .ok()
+        .and_then(|root| crate::drawingml::theme_of(&root).elements)
+        .map(|e| e.fills)
+        .unwrap_or_default();
     let mut wr = Writer {
         eq_number: 0,
         doc,
@@ -70,6 +81,7 @@ pub(crate) fn write_parts(
             .collect(),
         stash: Vec::new(),
         stash_shapes: Vec::new(),
+        theme_styles,
     };
     wr.assign_media();
     wr.embeds.reserve_media(wr.media_files.values());
@@ -231,7 +243,7 @@ pub(crate) fn write_parts(
         &mut entries,
         &mut overrides,
         "word/theme/theme1.xml",
-        theme_xml(doc),
+        theme,
         "application/vnd.openxmlformats-officedocument.theme+xml",
         PartRels::default(),
     );
@@ -466,7 +478,7 @@ fn write_document_body(
         let color = doc
             .settings
             .page_color
-            .or_else(|| fill.map(|f| f.main_color()))
+            .or_else(|| fill.map(|f| f.main_color().resolved(doc.settings.theme_scope())))
             .map(|c| c.hex());
         let attrs: Vec<(&str, &str)> = color.iter().map(|c| ("w:color", c.as_str())).collect();
         w.open("w:background", &attrs);

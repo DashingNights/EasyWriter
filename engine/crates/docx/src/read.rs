@@ -37,9 +37,11 @@ use crate::package::{
 };
 use crate::units::{flag, int, on_off, tw, u32_of};
 use crate::xml::El;
-pub(crate) use props::{PropCtx, margin_fill};
+pub(crate) use props::{MAPPING_ATTRS, PropCtx, WORD_COLORS, margin_fill};
 use story::StoryCtx;
-pub(crate) use story::{EW_DRAWING_NS, IMG_PROPS_URI, SVG_URI, WORD_COPY_URI, shown_digest};
+pub(crate) use story::{
+    EW_DRAWING_NS, IMG_PROPS_URI, LOCAL_DPI_URI, SVG_URI, WORD_COPY_URI, shown_digest,
+};
 
 mod meta;
 mod page_fill;
@@ -47,7 +49,7 @@ mod parts;
 mod styles;
 mod toc;
 
-pub(crate) use meta::PROTECTION_HASH_ATTRS;
+pub(crate) use meta::{PROTECTION_HASH_ATTRS, STYLE_PANE_FILTER_BITS};
 pub(crate) use styles::LOWER_NAMES;
 use toc::{is_toc, toc_control_to_toc, toc_field_to_heading, unstyle_toc_links};
 
@@ -222,6 +224,7 @@ pub(crate) fn read_opened(pkg: &Package) -> Result<Document, DocxError> {
     if let Some(p) = part(rt::SETTINGS) {
         r.read_color_mapping(&p);
     }
+    r.settle_theme();
     if let Some(p) = part(rt::STYLES) {
         lenient("styles", r.read_styles(&p));
     }
@@ -551,10 +554,7 @@ pub fn preset_shape(
     prst: &str,
     w: f32,
     h: f32,
-) -> (
-    ew_doc::para::ShapeKind,
-    Option<ew_doc::freeform::Freeform>,
-) {
+) -> (ew_doc::para::ShapeKind, Option<ew_doc::freeform::Freeform>) {
     preset_shape_av(prst, &[], w, h)
 }
 
@@ -565,10 +565,7 @@ pub fn preset_shape_av(
     adj: &[(String, i64)],
     w: f32,
     h: f32,
-) -> (
-    ew_doc::para::ShapeKind,
-    Option<ew_doc::freeform::Freeform>,
-) {
+) -> (ew_doc::para::ShapeKind, Option<ew_doc::freeform::Freeform>) {
     let kind = shape_style::preset_kind(prst);
     let outline = if preset_geom::drawn_by_kind(prst, !adj.is_empty()) {
         None

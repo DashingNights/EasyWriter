@@ -7,7 +7,8 @@
 
 use crate::numbering::{AbstractNum, Level, Numbering};
 use crate::props::{
-    Border, BorderStyle, Borders, CharProps, LineSpacing, ParaProps, Rgb, TextColor, Underline,
+    Border, BorderStyle, Borders, CharProps, FontName, LineSpacing, ParaProps, Rgb, TextColor,
+    Underline,
 };
 use crate::section::NumFormat;
 use crate::styles::{Style, StyleKind, StyleSheet, TableStyleParts};
@@ -306,7 +307,7 @@ fn colour(v: &serde_json::Value) -> Option<TextColor> {
 
 fn char_props(v: &serde_json::Value) -> CharProps {
     CharProps {
-        font: text(v, "font"),
+        font: text(v, "font").map(FontName::from),
         size: num(v, "size"),
         bold: flag(v, "bold"),
         underline: text(v, "underline").and_then(|u| match u.as_str() {
@@ -754,7 +755,7 @@ mod tests {
             (normal.chr.size, normal.para.space_after, s.default_chr.size),
             (None, Some(12.0), Some(12.0))
         );
-        assert_eq!(s.default_chr.font.as_deref(), Some("Georgia"));
+        assert_eq!(s.default_chr.font, Some("Georgia".into()));
         let h1 = s.get("Heading1").unwrap();
         assert_eq!(
             (h1.chr.size, h1.para.space_before, h1.chr.bold),
@@ -816,8 +817,8 @@ mod tests {
         );
         let code = s.get(CODE).unwrap();
         assert_eq!(
-            (code.chr.font.as_deref(), code.chr.shading),
-            (Some(CODE_FONT), Some(ICODE_BG))
+            (code.chr.font.clone(), code.chr.shading),
+            (Some(CODE_FONT.into()), Some(ICODE_BG))
         );
         assert_eq!(
             s.get("Hyperlink").unwrap().chr.underline,

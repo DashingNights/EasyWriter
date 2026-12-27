@@ -8,5 +8,6 @@ mod kinds;
 mod legacy;
 mod lift;
 mod network;
+mod points;
 mod word_probe;
 mod wrap;

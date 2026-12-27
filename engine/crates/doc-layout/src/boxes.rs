@@ -394,7 +394,7 @@ pub(crate) fn layout_box(ctx: &mut Ctx, input: BoxInput<'_>) -> BoxLayout {
                             sect: &pin.sect,
                             origin: (0.0, 0.0),
                             number: pin.number,
-                            mirror: pin.mirror,
+                            multiple_pages: pin.multiple_pages,
                         };
                         pinned.insert(
                             oi,
@@ -812,6 +812,13 @@ pub(crate) fn fit_box(items: Vec<Placed>, height: f32) -> Vec<Placed> {
                     color,
                 });
             }
+            Placed::CellMark { rect, kind, rev } if rect.y < limit => {
+                out.push(Placed::CellMark {
+                    rect: Rect::new(rect.x, rect.y, rect.w, rect.h.min(limit - rect.y)),
+                    kind,
+                    rev,
+                });
+            }
             Placed::Rule {
                 x0,
                 y0,
@@ -944,7 +951,7 @@ pub(crate) fn border_lines(b: &Border, lit: bool) -> Option<Vec<(f32, f32, Optio
         S::ThickThinLargeGap => vec![t, w, 1.5],
         S::ThinThickThinSmallGap => vec![t, t, w, t, t],
         S::ThinThickThinMediumGap => vec![w / 2.0, w / 2.0, w, w / 2.0, w / 2.0],
-        // ponytail: gaps of (w + 1.5) / 2 give the probed room 2w + 3; drawn at 1.5 pt only, where they are 1.5 pt.
+        // Gaps of (w + 1.5) / 2 give the probed room 2w + 3; drawn at 1.5 pt only, where they are 1.5 pt.
         S::ThinThickThinLargeGap => vec![t, (w + 1.5) / 2.0, w, (w + 1.5) / 2.0, t],
         S::ThreeDEmboss | S::ThreeDEngrave => vec![s, 0.0, w, 0.0, s],
         _ => return None,
@@ -1000,7 +1007,7 @@ pub(crate) fn border_lines(b: &Border, lit: bool) -> Option<Vec<(f32, f32, Optio
 /// EasyWriter engine-fidelity-4: Word's light, middle and dark shades of a coloured 3-D border line (probe borders3d-15, 15
 /// colours, and engine-fidelity-3's three), in HLS with lightness out of 240: a colour at least half light is its own light
 /// shade, a darker one is lightened by 40 for it; the middle and dark shades are the light one darkened by 70 and 80, hue and
-/// saturation kept (#7030A0: #9b58cd, #4f226f, #431d5f; #FF0000: itself, #6b0000, #550000). ponytail: two of the 18 colours
+/// saturation kept (#7030A0: #9b58cd, #4f226f, #431d5f; #FF0000: itself, #6b0000, #550000). Two of the 18 colours
 /// are off it, both light ones whose darker shades Word also desaturates (white: #a0a0a0 and #808080, this #b5b5b5 and
 /// #aaaaaa; #F4B183: #c16121 and #bb5511, this #d06012 and #bc5711); probe more light colours to find that rule.
 pub(crate) fn three_d_shades(c: Rgb) -> (Rgb, Rgb, Rgb) {

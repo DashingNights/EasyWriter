@@ -1,5 +1,5 @@
 import { moveBeside } from '../draft-order.mjs';
-import { draftsWithTag, pruneMap, tagList } from '../drafts-meta.js';
+import { draftsWithTag, projectItems, pruneMap, tagList } from '../drafts-meta.js';
 import { FONT_SIZES, FONTS } from '../../format.mjs';
 import { bare } from '../../integrations/index.mjs';
 import { define, fail } from './define.mjs';
@@ -41,8 +41,8 @@ function folderOf(ctx, id) {
   return folders(ctx).find((f) => f.id === id) ?? fail('not_found', `No folder has the id ${id}`);
 }
 
-/** The ids of the drafts filed in folder `id`. */
-const inFolder = (ctx, id) => ctx.state.drafts.filter((d) => ctx.state.settings.draftFolders?.[d.id] === id).map((d) => d.id);
+/** The ids of the drafts and plans filed in folder `id`. */
+const inFolder = (ctx, id) => projectItems(ctx.state).filter((d) => ctx.state.settings.draftFolders?.[d.id] === id).map((d) => d.id);
 
 export const defs = [
   define({
@@ -98,7 +98,7 @@ export const defs = [
     args: { type: 'object', additionalProperties: false, properties: {} },
     result: { type: 'array' },
     examples: [{ args: {} }],
-    run: (ctx) => tags(ctx).map((t) => ({ ...t, drafts: draftsWithTag(ctx.state.settings, ctx.state.drafts, t.id).length })),
+    run: (ctx) => tags(ctx).map((t) => ({ ...t, drafts: draftsWithTag(ctx.state.settings, projectItems(ctx.state), t.id).length })),
   }),
   define({
     id: 'tags.add',
@@ -171,9 +171,10 @@ export const defs = [
     run: async (ctx, a) => {
       const s = ctx.state.settings;
       const tag = tagOf(ctx, a.tagId);
-      const draftIds = draftsWithTag(s, ctx.state.drafts, tag.id).map((d) => d.id);
+      const items = projectItems(ctx.state);
+      const draftIds = draftsWithTag(s, items, tag.id).map((d) => d.id);
       const rest = tags(ctx).filter((t) => t.id !== tag.id);
-      await ctx.actions.saveSettings({ tags: rest, draftTags: pruneMap(s.draftTags, ctx.state.drafts, rest) }); // as Settings does
+      await ctx.actions.saveSettings({ tags: rest, draftTags: pruneMap(s.draftTags, items, rest) }); // as Settings does
       return { tag, draftIds };
     },
   }),

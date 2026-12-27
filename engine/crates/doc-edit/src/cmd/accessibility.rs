@@ -7,11 +7,11 @@
 //! "params"}`) that fixes it, run with the caret at `pos` (or the object selected). The rules and
 //! their wording are our own; the contrast rule uses the WCAG 2 contrast ratio.
 
-use serde_json::{Value, json};
 use ew_doc::para::{InlineObject, OBJ};
-use ew_doc::props::{Rgb, TextColor, VMerge};
+use ew_doc::props::{Ink, Rgb, VMerge};
 use ew_doc::table::Table;
 use ew_doc::{Block, Document, Paragraph, Path, Pos, StoryRef};
+use serde_json::{Value, json};
 
 /// Most issues reported (a hostile document can't make the report huge).
 const MAX_ISSUES: usize = 500;
@@ -195,8 +195,12 @@ impl Checker<'_> {
             if text.trim().is_empty() || r.props.hidden == Some(true) {
                 continue;
             }
-            let rc = doc.styles.resolve_char(p.props.style.as_deref(), &r.props);
-            let TextColor::Rgb(fg) = rc.color else {
+            let rc = doc.styles.resolve_char(
+                doc.settings.theme_scope(),
+                p.props.style.as_deref(),
+                &r.props,
+            );
+            let Ink::Rgb(fg) = rc.color else {
                 continue;
             };
             let bg = rc
@@ -205,7 +209,7 @@ impl Checker<'_> {
                 .or(para_shading)
                 .or(cell)
                 .unwrap_or(page);
-            let ratio = contrast_ratio(fg, bg);
+            let ratio = fg.contrast_ratio(bg);
             let large = rc.size >= 18.0 || (rc.bold && rc.size >= 14.0);
             let need = if large { 3.0 } else { 4.5 };
             if ratio < need {
@@ -285,31 +289,10 @@ fn kind_of(o: &InlineObject) -> &'static str {
     }
 }
 
-/// WCAG 2 relative luminance of an sRGB colour.
-fn luminance(c: Rgb) -> f64 {
-    let ch = |v: u8| {
-        let s = v as f64 / 255.0;
-        if s <= 0.04045 {
-            s / 12.92
-        } else {
-            ((s + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    0.2126 * ch(c.0) + 0.7152 * ch(c.1) + 0.0722 * ch(c.2)
-}
-
-/// WCAG 2 contrast ratio of two colours, 1 to 21.
-pub fn contrast_ratio(a: Rgb, b: Rgb) -> f64 {
-    let (la, lb) = (luminance(a), luminance(b));
-    let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
-    (hi + 0.05) / (lo + 0.05)
-}
-
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
     use ew_doc::Document;
-    use ew_doc::props::Rgb;
+    use serde_json::json;
 
     use crate::Session;
 
@@ -326,12 +309,6 @@ mod tests {
                 )
             })
             .collect()
-    }
-
-    #[test]
-    fn contrast_ratio_matches_wcag() {
-        assert!((super::contrast_ratio(Rgb::BLACK, Rgb::WHITE) - 21.0).abs() < 0.01);
-        assert!((super::contrast_ratio(Rgb(0x77, 0x77, 0x77), Rgb::WHITE) - 4.48).abs() < 0.01);
     }
 
     #[test]

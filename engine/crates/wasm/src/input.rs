@@ -49,7 +49,8 @@ impl Engine {
             None => others.iter().map(|r| (&r.anchor, &r.focus)).chain([(anchor, head)]).filter(|(a, b)| a != b).flat_map(|(a, b)| range(a, b)).collect(),
         };
         let caret = l.caret_on(head, hint).map_or(Value::Null, |c| json!({"page": c.page, "x": c.x, "y": c.top, "h": c.height}));
-        let comp = self.comp.as_ref().map_or(Value::Null, |(a, b)| {
+        let comp = self.comp.as_ref().map_or(Value::Null, |c| {
+            let (a, b) = (&c.start, &c.end);
             let text = doc.para_at(a).and_then(|p| p.text.get(a.off..b.off)).unwrap_or_default();
             let at = |off: usize| Pos { off, ..a.clone() };
             let boxes: Vec<Value> =

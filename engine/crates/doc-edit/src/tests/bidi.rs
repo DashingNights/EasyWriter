@@ -1,9 +1,9 @@
 //! Right-to-left editing commands: paragraph direction, alignment as seen on the page, font
 //! commands on Persian text, arrow keys in bidirectional text, DOCX save and open.
 
-use serde_json::json;
 use ew_doc::props::Align;
 use ew_doc::{Pos, StoryRef};
+use serde_json::json;
 
 use crate::Session;
 
@@ -163,12 +163,13 @@ fn font_commands_reach_persian_text() {
     run(&mut s, "format.bold", json!({}));
     run(&mut s, "format.size", json!({"size": 18}));
     run(&mut s, "format.font", json!({"name": "Vazirmatn"}));
-    let p = s
-        .doc
-        .para(StoryRef::Body, &ew_doc::Path::top(0))
-        .unwrap();
+    let p = s.doc.para(StoryRef::Body, &ew_doc::Path::top(0)).unwrap();
     let c = p.props_of_char(0).clone();
-    let rc = s.doc.styles.resolve_char(None, &c).complex();
+    let rc = s
+        .doc
+        .styles
+        .resolve_char(s.doc.settings.theme_scope(), None, &c)
+        .complex();
     assert_eq!(
         (rc.font.as_str(), rc.size, rc.bold),
         ("Vazirmatn", 18.0, true),
@@ -182,7 +183,10 @@ fn font_commands_reach_persian_text() {
         .unwrap()
         .props_of_char(0)
         .clone();
-    let rc = d.styles.resolve_char(None, &c).complex();
+    let rc = d
+        .styles
+        .resolve_char(d.settings.theme_scope(), None, &c)
+        .complex();
     assert_eq!(
         (rc.font.as_str(), rc.size, rc.bold),
         ("Vazirmatn", 18.0, true)
@@ -218,10 +222,7 @@ fn font_commands_override_inherited_complex_script_properties_explicitly() {
         if let Some(command) = command {
             run(&mut s, command, json!({}));
         }
-        let p = s
-            .doc
-            .para(StoryRef::Body, &ew_doc::Path::top(0))
-            .unwrap();
+        let p = s.doc.para(StoryRef::Body, &ew_doc::Path::top(0)).unwrap();
         let c = p.props_of_char(0);
         assert_eq!(
             (c.size_cs, c.bold_cs, c.italic_cs),
@@ -233,7 +234,10 @@ fn font_commands_override_inherited_complex_script_properties_explicitly() {
             .para(StoryRef::Body, &ew_doc::Path::top(0))
             .unwrap()
             .props_of_char(0);
-        let cs = d.styles.resolve_char(None, c).complex();
+        let cs = d
+            .styles
+            .resolve_char(d.settings.theme_scope(), None, c)
+            .complex();
         assert_eq!((cs.size, cs.bold, cs.italic), (expected_size, false, false));
     }
     // The font dialog's command keeps formatting both scripts when given one value.
@@ -242,10 +246,7 @@ fn font_commands_override_inherited_complex_script_properties_explicitly() {
         "format.set",
         json!({"props": {"size": 10, "bold": true, "italic": true}}),
     );
-    let p = s
-        .doc
-        .para(StoryRef::Body, &ew_doc::Path::top(0))
-        .unwrap();
+    let p = s.doc.para(StoryRef::Body, &ew_doc::Path::top(0)).unwrap();
     let c: &CharProps = p.props_of_char(0);
     assert_eq!(
         (c.size_cs, c.bold_cs, c.italic_cs),
@@ -257,10 +258,7 @@ fn font_commands_override_inherited_complex_script_properties_explicitly() {
         "format.set",
         json!({"props": {"size": 12, "sizeCs": 18, "bold": true, "boldCs": false, "italic": true, "italicCs": false}}),
     );
-    let p = s
-        .doc
-        .para(StoryRef::Body, &ew_doc::Path::top(0))
-        .unwrap();
+    let p = s.doc.para(StoryRef::Body, &ew_doc::Path::top(0)).unwrap();
     let c = p.props_of_char(0);
     assert_eq!(
         (c.size, c.size_cs, c.bold_cs, c.italic_cs),
@@ -502,11 +500,7 @@ fn a_latin_link_inserted_into_reopened_hebrew_is_saved_left_to_right() {
         "{runs:?}"
     );
     // The caret's own formatting, as Reveal Formatting shows it, still says right to left.
-    s.sel = crate::Selection::caret(Pos::new(
-        StoryRef::Body,
-        ew_doc::Path::top(0),
-        "לפ".len(),
-    ));
+    s.sel = crate::Selection::caret(Pos::new(StoryRef::Body, ew_doc::Path::top(0), "לפ".len()));
     s.pending = None; // moving the caret by hand doesn't drop the link's pending formatting
     assert_eq!(s.caret_props().rtl, Some(true));
     assert_eq!(s.typing_props().rtl, None);

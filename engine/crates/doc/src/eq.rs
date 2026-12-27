@@ -332,7 +332,7 @@ pub const COMBINE_MAX: usize = 6;
 
 impl Combined {
     /// The rows for `text` (its first six characters) at `size` points: the first half of the characters over the rest,
-    /// raised `size` and lowered a third of it, as Word does at the dialog's default half size. ponytail: Word's rule for
+    /// raised `size` and lowered a third of it, as Word does at the dialog's default half size. Word's rule for
     /// sizes other than half the text's is unprobed.
     pub fn of(text: &str, size: f32) -> Combined {
         let chars: Vec<char> = text.chars().take(COMBINE_MAX).collect();

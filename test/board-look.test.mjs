@@ -232,3 +232,10 @@ test('a click-placed shape is 160 x 110 px unless the kind asks for another box,
   assert.deepEqual(newShape({ shape: 'rect', fill: 'solid', fillColor: '#00ff00' }).fill, [0, 255, 0]);
   assert.deepEqual(newShape({ shape: 'hexagon', av: [['adj', 1]] }).extra, { preset: ['hexagon', [['adj', 1]]] });
 });
+
+test('text that names the theme shows its font and colour by name', () => {
+  const story = { ...textStory('Hi'), styles: { styles: [{ id: 'Heading1', chr: { font: { theme: 'major' }, color: { Theme: { slot: 'accent1', mods: [['wordShade', 191]] } } } }] } };
+  story.blocks[0].props = { style: 'Heading1' };
+  const look = legacyOf({ type: 'shape', kind: 'rectangle', stroke: [0, 0, 0], story });
+  assert.deepEqual([look.font, look.color], ['Aptos Display', '#104861']);
+});

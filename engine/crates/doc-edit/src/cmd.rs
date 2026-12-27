@@ -60,9 +60,9 @@ pub mod user_templates;
 pub mod view;
 pub mod wordart;
 
-use serde_json::{Value, json};
 use ew_doc::props::CharProps;
 use ew_doc::{Pos, Revision, RevisionKind, StoryRef};
+use serde_json::{Value, json};
 
 use crate::{CmdError, CmdResult, Registry, Session};
 
@@ -160,6 +160,47 @@ pub fn pos_json(p: &Pos) -> Value {
 /// The standard result: the selection after the command.
 pub fn sel_result(s: &Session) -> CmdResult {
     Ok(json!({"anchor": pos_json(&s.sel.anchor), "focus": pos_json(&s.sel.focus)}))
+}
+
+/// Put a range's marks into the text, `start` at `a` and `end` at `b`, and keep the selection on the text it had. A caret with both
+/// marks at it stays before them.
+pub(crate) fn insert_marks(
+    s: &mut Session,
+    (a, start): (&Pos, ew_doc::InlineObject),
+    (b, end): (&Pos, ew_doc::InlineObject),
+) -> Result<(), CmdError> {
+    let props = Default::default();
+    // The end first: inserting it can't move the start.
+    s.doc.insert_object(b, end, &props)?;
+    s.doc.insert_object(a, start, &props)?;
+    let w = ew_doc::para::OBJ.len_utf8();
+    for at in [&mut s.sel.anchor, &mut s.sel.focus] {
+        let same = |m: &Pos| at.story == m.story && at.path == m.path;
+        let past_start = same(a) && (at.off > a.off || (at.off == a.off && a != b));
+        let past_end = same(b) && at.off > b.off;
+        at.off += w * (usize::from(past_start) + usize::from(past_end));
+    }
+    Ok(())
+}
+
+/// Take the marks at `offs` (ascending) out of the paragraph at `path`, keeping the selection on the text it had.
+pub(crate) fn delete_marks(
+    s: &mut Session,
+    story: StoryRef,
+    path: &ew_doc::Path,
+    offs: &[usize],
+) -> Result<(), CmdError> {
+    let w = ew_doc::para::OBJ.len_utf8();
+    let para = s.doc.para_mut(story, path)?;
+    for &off in offs.iter().rev() {
+        para.delete(off, off + w)?;
+        for at in [&mut s.sel.anchor, &mut s.sel.focus] {
+            if at.story == story && &at.path == path && at.off > off {
+                at.off = at.off.saturating_sub(w);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The paragraphs the selection covers: those between its ends (not the next one when it ends at
@@ -710,12 +751,39 @@ pub fn iso_from_unix_secs(secs: u64) -> String {
 
 /// Seconds since the Unix epoch (UTC): the system clock, or the browser's on the web.
 pub fn now_unix() -> u64 {
+    now_unix_ms() / 1_000
+}
+
+#[cfg(test)]
+thread_local! {
+    static FIXED_NOW: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+/// Runs `f` with this thread's clock fixed at `secs` seconds since the Unix epoch, and frees it when `f` returns or panics.
+#[cfg(test)]
+pub(crate) fn fixed_now<R>(secs: u64, f: impl FnOnce() -> R) -> R {
+    struct Freed;
+    impl Drop for Freed {
+        fn drop(&mut self) {
+            FIXED_NOW.with(|now| now.set(None));
+        }
+    }
+    FIXED_NOW.with(|now| now.set(Some(secs)));
+    let _freed = Freed;
+    f()
+}
+
+/// Milliseconds since the Unix epoch (UTC): the system clock, or the browser's on the web.
+pub fn now_unix_ms() -> u64 {
+    #[cfg(test)]
+    if let Some(secs) = FIXED_NOW.with(std::cell::Cell::get) {
+        return secs * 1_000;
+    }
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0)
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0))
     }
     // `SystemTime::now()` panics on wasm32-unknown-unknown, so ask the browser's clock.
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
@@ -723,7 +791,7 @@ pub fn now_unix() -> u64 {
         let ms = js_sys::Date::now();
         // Clamp a NaN or pre-epoch clock to 0 rather than fail.
         if ms.is_finite() && ms > 0.0 {
-            (ms / 1000.0) as u64
+            ms as u64
         } else {
             0
         }
@@ -779,13 +847,19 @@ pub fn para_lang(doc: &ew_doc::Document, p: &ew_doc::Paragraph) -> Option<String
         .find(|r| r.len > 0)
         .map(|r| &r.props)
         .unwrap_or(&p.mark);
-    doc.styles.resolve_char(p.props.style.as_deref(), run).lang
+    doc.styles
+        .resolve_char(doc.settings.theme_scope(), p.props.style.as_deref(), run)
+        .lang
 }
 
 /// The document's default text language (`w:docDefaults`, the Normal style).
 pub fn doc_lang(doc: &ew_doc::Document) -> Option<String> {
     doc.styles
-        .resolve_char(None, &ew_doc::CharProps::default())
+        .resolve_char(
+            doc.settings.theme_scope(),
+            None,
+            &ew_doc::CharProps::default(),
+        )
         .lang
 }
 

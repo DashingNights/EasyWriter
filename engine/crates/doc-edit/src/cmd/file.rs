@@ -1,10 +1,12 @@
 //! File tab (Backstage): new, open, save, export, print, properties; document inspection.
 
-use serde_json::{Value, json};
 use ew_doc::{Block, Document, StoryRef};
+use serde_json::{Value, json};
 
 use super::{pos_json, sel_result};
 use crate::{CmdError, CmdResult, CommandSpec, Session, p};
+
+mod kept;
 
 /// Longest user name kept, in characters; longer names are cut, not refused.
 /// `format` of the save commands for an `.xml` file: Word 2003 XML Document (WordprocessingML 2003).
@@ -150,6 +152,16 @@ pub fn specs() -> Vec<CommandSpec> {
         .params(r#"{"value"?: bool (omit to toggle)} — PDFs, prints and copies show comments (balloons beside each page; a list at the end of HTML, Markdown and text) and tracked changes"#)
         .state(|s| (json!(s.prefs.print_markup), Value::Null))
         .pure(),
+        // File > Print's preview shows the pages the print prints: while it shows, the view is laid out as the print lays the
+        // document out, Print Markup included, and as the view shows it again after.
+        CommandSpec::new("file.printPreview", "Print Preview", "File › Print", |s, v| {
+            let on = p::bool(v, "value")
+                .ok_or_else(|| CmdError::Params("`value` (bool) is required".into()))?;
+            s.set_print_preview(on);
+            Ok(json!({"value": on}))
+        })
+        .params(r#"{"value": bool (File › Print shows)}"#)
+        .pure(),
         CommandSpec::new("file.printPdf", "Print to PDF", "File › Print", crate::print::print_pdf_to_file)
             .params(
                 r#"{"path": string, "range"?: "all" | "current" | "selection" (the pages the selection touches) | "custom", "pages"?: "1-3,5" (implies custom), "parity"?: "all" | "odd" | "even", "copies"?: 1-999, "collate"?: bool (default true), "paper"?: "none" | "Letter" | "Legal" | "A4" | … (a Layout › Size name: scale every page to this paper, centred; the document keeps its size)}"#,
@@ -174,6 +186,9 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("file.properties", "Properties", "File › Info", properties)
             .params(r#"{"title"?, "subject"?, "author"?, "keywords"?, "comments"?, "category"?, "custom"?: {name: string | null (removes)}}"#),
         CommandSpec::new("file.info", "Info", "File", info).pure(),
+        CommandSpec::new("file.kept", "Content EasyWriter Does Not Support", "File › Info", kept::list).pure(),
+        CommandSpec::new("file.clearKept", "Clear Content EasyWriter Does Not Support", "File › Info", kept::clear)
+            .params(r#"{"kind": "embedded|controls|smartArt"}"#),
         // EasyWriter (stage2.md G32): File › Info › Protect Document › Mark as Final, and the bar's Edit Anyway (value false).
         CommandSpec::new("file.markAsFinal", "Mark as Final", "File › Info › Protect Document", |s, v| {
             let on = p::bool(v, "value").unwrap_or(!crate::cmd::protect::marked_final(&s.doc));
@@ -210,6 +225,11 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("file.privacy", "Privacy Settings", "File › Options › Save", |s, _| Ok(privacy(s)))
             .params(r#"{} → {"removePersonalInfo": bool, "removeDateTime": bool} (file.privacyOptions changes them)"#)
             .pure(),
+        CommandSpec::new("file.documentSettings", "File Settings", "File › Settings", |s, _| Ok(document_settings(s)))
+            .params(r#"{} → {"hideSpellingErrors": bool, "hideGrammaticalErrors": bool, "compatibilityMode": n, "doNotExpandShiftReturn": bool, "doNotUseHTMLParagraphAutoSpacing": bool, "protected": bool (Restrict Editing is on, so file.setDocumentSetting is refused)} (file.setDocumentSetting changes one)"#)
+            .pure(),
+        CommandSpec::new("file.setDocumentSetting", "File Setting", "File › Settings", set_document_setting)
+            .params(r#"{"name": "hideSpellingErrors|hideGrammaticalErrors|doNotExpandShiftReturn|doNotUseHTMLParagraphAutoSpacing|compatibilityMode", "value"?: bool for a switch (omit to toggle) | 11|12|14|15 for compatibilityMode (required)} → the five settings as file.documentSettings returns them"#),
         CommandSpec::new("document.inspect", "Inspect Document", "Agents", inspect).params(r#"{"text"?: bool}"#).pure(),
         CommandSpec::new("document.text", "Document Text", "Agents", |s, v| {
             let story = super::story_param(s, v);
@@ -245,6 +265,47 @@ pub fn specs() -> Vec<CommandSpec> {
 /// The document's privacy settings, as `file.privacy` and `file.privacyOptions` return them.
 fn privacy(s: &Session) -> Value {
     json!({"removePersonalInfo": s.doc.settings.remove_personal_info, "removeDateTime": s.doc.settings.remove_date_time})
+}
+
+/// The document's own settings File › Settings shows, as `file.documentSettings` and `file.setDocumentSetting` return them.
+fn document_settings(s: &Session) -> Value {
+    let st = &s.doc.settings;
+    json!({
+        "hideSpellingErrors": st.hide_spelling_errors,
+        "hideGrammaticalErrors": st.hide_grammatical_errors,
+        "compatibilityMode": st.compat_mode,
+        "doNotExpandShiftReturn": st.do_not_expand_shift_return,
+        "doNotUseHTMLParagraphAutoSpacing": st.sum_paragraph_spacing,
+        "protected": crate::cmd::protect::enforced(&s.doc),
+    })
+}
+
+/// File › Settings: one of the document's own settings, by its key in `file.documentSettings`.
+fn set_document_setting(s: &mut Session, v: &Value) -> CmdResult {
+    let name = p::req_str(v, "name")?;
+    let value = v.get("value");
+    let st = &mut s.doc.settings;
+    let switch = match name {
+        "hideSpellingErrors" => &mut st.hide_spelling_errors,
+        "hideGrammaticalErrors" => &mut st.hide_grammatical_errors,
+        "doNotExpandShiftReturn" => &mut st.do_not_expand_shift_return,
+        "doNotUseHTMLParagraphAutoSpacing" => &mut st.sum_paragraph_spacing,
+        "compatibilityMode" => {
+            st.compat_mode = value
+                .and_then(Value::as_u64)
+                .and_then(|mode| u32::try_from(mode).ok())
+                .filter(|mode| matches!(mode, 11 | 12 | 14 | 15))
+                .ok_or_else(|| CmdError::Params("compatibilityMode is 11, 12, 14 or 15".into()))?;
+            return Ok(document_settings(s));
+        }
+        _ => return Err(CmdError::Params(format!("there is no file setting {name}"))),
+    };
+    *switch = match value {
+        None => !*switch,
+        Some(Value::Bool(on)) => *on,
+        Some(_) => return Err(CmdError::Params("value is true or false".into())),
+    };
+    Ok(document_settings(s))
 }
 
 /// Open a new document beside the open ones and make it active: a blank one in the saved
@@ -641,6 +702,7 @@ fn info(s: &mut Session, _: &Value) -> CmdResult {
 /// Structure for agents: blocks with text and formatting summary, selection, stats.
 fn inspect(s: &mut Session, v: &Value) -> CmdResult {
     let with_text = p::bool(v, "text").unwrap_or(true);
+    let scope = s.doc.settings.theme_scope();
     let mut blocks = Vec::new();
     for (i, b) in s.doc.body.iter().enumerate().take(2000) {
         match &**b {
@@ -660,14 +722,24 @@ fn inspect(s: &mut Session, v: &Value) -> CmdResult {
                 let runs: Vec<Value> = p
                     .run_ranges()
                     .filter(|(_, c)| !c.is_empty())
-                    .map(|(r, c)| json!({"start": r.start, "end": r.end, "props": c}))
+                    .map(|(r, c)| {
+                        let mut run = json!({"start": r.start, "end": r.end, "props": c});
+                        if let Some(shown) = super::para::shown(c, scope) {
+                            run["shown"] = shown;
+                        }
+                        run
+                    })
                     .take(50)
                     .collect();
                 if !runs.is_empty() {
                     o["runs"] = json!(runs);
                 }
                 if !p.objects.is_empty() {
-                    o["objects"] = serde_json::to_value(&p.objects).unwrap_or(Value::Null);
+                    let mut objects = p.objects.clone();
+                    for object in &mut objects {
+                        object.fix_theme(scope);
+                    }
+                    o["objects"] = serde_json::to_value(&objects).unwrap_or(Value::Null);
                 }
                 if p.section.is_some() {
                     o["sectionBreak"] = json!(true);
@@ -723,6 +795,8 @@ fn inspect(s: &mut Session, v: &Value) -> CmdResult {
     }))
 }
 
+/// `document.paragraph`: the paragraph as it is stored, its objects as they draw, and `shown` beside each run's `props` and beside
+/// `mark` where they name the theme.
 fn paragraph(s: &mut Session, v: &Value) -> CmdResult {
     let path: Vec<u32> = serde_json::from_value(v.get("path").cloned().unwrap_or(json!([0])))
         .map_err(|e| CmdError::Params(e.to_string()))?;
@@ -732,7 +806,21 @@ fn paragraph(s: &mut Session, v: &Value) -> CmdResult {
         .para(story, &ew_doc::Path(path))
         .ok_or_else(|| CmdError::Params("no paragraph there".into()))?;
     let resolved = s.doc.styles.resolve_para(&p.props);
-    Ok(json!({"paragraph": p, "resolved": resolved}))
+    let scope = s.doc.settings.theme_scope();
+    let mut drawn = p.clone();
+    for object in &mut drawn.objects {
+        object.fix_theme(scope);
+    }
+    let mut out = json!(drawn);
+    if let Some(shown) = super::para::shown(&p.mark, scope) {
+        out["shown"] = shown;
+    }
+    for (i, run) in p.runs.iter().enumerate() {
+        if let Some(shown) = super::para::shown(&run.props, scope) {
+            out["runs"][i]["shown"] = shown;
+        }
+    }
+    Ok(json!({"paragraph": out, "resolved": resolved}))
 }
 
 /// How far a line's bottom may sit below the caret's top and still count as above it, in points (the caret starts a hair below its

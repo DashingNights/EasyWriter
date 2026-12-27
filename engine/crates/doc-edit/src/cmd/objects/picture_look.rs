@@ -2,10 +2,10 @@
 //! to, kept in the document as Word keeps them (`pic:spPr`) and drawn by the renderer: Picture Border with its dashes and
 //! sketched looks (G20), Picture Effects (G14) and Crop to Shape. The Format Picture pane writes the same command.
 
-use serde::de::DeserializeOwned;
 use ew_doc::effects::ShapeEffects;
 use ew_doc::line_dash::{LineDash, Outline, Sketch};
 use ew_doc::para::CropShape;
+use serde::de::DeserializeOwned;
 
 use super::select::{edit_obj, has_picture, selected};
 use super::{CmdError, CmdResult, CommandSpec, Float, InlineObject, Rgb, Session, Value, json, p};
@@ -65,16 +65,40 @@ fn format(s: &mut Session, v: &Value) -> CmdResult {
     let InlineObject::Image { float, h, .. } = &o else {
         return Err(CmdError::Disabled("not a picture".into()));
     };
+    let (outline, fx) = formatted(float.outline.as_ref(), float.fx, v)?;
+    let clear = p::bool(v, "clear").unwrap_or(false);
+    let h = *h;
+    let o = edit_obj(s, &pos, |o| {
+        if let Some(f) = o.float_mut() {
+            f.outline = outline.clone();
+            f.fx = fx;
+            if clear {
+                f.kept_look = None;
+            }
+            f.effect = look_extent(f, h);
+        }
+    })?;
+    Ok(json!({"picture": look_json(&o)}))
+}
+
+/// The outline and effects that `v`, `picture.format`'s arguments, ask for over `outline` and `fx`: each outline field given
+/// replaces its own, null removes the outline, each effect given replaces that one, null removes it, `clear` starts from none,
+/// and an outer and an inner shadow replace each other. The effects come back sanitized.
+pub fn formatted(
+    outline: Option<&Outline>,
+    fx: ShapeEffects,
+    v: &Value,
+) -> Result<(Option<Outline>, ShapeEffects), CmdError> {
     let outline = match v.get("outline") {
-        None => float.outline.clone(),
+        None => outline.cloned(),
         Some(Value::Null) => None,
-        Some(x @ Value::Object(_)) => Some(outline_of(x, float.outline.as_ref())?),
+        Some(x @ Value::Object(_)) => Some(outline_of(x, outline)?),
         Some(_) => return Err(CmdError::Params("`outline`: an object or null".into())),
     };
     let mut fx = if p::bool(v, "clear").unwrap_or(false) {
         ShapeEffects::default()
     } else {
-        float.fx
+        fx
     };
     if let Some(x) = change(v, "shadow")? {
         fx.shadow = x;
@@ -105,15 +129,7 @@ fn format(s: &mut Session, v: &Value) -> CmdResult {
         fx.rotation = x;
     }
     let fx = fx.sanitized();
-    let h = *h;
-    let o = edit_obj(s, &pos, |o| {
-        if let Some(f) = o.float_mut() {
-            f.outline = outline.clone();
-            f.fx = fx;
-            f.effect = look_extent(f, h);
-        }
-    })?;
-    Ok(json!({"picture": look_json(&o)}))
+    Ok((outline, fx))
 }
 
 /// The selected picture's outline, effects and the shape it is cropped to, as `object.get` reports them.
@@ -217,7 +233,7 @@ fn convert_to_shape(s: &mut Session, _: &Value) -> CmdResult {
         let shape = ew_doc::shape::Legacy {
             kind: ShapeKind::Freeform,
             fill: sh.fill.map(|c| Fill::Solid {
-                color: rgb(c),
+                color: rgb(c).into(),
                 transparency: (1.0 - f32::from(c[3]) / 255.0) * 100.0,
             }),
             stroke: sh.stroke.map(|(c, _)| rgb(c)),
@@ -237,6 +253,7 @@ fn convert_to_shape(s: &mut Session, _: &Value) -> CmdResult {
         crop_shape: None,
         outline: None,
         fx: Default::default(),
+        kept_look: None,
         link: None,
         r#box: None,
         ..float.place.clone()

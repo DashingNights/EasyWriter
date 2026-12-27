@@ -6,8 +6,9 @@ import { Schema } from 'prosemirror-model';
 import { BUILTIN_STYLES, DOC_DEFAULTS, THEME } from '../src/document/defaults.mjs';
 import {
   diffSections, filterStyles, instancesOf, kindOf, layered, nameOf, recommendPatch, restrictPatch, revealSections, runRows, sortStyles,
-  styleDescription, typeMark, usage, withCopies, withoutStyle, patchStyles, infoOf,
+  styleDescription, typeMark, usage, withCopies, withoutStyle, patchStyles, infoOf, formattingEntries, paneOptionsOf, paneOptionsPatch, paneStyles,
 } from '../src/document/wp/style-panes/model.mjs';
+import { paraOfProps, ppOfPara } from '../src/document/wp/styles/engine.mjs';
 
 const styles = {
   defaults: DOC_DEFAULTS,
@@ -143,4 +144,58 @@ test('delete and Organizer copy keep the list consistent', () => {
   assert.deepEqual(del.list.B, { basedOn: 'Normal', next: 'B' });
   const cp = withCopies({ list: { Normal: {} } }, { X: { type: 'paragraph', name: 'X', basedOn: 'Missing', next: 'Normal' } });
   assert.equal(cp.list.X.basedOn, 'Normal');
+});
+
+test('Style Pane Options reads and writes the bits Word 16 writes, and keeps the ones no control sets', () => {
+  const bits = (filter, change) => {
+    const was = paneOptionsOf({ filter, sort: null });
+    return paneOptionsPatch({ ...was, ...change }, was)?.filter ?? null;
+  };
+  assert.deepEqual([paneOptionsOf(null).show, paneOptionsOf(null).sort, paneOptionsOf(null).nextHeading], ['recommended', 'recommended', true]);
+  assert.equal(bits(0x7004, { show: 'inUse' }), 0x1028);
+  assert.equal(bits(0x7004, { show: 'inDocument' }), 0x1021);
+  assert.equal(bits(0x7004, { show: 'all' }), 0x1024);
+  assert.equal(bits(0x1024, { show: 'recommended' }), 0x5004);
+  assert.equal(bits(0x7004, { hideBuiltInAlt: true }), 0xf004);
+  assert.equal(bits(0x1028, { nextHeading: true }), 0x3028);
+  assert.equal(bits(0x1022, {}), null, 'untouched, nothing is written');
+  const was = paneOptionsOf(null);
+  assert.deepEqual(paneOptionsPatch({ ...was, sort: 'type' }, was), { filter: 0x7004, sort: '0004' });
+});
+
+test('the canvas pane lists what each show choice picks, latent styles and first aliases included', () => {
+  const sheet = { list: {
+    Normal: { type: 'paragraph', name: 'Normal', uiPriority: 0, builtIn: true },
+    Heading1: { type: 'paragraph', name: 'Heading 1', link: 'Heading1Char', aliases: 'Chapter,Part', uiPriority: 9, builtIn: true },
+    Heading1Char: { type: 'character', name: 'Heading 1 Char' },
+    Note: { type: 'paragraph', name: 'Note', uiPriority: 99 },
+    TableGrid: { type: 'table', name: 'Table Grid' },
+  } };
+  const latent = [{ id: 'Heading2', name: 'Heading 2', kind: 'linked', latent: true }, { id: 'ListBullet', name: 'List Bullet', kind: 'paragraph', latent: true }];
+  const ids = (change, counts = { Heading1: 2 }) => paneStyles(sheet, counts, { ...paneOptionsOf(null), ...change }, latent).map((s) => s.id);
+  assert.deepEqual(ids({}), ['Normal', 'Heading1', 'Heading2', 'Note'], 'Recommended with the next heading');
+  assert.deepEqual(ids({ nextHeading: false }), ['Normal', 'Heading1', 'Note']);
+  assert.deepEqual(ids({ show: 'inUse' }), ['Heading1']);
+  assert.deepEqual(ids({ show: 'inDocument', sort: 'name' }), ['Heading1', 'Normal', 'Note']);
+  assert.ok(ids({ show: 'all' }).includes('ListBullet'));
+  const h1 = (change) => paneStyles(sheet, {}, { ...paneOptionsOf(null), ...change }, latent).find((s) => s.id === 'Heading1').name;
+  assert.equal(h1({}), 'Heading 1,Chapter,Part');
+  assert.equal(h1({ hideBuiltInAlt: true }), 'Chapter');
+});
+
+test('direct formatting is listed for the checks that are on, each entry with the step that applies it', () => {
+  const answer = {
+    paras: [{ style: 'Normal', props: { align: 'center' }, count: 1 }, { style: 'Normal', props: { mirrorIndents: true }, count: 1 }],
+    runs: [{ props: { bold: true, boldCs: true }, count: 2 }], lists: [{ style: 'ListParagraph', numbering: { num: 1, level: 1 }, count: 1 }],
+  };
+  assert.deepEqual(formattingEntries(answer, paneOptionsOf(null), styles), []);
+  const all = formattingEntries(answer, { para: true, font: true, numbering: true }, styles);
+  assert.deepEqual(all.map((e) => e.label), ['Normal + Alignment: Centered', 'Bold', 'List Paragraph + List level 2'], 'formatting with no words is left out');
+  assert.deepEqual(all.map((e) => e.step), [['para.set', { props: { align: 'center', style: 'Normal' } }], ['format.set', { props: { bold: true, boldCs: true } }],
+    ['para.set', { props: { style: 'ListParagraph', numbering: { num: 1, level: 1 } } }]]);
+});
+
+test("a style's text frame goes to the dialog and back unchanged", () => {
+  const frame = { w: 72, h: 12, hExact: true, x: 0, y: 4, xAlign: 'left', yAlign: null, hAnchor: 'text', vAnchor: 'margin', wrap: 'around', hSpace: 9, vSpace: 0, anchorLock: true };
+  assert.deepEqual(ppOfPara(paraOfProps({ frame })).frame, frame);
 });

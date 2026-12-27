@@ -1,6 +1,7 @@
 //! SmartArt diagrams: the ready-made drawing (`dsp:drawing`) Word keeps beside the diagram data,
 //! converted to [`GraphicItem`]s. The diagram's layout isn't run; the saved drawing is the picture.
 
+use ew_doc::adjust::Recolor;
 use ew_doc::graphic::{GraphicItem, PathSeg, TextAlign};
 use ew_doc::props::Rgb;
 use ew_doc::shape::{Geometry, PresetName, Shape};
@@ -11,7 +12,7 @@ use super::chart::text_w;
 use super::drawing_color::{color, paint};
 use super::preset_geom::adjusts;
 use crate::package::{Rel, Rels, rel_is, rt};
-use crate::units::{MAX_LEN_PT, int};
+use crate::units::{MAX_LEN_PT, int, percent};
 use crate::xml::El;
 
 /// Deepest `dsp:grpSp` nesting followed.
@@ -119,7 +120,7 @@ fn collect<'a>(tree: &'a El, xf: Xf, depth: usize, out: &mut Vec<(Xf, &'a El)>) 
 
 /// The items of a SmartArt drawing, scaled so its extent fills the `w` × `h` (points) frame.
 /// `image` maps a relationship id of the drawing part to a `Document::media` key.
-pub(crate) fn diagram_items(
+pub fn diagram_items(
     drawing: &El,
     theme: &[Rgb],
     w: f32,
@@ -211,13 +212,16 @@ fn shape(
     let turned = rot != 0.0 || flip_h || flip_v;
     let rect = [pt(x0), pt(y0), pt(w), pt(h)];
     let filled;
-    if let Some(blip) = sppr
-        .and_then(|p| p.child("a:blipFill"))
-        .and_then(|f| f.find("a:blip"))
-    {
+    let blip_fill = sppr.and_then(|p| p.child("a:blipFill"));
+    if let Some(blip) = blip_fill.and_then(|f| f.find("a:blip")) {
         // A picture fill stretches into the shape's box; no clipping to the outline.
         if let Some(media) = blip.attr("r:embed").and_then(image) {
-            out.push(GraphicItem::Image { rect, media });
+            out.push(GraphicItem::Image {
+                rect,
+                media,
+                crop: blip_fill.map_or([0.0; 4], fill_crop),
+                recolor: duotone_of(blip, theme),
+            });
         }
         filled = false;
     } else {
@@ -269,6 +273,37 @@ fn shape(
         filled = fill.is_some();
     }
     text(sp, xf, b, theme, filled, fit, out);
+}
+
+/// The share of a picture fill's picture cut off each side, [left, top, right, bottom]: a negative inset of
+/// `a:stretch/a:fillRect` (thousandths of a percent of the frame) stands the picture out past the frame on that side. Positive
+/// insets are not read.
+fn fill_crop(fill: &El) -> [f32; 4] {
+    let Some(rect) = fill.child("a:stretch").and_then(|s| s.child("a:fillRect")) else {
+        return [0.0; 4];
+    };
+    let out = |k: &str| {
+        rect.attr(k)
+            .and_then(percent)
+            .map_or(0.0, |v| (-(v as f64)).max(0.0) / 100_000.0)
+    };
+    let (l, t, r, b) = (out("l"), out("t"), out("r"), out("b"));
+    [
+        l / (1.0 + l + r),
+        t / (1.0 + t + b),
+        r / (1.0 + l + r),
+        b / (1.0 + t + b),
+    ]
+    .map(|v| v as f32)
+}
+
+/// A picture's two-tone recolour: its `a:duotone`'s two colours.
+fn duotone_of(blip: &El, theme: &[Rgb]) -> Option<Recolor> {
+    let mut tones = blip
+        .child("a:duotone")?
+        .els()
+        .filter_map(|c| color(c, theme));
+    Some(Recolor::Duotone(tones.next()?, tones.next()?))
 }
 
 /// A node's geometry by the one-form rule: `rect` and `ellipse` with no adjust values are the generators, any other name a
@@ -387,7 +422,7 @@ fn text(
     let scale = body
         .and_then(|p| p.child("a:normAutofit"))
         .and_then(|n| n.attr("fontScale"))
-        .and_then(int)
+        .and_then(percent)
         .map_or(1.0, |v| (v as f32 / 100_000.0).clamp(0.1, 1.0));
     let inset = |n: &str, def: f64| {
         body.and_then(|p| p.attr(n))
@@ -590,7 +625,9 @@ impl Reader<'_> {
     ) -> Option<ew_doc::smart_art::SmartArtSpec> {
         let dm = gd.child("dgm:relIds")?.attr("r:dm")?;
         let data = super::part_of(rels, dm, rt::DIAGRAM_DATA)?;
-        crate::smart_art::spec_of(self.graphic_part(&data)?.as_ref())
+        let part = self.graphic_part(&data)?;
+        let data_rels = self.pkg.rels(&data);
+        crate::smart_art::spec_of(part.as_ref(), &mut |id| self.media_for(&data_rels, id))
     }
 
     /// The items of the SmartArt drawing part at `path`, fitted to `w` × `h` points.
@@ -794,6 +831,57 @@ pub(crate) mod tests {
             matches!(&out[0], GraphicItem::Image { media, .. } if media == "image1.png"),
             "{out:?}"
         );
+    }
+
+    /// Word fills a placeholder with a picture and keeps its shape by standing it out past the frame (`a:fillRect` with negative
+    /// insets), and Recolor Pictures puts a duotone in the picture.
+    #[test]
+    fn a_drawn_picture_is_cropped_and_recoloured_as_word_draws_it() {
+        let rest = r#"<a:blipFill><a:blip r:embed="rId1"><a:duotone><a:srgbClr val="102030"/><a:srgbClr val="E0E8F0"/></a:duotone></a:blip><a:stretch><a:fillRect l="-25000" r="-25000"/></a:stretch></a:blipFill>"#;
+        let out = items(&sp("", "rect", rest), 10.0, 10.0);
+        let Some(GraphicItem::Image {
+            media,
+            crop,
+            recolor,
+            ..
+        }) = out.first()
+        else {
+            panic!("a picture first: {out:?}")
+        };
+        assert_eq!(media, "image1.png", "the related picture");
+        let want = [1.0 / 6.0, 0.0, 1.0 / 6.0, 0.0];
+        assert!(
+            crop.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-4),
+            "a sixth of the picture off each side: {crop:?}"
+        );
+        assert_eq!(
+            *recolor,
+            Some(Recolor::Duotone(
+                Rgb(0x10, 0x20, 0x30),
+                Rgb(0xe0, 0xe8, 0xf0)
+            )),
+            "the duotone's two colours"
+        );
+        let plain = r#"<a:blipFill><a:blip r:embed="rId1"/><a:stretch><a:fillRect/></a:stretch></a:blipFill>"#;
+        let out = items(&sp("", "ellipse", plain), 10.0, 10.0);
+        assert!(
+            matches!(&out[0], GraphicItem::Image { crop, recolor: None, .. } if *crop == [0.0; 4]),
+            "a picture fill with no inset and no duotone is drawn whole: {out:?}"
+        );
+    }
+
+    #[test]
+    fn a_strict_drawing_is_cropped_and_scaled_as_its_twin() {
+        let drawn = |inset: &str, scale: &str| {
+            let picture = format!(
+                r#"<a:blipFill><a:blip r:embed="rId1"/><a:stretch><a:fillRect l="{inset}" r="{inset}"/></a:stretch></a:blipFill>"#
+            );
+            let text = format!(
+                r#"<dsp:sp><dsp:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="1270000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></dsp:spPr><dsp:txBody><a:bodyPr><a:normAutofit fontScale="{scale}"/></a:bodyPr><a:p><a:r><a:rPr sz="2000"/><a:t>Big</a:t></a:r></a:p></dsp:txBody></dsp:sp>"#
+            );
+            [sp("", "rect", &picture), text].map(|body| items(&body, 100.0, 100.0))
+        };
+        assert_eq!(drawn("-25%", "62.5%"), drawn("-25000", "62500"));
     }
 
     #[test]

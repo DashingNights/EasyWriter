@@ -534,6 +534,9 @@ pub struct TextFrame {
     /// Distance from the text left and right, and above and below.
     pub h_space: f32,
     pub v_space: f32,
+    /// Lock anchor (`w:anchorLock`): the frame's anchor stays on its paragraph when the frame is moved.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub anchor_lock: bool,
 }
 
 /// Paragraph formatting. `None` = inherit.

@@ -5,7 +5,7 @@ use kurbo::{ParamCurveNearest, PathEl, Point, Rect, Shape as _};
 use crate::outline::Outline;
 
 /// How exactly, in points, [`distance`] finds the nearest point of a curve.
-const NEAREST_ACCURACY: f64 = 1e-3;
+pub(crate) const NEAREST_ACCURACY: f64 = 1e-3;
 
 /// Every subpath of every part, in paint order, as points no further than `tolerance` from the curves, and whether it
 /// closes.

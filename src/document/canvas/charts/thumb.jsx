@@ -1,8 +1,6 @@
 // ph-charts-1: a chart type's picture for the Insert Chart and Change Chart Type tiles and the preview. Every kind draws the
-// same fixed sample; ph-charts-2 adds a look and a title and legend from its options, so the same picture draws a layout or a
-// style.
-import { THEME } from '../../defaults.mjs';
-import { tokenCss } from './look.mjs';
+// same fixed sample; ph-charts-2 adds gridlines, a title and a legend from its options, so the same picture draws a layout.
+import { COLORS } from './look.mjs';
 
 const SERIES = [
   [3.2, 4.1, 3.6, 5.0],
@@ -10,7 +8,6 @@ const SERIES = [
   [1.5, 2.2, 2.4, 3.8],
 ];
 const SLICES = [38, 24, 21, 17];
-const COLORS = [THEME.colors.accent1, THEME.colors.accent2, THEME.colors.accent3, THEME.colors.accent4];
 
 const X = 4;
 const Y = 4;
@@ -111,9 +108,9 @@ const scatterMarks = (colors) => {
 
 const MARKS = {
   column: columnMarks,
-  columnStacked: stackedColumnMarks,
+  stackedColumn: stackedColumnMarks,
   bar: barMarks,
-  barStacked: stackedBarMarks,
+  stackedBar: stackedBarMarks,
   line: lineMarks,
   area: areaMarks,
   pie: pieMarks,
@@ -121,26 +118,19 @@ const MARKS = {
   scatter: scatterMarks,
 };
 
-/** The picture of chart `type`, `width` × `height` pixels. `colors` defaults to the look's palette, else the theme's first
- * four accents; `look` fills the area and the plot and hides the gridlines; `opts` `{title, legend}` draw a title bar at the
- * top and a legend at `legend` (right, top, left or bottom). */
-export function ChartThumb({ type, width = 64, height = 48, colors, look, opts }) {
+/** The picture of chart `type`, `width` × `height` pixels, in the engine's own chart colours. `opts` `{title, legend, noValGrid}`
+ * draw a title bar at the top and a legend at `legend` (right, top, left or bottom), and leave the gridlines out. */
+export function ChartThumb({ type, width = 64, height = 48, opts }) {
   const marks = MARKS[type] ?? MARKS.column;
-  const tokens = look?.colors?.length ? look.colors : null;
-  const palette = tokens ? Array.from({ length: 6 }, (_, i) => tokenCss(tokens[i % tokens.length])) : null;
-  const area = tokenCss(look?.area?.fill);
-  const plot = tokenCss(look?.plot?.fill);
   const legend = opts?.legend;
   return (
-    <svg viewBox="0 0 64 48" width={width} height={height} aria-hidden="true">
-      {area !== 'transparent' && <rect x="0" y="0" width="64" height="48" fill={area} />}
-      {plot !== 'transparent' && <rect x={X} y={Y} width={W} height={H} fill={plot} />}
-      {!look?.noValGrid && [12, 20, 28, 36].map((y) => (
+    <svg viewBox="0 0 64 48" style={{ width, height }} aria-hidden="true">
+      {!opts?.noValGrid && [12, 20, 28, 36].map((y) => (
         <line key={y} x1={X} x2={X + W} y1={y} y2={y} stroke="#d9d9d9" strokeWidth={0.5} />
       ))}
-      {marks(palette ?? colors ?? COLORS)}
+      {marks(COLORS)}
       {opts?.title && <rect x="24" y="2" width="16" height="2" fill="#595959" />}
-      {legend && legend !== 'none' && [0, 1, 2].map((i) => {
+      {legend && [0, 1, 2].map((i) => {
         const [x, y] = {
           right: [57, 18 + i * 4], left: [1, 18 + i * 4], top: [22 + i * 4, 2], bottom: [22 + i * 4, 45],
         }[legend] ?? [];

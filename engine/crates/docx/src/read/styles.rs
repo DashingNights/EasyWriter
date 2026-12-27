@@ -227,6 +227,11 @@ impl Reader<'_> {
         if !sheet.styles.iter().any(|s| s.quick) {
             sheet.add_default_gallery();
         }
+        let scope = self.pc.scope();
+        sheet.theme_named = sheet.default_chr.clone().fix(scope)
+            || sheet.styles.iter().any(|s| {
+                s.chr.clone().fix(scope) || s.table.clone().is_some_and(|mut t| t.fix_theme(scope))
+            });
         self.doc.styles = sheet.into();
         Ok(())
     }

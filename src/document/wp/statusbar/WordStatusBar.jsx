@@ -244,6 +244,7 @@ const ZoomSlider = memo(function ZoomSlider({ pct, off }) {
   );
 });
 
+const HIDE_SPELLING = 'file.settings.hideSpellingErrors';
 const VIEWS = [
   ['read', 'view.views.readMode', 'Read Mode', BookOpen],
   ['print', 'view.views.printLayout', 'Print Layout', FileText],
@@ -334,6 +335,7 @@ export function WordStatusBar({ className, lead, tail }) {
   const runLang = state && (state.storedMarks ?? state.selection.$head.marks()).find((m) => m.type.name === 'textStyle')?.attrs.lang;
   const lang = (typeof runLang === 'string' ? runLang : runLang?.val) || w.proofing.languages?.[0] || 'en-US';
   const tracking = session ? !!commandOf('review.tracking.trackChanges')?.active?.(ctxOf()) : !!state?.doc.attrs.settings?.trackRevisions;
+  const hiding = session ? !!commandOf(HIDE_SPELLING)?.active?.(ctxOf()) : !!w.proofing.hideSpelling; // a canvas draft's own setting (File > Settings)
   const flagged = valueOf('review.proofing.spellingAndGrammar');
   const issues = valueOf('review.accessibility.checkAccessibility');
   const verdict = issues == null ? null : issues ? 'Investigate' : 'Good to go';
@@ -438,8 +440,8 @@ export function WordStatusBar({ className, lead, tail }) {
       )}
       {menu?.kind === 'proofing' && (
         <PointMenu key={menu.n} at={menu.at} onClose={close} label="Spelling and Grammar Check">
-          <DropdownMenuCheckboxItem className="text-xs" checked={!!w.proofing.hideSpelling}
-            onSelect={() => saveWord({ proofing: { hideSpelling: !w.proofing.hideSpelling } })}>
+          <DropdownMenuCheckboxItem className="text-xs" checked={hiding}
+            onSelect={() => (session ? run(HIDE_SPELLING) : saveWord({ proofing: { hideSpelling: !w.proofing.hideSpelling } }))}>
             <Access label="Hide &Spelling Errors" />
           </DropdownMenuCheckboxItem>
           {/* No grammar checker yet: the item shows why it is off (a disabled item takes no pointer, so no tooltip). */}

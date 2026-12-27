@@ -4,7 +4,9 @@
 // screen only, never painted into the pages, printed or saved, as in Word.
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useStore } from '../../../app/store.js';
+import { ctxOf } from '../../../tooling/registry.js';
 import { gridLines } from '../../wp/arrange/order.mjs';
+import { convertCharts } from '../rows/charts.mjs';
 import { ruler } from './ink.js';
 
 const LAYER = { position: 'absolute', inset: 0, pointerEvents: 'none', overflow: 'visible' };
@@ -96,13 +98,27 @@ function Stencil({ surface, k }) {
   );
 }
 
-/** Draws the grid, the table gridlines and the stencil ruler on viewport `vp` for `client`'s pages → off(). */
+/** A plain double click on a Word chart the engine can draw asks to convert it, since nothing in it can be edited before. */
+const chartOpener = (vp, client) => async (e) => {
+  const { target: t } = vp.fromClient(e.clientX, e.clientY);
+  if (e.ctrlKey || e.shiftKey || e.altKey || e.metaKey || t?.session !== client.id) return;
+  const f = ((await client.frames(t.surface)) ?? []).findLast((x) => t.x >= x.x && t.x <= x.x + x.w && t.y >= x.y && t.y <= x.y + x.h);
+  if (f?.kind !== 'graphic') return;
+  const row = (await client.query('chart.list', {}))?.value?.find((r) => String(r.id) === f.id);
+  if (row?.of === 'word' && row.canConvert) convertCharts(ctxOf(), 'selected', row.id);
+};
+
+/** Draws the grid, the table gridlines and the stencil ruler on viewport `vp` for `client`'s pages and opens a double-clicked
+ * chart → off(). */
 export function pageOverlays(vp, client) {
   const on = (p) => p.session === client.id;
   vp.overlays.register('page-grid', (p) => (on(p) ? <Grid client={client} {...p} /> : null));
   vp.overlays.register('page-cells', (p) => (on(p) ? <Cells client={client} {...p} /> : null));
   vp.overlays.register('page-stencil', (p) => (on(p) ? <Stencil {...p} /> : null));
+  const open = chartOpener(vp, client);
+  vp.root.addEventListener('dblclick', open);
   return () => {
+    vp.root.removeEventListener('dblclick', open);
     for (const id of ['page-grid', 'page-cells', 'page-stencil']) vp.overlays.register(id, null);
   };
 }

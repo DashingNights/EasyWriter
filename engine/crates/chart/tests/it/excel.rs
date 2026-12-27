@@ -1,8 +1,8 @@
 //! Each boilerplate is a kind Excel has, with the type COM reports and the plot element Excel writes (test/fixtures/sheets/
 //! excel-charts-core.json, from scripts/sheets/probe-charts.ps1).
 
-use serde_json::Value;
 use ew_chart::Kind;
+use serde_json::Value;
 
 const FIXTURE: &str = include_str!("../../../../../test/fixtures/sheets/excel-charts-core.json");
 

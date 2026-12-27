@@ -99,7 +99,8 @@ function Level({ entries, level, env }) {
 }
 
 function Entry({ e, tag, level, env }) {
-  const { pick, ctx, word } = env;
+  const { pick, ctx, word, spelling, close } = env;
+  const choose = () => pick(() => (e.act ? (spelling?.run ?? act)(e, word) : run(e.cmd, e.arg)));
   if (e.sep) return <DropdownMenuSeparator />;
   if (e.gallery) {
     // Word's Paste Options icon row: each item runs the paste command with its id.
@@ -123,9 +124,12 @@ function Entry({ e, tag, level, env }) {
     );
   }
   if (e.sub || e.menu) {
+    // A suggestion has a submenu and acts itself: a click or Enter on it takes the word, as in Word.
+    const own = e.act && (() => (choose(), close()));
     return (
       <DropdownMenuSub>
-        <DropdownMenuSubTrigger data-entry={tag} data-cm={e.label} data-cmd={e.cmd}><Keyed text={e.label} k={e.key} at={e.at} /></DropdownMenuSubTrigger>
+        <DropdownMenuSubTrigger data-entry={tag} data-cm={e.label} data-cmd={e.cmd} onClick={own}
+          onKeyDown={own && ((ev) => ev.key === 'Enter' && (ev.preventDefault(), own()))}><Keyed text={e.label} k={e.key} at={e.at} /></DropdownMenuSubTrigger>
         <DropdownMenuSubContent {...CHROME} className="min-w-48 max-w-[28rem]" onKeyDown={e.sub ? accessKeys(e.sub, level) : (ev) => ev.stopPropagation()}>
           {e.sub ? <Level entries={e.sub} level={level} env={env} />
             : <MenuView spec={SPEC} icons={iconOf} menu={e.menu} ctx={ctx} cmd={commandOf(e.cmd) ? e.cmd : undefined} fire={pick} />}
@@ -135,7 +139,7 @@ function Entry({ e, tag, level, env }) {
   }
   const row = (
     <DropdownMenuItem data-entry={tag} data-cm={e.label} data-cmd={e.cmd} data-reason={e.reason} disabled={!!e.disabled} aria-disabled={e.disabled || undefined}
-      className={e.bold ? 'font-semibold' : undefined} onSelect={() => pick(() => (e.act ? act(e, word) : run(e.cmd, e.arg)))}>
+      className={e.bold ? 'font-semibold' : undefined} onSelect={choose}>
       <Keyed text={e.label} k={e.key} at={e.at} />
     </DropdownMenuItem>
   );
@@ -177,7 +181,7 @@ export function WordMenu({ menu, onClose }) {
       else mini.hide(); // the floatie closes with its menu
     };
   }, [menu.n]); // eslint-disable-line react-hooks/exhaustive-deps
-  const env = { pick, ctx, word: menu.hit.spelling?.word ?? null };
+  const env = { pick, ctx, word: menu.hit.spelling?.word ?? null, spelling: menu.hit.spelling, close: onClose };
   return (
     <DropdownMenu open onOpenChange={(open) => !open && onClose()}>
       {createPortal(

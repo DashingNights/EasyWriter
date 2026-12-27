@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
-use serde_json::json;
-use ew_doc::StoryRef;
 use ew_doc::fill::Fill;
 use ew_doc::freeform::InkTool;
 use ew_doc::para::{InlineObject, ShapeKind, Wrap};
 use ew_doc::shape::{Geometry, LineEnd, Lines, top_paint};
+use ew_doc::{StoryRef, ThemeScope};
+use serde_json::json;
 
 use crate::Session;
 
@@ -29,7 +29,7 @@ fn look(o: &InlineObject) -> Look {
     let paint = top_paint(&stroke.paints);
     Look {
         kind: o.shape_kind().expect("a shape"),
-        stroke: paint.map(Fill::main_color),
+        stroke: paint.map(|f| f.main_color().resolved(ThemeScope::OFFICE)),
         transparency: match paint {
             Some(Fill::Solid { transparency, .. }) => *transparency,
             _ => 0.0,

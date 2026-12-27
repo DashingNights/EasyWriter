@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { initSync, Engine } from '../src/engine/wasm/ew.js';
+import { engineChange, engineSummary } from '../src/document/wp/markup/balloons.mjs';
 import { cardAt, cardOf, cardsOf, stepFrom } from '../src/suggest/cards.mjs';
 
 initSync({ module: fs.readFileSync(new URL('../src/engine/wasm/ew_bg.wasm', import.meta.url)) });
@@ -100,4 +101,30 @@ test('Next and Previous walk the cards and wrap, from the caret when none is act
   assert.equal(stepFrom(cards, 'r9', null, 1).id, 'r1');
   assert.equal(stepFrom(cards, 'r1', null, -1).id, 'r9');
   assert.equal(stepFrom([], null, null, 1), null);
+});
+
+test('a suggested table row or column says what is added or deleted, and the Reviewing pane names and counts it', () => {
+  const card = (cmd, filled = true) => {
+    const e = new Engine();
+    e.exec('insert.table', s({ rows: 2, cols: 2 }));
+    const cells = query(e, 'document.outline').paragraphs.filter((p) => p.path.length > 1);
+    if (filled) ['Item', 'Cost', 'Budget', '4,000'].forEach((t, i) => { e.exec('select.at', s({ para: cells[i].para, from: 0 })); e.insertText(t); });
+    assist(e, 'g', [['select.at', { para: cells[2].para, from: 0 }], [cmd]]);
+    const list = changes(e);
+    const cards = cardsOf(list);
+    assert.equal(cards.length, 1);
+    const rows = list.map((c) => engineChange(c.kind));
+    e.free();
+    return { text: cards[0].text, kind: rows[0].kind, sum: engineSummary(rows, []) };
+  };
+  const row = card('table.deleteRow');
+  assert.deepEqual([row.text, row.kind], ['Delete “Budget4,000”', 'Deleted table row']);
+  // The row and the text of its two cells.
+  assert.deepEqual([row.sum.total, row.sum.deletions], [3, 3]);
+  assert.equal(card('table.deleteRow', false).text, 'Delete table row');
+  const added = card('table.insertRowBelow');
+  assert.deepEqual([added.text, added.kind, added.sum.insertions], ['Add table row', 'Inserted table row', 1]);
+  const column = card('table.insertColumnRight');
+  assert.deepEqual([column.text, column.kind, column.sum.insertions], ['Add table cells', 'Inserted table cell', 2]);
+  assert.equal(card('table.deleteColumn').text, 'Delete “ItemBudget”');
 });

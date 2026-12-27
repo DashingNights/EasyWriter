@@ -1,8 +1,8 @@
 //! #2197: three-column header/footer presets are editable, borderless tables.
-use serde_json::json;
 use ew_doc::props::Align;
 use ew_doc::{Block, Document, Path, Pos, StoryRef, Table};
 use ew_doc_edit::Session;
+use serde_json::json;
 
 fn table(doc: &Document, story: StoryRef) -> &Table {
     let Block::Table(table) = &*doc.story(story).unwrap()[0] else {

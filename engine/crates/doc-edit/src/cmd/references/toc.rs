@@ -705,6 +705,11 @@ fn regenerate_toc(
         .get(section)
         .map_or_else(|| column(&crate::cmd::page::sect(s)), |(_, x)| column(x));
     let entries = toc_entries(s, &f);
+    // A level style the document lacks is added as Word adds it, so its entries lay out indented.
+    let levels: std::collections::BTreeSet<u8> = entries.iter().map(|e| e.level + 1).collect();
+    for level in levels {
+        crate::cmd::para::ensure_style(s, &format!("TOC{level}"))?;
+    }
     let links: Vec<Option<String>> = if f.has('h') {
         let mut v = Vec::new();
         for e in &entries {
@@ -794,12 +799,7 @@ fn regenerate_toc(
 /// sets before that. Those stops are for a number set off by a tab (`1.1<tab>Title`); with the
 /// number set off by a space, or no number, a short entry's page tab would stop at one of them
 /// (without the leader), and so would the tab on the last line of an entry that wraps.
-fn entry_tabs(
-    s: &Session,
-    props: &ew_doc::ParaProps,
-    text: &str,
-    right: TabStop,
-) -> Vec<TabStop> {
+fn entry_tabs(s: &Session, props: &ew_doc::ParaProps, text: &str, right: TabStop) -> Vec<TabStop> {
     let mut tabs = props.tabs.clone().unwrap_or_default();
     tabs.retain(|t| t.pos < right.pos - 0.5 && !matches!(t.align, TabAlign::Right | TabAlign::Bar));
     if !text.contains('\t') {

@@ -10,7 +10,7 @@ import { ColorPick } from '../../../tooling/kit/ColorPick.jsx';
 import { Check, Pick, Radio, Row } from '../../../tooling/kit/controls.jsx';
 import { AccessText, accessProps, WordDialog } from '../../../tooling/kit/WordDialog.jsx';
 import { Button } from '@/components/ui/button';
-import { FONTS } from '../../../office.mjs';
+import { fontsNow } from '../../fonts.js';
 import { bodyFont, setWatermark, watermarkNow } from './apply.js';
 import { WATERMARK_SCALES, WATERMARK_SIZES, WATERMARK_TEXTS } from './model.mjs';
 import { PICTURE_ACCEPT } from '../../../tooling/metafile.mjs';
@@ -143,7 +143,7 @@ export function WatermarkDialog({ engine = null, onClose }) {
             <Combo id={`${id}-text`} value={v.text} items={WATERMARK_TEXTS} onChange={set('text')} disabled={!txt} />
           </Row>
           <Row label="&Font:" htmlFor={`${id}-font`}>
-            <Combo id={`${id}-font`} value={v.font} items={FONTS} onChange={set('font')} disabled={!txt} />
+            <Combo id={`${id}-font`} value={v.font} items={fontsNow()} onChange={set('font')} disabled={!txt} />
           </Row>
           <Row label="&Size:" htmlFor={`${id}-size`}>
             <Combo id={`${id}-size`} value={v.size} items={WATERMARK_SIZES.map((s) => auto(s))} onChange={set('size')} disabled={!txt} width="7rem" />

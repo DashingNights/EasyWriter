@@ -1,9 +1,9 @@
 //! Running a field (Word's DoFieldClick, Alt+Shift+F9) and the fields' ranges that field shading and form field shading are
 //! drawn on over the page (stage 2b gap G21, docs/plans/engine/stage2/gaps.md fields-core and content-controls).
 
-use serde_json::{Value, json};
 use ew_doc::para::{InlineObject, OBJ};
 use ew_doc::{Pos, StoryRef};
+use serde_json::{Value, json};
 
 use super::{FieldAt, selected, story_fields};
 use crate::cmd::{pos_json, sel_result};

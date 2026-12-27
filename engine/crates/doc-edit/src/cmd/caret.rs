@@ -2,9 +2,9 @@
 
 use std::ops::Range;
 
-use serde_json::Value;
 use ew_doc::{Pos, StoryRef};
 use ew_doc_layout::DocLayout;
+use serde_json::Value;
 
 use super::{parse_pos, sel_result};
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
@@ -109,9 +109,9 @@ fn rtl_para(s: &Session) -> bool {
 /// Is the caret's paragraph bidirectional (right to left, or with right-to-left text)? Arrow keys
 /// move visually there.
 fn bidi_para(s: &Session) -> bool {
-    s.doc.para_at(&s.sel.focus).is_some_and(|p| {
-        ew_doc::bidi::has_rtl(&p.text) || s.doc.styles.resolve_para(&p.props).bidi
-    })
+    s.doc
+        .para_at(&s.sel.focus)
+        .is_some_and(|p| ew_doc::bidi::has_rtl(&p.text) || s.doc.styles.resolve_para(&p.props).bidi)
 }
 
 /// Left/Right: with a selection and no Shift, collapse to its edge.
@@ -169,6 +169,19 @@ fn visual_lr(s: &mut Session, v: &Value, is_left: bool) -> CmdResult {
     sel_result(s)
 }
 
+/// The paragraph after `p`'s (before it when `back`) that the view shows, stepping over table rows it leaves out.
+fn shown_para(s: &Session, p: &Pos, back: bool) -> Option<ew_doc::Path> {
+    let all = s.doc.para_paths(p.story);
+    let i = all.binary_search(&p.path).ok()?;
+    let shown = |q: &&ew_doc::Path| !s.in_hidden_row(p.story, q);
+    let (before, from) = all.split_at(i);
+    if back {
+        before.iter().rev().find(shown).cloned()
+    } else {
+        from.iter().skip(1).find(shown).cloned()
+    }
+}
+
 fn left(s: &mut Session, p: &Pos) -> Pos {
     if let Some(para) = s.doc.para_at(p)
         && p.off > 0
@@ -178,7 +191,7 @@ fn left(s: &mut Session, p: &Pos) -> Pos {
             ..p.clone()
         };
     }
-    match s.doc.prev_para(p.story, &p.path) {
+    match shown_para(s, p, true) {
         Some(q) => {
             let off = s.doc.para(p.story, &q).map(|x| x.len()).unwrap_or(0);
             Pos {
@@ -200,7 +213,7 @@ fn right(s: &mut Session, p: &Pos) -> Pos {
             ..p.clone()
         };
     }
-    match s.doc.next_para(p.story, &p.path) {
+    match shown_para(s, p, false) {
         Some(q) => Pos {
             story: p.story,
             path: q,
@@ -237,7 +250,7 @@ fn para_up(s: &mut Session, p: &Pos) -> Pos {
             ..p.clone()
         };
     }
-    match s.doc.prev_para(p.story, &p.path) {
+    match shown_para(s, p, true) {
         Some(q) => Pos {
             story: p.story,
             path: q,
@@ -248,7 +261,7 @@ fn para_up(s: &mut Session, p: &Pos) -> Pos {
 }
 
 fn para_down(s: &mut Session, p: &Pos) -> Pos {
-    match s.doc.next_para(p.story, &p.path) {
+    match shown_para(s, p, false) {
         Some(q) => Pos {
             story: p.story,
             path: q,
@@ -791,8 +804,8 @@ fn select_similar(s: &mut Session, _: &Value) -> CmdResult {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::{Value, json};
     use ew_doc::{Document, Pos, StoryRef};
+    use serde_json::{Value, json};
 
     use crate::{CmdError, Session};
 

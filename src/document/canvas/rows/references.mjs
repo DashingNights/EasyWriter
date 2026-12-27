@@ -250,12 +250,13 @@ const sourceEngine = (ctx) => ({
 // ---------- index and authorities ----------
 
 const INDEX_LEADER = LEADER;
-/** The selection's text whenever the engine's selection changes: `fn(text)` gets it; → a function that stops listening. Mark
- * Index Entry and Mark Citation follow the engine's selection so (gap G47), as they follow the DOM editor's. */
-const watchSelection = (ctx) => (fn) => {
+/** The selection's text whenever other text than `last` is selected: `fn(text)` gets it; → a function that stops listening. Mark
+ * Index Entry and Mark Citation follow the engine's selection so (gap G47), as they follow the DOM editor's. An entry marked sends
+ * the same selection again, and what was typed in the dialog stays then. */
+const watchSelection = (ctx, last) => (fn) => {
   const off = ctx.engine?.on?.('selection', async () => {
     const text = (await query(ctx, 'document.selection').catch(() => null))?.text?.trim();
-    if (text) fn(text);
+    if (text && text !== last) fn((last = text));
   });
   return typeof off === 'function' ? off : () => {};
 };
@@ -263,7 +264,7 @@ const watchSelection = (ctx) => (fn) => {
 /** Mark Index Entry and Mark Citation stay open; each Mark writes through the engine. `more(ctx)` adds what the dialog reads. */
 const markDialog = (id, mark, more = async () => ({})) => spec(async (ctx) => {
   const text = (await query(ctx, 'document.selection'))?.text?.trim() ?? '';
-  ctx.dialog(id, { engine: { text, mark: (v) => mark(ctx, v), watch: watchSelection(ctx), ...(await more(ctx)) } });
+  ctx.dialog(id, { engine: { text, mark: (v) => mark(ctx, v), watch: watchSelection(ctx, text), ...(await more(ctx)) } });
   return true;
 }, body);
 

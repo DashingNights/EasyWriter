@@ -6,10 +6,10 @@
 use super::super::engine_pictures_2::as_in_file;
 use super::*;
 use crate::cmd::insert::base64_encode;
-use image::{DynamicImage, Rgba, RgbaImage};
-use serde_json::json;
 use ew_doc::adjust::{Artistic, Recolor};
 use ew_doc::{Document, StoryRef};
+use image::{DynamicImage, Rgba, RgbaImage};
+use serde_json::json;
 
 /// 64 × 32 px: a 4 px white border round noise, red on the left half and blue on the right (noise, so a JPEG of it is
 /// smaller than its PNG and Compress Pictures has something to gain).

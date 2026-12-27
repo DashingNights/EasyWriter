@@ -281,3 +281,214 @@ fn modify_adds_a_missing_built_in_style() {
         "without a definition a missing style is refused"
     );
 }
+
+/// The diagonal `down` (else up) of cell (`r`, `c`) of the table at `tp`.
+fn diagonal_at(s: &Session, tp: &Path, r: usize, c: usize, down: bool) -> Option<Border> {
+    let t = s.doc.table(StoryRef::Body, tp).expect("the table");
+    let p = &t.rows[r].cells[c].props;
+    if down { p.diagonal_down } else { p.diagonal_up }
+}
+
+/// The selection from the start of cell (`r0`, `c0`) to the start of cell (`r1`, `c1`).
+fn pick(s: &mut Session, tp: &Path, (r0, c0): (u32, u32), (r1, c1): (u32, u32)) {
+    let at = |r: u32, c: u32| {
+        let mut path = tp.0.clone();
+        path.extend([r, c, 0]);
+        Pos {
+            story: StoryRef::Body,
+            path: Path(path),
+            off: 0,
+        }
+    };
+    s.sel = Selection {
+        anchor: at(r0, c0),
+        focus: at(r1, c1),
+    };
+}
+
+/// Word's Diagonal Down and Diagonal Up set the pen's line on the whole selection, or remove it where the selection already holds
+/// that line.
+#[test]
+fn diagonal_sets_toggles_and_clears_on_the_selected_cells() {
+    let (mut s, tp) = table();
+    let red = Border {
+        style: BorderStyle::Single,
+        width: 1.5,
+        color: Some(Rgb(0xff, 0, 0)),
+        space: 0.0,
+    };
+    let toggle = json!({"which": "down", "border": {"style": "single", "width": 1.5, "color": "FF0000"}, "toggle": true});
+    pick(&mut s, &tp, (1, 1), (1, 2));
+    s.run("table.diagonal", &toggle).expect("the first press");
+    for r in 0..3 {
+        for c in 0..3 {
+            let want = (r == 1 && c >= 1).then_some(red);
+            assert_eq!(
+                diagonal_at(&s, &tp, r, c, true),
+                want,
+                "({r}, {c}) after the first press"
+            );
+        }
+    }
+    pick(&mut s, &tp, (1, 1), (1, 2));
+    s.run("table.diagonal", &toggle).expect("the second press");
+    assert_eq!(
+        (
+            diagonal_at(&s, &tp, 1, 1, true),
+            diagonal_at(&s, &tp, 1, 2, true)
+        ),
+        (None, None),
+        "a second press over cells that hold the line clears it"
+    );
+    put(&mut s, &tp, 1, 1);
+    s.run("table.diagonal", &toggle)
+        .expect("a press in one cell");
+    pick(&mut s, &tp, (1, 1), (1, 2));
+    s.run("table.diagonal", &toggle)
+        .expect("a press over a cell that holds it and one that does not");
+    assert_eq!(
+        (
+            diagonal_at(&s, &tp, 1, 1, true),
+            diagonal_at(&s, &tp, 1, 2, true)
+        ),
+        (Some(red), Some(red)),
+        "a selection that does not all hold the line takes it"
+    );
+    pick(&mut s, &tp, (1, 1), (1, 2));
+    s.run(
+        "table.diagonal",
+        &json!({"which": "up", "border": {"style": "double", "width": 10}}),
+    )
+    .expect("a wide double line");
+    let wide = Border {
+        style: BorderStyle::Double,
+        width: 6.0,
+        color: None,
+        space: 0.0,
+    };
+    assert_eq!(
+        diagonal_at(&s, &tp, 1, 2, false),
+        Some(wide),
+        "the width is clamped to 6 pt"
+    );
+    for clear in [json!(null), json!({"style": "nil"})] {
+        pick(&mut s, &tp, (1, 1), (1, 2));
+        s.run(
+            "table.diagonal",
+            &json!({"which": "up", "border": {"style": "double", "width": 1}}),
+        )
+        .expect("a line to clear");
+        pick(&mut s, &tp, (1, 1), (1, 2));
+        s.run("table.diagonal", &json!({"which": "up", "border": clear}))
+            .expect("a clear");
+        assert_eq!(
+            (
+                diagonal_at(&s, &tp, 1, 1, false),
+                diagonal_at(&s, &tp, 1, 2, false)
+            ),
+            (None, None),
+            "{clear} clears the line"
+        );
+    }
+    assert!(
+        matches!(
+            s.run("table.diagonal", &json!({"which": "left"})),
+            Err(CmdError::Params(_))
+        ),
+        "a diagonal runs down or up"
+    );
+    put(&mut s, &tp, 1, 1);
+    assert_eq!(
+        state(&s, "table.diagonal").1,
+        json!({"down": {"style": "single", "width": 1.5, "color": "FF0000"}, "up": null}),
+        "the caret cell's diagonals"
+    );
+    s.sel = Selection::caret(Pos {
+        story: StoryRef::Body,
+        path: Path::top(0),
+        off: 0,
+    });
+    assert_eq!(
+        state(&s, "table.diagonal").1,
+        Value::Null,
+        "no diagonals outside a table"
+    );
+}
+
+#[test]
+fn table_borders_keeps_the_diagonals_and_the_inside_kinds_draw_one_line() {
+    let (mut s, tp) = table();
+    s.run(
+        "table.diagonal",
+        &json!({"which": "down", "border": {"style": "single", "width": 1}}),
+    )
+    .expect("a diagonal");
+    let diagonal = diagonal_at(&s, &tp, 1, 1, true);
+    assert_eq!(
+        diagonal,
+        Some(Border::single(1.0)),
+        "the caret cell holds the diagonal"
+    );
+    let sides = |s: &Session| {
+        s.doc
+            .table(StoryRef::Body, &tp)
+            .expect("the table")
+            .props
+            .borders
+            .unwrap_or_default()
+    };
+    let before = sides(&s);
+    s.run("table.borders", &json!({"kind": "insideV", "width": 1.0}))
+        .expect("insideV");
+    let after_v = sides(&s);
+    assert_eq!(
+        after_v,
+        Borders {
+            inside_v: Some(Border::single(1.0)),
+            ..before
+        },
+        "insideV sets the inside vertical line alone"
+    );
+    s.run("table.borders", &json!({"kind": "insideH", "width": 1.0}))
+        .expect("insideH");
+    assert_eq!(
+        sides(&s),
+        Borders {
+            between: Some(Border::single(1.0)),
+            ..after_v
+        },
+        "insideH sets the inside horizontal line alone"
+    );
+    for kind in ["none", "all", "outside"] {
+        s.run("table.borders", &json!({ "kind": kind }))
+            .expect("a table.borders kind");
+        assert_eq!(
+            diagonal_at(&s, &tp, 1, 1, true),
+            diagonal,
+            "{kind} leaves the diagonal"
+        );
+    }
+}
+
+#[test]
+fn a_tracked_diagonal_is_a_formatting_change_reject_takes_back() {
+    let (mut s, tp) = table();
+    s.run("review.trackChanges", &json!({"value": true}))
+        .expect("tracking on");
+    s.run(
+        "table.diagonal",
+        &json!({"which": "down", "border": {"style": "single", "width": 1}}),
+    )
+    .expect("a tracked diagonal");
+    let t = s.doc.table(StoryRef::Body, &tp).expect("the table");
+    assert!(
+        t.rows[1].cells[1].props.fmt_change.is_some(),
+        "the diagonal is recorded as a formatting change"
+    );
+    s.run("review.rejectAll", &json!({})).expect("reject all");
+    assert_eq!(
+        diagonal_at(&s, &tp, 1, 1, true),
+        None,
+        "Reject takes the diagonal back"
+    );
+}

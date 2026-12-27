@@ -48,7 +48,8 @@ const COMMA_TERRITORIES: &[&str] = &[
 ];
 
 /// A region: a language and a territory, read from a locale tag like `pl-PL`, `de_AT.UTF-8` or
-/// `en-US`. The default is `en-US` (Letter, inches, decimal point).
+/// `en-US`. The default is the fallback where the device gives no locale: English with no territory,
+/// which is A4, centimetres and a decimal point.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Region {
     /// Lower-case language subtag (`pl`); empty when the tag has none.
@@ -69,7 +70,7 @@ impl Default for Region {
     fn default() -> Self {
         Region {
             language: "en".into(),
-            territory: "US".into(),
+            territory: String::new(),
             letter: None,
             inches: None,
         }
@@ -79,7 +80,7 @@ impl Default for Region {
 impl Region {
     /// The region a BCP 47 or POSIX locale tag names (`pl-PL`, `pl_PL.UTF-8@euro`,
     /// `zh-Hans-CN`, `en-US-u-ms-metric`). An empty or unreadable tag, `C` and `POSIX` are
-    /// `en-US`; a bare `en` is the United States, any other bare language has no territory.
+    /// the default; a bare `en` is the United States, any other bare language has no territory.
     pub fn from_tag(tag: &str) -> Region {
         // Locale tags are short; anything long is junk and only its start is read.
         let tag: String = tag.chars().take(64).collect();
@@ -325,10 +326,33 @@ mod tests {
                 .with_paper_and_measurement(Some(""), Some("junk"))
                 .paper()
                 .0,
-            "Letter",
-            "junk is en-US"
+            "A4",
+            "junk is the fallback"
         );
         assert_eq!(us.format(Unit::Inches, 90.0), "1.25\"");
+    }
+
+    #[test]
+    fn the_fallback_is_a4_centimetres_and_a_decimal_point() {
+        let fallback = Region::default();
+        assert_eq!(fallback.paper(), ("A4", 595.28, 841.89), "no locale is A4");
+        assert_eq!(
+            fallback.units(),
+            Unit::Centimeters,
+            "no locale is centimetres"
+        );
+        assert_eq!(fallback.decimal(), '.', "no locale has a decimal point");
+        assert_eq!(
+            Region::from_tag(""),
+            fallback,
+            "an empty tag is the fallback"
+        );
+        assert_eq!(Region::from_tag("POSIX"), fallback, "POSIX is the fallback");
+        assert_eq!(
+            Region::from_tag("en").paper().0,
+            "Letter",
+            "a bare English tag stays the United States"
+        );
     }
 
     #[test]

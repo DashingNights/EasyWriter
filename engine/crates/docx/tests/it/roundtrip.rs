@@ -1,15 +1,15 @@
 //! Round-trip tests: build documents programmatically → write → read → compare.
 
-use std::sync::Arc;
 use ew_doc::fill::Fill;
 use ew_doc::shape::{LegacyExtra, top_paint};
+use std::sync::Arc;
 
 use ew_doc::numbering::ListKind;
 use ew_doc::para::{Anchor, Float, FloatAlign, NoteKind, ShapeKind, Wrap};
 use ew_doc::props::{
-    Align, Border, BorderStyle, Borders, CharProps, HeightRule, Highlight, LineSpacing, NumRef,
-    ParaProps, Rgb, RowProps, TabAlign, TabLeader, TabStop, TableLook, TextColor, TextDirection,
-    Underline, VAlign, VMerge, VertAlign,
+    Align, Border, BorderStyle, Borders, CharProps, FontScript, HeightRule, Highlight, Ink,
+    LineSpacing, NumRef, ParaProps, Rgb, RowProps, TabAlign, TabLeader, TabStop, TableLook,
+    TextColor, TextDirection, ThemeScope, Underline, VAlign, VMerge, VertAlign,
 };
 use ew_doc::section::{
     Columns, DocGrid, DocGridType, LineNumberRestart, LineNumbering, NumFormat, PageVAlign,
@@ -140,24 +140,24 @@ fn every_char_prop_round_trips() {
                 stops: vec![
                     ew_doc::wordart::GradStop {
                         pos: 0.0,
-                        color: Rgb(0x15, 0x60, 0x82),
+                        color: (Rgb(0x15, 0x60, 0x82)).into(),
                         transparency: 0.0,
                     },
                     ew_doc::wordart::GradStop {
                         pos: 100.0,
-                        color: Rgb(0xe9, 0x71, 0x32),
+                        color: (Rgb(0xe9, 0x71, 0x32)).into(),
                         transparency: 25.0,
                     },
                 ],
                 angle: 90.0,
             }),
             outline: Some(ew_doc::wordart::TextOutline {
-                color: Some(Rgb(0x0e, 0x28, 0x41)),
+                color: Some((Rgb(0x0e, 0x28, 0x41)).into()),
                 width: 1.5,
                 transparency: 0.0,
             }),
             shadow: Some(ew_doc::effects::Shadow {
-                color: Rgb::BLACK,
+                color: Rgb::BLACK.into(),
                 transparency: 60.0,
                 blur: 4.0,
                 distance: 3.0,
@@ -165,7 +165,7 @@ fn every_char_prop_round_trips() {
                 rot_with_shape: false,
             }),
             glow: Some(ew_doc::effects::Glow {
-                color: Rgb(0x0f, 0x9e, 0xd5),
+                color: (Rgb(0x0f, 0x9e, 0xd5)).into(),
                 size: 5.0,
                 transparency: 40.0,
             }),
@@ -190,6 +190,7 @@ fn every_char_prop_round_trips() {
             vert_compress: Some(true),
         }),
         link: None,
+        mention: None,
         ins: None,
         del: None,
         fmt_change: None,
@@ -301,6 +302,7 @@ fn every_para_prop_round_trips() {
             wrap: "around".into(),
             h_space: 9.0,
             v_space: 0.0,
+            anchor_lock: false,
         }),
         kinsoku: Some(false),
         word_wrap: Some(false),
@@ -775,15 +777,13 @@ fn images_round_trip() {
 /// (`a:ln` with the sketch extension, `a:effectLst`, `a:scene3d`, `a:sp3d`).
 #[test]
 fn picture_outline_and_effects_round_trip() {
-    use ew_doc::effects::{
-        Bevel, BevelKind, Glow, Reflection, Rotation3d, Shadow, ShapeEffects,
-    };
+    use ew_doc::effects::{Bevel, BevelKind, Glow, Reflection, Rotation3d, Shadow, ShapeEffects};
     use ew_doc::line_dash::{LineDash, Outline, Sketch};
     let mut d = Document::new();
     let key = d.add_media(tiny_png(), "png");
     let fx = ShapeEffects {
         shadow: Some(Shadow {
-            color: Rgb(0x10, 0x20, 0x30),
+            color: (Rgb(0x10, 0x20, 0x30)).into(),
             transparency: 60.0,
             blur: 4.0,
             distance: 3.0,
@@ -791,13 +791,13 @@ fn picture_outline_and_effects_round_trip() {
             rot_with_shape: false,
         }),
         glow: Some(Glow {
-            color: Rgb(0x15, 0x60, 0x82),
+            color: (Rgb(0x15, 0x60, 0x82)).into(),
             size: 8.0,
             transparency: 60.0,
         }),
         soft_edge: Some(2.5),
         inner_shadow: Some(Shadow {
-            color: Rgb::BLACK,
+            color: Rgb::BLACK.into(),
             transparency: 50.0,
             blur: 5.0,
             distance: 4.0,
@@ -1011,6 +1011,217 @@ fn comments_round_trip() {
     }
 }
 
+/// Every entry of package `bytes`, by name, as text.
+fn entries(bytes: &[u8]) -> Vec<(String, String)> {
+    use std::io::Read;
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).expect("the package opens");
+    (0..z.len())
+        .map(|i| {
+            let mut entry = z.by_index(i).expect("an entry");
+            let mut bytes = Vec::new();
+            entry.read_to_end(&mut bytes).expect("the entry reads");
+            (
+                entry.name().to_owned(),
+                String::from_utf8_lossy(&bytes).into_owned(),
+            )
+        })
+        .collect()
+}
+
+/// Each run of comment `id`'s text in `doc`, with its properties.
+/// A character style, a direct run, a list level and an equation run that name the theme are written in the colour the
+/// document's theme gives them, the first three beside the theme's name for it, and a run reads back as the reference.
+#[test]
+fn no_exit_drops_or_leaks_a_theme_colour() {
+    use ew_doc::props::{ColorMods, ThemeColor, ThemeSlot};
+    let accent = Rgb(0x12, 0x34, 0x56);
+    let theme = TextColor::Theme(ThemeColor {
+        slot: ThemeSlot::Accent1,
+        mods: ColorMods::default(),
+    });
+    let themed = CharProps {
+        color: Some(theme),
+        ..CharProps::default()
+    };
+    let mut p = para_runs(&[("Themed", themed.clone())]);
+    p.insert_object(
+        0,
+        ew_doc::para::InlineObject::Equation {
+            linear: "x=1".into(),
+            display: false,
+            math: Default::default(),
+        },
+        &themed,
+    )
+    .expect("an equation");
+    let mut doc = doc_with(vec![p]);
+    doc.settings.theme_colors[4] = accent;
+    doc.styles_mut().upsert(Style {
+        id: "Themed".into(),
+        name: "Themed".into(),
+        kind: StyleKind::Character,
+        chr: themed.clone(),
+        ..Style::default()
+    });
+    let mut level = ew_doc::numbering::levels_for(ListKind::Bullet);
+    level[0].chr.color = Some(theme);
+    doc.numbering_mut()
+        .try_add_levels(None, level)
+        .expect("a list");
+    let bytes = ew_docx::write(&doc).expect("writes");
+    let xml: String = entries(&bytes)
+        .into_iter()
+        .filter(|(name, _)| name.ends_with(".xml"))
+        .map(|(_, text)| text)
+        .collect();
+    let hex = accent.hex();
+    assert_eq!(
+        xml.matches(&format!(r#"w:color w:val="{hex}" w:themeColor="accent1"/"#))
+            .count(),
+        3,
+        "the run, the style and the level in the theme's accent 1, each beside its name"
+    );
+    let back = ew_docx::read(&bytes).expect("reads");
+    let run = &paras(&back)[0].runs.last().expect("a run").props;
+    assert_eq!(run.color, Some(theme));
+    assert_eq!(theme.ink(back.settings.theme_scope()), Ink::Rgb(accent));
+}
+
+fn comment_runs(doc: &Document, id: u32) -> Vec<(String, CharProps)> {
+    let part = doc.comments.get(&id).expect("the comment").part;
+    let story = ew_doc::StoryRef::Part(part);
+    doc.para_paths(story)
+        .iter()
+        .filter_map(|path| doc.para(story, path))
+        .flat_map(|p| {
+            p.run_ranges()
+                .map(|(r, c)| (p.text[r].to_owned(), c.clone()))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+#[test]
+fn a_comments_mention_is_written_as_its_text() {
+    let ann: ew_doc::people::MemberId =
+        serde_json::from_str(r#""7c9e6679-7425-40de-944b-e07fc1f90ae7""#).expect("a member's id");
+    let mut said = Paragraph::with_text("Ask @Ann Lee", CharProps::default());
+    said.format(4, 12, &|c| c.mention = Some(ann))
+        .expect("the mention's run");
+    let mut d = Document::new();
+    let part = d.add_part(PartKind::Comment, vec![para_block(said)]);
+    d.comments.insert(
+        0,
+        Comment {
+            author: "Bo".into(),
+            initials: "B".into(),
+            date: "2026-12-16T09:00:00Z".into(),
+            part,
+            ..Default::default()
+        },
+    );
+    let mut p = Paragraph::with_text("Read this", CharProps::default());
+    p.insert_object(
+        0,
+        InlineObject::CommentStart { id: 0 },
+        &CharProps::default(),
+    )
+    .unwrap();
+    let end = p.len();
+    p.insert_object(
+        end,
+        InlineObject::CommentEnd { id: 0 },
+        &CharProps::default(),
+    )
+    .unwrap();
+    d.body = vec![para_block(p)];
+    let package = entries(&ew_docx::write(&d).expect("write"));
+    let (_, comments) = package
+        .iter()
+        .find(|(name, _)| name == "word/comments.xml")
+        .expect("the comments part");
+    assert!(
+        comments.contains("@Ann Lee"),
+        "the mention's text: {comments}"
+    );
+    for word_form in ["HYPERLINK", "w:hyperlink", "w:fldSimple", "_@_"] {
+        assert!(
+            !comments.contains(word_form),
+            "no {word_form} in the comment: {comments}"
+        );
+    }
+    assert!(
+        package.iter().all(|(name, _)| name != "word/people.xml"),
+        "no people part"
+    );
+    assert!(
+        package
+            .iter()
+            .all(|(_, text)| !text.contains("7c9e6679-7425-40de-944b-e07fc1f90ae7")),
+        "no part holds the member's id"
+    );
+    let runs = comment_runs(&rt(&d), 0);
+    assert_eq!(
+        runs.iter().map(|(t, _)| t.as_str()).collect::<String>(),
+        "Ask @Ann Lee",
+        "it reads back as its text"
+    );
+    assert!(
+        runs.iter()
+            .all(|(_, c)| c.mention.is_none() && c.link.is_none()),
+        "naming nobody and linking nowhere: {runs:?}"
+    );
+}
+
+#[test]
+fn a_word_mention_reads_as_a_link_and_writes_back() {
+    const W: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships""#;
+    let root_rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#;
+    let doc_rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/></Relationships>"#;
+    let body = format!(
+        r#"<w:document {W}><w:body><w:p><w:commentRangeStart w:id="0"/><w:r><w:t>Read this</w:t></w:r><w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r></w:p></w:body></w:document>"#
+    );
+    // Word's mention: a HYPERLINK field to the person's address inside a bookmark named "_@_", a GUID and "Z".
+    let comments = format!(
+        r#"<w:comments {W}><w:comment w:id="0" w:author="Bo" w:initials="B" w:date="2026-12-16T09:00:00Z"><w:p><w:r><w:annotationRef/></w:r><w:r><w:t xml:space="preserve">Ask </w:t></w:r><w:bookmarkStart w:id="1" w:name="_@_{{0F2A7C1E-3B9D-4E5F-8A6B-1C2D3E4F5A6B}}Z"/><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> HYPERLINK "mailto:ann.lee@example.com" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>@Ann Lee</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r><w:bookmarkEnd w:id="1"/></w:p></w:comment></w:comments>"#
+    );
+    let bytes = crate::fixtures::zip(&[
+        ("_rels/.rels", root_rels.as_bytes()),
+        ("word/document.xml", body.as_bytes()),
+        ("word/_rels/document.xml.rels", doc_rels.as_bytes()),
+        ("word/comments.xml", comments.as_bytes()),
+    ]);
+    let d = ew_docx::read(&bytes).expect("read");
+    let runs = comment_runs(&d, 0);
+    let mention: Vec<&CharProps> = runs
+        .iter()
+        .filter(|(t, _)| t.contains("@Ann Lee"))
+        .map(|(_, c)| c)
+        .collect();
+    assert!(
+        !mention.is_empty()
+            && mention
+                .iter()
+                .all(|c| c.link.as_deref() == Some("mailto:ann.lee@example.com")
+                    && c.mention.is_none()),
+        "Word's mention reads as its link and names no member: {runs:?}"
+    );
+    let written = entries(&ew_docx::write(&d).expect("write"));
+    assert!(
+        written
+            .iter()
+            .any(|(_, text)| text.contains("mailto:ann.lee@example.com")),
+        "the save keeps the link's target"
+    );
+    assert!(
+        written
+            .iter()
+            .any(|(name, text)| name == "word/comments.xml"
+                && text.contains("_@_{0F2A7C1E-3B9D-4E5F-8A6B-1C2D3E4F5A6B}Z")),
+        "and the mention's bookmark"
+    );
+}
+
 /// A table style's cell text formatting, whole-table shading, cell margins and its header row and
 /// row band conditional formats (#146) survive a save.
 #[test]
@@ -1098,7 +1309,7 @@ fn every_table_style_part_round_trips() {
                 italic: Some(i % 3 == 0),
                 underline: (i % 4 == 0).then_some(Underline::Single),
                 size: Some(8.0 + i as f32),
-                font: Some(format!("Face {i}")),
+                font: Some((format!("Face {i}")).into()),
                 color: Some(TextColor::Rgb(Rgb(n, 0x20, 0x40))),
                 ..Default::default()
             },
@@ -2125,7 +2336,8 @@ fn shapes_textboxes_equations_dropcaps_round_trip() {
             story,
             ..
         } => {
-            let stroke = top_paint(&shape.stroke.paints).map(Fill::main_color);
+            let stroke = top_paint(&shape.stroke.paints)
+                .map(|f| f.main_color().resolved(ew_doc::ThemeScope::OFFICE));
             assert_eq!(
                 (
                     o.shape_kind(),
@@ -2202,7 +2414,7 @@ fn groups_round_trip() {
         // A member's shape effects (#275) come back too.
         effects: ew_doc::effects::ShapeEffects {
             shadow: Some(ew_doc::effects::Shadow {
-                color: Rgb(0x20, 0x30, 0x40),
+                color: (Rgb(0x20, 0x30, 0x40)).into(),
                 transparency: 60.0,
                 blur: 4.0,
                 distance: 3.0,
@@ -2335,7 +2547,7 @@ fn drawing_canvas_round_trips() {
     .into_object(72.0, 72.0, Float::default(), None);
     let style = CanvasStyle {
         fill: Some(Fill::Solid {
-            color: Rgb(0xf0, 0xf4, 0xff),
+            color: (Rgb(0xf0, 0xf4, 0xff)).into(),
             transparency: 25.0,
         }),
         stroke: Some(Rgb(0x20, 0x40, 0x80)),
@@ -2670,6 +2882,9 @@ fn settings_core_theme_round_trip() {
     d.settings.page_color = Some(Rgb(250, 240, 230));
     d.settings.major_font = "Cambria".into();
     d.settings.minor_font = "Calibri".into();
+    // The face the reader gives both fonts where the settings name no bidi language.
+    d.settings.major_cs = "Times New Roman".into();
+    d.settings.minor_cs = "Times New Roman".into();
     d.settings.theme_colors[4] = Rgb(1, 2, 3);
     d.settings.theme_name = "Mine".into();
     d.settings.protection = Some("readOnly".into());
@@ -3511,7 +3726,7 @@ fn ink_and_freeforms_round_trip_as_custom_geometry() {
         (
             Some(InkTool::Highlighter),
             Some(&Fill::Solid {
-                color: Rgb(0xc0, 0, 0),
+                color: (Rgb(0xc0, 0, 0)).into(),
                 transparency: 50.0
             }),
             Wrap::BehindText,
@@ -3528,7 +3743,7 @@ fn shape_effects_round_trip() {
     use ew_doc::effects::{Glow, Shadow, ShapeEffects};
     let effects = ShapeEffects {
         shadow: Some(Shadow {
-            color: Rgb(0x20, 0x30, 0x40),
+            color: (Rgb(0x20, 0x30, 0x40)).into(),
             transparency: 60.0,
             blur: 4.0,
             distance: 3.0,
@@ -3536,7 +3751,7 @@ fn shape_effects_round_trip() {
             rot_with_shape: false,
         }),
         glow: Some(Glow {
-            color: Rgb(0xc0, 0x50, 0x10),
+            color: (Rgb(0xc0, 0x50, 0x10)).into(),
             size: 8.0,
             transparency: 40.0,
         }),
@@ -4675,9 +4890,9 @@ fn drop_cap_options_round_trip() {
         (Some(2), None, Some(6.0), Some("Liberation Mono"))
     );
     assert!(
-        a.runs
-            .iter()
-            .all(|r| r.props.font.as_deref() == Some("Liberation Serif")),
+        a.runs.iter().all(
+            |r| r.props.face(FontScript::Latin, ThemeScope::OFFICE) == Some("Liberation Serif")
+        ),
         "the letter keeps the text's font: {:?}",
         a.runs
     );

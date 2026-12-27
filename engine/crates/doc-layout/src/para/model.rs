@@ -111,7 +111,7 @@ impl StyleRun {
             .as_deref()
             .map_or((0.0, 0.0), |fx| effect_room(fx, self.rc.size, a, d));
         // EasyWriter: an emphasis mark adds 0.292 of the size under the line, wherever the mark is drawn (the Word fixture's
-        // four marks at 12 pt and 1.16 lines: each line 3.9 to 4.2 pt taller below; Word page 33). ponytail: one size probed.
+        // four marks at 12 pt and 1.16 lines: each line 3.9 to 4.2 pt taller below; Word page 33). One size probed.
         let em = if self.rc.em.is_some() {
             EM_ROOM * self.rc.size
         } else {

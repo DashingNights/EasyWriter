@@ -7,6 +7,7 @@ use super::{
     InlineObject, LayoutOptions, Level, ParaLayout, Paragraph, Rect, Rgb, SectionProps, StoryRef,
     Wrap, contour, math, para, styleref, textbox,
 };
+use ew_doc::MultiplePages;
 
 /// Walk state while paginating.
 pub(crate) struct Ctx<'a> {
@@ -42,8 +43,9 @@ pub(crate) struct Ctx<'a> {
     /// Empty paragraphs closing a continuous section right after another section's mark, in
     /// order: each takes its line while it fits, then stays at the page's bottom (#3907).
     pub(crate) stacked_marks: Vec<usize>,
-    /// Whether even pages are mirrored (mirrored margins, on pages): see [`mirror_even_pages`].
-    pub(crate) mirror: bool,
+    /// The Multiple pages in force on pages (Normal in the continuous views), which moves even pages: see
+    /// [`move_even_pages`].
+    pub(crate) multiple_pages: MultiplePages,
     /// Cache-key hashes of the table-style text formatting cells were laid out with
     /// ([`Ctx::table_key`]).
     pub(crate) table_keys: Vec<(para::CellText, u64)>,
@@ -83,7 +85,7 @@ struct ParaEnvInput<'a> {
     join: Option<&'a crate::run_in::Join>,
 }
 
-/// A header or footer (`story`) laid out for page `number` of a section (`sect`, `mirror`): its
+/// A header or footer (`story`) laid out for page `number` of a section (`sect`, `multiple_pages`): its
 /// table cells' floats placed on the page rather than in their cell ([`Float::outside_cell`],
 /// Word's picture watermark in a header that starts with a table), drawn behind the header's
 /// text (`behind`) or in front, in page coordinates. Once each (`seen`): a cell may be laid out
@@ -92,7 +94,7 @@ pub(crate) struct Pin {
     pub(crate) story: StoryRef,
     pub(crate) sect: SectionProps,
     pub(crate) number: u32,
-    pub(crate) mirror: bool,
+    pub(crate) multiple_pages: MultiplePages,
     pub(crate) behind: Vec<Placed>,
     pub(crate) front: Vec<Placed>,
     pub(crate) seen: HashSet<(Vec<u32>, usize)>,
@@ -134,7 +136,7 @@ pub(crate) fn with_pin<T>(
         story: StoryRef::Part(id),
         sect: sect.clone(),
         number,
-        mirror: ctx.mirror,
+        multiple_pages: ctx.multiple_pages,
         behind: Vec::new(),
         front: Vec::new(),
         seen: HashSet::new(),
@@ -261,37 +263,13 @@ impl Ctx<'_> {
             .next_label(&self.doc.numbering, n.num, n.level)
     }
 
-    /// The label of `p` in a box with DrawingML's text rules, and the number it shows: one more than the number of the
-    /// paragraph `before` it when [`Document::continues_number`] says it goes on counting from it, else its level's start. No
-    /// label on an empty paragraph. The list counters are left alone.
+    /// [`Document::drawn_label`] of `p` in the document laid out.
     pub(crate) fn drawn_label(
         &self,
         before: Option<(&Paragraph, Option<u32>)>,
         p: &Paragraph,
     ) -> (Option<(String, Level)>, Option<u32>) {
-        if p.text.is_empty() {
-            return (None, None);
-        }
-        let doc = self.doc;
-        if let Some(n) = doc.numbered(p) {
-            let value = match before {
-                Some((prev, Some(v))) if doc.continues_number(prev, p) => v.saturating_add(1),
-                _ => n.start,
-            };
-            return (
-                doc.numbering.label(n.at.num, n.at.level, value),
-                Some(value),
-            );
-        }
-        let at = p
-            .props
-            .numbering
-            .or_else(|| doc.styles.resolve_para(&p.props).numbering)
-            .filter(|n| n.num != 0);
-        (
-            at.and_then(|n| doc.numbering.label(n.num, n.level, 1)),
-            None,
-        )
+        self.doc.drawn_label(before, p)
     }
 
     /// Lay out `p` with its already counted `label`, so laying a paragraph out again (around

@@ -82,6 +82,38 @@ export function orientSect(sect, orient) {
   return { ...sect, orient, w: sect.h, h: sect.w, margin };
 }
 
+// ---------- Multiple pages (a canvas draft) ----------
+
+/** Whether Multiple pages `m` prints two pages on a sheet: the dialog's paper is then the sheet, and a section holds half of it. */
+export const twoUp = (m) => m === 'twoOnOne' || m === 'bookFold';
+
+/** The page [w, h] a section holds for the dialog's paper `v` ({w, h, orient, multiple}). */
+export function pageSides({ w, h, orient, multiple }) {
+  if (!twoUp(multiple)) return [w, h];
+  return orient === 'landscape' ? [w / 2, h] : [w, h / 2];
+}
+
+/** The dialog's paper [w, h] for a section's page: the other way round. */
+export function sheetSides({ w, h, orient, multiple }) {
+  if (!twoUp(multiple)) return [w, h];
+  return orient === 'landscape' ? [w * 2, h] : [w, h * 2];
+}
+
+/** Page Setup's values `v` with Multiple pages `multiple` picked, as Word's dialog does: the gutter goes to the top under 2 pages
+ * per sheet on a portrait sheet and to the left otherwise, and Book fold with Apply to Whole document turns a portrait paper. */
+export function pickMultiple(v, multiple, apply) {
+  const turned = multiple === 'bookFold' && apply === 'whole' ? orientSect(v, 'landscape') : v;
+  return { ...turned, multiple, gutterAtTop: multiple === 'twoOnOne' && turned.orient !== 'landscape' };
+}
+
+/** The names of the margin boxes {top, bottom, left, right} under Multiple pages `multiple`. */
+export function marginLabels(multiple, landscape) {
+  const plain = { top: '&Top:', bottom: '&Bottom:', left: '&Left:', right: '&Right:' };
+  if (multiple === 'normal') return plain;
+  if (multiple === 'twoOnOne') return landscape ? { ...plain, left: '&Outside:', right: 'I&nside:' } : { ...plain, top: '&Outside:', bottom: 'I&nside:' };
+  return { ...plain, left: 'I&nside:', right: '&Outside:' };
+}
+
 // ---------- validation ----------
 
 /** Why page values `v` ({w, h, margin, gutterAtTop}) break Word's limits (index-layout.md 17) or leave no text area, in `unit`, or null. */

@@ -29,6 +29,7 @@ const WEB = { type: 'string', pattern: '^https?://' };
 const DEP_TYPE = { enum: ['FS', 'SS', 'FF', 'SF'], default: 'FS' };
 const LAG = { type: 'integer', default: 0 };
 const BOOL = { type: 'boolean' };
+const PROJECT = { type: ['string', 'null'], pattern: THREAD_KEY }; // null: no project
 const OPTIONS = { type: 'object' }; // §3.2 Options; parseOptions drops invalid keys
 const VIEW = { enum: ['kanban', 'backlog', 'gantt'] };
 const obj = (properties, required = []) => ({ type: 'object', required, additionalProperties: false, properties });
@@ -65,6 +66,15 @@ const cmd = (id, title, risk, props, required, build, more = {}) => ({
   args: obj({ planId: ID, ...props }, ['planId', ...required]), result: { type: 'object' }, ...more, ...(build && { plan: build }),
 });
 
+/** The plan a command names among `plans`: `planId`, or the project `threadUrl` while that has one plan → {plan} | {error}. */
+export function planNamed(plans, { planId, threadUrl }) {
+  const list = plans.filter((p) => (planId ? p.id === planId : threadUrl != null && p.threadUrl === threadUrl));
+  if (list.length === 1) return { plan: list[0] };
+  if (!list.length) return { error: { code: 'not_found', message: 'No such plan' } };
+  return { error: { code: 'several_plans', message: `That project has ${list.length} plans. Name one by its id: ${list.map((p) => `"${p.title}" (${p.id})`).join(', ')}`,
+    data: { plans: list.map(({ id, title }) => ({ id, title })) } } };
+}
+
 const numOf = (plan, id) => `#${plan.tickets.find((t) => t.id === id).num}`;
 
 // A card without pushedAt, its own and its draft's: while the forum is off its field stays in the app (integrations/index.mjs bare).
@@ -80,12 +90,12 @@ export const PLAN_COMMANDS = [
       const done = doneColumnOf(plan);
       const { byId } = schedule(c);
       const closed = plan.tickets.filter((t) => statusOf(t, c) === done).length;
-      return { id: plan.id, threadUrl: plan.threadUrl, title: plan.title, open: plan.tickets.length - closed, done: closed,
+      return { id: plan.id, threadUrl: plan.threadUrl, title: plan.title, tag: ctx.draftTags?.[plan.id] ?? null, open: plan.tickets.length - closed, done: closed,
         blocked: plan.tickets.filter((t) => byId[t.id].blocked).length, updated: plan.updated ?? null };
     }),
   }),
   cmd('plan.get', 'Read a plan', 'read', {}, [], null, {
-    // planId or threadUrl (dispatch builds ctx from either)
+    // planId, or threadUrl while the project has one plan (dispatch builds ctx from either, planNamed)
     args: obj({ planId: ID, threadUrl: { type: 'string' }, include: { type: 'array', items: { enum: ['schedule', 'cards', 'tree'] } } }),
     examples: ex({ include: ['schedule'] }),
     read: (ctx, a) => ({
@@ -95,21 +105,20 @@ export const PLAN_COMMANDS = [
       ...(a.include?.includes('tree') && { tree: tree(ctx.plan) }),
     }),
   }),
-  cmd('plan.create', "Create the plan of a project", 'write', {}, [], (ctx, a) => {
-    const url = String(a.threadUrl).replace(/[?#].*$/, '');
-    if (!isThreadKey(url)) return { error: { code: 'invalid_args', message: 'threadUrl is a project key or an older topic URL' } };
-    if (ctx.plans?.some((p) => p.threadUrl === url)) return { error: { code: 'already_exists', message: 'The thread already has a plan (one plan per thread)' } };
+  cmd('plan.create', 'Create a plan (in a project, or in none)', 'write', {}, [], (ctx, a) => {
+    const url = a.threadUrl == null ? null : String(a.threadUrl).replace(/[?#].*$/, '');
+    if (url !== null && !isThreadKey(url)) return { error: { code: 'invalid_args', message: 'threadUrl is a project key, an older topic URL, or null' } };
     const plan = newPlan(url, a.title ?? '', ctx.tags);
     return { plan, result: { planId: plan.id } };
   }, {
     undo: 'none',
-    args: obj({ threadUrl: { type: 'string', pattern: THREAD_KEY }, title: { type: 'string', maxLength: 120 } }, ['threadUrl']),
-    examples: [{ args: { threadUrl: 'project:7c1e5a3b-2d4f-4a6b-8c9d-0e1f2a3b4c5d', title: 'Portfolio' } }],
+    args: obj({ threadUrl: PROJECT, title: { type: 'string', maxLength: 120 } }),
+    examples: [{ args: { threadUrl: 'project:7c1e5a3b-2d4f-4a6b-8c9d-0e1f2a3b4c5d', title: 'Portfolio' } }, { args: { title: 'Someday' } }],
   }),
   cmd('plan.update', 'Change plan settings', 'write', {
-    patch: obj({ title: { type: 'string', maxLength: 120 }, calendar: obj({ workdays: { type: 'array', items: { type: 'integer', minimum: 0, maximum: 6 }, minItems: 1 }, weekOne: DATE_OR_NULL }),
+    patch: obj({ title: { type: 'string', maxLength: 120 }, threadUrl: PROJECT, showSelf: BOOL, calendar: obj({ workdays: { type: 'array', items: { type: 'integer', minimum: 0, maximum: 6 }, minItems: 1 }, weekOne: DATE_OR_NULL }),
       autoSchedule: BOOL, doneColumn: COL, estimateUnit: NAME }),
-  }, ['patch'], (ctx, a) => updatePlan(ctx, a.patch), { examples: ex({ patch: { calendar: { weekOne: '2026-09-21' }, estimateUnit: 'pt' } }) }),
+  }, ['patch'], (ctx, a) => updatePlan(ctx, a.patch), { examples: ex({ patch: { calendar: { weekOne: '2026-09-21' }, estimateUnit: 'pt' } }, { patch: { showSelf: true } }) }),
   cmd('plan.delete', 'Delete a plan (to the trash)', 'destructive', {}, [], null, { undo: 'none', examples: ex({}) }),
   cmd('plan.holidays.add', 'Add a holiday', 'write', { date: DATE }, ['date'], (ctx, a) => addHoliday(ctx, a.date), { examples: ex({ date: '2026-12-24' }) }),
   cmd('plan.holidays.remove', 'Remove a holiday', 'destructive', { date: DATE }, ['date'], (ctx, a) => removeHoliday(ctx, a.date), { examples: ex({ date: '2026-12-25' }) }),

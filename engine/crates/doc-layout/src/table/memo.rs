@@ -72,6 +72,7 @@ impl Edge {
             turned: None,
             end: 0.0,
             band_t: 0.0,
+            mark: None,
         }
     }
 }

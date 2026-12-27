@@ -120,7 +120,8 @@ const LONG = 30;
 const plain = (s) => s.toLowerCase().replace(/\s+/g, ' ').trim();
 
 /** A gallery entry: the provider's items (§1.4 GalleryItem), a heading row wherever `group` changes. A pick runs item.run, else
- * the gallery's own command when one is registered under its id, else the owning control's, with the item id. */
+ * the gallery's own command when one is registered under its id, else the owning control's, with the item id. An item with `off`
+ * (a reason) cannot run now: it is dimmed and its tooltip says why. */
 function GalleryEntry({ g, env }) {
   const { ctx, cmd, go, P } = env;
   const items = galleryOf(g.gallery, ctx) ?? [];
@@ -146,14 +147,15 @@ function GalleryEntry({ g, env }) {
   // In the picker (`two`) an item with a tile (a shape) is a tile: its picture large, its name under it, its description only
   // in the tooltip; other items run in two columns, a long name keeping its width and its description wrapping under it.
   const tiles = items.some((it) => it.tile);
-  const item = (it, two) => (two && it.tile ? (
-    <P.Item key={it.id} data-item={it.id} aria-label={it.label} title={it.desc ? `${it.label} (${it.desc.toLowerCase()})` : it.label} aria-checked={!!it.active}
+  const item = (it, two) => (it.off ? <Tip key={it.id} title={it.off} side="right" wrap="w-full">{face(it, two)}</Tip> : face(it, two));
+  const face = (it, two) => (two && it.tile ? (
+    <P.Item key={it.id} disabled={!!it.off} data-item={it.id} aria-label={it.label} title={it.desc ? `${it.label} (${it.desc.toLowerCase()})` : it.label} aria-checked={!!it.active}
       onSelect={() => pick(it)} className={cn('h-auto flex-col items-center justify-start gap-1 px-1 py-1.5 text-center', it.active && 'bg-accent')}>
       <span className="grid h-9 w-full place-items-center [&_path]:[stroke-width:1.5] [&_path]:[vector-effect:non-scaling-stroke] [&_svg]:h-7! [&_svg]:w-9!">{it.tile}</span>
       <span className="line-clamp-2 w-full text-[11px] leading-tight text-muted-foreground">{it.label}</span>
     </P.Item>
   ) : (
-    <P.Item key={it.id} data-item={it.id} aria-label={it.label} aria-checked={!!it.active} title={view !== 'list' && it.preview ? it.label : undefined} onSelect={(e) => {
+    <P.Item key={it.id} disabled={!!it.off} data-item={it.id} aria-label={it.label} aria-checked={!!it.active} title={view !== 'list' && it.preview ? it.label : undefined} onSelect={(e) => {
       if (it.active && it.panel) e.preventDefault();
       pick(it);
     }} onContextMenu={(e) => {

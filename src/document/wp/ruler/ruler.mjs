@@ -95,6 +95,19 @@ export function defaultTicks(stops, step, width) {
 
 const same = (a, b) => Math.round(a * 20) === Math.round(b * 20);
 
+/** Whether letting go of a marker writes: a tab stop let go off the ruler is cleared wherever it stands along it, and any other
+ * marker writes only when its place changed (so a click on one, even on a stop between two snap steps, writes nothing). */
+export const released = ({ start, at, off }) => !!off || !same(start, at);
+
+/** Where marker `m` at `x` shows while `drag` ({kind, start, at}) is on: the dragged one follows the pointer, Left Indent takes the
+ * two triangles along and Hanging takes the box, as Word draws them. */
+export function shownAt(drag, m, x) {
+  if (!drag) return x;
+  if (drag.kind === m) return drag.at;
+  if (drag.kind === 'left' && (m === 'firstLine' || m === 'hanging')) return x + drag.at - drag.start;
+  return drag.kind === 'hanging' && m === 'left' ? drag.at : x;
+}
+
 /** A paragraph's own `tabs` with the stop at `from` gone: its own entry removed, and a 'clear' entry added when `inherited`
  * (its style's stops) holds one there. → the new own tabs, null when none is left. */
 export function removeStop(own, inherited, from) {

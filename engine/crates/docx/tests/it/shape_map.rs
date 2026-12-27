@@ -12,14 +12,14 @@ use ew_doc::freeform::{FreePath, InkTool};
 use ew_doc::para::{Float, GroupChild};
 use ew_doc::props::{CharProps, Rgb};
 use ew_doc::shape::{
-    Corners, FillRule, Geometry, InkMark, Join, Layer, Lines, Network, Preset, PresetName, Shape,
-    Stroke,
+    Bind, Corners, FillRule, Geometry, InkMark, Join, Layer, Lines, Network, Preset, PresetName,
+    Shape, Stroke,
 };
 use ew_doc::{Block, Document, InlineObject, Paragraph, para_block};
 
 const NS: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape""#;
 
-const STASH: &str = "docProps/super.json";
+const STASH: &str = "docProps/easywriter.json";
 
 /// A package whose body is `body`, with the parts Word needs and nothing else.
 fn package(body: &str) -> Vec<u8> {
@@ -158,7 +158,7 @@ fn document(objects: Vec<InlineObject>) -> Document {
 
 fn solid(color: Rgb, transparency: f32) -> Layer {
     Layer::of(Fill::Solid {
-        color,
+        color: color.into(),
         transparency,
     })
 }
@@ -813,4 +813,236 @@ fn print_word_probe() {
             base64::engine::general_purpose::STANDARD.encode(bytes)
         );
     }
+}
+
+fn bind(slots: serde_json::Value) -> Bind {
+    Bind::lenient(slots).expect("a binding reads")
+}
+
+#[test]
+fn a_shape_with_a_binding_writes_the_same_word_file_as_without_one() {
+    let plain = document(vec![object(100.0, 50.0, 1.0, painted(Geometry::Rect))]);
+    let mut bound = plain.clone();
+    first_shape_mut(&mut bound).fills[0].bind = bind(serde_json::json!({"color": "a1"}));
+    assert_eq!(parts(&write(&bound)), parts(&write(&plain)));
+
+    let plain = picture_under_colour();
+    let mut bound = plain.clone();
+    let shape = first_shape_mut(&mut bound);
+    for fill in &mut shape.fills {
+        fill.bind = bind(serde_json::json!({"style": "s1"}));
+    }
+    shape.stroke.paints[0].bind = bind(serde_json::json!({"color": "c1"}));
+    let saved = write(&bound);
+    assert_eq!(parts(&saved), parts(&write(&plain)));
+    let [(_, kept)]: [(String, serde_json::Value); 1] =
+        stashed(&saved).try_into().expect("one stashed shape");
+    assert!(!kept.to_string().contains("bind"), "the stash holds {kept}");
+}
+
+// ---- the paints past linear and radial, an opacity per paint, and the picture modes ----
+
+fn red_to_blue(kind: ew_doc::fill::GradientKind) -> Layer {
+    use ew_doc::fill::{Gradient, GradientFlip};
+    use ew_doc::wordart::GradStop;
+    let stop = |pos: f32, color: Rgb| GradStop {
+        pos,
+        color: color.into(),
+        transparency: 0.0,
+    };
+    Layer::of(Fill::Gradient(Arc::new(Gradient {
+        stops: vec![stop(0.0, Rgb(255, 0, 0)), stop(100.0, Rgb(0, 0, 255))],
+        kind,
+        tile: None,
+        rot_with_shape: true,
+        flip: GradientFlip::None,
+    })))
+}
+
+/// A fill of pic.png, the PNG of [`png`], as `with` sets it.
+fn picture_layer(with: impl FnOnce(PictureFill) -> PictureFill) -> Layer {
+    let picture = with(PictureFill::of("pic.png".to_string(), &png(), false));
+    Layer::of(Fill::Picture(Arc::new(picture)))
+}
+
+/// A document of one 200 by 100 rectangle for each of `fills`, outlined, with pic.png in its media.
+fn rectangles(fills: Vec<Layer>) -> Document {
+    let shape = |fill: Layer| Shape {
+        fills: vec![fill],
+        ..painted(Geometry::Rect)
+    };
+    let objects = fills
+        .into_iter()
+        .map(|fill| object(200.0, 100.0, 1.0, shape(fill)))
+        .collect();
+    let mut d = document(objects);
+    d.media.insert("pic.png".to_string(), Arc::new(png()));
+    d
+}
+
+/// The shapes of `d` and their opacities, each picture named by its bytes, which a reopen keeps under a name of its own.
+fn by_bytes(d: &Document) -> Vec<(Shape, f32)> {
+    shapes(d)
+        .into_iter()
+        .map(|(shape, opacity)| {
+            let mut shape = shape.clone();
+            shape.media_mut(&mut |key| {
+                *key = format!("{:?}", d.media.get(key.as_str()));
+            });
+            (shape, opacity)
+        })
+        .collect()
+}
+
+/// A 1:1 picture of own size 50 by 50 with mode `fit`.
+fn square(fit: ew_doc::fill::Fit) -> Layer {
+    picture_layer(|p| PictureFill {
+        size: [50.0, 50.0],
+        fit,
+        ..p
+    })
+}
+
+/// An angular and a diamond gradient, a filled and a fitted picture and a layer at half opacity have no DrawingML of their
+/// own: each 200 by 100 rectangle writes Office's nearest look (ECMA-376 Part 1: `a:lin`'s `ang` in 60,000ths of a degree,
+/// the rectangles' insets and `a:alpha` in thousandths of a percent) and comes back whole from the stash.
+#[test]
+fn each_new_paint_writes_its_nearest_look_and_reopens_equal_through_the_stash() {
+    use ew_doc::fill::{Fit, GradientKind};
+    let d = rectangles(vec![
+        red_to_blue(GradientKind::Angular {
+            angle: 30.0,
+            focus: [0.0; 4],
+        }),
+        red_to_blue(GradientKind::Diamond {
+            focus: [10.0, 20.0, 30.0, 40.0],
+        }),
+        square(Fit::Fill),
+        square(Fit::Fit),
+        Layer {
+            opacity: 0.5,
+            ..solid(BLUE, 0.0)
+        },
+    ]);
+    let saved = write(&d);
+    let xml = document_xml(&saved);
+    for look in [
+        r#"<a:lin ang="1800000"/>"#,
+        r#"<a:path path="rect"><a:fillToRect l="10000" t="20000" r="30000" b="40000"/></a:path>"#,
+        r#"<a:srcRect t="25000" b="25000"/><a:stretch><a:fillRect/></a:stretch>"#,
+        r#"<a:srcRect/><a:stretch><a:fillRect l="25000" r="25000"/></a:stretch>"#,
+        r#"<a:solidFill><a:srgbClr val="2040C0"><a:alpha val="50000"/>"#,
+    ] {
+        assert!(xml.contains(look), "{look} in {xml}");
+    }
+    assert_eq!(stashed(&saved).len(), 5, "each one is stashed");
+    assert_eq!(by_bytes(&read(&saved)), by_bytes(&d));
+}
+
+/// A crop is `a:srcRect` itself: written with each inset in thousandths of a percent of the picture, it reads back as the
+/// same crop with nothing in the stash.
+#[test]
+fn a_cropped_picture_writes_its_source_rectangle_and_reads_back_without_the_stash() {
+    use ew_doc::fill::Fit;
+    let d = rectangles(vec![picture_layer(|p| PictureFill {
+        fit: Fit::Crop {
+            rect: [10.0, 20.0, 30.0, 40.0],
+        },
+        ..p
+    })]);
+    let saved = write(&d);
+    let xml = document_xml(&saved);
+    assert!(
+        xml.contains(r#"<a:srcRect l="10000" t="20000" r="30000" b="40000"/><a:stretch><a:fillRect/></a:stretch>"#),
+        "{xml}"
+    );
+    assert_eq!(stashed(&saved).len(), 0);
+    assert_eq!(by_bytes(&read(&saved)), by_bytes(&d));
+}
+
+/// A texture at twice its own size writes `a:tile`'s `sx` and `sy` as 200,000 (thousandths of a percent) and reads back at
+/// scale 2 with nothing in the stash.
+#[test]
+fn a_tile_at_twice_its_size_writes_its_scale_and_reads_back_at_two() {
+    let d = rectangles(vec![picture_layer(|p| PictureFill {
+        tile: true,
+        scale: 2.0,
+        ..p
+    })]);
+    let saved = write(&d);
+    let xml = document_xml(&saved);
+    assert!(
+        xml.contains(r#"<a:tile tx="0" ty="0" sx="200000" sy="200000" flip="none" algn="tl"/>"#),
+        "{xml}"
+    );
+    assert_eq!(stashed(&saved).len(), 0);
+    assert_eq!(by_bytes(&read(&saved)), by_bytes(&d));
+}
+
+/// A document takes the theme colours of a shape's DrawingML as values: a paint's as the colour it draws, an effect's as black for
+/// a shadow and the default glow.
+#[test]
+fn a_document_shapes_theme_colours_are_read_and_written_as_values() {
+    let sppr = r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:gradFill><a:gsLst><a:gs pos="0"><a:schemeClr val="accent1"><a:lumMod val="75000"/><a:alpha val="40000"/></a:schemeClr></a:gs><a:gs pos="100000"><a:schemeClr val="bg1"/></a:gs></a:gsLst><a:lin ang="5400000"/></a:gradFill><a:ln w="12700"><a:solidFill><a:schemeClr val="tx1"><a:lumMod val="50000"/><a:lumOff val="50000"/><a:alpha val="60000"/></a:schemeClr></a:solidFill></a:ln><a:effectLst><a:glow rad="63500"><a:schemeClr val="accent2"><a:alpha val="40000"/></a:schemeClr></a:glow><a:outerShdw blurRad="50800" dist="38100" dir="2700000"><a:schemeClr val="accent1"><a:alpha val="40000"/></a:schemeClr></a:outerShdw></a:effectLst>"#;
+    let doc = read(&package(&drawing(1, 1_270_000, 635_000, sppr)));
+    assert_eq!(
+        serde_json::to_value(shapes(&doc)[0].0).expect("a shape writes"),
+        serde_json::json!({
+            "geometry": {"type": "rect"},
+            "fills": [{
+                "paint": {
+                    "type": "gradient",
+                    "stops": [
+                        {"pos": 0.0, "color": [16, 72, 98], "transparency": 60.0},
+                        {"pos": 100.0, "color": [255, 255, 255], "transparency": 0.0},
+                    ],
+                    "kind": {"type": "linear", "angle": 90.0, "scaled": false},
+                    "rotWithShape": false,
+                },
+                "blend": "normal",
+                "hidden": false,
+            }],
+            "stroke": {
+                "paints": [{
+                    "paint": {"type": "solid", "color": [128, 128, 128], "transparency": 40.0},
+                    "blend": "normal",
+                    "hidden": false,
+                }],
+                "width": 1.0,
+                "position": "center",
+                "join": "round",
+                "miter": 4.0,
+                "cap": "flat",
+                "dash": "solid",
+                "start": "none",
+                "end": "none",
+            },
+            "corners": {"radius": 0.0, "each": null, "smoothing": 0.0},
+            "effects": {
+                "shadow": {
+                    "color": [0, 0, 0],
+                    "transparency": 60.0,
+                    "blur": 4.0,
+                    "distance": 3.0,
+                    "angle": 45.0,
+                    "rotWithShape": true,
+                },
+                "glow": {"color": [21, 96, 130], "size": 5.0, "transparency": 60.0},
+            },
+        })
+    );
+    let xml = document_xml(&write(&doc));
+    let written = &xml[xml.find("<a:gradFill").expect("a fill")..];
+    let written = &written[..written.find("</wps:spPr>").expect("its end")];
+    assert_eq!(
+        written,
+        concat!(
+            r#"<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="104862"><a:alpha val="40000"/></a:srgbClr></a:gs>"#,
+            r#"<a:gs pos="100000"><a:srgbClr val="FFFFFF"/></a:gs></a:gsLst><a:lin ang="5400000"/></a:gradFill>"#,
+            r#"<a:ln w="12700"><a:solidFill><a:srgbClr val="808080"><a:alpha val="60000"/></a:srgbClr></a:solidFill><a:round/></a:ln>"#,
+            r#"<a:effectLst><a:glow rad="63500"><a:srgbClr val="156082"><a:alpha val="40000"/></a:srgbClr></a:glow>"#,
+            r#"<a:outerShdw blurRad="50800" dist="38100" dir="2700000" algn="tl" rotWithShape="1">"#,
+            r#"<a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr></a:outerShdw></a:effectLst>"#,
+        )
+    );
 }

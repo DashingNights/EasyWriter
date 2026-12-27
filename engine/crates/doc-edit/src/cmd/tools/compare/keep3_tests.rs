@@ -2,10 +2,10 @@
 
 use std::sync::Arc;
 
-use serde_json::json;
 use ew_doc::graphic::{Embedded, EmbeddedRef, Graphic};
 use ew_doc::para::InlineObject;
 use ew_doc::{Document, Paragraph, Pos, StoryRef};
+use serde_json::json;
 
 use super::keep_tests::{compared, first, picture, png, put_at_end};
 use crate::{Selection, Session};

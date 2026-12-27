@@ -7,12 +7,15 @@
 //! `InlineObject::set_bitmap` is the one way to change them: an edit says what the source and the settings become, and
 //! [`put`] draws the picture from them, so no edit can change the shown picture and leave its source behind.
 
+use std::sync::Arc;
+
 use ew_doc::Pos;
 use ew_doc::adjust::{Live, PictureAdjust, WordCopy};
 use ew_doc::para::{PictureFloat, Source};
+use ew_doc::wrap::WRAP_SPACE;
 
 use super::super::select::{edit_obj, selected};
-use super::super::{CmdError, CmdResult, InlineObject, Rgb, Session, Value, json, p};
+use super::super::{CmdError, CmdResult, InlineObject, Rgb, Session, Spin, Value, Wrap, json, p};
 
 #[cfg(test)]
 mod tests;
@@ -238,6 +241,7 @@ pub(in crate::cmd::objects) fn reset(s: &mut Session, _: &Value) -> CmdResult {
             // Word's does.
             float.outline = None;
             float.fx = Default::default();
+            float.kept_look = None;
             float.crop_shape = None;
             float.effect = [0.0; 4];
         }
@@ -246,18 +250,34 @@ pub(in crate::cmd::objects) fn reset(s: &mut Session, _: &Value) -> CmdResult {
 }
 
 /// Change Picture: the selected picture shows media `key` (an SVG's PNG copy `fallback`). The corrections in the old picture's
-/// pixels go with it; the settings drawn over the picture stay.
+/// pixels go with it; the settings drawn over the picture stay. A turn that the frame has from the old picture's file goes too
+/// ([`ew_geom::picture::turn_in_frame`]), and what was measured on the turned frame follows: its sides, crop and wrap points.
 pub(in crate::cmd::objects) fn replace(
     s: &mut Session,
     key: String,
     fallback: Option<String>,
 ) -> CmdResult {
     let (pos, o) = picked(s)?;
-    let InlineObject::Image { float, .. } = &o else {
+    let InlineObject::Image {
+        media,
+        w,
+        h,
+        float,
+        crop,
+        ..
+    } = &o
+    else {
         return Err(not_a_picture());
     };
     let adjust = float.adjust().with_pixels_of(&PictureAdjust::default());
-    put(
+    let from = source(s, media, float);
+    let turn = s
+        .originals
+        .get(&from)
+        .and_then(|k| s.doc.media.get(k))
+        .or_else(|| s.doc.media.get(&from))
+        .and_then(|stored| ew_geom::picture::turn_in_frame(stored, float.spin()));
+    let changed = put(
         s,
         &pos,
         Source {
@@ -266,8 +286,32 @@ pub(in crate::cmd::objects) fn replace(
             fallback,
         },
         adjust,
-        None,
-    )
+        turn.map(|turn| turn.sides(*crop)),
+    )?;
+    let Some(turn) = turn else {
+        return Ok(object_json(&changed));
+    };
+    edit_obj(s, &pos, |o| {
+        if turn.swaps_sides() {
+            o.set_size(*h, *w);
+        }
+        let Some(float) = o.float_mut() else { return };
+        float.set_spin(Spin::default());
+        if turn.swaps_sides() && float.wrap != Wrap::Inline {
+            // An alignment owns its axis, as in `picture.crop`.
+            if float.h_align.is_none() {
+                float.x += (w - h) / 2.0;
+            }
+            if float.v_align.is_none() {
+                float.y += (h - w) / 2.0;
+            }
+        }
+        if let Some(polygon) = &mut float.wrap_polygon {
+            for point in &mut Arc::make_mut(polygon).points {
+                *point = turn.point(*point, WRAP_SPACE);
+            }
+        }
+    })
     .map(|o| object_json(&o))
 }
 

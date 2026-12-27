@@ -2,9 +2,9 @@
 //! Insert Content Control; [`ew_doc::binding`]). A bound control shows its property and gives it its text when edited:
 //! `developer.syncBindings` brings them into step, and setting a property (`file.properties`) rewrites its controls.
 
-use serde_json::{Value, json};
 use ew_doc::binding::BOUND_PROPERTIES;
 use ew_doc::control::ControlKind;
+use serde_json::{Value, json};
 
 use super::{content_base, insert, placeholder_props, set_content};
 use crate::{CmdError, CmdResult, CommandSpec, Session, p};
@@ -49,7 +49,7 @@ fn insert_bound(s: &mut Session, v: &Value) -> CmdResult {
         "text" => ControlKind::Text { multi_line: false },
         "date" => ControlKind::Date {
             full_date: String::new(),
-            format: "M/d/yyyy".into(),
+            format: s.date_order.short_date_picture().into(),
             lid: String::new(),
             calendar: String::new(),
             store_as: String::new(),
@@ -76,11 +76,7 @@ fn insert_bound(s: &mut Session, v: &Value) -> CmdResult {
 }
 
 /// Shows `value` in bound control `r`, or its placeholder when `value` is empty.
-fn fill(
-    s: &mut Session,
-    r: &ew_doc::control::ControlRange,
-    value: &str,
-) -> Result<(), CmdError> {
+fn fill(s: &mut Session, r: &ew_doc::control::ControlRange, value: &str) -> Result<(), CmdError> {
     let base = content_base(s, r);
     let (text, props) = if value.is_empty() {
         (
@@ -134,8 +130,8 @@ pub(crate) fn sync(s: &mut Session, edited: bool) -> Result<usize, CmdError> {
 #[cfg(test)]
 mod tests {
     use crate::{Selection, Session};
-    use serde_json::json;
     use ew_doc::{Document, Pos};
+    use serde_json::json;
 
     /// A control bound to Title shows it, an edit in the control gives Title its text and the other bound control follows,
     /// setting Title rewrites them, and the binding is read back from .docx.

@@ -293,12 +293,14 @@ export function installKeys() {
   window.addEventListener('keyup', up, true);
   window.addEventListener('blur', reset);
   window.addEventListener('pointerdown', pointer, true);
+  window.addEventListener('pointerup', reset, true); // a drag let go while Alt is down is no Alt tap
   window.addEventListener('resize', relayout);
   return () => {
     window.removeEventListener('keydown', down, true);
     window.removeEventListener('keyup', up, true);
     window.removeEventListener('blur', reset);
     window.removeEventListener('pointerdown', pointer, true);
+    window.removeEventListener('pointerup', reset, true);
     window.removeEventListener('resize', relayout);
     endKeytips();
   };

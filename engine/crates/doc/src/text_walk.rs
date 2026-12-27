@@ -98,11 +98,11 @@ pub(crate) fn walk_between(
 
 /// Which text of a paragraph [`text_of`] collects.
 #[derive(Clone, Copy)]
-pub(crate) enum TextMode {
+pub(crate) enum TextMode<'a> {
     /// Every run, tracked deletions included ([`Paragraph::plain_text`]).
     Plain,
-    /// As shown on screen ([`Paragraph::shown_text`]).
-    Shown,
+    /// As shown on screen under the theme ([`Paragraph::shown_text`]).
+    Shown(crate::props::ThemeScope<'a>),
     /// Without tracked deletions ([`Paragraph::final_text`]).
     Final,
 }
@@ -116,7 +116,7 @@ pub(crate) fn text_of(bl: &Blocks, out: &mut String, depth: usize, mode: TextMod
             Block::Para(p) => {
                 out.push_str(&match mode {
                     TextMode::Plain => p.plain_text(),
-                    TextMode::Shown => p.shown_text(),
+                    TextMode::Shown(scope) => p.shown_text(scope),
                     TextMode::Final => p.final_text(),
                 });
                 out.push('\n');

@@ -3,6 +3,7 @@
 //! Record the golden on a Linux box with `print_the_shape_corpus` (ignored, `--nocapture`), the lines after
 //! `ew_scene::shape::golden::MARK`. After the corpus, each drawing change on a shape of its own.
 
+use ew_doc::props::ThemeScope;
 use std::sync::Arc;
 
 use ew_doc::Document;
@@ -301,7 +302,7 @@ fn gradient(stops: &[Rgb]) -> Fill {
             .enumerate()
             .map(|(i, c)| GradStop {
                 pos: 100.0 * i as f32 / last,
-                color: *c,
+                color: (*c).into(),
                 transparency: 0.0,
             })
             .collect(),
@@ -330,7 +331,7 @@ fn kinds(out: &mut Vec<Entry>) {
             (heads.extra.arrow_start, heads.extra.arrow_end) = (true, true);
             let glow = ShapeEffects {
                 glow: Some(Glow {
-                    color: Rgb(0xff, 0xc0, 0x00),
+                    color: (Rgb(0xff, 0xc0, 0x00)).into(),
                     size: 6.0,
                     transparency: 40.0,
                 }),
@@ -551,12 +552,12 @@ fn curved() -> Look {
 fn fixtures(out: &mut Vec<Entry>) {
     let mut graded = Look::new(ShapeKind::Rectangle, (200.0, 100.0));
     let line = gradient(&[LINE, LINE, Rgb(0xff, 0, 0)]);
-    graded.stroke = Some(line.main_color());
+    graded.stroke = Some(line.main_color().resolved(ThemeScope::OFFICE));
     graded.extra.outline_fill = Some(line.clone());
     graded.effects = shadow();
     out.push(entry("rect gradient line outer shadow".into(), &graded));
     let mut graded_line = Look::new(ShapeKind::Line, (200.0, 100.0));
-    graded_line.stroke = Some(line.main_color());
+    graded_line.stroke = Some(line.main_color().resolved(ThemeScope::OFFICE));
     graded_line.extra.outline_fill = Some(line);
     (graded_line.extra.arrow_start, graded_line.extra.arrow_end) = (true, true);
     out.push(entry("line gradient line both heads".into(), &graded_line));
@@ -564,8 +565,8 @@ fn fixtures(out: &mut Vec<Entry>) {
         let mut look = Look::new(ShapeKind::Rectangle, (200.0, 100.0));
         look.extra.outline_fill = Some(Fill::Pattern(PatternFill {
             preset: "pct50".into(),
-            fg,
-            bg: Rgb(0xff, 0xff, 0xff),
+            fg: fg.into(),
+            bg: (Rgb(0xff, 0xff, 0xff)).into(),
         }));
         look.stroke_width = 6.0;
         look
@@ -1058,10 +1059,7 @@ fn a_docx_elbow_with_a_gradient_line_draws_the_gradient_along_the_elbow_with_lev
             near(*tip, want_tip, 1e-3) && near(*dir, want_dir, 1e-3),
             "{heads:?}"
         );
-        assert!(
-            matches!(paint, ew_scene::Paint::Linear { .. }),
-            "{paint:?}"
-        );
+        assert!(matches!(paint, ew_scene::Paint::Linear { .. }), "{paint:?}");
     }
 }
 
@@ -1125,7 +1123,7 @@ fn an_arc_with_a_tail_end_draws_it_and_with_both_ends_draws_both() {
 fn a_gradient_line_draws_both_heads_in_the_gradient_and_a_press_on_one_hits_it() {
     let mut look = Look::new(ShapeKind::Line, (200.0, 100.0));
     let line = gradient(&[LINE, LINE, Rgb(0xff, 0, 0)]);
-    look.stroke = Some(line.main_color());
+    look.stroke = Some(line.main_color().resolved(ThemeScope::OFFICE));
     look.extra.outline_fill = Some(line);
     (look.extra.arrow_start, look.extra.arrow_end) = (true, true);
     let items = drawn(&look.object());
@@ -1141,8 +1139,7 @@ fn a_gradient_line_draws_both_heads_in_the_gradient_and_a_press_on_one_hits_it()
     // there, and 2 pt off the line, whose 2 pt stroke reaches 1 pt.
     let ((tx, ty), (dx, dy), _) = heads[1];
     let (x, y) = (tx - 6.0 * dx - 2.0 * dy, ty - 6.0 * dy + 2.0 * dx);
-    let list =
-        ew_scene::DisplayList::new(400.0, 300.0, None, vec![ew_scene::Layer::of(items)]);
+    let list = ew_scene::DisplayList::new(400.0, 300.0, None, vec![ew_scene::Layer::of(items)]);
     assert!(
         list.hit(x, y, 0.0).is_some(),
         "a press at ({x}, {y}) on the head"
@@ -1155,7 +1152,7 @@ fn a_gradient_line_draws_both_heads_in_the_gradient_and_a_press_on_one_hits_it()
 fn a_rect_with_a_half_transparent_outline_draws_it_translucent() {
     let mut look = Look::new(ShapeKind::Rectangle, (200.0, 100.0));
     look.extra.outline_fill = Some(Fill::Solid {
-        color: LINE,
+        color: LINE.into(),
         transparency: 50.0,
     });
     let items = drawn(&look.object());
@@ -1257,8 +1254,7 @@ const RED_TURNING_SHADOW: &str = r#"<a:outerShdw dist="254000" dir="0" algn="tl"
 /// How far the red ink of `items` reaches past the blue ink (a shape's fill and line) to the left, right, top and bottom, in
 /// pixels, painted at 1 px a point as the screen paints them.
 fn red_lead(items: Vec<Draw>) -> [i64; 4] {
-    let list =
-        ew_scene::DisplayList::new(400.0, 300.0, None, vec![ew_scene::Layer::of(items)]);
+    let list = ew_scene::DisplayList::new(400.0, 300.0, None, vec![ew_scene::Layer::of(items)]);
     let img = ew_scene::render_list_area(
         &list,
         &ew_scene::NoMedia,
@@ -1366,7 +1362,7 @@ fn a_turned_or_flipped_shape_casts_its_shadow_the_way_the_native_rectangle_does(
                     }),
                     fx: ShapeEffects {
                         shadow: Some(Shadow {
-                            color: Rgb(0xff, 0, 0),
+                            color: (Rgb(0xff, 0, 0)).into(),
                             transparency: 0.0,
                             blur: 0.0,
                             distance: 20.0,

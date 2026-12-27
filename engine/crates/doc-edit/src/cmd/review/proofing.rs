@@ -115,15 +115,21 @@ fn issue_json(s: &Session, a: &Pos, b: &Pos, i: &ew_proof::Issue) -> Value {
 
 /// F7: select the next issue after the caret and return it with suggestions. The search runs from the caret to the end of
 /// the story, wraps to its start and stops at the caret, as Word's Editor does. `{"kind": "spelling"}` skips grammar
-/// issues, as the Spelling item does.
+/// issues, as the Spelling item does. `{"wrap": false}` stops at the story's end, where the selection collapses to its
+/// end.
 pub(super) fn next_issue(s: &mut Session, v: &Value) -> CmdResult {
     let spelling_only = p::str(v, "kind") == Some("spelling");
+    let wraps = p::bool(v, "wrap") != Some(false);
     let (selection_start, caret) = s.sel.ordered();
     let story = caret.story;
     let paths = s.doc.para_paths(story);
     let start = paths.iter().position(|p| *p == caret.path).unwrap_or(0);
     // One step past the paragraph count comes back to the caret's paragraph for the part before the caret.
     for k in 0..=paths.len() {
+        if !wraps && start + k >= paths.len() {
+            s.sel = Selection::caret(caret);
+            return Ok(json!({"done": true}));
+        }
         let Some(path) = paths.get((start + k) % paths.len().max(1)) else {
             break;
         };
@@ -168,7 +174,18 @@ pub(super) fn all_issues(s: &mut Session, v: &Value) -> CmdResult {
     Ok(Value::Array(out))
 }
 
+/// The issue under `pos`, else under the selection's focus, with its suggestions; null for none. `{"selected": true}` answers
+/// only the issue that is the selection itself.
 pub(super) fn suggestions(s: &mut Session, v: &Value) -> CmdResult {
+    if p::bool(v, "selected") == Some(true) {
+        let (a, b) = s.sel.ordered();
+        let selected = para_issues(s, a.story, &a.path)
+            .into_iter()
+            .find(|(start, end, _)| *start == a && *end == b);
+        return Ok(selected.map_or(Value::Null, |(start, end, i)| {
+            issue_json(s, &start, &end, &i)
+        }));
+    }
     let at = v
         .get("pos")
         .and_then(crate::cmd::parse_pos)

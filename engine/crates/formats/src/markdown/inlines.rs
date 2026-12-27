@@ -413,7 +413,10 @@ fn tokenize(s: &str, base: &Fmt, depth: usize, refs: &Refs) -> Vec<Node> {
                                 }
                             })
                             .collect();
-                        match model::data_uri(&dest).and_then(|d| make_img(d, None, None, &alt)) {
+                        match model::data_uri(&dest).and_then(|d| {
+                            let d = ew_geom::picture::upright(&d).unwrap_or(d);
+                            make_img(d, None, None, &alt)
+                        }) {
                             Some(im) => nodes.push(Node::Inl(Inline::Image(im))),
                             None => push_text(&mut nodes, &alt, base),
                         }

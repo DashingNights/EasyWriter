@@ -3,9 +3,9 @@
 //! counts from the top of the caret's page, a column from the start of its line, and a page number is written in its section's
 //! format.
 
-use serde_json::{Value, json};
 use ew_doc::{Document, Pos};
 use ew_doc_layout::Placed;
+use serde_json::{Value, json};
 
 use crate::{Selection, Session};
 

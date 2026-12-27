@@ -1,3 +1,4 @@
+import { flushSync } from 'react-dom';
 import { Editor } from '@tiptap/core';
 import { NodeSelection, TextSelection } from '@tiptap/pm/state';
 import { Frame } from 'lucide-react';
@@ -40,7 +41,7 @@ import { openFind, openReplace } from './components/FindBar.jsx';
 import { notify, PasteNotice } from './components/Notices.jsx';
 import { endOpening, failOpening, painted, startOpening, stepOpening } from './components/OpenProgress.jsx';
 import { dropDraft, moveBeside, sortDrafts } from './draft-order.mjs';
-import { defaultTag, draftTag, pruneMap, tagDraft } from './drafts-meta.js';
+import { defaultTag, draftTag, projectItems, pruneMap, tagDraft } from './drafts-meta.js';
 import { initBrowser } from './browser.js';
 import { keyAmong, keyIs, setKeybinds } from './keybinds.js';
 import { keybindsKey } from './keys.mjs';
@@ -49,13 +50,13 @@ import { can } from './gates.mjs';
 import * as history from './history.js';
 import { setLiveZoom } from './livezoom.js';
 import { bindPanZoom, keepPlace, zoomAround } from './panzoom.js';
-import { flushPlans, initPlans } from './plans.js';
+import { createPlan, deletePlan, dispatch as planCommand, duplicatePlan, flushPlans, initPlans, openPlan, planById } from './plans.js';
 import { clearRevLog, recordRev } from './rev.js';
 import { cell, para, sampleImage, text } from './samples/demo.js';
 import { flowSample } from './samples/flow.js';
 import { planSample } from './samples/plan.js';
 import { applyMotion } from './motion.js';
-import { getState, setState, SMOKE, WORKER, WORKER_DRAFT } from './store.js';
+import { beforeClose, getState, setState, SMOKE, WORKER, WORKER_DRAFT } from './store.js';
 import { closeWorkspace, restoreView, showPage } from './views.js';
 import { backgroundClick, viewportRect } from './viewport.js';
 
@@ -574,6 +575,43 @@ function homeView() {
 
 let place = null; // the editor area's keepPlace (bindStatic)
 
+// Where each post was left, kept per draft in localStorage as Go Back's positions are (editing-keys): {i, y, x}, the top-level
+// block at the top of the view, how far into it that is, and the point across the page under the view's centre, in page px. A
+// block rather than an offset, so a picture that is still loading above it does not move the place.
+// ponytail: a deleted draft's key stays in localStorage (a few bytes each); drop it from the delete path if they pile up.
+const viewKey = (id) => `easywriter.view.${id}`;
+let mounted = null; // the draft whose DOM editor is mounted (mountEditor): state.draft is the next one by the time it goes
+
+/** Keeps the place of the mounted post for openView. */
+function rememberView() {
+  const area = $('#editor-area');
+  const blocks = [...state.editor?.view.dom.children ?? []];
+  if (WORKER || !mounted?.id || !blocks.length || !area?.clientWidth) return;
+  const a = area.getBoundingClientRect();
+  const z = Number($('#page-wrap').style.zoom) || 1;
+  const at = blocks.findIndex((b) => b.getBoundingClientRect().bottom > a.top);
+  const i = at < 0 ? blocks.length - 1 : at;
+  const y = (a.top - blocks[i].getBoundingClientRect().top) / z;
+  const x = (a.left + area.clientWidth / 2 - $('#page-wrap').getBoundingClientRect().left) / z;
+  try { localStorage.setItem(viewKey(mounted.id), JSON.stringify({ i, y, x })); } catch { /* storage full or blocked */ }
+}
+
+/** The mounted post where it was left (rememberView), at the zoom now set; the home view for one not opened here before. */
+function openView() {
+  homeView();
+  let v = null;
+  try { v = JSON.parse(localStorage.getItem(viewKey(mounted?.id))); } catch { /* the home view */ }
+  const blocks = state.editor.view.dom.children;
+  const el = v && blocks[Math.min(v.i, blocks.length - 1)];
+  if (!el) return;
+  const area = $('#editor-area');
+  const a = area.getBoundingClientRect();
+  const z = Number($('#page-wrap').style.zoom) || 1;
+  area.scrollLeft += $('#page-wrap').getBoundingClientRect().left + v.x * z - a.left - area.clientWidth / 2;
+  area.scrollTop += el.getBoundingClientRect().top + v.y * z - a.top;
+  place?.mark();
+}
+
 /** Hides or shows the sidebar (Ctrl+\); the editor area's keepPlace re-fits and places the page. */
 // Under this window width the sidebar's 290 px would leave the main column less than 700 px: the sidebar minimizes to its rail by
 // itself and its button shows it over the column instead (state.sidebarPeek), leaving settings.sidebarCollapsed as the user set it.
@@ -821,6 +859,8 @@ function mountEditor(doc, historyFile = null, keep = state.settings.historyLimit
   if (!host) throw new Error('The editor area is not in the window.');
   clearTimeout(state.saveTimer);
   state.dirty = false;
+  rememberView();
+  mounted = null;
   moduleCleanup?.();
   moduleCleanup = null;
   state.editor?.destroy();
@@ -852,9 +892,12 @@ function mountEditor(doc, historyFile = null, keep = state.settings.historyLimit
   ed.on('transaction', ({ transaction }) => syncSuggestions(transaction));
   syncSuggestions();
   updateWordCount();
-  setState({ editor: ed }); // re-renders the toolbar, which follows the new editor (useEditor)
+  // Re-renders the toolbar, which follows the new editor (useEditor), at once: a Document's ribbon leaves the editor area before
+  // openView places the page in it.
+  flushSync(() => setState({ editor: ed }));
   renderSaveStatus();
-  homeView(); // every draft opens with its page in the home view
+  mounted = state.draft;
+  openView();
 }
 
 /** mountEditor that leaves no half-built editor when it throws (open-worker): the editor area stays empty, the error goes on to
@@ -1094,7 +1137,13 @@ async function doSave() {
 async function firstSave(draft) {
   const { id } = draft;
   if (state.draft === draft) await saveSettings({ lastDraftId: id, ...(markNew && { opening: id }) });
+  await fileItem(id);
+}
+
+/** Puts the new file `id` (a draft or a plan) in the list: Settings > Tags' tag for new drafts, `folderId` and the first place. */
+export async function fileItem(id, { folderId = null } = {}) {
   if (defaultTag(state.settings)) await setDraftTag(id, defaultTag(state.settings).id);
+  if (folderId) await moveDraft(id, folderId);
   await saveDraftOrder();
 }
 
@@ -1212,6 +1261,12 @@ function newDraft(doc = null, { format, focus = true, engine = null } = {}) {
   if (focus) focusArea() || state.editor?.commands.focus();
 }
 
+/** Runs the store's beforeClose → the promises of what is ending. */
+const endOpen = () => [...beforeClose].map((fn) => fn()).filter(Boolean);
+
+/** Saves the open draft for another to take its place → whether it was saved. */
+const leaveDraft = () => Promise.all(endOpen()).then(saveNow);
+
 /** A new draft of `format` holding `doc` (TipTap JSON; null: empty) titled `title` (cleanTitle; empty: the first line of `doc`,
  * else 'Untitled') in thread `threadUrl` (undefined: the selected thread), saved at once so it has an id (an empty one too),
  * then filed in `folderId` and tagged `tagId`; shown in the editor without taking the focus. Every new draft comes through here
@@ -1220,7 +1275,7 @@ function newDraft(doc = null, { format, focus = true, engine = null } = {}) {
  * first save writes the canvas record; its card ends when the page area paints its first pages (canvasOpen). Resolves {draftId};
  * throws when it could not be saved. */
 export async function createDraft({ title, threadUrl, folderId = null, tagId = null, doc = null, format, opening = null, engine = null } = {}) {
-  if (!(await saveNow())) throw new Error('The open draft could not be saved');
+  if (!(await leaveDraft())) throw new Error('The open draft could not be saved');
   newDraft(doc, { format, focus: false, engine });
   if (engine && opening) following = { draft: state.draft, card: opening };
   state.draft.title = cleanTitle(title || (doc ? draftTitle(doc) : ''));
@@ -1243,7 +1298,7 @@ export async function openDraft(id, { show = true, remember = true } = {}) {
   if (WORKER && id !== WORKER_DRAFT) return toast('This window works on one draft only.');
   flushPlans();
   flushFlows();
-  if (!(await saveNow())) return false;
+  if (!(await leaveDraft())) return false;
   // The background window of computer use saves and closes this draft first (§7i Background window): it is never open twice.
   if (!WORKER && state.worker?.draftId === id) await api.computer.close();
   // The assistant's background session of this draft hands over (§7i Background drafts): its document and undo steps after its
@@ -1413,16 +1468,21 @@ async function fallbackDraft() {
 }
 
 /** New draft (sidebar button, Ctrl+N, tool search, the sidebar menu's New draft here with `folderId`, null: the top level): the
- * New draft dialog with its title, folder and format, then a saved draft (createDraft). The folder preselected: `folderId`,
- * else the open draft's folder when the dialog lists it, else none. The picked format is the next dialog's (settings.lastFormat,
- * per device). Cancel or Esc creates nothing. A click handler's event has no folderId. */
-export async function startNewDraft({ folderId } = {}) {
+ * New draft dialog with its title, folder and format, then a saved draft (createDraft) or a plan file (createPlan). The folder
+ * preselected: `folderId`, else the open draft's folder when the dialog lists it, else none; the format: `format`, else the last
+ * one picked (settings.lastFormat, per device; a plan is never kept there, since a draft made without the dialog takes it).
+ * Cancel or Esc creates nothing. A click handler's event has no folderId. */
+export async function startNewDraft({ folderId, format: value = fallbackFormat() } = {}) {
   if (WORKER) return toast('This window works on one draft only.');
   const folders = draftGroups().groups.map((g) => g.folder);
   const preset = folderId !== undefined ? folderId : state.settings.draftFolders?.[state.draft?.id];
-  const picked = await openDialog('newDraft', { value: fallbackFormat(), folders, folderId: folders.some((f) => f.id === preset) ? preset : null });
+  const picked = await openDialog('newDraft', { value, folders, folderId: folders.some((f) => f.id === preset) ? preset : null });
   if (!picked) return;
   const { format, title } = picked;
+  if (format === 'plan') {
+    const plan = await createPlan({ threadUrl: shownThread(), title: cleanTitle(title), folderId: picked.folderId });
+    return plan && openPlan(plan.id);
+  }
   if (format !== state.settings.lastFormat) await saveSettings({ lastFormat: format });
   // createDraft saves the open draft first: an agent may have edited it while the dialog was up.
   try {
@@ -1458,11 +1518,16 @@ export async function updateDraft(id, patch) {
   return done;
 }
 
-/** The draft `id` → its thread `url` (as draftThreadUrl; null: none), without a dialog. Another draft is rewritten, which bumps
- * its `updated` (it moves up the sidebar when the list follows it). */
-export const setDraftThreadFor = (id, url) => updateDraft(id, { threadUrl: draftThreadUrl(url) });
+// The plan file `id` changed through its own command, so its undo steps hold the change (values it has already add none). →
+// whether it has them.
+const updatePlanFile = (id, patch) => Object.entries(patch).every(([k, v]) => planById(id)[k] === v)
+  || planCommand('plan.update', { planId: id, patch }).ok;
 
-/** Renames the draft `id` to cleanTitle(`title`) (docs/wiki/sidebar-menu.md decision 1). Resolves false when it could not be
+/** The draft or plan `id` → its thread `url` (as draftThreadUrl; null: none), without a dialog. Another draft is rewritten, which
+ * bumps its `updated` (it moves up the sidebar when the list follows it). */
+export const setDraftThreadFor = (id, url) => (planById(id) ? updatePlanFile : updateDraft)(id, { threadUrl: draftThreadUrl(url) });
+
+/** Renames the draft or plan `id` to cleanTitle(`title`) (docs/wiki/sidebar-menu.md decision 1). Resolves false when it could not be
  * saved, and writes nothing while the background window of computer use holds the draft: that window saves the draft object it
  * loaded, so its next save would put the old title back. */
 export async function renameDraft(id, title) {
@@ -1470,10 +1535,12 @@ export async function renameDraft(id, title) {
     toast('The background window has this draft open');
     return false;
   }
-  return updateDraft(id, { title: cleanTitle(title) });
+  return (planById(id) ? updatePlanFile : updateDraft)(id, { title: cleanTitle(title) });
 }
 
+/** Delete on a sidebar row: after a confirm, the draft or plan `entry` goes to its trash folder. */
 export async function deleteDraft(entry) {
+  if (entry.format === 'plan') return deletePlan(entry.id);
   if (!(await confirmDialog({
     title: `Delete "${entry.title}"?`,
     description: 'It is moved to the drafts trash folder.',
@@ -1536,7 +1603,7 @@ export async function selectThread(url) {
 export async function removeThread(t) {
   if (!(await confirmDialog({
     title: `Remove "${threadLabel(t)}" from the list?`,
-    description: 'Drafts are kept.',
+    description: 'Its drafts and plans are kept.',
     confirmText: 'Remove',
     destructive: true,
   }))) return;
@@ -1577,23 +1644,30 @@ export function visibleDrafts() {
   return sel ? state.drafts.filter((d) => d.threadUrl === sel) : state.drafts;
 }
 
-/** The drafts in no listed project (none, or one removed from the list), in the Drafts order: the sidebar's Unlinked drafts,
- * shown once there is a project. */
+/** The shown project's files, plans too; every file with no projects. */
+function visibleItems() {
+  const sel = shownThread();
+  return sel ? projectItems(state).filter((d) => d.threadUrl === sel) : projectItems(state);
+}
+
+/** The drafts and plans in no listed project (none, or one removed from the list), in the Drafts order: the sidebar's Unlinked
+ * drafts, shown once there is a project. */
 export const unlinkedDrafts = () => (state.settings.threads.length
-  ? sortDrafts(state.drafts.filter((d) => !state.settings.threads.some((t) => t.url === d.threadUrl)), state.settings.draftOrder) : []);
+  ? sortDrafts(projectItems(state).filter((d) => !state.settings.threads.some((t) => t.url === d.threadUrl)), state.settings.draftOrder) : []);
 
 // Draft folders live in settings only, so moving a draft never rewrites its file.
 const folderList = () => state.settings.folders || [];
 
-/** The Drafts list: folders with the visible drafts each holds, then the visible drafts in no folder. With a thread
- * selected, a folder shows when it is empty or holds a draft of that thread. */
-export function draftGroups() {
+/** The Drafts list: folders with the visible files each holds, then the visible files in no folder; `items` = visibleDrafts():
+ * without the plans (what a Document's File pages open). With a thread selected, a folder shows when it is empty or holds a file
+ * of that thread. */
+export function draftGroups(items = visibleItems()) {
   const map = state.settings.draftFolders || {};
   const ids = new Set(folderList().map((f) => f.id));
   const folderOf = (d) => (ids.has(map[d.id]) ? map[d.id] : null);
-  const list = sortDrafts(visibleDrafts(), state.settings.draftOrder);
+  const list = sortDrafts(items, state.settings.draftOrder);
   const groups = folderList().map((folder) => ({ folder, drafts: list.filter((d) => folderOf(d) === folder.id) }))
-    .filter((g) => g.drafts.length || !state.drafts.some((d) => folderOf(d) === g.folder.id));
+    .filter((g) => g.drafts.length || !projectItems(state).some((d) => folderOf(d) === g.folder.id));
   return { groups, loose: list.filter((d) => !folderOf(d)) };
 }
 
@@ -1609,18 +1683,18 @@ function setFolder(id, patch) {
 
 /** Saves the draft → folder map (and `more` settings), dropping entries for drafts or folders that no longer exist. */
 function saveDraftFolders(map, folders = folderList(), more = {}) {
-  return saveFolders({ folders, draftFolders: pruneMap(map, state.drafts, folders), ...more });
+  return saveFolders({ folders, draftFolders: pruneMap(map, projectItems(state), folders), ...more });
 }
 
-/** Saves the manual order with every draft in it (new ones first, deleted ones dropped), so it never follows `updated`. */
+/** Saves the manual order with every draft and plan in it (new ones first, deleted ones dropped), so it never follows `updated`. */
 function saveDraftOrder() {
-  const draftOrder = sortDrafts(state.drafts, state.settings.draftOrder).map((d) => d.id);
+  const draftOrder = sortDrafts(projectItems(state), state.settings.draftOrder).map((d) => d.id);
   if (draftOrder.join() !== state.settings.draftOrder?.join()) return saveSettings({ draftOrder });
 }
 
 /** Drag drop between draft rows: the draft goes just before / after the draft `target` and joins its folder. */
 export function placeDraft(id, target, after) {
-  const { order, map } = dropDraft(state.drafts, state.settings.draftOrder, state.settings.draftFolders || {}, id, target, after);
+  const { order, map } = dropDraft(projectItems(state), state.settings.draftOrder, state.settings.draftFolders || {}, id, target, after);
   return saveDraftFolders(map, folderList(), { draftOrder: order });
 }
 
@@ -1659,10 +1733,10 @@ export function moveDraft(id, folderId) {
 }
 
 export async function deleteFolder(folder) {
-  const holds = state.drafts.some((d) => state.settings.draftFolders?.[d.id] === folder.id);
+  const holds = projectItems(state).some((d) => state.settings.draftFolders?.[d.id] === folder.id);
   if (holds && !(await confirmDialog({
     title: `Delete the folder "${folder.name}"?`,
-    description: 'Its drafts move back to the top level; no draft is deleted.',
+    description: 'Its drafts and plans move back to the top level. None of them is deleted.',
     confirmText: 'Delete folder',
     destructive: true,
   }))) return;
@@ -1672,15 +1746,29 @@ export async function deleteFolder(folder) {
 /** Deletes the folder `id` without a dialog; its drafts move to the top level (none is deleted). */
 export const doDeleteFolder = (id) => saveDraftFolders(state.settings.draftFolders || {}, folderList().filter((f) => f.id !== id));
 
-/** Tags a draft (tagId null: untagged). In settings only, like folders: the draft file is never rewritten. */
-export const setDraftTag = (id, tagId) => saveSettings({ draftTags: tagDraft(state.settings, state.drafts, id, tagId) });
+/** Tags a draft or plan (tagId null: untagged). In settings only, like folders: its file is never rewritten. */
+export const setDraftTag = (id, tagId) => saveSettings({ draftTags: tagDraft(state.settings, projectItems(state), id, tagId) });
 
-/** A copy of the draft `id` titled '<title> (copy)' (docs/wiki/sidebar-menu.md decision 6), not opened: its file with a new id
- * and created (main's file family), pushedAt null and no history file, so its undo starts empty. The source's tag; placed just
- * after the source in its folder, or first in `folderId` when given (null: the top level). `threadUrl` given: the copy's
- * project. The open source and the assistant's background sessions save first, so the copy has their last edits. Resolves
- * {draftId}; throws when the source could not be saved, loaded or copied. */
+/** A copy of the draft or plan `id` titled '<title> (copy)' (docs/wiki/sidebar-menu.md decision 6), not opened. The source's tag;
+ * placed just after the source in its folder, or first in `folderId` when given (null: the top level). `threadUrl` given: the
+ * copy's project. Resolves {draftId}; throws when the source could not be saved, loaded or copied. */
 export async function duplicateDraft(id, { folderId, threadUrl } = {}) {
+  const project = threadUrl !== undefined && { threadUrl };
+  const plan = planById(id);
+  const copyId = plan ? duplicatePlan(id, { title: copyTitle(plan.title.slice(0, 113)), ...project }) : await duplicateFile(id, project);
+  const tag = draftTag(state.settings, id);
+  if (tag) await setDraftTag(copyId, tag.id);
+  if (folderId === undefined) await placeDraft(copyId, id, true);
+  else {
+    await moveDraft(copyId, folderId);
+    await saveDraftOrder(); // a draft missing from the order goes first
+  }
+  return { draftId: copyId };
+}
+
+// The draft file `id` copied: a new id and created (main's file family), pushedAt null and no history file, so its undo starts
+// empty. The open source and the assistant's background sessions save first, so the copy has their last edits. → the copy's id.
+async function duplicateFile(id, project) {
   if (state.draft?.id === id) {
     commitBoardEdit(); // a canvas edited in place is not in the doc until then
     if (!(await saveNow())) throw new Error('The draft could not be saved');
@@ -1690,22 +1778,14 @@ export async function duplicateDraft(id, { folderId, threadUrl } = {}) {
   if (!source) throw new Error('That draft could not be loaded');
   // id null: main's save gives it a new id and created, and updated now. The uid is the copy's own: a board keeps a reference
   // to one draft by it, so a duplicate must not answer to the original's.
-  const copy = { ...source, id: null, uid: crypto.randomUUID(), title: copyTitle(source.title), pushedAt: null,
-    ...(threadUrl !== undefined && { threadUrl }) };
+  const copy = { ...source, id: null, uid: crypto.randomUUID(), title: copyTitle(source.title), pushedAt: null, ...project };
   const { marks, ...saved } = await api.drafts.save(copy);
   Object.assign(copy, saved);
-  upsertDraftEntry(copy, marks); // placeDraft, moveDraft and pruneMap keep only drafts in state.drafts
-  const tag = draftTag(state.settings, id);
-  if (tag) await setDraftTag(copy.id, tag.id);
-  if (folderId === undefined) await placeDraft(copy.id, id, true);
-  else {
-    await moveDraft(copy.id, folderId);
-    await saveDraftOrder(); // a draft missing from the order goes first
-  }
-  return { draftId: copy.id };
+  upsertDraftEntry(copy, marks); // placeDraft, moveDraft and pruneMap keep only files in projectItems
+  return copy.id;
 }
 
-/** The sidebar's draft clipboard (decision 5): Copy and Cut note the draft; the cut row shows faded until it is pasted. */
+/** The sidebar's draft clipboard (decision 5): Copy and Cut note the draft or plan; the cut row shows faded until it is pasted. */
 export const copyDraft = (id) => setState({ draftClip: { id, cut: false } });
 export const cutDraft = (id) => setState({ draftClip: { id, cut: true } });
 
@@ -1719,7 +1799,7 @@ const pasteProject = (d) => {
  * window (its next save would put the old project back). */
 export function canPaste() {
   const clip = state.draftClip;
-  const d = clip && state.drafts.find((x) => x.id === clip.id);
+  const d = clip && projectItems(state).find((x) => x.id === clip.id);
   return !!d && !(clip.cut && state.worker?.draftId === d.id && pasteProject(d));
 }
 
@@ -1728,7 +1808,7 @@ export function canPaste() {
 export async function pasteDraft(folderId) {
   if (!canPaste()) return;
   const { id, cut } = state.draftClip;
-  const threadUrl = pasteProject(state.drafts.find((d) => d.id === id));
+  const threadUrl = pasteProject(projectItems(state).find((d) => d.id === id));
   try {
     if (!cut) return await duplicateDraft(id, { folderId, threadUrl });
     setState({ draftClip: null });
@@ -1877,10 +1957,12 @@ function onBeforeUnload(e) {
   if (state.syncReload) return; // GitHub backup: the files on disk are newer than anything in memory
   commitBoardEdit();
   const bg = flushSessions(); // the assistant's background sessions save their last change; null when none has one
-  if (state.forceClose || state.smoke || !(state.dirty || state.saving || bg || pendingLayout)) return;
+  if (state.forceClose || state.smoke) return;
+  const ends = endOpen();
+  if (!(state.dirty || state.saving || bg || pendingLayout || ends.length)) return;
   e.preventDefault();
   e.returnValue = false; // cancel this close, save, then close again
-  Promise.resolve(bg).then(saveNow).then(async (ok) => {
+  Promise.all([bg, ...ends]).then(saveNow).then(async (ok) => {
     if (!ok && !(await confirmDialog({
       title: 'The draft could not be saved.',
       description: 'Close anyway and lose the unsaved changes?',
@@ -1974,6 +2056,7 @@ function bindStatic() {
   api.keys?.onGlobe(globeKey);
   window.addEventListener('pointermove', (e) => { pointer = { x: e.clientX, y: e.clientY }; }, true);
   window.addEventListener('beforeunload', onBeforeUnload);
+  window.addEventListener('pagehide', rememberView);
   window.addEventListener('focus', focusTick); // the open draft's editing minutes (savedStats)
   window.addEventListener('blur', focusTick);
   // Entering canvas edit mode shows the notice pill (§6b); leaving it, like every other mode change, shows nothing.
@@ -1995,8 +2078,8 @@ async function init() {
   applySettings();
   if (!WORKER) each('init'); // the background window never asks an integration
   setState({ drafts: await api.drafts.list() });
-  await saveDraftOrder(); // the first time: the drafts keep their `updated` order
   await initPlans();
+  await saveDraftOrder(); // the first time: the drafts keep their `updated` order. After the plans: it drops ids it does not know
   await initFlows();
   if (WORKER) return startWorker();
   initBrowser();

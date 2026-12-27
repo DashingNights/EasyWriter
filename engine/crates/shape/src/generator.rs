@@ -2,8 +2,8 @@
 
 use std::f64::consts::{FRAC_PI_2, PI};
 
-use kurbo::{Affine, Arc, BezPath, Point, Vec2};
 use ew_doc::shape::{FillRule, Sweep};
+use kurbo::{Affine, Arc, BezPath, Point, Vec2};
 
 use crate::outline::{Part, PartFill, preset_parts};
 

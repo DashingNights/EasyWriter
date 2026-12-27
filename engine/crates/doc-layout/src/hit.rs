@@ -684,6 +684,14 @@ impl DocLayout {
             .cloned()
     }
 
+    /// The body drawings on `page`, topmost first, as [`Self::drawing_at`] takes them; none for a page that is not laid out.
+    pub fn drawings_on(&self, page: usize) -> Vec<ObjectHit> {
+        self.pages
+            .get(page)
+            .map(|p| objects(p, page).collect())
+            .unwrap_or_default()
+    }
+
     /// The text box in the header or footer at (x, y) on `page`.
     pub fn header_footer_text_box_at(&self, page: usize, x: f32, y: f32) -> Option<u32> {
         let p = self.pages.get(page)?;

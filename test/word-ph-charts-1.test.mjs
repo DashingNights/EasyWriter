@@ -2,7 +2,7 @@
 // Word's behaviour (Enter moves down a cell, a paste grows the grid) and the engine's limits, never from a run of the code.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CHART_GROUPS, MAX_ROWS, badCells, chartOfGrid, gridOf, pasteInto, transpose, valuesOf } from '../src/document/canvas/charts/data.mjs';
+import { CHART_GROUPS, MAX_ROWS, badCells, chartOfGrid, convertRow, gridOf, groupOf, pasteInto, transpose, valuesOf } from '../src/document/canvas/charts/data.mjs';
 import { CHARTS } from '../src/document/canvas/rows/charts.mjs';
 import { formOf } from '../src/document/canvas/rows/forms.mjs';
 import * as S from '../src/document/ribbon/spec.mjs';
@@ -16,13 +16,15 @@ const IDS = [
 ];
 
 test('gridOf and chartOfGrid keep the chart and its gaps', () => {
-  const chart = { type: 'column', categories: ['A', 'B'], series: [{ name: 'S1', values: [1, null] }, { name: 'S2', values: [2, 3] }] };
+  const chart = { categories: ['A', 'B'], series: [{ name: 'S1', values: [1, null] }, { name: 'S2', values: [2, 3] }] };
   const rows = gridOf(chart);
   assert.deepEqual(rows, [['', 'S1', 'S2'], ['A', '1', '2'], ['B', '', '3']]);
   assert.deepEqual(chartOfGrid(rows), {
     categories: ['A', 'B'],
     series: [{ name: 'S1', values: [1, null] }, { name: 'S2', values: [2, 3] }],
   });
+  // Each series keeps its colour; a new column has none, and the engine gives it a free one.
+  assert.deepEqual(chartOfGrid([['', 'S1', 'New'], ['A', '1', '2']], [4]).series, [{ name: 'S1', values: [1], color: 4 }, { name: 'New', values: [2] }]);
   // An empty chart still gives a dialog of at least two rows and two columns to type in.
   assert.deepEqual(gridOf({ categories: [], series: [] }), [['', ''], ['', '']]);
 });
@@ -53,11 +55,25 @@ test('valuesOf reads numbers, gaps and bad text', () => {
   assert.deepEqual(valuesOf('1, ,x'), [1, null, NaN]);
 });
 
-test('CHART_GROUPS holds exactly the engine\'s nine chart types', () => {
+test('CHART_GROUPS holds the nine chart types under the engine\'s ids', () => {
   assert.deepEqual(
     CHART_GROUPS.flatMap((g) => g.types.map(([id]) => id)).sort(),
-    ['area', 'bar', 'barStacked', 'column', 'columnStacked', 'doughnut', 'line', 'pie', 'scatter'],
+    ['area', 'bar', 'column', 'doughnut', 'line', 'pie', 'scatter', 'stackedBar', 'stackedColumn'],
   );
+});
+
+test('a type the dialog does not offer is in no group, so Change Chart Type starts with none picked', () => {
+  assert.equal(groupOf('stackedBar').label, 'Bar');
+  assert.equal(groupOf('percentColumn'), undefined);
+});
+
+test('the convert dialog names each chart, what is left out and why one stays', () => {
+  assert.deepEqual(convertRow({ page: 3, leftOut: ['the trendline', 'the data table'], stays: null }, 2),
+    { name: 'Chart 2 on page 3', note: 'the trendline, the data table', stays: false });
+  assert.equal(convertRow({ page: null, leftOut: [], stays: null }, 1).name, 'Chart 1');
+  assert.equal(convertRow({ page: 1, leftOut: [], stays: null }, 1).note, 'Nothing left out');
+  assert.equal(convertRow({ page: 1, leftOut: [], stays: { kind: 'Stock', why: 'kind' } }, 1).note, 'Stays a Word chart. EasyWriter has no stock chart yet.');
+  assert.equal(convertRow({ page: 1, leftOut: [], stays: { kind: 'Pie', why: 'noNumbers' } }, 1).note, 'Stays a Word chart. Word saved no numbers with this chart.');
 });
 
 test('the five chart ids have rows in the chart row table', () => {
@@ -65,11 +81,10 @@ test('the five chart ids have rows in the chart row table', () => {
   for (const [id, row] of Object.entries(CHARTS)) assert.ok(formOf(row), `${id} is a row form`);
 });
 
-test('the five chart ids are out of the placeholders and Refresh Data still needs a chart', () => {
+test('the five chart ids are out of the placeholders', () => {
   for (const id of IDS) {
     const control = S.CONTROLS[id] ?? S.ITEMS[id];
     assert.ok(control, `${id} is in the spec`);
     assert.equal(control.needs, undefined, `${id} has no needs`);
   }
-  assert.equal(S.CONTROLS['chartDesign.chart.refreshData']?.needs, 'chart');
 });

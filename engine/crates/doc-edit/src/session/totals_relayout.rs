@@ -3,10 +3,10 @@
 //!   cargo test -p ew-doc-edit totals_relayout
 use std::sync::Arc;
 
-use serde_json::json;
 use ew_doc::para::InlineObject;
 use ew_doc::{Document, Path, StoryRef};
 use ew_doc_layout::{DocLayout, Page, Placed};
+use serde_json::json;
 
 use super::settle_bound::{SettleBound, generations};
 use crate::{Selection, Session};

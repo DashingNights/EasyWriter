@@ -58,6 +58,7 @@ pub mod math_symbols;
 pub mod numbering;
 pub mod numfmt;
 pub mod para;
+pub mod people;
 pub mod post;
 pub mod props;
 pub mod resolve;
@@ -80,7 +81,10 @@ pub use control::{ContentControl, ControlKind, ControlLock, ControlRange, Contro
 pub use fields::FieldRange;
 pub use numbering::{ListKind, Numbering};
 pub use para::{InlineObject, Paragraph, Run};
-pub use props::{Align, CharProps, ParaProps, Rgb, TextColor};
+pub use props::{
+    Align, CharProps, Color, ColorMap, ColorMod, ColorMods, FontName, FontScript, Ink, ModOp,
+    ParaProps, Rgb, TextColor, ThemeColor, ThemeFaces, ThemeFont, ThemeScope, ThemeSlot,
+};
 pub use section::SectionProps;
 pub use styles::{Style, StyleKind, StyleSheet};
 pub use table::{Cell, Row, Table};
@@ -117,14 +121,14 @@ pub use ids_source::{
 };
 pub use parts::{
     DrawingText, MAX_LINKED_BOXES, MAX_TEXT_BOX_INSET, NoteSeparators, Part, PartKind, PermRange,
-    TEXT_BOX_INSET, TextBody, free_id,
+    TEXT_BOX_INSET, TextBody, TextColumns, free_id,
 };
 pub use position::{Path, Pos, StoryRef};
 pub use schema::{READS_AS_IS_SINCE, SCHEMA, SCHEMA_VERSION, refusal, write_block};
 pub use settings::{
     COMPAT_MODE_CURRENT, CoreProps, CustomProp, DEFAULT_GRID, DEFAULT_HYPHENATION_ZONE, GridShow,
-    Kinsoku, LEGACY_COMPAT_MODE, PagePicture, PageRule, Settings, SizeLadder, Source, THEME_COLORS,
-    Watermark, WatermarkPicture, Zoom, ZoomFit,
+    Kinsoku, LEGACY_COMPAT_MODE, MultiplePages, PagePicture, PageRule, Settings, SizeLadder,
+    Source, THEME_COLORS, Watermark, WatermarkPicture, Zoom, ZoomFit,
 };
 pub use text_walk::count_words;
 pub(crate) use text_walk::{PARA_WALK_DEPTH, walk_between};
@@ -181,6 +185,61 @@ pub struct Document {
     /// not part of it (never saved, ignored by `==`).
     #[serde(skip)]
     id_source: IdSource,
+}
+
+impl Document {
+    /// Replaces every theme colour and font the document holds (in its page fill, styles and defaults, table style
+    /// parts, list levels, and every paragraph mark, run and object of each story) by what it is under its own
+    /// settings' theme; whether any was found.
+    pub fn fix_theme(&mut self) -> bool {
+        let mut page_fill = self.settings.page_fill.take();
+        let scope = self.settings.theme_scope();
+        let mut changed = page_fill.as_mut().is_some_and(|f| f.fix(scope));
+        let styles = Arc::make_mut(&mut self.styles);
+        changed |= styles.default_chr.fix(scope);
+        for s in &mut styles.styles {
+            changed |= s.chr.fix(scope);
+            if let Some(t) = &mut s.table {
+                changed |= t.fix_theme(scope);
+            }
+        }
+        let numbering = Arc::make_mut(&mut self.numbering);
+        let levels = numbering.abstracts.iter_mut().flat_map(|a| &mut a.levels);
+        let overrides = numbering
+            .nums
+            .iter_mut()
+            .flat_map(|n| n.level_overrides.iter_mut().map(|(_, l)| l));
+        for l in levels.chain(overrides) {
+            changed |= l.chr.fix(scope);
+        }
+        let separators = [&mut self.footnote_separators, &mut self.endnote_separators]
+            .into_iter()
+            .flat_map(|s| {
+                [
+                    &mut s.separator,
+                    &mut s.continuation_separator,
+                    &mut s.continuation_notice,
+                ]
+            })
+            .flatten();
+        let stories = std::iter::once(&mut self.body)
+            .chain(self.parts.values_mut().map(|p| &mut p.blocks))
+            .chain(self.glossary.iter_mut().map(|g| &mut g.blocks))
+            .chain(separators);
+        for b in stories.flatten() {
+            edit::each_para_mut(Arc::make_mut(b), 0, &mut |p| {
+                changed |= p.mark.fix(scope);
+                for r in &mut p.runs {
+                    changed |= r.props.fix(scope);
+                }
+                for o in &mut p.objects {
+                    changed |= o.fix_theme(scope);
+                }
+            });
+        }
+        self.settings.page_fill = page_fill;
+        changed
+    }
 }
 
 #[cfg(test)]

@@ -4,10 +4,10 @@
 
 use std::sync::Arc;
 
-use kurbo::{Affine, BezPath, PathEl};
 use ew_doc::freeform::FreePath;
 use ew_doc::shape::{Geometry, Lines};
 use ew_shape::{legacy_freeform, outline};
+use kurbo::{Affine, BezPath, PathEl};
 
 use crate::figure::{preset, shape_of};
 

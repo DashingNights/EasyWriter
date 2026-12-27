@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { blocksOf } from '../src/engine/a11y/blocks.js';
 import { copyTree } from '../src/engine/a11y/copy.js';
-import { createSpellChecker } from '../src/engine/spell/checker.js';
+import { createSpellChecker, desktopBackend } from '../src/engine/spell/checker.js';
 import { candidates, createSpelling } from '../src/engine/spell/squiggles.js';
 import { initSync, Engine } from '../src/engine/wasm/ew.js';
 import { ignoredKind, isIgnored, repeats, tokens } from '../src/document/wp/proofing/words.mjs';
@@ -159,6 +159,27 @@ test('the checker asks once per word and language, and forgets a word added to t
   assert.deepEqual(be.adds, ['teh']);
   const broken = createSpellChecker({ misspelled: async () => { throw new Error('no checker'); }, suggest: async () => [], add: async () => {} });
   assert.deepEqual(await broken.check([{ word: 'teh' }]), [false], 'a failing checker flags nothing');
+});
+
+test('where the browser passes every word, the engine answers in parts, and the words the user added stay fine', async () => {
+  const asked = [];
+  let browser = () => false;
+  globalThis.window = { api: { word: { spell: { misspelled: (w) => browser(w), suggest: () => [], words: async () => ['Wrold'] } } } };
+  try {
+    const list = [...Array.from({ length: 12 }, (_, i) => `word${i}`), 'speling', 'wrold'].map((word) => ({ word, lang: 'en-GB' }));
+    const ask = async (words, lang) => (asked.push([words.length, lang]), words.filter((w) => /speling|wrold/.test(w)).map((w) => [w, ['spelling']]));
+    const ch = createSpellChecker(desktopBackend(ask));
+    assert.deepEqual((await ch.check(list)).flatMap((bad, i) => (bad ? [list[i].word] : [])), ['speling']);
+    assert.ok(asked.every(([n, lang]) => n <= 5 && lang === 'en-GB') && asked.reduce((n, a) => n + a[0], 0) === 13, 'each word once');
+    assert.deepEqual(await ch.suggest('speling', 'en-GB'), ['spelling']);
+    // A browser that answers is the one asked.
+    browser = (w) => w === 'qzxvkj' || w === 'teh';
+    asked.length = 0;
+    assert.deepEqual(await createSpellChecker(desktopBackend(ask)).check([{ word: 'teh' }, { word: 'speling' }]), [true, false]);
+    assert.deepEqual(asked, []);
+  } finally {
+    delete globalThis.window;
+  }
 });
 
 test('the engine gives a page its blocks: headings, lists, lines, languages, Do not check spelling and tables', async () => {

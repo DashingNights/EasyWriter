@@ -7,6 +7,7 @@ use super::notes::table_notes;
 use super::page::{PageBuilder, PageFrame, page_frame};
 use super::placed::Placed;
 use super::{Anchor, Arc, HeightRule, Path, Rect, StoryRef, TableFloat, ViewMode, WrapText, table};
+use ew_doc::MultiplePages;
 
 /// Footer page tables wrap only the intersecting body lines, which resume below them.
 pub(crate) fn footer_table_wraps(ctx: &mut Ctx, pb: &PageBuilder) -> Vec<WrapArea> {
@@ -29,7 +30,7 @@ pub(crate) fn footer_table_wraps(ctx: &mut Ctx, pb: &PageBuilder) -> Vec<WrapAre
     ctx.footer_wraps.insert(key, Vec::new());
     let doc = ctx.doc;
     let hf = Arc::clone(&ctx.hf);
-    let Some((_, sect)) = hf.sections.get(page.section) else {
+    let Some(sect) = hf.section(page.section) else {
         return Vec::new();
     };
     if sect.text_direction.is_turned() {
@@ -70,7 +71,7 @@ pub(crate) fn footer_table_wraps(ctx: &mut Ctx, pb: &PageBuilder) -> Vec<WrapAre
                 sect,
                 origin: (x, y),
                 number: page.number,
-                mirror: ctx.mirror,
+                multiple_pages: ctx.multiple_pages,
             };
             let mut areas = layout_box(
                 ctx,
@@ -128,12 +129,7 @@ fn row_breaks_before(row: &table::RowLayout) -> bool {
     row_first_para(row).is_some_and(|para| para.rp.page_break_before)
 }
 
-fn row_can_start(
-    row: &ew_doc::Row,
-    laid: &table::RowLayout,
-    room: f32,
-    page_height: f32,
-) -> bool {
+fn row_can_start(row: &ew_doc::Row, laid: &table::RowLayout, room: f32, page_height: f32) -> bool {
     if laid.height <= room + 0.01 {
         return true;
     }
@@ -179,7 +175,7 @@ pub(crate) fn place_table(
         }
         // Too tall for a page: Word lets it run across pages like a table in the text, from its
         // own left edge.
-        tl.x = float_table_x(pb, tl.width, &f, legacy, ctx.mirror) - pb.col_x();
+        tl.x = float_table_x(pb, tl.width, &f, legacy, ctx.multiple_pages) - pb.col_x();
     }
     // A table in the text flow starts below the floating objects in its way.
     below_floats(ctx, pb, pb.col_x() + tl.x, pb.col_x() + tl.x + tl.width);
@@ -385,14 +381,14 @@ fn place_floating_table(
     let [dl, dt, dr, db] = f.dist_from_text();
     for attempt in 0..2 {
         let s = pb.sect;
-        let h_area = float_table_h_area(pb, f, ctx.mirror);
+        let h_area = float_table_h_area(pb, f, ctx.multiple_pages);
         // The text a table anchored to it stands in: where the next paragraph starts.
         let v_area = match f.v_rel {
             Anchor::Page => (0.0, s.page_h),
             Anchor::Margin => (s.margin_top, s.text_height()),
             _ => (pb.y, 0.0),
         };
-        let x = float_table_x(pb, w, f, legacy, ctx.mirror);
+        let x = float_table_x(pb, w, f, legacy, ctx.multiple_pages);
         let mut obstacles = if f.overlap {
             Vec::new()
         } else {
@@ -480,6 +476,7 @@ fn placed_intersects(item: &Placed, rect: &Rect) -> bool {
             })
         }),
         Placed::Fill { rect: bounds, .. }
+        | Placed::CellMark { rect: bounds, .. }
         | Placed::Image { rect: bounds, .. }
         | Placed::Shape { rect: bounds, .. }
         | Placed::Graphic { rect: bounds, .. }
@@ -494,9 +491,13 @@ fn placed_intersects(item: &Placed, rect: &Rect) -> bool {
 
 /// The area a floating table's `x` is measured in: its start and width on the page, as laid out
 /// before an even page is mirrored (see [`float_rect`]).
-fn float_table_h_area(pb: &PageBuilder, f: &TableFloat, mirror: bool) -> (f32, f32) {
+fn float_table_h_area(
+    pb: &PageBuilder,
+    f: &TableFloat,
+    multiple_pages: MultiplePages,
+) -> (f32, f32) {
     let s = pb.sect;
-    let (left, _, shift) = page_frame(pb, mirror).sides();
+    let (left, _, shift) = page_frame(pb, multiple_pages).sides();
     match f.h_rel {
         Anchor::Page => (-shift, s.page_w),
         Anchor::Margin => (left - shift, s.text_width()),
@@ -506,9 +507,15 @@ fn float_table_h_area(pb: &PageBuilder, f: &TableFloat, mirror: bool) -> (f32, f
 
 /// A floating table's left edge on the page (`legacy`: the first cell's left margin before Word
 /// 2013 layout, when an offset places the cell's text).
-fn float_table_x(pb: &PageBuilder, w: f32, f: &TableFloat, legacy: f32, mirror: bool) -> f32 {
-    let align = PageFrame::h_align(Some(&page_frame(pb, mirror)), f.h_align);
-    let x = align_in(float_table_h_area(pb, f, mirror), f.x, w, align);
+fn float_table_x(
+    pb: &PageBuilder,
+    w: f32,
+    f: &TableFloat,
+    legacy: f32,
+    multiple_pages: MultiplePages,
+) -> f32 {
+    let align = PageFrame::h_align(Some(&page_frame(pb, multiple_pages)), f.h_align);
+    let x = align_in(float_table_h_area(pb, f, multiple_pages), f.x, w, align);
     if f.h_align.is_none() { x - legacy } else { x }
 }
 

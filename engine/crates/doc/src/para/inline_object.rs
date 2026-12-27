@@ -492,6 +492,32 @@ impl InlineObject {
             _ => None,
         }
     }
+    /// Replaces every theme colour and font the object holds (its effects, a shape's paints, a group's members and
+    /// canvas, a ruby's or a content control's formatting) by what it is under `scope`; whether any was found.
+    pub fn fix_theme(&mut self, scope: crate::props::ThemeScope) -> bool {
+        let mut changed = self.float_mut().is_some_and(|f| f.fx.fix(scope));
+        match self {
+            InlineObject::Shape { shape, .. } => changed |= Arc::make_mut(shape).fix_theme(scope),
+            InlineObject::Group {
+                children, canvas, ..
+            } => {
+                for c in children {
+                    changed |= c.obj.fix_theme(scope);
+                }
+                if let Some(f) = canvas.as_mut().and_then(|c| c.fill.as_mut()) {
+                    changed |= f.fix(scope);
+                }
+            }
+            InlineObject::Ruby { props, .. } => changed |= props.fix(scope),
+            InlineObject::ControlStart { control } => {
+                if let Some(p) = &mut control.run_props {
+                    changed |= p.fix(scope);
+                }
+            }
+            _ => {}
+        }
+        changed
+    }
     /// The character formatting an object holds apart from its run's (the ruby text's), which can name tracked-change records.
     pub fn own_props(&self) -> Option<&CharProps> {
         match self {

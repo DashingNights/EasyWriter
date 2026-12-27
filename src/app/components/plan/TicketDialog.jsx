@@ -14,7 +14,7 @@ import { doneColumnOf, statusOf, unitOf } from '../../../plan/plan-model.mjs';
 import { refocusEditor } from '../../actions.js';
 import { first } from '../../../integrations/ui.js';
 import { deleteTickets, dispatch, moveCards, planContext, usePlans } from '../../plans.js';
-import { openDraftFromPlan, PRIORITIES } from './Card.jsx';
+import { fileKind, openDraftFromPlan, PRIORITIES } from './Card.jsx';
 import { DateField } from '../DateField.jsx';
 import { IconButton, Tip } from '../Tip.jsx';
 import { CommitInput } from './forms.jsx';
@@ -124,7 +124,8 @@ export function TicketDialog({ planId, ticketId, init = {}, onClose }) {
     }
   }
   const linkedElsewhere = new Set(plan.tickets.filter((x) => x.draftId && x.id !== ticketId).map((x) => x.draftId));
-  const drafts = ctx.drafts.filter((d) => !linkedElsewhere.has(d.id));
+  // This plan's own file only while the Board shows it (showSelf), or when the ticket links it already.
+  const drafts = ctx.drafts.filter((d) => !linkedElsewhere.has(d.id) && (d.id !== planId || plan.showSelf || t.draftId === planId));
 
   // --- rows: local in a new ticket, one command each otherwise ---
   const toggleLabel = (id, on) => (isNew
@@ -272,15 +273,15 @@ export function TicketDialog({ planId, ticketId, init = {}, onClose }) {
                 {plan.tickets.filter((x) => !below.has(x.id)).map((x) => <SelectItem key={x.id} value={x.id}>#{x.num} {x.title}</SelectItem>)}
               </Pick>
             </Field>
-            <Field label="Draft">
+            <Field label="Draft or plan">
               <Row>
-                <Pick label="Linked draft" value={t.draftId ?? NONE} onChange={(v) => setDraft(v === NONE ? null : v)}>
-                  <SelectItem value={NONE}>No draft</SelectItem>
-                  {drafts.map((d) => <SelectItem key={d.id} value={d.id}>{d.title || 'Untitled draft'}</SelectItem>)}
+                <Pick label="Linked draft or plan" value={t.draftId ?? NONE} onChange={(v) => setDraft(v === NONE ? null : v)}>
+                  <SelectItem value={NONE}>None</SelectItem>
+                  {drafts.map((d) => <SelectItem key={d.id} value={d.id}>{fileKind(d).title}</SelectItem>)}
                 </Pick>
-                {!isNew && t.draftId && <IconButton size="regular" label="Open draft" onClick={() => { onClose(null); openDraftFromPlan(t.draftId); }}><FileText /></IconButton>}
+                {!isNew && t.draftId && <IconButton size="regular" label={`Open ${fileKind(drafts.find((d) => d.id === t.draftId)).name}`} onClick={() => { onClose(null); openDraftFromPlan(t.draftId); }}><FileText /></IconButton>}
               </Row>
-              <p className="text-xs text-muted-foreground">A linked draft has the ticket's status. Its tag decides the column.</p>
+              <p className="text-xs text-muted-foreground">A linked draft or plan has the ticket's status. Its tag decides the column.</p>
             </Field>
             <Field label="Dependencies (this ticket waits for)">
               {t.deps.map((d) => (

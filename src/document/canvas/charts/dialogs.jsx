@@ -2,12 +2,15 @@
 // are Word 365's). The chart data sheet is a table of inputs, and Select Data Source edits a copy the row writes back as one
 // chart.editData step.
 import { useState } from 'react';
+import { cn } from 'cn';
 import { openDialog } from '../../../app/actions.js';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Fieldset, ListPick, Row } from '../../../tooling/kit/controls.jsx';
 import { AccessText, WordDialog } from '../../../tooling/kit/WordDialog.jsx';
-import { CHART_GROUPS, MAX_COLS, MAX_ROWS, badCells, chartOfGrid, gridOf, groupOf, parseTsv, pasteInto, textOf, transpose, valuesOf } from './data.mjs';
+import { CHART_GROUPS, MAX_COLS, MAX_ROWS, badCells, chartOfGrid, convertRow, gridOf, groupOf, parseTsv, pasteInto, textOf, transpose, valuesOf } from './data.mjs';
+import { typeOf } from './look.mjs';
 import { ChartThumb } from './thumb.jsx';
 
 const FIELD = 'min-w-0 flex-1';
@@ -19,18 +22,19 @@ const colName = (i) => {
   return s;
 };
 
-/** Insert Chart and Change Chart Type: the groups on the left, the group's types and a large preview on the right. */
+/** Insert Chart and Change Chart Type: the groups on the left, the group's types and a large preview on the right. A chart of a type
+ * the dialog does not offer starts with none picked, and OK then changes nothing. */
 function ChartTypeDialog({ heading, type = 'column', onClose }) {
   const [sel, setSel] = useState(type);
   const group = groupOf(sel);
-  const label = group.types.find(([id]) => id === sel)?.[1] ?? group.types[0][1];
+  const label = group?.types.find(([id]) => id === sel)[1];
   // A double click is OK: press the footer's button, as a click on it would.
   const okNow = (e) => {
     const root = e.currentTarget.closest('[data-word-dialog]');
     [...(root?.querySelectorAll('button') ?? [])].find((b) => b.textContent.trim().toLowerCase() === 'ok')?.click();
   };
   return (
-    <WordDialog title={heading} size="lg" result={() => ({ type: sel })} onClose={onClose}>
+    <WordDialog title={heading} size="lg" result={() => ({ type: group ? sel : null })} onClose={onClose}>
       <div className="flex gap-4">
         <div className="flex w-40 shrink-0 flex-col gap-1">
           {CHART_GROUPS.map((g) => (
@@ -42,7 +46,7 @@ function ChartTypeDialog({ heading, type = 'column', onClose }) {
         </div>
         <div className="flex h-[18rem] min-w-0 flex-1 flex-col gap-2">
           <div className="flex gap-2">
-            {group.types.map(([id, title]) => (
+            {group?.types.map(([id, title]) => (
               <button key={id} type="button" aria-label={title} aria-pressed={id === sel} onClick={() => setSel(id)} onDoubleClick={okNow}
                 className="rounded-md border border-input p-1 hover:bg-accent aria-pressed:border-primary aria-pressed:ring-2 aria-pressed:ring-ring/50">
                 <ChartThumb type={id} />
@@ -51,7 +55,7 @@ function ChartTypeDialog({ heading, type = 'column', onClose }) {
           </div>
           <h3 className="text-sm font-medium">{label}</h3>
           <div className="flex min-h-0 flex-1 items-center justify-center">
-            <ChartThumb type={sel} width={320} height={200} />
+            {group && <ChartThumb type={sel} width={320} height={200} />}
           </div>
         </div>
       </div>
@@ -59,9 +63,11 @@ function ChartTypeDialog({ heading, type = 'column', onClose }) {
   );
 }
 
-/** The data sheet: one input per cell, inserts and deletes under the focused cell, a paste of TSV cells filling from it. */
+/** The data sheet: one input per cell, inserts and deletes under the focused cell, a paste of TSV cells filling from it. A series
+ * keeps its colour through them. */
 function ChartDataDialog({ chart, onClose }) {
   const [rows, setRows] = useState(() => gridOf(chart));
+  const [colors, setColors] = useState(() => chart.series.map((s) => s.color));
   const [at, setAt] = useState([1, 1]);
   const cols = Math.max(2, ...rows.map((row) => row.length));
   const bad = new Set(badCells(rows).map(([r, c]) => `${r},${c}`));
@@ -75,14 +81,15 @@ function ChartDataDialog({ chart, onClose }) {
     if (cols >= MAX_COLS) return;
     const i = Math.max(1, at[1] + 1);
     setRows((old) => old.map((row) => [...row.slice(0, i), '', ...row.slice(i)]));
+    setColors((old) => [...old.slice(0, i - 1), undefined, ...old.slice(i - 1)]);
   };
   const deleteRow = () => {
-    const next = rows.filter((_, i) => i !== at[0]);
-    setRows(next);
-    setAt(([r, c]) => [Math.min(r, next.length - 1), c]);
+    setRows((old) => old.filter((_, i) => i !== at[0]));
+    setAt(([r, c]) => [r - 1, c]);
   };
   const deleteColumn = () => {
     setRows((old) => old.map((row) => row.filter((_, i) => i !== at[1])));
+    setColors((old) => old.filter((_, i) => i !== at[1] - 1));
     setAt(([r, c]) => [r, Math.min(c, cols - 2)]);
   };
   const left = [
@@ -93,7 +100,7 @@ function ChartDataDialog({ chart, onClose }) {
   ];
   return (
     <WordDialog title="Chart Data" size="md" left={left} validate={() => (bad.size ? 'Values must be numbers.' : null)}
-      result={() => chartOfGrid(rows)} onClose={onClose}>
+      result={() => chartOfGrid(rows, colors)} onClose={onClose}>
       <div className="max-h-[24rem] overflow-auto">
         <table className="border-collapse text-xs">
           <tbody>
@@ -131,6 +138,7 @@ function ChartDataDialog({ chart, onClose }) {
           </tbody>
         </table>
       </div>
+      <p className="text-xs text-muted-foreground">Every value is a number. A blank cell leaves a gap.</p>
     </WordDialog>
   );
 }
@@ -139,7 +147,7 @@ function ChartDataDialog({ chart, onClose }) {
 function SelectDataSourceDialog({ chart, onClose }) {
   const [state, setState] = useState(() => ({
     categories: [...chart.categories],
-    series: chart.series.map((s) => ({ name: s.name, values: [...s.values] })),
+    series: chart.series.map(({ name, values, color }) => ({ name, values, color })),
   }));
   const [pick, setPick] = useState(0);
   const [catPick, setCatPick] = useState(0);
@@ -155,7 +163,7 @@ function SelectDataSourceDialog({ chart, onClose }) {
     const s = series[pick];
     if (!s) return;
     const r = await openDialog('editSeries', { name: s.name, values: s.values });
-    if (r) setSeries(series.map((old, i) => (i === pick ? r : old)));
+    if (r) setSeries(series.map((old, i) => (i === pick ? { ...old, ...r } : old)));
   };
   const remove = () => {
     if (series.length <= 1) return;
@@ -177,7 +185,7 @@ function SelectDataSourceDialog({ chart, onClose }) {
   return (
     <WordDialog title="Select Data Source" size="lg" result={() => state} onClose={onClose}>
       <div>
-        <Button type="button" variant="outline" size="xs" disabled={chart.type === 'scatter'} onClick={() => { setState(transpose(state)); setPick(0); }}>
+        <Button type="button" variant="outline" size="xs" disabled={typeOf(chart) === 'scatter'} onClick={() => { setState(transpose(state)); setPick(0); }}>
           Switch Row/Column
         </Button>
       </div>
@@ -247,6 +255,45 @@ function ChartTitleTextDialog({ heading, fields = [], onClose }) {
   );
 }
 
+/** Draws the document's Word charts (`charts`: chart.list's rows) again as EasyWriter charts: one of them, or all. The list keeps the
+ * height of all of them, so picking either moves no button. */
+function ConvertChartsDialog({ charts, scope, id, onClose }) {
+  const this1 = charts.findIndex((r) => (id != null ? r.id === id : r.selected));
+  const [asked, setAsked] = useState(this1 < 0 ? 'all' : scope);
+  const shown = charts.map((row, i) => [row, i]).filter(([, i]) => asked === 'all' || i === this1);
+  const convert = () => onClose(asked === 'all' ? { scope: 'all' } : { scope: 'selected', id: charts[this1].id });
+  return (
+    <WordDialog title="Convert to EasyWriter chart" size="sm" onClose={onClose}
+      help="Undo brings the Word chart back. The spreadsheet Word kept inside the chart is not carried over, only the numbers it shows."
+      buttons={[{ label: 'Cancel', onClick: () => onClose(null) },
+        { label: 'Convert', onClick: convert, primary: true, disabled: !shown.some(([row]) => row.canConvert) }]}>
+      {charts.length > 1 && (
+        <div className="flex items-center gap-3">
+          <span>Charts</span>
+          <ToggleGroup type="single" variant="outline" size="sm" aria-label="Charts" value={asked} onValueChange={(v) => v && setAsked(v)}>
+            <ToggleGroupItem value="selected" disabled={this1 < 0}>This chart</ToggleGroupItem>
+            <ToggleGroupItem value="all">All Word charts ({charts.length})</ToggleGroupItem>
+          </ToggleGroup>
+        </div>
+      )}
+      <p>EasyWriter draws each chart again in its own look, from the numbers Word saved with it. Colours and fonts change, and the parts
+        listed are left out. A .docx export saves each chart as a picture, which Word cannot edit.</p>
+      {/* Focusable, so it scrolls from the keyboard and the dialog does not open on its (?), whose text would show at once. */}
+      <ul tabIndex={0} aria-label="Charts to convert" className="shrink-0 overflow-y-auto" style={{ height: Math.min(charts.length, 4) * 26 }}>
+        {shown.map(([row, i]) => {
+          const { name, note, stays } = convertRow(row, i + 1);
+          return (
+            <li key={row.id} className={cn('flex h-[26px] items-center gap-2', stays && 'opacity-50')}>
+              <span className="shrink-0">{name}</span>
+              <span className="truncate text-xs text-muted-foreground" title={note}>{note}</span>
+            </li>
+          );
+        })}
+      </ul>
+    </WordDialog>
+  );
+}
+
 export const CHART_DIALOGS = {
   insertChart: (p) => <ChartTypeDialog heading="Insert Chart" type="column" {...p} />,
   changeChartType: (p) => <ChartTypeDialog heading="Change Chart Type" {...p} />,
@@ -255,4 +302,5 @@ export const CHART_DIALOGS = {
   editSeries: EditSeriesDialog,
   axisLabels: AxisLabelsDialog,
   chartTitleText: ChartTitleTextDialog,
+  convertCharts: ConvertChartsDialog,
 };

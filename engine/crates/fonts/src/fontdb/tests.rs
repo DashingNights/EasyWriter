@@ -151,7 +151,7 @@ fn with_revision(bytes: &[u8], rev: f64) -> Vec<u8> {
 #[test]
 #[cfg(not(target_arch = "wasm32"))]
 fn the_cloud_folder_draws_the_newest_revision_of_a_face() {
-    let dir = std::env::temp_dir().join(format!("super-fonts-scan-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("ew-fonts-scan-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let system = dir.join("system");
     let cloud = dir.join("cloud");
@@ -917,7 +917,7 @@ fn the_math_families_are_those_whose_font_file_has_a_math_table() {
         "/../../assets/fonts/SourceSans3-Regular.ttf"
     ))
     .unwrap();
-    let dir = std::env::temp_dir().join(format!("super-fonts-math-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("ew-fonts-math-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let (plain, math) = (dir.join("plain"), dir.join("math"));
     std::fs::create_dir_all(&plain).unwrap();
@@ -1079,7 +1079,7 @@ const ORDER_LOADABLE: &[&str] = &[
 /// Chinese; and a Source Sans 3 Black is installed beside the built-in Source Sans 3.
 #[cfg(not(target_arch = "wasm32"))]
 fn order_folder(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("super-fonts-{name}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("ew-fonts-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a temporary font folder");
     let shared: &[(u16, &str)] = &[(0x0804, "\u{5171}\u{4EAB}\u{4F53}")];
@@ -1281,7 +1281,7 @@ fn fallback_and_lookups_do_not_depend_on_what_loaded_first() {
 #[test]
 #[cfg(not(target_arch = "wasm32"))]
 fn an_italic_fallback_never_takes_a_documents_italic() {
-    let dir = std::env::temp_dir().join(format!("super-fonts-styled-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("ew-fonts-styled-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a temporary font folder");
     let liberation = "src/vendor/fonts/liberation";
@@ -1352,7 +1352,7 @@ fn the_app_script_font_is_the_last_tier_and_no_document_shadows_it() {
     assert_eq!(family(&db).as_deref(), Some("Hanfont Fetch"));
 
     // A Han face installed: it draws before and after the script font arrives.
-    let dir = std::env::temp_dir().join(format!("super-fonts-last-tier-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("ew-fonts-last-tier-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a temporary font folder");
     std::fs::write(dir.join("han.ttf"), font("Hanfont Inst"))

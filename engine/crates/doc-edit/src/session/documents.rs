@@ -7,11 +7,11 @@ use std::path::{Path as FsPath, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use serde::Serialize;
-use serde_json::json;
 use ew_doc::props::CharProps;
 use ew_doc::{Document, Pos, StoryRef};
 use ew_doc_layout::LayoutCache;
+use serde::Serialize;
+use serde_json::json;
 
 use super::{
     ColumnBlock, FindState, LayoutSlots, MathEdit, Selection, Session, TypedWord, Undo, ViewState,
@@ -286,6 +286,7 @@ impl Session {
             read_aloud: _,
             prefs: _,
             system_region: _,
+            date_order: _,
             #[cfg(not(target_arch = "wasm32"))]
                 keymap: _,
             #[cfg(not(target_arch = "wasm32"))]
@@ -296,6 +297,11 @@ impl Session {
             last_highlight: _,
             // Keyed by document id and revision, so one cache serves every document.
             protect_facts: _,
+            live_changes: _,
+            shaded_fields: _,
+            formatting: _,
+            // While File > Print shows, whichever document it prints.
+            print_preview: _,
             // The input method talks to the window, whichever document it shows; the IME
             // context is keyed by `document_id`.
             ime_state_revision: _,
@@ -312,6 +318,8 @@ impl Session {
             track_as: _,
             // Only while one command runs.
             in_step: _,
+            // The host's, for every document the session opens.
+            table_keys: _,
             #[cfg(not(target_arch = "wasm32"))]
                 recovery: _,
         } = self;

@@ -2,7 +2,11 @@
 // commits after a pause; Enter, Tab, Shift+Tab, Backspace and the arrows edit the outline as Word does. The pane does not open by
 // itself on insert; the ribbon's Text Pane button opens it.
 import { useEffect, useRef, useState } from 'react';
+import { ImagePlus } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { setState } from '../../../app/store.js';
+import { run } from '../../../tooling/registry.js';
+import { PICTURE_TILES } from './layouts.mjs';
 import { addAfter, canDemote, canPromote, commitText, removeItem } from './outline.mjs';
 import { diagramNow, diagramOf, pickItem, pickedOf } from './state.mjs';
 
@@ -112,6 +116,12 @@ export function TextPane({ ctx }) {
               onFocus={() => { pickItem(d.pos, i); setState({}); }}
               onBlur={() => commit()}
               className="h-6 min-w-0 flex-1 rounded-md border border-input bg-background px-1.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring/50" />
+            {PICTURE_TILES[d.spec.layout] && it.level === 0 && (
+              <Button type="button" variant="ghost" size="icon-xs" data-diagram-picture={i} aria-label={`Insert Picture for item ${i + 1}`}
+                title="Insert Picture" aria-pressed={!!it.picture} onClick={() => run('pictures.diagramPicture', i)}>
+                <ImagePlus />
+              </Button>
+            )}
           </div>
         );
       })}

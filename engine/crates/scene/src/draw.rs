@@ -6,14 +6,16 @@
 //! The item types keep ew-doc's drawing leaf types (shape kinds, path segments, effects, line caps, WordArt effects, colours)
 //! until Slides move them into a drawing crate of their own (section 2).
 
+use std::f32::consts::TAU;
 use std::sync::Arc;
 
-use kurbo::{Affine, BezPath};
 use ew_doc::graphic::{GraphicKind, PathSeg};
 use ew_doc::para::ShapeKind;
 use ew_doc::props::{Rgb, TextDirection};
+use ew_doc::wordart::TextFill;
 use ew_fonts::FaceRef;
 use ew_geom::{Rect, Spin};
+use kurbo::{Affine, BezPath};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Draw {
@@ -200,6 +202,13 @@ pub enum Paint {
         r: f32,
         stops: Vec<(f32, Rgb, f32)>,
     },
+    /// A sweep round `c`: the first stop on the ray `start` radians clockwise from the positive x axis (y down), the stops
+    /// placed clockwise round the whole turn; stops as [`Paint::Linear`]'s.
+    Sweep {
+        c: (f32, f32),
+        start: f32,
+        stops: Vec<(f32, Rgb, f32)>,
+    },
     /// EasyWriter: the picture `media` stretched over `rect` (x, y, w, h), its edge pixels padding the area past it, or
     /// repeated in every direction when `repeat` (a tiled picture fill).
     Image {
@@ -235,6 +244,11 @@ impl Paint {
                 r: *r,
                 stops: fade(stops),
             },
+            Paint::Sweep { c, start, stops } => Paint::Sweep {
+                c: *c,
+                start: *start,
+                stops: fade(stops),
+            },
             Paint::Image { .. } | Paint::Pattern { .. } => self.clone(),
         }
     }
@@ -251,6 +265,10 @@ impl Paint {
                 )
             }
             Paint::Radial { c, r, stops } => (stops, (x - c.0).hypot(y - c.1) / r.max(1e-6)),
+            Paint::Sweep { c, start, stops } => (
+                stops,
+                ((y - c.1).atan2(x - c.0) - start).rem_euclid(TAU) / TAU,
+            ),
             Paint::Image { .. } | Paint::Pattern { .. } => return (Rgb::WHITE, 0.0),
         };
         let (Some(first), Some(last)) = (stops.first(), stops.last()) else {
@@ -445,10 +463,14 @@ pub enum Effect {
     /// EasyWriter engine-pictures-2: a picture's colour settings drawn on each of its pixels (Recolor, brightness and
     /// contrast, Set Transparent Color and transparency: Word's `a:blip` effects).
     Adjust(ew_doc::adjust::Live),
+    /// The picture's brightness as its alpha: a premultiplied pixel (r, g, b, a), each from 0 to 1, becomes (0, 0, 0,
+    /// l × a) with l = sqrt(0.299 r² + 0.587 g² + 0.114 b²), so a translucent pixel's alpha counts twice. It lies over
+    /// nothing and reaches no further than the picture (a luminance mask's picture).
+    Luma,
 }
 
 /// [`Draw::Group`]: `items`, in the frame `transform` maps to the parent's, clipped to `clip`, with `effects`, composited as
-/// one picture at `opacity` with `blend`.
+/// one picture at `opacity` with `blend` and cut by `mask`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Group {
     pub transform: Affine,
@@ -463,6 +485,9 @@ pub struct Group {
     /// after the group. With no effect the group draws nothing.
     pub effects_only: bool,
     pub isolation: Isolation,
+    /// Cuts the group's picture: each pixel keeps the share this group's alpha gives it. It is drawn in the group's own
+    /// frame, after `items`. A group with a mask is always one picture, whatever `isolation` holds.
+    pub mask: Option<SharedGroup>,
 }
 
 impl Group {
@@ -477,12 +502,16 @@ impl Group {
             items,
             effects_only: false,
             isolation: Isolation::Auto,
+            mask: None,
         }
     }
 
-    /// The isolation the group is drawn with: `Through` only at 100 %, Normal and with no effect, `Isolated` in its
-    /// place otherwise.
+    /// The isolation the group is drawn with: `Isolated` for a group with a mask, `Through` only at 100 %, Normal and
+    /// with no effect, `Isolated` in its place otherwise.
     pub fn drawn_isolation(&self) -> Isolation {
+        if self.mask.is_some() {
+            return Isolation::Isolated;
+        }
         match self.isolation {
             Isolation::Through
                 if !(self.opacity >= 1.0
@@ -549,6 +578,69 @@ impl std::fmt::Debug for SharedGroup {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.0.fmt(f)
     }
+}
+
+/// `items` with every paint made opaque black: fills, strokes, glyphs, and a picture as its box. Geometry, transforms,
+/// clips, group opacities, effects and masks stay as they are.
+pub fn silhouette(items: &[Draw]) -> Vec<Draw> {
+    let black = |p: &Option<Paint>| p.as_ref().map(|_| Paint::solid(Rgb::BLACK));
+    let mut out = items.to_vec();
+    for d in &mut out {
+        match d {
+            Draw::Glyphs { color, alpha, .. }
+            | Draw::Fill { color, alpha, .. }
+            | Draw::Line { color, alpha, .. }
+            | Draw::Ink { color, alpha, .. } => (*color, *alpha) = (Rgb::BLACK, 1.0),
+            Draw::Image { rect, .. } => {
+                *d = Draw::Fill {
+                    rect: *rect,
+                    color: Rgb::BLACK,
+                    alpha: 1.0,
+                    text_bg: false,
+                };
+            }
+            Draw::Shape { fill, stroke, .. } | Draw::Path { fill, stroke, .. } => {
+                *fill = black(fill);
+                *stroke = stroke.map(|_| Rgb::BLACK);
+            }
+            Draw::Vector(v) => {
+                v.fill = black(&v.fill);
+                if let Some(pen) = &mut v.pen {
+                    pen.paint = Paint::solid(Rgb::BLACK);
+                }
+            }
+            Draw::Mark { color, .. } => *color = Some(Rgb::BLACK),
+            Draw::MarkText { .. } => {}
+            Draw::Art {
+                fx, color, alpha, ..
+            } => {
+                (*color, *alpha) = (Rgb::BLACK, 1.0);
+                if let Some(TextFill::Solid { .. } | TextFill::Gradient { .. }) = fx.fill {
+                    fx.fill = Some(TextFill::Solid {
+                        color: Rgb::BLACK.into(),
+                        transparency: 0.0,
+                    });
+                }
+                if let Some(o) = &mut fx.outline
+                    && o.color.is_some()
+                {
+                    (o.color, o.transparency) = (Some(Rgb::BLACK.into()), 0.0);
+                }
+            }
+            Draw::Figure { draws: items, .. }
+            | Draw::Turned { items, .. }
+            | Draw::Rotated { items, .. }
+            | Draw::Clip { items, .. } => *items = silhouette(items),
+            Draw::Group(g) => {
+                *g = Group {
+                    items: silhouette(&g.items),
+                    ..Group::clone(g)
+                }
+                .into();
+            }
+        }
+    }
+    out
 }
 
 /// The path of `segs` (page points).

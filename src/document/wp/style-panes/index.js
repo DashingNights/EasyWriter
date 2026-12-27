@@ -3,6 +3,7 @@
 // gallery and the Modify and Create New Style dialogs are styles'; this package reaches them only through their command and dialog
 // ids (styles.updateToMatch, modifyStyle, createNewStyleFromFormatting); the multiple selection is editing-keys' (x.selection.multi).
 import { createElement as h } from 'react';
+import { ListFilter } from 'lucide-react';
 import { paneOpen } from '../../../tooling/panes.jsx';
 import { CanvasApplyStylesPane, CanvasInspectorPane, CanvasRevealPane, CanvasStylesPane } from './canvas.jsx';
 import { AssignValueDialog, ManageStylesDialog, OrganizerDialog, StylePaneOptionsDialog, StyleQuestionDialog } from './Dialogs.jsx';
@@ -32,6 +33,11 @@ export default {
     'panes.revealFormatting': toggle('revealFormatting'),
     'styles.manage': { run: (ctx, tab) => ctx.dialog('manageStyles', typeof tab === 'string' ? { tab } : {}) },
     'styles.organizer': { run: (ctx) => ctx.dialog('organizer') },
+    'styles.paneOptionsDialog': {
+      run: (ctx) => ctx.dialog('stylePaneOptions', {}),
+      meta: { label: 'Style Pane Options', group: 'Home', icon: ListFilter, headless: false,
+        keywords: ['styles pane options', 'style list', 'sort styles', 'show styles', 'hide styles', 'show formatting as styles'] },
+    },
     'styles.selectAllInstances': { run: (ctx, id) => (id ? selectInstances(ctx, id) > 0 : false), enabled: (ctx) => !!ctx.target },
   },
   dialogs: {

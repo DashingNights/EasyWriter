@@ -2,8 +2,8 @@
 
 use std::io::Write;
 
-use proptest::prelude::*;
 use ew_docx::{DocxError, read, write};
+use proptest::prelude::*;
 
 const W_NS: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships""#;
 const ROOT_RELS: &str = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#;
@@ -26,8 +26,7 @@ fn doc_zip(document_xml: &[u8]) -> Vec<u8> {
 }
 
 fn sample() -> Vec<u8> {
-    let mut d =
-        ew_doc::Document::from_text("Hello world\nSecond paragraph with more text\nThird");
+    let mut d = ew_doc::Document::from_text("Hello world\nSecond paragraph with more text\nThird");
     let t = ew_doc::Table::new(2, 2, 200.0);
     d.body
         .insert(1, std::sync::Arc::new(ew_doc::Block::Table(t)));

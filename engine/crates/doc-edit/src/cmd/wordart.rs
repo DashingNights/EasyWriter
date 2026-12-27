@@ -5,14 +5,14 @@
 //! text warp of a shape ([`ew_doc::wordart::TextWarp`]). With a shape selected, or the
 //! caret in a text box, the effects apply to the whole box's text, as WordArt is formatted.
 
-use serde_json::{Value, json};
 use ew_doc::effects::{Glow, Shadow};
 use ew_doc::para::{Anchor, Float, FloatAlign, InlineObject, OBJ, ShapeKind, Wrap};
-use ew_doc::props::{CharProps, Rgb};
+use ew_doc::props::{CharProps, Color, FontScript, Rgb};
 use ew_doc::wordart::{
     GradStop, Reflection, TextEffects, TextFill, TextOutline, TextWarp, art_style,
 };
 use ew_doc::{Paragraph, PartKind, Pos, StoryRef, para_block};
+use serde_json::{Value, json};
 
 use super::sel_result;
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
@@ -102,7 +102,7 @@ fn parse_fill(v: Option<&Value>) -> Result<Change<TextFill>, CmdError> {
         Some(Value::Null) => Some(None),
         Some(Value::String(x)) if x == "none" => Some(Some(TextFill::None)),
         Some(Value::String(x)) => Some(Some(TextFill::Solid {
-            color: Rgb::parse(x).ok_or_else(bad)?,
+            color: Rgb::parse(x).ok_or_else(bad)?.into(),
             transparency: 0.0,
         })),
         Some(o @ Value::Object(_)) => match o.get("gradient").and_then(Value::as_array) {
@@ -119,7 +119,7 @@ fn parse_fill(v: Option<&Value>) -> Result<Change<TextFill>, CmdError> {
                     .enumerate()
                     .map(|(i, c)| GradStop {
                         pos: 100.0 * i as f32 / n,
-                        color: *c,
+                        color: (*c).into(),
                         transparency: 0.0,
                     })
                     .collect();
@@ -132,7 +132,7 @@ fn parse_fill(v: Option<&Value>) -> Result<Change<TextFill>, CmdError> {
                 )
             }
             None => Some(Some(TextFill::Solid {
-                color: color(o, "color").ok_or_else(bad)?,
+                color: (color(o, "color").ok_or_else(bad)?).into(),
                 transparency: p::f32(o, "transparency").unwrap_or(0.0),
             })),
         },
@@ -150,7 +150,8 @@ fn parse_outline(v: Option<&Value>) -> Result<Change<TextOutline>, CmdError> {
         }
         Some(Value::String(x)) => Some(Some(TextOutline {
             color: Some(
-                Rgb::parse(x).ok_or_else(|| CmdError::Params("`outline`: a colour".into()))?,
+                (Rgb::parse(x).ok_or_else(|| CmdError::Params("`outline`: a colour".into()))?)
+                    .into(),
             ),
             ..d
         })),
@@ -158,7 +159,7 @@ fn parse_outline(v: Option<&Value>) -> Result<Change<TextOutline>, CmdError> {
             color: match o.get("color") {
                 Some(Value::Null) => None,
                 Some(Value::String(s)) if s.eq_ignore_ascii_case("none") => None,
-                Some(_) => color(o, "color").or(d.color),
+                Some(_) => color(o, "color").map(Color::Rgb).or(d.color),
                 None => d.color,
             },
             width: p::f32(o, "width").unwrap_or(d.width),
@@ -187,7 +188,7 @@ fn parse_shadow(v: Option<&Value>) -> Result<Change<Shadow>, CmdError> {
                 Some(id) => preset(id)?,
                 None => Shadow::default(),
             };
-            sh.color = color(o, "color").unwrap_or(sh.color);
+            sh.color = color(o, "color").map_or(sh.color, Color::Rgb);
             sh.transparency = p::f32(o, "transparency").unwrap_or(sh.transparency);
             sh.blur = p::f32(o, "blur").unwrap_or(sh.blur);
             sh.distance = p::f32(o, "distance").unwrap_or(sh.distance);
@@ -204,7 +205,7 @@ fn parse_shadow(v: Option<&Value>) -> Result<Change<Shadow>, CmdError> {
 
 fn parse_glow(v: Option<&Value>, accent: Rgb) -> Result<Change<Glow>, CmdError> {
     let d = Glow {
-        color: accent,
+        color: accent.into(),
         ..Glow::default()
     };
     Ok(match v {
@@ -224,7 +225,7 @@ fn parse_glow(v: Option<&Value>, accent: Rgb) -> Result<Change<Glow>, CmdError> 
         Some(o @ Value::Object(_)) => Some(
             Some(
                 Glow {
-                    color: color(o, "color").unwrap_or(d.color),
+                    color: color(o, "color").map_or(d.color, Color::Rgb),
                     size: p::f32(o, "size").unwrap_or(d.size),
                     transparency: p::f32(o, "transparency").unwrap_or(d.transparency),
                 }
@@ -358,9 +359,9 @@ fn text_width(s: &Session, text: &str, size: f32, bold: bool) -> f32 {
         .doc
         .styles
         .default_chr
-        .font
-        .clone()
-        .unwrap_or_else(|| s.doc.settings.minor_font.clone());
+        .face(FontScript::Latin, s.doc.settings.theme_scope())
+        .unwrap_or(&s.doc.settings.minor_font)
+        .to_string();
     let face = ew_fonts::word::resolve(&family, bold, false).face;
     let k = size / face.upem.max(1.0) as f32;
     ew_fonts::shape(&face, text, &[], |c| c)

@@ -58,7 +58,7 @@ function CanvasA11yPane({ ctx }) {
   const live = !!ctx.settings.word?.proofing?.accessibilityLive;
   const reveal = (i) => {
     const a = i.select?.anchor ?? i.pos;
-    if (a) session.exec('select.range', { anchor: a, focus: i.select?.focus ?? a });
+    if (a) session.go(a, i.select?.focus ?? a);
   };
   return (
     <div data-a11y="" data-canvas="" className="flex flex-col gap-2 px-3 py-2">

@@ -31,7 +31,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("file.options", "Options", "File", options)
             .params(
-                r#"{"pane"?: "general|display|proofing|save|language|accessibility|advanced|agents", "author"?: string, "initials"?: string, "units"?: "inches|centimeters|millimeters|points|picas|auto" (auto: the region's), "region"?: string (a locale tag like pl-PL, saved: the paper File › New starts on, the default units and the decimal separator; auto: the system's), "typingReplacesSelection"?: bool, "insertKeyOvertype"?: bool, "overtype"?: bool, "marks"?: {"tabs"?: bool, "spaces"?: bool, "paragraphs"?: bool, "hidden"?: bool}, "checkSpelling"?: bool, "markGrammar"?: bool, "ignoreUppercase"?: bool, "ignoreNumbers"?: bool, "ignoreInternet"?: bool, "printBackgrounds"?: bool (a print job paints the page colour and picture; a PDF export always does), "dictionariesFolder"?: string (a folder of Hunspell .aff/.dic files searched first, saved; auto: the system locations only), "userTemplatesFolder"?: string (the folder File › New lists personal templates from, saved; auto: the app's own Templates folder; not a network folder), "addWords"?: [string], "removeWords"?: [string]} — with any setting it changes them and opens nothing; without, it opens File › Options (at `pane`). Returns the settings."#,
+                r#"{"pane"?: "general|display|proofing|save|language|accessibility|advanced|agents", "author"?: string, "initials"?: string, "units"?: "inches|centimeters|millimeters|points|picas|auto" (auto: the region's), "region"?: string (a locale tag like pl-PL, saved: the paper File › New starts on, the default units and the decimal separator; auto: the system's), "typingReplacesSelection"?: bool, "insertKeyOvertype"?: bool, "overtype"?: bool, "marks"?: {"tabs"?: bool, "spaces"?: bool, "paragraphs"?: bool, "hidden"?: bool}, "checkSpelling"?: bool, "markGrammar"?: bool, "ignoreUppercase"?: bool, "ignoreNumbers"?: bool, "ignoreInternet"?: bool, "printBackgrounds"?: bool (a print job paints the page colour and picture; a PDF export always does), "fieldShading"?: "never|whenSelected|always" (on screen only), "dictionariesFolder"?: string (a folder of Hunspell .aff/.dic files searched first, saved; auto: the system locations only), "userTemplatesFolder"?: string (the folder File › New lists personal templates from, saved; auto: the app's own Templates folder; not a network folder), "addWords"?: [string], "removeWords"?: [string]} — with any setting it changes them and opens nothing; without, it opens File › Options (at `pane`). Returns the settings."#,
             )
             .pure(),
         CommandSpec::new("text.overtype", "Overtype", "File › Options › Advanced", |s, v| {
@@ -150,8 +150,11 @@ fn options(s: &mut Session, v: &Value) -> CmdResult {
     };
     let region = match v.get("region") {
         None | Some(Value::Null) => None,
-        // `auto` (or an empty tag) forgets the choice: the system's region again.
-        Some(Value::String(t)) if t.trim().is_empty() || t.trim().eq_ignore_ascii_case("auto") => {
+        // `auto`, an empty tag or one that names no locale forgets the choice: the system's region again.
+        Some(Value::String(t))
+            if t.trim().eq_ignore_ascii_case("auto")
+                || ew_geom::Region::from_tag(t) == ew_geom::Region::default() =>
+        {
             Some(None)
         }
         // Kept as the tag (normalised, short), so it is saved and read back as chosen.
@@ -211,6 +214,14 @@ fn options(s: &mut Session, v: &Value) -> CmdResult {
         }
     }
     let check_spelling = bool_param(v, "checkSpelling")?;
+    let field_shading = match v.get("fieldShading") {
+        None | Some(Value::Null) => None,
+        Some(f) => Some(
+            serde_json::from_value::<ew_doc_layout::display::FieldShading>(f.clone()).map_err(
+                |_| CmdError::Params("`fieldShading` is one of never, whenSelected, always".into()),
+            )?,
+        ),
+    };
     let add = words_param(v, "addWords")?;
     let remove = words_param(v, "removeWords")?;
 
@@ -223,6 +234,7 @@ fn options(s: &mut Session, v: &Value) -> CmdResult {
         || !flag_values.is_empty()
         || !mark_values.is_empty()
         || check_spelling.is_some()
+        || field_shading.is_some()
         || !add.is_empty()
         || !remove.is_empty();
     if let Some(name) = author {
@@ -253,6 +265,9 @@ fn options(s: &mut Session, v: &Value) -> CmdResult {
     if let Some(b) = check_spelling {
         s.view.proofing = b;
         s.prefs.check_spelling = b;
+    }
+    if let Some(f) = field_shading {
+        s.prefs.field_shading = f;
     }
     for w in &add {
         ew_proof::add_word(w);
@@ -297,6 +312,7 @@ pub fn current(s: &Session) -> Value {
         "ignoreNumbers": pr.ignore_numbers,
         "ignoreInternet": pr.ignore_internet,
         "printBackgrounds": pr.print_backgrounds,
+        "fieldShading": pr.field_shading,
         "dictionary": ew_proof::user_dictionary(),
         "dictionariesFolder": pr.dictionaries_folder,
         "userTemplatesFolder": pr.user_templates_folder,

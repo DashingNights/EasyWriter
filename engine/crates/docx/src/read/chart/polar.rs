@@ -1,14 +1,14 @@
 use ew_doc::numfmt::format_value;
 
 use super::canvas::{Rect, clip_text, fill, stroke, text, text_w, widest};
-use super::model::{DataLabel, Kind, Series};
-use super::plot::{Axes, has_values};
+use super::model::{DataLabel, Kind, Plot, Series, ValueAxis};
+use super::plot::{has_values, tick_text, value_scale};
 use super::{
     Chart, FRAC_PI_2, GAP, GRID, GraphicItem, LINE, PathSeg, Rgb, ShapeKind, TAU, TEXT, TextAlign,
 };
 
-pub(super) fn pie(out: &mut Vec<GraphicItem>, c: &Chart, area: Rect) {
-    let Some(s) = c.series.first() else { return };
+pub(super) fn pie(out: &mut Vec<GraphicItem>, c: &Chart, plot: &Plot, area: Rect) {
+    let Some(s) = plot.series.first() else { return };
     let vals: Vec<f64> = s.values.iter().map(|v| v.unwrap_or(0.0).max(0.0)).collect();
     let total: f64 = vals.iter().sum();
     let r = (area.w.min(area.h) / 2.0 - 2.0) as f64;
@@ -19,12 +19,12 @@ pub(super) fn pie(out: &mut Vec<GraphicItem>, c: &Chart, area: Rect) {
         (area.x + area.w / 2.0) as f64,
         (area.y + area.h / 2.0) as f64,
     );
-    let inner = if c.kind == Kind::Doughnut {
-        r * c.hole as f64
+    let inner = if plot.kind == Kind::Doughnut {
+        r * plot.hole as f64
     } else {
         0.0
     };
-    let mut a = c.first_angle.to_radians();
+    let mut a = plot.first_angle.to_radians();
     let mut labels = Vec::new();
     for (i, v) in vals.iter().enumerate() {
         if *v <= 0.0 {
@@ -43,7 +43,7 @@ pub(super) fn pie(out: &mut Vec<GraphicItem>, c: &Chart, area: Rect) {
             arc(&mut segs, (cx, cy, r), a, b);
         }
         segs.push(PathSeg::Close);
-        fill(out, segs, c.point_colour(0, i));
+        fill(out, segs, c.point_colour(plot, 0, i));
         if let Some(text) = label_of(s, i) {
             // Halfway across the ring (pie: two thirds out from the centre).
             let at = if inner > 0.0 {
@@ -67,7 +67,7 @@ pub(super) fn pie(out: &mut Vec<GraphicItem>, c: &Chart, area: Rect) {
 /// A radar chart in `area`: category spokes from the centre, concentric grid polygons at the value
 /// ticks, one polygon per series (filled, or outlined with markers) and the category labels at the
 /// spoke ends. The lowest tick is the centre.
-pub(super) fn radar(out: &mut Vec<GraphicItem>, c: &Chart, area: Rect) {
+pub(super) fn radar(out: &mut Vec<GraphicItem>, c: &Chart, plot: &Plot, area: Rect) {
     const MARKER: f32 = 5.0;
     if c.n == 0 {
         return;
@@ -89,7 +89,7 @@ pub(super) fn radar(out: &mut Vec<GraphicItem>, c: &Chart, area: Rect) {
         (area.x + area.w / 2.0) as f64,
         (area.y + area.h / 2.0) as f64,
     );
-    let vs = Axes::of(c).vs;
+    let vs = value_scale(c, ValueAxis::First);
     let span = vs.hi - vs.lo;
     let angle = |i: usize| i as f64 / c.n as f64 * TAU;
     let at = |v: f64, i: usize| {
@@ -121,8 +121,13 @@ pub(super) fn radar(out: &mut Vec<GraphicItem>, c: &Chart, area: Rect) {
         stroke(out, vec![pt((cx, cy)), line_to(end)], GRID, 0.75);
     }
     let mut labels = Vec::new();
-    for (j, s) in c.series.iter().enumerate().filter(|(_, s)| has_values(s)) {
-        let col = c.series_colour(j);
+    for (j, s) in plot
+        .series
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| has_values(s))
+    {
+        let col = c.series_colour(plot, j);
         // A missing value counts as the centre, as Word draws it.
         let ring: Vec<(f64, f64)> = (0..c.n)
             .map(|i| at(s.values.get(i).copied().flatten().unwrap_or(vs.lo), i))
@@ -133,12 +138,12 @@ pub(super) fn radar(out: &mut Vec<GraphicItem>, c: &Chart, area: Rect) {
             .map(|(i, p)| if i == 0 { pt(*p) } else { line_to(*p) })
             .collect();
         segs.push(PathSeg::Close);
-        if c.radar_fill {
+        if plot.radar_fill {
             fill(out, segs.clone(), col);
         }
         stroke(out, segs, col, s.line_w);
         for (i, p) in ring.iter().enumerate() {
-            if c.radar_marks && s.values.get(i).copied().flatten().is_some() {
+            if plot.radar_marks && s.values.get(i).copied().flatten().is_some() {
                 let rect = [
                     p.0 as f32 - MARKER / 2.0,
                     p.1 as f32 - MARKER / 2.0,
@@ -167,7 +172,7 @@ pub(super) fn radar(out: &mut Vec<GraphicItem>, c: &Chart, area: Rect) {
     if !c.val.deleted {
         for t in &ticks {
             let y = at(*t, 0).1 as f32;
-            let s = format_value(*t, &c.val_fmt, vs.step);
+            let s = tick_text(&c.val, *t, vs.step);
             let w = text_w(&s, fs) + 4.0;
             text(
                 out,

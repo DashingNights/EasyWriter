@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
+use ew_doc::props::{FontScript, ThemeScope};
 use std::sync::Arc;
 
 use serde_json::json;
@@ -180,9 +181,12 @@ fn text_marks_map_to_the_forum_s_colours_and_sizes() {
         run(ps[2], "marked yellow").shading,
         Some(post::blend(post::YELLOW, post::PAPER))
     );
-    assert_eq!(run(ps[3], "Georgia").font.as_deref(), Some("Georgia"));
     assert_eq!(
-        run(ps[3], "Arial Black").font.as_deref(),
+        run(ps[3], "Georgia").face(FontScript::Latin, ThemeScope::OFFICE),
+        Some("Georgia")
+    );
+    assert_eq!(
+        run(ps[3], "Arial Black").face(FontScript::Latin, ThemeScope::OFFICE),
         Some("Arial Black")
     );
     let link = run(ps[4], "a link to the thread");
@@ -1195,4 +1199,41 @@ fn a_code_block_ends_with_the_other_containers_1em_gap() {
         (code.role, code.space_after),
         (ContainerRole::Code, post::CONTAINER_GAP)
     );
+}
+
+/// A run in the theme's accent 1 is exported, as HTML, Markdown and a post, as the same run in that accent's value is.
+#[test]
+fn no_exit_drops_or_leaks_a_theme_colour() {
+    use ew_doc::props::{ColorMods, TextColor, ThemeColor, ThemeSlot};
+    let accent = ew_doc::Rgb(0x12, 0x34, 0x56);
+    let doc_with = |color: TextColor| {
+        let mut d = Document::from_text("Themed");
+        d.settings.theme_colors[4] = accent;
+        if let Block::Para(p) = Arc::make_mut(&mut d.body[0]) {
+            let len = p.text.len();
+            p.runs = vec![Run {
+                len,
+                props: CharProps {
+                    color: Some(color),
+                    ..CharProps::default()
+                },
+            }];
+        }
+        d
+    };
+    let themed = doc_with(TextColor::Theme(ThemeColor {
+        slot: ThemeSlot::Accent1,
+        mods: ColorMods::default(),
+    }));
+    let fixed = doc_with(TextColor::Rgb(accent));
+    for ext in ["html", "md"] {
+        assert_eq!(
+            crate::export(ext, &themed),
+            crate::export(ext, &fixed),
+            "{ext}"
+        );
+    }
+    let html = String::from_utf8(crate::export("html", &themed).unwrap().unwrap()).unwrap();
+    assert!(html.to_ascii_lowercase().contains("#123456"), "{html}");
+    assert_eq!(write(&themed), write(&fixed), "the post");
 }

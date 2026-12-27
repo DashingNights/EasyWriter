@@ -2,11 +2,16 @@ use super::cells::{cell, cell_at, grid_cols, row_ends, selected_cells};
 use super::{
     CmdError, CmdResult, Paragraph, Path, Pos, Selection, Session, StoryRef, Value, sel_result,
 };
+use crate::TableKeys;
 
 /// Ctrl+A in a table, as in Word: the cell, then its row, then the table. A nested table that
 /// is already fully selected grows to the cell around it. Returns `None` when the next step is
-/// the whole story (not in a table, or the top-level table is already selected).
+/// the whole story (not in a table, or the top-level table is already selected). Under
+/// [`TableKeys::PowerPoint`] it selects every cell of the top-level table at once instead.
 pub(crate) fn grow_select_all(s: &mut Session) -> Option<CmdResult> {
+    if s.table_keys == TableKeys::PowerPoint {
+        return select_every_cell(s);
+    }
     let story = s.sel.focus.story;
     if let Some(cr) = s.cell_range().filter(|cr| cr.story == story).cloned() {
         let tp = cr.table.clone();
@@ -39,6 +44,21 @@ pub(crate) fn grow_select_all(s: &mut Session) -> Option<CmdResult> {
         return None;
     }
     Some(select_cells(s, &tp, Some((r, Some(c)))))
+}
+
+/// Ctrl+A in a table, as in PowerPoint: every cell of the top-level table both ends of the
+/// selection are in, so a further Ctrl+A selects the same cells again. `None` outside a table.
+fn select_every_cell(s: &mut Session) -> Option<CmdResult> {
+    let top = |at: &Pos| {
+        let (mut table, _, _) = s.doc.cell_of(at.story, &at.path)?;
+        while let Some((outer, _, _)) = table.step() {
+            table = outer;
+        }
+        Some(table)
+    };
+    let (a, b) = s.sel.ordered();
+    let table = top(&a).filter(|t| top(&b).as_ref() == Some(t))?;
+    Some(select_cells(s, &table, None))
 }
 
 pub(super) fn select_cells(

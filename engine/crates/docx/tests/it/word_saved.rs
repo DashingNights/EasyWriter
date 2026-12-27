@@ -64,7 +64,7 @@ fn a_word_saved_file_keeps_everything_through_a_save() {
     let bytes = fixture();
     let document = part(&bytes, "word/document.xml");
     let opens = |tag: &str| document.matches(tag).count();
-    let first = ew_docx::read(&bytes).expect("Super reads Word's save");
+    let first = ew_docx::read(&bytes).expect("EasyWriter reads Word's save");
     let read = counts(&first);
     // What Word wrote: its paragraphs (`<w:p ` with Word's ids; `<w:pPr` is not one), tables, section properties (one in the last
     // paragraph of the portrait section, one for the body), its insertion and deletion, and its comment, footnote, header, footer and
@@ -83,7 +83,7 @@ fn a_word_saved_file_keeps_everything_through_a_save() {
         footers: opens("<w:footerReference "),
         pictures: opens("<a:blip "),
     };
-    assert_eq!(read, word, "Super reads what Word wrote");
+    assert_eq!(read, word, "EasyWriter reads what Word wrote");
     assert_eq!(
         (word.tables, word.sections, word.comments, word.revisions),
         (1, 2, 1, 2),
@@ -105,8 +105,8 @@ fn a_word_saved_file_keeps_everything_through_a_save() {
         "the last row's cell spans two columns"
     );
 
-    let saved = ew_docx::write(&first).expect("Super saves it");
-    let again = ew_docx::read(&saved).expect("Super opens its own save");
+    let saved = ew_docx::write(&first).expect("EasyWriter saves it");
+    let again = ew_docx::read(&saved).expect("EasyWriter opens its own save");
     assert_eq!(counts(&again), read, "nothing lost through a save");
     assert_eq!(
         again.plain_text(StoryRef::Body),

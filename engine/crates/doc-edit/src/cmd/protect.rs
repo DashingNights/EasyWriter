@@ -7,11 +7,11 @@
 //! restrictions forbid outright, and while exceptions exist [`outside_unchanged`] checks after the
 //! command that nothing outside them changed (the command is rolled back otherwise).
 
-use serde_json::{Value, json};
-use std::collections::HashSet;
 use ew_doc::para::{InlineObject, OBJ};
 use ew_doc::props::{CellProps, CharProps, RowProps, TableProps};
 use ew_doc::{Block, Blocks, Document, Path, PermRange, Pos, StoryRef};
+use serde_json::{Value, json};
+use std::collections::HashSet;
 
 use crate::{CmdError, CmdResult, CommandSpec, Session, p};
 
@@ -322,7 +322,10 @@ fn always_allowed(id: &str, params: &Value) -> bool {
         return false;
     }
     match id {
-        "file.privacyOptions" | "file.properties" => false,
+        "file.privacyOptions"
+        | "file.properties"
+        | "file.clearKept"
+        | "file.setDocumentSetting" => false,
         // The user name says who may edit the document and who the revisions belong to: it is
         // checked like any other change, not waved through.
         "file.setAuthor" => false,
@@ -405,6 +408,24 @@ pub(crate) fn greyed_out(
     if always_allowed(id, &Value::Null) {
         return None;
     }
+    // The document's properties, its privacy options, its file settings and its kept content are document-wide state that is
+    // not tracked: a document that tracks changes would take a change of them with no revision to show for it, and under the
+    // other modes the document may not change at all.
+    match id {
+        "file.properties" => {
+            return Some("stop protection before changing the document's properties");
+        }
+        "file.privacyOptions" => {
+            return Some("stop protection before changing the privacy options");
+        }
+        "file.clearKept" => {
+            return Some("stop protection before clearing content EasyWriter does not support");
+        }
+        "file.setDocumentSetting" => {
+            return Some("stop protection before changing the file's settings");
+        }
+        _ => {}
+    }
     if mode == "forms" {
         match id {
             "developer.removeControl" => {
@@ -472,34 +493,15 @@ pub(crate) fn check_before(s: &Session, id: &str, params: &Value) -> Result<bool
             "stop protection before changing a content control's locks".into(),
         ));
     }
-    // The document's properties and its privacy options are document-wide state, and they aren't
-    // tracked: a document that tracks changes would take them with no revision to show for it, and
-    // the revision trail would say nothing about them. They're refused while the document is
-    // protected, as the content control's properties are (#3278 follow-up).
     // The inspector's removals take content out of the document — the comments, the revisions,
-    // the properties, the hidden text, the headers — so they are refused in every mode too: under
+    // the properties, the hidden text, the headers — so they are refused in every mode: under
     // tracked changes they would change the document with no revision to show for it, and under
     // the other modes the document may not change at all. (An inspection without removals only
     // reads the document, and is let through by `always_allowed`.)
-    if enforced(&s.doc) {
-        match id {
-            "file.properties" => {
-                return Err(CmdError::Disabled(
-                    "stop protection before changing the document's properties".into(),
-                ));
-            }
-            "file.privacyOptions" => {
-                return Err(CmdError::Disabled(
-                    "stop protection before changing the privacy options".into(),
-                ));
-            }
-            "file.inspect" => {
-                return Err(CmdError::Disabled(
-                    "stop protection before removing content with the inspector".into(),
-                ));
-            }
-            _ => {}
-        }
+    if id == "file.inspect" {
+        return Err(CmdError::Disabled(
+            "stop protection before removing content with the inspector".into(),
+        ));
     }
     if let Some(why) = greyed_out(s, id, || Facts::of(s)) {
         return Err(CmdError::Disabled(why.into()));
@@ -554,6 +556,7 @@ fn check_formatting(s: &Session, id: &str, params: &Value) -> Result<(), CmdErro
             "edit.pasteFormat"
                 | "table.shading"
                 | "table.borders"
+                | "table.diagonal"
                 | "table.borderPainter"
                 | "table.cellAlign"
                 | "table.cellMargins"

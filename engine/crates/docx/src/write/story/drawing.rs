@@ -1,13 +1,13 @@
 use super::object::ink_name;
 use super::{
-    AltText, Anchor, Fill, Float, GradientFlip, GradientKind, InlineObject, PartRels, PathShape,
-    Rgb, ShapeEffects, W, Wrap, Writer, emu, n, rt,
+    Anchor, Fill, Float, GradientFlip, GradientKind, InlineObject, PartRels, PathShape,
+    ShapeEffects, W, Wrap, Writer, emu, n, rt,
 };
+use crate::read::drawing_color::SchemeRead;
 use ew_doc::fill::PictureFill;
 use ew_doc::freeform::FreePath;
-use ew_doc::shape::{
-    Corners, Geometry, InkMark, Join, LineEnd, Shape, Stroke, Sweep, top_paint,
-};
+use ew_doc::props::{Color, ColorMod, ModOp, ThemeScope};
+use ew_doc::shape::{Corners, Geometry, InkMark, Join, LineEnd, Shape, Stroke, Sweep, top_layer};
 use ew_shape::kurbo::{PathEl, Point, QuadBez};
 use ew_shape::{Outline, PartFill};
 
@@ -17,6 +17,79 @@ pub(super) struct DrawingInfo<'a> {
     pub docpr: &'a str,
     pub name: &'a str,
     pub alt: &'a str,
+    /// The id of the frame's link relationship ([`frame_link`]).
+    pub link: Option<String>,
+}
+
+/// The relationship of a drawing's own link, added to `rels`: internal for a place in the document
+/// (`#Intro`), external for an address. `None` when the drawing has no link.
+pub(super) fn frame_link(rels: &mut PartRels, float: &Float) -> Option<String> {
+    let link = float.hyperlink.as_deref().filter(|l| !l.is_empty())?;
+    Some(rels.add(rt::HYPERLINK, link, !link.starts_with('#')))
+}
+
+/// How a writer writes the theme colours of a look.
+#[derive(Clone, Copy, Debug)]
+pub enum SchemeWrite<'a> {
+    /// As `a:srgbClr`, with the value each has under this scope.
+    Value(ThemeScope<'a>),
+    /// As `a:schemeClr` with its transforms in order.
+    Named,
+}
+
+/// `m` in DrawingML's transforms: Word's tint and shade as the luminance transforms that draw the same, any other as it is.
+pub fn drawing_transforms(m: ColorMod) -> impl Iterator<Item = ColorMod> {
+    let share = (f64::from(m.val.clamp(0, 255)) / 255.0 * 100_000.0).round() as i32;
+    let lum = |op, val| ColorMod { op, val };
+    let (first, second) = match m.op {
+        ModOp::WordTint => (
+            lum(ModOp::LumMod, share),
+            Some(lum(ModOp::LumOff, 100_000 - share)),
+        ),
+        ModOp::WordShade => (lum(ModOp::LumMod, share), None),
+        _ => (m, None),
+    };
+    std::iter::once(first).chain(second)
+}
+
+/// The name DrawingML spells a theme colour or a transform with, which is how the model writes it.
+fn spelling(name: impl serde::Serialize) -> String {
+    match serde_json::to_value(name) {
+        Ok(serde_json::Value::String(name)) => name,
+        _ => String::new(),
+    }
+}
+
+/// `c` as its DrawingML element, with its opacity `alpha` (thousandths of a percent) where its holder gives one.
+pub fn color(w: &mut W, c: Color, alpha: Option<i64>, scheme: SchemeWrite) {
+    let (tag, val, mods) = match (c, scheme) {
+        (Color::Theme(t), SchemeWrite::Named) => (
+            "a:schemeClr",
+            spelling(t.slot),
+            t.mods.iter().flat_map(drawing_transforms).collect(),
+        ),
+        (Color::Theme(t), SchemeWrite::Value(scope)) => {
+            ("a:srgbClr", t.resolve(scope).hex(), Vec::new())
+        }
+        (Color::Rgb(c), _) => ("a:srgbClr", c.hex(), Vec::new()),
+    };
+    if mods.is_empty() && alpha.is_none() {
+        return w.empty(tag, &[("val", &val)]);
+    }
+    w.open(tag, &[("val", &val)]);
+    for m in mods {
+        let name = format!("a:{}", spelling(m.op));
+        match m.op {
+            ModOp::Comp | ModOp::Gamma | ModOp::Gray | ModOp::Inv | ModOp::InvGamma => {
+                w.empty(&name, &[]);
+            }
+            _ => w.empty(&name, &[("val", &n(m.val.into()))]),
+        }
+    }
+    if let Some(alpha) = alpha {
+        w.empty("a:alpha", &[("val", &n(alpha))]);
+    }
+    w.close(tag);
 }
 
 impl Writer<'_> {
@@ -50,7 +123,7 @@ impl Writer<'_> {
         }
         w.open("pic:pic", &[]);
         w.open("pic:nvPicPr", &[]);
-        nv_props(w, "pic:cNvPr", "0", file, alt, &float.alt, float.hidden);
+        nv_props(w, "pic:cNvPr", "0", file, alt, float, None);
         w.open("pic:cNvPicPr", &[]);
         w.empty(
             "a:picLocks",
@@ -107,11 +180,11 @@ impl Writer<'_> {
             layer.as_deref(),
             svg_rid.as_deref(),
             copy,
+            float.kept_look.as_deref(),
         );
         if crop.iter().any(|c| *c != 0.0) {
             // EasyWriter: negative crops (blank space beside the picture) are written back too.
-            let c =
-                |v: f32| n((ew_geom::finite(v).clamp(-10.0, 1.0) * 100_000.0).round() as i64);
+            let c = |v: f32| n((ew_geom::finite(v).clamp(-10.0, 1.0) * 100_000.0).round() as i64);
             w.empty(
                 "a:srcRect",
                 &[
@@ -148,7 +221,13 @@ impl Writer<'_> {
         }
         w.close("a:prstGeom");
         // EasyWriter engine-gaps-pictures: its outline and effects.
-        super::picture_look::picture_look(w, float.outline.as_ref(), &float.fx);
+        super::picture_look::picture_look(
+            w,
+            float.outline.as_ref(),
+            &float.fx,
+            float.kept_look.as_deref(),
+            self.doc.settings.theme_scope(),
+        );
         w.close("pic:spPr");
         w.close("pic:pic");
     }
@@ -177,20 +256,14 @@ impl Writer<'_> {
         else {
             return;
         };
+        let unbound = shape.unbound();
+        let shape: &Shape = &unbound;
         let kind = shape.geometry.kind();
         let ink = ink_of(shape);
         w.open("wps:wsp", &[]);
         if off.is_some() {
             let name = shape_name(ink, id);
-            nv_props(
-                w,
-                "wps:cNvPr",
-                id,
-                &name,
-                &float.alt.text,
-                &float.alt,
-                float.hidden,
-            );
+            nv_props(w, "wps:cNvPr", id, &name, &float.alt.text, float, None);
         }
         if kind.is_connector() {
             // A connector's glued ends (ECMA-376 §20.1.2.2.8 `cNvCxnSpPr`).
@@ -214,13 +287,54 @@ impl Writer<'_> {
         } else {
             w.empty("wps:cNvSpPr", &[]);
         }
+        let style = float
+            .kept_look
+            .as_deref()
+            .and_then(super::picture_look::kept_style);
+        let themed = style.as_ref().map(|s| {
+            let scheme = SchemeRead::Value(&self.doc.settings.theme_colors);
+            crate::read::story::drawing::style_effects(Some(s), &self.theme_styles, scheme)
+        });
+        let own = ShapeEffects {
+            bevel: None,
+            rotation: None,
+            ..shape.effects.sanitized()
+        };
+        // Word draws the effect a kept style reference names when the shape has no effect list of its own.
+        let bare;
+        let drawn = if themed == Some(own) && !own.is_empty() {
+            bare = Shape {
+                effects: ShapeEffects::default(),
+                ..shape.clone()
+            };
+            &bare
+        } else {
+            shape
+        };
+        let dpi = super::picture_look::kept_local_dpi(float.kept_look.as_deref());
         w.open("wps:spPr", &[]);
         xfrm(w, off.unwrap_or_default(), *sw, *sh, float.spin());
-        look(w, shape, *opacity, [*sw, *sh], &mut |w, fill, opacity| {
-            self.shape_fill(w, fill, opacity, rels)
-        });
+        let scheme = SchemeWrite::Value(self.doc.settings.theme_scope());
+        look(
+            w,
+            drawn,
+            *opacity,
+            [*sw, *sh],
+            &mut |w, fill, opacity| {
+                self.shape_fill(w, fill, opacity, rels, [*sw, *sh], dpi.as_ref())
+            },
+            scheme,
+        );
+        // An own empty list in front of the reference: the theme's effect, turned off.
+        if themed.is_some_and(|t| !t.is_empty()) && own.is_empty() {
+            w.empty("a:effectLst", &[]);
+        }
+        super::picture_look::solid(w, &shape.effects, float.kept_look.as_deref());
         w.close("wps:spPr");
-        if !crate::drawingml::states(shape, *opacity, [*sw, *sh]) {
+        if let Some(s) = &style {
+            w.raw(&s.to_xml());
+        }
+        if !crate::drawingml::states(shape, *opacity, [*sw, *sh], scheme) {
             self.stash_shape(id, shape, *opacity);
         }
         // Its text, within the same bounds layout shows boxes inside boxes with. A box linked
@@ -336,6 +450,7 @@ impl Writer<'_> {
             docpr,
             name,
             alt,
+            link,
         } = info;
         let (cx, cy) = (emu(iw.max(0.0)), emu(ih.max(0.0)));
         if float.wrap == Wrap::Inline {
@@ -450,7 +565,7 @@ impl Writer<'_> {
             Wrap::TopAndBottom => w.empty("wp:wrapTopAndBottom", &[]),
             Wrap::BehindText | Wrap::InFrontOfText => w.empty("wp:wrapNone", &[]),
         }
-        nv_props(w, "wp:docPr", docpr, name, alt, &float.alt, float.hidden);
+        nv_props(w, "wp:docPr", docpr, name, alt, float, link.as_deref());
         if let Some(b) = &float.r#box {
             self.stash.push((docpr.to_string(), b.clone()));
         }
@@ -509,31 +624,48 @@ pub(super) fn ink_of(shape: &Shape) -> Option<InkMark> {
 }
 
 /// A shape's look inside its `spPr`, after `a:xfrm`: its geometry at its own size `sw` × `sh` points, its topmost fill
-/// through `fill` (none on ink or an open outline), its line and its effects. An object `opacity` below 1 multiplies the
-/// alpha of each paint written, `fill`'s included.
+/// through `fill` (none on ink or an open outline), its line and its effects. An object `opacity` below 1, times the
+/// opacity of the layer each paint is on, multiplies the alpha of each paint written, `fill`'s included.
 pub(crate) fn look(
     w: &mut W,
     shape: &Shape,
     opacity: f32,
     [sw, sh]: [f32; 2],
     fill: &mut dyn FnMut(&mut W, Option<&Fill>, f32),
+    scheme: SchemeWrite,
 ) {
     geometry(w, shape, sw, sh);
+    shape_fill(w, shape, opacity, fill);
+    line(w, &shape.stroke, ink_of(shape).is_some(), opacity, scheme);
+    effect_list(w, &shape.effects, scheme);
+}
+
+/// A shape's topmost fill through `fill`, none on ink or an open outline, its alpha multiplied by `opacity` and its layer's.
+pub(crate) fn shape_fill(
+    w: &mut W,
+    shape: &Shape,
+    opacity: f32,
+    fill: &mut dyn FnMut(&mut W, Option<&Fill>, f32),
+) {
     let ink = ink_of(shape).is_some();
     let open = shape.geometry.kind().is_open();
+    let top = top_layer(&shape.fills).filter(|_| !ink && !open);
     fill(
         w,
-        top_paint(&shape.fills).filter(|_| !ink && !open),
-        opacity,
+        top.map(|l| &l.paint),
+        opacity * top.map_or(1.0, |l| l.opacity),
     );
-    line(w, &shape.stroke, ink, opacity);
-    effect_list(w, &shape.effects);
+}
+
+/// A shape's outline as `look` writes it (`a:ln`).
+pub(crate) fn shape_line(w: &mut W, shape: &Shape, scheme: SchemeWrite) {
+    line(w, &shape.stroke, ink_of(shape).is_some(), 1.0, scheme);
 }
 
 /// A shape's outline (`a:ln`): its topmost paint, or `a:noFill`, with its width, cap, dash, join and ends. Ink's ends
 /// are round while it has a paint.
-fn line(w: &mut W, stroke: &Stroke, ink: bool, opacity: f32) {
-    let top = top_paint(&stroke.paints);
+fn line(w: &mut W, stroke: &Stroke, ink: bool, opacity: f32, scheme: SchemeWrite) {
+    let top = top_layer(&stroke.paints);
     let cap = if ink {
         top.map(|_| "rnd")
     } else {
@@ -547,7 +679,7 @@ fn line(w: &mut W, stroke: &Stroke, ink: bool, opacity: f32) {
     ln.extend(cap.map(|cap| ("cap", cap)));
     w.open("a:ln", &ln);
     match top {
-        Some(p) => paint(w, Some(p), opacity),
+        Some(l) => paint(w, Some(&l.paint), opacity * l.opacity, scheme),
         None => w.empty("a:noFill", &[]),
     }
     line_dash(w, &stroke.dash);
@@ -723,12 +855,7 @@ fn path_geom(w: &mut W, size: [f32; 2], paths: &[FreePath], ink: bool, sw: f32, 
         }
         let attrs: Vec<(&str, &str)> = attrs.iter().map(|(k, v)| (*k, v.as_str())).collect();
         w.open("a:path", &attrs);
-        for (i, xy) in p
-            .pts
-            .iter()
-            .take(ew_doc::freeform::MAX_POINTS)
-            .enumerate()
-        {
+        for (i, xy) in p.pts.iter().take(ew_doc::freeform::MAX_POINTS).enumerate() {
             pt(w, if i == 0 { "a:moveTo" } else { "a:lnTo" }, *xy);
         }
         // A tap: a zero-length line, so it shows as a dot.
@@ -791,21 +918,25 @@ fn text_warp(w: &mut W, warp: &ew_doc::wordart::TextWarp) {
     w.close("a:prstTxWarp");
 }
 
-pub fn effect_list(w: &mut W, effects: &ShapeEffects) {
+/// Whether `effect_list` writes a list for `effects`.
+pub(crate) fn has_effect_list(effects: &ShapeEffects) -> bool {
     let fx = effects.sanitized();
-    if fx.shadow.is_none()
-        && fx.glow.is_none()
-        && fx.soft_edge.is_none()
-        && fx.inner_shadow.is_none()
-        && fx.reflection.is_none()
-    {
+    fx.shadow.is_some()
+        || fx.glow.is_some()
+        || fx.soft_edge.is_some()
+        || fx.inner_shadow.is_some()
+        || fx.reflection.is_some()
+}
+
+/// `a:effectLst` of `effects`, or nothing for none ([`has_effect_list`]).
+pub fn effect_list(w: &mut W, effects: &ShapeEffects, scheme: SchemeWrite) {
+    if !has_effect_list(effects) {
         return;
     }
-    let color = |w: &mut W, c: Rgb, transparency: f32| {
-        let alpha = n(((100.0 - transparency.clamp(0.0, 100.0)) * 1000.0).round() as i64);
-        w.open("a:srgbClr", &[("val", &c.hex())]);
-        w.empty("a:alpha", &[("val", &alpha)]);
-        w.close("a:srgbClr");
+    let fx = effects.sanitized();
+    let color = |w: &mut W, c: Color, transparency: f32| {
+        let alpha = ((100.0 - transparency.clamp(0.0, 100.0)) * 1000.0).round() as i64;
+        color(w, c, Some(alpha), scheme);
     };
     w.open("a:effectLst", &[]);
     if let Some(g) = fx.glow {
@@ -911,8 +1042,7 @@ pub(super) fn xfrm_spin_only(w: &mut W, spin: ew_geom::Spin) {
 /// degree, clockwise), none for an unturned object.
 pub(in super::super) fn spin_attrs(spin: ew_geom::Spin) -> Vec<(&'static str, String)> {
     let mut a = Vec::new();
-    let rot =
-        (ew_geom::normalize_degrees(spin.deg) as f64 * 60_000.0).round() as i64 % 21_600_000;
+    let rot = (ew_geom::normalize_degrees(spin.deg) as f64 * 60_000.0).round() as i64 % 21_600_000;
     if rot != 0 {
         a.push(("rot", rot.to_string()));
     }
@@ -926,18 +1056,20 @@ pub(in super::super) fn spin_attrs(spin: ew_geom::Spin) -> Vec<(&'static str, St
 }
 
 /// A drawing's `wp:docPr` (or a group member's `pic:cNvPr`/`wps:cNvPr`, ECMA-376
-/// `CT_NonVisualDrawingProps`) with its alt text `descr`, its title, and the decorative mark as
-/// the `adec:decorative` extension ([MS-ODRAWXML]). A description that is only the title (read
-/// from a file with no description) is not written twice.
+/// `CT_NonVisualDrawingProps`) with its alt text `descr`, its title, its link (`a:hlinkClick`
+/// naming relationship `link`), and the decorative mark as the `adec:decorative` extension
+/// ([MS-ODRAWXML]). A description that is only the title (read from a file with no description)
+/// is not written twice.
 pub(in super::super) fn nv_props(
     w: &mut W,
     tag: &str,
     id: &str,
     name: &str,
     descr: &str,
-    alt: &AltText,
-    hidden: bool,
+    float: &Float,
+    link: Option<&str>,
 ) {
+    let alt = &float.alt;
     let mut attrs = vec![("id", id), ("name", name)];
     if descr != alt.title || descr.is_empty() {
         attrs.push(("descr", descr));
@@ -945,48 +1077,58 @@ pub(in super::super) fn nv_props(
     if !alt.title.is_empty() {
         attrs.push(("title", alt.title.as_str()));
     }
-    if hidden {
+    if float.hidden {
         attrs.push(("hidden", "1"));
     }
-    if !alt.decorative {
+    if link.is_none() && !alt.decorative {
         w.empty(tag, &attrs);
         return;
     }
     w.open(tag, &attrs);
-    w.open("a:extLst", &[]);
-    w.open("a:ext", &[("uri", crate::xml::DECORATIVE_EXT)]);
-    w.empty(
-        "adec:decorative",
-        &[("xmlns:adec", crate::xml::DECORATIVE_NS), ("val", "1")],
-    );
-    w.close("a:ext");
-    w.close("a:extLst");
+    // The schema's order: `hlinkClick`, `hlinkHover`, `extLst`.
+    if let Some(id) = link {
+        w.empty("a:hlinkClick", &[("r:id", id)]);
+    }
+    if alt.decorative {
+        w.open("a:extLst", &[]);
+        w.open("a:ext", &[("uri", crate::xml::DECORATIVE_EXT)]);
+        w.empty(
+            "adec:decorative",
+            &[("xmlns:adec", crate::xml::DECORATIVE_NS), ("val", "1")],
+        );
+        w.close("a:ext");
+        w.close("a:extLst");
+    }
     w.close(tag);
 }
 
 impl Writer<'_> {
     /// EasyWriter engine-gaps-shapes: [`write_fill`] with a picture or texture fill's picture added to the part's
-    /// relationships (`a:blipFill`); a picture the document lacks writes no fill. `opacity` multiplies the paint's alpha.
+    /// relationships (`a:blipFill`), laid in a frame of size `frame` (points), with the local DPI mark `dpi` in the
+    /// picture's blip; a picture the document lacks writes no fill. `opacity` multiplies the paint's alpha.
     pub(super) fn shape_fill(
         &mut self,
         w: &mut W,
         f: Option<&Fill>,
         opacity: f32,
         rels: &mut PartRels,
+        frame: [f32; 2],
+        dpi: Option<&crate::xml::El>,
     ) {
+        let scheme = SchemeWrite::Value(self.doc.settings.theme_scope());
         let Some(Fill::Picture(p)) = f.and_then(Fill::sanitized) else {
-            return paint(w, f, opacity);
+            return paint(w, f, opacity, scheme);
         };
         let Some(file) = self
             .media_files
             .get(&p.media)
             .filter(|_| self.doc.media.contains_key(&p.media))
         else {
-            return write_fill(w, None);
+            return write_fill(w, None, scheme);
         };
         let rid = rels.add(rt::IMAGE, &format!("media/{file}"), false);
         self.used_media.insert(p.media.clone());
-        blip_fill(w, &rid, &p, opacity);
+        blip_fill(w, &rid, &p, opacity, frame, dpi);
     }
 
     /// Keeps `shape`, at `opacity`, in the stash under drawing id `id`, each picture it names by the part it is written
@@ -1007,8 +1149,18 @@ impl Writer<'_> {
     }
 }
 
-/// A picture or texture fill (`a:blipFill`) of the picture relationship `rid`, its alpha multiplied by `opacity`.
-pub(crate) fn blip_fill(w: &mut W, rid: &str, p: &PictureFill, opacity: f32) {
+/// A picture or texture fill (`a:blipFill`) of the picture relationship `rid`, its alpha multiplied by `opacity`, laid in
+/// a frame of size `frame` (points): the part of the picture kept (`a:srcRect`) and where it sits in the frame
+/// (`a:fillRect`), or a tile at its scale; `dpi`, the local DPI mark the file gave the fill's blip, goes last in that
+/// blip.
+pub(crate) fn blip_fill(
+    w: &mut W,
+    rid: &str,
+    p: &PictureFill,
+    opacity: f32,
+    frame: [f32; 2],
+    dpi: Option<&crate::xml::El>,
+) {
     let attrs: &[(&str, &str)] = if p.rot_with_shape {
         &[("dpi", "0"), ("rotWithShape", "1")]
     } else {
@@ -1016,35 +1168,58 @@ pub(crate) fn blip_fill(w: &mut W, rid: &str, p: &PictureFill, opacity: f32) {
     };
     w.open("a:blipFill", attrs);
     let transparency = faded(p.transparency, opacity);
-    if transparency > 0.0 {
+    if transparency > 0.0 || dpi.is_some() {
         w.open("a:blip", &[("r:embed", rid)]);
-        w.empty(
-            "a:alphaModFix",
-            &[("amt", &n(((100.0 - transparency) * 1000.0).round() as i64))],
-        );
+        if transparency > 0.0 {
+            w.empty(
+                "a:alphaModFix",
+                &[("amt", &n(((100.0 - transparency) * 1000.0).round() as i64))],
+            );
+        }
+        if let Some(d) = dpi {
+            w.open("a:extLst", &[]);
+            w.raw(&d.to_xml());
+            w.close("a:extLst");
+        }
         w.close("a:blip");
     } else {
         w.empty("a:blip", &[("r:embed", rid)]);
     }
-    w.empty("a:srcRect", &[]);
+    let (src, fill) = p.blip_rects(frame);
+    inset_rect(w, "a:srcRect", src);
     if p.tile {
+        let scale = n((p.scale * 100_000.0).round() as i64);
         w.empty(
             "a:tile",
             &[
                 ("tx", "0"),
                 ("ty", "0"),
-                ("sx", "100000"),
-                ("sy", "100000"),
+                ("sx", &scale),
+                ("sy", &scale),
                 ("flip", "none"),
                 ("algn", "tl"),
             ],
         );
     } else {
         w.open("a:stretch", &[]);
-        w.empty("a:fillRect", &[]);
+        inset_rect(w, "a:fillRect", fill);
         w.close("a:stretch");
     }
     w.close("a:blipFill");
+}
+
+/// An `a:srcRect` or `a:fillRect` element `tag` of insets `r` (left, top, right, bottom, percent), each in thousandths of
+/// a percent (ECMA-376 Part 1, `ST_Percentage`) and left out where it rounds to 0.
+pub fn inset_rect(w: &mut W, tag: &str, r: [f32; 4]) {
+    let attrs: Vec<(&str, String)> = ["l", "t", "r", "b"]
+        .into_iter()
+        .zip(r)
+        .map(|(k, v)| (k, (v * 1000.0).round() as i64))
+        .filter(|(_, v)| *v != 0)
+        .map(|(k, v)| (k, n(v)))
+        .collect();
+    let attrs: Vec<(&str, &str)> = attrs.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    w.empty(tag, &attrs);
 }
 
 /// A transparency in percent with an object `opacity` (0 to 1) laid over it.
@@ -1058,22 +1233,18 @@ fn faded(transparency: f32, opacity: f32) -> f32 {
 /// A shape's fill: `a:solidFill` (with `a:alpha` when transparent), `a:gradFill` with everything
 /// read from the file, `a:pattFill`, or `a:noFill` (also for a picture fill, which needs the part's relationships:
 /// [`Writer::shape_fill`]).
-pub fn write_fill(w: &mut W, f: Option<&Fill>) {
-    paint(w, f, 1.0);
+pub fn write_fill(w: &mut W, f: Option<&Fill>, scheme: SchemeWrite) {
+    paint(w, f, 1.0, scheme);
 }
 
 /// [`write_fill`] with each colour's alpha multiplied by `opacity`.
-pub(crate) fn paint(w: &mut W, f: Option<&Fill>, opacity: f32) {
-    let pct = |v: f32| n((v * 1000.0).round() as i64);
-    let color = |w: &mut W, c: Rgb, transparency: f32| {
+pub fn paint(w: &mut W, f: Option<&Fill>, opacity: f32, scheme: SchemeWrite) {
+    let thousandths = |v: f32| (v * 1000.0).round() as i64;
+    let pct = |v: f32| n(thousandths(v));
+    let color = |w: &mut W, c: Color, transparency: f32| {
         let transparency = faded(transparency, opacity);
-        if transparency > 0.0 {
-            w.open("a:srgbClr", &[("val", &c.hex())]);
-            w.empty("a:alpha", &[("val", &pct(100.0 - transparency))]);
-            w.close("a:srgbClr");
-        } else {
-            w.empty("a:srgbClr", &[("val", &c.hex())]);
-        }
+        let alpha = (transparency > 0.0).then(|| thousandths(100.0 - transparency));
+        color(w, c, alpha, scheme);
     };
     let rect = |r: [f32; 4]| {
         [
@@ -1123,30 +1294,36 @@ pub(crate) fn paint(w: &mut W, f: Option<&Fill>, opacity: f32) {
                 w.close("a:gs");
             }
             w.close("a:gsLst");
+            let linear = |w: &mut W, angle: f32, scaled: bool| {
+                let ang = n((angle * 60_000.0).round() as i64);
+                let attrs: &[(&str, &str)] = if scaled {
+                    &[("ang", &ang), ("scaled", "1")]
+                } else {
+                    &[("ang", &ang)]
+                };
+                w.empty("a:lin", attrs)
+            };
+            let path = |w: &mut W, shape: PathShape, focus: [f32; 4]| {
+                let path = match shape {
+                    PathShape::Circle => "circle",
+                    PathShape::Rect => "rect",
+                    PathShape::Shape => "shape",
+                };
+                w.open("a:path", &[("path", path)]);
+                let r = rect(focus);
+                w.empty(
+                    "a:fillToRect",
+                    &r.iter().map(|(k, v)| (*k, v.as_str())).collect::<Vec<_>>(),
+                );
+                w.close("a:path");
+            };
+            // DrawingML has only `a:lin` and `a:path` (ECMA-376 Part 1, `a:gradFill`): an angular or a diamond gradient
+            // is written as the nearer of the two.
             match g.kind {
-                GradientKind::Linear { angle, scaled } => {
-                    let ang = n((angle * 60_000.0).round() as i64);
-                    let attrs: &[(&str, &str)] = if scaled {
-                        &[("ang", &ang), ("scaled", "1")]
-                    } else {
-                        &[("ang", &ang)]
-                    };
-                    w.empty("a:lin", attrs)
-                }
-                GradientKind::Path { shape, focus } => {
-                    let path = match shape {
-                        PathShape::Circle => "circle",
-                        PathShape::Rect => "rect",
-                        PathShape::Shape => "shape",
-                    };
-                    w.open("a:path", &[("path", path)]);
-                    let r = rect(focus);
-                    w.empty(
-                        "a:fillToRect",
-                        &r.iter().map(|(k, v)| (*k, v.as_str())).collect::<Vec<_>>(),
-                    );
-                    w.close("a:path");
-                }
+                GradientKind::Linear { angle, scaled } => linear(w, angle, scaled),
+                GradientKind::Angular { angle, .. } => linear(w, angle, false),
+                GradientKind::Path { shape, focus } => path(w, shape, focus),
+                GradientKind::Diamond { focus } => path(w, PathShape::Rect, focus),
             }
             if let Some(t) = g.tile {
                 let r = rect(t);

@@ -1,13 +1,16 @@
-// File > Info > Protect Document (the panel backstage's Info page draws, _gaps-tracking.md G10) and the bar under the ribbon
+// File > Info > Protect Document (the menu backstage's Info page draws on its card, _gaps-tracking.md G10) and the bar under the ribbon
 // while the document is marked as final or open read-only, with Edit Anyway.
+import { Check } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { confirmDialog } from '../../../app/actions.js';
+import { Tip } from '../../../app/components/Tip.jsx';
 import { both } from '../../../tooling/engine-provider.mjs';
 import { REASONS } from '../../../tooling/reasons.mjs';
 import { useWordCtx } from '../../../tooling/registry.js';
 import { enforced, finalOf, protectionOf, sessionOf, setFinal, setSession, setWriteProtection, writeProtected } from './act.js';
 
-/** The Protect Document status line under its button on the Info page; on a canvas draft from file.info (stage2.md G32). */
+/** The Protect Document card's status line on the Info page; on a canvas draft from file.info (stage2.md G32). */
 export function protectDesc(ctx) {
   if (ctx.engine) {
     const info = ctx.read('file.info', {});
@@ -35,66 +38,39 @@ export function markFinal(ed) {
   return confirmFinal(() => setFinal(ed, true));
 }
 
-const ITEMS = [
-  { id: 'readOnly', label: 'Always Open Read-Only', desc: 'Ask readers to open this document read-only.' },
-  { id: 'encrypt', label: 'Encrypt with Password', reason: REASONS.encrypt },
-  { id: 'restrict', label: 'Restrict Editing', desc: 'Control what types of changes others can make.' },
-  { id: 'signature', label: 'Add a Digital Signature', reason: REASONS.signature },
-  { id: 'final', label: 'Mark as Final', desc: 'Let readers know the document is final.' },
-];
+const NOT_KEPT = 'Canvas drafts do not keep this setting yet.';
 
-/** Mark as Final on a canvas draft after the user confirms (file.markAsFinal). */
-function markFinalCanvas(ctx) {
-  return confirmFinal(() => ctx.engine.exec('file.markAsFinal', { value: true }));
-}
-
-/** The menu on a canvas draft: Restrict Editing and Mark as Final; Always Open Read-Only is not kept in the engine's document. */
-function CanvasProtectPanel({ ctx, close }) {
-  const run = { restrict: () => ctx.pane('restrictEditing', true), final: () => markFinalCanvas(ctx) };
-  const why = { readOnly: 'Canvas drafts do not keep this setting yet.' };
+/** The Protect button of File > Info's Protect Document card with its menu ({ctx, close, go}), on a canvas draft too. Encrypt with
+ * Password opens Save a Copy with its box ticked, since the draft itself has no password; Restrict Editing's pane is beside the page,
+ * so it closes File. */
+export const ProtectDocumentPanel = both(function ProtectDocumentPanel({ ctx, close, go }) {
+  const { engine, ed } = ctx;
+  if (!engine && !ed) return null;
+  const readOnly = !engine && writeProtected(ed);
+  const items = [
+    { id: 'readOnly', label: 'Always Open Read-Only', checked: readOnly, reason: engine && NOT_KEPT, run: () => setWriteProtection(ed, !readOnly) },
+    { id: 'encrypt', label: 'Encrypt with Password...', reason: !engine && REASONS.engine, run: () => go('file.saveAs', { encrypt: true }) },
+    { id: 'restrict', label: 'Restrict Editing', run: () => { close(); ctx.pane('restrictEditing', true); } },
+    { id: 'signature', label: 'Add a Digital Signature', reason: REASONS.signature },
+    { id: 'final', label: 'Mark as Final', run: () => (engine ? confirmFinal(() => engine.exec('file.markAsFinal', { value: true })) : markFinal(ed)) },
+  ];
   return (
-    <div role="menu" className="flex w-80 flex-col text-xs" data-feature="file.info.protectDocument.menu" data-canvas="">
-      {ITEMS.map((it) => {
-        const reason = it.reason ?? why[it.id];
-        return (
-          <button key={it.id} type="button" role="menuitem" disabled={!!reason} title={reason} data-protect-item={it.id}
-            className="flex flex-col items-start gap-0.5 rounded-sm px-2 py-1.5 text-left hover:bg-accent disabled:opacity-50"
-            onClick={() => { close?.(); run[it.id]?.(); }}>
-            <span className="font-medium">{it.label}</span>
-            <span className="text-muted-foreground">{reason ?? it.desc}</span>
-          </button>
-        );
-      })}
-    </div>
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild><Button variant="outline" size="xs">Protect</Button></DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-64" data-feature="file.info.protectDocument.menu" data-canvas={engine ? '' : undefined}>
+        {items.map(({ id, label, checked, reason, run }) => {
+          const item = (
+            <DropdownMenuItem key={id} data-protect-item={id} disabled={!!reason} onSelect={run}>
+              <span className="flex-1">{label}</span>{checked && <Check />}
+            </DropdownMenuItem>
+          );
+          // A disabled item takes no pointer, so its reason sits on a wrapper, as the ribbon's menus do.
+          return reason ? <Tip key={id} title={reason} side="right" wrap="w-full">{item}</Tip> : item;
+        })}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
-}
-
-/** The Protect Document menu ({ctx, close}), on a canvas draft too. */
-export const ProtectDocumentPanel = both(ProtectPanel);
-
-function ProtectPanel({ ctx, close }) {
-  if (ctx?.engine) return <CanvasProtectPanel ctx={ctx} close={close} />;
-  const ed = ctx.ed;
-  if (!ed) return null;
-  const run = {
-    readOnly: () => setWriteProtection(ed, !writeProtected(ed)),
-    restrict: () => ctx.pane('restrictEditing', true),
-    final: () => markFinal(ed),
-  };
-  return (
-    <div role="menu" className="flex w-80 flex-col text-xs" data-feature="file.info.protectDocument.menu">
-      {ITEMS.map((it) => (
-        <button key={it.id} type="button" role={it.id === 'readOnly' ? 'menuitemcheckbox' : 'menuitem'} disabled={!!it.reason}
-          aria-checked={it.id === 'readOnly' ? writeProtected(ed) : undefined} title={it.reason} data-protect-item={it.id}
-          className="flex flex-col items-start gap-0.5 rounded-sm px-2 py-1.5 text-left hover:bg-accent disabled:opacity-50"
-          onClick={() => { close?.(); run[it.id]?.(); }}>
-          <span className="font-medium">{it.id === 'readOnly' && writeProtected(ed) ? '✓ ' : ''}{it.label}</span>
-          <span className="text-muted-foreground">{it.reason ?? it.desc}</span>
-        </button>
-      ))}
-    </div>
-  );
-}
+});
 
 /** The bar on a canvas draft while it is marked as final: Edit Anyway removes the mark (file.markAsFinal). */
 function CanvasFinalBar({ ctx }) {

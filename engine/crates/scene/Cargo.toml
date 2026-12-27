@@ -16,6 +16,7 @@ ew-metafile = { workspace = true }
 ew-shape = { workspace = true }
 kurbo = { workspace = true }
 vello_cpu = { workspace = true }
+base64 = { workspace = true }
 image = { workspace = true }
 log = { workspace = true }
 

@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { initSync, Engine } from '../src/engine/wasm/ew.js';
+import { convert, engineForm, initSync, Engine } from '../src/engine/wasm/ew.js';
 import { addBundledFonts } from '../src/engine/fonts/bundled.mjs';
 
 initSync({ module: fs.readFileSync(new URL('../src/engine/wasm/ew_bg.wasm', import.meta.url)) });
@@ -71,6 +71,48 @@ test('composes, paints, hit-tests and places the caret on a blank page', () => {
   e.free();
 });
 
+test('a cancelled composition leaves the selection it replaced and the Redo step, and a command that changes nothing leaves it open', () => {
+  const e = new Engine();
+  const all = () => e.text(JSON.stringify(START), JSON.stringify(J(e.exec('caret.docEnd', '{}')) && J(e.selection()).head));
+  e.insertText('one two');
+  assert.ok(J(e.exec('select.all', '{}')).ok);
+  assert.ok(J(e.exec('format.bold', '{}')).changed);
+  assert.ok(J(e.undo()).changed);
+  const was = J(e.selection());
+  assert.notDeepEqual(was.anchor, was.head);
+  e.compose('n', 1, 1);
+  e.compose('ni', 2, 2);
+  // Asking for a state changes nothing, so the next text still replaces the composition.
+  assert.equal(J(e.exec('tools.wordCount', '{}')).changed, false);
+  const c = J(e.compose('你', 1, 1));
+  assert.equal(e.text(JSON.stringify(c.anchor), JSON.stringify(c.head)), '你');
+  e.compose('', 0, 0);
+  assert.deepEqual(J(e.selection()), was, 'the replaced text is selected again');
+  assert.ok(J(e.redo()).changed, 'the undone step is still there to redo');
+  assert.equal(all(), 'one two');
+  // With none open, an empty text takes nothing away.
+  J(e.exec('select.all', '{}'));
+  e.compose('', 0, 0);
+  assert.equal(all(), 'one two');
+  e.free();
+});
+
+test('a new document and a text file read in are on Letter paper in inches with dates month first, and the overlay shades the fields', () => {
+  const e = new Engine();
+  const letter = () => { const { pages: [p] } = J(e.pages()); return [p.w, p.h]; };
+  assert.deepEqual(letter(), [612, 792]);
+  assert.ok(J(e.exec('insert.dateTime', '{}')).ok);
+  const date = e.text(JSON.stringify(START), JSON.stringify(J(e.selection()).head));
+  // The engine's clock is UTC's or this machine's: the day may be either.
+  const now = new Date();
+  assert.ok([now.toLocaleDateString('en-US'), now.toLocaleDateString('en-US', { timeZone: 'UTC' })].includes(date), date);
+  const { units, fieldShading } = J(e.exec('file.options', JSON.stringify({ typingReplacesSelection: true }))).value;
+  assert.deepEqual([units, fieldShading], ['inches', 'never']);
+  e.open(new TextEncoder().encode('Hello'), 'txt');
+  assert.deepEqual(letter(), [612, 792]);
+  e.free();
+});
+
 test('a change that moves no line still sends a layout event, and commit leaves the caret at the composition end', () => {
   const e = new Engine();
   e.insertText('Hello');
@@ -85,5 +127,27 @@ test('a change that moves no line still sends a layout event, and commit leaves 
   e.commit();
   const sel = J(e.selection());
   assert.deepEqual([sel.anchor, sel.head], [c.head, c.head]);
+  e.free();
+});
+
+test('a date field with no format of its own shows month first however its document is opened', () => {
+  const e = new Engine();
+  assert.ok(J(e.exec('insert.field', JSON.stringify({ instr: 'DATE' }))).ok);
+  const model = e.save('engine');
+  const docx = e.save('docx');
+  const shown = (d) => new TextDecoder().decode(d.save('txt')).trim();
+  // The engine's clock is UTC's or this machine's: the day may be either.
+  const now = new Date();
+  const today = [now.toLocaleDateString('en-US'), now.toLocaleDateString('en-US', { timeZone: 'UTC' })];
+  const opens = {
+    'a stored draft': (d) => d.open(model, 'engine'),
+    'a stored draft in steps': (d) => { d.openBegin(model); while (!d.openStep(5)); d.openEnd(); },
+    'a .docx': (d) => d.open(docx, 'docx'),
+    'a .docx through the helper': (d) => d.open(engineForm(docx, 'docx'), 'engine'),
+    'a stored draft converted': (d) => d.open(convert(model, 'docx'), 'docx'),
+    'a restored version': (d) => assert.ok(J(d.exec('file.restoreVersion', JSON.stringify({ data: Buffer.from(model).toString('base64'), kind: 'engine' }))).ok),
+  };
+  const wrong = Object.entries(opens).map(([how, open]) => { const d = new Engine(); open(d); const t = shown(d); d.free(); return [how, t]; }).filter(([, t]) => !today.includes(t));
+  assert.deepEqual(wrong, []);
   e.free();
 });

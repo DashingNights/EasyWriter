@@ -39,6 +39,7 @@ mod io_ext;
 pub mod keymap;
 pub(crate) mod locale;
 pub mod math_gallery;
+pub mod picture_adjust;
 pub(crate) mod prefs;
 pub mod print;
 // Local recovery copies are the desktop host's; EasyWriter keeps its own drafts (viewport-design.md section 9.2).
@@ -68,7 +69,7 @@ pub use ribbon::RibbonLayout;
 pub use session::{
     CellRange, ColumnBlock, DocInfo, DocState, EditSnapshot, FindDirection, FindFormat, FindState,
     FormSteps, HistoryWriter, MathEdit, Multi, NO_ROOM, Prefs, Selection, Session, StylesPaneDock,
-    Tracking, UNDO_LIST_MAX, ViewState, WindowView, blank_document, next_math_session,
+    TableKeys, Tracking, UNDO_LIST_MAX, ViewState, WindowView, blank_document, next_math_session,
     set_system_locale,
 };
 /// The outcome a command reports for IME receipt classification.

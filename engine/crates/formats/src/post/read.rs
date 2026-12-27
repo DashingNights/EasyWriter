@@ -580,7 +580,7 @@ impl Reader<'_> {
                         .and_then(Value::as_str)
                         .filter(|f| post::FONTS.contains(f))
                     {
-                        props.font = Some(font.to_string());
+                        props.font = Some(font.to_string().into());
                     }
                 }
                 _ => {}

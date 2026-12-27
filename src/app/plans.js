@@ -3,15 +3,14 @@ import { toast } from 'sonner';
 import { chartRefs } from '../doc-utils.mjs';
 import { addWorkDays, fromDay, nextWorkday, toDay, todayStr } from '../plan/dates.mjs';
 import { enabled } from '../integrations/index.mjs';
-import { PLAN_COMMANDS, PLAN_GATES } from '../plan/plan-commands.mjs';
-import { describe, doneColumnOf, estimateDays, parseOptions, parsePlan, pruneDrafts, statusOf, syncCompleted, unmapTag } from '../plan/plan-model.mjs';
+import { PLAN_COMMANDS, PLAN_GATES, planNamed } from '../plan/plan-commands.mjs';
+import { copyOfPlan, describe, doneColumnOf, estimateDays, parseOptions, parsePlan, pruneDrafts, relinkFile, statusOf, syncCompleted, unmapTag } from '../plan/plan-model.mjs';
 import { autoScheduled } from '../plan/schedule.mjs';
-import { isThreadKey } from '../thread-url.mjs';
 import { parseChart, planSource, tabOf } from '../plan-chart.js';
-import { afterNodeSel, confirmDialog, saveSettings, threadLabel } from './actions.js';
+import { afterNodeSel, confirmDialog, fileItem, placeDraft, saveSettings, setDraftTag, threadLabel } from './actions.js';
 import { boxList, insertBox, openCanvasSession } from './flows.js';
 import { ChartView } from './components/plan/ChartView.jsx';
-import { tagList } from './drafts-meta.js';
+import { projectItems, tagList } from './drafts-meta.js';
 import { can, GATES } from './gates.mjs';
 import { keyLabel } from './keybinds.js';
 import { getState, setState, subscribe as onStore } from './store.js';
@@ -44,8 +43,15 @@ let version = 0; // what usePlans() re-renders on
 const openDialog = (type, props = {}) => new Promise((resolve) => setState({ dialog: { type, props, resolve } }));
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
+// state.plans, the plan files' entries in the sidebar's list (drafts-meta.js projectItems): replaced only when one changed.
+function syncItems() {
+  const items = planList().map((p) => ({ id: p.id, title: p.title, threadUrl: p.threadUrl, updated: p.updated ?? null, format: 'plan' }));
+  if (JSON.stringify(items) !== JSON.stringify(state.plans)) setState({ plans: items });
+}
+
 function notify(planId) {
   version++;
+  syncItems();
   revs.set(planId, (revs.get(planId) ?? 0) + 1);
   for (const fn of listeners) fn({ type: 'plan.changed', planId, rev: revs.get(planId) });
 }
@@ -55,17 +61,23 @@ export const subscribe = (fn) => (listeners.add(fn), () => listeners.delete(fn))
 /** Re-renders the calling component on every plan change. */
 export const usePlans = () => useSyncExternalStore(subscribe, () => version);
 
+/** A plan's name in lists and dialogs. */
+export const planLabel = (plan) => plan.title || 'Untitled plan';
 export const planById = (id) => plans.get(id) ?? null;
 export const planList = () => [...plans.values()];
-/** The thread's plan (the newest when a hand copy made two). */
-export const planFor = (threadUrl) => planList().filter((p) => p.threadUrl === threadUrl).sort((a, b) => (b.updated ?? 0) - (a.updated ?? 0))[0] ?? null;
+const plansOf = (threadUrl) => planList().filter((p) => p.threadUrl === threadUrl);
+const lastShown = new Map(); // project → the plan of it shown last, this session
+/** The plan the Plans tab opens for a project: the one shown last, else the newest; null without one. */
+const planFor = (threadUrl) => plansOf(threadUrl).sort((a, b) => (b.id === lastShown.get(threadUrl)) - (a.id === lastShown.get(threadUrl)) || (b.updated ?? 0) - (a.updated ?? 0))[0] ?? null;
 
-/** What the selectors and reducers read (§3.3): the plan, the global tags, the thread's drafts, their tags, today, and
- * `push`: whether the forum integration is on (cards() ignores unpushedOnly while it is off). */
+/** What the selectors and reducers read (§3.3): the plan, the global tags, `drafts`: the files of its project (drafts and plans,
+ * itself too; a plan in no project has only itself), their tags, today, and `push`: whether the forum integration is on (cards()
+ * ignores unpushedOnly while it is off). */
 export function planContext(id, plan = plans.get(id)) {
   if (!plan) return null;
   const s = state.settings;
-  return { plan, tags: tagList(s), drafts: state.drafts.filter((d) => d.threadUrl === plan.threadUrl), draftTags: s.draftTags ?? {}, today: todayStr(), push: enabled(s, 'forum') };
+  const drafts = projectItems(state).filter((d) => d.id === plan.id || (plan.threadUrl && d.threadUrl === plan.threadUrl));
+  return { plan, tags: tagList(s), drafts, draftTags: s.draftTags ?? {}, today: todayStr(), push: enabled(s, 'forum') };
 }
 
 // The plan charts in drafts (src/plan-chart.js) read the plans through planSource: live charts redraw after any plan,
@@ -73,10 +85,10 @@ export function planContext(id, plan = plans.get(id)) {
 Object.assign(planSource, {
   context: (id) => planContext(id),
   subscribe(fn) {
-    let seen = [state.settings, state.drafts];
+    let seen = [state.settings, state.drafts, state.plans];
     const offStore = onStore(() => {
-      if (state.settings === seen[0] && state.drafts === seen[1]) return;
-      seen = [state.settings, state.drafts];
+      if (state.settings === seen[0] && state.drafts === seen[1] && state.plans === seen[2]) return;
+      seen = [state.settings, state.drafts, state.plans];
       fn();
     });
     const offPlans = subscribe(() => fn());
@@ -90,7 +102,7 @@ Object.assign(planSource, {
   pushShown: () => enabled(state.settings, 'forum'),
 });
 
-/** Tickets of the plan that are not in its done column (the sidebar's thread row count). */
+/** Tickets of the plan that are not in its done column (the count on its sidebar row). */
 export function openCount(id) {
   const ctx = planContext(id);
   if (!ctx) return 0;
@@ -110,7 +122,11 @@ function persist(id) {
   if (!plan) return writes;
   pending++;
   writes = writes.then(() => api.plans.save({ ...plan, created: created.get(id) ?? plan.created })).then(
-    (r) => created.set(id, r.created),
+    (r) => {
+      created.set(id, r.created);
+      if (plans.has(id)) plans.set(id, { ...plans.get(id), updated: r.updated }); // the newest plan of a project (planFor)
+      syncItems();
+    },
     (e) => toast.error(`Could not save the plan: ${e.message || e}`), // the next change writes it again
   ).finally(() => pending--);
   return writes;
@@ -139,8 +155,8 @@ export function flushPlans() {
   return writes;
 }
 
-/** Startup: every plan file, parsed and with links to deleted drafts dropped (saved back once); then the store follows
- * settings and drafts: a deleted global tag unmaps its column, done stamps follow the draft tags. */
+/** Startup: every plan file, parsed and with links to deleted files dropped (saved back once); then the store follows
+ * settings, drafts and plans: a deleted global tag unmaps its column, done stamps follow the files' tags. */
 export async function initPlans() {
   let list = [];
   try {
@@ -150,25 +166,30 @@ export async function initPlans() {
   }
   for (const json of list) {
     const raw = parsePlan(json, { tags: tagList(state.settings) });
-    if (raw.id !== json.id || !raw.threadUrl) continue;
-    const plan = pruneDrafts(planContext(raw.id, raw)).plan;
-    plans.set(plan.id, plan);
-    created.set(plan.id, json.created);
-    if (plan !== raw) schedule(plan.id);
+    if (raw.id !== json.id) continue;
+    plans.set(raw.id, raw);
+    created.set(raw.id, json.created);
+  }
+  syncItems();
+  for (const [id, raw] of plans) { // once every plan is listed: a ticket may link another plan
+    const { plan } = pruneDrafts(planContext(id));
+    if (plan === raw) continue;
+    plans.set(id, plan);
+    schedule(id);
   }
   version++;
-  let seen = { settings: state.settings, drafts: state.drafts };
+  let seen = { settings: state.settings, drafts: state.drafts, plans: state.plans };
   onStore(() => {
-    const { settings, drafts } = state;
-    if (settings === seen.settings && drafts === seen.drafts) return;
+    const { settings, drafts, plans: items } = state;
+    if (settings === seen.settings && drafts === seen.drafts && items === seen.plans) return;
     // Tags deleted in Settings; not while a command's own settings write is out (another, older answer may lack its new tag).
     const removed = settingsPending ? [] : tagList(seen.settings).filter((t) => !tagList(settings).some((x) => x.id === t.id)).map((t) => t.id);
-    const draftsChanged = drafts !== seen.drafts;
-    seen = { settings, drafts };
+    const filesChanged = drafts !== seen.drafts || items !== seen.plans;
+    seen = { settings, drafts, plans: items };
     for (const [id, plan] of plans) {
       let ctx = planContext(id);
       for (const tagId of removed) ctx = { ...ctx, plan: unmapTag(ctx, tagId).plan };
-      if (draftsChanged) ctx = { ...ctx, plan: pruneDrafts(ctx).plan };
+      if (filesChanged) ctx = { ...ctx, plan: pruneDrafts(ctx).plan };
       const next = syncCompleted(ctx).plan;
       if (next === plan) continue;
       plans.set(id, next);
@@ -231,9 +252,10 @@ function run(id, args) {
   const cmd = COMMANDS.get(id);
   if (!cmd?.plan && !cmd?.read) return failure('unknown_command', `Unknown plan command ${id}`);
   const all = id === 'plan.create' || id === 'plan.list';
+  const named = all ? null : planNamed(planList(), args);
+  if (named?.error) return refused(named.error);
   const ctx = all ? { plans: planList(), tags: tagList(state.settings), drafts: state.drafts, draftTags: state.settings.draftTags ?? {} }
-    : planContext(args.planId ?? planFor(args.threadUrl)?.id);
-  if (!ctx) return failure('not_found', 'No such plan');
+    : planContext(named.plan.id);
   const failed = cmd.needs.map((g) => [g, PLAN_GATES[g] ?? GATES[g]]).filter(([g, gate]) => !(PLAN_GATES[g] ? gate.test(ctx.plan) : can(g, state)))
     .map(([gate, { message, fix }]) => ({ gate, message, fix }));
   if (failed.length) return failure('precondition_failed', failed[0].message, { failed });
@@ -296,7 +318,7 @@ function step(id, from, to) {
     saveSettingsFirst({ draftTags });
     ctx = { ...ctx, draftTags };
   }
-  plans.set(id, syncCompleted(ctx).plan);
+  plans.set(id, syncCompleted({ ...ctx, plan: pruneDrafts(ctx).plan }).plan); // a file linked then may be gone since
   notify(id);
   schedule(id);
   return true;
@@ -309,35 +331,61 @@ export const canRedoPlan = (id) => !!stacks.get(id)?.future.length;
 
 // --- workspace ---
 
-/** Shows the plan workspace: the plan `planId` (an id, or a project key or thread URL), else the plan of the selected thread, else of the
- * open draft's thread (created after a confirm), else the plan picker. At startup a missing plan opens nothing. `tab`
- * defaults to the last one shown (`settings.planTab`). `opts` as for openWorkspace. */
+/** Shows the plan workspace: the plan `planId`, else (the Plans tab) the selected project's plan shown last or its newest, else
+ * the same of the open draft's project (one is created after a confirm), else the plan picker. A plan already shown in `tab`
+ * keeps its filters. At startup a missing plan opens nothing. `tab` defaults to the last one shown (`settings.planTab`). `opts`
+ * as for openWorkspace. */
 export async function openPlan(planId = null, tab = state.settings.planTab ?? 'board', opts = {}) {
   const ref = typeof planId === 'string' ? planId : null; // not a click event
-  const url = isThreadKey(ref) ? ref : null; // a project key (the sidebar's Plan board) or an older topic URL
-  let plan = ref && !url ? plans.get(ref) : null;
-  if (ref && !url && !plan) {
+  let plan = ref ? plans.get(ref) : null;
+  if (ref && !plan) {
     if (!opts.startup) toast.error('That plan no longer exists.');
     return false;
   }
   if (!plan) {
     if (opts.startup) return false;
-    const thread = url ?? state.settings.selectedThread ?? state.draft?.threadUrl;
-    plan = thread ? planFor(thread) ?? (await createPlan(thread)) : plans.get(await openDialog('planPick'));
+    const thread = state.settings.selectedThread ?? state.draft?.threadUrl;
+    plan = thread ? planFor(thread) ?? (await offerPlan(thread)) : plans.get(await openDialog('planPick'));
     if (!plan) return false;
   }
+  lastShown.set(plan.threadUrl, plan.id);
+  if (state.view.type === 'plan' && state.view.planId === plan.id && state.view.tab === tab) return true;
   setState({ planUi: EMPTY_UI });
   const shown = await openWorkspace({ type: 'plan', planId: plan.id, tab }, opts);
   if (shown && opts.remember !== false && tab !== state.settings.planTab) await saveSettings({ planTab: tab });
   return shown;
 }
 
-async function createPlan(threadUrl) {
+/** A new plan file titled `title` in project `threadUrl` (null: none), on disk at once and in the list as a new draft is: with
+ * the tag for new drafts, in `folderId` or at the top. → the plan, or null. */
+export async function createPlan({ threadUrl = null, title, folderId = null }) {
+  const r = dispatch('plan.create', { threadUrl, title: title.slice(0, 120) });
+  if (!r.ok) return null;
+  await fileItem(r.result.planId, { folderId });
+  return plans.get(r.result.planId);
+}
+
+// The first plan of a project, named after it, after a confirm (the Plans tab, Insert plan chart).
+async function offerPlan(threadUrl) {
   const t = state.settings.threads.find((x) => x.url === threadUrl);
   const label = t ? threadLabel(t) : threadUrl;
-  if (!(await confirmDialog({ title: `Create a plan board for "${label}"?`, confirmText: 'Create' }))) return null;
-  const r = dispatch('plan.create', { threadUrl, title: label.slice(0, 120) });
-  return r.ok ? plans.get(r.result.planId) : null;
+  if (!(await confirmDialog({ title: `Create a plan for "${label}"?`, confirmText: 'Create' }))) return null;
+  return createPlan({ threadUrl, title: label });
+}
+
+// A whole plan record as a new plan of the store, its links to files outside its project dropped, on disk at once.
+function addPlan(plan) {
+  plans.set(plan.id, plan);
+  notify(plan.id);
+  plans.set(plan.id, syncCompleted(planContext(plan.id, pruneDrafts(planContext(plan.id)).plan)).plan);
+  persist(plan.id);
+}
+
+/** A copy of the plan `id` with new ids for it and its tickets (actions.js duplicateDraft), `patch` over it. → its id. */
+export function duplicatePlan(id, patch) {
+  const plan = copyOfPlan(plans.get(id), patch);
+  addPlan(plan);
+  return plan.id;
 }
 
 /** Board / Backlog / Gantt (remembered as the last view, and as the tab the Plans page opens on). */
@@ -368,7 +416,7 @@ export async function deletePlan(id) {
   if (!plan) return;
   const charted = await draftsCharting(id);
   if (!(await confirmDialog({
-    title: `Delete the plan "${plan.title || plan.threadUrl}"?`,
+    title: `Delete the plan "${planLabel(plan)}"?`,
     description: `${plural(plan.tickets.length, 'ticket')}. The file is moved to the plans trash folder; drafts and their tags stay.`
       + (charted ? ` ${plural(charted, 'draft')} ${charted === 1 ? 'shows' : 'show'} it in a plan chart: live charts show "Plan not found" (frozen ones keep their picture).` : ''),
     confirmText: 'Delete', destructive: true,
@@ -486,8 +534,8 @@ export function exportPlan(planId) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-/** Import plan…: a plan JSON file replaces the plan of this thread (after a confirm): a new id, this thread; the replaced
- * plan goes to the trash. */
+/** Import plan…: a plan JSON file replaces this plan (after a confirm): a new id, with this plan's project, title, tag, folder
+ * and place in the list, and the links other plans' tickets have to it; the replaced plan goes to the trash. */
 export function importPlan(planId) {
   const old = plans.get(planId);
   if (!old) return;
@@ -495,9 +543,11 @@ export function importPlan(planId) {
   input.addEventListener('change', async () => {
     const text = await input.files[0]?.text().catch(() => null);
     if (text == null) return;
-    const plan = { ...parsePlan(text, { tags: tagList(state.settings) }), id: crypto.randomUUID(), threadUrl: old.threadUrl, title: old.title };
+    const read = parsePlan(text, { tags: tagList(state.settings) });
+    const id = crypto.randomUUID();
+    const plan = { ...relinkFile(read, read.id, id), id, threadUrl: old.threadUrl, title: old.title };
     if (!(await confirmDialog({
-      title: `Replace the plan of "${old.title || old.threadUrl}" (${plural(plan.tickets.length, 'ticket')})?`,
+      title: `Replace the plan "${planLabel(old)}" (${plural(plan.tickets.length, 'ticket')})?`,
       description: `The current plan (${plural(old.tickets.length, 'ticket')}) is moved to the plans trash folder.`,
       confirmText: 'Replace', destructive: true,
     }))) return;
@@ -508,25 +558,36 @@ export function importPlan(planId) {
       toast.error(`Could not replace the plan: ${e.message || e}`);
       return;
     }
+    addPlan(plan);
+    await setDraftTag(plan.id, state.settings.draftTags?.[old.id] ?? null);
+    await placeDraft(plan.id, old.id, true);
+    // Once the new plan has the tag: a linked ticket's status is its file's tag.
+    for (const st of stacks.values()) for (const e of [...st.past, ...st.future]) e.plan = e.plan.map((p) => relinkFile(p, old.id, plan.id));
+    for (const [other, p] of plans) {
+      const next = relinkFile(p, old.id, plan.id);
+      if (next === p) continue;
+      plans.set(other, next);
+      notify(other);
+      schedule(other);
+    }
     plans.delete(old.id);
     stacks.delete(old.id);
-    plans.set(plan.id, syncCompleted(planContext(plan.id, pruneDrafts(planContext(plan.id, plan)).plan)).plan);
-    persist(plan.id);
-    notify(plan.id);
-    openWorkspace({ type: 'plan', planId: plan.id, tab: state.view.tab ?? 'board' });
+    notify(old.id);
+    openPlan(plan.id, state.view.tab ?? 'board');
   });
   input.click();
 }
 
-/** Insert plan chart (toolbar, quick tools, palette): the plan of the open draft's thread; without one the plan picker (with
- * "Create a plan for this project" when the draft has a project). */
+/** Insert plan chart (toolbar, quick tools, palette): the plan of the open draft's project; with none or several the plan picker
+ * (with "Create a plan for this project" when the draft's project has none). */
 export async function insertPlanChartDialog() {
   if (!can('doc.open', state)) return;
   const thread = state.draft?.threadUrl ?? null;
-  let plan = thread && planFor(thread);
-  if (!plan) {
-    const r = await openDialog('planPick', { title: 'Insert plan chart', action: 'Insert', createFor: thread });
-    plan = r === 'create' ? await createPlan(thread) : plans.get(r);
+  const own = thread ? plansOf(thread) : [];
+  let [plan] = own;
+  if (own.length !== 1) {
+    const r = await openDialog('planPick', { title: 'Insert plan chart', action: 'Insert', createFor: own.length ? null : thread });
+    plan = r === 'create' ? await offerPlan(thread) : plans.get(r);
   }
   if (plan) await insertPlanChart({ planId: plan.id });
 }

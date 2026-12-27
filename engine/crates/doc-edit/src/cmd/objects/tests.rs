@@ -990,6 +990,57 @@ fn group_moves_as_one_and_ungroups() {
     assert_eq!(all_objects(&s).len(), 2);
 }
 
+#[test]
+fn group_and_ungroup_keep_each_members_own_link() {
+    let link = |o: &InlineObject| o.frame().and_then(|(_, _, f)| f.hyperlink.clone());
+    let intro = Some("#Intro".to_string());
+    let mut s = Session::new(ew_doc::Document::new());
+    s.run(
+        "document.setText",
+        &json!({"text": "one\ntwo\nthree\nfour"}),
+    )
+    .expect("the text goes in");
+    s.sel = Selection::caret(s.doc.start_of(StoryRef::Body));
+    s.run(
+        "insert.shape",
+        &json!({"kind": "rectangle", "width": 100, "height": 50}),
+    )
+    .expect("the rectangle goes in");
+    s.run("arrange.bounds", &json!({"page": 0, "x": 100, "y": 150}))
+        .expect("the rectangle floats");
+    let (rectangle, _) = selected(&s).expect("the rectangle");
+    edit_obj(&mut s, &rectangle, |o| {
+        if let Some(f) = o.float_mut() {
+            f.hyperlink = Some("#Intro".into());
+        }
+    })
+    .expect("the rectangle takes a link");
+    s.run("select.collapse", &json!({"end": true}))
+        .expect("the caret goes after it");
+    s.run(
+        "insert.shape",
+        &json!({"kind": "ellipse", "width": 60, "height": 40}),
+    )
+    .expect("the ellipse goes in");
+    s.run("arrange.bounds", &json!({"page": 0, "x": 300, "y": 200}))
+        .expect("the ellipse floats");
+    s.run("select.addObject", &json!({"index": 0}))
+        .expect("both are selected");
+    s.run("arrange.group", &json!({})).expect("they group");
+    let (_, group) = selected(&s).expect("the group is selected");
+    let InlineObject::Group { children, .. } = &group else {
+        panic!("a group: {group:?}")
+    };
+    assert_eq!(link(&group), None, "the group has no link of its own");
+    let linked = children.iter().filter(|c| link(&c.obj) == intro).count();
+    assert_eq!(linked, 1, "the rectangle keeps its link in the group");
+    s.run("arrange.ungroup", &json!({})).expect("they ungroup");
+    let list = all_objects(&s);
+    assert_eq!(list.len(), 2, "two objects again");
+    let linked = list.iter().filter(|(_, o)| link(o) == intro).count();
+    assert_eq!(linked, 1, "only the rectangle has the link after Ungroup");
+}
+
 /// Select the objects at `at` in the list of all objects (the first as the selection, the rest added).
 fn pick_objects(s: &mut Session, at: &[usize]) {
     let list = all_objects(s);
@@ -2551,6 +2602,235 @@ fn picture_outline_effects_and_crop_shape() {
     );
 }
 
+/// A Word shape in 3-D: a cube in metal with a red extrusion, in line with text.
+const CUBE_DRAWING: &str = r#"<w:drawing><wp:inline><wp:extent cx="1828800" cy="914400"/><wp:docPr id="1" name="Cube"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr/><wps:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="4472C4"/></a:solidFill><a:scene3d><a:camera prst="isometricOffAxis1Right"/><a:lightRig rig="balanced" dir="tl"/></a:scene3d><a:sp3d extrusionH="76200" contourW="12700" prstMaterial="metal"><a:extrusionClr><a:srgbClr val="FF0000"/></a:extrusionClr></a:sp3d></wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing>"#;
+
+/// A Word picture with its own 3-D format: a light rig, a depth, a material, a top bevel and a contour colour.
+const PICTURE_DRAWING: &str = r#"<w:drawing><wp:inline><wp:extent cx="1270000" cy="635000"/><wp:docPr id="2" name="Picture"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="2" name="Picture"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rId2"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="635000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:scene3d><a:camera prst="orthographicFront"/><a:lightRig rig="balanced" dir="tl"/></a:scene3d><a:sp3d extrusionH="38100" prstMaterial="plastic"><a:bevelT w="63500" h="25400" prst="angle"/><a:contourClr><a:srgbClr val="00B050"/></a:contourClr></a:sp3d></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing>"#;
+
+/// A Word file whose only paragraph holds `drawing`, with a picture `media/p.png` as `rId2`.
+fn three_d_docx(drawing: &str) -> Vec<u8> {
+    use std::io::Write;
+    let ns = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships""#;
+    let rel = |id: &str, ty: &str, target: &str| {
+        format!(
+            r#"<Relationship Id="{id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{ty}" Target="{target}"/>"#
+        )
+    };
+    let parts = [
+        (
+            "_rels/.rels",
+            format!(
+                r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{}</Relationships>"#,
+                rel("rId1", "officeDocument", "word/document.xml")
+            ),
+        ),
+        (
+            "word/document.xml",
+            format!(
+                r#"<w:document {ns}><w:body><w:p><w:r>{drawing}</w:r></w:p></w:body></w:document>"#
+            ),
+        ),
+        (
+            "word/_rels/document.xml.rels",
+            format!(
+                r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{}</Relationships>"#,
+                rel("rId2", "image", "media/p.png")
+            ),
+        ),
+    ];
+    let mut zw = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, xml) in parts {
+        zw.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zw.write_all(xml.as_bytes()).unwrap();
+    }
+    zw.start_file("word/media/p.png", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    zw.write_all(&png(20, 10)).unwrap();
+    zw.finish().unwrap().into_inner()
+}
+
+/// The word/document.xml of `doc` saved as a Word file.
+fn saved_xml(doc: &ew_doc::Document) -> String {
+    use std::io::Read;
+    let bytes = crate::io::save_bytes("k.docx", doc).unwrap();
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut xml = String::new();
+    z.by_name("word/document.xml")
+        .unwrap()
+        .read_to_string(&mut xml)
+        .unwrap();
+    xml
+}
+
+/// The kept 3-D format and effects of each picture in `objects` (`pictures`) or each shape, members of groups included.
+fn kept_looks<'a>(
+    objects: impl Iterator<Item = &'a InlineObject>,
+    pictures: bool,
+) -> Vec<(
+    Option<std::sync::Arc<ew_doc::para::KeptLook>>,
+    ew_doc::effects::ShapeEffects,
+)> {
+    objects
+        .flat_map(|o| match o {
+            InlineObject::Group { children, .. } => children.iter().map(|c| &c.obj).collect(),
+            o => vec![o],
+        })
+        .filter(|o| match o {
+            InlineObject::Image { .. } => pictures,
+            InlineObject::Shape { .. } => !pictures,
+            _ => false,
+        })
+        .filter_map(InlineObject::frame)
+        .map(|(_, _, f)| (f.kept_look.clone(), f.fx))
+        .collect()
+}
+
+fn body_objects(doc: &ew_doc::Document) -> Vec<InlineObject> {
+    let mut out = Vec::new();
+    doc.objects_in_reading_order(&mut |o| out.push(o.clone()));
+    out
+}
+
+#[test]
+fn a_kept_3d_format_survives_copy_paste_undo_and_another_document() {
+    let mut s = Session::new(ew_docx::read(&three_d_docx(CUBE_DRAWING)).unwrap());
+    let read = kept_looks(body_objects(&s.doc).iter(), false);
+    assert!(
+        matches!(&read[..], [(Some(_), _)]),
+        "the shape's 3-D format is kept as read: {read:?}"
+    );
+    s.run("select.objects", &json!({"index": 0})).unwrap();
+    s.run("edit.copy", &json!({})).unwrap();
+    s.sel = crate::Selection::caret(s.doc.end_of(StoryRef::Body));
+    s.run("edit.paste", &json!({})).unwrap();
+    s.run("select.objects", &json!({"index": 0})).unwrap();
+    s.run("arrange.wrap", &json!({"wrap": "square"})).unwrap();
+    s.run("edit.undo", &json!({})).unwrap();
+    s.run("edit.redo", &json!({})).unwrap();
+    let both = kept_looks(body_objects(&s.doc).iter(), false);
+    assert_eq!(
+        both,
+        [read[0].clone(), read[0].clone()],
+        "the copy's paste is a second shape with the same kept 3-D format"
+    );
+    let xml = saved_xml(&s.doc);
+    for value in [
+        r#"prst="isometricOffAxis1Right""#,
+        r#"rig="balanced""#,
+        r#"dir="tl""#,
+        r#"extrusionH="76200""#,
+        r#"contourW="12700""#,
+        r#"prstMaterial="metal""#,
+        r#"<a:extrusionClr><a:srgbClr val="FF0000"/>"#,
+    ] {
+        assert_eq!(
+            xml.matches(value).count(),
+            2,
+            "both shapes keep {value} in the save: {xml}"
+        );
+    }
+    let mut other = Session::new(ew_doc::Document::new());
+    let pasted = crate::cmd::paste::adopt(&mut other, s.doc.clone());
+    let into_other = kept_looks(
+        pasted
+            .blocks
+            .iter()
+            .filter_map(|b| b.as_para())
+            .flat_map(|p| p.objects.iter()),
+        false,
+    );
+    assert_eq!(
+        into_other,
+        [read[0].clone(), read[0].clone()],
+        "a paste into another document keeps each shape's 3-D format"
+    );
+}
+
+#[test]
+fn clearing_a_picture_s_effects_drops_its_kept_3d_format() {
+    for (cmd, args) in [
+        ("picture.format", json!({"clear": true})),
+        ("picture.reset", json!({})),
+    ] {
+        let mut s = Session::new(ew_docx::read(&three_d_docx(PICTURE_DRAWING)).unwrap());
+        s.run("select.objects", &json!({"index": 0})).unwrap();
+        assert!(
+            matches!(
+                &kept_looks(body_objects(&s.doc).iter(), true)[..],
+                [(Some(_), _)]
+            ),
+            "the picture's 3-D format is kept as read"
+        );
+        s.run(cmd, &args).unwrap();
+        let after = kept_looks(body_objects(&s.doc).iter(), true);
+        assert!(
+            matches!(&after[..], [(None, _)]),
+            "{cmd} drops the kept 3-D format: {after:?}"
+        );
+        let xml = saved_xml(&s.doc);
+        assert!(
+            !xml.contains("<a:scene3d") && !xml.contains("<a:sp3d"),
+            "after {cmd} a save holds no 3-D format: {xml}"
+        );
+    }
+}
+
+#[test]
+fn group_and_ungroup_keep_a_member_s_3d_format() {
+    let mut s = Session::new(ew_docx::read(&three_d_docx(PICTURE_DRAWING)).unwrap());
+    let read = kept_looks(body_objects(&s.doc).iter(), true);
+    assert!(
+        matches!(&read[..], [(Some(_), _)]),
+        "the picture's 3-D format is kept as read: {read:?}"
+    );
+    s.run("select.objects", &json!({"index": 0})).unwrap();
+    s.run("arrange.wrap", &json!({"wrap": "square"})).unwrap();
+    s.run("select.collapse", &json!({"end": true})).unwrap();
+    s.run(
+        "insert.shape",
+        &json!({"kind": "rectangle", "width": 40, "height": 20}),
+    )
+    .unwrap();
+    s.run("arrange.wrap", &json!({"wrap": "square"})).unwrap();
+    s.run("select.addObject", &json!({"index": 0})).unwrap();
+    s.run("arrange.group", &json!({})).unwrap();
+    let objects = body_objects(&s.doc);
+    let group = objects
+        .iter()
+        .find_map(|o| match o {
+            InlineObject::Group { float, .. } => Some(float),
+            _ => None,
+        })
+        .expect("the picture and the shape are grouped");
+    assert!(
+        group.kept_look.is_none(),
+        "the group holds no member's 3-D format"
+    );
+    assert_eq!(
+        kept_looks(objects.iter(), true),
+        read,
+        "the grouped picture keeps its 3-D format"
+    );
+    assert_eq!(
+        saved_xml(&s.doc).matches(r#"rig="balanced""#).count(),
+        1,
+        "the grouped picture's 3-D format is saved"
+    );
+    s.run("arrange.ungroup", &json!({})).unwrap();
+    assert_eq!(
+        kept_looks(body_objects(&s.doc).iter(), true),
+        read,
+        "the ungrouped picture keeps its 3-D format"
+    );
+    assert_eq!(
+        saved_xml(&s.doc).matches(r#"rig="balanced""#).count(),
+        1,
+        "the ungrouped picture's 3-D format is saved"
+    );
+}
+
 /// G28: the dark and light variations recolour through the picture's greys, Black and White follows its threshold, Color
 /// Tone warms, No Recolor gives the original back, and Set Transparent Color clears one colour.
 #[test]
@@ -2891,5 +3171,133 @@ fn select_link_selects_the_whole_link_around_the_caret() {
     assert!(
         s.run("select.link", &json!({})).is_err(),
         "outside a link it is off"
+    );
+}
+
+/// The text of the body's first paragraph, and the link of each of its characters.
+fn linked(s: &Session) -> (String, Vec<Option<String>>) {
+    let p = s.doc.para_at(&Pos::body(0, 0)).unwrap();
+    let links = p
+        .text
+        .char_indices()
+        .map(|(at, _)| p.props_of_char(at).link.clone())
+        .collect();
+    (p.text.clone(), links)
+}
+
+/// `insert.link` with `edit` is PowerPoint's Edit Hyperlink: a caret in a link relinks the whole link and types nothing, and a
+/// selection whose text the dialog changed is replaced by the new text, linked. Without `edit` the command acts as before.
+#[test]
+fn insert_link_with_edit_relinks_the_whole_link_or_replaces_a_changed_text() {
+    let (a, b, c) = (
+        "https://example.com/a",
+        "https://example.com/b",
+        "https://example.com/c",
+    );
+    let mut s = Session::new(ew_doc::Document::new());
+    s.run("text.insert", &json!({"text": "See Example now"}))
+        .unwrap();
+    s.run(
+        "select.range",
+        &json!({"anchor": Pos::body(0, 4), "focus": Pos::body(0, 11)}),
+    )
+    .unwrap();
+    s.run("insert.link", &json!({"url": a})).unwrap();
+    s.run("caret.set", &json!({"pos": Pos::body(0, 7)}))
+        .unwrap();
+    s.run("insert.link", &json!({"url": b, "edit": true}))
+        .unwrap();
+    let (text, links) = linked(&s);
+    assert_eq!(text, "See Example now", "no text is typed");
+    let want: Vec<Option<String>> = (0..text.len())
+        .map(|i| (4..11).contains(&i).then(|| b.to_owned()))
+        .collect();
+    assert_eq!(links, want, "the whole word takes the new link");
+
+    s.run("caret.set", &json!({"pos": Pos::body(0, 7)}))
+        .unwrap();
+    s.run("insert.link", &json!({"url": c})).unwrap();
+    assert_eq!(
+        linked(&s).0,
+        format!("See Exa{c}mple now"),
+        "without edit the link is typed at the caret, as before"
+    );
+
+    let mut s = Session::new(ew_doc::Document::new());
+    s.run("text.insert", &json!({"text": "abc def"})).unwrap();
+    s.run(
+        "select.range",
+        &json!({"anchor": Pos::body(0, 0), "focus": Pos::body(0, 3)}),
+    )
+    .unwrap();
+    s.run(
+        "insert.link",
+        &json!({"url": "u", "text": "xyz", "edit": true}),
+    )
+    .unwrap();
+    let (text, links) = linked(&s);
+    assert_eq!(text, "xyz def", "the changed text replaces the selection");
+    assert!(
+        links.iter().take(3).all(|l| l.as_deref() == Some("u"))
+            && links[3..].iter().all(Option::is_none),
+        "only xyz is linked: {links:?}"
+    );
+
+    let mut s = Session::new(ew_doc::Document::new());
+    s.run("text.insert", &json!({"text": "abc def"})).unwrap();
+    s.run(
+        "select.range",
+        &json!({"anchor": Pos::body(0, 0), "focus": Pos::body(0, 3)}),
+    )
+    .unwrap();
+    s.run(
+        "insert.link",
+        &json!({"url": "u", "text": "abc", "edit": true}),
+    )
+    .unwrap();
+    let (text, links) = linked(&s);
+    assert_eq!(text, "abc def", "the same text stays");
+    assert!(
+        links.iter().take(3).all(|l| l.as_deref() == Some("u"))
+            && links[3..].iter().all(Option::is_none),
+        "abc takes the link: {links:?}"
+    );
+}
+
+#[test]
+fn insert_link_at_a_bare_caret_types_the_places_name_and_a_selection_keeps_its_text() {
+    let slide = "ppaction://hlinksldjump?slide=257";
+    let mut s = Session::new(ew_doc::Document::new());
+    s.run("text.insert", &json!({"text": "Go "})).unwrap();
+    s.run(
+        "insert.link",
+        &json!({"url": slide, "name": "Plans", "edit": true}),
+    )
+    .unwrap();
+    let (text, links) = linked(&s);
+    assert_eq!(text, "Go Plans", "the place's name is typed");
+    assert!(
+        links[..3].iter().all(Option::is_none)
+            && links[3..].iter().all(|l| l.as_deref() == Some(slide)),
+        "only the name is linked: {links:?}"
+    );
+
+    let mut s = Session::new(ew_doc::Document::new());
+    s.run("text.insert", &json!({"text": "abc def"})).unwrap();
+    s.run(
+        "select.range",
+        &json!({"anchor": Pos::body(0, 0), "focus": Pos::body(0, 3)}),
+    )
+    .unwrap();
+    s.run(
+        "insert.link",
+        &json!({"url": slide, "name": "Plans", "edit": true}),
+    )
+    .unwrap();
+    let (text, links) = linked(&s);
+    assert_eq!(text, "abc def", "a selection keeps its text");
+    assert!(
+        links.iter().take(3).all(|l| l.as_deref() == Some(slide)),
+        "abc takes the link: {links:?}"
     );
 }

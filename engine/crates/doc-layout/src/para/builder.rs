@@ -289,8 +289,7 @@ impl<'a> Builder<'a> {
         face_override: Option<FaceRef>,
         small: bool,
     ) -> u32 {
-        let r =
-            ew_fonts::word::resolve(lookup_family(self.env.doc, &rc.font), rc.bold, rc.italic);
+        let r = ew_fonts::word::resolve(lookup_family(self.env.doc, &rc.font), rc.bold, rc.italic);
         let face = face_override.unwrap_or(r.face);
         // The display list reads every run's format (link target, strike kind, underline colour,
         // baseline shift…) from its StyleRun, so runs share one only when their formats are equal.
@@ -404,8 +403,7 @@ impl<'a> Builder<'a> {
                     .and_then(|s| s.rc.fit_text)
             })
             .collect();
-        let same = |a: &ew_doc::props::FitText, b: &ew_doc::props::FitText| match (a.id, b.id)
-        {
+        let same = |a: &ew_doc::props::FitText, b: &ew_doc::props::FitText| match (a.id, b.id) {
             (Some(x), Some(y)) => x == y,
             _ => a == b,
         };
@@ -1283,10 +1281,7 @@ mod word_line_tests {
         let latin = ew_fonts::word::resolve("Source Sans 3", false, false)
             .face
             .get();
-        assert_eq!(
-            super::word_line(latin),
-            ew_fonts::word::line_metrics(latin)
-        );
+        assert_eq!(super::word_line(latin), ew_fonts::word::line_metrics(latin));
         let db = ew_fonts::FontDb::global();
         let Some(face) = db
             .east_asian_families()

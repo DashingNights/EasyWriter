@@ -6,17 +6,18 @@
 //! and saves it as diagram parts. SmartArt made by other programs is shown as it is; these
 //! commands only edit graphics with a model. Each command is one undo step.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use serde_json::{Value, json};
 use ew_doc::graphic::{Graphic, GraphicKind};
 use ew_doc::para::{Float, InlineObject};
 use ew_doc::props::Rgb;
 use ew_doc::shape::PresetName;
 use ew_doc::smart_art::{
-    ItemLook, MAX_ITEMS, MAX_LEVEL, MAX_LINE, MAX_SCALE, MIN_SCALE, SmartArtColors, SmartArtItem,
-    SmartArtLayout, SmartArtSpec, clean_text,
+    ItemLook, MAX_ITEMS, MAX_LEVEL, MAX_LINE, MAX_SCALE, MIN_SCALE, SmartArtColors, SmartArtHang,
+    SmartArtItem, SmartArtLayout, SmartArtSpec, SmartArtStyle, clean_text,
 };
+use serde_json::{Value, json};
 
 use super::delete_selection;
 use super::objects::selected;
@@ -26,24 +27,24 @@ use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 pub const DEFAULT_W: f32 = 432.0;
 pub const DEFAULT_H: f32 = 252.0;
 
-const LAYOUTS: &str = "basicList|process|cycle|hierarchy|pyramid|radial|matrix|venn";
+const LAYOUTS: &str = "basicList|process|cycle|orgChart|hierarchy|radial|venn|matrix|pyramid|pictureGrid|alternatingPictureBlocks|snapshotPictureList|captionedPictures|bendingPictureCaption";
 const COLORS: &str = "accent1|accent2|accent3|accent4|accent5|accent6|colorful";
-const ITEMS: &str =
-    r#"[string | {"text": string, "level"?: 0-7}] (a string's leading tabs are its level)"#;
+const STYLES: &str = "simpleFill|whiteOutline|subtleEffect|moderateEffect|intenseEffect";
+const ITEMS: &str = r#"[string | {"text": string, "level"?: 0-7, "assistant"?: bool, "hang"?: "standard|both|left|right", "picture"?: media key}] (a string's leading tabs are its level)"#;
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("insert.smartArt", "SmartArt", "Insert › Illustrations", insert).params(
-            r#"{"layout"?: "basicList|process|cycle|hierarchy|pyramid|radial|matrix|venn", "items"?: [string | {"text": string, "level"?: 0-7}], "colors"?: "accent1…accent6|colorful", "width"?: pt, "height"?: pt} (no items: sample items for the layout)"#,
+            r#"{"layout"?: "basicList|process|cycle|orgChart|hierarchy|radial|venn|matrix|pyramid|pictureGrid|alternatingPictureBlocks|snapshotPictureList|captionedPictures|bendingPictureCaption", "items"?: [string | {"text": string, "level"?: 0-7}], "colors"?: "accent1…accent6|colorful", "width"?: pt, "height"?: pt} (no items: sample items for the layout)"#,
         ),
         CommandSpec::new("smartArt.items", "Edit Items", "SmartArt Design › Create Graphic", |s, v| {
-            let items = items_of(v.get("items").ok_or_else(|| CmdError::Params(format!("`items` is required: {ITEMS}")))?)?;
+            let items = items_of(v.get("items").ok_or_else(|| CmdError::Params(format!("`items` is required: {ITEMS}")))?, &s.doc.media)?;
             edit(s, move |g| {
                 g.items = items.clone();
                 Ok(())
             })
         })
-        .params(r#"{"items": [string | {"text": string, "level"?: 0-7}]} (replaces the outline)"#)
+        .params(r#"{"items": [string | {"text": string, "level"?: 0-7, "assistant"?: bool, "hang"?: "standard|both|left|right", "picture"?: media key}]} (replaces the outline)"#)
         .when(has_smart_art),
         CommandSpec::new("smartArt.textPane", "Text Pane", "SmartArt Design › Create Graphic", |s, v| {
             let on = p::bool(v, "value").unwrap_or(!s.view.smart_art_pane);
@@ -132,7 +133,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 Ok(())
             })
         })
-        .params(r#"{"layout"?: "basicList|process|cycle|hierarchy|pyramid|radial|matrix|venn", "rtl"?: bool (mirror the layout)}"#)
+        .params(r#"{"layout"?: "basicList|process|cycle|orgChart|hierarchy|radial|venn|matrix|pyramid|pictureGrid|alternatingPictureBlocks|snapshotPictureList|captionedPictures|bendingPictureCaption", "rtl"?: bool (mirror the layout)}"#)
         .when(has_smart_art),
         CommandSpec::new("smartArt.colors", "Change Colors", "SmartArt Design › SmartArt Styles", |s, v| {
             let colors = colors_of(v)?.ok_or_else(|| CmdError::Params(format!("`variant` is required: {COLORS}")))?;
@@ -142,6 +143,34 @@ pub fn specs() -> Vec<CommandSpec> {
             })
         })
         .params(r#"{"variant": "accent1|accent2|accent3|accent4|accent5|accent6|colorful"}"#)
+        .when(has_smart_art),
+        CommandSpec::new("smartArt.style", "Change Style", "SmartArt Design › SmartArt Styles", |s, v| {
+            let style = p::str(v, "style")
+                .and_then(SmartArtStyle::from_id)
+                .ok_or_else(|| CmdError::Params(format!("`style` is required: {STYLES}")))?;
+            edit(s, move |g| {
+                g.style = style;
+                Ok(())
+            })
+        })
+        .params(r#"{"style": "simpleFill|whiteOutline|subtleEffect|moderateEffect|intenseEffect"}"#)
+        .when(has_smart_art),
+        CommandSpec::new("smartArt.picture", "Insert Picture", "SmartArt Design › Create Graphic", picture)
+            .params(r#"{"index": n, "data"?: base64, "path"?: string, "clear"?: bool} (a PNG, JPEG, GIF, BMP, WebP or TIFF in the item's placeholder)"#)
+            .when(has_smart_art),
+        CommandSpec::new(
+            "smartArt.recolorPictures",
+            "Recolor Pictures in SmartArt Graphic",
+            "SmartArt Design › SmartArt Styles",
+            |s, v| {
+                let on = p::bool(v, "on").ok_or_else(|| CmdError::Params("`on` is required: true|false".into()))?;
+                edit(s, move |g| {
+                    g.recolor_pictures = on;
+                    Ok(())
+                })
+            },
+        )
+        .params(r#"{"on": bool} (pictures in two tones of their item's colour)"#)
         .when(has_smart_art),
         CommandSpec::new("smartArt.reset", "Reset Graphic", "SmartArt Design › Reset", |s, _| {
             edit(s, |g| {
@@ -308,6 +337,49 @@ fn look(s: &mut Session, v: &Value) -> CmdResult {
     })
 }
 
+/// The `smartArt.picture` command: a picture in a top-level item's placeholder, or with `clear` none. Every check runs before
+/// the picture's bytes are stored, so a refused call changes nothing in the document or its media.
+fn picture(s: &mut Session, v: &Value) -> CmdResult {
+    let spec = selected_smart_art(s)
+        .ok_or_else(|| CmdError::Disabled("select a SmartArt graphic first".into()))?;
+    if !spec.layout.holds_pictures() {
+        return Err(CmdError::Disabled(
+            "Insert Picture works on picture layouts".into(),
+        ));
+    }
+    let i = index(v, "index")
+        .ok()
+        .flatten()
+        .filter(|i| *i < spec.items.len())
+        .ok_or_else(|| CmdError::Params("`index`: an item of the diagram".into()))?;
+    if spec.items.get(i).is_some_and(|it| it.level != 0) {
+        return Err(CmdError::Params("`index`: a top-level item".into()));
+    }
+    let key = if p::bool(v, "clear").unwrap_or(false) {
+        None
+    } else {
+        let bytes = super::objects::picture::picture_bytes(v)?;
+        if ew_scene::is_svg(&bytes) {
+            return Err(CmdError::Failed(
+                "an SVG picture cannot go in a diagram yet".into(),
+            ));
+        }
+        let bytes = ew_geom::picture::upright(&bytes).unwrap_or(bytes);
+        ew_geom::picture::probe(&bytes).map_err(|e| match e {
+            ew_geom::picture::Refusal::Unsupported(why) => CmdError::Failed(why.into()),
+            _ => CmdError::Failed("not a supported image".into()),
+        })?;
+        let ext = crate::cmd::insert::image_ext(&bytes);
+        Some(s.doc.add_media(bytes, ext))
+    };
+    edit(s, move |g| {
+        if let Some(it) = g.items.get_mut(i) {
+            it.picture = key.clone();
+        }
+        Ok(())
+    })
+}
+
 /// The selected SmartArt graphic's model, when it has one.
 pub fn selected_smart_art(s: &Session) -> Option<Arc<SmartArtSpec>> {
     match selected(s) {
@@ -328,10 +400,16 @@ fn has_smart_art(s: &Session) -> Option<&'static str> {
     }
 }
 
-/// The graphic for `spec` laid out `w` × `h` points in the theme's colours.
-pub fn smart_art_graphic(spec: SmartArtSpec, theme: &[Rgb], w: f32, h: f32) -> Graphic {
+/// The graphic for `spec` laid out `w` × `h` points in the theme's colours, its item pictures from `media`.
+pub fn smart_art_graphic(
+    spec: SmartArtSpec,
+    theme: &[Rgb],
+    media: &BTreeMap<String, Arc<Vec<u8>>>,
+    w: f32,
+    h: f32,
+) -> Graphic {
     let spec = spec.sanitized();
-    let items = ew_docx::smart_art_items(&spec, theme, w, h);
+    let items = ew_docx::smart_art_items(&spec, theme, media, w, h);
     Graphic {
         kind: GraphicKind::Diagram,
         items,
@@ -344,11 +422,11 @@ pub fn smart_art_graphic(spec: SmartArtSpec, theme: &[Rgb], w: f32, h: f32) -> G
 }
 
 /// Lay the SmartArt graphic of `o` out again at its current size (after a resize), if it has a model.
-pub fn redraw(o: &mut InlineObject, theme: &[Rgb]) {
+pub fn redraw(o: &mut InlineObject, theme: &[Rgb], media: &BTreeMap<String, Arc<Vec<u8>>>) {
     if let InlineObject::Graphic { w, h, graphic, .. } = o
         && let Some(spec) = graphic.smart_art.as_deref()
     {
-        *graphic = Arc::new(smart_art_graphic(spec.clone(), theme, *w, *h));
+        *graphic = Arc::new(smart_art_graphic(spec.clone(), theme, media, *w, *h));
     }
 }
 
@@ -402,8 +480,12 @@ fn item_at(g: &SmartArtSpec, i: Option<usize>) -> Result<usize, CmdError> {
 }
 
 /// Items from JSON (at most [`MAX_ITEMS`]): strings (leading tabs give the level) or
-/// `{"text", "level"}` objects.
-fn items_of(v: &Value) -> Result<Vec<SmartArtItem>, CmdError> {
+/// `{"text", "level", "assistant", "hang", "picture"}` objects. A picture is kept only when it names a picture of `media`, so
+/// an outline edit never adds one.
+fn items_of(
+    v: &Value,
+    media: &BTreeMap<String, Arc<Vec<u8>>>,
+) -> Result<Vec<SmartArtItem>, CmdError> {
     let a = v
         .as_array()
         .ok_or_else(|| CmdError::Params(format!("`items`: {ITEMS}")))?;
@@ -432,6 +514,20 @@ fn items_of(v: &Value) -> Result<Vec<SmartArtItem>, CmdError> {
                     Some(v) if v.is_object() => item.look = Some(v.to_string()),
                     _ => {}
                 }
+                item.assistant = p::bool(it, "assistant").unwrap_or(false);
+                item.hang = match it.get("hang") {
+                    None | Some(Value::Null) => None,
+                    Some(h) => {
+                        Some(h.as_str().and_then(SmartArtHang::from_id).ok_or_else(|| {
+                            CmdError::Params("`hang`: standard|both|left|right".into())
+                        })?)
+                    }
+                };
+                item.picture = it
+                    .get("picture")
+                    .and_then(Value::as_str)
+                    .filter(|key| media.contains_key(*key))
+                    .map(str::to_owned);
                 Ok(item)
             }
             _ => Err(CmdError::Params(format!("`items`: {ITEMS}"))),
@@ -447,25 +543,17 @@ fn insert(s: &mut Session, v: &Value) -> CmdResult {
     let layout = layout_of(v)?.unwrap_or_default();
     let mut spec = SmartArtSpec::sample(layout);
     if let Some(items) = v.get("items").filter(|i| !i.is_null()) {
-        spec.items = items_of(items)?;
+        spec.items = items_of(items, &s.doc.media)?;
     }
     if let Some(c) = colors_of(v)? {
         spec.colors = c;
     }
-    // Fitted to the text width, as a new graphic is.
-    let max_w = s
-        .doc
-        .sections()
-        .first()
-        .map(|(_, sp)| sp.text_width())
-        .unwrap_or(468.0)
-        .max(36.0);
-    let w = p::f32(v, "width")
-        .unwrap_or(DEFAULT_W)
-        .clamp(36.0, 2000.0)
-        .min(max_w);
-    let h = p::f32(v, "height").unwrap_or(DEFAULT_H).clamp(36.0, 2000.0);
-    let graphic = smart_art_graphic(spec, &s.doc.settings.theme_colors, w, h);
+    let (w, h) = fitted(
+        s,
+        p::f32(v, "width").unwrap_or(DEFAULT_W),
+        p::f32(v, "height").unwrap_or(DEFAULT_H),
+    );
+    let graphic = smart_art_graphic(spec, &s.doc.settings.theme_colors, &s.doc.media, w, h);
     let out = json!({"smartArt": graphic.smart_art.as_deref(), "width": w, "height": h});
     let props = s.typing_props();
     let at = delete_selection(s)?;
@@ -484,6 +572,18 @@ fn insert(s: &mut Session, v: &Value) -> CmdResult {
     Ok(out)
 }
 
+/// A new graphic's size for `w` by `h` points: each side 36 to 2000 pt, and no wider than the first section's text.
+pub(crate) fn fitted(s: &Session, w: f32, h: f32) -> (f32, f32) {
+    let max_w = s
+        .doc
+        .sections()
+        .first()
+        .map(|(_, sp)| sp.text_width())
+        .unwrap_or(468.0)
+        .max(36.0);
+    (w.clamp(36.0, 2000.0).min(max_w), h.clamp(36.0, 2000.0))
+}
+
 /// Change the selected graphic's model with `f`, then lay it out again at its size.
 fn edit(s: &mut Session, f: impl Fn(&mut SmartArtSpec) -> Result<(), CmdError>) -> CmdResult {
     let (pos, obj) =
@@ -497,7 +597,13 @@ fn edit(s: &mut Session, f: impl Fn(&mut SmartArtSpec) -> Result<(), CmdError>) 
         .cloned()
         .ok_or_else(|| CmdError::Disabled("this SmartArt graphic can't be edited".into()))?;
     f(&mut spec)?;
-    let next = Arc::new(smart_art_graphic(spec, &s.doc.settings.theme_colors, w, h));
+    let next = Arc::new(smart_art_graphic(
+        spec,
+        &s.doc.settings.theme_colors,
+        &s.doc.media,
+        w,
+        h,
+    ));
     let out = json!({"smartArt": next.smart_art.as_deref()});
     let para = s.doc.para_mut(pos.story, &pos.path)?;
     if let Some(InlineObject::Graphic { graphic, .. }) = para.object_at_mut(pos.off) {

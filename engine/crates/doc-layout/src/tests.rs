@@ -32,6 +32,7 @@ mod shape_opacity;
 mod styleref;
 mod suggest_paint;
 mod table_contact;
+mod table_marks;
 mod textbox;
 mod vertical;
 mod web;
@@ -41,6 +42,65 @@ const WRAP_TEST_FONT: &str = "Source Sans 3";
 fn lay(doc: &Document) -> DocLayout {
     let mut c = LayoutCache::new();
     layout(doc, &mut c, &LayoutOptions::default())
+}
+
+/// A heading whose colour and face name the theme, laid out again with the same cache after the theme changes.
+#[test]
+fn a_theme_change_redraws_a_cached_heading_in_its_new_colour_and_face() {
+    use ew_doc::props::{
+        ColorMods, FontName, Ink, Rgb, TextColor, ThemeColor, ThemeFont, ThemeSlot,
+    };
+    let text = "A heading that names the theme for its colour and its face and runs long enough to wrap across several lines";
+    let mut doc = Document::from_text(text);
+    let heading = doc.styles_mut().get_mut("Heading1").expect("Heading 1");
+    heading.chr.color = Some(TextColor::Theme(ThemeColor {
+        slot: ThemeSlot::Accent1,
+        mods: ColorMods::default(),
+    }));
+    heading.chr.font = Some(FontName::Theme(ThemeFont::Major));
+    if let Block::Para(p) = Arc::make_mut(&mut doc.body[0]) {
+        p.props.style = Some("Heading1".into());
+    }
+    doc.settings.major_font = WRAP_TEST_FONT.into();
+    let first = |l: &DocLayout| {
+        l.pages
+            .iter()
+            .flat_map(|p| &p.items)
+            .find_map(|item| match item {
+                Placed::Lines { para, .. } => Some(Arc::clone(para)),
+                _ => None,
+            })
+            .expect("the heading is laid out")
+    };
+    let opts = LayoutOptions::default();
+    let mut cache = LayoutCache::new();
+    let before = first(&layout(&doc, &mut cache, &opts));
+    assert_eq!(
+        before.styles[0].rc.color,
+        Ink::Rgb(doc.settings.theme_colors[4])
+    );
+    assert_eq!(before.styles[0].rc.font, WRAP_TEST_FONT);
+
+    let red = Rgb(0xaa, 0x10, 0x10);
+    doc.settings.theme_colors[4] = red;
+    let recoloured = first(&layout(&doc, &mut cache, &opts));
+    assert_eq!(
+        recoloured.styles[0].rc.color,
+        Ink::Rgb(red),
+        "the new accent 1"
+    );
+
+    doc.settings.major_font = "JetBrains Mono".into();
+    let refaced = first(&layout(&doc, &mut cache, &opts));
+    assert_eq!(
+        refaced.styles[0].rc.font, "JetBrains Mono",
+        "the new heading face"
+    );
+    assert_ne!(
+        refaced.lines.len(),
+        before.lines.len(),
+        "the wider face breaks the heading's lines anew"
+    );
 }
 
 /// These pagination fixtures test physical boundaries, not the host's Aptos substitution.
@@ -717,11 +777,10 @@ fn hidden_marks_take_no_space() {
         p.mark.hidden = Some(true);
         d.body.push(ew_doc::para_block(p));
     }
-    d.body
-        .push(ew_doc::para_block(ew_doc::Paragraph::with_text(
-            "After",
-            Default::default(),
-        )));
+    d.body.push(ew_doc::para_block(ew_doc::Paragraph::with_text(
+        "After",
+        Default::default(),
+    )));
     let l = lay(&d);
     let y = |block: usize| {
         l.pages
@@ -735,10 +794,7 @@ fn hidden_marks_take_no_space() {
     };
     let mut plain = Document::new();
     plain.body = vec![
-        ew_doc::para_block(ew_doc::Paragraph::with_text(
-            "Before",
-            Default::default(),
-        )),
+        ew_doc::para_block(ew_doc::Paragraph::with_text("Before", Default::default())),
         ew_doc::para_block(ew_doc::Paragraph::with_text("After", Default::default())),
     ];
     let plain_layout = lay(&plain);
@@ -2373,10 +2429,7 @@ fn positional_tab_behind_the_text_moves_to_the_next_line() {
     let l = lay(&d);
     let first = l.caret(&Pos::body(0, 0)).unwrap();
     let x = l
-        .caret(&Pos::body(
-            0,
-            before.len() + ew_doc::para::OBJ.len_utf8(),
-        ))
+        .caret(&Pos::body(0, before.len() + ew_doc::para::OBJ.len_utf8()))
         .unwrap();
     assert!(
         x.top > first.top + 1.0,
@@ -3528,6 +3581,184 @@ fn table_border_corners_close() {
     );
 }
 
+/// The rules whose ends differ both across and down: a cell's diagonals, as (x0, y0, x1, y1).
+fn diagonal_rules(items: &[Placed]) -> Vec<[f32; 4]> {
+    items
+        .iter()
+        .filter_map(|it| match it {
+            Placed::Rule { x0, y0, x1, y1, .. }
+                if (x0 - x1).abs() >= 0.01 && (y0 - y1).abs() >= 0.01 =>
+            {
+                Some([*x0, *y0, *x1, *y1])
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The first line of a one-paragraph document, placed at `y` as a hand-made table row's item.
+fn line_row(y: f32) -> Placed {
+    let d = Document::from_text("Line");
+    let l = lay(&d);
+    let Some(Placed::Lines {
+        story, path, para, ..
+    }) = l.pages[0]
+        .items
+        .iter()
+        .find(|i| matches!(i, Placed::Lines { .. }))
+        .cloned()
+    else {
+        panic!("no line")
+    };
+    Placed::Lines {
+        story,
+        path,
+        para,
+        l0: 0,
+        l1: 1,
+        x: 0.0,
+        y,
+        turn: TextDirection::Horizontal,
+    }
+}
+
+/// The area of cell (`row`, `cell`) of the body's table at block 1.
+fn table_cell_rect(items: &[Placed], row: usize, cell: usize) -> Option<Rect> {
+    items.iter().find_map(|it| match it {
+        Placed::Cell {
+            rect,
+            table,
+            row: r,
+            cell: c,
+            ..
+        } if table.0 == [1] && *r == row && *c == cell => Some(*rect),
+        _ => None,
+    })
+}
+
+fn same_line(a: [f32; 4], b: [f32; 4]) -> bool {
+    a.iter().zip(b).all(|(p, q)| (p - q).abs() < 0.01)
+}
+
+/// Word draws `w:tl2br` from the cell's top-left to its bottom-right corner and `w:tr2bl` from its top-right to its bottom-left.
+#[test]
+fn cell_diagonals_run_corner_to_corner() {
+    let mut d = Document::from_text("before\nafter");
+    let mut t = Table::new(1, 2, 468.0);
+    t.rows[0].cells[0].props.diagonal_down = Some(Border::single(1.0));
+    t.rows[0].cells[1].props.diagonal_up = Some(Border::single(1.0));
+    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t))
+        .expect("the table goes in");
+    let l = lay(&d);
+    let items = &l.pages[0].items;
+    let lines = diagonal_rules(items);
+    assert_eq!(lines.len(), 2, "two diagonals: {lines:?}");
+    let a = table_cell_rect(items, 0, 0).expect("cell 0 is placed");
+    let b = table_cell_rect(items, 0, 1).expect("cell 1 is placed");
+    let down = [a.x, a.y, a.x + a.w, a.y + a.h];
+    let up = [b.x + b.w, b.y, b.x, b.y + b.h];
+    assert!(
+        lines.iter().any(|l| same_line(*l, down)),
+        "{down:?} among {lines:?}"
+    );
+    assert!(
+        lines.iter().any(|l| same_line(*l, up)),
+        "{up:?} among {lines:?}"
+    );
+}
+
+/// A vertically merged cell's diagonal runs across the whole merged cell (`_FUpdateMergedCell` in the same answer file).
+#[test]
+fn a_merged_cells_diagonal_runs_across_its_rows() {
+    let mut d = Document::from_text("before\nafter");
+    let mut t = Table::new(2, 1, 468.0);
+    t.rows[0].cells[0].props.vmerge = ew_doc::props::VMerge::Restart;
+    t.rows[0].cells[0].props.diagonal_down = Some(Border::single(1.0));
+    t.rows[1].cells[0].props.vmerge = ew_doc::props::VMerge::Continue;
+    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t))
+        .expect("the table goes in");
+    let l = lay(&d);
+    let items = &l.pages[0].items;
+    let lines = diagonal_rules(items);
+    assert_eq!(lines.len(), 1, "one diagonal: {lines:?}");
+    let a = table_cell_rect(items, 0, 0).expect("the restart cell is placed");
+    let b = table_cell_rect(items, 1, 0).expect("the continuation is placed");
+    assert!(
+        (a.h - (b.bottom() - a.y)).abs() < 0.01,
+        "the restart cell {a:?} runs to the second row's bottom {}",
+        b.bottom()
+    );
+    let down = [a.x, a.y, a.x + a.w, a.y + a.h];
+    assert!(same_line(lines[0], down), "{down:?} against {lines:?}");
+}
+
+#[test]
+fn a_split_rows_diagonal_runs_corner_to_corner_on_each_page() {
+    let mut d = Document::from_text("before\nafter");
+    let mut t = Table::new(2, 2, 468.0);
+    let long =
+        "Row text that keeps going and going so the cell grows taller than a page. ".repeat(120);
+    t.rows[0].cells[0].blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+        &long,
+        Default::default(),
+    ))];
+    t.rows[0].cells[0].props.diagonal_down = Some(Border::single(1.0));
+    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t))
+        .expect("the table goes in");
+    let l = lay(&d);
+    let mut pages = Vec::new();
+    for (i, page) in l.pages.iter().enumerate() {
+        let Some(r) = table_cell_rect(&page.items, 0, 0) else {
+            continue;
+        };
+        let lines = diagonal_rules(&page.items);
+        assert_eq!(lines.len(), 1, "page {i}: {lines:?}");
+        let down = [r.x, r.y, r.x + r.w, r.y + r.h];
+        assert!(
+            same_line(lines[0], down),
+            "page {i}: {down:?} against {lines:?}"
+        );
+        pages.push(i);
+    }
+    assert!(pages.starts_with(&[0, 1]), "the cell is on pages {pages:?}");
+}
+
+/// A diagonal whose ends run upward, from the bottom-left corner to the top-right one, keeps that order of its ends on each
+/// part when its row splits. In a cell that is not turned, Word draws `w:tr2bl` from the top-right corner to the bottom-left
+/// one (`cell_diagonals_run_corner_to_corner`).
+#[test]
+fn a_split_rows_upward_diagonal_keeps_its_direction_on_each_part() {
+    use crate::table::{CellPart, RowLayout, split_row};
+    let row = RowLayout {
+        edge: 0.0,
+        height: 200.0,
+        items: vec![
+            line_row(0.0),
+            line_row(150.0),
+            Placed::Rule {
+                x0: 0.0,
+                y0: 200.0,
+                x1: 100.0,
+                y1: 0.0,
+                border: Border::single(1.0),
+            },
+        ],
+        bottom: 0.0,
+        cells: vec![CellPart {
+            top: 2.0,
+            items: 0..3,
+            end: None,
+        }],
+    };
+    let (a, b) = split_row(&row, 100.0).expect("splits");
+    for (name, r) in [("the part left on the page", &a), ("the continuation", &b)] {
+        let lines = diagonal_rules(&r.items);
+        assert_eq!(lines.len(), 1, "{name}: {lines:?}");
+        let up = [0.0, r.height, 100.0, 0.0];
+        assert!(same_line(lines[0], up), "{name}: {up:?} against {lines:?}");
+    }
+}
+
 /// A row with `w:gridBefore` starts at the grid column after the skipped ones, not at the first.
 #[test]
 fn grid_before_row_starts_after_skipped_columns() {
@@ -3918,16 +4149,14 @@ fn kept_headings_measure_the_next_paragraph_through_the_cache() {
         ..Default::default()
     };
     for i in 0..40 {
-        let mut heading =
-            ew_doc::Paragraph::with_text(&format!("Heading {i}"), Default::default());
+        let mut heading = ew_doc::Paragraph::with_text(&format!("Heading {i}"), Default::default());
         heading.props = kept.clone();
         d.body.push(ew_doc::para_block(heading));
         let body = format!("Body text {i} under its heading, long enough to wrap onto a second line in the column. ").repeat(3);
-        d.body
-            .push(ew_doc::para_block(ew_doc::Paragraph::with_text(
-                &body,
-                Default::default(),
-            )));
+        d.body.push(ew_doc::para_block(ew_doc::Paragraph::with_text(
+            &body,
+            Default::default(),
+        )));
     }
     let mut c = LayoutCache::new();
     let l = layout(&d, &mut c, &LayoutOptions::default());
@@ -4727,11 +4956,10 @@ fn wrapped_border_boxes_each_line() {
 #[test]
 fn runs_differing_only_in_link_or_decoration_keep_their_own_style() {
     let mut d = Document::from_text("Alpha Beta Gamma Delta");
-    let set =
-        |d: &mut Document, a: usize, b: usize, f: &dyn Fn(&mut ew_doc::props::CharProps)| {
-            d.format_range(&Pos::body(0, a), &Pos::body(0, b), f)
-                .unwrap();
-        };
+    let set = |d: &mut Document, a: usize, b: usize, f: &dyn Fn(&mut ew_doc::props::CharProps)| {
+        d.format_range(&Pos::body(0, a), &Pos::body(0, b), f)
+            .unwrap();
+    };
     set(&mut d, 0, 5, &|c| {
         c.link = Some("https://a.example/".into())
     });
@@ -4831,25 +5059,37 @@ fn hostile_props_do_not_panic() {
     assert!(!l.pages.is_empty());
 }
 
+/// One edit in 3,000 paragraphs lays out that paragraph again and takes every other one from the cache.
 #[test]
-fn layout_is_fast() {
+fn an_edit_in_3000_paragraphs_lays_out_only_that_paragraph_again() {
+    const PARAS: u64 = 3000;
     let d =
-        Document::from_text(&"Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore.\n".repeat(3000));
+        Document::from_text(&"Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore.\n".repeat(PARAS as usize));
     let mut c = LayoutCache::new();
     let t0 = now_ms();
     let l = layout(&d, &mut c, &LayoutOptions::default());
     let cold = now_ms() - t0;
+    let (hits, misses) = (c.hits, c.misses);
     let mut d2 = d.clone();
     d2.insert_text(&Pos::body(1500, 0), "x", &Default::default())
-        .unwrap();
+        .expect("the edit goes in");
     let t1 = now_ms();
     let _ = layout(&d2, &mut c, &LayoutOptions::default());
     let warm = now_ms() - t1;
     eprintln!(
-        "3000 paragraphs, {} pages: cold {cold:.1} ms, warm {warm:.1} ms",
+        "{PARAS} paragraphs, {} pages: cold {cold:.1} ms, warm {warm:.1} ms",
         l.pages.len()
     );
-    assert!(warm < cold);
+    assert_eq!(
+        c.misses,
+        misses + 1,
+        "only the edited paragraph is laid out again"
+    );
+    assert!(
+        c.hits >= hits + PARAS - 1,
+        "the other paragraphs come from the cache: {} hits after {hits}",
+        c.hits
+    );
 }
 
 #[test]
@@ -4867,13 +5107,10 @@ fn empty_center_tab_then_right_tab() {
 #[test]
 fn footnotes_sit_at_page_bottom() {
     let mut d = Document::from_text(&"Body text line.\n".repeat(30));
-    let mut note = ew_doc::Paragraph::with_text("The note text.", Default::default())
-        .styled("FootnoteText");
+    let mut note =
+        ew_doc::Paragraph::with_text("The note text.", Default::default()).styled("FootnoteText");
     note.props.space_after = Some(0.0);
-    let id = d.add_part(
-        ew_doc::PartKind::Footnote,
-        vec![ew_doc::para_block(note)],
-    );
+    let id = d.add_part(ew_doc::PartKind::Footnote, vec![ew_doc::para_block(note)]);
     d.insert_object(
         &Pos::body(3, 4),
         InlineObject::NoteRef {
@@ -5798,14 +6035,9 @@ fn a_cell_emptied_by_widow_control_takes_its_row_to_the_next_page() {
         };
         t.rows[0].cells[0].blocks = vec![cell_para("A1")];
         let b: Vec<String> = (1..=lines).map(|i| format!("B{i}")).collect();
-        t.rows[0].cells[1].blocks =
-            vec![cell_para(&b.join(&ew_doc::para::LINE_BREAK.to_string()))];
-        d.insert_block(
-            StoryRef::Body,
-            &Path::top(filler),
-            ew_doc::Block::Table(t),
-        )
-        .unwrap();
+        t.rows[0].cells[1].blocks = vec![cell_para(&b.join(&ew_doc::para::LINE_BREAK.to_string()))];
+        d.insert_block(StoryRef::Body, &Path::top(filler), ew_doc::Block::Table(t))
+            .unwrap();
         let l = lay(&d);
         // Lines of each cell per page: (first cell, second cell).
         l.pages
@@ -7110,7 +7342,7 @@ fn derived_table_style_merges_its_base() {
     let body = cell_para(&l, 1, 1);
     let rc = &body.styles[0].rc;
     assert!(rc.bold && !rc.italic, "{rc:?}");
-    assert_eq!(rc.color, ew_doc::TextColor::Rgb(red));
+    assert_eq!(rc.color, ew_doc::Ink::Rgb(red));
     assert_eq!(
         body.rp.space_after, 0.0,
         "Table Grid's paragraph formatting"
@@ -8339,9 +8571,7 @@ fn justified_lines(text: &str, compat_mode: u32, align: Align) -> (usize, Vec<f3
         ..Default::default()
     };
     let mut d = Document::new();
-    d.body = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
-        text, chr,
-    ))];
+    d.body = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(text, chr))];
     d.settings.compat_mode = compat_mode;
     d.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 0), &|p| {
         p.align = Some(align)
@@ -8992,8 +9222,7 @@ fn automatic_text_in_a_styled_text_box_takes_the_box_s_colour() {
         let id = text_box(&mut d, 4, "Auto", 200.0, 60.0, page_float(100.0, 300.0));
         if let Some(p) = d.parts.get_mut(&id) {
             p.body.auto_color = auto_color;
-            if let Some(ew_doc::Block::Para(q)) =
-                p.blocks.first_mut().map(std::sync::Arc::make_mut)
+            if let Some(ew_doc::Block::Para(q)) = p.blocks.first_mut().map(std::sync::Arc::make_mut)
             {
                 let mut own = ew_doc::Paragraph::with_text("Green", Default::default());
                 own.runs[0].props.color = Some(ew_doc::props::TextColor::Rgb(Rgb(0, 0x80, 0)));
@@ -9270,10 +9499,7 @@ fn floating_header_text_box_leaves_the_body_at_the_top_margin() {
         };
         if let Some(float) = float {
             let text = ew_doc::Paragraph::with_text("WATERMARK", Default::default());
-            let story = d.add_part(
-                ew_doc::PartKind::TextBox,
-                vec![ew_doc::para_block(text)],
-            );
+            let story = d.add_part(ew_doc::PartKind::TextBox, vec![ew_doc::para_block(text)]);
             let tb = ew_doc::shape::Legacy {
                 kind: ShapeKind::TextBox,
                 stroke_width: 0.75,
@@ -9474,12 +9700,8 @@ fn floating_tables_take_no_room_and_text_wraps_beside_them() {
     });
     d.insert_block(StoryRef::Body, &Path::top(0), ew_doc::Block::Table(wide))
         .unwrap();
-    d.insert_block(
-        StoryRef::Body,
-        &Path::top(1),
-        ew_doc::Block::Table(narrow),
-    )
-    .unwrap();
+    d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(narrow))
+        .unwrap();
     let l = lay(&d);
     let lines: Vec<(f32, f32, f32)> = l.pages[0]
         .items
@@ -9594,12 +9816,8 @@ fn a_floating_table_ignores_a_paragraphs_empty_lines() {
         ..Default::default()
     });
     let at = doc.body.len();
-    doc.insert_block(
-        StoryRef::Body,
-        &Path::top(at),
-        ew_doc::Block::Table(table),
-    )
-    .unwrap();
+    doc.insert_block(StoryRef::Body, &Path::top(at), ew_doc::Block::Table(table))
+        .unwrap();
 
     let layout = lay(&doc);
     assert_pagination_fixture_font(&layout);
@@ -10103,10 +10321,8 @@ fn hidden_float_in_a_table_cell_takes_no_room() {
     // A square-wrapped shape anchored in hidden text inside a table cell, beside wrapping text.
     let mut d = Document::from_text("Body text.");
     let mut t = Table::new(1, 2, 468.0);
-    let mut cp = ew_doc::Paragraph::with_text(
-        &"Cell words wrap around it. ".repeat(8),
-        Default::default(),
-    );
+    let mut cp =
+        ew_doc::Paragraph::with_text(&"Cell words wrap around it. ".repeat(8), Default::default());
     let f = Float {
         wrap: Wrap::Square,
         h_rel: Anchor::Column,
@@ -10742,8 +10958,7 @@ fn para_at(l: &DocLayout, path: &[u32]) -> Vec<(f32, f32, usize)> {
 fn a_floating_table_in_a_cell_takes_no_room_and_the_cell_holds_it() {
     use ew_doc::para::Anchor;
     use ew_doc::props::TableFloat;
-    let text =
-        |s: &str| ew_doc::para_block(ew_doc::Paragraph::with_text(s, Default::default()));
+    let text = |s: &str| ew_doc::para_block(ew_doc::Paragraph::with_text(s, Default::default()));
     let mut inner = Table::new(3, 1, 200.0);
     for (i, r) in inner.rows.iter_mut().enumerate() {
         r.cells[0].blocks = vec![text(&format!("Inner {i}"))];
@@ -10760,12 +10975,8 @@ fn a_floating_table_in_a_cell_takes_no_room_and_the_cell_holds_it() {
         text("Beside"),
     ];
     let mut d = Document::from_text("Below");
-    d.insert_block(
-        StoryRef::Body,
-        &Path::top(0),
-        ew_doc::Block::Table(outer),
-    )
-    .unwrap();
+    d.insert_block(StoryRef::Body, &Path::top(0), ew_doc::Block::Table(outer))
+        .unwrap();
     let l = lay(&d);
     let (&[(ix, iy, _)], &[(_, last_y, _)], &[(bx, by, _)], &[(_, below_y, _)]) = (
         &para_at(&l, &[0, 0, 0, 0, 0, 0, 0])[..],
@@ -10904,8 +11115,7 @@ fn a_behind_or_in_front_of_text_picture_in_a_cell_leaves_the_row_alone() {
 
 #[test]
 fn autofit_sizes_columns_by_their_content() {
-    let text =
-        |s: &str| ew_doc::para_block(ew_doc::Paragraph::with_text(s, Default::default()));
+    let text = |s: &str| ew_doc::para_block(ew_doc::Paragraph::with_text(s, Default::default()));
     // No width anywhere: the columns come from their content.
     let mut t = Table::new(1, 2, 468.0);
     t.rows[0].cells[0].blocks = vec![text("Short")];
@@ -10943,8 +11153,7 @@ fn autofit_sizes_columns_by_their_content() {
 
 #[test]
 fn autofit_handles_spanning_cells_long_words_and_empty_tables() {
-    let text =
-        |s: &str| ew_doc::para_block(ew_doc::Paragraph::with_text(s, Default::default()));
+    let text = |s: &str| ew_doc::para_block(ew_doc::Paragraph::with_text(s, Default::default()));
     let table_x = |t: Table, path: &[u32]| {
         let mut d = Document::from_text("After");
         d.insert_block(StoryRef::Body, &Path::top(0), ew_doc::Block::Table(t))
@@ -11539,10 +11748,7 @@ fn a_floating_table_in_the_footer_leaves_the_footer_where_it_is() {
             });
         }
         let blocks = vec![
-            ew_doc::para_block(ew_doc::Paragraph::with_text(
-                "Footer",
-                Default::default(),
-            )),
+            ew_doc::para_block(ew_doc::Paragraph::with_text("Footer", Default::default())),
             std::sync::Arc::new(ew_doc::Block::Table(t)),
         ];
         let id = d.add_part(ew_doc::PartKind::Footer, blocks);
@@ -11572,30 +11778,6 @@ fn a_floating_table_in_the_footer_leaves_the_footer_where_it_is() {
 #[test]
 fn a_split_row_moves_shading_below_the_cut_with_it() {
     use crate::table::{CellPart, RowLayout, split_row};
-    let line_row = |y: f32| {
-        let d = Document::from_text("Line");
-        let l = lay(&d);
-        let Some(Placed::Lines {
-            story, path, para, ..
-        }) = l.pages[0]
-            .items
-            .iter()
-            .find(|i| matches!(i, Placed::Lines { .. }))
-            .cloned()
-        else {
-            panic!("no line")
-        };
-        Placed::Lines {
-            story,
-            path,
-            para,
-            l0: 0,
-            l1: 1,
-            x: 0.0,
-            y,
-            turn: TextDirection::Horizontal,
-        }
-    };
     let fill = |y: f32, h: f32| Placed::Fill {
         rect: ew_geom::Rect::new(0.0, y, 100.0, h),
         color: ew_doc::props::Rgb(200, 0, 0),
@@ -12968,10 +13150,7 @@ fn mirror_indents_swap_sides_on_even_pages() {
 
 /// Ten short paragraphs in a two-column section (`widths`: unequal columns), then one paragraph
 /// in a one-column section starting `start`.
-fn two_column_section(
-    start: ew_doc::section::SectionStart,
-    widths: Vec<(f32, f32)>,
-) -> Document {
+fn two_column_section(start: ew_doc::section::SectionStart, widths: Vec<(f32, f32)>) -> Document {
     use ew_doc::section::SectionProps;
     let text: Vec<String> = (0..10)
         .map(|i| format!("Short paragraph {i}"))
@@ -13354,6 +13533,93 @@ fn list_item_first_word_gets_no_capital_squiggle() {
     assert_eq!(grammar_squiggles(&d), 1, "list switched off");
 }
 
+/// The drawn (spelling, grammar) squiggles of `l`'s first page.
+fn squiggle_counts(l: &DocLayout) -> (usize, usize) {
+    l.pages[0].items.iter().fold((0, 0), |(sp, gr), i| match i {
+        Placed::Lines { para, .. } => {
+            let grammar = para.issues.iter().filter(|x| x.2).count();
+            (sp + para.issues.len() - grammar, gr + grammar)
+        }
+        _ => (sp, gr),
+    })
+}
+
+/// A document that hides spelling or grammar errors draws no squiggles of that kind, and the other kind stays.
+#[test]
+fn hidden_proofing_marks_follow_the_documents_settings() {
+    let opts = LayoutOptions {
+        proofing: true,
+        ..LayoutOptions::default()
+    };
+    let counts = |spelling: bool, grammar: bool| {
+        let mut d = Document::from_text("item beautifull");
+        d.settings.hide_spelling_errors = spelling;
+        d.settings.hide_grammatical_errors = grammar;
+        squiggle_counts(&layout(&d, &mut LayoutCache::new(), &opts))
+    };
+    assert_eq!(counts(false, false), (1, 1), "both kinds drawn");
+    assert_eq!(counts(true, false), (0, 1), "spelling hidden");
+    assert_eq!(counts(false, true), (1, 0), "grammar hidden");
+    assert_eq!(counts(true, true), (0, 0), "both hidden");
+}
+
+/// A change of the settings a paragraph's layout reads lays the cached paragraphs out again, so the
+/// drawn lines and squiggles follow it.
+#[test]
+fn a_settings_change_lays_the_cached_paragraphs_out_again() {
+    let opts = LayoutOptions {
+        proofing: true,
+        ..LayoutOptions::default()
+    };
+    let mut cache = LayoutCache::new();
+    let mut d = Document::from_text("item beautifull");
+    layout(&d, &mut cache, &opts);
+    let misses = cache.misses;
+    d.settings.compat_mode = 14;
+    layout(&d, &mut cache, &opts);
+    assert!(
+        cache.misses > misses,
+        "the compatibility mode lays the paragraph out again: {misses} then {}",
+        cache.misses
+    );
+    let misses = cache.misses;
+    d.settings.do_not_expand_shift_return = true;
+    layout(&d, &mut cache, &opts);
+    assert!(
+        cache.misses > misses,
+        "a compatibility switch lays the paragraph out again: {misses} then {}",
+        cache.misses
+    );
+    d.settings.hide_spelling_errors = true;
+    let l = layout(&d, &mut cache, &opts);
+    assert_eq!(
+        squiggle_counts(&l),
+        (0, 1),
+        "spelling hidden on the cached paragraph"
+    );
+    d.settings.hide_spelling_errors = false;
+    let l = layout(&d, &mut cache, &opts);
+    assert_eq!(squiggle_counts(&l), (1, 1), "spelling shown again");
+}
+
+/// Allow space between paragraphs of the same style in a table is a compatibility switch a cell's layout reads, so a change of
+/// it lays the cached paragraphs out again.
+#[test]
+fn the_table_spacing_switch_lays_the_cached_paragraphs_out_again() {
+    let opts = LayoutOptions::default();
+    let mut cache = LayoutCache::new();
+    let mut d = Document::from_text("item");
+    layout(&d, &mut cache, &opts);
+    let misses = cache.misses;
+    d.settings.allow_space_of_same_style_in_table = true;
+    layout(&d, &mut cache, &opts);
+    assert!(
+        cache.misses > misses,
+        "the table spacing switch lays the paragraph out again: {misses} then {}",
+        cache.misses
+    );
+}
+
 /// Text in a language EasyWriter can't proof gets no spelling marks, and "Do not check spelling
 /// or grammar" text none either; the document default language applies to text without its own.
 #[test]
@@ -13431,10 +13697,7 @@ fn shared_section_page_totals() {
                 .insert_object(footer.len(), field(instr), &Default::default())
                 .unwrap();
         }
-        let id = doc.add_part(
-            ew_doc::PartKind::Footer,
-            vec![ew_doc::para_block(footer)],
-        );
+        let id = doc.add_part(ew_doc::PartKind::Footer, vec![ew_doc::para_block(footer)]);
         for index in 0..4 {
             let p = doc.para_mut(StoryRef::Body, &Path::top(index)).unwrap();
             p.props.line_spacing = Some(LineSpacing::Exactly(12.0));
@@ -13611,7 +13874,7 @@ fn east_asian_text_takes_the_asian_font_and_latin_text_the_latin_font() {
     let mut d = Document::from_text(text);
     d.format_range(&Pos::body(0, 0), &Pos::body(0, text.len()), &|c| {
         c.font = Some(latin.into());
-        c.font_ea = Some(asian.clone());
+        c.font_ea = Some(asian.clone().into());
     })
     .unwrap();
     let l = lay(&d);
@@ -13741,8 +14004,7 @@ fn bulgarian_text_is_hyphenated_by_its_own_rules() {
         let word = format!("{head}{tail}");
         let at = head.chars().count();
         assert!(
-            ew_proof::hyphen::hyphen_points_in(&word, &lim, ew_proof::ProofLang::Bg)
-                .contains(&at),
+            ew_proof::hyphen::hyphen_points_in(&word, &lim, ew_proof::ProofLang::Bg).contains(&at),
             "{head}-{tail}"
         );
     }
@@ -13870,9 +14132,10 @@ fn a_hidden_cell_mark_takes_no_room() {
         let mut t = Table::new(3, 2, 300.0);
         for (r, text) in [(0, "R1"), (2, "R3")] {
             for c in 0..2 {
-                t.rows[r].cells[c].blocks = vec![ew_doc::para_block(
-                    ew_doc::Paragraph::with_text(text, Default::default()),
-                )];
+                t.rows[r].cells[c].blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+                    text,
+                    Default::default(),
+                ))];
             }
         }
         for (cell, hide) in t.rows[1].cells.iter_mut().zip(hide) {
@@ -13905,32 +14168,33 @@ fn a_hidden_cell_mark_takes_no_room() {
         at(2) - at(0)
     };
     // Row 1 is one line of text; row 2's height is what's left.
-    let line =
-        {
-            let both = row3_top([false, false], Some("Tx"));
-            let mut d = Document::from_text("Above");
-            let mut t = Table::new(2, 1, 300.0);
-            t.rows[0].cells[0].blocks = vec![ew_doc::para_block(
-                ew_doc::Paragraph::with_text("R1", Default::default()),
-            )];
-            t.rows[1].cells[0].blocks = vec![ew_doc::para_block(
-                ew_doc::Paragraph::with_text("R3", Default::default()),
-            )];
-            d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t))
-                .unwrap();
-            let l = lay(&d);
-            let at = |r: u32| {
-                l.caret(&Pos {
-                    story: StoryRef::Body,
-                    path: Path(vec![1, r, 0, 0]),
-                    off: 0,
-                })
-                .unwrap()
-                .top
-            };
-            assert!(both > at(1) - at(0));
-            at(1) - at(0)
+    let line = {
+        let both = row3_top([false, false], Some("Tx"));
+        let mut d = Document::from_text("Above");
+        let mut t = Table::new(2, 1, 300.0);
+        t.rows[0].cells[0].blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+            "R1",
+            Default::default(),
+        ))];
+        t.rows[1].cells[0].blocks = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
+            "R3",
+            Default::default(),
+        ))];
+        d.insert_block(StoryRef::Body, &Path::top(1), ew_doc::Block::Table(t))
+            .unwrap();
+        let l = lay(&d);
+        let at = |r: u32| {
+            l.caret(&Pos {
+                story: StoryRef::Body,
+                path: Path(vec![1, r, 0, 0]),
+                off: 0,
+            })
+            .unwrap()
+            .top
         };
+        assert!(both > at(1) - at(0));
+        at(1) - at(0)
+    };
     let row2 = |hide: [bool; 2], second: Option<&str>| row3_top(hide, second) - line;
     let hidden = row2([true, true], None);
     assert!(
@@ -14452,7 +14716,11 @@ fn section_mark_hidden_styles() {
         let p = doc.para(StoryRef::Body, &Path::top(0)).unwrap();
         assert!(
             doc.styles
-                .resolve_char(p.props.style.as_deref(), &p.mark)
+                .resolve_char(
+                    doc.settings.theme_scope(),
+                    p.props.style.as_deref(),
+                    &p.mark
+                )
                 .hidden
         );
         doc.last_section.start = SectionStart::Continuous;
@@ -14899,10 +15167,7 @@ fn space_before_at_the_top_of_a_page_like_word() {
         ..Default::default()
     };
     let (_, top) = probe_top(
-        vec![
-            ew_doc::para_block(first.clone()),
-            para("PROBE", 24.0, true),
-        ],
+        vec![ew_doc::para_block(first.clone()), para("PROBE", 24.0, true)],
         14,
     );
     assert!(
@@ -14975,7 +15240,10 @@ fn kerning_follows_kerning_for_fonts_like_word() {
     let mut d = Document::new();
     d.styles_mut().default_chr.kern = None;
     assert!(
-        d.styles.resolve_char(None, &Default::default()).kern == 0.0,
+        d.styles
+            .resolve_char(d.settings.theme_scope(), None, &Default::default())
+            .kern
+            == 0.0,
         "no Kerning for fonts: not kerned"
     );
 }
@@ -15013,9 +15281,7 @@ fn ligatures_follow_w14_ligatures() {
             ligatures: run,
             ..Default::default()
         };
-        d.body = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
-            text, chr,
-        ))];
+        d.body = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(text, chr))];
         let l = lay(&d);
         l.pages
             .iter()
@@ -15242,8 +15508,7 @@ fn automatic_spacing_drops_between_list_items() {
             .chain(std::iter::once(plain.clone()))
             .enumerate()
             .map(|(i, p)| {
-                let mut para =
-                    ew_doc::Paragraph::with_text(&format!("P{i}"), Default::default());
+                let mut para = ew_doc::Paragraph::with_text(&format!("P{i}"), Default::default());
                 para.props = p;
                 ew_doc::para_block(para)
             })
@@ -15856,8 +16121,7 @@ fn relaid_paragraphs_keep_their_equation_numbers() {
     p2.insert_object(n, eq("c=d#"), &Default::default())
         .unwrap();
     // Paragraph 3: one more.
-    d.body
-        .push(ew_doc::para_block(ew_doc::Paragraph::new()));
+    d.body.push(ew_doc::para_block(ew_doc::Paragraph::new()));
     let p3 = d.para_mut(StoryRef::Body, &Path::top(3)).unwrap();
     p3.insert_object(0, eq("e=f#"), &Default::default())
         .unwrap();
@@ -16064,19 +16328,19 @@ fn space_after_stays_clear_before_a_numbered_paragraph_without_a_label() {
 #[test]
 fn shape_fills_paint_their_frame() {
     use display::{Paint, paint_for};
-    use std::sync::Arc;
     use ew_doc::fill::{Gradient, GradientFlip, GradientKind, PathShape};
     use ew_doc::wordart::GradStop;
+    use std::sync::Arc;
     let frame = Rect::new(10.0, 20.0, 100.0, 50.0);
     let stops = vec![
         GradStop {
             pos: 0.0,
-            color: Rgb::BLACK,
+            color: Rgb::BLACK.into(),
             transparency: 0.0,
         },
         GradStop {
             pos: 100.0,
-            color: Rgb::WHITE,
+            color: Rgb::WHITE.into(),
             transparency: 40.0,
         },
     ];
@@ -16157,7 +16421,7 @@ fn shape_fills_paint_their_frame() {
     assert_eq!(
         paint_for(
             &Fill::Solid {
-                color: Rgb::WHITE,
+                color: Rgb::WHITE.into(),
                 transparency: 70.0
             },
             frame
@@ -16244,12 +16508,8 @@ fn ambiguous_widths_keep_grid() {
     spanned.rows[0].cells[0].props.span = 2;
     for table in [conflicting, percentage, invalid, different_total, spanned] {
         let mut d = Document::from_text("After");
-        d.insert_block(
-            StoryRef::Body,
-            &Path::top(0),
-            ew_doc::Block::Table(table),
-        )
-        .unwrap();
+        d.insert_block(StoryRef::Body, &Path::top(0), ew_doc::Block::Table(table))
+            .unwrap();
         let l = lay(&d);
         let [(x0, _, _)] = para_at(&l, &[0, 1, 0, 0])[..] else {
             panic!("cell missing")
@@ -17749,12 +18009,14 @@ fn float_font_keeps_line_height() {
 #[test]
 fn ink_member_of_a_group_draws_its_fallback_picture() {
     use crate::display::Draw;
-    use std::sync::Arc;
     use ew_doc::graphic::{Graphic, GraphicItem, GraphicKind};
     use ew_doc::para::{Float, GroupChild};
+    use std::sync::Arc;
     let items = vec![GraphicItem::Image {
         rect: [0.0, 0.0, 60.0, 30.0],
         media: "preview".into(),
+        crop: [0.0; 4],
+        recolor: None,
     }];
     let ink = InlineObject::Graphic {
         w: 60.0,
@@ -17812,6 +18074,85 @@ fn ink_member_of_a_group_draws_its_fallback_picture() {
     assert!(
         (r.w - 60.0).abs() < 0.01 && (r.h - 30.0).abs() < 0.01,
         "{r:?}"
+    );
+}
+
+/// A diagram's picture is drawn with its crop, as an inline picture's is, and with a recolour inside a group whose effect
+/// recolours it; one with neither is the bare picture.
+#[test]
+fn a_diagram_picture_draws_its_crop_and_recolour() {
+    use crate::display::Draw;
+    use ew_doc::adjust::Recolor;
+    use ew_doc::graphic::{Graphic, GraphicItem, GraphicKind};
+    use ew_doc::para::Float;
+    use std::sync::Arc;
+    let duotone = Recolor::Duotone(Rgb(0x10, 0x20, 0x30), Rgb(0xe0, 0xe8, 0xf0));
+    let drawn = |crop: [f32; 4], recolor: Option<Recolor>| {
+        let diagram = InlineObject::Graphic {
+            w: 100.0,
+            h: 100.0,
+            alt: String::new(),
+            float: Float::default(),
+            graphic: Arc::new(Graphic {
+                kind: GraphicKind::Diagram,
+                items: vec![GraphicItem::Image {
+                    rect: [0.0, 0.0, 100.0, 100.0],
+                    media: "pic".into(),
+                    crop,
+                    recolor,
+                }],
+                w: 100.0,
+                h: 100.0,
+                ..Default::default()
+            }),
+        };
+        let mut d = Document::from_text("A diagram.");
+        d.insert_object(&Pos::body(0, 0), diagram, &Default::default())
+            .expect("the diagram goes in");
+        let l = lay(&d);
+        fn found(draws: &[Draw], out: &mut Vec<Draw>) {
+            for d in draws {
+                match d {
+                    Draw::Image { media, .. } if media == "pic" => out.push(d.clone()),
+                    Draw::Group(g)
+                        if g.items
+                            .iter()
+                            .any(|i| matches!(i, Draw::Image { media, .. } if media == "pic")) =>
+                    {
+                        out.push(d.clone())
+                    }
+                    Draw::Rotated { items, .. } | Draw::Clip { items, .. } => found(items, out),
+                    Draw::Figure { draws, .. } => found(draws, out),
+                    Draw::Group(g) => found(&g.items, out),
+                    _ => {}
+                }
+            }
+        }
+        let mut out = Vec::new();
+        found(
+            &crate::display::page_display(&d, &l.pages[0], &Default::default()),
+            &mut out,
+        );
+        out
+    };
+    let out = drawn([0.25, 0.0, 0.25, 0.0], Some(duotone));
+    let [Draw::Group(g)] = out.as_slice() else {
+        panic!("a recoloured picture is drawn in a group: {out:?}")
+    };
+    assert!(
+        matches!(g.effects.as_slice(), [ew_scene::Effect::Adjust(live)] if live.recolor == Some(duotone)),
+        "the group recolours its picture: {:?}",
+        g.effects
+    );
+    assert!(
+        matches!(g.items.as_slice(), [Draw::Image { crop, .. }] if *crop == [0.25, 0.0, 0.25, 0.0]),
+        "the picture keeps its crop: {:?}",
+        g.items
+    );
+    let out = drawn([0.0; 4], None);
+    assert!(
+        matches!(out.as_slice(), [Draw::Image { crop, .. }] if *crop == [0.0; 4]),
+        "a picture with neither is drawn bare and whole: {out:?}"
     );
 }
 
@@ -18179,8 +18520,7 @@ fn tiny_grid_scales_to_width() {
 fn absolute_footer(text: &str, height: f32) -> Document {
     use ew_doc::para::Anchor;
     use ew_doc::props::TableFloat;
-    let para =
-        |text| ew_doc::para_block(ew_doc::Paragraph::with_text(text, Default::default()));
+    let para = |text| ew_doc::para_block(ew_doc::Paragraph::with_text(text, Default::default()));
     let mut table = Table::new(1, 1, 468.0);
     table.props.float = Some(TableFloat {
         y: 650.0,
@@ -19165,8 +19505,7 @@ fn early_float_survives_a_column_break_into_another_width() {
 /// without is still squeezed to the margins.
 #[test]
 fn table_with_its_own_width_is_not_squeezed_to_the_margins() {
-    let text =
-        |s: &str| ew_doc::para_block(ew_doc::Paragraph::with_text(s, Default::default()));
+    let text = |s: &str| ew_doc::para_block(ew_doc::Paragraph::with_text(s, Default::default()));
     let second_column_x = |own: Option<f32>| {
         let mut t = Table::new(1, 3, 936.0);
         t.props.width = own;
@@ -19707,10 +20046,7 @@ fn kept_lines_below_a_tall_first_page_header_move_whole_to_page_two() {
     let header_h = bottom - 12.0 - (h - 36.0) - s.header;
     let mut head = ew_doc::Paragraph::with_text("Title", Default::default());
     exact(&mut head, header_h);
-    let id = d.add_part(
-        ew_doc::PartKind::Header,
-        vec![ew_doc::para_block(head)],
-    );
+    let id = d.add_part(ew_doc::PartKind::Header, vec![ew_doc::para_block(head)]);
     let mut first_sect = s.clone();
     first_sect.title_page = true;
     first_sect.headers.first = Some(id);
@@ -19979,4 +20315,41 @@ fn fit_text_spreads_and_squeezes_the_run_to_its_width() {
             b.x
         );
     }
+}
+
+/// Field shading draws Word's grey behind the stretches `shaded_fields` names on their own paragraph, and nothing without them.
+#[test]
+fn a_shaded_field_stretch_is_filled_with_the_field_shading_grey() {
+    let mut d = Document::from_text("Page ");
+    d.insert_object(
+        &Pos::body(0, 5),
+        InlineObject::Field {
+            instr: "PAGE".into(),
+            result: "1".into(),
+            locked: false,
+            dirty: false,
+            code: false,
+            form: String::new(),
+        },
+        &Default::default(),
+    )
+    .expect("the paragraph takes the field");
+    let l = lay(&d);
+    let greys = |opts: &display::DisplayOptions| {
+        display::page_display(&d, &l.pages[0], opts)
+            .iter()
+            .filter(|x| matches!(x, display::Draw::Fill { color, .. } if *color == crate::fields::FIELD_SHADING))
+            .count()
+    };
+    let shaded = display::DisplayOptions {
+        shaded_fields: vec![display::ShadedField {
+            story: StoryRef::Body,
+            path: Pos::body(0, 0).path,
+            from: 5,
+            to: 8,
+        }],
+        ..Default::default()
+    };
+    assert_eq!(greys(&shaded), 1, "the field's stretch is filled once");
+    assert_eq!(greys(&Default::default()), 0, "nothing names a field");
 }

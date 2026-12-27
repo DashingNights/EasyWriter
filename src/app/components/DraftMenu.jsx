@@ -16,6 +16,7 @@ import { BLOCK_SECTIONS } from '../tool-rank.mjs';
 import { entryKey, listTools, toolContext } from '../tools.js';
 import { PointerMenu } from './board/BoardMenu.jsx';
 import { documentTools, editAltText, insertTable } from '../../document/tools.js';
+import { areaViewports } from '../../document/canvas/overlay.jsx';
 import { headerAreaAt, hitOf, wordAt } from '../../document/wp/context-menu/hit.js';
 import { mini, MiniToolbar } from '../../document/wp/context-menu/MiniToolbar.jsx';
 import { entriesFor, WordMenu } from '../../document/wp/context-menu/WordMenu.jsx';
@@ -79,6 +80,12 @@ function selectAtom(ed, at) {
   }
   return true;
 }
+
+/** The word with a red line at client point (x, y) of a canvas draft → hitOf's `spelling`, or null. */
+const canvasSpelling = (session, x, y) => Promise.resolve(areaViewports(session.id).find((vp) => {
+  const r = vp.root.getBoundingClientRect(); // a split shows two
+  return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+})?.a11y?.spellingAt(x, y) ?? null).catch(() => null);
 
 const inDocument = () => activeSurface()?.format === 'document';
 const isMenuKey = (e) => e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey);
@@ -164,7 +171,10 @@ export function DraftMenu() {
       const sel = main?.state.selection;
       if (!headerArea && ed && ed === main && ['canvas', 'planChart'].includes(sel?.node?.type.name)) return; // a canvas or plan chart: the block menu (onOpen)
       last.word = true;
-      openWord({ x: last.at.x + 12, y: last.at.y }, { headerArea }); // 12 px right of the pointer: clear of the caret
+      const { x, y } = last.at;
+      const open = (more) => openWord({ x: x + 12, y }, more); // 12 px right of the pointer: clear of the caret
+      if (canvas) canvasSpelling(activeSurface().session, x, y).then((spelling) => open({ spelling }));
+      else open({ headerArea });
     };
     const onKey = (e) => {
       if (!isMenuKey(e)) return;
@@ -179,7 +189,7 @@ export function DraftMenu() {
         Promise.resolve(canvas.selection()).then(async (sel) => {
           const c = sel ? await canvas.caret(sel.head) : null;
           const r = canvasCaretRect(canvas.id, c);
-          openWord(r ? { x: r.left, y: r.bottom } : { x: 40, y: 120 });
+          openWord(r ? { x: r.left, y: r.bottom } : { x: 40, y: 120 }, { spelling: r && await canvasSpelling(canvas, r.left, (r.top + r.bottom) / 2) });
         }).catch(() => {});
         return;
       }
@@ -226,13 +236,16 @@ export function DraftMenu() {
   const T = isDocument ? documentTools(ed) : textTools(ed); // the open format's own commands (docs/plans/document.md Risks)
   const c = toolContext(null);
   const act = (name) => () => window.api.editMenu.act(name);
-  // A right-click on a misspelling selects it (Chromium), so a suggestion replaces the selection, keeping its marks. Chromium's
-  // own replaceMisspelling finds no misspelling once the focus has been in the menu.
+  // A right-click on a misspelling selects it (Chromium), so a suggestion replaces the word in the selection, keeping its marks. A
+  // word already selected keeps its selection, which may hold a space beside it (a double-click on Windows takes the one after).
+  // Chromium's own replaceMisspelling finds no misspelling once the focus has been in the menu.
   const replace = (w) => () => run((x) => x.command(({ tr }) => {
     const { from, to } = tr.selection;
-    if (tr.doc.textBetween(from, to) !== menu.misspelledWord) return false;
-    tr.insertText(w, from, to);
-    return true;
+    const word = menu.misspelledWord;
+    for (let at = from; at + word.length <= to; at++) {
+      if (tr.doc.textBetween(at, at + word.length) === word) return !!tr.insertText(w, at, at + word.length);
+    }
+    return false;
   }));
   const item = (label, icon, shortcut, fn, enabled = true, variant) => (
     <DropdownMenuItem key={label} variant={variant} disabled={!enabled} onSelect={() => (picked.current = fn)}>{icon}{label}<DropdownMenuShortcut>{shortcut}</DropdownMenuShortcut></DropdownMenuItem>

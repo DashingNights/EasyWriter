@@ -5,9 +5,9 @@
 //! than its data.
 use std::sync::Arc;
 
-use serde_json::{Value, json};
 use ew_doc::para::{InlineObject, OBJ, ObjectBox};
-use ew_doc::{Id, Pos, RevisionKind, StoryRef};
+use ew_doc::{Document, Id, Pos, RevisionKind, SectionProps, StoryRef};
+use serde_json::{Value, json};
 
 use super::insert::base64_decode;
 use crate::cmd::new_revision;
@@ -18,6 +18,9 @@ pub(crate) const DELETED: &str = "This smart canvas is deleted in a tracked chan
 
 /// The box kind whose `box.set` is a tracked change while Track Changes is on.
 const CANVAS: &str = "canvas";
+
+/// The box kind of a plan chart, whose data `box.list` leaves out.
+const PLAN_CHART: &str = "planChart";
 
 /// The largest box data taken (a canvas holding pictures carries them as data URLs).
 pub(crate) const MAX_DATA: usize = 256 << 20;
@@ -30,7 +33,16 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("box.get", "Object Data", "Object", get).params(r#"{"id": number} → {id (the box read: a changed box's newest), kind, data, file, w, h, deleted}"#).pure(),
         // Every story's boxes, for code that rewrites them (a flowchart removed from
         // the library leaves plain copies), and the caret section's text width, which a new box spans.
-        CommandSpec::new("box.list", "Objects", "Object", list).params(r#"{} → {boxes: [{id, kind, data, w, h, deleted}], column: number (points)}"#).pure(),
+        CommandSpec::new("box.list", "Objects", "Object", list).params(r#"{} → {boxes: [{id, kind, data (left out for a planChart, whose data holds its cut: planChart.list reads it), w, h, deleted}], column: number (points)}"#).pure(),
+        CommandSpec::new("box.refresh", "Refresh plan chart", "Object", set).params(
+            r#"{"id": number (the box's stable id, frames()), "data": string (JSON, the box kind's own), "fallback"?: string (a PNG as base64 or a data URL), "w"?: number, "h"?: number (points; the box's size, else kept)}"#,
+        ),
+        CommandSpec::new("box.view", "View options", "Object", set).params(
+            r#"{"id": number (the box's stable id, frames()), "data": string (JSON, the box kind's own), "fallback"?: string (a PNG as base64 or a data URL), "w"?: number, "h"?: number (points; the box's size, else kept)}"#,
+        ),
+        CommandSpec::new("box.fit", "Fit frame", "Object", set).params(
+            r#"{"id": number (the box's stable id, frames()), "data": string (JSON, the box kind's own), "fallback"?: string (a PNG as base64 or a data URL), "w"?: number, "h"?: number (points; the box's size, else kept)}"#,
+        ),
         CommandSpec::new("box.insert", "Insert Object", "Object", insert).params(
             r#"{"kind": "canvas|planChart", "data": string (JSON, the kind's own), "fallback": string (a PNG as base64 or a data URL), "w"?: number (points; default the text column, the height from the picture's aspect)} → {media, width, height}"#,
         ),
@@ -122,29 +134,34 @@ fn list(s: &mut Session, _: &Value) -> CmdResult {
                     && let Some(b) = &f.r#box
                 {
                     let deleted = p.props_of_char(off).del.is_some();
-                    boxes.push(json!({"id": f.id.0, "kind": b.kind, "data": b.data, "w": w, "h": h, "deleted": deleted}));
+                    let mut entry =
+                        json!({"id": f.id.0, "kind": b.kind, "w": w, "h": h, "deleted": deleted});
+                    if b.kind != PLAN_CHART {
+                        entry["data"] = json!(b.data);
+                    }
+                    boxes.push(entry);
                 }
             }
         }
     }
-    // The text width of the caret's section (the body's last section when the caret is in another story).
-    let top = if s.sel.focus.story == StoryRef::Body {
-        s.sel
-            .focus
-            .path
-            .0
-            .first()
-            .map_or(usize::MAX, |i| *i as usize)
+    let column = section_of(&s.doc, &s.sel.focus).map_or(468.0, SectionProps::text_width);
+    Ok(json!({"boxes": boxes, "column": column}))
+}
+
+/// The section `at` is in: the first whose last top-level paragraph is at or after `at`'s, else the last. A place in another
+/// story than the body is in the body's last section.
+pub fn section_of<'d>(doc: &'d Document, at: &Pos) -> Option<&'d SectionProps> {
+    let top = if at.story == StoryRef::Body {
+        at.path.0.first().map_or(usize::MAX, |i| *i as usize)
     } else {
         usize::MAX
     };
-    let sections = s.doc.sections();
-    let column = sections
+    let sections = doc.sections();
+    sections
         .iter()
         .find(|(end, _)| *end >= top)
         .or(sections.last())
-        .map_or(468.0, |(_, sp)| sp.text_width());
-    Ok(json!({"boxes": boxes, "column": column}))
+        .map(|(_, sp)| *sp)
 }
 
 /// The kinds a box can be (the docx stash's).
@@ -481,7 +498,11 @@ mod tests {
                 ("planChart".to_string(), narrow.round())
             ]
         );
-        assert_eq!(l["boxes"][1]["data"], "{\"planId\":\"p\"}");
+        assert_eq!(
+            l["boxes"][1].get("data"),
+            None,
+            "a plan chart's data is not listed"
+        );
         s.run("edit.undo", &json!({})).unwrap();
         assert_eq!(
             s.run("box.list", &json!({})).unwrap()["boxes"]
@@ -490,6 +511,44 @@ mod tests {
                 .len(),
             1,
             "one undo takes the last insert back"
+        );
+    }
+
+    #[test]
+    fn list_leaves_a_plan_charts_data_out_and_its_refresh_is_one_undo_step() {
+        let mut s = Session::new(ew_doc::Document::from_text("before"));
+        s.run("caret.docEnd", &json!({})).unwrap();
+        for (kind, data) in [("canvas", "{\"w\":1}"), ("planChart", "{\"v\":1}")] {
+            s.run(
+                "box.insert",
+                &json!({"kind": kind, "data": data, "fallback": PNG}),
+            )
+            .unwrap();
+        }
+        s.note_ids();
+        let l = s.run("box.list", &json!({})).unwrap();
+        let boxes = l["boxes"].as_array().unwrap();
+        assert_eq!(boxes[0]["data"], "{\"w\":1}", "a canvas keeps its data");
+        assert_eq!(boxes[1]["kind"], "planChart");
+        assert_eq!(boxes[1].get("data"), None, "a plan chart's is left out");
+        let id = boxes[1]["id"].as_u64().unwrap();
+        s.run(
+            "box.refresh",
+            &json!({"id": id, "data": "{\"v\":2}", "fallback": PNG2, "w": 50, "h": 20}),
+        )
+        .unwrap();
+        assert_eq!(s.undo_label(), Some("Refresh plan chart"));
+        let got = s.run("box.get", &json!({"id": id})).unwrap();
+        assert_eq!(
+            (got["data"].as_str(), got["w"].as_f64(), got["h"].as_f64()),
+            (Some("{\"v\":2}"), Some(50.0), Some(20.0)),
+            "the new data and size"
+        );
+        s.run("edit.undo", &json!({})).unwrap();
+        assert_eq!(
+            s.run("box.get", &json!({"id": id})).unwrap()["data"],
+            "{\"v\":1}",
+            "one undo puts the old data back"
         );
     }
 

@@ -2,10 +2,10 @@
 
 use std::sync::Arc;
 
-use kurbo::{BezPath, PathEl};
 use ew_doc::freeform::FreePath;
 use ew_doc::shape::{Geometry, LineEnd, Lines, Network, Segment, Vertex};
 use ew_shape::{End, head, outline};
+use kurbo::{BezPath, PathEl};
 
 use crate::figure::{preset, shape_of};
 

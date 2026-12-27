@@ -29,6 +29,13 @@ const run = async (ctx, id, args = {}) => !!(await Promise.resolve(ctx.engine.ex
 /** Runs the steps [[id, args]] as one undo step → whether they ran. */
 const runMany = async (ctx, steps) => !!(await Promise.resolve(ctx.engine.execMany(steps)).catch(() => null))?.ok;
 
+/** Merging and splitting cells leaves no tracked change, so while changes are tracked it asks first → whether to go on. */
+async function untrackedOk(ctx, title) {
+  const id = 'review.trackChanges';
+  const st = ctx.stateOf?.(id) ?? (await Promise.resolve(ctx.engine.state?.([id])).catch(() => null))?.[id];
+  return !st?.checked || !!(await ctx.dialog('untrackedChange', { title }));
+}
+
 /** A row that opens a dialog and acts on its result through the engine: `go(ctx, arg)` → true when it acted. */
 const dialogRow = (go, more = {}) => ({ run: (ctx, arg) => (ctx.engine ? go(ctx, arg) : false), enabled: (ctx) => !!ctx.engine, ...more });
 
@@ -118,9 +125,10 @@ const notInBox = (ctx) => (inTextBox(ctx) && !ctx.in?.table ? 'A text box cannot
 /** Opens Page Setup on `tab` for a canvas draft: the dialog reads the section and writes it through the engine itself. */
 const pageSetup = (tab) => dialogRow(async (ctx, arg) => {
   const index = typeof arg?.section === 'number' ? arg.section : undefined;
-  const [sect, settings] = await Promise.all([query(ctx, 'layout.section', index == null ? {} : { index }), query(ctx, 'document.settings')]);
+  const [sect, settings, states] = await Promise.all([query(ctx, 'layout.section', index == null ? {} : { index }), query(ctx, 'document.settings'),
+    Promise.resolve(ctx.engine.state(['layout.margins'])).catch(() => null)]);
   if (!sect) return false;
-  await ctx.dialog('pageSetup', { tab, engine: { sect, settings: settings ?? {} } });
+  await ctx.dialog('pageSetup', { tab, engine: { sect, settings: settings ?? {}, pages: states?.['layout.margins']?.value ?? null } });
   return true;
 });
 
@@ -609,9 +617,10 @@ const TABLES = {
     return INSERT_SHIFT[mode] ? shiftCells(ctx, 'table.insertCells', INSERT_SHIFT[mode]) : false;
   }),
   'tableLayout.merge.splitCells': dialogRow(async (ctx) => {
+    if (!(await untrackedOk(ctx, 'Split Cells'))) return false;
     const t = await query(ctx, 'table.get');
     const o = await ctx.dialog('splitCells', { several: !!t?.selection });
-    return o ? run(ctx, 'table.split', { columns: o.cols, rows: o.rows, mergeFirst: !!o.merge }) : false;
+    return o ? run(ctx, 'table.split', { columns: o.cols, rows: o.rows, mergeFirst: !!o.merge, untracked: true }) : false;
   }),
   'tableLayout.merge.splitTable': 'table.splitTable',
   'tableLayout.cellSize.autoFit.autoFitContents': exec('table.autofit', { mode: 'contents' }),
@@ -668,8 +677,9 @@ const TABLES = {
   'tableLayout.rowsColumns.delete.deleteRows': 'table.deleteRow',
   'tableLayout.rowsColumns.delete.deleteColumns': 'table.deleteColumn',
   'tableLayout.rowsColumns.delete.deleteTable': 'table.deleteTable',
-  // Off with no reason at one cell, as the DOM editor's is (tool search hides it there).
-  'tableLayout.merge.mergeCells': exec('table.merge', undefined, { hide: (ctx) => !!ctx.in?.table && ctx.stateOf?.('table.merge')?.enabled === false }),
+  // Off with no reason at one cell, as the DOM editor's is (tool search hides it there). The engine cannot mark a merge or a split
+  // as a tracked change, and refuses them while tracking without `untracked`, so they ask first then.
+  'tableLayout.merge.mergeCells': exec('table.merge', async (_arg, ctx) => ((await untrackedOk(ctx, 'Merge Cells')) ? { untracked: true } : null), { hide: (ctx) => !!ctx.in?.table && ctx.stateOf?.('table.merge')?.enabled === false }),
   ...Object.fromEntries(CELL_ALIGNS.map(([key, value]) => [`tableLayout.alignment.${key}`, exec('table.cellAlign', { value }, { active: (e) => e?.value === value })])),
 };
 

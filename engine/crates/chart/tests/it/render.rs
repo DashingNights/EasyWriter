@@ -126,3 +126,52 @@ fn a_chart_makes_a_pdf_page_through_export_lists() {
     let pdf = ew_pdf::export_lists(&lists, &NoMedia).expect("a PDF of two charts");
     assert!(pdf.starts_with(b"%PDF"), "a PDF");
 }
+
+#[test]
+fn a_label_inter_lacks_is_drawn_in_a_font_that_has_it() {
+    // Inter lacks the full block U+2588, which the compiled-in JetBrains Mono has.
+    const HOLED: &str = "a\u{2588}b";
+    let mut chart = Chart::sample(Kind::Column(Grouping::Standard));
+    chart.title = Some(HOLED.to_owned());
+    chart.axes.value.title = Some(HOLED.to_owned());
+    let list = draw(&chart, SIZE, &ChartTheme::LIGHT);
+    let items = &list.layers()[0].items;
+    let (mut title, mut turned): (Vec<&Draw>, Vec<&Draw>) = (Vec::new(), Vec::new());
+    for item in items {
+        match item {
+            Draw::Glyphs { size: 12.0, .. } => title.push(item),
+            Draw::Turned { items, .. } => turned.extend(items),
+            _ => {}
+        }
+    }
+    for (what, runs, style) in [
+        ("title", title, "SemiBold"),
+        ("axis title", turned, "Regular"),
+    ] {
+        let mut shown = String::new();
+        let mut pens = Vec::new();
+        for run in runs {
+            let Draw::Glyphs {
+                face, glyphs, text, ..
+            } = run
+            else {
+                panic!("the {what} is text: {run:?}");
+            };
+            assert!(
+                glyphs.iter().all(|g| g.0 != 0),
+                "the {what}'s {text:?} is drawn in {face:?} with a missing glyph"
+            );
+            if text.contains(['a', 'b']) {
+                assert_eq!(
+                    (face.family.as_str(), face.style.as_str()),
+                    ("Inter", style),
+                    "the {what}'s {text:?}"
+                );
+            }
+            shown.push_str(text);
+            pens.extend(glyphs.iter().map(|g| g.1));
+        }
+        assert_eq!(shown, HOLED, "the {what}");
+        assert!(pens.is_sorted_by(|a, b| a < b), "the pens rise: {pens:?}");
+    }
+}

@@ -12,6 +12,15 @@ use std::collections::HashMap;
 use ew_metafile::{HAlign, Item, Picture, Seg, Text, VAlign};
 use vello_cpu::kurbo::{self, Affine, BezPath, PathEl, Shape};
 
+mod read;
+mod write;
+
+pub use read::{
+    Lost, MAX_IMPORT_LAYERS, SvgImport, SvgKind, SvgLayer, SvgMask, SvgMasked, SvgRefusal, SvgText,
+    read_svg,
+};
+pub use write::{SvgOptions, SvgPart, SvgWritten, write_svg};
+
 /// Most elements read from one file, and how deep they nest: a hostile file stops there.
 const MAX_NODES: usize = 100_000;
 const MAX_DEPTH: usize = 64;
@@ -675,6 +684,19 @@ fn color(v: &str) -> Option<[u8; 3]> {
     named.iter().find(|(n, _)| *n == lower).map(|(_, c)| *c)
 }
 
+/// `n`'s declarations in the order they apply, the last of a property winning: its attributes (`style` among them, which
+/// no property takes), then each rule of `sheet` that matches it, then its `style` attribute's.
+fn declared(n: &Node, sheet: &[Rule]) -> Vec<(String, String)> {
+    let mut out = n.attrs.clone();
+    for r in sheet.iter().filter(|r| r.matches(n)) {
+        out.extend(r.decls.iter().cloned());
+    }
+    if let Some(st) = n.attr("style") {
+        out.extend(declarations(st));
+    }
+    out
+}
+
 // ---------------------------------------------------------------------------------------------
 // Reading the drawing
 
@@ -693,18 +715,8 @@ impl Reader<'_> {
             hidden: parent.hidden,
             ..parent.clone()
         };
-        for (k, v) in &n.attrs {
-            self.set(&mut s, k, v);
-        }
-        for r in self.sheet.iter().filter(|r| r.matches(n)) {
-            for (k, v) in &r.decls {
-                self.set(&mut s, k, v);
-            }
-        }
-        if let Some(st) = n.attr("style") {
-            for (k, v) in declarations(st) {
-                self.set(&mut s, &k, &v);
-            }
+        for (k, v) in declared(n, &self.sheet) {
+            self.set(&mut s, &k, &v);
         }
         s
     }

@@ -12,7 +12,7 @@ use super::{
 /// Narrow cells and float spans must retain their usable width.
 const MIN_LINE_WIDTH: f32 = 1.0;
 /// How far a line may run in Word 2010's layout once a stop past its right indent let it run on (`Scan::tab`): Word's widest
-/// page, 22 in. ponytail: Word's own end for such a line is unprobed past 887 pt (probe efl_tabs_docx.py, case L).
+/// page, 22 in. Word's own end for such a line is unprobed past 887 pt (probe efl_tabs_docx.py, case L).
 const RUN_ON: f32 = 1584.0;
 
 /// What a paragraph's lines are broken with: the paragraph's measures and the state the lines
@@ -36,6 +36,9 @@ struct Breaker<'e> {
     tabs_past_right: bool,
     /// Word stretches a justified line ending in a manual line break unless the document says not to.
     expand_break: bool,
+    /// The text box's Wrap text in shape is off ([`ew_doc::DrawingText::no_wrap`]): a line ends only at a break and the
+    /// paragraph's end, and runs past its span on the side its alignment gives.
+    no_wrap: bool,
     /// Hyphenation Options: the zone, and how many lines in a row may end with a hyphen.
     zone: f32,
     hyph_limit: usize,
@@ -196,6 +199,7 @@ impl<'e> Breaker<'e> {
         let rp = pl.rp.clone();
         let width = env.width.max(MIN_LINE_WIDTH);
         let settings = &env.doc.settings;
+        let no_wrap = env.drawing.is_some_and(|d| d.no_wrap);
         let text_h = pl
             .styles
             .get(mark_style as usize)
@@ -215,7 +219,7 @@ impl<'e> Breaker<'e> {
         // out. Probe wrapline-15 (ef3_probes_docx.py): an Aptos 12 line with a top-and-bottom picture 14.5 pt below its top
         // goes below the picture and one 15 pt below stays above it, at single, 1.16 and double spacing; in compatibility
         // mode the 1.16 line stays above only from 17 pt. Word page 388: the fixture's labels at 1.16 over pictures 16 pt
-        // down. ponytail: square, tight and through wrapping keep the whole line, unprobed.
+        // down. Square, tight and through wrapping keep the whole line, unprobed.
         let tb_h = match (rp.line_spacing, text_h) {
             (LineSpacing::Multiple(m), Some(h)) if settings.compat_mode >= 15 && m > 1.0 => {
                 h.max(1.0)
@@ -238,9 +242,11 @@ impl<'e> Breaker<'e> {
                 None
             },
             shrink_spaces: rp.align == Align::Justify
-                && settings.compat_mode >= ew_doc::COMPAT_MODE_CURRENT,
+                && settings.compat_mode >= ew_doc::COMPAT_MODE_CURRENT
+                && !no_wrap,
             tabs_past_right: settings.compat_mode >= ew_doc::COMPAT_MODE_CURRENT,
             expand_break: !settings.do_not_expand_shift_return,
+            no_wrap,
             zone: Some(settings.hyphenation_zone)
                 .filter(|z| z.is_finite() && *z >= 0.0)
                 .unwrap_or(HYPHENATION_ZONE)
@@ -728,7 +734,7 @@ impl<'e> Breaker<'e> {
         };
         // EasyWriter: a picture that sets its line's height stands for Single there, and Multiple spacing adds its share of
         // the text's single line under it, as under text (Word probes at 1.16, 1.5 and 2 times, pictures 30 to 120 pt,
-        // Aptos 12 and 24 pt and Calibri 11 pt: .smoke-data/word/fixture/walk/picline_docx.py). ponytail: multiples under
+        // Aptos 12 and 24 pt and Calibri 11 pt: .smoke-data/word/fixture/walk/picline_docx.py). Multiples under
         // 1 add nothing, unprobed.
         let picture_extra = match rp.line_spacing {
             LineSpacing::Multiple(m) if text_pictures > 0.0 => (m - 1.0).max(0.0) * text_natural,
@@ -802,7 +808,7 @@ impl<'e> Breaker<'e> {
             (None, Align::Right) => slack,
             _ => 0.0,
         };
-        if shift > 0.0 && slack > 0.0 {
+        if (shift > 0.0 && slack > 0.0) || (self.no_wrap && display.is_none() && shift != 0.0) {
             for v in sc.xs.iter_mut().skip(align_from - c0) {
                 *v += shift;
             }
@@ -820,6 +826,7 @@ impl<'e> Breaker<'e> {
         let stretch_end =
             sc.end == LineEnd::Wrap || (sc.end == LineEnd::LineBreak && self.expand_break);
         let justify = display.is_none()
+            && !self.no_wrap
             && ((rp.align == Align::Justify && stretch_end) || rp.align == Align::Distribute);
         // A line that only fits with shrunk spaces is shrunk, the last line of the paragraph too.
         let shrink = display.is_none() && self.shrink_spaces && slack < 0.0 && last_tab.is_none();
@@ -945,7 +952,7 @@ impl<'e> Breaker<'e> {
     /// EasyWriter: whether a dropped letter and its distance leave too little of the line beside them, so the text starts
     /// below the letter's lines at the indent, as Word does (probed: a 30.84 pt T in a 451.3 pt column keeps text beside it
     /// at a 400 pt distance, 20.3 pt left, and puts it below at 405 pt, 15.5 pt left; the fixture's 1,584 pt case, Word
-    /// page 99). ponytail: Word's threshold lies between those two; 18 pt (a quarter inch) is taken.
+    /// page 99). Word's threshold lies between those two; 18 pt (a quarter inch) is taken.
     fn drop_cap_below(&self, pl: &ParaLayout) -> bool {
         const MIN_BESIDE: f32 = 18.0;
         matches!(pl.drop_cap, Some((_, _, dw)) if dw > 0.0 && self.first_left.max(self.rp.indent_left) + dw + MIN_BESIDE > self.base_right)
@@ -1138,6 +1145,15 @@ fn justify_line(
 }
 
 impl Scan {
+    /// The edge a cluster or a tab stop may not pass on this line; none when the paragraph's lines do not wrap.
+    fn wrap_edge(&self, bk: &Breaker) -> f32 {
+        if bk.no_wrap {
+            f32::INFINITY
+        } else {
+            self.right_edge
+        }
+    }
+
     /// Put clusters on the line until it is full or ends.
     fn scan(&mut self, bk: &mut Breaker, pl: &mut ParaLayout) {
         while self.j < bk.n && !self.step(bk, pl) {}
@@ -1193,7 +1209,7 @@ impl Scan {
             ptab.unwrap_or_else(|| next_tab(self.x, &rp.tabs, bk.default_tab, bk.hanging_at));
         // A stop of the paragraph's own past the right indent. A default stop there still wraps (below).
         let own = ptab.is_none()
-            && stop.pos > self.right_edge + 0.01
+            && stop.pos > self.wrap_edge(bk) + 0.01
             && rp
                 .tabs
                 .iter()
@@ -1234,7 +1250,7 @@ impl Scan {
             return true;
         }
         self.xs.push(self.x);
-        if ptab.is_none() && stop.pos > self.right_edge + 0.01 && stop.align == TabAlign::Left {
+        if ptab.is_none() && stop.pos > self.wrap_edge(bk) + 0.01 && stop.align == TabAlign::Left {
             // Not when only markers (a bookmark, say) are before it: the line is empty.
             if has_content(pl, self.c0, j) {
                 // Tab past the right indent wraps: like Word, it starts the next line
@@ -1320,7 +1336,7 @@ impl Scan {
             0.0
         };
         let fits = absorbs
-            || self.x + advance - pl.auto_space_after(j) <= self.right_edge + shrink + 0.01
+            || self.x + advance - pl.auto_space_after(j) <= self.wrap_edge(bk) + shrink + 0.01
             || c.kind == ClKind::Space
             || c.kind == ClKind::Marker;
         if !fits

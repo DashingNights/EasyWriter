@@ -5,11 +5,11 @@ use std::sync::Arc;
 
 use ew_doc::fill::{Fill, Gradient, GradientFlip, GradientKind, PathShape};
 use ew_doc::para::ShapeKind;
-use ew_doc::props::Rgb;
+use ew_doc::props::{Color, Rgb};
 use ew_doc::wordart::{GradStop, MAX_STOPS};
 
-use super::drawing_color::{color, color_alpha, fill as read_fill, fill_colour};
-use crate::units::{int, measure};
+use super::drawing_color::{SchemeRead, color_alpha, fill as read_fill, paint_color, stated_fill};
+use crate::units::{int, measure, percent};
 use crate::xml::El;
 
 /// Outline widths of the theme's three line styles (`a:lnStyleLst`), points: what Word's
@@ -86,19 +86,21 @@ pub(crate) fn vml_preset_kind(spt: u32) -> Option<ShapeKind> {
 #[derive(Debug, Default, PartialEq)]
 pub struct ShapePaint {
     pub fill: Option<Fill>,
-    pub stroke: Option<Rgb>,
+    pub stroke: Option<Color>,
     /// Points.
     pub stroke_width: f32,
     /// The outline's gradient (drawn in its main colour, `stroke`).
     pub outline_fill: Option<Fill>,
 }
 
-/// The theme's fill styles (`a:fmtScheme`): `a:fillStyleLst` and `a:bgFillStyleLst`, which a
-/// shape's `a:fillRef` 1–999 and 1001+ point to.
+/// The theme's fill and effect styles (`a:fmtScheme`): `a:fillStyleLst` and `a:bgFillStyleLst`,
+/// which a shape's `a:fillRef` 1–999 and 1001+ point to, and `a:effectStyleLst`.
 #[derive(Clone, Debug, Default)]
 pub struct ThemeFills {
     pub fill: Vec<El>,
     pub bg: Vec<El>,
+    /// `a:effectStyleLst`'s effect styles, which a shape's `a:effectRef` 1 and up points to.
+    pub effect: Vec<El>,
 }
 
 impl ThemeFills {
@@ -111,6 +113,7 @@ impl ThemeFills {
         ThemeFills {
             fill: list("a:fillStyleLst"),
             bg: list("a:bgFillStyleLst"),
+            effect: list("a:effectStyleLst"),
         }
     }
     /// Style `idx` (1-based; 1001+ the background styles; 1000 names none).
@@ -122,6 +125,10 @@ impl ThemeFills {
         };
         list.get(usize::try_from(i).ok()?)
     }
+    /// Effect style `idx` (1-based; 0 names none).
+    pub(crate) fn effect_style(&self, idx: i64) -> Option<&El> {
+        self.effect.get(usize::try_from(idx.checked_sub(1)?).ok()?)
+    }
 }
 
 /// Most fill styles kept per theme list: every one a `a:fillRef` can reach (1–999 into
@@ -131,7 +138,11 @@ const MAX_THEME_FILLS: usize = 999;
 
 /// The fill a `…spPr` element states itself: `Some(None)` for none (`a:noFill`, picture fills),
 /// `group` for `a:grpFill`, `None` when it leaves the fill to the shape's style.
-pub fn own_fill(sppr: Option<&El>, theme: &[Rgb], group: Option<&Fill>) -> Option<Option<Fill>> {
+pub fn own_fill(
+    sppr: Option<&El>,
+    scheme: SchemeRead,
+    group: Option<&Fill>,
+) -> Option<Option<Fill>> {
     let f = sppr?.els().find(|c| {
         matches!(
             c.name.as_str(),
@@ -140,18 +151,18 @@ pub fn own_fill(sppr: Option<&El>, theme: &[Rgb], group: Option<&Fill>) -> Optio
     })?;
     Some(match f.name.as_str() {
         "a:grpFill" => group.cloned(),
-        _ => read_fill(f, theme, None),
+        _ => read_fill(f, scheme, None),
     })
 }
 
 /// The paint of a shape from its properties `sppr`, falling back on its style `style` (theme
-/// colours `theme`, fill styles `styles`) for what they leave out: an explicit `a:noFill` is no
+/// colours as `scheme` takes them, fill styles `styles`) for what they leave out: an explicit `a:noFill` is no
 /// fill or outline, an explicit colour wins, `a:grpFill` is the enclosing group's fill `group`,
 /// and a style reference with index 0 is none.
 pub fn shape_paint(
     sppr: Option<&El>,
     style: Option<&El>,
-    theme: &[Rgb],
+    scheme: SchemeRead,
     styles: &ThemeFills,
     group: Option<&Fill>,
 ) -> ShapePaint {
@@ -159,18 +170,18 @@ pub fn shape_paint(
         let r = style?.child(name)?;
         Some((r.attr("idx").and_then(int).unwrap_or(0), r))
     };
-    let fill = own_fill(sppr, theme, group).unwrap_or_else(|| {
+    let fill = own_fill(sppr, scheme, group).unwrap_or_else(|| {
         let (idx, r) = style_ref("a:fillRef").filter(|(idx, _)| *idx > 0)?;
         // The theme style in the reference's colour (`phClr`), else that colour: also for a style
         // the model can't hold (a picture fill), so the shape doesn't vanish.
-        let ph = color_alpha(r, theme, None)?;
+        let ph = color_alpha(r, scheme, None)?;
         let solid = Fill::Solid {
             color: ph.0,
             transparency: ph.1,
         };
         match styles.get(idx) {
             Some(st) if st.name == "a:noFill" => None,
-            Some(st) => read_fill(st, theme, Some(ph)).or(Some(solid)),
+            Some(st) => read_fill(st, scheme, Some(ph)).or(Some(solid)),
             None => Some(solid),
         }
     });
@@ -178,19 +189,16 @@ pub fn shape_paint(
     let line_ref = style_ref("a:lnRef").filter(|(idx, _)| *idx > 0);
     let outline_fill = ln
         .and_then(|l| l.child("a:gradFill").or_else(|| l.child("a:pattFill")))
-        .and_then(|g| read_fill(g, theme, None))
+        .and_then(|g| read_fill(g, scheme, None))
         .filter(|f| matches!(f, Fill::Gradient(_) | Fill::Pattern(_)));
-    let stroke = match ln {
-        Some(l) if l.child("a:noFill").is_some() => None,
-        _ if outline_fill.is_some() => outline_fill.as_ref().map(Fill::main_color),
-        Some(l)
-            if l.els().any(|c| {
-                matches!(c.name.as_str(), "a:solidFill" | "a:gradFill" | "a:pattFill")
-            }) =>
-        {
-            fill_colour(l, theme)
-        }
-        _ => line_ref.and_then(|(_, r)| color(r, theme)),
+    let stroke = if ln.is_some_and(|l| l.child("a:noFill").is_some()) {
+        None
+    } else if let Some(f) = &outline_fill {
+        Some(f.main_color())
+    } else if let Some(f) = ln.and_then(stated_fill) {
+        paint_color(f, scheme)
+    } else {
+        line_ref.and_then(|(_, r)| paint_color(r, scheme))
     };
     let themed_width = line_ref.and_then(|(idx, _)| {
         THEME_LINE_WIDTHS
@@ -242,7 +250,7 @@ pub(crate) fn vml_fill(shape: &El, shapetype: Option<&El>) -> Option<Fill> {
         Some("gradientRadial") => true,
         _ => {
             return Fill::Solid {
-                color: c1,
+                color: c1.into(),
                 transparency: t1,
             }
             .sanitized();
@@ -252,7 +260,7 @@ pub(crate) fn vml_fill(shape: &El, shapetype: Option<&El>) -> Option<Fill> {
     let t2 = 100.0 - attr("o:opacity2").and_then(vml_fraction).unwrap_or(1.0) * 100.0;
     let stop = |pos: f32, (color, transparency): (Rgb, f32)| GradStop {
         pos,
-        color,
+        color: color.into(),
         transparency,
     };
     let (a, b) = ((c1, t1), (c2, t2));
@@ -350,18 +358,9 @@ pub fn line_dash(ln: Option<&El>) -> ew_doc::line_dash::LineDash {
         .unwrap_or_default()
 }
 
-/// Strict OOXML may spell percentages with a percent sign instead of integer units.
+/// A length of a custom dash, thousandths of a percent of the line's width; `None` for a negative one or one past `u32`.
 fn dash_ratio(value: &str) -> Option<u32> {
-    const PERCENT_UNITS: f64 = 1000.0;
-    let value = value.trim();
-    let Some(percent) = value.strip_suffix('%') else {
-        return value.parse().ok();
-    };
-    let units = percent.parse::<f64>().ok()? * PERCENT_UNITS;
-    if !units.is_finite() || !(0.0..=f64::from(u32::MAX)).contains(&units) {
-        return None;
-    }
-    Some(units.round() as u32)
+    percent(value).and_then(|v| u32::try_from(v).ok())
 }
 
 /// A VML colour (`strokecolor`, `fillcolor`): `#rrggbb`, `rrggbb`, `#rgb` or `rgb` (Word follows it
@@ -427,11 +426,11 @@ mod tests {
         let p = shape_paint(
             Some(&sp),
             Some(&st),
-            &THEME_COLORS,
+            SchemeRead::Value(&THEME_COLORS),
             &ThemeFills::default(),
             None,
         );
-        assert_eq!(p.stroke, Some(THEME_COLORS[7]));
+        assert_eq!(p.stroke, Some(THEME_COLORS[7].into()));
         assert_eq!(p.stroke_width, 0.5);
         assert_eq!(p.fill, None);
     }
@@ -452,22 +451,32 @@ mod tests {
         let p = shape_paint(
             Some(&sp),
             Some(&st),
-            &THEME_COLORS,
+            SchemeRead::Value(&THEME_COLORS),
             &ThemeFills::default(),
             None,
         );
         assert_eq!(
             (p.fill, p.stroke, p.stroke_width),
-            (None, Some(Rgb(0xee, 0, 0)), 1.0)
+            (None, Some(Rgb(0xee, 0, 0).into()), 1.0)
         );
         // Preset and scheme colours as the box's own fill and outline.
         let sp = el(
             r#"<wps:spPr xmlns:wps="w" xmlns:a="a"><a:solidFill><a:schemeClr val="lt1"/></a:solidFill><a:ln w="6350"><a:solidFill><a:prstClr val="black"/></a:solidFill></a:ln></wps:spPr>"#,
         );
-        let p = shape_paint(Some(&sp), None, &THEME_COLORS, &ThemeFills::default(), None);
+        let p = shape_paint(
+            Some(&sp),
+            None,
+            SchemeRead::Value(&THEME_COLORS),
+            &ThemeFills::default(),
+            None,
+        );
         assert_eq!(
             (p.fill, p.stroke, p.stroke_width),
-            (Some(Fill::solid(THEME_COLORS[1])), Some(Rgb(0, 0, 0)), 0.5)
+            (
+                Some(Fill::solid(THEME_COLORS[1])),
+                Some(Rgb(0, 0, 0).into()),
+                0.5
+            )
         );
         // A style fill with index 0 is none; an outline set to no fill is none.
         let sp = el(r#"<wps:spPr xmlns:wps="w" xmlns:a="a"><a:ln><a:noFill/></a:ln></wps:spPr>"#);
@@ -477,7 +486,7 @@ mod tests {
         let p = shape_paint(
             Some(&sp),
             Some(&st),
-            &THEME_COLORS,
+            SchemeRead::Value(&THEME_COLORS),
             &ThemeFills::default(),
             None,
         );
@@ -496,12 +505,26 @@ mod tests {
             ))
         };
         assert_eq!(
-            shape_paint(None, Some(&st(2)), &THEME_COLORS, &styles, None).fill,
+            shape_paint(
+                None,
+                Some(&st(2)),
+                SchemeRead::Value(&THEME_COLORS),
+                &styles,
+                None
+            )
+            .fill,
             Some(Fill::solid(Rgb(0x11, 0x22, 0x33)))
         );
         // An explicit theme `a:noFill` stays none.
         assert_eq!(
-            shape_paint(None, Some(&st(1)), &THEME_COLORS, &styles, None).fill,
+            shape_paint(
+                None,
+                Some(&st(1)),
+                SchemeRead::Value(&THEME_COLORS),
+                &styles,
+                None
+            )
+            .fill,
             None
         );
     }
@@ -533,7 +556,16 @@ mod tests {
                 r#"<wps:style xmlns:wps="w" xmlns:a="a"><a:fillRef idx="{idx}"><a:srgbClr val="112233"/></a:fillRef></wps:style>"#
             ))
         };
-        let fill = |idx| shape_paint(None, Some(&st(idx)), &THEME_COLORS, &styles, None).fill;
+        let fill = |idx| {
+            shape_paint(
+                None,
+                Some(&st(idx)),
+                SchemeRead::Value(&THEME_COLORS),
+                &styles,
+                None,
+            )
+            .fill
+        };
         assert!(
             matches!(fill(17), Some(Fill::Gradient(_))),
             "{:?}",
@@ -568,7 +600,14 @@ mod tests {
             ("99999999999", Some(Fill::solid(Rgb(0x11, 0x22, 0x33)))),
         ] {
             assert_eq!(
-                shape_paint(None, Some(&st(idx)), &THEME_COLORS, &styles, None).fill,
+                shape_paint(
+                    None,
+                    Some(&st(idx)),
+                    SchemeRead::Value(&THEME_COLORS),
+                    &styles,
+                    None
+                )
+                .fill,
                 want,
                 "idx {idx}"
             );
@@ -580,13 +619,26 @@ mod tests {
         let st = el(
             r#"<wps:style xmlns:wps="w" xmlns:a="a"><a:lnRef idx="-99999999999"><a:schemeClr val="nope"/></a:lnRef><a:fillRef idx="99999999999"/></wps:style>"#,
         );
-        let p = shape_paint(None, Some(&st), &[], &ThemeFills::default(), None);
+        let p = shape_paint(
+            None,
+            Some(&st),
+            SchemeRead::Value(&[]),
+            &ThemeFills::default(),
+            None,
+        );
         assert_eq!((p.fill, p.stroke), (None, None));
         let st = el(
             r#"<wps:style xmlns:wps="w" xmlns:a="a"><a:lnRef idx="77"><a:srgbClr val="010203"/></a:lnRef></wps:style>"#,
         );
         assert_eq!(
-            shape_paint(None, Some(&st), &[], &ThemeFills::default(), None).stroke_width,
+            shape_paint(
+                None,
+                Some(&st),
+                SchemeRead::Value(&[]),
+                &ThemeFills::default(),
+                None
+            )
+            .stroke_width,
             1.5
         );
     }
@@ -647,7 +699,16 @@ mod tests {
             )
         };
         let stops = |f: Option<Fill>| match f {
-            Some(Fill::Gradient(g)) => g.stops.iter().map(|s| (s.pos, s.color)).collect::<Vec<_>>(),
+            Some(Fill::Gradient(g)) => g
+                .stops
+                .iter()
+                .map(|s| {
+                    (
+                        s.pos,
+                        s.color.resolved(crate::read::drawing_color::scope_of(&[])),
+                    )
+                })
+                .collect::<Vec<_>>(),
             o => panic!("{o:?}"),
         };
         let (red, blue) = (Rgb(255, 0, 0), Rgb(0, 0, 255));
@@ -676,7 +737,7 @@ mod tests {
         assert_eq!(
             v("", r##"<v:fill opacity="-2"/>"##),
             Some(Fill::Solid {
-                color: Rgb::WHITE,
+                color: Rgb::WHITE.into(),
                 transparency: 100.0
             })
         );
@@ -705,7 +766,7 @@ mod tests {
         assert_eq!(
             v("", r##"<v:fill opacity="32768f"/>"##),
             Some(Fill::Solid {
-                color: Rgb::WHITE,
+                color: Rgb::WHITE.into(),
                 transparency: 50.0
             })
         );

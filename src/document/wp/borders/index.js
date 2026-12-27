@@ -90,23 +90,20 @@ const via = (id) => ({ run: (ctx) => ctx.run(id), active: (ctx) => !!commandOf(i
 
 const IconRow = (item) => {
   const it = ITEMS[`${PREFIX}.${item}`];
-  return ({ off }) => h('span', { className: 'flex items-center gap-2', 'data-disabled': off || undefined, style: off ? { opacity: 0.4 } : undefined },
+  return () => h('span', { className: 'flex items-center gap-2' },
     iconOf(it?.icon) ? h(iconOf(it.icon), { className: 'size-4' }) : null, it?.label ?? item);
 };
 const ROWS = Object.fromEntries(EDGE_ITEMS.map((id) => [id, IconRow(id)]));
 
 const openBorders = (ctx, props) => ctx.dialog('bordersAndShading', props);
 
-/** The 12 edges on a canvas draft: in a table the engine's table.borders kinds, else the paragraphs' (the diagonals and Inside
- * Vertical need cells the engine cannot border one by one yet). */
+/** A row of the Borders menu; one that needs table cells is off outside a table. */
+const edgeRow = (id, fit) => ({ id, label: ITEMS[`${PREFIX}.${id}`]?.label ?? id, preview: h(ROWS[id]), off: fit ? undefined : 'Put the cursor in a table first.' });
+
+/** The 12 edges on a canvas draft: paragraphs have no diagonals and no inside vertical line. */
 function canvasEdges(ctx) {
   const cells = !!ctx.engineState?.['document.context']?.value?.table;
-  const fit = cells ? ['bottomBorder', 'topBorder', 'leftBorder', 'rightBorder', 'noBorder', 'allBorders', 'outsideBorders', 'insideBorders']
-    : EDGE_ITEMS.filter((id) => id !== 'insideVerticalBorder' && !DIAGONALS.includes(id));
-  return EDGE_ITEMS.map((id) => {
-    const off = !fit.includes(id);
-    return { id, label: ITEMS[`${PREFIX}.${id}`]?.label ?? id, preview: h(ROWS[id], { off }) };
-  });
+  return EDGE_ITEMS.map((id) => edgeRow(id, cells || (id !== 'insideVerticalBorder' && !DIAGONALS.includes(id))));
 }
 
 export default {
@@ -161,8 +158,8 @@ export default {
       if (ctx.engine) return canvasEdges(ctx);
       const t = targetOf(ctx.state);
       return EDGE_ITEMS.map((id) => {
-        const off = !fits(id, t);
-        return { id, label: ITEMS[`${PREFIX}.${id}`]?.label ?? id, active: !off && has(ctx, id), preview: h(ROWS[id], { off }) };
+        const fit = fits(id, t);
+        return { ...edgeRow(id, fit), active: fit && has(ctx, id) };
       });
     }, { engine: true }),
   },

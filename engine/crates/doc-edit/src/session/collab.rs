@@ -177,8 +177,8 @@ impl Session {
 mod tests {
     use std::sync::Arc;
 
-    use serde_json::json;
     use ew_doc::{Block, Id, Paragraph, Pos, Run};
+    use serde_json::json;
 
     use super::*;
     use crate::{CommandSpec, Registry};

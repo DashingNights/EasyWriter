@@ -1,8 +1,9 @@
 //! Shapes as display items: [`draws`] is the one place a shape becomes them, for every product that draws one.
 
-use kurbo::{Affine, BezPath, PathEl, Point, Shape as _};
+use ew_doc::ThemeScope;
+use ew_doc::adjust::Live;
 use ew_doc::connector::LineCap;
-use ew_doc::fill::{Fill, PatternFill, PictureFill};
+use ew_doc::fill::{Fill, Fit, Gradient, GradientKind, PatternFill, PictureFill};
 use ew_doc::graphic::PathSeg;
 use ew_doc::line_dash::LineDash;
 use ew_doc::para::ShapeKind;
@@ -10,10 +11,11 @@ use ew_doc::props::Rgb;
 use ew_doc::shape::{self as model, Geometry, Layer, LineEnd, Lines, Shape, StrokePosition};
 use ew_geom::Rect;
 use ew_shape::{End, Outline, PartFill};
+use kurbo::{Affine, BezPath, PathEl, Point, Shape as _};
 
 pub use ew_shape::kind_bleed;
 
-use crate::{Blend, Cap, Draw, FillRule, Group, Join, Paint, Pen, VectorPath};
+use crate::{Blend, Cap, Draw, Effect, FillRule, Group, Join, Paint, Pen, VectorPath};
 
 /// A shape and where it is drawn.
 pub struct ShapeDraw<'a> {
@@ -62,11 +64,11 @@ pub fn draws(d: &ShapeDraw, out: &mut Vec<Draw>) {
     let s = &shape.stroke;
     let fills = visible(&shape.fills);
     let paints = visible(&s.paints);
-    let one_fill = fills.len() <= 1 && fills.iter().all(|l| l.blend == model::Blend::Normal);
+    let one_fill = fills.len() <= 1 && fills.iter().all(|l| plain_layer(l));
     let fill = fills.first().and_then(|l| paint_for(&l.paint, rect));
     let one_paint = |ok: fn(&Fill) -> bool| match paints.as_slice() {
         [] => Some(None),
-        [l] if l.blend == model::Blend::Normal && ok(&l.paint) => Some(Some(&l.paint)),
+        [l] if plain_layer(l) && ok(&l.paint) => Some(Some(&l.paint)),
         _ => None,
     };
     let native = ew_shape::native_kind(shape, [rect.w, rect.h]).filter(|_| one_fill);
@@ -90,7 +92,14 @@ pub fn draws(d: &ShapeDraw, out: &mut Vec<Draw>) {
             if plain && CONNECTORS.contains(&p.name.as_str()) && s.join == model::Join::Round =>
         {
             if let Some(paint) = one_paint(opaque) {
-                return plain_connector(shape, rect, paint.map(Fill::main_color), out);
+                return plain_connector(
+                    shape,
+                    rect,
+                    paint
+                        .map(Fill::main_color)
+                        .map(|c| c.resolved(ThemeScope::OFFICE)),
+                    out,
+                );
             }
         }
         Geometry::Lines(lines)
@@ -132,7 +141,7 @@ fn plain_kind(
         rect,
         kind,
         fill,
-        stroke: color,
+        stroke: color.map(|c| c.resolved(ThemeScope::OFFICE)),
         stroke_width: width,
         dash: s.dash.pattern(width),
         cap: s.cap,
@@ -262,7 +271,7 @@ fn plain_lines(
         }
         let part_heads: Vec<Draw> = match color {
             Some(c) => heads(s, &mine)
-                .map(|h| head_path(&h, Paint::solid(c)))
+                .map(|h| head_path(&h, Paint::solid(c.resolved(ThemeScope::OFFICE))))
                 .collect(),
             None => Vec::new(),
         };
@@ -279,7 +288,7 @@ fn plain_lines(
             }
             items.push(Draw::Ink {
                 pts,
-                color,
+                color: color.resolved(ThemeScope::OFFICE),
                 width: width.clamp(0.25, 200.0),
                 alpha,
             });
@@ -287,7 +296,7 @@ fn plain_lines(
             items.push(Draw::Path {
                 segs: segs_of(&(to_rect * part.path.clone())),
                 fill: if closed { fill.clone() } else { None },
-                stroke: color,
+                stroke: color.map(|c| c.resolved(ThemeScope::OFFICE)),
                 stroke_width: path_width,
                 dash: s.dash.pattern(path_width),
                 cap: s.cap,
@@ -321,13 +330,8 @@ fn general(shape: &Shape, rect: Rect, fills: &[&Layer], paints: &[&Layer], out: 
         };
         let (mut filled, mut stroked) = (Vec::new(), Vec::new());
         for l in layers {
-            if let Some(paint) = paint_for(&l.paint, rect) {
-                blended(
-                    vector(part.path.clone(), rule, Some(paint), None),
-                    l.blend,
-                    &mut filled,
-                );
-            }
+            let make = |paint| vector(part.path.clone(), rule, Some(paint), None);
+            layered(l, rect, &make, &mut filled);
         }
         if part.stroked {
             let position = position_on(&part.path, s.position);
@@ -396,7 +400,7 @@ fn outline_items(
     };
     let mut items = Vec::new();
     for l in paints {
-        if let Some(paint) = paint_for(&l.paint, rect) {
+        let make = |paint| {
             let pen = Pen {
                 paint,
                 width: pen_width,
@@ -406,12 +410,9 @@ fn outline_items(
                 dash: s.dash.pattern(width),
                 dash_offset: 0.0,
             };
-            blended(
-                vector(path.clone(), rule, None, Some(pen)),
-                l.blend,
-                &mut items,
-            );
-        }
+            vector(path.clone(), rule, None, Some(pen))
+        };
+        layered(l, rect, &make, &mut items);
     }
     let clip = match position {
         _ if items.is_empty() => return,
@@ -468,10 +469,8 @@ fn vector_heads(
 ) {
     for head in heads(s, ends) {
         for l in paints {
-            if let Some(paint) = paint_for(&l.paint, rect) {
-                let item = vector(head.clone(), FillRule::NonZero, Some(paint), None);
-                blended(item, l.blend, out);
-            }
+            let make = |paint| vector(head.clone(), FillRule::NonZero, Some(paint), None);
+            layered(l, rect, &make, out);
         }
     }
 }
@@ -567,18 +566,141 @@ fn vector(path: BezPath, rule: FillRule, fill: Option<Paint>, pen: Option<Pen>) 
     }))
 }
 
-/// `item` appended to `out`, inside a group that mixes it by `blend` unless that is Normal.
-fn blended(item: Draw, blend: model::Blend, out: &mut Vec<Draw>) {
-    out.push(match blend_of(blend) {
-        Blend::Normal => item,
-        blend => Draw::Group(
+/// Layer `l` painting `frame`, each paint made an item by `make`, appended to `out`: a diamond gradient as one item for
+/// each quarter round its centre, any other paint as one item. They go in bare when the layer is drawn at full alpha,
+/// Normal, as one item with no clip and no adjustments; otherwise in one group at the layer's alpha (its opacity, times a
+/// picture's own opacity) and blend with a picture's adjustments, clipped to a fitted picture's box, as a picture past its box
+/// shows its edge pixels.
+// ponytail: a diamond's quarters meet on the two lines through its centre, where a pixel either line crosses is covered by
+// two clipped items whose edge coverages add to less than full, so a faint seam can show there; a renderer with a diamond
+// paint, or a mesh shading in the PDF, would draw it as one.
+fn layered(l: &Layer, frame: Rect, make: &dyn Fn(Paint) -> Draw, out: &mut Vec<Draw>) {
+    let is_diamond =
+        matches!(&l.paint, Fill::Gradient(g) if matches!(g.kind, GradientKind::Diamond { .. }));
+    let items = if is_diamond {
+        diamond(&l.paint, frame, make)
+    } else {
+        paint_for(&l.paint, frame).map(|p| vec![make(p)])
+    };
+    let Some(items) = items else {
+        return;
+    };
+    let (seen, clip, effects) = match &l.paint {
+        Fill::Picture(p) => {
+            let fitted = !p.tile && p.fit == Fit::Fit;
+            let clip = fitted.then(|| {
+                let [x, y, w, h] = p.placed([frame.w, frame.h]);
+                let (x, y) = (f64::from(frame.x + x), f64::from(frame.y + y));
+                let r = kurbo::Rect::new(x, y, x + f64::from(w), y + f64::from(h));
+                (r.to_path(0.1), FillRule::NonZero)
+            });
+            let effects = if p.adjust.is_empty() {
+                Vec::new()
+            } else {
+                vec![Effect::Adjust(Live {
+                    paint: p.adjust,
+                    ..Live::default()
+                })]
+            };
+            (1.0 - unit(p.transparency / 100.0, 0.0), clip, effects)
+        }
+        _ => (1.0, None, Vec::new()),
+    };
+    let alpha = unit(l.opacity, 1.0) * seen;
+    let blend = blend_of(l.blend);
+    if alpha >= 1.0
+        && blend == Blend::Normal
+        && items.len() == 1
+        && clip.is_none()
+        && effects.is_empty()
+    {
+        out.extend(items);
+        return;
+    }
+    out.push(Draw::Group(
+        Group {
+            clip,
+            opacity: alpha,
+            blend,
+            effects,
+            ..Group::of(items)
+        }
+        .into(),
+    ));
+}
+
+/// `v` held to 0 to 1, `dflt` when it is not finite: a sanitized share.
+fn unit(v: f32, dflt: f32) -> f32 {
+    if v.is_finite() {
+        v.clamp(0.0, 1.0)
+    } else {
+        dflt
+    }
+}
+
+/// Diamond gradient `fill` in `frame` as four items, each a linear gradient across one quarter round the centre in a group
+/// clipped to that quarter; `None` for any other paint. A quarter's clip reaches `frame.w + frame.h + 1000` points past
+/// the frame, so that no pen or head reaches past it.
+fn diamond(fill: &Fill, frame: Rect, make: &dyn Fn(Paint) -> Draw) -> Option<Vec<Draw>> {
+    let Some(Fill::Gradient(g)) = fill.sanitized() else {
+        return None;
+    };
+    let GradientKind::Diamond { focus } = g.kind else {
+        return None;
+    };
+    let (cx, cy) = focus_centre(frame, focus);
+    let hw = (cx - frame.x).max(frame.right() - cx).max(0.01);
+    let hh = (cy - frame.y).max(frame.bottom() - cy).max(0.01);
+    let reach = f64::from(frame.w + frame.h + 1000.0);
+    let (left, right) = (f64::from(frame.x) - reach, f64::from(frame.right()) + reach);
+    let (top, bottom) = (
+        f64::from(frame.y) - reach,
+        f64::from(frame.bottom()) + reach,
+    );
+    let mut items = Vec::with_capacity(4);
+    for (sx, sy) in [(1.0f32, -1.0f32), (1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0)] {
+        // The value in this quarter is linear, (P - c) · (sx / hw, sy / hh), which runs 0 to 1 from c to c + g / |g|².
+        let (gx, gy) = (sx / hw, sy / hh);
+        let len2 = gx * gx + gy * gy;
+        let linear = Paint::Linear {
+            p0: (cx, cy),
+            p1: (cx + gx / len2, cy + gy / len2),
+            stops: stops_of(&g),
+        };
+        let (x0, x1) = if sx > 0.0 {
+            (f64::from(cx), right)
+        } else {
+            (left, f64::from(cx))
+        };
+        let (y0, y1) = if sy > 0.0 {
+            (f64::from(cy), bottom)
+        } else {
+            (top, f64::from(cy))
+        };
+        let quarter = kurbo::Rect::new(x0, y0, x1, y1).to_path(0.1);
+        items.push(Draw::Group(
             Group {
-                blend,
-                ..Group::of(vec![item])
+                clip: Some((quarter, FillRule::NonZero)),
+                ..Group::of(vec![make(linear)])
             }
             .into(),
-        ),
-    });
+        ));
+    }
+    Some(items)
+}
+
+/// Whether layer `l` can take the plain routes, which draw one paint as it is: Normal at full opacity, and no diamond and no
+/// see-through, fitted or adjusted picture, which the general route draws as several items or in a group.
+fn plain_layer(l: &Layer) -> bool {
+    l.blend == model::Blend::Normal
+        && l.opacity == 1.0
+        && match &l.paint {
+            Fill::Gradient(g) => !matches!(g.kind, GradientKind::Diamond { .. }),
+            Fill::Picture(p) => {
+                p.transparency <= 0.0 && (p.tile || p.fit != Fit::Fit) && p.adjust.is_empty()
+            }
+            Fill::Solid { .. } | Fill::Pattern(_) => true,
+        }
 }
 
 fn visible(layers: &[Layer]) -> Vec<&Layer> {
@@ -626,7 +748,8 @@ fn rule_of(r: model::FillRule) -> FillRule {
     }
 }
 
-fn blend_of(b: model::Blend) -> Blend {
+/// The painter's blend for the shape model's blend `b`.
+pub fn blend_of(b: model::Blend) -> Blend {
     match b {
         model::Blend::Normal => Blend::Normal,
         model::Blend::Multiply => Blend::Multiply,
@@ -650,24 +773,26 @@ fn blend_of(b: model::Blend) -> Blend {
 /// How shape fill `fill` paints the shape's frame `frame` (#1500). A linear gradient runs across
 /// the frame at its angle (`scaled`: the angle of the frame squashed to a square); a path
 /// gradient runs from the centre of its focus rectangle out to the farthest corner, drawn
-/// circular whatever its outline (rectangular and shape-following ones are approximated).
-/// `tileRect` and `flip` are kept but not drawn. `None` for no fill.
+/// circular whatever its outline (rectangular and shape-following ones are approximated); an
+/// angular one sweeps round the centre of its focus rectangle. A diamond is no one paint: this
+/// gives the circle a path gradient of its focus gives, and the shape's own route draws the
+/// diamond whole. `tileRect` and `flip` are kept but not drawn. `None` for no fill.
 pub fn paint_for(fill: &Fill, frame: Rect) -> Option<Paint> {
-    use ew_doc::fill::GradientKind;
     let g = match fill.sanitized()? {
         Fill::Solid {
             color,
             transparency,
-        } => return Some(Paint::Solid(color, 1.0 - transparency / 100.0)),
+        } => {
+            return Some(Paint::Solid(
+                color.resolved(ThemeScope::OFFICE),
+                1.0 - transparency / 100.0,
+            ));
+        }
         Fill::Gradient(g) => g,
         Fill::Picture(p) => return Some(picture_paint(&p, frame)),
         Fill::Pattern(p) => return Some(pattern_paint(&p, (frame.x, frame.y))),
     };
-    let stops = g
-        .stops
-        .iter()
-        .map(|s| (s.pos / 100.0, s.color, 1.0 - s.transparency / 100.0))
-        .collect();
+    let stops = stops_of(&g);
     let (cx, cy) = (frame.x + frame.w / 2.0, frame.y + frame.h / 2.0);
     Some(match g.kind {
         GradientKind::Linear { angle, scaled } => {
@@ -691,15 +816,13 @@ pub fn paint_for(fill: &Fill, frame: Rect) -> Option<Paint> {
                 stops,
             }
         }
-        GradientKind::Path {
-            focus: [l, t, r, b],
-            ..
-        } => {
-            let x0 = frame.x + frame.w * l / 100.0;
-            let x1 = frame.right() - frame.w * r / 100.0;
-            let y0 = frame.y + frame.h * t / 100.0;
-            let y1 = frame.bottom() - frame.h * b / 100.0;
-            let c = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+        GradientKind::Angular { angle, focus } => Paint::Sweep {
+            c: focus_centre(frame, focus),
+            start: angle.to_radians(),
+            stops,
+        },
+        GradientKind::Path { focus, .. } | GradientKind::Diamond { focus } => {
+            let c = focus_centre(frame, focus);
             let corners = [
                 (frame.x, frame.y),
                 (frame.right(), frame.y),
@@ -719,17 +842,40 @@ pub fn paint_for(fill: &Fill, frame: Rect) -> Option<Paint> {
     })
 }
 
-/// EasyWriter engine-gaps-shapes: a picture fill stretched over `frame`, or a texture repeated at its own size from the
-/// frame's top left (stretched when its size is not known).
-// ponytail: the fill's transparency is kept and saved but not drawn (Paint::Image has no opacity); fade it when a
-// see-through picture fill matters.
+/// Gradient `g`'s stops as a paint's: offsets 0 to 1 and opacities.
+fn stops_of(g: &Gradient) -> Vec<(f32, Rgb, f32)> {
+    g.stops
+        .iter()
+        .map(|s| {
+            (
+                s.pos / 100.0,
+                s.color.resolved(ThemeScope::OFFICE),
+                1.0 - s.transparency / 100.0,
+            )
+        })
+        .collect()
+}
+
+/// The centre of the rectangle that focus insets `[l, t, r, b]` (percent of the frame's sides) cut from `frame`.
+fn focus_centre(frame: Rect, [l, t, r, b]: [f32; 4]) -> (f32, f32) {
+    let x0 = frame.x + frame.w * l / 100.0;
+    let x1 = frame.right() - frame.w * r / 100.0;
+    let y0 = frame.y + frame.h * t / 100.0;
+    let y1 = frame.bottom() - frame.h * b / 100.0;
+    ((x0 + x1) / 2.0, (y0 + y1) / 2.0)
+}
+
+/// EasyWriter engine-gaps-shapes: a picture fill laid in `frame` as its mode says, or a texture repeated at its own size
+/// times its scale from the frame's top left (stretched when its size is not known). Its transparency is the opacity of
+/// the group the shape's route draws it in.
 fn picture_paint(p: &PictureFill, frame: Rect) -> Paint {
     let [w, h] = p.size;
     let tiled = p.tile && w > 0.0 && h > 0.0;
     let rect = if tiled {
-        [frame.x, frame.y, w, h]
+        [frame.x, frame.y, w * p.scale, h * p.scale]
     } else {
-        [frame.x, frame.y, frame.w, frame.h]
+        let [x, y, w, h] = p.placed([frame.w, frame.h]);
+        [frame.x + x, frame.y + y, w, h]
     };
     Paint::Image {
         media: p.media.clone(),
@@ -757,9 +903,9 @@ pub fn pattern_paint(p: &PatternFill, at: (f32, f32)) -> Paint {
         }
     }
     let shape = |path, c| vector(path, FillRule::NonZero, Some(Paint::solid(c)), None);
-    let mut items = vec![shape(cell, p.bg)];
+    let mut items = vec![shape(cell, p.bg.resolved(ThemeScope::OFFICE))];
     if !ink.elements().is_empty() {
-        items.push(shape(ink, p.fg));
+        items.push(shape(ink, p.fg.resolved(ThemeScope::OFFICE)));
     }
     Paint::Pattern {
         cell: [at.0, at.1, PATTERN_CELL, PATTERN_CELL],
@@ -862,8 +1008,8 @@ pub mod golden {
     }
 
     /// The items printed with `{:?}` after one pass that leaves out what every reader draws alike: a shape's join,
-    /// mitre limit and outline reach at their defaults, a group's mark when it is not effects-only and its isolation
-    /// when it is `Auto`, a shadow's spread and knock-out when it has neither, a text box or a freeform kind as a
+    /// mitre limit and outline reach at their defaults, a group's mark when it is not effects-only, its isolation
+    /// when it is `Auto` and its mask when it has none, a shadow's spread and knock-out when it has neither, a text box or a freeform kind as a
     /// rectangle, and a corner on any kind but a rounded rectangle.
     fn normalised(items: &[Draw]) -> String {
         let items: Vec<Draw> = items.iter().map(plain).collect();
@@ -871,6 +1017,7 @@ pub mod golden {
             .replace(", join: Round, miter: 4.0, outline_reach: None", "")
             .replace(", effects_only: false", "")
             .replace(", isolation: Auto", "")
+            .replace(", mask: None", "")
             .replace(", spread: 0.0", "")
             .replace(", knock_out: false", "")
     }

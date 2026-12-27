@@ -150,6 +150,7 @@ fn place_picture(s: &mut Session, bytes: Vec<u8>, width: Option<f32>, alt: &str)
     if bytes.len() > 200 << 20 {
         return Err(CmdError::Failed("image is larger than 200 MB".into()));
     }
+    let bytes = ew_geom::picture::upright(&bytes).unwrap_or(bytes);
     // Natural size: pixels at 96 ppi, or a metafile's own frame (WMF, EMF: #802). A picture that
     // is never decoded (a TIFF with JPEG strips, #3645) isn't inserted.
     let (natural_w, natural_h, ext) = match ew_geom::picture::probe(&bytes) {

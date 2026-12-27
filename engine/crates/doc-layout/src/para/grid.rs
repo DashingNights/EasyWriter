@@ -23,7 +23,11 @@ impl Grid {
         };
         let size = doc
             .styles
-            .resolve_char(Some("Normal"), &CharProps::default())
+            .resolve_char(
+                doc.settings.theme_scope(),
+                Some("Normal"),
+                &CharProps::default(),
+            )
             .size;
         let font_size = if size.is_finite() {
             size.clamp(1.0, 1584.0)

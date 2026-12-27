@@ -132,7 +132,7 @@ export function StylesPane({ ctx }) {
         <IconButton label="New Style" size="regular" onMouseDown={keepFocus} onClick={() => openDlg(ctx, 'createNewStyleFromFormatting')}><Plus /></IconButton>
         <IconButton label="Style Inspector" size="regular" onMouseDown={keepFocus} onClick={() => ctx.run('styles.inspector')}><ScanSearch /></IconButton>
         <IconButton label="Manage Styles" size="regular" onMouseDown={keepFocus} onClick={() => ctx.run('styles.manage')}><SlidersHorizontal /></IconButton>
-        <Button type="button" variant="outline" size="sm" className="ml-auto" onMouseDown={keepFocus} onClick={() => openDlg(ctx, 'stylePaneOptions')}>Options...</Button>
+        <Button type="button" variant="outline" size="sm" className="ml-auto" onMouseDown={keepFocus} onClick={() => ctx.run('styles.paneOptionsDialog')}>Options...</Button>
       </div>
     </div>
   );

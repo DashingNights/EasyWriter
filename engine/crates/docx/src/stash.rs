@@ -12,12 +12,12 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use ew_doc::para::ObjectBox;
+use ew_doc::shape::Shape;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
-use ew_doc::para::ObjectBox;
-use ew_doc::shape::Shape;
 
 use crate::package::Package;
 

@@ -1,11 +1,11 @@
 //! Pictures and drawings: OfficeArt records ([MS-ODRAW]) hand-built for these tests from the
 //! specification, with tiny pictures generated in code. No file produced by Word is used.
 
-use proptest::prelude::*;
 use ew_doc::fill::Fill;
 use ew_doc::para::{Anchor, InlineObject, ShapeKind, Wrap};
 use ew_doc::props::Rgb;
 use ew_doc::shape::top_paint;
+use proptest::prelude::*;
 
 use super::{StructSpec, grpprl, plc, read, struct_doc, structured_spec};
 use crate::officeart;
@@ -288,7 +288,11 @@ fn shapes_keep_kind_colours_wrap_and_text_box_text() {
     let stroke = top_paint(&shape.stroke.paints).map(Fill::main_color);
     assert_eq!(
         (top_paint(&shape.fills).cloned(), stroke, shape.stroke.width),
-        (Some(Fill::solid(Rgb(255, 0, 0))), Some(Rgb(0, 0, 255)), 2.0)
+        (
+            Some(Fill::solid(Rgb(255, 0, 0))),
+            Some(Rgb(0, 0, 255).into()),
+            2.0
+        )
     );
     assert_eq!(
         (float.wrap, float.h_rel, float.v_rel),

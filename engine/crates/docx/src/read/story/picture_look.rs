@@ -2,11 +2,15 @@
 //! Picture Effects): `a:ln` with its dashes and Word 365's sketched look, `a:effectLst`, and the 3-D rotation and bevel of
 //! `a:scene3d` and `a:sp3d`.
 
+use std::sync::Arc;
+
 use ew_doc::adjust::{Artistic, PictureAdjust, Recolor};
 use ew_doc::effects::{Bevel, BevelKind, Rotation3d, ShapeEffects};
 use ew_doc::line_dash::{Outline, Sketch};
+use ew_doc::para::{KeptLook, MAX_KEPT_LOOK};
 
-use super::{El, Rgb, int, measure};
+use super::{El, Node, Rgb, int, measure, percent};
+use crate::read::drawing_color::{SchemeRead, color_alpha, color_in};
 
 /// The picture's outline: `a:ln` with a colour (`a:noFill`, or no fill at all, is none), its width (Word's 0.75 pt when the
 /// file gives none), dashes and sketched look.
@@ -44,10 +48,10 @@ pub(super) fn outline(sppr: &El, theme: &[Rgb]) -> Option<Outline> {
 }
 
 /// The picture's effects: its effect list, then its 3-D rotation and top bevel.
-pub(super) fn effects(sppr: &El) -> ShapeEffects {
+pub fn effects(sppr: &El, scheme: SchemeRead) -> ShapeEffects {
     let mut fx = sppr
         .child("a:effectLst")
-        .map(super::drawing::effect_list)
+        .map(|l| super::drawing::effect_list(l, scheme))
         .unwrap_or_default();
     let deg = |e: &El, n: &str| {
         e.attr(n)
@@ -83,10 +87,81 @@ pub(super) fn effects(sppr: &El) -> ShapeEffects {
     fx.sanitized()
 }
 
+/// A drawing's `a:scene3d`, `a:sp3d` and `a:extLst` in `sppr` as the file wrote them and, given the `blip` of a picture
+/// or of a shape's picture fill, that blip's extension holding `a14:useLocalDpi` when it names no relationship and,
+/// given a shape's `style`, its `wps:style`, in file order and [`MAX_KEPT_LOOK`] bytes at most, with `fx`'s rotation
+/// and bevel. `None` when there are none, or when they are what the writer writes for `fx` alone, as a picture this
+/// crate wrote holds.
+pub(super) fn kept_look(
+    sppr: &El,
+    blip: Option<&El>,
+    style: Option<&El>,
+    fx: &ShapeEffects,
+) -> Option<Arc<KeptLook>> {
+    let mut room = MAX_KEPT_LOOK;
+    let mut xml = Vec::new();
+    let local_dpi = blip
+        .and_then(|b| b.child("a:extLst"))
+        .and_then(|l| {
+            l.els()
+                .find(|e| e.name == "a:ext" && e.attr("uri") == Some(LOCAL_DPI_URI))
+        })
+        .filter(|e| !names_a_relationship(e, 0));
+    for x in sppr
+        .els()
+        .filter(|e| matches!(e.name.as_str(), "a:scene3d" | "a:sp3d" | "a:extLst"))
+        .map(kept_xml)
+        .chain(local_dpi.map(El::to_xml))
+        .chain(style.map(El::to_xml))
+    {
+        if let Some(left) = room.checked_sub(x.len()) {
+            room = left;
+            xml.push(x);
+        }
+    }
+    if xml.is_empty() {
+        return None;
+    }
+    let fx = fx.sanitized();
+    let mut written = crate::drawingml::W::default();
+    crate::drawingml::write_three_d(&mut written, &fx);
+    if xml.concat() == written.s {
+        return None;
+    }
+    Some(Arc::new(KeptLook {
+        xml,
+        rotation: fx.rotation,
+        bevel: fx.bevel,
+    }))
+}
+
+/// A kept element's text: its XML, and for an `a:extLst` without the extensions that name a relationship (a hidden picture
+/// fill's `a:blip r:embed`).
+pub(crate) fn kept_xml(e: &El) -> String {
+    if e.name != "a:extLst" {
+        return e.to_xml();
+    }
+    let mut list = e.clone();
+    list.kids
+        .retain(|n| !matches!(n, Node::El(ext) if names_a_relationship(ext, 0)));
+    list.to_xml()
+}
+
+fn names_a_relationship(e: &El, depth: usize) -> bool {
+    depth <= crate::xml::MAX_DEPTH
+        && (e
+            .attrs
+            .iter()
+            .any(|(k, v)| !v.is_empty() && crate::xml::is_rel_attr(&e.name, k))
+            || e.els().any(|c| names_a_relationship(c, depth + 1)))
+}
+
 /// EasyWriter engine-pictures-2: the `a:blip` extension holding Word 2010's corrections (`a14:imgProps`), and the one
 /// holding an SVG picture (`asvg:svgBlip`), whose own `a:blip` is the SVG's PNG copy.
-pub(crate) const IMG_PROPS_URI: &str = "{BEBA8EAE-BF5A-486C-A8C5-ECC9F3942E4B}";
-pub(crate) const SVG_URI: &str = "{96DAC541-7B7A-43D3-8B79-37D633B846F1}";
+pub const IMG_PROPS_URI: &str = "{BEBA8EAE-BF5A-486C-A8C5-ECC9F3942E4B}";
+pub const SVG_URI: &str = "{96DAC541-7B7A-43D3-8B79-37D633B846F1}";
+/// The `a:blip` extension holding Word's `a14:useLocalDpi` mark, kept as the file wrote it on the drawing's kept look.
+pub const LOCAL_DPI_URI: &str = "{28A0092B-C50C-407E-A947-70E740481C1C}";
 /// EasyWriter engine-pictures-3: the `a:blip` extension holding the picture Word showed over an HD Photo original
 /// (`Float::word_copy`), written when the picture shows a later change drawn on it. Word ignores it; the engine draws the
 /// next change from it instead of over the shown picture, so changes don't stack once more at each reload.
@@ -124,14 +199,17 @@ fn img_layer(blip: &El) -> Option<&El> {
         .find(|e| e.local() == "imgLayer")
 }
 
-pub(super) fn layer_rid(blip: &El) -> Option<&str> {
+/// The relationship id of the picture Word 2010's corrections were drawn from (`a14:imgLayer`'s `r:embed`).
+pub fn layer_rid(blip: &El) -> Option<&str> {
     img_layer(blip)?.attr("r:embed")
 }
 
 /// A picture's colour and corrections from its `a:blip`: Word 2007's blip effects (drawn live) and Word 2010's
-/// (`a14:imgEffect`, in the picture's pixels). Shares in thousandths of a percent become percent.
-pub(super) fn adjust(blip: &El, theme: &[Rgb]) -> PictureAdjust {
-    let pct = |e: &El, k: &str| e.attr(k).and_then(int).map(|v| v as f32 / 1000.0);
+/// (`a14:imgEffect`, in the picture's pixels), its theme colours the values `scheme` gives them. Shares in thousandths of a
+/// percent become percent.
+pub fn adjust(blip: &El, scheme: SchemeRead) -> PictureAdjust {
+    let color = |e: &El| color_in(e, scheme).map(|c| c.resolved(scheme.scope()));
+    let pct = |e: &El, k: &str| e.attr(k).and_then(percent).map(|v| v as f32 / 1000.0);
     let mut a = PictureAdjust::default();
     for e in blip.els() {
         match e.name.as_str() {
@@ -145,10 +223,7 @@ pub(super) fn adjust(blip: &El, theme: &[Rgb]) -> PictureAdjust {
             "a:grayscl" => a.recolor = Some(Recolor::Grayscale),
             "a:biLevel" => a.recolor = Some(Recolor::BlackWhite(pct(e, "thresh").unwrap_or(50.0))),
             "a:duotone" => {
-                let cs: Vec<Rgb> = e
-                    .els()
-                    .filter_map(|c| crate::read::drawing_color::color(c, theme))
-                    .collect();
+                let cs: Vec<Rgb> = e.els().filter_map(color).collect();
                 if let [from, to] = cs[..] {
                     a.recolor = Some(Recolor::Duotone(from, to));
                 }
@@ -157,11 +232,9 @@ pub(super) fn adjust(blip: &El, theme: &[Rgb]) -> PictureAdjust {
             "a:clrChange" => {
                 let to = e
                     .child("a:clrTo")
-                    .and_then(|t| crate::read::drawing_color::color_alpha(t, theme, None));
+                    .and_then(|t| color_alpha(t, scheme, None));
                 if to.is_some_and(|(_, t)| t >= 100.0) {
-                    a.clear = e
-                        .child("a:clrFrom")
-                        .and_then(|f| crate::read::drawing_color::color(f, theme));
+                    a.clear = e.child("a:clrFrom").and_then(color);
                 }
             }
             _ => {}

@@ -3,9 +3,9 @@ use ew_proof::cs::install_dictionary;
 #[path = "../../proof/src/cs/test_dict.rs"]
 mod czech_test_dict;
 
-use serde_json::json;
 use ew_doc::props::BorderStyle;
-use ew_doc::{Pos, StoryRef};
+use ew_doc::{FontScript, Ink, Pos, StoryRef, ThemeScope};
+use serde_json::json;
 
 use crate::{Session, cmd};
 
@@ -17,6 +17,8 @@ mod fonts;
 mod format_layout;
 mod ime_noop;
 mod revision_checks;
+mod table_revisions;
+mod track_cells_draw;
 mod typing;
 mod wordart;
 
@@ -611,6 +613,28 @@ fn a_joined_command_starts_its_group_when_the_first_changed_nothing() {
     assert_eq!(text(&s), "Hello");
 }
 
+/// A caller whose own step is the newest one (`join_own_undo`: an input method's composition) goes on in it after a command
+/// that changed nothing, however that command was run.
+#[test]
+fn a_command_that_joins_its_own_step_does_so_after_one_that_changed_nothing() {
+    let mut s = s();
+    let depth = s.undo_depth();
+    run(&mut s, "text.insert", json!({"text": "Hello"}));
+    // Portrait on a portrait page changes nothing. `run_many` closes the typing group as well, so the text after it has no
+    // open typing to go into.
+    let portrait = (
+        "layout.orientation".to_owned(),
+        json!({"value": "portrait"}),
+    );
+    s.run_many(&[portrait]).expect("a change of nothing");
+    s.join_own_undo();
+    run(&mut s, "text.insert", json!({"text": " world"}));
+    assert_eq!(text(&s), "Hello world");
+    assert_eq!(s.undo_depth(), depth + 1, "one undo step");
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(text(&s), "");
+}
+
 /// Bold with nothing selected arms the formatting for the next word: the document is the
 /// same, so only the caret's formatting changed — and that is an edit (#23).
 #[test]
@@ -776,6 +800,50 @@ fn restore_takes_a_command_back_exactly() {
     assert!(s.rev() > rev, "the layout is recomputed");
     run(&mut s, "edit.redo", json!({}));
     assert_eq!(text(&s), "alpha beta\ngamma");
+}
+
+#[test]
+fn restore_brings_back_what_goes_with_the_selection() {
+    let at = |block, off| json!(Pos::body(block, off));
+    let mut s = s();
+    run(&mut s, "text.insert", json!({"text": "one two"}));
+    run(&mut s, "text.newParagraph", json!({}));
+    run(&mut s, "text.insert", json!({"text": "one two"}));
+    let hangs = |s: &Session| {
+        (
+            s.sel.clone(),
+            s.pending.clone(),
+            s.multi.clone(),
+            s.column.clone(),
+            s.last_command.clone(),
+        )
+    };
+    for (id, args) in [
+        // Bold waits at the caret, and Repeat runs it again.
+        ("format.bold", json!({})),
+        (
+            "select.ranges",
+            json!({"ranges": [{"anchor": at(0, 0), "focus": at(0, 3)}, {"anchor": at(1, 4), "focus": at(1, 7)}]}),
+        ),
+        (
+            "select.column",
+            json!({"anchor": at(0, 1), "focus": at(1, 3)}),
+        ),
+    ] {
+        run(&mut s, id, args);
+        let before = hangs(&s);
+        let snap = s.edit_snapshot();
+        run(&mut s, "text.insert", json!({"text": "x"}));
+        let typed = hangs(&s);
+        assert!(
+            typed.0 != before.0 && typed.4 != before.4,
+            "{id}: typing changed them"
+        );
+        s.restore(snap);
+        assert_eq!(hangs(&s), before, "{id}");
+        assert_eq!(text(&s), "one two\none two");
+    }
+    assert!(s.column.is_some(), "the last selection is a column block");
 }
 
 #[test]
@@ -2045,8 +2113,7 @@ fn copying_symbol_font_text_puts_the_unicode_symbols_on_the_clipboard() {
 /// The text drawn on the first page.
 fn drawn_text(s: &mut Session) -> String {
     let layout = s.layout();
-    let draws =
-        ew_doc_layout::display::page_display(&s.doc, &layout.pages[0], &Default::default());
+    let draws = ew_doc_layout::display::page_display(&s.doc, &layout.pages[0], &Default::default());
     draws
         .iter()
         .filter_map(|d| {
@@ -2128,6 +2195,25 @@ fn a_style_created_next_to_a_symbol_does_not_take_its_font() {
     let id = r["id"].as_str().unwrap().to_string();
     assert_eq!(s.doc.styles.get(&id).unwrap().chr.sym_font, None);
     assert_eq!(drawn_text(&mut s), "ab\u{2713}");
+}
+
+#[test]
+fn a_style_created_at_a_mention_does_not_take_it() {
+    let mut s = s();
+    run(&mut s, "document.setText", json!({"text": "Ann said"}));
+    run(
+        &mut s,
+        "select.range",
+        json!({"anchor": {"block": 0, "off": 0}, "focus": {"block": 0, "off": 3}}),
+    );
+    run(
+        &mut s,
+        "format.set",
+        json!({"props": {"mention": "7c9e6679-7425-40de-944b-e07fc1f90ae7", "bold": true}}),
+    );
+    let r = run(&mut s, "styles.create", json!({"name": "Mine"}));
+    let chr = &s.doc.styles.get(r["id"].as_str().unwrap()).unwrap().chr;
+    assert_eq!((chr.bold, chr.mention), (Some(true), None));
 }
 
 #[test]
@@ -2241,10 +2327,7 @@ fn pasted_rtf_tracked_changes_point_at_their_own_revisions() {
 fn rev_kinds_at(
     s: &Session,
     off: usize,
-) -> (
-    Option<ew_doc::RevisionKind>,
-    Option<ew_doc::RevisionKind>,
-) {
+) -> (Option<ew_doc::RevisionKind>, Option<ew_doc::RevisionKind>) {
     let pos = Pos {
         story: StoryRef::Body,
         path: ew_doc::Path::top(0),
@@ -2495,7 +2578,10 @@ fn paste_keeps_source_formatting_from_other_programs() {
     let clip = json!({"text": "red bold", "html": html});
     run(&mut s, "edit.paste", clip.clone());
     assert_eq!(text(&s), "xred bold");
-    assert_eq!(props_at(&s, 1).font.as_deref(), Some("Courier New"));
+    assert_eq!(
+        props_at(&s, 1).face(FontScript::Latin, ThemeScope::OFFICE),
+        Some("Courier New")
+    );
     assert!(props_at(&s, 1).color.is_some());
     assert!(!bold_at(&s, 0, 1) && bold_at(&s, 0, 5));
     run(&mut s, "edit.undo", json!({}));
@@ -2621,10 +2707,11 @@ fn pasted_blockquote_is_an_indented_paragraph_not_a_quote() {
             "right {}",
             rp.indent_right
         );
-        let rc = s
-            .doc
-            .styles
-            .resolve_char(q.props.style.as_deref(), q.props_of_char(0));
+        let rc = s.doc.styles.resolve_char(
+            s.doc.settings.theme_scope(),
+            q.props.style.as_deref(),
+            q.props_of_char(0),
+        );
         assert!(!rc.italic, "not italic");
         assert!(rc.bold, "keeps its bold");
     };
@@ -3285,8 +3372,7 @@ fn text_selection_of_a_whole_table_copies_the_table() {
     );
     assert!(s.cell_range().is_none(), "a text selection");
     run(&mut s, "edit.copy", json!({}));
-    let Some([ew_doc::Block::Table(t)]) = s.clipboard.as_ref().map(|f| f.blocks.as_slice())
-    else {
+    let Some([ew_doc::Block::Table(t)]) = s.clipboard.as_ref().map(|f| f.blocks.as_slice()) else {
         panic!("{:?}", s.clipboard_text)
     };
     assert_eq!(t.rows.len(), 2, "the nested table, not the outer one");
@@ -3829,6 +3915,75 @@ fn select_all_grows_cell_then_row_then_table_then_document() {
     assert_eq!(
         (a, b),
         (s.doc.start_of(StoryRef::Body), s.doc.end_of(StoryRef::Body))
+    );
+}
+
+// PowerPoint's Select All in a table cell selects every cell at once, and with every cell selected it selects nothing more
+// (PowerPoint's base, answers/table-select-all.md R1 and R2).
+#[test]
+fn select_all_in_a_powerpoint_table_selects_every_cell_at_once_and_stays() {
+    let mut s = s();
+    run(&mut s, "text.insert", json!({"text": "Before"}));
+    run(&mut s, "text.newParagraph", json!({}));
+    run(&mut s, "insert.table", json!({"rows": 2, "cols": 2}));
+    run(&mut s, "text.insert", json!({"text": "A1"}));
+    s.table_keys = crate::TableKeys::PowerPoint;
+
+    run(&mut s, "select.all", json!({}));
+    assert_eq!(
+        cells(&s),
+        Some(((0, 1), (0, 1))),
+        "the first Select All takes every cell"
+    );
+    run(&mut s, "select.all", json!({}));
+    assert_eq!(
+        cells(&s),
+        Some(((0, 1), (0, 1))),
+        "a second Select All keeps every cell"
+    );
+}
+
+/// A 2 by 2 table holding A1, B1, A2 and B2 under PowerPoint's keys, the caret in B2.
+fn powerpoint_table() -> Session {
+    let mut s = s();
+    run(&mut s, "insert.table", json!({"rows": 2, "cols": 2}));
+    for (at, text) in ["A1", "B1", "A2", "B2"].into_iter().enumerate() {
+        if at > 0 {
+            run(&mut s, "text.tab", json!({}));
+        }
+        run(&mut s, "text.insert", json!({"text": text}));
+    }
+    assert_eq!(
+        table_texts(&s),
+        [["A1", "B1"], ["A2", "B2"]],
+        "the four cells typed"
+    );
+    s.table_keys = crate::TableKeys::PowerPoint;
+    s
+}
+
+// Delete and Backspace over selected cells clear their text and keep the cells, rows, columns and table, as PowerPoint's do
+// (tables.md R10, table-select-all.md R3).
+#[test]
+fn backspace_over_rows_or_every_cell_of_a_powerpoint_table_clears_them() {
+    let mut s = powerpoint_table();
+    run(&mut s, "select.all", json!({}));
+    run(&mut s, "text.backspace", json!({}));
+    assert_eq!(
+        table_texts(&s),
+        [["", ""], ["", ""]],
+        "every cell is empty and the 2 by 2 table stays"
+    );
+
+    let mut s = powerpoint_table();
+    run(&mut s, "caret.up", json!({}));
+    run(&mut s, "table.selectRow", json!({}));
+    assert_eq!(cells(&s), Some(((0, 0), (0, 1))), "the first row");
+    run(&mut s, "text.backspace", json!({}));
+    assert_eq!(
+        table_texts(&s),
+        [["", ""], ["A2", "B2"]],
+        "the first row is empty and both rows stay"
     );
 }
 
@@ -4752,14 +4907,8 @@ fn tracked_split_gives_the_new_paragraph_mark_to_its_author() {
             );
         }
         run(&mut s, "text.newParagraph", json!({}));
-        let head = s
-            .doc
-            .para(StoryRef::Body, &ew_doc::Path::top(0))
-            .unwrap();
-        let tail = s
-            .doc
-            .para(StoryRef::Body, &ew_doc::Path::top(1))
-            .unwrap();
+        let head = s.doc.para(StoryRef::Body, &ew_doc::Path::top(0)).unwrap();
+        let tail = s.doc.para(StoryRef::Body, &ew_doc::Path::top(1)).unwrap();
         assert_eq!(
             author_of(&s, head.mark.ins).as_deref(),
             Some("Ben"),
@@ -5174,6 +5323,112 @@ fn reading_privacy_options_is_side_effect_free() {
         run(&mut s, "file.privacy", json!({}))["removeDateTime"],
         false
     );
+}
+
+/// File › Settings reads the document's own settings without an undo step, and each change is one undo step; a name or a value
+/// it does not take changes nothing.
+#[test]
+fn file_settings_are_read_set_and_undone_as_one_step() {
+    let mut s = s();
+    let undo = s.undo_depth();
+    let dirty = s.dirty;
+    assert_eq!(
+        run(&mut s, "file.documentSettings", json!({})),
+        json!({
+            "hideSpellingErrors": false,
+            "hideGrammaticalErrors": false,
+            "compatibilityMode": 15,
+            "doNotExpandShiftReturn": false,
+            "doNotUseHTMLParagraphAutoSpacing": false,
+            "protected": false
+        }),
+        "a new document's settings"
+    );
+    assert_eq!(s.undo_depth(), undo, "reading takes no undo step");
+    assert_eq!(s.dirty, dirty, "reading leaves no unsaved change");
+    assert_eq!(
+        run(
+            &mut s,
+            "file.setDocumentSetting",
+            json!({"name": "hideSpellingErrors"})
+        )["hideSpellingErrors"],
+        true,
+        "no value toggles"
+    );
+    run(
+        &mut s,
+        "file.setDocumentSetting",
+        json!({"name": "compatibilityMode", "value": 12}),
+    );
+    assert_eq!(s.doc.settings.compat_mode, 12, "the mode is set");
+    run(
+        &mut s,
+        "file.setDocumentSetting",
+        json!({"name": "doNotUseHTMLParagraphAutoSpacing", "value": true}),
+    );
+    assert!(
+        s.doc.settings.sum_paragraph_spacing,
+        "the switch's field is set"
+    );
+    let before = s.doc.settings.clone();
+    let depth = s.undo_depth();
+    for bad in [
+        json!({"name": "compatibilityMode", "value": 13}),
+        json!({"name": "compatibilityMode"}),
+        json!({"name": "hideSpellingErrors", "value": "yes"}),
+        json!({"name": "zoom", "value": true}),
+    ] {
+        assert!(
+            s.run("file.setDocumentSetting", &bad).is_err(),
+            "{bad} is refused"
+        );
+    }
+    assert_eq!(s.doc.settings, before, "a refused change changes nothing");
+    assert_eq!(s.undo_depth(), depth, "a refused change takes no undo step");
+    run(&mut s, "edit.undo", json!({}));
+    assert!(
+        !s.doc.settings.sum_paragraph_spacing && s.doc.settings.compat_mode == 12,
+        "the first undo takes the switch back"
+    );
+    run(&mut s, "edit.undo", json!({}));
+    assert!(
+        s.doc.settings.compat_mode == 15 && s.doc.settings.hide_spelling_errors,
+        "the second undo takes the mode back"
+    );
+    run(&mut s, "edit.undo", json!({}));
+    assert!(
+        !s.doc.settings.hide_spelling_errors,
+        "the third undo takes the spelling marks back"
+    );
+}
+
+/// The drawn (spelling, grammar) squiggles of the session's first page.
+fn squiggles(s: &mut Session) -> (usize, usize) {
+    s.layout().pages[0]
+        .items
+        .iter()
+        .fold((0, 0), |(sp, gr), i| match i {
+            ew_doc_layout::Placed::Lines { para, .. } => {
+                let grammar = para.issues.iter().filter(|x| x.2).count();
+                (sp + para.issues.len() - grammar, gr + grammar)
+            }
+            _ => (sp, gr),
+        })
+}
+
+/// Hiding spelling errors in the document takes the drawn spelling squiggles away at once, and an undo brings them back.
+#[test]
+fn hiding_spelling_errors_redraws_the_squiggles_and_undo_brings_them_back() {
+    let mut s = Session::new(ew_doc::Document::from_text("item beautifull"));
+    assert_eq!(squiggles(&mut s), (1, 1), "both kinds drawn");
+    run(
+        &mut s,
+        "file.setDocumentSetting",
+        json!({"name": "hideSpellingErrors", "value": true}),
+    );
+    assert_eq!(squiggles(&mut s), (0, 1), "spelling hidden");
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(squiggles(&mut s), (1, 1), "spelling shown again");
 }
 
 #[test]
@@ -5653,9 +5908,7 @@ fn imported_range_toc_is_refreshed_in_place() {
     for locked in [false, true] {
         let mut d = ew_doc::Document::from_text("Before.\nOld entry\t9\nAlpha\nBeta");
         {
-            let p = d
-                .para_mut(StoryRef::Body, &ew_doc::Path::top(1))
-                .unwrap();
+            let p = d.para_mut(StoryRef::Body, &ew_doc::Path::top(1)).unwrap();
             let n = p.len();
             p.insert_object(n, InlineObject::FieldEnd, &CharProps::default())
                 .unwrap();
@@ -5731,9 +5984,7 @@ fn toc_menu_offers_update_field_after_save_and_reopen() {
     };
     let mut d = ew_doc::Document::from_text("Before.\nOld entry\t9\nAlpha\nBeta");
     {
-        let p = d
-            .para_mut(StoryRef::Body, &ew_doc::Path::top(1))
-            .unwrap();
+        let p = d.para_mut(StoryRef::Body, &ew_doc::Path::top(1)).unwrap();
         let n = p.len();
         p.insert_object(n, InlineObject::FieldEnd, &CharProps::default())
             .unwrap();
@@ -5979,10 +6230,11 @@ fn update_table_keeps_the_formatting_of_localized_toc_styles() {
                 .is_some_and(|st| st.starts_with("TOC") && st != "TOCHeading")
         })
         .map(|p| {
-            let c = s
-                .doc
-                .styles
-                .resolve_char(p.props.style.as_deref(), p.props_of_char(0));
+            let c = s.doc.styles.resolve_char(
+                s.doc.settings.theme_scope(),
+                p.props.style.as_deref(),
+                p.props_of_char(0),
+            );
             (
                 c.font,
                 c.bold,
@@ -6098,10 +6350,7 @@ fn toc_in_columns_with_localized_styles_keeps_its_layout_through_update_table() 
                 .props
                 .tabs
                 .as_ref()
-                .and_then(|t| {
-                    t.iter()
-                        .find(|t| t.align == ew_doc::props::TabAlign::Right)
-                })
+                .and_then(|t| t.iter().find(|t| t.align == ew_doc::props::TabAlign::Right))
                 .unwrap();
             assert!(
                 (right.pos - 194.4).abs() < 0.1,
@@ -6201,9 +6450,7 @@ fn update_toc_clears_stale_field_result_for_docx_span() {
     use ew_doc::props::CharProps;
     let mut d = ew_doc::Document::from_text("\nAlpha\nBeta");
     {
-        let p = d
-            .para_mut(StoryRef::Body, &ew_doc::Path::top(0))
-            .unwrap();
+        let p = d.para_mut(StoryRef::Body, &ew_doc::Path::top(0)).unwrap();
         p.insert_object(
             0,
             InlineObject::Field {
@@ -6323,9 +6570,7 @@ fn imported_dirty_toc_updates_in_place_and_clears() {
         "Placeholder: update fields (F9).\nAlpha\nBody text.\nBeta\nGamma",
     );
     {
-        let p = d
-            .para_mut(StoryRef::Body, &ew_doc::Path::top(0))
-            .unwrap();
+        let p = d.para_mut(StoryRef::Body, &ew_doc::Path::top(0)).unwrap();
         let n = p.len();
         p.insert_object(
             n,
@@ -6422,9 +6667,7 @@ fn toc_page_numbers_reach_the_right_margin() {
         ]);
         toc2.para.indent_left = Some(36.9);
         toc2.para.indent_first = Some(-22.7);
-        let p = d
-            .para_mut(StoryRef::Body, &ew_doc::Path::top(1))
-            .unwrap();
+        let p = d.para_mut(StoryRef::Body, &ew_doc::Path::top(1)).unwrap();
         p.insert_object(
             0,
             InlineObject::FieldStart {
@@ -6435,9 +6678,7 @@ fn toc_page_numbers_reach_the_right_margin() {
             &CharProps::default(),
         )
         .unwrap();
-        let p = d
-            .para_mut(StoryRef::Body, &ew_doc::Path::top(3))
-            .unwrap();
+        let p = d.para_mut(StoryRef::Body, &ew_doc::Path::top(3)).unwrap();
         p.insert_object(0, InlineObject::FieldEnd, &CharProps::default())
             .unwrap();
     }
@@ -6551,10 +6792,7 @@ fn toc_entries_carry_heading_numbers() {
         run(&mut s, "para.heading1", json!({}));
         run(&mut s, "text.newParagraph", json!({}));
     }
-    let num = s
-        .doc
-        .numbering_mut()
-        .add_list(ew_doc::ListKind::Numbered);
+    let num = s.doc.numbering_mut().add_list(ew_doc::ListKind::Numbered);
     for b in s.doc.body.iter_mut() {
         if let ew_doc::Block::Para(p) = std::sync::Arc::make_mut(b)
             && p.props.style.as_deref() == Some("Heading1")
@@ -6932,17 +7170,20 @@ fn font_commands_on_a_selected_text_box_format_all_its_text() {
     assert_eq!(paths.len(), 2);
     for path in &paths {
         for (_, c) in s.doc.para(boxed, path).unwrap().run_ranges() {
-            assert_eq!(c.font.as_deref(), Some("TH Sarabun New"));
-            assert_eq!(c.font_cs.as_deref(), Some("TH Sarabun New"));
+            assert_eq!(
+                c.face(FontScript::Latin, ThemeScope::OFFICE),
+                Some("TH Sarabun New")
+            );
+            assert_eq!(
+                c.face(FontScript::Complex, ThemeScope::OFFICE),
+                Some("TH Sarabun New")
+            );
             assert_eq!(c.size, Some(18.0));
             assert_eq!(c.bold, Some(true));
         }
     }
     // The body text around the box is left as it was, and the box stays selected.
-    let body = s
-        .doc
-        .para(StoryRef::Body, &ew_doc::Path::top(0))
-        .unwrap();
+    let body = s.doc.para(StoryRef::Body, &ew_doc::Path::top(0)).unwrap();
     assert!(
         body.run_ranges()
             .all(|(_, c)| c.font.is_none() && c.bold.is_none())
@@ -7190,8 +7431,7 @@ fn text_box_in_a_table_cell_shows_its_text() {
         .find_object(0, |o| o.text_box == Some(id))
         .unwrap();
     assert!(
-        cell.rect
-            .contains(ew_geom::Point::new(caret.x, caret.top)),
+        cell.rect.contains(ew_geom::Point::new(caret.x, caret.top)),
         "{caret:?} in {:?}",
         cell.rect
     );
@@ -8611,9 +8851,13 @@ fn modify_style_takes_hex_colours_like_format_color() {
     assert_eq!(
         s.doc
             .styles
-            .resolve_char(Some("Heading1"), &CharProps::default())
+            .resolve_char(
+                s.doc.settings.theme_scope(),
+                Some("Heading1"),
+                &CharProps::default()
+            )
             .color,
-        red
+        red.ink(ThemeScope::OFFICE)
     );
 
     for bad in [
@@ -8698,9 +8942,117 @@ fn props_colours_take_hex_strings() {
 /// #555: Update Heading 2 to Match Selection (the styles pane's context menu) makes Heading 2
 /// look like the selected text — its paragraph style and direct formatting — so every Heading 2
 /// paragraph changes; the selected paragraph takes Heading 2, and it is one undo step.
+/// A watermark block, a list level and a style that name the theme: each exit gives the colour the document's theme gives it,
+/// and a list redefined from its own facts keeps the reference.
+#[test]
+fn no_exit_drops_or_leaks_a_theme_colour() {
+    use ew_doc::props::{ColorMods, ThemeColor, ThemeSlot};
+    use ew_doc::{Block, Rgb, TextColor};
+    let accent = Rgb(0x12, 0x34, 0x56);
+    let theme = TextColor::Theme(ThemeColor {
+        slot: ThemeSlot::Accent1,
+        mods: ColorMods::default(),
+    });
+    let themed = |doc: &mut ew_doc::Document| doc.settings.theme_colors[4] = accent;
+
+    let mut s = Session::new(ew_doc::Document::from_text("Intro"));
+    themed(&mut s.doc);
+    s.run(
+        "design.watermark",
+        &json!({"text": "SECRET", "font": "Georgia"}),
+    )
+    .unwrap();
+    s.run(
+        "insert.saveBuildingBlock",
+        &json!({"name": "Secret", "gallery": "watermarks"}),
+    )
+    .unwrap();
+    s.run("design.watermark", &json!({"remove": true})).unwrap();
+    for entry in &mut s.doc.glossary {
+        for b in &mut entry.blocks {
+            if let Block::Para(p) = std::sync::Arc::make_mut(b) {
+                for r in &mut p.runs {
+                    r.props.color = Some(theme);
+                }
+            }
+        }
+    }
+    s.run(
+        "insert.buildingBlock",
+        &json!({"name": "Secret", "gallery": "watermarks"}),
+    )
+    .unwrap();
+    assert_eq!(
+        s.doc.settings.watermark.as_ref().map(|w| w.color),
+        Some(accent),
+        "the watermark block's colour"
+    );
+
+    let mut s = Session::new(ew_doc::Document::from_text("One"));
+    themed(&mut s.doc);
+    s.run(
+        "list.define",
+        &json!({"levels": [{"format": "decimal", "text": "%1.", "color": "FF0000"}]}),
+    )
+    .unwrap();
+    let num = s.run("list.get", &json!({})).unwrap()["num"]
+        .as_u64()
+        .unwrap() as u32;
+    let abstract_id = s.doc.numbering.num(num).expect("the list").abstract_id;
+    fn level(s: &mut Session, abstract_id: u32) -> &mut ew_doc::numbering::Level {
+        &mut s
+            .doc
+            .numbering_mut()
+            .abstracts
+            .iter_mut()
+            .find(|a| a.id == abstract_id)
+            .expect("its definition")
+            .levels[0]
+    }
+    level(&mut s, abstract_id).chr.color = Some(theme);
+    let facts = s.run("list.get", &json!({"num": num})).unwrap();
+    assert_eq!(
+        facts["levels"][0]["color"],
+        json!(accent.hex()),
+        "list.get reports the value"
+    );
+    s.run(
+        "list.define",
+        &json!({"num": num, "levels": [facts["levels"][0].clone()], "apply": false}),
+    )
+    .unwrap();
+    assert_eq!(
+        level(&mut s, abstract_id).chr.color,
+        Some(theme),
+        "redefined from its facts, it keeps the reference"
+    );
+
+    let mut s = Session::new(ew_doc::Document::from_text("One"));
+    themed(&mut s.doc);
+    s.doc
+        .styles_mut()
+        .get_mut("Heading1")
+        .expect("Heading 1")
+        .chr
+        .color = Some(theme);
+    let manage = s.run("styles.manage", &json!({})).unwrap();
+    let heading = manage
+        .as_array()
+        .expect("styles")
+        .iter()
+        .find(|st| st["id"] == "Heading1")
+        .expect("Heading 1 is listed")
+        .clone();
+    assert_eq!(
+        heading["format"]["color"],
+        json!(accent.hex()),
+        "the style's description"
+    );
+}
+
 #[test]
 fn update_heading_to_match_selection_takes_the_selections_formatting() {
-    use ew_doc::{Align, CharProps, ParaProps, Rgb, TextColor};
+    use ew_doc::{Align, CharProps, ParaProps, Rgb};
     let mut s = s();
     run(&mut s, "text.insert", json!({"text": "Heading text"}));
     run(&mut s, "styles.apply", json!({"style": "Heading 2"}));
@@ -8712,10 +9064,11 @@ fn update_heading_to_match_selection_takes_the_selections_formatting() {
     run(&mut s, "format.italic", json!({}));
     run(&mut s, "format.color", json!({"color": "C00000"}));
     run(&mut s, "para.alignCenter", json!({}));
-    let normal = s
-        .doc
-        .styles
-        .resolve_char(Some("Normal"), &CharProps::default());
+    let normal = s.doc.styles.resolve_char(
+        s.doc.settings.theme_scope(),
+        Some("Normal"),
+        &CharProps::default(),
+    );
     let before = s.undo_depth();
 
     run(&mut s, "styles.updateToMatch", json!({"style": "Heading2"}));
@@ -8724,13 +9077,14 @@ fn update_heading_to_match_selection_takes_the_selections_formatting() {
         style: Some("Heading2".into()),
         ..Default::default()
     };
-    let c = s
-        .doc
-        .styles
-        .resolve_char(Some("Heading2"), &CharProps::default());
+    let c = s.doc.styles.resolve_char(
+        s.doc.settings.theme_scope(),
+        Some("Heading2"),
+        &CharProps::default(),
+    );
     assert_eq!(c.size, 20.0);
     assert!(c.italic);
-    assert_eq!(c.color, TextColor::Rgb(Rgb(0xc0, 0, 0)));
+    assert_eq!(c.color, Ink::Rgb(Rgb(0xc0, 0, 0)));
     assert_eq!(
         c.font, normal.font,
         "the heading font gives way to the selection's"
@@ -8757,7 +9111,11 @@ fn update_heading_to_match_selection_takes_the_selections_formatting() {
     assert_eq!(
         s.doc
             .styles
-            .resolve_char(Some("Heading2"), &CharProps::default())
+            .resolve_char(
+                s.doc.settings.theme_scope(),
+                Some("Heading2"),
+                &CharProps::default()
+            )
             .size,
         16.0
     );
@@ -9121,7 +9479,7 @@ fn advanced_find_lists_and_highlights_matches() {
 /// text, banded rows), can be modified, and saves as a table style the table refers to.
 #[test]
 fn custom_table_style_applies_modifies_and_saves() {
-    use ew_doc::{Rgb, StyleKind, TextColor};
+    use ew_doc::{Rgb, StyleKind};
     let mut s = s();
     run(&mut s, "insert.table", json!({"rows": 3, "cols": 2}));
     run(&mut s, "text.insert", json!({"text": "Head"}));
@@ -9203,7 +9561,7 @@ fn custom_table_style_applies_modifies_and_saves() {
     assert_eq!(fills(&mut s, Rgb(0xee, 0xee, 0xee)), 2, "first band");
     let rc = head(&mut s);
     assert!(rc.bold && rc.size == 10.0, "{rc:?}");
-    assert_eq!(rc.color, TextColor::Rgb(Rgb::WHITE));
+    assert_eq!(rc.color, Ink::Rgb(Rgb::WHITE));
 
     // Modify the current table's style: the table follows.
     run(
@@ -9304,9 +9662,9 @@ fn explicit_cell_top_beats_a_centred_table_style() {
     reason = "one check per case in one fixture, so a missing case is visible"
 )]
 fn table_style_parts_format_every_table_using_the_style() {
+    use ew_doc::Rgb;
     use ew_doc::props::{Align, BorderStyle, VAlign};
     use ew_doc::styles::TablePart;
-    use ew_doc::{Rgb, TextColor};
     let mut s = s();
     let look =
         json!({"headerRow": true, "bandedRows": true, "firstColumn": true, "totalRow": false});
@@ -9408,7 +9766,7 @@ fn table_style_parts_format_every_table_using_the_style() {
             rc.bold && rc.underline != ew_doc::props::Underline::None,
             "{rc:?}"
         );
-        assert_eq!(rc.color, TextColor::Rgb(Rgb::WHITE));
+        assert_eq!(rc.color, Ink::Rgb(Rgb::WHITE));
     }
     // It saves: the parts come back.
     let back = ew_docx::read(&ew_docx::write(&s.doc).unwrap()).unwrap();
@@ -9465,7 +9823,10 @@ fn table_style_parts_format_every_table_using_the_style() {
         (Some(1638.0), Some(0.25))
     );
     // A null or empty font makes the part's font inherited again (#1288).
-    assert_eq!(head.chr.font.as_deref(), Some("Liberation Serif"));
+    assert_eq!(
+        head.chr.face(FontScript::Latin, ThemeScope::OFFICE),
+        Some("Liberation Serif")
+    );
     run(
         &mut s,
         "table.modifyStyle",
@@ -9936,8 +10297,8 @@ fn timestamps_come_from_the_clock() {
 
 #[test]
 fn charts_and_diagrams_can_be_selected_and_deleted_but_not_moved() {
-    use std::sync::Arc;
     use ew_doc::para::InlineObject;
+    use std::sync::Arc;
     let mut s = s();
     run(&mut s, "text.insert", json!({"text": "Before "}));
     let chart = InlineObject::Graphic {
@@ -9980,264 +10341,708 @@ fn charts_and_diagrams_can_be_selected_and_deleted_but_not_moved() {
     );
 }
 
-/// The chart model of the first object in the body's first paragraph.
-fn first_chart(doc: &ew_doc::Document) -> Option<ew_doc::chart::ChartSpec> {
+/// The stored chart of the first object in the body's first paragraph, as JSON.
+fn doc_chart(s: &Session) -> serde_json::Value {
     use ew_doc::para::InlineObject;
-    let p = doc.para_at(&Pos::body(0, 0))?;
+    let p = s.doc.para_at(&Pos::body(0, 0)).expect("a paragraph");
     p.object_offsets()
         .into_iter()
         .find_map(|off| match p.object_at(off) {
-            Some(InlineObject::Graphic { graphic, .. }) => graphic.chart.as_deref().cloned(),
+            Some(InlineObject::Graphic { graphic, .. }) => {
+                Some(serde_json::to_value(&graphic.chart).expect("a chart serializes"))
+            }
             _ => None,
         })
+        .unwrap_or(serde_json::Value::Null)
+}
+
+fn select_first_object(s: &mut Session) {
+    run(
+        s,
+        "select.range",
+        json!({"anchor": Pos::body(0, 0), "focus": Pos::body(0, ew_doc::para::OBJ.len_utf8())}),
+    );
+}
+
+/// A document holding a chart read from a file (no model, no source) at the body's start, selected.
+fn word_chart_session() -> Session {
+    let mut s = s();
+    let word = ew_doc::para::InlineObject::Graphic {
+        w: 200.0,
+        h: 100.0,
+        alt: String::new(),
+        float: Default::default(),
+        graphic: Default::default(),
+    };
+    s.doc
+        .insert_object(&Pos::body(0, 0), word, &Default::default())
+        .unwrap();
+    select_first_object(&mut s);
+    s
+}
+
+/// The chart parts test/fixtures/word/word-chart.py writes: a clustered column chart "Visitors" (January to June, Desktop with a
+/// linear trendline and Mobile) and a bubble chart.
+const COLUMN_PART: &str = concat!(
+    r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+    r#"<c:roundedCorners val="0"/><c:chart><c:title><c:tx><c:rich><a:bodyPr/><a:p><a:r>"#,
+    r#"<a:t>Visitors</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title><c:autoTitleDeleted val="0"/>"#,
+    r#"<c:plotArea><c:layout/><c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>"#,
+    r#"<c:varyColors val="0"/><c:ser><c:idx val="0"/><c:order val="0"/><c:tx><c:strRef>"#,
+    r#"<c:f>Sheet1!$B$1</c:f><c:strCache><c:ptCount val="1"/><c:pt idx="0"><c:v>Desktop</c:v>"#,
+    r#"</c:pt></c:strCache></c:strRef></c:tx><c:invertIfNegative val="0"/><c:trendline>"#,
+    r#"<c:trendlineType val="linear"/></c:trendline><c:cat><c:strRef><c:f>Sheet1!$A$2:$A$7</c:f>"#,
+    r#"<c:strCache><c:ptCount val="6"/><c:pt idx="0"><c:v>January</c:v></c:pt><c:pt idx="1">"#,
+    r#"<c:v>February</c:v></c:pt><c:pt idx="2"><c:v>March</c:v></c:pt><c:pt idx="3"><c:v>"#,
+    r#"April</c:v></c:pt><c:pt idx="4"><c:v>May</c:v></c:pt><c:pt idx="5"><c:v>June</c:v>"#,
+    r#"</c:pt></c:strCache></c:strRef></c:cat><c:val><c:numRef><c:f>Sheet1!$B$2:$B$7</c:f>"#,
+    r#"<c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="6"/><c:pt idx="0">"#,
+    r#"<c:v>186</c:v></c:pt><c:pt idx="1"><c:v>305</c:v></c:pt><c:pt idx="2"><c:v>237</c:v>"#,
+    r#"</c:pt><c:pt idx="3"><c:v>73</c:v></c:pt><c:pt idx="4"><c:v>209</c:v></c:pt><c:pt idx="5">"#,
+    r#"<c:v>214</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser><c:ser><c:idx val="1"/>"#,
+    r#"<c:order val="1"/><c:tx><c:strRef><c:f>Sheet1!$C$1</c:f><c:strCache><c:ptCount val="1"/>"#,
+    r#"<c:pt idx="0"><c:v>Mobile</c:v></c:pt></c:strCache></c:strRef></c:tx><c:invertIfNegative val="0"/>"#,
+    r#"<c:cat><c:strRef><c:f>Sheet1!$A$2:$A$7</c:f><c:strCache><c:ptCount val="6"/><c:pt idx="0">"#,
+    r#"<c:v>January</c:v></c:pt><c:pt idx="1"><c:v>February</c:v></c:pt><c:pt idx="2"><c:v>"#,
+    r#"March</c:v></c:pt><c:pt idx="3"><c:v>April</c:v></c:pt><c:pt idx="4"><c:v>May</c:v>"#,
+    r#"</c:pt><c:pt idx="5"><c:v>June</c:v></c:pt></c:strCache></c:strRef></c:cat><c:val>"#,
+    r#"<c:numRef><c:f>Sheet1!$C$2:$C$7</c:f><c:numCache><c:formatCode>General</c:formatCode>"#,
+    r#"<c:ptCount val="6"/><c:pt idx="0"><c:v>80</c:v></c:pt><c:pt idx="1"><c:v>200</c:v>"#,
+    r#"</c:pt><c:pt idx="2"><c:v>120</c:v></c:pt><c:pt idx="3"><c:v>190</c:v></c:pt><c:pt idx="4">"#,
+    r#"<c:v>130</c:v></c:pt><c:pt idx="5"><c:v>140</c:v></c:pt></c:numCache></c:numRef>"#,
+    r#"</c:val></c:ser><c:gapWidth val="150"/><c:axId val="1"/><c:axId val="2"/></c:barChart>"#,
+    r#"<c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/>"#,
+    r#"<c:axPos val="b"/><c:crossAx val="2"/></c:catAx><c:valAx><c:axId val="2"/><c:scaling>"#,
+    r#"<c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:majorGridlines/>"#,
+    r#"<c:numFmt formatCode="General" sourceLinked="1"/><c:crossAx val="1"/></c:valAx></c:plotArea>"#,
+    r#"<c:legend><c:legendPos val="b"/><c:overlay val="0"/></c:legend><c:plotVisOnly val="1"/>"#,
+    r#"</c:chart></c:chartSpace>"#,
+);
+
+const BUBBLE_PART: &str = concat!(
+    r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+    r#"<c:roundedCorners val="0"/><c:chart><c:autoTitleDeleted val="1"/><c:plotArea><c:layout/>"#,
+    r#"<c:bubbleChart><c:varyColors val="0"/><c:ser><c:idx val="0"/><c:order val="0"/><c:tx>"#,
+    r#"<c:strRef><c:f>Sheet1!$B$1</c:f><c:strCache><c:ptCount val="1"/><c:pt idx="0"><c:v>"#,
+    r#"Reach</c:v></c:pt></c:strCache></c:strRef></c:tx><c:invertIfNegative val="0"/><c:xVal>"#,
+    r#"<c:numRef><c:f>Sheet1!$A$2:$A$4</c:f><c:numCache><c:formatCode>General</c:formatCode>"#,
+    r#"<c:ptCount val="3"/><c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="1"><c:v>2</c:v></c:pt>"#,
+    r#"<c:pt idx="2"><c:v>3</c:v></c:pt></c:numCache></c:numRef></c:xVal><c:yVal><c:numRef>"#,
+    r#"<c:f>Sheet1!$B$2:$B$4</c:f><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="3"/>"#,
+    r#"<c:pt idx="0"><c:v>10</c:v></c:pt><c:pt idx="1"><c:v>20</c:v></c:pt><c:pt idx="2">"#,
+    r#"<c:v>15</c:v></c:pt></c:numCache></c:numRef></c:yVal><c:bubbleSize><c:numRef><c:f>"#,
+    r#"Sheet1!$C$2:$C$4</c:f><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="3"/>"#,
+    r#"<c:pt idx="0"><c:v>4</c:v></c:pt><c:pt idx="1"><c:v>9</c:v></c:pt><c:pt idx="2">"#,
+    r#"<c:v>6</c:v></c:pt></c:numCache></c:numRef></c:bubbleSize><c:bubble3D val="0"/></c:ser>"#,
+    r#"<c:axId val="3"/><c:axId val="4"/></c:bubbleChart><c:valAx><c:axId val="3"/><c:scaling>"#,
+    r#"<c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:numFmt formatCode="General" sourceLinked="1"/>"#,
+    r#"<c:crossAx val="4"/></c:valAx><c:valAx><c:axId val="4"/><c:scaling><c:orientation val="minMax"/>"#,
+    r#"</c:scaling><c:delete val="0"/><c:axPos val="l"/><c:majorGridlines/><c:numFmt formatCode="General" sourceLinked="1"/>"#,
+    r#"<c:crossAx val="3"/></c:valAx></c:plotArea><c:plotVisOnly val="1"/></c:chart></c:chartSpace>"#,
+);
+
+/// A Word chart of 360 by 216 points whose part is `target` in the document's passthrough.
+fn word_chart_graphic(target: &str) -> ew_doc::para::InlineObject {
+    use ew_doc::graphic::{Embedded, EmbeddedRef, Graphic, GraphicKind};
+    ew_doc::para::InlineObject::Graphic {
+        w: 360.0,
+        h: 216.0,
+        alt: "Visitors by month".into(),
+        float: Default::default(),
+        graphic: std::sync::Arc::new(Graphic {
+            kind: GraphicKind::Chart,
+            source: Some(std::sync::Arc::new(Embedded {
+                xml: String::new(),
+                refs: vec![EmbeddedRef {
+                    id: "rId5".into(),
+                    kind:
+                        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart"
+                            .into(),
+                    target: target.into(),
+                    external: false,
+                }],
+            })),
+            ..Default::default()
+        }),
+    }
+}
+
+/// word-chart.docx's two charts at the body's start, the column chart first, with the document's ids given and a layout made.
+fn word_charts_session() -> Session {
+    let mut doc = ew_doc::Document::new();
+    for target in ["word/charts/chart2.xml", "word/charts/chart1.xml"] {
+        doc.insert_object(
+            &Pos::body(0, 0),
+            word_chart_graphic(target),
+            &Default::default(),
+        )
+        .expect("the chart goes in");
+    }
+    for (name, text) in [
+        ("word/charts/chart1.xml", COLUMN_PART),
+        ("word/charts/chart2.xml", BUBBLE_PART),
+    ] {
+        doc.passthrough
+            .insert(name.into(), std::sync::Arc::new(text.as_bytes().to_vec()));
+    }
+    let mut s = Session::new(doc);
+    s.reset_ids();
+    s.layout();
+    s
+}
+
+/// `chart.list`'s rows without the fields a test checks on its own (`id` and `selected`).
+fn list_rows(s: &mut Session) -> Vec<serde_json::Value> {
+    let list = run(s, "chart.list", json!({}));
+    list.as_array()
+        .expect("chart.list is an array")
+        .iter()
+        .map(|row| {
+            let mut row = row.clone();
+            let fields = row.as_object_mut().expect("a row is an object");
+            fields.remove("id");
+            fields.remove("selected");
+            row
+        })
+        .collect()
+}
+
+/// The drawing ids `chart.list` gives, in its order.
+fn chart_ids(s: &mut Session) -> Vec<u64> {
+    let list = run(s, "chart.list", json!({}));
+    list.as_array()
+        .expect("chart.list is an array")
+        .iter()
+        .map(|row| row["id"].as_u64().expect("an id"))
+        .collect()
 }
 
 #[test]
-fn inserted_chart_is_saved_and_reopened_with_its_data() {
-    let mut s = s();
-    let data = json!({"categories": ["Jan", "Feb", "Mar"], "series": [{"name": "Rain", "values": [12.5, null, 3]}, {"name": "Sun", "values": [4, 5, 6]}]});
-    let r = run(
-        &mut s,
-        "insert.chart",
-        json!({"type": "line", "data": data, "title": "Weather", "legend": "right"}),
-    );
-    assert_eq!(r["chart"]["type"], "line");
-    let spec = first_chart(&s.doc).expect("a chart with a model");
-    assert_eq!(spec.series[0].values, vec![Some(12.5), None, Some(3.0)]);
-    assert!(
-        crate::cmd::chart::selected_chart(&s).is_some(),
-        "the new chart is selected"
-    );
-    let bytes = ew_docx::write(&s.doc).unwrap();
-    assert!(
-        bytes.windows(22).any(|w| w == b"word/charts/chart1.xml"),
-        "a chart part is written"
-    );
-    let back = ew_docx::read(&bytes).unwrap();
+fn chart_list_names_each_word_chart_and_what_it_leaves_out() {
+    let mut s = word_charts_session();
     assert_eq!(
-        first_chart(&back),
-        Some(spec),
-        "the chart reads back as the same editable chart"
+        list_rows(&mut s),
+        [
+            json!({"n": 1, "page": 1, "of": "word", "title": "Visitors", "type": "column", "canConvert": true,
+                "leftOut": ["trendline"], "stays": null}),
+            json!({"n": 2, "page": 1, "of": "word", "title": null, "type": null, "canConvert": false, "leftOut": [],
+                "stays": {"kind": "Bubble", "why": "kind"}}),
+        ]
     );
-    // Sample data when none is given.
-    let mut s2 = self::s();
-    run(&mut s2, "insert.chart", json!({"type": "pie"}));
+    let ids = chart_ids(&mut s);
     assert!(
-        first_chart(&s2.doc)
-            .is_some_and(|c| c.kind == ew_doc::chart::ChartType::Pie && !c.series.is_empty())
+        ids[0] != 0 && ids[1] != 0 && ids[0] != ids[1],
+        "each chart has an id of its own: {ids:?}"
     );
-    // No params: the picker, nothing inserted.
-    let mut s3 = self::s();
-    run(&mut s3, "insert.chart", json!({}));
-    assert!(s3.ui_requests.iter().any(|r| r["open"] == "insertChart"));
-    assert!(first_chart(&s3.doc).is_none());
+
+    select_first_object(&mut s);
+    assert_eq!(
+        run(&mut s, "chart.get", json!({})),
+        json!({"chart": null, "of": "word", "canConvert": true, "kind": null, "why": null})
+    );
+    let list = run(&mut s, "chart.list", json!({}));
+    assert_eq!(
+        (&list[0]["selected"], &list[1]["selected"]),
+        (&json!(true), &json!(false)),
+        "the selected chart is the column chart"
+    );
 }
 
 #[test]
-fn chart_edits_are_one_undo_step_each() {
-    use ew_doc::chart::{ChartType, LegendPos};
+fn chart_list_says_that_a_chart_on_two_value_axes_stays() {
+    let mut s = word_charts_session();
+    let second = r#"<c:valAx><c:axId val="9"/><c:axPos val="r"/></c:valAx></c:plotArea>"#;
+    let part = COLUMN_PART.replacen("</c:plotArea>", second, 1);
+    s.doc.passthrough.insert(
+        "word/charts/chart1.xml".into(),
+        std::sync::Arc::new(part.into_bytes()),
+    );
+    assert_eq!(
+        list_rows(&mut s)[0]["stays"],
+        json!({"kind": "Column", "why": "secondAxis"})
+    );
+}
+
+#[test]
+fn converting_all_keeps_the_frame_and_the_word_parts_and_is_one_undo_step() {
+    use ew_doc::graphic::ChartOf;
+    use ew_doc::para::InlineObject;
+    let mut s = word_charts_session();
+    let first = |s: &Session| {
+        s.doc
+            .para(StoryRef::Body, &ew_doc::Path::top(0))
+            .and_then(|p| p.object_at(0))
+            .cloned()
+            .expect("the first chart")
+    };
+    let InlineObject::Graphic {
+        float: float_before,
+        ..
+    } = first(&s)
+    else {
+        panic!("the first object is a graphic");
+    };
+    let parts = s.doc.passthrough.clone();
+    let rows_before = list_rows(&mut s);
+    let ids = chart_ids(&mut s);
+
+    assert_eq!(
+        run(&mut s, "chart.convert", json!({"scope": "all"})),
+        json!({"converted": [{"n": 1, "leftOut": ["trendline"]}], "stayed": [{"n": 2, "kind": "Bubble", "why": "kind"}]})
+    );
+    let InlineObject::Graphic {
+        w,
+        h,
+        alt,
+        float,
+        graphic,
+    } = first(&s)
+    else {
+        panic!("the first object is still a graphic");
+    };
+    assert_eq!((w, h, alt.as_str()), (360.0, 216.0, "Visitors by month"));
+    assert_eq!(float, float_before, "its placement and id stay");
+    assert_eq!(u64::from(float.id.0), ids[0]);
+    assert!(
+        matches!(graphic.chart_of(), ChartOf::Super(_)),
+        "it is an EasyWriter chart"
+    );
+    assert_eq!(s.doc.passthrough, parts, "the Word chart's parts stay");
+    let list = run(&mut s, "chart.list", json!({}));
+    assert_eq!(
+        (
+            &list[0]["of"],
+            &list[0]["type"],
+            &list[0]["title"],
+            &list[0]["canConvert"],
+            &list[0]["id"]
+        ),
+        (
+            &json!("super"),
+            &json!("column"),
+            &json!("Visitors"),
+            &json!(false),
+            &json!(ids[0])
+        )
+    );
+    assert_eq!(list[1]["of"], "word", "the bubble chart stays");
+    assert_eq!(s.undo_label(), Some("Convert to EasyWriter chart"));
+
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(
+        list_rows(&mut s),
+        rows_before,
+        "one undo brings the Word chart back"
+    );
+}
+
+#[test]
+fn converting_by_id_and_refusals_change_nothing() {
+    let mut s = word_charts_session();
+    let ids = chart_ids(&mut s);
+    let rev = s.rev();
+    for (args, why) in [
+        (
+            json!({"scope": "selected", "id": ids[1]}),
+            "EasyWriter cannot draw this chart, so it stays a Word chart.",
+        ),
+        (
+            json!({"scope": "selected", "id": 999999}),
+            "No chart has the id 999999.",
+        ),
+        (
+            json!({"scope": "sideways"}),
+            r#"`scope` is "selected" or "all"."#,
+        ),
+    ] {
+        assert_eq!(
+            refusal(&mut s, "chart.convert", args.clone()),
+            why,
+            "{args}"
+        );
+        assert_eq!(s.rev(), rev, "{args} changes nothing");
+    }
+
+    run(
+        &mut s,
+        "chart.convert",
+        json!({"scope": "selected", "id": ids[0]}),
+    );
+    let list = run(&mut s, "chart.list", json!({}));
+    assert_eq!(
+        (&list[0]["of"], &list[1]["of"]),
+        (&json!("super"), &json!("word")),
+        "only the chart with that id converts"
+    );
+}
+
+fn refusal(s: &mut Session, id: &str, v: serde_json::Value) -> String {
+    match s.run(id, &v) {
+        Ok(ok) => panic!("{id} {v} is refused, not {ok}"),
+        Err(e) => e.to_string(),
+    }
+}
+
+const TOO_BIG: &str =
+    "This chart is too big: a chart holds at most 255 series, 4,000 rows and 100,000 values.";
+
+#[test]
+fn an_inserted_chart_is_a_super_chart_that_reopens_from_the_engine_form() {
     let mut s = s();
-    run(&mut s, "insert.chart", json!({"type": "column"}));
-    let before = first_chart(&s.doc).unwrap();
+    let r = run(&mut s, "insert.chart", json!({"kind": "line"}));
+    assert_eq!(r["chart"]["kind"], json!({"line": "hidden"}));
+    assert_eq!(r["chart"]["title"], "Chart Title");
+    assert_eq!(r["chart"]["description"], serde_json::Value::Null);
+    assert!(r["width"].is_number() && r["height"].is_number());
+    let got = run(&mut s, "chart.get", json!({}));
+    assert_eq!(got["of"], "super");
+    assert_eq!(got["chart"]["categories"], json!(ew_doc::chart::MONTHS));
+    let names: Vec<&serde_json::Value> = got["chart"]["series"]
+        .as_array()
+        .expect("series")
+        .iter()
+        .map(|s| &s["name"])
+        .collect();
+    assert_eq!(names, [&json!("Desktop"), &json!("Mobile")]);
+    assert_eq!(
+        (
+            &got["chart"]["series"][0]["color"],
+            &got["chart"]["series"][1]["color"]
+        ),
+        (&json!(0), &json!(1)),
+        "a series with no colour of its own reads as its place"
+    );
+    assert_eq!(
+        doc_chart(&s)["series"][0]["color"],
+        serde_json::Value::Null,
+        "and is stored with none"
+    );
+
+    let bytes = s.doc.to_json().expect("saves");
+    let mut back = Session::new(serde_json::from_slice(&bytes).expect("reopens"));
+    select_first_object(&mut back);
+    assert_eq!(run(&mut back, "chart.get", json!({})), got);
+
+    // No arguments: Insert > Chart's gallery, nothing inserted.
+    let mut picker = self::s();
+    run(&mut picker, "insert.chart", json!({}));
+    assert!(
+        picker
+            .ui_requests
+            .iter()
+            .any(|r| r["open"] == "insertChart")
+    );
+    assert_eq!(doc_chart(&picker), serde_json::Value::Null);
+}
+
+#[test]
+fn a_word_chart_reads_as_word_and_says_how_to_change_it() {
+    let mut s = word_chart_session();
+    let rev = s.rev();
+    let got = s
+        .run("chart.get", &json!({}))
+        .expect("a Word chart's state reads");
+    assert_eq!(
+        got,
+        json!({"chart": null, "of": "word", "canConvert": false, "kind": "Other", "why": "noPart"}),
+        "a Word chart with no part stays one"
+    );
+    for (id, v) in [
+        ("chart.look", json!({"look": {"title": "T"}})),
+        ("chart.editData", json!({"data": {"categories": ["A"]}})),
+        ("chart.switch", json!({})),
+    ] {
+        assert_eq!(
+            refusal(&mut s, id, v),
+            "Convert this Word chart to an EasyWriter chart to change it.",
+            "{id}"
+        );
+    }
+    assert_eq!(s.rev(), rev, "nothing changes");
+
+    let mut none = self::s();
+    assert_eq!(
+        refusal(&mut none, "chart.get", json!({})),
+        "Select a chart first."
+    );
+}
+
+#[test]
+fn chart_edit_data_keeps_each_series_colour_and_gives_a_new_one_the_smallest_free() {
+    let mut s = s();
+    run(&mut s, "insert.chart", json!({"kind": "column"}));
     run(
         &mut s,
         "chart.editData",
-        json!({"data": {"categories": ["A", "B"], "series": [{"name": "X", "values": [1, 2]}]}}),
+        json!({"data": {"categories": ["A", "B"], "series": [
+            {"name": "X", "values": [1, 2], "color": 0},
+            {"name": "Z", "values": [3, 4], "color": 2},
+            {"name": "New", "values": [5, 6]},
+        ]}}),
     );
-    run(&mut s, "chart.type", json!({"type": "barStacked"}));
-    run(&mut s, "chart.title", json!({"text": "Totals"}));
-    run(&mut s, "chart.legend", json!({"pos": "none"}));
-    run(&mut s, "chart.dataLabels", json!({"on": true}));
-    let c = first_chart(&s.doc).unwrap();
-    assert_eq!(
-        (c.kind, c.title.as_deref(), c.legend, c.data_labels),
-        (ChartType::BarStacked, Some("Totals"), None, true)
-    );
-    assert_eq!((c.categories.len(), c.series.len()), (2, 1));
-    let steps: [&dyn Fn(&ew_doc::chart::ChartSpec) -> bool; 5] = [
-        &|c| !c.data_labels,
-        &|c| c.legend == Some(LegendPos::Bottom),
-        &|c| c.title.is_none(),
-        &|c| c.kind == ChartType::Column && c.series.len() == 1,
-        &|c| *c == before,
-    ];
-    for (k, check) in steps.iter().enumerate() {
-        run(&mut s, "edit.undo", json!({}));
-        assert!(check(&first_chart(&s.doc).unwrap()), "undo step {k}");
+    let got = run(&mut s, "chart.get", json!({}));
+    let colours: Vec<&serde_json::Value> = got["chart"]["series"]
+        .as_array()
+        .expect("series")
+        .iter()
+        .map(|s| &s["color"])
+        .collect();
+    assert_eq!(colours, [&json!(0), &json!(2), &json!(1)]);
+    for bad in [json!(-1), json!("red"), json!(1.5)] {
+        assert_eq!(
+            refusal(
+                &mut s,
+                "chart.editData",
+                json!({"data": {"series": [{"name": "X", "values": [1], "color": bad}]}})
+            ),
+            "`color`: a colour index, 0 or more, or null.",
+            "{bad}"
+        );
     }
-    // Resizing draws the chart again at its new size.
-    run(&mut s, "edit.redo", json!({}));
+    assert!(
+        refusal(&mut s, "chart.editData", json!({"data": {}})).starts_with("`data` is required: ")
+    );
+}
+
+#[test]
+fn a_table_that_does_not_fit_is_refused_and_nothing_changes() {
+    let many: Vec<serde_json::Value> = (0..256)
+        .map(|i| json!({"name": format!("S{i}"), "values": [1]}))
+        .collect();
+    let mut s = s();
+    assert_eq!(
+        refusal(
+            &mut s,
+            "insert.chart",
+            json!({"chart": {"kind": "pie", "series": many}})
+        ),
+        TOO_BIG
+    );
+    assert_eq!(doc_chart(&s), serde_json::Value::Null, "nothing inserted");
+    let rows: Vec<String> = (0..4001).map(|i| i.to_string()).collect();
+    assert_eq!(
+        refusal(
+            &mut s,
+            "insert.chart",
+            json!({"chart": {"kind": "pie", "categories": rows}})
+        ),
+        TOO_BIG
+    );
+
+    run(&mut s, "insert.chart", json!({"kind": "column"}));
+    let before = doc_chart(&s);
+    assert_eq!(
+        refusal(&mut s, "chart.editData", json!({"data": {"series": many}})),
+        TOO_BIG
+    );
+    assert_eq!(doc_chart(&s), before, "the chart is as it was");
+
+    // Inside the caps, text past them is cut.
+    let mut cut = self::s();
+    run(
+        &mut cut,
+        "insert.chart",
+        json!({"chart": {"kind": {"bar": "standard"}, "title": "t".repeat(400), "series": [{"name": "n\u{0}".repeat(300), "values": [1, null]}]}}),
+    );
+    let got = doc_chart(&cut);
+    assert_eq!(
+        got["title"].as_str().map(|t| t.chars().count()),
+        Some(ew_doc::chart::MAX_TEXT)
+    );
+    assert!(
+        got["series"][0]["name"]
+            .as_str()
+            .is_some_and(|n| n.chars().count() <= ew_doc::chart::MAX_TEXT && !n.contains('\u{0}')),
+        "{got}"
+    );
+}
+
+/// A categories-only edit of a scatter is its new X column: the x values its kept series held do not rebuild the old one.
+#[test]
+fn a_categories_only_edit_of_a_scatter_keeps_the_new_x_column() {
+    let mut s = s();
+    run(&mut s, "insert.chart", json!({"kind": "scatter"}));
+    let column = ["10", "20", "30", "40", "50", "60"];
     run(
         &mut s,
-        "picture.size",
-        json!({"width": 300, "height": 150, "lockAspect": false}),
+        "chart.editData",
+        json!({"data": {"categories": column}}),
     );
-    let p = s.doc.para_at(&Pos::body(0, 0)).unwrap();
-    let Some(ew_doc::para::InlineObject::Graphic { graphic, w, .. }) =
+    let got = run(&mut s, "chart.get", json!({}));
+    assert_eq!(got["chart"]["categories"], json!(column));
+    assert_eq!(
+        got["chart"]["series"][0]["xValues"],
+        json!([10.0, 20.0, 30.0, 40.0, 50.0, 60.0])
+    );
+}
+
+#[test]
+fn insert_chart_refuses_the_retired_arguments_and_an_unknown_kind() {
+    let mut s = s();
+    for retired in [
+        json!({"type": "column"}),
+        json!({"data": {"categories": ["A"], "series": [{"name": "X", "values": [1]}]}}),
+        json!({"kind": "column", "title": "T"}),
+        json!({"kind": "column", "legend": "none"}),
+        json!({"kind": "column", "dataLabels": true}),
+    ] {
+        assert_eq!(
+            refusal(&mut s, "insert.chart", retired.clone()),
+            "`type`, `data`, `title`, `legend` and `dataLabels` are gone: pass `kind` (a chart type id) or `chart` (a whole chart).",
+            "{retired}"
+        );
+    }
+    assert_eq!(
+        refusal(
+            &mut s,
+            "insert.chart",
+            json!({"kind": "pie", "chart": {"kind": "pie"}})
+        ),
+        "Pass `kind` or `chart`, not both."
+    );
+    assert_eq!(
+        refusal(&mut s, "insert.chart", json!({"kind": "bogus"})),
+        "unknown chart kind `bogus`: column|stackedColumn|percentColumn|bar|stackedBar|percentBar|line|lineMarkers|area|stackedArea|percentArea|pie|doughnut|scatter|radar"
+    );
+    assert!(
+        refusal(&mut s, "insert.chart", json!({"chart": {"kind": "bogus"}}))
+            .starts_with("`chart`: ")
+    );
+    assert_eq!(doc_chart(&s), serde_json::Value::Null, "nothing inserted");
+    assert!(s.ui_requests.is_empty(), "no gallery opened");
+}
+
+#[test]
+fn a_kind_change_keeps_the_table_both_ways() {
+    let mut s = s();
+    run(&mut s, "insert.chart", json!({"kind": "column"}));
+    run(&mut s, "chart.look", json!({"look": {"kind": "scatter"}}));
+    let got = run(&mut s, "chart.get", json!({}));
+    assert_eq!(got["chart"]["kind"], "scatter");
+    assert_eq!(got["chart"]["categories"], json!(ew_doc::chart::MONTHS));
+    assert_eq!(
+        got["chart"]["series"][0]["xValues"],
+        serde_json::Value::Null
+    );
+    run(
+        &mut s,
+        "chart.look",
+        json!({"look": {"kind": {"column": "standard"}}}),
+    );
+    let got = run(&mut s, "chart.get", json!({}));
+    assert_eq!(got["chart"]["categories"], json!(ew_doc::chart::MONTHS));
+    assert_eq!(
+        refusal(&mut s, "chart.look", json!({"look": {"hiddenCells": true}})),
+        "A document chart has no hidden cells."
+    );
+    assert!(
+        refusal(&mut s, "chart.look", json!({"look": {"kind": "bogus"}})).starts_with("`look`: ")
+    );
+    run(&mut s, "chart.look", json!({"look": {"kind": "scatter"}}));
+    assert_eq!(
+        refusal(&mut s, "chart.switch", json!({})),
+        "Scatter charts keep their x values in the first column."
+    );
+}
+
+#[test]
+fn each_chart_command_is_one_undo_step() {
+    let mut s = s();
+    run(&mut s, "insert.chart", json!({"kind": "column"}));
+    let inserted = doc_chart(&s);
+    run(&mut s, "chart.look", json!({"look": {"title": "Totals"}}));
+    let looked = doc_chart(&s);
+    assert_eq!(looked["title"], "Totals");
+    run(
+        &mut s,
+        "chart.editData",
+        json!({"data": {"series": [{"name": "X", "values": [1, 2, 3, 4, 5, 6]}]}}),
+    );
+    let edited = doc_chart(&s);
+    assert_eq!(edited["series"].as_array().map(Vec::len), Some(1));
+    run(&mut s, "chart.switch", json!({}));
+    assert_eq!(doc_chart(&s)["categories"], json!(["X"]));
+    for (k, want) in [edited, looked, inserted, serde_json::Value::Null]
+        .iter()
+        .enumerate()
+    {
+        run(&mut s, "edit.undo", json!({}));
+        assert_eq!(&doc_chart(&s), want, "undo step {k}");
+    }
+}
+
+/// A pictured chart has a chart in it, which a blank picture or a bare card (one colour) does not. A Word export writes the
+/// picture and no chart part.
+#[test]
+fn a_super_chart_is_pictured_for_a_word_export() {
+    use ew_doc::para::InlineObject;
+    let mut s = s();
+    run(
+        &mut s,
+        "insert.chart",
+        json!({"kind": "column", "width": 300, "height": 150}),
+    );
+    let pictured = crate::cmd::objects::charts_as_pictures(&s.doc).expect("the chart is pictured");
+    let p = pictured.para_at(&Pos::body(0, 0)).expect("a paragraph");
+    let Some(InlineObject::Image { media, w, h, .. }) =
         p.object_offsets().into_iter().find_map(|o| p.object_at(o))
     else {
-        panic!()
+        panic!("a picture in the chart's place");
     };
-    assert_eq!((*w, graphic.w, graphic.h), (300.0, 300.0, 150.0));
-}
-
-#[test]
-fn chart_set_merges_look_keys_and_one_undo_puts_them_back() {
-    use serde_json::Value;
-    let look = |c: &ew_doc::chart::ChartSpec| {
-        serde_json::from_str::<Value>(&c.look).unwrap_or(Value::Null)
-    };
-    let mut s = s();
-    run(&mut s, "insert.chart", json!({"type": "column"}));
-    run(
-        &mut s,
-        "chart.set",
-        json!({"look": {"catTitle": "Months", "colors": ["accent2"]}}),
-    );
-    run(
-        &mut s,
-        "chart.set",
-        json!({"look": {"labelPos": "ctr", "catTitle": null}}),
-    );
-    let c = first_chart(&s.doc).unwrap();
-    let v = look(&c);
-    assert_eq!(
-        (
-            v["labelPos"].as_str(),
-            v["catTitle"].as_str(),
-            v["colors"][0].as_str()
-        ),
-        (Some("ctr"), None, Some("accent2"))
-    );
-    // One undo per call: the catTitle comes back, the label place goes.
-    run(&mut s, "edit.undo", json!({}));
-    let v = look(&first_chart(&s.doc).unwrap());
-    assert_eq!(
-        (v["catTitle"].as_str(), v["labelPos"].as_str()),
-        (Some("Months"), None),
-        "{v}"
-    );
-    // The look survives a save: the chart reads back as the same editable chart.
-    let back = ew_docx::read(&ew_docx::write(&s.doc).unwrap()).unwrap();
-    assert_eq!(first_chart(&back), first_chart(&s.doc));
-    // A type that takes no label place writes none, and the file is still one ew_docx accepts.
-    run(&mut s, "chart.dataLabels", json!({"on": true}));
-    run(&mut s, "chart.set", json!({"look": {"labelPos": "outEnd"}}));
-    run(&mut s, "chart.type", json!({"type": "area"}));
-    let back = ew_docx::read(&ew_docx::write(&s.doc).unwrap()).unwrap();
+    assert_eq!((*w, *h), (300.0, 150.0));
+    let png = pictured.media.get(media.as_str()).expect("its media");
+    let img = image::load_from_memory(png).expect("a PNG").to_rgba8();
+    let colours: std::collections::BTreeSet<[u8; 4]> = img.pixels().map(|px| px.0).collect();
     assert!(
-        first_chart(&back).is_some(),
-        "the area chart reads back editable"
+        colours.len() > 1,
+        "a chart, not a blank: {} colours",
+        colours.len()
+    );
+    assert_eq!((img.width(), img.height()), (600, 300), "2 px a point");
+
+    let docx = crate::io::save_bytes("chart.docx", &s.doc).expect("a .docx");
+    let names = |bytes: &[u8], what: &[u8]| bytes.windows(what.len()).any(|w| w == what);
+    assert!(names(&docx, b"word/media/"), "the picture is written");
+    assert!(!names(&docx, b"word/charts/"), "no chart part is written");
+
+    let word = word_chart_session();
+    assert!(
+        crate::cmd::objects::charts_as_pictures(&word.doc).is_none(),
+        "a Word chart is not pictured"
     );
 }
 
+/// A workbook reads a pasted picture's size at 0.75 pt a pixel, so a chart drawn for it at 4/3 pixels a point pastes at the
+/// chart's own size: 300 by 150 pt is 400 by 200 pixels.
 #[test]
-fn chart_get_reads_the_selected_chart() {
+fn a_chart_drawn_for_a_workbook_is_its_size_at_96_dpi_and_has_a_chart_in_it() {
     let mut s = s();
     run(
         &mut s,
         "insert.chart",
-        json!({"type": "line", "data": {"categories": ["Jan", "Feb"], "series": [{"name": "Rain", "values": [12.5, null]}]}}),
+        json!({"kind": "column", "width": 300, "height": 150}),
     );
-    let rev = s.rev();
-    let r = run(&mut s, "chart.get", json!({}));
-    assert_eq!(r["chart"]["type"], "line");
-    assert_eq!(r["chart"]["series"][0]["name"], "Rain");
-    assert_eq!(r["chart"]["series"][0]["values"], json!([12.5, null]));
-    assert_eq!(s.rev(), rev, "reading the chart changes nothing");
-    // A chart without a model (from another program) has nothing to read.
-    let mut s = self::s();
-    let foreign = ew_doc::para::InlineObject::Graphic {
-        w: 200.0,
-        h: 100.0,
-        alt: String::new(),
-        float: Default::default(),
-        graphic: Default::default(),
-    };
-    s.doc
-        .insert_object(&Pos::body(0, 0), foreign, &Default::default())
-        .unwrap();
-    run(
-        &mut s,
-        "select.range",
-        json!({"anchor": Pos::body(0, 0), "focus": Pos::body(0, ew_doc::para::OBJ.len_utf8())}),
-    );
-    assert!(s.run("chart.get", &json!({})).is_err());
-}
-
-#[test]
-fn hostile_chart_data_is_capped() {
-    use ew_doc::chart::{MAX_CELLS, MAX_POINTS, MAX_SERIES, MAX_TEXT};
-    let mut s = s();
-    let values: Vec<serde_json::Value> = (0..5000)
-        .map(|i| {
-            if i % 2 == 0 {
-                json!("NaN")
-            } else {
-                json!(1e308)
-            }
-        })
-        .collect();
-    let series: Vec<serde_json::Value> = (0..300)
-        .map(|i| json!({"name": "n".repeat(10_000), "values": values, "x": i}))
-        .collect();
-    let cats: Vec<serde_json::Value> = (0..6000).map(|i| json!(i)).collect();
-    run(
-        &mut s,
-        "insert.chart",
-        json!({"type": "scatter", "data": {"categories": cats, "series": series}, "title": "\u{0}".repeat(9999), "width": 1e30}),
-    );
-    let c = first_chart(&s.doc).unwrap();
+    let p = s.doc.para_at(&Pos::body(0, 0)).expect("a paragraph");
+    let obj = p
+        .object_offsets()
+        .into_iter()
+        .find_map(|o| p.object_at(o))
+        .expect("the chart");
+    let png = crate::cmd::objects::object_png(&s.doc, obj, 4.0 / 3.0).expect("a PNG");
+    let img = image::load_from_memory(&png).expect("a PNG").to_rgba8();
+    assert_eq!((img.width(), img.height()), (400, 200), "4/3 px a point");
+    let colours: std::collections::BTreeSet<[u8; 4]> = img.pixels().map(|px| px.0).collect();
     assert!(
-        c.series.len() <= MAX_SERIES
-            && c.points() <= MAX_POINTS
-            && c.series.len() * c.points() <= MAX_CELLS
+        colours.len() > 1,
+        "a chart, not a blank: {} colours",
+        colours.len()
     );
-    assert!(
-        c.series
-            .iter()
-            .all(|x| x.name.chars().count() <= MAX_TEXT && x.values.len() == c.points())
-    );
-    assert!(
-        c.series[0]
-            .values
-            .iter()
-            .all(|v| v.is_none_or(f64::is_finite))
-    );
-    let _ = s.layout();
-    let back = ew_docx::read(&ew_docx::write(&s.doc).unwrap()).unwrap();
-    assert_eq!(first_chart(&back), Some(c));
-    for bad in [
-        json!({"type": "radar"}),
-        json!({"data": {"series": 5}}),
-        json!({"data": {"series": []}}),
-    ] {
-        assert!(s.run("insert.chart", &bad).is_err(), "{bad}");
-    }
-    // A chart without a model (from another program) is shown, not edited.
-    let mut s = self::s();
-    let foreign = ew_doc::para::InlineObject::Graphic {
-        w: 200.0,
-        h: 100.0,
-        alt: String::new(),
-        float: Default::default(),
-        graphic: Default::default(),
-    };
-    s.doc
-        .insert_object(&Pos::body(0, 0), foreign, &Default::default())
-        .unwrap();
-    run(
-        &mut s,
-        "select.range",
-        json!({"anchor": Pos::body(0, 0), "focus": Pos::body(0, ew_doc::para::OBJ.len_utf8())}),
-    );
-    assert!(s.run("chart.type", &json!({"type": "pie"})).is_err());
 }
 
 #[test]
 fn accessibility_reports_a_chart_without_alt_text() {
-    use std::sync::Arc;
     use ew_doc::para::InlineObject;
+    use std::sync::Arc;
     let mut s = s();
     let chart = InlineObject::Graphic {
         w: 200.0,
@@ -10519,7 +11324,7 @@ fn shape_effects_apply_and_undo() {
     assert_eq!(e.shadow, Shadow::preset("offsetBottomRight"));
     assert_eq!(
         e.glow.map(|g| (g.color, g.size)),
-        Some((ew_doc::props::Rgb(255, 0, 0), 8.0))
+        Some((ew_doc::props::Rgb(255, 0, 0).into(), 8.0))
     );
     assert_eq!(e.soft_edge, Some(5.0));
     assert!(
@@ -14776,12 +15581,10 @@ fn select_graphic(s: &mut Session) {
     let (path, off) = (0..s.doc.body.len() as u32)
         .find_map(|b| {
             let p = s.doc.para(StoryRef::Body, &ew_doc::Path(vec![b]))?;
-            let off = p.object_offsets().into_iter().find(|o| {
-                matches!(
-                    p.object_at(*o),
-                    Some(ew_doc::InlineObject::Graphic { .. })
-                )
-            })?;
+            let off = p
+                .object_offsets()
+                .into_iter()
+                .find(|o| matches!(p.object_at(*o), Some(ew_doc::InlineObject::Graphic { .. })))?;
             Some((ew_doc::Path(vec![b]), off))
         })
         .expect("a graphic");
@@ -14800,8 +15603,9 @@ fn select_graphic(s: &mut Session) {
     };
 }
 
-/// #497: Insert › SmartArt saves as diagram parts (data, layout, style, colours, drawing) and
-/// reopens as the same editable graphic; an edited data part stays read-only.
+/// #497: Insert › SmartArt saves as a diagram's data and drawing parts, naming no layout, quick style or colour part, and
+/// reopens as the same editable graphic; an edited data part stays read-only and keeps its parts through a save. Word opens
+/// a diagram with no layout, quick style or colour part with its own definitions of the ids the data part names.
 #[test]
 fn smart_art_round_trips_through_docx() {
     use std::io::Read;
@@ -14815,20 +15619,53 @@ fn smart_art_round_trips_through_docx() {
     let spec = cmd::smart_art::selected_smart_art(&s).expect("selected after insert");
     let bytes = crate::io::save_bytes("sa.docx", &s.doc).unwrap();
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
-    for part in ["data1", "layout1", "quickStyle1", "colors1", "drawing1"] {
+    for part in ["data1", "drawing1"] {
         assert!(
             zip.by_name(&format!("word/diagrams/{part}.xml")).is_ok(),
             "{part} written"
         );
     }
-    let mut ct = String::new();
-    zip.by_name("[Content_Types].xml")
-        .unwrap()
-        .read_to_string(&mut ct)
-        .unwrap();
+    for part in ["layout1", "quickStyle1", "colors1"] {
+        assert!(
+            zip.by_name(&format!("word/diagrams/{part}.xml")).is_err(),
+            "{part} not written"
+        );
+    }
+    let mut text = |name: &str| {
+        let mut out = String::new();
+        zip.by_name(name)
+            .unwrap_or_else(|e| panic!("{name}: {e}"))
+            .read_to_string(&mut out)
+            .unwrap();
+        out
+    };
+    let ct = text("[Content_Types].xml");
     assert!(
         ct.contains("diagramDrawing+xml") && ct.contains("diagramData+xml"),
         "{ct}"
+    );
+    for kind in ["diagramLayout+xml", "diagramStyle+xml", "diagramColors+xml"] {
+        assert!(!ct.contains(kind), "no {kind}: {ct}");
+    }
+    let document = text("word/document.xml");
+    let rel_ids = document
+        .split("<dgm:relIds ")
+        .nth(1)
+        .and_then(|t| t.split('>').next())
+        .expect("a dgm:relIds");
+    for empty in [r#"r:lo="""#, r#"r:qs="""#, r#"r:cs="""#] {
+        assert!(rel_ids.contains(empty), "{empty} in {rel_ids}");
+    }
+    let dm = rel_ids
+        .split(r#"r:dm=""#)
+        .nth(1)
+        .and_then(|t| t.split('"').next())
+        .expect("an r:dm");
+    let rels = text("word/_rels/document.xml.rels");
+    assert!(
+        rels.split("<Relationship ")
+            .any(|r| r.contains(&format!(r#"Id="{dm}""#)) && r.contains("/diagramData\"")),
+        "r:dm {dm} names a diagramData relationship: {rels}"
     );
     let mut s2 = Session::new(crate::io::open_bytes("sa.docx", &bytes).unwrap());
     select_graphic(&mut s2);
@@ -14872,6 +15709,339 @@ fn smart_art_round_trips_through_docx() {
         s4.run("smartArt.layout", &json!({"layout": "cycle"}))
             .is_err()
     );
+    // Its `r:lo`, `r:qs` and `r:cs` are empty. Saved again, it keeps its data and drawing parts and still draws.
+    let kept = crate::io::save_bytes("sa.docx", &s4.doc).unwrap();
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&kept)).unwrap();
+    let names: Vec<String> = zip
+        .file_names()
+        .filter(|n| n.starts_with("word/diagrams/"))
+        .map(str::to_owned)
+        .collect();
+    let mut parts = Vec::new();
+    for name in &names {
+        let mut out = String::new();
+        zip.by_name(name).unwrap().read_to_string(&mut out).unwrap();
+        parts.push(out);
+    }
+    assert!(
+        parts
+            .iter()
+            .any(|p| p.contains("<dgm:bg><a:noFill/></dgm:bg>")),
+        "the rewritten data part is kept: {names:?}"
+    );
+    assert!(
+        parts.iter().any(|p| p.contains("<dsp:drawing")),
+        "the drawing part is kept: {names:?}"
+    );
+    let mut s5 = Session::new(crate::io::open_bytes("sa.docx", &kept).unwrap());
+    select_graphic(&mut s5);
+    assert!(
+        cmd::smart_art::selected_smart_art(&s5).is_none(),
+        "still not editable"
+    );
+    assert!(
+        matches!(
+            cmd::objects::selected(&s5),
+            Some((_, ew_doc::InlineObject::Graphic { graphic, .. })) if !graphic.items.is_empty()
+        ),
+        "the reopened diagram draws its items"
+    );
+}
+
+/// An organisation chart with a hang and a style saves to a .docx and reopens as the same editable graphic.
+#[test]
+fn an_org_chart_round_trips_through_docx() {
+    use ew_doc::smart_art::{SmartArtHang, SmartArtLayout, SmartArtStyle};
+    let mut s = s();
+    run(&mut s, "insert.smartArt", json!({"layout": "orgChart"}));
+    run(
+        &mut s,
+        "smartArt.items",
+        json!({"items": [
+            {"text": "Lead", "level": 0, "hang": "both"},
+            {"text": "Aide", "level": 1, "assistant": true},
+            {"text": "Design", "level": 1, "hang": "standard"},
+            {"text": "Build", "level": 1},
+        ]}),
+    );
+    run(&mut s, "smartArt.style", json!({"style": "subtleEffect"}));
+    let spec = cmd::smart_art::selected_smart_art(&s).expect("selected after the edits");
+    assert_eq!(
+        spec.layout,
+        SmartArtLayout::OrgChart,
+        "an organisation chart"
+    );
+    assert_eq!(spec.style, SmartArtStyle::SubtleEffect, "the style is set");
+    assert_eq!(
+        spec.items[0].hang,
+        Some(SmartArtHang::Both),
+        "the top hangs both ways"
+    );
+    let bytes = crate::io::save_bytes("org.docx", &s.doc).unwrap();
+    let mut s2 = Session::new(crate::io::open_bytes("org.docx", &bytes).unwrap());
+    select_graphic(&mut s2);
+    assert_eq!(
+        cmd::smart_art::selected_smart_art(&s2).as_deref(),
+        Some(&*spec),
+        "reopens as the same editable chart"
+    );
+}
+
+/// Each layout saves as a diagram's data part and drawing part alone and reopens as the diagram it was. Word opens such a
+/// diagram as the layout, colours and style its data part names, each layout Super builds included.
+#[test]
+fn every_layout_saves_its_data_and_drawing_and_reopens_editable() {
+    use ew_doc::smart_art::SmartArtLayout;
+    for layout in SmartArtLayout::ALL {
+        let mut s = s();
+        run(&mut s, "insert.smartArt", json!({"layout": layout.id()}));
+        let spec = cmd::smart_art::selected_smart_art(&s).expect("selected after insert");
+        let bytes = crate::io::save_bytes("sa.docx", &s.doc).unwrap();
+        let zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+        let mut parts: Vec<&str> = zip
+            .file_names()
+            .filter(|n| n.starts_with("word/diagrams/"))
+            .collect();
+        parts.sort_unstable();
+        assert_eq!(
+            parts,
+            ["word/diagrams/data1.xml", "word/diagrams/drawing1.xml"],
+            "{layout:?} saves its data and drawing parts alone"
+        );
+        let mut s2 = Session::new(crate::io::open_bytes("sa.docx", &bytes).unwrap());
+        select_graphic(&mut s2);
+        assert_eq!(
+            cmd::smart_art::selected_smart_art(&s2).as_deref(),
+            Some(&*spec),
+            "{layout:?} reopens as the same editable diagram"
+        );
+    }
+}
+
+/// The Word probe of SmartArt layouts. With `SUPER_SMARTART_PROBE` naming a folder, writes `smartart-<id>.docx` for each layout
+/// (its sample items with the colours and style of its place in turn; the organisation chart keeps its sample's assistant and
+/// its top item's branch hangs left), `smartart-pictureGrid-pictures.docx`, a Picture Grid with a sub-item under its second
+/// item and a picture in its first and third top-level items, and `smartart-process-rtl.docx`, a mirrored Basic Process, for
+/// scripts/word-ref/smartart.ps1 to open and save in Word. Run with `--ignored`.
+#[test]
+#[ignore]
+fn word_probe_of_smart_art_layouts() {
+    use ew_doc::smart_art::{SmartArtColors, SmartArtLayout, SmartArtStyle};
+    let Ok(dir) = std::env::var("SUPER_SMARTART_PROBE") else {
+        return;
+    };
+    let dir = std::path::Path::new(&dir);
+    std::fs::create_dir_all(dir).unwrap();
+    let write = |name: &str, s: &Session| {
+        let bytes = crate::io::save_bytes("probe.docx", &s.doc).unwrap();
+        std::fs::write(dir.join(format!("smartart-{name}.docx")), bytes).unwrap();
+    };
+    for (k, layout) in SmartArtLayout::ALL.into_iter().enumerate() {
+        let mut s = s();
+        let colors = SmartArtColors::ALL[k % SmartArtColors::ALL.len()];
+        let style = SmartArtStyle::ALL[k % SmartArtStyle::ALL.len()];
+        run(
+            &mut s,
+            "insert.smartArt",
+            json!({"layout": layout.id(), "colors": colors.id()}),
+        );
+        run(&mut s, "smartArt.style", json!({"style": style.id()}));
+        if layout == SmartArtLayout::OrgChart {
+            run(
+                &mut s,
+                "smartArt.items",
+                json!({"items": [
+                    {"text": "Lead", "level": 0, "hang": "left"},
+                    {"text": "Assistant", "level": 1, "assistant": true},
+                    {"text": "Design", "level": 1},
+                    {"text": "Build", "level": 1},
+                    {"text": "Ship", "level": 1},
+                ]}),
+            );
+        }
+        write(layout.id(), &s);
+    }
+    for layout in SmartArtLayout::ALL
+        .into_iter()
+        .filter(|l| l.holds_pictures())
+    {
+        let mut pictures = s();
+        run(
+            &mut pictures,
+            "insert.smartArt",
+            json!({"layout": layout.id()}),
+        );
+        run(
+            &mut pictures,
+            "smartArt.items",
+            json!({"items": [
+                {"text": "Morning", "level": 0},
+                {"text": "Noon", "level": 0},
+                {"text": "Lunch", "level": 1},
+                {"text": "Evening", "level": 0},
+                {"text": "Night", "level": 0},
+            ]}),
+        );
+        for index in [0, 3] {
+            run(
+                &mut pictures,
+                "smartArt.picture",
+                json!({"index": index, "data": RED_3X2}),
+            );
+        }
+        write(&format!("{}-pictures", layout.id()), &pictures);
+    }
+    let mut s = s();
+    run(&mut s, "insert.smartArt", json!({"layout": "process"}));
+    run(
+        &mut s,
+        "smartArt.layout",
+        json!({"layout": "process", "rtl": true}),
+    );
+    write("process-rtl", &s);
+}
+
+/// A 3 by 2 px PNG of one red, base64.
+const RED_3X2: &str = "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAEElEQVR4nGM4IScHQQxwFgBBAAYZPEVBlgAAAABJRU5ErkJggg==";
+
+/// The pictures the selected graphic draws, each with its crop and recolour.
+fn drawn_pictures(s: &Session) -> Vec<(String, [f32; 4], Option<ew_doc::adjust::Recolor>)> {
+    match cmd::objects::selected(s) {
+        Some((_, ew_doc::InlineObject::Graphic { graphic, .. })) => graphic
+            .items
+            .iter()
+            .filter_map(|it| match it {
+                ew_doc::graphic::GraphicItem::Image {
+                    media,
+                    crop,
+                    recolor,
+                    ..
+                } => Some((media.clone(), *crop, *recolor)),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// A Picture Grid whose only picture is the one in its first item saves that picture into the package with the diagram and
+/// reopens as the same editable grid, drawing the picture cropped to its square and in two tones.
+#[test]
+fn a_picture_grid_round_trips_through_docx() {
+    use ew_doc::adjust::Recolor;
+    use std::io::Read;
+    let mut s = s();
+    run(&mut s, "insert.smartArt", json!({"layout": "pictureGrid"}));
+    run(
+        &mut s,
+        "smartArt.picture",
+        json!({"index": 0, "data": RED_3X2}),
+    );
+    run(&mut s, "smartArt.recolorPictures", json!({"on": true}));
+    let spec = cmd::smart_art::selected_smart_art(&s).expect("selected after the edits");
+    let key = spec.items[0]
+        .picture
+        .clone()
+        .expect("item 0 holds the picture");
+    let png = crate::cmd::insert::base64_decode(RED_3X2).expect("the picture decodes");
+    let bytes = crate::io::save_bytes("grid.docx", &s.doc).unwrap();
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+    let names: Vec<String> = zip
+        .file_names()
+        .filter(|n| n.starts_with("word/media/"))
+        .map(str::to_owned)
+        .collect();
+    let held = names.iter().any(|n| {
+        let mut b = Vec::new();
+        zip.by_name(n).unwrap().read_to_end(&mut b).unwrap();
+        b == png
+    });
+    assert!(
+        held,
+        "the package holds the picture's bytes under word/media: {names:?}"
+    );
+    let mut s2 = Session::new(crate::io::open_bytes("grid.docx", &bytes).unwrap());
+    select_graphic(&mut s2);
+    let back = cmd::smart_art::selected_smart_art(&s2).expect("reopens editable");
+    let back_key = back.items[0]
+        .picture
+        .clone()
+        .expect("item 0 holds a picture again");
+    assert_eq!(
+        s2.doc.media.get(&back_key).map(|b| b.as_slice()),
+        Some(png.as_slice()),
+        "its key names the same bytes"
+    );
+    let mut same = (*back).clone();
+    same.items[0].picture = Some(key);
+    assert_eq!(same, *spec, "the same grid, its recolour on");
+    let drawn = drawn_pictures(&s2);
+    let [(media, crop, recolor)] = drawn.as_slice() else {
+        panic!("one picture drawn: {drawn:?}")
+    };
+    assert_eq!(media, &back_key, "the drawn picture is the item's");
+    let want = [1.0 / 6.0, 0.0, 1.0 / 6.0, 0.0];
+    assert!(
+        crop.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-4),
+        "a sixth of the 3 by 2 picture off each side of its square: {crop:?}"
+    );
+    assert!(
+        matches!(recolor, Some(Recolor::Duotone(..))),
+        "drawn in two tones: {recolor:?}"
+    );
+}
+
+/// Each picture layout beside Picture Grid, with a picture in its first item, saves the picture's bytes into the package with
+/// the diagram and reopens as the same editable diagram holding them.
+#[test]
+fn every_picture_layout_round_trips_with_its_pictures() {
+    use ew_doc::smart_art::SmartArtLayout;
+    use std::io::Read;
+    let png = crate::cmd::insert::base64_decode(RED_3X2).expect("the picture decodes");
+    for layout in SmartArtLayout::ALL
+        .into_iter()
+        .filter(|l| l.holds_pictures() && *l != SmartArtLayout::PictureGrid)
+    {
+        let mut s = s();
+        run(&mut s, "insert.smartArt", json!({"layout": layout.id()}));
+        run(
+            &mut s,
+            "smartArt.picture",
+            json!({"index": 0, "data": RED_3X2}),
+        );
+        let spec = cmd::smart_art::selected_smart_art(&s).expect("selected after the picture");
+        let bytes = crate::io::save_bytes("pictures.docx", &s.doc).unwrap();
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+        let names: Vec<String> = zip
+            .file_names()
+            .filter(|n| n.starts_with("word/media/"))
+            .map(str::to_owned)
+            .collect();
+        let held = names.iter().any(|n| {
+            let mut b = Vec::new();
+            zip.by_name(n).unwrap().read_to_end(&mut b).unwrap();
+            b == png
+        });
+        assert!(
+            held,
+            "{layout:?}: the package holds the picture's bytes: {names:?}"
+        );
+        let mut s2 = Session::new(crate::io::open_bytes("pictures.docx", &bytes).unwrap());
+        select_graphic(&mut s2);
+        let back = cmd::smart_art::selected_smart_art(&s2).expect("reopens editable");
+        let back_key = back.items[0]
+            .picture
+            .clone()
+            .expect("item 0 holds a picture again");
+        assert_eq!(
+            s2.doc.media.get(&back_key).map(|b| b.as_slice()),
+            Some(png.as_slice()),
+            "{layout:?}: its key names the same bytes"
+        );
+        let mut same = (*back).clone();
+        same.items[0].picture.clone_from(&spec.items[0].picture);
+        assert_eq!(same, *spec, "{layout:?} reopens as the same diagram");
+    }
 }
 
 /// A box's look takes any preset name, keeps it through a .docx save and reopen, and refuses a string that is none.
@@ -14966,6 +16136,414 @@ fn smart_art_edits_undo_one_step_each() {
     );
 }
 
+/// An organisation chart keeps an item's assistant flag and branch layout through `smartArt.items`, takes Word's flat styles
+/// through `smartArt.style`, refuses what is not one, and each edit is one undo step. A new chart is Word's: the top, an
+/// assistant, then three items.
+#[test]
+fn an_org_chart_takes_assistants_hangs_and_a_style_one_undo_step_each() {
+    use ew_doc::smart_art::{SmartArtHang, SmartArtLayout, SmartArtStyle};
+    let mut s = s();
+    run(&mut s, "insert.smartArt", json!({"layout": "orgChart"}));
+    let spec = |s: &Session| cmd::smart_art::selected_smart_art(s).expect("a chart is selected");
+    let first = spec(&s);
+    assert_eq!(
+        first.layout,
+        SmartArtLayout::OrgChart,
+        "an organisation chart"
+    );
+    assert_eq!(first.items.len(), 5, "five items");
+    assert_eq!(
+        first
+            .items
+            .iter()
+            .map(|it| it.assistant)
+            .collect::<Vec<_>>(),
+        [false, true, false, false, false],
+        "the second item is the assistant"
+    );
+    let mut items: Vec<serde_json::Value> = first
+        .items
+        .iter()
+        .map(|it| json!({"text": it.text, "level": it.level, "assistant": it.assistant}))
+        .collect();
+    items[0] = json!({"text": "Lead", "level": 0, "hang": "left"});
+    items.push(json!({"text": "Aide", "level": 1, "assistant": true}));
+    run(&mut s, "smartArt.items", json!({ "items": items }));
+    let edited = spec(&s);
+    assert_eq!(
+        edited.items[0].hang,
+        Some(SmartArtHang::Left),
+        "the hang is kept"
+    );
+    assert_eq!(
+        (
+            edited.items.len(),
+            edited.items[5].assistant,
+            edited.items[5].level
+        ),
+        (6, true, 1),
+        "the new assistant is kept"
+    );
+    assert!(edited.items[1].assistant, "the old assistant stays one");
+    run(&mut s, "smartArt.style", json!({"style": "intenseEffect"}));
+    assert_eq!(
+        spec(&s).style,
+        SmartArtStyle::IntenseEffect,
+        "the style is set"
+    );
+    let styled = spec(&s);
+    for bad in [json!({"style": "3d1"}), json!({})] {
+        assert!(s.run("smartArt.style", &bad).is_err(), "{bad} is refused");
+    }
+    assert!(
+        s.run(
+            "smartArt.items",
+            &json!({"items": [{"text": "Lead", "level": 0, "hang": "init"}]})
+        )
+        .is_err(),
+        "a hang that is not an id is refused"
+    );
+    assert_eq!(spec(&s), styled, "a refused edit changes nothing");
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(spec(&s), edited, "undo takes back the style alone");
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(spec(&s), first, "undo takes back the items alone");
+    run(&mut s, "insert.smartArt", json!({"layout": "process"}));
+    run(&mut s, "smartArt.layout", json!({"layout": "orgChart"}));
+    assert_eq!(
+        spec(&s).layout,
+        SmartArtLayout::OrgChart,
+        "a diagram becomes an organisation chart"
+    );
+}
+
+/// A Picture Grid takes a picture in a top-level item's placeholder and Recolor Pictures, each one undo step. A picture for an
+/// item that is not there, an SVG and a picture in a diagram with no placeholder are refused and change nothing, and an outline
+/// edit keeps a picture the document holds and drops a key it does not. A new grid is Word's four boxes.
+#[test]
+fn a_picture_grid_takes_pictures_and_a_recolour_one_undo_step_each() {
+    use ew_doc::adjust::Recolor;
+    use ew_doc::smart_art::SmartArtLayout;
+    const SVG: &str =
+        "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxMCIgaGVpZ2h0PSIxMCIvPg==";
+    let mut s = s();
+    run(&mut s, "insert.smartArt", json!({"layout": "pictureGrid"}));
+    let spec = |s: &Session| cmd::smart_art::selected_smart_art(s).expect("a grid is selected");
+    let first = spec(&s);
+    assert_eq!(
+        (first.layout, first.items.len()),
+        (SmartArtLayout::PictureGrid, 4),
+        "four boxes"
+    );
+    run(
+        &mut s,
+        "smartArt.picture",
+        json!({"index": 1, "data": RED_3X2}),
+    );
+    let with = spec(&s);
+    let key = with.items[1]
+        .picture
+        .clone()
+        .expect("item 1 holds the picture");
+    assert!(
+        s.doc.media.contains_key(&key),
+        "the document holds its bytes"
+    );
+    assert_eq!(
+        with.items.iter().filter(|it| it.picture.is_some()).count(),
+        1,
+        "only item 1 holds one"
+    );
+    assert_eq!(
+        drawn_pictures(&s)
+            .into_iter()
+            .map(|(media, _, recolor)| (media, recolor))
+            .collect::<Vec<_>>(),
+        [(key.clone(), None)],
+        "the graphic draws that picture"
+    );
+    let media = s.doc.media.len();
+    for bad in [
+        json!({"index": 9, "data": RED_3X2}),
+        json!({"index": 0, "data": SVG}),
+    ] {
+        assert!(s.run("smartArt.picture", &bad).is_err(), "{bad} is refused");
+    }
+    assert_eq!(
+        (spec(&s), s.doc.media.len()),
+        (with.clone(), media),
+        "a refused picture changes nothing"
+    );
+    let mut items: Vec<serde_json::Value> = with
+        .items
+        .iter()
+        .map(|it| json!({"text": it.text, "level": it.level, "picture": it.picture}))
+        .collect();
+    items.push(json!({"text": "Dawn", "level": 0, "picture": "nosuch.png"}));
+    run(&mut s, "smartArt.items", json!({ "items": items }));
+    let edited = spec(&s);
+    assert_eq!(
+        edited.items[1].picture.as_deref(),
+        Some(key.as_str()),
+        "the outline edit keeps the picture the document holds"
+    );
+    assert_eq!(
+        edited.items[4].picture, None,
+        "and drops a key it does not hold"
+    );
+    run(&mut s, "smartArt.recolorPictures", json!({"on": true}));
+    let recoloured = spec(&s);
+    assert!(recoloured.recolor_pictures, "Recolor Pictures is on");
+    assert!(
+        matches!(drawn_pictures(&s).as_slice(), [(k, _, Some(Recolor::Duotone(..)))] if *k == key),
+        "the picture is drawn in two tones"
+    );
+    run(
+        &mut s,
+        "smartArt.picture",
+        json!({"index": 1, "clear": true}),
+    );
+    assert_eq!(
+        spec(&s).items[1].picture,
+        None,
+        "clear takes the picture out"
+    );
+    for (want, what) in [
+        (&recoloured, "the clear"),
+        (&edited, "the recolour"),
+        (&with, "the outline edit"),
+        (&first, "the picture"),
+    ] {
+        run(&mut s, "edit.undo", json!({}));
+        assert_eq!(&spec(&s), want, "undo takes back {what} alone");
+    }
+    run(&mut s, "insert.smartArt", json!({"layout": "process"}));
+    let process = spec(&s);
+    assert!(
+        s.run("smartArt.picture", &json!({"index": 0, "data": RED_3X2}))
+            .is_err(),
+        "a Basic Process diagram has no placeholder"
+    );
+    assert_eq!(spec(&s), process, "and stays as it was");
+}
+
+/// A 2 by 3 px PNG of one blue, base64.
+const BLUE_2X3: &str = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAEElEQVR4nGOQkzsBRAwoFAA8FQYZ0KhHZwAAAABJRU5ErkJggg==";
+
+/// The kinds of the objects the Selection Pane lists, in reading order.
+fn object_kinds(s: &mut Session) -> Vec<String> {
+    run(s, "arrange.selectionPane", json!({}))
+        .as_array()
+        .expect("the pane's list")
+        .iter()
+        .map(|o| o["kind"].as_str().unwrap_or_default().to_owned())
+        .collect()
+}
+
+/// Picture Layout turns the two picked pictures into one Picture Grid: an item per picture in the order they were picked, each
+/// holding its picture with its alt text as its text, in line where the first picture stood and selected; one undo puts both
+/// pictures back. Word makes the diagram from the selection in one transaction and anchors it with the first picture's anchor.
+#[test]
+fn picture_layout_turns_the_selected_pictures_into_one_diagram() {
+    use ew_doc::smart_art::SmartArtLayout;
+    let mut s = s();
+    let key = |r: serde_json::Value| r["media"].as_str().expect("a media key").to_owned();
+    let left = key(run(
+        &mut s,
+        "insert.picture",
+        json!({"data": RED_3X2, "width": 120, "alt": "Left"}),
+    ));
+    let right = key(run(
+        &mut s,
+        "insert.picture",
+        json!({"data": BLUE_2X3, "width": 80, "alt": "Right"}),
+    ));
+    assert_ne!(left, right, "two pictures, two keys");
+    let first = run(&mut s, "arrange.selectionPane", json!({}))[0]["pos"].clone();
+    run(&mut s, "select.objects", json!({"index": 1}));
+    run(&mut s, "select.addObject", json!({"index": 0}));
+    let out = run(&mut s, "picture.layout", json!({"layout": "pictureGrid"}));
+    assert_eq!(object_kinds(&mut s), ["graphic"], "one object is left");
+    let spec = cmd::smart_art::selected_smart_art(&s).expect("the diagram is selected");
+    assert_eq!(spec.layout, SmartArtLayout::PictureGrid, "a Picture Grid");
+    let items: Vec<(&str, u8, Option<&str>)> = spec
+        .items
+        .iter()
+        .map(|it| (it.text.as_str(), it.level, it.picture.as_deref()))
+        .collect();
+    assert_eq!(
+        items,
+        [
+            ("Right", 0, Some(right.as_str())),
+            ("Left", 0, Some(left.as_str()))
+        ],
+        "an item per picture in the order they were picked"
+    );
+    assert!(
+        s.doc.media.contains_key(&left) && s.doc.media.contains_key(&right),
+        "the document still holds both pictures' bytes"
+    );
+    assert_eq!(
+        out["pos"], first,
+        "the diagram stands where the first picture stood"
+    );
+    let (_, diagram) = cmd::objects::selected(&s).expect("an object is selected");
+    assert!(
+        !diagram.is_floating(),
+        "in line with text, as the first picture was"
+    );
+    assert!(s.also_selected.is_empty(), "the diagram alone is selected");
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(
+        object_kinds(&mut s),
+        ["picture", "picture"],
+        "one undo gives both pictures back"
+    );
+}
+
+/// Picture Layout refuses picks that are not pictures alone (none, a shape among them, an SVG, more than a diagram's items)
+/// and a layout with no picture placeholders, and each refusal leaves the document as it was.
+#[test]
+fn picture_layout_refuses_what_is_not_only_pictures() {
+    use ew_doc::smart_art::MAX_ITEMS;
+    const SVG: &str =
+        "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxMCIgaGVpZ2h0PSIxMCIvPg==";
+    let refused = |s: &mut Session, params: serde_json::Value, what: &str| -> String {
+        let before = (s.doc.to_json().expect("it saves"), s.doc.media.len());
+        let err = s.run("picture.layout", &params).expect_err(what);
+        assert_eq!(
+            (s.doc.to_json().expect("it saves"), s.doc.media.len()),
+            before,
+            "{what} changes nothing"
+        );
+        err.to_string()
+    };
+    let grid = json!({"layout": "pictureGrid"});
+    let mut s = s();
+    run(
+        &mut s,
+        "insert.picture",
+        json!({"data": RED_3X2, "width": 60}),
+    );
+    run(
+        &mut s,
+        "insert.picture",
+        json!({"data": BLUE_2X3, "width": 60}),
+    );
+    refused(&mut s, grid.clone(), "nothing picked");
+    run(&mut s, "select.objects", json!({"index": 0}));
+    run(&mut s, "select.addObject", json!({"index": 1}));
+    refused(&mut s, json!({"layout": "process"}), "Basic Process");
+    s.sel = crate::Selection::caret(s.doc.end_of(StoryRef::Body));
+    run(
+        &mut s,
+        "insert.shape",
+        json!({"kind": "rectangle", "width": 60, "height": 40}),
+    );
+    assert_eq!(
+        object_kinds(&mut s),
+        ["picture", "picture", "shape"],
+        "the shape is after the two pictures"
+    );
+    run(&mut s, "select.objects", json!({"index": 0}));
+    run(&mut s, "select.addObject", json!({"index": 2}));
+    refused(&mut s, grid.clone(), "a shape among the picks");
+
+    let mut s = super::tests::s();
+    run(
+        &mut s,
+        "insert.picture",
+        json!({"data": RED_3X2, "width": 60}),
+    );
+    run(&mut s, "insert.picture", json!({"data": SVG, "width": 60}));
+    run(&mut s, "select.objects", json!({"index": 0}));
+    run(&mut s, "select.addObject", json!({"index": 1}));
+    refused(&mut s, grid.clone(), "an SVG picture");
+
+    let mut s = super::tests::s();
+    for _ in 0..=MAX_ITEMS {
+        run(
+            &mut s,
+            "insert.picture",
+            json!({"data": RED_3X2, "width": 4}),
+        );
+    }
+    run(&mut s, "select.objects", json!({"index": 0}));
+    let rest: Vec<usize> = (1..=MAX_ITEMS).collect();
+    run(&mut s, "select.addObject", json!({ "objects": rest }));
+    let err = refused(&mut s, grid, "one picture more than a diagram holds");
+    assert!(
+        err.contains(&MAX_ITEMS.to_string()),
+        "the refusal names the most: {err}"
+    );
+}
+
+/// Picture Layout over two floating pictures on one page makes one floating diagram in the box around them both; pictures on
+/// different pages are refused and stay as they were.
+#[test]
+fn picture_layout_places_a_floating_diagram_over_the_pictures() {
+    let rect = |s: &mut Session, pos: &serde_json::Value| -> [f32; 4] {
+        let pos: Pos = serde_json::from_value(pos.clone()).expect("a position");
+        let r = s.layout().object(&pos, 0).expect("laid out").rect;
+        [r.x, r.y, r.w, r.h]
+    };
+    let floating = |s: &mut Session, data: &str, index: u64, page: u64, x: f32, y: f32| {
+        run(s, "insert.picture", json!({"data": data, "width": 100}));
+        run(s, "select.objects", json!({ "index": index }));
+        run(s, "arrange.wrap", json!({"wrap": "square"}));
+        run(s, "arrange.bounds", json!({"page": page, "x": x, "y": y}));
+        run(s, "select.collapse", json!({"end": true}));
+    };
+    let mut s = s();
+    run(
+        &mut s,
+        "document.setText",
+        json!({"text": "one\ntwo\nthree\nfour"}),
+    );
+    s.sel = crate::Selection::caret(s.doc.start_of(StoryRef::Body));
+    floating(&mut s, RED_3X2, 0, 0, 100.0, 150.0);
+    floating(&mut s, BLUE_2X3, 1, 0, 300.0, 200.0);
+    let pane = run(&mut s, "arrange.selectionPane", json!({}));
+    let [a, b] = [rect(&mut s, &pane[0]["pos"]), rect(&mut s, &pane[1]["pos"])];
+    let union = [
+        a[0].min(b[0]),
+        a[1].min(b[1]),
+        (a[0] + a[2]).max(b[0] + b[2]) - a[0].min(b[0]),
+        (a[1] + a[3]).max(b[1] + b[3]) - a[1].min(b[1]),
+    ];
+    run(&mut s, "select.objects", json!({"index": 0}));
+    run(&mut s, "select.addObject", json!({"index": 1}));
+    let out = run(&mut s, "picture.layout", json!({"layout": "pictureGrid"}));
+    assert_eq!(object_kinds(&mut s), ["graphic"], "one diagram is left");
+    let (_, diagram) = cmd::objects::selected(&s).expect("the diagram is selected");
+    assert!(diagram.is_floating(), "floating, as the first picture was");
+    let got = rect(&mut s, &out["pos"]);
+    assert!(
+        got.iter().zip(union).all(|(g, u)| (g - u).abs() < 0.5),
+        "the diagram fills the box around both pictures: {got:?} against {union:?}"
+    );
+
+    let mut s = super::tests::s();
+    run(&mut s, "document.setText", json!({"text": "one\ntwo"}));
+    s.sel = crate::Selection::caret(s.doc.start_of(StoryRef::Body));
+    floating(&mut s, RED_3X2, 0, 0, 100.0, 150.0);
+    run(&mut s, "insert.pageBreak", json!({}));
+    floating(&mut s, BLUE_2X3, 1, 1, 100.0, 150.0);
+    run(&mut s, "select.objects", json!({"index": 0}));
+    run(&mut s, "select.addObject", json!({"index": 1}));
+    let before = s.doc.to_json().expect("it saves");
+    assert!(
+        s.run("picture.layout", &json!({"layout": "pictureGrid"}))
+            .is_err(),
+        "pictures on different pages are refused"
+    );
+    assert_eq!(
+        s.doc.to_json().expect("it saves"),
+        before,
+        "and stay as they were"
+    );
+}
+
 /// #497: hostile SmartArt params are capped or refused, never a panic.
 #[test]
 fn smart_art_hostile_params_are_capped() {
@@ -15007,6 +16585,10 @@ fn smart_art_hostile_params_are_capped() {
         "smartArt.demote",
         "smartArt.layout",
         "smartArt.colors",
+        "smartArt.style",
+        "smartArt.picture",
+        "smartArt.recolorPictures",
+        "picture.layout",
         "smartArt.reset",
         "smartArt.textPane",
     ] {
@@ -15806,7 +17388,7 @@ fn new_documents_follow_the_region() {
     run(&mut us, "file.options", json!({"units": "centimeters"}));
     assert_eq!(us.format_length(72.0), "2.54 cm");
 
-    // Templates keep their own size; a headless session is en-US; junk is refused or read as en-US.
+    // Templates keep their own size; a headless session is on the fallback, A4; junk is refused or forgets the choice.
     let mut t = Session::new(ew_doc::Document::new());
     run(&mut t, "file.options", json!({"region": "de-DE"}));
     run(&mut t, "file.new", json!({"template": "letter"}));
@@ -15819,7 +17401,12 @@ fn new_documents_follow_the_region() {
             .blank_document()
             .last_section
             .page_w,
-        612.0
+        595.28
+    );
+    assert_eq!(
+        Session::new(ew_doc::Document::new()).region_english(),
+        None,
+        "the fallback writes in no regional English"
     );
     assert!(t.run("file.options", &json!({"region": 7})).is_err());
     assert!(
@@ -15832,11 +17419,7 @@ fn new_documents_follow_the_region() {
         json!({"region": "\u{0}\u{FFFF}-zz-ZZZZZZZZ"}),
     );
     assert_eq!(t.region(), ew_geom::Region::default());
-    assert_eq!(
-        t.prefs.region.as_deref(),
-        Some("en-US"),
-        "junk is saved as en-US"
-    );
+    assert_eq!(t.prefs.region, None, "junk forgets the choice");
 }
 
 /// Automatic (HTML-style) paragraph spacing: `para.spacing` turns it on and off, and a number
@@ -16285,10 +17868,7 @@ fn tracked_deletion_inside_a_field_result_is_a_revision_and_is_saved() {
     let kinds: Vec<_> = doc.revisions.values().map(|r| r.kind).collect();
     assert_eq!(
         kinds,
-        [
-            ew_doc::RevisionKind::Delete,
-            ew_doc::RevisionKind::Insert
-        ]
+        [ew_doc::RevisionKind::Delete, ew_doc::RevisionKind::Insert]
     );
     // The deleted `$` is still in the text, marked deleted (not ordinary result text).
     let p = doc.body[0].as_para().unwrap();
@@ -16940,10 +18520,7 @@ fn inspect_document_keeps_content_control_markers() {
     s.doc.body = vec![para_block(p)];
     let out = run(&mut s, "file.inspect", json!({"remove": ["hidden"]}));
     assert_eq!(out["residual"], json!([]), "{out}");
-    let p = s
-        .doc
-        .para(StoryRef::Body, &ew_doc::Path::top(0))
-        .unwrap();
+    let p = s.doc.para(StoryRef::Body, &ew_doc::Path::top(0)).unwrap();
     assert_eq!(p.text.replace('\u{FFFC}', ""), "keep-a keep-cc  keep-b");
     let objs: Vec<_> = p
         .object_offsets()
@@ -17093,10 +18670,7 @@ fn inspect_document_keeps_a_hidden_paragraph_between_tables() {
             .collect::<Vec<_>>()
     };
     assert_eq!(kinds(&s.doc), [true, false, true, false]);
-    let kept = s
-        .doc
-        .para(StoryRef::Body, &ew_doc::Path::top(1))
-        .unwrap();
+    let kept = s.doc.para(StoryRef::Body, &ew_doc::Path::top(1)).unwrap();
     assert!(
         kept.is_empty() && kept.mark.hidden == Some(true),
         "emptied, mark still hidden: {kept:?}"
@@ -17327,7 +18901,7 @@ fn shape_fill_transparency_and_gradients() {
         json!({"color": "112233", "transparency": 40}),
     );
     let solid = Fill::Solid {
-        color: Rgb(0x11, 0x22, 0x33),
+        color: (Rgb(0x11, 0x22, 0x33)).into(),
         transparency: 40.0,
     };
     assert_eq!(
@@ -17339,7 +18913,7 @@ fn shape_fill_transparency_and_gradients() {
     assert_eq!(
         fills(&s)[1],
         Some(Fill::Solid {
-            color: Rgb(0x44, 0x55, 0x66),
+            color: (Rgb(0x44, 0x55, 0x66)).into(),
             transparency: 40.0
         }),
         "a colour alone keeps the transparency"
@@ -17362,7 +18936,11 @@ fn shape_fill_transparency_and_gradients() {
     assert_eq!(
         g.stops
             .iter()
-            .map(|st| (st.pos, st.color, st.transparency))
+            .map(|st| (
+                st.pos,
+                st.color.resolved(ThemeScope::OFFICE),
+                st.transparency
+            ))
             .collect::<Vec<_>>(),
         [(0.0, Rgb::BLACK, 0.0), (100.0, Rgb::WHITE, 30.0)]
     );
@@ -17775,8 +19353,8 @@ fn quick_parts_use_the_documents_building_blocks() {
 
 #[test]
 fn toc_collects_cell_headings() {
-    use std::sync::Arc;
     use ew_doc::{Block, CharProps, InlineObject, Paragraph, Path, Table, para_block};
+    use std::sync::Arc;
     let mut earlier = Table::new(1, 1, 180.0);
     earlier.rows[0].cells[0].blocks = vec![para_block(
         Paragraph::with_text("Earlier", CharProps::default()).styled("Heading1"),
@@ -17888,9 +19466,7 @@ fn toc_keeps_direct_number_tabs() {
     d.styles_mut().get_mut("TOC2").unwrap().para.tabs = Some(vec![right]);
     let num = d.numbering_mut().add_list(ew_doc::ListKind::Numbered);
     {
-        let p = d
-            .para_mut(StoryRef::Body, &ew_doc::Path::top(0))
-            .unwrap();
+        let p = d.para_mut(StoryRef::Body, &ew_doc::Path::top(0)).unwrap();
         p.props.style = Some("TOCHeading".into());
         p.insert_object(
             p.len(),
@@ -17905,21 +19481,15 @@ fn toc_keeps_direct_number_tabs() {
             &CharProps::default(),
         )
         .unwrap();
-        let p = d
-            .para_mut(StoryRef::Body, &ew_doc::Path::top(1))
-            .unwrap();
+        let p = d.para_mut(StoryRef::Body, &ew_doc::Path::top(1)).unwrap();
         p.props.style = Some("TOC2".into());
         p.props.tabs = Some(vec![right]);
-        let p = d
-            .para_mut(StoryRef::Body, &ew_doc::Path::top(2))
-            .unwrap();
+        let p = d.para_mut(StoryRef::Body, &ew_doc::Path::top(2)).unwrap();
         p.props.style = Some("TOC2".into());
         p.props.tabs = Some(vec![left, right]);
     }
     for i in [3, 4] {
-        let p = d
-            .para_mut(StoryRef::Body, &ew_doc::Path::top(i))
-            .unwrap();
+        let p = d.para_mut(StoryRef::Body, &ew_doc::Path::top(i)).unwrap();
         p.props.style = Some("Heading2".into());
         p.props.numbering = Some(NumRef { num, level: 0 });
     }
@@ -18455,7 +20025,7 @@ fn style_set_keeps_imported_styles_latent_styles_and_defaults() {
 fn style_size(s: &Session, id: &str) -> f32 {
     s.doc
         .styles
-        .resolve_char(Some(id), &Default::default())
+        .resolve_char(s.doc.settings.theme_scope(), Some(id), &Default::default())
         .size
 }
 
@@ -18464,7 +20034,11 @@ fn scale_font_sizes_adds_points_to_every_style() {
     let mut s = Session::new(crate::sample::sample_document());
     let ids: Vec<String> = s.doc.styles.styles.iter().map(|x| x.id.clone()).collect();
     let before: Vec<f32> = ids.iter().map(|i| style_size(&s, i)).collect();
-    let base = s.doc.styles.resolve_char(None, &Default::default()).size;
+    let base = s
+        .doc
+        .styles
+        .resolve_char(s.doc.settings.theme_scope(), None, &Default::default())
+        .size;
     let runs = serde_json::to_string(&s.doc.body).unwrap();
     run(&mut s, "design.scaleFontSizes", json!({"delta": 2}));
     // Every style (explicit or inherited) grows by exactly 2, once.
@@ -18472,7 +20046,10 @@ fn scale_font_sizes_adds_points_to_every_style() {
         assert_eq!(style_size(&s, i), b + 2.0, "{i}");
     }
     assert_eq!(
-        s.doc.styles.resolve_char(None, &Default::default()).size,
+        s.doc
+            .styles
+            .resolve_char(s.doc.settings.theme_scope(), None, &Default::default())
+            .size,
         base + 2.0
     );
     assert_eq!(
@@ -18554,8 +20131,11 @@ fn scale_font_sizes_reaches_char_table_and_cs_sizes_and_unset_default() {
         style: Some("Big".into()),
         ..Default::default()
     };
-    assert_eq!(st.resolve_char(None, &big).size, 22.0);
-    assert_eq!(st.resolve_char(None, &big).size_cs, 24.0);
+    assert_eq!(st.resolve_char(ThemeScope::OFFICE, None, &big).size, 22.0);
+    assert_eq!(
+        st.resolve_char(ThemeScope::OFFICE, None, &big).size_cs,
+        24.0
+    );
     let grid = st
         .styles
         .iter()
@@ -18567,4 +20147,210 @@ fn scale_font_sizes_reaches_char_table_and_cs_sizes_and_unset_default() {
         grid.regions.get(&TablePart::Band2Horz).unwrap().chr.size,
         Some(10.0)
     );
+}
+
+/// Where `v` holds a theme reference that no drawn value stands beside: `beside` is the `shown` object next to `v`.
+fn bare_references(
+    v: &serde_json::Value,
+    beside: Option<&serde_json::Value>,
+    path: &str,
+    found: &mut Vec<String>,
+) {
+    match v {
+        serde_json::Value::Array(list) => {
+            for (i, x) in list.iter().enumerate() {
+                bare_references(x, None, &format!("{path}[{i}]"), found);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for (key, x) in map {
+                let at = format!("{path}.{key}");
+                let reference = x.get("Theme").is_some()
+                    || matches!(x["theme"].as_str(), Some("major" | "minor"));
+                if reference && beside.is_none_or(|shown| shown.get(key).is_none()) {
+                    found.push(at.clone());
+                }
+                bare_references(x, map.get("shown"), &at, found);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A document whose style, defaults, text, table style, list and phonetic guide name the theme answers every read with the drawn
+/// colour and faces, beside the reference where the answer gives the formatting as it is stored.
+#[test]
+fn no_document_answer_holds_a_reference_without_its_shown_value() {
+    use ew_doc::props::{ColorMods, FontName, PropChange, ThemeColor, ThemeFont, ThemeSlot};
+    use ew_doc::styles::{Style, StyleKind, TableStyleParts};
+    use ew_doc::{CharProps, InlineObject, Rgb, TextColor};
+    let theme = |slot| {
+        TextColor::Theme(ThemeColor {
+            slot,
+            mods: ColorMods::default(),
+        })
+    };
+    let themed = CharProps {
+        color: Some(theme(ThemeSlot::Accent1)),
+        font: Some(FontName::Theme(ThemeFont::Major)),
+        font_ea: Some(FontName::Theme(ThemeFont::Major)),
+        font_cs: Some(FontName::Theme(ThemeFont::Minor)),
+        ..CharProps::default()
+    };
+    let direct = CharProps {
+        color: Some(theme(ThemeSlot::Accent2)),
+        font: Some(FontName::Theme(ThemeFont::Minor)),
+        font_ea: Some(FontName::Theme(ThemeFont::Minor)),
+        font_cs: Some(FontName::Theme(ThemeFont::Major)),
+        ..CharProps::default()
+    };
+    let mut doc = ew_doc::Document::from_text("Named");
+    doc.settings.theme_colors[4] = Rgb(0x1f, 0x4e, 0x79);
+    doc.settings.theme_colors[5] = Rgb(0xed, 0x7d, 0x31);
+    doc.settings.major_font = "Georgia".into();
+    doc.settings.minor_font = "Verdana".into();
+    doc.settings.minor_ea = "SimSun".into();
+    doc.settings.minor_cs = "Arial".into();
+    let sheet = doc.styles_mut();
+    sheet.default_chr.overlay(&themed);
+    sheet.upsert(Style {
+        id: "Mine".into(),
+        name: "Mine".into(),
+        chr: themed.clone(),
+        ..Style::default()
+    });
+    sheet.upsert(Style {
+        id: "MyTable".into(),
+        name: "MyTable".into(),
+        kind: StyleKind::Table,
+        table: Some(TableStyleParts {
+            header_chr: themed.clone(),
+            ..TableStyleParts::default()
+        }),
+        ..Style::default()
+    });
+    let mut s = Session::new(doc);
+    run(&mut s, "select.all", json!({}));
+    run(
+        &mut s,
+        "list.define",
+        json!({"levels": [{"format": "decimal", "text": "%1."}]}),
+    );
+    for list in &mut s.doc.numbering_mut().abstracts {
+        for level in &mut list.levels {
+            level.chr.overlay(&themed);
+        }
+    }
+    let end = Pos::body(0, "Named".len());
+    s.doc
+        .format_range(&Pos::body(0, 0), &end, &|c| c.overlay(&direct))
+        .expect("the text takes it");
+    let guide = InlineObject::Ruby {
+        base: "base".into(),
+        ruby: "ruby".into(),
+        align: Default::default(),
+        size: 6.0,
+        raise: 10.0,
+        base_size: 12.0,
+        lang: String::new(),
+        props: Box::new(themed.clone()),
+    };
+    s.doc
+        .insert_object(&end, guide, &direct)
+        .expect("a phonetic guide");
+    s.doc
+        .para_mut(end.story, &end.path)
+        .expect("the paragraph")
+        .mark
+        .overlay(&themed);
+
+    let shown = json!({"color": {"Rgb": [0x1f, 0x4e, 0x79]}, "font": "Georgia", "fontEa": null, "fontCs": "Arial"});
+    let named = |answer: &serde_json::Value, id: &str| {
+        let list = answer["styles"].as_array().expect("the styles");
+        list.iter().find(|x| x["id"] == id).expect("listed").clone()
+    };
+    let sheet = run(&mut s, "styles.get", json!({}));
+    assert_eq!(named(&sheet, "Mine")["shown"], shown);
+    assert_eq!(sheet["defaults"]["shown"], shown);
+    assert_eq!(named(&sheet, "Normal").get("shown"), None);
+    let mine = run(&mut s, "styles.get", json!({"style": "Mine"}));
+    assert_eq!(mine["shown"], shown);
+    assert_eq!(mine["chr"], serde_json::to_value(&themed).expect("props"));
+    let table = run(&mut s, "styles.get", json!({"style": "MyTable"}));
+    for parts in ["table", "tableResolved"] {
+        assert_eq!(
+            table[parts]["headerChr"]["color"], shown["color"],
+            "{table}"
+        );
+        assert_eq!(table[parts]["headerChr"]["font"], shown["font"], "{table}");
+    }
+    let set = run(&mut s, "styles.setDefaults", json!({"chr": {"size": 11}}));
+    assert_eq!(set["shown"], shown, "{set}");
+    let paragraph = run(&mut s, "document.paragraph", json!({"path": [0]}));
+    assert_eq!(paragraph["paragraph"]["shown"], shown, "{paragraph}");
+    let shown = json!({"color": {"Rgb": [0xed, 0x7d, 0x31]}, "font": "Verdana", "fontEa": "SimSun", "fontCs": null});
+    let used = run(&mut s, "styles.formatting", json!({}));
+    assert_eq!(used["runs"][0]["shown"], shown, "{used}");
+    let blocks = run(&mut s, "document.inspect", json!({}));
+    assert_eq!(blocks["blocks"][0]["runs"][0]["shown"], shown, "{blocks}");
+    let first = &paragraph["paragraph"]["runs"][0];
+    assert_eq!(first["shown"], shown, "{paragraph}");
+    assert_eq!(
+        first["props"],
+        serde_json::to_value(&direct).expect("props")
+    );
+
+    let mut answers = vec![
+        ("styles.get", sheet),
+        ("styles.get Mine", mine),
+        ("styles.get MyTable", table),
+        ("styles.formatting", used),
+        ("styles.setDefaults", set),
+        ("document.inspect", blocks),
+        ("document.paragraph", paragraph),
+    ];
+    for id in ["styles.manage", "styles.list", "list.get", "review.changes"] {
+        answers.push((id, run(&mut s, id, json!({}))));
+    }
+    s.sel = crate::Selection {
+        anchor: Pos::body(0, 0),
+        focus: end,
+    };
+    for spec in cmd::registry().all() {
+        if let Some(state) = spec.state {
+            let (checked, value) = state(&s);
+            answers.push((spec.id, json!([checked, value])));
+        }
+    }
+    for current in [false, true] {
+        let combine = run(&mut s, "format.combineState", json!({}));
+        assert_eq!(combine["current"], current, "{combine}");
+        assert_eq!(combine["font"], shown["font"], "{combine}");
+        answers.push(("format.combineState", combine));
+        run(&mut s, "format.combineCharacters", json!({}));
+    }
+    let mut found = Vec::new();
+    for (id, answer) in &answers {
+        bare_references(answer, None, id, &mut found);
+    }
+    assert!(found.is_empty(), "bare references: {found:#?}");
+
+    // The review pane's list says what a change of a colour draws.
+    let mut s = Session::new(ew_doc::Document::from_text("Changed"));
+    s.doc.settings.theme_colors[4] = Rgb(0x1f, 0x4e, 0x79);
+    let rev = s.doc.add_revision(ew_doc::Revision {
+        kind: ew_doc::RevisionKind::Format,
+        ..Default::default()
+    });
+    s.doc
+        .format_range(&Pos::body(0, 0), &Pos::body(0, "Changed".len()), &|c| {
+            c.color = Some(theme(ThemeSlot::Accent1));
+            c.fmt_change = PropChange::boxed(rev, CharProps::default());
+        })
+        .expect("the text takes it");
+    let changes = run(&mut s, "review.changes", json!({}));
+    let mut found = Vec::new();
+    bare_references(&changes, None, "review.changes", &mut found);
+    assert!(found.is_empty(), "bare references: {found:#?}");
+    assert!(changes.to_string().contains("[31,78,121]"), "{changes}");
 }

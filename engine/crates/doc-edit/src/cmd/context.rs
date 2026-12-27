@@ -5,11 +5,11 @@
 //! selection change costs no second call. That reading runs on every typed key, so it stays in the caret's paragraph (see
 //! [`Scope`]); the command itself (a right-click menu's `exec` or `query`) looks through the whole story.
 
-use serde_json::{Value, json};
 use ew_doc::graphic::GraphicKind;
 use ew_doc::para::InlineObject;
 use ew_doc::section::NumFormat;
 use ew_doc::{PartKind, Pos, StoryRef};
+use serde_json::{Value, json};
 
 use super::{parse_pos, pos_json};
 use crate::{CmdError, CommandSpec, Selection, Session};

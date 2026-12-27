@@ -1,7 +1,7 @@
 //! How far apart two figures lie, for the tests that hold one figure to another.
 
-use kurbo::{BezPath, Line, ParamCurveNearest, PathEl, Point};
 use ew_doc::shape::{Geometry, Shape};
+use kurbo::{BezPath, Line, ParamCurveNearest, PathEl, Point};
 
 /// The painter's flattening tolerance, in points: two figures closer than this draw alike.
 pub const TOLERANCE: f64 = 0.1;

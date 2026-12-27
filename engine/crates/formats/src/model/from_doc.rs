@@ -4,8 +4,9 @@ use super::types::{
 };
 use super::{
     Arc, Block, Blocks, CharProps, ContainerRole, Document, InlineObject, NumFormat, OBJ,
-    PAGE_BREAK, ParaProps, Paragraph, StyleKind, Table, TextColor, Underline, VMerge, VertAlign,
+    PAGE_BREAK, ParaProps, Paragraph, StyleKind, Table, Underline, VMerge, VertAlign,
 };
+use ew_doc::props::{FontScript, Ink};
 
 pub(super) fn uses_kind(blocks: &[FBlock], k: Kind, depth: usize) -> bool {
     depth <= MAX_DEPTH
@@ -68,7 +69,8 @@ fn effective(doc: &Document, cp: &CharProps) -> CharProps {
 
 fn fmt_of(doc: &Document, cp: &CharProps, in_code: bool) -> Fmt {
     let e = effective(doc, cp);
-    let code = !in_code && e.font.as_deref().is_some_and(is_mono);
+    let scope = doc.settings.theme_scope();
+    let code = !in_code && e.face(FontScript::Latin, scope).is_some_and(is_mono);
     Fmt {
         bold: e.bold.unwrap_or(false),
         italic: e.italic.unwrap_or(false),
@@ -78,15 +80,15 @@ fn fmt_of(doc: &Document, cp: &CharProps, in_code: bool) -> Fmt {
         sup: e.vert_align == Some(VertAlign::Superscript),
         sub: e.vert_align == Some(VertAlign::Subscript),
         link: e.link.as_deref().map(Arc::from),
-        color: match e.color {
-            Some(TextColor::Rgb(c)) => Some(c),
-            _ => None,
+        color: match e.color.map(|c| c.ink(scope)) {
+            Some(Ink::Rgb(c)) => Some(c),
+            Some(Ink::Auto) | None => None,
         },
         size: e.size,
         font: if code || in_code {
             None
         } else {
-            e.shown_font().map(Arc::from)
+            e.shown_font(scope).map(Arc::from)
         },
         background: e.highlight.and_then(|h| h.rgb()).or(e.shading),
         ins: None,
@@ -466,8 +468,7 @@ fn flow_table(doc: &Document, t: &Table, depth: usize, tracked: bool) -> FTable 
         rows.push(cells);
     }
     // Without a table style and without visible table or cell borders the table shows no grid.
-    let visible =
-        |b: &Option<ew_doc::props::Borders>| b.as_ref().is_some_and(|b| b.any_visible());
+    let visible = |b: &Option<ew_doc::props::Borders>| b.as_ref().is_some_and(|b| b.any_visible());
     let borderless = t.props.style.is_none()
         && !visible(&t.props.borders)
         && t.rows

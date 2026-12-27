@@ -5,6 +5,7 @@
 use std::io::Write;
 
 use ew_doc::{InlineObject, StoryRef};
+use ew_doc_edit::cmd::insert::format_date;
 
 fn zip(entries: &[(&str, &str)]) -> Vec<u8> {
     let mut zw = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
@@ -45,6 +46,28 @@ fn open_body(body: &str) -> ew_doc::Document {
     .expect("opens")
 }
 
+/// Runs `open` between two reads of today in each of `pictures`, and gives what it opened and each picture's two reads.
+fn opened_between<T>(pictures: &[&str], open: impl FnOnce() -> T) -> (T, Vec<[String; 2]>) {
+    let before: Vec<String> = pictures.iter().map(|p| format_date(p)).collect();
+    let opened = open();
+    let reads = pictures
+        .iter()
+        .zip(before)
+        .map(|(p, before)| [before, format_date(p)])
+        .collect();
+    (opened, reads)
+}
+
+/// `got` is one of `reads`, so a minute or a midnight passing during the open cannot fail the comparison.
+fn assert_now(got: &str, reads: &[String; 2], what: &str) {
+    assert!(
+        reads.iter().any(|read| read == got),
+        "{what}: {got:?} is neither {:?}, read before the open, nor {:?}, read after it",
+        reads[0],
+        reads[1]
+    );
+}
+
 /// Every field of the body, as (code, result).
 fn fields(d: &ew_doc::Document) -> Vec<(String, String)> {
     let mut out = Vec::new();
@@ -64,7 +87,7 @@ fn fields(d: &ew_doc::Document) -> Vec<(String, String)> {
 #[test]
 fn unlocked_date_and_time_fields_are_refreshed_on_open() {
     // The reported fixture: both cached in January 2020.
-    let d = open_body(&format!(
+    let body = format!(
         "<w:p>{}</w:p><w:p>{}</w:p>",
         field(r#"DATE \@ "yyyy-MM-dd""#, "2020-01-01", false),
         field(
@@ -72,41 +95,30 @@ fn unlocked_date_and_time_fields_are_refreshed_on_open() {
             "Wednesday, 1 January 2020",
             false
         ),
-    ));
+    );
+    let (d, reads) = opened_between(&["yyyy-MM-dd", "dddd, d MMMM yyyy"], || open_body(&body));
     let got = fields(&d);
     assert_eq!(got.len(), 2);
     // Compared against the same clock the refresh used, so the test does not age.
-    assert_eq!(
-        got[0].1,
-        ew_doc_edit::cmd::insert::format_date("yyyy-MM-dd"),
-        "DATE is today"
-    );
-    assert_eq!(
-        got[1].1,
-        ew_doc_edit::cmd::insert::format_date("dddd, d MMMM yyyy"),
-        "TIME is today"
-    );
+    assert_now(&got[0].1, &reads[0], "DATE is today");
+    assert_now(&got[1].1, &reads[1], "TIME is today");
     assert_ne!(got[0].1, "2020-01-01", "not the stored result");
     // The code itself is untouched, so a save writes the field back as it was.
     assert_eq!(got[0].0, r#"DATE \@ "yyyy-MM-dd""#);
 }
 
+/// A `DATE` field with no picture opens month first, the order EasyWriter's host gives every session.
 #[test]
-fn a_date_field_with_no_picture_uses_words_default() {
-    let d = open_body(&format!(
+fn a_date_field_with_no_picture_opens_month_first() {
+    let body = format!(
         "<w:p>{}</w:p><w:p>{}</w:p>",
         field("DATE", "2020-01-01", false),
         field("TIME", "00:00", false)
-    ));
+    );
+    let (d, reads) = opened_between(&["M/d/yyyy", "h:mm am/pm"], || open_body(&body));
     let got = fields(&d);
-    assert_eq!(
-        got[0].1,
-        ew_doc_edit::cmd::insert::format_date("M/d/yyyy")
-    );
-    assert_eq!(
-        got[1].1,
-        ew_doc_edit::cmd::insert::format_date("h:mm am/pm")
-    );
+    assert_now(&got[0].1, &reads[0], "DATE is today, month first");
+    assert_now(&got[1].1, &reads[1], "TIME is now");
 }
 
 #[test]
@@ -147,17 +159,15 @@ fn a_date_field_in_a_header_is_refreshed_too() {
         field(r#"DATE \@ "yyyy-MM-dd""#, "2020-01-01", false)
     );
     let doc = r#"<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body><w:p><w:r><w:t>Body</w:t></w:r></w:p><w:sectPr><w:headerReference w:type="default" r:id="rH1"/></w:sectPr></w:body></w:document>"#;
-    let d = ew_doc_edit::io::open_bytes(
-        "d.docx",
-        &zip(&[
-            ("_rels/.rels", rels),
-            ("word/document.xml", doc),
-            ("word/_rels/document.xml.rels", drels),
-            ("word/header1.xml", &header),
-        ]),
-    )
-    .expect("opens");
-    let today = ew_doc_edit::cmd::insert::format_date("yyyy-MM-dd");
+    let bytes = zip(&[
+        ("_rels/.rels", rels),
+        ("word/document.xml", doc),
+        ("word/_rels/document.xml.rels", drels),
+        ("word/header1.xml", &header),
+    ]);
+    let (d, reads) = opened_between(&["yyyy-MM-dd"], || {
+        ew_doc_edit::io::open_bytes("d.docx", &bytes).expect("opens")
+    });
     let found: Vec<String> = d
         .parts
         .values()
@@ -172,10 +182,11 @@ fn a_date_field_in_a_header_is_refreshed_too() {
             _ => None,
         })
         .collect();
-    assert_eq!(
-        found,
-        [today],
-        "the header's field is refreshed as well as the body's"
+    assert_eq!(found.len(), 1, "the header holds one field");
+    assert_now(
+        &found[0],
+        &reads[0],
+        "the header's field is refreshed as well as the body's",
     );
 }
 
@@ -240,4 +251,41 @@ fn binary_doc_opened_by_extension_refreshes_date_fields() {
         let got = fields(&ew_doc_edit::io::open_bytes(name, &bytes).expect("opens"));
         assert_eq!(got, expected, "{name}: DATE field stale after opening");
     }
+}
+
+/// Insert Date and Time with no picture writes the device's short date order into the field, as Word writes its default picture
+/// into every DATE field it inserts; one given a picture keeps it.
+#[test]
+fn insert_date_and_time_writes_the_sessions_date_order() {
+    use ew_doc::numfmt::DateOrder;
+    for (order, picture) in [
+        (None, "d/M/yyyy"),
+        (Some(DateOrder::Mdy), "M/d/yyyy"),
+        (Some(DateOrder::Ymd), "yyyy/M/d"),
+    ] {
+        let mut s = ew_doc_edit::Session::new(ew_doc::Document::new());
+        if let Some(order) = order {
+            s.date_order = order;
+        }
+        s.run("insert.dateTime", &serde_json::json!({"update": true}))
+            .expect("inserts the date");
+        let codes: Vec<String> = fields(&s.doc).into_iter().map(|(code, _)| code).collect();
+        assert_eq!(
+            codes,
+            [format!("DATE \\@ \"{picture}\"")],
+            "{order:?} writes {picture}"
+        );
+    }
+    let mut s = ew_doc_edit::Session::new(ew_doc::Document::new());
+    s.run(
+        "insert.dateTime",
+        &serde_json::json!({"format": "MMMM d, yyyy", "update": true}),
+    )
+    .expect("inserts the date");
+    let codes: Vec<String> = fields(&s.doc).into_iter().map(|(code, _)| code).collect();
+    assert_eq!(
+        codes,
+        ["DATE \\@ \"MMMM d, yyyy\"".to_owned()],
+        "a given picture is kept"
+    );
 }

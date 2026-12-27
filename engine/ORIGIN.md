@@ -3,8 +3,47 @@
 The engine started from WordCraft (https://github.com/storytold/wordcraft) at commit 1be606de0341e1482b9b5a1be4a1793b217b0573
 (2026-10-29 22:41:10 -0400, version 0.12.0): the crates geom, doc, fonts, layout, render, pdf, engine, docx, docbin, formats, proof
 and metafile, under MIT OR Apache-2.0. LICENSE-MIT, LICENSE-APACHE, NOTICE and ATTRIBUTION.md stay as that licence requires. The
-code is EasyWriter's now and follows no upstream (docs/plans/engine/plan.md section 1). Everything below differs from WordCraft at
-that commit.
+code is EasyWriter's now, and since version 1.5.0 its Document crates follow Super, EasyWriter's sister product. Everything below
+"Super" differs from WordCraft at that commit.
+
+## Super
+
+Synced to Super commit `74a6fa21e` with `node scripts/engine-sync.mjs <Super's repository> <commit>`, which reads and rewrites this
+line.
+
+| EasyWriter | Super commit | Stored form |
+|---|---|---|
+| 1.5.0 | `8462daeec` (2026-12-03) | 21 |
+| after 1.5.0 | `74a6fa21e` (2026-12-23) | 37 |
+
+Fourteen crates follow Super: chart, doc, doc-edit, doc-layout, docbin, docx, fonts, formats, geom, metafile, pdf, proof, scene and
+shape. `board` and `wasm` are EasyWriter's own. The script renames the crates (`super-doc` becomes `ew-doc`) and the app's name in
+strings, then merges, so the edits below survive a sync. It prints the files that hold them.
+
+- Every crate's Cargo.toml: no `workspace-hack`, and in chart, doc-edit, doc-layout and docx the feature `super-fixtures` in place of
+  the dev-dependencies `super-smoke-data` and `super-parity`, which stay in Super. metafile's names its versions and lints itself.
+- Tests that need those two crates or Super's sample files run only with `super-fixtures`: chart/tests/it/main.rs,
+  doc-edit/src/cmd/review/gaps_tests.rs, doc-edit/src/session/history_file.rs, doc-edit/src/session/layout_ids.rs (its `fixture()`
+  gives none, so every test on the Word fixture skips), doc-edit/tests/it/main.rs, doc-layout/tests/fixture_pages.rs,
+  doc-layout/tests/it/main.rs, docx/src/read/chart/convert/tests.rs, docx/src/read/props.rs, docx/tests/it/chart_part.rs and
+  docx/tests/it/main.rs.
+- docx/src/stash.rs: a .docx keeps EasyWriter's part in `docProps/easywriter.json` and also reads `docProps/super.json`. Super has
+  the two the other way round. The tests that name the part follow it: docx/tests/it/shape_map.rs and stash_name.rs.
+- pdf/src/tests.rs: the test of an exported PDF's creator checks that no PDF names Super.
+- doc-edit/src/io.rs (`opened`): a document that is read shows a DATE field with no format of its own month first, as 1.5.0 does.
+  Super shows it day first until the host refreshes it. The bridge cannot do that for every read, since Restore of a version,
+  Compare and Paste read a document inside this crate. The tests of it follow: doc-edit/src/cmd/references/tests.rs and
+  doc-edit/tests/it/date_fields.rs.
+- doc-edit/src/cmd.rs (`insert_marks`, `delete_marks`), used by `new_comment` and `remove_anchors` in cmd/review/comments.rs and by
+  `bookmark` and `remove_bookmark` in cmd/insert/links.rs: the selection stays on its text when a comment or a bookmark is added, and
+  when a comment is deleted. In Super it stays at the old offsets, so typing next replaces the wrong characters. Tests in
+  cmd/review/tests.rs and cmd/insert/tests.rs.
+- doc/src/chart/stored.rs: a chart saved by 1.5.0 keeps the look that Super's chart model has no fields for, in its `extras`, where
+  nothing draws it. Super drops it. The `chart-*.json` samples in test/fixtures/engine-models are EasyWriter's own for this reason.
+
+What Super's host sets on a session, EasyWriter's bridge sets in crates/wasm/src/lib.rs: the region (United States: Letter paper and
+inches), dates month first, and no field shading, which EasyWriter's overlay draws. The engine's own defaults for the three are A4
+and centimetres, day first, and the selected field shaded.
 
 ## Names (engine-move, 2026-10-31)
 

@@ -1,4 +1,4 @@
-use super::color::{Rgb, TextColor};
+use super::color::{FontName, FontScript, Rgb, TextColor, ThemeScope};
 use super::para_props::Border;
 use super::{Deserialize, Serialize};
 
@@ -381,7 +381,7 @@ pub struct CharProps {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub style: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub font: Option<String>,
+    pub font: Option<FontName>,
     /// The symbol's own font (OOXML `w:sym/@w:font`, ECMA-376 §17.3.3.30), set on a symbol
     /// character from a `w:sym` or Insert › Symbol: it is shown in this font whatever `font` is,
     /// so changing the text's font keeps the symbol. `None` = the run's font.
@@ -486,11 +486,11 @@ pub struct CharProps {
     pub cs: Option<bool>,
     /// Complex-script font (Arabic, Persian, Hebrew…; OOXML `w:rFonts/@w:cs`). `None` = `font`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub font_cs: Option<String>,
+    pub font_cs: Option<FontName>,
     /// East Asian font (Chinese, Japanese and Korean text; OOXML `w:rFonts/@w:eastAsia`). `None` =
     /// inherit, then `font`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub font_ea: Option<String>,
+    pub font_ea: Option<FontName>,
     /// Complex-script size, points (`w:szCs`). `None` leaves the inherited value unchanged.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size_cs: Option<f32>,
@@ -512,6 +512,9 @@ pub struct CharProps {
     /// Hyperlink target: a URL, or `#bookmark` for an internal link.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
+    /// The member a mention names: the run's text is the mention as it was picked ("@Ann Lee"). Not written to a file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mention: Option<crate::people::MemberId>,
     /// Tracked insertion: key in `Document::revisions`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ins: Option<u32>,
@@ -611,13 +614,15 @@ pub struct NumChange {
 }
 
 impl CharProps {
-    /// The same formatting outside a hyperlink: no link target, and no "Hyperlink" character
-    /// style that came with it. What a paragraph mark or text typed next to a link gets.
+    /// The same formatting outside a hyperlink: no link target, no mention, and no "Hyperlink"
+    /// character style that came with the link. What a paragraph mark or text typed next to a link
+    /// gets.
     pub fn unlinked(&self) -> CharProps {
         let mut c = self.clone();
         if c.link.take().is_some() && c.style.as_deref() == Some("Hyperlink") {
             c.style = None;
         }
+        c.mention = None;
         c
     }
 
@@ -640,7 +645,7 @@ impl CharProps {
     }
 
     fn minus_document_marks(&mut self, base: &CharProps) {
-        drop_same_fields!(self, base; link, ins, del, ligatures, num_form, num_spacing, stylistic_set, contextual_alternates, fit_text);
+        drop_same_fields!(self, base; link, mention, ins, del, ligatures, num_form, num_spacing, stylistic_set, contextual_alternates, fit_text);
     }
 
     /// Apply every `Some` field of `patch` on top of `self`.
@@ -668,7 +673,7 @@ impl CharProps {
     }
 
     fn overlay_document_marks(&mut self, patch: &CharProps) {
-        overlay_fields!(self, patch; link, ins, del, fmt_change, ligatures, num_form, num_spacing, stylistic_set, contextual_alternates, fit_text);
+        overlay_fields!(self, patch; link, mention, ins, del, fmt_change, ligatures, num_form, num_spacing, stylistic_set, contextual_alternates, fit_text);
     }
     pub fn overlaid(mut self, patch: &CharProps) -> CharProps {
         self.overlay(patch);
@@ -677,13 +682,54 @@ impl CharProps {
     pub fn is_empty(&self) -> bool {
         *self == CharProps::default()
     }
-    /// The font a character of this run is shown in: the symbol's own font when it has one
+    /// The font a character of this run is shown in under `scope`: the symbol's own font when it has one
     /// ([`Self::sym_font`]), else the run's font.
-    pub fn shown_font(&self) -> Option<&str> {
+    pub fn shown_font<'a>(&'a self, scope: ThemeScope<'a>) -> Option<&'a str> {
         self.sym_font
             .as_deref()
             .filter(|f| !f.trim().is_empty())
-            .or(self.font.as_deref())
+            .or_else(|| self.font.as_ref()?.face(scope, FontScript::Latin))
+    }
+    /// The face the run names for text of `script` under `scope`; `None` when it names none.
+    pub fn face<'a>(&'a self, script: FontScript, scope: ThemeScope<'a>) -> Option<&'a str> {
+        let font = match script {
+            FontScript::Latin => &self.font,
+            FontScript::EastAsian => &self.font_ea,
+            FontScript::Complex => &self.font_cs,
+        };
+        font.as_ref()?.face(scope, script)
+    }
+    /// The same formatting with every theme colour and font replaced by what it is under `scope`.
+    pub fn fixed(&self, scope: ThemeScope) -> CharProps {
+        let mut c = self.clone();
+        c.fix(scope);
+        c
+    }
+    /// [`Self::fixed`] in place; whether anything changed.
+    pub fn fix(&mut self, scope: ThemeScope) -> bool {
+        let mut changed = false;
+        if let Some(c) = self.color {
+            let fixed = TextColor::from(c.ink(scope));
+            changed = fixed != c;
+            self.color = Some(fixed);
+        }
+        for (font, script) in [
+            (&mut self.font, FontScript::Latin),
+            (&mut self.font_ea, FontScript::EastAsian),
+            (&mut self.font_cs, FontScript::Complex),
+        ] {
+            if let Some(f @ FontName::Theme(_)) = font {
+                *font = f.face(scope, script).map(FontName::from);
+                changed = true;
+            }
+        }
+        if let Some(e) = &mut self.text_effects {
+            changed |= e.fix(scope);
+        }
+        if let Some(f) = &mut self.fmt_change {
+            changed |= f.old.fix(scope);
+        }
+        changed
     }
     /// The same formatting for text typed or painted next to a symbol: without the symbol's own
     /// font.
@@ -696,6 +742,7 @@ impl CharProps {
     pub fn cleared(&self) -> CharProps {
         CharProps {
             link: self.link.clone(),
+            mention: self.mention,
             ins: self.ins,
             del: self.del,
             fmt_change: self.fmt_change.clone(),
@@ -707,10 +754,12 @@ impl CharProps {
             ..Default::default()
         }
     }
-    /// Just the formatting: without the link, revision marks and tracked formatting change.
+    /// Just the formatting: without the link, the mention, revision marks and tracked formatting
+    /// change.
     pub fn formatting(&self) -> CharProps {
         CharProps {
             link: None,
+            mention: None,
             ins: None,
             del: None,
             fmt_change: None,

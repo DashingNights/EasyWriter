@@ -14,7 +14,7 @@
 //!   discontinuous selection, thewordoflaw.blogspot.com/2009/11/discontinuous-selection.html: the paste follows the order
 //!   the items were selected in, with a paragraph mark between them).
 //! - Delete and Backspace remove every range; the caret ends where the first one in the document was, as a column block's
-//!   delete leaves it at the block's first row (column.rs). ponytail: no source gives Word's caret after it.
+//!   delete leaves it at the block's first row (column.rs). No source gives Word's caret after it.
 //! - Typing, Paste and every other edit act on the active range alone: the others are deselected first, as VBA's
 //!   Selection.ShrinkDiscontiguousSelection keeps only the most recently selected text. Word overtypes one range only: the
 //!   Atlantis Word Processor forum lists overtyping every range as something Atlantis does and Word does not.
@@ -22,9 +22,9 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use serde_json::{Value, json};
 use ew_doc::edit::Fragment;
 use ew_doc::{PartKind, Pos, StoryRef};
+use serde_json::{Value, json};
 
 use super::{parse_pos, pos_json, sel_result};
 use crate::{CmdError, CmdResult, CommandSpec, Multi, Selection, Session, p};
@@ -520,9 +520,9 @@ pub(crate) fn each_range(
 
 #[cfg(test)]
 mod tests {
-    use serde_json::{Value, json};
     use ew_doc::props::Align;
     use ew_doc::{Pos, StoryRef};
+    use serde_json::{Value, json};
 
     use crate::Session;
 

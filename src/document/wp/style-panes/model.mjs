@@ -4,6 +4,7 @@
 import { deepPatch, isPlain } from '../../../office.mjs';
 import { styleChain, styleIdOf } from '../../model/styles.mjs';
 import { formatLength } from '../../../tooling/kit/units.mjs';
+import { paraOfProps, runOfChr } from '../styles/engine.mjs';
 
 // Word's latent style data for the built-ins our documents carry (uiPriority, gallery and visibility), as a blank document's
 // styles.xml and latentStyles give them (Word 16.0.20527). A style's own keys win. (v) for the ones the probe did not show.
@@ -138,7 +139,7 @@ export function filterStyles(styles, counts, { show = 'recommended', nextHeading
   });
 }
 
-const TYPE_ORDER = { paragraph: 0, linked: 0, character: 1, table: 2, numbering: 3 };
+const TYPE_ORDER = { paragraph: 0, linked: 1, character: 2, table: 3, numbering: 4 };
 const byName = (a, b) => nameOf(a).localeCompare(nameOf(b));
 
 /** `list` (infoOf entries) in sort order `sort` (SORTS ids); `styles` resolves fonts and base names. */
@@ -154,6 +155,79 @@ export function sortStyles(list, sort = 'recommended', styles = null) {
   };
   const k = keys[sort] ?? keys.recommended;
   return [...list].sort((a, b) => k(a, b) || byName(a, b));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Style Pane Options on a canvas draft: the file's own two settings (w:stylePaneFormatFilter's bits, w:stylePaneSortMethod)
+
+// The bits Word 16 writes for each show choice, and the ones the choices share.
+const SHOW_BITS = { all: 0x0024, inDocument: 0x0021, inUse: 0x0028, recommended: 0x4004 };
+const ANY_SHOW = 0x402f;
+const BITS = { font: 0x0100, para: 0x0200, numbering: 0x0400, nextHeading: 0x2000, hideBuiltInAlt: 0x8000 };
+const DEFAULT_BITS = 0x7004; // what a file without the setting lists by
+const SORT_VALUE = { name: '0000', recommended: '0001', font: '0002', basedOn: '0003', type: '0004' };
+
+/** styles.paneOptions' answer ({filter, sort}, either null) → the dialog's choices {bits, show, sort, para, font, numbering,
+ * nextHeading, hideBuiltInAlt}; `bits` is the file's own filter, whose other bits go back as they were. */
+export function paneOptionsOf(answer) {
+  const bits = answer?.filter ?? DEFAULT_BITS;
+  return {
+    bits,
+    show: Object.keys(SHOW_BITS).find((k) => (bits & SHOW_BITS[k]) === SHOW_BITS[k]) ?? 'recommended',
+    sort: Object.keys(SORT_VALUE).find((k) => SORT_VALUE[k] === answer?.sort) ?? 'recommended',
+    ...Object.fromEntries(Object.entries(BITS).map(([k, b]) => [k, (bits & b) !== 0])),
+  };
+}
+
+/** The choices `now`, opened as `was`, → styles.setPaneOptions' params, or null when nothing changed. As Word 16 does, a new show
+ * choice takes the next heading off unless it is Recommended; the person's own change of that check wins. */
+export function paneOptionsPatch(now, was) {
+  let bits = was.bits;
+  if (now.show !== was.show) {
+    bits = (bits & ~ANY_SHOW) | SHOW_BITS[now.show];
+    if (now.show !== 'recommended') bits &= ~BITS.nextHeading;
+  }
+  for (const [k, b] of Object.entries(BITS)) if (now[k] !== was[k]) bits = now[k] ? bits | b : bits & ~b;
+  return bits === was.bits && now.sort === was.sort ? null : { filter: bits, sort: SORT_VALUE[now.sort] };
+}
+
+/** Whether the pane lists styles the document does not define yet (styles.list's latent ones): each of them under All styles,
+ * the next headings under Recommended. */
+export const listsLatent = (o) => o.show === 'all' || (o.show === 'recommended' && o.nextHeading);
+
+/** The styles the pane lists on a canvas draft for the choices `o`, sorted: `styles` is the engine's sheet, `latent` styles.list's
+ * answer. Hide built-in name shows a built-in style by its first alias; otherwise the aliases follow the name, as Word shows them. */
+export function paneStyles(styles, counts, o, latent = []) {
+  const list = { ...styles?.list };
+  const own = new Set(Object.keys(list));
+  if (listsLatent(o)) for (const l of latent ?? []) if (l.latent) list[l.id] ??= { type: l.kind, name: l.name, basedOn: l.basedOn ?? undefined, semiHidden: true, builtIn: true, latent: true };
+  const all = { ...styles, list };
+  const used = (id) => counts?.[id] > 0;
+  const shown = filterStyles(all, counts, { show: o.show === 'recommended' ? 'recommended' : 'all', nextHeading: o.nextHeading, pane: true })
+    .filter((s) => Object.hasOwn(list, s.id) && (o.show !== 'inUse' || used(s.id)) && (o.show !== 'inDocument' || own.has(s.id)))
+    .map((s) => (!s.aliases ? s : { ...s, name: o.hideBuiltInAlt && s.builtIn ? s.aliases.split(',')[0].trim() : `${nameOf(s)},${s.aliases}` }));
+  return sortStyles(shown, o.sort, all);
+}
+
+/** The direct formatting the body uses, listed after the styles for each of the three formatting checks that is on:
+ * styles.formatting's answer → [{key, label, mark, step: [engine id, args]}]. Formatting Word's descriptions have no words for is
+ * left out. */
+export function formattingEntries(answer, o, styles, { unit = 'cm', theme } = {}) {
+  const words = (rows) => rows.map((r) => (r.label === r.value ? r.value : `${r.label}: ${r.value}`)).join(', ');
+  const name = (id) => nameOf(infoOf(id, styles?.list?.[id]));
+  const rows = [
+    ...(o.para ? answer?.paras ?? [] : []).map((e) => {
+      const text = words(paraRows(paraOfProps(e.props), { unit }));
+      return text && { label: `${name(e.style)} + ${text}`, mark: MARKS.paragraph, step: ['para.set', { props: { ...e.props, style: e.style } }] };
+    }),
+    ...(o.font ? answer?.runs ?? [] : []).map((e) => {
+      const text = words(runRows(runOfChr({ ...e.props, ...e.shown }), { theme }));
+      return text && { label: text, mark: MARKS.character, step: ['format.set', { props: e.props }] };
+    }),
+    ...(o.numbering ? answer?.lists ?? [] : []).map((e) => ({ label: `${name(e.style)} + List level ${(e.numbering?.level ?? 0) + 1}`, mark: MARKS.paragraph,
+      step: ['para.set', { props: { style: e.style, numbering: e.numbering } }] })),
+  ];
+  return rows.filter(Boolean).map((r) => ({ ...r, key: JSON.stringify(r.step) }));
 }
 
 // ---------------------------------------------------------------------------------------------

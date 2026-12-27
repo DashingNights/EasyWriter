@@ -643,12 +643,7 @@ fn a_new_entry_in_a_new_document_makes_a_glossary() {
     assert_eq!(again.glossary.len(), 1);
     assert_eq!(again.glossary[0].name, "Greeting");
     assert_eq!(entry_text(&again.glossary[0]), "Hello there");
-    assert!(
-        again
-            .plain_text(ew_doc::StoryRef::Body)
-            .trim()
-            .is_empty()
-    );
+    assert!(again.plain_text(ew_doc::StoryRef::Body).trim().is_empty());
 }
 
 /// Hostile glossaries open without a panic; entries that can't be read are skipped.

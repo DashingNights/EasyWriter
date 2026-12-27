@@ -2,10 +2,10 @@
 //! Word's (test/fixtures/word/refs/citations.json, made by scripts/word-refs/citations.ps1 in a Word of its own); the preview's
 //! book is the one ew-doc-edit's citations test takes from EasyWriter, and the captions are `references.caption`'s own.
 
-use serde_json::{Value, json};
 use ew_doc_edit::Session;
 use ew_doc_edit::doc::para::InlineObject;
 use ew_doc_edit::doc::{Block, Document, StoryRef};
+use serde_json::{Value, json};
 
 const WORD: &str = include_str!("../../../../../test/fixtures/word/refs/citations.json");
 
@@ -263,7 +263,7 @@ fn every_listed_kind_adds_its_caption_with_its_label_and_position() {
             "insert.picture",
             json!({ "data": PIXEL_PNG, "width": 20 }),
         ),
-        ("chart", "insert.chart", json!({ "type": "column" })),
+        ("chart", "insert.chart", json!({ "kind": "column" })),
         ("equation", "insert.equation", json!({})),
         (
             "diagram",

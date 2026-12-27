@@ -14,13 +14,13 @@ const CB_HEADER: usize = 0x44;
 const OFF_PICMID: usize = 28;
 
 /// Most distinct pictures one document materialises from the Data stream.
-const MAX_PICTURES: usize = 5_000;
+pub const MAX_PICTURES: usize = 5_000;
 /// Most picture bytes one document copies out of the Data stream, all pictures together.
-pub(crate) const MAX_MEDIA_BYTES: usize = 256 << 20;
+pub const MAX_MEDIA_BYTES: usize = 256 << 20;
 /// Most bytes one document decodes pictures into (metafiles inflated, DIB pixels), charged
 /// per attempt whether it succeeds or not: retained media is capped separately, by
 /// `MAX_MEDIA_BYTES` (#3711, #3712).
-const MAX_DECODE_WORK: usize = 512 << 20;
+pub const MAX_DECODE_WORK: usize = 512 << 20;
 /// The decode budget grows with the input: up to this many bytes per byte of the WordDocument
 /// and Data streams. An uncompressed DIB declares at most 32 bytes of pixels per file byte (1
 /// bit per pixel, 4 bytes charged each), so 64 passes any such picture. RLE8/RLE4 bitmaps
@@ -32,7 +32,7 @@ const MAX_DECODE_WORK_CEILING: usize = 2 << 30;
 
 /// The decode budget for a document whose pictures live in `input` stream bytes, never less
 /// than `floor`.
-pub(crate) fn decode_work(input: usize, floor: usize) -> usize {
+pub fn decode_work(input: usize, floor: usize) -> usize {
     input
         .saturating_mul(DECODE_WORK_PER_INPUT_BYTE)
         .clamp(floor, floor.max(MAX_DECODE_WORK_CEILING))

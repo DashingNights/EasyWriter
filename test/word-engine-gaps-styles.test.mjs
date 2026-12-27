@@ -11,6 +11,7 @@ import { formOf } from '../src/document/canvas/rows/forms.mjs';
 import { canvasRead, canvasSteps, edgeOfEngine } from '../src/document/wp/borders/canvas.mjs';
 import { effectsOfEngine, textEffectsParams, typographyProps, charPropsOf } from '../src/document/wp/font/run.mjs';
 import { canvasEd, stylesSteps } from '../src/document/wp/style-panes/canvas-ed.mjs';
+import { describe } from '../src/document/wp/styles/model.mjs';
 import { chrOfRun, defineSteps, hexOf, ppOfPara, runOfChr, stylesOfSheet, themeOfSettings } from '../src/document/wp/styles/engine.mjs';
 
 initSync({ module: fs.readFileSync(new URL('../src/engine/wasm/ew_bg.wasm', import.meta.url)) });
@@ -212,6 +213,16 @@ test('Borders and Shading reads the engine and writes engine steps, the page bor
   assert.equal(run('para.state').shading[0], 255);
 });
 
+test('a cell\'s diagonals are read, and drawing one writes no other edge of the cell', () => {
+  const read = canvasRead({ context: { table: {} }, diagonals: { down: { style: 'single', width: 1.5, color: 'FF0000' }, up: null }, kind: 'cells' });
+  assert.deepEqual(read.read.cell.borders, { tl2br: { style: 'single', width: 1.5, color: '#FF0000', space: 0 } });
+  const pen = { style: 'single', width: 0.5, color: null };
+  assert.deepEqual(canvasSteps({ touched: { d: true }, b: { apply: 'cell', borders: { tr2bl: pen } } }), [
+    ['table.diagonal', { which: 'down', border: null }], ['table.diagonal', { which: 'up', border: { style: 'single', width: 0.5, space: 0 } }]]);
+  assert.deepEqual(canvasSteps({ touched: { b: true }, b: { apply: 'cell', borders: { top: pen, left: pen, bottom: pen, right: pen, insideV: pen } } }).map(([, a]) => a.kind),
+    ['none', 'outside', 'insideV']);
+});
+
 test('the style rows open their dialogs with the engine\'s styles and Set As Default writes the defaults', async () => {
   for (const id of ['home.styles.styles.createAStyle', 'styles.modify', 'x.styles.rename', 'styles.manage', 'styles.organizer', 'font.setAsDefault',
     'paragraph.setAsDefault', 'home.paragraph.borders.bordersAndShading', 'home.font.phoneticGuide', 'font.textEffects']) {
@@ -243,4 +254,53 @@ test('Fit Text and Horizontal in Vertical go to the engine as run properties and
   assert.equal(run('format.state').fitText, null, 'width 0 takes it off');
   const row = HOME['home.paragraph.asianLayout.fitText'];
   assert.equal(formOf(row), 'spec');
+});
+
+test('a style that names the theme reads as the font and colour it shows, and a change to it keeps the theme link', async () => {
+  const { e, run } = engine();
+  run('design.theme', { name: 'Craft' });
+  const raw = () => run('styles.get').styles.find((s) => s.id === 'Heading1').chr;
+  assert.deepEqual(raw().font, { theme: 'major' }, 'the engine names the theme in the styles');
+  const styles = stylesOfSheet(run('styles.get'));
+  assert.equal(styles.defaults.run.font, 'Aptos');
+  const h1 = styles.list.Heading1;
+  // The engine works the colour out from the theme's accent and Word's shade, one step off the #0F4761 Word stores beside them.
+  assert.deepEqual([h1.run.font, h1.run.color], ['Aptos Display', '#104861']);
+  assert.match(describe(styles.list, h1), /Aptos Display.*#104861/);
+  // Modify Style with a new size and Manage Styles' Set Defaults with a new size leave the fonts and the colour the theme's.
+  const color = raw().color;
+  const next = { defaults: { ...styles.defaults, run: { ...styles.defaults.run, size: 13 } }, list: { ...styles.list, Heading1: { ...h1, run: { ...h1.run, size: 21 } } } };
+  for (const [id, args] of stylesSteps(styles, next)) run(id, args);
+  assert.deepEqual([raw().font, raw().color, raw().size], [{ theme: 'major' }, color, 21]);
+  // Set As Default from the Font dialog, whose value holds the whole run.
+  const client = { exec: async (id, args = {}) => J(e.exec(id, JSON.stringify(args))) };
+  await HOME['font.setAsDefault'].run({ engine: client, engineState: {}, stateOf: () => undefined, read: () => null, toast: () => {}, dialog: async () => 'doc' },
+    { ...stylesOfSheet(run('styles.get')).defaults.run, italic: true });
+  const d = run('styles.get').defaults.chr;
+  assert.deepEqual([d.font, d.size, d.italic], [{ theme: 'minor' }, 13, true]);
+});
+
+test('a cell\'s diagonals: the Borders items draw and take them away, No Border clears both, the dialog reads and writes them', async () => {
+  const { e, run } = engine();
+  run('insert.table', { rows: 2, cols: 2 });
+  const state = async (ids) => J(e.state(JSON.stringify(ids)));
+  const ctx = {
+    engineState: await state(['document.context']), stateOf: () => null, toast: () => {},
+    engine: { exec: async (id, a) => J(e.exec(id, JSON.stringify(a))), execMany: async (s) => J(e.execMany(JSON.stringify(s))), state },
+  };
+  ctx.stateOf = (id) => ctx.engineState[id];
+  const diagonal = async () => (await state(['table.diagonal']))['table.diagonal'].value;
+  const press = (item) => HOME['home.paragraph.borders'].run(ctx, item);
+  assert.ok(await press('diagonalDownBorder'));
+  assert.equal((await diagonal()).down.style, 'single');
+  await press('diagonalUpBorder');
+  await press('diagonalDownBorder');
+  assert.deepEqual([(await diagonal()).down, !!(await diagonal()).up], [null, true]);
+  await press('noBorder');
+  assert.deepEqual(await diagonal(), { down: null, up: null });
+  const line = { style: 'double', width: 1.5, color: '#FF0000' };
+  for (const [id, args] of canvasSteps({ touched: { d: true }, b: { apply: 'cell', borders: { tl2br: line } } }, null)) run(id, args);
+  const { read } = canvasRead({ context: { table: {} }, diagonals: await diagonal(), kind: 'cells' });
+  assert.deepEqual(read.cell.borders, { tl2br: { ...line, space: 0 } });
+  e.free();
 });

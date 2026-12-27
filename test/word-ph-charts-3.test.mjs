@@ -1,75 +1,60 @@
-// ph-charts-3: the chart Format tab's Current Selection elements, the Style box an element takes, and its three rows.
-// Expected values come from Word's Format tab (docs/plans/word/briefs/ph-charts-3.md) and the engine's look keys, never from a
-// run of the code.
+// ph-charts-3: when a chart row is on (on the engine's own chart, never in the text, and on a Word chart only Convert), the Convert
+// row, and the Title and Description boxes.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { elementLook, elementsOf, styleBox } from '../src/document/canvas/charts/look.mjs';
 import { CHARTS } from '../src/document/canvas/rows/charts.mjs';
-import { formOf } from '../src/document/canvas/rows/forms.mjs';
-import { REASONS } from '../src/tooling/reasons.mjs';
 import * as S from '../src/document/ribbon/spec.mjs';
+import { visibleTabs } from '../src/tooling/ribbon/layout.mjs';
 
-const IDS = ['chartFormat.chart.currentSelection', 'chartFormat.chart.shapeStyles', 'chartFormat.chart.wordArtStyles'];
+const LEGEND = CHARTS['chartDesign.chart.addChartElement.legend.top'];
 
-const column = {
-  type: 'column',
-  categories: ['North', 'South'],
-  series: [{ name: 'Sales', values: [1, 2] }, { name: '', values: [3, 4] }],
-};
-
-test('elementsOf lists the chart area, the plot area and a series each, in Word\'s order', () => {
-  const els = elementsOf(column);
-  assert.deepEqual(els.map((e) => e.id), ['area', 'plot', 's0', 's1']);
-  assert.deepEqual(els.map((e) => e.label), ['Chart Area', 'Plot Area', 'Series "Sales"', 'Series "Series 2"']);
-  // A pie chart has no plot area; its elements are the slices, named by the series and the category.
-  const pie = elementsOf({ type: 'pie', categories: ['North', 'South'], series: [{ name: 'Share', values: [1, 2] }] });
-  assert.deepEqual(pie.map((e) => e.id), ['area', 's0', 's1']);
-  assert.equal(pie[1].label, 'Series "Share" Point "North"');
-  // An empty series name and an empty category take their numbers, as Word's do.
-  const unnamed = elementsOf({ type: 'doughnut', categories: ['', 'South'], series: [{ name: '', values: [1, 2] }] });
-  assert.equal(unnamed[1].label, 'Series "Series 1" Point "1"');
-});
-
-test('elementLook writes one element and keeps the others, and gives no params for an unknown one', () => {
-  const look = { area: { fill: 'none' }, sers: { 0: { fill: 'bg1' } } };
-  assert.deepEqual(elementLook(look, 'area', { fill: 'accent1' }), { look: { area: { fill: 'accent1' } } });
-  assert.deepEqual(elementLook(look, 'plot', { fill: 'accent2' }), { look: { plot: { fill: 'accent2' } } });
-  const one = elementLook(look, 's1', { fill: 'accent1' });
-  assert.deepEqual(one, { look: { sers: { 0: { fill: 'bg1' }, 1: { fill: 'accent1' } } } });
-  assert.equal(elementLook(look, 'nope', { fill: 'accent1' }), null);
-});
-
-test('styleBox turns a Shape Styles item into a chart element box', () => {
-  // a1v2 is Colored Fill on Accent 1: the fill and the line take the same colour.
-  const box = styleBox('a1v2');
-  assert.equal(box.fill, box.line);
-  assert.equal(box.fill, '6C8EBF');
-  assert.ok(box.w > 1, `${box.w} pt is the 2 pt outline in points`);
-  // A hatched fill becomes its solid colour.
-  assert.equal(styleBox('a1v5').fill, '6C8EBF');
-  assert.equal(styleBox('nope'), null);
-});
-
-test('the three Format rows are in the spec without a needs, and Refresh Data keeps the chart reason', () => {
-  for (const id of IDS) {
-    const control = S.CONTROLS[id] ?? S.ITEMS[id];
-    assert.ok(control, `${id} is in the spec`);
-    assert.equal(control.needs, undefined, `${id} has no needs`);
-  }
-  assert.equal(S.CONTROLS['chartDesign.chart.refreshData'].needs, 'chart');
-  assert.match(REASONS.chart, /workbook/);
-});
-
-test('every new row is a row form', () => {
-  for (const id of IDS) assert.ok(formOf(CHARTS[id]), `${id} is a row form`);
+test('a selected chart shows Chart Design and Format', () => {
+  assert.deepEqual(visibleTabs(S, { chart: true }).filter((t) => t.context).map((t) => t.id), ['chartDesign', 'chartFormat']);
 });
 
 test('a chart row in the text is off with Select a chart first., whatever the last chart.get reading says', () => {
-  const row = CHARTS['chartFormat.chart.shapeStyles'];
   // The chart.get reading stays behind while the Format tab is hidden; the selection is the app's own context.
-  const stale = { obj: null, engine: {}, stateOf: () => ({ enabled: true, reason: null }), read: () => null };
-  assert.equal(row.enabled(stale), false);
-  assert.equal(row.reason(stale), 'Select a chart first.');
+  const stale = { obj: null, engine: {}, read: () => ({ chart: { kind: 'pie', legend: 'top' }, of: 'super' }) };
+  assert.equal(LEGEND.enabled(stale), false);
+  assert.equal(LEGEND.reason(stale), 'Select a chart first.');
   const on = { ...stale, obj: { kind: 'chart' } };
-  assert.equal(row.enabled(on), true);
+  assert.equal(LEGEND.enabled(on), true);
+  assert.equal(LEGEND.active(on), true);
+});
+
+test('on a Word chart every row but Convert is off, and Convert asks and converts what the dialog answers', async () => {
+  const word = { chart: null, of: 'word', canConvert: true };
+  const list = [{ id: 4, of: 'super' }, { id: 7, of: 'word', canConvert: true, selected: true }];
+  const sent = [];
+  const asked = [];
+  let answer = null;
+  const ctx = { obj: { kind: 'chart' }, read: () => word,
+    dialog: async (id, props) => (asked.push([id, props]), answer),
+    engine: { query: async (id) => ({ value: id === 'chart.list' ? list : word }), exec: async (id, args) => (sent.push([id, args]), { ok: true }) } };
+  assert.equal(LEGEND.enabled(ctx), false);
+  assert.match(LEGEND.reason(ctx), /^Convert this chart first/);
+  const convert = CHARTS['chartDesign.chart.convert'];
+  assert.equal(convert.enabled(ctx), true);
+  assert.equal(await convert.run(ctx), false);
+  assert.deepEqual(sent, [], 'Cancel changes nothing');
+  assert.deepEqual(asked, [['convertCharts', { charts: [list[1]], scope: 'selected', id: undefined }]], 'only the Word charts are listed');
+  answer = { scope: 'selected', id: 7 };
+  assert.equal(await convert.run(ctx), true);
+  assert.deepEqual(sent, [['chart.convert', { scope: 'selected', id: 7 }]]);
+  // The engine's own chart has nothing to convert.
+  const own = { ...ctx, read: () => ({ chart: { kind: 'pie' }, of: 'super' }) };
+  assert.equal(convert.enabled(own), false);
+  assert.match(convert.reason(own), /already/);
+});
+
+test('the Title box sets the typed text once, and an empty one takes the title away', async () => {
+  const sent = [];
+  const now = { chart: { kind: 'pie', title: 'Sales', description: null }, of: 'super' };
+  const ctx = { obj: { kind: 'chart' }, read: () => now, engine: { query: async () => ({ value: now }), exec: async (id, args) => (sent.push(args.look), { ok: true }) } };
+  const [title, description] = ['title', 'description'].map((k) => CHARTS[`chartDesign.chart.${k}`]);
+  assert.deepEqual([title.value(ctx), description.value(ctx)], ['Sales', '']);
+  assert.equal(await title.run(ctx, ' Sales '), false, 'the same text is no change');
+  assert.equal(await title.run(ctx, ''), true);
+  assert.equal(await description.run(ctx, 'By month'), true);
+  assert.deepEqual(sent, [{ title: '' }, { description: 'By month' }]);
 });

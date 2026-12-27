@@ -4,9 +4,9 @@
 
 use std::io::Read;
 
-use serde_json::{Value, json};
 use ew_doc::para::InlineObject;
 use ew_doc::{CharProps, Document, Path, Pos, StoryRef};
+use serde_json::{Value, json};
 
 use crate::{CmdError, Session};
 
@@ -80,6 +80,30 @@ fn saved_xml(d: &Document) -> String {
         .read_to_string(&mut xml)
         .expect("text");
     xml
+}
+
+/// A theme colour a document's `shape.edit` names is stored as its value under the document's own theme.
+#[test]
+fn a_shape_edit_on_a_board_or_a_document_stores_a_theme_colour_fixed() {
+    let mut doc = document(&[shape("rectangle", json!({}))]);
+    let accent = ew_doc::Rgb(0x12, 0x34, 0x56);
+    doc.settings.theme_colors[4] = accent;
+    let mut s = Session::new(doc);
+    pick(&mut s, &[0]);
+    s.run(
+        "shape.edit",
+        &json!({"fillColour": {"color": {"slot": "accent1"}, "transparency": null}}),
+    )
+    .unwrap();
+    let stored = serde_json::to_string(&stored(&s)).expect("JSON");
+    assert!(
+        !stored.contains(r#""slot""#),
+        "no reference is stored: {stored}"
+    );
+    assert!(
+        stored.contains(&format!("[{},{},{}]", accent.0, accent.1, accent.2)),
+        "the document's accent is stored as its value: {stored}"
+    );
 }
 
 #[test]

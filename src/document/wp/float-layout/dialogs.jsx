@@ -235,7 +235,7 @@ export function LayoutDialog({ tab = 'position', onClose, object }) {
 // ---------------------------------------------------------------------------------------------
 
 const H_POS = [['left', 'Left'], ['right', 'Right'], ['center', 'Center'], ['inside', 'Inside'], ['outside', 'Outside'], ['', '(Exactly)']];
-const V_POS = [['top', 'Top'], ['bottom', 'Bottom'], ['center', 'Center'], ['', '(Exactly)']];
+const V_POS = [['top', 'Top'], ['bottom', 'Bottom'], ['center', 'Center'], ['inside', 'Inside'], ['outside', 'Outside'], ['', '(Exactly)']];
 
 /** The paragraphs the Frame dialog edits: the selection's textblocks → [pos]. */
 function framedParas(state) {
@@ -248,15 +248,18 @@ function framedParas(state) {
 }
 
 /** The Frame dialog (plan.md §1.6 dialog `frame`). Applies to the selection's paragraphs → true, 'removed', the edited frame in
- * value mode, or null. Positions entered as lengths use '(Exactly)' with the box under the list (deviation: Word types them into
+ * value mode (a style's frame, or the one Find looks for: `value` is the frame, or none for Word's new one), or null. Positions entered as lengths use '(Exactly)' with the box under the list (deviation: Word types them into
  * the list itself). */
 export function FrameDialog({ mode, value, onClose }) {
   const ctx = mode === 'value' ? null : ctxOf();
   const paras = ctx?.state ? framedParas(ctx.state) : [];
   const first = ctx && paras.length ? ctx.state.doc.nodeAt(paras[0]).attrs.frame : null;
+  // Word gives a new frame 9 pt from the text across.
   const [f, setF] = useState(() => ({ wrap: 'around', w: null, h: null, hRule: 'auto', hAnchor: 'column', vAnchor: 'paragraph', x: 0, xAlign: 'left',
-    y: 0, yAlign: null, hSpace: 0, vSpace: 0, lockAnchor: false, ...(mode === 'value' ? value : first) }));
+    y: 0, yAlign: null, hSpace: 9, vSpace: 0, lockAnchor: false, ...(mode === 'value' ? value?.frame ?? value : first) }));
   const set = (key) => (v) => setF((x) => ({ ...x, [key]: v }));
+  const unwrapped = f.wrap === 'none' || f.wrap === 'notBeside';
+  const withText = f.vAnchor === 'text' || f.vAnchor === 'paragraph';
   const result = () => {
     const frame = { dropCap: null, lines: null, ...f };
     if (mode === 'value') return frame;
@@ -279,19 +282,20 @@ export function FrameDialog({ mode, value, onClose }) {
   };
   const anchorOfH = { margin: 'margin', page: 'page', column: 'text', text: 'text' };
   return (
-    <WordDialog title="Frame" size="md" onClose={onClose} result={result} left={[{ label: '&Remove Frame', onClick: remove }]}>
+    <WordDialog title="Frame" size="md" onClose={onClose} result={result} left={[{ label: '&Remove Frame', onClick: remove, disabled: mode === 'value' }]}
+      help={mode === 'value' ? 'Remove Frame works on a frame in the document.' : undefined}>
       <div className="flex flex-col gap-3">
-        <Fieldset legend="Text wrapping"><Radio name="fl-fw" value={f.wrap === 'none' ? 'none' : 'around'} options={[['none', '&None'], ['around', '&Around']]} onChange={set('wrap')} /></Fieldset>
+        <Fieldset legend="Text wrapping"><Radio name="fl-fw" value={unwrapped ? 'notBeside' : 'around'} options={[['notBeside', '&None'], ['around', '&Around']]} onChange={set('wrap')} /></Fieldset>
         <Fieldset legend="Size">
           <div className="flex items-center gap-3">
             <Row label="W&idth:" htmlFor="fl-fw-rule"><Pick id="fl-fw-rule" value={f.w == null ? 'auto' : 'exact'} options={[['auto', 'Auto'], ['exact', 'Exactly']]}
-              onChange={(k) => set('w')(k === 'auto' ? null : f.w ?? 144)} /></Row>
-            {f.w != null && <Spin label="&At:" value={f.w} onChange={(v) => set('w')(v ?? 144)} unit="len" min={1} max={1584} />}
+              onChange={(k) => set('w')(k === 'auto' ? null : f.w ?? 72)} /></Row>
+            {f.w != null && <Spin label="&At:" value={f.w} onChange={(v) => set('w')(v ?? 72)} unit="len" min={0.7} max={1584} />}
           </div>
           <div className="flex items-center gap-3">
             <Row label="H&eight:" htmlFor="fl-fh-rule"><Pick id="fl-fh-rule" value={f.hRule ?? 'auto'} options={[['auto', 'Auto'], ['atLeast', 'At least'], ['exact', 'Exactly']]}
-              onChange={(k) => setF((x) => ({ ...x, hRule: k, h: k === 'auto' ? null : x.h ?? 72 }))} /></Row>
-            {f.hRule && f.hRule !== 'auto' && <Spin label="A&t:" value={f.h} onChange={(v) => set('h')(v ?? 72)} unit="len" min={1} max={1584} />}
+              onChange={(k) => setF((x) => ({ ...x, hRule: k, h: k === 'auto' ? null : x.h ?? 12 }))} /></Row>
+            {f.hRule && f.hRule !== 'auto' && <Spin label="A&t:" value={f.h} onChange={(v) => set('h')(v ?? 12)} unit="len" min={0.7} max={1584} />}
           </div>
         </Fieldset>
         <Fieldset legend="Horizontal">
@@ -301,18 +305,19 @@ export function FrameDialog({ mode, value, onClose }) {
             <Row label="Rela&tive to:" htmlFor="fl-fxa"><Pick id="fl-fxa" value={anchorOfH[f.hAnchor] ?? 'text'} onChange={set('hAnchor')}
               options={[['margin', 'Margin'], ['page', 'Page'], ['text', 'Column']]} /></Row>
           </div>
-          <Spin label="&Distance from text:" value={f.hSpace ?? 0} onChange={(v) => set('hSpace')(v ?? 0)} unit="len" min={0} max={1584} />
+          <Spin label="&Distance from text:" value={f.hSpace ?? 0} onChange={(v) => set('hSpace')(v ?? 0)} unit="len" min={0} max={288} disabled={unwrapped} />
         </Fieldset>
         <Fieldset legend="Vertical">
           <div className="flex items-center gap-3">
-            <Row label="Po&sition:" htmlFor="fl-fy"><Pick id="fl-fy" value={f.yAlign ?? ''} options={V_POS} onChange={(a) => set('yAlign')(a || null)} /></Row>
+            <Row label="Po&sition:" htmlFor="fl-fy"><Pick id="fl-fy" value={f.yAlign ?? ''} options={V_POS}
+              onChange={(a) => setF((x) => ({ ...x, yAlign: a || null, ...(a && withText && { vAnchor: 'margin' }) }))} /></Row>
             {!f.yAlign && <Named name="Vertical position"><Spin value={f.y ?? 0} onChange={(v) => set('y')(v ?? 0)} unit="len" min={-1584} max={1584} /></Named>}
             <Row label="Rel&ative to:" htmlFor="fl-fya"><Pick id="fl-fya" value={f.vAnchor === 'paragraph' ? 'text' : f.vAnchor ?? 'text'} onChange={set('vAnchor')}
               options={[['margin', 'Margin'], ['page', 'Page'], ['text', 'Paragraph']]} /></Row>
           </div>
-          <Spin label="Distance from te&xt:" value={f.vSpace ?? 0} onChange={(v) => set('vSpace')(v ?? 0)} unit="len" min={0} max={1584} />
+          <Spin label="Distance from te&xt:" value={f.vSpace ?? 0} onChange={(v) => set('vSpace')(v ?? 0)} unit="len" min={0} max={288} disabled={unwrapped} />
           <div className="flex gap-6">
-            <Check label="&Move with text" checked={f.vAnchor === 'text' || f.vAnchor === 'paragraph'} onChange={(on) => set('vAnchor')(on ? 'text' : 'page')} />
+            <Check label="&Move with text" checked={withText} onChange={(on) => set('vAnchor')(on ? 'text' : 'margin')} />
             <Check label="&Lock anchor" checked={!!f.lockAnchor} onChange={set('lockAnchor')} />
           </div>
         </Fieldset>

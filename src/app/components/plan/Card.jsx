@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { cn } from 'cn';
-import { Ban, ChevronDown, ChevronsUp, ChevronUp, CircleCheck, Ellipsis, FileText, Flame, Milestone } from 'lucide-react';
+import { Ban, ChevronDown, ChevronsUp, ChevronUp, CircleCheck, Ellipsis, FileText, Flame, Milestone, SquareKanban } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dot } from '@/components/ui/dot';
@@ -11,7 +11,7 @@ import {
 import { fmt, toDay } from '../../../plan/dates.mjs';
 import { blockers, doneColumnOf, unitOf } from '../../../plan/plan-model.mjs';
 import { openDraft, refocusEditor } from '../../actions.js';
-import { newTicket } from '../../plans.js';
+import { newTicket, openPlan, planById } from '../../plans.js';
 import { closeWorkspace } from '../../views.js';
 import { run } from '../../../tooling/registry.js';
 import { IconButton, Tip } from '../Tip.jsx';
@@ -22,8 +22,13 @@ export const PRIORITIES = [
   [0, 'No priority', null], [1, 'Urgent', Flame], [2, 'High', ChevronsUp], [3, 'Medium', ChevronUp], [4, 'Low', ChevronDown],
 ];
 
-/** Opening a draft from a card: back to the editor first (Gantt Q1: no split view). */
+/** How a card, a cell or a menu names the project file `d`: a plan or a draft. */
+export const fileKind = (d) => (d?.format === 'plan' ? { Icon: SquareKanban, name: 'plan', title: d.title || 'Untitled plan' }
+  : { Icon: FileText, name: 'draft', title: d?.title || 'Untitled draft' });
+
+/** Opening a card's file: another plan in place of this one, a draft on the editor page (Gantt Q1: no split view). */
 export async function openDraftFromPlan(id) {
+  if (planById(id)) return openPlan(id);
   await closeWorkspace();
   await openDraft(id);
 }
@@ -34,6 +39,7 @@ function CardMenu({ card, ctx, ids, open, setOpen }) {
   const { plan } = ctx;
   const planId = plan.id;
   const t = card.ticket;
+  const file = fileKind(ctx.drafts.find((d) => d.id === (t ? t.draftId : card.id)));
   const move = (v) => run('plan.tickets.status', { ids, value: v });
   const tickets = ids.filter((id) => plan.tickets.some((x) => x.id === id));
   return (
@@ -81,7 +87,7 @@ function CardMenu({ card, ctx, ids, open, setOpen }) {
             </DropdownMenuCheckboxItem>
             <DropdownMenuSeparator />
             {t.draftId
-              ? <DropdownMenuItem onSelect={() => openDraftFromPlan(t.draftId)}><FileText />Open draft</DropdownMenuItem>
+              ? <DropdownMenuItem onSelect={() => openDraftFromPlan(t.draftId)}><file.Icon />Open {file.name}</DropdownMenuItem>
               : <DropdownMenuItem onSelect={() => run('plan.tickets.open', { value: t.id })}><FileText />Link draft...</DropdownMenuItem>}
             <DropdownMenuItem variant="destructive" onSelect={() => run('plan.tickets.delete', { ids: tickets })}>Delete{tickets.length > 1 ? ` ${tickets.length} tickets` : ''}...</DropdownMenuItem>
           </>
@@ -89,7 +95,7 @@ function CardMenu({ card, ctx, ids, open, setOpen }) {
         {!t && (
           <>
             <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => openDraftFromPlan(card.id)}><FileText />Open draft</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => openDraftFromPlan(card.id)}><file.Icon />Open {file.name}</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => convertDraft(planId, card)}>Convert to ticket</DropdownMenuItem>
           </>
         )}
@@ -98,8 +104,8 @@ function CardMenu({ card, ctx, ids, open, setOpen }) {
   );
 }
 
-/** Convert to ticket: the new ticket dialog with the draft's title, column and link. */
-export const convertDraft = (planId, card) => newTicket(planId, { title: card.title || 'Untitled draft', status: card.status, draftId: card.id });
+/** Convert to ticket: the new ticket dialog with the file's title, column and link. */
+export const convertDraft = (planId, card) => newTicket(planId, { title: fileKind(card.draft).title, status: card.status, draftId: card.id });
 
 /** One Board card (Gantt plan §6.3): a ticket with the chips of `fields`, or a draft card. `ids`: the cards its menu acts on
  * (the selection when it is in it). */
@@ -110,6 +116,7 @@ export function Card({ card, ctx, fields, ids, selected, focused, dragging, line
   const has = (f) => fields.includes(f);
   const draftId = t ? t.draftId : card.id;
   const draft = draftId && ctx.drafts.find((d) => d.id === draftId);
+  const file = fileKind(draft);
   // The tag that put a linked card in "No status" (no column follows it).
   const tag = card.status === null && draftId && ctx.tags.find((x) => x.id === ctx.draftTags[draftId]);
   const done = card.status === doneColumnOf(plan);
@@ -129,7 +136,7 @@ export function Card({ card, ctx, fields, ids, selected, focused, dragging, line
       </div>
       <div className="mt-1 flex flex-wrap items-center gap-1.5 text-muted-foreground empty:hidden">
         {t && has('num') && <span className="tabular-nums">#{t.num}</span>}
-        {!t && <><FileText className="size-3.5" /><Badge variant="outline" className="h-4 px-1 text-muted-foreground">draft</Badge></>}
+        {!t && <><file.Icon className="size-3.5" /><Badge variant="outline" className="h-4 px-1 text-muted-foreground">{file.name}</Badge></>}
         {PriorityIcon && <Tip title={`${priorityName} priority`}><PriorityIcon className={cn('size-3.5', t.priority === 1 && 'text-destructive')} aria-label={priorityName} /></Tip>}
         {t && has('labels') && t.labels.map((id) => plan.labels.find((l) => l.id === id)).filter(Boolean).map((l) => (
           <span key={l.id} className="rounded px-1 text-xs leading-4" style={{ background: `${l.color}33`, color: `color-mix(in oklab, ${l.color} 65%, var(--foreground))` }}>{l.name}</span>
@@ -147,16 +154,16 @@ export function Card({ card, ctx, fields, ids, selected, focused, dragging, line
           <Tip title={`Blocked by ${blocked.map((b) => `#${b.num} ${b.title}`).join(', ')}`}><Ban className="size-3.5 text-warning" aria-label="Blocked" /></Tip>
         )}
         {t && draft && has('draft') && (
-          <Tip title={`Open the draft "${draft.title}"`} wrap="min-w-0">
+          <Tip title={`Open the ${file.name} "${file.title}"`} wrap="min-w-0">
             <button type="button" className="flex min-w-0 items-center gap-0.5 hover:text-foreground"
               onClick={(e) => { e.stopPropagation(); openDraftFromPlan(draft.id); }}>
-              <FileText className="size-3.5 shrink-0" /><span className="max-w-32 truncate">{draft.title || 'Untitled draft'}</span>
+              <file.Icon className="size-3.5 shrink-0" /><span className="max-w-32 truncate">{file.title}</span>
             </button>
           </Tip>
         )}
         {card.pushedAt != null && ctx.push && has('pushed') && <Tip title="Pushed to the forum"><CircleCheck className="size-3.5 text-success" aria-label="Pushed" /></Tip>}
         {tag && (
-          <Tip title={`Its draft's tag "${tag.name}" is followed by no column`}>
+          <Tip title={`The tag "${tag.name}" of its ${file.name} is followed by no column`}>
             <Badge variant="outline" className="h-4 gap-1 px-1 text-muted-foreground"><Dot color={tag.color} />{tag.name}</Badge>
           </Tip>
         )}

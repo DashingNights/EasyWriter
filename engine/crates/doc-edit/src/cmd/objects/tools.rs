@@ -50,6 +50,48 @@ fn object_at(s: &mut Session, v: &Value) -> CmdResult {
     )
 }
 
+/// `select.layerObject`, the object layer (Ctrl+Alt+5): selects a floating object of a page in document order. Step 0 takes the
+/// first on the caret's page; 1 and -1 the next or previous of the selected object's page, wrapping, or the first when no object
+/// on the page is selected.
+fn layer_object(s: &mut Session, v: &Value) -> CmdResult {
+    let step = v.get("step").and_then(Value::as_i64);
+    if !matches!(step, Some(-1..=1)) {
+        return Err(CmdError::Params("`step` is 0, 1 or -1".into()));
+    }
+    let (first, _) = s.sel.ordered();
+    let l = s.layout();
+    let floating_on = |page: usize| -> Vec<ew_doc::Pos> {
+        let mut list: Vec<ew_doc::Pos> = l
+            .drawings_on(page)
+            .into_iter()
+            .filter(|h| h.floating())
+            .map(|h| h.pos())
+            .collect();
+        list.sort();
+        list
+    };
+    // The selected object's place among its page's floating objects, for a step on from it.
+    let from_selected = (step != Some(0))
+        .then(|| l.page_of(&first))
+        .flatten()
+        .map(floating_on)
+        .and_then(|list| Some((list.iter().position(|p| *p == first)?, list)));
+    let pick = match from_selected {
+        Some((at, list)) => {
+            let n = list.len();
+            let next = if step == Some(1) { at + 1 } else { at + n - 1 };
+            list.get(next % n).cloned()
+        }
+        None => l
+            .page_of(&s.sel.focus)
+            .and_then(|page| floating_on(page).into_iter().next()),
+    };
+    let pos =
+        pick.ok_or_else(|| CmdError::Failed("There are no floating objects on this page.".into()))?;
+    select_object(s, &pos);
+    Ok(json!({"pos": crate::cmd::pos_json(&pos)}))
+}
+
 /// `arrange.distribute`: equal gaps between the selected floating objects along one axis. To the selection, the outer two
 /// stay and the others spread between them (three or more); to the page or its margins, the first and last go to its edges
 /// and one alone is centred, as Word does with Align to Page or Align to Margin on.
@@ -407,6 +449,9 @@ pub(super) fn specs() -> Vec<super::CommandSpec> {
         CommandSpec::new("object.at", "Object at a Point", "Home › Editing › Select", object_at)
             .params(r#"{"page": n, "x": pt, "y": pt} → {pos, kind, page, x, y, w, h, rotation, floating} | null  (the drawing a press there takes, topmost first)"#)
             .pure(),
+        CommandSpec::new("select.layerObject", "Object Layer", "Home › Editing › Select", layer_object)
+            .params(r#"{"step": 0|1|-1} (0: the first floating object, in document order, of the page the caret is on; 1 and -1: the next or previous floating object of the selected object's page, wrapping) → {"pos"}"#)
+            .pure(),
         CommandSpec::new("layout.page", "Page Area", "View › Show", |s, v| {
             let page = page_of(v)?;
             let l = s.layout();
@@ -688,11 +733,7 @@ second"}),
             (p0.text.as_str(), f.x, f.y, f.w, f.h, f.h_anchor.as_str()),
             ("", 200.0, 90.0, Some(120.0), Some(60.0), "page")
         );
-        assert_eq!(
-            s.sel.focus.path,
-            ew_doc::Path::top(0),
-            "the caret goes in"
-        );
+        assert_eq!(s.sel.focus.path, ew_doc::Path::top(0), "the caret goes in");
         s.run("edit.undo", &json!({})).unwrap();
         assert!(
             s.doc
@@ -765,5 +806,88 @@ second"}),
         )
         .unwrap();
         assert!(s.doc.settings.grid_show.is_none());
+    }
+
+    /// Two floating rectangles at x 100 and 300 on page 1 and an inline picture, their places in document order.
+    fn layer() -> (Session, Vec<Pos>) {
+        const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==";
+        let mut s = Session::new(ew_doc::Document::new());
+        s.run(
+            "text.insert",
+            &json!({"text": "Some text to anchor the shapes in."}),
+        )
+        .unwrap();
+        s.run("insert.picture", &json!({"data": PNG})).unwrap();
+        s.run("select.collapse", &json!({"end": true})).unwrap();
+        for x in [100.0, 300.0] {
+            s.run(
+                "insert.shape",
+                &json!({"kind": "rectangle", "width": 40, "height": 30}),
+            )
+            .unwrap();
+            s.run("arrange.bounds", &json!({"page": 0, "x": x, "y": 300}))
+                .unwrap();
+            s.run("select.collapse", &json!({"end": true})).unwrap();
+        }
+        let l = s.layout();
+        let mut pos: Vec<Pos> = [100.0, 300.0]
+            .iter()
+            .map(|x| {
+                l.object_at(0, x + 20.0, 315.0, 1.0)
+                    .expect("laid out")
+                    .pos()
+            })
+            .collect();
+        pos.sort();
+        (s, pos)
+    }
+
+    fn step(s: &mut Session, step: i64) -> Value {
+        let v = s
+            .run("select.layerObject", &json!({"step": step}))
+            .unwrap_or_else(|e| panic!("step {step}: {e}"));
+        assert_eq!(
+            v["pos"],
+            crate::cmd::pos_json(&s.sel.anchor),
+            "the answer is the selection"
+        );
+        v["pos"].clone()
+    }
+
+    #[test]
+    fn the_object_layer_steps_through_the_pages_floating_objects_and_wraps() {
+        let (mut s, pos) = layer();
+        let at = |n: usize| crate::cmd::pos_json(&pos[n]);
+        assert_eq!(
+            step(&mut s, 0),
+            at(0),
+            "the first floating object in the document"
+        );
+        assert_eq!(
+            s.sel.focus.off,
+            pos[0].off + ew_doc::para::OBJ.len_utf8(),
+            "selected as one object"
+        );
+        assert_eq!(step(&mut s, 1), at(1));
+        assert_eq!(step(&mut s, 1), at(0), "past the last, the first again");
+        assert_eq!(step(&mut s, -1), at(1), "before the first, the last");
+        assert!(
+            s.registry
+                .get("select.layerObject")
+                .is_some_and(|c| !c.mutates),
+            "a selection, no edit"
+        );
+    }
+
+    #[test]
+    fn a_page_with_no_floating_object_is_refused() {
+        let mut s = Session::new(ew_doc::Document::from_text("Only text."));
+        let err = s
+            .run("select.layerObject", &json!({"step": 0}))
+            .expect_err("no floating object");
+        assert_eq!(
+            err.to_string(),
+            "There are no floating objects on this page."
+        );
     }
 }

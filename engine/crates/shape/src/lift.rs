@@ -1,8 +1,8 @@
 //! Any geometry as its own points: the outline before corner rounding as a vector network.
 
-use kurbo::{ParamCurve, PathSeg, Point, Vec2};
 use ew_doc::freeform::NodeKind;
 use ew_doc::shape::{FillRule, Geometry, Network, Region, Segment, Shape, Vertex};
+use kurbo::{BezPath, ParamCurve, PathSeg, Point, Vec2};
 
 use crate::outline::{PartFill, parts, rescaled, stretch};
 use crate::subpath::subpaths;
@@ -27,35 +27,7 @@ pub fn lift(shape: &Shape, w: f32, h: f32) -> Network {
     // The handle into each vertex and out of it, for its kind.
     let mut handles: Vec<(Vec2, Vec2)> = Vec::new();
     for part in parts(&shape.geometry, w, h) {
-        let mut loops = Vec::new();
-        for sub in subpaths(&part.path) {
-            let first = net.vertices.len() as u32;
-            let mut lp = vec![first];
-            add_vertex(&mut net, &mut handles, sub.segs[0].start());
-            let last = sub.segs.len() - 1;
-            for (i, seg) in sub.segs.iter().enumerate() {
-                let a = *lp.last().unwrap_or(&first);
-                let b = if sub.closed && i == last {
-                    first
-                } else {
-                    add_vertex(&mut net, &mut handles, seg.end())
-                };
-                let (ta, tb) = tangents(seg);
-                net.segments.push(Segment {
-                    a,
-                    b,
-                    ta: to_f32(ta),
-                    tb: to_f32(tb),
-                    bare: !part.stroked,
-                });
-                handles[a as usize].1 = ta;
-                handles[b as usize].0 = tb;
-                if b != first {
-                    lp.push(b);
-                }
-            }
-            loops.push(lp);
-        }
+        let loops = push_loops(&mut net, &mut handles, &part.path, !part.stroked);
         let fills = match part.fill {
             PartFill::Shape => Some(None),
             PartFill::Own(layers) => Some(Some(layers)),
@@ -80,11 +52,83 @@ pub fn lift(shape: &Shape, w: f32, h: f32) -> Network {
             );
         }
     }
+    set_kinds(&mut net, handles);
+    net.rule = FillRule::NonZero;
+    net
+}
+
+/// One region filled even-odd from closed contours in a space of `size`: one loop per contour,
+/// every segment stroked, vertex kinds as `lift` gives them.
+pub fn region_network(contours: &[BezPath], size: [f32; 2]) -> Network {
+    let mut net = Network {
+        size,
+        ..Network::default()
+    };
+    let mut handles = Vec::new();
+    let mut loops = Vec::new();
+    for contour in contours {
+        loops.extend(push_loops(
+            &mut net,
+            &mut handles,
+            contour,
+            /* bare */ false,
+        ));
+    }
+    set_kinds(&mut net, handles);
+    if !loops.is_empty() {
+        net.regions.push(Region {
+            loops,
+            rule: FillRule::EvenOdd,
+            fills: None,
+        });
+    }
+    net
+}
+
+/// `path`'s subpaths added to `net`, one vertex per point and one segment per curve, each vertex's two handles recorded
+/// in `handles`: one loop of vertices per subpath.
+fn push_loops(
+    net: &mut Network,
+    handles: &mut Vec<(Vec2, Vec2)>,
+    path: &BezPath,
+    bare: bool,
+) -> Vec<Vec<u32>> {
+    let mut loops = Vec::new();
+    for sub in subpaths(path) {
+        let first = net.vertices.len() as u32;
+        let mut lp = vec![first];
+        add_vertex(net, handles, sub.segs[0].start());
+        let last = sub.segs.len() - 1;
+        for (i, seg) in sub.segs.iter().enumerate() {
+            let a = *lp.last().unwrap_or(&first);
+            let b = if sub.closed && i == last {
+                first
+            } else {
+                add_vertex(net, handles, seg.end())
+            };
+            let (ta, tb) = tangents(seg);
+            net.segments.push(Segment {
+                a,
+                b,
+                ta: to_f32(ta),
+                tb: to_f32(tb),
+                bare,
+            });
+            handles[a as usize].1 = ta;
+            handles[b as usize].0 = tb;
+            if b != first {
+                lp.push(b);
+            }
+        }
+        loops.push(lp);
+    }
+    loops
+}
+
+fn set_kinds(net: &mut Network, handles: Vec<(Vec2, Vec2)>) {
     for (v, (into, out)) in net.vertices.iter_mut().zip(handles) {
         v.kind = kind(into, out);
     }
-    net.rule = FillRule::NonZero;
-    net
 }
 
 fn add_vertex(net: &mut Network, handles: &mut Vec<(Vec2, Vec2)>, at: Point) -> u32 {

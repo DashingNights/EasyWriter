@@ -1,5 +1,6 @@
 use super::writer::{NS, Writer, pt, x};
 use super::{Columns, Cursor, Document, FBlock, Meta, SectionProps, SectionStart, Write, model};
+use ew_doc::props::FontScript;
 
 /// `style:columns` (ODF 1.3 §17.12) of equal columns with their gap and, when on, the line between.
 fn columns_xml(c: &Columns) -> String {
@@ -210,9 +211,9 @@ pub fn export(doc: &Document) -> Result<Vec<u8>, String> {
     let body_font = doc
         .styles
         .default_chr
-        .font
-        .clone()
-        .unwrap_or_else(|| ew_doc::styles::BODY_FONT.to_string());
+        .face(FontScript::Latin, doc.settings.theme_scope())
+        .unwrap_or(ew_doc::styles::BODY_FONT)
+        .to_string();
     let styles = styles_xml(&pages, &body_font);
     let meta = meta_xml(&flow.meta);
     let mut manifest = String::from(

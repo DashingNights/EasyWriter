@@ -5,12 +5,12 @@
 //! as Word keeps them in `w:mailMerge`, so a canvas draft saves and reopens them and undo takes their changes back
 //! (docs/plans/engine/stage2.md G7). The session keeps only Highlight Merge Fields, which is view state.
 
-use serde_json::{Value, json};
 use ew_doc::mail_merge::MailMerge;
 use ew_doc::para::InlineObject;
 use ew_doc::props::{Align, CharProps};
 use ew_doc::section::{SectionProps, SectionStart};
 use ew_doc::{Block, Blocks, Document, Paragraph, Part, PartKind, StoryRef, Table, para_block};
+use serde_json::{Value, json};
 
 use super::{delete_selection, sel_result};
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
@@ -20,6 +20,7 @@ mod labels;
 mod merge;
 mod recipients;
 
+pub use ew_doc::mail_merge::{FilterOp, FilterRule, SortKey, compare_cells, select_records};
 use filter::{filter_result, parse_rules, parse_sort, rules_json, sort_json};
 pub use labels::{ENVELOPE_SIZES, LABEL_PRODUCTS, LabelProduct};
 use labels::{envelopes, labels, start_layout, update_labels};
@@ -29,7 +30,6 @@ pub use merge::{merge_range, refresh};
 use merge::{mergefield_name, placeholder};
 use recipients::recipients;
 pub use recipients::{RECIPIENT_EXTENSIONS, is_spreadsheet_name, parse_csv};
-pub use ew_doc::mail_merge::{FilterOp, FilterRule, SortKey, compare_cells, select_records};
 
 /// The session's own mail merge state: what is not part of the document.
 #[derive(Clone, Debug, Default)]

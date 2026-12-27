@@ -1,8 +1,8 @@
 //! Marks to ew-scene items: the display list the compositor, `render_list` and `ew_pdf::export_lists` take.
 
-use kurbo::Size;
 use ew_doc::props::{Rgb, TextDirection};
 use ew_scene::{Cap, DisplayList, Draw, FillRule, Join, Layer, Paint, Pen, VectorPath};
+use kurbo::Size;
 
 use crate::layout::{Anchor, Ink, Layout, Mark, TextMark, Turn, layout, layout_with};
 use crate::text::{Inter, Numbers, shaped};
@@ -35,8 +35,8 @@ pub fn paint(layout: &Layout, theme: &ChartTheme) -> DisplayList {
     let items: Vec<Draw> = layout
         .marks
         .iter()
-        .map(|m| match m {
-            Mark::Shape { path, fill, edge } => Draw::Vector(Box::new(VectorPath {
+        .flat_map(|m| match m {
+            Mark::Shape { path, fill, edge } => vec![Draw::Vector(Box::new(VectorPath {
                 path: path.clone(),
                 rule: FillRule::NonZero,
                 fill: fill.map(|f| {
@@ -52,7 +52,7 @@ pub fn paint(layout: &Layout, theme: &ChartTheme) -> DisplayList {
                         ..Pen::solid(rgb, e.width as f32)
                     }
                 }),
-            })),
+            }))],
             Mark::Text(t) => text(t, layout, theme),
         })
         .collect();
@@ -76,8 +76,8 @@ fn ink(ink: Ink, layout: &Layout, theme: &ChartTheme) -> (Rgb, f32) {
     }
 }
 
-/// A text mark shaped in Inter: across from its anchor, or turned up in a frame at its anchor.
-fn text(t: &TextMark, layout: &Layout, theme: &ChartTheme) -> Draw {
+/// A text mark shaped in Inter: across from its anchor, or turned up in a frame at its anchor, with an item for each face it takes.
+fn text(t: &TextMark, layout: &Layout, theme: &ChartTheme) -> Vec<Draw> {
     let line = shaped(&t.text, t.font);
     let shift = match t.anchor {
         Anchor::Start => 0.0,
@@ -89,31 +89,30 @@ fn text(t: &TextMark, layout: &Layout, theme: &ChartTheme) -> Draw {
         Turn::Across => (t.x + shift, t.baseline),
         Turn::Up => (shift, 0.0),
     };
-    let glyphs = Draw::Glyphs {
-        face: line.face,
+    let runs = line.pieces.iter().map(|piece| Draw::Glyphs {
+        face: piece.face,
         size: t.font.size as f32,
-        glyphs: line
-            .glyphs
+        glyphs: line.glyphs[piece.glyphs(&line.pens)]
             .iter()
             .map(|&(gid, gx, gy)| (gid, x as f32 + gx, y as f32 + gy))
             .collect(),
         color,
         alpha,
-        synth_bold: line.synth_bold,
-        synth_italic: false,
-        text: t.text.clone(),
+        synth_bold: piece.synth_bold,
+        synth_italic: piece.synth_italic,
+        text: t.text[piece.bytes.clone()].to_owned(),
         link: None,
         ranges: Vec::new(),
         text_bg: None,
         x_scale: 1.0,
-    };
+    });
     match t.turn {
-        Turn::Across => glyphs,
-        Turn::Up => Draw::Turned {
+        Turn::Across => runs.collect(),
+        Turn::Up => vec![Draw::Turned {
             x: t.x as f32,
             y: t.baseline as f32,
             turn: TextDirection::Up,
-            items: vec![glyphs],
-        },
+            items: runs.collect(),
+        }],
     }
 }

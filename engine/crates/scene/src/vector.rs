@@ -11,6 +11,10 @@ use crate::{
     color, draw, path_len_bound, pixmap_for, safe_dashes, set_paint,
 };
 
+/// How the layer that holds a mask cuts the content's layer under it: it keeps the content where the mask is, at the
+/// mask's alpha.
+const CUT: peniko::BlendMode = peniko::BlendMode::new(peniko::Mix::Normal, peniko::Compose::DestIn);
+
 /// Largest side, in pixels, of a pattern cell's picture.
 const MAX_CELL_PX: f64 = 1024.0;
 
@@ -145,8 +149,7 @@ fn with_paint(ctx: &mut dyn Canvas, fr: &Frame, p: &Paint, f: impl FnOnce(&mut d
 /// A picture or pattern as the context's paint, its transform set from surface points (under the view). A picture
 /// that cannot be decoded, or an empty cell, paints nothing.
 pub(crate) fn set_picture_paint(ctx: &mut dyn Canvas, p: &Paint, fr: &Frame) {
-    let clear =
-        |ctx: &mut dyn Canvas| ctx.set_paint(color(ew_doc::props::Rgb::WHITE, 0.0).into());
+    let clear = |ctx: &mut dyn Canvas| ctx.set_paint(color(ew_doc::props::Rgb::WHITE, 0.0).into());
     let (pm, [x, y, w, h], extend) = match p {
         Paint::Image {
             media,
@@ -280,19 +283,65 @@ pub(crate) fn draw_clipped(ctx: &mut dyn Canvas, fr: &Frame, g: &Group, layer: b
         ctx.set_fill_rule(peniko::Fill::NonZero);
         local = local.intersect(clip.bounding_box());
     }
-    let composite = layer && layered(g);
-    if composite {
-        ctx.push_layer(None, Some(blend_mode(g.blend)), Some(g.opacity.min(1.0)));
-    }
-    for it in &g.items {
-        draw(ctx, fr.media, it, view, &local, fr.opts);
-    }
-    if composite {
-        ctx.pop_layer();
+    if let Some(mask) = &g.mask {
+        let (blend, opacity) = if layer {
+            (blend_mode(g.blend), Some(g.opacity.min(1.0)))
+        } else {
+            (blend_mode(Blend::Normal), None)
+        };
+        draw_cut(ctx, fr, g, mask, view, local, blend, opacity);
+    } else {
+        let composite = layer && layered(g);
+        if composite {
+            ctx.push_layer(None, Some(blend_mode(g.blend)), Some(g.opacity.min(1.0)));
+        }
+        for it in &g.items {
+            draw(ctx, fr.media, it, view, &local, fr.opts);
+        }
+        if composite {
+            ctx.pop_layer();
+        }
     }
     match (&g.clip, through) {
         (Some(_), true) => ctx.pop_clip_path(),
         (Some(_), false) => ctx.pop_layer(),
         (None, _) => {}
     }
+}
+
+/// Group `g`'s items cut by `mask`, as one layer clipped to [`crate::hit::cut_rect`] and composited with `blend` and
+/// `opacity`: the items, then the mask in a destination-in layer with no clip of its own. `view` maps the group's frame to
+/// pixels and `local` is the part of the raster in view, in that frame. Nothing is drawn when the cut covers nothing.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the group's frame, the view rect and the composite are three separate inputs of the cut"
+)]
+pub(crate) fn draw_cut(
+    ctx: &mut dyn Canvas,
+    fr: &Frame,
+    g: &Group,
+    mask: &Group,
+    view: Affine,
+    local: kurbo::Rect,
+    blend: peniko::BlendMode,
+    opacity: Option<f32>,
+) {
+    let Some(r) = crate::hit::cut_rect(g, mask, view, local) else {
+        return;
+    };
+    ctx.set_transform(view);
+    ctx.push_layer(Some(&r.to_path(0.1)), Some(blend), opacity);
+    for it in &g.items {
+        draw(ctx, fr.media, it, view, &local, fr.opts);
+    }
+    ctx.push_layer(None, Some(CUT), None);
+    let inside = Frame {
+        media: fr.media,
+        opts: fr.opts,
+        view,
+        visible: &local,
+    };
+    draw_group(ctx, &inside, mask);
+    ctx.pop_layer();
+    ctx.pop_layer();
 }

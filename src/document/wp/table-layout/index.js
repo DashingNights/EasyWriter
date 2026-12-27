@@ -8,7 +8,7 @@ import { TextSelection } from '@tiptap/pm/state';
 import { getState, subscribe } from '../../../app/store.js';
 import { UNITS, unitOf } from '../../../tooling/kit/units.mjs';
 import { saveWord, wordSettings } from '../../word/settings.mjs';
-import { CellOptions, ConvertTableToText, DeleteCells, InsertCells, optionsPatch, optionsValue, SortDialog, SortOptions, SplitCells, TableOptions, TableProperties } from './dialogs.jsx';
+import { CellOptions, ConvertTableToText, DeleteCells, InsertCells, optionsPatch, optionsValue, SortDialog, SortOptions, SplitCells, UntrackedChange, TableOptions, TableProperties } from './dialogs.jsx';
 import { deleteCells, gridOf, hasSpans, insertCells, sortRows, splitCell, tableToText } from './grid.mjs';
 import { cellPos, contentWidths, drawnHeight, drawnWidths, patchNodes, PX, replaceTable, rowPos, selectedCells, selectRect, tableOf, widthsNow, writeWidths } from './table.js';
 
@@ -447,7 +447,7 @@ export default {
   id: 'table-layout',
   commands: COMMANDS,
   dialogs: { tableProperties: TableProperties, tableOptions: TableOptions, cellOptions: CellOptions, insertCells: InsertCells, deleteCells: DeleteCells,
-    splitCells: SplitCells, sort: SortDialog, sortOptions: SortOptions, convertTableToText: ConvertTableToText },
+    splitCells: SplitCells, untrackedChange: UntrackedChange, sort: SortDialog, sortOptions: SortOptions, convertTableToText: ConvertTableToText },
   // Menus that open through their items, and the Row tab's check box (tables.rowBreak: tableRow.cantSplit).
   implements: ['tableLayout.table.select', 'tableLayout.rowsColumns.delete', 'tableLayout.cellSize.autoFit', 'tables.rowBreak'],
   setup,

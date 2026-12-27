@@ -1,5 +1,6 @@
 //! What a board composes with, on hand-made lists: a group's isolation, the shared group, the effects picture's size
-//! rule and budget, a shadow's spread and knock-out, the effects builder's order, and tiles past 16,000 px. Expected
+//! rule and budget, a shadow's spread and knock-out, the effects builder's order, tiles past 16,000 px, and a group's
+//! mask with its bounds, its edge and `silhouette`. Expected
 //! colours come from the source-over and multiply formulas, never from a run of this code; a pixel may be 1 off them a
 //! channel, as the painter rounds.
 
@@ -419,4 +420,386 @@ fn a_surface_past_16000_px_has_tiles_to_its_right_edge() {
         tile_frame(&list, past, &opts).is_none(),
         "no tile past the edge"
     );
+}
+
+fn masked(items: Vec<Draw>, mask: Group) -> Draw {
+    group(Group {
+        mask: Some(mask.into()),
+        ..Group::of(items)
+    })
+}
+
+/// A mask of two squares at the surface's two ends: the middle tile lies inside the mask's bounds and outside its ink,
+/// so it holds none of the content; the first tile shows the content inside the first square.
+#[test]
+fn a_tile_the_masks_ink_misses_holds_no_content() {
+    let mask = Group::of(vec![
+        fill(0.0, 0.0, 20.0, 100.0, Rgb::BLACK),
+        fill(1516.0, 0.0, 1536.0, 100.0, Rgb::BLACK),
+    ]);
+    let list = DisplayList::new(
+        1536.0,
+        100.0,
+        None,
+        vec![Layer::of(vec![masked(
+            vec![fill(0.0, 0.0, 1536.0, 100.0, BLUE)],
+            mask,
+        )])],
+    );
+    let opts = PaintOptions::default();
+    let tile = |col| Tile {
+        scale: 1.0,
+        col,
+        row: 0,
+    };
+    let mut buf = Vec::new();
+    let (w, _) = paint_tile(&list, &NoMedia, tile(0), &opts, &mut buf).expect("the first tile");
+    let i = (50 * w as usize + 10) * 4;
+    assert_eq!(&buf[i..i + 4], [0, 0, 255, 255], "the content in the mask");
+    if paint_tile(&list, &NoMedia, tile(1), &opts, &mut buf).is_some() {
+        assert!(
+            buf.chunks(4).all(|p| p[3] == 0),
+            "the middle tile holds no content"
+        );
+    }
+}
+
+/// An opaque mask whose right edge stands at x 10.5 keeps half of pixel 10 and nothing of pixel 11, where the cut's
+/// rectangle has its own edge.
+#[test]
+fn a_masks_half_pixel_edge_keeps_half_the_content_and_no_line_past_it() {
+    let img = paint(
+        100.0,
+        100.0,
+        vec![masked(
+            vec![fill(0.0, 0.0, 100.0, 100.0, BLUE)],
+            Group::of(vec![fill(2.0, 0.0, 10.5, 100.0, Rgb::BLACK)]),
+        )],
+    );
+    assert_px(&img, 5, 50, [0, 0, 255, 255], "inside the mask");
+    let edge = img.pixel(10, 50)[3];
+    assert!(edge.abs_diff(128) <= 1, "the edge pixel at half: {edge}");
+    assert_eq!(img.pixel(11, 50)[3], 0, "nothing past the edge");
+}
+
+/// A white luminance mask 3,000 pt wide at 12 px a point (800 % at 1.5 dpr) spans 71 tiles of 512 px: each shows the
+/// content inside the mask, and the effects pictures of each tile's raster stay within 64 MB.
+#[test]
+fn a_wide_luminance_mask_draws_in_every_tile_within_the_budget() {
+    let mask = Group {
+        effects: vec![Effect::Luma],
+        ..Group::of(vec![fill(0.0, 0.0, 3000.0, 40.0, Rgb::WHITE)])
+    };
+    let list = DisplayList::new(
+        3000.0,
+        40.0,
+        None,
+        vec![Layer::of(vec![masked(
+            vec![fill(0.0, 0.0, 3000.0, 40.0, BLUE)],
+            mask,
+        )])],
+    );
+    let opts = PaintOptions::default();
+    let mut buf = Vec::new();
+    let mut tiles = 0;
+    for col in 0.. {
+        let tile = Tile {
+            scale: 12.0,
+            col,
+            row: 0,
+        };
+        if tile_frame(&list, tile, &opts).is_none() {
+            break;
+        }
+        let (w, h) =
+            paint_tile(&list, &NoMedia, tile, &opts, &mut buf).expect("a tile the mask meets");
+        let i = ((h / 2 * w + w / 2) * 4) as usize;
+        let got = [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]];
+        assert!(near(got, [0, 0, 255, 255]), "tile {col}: {got:?}");
+        assert!(
+            effects::held() <= 64 << 20,
+            "tile {col} within the budget: {}",
+            effects::held()
+        );
+        tiles += 1;
+    }
+    assert_eq!(tiles, 71, "36,000 px in tiles of 512");
+}
+
+/// Whether every colour and paint `d` can hold is opaque black.
+fn opaque_black(d: &Draw) -> bool {
+    use ew_doc::wordart::TextFill;
+    let black = Paint::solid(Rgb::BLACK);
+    let paint = |p: &Option<Paint>| p.as_ref().is_none_or(|p| *p == black);
+    let stroke = |s: &Option<Rgb>| s.is_none_or(|c| c == Rgb::BLACK);
+    match d {
+        Draw::Glyphs { color, alpha, .. }
+        | Draw::Fill { color, alpha, .. }
+        | Draw::Line { color, alpha, .. }
+        | Draw::Ink { color, alpha, .. } => *color == Rgb::BLACK && *alpha == 1.0,
+        Draw::Image { .. } => false,
+        Draw::Shape {
+            fill, stroke: s, ..
+        }
+        | Draw::Path {
+            fill, stroke: s, ..
+        } => paint(fill) && stroke(s),
+        Draw::Vector(v) => paint(&v.fill) && v.pen.as_ref().is_none_or(|p| p.paint == black),
+        Draw::Mark { color, .. } => *color == Some(Rgb::BLACK),
+        Draw::MarkText { .. } => true,
+        Draw::Art {
+            fx, color, alpha, ..
+        } => {
+            let fill_black = match &fx.fill {
+                Some(TextFill::Solid {
+                    color,
+                    transparency,
+                }) => *color == ew_doc::Color::Rgb(Rgb::BLACK) && *transparency == 0.0,
+                Some(TextFill::Gradient { .. }) => false,
+                Some(TextFill::None) | None => true,
+            };
+            let outline_black = fx.outline.as_ref().is_none_or(|o| {
+                o.color.is_none_or(|c| c == Rgb::BLACK.into()) && o.transparency == 0.0
+            });
+            *color == Rgb::BLACK && *alpha == 1.0 && fill_black && outline_black
+        }
+        Draw::Figure { draws: items, .. }
+        | Draw::Turned { items, .. }
+        | Draw::Rotated { items, .. }
+        | Draw::Clip { items, .. } => items.iter().all(opaque_black),
+        Draw::Group(g) => g.items.iter().all(opaque_black),
+    }
+}
+
+/// One draw of each of the sixteen variants, each painted in red, a gradient or a pattern, most under full opacity:
+/// `silhouette` leaves no paint that is not opaque black, keeps each one's bounds, turns a picture into its box, and
+/// keeps a group's opacity and mask.
+#[test]
+fn silhouette_makes_every_paint_opaque_black_and_keeps_the_bounds() {
+    use ew_doc::graphic::PathSeg;
+    use ew_doc::props::TextDirection;
+    use ew_doc::wordart::{TextEffects, TextFill, TextOutline};
+    let r = ew_geom::Rect::new(10.0, 10.0, 40.0, 30.0);
+    let face = ew_fonts::word::resolve("Source Sans 3", false, false).face;
+    let gid = face.glyph_for('H');
+    let gradient = Paint::Linear {
+        p0: (0.0, 0.0),
+        p1: (10.0, 0.0),
+        stops: vec![(0.0, RED, 0.5), (1.0, BLUE, 1.0)],
+    };
+    let red_box = fill(10.0, 10.0, 20.0, 20.0, RED);
+    let mask: SharedGroup = Group::of(vec![red_box.clone()]).into();
+    let every = vec![
+        Draw::Glyphs {
+            face,
+            size: 10.0,
+            glyphs: vec![(gid, 10.0, 50.0)],
+            color: RED,
+            alpha: 0.5,
+            synth_bold: false,
+            synth_italic: false,
+            text: "H".into(),
+            link: None,
+            ranges: Vec::new(),
+            text_bg: None,
+            x_scale: 1.0,
+        },
+        Draw::Fill {
+            rect: r,
+            color: RED,
+            alpha: 0.5,
+            text_bg: true,
+        },
+        Draw::Line {
+            x0: 0.0,
+            y0: 0.0,
+            x1: 50.0,
+            y1: 0.0,
+            width: 2.0,
+            color: RED,
+            stroke: Stroke::Dashed,
+            alpha: 0.5,
+            text_bg: None,
+        },
+        Draw::Image {
+            rect: r,
+            media: "picture".into(),
+            crop: [0.0; 4],
+            alpha: 0.5,
+            alt: String::new(),
+            decorative: false,
+        },
+        Draw::Shape {
+            rect: r,
+            kind: ShapeKind::Ellipse,
+            fill: Some(gradient.clone()),
+            stroke: Some(RED),
+            stroke_width: 2.0,
+            dash: Vec::new(),
+            cap: Default::default(),
+            effects: Default::default(),
+            corner: None,
+            join: Join::Round,
+            miter: 4.0,
+            outline_reach: None,
+        },
+        Draw::Ink {
+            pts: vec![(0.0, 0.0), (20.0, 20.0)],
+            color: RED,
+            width: 3.0,
+            alpha: 0.5,
+        },
+        Draw::Path {
+            segs: vec![
+                PathSeg::Move(0.0, 0.0),
+                PathSeg::Line(20.0, 0.0),
+                PathSeg::Line(20.0, 20.0),
+                PathSeg::Close,
+            ],
+            fill: Some(Paint::Pattern {
+                cell: [0.0, 0.0, 4.0, 4.0],
+                items: vec![red_box.clone()],
+            }),
+            stroke: Some(RED),
+            stroke_width: 1.0,
+            dash: Vec::new(),
+            cap: Default::default(),
+        },
+        Draw::Figure {
+            alt: "a figure".into(),
+            kind: None,
+            draws: vec![red_box.clone()],
+        },
+        Draw::Mark {
+            x: 10.0,
+            baseline: 20.0,
+            size: 10.0,
+            ch: '\u{b6}',
+            color: Some(RED),
+        },
+        Draw::Turned {
+            x: 10.0,
+            y: 10.0,
+            turn: TextDirection::Down,
+            items: vec![red_box.clone()],
+        },
+        Draw::Rotated {
+            cx: 20.0,
+            cy: 20.0,
+            spin: ew_geom::Spin::new(30.0, false, false),
+            items: vec![red_box.clone()],
+        },
+        Draw::Clip {
+            rect: r,
+            items: vec![red_box.clone()],
+            path: Vec::new(),
+        },
+        Draw::Art {
+            path: rect_path(10.0, 10.0, 40.0, 30.0),
+            fx: Box::new(TextEffects {
+                fill: Some(TextFill::Gradient {
+                    stops: Vec::new(),
+                    angle: 0.0,
+                }),
+                outline: Some(TextOutline {
+                    color: Some(RED.into()),
+                    width: 1.0,
+                    transparency: 50.0,
+                }),
+                ..Default::default()
+            }),
+            color: RED,
+            alpha: 0.5,
+            text_bg: None,
+        },
+        Draw::MarkText {
+            x: 10.0,
+            baseline: 20.0,
+            size: 10.0,
+            text: "Section Break".into(),
+        },
+        Draw::Vector(Box::new(VectorPath {
+            path: rect_path(10.0, 10.0, 40.0, 30.0),
+            rule: FillRule::EvenOdd,
+            fill: Some(Paint::Solid(RED, 0.5)),
+            pen: Some(Pen {
+                paint: gradient,
+                ..Pen::solid(RED, 2.0)
+            }),
+        })),
+        group(Group {
+            opacity: 0.5,
+            mask: Some(mask.clone()),
+            ..Group::of(vec![red_box])
+        }),
+    ];
+    assert_eq!(every.len(), 16, "one draw of each variant");
+    for d in &every {
+        let out = silhouette(std::slice::from_ref(d));
+        let [s] = out.as_slice() else {
+            panic!("one draw out for one in: {out:?}");
+        };
+        assert!(opaque_black(s), "opaque black: {s:?}");
+        assert_eq!(bounds(d), bounds(s), "the bounds of {d:?}");
+    }
+    let picture = silhouette(&every[3..4]);
+    assert!(
+        matches!(picture.as_slice(), [Draw::Fill { rect, .. }] if *rect == r),
+        "a picture becomes its box: {picture:?}"
+    );
+    let Some(Draw::Group(g)) = silhouette(&every[15..16]).pop() else {
+        panic!("a group stays a group");
+    };
+    assert_eq!(g.opacity, 0.5, "the group's opacity stays");
+    assert_eq!(g.mask, Some(mask), "the group's mask stays");
+}
+
+/// A masked group's bounds are its items' cut to its mask's, through its transform; a mask that misses the items, or
+/// one with no bounds, leaves the group with none.
+#[test]
+fn a_masked_groups_bounds_are_cut_to_its_mask() {
+    let content = || vec![fill(0.0, 0.0, 100.0, 100.0, BLUE)];
+    let within = group(Group {
+        transform: Affine::translate((5.0, 5.0)),
+        mask: Some(Group::of(vec![fill(20.0, 30.0, 40.0, 50.0, Rgb::BLACK)]).into()),
+        ..Group::of(content())
+    });
+    assert_eq!(
+        bounds(&within),
+        Some(kurbo::Rect::new(25.0, 35.0, 45.0, 55.0)),
+        "the mask's box, moved with the group"
+    );
+    let missing = masked(
+        content(),
+        Group::of(vec![fill(150.0, 150.0, 160.0, 160.0, Rgb::BLACK)]),
+    );
+    assert_eq!(bounds(&missing), None, "a mask that misses the items");
+    let empty = masked(content(), Group::of(vec![]));
+    assert_eq!(bounds(&empty), None, "a mask with no bounds");
+}
+
+/// A list that holds an alpha, an outline or a luminance mask is painted on the GPU.
+#[test]
+fn every_kind_of_masked_group_is_gpu_safe() {
+    let shape = vec![fill(20.0, 20.0, 60.0, 60.0, RED)];
+    let kinds = [
+        Group::of(shape.clone()),
+        Group::of(silhouette(&shape)),
+        Group {
+            effects: vec![Effect::Luma],
+            ..Group::of(shape.clone())
+        },
+    ];
+    for mask in kinds {
+        let list = DisplayList::new(
+            100.0,
+            100.0,
+            None,
+            vec![Layer::of(vec![masked(
+                vec![fill(0.0, 0.0, 100.0, 100.0, BLUE)],
+                mask,
+            )])],
+        );
+        assert!(list.gpu_safe(), "gpu safe: {list:?}");
+    }
 }

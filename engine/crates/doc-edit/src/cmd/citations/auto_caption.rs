@@ -3,9 +3,9 @@
 //! the insert has run and while its undo step is open, so the caption is one undo step with the insert
 //! and no insert command carries it.
 
-use serde_json::{Value, json};
 use ew_doc::para::OBJ;
 use ew_doc::{Pos, StoryRef};
+use serde_json::{Value, json};
 
 use crate::{CmdError, CmdResult, Selection, Session, p};
 

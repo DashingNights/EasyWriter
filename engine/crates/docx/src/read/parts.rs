@@ -1,8 +1,9 @@
 use super::{
     Arc, Blocks, ContentTypes, DocxError, El, MAX_FONT_NAME, MAX_HF_DEPTH, MAX_PARTS,
-    MAX_TABLE_FONTS, MAX_VBA_RELATED, PartKind, Reader, Rels, Revision, RevisionKind, Rgb,
-    StoryCtx, VBA_PROJECT_PART, VBA_RELATED, props,
+    MAX_TABLE_FONTS, MAX_VBA_RELATED, PartKind, Reader, Rels, Revision, RevisionKind, StoryCtx,
+    VBA_PROJECT_PART, VBA_RELATED, props,
 };
+use ew_doc::props::ColorMap;
 
 impl Reader<'_> {
     /// Keep the parts the VBA project at `project` relates to, with their relationship types and
@@ -220,30 +221,28 @@ impl Reader<'_> {
 
     pub(super) fn read_theme(&mut self, path: &str) {
         let Ok(Some(t)) = self.xml(path) else { return };
-        let theme = crate::drawingml::theme_of(&t);
-        if let Some(n) = theme.name {
-            self.doc.settings.theme_name = n;
+        if self.pkg.rels(path).list.is_empty()
+            && let Some(b) = self.pkg.get_shared(path)
+        {
+            // A Word XML Document (Flat OPC) holds its parts without an XML declaration, so the kept part gets the one a
+            // .docx part opens with and is the same from either file.
+            let kept = if b.first() == Some(&b'<') && !b.starts_with(b"<?xml") {
+                Arc::new([crate::xml::W::new().into_bytes().as_slice(), b.as_slice()].concat())
+            } else {
+                Arc::clone(b)
+            };
+            self.doc
+                .passthrough
+                .insert(crate::package::THEME_ORIG.into(), kept);
         }
+        let theme = crate::drawingml::theme_of(&t);
+        theme.apply_to(&mut self.doc.settings);
         let Some(el) = theme.elements else { return };
-        if let Some(slots) = el.colors {
-            let mut colors = self.doc.settings.theme_colors.clone();
-            colors.resize(12, Rgb::BLACK);
-            for (slot, c) in colors.iter_mut().zip(slots) {
-                if let Some(c) = c {
-                    *slot = c;
-                }
-            }
-            self.pc.theme_colors = colors.clone();
-            self.doc.settings.theme_colors = colors;
+        if el.colors.is_some() {
+            self.pc.theme_colors = self.doc.settings.theme_colors.clone();
         }
         self.theme_fills = el.fills;
         if let Some(fs) = el.fonts {
-            if let Some(f) = fs.major.latin {
-                self.doc.settings.major_font = f;
-            }
-            if let Some(f) = fs.minor.latin {
-                self.doc.settings.minor_font = f;
-            }
             self.pc.major_cs = fs.major.cs;
             self.pc.minor_cs = fs.minor.cs;
             self.pc.major_ea = fs.major.ea;
@@ -275,40 +274,28 @@ impl Reader<'_> {
         let Some(m) = root.child("w:clrSchemeMapping") else {
             return;
         };
-        let names = [
-            "dark1",
-            "light1",
-            "dark2",
-            "light2",
-            "accent1",
-            "accent2",
-            "accent3",
-            "accent4",
-            "accent5",
-            "accent6",
-            "hyperlink",
-            "followedHyperlink",
-        ];
-        let attrs = [
-            "w:t1",
-            "w:bg1",
-            "w:t2",
-            "w:bg2",
-            "w:accent1",
-            "w:accent2",
-            "w:accent3",
-            "w:accent4",
-            "w:accent5",
-            "w:accent6",
-            "w:hyperlink",
-            "w:followedHyperlink",
-        ];
-        let mut map = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
-        for (slot, a) in map.iter_mut().zip(attrs) {
-            if let Some(i) = m.attr(a).and_then(|v| names.iter().position(|n| *n == v)) {
-                *slot = i;
-            }
-        }
-        self.pc.color_map = Some(map);
+        // A name after the theme's own twelve is no colour of the theme, and `ColorMap::of` would refuse the whole map.
+        let slots = props::MAPPING_ATTRS.map(|(attr, slot)| {
+            m.attr(attr)
+                .and_then(|v| {
+                    props::WORD_COLORS
+                        .iter()
+                        .take(12)
+                        .position(|(n, _)| *n == v)
+                })
+                .unwrap_or_else(|| slot.index(&ColorMap::DEFAULT))
+        });
+        self.pc.color_map = ColorMap::of(slots).unwrap_or_default();
+    }
+
+    /// Gives the settings the colour map and the theme fonts' East Asian and complex script faces that this file's references
+    /// draw with. The theme and [`read_color_mapping`](Self::read_color_mapping) are read before it.
+    pub(super) fn settle_theme(&mut self) {
+        let (pc, s) = (&self.pc, &mut self.doc.settings);
+        s.color_map = pc.color_map;
+        s.major_ea = pc.ea_theme_font("majorEastAsia").unwrap_or_default();
+        s.minor_ea = pc.ea_theme_font("minorEastAsia").unwrap_or_default();
+        s.major_cs = pc.bidi_theme_font(true);
+        s.minor_cs = pc.bidi_theme_font(false);
     }
 }

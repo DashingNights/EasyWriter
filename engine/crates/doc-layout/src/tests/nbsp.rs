@@ -61,9 +61,7 @@ fn line_width(text: &str) -> f32 {
         ..Default::default()
     };
     let mut d = Document::new();
-    d.body = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
-        text, chr,
-    ))];
+    d.body = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(text, chr))];
     let mut c = LayoutCache::new();
     let l = layout(&d, &mut c, &LayoutOptions::default());
     for p in &l.pages {

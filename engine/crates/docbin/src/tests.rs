@@ -1,6 +1,7 @@
 //! Synthetic `.doc` fixtures, written for these tests from the [MS-DOC] specification.
 //! Files produced by Word are never committed; every fixture here is built in code.
 
+use ew_doc::props::{FontScript, ThemeScope};
 use std::io::Write;
 
 use proptest::prelude::*;
@@ -830,7 +831,7 @@ fn font_and_size_from_style_and_direct() {
     assert!(
         p.runs
             .first()
-            .is_some_and(|r| r.props.font.as_deref() == Some("Arial")),
+            .is_some_and(|r| r.props.face(FontScript::Latin, ThemeScope::OFFICE) == Some("Arial")),
         "run font: {:?}",
         p.runs
     );
@@ -2589,16 +2590,13 @@ fn alternate_font_name_keeps_later_entries() {
             },
         ))
         .expect("opens");
-        let fonts: Vec<Option<String>> = para0(&doc)
+        let para = para0(&doc);
+        let fonts: Vec<Option<&str>> = para
             .runs
             .iter()
-            .map(|r| r.props.font.clone())
+            .map(|r| r.props.face(FontScript::Latin, ThemeScope::OFFICE))
             .collect();
-        assert_eq!(
-            fonts,
-            [Some("Arial".to_string()), Some("Courier New".to_string())],
-            "alt {alt:?}"
-        );
+        assert_eq!(fonts, [Some("Arial"), Some("Courier New")], "alt {alt:?}");
     }
 }
 
@@ -3253,7 +3251,8 @@ fn symbol_runs_read_the_character_and_font_from_sprm_c_symbol() {
         .expect("paragraph");
     assert_eq!(p.text, "\u{F071}", "the symbol, not the placeholder");
     assert_eq!(
-        p.props_of_char(0).font.as_deref(),
+        p.props_of_char(0)
+            .face(FontScript::Latin, ThemeScope::OFFICE),
         Some("Wingdings"),
         "its font from the font table"
     );

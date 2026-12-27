@@ -9,7 +9,7 @@ import { parseMermaid, toMermaid } from '../flow/mermaid.mjs';
 import { defaultMeasure, moveItem } from '../flow/model.mjs';
 import { resolveConnectors } from '../flow/route.mjs';
 import { flowPreset, rotBox, rotOf } from '../flow/shapes.mjs';
-import { boardBeforeCaret, columnWidth, diagramPaste, exportDensity, groupBox, rasterizeWhiteboard, setConnTool, setShapeTool } from '../whiteboard.js';
+import { boardBeforeCaret, columnWidth, diagramPaste, exportDensity, groupBox, rasterizeWhiteboard } from '../whiteboard.js';
 import { engineHost } from '../engine/client.js';
 import { adopt, isCanvas, modelBytes, unreadable } from '../engine/model/form.mjs';
 import { boardPicture } from '../export.js';
@@ -273,8 +273,13 @@ export function openCanvasSession() {
   return engineHost().ids().includes(s.draft.id) ? engineHost().watch(s.draft.id) : false;
 }
 
-/** Canvas draft session `session`'s boxes → {boxes: [{id, kind, data (JSON text), w, h}], column: the caret's text width in pt}. */
-export const boxList = async (session) => (await session.query('box.list', {}))?.value ?? { boxes: [], column: 468 };
+/** Canvas draft session `session`'s boxes → {boxes: [{id, kind, data (JSON text), w, h}], column: the caret's text width in pt}.
+ * The engine's list leaves a plan chart's data out, so it comes from the box. */
+export async function boxList(session) {
+  const list = (await session.query('box.list', {}))?.value ?? { boxes: [], column: 468 };
+  for (const b of list.boxes) b.data ??= (await session.query('box.get', { id: b.id }))?.value?.data;
+  return list;
+}
 
 const dataOf = (data) => {
   try {
@@ -400,14 +405,6 @@ export const canRedoFlow = (id) => !!stacks.get(id)?.future.length;
 
 // --- workspace and insertion ---
 
-/** The flowchart preset (§6d, roadmap B2): the shared shape tool on Box in the page theme's card fill and ink line and label
- * colours (label 16 px), and connectors in ink. Session-wide like picking a shape kind; it stays until changed. */
-function applyFlowPreset() {
-  const p = flowPreset(document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
-  setShapeTool(p);
-  setConnTool({ color: p.color });
-}
-
 /** Shows the flowchart library: the flowchart `flowId` in its editor, else the list. A missing flowchart opens nothing
  * (at startup the editor stays). `opts` as for openWorkspace. */
 export async function openFlows(flowId = null, opts) {
@@ -415,9 +412,7 @@ export async function openFlows(flowId = null, opts) {
     if (!opts?.startup) toast.error('That flowchart is missing from the library.');
     return false;
   }
-  const shown = await openWorkspace({ type: 'flows', flowId }, opts);
-  if (shown && flowId) applyFlowPreset(); // the library editor, in the page theme the workspace has set (applyPageTheme)
-  return shown;
+  return openWorkspace({ type: 'flows', flowId }, opts);
 }
 
 /** Insert flowchart (toolbar, quick tools, Ctrl+Alt+F, palette; from the library with its `flowId`, then only the mode is
@@ -453,13 +448,11 @@ export async function insertFlowchart({ flowId = null, mode = 'synced' }) {
     } finally {
       session.release();
     }
-    applyFlowPreset();
     return;
   }
   // Shown across the text column as every new canvas is (canvas.js insertCanvas), the flowchart's own layout scaled to fit.
   afterNodeSel(ed.chain()).insertCanvas({ ...board, dw: columnWidth(ed.view), flow, source: r?.source ?? null }).run();
   openCanvasEditor(ed, boardBeforeCaret(ed.state)); // insertBoard put the caret in the block after it
-  applyFlowPreset();
   if (!flowId) canvasEditor.get()?.board.setMode('shape');
 }
 

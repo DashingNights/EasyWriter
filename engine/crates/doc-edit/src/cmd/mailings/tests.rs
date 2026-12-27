@@ -1666,6 +1666,9 @@ fn highlight_merge_fields_shades_them() {
     s.run("text.insert", &json!({"text": "Dear "})).unwrap();
     s.run("mailings.insertField", &json!({"field": "Name"}))
         .unwrap();
+    // The caret after the field touches it, which field shading When selected shades.
+    s.run("file.options", &json!({"fieldShading": "never"}))
+        .unwrap();
     let shaded = |s: &mut Session| {
         let l = s.layout();
         let list = ew_doc_layout::display::page_list(

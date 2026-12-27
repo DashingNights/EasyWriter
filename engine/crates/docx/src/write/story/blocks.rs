@@ -163,7 +163,9 @@ impl Writer<'_> {
                 .fmt_change
                 .as_ref()
                 .map(|c| self.change_attrs(c.rev));
-            trpr(w, &r.props, chg.as_ref(), own);
+            let ins = r.props.ins.map(|k| self.change_attrs(k));
+            let del = r.props.del.map(|k| self.change_attrs(k));
+            trpr(w, &r.props, chg.as_ref(), ins.as_ref(), del.as_ref(), own);
             let mut open_cells = 0u32;
             for c in &r.cells {
                 for ctl in &c.controls.open {
@@ -171,12 +173,7 @@ impl Writer<'_> {
                     open_cells += 1;
                 }
                 w.open("w:tc", &[]);
-                let chg = c
-                    .props
-                    .fmt_change
-                    .as_ref()
-                    .map(|c| self.change_attrs(c.rev));
-                tcpr(w, &c.props, chg.as_ref());
+                tcpr(w, &c.props, |k| self.change_attrs(k));
                 self.blocks(w, &c.blocks, rels, false, depth + 1);
                 w.close("w:tc");
                 let n = c.controls.close.min(open_cells);

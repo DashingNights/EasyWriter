@@ -9,12 +9,13 @@ use std::fmt::Debug;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use serde_json::Value;
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{
     Atom, CUT_VERSION, Coupled, CutForm, CutRef, FileRef, Key, KeyValue, Kind, Moment, OrgRef,
-    PartRef, SlotKey, Snap, SourceRef, State, View, names, slot_key, slots,
+    PartRef, PlanLook, PlanShow, RESERVED, SlotKey, Snap, SourceRef, State, TicketField,
+    TicketLook, View, fit, fit_frame, grows, names, slot_key, slots,
 };
 use crate::BlobRef;
 
@@ -24,6 +25,10 @@ const BODY: &str = "378bfce5cda2599a6cda399f1cacef861e4e575ec794744dcf0e55e9c478
 const PICTURE: &str = "2cea274d0bedc39ec4ab6ba9e59ec889e3ed6fb56a1cf088a64d9b383378dc97";
 /// The first 32 hex digits of the SHA-256 of the fixture's 99 key bytes, from Python's hashlib.
 const SLOT: &str = "6c5c426ae2617cc02de8df15d7d643a9";
+/// The first 32 hex digits of the SHA-256 of the plan fixture's 203 key bytes, from Python's hashlib:
+/// `{"file":"00000000-0000-0000-0000-0000000000f2","part":{"kind":"planView","key":{}},"view":{"show":"timeline","rows":60,
+/// "columns":null,"labels":null,"priority":null,"hideDone":null,"doneWithinDays":null}}` with no line break.
+const PLAN_SLOT: &str = "a90e9b342e4630e2641036acb7c3b587";
 const ZEROS: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
 const LINKED: &str = r#"{"is":"linked","source":{"org":"00000000-0000-0000-0000-0000000000a1","file":"00000000-0000-0000-0000-0000000000f1","part":{"kind":"chart","key":{"chart":2,"sheet":3}}}}"#;
@@ -33,6 +38,8 @@ const SNAP: &str = r#"{"of":"6c5c426ae2617cc02de8df15d7d643a9","cut":{"v":1,"kin
 const VIEW_DEFAULT: &str = "{}";
 const VIEW_LIVE: &str = r#"{"live":true}"#;
 const COUPLED: &str = r#"{"view":{"live":true},"state":{"is":"linked","source":{"org":"00000000-0000-0000-0000-0000000000a1","file":"00000000-0000-0000-0000-0000000000f1","part":{"kind":"chart","key":{"chart":2,"sheet":3}}}}}"#;
+const PLAN_COUPLED: &str = r#"{"view":{"plan":{"show":"timeline","width":624,"rows":28}},"state":{"is":"linked","source":{"org":"00000000-0000-0000-0000-0000000000a1","file":"00000000-0000-0000-0000-0000000000f2","part":{"kind":"planView","key":{}}}}}"#;
+const TICKET_COUPLED: &str = r#"{"view":{"ticket":{"width":468,"hide":["status","priority"]}},"state":{"is":"linked","source":{"org":"00000000-0000-0000-0000-0000000000a1","file":"00000000-0000-0000-0000-0000000000f3","part":{"kind":"ticket","key":{"ticket":"00000000-0000-0000-0000-000000000007"}}}}}"#;
 /// The Paused state as a board form writes it: a `Value`'s members are in name order.
 const PAUSED_BY_NAME: &str = r#"{"at":1795910460000,"cut":{"blobs":["2cea274d0bedc39ec4ab6ba9e59ec889e3ed6fb56a1cf088a64d9b383378dc97"],"body":"378bfce5cda2599a6cda399f1cacef861e4e575ec794744dcf0e55e9c4780633","format":"sheet","kind":"chart","seq":41,"taken":1795910400000,"v":1},"is":"paused","source":{"file":"00000000-0000-0000-0000-0000000000f1","org":"00000000-0000-0000-0000-0000000000a1","part":{"key":{"chart":2,"sheet":3},"kind":"chart"}}}"#;
 
@@ -93,7 +100,27 @@ fn snap() -> Snap {
 }
 
 fn live() -> View {
-    View { live: true }
+    View {
+        live: true,
+        plan: None,
+        ticket: None,
+    }
+}
+
+/// A plan's timeline as a part: the plan view of plan file 0xf2.
+fn plan_source() -> SourceRef {
+    SourceRef {
+        org: OrgRef(Uuid::from_u128(0xa1)),
+        file: FileRef(Uuid::from_u128(0xf2)),
+        part: PartRef {
+            kind: Kind::PlanView,
+            key: Key::default(),
+        },
+    }
+}
+
+fn plan_view(value: Value) -> View {
+    View::read(Some(&value)).expect("a plan view reads")
 }
 
 fn parsed(line: &str) -> Value {
@@ -248,6 +275,303 @@ fn a_paused_cut_of_another_kind_than_its_source_is_refused() {
     assert!(
         !reads_coupled(&coupled),
         "a Coupled that holds it is refused"
+    );
+}
+
+#[test]
+fn board_items_are_a_kind_of_their_own_stored_as_items() {
+    assert_eq!(Kind::parse("items"), Some(Kind::Items));
+    assert_eq!(
+        serde_json::to_value(Kind::Items).ok(),
+        Some(json!("items")),
+        "stored as its name"
+    );
+    assert!(
+        !RESERVED.contains(&"items"),
+        "no longer a name that waits for its package"
+    );
+}
+
+#[test]
+fn a_plan_view_is_a_kind_of_its_own_stored_as_plan_view() {
+    assert_eq!(Kind::parse("planView"), Some(Kind::PlanView));
+    assert_eq!(
+        serde_json::to_value(Kind::PlanView).ok(),
+        Some(json!("planView")),
+        "stored as its name"
+    );
+    assert_eq!(RESERVED.len(), 6);
+    assert!(
+        !RESERVED.contains(&"planView"),
+        "no longer a name that waits for its package"
+    );
+}
+
+#[test]
+fn slides_are_a_kind_of_their_own_stored_as_slides() {
+    assert_eq!(
+        Kind::parse("slides"),
+        Some(Kind::Slides),
+        "read as its own kind"
+    );
+    assert_eq!(
+        serde_json::to_value(Kind::Slides).ok(),
+        Some(json!("slides")),
+        "stored as its name"
+    );
+    assert_eq!(RESERVED.len(), 6, "six names wait for their packages");
+    assert!(
+        !RESERVED.contains(&"slides"),
+        "no longer a name that waits for its package"
+    );
+}
+
+#[test]
+fn a_ticket_is_a_kind_of_its_own_stored_as_ticket() {
+    assert_eq!(
+        Kind::parse("ticket"),
+        Some(Kind::Ticket),
+        "read as its own kind"
+    );
+    assert_eq!(
+        serde_json::to_value(Kind::Ticket).ok(),
+        Some(json!("ticket")),
+        "stored as its name"
+    );
+    assert_eq!(RESERVED.len(), 6, "six names wait for their packages");
+    assert!(
+        RESERVED.contains(&"tickets") && !RESERVED.contains(&"ticket"),
+        "a ticket list still waits, a single ticket no longer does"
+    );
+}
+
+#[test]
+fn a_record_whose_view_shows_a_ticket_writes_its_pinned_line_and_reads_back() {
+    let key = Key::new([(
+        "ticket".into(),
+        KeyValue::One(Atom::S("00000000-0000-0000-0000-000000000007".into())),
+    )])
+    .expect("a ticket's key has no reserved member");
+    let mut view = View::default();
+    view.ticket = Some(TicketLook {
+        width: 468,
+        hide: BTreeSet::from([TicketField::Status, TicketField::Priority]),
+    });
+    let record = Coupled {
+        view,
+        state: State::Linked {
+            source: SourceRef {
+                org: OrgRef(Uuid::from_u128(0xa1)),
+                file: FileRef(Uuid::from_u128(0xf3)),
+                part: PartRef {
+                    kind: Kind::Ticket,
+                    key,
+                },
+            },
+        },
+    };
+    pinned("a ticket's record", &record, TICKET_COUPLED);
+    assert_eq!(
+        serde_json::to_string(&View::default()).ok().as_deref(),
+        Some(VIEW_DEFAULT),
+        "a view with no ticket writes no ticket member"
+    );
+    assert!(
+        !reads_view(&json!({"ticket": {"width": 468, "note": 1}})),
+        "a ticket look refuses a member it does not know"
+    );
+    let shown = |look: &TicketLook| {
+        TicketField::ALL
+            .into_iter()
+            .filter(|f| look.shows(*f))
+            .count()
+    };
+    let default = View::default().ticket_look();
+    assert_eq!(default.width, 624, "the Letter text column");
+    assert_eq!(shown(&default), 7, "the default look shows every field");
+    let all_hidden = TicketLook {
+        width: 624,
+        hide: BTreeSet::from(TicketField::ALL),
+    };
+    assert_eq!(
+        shown(&all_hidden),
+        7,
+        "a ticket part shows at least one field"
+    );
+    let description = TicketLook {
+        width: 624,
+        hide: TicketField::ALL
+            .into_iter()
+            .filter(|f| *f != TicketField::Description)
+            .collect(),
+    };
+    assert!(
+        description.only_description() && !default.only_description(),
+        "only the look that hides every other field is the description alone"
+    );
+}
+
+#[test]
+fn a_record_whose_view_shows_a_plan_writes_its_pinned_line_and_reads_back() {
+    let mut view = View::default();
+    view.plan = Some(PlanLook {
+        show: PlanShow::Timeline,
+        width: 624,
+        rows: Some(28),
+        options: serde_json::Map::new(),
+    });
+    let record = Coupled {
+        view,
+        state: State::Linked {
+            source: plan_source(),
+        },
+    };
+    pinned("a plan chart's record", &record, PLAN_COUPLED);
+    assert_eq!(
+        serde_json::to_string(&View::default()).ok().as_deref(),
+        Some(VIEW_DEFAULT),
+        "a view with no plan writes no plan member"
+    );
+}
+
+#[test]
+fn a_view_with_no_plan_member_is_the_timeline_at_624_px_with_60_rows() {
+    let look = View::default().plan_look();
+    assert_eq!(
+        look,
+        PlanLook {
+            show: PlanShow::Timeline,
+            width: 624,
+            rows: None,
+            options: serde_json::Map::new(),
+        }
+    );
+    assert_eq!((look.width_read(), look.rows_read()), (624, 60));
+    let read = |width: u32, rows: Option<u32>| {
+        let look = PlanLook {
+            width,
+            rows,
+            ..PlanLook::default()
+        };
+        (look.width_read(), look.rows_read())
+    };
+    assert_eq!(
+        read(100, Some(0)),
+        (200, 1),
+        "read as no less than the floors"
+    );
+    assert_eq!(
+        read(9000, Some(99)),
+        (4000, 60),
+        "read as no more than the ceilings"
+    );
+}
+
+#[test]
+fn a_plan_views_slot_key_hashes_what_its_cut_reads_of_the_view() {
+    assert_eq!(
+        slot_key(&source(), &live()),
+        SlotKey(SLOT.into()),
+        "a chart's key reads nothing of its view"
+    );
+    let default = slot_key(&plan_source(), &View::default());
+    assert_eq!(default, SlotKey(PLAN_SLOT.into()), "the pinned plan key");
+    let key = |view: Value| slot_key(&plan_source(), &plan_view(view));
+    assert_eq!(
+        key(json!({"plan": {"show": "timeline", "width": 624, "rows": 60}})),
+        default,
+        "the options name no key, so the view is the default one"
+    );
+    assert_ne!(
+        key(
+            json!({"plan": {"show": "timeline", "width": 624, "rows": 60, "options": {"hideDone": false}}})
+        ),
+        default,
+        "a key that is present is not read as missing"
+    );
+    assert_ne!(
+        key(json!({"plan": {"show": "timeline", "width": 624, "rows": 28}})),
+        default,
+        "another row cap"
+    );
+    assert_eq!(
+        key(json!({"plan": {"show": "timeline", "width": 900, "rows": 60}})),
+        default,
+        "the width changes no cut"
+    );
+    assert_eq!(
+        key(json!({"plan": {"show": "timeline", "width": 624, "options": {"zoom": "week"}}})),
+        default,
+        "an option the cut does not read"
+    );
+    assert_eq!(
+        key(
+            json!({"plan": {"show": "timeline", "width": 624, "options": {"labels": ["a"], "hideDone": true}}})
+        ),
+        key(
+            json!({"plan": {"show": "timeline", "width": 624, "options": {"hideDone": true, "labels": ["a"]}}})
+        ),
+        "the options' order does not matter"
+    );
+}
+
+#[test]
+fn a_plan_look_shown_as_board_reads_and_writes_board() {
+    let board = json!({"plan": {"show": "board", "width": 624}});
+    let view = View::read(Some(&board)).expect("a board view reads");
+    assert_eq!(view.plan_look().show, PlanShow::Board, "shown as board");
+    assert_eq!(view.to_value(), board, "written back as board");
+    assert_eq!(
+        View::read(Some(&json!({"plan": {"show": "list", "width": 624}})))
+            .map(|v| v.plan_look().show),
+        Some(PlanShow::List),
+        "a list look reads as the list"
+    );
+    assert_ne!(
+        slot_key(&plan_source(), &view),
+        slot_key(
+            &plan_source(),
+            &plan_view(json!({"plan": {"show": "timeline", "width": 624}}))
+        ),
+        "a board's cut is not the timeline's"
+    );
+}
+
+#[test]
+fn a_plan_look_shown_as_list_reads_and_writes_list() {
+    let shown =
+        json!({"plan": {"show": "list", "width": 624, "options": {"listColumns": ["status"]}}});
+    let view = View::read(Some(&shown)).expect("a list view reads");
+    let look = view.plan_look();
+    assert_eq!(look.show, PlanShow::List, "shown as list");
+    assert_eq!(
+        look.options.get("listColumns"),
+        Some(&json!(["status"])),
+        "its columns kept"
+    );
+    assert_eq!(view.to_value(), shown, "written back with its columns");
+}
+
+// A board's width decides how many lanes it shows, (width + 9.75) / (156 + 9.75) floored, and so which tickets its cut holds: 624
+// and 600 px hold three lanes and share a slot key, 400 px holds two and has its own. A timeline's width is no cut member.
+#[test]
+fn a_boards_slot_key_reads_how_many_lanes_its_width_holds() {
+    let key = |show: &str, width: u32| {
+        slot_key(
+            &plan_source(),
+            &plan_view(json!({"plan": {"show": show, "width": width}})),
+        )
+    };
+    assert_eq!(
+        key("board", 624),
+        key("board", 600),
+        "three lanes at 624 and at 600"
+    );
+    assert_ne!(key("board", 624), key("board", 400), "two lanes at 400");
+    assert_eq!(
+        key("timeline", 624),
+        key("timeline", 400),
+        "a timeline's width is no cut member"
     );
 }
 
@@ -460,5 +784,30 @@ fn names_of_a_stored_value_are_its_typed_hashes() {
         named(&snap.to_value()),
         sorted(snap.cut.hashes()),
         "names of the Snap are its cut's hashes"
+    );
+}
+
+// A ticket part takes its box's width and its content's height there, the one exception to Fit; every other kind is fitted
+// inside its box.
+#[test]
+fn a_ticket_grows_to_its_content_at_its_boxs_width() {
+    assert!(grows(&Kind::Ticket), "a ticket grows");
+    for kind in [Kind::Chart, Kind::Items, Kind::PlanView, Kind::Slides] {
+        assert!(!grows(&kind), "{kind:?} is fitted");
+    }
+    assert_eq!(
+        fit_frame(&Kind::Ticket, (234.0, 10.0)),
+        (234.0, f64::INFINITY),
+        "the box's width with no bound on its height"
+    );
+    assert_eq!(
+        fit((468.0, 170.0), fit_frame(&Kind::Ticket, (234.0, 10.0))),
+        0.5,
+        "drawn at the box's width"
+    );
+    assert_eq!(
+        fit_frame(&Kind::PlanView, (234.0, 10.0)),
+        (234.0, 10.0),
+        "the box itself"
     );
 }

@@ -2,9 +2,10 @@
 //! the raster and PDF back ends. Moved from doc-layout's wordart.rs (P6), which keeps the producer side (glyph outlines,
 //! warps, a run's effects) and re-exports these. Blurs are approximated with [`ew_doc::effects::bands`], as for shapes.
 
-use kurbo::{Affine, BezPath, Shape};
+use ew_doc::ThemeScope;
 use ew_doc::props::Rgb;
 use ew_doc::wordart::{TextEffects, TextFill};
+use kurbo::{Affine, BezPath, Shape};
 
 use ew_fonts::FaceRef;
 
@@ -72,7 +73,7 @@ pub fn art_layers(path: &BezPath, fx: &TextEffects, color: Rgb, alpha: f32) -> V
     };
     let mut out = Vec::new();
     let fill = fx.fill.clone().unwrap_or(TextFill::Solid {
-        color,
+        color: color.into(),
         transparency: 0.0,
     });
     let fill_paint = |path: &BezPath| -> Option<Paint> {
@@ -81,7 +82,10 @@ pub fn art_layers(path: &BezPath, fx: &TextEffects, color: Rgb, alpha: f32) -> V
             TextFill::Solid {
                 color,
                 transparency,
-            } => Some(Paint::Solid(*color, alpha * (1.0 - transparency / 100.0))),
+            } => Some(Paint::Solid(
+                color.resolved(ThemeScope::OFFICE),
+                alpha * (1.0 - transparency / 100.0),
+            )),
             TextFill::Gradient { stops, angle } => {
                 let b = bbox(path)?;
                 let (s, c) = (
@@ -100,7 +104,7 @@ pub fn art_layers(path: &BezPath, fx: &TextEffects, color: Rgb, alpha: f32) -> V
                         .map(|g| {
                             (
                                 g.pos / 100.0,
-                                g.color,
+                                g.color.resolved(ThemeScope::OFFICE),
                                 alpha * (1.0 - g.transparency / 100.0),
                             )
                         })
@@ -110,11 +114,20 @@ pub fn art_layers(path: &BezPath, fx: &TextEffects, color: Rgb, alpha: f32) -> V
         }
     };
     let outline = fx.outline.and_then(|o| {
-        o.color
-            .map(|c| (c, o.width.max(0.25), alpha * (1.0 - o.transparency / 100.0)))
+        o.color.map(|c| {
+            (
+                c.resolved(ThemeScope::OFFICE),
+                o.width.max(0.25),
+                alpha * (1.0 - o.transparency / 100.0),
+            )
+        })
     });
     // A colour standing for the letters (shadows and reflections of hollow text use the outline's).
-    let ink = fill.main_color().or(outline.map(|o| o.0)).unwrap_or(color);
+    let ink = fill
+        .main_color()
+        .map(|c| c.resolved(ThemeScope::OFFICE))
+        .or(outline.map(|o| o.0))
+        .unwrap_or(color);
     if let Some(r) = fx.reflection {
         // Mirrored about the letters' bottom edge, `distance` below it, fading out downwards.
         let gap = f64::from(r.distance);
@@ -139,7 +152,7 @@ pub fn art_layers(path: &BezPath, fx: &TextEffects, color: Rgb, alpha: f32) -> V
         let (dx, dy) = sh.offset();
         let moved = Affine::translate((f64::from(dx), f64::from(dy))) * path.clone();
         for (g, a) in ew_doc::effects::bands(0.0, sh.blur / 2.0, sh.opacity() * alpha) {
-            let paint = Paint::Solid(sh.color, a);
+            let paint = Paint::Solid(sh.color.resolved(ThemeScope::OFFICE), a);
             out.push(ArtLayer {
                 path: moved.clone(),
                 paint: paint.clone(),
@@ -161,7 +174,7 @@ pub fn art_layers(path: &BezPath, fx: &TextEffects, color: Rgb, alpha: f32) -> V
             if g > 0.05 {
                 out.push(ArtLayer {
                     path: path.clone(),
-                    paint: Paint::Solid(gl.color, a),
+                    paint: Paint::Solid(gl.color.resolved(ThemeScope::OFFICE), a),
                     stroke: Some(2.0 * g),
                     letters: false,
                 });

@@ -34,6 +34,18 @@ use std::num::NonZeroU16;
 use std::sync::Arc;
 
 use craft_pdf::write::{self, Metadata, WriteError, Writer, backend as krilla};
+use ew_doc::graphic::GraphicKind;
+use ew_doc::para::{InlineObject, ShapeKind};
+use ew_doc::{Document, Path as DocPath, Rgb, StoryRef};
+use ew_doc_layout::display::{
+    BoxDraws, DisplayOptions, Draw, ItemDisplay, Paint, Stroke as LineStyle,
+};
+use ew_doc_layout::para::{ClKind, LineEnd};
+use ew_doc_layout::{DocLayout, LayoutCache, LayoutOptions, NumeralMode, Page, Placed, layout};
+use ew_fonts::FaceRef;
+use ew_geom::Rect;
+use ew_metafile::{Picture, PlacedItem};
+use ew_scene::{DisplayList, Media, NoMedia};
 use krilla::annotation::{Annotation, LinkAnnotation, Target};
 use krilla::color::rgb;
 use krilla::destination::XyzDestination;
@@ -50,18 +62,6 @@ use krilla::tagging::{
     Artifact, ArtifactType, ContentTag, Identifier, Node, SpanTag, Tag, TagGroup, TagKind, TagTree,
 };
 use krilla::text::{Font, GlyphId, KrillaGlyph};
-use ew_doc::graphic::GraphicKind;
-use ew_doc::para::{InlineObject, ShapeKind};
-use ew_doc::{Document, Path as DocPath, Rgb, StoryRef};
-use ew_doc_layout::display::{
-    BoxDraws, DisplayOptions, Draw, ItemDisplay, Paint, Stroke as LineStyle,
-};
-use ew_doc_layout::para::{ClKind, LineEnd};
-use ew_doc_layout::{DocLayout, LayoutCache, LayoutOptions, NumeralMode, Page, Placed, layout};
-use ew_fonts::FaceRef;
-use ew_geom::Rect;
-use ew_metafile::{Picture, PlacedItem};
-use ew_scene::{DisplayList, Media, NoMedia};
 
 mod export;
 mod exporter;

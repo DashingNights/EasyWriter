@@ -12,14 +12,14 @@ use std::path::Path;
 use std::sync::OnceLock;
 use std::time::Instant;
 
-use serde_json::{Value, json};
-use skrifa::raw::TableProvider;
 use ew_doc::{Document, Pos};
 use ew_doc_layout::para::ClKind;
 use ew_doc_layout::{
     BlockIds, DocLayout, LayoutCache, LayoutOptions, ParaLayout, Placed, ViewMode, display, layout,
 };
 use ew_parity::Case;
+use serde_json::{Value, json};
+use skrifa::raw::TableProvider;
 
 use crate::word_ref::{self, Line, Page};
 
@@ -966,7 +966,7 @@ fn tabs_pages() {
             && whole(typed.left_ptab.0) == whole(word.left_ptab.0)
             && near(typed.left_ptab.1, word.left_ptab.1),
         json!({"lines": pair(word.left_ptab.0, typed.left_ptab.0), "x": pair(word.left_ptab.1, typed.left_ptab.1),
-               "read": "Word's line before typing, Super's after typing X", "easywriter": {"line": 1}}),
+               "read": "Word's line before typing, EasyWriter's after typing X", "easywriter": {"line": 1}}),
         &ids_wrap,
         None,
     );
@@ -1797,7 +1797,7 @@ fn text_effects() {
     for (label, tag, plain, want, tol) in EFFECT_CASES {
         let (word, ours) = (room(&reference.pages, tag, plain), room(&pages, tag, plain));
         let known: Known = (tag == "reflection distance 20").then_some(
-            "a reflection at distance 20 adds 0.54 pt less room than Word's 23.02 (Super 22.48), over the case's 0.5 pt",
+            "a reflection at distance 20 adds 0.54 pt less room than Word's 23.02 (EasyWriter 22.48), over the case's 0.5 pt",
         );
         verdict(
             &mut case,
@@ -2226,7 +2226,7 @@ fn eq_barcode() {
             .zip(&labels)
             .zip(one_per_case)
             .all(|((g, l), exact)| *l > 0 && if exact { g == l } else { g >= l }),
-        json!({"fields in Super's model": got, "label lines in Word's PDF": labels, "kinds": kinds, "one field per case": one_per_case}),
+        json!({"fields in EasyWriter's model": got, "label lines in Word's PDF": labels, "kinds": kinds, "one field per case": one_per_case}),
         &ids,
         None,
     );

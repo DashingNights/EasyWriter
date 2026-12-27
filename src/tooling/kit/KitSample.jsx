@@ -6,9 +6,9 @@ import { Bold, Highlighter, Italic, Underline } from 'lucide-react';
 import { HUE } from '../../app/components/Toolbar.jsx';
 import { FONT_SIZES, FONTS, HIGHLIGHTS, TEXT_COLORS } from '../../format.mjs';
 import { SplitButton, ToggleGroup } from '../ribbon/parts.jsx';
-import { ColorPick, PalettePanel } from './ColorPick.jsx';
+import { CHECKER, ColorPick, PalettePanel } from './ColorPick.jsx';
 import { ColorSwatch } from './ColorPicker.jsx';
-import { Check, Fieldset, Pick, Preview, Radio, Row, Spin } from './controls.jsx';
+import { Check, Fieldset, Pick, Preview, Radio, Row, Spin, SwatchPick } from './controls.jsx';
 import { FontPick, SizePick } from './FontPick.jsx';
 import { WordDialog } from './WordDialog.jsx';
 
@@ -19,9 +19,9 @@ const HIGHLIGHT_PALETTE = HIGHLIGHTS.map((id) => ({ id, label: TEXT_COLORS[id], 
 const MARKS = [['bold', 'Bold', Bold], ['italic', 'Italic', Italic], ['underline', 'Underline', Underline]];
 const stay = () => {}; // in a dialog the focus stays in the box after a pick
 
-/** → {strike, indent (pt), align, size, color, fill, font, textSize, hue, highlight, marks} */
+/** → {strike, indent (pt), align, size, mark, color, fill, font, textSize, hue, highlight, marks} */
 export function KitSample({ modeless = false, onClose }) {
-  const [v, setV] = useState({ strike: false, indent: 0, align: 'left', size: 'a4', color: null, fill: '#4a7fe0', font: null, textSize: 100, hue: null, highlight: null, marks: [] });
+  const [v, setV] = useState({ strike: false, indent: 0, align: 'left', size: 'a4', mark: 'red', color: null, fill: '#4a7fe0', font: null, textSize: 100, hue: null, highlight: null, marks: [] });
   const set = (key) => (value) => setV((o) => ({ ...o, [key]: value }));
   const first = () => (
     <>
@@ -39,6 +39,9 @@ export function KitSample({ modeless = false, onClose }) {
       <Radio value={v.align} options={[['left', '&Left'], ['center', 'C&entre']]} onChange={set('align')} />
       <Row label="&Paper size:" htmlFor="kit-size">
         <Pick id="kit-size" value={v.size} options={[['a4', 'A4'], ['letter', 'Letter']]} onChange={set('size')} />
+      </Row>
+      <Row label="&Mark:" htmlFor="kit-mark">
+        <SwatchPick id="kit-mark" value={v.mark} options={[['author', 'By author'], ['red', 'Red', '#FF0000'], ['none', '(none)', CHECKER]]} onChange={set('mark')} />
       </Row>
     </>
   );

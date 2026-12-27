@@ -1,5 +1,5 @@
-use serde::{Deserialize, Serialize};
 use ew_doc_layout::{NumeralMode, ViewMode};
+use serde::{Deserialize, Serialize};
 
 /// Review › Display for Review (stage2.md G43). Simple Markup shows the text with the changes made and a red bar beside each
 /// changed line; No Markup the text with the changes made; Original the text before them.
@@ -95,6 +95,9 @@ pub struct ViewState {
     pub reader_spacing: bool,
     #[serde(skip)]
     pub reader_syllables: bool,
+    /// Immersive Reader's Line Focus: the lines left undimmed round the caret (0 off, 1, 3 or 5). Screen only, never saved.
+    #[serde(skip)]
+    pub line_focus: u8,
     /// Options › Advanced › "Show text wrapped within the document window": Draft flows to `web_width`, else to the page's text
     /// width. Kept by the front end, never saved here.
     #[serde(skip)]
@@ -143,10 +146,8 @@ pub struct ViewState {
     #[serde(default)]
     pub full_screen: bool,
     /// Paint flags the stage-2 packages set and paint (docs/plans/engine/stage2.md, the Stage 2.0 scaffold), on screen only:
-    /// field shading (Options › Advanced), content control tags (Ctrl+Shift+X), bookmark brackets, crop marks and text
-    /// boundaries (Options › Advanced) and the editable regions of a protected document. Off by default, as in Word.
-    #[serde(default)]
-    pub field_shading: bool,
+    /// content control tags (Ctrl+Shift+X), bookmark brackets, crop marks and text boundaries (Options › Advanced) and the
+    /// editable regions of a protected document. Off by default, as in Word.
     #[serde(default)]
     pub xml_tags: bool,
     #[serde(default)]
@@ -274,6 +275,7 @@ impl Default for ViewState {
             reader_width: None,
             reader_spacing: false,
             reader_syllables: false,
+            line_focus: 0,
             wrap_to_window: false,
             web_margin: default_web_margin(),
             post_theme: false,
@@ -290,7 +292,6 @@ impl Default for ViewState {
             outline: Default::default(),
             design_mode: false,
             full_screen: false,
-            field_shading: false,
             xml_tags: false,
             show_bookmarks: false,
             crop_marks: false,

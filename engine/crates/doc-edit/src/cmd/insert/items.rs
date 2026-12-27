@@ -170,7 +170,7 @@ pub(crate) fn has_margin_numbers(s: &Session, id: u32) -> bool {
 }
 
 pub(super) fn date_time(s: &mut Session, v: &Value) -> CmdResult {
-    let fmt = p::str(v, "format").unwrap_or("M/d/yyyy");
+    let fmt = p::str(v, "format").unwrap_or(s.date_order.short_date_picture());
     let text = format_date(fmt);
     if p::bool(v, "update").unwrap_or(false) {
         let props = s.typing_props();
@@ -336,7 +336,7 @@ pub(super) fn symbol(s: &mut Session, v: &Value) -> CmdResult {
         if u32::from(ch) <= 0xffff && (font_is_symbol || private_use) {
             props.sym_font = Some(font.to_string());
         } else {
-            props.font = Some(font.to_string());
+            props.font = Some(font.to_string().into());
         }
         s.pending = Some(props);
         r = type_text(s, ch.encode_utf8(&mut buf));
@@ -563,7 +563,12 @@ pub fn drop_cap_state(s: &Session) -> DropCapState {
     let text_font = s
         .doc
         .styles
-        .resolve_char_in(props.style.as_deref(), None, &first)
+        .resolve_char_in(
+            s.doc.settings.theme_scope(),
+            props.style.as_deref(),
+            None,
+            &first,
+        )
         .font;
     DropCapState {
         position: match (rp.drop_cap, rp.drop_cap_margin) {

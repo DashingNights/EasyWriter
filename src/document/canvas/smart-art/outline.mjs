@@ -42,6 +42,18 @@ export function addBelow(items, i) {
   const at = blockEnd(items, i);
   return { items: put(items, at, blank(items[i].level + 1)), at };
 }
+// Add Assistant and Layout act on the picked item, or with none picked on the first, which is a new chart's top.
+const chartItem = (items, i) => (items[i ?? 0] ? i ?? 0 : null);
+/** Add Assistant: a blank assistant one level below the item, after the item and everything under it. */
+export function addAssistant(items, i) {
+  const r = addBelow(items, chartItem(items, i));
+  return r && { ...r, items: r.items.map((it, j) => (j === r.at ? { ...it, assistant: true } : it)) };
+}
+/** Layout: the item's branch hangs as `hang` ('standard', 'both', 'left' or 'right') says. */
+export const setHang = (hang) => (items, i) => {
+  const at = chartItem(items, i);
+  return at == null ? null : { items: items.map((it, j) => (j === at ? { ...it, hang } : it)), at };
+};
 /** Move Before: swaps the item's block with the sibling block before it. */
 export function moveBefore(items, i) {
   if (i == null) return null;

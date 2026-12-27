@@ -3,9 +3,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use serde_json::json;
 use ew_doc::{Document, StoryRef};
 use ew_doc_edit::{Session, io};
+use serde_json::json;
 
 struct Scratch(PathBuf);
 impl Scratch {

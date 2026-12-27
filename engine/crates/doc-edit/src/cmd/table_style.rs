@@ -4,14 +4,12 @@
 
 use std::sync::Arc;
 
-use serde_json::{Value, json};
 use ew_doc::Block;
 use ew_doc::props::{
-    Align, Border, BorderStyle, Borders, ParaProps, Rgb, TextColor, Underline, VAlign,
+    Align, Border, BorderStyle, Borders, FontName, ParaProps, Rgb, TextColor, Underline, VAlign,
 };
-use ew_doc::styles::{
-    PartFormat, Style, StyleKind, TablePart, TableStyleParts, TableStyleProps,
-};
+use ew_doc::styles::{PartFormat, Style, StyleKind, TablePart, TableStyleParts, TableStyleProps};
+use serde_json::{Value, json};
 
 use crate::{CmdError, CmdResult, CommandSpec, Session, p};
 
@@ -693,7 +691,7 @@ fn region(r: &Value, f: &mut PartFormat) -> Result<(), CmdError> {
         Some(Value::String(n)) => {
             chr.font = Some(n.trim())
                 .filter(|n| !n.is_empty())
-                .map(|n| n.chars().take(256).collect())
+                .map(|n| FontName::Face(n.chars().take(256).collect()))
         }
         Some(_) => return Err(CmdError::Params("`font` is a name or null".into())),
     }

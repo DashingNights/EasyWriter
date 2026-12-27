@@ -10,12 +10,12 @@
 
 use std::sync::Arc;
 
-use serde_json::{Value, json};
 use ew_doc::numbering::{Num, Numbering};
-use ew_doc::props::{CharProps, NumRef, Rgb, TextColor, Underline, VertAlign};
+use ew_doc::props::{CharProps, FontScript, Ink, NumRef, Rgb, TextColor, Underline, VertAlign};
 use ew_doc::resolve::ResolvedChar;
 use ew_doc::section::NumFormat;
 use ew_doc::{Block, ContainerRole, Document, Paragraph, Pos, StoryRef, post};
+use serde_json::{Value, json};
 
 use super::{container, format, paste};
 use crate::{CmdError, CmdResult, CommandSpec, Session, p};
@@ -130,8 +130,8 @@ fn snap_size(v: f32) -> u16 {
 }
 
 /// A palette colour's key: the exact one, else the nearest hue (`root` for the default text colour).
-fn colour_key(c: TextColor) -> &'static str {
-    let TextColor::Rgb(rgb) = c else {
+fn colour_key(c: Ink) -> &'static str {
+    let Ink::Rgb(rgb) = c else {
         return "root";
     };
     let d = |x: Rgb| {
@@ -219,7 +219,12 @@ fn context(s: &Session) -> Value {
         .unwrap_or(Value::Null);
     // The font is the run's own, never the base font: an unmarked run shows no font.
     let font = para
-        .map(|x| x.props_at(at.off).font.clone().unwrap_or_default())
+        .map(|x| {
+            x.props_at(at.off)
+                .face(FontScript::Latin, s.doc.settings.theme_scope())
+                .unwrap_or_default()
+                .to_string()
+        })
         .unwrap_or_default();
     // The address the caret's text links to, for the link dialog to start from.
     let link = para.and_then(|x| x.props_at(at.off).link.clone());
@@ -533,7 +538,7 @@ fn mark(s: &mut Session, v: &Value) -> CmdResult {
         if let Some(f) = font.filter(|f| !post::FONTS.contains(f)) {
             return Err(CmdError::Params(format!("font: `{f}` is not a post font")));
         }
-        return format::apply(s, &|c| c.font = font.map(str::to_string));
+        return format::apply(s, &|c| c.font = font.map(str::to_string).map(Into::into));
     }
     Err(CmdError::Params(
         "mark, size, color, highlight or font is required".into(),
@@ -881,12 +886,10 @@ fn round3(v: f32) -> f32 {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use serde_json::json;
     use ew_doc::para::ObjectBox;
     use ew_doc::props::TextColor;
-    use ew_doc::{
-        Block, Container, ContainerRole, Document, Paragraph, Path, Pos, StoryRef, post,
-    };
+    use ew_doc::{Block, Container, ContainerRole, Document, Paragraph, Path, Pos, StoryRef, post};
+    use serde_json::json;
 
     use crate::{Selection, Session};
 
@@ -1115,10 +1118,7 @@ mod tests {
             Some(post::blend(post::YELLOW, post::PAPER))
         );
         s.run("post.mark", &json!({"font": "Georgia"})).unwrap();
-        assert_eq!(
-            para(&s, &[0]).runs[0].props.font.as_deref(),
-            Some("Georgia")
-        );
+        assert_eq!(para(&s, &[0]).runs[0].props.font, Some("Georgia".into()));
         // Inline code drops the marks it held.
         s.run("post.mark", &json!({"mark": "code"})).unwrap();
         let code = &para(&s, &[0]).runs[0].props;
@@ -1127,7 +1127,7 @@ mod tests {
                 code.style.as_deref(),
                 code.bold,
                 code.size,
-                code.font.as_deref()
+                code.font.clone()
             ),
             (Some(post::CODE), None, None, None)
         );

@@ -9,9 +9,9 @@
 use std::collections::HashMap;
 use std::f64::consts::PI;
 
-use kurbo::{Arc, BezPath, ParamCurve, PathSeg, Point, Vec2};
 use ew_doc::connector::MAX_CORNER;
 use ew_doc::shape::{Geometry, Network, Shape};
+use kurbo::{Arc, BezPath, ParamCurve, PathSeg, Point, Vec2};
 
 use crate::outline::Part;
 use crate::subpath::{Subpath, subpaths};

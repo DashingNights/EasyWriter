@@ -1,6 +1,7 @@
 //! `picture.crop` on a floating picture that is turned or flipped keeps what stays visible where it is drawn on
 //! the page, as Word does. The expected points come from how a drawing is drawn (mirrored, then turned about its frame's centre:
-//! DrawingML `a:xfrm`, ECMA-376 §20.1.7.6), never from the crop's own arithmetic.
+//! DrawingML `a:xfrm`, ECMA-376 §20.1.7.6), never from the crop's own arithmetic. `picture.change` on a photo that Word turned by its
+//! frame is held to the same points.
 
 use ew_geom::Spin;
 
@@ -112,6 +113,63 @@ fn cropping_the_right_of_a_quarter_turned_picture_raises_its_bottom_only() {
         (after.w, after.h),
         (60.0, 60.0),
         "the frame is what the crop leaves"
+    );
+}
+
+/// A photo of 40 by 60 px whose file holds it as 60 by 40 px with the note (EXIF orientation 6) that it is shown turned a quarter
+/// clockwise.
+const TURNED_PHOTO: &[u8] = include_bytes!("../../../../../geom/tests/fixtures/photo-turn-6.jpg");
+
+/// A floating photo as Word places it, the file's own bytes in a frame of 80 by 60 pt turned `rot` degrees, with a quarter of its
+/// stored left cropped and a wrap point at its stored top left; then changed to the same photo.
+fn photo_changed(rot: f32) -> (Shown, Session) {
+    let mut s = turned(rot, false, false);
+    let key = s.doc.add_media(TURNED_PHOTO.to_vec(), "jpeg");
+    let (pos, _) = selected(&s).expect("the picture");
+    super::engine_pictures_2::as_in_file(&mut s, &pos, |p| {
+        p.media = key.clone();
+        p.crop = [0.25, 0.0, 0.0, 0.0];
+        p.float.wrap_polygon =
+            ew_doc::wrap::WrapPolygon::new(true, [(0, 0), (21_600, 5_400), (0, 21_600)])
+                .map(std::sync::Arc::new);
+    });
+    let before = shown(&s);
+    let data = crate::cmd::insert::base64_encode(TURNED_PHOTO);
+    s.run("picture.change", &json!({"data": data}))
+        .expect("changed");
+    (before, s)
+}
+
+/// The new photo's pixels are upright, so the frame has no turn, and each point of the photo is drawn where it was: the point at
+/// fractions (u, v) of the stored pixels is at (1 - v, u) of the upright ones.
+#[test]
+fn changing_a_photo_whose_frame_holds_its_turn_leaves_the_new_photo_upright() {
+    let (before, s) = photo_changed(90.0);
+    let after = shown(&s);
+    assert!(after.spin.is_identity());
+    assert_eq!((after.w, after.h), (60.0, 80.0));
+    assert_eq!(after.crop, [0.0, 0.25, 0.0, 0.0]);
+    for (u, v) in [(0.25, 0.0), (1.0, 0.0), (1.0, 1.0), (0.25, 1.0)] {
+        let (was, now) = (before.page_of(u, v), after.page_of(1.0 - v, u));
+        assert!(near(was, now), "({u}, {v}) moved {was:?} -> {now:?}");
+    }
+    let Some((_, InlineObject::Image { media, float, .. })) = selected(&s) else {
+        panic!("a picture")
+    };
+    let stored = &s.doc.media[media.as_str()];
+    assert_eq!(ew_geom::picture::dimensions(stored), Some((40, 60)));
+    let wrap = float.wrap_polygon.as_ref().expect("its wrap points");
+    assert_eq!(wrap.points, [[21_600, 0], [16_200, 21_600], [0, 0]]);
+}
+
+#[test]
+fn changing_a_photo_turned_otherwise_than_its_note_keeps_the_frame() {
+    let (before, s) = photo_changed(30.0);
+    let after = shown(&s);
+    assert_eq!(after.spin, before.spin);
+    assert_eq!(
+        (after.x, after.y, after.w, after.h, after.crop),
+        (before.x, before.y, before.w, before.h, before.crop)
     );
 }
 

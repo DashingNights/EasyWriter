@@ -4,13 +4,13 @@
 //! (crate::display::Draw::Art), which [`art_layers`] (in the scene crate since P6, re-exported here) turns into plain
 //! fills and strokes for the raster and PDF back ends. A warped text box's outlines are bent by [`Warp`] before that.
 
-use kurbo::{BezPath, PathEl, Point};
 use ew_doc::effects::Shadow;
-use ew_doc::props::Rgb;
+use ew_doc::props::{Color, Rgb};
 use ew_doc::resolve::ResolvedChar;
 use ew_doc::wordart::{TextEffects, TextFill, TextOutline, TextWarp};
 use ew_geom::Rect;
 pub use ew_scene::art::{ArtLayer, art_layers, glyph_path, path_box};
+use kurbo::{BezPath, PathEl, Point};
 
 /// The effects a run is drawn with: its WordArt effects on top of the legacy font effects
 /// (`w:outline`, `w:shadow`, `w:emboss`, `w:imprint`, ECMA-376 §17.3.2), as Word's PDFs draw
@@ -24,7 +24,7 @@ pub fn run_effects(rc: &ResolvedChar, color: Rgb) -> Option<TextEffects> {
     if rc.outline {
         fx.fill = Some(TextFill::None);
         fx.outline = Some(TextOutline {
-            color: Some(color),
+            color: Some(color.into()),
             width: 0.5,
             transparency: 0.0,
         });
@@ -33,7 +33,7 @@ pub fn run_effects(rc: &ResolvedChar, color: Rgb) -> Option<TextEffects> {
         let distance = (rc.size / 20.0).clamp(0.5, 6.0);
         let angle = if rc.engrave { 225.0 } else { 45.0 };
         fx.shadow = Some(Shadow {
-            color: Rgb(128, 128, 128),
+            color: (Rgb(128, 128, 128)).into(),
             transparency: 0.0,
             blur: 0.0,
             distance,
@@ -62,7 +62,7 @@ pub fn embolden(fx: &mut TextEffects, color: Rgb, size: f32) {
             // shortcut: gradient fills get no bold rim (a one-colour rim would show); stroke with
             // the gradient if bold gradients matter.
             let rim = match &fx.fill {
-                None => Some((color, 0.0)),
+                None => Some((Color::Rgb(color), 0.0)),
                 Some(TextFill::Solid {
                     color,
                     transparency,
@@ -317,6 +317,7 @@ mod tests {
         use ew_doc::CharProps;
         let rc = |c: CharProps| {
             ew_doc::styles::StyleSheet::default().resolve_char(
+                ew_doc::ThemeScope::OFFICE,
                 None,
                 &CharProps {
                     size: Some(20.0),
@@ -335,7 +336,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(o.fill, Some(TextFill::None));
-        assert_eq!(o.outline.and_then(|l| l.color), Some(red));
+        assert_eq!(o.outline.and_then(|l| l.color), Some(red).map(Into::into));
         assert!(o.shadow.is_none());
         let off = |c: CharProps| {
             run_effects(&rc(c), red)
@@ -362,7 +363,7 @@ mod tests {
         assert!(ix < -0.5 && iy < -0.5, "up-left {ix} {iy}");
         // WordArt effects win over the legacy ones.
         let fill = TextFill::Solid {
-            color: red,
+            color: red.into(),
             transparency: 0.0,
         };
         let fx = TextEffects {
@@ -401,7 +402,7 @@ mod tests {
         assert_eq!(
             plain.outline,
             Some(TextOutline {
-                color: Some(red),
+                color: Some(red.into()),
                 width: 20.0 * 0.03,
                 transparency: 0.0
             })
@@ -422,7 +423,7 @@ mod tests {
         // A translucent fill gets an equally translucent rim; a gradient none.
         let mut glass = TextEffects {
             fill: Some(TextFill::Solid {
-                color: red,
+                color: red.into(),
                 transparency: 40.0,
             }),
             ..Default::default()
@@ -431,14 +432,14 @@ mod tests {
         assert_eq!(
             glass.outline,
             Some(TextOutline {
-                color: Some(red),
+                color: Some(red.into()),
                 width: 20.0 * 0.03,
                 transparency: 40.0
             })
         );
         let stops = vec![ew_doc::wordart::GradStop {
             pos: 0.0,
-            color: red,
+            color: red.into(),
             transparency: 0.0,
         }];
         let mut grad = TextEffects {

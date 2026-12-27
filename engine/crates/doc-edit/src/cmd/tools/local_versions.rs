@@ -57,8 +57,8 @@ pub(super) fn version(s: &mut Session, v: &Value) -> CmdResult {
 #[cfg(test)]
 mod tests {
     use crate::Session;
-    use serde_json::json;
     use ew_doc::{Document, StoryRef};
+    use serde_json::json;
 
     #[test]
     fn local_versions_are_the_undo_steps_documents() {

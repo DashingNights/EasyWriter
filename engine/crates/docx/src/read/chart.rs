@@ -1,10 +1,11 @@
 //! Charts (ECMA-376 Part 1 §21.2): the cached data of a `c:chartSpace` drawn as items in points.
 //!
 //! Bar and column (clustered, stacked or 100% stacked), line, area, pie, doughnut and scatter
-//! charts are drawn from the first supported chart type of the plot area, with their values as
-//! data labels where `c:dLbls` shows them (`c:showVal`). Radar charts (standard, with markers or
-//! filled) draw as spokes, concentric grid polygons and one polygon per series. A chart of only other types (stock, bubble…)
-//! draws a placeholder: its frame, its title and the type it is. Text widths are estimated ([`CHAR_W`] em a character), so label places are approximate.
+//! charts are drawn with their values as data labels where `c:dLbls` shows them (`c:showVal`).
+//! Radar charts (standard, with markers or filled) draw as spokes, concentric grid polygons and
+//! one polygon per series. A chart of several types draws them all in one plot, on up to two value axes. One that holds a
+//! type not drawn here (stock, bubble…), or types that cannot share a plot, draws a placeholder: its frame, its title and what
+//! it is. Text widths are estimated ([`CHAR_W`] em a character), so label places are approximate.
 
 use std::f64::consts::{FRAC_PI_2, TAU};
 
@@ -29,11 +30,11 @@ mod polar;
 use canvas::SWATCH;
 pub(super) use canvas::text_w;
 use canvas::{Rect, clip_text, legend, text};
-pub use convert::{Stays, WordChart, word_chart};
-use model::{Axis, Grouping, Kind, Pos, Series};
+pub use convert::{Stays, WordChart, chart_ex_stays, chart_of_part, word_chart};
+use model::{Axis, Kind, Layout, Plot, Pos, Series};
+use parse::{Room, text_size, title_of};
 #[cfg(test)]
 use parse::{axis, labels, numbers};
-use parse::{read_series, text_size, title_of};
 #[cfg(test)]
 use plot::{Scale, narrow, nice_scale};
 use plot::{backdrop, cartesian};
@@ -74,16 +75,20 @@ const TEXT: Rgb = Rgb(0x59, 0x59, 0x59);
 const GRID: Rgb = Rgb(0xd9, 0xd9, 0xd9);
 const AXIS: Rgb = Rgb(0xbf, 0xbf, 0xbf);
 
-/// Items for a chart part, sized `w` x `h` points: a placeholder when only unsupported chart
-/// types are in it, empty when there's nothing to draw.
-pub(crate) fn chart_items(space: &El, theme: &[Rgb], w: f32, h: f32) -> Vec<GraphicItem> {
+/// Items for a chart part, sized `w` x `h` points: a placeholder when it can't be drawn whole, empty when there's nothing to
+/// draw.
+pub fn chart_items(space: &El, theme: &[Rgb], w: f32, h: f32) -> Vec<GraphicItem> {
     let mut out = Vec::new();
     if !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0) {
         return out;
     }
-    let Some(chart) = Chart::parse(space, theme) else {
-        placeholder(&mut out, space, theme, w, h);
-        return out;
+    let chart = match Chart::parse(space, theme) {
+        Ok(chart) => chart,
+        Err(Undrawn::Empty) => return out,
+        Err(Undrawn::Unsupported(name)) => {
+            placeholder(&mut out, space, theme, name, w, h);
+            return out;
+        }
     };
     backdrop(&mut out, space, theme, w, h);
     let mut area = Rect {
@@ -99,27 +104,31 @@ pub(crate) fn chart_items(space: &El, theme: &[Rgb], w: f32, h: f32) -> Vec<Grap
         }
     }
     if let Some(pos) = chart.legend {
-        // Word lists bar series in the order they are drawn: reversed for clustered horizontal bars
-        // and for stacked columns with a vertical legend.
         let vertical = matches!(pos, Pos::Left | Pos::Right);
-        let reverse = chart.kind == Kind::Bar
-            && if chart.horizontal {
-                !chart.stacked()
-            } else {
-                chart.stacked() && vertical
-            };
-        let mut entries = chart.legend_entries();
-        if reverse {
-            entries.reverse();
+        let mut entries = Vec::new();
+        for p in &chart.plots {
+            let mut own = chart.legend_entries(p);
+            // Word lists bar series in the order they are drawn: reversed for clustered horizontal bars
+            // and for stacked columns with a vertical legend.
+            let reverse = p.kind == Kind::Bar
+                && if chart.layout == Layout::Sideways {
+                    !p.stacked()
+                } else {
+                    p.stacked() && vertical
+                };
+            if reverse {
+                own.reverse();
+            }
+            entries.append(&mut own);
         }
         let a = legend(&mut out, &entries, pos, area, chart.text_size);
         if !chart.legend_overlay {
             area = a;
         }
     }
-    match chart.kind {
-        Kind::Pie | Kind::Doughnut => pie(&mut out, &chart, area),
-        Kind::Radar => radar(&mut out, &chart, area),
+    match (chart.layout, chart.plots.as_slice()) {
+        (Layout::Round, [p]) if p.kind == Kind::Radar => radar(&mut out, &chart, p, area),
+        (Layout::Round, [p]) => pie(&mut out, &chart, p, area),
         _ => cartesian(&mut out, &chart, area),
     }
     // The chart's own text colour; value labels inside a bar stay white on its fill.
@@ -158,23 +167,9 @@ fn title_block(out: &mut Vec<GraphicItem>, t: &str, area: Rect) -> Rect {
     }
 }
 
-/// A chart whose plot area holds only chart types EasyWriter doesn't draw (stock, bubble…): its
-/// frame with a light border, its title and a line saying which type it is, so it isn't blank
-/// space. Nothing when the plot area has no chart type at all, or a supported one with nothing
-/// to draw.
-fn placeholder(out: &mut Vec<GraphicItem>, space: &El, theme: &[Rgb], w: f32, h: f32) {
-    let Some(chart) = space.child("c:chart") else {
-        return;
-    };
-    let Some(plot) = chart.child("c:plotArea") else {
-        return;
-    };
-    if plot.els().any(|e| Kind::of(&e.name).is_some()) {
-        return;
-    }
-    let Some(ty) = plot.els().find(|e| e.name.ends_with("Chart")) else {
-        return;
-    };
+/// A chart that can't be drawn whole: its frame with a light border, its title and a line saying that a `name` isn't supported,
+/// so it's neither blank space nor a part that passes for the whole.
+fn placeholder(out: &mut Vec<GraphicItem>, space: &El, theme: &[Rgb], name: &str, w: f32, h: f32) {
     backdrop(out, space, theme, w, h);
     out.push(GraphicItem::Shape {
         rect: [0.0, 0.0, w, h],
@@ -189,12 +184,22 @@ fn placeholder(out: &mut Vec<GraphicItem>, space: &El, theme: &[Rgb], w: f32, h:
         w: (w - 2.0 * PAD).max(1.0),
         h: (h - 2.0 * PAD).max(1.0),
     };
-    if let Some(t) = title_of(chart, &read_series(ty, false, theme)) {
+    let title = space.child("c:chart").and_then(|chart| {
+        let mut room = Room::default();
+        let series: Vec<Series> = chart
+            .child("c:plotArea")
+            .into_iter()
+            .flat_map(parse::types)
+            .flat_map(|ty| room.read(ty, false, theme, MAX_LABEL))
+            .collect();
+        title_of(chart, &series, MAX_LABEL)
+    });
+    if let Some(t) = title {
         area = title_block(out, &t, area);
     }
     let size = text_size(space);
     let lh = size * LINE;
-    let msg = format!("{} (not supported yet)", unsupported_name(&ty.name));
+    let msg = format!("{name} (not supported yet)");
     let line = Rect {
         x: area.x,
         y: area.y + ((area.h - lh) / 2.0).max(0.0),
@@ -211,7 +216,7 @@ fn placeholder(out: &mut Vec<GraphicItem>, space: &El, theme: &[Rgb], w: f32, h:
     );
 }
 
-/// What a placeholder calls a chart type element EasyWriter doesn't draw.
+/// What a placeholder calls a chart type element that isn't drawn.
 fn unsupported_name(name: &str) -> &'static str {
     match name {
         "c:stockChart" => "Stock chart",
@@ -226,26 +231,21 @@ fn unsupported_name(name: &str) -> &'static str {
     }
 }
 
+#[derive(Debug)]
+enum Undrawn {
+    Empty,
+    /// It can't be drawn whole: what its placeholder calls it.
+    Unsupported(&'static str),
+}
+
+/// A chart whose types all lay out as `layout`: one plot when that is [`Layout::Round`], else one or more.
 struct Chart {
-    kind: Kind,
-    horizontal: bool,
-    grouping: Grouping,
-    /// Gap between groups as a fraction of a bar's width.
-    gap: f32,
-    /// Overlap of clustered bars, -1..1 (1 = all on top of each other).
-    overlap: f32,
-    /// Doughnut hole, fraction of the outer radius.
-    hole: f32,
-    first_angle: f64,
-    /// Radar: series polygons are filled (`c:radarStyle` = `filled`).
-    radar_fill: bool,
-    /// Radar: points carry markers (`c:radarStyle` = `marker`).
-    radar_marks: bool,
-    vary: bool,
+    layout: Layout,
+    /// One a chart type that has a series, in file order.
+    plots: Vec<Plot>,
     /// Number of categories (scatter: points per series at most).
     n: usize,
     cats: Vec<String>,
-    series: Vec<Series>,
     accents: Vec<Rgb>,
     title: Option<String>,
     /// The title sits over the plot (`c:title`'s `c:overlay`).
@@ -253,17 +253,17 @@ struct Chart {
     legend: Option<Pos>,
     /// The legend sits over the plot (`c:legend`'s `c:overlay`).
     legend_overlay: bool,
-    /// Where the data labels sit (`c:dLblPos` of the chart type's `c:dLbls`).
-    label_pos: Option<String>,
     /// The plot area's fill.
     plot_fill: Option<Rgb>,
     /// The colour of the chart's text.
     text_color: Option<Rgb>,
     /// Category axis (scatter: the x axis).
     cat: Axis,
+    /// The value axis of the first type.
     val: Axis,
+    /// The second value axis, drawn at the opposite side. A deleted one only gives its limits.
+    far: Option<Axis>,
     text_size: f32,
-    val_fmt: String,
     /// Serial days count from 1904 (`c:date1904`), not 1900.
     date1904: bool,
     /// Outline of the plot area, when the file draws one.

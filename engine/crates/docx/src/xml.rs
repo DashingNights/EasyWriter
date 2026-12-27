@@ -81,6 +81,11 @@ pub const NAMESPACES: &[(&str, &str)] = &[
         "dsp",
         "http://schemas.microsoft.com/office/drawing/2008/diagram",
     ),
+    // Office 2010 drawing extensions, as Word writes them in a drawing's `a:ext` (`a14:hiddenFill`, `a14:hiddenLine`).
+    (
+        "a14",
+        "http://schemas.microsoft.com/office/drawing/2010/main",
+    ),
     (
         "m",
         "http://schemas.openxmlformats.org/officeDocument/2006/math",
@@ -182,8 +187,14 @@ const STRICT: &[(&str, &str)] = &[
         "http://purl.oclc.org/ooxml/drawingml/wordprocessingDrawing",
     ),
     ("a", "http://purl.oclc.org/ooxml/drawingml/main"),
+    ("c", "http://purl.oclc.org/ooxml/drawingml/chart"),
+    ("dgm", "http://purl.oclc.org/ooxml/drawingml/diagram"),
     ("pic", "http://purl.oclc.org/ooxml/drawingml/picture"),
     ("m", "http://purl.oclc.org/ooxml/officeDocument/math"),
+    (
+        "b",
+        "http://purl.oclc.org/ooxml/officeDocument/bibliography",
+    ),
 ];
 
 fn prefix_for(uri: &[u8], extra: &[(&'static str, &str)]) -> &'static str {
@@ -198,6 +209,16 @@ fn prefix_for(uri: &[u8], extra: &[(&'static str, &str)]) -> &'static str {
     "?"
 }
 
+/// The transitional form of a strict namespace, `None` for any other text.
+fn transitional(uri: &str) -> Option<&'static str> {
+    let (prefix, _) = STRICT.iter().find(|(_, strict)| *strict == uri)?;
+    NAMESPACES
+        .iter()
+        .chain(OTHER_NAMESPACES)
+        .find(|(p, _)| p == prefix)
+        .map(|(_, u)| *u)
+}
+
 /// Compatibility feature namespaces whose elements are not otherwise handled by this tree.
 /// Keep the reader's existing feature set when canonicalizing `mc:Choice/@Requires` aliases.
 fn requirement_prefix(uri: &[u8]) -> &'static str {
@@ -206,7 +227,6 @@ fn requirement_prefix(uri: &[u8]) -> &'static str {
         return prefix;
     }
     match uri {
-        b"http://schemas.microsoft.com/office/drawing/2010/main" => "a14",
         b"http://schemas.microsoft.com/office/word/2015/wordml/symex" => "w16se",
         b"http://schemas.microsoft.com/office/word/2016/wordml/cid" => "w16cid",
         b"http://schemas.microsoft.com/office/word/2018/wordml" => "w16",
@@ -538,6 +558,10 @@ fn parse_with(bytes: &[u8], extra: &[(&'static str, &str)], strict: bool) -> Res
                                 .collect::<Vec<_>>()
                                 .join(" ")
                         }
+                    } else if el.name == "a:graphicData" && aname == "uri" {
+                        // The payload's namespace as a value. A save declares the transitional
+                        // namespaces for a kept payload, so its value takes that form too.
+                        transitional(&val).map_or(val, str::to_string)
                     } else {
                         val
                     };
@@ -816,6 +840,19 @@ mod tests {
         let t = p.child("w:t").unwrap();
         assert_eq!(t.text(), " hi A< ");
         assert_eq!(t.attr("xml:space"), Some("preserve"));
+    }
+
+    #[test]
+    fn a_strict_chart_part_reads_under_the_chart_prefix() {
+        let r = parse(br#"<x:chartSpace xmlns:x="http://purl.oclc.org/ooxml/drawingml/chart"><x:chart/></x:chartSpace>"#).unwrap();
+        assert_eq!(r.name, "c:chartSpace");
+        assert!(r.child("c:chart").is_some());
+    }
+
+    #[test]
+    fn a_strict_sources_file_reads_as_a_bibliography() {
+        let r = crate::read_sources(br#"<b:Sources xmlns:b="http://purl.oclc.org/ooxml/officeDocument/bibliography"><b:Source><b:Tag>Lee20</b:Tag></b:Source></b:Sources>"#).unwrap();
+        assert_eq!(r.sources[0].tag, "Lee20");
     }
 
     #[test]

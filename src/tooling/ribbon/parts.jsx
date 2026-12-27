@@ -348,7 +348,7 @@ function ListControl({ item, st }) {
 }
 
 /** An in-ribbon gallery (§1.4 grid): rows x cols tiles of the provider's items, scroll arrows and More, which opens the
- * control's menu. A tile runs its item (item.run, else the command with the item id), opens its item menu on right-click and
+ * control's menu. A tile whose item says `off` (a reason) is dimmed and does nothing. A tile runs its item (item.run, else the command with the item id), opens its item menu on right-click and
  * the context-menu key, and opens its panel when it is clicked while active. */
 function GalleryControl({ item, st }) {
   const { ctx, spec } = useRibbon();
@@ -362,7 +362,7 @@ function GalleryControl({ item, st }) {
   const [pop, setPop] = useState(null); // {it, kind: 'menu'|'panel', x, y}
   const pick = (it, e) => {
     if (it.active && it.panel && panelOf(it.panel)) return setPop({ it, kind: 'panel', ...at(e) });
-    if (st.off) return;
+    if (st.off || it.off) return;
     if (it.run) it.run(ctx);
     else act(it.id);
   };
@@ -375,8 +375,8 @@ function GalleryControl({ item, st }) {
     <span {...marks(item, st)} className="relative inline-flex h-[68px] items-stretch self-center rounded-md border bg-background">
       <span className="grid gap-px p-px" style={{ gridTemplateColumns: `repeat(${cols}, 5.75rem)`, gridTemplateRows: `repeat(${rows}, 1fr)` }}>
         {shown.map((it) => (
-          <Tip key={it.id} title={<TipBody label={it.label} body={it.desc} />}>
-            <button type="button" aria-label={it.label} data-item={it.id} aria-pressed={!!it.active} onMouseDown={keepFocus} onClick={(e) => pick(it, e)}
+          <Tip key={it.id} title={<TipBody label={it.label} body={it.off || it.desc} />}>
+            <button type="button" aria-label={it.label} data-item={it.id} aria-pressed={!!it.active} aria-disabled={!!it.off || undefined} onMouseDown={keepFocus} onClick={(e) => pick(it, e)}
               onContextMenu={(e) => { if (it.menu?.length) { e.preventDefault(); setPop({ it, kind: 'menu', ...at(e) }); } }}
               onKeyDown={(e) => { if ((e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) && it.menu?.length) { e.preventDefault(); setPop({ it, kind: 'menu', ...at(e) }); } }}
               className={cn(BTN, 'h-full w-full justify-center overflow-hidden border border-transparent px-1 text-[13px] aria-pressed:border-[var(--ui-accent)]')}>

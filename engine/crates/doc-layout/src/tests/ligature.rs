@@ -496,9 +496,7 @@ fn marked_grapheme_document(marks: bool, bidi: bool) -> Document {
     })
     .unwrap();
     {
-        let p = d
-            .para_mut(StoryRef::Body, &ew_doc::Path::top(0))
-            .unwrap();
+        let p = d.para_mut(StoryRef::Body, &ew_doc::Path::top(0)).unwrap();
         p.props.bidi = Some(bidi);
         p.props.align = Some(ew_doc::props::Align::Justify);
     }

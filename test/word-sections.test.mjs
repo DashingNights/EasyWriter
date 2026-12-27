@@ -8,8 +8,8 @@ import { defaultSect } from '../src/document/defaults.mjs';
 import { sectionsOf } from '../src/document/model/sections.mjs';
 import { documentExtensions } from '../src/document/schema.js';
 import {
-  applyPageSetup, applyToOptions, checkSetup, insertBlankPage, insertSectionBreak, MARGIN_PRESETS, marginDesc, orientSect, paperDesc, paperOf,
-  presetOf, sizeSect, syncKinds, touched,
+  applyPageSetup, applyToOptions, checkSetup, insertBlankPage, insertSectionBreak, MARGIN_PRESETS, marginDesc, marginLabels, orientSect, pageSides, paperDesc,
+  paperOf, pickMultiple, presetOf, sheetSides, sizeSect, syncKinds, touched,
 } from '../src/document/wp/sections/model.mjs';
 
 const schema = getSchema(documentExtensions(50));
@@ -212,4 +212,17 @@ test('Whole document turns and sizes each section in its own orientation, so a l
   s = sectionsOf(tr.doc);
   assert.deepEqual([s[0].sect.w, s[0].sect.h, s[1].sect.w, s[1].sect.h], [1008, 612, 1008, 612]);
   assert.deepEqual(s[0].sect.margin, land.margin);
+});
+
+test('Multiple pages: the paper is the sheet, a section holds half of it, and each mode names the margins and puts the gutter', () => {
+  const v = { w: 612, h: 792, orient: 'portrait', multiple: 'normal', gutterAtTop: false, margin: { top: 10, bottom: 20, left: 30, right: 40 } };
+  assert.deepEqual(pageSides(v), [612, 792]);
+  const two = pickMultiple(v, 'twoOnOne', 'section');
+  assert.deepEqual([pageSides(two), two.gutterAtTop], [[612, 396], true]);
+  assert.deepEqual(sheetSides({ ...two, w: 612, h: 396 }), [612, 792]);
+  assert.equal(pickMultiple(v, 'bookFold', 'section').orient, 'portrait', 'This section does not turn the paper');
+  const fold = pickMultiple(two, 'bookFold', 'whole');
+  assert.deepEqual([fold.orient, fold.w, fold.h, pageSides(fold), fold.gutterAtTop], ['landscape', 792, 612, [396, 612], false]);
+  assert.deepEqual(Object.values(marginLabels('twoOnOne', false)).slice(0, 2), ['&Outside:', 'I&nside:']);
+  assert.deepEqual(Object.values(marginLabels('bookFold', true)).slice(2), ['I&nside:', '&Outside:']);
 });

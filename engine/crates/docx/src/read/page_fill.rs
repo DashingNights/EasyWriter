@@ -34,8 +34,8 @@ pub(crate) fn page_fill(bg: &El) -> Option<Fill> {
                 .unwrap_or(Rgb::WHITE);
             Some(Fill::Pattern(PatternFill {
                 preset: preset.into(),
-                fg,
-                bg,
+                fg: fg.into(),
+                bg: bg.into(),
             }))
         }
         _ => None,
@@ -65,7 +65,7 @@ mod tests {
         };
         assert_eq!(
             (gr.stops[0].color, gr.stops[1].color),
-            (Rgb(255, 0, 0), Rgb(0, 0, 255))
+            (Rgb(255, 0, 0).into(), Rgb(0, 0, 255).into())
         );
         let p = el(
             r##"<w:background w:color="00FF00"><v:background><v:fill r:id="rId4" o:title="Light upward diagonal" color2="#0000ff" type="pattern"/></v:background></w:background>"##,
@@ -74,8 +74,8 @@ mod tests {
             page_fill(&p),
             Some(Fill::Pattern(PatternFill {
                 preset: "ltUpDiag".into(),
-                fg: Rgb(0, 255, 0),
-                bg: Rgb(0, 0, 255)
+                fg: (Rgb(0, 255, 0)).into(),
+                bg: (Rgb(0, 0, 255)).into()
             }))
         );
         // Word draws a pattern's set bits in fillcolor and the rest in color2 (a pdf.ps1 render of this markup:
@@ -87,8 +87,8 @@ mod tests {
             page_fill(&p),
             Some(Fill::Pattern(PatternFill {
                 preset: "pct5".into(),
-                fg: Rgb(255, 0, 0),
-                bg: Rgb(255, 255, 0)
+                fg: (Rgb(255, 0, 0)).into(),
+                bg: (Rgb(255, 255, 0)).into()
             }))
         );
         let t = el(

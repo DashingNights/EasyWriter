@@ -5,7 +5,7 @@
 //! math layout (display-style fractions and limits, root lines up to 13 pt short of Word's) gave way to it.
 //!
 //! Lengths are in em of the field's size, y downwards from the baseline, until [`layout`] turns them into a
-//! [`MathLayout`] (points, y up). ponytail: each switch's room was read from one line of the fixture at one size; Word
+//! [`MathLayout`] (points, y up). Each switch's room was read from one line of the fixture at one size; Word
 //! probes at other sizes and fonts would confirm them.
 
 use std::collections::HashMap;

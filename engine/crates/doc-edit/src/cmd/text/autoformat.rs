@@ -20,16 +20,22 @@ fn autoformat(s: &mut Session, text: &str) -> Option<String> {
     let f = &s.sel.focus;
     let para = s.doc.para_at(f)?;
     let before = para.text.get(..f.off)?;
-    let prev = before.chars().next_back();
+    curly_quote(before.chars().next_back(), c).map(String::from)
+}
+
+/// The curly quote a straight `quote` becomes after `prev` (None at the paragraph's start): opening after white space, an opening
+/// bracket, a dash, an opening guillemet or a low quote, or directly after the other opening quote, else closing. None for a
+/// character that is no straight quote.
+pub(super) fn curly_quote(prev: Option<char>, quote: char) -> Option<char> {
     let opening = prev.is_none_or(|p| {
         p.is_whitespace()
             || "([{<\u{2014}\u{2013}\u{00AB}\u{2039}\u{201E}\u{201A}".contains(p)
-            || (c == '"' && p == '\u{2018}')
-            || (c == '\'' && p == '\u{201C}')
+            || (quote == '"' && p == '\u{2018}')
+            || (quote == '\'' && p == '\u{201C}')
     });
-    match c {
-        '"' => Some(if opening { "\u{201C}" } else { "\u{201D}" }.into()),
-        '\'' => Some(if opening { "\u{2018}" } else { "\u{2019}" }.into()),
+    match quote {
+        '"' => Some(if opening { '\u{201C}' } else { '\u{201D}' }),
+        '\'' => Some(if opening { '\u{2018}' } else { '\u{2019}' }),
         _ => None,
     }
 }
@@ -188,21 +194,8 @@ fn list_autoformat(s: &mut Session) -> Result<bool, CmdError> {
     let Some(prefix) = para.text.get(..f.off) else {
         return Ok(false);
     };
-    let kind = match prefix {
-        "* " => ListKind::Bullet,
-        "- " => ListKind::BulletChar('-'),
-        // Arrow bullets (Word draws these from a symbol font; we use the Unicode arrows).
-        "> " => ListKind::BulletChar('\u{27A2}'),
-        "-> " => ListKind::BulletChar('\u{2794}'),
-        "=> " => ListKind::BulletChar('\u{21E8}'),
-        "1. " => ListKind::Numbered,
-        "1) " => ListKind::NumberedParen,
-        "a. " => ListKind::LowerLetterDot,
-        "a) " => ListKind::LowerLetter,
-        "A. " => ListKind::UpperLetter,
-        "i. " => ListKind::LowerRoman,
-        "I. " => ListKind::Outline,
-        _ => return Ok(false),
+    let Some((kind, _)) = list_mark(prefix).filter(|&(_, len)| len == prefix.len()) else {
+        return Ok(false);
     };
     let ac = &s.prefs.autocorrect;
     if !(if kind.is_bullet() {
@@ -212,17 +205,7 @@ fn list_autoformat(s: &mut Session) -> Result<bool, CmdError> {
     }) {
         return Ok(false);
     }
-    // Bullets join an existing bullet list; typing "1. " always starts numbering again at 1,
-    // as in Word.
-    let found = if kind.is_bullet() {
-        s.doc.numbering.find_kind(kind)
-    } else {
-        None
-    };
-    let num = match found {
-        Some(n) => n,
-        None => s.doc.numbering_mut().try_add_list(kind)?,
-    };
+    let num = list_for(s, kind)?;
     let para = s.doc.para_mut(f.story, &f.path)?;
     para.delete(0, f.off)?;
     para.props.numbering = Some(NumRef { num, level: 0 });
@@ -232,6 +215,44 @@ fn list_autoformat(s: &mut Session) -> Result<bool, CmdError> {
     }
     s.sel = Selection::caret(Pos { off: 0, ..f });
     Ok(true)
+}
+
+/// The list a typed mark of `kind` starts: bullets join an existing bullet list of that kind, and a typed "1. " always starts
+/// numbering again at 1, as in Word.
+pub(super) fn list_for(s: &mut Session, kind: ListKind) -> Result<u32, CmdError> {
+    let found = if kind.is_bullet() {
+        s.doc.numbering.find_kind(kind)
+    } else {
+        None
+    };
+    match found {
+        Some(n) => Ok(n),
+        None => Ok(s.doc.numbering_mut().try_add_list(kind)?),
+    }
+}
+
+/// The list mark `text` starts with, as its list kind and the mark's byte length: "* ", "- " and the arrows give bullets, "1. ",
+/// "1) ", "a. ", "a) ", "A. ", "i. " and "I. " numbering.
+pub(super) fn list_mark(text: &str) -> Option<(ListKind, usize)> {
+    const MARKS: [(&str, ListKind); 12] = [
+        ("* ", ListKind::Bullet),
+        ("- ", ListKind::BulletChar('-')),
+        // Arrow bullets (Word draws these from a symbol font; we use the Unicode arrows).
+        ("> ", ListKind::BulletChar('\u{27A2}')),
+        ("-> ", ListKind::BulletChar('\u{2794}')),
+        ("=> ", ListKind::BulletChar('\u{21E8}')),
+        ("1. ", ListKind::Numbered),
+        ("1) ", ListKind::NumberedParen),
+        ("a. ", ListKind::LowerLetterDot),
+        ("a) ", ListKind::LowerLetter),
+        ("A. ", ListKind::UpperLetter),
+        ("i. ", ListKind::LowerRoman),
+        ("I. ", ListKind::Outline),
+    ];
+    MARKS
+        .iter()
+        .find(|(mark, _)| text.starts_with(mark))
+        .map(|&(mark, kind)| (kind, mark.len()))
 }
 
 /// "word" + two spaces → "word. ": the second Space turns the first into a period, after a
@@ -432,13 +453,21 @@ pub(super) fn heading_line(s: &Session, at: &Pos) -> Option<u8> {
             && r.numbering.is_none_or(|n| n.num == 0)
             && r.outline_level.is_none_or(|l| l >= 9)
     };
-    let text = prev.text.trim_start_matches('\t');
-    let tabs = prev.text.len() - text.len();
-    if !plain(cur)
-        || !plain(prev)
-        || !prev.objects.is_empty()
-        || prev.section.is_some()
-        || prev.run_ranges().any(|(_, c)| c.del.is_some())
+    if !plain(cur) || !plain(prev) {
+        return None;
+    }
+    heading_text(s, prev)
+}
+
+/// The heading level a line of text takes: one to five words after at most two leading tabs, ending in a letter or digit, with no
+/// object, section break, tracked deletion or control character. Heading 1, or 2 or 3 after one or two tabs; None when the line
+/// is no heading or its heading style is locked under formatting protection.
+pub(super) fn heading_text(s: &Session, para: &ew_doc::Paragraph) -> Option<u8> {
+    let text = para.text.trim_start_matches('\t');
+    let tabs = para.text.len() - text.len();
+    if !para.objects.is_empty()
+        || para.section.is_some()
+        || para.run_ranges().any(|(_, c)| c.del.is_some())
         || tabs > 2
         || !(1..=5).contains(&text.split_whitespace().count())
         || text.starts_with(char::is_whitespace)

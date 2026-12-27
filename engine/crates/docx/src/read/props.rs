@@ -4,10 +4,11 @@ use std::collections::HashMap;
 
 use ew_doc::para::cap_alt;
 use ew_doc::props::{
-    Align, Border, BorderStyle, Borders, CellProps, CharProps, CombineBrackets, EastAsianLayout,
-    HeightRule, Highlight, LineSpacing, NumRef, ParaProps, Rgb, RowProps, TabAlign, TabLeader,
-    TabStop, TableFloat, TableLook, TableProps, TextColor, TextDirection, Underline, VAlign,
-    VMerge, VertAlign,
+    Align, Border, BorderStyle, Borders, CellProps, CharProps, ColorMap, ColorMod, ColorMods,
+    CombineBrackets, EastAsianLayout, FontName, FontScript, HeightRule, Highlight, LineSpacing,
+    ModOp, NumRef, ParaProps, Rgb, RowProps, TabAlign, TabLeader, TabStop, TableFloat, TableLook,
+    TableProps, TextColor, TextDirection, ThemeColor, ThemeFaces, ThemeFont, ThemeScope, ThemeSlot,
+    Underline, VAlign, VMerge, VertAlign,
 };
 use ew_doc::section::{
     Columns, DocGrid, DocGridType, LineNumberRestart, LineNumbering, MAX_CHAR_SPACE,
@@ -99,9 +100,51 @@ pub(crate) fn text_frame(
             .map(|v| v.max(0.0))
             .or(base.map(|b| b.v_space))
             .unwrap_or(0.0),
+        anchor_lock: k
+            .attr("w:anchorLock")
+            .map(|v| !matches!(v.trim(), "0" | "false" | "off"))
+            .or(base.map(|b| b.anchor_lock))
+            .unwrap_or(false),
     }
 }
 use crate::xml::El;
+
+/// Word's names for a theme colour (`w:themeColor`, `w:clrSchemeMapping`): the theme's own twelve by index, then the four that
+/// stand for one of them through the colour map.
+pub(crate) const WORD_COLORS: [(&str, ThemeSlot); 16] = [
+    ("dark1", ThemeSlot::Dk1),
+    ("light1", ThemeSlot::Lt1),
+    ("dark2", ThemeSlot::Dk2),
+    ("light2", ThemeSlot::Lt2),
+    ("accent1", ThemeSlot::Accent1),
+    ("accent2", ThemeSlot::Accent2),
+    ("accent3", ThemeSlot::Accent3),
+    ("accent4", ThemeSlot::Accent4),
+    ("accent5", ThemeSlot::Accent5),
+    ("accent6", ThemeSlot::Accent6),
+    ("hyperlink", ThemeSlot::Hlink),
+    ("followedHyperlink", ThemeSlot::FolHlink),
+    ("text1", ThemeSlot::Tx1),
+    ("background1", ThemeSlot::Bg1),
+    ("text2", ThemeSlot::Tx2),
+    ("background2", ThemeSlot::Bg2),
+];
+
+/// The attributes of `w:clrSchemeMapping` and the name each maps, in [`ColorMap`]'s order.
+pub(crate) const MAPPING_ATTRS: [(&str, ThemeSlot); 12] = [
+    ("w:bg1", ThemeSlot::Bg1),
+    ("w:t1", ThemeSlot::Tx1),
+    ("w:bg2", ThemeSlot::Bg2),
+    ("w:t2", ThemeSlot::Tx2),
+    ("w:accent1", ThemeSlot::Accent1),
+    ("w:accent2", ThemeSlot::Accent2),
+    ("w:accent3", ThemeSlot::Accent3),
+    ("w:accent4", ThemeSlot::Accent4),
+    ("w:accent5", ThemeSlot::Accent5),
+    ("w:accent6", ThemeSlot::Accent6),
+    ("w:hyperlink", ThemeSlot::Hlink),
+    ("w:followedHyperlink", ThemeSlot::FolHlink),
+];
 
 /// Context for property reading: theme fonts and colours, and style id aliases.
 #[derive(Default)]
@@ -125,9 +168,8 @@ pub struct PropCtx {
     /// The theme's colour scheme (dk1, lt1, dk2, lt2, accent1..6, hlink, folHlink); empty when the
     /// package has none, and then `w:themeColor` falls back to the fixed colour.
     pub theme_colors: Vec<Rgb>,
-    /// `w:clrSchemeMapping`: the scheme slot each of text1, background1, text2, background2,
-    /// accent1..6, hyperlink and followedHyperlink uses. `None` = the default (same order).
-    pub color_map: Option<[usize; 12]>,
+    /// `w:clrSchemeMapping`.
+    pub color_map: ColorMap,
     /// Style id renames (e.g. a localized default paragraph style id → `Normal`).
     pub alias: HashMap<String, String>,
     /// The theme's colours (for WordArt effects in theme colours).
@@ -233,6 +275,24 @@ pub(crate) fn resolve_level_only(
 }
 
 impl PropCtx {
+    /// The theme's colours and fonts as they are read, under the file's colour map.
+    pub fn scope(&self) -> ThemeScope<'_> {
+        ThemeScope {
+            colors: &self.theme_colors,
+            map: &self.color_map,
+            major: ThemeFaces {
+                latin: &self.major_font,
+                ea: &self.major_ea,
+                cs: &self.major_cs,
+            },
+            minor: ThemeFaces {
+                latin: &self.minor_font,
+                ea: &self.minor_ea,
+                cs: &self.minor_cs,
+            },
+        }
+    }
+
     pub fn style_id(&self, id: &str) -> String {
         self.alias
             .get(id)
@@ -256,7 +316,7 @@ impl PropCtx {
     /// EasyWriter: the font a `majorEastAsia`/`minorEastAsia` theme slot names: the theme's `a:ea`, else its font for the
     /// script of `w:themeFontLang/@w:eastAsia` (the Word fixture's theme leaves `a:ea` empty and names 等线, DengXian,
     /// for Hans, which Word draws its zh-CN text in). `None` leaves the font to inherit.
-    fn ea_theme_font(&self, t: &str) -> Option<String> {
+    pub(super) fn ea_theme_font(&self, t: &str) -> Option<String> {
         let major = t.starts_with("major");
         let (ea, scripts) = if major {
             (&self.major_ea, &self.major_scripts)
@@ -277,7 +337,7 @@ impl PropCtx {
     /// font for the script of the settings' `w:themeFontLang/@w:bidi` (its `a:latin` for a Latin
     /// language), else the theme's `a:cs`, else Times New Roman; with no bidi language there,
     /// Times New Roman whatever the theme says. The run's own `w:lang` plays no part.
-    fn bidi_theme_font(&self, major: bool) -> String {
+    pub(super) fn bidi_theme_font(&self, major: bool) -> String {
         let (latin, cs, scripts) = if major {
             (&self.major_font, &self.major_cs, &self.major_scripts)
         } else {
@@ -300,41 +360,57 @@ impl PropCtx {
             .unwrap_or_else(|| BIDI_THEME_FALLBACK_FONT.to_string())
     }
 
-    /// The theme colour `e` names in `attr` (`w:themeColor`, `w:themeFill`), through the colour
-    /// scheme mapping, with its `tint` and `shade` (hex bytes) applied to the HSL luminance as
-    /// Word does. When given it supersedes the fixed colour; `None` leaves the fixed one.
-    fn theme_color(&self, e: &El, attr: &str, tint: &str, shade: &str) -> Option<Rgb> {
-        let logical = |i: usize| self.color_map.and_then(|m| m.get(i).copied()).unwrap_or(i);
-        let slot = match e.attr(attr)? {
-            "dark1" => 0,
-            "light1" => 1,
-            "dark2" => 2,
-            "light2" => 3,
-            "text1" => logical(0),
-            "background1" => logical(1),
-            "text2" => logical(2),
-            "background2" => logical(3),
-            "accent1" => logical(4),
-            "accent2" => logical(5),
-            "accent3" => logical(6),
-            "accent4" => logical(7),
-            "accent5" => logical(8),
-            "accent6" => logical(9),
-            "hyperlink" => logical(10),
-            "followedHyperlink" => logical(11),
-            _ => return None,
-        };
-        let mut c = *self.theme_colors.get(slot)?;
-        let byte = |a: &str| {
-            e.attr(a)
+    /// The font a theme slot `t` of `w:rFonts` names for text of `script`: the theme's own font where `t` is that script's
+    /// slot, else the face `t` stands for. `None` where the theme gives no face.
+    fn slot_font(&self, t: &str, script: FontScript) -> Option<FontName> {
+        let face = match script {
+            FontScript::EastAsian => self.ea_theme_font(t),
+            FontScript::Latin | FontScript::Complex => self.theme_font(t),
+        }?;
+        Some(match (script, t) {
+            (FontScript::Latin, "majorAscii" | "majorHAnsi")
+            | (FontScript::EastAsian, "majorEastAsia")
+            | (FontScript::Complex, "majorBidi") => FontName::Theme(ThemeFont::Major),
+            (FontScript::Latin, "minorAscii" | "minorHAnsi")
+            | (FontScript::EastAsian, "minorEastAsia")
+            | (FontScript::Complex, "minorBidi") => FontName::Theme(ThemeFont::Minor),
+            _ => FontName::Face(face),
+        })
+    }
+
+    /// The theme colour `e` names in `attr` (`w:themeColor`, `w:themeFill`), with its `tint` and `shade` (hex bytes). When
+    /// given it supersedes the fixed colour; `None` leaves the fixed one: `attr` names no theme colour, or the theme has none.
+    fn theme_ref(&self, e: &El, attr: &str, tint: &str, shade: &str) -> Option<ThemeColor> {
+        let name = e.attr(attr)?;
+        let (_, slot) = *WORD_COLORS.iter().find(|(n, _)| *n == name)?;
+        self.theme_colors.get(slot.index(&self.color_map))?;
+        let mut mods = ColorMods::default();
+        for (a, op) in [(tint, ModOp::WordTint), (shade, ModOp::WordShade)] {
+            if let Some(byte) = e
+                .attr(a)
                 .and_then(|v| u8::from_str_radix(v.trim(), 16).ok())
-                .map(|v| f64::from(v) / 255.0)
-        };
-        if let Some(t) = byte(tint) {
-            c = adjust_lum(c, |l| l * t + (1.0 - t));
+            {
+                mods.push(ColorMod {
+                    op,
+                    val: byte.into(),
+                })?;
+            }
         }
-        if let Some(s) = byte(shade) {
-            c = adjust_lum(c, |l| l * s);
+        Some(ThemeColor { slot, mods })
+    }
+
+    /// The colour [`Self::theme_ref`] stands for in this file, its tint and shade applied to the HSL luminance as Word does.
+    fn theme_color(&self, e: &El, attr: &str, tint: &str, shade: &str) -> Option<Rgb> {
+        let named = self.theme_ref(e, attr, tint, shade)?;
+        let mut c = *self.theme_colors.get(named.slot.index(&self.color_map))?;
+        for m in named.mods.iter() {
+            let byte = f64::from(m.val) / 255.0;
+            let light = if m.op == ModOp::WordTint {
+                1.0 - byte
+            } else {
+                0.0
+            };
+            c = adjust_lum(c, |l| l * byte + light);
         }
         Some(c)
     }
@@ -367,34 +443,32 @@ impl PropCtx {
                 "w:rFonts" => {
                     // A theme font supersedes the fixed font beside it (`w:asciiTheme` over
                     // `w:ascii`, `w:hAnsiTheme` over `w:hAnsi`).
-                    let named = |a: &str| k.attr(a).filter(|f| !f.is_empty()).map(str::to_string);
-                    let themed = |a: &str| k.attr(a).and_then(|t| self.theme_font(t));
+                    let named = |a: &str| k.attr(a).filter(|f| !f.is_empty()).map(FontName::from);
+                    let themed =
+                        |a: &str, script| k.attr(a).and_then(|t| self.slot_font(t, script));
                     // `w:eastAsia` and `w:cs` name fonts for other scripts and stay in `font_ea` /
                     // `font_cs`: `w:hint` only picks between them for ambiguous characters, never for
                     // Latin letters. A Normal style with only `w:eastAsia`/`w:cs` keeps the
                     // `docDefaults` font, and so does a hinted run, as in Word.
-                    c.font = themed("w:asciiTheme")
+                    c.font = themed("w:asciiTheme", FontScript::Latin)
                         .or_else(|| named("w:ascii"))
-                        .or_else(|| themed("w:hAnsiTheme"))
+                        .or_else(|| themed("w:hAnsiTheme", FontScript::Latin))
                         .or_else(|| named("w:hAnsi"));
                     // The complex-script font (Persian, Arabic, Hebrew text). EasyWriter: a `w:cstheme` font supersedes
                     // `w:cs` as the other theme fonts do theirs, through `bidi_theme_font` (the Word fixture's `minorBidi`,
                     // with `w:themeFontLang/@w:bidi` ar-SA, draws its Arabic and Hebrew text and labels in Arial).
-                    c.font_cs = themed("w:cstheme").or_else(|| {
+                    c.font_cs = themed("w:cstheme", FontScript::Complex).or_else(|| {
                         k.attr("w:cs")
                             .filter(|f| !f.is_empty() && f.len() < 256)
-                            .map(str::to_string)
+                            .map(FontName::from)
                     });
                     // The East Asian font (Chinese, Japanese, Korean text). EasyWriter: a `w:eastAsiaTheme` font
                     // supersedes `w:eastAsia`, as the other theme fonts do theirs.
-                    c.font_ea = k
-                        .attr("w:eastAsiaTheme")
-                        .and_then(|t| self.ea_theme_font(t))
-                        .or_else(|| {
-                            k.attr("w:eastAsia")
-                                .filter(|f| !f.is_empty() && f.len() < 256)
-                                .map(str::to_string)
-                        });
+                    c.font_ea = themed("w:eastAsiaTheme", FontScript::EastAsian).or_else(|| {
+                        k.attr("w:eastAsia")
+                            .filter(|f| !f.is_empty() && f.len() < 256)
+                            .map(FontName::from)
+                    });
                 }
                 "w:b" => c.bold = Some(on_off(k)),
                 "w:bCs" => c.bold_cs = Some(on_off(k)),
@@ -416,10 +490,10 @@ impl PropCtx {
                 "w:rtl" => c.rtl = Some(on_off(k)),
                 "w:color" => {
                     c.color = match (
-                        self.theme_color(k, "w:themeColor", "w:themeTint", "w:themeShade"),
+                        self.theme_ref(k, "w:themeColor", "w:themeTint", "w:themeShade"),
                         k.attr("w:val"),
                     ) {
-                        (Some(t), _) => Some(TextColor::Rgb(t)),
+                        (Some(t), _) => Some(TextColor::Theme(t)),
                         (None, Some(v)) if v.eq_ignore_ascii_case("auto") => Some(TextColor::Auto),
                         (None, Some(v)) => Rgb::parse(v).map(TextColor::Rgb),
                         (None, None) => None,
@@ -959,7 +1033,16 @@ pub fn tcpr(pc: &PropCtx, e: &El) -> (CellProps, bool) {
                     VMerge::Continue
                 }
             }
-            "w:tcBorders" => c.borders = Some(borders(k)),
+            "w:tcBorders" => {
+                let sides = borders(k);
+                c.diagonal_down = k.child("w:tl2br").map(border);
+                c.diagonal_up = k.child("w:tr2bl").map(border);
+                let only_diagonals = sides == Borders::default()
+                    && (c.diagonal_down.is_some() || c.diagonal_up.is_some());
+                if !only_diagonals {
+                    c.borders = Some(sides);
+                }
+            }
             "w:shd" => c.shading = pc.shd_fill(k),
             "w:noWrap" => c.no_wrap = on_off(k),
             "w:hideMark" => c.hide_mark = on_off(k),
@@ -995,8 +1078,9 @@ pub struct HfRef {
     pub rid: String,
 }
 
-/// `w:sectPr` (header/footer references are returned for the caller to resolve).
-pub fn sectpr(e: &El) -> (SectionProps, Vec<HfRef>) {
+/// `w:sectPr` (header/footer references are returned for the caller to resolve). `two_up`: the document prints two pages a
+/// sheet (2 pages per sheet or Book fold), where the page is half the sheet and the orientation the sheet's.
+pub fn sectpr(e: &El, two_up: bool) -> (SectionProps, Vec<HfRef>) {
     let mut s = SectionProps::default();
     let mut refs = Vec::new();
     for k in e.els() {
@@ -1029,6 +1113,8 @@ pub fn sectpr(e: &El) -> (SectionProps, Vec<HfRef>) {
                 s.landscape = match k.attr("w:orient") {
                     Some("landscape") => true,
                     Some(_) => false,
+                    // Word 16 writes a portrait sheet's half page, wider than tall, with no `w:orient`.
+                    None if two_up => s.page_h > s.page_w,
                     None => s.page_w > s.page_h,
                 };
             }
@@ -1264,5 +1350,190 @@ mod margin_tests {
             super::margins(&crate::xml::parse(x).unwrap()),
             [0.0, 5.4, 1584.0, 5.4]
         );
+    }
+}
+
+#[cfg(test)]
+mod theme_tests {
+    use super::PropCtx;
+    use crate::package::Package;
+    use crate::read::drawing_color::{color, scope_of};
+    use crate::xml::El;
+    use ew_doc::THEME_COLORS;
+    use ew_doc::props::{ColorMod, ModOp, Rgb, ThemeColor, ThemeSlot};
+
+    /// A theme of twelve colours no two of which are alike, so a colour read from the wrong slot shows.
+    const THEME: [Rgb; 12] = [
+        Rgb(0x10, 0x20, 0x30),
+        Rgb(0xf0, 0xe8, 0xd0),
+        Rgb(0x40, 0x10, 0x60),
+        Rgb(0xd8, 0xe0, 0xc8),
+        Rgb(0x1f, 0x77, 0xb4),
+        Rgb(0xff, 0x7f, 0x0e),
+        Rgb(0x2c, 0xa0, 0x2c),
+        Rgb(0xd6, 0x27, 0x28),
+        Rgb(0x94, 0x67, 0xbd),
+        Rgb(0x8c, 0x56, 0x4b),
+        Rgb(0xe3, 0x77, 0xc2),
+        Rgb(0x7f, 0x7f, 0x7f),
+    ];
+
+    fn each_element(e: &El, f: &mut dyn FnMut(&El)) {
+        f(e);
+        for c in e.els() {
+            each_element(c, f);
+        }
+    }
+
+    /// Every XML part of every `.pptx` and `.docx` under test/fixtures.
+    fn fixture_parts() -> Vec<(String, El)> {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../test/fixtures");
+        let mut files = Vec::new();
+        let mut todo = vec![root];
+        while let Some(dir) = todo.pop() {
+            for entry in std::fs::read_dir(&dir).expect("a fixture folder").flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    todo.push(path);
+                } else if path.extension().is_some_and(|x| x == "pptx" || x == "docx") {
+                    files.push(path);
+                }
+            }
+        }
+        let mut parts = Vec::new();
+        for path in files {
+            let Ok(pkg) = Package::open(&std::fs::read(&path).expect("a fixture")) else {
+                continue;
+            };
+            for (name, bytes) in pkg.parts() {
+                if name.ends_with(".xml")
+                    && let Ok(el) = crate::xml::parse(bytes)
+                {
+                    parts.push((format!("{}:{name}", path.display()), el));
+                }
+            }
+        }
+        parts
+    }
+
+    /// `a:schemeClr` as a theme colour: its slot and its transforms in file order, each value as the file gives it.
+    fn scheme_reference(e: &El) -> Option<ThemeColor> {
+        let slot: ThemeSlot = serde_json::from_value(serde_json::json!(e.attr("val")?)).ok()?;
+        let mut mods = ew_doc::props::ColorMods::default();
+        for m in e.els() {
+            let op: ModOp =
+                serde_json::from_value(serde_json::json!(m.name.trim_start_matches("a:"))).ok()?;
+            let val = m.attr("val").and_then(|v| v.parse().ok()).unwrap_or(0);
+            mods.push(ColorMod { op, val })?;
+        }
+        Some(ThemeColor { slot, mods })
+    }
+
+    const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+
+    /// Every name `w:themeColor` takes.
+    const WORD_NAMES: [&str; 16] = [
+        "dark1",
+        "light1",
+        "dark2",
+        "light2",
+        "text1",
+        "background1",
+        "text2",
+        "background2",
+        "accent1",
+        "accent2",
+        "accent3",
+        "accent4",
+        "accent5",
+        "accent6",
+        "hyperlink",
+        "followedHyperlink",
+    ];
+
+    /// `w:themeColor` and its `w:themeTint` and `w:themeShade` bytes as a theme colour.
+    fn word_reference(e: &El) -> Option<ThemeColor> {
+        let slot = match e.attr("w:themeColor")? {
+            "dark1" => ThemeSlot::Dk1,
+            "light1" => ThemeSlot::Lt1,
+            "dark2" => ThemeSlot::Dk2,
+            "light2" => ThemeSlot::Lt2,
+            "text1" => ThemeSlot::Tx1,
+            "background1" => ThemeSlot::Bg1,
+            "text2" => ThemeSlot::Tx2,
+            "background2" => ThemeSlot::Bg2,
+            "accent1" => ThemeSlot::Accent1,
+            "accent2" => ThemeSlot::Accent2,
+            "accent3" => ThemeSlot::Accent3,
+            "accent4" => ThemeSlot::Accent4,
+            "accent5" => ThemeSlot::Accent5,
+            "accent6" => ThemeSlot::Accent6,
+            "hyperlink" => ThemeSlot::Hlink,
+            "followedHyperlink" => ThemeSlot::FolHlink,
+            _ => return None,
+        };
+        let mut mods = ew_doc::props::ColorMods::default();
+        for (attr, op) in [
+            ("w:themeTint", ModOp::WordTint),
+            ("w:themeShade", ModOp::WordShade),
+        ] {
+            if let Some(b) = e
+                .attr(attr)
+                .and_then(|v| i32::from_str_radix(v.trim(), 16).ok())
+            {
+                mods.push(ColorMod { op, val: b })?;
+            }
+        }
+        Some(ThemeColor { slot, mods })
+    }
+
+    #[test]
+    fn a_theme_colour_resolves_as_todays_readers_do() {
+        let ctx = PropCtx {
+            theme_colors: THEME.to_vec(),
+            ..PropCtx::default()
+        };
+        let mut drawing = 0;
+        for (part, root) in fixture_parts() {
+            each_element(&root, &mut |e| {
+                if e.name == "a:schemeClr"
+                    && let Some(reference) = scheme_reference(e)
+                {
+                    for theme in [&THEME[..], &THEME_COLORS[..]] {
+                        assert_eq!(
+                            Some(reference.resolve(scope_of(theme))),
+                            color(e, theme),
+                            "{part}: {reference:?}"
+                        );
+                    }
+                    drawing += 1;
+                }
+            });
+        }
+        // The files that hold them stay in Super.
+        assert!(
+            drawing > 0 || cfg!(not(feature = "super-fixtures")),
+            "the fixtures' a:schemeClr cases: {drawing}"
+        );
+        // Word's cases: each name with no byte, a tint, a shade and both.
+        for name in WORD_NAMES {
+            for bytes in [
+                "",
+                r#" w:themeTint="99""#,
+                r#" w:themeShade="BF""#,
+                r#" w:themeTint="33" w:themeShade="80""#,
+            ] {
+                let xml = format!(
+                    r#"<w:color xmlns:w="{W}" w:val="000000" w:themeColor="{name}"{bytes}/>"#
+                );
+                let e = crate::xml::parse(xml.as_bytes()).expect("the element reads");
+                let reference = word_reference(&e).expect("a theme colour");
+                assert_eq!(
+                    Some(reference.resolve(scope_of(&THEME))),
+                    ctx.theme_color(&e, "w:themeColor", "w:themeTint", "w:themeShade"),
+                    "{xml}"
+                );
+            }
+        }
     }
 }

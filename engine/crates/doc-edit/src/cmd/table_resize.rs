@@ -6,12 +6,12 @@
 //! made the drawn columns differ from the stored grid. The app sends each finished drag here,
 //! so every drag is one undo step.
 
-use serde_json::Value;
 use ew_doc::props::{Align, HeightRule, VMerge};
 use ew_doc::table::MAX_COLS;
 use ew_doc::{Cell, Document, Path, StoryRef, Table};
 use ew_doc_layout::{DocLayout, Placed};
 use ew_geom::Rect;
+use serde_json::Value;
 
 use super::sel_result;
 use crate::{CmdError, CmdResult, CommandSpec, Session, p};

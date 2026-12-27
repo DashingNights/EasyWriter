@@ -1,7 +1,8 @@
 use super::{
-    CharProps, CmdError, CmdResult, InlineObject, Pos, Selection, Session, StoryRef, Value, json,
-    p, sel_result,
+    CharProps, CmdError, CmdResult, InlineObject, Pos, Selection, Session, StoryRef, Value,
+    delete_selection, json, p, sel_result,
 };
+use crate::cmd::objects::link_span;
 
 /// What a link can point to inside the document (Insert › Link › Place in This Document): the top
 /// of the document, its headings (body block, level, text) and its bookmarks, without the hidden
@@ -52,7 +53,10 @@ fn place_target(s: &mut Session, v: &Value) -> Result<Option<(String, String)>, 
 
 pub(super) fn link(s: &mut Session, v: &Value) -> CmdResult {
     let (url, label) = match p::str(v, "url") {
-        Some(url) => (url.to_string(), url.to_string()),
+        Some(url) => (
+            url.to_string(),
+            p::str(v, "name").unwrap_or(url).to_string(),
+        ),
         None => match place_target(s, v)? {
             Some(t) => t,
             None => {
@@ -65,6 +69,24 @@ pub(super) fn link(s: &mut Session, v: &Value) -> CmdResult {
         return Err(CmdError::Params("bad url".into()));
     }
     let style = Some("Hyperlink".to_string());
+    if p::bool(v, "edit") == Some(true) {
+        let at = s.sel.focus.clone();
+        let span = s.sel.is_collapsed().then(|| s.doc.para_at(&at)).flatten();
+        if let Some((from, to)) = span.and_then(|para| link_span(para, at.off)) {
+            s.sel = Selection {
+                anchor: Pos {
+                    off: from,
+                    ..at.clone()
+                },
+                focus: Pos { off: to, ..at },
+            };
+        }
+        let text = p::str(v, "text").filter(|t| !t.is_empty());
+        if !s.sel.is_collapsed() && text.is_some_and(|t| t != s.selected_text()) {
+            let at = delete_selection(s)?;
+            s.sel = Selection::caret(at);
+        }
+    }
     if s.sel.is_collapsed() {
         let text = p::str(v, "text").unwrap_or(&label).to_string();
         let mut props = s.typing_props();
@@ -120,7 +142,6 @@ pub fn bookmark_span(doc: &ew_doc::Document, name: &str, start: &Pos) -> (Pos, P
 /// Remove bookmark `name`'s start and end marks, in whichever paragraphs and stories they are,
 /// keeping the selection on the same text. Returns whether the bookmark was there.
 fn remove_bookmark(s: &mut Session, name: &str) -> Result<bool, CmdError> {
-    let mark_len = ew_doc::para::OBJ.len_utf8();
     let mut found = false;
     let stories: Vec<StoryRef> = std::iter::once(StoryRef::Body)
         .chain(s.doc.parts.keys().map(|k| StoryRef::Part(*k)))
@@ -144,15 +165,7 @@ fn remove_bookmark(s: &mut Session, name: &str) -> Result<bool, CmdError> {
             if marks.is_empty() {
                 continue;
             }
-            let para = s.doc.para_mut(story, &path)?;
-            for off in marks.into_iter().rev() {
-                para.delete(off, off + mark_len)?;
-                for at in [&mut s.sel.anchor, &mut s.sel.focus] {
-                    if at.story == story && at.path == path && at.off > off {
-                        at.off = at.off.saturating_sub(mark_len);
-                    }
-                }
-            }
+            crate::cmd::delete_marks(s, story, &path, &marks)?;
         }
     }
     s.clamp_selection();
@@ -177,15 +190,10 @@ pub(super) fn bookmark(s: &mut Session, v: &Value) -> CmdResult {
     // Replace an existing bookmark of the same name.
     remove_bookmark(s, &name)?;
     let (a, b) = s.sel.ordered();
-    let props = CharProps::default();
-    let end = s
-        .doc
-        .insert_object(&b, InlineObject::BookmarkEnd { name: name.clone() }, &props)?;
-    s.doc.insert_object(
-        &a,
-        InlineObject::BookmarkStart { name: name.clone() },
-        &props,
+    crate::cmd::insert_marks(
+        s,
+        (&a, InlineObject::BookmarkStart { name: name.clone() }),
+        (&b, InlineObject::BookmarkEnd { name }),
     )?;
-    let _ = end;
     sel_result(s)
 }

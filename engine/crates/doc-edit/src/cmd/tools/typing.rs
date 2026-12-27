@@ -71,10 +71,11 @@ pub fn autocorrect_word(s: &mut Session, on_enter: bool) -> Result<(), CmdError>
     // (#835) and the case mapping (#1923). Text with no language at all is in the editing
     // language (a Polish interface writes Polish), else English.
     let lang: Option<String> = s.doc.para_at(&f).and_then(|p| {
-        let rc = s
-            .doc
-            .styles
-            .resolve_char(p.props.style.as_deref(), p.props_of_char(start));
+        let rc = s.doc.styles.resolve_char(
+            s.doc.settings.theme_scope(),
+            p.props.style.as_deref(),
+            p.props_of_char(start),
+        );
         rc.lang.clone()
     });
     let lang = lang.or_else(|| s.editing_lang.clone());
@@ -184,28 +185,8 @@ pub fn autocorrect_word(s: &mut Session, on_enter: bool) -> Result<(), CmdError>
         return Ok(());
     }
     // Web addresses become links (trailing punctuation stays outside).
-    let lower = word.to_ascii_lowercase();
-    if ac.links
-        && (lower.starts_with("http://")
-            || lower.starts_with("https://")
-            || lower.starts_with("www."))
-        && word.len() > 8
-    {
-        let url = word.trim_end_matches(|c: char| ".,;:!?)]\"'”’".contains(c));
-        let href = if lower.starts_with("www.") {
-            format!("http://{url}")
-        } else {
-            url.to_string()
-        };
-        let url_end = start + url.len();
-        // A slide's text (a document with level styles) keeps the link and has no Word character style to give it.
-        let styled = s.doc.settings.level_styles.is_empty();
-        s.doc.format_range(&at(start), &at(url_end), &|c| {
-            c.link = Some(href.clone());
-            if styled {
-                c.style = Some("Hyperlink".into());
-            }
-        })?;
+    if let Some((len, href)) = link_target(&word).filter(|_| ac.links) {
+        link_range(s, &at(start), &at(start + len), &href)?;
         // Typing after the link isn't part of it (but keeps the text's other formatting, or
         // the formatting outside a `*bold*` or `_italic_` span).
         let mut after = outside.unwrap_or_else(|| {
@@ -496,7 +477,7 @@ fn emphasis_at_caret(s: &Session, on_enter: bool) -> Option<(usize, usize, bool)
 /// holds a letter or digit and neither starts nor ends with white space, so `2*3*`, `file_name_`
 /// and `*?!*` stay as typed. Text holding an object (a picture, field or content control) is left
 /// alone.
-fn emphasis_span(text: &str) -> Option<(usize, usize, bool)> {
+pub(crate) fn emphasis_span(text: &str) -> Option<(usize, usize, bool)> {
     let mark = text
         .chars()
         .next_back()
@@ -521,7 +502,7 @@ fn emphasis_span(text: &str) -> Option<(usize, usize, bool)> {
 }
 
 /// Byte length of an ordinal suffix to superscript ("1st" → 2), if `word` is a correct ordinal.
-fn ordinal_suffix(word: &str) -> Option<usize> {
+pub(crate) fn ordinal_suffix(word: &str) -> Option<usize> {
     let digits = word.find(|c: char| !c.is_ascii_digit())?;
     let (num, suffix) = word.split_at(digits);
     if num.is_empty() || num.len() > 9 {
@@ -536,6 +517,38 @@ fn ordinal_suffix(word: &str) -> Option<usize> {
         _ => "th",
     };
     (suffix == want).then_some(2)
+}
+
+/// The link a web address `word` becomes: the byte length of the address (its trailing punctuation stays outside) and its href,
+/// "http://" put before a "www." address. None unless the word starts with "http://", "https://" or "www." and is longer than 8
+/// bytes.
+pub(crate) fn link_target(word: &str) -> Option<(usize, String)> {
+    let lower = word.to_ascii_lowercase();
+    if !(lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("www."))
+        || word.len() <= 8
+    {
+        return None;
+    }
+    let url = word.trim_end_matches(|c: char| ".,;:!?)]\"'”’".contains(c));
+    let href = if lower.starts_with("www.") {
+        format!("http://{url}")
+    } else {
+        url.to_string()
+    };
+    Some((url.len(), href))
+}
+
+/// Links `a..b` to `href` in the Hyperlink character style. A slide's text (a document with level styles) keeps the link and
+/// has no Word character style to give it.
+pub(crate) fn link_range(s: &mut Session, a: &Pos, b: &Pos, href: &str) -> Result<(), CmdError> {
+    let styled = s.doc.settings.level_styles.is_empty();
+    s.doc.format_range(a, b, &|c| {
+        c.link = Some(href.to_owned());
+        if styled {
+            c.style = Some("Hyperlink".into());
+        }
+    })?;
+    Ok(())
 }
 
 /// Abbreviations whose full stop doesn't end a sentence.

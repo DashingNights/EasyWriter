@@ -7,6 +7,7 @@ use super::{
     Block, CharProps, CmdError, CmdResult, FieldCode, InlineObject, NumFormat, Paragraph, Path,
     Pos, Selection, Session, StoryRef, Value, p, sel_result,
 };
+use ew_doc::numfmt::DateOrder;
 
 /// The `\*` format switch value for a caption's number format (OOXML names work too).
 pub fn seq_format(name: &str) -> &'static str {
@@ -161,9 +162,8 @@ pub fn update_seq(s: &mut Session) -> Result<(), CmdError> {
                     ));
                 }
                 "STYLEREF" => {
-                    let ix = styles.get_or_insert_with(|| {
-                        ew_doc_layout::styleref::StyleIndex::build(&s.doc)
-                    });
+                    let ix = styles
+                        .get_or_insert_with(|| ew_doc_layout::styleref::StyleIndex::build(&s.doc));
                     if let Some(i) = ix.index_of(&path) {
                         updates.push((
                             k,
@@ -298,14 +298,7 @@ pub fn update_fields_in(s: &mut Session, all: bool) -> Result<(), CmdError> {
             let name = ew_doc_layout::fields::field_name(instr);
             match name.as_str() {
                 "DATE" | "TIME" | "CREATEDATE" | "SAVEDATE" | "PRINTDATE" => {
-                    let pic = date_picture(instr).unwrap_or_else(|| {
-                        if name == "TIME" {
-                            "h:mm am/pm".into()
-                        } else {
-                            "M/d/yyyy".into()
-                        }
-                    });
-                    updates.push((k, text_result(instr, crate::cmd::insert::format_date(&pic))));
+                    updates.push((k, date_result(instr, &name, s.date_order)));
                 }
                 "REF" | "PAGEREF" => {
                     let f = FieldCode::parse(instr);
@@ -407,6 +400,20 @@ pub fn update_fields_in(s: &mut Session, all: bool) -> Result<(), CmdError> {
     update_toc(s)
 }
 
+/// The result of date field `name` (`DATE`, `TIME`, `CREATEDATE`, `SAVEDATE` or `PRINTDATE`) with code `instr`, now: its `\@`
+/// picture, else `h:mm am/pm` for `TIME` and the short date of `order` for the others.
+fn date_result(instr: &str, name: &str, order: DateOrder) -> String {
+    let picture = date_picture(instr).unwrap_or_else(|| {
+        if name == "TIME" {
+            "h:mm am/pm"
+        } else {
+            order.short_date_picture()
+        }
+        .to_owned()
+    });
+    text_result(instr, crate::cmd::insert::format_date(&picture))
+}
+
 /// Refresh every unlocked `DATE` and `TIME` field to now, as Word does whenever it shows,
 /// prints or exports a document: a letter written from a template carries today's date, not the
 /// date the template was last saved (#1672).
@@ -414,8 +421,8 @@ pub fn update_fields_in(s: &mut Session, all: bool) -> Result<(), CmdError> {
 /// Only those two. `CREATEDATE`, `SAVEDATE` and `PRINTDATE` record when something happened and
 /// are not "now"; `REF`, `PAGEREF`, `TOC` and citations are refreshed on an explicit update
 /// (`fields.updateAll`) and not on open, again as Word does. A field carrying `w:fldLock` keeps
-/// its stored result, which is what the lock is for.
-pub fn refresh_date_fields(doc: &mut ew_doc::Document) {
+/// its stored result, which is what the lock is for. A `DATE` field with no picture shows in `order`.
+pub fn refresh_date_fields(doc: &mut ew_doc::Document, order: DateOrder) {
     let stories: Vec<StoryRef> = std::iter::once(StoryRef::Body)
         .chain(doc.parts.keys().copied().map(StoryRef::Part))
         .collect();
@@ -438,15 +445,7 @@ pub fn refresh_date_fields(doc: &mut ew_doc::Document) {
                 if !matches!(name.as_str(), "DATE" | "TIME") {
                     continue;
                 }
-                // Word's default picture when the code carries no `\@` switch.
-                let pic = date_picture(instr).unwrap_or_else(|| {
-                    if name == "TIME" {
-                        "h:mm am/pm".into()
-                    } else {
-                        "M/d/yyyy".into()
-                    }
-                });
-                updates.push((k, text_result(instr, crate::cmd::insert::format_date(&pic))));
+                updates.push((k, date_result(instr, &name, order)));
             }
             if updates.is_empty() {
                 continue;

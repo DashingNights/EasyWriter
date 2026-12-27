@@ -17,6 +17,31 @@ pub(super) fn with_table(s: &mut Session, f: impl Fn(&mut Table)) -> CmdResult {
     sel_result(s)
 }
 
+/// Refuses a command that moves text into or out of the cells `moves` takes, by (row, cell), when one of them or its row is
+/// marked inserted, deleted or merged, as resolving that mark would take the moved text with it.
+pub(in crate::cmd) fn refuse_marked(
+    t: &Table,
+    moves: impl Fn(usize, usize) -> bool,
+    verb: &str,
+) -> Result<(), CmdError> {
+    let marked = t.rows.iter().enumerate().any(|(r, row)| {
+        let mut moved = (0..row.cells.len()).filter(|&c| moves(r, c)).peekable();
+        moved.peek().is_some()
+            && (row.props.ins.is_some()
+                || row.props.del.is_some()
+                || moved.any(|c| {
+                    let p = &row.cells[c].props;
+                    p.ins.is_some() || p.del.is_some() || p.merge.is_some()
+                }))
+    });
+    if marked {
+        return Err(CmdError::Disabled(format!(
+            "The cells can't {verb} while one of them or its row is marked inserted, deleted or merged; accept or reject that change first."
+        )));
+    }
+    Ok(())
+}
+
 /// Selected cells: (row, cell) pairs covered by the selection (at least the caret's cell).
 pub fn selected_cells(s: &Session) -> Vec<(usize, usize)> {
     // Whole cells selected (a column, say): just those, by grid column, so merged cells count.

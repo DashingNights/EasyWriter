@@ -25,7 +25,9 @@ pub(crate) fn left_out_objects<'p>(
     if (hide_deleted.any() || !show_hidden) && !p.objects.is_empty() {
         let style = p.props.style.as_deref();
         let is_left = |c: &CharProps| {
-            let rc = doc.styles.resolve_char_in(style, table_chr, c);
+            let rc = doc
+                .styles
+                .resolve_char_in(doc.settings.theme_scope(), style, table_chr, c);
             para::left_out(doc, &rc, show_hidden, hide_deleted)
         };
         // Runs and objects are both in order: one walk finds each object's run (past the last run,
@@ -166,7 +168,7 @@ fn relative_size(f: &PageFrame, w: f32, h: f32, float: &Float) -> (f32, f32) {
 }
 
 /// EasyWriter engine-fidelity-3: a picture sized relative to a page area keeps its proportions in its frame (`rect`), from
-/// its top left (Word pages 398 to 400). ponytail: shapes stretch to the frame, unprobed.
+/// its top left (Word pages 398 to 400). Shapes stretch to the frame, unprobed.
 fn fit_picture(rect: Rect, (w, h): (f32, f32), float: &Float) -> Rect {
     if (float.rel_w.is_none() && float.rel_h.is_none()) || w <= 0.0 || h <= 0.0 {
         return rect;
@@ -486,7 +488,7 @@ fn canvas_shape(c: &ew_doc::para::CanvasStyle) -> ew_doc::shape::Shape {
     let (shape, _) = ew_doc::shape::Shape::from_legacy(
         ew_doc::para::ShapeKind::Rectangle,
         c.fill.as_ref(),
-        c.stroke,
+        c.stroke.map(Into::into),
         c.stroke_width,
         None,
         Default::default(),
@@ -550,7 +552,7 @@ pub(crate) fn anchor_floats(
             sect: pb.sect,
             origin: (0.0, 0.0),
             number: pb.number,
-            mirror: ctx.mirror,
+            multiple_pages: ctx.multiple_pages,
         };
         // An object left out of the layout (hidden, or deleted in the final text) is not placed, so
         // it takes no room either.

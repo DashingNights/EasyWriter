@@ -13,7 +13,7 @@ super-fixtures = []
 
 [dependencies]
 ew-doc = { workspace = true }
-ew-geom = { workspace = true }
+ew-geom = { workspace = true, features = ["image"] }
 ew-shape = { workspace = true }
 quick-xml = { workspace = true }
 zip = { workspace = true }

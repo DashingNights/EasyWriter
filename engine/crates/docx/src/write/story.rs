@@ -2,8 +2,8 @@
 
 use ew_doc::effects::ShapeEffects;
 use ew_doc::fill::{Fill, GradientFlip, GradientKind, PathShape};
-use ew_doc::para::{AltText, Anchor, Float, NoteKind, Wrap};
-use ew_doc::props::{CharProps, PropChange, Rgb, TextColor};
+use ew_doc::para::{Anchor, Float, NoteKind, Wrap};
+use ew_doc::props::{CharProps, PropChange};
 use ew_doc::section::{LineNumberRestart, NoteProps, SectionProps, SectionStart};
 use ew_doc::table::Table;
 use ew_doc::{Block, Blocks, InlineObject, Paragraph, RevisionKind};
@@ -21,7 +21,7 @@ pub(crate) mod drawing;
 mod field;
 mod object;
 mod para;
-mod picture_look;
+pub(crate) mod picture_look;
 mod section;
 mod toc;
 

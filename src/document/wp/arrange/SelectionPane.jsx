@@ -31,13 +31,13 @@ const renamed = (node, name) => (['image', 'textBox'].includes(node.type.name) ?
 const itemName = (i) => htmlToText(i.html ?? '') || (i.type === 'shape' && kindOf(i.shape) && shapeName(i.shape))
   || (i.type === 'connector' && lineOf(i)) || i.type[0].toUpperCase() + i.type.slice(1);
 
-const Btn = ({ label, onClick, disabled, children }) => (
-  <button type="button" aria-label={label} title={label} disabled={disabled} onClick={onClick}
+const Btn = ({ label, onClick, disabled, reason, children }) => (
+  <button type="button" aria-label={label} title={reason ?? label} disabled={disabled || !!reason} onClick={onClick}
     className="flex h-7 items-center justify-center rounded-md border px-2 text-xs hover:bg-accent disabled:opacity-50">{children ?? label}</button>
 );
 
 /** The pane on a canvas draft: the engine's list (arrange.selectionPane), front-most first; a click selects, the eye hides
- * (object.hidden), the arrows step the order. */
+ * (object.hidden), the arrows step the order. In a protected document the names still select and the rest is off with the reason. */
 // ponytail: lists the whole document's objects and has no rename or drag reorder (the engine keeps no object names, and
 // arrange.order steps one place). List one page, rename and drag when the engine has a name and an order-to command.
 function CanvasSelectionPane({ ctx }) {
@@ -46,13 +46,15 @@ function CanvasSelectionPane({ ctx }) {
   const rows = [...list].sort((a, b) => (b.floating - a.floating) || (a.floating ? b.z - a.z : 0) || b.index - a.index);
   const exec = (id, args) => ctx.engine.exec(id, args);
   const isFloat = rows.some((r) => r.floating && JSON.stringify(r.pos) === at);
+  const can = ctx.stateOf('object.hidden');
+  const off = can?.enabled === false ? can.reason ?? undefined : undefined;
   return (
     <div className="flex flex-col gap-2 p-2">
       <div className="flex flex-wrap items-center gap-1">
-        <Btn label="Show All" onClick={() => exec('object.hidden', { hidden: false })} />
-        <Btn label="Hide All" onClick={() => exec('object.hidden', { hidden: true })} />
-        <Btn label="Bring Forward" disabled={!isFloat} onClick={() => run('layout.arrange.bringForward.bringForward')}><ChevronUp className="size-4" /></Btn>
-        <Btn label="Send Backward" disabled={!isFloat} onClick={() => run('layout.arrange.sendBackward.sendBackward')}><ChevronDown className="size-4" /></Btn>
+        <Btn label="Show All" reason={off} onClick={() => exec('object.hidden', { hidden: false })} />
+        <Btn label="Hide All" reason={off} onClick={() => exec('object.hidden', { hidden: true })} />
+        <Btn label="Bring Forward" reason={off} disabled={!isFloat} onClick={() => run('layout.arrange.bringForward.bringForward')}><ChevronUp className="size-4" /></Btn>
+        <Btn label="Send Backward" reason={off} disabled={!isFloat} onClick={() => run('layout.arrange.sendBackward.sendBackward')}><ChevronDown className="size-4" /></Btn>
       </div>
       <ul role="tree" aria-label="Objects in this document" className="flex flex-col">
         {!rows.length && <li className="px-2 py-1 text-xs text-muted-foreground">No objects in this document.</li>}
@@ -64,9 +66,9 @@ function CanvasSelectionPane({ ctx }) {
                 <button type="button" className={`min-w-0 flex-1 truncate text-left text-xs ${r.hidden ? 'text-muted-foreground' : ''}`}
                   onClick={() => exec('select.objects', { index: r.index })}>{r.name}</button>
                 {r.floating && (
-                  <button type="button" data-eye="" aria-label={r.hidden ? `Show ${r.name}` : `Hide ${r.name}`} aria-pressed={!r.hidden}
+                  <button type="button" data-eye="" aria-label={r.hidden ? `Show ${r.name}` : `Hide ${r.name}`} aria-pressed={!r.hidden} disabled={!!off} title={off}
                     onClick={() => exec('object.hidden', { hidden: !r.hidden, index: r.index })}
-                    className="flex size-6 items-center justify-center rounded-sm hover:bg-accent [&_svg]:size-3.5">
+                    className="flex size-6 items-center justify-center rounded-sm hover:bg-accent disabled:opacity-50 [&_svg]:size-3.5">
                     {r.hidden ? <EyeOff /> : <Eye />}
                   </button>
                 )}

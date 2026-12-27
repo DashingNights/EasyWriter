@@ -104,9 +104,7 @@ pub(super) fn caption_label(p: &Paragraph, text: &str) -> Option<String> {
             let after_previous = i
                 .checked_sub(1)
                 .and_then(|k| fields.get(k))
-                .map_or(0, |(o, _)| {
-                    o.saturating_add(ew_doc::para::OBJ.len_utf8())
-                });
+                .map_or(0, |(o, _)| o.saturating_add(ew_doc::para::OBJ.len_utf8()));
             said(0, first)
                 .or_else(|| said(after_previous, *seq_at))
                 .or_else(|| {

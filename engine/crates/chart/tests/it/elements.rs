@@ -4,10 +4,10 @@
 //! 73.17..159.72 (the value labels' widest, "400", is 13.5, then 7.5; half a line of 10.89 at the top; 10.89 + 7.5 under it). Its
 //! ticks are 0 to 400 by 100.
 
-use kurbo::{PathEl, Rect, Size};
 use ew_chart::{
     Chart, Codes, Grid, Grouping, Ink, Kind, Layout, Mark, NoFormats, Numbers, layout, layout_with,
 };
+use kurbo::{PathEl, Rect, Size};
 
 use crate::Fixed;
 

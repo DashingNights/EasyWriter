@@ -519,7 +519,7 @@ mod complex {
         if out.is_empty() { n.to_string() } else { out }
     }
 
-    /// Words to ten, Devanagari digits past it (ponytail: Word's words past ten were not probed).
+    /// Words to ten, Devanagari digits past it (Word's words past ten were not probed).
     pub(super) fn hindi_counting(n: u32) -> String {
         HINDI_WORDS
             .get(n as usize)

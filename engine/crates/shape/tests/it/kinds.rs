@@ -1,10 +1,10 @@
 //! The native kinds: each kind's figure against today's `scene::shape_path`, how far each passes its rectangle, and which
 //! geometries are drawn as a kind.
 
-use kurbo::{BezPath, Rect, Shape as _};
 use ew_doc::para::ShapeKind;
 use ew_doc::shape::{Corners, Geometry, STAR5_INNER, Shape, Sweep};
 use ew_shape::{bounds, kind_bleed, kind_path, native_kind, outline};
+use kurbo::{BezPath, Rect, Shape as _};
 
 use crate::figure::{SIZES, TOLERANCE, apart, preset, shape_of};
 

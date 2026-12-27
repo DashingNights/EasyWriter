@@ -1,5 +1,6 @@
 // Revision balloons, the people filter and the Reviewing pane's counts (docs/plans/word plan.md §3 markup). Pure: node tests load it.
 // Reads revisions from review.mjs revisionsOf and settings.word.tracking (plan.md §1.12) with the names tracking draws from.
+import { TABLE_CHANGES } from '../../../suggest/cards.mjs';
 import { describe } from './describe.mjs';
 
 /** `s` cut to `n` characters with an ellipsis ('' for none). */
@@ -47,6 +48,22 @@ export function summary(revisions, comments) {
     else if (op === 'delete') s.deletions++;
   }
   return s;
+}
+
+const ENGINE_KIND = { insert: 'Inserted', delete: 'Deleted', merge: 'Merged', format: 'Formatted', moveFrom: 'Moved', moveTo: 'Moved',
+  paragraph: 'Paragraph mark' };
+
+/** An engine change kind (review.changes) as the pane shows and counts it → {kind: 'Deleted table row', op: 'delete'}. */
+export function engineChange(kind) {
+  const [op, what] = TABLE_CHANGES[kind] ?? [kind];
+  return { kind: [ENGINE_KIND[op] ?? op, what].filter(Boolean).join(' '), op };
+}
+
+/** `summary` of a canvas draft's rows: `changes` with engineChange's `op`, and `comments`. */
+export function engineSummary(changes, comments) {
+  const count = (...ops) => changes.filter((r) => ops.includes(r.op)).length;
+  return { total: changes.length + comments.length, insertions: count('insert'), deletions: count('delete'), moves: count('moveFrom', 'moveTo'),
+    formatting: count('format', 'paragraph', 'merge'), comments: comments.length };
 }
 
 /** Every reviewer of the document, sorted: the authors of tracked changes and comments and the names in doc.attrs.people. */

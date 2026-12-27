@@ -27,7 +27,7 @@ fn part(plot: &str) -> String {
 }
 
 fn converted(xml: &str) -> WordChart {
-    convert(&xml::parse(xml.as_bytes()).expect("a chart part"), None)
+    chart_of_part(&xml::parse(xml.as_bytes()).expect("a chart part"), None)
 }
 
 fn converts(xml: &str) -> (Chart, Vec<String>) {
@@ -224,25 +224,33 @@ fn a_combo_of_two_kinds_stays() {
 }
 
 #[test]
-fn two_plots_of_one_kind_join_their_series_in_order_on_one_axis() {
-    // The plot on the secondary axes (3 and 4) comes first in the file and holds the series of order 0.
-    let primary = bar(
+fn two_plots_of_one_kind_join_on_one_pair_of_axes_and_stay_on_two() {
+    // The second plot comes first in the file and holds the series of order 0.
+    let first = bar(
         "clustered",
         &ser(1, "Mobile", &["Jan", "Feb"], &["80", "200"], "General", ""),
     );
-    let secondary = format!(
-        r#"<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>{}<c:axId val="3"/><c:axId val="4"/></c:barChart>"#,
-        ser(
-            0,
-            "Desktop",
-            &["Jan", "Feb"],
-            &["186", "305"],
-            "General",
-            ""
+    let second = |ids: [u8; 2]| {
+        format!(
+            r#"<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>{}<c:axId val="{}"/><c:axId val="{}"/></c:barChart>"#,
+            ser(
+                0,
+                "Desktop",
+                &["Jan", "Feb"],
+                &["186", "305"],
+                "General",
+                ""
+            ),
+            ids[0],
+            ids[1]
         )
-    );
+    };
     let more = r#"<c:catAx><c:axId val="3"/><c:delete val="1"/><c:axPos val="b"/><c:crossAx val="4"/></c:catAx><c:valAx><c:axId val="4"/><c:axPos val="r"/><c:crossAx val="3"/></c:valAx>"#;
-    let (chart, left_out) = converts(&part(&format!("{secondary}{primary}{AXES}{more}")));
+    assert_eq!(
+        converted(&part(&format!("{}{first}{AXES}{more}", second([3, 4])))),
+        stays("barChart", Stays::SecondAxis)
+    );
+    let (chart, left_out) = converts(&part(&format!("{}{first}{AXES}", second([1, 2]))));
     assert_eq!(chart.kind, Kind::Column(Grouping::Standard));
     assert_eq!(
         values(&chart),
@@ -251,7 +259,17 @@ fn two_plots_of_one_kind_join_their_series_in_order_on_one_axis() {
             ("Mobile", vec![Some(80.0), Some(200.0)])
         ]
     );
-    assert_eq!(left_out, ["secondary axis"]);
+    assert!(left_out.is_empty(), "{left_out:?}");
+}
+
+#[test]
+fn a_column_chart_with_a_second_value_axis_stays() {
+    let plot = bar("clustered", &desktop_and_mobile());
+    let second = r#"<c:valAx><c:axId val="4"/><c:axPos val="r"/><c:crossAx val="1"/></c:valAx>"#;
+    assert_eq!(
+        converted(&part(&format!("{plot}{AXES}{second}"))),
+        stays("barChart", Stays::SecondAxis)
+    );
 }
 
 #[test]
@@ -311,7 +329,7 @@ fn a_scatter_converts_with_its_x_values_and_no_categories() {
 }
 
 #[test]
-fn a_scatters_series_with_their_own_x_values_say_so() {
+fn a_scatters_series_keep_their_own_x_values_and_nothing_is_left_out() {
     // B has no x values in the file: it is drawn at 1, 2, 3.
     let sers = [
         xy(0, "A", &["5", "6", "7"], "General", &["1", "2", "3"]),
@@ -323,7 +341,51 @@ fn a_scatters_series_with_their_own_x_values_say_so() {
         chart.series[1].x_values,
         Some(vec![Some(1.0), Some(2.0), Some(3.0)])
     );
-    assert_eq!(left_out, ["its own x values for each series"]);
+    assert!(left_out.is_empty(), "{left_out:?}");
+}
+
+/// A scatter series whose `c:xVal` holds `x`, with the y values 1, 2, 3.
+fn x_ser(order: usize, x: &str) -> String {
+    format!(
+        r#"<c:ser>{}<c:xVal>{x}</c:xVal><c:yVal>{}</c:yVal></c:ser>"#,
+        name(order, "S"),
+        num_cache("General", &["1", "2", "3"])
+    )
+}
+
+#[test]
+fn a_scatters_x_labels_that_read_as_numbers_move_no_point_and_are_left_out() {
+    let one_two_three = Some(vec![Some(1.0), Some(2.0), Some(3.0)]);
+    let years = str_cache(&["2019", "2020", "2035"]);
+    let (chart, left_out) = converts(&part(&scatter(&x_ser(0, &years))));
+    assert_eq!(chart.series[0].x_values, one_two_three);
+    assert!(chart.categories.is_empty(), "{:?}", chart.categories);
+    assert_eq!(left_out, ["text in the X column"]);
+
+    // Only the first series has labels: the second keeps its numbers.
+    let mixed = [
+        x_ser(0, &str_cache(&["a", "b", "c"])),
+        x_ser(1, &num_cache("General", &["5", "6", "7"])),
+    ]
+    .concat();
+    let (chart, left_out) = converts(&part(&scatter(&mixed)));
+    assert_eq!(chart.series[0].x_values, one_two_three);
+    assert_eq!(
+        chart.series[1].x_values,
+        Some(vec![Some(5.0), Some(6.0), Some(7.0)])
+    );
+    assert_eq!(left_out, ["text in the X column"]);
+
+    let levels = r#"<c:multiLvlStrRef><c:f>Sheet1!$A$2:$B$4</c:f><c:multiLvlStrCache><c:ptCount val="3"/><c:lvl><c:pt idx="0"><c:v>a</c:v></c:pt></c:lvl></c:multiLvlStrCache></c:multiLvlStrRef>"#;
+    let (chart, left_out) = converts(&part(&scatter(&x_ser(0, levels))));
+    assert_eq!(chart.series[0].x_values, one_two_three);
+    assert_eq!(left_out, ["text in the X column"]);
+
+    // A reference with no cache holds no text to leave out.
+    let bare = "<c:strRef><c:f>Sheet1!$A$2:$A$4</c:f></c:strRef>";
+    let (chart, left_out) = converts(&part(&scatter(&x_ser(0, bare))));
+    assert_eq!(chart.series[0].x_values, one_two_three);
+    assert!(left_out.is_empty(), "{left_out:?}");
 }
 
 #[test]
@@ -383,6 +445,149 @@ fn a_trendline_is_left_out() {
     );
     let (_, left_out) = converts(&part(&format!("{}{AXES}", bar("clustered", &sers))));
     assert_eq!(left_out, ["trendline"]);
+}
+
+/// A bar series whose categories are levels deep (`c:multiLvlStrRef`): `inner` at every index (a "" is no point), then each of
+/// `outer`, inner first, with its labels at the index their group starts.
+fn level_ser(inner: &[&str], outer: &[&[(usize, &str)]]) -> String {
+    let groups: String = outer
+        .iter()
+        .map(|level| {
+            let labels: String = level
+                .iter()
+                .map(|(k, v)| format!(r#"<c:pt idx="{k}"><c:v>{v}</c:v></c:pt>"#))
+                .collect();
+            format!("<c:lvl>{labels}</c:lvl>")
+        })
+        .collect();
+    let values: Vec<String> = (1..=inner.len()).map(|v| v.to_string()).collect();
+    let values: Vec<&str> = values.iter().map(String::as_str).collect();
+    format!(
+        r#"<c:ser>{}<c:cat><c:multiLvlStrRef><c:f>Sheet1!$A$2:$B$9</c:f><c:multiLvlStrCache><c:ptCount val="{}"/><c:lvl>{}</c:lvl>{groups}</c:multiLvlStrCache></c:multiLvlStrRef></c:cat><c:val>{}</c:val></c:ser>"#,
+        name(0, "Sales"),
+        inner.len(),
+        pts(inner),
+        num_cache("General", &values)
+    )
+}
+
+/// The levels joined as `categories`, the outer level listed as "category groups (...)".
+#[test]
+fn two_level_categories_convert_as_joined_labels_with_the_groups_left_out() {
+    let sers = level_ser(&["Q1", "Q2", "Q1", "Q2"], &[&[(0, "2025"), (2, "2026")]]);
+    let (chart, left_out) = converts(&part(&format!("{}{AXES}", bar("clustered", &sers))));
+    assert_eq!(
+        chart.categories,
+        ["2025 Q1", "2025 Q2", "2026 Q1", "2026 Q2"]
+    );
+    assert_eq!(values(&chart)[0].1.len(), 4);
+    assert_eq!(left_out, ["category groups (2025, 2026)"]);
+
+    let years = [
+        "2020", "2021", "2022", "2023", "2024", "2025", "2026", "2027",
+    ];
+    let outer: Vec<(usize, &str)> = years.iter().copied().enumerate().collect();
+    let sers = level_ser(&["A"; 8], &[&outer]);
+    let (_, left_out) = converts(&part(&format!("{}{AXES}", bar("clustered", &sers))));
+    assert_eq!(
+        left_out,
+        ["category groups (2020, 2021, 2022, 2023, 2024 and 3 more)"]
+    );
+}
+
+#[test]
+fn each_rows_label_joins_every_level_that_holds_there() {
+    let categories = |sers: &str| {
+        converts(&part(&format!("{}{AXES}", bar("clustered", sers))))
+            .0
+            .categories
+    };
+    let three = level_ser(
+        &["Jan", "Feb", "Mar", "Apr"],
+        &[&[(0, "H1"), (2, "H2")], &[(0, "2025")]],
+    );
+    assert_eq!(
+        categories(&three),
+        ["2025 H1 Jan", "2025 H1 Feb", "2025 H2 Mar", "2025 H2 Apr"]
+    );
+    // With no count declared, the longest level gives the rows.
+    let uncounted = three.replacen(r#"<c:ptCount val="4"/><c:lvl>"#, "<c:lvl>", 1);
+    assert!(uncounted != three);
+    assert_eq!(categories(&uncounted), categories(&three));
+    // A row with no inner label keeps its outer one.
+    let total = level_ser(&["Jan", "Feb", ""], &[&[(0, "2025"), (2, "Total")]]);
+    assert_eq!(categories(&total), ["2025 Jan", "2025 Feb", "Total"]);
+    // The joined label is cut, not each piece.
+    let (outer, inner) = ("a".repeat(200), "b".repeat(100));
+    let long = level_ser(&[&inner], &[&[(0, &outer)]]);
+    assert_eq!(categories(&long), [format!("{outer} {}", "b".repeat(54))]);
+}
+
+#[test]
+fn a_moved_series_keeps_the_colour_of_its_index() {
+    let colours = |indices: [usize; 2]| {
+        let sers: String = indices
+            .iter()
+            .enumerate()
+            .map(|(order, idx)| {
+                ser(order, "S", &["Jan"], &["1"], "General", "").replacen(
+                    &format!(r#"<c:idx val="{order}"/>"#),
+                    &format!(r#"<c:idx val="{idx}"/>"#),
+                    1,
+                )
+            })
+            .collect();
+        let (chart, _) = converts(&part(&format!("{}{AXES}", bar("clustered", &sers))));
+        chart.series.iter().map(|s| s.color).collect::<Vec<_>>()
+    };
+    assert_eq!(colours([3, 1]), [Some(3), Some(1)]);
+    assert_eq!(colours([0, 1]), [None, None], "each its own place");
+    assert_eq!(colours([2, 2]), [None, None], "not one each");
+}
+
+#[test]
+fn a_pie_office_made_has_a_new_charts_gridlines() {
+    let pie = format!(
+        r#"<c:pieChart><c:varyColors val="1"/>{}</c:pieChart>"#,
+        ser(0, "Desktop", &["Jan", "Feb"], &["1", "2"], "General", "")
+    );
+    let (chart, _) = converts(&part(&pie));
+    assert_eq!(chart.kind, Kind::Pie);
+    assert_eq!(chart.gridlines, Gridlines::default());
+}
+
+#[test]
+fn an_office_2016_chart_stays_under_its_layouts_name() {
+    let cx = r#"<cx:chartSpace xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex"><cx:chart><cx:plotArea><cx:plotAreaRegion><cx:series layoutId="waterfall"/></cx:plotAreaRegion></cx:plotArea></cx:chart></cx:chartSpace>"#;
+    let space = xml::parse(cx.as_bytes()).expect("a chart part");
+    assert_eq!(
+        chart_ex_stays(Some(&space)),
+        stays("waterfall", Stays::Kind)
+    );
+    assert_eq!(chart_ex_stays(None), stays("", Stays::NoPart));
+}
+
+/// A Super chart keeps 255 characters of text where the Word chart's drawing keeps 200 (`MAX_LABEL`).
+#[test]
+fn a_long_name_and_category_convert_whole_where_the_word_drawing_cuts_them() {
+    let long_name = "n".repeat(230);
+    let long_cat = "c".repeat(230);
+    let sers = ser(
+        0,
+        &long_name,
+        &[long_cat.as_str(), "Feb"],
+        &["1", "2"],
+        "General",
+        "",
+    );
+    let xml = part(&format!("{}{AXES}", bar("clustered", &sers)));
+    let (chart, _) = converts(&xml);
+    assert_eq!(chart.series[0].name, long_name);
+    assert_eq!(chart.categories[0], long_cat);
+    let space = xml::parse(xml.as_bytes()).expect("a chart part");
+    let drawn = crate::read::chart::Chart::parse(&space, &[]).expect("the Word chart");
+    assert_eq!(drawn.plots[0].series[0].name.chars().count(), 200);
+    assert_eq!(drawn.cats[0].chars().count(), 200);
 }
 
 #[test]
@@ -457,9 +662,13 @@ fn a_part_past_255_series_stays_though_the_reader_keeps_256() {
     let xml = part(&format!("{}{AXES}", bar("clustered", &sers)));
     let space = xml::parse(xml.as_bytes()).expect("a chart part");
     let plot = space.find("c:barChart").expect("the plot");
-    assert_eq!(read_series(plot, false, &[]).len(), 256, "the reader's cap");
     assert_eq!(
-        convert(&space, None),
+        read_series(plot, false, &[], super::super::MAX_LABEL).len(),
+        256,
+        "the reader's cap"
+    );
+    assert_eq!(
+        chart_of_part(&space, None),
         WordChart::Stays {
             kind: "barChart".to_string(),
             why: Stays::TooBig
@@ -580,7 +789,47 @@ fn word_chart_reads_the_part_and_its_link_from_the_document() {
         Arc::new(cx.as_bytes().to_vec()),
     );
     assert_eq!(
-        word_chart(&doc, &source(CHART_EX, "word/charts/chartEx1.xml")),
+        word_chart(&doc, &source(rt::CHART_EX, "word/charts/chartEx1.xml")),
         stays("waterfall", Stays::Kind)
     );
+}
+
+#[test]
+#[cfg_attr(
+    not(feature = "super-fixtures"),
+    ignore = "test/fixtures/sheets stays in Super"
+)]
+fn the_workbook_parts_the_deck_fixture_lifts_convert_as_expected() {
+    let chart = |book: &str, part: &str| {
+        let path = format!(
+            "{}/../../../test/fixtures/sheets/{book}",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let pkg = crate::package::Package::open(&std::fs::read(path).expect("the workbook"))
+            .expect("a package");
+        let space = pkg
+            .xml(&format!("xl/charts/{part}"))
+            .expect("the part reads")
+            .expect("the workbook holds the part");
+        chart_of_part(&space, None)
+    };
+    for part in ["chart1.xml", "chart12.xml"] {
+        let got = chart("excel-charts.xlsx", part);
+        assert!(matches!(got, WordChart::Converts { .. }), "{part}: {got:?}");
+    }
+    let combo = chart("excel-everything.xlsx", "chart2.xml");
+    assert!(
+        matches!(
+            combo,
+            WordChart::Stays {
+                why: Stays::Combo,
+                ..
+            }
+        ),
+        "a column and line combo: {combo:?}"
+    );
+    let WordChart::Converts { left_out, .. } = chart("excel-everything.xlsx", "chart3.xml") else {
+        panic!("a column with a trendline converts");
+    };
+    assert!(left_out.iter().any(|l| l == "trendline"), "{left_out:?}");
 }

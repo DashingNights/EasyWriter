@@ -14,7 +14,7 @@ import { Check, Fieldset, Pick } from '../../../tooling/kit/controls.jsx';
 import { accessOf } from '../../../tooling/kit/access.mjs';
 import { AccessText, accessProps, TabStack, WordDialog } from '../../../tooling/kit/WordDialog.jsx';
 import {
-  clearHighlight, DONE, endSearch, findIn, findNext, goTo, highlightAll, last, OPTION_KEYS, replaceEvery, replaceOne, storiesPresent,
+  clearHighlight, DONE, endSearch, findIn, findNext, goOn, goTo, highlightAll, last, OPTION_KEYS, replaceEvery, replaceOne, storiesPresent,
 } from './actions.js';
 import { NAMED, namesOf, TARGETS } from './goto.mjs';
 import { queryError } from './query.mjs';
@@ -55,7 +55,7 @@ export function describeFormat(f) {
     .map(([k, v]) => (MARK_NAMES[k] ? (v === false ? `Not ${MARK_NAMES[k]}` : MARK_NAMES[k]) : `${k} ${typeof v === 'object' ? JSON.stringify(v) : v}`));
   const para = Object.keys(f.para ?? {}).filter((k) => f.para[k] != null);
   return [run.length && `Font: ${run.join(', ')}`, para.length && `Paragraph: ${para.join(', ')}`, f.lang && `Language: ${f.lang}`,
-    f.highlight === true && 'Highlight', f.highlight === false && 'Not Highlight', f.style && `Style: ${f.style}`].filter(Boolean).join(', ');
+    f.highlight === true && 'Highlight', f.highlight === false && 'Not Highlight', f.style && `Style: ${f.styleName ?? f.style}`].filter(Boolean).join(', ');
 }
 
 const empty = (f) => !describeFormat(f);
@@ -85,11 +85,16 @@ function formatValue(f, id) {
 
 let live = null; // the open dialog's {setTab, seed}, so a second Ctrl+H switches tabs instead of opening another
 
-/** Opens Find and Replace on `tab` ('find', 'replace', 'goTo'), or switches the open one to it; `seed` is the selected text. */
-export function openFindDialog(ctx, tab, seed) {
-  if (live) live.show(tab, seed);
-  else ctx.dialog('findAndReplace', { tab, seed });
+/** Opens Find and Replace on `tab` ('find', 'replace', 'goTo'), or switches the open one to it; `seed` is the selected text and
+ * `reached` ('start' or 'end') the end a search without the dialog stopped at, which the dialog asks about. */
+export function openFindDialog(ctx, tab, seed, reached) {
+  if (live) live.show(tab, seed, reached);
+  else ctx.dialog('findAndReplace', { tab, seed, reached });
 }
+const REACHED = {
+  end: 'Reached the end of the document. Continue from the beginning?',
+  start: 'Reached the start of the document. Continue from the end?',
+};
 
 /** The selection's text when it is one short line (Word seeds Find what with it), else null. */
 export function selectionSeed(state) {
@@ -139,8 +144,8 @@ const Btn = ({ label, onClick, disabled, primary, ...props }) => (
   </Button>
 );
 
-/** Find and Replace ({tab, seed, onClose}). */
-export function FindDialog({ tab: first = 'find', seed, onClose }) {
+/** Find and Replace ({tab, seed, reached, onClose}). */
+export function FindDialog({ tab: first = 'find', seed, reached: stoppedAt = null, onClose }) {
   const ctx = useWordCtx();
   const settings = ctx.settings?.word?.find ?? {};
   const [tab, setTab] = useState(first);
@@ -153,6 +158,7 @@ export function FindDialog({ tab: first = 'find', seed, onClose }) {
   const [more, setMore] = useState(false);
   const [searched, setSearched] = useState(false);
   const [status, setStatus] = useState('');
+  const [reached, setReached] = useState(stoppedAt); // the end a Down or Up search stopped at: the status line asks whether to go on
   const [target, setTarget] = useState(last.target);
   const [box, setBox] = useState('');
   // On a canvas draft the engine says where Find In can look (edit.findInPlaces), read again each time the menu opens.
@@ -171,8 +177,10 @@ export function FindDialog({ tab: first = 'find', seed, onClose }) {
 
   useEffect(() => {
     live = {
-      show: (t, s) => {
-        setTab(t);
+      show: (t, s, end) => {
+        setReached(end ?? null);
+        setTab((was) => (end && was !== 'goTo' ? was : t));
+        if (end) return;
         if (s) setQuery(s);
         requestAnimationFrame(() => root.current?.querySelector(t === 'goTo' ? '[data-goto-box]' : '[data-find-box]')?.select());
       },
@@ -187,6 +195,7 @@ export function FindDialog({ tab: first = 'find', seed, onClose }) {
   const s = () => ({ ...last, query, replace, opts, search, format, replaceFormat });
   const report = (r) => {
     setSearched(true);
+    setReached(r?.reached ?? null);
     if (r?.error) setStatus(r.error);
     else if (r?.none) setStatus('No matches found.');
     else if (r?.done) setStatus(DONE);
@@ -194,6 +203,12 @@ export function FindDialog({ tab: first = 'find', seed, onClose }) {
   };
   const now = () => ctxOf(); // the ctx at the click, not the render's
   const doFind = async () => report(await findNext(now(), { s: s() }));
+  // The question's own buttons go with it, so the focus moves to Find Next first: outside the dialog, Escape would not close it.
+  const answer = async (go) => {
+    root.current?.querySelector('[data-find-next]')?.focus();
+    setReached(null);
+    if (go) report(await goOn(now(), s(), reached));
+  };
   const doReplace = async () => report(await replaceOne(now(), s()));
   const doReplaceAll = async () => {
     const r = await replaceEvery(now(), s());
@@ -218,7 +233,7 @@ export function FindDialog({ tab: first = 'find', seed, onClose }) {
     const toReplace = focused.current === 'replace' && tab === 'replace';
     if (id === 'style') {
       const v = await now().dialog('findStyle', { side: toReplace ? 'replace' : 'find', value: (toReplace ? replaceFormat : format)?.style ?? '' });
-      if (v) (toReplace ? setReplaceFormat : setFormat)((f) => ({ ...f, style: v }));
+      if (v) (toReplace ? setReplaceFormat : setFormat)((f) => ({ ...f, ...v }));
       return;
     }
     if (id === 'highlight') {
@@ -253,7 +268,7 @@ export function FindDialog({ tab: first = 'find', seed, onClose }) {
       <div className="grid grid-cols-[7rem_1fr] items-center gap-x-2 gap-y-1">
         <label htmlFor="find-what" {...accessProps('Fi&nd what:')}><AccessText label="Fi&nd what:" /></label>
         <Input size="xs" id="find-what" data-find-box="" maxLength={255} value={query} spellCheck={false} onFocus={() => { focused.current = 'find'; }}
-          onChange={(e) => { setQuery(e.target.value); setSearched(false); setStatus(''); }} ref={findBox} />
+          onChange={(e) => { setQuery(e.target.value); setSearched(false); setStatus(''); setReached(null); }} ref={findBox} />
         <span className="text-muted-foreground">Options:</span>
         <span data-find-options="" className="truncate">{optionsLine}</span>
         {!empty(format) && <><span className="text-muted-foreground">Format:</span><span data-find-format="">{describeFormat(format)}</span></>}
@@ -276,7 +291,7 @@ export function FindDialog({ tab: first = 'find', seed, onClose }) {
       <Fieldset legend="Search Options">
         <label className="flex items-center gap-2" {...accessProps('Search&:')}>
           <AccessText label="Search&:" />
-          <Pick value={search} options={SEARCH} onChange={setSearch} width="6rem" />
+          <Pick value={search} options={SEARCH} onChange={(v) => { setSearch(v); setReached(null); }} width="6rem" />
         </label>
         <div className="grid grid-cols-2 gap-x-6 gap-y-1">
           <div className="flex flex-col gap-1">
@@ -327,7 +342,7 @@ export function FindDialog({ tab: first = 'find', seed, onClose }) {
             <Btn label="Replace &All" disabled={!canFind} onClick={doReplaceAll} />
           </>
         )}
-        <Btn label="&Find Next" primary disabled={!canFind} onClick={doFind} />
+        <Btn label="&Find Next" primary disabled={!canFind} onClick={doFind} data-find-next="" />
         <Btn label={closeLabel} onClick={() => onClose(null)} />
       </div>
       {morePanel}
@@ -368,9 +383,17 @@ export function FindDialog({ tab: first = 'find', seed, onClose }) {
     <WordDialog id="findAndReplace" title="Find and Replace" size="wide" modeless rootRef={root} tabs={TABS} tab={tab} onTab={setTab} buttons={[]} onClose={onClose}
       onEnter={() => { if (tab === 'goTo') doGoTo(1); else if (canFind) doFind(); }}>
       <TabStack tabs={bodies} shown={bodies[tab === 'goTo' ? 1 : 0]} />
-      <p role="status" data-find-status="" className={cn('min-h-5', error || status.includes('not') ? 'text-destructive' : 'text-muted-foreground')}>
-        {error ?? status}
-      </p>
+      {reached && tab !== 'goTo' ? (
+        <div role="status" data-find-ask="" className="flex h-5 items-center gap-2 text-muted-foreground">
+          <span className="min-w-0 flex-1 truncate">{REACHED[reached]}</span>
+          <Button type="button" variant="outline" size="xs" onClick={() => answer(true)}>Continue</Button>
+          <Button type="button" variant="ghost" size="xs" onClick={() => answer(false)}>Stop</Button>
+        </div>
+      ) : (
+        <p role="status" data-find-status="" className={cn('min-h-5', error || status.includes('not') ? 'text-destructive' : 'text-muted-foreground')}>
+          {error ?? status}
+        </p>
+      )}
     </WordDialog>
   );
 }

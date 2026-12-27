@@ -4,9 +4,9 @@
 
 use std::sync::Arc;
 
-use serde_json::Value;
 use ew_doc::props::CharProps;
 use ew_doc::{Block, Blocks, Container, ContainerRole, Paragraph, Path, Pos, StoryRef};
+use serde_json::Value;
 
 use super::{delete_selection, sel_result, split_para};
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
@@ -36,8 +36,12 @@ fn not_in_container(s: &Session) -> Option<&'static str> {
 
 /// Whether the caret is in a code block's lines (never its title: no command gives a code block one).
 pub(crate) fn in_code(s: &Session) -> bool {
-    s.doc
-        .container_of(s.sel.focus.story, &s.sel.focus.path)
+    in_code_at(&s.doc, s.sel.focus.story, &s.sel.focus.path)
+}
+
+/// Whether the paragraph at `path` is one of a code block's lines.
+pub(crate) fn in_code_at(doc: &ew_doc::Document, story: StoryRef, path: &Path) -> bool {
+    doc.container_of(story, path)
         .is_some_and(|(_, r, c)| c.role == ContainerRole::Code && !c.is_title(r))
 }
 
@@ -334,10 +338,7 @@ pub(crate) fn backspace(s: &mut Session, f: &Pos) -> Result<bool, CmdError> {
 }
 
 /// Paste in a container: plain text into one title line or into code lines; unchanged anywhere else.
-pub(crate) fn plain_paste(
-    s: &Session,
-    frag: ew_doc::edit::Fragment,
-) -> ew_doc::edit::Fragment {
+pub(crate) fn plain_paste(s: &Session, frag: ew_doc::edit::Fragment) -> ew_doc::edit::Fragment {
     let f = s.sel.focus.clone();
     let Some((_, region, c)) = s.doc.container_of(f.story, &f.path) else {
         return frag;

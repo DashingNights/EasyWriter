@@ -1,8 +1,8 @@
 //! A document refusal gives its reason alone, with no command id in front.
 
-use serde_json::{Value, json};
 use ew_doc_edit::doc::Document;
 use ew_doc_edit::{CmdError, Session};
+use serde_json::{Value, json};
 
 /// The text `id` is refused with. Panics unless it is a refusal.
 fn refusal(s: &mut Session, id: &str, params: Value) -> String {

@@ -41,6 +41,26 @@ impl FormattingMarks {
     }
 }
 
+/// Field shading (File › Options › Advanced, per user as in Word): which fields are drawn on grey.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FieldShading {
+    #[default]
+    Never,
+    /// The fields the selection is in or touches.
+    WhenSelected,
+    Always,
+}
+
+/// The stretch `from..to` (byte offsets) of paragraph `path` in `story` drawn on field shading.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShadedField {
+    pub story: StoryRef,
+    pub path: super::Path,
+    pub from: usize,
+    pub to: usize,
+}
+
 #[derive(Clone, Debug)]
 pub struct DisplayOptions {
     /// Show formatting marks (¶): Show/Hide ¶, every mark.
@@ -65,14 +85,17 @@ pub struct DisplayOptions {
     /// Leave this object out of the page: while it is dragged, the preview under the pointer
     /// stands in for it, so the page must not also show it where it was.
     pub hide_object: Option<ew_doc::Pos>,
+    /// The stretches of paragraphs drawn on field shading's grey (File › Options › Advanced, Field shading), on screen only.
+    pub shaded_fields: Vec<ShadedField>,
     /// The view's paint flags (doc-edit's `ViewState`, docs/plans/engine/stage2.md, the Stage 2.0 scaffold): what the
     /// stage-2 packages draw on screen when they are on. Nothing reads them yet; each package paints its own.
-    pub field_shading: bool,
     pub xml_tags: bool,
     pub show_bookmarks: bool,
     pub crop_marks: bool,
     pub text_boundaries: bool,
     pub edit_regions: bool,
+    /// View › Gridlines: the drawing grid over the text area (on screen only).
+    pub gridlines: bool,
     /// Off: the body is left out while a header or footer is edited (Show Document Text).
     pub show_document_text: bool,
     /// Mailings › Highlight Merge Fields: merge fields on Word's grey field shading.
@@ -189,12 +212,13 @@ impl Default for DisplayOptions {
             hide_ink: false,
             revisions: MarkupOptions::default(),
             hide_object: None,
-            field_shading: false,
+            shaded_fields: Vec::new(),
             xml_tags: false,
             show_bookmarks: false,
             crop_marks: false,
             text_boundaries: false,
             edit_regions: false,
+            gridlines: false,
             show_document_text: true,
             merge_fields: false,
             suggestions: false,
@@ -325,6 +349,38 @@ named! {
 }
 
 named! {
+    /// Track Changes Options' table cell highlighting colour, as Word's `WdCellColor` names them.
+    CellColor {
+        #[default]
+        ByAuthor = "byAuthor",
+        None = "none",
+        Pink = "pink",
+        LightBlue = "lightBlue",
+        LightYellow = "lightYellow",
+        LightPurple = "lightPurple",
+        LightOrange = "lightOrange",
+        LightGreen = "lightGreen",
+        LightGray = "lightGray",
+    }
+}
+
+impl CellColor {
+    /// The named colour's fill; None for by author, which takes the author's colour, and for no highlighting.
+    pub fn rgb(self) -> Option<Rgb> {
+        match self {
+            CellColor::ByAuthor | CellColor::None => None,
+            CellColor::Pink => Some(Rgb(0xff, 0xcc, 0xe5)),
+            CellColor::LightBlue => Some(Rgb(0xcc, 0xe5, 0xff)),
+            CellColor::LightYellow => Some(Rgb(0xff, 0xf5, 0xb3)),
+            CellColor::LightPurple => Some(Rgb(0xe5, 0xcc, 0xff)),
+            CellColor::LightOrange => Some(Rgb(0xff, 0xe0, 0xb3)),
+            CellColor::LightGreen => Some(Rgb(0xcc, 0xf2, 0xcc)),
+            CellColor::LightGray => Some(Rgb(0xe6, 0xe6, 0xe6)),
+        }
+    }
+}
+
+named! {
     /// What the markup area beside the page shows.
     BalloonMode {
         /// Deletions, formatting and comments in balloons; insertions stay inline. Where the
@@ -381,6 +437,14 @@ pub struct MarkupOptions {
     pub move_to_mark: InsertMark,
     /// `None` = by author.
     pub move_to_color: Option<Rgb>,
+    /// Inserted cells (Word's `Options.InsertedCellColor`).
+    pub inserted_cell_color: CellColor,
+    /// Deleted cells (Word's `Options.DeletedCellColor`).
+    pub deleted_cell_color: CellColor,
+    /// Merged cells (Word's `Options.MergedCellColor`).
+    pub merged_cell_color: CellColor,
+    /// Split cells (Word's `Options.SplitCellColor`): Word draws it only in a document Compare made.
+    pub split_cell_color: CellColor,
     /// EasyWriter (stage2.md G25): Show Markup › Specific People, the reviewers whose changes show; `None` shows everyone's.
     /// A hidden reviewer's insertions are drawn as plain text and their deletions left out, as if accepted.
     pub people: Option<Vec<String>>,
@@ -406,6 +470,10 @@ impl Default for MarkupOptions {
             move_from_color: Some(MOVE_COLOR),
             move_to_mark: InsertMark::DoubleUnderline,
             move_to_color: Some(MOVE_COLOR),
+            inserted_cell_color: CellColor::LightBlue,
+            deleted_cell_color: CellColor::Pink,
+            merged_cell_color: CellColor::LightYellow,
+            split_cell_color: CellColor::LightOrange,
             people: None,
         }
     }

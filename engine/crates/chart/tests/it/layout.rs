@@ -9,11 +9,11 @@
 //! - the axis text under the plot takes 10.89 + 7.5 = 18.39, so the plot ends at 159.72, and starts half a line under the
 //!   room's top, at 73.17.
 
-use kurbo::{PathEl, Point, Rect, Shape, Size};
 use ew_chart::{
     Anchor, Axis, Chart, Grouping, Ink, Kind, Labels, Layout, Legend, Mark, Markers, Series,
     TextMark, Ticks, Turn, layout,
 };
+use kurbo::{PathEl, Point, Rect, Shape, Size};
 
 use crate::Fixed;
 

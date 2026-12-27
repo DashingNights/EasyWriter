@@ -1,8 +1,10 @@
 mod bidi;
 mod bidi_runs;
 mod canvas_pair;
+mod cell_diagonals;
 mod cell_margin_inheritance;
 mod char_units;
+mod chart_part;
 mod citations;
 mod complex_script_inheritance;
 mod content_control_save_cost;
@@ -30,8 +32,11 @@ mod section_text_direction;
 mod section_valign;
 mod settings_merge;
 mod shape_map;
+mod shape_three_d;
 mod stash_name;
+mod table_revisions;
 mod text_boxes;
+mod theme_refs;
 mod toc_ranges;
 mod vml_shapes;
 #[cfg(feature = "super-fixtures")]

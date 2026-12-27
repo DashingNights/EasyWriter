@@ -4,7 +4,7 @@
 import { createElement as h } from 'react';
 import { registerCards } from '../../tooling/cards.jsx';
 import { closePane, openPane, paneOpen, registerPanes } from '../../tooling/panes.jsx';
-import { menuViewOf, register } from '../../tooling/registry.js';
+import { menuViewOf, register, registerModule } from '../../tooling/registry.js';
 import { activeSurface } from '../../tooling/surface.js';
 import { fieldNames } from '../fields/registry.mjs';
 import { geometryOf, registerPageLayer } from '../geometry.js';
@@ -20,6 +20,12 @@ const cards = (id, list) => registerCards(id, list && {
   cards: () => list.map((c) => ({ ...c, Component: ({ card, active }) => h('div', { 'data-test-card': card.id, 'data-test-active': active || undefined }, card.id) })),
 });
 
+/** Registers test commands, with the rows a canvas draft needs to run them. */
+const testCommands = (owner, cmds) => {
+  register(owner, cmds);
+  registerModule({ id: owner, engine: Object.fromEntries(Object.keys(cmds).map((id) => [id, true])) }, ['document', 'text']);
+};
+
 window.__word = Object.assign(window.__word ?? {}, {
   geometry: () => {
     const ed = activeSurface()?.editor;
@@ -27,5 +33,5 @@ window.__word = Object.assign(window.__word ?? {}, {
   },
   layer: (pageLayer) => registerPageLayer(pageLayer),
   fields: fieldNames, // the registered field types, for the benchmark's registered.json
-  test: { register, menuViewOf, pane, cards, openPane, closePane, paneOpen, mountStory, writeBack },
+  test: { register: testCommands, menuViewOf, pane, cards, openPane, closePane, paneOpen, mountStory, writeBack },
 });

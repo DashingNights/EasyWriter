@@ -2,9 +2,9 @@
 //! selected rows and leaves them longer than the others; shift down and shift up move the selected columns' contents down or
 //! up a row each, a new row at the bottom taking what is pushed off, and the cells left behind empty.
 
-use super::cells::{cell, selected_cells};
+use super::cells::{cell, refuse_marked, selected_cells};
 use super::layout::{fix_caret, touch_cells};
-use super::{CmdError, CmdResult, Session, Table, Value, p};
+use super::{CmdError, CmdResult, Session, Table, Value, p, tracked_insertion};
 
 /// The selection's rows and cells: (first row, last row, first cell, last cell), by cell index.
 fn rect(s: &Session) -> (usize, usize, usize, usize) {
@@ -19,8 +19,9 @@ fn rect(s: &Session) -> (usize, usize, usize, usize) {
     )
 }
 
-/// Shifting moves cells by index, which merged cells would scramble, and the moves are no tracked changes.
-fn refuse(s: &Session, t: &Table) -> Result<(), CmdError> {
+/// Shifting moves cells by index, which merged cells would scramble, and the moves of every shift but right are no tracked
+/// changes.
+fn refuse(s: &Session, t: &Table, shift: &str) -> Result<(), CmdError> {
     if t.rows
         .iter()
         .flat_map(|r| &r.cells)
@@ -30,7 +31,7 @@ fn refuse(s: &Session, t: &Table) -> Result<(), CmdError> {
             "cells can't shift in a table with merged cells".into(),
         ));
     }
-    if s.doc.settings.track_changes {
+    if s.doc.settings.track_changes && shift != "right" {
         return Err(CmdError::Disabled(
             "cells can't shift while Track Changes is on".into(),
         ));
@@ -50,7 +51,9 @@ pub(super) fn insert_cells(s: &mut Session, v: &Value) -> CmdResult {
         s.doc
             .table(story, &tp)
             .ok_or_else(|| CmdError::Failed("no table".into()))?,
+        shift,
     )?;
+    let rid = tracked_insertion(s);
     let t = s.doc.table_mut(story, &tp)?;
     match shift {
         "right" => {
@@ -63,8 +66,8 @@ pub(super) fn insert_cells(s: &mut Session, v: &Value) -> CmdResult {
                     .cloned()
                     .unwrap_or_else(ew_doc::Cell::empty);
                 for _ in 0..k {
-                    let mut nc = ew_doc::Cell::empty();
-                    nc.props = like.props.clone();
+                    let mut nc = ew_doc::Cell::like(&like.props);
+                    nc.props.ins = rid;
                     row.cells.insert(c0.min(row.cells.len()), nc);
                 }
             }
@@ -77,6 +80,7 @@ pub(super) fn insert_cells(s: &mut Session, v: &Value) -> CmdResult {
             }
         }
         "down" => {
+            refuse_marked(t, |r, c| r >= r0 && (c0..=c1).contains(&c), "shift")?;
             let k = r1 - r0 + 1;
             let last = t.rows.len() - 1;
             for _ in 0..k {
@@ -119,8 +123,10 @@ pub(super) fn delete_cells_up(s: &mut Session) -> CmdResult {
         s.doc
             .table(story, &tp)
             .ok_or_else(|| CmdError::Failed("no table".into()))?,
+        "up",
     )?;
     let t = s.doc.table_mut(story, &tp)?;
+    refuse_marked(t, |r, c| r >= r0 && (c0..=c1).contains(&c), "shift")?;
     let k = r1 - r0 + 1;
     let n = t.rows.len();
     for col in c0..=c1 {
@@ -143,7 +149,7 @@ pub(super) fn delete_cells_up(s: &mut Session) -> CmdResult {
 pub(super) fn shift_off(s: &Session) -> Option<&'static str> {
     let (tp, _, _) = s.doc.cell_of(s.sel.focus.story, &s.sel.focus.path)?;
     let t = s.doc.table(s.sel.focus.story, &tp)?;
-    refuse(s, t)
+    refuse(s, t, "down")
         .err()
         .map(|_| "cells can't shift in a table with merged cells or while Track Changes is on")
 }

@@ -32,8 +32,8 @@ export const formOfDraft = (draft) => (kindOfDraft(draft) === 'post' ? POST_FORM
  * two `TextDirection` variants and a `TextVert` one, a text box's vertical text (ph-vertical-1); version 13 a chart's look,
  * `ChartSpec.look` (ph-charts-2); version 14 the container block, a quote, code block or titled box (engine-container); version
  * 15 the post profile and a media object's file (post-schema); version 16 a diagram's right-to-left mirror and each item's
- * own look, `SmartArtSpec.rtl` and `SmartArtItem.look` (ph-smartart-1). */
-export const VERSION = 21;
+ * own look, `SmartArtSpec.rtl` and `SmartArtItem.look` (ph-smartart-1); the later ones are in model.md's table, 22 to 37 from Super. */
+export const VERSION = 37;
 /** What the canvas editor stored before its own form: WordCraft's form, stamped with the commit the engine was vendored at. It
  * reads as version 0 and is written in the current form at its next save. */
 const PINNED = { form: 'wordcraft-json', pin: '1be606de' };

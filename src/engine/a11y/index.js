@@ -15,7 +15,7 @@ import { watchForcedColors } from './forced.js';
 import { createSpellChecker } from '../spell/checker.js';
 import { createSpelling } from '../spell/squiggles.js';
 import { kOf } from '../view/camera.mjs';
-import { bounds, visible } from '../view/placements.mjs';
+import { bounds, nearest, visible } from '../view/placements.mjs';
 
 const GREEK_PX = 3; // the tiles' greeking size (engine/crates/wasm/src/tiles.rs): smaller text is a grey bar, so no squiggles
 // ponytail: the greeking test takes a draft's text as 10 pt; the blocks' own sizes when a draft in tiny print needs them.
@@ -233,6 +233,13 @@ export function attachA11y(vp, { clientOf, title = () => 'Document', proofing = 
     root,
     /** The sessions shown now → [{session, el, copy, spelling}]. */
     regions: () => [...views].map(([session, v]) => ({ session, el: v.el, copy: v.copy, spelling: v.spelling })),
+    /** The word with a red line at client point (cx, cy) → {word, entries: its menu's entries, run(entry)}, or null. */
+    async spellingAt(cx, cy) {
+      const t = nearest(vp.placements, vp.fromClient(cx, cy).world);
+      const spelling = views.get(t?.session)?.spelling;
+      const it = spelling?.at(t.surface, t.x, t.y);
+      return it ? { word: it.word, entries: await spelling.menu(it), run: (e) => spelling.run(it, e) } : null;
+    },
     destroy() {
       clearTimeout(timer);
       for (const off of offs) off?.();

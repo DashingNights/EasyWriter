@@ -58,12 +58,13 @@ export function itemsOf(columns) {
 export const tabKeytips = (spec) => [[spec.FILE.keytip, spec.FILE.id], ...spec.TABS.map((t) => [t.keytip, t.id])];
 
 /** The tabs shown while the contexts in `held` ({context: true}) hold, in drawing order: tabs marked `first` whose context
- * holds, the main tabs (a `hidden` tab only when `show` lists its id), then the other contextual tabs whose context holds.
+ * holds, the main tabs, then the other contextual tabs whose context holds; a `hidden` tab only when `show` lists its id.
  * A context marked `alone` in CONTEXTS hides the main tabs while it holds (Word's Immersive Reader). */
 export function visibleTabs(spec, held, show = []) {
-  const holds = (t) => !!t.context && !!held[t.context];
+  const on = (t) => !t.hidden || show.includes(t.id);
+  const holds = (t) => !!t.context && !!held[t.context] && on(t);
   const alone = spec.TABS.some((t) => holds(t) && spec.CONTEXTS?.[t.context]?.alone);
-  const main = alone ? [] : spec.TABS.filter((t) => !t.context && (!t.hidden || show.includes(t.id)));
+  const main = alone ? [] : spec.TABS.filter((t) => !t.context && on(t));
   return [...spec.TABS.filter((t) => holds(t) && t.first), ...main, ...spec.TABS.filter((t) => holds(t) && !t.first)];
 }
 

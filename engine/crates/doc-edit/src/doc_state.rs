@@ -1,6 +1,6 @@
-use serde::{Deserialize, Serialize};
 use ew_doc::props::{CharProps, ParaProps};
 use ew_doc::{Document, Path, Pos, StoryRef, Table};
+use serde::{Deserialize, Serialize};
 
 /// A selection: anchor (where it started) and focus (where the caret is).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]

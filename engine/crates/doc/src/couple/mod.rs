@@ -35,6 +35,10 @@ pub const SNAP: &str = "snap";
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Kind {
     Chart,
+    Items,
+    PlanView,
+    Slides,
+    Ticket,
     Other(Box<str>),
 }
 
@@ -44,6 +48,10 @@ impl Kind {
         match name {
             "" => None,
             "chart" => Some(Kind::Chart),
+            "items" => Some(Kind::Items),
+            "planView" => Some(Kind::PlanView),
+            "slides" => Some(Kind::Slides),
+            "ticket" => Some(Kind::Ticket),
             other => Some(Kind::Other(other.into())),
         }
     }
@@ -52,6 +60,10 @@ impl Kind {
     pub fn as_str(&self) -> &str {
         match self {
             Kind::Chart => "chart",
+            Kind::Items => "items",
+            Kind::PlanView => "planView",
+            Kind::Slides => "slides",
+            Kind::Ticket => "ticket",
             Kind::Other(name) => name,
         }
     }
@@ -71,10 +83,7 @@ impl<'de> Deserialize<'de> for Kind {
 }
 
 /// The kinds the program names before their packages land. Each reads as `Other` until its package moves it into `Kind`.
-pub const RESERVED: [&str; 10] = [
-    "range", "table", "pivot", "section", "text", "slides", "items", "planView", "tickets",
-    "ticket",
-];
+pub const RESERVED: [&str; 6] = ["range", "table", "pivot", "section", "text", "tickets"];
 
 /// One value of a part's key: an id or a count as a whole number, or a name.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -382,6 +391,12 @@ pub struct View {
     /// Stay live when this part is drawn inside another part.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub live: bool,
+    /// A plan view's look. None is `PlanLook::default()`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plan: Option<PlanLook>,
+    /// A ticket's look. None is `TicketLook::default()`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ticket: Option<TicketLook>,
 }
 
 impl View {
@@ -397,6 +412,176 @@ impl View {
     pub fn to_value(&self) -> Value {
         serde_json::to_value(self).unwrap_or(Value::Null)
     }
+
+    /// The plan view's look, the default one when the view has none.
+    pub fn plan_look(&self) -> PlanLook {
+        self.plan.clone().unwrap_or_default()
+    }
+
+    /// The ticket's look, the default one when the view has none.
+    pub fn ticket_look(&self) -> TicketLook {
+        self.ticket.clone().unwrap_or_default()
+    }
+}
+
+/// Which view of a plan a part shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PlanShow {
+    Timeline,
+    Board,
+    List,
+}
+
+/// A plan view's look.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlanLook {
+    pub show: PlanShow,
+    /// The whole chart's width in CSS px, the row header included. Read as no less than 200 and no more than 4,000.
+    pub width: u32,
+    /// The most ticket rows drawn, from 1 to 60. Missing means 60.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rows: Option<u32>,
+    /// The view's options in super-plan's saved-view form. A key that is missing means its default.
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub options: serde_json::Map<String, Value>,
+}
+
+impl Default for PlanLook {
+    /// The timeline, 624 px wide (the Letter text column), 60 rows and no options.
+    fn default() -> PlanLook {
+        PlanLook {
+            show: PlanShow::Timeline,
+            width: 624,
+            rows: None,
+            options: serde_json::Map::new(),
+        }
+    }
+}
+
+impl PlanLook {
+    /// `width` as it is read: from 200 to 4,000.
+    pub fn width_read(&self) -> u32 {
+        self.width.clamp(200, 4000)
+    }
+
+    /// `rows` as it is read: 60 when missing, from 1 to 60.
+    pub fn rows_read(&self) -> u32 {
+        self.rows.unwrap_or(60).clamp(1, 60)
+    }
+}
+
+/// A board lane's narrowest, in CSS px.
+pub const LANE_MIN_W: f64 = 156.0;
+/// Between two board lanes, in CSS px.
+pub const LANE_GAP: f64 = 9.75;
+
+/// How many lanes a board `width` px wide holds, each at least `LANE_MIN_W` wide with `LANE_GAP` between.
+pub fn lanes_held(width: u32) -> u32 {
+    ((f64::from(width) + LANE_GAP) / (LANE_MIN_W + LANE_GAP)).floor() as u32
+}
+
+/// A field a ticket part can show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TicketField {
+    Number,
+    Title,
+    Status,
+    Priority,
+    Dates,
+    Description,
+    Checklist,
+}
+
+impl TicketField {
+    pub const ALL: [TicketField; 7] = [
+        TicketField::Number,
+        TicketField::Title,
+        TicketField::Status,
+        TicketField::Priority,
+        TicketField::Dates,
+        TicketField::Description,
+        TicketField::Checklist,
+    ];
+}
+
+/// A ticket part's look.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TicketLook {
+    /// The card's width in CSS px. Read as no less than 200 and no more than 4,000.
+    pub width: u32,
+    /// The fields the card leaves out.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub hide: BTreeSet<TicketField>,
+}
+
+impl Default for TicketLook {
+    /// 624 px wide (the Letter text column), every field shown.
+    fn default() -> TicketLook {
+        TicketLook {
+            width: 624,
+            hide: BTreeSet::new(),
+        }
+    }
+}
+
+impl TicketLook {
+    /// `width` as it is read: from 200 to 4,000.
+    pub fn width_read(&self) -> u32 {
+        self.width.clamp(200, 4000)
+    }
+
+    /// Whether the card shows `field`. A ticket part shows at least one field, so a look that hides all seven shows all seven.
+    pub fn shows(&self, field: TicketField) -> bool {
+        !self.hide.contains(&field) || self.hide.len() == TicketField::ALL.len()
+    }
+
+    pub fn only_description(&self) -> bool {
+        self.shows(TicketField::Description)
+            && TicketField::ALL
+                .into_iter()
+                .all(|f| f == TicketField::Description || !self.shows(f))
+    }
+}
+
+/// What a plan view's cut reads of its view: `show`, the row cap as read, the five filters as the options hold them, null for a
+/// missing key, and for a board the lanes its width holds. In this member order.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct PlanCut {
+    pub show: PlanShow,
+    pub rows: u32,
+    pub columns: Value,
+    pub labels: Value,
+    pub priority: Value,
+    #[serde(rename = "hideDone")]
+    pub hide_done: Value,
+    #[serde(rename = "doneWithinDays")]
+    pub done_within_days: Value,
+    /// How many lanes a board's width holds (`lanes_held`), as they decide which columns its cut keeps. None for a timeline.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lanes: Option<u32>,
+}
+
+/// The members of `view` that a cut of `kind` reads. None for a kind whose cut reads no view.
+pub fn cut_view(kind: &Kind, view: &View) -> Option<PlanCut> {
+    if *kind != Kind::PlanView {
+        return None;
+    }
+    let look = view.plan_look();
+    let option = |key: &str| look.options.get(key).cloned().unwrap_or(Value::Null);
+    Some(PlanCut {
+        show: look.show,
+        rows: look.rows_read(),
+        columns: option("columns"),
+        labels: option("labels"),
+        priority: option("priority"),
+        hide_done: option("hideDone"),
+        done_within_days: option("doneWithinDays"),
+        lanes: (look.show == PlanShow::Board).then(|| lanes_held(look.width_read())),
+    })
 }
 
 /// A part's record.
@@ -433,15 +618,18 @@ pub struct SlotKey(Box<str>);
 struct Of<'a> {
     file: &'a FileRef,
     part: &'a PartRef,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    view: Option<PlanCut>,
 }
 
 /// The key of the slot that holds the snapshot of `source` as `view` shows it: the first 32 hex digits of the SHA-256 of
 /// the compact JSON `{"file": <file>, "part": <part>}`, written from a private struct with those two fields in that order.
-/// No option of `View` changes a cut yet, so the view is not hashed.
-pub fn slot_key(source: &SourceRef, _view: &View) -> SlotKey {
+/// A plan view's key also hashes what its cut reads of `view` (`cut_view`) as a third member, `view`; no other kind's does.
+pub fn slot_key(source: &SourceRef, view: &View) -> SlotKey {
     let of = Of {
         file: &source.file,
         part: &source.part,
+        view: cut_view(&source.part.kind, view),
     };
     let mut hex = BlobRef::of(&serde_json::to_vec(&of).unwrap_or_default()).0;
     hex.truncate(32);
@@ -562,6 +750,21 @@ pub fn fit(natural: (f64, f64), frame: (f64, f64)) -> f64 {
     }
 }
 
+/// Whether a part of `kind` takes the height of its content at its box's width, whatever its box's height: a ticket.
+pub fn grows(kind: &Kind) -> bool {
+    *kind == Kind::Ticket
+}
+
+/// The frame a part of `kind` in a `w` by `h` box is fitted to by [`fit`]: the box, or for a part that [`grows`] the box's width
+/// with no bound on its height, so it is drawn at the box's width and its content's height.
+pub fn fit_frame(kind: &Kind, (w, h): (f64, f64)) -> (f64, f64) {
+    if grows(kind) {
+        (w, f64::INFINITY)
+    } else {
+        (w, h)
+    }
+}
+
 /// When a cut is taken: the source's seq and the time. The engine reads no clock, so the caller gives both.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CutAt {
@@ -620,6 +823,6 @@ pub enum NoPart {
     Gone,
     #[error("the part's key is not one its kind writes")]
     BadKey,
-    #[error("this Super has no code for the part's kind")]
+    #[error("this EasyWriter has no code for the part's kind")]
     NoKind,
 }

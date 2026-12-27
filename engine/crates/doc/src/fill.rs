@@ -14,7 +14,8 @@ use serde::{Deserialize, Serialize, Serializer};
 use std::fmt;
 use std::sync::Arc;
 
-use crate::props::Rgb;
+use crate::adjust::PaintAdjust;
+use crate::props::{Color, Rgb, ThemeScope};
 use crate::tagged::{reread, variant};
 #[cfg(test)]
 use crate::wordart::MAX_STOPS;
@@ -25,7 +26,7 @@ use crate::wordart::{GradStop, clamp, sanitized_stops};
 #[derive(Clone, Debug, PartialEq)]
 pub enum Fill {
     Solid {
-        color: Rgb,
+        color: Color,
         transparency: f32,
     },
     Gradient(Arc<Gradient>),
@@ -51,10 +52,28 @@ pub struct PictureFill {
     /// The picture's own size in points at 96 dpi, which a texture repeats at; `[0, 0]` when not known (it is stretched).
     #[serde(skip_serializing_if = "is_unsized")]
     pub size: [f32; 2],
+    /// How the picture lies in the shape's frame when it is not tiled.
+    #[serde(skip_serializing_if = "Fit::is_stretch")]
+    pub fit: Fit,
+    /// A tile's size as a multiple of the picture's own size; used only while `tile` is set.
+    #[serde(skip_serializing_if = "is_one")]
+    pub scale: f32,
+    /// The colour adjustments it is drawn with; its bytes stay as they are.
+    #[serde(skip_serializing_if = "PaintAdjust::is_empty")]
+    pub adjust: PaintAdjust,
 }
 
 fn is_unsized(s: &[f32; 2]) -> bool {
     *s == [0.0, 0.0]
+}
+
+/// 1: the default of a factor that is left out of the stored form at 1.
+pub(crate) fn one() -> f32 {
+    1.0
+}
+
+pub(crate) fn is_one(v: &f32) -> bool {
+    *v == 1.0
 }
 
 impl Default for PictureFill {
@@ -65,8 +84,48 @@ impl Default for PictureFill {
             transparency: 0.0,
             rot_with_shape: true,
             size: [0.0, 0.0],
+            fit: Fit::Stretch,
+            scale: 1.0,
+            adjust: PaintAdjust::default(),
         }
     }
+}
+
+/// How a picture fill that is not tiled lies in the shape's frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "camelCase")]
+pub enum Fit {
+    /// The whole picture stretched over the frame.
+    #[default]
+    Stretch,
+    /// Covering the frame at the picture's own ratio, centred, the overflow cut.
+    Fill,
+    /// Inside the frame at the picture's own ratio, centred, with nothing in the rest of the frame.
+    Fit,
+    /// The part of the picture inside `rect` (percent insets of the picture, left, top, right, bottom, as `a:srcRect`)
+    /// stretched over the frame.
+    Crop { rect: [f32; 4] },
+}
+
+impl Fit {
+    /// The whole picture stretched over the frame, the default.
+    pub fn is_stretch(&self) -> bool {
+        *self == Fit::Stretch
+    }
+}
+
+/// Smallest tile scale kept.
+const MIN_SCALE: f32 = 0.01;
+/// Largest tile scale kept.
+const MAX_SCALE: f32 = 100.0;
+/// Least share of the picture's width or height a crop keeps; a crop that keeps less is stretched whole.
+const MIN_KEPT: f32 = 0.01;
+
+/// The shares of the picture's width and height that crop insets `[l, t, r, b]` (percent) keep, when both are at least
+/// [`MIN_KEPT`].
+fn kept([l, t, r, b]: [f32; 4]) -> Option<(f32, f32)> {
+    let (kx, ky) = ((100.0 - l - r) / 100.0, (100.0 - t - b) / 100.0);
+    (kx >= MIN_KEPT && ky >= MIN_KEPT).then_some((kx, ky))
 }
 
 /// Largest side kept for a picture's own size, in pixels (hostile headers).
@@ -126,6 +185,58 @@ impl PictureFill {
             ..PictureFill::default()
         }
     }
+
+    /// The picture's box `[x, y, w, h]` from the top left of a frame of size `frame`, as `fit` lays it. A tile, a fill
+    /// or a fit of a picture whose own size is not known or in a frame with a side of 0, and a crop that keeps less than
+    /// [`MIN_KEPT`], are stretched over the frame.
+    pub fn placed(&self, frame: [f32; 2]) -> [f32; 4] {
+        let [fw, fh] = frame;
+        let [pw, ph] = self.size;
+        let stretched = [0.0, 0.0, fw, fh];
+        let sized = pw > 0.0 && ph > 0.0 && fw > 0.0 && fh > 0.0;
+        let centred = |s: f32| [(fw - pw * s) / 2.0, (fh - ph * s) / 2.0, pw * s, ph * s];
+        match self.fit {
+            _ if self.tile => stretched,
+            Fit::Fill if sized => centred((fw / pw).max(fh / ph)),
+            Fit::Fit if sized => centred((fw / pw).min(fh / ph)),
+            Fit::Crop { rect } => match kept(rect) {
+                Some((kx, ky)) => {
+                    let (w, h) = (fw / kx, fh / ky);
+                    [-w * rect[0] / 100.0, -h * rect[1] / 100.0, w, h]
+                }
+                None => stretched,
+            },
+            Fit::Stretch | Fit::Fill | Fit::Fit => stretched,
+        }
+    }
+
+    /// The `a:srcRect` and `a:fillRect` insets (left, top, right, bottom), in percent of the picture's box and of the frame,
+    /// that lay the picture where [`PictureFill::placed`] puts it in a frame of size `frame`. A side of 0 gives insets of 0.
+    pub fn blip_rects(&self, frame: [f32; 2]) -> ([f32; 4], [f32; 4]) {
+        let [fw, fh] = frame;
+        let [x, y, w, h] = self.placed(frame);
+        let pct = |part: f32, of: f32| {
+            if of > 0.0 {
+                part.max(0.0) / of * 100.0
+            } else {
+                0.0
+            }
+        };
+        (
+            [
+                pct(-x, w),
+                pct(-y, h),
+                pct(x + w - fw, w),
+                pct(y + h - fh, h),
+            ],
+            [
+                pct(x, fw),
+                pct(y, fh),
+                pct(fw - x - w, fw),
+                pct(fh - y - h, fh),
+            ],
+        )
+    }
 }
 
 /// A preset pattern fill (`a:pattFill`): its preset's 8 by 8 cell, set bits in `fg`, the rest in `bg`.
@@ -134,8 +245,8 @@ impl PictureFill {
 pub struct PatternFill {
     /// One of [`PATTERNS`]' names (`ST_PresetPatternVal`).
     pub preset: String,
-    pub fg: Rgb,
-    pub bg: Rgb,
+    pub fg: Color,
+    pub bg: Color,
 }
 
 /// DrawingML's 48 preset patterns in Word's Fill Effects order: name, Word's label, and the 8 rows of the cell (bit `x`
@@ -427,10 +538,17 @@ pub enum GradientKind {
     },
     /// Outwards from `focus` (percent insets from the shape's edges, `a:fillToRect`).
     Path { shape: PathShape, focus: [f32; 4] },
+    /// Round the centre of `focus` (insets as `Path`'s): the 0 % stop on the ray at `angle` degrees from the positive x
+    /// axis, turning clockwise on screen (90 points down), and the stops round the whole turn clockwise from there, so the
+    /// 100 % stop meets the 0 % stop on that ray. DrawingML has no such gradient.
+    Angular { angle: f32, focus: [f32; 4] },
+    /// Concentric diamonds round the centre of `focus` (insets as `Path`'s), the 100 % stop through the middle of the
+    /// farthest edge on each axis. DrawingML has no such gradient.
+    Diamond { focus: [f32; 4] },
 }
 
 /// The variants' `type` values, in the order an unknown one is reported.
-const KINDS: &[&str] = &["linear", "path"];
+const KINDS: &[&str] = &["linear", "path", "angular", "diamond"];
 
 /// Read like [`Block`](crate::Block) (engine-size-3): `type` first, then the variant's fields straight from the rest of the map.
 impl<'de> Deserialize<'de> for GradientKind {
@@ -465,6 +583,11 @@ impl<'de> Visitor<'de> for KindVisitor {
                 "shape": shape,
                 "focus": focus,
             })),
+            "angular" => Ok(variant!(map, GradientKind::Angular {
+                "angle": angle,
+                "focus": focus,
+            })),
+            "diamond" => Ok(variant!(map, GradientKind::Diamond { "focus": focus })),
             other => Err(de::Error::unknown_variant(other, KINDS)),
         }
     }
@@ -503,30 +626,61 @@ fn rect(r: [f32; 4]) -> [f32; 4] {
     r.map(|v| clamp(v, -MAX_INSET, MAX_INSET, 0.0))
 }
 
+/// `angle` in degrees from 0 up to 360 (0 when not finite).
+fn turn(angle: f32) -> f32 {
+    clamp(angle, -1e6, 1e6, 0.0).rem_euclid(360.0) % 360.0
+}
+
 impl Fill {
     /// An opaque solid fill.
-    pub fn solid(color: Rgb) -> Fill {
+    pub fn solid(color: impl Into<Color>) -> Fill {
         Fill::Solid {
-            color,
+            color: color.into(),
             transparency: 0.0,
         }
     }
     /// The one colour standing for the fill where only one fits: the solid colour, or a
     /// gradient's middle stop.
-    pub fn main_color(&self) -> Rgb {
+    pub fn main_color(&self) -> Color {
         match self {
             Fill::Solid { color, .. } => *color,
             Fill::Gradient(g) => g
                 .stops
                 .get(g.stops.len() / 2)
-                .map_or(Rgb::BLACK, |s| s.color),
-            Fill::Picture(_) => Rgb::WHITE,
+                .map_or(Color::Rgb(Rgb::BLACK), |s| s.color),
+            Fill::Picture(_) => Color::Rgb(Rgb::WHITE),
             Fill::Pattern(p) => p.fg,
         }
     }
+    /// The same fill with every theme colour replaced by what it is under `scope`.
+    pub fn resolved(&self, scope: ThemeScope) -> Fill {
+        let mut f = self.clone();
+        f.fix(scope);
+        f
+    }
+    /// [`Self::resolved`] in place; whether anything changed.
+    pub fn fix(&mut self, scope: ThemeScope) -> bool {
+        match self {
+            Fill::Solid { color, .. } => color.fix(scope),
+            Fill::Gradient(g) => {
+                let fixed = |s: &GradStop| Color::Rgb(s.color.resolved(scope)) == s.color;
+                if g.stops.iter().all(fixed) {
+                    return false;
+                }
+                for s in &mut Arc::make_mut(g).stops {
+                    s.color.fix(scope);
+                }
+                true
+            }
+            Fill::Picture(_) => false,
+            Fill::Pattern(p) => p.fg.fix(scope) | p.bg.fix(scope),
+        }
+    }
     /// Finite, in range: at most [`MAX_STOPS`] stops, in order, positions and transparencies
-    /// 0–100%, angles 0–360°, a picture's own size 0 to `MAX_PICTURE_PT` (0 when not finite). A gradient with one
-    /// stop is that stop's solid colour; with none, no fill (`None`).
+    /// 0–100%, angles 0–360°, a picture's own size 0 to `MAX_PICTURE_PT` (0 when not finite), its tile scale
+    /// [`MIN_SCALE`] to [`MAX_SCALE`] (1 when not finite) and its crop insets 0 to 100 % (0 when not finite), a crop that
+    /// keeps less than [`MIN_KEPT`] of a side stretched instead. A gradient with one stop is that stop's solid colour; with
+    /// none, no fill (`None`).
     pub fn sanitized(&self) -> Option<Fill> {
         Some(match self {
             Fill::Solid {
@@ -550,13 +704,18 @@ impl Fill {
                 }
                 let kind = match g.kind {
                     GradientKind::Linear { angle, scaled } => GradientKind::Linear {
-                        angle: clamp(angle, -1e6, 1e6, 0.0).rem_euclid(360.0) % 360.0,
+                        angle: turn(angle),
                         scaled,
                     },
                     GradientKind::Path { shape, focus } => GradientKind::Path {
                         shape,
                         focus: rect(focus),
                     },
+                    GradientKind::Angular { angle, focus } => GradientKind::Angular {
+                        angle: turn(angle),
+                        focus: rect(focus),
+                    },
+                    GradientKind::Diamond { focus } => GradientKind::Diamond { focus: rect(focus) },
                 };
                 Fill::Gradient(Arc::new(Gradient {
                     stops,
@@ -570,12 +729,32 @@ impl Fill {
             Fill::Picture(p) => {
                 let transparency = clamp(p.transparency, 0.0, 100.0, 0.0);
                 let size = p.size.map(|v| clamp(v, 0.0, MAX_PICTURE_PT, 0.0));
-                if transparency == p.transparency && size == p.size {
+                let scale = clamp(p.scale, MIN_SCALE, MAX_SCALE, 1.0);
+                let fit = match p.fit {
+                    Fit::Crop { rect } => {
+                        let rect = rect.map(|v| clamp(v, 0.0, 100.0, 0.0));
+                        match kept(rect) {
+                            Some(_) => Fit::Crop { rect },
+                            None => Fit::Stretch,
+                        }
+                    }
+                    fit => fit,
+                };
+                let adjust = p.adjust.sanitized();
+                if transparency == p.transparency
+                    && size == p.size
+                    && fit == p.fit
+                    && scale == p.scale
+                    && adjust == p.adjust
+                {
                     Fill::Picture(p.clone())
                 } else {
                     Fill::Picture(Arc::new(PictureFill {
                         transparency,
                         size,
+                        fit,
+                        scale,
+                        adjust,
                         ..PictureFill::clone(p)
                     }))
                 }
@@ -596,7 +775,7 @@ impl Fill {
 #[serde(tag = "type", rename_all = "camelCase")]
 enum Tagged {
     Solid {
-        color: Rgb,
+        color: Color,
         #[serde(default)]
         transparency: f32,
     },
@@ -654,7 +833,7 @@ impl<'de> Visitor<'de> for TaggedVisitor {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum AnyForm {
-    Plain(Rgb),
+    Plain(Color),
     Tagged(Tagged),
 }
 
@@ -705,7 +884,7 @@ mod tests {
     fn stop(pos: f32, color: Rgb, transparency: f32) -> GradStop {
         GradStop {
             pos,
-            color,
+            color: crate::props::Color::Rgb(color),
             transparency,
         }
     }
@@ -721,6 +900,57 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_with_no_adjustment_stores_none_and_one_out_of_range_is_held() {
+        let picture = |adjust: PaintAdjust| {
+            Fill::Picture(Arc::new(PictureFill {
+                media: "p.png".into(),
+                adjust,
+                ..PictureFill::default()
+            }))
+        };
+        let plain = picture(PaintAdjust::default());
+        let old = r#"{"type":"picture","media":"p.png","tile":false,"transparency":0.0,"rotWithShape":true}"#;
+        assert_eq!(
+            serde_json::to_string(&plain).ok().as_deref(),
+            Some(old),
+            "the form a build without adjustments wrote"
+        );
+        assert_eq!(serde_json::from_str::<Fill>(old).ok(), Some(plain));
+        let lit = picture(PaintAdjust {
+            exposure: 0.5,
+            shadows: -0.25,
+            ..PaintAdjust::default()
+        });
+        let json = serde_json::to_string(&lit).unwrap_or_default();
+        assert!(
+            json.ends_with(r#""adjust":{"exposure":0.5,"shadows":-0.25}}"#),
+            "{json}"
+        );
+        assert_eq!(serde_json::from_str::<Fill>(&json).ok(), Some(lit));
+        let held = match picture(PaintAdjust {
+            exposure: 9.0,
+            contrast: -9.0,
+            tint: f32::NAN,
+            saturation: 0.25,
+            ..PaintAdjust::default()
+        })
+        .sanitized()
+        {
+            Some(Fill::Picture(p)) => p.adjust,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            held,
+            PaintAdjust {
+                exposure: 1.0,
+                contrast: -1.0,
+                saturation: 0.25,
+                ..PaintAdjust::default()
+            }
+        );
+    }
+
+    #[test]
     fn opaque_solid_fills_are_written_as_before_and_old_documents_load() {
         let f = Fill::solid(Rgb(1, 2, 3));
         assert_eq!(serde_json::to_string(&f).ok().as_deref(), Some("[1,2,3]"));
@@ -731,7 +961,7 @@ mod tests {
     fn transparent_and_gradient_fills_round_trip_tagged() {
         let fills = [
             Fill::Solid {
-                color: Rgb::WHITE,
+                color: crate::props::Color::Rgb(Rgb::WHITE),
                 transparency: 70.0,
             },
             grad(
@@ -817,7 +1047,7 @@ mod tests {
             )
             .sanitized(),
             Some(Fill::Solid {
-                color: Rgb::WHITE,
+                color: crate::props::Color::Rgb(Rgb::WHITE),
                 transparency: 30.0
             })
         );
@@ -834,7 +1064,7 @@ mod tests {
         );
         assert_eq!(
             Fill::Solid {
-                color: Rgb::BLACK,
+                color: crate::props::Color::Rgb(Rgb::BLACK),
                 transparency: f32::NAN
             }
             .sanitized(),
@@ -850,21 +1080,24 @@ mod tests {
             transparency: 30.0,
             rot_with_shape: true,
             size: [72.0, 72.0],
+            fit: Fit::Stretch,
+            scale: 1.0,
+            adjust: PaintAdjust::default(),
         }));
         let pat = Fill::Pattern(PatternFill {
             preset: "dkDnDiag".into(),
-            fg: Rgb(1, 2, 3),
-            bg: Rgb::WHITE,
+            fg: crate::props::Color::Rgb(Rgb(1, 2, 3)),
+            bg: crate::props::Color::Rgb(Rgb::WHITE),
         });
         for f in [pic.clone(), pat.clone()] {
             let json = serde_json::to_string(&f).unwrap_or_default();
             assert_eq!(serde_json::from_str::<Fill>(&json).ok(), Some(f), "{json}");
         }
-        assert_eq!(pat.main_color(), Rgb(1, 2, 3));
+        assert_eq!(pat.main_color(), crate::props::Color::Rgb(Rgb(1, 2, 3)));
         let bad = Fill::Pattern(PatternFill {
             preset: "nope".into(),
-            fg: Rgb::BLACK,
-            bg: Rgb::WHITE,
+            fg: crate::props::Color::Rgb(Rgb::BLACK),
+            bg: crate::props::Color::Rgb(Rgb::WHITE),
         })
         .sanitized();
         assert!(matches!(bad, Some(Fill::Pattern(p)) if p.preset == "pct50"));
@@ -916,6 +1149,264 @@ mod tests {
         assert_eq!(picture_px(b"GIF89a\x10\x00\x20\x00"), Some((16, 32)));
     }
 
+    /// Each new paint's stored form, written by hand from its fields in declaration order, reads and writes back the same.
+    #[test]
+    fn the_new_paints_read_and_write_their_stored_forms() {
+        let stops = r#""stops":[{"pos":0.0,"color":[255,0,0],"transparency":0.0},{"pos":100.0,"color":[0,0,255],"transparency":0.0}]"#;
+        for json in [
+            format!(
+                r#"{{"type":"gradient",{stops},"kind":{{"type":"angular","angle":30.0,"focus":[0.0,0.0,0.0,0.0]}},"rotWithShape":true}}"#
+            ),
+            format!(
+                r#"{{"type":"gradient",{stops},"kind":{{"type":"diamond","focus":[10.0,20.0,30.0,40.0]}},"rotWithShape":true}}"#
+            ),
+            r#"{"type":"picture","media":"m","tile":false,"transparency":0.0,"rotWithShape":true,"size":[8.0,6.0],"fit":{"mode":"fill"}}"#.into(),
+            r#"{"type":"picture","media":"m","tile":false,"transparency":0.0,"rotWithShape":true,"fit":{"mode":"fit"}}"#.into(),
+            r#"{"type":"picture","media":"m","tile":false,"transparency":0.0,"rotWithShape":true,"fit":{"mode":"crop","rect":[10.0,20.0,30.0,40.0]}}"#.into(),
+            r#"{"type":"picture","media":"m","tile":true,"transparency":0.0,"rotWithShape":true,"scale":2.0}"#.into(),
+        ] {
+            let read: Fill = serde_json::from_str(&json).unwrap_or_else(|e| panic!("{json}: {e}"));
+            assert_eq!(
+                serde_json::to_string(&read).ok().as_deref(),
+                Some(json.as_str())
+            );
+        }
+    }
+
+    #[test]
+    fn the_new_paints_are_the_values_their_forms_name() {
+        let two = || {
+            vec![
+                stop(0.0, Rgb(255, 0, 0), 0.0),
+                stop(100.0, Rgb(0, 0, 255), 0.0),
+            ]
+        };
+        let read = |json: &str| -> Fill {
+            serde_json::from_str(json).unwrap_or_else(|e| panic!("{json}: {e}"))
+        };
+        assert_eq!(
+            read(
+                r#"{"type":"gradient","stops":[{"pos":0.0,"color":[255,0,0]},{"pos":100.0,"color":[0,0,255]}],"kind":{"type":"angular","angle":30.0,"focus":[0.0,0.0,0.0,0.0]},"rotWithShape":true}"#
+            ),
+            grad(
+                two(),
+                GradientKind::Angular {
+                    angle: 30.0,
+                    focus: [0.0; 4]
+                }
+            )
+        );
+        assert_eq!(
+            read(
+                r#"{"type":"gradient","stops":[{"pos":0.0,"color":[255,0,0]},{"pos":100.0,"color":[0,0,255]}],"kind":{"focus":[10.0,20.0,30.0,40.0],"type":"diamond"},"rotWithShape":true}"#
+            ),
+            grad(
+                two(),
+                GradientKind::Diamond {
+                    focus: [10.0, 20.0, 30.0, 40.0]
+                }
+            )
+        );
+        let picture = |fit: Fit, scale: f32| {
+            Fill::Picture(Arc::new(PictureFill {
+                media: "m".into(),
+                fit,
+                scale,
+                ..PictureFill::default()
+            }))
+        };
+        for (json, want) in [
+            (r#""fit":{"mode":"fill"}"#, picture(Fit::Fill, 1.0)),
+            (r#""fit":{"mode":"fit"}"#, picture(Fit::Fit, 1.0)),
+            (
+                r#""fit":{"mode":"crop","rect":[10.0,20.0,30.0,40.0]}"#,
+                picture(
+                    Fit::Crop {
+                        rect: [10.0, 20.0, 30.0, 40.0],
+                    },
+                    1.0,
+                ),
+            ),
+            (r#""scale":2.0"#, picture(Fit::Stretch, 2.0)),
+        ] {
+            assert_eq!(
+                read(&format!(r#"{{"type":"picture","media":"m",{json}}}"#)),
+                want,
+                "{json}"
+            );
+        }
+        let old = read(r#"{"type":"picture","media":"m","tile":true}"#);
+        let Fill::Picture(p) = &old else {
+            panic!("{old:?}")
+        };
+        assert_eq!(
+            (p.fit, p.scale),
+            (Fit::Stretch, 1.0),
+            "a picture written before the modes reads stretched at scale 1"
+        );
+        assert_eq!(
+            serde_json::to_string(&old).ok().as_deref(),
+            Some(
+                r#"{"type":"picture","media":"m","tile":true,"transparency":0.0,"rotWithShape":true}"#
+            ),
+            "and writes back without either"
+        );
+    }
+
+    #[test]
+    fn sanitized_holds_the_new_paints_in_range() {
+        let picture = |fit: Fit, scale: f32| {
+            Fill::Picture(Arc::new(PictureFill {
+                media: "m".into(),
+                fit,
+                scale,
+                ..PictureFill::default()
+            }))
+        };
+        let held = |f: Fill| match f.sanitized() {
+            Some(Fill::Picture(p)) => (p.fit, p.scale),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(held(picture(Fit::Stretch, f32::NAN)), (Fit::Stretch, 1.0));
+        assert_eq!(held(picture(Fit::Stretch, 1e9)), (Fit::Stretch, 100.0));
+        assert_eq!(held(picture(Fit::Stretch, 0.0)), (Fit::Stretch, 0.01));
+        assert_eq!(
+            held(picture(
+                Fit::Crop {
+                    rect: [60.0, 0.0, 50.0, 0.0]
+                },
+                1.0
+            )),
+            (Fit::Stretch, 1.0),
+            "a crop that keeps less than 1 % of the width"
+        );
+        assert_eq!(
+            held(picture(
+                Fit::Crop {
+                    rect: [f32::NAN, -5.0, 150.0, 10.0]
+                },
+                1.0
+            )),
+            (Fit::Stretch, 1.0),
+            "insets held to 0 to 100 leave 0 % of the width"
+        );
+        assert_eq!(
+            held(picture(
+                Fit::Crop {
+                    rect: [f32::NAN, -5.0, 20.0, 10.0]
+                },
+                1.0
+            )),
+            (
+                Fit::Crop {
+                    rect: [0.0, 0.0, 20.0, 10.0]
+                },
+                1.0
+            )
+        );
+        let kinds = |kind| match grad(
+            vec![stop(0.0, Rgb::BLACK, 0.0), stop(100.0, Rgb::WHITE, 0.0)],
+            kind,
+        )
+        .sanitized()
+        {
+            Some(Fill::Gradient(g)) => g.kind,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            kinds(GradientKind::Angular {
+                angle: 370.0,
+                focus: [f32::NAN, 1e9, 0.0, 5.0]
+            }),
+            GradientKind::Angular {
+                angle: 10.0,
+                focus: [0.0, MAX_INSET, 0.0, 5.0]
+            }
+        );
+        assert_eq!(
+            kinds(GradientKind::Diamond {
+                focus: [-1e9, 0.0, 0.0, f32::INFINITY]
+            }),
+            GradientKind::Diamond {
+                focus: [-MAX_INSET, 0.0, 0.0, 0.0]
+            }
+        );
+    }
+
+    /// The brief's worked case: a 1:1 picture of own size 50 by 50 in a 200 by 100 frame.
+    #[test]
+    fn a_picture_is_placed_and_cut_as_its_mode_says() {
+        let picture = |fit: Fit| PictureFill {
+            media: "m".into(),
+            size: [50.0, 50.0],
+            fit,
+            ..PictureFill::default()
+        };
+        let near = |a: [f32; 4], b: [f32; 4]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-3);
+        let frame = [200.0, 100.0];
+        let cases = [
+            (Fit::Stretch, [0.0, 0.0, 200.0, 100.0], [0.0; 4], [0.0; 4]),
+            (
+                Fit::Fill,
+                [0.0, -50.0, 200.0, 200.0],
+                [0.0, 25.0, 0.0, 25.0],
+                [0.0; 4],
+            ),
+            (
+                Fit::Fit,
+                [50.0, 0.0, 100.0, 100.0],
+                [0.0; 4],
+                [25.0, 0.0, 25.0, 0.0],
+            ),
+            (
+                Fit::Crop {
+                    rect: [10.0, 20.0, 30.0, 40.0],
+                },
+                [-100.0 / 3.0, -50.0, 1000.0 / 3.0, 250.0],
+                [10.0, 20.0, 30.0, 40.0],
+                [0.0; 4],
+            ),
+        ];
+        for (fit, placed, src, fill) in cases {
+            let p = picture(fit);
+            assert!(
+                near(p.placed(frame), placed),
+                "{fit:?}: {:?}",
+                p.placed(frame)
+            );
+            let (s, f) = p.blip_rects(frame);
+            assert!(near(s, src) && near(f, fill), "{fit:?}: {s:?} {f:?}");
+        }
+        let no_size = PictureFill {
+            size: [0.0, 0.0],
+            ..picture(Fit::Fill)
+        };
+        assert_eq!(
+            no_size.placed(frame),
+            [0.0, 0.0, 200.0, 100.0],
+            "a fill of no own size is stretched"
+        );
+        assert_eq!(
+            picture(Fit::Fit).placed([0.0, 100.0]),
+            [0.0, 0.0, 0.0, 100.0],
+            "a fit in a frame with no width is stretched"
+        );
+        assert_eq!(
+            picture(Fit::Fit).blip_rects([0.0, 0.0]),
+            ([0.0; 4], [0.0; 4]),
+            "no frame gives insets of 0"
+        );
+        let tiled = PictureFill {
+            tile: true,
+            ..picture(Fit::Fit)
+        };
+        assert_eq!(
+            tiled.placed(frame),
+            [0.0, 0.0, 200.0, 100.0],
+            "a tile is not placed by its mode"
+        );
+    }
+
     #[test]
     fn main_colour_is_the_middle_stop() {
         let g = grad(
@@ -929,7 +1420,10 @@ mod tests {
                 scaled: false,
             },
         );
-        assert_eq!(g.main_color(), Rgb(2, 0, 0));
-        assert_eq!(Fill::solid(Rgb::WHITE).main_color(), Rgb::WHITE);
+        assert_eq!(g.main_color(), crate::props::Color::Rgb(Rgb(2, 0, 0)));
+        assert_eq!(
+            Fill::solid(Rgb::WHITE).main_color(),
+            crate::props::Color::Rgb(Rgb::WHITE)
+        );
     }
 }

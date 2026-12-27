@@ -4,7 +4,7 @@
 //! codes 84 pt tall, ITF-14 and CASE 72 pt with their bearers, Japan Post 23.76 pt. `\h` (twips) sets the height and scales
 //! the width with it, `\s` scales both, `\r` turns the symbol by quarter turns and `\f` and `\b` colour it.
 //! `\t` draws the data under a linear symbol's bars (EasyWriter, engine-fidelity-2: Word's PDF of the fixture, page 88).
-//! ponytail: the Japan Post bars follow its customer barcode rules with no Word sample checked, as in the DOM editor; the
+//! The Japan Post bars follow its customer barcode rules with no Word sample checked, as in the DOM editor; the
 //! `\t` text is left off a turned symbol (Word turns it with the symbol, probe barcode-15).
 
 use ew_doc::props::Rgb;
@@ -876,7 +876,7 @@ mod linear {
         if !data.bytes().all(|b| b.is_ascii_digit()) {
             return Err(ERR_CHARS);
         }
-        // ponytail: \c ADD's length is unknown (Word rejected 13, 17 and 18 digits); it is refused with the length error.
+        // \c ADD's length is unknown (Word rejected 13, 17 and 18 digits); it is refused with the length error.
         let len = match ext {
             _ if case => 14,
             "STD" => 14,

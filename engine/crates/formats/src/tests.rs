@@ -572,10 +572,7 @@ fn text_wrapping_break_exports_as_a_line_break() {
     let odt = import("odt", &export("odt", &d).unwrap().unwrap())
         .unwrap()
         .unwrap();
-    assert!(
-        odt.plain_text(ew_doc::StoryRef::Body)
-            .contains("one\ntwo")
-    );
+    assert!(odt.plain_text(ew_doc::StoryRef::Body).contains("one\ntwo"));
 }
 
 #[test]
@@ -618,11 +615,9 @@ fn txt_round_trip() {
 #[test]
 fn txt_export_writes_symbol_font_text_as_unicode() {
     let mut d = Document::from_text("Done J\u{F0FC}");
-    d.format_range(
-        &ew_doc::Pos::body(0, 5),
-        &ew_doc::Pos::body(0, 9),
-        &|c| c.font = Some("Wingdings".into()),
-    )
+    d.format_range(&ew_doc::Pos::body(0, 5), &ew_doc::Pos::body(0, 9), &|c| {
+        c.font = Some("Wingdings".into())
+    })
     .unwrap();
     let out = export("txt", &d).unwrap().unwrap();
     assert_eq!(String::from_utf8(out).unwrap(), "Done \u{263A}\u{2713}");
@@ -952,8 +947,7 @@ fn latex_labels_in_a_row_are_read_in_linear_time() {
         .collect();
     assert_eq!(names, ["one", "two", "three"]);
     assert_eq!(
-        d.plain_text(ew_doc::StoryRef::Body)
-            .replace('\u{FFFC}', ""),
+        d.plain_text(ew_doc::StoryRef::Body).replace('\u{FFFC}', ""),
         "First second third."
     );
 }
@@ -1712,11 +1706,9 @@ fn a_container_title_reaches_txt_and_html() {
             .map(|s| Arc::new(Block::Para(Paragraph::with_text(s, CharProps::default()))))
             .collect()
     };
-    let mut quote =
-        ew_doc::Container::new(ew_doc::ContainerRole::Quote, blocks(vec!["quoted"]));
+    let mut quote = ew_doc::Container::new(ew_doc::ContainerRole::Quote, blocks(vec!["quoted"]));
     quote.title = blocks(vec!["Quote Title"]);
-    let mut code =
-        ew_doc::Container::new(ew_doc::ContainerRole::Code, blocks(vec!["let x = 1;"]));
+    let mut code = ew_doc::Container::new(ew_doc::ContainerRole::Code, blocks(vec!["let x = 1;"]));
     code.title = blocks(vec!["Code Title"]);
     let mut d = Document::new();
     d.body = vec![Block::Container(quote), Block::Container(code)]

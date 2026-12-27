@@ -6,8 +6,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 use crate::props::{
-    Align, Border, BorderStyle, Borders, CharProps, LineSpacing, ParaProps, Rgb, TabAlign,
-    TabLeader, TabStop, TableLook, TextColor, Underline, VAlign,
+    Align, Border, BorderStyle, Borders, CharProps, ColorMod, ColorMods, FontName, LineSpacing,
+    ModOp, ParaProps, Rgb, TabAlign, TabLeader, TabStop, TableLook, TextColor, ThemeColor,
+    ThemeFont, ThemeScope, ThemeSlot, Underline, VAlign,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -117,6 +118,27 @@ pub struct TableStyleParts {
 }
 
 /// A conditional formatting part of a table style (`w:tblStylePr/@w:type`, ECMA-376 §17.7.6).
+impl TableStyleParts {
+    /// Replaces every theme colour and font of the parts' text by what it is under `scope`; whether any was found.
+    pub fn fix_theme(&mut self, scope: crate::props::ThemeScope) -> bool {
+        let mut changed = false;
+        for c in [
+            &mut self.header_chr,
+            &mut self.band_chr,
+            &mut self.first_col_chr,
+            &mut self.total_chr,
+            &mut self.last_col_chr,
+            &mut self.col_band_chr,
+        ]
+        .into_iter()
+        .chain(self.regions.values_mut().map(|r| &mut r.chr))
+        {
+            changed |= c.fix(scope);
+        }
+        changed
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TablePart {
@@ -477,6 +499,75 @@ impl Style {
         t.set_part(p, f);
         self.table = (t != TableStyleParts::default()).then_some(t);
     }
+    /// Whether this is one of the eight built-in styles that take the theme's first accent: Heading 1 to 5 and the three
+    /// Intense styles.
+    pub fn takes_accent(&self) -> bool {
+        matches!(
+            self.id.as_str(),
+            "Heading1"
+                | "Heading2"
+                | "Heading3"
+                | "Heading4"
+                | "Heading5"
+                | "IntenseQuote"
+                | "IntenseEmphasis"
+                | "IntenseReference"
+        )
+    }
+    /// Turns the style's font, and the text colour of a style that [takes the accent](Self::takes_accent), into theme
+    /// references where they hold `theme`'s own faces and first accent or the built-in ones. `None` matches the built-in
+    /// values alone. Any other value, and a reference, stays.
+    pub fn name_theme(&mut self, theme: Option<ThemeScope>) {
+        let same = if self.id.starts_with("Heading") || self.id == "Title" {
+            ThemeFont::Major
+        } else {
+            ThemeFont::Minor
+        };
+        name_font(&mut self.chr.font, same, theme);
+        if !self.takes_accent() {
+            return;
+        }
+        let accent = ThemeColor {
+            slot: ThemeSlot::Accent1,
+            mods: ColorMods::default(),
+        };
+        match self.chr.color {
+            Some(TextColor::Rgb(c)) if theme.is_some_and(|t| accent.resolve(t) == c) => {
+                self.chr.color = Some(TextColor::Theme(accent));
+            }
+            Some(TextColor::Rgb(HEADING_BLUE)) => {
+                let mut mods = ColorMods::default();
+                mods.push(ColorMod {
+                    op: ModOp::WordShade,
+                    val: 0xbf,
+                });
+                self.chr.color = Some(TextColor::Theme(ThemeColor { mods, ..accent }));
+            }
+            Some(TextColor::Rgb(_) | TextColor::Auto | TextColor::Theme(_)) | None => {}
+        }
+    }
+}
+
+/// Turns the face in `font` into the theme font it stands for: one of `theme`'s two Latin faces, else a built-in one. Where the
+/// two are the same face, it is `same`.
+fn name_font(font: &mut Option<FontName>, same: ThemeFont, theme: Option<ThemeScope>) {
+    let face = match font {
+        Some(FontName::Face(face)) => face.as_str(),
+        Some(FontName::Theme(_)) | None => return,
+    };
+    let named = theme
+        .map(|t| (t.major.latin, t.minor.latin))
+        .into_iter()
+        .chain([(HEADING_FONT, BODY_FONT)])
+        .find_map(|(major, minor)| match (face == major, face == minor) {
+            (true, true) => Some(same),
+            (true, false) => Some(ThemeFont::Major),
+            (false, true) => Some(ThemeFont::Minor),
+            (false, false) => None,
+        });
+    if let Some(theme_font) = named {
+        *font = Some(FontName::Theme(theme_font));
+    }
 }
 
 impl TableStyleProps {
@@ -514,6 +605,9 @@ pub struct StyleSheet {
     /// gallery, priority, visibility), as XML, written back as is.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub latent_styles: Option<String>,
+    /// The built-in styles name the theme: their colours and fonts that were the theme's are references.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub theme_named: bool,
 }
 
 impl Default for StyleSheet {
@@ -555,15 +649,28 @@ impl StyleSheet {
             default_para_present: true,
             styles: Vec::new(),
             latent_styles: None,
+            theme_named: false,
         }
+    }
+
+    /// Names the theme in the document defaults and in every style ([`Style::name_theme`]) and sets
+    /// [`theme_named`](Self::theme_named).
+    pub fn name_theme(&mut self, theme: ThemeScope) {
+        name_font(&mut self.default_chr.font, ThemeFont::Minor, Some(theme));
+        for style in &mut self.styles {
+            style.name_theme(Some(theme));
+        }
+        self.theme_named = true;
     }
 
     /// The built-in style set used for new documents.
     pub fn builtin() -> Self {
+        // The text's size, which also steps the TOC levels' indents, as Word steps them by Normal's size.
+        let text_size = 12.0;
         let mut s = StyleSheet {
             default_chr: CharProps {
                 font: Some(BODY_FONT.into()),
-                size: Some(12.0),
+                size: Some(text_size),
                 kern: Some(1.0),
                 lang: Some("en-US".into()),
                 ..chr()
@@ -578,6 +685,7 @@ impl StyleSheet {
             default_para_present: true,
             styles: Vec::new(),
             latent_styles: None,
+            theme_named: false,
         };
         let mut add = |st: Style| s.styles.push(st);
         add(Style {
@@ -964,7 +1072,7 @@ impl StyleSheet {
                 next: Some("Normal".into()),
                 para: ParaProps {
                     space_after: Some(5.0),
-                    indent_left: Some(12.0 * (n - 1) as f32),
+                    indent_left: Some(text_size * (n - 1) as f32),
                     ..para()
                 },
                 priority: Some(39),
@@ -1385,6 +1493,105 @@ mod tests {
         let g = s.gallery();
         assert_eq!(g.first().map(|s| s.id.as_str()), Some("Normal"));
         assert!(g.iter().any(|s| s.id == "Heading1"));
+    }
+
+    #[test]
+    fn name_theme_names_the_built_in_values_once_and_leaves_the_rest() {
+        let mut settings = crate::Settings::default();
+        settings.theme_colors[4] = Rgb(0x1f, 0x4e, 0x79);
+        settings.major_font = "Georgia".into();
+        settings.minor_font = "Verdana".into();
+        let mut s = StyleSheet::builtin();
+        let mut set = |id: &str, font: &str, c: Rgb| {
+            let st = s.styles.iter_mut().find(|st| st.id == id).expect(id);
+            st.chr.font = Some(font.into());
+            st.chr.color = color(c);
+        };
+        set("Heading2", "Georgia", Rgb(0x1f, 0x4e, 0x79));
+        set("Heading3", "Aptos", Rgb(0x12, 0x34, 0x56));
+        set("Heading4", "Arial", HEADING_BLUE);
+        set("Quote", "Verdana", HEADING_BLUE);
+        s.name_theme(settings.theme_scope());
+
+        let named = |id: &str| {
+            let c = &s.get(id).expect(id).chr;
+            (c.font.clone(), c.color)
+        };
+        let (major, minor) = (
+            Some(FontName::Theme(ThemeFont::Major)),
+            Some(FontName::Theme(ThemeFont::Minor)),
+        );
+        let accent = |mods: serde_json::Value| {
+            serde_json::from_value(serde_json::json!({"Theme": {"slot": "accent1", "mods": mods}}))
+                .expect("a theme colour")
+        };
+        let plain = Some(accent(serde_json::json!([])));
+        let darker = Some(accent(serde_json::json!([["wordShade", 191]])));
+        assert!(s.theme_named);
+        assert_eq!(s.default_chr.font, minor);
+        assert_eq!(
+            named("Heading1"),
+            (major.clone(), darker),
+            "the built-in values"
+        );
+        assert_eq!(
+            named("Heading2"),
+            (major.clone(), plain),
+            "the theme's own values"
+        );
+        assert_eq!(
+            named("Heading3"),
+            (minor.clone(), color(Rgb(0x12, 0x34, 0x56))),
+            "the built-in body face, and a colour of its own"
+        );
+        assert_eq!(named("Heading4"), (Some("Arial".into()), darker));
+        assert_eq!(
+            named("Heading6"),
+            (minor.clone(), color(Rgb(0x59, 0x59, 0x59)))
+        );
+        assert_eq!(
+            named("Quote"),
+            (minor.clone(), color(HEADING_BLUE)),
+            "only the eight accent styles have their colour named"
+        );
+        assert_eq!(named("Title").0, major);
+
+        // A theme with one face for both fonts: the style decides which font it is.
+        settings.minor_font = "Georgia".into();
+        let mut same = StyleSheet::empty();
+        for id in ["Heading2", "Title", "Custom"] {
+            same.styles.push(Style {
+                id: id.into(),
+                chr: CharProps {
+                    font: Some("Georgia".into()),
+                    ..chr()
+                },
+                ..Default::default()
+            });
+        }
+        same.default_chr.font = Some("Georgia".into());
+        same.name_theme(settings.theme_scope());
+        let fonts: Vec<_> = same.styles.iter().map(|st| st.chr.font.clone()).collect();
+        assert_eq!(fonts, [major.clone(), major, minor.clone()]);
+        assert_eq!(same.default_chr.font, minor);
+
+        let before = s.clone();
+        s.name_theme(settings.theme_scope());
+        assert_eq!(
+            s, before,
+            "a reference stays, and so does every fixed value left"
+        );
+
+        // With no theme, the current theme's values are not matched.
+        let mut fresh = StyleSheet::builtin()
+            .get("Heading1")
+            .expect("Heading1")
+            .clone();
+        fresh.name_theme(None);
+        assert_eq!(fresh.chr.color, darker);
+        fresh.chr.color = color(Rgb(0x1f, 0x4e, 0x79));
+        fresh.name_theme(None);
+        assert_eq!(fresh.chr.color, color(Rgb(0x1f, 0x4e, 0x79)));
     }
 
     #[test]

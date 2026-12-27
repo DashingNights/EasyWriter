@@ -384,7 +384,7 @@ pub fn import(bytes: &[u8]) -> Result<Document, String> {
     dp.space_after = Some(0.0);
     dp.line_spacing = Some(ew_doc::props::LineSpacing::Multiple(1.0));
     if default_font.is_some() {
-        doc.styles_mut().default_chr.font = default_font;
+        doc.styles_mut().default_chr.font = default_font.map(Into::into);
     }
     Ok(doc)
 }

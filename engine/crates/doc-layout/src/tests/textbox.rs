@@ -2,8 +2,8 @@
 
 #[allow(unused_imports)]
 use crate::*;
-use ew_doc::props::{TextVert, VAlign};
-use ew_doc::{PartKind, Pos, TextBody, para_block};
+use ew_doc::props::{Align, TextVert, VAlign};
+use ew_doc::{PartKind, Pos, TextBody, TextColumns, para_block};
 
 fn lay(doc: &Document) -> DocLayout {
     let mut c = LayoutCache::new();
@@ -123,6 +123,227 @@ fn align_text_and_text_direction_place_the_text_in_the_box() {
     let l = lay(&d);
     let (.., l0, l1) = lines(&l, id)[0];
     assert_eq!(l1 - l0, 2, "two letters, two lines");
+}
+
+/// A floating `w` × `h` box with no outline and `body`, as a slide's are, holding `n` one-line paragraphs, "Line 1" on; its
+/// story id and the layout.
+fn lines_box(n: usize, w: f32, h: f32, body: TextBody) -> (u32, DocLayout) {
+    let mut d = Document::from_text("x");
+    let blocks = (1..=n)
+        .map(|i| {
+            para_block(Paragraph::with_text(
+                &format!("Line {i}"),
+                Default::default(),
+            ))
+        })
+        .collect();
+    let id = d.add_part(PartKind::TextBox, blocks);
+    d.parts.get_mut(&id).unwrap().body = body;
+    let float = ew_doc::para::Float {
+        wrap: ew_doc::para::Wrap::InFrontOfText,
+        ..Default::default()
+    };
+    let shape = ew_doc::shape::Legacy {
+        kind: ew_doc::para::ShapeKind::TextBox,
+        stroke_width: 0.0,
+        ..Default::default()
+    }
+    .into_object(w, h, float, Some(id));
+    d.insert_object(&Pos::body(0, 1), shape, &Default::default())
+        .unwrap();
+    (id, lay(&d))
+}
+
+/// Each line of story `id` on the first page as (x, top, bottom), in the order the page holds them.
+fn line_boxes(l: &DocLayout, id: u32) -> Vec<(f32, f32, f32)> {
+    crate::hit::page_lines(&l.pages[0], StoryRef::Part(id))
+        .iter()
+        .map(|h| (h.x, h.top, h.bottom))
+        .collect()
+}
+
+/// The distinct left edges of `lines`, left to right.
+fn edges(lines: &[(f32, f32, f32)]) -> Vec<f32> {
+    let mut xs: Vec<f32> = lines.iter().map(|(x, ..)| *x).collect();
+    xs.sort_by(f32::total_cmp);
+    xs.dedup_by(|a, b| (*a - *b).abs() < 0.01);
+    xs
+}
+
+const TWO_COLUMNS: TextColumns = TextColumns {
+    count: 2,
+    spacing: 457_200,
+    rtl: false,
+    balanced: false,
+};
+
+/// The line length of a 300 pt wide box: Word's 7.2 pt side margins in from each side.
+const LINE_300: f32 = 300.0 - 2.0 * BOX_INSET_X;
+
+#[test]
+fn two_columns_fill_the_first_to_the_box_s_depth_and_run_on_in_the_second() {
+    let body = TextBody {
+        columns: TWO_COLUMNS,
+        auto_fit: true,
+        ..Default::default()
+    };
+    let (id, l) = lines_box(20, 300.0, 100.0, body);
+    let r = frame_of(&l, id);
+    let lines = line_boxes(&l, id);
+    assert_eq!(lines.len(), 20, "every line shows once");
+    // Two columns 36 pt (457,200 EMU) apart share the line length: each is (285.6 - 36) / 2 = 124.8 pt wide.
+    let column = (LINE_300 - 36.0) / 2.0;
+    let xs = edges(&lines);
+    assert_eq!(xs.len(), 2, "two left edges: {xs:?}");
+    assert!(
+        (xs[1] - xs[0] - (column + 36.0)).abs() < 0.01,
+        "the second column starts one column and the spacing to the right: {xs:?}, column {column}"
+    );
+    assert!(
+        (lines[0].0 - xs[0]).abs() < 0.01 && (lines[19].0 - xs[1]).abs() < 0.01,
+        "Line 1 is in the left column and Line 20 in the right"
+    );
+    let depth = r.bottom() - BOX_INSET_Y;
+    let first: Vec<_> = lines
+        .iter()
+        .filter(|(x, ..)| (*x - xs[0]).abs() < 0.01)
+        .collect();
+    let second: Vec<_> = lines
+        .iter()
+        .filter(|(x, ..)| (*x - xs[1]).abs() < 0.01)
+        .collect();
+    assert!(
+        first.iter().all(|(_, _, bottom)| *bottom <= depth + 0.01),
+        "the first column ends within the box's depth at {depth}: {first:?}"
+    );
+    assert!(
+        (second[0].1 - first[0].1).abs() < 0.01,
+        "the second column starts at the first's top"
+    );
+    assert!(
+        second.iter().any(|(_, _, bottom)| *bottom > depth),
+        "the last column runs on below a box that keeps all its lines: {second:?}"
+    );
+
+    let (id, l) = lines_box(
+        20,
+        300.0,
+        100.0,
+        TextBody {
+            columns: TWO_COLUMNS,
+            ..Default::default()
+        },
+    );
+    assert!(
+        line_boxes(&l, id)
+            .iter()
+            .all(|(_, _, bottom)| *bottom <= depth + 0.01),
+        "a box that does not keep all its lines cuts its last column to its depth"
+    );
+}
+
+#[test]
+fn right_to_left_columns_start_on_the_right() {
+    let body = TextBody {
+        columns: TextColumns {
+            rtl: true,
+            ..TWO_COLUMNS
+        },
+        auto_fit: true,
+        ..Default::default()
+    };
+    let (id, l) = lines_box(20, 300.0, 100.0, body);
+    let lines = line_boxes(&l, id);
+    let xs = edges(&lines);
+    assert_eq!(xs.len(), 2, "two left edges: {xs:?}");
+    assert!(
+        (lines[0].0 - xs[1]).abs() < 0.01 && (lines[19].0 - xs[0]).abs() < 0.01,
+        "Line 1 is in the right column and Line 20 in the left: {lines:?}"
+    );
+}
+
+#[test]
+fn balanced_columns_end_within_a_line_of_each_other_whatever_the_box_s_depth() {
+    let one = TextBody {
+        auto_fit: true,
+        ..Default::default()
+    };
+    let (id, l) = lines_box(10, 300.0, 40.0, one);
+    let lines = line_boxes(&l, id);
+    let height = lines[0].2 - lines[0].1;
+    let one_column = lines[9].2 - lines[0].1;
+    let body = TextBody {
+        columns: TextColumns {
+            balanced: true,
+            ..TWO_COLUMNS
+        },
+        ..one
+    };
+    let (id, l) = lines_box(10, 300.0, 40.0, body);
+    let lines = line_boxes(&l, id);
+    assert_eq!(lines.len(), 10, "every line shows once");
+    let xs = edges(&lines);
+    let bottom = |x: f32| {
+        lines
+            .iter()
+            .filter(|(at, ..)| (*at - x).abs() < 0.01)
+            .map(|(.., b)| *b)
+            .fold(f32::MIN, f32::max)
+    };
+    let (left, right) = (bottom(xs[0]), bottom(xs[1]));
+    assert!(
+        (left - right).abs() <= height + 0.01,
+        "the columns end within one line ({height} pt) of each other: {left} and {right}"
+    );
+    let depth = left.max(right) - lines[0].1;
+    assert!(
+        depth <= one_column,
+        "the balanced depth {depth} is at most the one column depth {one_column}"
+    );
+    assert!(
+        depth > 40.0,
+        "the depth is the text's, not the 40 pt box's: {depth}"
+    );
+}
+
+#[test]
+fn one_column_and_stacked_text_lay_out_as_without_columns() {
+    let at = |body: TextBody| {
+        let (id, l) = lines_box(20, 300.0, 100.0, body);
+        (lines(&l, id), frame_of(&l, id))
+    };
+    let one = TextColumns {
+        count: 1,
+        rtl: true,
+        balanced: true,
+        ..TWO_COLUMNS
+    };
+    assert_eq!(
+        format!(
+            "{:?}",
+            at(TextBody {
+                columns: one,
+                ..Default::default()
+            })
+        ),
+        format!("{:?}", at(TextBody::default())),
+        "one column is the box's own layout"
+    );
+    let stacked = TextBody {
+        vert: TextVert::Stacked,
+        ..Default::default()
+    };
+    assert_eq!(
+        format!(
+            "{:?}",
+            at(TextBody {
+                columns: TWO_COLUMNS,
+                ..stacked
+            })
+        ),
+        format!("{:?}", at(stacked)),
+        "stacked text ignores the count"
+    );
 }
 
 #[test]
@@ -474,3 +695,119 @@ fn inline_box_that_resizes_to_fit_takes_its_texts_height() {
 /// Filler paragraphs before the box in [`inline_box_that_resizes_to_fit_takes_its_texts_height`]:
 /// enough that a 10 cm box no longer leaves room for the page break on the first page.
 const FILLER: usize = 22;
+
+/// A 72 by 72 pt text box with no margins holding one paragraph of `text` aligned as `align`, whose lines wrap unless
+/// `no_wrap`; its story id and the layout.
+fn unwrapped(text: &str, align: Align, no_wrap: bool) -> (u32, DocLayout) {
+    let mut d = Document::from_text("x");
+    let id = text_box(
+        &mut d,
+        0,
+        text,
+        72.0,
+        72.0,
+        TextBody {
+            inset: Some([0; 4]),
+            drawing: Some(ew_doc::DrawingText {
+                font_scale: 100_000,
+                line_reduction: 0,
+                no_wrap,
+            }),
+            ..Default::default()
+        },
+    );
+    d.para_mut(StoryRef::Part(id), &Path::top(0))
+        .expect("the box's paragraph")
+        .props
+        .align = Some(align);
+    let l = lay(&d);
+    (id, l)
+}
+
+/// Each line of story `id` on the first page: where its text starts and how long it is, without its trailing spaces and
+/// breaks.
+fn text_spans(l: &DocLayout, id: u32) -> Vec<(f32, f32)> {
+    crate::hit::page_lines(&l.pages[0], StoryRef::Part(id))
+        .iter()
+        .map(|hit| {
+            let line = &hit.para.lines[hit.li];
+            let end = (line.c0..line.c1)
+                .rev()
+                .find(|k| {
+                    !matches!(
+                        hit.para.clusters[*k].kind,
+                        crate::para::ClKind::Space | crate::para::ClKind::LineBreak
+                    )
+                })
+                .map_or(line.c0, |k| k + 1);
+            let start = line.cl_left(line.c0).expect("a first cluster");
+            let stop = line.cl_right(end - 1).expect("a last cluster");
+            (hit.x + start, stop - start)
+        })
+        .collect()
+}
+
+#[test]
+fn an_unwrapped_line_runs_past_the_box_at_its_alignment() {
+    const TEXT: &str = "A paragraph that runs well past both sides of its box";
+    for (align, at) in [
+        (Align::Left, 0.0),
+        (Align::Center, 0.5),
+        (Align::Right, 1.0),
+    ] {
+        let (id, l) = unwrapped(TEXT, align, true);
+        let spans = text_spans(&l, id);
+        assert_eq!(spans.len(), 1, "{align:?}: the paragraph is one line");
+        let (start, len) = spans[0];
+        assert!(len > 144.0, "the line is wider than two boxes: {len}");
+        let r = frame_of(&l, id);
+        let want = r.x + (72.0 - len) * at;
+        assert!(
+            (start - want).abs() < 0.5,
+            "{align:?}: the text starts at {start}, not {want}, in {r:?}"
+        );
+    }
+    let (id, l) = unwrapped(TEXT, Align::Left, false);
+    assert!(
+        text_spans(&l, id).len() > 1,
+        "the same paragraph wraps in a box whose lines wrap"
+    );
+}
+
+#[test]
+fn an_unwrapped_paragraph_breaks_only_at_its_line_breaks() {
+    let (id, l) = unwrapped(
+        "The first long part of the paragraph\u{b}and the second long part after it",
+        Align::Left,
+        true,
+    );
+    assert_eq!(text_spans(&l, id).len(), 2, "a line for each part");
+    // A long line would have its spaces shrunk and a short one ending in a line break stretched, were they wrapped.
+    let xs = |text: &str, align: Align| {
+        let (id, l) = unwrapped(text, align, true);
+        crate::hit::page_lines(&l.pages[0], StoryRef::Part(id))
+            .iter()
+            .map(|hit| {
+                let line = &hit.para.lines[hit.li];
+                line.xs.iter().map(|x| hit.x + x).collect::<Vec<f32>>()
+            })
+            .collect::<Vec<_>>()
+    };
+    for text in [
+        "A justified paragraph that runs well past both sides of its box",
+        "Two words\u{b}and a second part that runs well past its box",
+    ] {
+        let left = xs(text, Align::Left);
+        for align in [Align::Justify, Align::Distribute] {
+            let lines = xs(text, align);
+            assert_eq!(lines.len(), left.len(), "{align:?}: {text}");
+            let same = lines.iter().zip(&left).all(|(a, b)| {
+                a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() < 0.01)
+            });
+            assert!(
+                same,
+                "{align:?} places {text:?} as a left line: {lines:?} against {left:?}"
+            );
+        }
+    }
+}

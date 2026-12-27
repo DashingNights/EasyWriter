@@ -1,6 +1,6 @@
 use super::page::revision_color;
 use super::paint::Stroke;
-use super::{Document, Draw, HashMap, Rect, Rgb, ShapeKind, Spin, TextColor};
+use super::{Document, Draw, HashMap, Ink, Rect, Rgb, ShapeKind, Spin};
 
 /// Each author's place among `authors` in order of first appearance (which colour marks their
 /// changes and comments), found in one pass.
@@ -114,10 +114,10 @@ pub fn check_box(frame: Rect, checked: bool, color: Rgb, alpha: f32, out: &mut V
 }
 
 /// Automatic colour is black, or white on a dark background.
-pub fn text_color(c: &TextColor, background: Option<Rgb>) -> Rgb {
+pub fn text_color(c: &Ink, background: Option<Rgb>) -> Rgb {
     match c {
-        TextColor::Rgb(r) => *r,
-        TextColor::Auto => {
+        Ink::Rgb(r) => *r,
+        Ink::Auto => {
             if background.is_some_and(|b| b.luma() < 100.0) {
                 Rgb::WHITE
             } else {

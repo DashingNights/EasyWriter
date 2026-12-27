@@ -5,6 +5,7 @@
 //! perspective camera is drawn as a parallel view (both as the DOM editor draws them, picture-format/pictures.mjs).
 // ponytail: a perspective rotation is drawn without foreshortening; give Group a projective transform when that matters.
 
+use ew_doc::ThemeScope;
 use ew_doc::effects::ShapeEffects;
 use ew_doc::line_dash::{Outline, Sketch};
 use ew_doc::para::{CropShape, PictureFloat};
@@ -104,7 +105,7 @@ fn look(
             dx,
             dy,
             blur: s.blur,
-            color: s.color,
+            color: s.color.resolved(ThemeScope::OFFICE),
             alpha: s.opacity(),
             spread: 0.0,
         });
@@ -138,6 +139,7 @@ fn look(
             items,
             effects_only: false,
             isolation: Isolation::Auto,
+            mask: None,
         }
         .into(),
     );
@@ -167,7 +169,7 @@ pub(crate) fn cast(fx: &ShapeEffects) -> Vec<Effect> {
             dx,
             dy,
             blur: s.blur,
-            color: s.color,
+            color: s.color.resolved(ThemeScope::OFFICE),
             alpha: s.opacity(),
             spread: 0.0,
             knock_out: false,
@@ -175,7 +177,7 @@ pub(crate) fn cast(fx: &ShapeEffects) -> Vec<Effect> {
     });
     let glow = fx.glow.map(|g| Effect::Glow {
         radius: g.size,
-        color: g.color,
+        color: g.color.resolved(ThemeScope::OFFICE),
         alpha: g.opacity(),
     });
     shadow.into_iter().chain(glow).collect()

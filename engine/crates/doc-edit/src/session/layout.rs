@@ -71,7 +71,11 @@ impl Session {
         typing: Option<ew_doc_layout::TypingWord>,
         advance: Option<f64>,
     ) -> Arc<DocLayout> {
-        let mode = if self.view.read_mode {
+        // While File > Print shows, the view is the print's layout, with its Print Markup.
+        let printing = self.print_preview.then_some(self.prefs.print_markup);
+        let mode = if printing.is_some() {
+            ViewMode::Print
+        } else if self.view.read_mode {
             ViewMode::Read
         } else {
             self.view.mode
@@ -107,8 +111,7 @@ impl Session {
         // Deletions in balloons depend on the view (the Comments pane, Read Mode, side by side), so
         // a view change that moves them in or out of the text lays it out again.
         // Original keeps the deletions and leaves the insertions out instead.
-        let original = self.view.display_for_review == crate::view::ReviewDisplay::Original;
-        let hide_deleted = !self.view.show_markup && !original;
+        let (hide_deleted, original) = self.review_hides();
         let marked = if original {
             ew_doc_layout::HideDeleted::ORIGINAL
         } else {
@@ -129,8 +132,9 @@ impl Session {
         let (rev, proofing, numeral) = (self.rev, self.view.proofing, self.view.numeral);
         let fits = |e: &Option<LayoutEntry>| {
             e.as_ref()
-                .is_some_and(|(r, w, h, m, sp, _, pf, o, hd, n, t, sh, mgn)| {
+                .is_some_and(|(r, w, h, m, sp, _, pf, o, hd, n, t, sh, mgn, pr)| {
                     *r == rev
+                        && *pr == printing
                         && (*w == width || mode == ViewMode::Print)
                         && *h == height
                         && *m == mode
@@ -162,41 +166,46 @@ impl Session {
             Some(Arc::from(fn_name.as_str())),
             Some(Arc::from(fn_path.as_str())),
         );
-        let opts = LayoutOptions {
-            view: mode,
-            web_width: width,
-            web_margin: self.view.web_margin,
-            read_height: height,
-            read_line_spacing: spacing.map(f32::from_bits),
-            show_hidden: shown.0,
-            hide_deleted,
-            hide_marked: deleted.1.clone(),
-            deletions_in_balloons: deleted.2,
-            proofing: self.view.proofing,
-            numeral: self
-                .view
-                .numeral
-                .resolve(SYSTEM_LOCALE.get().map(String::as_str)),
-            comment_balloons: false,
-            field_codes: shown.1,
-            outline: outline.clone(),
-            // Headings collapsed by default fold, as Word shows them on opening, and the reader can open them (heading.collapse).
-            expanded: Some(Default::default()),
-            proof: ew_doc_layout::ProofOptions {
-                grammar: self.prefs.mark_grammar,
-                spelling: self.prefs.spelling(),
-            },
-            typing_word: typing,
-            filename: filename.clone(),
-            filepath: filepath.clone(),
-            reader,
+        let opts = if let Some(markup) = printing {
+            self.print_options(markup)
+        } else {
+            LayoutOptions {
+                view: mode,
+                web_width: width,
+                web_margin: self.view.web_margin,
+                read_height: height,
+                read_line_spacing: spacing.map(f32::from_bits),
+                show_hidden: shown.0,
+                hide_deleted,
+                hide_marked: deleted.1.clone(),
+                deletions_in_balloons: deleted.2,
+                proofing: self.view.proofing,
+                numeral: self
+                    .view
+                    .numeral
+                    .resolve(SYSTEM_LOCALE.get().map(String::as_str)),
+                comment_balloons: false,
+                field_codes: shown.1,
+                outline: outline.clone(),
+                // Headings collapsed by default fold, as Word shows them on opening, and the reader can open them (heading.collapse).
+                expanded: Some(Default::default()),
+                proof: ew_doc_layout::ProofOptions {
+                    grammar: self.prefs.mark_grammar,
+                    spelling: self.prefs.spelling(),
+                },
+                typing_word: typing,
+                filename: filename.clone(),
+                filepath: filepath.clone(),
+                reader,
+            }
         };
         // The layout last made for this view is laid out again where the document changed (ew_doc_layout::relayout).
         // Taken out of its slot, it is held nowhere else, so its pages are reused rather than copied.
         let same_view = |e: &Option<LayoutEntry>| {
             e.as_ref()
-                .is_some_and(|(_, w, h, m, sp, _, pf, o, hd, n, _, sh, mgn)| {
-                    (*w == width || mode == ViewMode::Print)
+                .is_some_and(|(_, w, h, m, sp, _, pf, o, hd, n, _, sh, mgn, pr)| {
+                    *pr == printing
+                        && (*w == width || mode == ViewMode::Print)
                         && *h == height
                         && *m == mode
                         && *sp == spacing
@@ -216,9 +225,7 @@ impl Session {
             (Some(Ok(prev)), Some(ms)) if !prev.settled() => {
                 ew_doc_layout::advance(&self.doc, &mut self.cache, &opts, prev, ms)
             }
-            (Some(Ok(prev)), _) => {
-                ew_doc_layout::relayout(&self.doc, &mut self.cache, &opts, prev)
-            }
+            (Some(Ok(prev)), _) => ew_doc_layout::relayout(&self.doc, &mut self.cache, &opts, prev),
             _ => {
                 let l = ew_doc_layout::layout(&self.doc, &mut self.cache, &opts);
                 let n = l.pages.len();
@@ -248,10 +255,32 @@ impl Session {
                 typing,
                 shown,
                 self.view.web_margin,
+                printing,
             )),
             a.or(b),
         ];
         l
+    }
+
+    /// What Display for Review leaves out: every deletion (No Markup and Simple Markup), and every insertion (Original).
+    fn review_hides(&self) -> (bool, bool) {
+        let original = self.view.display_for_review == crate::view::ReviewDisplay::Original;
+        (!self.view.show_markup && !original, original)
+    }
+
+    /// Whether the view leaves out row `r` of the table at `tp` in `story`.
+    pub(crate) fn row_hidden(&self, story: StoryRef, tp: &ew_doc::Path, r: usize) -> bool {
+        let (deleted, inserted) = self.review_hides();
+        self.doc
+            .table(story, tp)
+            .and_then(|t| t.rows.get(r))
+            .is_some_and(|row| ew_doc_layout::row_left_out(deleted, inserted, row))
+    }
+
+    /// Whether the paragraph at `path` in `story` sits in a table row the view leaves out.
+    pub(crate) fn in_hidden_row(&self, story: StoryRef, path: &ew_doc::Path) -> bool {
+        std::iter::successors(path.step(), |(owner, _, _)| owner.step())
+            .any(|(owner, r, _)| self.row_hidden(story, &owner, r))
     }
 
     /// EasyWriter engine-gaps-views: the page Draft and the Reader's Default width lay text out on, which the continuous views'
@@ -343,6 +372,7 @@ impl Session {
         copy.author = self.author.clone();
         copy.last_highlight = self.last_highlight;
         copy.system_region = self.system_region.clone();
+        copy.date_order = self.date_order;
         copy.editing_lang = self.editing_lang.clone();
         // The copy shares the paragraph layouts, so only what the command changed is laid out.
         std::mem::swap(&mut copy.cache, &mut self.cache);
@@ -371,8 +401,17 @@ impl Session {
     /// [`Session::export_layout`]; with `markup` (Print Markup) each page also has the markup
     /// area with the comments in balloons.
     pub fn export_layout_with(&self, markup: bool) -> Arc<DocLayout> {
+        Arc::new(ew_doc_layout::layout(
+            &self.doc,
+            &mut LayoutCache::new(),
+            &self.print_options(markup),
+        ))
+    }
+
+    /// How output lays the document out, with Print Markup's balloons when `markup`.
+    fn print_options(&self, markup: bool) -> LayoutOptions {
         let (fn_name, fn_path) = self.resolved_filenames();
-        let opts = LayoutOptions {
+        LayoutOptions {
             view: ViewMode::Print,
             comment_balloons: markup && self.prefs.markup.comments,
             numeral: self
@@ -384,12 +423,12 @@ impl Session {
             // EasyWriter engine-fidelity-4: print and PDF leave out what is under a heading collapsed by default, as Word's do.
             expanded: Some(Default::default()),
             ..Default::default()
-        };
-        Arc::new(ew_doc_layout::layout(
-            &self.doc,
-            &mut LayoutCache::new(),
-            &opts,
-        ))
+        }
+    }
+
+    /// Whether File > Print shows: while it does, the view is laid out as the print lays the document out.
+    pub fn set_print_preview(&mut self, on: bool) {
+        self.print_preview = on;
     }
 
     /// Fonts were added: lay out again, keeping the cached paragraphs whose fonts did not change

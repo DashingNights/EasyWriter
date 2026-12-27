@@ -103,6 +103,28 @@ pub struct AutoCorrectPrefs {
     /// A second Space after a word, number or closing bracket or quote turns the first into a
     /// period (macOS's "Add period with double-space"); off by default.
     pub double_space_period: bool,
+    /// AutoFormat Now, Apply: Built-in Heading styles.
+    pub format_headings: bool,
+    /// AutoFormat Now, Apply: List styles (the typed number and letter marks).
+    pub format_lists: bool,
+    /// AutoFormat Now, Apply: Automatic bulleted lists.
+    pub format_bullets: bool,
+    /// AutoFormat Now, Apply: Other paragraph styles (Body Text).
+    pub format_other_styles: bool,
+    /// AutoFormat Now, Replace: Straight quotes with curly quotes.
+    pub format_quotes: bool,
+    /// AutoFormat Now, Replace: Ordinals (1st) with superscript.
+    pub format_ordinals: bool,
+    /// AutoFormat Now, Replace: Fractions (1/2) with fraction character.
+    pub format_fractions: bool,
+    /// AutoFormat Now, Replace: Hyphens (--) with a dash.
+    pub format_dashes: bool,
+    /// AutoFormat Now, Replace: *Bold* and _italic_ with real formatting.
+    pub format_bold_italic: bool,
+    /// AutoFormat Now, Replace: Internet and network paths with hyperlinks.
+    pub format_links: bool,
+    /// AutoFormat Now, Preserve: Styles. A paragraph with a style other than Normal keeps it.
+    pub format_preserve_styles: bool,
     /// The user's entries: added, or replacing a built-in one.
     pub entries: Vec<(String, String)>,
     /// Built-in entries the user deleted.
@@ -142,6 +164,17 @@ impl Default for AutoCorrectPrefs {
             tab_indent: false,
             heading_styles: false,
             double_space_period: false,
+            format_headings: true,
+            format_lists: true,
+            format_bullets: true,
+            format_other_styles: true,
+            format_quotes: true,
+            format_ordinals: true,
+            format_fractions: true,
+            format_dashes: true,
+            format_bold_italic: true,
+            format_links: true,
+            format_preserve_styles: true,
             entries: Vec::new(),
             removed: Vec::new(),
             exceptions: Vec::new(),
@@ -163,7 +196,7 @@ const MAX_TO: usize = 2000;
 const MAX_ENTRIES: usize = 10_000;
 
 /// Built-in fractions: AutoFormat's (Fractions), not the replacement list's.
-const FRACTIONS: [&str; 3] = ["1/2", "1/4", "3/4"];
+pub(crate) const FRACTIONS: [&str; 3] = ["1/2", "1/4", "3/4"];
 
 impl AutoCorrectPrefs {
     /// Drop what a damaged or hostile saved value could hold: empty or overlong entries,
@@ -381,6 +414,17 @@ pub(super) fn autocorrect_options(s: &mut Session, v: &Value) -> CmdResult {
         ("tabIndent", &mut ac.tab_indent),
         ("headingStyles", &mut ac.heading_styles),
         ("doubleSpacePeriod", &mut ac.double_space_period),
+        ("formatHeadings", &mut ac.format_headings),
+        ("formatLists", &mut ac.format_lists),
+        ("formatBullets", &mut ac.format_bullets),
+        ("formatOtherStyles", &mut ac.format_other_styles),
+        ("formatQuotes", &mut ac.format_quotes),
+        ("formatOrdinals", &mut ac.format_ordinals),
+        ("formatFractions", &mut ac.format_fractions),
+        ("formatDashes", &mut ac.format_dashes),
+        ("formatBoldItalic", &mut ac.format_bold_italic),
+        ("formatLinks", &mut ac.format_links),
+        ("formatPreserveStyles", &mut ac.format_preserve_styles),
         ("autoAddFirstLetter", &mut ac.auto_add_first_letter),
         ("autoAddInitialCaps", &mut ac.auto_add_initial_caps),
     ] {
@@ -471,6 +515,17 @@ pub(super) fn autocorrect_options(s: &mut Session, v: &Value) -> CmdResult {
         "tabIndent": ac.tab_indent,
         "headingStyles": ac.heading_styles,
         "doubleSpacePeriod": ac.double_space_period,
+        "formatHeadings": ac.format_headings,
+        "formatLists": ac.format_lists,
+        "formatBullets": ac.format_bullets,
+        "formatOtherStyles": ac.format_other_styles,
+        "formatQuotes": ac.format_quotes,
+        "formatOrdinals": ac.format_ordinals,
+        "formatFractions": ac.format_fractions,
+        "formatDashes": ac.format_dashes,
+        "formatBoldItalic": ac.format_bold_italic,
+        "formatLinks": ac.format_links,
+        "formatPreserveStyles": ac.format_preserve_styles,
         "autoAddFirstLetter": ac.auto_add_first_letter,
         "autoAddInitialCaps": ac.auto_add_initial_caps,
         "entries": ac.list().into_iter().map(|(a, b, builtin)| json!({"from": a, "to": b, "builtIn": builtin})).collect::<Vec<_>>(),

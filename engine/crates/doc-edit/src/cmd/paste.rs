@@ -11,9 +11,9 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use serde_json::{Value, json};
 use ew_doc::edit::Fragment;
 use ew_doc::{Block, Document, Paragraph};
+use serde_json::{Value, json};
 
 use super::{delete_selection, sel_result};
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
@@ -480,8 +480,12 @@ pub(crate) fn unlink_sections(blocks: &mut [Block]) {
 
 /// Turn an imported document into a fragment of the session's document: bring over the media,
 /// lists and styles it refers to (renumbered so they can't collide with ours). Public for
-/// EasyWriter's worker, which pastes one session's copy into another (`pasteFrom`).
-pub fn adopt(s: &mut Session, src: Document) -> Fragment {
+/// EasyWriter's worker, which pastes one session's copy into another (`pasteFrom`). The copy keeps its look: what names the
+/// theme of a source under another theme comes in as the colour and the face it was.
+pub fn adopt(s: &mut Session, mut src: Document) -> Fragment {
+    if src.settings.theme_scope() != s.doc.settings.theme_scope() {
+        src.fix_theme();
+    }
     let next_abs = s
         .doc
         .numbering

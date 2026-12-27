@@ -2,8 +2,8 @@
 
 use std::f64::consts::{FRAC_PI_2, PI};
 
-use kurbo::{Arc, BezPath, PathSeg, Shape as _, Vec2};
 use ew_shape::outline;
+use kurbo::{Arc, BezPath, PathSeg, Shape as _, Vec2};
 
 use crate::figure::{TOLERANCE, apart, outline_path, preset};
 

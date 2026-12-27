@@ -4,10 +4,10 @@
 
 use std::sync::Arc;
 
-use serde_json::{Value, json};
 use ew_doc::para::InlineObject;
 use ew_doc::props::CharProps;
 use ew_doc::{Block, Document, Paragraph, Path, Pos, StoryRef};
+use serde_json::{Value, json};
 
 use crate::{Selection, Session};
 

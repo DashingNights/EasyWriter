@@ -1,9 +1,9 @@
 //! Independent complex-script formatting through style inheritance and DOCX round trips.
 //! Synthetic packages, written here; no external documents or installed fonts are needed.
 
-use std::io::Write;
-use ew_doc::props::CharProps;
+use ew_doc::props::{CharProps, FontScript, ThemeScope};
 use ew_doc::{Document, Paragraph, Run};
+use std::io::Write;
 
 fn package(run: &str, defaults: &str, styles: &str, paragraph_style: &str) -> Vec<u8> {
     let ns = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main""#;
@@ -82,7 +82,10 @@ fn separate_hebrew_font_size_language_and_flags_survive() {
     check_generations(&package(run, "", "", ""), |d| {
         let c = &paragraph(d).runs[0].props;
         assert_eq!(
-            (c.font.as_deref(), c.font_cs.as_deref()),
+            (
+                c.face(FontScript::Latin, ThemeScope::OFFICE),
+                c.face(FontScript::Complex, ThemeScope::OFFICE)
+            ),
             (Some("Source Serif 4"), Some("Arial Hebrew"))
         );
         assert_eq!((c.size, c.size_cs), (Some(12.0), Some(24.0)));
@@ -110,7 +113,9 @@ fn latin_direct_properties_leave_complex_script_defaults_inherited() {
             (None, None, None),
             "Absent direct values must remain absent when saved"
         );
-        let resolved = d.styles.resolve_char(p.props.style.as_deref(), c);
+        let resolved = d
+            .styles
+            .resolve_char(d.settings.theme_scope(), p.props.style.as_deref(), c);
         assert_eq!(
             (resolved.size, resolved.bold, resolved.italic),
             (10.0, false, false)
@@ -131,9 +136,11 @@ fn latin_style_properties_leave_complex_script_style_chain_inherited() {
         &package(run, "", styles, r#"<w:pStyle w:val="MixedChild"/>"#),
         |d| {
             let p = paragraph(d);
-            let c = d
-                .styles
-                .resolve_char(p.props.style.as_deref(), &p.runs[0].props);
+            let c = d.styles.resolve_char(
+                d.settings.theme_scope(),
+                p.props.style.as_deref(),
+                &p.runs[0].props,
+            );
             assert_eq!(
                 (c.font.as_str(), c.size, c.bold, c.italic),
                 ("Source Serif 4", 10.0, false, false)
@@ -162,7 +169,10 @@ fn equal_explicit_complex_script_values_are_not_discarded() {
             (c.size_cs, c.bold_cs, c.italic_cs),
             (Some(10.0), Some(false), Some(false))
         );
-        let cs = d.styles.resolve_char(p.props.style.as_deref(), c).complex();
+        let cs = d
+            .styles
+            .resolve_char(d.settings.theme_scope(), p.props.style.as_deref(), c)
+            .complex();
         assert_eq!((cs.size, cs.bold, cs.italic), (10.0, false, false));
     });
 }
@@ -176,7 +186,9 @@ fn complex_script_direct_properties_leave_latin_defaults_inherited() {
         let c = &p.runs[0].props;
         assert_eq!((c.size, c.bold, c.italic), (None, None, None));
         assert_eq!((c.rtl, c.cs), (Some(false), Some(false)));
-        let resolved = d.styles.resolve_char(p.props.style.as_deref(), c);
+        let resolved = d
+            .styles
+            .resolve_char(d.settings.theme_scope(), p.props.style.as_deref(), c);
         assert_eq!(
             (resolved.size, resolved.bold, resolved.italic),
             (18.0, true, true)
@@ -193,7 +205,10 @@ fn tracked_formatting_keeps_independent_complex_script_values() {
     check_generations(&package(run, defaults, "", ""), |d| {
         let p = paragraph(d);
         let c = &p.runs[0].props;
-        let current = d.styles.resolve_char(None, c).complex();
+        let current = d
+            .styles
+            .resolve_char(d.settings.theme_scope(), None, c)
+            .complex();
         assert_eq!(
             (current.size, current.bold, current.italic),
             (18.0, true, true)
@@ -203,7 +218,10 @@ fn tracked_formatting_keeps_independent_complex_script_values() {
             (change.old.size_cs, change.old.bold_cs, change.old.italic_cs),
             (Some(10.0), Some(false), Some(false))
         );
-        let old = d.styles.resolve_char(None, &change.old).complex();
+        let old = d
+            .styles
+            .resolve_char(d.settings.theme_scope(), None, &change.old)
+            .complex();
         assert_eq!((old.size, old.bold, old.italic), (10.0, false, false));
         let mut overlaid = ew_doc::props::CharProps::default();
         overlaid.overlay(c);

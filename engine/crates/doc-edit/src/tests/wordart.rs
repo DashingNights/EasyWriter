@@ -1,11 +1,11 @@
 //! WordArt and connectors through the commands.
 
-use serde_json::json;
 use ew_doc::connector::{ConnEnd, ends};
 use ew_doc::para::{Anchor, Float, InlineObject, ShapeKind, Wrap};
 use ew_doc::props::CharProps;
 use ew_doc::shape::LegacyExtra;
 use ew_doc::{Document, Paragraph, Pos, StoryRef, para_block};
+use serde_json::json;
 
 use crate::Session;
 
@@ -206,8 +206,7 @@ fn wordart_is_inserted_styled_and_bent() {
     ));
     // Its text is drawn from outlines, bent.
     let layout = s.layout();
-    let draws =
-        ew_doc_layout::display::page_display(&s.doc, &layout.pages[0], &Default::default());
+    let draws = ew_doc_layout::display::page_display(&s.doc, &layout.pages[0], &Default::default());
     assert!(
         draws
             .iter()

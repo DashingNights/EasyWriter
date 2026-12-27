@@ -9,12 +9,15 @@
 //! (board/src/store/form.rs) and wire `VERSION` (collab/src/board.rs). The test `the_stored_form_of_a_shape_is_pinned`
 //! fails on such a change.
 
+use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
 use serde::de::value::MapAccessDeserializer;
 use serde::de::{self, Deserializer, MapAccess, Visitor};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::connector::{LineCap, MAX_CORNER};
 use crate::effects::ShapeEffects;
@@ -34,6 +37,7 @@ mod tests;
 
 pub use legacy::{Legacy, LegacyExtra};
 pub use preset::{PresetName, PresetNameError, preset_kind, preset_of};
+pub use sanitize::{LineOrder, line_order};
 
 /// Most paths a [`Lines`] keeps.
 pub const MAX_LINE_PATHS: usize = 256;
@@ -229,6 +233,18 @@ pub struct Layer {
     pub blend: Blend,
     #[serde(default)]
     pub hidden: bool,
+    /// 0 to 1, multiplying whatever alpha the paint has.
+    #[serde(
+        default = "crate::fill::one",
+        skip_serializing_if = "crate::fill::is_one"
+    )]
+    pub opacity: f32,
+    #[serde(
+        default,
+        skip_serializing_if = "Bind::is_empty",
+        deserialize_with = "Bind::lenient"
+    )]
+    pub bind: Bind,
 }
 
 impl Layer {
@@ -238,7 +254,44 @@ impl Layer {
             paint,
             blend: Blend::Normal,
             hidden: false,
+            opacity: 1.0,
+            bind: Bind::default(),
         }
+    }
+}
+
+/// A layer's bindings: each slot name (`style`, `color`) maps to the id of the record that slot is bound to. A document
+/// and a deck hold no records and draw the layer's own paint whatever this holds.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct Bind(BTreeMap<String, String>);
+
+impl Bind {
+    /// No slot is bound.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The record id bound to `slot`.
+    pub fn get(&self, slot: &str) -> Option<&str> {
+        self.0.get(slot).map(String::as_str)
+    }
+
+    /// Reads any value: an object gives its entries whose value is a string, and anything else reads as empty, so a
+    /// binding never fails the list its layer is in.
+    pub fn lenient<'de, D: Deserializer<'de>>(d: D) -> Result<Bind, D::Error> {
+        let Value::Object(slots) = Value::deserialize(d)? else {
+            return Ok(Bind::default());
+        };
+        Ok(Bind(
+            slots
+                .into_iter()
+                .filter_map(|(slot, id)| match id {
+                    Value::String(id) => Some((slot, id)),
+                    _ => None,
+                })
+                .collect(),
+        ))
     }
 }
 
@@ -533,11 +586,63 @@ impl Shape {
             }
         }
     }
+
+    /// Replaces every theme colour of its fills, stroke paints, regions and effects by what it is under `scope`;
+    /// whether any was found.
+    pub fn fix_theme(&mut self, scope: crate::props::ThemeScope) -> bool {
+        let mut changed = self.effects.fix(scope);
+        for layer in self.fills.iter_mut().chain(&mut self.stroke.paints) {
+            changed |= layer.paint.fix(scope);
+        }
+        if let Geometry::Network(n) = &mut self.geometry {
+            for r in &mut Arc::make_mut(n).regions {
+                for layer in r.fills.iter_mut().flatten() {
+                    changed |= layer.paint.fix(scope);
+                }
+            }
+        }
+        changed
+    }
+
+    /// The shape with no layer bound: itself when no layer of its fills, its stroke's paints or a network region's fills
+    /// holds a slot, else a copy with every [`Bind`] empty.
+    pub fn unbound(&self) -> Cow<'_, Shape> {
+        let regions: &[Region] = match &self.geometry {
+            Geometry::Network(n) => &n.regions,
+            _ => &[],
+        };
+        let in_regions = regions.iter().flat_map(|r| r.fills.iter().flatten());
+        let mut layers = self
+            .fills
+            .iter()
+            .chain(&self.stroke.paints)
+            .chain(in_regions);
+        if layers.all(|layer| layer.bind.is_empty()) {
+            return Cow::Borrowed(self);
+        }
+        let mut shape = self.clone();
+        for layer in shape.fills.iter_mut().chain(&mut shape.stroke.paints) {
+            layer.bind = Bind::default();
+        }
+        if let Geometry::Network(n) = &mut shape.geometry {
+            for r in &mut Arc::make_mut(n).regions {
+                for layer in r.fills.iter_mut().flatten() {
+                    layer.bind = Bind::default();
+                }
+            }
+        }
+        Cow::Owned(shape)
+    }
 }
 
-/// The topmost paint of `layers` that shows: the lists are bottom first.
+/// The topmost layer of `layers` that is not hidden: the lists are bottom first.
+pub fn top_layer(layers: &[Layer]) -> Option<&Layer> {
+    layers.iter().rev().find(|l| !l.hidden)
+}
+
+/// The paint of [`top_layer`].
 pub fn top_paint(layers: &[Layer]) -> Option<&Fill> {
-    layers.iter().rev().find(|l| !l.hidden).map(|l| &l.paint)
+    top_layer(layers).map(|l| &l.paint)
 }
 
 /// Renames the picture `layer` paints with, if it paints with one.

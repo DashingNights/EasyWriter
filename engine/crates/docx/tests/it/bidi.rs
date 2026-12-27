@@ -2,6 +2,7 @@
 //! complex-script font, size, bold and italic, and the bidi language. Fixtures are hand-written
 //! from ECMA-376 Part 1 §17.3.1.6 (bidi), §17.3.2 (run properties).
 
+use ew_doc::props::{FontScript, ThemeScope};
 use std::io::{Read, Write};
 
 use ew_doc::props::{Align, CharProps, ParaProps};
@@ -150,8 +151,14 @@ fn reads_word_style_bidi_markup() {
         "jc=left is the start edge"
     );
     let fa = &ps[0].runs[0].props;
-    assert_eq!(fa.font.as_deref(), Some("Times New Roman"));
-    assert_eq!(fa.font_cs.as_deref(), Some("B Lotus"));
+    assert_eq!(
+        fa.face(FontScript::Latin, ThemeScope::OFFICE),
+        Some("Times New Roman")
+    );
+    assert_eq!(
+        fa.face(FontScript::Complex, ThemeScope::OFFICE),
+        Some("B Lotus")
+    );
     assert_eq!((fa.size, fa.size_cs), (Some(12.0), Some(16.0)));
     // Both explicit values survive, even when they happen to be equal.
     assert_eq!(
@@ -169,7 +176,7 @@ fn reads_word_style_bidi_markup() {
         (Some(true), Some(true), None)
     );
     // The resolved complex-script formatting is what Persian characters are drawn with.
-    let rc = d.styles.resolve_char(None, fa);
+    let rc = d.styles.resolve_char(d.settings.theme_scope(), None, fa);
     let cs = rc.complex();
     assert_eq!(
         (cs.font.as_str(), cs.size, cs.bold),

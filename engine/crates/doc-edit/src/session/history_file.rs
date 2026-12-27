@@ -14,9 +14,9 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Weak};
 
-use serde::{Deserialize, Serialize};
 use ew_doc::props::CharProps;
 use ew_doc::{Block, Document, READS_AS_IS_SINCE, SCHEMA_VERSION};
+use serde::{Deserialize, Serialize};
 
 use super::Session;
 use super::doc_state::{MAX_UNDO, Selection, Undo, next_step_id};
@@ -879,6 +879,26 @@ three",
     }
 
     #[test]
+    fn a_history_file_of_the_version_before_theme_types_opens() {
+        let s = edited();
+        let text =
+            String::from_utf8(s.export_history("st", 50, 8 << 20).unwrap().unwrap()).unwrap();
+        let before = text.replacen(
+            &format!(r#""schema":{SCHEMA_VERSION}"#),
+            r#""schema":35"#,
+            1,
+        );
+        assert_ne!(before, text, "the history names its schema");
+        let mut t = reopened(&s);
+        assert!(
+            t.import_history(before.as_bytes(), "st"),
+            "a history of 35 opens"
+        );
+        assert_eq!(t.history.len(), s.history.len());
+        assert!(t.can_undo());
+    }
+
+    #[test]
     fn limits_keep_the_newest_steps() {
         let s = edited();
         let n = s.history.len();
@@ -949,7 +969,6 @@ three",
     /// The file's size and the time to write it for the Word fixture after a Select All and a format change, then 50 typed
     /// steps (the byte cap's measurement): `cargo test -p ew-doc-edit --lib history_file_on_the_fixture -- --ignored --nocapture`.
     #[cfg(feature = "super-fixtures")]
-
     #[test]
     #[ignore]
     fn history_file_on_the_fixture() {

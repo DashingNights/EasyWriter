@@ -1,9 +1,9 @@
 //! Home › Font › Phonetic Guide: ruby text (furigana, pinyin…) over base text, kept as one
 //! [`InlineObject::Ruby`] in the paragraph.
 
-use serde_json::{Value, json};
 use ew_doc::para::{OBJ, RubyAlign, ruby_offset, ruby_raise};
 use ew_doc::{InlineObject, Pos};
+use serde_json::{Value, json};
 
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 
@@ -182,7 +182,11 @@ fn base_size(s: &Session, at: &Pos) -> f32 {
     let size = s
         .doc
         .styles
-        .resolve_char(para.props.style.as_deref(), para.props_of_char(at.off))
+        .resolve_char(
+            s.doc.settings.theme_scope(),
+            para.props.style.as_deref(),
+            para.props_of_char(at.off),
+        )
         .size;
     if size.is_finite() {
         size.clamp(1.0, 1584.0)
@@ -230,8 +234,8 @@ pub fn state(s: &Session) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
     use ew_doc::{Document, InlineObject, Paragraph, StoryRef};
+    use serde_json::json;
 
     use crate::Session;
 

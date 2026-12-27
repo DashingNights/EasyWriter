@@ -62,16 +62,24 @@ export const PEN_WIDTHS = [1, 2, 3, 4, 6, 8, 12, 16, 24];
 export const PEN_STYLES = [[1, 'Pen'], [0.7, 'Marker'], [0.35, 'Highlighter']]; // [opacity, label]
 const STROKE_NUMS = ['x', 'y', 'w', 'h', 'vw', 'vh', 'width', 'opacity'];
 export const FILLS = [['none', 'No fill'], ['solid', 'Filled'], ['hatch', 'Hatched']];
-// Tool settings (sizes in post px), shared by every board and kept across sessions: the pen (also the eraser's flyout), the
-// shape tool (label size / colour once Insert flowchart set them; a flat fill and no outline, FLAT_FILL), the defaults of a new
-// text item (the last size, colour, bold and note set on a text item; colour null: by theme), the connector tool (§6d; colour
-// null: by theme) and the Line and Arrow tools (free lines, endAt: heads none for Line, an end arrow for Arrow; colour null: by
-// theme). `flat`: saved after the flat defaults came in.
+/** Font weights a text, shape label or connector label takes ([weight, name], Figma's names). An item's weight: its own `weight`,
+ * else 700 when `bold`, else 400; a change of either keeps `bold` as weight >= 600 (the B button, Word's bold). `italic` beside it. */
+export const WEIGHTS = [[100, 'Thin'], [200, 'Extra Light'], [300, 'Light'], [400, 'Regular'], [500, 'Medium'], [600, 'Semi Bold'], [700, 'Bold'],
+  [800, 'Extra Bold'], [900, 'Black']];
+export const weightOf = (s) => s?.weight ?? (s?.bold ? 700 : 400);
+export const validWeight = (v) => WEIGHTS.some(([w]) => w === v);
+// Tool settings (sizes in post px), shared by every board and kept across sessions, so a diagram's look is set up once: the pen
+// (also the eraser's flyout), the shape tool (a flat fill and no outline, FLAT_FILL; label style once a shape's was set), the
+// defaults of a new text item (the last size, colour, weight, italic, font and note set on a text item; colour null: by theme), the
+// connector tool (§6d; colour null: by theme; `label`: a new label's style, the last one set on a label) and the Line and Arrow
+// tools (free lines, endAt: heads none for Line, an end arrow for Arrow; colour null: by theme). `flat`: saved after the flat
+// defaults came in.
 const TOOLS_KEY = 'daf-writer.tools';
 const pen = { color: '#e05252', width: 4, opacity: 1 };
 const shapeTool = { shape: 'rect', color: '#8a8ca0', width: 0, opacity: 1, fill: 'solid', fillColor: FLAT_FILL };
-const textTool = { size: 20, color: null, bold: false, bg: null };
-const connTool = { route: 'ortho', corner: 8, heads: { start: 'none', end: 'arrow' }, color: null, width: 2, opacity: 1, dash: 'solid', jump: 'none' };
+const textTool = { size: 20, color: null, bold: false, weight: null, italic: false, font: null, bg: null };
+const connTool = { route: 'ortho', corner: 8, heads: { start: 'none', end: 'arrow' }, color: null, width: 2, opacity: 1, dash: 'solid', jump: 'none',
+  label: { size: 14, textColor: null, bold: false } };
 const lineTool = { heads: { start: 'none', end: 'none' }, color: null, width: 2, opacity: 1, dash: 'solid' };
 const toolSettings = { pen, shape: shapeTool, text: textTool, conn: connTool, line: lineTool, flat: true };
 let keepTool = true; // Keep tool on (§6c Spawning, Q): every board, this session only; on at each start (the user, 2026-10-29)
@@ -82,14 +90,17 @@ let keepTool = true; // Keep tool on (§6c Spawning, Q): every board, this sessi
   const none = (ok) => (v) => v === null || ok(v);
   const oneOf = (list) => (v) => list.some(([k]) => k === v);
   const among = (list) => (v) => list.includes(v);
+  const bool = (v) => typeof v === 'boolean';
+  const font = { bold: bool, weight: validWeight, italic: bool, font: validFont }; // a label's or text's font, as cleanItem keeps it
+  const label = (v) => size(v?.size) && none(color)(v.textColor) && Object.entries(font).every(([k, ok]) => v[k] === undefined || ok(v[k]));
   const checks = {
     pen: { color, width: size, opacity: oneOf(PEN_STYLES) },
     // The board's line kinds are the Line and Arrow tools (free lines, LINE_KINDS), never the shape tool's: a saved one falls back.
     shape: { shape: (v) => !!kindOf(v) && !LINE_KINDS[v], color, width: (v) => Number.isFinite(v) && v >= 0, opacity: oneOf(PEN_STYLES), fill: oneOf(FILLS),
-      fillColor: color, size, textColor: color },
-    text: { size, color: none(color), bold: (v) => typeof v === 'boolean', bg: none(color) },
+      fillColor: color, size, textColor: color, ...font },
+    text: { size, color: none(color), bold: bool, weight: none(validWeight), italic: bool, font: none(validFont), bg: none(color) },
     conn: { route: among(ROUTES), heads: (v) => HEADS.includes(v?.start) && HEADS.includes(v?.end), color: none(color), width: size,
-      opacity: oneOf(PEN_STYLES), dash: among(DASHES), jump: among(JUMPS) },
+      opacity: oneOf(PEN_STYLES), dash: among(DASHES), jump: among(JUMPS), label },
     line: { heads: (v) => HEADS.includes(v?.start) && HEADS.includes(v?.end), color: none(color), width: size, opacity: oneOf(PEN_STYLES), dash: among(DASHES) },
   };
   try {
@@ -108,12 +119,6 @@ function saveTools() {
   } catch { /* not persisted */ }
 }
 export const ink = () => inkOn(null, pageTheme()); // text / line colour chosen by theme at creation
-/** Font weights a text, shape label or connector label takes ([weight, name], Figma's names). An item's weight: its own `weight`,
- * else 700 when `bold`, else 400; a change of either keeps `bold` as weight >= 600 (the B button, Word's bold). `italic` beside it. */
-export const WEIGHTS = [[100, 'Thin'], [200, 'Extra Light'], [300, 'Light'], [400, 'Regular'], [500, 'Medium'], [600, 'Semi Bold'], [700, 'Bold'],
-  [800, 'Extra Bold'], [900, 'Black']];
-export const weightOf = (s) => s?.weight ?? (s?.bold ? 700 : 400);
-export const validWeight = (v) => WEIGHTS.some(([w]) => w === v);
 // The fields a ribbon change sets on each selected item of a type when several are selected (setItems); LINE_TYPES share colour,
 // width and line style.
 export const GROUP_FIT = {
@@ -1165,8 +1170,7 @@ function setSnapRules(patch) {
   for (const b of boards) b.showGrid();
 }
 
-/** The shared shape tool / connector tool settings (post px; kept): every board's chrome follows. Also set without a board
- * (Insert flowchart and the library editor apply the flowchart preset, §6d). */
+/** The shared shape tool / connector tool settings (post px; kept): every board's chrome follows. */
 export function setShapeTool(patch) {
   Object.assign(shapeTool, patch);
   saveTools();
@@ -1185,11 +1189,14 @@ function setLineTool(patch) {
   for (const b of boards) b.emit();
 }
 
-// The line style last set on a shape, connector or free line in the ribbon is the next new one's (§6c Tool settings), as for text.
-// Not its opacity (an item's own, as in Figma) nor a free line's heads (what Line and Arrow tell apart).
+// The style last set on a shape (its label's too), connector, connector label or free line in the ribbon is the next new one's
+// (§6c Tool settings), as for text. Not its opacity (an item's own, as in Figma) nor a free line's heads (what Line and Arrow tell
+// apart), nor a label's place (align, valign: a frame's sits top-left).
+const LABEL_FONT = ['size', 'textColor', 'bold', 'weight', 'italic', 'font'];
 const STYLE_MEMORY = {
-  shape: [['color', 'width', 'fill', 'fillColor'], setShapeTool],
+  shape: [['color', 'width', 'fill', 'fillColor', ...LABEL_FONT], setShapeTool],
   connector: [['color', 'width', 'dash', 'route', 'heads'], setConnTool],
+  label: [LABEL_FONT, (p) => setConnTool({ label: { ...connTool.label, ...p } })],
   line: [['color', 'width', 'dash'], setLineTool],
 };
 const memoryOf = (item) => (item.free ? 'line' : item.type);
@@ -2043,6 +2050,9 @@ export class Board {
       size: r2(textTool.size * this.unit),
       color: textTool.color ?? this.inkOf({ type: 'text', bg }),
       bold: textTool.bold,
+      ...(textTool.weight && { weight: textTool.weight }),
+      ...(textTool.italic && { italic: true }),
+      ...(textTool.font && { font: textTool.font }),
       align: 'left',
       bg,
     };
@@ -2568,13 +2578,15 @@ export class Board {
   }
 
   // Edits the label in `slot` of connector `id`; a missing one is added first ("Label", selected so typing replaces it) at
-  // fraction `at` of the path (default: the slot's), in the theme's text colour, as its own undo step.
+  // fraction `at` of the path (default: the slot's), in the connector tool's label style (colour unset: the theme's text colour),
+  // as its own undo step.
   editLabel(id, slot, at = null) {
     this.finishEdit(); // first: its commit re-renders, replacing the item objects
     const c = this.items.find((i) => i.id === id);
     if (c?.type !== 'connector') return;
     if (!c.labels?.[slot]) {
-      const l = { html: 'Label', t: at ?? LABEL_SLOTS[slot], dx: 0, dy: 0, size: r2(14 * this.unit), textColor: this.inkOf(), bold: false };
+      const look = this.host.look?.('shape') ? { size: 14, textColor: null, bold: false } : connTool.label; // a Document's theme: its own
+      const l = { ...look, html: 'Label', t: at ?? LABEL_SLOTS[slot], dx: 0, dy: 0, size: r2(look.size * this.unit), textColor: look.textColor ?? this.inkOf() };
       c.labels = { ...c.labels, [slot]: l };
       this.sel = new Set([id]);
       this.commit(true);
@@ -2602,6 +2614,7 @@ export class Board {
     const l = c?.type === 'connector' && c.labels?.[slot];
     if (!l) return;
     const next = { ...l, ...patch, ...('size' in patch && { size: r2(patch.size * this.unit) }) };
+    if (!this.host.look?.('shape')) rememberStyle('label', patch);
     const text = c.id === this.editingId && slot === this.editingSlot ? this.editText() : null;
     if (text) {
       styleText(text, { size: next.size, color: next.textColor, bold: !!next.bold, weight: next.weight, italic: next.italic, font: next.font, align: 'center', bg: null });

@@ -168,6 +168,34 @@ fn styles_and_links() {
     assert!(p.text().ends_with("l\nn"));
 }
 
+/// A photo of 40 by 60 px whose file holds it as 60 by 40 px with the note (EXIF orientation 6) that it is shown turned a quarter
+/// clockwise.
+const TURNED_PHOTO: &[u8] = include_bytes!("../../../geom/tests/fixtures/photo-turn-6.jpg");
+
+// 40 by 60 px is 30 by 45 pt, and a width of 80 px alone gives 60 by 90.
+#[test]
+fn a_photo_taken_on_its_side_reads_upright() {
+    let src = format!(
+        "data:image/jpeg;base64,{}",
+        crate::model::base64_encode(TURNED_PHOTO)
+    );
+    for (width, want) in [("", (30.0, 45.0)), ("width=\"80\"", (60.0, 90.0))] {
+        let flow = parse(&format!("<p><img src=\"{src}\" {width}></p>"));
+        let [FBlock::Para(p)] = flow.blocks.as_slice() else {
+            panic!("one paragraph")
+        };
+        let [Inline::Image(img)] = p.inlines.as_slice() else {
+            panic!("one picture")
+        };
+        assert_eq!((img.w, img.h), want, "{width}");
+        assert_eq!(
+            ew_geom::picture::dimensions(&img.data),
+            Some((40, 60)),
+            "{width}"
+        );
+    }
+}
+
 /// The paragraphs of every cell of the first table, row by row.
 fn cell_paras(f: &Flow) -> Vec<Vec<Vec<Para>>> {
     let Some(FBlock::Table(t)) = f.blocks.iter().find(|b| matches!(b, FBlock::Table(_))) else {
@@ -279,11 +307,11 @@ fn entities() {
 
 #[test]
 fn wbr_word_break_opportunity() {
-    let f = parse("<p>Super<wbr>cali<wbr>fragilistic</p>");
+    let f = parse("<p>EasyWriter<wbr>cali<wbr>fragilistic</p>");
     let Some(FBlock::Para(p)) = f.blocks.first() else {
         panic!("expected para")
     };
-    assert_eq!(p.text(), "Super\u{200B}cali\u{200B}fragilistic");
+    assert_eq!(p.text(), "EasyWriter\u{200B}cali\u{200B}fragilistic");
 }
 
 #[test]

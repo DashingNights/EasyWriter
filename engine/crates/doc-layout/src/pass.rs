@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::ops::Range;
 
+use ew_doc::MultiplePages;
 use ew_doc::para::NoteKind;
 
 use super::cache::{
@@ -13,8 +14,8 @@ use super::floats::{
 };
 use super::flow::{OutlinePass, place_outline_para, place_para};
 use super::headers::{
-    HfLinks, bookmark_pages, headers_footers, headers_footers_refer_to_pages,
-    headers_footers_where, marks_key, mirror_even_pages, section_side,
+    HfLinks, bookmark_pages, even_shift, headers_footers, headers_footers_refer_to_pages,
+    headers_footers_where, marks_key, move_even_pages, section_side,
 };
 use super::notes::{
     MAX_NOTE_PAGES, MAX_NOTE_PASSES, NoteSeps, footnote_pages, note_info, place_endnotes,
@@ -105,6 +106,7 @@ fn new_ctx<'a>(
     (known, ids): (Option<(Arc<HashMap<u32, fields::NoteNum>>, u64)>, BlockIds),
 ) -> Ctx<'a> {
     let (notes, notes_hash) = known.unwrap_or_else(|| note_numbers(doc, opts, note_pages));
+    let paged = !Mode::of(opts.view).reflow;
     // EasyWriter engine-fixes-layout: a table's row memo goes with the table. It is kept by the table's id, which names no
     // table once the table is deleted, so pasting and deleting tables in a session does not grow the cache.
     cache.tables.retain(|path, _| {
@@ -142,14 +144,18 @@ fn new_ctx<'a>(
         pct_base: None,
         quiet_marks: Vec::new(),
         stacked_marks: Vec::new(),
-        mirror: false,
+        multiple_pages: if paged {
+            doc.settings.multiple_pages()
+        } else {
+            MultiplePages::Normal
+        },
         table_keys: Vec::new(),
         fitted: HashMap::new(),
         header_tables: HashMap::new(),
         footer_wraps: HashMap::new(),
         pin: None,
         floats_above: HashMap::new(),
-        hf: Arc::new(HfLinks::new(doc.sections())),
+        hf: Arc::new(HfLinks::new(doc, paged)),
         alphas: Default::default(),
         folded: Vec::new(),
         ids,
@@ -413,11 +419,11 @@ fn begin_section_state<'p>(
 fn end_previous_section<'p>(
     ctx: &mut Ctx,
     pb: &mut PageBuilder<'p>,
-    hf: &HfLinks<'p>,
+    hf: &'p HfLinks<'_>,
     si: usize,
     block: usize,
 ) {
-    let Some((_, prev)) = si.checked_sub(1).and_then(|k| hf.sections.get(k)) else {
+    let Some(prev) = si.checked_sub(1).and_then(|k| hf.section(k)) else {
         return;
     };
     pb.sect = prev;
@@ -432,7 +438,7 @@ fn end_previous_section<'p>(
 fn start_section_page<'p>(
     ctx: &mut Ctx,
     pb: &mut PageBuilder<'p>,
-    hf: &HfLinks<'p>,
+    hf: &'p HfLinks<'_>,
     sec: &Sec<'p>,
     (mode, block): (Mode, usize),
 ) {
@@ -447,7 +453,7 @@ fn start_section_page<'p>(
         pb.number,
         pb.pages.len(),
         s.even_odd_headers,
-        s.mirror_margins,
+        s.multiple_pages() != MultiplePages::Normal,
     );
     if filler && !mode.web {
         end_previous_section(ctx, pb, hf, sec.si, block);
@@ -705,8 +711,8 @@ fn found_floats<'f>(
     above
 }
 
-/// Fill in what depends on the finished pagination: page totals and page references in headers
-/// and footers (they don't make the body lay out again), mirrored margins. The totals found, as an
+/// Fill in what depends on the finished pagination: page totals and page references in headers and footers (they don't
+/// make the body lay out again), and the move of even pages under Multiple pages other than Normal. The totals found, as an
 /// error if the body must be laid out again for them. Without `dress`, only the totals and the page references, the pages
 /// being dressed in slices ([`Ending`]).
 fn fill_headers_footers(
@@ -730,8 +736,8 @@ fn fill_headers_footers(
         return Ok(found);
     }
     headers_footers(ctx, pages, 0..pages.len(), sections, &found);
-    if ctx.doc.settings.mirror_margins {
-        mirror_even_pages(pages, sections);
+    if ctx.multiple_pages != MultiplePages::Normal {
+        move_even_pages(pages, sections, ctx.multiple_pages);
     }
     Ok(found)
 }
@@ -846,8 +852,8 @@ fn walk_sections<'p>(
     track: &mut Track,
 ) -> Option<usize> {
     let doc = ctx.doc;
-    let sections = &env.hf.sections;
-    for (si, (end, sect)) in sections.iter().enumerate().skip(si0) {
+    let sections = &env.hf.sections();
+    for (si, &(end, sect)) in sections.iter().enumerate().skip(si0) {
         let resumed = mid.filter(|_| si == si0);
         if resumed.is_none() && track.boundary(ctx, pb, (block, si, true), false) {
             return None;
@@ -902,7 +908,7 @@ fn walk_sections<'p>(
                 prepare_section_end(pb, sections, (si, env.mode.web))
             }
         };
-        let last = (*end).min(doc.body.len().saturating_sub(1));
+        let last = end.min(doc.body.len().saturating_sub(1));
         let (next, discarded) = place_section_blocks(
             ctx,
             pb,
@@ -1339,9 +1345,8 @@ pub(crate) fn walk_pass(
         (known, inp.ids.clone()),
     );
     let hf = Arc::clone(&ctx.hf);
-    let sections = &hf.sections;
+    let sections = &hf.sections();
     let mode = Mode::of(opts.view);
-    ctx.mirror = doc.settings.mirror_margins && !mode.reflow;
     (ctx.stacked_marks, ctx.quiet_marks) = section_marks(doc, opts, sections);
     ctx.folded = crate::outline::folded(doc, opts);
     let outline = (opts.view == ViewMode::Outline)
@@ -1559,8 +1564,10 @@ pub(crate) fn walk_pass(
         return Some(Walked::Rewrap(found, pages, again));
     }
     // A walk in slices leaves the pages' headers and footers to the slices after ([`Ending`]), but for turned pages and
-    // mirrored margins, which are dressed whole (each page's turn and side follow the pages before it).
-    let sliced = began.is_some() && !ctx.mirror && turned.iter().all(Option::is_none);
+    // Multiple pages other than Normal, which are dressed whole (each page's turn and side follow the pages before it).
+    let sliced = began.is_some()
+        && ctx.multiple_pages == MultiplePages::Normal
+        && turned.iter().all(Option::is_none);
     let found = if mode.reflow {
         Totals::first_guess(sections.len())
     } else {
@@ -1993,9 +2000,8 @@ impl<'r> Track<'r> {
                     let m = &old.marks[i];
                     let turned = ctx
                         .hf
-                        .sections
-                        .get(pb.sect_idx)
-                        .is_some_and(|(_, s)| s.text_direction.is_turned());
+                        .section(pb.sect_idx)
+                        .is_some_and(|s| s.text_direction.is_turned());
                     // The old page this one is.
                     let was_page = pages
                         .checked_sub(1)
@@ -2005,7 +2011,7 @@ impl<'r> Track<'r> {
                     // size, so the old pages take over from the next match, after the section has begun its page.
                     let inside = !m.balance
                         && !(start && pb.on_break_page())
-                        && !ctx.mirror
+                        && ctx.multiple_pages == MultiplePages::Normal
                         && !turned
                         && pb.page_valign == ew_doc::section::PageVAlign::Top
                         && was_page.and_then(|p| old.behind.get(p)) == Some(&m.behind);
@@ -2051,7 +2057,7 @@ impl Old<'_> {
             return false;
         };
         let doc = ctx.doc;
-        if (doc.settings.even_odd_headers || doc.settings.mirror_margins)
+        if (doc.settings.even_odd_headers || doc.settings.multiple_pages() != MultiplePages::Normal)
             && (s.pages % 2 != 0 || s.number % 2 != 0)
         {
             return false;
@@ -2059,7 +2065,7 @@ impl Old<'_> {
         if s.number != 0 {
             let odd = s.number % 2 != 0;
             let top = start
-                && ctx.hf.sections.get(si).is_some_and(|(_, sect)| {
+                && ctx.hf.section(si).is_some_and(|sect| {
                     sect.page_num_start.is_some()
                         || (odd
                             && matches!(sect.start, SectionStart::OddPage | SectionStart::EvenPage))
@@ -2458,10 +2464,7 @@ fn changed_parts(a: &Document, b: &Document) -> Option<Vec<u32>> {
 }
 
 /// No key the two sets of records both hold names two different records.
-fn same_records(
-    a: &BTreeMap<u32, ew_doc::Revision>,
-    b: &BTreeMap<u32, ew_doc::Revision>,
-) -> bool {
+fn same_records(a: &BTreeMap<u32, ew_doc::Revision>, b: &BTreeMap<u32, ew_doc::Revision>) -> bool {
     a.iter()
         .all(|(key, record)| b.get(key).is_none_or(|other| other == record))
 }
@@ -2676,12 +2679,10 @@ pub(crate) fn redo_totals(
 /// A page total in a story laid out with the body (a text box, a footnote or an endnote) belongs to no body block
 /// [`redo_totals`] could lay out again. Headers and footers fill theirs in after pagination (`track_totals`).
 fn totals_outside_body(doc: &Document) -> bool {
-    let outside = doc.parts.values().filter(|p| {
-        !matches!(
-            p.kind,
-            ew_doc::PartKind::Header | ew_doc::PartKind::Footer
-        )
-    });
+    let outside = doc
+        .parts
+        .values()
+        .filter(|p| !matches!(p.kind, ew_doc::PartKind::Header | ew_doc::PartKind::Footer));
     outside
         .flat_map(|p| p.blocks.iter())
         .any(|b| any_para(b, &mut |p| has_total_fields(p)))
@@ -2947,8 +2948,7 @@ fn redo_edit(
         (Some(rec.notes.clone()), ids.clone()),
     );
     let hf = Arc::clone(&ctx.hf);
-    let sections = &hf.sections;
-    ctx.mirror = doc.settings.mirror_margins;
+    let sections = &hf.sections();
     (ctx.stacked_marks, ctx.quiet_marks) = section_marks(doc, opts, sections);
     ctx.folded = crate::outline::folded(doc, opts);
     let default_sect = SectionProps::default();
@@ -2984,7 +2984,7 @@ fn redo_edit(
     // totals it ends with are laid out again as here ([`redo_totals`]), which totals outside the body cannot be.
     // engine-repaginate-2: old pages moved by whole pages are taken over too ([`Shift`]), so the walk usually comes back to
     // them a page or two after the edit, and the rest in slices does when it reaches them.
-    let pausable = !doc.settings.mirror_margins
+    let pausable = doc.settings.multiple_pages() == MultiplePages::Normal
         && !sections.iter().any(|(_, s)| s.text_direction.is_turned())
         && !totals_outside_body(doc);
     // A count of pages rather than a time, so a busy machine pauses where a quiet one does ([`edit_stop`]).
@@ -3144,7 +3144,7 @@ pub(crate) fn finish_redo(
     // The old mark where the old pages take over, in the old pass's list.
     let splice = splice.map(|(i, inside, shift)| (base + i, inside, shift));
     let hf = Arc::clone(&ctx.hf);
-    let sections = &hf.sections;
+    let sections = &hf.sections();
     let ids = ctx.ids.clone();
     let shift = splice.map_or(Shift::default(), |s| s.2);
     if splice.is_some() {
@@ -3378,6 +3378,14 @@ pub(crate) fn same_items(a: &[Placed], b: &[Placed]) -> bool {
                     color: c2,
                 },
             ) => (rect, color) == (r2, c2),
+            (
+                Placed::CellMark { rect, kind, rev },
+                Placed::CellMark {
+                    rect: r2,
+                    kind: k2,
+                    rev: v2,
+                },
+            ) => (rect, kind, rev) == (r2, k2, v2),
             (
                 Placed::Rule {
                     x0,
@@ -3636,7 +3644,7 @@ fn same_findings(
     (relaid, edit, shift): (&Range<usize>, &Edit, Shift),
 ) -> Option<Findings> {
     let (doc, hf) = (ctx.doc, Arc::clone(&ctx.hf));
-    let sections = &hf.sections;
+    let sections = &hf.sections();
     let was = rec
         .floats
         .iter()
@@ -3695,7 +3703,7 @@ fn redo_headers(
     (relaid, edit, spliced, shift): (&Range<usize>, &Edit, bool, Shift),
 ) -> (Range<usize>, (Arc<fields::BookmarkPages>, u64)) {
     let (doc, hf) = (ctx.doc, Arc::clone(&ctx.hf));
-    let (sections, all) = (&hf.sections, laid.pages.len());
+    let (sections, all) = (&hf.sections(), laid.pages.len());
     ctx.track_totals = false;
     let mut range = from..laid.to;
     if *found != rec.found {
@@ -3769,27 +3777,27 @@ fn redo_headers(
     headers_footers_where(ctx, &mut laid.pages, range.clone(), sections, found, &|i| {
         redo[i - range.start]
     });
-    if ctx.mirror {
-        mirror_even_pages(&mut laid.pages[from..laid.to], sections);
+    if ctx.multiple_pages != MultiplePages::Normal {
+        move_even_pages(&mut laid.pages[from..laid.to], sections, ctx.multiple_pages);
         for i in (range.start..from)
             .chain(laid.to..range.end)
             .filter(|&i| redo[i - range.start])
         {
-            mirror_header_footer(&mut laid.pages[i], sections);
+            move_header_footer(&mut laid.pages[i], sections, ctx.multiple_pages);
         }
     }
     (range, bookmarks)
 }
 
-/// Mirrored margins: the header and footer of an even page whose text is mirrored already ([`mirror_even_pages`]).
-fn mirror_header_footer(page: &mut Page, sections: &[(usize, &SectionProps)]) {
+/// The header and footer of an even page whose text has moved already ([`move_even_pages`]): across with it.
+fn move_header_footer(page: &mut Page, sections: &[(usize, &SectionProps)], mode: MultiplePages) {
     let Some((_, s)) = sections
         .get(page.section)
         .filter(|_| page.number.is_multiple_of(2))
     else {
         return;
     };
-    let dx = s.margin_right - s.margin_left - s.gutter;
+    let (dx, _) = even_shift(mode, s);
     if dx.abs() < 0.001 || !dx.is_finite() {
         return;
     }

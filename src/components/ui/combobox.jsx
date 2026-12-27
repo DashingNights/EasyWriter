@@ -39,6 +39,8 @@ function Combobox({ value, text, options, onType, onCommit, onPick, onDone, onOp
             onBlur={() => { if (!drop.current && draft !== null) onCommit?.(draft); drop.current = false; setDraft(null); setOpen(false) }}
             onKeyDown={(e) => {
               if (e.key !== "Enter" && e.key !== "Escape") return
+              // In a dialog with the list closed and nothing typed the key is the dialog's: Enter is OK, Escape Cancel.
+              if (!open && draft === null && e.currentTarget.closest("[data-word-dialog], [data-slot=dialog-content]")) return
               e.preventDefault()
               // A filtered list's Enter takes the option the text names or starts ("cal" → Calibri), as Word completes it.
               const hit = e.key === "Enter" && q && (shown.find((o) => textOf(o) === q) ?? shown.find((o) => textOf(o).startsWith(q)))

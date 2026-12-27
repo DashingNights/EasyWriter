@@ -60,10 +60,8 @@ pub(crate) struct Exporter<'a> {
     /// take seconds to export.
     /// Bookmarks by exact name, and by ASCII-lowercased name for the case-blind fallback; the
     /// first in document order wins either way.
-    pub(crate) bookmarks: std::cell::OnceCell<(
-        HashMap<String, ew_doc::Pos>,
-        HashMap<String, ew_doc::Pos>,
-    )>,
+    pub(crate) bookmarks:
+        std::cell::OnceCell<(HashMap<String, ew_doc::Pos>, HashMap<String, ew_doc::Pos>)>,
 }
 
 impl<'a> Exporter<'a> {
@@ -368,8 +366,8 @@ impl<'a> Exporter<'a> {
             });
         }
         // Floating objects stacked across the page by their order, as on screen (`stacked`).
-        let order = ew_doc_layout::stacked(&page.items)
-            .unwrap_or_else(|| (0..page.items.len()).collect());
+        let order =
+            ew_doc_layout::stacked(&page.items).unwrap_or_else(|| (0..page.items.len()).collect());
         // Items name body blocks by id (engine-layout-ids): the document's path of an item's paragraph.
         let doc_path =
             |story: StoryRef, path: &DocPath| page.ids.doc_path(story, path).unwrap_or_default();
@@ -491,11 +489,7 @@ impl<'a> Exporter<'a> {
     /// A heading's text for bookmarks and tags: what the pages show. That leaves out what its
     /// layout `pl` left out (hidden text, resolved as laid out, so table formatting counts too) and,
     /// without markup, tracked deletions.
-    fn title_text(
-        &self,
-        p: &ew_doc::Paragraph,
-        pl: &ew_doc_layout::para::ParaLayout,
-    ) -> String {
+    fn title_text(&self, p: &ew_doc::Paragraph, pl: &ew_doc_layout::para::ParaLayout) -> String {
         let mut dropped = pl.left_out.clone();
         if !self.opts.include_markup {
             dropped.extend(p.deleted_ranges());
@@ -558,14 +552,7 @@ impl<'a> Exporter<'a> {
     /// the box's width, its em down the box's height with the em's foot (the font's descent below
     /// the baseline) on the box's bottom; the box centred on the margins (`area`, else the page)
     /// and, when diagonal, turned 45° counterclockwise.
-    fn watermark(
-        &mut self,
-        s: &mut Surface,
-        wm: &ew_doc::Watermark,
-        w: f32,
-        h: f32,
-        area: Rect,
-    ) {
+    fn watermark(&mut self, s: &mut Surface, wm: &ew_doc::Watermark, w: f32, h: f32, area: Rect) {
         let r = ew_fonts::word::resolve(&wm.font, false, false);
         let face = r.face;
         let text: String = wm.text.chars().take(200).collect();

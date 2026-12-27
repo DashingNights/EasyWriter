@@ -19,7 +19,7 @@ use super::{Arc, ResolvedChar};
 use ew_doc::props::CombineBrackets;
 
 /// Horizontal in Vertical's room beyond the font's line height, and where its turned baseline and first letter sit, as shares
-/// of the size (probe g33). ponytail: one font at one size; probes at other sizes would confirm them.
+/// of the size (probe g33). One font at one size; probes at other sizes would confirm them.
 const HIV_EXTRA: f32 = 0.06;
 const HIV_BASE_IN: f32 = 0.04;
 const HIV_DROP: f32 = 0.19;

@@ -1,5 +1,5 @@
-use serde_json::json;
 use ew_doc::{CharProps, Document, InlineObject, Pos};
+use serde_json::json;
 
 use crate::{Selection, Session};
 

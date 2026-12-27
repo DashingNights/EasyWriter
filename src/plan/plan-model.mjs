@@ -201,7 +201,7 @@ export function parsePlan(json, ctx = {}) {
   const plan = {
     version: 1,
     id: typeof f.id === 'string' && UUID.test(f.id) ? f.id : crypto.randomUUID(),
-    threadUrl: typeof f.threadUrl === 'string' ? f.threadUrl.replace(/[?#].*$/, '') : '',
+    threadUrl: typeof f.threadUrl === 'string' && f.threadUrl ? f.threadUrl.replace(/[?#].*$/, '') : null, // null: in no project
     title: str(f.title, 120),
     seq: Number.isInteger(f.seq) && f.seq >= 0 ? f.seq : 0,
     calendar,
@@ -210,6 +210,7 @@ export function parsePlan(json, ctx = {}) {
     units,
     estimateUnit,
     autoSchedule: f.autoSchedule === true,
+    showSelf: f.showSelf === true, // the plan's own file as a card on its Board
     labels,
     views,
     order: [],
@@ -290,9 +291,28 @@ function parseTickets(list, plan) {
   return tickets;
 }
 
-/** A new plan for the thread with the three seeded columns (`tagId` only for the tags present in `tags`). */
+/** A new plan in project `threadUrl` (null: none) with the three seeded columns (`tagId` only for the tags present in `tags`). */
 export const newPlan = (threadUrl, title = '', tags = DEFAULT_TAGS) =>
   parsePlan({ version: 1, id: crypto.randomUUID(), threadUrl, title, columns: [], tickets: [], order: [] }, { tags });
+
+/** The plan with its ticket links to the file `from` on the file `to` (the same object when it has none). */
+export const relinkFile = (plan, from, to) => (plan.tickets.some((t) => t.draftId === from)
+  ? { ...plan, tickets: plan.tickets.map((t) => (t.draftId === from ? { ...t, draftId: to } : t)) } : plan);
+
+/** A copy of the plan with new ids for it and its tickets, `patch` over it; a ticket linked to the plan itself links the copy.
+ * Columns, units, labels and views keep their ids, which only their own plan reads. */
+export function copyOfPlan(plan, patch = {}) {
+  const ids = new Map(plan.tickets.map((t) => [t.id, crypto.randomUUID()]));
+  const id = crypto.randomUUID();
+  const { created, updated, ...rest } = relinkFile(plan, plan.id, id);
+  return {
+    ...rest,
+    id,
+    order: plan.order.map((id) => ids.get(id)),
+    tickets: rest.tickets.map((t) => ({ ...t, id: ids.get(t.id), parent: ids.get(t.parent) ?? null, deps: t.deps.map((d) => ({ ...d, on: ids.get(d.on) })) })),
+    ...patch,
+  };
+}
 
 /** A new ticket record of the plan (not added): the next `num`, the first column, Medium priority, the default unit. */
 export function newTicket(plan, patch = {}) {
@@ -306,12 +326,15 @@ export function newTicket(plan, patch = {}) {
 
 // --- plan ---
 
-/** plan.update: title, calendar {workdays, weekOne} (merged), autoSchedule, doneColumn, estimateUnit. */
+/** plan.update: title, threadUrl (null: no project), calendar {workdays, weekOne} (merged), autoSchedule, showSelf, doneColumn,
+ * estimateUnit. */
 export function updatePlan(ctx, patch = {}) {
   const { plan } = ctx;
   const next = { ...plan };
   if ('title' in patch) next.title = String(patch.title ?? '').trim().slice(0, 120);
+  if ('threadUrl' in patch) next.threadUrl = patch.threadUrl || null;
   if ('autoSchedule' in patch) next.autoSchedule = !!patch.autoSchedule;
+  if ('showSelf' in patch) next.showSelf = !!patch.showSelf;
   if ('calendar' in patch) {
     const c = isObj(patch.calendar) ? patch.calendar : {};
     next.calendar = { ...plan.calendar };
@@ -1027,8 +1050,8 @@ export function filterTickets(ctx, options = {}) {
   }).sort((a, b) => rank.get(a.id) - rank.get(b.id));
 }
 
-/** Board cards: the filtered tickets, then (showDrafts, and no label or priority filter) the thread's drafts that no ticket
- * links; `unpushedOnly` drops cards whose draft is pushed, unless ctx.push is false (the forum integration is off; the
+/** Board cards: the filtered tickets, then (showDrafts, and no label or priority filter) the project's files (drafts and plans)
+ * that no ticket links, this plan's own only with plan.showSelf; `unpushedOnly` drops cards whose draft is pushed, unless ctx.push is false (the forum integration is off; the
  * stored option is kept). [{kind, id, status, title, pushedAt, ticket?, draft?}] */
 export function cards(ctx, options = {}) {
   const o = optionsOf(ctx.plan, options);
@@ -1040,7 +1063,7 @@ export function cards(ctx, options = {}) {
     const q = o.search.trim().toLowerCase();
     for (const draft of ctx.drafts ?? []) {
       const status = columnForTag(ctx, ctx.draftTags?.[draft.id]);
-      if (linked.has(draft.id) || (o.columns && !o.columns.includes(status)) || (o.hideDone && status === done)) continue;
+      if (linked.has(draft.id) || (draft.id === ctx.plan.id && !ctx.plan.showSelf) || (o.columns && !o.columns.includes(status)) || (o.hideDone && status === done)) continue;
       if (q && !(draft.title ?? '').toLowerCase().includes(q)) continue;
       out.push({ kind: 'draft', id: draft.id, status, title: draft.title ?? '', pushedAt: draft.pushedAt ?? null, draft });
     }
@@ -1129,7 +1152,7 @@ export function describe(ctx, format = 'markdown') {
   if (format === 'json') return JSON.stringify(plan, null, 2);
   const num = (id) => `#${ticketOf(plan, id).num}`;
   if (format === 'markdown') {
-    const lines = [`# ${plan.title || plan.threadUrl}`, ''];
+    const lines = [`# ${plan.title || 'Untitled plan'}`, ''];
     const walk = (nodes) => nodes.forEach(({ ticket: t, depth, children }) => {
       const parts = [plan.columns.find((c) => c.id === statusOf(t, ctx))?.name ?? 'No status'];
       if (t.estimate != null) parts.push(`${t.estimate} ${unitOf(plan, t.unit).name}`);

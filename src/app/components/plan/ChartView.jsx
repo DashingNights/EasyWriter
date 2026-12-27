@@ -1,4 +1,4 @@
-import { Ban, ChevronDown, ChevronsUp, ChevronUp, CircleCheck, FileText, Flame, Milestone } from 'lucide-react';
+import { Ban, ChevronDown, ChevronsUp, ChevronUp, CircleCheck, FileText, Flame, Milestone, SquareKanban } from 'lucide-react';
 import { fmt, fromWork, toDay } from '../../../plan/dates.mjs';
 import { ganttLayout } from '../../../plan/gantt-layout.mjs';
 import { blockers, cards as cardsOf, columnsOf, doneColumnOf, estimateDays, filterTickets, statusOf, summary, unitOf } from '../../../plan/plan-model.mjs';
@@ -36,11 +36,12 @@ function ChartCard({ card, ctx, o, p }) {
   const done = card.status === doneColumnOf(plan);
   const draft = t?.draftId && ctx.drafts.find((d) => d.id === t.draftId);
   const tag = card.status === null && ctx.tags.find((x) => x.id === ctx.draftTags[t ? t.draftId : card.id]);
+  const FileIcon = (t ? draft : card.draft)?.format === 'plan' ? SquareKanban : FileText;
   const checks = t?.checklist.length ? `${t.checklist.filter((c) => c.done).length}/${t.checklist.length}` : null;
   const chips = [
     t && has('num') && <span key="num">#{t.num}</span>,
-    !t && <FileText key="file" {...ICON} />,
-    !t && <span key="draft" style={{ border: `1px solid ${p.border}`, borderRadius: 4, padding: '0 4px', fontSize: 10, lineHeight: '14px' }}>draft</span>,
+    !t && <FileIcon key="file" {...ICON} />,
+    !t && <span key="draft" style={{ border: `1px solid ${p.border}`, borderRadius: 4, padding: '0 4px', fontSize: 10, lineHeight: '14px' }}>{card.draft.format === 'plan' ? 'plan' : 'draft'}</span>,
     t?.priority > 0 && has('priority') && <Priority key="prio" t={t} p={p} />,
     t?.labels.length > 0 && has('labels') && <Labels key="labels" plan={plan} t={t} />,
     t?.end && has('due') && <span key="due" style={!done && t.end < ctx.today ? { color: p.critical } : !done && t.end === ctx.today ? { color: p.conflict } : null}>{day(t.end)}</span>,
@@ -48,7 +49,7 @@ function ChartCard({ card, ctx, o, p }) {
     t && has('estimate') && estimate(plan, t) && <span key="est">{estimate(plan, t)}</span>,
     t && has('progress') && t.progress > 0 && <span key="prog">{t.progress}%</span>,
     t && has('blocked') && !done && blockers(ctx, t.id).length > 0 && <Ban key="blocked" {...ICON} color={p.conflict} aria-label="Blocked" />,
-    draft && has('draft') && <span key="link" style={ROW}><FileText {...ICON} /><span style={{ ...TRUNC, maxWidth: 120 }}>{draft.title || 'Untitled draft'}</span></span>,
+    draft && has('draft') && <span key="link" style={ROW}><FileIcon {...ICON} /><span style={{ ...TRUNC, maxWidth: 120 }}>{draft.title || 'Untitled draft'}</span></span>,
     card.pushedAt != null && has('pushed') && <CircleCheck key="pushed" {...ICON} color={p.done} aria-label="Pushed" />,
     tag && <span key="tag" style={{ ...ROW, gap: 3, fontSize: 10 }}><span style={dot(tag.color, p)} />{tag.name}</span>,
   ].filter(Boolean);
@@ -122,7 +123,7 @@ function Cell({ k, node, ctx, o, p }) {
       if (!draft) return null;
       return (
         <span style={ROW}>
-          {o.fields.includes('draft') && <><FileText {...ICON} /><span style={TRUNC}>{draft.title || 'Untitled draft'}</span></>}
+          {o.fields.includes('draft') && <>{draft.format === 'plan' ? <SquareKanban {...ICON} /> : <FileText {...ICON} />}<span style={TRUNC}>{draft.title || 'Untitled draft'}</span></>}
           {o.fields.includes('pushed') && draft.pushedAt != null && <CircleCheck {...ICON} color={p.done} aria-label="Pushed" />}
         </span>
       );

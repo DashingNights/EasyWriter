@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { cn } from 'cn';
-import { ArrowDown, ArrowUp, Ban, ChevronDown, ChevronRight, Columns3, FileText, GripVertical, Milestone, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Ban, ChevronDown, ChevronRight, Columns3, GripVertical, Milestone, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dot } from '@/components/ui/dot';
 import {
@@ -19,7 +19,7 @@ import { DateField } from '../DateField.jsx';
 import { IconButton, Tip } from '../Tip.jsx';
 import { keepFocus } from '../Toolbar.jsx';
 import { run } from '../../../tooling/registry.js';
-import { openDraftFromPlan, PRIORITIES } from './Card.jsx';
+import { fileKind, openDraftFromPlan, PRIORITIES } from './Card.jsx';
 import { dragRows, shiftRows } from './drag.js';
 
 // The Backlog tab (Gantt plan §6.4): the plan's tickets as a tree table, filtered like the Board. Hidden columns and collapsed
@@ -243,11 +243,12 @@ export function Backlog({ ctx, options }) {
       }
       case 'draft': {
         const draft = t.draftId && ctx.drafts.find((d) => d.id === t.draftId);
+        const file = fileKind(draft);
         return draft && (
-          <Tip title={`Open the draft "${draft.title}"`} wrap="min-w-0 max-w-full">
+          <Tip title={`Open the ${file.name} "${file.title}"`} wrap="min-w-0 max-w-full">
             <button type="button" className="flex min-w-0 items-center gap-0.5 text-muted-foreground hover:text-foreground"
               onClick={() => openDraftFromPlan(draft.id)}>
-              <FileText className="size-3.5 shrink-0" /><span className="truncate">{draft.title || 'Untitled draft'}</span>
+              <file.Icon className="size-3.5 shrink-0" /><span className="truncate">{file.title}</span>
             </button>
           </Tip>
         );

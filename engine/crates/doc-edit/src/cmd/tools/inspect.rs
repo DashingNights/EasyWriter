@@ -267,7 +267,7 @@ impl Hidden {
 }
 
 /// Every story of the document: the body, then headers, footers, notes, comments and text boxes.
-fn all_stories(doc: &Document) -> Vec<StoryRef> {
+pub(crate) fn all_stories(doc: &Document) -> Vec<StoryRef> {
     std::iter::once(StoryRef::Body)
         .chain(doc.parts.keys().map(|k| StoryRef::Part(*k)))
         .collect()
@@ -308,7 +308,11 @@ fn hidden_text(doc: &Document) -> Vec<Hidden> {
                 if r.is_empty() {
                     continue;
                 }
-                if !doc.styles.resolve_char(style, c).hidden {
+                if !doc
+                    .styles
+                    .resolve_char(doc.settings.theme_scope(), style, c)
+                    .hidden
+                {
                     all_hidden = false;
                     continue;
                 }
@@ -317,7 +321,12 @@ fn hidden_text(doc: &Document) -> Vec<Hidden> {
                     _ => ranges.push(r),
                 }
             }
-            if all_hidden && doc.styles.resolve_char(style, &p.mark).hidden {
+            if all_hidden
+                && doc
+                    .styles
+                    .resolve_char(doc.settings.theme_scope(), style, &p.mark)
+                    .hidden
+            {
                 // An empty hidden paragraph that has to stay is invisible and holds no text.
                 if removable(doc, story, &path, p) || has_content(p, &(0..p.len())) {
                     out.push(Hidden {
@@ -357,7 +366,10 @@ fn unsupported_hidden(doc: &Document) -> Vec<Value> {
             for off in p.object_offsets() {
                 if let Some(InlineObject::Opaque { format, xml, .. }) = p.object_at(off)
                     && xml.contains("vanish")
-                    && !doc.styles.resolve_char(style, p.props_of_char(off)).hidden
+                    && !doc
+                        .styles
+                        .resolve_char(doc.settings.theme_scope(), style, p.props_of_char(off))
+                        .hidden
                 {
                     out.push(json!({"story": story_kind(doc, story), "object": "opaque", "format": format, "reason": "hidden text inside an object kept from the source file"}));
                 }

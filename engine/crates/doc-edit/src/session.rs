@@ -2,11 +2,11 @@
 
 use std::sync::Arc;
 
-use serde_json::Value;
 use ew_doc::edit::Fragment;
 use ew_doc::props::CharProps;
 use ew_doc::{Document, PartKind, Path, Pos, StoryRef};
 use ew_doc_layout::{DocLayout, LayoutCache, LayoutOptions, ViewMode};
+use serde_json::Value;
 
 use crate::{CmdError, ImeEditOutcome, Registry};
 
@@ -40,6 +40,7 @@ pub(crate) mod layout_ids;
 #[cfg(test)]
 mod layout_key;
 mod lifecycle;
+mod live_changes;
 mod query;
 mod run;
 pub use run::Tracking;
@@ -60,6 +61,24 @@ pub use query::blank_document;
 pub use snapshot_types::EditSnapshot;
 use snapshot_types::{LayoutSlots, RunSnapshot};
 pub use view::{StylesPaneDock, ViewState};
+
+/// Field shading's stretches with the document id, revision and ordered selection they were found for.
+type ShadingKept = (
+    (u64, u64, Option<(Pos, Pos)>),
+    Vec<ew_doc_layout::display::ShadedField>,
+);
+
+/// Whose rules Select All, Delete and Backspace follow in a table.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TableKeys {
+    /// Word's: Select All grows from the cell to its row, the table and the story, and Backspace over whole rows, whole
+    /// columns or the whole table deletes them.
+    #[default]
+    Word,
+    /// PowerPoint's: Select All selects every cell of the table at once and goes no further, and Delete and Backspace over
+    /// selected cells clear their text and keep the table.
+    PowerPoint,
+}
 
 /// An editing session: the app-wide state (clipboard, preferences, macros, the command registry…)
 /// and the open documents. The active document's state is in the session's own fields, which
@@ -165,6 +184,17 @@ pub struct Session {
     /// ([`Session::why_disabled`]): computed once per document, revision and author instead of
     /// for every button on every frame.
     protect_facts: std::sync::Mutex<Option<((u64, u64, String), crate::cmd::protect::Facts)>>,
+    /// How many tracked-change marks the stories hold, kept per document and revision so Accept and Reject's state needs no walk
+    /// of the stories ([`Session::has_live_change`]).
+    live_changes: std::sync::Mutex<live_changes::LiveChanges>,
+    /// The stretches field shading draws ([`crate::cmd::view::shaded_fields`]) and the document, revision and selection (none
+    /// under Always) they were found for, so each page drawn after a change needs no walk of the stories.
+    pub(crate) shaded_fields: std::sync::Mutex<Option<ShadingKept>>,
+    /// The Styles pane's direct formatting in use (`styles.formatting`) with the document id and revision it was counted for, so
+    /// the pane's read after each edit walks the body once per change.
+    pub(crate) formatting: std::sync::Mutex<Option<((u64, u64), serde_json::Value)>>,
+    /// While File > Print shows: the view is laid out as the print lays the document out (`file.printPreview`).
+    print_preview: bool,
     /// How many times the document's body was replaced under the same [`Self::document_id`]
     /// (`document.setText`, version restore, compare, Undo/Redo). It is the body's IME
     /// replacement epoch: a composition must not survive the swap, even when the new body has
@@ -232,9 +262,13 @@ pub struct Session {
     pub prefs: Prefs,
     /// The system region (#838): the paper a new blank document starts on, the default
     /// measurement unit and the decimal separator. The front end sets it from the platform (the
-    /// browser's locale on the web); headless sessions keep `en-US`. A region the user chose
-    /// ([`Prefs::region`]) wins: read it with [`Session::region`].
+    /// browser's locale on the web); headless sessions keep `Region::default()`, A4 and centimetres.
+    /// A region the user chose ([`Prefs::region`]) wins: read it with [`Session::region`].
     pub system_region: ew_geom::Region,
+    /// The order the device writes a short date in (the host's `SessionOpt::DateOrder`): the
+    /// picture `insert.dateTime` writes when it is given none, and the one a date field with no
+    /// `\@` picture updates in. Day first until told.
+    pub date_order: ew_doc::numfmt::DateOrder,
     /// Custom keyboard shortcuts (`tools.customizeKeyboard`); the front end saves them too.
     #[cfg(not(target_arch = "wasm32"))]
     pub keymap: crate::KeyMap,
@@ -290,6 +324,8 @@ pub struct Session {
     /// While a command that changes the document runs: the undo step it took holds what the commands it runs inside itself
     /// change, so they take none of their own (session/run.rs).
     in_step: bool,
+    /// Whose rules the keys follow in a table; the host sets it for a deck text's session.
+    pub table_keys: TableKeys,
 }
 
 impl Session {

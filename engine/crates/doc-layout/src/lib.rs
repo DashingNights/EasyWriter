@@ -48,7 +48,7 @@ pub use fields::FieldCtx;
 pub use hit::VisualStep;
 pub use ids::BlockIds;
 pub use para::{LineEnd, ParaLayout};
-pub use table::{autofit_widths, cell_margins, measure_table_columns};
+pub use table::{autofit_widths, cell_margins, measure_table_columns, row_left_out};
 
 mod boxes;
 mod cache;
@@ -87,7 +87,7 @@ use pass::{Begin, Next, Passes, walk_pass};
 pub use pass::{LineIndex, now_ms, relayout};
 #[cfg(test)]
 use pass::{Pass, layout_pass};
-pub use placed::{HfSlot, Layer, Placed, turn_point, turn_rect, unturn_point};
+pub use placed::{CellMarkKind, HfSlot, Layer, Placed, turn_point, turn_rect, unturn_point};
 
 /// How the document is viewed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]

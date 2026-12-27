@@ -52,14 +52,16 @@ export function EquationOptions({ onClose }) {
   const ed = surface?.editor ?? null;
   const engine = ed ? null : surface?.session ?? null;
   const fonts = useMemo(installedMathFonts, []);
-  const [pr, setPr] = useState(() => mathPrOf(ed?.state.doc.attrs.settings));
-  // A canvas draft: the document's own options from the engine once it answers.
+  const [stored, setStored] = useState(() => mathPrOf(ed?.state.doc.attrs.settings));
+  const [edits, setEdits] = useState({});
+  const pr = { ...stored, ...edits };
+  // A canvas draft: the document's own options from the engine once it answers, under what was changed here before that.
   useEffect(() => {
     if (!engine) return;
-    Promise.resolve(engine.query?.('equation.optionsInfo', {})).then((r) => r?.ok && r.value && setPr(prOfEngine(r.value)), () => {});
+    Promise.resolve(engine.query?.('equation.optionsInfo', {})).then((r) => r?.ok && r.value && setStored(prOfEngine(r.value)), () => {});
   }, [engine]);
   const [app, setApp] = useState(() => ({ autoBuildUp: mathOfApp().autoBuildUp, copyLinear: mathOfApp().copyLinear }));
-  const set = (k) => (v) => setPr((o) => ({ ...o, [k]: v }));
+  const set = (k) => (v) => setEdits((o) => ({ ...o, [k]: v }));
   const apply = () => {
     saveWord({ math: app });
     if (ed && !ed.isDestroyed) ed.commands.setDocSettings({ mathPr: pr });
@@ -71,7 +73,7 @@ export function EquationOptions({ onClose }) {
   // Word's built-in values. Saving them needs an app setting that new documents read.
   return (
     <WordDialog title="Equation Options" size="md" onClose={onClose} result={apply}
-      left={[{ label: '&Defaults ...', onClick: () => setPr({ ...MATH_PR }) }]}>
+      left={[{ label: '&Defaults ...', onClick: () => setEdits({ ...MATH_PR }) }]}>
       <Fieldset legend="General">
         <Row label="De&fault font for math regions" htmlFor="eq-font">
           <Pick id="eq-font" value={pr.font} options={[...new Set([pr.font, ...fonts])].map((f) => [f, f])} onChange={set('font')} />

@@ -1,7 +1,7 @@
 // Shapes' drawn parts: the gallery icons of Word's own entries (its lines are the shape picker's LineIcon; the library's shapes
 // draw through the picker's ShapeIcon), the Shape Styles swatches and the Format Shape pane (probe/dialogs/format-shape-pane.json).
 // Controls a target cannot honour stay visible and disabled.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { cn } from 'cn';
 import { panelOf, run } from '../../../tooling/registry.js';
 import { ColorPick } from '../../../tooling/kit/ColorPick.jsx';
@@ -9,7 +9,8 @@ import { Check, Fieldset, Pick, Row, Spin } from '../../../tooling/kit/controls.
 import { LineIcon } from '../../../tooling/ShapePicker.jsx';
 import { labelFit } from '../../../whiteboard.js';
 import { fitOf } from '../../docx/shapes-out.mjs';
-import { DASH_MAP, dashId, HEADS, SHAPE_MAP } from './map.mjs';
+import { diagramLook, diagramOf, pickedOf } from '../../canvas/smart-art/state.mjs';
+import { DASH_MAP, dashId, effectNow, HEADS, SHAPE_EFFECTS, SHAPE_MAP } from './map.mjs';
 import { CANVAS_ONLY, chosen, lookOf, patchBox, patchItems, targetOf } from './target.js';
 
 /** Word's own gallery entry `name` (one of its Lines, or a text box tool) as an icon, with its name unless `label` is false. */
@@ -77,6 +78,10 @@ function Radios({ value, options, onChange }) {
  * text box, Text Options (the textbox package's panels). On a canvas draft it reads and writes the engine (CanvasFormatShape). */
 export function FormatShapePane({ ctx, props }) {
   const [tab, setTab] = useState(SECTIONS[props?.section] ?? 'fillLine');
+  // Opened again at a section while it shows: the pane goes there.
+  useEffect(() => {
+    if (props?.section) setTab(SECTIONS[props.section] ?? 'fillLine');
+  }, [props?.section && props]);
   if (ctx.engine) return <CanvasFormatShape ctx={ctx} tab={tab} setTab={setTab} />;
   const t = targetOf(ctx);
   if (!t) return <p className="p-3 text-xs text-muted-foreground">Select a shape, canvas or text box to format it.</p>;
@@ -181,9 +186,10 @@ const fillKind = (f) => (!f ? 'none' : f.gradient ? 'gradient' : f.picture ? 'pi
 /** The pane on a canvas draft: the selected shape, text box or WordArt from object.get, every change through the ribbon's rows
  * (canvas/rows/objects.mjs) or the engine command they use, one undo step each. */
 function CanvasFormatShape({ ctx, tab, setTab }) {
-  const o = ctx.read('object.get', {});
-  const sh = o?.shape;
-  if (!sh) return <p className="p-3 text-xs text-muted-foreground">Select a shape or text box to format it.</p>;
+  const sh = ctx.read('object.get', {})?.shape;
+  const diagram = diagramOf(ctx);
+  if (diagram) return <DiagramFormat ctx={ctx} d={diagram} tab={tab} setTab={setTab} />;
+  if (!sh) return <p className="p-3 text-xs text-muted-foreground">Select a shape, text box or diagram to format it.</p>;
   const exec = (id, args) => ctx.engine.exec(id, args);
   const fill = sh.fill;
   const line = sh.outline ?? {};
@@ -230,9 +236,15 @@ function CanvasFormatShape({ ctx, tab, setTab }) {
       )}
       {tab === 'effects' && (
         <Fieldset legend="Effects">
-          {[['shadow', 'Shadow', 'shadow'], ['glow', 'Glow', 'glow'], ['softEdges', 'Soft Edges', 'softEdge']].map(([id, label, key]) => (
-            <Check key={id} label={label} checked={!!sh.effects?.[key]} onChange={() => run('shapeFormat.shapeStyles.shapeEffects', id)} />
-          ))}
+          {Object.entries(SHAPE_EFFECTS).map(([id, s]) => {
+            const now = effectNow(id, sh.effects);
+            return (
+              <Row key={id} label={s.label}>
+                <Pick aria-label={s.label} value={now} options={[['none', s.none], ...s.options, ...(now === 'custom' ? [['custom', 'Custom']] : [])]}
+                  onChange={(v) => v !== 'custom' && run('shapeFormat.shapeStyles.shapeEffects', `${id}:${v}`)} />
+              </Row>
+            );
+          })}
         </Fieldset>
       )}
       {tab === 'layout' && (box ? (
@@ -255,6 +267,50 @@ function CanvasFormatShape({ ctx, tab, setTab }) {
             <Row label="C&olor"><ColorPick value={null} automatic={null} onChange={(c) => c && run('shapeFormat.wordArtStyles.textOutline', c)} /></Row>
           </Fieldset>
         </>
+      )}
+    </div>
+  );
+}
+
+const bare = (c) => (c ? c.slice(1, 7).toUpperCase() : null);
+const PAINT = (none, solid) => [['auto', 'Automatic'], ['none', none], ['solid', solid]];
+
+/** The pane on a diagram: the fill, line and text colour of its picked shape, or of every shape with none picked. Automatic is
+ * the layout's own look. */
+function DiagramFormat({ ctx, d, tab, setTab }) {
+  const i = pickedOf(d);
+  const looks = (i == null ? d.spec.items : [d.spec.items[i]]).map((it) => it.look ?? {});
+  const shared = (key) => (looks.every((l) => l[key] === looks[0]?.[key]) ? looks[0]?.[key] : undefined);
+  const kind = (key, none) => (looks.length && looks.every((l) => l[none]) ? 'none' : looks.some((l) => l[key]) ? 'solid' : 'auto');
+  const set = (look) => diagramLook(ctx, look);
+  const paint = (key, none, legend, noneLabel, fallback, more) => (
+    <Fieldset legend={legend}>
+      <Radios value={kind(key, none)} options={PAINT(noneLabel, `Solid ${key}`)}
+        onChange={(v) => set({ [key]: v === 'auto' ? null : v === 'none' ? 'none' : shared(key) ?? fallback })} />
+      <Row label="&Color"><ColorPick value={hash(shared(key))} automatic={null} onChange={(c) => c && set({ [key]: bare(c) })} /></Row>
+      {more}
+    </Fieldset>
+  );
+  const shown = tab === 'text' ? 'text' : 'fillLine';
+  return (
+    <div data-format-shape="" data-format-diagram="" className="flex flex-col gap-3 p-3 text-xs">
+      <div role="tablist" className="flex flex-wrap gap-1">
+        {[['fillLine', 'Fill & Line'], ['text', 'Text Options']].map(([id, label]) => (
+          <button key={id} type="button" role="tab" aria-selected={shown === id} onClick={() => setTab(id)}
+            className={cn('rounded-sm px-2 py-1 hover:bg-accent/60', shown === id && 'bg-accent font-medium')}>{label}</button>
+        ))}
+      </div>
+      {shown === 'fillLine' ? (
+        <>
+          {paint('fill', 'noFill', 'Fill', 'No fill', '156082')}
+          {paint('line', 'noLine', 'Line', 'No line', '0F4761', (
+            <Spin label="&Width" unit="pt" min={0} max={20} step={0.25} auto="Automatic" value={shared('lineWidth') ?? null} onChange={(v) => set({ lineWidth: v })} />
+          ))}
+        </>
+      ) : (
+        <Fieldset legend="Text Fill">
+          <Row label="&Color"><ColorPick value={hash(shared('textColor'))} automatic="Automatic" onChange={(c) => set({ textColor: bare(c) })} /></Row>
+        </Fieldset>
       )}
     </div>
   );

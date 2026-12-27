@@ -2,7 +2,7 @@
 //! numbers.
 
 use ew_doc::numfmt;
-use ew_fonts::{FaceRef, shape, word};
+use ew_fonts::{ShapedLine, word};
 
 /// Inter's ascender and descender in ems (its `hhea`: 0.96875 and 0.2421875): a line box is their sum and the baseline sits
 /// the ascender below the box's top.
@@ -120,41 +120,12 @@ impl Measure for Inter {
     }
 }
 
-/// A line of text shaped from pen position 0.
-pub(crate) struct Shaped {
-    pub face: FaceRef,
-    pub synth_bold: bool,
-    /// (glyph id, x, y offset from the baseline, down positive), in points.
-    pub glyphs: Vec<(u32, f32, f32)>,
-    pub width: f64,
-}
-
-// ponytail: a glyph Inter lacks draws as .notdef; font fallback per character comes with the editor's text, as in super-sheet.
-pub(crate) fn shaped(text: &str, font: Font) -> Shaped {
-    let resolved = word::resolve(font.family(), false, false);
-    let face = resolved.face.get();
-    let upem = if face.upem.is_finite() && face.upem > 0.0 {
-        face.upem
-    } else {
-        1000.0
-    };
-    let k = font.size / upem;
-    let mut pen = 0.0_f64;
-    let mut glyphs = Vec::new();
-    for g in shape(face, text, &[], |c| if c.is_control() { ' ' } else { c }) {
-        glyphs.push((
-            g.gid,
-            (pen + f64::from(g.x_offset) * k) as f32,
-            (-f64::from(g.y_offset) * k) as f32,
-        ));
-        pen += f64::from(g.x_advance) * k;
-    }
-    Shaped {
-        face: resolved.face,
-        synth_bold: resolved.synth_bold,
-        glyphs,
-        width: pen,
-    }
+/// A line of text shaped from pen position 0. A character Inter lacks is drawn in a font that has it, a bold one in the title, which
+/// Inter draws in a weight of its own.
+pub(crate) fn shaped(text: &str, font: Font) -> ShapedLine {
+    let own = word::resolve(font.family(), false, false);
+    let bold = font.weight == Weight::SemiBold;
+    ew_fonts::shape_line(text, own, font.size, bold, false)
 }
 
 /// `text` as it fits in `room` points: whole, or cut at a character with an ellipsis after it; `None` when not even the

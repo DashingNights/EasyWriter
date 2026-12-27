@@ -1,6 +1,6 @@
 use super::char_props::PropChange;
 use super::color::Rgb;
-use super::para_props::{Align, Borders};
+use super::para_props::{Align, Border, Borders};
 use super::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -278,6 +278,12 @@ pub struct RowProps {
     pub grid_after: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub w_after: Option<f32>,
+    /// The row's tracked insertion (`w:trPr`'s `w:ins`): a key of `Document::revisions`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ins: Option<u32>,
+    /// The row's tracked deletion (`w:trPr`'s `w:del`): a key of `Document::revisions`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub del: Option<u32>,
     /// Tracked formatting change (`w:trPrChange`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fmt_change: Option<Box<PropChange<RowProps>>>,
@@ -311,6 +317,12 @@ pub struct CellProps {
     pub vmerge: VMerge,
     pub shading: Option<Rgb>,
     pub borders: Option<Borders>,
+    /// The line from the top-left corner to the bottom-right corner (`w:tl2br`, Word's Diagonal Down Border).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diagonal_down: Option<Border>,
+    /// The line from the top-right corner to the bottom-left corner (`w:tr2bl`, Word's Diagonal Up Border).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diagonal_up: Option<Border>,
     /// Vertical alignment (`w:vAlign`); `None` follows the table style, else top. An explicit
     /// `Top` beats the style.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -330,9 +342,32 @@ pub struct CellProps {
     /// empty cells shrinks to its borders.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub hide_mark: bool,
+    /// The cell's tracked insertion (`w:cellIns`): a key of `Document::revisions`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ins: Option<u32>,
+    /// The cell's tracked deletion (`w:cellDel`): a key of `Document::revisions`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub del: Option<u32>,
+    /// A tracked change of the cell's vertical merge (`w:cellMerge`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub merge: Option<CellMerge>,
     /// Tracked formatting change (`w:tcPrChange`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fmt_change: Option<Box<PropChange<CellProps>>>,
+}
+
+/// A tracked change of a cell's vertical merge (`w:cellMerge`, ECMA-376 Part 1 §17.13.5.3), whose record is of kind `Format`.
+#[derive(Clone, Copy, Debug, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct CellMerge {
+    /// The change's record: a key of `Document::revisions`.
+    pub rev: u32,
+    /// The vertical merge after the change (`w:vMerge`); None when the file gives none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub v_merge: Option<VMerge>,
+    /// The vertical merge before the change (`w:vMergeOrig`); None means no merge.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub v_merge_orig: Option<VMerge>,
 }
 
 impl CellProps {

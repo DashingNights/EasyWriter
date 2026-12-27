@@ -3,7 +3,7 @@
 //! percentages 1000ths of a percent.
 
 use ew_doc::effects::{Glow, Shadow};
-use ew_doc::props::Rgb;
+use ew_doc::props::{Color, Rgb};
 use ew_doc::wordart::{GradStop, MAX_STOPS, Reflection, TextEffects, TextFill, TextOutline};
 
 use crate::units::{int, measure};
@@ -29,7 +29,7 @@ pub(crate) fn read(e: &El, theme: &[Rgb], fx: &mut TextEffects) -> bool {
                     Some(t) => (t.main_color(), 0.0),
                     None => (None, 0.0),
                 },
-                None => (Some(Rgb::BLACK), 0.0),
+                None => (Some(Color::Rgb(Rgb::BLACK)), 0.0),
             };
             fx.outline = Some(TextOutline {
                 color,
@@ -41,7 +41,7 @@ pub(crate) fn read(e: &El, theme: &[Rgb], fx: &mut TextEffects) -> bool {
             let (color, transparency) = color(e, theme).unwrap_or((Rgb::BLACK, 60.0));
             fx.shadow = Some(
                 Shadow {
-                    color,
+                    color: color.into(),
                     transparency,
                     blur: emu(e, "w14:blurRad"),
                     distance: emu(e, "w14:dist"),
@@ -52,7 +52,8 @@ pub(crate) fn read(e: &El, theme: &[Rgb], fx: &mut TextEffects) -> bool {
             );
         }
         "w14:glow" => {
-            let (color, transparency) = color(e, theme).unwrap_or((Glow::default().color, 60.0));
+            let (color, transparency) =
+                color(e, theme).map_or((Glow::default().color, 60.0), |(c, t)| (Color::Rgb(c), t));
             fx.glow = Some(
                 Glow {
                     color,
@@ -114,7 +115,7 @@ fn fill(e: &El, theme: &[Rgb]) -> Option<TextFill> {
     match f.name.as_str() {
         "w14:noFill" => Some(TextFill::None),
         "w14:solidFill" => color(f, theme).map(|(color, transparency)| TextFill::Solid {
-            color,
+            color: color.into(),
             transparency,
         }),
         _ => {
@@ -131,7 +132,7 @@ fn fill(e: &El, theme: &[Rgb]) -> Option<TextFill> {
                         .map_or(0.0, |v| v.clamp(0, 100_000) as f32 / 1000.0);
                     Some(GradStop {
                         pos,
-                        color,
+                        color: color.into(),
                         transparency,
                     })
                 })

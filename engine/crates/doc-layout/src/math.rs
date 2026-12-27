@@ -14,7 +14,7 @@ use ew_doc::math::{
     Arg, BrkBin, BrkBinSub, ColJc, FracKind, LimLoc, MAX_DEPTH, MClass, MNode, MRun, MScr, MSty,
     MathProps, ScriptKind, is_integral, math_alnum, parse_linear,
 };
-use ew_doc::props::{Rgb, TextColor};
+use ew_doc::props::{Ink, Rgb};
 use ew_doc::resolve::ResolvedChar;
 use ew_fonts::math::{C, Construction, MathTable, glyph_bounds};
 use ew_fonts::{FaceRef, FontDb};
@@ -230,8 +230,8 @@ pub fn layout_equation(
     };
     let (face, table) = ew_fonts::math::resolve_math("Cambria Math");
     let color = match rc.color {
-        TextColor::Rgb(c) => c,
-        TextColor::Auto => Rgb::BLACK,
+        Ink::Rgb(c) => c,
+        Ink::Auto => Rgb::BLACK,
     };
     let base = rc.draw_size().clamp(1.0, 1638.0);
     let mut cx = Ctx {

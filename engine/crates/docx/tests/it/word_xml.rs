@@ -2,7 +2,7 @@
 //! samples (never files produced by Word).
 
 use base64::Engine as _;
-use ew_doc::props::Align;
+use ew_doc::props::{Align, FontScript, ThemeScope};
 use ew_doc::section::NumFormat;
 use ew_doc::{Block, Document, InlineObject, Paragraph};
 use ew_docx::{DocxError, XmlKind, read_xml, sniff_xml};
@@ -163,7 +163,12 @@ fn imports_word_2003_xml() {
     let loud = p.text.find("loud").unwrap();
     let c = p.props_of_char(loud);
     assert_eq!(
-        (c.bold, c.italic, c.size, c.font.as_deref()),
+        (
+            c.bold,
+            c.italic,
+            c.size,
+            c.face(FontScript::Latin, ThemeScope::OFFICE)
+        ),
         (Some(true), Some(true), Some(14.0), Some("Courier New"))
     );
     assert!(c.underline.is_some() && c.color.is_some());

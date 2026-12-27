@@ -308,12 +308,9 @@ impl Session {
         };
         let mut c = match first {
             Some(props) => {
-                // The selection is replaced, so the new text isn't part of a link or a note number.
-                let mut out = if props.link.is_some() {
-                    props.unlinked()
-                } else {
-                    props.clone()
-                };
+                // The selection is replaced, so the new text isn't part of a link, a mention or a
+                // note number.
+                let mut out = props.unlinked();
                 if matches!(
                     out.style.as_deref(),
                     Some("FootnoteReference" | "EndnoteReference")
@@ -338,14 +335,15 @@ impl Session {
             return CharProps::default();
         };
         let props = p.props_at(f.off);
-        // As in Word, text typed at either end of a hyperlink isn't part of it; only typing
-        // inside the link extends it.
-        let inside_link = props.link.is_some()
-            && f.off > 0
-            && f.off < p.len()
-            && p.props_of_char(f.off).link == props.link;
+        // As in Word, text typed at either end of a hyperlink or a mention isn't part of it; only
+        // typing inside it extends it.
+        let marked = props.link.is_some() || props.mention.is_some();
+        let inside = f.off > 0 && f.off < p.len() && {
+            let next = p.props_of_char(f.off);
+            next.link == props.link && next.mention == props.mention
+        };
         // Text typed next to a symbol is in the text's font, not the symbol's (`w:sym`).
-        let mut out = (if props.link.is_some() && !inside_link {
+        let mut out = (if marked && !inside {
             props.unlinked()
         } else {
             props.clone()

@@ -317,4 +317,35 @@ export function shadowGallery(now) {
     ...Object.entries(SHADOW_STYLES).map(([id, s], i) => ({ id, label: `Shadow Style ${i + 1}`, group: 'Drop Shadow', active: same(s) }))];
 }
 
+/** The outer shadow presets the engine draws (shape.effects, format.textEffects) and Word's names. */
+export const SHADOW_PRESETS = [['offsetBottomRight', 'Offset: Bottom Right'], ['offsetBottom', 'Offset: Bottom'], ['offsetBottomLeft', 'Offset: Bottom Left'],
+  ['offsetRight', 'Offset: Right'], ['offsetCenter', 'Offset: Center'], ['offsetLeft', 'Offset: Left'], ['offsetTopRight', 'Offset: Top Right'],
+  ['offsetTop', 'Offset: Top'], ['offsetTopLeft', 'Offset: Top Left']];
+export const GLOW_SIZES = [5, 8, 11, 18];
+const SOFT_EDGE_SIZES = [1, 2.5, 5, 10, 25, 50];
+/** Shape Effects' sections, {key: object.get's, none, options: [[item, label]]}. An item is 'shadow:<preset>', 'glow:<pt>' or 'softEdges:<pt>'. */
+export const SHAPE_EFFECTS = {
+  shadow: { key: 'shadow', label: 'Shadow', none: 'No Shadow', options: SHADOW_PRESETS },
+  glow: { key: 'glow', label: 'Glow', none: 'No Glow', options: GLOW_SIZES.map((pt) => [pt, `Glow ${pt} pt`]) },
+  softEdges: { key: 'softEdge', label: 'Soft Edges', none: 'No Soft Edges', options: SOFT_EDGE_SIZES.map((pt) => [pt, `${pt} pt`]) },
+};
+/** The item of section `id` that effects `fx` (object.get's) hold: 'none', a size, or 'custom' for any other setting. */
+export function effectNow(id, fx) {
+  const now = fx?.[SHAPE_EFFECTS[id].key];
+  if (now == null) return 'none';
+  const pt = id === 'glow' ? now.size : now;
+  return SHAPE_EFFECTS[id].options.some(([v]) => v === pt) ? pt : 'custom';
+}
+/** Shape Effects item `item` as shape.effects takes it, a glow in the colour `accent`, or null for no such item. */
+export function shapeEffect(item, accent) {
+  const [id, v] = String(item).split(':');
+  const s = SHAPE_EFFECTS[id];
+  const pick = v === 'none' ? null : s?.options.find(([o]) => String(o) === v)?.[0];
+  if (!s || pick === undefined) return null;
+  return { [s.key]: id === 'glow' && pick ? { size: pick, color: accent, transparency: 60 } : pick };
+}
+/** Text Effects > Transform: the text warps wordArt.transform takes. */
+export const TRANSFORMS = [['none', 'No Transform'], ['textArchUp', 'Arch Up'], ['textArchDown', 'Arch Down'], ['textCircle', 'Circle'], ['textWave1', 'Wave 1'],
+  ['textSlantUp', 'Slant Up'], ['textInflate', 'Inflate'], ['textDeflate', 'Deflate']];
+
 export { DASHES, HEADS };

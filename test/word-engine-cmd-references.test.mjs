@@ -216,6 +216,16 @@ test('the rows run on the engine', { skip: !fs.existsSync(WASM) && 'no built eng
   const mark = opened.at(-1)[1].engine;
   assert.equal(mark.text, 'fox');
   assert.ok(await mark.mark({ entry: 'fox', bold: true }));
+  // The dialog follows a new selection, and an entry marked at the same one leaves what was typed.
+  let moved;
+  const followed = [];
+  ctx.engine.on = (_event, fn) => ((moved = fn), () => {});
+  mark.watch((s) => followed.push(s));
+  await moved();
+  assert.deepEqual(followed, []);
+  x('select.text', { text: 'brown' });
+  await moved();
+  assert.deepEqual(followed, ['brown']);
   x('caret.docEnd');
   assert.ok(await runRow(ctx, 'references.index.insertIndex'));
   assert.ok(J(e.exec('document.inspect', '{}')).value.blocks.some((b) => /fox/.test(b.text ?? '') && /INDEX|ListEntry|Index/.test(JSON.stringify(b))) || /fox/.test(text()));

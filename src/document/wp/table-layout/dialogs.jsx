@@ -245,6 +245,15 @@ export const DeleteCells = choice('Delete Cells',
   [['left', 'Shift ce&lls left'], ['up', 'Shift cells &up'], ['row', 'Delete enti&re row'], ['column', 'Delete entire &column']], 'left');
 
 /** Split Cells: columns and rows, and Merge cells before split with several cells selected → {cols, rows, merge}. */
+/** The question before Merge Cells and Split Cells while changes are tracked → true to go on. */
+export function UntrackedChange({ title, onClose }) {
+  return (
+    <WordDialog title={title} size="sm" onClose={onClose} result={() => true}>
+      <p>This change won't be marked as a tracked change. Do you want to continue?</p>
+    </WordDialog>
+  );
+}
+
 export function SplitCells({ several = false, onClose }) {
   const [v, setV] = useState({ cols: 2, rows: 1, merge: several });
   return (

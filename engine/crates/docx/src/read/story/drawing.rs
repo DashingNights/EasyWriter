@@ -3,14 +3,18 @@ use super::{
     FloatAlign, Glow, Graphic, GraphicItem, GraphicKind, INK_REL, INK_URI, InlineObject,
     MAX_STORY_DEPTH, Node, PartKind, Picture, Reader, Rels, Rgb, Shadow, ShapeEffects, ShapeKind,
     StoryCtx, TextWarp, Wrap, WrapText, cap_alt, children_of_choice, int, measure, on_off_attr,
-    own_fill, preset_kind, rt, shape_paint, u32_of,
+    own_fill, percent, preset_kind, rt, shape_paint, u32_of,
 };
 
 use ew_doc::connector::ShapeExtra;
-use ew_doc::fill::{Fill, PictureFill};
+use ew_doc::fill::{Fill, Fit, PictureFill};
 use ew_doc::freeform::Freeform;
+use ew_doc::props::Color;
 use ew_doc::shape::{Geometry, InkMark, LegacyExtra, Shape};
 
+use crate::drawingml::overridden_colors;
+use crate::read::chart::chart_items;
+use crate::read::drawing_color::{SchemeRead, color_alpha};
 use crate::read::shape_style::ThemeFills;
 
 impl Reader<'_> {
@@ -45,6 +49,7 @@ impl Reader<'_> {
             Float::default()
         };
         float.alt = meta;
+        float.hyperlink = docpr_link(c.child("wp:docPr"), rels);
         float.hidden = c
             .child("wp:docPr")
             .is_some_and(|p| on_off_attr(p, "hidden"));
@@ -88,6 +93,8 @@ impl Reader<'_> {
             let items = vec![GraphicItem::Image {
                 rect: [0.0, 0.0, w, h],
                 media: String::new(),
+                crop: [0.0; 4],
+                recolor: None,
             }];
             let graphic = Arc::new(Graphic {
                 kind: GraphicKind::Ink,
@@ -203,6 +210,8 @@ impl Reader<'_> {
                 graphic.items = vec![GraphicItem::Image {
                     rect: [0.0, 0.0, *w, *h],
                     media: media.into(),
+                    crop: [0.0; 4],
+                    recolor: None,
                 }];
             }
             if let Some(fallback) = fallback {
@@ -263,6 +272,8 @@ impl Reader<'_> {
         let items = vec![GraphicItem::Image {
             rect: [0.0, 0.0, w, h],
             media: media.into(),
+            crop: [0.0; 4],
+            recolor: None,
         }];
         let graphic = Arc::new(Graphic {
             kind: GraphicKind::Chart,
@@ -395,33 +406,22 @@ impl Reader<'_> {
             self.graphic_items(kind, &key.1, w, h)
         };
         self.graphic_budget = self.graphic_budget.saturating_sub(graphic_work(&items));
-        // A chart or SmartArt that is exactly what EasyWriter writes for its model can be edited
-        // (and is written from the model); any other stays as it was read.
-        let chart = match kind {
-            GraphicKind::Chart if !items.is_empty() => self
-                .graphic_part(&key.1)
-                .and_then(|space| crate::chart_spec::spec_of(&space))
-                .map(Arc::new),
-            _ => None,
-        };
+        // A SmartArt that is exactly what EasyWriter writes for its model can be edited (and is
+        // written from the model); any other graphic, every chart included, stays as it was read.
         let smart_art = match kind {
             GraphicKind::Diagram if !items.is_empty() => {
                 self.smart_art_spec(gd, rels).map(Arc::new)
             }
             _ => None,
         };
-        let source = if chart.is_some() || smart_art.is_some() {
-            None
-        } else {
-            source
-        };
+        let source = if smart_art.is_some() { None } else { source };
         let g = Arc::new(Graphic {
             kind,
             items,
             w,
             h,
             source,
-            chart,
+            chart: None,
             smart_art,
         });
         self.graphics.insert(key, g.clone());
@@ -431,12 +431,18 @@ impl Reader<'_> {
     /// The items of the chart part or diagram drawing part at `path`.
     fn graphic_items(&mut self, kind: GraphicKind, path: &str, w: f32, h: f32) -> Vec<GraphicItem> {
         match kind {
-            GraphicKind::Chart => match self.graphic_part(path) {
-                Some(space) => {
-                    crate::read::chart::chart_items(&space, &self.doc.settings.theme_colors, w, h)
-                }
-                None => Vec::new(),
-            },
+            GraphicKind::Chart => {
+                let Some(space) = self.graphic_part(path) else {
+                    return Vec::new();
+                };
+                let rels = self.pkg.rels(path);
+                let own = rels
+                    .by_type(rt::THEME_OVERRIDE)
+                    .and_then(|r| self.graphic_part(&r.target));
+                let theme = &self.doc.settings.theme_colors;
+                let own = own.map(|root| overridden_colors(&root, theme));
+                chart_items(&space, own.as_ref().unwrap_or(theme), w, h)
+            }
             GraphicKind::Diagram => self.diagram_drawing(path, w, h),
             GraphicKind::Ink => Vec::new(),
         }
@@ -479,7 +485,8 @@ impl Reader<'_> {
             (None, None) if float.link.is_some() => String::new(),
             (None, None) => return None,
         };
-        p.adjust = super::picture_look::adjust(blip, &self.doc.settings.theme_colors);
+        p.adjust =
+            super::picture_look::adjust(blip, SchemeRead::Value(&self.doc.settings.theme_colors));
         if p.adjust.in_pixels() {
             p.layer = super::picture_look::layer_rid(blip)
                 .and_then(|id| self.media_for(rels, id))
@@ -500,7 +507,7 @@ impl Reader<'_> {
         let mut crop = [0.0f32; 4];
         if let Some(sr) = pic.find("a:srcRect") {
             for (i, n) in ["l", "t", "r", "b"].iter().enumerate() {
-                if let Some(v) = sr.attr(n).and_then(int)
+                if let Some(v) = sr.attr(n).and_then(percent)
                     && let Some(slot) = crop.get_mut(i)
                 {
                     // EasyWriter: a negative crop (blank space beside the picture) is kept, down to -1000 %.
@@ -525,7 +532,11 @@ impl Reader<'_> {
         // EasyWriter engine-gaps-pictures: its outline and effects.
         if let Some(sp) = pic.find("pic:spPr") {
             float.outline = super::picture_look::outline(sp, &self.doc.settings.theme_colors);
-            float.fx = super::picture_look::effects(sp);
+            float.fx = super::picture_look::effects(
+                sp,
+                SchemeRead::Value(&self.doc.settings.theme_colors),
+            );
+            float.kept_look = super::picture_look::kept_look(sp, Some(blip), None, &float.fx);
         }
         Some(
             Picture {
@@ -561,7 +572,7 @@ impl Reader<'_> {
         let outer = self.group_fill.take();
         self.group_fill = own_fill(
             g.child("wpg:grpSpPr"),
-            &self.doc.settings.theme_colors,
+            SchemeRead::Value(&self.doc.settings.theme_colors),
             None,
         )
         .flatten();
@@ -609,7 +620,12 @@ impl Reader<'_> {
         };
         let ln = c.child("wpc:whole").and_then(|e| e.child("a:ln"));
         let style = ew_doc::para::CanvasStyle {
-            fill: own_fill(c.child("wpc:bg"), &self.doc.settings.theme_colors, None).flatten(),
+            fill: own_fill(
+                c.child("wpc:bg"),
+                SchemeRead::Value(&self.doc.settings.theme_colors),
+                None,
+            )
+            .flatten(),
             stroke: solid(ln),
             stroke_width: ln
                 .and_then(|l| l.attr("w"))
@@ -703,7 +719,7 @@ impl Reader<'_> {
                 // One without a fill of its own passes its group's on.
                 let own = own_fill(
                     sppr,
-                    &self.doc.settings.theme_colors,
+                    SchemeRead::Value(&self.doc.settings.theme_colors),
                     self.group_fill.as_ref(),
                 )
                 .unwrap_or_else(|| self.group_fill.clone());
@@ -735,6 +751,8 @@ impl Reader<'_> {
                 let items = vec![GraphicItem::Image {
                     rect: [0.0, 0.0, w, h],
                     media: preview.unwrap_or_default(),
+                    crop: [0.0; 4],
+                    recolor: None,
                 }];
                 let graphic = Arc::new(Graphic {
                     kind: GraphicKind::Ink,
@@ -822,11 +840,15 @@ impl Reader<'_> {
             .filter(|_| !geometry.kind().is_open())
             .and_then(|b| self.picture_fill(b, rels));
         let fallback = Fallback {
-            colors: &self.doc.settings.theme_colors,
+            scheme: SchemeRead::Value(&self.doc.settings.theme_colors),
             fills: &self.theme_fills,
             group: self.group_fill.as_ref(),
         };
         let shape = read_look(sppr, wsp.child("wps:style"), &fallback, geometry, picture);
+        float.kept_look = sppr.and_then(|s| {
+            let fill_blip = s.child("a:blipFill").and_then(|b| b.child("a:blip"));
+            super::picture_look::kept_look(s, fill_blip, wsp.child("wps:style"), &shape.effects)
+        });
         let story = match txbx {
             Some(t) if sc.story_depth < MAX_STORY_DEPTH => Some(self.read_textbox(sc, t, rels)),
             _ => None,
@@ -1014,6 +1036,19 @@ fn nv_alt(p: Option<&El>) -> (String, AltText) {
     )
 }
 
+/// The link of a `wp:docPr`'s `a:hlinkClick`: the target of its relationship, trimmed, for a
+/// place in the document (`#Intro`) or an external address. `None` when it has none, or when it
+/// names a part.
+fn docpr_link(p: Option<&El>, rels: &Rels) -> Option<String> {
+    let id = p?
+        .child("a:hlinkClick")?
+        .attr("r:id")
+        .filter(|s| !s.is_empty())?;
+    let rel = rels.by_id(id)?;
+    let target = rel.target.trim();
+    ((rel.external || rel.is_place()) && !target.is_empty()).then(|| target.to_string())
+}
+
 fn anchor_float(c: &El) -> Float {
     // `relativeHeight`: the stacking order Word draws floating objects in (higher on top), which
     // need not be their order in the file.
@@ -1183,8 +1218,6 @@ fn graphic_work(items: &[GraphicItem]) -> usize {
         .sum()
 }
 
-/// A shape's `a:effectLst` (ECMA-376 Part 1 §20.1.8.26): its outer shadow, glow and soft edges.
-/// Other effects are dropped.
 /// A preset text warp (`a:prstTxWarp`, ECMA-376 §20.1.9.19) and its adjust values
 /// (`a:avLst/a:gd` with `fmla="val N"`). Unknown presets are dropped.
 fn text_warp(e: &El) -> Option<TextWarp> {
@@ -1209,34 +1242,58 @@ fn text_warp(e: &El) -> Option<TextWarp> {
 }
 
 /// Picture `p` as `a:blipFill` `b` lays it on a shape: tiled (`a:tile`, a texture) or stretched, its transparency
-/// (`a:alphaModFix`) and whether it turns with the shape.
+/// (`a:alphaModFix`), whether it turns with the shape, and its mode and tile scale ([`blip_mode`]).
 pub(crate) fn blip_look(b: &El, mut p: PictureFill) -> Option<Fill> {
     let amt = b
         .child("a:blip")
         .and_then(|blip| blip.child("a:alphaModFix"))
         .and_then(|a| a.attr("amt"))
-        .and_then(|v| v.trim().parse::<f32>().ok())
-        .unwrap_or(100_000.0);
+        .and_then(percent)
+        .map_or(100_000.0, |v| v as f32);
     p.tile = b.child("a:tile").is_some();
     p.transparency = (100.0 - amt / 1000.0).clamp(0.0, 100.0);
     p.rot_with_shape = b
         .attr("rotWithShape")
         .is_none_or(|v| v == "1" || v == "true");
+    blip_mode(b, &mut p);
     Fill::Picture(Arc::new(p)).sanitized()
 }
 
-/// What a shape's own properties fall back on for the paint they leave out: the theme's colours and fill styles, and the
-/// fill of the group it is in (`a:grpFill`).
+/// Sets `p`'s mode and tile scale from `a:blipFill` `b` (ECMA-376 Part 1, insets and scales in thousandths of a
+/// percent): a crop when it stretches the part of the picture its `a:srcRect` keeps, with each of `l`, `t`, `r` and `b`
+/// (0 where absent) 0 or more and not all 0; stretched otherwise, a non-empty `a:fillRect` included. The scale is
+/// `a:tile`'s `sx` over 100,000, and 1 with no tile or no `sx`.
+pub fn blip_mode(b: &El, p: &mut PictureFill) {
+    let thousandths = |el: &El, key: &str| el.attr(key).and_then(percent).map(|v| v as f32);
+    let crop = b
+        .child("a:stretch")
+        .and(b.child("a:srcRect"))
+        .map(|src| ["l", "t", "r", "b"].map(|k| thousandths(src, k).unwrap_or(0.0) / 1000.0));
+    p.fit = match crop {
+        Some(rect) if rect.iter().all(|v| *v >= 0.0) && rect.iter().any(|v| *v != 0.0) => {
+            Fit::Crop { rect }
+        }
+        _ => Fit::Stretch,
+    };
+    p.scale = b
+        .child("a:tile")
+        .and_then(|t| thousandths(t, "sx"))
+        .map_or(1.0, |sx| sx / 100_000.0);
+}
+
+/// How a shape's theme colours are taken, and what its own properties fall back on for the paint they leave out: the theme's
+/// fill styles, and the fill of the group it is in (`a:grpFill`).
 pub struct Fallback<'a> {
-    pub colors: &'a [Rgb],
+    pub scheme: SchemeRead<'a>,
     pub fills: &'a ThemeFills,
     pub group: Option<&'a Fill>,
 }
 
 /// The look of a shape with properties `sppr` (`wps:spPr`) and style `style` (`wps:style`) in `geometry`: its fill
 /// (`picture`, the reader's picture of its `a:blipFill`, before any other; none on an open outline), its line with the
-/// line's opacity, dash, cap, join, mitre limit and ends, and its effects. The paints are the old fields' through
-/// `Shape::from_legacy`, which takes a line's opacity and ink's pen from a freeform; the geometry replaces the freeform.
+/// line's opacity, dash, cap, join, mitre limit and ends, and its effects (its own, else the theme's effect style its
+/// `a:effectRef` names). The paints are the old fields' through `Shape::from_legacy`, which takes a line's opacity and
+/// ink's pen from a freeform; the geometry replaces the freeform.
 pub fn read_look(
     sppr: Option<&El>,
     style: Option<&El>,
@@ -1245,7 +1302,7 @@ pub fn read_look(
     picture: Option<Fill>,
 ) -> Shape {
     // Explicit paint, else the theme's through the style references (#611).
-    let paint = shape_paint(sppr, style, fallback.colors, fallback.fills, fallback.group);
+    let paint = shape_paint(sppr, style, fallback.scheme, fallback.fills, fallback.group);
     let fill = if geometry.kind().is_open() {
         None
     } else {
@@ -1278,10 +1335,15 @@ pub fn read_look(
         order: ink.and_then(|i| i.order),
         ..Freeform::default()
     };
-    let effects = sppr
-        .and_then(|s| s.child("a:effectLst"))
-        .map(effect_list)
-        .unwrap_or_default();
+    let own = sppr.and_then(|s| {
+        s.els()
+            .find(|c| matches!(c.name.as_str(), "a:effectLst" | "a:effectDag"))
+    });
+    let effects = match own {
+        Some(l) if l.name == "a:effectLst" => effect_list(l, fallback.scheme),
+        Some(_) => ShapeEffects::default(),
+        None => style_effects(style, fallback.fills, fallback.scheme),
+    };
     let (mut shape, _) = Shape::from_legacy(
         ShapeKind::Freeform,
         fill.as_ref(),
@@ -1296,10 +1358,17 @@ pub fn read_look(
     shape.sanitized()
 }
 
-pub fn effect_list(l: &El) -> ShapeEffects {
+/// A shape's `a:effectLst` (ECMA-376 Part 1 §20.1.8.26): its outer shadow, glow, soft edges, inner shadow and reflection.
+/// Other effects are dropped.
+pub fn effect_list(l: &El, scheme: SchemeRead) -> ShapeEffects {
+    effects_in(l, scheme, None)
+}
+
+/// [`effect_list`], `ph` the colour and transparency that `phClr` stands for in a theme's effect style.
+fn effects_in(l: &El, scheme: SchemeRead, ph: Option<(Color, f32)>) -> ShapeEffects {
     let pt = |e: &El, n: &str| e.attr(n).and_then(|v| measure(v, 12_700.0)).unwrap_or(0.0);
     let shadow_of = |e: &El| {
-        let (color, transparency) = effect_color(e);
+        let (color, transparency) = effect_color(e, scheme, ph);
         // `dir`: 60000ths of a degree, clockwise.
         let angle = e
             .attr("dir")
@@ -1311,7 +1380,7 @@ pub fn effect_list(l: &El) -> ShapeEffects {
             .attr("rotWithShape")
             .is_none_or(|v| !matches!(v, "0" | "false" | "off"));
         Shadow {
-            color: color.unwrap_or(Rgb::BLACK),
+            color: color.unwrap_or(Rgb::BLACK.into()),
             transparency,
             blur: pt(e, "blurRad"),
             distance: pt(e, "dist"),
@@ -1321,7 +1390,7 @@ pub fn effect_list(l: &El) -> ShapeEffects {
     };
     let shadow = l.child("a:outerShdw").map(shadow_of);
     let glow = l.child("a:glow").map(|e| {
-        let (color, transparency) = effect_color(e);
+        let (color, transparency) = effect_color(e, scheme, ph);
         Glow {
             color: color.unwrap_or(Glow::default().color),
             size: pt(e, "rad"),
@@ -1334,7 +1403,7 @@ pub fn effect_list(l: &El) -> ShapeEffects {
     let reflection = l.child("a:reflection").map(|e| {
         let pct = |n: &str, d: f32| {
             e.attr(n)
-                .and_then(int)
+                .and_then(percent)
                 .map_or(d, |v| v.clamp(0, 100_000) as f32 / 1000.0)
         };
         ew_doc::effects::Reflection {
@@ -1355,9 +1424,33 @@ pub fn effect_list(l: &El) -> ShapeEffects {
     .sanitized()
 }
 
-/// The colour inside an effect (`a:srgbClr`, `a:prstClr`, `a:sysClr`; theme colours aren't
-/// resolved here) and its transparency, percent (from `a:alpha`, opaque when absent).
-fn effect_color(e: &El) -> (Option<Rgb>, f32) {
+/// The effects a shape's style `style` (`wps:style`) gives it from the theme's effect styles `styles`: the `a:effectLst` of
+/// the effect style its `a:effectRef` names; none for index 0, a style the theme lacks, or an effect style with no
+/// `a:effectLst`.
+pub(crate) fn style_effects(
+    style: Option<&El>,
+    styles: &ThemeFills,
+    scheme: SchemeRead,
+) -> ShapeEffects {
+    style
+        .and_then(|s| s.child("a:effectRef"))
+        .and_then(|r| {
+            let list = styles
+                .effect_style(r.attr("idx").and_then(int)?)?
+                .child("a:effectLst")?;
+            Some(effects_in(list, scheme, color_alpha(r, scheme, None)))
+        })
+        .unwrap_or_default()
+}
+
+/// The colour inside an effect and its transparency, percent (from `a:alpha`, opaque when absent). A theme colour taken as a
+/// value gives none.
+fn effect_color(e: &El, scheme: SchemeRead, ph: Option<(Color, f32)>) -> (Option<Color>, f32) {
+    if matches!(scheme, SchemeRead::Named(_))
+        && let Some((color, transparency)) = color_alpha(e, scheme, ph)
+    {
+        return (Some(color), transparency);
+    }
     let Some(c) = e.els().find(|c| {
         matches!(
             c.name.as_str(),
@@ -1381,10 +1474,10 @@ fn effect_color(e: &El) -> (Option<Rgb>, f32) {
     let opacity = c
         .child("a:alpha")
         .and_then(|a| a.attr("val"))
-        .and_then(int)
+        .and_then(percent)
         .map(|v| v.clamp(0, 100_000) as f32 / 1000.0)
         .unwrap_or(100.0);
-    (rgb, 100.0 - opacity)
+    (rgb.map(Color::Rgb), 100.0 - opacity)
 }
 
 /// A DrawingML `a:xfrm` (ECMA-376 §20.1.7.5/6) in points: offset, extent and, for a group, its

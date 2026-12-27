@@ -266,6 +266,7 @@ export function buildSpec(planDir = PLAN_DIR) {
     const needs = more.extra ? undefined : needsOf(id);
     if (needs) o.needs = needs;
     if (['combo', 'spinner', 'edit'].includes(type) && c?.rect) o.width = Math.round((c.rect[2] / SCALE / REM) * 2) / 2;
+    else if (D.WIDTHS[id]) o.width = D.WIDTHS[id];
     if (type === 'spinner') o.unit = D.UNITS[id] ?? 'len';
     if (more.extra) o.extra = true;
     CONTROLS[id] = o;
@@ -446,6 +447,7 @@ export function buildSpec(planDir = PLAN_DIR) {
       if (!D.LAYOUTS[gid]) group.layout.push(o.gallery ? { gallery: o.id } : o.size === 'large' ? { large: o.id } : { rows: [[o.id]] });
     }
     if (D.LAYOUTS[gid]) group.layout = D.LAYOUTS[gid];
+    if (D.SPLIT_GROUPS[gid]) tabs[tab].groups.splice(tabs[tab].groups.indexOf(group), 1, ...D.SPLIT_GROUPS[gid]);
   }
 
   // ---- EasyWriter's own groups

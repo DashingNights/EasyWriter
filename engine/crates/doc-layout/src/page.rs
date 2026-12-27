@@ -1,9 +1,11 @@
 use super::boxes::{BoxInput, layout_box};
 use super::ctx::{Ctx, with_pin};
 use super::floats::{EarlyFloats, WrapArea};
+use super::headers::even_shift;
 use super::notes::{NOTE_SEP, NOTE_SEP_W, NoteBox, NoteSeps, v_span};
 use super::placed::Placed;
 use super::{Block, Border, FloatAlign, Page, ParaLayout, Rect, SectionProps, StoryRef};
+use ew_doc::MultiplePages;
 
 #[derive(Clone)]
 pub(crate) struct PageBuilder<'a> {
@@ -43,13 +45,7 @@ pub(crate) struct PageBuilder<'a> {
     pub(crate) excl: Vec<WrapArea>,
     /// EasyWriter engine-fidelity-4: the last framed paragraph placed (`flow::place_frame`): its block, frame, page, box and
     /// the index of its wrap area in `excl`, so that the next paragraph with the same frame joins it in one frame.
-    pub(crate) frame: Option<(
-        usize,
-        ew_doc::props::TextFrame,
-        usize,
-        Rect,
-        Option<usize>,
-    )>,
+    pub(crate) frame: Option<(usize, ew_doc::props::TextFrame, usize, Rect, Option<usize>)>,
     /// Wrap areas of the floating tables on this page, which others may not overlap.
     pub(crate) float_tables: Vec<Rect>,
     /// Line numbering counter.
@@ -116,7 +112,7 @@ pub(crate) fn page_border_rules(s: &SectionProps, first: bool) -> Vec<Placed> {
         let sp =
             |e: &Option<Border>| e.map_or(24.0, |x| x.space + crate::boxes::line_room(&x) / 2.0);
         let (x0, x1, y0, y1) = if place.from_text {
-            // Odd pages' margins: mirror_even_pages moves these with the text on even pages.
+            // Odd pages' margins: move_even_pages moves these with the text on even pages.
             let (left, right) = (s.margin_left + s.gutter, s.page_w - s.margin_right);
             let (top, bottom) = (
                 s.margin_top.abs().min(s.header),
@@ -593,7 +589,7 @@ pub(crate) fn body_top_for(ctx: &mut Ctx, sect: &SectionProps, header: Option<u3
         sect,
         origin: (sect.margin_left + sect.gutter, sect.header),
         number: 1,
-        mirror: ctx.mirror,
+        multiple_pages: ctx.multiple_pages,
     };
     let track = std::mem::replace(&mut ctx.track_totals, false);
     // EasyWriter engine-fidelity-5: no document grid, as `headers_footers` draws it. The section's tops are measured before its
@@ -698,8 +694,8 @@ pub(crate) struct PageFrame<'a> {
     /// The page's number: inside and outside are left and right on odd pages, the other way
     /// round on even ones.
     pub(crate) number: u32,
-    /// Whether an even page is mirrored ([`mirror_even_pages`]).
-    pub(crate) mirror: bool,
+    /// The Multiple pages in force, which moves even pages ([`move_even_pages`]).
+    pub(crate) multiple_pages: MultiplePages,
 }
 
 impl PageFrame<'_> {
@@ -708,14 +704,14 @@ impl PageFrame<'_> {
     }
 
     /// The widths of the page's left and right margins (the gutter is on the inside), and how
-    /// far [`mirror_even_pages`] moves what is laid out on it.
+    /// far [`move_even_pages`] moves what is laid out on it across.
     pub(crate) fn sides(&self) -> (f32, f32, f32) {
         let (inside, outside) = (
             self.sect.margin_left + self.sect.gutter,
             self.sect.margin_right,
         );
-        let shift = outside - inside;
-        if self.mirror && self.even() && shift.is_finite() {
+        let (shift, _) = even_shift(self.multiple_pages, self.sect);
+        if self.even() && shift != 0.0 && shift.is_finite() {
             (outside, inside, shift)
         } else {
             (inside, outside, 0.0)
@@ -732,12 +728,12 @@ impl PageFrame<'_> {
     }
 }
 
-/// The page `pb` is filling, for placing floating objects on it (`mirror`: [`Ctx::mirror`]).
-pub(crate) fn page_frame<'a>(pb: &PageBuilder<'a>, mirror: bool) -> PageFrame<'a> {
+/// The page `pb` is filling, for placing floating objects on it (`multiple_pages`: [`Ctx::multiple_pages`]).
+pub(crate) fn page_frame<'a>(pb: &PageBuilder<'a>, multiple_pages: MultiplePages) -> PageFrame<'a> {
     PageFrame {
         sect: pb.sect,
         origin: (0.0, 0.0),
         number: pb.number,
-        mirror,
+        multiple_pages,
     }
 }

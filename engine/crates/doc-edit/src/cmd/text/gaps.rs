@@ -2,10 +2,10 @@
 //! gaps.md tabs and autocorrect): the paragraphs' texts, and a list of edits applied as one undo step. The AutoFormat rules stay
 //! the app's own (src/document/wp/autocorrect/rules.mjs autoFormatPlan), so both editors format alike.
 
-use serde_json::{Value, json};
 use ew_doc::para::{InlineObject, PTabAlign, PTabBase};
 use ew_doc::props::{TabLeader, VertAlign};
 use ew_doc::{Path, Pos, StoryRef};
+use serde_json::{Value, json};
 
 use crate::cmd::sel_result;
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
@@ -212,9 +212,9 @@ fn apply_edits(s: &mut Session, v: &Value) -> CmdResult {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
     use ew_doc::StoryRef;
     use ew_doc::para::InlineObject;
+    use serde_json::json;
 
     use crate::Session;
 

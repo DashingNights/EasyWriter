@@ -8,12 +8,12 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use crate::Canvas;
-use image::ImageDecoder;
 use ew_fonts::FontFace;
 use ew_fonts::color::{
     BitmapBytes, ColorGlyph, ColorOp, ColorPaint, CompositeMode, Extend, GlyphColor, Stop,
 };
 use ew_geom::picture;
+use image::ImageDecoder;
 use vello_cpu::kurbo::{self, Affine, Point, Rect, Shape};
 use vello_cpu::{Pixmap, peniko};
 

@@ -16,10 +16,11 @@ impl Writer<'_> {
         let inline = std::mem::take(&mut self.inline_controls);
         // A drop cap is a separate framed paragraph holding the first character.
         if let Some(lines) = p.props.drop_cap.filter(|l| *l > 0)
-            && let Some(first) =
-                p.text.chars().next().filter(|c| {
-                    !matches!(*c, ew_doc::para::OBJ | '\t' | '\n' | '\u{c}' | '\u{e}')
-                })
+            && let Some(first) = p
+                .text
+                .chars()
+                .next()
+                .filter(|c| !matches!(*c, ew_doc::para::OBJ | '\t' | '\n' | '\u{c}' | '\u{e}'))
             && p.text.len() > first.len_utf8()
         {
             let mut head = p.clone();
@@ -34,7 +35,7 @@ impl Writer<'_> {
                     .filter(|f| !f.trim().is_empty())
                 {
                     for r in &mut head.runs {
-                        r.props.font = Some(f.clone());
+                        r.props.font = Some(f.clone().into());
                     }
                 }
                 head.section = None;
@@ -66,7 +67,7 @@ impl Writer<'_> {
                 );
             }
         }
-        rpr_inner(w, mark);
+        rpr_inner(w, mark, self.doc.settings.theme_scope());
         if let Some(ch) = mark.fmt_change.as_deref() {
             self.rpr_change(w, ch);
         }
@@ -378,11 +379,12 @@ impl Writer<'_> {
 
     /// A run's `w:rPr`, with its tracked formatting change last (§17.13.5.31).
     pub(super) fn rpr(&mut self, w: &mut W, c: &CharProps) {
+        let scope = self.doc.settings.theme_scope();
         let Some(ch) = c.fmt_change.as_deref() else {
-            return rpr(w, c);
+            return rpr(w, c, scope);
         };
         w.open("w:rPr", &[]);
-        rpr_inner(w, c);
+        rpr_inner(w, c, scope);
         self.rpr_change(w, ch);
         w.close("w:rPr");
     }
@@ -391,7 +393,7 @@ impl Writer<'_> {
         let a = self.change_attrs(ch.rev);
         open_change(w, "w:rPrChange", &a);
         w.open("w:rPr", &[]);
-        rpr_inner(w, &ch.old);
+        rpr_inner(w, &ch.old, self.doc.settings.theme_scope());
         w.close("w:rPr");
         w.close("w:rPrChange");
     }

@@ -20,7 +20,8 @@ mod picture;
 mod run;
 
 pub use float::{
-    AltText, Anchor, CropShape, Float, FloatAlign, MAX_ALT_TEXT, ObjectBox, Wrap, WrapText, cap_alt,
+    AltText, Anchor, CropShape, Float, FloatAlign, KeptLook, MAX_ALT_TEXT, MAX_KEPT_LOOK,
+    ObjectBox, Wrap, WrapText, cap_alt,
 };
 pub use inline_kinds::{
     NoteKind, PTabAlign, PTabBase, RubyAlign, ShapeKind, ruby_offset, ruby_raise,
@@ -154,7 +155,7 @@ impl Paragraph {
     /// (Symbol, Wingdings…) become their standard Unicode equivalents
     /// ([`crate::symbol_fonts`]). For copying as text and plain-text export; the stored text is
     /// unchanged.
-    pub fn shown_text(&self) -> String {
+    pub fn shown_text(&self, scope: crate::props::ThemeScope) -> String {
         let mut out = String::with_capacity(self.text.len());
         let mut k = 0;
         let mut runs = self.run_ranges().peekable();
@@ -172,7 +173,7 @@ impl Paragraph {
             let font = runs
                 .peek()
                 .filter(|(r, _)| r.contains(&i))
-                .and_then(|(_, p)| p.shown_font());
+                .and_then(|(_, p)| p.shown_font(scope));
             out.push(
                 font.and_then(|f| crate::symbol_fonts::symbol_char(f, c))
                     .unwrap_or(c),

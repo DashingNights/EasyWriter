@@ -4,12 +4,12 @@
 //! points, like the layout's; the app turns the pen and eraser on as canvas modes and sends each
 //! finished stroke or click here, so every stroke is one undo step.
 
-use serde_json::Value;
 use ew_doc::props::{HeightRule, VMerge};
 use ew_doc::table::{MAX_COLS, MAX_ROWS};
 use ew_doc::{Block, Cell, Document, Path, Pos, StoryRef, Table, para_block};
 use ew_doc_layout::{DocLayout, Placed};
 use ew_geom::Rect;
+use serde_json::Value;
 
 use super::sel_result;
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
@@ -978,9 +978,21 @@ fn eraser(s: &mut Session, v: &Value) -> CmdResult {
         return Err(CmdError::Failed("the cells aren't there any more".into()));
     };
     let (la, lb) = (logical(t, r, c), logical(t, r2, c2));
+    let (moved_rows, moved_grid) = (
+        la.top.min(lb.top)..=la.bot.max(lb.bot),
+        la.g0.min(lb.g0)..la.g1.max(lb.g1),
+    );
+    let both = |t: &Table| {
+        super::table::refuse_marked(
+            t,
+            |r, c| moved_rows.contains(&r) && moved_grid.contains(&t.grid_col(r, c)),
+            "merge",
+        )
+    };
     if e.across {
         // Both sides merged down the same rows (or plain single cells): they become one cell.
         if let Some(rows) = aligned_rows(t, &la, &lb) {
+            both(t)?;
             let ci0 = t.cell_at_grid(rows.0, la.g0).unwrap_or(0);
             for row in rows.0..=rows.1 {
                 if let Some(ci) = t.cell_at_grid(row, la.g0) {
@@ -1004,6 +1016,7 @@ fn eraser(s: &mut Session, v: &Value) -> CmdResult {
     if vb == VMerge::Continue {
         return Err(CmdError::Failed("those cells are already merged".into()));
     }
+    both(t)?;
     let (top, _) = vgroup(t, r, c);
     if let Some(a) = t.rows.get_mut(r).and_then(|row| row.cells.get_mut(c))
         && a.props.vmerge == VMerge::None
@@ -1013,8 +1026,7 @@ fn eraser(s: &mut Session, v: &Value) -> CmdResult {
     let mut moved = Vec::new();
     if let Some(b) = t.rows.get_mut(r2).and_then(|row| row.cells.get_mut(c2)) {
         b.props.vmerge = VMerge::Continue;
-        let blocks =
-            std::mem::replace(&mut b.blocks, vec![para_block(ew_doc::Paragraph::new())]);
+        let blocks = std::mem::replace(&mut b.blocks, vec![para_block(ew_doc::Paragraph::new())]);
         moved.extend(
             blocks
                 .into_iter()
@@ -1598,5 +1610,58 @@ mod tests {
         // The first row has three cells, the second still two (its first now spans two grid columns): table-tools.js :160.
         let t = first_table(&s);
         assert_eq!((t.rows[0].cells.len(), t.rows[1].cells.len()), (3, 2));
+    }
+
+    /// The eraser refuses to merge a cell, or a cell of a row, that is a tracked change, so resolving it keeps the text.
+    #[test]
+    fn the_eraser_refuses_to_merge_a_tracked_row_or_cell() {
+        let texts = |s: &Session| -> Vec<Vec<String>> {
+            first_table(s)
+                .rows
+                .iter()
+                .map(|r| r.cells.iter().map(crate::cmd::table::cell_text).collect())
+                .collect()
+        };
+        let tracked = || {
+            let mut s = Session::new(ew_doc::Document::new());
+            s.run("insert.table", &json!({"rows": 2, "cols": 2}))
+                .unwrap();
+            for (i, t) in ["A1", "B1", "A2", "B2"].iter().enumerate() {
+                if i > 0 {
+                    s.run("text.tab", &json!({})).unwrap();
+                }
+                s.run("text.insert", &json!({"text": t})).unwrap();
+            }
+            s.sel = Selection::caret(Pos {
+                story: StoryRef::Body,
+                path: Path(vec![0, 0, 0, 0]),
+                off: 0,
+            });
+            s.run("review.trackChanges", &json!({"value": true}))
+                .unwrap();
+            s
+        };
+        let refused = |s: &mut Session, x: f32, y: f32| {
+            let before = s.doc.clone();
+            assert!(
+                s.run("table.eraser", &json!({"page": 0, "x": x, "y": y}))
+                    .is_err(),
+                "the eraser is refused"
+            );
+            assert_eq!(s.doc, before, "the eraser changed nothing");
+        };
+        let mut s = tracked();
+        s.run("table.deleteCells", &json!({})).unwrap();
+        let a = cell_rect(&mut s, 0, 0);
+        refused(&mut s, a.right() + 0.5, a.y + 3.0);
+        s.run("review.acceptAll", &json!({})).unwrap();
+        assert_eq!(texts(&s), [vec!["B1"], vec!["A2", "B2"]], "B1 stays");
+
+        let mut s = tracked();
+        s.run("table.insertRowAbove", &json!({})).unwrap();
+        let a = cell_rect(&mut s, 0, 0);
+        refused(&mut s, a.x + a.w / 2.0, a.bottom() + 0.5);
+        s.run("review.rejectAll", &json!({})).unwrap();
+        assert_eq!(texts(&s), [["A1", "B1"], ["A2", "B2"]], "A1 stays");
     }
 }

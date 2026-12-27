@@ -25,7 +25,13 @@ impl ProofRun {
 pub fn proof_runs(doc: &Document, p: &Paragraph, table: Option<&CharProps>) -> Vec<ProofRun> {
     let style = p.props.style.as_deref();
     p.run_ranges()
-        .map(|(r, c)| ProofRun::of(r, &doc.styles.resolve_char_in(style, table, c)))
+        .map(|(r, c)| {
+            ProofRun::of(
+                r,
+                &doc.styles
+                    .resolve_char_in(doc.settings.theme_scope(), style, table, c),
+            )
+        })
         .collect()
 }
 
@@ -74,18 +80,26 @@ pub fn is_list_item(doc: &Document, p: &Paragraph) -> bool {
         .is_some_and(|n| n.num != 0)
 }
 
-/// Spelling and grammar issues as squiggles (start, end, is grammar), less spelling issues overlapping `typing`.
+/// Spelling and grammar issues as squiggles (start, end, is grammar), less spelling issues overlapping `typing`. Spelling or
+/// grammar issues are left out when the document hides them (`Settings::hide_spelling_errors`, `hide_grammatical_errors`).
 pub(super) fn proof_issues(
     p: &Paragraph,
     runs: &[ProofRun],
     opts: &crate::ProofOptions,
     typing: Option<(usize, usize)>,
     list_item: bool,
+    settings: &ew_doc::Settings,
 ) -> Vec<(usize, usize, bool)> {
     paragraph_issues(p, runs, &opts.spelling, opts.grammar, list_item)
         .into_iter()
         .map(|i| (i.start, i.end, i.kind == ew_proof::IssueKind::Grammar))
-        .filter(|&(a, b, grammar)| grammar || !typing.is_some_and(|(s, e)| a < e && s < b))
+        .filter(|&(a, b, grammar)| {
+            if grammar {
+                !settings.hide_grammatical_errors
+            } else {
+                !settings.hide_spelling_errors && !typing.is_some_and(|(s, e)| a < e && s < b)
+            }
+        })
         .collect()
 }
 

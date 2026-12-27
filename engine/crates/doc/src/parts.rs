@@ -98,9 +98,48 @@ pub struct TextBody {
     /// DrawingML's text rules for this box's story (a slide's text). None: Word's.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drawing: Option<DrawingText>,
+    /// The columns the box's text fills in turn (a slide's text). One column unless the box says otherwise.
+    #[serde(skip_serializing_if = "TextColumns::is_one")]
+    pub columns: TextColumns,
 }
 
-/// A slide text body's shrink on overflow (`a:normAutofit`), which the layout applies to the box's story.
+/// A text box's columns (DrawingML's `numCol`, `spcCol` and `rtlCol`): each column takes the box's depth of text and the rest
+/// runs on in the next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct TextColumns {
+    /// How many columns the text fills in turn.
+    pub count: u8,
+    /// The space between two columns, EMU.
+    pub spacing: u32,
+    /// The first column is on the right.
+    pub rtl: bool,
+    /// The columns end at the least depth that holds all the text, in place of the box's depth.
+    pub balanced: bool,
+}
+
+impl TextColumns {
+    pub const ONE: TextColumns = TextColumns {
+        count: 1,
+        spacing: 0,
+        rtl: false,
+        balanced: false,
+    };
+
+    /// Whether the text runs in one column (a count of 0 reads as one).
+    pub fn is_one(&self) -> bool {
+        self.count <= 1
+    }
+}
+
+impl Default for TextColumns {
+    fn default() -> TextColumns {
+        TextColumns::ONE
+    }
+}
+
+/// A slide text body's shrink on overflow (`a:normAutofit`), which the layout applies to the box's story, and whether its lines
+/// wrap.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DrawingText {
@@ -108,6 +147,10 @@ pub struct DrawingText {
     pub font_scale: u32,
     /// normAutofit's lnSpcReduction, 1/1000 of a percent. 0 when the body is not shrunk.
     pub line_reduction: u32,
+    /// Wrap text in shape is off (`a:bodyPr wrap="none"`): each paragraph breaks only at its own line breaks and runs past
+    /// the box.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_wrap: bool,
 }
 
 /// Word's default text box margins (left, top, right, bottom), EMU: 0.1" and 0.05".

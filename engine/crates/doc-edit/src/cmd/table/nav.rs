@@ -3,9 +3,9 @@
 //! Alt+PageUp, Alt+PageDown, with Shift), moving a row (Alt+Shift+Up and Down) and clearing direct cell formatting
 //! (Ctrl+Alt+U).
 
-use serde_json::{Value, json};
 use ew_doc::props::{Align, VAlign, VMerge};
 use ew_doc::{Document, Path, Pos, StoryRef, Table};
+use serde_json::{Value, json};
 
 use super::cells::{cell, cell_text, grid_cols, selected_cells, with_table};
 use super::layout::fix_caret;

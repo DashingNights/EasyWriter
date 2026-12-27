@@ -8,6 +8,7 @@
 //! sizes come from the boxes' shapes, so a box shows the same text wherever it is laid out.
 
 use std::collections::{BTreeSet, HashMap};
+use std::mem;
 use std::sync::Arc;
 
 use ew_doc::props::{TextDirection, TextVert, VAlign};
@@ -154,6 +155,11 @@ pub(crate) fn box_items(
                 .get(&id)
                 .map(|p| p.blocks.clone())
                 .unwrap_or_default();
+            if !body.columns.is_one() && body.vert != TextVert::Stacked {
+                let items = columned(ctx, id, &blocks, &body, len, across, depth);
+                ctx.boxes.leave();
+                return place(items, &body, rect, across);
+            }
             let inner = lay(ctx, id, &blocks, len, body.vert, depth);
             ctx.boxes.leave();
             // Text that doesn't fit inside the margins is hidden, as in Word; a box that resizes
@@ -166,6 +172,95 @@ pub(crate) fn box_items(
         }
     };
     place(items, &body, rect, across)
+}
+
+/// The narrowest column a box's columns are drawn at while the box has room for it, in points: the layout's narrowest line.
+const MIN_COLUMN: f32 = 12.0;
+
+/// Box `id`'s text in `body.columns` columns across a line length of `len` (items in its unturned frame): the story laid out once
+/// at the column's line length, each column but the last filled to the depth, `across` or under `balanced` the least depth that
+/// holds all the text, and the last holding the rest. Each column moves across by its place, from the right under `rtl`. A spacing
+/// that would leave a column under [`MIN_COLUMN`] is drawn narrower, as Word's Columns dialog narrows its spacing.
+fn columned(
+    ctx: &mut Ctx,
+    id: u32,
+    blocks: &Blocks,
+    body: &TextBody,
+    len: f32,
+    across: f32,
+    depth: usize,
+) -> Vec<Placed> {
+    let n = usize::from(body.columns.count);
+    let gaps = (n - 1) as f32;
+    let spacing = body.columns.spacing as f32 / 12_700.0;
+    let s = spacing.min(((len - n as f32 * MIN_COLUMN) / gaps).max(0.0));
+    let col = (len - gaps * s) / n as f32;
+    let all = lay(ctx, id, blocks, col, body.vert, depth);
+    let d = if body.columns.balanced {
+        balanced_depth(&all, n)
+    } else {
+        across
+    };
+    let (mut columns, _) = slice(&all, n, d);
+    if !body.auto_fit
+        && let Some(last) = columns.last_mut()
+    {
+        *last = fit_box(mem::take(last), across);
+    }
+    let mut out = Vec::new();
+    for (k, column) in columns.into_iter().enumerate() {
+        let place = if body.columns.rtl { n - 1 - k } else { k };
+        let dx = place as f32 * (col + s);
+        for mut it in column {
+            it.translate(dx, 0.0);
+            out.push(it);
+        }
+    }
+    out
+}
+
+/// `all` cut into `n` columns `d` deep: each column but the last takes the lines whose bottoms are within `d` of its first line's
+/// top (at least one), from where the one before stopped, and the last takes the rest, each moved up to start at 0. Every column
+/// after one that took all that was left is empty. The flag is true when all the text fits: nothing runs on below the last
+/// column.
+fn slice(all: &[Placed], n: usize, d: f32) -> (Vec<Vec<Placed>>, bool) {
+    let mut columns = Vec::with_capacity(n);
+    let mut top = Some(0.0);
+    for _ in 1..n {
+        let Some(from) = top else {
+            columns.push(Vec::new());
+            continue;
+        };
+        let (kept, cut) = fit_flow(from_y(all.to_vec(), from), d - 0.5);
+        columns.push(kept);
+        top = cut.and_then(|cut| cut_y(all, &cut));
+    }
+    let Some(from) = top else {
+        columns.push(Vec::new());
+        return (columns, true);
+    };
+    let last = from_y(all.to_vec(), from);
+    let fits = fit_flow(last.clone(), d - 0.5).1.is_none();
+    columns.push(last);
+    (columns, fits)
+}
+
+/// The least depth at which all of `all` fits in `n` columns (`slice`), to a hundredth of a point or the nearest `f32` past it.
+/// Fitting only goes from false to true as the depth grows, and all the text fits in the first column at its own depth, so a
+/// bisection between 0 and that depth finds it. 0 with no line.
+fn balanced_depth(all: &[Placed], n: usize) -> f32 {
+    let (mut lo, mut hi) = (0.0f32, extent(all));
+    loop {
+        let mid = (lo + hi) / 2.0;
+        if hi - lo <= 0.01 || mid <= lo || mid >= hi {
+            return hi;
+        }
+        if slice(all, n, mid).1 {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
 }
 
 /// The height of a `w` wide text box `id` that resizes to fit its text (`a:spAutoFit`): its text's
@@ -245,6 +340,7 @@ fn extent(items: &[Placed]) -> f32 {
             }
             Placed::Rule { y0, y1, .. } => y0.max(*y1),
             Placed::Fill { rect, .. }
+            | Placed::CellMark { rect, .. }
             | Placed::Image { rect, .. }
             | Placed::Shape { rect, .. }
             | Placed::Graphic { rect, .. }
@@ -453,6 +549,14 @@ fn from_y(items: Vec<Placed>, top: f32) -> Vec<Placed> {
                 out.push(Placed::Fill {
                     rect: Rect::new(rect.x, y0, rect.w, rect.bottom() - y0),
                     color,
+                });
+            }
+            Placed::CellMark { rect, kind, rev } if rect.bottom() > lim => {
+                let y0 = rect.y.max(top);
+                out.push(Placed::CellMark {
+                    rect: Rect::new(rect.x, y0, rect.w, rect.bottom() - y0),
+                    kind,
+                    rev,
                 });
             }
             Placed::Rule { y0, y1, .. } if y0.max(y1) >= lim => out.push(it),

@@ -89,7 +89,9 @@ export function inputOnViewport(vp, { clientOf, keymap, clipboard, pasteHtml, pa
     cur = null;
     if (client) {
       const input = attachInput(vp.root, { client, keymap, clipboard, pasteHtml, pasteFiles, editContext, takes, ...through(client.id) });
-      cur = { client, input, off: input.subscribe(notify) };
+      const offs = [input.subscribe(notify),
+        client.on('went', () => focusedInput.current === input && input.follow())]; // in a split, the pane used last goes there
+      cur = { client, input, off: () => offs.forEach((off) => off()) };
       destroy.input = input;
       focusedInput.current = input;
     } else destroy.input = null;

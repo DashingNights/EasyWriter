@@ -158,8 +158,7 @@ fn native_json_with_bad_bytes_is_an_error() {
         let mut value: serde_json::Value = serde_json::from_slice(&saved).unwrap();
         value["media"]["synthetic.png"] = bad.clone();
         assert!(
-            ew_doc_edit::io::open_bytes("doc.json", &serde_json::to_vec(&value).unwrap())
-                .is_err(),
+            ew_doc_edit::io::open_bytes("doc.json", &serde_json::to_vec(&value).unwrap()).is_err(),
             "{bad}"
         );
     }

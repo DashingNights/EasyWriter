@@ -14,7 +14,7 @@ import { engineHex as hex, LIGATURE_FLAGS, NUMBER_STYLES, parseSize, themeFont, 
 import { pasteAllOrder } from '../../wp/clipboard/ring.mjs';
 import { compose } from '../../wp/editing-keys/accents.mjs';
 import { addTextAction, addTextItemOf } from '../../wp/styles/model.mjs';
-import { chrOfRun, engineStyleProps, ppOfPara } from '../../wp/styles/engine.mjs';
+import { chrOfRun, engineStyleProps, patchOf, ppOfPara, styleOfEngine } from '../../wp/styles/engine.mjs';
 import { APP, exec, off } from './forms.mjs';
 
 /** What the Word modules hand over at load, so this file stays pure: the Borders and Shading pen (borders); the system clipboard,
@@ -423,7 +423,17 @@ const outlineNow = (ctx) => valueOf(ctx, PS)?.outlineLevel ?? 9;
 // through styles.define, styles.setDefaults and styles.delete (engine-gaps-styles, stage2.md G10 and G42).
 /** A style dialog opened with the engine's styles, theme and selection formatting. */
 const styleDialog = (dialog, withId = false) => ({
-  run: async (ctx, arg) => ctx.dialog(dialog, { ...(await engineStyleProps(ctx)), ...(withId && { styleId: styleArg(arg, ctx) }) }),
+  run: async (ctx, arg) => {
+    const props = await engineStyleProps(ctx);
+    const styleId = withId ? styleArg(arg, ctx) : undefined;
+    // A built-in style the document does not define yet (the Styles pane lists them): the engine gives Word's own definition,
+    // and takes it into the document when the dialog writes.
+    if (styleId && !props.engineStyles.list[styleId]) {
+      const got = (await ctx.engine.exec('styles.get', { style: styleId }))?.value;
+      if (got) props.engineStyles.list[got.id] = styleOfEngine(got);
+    }
+    return ctx.dialog(dialog, { ...props, ...(withId && { styleId }) });
+  },
 });
 /** Manage Styles' and the Organizer's `canvas` prop: the engine's styles and theme ({attrs}) and their usage ({counts}). */
 const canvasAttrs = async (ctx) => {
@@ -437,7 +447,9 @@ const setAsDefault = (half) => ({
     if (!value || typeof value !== 'object') return false;
     const where = await ctx.dialog('styleSetAsDefault', { what: half === 'run' ? 'font' : 'paragraph' });
     if (!where) return false;
-    const done = await exe(ctx, 'styles.setDefaults', half === 'run' ? { chr: chrOfRun(value) } : { para: ppOfPara(value) });
+    // The font only when it is another one, so the defaults keep a theme font the dialog showed by name.
+    const was = half === 'run' ? chrOfRun((await engineStyleProps(ctx)).engineStyles.defaults.run) : null;
+    const done = await exe(ctx, 'styles.setDefaults', half === 'run' ? { chr: patchOf(was, chrOfRun(value)) } : { para: ppOfPara(value) });
     if (done && where === 'all') await hooks.newDocumentDefault(half, value);
     return done;
   },
@@ -487,6 +499,7 @@ const STYLES = {
   'panes.revealFormatting': APP,
   'styles.manage': { run: async (ctx, tab) => ctx.dialog('manageStyles', { ...(typeof tab === 'string' && { tab }), canvas: await canvasAttrs(ctx) }) },
   'styles.organizer': { run: async (ctx) => ctx.dialog('organizer', { canvas: await canvasAttrs(ctx) }) },
+  'styles.paneOptionsDialog': { run: async (ctx) => ctx.dialog('stylePaneOptions', { canvas: (await ctx.engine.exec('styles.paneOptions', {}))?.value ?? {} }) },
   // The Styles pane's Select All n Instances: every paragraph and stretch of text in the style, as several ranges (G22).
   'styles.selectAllInstances': exec('select.style', (id) => (typeof id === 'string' && id ? { style: id } : null)),
 };
@@ -661,11 +674,13 @@ const LISTS = {
 };
 
 // ---------- Borders and Shading ----------
-// Paragraph border kinds of the gallery's items (para.borders), and the table's (table.borders); null: no form on that target.
+// Paragraph border kinds of the gallery's items (para.borders), and the table's (table.borders, with table.diagonal's which); an item
+// a map lacks has no form on that target.
 const PARA_KIND = { bottomBorder: 'bottom', topBorder: 'top', leftBorder: 'left', rightBorder: 'right', noBorder: 'none', allBorders: 'all',
   outsideBorders: 'outside', insideBorders: 'inside', insideHorizontalBorder: 'inside' };
 const TABLE_KIND = { bottomBorder: 'bottom', topBorder: 'top', leftBorder: 'left', rightBorder: 'right', noBorder: 'none', allBorders: 'all',
-  outsideBorders: 'outside', insideBorders: 'inside' };
+  outsideBorders: 'outside', insideBorders: 'inside', insideHorizontalBorder: 'insideH', insideVerticalBorder: 'insideV' };
+const DIAGONAL = { diagonalDownBorder: 'down', diagonalUpBorder: 'up' };
 const SIDES = { bottomBorder: ['bottom'], topBorder: ['top'], leftBorder: ['left'], rightBorder: ['right'], allBorders: ['top', 'left', 'bottom', 'right', 'between'],
   outsideBorders: ['top', 'left', 'bottom', 'right'], insideBorders: ['between'], insideHorizontalBorder: ['between'] };
 const PEN_STYLES = new Set(['single', 'double', 'dotted', 'dashed', 'thick', 'triple', 'dotDash', 'wave']);
@@ -690,10 +705,12 @@ async function applyBorder(ctx, item) {
   const pen = penLine();
   if (t === 'run') return exe(ctx, 'format.border', { value: item !== 'noBorder' });
   if (t === 'cells') {
-    if (!TABLE_KIND[item]) return (ctx.toast('That border is not built for table cells on canvas drafts yet.'), false);
-    return exe(ctx, 'table.borders', { kind: TABLE_KIND[item], width: pen.width, ...(pen.color && { color: pen.color }) });
+    // A press over cells that all hold the pen's diagonal takes it off, as Word does; No Border takes both off with the edges.
+    if (DIAGONAL[item]) return exe(ctx, 'table.diagonal', { which: DIAGONAL[item], border: pen, toggle: true });
+    const edges = ['table.borders', { kind: TABLE_KIND[item], width: pen.width, ...(pen.color && { color: pen.color }) }];
+    return item === 'noBorder' ? many(ctx, [edges, ...Object.values(DIAGONAL).map((which) => ['table.diagonal', { which, border: null }])]) : exe(ctx, ...edges);
   }
-  if (!PARA_KIND[item]) return false;
+  if (!PARA_KIND[item]) return (ctx.toast(inTable(ctx)), false);
   return exe(ctx, 'para.borders', { kind: PARA_KIND[item], ...pen });
 }
 
@@ -716,10 +733,11 @@ async function applyShading(ctx, color) {
  * `arg` may name the tab ({tab: 'pageBorder'}) and Apply to. */
 async function bordersDialog(ctx, arg) {
   const value = (id) => Promise.resolve(ctx.engine.exec(id, {})).then((r) => r?.value ?? null, () => null);
-  const [fs, ps, st, kind, sel] = await Promise.all([value(FS), value(PS), Promise.resolve(ctx.engine.state(['design.pageBorders'])).catch(() => null),
+  const [fs, ps, st, kind, sel] = await Promise.all([value(FS), value(PS), Promise.resolve(ctx.engine.state(['design.pageBorders', 'table.diagonal'])).catch(() => null),
     borderTarget(ctx), ctx.engine.selection()]);
   const paras = Math.abs((sel?.head?.path?.[0] ?? 0) - (sel?.anchor?.path?.[0] ?? 0)) + 1;
-  const engineRead = canvasRead({ fs, ps, context: contextOf(ctx), pages: st?.['design.pageBorders']?.value ?? null, kind, paras });
+  const engineRead = canvasRead({ fs, ps, context: contextOf(ctx), pages: st?.['design.pageBorders']?.value ?? null,
+    diagonals: st?.['table.diagonal']?.value ?? null, kind, paras });
   return ctx.dialog('bordersAndShading', { tab: 'borders', ...(arg && typeof arg === 'object' ? arg : {}), engineRead });
 }
 

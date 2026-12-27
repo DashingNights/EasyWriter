@@ -10,6 +10,7 @@ import { REASONS } from '../../../tooling/reasons.mjs';
 import { setWord } from '../../../tooling/ribbon/contexts.js';
 import { THEME } from '../../defaults.mjs';
 import { flowPos } from '../columns/model.mjs';
+import { GLOW_SIZES, SHADOW_PRESETS, TRANSFORMS } from '../shapes/map.mjs';
 import { DIRS, newBox, previewCss, reactStyle, TEXTBOX_GALLERY, VALIGNS, wordArtBox, WORDART } from './boxes.mjs';
 import { createLink, drawTextBox, linkBoxes } from './pointer.js';
 import { boxAt, boxOf } from './view.js';
@@ -317,7 +318,7 @@ export const GALLERIES = {
     ];
   }, () => [{ id: 'none', label: 'No Outline' }, { id: 'more', label: 'More Outline Colors...' },
     ...WEIGHTS.map((w) => ({ id: `w:${w}`, label: `${w} pt`, group: 'Weight' }))]),
-  'shapeFormat.wordArtStyles.textEffects': (ctx) => {
+  'shapeFormat.wordArtStyles.textEffects': both((ctx) => {
     const e = runNow(ctx).effects ?? {};
     return [
       { id: 'shadow:none', label: 'No Shadow', group: 'Shadow', active: !e.shadow },
@@ -331,5 +332,12 @@ export const GALLERIES = {
       { id: 'rotation3d:on', label: '3-D Rotation', group: '3-D Rotation', desc: 'Needs 3-D' },
       { id: 'transform:on', label: 'Transform', group: 'Transform', desc: 'Needs text warping' },
     ];
-  },
+  }, () => [
+    { id: 'shadow:none', label: 'No Shadow', group: 'Shadow' },
+    ...SHADOW_PRESETS.map(([id, label]) => ({ id: `shadow:${id}`, label, group: 'Shadow' })),
+    { id: 'glow:none', label: 'No Glow', group: 'Glow' },
+    ...GLOW_SIZES.map((pt) => ({ id: `glow:${pt}`, label: `Glow ${pt} pt`, group: 'Glow' })),
+    ...TRANSFORMS.map(([id, label]) => ({ id: `transform:${id}`, label, group: 'Transform' })),
+    { id: 'options', label: 'Text Effects Options...', group: 'More' },
+  ]),
 };

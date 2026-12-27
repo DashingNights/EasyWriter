@@ -45,7 +45,8 @@ export function headerAreaAt(main, at) {
   return areaAt(geometryOf(main.state)?.pages, (at.y - r.top) / scaleOf(view));
 }
 
-/** The hit for `ctx` (registry ctxOf) → the fields menus.mjs menuFor reads. `spelling`: {word, suggestions} of a misspelling;
+/** The hit for `ctx` (registry ctxOf) → the fields menus.mjs menuFor reads. `spelling`: {word, suggestions} of a misspelling, or
+ * {word, entries, run} on a canvas draft (engine/a11y spellingAt);
  * `headerArea`: the page band clicked. */
 export function hitOf(ctx, { spelling = null, headerArea = null } = {}) {
   const st = ctx.state;

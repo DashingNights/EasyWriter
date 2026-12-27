@@ -610,6 +610,12 @@ impl Session {
         };
         self.note_typing(id, edited, sel_before);
         if spec.mutates {
+            let from = (document_id_before, rev_restore.unwrap_or(rev_before));
+            self.recount_live_changes(
+                from,
+                before_doc.as_ref().map(|before| &before.0),
+                light.as_ref(),
+            );
             self.light_edit_done(light.as_ref());
         }
     }

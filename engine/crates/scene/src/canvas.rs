@@ -101,12 +101,14 @@ impl Canvas for RenderContext {
 
 #[cfg(test)]
 mod tests {
-    use vello_cpu::kurbo::{self, Affine, BezPath, Rect};
-    use vello_cpu::peniko::{BlendMode, Fill};
+    use vello_cpu::kurbo::{self, Affine, BezPath, Rect, Shape};
+    use vello_cpu::peniko::{BlendMode, Compose, Fill, Mix};
     use vello_cpu::{ImageSource, PaintType, Pixmap};
 
     use super::Canvas;
-    use crate::{Blend, DisplayList, Draw, Group, Layer, NoMedia, PaintOptions};
+    use crate::{
+        Blend, DisplayList, Draw, FillRule, Group, Layer, NoMedia, Paint, PaintOptions, VectorPath,
+    };
 
     const RED: ew_doc::props::Rgb = ew_doc::props::Rgb(255, 0, 0);
 
@@ -115,6 +117,8 @@ mod tests {
         pushes: u32,
         pops: u32,
         fills: u32,
+        /// Each `push_layer`'s clip box (in the frame the transform set) and blend.
+        layers: Vec<(Option<Rect>, Option<BlendMode>)>,
     }
 
     impl Canvas for Recorder {
@@ -137,8 +141,9 @@ mod tests {
         fn fill_rect(&mut self, _: &Rect) {
             self.fills += 1;
         }
-        fn push_layer(&mut self, _: Option<&BezPath>, _: Option<BlendMode>, _: Option<f32>) {
+        fn push_layer(&mut self, clip: Option<&BezPath>, blend: Option<BlendMode>, _: Option<f32>) {
             self.pushes += 1;
+            self.layers.push((clip.map(BezPath::bounding_box), blend));
         }
         fn push_clip_layer(&mut self, _: &BezPath) {
             self.pushes += 1;
@@ -197,5 +202,63 @@ mod tests {
         );
         assert_eq!(rec.pops, 2);
         assert!(rec.fills >= 1);
+    }
+
+    fn rect_fill(x0: f64, y0: f64, x1: f64, y1: f64) -> Draw {
+        Draw::Vector(Box::new(VectorPath {
+            path: Rect::new(x0, y0, x1, y1).to_path(0.1),
+            rule: FillRule::NonZero,
+            fill: Some(Paint::solid(RED)),
+            pen: None,
+        }))
+    }
+
+    /// `items` painted on the 100 by 100 point raster at one pixel a point.
+    fn record(items: Vec<Draw>) -> Recorder {
+        let list = DisplayList::new(100.0, 100.0, None, vec![Layer::of(items)]);
+        let mut rec = Recorder::default();
+        crate::paint_list(
+            &mut rec,
+            &list,
+            &NoMedia,
+            Affine::IDENTITY,
+            &PaintOptions::default(),
+            Rect::new(0.0, 0.0, 100.0, 100.0),
+        );
+        rec
+    }
+
+    /// Content 2,000 pt wide under a mask 40 pt wide at x 20 to 60 and y 10 to 50: the outer layer is clipped to the meet
+    /// of the content, the mask and the raster, grown by one pixel, (19, 9) to (61, 51), 42 wide; the destination-in layer
+    /// inside it has no clip. A masked group outside the raster makes no push.
+    #[test]
+    fn a_masked_group_composes_its_cut_over_a_small_rectangle() {
+        let masked = |dx: f64| {
+            Draw::Group(
+                Group {
+                    mask: Some(Group::of(vec![rect_fill(20.0 + dx, 10.0, 60.0 + dx, 50.0)]).into()),
+                    ..Group::of(vec![rect_fill(dx, 0.0, 2000.0 + dx, 100.0)])
+                }
+                .into(),
+            )
+        };
+        let rec = record(vec![masked(0.0)]);
+        let normal = BlendMode::new(Mix::Normal, Compose::SrcOver);
+        let cut = BlendMode::new(Mix::Normal, Compose::DestIn);
+        assert_eq!(
+            rec.layers,
+            [
+                (Some(Rect::new(19.0, 9.0, 61.0, 51.0)), Some(normal)),
+                (None, Some(cut)),
+            ],
+            "the outer layer clipped to the cut's rectangle, the inner one unclipped"
+        );
+        assert_eq!(rec.pushes, rec.pops, "balanced");
+        let outside = record(vec![masked(3000.0)]);
+        assert_eq!(
+            (outside.pushes, outside.fills),
+            (0, 0),
+            "a masked group outside the raster opens no layer"
+        );
     }
 }

@@ -1,6 +1,7 @@
 //! [`Document`] → DOCX.
 
 mod bidi;
+pub(crate) mod chart_part;
 mod embed;
 mod glossary;
 mod settings_merge;
@@ -9,6 +10,7 @@ mod math;
 mod props;
 mod sdt;
 pub(crate) mod story;
+pub(crate) mod theme_merge;
 pub(crate) use story::written_toc_span;
 mod watermark;
 mod wordart;
@@ -165,6 +167,9 @@ pub(crate) struct Writer<'d> {
     stash: Vec<(String, std::sync::Arc<ew_doc::para::ObjectBox>)>,
     /// Shapes written so far that their DrawingML does not give back, by drawing id, with their opacity (`stash.rs`).
     stash_shapes: Vec<(String, ew_doc::shape::Shape, f32)>,
+    /// The fill and effect styles of the theme part this save writes, against which a shape's kept style references are
+    /// written (`wsp`).
+    theme_styles: crate::drawingml::ThemeFills,
 }
 
 const CT_WML: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.";

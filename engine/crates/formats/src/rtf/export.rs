@@ -3,6 +3,7 @@ use super::styles::{style_fmt, styled};
 use super::{
     Align, Document, FBlock, FTable, Fmt, Inline, Kind, Meta, Para, RevMark, Rgb, VAlign, model,
 };
+use ew_doc::props::FontScript;
 
 // ---------------------------------------------------------------------------------------------
 // Export
@@ -284,11 +285,7 @@ impl Writer {
         // A script, `file:`, UNC or other non-web target is written as plain text, as the HTML and
         // Markdown exporters do: Word follows a HYPERLINK field's target on click, and a UNC one
         // leaks the reader's NTLM credentials.
-        match f
-            .link
-            .as_deref()
-            .filter(|l| ew_doc::link::is_safe_href(l))
-        {
+        match f.link.as_deref().filter(|l| ew_doc::link::is_safe_href(l)) {
             Some(l) => {
                 out.push_str(&format!(
                     "{{\\field{{\\*\\fldinst{{HYPERLINK \"{}\"}}}}{{\\fldrslt{{{}}}}}}}",
@@ -777,9 +774,9 @@ pub fn export(doc: &Document) -> String {
     let base_font = doc
         .styles
         .default_chr
-        .font
-        .clone()
-        .unwrap_or_else(|| ew_doc::styles::BODY_FONT.to_string());
+        .face(FontScript::Latin, doc.settings.theme_scope())
+        .unwrap_or(ew_doc::styles::BODY_FONT)
+        .to_string();
     let mut w = Writer {
         t: Tables {
             fonts: vec![base_font],

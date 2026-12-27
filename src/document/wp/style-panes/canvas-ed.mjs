@@ -2,7 +2,7 @@
 // engine-gaps-styles). Those dialogs read ed.state.doc.attrs (styles, theme, settings) and write a whole styles attribute in one
 // transaction; here state.doc.attrs holds the engine's sheet in the DOM form (styles/engine.mjs), and a transaction's styles go to
 // the engine as styles.define, styles.delete and styles.setDefaults steps in one execMany (one undo step). Pure: node tests load it.
-import { chrOfRun, defineSteps, ppOfPara, stylesOfSheet } from '../styles/engine.mjs';
+import { chrOfRun, defineSteps, patchOf, ppOfPara, stylesOfSheet } from '../styles/engine.mjs';
 
 /** The engine steps that turn DOM styles `a` into `b`: each style added or changed, each one dropped (built-ins stay), and the
  * document defaults when they changed. */
@@ -14,7 +14,11 @@ export function stylesSteps(a, b) {
   const db = b?.defaults ?? {};
   const chr = JSON.stringify(da.run ?? {}) !== JSON.stringify(db.run ?? {});
   const para = JSON.stringify(da.para ?? {}) !== JSON.stringify(db.para ?? {});
-  if (chr || para) steps.push(['styles.setDefaults', { ...(chr && { chr: chrOfRun(db.run) }), ...(para && { para: ppOfPara(db.para) }) }]);
+  // Only what changed: the whole run would put a font name over the theme font the defaults name.
+  if (chr || para) {
+    steps.push(['styles.setDefaults', { ...(chr && { chr: patchOf(chrOfRun(da.run), chrOfRun(db.run)) }),
+      ...(para && { para: patchOf(ppOfPara(da.para), ppOfPara(db.para)) }) }]);
+  }
   return steps;
 }
 

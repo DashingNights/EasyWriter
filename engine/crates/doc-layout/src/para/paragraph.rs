@@ -42,11 +42,19 @@ impl Resolver<'_> {
                 fmt_change: c.fmt_change.clone(),
                 ..ch.old.formatting()
             };
-            self.doc
-                .styles
-                .resolve_char_in(self.style, self.table, &old)
+            self.doc.styles.resolve_char_in(
+                self.doc.settings.theme_scope(),
+                self.style,
+                self.table,
+                &old,
+            )
         } else {
-            self.doc.styles.resolve_char_in(self.style, self.table, c)
+            self.doc.styles.resolve_char_in(
+                self.doc.settings.theme_scope(),
+                self.style,
+                self.table,
+                c,
+            )
         };
         if let Some(k) = self.scale {
             rc.size *= k;
@@ -66,12 +74,7 @@ const POWERPOINT_LINE: f32 = 1.2;
 /// A `Multiple` line spacing of a paragraph in a box with DrawingML's text rules as the height PowerPoint gives each line:
 /// [`POWERPOINT_LINE`] times the paragraph's tallest drawn text size (its mark's when it has no runs), times the multiple, less
 /// the box's line reduction.
-fn powerpoint_line(
-    rp: &mut ResolvedPara,
-    p: &Paragraph,
-    res: &Resolver,
-    d: ew_doc::DrawingText,
-) {
+fn powerpoint_line(rp: &mut ResolvedPara, p: &Paragraph, res: &Resolver, d: ew_doc::DrawingText) {
     let ew_doc::props::LineSpacing::Multiple(m) = rp.line_spacing else {
         return;
     };
@@ -84,8 +87,7 @@ fn powerpoint_line(
             .fold(0.0, f32::max)
     };
     let reduced = 1.0 - d.line_reduction as f32 / DRAWING_FULL;
-    rp.line_spacing =
-        ew_doc::props::LineSpacing::Exactly(POWERPOINT_LINE * tallest * m * reduced);
+    rp.line_spacing = ew_doc::props::LineSpacing::Exactly(POWERPOINT_LINE * tallest * m * reduced);
 }
 
 /// What is the same all through laying a paragraph out.
@@ -129,8 +131,8 @@ impl Slot {
 /// EasyWriter: the colour a run's text is drawn in, automatic as black.
 fn text_color(rc: &ResolvedChar) -> ew_doc::props::Rgb {
     match rc.color {
-        ew_doc::props::TextColor::Rgb(c) => c,
-        ew_doc::props::TextColor::Auto => ew_doc::props::Rgb::BLACK,
+        ew_doc::props::Ink::Rgb(c) => c,
+        ew_doc::props::Ink::Auto => ew_doc::props::Rgb::BLACK,
     }
 }
 
@@ -186,7 +188,12 @@ fn paragraph_props(p: &Paragraph, env: &ParaEnv) -> ResolvedPara {
     if rp.indent_chars.iter().any(|c| *c != 0.0) {
         rp.set_char_unit(
             doc.styles
-                .resolve_char_in(p.props.style.as_deref(), env.table.map(|t| &t.chr), &p.mark)
+                .resolve_char_in(
+                    doc.settings.theme_scope(),
+                    p.props.style.as_deref(),
+                    env.table.map(|t| &t.chr),
+                    &p.mark,
+                )
                 .size,
         );
     }
@@ -969,10 +976,9 @@ fn mark_break_opportunities(
     rp: &ResolvedPara,
     level: &ew_doc::Kinsoku,
 ) {
-    let opps: std::collections::HashSet<usize> = break_positions(&bt.text, rp, level)
-        .into_iter()
-        .filter_map(|i| bt.to_para(i))
-        .collect();
+    let places = crate::kinsoku::break_places(&bt.text, level, rp.kinsoku, rp.word_wrap);
+    let opps: std::collections::HashSet<usize> =
+        places.into_iter().filter_map(|i| bt.to_para(i)).collect();
     for k in 0..clusters.len() {
         // engine-fidelity-4: the pieces of one object's text (`Builder::shape_atomic_pieces`) share its range and break
         // apart only where the builder said.
@@ -1101,9 +1107,13 @@ fn drawn_label_chr(cx: &Cx, lvl: &ew_doc::numbering::Level) -> CharProps {
     .char(first);
     let share = lvl.size_pct.map_or(1.0, |v| v as f32 / DRAWING_FULL);
     CharProps {
-        font: lvl.chr.font.clone().or_else(|| Some(first.font.clone())),
+        font: lvl
+            .chr
+            .font
+            .clone()
+            .or_else(|| Some(first.font.clone().into())),
         size: lvl.chr.size.or(Some(first.size * share)),
-        color: lvl.chr.color.or(Some(first.color)),
+        color: lvl.chr.color.or(Some(first.color.into())),
         ..lvl.chr.clone()
     }
 }
@@ -1307,7 +1317,16 @@ pub fn layout_para(p: &Paragraph, env: &ParaEnv) -> ParaLayout {
         notes,
         issues: env
             .proofing
-            .map(|o| proof_issues(p, &runs, &o, env.typing_word, is_list_item(doc, p)))
+            .map(|o| {
+                proof_issues(
+                    p,
+                    &runs,
+                    &o,
+                    env.typing_word,
+                    is_list_item(doc, p),
+                    &doc.settings,
+                )
+            })
             .unwrap_or_default(),
         drop_cap,
         hyph_after: Vec::new(),
@@ -1515,77 +1534,4 @@ fn break_text<'a>(
         }
         (text.into(), ends)
     }
-}
-
-fn break_positions(
-    text: &str,
-    rp: &ew_doc::resolve::ResolvedPara,
-    level: &ew_doc::Kinsoku,
-) -> Vec<usize> {
-    let mut found = Vec::new();
-    for (i, o) in unicode_linebreak::linebreaks(text) {
-        // Word keeps "and/or" and web addresses whole: no break right after a slash (a word
-        // too long for the line still breaks anywhere).
-        let after_slash = text.get(..i).is_some_and(|t| t.ends_with('/'))
-            && text
-                .get(i..)
-                .and_then(|t| t.chars().next())
-                .is_some_and(char::is_alphanumeric);
-        if (o == unicode_linebreak::BreakOpportunity::Allowed || i < text.len()) && !after_slash {
-            found.push(i);
-        }
-    }
-    // UAX #14 (LB13) also forbids a break between a space and a slash, so with the break after the
-    // slash gone as well, "caption /word" had no break at all and the word split mid-letter. Word
-    // wraps "/word" whole to the next line: break before a slash that starts a word.
-    let before_slash: Vec<usize> = text
-        .match_indices('/')
-        .filter(|&(i, _)| {
-            text.get(..i)
-                .and_then(|t| t.chars().next_back())
-                .is_some_and(|c| {
-                    c.is_whitespace() && !matches!(c, '\u{a0}' | '\u{2007}' | '\u{202f}')
-                })
-                && text
-                    .get(i + 1..)
-                    .and_then(|t| t.chars().next())
-                    .is_some_and(char::is_alphanumeric)
-        })
-        .map(|(i, _)| i)
-        .collect();
-    if !before_slash.is_empty() {
-        found.extend(before_slash);
-    }
-
-    // Word breaks after a hyphen even when a digit follows ("2016-" / "2022"), where UAX #14
-    // keeps a hyphen and a number together (LB25): add those positions back. Only U+002D before
-    // ASCII digits is added here; a non-breaking hyphen (U+2011) and a minus sign (U+2212) stay
-    // unbreakable, and the other dashes keep their ordinary UAX #14 breaks.
-    let hyphen_breaks: Vec<usize> = text
-        .match_indices('-')
-        .filter_map(|(pos, _)| {
-            let i = pos + 1;
-            text.get(i..)
-                .and_then(|t| t.chars().next())
-                .is_some_and(|n| n.is_ascii_digit())
-                .then_some(i)
-        })
-        .collect();
-    if !hyphen_breaks.is_empty() {
-        found.extend(hyphen_breaks);
-        found.sort_unstable();
-        found.dedup();
-    }
-    // Myanmar has no spaces between words: it wraps between syllables.
-    if text
-        .chars()
-        .any(|c| matches!(u32::from(c), 0x1000..=0x109F | 0xA9E0..=0xA9FF | 0xAA60..=0xAA7F))
-    {
-        found.extend(ew_doc::cluster::myanmar_breaks(text));
-        found.sort_unstable();
-        found.dedup();
-    }
-    // Asian typography: kinsoku and breaking Latin words anywhere.
-    crate::kinsoku::apply(text, &mut found, level, rp.kinsoku, rp.word_wrap);
-    found
 }

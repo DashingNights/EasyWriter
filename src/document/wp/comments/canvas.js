@@ -3,26 +3,56 @@
 // the cards' UI state (the active card, the one being edited, the filter), each session's threads, and the Review rows' comment
 // hooks (rows/review.mjs reviewApp). CanvasCards.jsx draws them.
 import { useSyncExternalStore } from 'react';
-import { afterTyping, getState } from '../../../app/store.js';
+import { focusArea } from '../../../app/actions.js';
+import { afterTyping, beforeClose, getState } from '../../../app/store.js';
+import { paneOpen } from '../../../tooling/panes.jsx';
 import { ctxOf } from '../../../tooling/registry.js';
 import { activeSurface } from '../../../tooling/surface.js';
 import { registerOverlay } from '../../canvas/overlay.jsx';
 import { publish, sessionRecords } from '../../canvas/records.js';
 import { bindReviewApp } from '../../canvas/rows/review.mjs';
 import { wordSettings } from '../../word/settings.mjs';
-import { PageCards } from './CanvasCards.jsx';
+import { PageCards, parasOf, plainOf } from './CanvasCards.jsx';
+import { holdKeys } from './held.js';
 
-// ---------- the cards' UI state: {active, editing: {id, mode: 'edit' | 'reply', isNew} | null, filter, opened, found} ----------
+// ---------- the cards' UI state: {active, editing: {id, mode: 'edit' | 'reply', isNew, ...} | null, filter, opened, found} ----------
+// `editing` is the open box: `isNew` the comment was just made (New Comment), as the engine's undo step that made it when known, else
+// true; `held` the box its keys waited in (held.js) and `session` its draft's session; `html` what is typed so far, for a box drawn
+// again; `closed` set once the box is done with (posted, or its comment gone).
 // `found` {id, matches}: Find In's matches selected in comment `id` (src/document/wp/find/actions.js), marked on its card while
 // the selection stays in that comment.
 
 export const ui = { active: null, editing: null, filter: null, opened: null, found: null };
 let uiVersion = 0;
 const uiFns = new Set();
+/** Sets the cards' state. A new comment whose box closes without Post goes with it, as Cancel takes it: Cancel, another box in its
+ * place, or the draft closing. */
 export function setUi(patch) {
+  const was = ui.editing;
   Object.assign(ui, patch);
+  if (was && was !== ui.editing && !was.closed) {
+    was.closed = true;
+    was.held?.remove();
+    if (was.isNew) drop(was);
+  }
   uiVersion++;
   for (const fn of uiFns) fn();
+}
+let dropping = Promise.resolve(); // the new comments being taken away, one after another
+/** Resolves once every new comment that went is out of the document. */
+export const dropped = () => dropping;
+
+/** Takes new comment `id` away: the undo of the step `isNew` that made it when that is still the top one, so the comment leaves no
+ * step behind, else a delete. */
+// ponytail: the undone step stays on the redo list (Ctrl+Y brings the empty comment back); drop it if the engine gets a call that
+// discards the top step.
+function drop({ id, isNew: step, session: on }) {
+  dropping = dropping.then(async () => {
+    const top = step === true ? null : (await on.steps?.())?.undo;
+    if (top != null && top === step) return on.undo();
+    const r = await on.exec('review.deleteComment', { id });
+    if (!r?.ok) throw new Error(r?.error);
+  }).catch((e) => console.error('Comments: the new comment was not taken away:', e));
 }
 const subUi = (fn) => (uiFns.add(fn), () => uiFns.delete(fn));
 export const useUi = () => useSyncExternalStore(subUi, () => uiVersion);
@@ -70,6 +100,13 @@ async function load(session, d, withBalloons) {
   };
   await Promise.all([...list.filter((c) => c.parent == null && c.anchor).map((c) => place(c.id, c.anchor)),
     ...(balloons ?? []).map((b, i) => place(`b${i}`, b.at))]);
+  // The comment being written is gone (an undo through its box, a delete): its box goes, and the keys go back to the page.
+  if (ui.editing && session.id === focused()?.id && d.list.some((c) => c.id === ui.editing.id) && !list.some((c) => c.id === ui.editing.id)) {
+    ui.editing.closed = true;
+    const inside = !!document.activeElement?.closest('[data-comment-story]');
+    setUi({ editing: null });
+    if (inside) focusArea();
+  }
   d.list = list;
   d.threads = threadsOf(list, places);
   // The revision balloons (stage2.md G43) share the cards' margin column: {id, kind, author, text, at, place}.
@@ -120,11 +157,11 @@ export function useThreads(session) {
 }
 
 /** The focused canvas draft's session, or null. */
-const session = () => activeSurface()?.session ?? getState().focusedSession ?? null;
+const focused = () => activeSurface()?.session ?? getState().focusedSession ?? null;
 
 /** The thread an id belongs to (a reply's thread), in the focused session. */
 function topOf(id) {
-  const d = records.peek(session()?.id);
+  const d = records.peek(focused()?.id);
   return d?.threads.find((t) => t.id === id || t.replies.some((r) => r.id === id))?.id ?? id;
 }
 
@@ -135,10 +172,11 @@ export const commentAtSelection = () => ctxOf().engineState?.['document.context'
  * puts the caret at its anchor, so the selection's usually names it too). */
 export const activeComment = () => ui.editing?.id ?? commentAtSelection() ?? ui.active;
 
-/** The cards show beside the page (Show Comments on, contextual view) or as icons; the list view shows them in the pane. */
+/** The cards show beside the page (Show Comments on, contextual view) or as icons; the list view shows them in its pane while that is
+ * open. */
 export const cardsMode = () => {
   const c = wordSettings(getState().settings).comments;
-  return c.view === 'list' ? 'pane' : c.show === false ? 'icons' : 'cards';
+  return c.view === 'list' && paneOpen('comments') ? 'pane' : c.show === false ? 'icons' : 'cards';
 };
 
 /** Focuses the active card, else the first one: Alt+F12. */
@@ -152,12 +190,55 @@ function jumpToCard() {
 
 registerOverlay('comments', PageCards);
 
+// The cards' state is the closing draft's: the next one starts with no box open, and a new comment not posted goes first.
+beforeClose.add(() => {
+  const on = ui.editing?.isNew && ui.editing.session;
+  setUi({ active: null, editing: null, opened: null, found: null });
+  return on ? dropped().then(() => on.pages()) : null; // the reply after it follows the layout that marks the draft changed
+});
+
 bindReviewApp({
   activeComment,
-  editComment: (id, mode = 'edit', isNew = false) => {
+  // New Comment calls it before the engine is asked, so the keys that follow wait for the comment's box. `ready` resolves once a new
+  // comment left without Post is gone.
+  holdComment: () => {
+    if (ui.editing?.isNew) setUi({ editing: null });
+    let held = null;
+    const mine = () => ui.editing?.held === held;
+    held = holdKeys({
+      onCancel: () => {
+        if (mine()) setUi({ editing: null });
+        if (document.activeElement === document.body) focusArea();
+      },
+      // No box came (its card does not show): what was typed becomes the comment.
+      onGiveUp: () => {
+        const paras = parasOf(held.el);
+        if (mine() && plainOf(paras).trim()) {
+          const { session: on, id } = ui.editing;
+          ui.editing.closed = true;
+          on.exec('review.editComment', { id, paras });
+        }
+        if (mine()) setUi({ editing: null });
+        held.remove();
+        focusArea();
+      },
+    });
+    held.ready = dropped();
+    // The engine made no comment.
+    held.end = () => {
+      held.remove();
+      if (!held.left) focusArea();
+    };
+    return held;
+  },
+  editComment: (id, mode = 'edit', isNew = false, held = null) => {
     if (id == null) return false;
     const top = topOf(id);
-    setUi({ active: top, opened: top, editing: { id: mode === 'reply' ? top : id, mode, isNew } });
+    const at = mode === 'reply' ? top : id;
+    if (held?.cancelled) drop({ id, isNew, session: focused() });
+    // The box already open for it keeps what is typed in it.
+    else if (ui.editing?.id === at && ui.editing.mode === mode) document.querySelector('[data-canvas-comment-text]')?.focus();
+    else setUi({ active: top, opened: top, editing: { id: at, mode, isNew, held, session: focused() } });
     return true;
   },
   filter: () => ui.filter,

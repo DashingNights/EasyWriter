@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use ew_doc::graphic::{Graphic, GraphicItem, GraphicKind, PathSeg, TextAlign};
 use ew_doc::para::{InlineObject, ShapeKind};
-use ew_doc::props::{Border, BorderStyle, Rgb, TextColor, TextDirection, Underline};
+use ew_doc::props::{Border, BorderStyle, Ink, Rgb, TextDirection, Underline};
 use ew_doc::section::SectionStart;
 use ew_doc::{Block, Document, Path, StoryRef};
 use ew_fonts::BezPath;
@@ -30,9 +30,11 @@ pub use glyphs::{
 };
 pub use lines::{mark_text_width, section_break_label};
 pub(crate) use objects::inline_rect;
+pub use objects::shape_draws;
 pub use options::{
-    BalloonMode, BoxDraws, BoxMark, BoxMarkKind, BoxPlaced, BoxSet, ChangeBar, CommentDisplay,
-    DeleteMark, DisplayOptions, FormattingMarks, InsertMark, MarkupOptions, WithBoxes,
+    BalloonMode, BoxDraws, BoxMark, BoxMarkKind, BoxPlaced, BoxSet, CellColor, ChangeBar,
+    CommentDisplay, DeleteMark, DisplayOptions, FieldShading, FormattingMarks, InsertMark,
+    MarkupOptions, ShadedField, WithBoxes,
 };
 pub use page::{
     CHANGE_BAR, ItemDisplay, MOVE_COLOR, SIMPLE_BAR, object_display, page_display, page_layers,

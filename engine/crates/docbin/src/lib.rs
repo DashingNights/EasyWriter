@@ -31,6 +31,12 @@ mod sprm;
 mod stsh;
 mod table;
 
+/// OfficeArt records and pictures, shared with the .ppt reader (super-slides, import/ppt).
+pub mod art {
+    pub use crate::media::{MAX_DECODE_WORK, MAX_MEDIA_BYTES, MAX_PICTURES, decode_work};
+    pub use crate::officeart::{Blip, Decode, Rec, blip, children, fbse_record, record, rt};
+}
+
 use ew_doc::para::{InlineObject, NoteKind, Paragraph, Run};
 use ew_doc::props::{CharProps, NumRef};
 use ew_doc::section::HeaderSet;
@@ -1082,7 +1088,7 @@ fn push_formatted<'a>(
         && let Some((ftc, xchar)) = symbol_operand(grpprl)
     {
         if let Some(font) = ctx.fonts.get(usize::from(ftc)) {
-            props.font = Some(font.clone());
+            props.font = Some(font.clone().into());
         }
         if let Some(sym) = char::from_u32(u32::from(xchar)) {
             c = sym;

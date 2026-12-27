@@ -378,9 +378,7 @@ fn khmer_ignores_the_ligature_setting() {
             ..Default::default()
         };
         let mut d = Document::new();
-        d.body = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(
-            text, chr,
-        ))];
+        d.body = vec![ew_doc::para_block(ew_doc::Paragraph::with_text(text, chr))];
         let l = lay(&d);
         para_layout(&l, 0)
             .glyphs

@@ -6,11 +6,11 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use serde_json::{Value, json};
 use ew_doc::para::InlineObject;
 use ew_doc::props::LineSpacing;
 use ew_doc::{Block, Document, Paragraph, Path, Pos, StoryRef};
 use ew_doc_layout::{DocLayout, Page, ParaLayout, Placed};
+use serde_json::{Value, json};
 
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 
@@ -364,9 +364,9 @@ fn move_page(s: &mut Session, v: &Value) -> CmdResult {
 mod tests {
     use std::sync::Arc;
 
-    use serde_json::json;
     use ew_doc::para::InlineObject;
     use ew_doc::{Block, Document, Paragraph, Path, Pos, StoryRef, Table, para_block};
+    use serde_json::json;
 
     use super::body_lines;
     use crate::{Selection, Session};

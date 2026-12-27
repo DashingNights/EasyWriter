@@ -1304,8 +1304,8 @@ fn stroked_segments(bytes: &[u8]) -> Vec<(kurbo::Point, kurbo::Point, f64)> {
 fn rounded_rectangle_corners_follow_their_radius() {
     // `roundRect` with its own `adj`: Word's address boxes use small corners (adj 3565: 3.6% of
     // the shorter side), which were drawn at 16%.
-    use kurbo::Shape;
     use ew_doc::para::{Anchor, Float, ShapeKind, Wrap};
+    use kurbo::Shape;
     let doc = |corner: Option<u32>| {
         let float = Float {
             wrap: Wrap::InFrontOfText,
@@ -2073,11 +2073,7 @@ fn progressive_jpeg_header(w: u16, h: u16) -> Vec<u8> {
 /// #3644: a progressive JPEG's coefficients count toward the budget, beside its output.
 #[test]
 fn progressive_jpeg_coefficients_count_toward_the_image_budget() {
-    assert!(ew_geom::decode_fits(
-        7900,
-        7900,
-        ew_geom::MAX_DECODED_BYTES
-    ));
+    assert!(ew_geom::decode_fits(7900, 7900, ew_geom::MAX_DECODED_BYTES));
     assert!(load_image(&Arc::new(progressive_jpeg_header(7900, 7900))).is_none());
     let mut baseline = Vec::new();
     image::RgbImage::new(64, 64)
@@ -3120,10 +3116,8 @@ fn rtl_sample() -> Document {
     // Right to left: all but "Hello world".
     for i in [0, 1, 2, 4] {
         let at = ew_doc::Pos::body(i, 0);
-        d.format_paragraphs(&at, &at, &|p: &mut ew_doc::ParaProps| {
-            p.bidi = Some(true)
-        })
-        .unwrap();
+        d.format_paragraphs(&at, &at, &|p: &mut ew_doc::ParaProps| p.bidi = Some(true))
+            .unwrap();
     }
     for (i, rtl) in [true, true, true, false, true].into_iter().enumerate() {
         let Some(Block::Para(p)) = d.body.get(i).map(|b| &**b) else {
@@ -3661,6 +3655,32 @@ fn metadata_language_overrides_and_fallbacks_are_preserved() {
     }
 }
 
+/// An exported PDF names Super, the app that made it, as its Creator and Producer (with the version after a space where a host set
+/// one), in the document information and in the XMP metadata, and names no other app.
+#[test]
+fn an_exported_pdf_names_super_as_its_creator_and_producer() {
+    let opts = PdfOptions {
+        compress: false,
+        ..Default::default()
+    };
+    let bytes = export(&Document::from_text("Made by EasyWriter"), &opts).expect("the export");
+    let raw = String::from_utf8_lossy(&bytes);
+    assert!(
+        !raw.contains("Super"),
+        "the PDF names Super somewhere"
+    );
+    let pdf = hayro_syntax::Pdf::new(bytes).expect("the PDF parses");
+    let info = pdf.metadata();
+    for (field, value) in [("Creator", &info.creator), ("Producer", &info.producer)] {
+        let value = value.as_deref().expect("the field is written");
+        assert!(
+            value == b"EasyWriter" || value.starts_with(b"EasyWriter "),
+            "{field} is {:?}",
+            String::from_utf8_lossy(value)
+        );
+    }
+}
+
 #[test]
 fn bundled_unicode_glyphs_are_visible_and_extractable() {
     const TEXT: &str = "café naïve — coöperate Ελληνικά Привет Tiếng Việt";
@@ -4046,12 +4066,12 @@ fn shape_gradients_export_as_shadings() {
     let stops = vec![
         GradStop {
             pos: 0.0,
-            color: Rgb::BLACK,
+            color: Rgb::BLACK.into(),
             transparency: 0.0,
         },
         GradStop {
             pos: 100.0,
-            color: Rgb::WHITE,
+            color: Rgb::WHITE.into(),
             transparency: 0.0,
         },
     ];
@@ -4080,7 +4100,7 @@ fn shape_gradients_export_as_shadings() {
             focus: [50.0; 4],
         }),
         ShapeFill::Solid {
-            color: Rgb::WHITE,
+            color: Rgb::WHITE.into(),
             transparency: 70.0,
         },
     ] {
@@ -4108,6 +4128,55 @@ fn shape_gradients_export_as_shadings() {
     assert!(raw.contains("/ca 0.3"), "30% opaque fill");
 }
 
+/// An angular gradient fill is a sweep, which a PDF states as a function shading (type 1) of a PostScript function
+/// (type 4) of the angle.
+#[test]
+fn an_angular_fill_exports_as_a_function_shading() {
+    use ew_doc::fill::{Fill as ShapeFill, Gradient, GradientFlip, GradientKind};
+    use ew_doc::wordart::GradStop;
+    let stop = |pos: f32, color: Rgb| GradStop {
+        pos,
+        color: color.into(),
+        transparency: 0.0,
+    };
+    let angular = ShapeFill::Gradient(Arc::new(Gradient {
+        stops: vec![stop(0.0, Rgb::BLACK), stop(100.0, Rgb::WHITE)],
+        kind: GradientKind::Angular {
+            angle: 30.0,
+            focus: [0.0; 4],
+        },
+        tile: None,
+        rot_with_shape: true,
+        flip: GradientFlip::None,
+    }));
+    let mut d = Document::from_text("");
+    let at = ew_doc::Pos {
+        story: ew_doc::StoryRef::Body,
+        path: ew_doc::Path::top(0),
+        off: 0,
+    };
+    let shape = ew_doc::shape::Legacy {
+        kind: ShapeKind::Rectangle,
+        fill: Some(angular),
+        ..Default::default()
+    }
+    .into_object(50.0, 50.0, Default::default(), None);
+    d.insert_object(&at, shape, &Default::default()).unwrap();
+    let raw = String::from_utf8_lossy(
+        &export(
+            &d,
+            &PdfOptions {
+                compress: false,
+                ..Default::default()
+            },
+        )
+        .unwrap(),
+    )
+    .into_owned();
+    assert!(raw.contains("/ShadingType 1"), "a function shading");
+    assert!(raw.contains("/FunctionType 4"), "a PostScript function");
+}
+
 /// A tagged PDF of a paragraph with one blue rectangle placed by `float`: a text box showing
 /// "Inside the box" when `text_box`.
 fn tagged_shape_pdf(float: ew_doc::para::Float, text_box: bool) -> String {
@@ -4129,9 +4198,7 @@ fn tagged_shape_pdf(float: ew_doc::para::Float, text_box: bool) -> String {
     };
     let shape = ew_doc::shape::Legacy {
         kind,
-        fill: Some(ew_doc::fill::Fill::solid(ew_doc::props::Rgb(
-            0, 0, 0xff,
-        ))),
+        fill: Some(ew_doc::fill::Fill::solid(ew_doc::props::Rgb(0, 0, 0xff))),
         ..Default::default()
     }
     .into_object(120.0, 60.0, float, story);
@@ -4583,15 +4650,15 @@ fn baseline_is_the_most_shared_y() {
 /// even-odd rule and a pen, a group moved, clipped, faded and multiplied, and a pattern fill drawn cell by cell.
 #[test]
 fn display_lists_export_as_pages() {
+    use ew_scene::{
+        Blend, DisplayList, FillRule as Rule, Group, Layer, NoMedia, Paint, Pen, VectorPath,
+    };
     use hayro_interpret::font::Glyph;
     use hayro_interpret::{
         BlendMode, ClipPath, Context, Device, GlyphDrawMode, Image, InterpreterCache,
         InterpreterSettings, Paint as Hp, PathDrawMode, SoftMask, interpret_page,
     };
     use kurbo::Shape;
-    use ew_scene::{
-        Blend, DisplayList, FillRule as Rule, Group, Layer, NoMedia, Paint, Pen, VectorPath,
-    };
     #[derive(Default)]
     struct Count {
         paths: usize,
@@ -4985,8 +5052,7 @@ fn pdf_kind_path(kind: ShapeKind, w: f32, h: f32) -> kurbo::BezPath {
 
 /// The paths a page of `items`, 400 points square, paints, in the page's points, with how each is painted.
 fn painted_items(items: Vec<Draw>) -> Vec<(kurbo::BezPath, hayro_interpret::PathDrawMode)> {
-    let list =
-        ew_scene::DisplayList::new(400.0, 400.0, None, vec![ew_scene::Layer::of(items)]);
+    let list = ew_scene::DisplayList::new(400.0, 400.0, None, vec![ew_scene::Layer::of(items)]);
     painted(&export_lists(&[list], &ew_scene::NoMedia).expect("the page exports"))
         .into_iter()
         .map(|(path, mode)| (page_space(&path, 400.0), mode))
@@ -5051,14 +5117,8 @@ fn a_pdf_holds_the_definitions_figure_in_each_outline_and_the_stars_shadow() {
         ..Default::default()
     };
     for kind in [ShapeKind::Star, ShapeKind::Heart, ShapeKind::Arrow] {
-        let painted = painted_items(vec![kind_item(
-            kind,
-            rect,
-            ew_scene::Join::Round,
-            shadow,
-        )]);
-        let figure =
-            ew_scene::shape_path(kind, kurbo::Rect::new(100.0, 100.0, 300.0, 250.0), None);
+        let painted = painted_items(vec![kind_item(kind, rect, ew_scene::Join::Round, shadow)]);
+        let figure = ew_scene::shape_path(kind, kurbo::Rect::new(100.0, 100.0, 300.0, 250.0), None);
         let outlines = painted
             .iter()
             .filter(|(p, _)| figures_apart(p, &figure) <= 0.1)
@@ -5138,7 +5198,7 @@ fn an_unfilled_rect_with_a_gradient_outline_keeps_its_shadow_in_a_pdf() {
     use ew_doc::shape::{Geometry, Layer, Shape, Stroke};
     let stop = |pos: f32, color: Rgb| ew_doc::wordart::GradStop {
         pos,
-        color,
+        color: color.into(),
         transparency: 0.0,
     };
     let gradient = Fill::Gradient(Arc::new(Gradient {
@@ -5217,13 +5277,13 @@ fn an_effects_only_group_with_no_effect_draws_nothing_in_a_pdf() {
 /// an `Isolated` one goes in as an isolated group.
 #[test]
 fn through_and_isolated_groups_reach_a_pdf_as_a_clip_and_a_group() {
+    use ew_scene::{
+        Blend, DisplayList, FillRule, Group, Isolation, Layer, NoMedia, Paint, VectorPath,
+    };
     use hayro_interpret::font::Glyph;
     use hayro_interpret::{
         BlendMode, ClipPath, Context, Device, GlyphDrawMode, Image, InterpreterCache,
         InterpreterSettings, Paint as Hp, PathDrawMode, SoftMask, interpret_page,
-    };
-    use ew_scene::{
-        Blend, DisplayList, FillRule, Group, Isolation, Layer, NoMedia, Paint, VectorPath,
     };
     #[derive(Default)]
     struct Count {
@@ -5311,6 +5371,103 @@ fn through_and_isolated_groups_reach_a_pdf_as_a_clip_and_a_group() {
     );
 }
 
+/// A masked group goes into a PDF as its vector content under an alpha soft mask, with no picture; one whose mask holds
+/// an effect (a luminance mask's brightness) goes in as one picture, with no soft mask.
+#[test]
+fn a_masked_group_reaches_a_pdf_as_a_soft_mask_or_one_picture() {
+    use ew_scene::{DisplayList, Effect, FillRule, Group, Layer, NoMedia, Paint, VectorPath};
+    use hayro_interpret::font::Glyph;
+    use hayro_interpret::{
+        BlendMode, ClipPath, Context, Device, GlyphDrawMode, Image, InterpreterCache,
+        InterpreterSettings, Paint as Hp, PathDrawMode, SoftMask, interpret_page,
+    };
+    #[derive(Default)]
+    struct Count {
+        soft_masks: usize,
+        images: usize,
+    }
+    impl Device<'_> for Count {
+        fn set_soft_mask(&mut self, mask: Option<SoftMask<'_>>) {
+            self.soft_masks += usize::from(mask.is_some());
+        }
+        fn set_blend_mode(&mut self, _: BlendMode) {}
+        fn draw_path(
+            &mut self,
+            _: &kurbo::BezPath,
+            _: kurbo::Affine,
+            _: &Hp<'_>,
+            _: &PathDrawMode,
+        ) {
+        }
+        fn push_clip_path(&mut self, _: &ClipPath) {}
+        fn push_transparency_group(&mut self, _: f32, mask: Option<SoftMask<'_>>, _: BlendMode) {
+            self.soft_masks += usize::from(mask.is_some());
+        }
+        fn draw_glyph(
+            &mut self,
+            _: &Glyph<'_>,
+            _: kurbo::Affine,
+            _: kurbo::Affine,
+            _: &Hp<'_>,
+            _: &GlyphDrawMode,
+        ) {
+        }
+        fn draw_image(&mut self, _: Image<'_, '_>, _: kurbo::Affine) {
+            self.images += 1;
+        }
+        fn pop_clip_path(&mut self) {}
+        fn pop_transparency_group(&mut self) {}
+    }
+    let square = |x0: f64, x1: f64, color| {
+        Draw::Vector(Box::new(VectorPath {
+            path: kurbo::Shape::to_path(&kurbo::Rect::new(x0, 20.0, x1, 80.0), 0.1),
+            rule: FillRule::NonZero,
+            fill: Some(Paint::solid(color)),
+            pen: None,
+        }))
+    };
+    let count = |mask: Group| {
+        let masked = Group {
+            mask: Some(mask.into()),
+            ..Group::of(vec![square(10.0, 90.0, ew_doc::props::Rgb(37, 99, 235))])
+        };
+        let list = DisplayList::new(
+            100.0,
+            100.0,
+            None,
+            vec![Layer::of(vec![Draw::Group(masked.into())])],
+        );
+        let bytes = export_lists(&[list], &NoMedia).expect("the page exports");
+        let pdf = hayro_syntax::Pdf::new(bytes).expect("parse");
+        let cache = InterpreterCache::new();
+        let mut ctx = Context::new(
+            kurbo::Affine::IDENTITY,
+            kurbo::Rect::new(0.0, 0.0, 1.0, 1.0),
+            &cache,
+            pdf.xref(),
+            InterpreterSettings::default(),
+        );
+        let mut c = Count::default();
+        interpret_page(&pdf.pages()[0], &mut ctx, &mut c);
+        (c.soft_masks, c.images)
+    };
+    let mask = || vec![square(30.0, 60.0, ew_doc::props::Rgb::BLACK)];
+    let (soft_masks, images) = count(Group::of(mask()));
+    assert!(
+        soft_masks >= 1 && images == 0,
+        "alpha: {soft_masks} soft masks, {images} images"
+    );
+    let (soft_masks, images) = count(Group {
+        effects: vec![Effect::Luma],
+        ..Group::of(mask())
+    });
+    assert_eq!(
+        (soft_masks, images),
+        (0, 1),
+        "luminance: one picture and no soft mask"
+    );
+}
+
 /// A shadowed hexagon exported to a PDF holds its shadow alone as one picture, and over it its fill and its outline as
 /// paths on the screen's figure.
 #[test]
@@ -5328,9 +5485,9 @@ fn a_shadowed_hexagon_keeps_its_outline_a_path_and_its_shadow_a_picture_in_a_pdf
             name: PresetName::new("hexagon").expect("a preset name"),
             adjust: Vec::new(),
         }),
-        fills: vec![solid(Rgb(0x44, 0x72, 0xc4))],
+        fills: vec![solid((Rgb(0x44, 0x72, 0xc4)).into())],
         stroke: Stroke {
-            paints: vec![solid(Rgb::BLACK)],
+            paints: vec![solid(Rgb::BLACK.into())],
             width: 2.0,
             ..Stroke::default()
         },
@@ -5356,8 +5513,7 @@ fn a_shadowed_hexagon_keeps_its_outline_a_path_and_its_shadow_a_picture_in_a_pdf
             _ => None,
         })
         .collect();
-    let list =
-        ew_scene::DisplayList::new(400.0, 400.0, None, vec![ew_scene::Layer::of(items)]);
+    let list = ew_scene::DisplayList::new(400.0, 400.0, None, vec![ew_scene::Layer::of(items)]);
     let pdf = drawn(&export_lists(&[list], &ew_scene::NoMedia).expect("the page exports"));
     assert!(
         matches!(pdf.first(), Some(Drawn::Picture)),

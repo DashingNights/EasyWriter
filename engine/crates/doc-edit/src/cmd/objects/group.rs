@@ -1,10 +1,10 @@
 use super::arrange::{MAX_OFFSET, move_object, unalign};
 use super::select::{
-    INK_GROUP, holds_ink, min_size, movable_story, object_ref, object_selection, picked_objects,
-    selected, shown_members,
+    INK_GROUP, can_picture_layout, holds_ink, min_size, movable_story, object_ref,
+    object_selection, picked_objects, selected, shown_members,
 };
 use super::{
-    CmdError, CmdResult, Float, InlineObject, Pos, Selection, Session, Spin, Value, Wrap, json,
+    CmdError, CmdResult, Float, InlineObject, Pos, Selection, Session, Spin, Value, Wrap, json, p,
     sel_result,
 };
 
@@ -155,12 +155,7 @@ pub(super) fn group(s: &mut Session, _: &Value) -> CmdResult {
             let mut obj = obj.clone();
             obj.set_size(cw, ch);
             if let Some(f) = obj.float_mut() {
-                // Each member keeps its own alt text.
-                let alt = std::mem::take(&mut f.alt);
-                *f = Float {
-                    alt,
-                    ..Float::default()
-                };
+                *f = placed(f, Float::default());
                 f.set_spin(spin);
             }
             GroupChild {
@@ -170,17 +165,14 @@ pub(super) fn group(s: &mut Session, _: &Value) -> CmdResult {
             }
         })
         .collect();
-    // The group takes the first member's placement; its members keep their own alt text.
-    let mut float = found
+    let float = found
         .first()
         .and_then(|(o, _)| o.frame())
         .map(|(_, _, f)| Float {
-            alt: Default::default(),
             regroup: 0,
-            ..f.clone()
+            ..placed(&Float::default(), f.clone())
         })
         .unwrap_or_default();
-    float.set_spin(Spin::default());
     let grouped = InlineObject::Group {
         w,
         h,
@@ -227,6 +219,129 @@ pub(super) fn group(s: &mut Session, _: &Value) -> CmdResult {
     Ok(
         json!({"object": serde_json::to_value(o).unwrap_or(Value::Null), "pos": crate::cmd::pos_json(&pos)}),
     )
+}
+
+/// Turn the selected pictures into one diagram of a picture layout (Picture Format › Picture Layout): an item per picture in
+/// the order they were picked, holding its bytes with its alt text as the item's text. The diagram fills the box around them
+/// all, where the first of them in the text stood, floating as that one floated, and is selected.
+pub(super) fn picture_layout(s: &mut Session, v: &Value) -> CmdResult {
+    use ew_doc::smart_art::{SmartArtItem, SmartArtLayout, SmartArtSpec};
+    let layout = p::str(v, "layout")
+        .and_then(SmartArtLayout::from_id)
+        .filter(|l| l.holds_pictures())
+        .ok_or_else(|| CmdError::Params("`layout`: a picture layout".into()))?;
+    if let Some(why) = can_picture_layout(s) {
+        return Err(CmdError::Disabled(why.into()));
+    }
+    let order = picked_objects(s);
+    let mut picks = order.clone();
+    picks.sort();
+    let first = picks[0].clone();
+    if picks.iter().any(|p| p.story != first.story) {
+        return Err(CmdError::Disabled(
+            "pictures in different stories (body, header, footer) can't become one diagram".into(),
+        ));
+    }
+    let layout_now = s.layout();
+    let mut items = Vec::with_capacity(order.len());
+    let mut hits = Vec::with_capacity(order.len());
+    for pos in &order {
+        let Some(InlineObject::Image { media, alt, .. }) =
+            s.doc.para_at(pos).and_then(|q| q.object_at(pos.off))
+        else {
+            return Err(CmdError::Failed("object vanished".into()));
+        };
+        items.push(SmartArtItem {
+            picture: Some(media.as_str().to_owned()),
+            ..SmartArtItem::new(alt.as_str(), 0)
+        });
+        hits.push(
+            layout_now
+                .object(pos, s.page_hint)
+                .ok_or_else(|| CmdError::Failed("the object isn't laid out".into()))?,
+        );
+    }
+    let page = hits.first().map_or(0, |h| h.page);
+    if hits.iter().any(|h| h.page != page) {
+        return Err(CmdError::Disabled(
+            "pictures on different pages can't become one diagram".into(),
+        ));
+    }
+    let float = match s.doc.para_at(&first).and_then(|q| q.object_at(first.off)) {
+        Some(o) if o.is_floating() => {
+            if first.path.depth() > 0 || !movable_story(s, first.story) {
+                return Err(CmdError::Disabled(
+                    "only pictures in the body text, headers and footers (not in tables) can become a floating diagram"
+                        .into(),
+                ));
+            }
+            o.frame().map(|(_, _, f)| {
+                let mut f = Float {
+                    alt: Default::default(),
+                    hyperlink: None,
+                    regroup: 0,
+                    ..f.clone()
+                };
+                f.set_spin(Spin::default());
+                f
+            })
+        }
+        _ => None,
+    };
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for hit in &hits {
+        let r = hit.spin.bounds(hit.rect);
+        (x0, y0) = (x0.min(r.x), y0.min(r.y));
+        (x1, y1) = (x1.max(r.right()), y1.max(r.bottom()));
+    }
+    let (w, h) = crate::cmd::smart_art::fitted(s, x1 - x0, y1 - y0);
+    let spec = SmartArtSpec {
+        items,
+        ..SmartArtSpec::sample(layout)
+    };
+    let graphic = crate::cmd::smart_art::smart_art_graphic(
+        spec,
+        &s.doc.settings.theme_colors,
+        &s.doc.media,
+        w,
+        h,
+    );
+    let out = graphic.smart_art.clone();
+    let len = ew_doc::para::OBJ.len_utf8();
+    for pos in picks.iter().rev() {
+        s.doc.delete_range(
+            pos,
+            &Pos {
+                off: pos.off + len,
+                ..pos.clone()
+            },
+        )?;
+    }
+    let at = s.doc.clamp(&first);
+    let diagram = InlineObject::Graphic {
+        w,
+        h,
+        alt: String::new(),
+        float: float.clone().unwrap_or_default(),
+        graphic: std::sync::Arc::new(graphic),
+    };
+    s.doc
+        .insert_object(&at, diagram, &ew_doc::CharProps::default())?;
+    s.touch();
+    let pos = if float.is_some() {
+        move_object(s, at, Some(page as u64), x0, y0, (w, h))?
+    } else {
+        at
+    };
+    s.also_selected.clear();
+    s.sel = Selection {
+        anchor: pos.clone(),
+        focus: Pos {
+            off: pos.off + len,
+            ..pos.clone()
+        },
+    };
+    Ok(json!({"smartArt": out.as_deref(), "pos": crate::cmd::pos_json(&pos)}))
 }
 
 /// Split the selected group back into its pictures and shapes (Layout › Arrange › Ungroup), in
@@ -285,14 +400,11 @@ pub(super) fn ungroup(s: &mut Session, _: &Value) -> CmdResult {
             // Grown to its smallest size about its centre, so it stays centred where it was.
             let (x, y) = (x - (mw - cw) / 2.0, y - (mh - ch) / 2.0);
             if let Some(f) = c.float_mut() {
-                // Each member keeps its own alt text; the group's placement is shared out.
-                let alt = std::mem::take(&mut f.alt);
                 *f = Float {
                     x: (float.x + x).clamp(-MAX_OFFSET, MAX_OFFSET),
                     y: (float.y + y).clamp(-MAX_OFFSET, MAX_OFFSET),
-                    alt,
                     regroup: tag,
-                    ..float.clone()
+                    ..placed(f, float.clone())
                 };
                 f.set_spin(spin);
             }
@@ -314,9 +426,7 @@ pub(super) fn ungroup(s: &mut Session, _: &Value) -> CmdResult {
     let mut placed = Vec::new();
     for m in members {
         placed.push(at.clone());
-        at = s
-            .doc
-            .insert_object(&at, m, &ew_doc::CharProps::default())?;
+        at = s.doc.insert_object(&at, m, &ew_doc::CharProps::default())?;
     }
     let first = placed.first().cloned().unwrap_or(pos);
     s.sel = Selection {
@@ -328,4 +438,66 @@ pub(super) fn ungroup(s: &mut Session, _: &Value) -> CmdResult {
     };
     s.also_selected = placed.into_iter().skip(1).collect();
     sel_result(s)
+}
+
+/// `own` placed where `place` puts a drawing in the text: `place`'s placement fields with `own`'s other fields, hidden
+/// when either is.
+fn placed(own: &Float, place: Float) -> Float {
+    // Every field is named, so a field added to `Float` does not build until it is put on one side.
+    let Float {
+        wrap,
+        wrap_text,
+        h_rel,
+        v_rel,
+        x,
+        y,
+        h_align,
+        v_align,
+        dist,
+        dist_top,
+        dist_bottom,
+        effect,
+        wrap_polygon,
+        outside_cell,
+        z,
+        id,
+        rel_w,
+        rel_h,
+        regroup,
+        hidden,
+        rot: _,
+        flip_h: _,
+        flip_v: _,
+        alt: _,
+        crop_shape: _,
+        outline: _,
+        fx: _,
+        kept_look: _,
+        r#box: _,
+        link: _,
+        hyperlink: _,
+    } = place;
+    Float {
+        wrap,
+        wrap_text,
+        h_rel,
+        v_rel,
+        x,
+        y,
+        h_align,
+        v_align,
+        dist,
+        dist_top,
+        dist_bottom,
+        effect,
+        wrap_polygon,
+        outside_cell,
+        z,
+        id,
+        rel_w,
+        rel_h,
+        regroup,
+        hidden: hidden || own.hidden,
+        ..own.clone()
+    }
 }

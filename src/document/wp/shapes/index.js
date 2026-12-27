@@ -12,7 +12,7 @@ import { commandOf, galleryOf, run } from '../../../tooling/registry.js';
 import { gallerySections, inGallery, kindEntry, librarySections, LINE_SHAPES, lineEntry, recentWith } from '../../../tooling/shape-picker.mjs';
 import { ShapeIcon as KindIcon, ShapeList } from '../../../tooling/ShapePicker.jsx';
 import { arm } from './crosshair.js';
-import { changedShape, DASH_MAP, defaultOf, HEAD_MAP, PX, SHAPE_MAP, shadowGallery, shapeItem, styleGallery, WEIGHTS, weightLabel } from './map.mjs';
+import { changedShape, DASH_MAP, defaultOf, effectNow, HEAD_MAP, PX, SHAPE_EFFECTS, SHAPE_MAP, shadowGallery, shapeItem, styleGallery, WEIGHTS, weightLabel } from './map.mjs';
 import { forgetChanges, lookFor, looksIn } from './looks.js';
 import { withObjectDefault } from '../design/model.mjs';
 import { linkColor } from '../../docx/dml.mjs';
@@ -381,14 +381,18 @@ const GALLERIES = {
   [`${LINE}.dashes`]: both(() => Object.entries(DASH_MAP).map(([id, [label]]) => ({ id, label }))),
   [`${LINE}.arrows`]: both(() => Object.keys(HEAD_MAP).map((id, i) => ({ id, label: `Arrow Style ${i + 1}`, desc: `${HEAD_MAP[id].start} to ${HEAD_MAP[id].end}` }))),
   [`${FILL}.gradient`]: both(() => GRADIENTS.map(([id, label]) => ({ id, label }))),
-  // The canvas engine draws a shape's shadow, glow and soft edges (canvas/rows/objects.mjs SHAPE_EFFECTS).
+  // The canvas engine draws a shape's shadow, glow and soft edges.
   [`${P}.shapeEffects`]: both((ctx) => {
     const t = targetOf(ctx);
     const fx = t?.kind === 'textbox' ? t.node.attrs.effects ?? {} : {};
     return Object.entries(EFFECTS).map(([id, [label]]) => ({ id, label, active: !!fx[id] }));
   }, (ctx) => {
-    const fx = ctx.read('object.get', {})?.shape?.effects ?? {};
-    return [['shadow', 'shadow'], ['glow', 'glow'], ['softEdges', 'softEdge']].map(([id, key]) => ({ id, label: EFFECTS[id][0], active: !!fx[key] }));
+    const fx = ctx.read('object.get', {})?.shape?.effects;
+    return Object.entries(SHAPE_EFFECTS).flatMap(([id, s]) => {
+      const now = effectNow(id, fx);
+      return [['none', s.none], ...s.options].map(([v, label]) => ({ id: `${id}:${v}`, label, group: s.label, active: v === now }))
+        .concat({ id: `${id}.options`, label: `${s.label} Options...`, group: s.label });
+    });
   }),
 };
 

@@ -7,8 +7,8 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use serde_json::{Value, json};
 use ew_doc::{Block, Pos};
+use serde_json::{Value, json};
 
 use super::paste::{adopt, insert};
 use super::{delete_selection, parse_pos, pos_json, sel_result};

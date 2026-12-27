@@ -3,11 +3,11 @@
 //! format, style, start, restart rule, linked paragraph style, alignment, indents, what follows
 //! the number and the number's font.
 
-use serde_json::{Value, json};
 use ew_doc::StoryRef;
 use ew_doc::numbering::{Level, LevelSuffix, ListKind, levels_for};
-use ew_doc::props::{Align, NumRef, Rgb, TextColor};
+use ew_doc::props::{Align, FontName, FontScript, Ink, NumRef, Rgb, TextColor, ThemeScope};
 use ew_doc::section::NumFormat;
+use serde_json::{Value, json};
 
 use super::sel_result;
 use crate::{CmdError, CmdResult, CommandSpec, Session, p};
@@ -29,11 +29,11 @@ pub fn specs() -> Vec<CommandSpec> {
     ]
 }
 
-/// A level as `list.define` takes it.
-pub fn level_json(l: &Level) -> Value {
-    let color = match l.chr.color {
-        Some(TextColor::Rgb(c)) => json!(c.hex()),
-        _ => Value::Null,
+/// A level as `list.define` takes it, its colour and font as they are under `scope`.
+pub fn level_json(l: &Level, scope: ThemeScope) -> Value {
+    let color = match l.chr.color.map(|c| c.ink(scope)) {
+        Some(Ink::Rgb(c)) => json!(c.hex()),
+        Some(Ink::Auto) | None => Value::Null,
     };
     json!({
         "format": l.format.ooxml(),
@@ -54,7 +54,7 @@ pub fn level_json(l: &Level) -> Value {
             LevelSuffix::Nothing => "nothing",
         },
         "tabAt": l.tab,
-        "font": l.chr.font,
+        "font": l.chr.face(FontScript::Latin, scope),
         "bold": l.chr.bold.unwrap_or(false),
         "italic": l.chr.italic.unwrap_or(false),
         "color": color,
@@ -62,8 +62,9 @@ pub fn level_json(l: &Level) -> Value {
     })
 }
 
-/// `base` changed by the fields `v` gives.
-pub fn level_from(mut l: Level, i: usize, v: &Value) -> Level {
+/// `base` changed by the fields `v` gives. A colour or font given as the one `base` reports under `scope` leaves `base`'s as it
+/// is, so a level redefined from its own facts keeps a theme colour or font.
+pub fn level_from(mut l: Level, i: usize, v: &Value, scope: ThemeScope) -> Level {
     let pt = |k: &str| p::f32(v, k).map(|x| x.clamp(-1584.0, 1584.0));
     if let Some(f) = p::str(v, "format") {
         l.format = NumFormat::from_ooxml(f);
@@ -121,9 +122,10 @@ pub fn level_from(mut l: Level, i: usize, v: &Value) -> Level {
     }
     match v.get("font") {
         Some(Value::Null) => l.chr.font = None,
-        Some(Value::String(s)) => {
-            l.chr.font =
-                Some(s.chars().take(64).collect()).filter(|s: &String| !s.trim().is_empty())
+        Some(Value::String(s)) if l.chr.face(FontScript::Latin, scope) != Some(s.as_str()) => {
+            l.chr.font = Some(s.chars().take(64).collect())
+                .filter(|s: &String| !s.trim().is_empty())
+                .map(FontName::from)
         }
         _ => {}
     }
@@ -135,7 +137,13 @@ pub fn level_from(mut l: Level, i: usize, v: &Value) -> Level {
     }
     match v.get("color") {
         Some(Value::Null) => l.chr.color = None,
-        Some(Value::String(s)) => l.chr.color = Rgb::parse(s).map(TextColor::Rgb).or(l.chr.color),
+        Some(Value::String(s)) => {
+            if let Some(c) = Rgb::parse(s)
+                && l.chr.color.map(|c| c.ink(scope)) != Some(Ink::Rgb(c))
+            {
+                l.chr.color = Some(TextColor::Rgb(c));
+            }
+        }
         _ => {}
     }
     if let Some(b) = p::bool(v, "legal") {
@@ -184,7 +192,10 @@ fn get(s: &mut Session, v: &Value) -> CmdResult {
         .or_else(|| caret_list(s))
         .ok_or_else(|| CmdError::Failed("not in a list".into()))?;
     let levels = levels_of(s, num).ok_or_else(|| CmdError::Params("no such list".into()))?;
-    Ok(json!({"num": num, "levels": levels.iter().map(level_json).collect::<Vec<_>>()}))
+    let scope = s.doc.settings.theme_scope();
+    Ok(
+        json!({"num": num, "levels": levels.iter().map(|l| level_json(l, scope)).collect::<Vec<_>>()}),
+    )
 }
 
 fn define(s: &mut Session, v: &Value) -> CmdResult {
@@ -209,7 +220,7 @@ fn define(s: &mut Session, v: &Value) -> CmdResult {
         .into_iter()
         .enumerate()
         .map(|(i, l)| match given.get(i) {
-            Some(lv) if lv.is_object() => level_from(l, i, lv),
+            Some(lv) if lv.is_object() => level_from(l, i, lv, s.doc.settings.theme_scope()),
             _ => l,
         })
         .collect();
@@ -573,9 +584,9 @@ pub fn more_specs() -> Vec<CommandSpec> {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
     use ew_doc::Document;
     use ew_doc_layout::Placed;
+    use serde_json::json;
 
     use crate::Session;
 
@@ -664,10 +675,7 @@ mod tests {
         // Second and third paragraphs one and two levels down.
         let paths = s.doc.para_paths(ew_doc::StoryRef::Body);
         for (k, lvl) in [(1usize, 1u8), (2, 2)] {
-            let p = s
-                .doc
-                .para_mut(ew_doc::StoryRef::Body, &paths[k])
-                .unwrap();
+            let p = s.doc.para_mut(ew_doc::StoryRef::Body, &paths[k]).unwrap();
             p.props.numbering = Some(ew_doc::props::NumRef { num, level: lvl });
             p.touch();
         }

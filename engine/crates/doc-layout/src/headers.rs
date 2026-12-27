@@ -8,6 +8,8 @@ use super::{
     Arc, Document, HashMap, HashSet, HeaderSet, InlineObject, Page, Path, Rect, SectionProps,
     SectionStart, StoryRef, ViewMode, fields, styleref, work,
 };
+use ew_doc::{MultiplePages, Settings};
+use std::borrow::Cow;
 
 /// Whether a section that starts on a new page needs a blank page first so it lands on the right
 /// side, and the page number it restarts at. `last` is the number of the page before it and
@@ -57,20 +59,43 @@ pub(crate) fn section_side(
 /// section's resolved once for the whole layout in document order rather than by looking back
 /// over the sections before it whenever one is needed.
 pub(crate) struct HfLinks<'a> {
-    pub(crate) sections: Vec<(usize, &'a SectionProps)>,
+    /// Each section as its odd pages lay out ([`odd_page_sect`]), with the block that ends it.
+    laid: Vec<(usize, Cow<'a, SectionProps>)>,
     pub(crate) heads: Linked,
     pub(crate) feet: Linked,
 }
 
 impl<'a> HfLinks<'a> {
-    pub(crate) fn new(sections: Vec<(usize, &'a SectionProps)>) -> Self {
-        let heads = Linked::new(&sections, |s| s.headers);
-        let feet = Linked::new(&sections, |s| s.footers);
-        HfLinks {
-            sections,
-            heads,
-            feet,
-        }
+    /// `doc`'s sections, with their gutters and margins where Multiple pages puts them on odd pages when `paged` (a paged
+    /// view), else as the document holds them.
+    pub(crate) fn new(doc: &'a Document, paged: bool) -> Self {
+        let sections = doc.sections();
+        let first_landscape = sections.first().is_some_and(|(_, s)| s.landscape);
+        let laid: Vec<(usize, Cow<'a, SectionProps>)> = sections
+            .into_iter()
+            .map(|(end, s)| {
+                let s = if paged {
+                    odd_page_sect(&doc.settings, s, first_landscape)
+                } else {
+                    Cow::Borrowed(s)
+                };
+                (end, s)
+            })
+            .collect();
+        let view: Vec<(usize, &SectionProps)> = laid.iter().map(|(e, s)| (*e, &**s)).collect();
+        let heads = Linked::new(&view, |s| s.headers);
+        let feet = Linked::new(&view, |s| s.footers);
+        HfLinks { laid, heads, feet }
+    }
+
+    /// The sections as they lay out, each with the block that ends it.
+    pub(crate) fn sections(&self) -> Vec<(usize, &SectionProps)> {
+        self.laid.iter().map(|(e, s)| (*e, &**s)).collect()
+    }
+
+    /// Section `si` as it lays out.
+    pub(crate) fn section(&self, si: usize) -> Option<&SectionProps> {
+        self.laid.get(si).map(|(_, s)| &**s)
     }
 
     /// The text width of the section that defines header (or, `footer`, footer) `id`, when
@@ -81,7 +106,7 @@ impl<'a> HfLinks<'a> {
         let id = id?;
         work::steps(1);
         let linked = if footer { &self.feet } else { &self.heads };
-        let own = self.sections.get(si)?.1;
+        let own = self.section(si)?;
         if linked
             .own
             .get(si)
@@ -92,9 +117,8 @@ impl<'a> HfLinks<'a> {
         // The last section before `si` naming it.
         let namers = linked.namers.get(&id)?;
         let k = *namers.get(namers.partition_point(|&k| k < si).checked_sub(1)?)?;
-        self.sections
-            .get(k)
-            .map(|(_, s)| s.text_width())
+        self.section(k)
+            .map(SectionProps::text_width)
             .filter(|w| (w - own.text_width()).abs() > 0.01)
     }
 }
@@ -170,7 +194,7 @@ pub(crate) fn header_table_areas(ctx: &mut Ctx, pb: &PageBuilder) -> Vec<Rect> {
         return areas.clone();
     }
     let hf = Arc::clone(&ctx.hf);
-    let Some((_, sect)) = hf.sections.get(page.section) else {
+    let Some(sect) = hf.section(page.section) else {
         return Vec::new();
     };
     if sect.text_direction.is_turned() {
@@ -194,7 +218,7 @@ pub(crate) fn header_table_areas(ctx: &mut Ctx, pb: &PageBuilder) -> Vec<Rect> {
         sect,
         origin: (x, sect.header),
         number: page.number,
-        mirror: ctx.mirror,
+        multiple_pages: ctx.multiple_pages,
     };
     let base = hf.defining_width(false, page.section, Some(id));
     let counters = std::mem::take(&mut ctx.counters);
@@ -435,7 +459,7 @@ pub(crate) fn headers_footers_where(
                 sect,
                 origin: (x, sect.header),
                 number: page.number,
-                mirror: ctx.mirror,
+                multiple_pages: ctx.multiple_pages,
             };
             let base = hf.defining_width(false, page.section, hid);
             let (mut items, behind, front) = with_pin(ctx, id, sect, page.number, |ctx| {
@@ -468,7 +492,7 @@ pub(crate) fn headers_footers_where(
                 sect,
                 origin: (x, sect.page_h - sect.footer - h),
                 number: page.number,
-                mirror: ctx.mirror,
+                multiple_pages: ctx.multiple_pages,
             };
             let (mut items, behind, front) = with_pin(ctx, id, sect, page.number, |ctx| {
                 with_pct_base(ctx, base, |c| {
@@ -489,18 +513,70 @@ pub(crate) fn headers_footers_where(
     ctx.fields.styleref = None;
 }
 
-/// Mirrored margins: even pages have the inside margin (and gutter) on the right, so their
-/// header, text, notes and footer move to start at the outside margin. Page borders, measured
-/// from the page edge, stay.
-pub(crate) fn mirror_even_pages(pages: &mut [Page], sections: &[(usize, &SectionProps)]) {
-    mirror_even_pages_after(pages, sections, None);
+/// Section `s` as its odd pages lay out under the document's Multiple pages, `first_landscape` the first section's
+/// orientation: a gutter that counts down, or one a two-up sheet moves, folded into its margin, and the margins a two-up
+/// sheet swaps put where page 1 has them. Word 16 puts page 1's inside margin with the gutter at its top on a portrait sheet
+/// (the bottom margin and the gutter above the text, the top margin below it) and at its left on a landscape 2 pages per
+/// sheet (the right margin and the gutter); Book fold on a landscape sheet keeps its inside (left) margin and gutter on
+/// page 1's left, as Mirror margins does. A section the mode leaves as it is comes back borrowed.
+pub(crate) fn odd_page_sect<'s>(
+    settings: &Settings,
+    s: &'s SectionProps,
+    first_landscape: bool,
+) -> Cow<'s, SectionProps> {
+    let g = s.gutter;
+    let mut out = match settings.multiple_pages() {
+        MultiplePages::Normal if settings.gutter_down(s.landscape, first_landscape) => {
+            let mut o = s.clone();
+            o.margin_top += g;
+            o
+        }
+        MultiplePages::TwoOnOne | MultiplePages::BookFold if !s.landscape => {
+            let mut o = s.clone();
+            (o.margin_top, o.margin_bottom) = (s.margin_bottom + g, s.margin_top);
+            o
+        }
+        MultiplePages::TwoOnOne => {
+            let mut o = s.clone();
+            (o.margin_left, o.margin_right) = (s.margin_right + g, s.margin_left);
+            o
+        }
+        _ => return Cow::Borrowed(s),
+    };
+    out.gutter = 0.0;
+    Cow::Owned(out)
 }
 
-/// [`mirror_even_pages`] for pages that follow a page of section `prev_section` (engine-open's pages shown a few at a time),
-/// so the first of them knows whether it starts its section.
-pub(crate) fn mirror_even_pages_after(
+/// How far an even page of section `s` (as its odd pages lay out, [`odd_page_sect`]) moves across and down from where it
+/// lays out under Multiple pages `mode`: Mirror margins and a landscape two-up sheet swap its left and right margins, a
+/// portrait two-up sheet its top and bottom ones.
+pub(crate) fn even_shift(mode: MultiplePages, s: &SectionProps) -> (f32, f32) {
+    let across = s.margin_right - s.margin_left - s.gutter;
+    match mode {
+        MultiplePages::Normal => (0.0, 0.0),
+        MultiplePages::Mirror => (across, 0.0),
+        MultiplePages::TwoOnOne | MultiplePages::BookFold if s.landscape => (across, 0.0),
+        MultiplePages::TwoOnOne | MultiplePages::BookFold => (0.0, s.margin_bottom - s.margin_top),
+    }
+}
+
+/// Even pages under Multiple pages `mode` ([`even_shift`]): their text, notes and floats move across and down to their own
+/// margins, and their header and footer across only, keeping their distances from the page's top and bottom edges. Page
+/// borders, measured from the page edge, stay.
+pub(crate) fn move_even_pages(
     pages: &mut [Page],
     sections: &[(usize, &SectionProps)],
+    mode: MultiplePages,
+) {
+    move_even_pages_after(pages, sections, mode, None);
+}
+
+/// [`move_even_pages`] for pages that follow a page of section `prev_section` (engine-open's pages shown a few at a time),
+/// so the first of them knows whether it starts its section.
+pub(crate) fn move_even_pages_after(
+    pages: &mut [Page],
+    sections: &[(usize, &SectionProps)],
+    mode: MultiplePages,
     mut prev_section: Option<usize>,
 ) {
     for page in pages.iter_mut() {
@@ -512,8 +588,8 @@ pub(crate) fn mirror_even_pages_after(
         let Some((_, s)) = sections.get(page.section) else {
             continue;
         };
-        let dx = s.margin_right - s.margin_left - s.gutter;
-        if dx.abs() < 0.001 || !dx.is_finite() {
+        let (dx, dy) = even_shift(mode, s);
+        if (dx.abs() < 0.001 && dy.abs() < 0.001) || !dx.is_finite() || !dy.is_finite() {
             continue;
         }
         // EasyWriter: page borders measured from the text move with it; those from the page edge stay.
@@ -522,15 +598,13 @@ pub(crate) fn mirror_even_pages_after(
         } else {
             page_border_rules(s, first).len()
         };
-        for it in page
-            .items
-            .iter_mut()
-            .skip(borders)
-            .chain(page.header.iter_mut())
-            .chain(page.footer.iter_mut())
-        {
+        for it in page.items.iter_mut().skip(borders) {
+            it.translate(dx, dy);
+        }
+        for it in page.header.iter_mut().chain(page.footer.iter_mut()) {
             it.translate(dx, 0.0);
         }
         page.body.x += dx;
+        page.body.y += dy;
     }
 }

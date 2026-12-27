@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { flushSync } from "react-dom"
 import { cn } from "cn"
 import { Tooltip as TooltipPrimitive } from "radix-ui"
 import { COLLISION } from "./bounds"
@@ -11,6 +12,12 @@ function TooltipProvider({
 }) {
   return (<TooltipPrimitive.Provider data-slot="tooltip-provider" delayDuration={delayDuration} {...props} />);
 }
+
+// Escape closes an open tooltip and goes on to the dialog or menu under it. Radix gives the key to its top layer alone, which an open
+// tooltip is, so on the window the tooltip leaves (its own close event) before Radix reads the key at the document.
+globalThis.window?.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && document.querySelector('[data-slot="tooltip-content"]')) flushSync(() => { document.dispatchEvent(new CustomEvent("tooltip.open")) })
+}, true)
 
 // Tooltips never keep themselves open or take a click: moving onto one closes it, and a click lands on what is under it.
 function Tooltip({
@@ -40,7 +47,7 @@ function TooltipContent({
         sideOffset={sideOffset}
         collisionPadding={collisionPadding}
         className={cn(
-          "pointer-events-none z-50 w-fit origin-(--radix-tooltip-content-transform-origin) animate-in rounded-md bg-foreground/80 backdrop-blur-sm px-3 py-1.5 text-xs text-balance text-background fade-in-0 zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 duration-(--motion-tooltips)",
+          "pointer-events-none z-50 w-fit origin-(--radix-tooltip-content-transform-origin) animate-in rounded-md bg-foreground/80 backdrop-blur-sm px-3 py-1.5 text-xs text-balance text-background fade-in-0 zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 duration-(--motion-tooltips)",
           className
         )}
         {...props}>

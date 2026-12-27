@@ -38,6 +38,20 @@ impl Cell {
             controls: ControlWrap::default(),
         }
     }
+    /// An empty cell with `props`' formatting and none of its tracked changes, its formatting change included: a new cell is
+    /// never another's revision.
+    pub fn like(props: &CellProps) -> Cell {
+        Cell {
+            props: CellProps {
+                ins: None,
+                del: None,
+                merge: None,
+                fmt_change: None,
+                ..props.clone()
+            },
+            ..Cell::empty()
+        }
+    }
     pub fn span(&self) -> usize {
         self.props.span.clamp(1, 63) as usize
     }
@@ -54,6 +68,22 @@ pub struct Row {
 }
 
 impl Row {
+    /// A row with no cells, `props`' formatting and none of its tracked changes, its formatting change included (a new row
+    /// is never another's revision), and no header repeat.
+    pub fn like(props: &RowProps) -> Row {
+        Row {
+            props: RowProps {
+                header: false,
+                ins: None,
+                del: None,
+                fmt_change: None,
+                ..props.clone()
+            },
+            cells: Vec::new(),
+            controls: ControlWrap::default(),
+        }
+    }
+
     /// Grid column where the row's first cell starts: the columns `w:gridBefore` skips.
     pub fn first_grid(&self) -> usize {
         (self.props.grid_before as usize).min(MAX_COLS)
@@ -258,15 +288,9 @@ impl Table {
         if self.rows.len() >= MAX_ROWS {
             return;
         }
-        let mut row = Row {
-            props: src.props.clone(),
-            cells: Vec::with_capacity(src.cells.len()),
-            controls: ControlWrap::default(),
-        };
-        row.props.header = false;
+        let mut row = Row::like(&src.props);
         for c in &src.cells {
-            let mut nc = Cell::empty();
-            nc.props = c.props.clone();
+            let mut nc = Cell::like(&c.props);
             if nc.props.vmerge == VMerge::Restart {
                 nc.props.vmerge = VMerge::None;
             }
@@ -705,15 +729,9 @@ impl Table {
             let Some(src) = self.rows.get_mut(top) else {
                 return false;
             };
-            let mut like = Row {
-                props: src.props.clone(),
-                cells: Vec::with_capacity(src.cells.len()),
-                controls: ControlWrap::default(),
-            };
-            like.props.header = false;
+            let mut like = Row::like(&src.props);
             for (i, cell) in src.cells.iter_mut().enumerate() {
-                let mut nc = Cell::empty();
-                nc.props = cell.props.clone();
+                let mut nc = Cell::like(&cell.props);
                 if i == ci {
                     cell.props.vmerge = VMerge::None;
                     nc.props.vmerge = VMerge::None;
@@ -783,6 +801,21 @@ impl Table {
 
     pub fn total_width(&self) -> f32 {
         self.grid.iter().sum()
+    }
+
+    /// Drops the grid columns at the end that no row's cells reach, and the gap after a row that reached into them.
+    pub fn trim_grid(&mut self) {
+        let reach_of =
+            |row: &Row| row.first_grid() + row.cells.iter().map(Cell::span).sum::<usize>();
+        let reach = self.rows.iter().map(reach_of).max().unwrap_or(0);
+        if reach == 0 || reach >= self.grid.len() {
+            return;
+        }
+        self.grid.truncate(reach);
+        for row in &mut self.rows {
+            let gap = reach.saturating_sub(reach_of(row)).min(MAX_COLS) as u32;
+            row.props.grid_after = row.props.grid_after.min(gap);
+        }
     }
 }
 
@@ -965,5 +998,98 @@ mod tests {
         v.merge(0, 2, 0, 0);
         assert_eq!(v.rows[0].cells[0].props.vmerge, VMerge::Restart);
         assert_eq!(v.rows[2].cells[0].props.vmerge, VMerge::Continue);
+    }
+
+    /// A tracked formatting change (`w:trPrChange`, `w:tcPrChange`) is a revision too: a new row or cell copies none.
+    #[test]
+    fn a_new_row_or_cell_copies_no_formatting_change() {
+        use crate::props::PropChange;
+        let mut t = Table::new(2, 2, 200.0);
+        t.rows[0].props.fmt_change = PropChange::boxed(3, RowProps::default());
+        for c in &mut t.rows[0].cells {
+            c.props.fmt_change = PropChange::boxed(4, CellProps::default());
+        }
+        assert!(
+            Cell::like(&t.rows[0].cells[0].props)
+                .props
+                .fmt_change
+                .is_none(),
+            "Cell::like copied the formatting change"
+        );
+        t.insert_row(1, 0);
+        assert!(t.split_cell_grid(0, 0, 2, 2), "the split is made");
+        assert_eq!(t.rows.len(), 4, "a split row and an inserted row");
+        for r in [1, 2] {
+            let row = &t.rows[r];
+            assert!(
+                row.props.fmt_change.is_none(),
+                "row {r} copied row 0's formatting change"
+            );
+            assert!(
+                row.cells.iter().all(|c| c.props.fmt_change.is_none()),
+                "a cell of row {r} copied a formatting change"
+            );
+        }
+        assert!(
+            t.rows[0].props.fmt_change.is_some() && t.rows[0].cells[0].props.fmt_change.is_some(),
+            "row 0 and its first cell keep their own"
+        );
+    }
+
+    #[test]
+    fn insert_row_and_split_never_copy_a_revision() {
+        let mut t = Table::new(2, 2, 200.0);
+        t.rows[0].props.ins = Some(0);
+        t.rows[0].props.del = Some(1);
+        for c in &mut t.rows[0].cells {
+            c.props.ins = Some(0);
+            c.props.del = Some(1);
+            c.props.merge = Some(crate::props::CellMerge {
+                rev: 2,
+                v_merge: Some(VMerge::Restart),
+                v_merge_orig: None,
+            });
+        }
+        t.insert_row(1, 0);
+        // Row 0's first cell split in two and one row added under it: rows 0 (its own), 1 (the split's), 2 (inserted), 3.
+        assert!(t.split_cell_grid(0, 0, 2, 2), "the split is made");
+        assert_eq!(t.rows.len(), 4, "a split row and an inserted row");
+        let none =
+            |c: &Cell| c.props.ins.is_none() && c.props.del.is_none() && c.props.merge.is_none();
+        for r in [1, 2] {
+            let row = &t.rows[r];
+            assert!(
+                row.props.ins.is_none() && row.props.del.is_none(),
+                "row {r} copied row 0's revision"
+            );
+            assert!(
+                row.cells.iter().all(none),
+                "a cell of row {r} copied a revision"
+            );
+        }
+        assert!(
+            none(&t.rows[0].cells[1]),
+            "the split's new cell copied a revision"
+        );
+        assert_eq!(
+            (t.rows[0].props.ins, t.rows[0].cells[0].props.del),
+            (Some(0), Some(1)),
+            "row 0 and its first cell keep their own"
+        );
+    }
+
+    #[test]
+    fn trim_grid_drops_the_end_columns_no_row_reaches() {
+        let mut t = Table::new(2, 2, 200.0);
+        t.grid.extend([100.0, 100.0]);
+        t.rows[0].cells.extend([Cell::empty(), Cell::empty()]);
+        t.rows[1].props.grid_after = 2;
+        t.rows[0].cells.truncate(2);
+        t.trim_grid();
+        assert_eq!(
+            (t.grid.len(), t.rows[1].props.grid_after),
+            (2, 0),
+            "the two columns no row reaches go with the gap before them"
+        );
     }
 }

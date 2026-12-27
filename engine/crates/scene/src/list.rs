@@ -7,7 +7,7 @@ use std::sync::Arc;
 use ew_doc::props::Rgb;
 use vello_cpu::kurbo::{self, Shape};
 
-use crate::draw::{Blend, Draw, Paint};
+use crate::draw::{Blend, Draw, Group, Paint};
 use crate::hit::bounds;
 use crate::{MAX_SIDE, Rendered};
 
@@ -285,9 +285,11 @@ impl DisplayList {
 impl DisplayList {
     /// Whether vello_hybrid can paint this list (gpu-paint.md 4.2). A list it cannot paint is drawn by vello_cpu for that
     /// tile instead. vello_hybrid 0.2.0 panics on mask layers (src/scene.rs 736), destructive blend composes (src/scene.rs
-    /// 838) and pixmap image sources (handled by super-gpu's canvas, which uploads them); the painter makes no masks and
-    /// composes every blend as SrcOver (vector.rs blend_mode), and vello_hybrid takes all sixteen mixes (src/blend.rs 144
-    /// to 161). So today every list is safe, and the exhaustive match below makes a new Blend variant decide.
+    /// 838) and pixmap image sources (handled by super-gpu's canvas, which uploads them); the painter makes no mask layer
+    /// and composes every blend as SrcOver (vector.rs blend_mode). It composes a mask's cut as a destination-in layer
+    /// through `push_layer`, which vello_hybrid takes: only `set_blend_mode` panics on a destructive compose, and scene
+    /// never calls it. vello_hybrid takes all sixteen mixes (src/blend.rs 144 to 161). So today every list is safe, and
+    /// the exhaustive match below makes a new Blend variant decide.
     pub fn gpu_safe(&self) -> bool {
         self.layers
             .iter()
@@ -317,8 +319,8 @@ const fn gpu_blend(b: Blend) -> bool {
     }
 }
 
-/// Every nested item: Figure, Turned, Rotated and Clip items, Group items and the group's own blend, and the items of a
-/// Pattern paint (the `fill` of Shape, Path and Vector). Other variants hold nothing nested.
+/// Every nested item: Figure, Turned, Rotated and Clip items, Group items, the group's own blend and its mask, and the
+/// items of a Pattern paint (the `fill` of Shape, Path and Vector). Other variants hold nothing nested.
 fn draw_gpu_safe(d: &Draw) -> bool {
     match d {
         Draw::Glyphs { .. }
@@ -337,17 +339,26 @@ fn draw_gpu_safe(d: &Draw) -> bool {
         | Draw::Rotated { items: draws, .. }
         | Draw::Clip { items: draws, .. } => draws.iter().all(draw_gpu_safe),
         Draw::Vector(v) => v.fill.as_ref().is_none_or(paint_gpu_safe),
-        Draw::Group(g) => gpu_blend(g.blend) && g.items.iter().all(draw_gpu_safe),
+        Draw::Group(g) => group_gpu_safe(g),
     }
+}
+
+/// A group's blend, its items and its mask, by [`draw_gpu_safe`]'s rule.
+fn group_gpu_safe(g: &Group) -> bool {
+    gpu_blend(g.blend)
+        && g.items.iter().all(draw_gpu_safe)
+        && g.mask.as_deref().is_none_or(group_gpu_safe)
 }
 
 /// Whether vello_hybrid takes this paint: a pattern's own items must be, the rest hold nothing nested.
 fn paint_gpu_safe(p: &Paint) -> bool {
     match p {
         Paint::Pattern { items, .. } => items.iter().all(draw_gpu_safe),
-        Paint::Solid(..) | Paint::Linear { .. } | Paint::Radial { .. } | Paint::Image { .. } => {
-            true
-        }
+        Paint::Solid(..)
+        | Paint::Linear { .. }
+        | Paint::Radial { .. }
+        | Paint::Sweep { .. }
+        | Paint::Image { .. } => true,
     }
 }
 
@@ -550,7 +561,9 @@ impl<'a> Ink<'a> {
 
 fn paint_bytes(p: &Paint) -> usize {
     match p {
-        Paint::Linear { stops, .. } | Paint::Radial { stops, .. } => stops.len() * 12,
+        Paint::Linear { stops, .. } | Paint::Radial { stops, .. } | Paint::Sweep { stops, .. } => {
+            stops.len() * 12
+        }
         Paint::Image { media, .. } => media.len(),
         Paint::Pattern { items, .. } => items.iter().map(item_bytes).sum(),
         Paint::Solid(..) => 0,
@@ -594,13 +607,17 @@ fn item_bytes(d: &Draw) -> usize {
                     .as_ref()
                     .map_or(0, |p| paint_bytes(&p.paint) + p.dash.len() * 4)
         }
-        Draw::Group(g) => {
-            g.clip.as_ref().map_or(0, |c| c.0.elements().len() * 56)
-                + g.effects.len() * 32
-                + g.items.iter().map(item_bytes).sum::<usize>()
-        }
+        Draw::Group(g) => group_bytes(g),
         Draw::Fill { .. } | Draw::Line { .. } | Draw::Mark { .. } => 0,
     }
+}
+
+/// A group's clip, effects, items and mask, as [`item_bytes`] counts them.
+fn group_bytes(g: &Group) -> usize {
+    g.clip.as_ref().map_or(0, |c| c.0.elements().len() * 56)
+        + g.effects.len() * 32
+        + g.items.iter().map(item_bytes).sum::<usize>()
+        + g.mask.as_deref().map_or(0, group_bytes)
 }
 
 /// A cached list's key: its owner (a session), its surface (a page index, an object id) and the layout version it was

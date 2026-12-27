@@ -31,12 +31,11 @@ pub(super) fn has_floating(s: &Session) -> Option<&'static str> {
 pub(super) fn movable_story(s: &Session, story: StoryRef) -> bool {
     match story {
         StoryRef::Body => true,
-        StoryRef::Part(id) => s.doc.parts.get(&id).is_some_and(|p| {
-            matches!(
-                p.kind,
-                ew_doc::PartKind::Header | ew_doc::PartKind::Footer
-            )
-        }),
+        StoryRef::Part(id) => {
+            s.doc.parts.get(&id).is_some_and(|p| {
+                matches!(p.kind, ew_doc::PartKind::Header | ew_doc::PartKind::Footer)
+            })
+        }
     }
 }
 
@@ -100,6 +99,39 @@ pub(super) fn can_group(s: &Session) -> Option<&'static str> {
         None
     } else {
         Some("select two or more pictures or shapes first (Shift+click)")
+    }
+}
+
+/// The refusal of more pictures than a diagram holds: [`ew_doc::smart_art::MAX_ITEMS`] pictures.
+const TOO_MANY: &str = "select at most 100 pictures";
+
+/// Picture Layout: the picks are pictures alone, at most a diagram's items, none an SVG or an embedded or linked file.
+pub(super) fn can_picture_layout(s: &Session) -> Option<&'static str> {
+    let picks = picked_objects(s);
+    if picks.is_empty() {
+        return Some("select pictures first");
+    }
+    let mut svg = false;
+    for pos in &picks {
+        match s.doc.para_at(pos).and_then(|q| q.object_at(pos.off)) {
+            Some(InlineObject::Image {
+                media, ole: None, ..
+            }) => {
+                svg |= s
+                    .doc
+                    .media
+                    .get(media.as_str())
+                    .is_some_and(|bytes| ew_scene::is_svg(bytes));
+            }
+            _ => return Some("select only pictures"),
+        }
+    }
+    if svg {
+        Some("an SVG picture cannot go in a diagram yet")
+    } else if picks.len() > ew_doc::smart_art::MAX_ITEMS {
+        Some(TOO_MANY)
+    } else {
+        None
     }
 }
 
@@ -449,23 +481,26 @@ pub fn object_info(s: &Session) -> Value {
         InlineObject::Shape { shape, story, .. } => {
             use ew_doc::fill::Fill;
             use ew_doc::shape::{LineEnd, top_paint};
+            let scope = s.doc.settings.theme_scope();
             let fill_json = match top_paint(&shape.fills) {
                 Some(Fill::Solid {
                     color,
                     transparency,
-                }) => json!({"color": color.hex(), "transparency": transparency}),
+                }) => json!({"color": color.resolved(scope).hex(), "transparency": transparency}),
                 // EasyWriter engine-gaps-shapes: a picture, texture or pattern as shape.fill takes it.
                 Some(f @ (Fill::Picture(_) | Fill::Pattern(_))) => {
-                    crate::cmd::shape_fill::params(Some(f))
+                    crate::cmd::shape_fill::params(Some(f), scope)
                 }
-                Some(g) => json!({"gradient": g, "color": g.main_color().hex()}),
+                Some(g) => {
+                    json!({"gradient": g.resolved(scope), "color": g.main_color().resolved(scope).hex()})
+                }
                 None => Value::Null,
             };
             let stroke = &shape.stroke;
             let line = top_paint(&stroke.paints);
             let pattern = match line {
                 Some(Fill::Pattern(p)) => {
-                    json!({"preset": p.preset, "fg": p.fg.hex(), "bg": p.bg.hex()})
+                    json!({"preset": p.preset, "fg": p.fg.resolved(scope).hex(), "bg": p.bg.resolved(scope).hex()})
                 }
                 _ => Value::Null,
             };
@@ -478,9 +513,9 @@ pub fn object_info(s: &Session) -> Value {
                 "kind": o.shape_kind(),
                 "preset": super::shape::preset_name(shape),
                 "fill": fill_json,
-                "outline": {"color": line.map(|f| f.main_color().hex()), "width": stroke.width, "dash": stroke.dash.ooxml(),
+                "outline": {"color": line.map(|f| f.main_color().resolved(scope).hex()), "width": stroke.width, "dash": stroke.dash.ooxml(),
                     "arrows": {"start": stroke.start == LineEnd::Arrow, "end": stroke.end == LineEnd::Arrow}, "pattern": pattern},
-                "effects": shape.effects,
+                "effects": shape.effects.resolved(scope),
                 "textBox": body,
             });
         }
@@ -580,7 +615,7 @@ fn select_link(s: &mut Session, _: &Value) -> super::CmdResult {
 
 /// The byte range of the linked runs around offset `off` of `para`: the run `props_at` reads there (the one to the left of a caret
 /// at a run's end), widened over its neighbours with the same link. None when that run has no link.
-fn link_span(para: &ew_doc::Paragraph, off: usize) -> Option<(usize, usize)> {
+pub(crate) fn link_span(para: &ew_doc::Paragraph, off: usize) -> Option<(usize, usize)> {
     let mut start = 0;
     let mut spans = Vec::with_capacity(para.runs.len());
     for run in &para.runs {

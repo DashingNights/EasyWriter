@@ -2,9 +2,9 @@
 //! order, each with its position, for the Navigation pane's Find kinds and Go To by object
 //! (docs/plans/engine/stage2.md G36).
 
-use serde_json::{Value, json};
 use ew_doc::para::InlineObject;
 use ew_doc::{Pos, StoryRef};
+use serde_json::{Value, json};
 
 use super::pos_json;
 use crate::{CmdError, CmdResult, Session, p};

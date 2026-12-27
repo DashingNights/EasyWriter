@@ -6,6 +6,8 @@
 
 use std::sync::Arc;
 
+use ew_doc::props::{FontScript, Ink};
+
 use super::{
     CmdError, CmdResult, Selection, Session, Value, delete_selection, json, p, sel_result,
 };
@@ -100,7 +102,7 @@ fn whole_target(s: &Session, gallery: &str) -> Option<ew_doc::Blocks> {
         "bib" if s.sel.is_collapsed() => crate::cmd::citations::bibliography_at(s).and_then(blocks),
         "watermarks" => s.doc.settings.watermark.as_ref().map(|w| {
             let props = ew_doc::CharProps {
-                font: Some(w.font.clone()),
+                font: Some(w.font.clone().into()),
                 color: Some(ew_doc::props::TextColor::Rgb(w.color)),
                 ..Default::default()
             };
@@ -139,10 +141,11 @@ fn watermark_from(s: &mut Session, e: &ew_doc::BuildingBlock) -> Result<(), CmdE
             "the watermark building block has no text".into(),
         ));
     }
-    if let Some(f) = props.font {
-        wm.font = f;
+    let scope = s.doc.settings.theme_scope();
+    if let Some(f) = props.face(FontScript::Latin, scope) {
+        wm.font = f.to_string();
     }
-    if let Some(ew_doc::props::TextColor::Rgb(c)) = props.color {
+    if let Some(Ink::Rgb(c)) = props.color.map(|c| c.ink(scope)) {
         wm.color = c;
     }
     s.doc.settings.watermark = Some(wm);
@@ -268,10 +271,7 @@ pub(in crate::cmd) fn insert(s: &mut Session, v: &Value) -> CmdResult {
         if behavior == "pg" {
             // Word's "Insert content in its own page": a page break before the content and one after it.
             let brk = || {
-                ew_doc::Block::Para(ew_doc::Paragraph::with_text(
-                    "\u{000C}",
-                    Default::default(),
-                ))
+                ew_doc::Block::Para(ew_doc::Paragraph::with_text("\u{000C}", Default::default()))
             };
             frag.blocks.insert(0, brk());
             frag.blocks.push(brk());

@@ -120,12 +120,11 @@ pub(super) fn create_style(s: &mut Session, v: &Value) -> CmdResult {
         st.para.style = None;
         st.para.numbering = None;
         // A symbol's own font is the symbol's, not the style's.
-        st.chr = para.props_at(s.sel.focus.off).clone().without_symbol();
-        st.chr.style = None;
-        st.chr.link = None;
-        st.chr.ins = None;
-        st.chr.del = None;
-        st.chr.fmt_change = None;
+        st.chr = CharProps {
+            style: None,
+            ..para.props_at(s.sel.focus.off).formatting()
+        }
+        .without_symbol();
         st.para = st.para.formatting();
     }
     s.doc.styles_mut().upsert(st);
@@ -458,8 +457,8 @@ fn p_len(s: &Session, at: &Pos) -> usize {
 
 #[cfg(test)]
 mod separator_tests {
-    use serde_json::json;
     use ew_doc::{Path, Pos, StoryRef};
+    use serde_json::json;
 
     use crate::{Selection, Session};
 
@@ -480,9 +479,7 @@ mod separator_tests {
     /// Word fixture's styles.styleSeparator case); undo puts it back.
     #[test]
     fn at_a_paragraphs_end_its_mark_becomes_the_separator() {
-        let mut s = Session::new(ew_doc::Document::from_text(
-            "Run-in heading.\nBody text.",
-        ));
+        let mut s = Session::new(ew_doc::Document::from_text("Run-in heading.\nBody text."));
         s.sel = Selection::caret(at(0, "Run-in heading.".len()));
         s.run("para.styleSeparator", &json!({})).unwrap();
         assert_eq!(

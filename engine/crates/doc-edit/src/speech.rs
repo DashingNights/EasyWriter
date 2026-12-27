@@ -22,9 +22,9 @@
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
-use serde_json::{Value, json};
 use ew_doc::para::{COLUMN_BREAK, LINE_BREAK, OBJ, PAGE_BREAK, TEXT_WRAP_BREAK};
 use ew_doc::{Document, InlineObject, Pos};
+use serde_json::{Value, json};
 
 /// Longest sentence handed to the speech program (longer ones are split at a space).
 const MAX_SENTENCE: usize = 600;
@@ -248,7 +248,7 @@ pub fn sentences(
             let run = para.props_of_char(first.0);
             let explicit = doc
                 .styles
-                .resolve_char(para.props.style.as_deref(), run)
+                .resolve_char(doc.settings.theme_scope(), para.props.style.as_deref(), run)
                 .lang;
             let lang = speech_language(&spoken, explicit.as_deref(), run.lang_bidi.as_deref());
             out.push(Utterance {

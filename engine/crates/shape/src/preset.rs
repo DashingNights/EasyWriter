@@ -7,9 +7,9 @@
 use std::collections::HashMap;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use kurbo::{BezPath, PathEl, Point, QuadBez};
 use ew_doc::freeform::{FreePath, Freeform, MAX_PATHS, MAX_POINTS};
 use ew_doc::shape::FillRule;
+use kurbo::{BezPath, PathEl, Point, QuadBez};
 
 /// EMU in a point.
 const EMU: f64 = 12_700.0;

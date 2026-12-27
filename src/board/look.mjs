@@ -1,7 +1,9 @@
 // The chrome's view of a board item (docs/plans/board/briefs/bd-look.md): BoardRail, ItemRibbon, LayersPanel and pool-board.js
 // read the old board form (px, `shape`, `color`, `fill`, `fillColor`, `html`), while a board stores ew_doc's keys in points. This
 // module is the one translation, never a second stored form: nothing is saved in the old form, and only bd-convert reads old
-// records. Pure: it imports the shape registry and nothing else, so the page, the worker and node share it.
+// records. Pure: it imports the shape registry, the default theme and its colour sums, so the page, the worker and node share it.
+import { THEME } from '../document/defaults.mjs';
+import { resolveColor } from '../office.mjs';
 import { FLAT_FILL, kindOf as entryOf, presetKind } from '../flow/shapes.mjs';
 
 export const PX = 4 / 3; // board px per point
@@ -115,8 +117,18 @@ function inherited(styles, id, key) {
   return out;
 }
 
-/** A text colour as `#rrggbb`: TextColor's `{Rgb: [r, g, b]}`, or null for `Auto` and a missing colour. */
-const colorOf = (color) => (color && Array.isArray(color.Rgb) ? hex(color.Rgb) : null);
+// Text that came from a Document can name its theme's fonts ({theme: 'minor'}) and colours. A board item keeps no theme and draws
+// with the default one, so that one gives the names and colours the chrome shows.
+const SLOT = { tx1: 'dk1', bg1: 'lt1', tx2: 'dk2', bg2: 'lt2' };
+function themeColorOf({ slot, mods = [] }) {
+  const [op, v] = mods.find(([o]) => o === 'wordShade' || o === 'wordTint') ?? [];
+  const lum = op === 'wordShade' ? v / 255 - 1 : op ? 1 - v / 255 : 0;
+  return resolveColor(THEME, { slot: SLOT[slot] ?? slot, lum }).toLowerCase();
+}
+const fontOf = (font) => (font?.theme ? THEME.fonts[font.theme] : font ?? null);
+
+/** A text colour as `#rrggbb`: TextColor's `{Rgb: [r, g, b]}` or `{Theme: {slot, mods}}`, or null for `Auto` and a missing colour. */
+const colorOf = (color) => (color?.Theme ? themeColorOf(color.Theme) : color && Array.isArray(color.Rgb) ? hex(color.Rgb) : null);
 
 /**
  * What the chrome shows of a story (bd-text): `{font, size, bold, italic, color, align}` from its first paragraph and run, a
@@ -132,7 +144,7 @@ export function runLook(story) {
   const rp = run?.props ?? {};
   const chr = { ...inherited(styles, paraProps.style, 'chr'), ...inherited(styles, rp.style, 'chr'), ...rp };
   return {
-    font: chr.font ?? null,
+    font: fontOf(chr.font),
     size: Number.isFinite(chr.size) ? chr.size : null,
     bold: chr.bold === true,
     italic: chr.italic === true,

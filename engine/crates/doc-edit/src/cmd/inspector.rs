@@ -1,10 +1,10 @@
 //! Style Inspector (Home › Styles): the paragraph style and the character style at the caret,
 //! the direct formatting layered on each, and a way to clear each level.
 
+use ew_doc::props::{CharProps, ParaProps};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
-use ew_doc::props::{CharProps, ParaProps};
 
 use super::sel_result;
 use crate::{CmdError, CmdResult, CommandSpec, Session, p};
@@ -143,17 +143,22 @@ pub fn inspect(s: &Session) -> Value {
         serde_json::to_value(styles.resolve_para(&one)).unwrap_or(Value::Null)
     });
 
-    let cp = char_props(s);
+    let cp = char_props(s).fixed(s.doc.settings.theme_scope());
     let cstyle = cp.style.clone();
     let char_base = CharProps {
         style: cstyle.clone(),
         ..Default::default()
     };
-    let cbase =
-        serde_json::to_value(styles.resolve_char(Some(&pstyle), &char_base)).unwrap_or(Value::Null);
+    let cbase = serde_json::to_value(styles.resolve_char(
+        s.doc.settings.theme_scope(),
+        Some(&pstyle),
+        &char_base,
+    ))
+    .unwrap_or(Value::Null);
     let cdiff = differences(&cp, &CHAR_SKIP, &cbase, &|mut one: CharProps| {
         one.style = cstyle.clone();
-        serde_json::to_value(styles.resolve_char(Some(&pstyle), &one)).unwrap_or(Value::Null)
+        serde_json::to_value(styles.resolve_char(s.doc.settings.theme_scope(), Some(&pstyle), &one))
+            .unwrap_or(Value::Null)
     });
 
     json!({
@@ -195,6 +200,7 @@ fn clear(s: &mut Session, v: &Value) -> CmdResult {
                 *c = CharProps {
                     style: c.style.clone(),
                     link: c.link.clone(),
+                    mention: c.mention,
                     ins: c.ins,
                     del: c.del,
                     lang: c.lang.clone(),

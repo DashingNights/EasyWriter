@@ -50,8 +50,9 @@ impl Session {
     /// A snapshot to put back with [`Session::restore`], for a caller that runs a command and
     /// may want to take it back without a trace (cheap: the document's blocks are shared).
     ///
-    /// Covered: `doc`, `sel`, the undo stack (its length, and its oldest steps when it is near
-    /// the limit), `redo`, the open typing group, the pending `join_next_undo`,
+    /// Covered: `doc`, `sel` with its column block and its other ranges, the formatting waiting at
+    /// the caret, the undo stack (its length, and its oldest steps when it is near the limit),
+    /// `redo`, what Repeat runs, the open typing group, the pending `join_next_undo`,
     /// `join_next_equation_edit` and body replacement promises, whether the typing group has a
     /// step of its own, and `dirty`. `rev`,
     /// `cache` and `layout` are derived (`restore` bumps `rev`). The other fields are not
@@ -70,7 +71,7 @@ impl Session {
             doc,
             sel,
             view: _,
-            pending: _,
+            pending,
             last_highlight: _,
             path: _,
             file_name: _,
@@ -107,6 +108,10 @@ impl Session {
             autocap: _,
             rev: _,
             protect_facts: _,
+            live_changes: _,
+            shaded_fields: _,
+            formatting: _,
+            print_preview: _,
             cache: _,
             layout: _,
             layout_changed: _,
@@ -119,7 +124,7 @@ impl Session {
             typing: _,
             originals: _,
             picture_looks: _,
-            last_command: _,
+            last_command,
             recording: _,
             macros: _,
             versions: _,
@@ -159,6 +164,7 @@ impl Session {
             read_aloud: _,
             prefs: _,
             system_region: _,
+            date_order: _,
             #[cfg(not(target_arch = "wasm32"))]
                 keymap: _,
             #[cfg(not(target_arch = "wasm32"))]
@@ -176,15 +182,17 @@ impl Session {
             #[cfg(not(target_arch = "wasm32"))]
                 recovery_slot: _,
             also_selected: _,
-            // Column selection and a widened selection's ends, like `sel`'s shape: valid only while
-            // `sel` matches them.
-            column: _,
+            column,
+            // The mode the next drag selects in, and a widened selection's ends: valid only while `sel`
+            // matches them.
             column_mode: _,
-            multi: _,
+            multi,
             widened: _,
             // Go Back's places, like the caret history: not part of the document.
             edit_marks: _,
             go_back_step: _,
+            // How the keys act, like `prefs`: not part of the document.
+            table_keys: _,
         } = self;
         let head = if history.len() + SNAPSHOT_HEAD > MAX_UNDO {
             history.iter().take(SNAPSHOT_HEAD).cloned().collect()
@@ -194,6 +202,10 @@ impl Session {
         EditSnapshot {
             doc: doc.clone(),
             sel: sel.clone(),
+            pending: pending.clone(),
+            column: column.clone(),
+            multi: multi.clone(),
+            last_command: last_command.clone(),
             history_len: history.len(),
             evicted: *undo_evicted,
             head,
@@ -215,6 +227,10 @@ impl Session {
         let EditSnapshot {
             doc,
             sel,
+            pending,
+            column,
+            multi,
+            last_command,
             history_len,
             evicted,
             head,
@@ -236,6 +252,10 @@ impl Session {
         self.autocap = None;
         self.doc = doc;
         self.sel = sel;
+        self.pending = pending;
+        self.column = column;
+        self.multi = multi;
+        self.last_command = last_command;
         self.also_selected.clear();
         self.history.truncate(history_len);
         self.redo = redo;
@@ -329,6 +349,24 @@ impl Session {
         if facts.as_ref().is_some_and(|((_, r, _), _)| *r != rev) {
             *facts = None;
         }
+        let shading = self
+            .shaded_fields
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if shading.as_ref().is_some_and(|((_, r, _), _)| *r != rev) {
+            *shading = None;
+        }
+        let formatting = self
+            .formatting
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if formatting.as_ref().is_some_and(|((_, r), _)| *r != rev) {
+            *formatting = None;
+        }
+        self.live_changes
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .forget_unless(rev);
     }
 
     /// [`crate::cmd::protect::Facts`] for the document as it is now, cached per revision.

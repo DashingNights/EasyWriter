@@ -1,11 +1,11 @@
 use std::borrow::Cow;
 
-use kurbo::{Affine, Size};
 use ew_chart::{ChartTheme, Codes};
 use ew_doc::chart::Chart;
 use ew_doc::effects::Shadow;
 use ew_doc::para::PictureFloat;
-use ew_scene::Group;
+use ew_scene::{Effect, Group};
+use kurbo::{Affine, Size};
 
 use super::options::{BoxMarkKind, DisplayOptions};
 use super::paint::{Paint, paint_for};
@@ -17,14 +17,7 @@ use super::{
 /// A Super chart's draws in `rect` (page coordinates): one group at the rectangle's corner with `alpha` as its opacity, laid out
 /// at the rectangle's size in paper's light theme with its labels in their number formats ([`Codes`]). A chart whose table does
 /// not fit, which only a hand-made record or op can hold, is drawn from a sanitized copy. graphic_draws and object_draws call
-/// it (docs/plans/charts/one-model.md, "Drawing").
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "ch-doc-switch calls it from graphic_draws and object_draws"
-    )
-)]
+/// it.
 pub(super) fn chart_draws(chart: &Chart, rect: Rect, alpha: f32) -> Vec<Draw> {
     let sanitized;
     let chart = if chart.fits_table() {
@@ -52,10 +45,13 @@ pub(super) fn chart_draws(chart: &Chart, rect: Rect, alpha: f32) -> Vec<Draw> {
     )]
 }
 
-/// The draws of a chart or diagram's items inside `rect` (page coordinates). The items were built
-/// for the size `g.w` × `g.h` (0: `rect`'s own size), so they are scaled to `rect`; strokes and text
-/// by the mean of the two scales.
+/// The draws of a chart or diagram inside `rect` (page coordinates): a Super chart from its model, anything else from its items.
+/// The items were built for the size `g.w` × `g.h` (0: `rect`'s own size), so they are scaled to `rect`; strokes and text by
+/// the mean of the two scales.
 pub(super) fn graphic_draws(doc: &Document, g: &Graphic, rect: Rect, alpha: f32) -> Vec<Draw> {
+    if let Some(chart) = g.chart.as_deref() {
+        return chart_draws(chart, rect, alpha);
+    }
     let (sx, sy) = (scale_of(rect.w, g.w), scale_of(rect.h, g.h));
     let k = (sx + sy) / 2.0;
     let inside =
@@ -102,14 +98,35 @@ pub(super) fn graphic_draws(doc: &Document, g: &Graphic, rect: Rect, alpha: f32)
             GraphicItem::Text { rect: r, .. } => {
                 out.extend(text_glyphs(doc, inside(r), it, alpha, k))
             }
-            GraphicItem::Image { rect: r, media } => out.push(Draw::Image {
-                rect: inside(r),
-                media: media.clone(),
-                crop: [0.0; 4],
-                alpha,
-                alt: String::new(),
-                decorative: false,
-            }),
+            GraphicItem::Image {
+                rect: r,
+                media,
+                crop,
+                recolor,
+            } => {
+                let (shown, crop) = uncropped(inside(r), *crop);
+                let img = Draw::Image {
+                    rect: shown,
+                    media: media.clone(),
+                    crop,
+                    alpha,
+                    alt: String::new(),
+                    decorative: false,
+                };
+                out.push(match recolor {
+                    Some(c) => Draw::Group(
+                        Group {
+                            effects: vec![Effect::Adjust(ew_doc::adjust::Live {
+                                recolor: Some(*c),
+                                ..ew_doc::adjust::Live::default()
+                            })],
+                            ..Group::of(vec![img])
+                        }
+                        .into(),
+                    ),
+                    None => img,
+                });
+            }
         }
     }
     out
@@ -164,8 +181,9 @@ fn page_segs(segs: &[PathSeg], map: impl Fn(f32, f32) -> (f32, f32)) -> Vec<Path
 }
 
 /// The draws of `shape` at `rect`, the rectangle it is drawn in, its effects turned by `spin` (all the turns it is drawn
-/// inside; see [`effects_in`]). An ink stroke is left out under Review › Hide Ink.
-pub(super) fn shape_draws(
+/// inside; see [`effects_in`]). An ink stroke is left out under Review › Hide Ink. A board's native fragment draws its shape
+/// through this too.
+pub fn shape_draws(
     rect: Rect,
     shape: &ew_doc::shape::Shape,
     spin: Spin,
@@ -477,7 +495,7 @@ pub(crate) fn cropped_to_shape(
     }
 }
 
-/// A picture, shape or group drawn in `rect` (its unturned frame), turned by its own spin about
+/// A picture, shape, group or Super chart drawn in `rect` (its unturned frame), turned by its own spin about
 /// the rect's centre; a group's members are turned inside it. `outer` is the spin it is already
 /// drawn inside (its group's). `ink` is the ink of a changed smart canvas's marks ([`box_ink`]). Nothing for anything else.
 /// A shape's own opacity is left to the caller, which fades it with what else it draws ([`faded`]).
@@ -606,7 +624,7 @@ pub(super) fn object_draws(
                 .items
                 .iter()
                 .filter_map(|it| match it {
-                    GraphicItem::Image { rect: r, media } => Some(Draw::Image {
+                    GraphicItem::Image { rect: r, media, .. } => Some(Draw::Image {
                         rect: Rect::new(
                             rect.x + r[0] * sx,
                             rect.y + r[1] * sy,
@@ -623,6 +641,11 @@ pub(super) fn object_draws(
                 })
                 .collect();
             spun(own, rect, items, out)
+        }
+        InlineObject::Graphic { graphic, .. } => {
+            if let Some(chart) = graphic.chart.as_deref() {
+                spun(own, rect, chart_draws(chart, rect, alpha), out)
+            }
         }
         _ => {}
     }
@@ -726,8 +749,7 @@ mod uncropped_tests {
     use ew_doc::chart::{Grouping, Kind};
     use ew_geom::Rect;
 
-    /// docs/plans/charts/one-model.md, "Drawing": one group translated to the rectangle's corner, `alpha` its opacity, holding
-    /// the chart's draws.
+    /// One group translated to the rectangle's corner, `alpha` its opacity, holding the chart's draws.
     #[test]
     fn a_super_chart_is_one_group_at_its_rectangles_corner() {
         let chart = Chart::sample(Kind::Column(Grouping::Standard));
@@ -744,6 +766,37 @@ mod uncropped_tests {
         assert!(!group.items.is_empty(), "the chart's draws");
         assert_eq!(group.transform, Affine::translate((10.0, 20.0)));
         assert_eq!(group.opacity, 0.5);
+    }
+
+    /// An object drawn alone (a drag's preview, a chart pictured for an export) draws a Super chart; a Word chart's graphic,
+    /// drawn from the document's items on its page, draws nothing there.
+    #[test]
+    fn an_object_drawn_alone_draws_a_super_chart() {
+        use ew_doc::graphic::Graphic;
+        use ew_doc::para::InlineObject;
+        use std::sync::Arc;
+        let object = |graphic: Graphic| InlineObject::Graphic {
+            w: 200.0,
+            h: 150.0,
+            alt: String::new(),
+            float: Default::default(),
+            graphic: Arc::new(graphic),
+        };
+        let draw = |o: &InlineObject| {
+            crate::display::object_display(
+                &ew_doc::Document::new(),
+                &crate::Page::default(),
+                o,
+                Rect::new(0.0, 0.0, 200.0, 150.0),
+                None,
+                &Default::default(),
+            )
+        };
+        let chart = object(Graphic::of_chart(Chart::sample(Kind::Column(
+            Grouping::Standard,
+        ))));
+        assert!(!draw(&chart).is_empty(), "the chart is drawn");
+        assert!(draw(&object(Graphic::default())).is_empty());
     }
 
     /// A crop of -25 % on the left leaves a fifth of the frame blank there (the source is 1.25 wide); -100 % half.

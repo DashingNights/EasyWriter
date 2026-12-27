@@ -15,7 +15,8 @@ function navFind(ctx) {
 }
 
 const say = (ctx, r) => {
-  if (r?.error) ctx.toast(r.error);
+  if (r?.reached) openFindDialog(ctx, 'find', null, r.reached);
+  else if (r?.error) ctx.toast(r.error);
   else if (r?.none) ctx.toast('No matches found.');
   else if (r?.done) ctx.toast(DONE);
 };
@@ -49,9 +50,12 @@ async function browseSel(ctx) {
   if (id === 'goTo' || id === 'find') openFindDialog(ctx, id);
   else {
     last.kind = id;
-    browse(ctx, 1);
+    step(ctx, 1);
   }
 }
+
+/** Ctrl+PageDown (dir 1) and Ctrl+PageUp (-1): browse, saying what a search could not do. */
+const step = async (ctx, dir) => say(ctx, await browse(ctx, dir));
 
 // A canvas draft searches through its engine (actions.js): the dialog, Go To and browse run there too.
 const doc = (ctx) => !!ctx.state || !!ctx.engine;
@@ -69,8 +73,8 @@ export default {
     'home.editing.find.goTo': { run: (ctx) => openFindDialog(ctx, 'goTo'), enabled: doc },
     'home.editing.select.selectAllTextWithSimilarFormattingNoData': { run: selectSimilar, enabled: doc },
     'find.repeatFind': { run: repeat, enabled: doc },
-    'find.browseNext': { run: (ctx) => browse(ctx, 1), enabled: doc },
-    'find.browsePrev': { run: (ctx) => browse(ctx, -1), enabled: doc },
+    'find.browseNext': { run: (ctx) => step(ctx, 1), enabled: doc },
+    'find.browsePrev': { run: (ctx) => step(ctx, -1), enabled: doc },
     'find.browseSel': { run: browseSel, enabled: doc },
   },
   dialogs: { findAndReplace: FindDialog, browseObject: BrowsePicker, findStyle: FindStyleDialog },

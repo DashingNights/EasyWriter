@@ -50,8 +50,8 @@ pub(crate) struct EmbedWriter<'d> {
     pub drop_glossary: bool,
     /// Kept parts written with these bytes instead of their own (see [`Self::scrub_glossary`]).
     scrubbed: HashMap<String, Vec<u8>>,
-    /// A chart past the chart limits has been written (and the loss logged, once per save).
-    chart_cut: bool,
+    /// A Super chart reached the writer and was left out (and the loss logged, once per save).
+    chart_left_out: bool,
 }
 
 impl<'d> EmbedWriter<'d> {
@@ -105,7 +105,7 @@ impl<'d> EmbedWriter<'d> {
             parts: Vec::new(),
             drop_glossary: false,
             scrubbed: HashMap::new(),
-            chart_cut: false,
+            chart_left_out: false,
         }
     }
 
@@ -182,19 +182,6 @@ impl<'d> EmbedWriter<'d> {
                     self.taken.insert(name.to_ascii_lowercase());
                 }
                 return names;
-            }
-            n = n.saturating_add(1);
-        }
-    }
-
-    /// A free part name `{stem}{n}{ext}` for a new part, from n = 1 up.
-    fn fresh(&mut self, stem: &str, ext: &str) -> String {
-        let mut n: u32 = 1;
-        loop {
-            let name = format!("{stem}{n}{ext}");
-            let lower = name.to_ascii_lowercase();
-            if !Self::reserved(&lower) && self.taken.insert(lower) {
-                return name;
             }
             n = n.saturating_add(1);
         }
@@ -450,7 +437,7 @@ impl super::Writer<'_> {
         let writable = |id: &String| {
             src.refs
                 .iter()
-                .any(|r| r.id == *id && (r.external || self.embeds.available(&r.target)))
+                .any(|r| r.id == *id && (!r.is_part() || self.embeds.available(&r.target)))
         };
         if !used.iter().all(writable) {
             log::warn!("docx: an embedded object's parts are missing; it is left out");
@@ -459,7 +446,7 @@ impl super::Writer<'_> {
         let roots: Vec<&str> = src
             .refs
             .iter()
-            .filter(|r| !r.external)
+            .filter(|r| r.is_part())
             .map(|r| r.target.as_str())
             .collect();
         // Written before (a copy of this object): give this one its own parts while the budget lasts.
@@ -481,12 +468,12 @@ impl super::Writer<'_> {
         let mut written = Vec::new();
         let mut ids: HashMap<String, String> = HashMap::new();
         for r in &src.refs {
-            let new_id = if r.external {
-                Some(rels.add(&r.kind, &r.target, true))
-            } else {
+            let new_id = if r.is_part() {
                 self.embeds
                     .copy_tree(&r.target, &mut memo, &mut written)
                     .map(|name| rels.add(&r.kind, &relative(STORY_PART, &name), false))
+            } else {
+                Some(rels.add(&r.kind, &r.target, r.external))
             };
             if let Some(id) = new_id {
                 ids.insert(r.id.clone(), id);
@@ -515,8 +502,8 @@ impl super::Writer<'_> {
     }
 
     /// The `a:graphic` of a SmartArt graphic written from its model, laid out `w` × `h` points:
-    /// new diagram parts (`word/diagrams/{data,layout,quickStyle,colors,drawing}N.xml`) related
-    /// from the story part through `rels`.
+    /// new data and drawing parts (`word/diagrams/{data,drawing}N.xml`) related from the story
+    /// part through `rels`.
     pub(super) fn smart_art_graphic(
         &mut self,
         spec: &ew_doc::smart_art::SmartArtSpec,
@@ -526,64 +513,45 @@ impl super::Writer<'_> {
     ) -> String {
         use crate::package::rt;
         use crate::smart_art as sa;
-        let names = self.embeds.fresh_set(
-            &[
-                "word/diagrams/data",
-                "word/diagrams/layout",
-                "word/diagrams/quickStyle",
-                "word/diagrams/colors",
-                "word/diagrams/drawing",
-            ],
-            ".xml",
-        );
-        let [data, layout, style, colors, drawing] = names.as_slice() else {
+        let names = self
+            .embeds
+            .fresh_set(&["word/diagrams/data", "word/diagrams/drawing"], ".xml");
+        let [data, drawing] = names.as_slice() else {
             return String::new();
         };
         // The drawing first: the data part names it by the story part's relationship id.
         let drawing_id = rels.add(rt::DIAGRAM_DRAWING, &relative(STORY_PART, drawing), false);
-        let parts = [
-            (
-                data,
-                sa::data_xml(spec, &drawing_id),
-                sa::DATA_CT,
-                rt::DIAGRAM_DATA,
-            ),
-            (
-                layout,
-                sa::layout_xml(spec.layout),
-                sa::LAYOUT_CT,
-                rt::DIAGRAM_LAYOUT,
-            ),
-            (
-                style,
-                sa::quick_style_xml(),
-                sa::STYLE_CT,
-                rt::DIAGRAM_QUICK_STYLE,
-            ),
-            (
-                colors,
-                sa::colors_xml(spec.colors),
-                sa::COLORS_CT,
-                rt::DIAGRAM_COLORS,
-            ),
-            (
-                drawing,
-                sa::drawing_xml(spec, w, h),
-                sa::DRAWING_CT,
-                rt::DIAGRAM_DRAWING,
-            ),
-        ];
-        let mut ids = Vec::new();
-        for (name, xml, ct, kind) in parts {
-            self.embeds.parts.push((
-                name.clone(),
-                xml.into_bytes(),
-                ct.to_string(),
-                PartRels::default(),
-            ));
-            ids.push(rels.add(kind, &relative(STORY_PART, name), false));
+        // A picture only a diagram holds enters the package through `used_media` alone.
+        let (mut data_rels, mut drawing_rels) = (PartRels::default(), PartRels::default());
+        let mut data_ids = std::collections::BTreeMap::new();
+        let mut drawn = std::collections::BTreeMap::new();
+        for key in spec.items.iter().filter_map(|it| it.picture.as_deref()) {
+            let (Some(file), Some(bytes)) = (self.media_files.get(key), self.doc.media.get(key))
+            else {
+                continue;
+            };
+            let target = format!("../media/{file}");
+            data_ids.insert(key, data_rels.add(rt::IMAGE, &target, false));
+            let rel = drawing_rels.add(rt::IMAGE, &target, false);
+            drawn.insert(key, (rel, ew_geom::picture::dimensions(bytes)));
+            self.used_media.insert(key.to_owned());
         }
-        let id = |i: usize| ids.get(i).cloned().unwrap_or_default();
+        let data_xml = sa::data_xml(spec, &drawing_id, &|key| data_ids.get(key).cloned());
+        let drawing_xml = sa::drawing_xml(spec, w, h, &|key| {
+            drawn.get(key).map(|(rel, size)| sa::PictureRef {
+                rel: rel.clone(),
+                size: *size,
+            })
+        });
+        let data_id = rels.add(rt::DIAGRAM_DATA, &relative(STORY_PART, data), false);
+        for (name, xml, ct, part_rels) in [
+            (data, data_xml, sa::DATA_CT, data_rels),
+            (drawing, drawing_xml, sa::DRAWING_CT, drawing_rels),
+        ] {
+            self.embeds
+                .parts
+                .push((name.clone(), xml.into_bytes(), ct.to_string(), part_rels));
+        }
         let mut x = xml::W::default();
         x.open(
             "a:graphic",
@@ -604,10 +572,12 @@ impl super::Writer<'_> {
                     "xmlns:r",
                     "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
                 ),
-                ("r:dm", &id(0)),
-                ("r:lo", &id(1)),
-                ("r:qs", &id(2)),
-                ("r:cs", &id(3)),
+                ("r:dm", &data_id),
+                // The schema requires all four. Empty names no part, and Word then lays the diagram out with its
+                // own definitions of the layout, quick style and colours the data part names.
+                ("r:lo", ""),
+                ("r:qs", ""),
+                ("r:cs", ""),
             ],
         );
         x.close("a:graphicData");
@@ -615,59 +585,13 @@ impl super::Writer<'_> {
         x.s
     }
 
-    /// The `a:graphic` of a chart written from its model: a new chart part (`word/charts/chartN.xml`)
-    /// related from the story part through `rels`.
-    pub(super) fn chart_graphic(
-        &mut self,
-        spec: &ew_doc::chart::ChartSpec,
-        rels: &mut PartRels,
-    ) -> String {
-        let name = self.embeds.fresh("word/charts/chart", ".xml");
-        let (xml, cut) = crate::chart_spec::chart_part(spec);
-        if cut && !self.embeds.chart_cut {
-            self.embeds.chart_cut = true;
-            log::warn!(
-                "docx: a chart has more series or points than a chart part holds; the rest are left out of the file"
-            );
+    /// A Super chart has no chart part: an export pictures it first (doc-edit's `charts_as_pictures`). One that reaches the
+    /// writer anyway is left out, and the loss is logged once per save.
+    pub(super) fn chart_left_out(&mut self) {
+        if !self.embeds.chart_left_out {
+            self.embeds.chart_left_out = true;
+            log::warn!("docx: an EasyWriter chart reached the .docx writer and was left out");
         }
-        let bytes = xml.into_bytes();
-        self.embeds.parts.push((
-            name.clone(),
-            bytes,
-            crate::chart_spec::CHART_CT.to_string(),
-            PartRels::default(),
-        ));
-        let id = rels.add(
-            crate::package::rt::CHART,
-            &relative(STORY_PART, &name),
-            false,
-        );
-        let mut w = xml::W::default();
-        w.open(
-            "a:graphic",
-            &[(
-                "xmlns:a",
-                "http://schemas.openxmlformats.org/drawingml/2006/main",
-            )],
-        );
-        w.open("a:graphicData", &[("uri", crate::chart_spec::CHART_URI)]);
-        w.empty(
-            "c:chart",
-            &[
-                (
-                    "xmlns:c",
-                    "http://schemas.openxmlformats.org/drawingml/2006/chart",
-                ),
-                (
-                    "xmlns:r",
-                    "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
-                ),
-                ("r:id", &id),
-            ],
-        );
-        w.close("a:graphicData");
-        w.close("a:graphic");
-        w.s
     }
 
     /// Write an OLE object's size (and position, when floating), rotation and flips into its VML
@@ -877,12 +801,13 @@ fn set_attr(e: &mut El, k: &str, v: &str) {
     }
 }
 
+/// The relationship ids `e`'s markup names. An empty value names no relationship.
 fn rel_attr_values(e: &El, out: &mut Vec<String>, depth: usize) {
     if depth > MAX_DEPTH {
         return;
     }
     for (k, v) in &e.attrs {
-        if xml::is_rel_attr(&e.name, k) && !out.contains(v) {
+        if xml::is_rel_attr(&e.name, k) && !v.is_empty() && !out.contains(v) {
             out.push(v.clone());
         }
     }
@@ -1121,60 +1046,43 @@ mod tests {
     use super::*;
 
     #[test]
-    fn charts_cut_to_the_limits_on_save_say_so_once() {
-        // A model deserialised as is can hold more than a chart part keeps; the save left the rest
-        // out without a word (review of #3872).
-        use std::sync::Arc;
-        use ew_doc::chart::{ChartSeries, ChartSpec, ChartType, MAX_SERIES};
-        use ew_doc::graphic::{Graphic, GraphicKind};
+    fn a_super_chart_is_left_out_of_the_docx_with_one_warning() {
+        use ew_doc::chart::{Chart, Grouping, Kind};
+        use ew_doc::graphic::Graphic;
         use ew_doc::{CharProps, InlineObject, Pos};
-        let chart = |series: usize| {
-            let spec = ChartSpec {
-                kind: ChartType::Column,
-                categories: vec!["a".into(), "b".into()],
-                series: (0..series)
-                    .map(|i| ChartSeries {
-                        name: format!("S{i}"),
-                        values: vec![Some(1.0); 2],
-                    })
-                    .collect(),
-                title: None,
-                legend: None,
-                data_labels: false,
-                look: String::new(),
-            };
-            let graphic = Graphic {
-                kind: GraphicKind::Chart,
-                w: 100.0,
-                h: 100.0,
-                chart: Some(Arc::new(spec)),
-                ..Default::default()
-            };
-            InlineObject::Graphic {
-                w: 100.0,
-                h: 100.0,
-                alt: String::new(),
-                float: Default::default(),
-                graphic: Arc::new(graphic),
-            }
+        use std::sync::Arc;
+        let chart = || InlineObject::Graphic {
+            w: 100.0,
+            h: 100.0,
+            alt: String::new(),
+            float: Default::default(),
+            graphic: Arc::new(Graphic::of_chart(Chart::sample(Kind::Column(
+                Grouping::Standard,
+            )))),
         };
-        let save = |charts: Vec<InlineObject>| {
-            let mut doc = ew_doc::Document::new();
-            for c in charts {
-                doc.insert_object(&Pos::body(0, 0), c, &CharProps::default())
-                    .unwrap();
-            }
-            crate::test_log::warnings(|| crate::write(&doc).unwrap()).1
-        };
-        let cut = |w: &Vec<String>| w.iter().filter(|w| w.contains("chart")).count();
-        let warned = save(vec![chart(MAX_SERIES + 1), chart(MAX_SERIES + 5), chart(2)]);
+        let mut doc = ew_doc::Document::new();
+        for c in [chart(), chart()] {
+            doc.insert_object(&Pos::body(0, 0), c, &CharProps::default())
+                .unwrap();
+        }
+        let (bytes, warned) = crate::test_log::warnings(|| crate::write(&doc).unwrap());
         assert_eq!(
-            cut(&warned),
+            warned.iter().filter(|w| w.contains("chart")).count(),
             1,
             "one warning for the save, not one per chart: {warned:?}"
         );
-        let warned = save(vec![chart(3)]);
-        assert_eq!(cut(&warned), 0, "nothing left out: {warned:?}");
+        assert!(
+            !bytes.windows(12).any(|w| w == b"word/charts/"),
+            "no chart part is written"
+        );
+        let back = crate::read(&bytes).unwrap();
+        let objects: usize = back
+            .body
+            .iter()
+            .filter_map(|b| b.as_para())
+            .map(|p| p.objects.len())
+            .sum();
+        assert_eq!(objects, 0, "no drawing is written");
     }
 
     #[test]

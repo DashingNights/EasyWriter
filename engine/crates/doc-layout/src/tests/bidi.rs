@@ -476,13 +476,7 @@ fn persian_letters_join_and_brackets_mirror() {
     // Clusters come back in logical order.
     assert!(shaped.windows(2).all(|w| w[0].cluster <= w[1].cluster));
     // ZWNJ (نیم‌فاصله) breaks the join: "می‌خواهم" keeps می separate.
-    let with_zwnj = cluster_glyphs(&ew_fonts::shape_run(
-        &face,
-        "ب\u{200C}ب",
-        &[],
-        |c| c,
-        true,
-    ));
+    let with_zwnj = cluster_glyphs(&ew_fonts::shape_run(&face, "ب\u{200C}ب", &[], |c| c, true));
     assert_eq!(
         with_zwnj.first(),
         isolated.first(),

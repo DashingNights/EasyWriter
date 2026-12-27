@@ -1,18 +1,76 @@
 // The spellcheck interface the canvas editor asks (docs/plans/engine/plan.md section 1): words in, which are misspelled out, cached
 // per word and language so a page that lays out again asks nothing new. A backend answers: on the desktop Electron's webFrame
-// checker through preload's api.word.spell (the same Windows checker the DOM editor's contenteditable uses), or the harness stub.
-// No imports: plain web code.
+// checker through preload's api.word.spell, or the harness stub; where that cannot answer, the engine's own dictionary. Plain web code.
+import { engineHost } from '../client.js';
 
-/** The desktop backend: the harness stub when a case set one, else preload's api.word.spell; every call is safe without either. */
-export function desktopBackend() {
-  const api = () => globalThis.__wordTest?.spell ?? globalThis.window?.api?.word?.spell ?? null;
+/** No dictionary has this word: a checker that passes it is not answering. */
+const NO_WORD = 'qzxvkj';
+const PART = 5; // words in one call to the engine: the suggestions for a misspelled one take it about 20 ms, and painting waits
+
+/** The engine's dictionary, asked in parts, one after another, and once per word → (word, lang) → its suggestions, or null for a
+ * word it knows. `ask(words, lang)` → [[word, [suggestion]]] of the misspelled ones. */
+export function engineWords(ask) {
+  const answers = new Map(); // `${lang}\n${word}` → a promise of the answer
+  let queue = [];
+  let busy = false;
+  const work = async () => {
+    while (queue.length) {
+      const { lang } = queue[0];
+      const part = queue.filter((q) => q.lang === lang).slice(0, PART);
+      queue = queue.filter((q) => !part.includes(q));
+      const bad = new Map(await ask(part.map((q) => q.word), lang).catch(() => []));
+      for (const q of part) q.done(bad.get(q.word) ?? null);
+    }
+    busy = false;
+  };
+  return (word, lang = null) => {
+    const key = `${lang ?? ''}\n${word}`;
+    if (!answers.has(key)) {
+      answers.set(key, new Promise((done) => queue.push({ word, lang, done })));
+      if (!busy) {
+        busy = true;
+        queueMicrotask(work);
+      }
+    }
+    return answers.get(key);
+  };
+}
+
+/** The engine worker's answer (worker.js proof), asked again once its word list has arrived. */
+async function proof(words, lang) {
+  const host = engineHost();
+  const first = await host.call('proof', [words, lang]);
+  if (first) return first;
+  await host.dataReady();
+  return (await host.call('proof', [words, lang])) ?? [];
+}
+
+let own = null; // the user dictionary, which the engine does not know: a promise of its words in lower case
+
+/** The desktop backend: the harness stub when a case set one, else preload's api.word.spell; every call is safe without either.
+ * On Windows, Chromium leaves a language Windows has a checker for (English, on most computers) to Windows, and then its calls for
+ * one word pass every word and suggest nothing. The engine's dictionary answers there. */
+export function desktopBackend(ask = proof) {
+  const stub = () => globalThis.__wordTest?.spell ?? null;
+  const api = () => stub() ?? globalThis.window?.api?.word?.spell ?? null;
+  const engine = engineWords(ask);
+  const answers = async () => !!stub() || !!(await api()?.misspelled?.(NO_WORD));
   return {
-    misspelled: async (word) => !!(await api()?.misspelled?.(word)),
-    suggest: async (word) => {
-      const r = await api()?.suggest?.(word);
-      return Array.isArray(r) ? r : [];
+    async misspelled(word, lang) {
+      if (await api()?.misspelled?.(word)) return true;
+      if (await answers()) return false;
+      own ??= Promise.resolve(api()?.words?.()).then((l) => new Set((l ?? []).map((w) => w.toLowerCase())), () => new Set());
+      return !(await own).has(word.toLowerCase()) && !!(await engine(word, lang));
     },
-    add: async (word) => api()?.add?.(word),
+    async suggest(word, lang) {
+      const r = await api()?.suggest?.(word);
+      if (Array.isArray(r) && r.length) return r;
+      return (await answers()) ? [] : (await engine(word, lang)) ?? [];
+    },
+    async add(word) {
+      (await own)?.add(word.toLowerCase());
+      return api()?.add?.(word);
+    },
     languages: async () => (await api()?.languages?.()) ?? null,
   };
 }

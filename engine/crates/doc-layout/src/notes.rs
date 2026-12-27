@@ -261,6 +261,7 @@ pub(crate) fn v_span(it: &Placed) -> (f32, f32) {
             para, l0, l1, y, ..
         } => (*y, item_bottom(*y, para, *l0, *l1).unwrap_or(*y)),
         Placed::Fill { rect, .. }
+        | Placed::CellMark { rect, .. }
         | Placed::Image { rect, .. }
         | Placed::Shape { rect, .. }
         | Placed::Graphic { rect, .. }
@@ -285,7 +286,11 @@ impl NoteBox {
             .items
             .iter()
             .filter(|it| {
-                !self.splittable(it) && !matches!(it, Placed::Fill { .. } | Placed::Rule { .. })
+                !self.splittable(it)
+                    && !matches!(
+                        it,
+                        Placed::Fill { .. } | Placed::CellMark { .. } | Placed::Rule { .. }
+                    )
             })
             .map(v_span)
             .collect();
@@ -398,6 +403,18 @@ impl NoteBox {
                         color,
                     });
                 }
+                Placed::CellMark { rect, kind, rev } => {
+                    head.push(Placed::CellMark {
+                        rect: Rect::new(rect.x, rect.y, rect.w, cut - rect.y),
+                        kind,
+                        rev,
+                    });
+                    tail.push(Placed::CellMark {
+                        rect: Rect::new(rect.x, cut, rect.w, rect.y + rect.h - cut),
+                        kind,
+                        rev,
+                    });
+                }
                 Placed::Rule {
                     x0,
                     y0,
@@ -438,7 +455,7 @@ impl NoteBox {
         for it in &mut tail {
             it.translate(0.0, -start);
             // Shading cut at the break starts at the rest's top.
-            if let Placed::Fill { rect, .. } = it
+            if let Placed::Fill { rect, .. } | Placed::CellMark { rect, .. } = it
                 && rect.y < 0.0
             {
                 rect.h = (rect.h + rect.y).max(0.0);

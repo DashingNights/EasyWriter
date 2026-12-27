@@ -9,6 +9,7 @@ const state = {
   uiDark: true,      // the app's colours are dark: settings.uiTheme resolved (actions.js applyUiTheme)
   status: { loggedIn: false },
   drafts: [],        // [{id,title,threadUrl,updated,pushedAt}]
+  plans: [],         // the plan files' entries: [{id,title,threadUrl,updated,format: 'plan'}] (plans.js; drafts-meta.js projectItems)
   draft: null,       // full draft being edited; no id until first save
   editor: null,      // TipTap Editor; lives outside React state, components re-render through useEditor()
   focusedSession: null, // the SessionClient of the canvas draft holding the focus (docs/plans/engine/viewport-design.md section 4.7): the tools act on it, not `editor`
@@ -84,6 +85,10 @@ export function setState(patch) {
   version++;
   for (const fn of listeners) fn();
 }
+
+/** What ends when the open draft closes (actions.js leaveDraft), each () → a promise, or null with nothing to end: a new comment not
+ * posted yet goes. */
+export const beforeClose = new Set();
 
 export function subscribe(fn) {
   listeners.add(fn);

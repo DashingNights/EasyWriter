@@ -1,5 +1,6 @@
 use super::toc::is_toc;
 use super::{CharProps, W, Writer, rpr};
+use ew_doc::props::ThemeScope;
 
 pub(super) struct FieldData<'a> {
     pub instr: &'a str,
@@ -39,7 +40,7 @@ impl Writer<'_> {
         let del = self.is_del(props);
         let run = |w: &mut W, f: &dyn Fn(&mut W)| {
             w.open("w:r", &[]);
-            rpr(w, props);
+            rpr(w, props, self.doc.settings.theme_scope());
             f(w);
             w.close("w:r");
         };
@@ -88,7 +89,12 @@ impl Writer<'_> {
         let tag = if del { "w:delInstrText" } else { "w:instrText" };
         let base = props
             .size
-            .unwrap_or_else(|| self.doc.styles.resolve_char(None, props).size)
+            .unwrap_or_else(|| {
+                self.doc
+                    .styles
+                    .resolve_char(self.doc.settings.theme_scope(), None, props)
+                    .size
+            })
             .clamp(1.0, 1638.0);
         let half = |pt: f32| (pt * 2.0).round() / 2.0;
         let (mut sym, mut txt) = (props.clone(), props.clone());
@@ -104,7 +110,7 @@ impl Writer<'_> {
         }
         let run = |w: &mut W, p: &CharProps, f: &dyn Fn(&mut W)| {
             w.open("w:r", &[]);
-            rpr(w, p);
+            rpr(w, p, self.doc.settings.theme_scope());
             f(w);
             w.close("w:r");
         };
@@ -161,7 +167,8 @@ impl Writer<'_> {
         } else {
             &[("w:fldCharType", "begin")]
         };
-        field_run(w, &code_props, &|w| w.empty("w:fldChar", begin));
+        let scope = self.doc.settings.theme_scope();
+        field_run(w, &code_props, scope, &|w| w.empty("w:fldChar", begin));
         let code = c.instr();
         let [top, bottom] = c.row_spans();
         let pieces = [
@@ -173,10 +180,12 @@ impl Writer<'_> {
         ];
         for (span, p) in pieces {
             if let Some(t) = code.get(span).filter(|t| !t.is_empty()) {
-                field_run(w, p, &|w| w.leaf(tag, &[("xml:space", "preserve")], t));
+                field_run(w, p, scope, &|w| {
+                    w.leaf(tag, &[("xml:space", "preserve")], t)
+                });
             }
         }
-        field_run(w, &code_props, &|w| {
+        field_run(w, &code_props, scope, &|w| {
             w.empty("w:fldChar", &[("w:fldCharType", "end")])
         });
     }
@@ -196,7 +205,7 @@ impl Writer<'_> {
         let del = self.is_del(props);
         let run = |w: &mut W, f: &dyn Fn(&mut W)| {
             w.open("w:r", &[]);
-            rpr(w, props);
+            rpr(w, props, self.doc.settings.theme_scope());
             f(w);
             w.close("w:r");
         };
@@ -231,9 +240,9 @@ impl Writer<'_> {
 }
 
 /// One `w:r` with `props`, holding what `f` writes (a field character or code).
-pub(super) fn field_run(w: &mut W, props: &CharProps, f: &dyn Fn(&mut W)) {
+pub(super) fn field_run(w: &mut W, props: &CharProps, scope: ThemeScope, f: &dyn Fn(&mut W)) {
     w.open("w:r", &[]);
-    rpr(w, props);
+    rpr(w, props, scope);
     f(w);
     w.close("w:r");
 }

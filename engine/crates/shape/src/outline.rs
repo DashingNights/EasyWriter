@@ -2,8 +2,8 @@
 
 use std::collections::HashMap;
 
-use kurbo::{BezPath, Point};
 use ew_doc::shape::{FillRule, Geometry, Layer, Lines, Network, Region, Shape};
+use kurbo::{BezPath, Point};
 
 use crate::{corner, end, generator, preset};
 

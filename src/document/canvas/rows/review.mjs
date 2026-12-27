@@ -5,13 +5,14 @@
 // A row that also acts on the app (the store's view and mode, a per-user setting, a card) calls `reviewApp`, which the comments
 // module binds in the browser (src/document/wp/comments/canvas.js); its defaults do nothing, so node tests load the table alone.
 import { base64 } from '../../../tooling/base64.mjs';
+import { DOCUMENT_SWITCHES, settingsOff } from '../../wp/backstage/settings.mjs';
 import { sourceOfDoc } from '../../wp/mailings/data.mjs';
 import { canSplit, setSplit, splitAt } from '../split.mjs';
 import { APP, exec, off } from './forms.mjs';
 
 /** The app's side of the rows, bound by bindReviewApp: setMode(mode), mode() (the store's editing mode), saveWord(patch), title(), saveFile({name,
  * data, filters}) → path, openLink(href), copyText(text), and the canvas comment cards (comments/canvas.js): activeComment(),
- * editComment(id, mode, isNew), filter(), setFilter(f), jumpToCard(), shownComments(list) → the list the filter shows; and
+ * holdComment() → the box a new comment's keys wait in, editComment(id, mode, isNew, held), filter(), setFilter(f), jumpToCard(), shownComments(list) → the list the filter shows; and
  * proofing's (proofing/canvas.js): spelling(ctx, {grammar?}) opens the Spelling pane, nextMisspelling(ctx) (Alt+F7), readAloud(ctx) starts or
  * stops reading, reading() whether it reads, recheck() forgets Ignore and Ignore All; and mail merge's (mailings/canvas.js):
  * newDraft(title, model, {print}) opens a document a merge made as a new canvas draft, confirm({title, description, confirmText}),
@@ -26,6 +27,7 @@ export const reviewApp = {
   openLink: () => false,
   copyText: async () => false,
   activeComment: () => null,
+  holdComment: () => null,
   editComment: () => false,
   filter: () => null,
   setFilter: () => {},
@@ -100,10 +102,14 @@ const commentHere = (ctx) => reviewApp.activeComment() ?? context(ctx)?.comments
 
 const newComment = {
   run: async (ctx) => {
-    const r = await ctx.engine.exec('review.newComment', {});
-    // The card's isNew is the undo step that made the comment, so leaving it empty takes that step back (CanvasCards.jsx).
+    // At once, in this task: what is typed before the comment's box opens belongs to the comment.
+    const held = reviewApp.holdComment();
+    await held?.ready;
+    const r = await Promise.resolve(ctx.engine.exec('review.newComment', {})).catch((e) => ({ ok: false, error: e?.message ?? String(e) }));
+    // The box's isNew is the undo step that made the comment, so leaving it without Post takes that step back (comments/canvas.js).
     const step = r?.ok ? (await Promise.resolve(ctx.engine.steps?.()).catch(() => null))?.undo : null;
-    if (r?.ok) reviewApp.editComment(r.value?.id, 'edit', step ?? true);
+    if (r?.ok) reviewApp.editComment(r.value?.id, 'edit', step ?? true, held);
+    else held?.end();
     return !!r?.ok;
   },
   // New comments go on the body text, as on the DOM path.
@@ -598,8 +604,15 @@ const MAILINGS = {
 
 const BACKSTAGE = {
   // The File pages and the draft commands act on the app; a save flushes the canvas session (actions.js doSave, saveCanvas).
-  ...Object.fromEntries(['file.home', 'file.open', 'file.info', 'file.saveAs', 'file.saveAs.saveAsCopy', 'file.export', 'file.close',
+  ...Object.fromEntries(['file.home', 'file.open', 'file.info', 'file.saveAs', 'file.saveAs.saveAsCopy', 'file.saveAs.encrypt', 'file.export', 'file.close',
+    'file.settings', 'file.settings.compatibilityMode', 'view.sharePoint.properties',
     'file.open.dialog', 'window.openDialog', 'file.save', 'frame.qat.save', 'file.new', 'frame.titleBar.documentName'].map((id) => [id, APP])),
+  // File > Settings' switches from tool search: the document's own settings, one undo step each.
+  ...Object.fromEntries(DOCUMENT_SWITCHES.map(([name]) => {
+    const value = (ctx) => ctx.read('file.documentSettings', {});
+    const why = (ctx) => settingsOff(value(ctx), state(ctx, 'file.setDocumentSetting'));
+    return [`file.settings.${name}`, { ...runWhile('file.setDocumentSetting', { name }, (ctx) => !why(ctx), why), active: (ctx) => !!value(ctx)?.[name] }];
+  })),
   // The Document Inspector reads file.inspectFindings and removes through file.inspect on a canvas draft (backstage/Inspector.jsx).
   'file.info.inspectDocument': APP,
   // Change File Type: the engine's .docx (host save), saved where the user picks. Only .docx is offered on a canvas draft: the
@@ -657,7 +670,7 @@ const VIEWS = {
     run: () => (setSplit(splitAt() == null ? 0.5 : null), true),
     enabled: (ctx) => !!ctx.engine && canSplit(ctx.view, reviewApp.move()),
     reason: () => 'Split works in Print Layout, Web Layout, Outline and Draft, with Vertical page movement.',
-    label: () => (splitAt() == null ? 'Split' : 'Remove Split'),
+    active: () => splitAt() != null,
   },
   'view.immersive.focus': APP,
   'review.accessibility.checkAccessibility.focus': APP,

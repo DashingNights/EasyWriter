@@ -8,6 +8,10 @@ export const DEFAULT_TAGS = [
   { id: 'done', name: 'Done', color: '#62d926' },
 ];
 
+/** Every file of the sidebar's list: the plans' entries (state.plans, format 'plan'), then the drafts. Tags, folders and the
+ * order are kept by id for both, so what prunes or counts them reads this; state.drafts alone holds what an editor opens. */
+export const projectItems = (state) => [...(state.plans ?? []), ...state.drafts];
+
 /** The tag definitions in display / workflow order; the defaults when the key is missing. */
 export const tagList = (settings) => settings.tags ?? DEFAULT_TAGS;
 

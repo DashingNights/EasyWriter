@@ -1,8 +1,8 @@
 //! Shrink Selection (Shift+F8) and moving or copying the selection to the caret (F2 and Shift+F2, then Enter), stage 2b gaps
 //! G52 and Home's single-command list (docs/plans/engine/stage2/gaps.md, editing-keys).
 
-use serde_json::Value;
 use ew_doc::Pos;
+use serde_json::Value;
 
 use crate::cmd::caret::{Unit, unit_range};
 use crate::cmd::{delete_selection, parse_pos, sel_result};
@@ -139,8 +139,8 @@ fn move_to(s: &mut Session, v: &Value) -> CmdResult {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
     use ew_doc::StoryRef;
+    use serde_json::json;
 
     use crate::Session;
 

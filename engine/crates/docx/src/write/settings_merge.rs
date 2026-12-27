@@ -8,7 +8,7 @@
 //! tag (namespace declarations, `mc:Ignorable`) and every child the model doesn't own are kept
 //! byte for byte; owned children come from the generated part (or go, when the model turned
 //! them off); owned children the original lacks are inserted at their CT_Settings position; in
-//! `w:compat` only the `compatibilityMode` setting is replaced. Kept children that refer to a
+//! `w:compat` the switches the model writes and the `compatibilityMode` setting follow the model. Kept children that refer to a
 //! relationship (`r:id`, e.g. a mail merge data source) are dropped: their relationships aren't
 //! carried. Anything unexpected returns `None`, and the generated part is written as before.
 
@@ -18,8 +18,13 @@ const OWNED: &[&str] = &[
     "w:removeDateAndTime",
     "w:displayBackgroundShape",
     "w:mirrorMargins",
+    "w:gutterAtTop",
+    "w:hideSpellingErrors",
+    "w:hideGrammaticalErrors",
     "w:attachedTemplate",
     "w:linkStyles",
+    "w:stylePaneFormatFilter",
+    "w:stylePaneSortMethod",
     "w:mailMerge",
     "w:trackRevisions",
     "w:doNotTrackMoves",
@@ -30,6 +35,8 @@ const OWNED: &[&str] = &[
     "w:hyphenationZone",
     "w:doNotHyphenateCaps",
     "w:evenAndOddHeaders",
+    "w:bookFoldPrinting",
+    "w:bookFoldPrintingSheets",
     "w:drawingGridHorizontalSpacing",
     "w:drawingGridVerticalSpacing",
     "w:displayHorizontalDrawingGridEvery",
@@ -38,6 +45,7 @@ const OWNED: &[&str] = &[
     "w:drawingGridHorizontalOrigin",
     "w:drawingGridVerticalOrigin",
     "w:characterSpacingControl",
+    "w:printTwoOnOne",
     "w:footnotePr",
     "w:endnotePr",
     "m:mathPr",
@@ -153,11 +161,96 @@ fn rank(name: &str) -> usize {
     ORDER.iter().position(|n| *n == name).unwrap_or(ORDER.len())
 }
 
+/// Children of `w:compat` the model writes (`write_compatibility_settings`): the original's are dropped and the generated ones go
+/// in at their place.
+const COMPAT_OWNED: &[&str] = &[
+    "w:doNotExpandShiftReturn",
+    "w:doNotUseHTMLParagraphAutoSpacing",
+    "w:allowSpaceOfSameStyleInTable",
+];
+
+/// CT_Compat's sequence (ISO/IEC 29500-4 transitional wml.xsd, the form Word writes), for placing a switch the original lacks.
+const COMPAT_ORDER: [&str; 66] = [
+    "w:useSingleBorderforContiguousCells",
+    "w:wpJustification",
+    "w:noTabHangInd",
+    "w:noLeading",
+    "w:spaceForUL",
+    "w:noColumnBalance",
+    "w:balanceSingleByteDoubleByteWidth",
+    "w:noExtraLineSpacing",
+    "w:doNotLeaveBackslashAlone",
+    "w:ulTrailSpace",
+    "w:doNotExpandShiftReturn",
+    "w:spacingInWholePoints",
+    "w:lineWrapLikeWord6",
+    "w:printBodyTextBeforeHeader",
+    "w:printColBlack",
+    "w:wpSpaceWidth",
+    "w:showBreaksInFrames",
+    "w:subFontBySize",
+    "w:suppressBottomSpacing",
+    "w:suppressTopSpacing",
+    "w:suppressSpacingAtTopOfPage",
+    "w:suppressTopSpacingWP",
+    "w:suppressSpBfAfterPgBrk",
+    "w:swapBordersFacingPages",
+    "w:convMailMergeEsc",
+    "w:truncateFontHeightsLikeWP6",
+    "w:mwSmallCaps",
+    "w:usePrinterMetrics",
+    "w:doNotSuppressParagraphBorders",
+    "w:wrapTrailSpaces",
+    "w:footnoteLayoutLikeWW8",
+    "w:shapeLayoutLikeWW8",
+    "w:alignTablesRowByRow",
+    "w:forgetLastTabAlignment",
+    "w:adjustLineHeightInTable",
+    "w:autoSpaceLikeWord95",
+    "w:noSpaceRaiseLower",
+    "w:doNotUseHTMLParagraphAutoSpacing",
+    "w:layoutRawTableWidth",
+    "w:layoutTableRowsApart",
+    "w:useWord97LineBreakRules",
+    "w:doNotBreakWrappedTables",
+    "w:doNotSnapToGridInCell",
+    "w:selectFldWithFirstOrLastChar",
+    "w:applyBreakingRules",
+    "w:doNotWrapTextWithPunct",
+    "w:doNotUseEastAsianBreakRules",
+    "w:useWord2002TableStyleRules",
+    "w:growAutofit",
+    "w:useFELayout",
+    "w:useNormalStyleForList",
+    "w:doNotUseIndentAsNumberingTabStop",
+    "w:useAltKinsokuLineBreakRules",
+    "w:allowSpaceOfSameStyleInTable",
+    "w:doNotSuppressIndentation",
+    "w:doNotAutofitConstrainedTables",
+    "w:autofitToFirstFixedWidthCell",
+    "w:underlineTabInNumList",
+    "w:displayHangulFixedWidth",
+    "w:splitPgBreakAndParaMark",
+    "w:doNotVertAlignCellWithSp",
+    "w:doNotBreakConstrainedForcedTable",
+    "w:doNotVertAlignInTxbx",
+    "w:useAnsiKerningPairs",
+    "w:cachedColBalance",
+    "w:compatSetting",
+];
+
+fn compat_rank(name: &str) -> usize {
+    COMPAT_ORDER
+        .iter()
+        .position(|n| *n == name)
+        .unwrap_or(COMPAT_ORDER.len())
+}
+
 /// A child element of the root: its qualified name and byte span.
-struct Child {
-    name: String,
-    start: usize,
-    end: usize,
+pub(super) struct Child {
+    pub(super) name: String,
+    pub(super) start: usize,
+    pub(super) end: usize,
 }
 
 /// Byte index of the `>` that ends the tag at the start of `s`, skipping quoted attribute values.
@@ -177,7 +270,7 @@ fn tag_end(s: &str) -> Option<usize> {
 
 /// The root start tag's span end and the root's direct children, or `None` for anything the
 /// scanner doesn't expect (CDATA, DOCTYPE, a different root).
-fn children(xml: &str, root: &str) -> Option<(usize, usize, Vec<Child>)> {
+pub(super) fn children(xml: &str, root: &str) -> Option<(usize, usize, Vec<Child>)> {
     let open = xml.find(&format!("<{root}"))?;
     let open_end = open + tag_end(xml.get(open..)?)? + 1;
     if xml.get(open_end - 2..open_end)? == "/>" {
@@ -246,39 +339,60 @@ fn children(xml: &str, root: &str) -> Option<(usize, usize, Vec<Child>)> {
     Some((open_end, close, out))
 }
 
-/// The original `w:compat` with its `compatibilityMode` taken from the generated one.
+/// The original `w:compat` with the model's switches ([`COMPAT_OWNED`]) and `compatibilityMode` from the generated one, and every
+/// other child of the original kept in its order.
 fn merge_compat(orig: &str, generated: &str) -> Option<String> {
-    let mode = |s: &str| -> Option<(usize, usize)> {
-        let at = s.find("w:name=\"compatibilityMode\"")?;
-        let tag_start = s.get(..at)?.rfind('<')?;
-        let tag_end = tag_start + s.get(tag_start..)?.find('>')? + 1;
-        Some((tag_start, tag_end))
-    };
-    match (mode(orig), mode(generated)) {
-        (Some((a, b)), Some((c, d))) => Some(format!(
-            "{}{}{}",
-            orig.get(..a)?,
-            generated.get(c..d)?,
-            orig.get(b..)?
-        )),
-        (None, Some((c, d))) => {
-            // No mode in the original: add the generated one before `</w:compat>`, or expand a self-closing `<w:compat/>`.
-            if let Some(close) = orig.rfind("</w:compat>") {
-                Some(format!(
-                    "{}{}{}",
-                    orig.get(..close)?,
-                    generated.get(c..d)?,
-                    orig.get(close..)?
-                ))
-            } else if let Some(slash) = orig.rfind("/>") {
-                let open = orig.get(..slash)?.trim_end();
-                Some(format!("{open}>{}</w:compat>", generated.get(c..d)?))
-            } else {
-                None
-            }
+    let is_mode = |text: &str| text.contains("w:name=\"compatibilityMode\"");
+    let setting = compat_rank("w:compatSetting");
+    let (_, _, g_kids) = children(generated, "w:compat")?;
+    let mut g_mode = None;
+    let mut g_switches = Vec::new();
+    for k in &g_kids {
+        let text = generated.get(k.start..k.end)?;
+        if COMPAT_OWNED.contains(&k.name.as_str()) {
+            g_switches.push((compat_rank(&k.name), text));
+        } else if k.name == "w:compatSetting" && is_mode(text) {
+            g_mode = Some(text);
         }
-        _ => Some(orig.to_string()),
     }
+    let (open, o_kids) = match children(orig, "w:compat") {
+        Some((open_end, _, kids)) => (orig.get(..open_end)?.to_owned(), kids),
+        None => match orig.trim_end().strip_suffix("/>") {
+            Some(head) => (format!("{}>", head.trim_end()), Vec::new()),
+            // A block the scanner cannot read keeps its bytes.
+            None => return Some(orig.to_owned()),
+        },
+    };
+    let mut out: Vec<(usize, &str)> = Vec::with_capacity(o_kids.len() + g_switches.len() + 1);
+    let mut had_mode = false;
+    for k in o_kids
+        .iter()
+        .filter(|k| !COMPAT_OWNED.contains(&k.name.as_str()))
+    {
+        let mut text = orig.get(k.start..k.end)?;
+        if k.name == "w:compatSetting" && is_mode(text) {
+            had_mode = true;
+            text = g_mode.unwrap_or(text);
+        }
+        out.push((compat_rank(&k.name), text));
+    }
+    for (rank, text) in g_switches {
+        let at = out.iter().position(|(r, _)| *r > rank).unwrap_or(out.len());
+        out.insert(at, (rank, text));
+    }
+    if let (false, Some(mode)) = (had_mode, g_mode) {
+        let at = out
+            .iter()
+            .position(|(r, _)| *r == setting)
+            .unwrap_or(out.len());
+        out.insert(at, (setting, mode));
+    }
+    let mut s = open;
+    for (_, text) in out {
+        s.push_str(text);
+    }
+    s.push_str("</w:compat>");
+    Some(s)
 }
 
 /// Does `original` (a settings part) hold anything the model doesn't write? Then the reader keeps
@@ -441,5 +555,29 @@ mod tests {
             "{out}"
         );
         assert!(out.contains("<w:rsidRoot w:val=\"00112233\"/>"), "{out}");
+    }
+
+    #[test]
+    fn an_owned_compat_switch_the_original_lacks_goes_in_at_its_place() {
+        let orig = r#"<w:compat><w:useFELayout/><w:compatSetting w:name="compatibilityMode" w:uri="u" w:val="14"/></w:compat>"#;
+        let generated = r#"<w:compat><w:doNotUseHTMLParagraphAutoSpacing/><w:compatSetting w:name="compatibilityMode" w:uri="u" w:val="15"/></w:compat>"#;
+        let out = merge_compat(orig, generated).expect("merged");
+        assert_eq!(
+            out,
+            r#"<w:compat><w:doNotUseHTMLParagraphAutoSpacing/><w:useFELayout/><w:compatSetting w:name="compatibilityMode" w:uri="u" w:val="15"/></w:compat>"#,
+            "CT_Compat's order, with the generated mode"
+        );
+    }
+
+    #[test]
+    fn an_owned_compat_switch_the_model_dropped_leaves_the_part() {
+        let orig = r#"<w:compat><w:useFELayout/><w:allowSpaceOfSameStyleInTable/></w:compat>"#;
+        let generated = r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="u" w:val="15"/></w:compat>"#;
+        let out = merge_compat(orig, generated).expect("merged");
+        assert!(out.contains("<w:useFELayout/>"), "the kept switch: {out}");
+        assert!(
+            !out.contains("allowSpaceOfSameStyleInTable"),
+            "the switch the model dropped: {out}"
+        );
     }
 }

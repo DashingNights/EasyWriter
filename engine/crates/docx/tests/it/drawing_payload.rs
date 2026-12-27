@@ -1,9 +1,9 @@
 //! Original nested-picture controls. No native output or external assets are embedded.
-use std::io::Write;
-use std::sync::Arc;
 use ew_doc::para::{Anchor, CanvasStyle, Float, GroupChild, ShapeKind, Wrap};
 use ew_doc::props::Rgb;
 use ew_doc::{Document, InlineObject, Paragraph, PartKind, Pos, StoryRef, TextBody, para_block};
+use std::io::Write;
+use std::sync::Arc;
 
 // Original solid RGB(0,72,192), generated in code for these controls.
 const BLUE_PNG: &[u8] = &[
@@ -94,8 +94,8 @@ fn check_box(doc: &Document) {
     else {
         panic!("outer textbox lost: {o:?}");
     };
-    let stroke =
-        ew_doc::shape::top_paint(&shape.stroke.paints).map(ew_doc::fill::Fill::main_color);
+    let stroke = ew_doc::shape::top_paint(&shape.stroke.paints)
+        .map(|f| f.main_color().resolved(ew_doc::ThemeScope::OFFICE));
     assert_eq!(
         (o.shape_kind(), *w, *h, stroke, shape.stroke.width),
         (

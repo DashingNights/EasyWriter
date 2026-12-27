@@ -1,14 +1,12 @@
 //! Table Design and Table Layout tabs.
 
 use super::table_formula::parse_number;
-use serde_json::{Value, json};
 use ew_doc::collate::{SortKey, sort_key};
-use ew_doc::props::{
-    Align, Border, BorderStyle, Borders, HeightRule, Rgb, TextDirection, VAlign,
-};
+use ew_doc::props::{Align, Border, BorderStyle, Borders, HeightRule, Rgb, TextDirection, VAlign};
 use ew_doc::{
     Block, Document, InlineObject, Paragraph, Path, Pos, RevisionKind, StoryRef, Table, para_block,
 };
+use serde_json::{Value, json};
 
 use super::sel_result;
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
@@ -24,23 +22,30 @@ mod structure;
 #[cfg(test)]
 mod tests;
 
-pub(super) use cells::grid_cols;
 pub use cells::selected_cells;
 use cells::{cell, with_cells, with_table};
 pub(crate) use cells::{cell_text, row_ends};
+pub(super) use cells::{grid_cols, refuse_marked};
 pub(super) use clear::clear_range_cells;
 pub(crate) use clear::{backspace_cells, clear_cells};
-use clear::{cell_prefix, guard_delete, text_spans};
 use convert::{formula, from_text, quick_table, sort_table, to_text};
 pub use convert::{text_table_cells, text_table_lines};
-use layout::{autofit, borders, fix_caret, properties, set_column_widths};
+use layout::{autofit, borders, diagonal, diagonal_state, properties, set_column_widths};
 pub(crate) use layout::{sync_cell_widths, text_direction, touch_cells};
 pub(crate) use select::{extend_selection, grow_select_all, select_cell_first, select_range};
 use select::{select_cells, select_column};
 pub use structure::split_targets;
 pub(super) use structure::{col, delete_table_at, row, selected_table};
-use structure::{del_col, del_row, del_table, merge, split, split_table};
+use structure::{del_cells, del_col, del_row, del_table, merge, split, split_table};
 pub(crate) use structure::{page_break_in_cell, page_break_off};
+
+/// The author's Insert record when Track Changes is on, which a row or cell a table command adds is marked with.
+pub(in crate::cmd) fn tracked_insertion(s: &mut Session) -> Option<u32> {
+    s.doc
+        .settings
+        .track_changes
+        .then(|| crate::cmd::new_revision(s, RevisionKind::Insert))
+}
 
 fn in_table(s: &Session) -> Option<&'static str> {
     if s.doc
@@ -64,38 +69,19 @@ pub fn specs() -> Vec<CommandSpec> {
         t(CommandSpec::new("table.deleteColumn", "Delete Columns", "Table Layout › Rows & Columns › Delete", del_col)),
         t(CommandSpec::new("table.deleteTable", "Delete Table", "Table Layout › Rows & Columns › Delete", del_table)),
         t(CommandSpec::new("table.insertCells", "Insert Cells", "Table Layout › Rows & Columns", shift::insert_cells)
-            .params(r#"{"shift"?: "right|down"} (right: new cells before the selection in its rows, which grow longer than the rest; down: the selected columns' cells move down as many rows as are selected, onto new rows at the bottom). Not in a table with merged cells, nor while Track Changes is on"#)),
+            .params(r#"{"shift"?: "right|down"} (right: new cells before the selection in its rows, which grow longer than the rest; down: the selected columns' cells move down as many rows as are selected, onto new rows at the bottom). Not in a table with merged cells. Under Track Changes right marks each new cell inserted and down is refused"#)),
         // The shifting forms of Insert Cells and Delete Cells (their dialog reads it).
         t(CommandSpec::new("table.shiftCells", "Shift Cells", "Table Layout › Rows & Columns", |s, _| super::sel_result(s))
             .when(|s| in_table(s).or_else(|| shift::shift_off(s)))
             .pure()),
-        t(CommandSpec::new("table.deleteCells", "Delete Cells", "Table Layout › Rows & Columns › Delete", |s, v| {
-            if p::str(v, "shift") == Some("up") {
-                return shift::delete_cells_up(s);
-            }
-            let (tp, r, c) = cell(s)?;
-            let story = s.sel.focus.story;
-            // A row's last cell stays.
-            if !s.doc.table(story, &tp).and_then(|t| t.rows.get(r)).is_some_and(|row| row.cells.len() > 1 && c < row.cells.len()) {
-                return fix_caret(s, &tp, r, 0);
-            }
-            let spans = text_spans(s, story, &[cell_prefix(&tp, r, c)]);
-            if let Some(done) = guard_delete(s, &spans)? {
-                return Ok(done);
-            }
-            if let Some(row) = s.doc.table_mut(story, &tp)?.rows.get_mut(r)
-                && c < row.cells.len()
-            {
-                row.cells.remove(c);
-            }
-            fix_caret(s, &tp, r, 0)
-        })
-        .params(r#"{"shift"?: "left|up"} (left, the default: the caret's cell goes and the row's later cells move left; up: the selected columns' cells below move up as many rows as are selected, the bottom ones left empty)"#)),
+        t(CommandSpec::new("table.deleteCells", "Delete Cells", "Table Layout › Rows & Columns › Delete", del_cells)
+            .params(r#"{"shift"?: "left|up"} (left, the default: the caret's cell goes and the row's later cells move left; up: the selected columns' cells below move up as many rows as are selected, the bottom ones left empty)"#)),
         // Off with one cell, as Word's button is (its ribbon state; the command refuses one cell too).
         CommandSpec::new("table.merge", "Merge Cells", "Table Layout › Merge", merge)
-            .when(|s| in_table(s).or_else(|| (selected_cells(s).len() < 2).then_some("select two or more cells to merge"))),
+            .when(|s| in_table(s).or_else(|| (selected_cells(s).len() < 2).then_some("select two or more cells to merge")))
+            .params(r#"{"untracked"?: bool (true: makes the merge while Track Changes is on, with no mark, as Word does once the person agrees; without it the command refuses while tracking)}"#),
         t(CommandSpec::new("table.split", "Split Cells", "Table Layout › Merge", split)
-            .params(r#"{"columns"?: n (2), "rows"?: n (1), "mergeFirst"?: bool (true: several selected cells are merged first)}"#)),
+            .params(r#"{"columns"?: n (2), "rows"?: n (1), "mergeFirst"?: bool (true: several selected cells are merged first), "untracked"?: bool (as table.merge's)}"#)),
         t(CommandSpec::new("table.splitTable", "Split Table", "Table Layout › Merge", split_table)),
         t(CommandSpec::new("table.style", "Table Styles", "Table Design › Table Styles", |s, v| {
             let st = p::req_str(v, "style")?;
@@ -133,7 +119,10 @@ pub fn specs() -> Vec<CommandSpec> {
             (Value::Null, c.map_or(Value::Null, |c| json!(c.hex())))
         })),
         t(CommandSpec::new("table.borders", "Borders", "Table Design › Borders", borders)
-            .params(r#"{"kind": "all|outside|inside|none|top|bottom|left|right", "width"?: pt, "color"?: "RRGGBB"}"#)),
+            .params(r#"{"kind": "all|outside|inside|insideH|insideV|none|top|bottom|left|right", "width"?: pt, "color"?: "RRGGBB"} (a cell's diagonals are table.diagonal's and no kind changes them)"#)),
+        t(CommandSpec::new("table.diagonal", "Diagonal Border", "Table Design › Borders", diagonal)
+            .params(r#"{"which": "down|up", "border": {"style": ooxml border style, "width"?: pt, "color"?: "RRGGBB"} | null, "toggle"?: bool} (down runs from a cell's top-left corner to its bottom-right, up from its top-right to its bottom-left; sets the line on every selected cell, or clears it for null or a style of none or nil; with toggle, the line is cleared instead when every selected cell already holds this line)"#)
+            .state(|s| (Value::Null, diagonal_state(s)))),
         t(CommandSpec::new("table.cellAlign", "Alignment", "Table Layout › Alignment", |s, v| {
             let (h, va) = match p::str(v, "value").unwrap_or("topLeft") {
                 "topLeft" => (Align::Left, VAlign::Top),

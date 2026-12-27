@@ -147,7 +147,8 @@ contextBridge.exposeInMainWorld('api', {
   },
   // Word parity (docs/plans/word plan.md §1.17). print → {ok, error}; printToPDF → base64; saveFile({name, data, filters, as}) writes
   // text for text files and base64 otherwise unless `as` ('text' | 'base64') says; openFile({filters, as}) → {name, data} or null;
-  // spell.misspelled and spell.suggest answer at once from the renderer's checker, languages() → {current, available}.
+  // spell.misspelled and spell.suggest answer at once from the renderer's checker, languages() → {current, available}. For a language Windows has a
+  // checker for, Chromium's answers pass every word and suggest nothing (src/engine/spell/checker.js).
   word: {
     print: call('word.print'),
     printPdf: call('word.printPdf'), // (bytes, word.print's options): the engine's print job → {ok, error}
@@ -163,6 +164,7 @@ contextBridge.exposeInMainWorld('api', {
       languages: call('word.spell.languages'),
       setLanguages: call('word.spell.setLanguages'),
       add: call('word.spell.add'),
+      words: call('word.spell.words'), // the words the user added
     },
     clipboard: { read: call('word.clipboard.read'), write: call('word.clipboard.write') },
     store: { get: call('word.store.get'), set: call('word.store.set') },

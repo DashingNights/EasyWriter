@@ -171,13 +171,37 @@ pub fn bounds(d: &Draw) -> Option<kurbo::Rect> {
     finite(b).filter(|b| b.width() >= 0.0 && b.height() >= 0.0)
 }
 
-/// A group's content in its parent's frame: its items' bounds through its transform, cut to its clip.
+/// Where `a` and `b` overlap with some area.
+fn meet(a: kurbo::Rect, b: kurbo::Rect) -> Option<kurbo::Rect> {
+    let m = a.intersect(b);
+    (m.width() > 0.0 && m.height() > 0.0).then_some(m)
+}
+
+/// A group's content in its parent's frame: its items' bounds through its transform, cut to its clip and to its mask's
+/// bounds. None for a mask with no bounds or one that misses the items.
 pub(crate) fn content_bounds(g: &Group) -> Option<kurbo::Rect> {
     let mut b = union(&g.items)?;
     if let Some((clip, _)) = &g.clip {
         b = b.intersect(clip.bounding_box());
     }
+    if let Some(mask) = &g.mask {
+        b = meet(b, group_bounds(mask)?)?;
+    }
     finite(g.transform.transform_rect_bbox(b))
+}
+
+/// The rectangle a masked group's cut is composed over, in the group's frame: the meet of its items' bounds, its mask's
+/// bounds and `local` (the part of the raster in view), grown by one device pixel under `view` so that its edge never
+/// stands on a pixel the mask's ink covers. None when they do not overlap.
+pub(crate) fn cut_rect(
+    g: &Group,
+    mask: &Group,
+    view: Affine,
+    local: kurbo::Rect,
+) -> Option<kurbo::Rect> {
+    let r = meet(meet(union(&g.items)?, group_bounds(mask)?)?, local)?;
+    let px = 1.0 / crate::effects::px_per_pt(view);
+    Some(r.inflate(px, px))
 }
 
 /// A group's bounds with its effects' reach.

@@ -71,7 +71,11 @@ fn place_para_alone(
                 || !ctx
                     .doc
                     .styles
-                    .resolve_char(p.props.style.as_deref(), &p.mark)
+                    .resolve_char(
+                        ctx.doc.settings.theme_scope(),
+                        p.props.style.as_deref(),
+                        &p.mark,
+                    )
                     .hidden)
             && !ctx.has_label(p)
             && (block == 0 || follows_section)
@@ -180,7 +184,7 @@ fn place_frame(
     }
     // Its height holds its spacing and its borders' room (Word 408: a frame aligned to the bottom of the margin ends the space
     // after its text above it; Word 404: its bottom border is drawn below that space, and the text after it keeps clear of
-    // the whole box). ponytail: the engine draws the bottom border under the text, the space after below it.
+    // the whole box). The engine draws the bottom border under the text, the space after below it.
     let (before, after) = (pl.rp.space_before.max(0.0), pl.rp.space_after.max(0.0));
     let h = match fr.h {
         Some(h) if fr.h_exact => h,
@@ -207,7 +211,7 @@ fn place_frame(
                     sect: pb.sect,
                     origin: (0.0, 0.0),
                     number: pb.number,
-                    mirror: ctx.mirror,
+                    multiple_pages: ctx.multiple_pages,
                 };
                 float_rect(
                     Some(frame),
@@ -802,12 +806,8 @@ impl<'a> Flow<'a> {
         let p = self.p;
         let only_break = matches!(l.end, LineEnd::PageBreak | LineEnd::ColumnBreak)
             && p.text.get(l.start..l.stop).is_some_and(|t| {
-                t.chars().all(|c| {
-                    matches!(
-                        c,
-                        ew_doc::para::PAGE_BREAK | ew_doc::para::COLUMN_BREAK
-                    )
-                })
+                t.chars()
+                    .all(|c| matches!(c, ew_doc::para::PAGE_BREAK | ew_doc::para::COLUMN_BREAK))
             });
         only_break || (pb.next_starts_page && p.section.is_some() && p.text.is_empty())
     }
@@ -930,7 +930,7 @@ impl<'a> Flow<'a> {
                 sect: pb.sect,
                 origin: (0.0, 0.0),
                 number: pb.number,
-                mirror: ctx.mirror,
+                multiple_pages: ctx.multiple_pages,
             }),
             col: (x, self.width),
             para_y: if pb.web { y } else { self.anchor_y },
@@ -1403,7 +1403,7 @@ pub(crate) fn place_outline_para(
             sect: pb.sect,
             origin: (0.0, 0.0),
             number: pb.number,
-            mirror: ctx.mirror,
+            multiple_pages: ctx.multiple_pages,
         }),
         col: (x, width),
         para_y: y,

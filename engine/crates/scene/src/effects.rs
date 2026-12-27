@@ -10,14 +10,21 @@ use vello_cpu::color::PremulRgba8;
 use vello_cpu::kurbo::{self, Affine};
 use vello_cpu::{Pixmap, RenderContext, peniko};
 
-use crate::vector::{blend_mode, fill_rule, layered, render_pixmap};
-use crate::{Blend, Canvas, Draw, Effect, Frame, Group, draw};
+use crate::vector::{blend_mode, draw_cut, fill_rule, layered, render_pixmap};
+use crate::{Blend, Canvas, Draw, Effect, Frame, Group, PaintOptions, draw};
 
 /// Largest side of a group's offscreen picture; a larger one is drawn smaller and stretched.
 const MAX_SIDE_PX: f64 = 4096.0;
 
 /// Most bytes the effects pictures of one raster hold together: one picture `MAX_SIDE_PX` a side.
 const RASTER_BYTES: u64 = 64 << 20;
+
+/// The red channel's weight in [`Effect::Luma`]'s brightness (ITU-R BT.601's luma weights).
+const LUMA_R: f64 = 0.299;
+/// The green channel's weight in [`Effect::Luma`]'s brightness.
+const LUMA_G: f64 = 0.587;
+/// The blue channel's weight in [`Effect::Luma`]'s brightness.
+const LUMA_B: f64 = 0.114;
 
 thread_local! {
     /// The bytes of the effects pictures made so far for the raster this thread paints.
@@ -89,7 +96,7 @@ pub(crate) fn px_per_pt(view: Affine) -> f64 {
 }
 
 /// How far the effects reach past the group's content, in points, for content `h` points tall.
-pub(crate) fn reach(effects: &[Effect], h: f64) -> f64 {
+pub fn reach(effects: &[Effect], h: f64) -> f64 {
     let fin = |v: f32| {
         if v.is_finite() {
             f64::from(v).abs().min(1e4)
@@ -121,7 +128,7 @@ pub(crate) fn reach(effects: &[Effect], h: f64) -> f64 {
                 spread,
                 ..
             } => fin(dx).max(fin(dy)) + 3.0 * fin(blur) + fin(spread),
-            Effect::Adjust(_) => 0.0,
+            Effect::Adjust(_) | Effect::Luma => 0.0,
         })
         .fold(0.0, f64::max)
 }
@@ -248,14 +255,48 @@ pub(crate) fn draw_group_offscreen(ctx: &mut dyn Canvas, fr: &Frame, g: &Group) 
         .inverse()
         .transform_rect_bbox(kurbo::Rect::new(0.0, 0.0, f64::from(w), f64::from(h)))
         .inflate(40.0, 40.0);
+    let own_colours;
+    let opts = if g.effects.contains(&Effect::Luma) {
+        own_colours = PaintOptions {
+            forced: None,
+            dark: false,
+            remap: &[],
+            ..fr.opts.clone()
+        };
+        &own_colours
+    } else {
+        fr.opts
+    };
     if let Some((clip, rule)) = &g.clip {
         sub.set_transform(view);
         sub.set_fill_rule(fill_rule(*rule));
         sub.push_clip_layer(clip);
         sub.set_fill_rule(peniko::Fill::NonZero);
     }
-    for it in &g.items {
-        draw(&mut sub, fr.media, it, view, &visible, fr.opts);
+    match &g.mask {
+        Some(mask) => {
+            let inside = Frame {
+                media: fr.media,
+                opts,
+                view,
+                visible: &visible,
+            };
+            draw_cut(
+                &mut sub,
+                &inside,
+                g,
+                mask,
+                view,
+                visible,
+                blend_mode(Blend::Normal),
+                None,
+            );
+        }
+        None => {
+            for it in &g.items {
+                draw(&mut sub, fr.media, it, view, &visible, opts);
+            }
+        }
     }
     if g.clip.is_some() {
         sub.pop_layer();
@@ -264,12 +305,7 @@ pub(crate) fn draw_group_offscreen(ctx: &mut dyn Canvas, fr: &Frame, g: &Group) 
     // resolution.
     let sharp = k < 1.0 && all_under(&g.effects);
     let mut pic = Picture::of(&render_pixmap(&mut sub));
-    pic.apply(
-        &effects,
-        px * k,
-        |c| fr.opts.ink(c),
-        !sharp && !g.effects_only,
-    );
+    pic.apply(&effects, px * k, |c| opts.ink(c), !sharp && !g.effects_only);
     ctx.set_transform(Affine::scale(1.0 / k));
     let composite = layered(g);
     if composite {
@@ -331,7 +367,8 @@ impl Picture {
     }
 
     /// The effects at `px` device pixels a point. Behind the picture, back to front: reflection, shadow, glow. The
-    /// picture itself first loses its edges (soft edge) and is blurred. `ink` maps an effect's colour to the screen's.
+    /// picture itself first takes its colour settings and its brightness, then loses its edges (soft edge) and is
+    /// blurred. `ink` maps an effect's colour to the screen's.
     /// Without `content`, the picture keeps only what lies under it (the group is drawn over that apart).
     pub(crate) fn apply(
         &mut self,
@@ -352,6 +389,13 @@ impl Picture {
             if let Effect::Adjust(live) = e {
                 for p in &mut self.px {
                     *p = adjusted(live, *p);
+                }
+            }
+        }
+        for e in effects {
+            if *e == Effect::Luma {
+                for p in &mut self.px {
+                    *p = luma(*p);
                 }
             }
         }
@@ -456,7 +500,8 @@ impl Picture {
                 Effect::SoftEdge { .. }
                 | Effect::Blur { .. }
                 | Effect::InnerShadow { .. }
-                | Effect::Adjust(_) => None,
+                | Effect::Adjust(_)
+                | Effect::Luma => None,
             };
             if let Some(l) = layer {
                 for (u, l) in under.iter_mut().zip(l) {
@@ -580,6 +625,13 @@ fn adjusted(live: &ew_doc::adjust::Live, p: [u8; 4]) -> [u8; 4] {
     let k = u32::from(na);
     let m = |c: u8| ((u32::from(c) * k + 127) / 255) as u8;
     [m(r), m(g), m(b), na]
+}
+
+/// Premultiplied pixel `p` as its brightness times its alpha, in the alpha alone ([`Effect::Luma`]).
+fn luma([r, g, b, a]: [u8; 4]) -> [u8; 4] {
+    let unit = |c: u8| f64::from(c) / 255.0;
+    let l = (LUMA_R * unit(r).powi(2) + LUMA_G * unit(g).powi(2) + LUMA_B * unit(b).powi(2)).sqrt();
+    [0, 0, 0, (255.0 * l * unit(a)).round() as u8]
 }
 
 /// The row under the picture's last row with ink.

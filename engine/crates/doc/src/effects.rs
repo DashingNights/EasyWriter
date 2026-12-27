@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::props::Rgb;
+use crate::props::{Color, Rgb, ThemeScope};
 
 /// Largest blur radius, points.
 pub const MAX_BLUR: f32 = 100.0;
@@ -316,7 +316,7 @@ impl Rotation3d {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Shadow {
-    pub color: Rgb,
+    pub color: Color,
     pub transparency: f32,
     pub blur: f32,
     pub distance: f32,
@@ -328,7 +328,7 @@ impl Default for Shadow {
     /// "Offset: Bottom Right".
     fn default() -> Self {
         Shadow {
-            color: Rgb::BLACK,
+            color: Color::Rgb(Rgb::BLACK),
             transparency: 60.0,
             blur: 4.0,
             distance: 3.0,
@@ -342,7 +342,7 @@ impl Default for Shadow {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Glow {
-    pub color: Rgb,
+    pub color: Color,
     pub size: f32,
     pub transparency: f32,
 }
@@ -350,7 +350,7 @@ pub struct Glow {
 impl Default for Glow {
     fn default() -> Self {
         Glow {
-            color: Rgb(0x15, 0x60, 0x82),
+            color: Color::Rgb(Rgb(0x15, 0x60, 0x82)),
             size: 5.0,
             transparency: 60.0,
         }
@@ -442,6 +442,26 @@ impl Glow {
 }
 
 impl ShapeEffects {
+    /// The same effects with every theme colour replaced by what it is under `scope`.
+    pub fn resolved(&self, scope: ThemeScope) -> ShapeEffects {
+        let mut e = *self;
+        e.fix(scope);
+        e
+    }
+    /// [`Self::resolved`] in place; whether anything changed.
+    pub fn fix(&mut self, scope: ThemeScope) -> bool {
+        let mut changed = false;
+        for s in [&mut self.shadow, &mut self.inner_shadow]
+            .into_iter()
+            .flatten()
+        {
+            changed |= s.color.fix(scope);
+        }
+        if let Some(g) = &mut self.glow {
+            changed |= g.color.fix(scope);
+        }
+        changed
+    }
     pub fn is_empty(&self) -> bool {
         self.shadow.is_none()
             && self.glow.is_none()
@@ -565,7 +585,7 @@ mod tests {
     #[test]
     fn hostile_numbers_are_clamped() {
         let s = Shadow {
-            color: Rgb::BLACK,
+            color: crate::props::Color::Rgb(Rgb::BLACK),
             transparency: f32::NAN,
             blur: 1e9,
             distance: -4.0,

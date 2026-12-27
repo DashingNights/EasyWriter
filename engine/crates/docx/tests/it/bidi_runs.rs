@@ -6,6 +6,7 @@
 //! direction changes and marks the right-to-left pieces `w:rtl`, as Word does with text typed
 //! in a right-to-left paragraph.
 
+use ew_doc::props::{FontScript, ThemeScope};
 use std::io::Read;
 
 use ew_doc::props::CharProps;
@@ -193,7 +194,10 @@ fn mixed_paragraph_round_trips_text_and_direction() {
     assert_eq!(p.text, text);
     assert_eq!(p.props.bidi, Some(true));
     for run in &p.runs {
-        assert_eq!(run.props.font.as_deref(), Some("Arial"));
+        assert_eq!(
+            run.props.face(FontScript::Latin, ThemeScope::OFFICE),
+            Some("Arial")
+        );
         assert_eq!(run.props.size, Some(16.0));
     }
     assert!(p.runs.iter().any(|r| r.props.rtl == Some(true)));

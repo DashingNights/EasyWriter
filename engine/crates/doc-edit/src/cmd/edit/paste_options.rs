@@ -6,9 +6,9 @@
 
 use std::sync::Arc;
 
-use serde_json::{Value, json};
 use ew_doc::edit::Fragment;
 use ew_doc::{Block, ParaProps, Path, Pos, StoryRef, Table};
+use serde_json::{Value, json};
 
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session};
 
@@ -402,8 +402,8 @@ fn cells_paste(s: &mut Session, lp: &LastPaste, c: &Cells, rows: bool) -> Result
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
     use ew_doc::{Pos, StoryRef};
+    use serde_json::json;
 
     use crate::{CmdError, Selection, Session};
 

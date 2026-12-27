@@ -1,8 +1,9 @@
 //! The lift of a geometry to a network.
 
 use ew_doc::freeform::NodeKind;
-use ew_doc::shape::{Geometry, Segment, Sweep};
-use ew_shape::lift;
+use ew_doc::shape::{FillRule, Geometry, Segment, Sweep};
+use ew_shape::kurbo::{BezPath, Rect, Shape};
+use ew_shape::{lift, region_network};
 
 use crate::figure::{preset, shape_of};
 
@@ -70,5 +71,44 @@ fn an_ellipse_lifts_to_smooth_points_and_a_donut_to_two_loops() {
                 .iter()
                 .all(|s| !in_region.contains(&s.a) && !in_region.contains(&s.b)),
         "the curve is in no region"
+    );
+}
+
+#[test]
+fn region_network_makes_one_even_odd_region_of_stroked_loops() {
+    let (x, y, r) = (50.0, 50.0, 20.0);
+    let k = 0.552_284_749_830_793_4 * r;
+    let mut circle = BezPath::new();
+    circle.move_to((x, y - r));
+    circle.curve_to((x + k, y - r), (x + r, y - k), (x + r, y));
+    circle.curve_to((x + r, y + k), (x + k, y + r), (x, y + r));
+    circle.curve_to((x - k, y + r), (x - r, y + k), (x - r, y));
+    circle.curve_to((x - r, y - k), (x - k, y - r), (x, y - r));
+    circle.close_path();
+    let square = Rect::new(0.0, 0.0, 100.0, 100.0).to_path(1e-9);
+    let n = region_network(&[square, circle], [100.0, 100.0]);
+    assert_eq!(n.size, [100.0, 100.0], "the given size");
+    assert_eq!(n.vertices.len(), 8, "one vertex per point");
+    assert_eq!(n.segments.len(), 8, "one segment per curve");
+    assert!(n.segments.iter().all(|s| !s.bare), "every segment stroked");
+    assert_eq!(n.regions.len(), 1, "one region");
+    assert_eq!(
+        n.regions[0].loops,
+        [vec![0, 1, 2, 3], vec![4, 5, 6, 7]],
+        "one loop per contour"
+    );
+    assert_eq!(n.regions[0].rule, FillRule::EvenOdd, "filled even-odd");
+    assert!(n.regions[0].fills.is_none(), "the shape's fills");
+    let kinds: Vec<NodeKind> = n.vertices.iter().map(|v| v.kind).collect();
+    assert_eq!(
+        kinds,
+        [[NodeKind::Corner; 4], [NodeKind::Smooth; 4]].concat(),
+        "the square's corners and the circle's smooth points"
+    );
+    assert!(
+        n.segments[..4]
+            .iter()
+            .all(|s| s.ta == [0.0; 2] && s.tb == [0.0; 2]),
+        "the square's sides are straight"
     );
 }

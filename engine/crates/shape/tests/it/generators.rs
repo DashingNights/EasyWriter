@@ -1,8 +1,8 @@
 //! The generators and the presets they are the same figure as, a preset's parts, and the ellipse's sweep.
 
-use kurbo::{PathEl, Point, Rect, Shape as _};
 use ew_doc::shape::{Geometry, STAR5_INNER, Sweep};
 use ew_shape::{PartFill, as_generator, as_preset, bounds, outline};
+use kurbo::{PathEl, Point, Rect, Shape as _};
 
 use crate::figure::{SIZES, TOLERANCE, apart, outline_path, preset, shape_of};
 

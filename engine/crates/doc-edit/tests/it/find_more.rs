@@ -3,10 +3,10 @@
 //! (its `doc`), built here the same way; positions are Word's, characters from the body's start with one for each paragraph
 //! mark (the probe's text is ASCII).
 //!   cargo test -p ew-doc-edit --test it find_more::
-use serde_json::{Value, json};
-use ew_doc_edit::doc::props::{Align, Highlight, Rgb, TextColor};
+use ew_doc_edit::doc::props::{Align, Highlight, Ink, Rgb, TextColor};
 use ew_doc_edit::doc::{Document, Pos, StoryRef};
 use ew_doc_edit::{Selection, Session};
+use serde_json::{Value, json};
 
 const PROBE: &str = include_str!("../../../../../test/fixtures/word/find/format.json");
 
@@ -188,10 +188,13 @@ fn runs(s: &Session) -> Vec<Value> {
         let para = s.doc.para(StoryRef::Body, &path).expect("a paragraph");
         let style = para.props.style.as_deref();
         let key = |props| {
-            let c = s.doc.styles.resolve_char(style, props);
+            let c = s
+                .doc
+                .styles
+                .resolve_char(s.doc.settings.theme_scope(), style, props);
             let color = match c.color {
-                TextColor::Rgb(Rgb(255, 0, 0)) => json!("red"),
-                TextColor::Rgb(Rgb(0, 0, 255)) => json!("blue"),
+                Ink::Rgb(Rgb(255, 0, 0)) => json!("red"),
+                Ink::Rgb(Rgb(0, 0, 255)) => json!("blue"),
                 _ => Value::Null,
             };
             let hl = match c.highlight {
@@ -399,4 +402,250 @@ fn replace_up_with_only_a_format_moves_to_the_match_before() {
         [false, true, true],
         "each Replace formatted its own cat"
     );
+}
+
+/// The paragraph's text, its own properties, its mark and each character's formatting: what Reject All must give back.
+fn shape(s: &Session) -> (String, Value, Value, Vec<Value>) {
+    let para = s
+        .doc
+        .para(StoryRef::Body, &Pos::body(0, 0).path)
+        .expect("the paragraph");
+    let chars = para
+        .text
+        .char_indices()
+        .map(|(at, _)| json!(para.props_of_char(at)))
+        .collect();
+    (
+        para.text.clone(),
+        json!(para.props),
+        json!(para.mark),
+        chars,
+    )
+}
+
+/// "one cat two cat" with Track Changes on and a Replace with format of bold and centred: Replace (once) or Replace All of "cat"
+/// with `with`.
+fn replaced_under_tracking(with: &str, all: bool) -> (Session, (String, Value, Value, Vec<Value>)) {
+    let mut s = Session::new(Document::new());
+    run(
+        &mut s,
+        "document.setText",
+        json!({ "text": "one cat two cat" }),
+    );
+    let before = shape(&s);
+    run(&mut s, "review.trackChanges", json!({ "value": true }));
+    run(
+        &mut s,
+        "edit.findFormat",
+        json!({ "which": "replace", "chr": { "bold": true }, "para": { "align": "center" } }),
+    );
+    s.sel = Selection::caret(Pos::body(0, 0));
+    let args = json!({ "text": "cat", "with": with, "direction": "down" });
+    if all {
+        run(&mut s, "edit.replaceAll", args);
+    } else {
+        run(&mut s, "edit.findNext", args.clone());
+        run(&mut s, "edit.replace", args);
+    }
+    (s, before)
+}
+
+/// Word's recorder keeps every edit made under Track Changes, a Replace's format included: the match stays a tracked deletion
+/// with its own formatting, the new text is a tracked insertion that carries the format, and the format's paragraph properties
+/// are a tracked paragraph formatting change. Reject All gives the paragraph back as it was and Accept All the replaced one.
+#[test]
+fn replace_with_a_format_under_track_changes_is_tracked() {
+    for all in [false, true] {
+        let (s, _) = replaced_under_tracking("dog", all);
+        let para = s
+            .doc
+            .para(StoryRef::Body, &Pos::body(0, 0).path)
+            .expect("the paragraph");
+        let (mut deleted, mut inserted) = (String::new(), String::new());
+        for (range, props) in para.run_ranges() {
+            let text = &para.text[range];
+            if props.del.is_some() {
+                deleted.push_str(text);
+                assert_ne!(
+                    props.bold,
+                    Some(true),
+                    "all {all}: the deleted match keeps its own formatting"
+                );
+            }
+            if props.ins.is_some() {
+                inserted.push_str(text);
+                assert_eq!(
+                    props.bold,
+                    Some(true),
+                    "all {all}: the insertion carries the format"
+                );
+                assert!(
+                    props.fmt_change.is_none(),
+                    "all {all}: formatting an insertion is no change of its own"
+                );
+            }
+        }
+        let n = if all { 2 } else { 1 };
+        assert_eq!(
+            (deleted, inserted),
+            ("cat".repeat(n), "dog".repeat(n)),
+            "all {all}"
+        );
+        assert_eq!(para.props.align, Some(Align::Center), "all {all}");
+        assert!(
+            para.props.fmt_change.is_some(),
+            "all {all}: the paragraph's new alignment is a tracked formatting change"
+        );
+    }
+    for all in [false, true] {
+        let (mut s, before) = replaced_under_tracking("dog", all);
+        run(&mut s, "review.rejectAll", json!({}));
+        assert_eq!(
+            shape(&s),
+            before,
+            "all {all}: Reject All gives the paragraph back as it was"
+        );
+
+        let (mut s, _) = replaced_under_tracking("dog", all);
+        run(&mut s, "review.acceptAll", json!({}));
+        let para = s
+            .doc
+            .para(StoryRef::Body, &Pos::body(0, 0).path)
+            .expect("the paragraph");
+        let want = if all {
+            "one dog two dog"
+        } else {
+            "one dog two cat"
+        };
+        assert_eq!(para.text, want, "all {all}");
+        assert_eq!(para.props.align, Some(Align::Center), "all {all}");
+        assert!(para.props.fmt_change.is_none(), "all {all}");
+        assert_eq!(
+            para.props_of_char(4).bold,
+            Some(true),
+            "all {all}: the accepted dog is bold"
+        );
+        assert!(
+            !s.doc.has_tracked_change(),
+            "all {all}: nothing is left to review"
+        );
+    }
+}
+
+/// A Replace with nothing to put in and a format only formats the match (format.json "cat-empty-bold"); under Track Changes that
+/// is a tracked formatting change, which Reject All takes back.
+#[test]
+fn a_format_only_replace_under_track_changes_is_a_tracked_formatting_change() {
+    for all in [false, true] {
+        let (mut s, before) = replaced_under_tracking("", all);
+        let para = s
+            .doc
+            .para(StoryRef::Body, &Pos::body(0, 0).path)
+            .expect("the paragraph");
+        assert_eq!(para.text, "one cat two cat", "all {all}: the text stays");
+        let cat = para.props_of_char(4);
+        assert_eq!(cat.bold, Some(true), "all {all}");
+        assert!(
+            cat.fmt_change.is_some(),
+            "all {all}: the bold is a tracked formatting change"
+        );
+        assert!(cat.ins.is_none() && cat.del.is_none(), "all {all}");
+        run(&mut s, "review.rejectAll", json!({}));
+        assert_eq!(
+            shape(&s),
+            before,
+            "all {all}: Reject All takes the format back"
+        );
+    }
+}
+
+/// A Down or Up search that stops says which way it went and what it searched for, in Find and Replace's own fields, so the app
+/// can ask in the words of that way and go on with the same search. Browse Previous (`edit.findPrevious`) goes back whatever the
+/// Search direction.
+#[test]
+fn a_search_that_stops_says_which_way_it_went_and_what_it_searched() {
+    let mut s = Session::new(Document::new());
+    run(&mut s, "document.setText", json!({ "text": "cat dog" }));
+    s.sel = Selection::caret(Pos::body(0, 7));
+    let down = run(
+        &mut s,
+        "edit.findNext",
+        json!({ "text": "cat", "direction": "down", "matchCase": true }),
+    );
+    assert_eq!(
+        (down["atEnd"].clone(), down["back"].clone()),
+        (json!(true), json!(false))
+    );
+    assert_eq!(
+        down["search"],
+        json!({
+            "text": "cat",
+            "direction": "down",
+            "matchCase": true,
+            "wholeWord": false,
+            "wildcards": false,
+            "matchPrefix": false,
+            "matchSuffix": false,
+            "ignorePunct": false,
+            "ignoreSpace": false,
+        })
+    );
+    s.sel = Selection::caret(Pos::body(0, 0));
+    let back = run(&mut s, "edit.findPrevious", json!({}));
+    assert_eq!(
+        (
+            back["atEnd"].clone(),
+            back["back"].clone(),
+            back["search"]["direction"].clone()
+        ),
+        (json!(true), json!(true), json!("down"))
+    );
+    let replaced = run(
+        &mut s,
+        "edit.replace",
+        json!({ "with": "cow", "direction": "up" }),
+    );
+    assert_eq!(
+        (
+            replaced["atEnd"].clone(),
+            replaced["back"].clone(),
+            replaced["search"]["text"].clone()
+        ),
+        (json!(true), json!(true), json!("cat")),
+        "Replace that stops says it too"
+    );
+}
+
+/// Find and Replace's Format > Frame: a find side holding a frame matches the paragraph whose frame is that frame and no
+/// other.
+#[test]
+fn a_frame_to_find_finds_only_the_framed_paragraph() {
+    let mut s = Session::new(Document::new());
+    run(
+        &mut s,
+        "document.setText",
+        json!({ "text": "plain cat\nframed cat\nlast cat" }),
+    );
+    let frame = json!({"w": 144.0, "h": null, "hExact": false, "x": 0.0, "y": 0.0, "xAlign": "right", "yAlign": null,
+        "hAnchor": "margin", "vAnchor": "text", "wrap": "around", "hSpace": 9.0, "vSpace": 0.0});
+    let framed: ew_doc_edit::doc::props::TextFrame =
+        serde_json::from_value(frame.clone()).expect("a frame");
+    s.doc
+        .para_mut(StoryRef::Body, &ew_doc_edit::doc::Path::top(1))
+        .expect("the second paragraph")
+        .props
+        .frame = Some(framed);
+    run(
+        &mut s,
+        "edit.findFormat",
+        json!({ "which": "find", "para": { "frame": frame } }),
+    );
+    let found = run(&mut s, "edit.find", json!({ "text": "cat" }));
+    let starts: Vec<Value> = found["matches"]
+        .as_array()
+        .expect("matches")
+        .iter()
+        .map(|m| m["start"]["path"].clone())
+        .collect();
+    assert_eq!(starts, vec![json!([1])], "{found}");
 }

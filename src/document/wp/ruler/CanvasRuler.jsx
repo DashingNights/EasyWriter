@@ -4,7 +4,8 @@
 // release through the engine, one undo step: the indents (para.indents), a tab stop (para.tabs) and the margins (layout.margins).
 // engine-tools-2 adds Word's other parts: in a table the ruler rules the caret's cell, with a Move Table Column marker at each
 // column edge of its row (table.resizeDrag); in section columns the caret's column, with the gaps between them dragged to set
-// them (layout.columns); and the tab selector, whose kind a click on the ruler sets.
+// them (layout.columns); and the tab selector, whose kind a click on the ruler sets. While a marker drags a dotted line runs from
+// it over the page, and Alt shows the distances; a tab stop let go below the ruler is cleared.
 import { memo, useEffect, useReducer, useRef, useState } from 'react';
 import { refocusEditor } from '../../../app/actions.js';
 import { useStore } from '../../../app/store.js';
@@ -12,8 +13,12 @@ import { useViewportInset } from '../../../app/viewport.js';
 import { useUnit } from '../../../tooling/kit/controls.jsx';
 import { formatLength } from '../../../tooling/kit/units.mjs';
 import { areaViewports } from '../../canvas/overlay.jsx';
-import { cellAround, indentMarkers, indentPatch, keyStep, nextSelector, sectionColumns, sectionColumnsDrag, snap, ticks, TIPS } from './ruler.mjs';
+import {
+  cellAround, defaultTicks, indentMarkers, indentPatch, keyStep, nextSelector, released, sectionColumns, sectionColumnsDrag, shownAt, snap, ticks, TIPS,
+} from './ruler.mjs';
+import { Guide, Readouts } from './Ruler.jsx';
 
+const DEFAULT_TAB = 36; // Word's default stop interval
 const CELL_MARGIN = 5.4; // Word's default left and right cell margin (108 twips)
 // The selector's kind lives outside React so it stays for the session, as Word keeps it.
 let selector = 'left';
@@ -126,23 +131,38 @@ function useCaretPage(client) {
   return v;
 }
 
-/** A pointer drag from `e` along `axis` ('x' | 'y'): `to(clientPos, alt)` → the marker's place in points while it moves, and
- * `commit(pt, off)` on release (`off`: dragged away from the ruler). Alt or right-button drag turns snapping off. */
-function dragFrom(e, axis, { to, set, commit, away }) {
+/** A pointer drag from `e` of the marker at `start` points along `axis` ('x' | 'y'), `k` px a point: the marker moves as far as
+ * the pointer, snapped to `unit`'s steps from `origin`, `set({at, start, alt, off})` draws it and `commit(pt, off)` writes on
+ * release when there is something to write (`off`: a tab stop dragged below the ruler). Alt or the right button turns snapping
+ * off. */
+function dragFrom(e, axis, { start, origin, k, unit, set, commit, away }) {
   if (e.button !== 0 && e.button !== 2) return;
   e.preventDefault();
   e.stopPropagation();
-  const unsnap = (m) => m.altKey || (m.buttons & 2) !== 0 || e.button === 2;
-  const move = (m) => set({ at: to(axis === 'x' ? m.clientX : m.clientY, unsnap(m)), off: away(m) });
+  const pos = (m) => (axis === 'x' ? m.clientX : m.clientY);
+  const from = pos(e);
+  let moved = false;
+  const read = (m) => {
+    moved ||= Math.abs(pos(m) - from) > 1;
+    const alt = m.altKey || (m.buttons & 2) !== 0 || e.button === 2;
+    return { start, alt, off: !!away?.(m), at: moved ? origin + snap(start + (pos(m) - from) / k - origin, unit, alt) : start };
+  };
+  const move = (m) => set(read(m));
   const up = (m) => {
     window.removeEventListener('mousemove', move, true);
     window.removeEventListener('mouseup', up, true);
-    const at = to(axis === 'x' ? m.clientX : m.clientY, unsnap(m));
+    const end = read(m);
     set(null);
-    commit(at, away(m));
+    if (released(end)) commit(end.at, end.off);
   };
   window.addEventListener('mousemove', move, true);
   window.addEventListener('mouseup', up, true);
+}
+
+/** Where the dotted line of a drag may run: the page area below the horizontal ruler and right of the vertical one. */
+function guideFrame(vp, strip) {
+  const r = vp.root.getBoundingClientRect();
+  return { vpLeft: strip.right, vpRight: r.right, bottom: strip.bottom, vpBottom: r.bottom };
 }
 
 const Glyph = ({ shape }) => {
@@ -168,7 +188,7 @@ export function CanvasHorizontalRuler({ ctx }) {
   const sideMode = useStore((s) => s.viewsMove?.side);
   const unit = useUnit();
   const ref = useRef(null);
-  const [drag, setDrag] = useState(null); // {kind, at, off}
+  const [drag, setDrag] = useState(null); // {kind, start, at, alt, off}
   const [kind, setKind] = useState(selector);
   const vp = useArea(client);
   const para = ctx.stateOf?.('para.state')?.value ?? null;
@@ -193,8 +213,11 @@ export function CanvasHorizontalRuler({ ctx }) {
   const indent = { left: p.indentLeft ?? 0, right: p.indentRight ?? 0, firstLine: p.indentFirst ?? 0 };
   const marks = indentMarkers(indent, text.w);
   const tabs = (p.tabs ?? []).filter((t) => t.align !== 'clear');
-  const live = (m, x) => (drag?.kind === m ? drag.at : x);
+  const live = (m, x) => shownAt(drag, m, x);
   const away = (m) => m.clientY > (strip?.bottom ?? 0) + 16;
+  const begin = (e, m, start, origin, off) => dragFrom(e, 'x', {
+    start, origin, k, unit, away: off, set: (s) => setDrag(s && { kind: m, ...s }), commit: (at, gone) => write(m, at, gone, start),
+  });
 
   const write = async (m, at, off, from) => {
     const rel = at - Z;
@@ -229,18 +252,15 @@ export function CanvasHorizontalRuler({ ctx }) {
         e.preventDefault();
         write(m, x + dir * keyStep(unit, e.altKey), false);
       }}
-      onMouseDown={(e) => dragFrom(e, 'x', {
-        to: (cx, alt) => Z + snap(toPt(cx) - Z, unit, alt), set: (s) => setDrag(s && { kind: m, ...s }), commit: (at, off) => write(m, at, off), away,
-      })} style={abs({ left: sx(live(m, x)) - 4.5, top: y, cursor: 'default', zIndex: 1 })}>
+      onMouseDown={(e) => begin(e, m, x, Z, m.startsWith('stop:') ? away : undefined)}
+      style={abs({ left: sx(live(m, x)) - 4.5, top: y, cursor: 'default', zIndex: 1, opacity: drag?.kind === m && drag.off ? 0.35 : 1 })}>
       {glyph}
     </div>
   );
   /** A marker dragged on the page's grid (snapped from the left margin): a table column edge or a section column gap's part. */
   const edge = (m, x, tip, width = 6) => (
-    <div key={m} data-marker={m.split(':')[0]} data-i={m.split(':')[1]} data-part={m.split(':')[2]} title={tip} onMouseDown={(e) => dragFrom(e, 'x', {
-      to: (cx, alt) => body.x + snap(toPt(cx) - body.x, unit, alt), set: (st) => setDrag(st && { kind: m, ...st }), commit: (at) => write(m, at, false, x),
-      away: () => false,
-    })} style={abs({ left: sx(live(m, x)) - width / 2, top: BAND[0], width, height: BAND[1] - BAND[0], cursor: 'ew-resize', zIndex: 2 })} />
+    <div key={m} data-marker={m.split(':')[0]} data-i={m.split(':')[1]} data-part={m.split(':')[2]} title={tip} onMouseDown={(e) => begin(e, m, x, body.x)}
+      style={abs({ left: sx(live(m, x)) - width / 2, top: BAND[0], width, height: BAND[1] - BAND[0], cursor: 'ew-resize', zIndex: 2 })} />
   );
   // A click on the band adds a stop of the selector's kind there, or moves the First Line or Hanging marker when the selector
   // holds one (Word).
@@ -255,6 +275,14 @@ export function CanvasHorizontalRuler({ ctx }) {
     setKind(selector);
   };
   const root = vp?.root?.getBoundingClientRect();
+  // The distances Alt shows while a marker drags: the column widths of the table row, or the two sides of the marker.
+  let readouts = null;
+  if (ready && drag?.alt) {
+    if (drag.kind === 'marginLeft') readouts = [[0, drag.at], [drag.at, body.x + body.w]];
+    else if (drag.kind === 'marginRight') readouts = [[body.x, drag.at], [drag.at, area.w]];
+    else if (drag.kind.startsWith('tableCol:')) readouts = area.cell?.row.map((c, i) => [c.x, live(`tableCol:${i}`, c.x + c.w)]);
+    else readouts = [[Z, drag.at], [drag.at, Z + text.w]];
+  }
   return (
     <div ref={ref} data-ruler="h" data-canvas-ruler="" style={{ position: 'relative', height: H, background: C.strip, borderBottom: `1px solid ${C.line}`, overflow: 'hidden' }}>
       {ready && (
@@ -282,9 +310,8 @@ export function CanvasHorizontalRuler({ ctx }) {
             return (
               <div key={m} data-marker={m} title={TIPS[m]} onContextMenu={(e) => e.preventDefault()}
                 onDoubleClick={() => ctx.run?.('layout.pageSetup.launcher')}
-                onMouseDown={(e) => dragFrom(e, 'x', {
-                  to: (cx, alt) => snap(toPt(cx), unit, alt), set: (s) => setDrag(s && { kind: m, ...s }), commit: (at) => write(m, at), away: () => false,
-                })} style={abs({ left: sx(x) - 3, top: BAND[0], width: 6, height: BAND[1] - BAND[0], cursor: 'ew-resize' })} />
+                onMouseDown={(e) => begin(e, m, m === 'marginLeft' ? body.x : body.x + body.w, body.x)}
+                style={abs({ left: sx(x) - 3, top: BAND[0], width: 6, height: BAND[1] - BAND[0], cursor: 'ew-resize' })} />
             );
           })}
           {marker('firstLine', Z + marks.firstLine, 0, <Glyph shape="down" />, TIPS.firstLine)}
@@ -293,6 +320,11 @@ export function CanvasHorizontalRuler({ ctx }) {
           {marker('right', Z + marks.right, 11, <Glyph shape="up" />, TIPS.rightIndent)}
           {tabs.map((t, i) => marker(`stop:${i}`, Z + t.pos, 9, <SelectorGlyph kind={t.align} />,
             `${TIPS[t.align] ?? TIPS.left}: ${formatLength(t.pos, unit)}`))}
+          {defaultTicks(tabs, DEFAULT_TAB, text.w).map((p) => (
+            <span key={`d${p}`} data-default-stop="" style={abs({ left: sx(Z + p), top: BAND[1] - 1, height: 2, width: 1, background: C.faint, pointerEvents: 'none' })} />
+          ))}
+          {readouts && <Readouts segs={readouts} unit={unit} place={(x) => ({ left: sx(x), top: H / 2 })} />}
+          {drag && !drag.off && <Guide axis="h" at={strip.left + sx(drag.at)} frame={guideFrame(vp, strip)} />}
         </>
       )}
       {root && strip && (
@@ -333,8 +365,10 @@ export function CanvasVerticalRuler({ ctx }) {
   const k = vp ? vp.camera.zoom * (4 / 3) : 4 / 3;
   const y0 = o && col ? o.y - col.top : 0;
   const sy = (pt) => y0 + pt * k;
-  const toPt = (cy) => (cy - (col?.top ?? 0) - y0) / k;
   const b = area?.body;
+  const begin = (e, m, start) => dragFrom(e, 'y', {
+    start, origin: b.y, k, unit, set: (s) => setDrag(s && { kind: m, ...s }), commit: (at) => write(m, at),
+  });
   const live = (kind, y) => (drag?.kind === kind ? drag.at : y);
   const write = (kind, at) => {
     if (kind.startsWith('tableRow:')) {
@@ -343,6 +377,12 @@ export function CanvasVerticalRuler({ ctx }) {
     }
     return client.exec('layout.margins', kind === 'marginTop' ? { top: Math.max(0, at) } : { bottom: Math.max(0, area.h - at) });
   };
+  let readouts = null;
+  if (drag?.alt && b) {
+    if (drag.kind === 'marginTop') readouts = [[0, drag.at], [drag.at, b.y + b.h]];
+    else if (drag.kind === 'marginBottom') readouts = [[b.y, drag.at], [drag.at, area.h]];
+    else readouts = area.cell?.rows?.map((r, i) => [r.y, live('tableRow:' + i, r.bottom)]);
+  }
   return (
     <div ref={ref} data-ruler="v" data-canvas-ruler="" data-viewport-inset="left" style={abs({ left: 0, top: 0, bottom: 0, width: W, background: C.strip, borderRight: `1px solid ${C.line}`, overflow: 'hidden', zIndex: 6 })}>
       {o && col && b && (
@@ -350,25 +390,26 @@ export function CanvasVerticalRuler({ ctx }) {
           <div onDoubleClick={() => ctx.run?.('layout.pageSetup.launcher')}
             style={abs({ left: 3, width: W - 6, top: sy(0), height: area.h * k, background: C.grey })} />
           <div style={abs({ left: 3, width: W - 6, top: sy(live('marginTop', b.y)), height: Math.max(0, (live('marginBottom', b.y + b.h) - live('marginTop', b.y)) * k), background: C.white })} />
-          {ticks(unit, -b.y, area.h - b.y, k).filter((t) => !t.label).map((t) => (
-            <div key={t.pos} style={abs({ top: sy(b.y + t.pos), left: t.kind === 'mid' ? 8 : 9, width: t.kind === 'mid' ? 4 : 2, height: 1, background: C.faint })} />
+          {ticks(unit, -b.y, area.h - b.y, k).map((t) => (t.label
+            ? <span key={t.pos} style={abs({ left: 0, width: W, textAlign: 'center', top: sy(b.y + t.pos) - 4.5, font: '9px/1 system-ui, sans-serif', color: C.ink, pointerEvents: 'none' })}>{t.label}</span>
+            : <div key={t.pos} style={abs({ top: sy(b.y + t.pos), left: t.kind === 'mid' ? 8 : 9, width: t.kind === 'mid' ? 4 : 2, height: 1, background: C.faint })} />
           ))}
           {['marginTop', 'marginBottom'].map((kind) => (
             <div key={kind} data-marker={kind} title={TIPS[kind]} onContextMenu={(e) => e.preventDefault()}
               onDoubleClick={() => ctx.run?.('layout.pageSetup.launcher')}
-              onMouseDown={(e) => dragFrom(e, 'y', {
-                to: (cy, alt) => snap(toPt(cy), unit, alt), set: (s) => setDrag(s && { kind, ...s }), commit: (at) => write(kind, at), away: () => false,
-              })} style={abs({ left: 0, width: W, top: sy(live(kind, kind === 'marginTop' ? b.y : b.y + b.h)) - 3, height: 6, cursor: 'ns-resize' })} />
+              onMouseDown={(e) => begin(e, kind, kind === 'marginTop' ? b.y : b.y + b.h)}
+              style={abs({ left: 0, width: W, top: sy(live(kind, kind === 'marginTop' ? b.y : b.y + b.h)) - 3, height: 6, cursor: 'ns-resize' })} />
           ))}
           {area.cell?.rows?.map((r, i) => {
             const m = 'tableRow:' + i;
             return (
-              <div key={m} data-marker="tableRow" data-i={i} title={TIPS.tableRow} onMouseDown={(e) => dragFrom(e, 'y', {
-                to: (cy, alt) => b.y + snap(toPt(cy) - b.y, unit, alt), set: (s) => setDrag(s && { kind: m, ...s }), commit: (at) => write(m, at), away: () => false,
-              })} style={abs({ left: 3, width: W - 6, top: sy(live(m, r.bottom)) - 3, height: 6, cursor: 'ns-resize', background: C.grey,
+              <div key={m} data-marker="tableRow" data-i={i} title={TIPS.tableRow} onMouseDown={(e) => begin(e, m, r.bottom)}
+                style={abs({ left: 3, width: W - 6, top: sy(live(m, r.bottom)) - 3, height: 6, cursor: 'ns-resize', background: C.grey,
                 border: '1px solid ' + C.faint, boxSizing: 'border-box', zIndex: 1 })} />
             );
           })}
+          {readouts && <Readouts segs={readouts} unit={unit} place={(y) => ({ left: W / 2, top: sy(y) })} />}
+          {drag && <Guide axis="v" at={col.top + sy(drag.at)} frame={guideFrame(vp, col)} />}
         </>
       )}
     </div>

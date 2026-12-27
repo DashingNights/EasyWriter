@@ -3,12 +3,16 @@ use super::{
     CmdError, CmdResult, Paragraph, Path, Pos, RevisionKind, Selection, Session, StoryRef, Value,
     sel_result,
 };
+use crate::TableKeys;
 
 /// Backspace with whole cells selected (#1844): whole rows go like Delete Rows (every row: the
 /// table, like Delete Table), whole columns like Delete Columns, with their undo and Track
-/// Changes. `None` for any other block of cells, and for a single cell of a table with more
-/// (Backspace then clears them).
+/// Changes. `None` for any other block of cells, for a single cell of a table with more, and
+/// under [`TableKeys::PowerPoint`], whose Backspace keeps the table (Backspace then clears them).
 pub(crate) fn backspace_cells(s: &mut Session) -> Option<CmdResult> {
+    if s.table_keys == TableKeys::PowerPoint {
+        return None;
+    }
     let cr = s.cell_range()?.clone();
     let (tp, _, _) = s.doc.cell_of(s.sel.focus.story, &s.sel.focus.path)?;
     if cr.story != s.sel.focus.story || cr.table != tp {
@@ -178,10 +182,10 @@ pub(super) fn text_spans(s: &Session, story: StoryRef, prefixes: &[Vec<u32>]) ->
 /// Before a table deletion removes the text `spans`: refuse when that deletes a content control
 /// locked against deletion or edits content locked against editing (#1329). With Track Changes
 /// on, text not yet deleted is marked deleted instead and the structure stays (like Word deleting
-/// a table with tracking on; the model has no tracked row or column deletion), returning the
-/// result. With no text at all (an empty table, or one whose deletion was accepted) there is
-/// nothing for Reject All to restore and the structure goes as without tracking; with only text
-/// already marked deleted, nothing changes (removing it would lose what Reject All restores).
+/// a table with tracking on), returning the result. With no text at all (an empty table, or one
+/// whose deletion was accepted) there is nothing for Reject All to restore and the structure goes
+/// as without tracking; with only text already marked deleted, nothing changes (removing it would
+/// lose what Reject All restores).
 pub(super) fn guard_delete(
     s: &mut Session,
     spans: &[(Pos, Pos)],
@@ -209,6 +213,42 @@ pub(super) fn guard_delete(
         s.sel = Selection::caret(s.doc.clamp(a));
     }
     sel_result(s).map(Some)
+}
+
+/// A tracked Delete Rows, Columns or Cells: refuses when the spans delete locked content, and when none of the `what`s it
+/// deletes is left to mark (`unmarked` is 0); else marks the live text of `spans` deleted with one Delete record, puts the
+/// caret at the first span's start and returns the record, which the caller sets on each row or cell it marks.
+pub(super) fn mark_deleted(
+    s: &mut Session,
+    spans: &[(Pos, Pos)],
+    unmarked: usize,
+    what: &str,
+) -> Result<u32, CmdError> {
+    for (a, b) in spans {
+        crate::cmd::controls::check_delete(s, a, b)?;
+    }
+    if unmarked == 0 {
+        let msg =
+            format!("The {what} is already marked deleted; accept or reject the change first.");
+        s.status.clone_from(&msg);
+        return Err(CmdError::Failed(msg));
+    }
+    let rid = crate::cmd::new_revision(s, RevisionKind::Delete);
+    for (a, b) in spans.iter().rev() {
+        if has_text(s, a, b, true) {
+            crate::cmd::track_delete_as(s, a, b, rid)?;
+        }
+    }
+    if let Some((a, _)) = spans.first() {
+        s.sel = Selection::caret(s.doc.clamp(a));
+    }
+    Ok(rid)
+}
+
+/// `ins` when it names a record by the session's author: a row or cell that author inserted, which their delete removes
+/// instead of marking, as Word removes one's own insertion.
+pub(super) fn own_insertion(s: &Session, ins: Option<u32>) -> Option<u32> {
+    ins.filter(|k| s.doc.revisions.get(k).is_some_and(|r| r.author == s.author))
 }
 
 /// Whether `a..b` holds text: any text, or (`live`) text that isn't a tracked deletion.

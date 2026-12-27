@@ -6,13 +6,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use serde::{Deserialize, Serialize};
 use ew_doc::Document;
 use ew_doc_layout::para::ClKind;
-use ew_doc_layout::{
-    BlockIds, LayoutCache, LayoutOptions, ParaLayout, Placed, ViewMode, layout,
-};
+use ew_doc_layout::{BlockIds, LayoutCache, LayoutOptions, ParaLayout, Placed, ViewMode, layout};
 use ew_fonts::{FontDb, catalogue};
+use serde::{Deserialize, Serialize};
 
 use crate::pinned_fonts;
 
@@ -502,9 +500,9 @@ fn super_pages_reads_the_border_widths_lines_on_page_one() {
         let found = tagged(&pages, tag);
         assert!(
             found.iter().any(|(n, _)| *n == 1),
-            "Super's page 1 has no line starting {tag:?}: {found:?}"
+            "EasyWriter's page 1 has no line starting {tag:?}: {found:?}"
         );
-        println!("Super: {found:?}");
+        println!("EasyWriter: {found:?}");
     }
     assert_left_to_right(&pages);
 }
@@ -518,12 +516,12 @@ fn super_pages_reads_the_odd_even_header_and_footer_on_page_one() {
         return;
     };
     let pages = super_pages(&bytes);
-    println!("Super: {:?}", pages.first().map(|p| &p.lines));
+    println!("EasyWriter: {:?}", pages.first().map(|p| &p.lines));
     for tag in ["HDRODD1 p1", "FTRODD1 p1"] {
         let found = tagged(&pages, tag);
         assert!(
             found.iter().any(|(n, _)| *n == 1),
-            "Super's page 1 has no line starting {tag:?}: {found:?}"
+            "EasyWriter's page 1 has no line starting {tag:?}: {found:?}"
         );
     }
     assert_left_to_right(&pages);

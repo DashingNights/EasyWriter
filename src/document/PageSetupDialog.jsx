@@ -3,8 +3,9 @@
 // transaction (wp/sections/model.mjs applyPageSetup) and resolves null, so tools.js openPageSetup applies nothing a second time.
 // Props: `tab` ('margins', 'paper', 'layout', 'documentGrid'; the older `focus` prop names the same), `section` (an index: a
 // double-click on a section break). On a canvas draft the row passes `engine` {sect: the engine's layout.section, settings: its
-// document.settings} and the dialog writes through the engine as one undo step: the fields changed, to the sections Apply to
-// reaches (layout.pageSetup's patch), with Line Numbers' choice among them; Borders runs the Page Borders row.
+// document.settings, pages: the layout.margins state's {multiple, sheets, gutterPos}} and the dialog writes through the engine as one undo step: the fields changed, to the sections Apply to
+// reaches (layout.pageSetup's patch), with Line Numbers' choice among them; Borders runs the Page Borders row. Under 2 pages per
+// sheet and Book fold its paper size and preview show the sheet, two of the section's pages.
 import { useState } from 'react';
 import { confirmDialog, openDialog, toast } from '../app/actions.js';
 import { Button } from '@/components/ui/button';
@@ -18,7 +19,10 @@ import { defaultSect } from './defaults.mjs';
 import { sectionAt, sectionsOf, withDefaults } from './model/sections.mjs';
 import { saveWord } from './word/settings.mjs';
 import { Tip } from '../app/components/Tip.jsx';
-import { APPLY_LABELS, applyPageSetup, applyToOptions, checkSetup, orientSect, paperOf, PAPERS, presetOf, storedSect } from './wp/sections/model.mjs';
+import {
+  APPLY_LABELS, applyPageSetup, applyToOptions, checkSetup, marginLabels, orientSect, pageSides, paperOf, PAPERS, pickMultiple, presetOf, sheetSides,
+  storedSect, twoUp,
+} from './wp/sections/model.mjs';
 
 const MARGIN_KEYS = ['top', 'bottom', 'left', 'right', 'gutter', 'header', 'footer'];
 const MULTIPLE = [['normal', 'Normal'], ['mirror', 'Mirror margins'], ['twoOnOne', '2 pages per sheet'], ['bookFold', 'Book fold'], ['reverseBookFold', 'Reverse book fold']];
@@ -32,15 +36,18 @@ const round = (pt) => Math.round(pt * 100) / 100;
 const VALIGN_OF = { top: 'top', center: 'center', justify: 'both', bottom: 'bottom' };
 const VALIGN_TO = { top: 'top', center: 'center', both: 'justify', bottom: 'bottom' };
 
-/** The form's values from the engine's section `x` (layout.section) and document settings `st`. */
-function engineInitial({ sect: x, settings: st }) {
+/** The form's values from the engine's section `x` (layout.section), document settings `st` and Multiple pages `pages`. */
+function engineInitial({ sect: x, settings: st, pages }) {
   const g = x.docGrid;
+  const orient = x.landscape ? 'landscape' : 'portrait';
+  const multiple = pages?.multiple ?? (st.mirrorMargins ? 'mirror' : 'normal');
+  const [w, h] = sheetSides({ w: x.pageW, h: x.pageH, orient, multiple });
   return {
-    w: x.pageW, h: x.pageH, orient: x.landscape ? 'landscape' : 'portrait',
+    w, h, orient,
     margin: { top: x.marginTop, bottom: x.marginBottom, left: x.marginLeft, right: x.marginRight, gutter: x.gutter ?? 0, header: x.header, footer: x.footer },
     start: x.start ?? 'nextPage', titlePg: !!x.titlePage, vAlign: VALIGN_OF[x.valign] ?? 'top', noEndnote: false,
     docGrid: { ...GRID_DEFAULT, ...(g ? { type: g.type ?? 'default', linePitch: g.linePitch || GRID_DEFAULT.linePitch } : {}) },
-    gutterAtTop: false, evenOdd: !!st.evenOddHeaders, multiple: st.mirrorMargins ? 'mirror' : 'normal', sheets: 0,
+    gutterAtTop: pages?.gutterPos === 'top', evenOdd: !!st.evenOddHeaders, multiple, sheets: pages?.sheets ?? 0,
   };
 }
 
@@ -65,7 +72,8 @@ const lineNumbersOf = (ln) => ({ on: !!ln, start: ln?.start ?? 1, countBy: ln?.c
 function engineSteps({ sect }, start, v, apply) {
   const { index, count: _c, selection: _s, collapsed: _k, ...old } = sect;
   const m = v.margin;
-  const next = { ...old, pageW: round(v.w), pageH: round(v.h), landscape: v.orient === 'landscape', marginTop: round(m.top), marginBottom: round(m.bottom),
+  const [w, h] = pageSides(v);
+  const next = { ...old, pageW: round(w), pageH: round(h), landscape: v.orient === 'landscape', marginTop: round(m.top), marginBottom: round(m.bottom),
     marginLeft: round(m.left), marginRight: round(m.right), gutter: round(m.gutter), header: round(m.header), footer: round(m.footer), start: v.start,
     titlePage: v.titlePg, valign: VALIGN_TO[v.vAlign] ?? 'top' };
   if (v.lineNumbers) {
@@ -73,9 +81,17 @@ function engineSteps({ sect }, start, v, apply) {
     next.lineNumbers = l.on ? { start: l.start, countBy: l.countBy, distance: l.distance || 0, restart: LN_TO[l.restart] ?? 'page' } : null;
   }
   const patch = Object.fromEntries(Object.entries(next).filter(([k, x]) => JSON.stringify(x ?? null) !== JSON.stringify(old[k] ?? null)));
+  const gutterPos = (x) => (x.gutterAtTop ? 'top' : 'left');
+  const pages = {
+    ...(start.multiple !== v.multiple && { multiple: v.multiple }), ...(start.sheets !== v.sheets && { sheets: v.sheets }),
+    ...(gutterPos(start) !== gutterPos(v) && { gutterPos: gutterPos(v) }),
+  };
+  const pagesStep = Object.keys(pages).length ? [['layout.margins', pages]] : [];
   const steps = Object.keys(patch).length ? [['layout.pageSetup', { patch, apply, ...(apply === 'section' ? { index } : {}) }]] : [];
+  // A new Multiple pages goes first, so the engine checks the page under it.
+  if (pages.multiple) steps.unshift(...pagesStep);
+  else steps.push(...pagesStep);
   if (start.evenOdd !== v.evenOdd) steps.push(['layout.differentOddEven', { value: v.evenOdd }]);
-  if ((start.multiple === 'mirror') !== (v.multiple === 'mirror')) steps.push(['layout.margins', { mirror: v.multiple === 'mirror' }]);
   if (JSON.stringify(start.docGrid) !== JSON.stringify(v.docGrid)) {
     const g = v.docGrid;
     // ponytail: the grid goes to the dialog's section (or the selection's with another Apply to); per target once the patch
@@ -158,17 +174,22 @@ function Opens({ label, id, props, canvas }) {
 }
 
 /** A small page with its text area, drawn to the paper's proportions. */
-function PagePreview({ v }) {
+function PagePreview({ v, two }) {
   const k = 90 / Math.max(v.w, v.h, 1);
   const m = v.margin;
   const g = m.gutter ?? 0;
   const pad = { top: (Math.abs(m.top) + (v.gutterAtTop ? g : 0)) * k, bottom: Math.abs(m.bottom) * k, left: (Math.abs(m.left) + (v.gutterAtTop ? 0 : g)) * k, right: Math.abs(m.right) * k };
+  const across = v.orient === 'landscape';
   return (
     <div className="grid h-28 place-items-center">
-      <div className="relative border border-neutral-400 bg-white shadow-sm" style={{ width: v.w * k, height: v.h * k }}>
-        <div className="absolute flex flex-col gap-0.5 overflow-hidden" style={{ ...Object.fromEntries(Object.entries(pad).map(([s, x]) => [s, Math.max(0, x)])) }}>
-          {Array.from({ length: 12 }, (_, i) => <div key={i} className="h-0.5 shrink-0 bg-neutral-300" />)}
-        </div>
+      <div className={`flex border border-neutral-400 bg-white shadow-sm ${across ? '' : 'flex-col'}`} style={{ width: v.w * k, height: v.h * k }}>
+        {(two ? [0, 1] : [0]).map((page) => (
+          <div key={page} className={`relative min-h-0 min-w-0 flex-1 border-dashed border-neutral-300 ${page ? (across ? 'border-l' : 'border-t') : ''}`}>
+            <div className="absolute flex flex-col gap-0.5 overflow-hidden" style={{ ...Object.fromEntries(Object.entries(pad).map(([s, x]) => [s, Math.max(0, x)])) }}>
+              {Array.from({ length: 12 }, (_, i) => <div key={i} className="h-0.5 shrink-0 bg-neutral-300" />)}
+            </div>
+          </div>
+        ))}
       </div>
     </div>
   );
@@ -203,6 +224,11 @@ export function PageSetupDialog({ tab, focus, section, engine, onClose }) {
   const set = (patch) => setV((o) => ({ ...o, ...patch }));
   const setMargin = (k) => (pt) => setV((o) => ({ ...o, margin: { ...o.margin, [k]: pt } }));
   const inside = v.multiple !== 'normal';
+  // Under two pages a sheet the canvas engine's sections hold half the paper; the DOM editor's keep the whole.
+  const two = !!engine && twoUp(v.multiple);
+  const folded = v.multiple === 'bookFold' || v.multiple === 'reverseBookFold';
+  const labels = engine ? marginLabels(v.multiple, v.orient === 'landscape')
+    : marginLabels(inside ? 'mirror' : 'normal');
   // Orientation turns the paper and its margins in the boxes, as Word's dialog does.
   const orient = (o) => setV((old) => ({ ...old, ...orientSect(old, o) }));
   const pickPaper = (key) => {
@@ -216,7 +242,12 @@ export function PageSetupDialog({ tab, focus, section, engine, onClose }) {
   });
   const grid = (patch) => set({ docGrid: { ...v.docGrid, ...patch } });
 
-  const validate = () => checkSetup(v, unit);
+  const validate = () => {
+    if (!two) return checkSetup(v, unit);
+    if (v.multiple === 'twoOnOne' && (v.orient === 'landscape' ? v.h > v.w : v.w > v.h)) return 'The paper size and the orientation do not match for 2 pages per sheet.';
+    const [w, h] = pageSides(v);
+    return checkSetup({ ...v, w, h }, unit);
+  };
   const result = () => {
     const { sect, start, settings } = changes(setup.start, v);
     if (engine) {
@@ -230,7 +261,7 @@ export function PageSetupDialog({ tab, focus, section, engine, onClose }) {
       return true;
     }).run();
     // Margins that match no preset become the Margins menu's Last Custom Setting.
-    if (sect.margin && !presetOf(v, v.multiple === 'mirror')) {
+    if (sect.margin && !two && !presetOf(v, v.multiple === 'mirror')) {
       const m = v.margin;
       saveWord({ lastMargins: { top: round(m.top), bottom: round(m.bottom), left: round(m.left), right: round(m.right), mirror: v.multiple === 'mirror' } })
         .catch(() => {});
@@ -238,13 +269,16 @@ export function PageSetupDialog({ tab, focus, section, engine, onClose }) {
     return null;
   };
   const setDefault = async () => {
-    const message = checkSetup(v, unit);
+    const message = validate();
     if (message) return toast(message, true);
     const yes = await confirmDialog({ title: 'Use these page settings for new documents?', description: 'Documents you have now keep their own.', confirmText: 'Yes' });
     if (!yes) return;
     const word = ctx.settings?.word ?? {};
     const m = Object.fromEntries(MARGIN_KEYS.map((k) => [k, round(v.margin[k])]));
-    await saveWord({ newDocument: { ...word.newDocument, pageSetup: { w: round(v.w), h: round(v.h), orient: v.orient, margin: m, mirrorMargins: v.multiple === 'mirror', gutterAtTop: v.gutterAtTop } } });
+    const [w, h] = engine ? pageSides(v) : [v.w, v.h];
+    await saveWord({ newDocument: { ...word.newDocument, pageSetup: { w: round(w), h: round(h), orient: v.orient, margin: m, gutterAtTop: v.gutterAtTop,
+      // The stored settings count a booklet's sheets of 4 pages after the first; the engine's dialog counts its pages.
+      ...pagesOf(v.multiple, engine ? (v.sheets + 4) / 4 : v.sheets) } } });
   };
 
   const len = (label, k, disabled) => (
@@ -254,7 +288,7 @@ export function PageSetupDialog({ tab, focus, section, engine, onClose }) {
     <Fieldset legend="Preview">
       <div className="flex items-end gap-3">
         <div className="flex flex-col gap-2">
-          <PagePreview v={v} />
+          <PagePreview v={v} two={two} />
           <Row label="Appl&y to:" htmlFor="pageSetupApply">
             <Pick id="pageSetupApply" value={apply} onChange={setApply} options={setup.apply.options.map((o) => [o, APPLY_LABELS[o]])} />
           </Row>
@@ -269,8 +303,8 @@ export function PageSetupDialog({ tab, focus, section, engine, onClose }) {
       <>
         <Fieldset legend="Margins">
           <div className="grid grid-cols-2 gap-x-6 gap-y-2 [&_label]:w-24">
-            {len('&Top:', 'top')}{len('&Bottom:', 'bottom')}
-            {len(inside ? 'I&nside:' : '&Left:', 'left')}{len(inside ? '&Outside:' : '&Right:', 'right')}
+            {len(labels.top, 'top')}{len(labels.bottom, 'bottom')}
+            {len(labels.left, 'left')}{len(labels.right, 'right')}
             {len('&Gutter:', 'gutter')}
             <Row label="G&utter position:" htmlFor="pageSetupGutterPos">
               <Pick id="pageSetupGutterPos" value={v.gutterAtTop ? 'top' : 'left'} disabled={inside} onChange={(x) => set({ gutterAtTop: x === 'top' })}
@@ -286,13 +320,16 @@ export function PageSetupDialog({ tab, focus, section, engine, onClose }) {
         <Fieldset legend="Pages">
           <div className="flex flex-wrap items-center gap-4">
             <Row label="&Multiple pages:" htmlFor="pageSetupMultiple">
-              <Pick id="pageSetupMultiple" value={v.multiple} onChange={(x) => set({ multiple: x })} options={MULTIPLE} />
+              <Pick id="pageSetupMultiple" value={v.multiple} onChange={(x) => (engine ? setV((o) => pickMultiple(o, x, apply)) : set({ multiple: x }))}
+                options={engine ? MULTIPLE.filter(([k]) => k !== 'reverseBookFold') : MULTIPLE} />
             </Row>
-            {(v.multiple === 'bookFold' || v.multiple === 'reverseBookFold') && (
+            {/* It keeps its place while it does not apply, so picking a mode moves nothing. */}
+            <div className={folded ? '' : 'invisible'}>
               <Row label="Sheets per booklet:" htmlFor="pageSetupSheets">
-                <Pick id="pageSetupSheets" value={v.sheets} onChange={(x) => set({ sheets: Number(x) })} options={SHEETS} />
+                <Pick id="pageSetupSheets" value={v.sheets} onChange={(x) => set({ sheets: Number(x) })}
+                  options={SHEETS.some(([n]) => n === v.sheets) ? SHEETS : [...SHEETS, [v.sheets, String(v.sheets)]]} />
               </Row>
-            )}
+            </div>
           </div>
         </Fieldset>
         {preview()}

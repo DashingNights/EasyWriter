@@ -3,10 +3,10 @@
 
 use std::sync::Arc;
 
-use kurbo::Shape as _;
 use ew_doc::freeform::{FreePath, NodeKind};
 use ew_doc::shape::{Geometry, Lines, Network, Region, Segment, Shape, Vertex};
 use ew_shape::{Insertion, NetworkEdit, PartFill, Refusal, ShapeEdit, Side, apply, outline};
+use kurbo::Shape as _;
 
 use crate::figure::shape_of;
 

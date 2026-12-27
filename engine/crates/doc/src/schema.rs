@@ -21,7 +21,7 @@ use super::{Deserialize, Document};
 /// The stored form's name at the model's root.
 pub const SCHEMA: &str = "easywriter.document";
 /// The version this build writes and the newest it reads.
-pub const SCHEMA_VERSION: u32 = 21;
+pub const SCHEMA_VERSION: u32 = 37;
 /// The oldest version these structs read with serde's defaults and aliases alone, with no step in [`Document::upgrade`] that
 /// changes what was read. A part of a document stored apart from its record (the undo history beside it, history_file.rs) is
 /// read by the structs without `upgrade`, so it opens from this version up. A step that rewrites the read document raises
@@ -139,6 +139,66 @@ impl Document {
         // an opacity of its own, in place of its `kind`, `fill`, `stroke`, `stroke_width`, `freeform`, `effects` and the look
         // keys of `extra`, and adds `ShapeExtra::text_box`. The object's reader builds the shape from the old keys
         // (`Shape::from_legacy`), so this step needs no code and [`READS_AS_IS_SINCE`] stays 19.
+        // 21 to 22 adds a paint layer's bindings (`Layer::bind`, ew_doc::shape::Bind), left out when empty. They read as
+        // absent from older records, so this step needs no code and [`READS_AS_IS_SINCE`] stays 19. A document never resolves
+        // them and draws the layer's own paint.
+        // 22 to 23 adds a paint layer's opacity (`Layer::opacity`, left out at 1), a picture fill's mode and tile scale
+        // (`PictureFill::fit` and `scale`, left out at stretched and 1), and the angular and diamond gradients
+        // (`GradientKind::Angular` and `Diamond`). The fields read as absent from older records, so this step needs no code
+        // and [`READS_AS_IS_SINCE`] stays 19. A build of 22 refuses a record of 23, as it would read a new gradient as an
+        // error and a mode, a scale or an opacity as a stretched opaque paint.
+        // 23 to 24 adds a text frame's Lock anchor (`TextFrame::anchor_lock`) and the settings' Multiple pages, Sheets per
+        // booklet, gutter position and Styles pane options (`Settings::two_on_one`, `book_fold`, `book_fold_sheets`,
+        // `gutter_at_top`, `style_pane_filter`, `style_pane_sort`). Each reads as absent from older records, so this step
+        // needs no code and [`READS_AS_IS_SINCE`] stays 19.
+        // 24 to 25 stores a document's chart as Super's chart model (`Graphic::chart` holds a `ew_doc::chart::Chart`) in
+        // place of `ChartSpec`. The graphic's reader maps the old form (`chart/stored.rs`), so this step needs no code and
+        // [`READS_AS_IS_SINCE`] stays 19.
+        // 25 to 26 adds a table row's tracked insertion and deletion (`RowProps::ins`, `del`) and a cell's tracked insertion,
+        // deletion and merge change (`CellProps::ins`, `del`, `merge`, `CellMerge`). Each reads as absent from older records,
+        // so this step needs no code and [`READS_AS_IS_SINCE`] stays 19. A build of 25 refuses a record of 26 instead of
+        // saving it without them.
+        // 26 to 27 adds a drawing's own link (`Float::hyperlink`), read as absent from older records, and gives a kept
+        // object's relationship that is not external and whose target starts with `#` the meaning of a place in the document
+        // (`EmbeddedRef::is_place`), which no older build wrote. This step needs no code and [`READS_AS_IS_SINCE`] stays 19. A
+        // build of 26 refuses a record of 27 instead of saving it without them.
+        // 27 to 28 adds a table cell's diagonal borders (`CellProps::diagonal_down`, `diagonal_up`). Each reads as
+        // absent from older records, so this step needs no code and [`READS_AS_IS_SINCE`] stays 19. A build of 27
+        // refuses a record of 28 instead of saving it without them.
+        // 28 to 29 adds the document's hidden spelling and grammar marks (`Settings::hide_spelling_errors`,
+        // `hide_grammatical_errors`), read as absent from older records, so this step needs no code and
+        // [`READS_AS_IS_SINCE`] stays 19. A build of 28 refuses a record of 29 instead of saving it without them.
+        // 29 to 30 adds a SmartArt graphic's style (`SmartArtSpec::style`), the organisation chart layout
+        // (`SmartArtLayout::OrgChart`) and an item's assistant flag and branch layout (`SmartArtItem::assistant`, `hang`),
+        // each read as absent from older records, so this step needs no code and [`READS_AS_IS_SINCE`] stays 19. A build of
+        // 29 refuses a record of 30 instead of saving it without them.
+        // 30 to 31 adds a SmartArt item's picture (`SmartArtItem::picture`), Recolor Pictures
+        // (`SmartArtSpec::recolor_pictures`), the Picture Grid layout (`SmartArtLayout::PictureGrid`) and a graphic picture's crop
+        // and recolour (`GraphicItem::Image`'s `crop`, `recolor`), each read as absent from older records, so this step needs no
+        // code and [`READS_AS_IS_SINCE`] stays 19. A build of 30 refuses a record of 31 instead of saving it without them.
+        // 31 to 32 adds the picture layouts Alternating Picture Blocks, Snapshot Picture List, Captioned Pictures and Bending
+        // Picture Caption (`SmartArtLayout`'s new variants), which no older record names, so this step needs no code and
+        // [`READS_AS_IS_SINCE`] stays 19. A build of 31 refuses a record of 32 instead of failing to read a layout it does not
+        // know.
+        // 32 to 33 adds a drawing's kept 3-D format (`Float::kept_look`: its `a:scene3d`, `a:sp3d` and `a:extLst` as
+        // the file wrote them), which no older record holds, so this step needs no code and [`READS_AS_IS_SINCE`] stays
+        // 19. A build of 32 refuses a record of 33 instead of reading it without the field and dropping it at its next
+        // save.
+        // 33 to 34 adds a text box's unwrapped lines (`DrawingText::no_wrap`, Wrap text in shape off), which no older
+        // record holds and which reads as absent (wrapped), so this step needs no code and [`READS_AS_IS_SINCE`] stays
+        // 19. A build of 33 refuses a record of 34 instead of reading it without the field and wrapping the text at its
+        // next save.
+        // 34 to 35 adds a run's mention (`CharProps::mention`, the member a comment's "@Ann Lee" names), which no older
+        // record holds and which reads as absent, so this step needs no code and [`READS_AS_IS_SINCE`] stays 19. A build
+        // of 34 refuses a record of 35 instead of reading it without the field and dropping the mention at its next save.
+        // 35 to 36 lets a colour or a font name the theme (`TextColor::Theme`, `Color`, `FontName`) and adds the colour
+        // map and the theme fonts' other scripts (`Settings::color_map`, `major_ea` and the rest) and
+        // `StyleSheet::theme_named`. An older record holds plain values, which read as fixed colours and faces, and no new
+        // field, which reads as absent, so this step needs no code and [`READS_AS_IS_SINCE`] stays 19. A build of 35
+        // refuses a record of 36 instead of reading a theme reference it cannot hold.
+        // 36 to 37 adds a picture paint's adjustments (`PictureFill::adjust`, left out at none), which no older record
+        // holds and which reads as none, so this step needs no code and [`READS_AS_IS_SINCE`] stays 19. A build of 36
+        // refuses a record of 37 instead of reading it without the field and dropping it at its next save.
         self.schema = SCHEMA.into();
         self.schema_version = SCHEMA_VERSION;
         Ok(())

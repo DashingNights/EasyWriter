@@ -1,9 +1,9 @@
 //! Typing and deleting.
 
-use serde_json::Value;
 use ew_doc::para::{COLUMN_BREAK, NB_HYPHEN, NBSP, OBJ, PAGE_BREAK, SOFT_HYPHEN};
 use ew_doc::props::{Border, BorderStyle, NumRef};
 use ew_doc::{Block, ListKind, Path, Pos, StoryRef, Table};
+use serde_json::Value;
 
 use super::{
     delete_selection, delete_selection_effect, non_mac, sel_result, split_para, type_text,
@@ -12,6 +12,7 @@ use super::{
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 
 mod autoformat;
+mod autoformat_now;
 mod delete;
 mod enter_tab;
 mod gaps;
@@ -30,6 +31,7 @@ use unicode::{ins_char, insert_code, toggle_unicode};
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("text.insert", "Type Text", "Editing", insert).params(r#"{"text": string, "raw"?: bool, "paragraphs"?: bool} (paragraphs: each line a paragraph, one undo step, at most 10000 lines)"#),
+        CommandSpec::new("autoformat.document", "AutoFormat", "AutoFormat", autoformat_now::run).params(r#"{} → {"headings": n, "lists": n, "body": n, "replaced": n} (AutoFormat Now: the whole body by the AutoFormat options)"#),
         CommandSpec::new("text.newParagraph", "New Paragraph", "Editing", new_paragraph).key("Enter"),
         CommandSpec::new("text.lineBreak", "Line Break", "Editing", |s, _| ins_char(s, '\n')).key("Shift+Enter"),
         // In a table cell it splits the table there, as Word does.

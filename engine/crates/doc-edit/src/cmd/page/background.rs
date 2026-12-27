@@ -1,7 +1,7 @@
 //! Draw › Format Background's rule and grid lines (stage 2 gap G13) and the custom watermark's size (G44), on the engine.
 
-use serde_json::{Value, json};
 use ew_doc::PageRule;
+use serde_json::{Value, json};
 
 use crate::{CmdError, CmdResult, CommandSpec, Session, p};
 

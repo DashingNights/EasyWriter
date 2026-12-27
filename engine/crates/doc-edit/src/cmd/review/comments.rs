@@ -2,6 +2,7 @@ use super::{
     BTreeMap, BTreeSet, CmdError, CmdResult, Comment, InlineObject, Paragraph, PartKind, Pos,
     Selection, Session, StoryRef, Value, json, now_iso, p, para_block, pos_json, sel_result,
 };
+use ew_doc::people::{MAX_MENTIONS, MemberId, Mentioned};
 
 pub(super) fn new_comment(s: &mut Session, v: &Value) -> CmdResult {
     let text = p::str(v, "text").unwrap_or("").to_string();
@@ -48,13 +49,13 @@ pub(super) fn new_comment(s: &mut Session, v: &Value) -> CmdResult {
             ..Default::default()
         },
     );
-    let props = Default::default();
-    s.doc
-        .insert_object(&b, InlineObject::CommentEnd { id }, &props)?;
-    s.doc
-        .insert_object(&a, InlineObject::CommentStart { id }, &props)?;
+    crate::cmd::insert_marks(
+        s,
+        (&a, InlineObject::CommentStart { id }),
+        (&b, InlineObject::CommentEnd { id }),
+    )?;
     s.view.comments_pane = true;
-    Ok(json!({"id": id, "story": part}))
+    Ok(said(s, id, json!({"id": id, "story": part})))
 }
 
 // ---------- formatted comment text (stage2.md G55) ----------
@@ -62,8 +63,9 @@ pub(super) fn new_comment(s: &mut Session, v: &Value) -> CmdResult {
 /// The run formatting a comment card shows and edits: bold, italic, underline and strikethrough.
 const MARKS: [&str; 4] = ["b", "i", "u", "s"];
 
-/// A comment's text as `paras` ([[{text, b?, i?, u?, s?}]], one list of runs per paragraph): what `review.comments` gives
-/// and `review.newComment`, `review.reply` and `review.editComment` take, so a card keeps the comment's formatting.
+/// A comment's text as `paras` ([[{text, b?, i?, u?, s?, user?}]], one list of runs per paragraph, `user` the id of the member a
+/// mention names): what `review.comments` gives and `review.newComment`, `review.reply` and `review.editComment` take, so a card
+/// keeps the comment's formatting and its mentions.
 fn paras_of(doc: &ew_doc::Document, part: u32) -> Value {
     let story = StoryRef::Part(part);
     let paras: Vec<Value> = doc
@@ -96,6 +98,9 @@ fn paras_of(doc: &ew_doc::Document, part: u32) -> Value {
                             run[*k] = json!(true);
                         }
                     }
+                    if let Some(member) = c.mention {
+                        run["user"] = json!(member.0.to_string());
+                    }
                     Some(run)
                 })
                 .collect();
@@ -121,7 +126,8 @@ fn blocks_of(v: &Value, text: &str) -> Result<Vec<std::sync::Arc<ew_doc::Block>>
     };
     let bad = || {
         CmdError::Params(
-            "`paras` is a list of paragraphs, each a list of runs {text, b?, i?, u?, s?}".into(),
+            "`paras` is a list of paragraphs, each a list of runs {text, b?, i?, u?, s?, user?}"
+                .into(),
         )
     };
     let mut out = Vec::new();
@@ -141,7 +147,10 @@ fn blocks_of(v: &Value, text: &str) -> Result<Vec<std::sync::Arc<ew_doc::Block>>
                 .iter()
                 .map(|k| r.get(*k).and_then(Value::as_bool) == Some(true))
                 .collect();
-            if on.iter().any(|x| *x) {
+            let member = r
+                .get("user")
+                .and_then(|u| serde_json::from_value::<MemberId>(u.clone()).ok());
+            if on.iter().any(|x| *x) || member.is_some() {
                 para.format(at, end, &|c| {
                     if on[0] {
                         c.bold = Some(true);
@@ -155,6 +164,7 @@ fn blocks_of(v: &Value, text: &str) -> Result<Vec<std::sync::Arc<ew_doc::Block>>
                     if on[3] {
                         c.strike = Some(true);
                     }
+                    c.mention = member;
                 })
                 .map_err(|e| CmdError::Params(e.to_string()))?;
             }
@@ -211,7 +221,49 @@ pub(super) fn reply(s: &mut Session, v: &Value) -> CmdResult {
             ..Default::default()
         },
     );
-    Ok(json!({"id": id}))
+    Ok(said(s, id, json!({"id": id})))
+}
+
+/// A post's `answer` with `mentioned` beside its `id` when comment `id`'s text names anyone.
+fn said(s: &Session, id: u32, mut answer: Value) -> Value {
+    if let Some(mentioned) = mentioned_of(s, id) {
+        answer["mentioned"] = json!(mentioned);
+    }
+    answer
+}
+
+/// Who comment `id`'s text names: its thread's first comment, the comment, and each member a run names, once and in the order the
+/// text first names them, `MAX_MENTIONS` at most; None when it names nobody.
+fn mentioned_of(s: &Session, id: u32) -> Option<Mentioned> {
+    let story = StoryRef::Part(s.doc.comments.get(&id)?.part);
+    let mut users: Vec<MemberId> = Vec::new();
+    for path in s.doc.para_paths(story) {
+        let Some(para) = s.doc.para(story, &path) else {
+            continue;
+        };
+        for member in para.run_ranges().filter_map(|(_, c)| c.mention) {
+            if users.len() < MAX_MENTIONS && !users.contains(&member) {
+                users.push(member);
+            }
+        }
+    }
+    if users.is_empty() {
+        return None;
+    }
+    // The walk up ends at a parent the document lacks or one already passed, so a parent cycle from a hostile file ends.
+    let mut thread = id;
+    let mut seen = BTreeSet::from([id]);
+    while let Some(parent) = s.doc.comments.get(&thread).and_then(|c| c.parent) {
+        if !s.doc.comments.contains_key(&parent) || !seen.insert(parent) {
+            break;
+        }
+        thread = parent;
+    }
+    Some(Mentioned {
+        thread: thread.to_string(),
+        comment: id.to_string(),
+        users,
+    })
 }
 
 /// An id no comment has: the next leased one in a live session, else one past the largest, or the lowest free one once a file
@@ -253,7 +305,7 @@ pub(super) fn edit_comment(s: &mut Session, v: &Value) -> CmdResult {
         .map(|c| c.part)
         .ok_or_else(|| CmdError::Params("no such comment".into()))?;
     s.doc.set_story(StoryRef::Part(part), blocks_of(v, text)?)?;
-    Ok(json!({"id": id}))
+    Ok(said(s, id, json!({"id": id})))
 }
 
 /// The innermost comment whose range holds the caret.
@@ -311,12 +363,10 @@ fn remove_anchors(s: &mut Session, ids: &BTreeSet<u32>) -> Result<(), CmdError> 
             if offs.is_empty() {
                 continue;
             }
-            let para = s.doc.para_mut(story, &path)?;
-            for o in offs.into_iter().rev() {
-                para.delete(o, o + ew_doc::para::OBJ.len_utf8())?;
-            }
+            crate::cmd::delete_marks(s, story, &path, &offs)?;
         }
     }
+    s.clamp_selection();
     Ok(())
 }
 

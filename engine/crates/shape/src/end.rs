@@ -1,7 +1,7 @@
 //! An outline's open ends and the head a stroke draws at one.
 
-use kurbo::{BezPath, CubicBez, ParamCurve, PathSeg, Point, Vec2};
 use ew_doc::shape::{LineEnd, Network};
+use kurbo::{BezPath, CubicBez, ParamCurve, PathSeg, Point, Vec2};
 
 use crate::outline::{End, Part, Step, step_points};
 use crate::subpath::{end_dir, start_dir, subpaths};

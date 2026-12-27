@@ -15,6 +15,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
 
+use ew_doc::ThemeScope;
 use ew_doc::para::ShapeKind;
 use ew_doc::props::Rgb;
 use ew_fonts::FontDb;
@@ -37,9 +38,9 @@ mod vector;
 pub use canvas::Canvas;
 pub use draw::{
     Blend, Cap, Draw, Effect, FillRule, Group, Isolation, Join, Paint, Pen, SharedGroup, Stroke,
-    VectorPath, seg_path,
+    VectorPath, seg_path, silhouette,
 };
-pub use effects::layer_draws;
+pub use effects::{layer_draws, reach};
 pub use hit::{Hit, Part, bounds};
 pub use list::{DisplayList, Layer, ListCache, ListKey, tiled_side};
 #[cfg(test)]
@@ -50,7 +51,11 @@ use media::{
 pub use media::{Media, NoMedia, decode_pixmap, image_size, metafile_size, vector_picture};
 use media::{draw_vector, lock, pixmap_for, premul_pixmap, vector_for};
 pub use picture::picture_look;
-pub use svg::{SvgShape, is_svg, svg_png, svg_shapes, svg_size};
+pub use svg::{
+    Lost, MAX_IMPORT_LAYERS, SvgImport, SvgKind, SvgLayer, SvgMask, SvgMasked, SvgOptions, SvgPart,
+    SvgRefusal, SvgShape, SvgText, SvgWritten, is_svg, read_svg, svg_png, svg_shapes, svg_size,
+    write_svg,
+};
 pub use tile::{Before, TILE, Tile, TileFrame, paint_tile, repaint_tile, tile_frame};
 pub use vello_cpu::kurbo;
 
@@ -216,6 +221,22 @@ fn set_paint_inked(ctx: &mut dyn Canvas, p: &Paint, ink: impl Fn(Rgb) -> Rgb) {
                 peniko::Gradient::new_radial((f64::from(c.0), f64::from(c.1)), *r)
                     .with_stops(stops(s).as_slice())
                     .into(),
+            )
+        }
+        Paint::Sweep { c, start, stops: s } => {
+            ctx.reset_paint_transform();
+            // vello_cpu 0.2.0 takes a point's angle in [0, 2π) less `start` over the turn, then the extend
+            // (src/fine/common/gradient/sweep.rs 30 to 34, mod.rs 230 to 235): `Pad`, peniko's default, would give every
+            // point at an angle below `start` the first stop, and `Repeat` wraps it round.
+            ctx.set_paint(
+                peniko::Gradient::new_sweep(
+                    (f64::from(c.0), f64::from(c.1)),
+                    *start,
+                    start + std::f32::consts::TAU,
+                )
+                .with_extend(peniko::Extend::Repeat)
+                .with_stops(stops(s).as_slice())
+                .into(),
             )
         }
         Paint::Image { .. } | Paint::Pattern { .. } => ctx.set_paint(color(Rgb::WHITE, 0.0).into()),
@@ -520,13 +541,7 @@ pub fn background_at(list: &DisplayList, opts: &PaintOptions, x: f32, y: f32) ->
     for layer in list.layers().iter().filter(|l| !l.backdrop) {
         // A faded layer: its own colour there, blended in at its opacity.
         let mut over = bg;
-        blend_backgrounds(
-            &layer.items,
-            ew_geom::Point::new(x, y),
-            opts,
-            &mut over,
-            0,
-        );
+        blend_backgrounds(&layer.items, ew_geom::Point::new(x, y), opts, &mut over, 0);
         for (v, n) in bg.iter_mut().zip(over) {
             *v += (n - *v) * layer.opacity;
         }
@@ -1453,13 +1468,13 @@ fn shape_shadow_and_glow(
     if let Some(sh) = fx.shadow {
         let (dx, dy) = sh.offset();
         for (g, a) in ew_doc::effects::bands(-sh.blur / 2.0, sh.blur / 2.0, sh.opacity()) {
-            ctx.set_paint(color(fr.opts.ink(sh.color), a).into());
+            ctx.set_paint(color(fr.opts.ink(sh.color.resolved(ThemeScope::OFFICE)), a).into());
             silhouette(ctx, g, kurbo::Vec2::new(dx as f64, dy as f64));
         }
     }
     if let Some(gl) = fx.glow {
         for (g, a) in ew_doc::effects::bands(0.0, gl.size, gl.opacity()) {
-            ctx.set_paint(color(fr.opts.ink(gl.color), a).into());
+            ctx.set_paint(color(fr.opts.ink(gl.color.resolved(ThemeScope::OFFICE)), a).into());
             silhouette(ctx, g, kurbo::Vec2::ZERO);
         }
     }
@@ -1715,3 +1730,6 @@ mod scene_tests;
 
 #[cfg(test)]
 mod compose_tests;
+
+#[cfg(test)]
+mod svg_io_tests;

@@ -2,17 +2,23 @@ use crate::doc_state::{ColumnBlock, Multi, Selection, Undo};
 use std::sync::Arc;
 
 use ew_doc::Document;
+use ew_doc::props::CharProps;
 use ew_doc_layout::{DocLayout, NumeralMode, ViewMode};
+use serde_json::Value;
 
-/// What [`Session::restore`] needs to take commands back exactly: the document, the selection,
-/// the undo and redo stacks (also the oldest undo steps the undo limit pushes out meanwhile), the
-/// open typing group, the pending
+/// What [`Session::restore`] needs to take commands back exactly: the document, the selection, the
+/// formatting waiting at the caret, what Repeat runs, the undo and redo stacks (also the oldest
+/// undo steps the undo limit pushes out meanwhile), the open typing group, the pending
 /// [`Session::join_next_undo`]/[`Session::join_next_equation_edit`]/body IME replacement promises,
 /// whether the group has a step of its own, and the dirty flag. See
 /// [`Session::edit_snapshot`].
 pub struct EditSnapshot {
     pub(super) doc: Document,
     pub(super) sel: Selection,
+    pub(super) pending: Option<CharProps>,
+    pub(super) column: Option<ColumnBlock>,
+    pub(super) multi: Option<Multi>,
+    pub(super) last_command: Option<(String, Value)>,
     pub(super) history_len: usize,
     /// `Session::undo_evicted` when the snapshot was taken.
     pub(super) evicted: u64,
@@ -68,7 +74,7 @@ pub(super) type RunSnapshot = (
 /// A layout made and what it was made for: (revision, width, read height, view, read line
 /// spacing, layout, proofing, outline, (deletions left out, deletions marked Hidden, body
 /// deletions in balloons), numeral display, the word being typed, (hidden text shown, field
-/// codes shown), the continuous views' margin).
+/// codes shown), the continuous views' margin, and while File > Print shows the print's Print Markup).
 pub(super) type LayoutEntry = (
     u64,
     f32,
@@ -83,6 +89,7 @@ pub(super) type LayoutEntry = (
     Option<ew_doc_layout::TypingWord>,
     (bool, bool),
     f32,
+    Option<bool>,
 );
 
 /// The layouts last made, newest first. Two, so two windows on one document with different

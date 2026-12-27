@@ -316,11 +316,7 @@ fn progressive_jpeg_coefficients_count_toward_the_decode_budget() {
     // Two RGBA buffers of 7900 × 7900 fit 512 MB, but RGB output beside three full-size
     // coefficient planes (9 bytes a pixel) doesn't (#3644).
     let jpeg = progressive_jpeg_header(7900, 7900);
-    assert!(ew_geom::decode_fits(
-        7900,
-        7900,
-        ew_geom::MAX_DECODED_BYTES
-    ));
+    assert!(ew_geom::decode_fits(7900, 7900, ew_geom::MAX_DECODED_BYTES));
     assert!(decode_pixmap(&jpeg).is_none());
     let mut baseline = Vec::new();
     image::RgbImage::new(64, 64)
@@ -802,7 +798,7 @@ fn a_frames_screen_dashed_sides_lie_on_the_device_pixels_just_inside_it() {
 
 fn solid_layer(c: Rgb) -> ew_doc::shape::Layer {
     ew_doc::shape::Layer::of(ew_doc::fill::Fill::Solid {
-        color: c,
+        color: c.into(),
         transparency: 0.0,
     })
 }
@@ -868,9 +864,7 @@ fn a_lifted_line_arrow_draws_its_head_at_the_same_tip() {
         ..Shape::default()
     };
     let lifted = Shape {
-        geometry: Geometry::Network(std::sync::Arc::new(ew_shape::lift(
-            &line, rect.w, rect.h,
-        ))),
+        geometry: Geometry::Network(std::sync::Arc::new(ew_shape::lift(&line, rect.w, rect.h))),
         ..line.clone()
     }
     .sanitized();
@@ -955,7 +949,7 @@ fn a_filled_rect_with_an_inside_stroke_keeps_its_shadow_ungrown() {
         },
         effects: ShapeEffects {
             shadow: Some(Shadow {
-                color: Rgb::BLACK,
+                color: Rgb::BLACK.into(),
                 transparency: 0.0,
                 blur: 0.0,
                 distance: 20.0,
@@ -1249,4 +1243,258 @@ fn a_soft_edged_hexagon_fades_its_fill_and_draws_no_outline() {
             g.items
         );
     }
+}
+
+// ---- the paints past linear and radial, an opacity per paint, and the picture modes ----
+
+/// A paint of red (255, 0, 0) at 0 % and blue (0, 0, 255) at 100 %, running as `kind` says.
+fn red_to_blue(kind: ew_doc::fill::GradientKind) -> ew_doc::shape::Layer {
+    use ew_doc::fill::{Fill, Gradient, GradientFlip};
+    use ew_doc::wordart::GradStop;
+    let stop = |pos: f32, color: Rgb| GradStop {
+        pos,
+        color: color.into(),
+        transparency: 0.0,
+    };
+    ew_doc::shape::Layer::of(Fill::Gradient(std::sync::Arc::new(Gradient {
+        stops: vec![stop(0.0, Rgb(255, 0, 0)), stop(100.0, Rgb(0, 0, 255))],
+        kind,
+        tile: None,
+        rot_with_shape: true,
+        flip: GradientFlip::None,
+    })))
+}
+
+/// A 100 by 100 rectangle at (0, 0) filled with `fill` over `under`, drawn over (0, 0, 100, 100) at scale 1.
+fn drawn_square(fill: ew_doc::shape::Layer, under: Vec<Draw>) -> Rendered {
+    use ew_doc::shape::{Geometry, Shape};
+    let rect = ew_geom::Rect::new(0.0, 0.0, 100.0, 100.0);
+    let shape = Shape {
+        geometry: Geometry::Rect,
+        fills: vec![fill],
+        ..Shape::default()
+    };
+    let mut items = under;
+    items.extend(shape_items(&shape, rect));
+    render_items(&items, &NoMedia, rect, 1.0, &PaintOptions::default())
+}
+
+/// Pixel (`x`, `y`) of `img` is `want`, each channel within `within`, and opaque.
+fn assert_rgb(img: &Rendered, (x, y): (u32, u32), want: [u8; 3], within: u8) {
+    let got = img.pixel(x, y);
+    assert!(
+        got[3] == 255 && (0..3).all(|i| got[i].abs_diff(want[i]) <= within),
+        "pixel ({x}, {y}) is {got:?}, not {want:?}"
+    );
+}
+
+/// An angular gradient at 0° round the square's centre: the colour just below the ray to the right is the first stop's,
+/// just above it the last stop's, a quarter of the turn on is straight down and three quarters straight up. So the sweep
+/// runs clockwise on screen and wraps where it starts.
+#[test]
+fn an_angular_gradient_turns_clockwise_from_its_angle_and_wraps_there() {
+    use ew_doc::fill::GradientKind;
+    let img = drawn_square(
+        red_to_blue(GradientKind::Angular {
+            angle: 0.0,
+            focus: [0.0; 4],
+        }),
+        Vec::new(),
+    );
+    for (at, want) in [
+        ((75, 51), [253, 0, 2]),
+        ((75, 48), [2, 0, 253]),
+        ((50, 75), [192, 0, 63]),
+        ((50, 25), [63, 0, 192]),
+    ] {
+        assert_rgb(&img, at, want, 3);
+    }
+}
+
+/// A diamond's value is |x - cx| / hw + |y - cy| / hh: half way at a quarter of the side from the centre, the last stop at
+/// the middle of the farthest edge, and with the centre moved 20 % right the half widths are the farther edges' distances.
+#[test]
+fn a_diamond_gradient_reaches_its_last_stop_at_the_farthest_edges() {
+    use ew_doc::fill::GradientKind;
+    let centred = drawn_square(
+        red_to_blue(GradientKind::Diamond { focus: [0.0; 4] }),
+        Vec::new(),
+    );
+    for (at, want) in [
+        ((74, 49), [128, 0, 128]),
+        ((49, 74), [128, 0, 128]),
+        ((99, 49), [0, 0, 255]),
+        ((49, 99), [0, 0, 255]),
+    ] {
+        assert_rgb(&centred, at, want, 3);
+    }
+    let moved = drawn_square(
+        red_to_blue(GradientKind::Diamond {
+            focus: [20.0, 0.0, 0.0, 0.0],
+        }),
+        Vec::new(),
+    );
+    assert_rgb(&moved, (29, 49), [123, 0, 132], 3);
+    assert_rgb(&moved, (89, 49), [127, 0, 128], 3);
+}
+
+/// A red layer at opacity 0.5 over white lets half of the white through.
+#[test]
+fn a_layer_at_half_opacity_shows_half_of_what_lies_under_it() {
+    let white = Draw::Fill {
+        rect: ew_geom::Rect::new(0.0, 0.0, 100.0, 100.0),
+        color: Rgb::WHITE,
+        alpha: 1.0,
+        text_bg: false,
+    };
+    let half = ew_doc::shape::Layer {
+        opacity: 0.5,
+        ..solid_layer(Rgb(255, 0, 0))
+    };
+    assert_rgb(
+        &drawn_square(half, vec![white]),
+        (50, 50),
+        [255, 128, 128],
+        2,
+    );
+}
+
+/// The boxes of the pictures `items` paint with, groups opened, each with the clip of the group it lies in.
+fn picture_boxes(
+    items: &[Draw],
+    clip: Option<kurbo::Rect>,
+) -> Vec<([f32; 4], Option<kurbo::Rect>)> {
+    let mut out = Vec::new();
+    for d in items {
+        match d {
+            Draw::Shape {
+                fill: Some(Paint::Image { rect, .. }),
+                ..
+            } => out.push((*rect, clip)),
+            Draw::Vector(v) => {
+                if let Some(Paint::Image { rect, .. }) = &v.fill {
+                    out.push((*rect, clip));
+                }
+            }
+            Draw::Group(g) => {
+                let inner = g.clip.as_ref().map(|(p, _)| p.bounding_box()).or(clip);
+                out.extend(picture_boxes(&g.items, inner));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// A 1:1 picture of own size 50 by 50 in a 200 by 100 frame. Filled, it covers the frame at its ratio and is cut top and
+/// bottom; fitted, it lies in the frame's middle at its ratio in a group clipped to its own box.
+#[test]
+fn a_filled_and_a_fitted_picture_keep_the_pictures_ratio() {
+    use ew_doc::fill::{Fill, Fit, PictureFill};
+    use ew_doc::shape::{Geometry, Layer, Shape};
+    let rect = ew_geom::Rect::new(0.0, 0.0, 200.0, 100.0);
+    let drawn = |fit: Fit| {
+        let shape = Shape {
+            geometry: Geometry::Rect,
+            fills: vec![Layer::of(Fill::Picture(std::sync::Arc::new(PictureFill {
+                media: "m".into(),
+                size: [50.0, 50.0],
+                fit,
+                ..PictureFill::default()
+            })))],
+            ..Shape::default()
+        };
+        let items = shape_items(&shape, rect);
+        (picture_boxes(&items, None), items)
+    };
+    let (filled, items) = drawn(Fit::Fill);
+    assert_eq!(filled, [([0.0, -50.0, 200.0, 200.0], None)], "{items:?}");
+    let (fitted, items) = drawn(Fit::Fit);
+    assert_eq!(
+        fitted,
+        [(
+            [50.0, 0.0, 100.0, 100.0],
+            Some(kurbo::Rect::new(50.0, 0.0, 150.0, 100.0))
+        )],
+        "{items:?}"
+    );
+}
+
+/// An adjusted picture is drawn in a group whose one effect is its adjustments, at the layer's own alpha; the same picture
+/// without them is the bare path it was.
+#[test]
+fn an_adjusted_picture_fill_draws_in_a_group_with_its_adjustments_and_a_plain_one_as_before() {
+    use ew_doc::adjust::{Live, PaintAdjust};
+    use ew_doc::fill::{Fill, Fit, PictureFill};
+    use ew_doc::shape::{Geometry, Layer, Shape};
+    let drawn = |adjust: PaintAdjust, opacity: f32| {
+        let shape = Shape {
+            geometry: Geometry::Rect,
+            fills: vec![Layer {
+                opacity,
+                ..Layer::of(Fill::Picture(std::sync::Arc::new(PictureFill {
+                    media: "m".into(),
+                    size: [50.0, 50.0],
+                    fit: Fit::Fill,
+                    adjust,
+                    ..PictureFill::default()
+                })))
+            }],
+            ..Shape::default()
+        };
+        shape_items(&shape, ew_geom::Rect::new(0.0, 0.0, 200.0, 100.0))
+    };
+    let adjust = PaintAdjust {
+        exposure: 0.5,
+        ..PaintAdjust::default()
+    };
+    let plain = drawn(PaintAdjust::default(), 1.0);
+    let [Draw::Shape { .. } | Draw::Vector(_)] = plain.as_slice() else {
+        panic!("one bare item: {plain:?}");
+    };
+    for opacity in [1.0, 0.5] {
+        let items = drawn(adjust, opacity);
+        let [Draw::Group(g)] = items.as_slice() else {
+            panic!("one group: {items:?}");
+        };
+        assert_eq!(
+            g.effects,
+            [Effect::Adjust(Live {
+                paint: adjust,
+                ..Live::default()
+            })]
+        );
+        assert_eq!(g.opacity, opacity);
+        assert!(g.clip.is_none(), "{items:?}");
+        assert_eq!(
+            picture_boxes(&g.items, None),
+            picture_boxes(&plain, None),
+            "the picture lies where the plain one does"
+        );
+    }
+}
+
+/// A picture fill 40 % see-through on a layer at opacity 0.5 is drawn in one group at 0.6 times 0.5.
+#[test]
+fn a_see_through_picture_on_a_half_layer_draws_at_their_product() {
+    use ew_doc::fill::{Fill, PictureFill};
+    use ew_doc::shape::{Geometry, Layer, Shape};
+    let shape = Shape {
+        geometry: Geometry::Rect,
+        fills: vec![Layer {
+            opacity: 0.5,
+            ..Layer::of(Fill::Picture(std::sync::Arc::new(PictureFill {
+                media: "m".into(),
+                transparency: 40.0,
+                ..PictureFill::default()
+            })))
+        }],
+        ..Shape::default()
+    };
+    let items = shape_items(&shape, ew_geom::Rect::new(0.0, 0.0, 100.0, 100.0));
+    let [Draw::Group(g)] = items.as_slice() else {
+        panic!("one group: {items:?}");
+    };
+    assert!((g.opacity - 0.3).abs() < 1e-6, "{}", g.opacity);
+    assert_eq!(picture_boxes(&g.items, None).len(), 1, "{items:?}");
 }

@@ -1,96 +1,75 @@
-// ph-charts-2: the chart look's helpers, its Quick Layout, Change Colors and Chart Styles sets, and the rows and menu they land
-// in. Expected values come from Word's Chart tabs (docs/plans/word/briefs/ph-charts-2.md) and the engine's look keys, never from
-// a run of the code.
+// ph-charts-2: the chart look's helpers, its Quick Layout and Change Colors sets, and the rows and menu they land in. Expected
+// values come from Word's Chart tabs (docs/plans/word/briefs/ph-charts-2.md) and the engine's chart model
+// (engine/crates/doc/src/chart/model.rs), never from a run of the code.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
-import { THEME } from '../src/document/defaults.mjs';
-import { LAYOUTS, PALETTES, ROUND_LAYOUTS, STYLES, axisOf, layoutSteps, styleSteps, tokenCss } from '../src/document/canvas/charts/look.mjs';
+import { COLORS, LAYOUTS, PALETTES, ROUND_LAYOUTS, axisOf, kindOf, layoutLook, typeOf } from '../src/document/canvas/charts/look.mjs';
 import { CHARTS } from '../src/document/canvas/rows/charts.mjs';
 import { formOf } from '../src/document/canvas/rows/forms.mjs';
 import * as S from '../src/document/ribbon/spec.mjs';
 
 const A = 'chartDesign.chart.addChartElement';
-const IDS = [A, 'chartDesign.chart.quickLayout', 'chartDesign.chart.changeColors', 'chartDesign.chart.chartStyles'];
+const IDS = [A, 'chartDesign.chart.quickLayout', 'chartDesign.chart.changeColors'];
 
 const ACE_SUBS = {
   axes: ['primaryHorizontal', 'primaryVertical'],
   axisTitles: ['primaryHorizontal', 'primaryVertical', 'moreAxisTitleOptions'],
-  chartTitle: ['none', 'aboveChart', 'centeredOverlay', 'moreTitleOptions'],
-  dataLabels: ['none', 'center', 'insideEnd', 'insideBase', 'outsideEnd'],
+  chartTitle: ['none', 'aboveChart', 'moreTitleOptions'],
+  dataLabels: ['none', 'show'],
   gridlines: ['primaryMajorHorizontal', 'primaryMajorVertical'],
-  legend: ['none', 'right', 'top', 'left', 'bottom', 'rightOverlay', 'leftOverlay'],
+  legend: ['none', 'right', 'top', 'left', 'bottom'],
 };
-const ACE_PLAIN = ['dataTable', 'errorBars', 'lines', 'trendline', 'upDownBars'];
-const ACE_ORDER = ['axes', 'axisTitles', 'chartTitle', 'dataLabels', 'dataTable', 'errorBars', 'gridlines', 'legend', 'lines', 'trendline', 'upDownBars'];
 
-test('axisOf names the stored axis Word calls Horizontal and Vertical', () => {
-  // A column chart lies upright: its category axis is horizontal, its value axis vertical. A bar chart lies the other way.
-  assert.deepEqual([axisOf('column', 'h'), axisOf('column', 'v')], ['cat', 'val']);
-  assert.deepEqual([axisOf('bar', 'h'), axisOf('bar', 'v')], ['val', 'cat']);
-  // A scatter chart's x axis is its category axis.
-  assert.deepEqual([axisOf('scatter', 'h'), axisOf('scatter', 'v')], ['cat', 'val']);
+/** A new chart of type `type` as chart.get gives it. */
+const chart = (type, more = {}) => ({ kind: kindOf(type), title: null, legend: 'bottom', labels: 'hidden', palette: 'theme',
+  axes: { category: { title: null, shown: true }, value: { title: null, shown: true } },
+  gridlines: { category: { major: false, minor: false }, value: { major: true, minor: false } }, ...more });
+
+test('typeOf reads a chart\'s type id back from the kind the model stores', () => {
+  assert.equal(typeOf({ kind: { column: 'stacked' } }), 'stackedColumn');
+  assert.equal(typeOf({ kind: { line: 'shown' } }), 'lineMarkers');
+  assert.equal(typeOf({ kind: 'pie' }), 'pie');
+  assert.equal(typeOf(null), undefined);
 });
 
-test('layoutSteps gives Word\'s Quick Layouts as engine steps', () => {
-  const chart = { type: 'column', title: 'Sales', look: '' };
-  const two = layoutSteps(chart, 'layout2');
-  assert.deepEqual(two.slice(0, 3), [
-    ['chart.title', { text: 'Sales' }],
-    ['chart.legend', { pos: 'top' }],
-    ['chart.dataLabels', { on: true }],
-  ]);
-  assert.deepEqual(
-    [two[3][1].look.labelPos, two[3][1].look.noValAxis],
-    ['outEnd', true],
-  );
-  assert.deepEqual(layoutSteps(chart, 'layout4')[0], ['chart.title', { text: null }]);
-  assert.equal(layoutSteps(chart, 'nope'), null);
+test('axisOf names the axis Word calls Horizontal and Vertical', () => {
+  // A column chart lies upright: its category axis is horizontal, its value axis vertical. A bar chart lies the other way.
+  assert.deepEqual([axisOf('column', 'h'), axisOf('column', 'v')], ['category', 'value']);
+  assert.deepEqual([axisOf('stackedBar', 'h'), axisOf('stackedBar', 'v')], ['value', 'category']);
+  // A scatter chart's x axis is its category axis.
+  assert.deepEqual([axisOf('scatter', 'h'), axisOf('scatter', 'v')], ['category', 'value']);
+});
+
+test('layoutLook gives Word\'s Quick Layouts as one chart.look', () => {
+  const two = layoutLook(chart('column', { title: 'Sales' }), 'layout2');
+  assert.deepEqual([two.title, two.legend, two.labels, two.value.shown, two.value.majorGridlines], ['Sales', 'top', 'values', false, false]);
+  assert.equal(layoutLook(chart('column', { title: 'Sales' }), 'layout4').title, '', 'an empty title takes it away');
+  // A layout turns an axis title on; one already named keeps its name.
+  const named = chart('column');
+  named.axes.category.title = 'Months';
+  const seven = layoutLook(named, 'layout7');
+  assert.deepEqual([seven.category.title, seven.value.title, seven.category.majorGridlines], ['Months', 'Axis Title', true]);
+  assert.equal(layoutLook(chart('column'), 'nope'), null);
   assert.equal(LAYOUTS.length, 11);
   assert.equal(ROUND_LAYOUTS.length, 4);
-  // A pie chart has the round layouts, not the eleven: its layout 2 keeps the title and puts the labels in the middle.
-  const pie = layoutSteps({ type: 'pie', title: 'Share', look: '' }, 'layout2');
-  assert.deepEqual([pie[0][1].text, pie[1][1].pos, pie[3][1].look.labelPos], ['Share', 'top', 'ctr']);
+  // A pie chart has the round layouts, not the eleven.
+  const pie = layoutLook(chart('pie', { title: 'Share' }), 'layout2');
+  assert.deepEqual([pie.title, pie.legend, pie.labels], ['Share', 'top', 'values']);
+  assert.equal(layoutLook(chart('pie'), 'layout5'), null);
 });
 
-test('PALETTES are Word\'s seventeen Change Colors sets, groups in order', () => {
-  const names = PALETTES.map((p) => p.label);
-  assert.deepEqual(names, [
-    'Colorful Palette 1', 'Colorful Palette 2', 'Colorful Palette 3', 'Colorful Palette 4',
-    ...Array.from({ length: 13 }, (_, i) => `Monochromatic Palette ${i + 1}`),
-  ]);
-  assert.equal(PALETTES.length, 17);
-  assert.deepEqual([PALETTES[3].group, PALETTES[4].group], ['Colorful', 'Monochromatic']);
-  assert.ok(PALETTES.find((p) => p.id === 'mono13').colors.every((t) => t.startsWith('tx1')));
-  // Fewer colours than series repeat in turn; the first set is the theme's six accents.
-  assert.deepEqual(PALETTES[0].colors, ['accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6']);
-  assert.equal(PALETTES.find((p) => p.id === 'colorful2').colors.length, 3);
+test('PALETTES are the engine\'s own colours and a shade of each, in the colours the engine draws', () => {
+  const rs = fs.readFileSync(new URL('../engine/crates/chart/src/theme.rs', import.meta.url), 'utf8');
+  const light = rs.slice(rs.indexOf('pub const LIGHT')).match(/colors: \[([\s\S]*?)\]/)[1];
+  const drawn = [...light.matchAll(/Rgb\(0x(..), 0x(..), 0x(..)\)/g)].map((m) => `#${m[1]}${m[2]}${m[3]}`);
+  assert.deepEqual(COLORS, drawn);
+  assert.deepEqual(PALETTES.map((p) => p.palette), ['theme', ...[0, 1, 2, 3, 4].map((n) => ({ monochrome: n }))]);
+  // theme.rs: the last of four entries of the second set is Rgb(191, 229, 226).
+  assert.equal(PALETTES[2].colors.at(-1), 'rgb(191 229 226)');
 });
 
-test('STYLES are Word\'s fourteen Chart Styles, and Style 1 clears every look key', () => {
-  assert.equal(STYLES.length, 14);
-  const [labels, set] = styleSteps('style1');
-  assert.deepEqual(labels, ['chart.dataLabels', { on: false }]);
-  assert.ok(Object.values(set[1].look).every((v) => v === null), JSON.stringify(set));
-  assert.equal(styleSteps('nope'), null);
-  const seven = styleSteps('style7')[1][1].look;
-  assert.deepEqual([seven.area.fill, seven.text, seven.noValGrid], ['tx1:65:35', 'bg1', true]);
-});
-
-test('tokenCss previews a token and never throws on a bad one', () => {
-  const accent1 = THEME.colors.accent1; // #156082
-  const [r, g, b] = [1, 3, 5].map((i) => parseInt(accent1.slice(i, i + 2), 16));
-  const at = (c) => Math.round((c * 60) / 100 + (255 * 40) / 100);
-  assert.equal(tokenCss('accent1:60:40'), `rgb(${at(r)} ${at(g)} ${at(b)})`);
-  assert.equal(tokenCss('none'), 'transparent');
-  assert.equal(tokenCss('156082'), '#156082');
-  // tx1 is dk1, bg1 is lt1.
-  const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(' ');
-  assert.equal(tokenCss('tx1'), `rgb(${rgb(THEME.colors.dk1)})`);
-  assert.equal(tokenCss('bg1'), `rgb(${rgb(THEME.colors.lt1)})`);
-  for (const bad of ['accent7', 'nope:1:2', '', undefined, 'zzzzzz', 'accent1:x']) assert.doesNotThrow(() => tokenCss(bad));
-});
-
-test('the four ids are out of the placeholders and in the spec', () => {
+test('the three ids are out of the placeholders and in the spec', () => {
   for (const id of IDS) {
     const control = S.CONTROLS[id] ?? S.ITEMS[id];
     assert.ok(control, `${id} is in the spec`);
@@ -98,21 +77,31 @@ test('the four ids are out of the placeholders and in the spec', () => {
   }
 });
 
-test('Add Chart Element holds Word\'s eleven entries in order and every leaf resolves', () => {
-  assert.equal(S.MENUS[A].length, 11);
-  assert.deepEqual(S.MENUS[A].map((e) => e.item.split('.').pop()), ACE_ORDER);
+test('Add Chart Element holds the parts a chart has and every leaf resolves', () => {
+  assert.deepEqual(S.MENUS[A].map((e) => e.item.split('.').pop()), Object.keys(ACE_SUBS));
   for (const [k, leaves] of Object.entries(ACE_SUBS)) {
     assert.deepEqual(S.MENUS[`${A}.${k}`].map((e) => e.item), leaves.map((leaf) => `${A}.${k}.${leaf}`), k);
     for (const leaf of leaves) assert.ok(S.ITEMS[`${A}.${k}.${leaf}`], `${A}.${k}.${leaf}`);
   }
-  for (const k of ACE_PLAIN) assert.ok(S.ITEMS[`${A}.${k}`], `${A}.${k}`);
   // The two text box items open their dialog.
   assert.equal(S.ITEMS[`${A}.axisTitles.moreAxisTitleOptions`].dialog, 'chartTitleText');
   assert.equal(S.ITEMS[`${A}.chartTitle.moreTitleOptions`].dialog, 'chartTitleText');
 });
 
-test('every new row is a row form', () => {
-  const keys = Object.keys(CHARTS).filter((id) => id.startsWith(`${A}.`) || IDS.includes(id));
-  assert.equal(keys.length, 1 + 2 + 2 + 1 + 3 + 1 + 5 + 2 + 7 + 5 + 3);
-  for (const id of keys) assert.ok(formOf(CHARTS[id]), `${id} is a row form`);
+test('every entry of the menu has its row and no other', () => {
+  const leaves = Object.entries(ACE_SUBS).flatMap(([k, ids]) => ids.map((leaf) => `${A}.${k}.${leaf}`));
+  assert.deepEqual(Object.keys(CHARTS).filter((id) => id.startsWith(`${A}.`)).sort(), leaves.sort());
+  for (const id of leaves) assert.equal(formOf(CHARTS[id]), 'spec', id);
+});
+
+test('an axis row turns the part of the axis Word names on and off with one chart.look', async () => {
+  const c = chart('bar');
+  const sent = [];
+  const ctx = { obj: { kind: 'chart' }, read: () => ({ chart: c, of: 'super' }),
+    engine: { query: async () => ({ value: { chart: c, of: 'super' } }), exec: async (id, args) => (sent.push([id, args]), { ok: true }) } };
+  const row = CHARTS[`${A}.gridlines.primaryMajorVertical`];
+  // A bar chart's vertical gridlines stand on its horizontal axis, the value axis, whose major ones a new chart shows.
+  assert.deepEqual([row.enabled(ctx), row.active(ctx)], [true, true]);
+  assert.equal(await row.run(ctx), true);
+  assert.deepEqual(sent, [['chart.look', { look: { value: { majorGridlines: false } } }]]);
 });

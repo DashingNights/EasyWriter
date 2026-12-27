@@ -3,8 +3,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ENGINE_COMMANDS } from '../src/document/canvas/commands.mjs';
-import { CATEGORIES, COLORS, LAYOUTS } from '../src/document/canvas/smart-art/layouts.mjs';
-import { MAX_ITEMS, addAbove, addAfter, addBefore, addBelow, canDemote, canPromote, commitText, moveAfter, moveBefore, removeItem } from '../src/document/canvas/smart-art/outline.mjs';
+import { CATEGORIES, COLORS, LAYOUTS, PICTURE_TILES, STYLES } from '../src/document/canvas/smart-art/layouts.mjs';
+import { MAX_ITEMS, addAbove, addAfter, addAssistant, addBefore, addBelow, canDemote, canPromote, commitText, moveAfter, moveBefore, removeItem, setHang } from '../src/document/canvas/smart-art/outline.mjs';
 import { pickItem } from '../src/document/canvas/smart-art/state.mjs';
 
 const FEATURES = [
@@ -23,6 +23,16 @@ const FEATURES = [
   'smartArtDesign.layouts.layouts',
   'smartArtDesign.layouts.layouts.moreLayouts',
   'smartArtDesign.smartArtStyles.changeColors',
+  'smartArtDesign.createGraphic.addShape.addAssistant',
+  'smartArtDesign.createGraphic.layout',
+  'smartArtDesign.createGraphic.layout.standard',
+  'smartArtDesign.createGraphic.layout.both',
+  'smartArtDesign.createGraphic.layout.leftHanging',
+  'smartArtDesign.createGraphic.layout.rightHanging',
+  'smartArtDesign.smartArtStyles.smartArtStyles',
+  'smartArtDesign.smartArtStyles.changeColors.recolorPicturesInSmartArtGraphic',
+  'pictureFormat.pictureStyles.pictureLayout',
+  'pictures.diagramPicture',
 ];
 
 /** 'A:0 a:1 B:0' → the outline [{text: 'A', level: 0}, {text: 'a', level: 1}, {text: 'B', level: 0}]. */
@@ -32,7 +42,7 @@ const items = (s) => s.split(' ').map((t) => {
 });
 const text = (list) => list.map((it) => `${it.text}:${it.level}`).join(' ');
 
-test('the fifteen ids have a row in ENGINE_COMMANDS', () => {
+test('the package\'s ids have a row in ENGINE_COMMANDS', () => {
   for (const id of FEATURES) assert.ok(ENGINE_COMMANDS[id], `${id} has a row`);
 });
 
@@ -61,6 +71,15 @@ test('addBelow puts a last child under the picked item', () => {
   const r = addBelow(items('A:0 a:1 B:0'), 0);
   assert.equal(text(r.items), 'A:0 a:1 :1 B:0');
   assert.equal(r.at, 2);
+});
+
+test('addAssistant and setHang act on the picked item, or on the first with none picked', () => {
+  const r = addAssistant(items('A:0 a:1 B:0'), null);
+  assert.equal(text(r.items), 'A:0 a:1 :1 B:0');
+  assert.deepEqual([r.at, r.items[2].assistant, r.items[1].assistant], [2, true, undefined]);
+  assert.equal(addAssistant([], null), null, 'no item to assist');
+  assert.deepEqual(setHang('left')(items('A:0 a:1'), 1).items.map((it) => it.hang), [undefined, 'left']);
+  assert.deepEqual(setHang('both')(items('A:0 a:1'), null).items.map((it) => it.hang), ['both', undefined]);
 });
 
 test('moveBefore swaps the item block with the sibling before it', () => {
@@ -120,9 +139,11 @@ test('a typed text kept in the pane when the engine refuses to write it', async 
 
 test('every layout is one the engine knows, and every group is a category', () => {
   const ids = new Set(LAYOUTS.map((l) => l.id));
-  assert.deepEqual([...ids].sort(), ['basicList', 'cycle', 'hierarchy', 'matrix', 'process', 'pyramid', 'radial', 'venn']);
+  assert.deepEqual([...ids].sort(), ['alternatingPictureBlocks', 'basicList', 'bendingPictureCaption', 'captionedPictures', 'cycle', 'hierarchy', 'matrix',
+    'orgChart', 'pictureGrid', 'process', 'pyramid', 'radial', 'snapshotPictureList', 'venn']);
+  assert.deepEqual(Object.keys(PICTURE_TILES), LAYOUTS.filter((l) => l.groups.includes('Picture')).map((l) => l.id), 'each picture layout has its drawing');
+  assert.deepEqual(STYLES.map((s) => s.id), ['simpleFill', 'whiteOutline', 'subtleEffect', 'moderateEffect', 'intenseEffect']);
   for (const l of LAYOUTS) for (const g of l.groups) assert.ok(CATEGORIES.includes(g), `${g} is a category`);
-  assert.equal(new Set(LAYOUTS.map((l) => l.icon)).size, LAYOUTS.length, 'each layout has its own icon');
   assert.deepEqual(COLORS.map((c) => c.id), ['colorful', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6']);
 });
 
@@ -138,15 +159,32 @@ const ctxFor = (layout, list, pick = null) => {
   };
 };
 
-test('Add Shape Above and Below need the hierarchy layout; Add Bullet stays off on it', () => {
+test('Add Shape Above and Below need a tree layout; Add Bullet stays off on it', () => {
   const list = items('A:0 B:0');
   const above = ENGINE_COMMANDS['smartArtDesign.createGraphic.addShape.addShapeAbove'];
   const bullet = ENGINE_COMMANDS['smartArtDesign.createGraphic.addBullet'];
   const after = ENGINE_COMMANDS['smartArtDesign.createGraphic.addShape.addShapeAfter'];
   assert.equal(above.enabled(ctxFor('hierarchy', list, 0)), true);
+  assert.equal(above.enabled(ctxFor('orgChart', list, 0)), true);
   assert.equal(above.enabled(ctxFor('basicList', list, 0)), false);
+  assert.ok(above.reason(ctxFor('basicList', list, 0)), 'the tooltip says why');
   assert.equal(bullet.enabled(ctxFor('basicList', list, 0)), true);
   assert.equal(bullet.enabled(ctxFor('hierarchy', list, 0)), false);
+  assert.equal(bullet.enabled(ctxFor('orgChart', list, 0)), false);
   assert.equal(after.enabled(ctxFor('basicList', list, 0)), true);
   assert.equal(after.enabled({ ...ctxFor('basicList', list, 0), read: () => ({}) }), false, 'a diagram from another program is off');
+});
+
+test('Add Assistant and Layout need an organization chart; Insert Picture and Recolor Pictures a picture layout', () => {
+  const list = items('A:0 a:1');
+  for (const [id, layout] of [['smartArtDesign.createGraphic.addShape.addAssistant', 'orgChart'], ['smartArtDesign.createGraphic.layout.both', 'orgChart'],
+    ['pictures.diagramPicture', 'pictureGrid'], ['smartArtDesign.smartArtStyles.changeColors.recolorPicturesInSmartArtGraphic', 'captionedPictures']]) {
+    const row = ENGINE_COMMANDS[id];
+    assert.equal(row.enabled(ctxFor(layout, list)), true, id);
+    assert.equal(row.enabled(ctxFor('hierarchy', list)), false, id);
+    assert.ok(row.reason(ctxFor('hierarchy', list)), `${id} says why`);
+  }
+  const hang = ENGINE_COMMANDS['smartArtDesign.createGraphic.layout.leftHanging'];
+  assert.equal(hang.active(ctxFor('orgChart', [{ text: 'A', level: 0, hang: 'left' }])), true);
+  assert.equal(hang.active(ctxFor('orgChart', list)), false);
 });

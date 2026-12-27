@@ -1,8 +1,8 @@
 //! A character format over a range that reaches an empty paragraph lays that
 //! paragraph out again, so the session shows the layout a fresh one of the same document makes.
-use serde_json::json;
 use ew_doc::Document;
 use ew_doc_layout::display::{DisplayOptions, page_display};
+use serde_json::json;
 
 use crate::Session;
 

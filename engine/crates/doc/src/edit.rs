@@ -8,7 +8,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::para::{InlineObject, Run};
-use crate::props::{CharProps, ParaProps, PropChange};
+use crate::props::{CellMerge, CharProps, ParaProps, PropChange};
 use crate::table::MAX_TABLE_DEPTH;
 use crate::{
     Block, Blocks, DocError, Document, Paragraph, Part, PartKind, Path, Pos, Result, para_block,
@@ -219,10 +219,19 @@ fn each_record_key(b: &Block, f: &mut dyn FnMut(u32)) {
             Block::Table(t) => {
                 change(&t.props.fmt_change, f);
                 for row in &t.rows {
+                    [row.props.ins, row.props.del]
+                        .into_iter()
+                        .flatten()
+                        .for_each(&mut *f);
                     change(&row.props.fmt_change, f);
-                    row.cells
-                        .iter()
-                        .for_each(|cell| change(&cell.props.fmt_change, f));
+                    for cell in &row.cells {
+                        let c = &cell.props;
+                        [c.ins, c.del, c.merge.map(|m| m.rev)]
+                            .into_iter()
+                            .flatten()
+                            .for_each(&mut *f);
+                        change(&c.fmt_change, f);
+                    }
                 }
             }
             Block::Container(_) => {}
@@ -235,6 +244,27 @@ fn each_record_key(b: &Block, f: &mut dyn FnMut(u32)) {
     }
 }
 
+/// The marks of the blocks only `before` holds and of those only `after` holds: what lies between the start and the end the two
+/// lists share.
+fn changed_marks(before: &[Arc<Block>], after: &[Arc<Block>]) -> (usize, usize) {
+    let head = before
+        .iter()
+        .zip(after)
+        .take_while(|(b, a)| Arc::ptr_eq(b, a))
+        .count();
+    let (before, after) = (&before[head..], &after[head..]);
+    let tail = before
+        .iter()
+        .rev()
+        .zip(after.iter().rev())
+        .take_while(|(b, a)| Arc::ptr_eq(b, a))
+        .count();
+    (
+        Document::tracked_marks_in(&before[..before.len() - tail]),
+        Document::tracked_marks_in(&after[..after.len() - tail]),
+    )
+}
+
 /// [`Fragment::remap_records`] for one block and the blocks inside it, with no recursion.
 fn remap_block(b: &mut Block, f: &dyn Fn(u32) -> Option<u32>) {
     let mut todo = vec![b];
@@ -242,12 +272,24 @@ fn remap_block(b: &mut Block, f: &dyn Fn(u32) -> Option<u32>) {
         match b {
             Block::Para(p) => remap_para(p, f),
             Block::Table(t) => {
+                let key = |k: &mut Option<u32>| *k = k.and_then(f);
                 remap_change(&mut t.props.fmt_change, f);
                 for row in &mut t.rows {
+                    key(&mut row.props.ins);
+                    key(&mut row.props.del);
                     remap_change(&mut row.props.fmt_change, f);
-                    row.cells
-                        .iter_mut()
-                        .for_each(|cell| remap_change(&mut cell.props.fmt_change, f));
+                    for cell in &mut row.cells {
+                        let c = &mut cell.props;
+                        key(&mut c.ins);
+                        key(&mut c.del);
+                        c.merge = c.merge.and_then(|m| {
+                            Some(CellMerge {
+                                rev: f(m.rev)?,
+                                ..m
+                            })
+                        });
+                        remap_change(&mut c.fmt_change, f);
+                    }
                 }
             }
             Block::Container(_) => {}
@@ -675,6 +717,45 @@ impl Document {
         !self.revisions.is_empty()
             && (self.body.iter().any(holds)
                 || self.parts.values().any(|p| p.blocks.iter().any(holds)))
+    }
+
+    /// How many tracked-change marks the stories hold, each a mark [`Self::has_tracked_change`] looks for.
+    pub fn tracked_marks(&self) -> usize {
+        Self::tracked_marks_in(&self.body)
+            + self
+                .parts
+                .values()
+                .map(|p| Self::tracked_marks_in(&p.blocks))
+                .sum::<usize>()
+    }
+
+    /// The tracked-change marks `blocks` and the blocks inside them hold.
+    pub fn tracked_marks_in(blocks: &[Arc<Block>]) -> usize {
+        let mut n = 0;
+        for b in blocks {
+            each_record_key(b, &mut |_| n += 1);
+        }
+        n
+    }
+
+    /// [`Self::tracked_marks`] from `count`, the marks `before` held, counting only the blocks that differ: a block both documents
+    /// share (the same `Arc`) holds the same marks. None when `count` cannot have been `before`'s.
+    pub fn tracked_marks_since(&self, before: &Document, count: usize) -> Option<usize> {
+        let (mut gone, mut came) = changed_marks(&before.body, &self.body);
+        for (k, pb) in &before.parts {
+            let (g, c) = match self.parts.get(k) {
+                Some(pa) => changed_marks(&pb.blocks, &pa.blocks),
+                None => (Self::tracked_marks_in(&pb.blocks), 0),
+            };
+            gone += g;
+            came += c;
+        }
+        for (k, pa) in &self.parts {
+            if !before.parts.contains_key(k) {
+                came += Self::tracked_marks_in(&pa.blocks);
+            }
+        }
+        (count + came).checked_sub(gone)
     }
     /// Convert notes between footnotes and endnotes: footnotes (`foot`) become endnotes and
     /// endnotes (`end`) footnotes, both at once to swap them. Each note's kind changes, as do its

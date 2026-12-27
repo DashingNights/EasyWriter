@@ -81,6 +81,9 @@ test('box.insert puts a box at the caret, box.list reports it with the column, a
   assert.equal(chart.kind, 'planChart');
   assert.ok(canvas.id > 0 && chart.id > 0 && canvas.id !== chart.id, 'stable ids');
   assert.equal(Math.round(canvas.w), Math.round(column));
+  // The list leaves a plan chart's data out; the box has it (src/app/flows.js boxList).
+  assert.equal(chart.data, undefined);
+  assert.deepEqual(JSON.parse(exec(e, 'box.get', { id: chart.id }).value.data), { planId: 'p' });
   const r = JSON.parse(e.execMany(JSON.stringify([['box.set', { id: canvas.id, data: JSON.stringify({ ...JSON.parse(canvas.data), flow: null }) }]])));
   assert.ok(r.ok);
   assert.equal(JSON.parse(exec(e, 'box.list').value.boxes[0].data).flow, null);

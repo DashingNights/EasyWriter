@@ -198,6 +198,13 @@ pub struct Float {
     /// a:scene3d and a:sp3d), drawn over the picture and its outline; empty for anything but a picture.
     #[serde(skip_serializing_if = "crate::effects::ShapeEffects::is_empty")]
     pub fx: crate::effects::ShapeEffects,
+    /// What a drawing's file wrote that the model does not hold, kept as the file wrote it ([`KeptLook`]): its 3-D
+    /// format and properties' extensions, the local DPI mark of its picture's or picture fill's blip, and a shape's
+    /// style references. A save writes each back, the mark only into a blip the drawing still has; a typed rotation or
+    /// top bevel the person changed is written in place of the file's camera or top bevel, and the rest of the 3-D
+    /// format stays. `None` for a drawing no file gave them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kept_look: Option<std::sync::Arc<KeptLook>>,
     /// EasyWriter: the drawing's stable id (schema version 2, `ids.rs`); 0 on a group's members, which frames do not report.
     #[serde(skip_serializing_if = "crate::Id::is_unset")]
     pub id: crate::Id,
@@ -217,6 +224,10 @@ pub struct Float {
     /// `INCLUDEPICTURE \d`) has none and draws as a frame of its size. `None` for anything but a picture.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
+    /// The drawing's own link (`a:hlinkClick` in its frame's `wp:docPr`): `#name` for a place in the document, as a run's
+    /// link holds one, else the address as the file gave it. `None` when it has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hyperlink: Option<String>,
     /// EasyWriter engine-gaps-shapes: the objects an Ungroup split share a number (the highest is the last ungrouped), so
     /// Layout › Group › Regroup can put them back together; 0 for any other object. Not saved to Word files.
     #[serde(skip_serializing_if = "is_zero_u32")]
@@ -224,6 +235,24 @@ pub struct Float {
     // A picture's colour and corrections and the pictures it is drawn from follow these fields in its stored `float`
     // ([`super::PictureFloat`]).
 }
+
+/// What a drawing's `spPr` held after its effects that the model does not write: `a:scene3d`, `a:sp3d` and `a:extLst`,
+/// each as the file wrote it, with the 3-D rotation and top bevel read from them; and the `a:blip` extension holding
+/// Word's `a14:useLocalDpi` of a picture or of a shape's picture fill; and a shape's style references (`wps:style`).
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct KeptLook {
+    /// Each element as the docx reader's `El::to_xml` gives it, in file order.
+    pub xml: Vec<String>,
+    /// The drawing's own typed rotation and bevel when it was read: a typed value that differs from these is the person's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rotation: Option<crate::effects::Rotation3d>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bevel: Option<crate::effects::Bevel>,
+}
+
+/// The most bytes of [`KeptLook::xml`] the docx reader keeps from a file; a stored record or an op is not held to it.
+pub const MAX_KEPT_LOOK: usize = 64 * 1024;
 
 /// EasyWriter: one of EasyWriter's own objects inside a document (a smart canvas, a plan chart, a video or GIF): its kind
 /// ("canvas", "planChart", "media") and its data, an opaque JSON string that only the kind's own code reads. The drawing that

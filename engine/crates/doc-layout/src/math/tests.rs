@@ -2,7 +2,11 @@ use super::*;
 use ew_doc::math::Math;
 
 fn rc() -> ResolvedChar {
-    ew_doc::styles::StyleSheet::default().resolve_char(None, &Default::default())
+    ew_doc::styles::StyleSheet::default().resolve_char(
+        ew_doc::ThemeScope::OFFICE,
+        None,
+        &Default::default(),
+    )
 }
 
 fn lay(lin: &str, display: bool) -> MathLayout {

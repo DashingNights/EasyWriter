@@ -46,7 +46,7 @@ async function openRegistered(id, props) {
 // The Format menu (Word's labels): the dialog each item opens in value mode and the half of the style it edits.
 const FORMAT = [
   ['&Font...', 'font', 'run'], ['&Paragraph...', 'paragraph', 'para'], ['&Tabs...', 'tabs', 'para'], ['&Border...', 'bordersAndShading', 'both'],
-  ['&Language...', 'language', 'run'], ['Fra&me...', 'frame', 'para'], ['&Numbering...', 'defineNewNumberFormat', 'numbering'],
+  ['&Language...', 'language', 'run'], ['Fra&me...', 'frame', 'frame'], ['&Numbering...', 'defineNewNumberFormat', 'numbering'],
   ['Shortcut &key...', 'styleShortcutKey', 'shortcut'], ['Te&xt Effects...', 'formatTextEffects', 'run'],
 ];
 
@@ -126,11 +126,12 @@ export function StyleDialog({ styleId = null, onClose, engineStyles = null, engi
       if (r) set({ shortcut: r.shortcut ?? undefined });
       return;
     }
-    const value = half === 'run' ? d.run ?? {} : half === 'para' ? d.para ?? {} : half === 'both' ? { para: d.para ?? {}, run: d.run ?? {} } : d.numLevel ?? null;
+    const value = half === 'run' ? d.run ?? {} : half === 'para' ? d.para ?? {} : half === 'frame' ? d.para?.frame ?? null : half === 'both' ? { para: d.para ?? {}, run: d.run ?? {} } : d.numLevel ?? null;
     const r = await openRegistered(dialog, { mode: 'value', value });
     if (!r) return;
     if (half === 'run') set({ run: r });
     else if (half === 'para') set({ para: r });
+    else if (half === 'frame') set({ para: { ...d.para, frame: r } });
     else if (half === 'both') setD((o) => patchStyle(o, { run: r.run ?? {}, para: r.para ?? {} }));
     // ponytail: the style keeps the level as numLevel until lists draws a paragraph style's numbering from it.
     else set({ numLevel: r });

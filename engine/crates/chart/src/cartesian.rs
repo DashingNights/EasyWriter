@@ -6,9 +6,7 @@ use crate::layout::{Anchor, CARD_EDGE, Ink, Mark, SMALL, TextMark, Turn, centred
 use crate::scale::{Ticks, intervals_for, nice_ticks, reaches_zero};
 use crate::stack::{Span, stack};
 use crate::text::{ASCENT, DESCENT, Measure, Numbers, fit, tick_label, value_label};
-use ew_doc::chart::{
-    self as model, Blanks, Chart, Grid, Grouping, Kind, Labels, Markers, Series,
-};
+use ew_doc::chart::{self as model, Blanks, Chart, Grid, Grouping, Kind, Labels, Markers, Series};
 
 /// Between the axes' text and the plot (`tickMargin={10}`).
 pub const TICK_MARGIN: f64 = 7.5;

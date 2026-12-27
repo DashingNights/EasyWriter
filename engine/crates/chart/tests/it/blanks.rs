@@ -1,8 +1,8 @@
 //! Hidden and Empty Cells' empty cells (excel-parity.md CH7 and CH51): a blank breaks a
 //! line (Gaps), is drawn as 0 (Zero), or the line joins the points beside it (Connect data points with line).
 
-use kurbo::{PathEl, Size};
 use ew_chart::{Blanks, Chart, Ink, Kind, Layout, Legend, Mark, Markers, Series, layout};
+use kurbo::{PathEl, Size};
 
 use crate::Fixed;
 

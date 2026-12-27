@@ -118,9 +118,18 @@ export function galleryIds(list = {}, used = {}) {
     const shown = s.qFormat ?? (QUICK.has(id) || (!!h && (used[id] > 0 || used[`Heading${h[1] - 1}`] > 0)));
     if (shown) out.push(id);
   }
-  const prio = (id) => (list[id] ?? CHAR_STYLES[id]).uiPriority ?? PRIORITY[id] ?? 99;
-  return out.sort((a, b) => prio(a) - prio(b) || displayName(list, a).localeCompare(displayName(list, b), 'en', { numeric: true }));
+  return inOrder(list, out);
 }
+
+/** `ids` of styles in `list` in Word's gallery order: by priority, then name. */
+function inOrder(list, ids) {
+  const prio = (id) => (list[id] ?? CHAR_STYLES[id]).uiPriority ?? PRIORITY[id] ?? 99;
+  return ids.sort((a, b) => prio(a) - prio(b) || displayName(list, a).localeCompare(displayName(list, b), 'en', { numeric: true }));
+}
+
+/** The gallery's styles on a canvas draft: the engine's sheet says which are quick and hidden, so nothing is assumed. */
+export const quickIds = (list = {}) => inOrder(list, Object.keys(list).filter((id) => list[id].qFormat && !list[id].semiHidden
+  && ['paragraph', 'character'].includes(list[id].type) && !linkedParaOf(list, id)));
 
 /** Whether gallery tile `id` draws ¶ before its name: a paragraph style with no character half (Normal, No Spacing, List
  * Paragraph), as Word's tiles do. */

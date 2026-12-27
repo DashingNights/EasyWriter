@@ -1,4 +1,5 @@
 use ew_doc::adjust::{Artistic, PictureAdjust, Recolor, WASHOUT, sepia};
+use ew_doc::graphic::ChartOf;
 
 use super::select::{obj_size, selected, with_obj};
 use super::{CmdError, CmdResult, InlineObject, Rgb, Session, Spin, Value, Wrap, json, p};
@@ -8,7 +9,7 @@ mod artistic;
 mod bitmap;
 #[cfg(test)]
 use bitmap::readable;
-pub(super) use bitmap::{Change, Drawn, edit_pixels, source};
+pub(super) use bitmap::{Change, edit_pixels, source};
 use bitmap::{clear_runs, color_at, reset, restore, set_adjust};
 #[cfg(test)]
 mod color_at_tests;
@@ -156,14 +157,25 @@ pub(super) fn size(s: &mut Session, v: &Value) -> CmdResult {
         _ => lock,
     };
     let (w, h) = fit_size(w, h, keep);
-    // Any drawing: a group's members scale with its frame (its child space is kept); a chart or
-    // SmartArt graphic lays itself out again at the new size.
+    // Any drawing: a group's members scale with its frame (its child space is kept); a SmartArt
+    // graphic lays itself out again at the new size, and a Super chart is drawn at its frame's.
     let theme = s.doc.settings.theme_colors.clone();
+    let media = s.doc.media.clone();
     with_obj(s, |o| {
         o.set_size(w, h);
-        crate::cmd::chart::redraw(o, &theme);
-        crate::cmd::smart_art::redraw(o, &theme);
+        crate::cmd::smart_art::redraw(o, &theme, &media);
     })
+}
+
+/// A picture's bytes from the params: `data` (base64) or the file at `path`.
+pub(crate) fn picture_bytes(v: &Value) -> Result<Vec<u8>, CmdError> {
+    if let Some(d) = p::str(v, "data") {
+        crate::cmd::insert::base64_decode(d).ok_or_else(|| CmdError::Params("bad base64".into()))
+    } else if let Some(path) = p::str(v, "path") {
+        crate::io::read_file(path).map_err(CmdError::Failed)
+    } else {
+        Err(CmdError::Params("`path` or `data` required".into()))
+    }
 }
 
 /// An object size within 1–4000 pt. With `keep`, both sides scale by one factor, the one nearest
@@ -379,7 +391,7 @@ fn sketch(img: image::DynamicImage, side: f32, photocopy: bool) -> image::Dynami
 
 /// Word 2010's adjustments drawn into a picture, in the order Word lists them: the artistic effect, sharpen or soften,
 /// tone, saturation, then brightness and contrast.
-pub(super) fn in_pixels(img: image::DynamicImage, a: &PictureAdjust) -> image::DynamicImage {
+pub(crate) fn in_pixels(img: image::DynamicImage, a: &PictureAdjust) -> image::DynamicImage {
     let mut img = match &a.artistic {
         Some(e) => artistic_effect(img, e),
         None => img,
@@ -444,7 +456,7 @@ fn tone_gains(k: f32) -> [f32; 3] {
 }
 
 /// `picture.color`'s mode as the change it makes: Recolor, Washout, saturation or tone, each kept apart from the others.
-fn color_change(a: &mut PictureAdjust, mode: &str, v: &Value) {
+pub(crate) fn color_change(a: &mut PictureAdjust, mode: &str, v: &Value) {
     let color = p::str(v, "color")
         .and_then(Rgb::parse)
         .unwrap_or(Rgb(0x15, 0x60, 0x82));
@@ -477,7 +489,7 @@ fn color_change(a: &mut PictureAdjust, mode: &str, v: &Value) {
 
 /// The selected picture's colour and corrections in the Format Picture pane's terms (percent, kelvin, the Recolor
 /// gallery's name), as object.get reports them.
-pub(super) fn adjust_json(a: &PictureAdjust) -> Value {
+pub(crate) fn adjust_json(a: &PictureAdjust) -> Value {
     let recolor_color = match a.recolor {
         Some(Recolor::Duotone(from, to)) => Some(if from == Rgb::BLACK { to } else { from }.hex()),
         _ => None,
@@ -500,7 +512,7 @@ pub(super) fn adjust_json(a: &PictureAdjust) -> Value {
 
 /// An artistic effect by Word's gallery name (`a14:artistic*` without its prefix, any case at the start), or EasyWriter's
 /// older names; `none` is none.
-fn artistic_of(name: &str) -> Option<Artistic> {
+pub(crate) fn artistic_of(name: &str) -> Option<Artistic> {
     let mut cs = name.chars();
     let effect: String = cs
         .next()
@@ -764,35 +776,57 @@ const PICTURED_PX: f32 = 2.0;
 /// EasyWriter engine-pictures-2: `doc` with each drawing that is not a picture (a shape, a group, a chart, a Drawing Canvas,
 /// a box whose fallback is one of these) as a picture of itself, drawn as its page draws it, for an export to a format that
 /// has pictures but no drawings (HTML). Its size, placement and alt text stay. None when there is none.
-// ponytail: a text box's text is left out of its picture (object_display needs the box's laid-out page); lay the document
-// out first when an export needs it.
 pub fn drawings_as_pictures(doc: &ew_doc::Document) -> Option<ew_doc::Document> {
-    let drawing = |o: &InlineObject| {
+    as_pictures(doc, &|o| {
         matches!(
             o,
             InlineObject::Shape { .. } | InlineObject::Group { .. } | InlineObject::Graphic { .. }
         )
-    };
+    })
+}
+
+/// `doc` with each Super chart as a picture of itself, drawn as its page draws it, for a Word export: a Word file holds no
+/// Super chart. Its size, placement and alt text stay. None when there is none.
+pub fn charts_as_pictures(doc: &ew_doc::Document) -> Option<ew_doc::Document> {
+    as_pictures(
+        doc,
+        &|o| matches!(o, InlineObject::Graphic { graphic, .. } if matches!(graphic.chart_of(), ChartOf::Super(_))),
+    )
+}
+
+/// The PNG of `obj`, an object of `doc`, drawn as its page draws it at `px_per_pt` pixels a point with the default render options.
+/// None when it has no frame or draws nothing.
+// ponytail: a text box's text is left out of its picture (object_display needs the box's laid-out page); lay the document
+// out first when an export needs it.
+pub fn object_png(doc: &ew_doc::Document, obj: &InlineObject, px_per_pt: f32) -> Option<Vec<u8>> {
+    let (w, h, _) = obj.frame()?;
+    let opts = ew_doc_layout::display::RenderOptions::default();
+    let rect = ew_geom::Rect::new(0.0, 0.0, w.max(1.0), h.max(1.0));
+    let page = ew_doc_layout::Page::default();
+    let draws = ew_doc_layout::display::object_display(doc, &page, obj, rect, None, &opts.display);
+    let png = ew_doc_layout::display::render_items(doc, &draws, rect, px_per_pt, &opts).to_png();
+    (!png.is_empty()).then_some(png)
+}
+
+/// `doc` with each object `picked` answers true for as a picture of itself. None when there is none.
+fn as_pictures(
+    doc: &ew_doc::Document,
+    picked: &dyn Fn(&InlineObject) -> bool,
+) -> Option<ew_doc::Document> {
     let mut out = doc.clone();
     let mut media: Vec<(String, Vec<u8>)> = Vec::new();
-    let opts = ew_doc_layout::display::RenderOptions::default();
     let mut taken = 0;
-    out.objects_mut(&drawing, &mut |o| {
+    out.objects_mut(picked, &mut |o| {
         let Some((w, h, float)) = o.frame() else {
             return;
         };
-        let rect = ew_geom::Rect::new(0.0, 0.0, w.max(1.0), h.max(1.0));
-        let page = ew_doc_layout::Page::default();
-        let draws =
-            ew_doc_layout::display::object_display(doc, &page, o, rect, None, &opts.display);
-        let png =
-            ew_doc_layout::display::render_items(doc, &draws, rect, PICTURED_PX, &opts).to_png();
-        if png.is_empty() {
+        let Some(png) = object_png(doc, o, PICTURED_PX) else {
             return;
-        }
+        };
         let key = free_key(doc, &mut taken, "pictured");
         let float = ew_doc::para::Float {
             fx: Default::default(),
+            kept_look: None,
             outline: None,
             crop_shape: None,
             ..float.clone()
@@ -854,6 +888,8 @@ pub fn shown_pictures(doc: &ew_doc::Document) -> Option<ew_doc::Document> {
 
 /// The commands of this file (docs/plans/engine/stage2.md, the Stage 2.0 scaffold: one owner per file).
 pub(super) fn specs() -> Vec<super::CommandSpec> {
+    use crate::picture_adjust::{self, AdjustKind};
+
     use super::select::{alt_text, has_picture, has_sizable, selected};
     use super::{CmdError, CommandSpec, InlineObject, Rgb, Value, json, p};
     vec![
@@ -877,20 +913,12 @@ pub(super) fn specs() -> Vec<super::CommandSpec> {
         // EasyWriter engine-pictures-2: corrections, colour and transparency are settings on the picture (Float::adjust), each
         // absolute: setting one again replaces it, and the neutral value takes it off.
         CommandSpec::new("picture.corrections", "Corrections", "Picture Format › Adjust", |s, v| {
-            // Each one given replaces its own; one left out stays (a Sharpen item keeps the brightness), as in Word's gallery.
-            set_adjust(s, |a| {
-                a.brightness = p::f32(v, "brightness").unwrap_or(a.brightness);
-                a.contrast = p::f32(v, "contrast").unwrap_or(a.contrast);
-                a.sharpen = p::f32(v, "sharpen").unwrap_or(a.sharpen);
-                // Word's corrections take the place of a file's own brightness and contrast (a:lum), not of Washout.
-                a.lum = a.lum.filter(|l| *l == WASHOUT);
-            })
+            set_adjust(s, |a| picture_adjust::change(a, AdjustKind::Corrections, v))
         })
         .params(r#"{"brightness"?: -100..100, "contrast"?: -100..100, "sharpen"?: -100..100} (each given replaces its own, one left out stays; 0 is none)"#)
         .when(has_picture),
         CommandSpec::new("picture.color", "Color", "Picture Format › Adjust", |s, v| {
-            let mode = p::str(v, "mode").unwrap_or("grayscale");
-            set_adjust(s, |a| color_change(a, mode, v))
+            set_adjust(s, |a| picture_adjust::change(a, AdjustKind::Color, v))
         })
         .params(
             r#"{"mode": "grayscale|sepia|washout|blackAndWhite|dark|light|tint|none (Recolor) | saturation | tone", "saturation"?: 0..400, "color"?: "RRGGBB" (dark and light: the variation's colour), "threshold"?: 0..100 (blackAndWhite, percent), "temperature"?: 1500..11500 (tone, kelvin; 6500 neutral)} (Recolor, saturation and tone each replace their own setting; none: No Recolor)"#,
@@ -931,15 +959,12 @@ pub(super) fn specs() -> Vec<super::CommandSpec> {
         .params(r#"{"color": "RRGGBB"}"#)
         .when(has_picture),
         CommandSpec::new("picture.effects", "Artistic Effects", "Picture Format › Adjust", |s, v| {
-            // One effect at a time, as in Word: a second one replaces the first (#2052).
-            let e = p::str(v, "effect").unwrap_or("blur");
-            set_adjust(s, |a| a.artistic = artistic_of(e))
+            set_adjust(s, |a| picture_adjust::change(a, AdjustKind::Effects, v))
         })
         .params(r#"{"effect": Word's artistic effect (blur, pencilSketch, pencilGrayscale, lineDrawing, chalkSketch, photocopy, marker, paintStrokes, ...; EasyWriter's invert, posterize, pixelate) | "none"} (replaces the picture's effect)"#)
         .when(has_picture),
         CommandSpec::new("picture.transparency", "Transparency", "Picture Format › Adjust", |s, v| {
-            let t = p::f32(v, "percent").unwrap_or(50.0);
-            set_adjust(s, |a| a.transparency = t)
+            set_adjust(s, |a| picture_adjust::change(a, AdjustKind::Transparency, v))
         })
         .params(r#"{"percent": 0..100}"#)
         .when(has_picture),
@@ -973,13 +998,8 @@ pub(super) fn specs() -> Vec<super::CommandSpec> {
         .pure()
         .when(has_picture),
         CommandSpec::new("picture.change", "Change Picture", "Picture Format › Adjust", |s, v| {
-            let bytes = if let Some(d) = p::str(v, "data") {
-                crate::cmd::insert::base64_decode(d).ok_or_else(|| CmdError::Params("bad base64".into()))?
-            } else if let Some(path) = p::str(v, "path") {
-                crate::io::read_file(path).map_err(CmdError::Failed)?
-            } else {
-                return Err(CmdError::Params("`path` or `data` required".into()));
-            };
+            let bytes = picture_bytes(v)?;
+            let bytes = ew_geom::picture::upright(&bytes).unwrap_or(bytes);
             // EasyWriter engine-pictures-2: an SVG picture stays vector, with a PNG copy for readers without SVG.
             let svg = ew_scene::is_svg(&bytes);
             if svg {
@@ -1157,9 +1177,7 @@ mod engine_pictures_2 {
             "a PNG copy for readers without SVG"
         );
         // Drawn as vector paths, not decoded to pixels.
-        assert!(
-            ew_scene::vector_picture(&s.doc.media[&media]).is_some_and(|p| p.items.len() == 2)
-        );
+        assert!(ew_scene::vector_picture(&s.doc.media[&media]).is_some_and(|p| p.items.len() == 2));
 
         let docx = crate::io::save_bytes("p.docx", &s.doc).unwrap();
         let xml = document_xml(&docx);
@@ -1360,13 +1378,15 @@ mod engine_pictures_2 {
         let InlineObject::Shape { shape, w: rw, .. } = &children[0].obj else {
             panic!("the rectangle")
         };
-        let Some(ew_doc::fill::Fill::Solid { color, .. }) =
-            ew_doc::shape::top_paint(&shape.fills)
+        let Some(ew_doc::fill::Fill::Solid { color, .. }) = ew_doc::shape::top_paint(&shape.fills)
         else {
             panic!("the rectangle's fill")
         };
         // The rectangle is half the graphic's width, red.
-        assert_eq!((*color, (*rw - 60.0).abs() < 0.5), (Rgb(255, 0, 0), true));
+        assert_eq!(
+            (*color, (*rw - 60.0).abs() < 0.5),
+            (ew_doc::props::Color::Rgb(Rgb(255, 0, 0)), true)
+        );
         let InlineObject::Shape { shape, .. } = &children[1].obj else {
             panic!("the circle")
         };

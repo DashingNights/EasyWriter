@@ -1,5 +1,9 @@
 //! What a chart is: its kind, its data as plain values and the parts it shows. A host binds the data to its own cells (a sheet's
 //! ranges); nothing here knows where the values came from.
+//!
+//! A document stores this model as it is and a document op carries it, so a change to its fields, variants or serde names is a
+//! change to a document's stored form, whichever editor makes it: it raises `SCHEMA_VERSION` (doc/src/schema.rs, with the
+//! samples) and the document wire `VERSION` (collab/src/doc/mod.rs). `the_stored_form_of_a_chart_is_pinned` fails on one.
 
 use serde::{Deserialize, Serialize};
 
@@ -349,5 +353,177 @@ impl Chart {
             .chain([self.categories.len()])
             .max()
             .unwrap_or(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every variant of the model's enums: a new one stops this compiling, and goes into the pin below.
+    fn listed(
+        kind: Kind,
+        grouping: Grouping,
+        markers: Markers,
+        legend: Legend,
+        labels: Labels,
+        palette: Palette,
+        blanks: Blanks,
+    ) -> [&'static str; 7] {
+        [
+            match kind {
+                Kind::Column(_) => "column",
+                Kind::Bar(_) => "bar",
+                Kind::Line(_) => "line",
+                Kind::Area(_) => "area",
+                Kind::Pie => "pie",
+                Kind::Doughnut => "doughnut",
+                Kind::Scatter => "scatter",
+                Kind::Radar => "radar",
+            },
+            match grouping {
+                Grouping::Standard => "standard",
+                Grouping::Stacked => "stacked",
+                Grouping::Percent => "percent",
+            },
+            match markers {
+                Markers::Hidden => "hidden",
+                Markers::Shown => "shown",
+            },
+            match legend {
+                Legend::Hidden => "hidden",
+                Legend::Top => "top",
+                Legend::Bottom => "bottom",
+                Legend::Left => "left",
+                Legend::Right => "right",
+            },
+            match labels {
+                Labels::Hidden => "hidden",
+                Labels::Values => "values",
+            },
+            match palette {
+                Palette::Theme => "theme",
+                Palette::Monochrome(_) => "monochrome",
+            },
+            match blanks {
+                Blanks::Gap => "gap",
+                Blanks::Zero => "zero",
+                Blanks::Span => "span",
+            },
+        ]
+    }
+
+    /// A document stores a chart in this form and a document op carries it: a change to a field, a variant or a serde name of
+    /// the model fails here, and is a change to the stored form that raises `SCHEMA_VERSION` (doc/src/schema.rs, with the
+    /// samples) and the document wire `VERSION` (collab/src/doc/mod.rs).
+    #[test]
+    fn the_stored_form_of_a_chart_is_pinned() {
+        let chart = Chart {
+            kind: Kind::Line(Markers::Shown),
+            series: vec![Series {
+                name: "Desktop".to_string(),
+                values: vec![Some(186.0), None],
+                x_values: Some(vec![Some(1.0), None]),
+                color: Some(3),
+            }],
+            categories: vec!["January".to_string(), "February".to_string()],
+            title: Some("Visitors".to_string()),
+            description: None,
+            legend: Legend::Right,
+            axes: Axes {
+                category: Axis {
+                    title: Some("Month".to_string()),
+                    shown: false,
+                    format: Some("mmm".to_string()),
+                    source_format: Some("m/d/yyyy".to_string()),
+                },
+                value: Axis {
+                    title: None,
+                    shown: true,
+                    format: None,
+                    source_format: None,
+                },
+            },
+            gridlines: Gridlines {
+                category: Grid {
+                    major: true,
+                    minor: false,
+                },
+                value: Grid {
+                    major: false,
+                    minor: true,
+                },
+            },
+            labels: Labels::Values,
+            palette: Palette::Monochrome(2),
+            blanks: Blanks::Span,
+            hidden_cells: true,
+            extras: vec![Extra {
+                name: "Glow".to_string(),
+            }],
+        };
+        assert_eq!(
+            serde_json::to_string(&chart).expect("a chart serializes"),
+            concat!(
+                r#"{"kind":{"line":"shown"},"#,
+                r#""series":[{"name":"Desktop","values":[186.0,null],"xValues":[1.0,null],"color":3}],"#,
+                r#""categories":["January","February"],"title":"Visitors","description":null,"legend":"right","#,
+                r#""axes":{"category":{"title":"Month","shown":false,"format":"mmm","sourceFormat":"m/d/yyyy"},"#,
+                r#""value":{"title":null,"shown":true}},"#,
+                r#""gridlines":{"category":{"major":true,"minor":false},"value":{"major":false,"minor":true}},"#,
+                r#""labels":"values","palette":{"monochrome":2},"blanks":"span","hiddenCells":true,"extras":[{"name":"Glow"}]}"#,
+            )
+        );
+
+        let every: Vec<String> = [
+            serde_json::to_value(Kind::ALL),
+            serde_json::to_value([
+                Legend::Hidden,
+                Legend::Top,
+                Legend::Bottom,
+                Legend::Left,
+                Legend::Right,
+            ]),
+            serde_json::to_value([Labels::Hidden, Labels::Values]),
+            serde_json::to_value([Palette::Theme, Palette::Monochrome(0)]),
+            serde_json::to_value([Blanks::Gap, Blanks::Zero, Blanks::Span]),
+        ]
+        .into_iter()
+        .map(|v| v.expect("serializes").to_string())
+        .collect();
+        assert_eq!(
+            every,
+            [
+                concat!(
+                    r#"[{"column":"standard"},{"column":"stacked"},{"column":"percent"},{"bar":"standard"},{"bar":"stacked"},"#,
+                    r#"{"bar":"percent"},{"line":"hidden"},{"line":"shown"},{"area":"standard"},{"area":"stacked"},"#,
+                    r#"{"area":"percent"},"pie","doughnut","scatter","radar"]"#,
+                ),
+                r#"["hidden","top","bottom","left","right"]"#,
+                r#"["hidden","values"]"#,
+                r#"["theme",{"monochrome":0}]"#,
+                r#"["gap","zero","span"]"#,
+            ]
+        );
+        assert_eq!(
+            listed(
+                chart.kind,
+                Grouping::Standard,
+                Markers::Shown,
+                chart.legend,
+                chart.labels,
+                chart.palette,
+                chart.blanks
+            ),
+            [
+                "line",
+                "standard",
+                "shown",
+                "right",
+                "values",
+                "monochrome",
+                "span"
+            ]
+        );
     }
 }

@@ -226,7 +226,7 @@ const FRAME_SPACE: f32 = 9.0;
 
 /// `insert.frame`: the selected paragraphs of the body (or the caret's) framed where they are, as Word frames a selection;
 /// with `page`, `x` and `y` (the crosshair's box, engine-tools-2) a new empty frame there instead.
-// ponytail: Word probes of a framed selection's size are still to come.
+// Word probes of a framed selection's size are still to come.
 fn insert_frame(s: &mut Session, v: &Value) -> CmdResult {
     if v.get("page").is_some() {
         return draw_frame(s, v);
@@ -270,7 +270,7 @@ fn insert_frame(s: &mut Session, v: &Value) -> CmdResult {
 
 /// A frame drawn with the crosshair: an empty framed paragraph of the drawn size at page point (`x`, `y`) of `page`, placed
 /// from the page's corner, before the top-level block of the body under that point. The caret goes into it.
-// ponytail: placed from the page as Convert to Frame does; Word's drawn frame may measure from the column and the paragraph
+// Placed from the page as Convert to Frame does; Word's drawn frame may measure from the column and the paragraph
 // (unprobed), which only the Frame dialog shows.
 fn draw_frame(s: &mut Session, v: &Value) -> CmdResult {
     let page = p::u64(v, "page")

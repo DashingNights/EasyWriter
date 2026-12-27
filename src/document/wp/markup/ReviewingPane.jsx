@@ -8,7 +8,7 @@ import { keepFocus } from '../../../app/components/Toolbar.jsx';
 import { commandOf } from '../../../tooling/registry.js';
 import { useEngineValue } from '../../../tooling/engine-value.js';
 import { commentsOf, revisionsOf, visibleText } from '../../model/review.mjs';
-import { clock, cut, shownFor, summary } from './balloons.mjs';
+import { clock, cut, engineChange, engineSummary, shownFor, summary } from './balloons.mjs';
 
 const KIND = { insert: 'Inserted', delete: 'Deleted', format: 'Formatted', paraProps: 'Formatted', replace: 'Replaced', attr: 'Formatted', row: 'Table row',
   paraMark: 'Paragraph mark' };
@@ -29,12 +29,9 @@ function rowsOf(revisions, comments) {
   return rows.sort((a, b) => order(a) - order(b)).flat();
 }
 
-// The engine's change kinds (review.changes) as the pane names them.
-const ENGINE_KIND = { insert: 'Inserted', delete: 'Deleted', format: 'Formatted', moveFrom: 'Moved', moveTo: 'Moved', paragraph: 'Paragraph mark' };
-
 /** A canvas draft's rows from review.changes and review.comments, in reading order. */
 function engineRows(ch, cm) {
-  const changes = ch.map((c, i) => ({ key: `r:${i}`, kind: ENGINE_KIND[c.kind] ?? c.kind, op: c.kind, author: c.author, date: c.date,
+  const changes = ch.map((c, i) => ({ key: `r:${i}`, ...engineChange(c.kind), author: c.author, date: c.date,
     text: c.description ?? c.text, start: c.start, end: c.end }));
   const comments = cm.map((c) => ({ key: `c:${c.id}`, kind: c.parent == null ? 'Comment' : 'Reply', author: c.author, date: c.date,
     text: c.text, start: c.anchor, end: c.anchor, reply: c.parent != null }));
@@ -51,9 +48,7 @@ function CanvasReviewingPane({ session, people }) {
   const all = engineRows(ch, cm);
   const mine = (list) => list.filter((r) => shownFor(people, r.author));
   const rows = { changes: mine(all.changes), comments: mine(all.comments), all: mine(all.all) };
-  const count = (op) => rows.changes.filter((r) => op.includes(r.op)).length;
-  const s = { total: rows.all.length, insertions: count(['insert']), deletions: count(['delete']), moves: count(['moveFrom', 'moveTo']),
-    formatting: count(['format', 'paragraph']), comments: rows.comments.length };
+  const s = engineSummary(rows.changes, rows.comments);
   const Chevron = detail ? ChevronDown : ChevronRight;
   return (
     <div data-reviewing="" data-canvas="" className="flex flex-col gap-1 px-3 pb-3">
@@ -71,7 +66,7 @@ function CanvasReviewingPane({ session, people }) {
       <ol className="flex flex-col gap-1">
         {rows.all.map((row) => (
           <li key={row.key} className={row.reply ? 'pl-4' : undefined}>
-            <button type="button" data-review-row={row.key} onMouseDown={keepFocus} onClick={() => row.start && session.select(row.start, row.end ?? row.start)}
+            <button type="button" data-review-row={row.key} onMouseDown={keepFocus} onClick={() => row.start && session.go(row.start, row.end ?? row.start)}
               className="flex w-full flex-col rounded-sm border-l-2 border-ring/60 px-2 py-1 text-left hover:bg-accent">
               <span className="flex gap-1 text-xs">
                 <span className="truncate font-medium">{row.author || 'Unknown author'}</span>

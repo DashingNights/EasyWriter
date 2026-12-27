@@ -80,13 +80,15 @@ fn complex_script_lines_sit_where_word_puts_them() {
         let (word, super_) = (line(&reference.pages, tag).y, line(&ours, tag).y);
         let (wp, sp) = before.map_or((0.0, 0.0), |(w, s)| (word - w, super_ - s));
         println!(
-            "{tag:20} baseline Word {word:7.2} Super {super_:7.2}   pitch Word {wp:6.2} Super {sp:6.2}"
+            "{tag:20} baseline Word {word:7.2} EasyWriter {super_:7.2}   pitch Word {wp:6.2} EasyWriter {sp:6.2}"
         );
         if (word - super_).abs() > BASELINE_TOLERANCE {
-            off.push(format!("{tag} baseline: Word {word:.2}, Super {super_:.2}"));
+            off.push(format!(
+                "{tag} baseline: Word {word:.2}, EasyWriter {super_:.2}"
+            ));
         }
         if before.is_some() && (wp - sp).abs() > PITCH_TOLERANCE {
-            off.push(format!("{tag} pitch: Word {wp:.2}, Super {sp:.2}"));
+            off.push(format!("{tag} pitch: Word {wp:.2}, EasyWriter {sp:.2}"));
         }
         before = Some((word, super_));
     }
@@ -196,7 +198,7 @@ fn a_label_keeps_its_own_complex_script_font() {
             .flat_map(|a| a.levels.iter_mut())
         {
             if let Some(family) = own(level.format) {
-                level.chr.font_cs = Some(family.to_string());
+                level.chr.font_cs = Some(family.into());
             }
         }
     });

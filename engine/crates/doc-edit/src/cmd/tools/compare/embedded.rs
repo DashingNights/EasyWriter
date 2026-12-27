@@ -68,7 +68,7 @@ impl Parts {
 
     /// `e`'s targets made the original's names for them.
     pub(in crate::cmd::tools) fn repoint(&mut self, orig: &mut Document, e: &mut Embedded) {
-        for r in e.refs.iter_mut().filter(|r| !r.external) {
+        for r in e.refs.iter_mut().filter(|r| r.is_part()) {
             r.target = self.name(orig, &r.target);
         }
         self.copy(orig);

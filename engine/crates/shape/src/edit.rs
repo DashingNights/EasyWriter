@@ -2,19 +2,19 @@
 //! through [`apply`], which keeps the one-form rule.
 
 use std::cmp::Ordering;
-use std::fmt;
 use std::sync::Arc;
+use std::{fmt, slice};
 
-use kurbo::{Affine, Rect, Vec2};
-use serde::{Deserialize, Serialize};
 use ew_doc::connector::LineCap;
 use ew_doc::effects::ShapeEffects;
 use ew_doc::fill::Fill;
 use ew_doc::line_dash::LineDash;
-use ew_doc::props::Rgb;
+use ew_doc::props::{Color, ThemeScope};
 use ew_doc::shape::{Geometry, Join, Layer, LineEnd, MAX_COORD, Network, Shape, StrokePosition};
+use kurbo::{Affine, Rect, Vec2};
+use serde::{Deserialize, Serialize};
 
-use crate::network_edit::{self, NetworkEdit};
+use crate::network_edit::{self, Moved, NetworkEdit};
 use crate::outline::{Outline, network_parts};
 use crate::{bounds, corner_radius, lift, preset};
 
@@ -46,7 +46,7 @@ pub enum ShapeEdit {
     /// The fills as one solid colour, or none with `None`. With no transparency given, it keeps the transparency of the
     /// topmost visible fill when that is a solid colour, and is opaque otherwise.
     FillColour {
-        color: Option<Rgb>,
+        color: Option<Color>,
         transparency: Option<f32>,
     },
     SetStrokePaints(Vec<Layer>),
@@ -61,13 +61,54 @@ pub enum ShapeEdit {
     },
     /// As [`ShapeEdit::FillColour`], for the stroke's paints.
     StrokeColour {
-        color: Option<Rgb>,
+        color: Option<Color>,
         transparency: Option<f32>,
     },
     StrokeStyle(StrokePatch),
     Effects(ShapeEffects),
     /// An edit of the shape's points. A shape that is not its points yet becomes them first.
     Network(NetworkEdit),
+}
+
+impl ShapeEdit {
+    /// The same edit with every colour it carries resolved under `scope`.
+    pub fn fixed(&self, scope: ThemeScope) -> ShapeEdit {
+        let mut edit = self.clone();
+        let fix_layers = |list: &mut Vec<Layer>| {
+            for l in list {
+                l.paint.fix(scope);
+            }
+        };
+        match &mut edit {
+            ShapeEdit::SetFills(list) | ShapeEdit::SetStrokePaints(list) => fix_layers(list),
+            ShapeEdit::Fill { layer, .. } | ShapeEdit::StrokePaint { layer, .. } => {
+                if let Some(l) = layer {
+                    l.paint.fix(scope);
+                }
+            }
+            ShapeEdit::FillColour { color, .. } | ShapeEdit::StrokeColour { color, .. } => {
+                if let Some(c) = color {
+                    c.fix(scope);
+                }
+            }
+            ShapeEdit::Effects(e) => {
+                e.fix(scope);
+            }
+            ShapeEdit::Geometry(Geometry::Network(n)) => {
+                for r in &mut Arc::make_mut(n).regions {
+                    r.fills.iter_mut().for_each(fix_layers);
+                }
+            }
+            ShapeEdit::Geometry(_)
+            | ShapeEdit::Adjust { .. }
+            | ShapeEdit::Corners(_)
+            | ShapeEdit::MoveFill { .. }
+            | ShapeEdit::MoveStrokePaint { .. }
+            | ShapeEdit::StrokeStyle(_)
+            | ShapeEdit::Network(_) => {}
+        }
+        edit
+    }
 }
 
 /// The corner fields an edit sets; `None` leaves one as it is.
@@ -126,6 +167,9 @@ pub enum Refusal {
     NotOnOpenPath(u32),
     /// A point, a tangent or the points' box would pass [`MAX_COORD`].
     OutOfReach,
+    /// The network would pass [`MAX_VERTICES`](ew_doc::shape::MAX_VERTICES) or
+    /// [`MAX_SEGMENTS`](ew_doc::shape::MAX_SEGMENTS), which `sanitized` would cut.
+    TooMany,
     /// The holder takes only its line's paint and part of its style.
     Routed,
     /// The holder takes only one opaque colour, a width and a dash.
@@ -157,6 +201,9 @@ impl fmt::Display for Refusal {
             }
             Refusal::OutOfReach => {
                 f.write_str("Points or handles would lie farther out than a shape allows.")
+            }
+            Refusal::TooMany => {
+                f.write_str("The path would have more points or segments than a shape keeps.")
             }
             Refusal::Routed => f.write_str(
                 "This line follows its route, so only its paint, width, dash, cap and join can change.",
@@ -228,7 +275,9 @@ pub fn apply(shape: &Shape, w: f32, h: f32, edit: &ShapeEdit) -> Result<Applied,
             s.end = end.unwrap_or(s.end);
         }
         ShapeEdit::Effects(e) => out.effects = *e,
-        ShapeEdit::Network(edit) => (frame, lifted) = points(&mut out, w, h, edit)?,
+        ShapeEdit::Network(edit) => {
+            (frame, lifted) = points(&mut out, w, h, slice::from_ref(edit), &mut Vec::new())?;
+        }
     }
     Ok(Applied {
         shape: out.sanitized(),
@@ -310,7 +359,7 @@ fn shift(
 }
 
 /// One solid colour in place of `list`, or nothing.
-fn coloured(list: &[Layer], color: Option<Rgb>, transparency: Option<f32>) -> Vec<Layer> {
+fn coloured(list: &[Layer], color: Option<Color>, transparency: Option<f32>) -> Vec<Layer> {
     let Some(color) = color else {
         return Vec::new();
     };
@@ -324,13 +373,15 @@ fn coloured(list: &[Layer], color: Option<Rgb>, transparency: Option<f32>) -> Ve
     })]
 }
 
-/// Runs a point edit on `shape`'s points, lifting it first when it is not its points yet. Returns the frame the
-/// points' figure moved to and whether it lifted.
-fn points(
+/// Runs point edits on `shape`'s points in order, in the space of one lift, lifting it first when it is not its points
+/// yet, and fits the frame once after the last. Pushes onto `moved` where each edit put the parts it was given. Returns
+/// the frame the points' figure moved to and whether it lifted.
+pub(crate) fn points(
     shape: &mut Shape,
     w: f32,
     h: f32,
-    edit: &NetworkEdit,
+    edits: &[NetworkEdit],
+    moved: &mut Vec<Moved>,
 ) -> Result<(Option<Rect>, bool), Refusal> {
     let (lifted, ink) = match &shape.geometry {
         Geometry::Network(_) => (false, false),
@@ -344,7 +395,9 @@ fn points(
     let mut n = lift(shape, w, h);
     n.source = None;
     let before = figure(&n);
-    network_edit::run(&mut n, edit)?;
+    for edit in edits {
+        moved.push(network_edit::run(&mut n, edit)?);
+    }
     within_reach(&n)?;
     let frame = figure(&n).filter(|after| before.is_none_or(|b| !same_box(b, *after)));
     if let Some(f) = frame {
@@ -412,12 +465,35 @@ pub struct Placement {
     pub flip_y: bool,
 }
 
+impl Placement {
+    /// Where the own-space point `own` lies in the world.
+    pub fn to_world(&self, own: [f32; 2]) -> [f64; 2] {
+        let c = Vec2::new(self.w, self.h) / 2.0;
+        let p = Vec2::new(f64::from(own[0]), f64::from(own[1]));
+        let q = Vec2::new(self.x, self.y) + c + (self.turn() * (p - c).to_point()).to_vec2();
+        [q.x, q.y]
+    }
+
+    /// The own-space point that lies at `world`.
+    pub fn to_own(&self, world: [f64; 2]) -> [f32; 2] {
+        let c = Vec2::new(self.w, self.h) / 2.0;
+        let q = Vec2::new(world[0], world[1]) - Vec2::new(self.x, self.y) - c;
+        let p = c + (self.turn().inverse() * q.to_point()).to_vec2();
+        [p.x as f32, p.y as f32]
+    }
+
+    /// The flips, then the turn, about the origin.
+    fn turn(&self) -> Affine {
+        let sign = |flip: bool| if flip { -1.0 } else { 1.0 };
+        Affine::rotate(self.rot.to_radians())
+            * Affine::scale_non_uniform(sign(self.flip_x), sign(self.flip_y))
+    }
+}
+
 /// The placement of `frame`, a box in `before`'s own space, that keeps every own-space point at its world place: a point
 /// `p` placed by `before` is where `p` less `frame`'s corner is placed by the result.
 pub fn placed(before: Placement, frame: Rect) -> Placement {
-    let sign = |flip: bool| if flip { -1.0 } else { 1.0 };
-    let turn = Affine::rotate(before.rot.to_radians())
-        * Affine::scale_non_uniform(sign(before.flip_x), sign(before.flip_y));
+    let turn = before.turn();
     let (old, new) = (
         Vec2::new(before.w, before.h) / 2.0,
         Vec2::new(frame.width(), frame.height()) / 2.0,

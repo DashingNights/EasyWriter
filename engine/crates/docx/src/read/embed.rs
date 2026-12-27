@@ -222,8 +222,9 @@ impl Reader<'_> {
     /// Keep `el` (an object's `a:graphic` or `w:object`, read with `rels`) and the parts it refers
     /// to, so the object can be written back. `extra` names relationships the object's parts use
     /// by id although its markup doesn't (a SmartArt drawing, named in the diagram's data part).
-    /// `None` when it can't be written back faithfully: a relationship it uses is missing, a part
-    /// is missing, or it's too big.
+    /// A relationship to a place in the document (`#Intro`) is kept as written. `None` when it
+    /// can't be written back faithfully: a relationship it uses is missing, a part is missing, or
+    /// it's too big.
     pub(super) fn keep_embedded(
         &mut self,
         el: &El,
@@ -235,15 +236,16 @@ impl Reader<'_> {
         let mut refs = Vec::new();
         for id in &ids {
             let rel = rels.by_id(id)?;
-            if !rel.external && !self.keep_part_tree(&rel.target) {
-                return None;
-            }
-            refs.push(EmbeddedRef {
+            let r = EmbeddedRef {
                 id: id.clone(),
                 kind: rel.kind.clone(),
                 target: rel.target.clone(),
                 external: rel.external,
-            });
+            };
+            if r.is_part() && !self.keep_part_tree(&r.target) {
+                return None;
+            }
+            refs.push(r);
         }
         for id in extra.iter().filter(|id| !ids.contains(id)) {
             if let Some(rel) = rels.by_id(id).filter(|r| !r.external)
@@ -351,13 +353,13 @@ impl Reader<'_> {
 
 /// The relationship ids `e` uses (attributes in the relationships namespace, VML's `o:relid`,
 /// and the unqualified alias of one on an element that carries a relationship), in document
-/// order. `None` past [`MAX_IDS`].
+/// order. An empty value names no relationship. `None` past [`MAX_IDS`].
 fn rel_ids(e: &El, out: &mut Vec<String>, depth: usize) -> Option<()> {
     if depth > MAX_DEPTH {
         return Some(());
     }
     for (k, v) in &e.attrs {
-        if is_rel_attr(&e.name, k) && !out.contains(v) {
+        if is_rel_attr(&e.name, k) && !v.is_empty() && !out.contains(v) {
             if out.len() >= MAX_IDS {
                 return None;
             }
@@ -525,5 +527,18 @@ mod tests {
         );
         let roots = unmodelled_roots(&crate::read(&own).unwrap());
         assert!(roots.contains("keep.bin"), "the part is dropped: {roots}");
+    }
+
+    /// `r:lo`, `r:qs` and `r:cs` are required on `dgm:relIds` (ECMA-376 Part 1, 21.4, DrawingML diagrams), and a diagram
+    /// that names no layout, quick style or colour part gives them as `""`, which names no relationship.
+    #[test]
+    fn an_empty_relationship_attribute_names_no_relationship() {
+        let el = crate::xml::parse(
+            br#"<dgm:relIds xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:dm="rId4" r:lo="" r:qs="" r:cs=""/>"#,
+        )
+        .expect("the markup parses");
+        let mut ids = Vec::new();
+        super::rel_ids(&el, &mut ids, 0).expect("under the cap");
+        assert_eq!(ids, ["rId4"], "only r:dm names a relationship");
     }
 }

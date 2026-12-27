@@ -26,41 +26,41 @@ const MAX_METAFILE: usize = 64 << 20;
 const MAX_DIB_SIDE: u32 = 16_384;
 
 /// Record types ([MS-ODRAW] §2.2, §2.3).
-pub(crate) mod rt {
-    pub(crate) const DGG_CONTAINER: u16 = 0xf000;
-    pub(crate) const BSTORE_CONTAINER: u16 = 0xf001;
-    pub(crate) const DG_CONTAINER: u16 = 0xf002;
-    pub(crate) const SPGR_CONTAINER: u16 = 0xf003;
-    pub(crate) const SP_CONTAINER: u16 = 0xf004;
-    pub(crate) const FBSE: u16 = 0xf007;
-    pub(crate) const FSPGR: u16 = 0xf009;
-    pub(crate) const FSP: u16 = 0xf00a;
-    pub(crate) const FOPT: u16 = 0xf00b;
-    pub(crate) const CLIENT_TEXTBOX: u16 = 0xf00d;
-    pub(crate) const CHILD_ANCHOR: u16 = 0xf00f;
-    pub(crate) const SECONDARY_FOPT: u16 = 0xf121;
-    pub(crate) const TERTIARY_FOPT: u16 = 0xf122;
-    pub(crate) const BLIP_EMF: u16 = 0xf01a;
-    pub(crate) const BLIP_WMF: u16 = 0xf01b;
-    pub(crate) const BLIP_PICT: u16 = 0xf01c;
-    pub(crate) const BLIP_JPEG: u16 = 0xf01d;
-    pub(crate) const BLIP_PNG: u16 = 0xf01e;
-    pub(crate) const BLIP_DIB: u16 = 0xf01f;
-    pub(crate) const BLIP_TIFF: u16 = 0xf029;
-    pub(crate) const BLIP_JPEG_CMYK: u16 = 0xf02a;
+pub mod rt {
+    pub const DGG_CONTAINER: u16 = 0xf000;
+    pub const BSTORE_CONTAINER: u16 = 0xf001;
+    pub const DG_CONTAINER: u16 = 0xf002;
+    pub const SPGR_CONTAINER: u16 = 0xf003;
+    pub const SP_CONTAINER: u16 = 0xf004;
+    pub const FBSE: u16 = 0xf007;
+    pub const FSPGR: u16 = 0xf009;
+    pub const FSP: u16 = 0xf00a;
+    pub const FOPT: u16 = 0xf00b;
+    pub const CLIENT_TEXTBOX: u16 = 0xf00d;
+    pub const CHILD_ANCHOR: u16 = 0xf00f;
+    pub const SECONDARY_FOPT: u16 = 0xf121;
+    pub const TERTIARY_FOPT: u16 = 0xf122;
+    pub const BLIP_EMF: u16 = 0xf01a;
+    pub const BLIP_WMF: u16 = 0xf01b;
+    pub const BLIP_PICT: u16 = 0xf01c;
+    pub const BLIP_JPEG: u16 = 0xf01d;
+    pub const BLIP_PNG: u16 = 0xf01e;
+    pub const BLIP_DIB: u16 = 0xf01f;
+    pub const BLIP_TIFF: u16 = 0xf029;
+    pub const BLIP_JPEG_CMYK: u16 = 0xf02a;
 }
 
 /// One record: header fields and its body (clamped to what the parent holds).
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Rec<'a> {
-    pub(crate) inst: u16,
-    pub(crate) typ: u16,
-    pub(crate) body: &'a [u8],
+pub struct Rec<'a> {
+    pub inst: u16,
+    pub typ: u16,
+    pub body: &'a [u8],
 }
 
 /// The record at the start of `buf` and the bytes it spans (header included). A body longer
 /// than `buf` is cut to what is there.
-pub(crate) fn record(buf: &[u8]) -> Option<(Rec<'_>, usize)> {
+pub fn record(buf: &[u8]) -> Option<(Rec<'_>, usize)> {
     let h = buf.get(0..8)?;
     let ver_inst = u16::from_le_bytes([h[0], h[1]]);
     let typ = u16::from_le_bytes([h[2], h[3]]);
@@ -80,7 +80,7 @@ pub(crate) fn record(buf: &[u8]) -> Option<(Rec<'_>, usize)> {
 
 /// The sibling records of a container body, at most `budget` of them (the budget is shared
 /// across a whole walk, so a deep or wide tree cannot multiply the work).
-pub(crate) fn children<'a>(body: &'a [u8], budget: &mut usize) -> Vec<Rec<'a>> {
+pub fn children<'a>(body: &'a [u8], budget: &mut usize) -> Vec<Rec<'a>> {
     let mut out = Vec::new();
     let mut at = 0usize;
     while *budget > 0 {
@@ -114,12 +114,12 @@ fn i32_at(b: &[u8], at: usize) -> Option<i32> {
 // Pictures (BLIPs).
 
 /// A decoded picture: bytes ready for `Document::media` and their file extension.
-pub(crate) struct Blip {
-    pub(crate) bytes: Vec<u8>,
-    pub(crate) ext: &'static str,
+pub struct Blip {
+    pub bytes: Vec<u8>,
+    pub ext: &'static str,
     /// The format cannot be drawn (Macintosh PICT): the picture is kept as a placeholder of
     /// the right size.
-    pub(crate) placeholder: bool,
+    pub placeholder: bool,
 }
 
 /// The picture of an `OfficeArtFBSE` body: its embedded BLIP, or the BLIP stored at `foDelay`
@@ -138,13 +138,13 @@ pub(crate) fn fbse_blip(
 
 /// The document's decode budget: bytes of inflating and pixel decoding left, and how many
 /// attempts it has refused (only the first few are logged).
-pub(crate) struct Decode {
+pub struct Decode {
     pub(crate) left: usize,
     refused: usize,
 }
 
 impl Decode {
-    pub(crate) fn new(left: usize) -> Self {
+    pub fn new(left: usize) -> Self {
         Decode { left, refused: 0 }
     }
 
@@ -172,7 +172,7 @@ impl Decode {
 /// The BLIP record of an `OfficeArtFBSE`: embedded after it, or in the delay stream, where
 /// its (`foDelay`, record length) location is returned too (entries can share one record,
 /// whatever sizes their FBSEs claim: the record's own header is what counts).
-pub(crate) fn fbse_record<'a>(
+pub fn fbse_record<'a>(
     fbse: &'a [u8],
     delay: &'a [u8],
 ) -> Option<(Rec<'a>, Option<(usize, usize)>)> {
@@ -191,7 +191,7 @@ pub(crate) fn fbse_record<'a>(
 /// Decode one `OfficeArtBlip*` record ([MS-ODRAW] §2.2.23-§2.2.31). `work` is the
 /// document's decode budget: inflating a metafile or decoding a DIB is charged to it before
 /// it runs, whether it succeeds or not, and nothing is decoded once it is spent.
-pub(crate) fn blip(rec: &Rec, limit: usize, work: &mut Decode) -> Option<Blip> {
+pub fn blip(rec: &Rec, limit: usize, work: &mut Decode) -> Option<Blip> {
     // Each type has two instance values; the odd one carries a second 16-byte UID.
     let uids = if rec.inst & 1 == 1 { 32 } else { 16 };
     match rec.typ {

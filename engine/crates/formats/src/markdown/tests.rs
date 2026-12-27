@@ -85,6 +85,24 @@ fn links_code_escapes() {
     assert!(text.contains("*lit* & "), "{text}");
 }
 
+/// A photo of 40 by 60 px whose file holds it as 60 by 40 px with the note (EXIF orientation 6) that it is shown turned a quarter
+/// clockwise.
+const TURNED_PHOTO: &[u8] = include_bytes!("../../../geom/tests/fixtures/photo-turn-6.jpg");
+
+// 40 by 60 px is 30 by 45 pt.
+#[test]
+fn a_photo_taken_on_its_side_reads_upright() {
+    let inlines = inl(&format!(
+        "![A photo](data:image/jpeg;base64,{})",
+        crate::model::base64_encode(TURNED_PHOTO)
+    ));
+    let [Inline::Image(img)] = inlines.as_slice() else {
+        panic!("one picture")
+    };
+    assert_eq!((img.w, img.h), (30.0, 45.0));
+    assert_eq!(ew_geom::picture::dimensions(&img.data), Some((40, 60)));
+}
+
 /// Reference links: `[text][label]`, `[text][]` and `[text]` take their destination from a
 /// definition line, and the definition itself leaves the document. Before, none of the three
 /// was a link and the definition stayed as a paragraph of its own (#3238).
@@ -576,10 +594,7 @@ fn code_span_line_endings_in_table_cells_stay_literal() {
             ..Default::default()
         });
         let p = doc
-            .para_mut(
-                ew_doc::StoryRef::Body,
-                &ew_doc::Path(vec![0, 0, 0, 0]),
-            )
+            .para_mut(ew_doc::StoryRef::Body, &ew_doc::Path(vec![0, 0, 0, 0]))
             .unwrap();
         p.text = source.clone();
         p.runs[0].len = source.len();

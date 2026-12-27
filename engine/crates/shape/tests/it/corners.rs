@@ -2,9 +2,9 @@
 
 use std::sync::Arc;
 
-use kurbo::{PathEl, Point};
 use ew_doc::shape::{Corners, Geometry, Network, Segment, Shape, Vertex};
 use ew_shape::{bounds, corner_radius, distance, flatten, outline};
+use kurbo::{PathEl, Point};
 
 use crate::figure::{preset, shape_of};
 

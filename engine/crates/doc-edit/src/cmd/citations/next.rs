@@ -4,9 +4,9 @@
 
 use std::sync::OnceLock;
 
+use ew_doc::{Pos, StoryRef};
 use regex::Regex;
 use serde_json::Value;
-use ew_doc::{Pos, StoryRef};
 
 use crate::cmd::sel_result;
 use crate::{CmdError, CmdResult, Selection, Session};
@@ -60,8 +60,8 @@ pub(super) fn next_citation(s: &mut Session, _: &Value) -> CmdResult {
 #[cfg(test)]
 mod tests {
     use crate::Session;
-    use serde_json::json;
     use ew_doc::{Document, Pos};
+    use serde_json::json;
 
     #[test]
     fn next_citation_walks_the_citations_in_order() {

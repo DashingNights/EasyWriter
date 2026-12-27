@@ -2,9 +2,9 @@
 //! code.
 //!   cargo test -p ew-doc-edit transfer
 
-use serde_json::{Value, json};
 use ew_doc::para::Wrap;
 use ew_doc::{Pos, StoryRef};
+use serde_json::{Value, json};
 
 use super::{CHANGED, SELECT_FIRST};
 use crate::{CmdError, Session};

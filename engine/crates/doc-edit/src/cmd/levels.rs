@@ -1,12 +1,12 @@
 //! What the editing rules do for a level paragraph, one whose style is in `Settings.level_styles` (a slide's text): its style is
 //! its outline level and its numbering is its bullet. A document lists no level styles, so nothing here runs in one.
 
-use serde_json::Value;
 use ew_doc::edit::Fragment;
 use ew_doc::numbering::{Level as ListLevel, ListKind, levels_for};
 use ew_doc::props::NumRef;
 use ew_doc::section::NumFormat;
 use ew_doc::{Document, Paragraph, Pos};
+use serde_json::Value;
 
 use super::paste::each_para;
 use crate::{CmdError, Session, p};
@@ -370,7 +370,7 @@ fn relisted(
                     };
                     l.start = 1;
                     if look.font.is_some() {
-                        l.chr.font.clone_from(&look.font);
+                        l.chr.font = look.font.clone().map(Into::into);
                     }
                 }
             }

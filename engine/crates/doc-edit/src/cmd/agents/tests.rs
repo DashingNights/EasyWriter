@@ -2,8 +2,8 @@
 //! the pure reads.
 use std::sync::Arc;
 
-use serde_json::{Value, json};
 use ew_doc::{Document, InlineObject, RevisionKind, StoryRef};
+use serde_json::{Value, json};
 
 use super::map_offset;
 use crate::{CommandSpec, Registry, Session};
@@ -511,10 +511,7 @@ fn formatting_is_tracked_for_the_call_whatever_the_users_track_formatting() {
     s.run("review.resolve", &json!({"accept": false, "revs": made}))
         .unwrap();
     assert!(changes(&mut s).is_empty());
-    let p = s
-        .doc
-        .para(StoryRef::Body, &ew_doc::Path::top(0))
-        .unwrap();
+    let p = s.doc.para(StoryRef::Body, &ew_doc::Path::top(0)).unwrap();
     assert!(
         p.runs.iter().all(|r| r.props.bold != Some(true)),
         "rejected: not bold"
@@ -944,10 +941,7 @@ fn rejecting_a_words_format_leaves_the_same_calls_paragraph_format() {
         &json!({"accept": false, "revs": made, "start": bold["start"], "end": bold["end"]}),
     )
     .unwrap();
-    let p = s
-        .doc
-        .para(StoryRef::Body, &ew_doc::Path::top(0))
-        .unwrap();
+    let p = s.doc.para(StoryRef::Body, &ew_doc::Path::top(0)).unwrap();
     assert!(p.props.fmt_change.is_some(), "the centring still waits");
     assert!(
         p.runs.iter().all(|r| r.props.bold != Some(true)),

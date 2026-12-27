@@ -78,12 +78,12 @@ export const LAYOUTS = {
     { gallery: 'graphicsFormat.graphicsStyles.styles' },
     { rows: [['graphicsFormat.graphicsStyles.graphicsFill'], ['graphicsFormat.graphicsStyles.graphicsOutline'], ['graphicsFormat.graphicsStyles.graphicsEffects']] },
   ],
-  'chartDesign.chart': [
-    { large: 'chartDesign.chart.addChartElement' }, { large: 'chartDesign.chart.quickLayout' }, { large: 'chartDesign.chart.changeColors' },
-    { gallery: 'chartDesign.chart.chartStyles' }, { large: 'chartDesign.chart.switchRowColumn' }, { large: 'chartDesign.chart.selectData' },
-    { large: 'chartDesign.chart.editData' }, { large: 'chartDesign.chart.refreshData' }, { large: 'chartDesign.chart.changeChartType' },
+  'chartFormat.arrange': [
+    { large: 'chartFormat.arrange.position' }, { large: 'chartFormat.arrange.wrapText' }, { large: 'chartFormat.arrange.bringForward' },
+    { large: 'chartFormat.arrange.sendBackward' }, { large: 'chartFormat.arrange.selectionPane' },
+    { rows: [['chartFormat.arrange.align'], ['chartFormat.arrange.group'], ['chartFormat.arrange.rotate']] },
   ],
-  'chartFormat.chart': [{ rows: [['chartFormat.chart.currentSelection']] }, { gallery: 'chartFormat.chart.shapeStyles' }, { gallery: 'chartFormat.chart.wordArtStyles' }],
+  'chartFormat.size': [{ rows: [['chartFormat.size.shapeHeight'], ['chartFormat.size.shapeWidth']] }],
   'model3d.model': [{ gallery: 'model3d.model.modelViews' }, { large: 'model3d.model.panZoom' }, { large: 'model3d.model.resetModel' }],
   'developer.controls': [
     { rows: [[['developer.controls.richTextContentControl', 'developer.controls.plainTextContentControl', 'developer.controls.pictureContentControl',
@@ -93,12 +93,28 @@ export const LAYOUTS = {
     { rows: [['developer.controls.designMode'], ['developer.controls.properties'], ['developer.controls.group']] },
   ],
 };
+// Where-built groups drawn as several groups: group id → the groups in order, each with its layout. Every control of the group is in one.
+const CHART = 'chartDesign.chart';
+export const SPLIT_GROUPS = {
+  [CHART]: [
+    { id: 'chartDesign.convert', label: 'Convert', layout: [{ large: `${CHART}.convert` }] },
+    { id: 'chartDesign.layouts', label: 'Chart Layouts', layout: [{ large: `${CHART}.addChartElement` }, { large: `${CHART}.quickLayout` }] },
+    { id: 'chartDesign.styles', label: 'Chart Styles', layout: [{ large: `${CHART}.changeColors` }] },
+    { id: 'chartDesign.data', label: 'Data', layout: [{ large: `${CHART}.switchRowColumn` }, { large: `${CHART}.selectData` }, { large: `${CHART}.editData` }] },
+    { id: 'chartDesign.type', label: 'Type', layout: [{ large: `${CHART}.changeChartType` }] },
+    { id: 'chartDesign.text', label: 'Text', layout: [{ rows: [[`${CHART}.title`], [`${CHART}.description`]] }] },
+  ],
+};
+// Box widths in rem of where-built controls drawn as boxes.
+export const WIDTHS = { [`${CHART}.title`]: 12, [`${CHART}.description`]: 12, 'chartFormat.size.shapeHeight': 4, 'chartFormat.size.shapeWidth': 4 };
 // Sizes of where-built controls that are not large buttons (the layouts above place them).
 export const SIZES = {
   'shapeFormat.shapeStyles.shapeEffects': 'medium', 'shapeFormat.wordArtStyles.textFill': 'medium', 'shapeFormat.wordArtStyles.textOutline': 'medium',
   'shapeFormat.wordArtStyles.textEffects': 'medium', 'shapeFormat.text.textDirection': 'medium', 'shapeFormat.text.alignText': 'medium',
   'shapeFormat.text.createLink': 'medium', 'graphicsFormat.graphicsStyles.graphicsFill': 'medium', 'graphicsFormat.graphicsStyles.graphicsOutline': 'medium',
-  'graphicsFormat.graphicsStyles.graphicsEffects': 'medium', 'chartFormat.chart.currentSelection': 'medium',
+  'graphicsFormat.graphicsStyles.graphicsEffects': 'medium', 'chartDesign.chart.title': 'medium', 'chartDesign.chart.description': 'medium',
+  'chartFormat.arrange.align': 'medium', 'chartFormat.arrange.group': 'medium', 'chartFormat.arrange.rotate': 'medium',
+  'chartFormat.size.shapeHeight': 'medium', 'chartFormat.size.shapeWidth': 'medium',
   'developer.controls.richTextContentControl': 'small', 'developer.controls.plainTextContentControl': 'small', 'developer.controls.pictureContentControl': 'small',
   'developer.controls.buildingBlockGalleryContentControl': 'small', 'developer.controls.checkBoxContentControl': 'small',
   'developer.controls.comboBoxContentControl': 'small', 'developer.controls.dropDownListContentControl': 'small',
@@ -115,36 +131,37 @@ export const GRIDS = {
   'pictureFormat.pictureStyles.pictureStyles': { rows: 1, cols: 7 }, 'shapeFormat.insertShapes.insertShapes': { rows: 3, cols: 7 },
   'shapeFormat.shapeStyles.shapeStyles': { rows: 1, cols: 7 }, 'shapeFormat.wordArtStyles.quickStyles': { rows: 1, cols: 3 },
   'textBox.textBoxStyles.textBoxStyles': { rows: 1, cols: 7 }, 'smartArtDesign.layouts.layouts': { rows: 1, cols: 6 },
-  'smartArtDesign.smartArtStyles.smartArtStyles': { rows: 1, cols: 8 }, 'smartArtFormat.shapeStyles.shapeStyles': { rows: 1, cols: 7 },
+  'smartArtDesign.smartArtStyles.smartArtStyles': { rows: 1, cols: 5 }, 'smartArtFormat.shapeStyles.shapeStyles': { rows: 1, cols: 7 },
   'smartArtFormat.wordArtStyles.wordArtStyles': { rows: 1, cols: 3 }, 'equation.symbols.symbols': { rows: 3, cols: 24 },
-  'graphicsFormat.graphicsStyles.styles': { rows: 1, cols: 7 }, 'chartDesign.chart.chartStyles': { rows: 1, cols: 7 },
-  'chartFormat.chart.shapeStyles': { rows: 1, cols: 7 }, 'chartFormat.chart.wordArtStyles': { rows: 1, cols: 3 },
+  'graphicsFormat.graphicsStyles.styles': { rows: 1, cols: 7 },
   'model3d.model.modelViews': { rows: 1, cols: 5 },
 };
 // Spinner units: points for spacing, the document's length unit for sizes and indents.
 export const UNITS = { 'layout.paragraph.spacingBefore': 'pt', 'layout.paragraph.spacingAfter': 'pt' };
 // Where-built KeyTips probe/keytips.tsv cannot match by label.
-export const KEYTIPS = { 'shapeFormat.wordArtStyles.quickStyles': 'Q' };
+export const KEYTIPS = {
+  'shapeFormat.wordArtStyles.quickStyles': 'Q', [`${CHART}.convert`]: 'V', [`${CHART}.addChartElement`]: 'A', [`${CHART}.quickLayout`]: 'L',
+  [`${CHART}.changeColors`]: 'H', [`${CHART}.switchRowColumn`]: 'W', [`${CHART}.selectData`]: 'S', [`${CHART}.editData`]: 'E',
+  [`${CHART}.changeChartType`]: 'C', [`${CHART}.title`]: 'T', [`${CHART}.description`]: 'D',
+};
 
 // `same` overrides: a whole group that points at one control gets a dropdown of the group's controls instead.
 export const SAME = { 'graphicsFormat.arrangeSize.arrange': null };
-export const TYPES = { 'graphicsFormat.arrangeSize.arrange': 'dropdown', 'insert.text.object': 'dropdown', 'pictureFormat.adjust.removeBackground': 'button' };
+export const TYPES = { 'graphicsFormat.arrangeSize.arrange': 'dropdown', 'insert.text.object': 'dropdown', 'pictureFormat.adjust.removeBackground': 'button',
+  [`${CHART}.editData`]: 'button', 'view.sharePoint.properties': 'button', 'view.window.split': 'toggle' };
 // Controls that open another control's menu (§1.4: Graphics Format > Crop takes Picture Format's crop menu).
 export const MENU_OF = { 'graphicsFormat.arrangeSize.crop': 'pictureFormat.size.crop' };
 
-// Add Chart Element, Word's submenus (no probe holds the Chart tabs; labels are Word 365's). The five without a submenu here are drawn
-// off by their rows until the chart reader draws them.
-const ACE = 'chartDesign.chart.addChartElement';
+// Add Chart Element's submenus: the parts the engine's charts have (canvas/charts/pictures.js draws one for each item).
+const ACE = `${CHART}.addChartElement`;
 const ACE_SUBS = [
   ['axes', 'Axes', [['primaryHorizontal', 'Primary Horizontal'], ['primaryVertical', 'Primary Vertical']]],
   ['axisTitles', 'Axis Titles', [['primaryHorizontal', 'Primary Horizontal'], ['primaryVertical', 'Primary Vertical'], ['moreAxisTitleOptions', 'More Axis Title Options', 'chartTitleText']]],
-  ['chartTitle', 'Chart Title', [['none', 'None'], ['aboveChart', 'Above Chart'], ['centeredOverlay', 'Centered Overlay'], ['moreTitleOptions', 'More Title Options', 'chartTitleText']]],
-  ['dataLabels', 'Data Labels', [['none', 'None'], ['center', 'Center'], ['insideEnd', 'Inside End'], ['insideBase', 'Inside Base'], ['outsideEnd', 'Outside End']]],
+  ['chartTitle', 'Chart Title', [['none', 'None'], ['aboveChart', 'Above Chart'], ['moreTitleOptions', 'More Title Options', 'chartTitleText']]],
+  ['dataLabels', 'Data Labels', [['none', 'None'], ['show', 'Show']]],
   ['gridlines', 'Gridlines', [['primaryMajorHorizontal', 'Primary Major Horizontal'], ['primaryMajorVertical', 'Primary Major Vertical']]],
-  ['legend', 'Legend', [['none', 'None'], ['right', 'Right'], ['top', 'Top'], ['left', 'Left'], ['bottom', 'Bottom'], ['rightOverlay', 'Right Overlay'], ['leftOverlay', 'Left Overlay']]],
+  ['legend', 'Legend', [['none', 'None'], ['right', 'Right'], ['top', 'Top'], ['left', 'Left'], ['bottom', 'Bottom']]],
 ];
-const ACE_PLAIN = [['dataTable', 'Data Table'], ['errorBars', 'Error Bars'], ['lines', 'Lines'], ['trendline', 'Trendline'], ['upDownBars', 'Up/Down Bars']];
-const ACE_ORDER = ['axes', 'axisTitles', 'chartTitle', 'dataLabels', 'dataTable', 'errorBars', 'gridlines', 'legend', 'lines', 'trendline', 'upDownBars'];
 
 // Menus written by hand, replacing the generated one of the same key (§1.4 Menus the probe could not read).
 const ARRANGE = [['position', 'Position', 'layout.arrange.position'], ['wrapText', 'Wrap Text', 'layout.arrange.wrapText'],
@@ -167,7 +184,7 @@ export const HAND_MENUS = {
   'review.markup.showMarkup.specificPeople': [{ item: 'review.markup.showMarkup.specificPeople.allReviewers' }, { gallery: 'review.markup.showMarkup.specificPeople' }],
   'frame.qat.undo': [{ panel: 'frame.qat.undo' }],
   'frame.qat.customize': [{ panel: 'frame.qat.customize' }],
-  [ACE]: ACE_ORDER.map((k) => (ACE_SUBS.some(([s]) => s === k) ? { sub: `${ACE}.${k}`, item: `${ACE}.${k}` } : { item: `${ACE}.${k}` })),
+  [ACE]: ACE_SUBS.map(([k]) => ({ sub: `${ACE}.${k}`, item: `${ACE}.${k}` })),
   ...Object.fromEntries(ACE_SUBS.map(([k, , leaves]) => [`${ACE}.${k}`, leaves.map(([leaf]) => ({ item: `${ACE}.${k}.${leaf}` }))])),
 };
 // Galleries of pictures drawn as a grid, not one long column (the user, 2026-10-28: "long list = bad"); `cols` per row.
@@ -196,9 +213,11 @@ export const GALLERY_VIEWS = {
   'graphicsFormat.graphicsStyles.graphicsOutline': { view: 'grid', cols: 5 },
   'pictureFormat.pictureStyles.pictureEffects.glow.moreGlowColors': { view: 'grid', cols: 10 },
   'chartDesign.chart.quickLayout': { view: 'grid', cols: 4 },
-  'chartDesign.chart.chartStyles': { view: 'grid', cols: 4 },
-  'chartFormat.chart.shapeStyles': { view: 'grid', cols: 7 },
-  'chartFormat.chart.wordArtStyles': { view: 'grid', cols: 5 },
+  'smartArtDesign.layouts.layouts': { view: 'grid', cols: 4 },
+  'smartArtDesign.smartArtStyles.smartArtStyles': { view: 'grid', cols: 5 },
+  'pictureFormat.pictureStyles.pictureLayout': { view: 'grid', cols: 3 },
+  'shapeFormat.shapeStyles.shapeEffects': { view: 'grid', cols: 3 },
+  'shapeFormat.wordArtStyles.textEffects': { view: 'grid', cols: 3 },
   ...EFFECTS,
   ...STRUCTURES,
 };
@@ -217,7 +236,7 @@ export const HAND_ITEMS = {
   'insert.tables.table.quickTables.saveSelectionToQuickTablesGallery': { label: 'Save Selection to Quick Tables Gallery', menu: 'insert.tables.table.quickTables', dialog: 'createNewBuildingBlock' },
   ...Object.fromEntries(ARRANGE.map(([k, label, menu]) => [`graphicsFormat.arrangeSize.arrange.${k}`,
     { label, cmd: menu ?? 'layout.arrange.selectionPane' }])),
-  ...Object.fromEntries([...ACE_SUBS, ...ACE_PLAIN].map(([k, label]) => [`${ACE}.${k}`, { label }])),
+  ...Object.fromEntries(ACE_SUBS.map(([k, label]) => [`${ACE}.${k}`, { label }])),
   ...Object.fromEntries(ACE_SUBS.flatMap(([k, , leaves]) => leaves.map(([leaf, label, dialog]) => [`${ACE}.${k}.${leaf}`, { label, ...(dialog && { dialog }) }]))),
 };
 // Saved building blocks: a {gallery: <control>} slot after the built-in items ('builtins') or first ('start').
@@ -247,7 +266,7 @@ export const EXTRA_GROUPS = [{
 
 // The backstage navigation in Word's order (probe/ribbon.md File), Back first.
 export const BACKSTAGE = ['file.back', 'file.home', 'file.new', 'file.open', 'file.share', 'file.info', 'file.save', 'file.saveAs', 'file.print',
-  'file.export', 'file.close', 'file.account', 'file.options'];
+  'file.export', 'file.close', 'file.account', 'file.settings', 'file.options'];
 export const QAT = ['frame.qat.save', 'frame.qat.undo', 'frame.qat.redoRepeat', 'frame.qat.customize'];
 export const TITLE = ['frame.titleBar.documentName', 'frame.titleBar.search'];
 export const TAB_ROW = ['frame.tabRow.comments', 'frame.tabRow.editingMode', 'frame.tabRow.share', 'frame.tabRow.collapse', 'frame.tabRow.ribbonDisplayOptions'];
@@ -285,7 +304,6 @@ export const RENAMES = {
 export const LABELS = {
   'Options: Accessibility': 'Accessibility Options',
   ...Object.fromEntries([0, 15, 30, 50, 65, 80, 95].map((n) => [`Transparency: ${n}%`, `Transparency ${n}%`])),
-  'Current Selection, Shape Styles, WordArt Styles, Arrange, Size': 'Chart Format',
 };
 // Word's name on derived items that point at an online service: they carry the cloud reason.
 export const CLOUD_LABELS = /Office\.com/;
@@ -409,6 +427,7 @@ export const ICONS = {
   'Column Width': 'Columns2', 'Line Focus': 'Focus', 'Text Spacing': 'Space', Syllables: 'Ellipsis', 'Close Immersive Reader': 'X',
 };
 export const ICON_IDS = {
+  [`${CHART}.convert`]: 'FileInput', [`${CHART}.addChartElement`]: 'LayoutGrid', [`${CHART}.title`]: 'Pencil', [`${CHART}.description`]: 'Pencil',
   'review.tracking.previous': 'ChevronUp', 'review.tracking.next': 'ChevronDown', 'review.comments.previous': 'ChevronUp',
   'review.comments.next': 'ChevronDown', 'headerFooter.navigation.previous': 'ChevronUp', 'headerFooter.navigation.next': 'ChevronDown',
   'tableLayout.rowsColumns.delete': 'Trash2', 'tableLayout.table.select': 'TextSelect', 'tableLayout.alignment.textDirection': 'own:textDirection',
@@ -423,6 +442,16 @@ export const ICON_IDS = {
 
 // Tooltips for controls whose index.json summary fails the lint, in our words.
 export const TIPS = {
+  [`${CHART}.convert`]: 'Draws this imported chart again as a chart you can edit, from the numbers saved with it.',
+  [`${CHART}.addChartElement`]: 'Shows or hides the axes, their titles, the title, the data labels, the gridlines and the legend.',
+  [`${CHART}.quickLayout`]: 'Sets the title, the legend, the labels, the axes and the gridlines in one step.',
+  [`${CHART}.changeColors`]: 'Draws the series in the five chart colours, or in shades of one of them.',
+  [`${CHART}.switchRowColumn`]: 'Plots the rows of the data as series instead of the columns, or the other way.',
+  [`${CHART}.selectData`]: 'Adds, removes, renames and orders the series, and changes the category labels.',
+  [`${CHART}.editData`]: 'Changes the numbers the chart plots, in its own table.',
+  [`${CHART}.changeChartType`]: 'Makes the chart another type of chart.',
+  [`${CHART}.title`]: 'The title of the chart. Enter sets it, and an empty box takes it away.',
+  [`${CHART}.description`]: 'The line under the title. Enter sets it, and an empty box takes it away.',
   'developer.protect.blockAuthors': 'Locks a region against co-authors in a shared document.',
   'graphicsFormat.arrangeSize.arrange': 'Positions, wraps, orders, aligns, groups and rotates the graphic.',
   'graphicsFormat.arrangeSize.crop': 'Crop handles; the arrow has Crop to Shape, Aspect Ratio, Fill and Fit.',
@@ -512,7 +541,7 @@ export const TIPS = {
   'view.views.draft': 'Shows the text alone, without page edges, headers or floating objects.',
   'view.immersive.immersiveReader': 'Shows the document in a reading view with line focus, text spacing and read aloud.',
   'view.zoom.zoom': 'Opens the Zoom dialog to pick a zoom level.',
-  'view.sharePoint.properties': 'Shows the document properties pane for files stored online.',
+  'view.sharePoint.properties': 'Opens the settings of this document.',
   'help.help.contactSupport': 'Contacts the support team.',
   'help.help.feedback': 'Sends feedback about the app.',
   'tableLayout.table.properties': 'Opens the Table Properties dialog for the table, rows, columns and cells.',

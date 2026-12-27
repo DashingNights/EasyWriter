@@ -177,10 +177,11 @@ pub fn can_encrypt(name: &str) -> bool {
 
 /// Finish a document just read from a file: never leave it empty, and bring its unlocked
 /// `DATE`/`TIME` fields up to now the way Word does on open (see
-/// [`crate::cmd::references::refresh_date_fields`]).
+/// [`crate::cmd::references::refresh_date_fields`]). A field with no picture shows month first, the
+/// order EasyWriter's host gives every session.
 fn opened(doc: &mut Document) {
     doc.ensure_nonempty();
-    crate::cmd::references::refresh_date_fields(doc);
+    crate::cmd::references::refresh_date_fields(doc, ew_doc::numfmt::DateOrder::Mdy);
 }
 
 /// Parse a document from bytes; `name` gives the format by extension.

@@ -7,7 +7,7 @@ import { useWordCtx } from '../../../tooling/registry.js';
 import { Check, Fieldset, Pick, Preview, Row, Spin, useUnit } from '../../../tooling/kit/controls.jsx';
 import { AccessText, accessProps, WordDialog } from '../../../tooling/kit/WordDialog.jsx';
 import { saveWord } from '../../word/settings.mjs';
-import { advancedOf, BALLOONS, CELLS, COLOR_HEX, COLORS, convertWidth, DEL_MARKS, LINES, MARKS, ORIENTATION, PANE, UNIT_NAMES } from './options.mjs';
+import { advancedOf, BALLOONS, CELL_HEX, CELLS, COLOR_HEX, COLORS, convertWidth, DEL_MARKS, LINES, MARKS, ORIENTATION, PANE, UNIT_NAMES } from './options.mjs';
 import { paneSideNow, setReviewingPane } from './pane.js';
 
 /** A button inside a dialog's body, with Word's access key. */
@@ -53,7 +53,23 @@ export function TrackChangesOptions({ onClose }) {
   );
 }
 
-const swatch = (c) => COLOR_HEX[c] && <span aria-hidden className="inline-block size-3 shrink-0 border border-border" style={{ background: COLOR_HEX[c] }} />;
+const Swatch = ({ fill }) => <span aria-hidden className="inline-block size-3 shrink-0 border border-border" style={{ background: fill }} />;
+const swatch = (c) => COLOR_HEX[c] && <Swatch fill={COLOR_HEX[c]} />;
+// By author has no one colour, and no highlight shows as a checkerboard.
+const NO_FILL = 'repeating-conic-gradient(#c8c8c8 0% 25%, #ffffff 0% 50%) 50% / 6px 6px';
+
+/** A Table cell highlighting list: its label, the colour chosen and the pick. */
+function CellRow({ label, id, value, onChange }) {
+  return (
+    <>
+      <Row label={label} htmlFor={`atco-${id}`} />
+      <span className="flex items-center gap-1">
+        {value === 'byAuthor' ? <span className="size-3 shrink-0" /> : <Swatch fill={CELL_HEX[value] ?? NO_FILL} />}
+        <Pick id={`atco-${id}`} value={value} options={CELLS} onChange={onChange} />
+      </span>
+    </>
+  );
+}
 
 /** A mark list and its colour list on one line (Insertions, Deletions, Moved from, Moved to, Formatting). */
 function MarkRow({ label, id, marks, value, onChange }) {
@@ -106,10 +122,10 @@ export function AdvancedTrackChangesOptions({ onClose }) {
       </Fieldset>
       <Fieldset legend="Table cell highlighting">
         <div className="grid grid-cols-[8rem_9rem_8rem_9rem] items-center gap-2">
-          <Row label="Inserted ce&lls:" htmlFor="atco-ci" /><Pick id="atco-ci" value={v.cells.inserted} options={CELLS} onChange={cell('inserted')} />
-          <Row label="Merged ce&lls:" htmlFor="atco-cm" /><Pick id="atco-cm" value={v.cells.merged} options={CELLS} onChange={cell('merged')} />
-          <Row label="De&leted cells:" htmlFor="atco-cd" /><Pick id="atco-cd" value={v.cells.deleted} options={CELLS} onChange={cell('deleted')} />
-          <Row label="Sp&lit cells:" htmlFor="atco-cs" /><Pick id="atco-cs" value={v.cells.split} options={CELLS} onChange={cell('split')} />
+          <CellRow label="Inserted ce&lls:" id="ci" value={v.cells.inserted} onChange={cell('inserted')} />
+          <CellRow label="Merged ce&lls:" id="cm" value={v.cells.merged} onChange={cell('merged')} />
+          <CellRow label="De&leted cells:" id="cd" value={v.cells.deleted} onChange={cell('deleted')} />
+          <CellRow label="Sp&lit cells:" id="cs" value={v.cells.split} onChange={cell('split')} />
         </div>
       </Fieldset>
       <Fieldset legend="Formatting">

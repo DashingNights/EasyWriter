@@ -288,7 +288,7 @@ pub(crate) fn apply_char(p: &mut CharProps, prl: &Prl, base: &CharProps, fonts: 
         }
         C_FTC0 => {
             if let Some(name) = u16_of(prl).and_then(|i| fonts.get(i as usize)) {
-                p.font = Some(name.clone());
+                p.font = Some(name.clone().into());
             }
         }
         C_HIGHLIGHT => {
@@ -466,7 +466,7 @@ pub(crate) fn apply_para(p: &mut ParaProps, prl: &Prl) {
 pub(crate) fn stylesheet(raw: &[crate::stsh::RawStyle], fonts: &[String]) -> StyleSheet {
     let mut sheet = StyleSheet::empty();
     // Word's base character properties: font index 0 of the table, 10 pt ([MS-DOC] sprmCHps).
-    sheet.default_chr.font = fonts.first().cloned();
+    sheet.default_chr.font = fonts.first().cloned().map(Into::into);
     if sheet.default_chr.size.is_none() {
         sheet.default_chr.size = Some(10.0);
     }

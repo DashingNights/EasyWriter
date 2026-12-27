@@ -1,9 +1,10 @@
 //! Property writers, in ECMA-376 schema element order.
 
 use ew_doc::props::{
-    Align, Border, BorderStyle, Borders, CellProps, CharProps, EastAsianLayout, HeightRule,
-    Highlight, LineSpacing, ParaProps, RowProps, TabAlign, TabLeader, TableFloat, TableLook,
-    TableProps, TextColor, TextDirection, VAlign, VMerge, VertAlign,
+    Align, Border, BorderStyle, Borders, CellProps, CharProps, EastAsianLayout, FontName,
+    FontScript, HeightRule, Highlight, Ink, LineSpacing, ModOp, ParaProps, RowProps, TabAlign,
+    TabLeader, TableFloat, TableLook, TableProps, TextColor, TextDirection, ThemeColor, ThemeFont,
+    ThemeScope, VAlign, VMerge, VertAlign,
 };
 use ew_doc::styles::StyleSheet;
 
@@ -23,21 +24,74 @@ fn round(v: f32) -> i64 {
     v.round().clamp(-1e9, 1e9) as i64
 }
 
-/// `w:rPr` content (without the wrapper). Link and revision marks are not run properties.
-pub fn rpr_inner(w: &mut W, c: &CharProps) {
+/// `w:themeColor` for `t` with the `w:themeTint` and `w:themeShade` bytes that stand for its transforms; empty where the two
+/// bytes, which apply in that order, cannot say them.
+fn theme_color_attrs(t: ThemeColor) -> ChangeAttrs {
+    let byte = |share: i32| (f64::from(share) * 255.0 / 100_000.0).round() as i32;
+    let mods: Vec<(ModOp, i32)> = t.mods.iter().map(|m| (m.op, m.val)).collect();
+    let (tint, shade) = match mods[..] {
+        [] => (None, None),
+        [(ModOp::WordTint, tint)] => (Some(tint), None),
+        [(ModOp::WordShade, shade)] => (None, Some(shade)),
+        [(ModOp::WordTint, tint), (ModOp::WordShade, shade)] => (Some(tint), Some(shade)),
+        [(ModOp::LumMod, m @ 0..=100_000), (ModOp::LumOff, off)] if off == 100_000 - m => {
+            (Some(byte(m)), None)
+        }
+        [(ModOp::LumMod, m @ 0..=100_000)] => (None, Some(byte(m))),
+        _ => return Vec::new(),
+    };
+    let hex = |byte: i32| format!("{:02X}", byte.clamp(0, 255));
+    let name = crate::read::WORD_COLORS
+        .iter()
+        .find(|(_, slot)| *slot == t.slot)
+        .map(|(name, _)| ("w:themeColor", (*name).to_string()));
+    name.into_iter()
+        .chain(tint.map(|b| ("w:themeTint", hex(b))))
+        .chain(shade.map(|b| ("w:themeShade", hex(b))))
+        .collect()
+}
+
+/// `w:rPr` content (without the wrapper): a theme colour or font as Word names it, beside what it is under `scope`. Link and
+/// revision marks are not run properties.
+pub fn rpr_inner(w: &mut W, c: &CharProps, scope: ThemeScope) {
     if let Some(s) = &c.style {
         w.val("w:rStyle", s);
     }
     // Emit only explicit properties so absent values keep inheriting from the style chain.
     let mut fonts: Vec<(&str, &str)> = Vec::new();
-    if let Some(f) = &c.font {
-        fonts.extend([("w:ascii", f.as_str()), ("w:hAnsi", f.as_str())]);
-    }
-    if let Some(ea) = &c.font_ea {
-        fonts.push(("w:eastAsia", ea));
-    }
-    if let Some(cs) = &c.font_cs {
-        fonts.push(("w:cs", cs));
+    for (font, script, attrs, theme_attrs, [major, minor]) in [
+        (
+            &c.font,
+            FontScript::Latin,
+            &["w:ascii", "w:hAnsi"][..],
+            &["w:asciiTheme", "w:hAnsiTheme"][..],
+            ["majorHAnsi", "minorHAnsi"],
+        ),
+        (
+            &c.font_ea,
+            FontScript::EastAsian,
+            &["w:eastAsia"],
+            &["w:eastAsiaTheme"],
+            ["majorEastAsia", "minorEastAsia"],
+        ),
+        (
+            &c.font_cs,
+            FontScript::Complex,
+            &["w:cs"],
+            &["w:cstheme"],
+            ["majorBidi", "minorBidi"],
+        ),
+    ] {
+        let Some(font) = font else { continue };
+        if let Some(face) = font.face(scope, script) {
+            fonts.extend(attrs.iter().map(|a| (*a, face)));
+        }
+        let slot = match font {
+            FontName::Theme(ThemeFont::Major) => major,
+            FontName::Theme(ThemeFont::Minor) => minor,
+            FontName::Face(_) => continue,
+        };
+        fonts.extend(theme_attrs.iter().map(|a| (*a, slot)));
     }
     if !fonts.is_empty() {
         w.empty("w:rFonts", &fonts);
@@ -56,10 +110,17 @@ pub fn rpr_inner(w: &mut W, c: &CharProps) {
     toggle(w, "w:imprint", c.engrave);
     toggle(w, "w:noProof", c.no_proof);
     toggle(w, "w:vanish", c.hidden);
-    match c.color {
-        Some(TextColor::Auto) => w.val("w:color", "auto"),
-        Some(TextColor::Rgb(rgb)) => w.val("w:color", &rgb.hex()),
-        None => {}
+    if let Some(color) = c.color {
+        let drawn = match color.ink(scope) {
+            Ink::Auto => "auto".to_string(),
+            Ink::Rgb(rgb) => rgb.hex(),
+        };
+        let mut attrs: ChangeAttrs = vec![("w:val", drawn)];
+        match color {
+            TextColor::Theme(t) => attrs.extend(theme_color_attrs(t)),
+            TextColor::Auto | TextColor::Rgb(_) => {}
+        }
+        w.empty("w:color", &attr_refs(&attrs));
     }
     if let Some(s) = c.spacing {
         w.val("w:spacing", &twips(s.clamp(-1584.0, 1584.0)));
@@ -68,10 +129,7 @@ pub fn rpr_inner(w: &mut W, c: &CharProps) {
         w.val("w:w", &n(round(s.clamp(1.0, 600.0))));
     }
     if let Some(k) = c.kern {
-        w.val(
-            "w:kern",
-            &n(ew_geom::to_half_points(k.clamp(0.0, 1638.0))),
-        );
+        w.val("w:kern", &n(ew_geom::to_half_points(k.clamp(0.0, 1638.0))));
     }
     if let Some(p) = c.position {
         w.val(
@@ -162,7 +220,7 @@ pub fn rpr_inner(w: &mut W, c: &CharProps) {
     // EasyWriter: after w:eastAsianLayout (CT_RPr's sequence).
     toggle(w, "w:specVanish", c.spec_vanish);
     if let Some(fx) = &c.text_effects {
-        super::wordart::rpr_effects(w, fx);
+        super::wordart::rpr_effects(w, fx, scope);
     }
     if let Some(l) = c.ligatures {
         w.empty("w14:ligatures", &[("w14:val", &l.ooxml())]);
@@ -222,8 +280,15 @@ pub type ChangeAttrs = Vec<(&'static str, String)>;
 
 /// Open a tracked change element (`w:rPrChange`, `w:pPrChange`, `w:tblPrChange`…).
 pub fn open_change(w: &mut W, tag: &str, a: &ChangeAttrs) {
-    let refs: Vec<(&str, &str)> = a.iter().map(|(k, v)| (*k, v.as_str())).collect();
-    w.open(tag, &refs);
+    w.open(tag, &attr_refs(a));
+}
+
+fn attr_refs(a: &ChangeAttrs) -> Vec<(&str, &str)> {
+    a.iter().map(|(k, v)| (*k, v.as_str())).collect()
+}
+
+fn empty_change(w: &mut W, tag: &str, a: &ChangeAttrs) {
+    w.empty(tag, &attr_refs(a));
 }
 
 /// A tracked change element holding the properties before the change: `<tag attrs><inner>…</inner></tag>`.
@@ -235,10 +300,10 @@ fn change_el(w: &mut W, tag: &str, inner: &str, a: &ChangeAttrs, body: impl FnOn
     w.close(tag);
 }
 
-pub fn rpr(w: &mut W, c: &CharProps) {
+pub fn rpr(w: &mut W, c: &CharProps, scope: ThemeScope) {
     if has_rpr(c) {
         w.open("w:rPr", &[]);
-        rpr_inner(w, c);
+        rpr_inner(w, c, scope);
         w.close("w:rPr");
     }
 }
@@ -293,6 +358,12 @@ fn border_el(w: &mut W, name: &str, b: &Border) {
 /// `w:insideH` for tables/cells; `None` for page borders).
 pub fn borders(w: &mut W, tag: &str, b: &Borders, inner: Option<&str>, extra: &[(&str, &str)]) {
     w.open(tag, extra);
+    border_sides(w, b, inner);
+    w.close(tag);
+}
+
+/// The sides of a borders element, each only when it is set.
+fn border_sides(w: &mut W, b: &Borders, inner: Option<&str>) {
     if let Some(x) = &b.top {
         border_el(w, "w:top", x);
     }
@@ -315,7 +386,22 @@ pub fn borders(w: &mut W, tag: &str, b: &Borders, inner: Option<&str>, extra: &[
             border_el(w, "w:insideV", x);
         }
     }
-    w.close(tag);
+}
+
+/// A cell's `w:tcBorders`: its sides, then its diagonals, which CT_TcBorders orders after `w:insideV`.
+fn cell_borders(w: &mut W, c: &CellProps) {
+    if c.borders.is_none() && c.diagonal_down.is_none() && c.diagonal_up.is_none() {
+        return;
+    }
+    w.open("w:tcBorders", &[]);
+    border_sides(w, &c.borders.unwrap_or_default(), Some("w:insideH"));
+    if let Some(x) = &c.diagonal_down {
+        border_el(w, "w:tl2br", x);
+    }
+    if let Some(x) = &c.diagonal_up {
+        border_el(w, "w:tr2bl", x);
+    }
+    w.close("w:tcBorders");
 }
 
 /// `w:pPr` content except the paragraph mark `w:rPr` and `w:sectPr`, which the caller appends.
@@ -423,6 +509,10 @@ fn write_frame(w: &mut W, p: &ParaProps, framed: bool) {
         match &f.y_align {
             Some(y) => a.push(("w:yAlign", y)),
             None => a.push(("w:y", &fy)),
+        }
+        // Word writes it after the frame's other attributes.
+        if f.anchor_lock {
+            a.push(("w:anchorLock", "1"));
         }
         w.empty("w:framePr", &a);
     }
@@ -700,19 +790,39 @@ fn tblpr_inner(w: &mut W, t: &TableProps, styles: &StyleSheet) {
     }
 }
 
-/// `w:trPr` (when the row has any), with a tracked change last as for [`tblpr`]. `table_margins` are the table's own cell
-/// margins, which a side the row's exceptions leave out reads as.
-pub fn trpr(w: &mut W, r: &RowProps, change: Option<&ChangeAttrs>, table_margins: [f32; 4]) {
+/// `w:trPr` (when the row has any), with its tracked insertion and deletion (`ins`, `del`) and then its tracked change last
+/// (ECMA-376 Part 1 §17.13.5). `table_margins` are the table's own cell margins, which a side the row's exceptions leave out
+/// reads as.
+pub fn trpr(
+    w: &mut W,
+    r: &RowProps,
+    change: Option<&ChangeAttrs>,
+    ins: Option<&ChangeAttrs>,
+    del: Option<&ChangeAttrs>,
+    table_margins: [f32; 4],
+) {
     if let Some(x) = &r.exceptions {
         tblprex(w, x, &table_margins);
     }
     let change = change.zip(r.fmt_change.as_ref());
     let gaps = r.grid_before > 0 || r.grid_after > 0 || r.w_before.is_some() || r.w_after.is_some();
-    if r.height.is_none() && !r.header && !r.cant_split && !gaps && change.is_none() {
+    if r.height.is_none()
+        && !r.header
+        && !r.cant_split
+        && !gaps
+        && change.is_none()
+        && ins.is_none()
+        && del.is_none()
+    {
         return;
     }
     w.open("w:trPr", &[]);
     trpr_inner(w, r);
+    for (tag, a) in [("w:ins", ins), ("w:del", del)] {
+        if let Some(a) = a {
+            empty_change(w, tag, a);
+        }
+    }
     if let Some((a, ch)) = change {
         change_el(w, "w:trPrChange", "w:trPr", a, |w| trpr_inner(w, &ch.old));
     }
@@ -800,12 +910,31 @@ fn trpr_inner(w: &mut W, r: &RowProps) {
     }
 }
 
-/// `w:tcPr`, with a tracked change last as for [`tblpr`].
-pub fn tcpr(w: &mut W, c: &CellProps, change: Option<&ChangeAttrs>) {
+/// `w:tcPr`, with the cell's own revision (its deletion, else its insertion, else its merge change) and then its tracked
+/// change last, each with the attributes `attrs` gives its revision. A cell holds one of `w:cellIns`, `w:cellDel` and
+/// `w:cellMerge` (ECMA-376 Part 1 §17.13.5, EG_CellMarkupElements).
+pub fn tcpr(w: &mut W, c: &CellProps, mut attrs: impl FnMut(u32) -> ChangeAttrs) {
     w.open("w:tcPr", &[]);
     tcpr_inner(w, c);
-    if let (Some(a), Some(ch)) = (change, &c.fmt_change) {
-        change_el(w, "w:tcPrChange", "w:tcPr", a, |w| tcpr_inner(w, &ch.old));
+    let change = c.fmt_change.as_ref().map(|ch| (attrs(ch.rev), ch));
+    match (c.del, c.ins, c.merge) {
+        (Some(k), ..) => empty_change(w, "w:cellDel", &attrs(k)),
+        (None, Some(k), _) => empty_change(w, "w:cellIns", &attrs(k)),
+        (None, None, Some(m)) => {
+            let mut a = attrs(m.rev);
+            for (name, v) in [("w:vMerge", m.v_merge), ("w:vMergeOrig", m.v_merge_orig)] {
+                match v {
+                    Some(VMerge::Restart) => a.push((name, "rest".into())),
+                    Some(VMerge::Continue) => a.push((name, "cont".into())),
+                    Some(VMerge::None) | None => {}
+                }
+            }
+            empty_change(w, "w:cellMerge", &a);
+        }
+        (None, None, None) => {}
+    }
+    if let Some((a, ch)) = change {
+        change_el(w, "w:tcPrChange", "w:tcPr", &a, |w| tcpr_inner(w, &ch.old));
     }
     w.close("w:tcPr");
 }
@@ -830,9 +959,7 @@ fn tcpr_inner(w: &mut W, c: &CellProps) {
         VMerge::Continue => w.empty("w:vMerge", &[]),
         VMerge::None => {}
     }
-    if let Some(b) = &c.borders {
-        borders(w, "w:tcBorders", b, Some("w:insideH"), &[]);
-    }
+    cell_borders(w, c);
     if let Some(s) = c.shading {
         w.empty(
             "w:shd",
@@ -920,11 +1047,9 @@ mod typography_tests {
             contextual_alternates: Some(false),
             ..CharProps::default()
         };
-        d.format_range(
-            &ew_doc::Pos::body(0, 0),
-            &ew_doc::Pos::body(0, 10),
-            &|c| c.overlay(&props),
-        )
+        d.format_range(&ew_doc::Pos::body(0, 0), &ew_doc::Pos::body(0, 10), &|c| {
+            c.overlay(&props)
+        })
         .unwrap();
         let bytes = crate::write(&d).unwrap();
         let back = crate::read(&bytes).unwrap();

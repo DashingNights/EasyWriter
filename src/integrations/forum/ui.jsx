@@ -47,7 +47,7 @@ function StatusBarItem() {
   );
 }
 
-/** A project row's forum actions, after Plan board: open its thread, and link, change or unlink it (project keys only). */
+/** A project row's forum actions: open its thread, and link, change or unlink it (project keys only). */
 function ProjectRowActions({ t }) {
   const topic = actions.projectTopic(t.url);
   return (

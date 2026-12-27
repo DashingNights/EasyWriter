@@ -5,10 +5,10 @@ import { DEFAULT_TAGS } from '../src/app/drafts-meta.js';
 import * as M from '../src/plan/plan-model.mjs';
 
 const {
-  addCheck, addColumn, addDep, addLabel, addTicket, addTicketLabel, addUnit, addUrl, cards, columnsOf, describe, estimateDays,
-  filterTickets, importTasks, linkDraft, moveCheck, moveTicket, newPlan, parsePlan, removeCheck, removeColumn, removeLabel,
+  addCheck, addColumn, addDep, addLabel, addTicket, addTicketLabel, addUnit, addUrl, cards, columnsOf, copyOfPlan, describe, estimateDays,
+  filterTickets, importTasks, linkDraft, moveCheck, moveTicket, newPlan, parsePlan, relinkFile, removeCheck, removeColumn, removeLabel,
   removeTickets, removeUnit, removeUrl, statusOf, summary, syncCompleted, unlinkDraft, unmapTag, updateCheck, updateColumn,
-  updateDep, updateTicket, updateUnit, wipState,
+  updateDep, updatePlan, updateTicket, updateUnit, wipState,
 } = M;
 
 const fixture = JSON.parse(readFileSync(new URL('./fixtures/plan-sample.json', import.meta.url), 'utf8'));
@@ -308,4 +308,53 @@ test('no reducer mutates its input', () => {
     assert.deepEqual(r.plan, parsePlan(r.plan), `${call}: not a parsePlan fixed point`);
   }
   assert.deepEqual(ctx, before);
+});
+
+test('the files of the project are cards: other plans always, the plan itself only with showSelf', () => {
+  const base = parsePlan({ ...fixture, tickets: [], order: [] });
+  assert.equal(base.showSelf, false);
+  const drafts = [{ id: D1, title: 'Draft' }, { id: base.id, title: 'This plan', format: 'plan' }, { id: D2, title: 'Other plan', format: 'plan' }];
+  const ctx = { plan: base, tags: DEFAULT_TAGS, drafts, draftTags: { [D2]: 'progress', [base.id]: 'done' }, today: '2026-10-06' };
+  const titles = (plan) => cards({ ...ctx, plan }).map((c) => c.title);
+  assert.deepEqual(titles(base), ['Draft', 'Other plan']);
+  const shown = updatePlan(ctx, { showSelf: true }).plan;
+  assert.deepEqual(titles(shown), ['Draft', 'This plan', 'Other plan']);
+  assert.equal(parsePlan(JSON.stringify(shown)).showSelf, true);
+  // A move of the other plan's card changes that plan's tag, which every plan of the project reads.
+  const to = base.columns.find((c) => c.tagId === 'done').id;
+  assert.equal(moveTicket(ctx, [D2], to).draftTags[D2], 'done');
+});
+
+test('a plan in no project reads back as null; moving a plan takes a project key or null', () => {
+  assert.equal(parsePlan({ ...fixture, threadUrl: null }).threadUrl, null);
+  assert.equal(parsePlan({ ...fixture, threadUrl: '' }).threadUrl, null);
+  const plan = parsePlan(fixture);
+  assert.equal(updatePlan({ plan }, { threadUrl: 'project:x' }).plan.threadUrl, 'project:x');
+  assert.equal(updatePlan({ plan }, { threadUrl: null }).plan.threadUrl, null);
+});
+
+test('a copy of a plan has new ids for itself and its tickets, with parents, dependencies and order carried over', () => {
+  const plan = parsePlan(fixture);
+  const copy = copyOfPlan(plan, { title: 'Copy' });
+  assert.deepEqual(copy, parsePlan(copy), 'a valid plan as it is');
+  assert.notEqual(copy.id, plan.id);
+  assert.ok(!copy.tickets.some((t) => plan.tickets.some((x) => x.id === t.id)));
+  const shape = (p) => { // the plan with ticket ids as numbers
+    const num = new Map(p.tickets.map((t) => [t.id, t.num]));
+    return { columns: p.columns, order: p.order.map((id) => num.get(id)),
+      tickets: p.tickets.map((t) => ({ ...t, id: t.num, parent: num.get(t.parent) ?? null, deps: t.deps.map((d) => ({ ...d, on: num.get(d.on) })) })) };
+  };
+  assert.deepEqual(shape(copy), shape(plan));
+  assert.equal(copy.title, 'Copy');
+  const own = { ...plan, tickets: plan.tickets.map((t, i) => ({ ...t, draftId: [plan.id, D1][i] ?? null })) };
+  const copied = copyOfPlan(own);
+  assert.deepEqual(copied.tickets.slice(0, 2).map((t) => t.draftId), [copied.id, D1], 'a link to the plan itself is one to the copy');
+});
+
+test('relinkFile points the links to one file at another, and is the same plan without any', () => {
+  const plan = parsePlan(fixture);
+  const linked = { ...plan, tickets: plan.tickets.map((t, i) => ({ ...t, draftId: [D1, D2][i] ?? null })) };
+  const next = relinkFile(linked, D1, 'x');
+  assert.deepEqual(next.tickets.slice(0, 2).map((t) => t.draftId), ['x', D2]);
+  assert.equal(relinkFile(linked, 'none', 'x'), linked);
 });

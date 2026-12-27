@@ -265,9 +265,7 @@ fn a_pict_of_a_rect_a_text_box_and_a_group_all_come_through() {
     };
     assert_eq!(
         top_paint(&shape.fills).cloned(),
-        Some(ew_doc::fill::Fill::solid(ew_doc::Rgb(
-            0x00, 0xff, 0x00
-        ))),
+        Some(ew_doc::fill::Fill::solid(ew_doc::Rgb(0x00, 0xff, 0x00))),
         "with its colour"
     );
     // And it is still there after a save, which is what the round trip lost.
@@ -397,9 +395,7 @@ fn a_group_member_finds_its_shapetype_beside_the_group() {
     );
     assert_eq!(
         top_paint(&shape.fills).cloned(),
-        Some(ew_doc::fill::Fill::solid(ew_doc::Rgb(
-            0x00, 0x00, 0xff
-        ))),
+        Some(ew_doc::fill::Fill::solid(ew_doc::Rgb(0x00, 0x00, 0xff))),
         "and the fill from its fillcolor"
     );
 }
@@ -418,9 +414,7 @@ fn a_top_level_shape_still_finds_its_shapetype() {
         (shape.geometry.kind(), top_paint(&shape.fills).cloned()),
         (
             ShapeKind::Diamond,
-            Some(ew_doc::fill::Fill::solid(ew_doc::Rgb(
-                0x00, 0xff, 0x00
-            )))
+            Some(ew_doc::fill::Fill::solid(ew_doc::Rgb(0x00, 0xff, 0x00)))
         )
     );
 }
@@ -429,9 +423,9 @@ fn a_top_level_shape_still_finds_its_shapetype() {
 fn a_preset_takes_its_gradient_from_the_shapetype() {
     // #1500: the shape states nothing but its shapetype; the shapetype's `v:fill` (a gradient to
     // `color2`, its opacity in 65536ths) is the shape's fill, and it survives saving.
-    use std::sync::Arc;
     use ew_doc::fill::{Fill, Gradient, GradientFlip, GradientKind};
     use ew_doc::wordart::GradStop;
+    use std::sync::Arc;
     let d = read_body(&pict(concat!(
         r##"<v:shapetype id="_x0000_t4" o:spt="4" fillcolor="#ff0000"><v:fill type="gradient" color2="#0000ff" opacity="32768f"/></v:shapetype>"##,
         r##"<v:shape style="width:40pt;height:40pt" type="#_x0000_t4"/>"##,
@@ -443,8 +437,8 @@ fn a_preset_takes_its_gradient_from_the_shapetype() {
     };
     let want = Fill::Gradient(Arc::new(Gradient {
         stops: vec![
-            stop(0.0, ew_doc::Rgb(0xff, 0, 0), 50.0),
-            stop(100.0, ew_doc::Rgb(0, 0, 0xff), 0.0),
+            stop(0.0, (ew_doc::Rgb(0xff, 0, 0)).into(), 50.0),
+            stop(100.0, (ew_doc::Rgb(0, 0, 0xff)).into(), 0.0),
         ],
         kind: GradientKind::Linear {
             angle: 90.0,
@@ -483,14 +477,14 @@ fn a_vml_shadow_reads_as_the_engines_offset_shadow() {
 
     let s = shadow(r##"<v:shadow on="t" color="#ff0000" opacity=".5" offset="3pt,4pt"/>"##)
         .expect("a shadow");
-    assert_eq!(s.color, ew_doc::Rgb(255, 0, 0));
+    assert_eq!(s.color, (ew_doc::Rgb(255, 0, 0)).into());
     assert_eq!(s.transparency, 50.0);
     assert_eq!(s.blur, 0.0);
     assert!(close(s.distance, 5.0), "{s:?}");
     assert!(close(s.angle, 53.13), "{s:?}");
 
     let s = shadow(r#"<v:shadow on="t"/>"#).expect("the default shadow");
-    assert_eq!(s.color, ew_doc::Rgb(128, 128, 128));
+    assert_eq!(s.color, (ew_doc::Rgb(128, 128, 128)).into());
     assert_eq!(s.transparency, 0.0);
     assert!(close(s.distance, 2.83), "{s:?}");
     assert_eq!(s.angle, 45.0);

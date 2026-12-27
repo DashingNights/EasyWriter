@@ -85,6 +85,16 @@ pub fn int(s: &str) -> Option<i64> {
         .then(|| v.round().clamp(i64::MIN as f64, i64::MAX as f64) as i64)
 }
 
+/// A DrawingML share in thousandths of a percent: "75000" or, as a strict file writes it, "75%".
+pub fn percent(s: &str) -> Option<i64> {
+    let Some(number) = s.trim().strip_suffix('%') else {
+        return int(s);
+    };
+    let share: f64 = number.parse().ok()?;
+    let thousandths = (share * 1000.0).round();
+    thousandths.is_finite().then_some(thousandths as i64)
+}
+
 pub fn u32_of(s: &str) -> Option<u32> {
     int(s).map(|v| v.clamp(0, u32::MAX as i64) as u32)
 }
@@ -157,5 +167,17 @@ mod tests {
         assert_eq!(measure("1e+2pt", 20.0), Some(100.0));
         assert_eq!(int("12.6"), Some(13));
         assert_eq!(u32_of("-5"), Some(0));
+    }
+
+    #[test]
+    fn shares() {
+        for text in ["75%", " 75% ", "75000"] {
+            assert_eq!(percent(text), Some(75_000), "{text:?}");
+        }
+        assert_eq!(percent("37.5%"), Some(37_500));
+        assert_eq!(percent("-27%"), Some(-27_000));
+        for text in ["", "%", "NaN%", "1e400%", "x"] {
+            assert_eq!(percent(text), None, "{text:?}");
+        }
     }
 }

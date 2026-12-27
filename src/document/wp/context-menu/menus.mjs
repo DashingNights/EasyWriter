@@ -190,7 +190,7 @@ export function filterEntries(entries, has, menus = {}) {
  * `has(cmd)` filters the entries (filterEntries); without it every entry comes back. */
 export function menuFor(hit, { has, menus } = {}) {
   const id = contextOf(hit);
-  const entries = [...(hit.spelling && id !== 'header' ? spellingEntries(hit.spelling) : []), ...MENUS[id](hit)];
+  const entries = [...(hit.spelling && id !== 'header' ? hit.spelling.entries ?? spellingEntries(hit.spelling) : []), ...MENUS[id](hit)];
   return { id: hit.spelling && id !== 'header' ? 'spelling' : id, entries: has ? filterEntries(entries, has, menus) : tidy(entries) };
 }
 

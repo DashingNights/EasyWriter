@@ -37,7 +37,7 @@ const frame = (fn) => (globalThis.requestAnimationFrame ?? setTimeout)(() => set
  * - `client`: the session's client (src/engine/client.js SessionClient): its calls, and its 'selection' events.
  * - `locate(clientX, clientY)` → {page, x, y} in points, or null off the pages; `toClient(page, x, y)` → {x, y} in client pixels
  *   (both from the viewport).
- * - `reveal(caret)`: scrolls the caret ({page, x, y, h}) into view after keys and typing (the viewport).
+ * - `reveal(caret)`: scrolls the caret ({page, x, y, h}) into view after keys, typing and going to a place (the viewport).
  * - `scrollBy(dx, dy)`: scrolls the view by client pixels, for a drag past its edge (the viewport); none, no auto-scroll.
  * - `keymap(keydown event)` → the engine action ({call, args} or {run}) or null (keys.mjs createKeymap, from the
  *   host).
@@ -209,6 +209,8 @@ export function attachInput(el, { client, locate, toClient, reveal = () => {}, s
     timings,
     focus,
     place,
+    /** Scrolls the caret into view. Read from the engine: the caret may stand there already, with the view elsewhere. */
+    follow: () => run(async () => reveal((await client.call('selectionEvent'))?.caret)),
     copy: () => run(clip.copy),
     cut: () => (run(clip.cut), changed(true)),
     paste: (data, textOnly) => (run(() => clip.paste(data, textOnly)), changed(true)),

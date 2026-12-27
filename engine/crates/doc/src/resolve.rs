@@ -4,8 +4,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::props::{
-    Align, Border, Borders, CharProps, Highlight, LineSpacing, NumRef, ParaProps, Rgb, TabAlign,
-    TabStop, TextColor, Underline, VertAlign,
+    Align, Border, Borders, CharProps, FontScript, Highlight, Ink, LineSpacing, NumRef, ParaProps,
+    Rgb, TabAlign, TabStop, ThemeScope, Underline, VertAlign,
 };
 use crate::styles::{StyleKind, StyleSheet};
 
@@ -27,7 +27,7 @@ pub struct ResolvedChar {
     pub underline_color: Option<Rgb>,
     pub strike: bool,
     pub double_strike: bool,
-    pub color: TextColor,
+    pub color: Ink,
     pub highlight: Option<Rgb>,
     pub shading: Option<Rgb>,
     /// Visible character border only (`nil`/`none` resolve to `None`).
@@ -99,11 +99,16 @@ pub struct ResolvedChar {
 }
 
 impl ResolvedChar {
-    fn from(c: &CharProps) -> ResolvedChar {
+    fn from(c: &CharProps, scope: ThemeScope) -> ResolvedChar {
+        let face = |f: &Option<crate::props::FontName>, script| {
+            f.as_ref()
+                .and_then(|f| f.face(scope, script))
+                .map(str::to_string)
+        };
         ResolvedChar {
             // A symbol character is shown in its own font (`w:sym`), whatever the run's font.
             font: c
-                .shown_font()
+                .shown_font(scope)
                 .map(str::to_string)
                 .unwrap_or_else(|| crate::styles::BODY_FONT.to_string()),
             size: c
@@ -116,7 +121,7 @@ impl ResolvedChar {
             underline_color: c.underline_color,
             strike: c.strike.unwrap_or(false),
             double_strike: c.double_strike.unwrap_or(false),
-            color: c.color.unwrap_or_default(),
+            color: c.color.unwrap_or_default().ink(scope),
             highlight: c.highlight.and_then(Highlight::rgb),
             shading: c.shading,
             border: c.border.filter(Border::is_visible),
@@ -159,7 +164,10 @@ impl ResolvedChar {
                 .as_deref()
                 .map(crate::wordart::TextEffects::sanitized)
                 .filter(|t| !t.is_empty())
-                .map(Box::new),
+                .map(|mut t| {
+                    t.fix(scope);
+                    Box::new(t)
+                }),
             link: c.link.clone(),
             ins: c.ins,
             del: c.del,
@@ -169,12 +177,10 @@ impl ResolvedChar {
             lang_ea: c.lang_ea.clone(),
             rtl: c.rtl.unwrap_or(false),
             cs: c.cs.unwrap_or(false),
-            font_cs: c
-                .font_cs
-                .clone()
-                .or_else(|| c.font.clone())
+            font_cs: face(&c.font_cs, FontScript::Complex)
+                .or_else(|| face(&c.font, FontScript::Latin))
                 .unwrap_or_else(|| crate::styles::BODY_FONT.to_string()),
-            font_ea: c.font_ea.clone(),
+            font_ea: face(&c.font_ea, FontScript::EastAsian),
             size_cs: c
                 .size_cs
                 .or(c.size)
@@ -481,14 +487,24 @@ impl StyleSheet {
         // Indents in characters: measured in the style's font size here; layout measures them in
         // the paragraph mark's (`set_char_unit`), which direct formatting may change.
         if rp.indent_chars.iter().any(|c| *c != 0.0) {
-            rp.set_char_unit(self.resolve_char(Some(&style), &CharProps::default()).size);
+            let size = self
+                .char_props_in(Some(&style), None, &CharProps::default())
+                .size
+                .unwrap_or(crate::props::DEFAULT_FONT_SIZE)
+                .clamp(1.0, 1638.0);
+            rp.set_char_unit(size);
         }
         rp
     }
 
-    /// Resolve character formatting for a run in a paragraph of style `para_style`.
-    pub fn resolve_char(&self, para_style: Option<&str>, c: &CharProps) -> ResolvedChar {
-        self.resolve_char_in(para_style, None, c)
+    /// Resolve character formatting for a run in a paragraph of style `para_style`, under the theme `scope`.
+    pub fn resolve_char(
+        &self,
+        scope: ThemeScope,
+        para_style: Option<&str>,
+        c: &CharProps,
+    ) -> ResolvedChar {
+        self.resolve_char_in(scope, para_style, None, c)
     }
 
     /// Resolve character formatting for a run in a paragraph of style `para_style`; `table` is the
@@ -497,11 +513,12 @@ impl StyleSheet {
     /// character style chain, direct formatting (ECMA-376 §17.7.2).
     pub fn resolve_char_in(
         &self,
+        scope: ThemeScope,
         para_style: Option<&str>,
         table: Option<&CharProps>,
         c: &CharProps,
     ) -> ResolvedChar {
-        ResolvedChar::from(&self.char_props_in(para_style, table, c))
+        ResolvedChar::from(&self.char_props_in(para_style, table, c), scope)
     }
 
     /// [`Self::resolve_char_in`]'s formatting before it becomes values: each property set where some style or `c` sets it.
@@ -573,6 +590,7 @@ impl StyleSheet {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::props::TextColor;
 
     /// #2036: only a character itself (direct formatting) has a symbol font of its own; a
     /// style never gives one to its text.
@@ -583,14 +601,18 @@ mod tests {
             n.chr.sym_font = Some("Wingdings".into());
         }
         assert_ne!(
-            s.resolve_char(None, &CharProps::default()).font,
+            s.resolve_char(ThemeScope::OFFICE, None, &CharProps::default())
+                .font,
             "Wingdings"
         );
         let direct = CharProps {
             sym_font: Some("Wingdings".into()),
             ..Default::default()
         };
-        assert_eq!(s.resolve_char(None, &direct).font, "Wingdings");
+        assert_eq!(
+            s.resolve_char(ThemeScope::OFFICE, None, &direct).font,
+            "Wingdings"
+        );
     }
 
     #[test]
@@ -603,10 +625,11 @@ mod tests {
         assert!(p.keep_next);
         assert_eq!(p.outline_level, Some(0));
         assert_eq!(p.space_after, 4.0);
-        let c = s.resolve_char(Some("Heading1"), &CharProps::default());
+        let c = s.resolve_char(ThemeScope::OFFICE, Some("Heading1"), &CharProps::default());
         assert_eq!(c.size, 20.0);
         assert_eq!(c.font, crate::styles::HEADING_FONT);
         let c2 = s.resolve_char(
+            ThemeScope::OFFICE,
             Some("Heading1"),
             &CharProps {
                 size: Some(30.0),
@@ -620,6 +643,7 @@ mod tests {
     fn char_style_then_direct() {
         let s = StyleSheet::builtin();
         let c = s.resolve_char(
+            ThemeScope::OFFICE,
             None,
             &CharProps {
                 style: Some("Strong".into()),
@@ -629,7 +653,11 @@ mod tests {
         );
         assert!(c.bold && c.italic);
         assert_eq!(c.size, 12.0);
-        let unknown = s.resolve_char(Some("NoSuchStyle"), &CharProps::default());
+        let unknown = s.resolve_char(
+            ThemeScope::OFFICE,
+            Some("NoSuchStyle"),
+            &CharProps::default(),
+        );
         assert_eq!(unknown.size, 12.0);
     }
 
@@ -644,6 +672,7 @@ mod tests {
         assert_eq!(p.indent_left, MAX_INDENT);
         assert_eq!(p.line_spacing, LineSpacing::Multiple(1.0));
         let c = s.resolve_char(
+            ThemeScope::OFFICE,
             None,
             &CharProps {
                 size: Some(-4.0),
@@ -695,9 +724,14 @@ mod tests {
             (p.space_after, p.line_spacing),
             (0.0, LineSpacing::Multiple(1.0))
         );
-        let c = s.resolve_char_in(None, Some(&table_c), &CharProps::default());
+        let c = s.resolve_char_in(
+            ThemeScope::OFFICE,
+            None,
+            Some(&table_c),
+            &CharProps::default(),
+        );
         assert!(c.bold);
-        assert_eq!((c.color, c.size), (red, 9.0));
+        assert_eq!((c.color, c.size), (red.ink(ThemeScope::OFFICE), 9.0));
         // A paragraph style beats it, for what the style sets only.
         let spaced = ParaProps {
             style: Some("Spaced".into()),
@@ -708,11 +742,17 @@ mod tests {
             (p.space_after, p.line_spacing),
             (12.0, LineSpacing::Multiple(1.0))
         );
-        let c = s.resolve_char_in(Some("Spaced"), Some(&table_c), &CharProps::default());
+        let c = s.resolve_char_in(
+            ThemeScope::OFFICE,
+            Some("Spaced"),
+            Some(&table_c),
+            &CharProps::default(),
+        );
         assert!(c.bold);
-        assert_eq!((c.color, c.size), (TextColor::Rgb(Rgb(0, 0, 0xff)), 9.0));
+        assert_eq!((c.color, c.size), (Ink::Rgb(Rgb(0, 0, 0xff)), 9.0));
         // A character style and direct formatting beat both.
         let c = s.resolve_char_in(
+            ThemeScope::OFFICE,
             Some("Spaced"),
             Some(&table_c),
             &CharProps {
@@ -741,8 +781,13 @@ mod tests {
             10.0
         );
         assert_eq!(
-            s.resolve_char_in(None, Some(&table_c), &CharProps::default())
-                .size,
+            s.resolve_char_in(
+                ThemeScope::OFFICE,
+                None,
+                Some(&table_c),
+                &CharProps::default()
+            )
+            .size,
             11.0
         );
     }

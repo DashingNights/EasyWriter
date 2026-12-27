@@ -186,6 +186,8 @@ pub(crate) fn env_hash(doc: &Document, opts: &LayoutOptions) -> u64 {
     opts.proof.hash(&mut h);
     ew_proof::dictionary_generation().hash(&mut h);
     hyphenation_key(doc).hash(&mut h);
+    paragraph_settings_key(doc).hash(&mut h);
+    doc.settings.theme_scope().hash(&mut h);
     outline.hash(&mut h);
     opts.filename.hash(&mut h);
     opts.filepath.hash(&mut h);
@@ -201,6 +203,20 @@ fn hyphenation_key(doc: &Document) -> (bool, u32, bool, u32) {
         s.hyphenation_zone.to_bits(),
         s.hyphenate_caps,
         s.consecutive_hyphen_limit,
+    )
+}
+
+/// The settings a paragraph's layout reads beyond `format_json` and the hyphenation: the compatibility mode and switches and the
+/// hidden proofing marks.
+fn paragraph_settings_key(doc: &Document) -> (u32, bool, bool, bool, bool, bool) {
+    let s = &doc.settings;
+    (
+        s.compat_mode,
+        s.do_not_expand_shift_return,
+        s.sum_paragraph_spacing,
+        s.allow_space_of_same_style_in_table,
+        s.hide_spelling_errors,
+        s.hide_grammatical_errors,
     )
 }
 

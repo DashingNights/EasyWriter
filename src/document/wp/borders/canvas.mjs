@@ -7,6 +7,8 @@ import { hexOf } from '../styles/engine.mjs';
 import { isLine } from './model.mjs';
 
 const FOUR = ['top', 'left', 'bottom', 'right'];
+/** A cell's diagonals → table.diagonal's `which`. */
+export const DIAGONAL = { tl2br: 'down', tr2bl: 'up' };
 
 /** An engine Border ({style: 'single' | {art}, width, color [r, g, b], space}) → the dialog's edge ({style, width, color, space}). */
 export function edgeOfEngine(b) {
@@ -22,9 +24,9 @@ const shadingOf = (hex) => (hex ? { val: 'clear', color: 'auto', fill: hex } : n
 
 /** What the dialog reads on a canvas draft: {t (a target in select.js's form, for Apply to and the edges offered), read: {text,
  * paragraph, cell, table} ({borders, shading} each), page (sectPr's pgBorders form)} from the engine's states `fs` (format.state),
- * `ps` (para.state), `context` (document.context), `pages` (design.pageBorders), `kind` ('run' | 'paras' | 'cells') and `paras`
- * (how many paragraphs the selection touches). */
-export function canvasRead({ fs, ps, context, pages, kind, paras = 1 }) {
+ * `ps` (para.state), `context` (document.context), `pages` (design.pageBorders), `diagonals` (table.diagonal), `kind` ('run' | 'paras' |
+ * 'cells') and `paras` (how many paragraphs the selection touches). */
+export function canvasRead({ fs, ps, context, pages, diagonals, kind, paras = 1 }) {
   const runEdge = edgeOfEngine(fs?.borderDetail);
   const pb = ps?.borders ?? {};
   const cell = context?.table ? { rect: { left: 0, top: 0, right: 2, bottom: 2 } } : null;
@@ -33,8 +35,9 @@ export function canvasRead({ fs, ps, context, pages, kind, paras = 1 }) {
     text: { borders: runEdge ? Object.fromEntries(FOUR.map((e) => [e, runEdge])) : {}, shading: shadingOf(hexOf(fs?.shading)) },
     paragraph: { borders: Object.fromEntries(['top', 'left', 'bottom', 'right', 'between'].map((k) => [k, edgeOfEngine(pb[k])]).filter(([, e]) => e)),
       shading: shadingOf(hexOf(ps?.shading)) },
-    // ponytail: a table's and a cell's own edges are not read (no table.get yet, stage2.md G31): the tabs start empty there.
-    cell: { borders: {}, shading: null },
+    // ponytail: a table's and a cell's own edges are not read (no table.get yet, stage2.md G31): the tabs start empty there, but for
+    // a cell's diagonals.
+    cell: { borders: Object.fromEntries(Object.entries(DIAGONAL).map(([k, which]) => [k, edgeOfEngine(diagonals?.[which])]).filter(([, e]) => e)), shading: null },
     table: { borders: {}, shading: null },
   };
   const sides = pages?.sides ?? null;
@@ -53,12 +56,12 @@ function tableSteps(b) {
   const on = (k) => isLine(b[k]);
   const first = [...TABLE_SIDES, 'insideH', 'insideV'].map((k) => b[k]).find(isLine);
   const pen = first ? { width: first.width ?? 0.5, ...(hex6(first.color) && { color: hex6(first.color) }) } : {};
-  const inside = on('insideH') || on('insideV');
-  if (TABLE_SIDES.every(on) && inside) return [['table.borders', { kind: 'all', ...pen }]];
+  const inside = ['insideH', 'insideV'].filter(on);
+  if (TABLE_SIDES.every(on) && inside.length === 2) return [['table.borders', { kind: 'all', ...pen }]];
   const steps = [['table.borders', { kind: 'none' }]];
   if (TABLE_SIDES.every(on)) steps.push(['table.borders', { kind: 'outside', ...pen }]);
   else for (const k of TABLE_SIDES.filter(on)) steps.push(['table.borders', { kind: k, ...pen }]);
-  if (inside) steps.push(['table.borders', { kind: 'inside', ...pen }]);
+  for (const k of inside) steps.push(['table.borders', { kind: k, ...pen }]);
   return steps;
 }
 
@@ -74,6 +77,9 @@ export function canvasSteps(v, sh) {
     } else if (a === 'paragraph') {
       steps.push(['para.borders', { sides: Object.fromEntries(['top', 'left', 'bottom', 'right', 'between'].filter((k) => isLine(b[k])).map((k) => [k, sideOf(b[k])])) }]);
     } else steps.push(...tableSteps(b));
+  }
+  if (v.touched.d && v.b.apply === 'cell') {
+    for (const [k, which] of Object.entries(DIAGONAL)) steps.push(['table.diagonal', { which, border: isLine(v.b.borders[k]) ? sideOf(v.b.borders[k]) : null }]);
   }
   if (v.touched.s) {
     const fill = hex6(sh?.fill);

@@ -4,13 +4,13 @@
 //! in a few milliseconds). Each block is read by serde from the same bytes as the one-piece read (io.rs) reads it. This lives
 //! in the crate that holds that read, so the .wasm holds one copy of the model's reader (a generic compiles into every crate
 //! that calls it: in ew-doc this was a second copy, 1.4 MB).
-//! ponytail: a block is read as Block's derive reads it, the whole block buffered first. Read tag first (straight into its
+//! A block is read as Block's derive reads it, the whole block buffered first. Read tag first (straight into its
 //! Paragraph or Table) the fixture's form read 14% faster natively, but that reader added 74 KB to the .wasm, over its budget.
 
 use std::sync::Arc;
 
-use serde::de::IgnoredAny;
 use ew_doc::{Block, Blocks, Document};
+use serde::de::IgnoredAny;
 
 /// How many bytes of blocks are read between looks at the clock (`more` in [`FormSteps::step`]): about a tenth of a
 /// millisecond of reading, so a step overruns its time by about that, or by one large block (a table is one).
@@ -198,8 +198,8 @@ fn next_block(bytes: &[u8], at: usize) -> Option<(Arc<Block>, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde::Serialize;
     use ew_doc::{Cell, CharProps, Paragraph, Row, Table};
+    use serde::Serialize;
 
     /// Every sample model, at every version: (file name, bytes).
     fn samples() -> Vec<(String, Vec<u8>)> {

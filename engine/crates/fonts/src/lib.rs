@@ -21,6 +21,7 @@ mod fontdb;
 // The native fallback over the installed fonts (docs/plans/engine/font-resolution.md); the web falls back within its font scope.
 #[cfg(not(target_arch = "wasm32"))]
 mod installed_fallback;
+mod line;
 pub mod math;
 mod script;
 // System CJK faces for a native UI; the web app draws its own UI (viewport-design.md section 9.2).
@@ -38,6 +39,7 @@ pub use fontdb::{
 pub use harfrust::Feature;
 use harfrust::{Direction, ShapeOptions, ShapePlan, ShapePlanKey, Shaper, Tag, UnicodeBuffer};
 pub use kurbo::BezPath;
+pub use line::{FacePiece, ShapedLine, is_east_asian, shape_line};
 pub use script::{fallback_rank, is_emoji, needs_layout_tables, script_fallbacks};
 use skrifa::MetadataProvider;
 use skrifa::instance::Size;
